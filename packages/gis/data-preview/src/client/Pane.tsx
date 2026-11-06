@@ -1,0 +1,43 @@
+/** Static thumbnail pane; each navigation owns and cancels its request. */
+import { useEffect, useState } from 'react'
+import type { PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
+import { parseFileAddress } from '@deepseek-ai/dsh-util-workspace-path'
+import type { SessionId } from '@deepseek-ai/dsh-session/types'
+import type { PreviewResult } from '../types.ts'
+import { zh, type GisKey } from './locales.ts'
+export type ReadPreview = (sessionId: SessionId, path: string, signal: AbortSignal) => Promise<PreviewResult>
+/** @param props - native tab hooks, localized copy, and request callback. @returns static thumbnail and source details. */
+export function Pane({ useTabInfo, t, read }: PropsRuntime<'sidebar.right.pane.tab'> & { t: (key: GisKey) => string } & { read: ReadPreview }) {
+  const { tab } = useTabInfo()
+  const [result, setResult] = useState<PreviewResult | null>(null)
+  const [revision, setRevision] = useState(0)
+  useEffect(() => {
+    const controller = new AbortController()
+    const signal = AbortSignal.any([controller.signal, tab.signal])
+    let active = true
+    setResult(null)
+    const file = parseFileAddress(tab.navigation.address)
+    if (file?.scope !== 'session') { setResult({ ok: false, code: 'FORMAT' }); return }
+    void read(file.sessionId as SessionId, file.path, signal).then((reply) => {
+      if (active && !signal.aborted) setResult(reply)
+    }).catch(() => { if (active && !signal.aborted) setResult({ ok: false, code: 'READ_FAILED' }) })
+    return () => { active = false; controller.abort() }
+  }, [tab.navigation.address, tab.navigation.revision, tab.signal, revision, read])
+  const value = result?.ok ? result.value : null
+  return <section data-testid="gis-preview" style={{ padding: 16, overflow: 'auto', height: '100%', overflowWrap: 'anywhere' }}>
+    <header style={{ display: 'flex', gap: 12, justifyContent: 'space-between' }}><strong>{t('title')}</strong><button onClick={() =>{  tab.actions.close() }}>{t('close')}</button></header>
+    {!result && <p role="status">{t('loading')}</p>}
+    {result && !result.ok && <div role="alert"><p>{t('failed')}: {t(result.code in zh ? result.code as GisKey : 'READ_FAILED')} ({result.code})</p><button onClick={() =>{  setRevision(x => x + 1) }}>{t('retry')}</button></div>}
+    {value && <>
+      <p role="status">{t('success')}</p><p>{t('science')}</p><h3>{value.name}</h3>
+      <img data-testid="gis-thumbnail" src={value.image} alt={t('alt')} onError={() =>{  setResult({ ok: false, code: 'FORMAT' }) }} style={{ width: '100%', height: 'auto', objectFit: 'contain', borderRadius: 6 }} />
+      <dl><dt>{t('format')}</dt><dd>{value.format}{value.dimensions ? ` · ${value.dimensions.join(' × ')}` : ''}</dd>
+        {value.layers.map((layer, i) => <div key={i}><dt>{t('layer')}</dt><dd>{layer.name} / {layer.crs} / {layer.featureCount ?? t('unknown')}</dd></div>)}
+        <dt>{t('source')}</dt><dd>{t('session')}: {value.source.sessionId}<br />{t('call')}: {value.source.callId ?? t('unknown')}</dd>
+        <dt>{t('path')}</dt><dd>{value.path}</dd>
+        <dt>{t('hash')}</dt><dd>{value.sha256}</dd>
+        <dt>{t('qc')}</dt><dd>{value.source.qc ?? t('unknown')}</dd>
+      </dl><button onClick={() =>{  setRevision(x => x + 1) }}>{t('retry')}</button>
+    </>}
+  </section>
+}

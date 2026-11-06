@@ -1,0 +1,207 @@
+/** Bounded, offline, read-only GIS data preview. Never passes an arbitrary live path to GDAL. */
+import { constants } from 'node:fs'
+import { lstat, realpath, open, mkdtemp, writeFile, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { resolve, relative, sep, isAbsolute, join, extname, basename } from 'node:path'
+import { createHash } from 'node:crypto'
+import type { PreviewRunner } from './runner.ts'
+import type { GisPreview, PreviewResult } from './types.ts'
+import { decodeRender } from './decode.ts'
+
+export const PREVIEW_MAX_BYTES = 16 * 1024 * 1024
+class PreviewError extends Error { constructor(readonly code: string) { super(code) } }
+const reject = (code: string): never => { throw new PreviewError(code) }
+function within(root: string, full: string): boolean {
+  const part = relative(root, full)
+  return part !== '' && part !== '..' && !part.startsWith(`..${sep}`) && !isAbsolute(part)
+}
+/** Strict path policy, including every symlink component. The opened fd is independently checked. */
+export async function snapshotBytes(
+  workspace: string, sessionRoot: string, path: string,
+): Promise<{ bytes: Buffer; path: string; modifiedAt: string }> {
+  if (!workspace || !sessionRoot || !path || path.includes('\0') || path.length > 4096 || /^(?:[a-z][a-z0-9+.-]*:|\/vsi)/i.test(path)) reject('PATH')
+  // Do not canonicalize away a symlink in either authorization root.
+  const root = resolve(workspace)
+  const session = resolve(sessionRoot)
+  for (const original of [root, session]) {
+    let parent: string = sep
+    for (const name of original.split(sep).filter(Boolean)) {
+      parent = join(parent, name)
+      if ((await lstat(parent)).isSymbolicLink()) reject('SYMLINK')
+    }
+    if (await realpath(original) !== original) reject('CHANGED')
+  }
+  const full = resolve(session, path)
+  if (!within(root, full) || !within(session, full)) reject('OUTSIDE_WORKSPACE')
+  // Walk from filesystem root too: a symlink in a parent of the allowed root is not a bypass.
+  let component: string = sep
+  for (const name of full.split(sep).filter(Boolean)) {
+    component = join(component, name)
+    const info = await lstat(component)
+    if (info.isSymbolicLink()) reject('SYMLINK')
+  }
+  const checkSidecars = async () => {
+    if (!/\.gpkg$/i.test(full)) return
+    for (const suffix of ['-wal', '-shm', '-journal']) {
+      try { await lstat(full + suffix) }
+      catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') continue; throw error }
+      reject('BUSY_DATASET')
+    }
+  }
+  await checkSidecars()
+  const info = await lstat(full)
+  if (!info.isFile()) reject('NOT_FILE')
+  if ((info.mode & 0o444) === 0) reject('PERMISSION')
+  if (info.size > PREVIEW_MAX_BYTES) reject('TOO_LARGE')
+  const fd = await open(full, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
+  try {
+    const stat = await fd.stat()
+    if (!stat.isFile() || stat.dev !== info.dev || stat.ino !== info.ino) reject('CHANGED')
+    const actual = await realpath(`/proc/self/fd/${fd.fd}`)
+    if (actual !== full || !within(root, actual) || !within(session, actual)) reject('CHANGED')
+    if (stat.size > PREVIEW_MAX_BYTES) reject('TOO_LARGE')
+    const buffer = Buffer.alloc(PREVIEW_MAX_BYTES + 1)
+    let size = 0
+    while (size < buffer.length) {
+      const read = await fd.read(buffer, size, buffer.length - size, null)
+      if (read.bytesRead === 0) break
+      size += read.bytesRead
+    }
+    if (size > PREVIEW_MAX_BYTES) reject('TOO_LARGE')
+    await checkSidecars()
+    const after = await fd.stat()
+    if (after.size !== size || after.mtimeMs !== stat.mtimeMs || after.ctimeMs !== stat.ctimeMs) reject('CHANGED')
+    return { bytes: buffer.subarray(0, size), path: full, modifiedAt: new Date(after.mtimeMs).toISOString() }
+  } finally { await fd.close() }
+}
+
+// Fixed program, isolated Python, no interpolation of path/SQL/HTML. Output is a metadata-free PNG.
+// Point/line/polygon geometry comes exclusively from OGR; coordinates are projected to the actual bbox.
+export const RENDER = String.raw`
+import sys,json,io,base64,math,warnings
+from PIL import Image,ImageDraw
+warnings.simplefilter('error', Image.DecompressionBombWarning)
+p=sys.argv[1]; kind=sys.argv[2]
+def fail(code):
+ print(json.dumps({'error':code})); sys.exit(0)
+try:
+ if kind not in ('gpkg','tif','tiff'):
+  Image.MAX_IMAGE_PIXELS=16000000
+  with Image.open(p) as im:
+   expected='PNG' if kind=='png' else 'JPEG'
+   if im.format!=expected: fail('FORMAT')
+   if im.width*im.height>16000000: fail('PIXEL_LIMIT')
+   im.load(); dimensions=[im.width,im.height]
+   im.thumbnail((960,640)); image=im.convert('RGB'); image.info.clear()
+  result={'format':expected,'dimensions':dimensions,'layers':[]}
+ elif kind in ('tif','tiff'):
+  from osgeo import gdal
+  gdal.UseExceptions()
+  ds=gdal.OpenEx(p,gdal.OF_RASTER|gdal.OF_READONLY,allowed_drivers=['GTiff'])
+  if ds is None: fail('FORMAT')
+  width=ds.RasterXSize; height=ds.RasterYSize
+  if width*height>16000000: fail('PIXEL_LIMIT')
+  if ds.RasterCount<1 or ds.RasterCount>32: fail('BAND_LIMIT')
+  if ds.GetSubDatasets(): fail('FORMAT')
+  if any(ds.GetRasterBand(i).DataType!=gdal.GDT_Byte for i in range(1,ds.RasterCount+1)): fail('RASTER_TYPE')
+  scale=min(960/width,640/height,1)
+  size=(max(1,int(width*scale)),max(1,int(height*scale)))
+  bands=[ds.GetRasterBand(i).ReadRaster(0,0,width,height,buf_xsize=size[0],buf_ysize=size[1],buf_type=gdal.GDT_Byte) for i in range(1,min(ds.RasterCount,3)+1)]
+  channels=[Image.frombytes('L',size,b) for b in bands]
+  image=Image.merge('RGB',channels if len(channels)==3 else [channels[0]]*3)
+  result={'format':'GeoTIFF','dimensions':[width,height],'layers':[]}
+ else:
+  from osgeo import gdal,ogr
+  gdal.UseExceptions(); gdal.SetConfigOption('OGR_SQLITE_LOAD_EXTENSIONS','NO')
+  ds=gdal.OpenEx(p,gdal.OF_VECTOR|gdal.OF_READONLY,allowed_drivers=['GPKG'])
+  if ds is None: fail('FORMAT')
+  if ds.GetLayerCount()>8: fail('LAYER_LIMIT')
+  layers=[]; shapes=[]; coords=[]; vertices=0; seen=0
+  def points(g):
+   global vertices
+   a=[]
+   for i in range(g.GetPointCount()):
+    x,y,*_=g.GetPoint(i)
+    if not math.isfinite(x) or not math.isfinite(y): fail('GEOMETRY')
+    vertices+=1
+    if vertices>40000: fail('VERTEX_LIMIT')
+    a.append((x,y)); coords.append((x,y))
+   return a
+  def geom(g):
+   t=ogr.GT_Flatten(g.GetGeometryType())
+   if t==ogr.wkbPoint: shapes.append(('point',points(g)))
+   elif t in (ogr.wkbLineString,ogr.wkbLinearRing): shapes.append(('line',points(g)))
+   elif t==ogr.wkbPolygon:
+    shapes.append(('polygon',[points(g.GetGeometryRef(i)) for i in range(g.GetGeometryCount())]))
+   elif t in (ogr.wkbMultiPoint,ogr.wkbMultiLineString,ogr.wkbMultiPolygon,ogr.wkbGeometryCollection):
+    for i in range(g.GetGeometryCount()): geom(g.GetGeometryRef(i))
+   else: fail('GEOMETRY')
+  first_crs=None
+  for layer in ds:
+   spatial=layer.GetSpatialRef()
+   key=spatial.ExportToWkt() if spatial else None
+   if layers and (key is None or first_crs is None or not spatial.IsSame(first_crs)): fail('MIXED_CRS')
+   if not layers: first_crs=spatial.Clone() if spatial else None
+   s=layer.GetSpatialRef(); crs='unknown'
+   if s:
+    auth=s.GetAuthorityName(None); code=s.GetAuthorityCode(None)
+    crs=(auth+':'+code) if auth and code else s.GetName()
+   count=layer.GetFeatureCount(0)
+   layers.append({'name':layer.GetName(),'crs':crs,'featureCount':count if count>=0 else None})
+   for f in layer:
+    seen+=1
+    if seen>2000: fail('FEATURE_LIMIT')
+    g=f.GetGeometryRef()
+    if g: geom(g)
+  if not coords: fail('EMPTY_GEOMETRY')
+  xs,ys=zip(*coords); xmin,xmax=min(xs),max(xs); ymin,ymax=min(ys),max(ys)
+  scale=min(576/max(xmax-xmin,1e-12),336/max(ymax-ymin,1e-12))
+  cx=(xmin+xmax)/2; cy=(ymin+ymax)/2
+  def project(a): return [(320+(x-cx)*scale,200-(y-cy)*scale) for x,y in a]
+  image=Image.new('RGB',(640,400),'#edf4f7'); draw=ImageDraw.Draw(image)
+  for t,a in shapes:
+   if t=='polygon':
+    for i,ring in enumerate(a):
+     if len(ring)>=3: draw.polygon(project(ring),fill='#63aec7' if i==0 else '#edf4f7',outline='#175e76',width=2)
+   elif t=='line' and len(a)>=2: draw.line(project(a),fill='#175e76',width=3)
+   elif t=='point':
+    for x,y in project(a): draw.ellipse((x-4,y-4,x+4,y+4),fill='#175e76')
+  result={'format':'GPKG','layers':layers,'bbox':[xmin,ymin,xmax,ymax],'renderedFeatures':seen,'vertices':vertices}
+ out=io.BytesIO(); image.save(out,format='PNG')
+ if len(out.getvalue())>524288: fail('OUTPUT_LIMIT')
+ result['image']='data:image/png;base64,'+base64.b64encode(out.getvalue()).decode('ascii')
+ print(json.dumps(result))
+except (Image.DecompressionBombError,Image.DecompressionBombWarning): fail('PIXEL_LIMIT')
+except Exception: fail('FORMAT')
+`
+/** Snapshot and render only files accepted by both configured and Session workspace boundaries. */
+export async function readPreview(
+  engine: PreviewRunner, workspace: string, sessionRoot: string, path: string, signal: AbortSignal,
+): Promise<PreviewResult> {
+  let temporary: string | undefined
+  try {
+    signal.throwIfAborted()
+    const kind = extname(path).slice(1).toLowerCase()
+    if (!['gpkg', 'png', 'jpg', 'jpeg', 'tif', 'tiff'].includes(kind)) reject('FORMAT')
+    const file = await snapshotBytes(workspace, sessionRoot, path)
+    signal.throwIfAborted()
+    temporary = await mkdtemp(join(tmpdir(), 'dsh-gis-preview-'))
+    const copy = join(temporary, `snapshot.${kind}`)
+    await writeFile(copy, file.bytes, { mode: 0o600 })
+    const value = decodeRender(await engine.run(['-I', '-c', RENDER, copy, kind], { signal, timeoutMs: 10000 }))
+    const preview: GisPreview = {
+      name: basename(file.path), path: file.path,
+      sha256: createHash('sha256').update(file.bytes).digest('hex'),
+      format: value.format, image: value.image, layers: value.layers,
+      source: { sessionId: '', callId: null, qc: null },
+    }
+    if (value.bbox !== undefined) preview.bbox = value.bbox
+    if (value.dimensions !== undefined) preview.dimensions = value.dimensions
+    if (value.renderedFeatures !== undefined) preview.renderedFeatures = value.renderedFeatures
+    if (value.vertices !== undefined) preview.vertices = value.vertices
+    return { ok: true, value: preview }
+  } catch (error) {
+    const code = signal.aborted ? 'CANCELLED' : error instanceof PreviewError ? error.code : typeof error === 'object' && error && 'code' in error ? String(error.code) : 'READ_FAILED'
+    return { ok: false, code: ({ ENOENT: 'NOT_FOUND', EACCES: 'PERMISSION', EPERM: 'PERMISSION' } as Record<string, string>)[code] ?? code }
+  } finally { if (temporary) await rm(temporary, { recursive: true, force: true }) }
+}

@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "name": "GIS data preview",
+    "description": "Bounded read-only thumbnails in the native Sidebar."
+  }
+}

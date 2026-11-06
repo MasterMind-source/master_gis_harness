@@ -1,0 +1,43 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/gis/data-preview/README.md
+/:
+  en: ceaffa421830e852
+  zh: d4cd18cef4973562
+/deepseek-ai-dsh-gis-data-preview:
+  en: f407d0f6029499a9
+  zh: b3d980064f403ea9
+/deepseek-ai-dsh-gis-data-preview/summary:
+  en: afce07d37945092d
+  zh: e77b97031a0a5fcc
+/deepseek-ai-dsh-gis-data-preview/table-of-contents:
+  en: 841ecd24cdd14246
+  zh: c6a7a865cbbe2171
+/deepseek-ai-dsh-gis-data-preview/configuration:
+  en: def734c1a07bd68f
+  zh: ef1652da83e6271e
+/deepseek-ai-dsh-gis-data-preview/implementation:
+  en: b23ae2ae228b057b
+  zh: fd839b2019286808
+/deepseek-ai-dsh-gis-data-preview/model-experience:
+  en: 215e7ba838619b7b
+  zh: 215e7ba838619b7b
+/deepseek-ai-dsh-gis-data-preview/model-experience/read-only-preview:
+  en: 06cec77296aaa2de
+  zh: 06cec77296aaa2de
+/deepseek-ai-dsh-gis-data-preview/model-experience/read-only-preview/what-the-model-sees:
+  en: 1823c824201e3d6e
+  zh: b1b8a04c1b03a0d4
+/deepseek-ai-dsh-gis-data-preview/model-experience/read-only-preview/token-effect:
+  en: c6a380a7719c831d
+  zh: 6ebea790789fe4cd
+/deepseek-ai-dsh-gis-data-preview/model-experience/read-only-preview/kv-cache-effect:
+  en: 35743768b24b3ed8
+  zh: bdacd161fc0e5e5a
+/deepseek-ai-dsh-gis-data-preview/known-limitations-and-deferred-work:
+  en: 2cb92a41a07c6160
+  zh: 32cbc3855caa2962
+/deepseek-ai-dsh-gis-data-preview/known-limitations-and-deferred-work/dev-note:
+  en: 176bd975774d480b
+  zh: e823ba6468228c1d
