@@ -1,0 +1,162 @@
+---
+description: "通过固定 GDAL profile 转换有界 GeoJSON、GeoPackage、ENVI 与 GeoTIFF 数据，执行读回 QC 并原子发布。"
+kind: "package-reference"
+---
+
+# @deepseek-ai/dsh-gis-io-convert
+
+[English](README.md) | 中文
+
+## 摘要
+
+使用四个固定 GDAL profile 转换受支持的矢量和栅格数据集。完整读回检查通过后才排他发布新目录与收据。不支持或无法保真的内容将被拒绝。运行时清单与公开数据测试支撑开发审查；生产分发与科学有效性仍未验证。
+
+## 目录
+
+- [使用本包](#use-this-package)
+- [理解实现](#understand-the-implementation)
+- [进一步阅读](#further-exploration)
+- [Model Experience](#model-experience)
+- [已知限制与后续工作](#known-limitations-and-deferred-work)
+- [开发说明](#dev-note)
+
+-----
+
+<a id="use-this-package"></a>
+## 使用本包
+
+在 `dsh` 组合中将插件挂载到既有原生 tools 和本地 subprocess 服务旁。
+
+### 何时选择
+
+适用于要求明确源文件/输出身份并严格拒绝不支持状态的有界转换。重投影、修复、更丰富元数据或科学解释应使用独立 GIS 工作流。
+
+### 最小配置
+
+```yaml
+- name: "@deepseek-ai/dsh-gis-io-convert"
+  config:
+    python: /absolute/runtime/venv/bin/python
+    workspaceRoot: /absolute/workspaces
+    runtimeManifest: /absolute/deployment/runtime-manifest.json
+    maxFileBytes: 16777216
+    maxBatchBytes: 536870912
+    maxFeatures: 10000
+    maxCells: 4000000
+    maxOutputBytes: 536870912
+    timeoutMs: 30000
+```
+
+| 字段 | 默认值 | 含义 |
+|---|---|---|
+| `python` | 必填 | 包含锁定 GDAL 3.11.5 Python 绑定的绝对解释器路径。 |
+| `workspaceRoot` | 必填 | 认证 Session 工作目录允许的绝对根路径。 |
+| `runtimeManifest` | 必填 | 实测部署清单绝对路径；组件/驱动漂移将被拒绝。 |
+| `maxFileBytes` | 必填 | 每个源文件最多 16777216 字节。 |
+| `maxBatchBytes` | 必填 | 源文件加输出总量最多 536870912 字节。 |
+| `maxFeatures` | 必填 | 每项矢量最多 10000 个要素。 |
+| `maxCells` | 必填 | 每项栅格全部波段合计最多 4000000 个样本。 |
+| `maxOutputBytes` | 必填 | 输出预留/上限最多 536870912 字节。 |
+| `timeoutMs` | 必填 | 正整数期限，最多 180000 毫秒。 |
+
+各字段均显式配置，部署可降低上限。暂存检查预留 `maxBatchBytes + maxOutputBytes` 可用字节。Session cwd 必须位于 `workspaceRoot` 内，路径组件不得为符号链接。此根目录约束和 GDAL 设置不是 OS 沙箱；部署方必须隔离不可信文件并限制进程账号权限。
+
+### 运行时部署
+
+本包包含原生插件和两个 Python 源模块，不包含 Python、NumPy、GDAL、PROJ、GEOS 或其动态依赖。已测装配使用 Fedora 43 x86_64 系统 RPM 库和任务私有 Python 环境。其系统前提是不可拆分的部署依赖，并非已随包内容。仅有 Python 路径或版本不能证明运行时就绪。
+
+使用配置的解释器以 `-I -B` 模式执行 `lib/runtime.py --output /absolute/deployment/runtime-manifest.json`，环境设置为 `GDAL_DRIVER_PATH=disable`、`GDAL_SKIP=VRT`、`GDAL_PYTHON_DRIVER_PATH=disable`、`GDAL_CONFIG_FILE=/dev/null` 和 `PROJ_NETWORK=OFF`。Linux 清单依赖 `/proc/self/maps`、`/usr/bin/rpm` 和 `/usr/share/proj`。记录解释器/ELF/osgeo 哈希、已加载 NumPy 扩展身份、实际驱动能力、OS/ABI 版本、PROJ 资源哈希、RPM NEVRA/源 RPM/许可证声明和许可文本哈希。实测许可文本复制至同级 `<manifest-stem>-licenses` 目录。使用相同环境执行 `lib/runtime.py --verify /absolute/deployment/runtime-manifest.json` 验证；每次原生调用都会在转换前重验身份。
+
+将清单、复制的许可文本、确切系统包清单和私有依赖锁保留在部署旁。重新装配相同兼容包及路径，并在更新后重新验证。清单声明 `licenseReview: UNVERIFIED` 与 `distributionReady: false`：安装包声明不能证明分发已获批准。分发前须补齐源码/NOTICE 义务或组织审查。当前本地开发候选**不具备生产分发就绪状态**。
+
+### 支持的转换
+
+| Profile | 源文件 | 输出 |
+|---|---|---|
+| `vector_geojson_to_gpkg` | `.geojson` | `.gpkg` |
+| `vector_gpkg_to_geojson` | `.gpkg` | `.geojson` |
+| `raster_envi_to_gtiff` | `.dat` 及同名 `.hdr` | `.tif` |
+| `raster_gtiff_to_envi` | `.tif` | `.dat` 及 `.hdr` |
+
+调用 `gis_io_convert.batch`，提供 1–32 项，每项包含唯一 `id`、`profile`、工作区相对 `input`、唯一 `outputStem`，且仅矢量项提供精确 `layer`。另需提供新的工作区相对 `outputDir`、`lossPolicy: reject`、`failurePolicy: atomic_batch`。父目录须已存在。不提供任意驱动、命令选项、CRS 赋值或重投影。
+
+矢量转换要求单个非空层、显式 WGS84 经度/纬度 CRS、有效二维几何和保留 FID 的安全标量属性。拒绝 GeoJSON 外来成员、重复键、强制转换、缺失属性及不支持的字段/容器声明。栅格要求有限北向上变换、1–32 波段及 Byte/UInt16/Int16/Float32 共同样本/NoData。NaN 样本逐字节检查；拒绝非有限 NoData。拒绝无法表示的元数据、自定义 ENVI 数据集描述、自定义掩码、概览、调色板、不支持的伴随文件和活动数据库日志。仅接受经 SQLite 验证的 RTree 虚表及其三个 shadow 表；拒绝伪装为索引的附属业务表。单波段/多波段灰度驱动可能在 Undefined 与 Gray 间归一化；收据逐波段记录源/输出 `colorInterpretation`，通过 `color_interpretation` 检查并仅在实际变化时声明 `grayscale_interpretation_normalization`。样本、掩码及 NoData 不受此显示解释归一化影响。
+
+-----
+
+<a id="understand-the-implementation"></a>
+## 理解实现
+
+<details>
+<summary>实现细节 — 点击展开</summary>
+
+原生执行器提供认证 Session、调用 ID 和取消信号。既有本地 subprocess 服务启动固定隔离 Python worker，使用私有 HOME/临时/缓存目录，禁用 GDAL 插件/VRT 和 PROJ 网络。发布前完成基于文件描述符的源快照与源重验。GDAL/OGR 执行转换；独立全量要素/WKB/属性或样本/掩码读回和语义 CRS 比较控制发布。物理序列化可不同。收据还校验计数/哈希/路径、profile 与元数据种类、空损失、QC 项及本次请求/Session/调用/运行时身份。Linux `renameat2(RENAME_NOREPLACE)` 不覆盖地发布完整新目录。中断或进程/发布结果未知时，重试前必须检查 `outputDir/receipt.json`。
+
+| 源文件 | 职责 |
+|---|---|
+| [src/index.ts](src/index.ts) | 原生注册和可逆生命周期。 |
+| [src/schema.ts](src/schema.ts) | 闭合模型参数与收据校验。 |
+| [src/runner.ts](src/runner.ts) | 认证工作区、有界子进程及退出确认。 |
+| [src/backend.py](src/backend.py) | 快照、固定转换、QC 和发布。 |
+| [src/runtime.py](src/runtime.py) | 实测运行时身份与许可清单。 |
+| [tests/test_backend.py](tests/test_backend.py) | 真实 GDAL 语义/拒绝/公开数据测试。 |
+| [tests/native.test.mjs](tests/native.test.mjs) | 真实原生服务、执行、拒绝、运行时漂移及卸载。 |
+| [test-isolated.py](test-isolated.py) | 私有宿主依赖装配、构建及 C 测试。 |
+
+收据以路径、角色、字节数与 SHA256 标识每个源文件及生成数据文件，记录运行时/驱动身份、有界元数据和完整内容 QC 哈希。`receipt.json` 是随附清单，不递归哈希自身。`scientificValidation` 保持 `UNVERIFIED`。D0 表示合成测试；D1 使用未修改且带哈希的上游 fixture，附[来源和许可记录](tests/data/public/sources.json)；D2 真实业务/科学验证未完成。官方 GeoJSON point 是缺少 CRS 的拒绝案例；官方 `byte.tif` 覆盖两个栅格 profile。
+
+</details>
+
+-----
+
+<a id="further-exploration"></a>
+## 进一步阅读
+
+- [架构](../../../docs/architecture.zh.md) — 原生服务与组合。
+- [测试](../../../docs/testing.zh.md) — 证据层面与快照。
+- [子进程提供方](../../subprocess/subprocess-local/README.zh.md) — 受管本地执行。
+- [公开 fixture 来源](tests/data/public/sources.json) — D1 哈希和许可证据。
+
+-----
+
+<a id="model-experience"></a>
+## Model Experience
+
+### 固定 profile 批次转换
+
+#### What the model sees
+
+一个 tool schema，以及带路径、哈希、驱动元数据和 QC 结果的有界 JSON 收据。源数据不注入上下文。拒绝提供可操作消息；中断/未知结果要求重试前检查收据。
+
+#### Token effect
+
+Schema 增加固定工具定义 token。收据大小随项数、字段和波段增长，受配置上限约束，不含原始要素与像元。不声称减少 token。
+
+#### KV Cache effect
+
+挂载组合的工具定义保持稳定。每份不同收据改变后续转录 token。未实现 KV-cache 优化。
+
+## 已知限制与后续工作
+
+<a id="known-limitations-and-deferred-work"></a>
+
+当前开发候选具有以下限制。
+
+- 仅测试 Linux `/proc` 及支持排他原子目录发布的文件系统。
+- 仅验证 GDAL 3.11.5 和四个固定 profile；完整系统运行时须另行部署并核验。
+- 拒绝空/null 几何、空层、丰富元数据和不支持类型；科学有效性和 D2 业务数据仍未验证。
+- GDAL 配置不是进程隔离；不可信文件仍需 OS 级部署隔离。
+- 快照在读取时及发布前后核验源文件，发布后再次核验根目录和输出路径对应的描述符。任意并发 OS 写者仍可在最后检查后更名或改源；部署须排除并发命名空间修改。检测到提交后的变化返回 `RECOVERY_REQUIRED` 并保留成果，调用者须检查原 pin 目录及收据，不可盲目重试。保证针对已验证快照，不能冻结源文件。
+- 运行时分发/许可批准未闭合；本包没有生产就绪的运行时 bundle。
+- 原生 C 覆盖真实注册/调用/卸载，使用真实 Session 和执行载体，不是 LLM 对话回放或公共 profile 启动。
+- 共享根 manifest、锁文件、配置目录和全库快照/gate 不属本包候选修改域；Main 负责集成与验收。
+
+<a id="dev-note"></a>
+### 开发说明
+
+<details>
+<summary>维护者工作上下文 — 点击展开</summary>
+
+隔离验证器将真实原生 peer 装配到指定私有宿主，执行本包的生产 tsdown 配置，保留独立的 `lib/types` 声明，再使用原始包清单打包。验证器检查声明的 `lib/index.js` 载荷和字节相同的 Python 模块，然后通过解包入口与真实原生服务调用四个 profile。验证 schema 助手不进入包载荷。`--production-tooling /absolute/private/tooling` 可复用私有 tsdown 0.22.2 安装；否则验证器在私有宿主安装该版本。验证器记录依赖版本、载荷哈希和每条构建/测试命令。Python 测试与宿主验证器使用同一批准的 GDAL 解释器。生成产物、运行时清单、依赖安装与缓存留在源树外。此源码包不启动应用。
+
+</details>

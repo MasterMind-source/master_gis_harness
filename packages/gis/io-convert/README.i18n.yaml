@@ -1,0 +1,58 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/gis/io-convert/README.md
+/:
+  en: 38fc876845c304e9
+  zh: 09532646c34fdf72
+/deepseek-ai-dsh-gis-io-convert:
+  en: 55c9e2a98767148f
+  zh: 17e6513c94b97e41
+/deepseek-ai-dsh-gis-io-convert/summary:
+  en: 6b40c96eb86c99fe
+  zh: 4a3f22a8fffc5f0a
+/deepseek-ai-dsh-gis-io-convert/table-of-contents:
+  en: d152484eb41ac6b4
+  zh: d063aa34b4dbc79a
+/deepseek-ai-dsh-gis-io-convert/use-this-package:
+  en: a3b1bf01d2dc0ddc
+  zh: f79ce7979267ae12
+/deepseek-ai-dsh-gis-io-convert/use-this-package/when-to-choose-it:
+  en: de927c846e6fa9ff
+  zh: fb679442311dcb73
+/deepseek-ai-dsh-gis-io-convert/use-this-package/minimal-configuration:
+  en: 1cc4df819312b3c6
+  zh: 5603795524e2ed85
+/deepseek-ai-dsh-gis-io-convert/use-this-package/runtime-deployment:
+  en: 78df2a9109a5c798
+  zh: 4cfbe25ab303a55f
+/deepseek-ai-dsh-gis-io-convert/use-this-package/supported-conversions:
+  en: cecc2d8cd692ba1e
+  zh: 7a2f6b27394ca8df
+/deepseek-ai-dsh-gis-io-convert/understand-the-implementation:
+  en: 6d56ead6d233a66c
+  zh: c5ee7a29c3823f6a
+/deepseek-ai-dsh-gis-io-convert/further-exploration:
+  en: 4b39ca58fdb635b4
+  zh: 448a5867a22074fb
+/deepseek-ai-dsh-gis-io-convert/model-experience:
+  en: 215e7ba838619b7b
+  zh: 215e7ba838619b7b
+/deepseek-ai-dsh-gis-io-convert/model-experience/fixed-profile-batch-conversion:
+  en: 0249f47bf14d5fe0
+  zh: eea69cd4bf43ddd4
+/deepseek-ai-dsh-gis-io-convert/model-experience/fixed-profile-batch-conversion/what-the-model-sees:
+  en: 409cb5be975108cf
+  zh: 85ca037bb8e2757f
+/deepseek-ai-dsh-gis-io-convert/model-experience/fixed-profile-batch-conversion/token-effect:
+  en: 96ed0e560e400f60
+  zh: 3abca58f352f3cb0
+/deepseek-ai-dsh-gis-io-convert/model-experience/fixed-profile-batch-conversion/kv-cache-effect:
+  en: 052b0b14c40a6fd8
+  zh: b1034cdd84525a44
+/deepseek-ai-dsh-gis-io-convert/known-limitations-and-deferred-work:
+  en: d2b1725ba1f861ea
+  zh: ed6ed99c098ef81a
+/deepseek-ai-dsh-gis-io-convert/known-limitations-and-deferred-work/dev-note:
+  en: 44842f8e2d136afa
+  zh: 346af5ca1a3d60ae
