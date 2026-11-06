@@ -1,0 +1,162 @@
+---
+description: "Convert bounded GeoJSON, GeoPackage, ENVI and GeoTIFF datasets through fixed GDAL profiles with read-back QC and atomic publication."
+kind: "package-reference"
+---
+
+# @deepseek-ai/dsh-gis-io-convert
+
+English | [中文](README.zh.md)
+
+## Summary
+
+Convert supported vector and raster datasets with four fixed GDAL profiles. Complete read-back checks precede exclusive publication of a new directory and its receipt. Unsupported or unrepresentable content is refused. Runtime inventory and public-data tests support development review; production distribution and scientific validation remain unverified.
+
+## Table of Contents
+
+- [Use this package](#use-this-package)
+- [Understand the implementation](#understand-the-implementation)
+- [Further Exploration](#further-exploration)
+- [Model Experience](#model-experience)
+- [Known Limitations and Deferred Work](#known-limitations-and-deferred-work)
+- [Dev Note](#dev-note)
+
+-----
+
+<a id="use-this-package"></a>
+## Use this package
+
+Mount the plugin beside the existing native tools and local subprocess services in a `dsh` composition.
+
+### When to choose it
+
+Choose this package for bounded conversion with explicit source/output identity and strict refusal of unsupported state. Use a separate GIS workflow for reprojection, repair, richer metadata or scientific interpretation.
+
+### Minimal configuration
+
+```yaml
+- name: "@deepseek-ai/dsh-gis-io-convert"
+  config:
+    python: /absolute/runtime/venv/bin/python
+    workspaceRoot: /absolute/workspaces
+    runtimeManifest: /absolute/deployment/runtime-manifest.json
+    maxFileBytes: 16777216
+    maxBatchBytes: 536870912
+    maxFeatures: 10000
+    maxCells: 4000000
+    maxOutputBytes: 536870912
+    timeoutMs: 30000
+```
+
+| Field | Default | Meaning |
+|---|---|---|
+| `python` | required | Absolute interpreter with the pinned GDAL 3.11.5 Python bindings. |
+| `workspaceRoot` | required | Absolute allowed root for authenticated Session working directories. |
+| `runtimeManifest` | required | Absolute measured deployment manifest; component/driver drift is refused. |
+| `maxFileBytes` | required | Per-file source cap, at most 16777216 bytes. |
+| `maxBatchBytes` | required | Aggregate source plus output cap, at most 536870912 bytes. |
+| `maxFeatures` | required | Per-item vector cap, at most 10000 features. |
+| `maxCells` | required | Per-item raster samples across all bands, at most 4000000. |
+| `maxOutputBytes` | required | Output reservation/cap, at most 536870912 bytes. |
+| `timeoutMs` | required | Positive integer deadline, at most 180000 ms. |
+
+Every field is explicit; deployment can lower the caps. Staging checks reserve `maxBatchBytes + maxOutputBytes` free bytes. Session cwd must be within `workspaceRoot` and contain no symlink path components. This root restriction and GDAL settings are not an OS sandbox; the deployment owner must isolate untrusted files and restrict the process account.
+
+### Runtime deployment
+
+The package contains the native plugin and two Python source modules, not Python, NumPy, GDAL, PROJ, GEOS or their dynamic dependencies. The tested assembly uses Fedora 43 x86_64 system RPM libraries with a task-private Python environment. Its system prerequisites are inseparable deployment dependencies, not bundled payload. A Python path or version alone does not establish runtime readiness.
+
+Run `lib/runtime.py --output /absolute/deployment/runtime-manifest.json` using the configured interpreter in `-I -B` mode with `GDAL_DRIVER_PATH=disable`, `GDAL_SKIP=VRT`, `GDAL_PYTHON_DRIVER_PATH=disable`, `GDAL_CONFIG_FILE=/dev/null` and `PROJ_NETWORK=OFF`. The Linux inventory requires `/proc/self/maps`, `/usr/bin/rpm` and `/usr/share/proj`. It records interpreter/ELF/osgeo hashes, loaded NumPy extension identity, actual driver capabilities, OS/ABI versions, PROJ resource hashes, RPM NEVRA/source RPM/license declarations and license-text hashes. It copies the measured license texts into a sibling `<manifest-stem>-licenses` directory. Verify with the same environment and `lib/runtime.py --verify /absolute/deployment/runtime-manifest.json`; each native call repeats identity verification before conversion.
+
+Retain the manifest, copied license texts, exact system package inventory and private dependency lock beside the deployment. Reassemble the same compatible packages and paths and verify again after any update. The inventory declares `licenseReview: UNVERIFIED` and `distributionReady: false`: installed package declarations do not establish redistribution approval. Missing source/notice obligations or organization review must be resolved before distribution. The local development candidate is **NOT_READY for production distribution**.
+
+### Supported conversions
+
+| Profile | Source | Output |
+|---|---|---|
+| `vector_geojson_to_gpkg` | `.geojson` | `.gpkg` |
+| `vector_gpkg_to_geojson` | `.gpkg` | `.geojson` |
+| `raster_envi_to_gtiff` | `.dat` plus same-stem `.hdr` | `.tif` |
+| `raster_gtiff_to_envi` | `.tif` | `.dat` plus `.hdr` |
+
+Call `gis_io_convert.batch` with 1–32 items containing unique `id`, `profile`, workspace-relative `input`, unique `outputStem`, and an exact `layer` for vector items only. Also supply a new workspace-relative `outputDir`, `lossPolicy: reject` and `failurePolicy: atomic_batch`. Parent directories must already exist. Arbitrary drivers, command options, CRS assignment and reprojection are unavailable.
+
+Vector conversion requires one nonempty layer, explicit WGS84 longitude/latitude CRS, valid 2D geometry and safe scalar attributes with preserved FIDs. GeoJSON foreign members, duplicate keys, coercions, missing properties and unsupported field/container declarations are refused. Raster conversion requires finite north-up transforms, one to 32 bands and Byte/UInt16/Int16/Float32 common samples/NoData. NaN samples are checked byte-for-byte; nonfinite NoData is refused. Unrepresented metadata, custom ENVI dataset descriptions, custom masks, overviews, palettes, unsupported sidecars and active database journals are refused. Only SQLite-verified RTree virtual tables and their three shadow tables are accepted; disguised ancillary business tables are refused. Grayscale drivers can normalize Undefined/Gray interpretation; receipts record source/output `colorInterpretation` for every band, include the `color_interpretation` check and declare `grayscale_interpretation_normalization` only when it occurs. Samples, masks and NoData are unchanged by this display interpretation normalization.
+
+-----
+
+<a id="understand-the-implementation"></a>
+## Understand the implementation
+
+<details>
+<summary>Implementation internals — click to expand</summary>
+
+The native executor supplies the authenticated Session, call ID and cancellation signal. The existing local subprocess service launches a fixed isolated Python worker with private HOME/temp/cache, disabled GDAL plugins/VRT and PROJ networking. Descriptor-based source snapshots and source rechecks precede publication. GDAL/OGR performs conversion; independent full feature/WKB/attribute or sample/mask read-back and semantic CRS comparison gate publication. Physical serialization may differ. Receipts also validate counts/hashes/paths, profile/metadata kind, empty losses, QC checks and the exact request/Session/call/runtime identity. Linux `renameat2(RENAME_NOREPLACE)` publishes the complete new directory without replacement. Interruption or unknown process/publication outcomes require inspection of `outputDir/receipt.json` before retry.
+
+| Source | Responsibility |
+|---|---|
+| [src/index.ts](src/index.ts) | Native registration and reversible lifecycle. |
+| [src/schema.ts](src/schema.ts) | Closed model arguments and receipt validation. |
+| [src/runner.ts](src/runner.ts) | Authenticated workspace, bounded subprocess and quiescence. |
+| [src/backend.py](src/backend.py) | Snapshots, fixed translation, QC and publication. |
+| [src/runtime.py](src/runtime.py) | Measured runtime identity and license inventory. |
+| [tests/test_backend.py](tests/test_backend.py) | Real GDAL semantic/refusal/public-data tests. |
+| [tests/native.test.mjs](tests/native.test.mjs) | Real native services, execution, denial, runtime drift and unload. |
+| [test-isolated.py](test-isolated.py) | Private host dependency assembly, build and C test. |
+
+The receipt identifies every source and generated dataset file by path, role, bytes and SHA256; it records runtime/driver identity, bounded metadata and full-content QC hashes. `receipt.json` is an accompanying manifest and does not recursively hash itself. `scientificValidation` remains `UNVERIFIED`. D0 denotes synthetic tests; D1 uses unmodified, hashed upstream fixtures with [source and license records](tests/data/public/sources.json); D2 real operational/scientific validation is unverified. The official GeoJSON point is a CRS-required refusal case; official `byte.tif` exercises both raster profiles.
+
+</details>
+
+-----
+
+<a id="further-exploration"></a>
+## Further Exploration
+
+- [Architecture](../../../docs/architecture.md) — native services and composition.
+- [Testing](../../../docs/testing.md) — evidence surfaces and snapshots.
+- [Subprocess provider](../../subprocess/subprocess-local/README.md) — managed local execution.
+- [Public fixture sources](tests/data/public/sources.json) — D1 hashes and license evidence.
+
+-----
+
+<a id="model-experience"></a>
+## Model Experience
+
+### Fixed-profile batch conversion
+
+#### What the model sees
+
+One tool schema and a bounded JSON receipt with paths, hashes, driver metadata and QC outcomes. Source data is not injected into context. Refusals carry actionable messages; interrupted/unknown outcomes require receipt inspection before retry.
+
+#### Token effect
+
+The schema adds fixed tool-definition tokens. Receipt size grows with items, fields and bands within configured caps; it excludes raw features and pixels. No token reduction is claimed.
+
+#### KV Cache effect
+
+The tool definition is stable for a mounted composition. Each distinct receipt changes subsequent transcript tokens. No KV-cache optimization is implemented.
+
+## Known Limitations and Deferred Work
+
+<a id="known-limitations-and-deferred-work"></a>
+
+This development candidate has the following limits.
+
+- Only Linux `/proc` and filesystem support for exclusive atomic directory publication are tested.
+- Only GDAL 3.11.5 and the four fixed profiles are validated; the complete system runtime must be separately deployed and verified.
+- Empty/null geometries, empty layers, rich metadata and unsupported types are rejected; scientific validity and D2 business data remain unverified.
+- GDAL configuration is not process confinement; OS-level deployment isolation remains necessary for untrusted files.
+- Snapshots are checked during reading and before/after publication; root/output paths are checked against pinned descriptors after commit. Arbitrary concurrent OS writers can still rename paths or modify sources after the last check; deployment must exclude concurrent namespace mutation. Detected post-commit changes return `RECOVERY_REQUIRED` and retain results for inspection at the pinned directory and receipt, without blind retry. The guarantee concerns the verified snapshot and cannot freeze sources.
+- Runtime redistribution/license approval is unresolved; the package has no production-ready runtime bundle.
+- Native C covers real registration/call/disposal with a real Session and execution carrier, not an LLM conversation replay or public profile launch.
+- Shared root manifest, lockfile, configuration catalog and corpus-wide snapshot/gates are outside this package-only candidate; Main owns integration and acceptance.
+
+<a id="dev-note"></a>
+### Dev Note
+
+<details>
+<summary>Working context for maintainers — click to expand</summary>
+
+The isolated verifier assembles only actual native peers under a supplied private host and records dependency versions and each build/test command. Use the same approved GDAL interpreter for Python tests and the host verifier. Keep generated artifacts, runtime inventories, dependency installs and caches outside the source tree. The source package does not launch an application.
+
+</details>

@@ -1,0 +1,51 @@
+/** Native fixed-profile GDAL conversion tool. @module */
+import type { Context } from '@deepseek-ai/cordis'
+import type {} from '@deepseek-ai/dsh-subprocess'
+import { defineTool } from '@deepseek-ai/dsh-tools'
+import z from '@deepseek-ai/schemastery'
+import { fileURLToPath } from 'node:url'
+import { Converter } from './runner.ts'
+import { parameterSchema, outputSpec } from './schema.ts'
+
+export const name = 'dsh-gis-io-convert'
+export const inject = ['subprocess', 'tools']
+export interface Config {
+  python: string
+  workspaceRoot: string
+  runtimeManifest: string
+  maxFileBytes: number
+  maxBatchBytes: number
+  maxFeatures: number
+  maxCells: number
+  maxOutputBytes: number
+  timeoutMs: number
+}
+
+
+export const Config: z<Config> = z.object({
+  python: z.string().required(), workspaceRoot: z.string().required(), runtimeManifest: z.string().required(),
+  maxFileBytes: z.number().required(), maxBatchBytes: z.number().required(),
+  maxFeatures: z.number().required(), maxCells: z.number().required(),
+  maxOutputBytes: z.number().required(), timeoutMs: z.number().required(),
+})
+
+/** @param ctx - native tool and subprocess services. @param config - explicit runtime, workspace and budgets. */
+export function apply(ctx: Context, config: Config): void {
+  const converter = new Converter(ctx, config, fileURLToPath(new URL('./backend.py', import.meta.url)))
+  const tool = defineTool({
+    name: 'gis_io_convert.batch',
+    description: 'Convert GeoJSON/GeoPackage or ENVI/GeoTIFF using four fixed GDAL profiles. Rejects unsupported/lossy state; publishes a new directory only after full read-back QC. Requires a workspace Session; scientific correctness remains unverified.',
+    parameters: parameterSchema,
+    output: { schema: outputSpec, render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }] },
+    async execute(args, exec) {
+      if (!exec.agent) throw Object.assign(new Error('WORKSPACE_REQUIRED: native Agent context is required'), { code: 'WORKSPACE_REQUIRED' })
+      return converter.convert(args, {
+        sessionId: exec.agent.id, cwd: exec.agent.session.header.cwd, callId: exec.callId, signal: exec.signal,
+      })
+    },
+  })
+  ctx.effect(() => {
+    const unregister = ctx.tools.register(tool)
+    return async () => { unregister(); await converter.dispose() }
+  })
+}
