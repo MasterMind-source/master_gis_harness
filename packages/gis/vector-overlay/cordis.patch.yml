@@ -1,0 +1,3 @@
+- id: gis-vector-overlay
+  name: '@deepseek-ai/dsh-gis-vector-overlay'
+  disabled: true

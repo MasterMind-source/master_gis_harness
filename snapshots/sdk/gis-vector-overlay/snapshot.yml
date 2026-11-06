@@ -1,0 +1,15 @@
+version: 1
+scenario: gis-vector-overlay
+profile: sdk-minimal
+composition: sdk-gis-vector-overlay
+recording: authored
+platform: posix
+header:
+  class: sdk-gis-vector-overlay
+  pin: true
+  systemPromptSource: sdk/minimal-image-compaction
+workspace:
+  final: true
+environment:
+  GIS_TASK_ID: snapshot-task
+  GIS_TASK_RUN_ID: snapshot-run

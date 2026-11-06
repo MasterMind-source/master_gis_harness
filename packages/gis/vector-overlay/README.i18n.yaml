@@ -1,0 +1,58 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/gis/vector-overlay/README.md
+/:
+  en: ff8ded1d1d623cda
+  zh: e384ac841694bcbc
+/deepseek-ai-dsh-gis-vector-overlay:
+  en: 0a626194c49d7b8e
+  zh: 99d762d4473bf784
+/deepseek-ai-dsh-gis-vector-overlay/summary:
+  en: 1ea77d1263fe0399
+  zh: f9ab3ff082d0d335
+/deepseek-ai-dsh-gis-vector-overlay/table-of-contents:
+  en: d152484eb41ac6b4
+  zh: d152484eb41ac6b4
+/deepseek-ai-dsh-gis-vector-overlay/use-this-package:
+  en: fbc0f71bb20362bb
+  zh: 12dfc0aac373a8d9
+/deepseek-ai-dsh-gis-vector-overlay/use-this-package/configuration:
+  en: c4db355da804fe2d
+  zh: 7305e06ecee440ac
+/deepseek-ai-dsh-gis-vector-overlay/use-this-package/tools-and-data-policy:
+  en: 2eb6fdf5081ce3ef
+  zh: bb0c5978cd57fbd1
+/deepseek-ai-dsh-gis-vector-overlay/use-this-package/controlled-runtime-installation:
+  en: 03906384293a6245
+  zh: b3edb25ae9cba920
+/deepseek-ai-dsh-gis-vector-overlay/understand-the-implementation:
+  en: 2b3aa8837c8778f6
+  zh: 4ec9379fe186f661
+/deepseek-ai-dsh-gis-vector-overlay/understand-the-implementation/verification:
+  en: f65d4445082ec7c8
+  zh: a3cd466878fbc1b4
+/deepseek-ai-dsh-gis-vector-overlay/further-exploration:
+  en: af79a1ecc5646ca2
+  zh: 073902afc237c042
+/deepseek-ai-dsh-gis-vector-overlay/model-experience:
+  en: 215e7ba838619b7b
+  zh: 215e7ba838619b7b
+/deepseek-ai-dsh-gis-vector-overlay/model-experience/polygon-overlay-tools:
+  en: 6a2720e5fe0dee3c
+  zh: 6a2720e5fe0dee3c
+/deepseek-ai-dsh-gis-vector-overlay/model-experience/polygon-overlay-tools/what-the-model-sees:
+  en: 5df8576389380ca4
+  zh: 3f1fa95534eb7c2c
+/deepseek-ai-dsh-gis-vector-overlay/model-experience/polygon-overlay-tools/token-effect:
+  en: f17d355775329271
+  zh: dc9a72c238d079ea
+/deepseek-ai-dsh-gis-vector-overlay/model-experience/polygon-overlay-tools/kv-cache-effect:
+  en: 175523fb683ae95d
+  zh: c0798b8da8df5b75
+/deepseek-ai-dsh-gis-vector-overlay/known-limitations-and-deferred-work:
+  en: 0029e84f45251630
+  zh: a290ba27cc97179b
+/deepseek-ai-dsh-gis-vector-overlay/known-limitations-and-deferred-work/dev-note:
+  en: 60d3f1b69eceef8f
+  zh: 05a99859a4972f5d
