@@ -1,7 +1,53 @@
-# GIS Spatial Database
+# GIS 空间数据库
 
-The plugin exposes only `gis_spatial_db.query` (`spatial_db.approved_dataset_query.v1`) for host-approved local GeoPackages. A deployment catalog maps opaque dataset/layer references to a fixed path, SHA-256 revision, Session IDs, integer primary key, and typed attribute whitelist; the model cannot grant access or provide paths, SQL, URIs, or host authorization. Each call hashes and copies the approved file into a private immutable snapshot, performs real GDAL/OGR admission and bounded SQLite read-only querying, and writes a new JSON artifact in the authenticated Session workspace.
+## 摘要
 
-Filters are fixed `eq`, `lt`, `lte`, `gt`, `gte`, `in`, and `is_null` operators with bound values. Results sort by the approved integer primary key and retain NULL and signed 64-bit integers as decimal strings. GPKG inputs with WAL/SHM/journal files, symlinks, unsupported SQLite objects, extensions, views, virtual tables, unknown tables, or changed hashes fail closed. Admission is limited to 16 MiB source, eight layers, 10,000 features, 4 MiB WKB per layer, and three seconds; query rows are limited to 500.
+通过一个固定的只读属性查询工具查询主机批准的本地 GeoPackage。工具返回类型化记录、来源身份及新建 JSON 成果，不接受模型提供的路径、SQL 或数据库连接。
 
-`gis-schema-clean` remains the sole `dataset.inspect` owner. `gis-ext-postgis` remains the internal PostGIS provider; this package does not add remote PostGIS execution. `mcp-geopackage-sql` is deferred and does not register a tool. Output artifacts are host-selected filenames in the authenticated workspace and are never overwritten. Scientific validity is `UNVERIFIED`; this implementation does not calculate spatial algorithms, query remote databases, support arbitrary SQL, or establish provider/OS isolation beyond the managed subprocess and configured host catalog. Deployments must provision the catalog and interpreter explicitly.
+## 目录
+
+- [部署](#部署)
+- [行为](#行为)
+- [已知限制与待办工作](#已知限制与待办工作)
+
+## 部署
+
+主机提供系统 Python/GDAL/OGR、bubblewrap、不可变部署目录、授权工作区根目录、数据源根目录及不超过 30 秒的超时配置。bubblewrap 无法启动隔离 Python 或 GPKG 驱动无法导入时，插件拒绝注册。仅支持 Linux。目录文件和数据集是受信任的部署输入；管理员修改目录会改变授权能力，不代表用户权限确认。
+
+```yaml
+- id: gis-spatial-db
+  name: '@deepseek-ai/dsh-gis-spatial-db'
+  config:
+    python: /usr/bin/python3
+    bubblewrap: /usr/bin/bwrap
+    catalog: /etc/gis-harness/spatial-db/catalog.json
+    workspaceRoot: /srv/gis/workspaces
+    runtimeRoot: /srv/gis/approved-data
+    timeoutMs: 30000
+```
+
+目录将数据集和图层引用映射到相对 `.gpkg` 路径、SHA-256、版本、获准的 Native Session ID、整数主键和列类型白名单。目录由管理员拥有，仅服务账户可读。主机必须安装兼容的 GDAL/OGR Python bindings、SQLite、PROJ 资源及 bubblewrap。Fedora 验证使用 Python 3.14.5、GDAL 3.11.5、bubblewrap 0.11.0；动态依赖使用系统 RPM 授权且不随包再分发。Python 和 GDAL RPM 分别报告 Python-2.0.1 与 MIT 许可；包元数据并非法律审查结论。
+
+## 行为
+
+公开工具为 `gis_spatial_db.query`；`gis-schema-clean` 仍是唯一 `dataset.inspect` 所有者，本插件不注册 PostGIS 或任意 SQL 工具。目录批准属于主机信任，不冒充 `dataset.inspect`，也不是模型授予的权限。一个受管 worker 在隔离的用户、挂载、网络、IPC 和 PID 命名空间内运行，不绑定主机根目录。worker 只能读取 `/usr`、获准数据源快照及 backend 文件，并写入私有暂存区。平台不受支持、沙箱缺失或 GDAL 不可用时，插件在工具注册前失败。
+
+主机以不跟随符号链接的目录描述符固定工作区和数据源，创建有大小限制的来源快照，并在运行前核对 SHA-256。`is_null` 不带 `value`；比较运算接收一个标量；`in` 接收 1 至 50 个标量。后端将值绑定到固定 SQLite 查询，以只读方式打开快照，并在发布前验证结果身份、类型、记录、QC 和成果哈希。输出必须是已认证 Session 工作区中的新 ASCII `.json` 文件，并以独占创建拒绝覆盖；失败时只删除本次创建的部分文件。取消或卸载会终止并等待受管进程后再清理暂存文件。
+
+结果保留 NULL，并将有符号 64 位整数表示为十进制字符串。结果按获批整数键排序，最多返回 500 行，并用额外一行判断是否截断。输出 schema 为闭合对象；动态记录及列键在发布前依据请求和获批目录验证。
+
+## 已知限制与待办工作
+
+- 当前实测 Fedora GDAL 进程需要 768 MiB 虚拟地址空间上限；256 MiB `RLIMIT_AS` 会阻止 `libgdal.so.37` 映射。真实隔离预检会导入 GDAL 并验证该上限。此值高于设计提议的 256 MiB，需部署审核；预检 worker 会报告 RSS。
+- 当前仅支持 Linux/bubblewrap。SELinux 策略集成、Fedora 版本支持策略、SBOM/许可证闭包、Windows 及科学/数值适用性尚未验证。
+- 沙箱只暴露只读 `/usr`，不暴露工作区、目录文件或其他 home 目录。执行暂存区和发布成果由主机分开管理。
+- PostGIS 仍归内部 `gis-ext-postgis` provider；此处不新增远端连接。`mcp-geopackage-sql` 仍延期。科学有效性为 `UNVERIFIED`。
+- 打包内容声明 DSH workspace 依赖，依赖解析需要 DSH workspace；未验证直接从公共 registry 安装。
+
+## 模型体验
+
+模型只能使用一个查询工具，接收有上限的结果及收据。DSH author-schema DSL 不支持 min/max/pattern 关键字，因此参数说明记录范围，运行时边界强制验证。不增加系统提示或隐蔽模型调用；返回记录使用正常工具结果上下文。
+
+## 部署例外
+
+此次 Linux 验证使用外部 Fedora RPM，而非模式 B 的完整随包依赖：Python 3.14.5-1.fc43（Python-2.0.1）、gdal-libs/python3-gdal 3.11.5-1.fc43（MIT）及 bubblewrap 0.11.0-2.fc43（LGPL-2.0-or-later）。此例外需明确部署批准，不代表可移植独立发行。`pnpm pack` 会规范化压缩包中的 workspace 版本，但未发布的 DSH 依赖版本阻止离线 npm 安装；gate 将精确压缩包生产文件解压至隔离 node_modules 投影并单独报告，不作为包管理器安装验收通过。

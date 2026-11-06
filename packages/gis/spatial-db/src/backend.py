@@ -252,10 +252,19 @@ def run(job):
 
 def main():
     '''Bound the isolated worker and emit only safe diagnostics on failure.'''
+    resource.setrlimit(resource.RLIMIT_AS, (768 * 1024**2, 768 * 1024**2))
+    resource.setrlimit(resource.RLIMIT_NPROC, (0, 0))
+    resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
     resource.setrlimit(resource.RLIMIT_CPU, (4, 4))
     resource.setrlimit(resource.RLIMIT_FSIZE, (16777216, 16777216))
     resource.setrlimit(resource.RLIMIT_NOFILE, (64, 64))
     try:
+        if sys.argv[1:] == ['--preflight']:
+            from osgeo import gdal, ogr, osr
+            require(gdal.GetDriverByName('GPKG') is not None, 'BACKEND_UNAVAILABLE')
+            srs = osr.SpatialReference(); srs.ImportFromEPSG(4326)
+            print(canonical({'ready': True, 'gdal': gdal.VersionInfo('RELEASE_NAME'), 'rssKiB': resource.getrusage(resource.RUSAGE_SELF).ru_maxrss, 'addressSpaceBytes': resource.getrlimit(resource.RLIMIT_AS)[0]}))
+            return
         raw = sys.stdin.buffer.read(1048577); require(len(raw) <= 1048576)
         job = json.loads(raw); value = run(job)
         text = canonical(value); require(len(text.encode()) <= 1048576, 'BUDGET_EXCEEDED')

@@ -1,7 +1,53 @@
 # GIS Spatial Database
 
-The plugin exposes only `gis_spatial_db.query` (`spatial_db.approved_dataset_query.v1`) for host-approved local GeoPackages. A deployment catalog maps opaque dataset/layer references to a fixed path, SHA-256 revision, Session IDs, integer primary key, and typed attribute whitelist; the model cannot grant access or provide paths, SQL, URIs, or host authorization. Each call hashes and copies the approved file into a private immutable snapshot, performs real GDAL/OGR admission and bounded SQLite read-only querying, and writes a new JSON artifact in the authenticated Session workspace.
+## Summary
 
-Filters are fixed `eq`, `lt`, `lte`, `gt`, `gte`, `in`, and `is_null` operators with bound values. Results sort by the approved integer primary key and retain NULL and signed 64-bit integers as decimal strings. GPKG inputs with WAL/SHM/journal files, symlinks, unsupported SQLite objects, extensions, views, virtual tables, unknown tables, or changed hashes fail closed. Admission is limited to 16 MiB source, eight layers, 10,000 features, 4 MiB WKB per layer, and three seconds; query rows are limited to 500.
+Query host-approved local GeoPackages through one fixed, read-only attribute-query tool. The tool returns typed rows, source identity and a new JSON artifact; it never accepts a path, SQL, or database connection from the model.
 
-`gis-schema-clean` remains the sole `dataset.inspect` owner. `gis-ext-postgis` remains the internal PostGIS provider; this package does not add remote PostGIS execution. `mcp-geopackage-sql` is deferred and does not register a tool. Output artifacts are host-selected filenames in the authenticated workspace and are never overwritten. Scientific validity is `UNVERIFIED`; this implementation does not calculate spatial algorithms, query remote databases, support arbitrary SQL, or establish provider/OS isolation beyond the managed subprocess and configured host catalog. Deployments must provision the catalog and interpreter explicitly.
+## Table of Contents
+
+- [Deployment](#deployment)
+- [Behavior](#behavior)
+- [Known Limitations and Deferred Work](#known-limitations-and-deferred-work)
+
+## Deployment
+
+The host supplies absolute paths to system Python with GDAL/OGR, bubblewrap, an immutable deployment catalog, the authorized workspace root, a source root, and a timeout no greater than 30 seconds. The plugin refuses registration unless bubblewrap can start isolated Python and the GPKG driver imports. Linux is required. Catalog files and source datasets are trusted deployment inputs; changes to the catalog are administrator-authorized capability changes, not user permission prompts.
+
+```yaml
+- id: gis-spatial-db
+  name: '@deepseek-ai/dsh-gis-spatial-db'
+  config:
+    python: /usr/bin/python3
+    bubblewrap: /usr/bin/bwrap
+    catalog: /etc/gis-harness/spatial-db/catalog.json
+    workspaceRoot: /srv/gis/workspaces
+    runtimeRoot: /srv/gis/approved-data
+    timeoutMs: 30000
+```
+
+The catalog maps dataset and layer references to a relative `.gpkg` path, SHA-256, revision, authorized Native Session IDs, integer primary key, and typed column allowlist. Keep it administrator-owned and readable only by the service account. The host must provision compatible GDAL/OGR Python bindings, SQLite, PROJ resources and bubblewrap. Fedora verification used Python 3.14.5, GDAL 3.11.5, bubblewrap 0.11.0; dynamic dependencies follow system RPM licensing and are not bundled or redistributed. Python and GDAL RPMs report Python-2.0.1 and MIT package licenses, respectively; this is package metadata, not legal clearance.
+
+## Behavior
+
+The published tool is `gis_spatial_db.query`; `gis-schema-clean` remains the sole `dataset.inspect` owner, and this plugin does not register a PostGIS or arbitrary-SQL tool. Catalog approval is host trust, not an impersonation of `dataset.inspect` or a model-granted permission. One managed worker runs in isolated user, mount, network, IPC and PID namespaces with no host root bind. It sees read-only `/usr`, a read-only approved-source snapshot, a read-only backend file and private writable staging. Unsupported platforms and missing sandbox or GDAL dependencies fail before tool registration.
+
+The host pins workspace and source directory descriptors without following symlinks, snapshots a bounded source, and verifies its SHA-256 before execution. `is_null` omits `value`; comparisons take one scalar; `in` takes 1–50 scalars. The backend binds values to a fixed SQLite query, opens the snapshot read-only, and validates result identity, types, rows, QC and artifact hash before publishing. Output filenames are new ASCII `.json` names in the authenticated Session workspace and use exclusive creation; failure removes only a partial file created by that call. Cancellation and disposal terminate and join the managed process before staging cleanup.
+
+Output rows retain NULL and represent signed 64-bit integers as decimal strings. Results sort by the approved integer key, return at most 500 rows, and mark truncation using one extra row. The output schema is closed; dynamic row and column keys are checked against the request and approved catalog before publication.
+
+## Known Limitations and Deferred Work
+
+- The current GDAL process requires a 768 MiB virtual-address-space ceiling on the measured Fedora build: a 256 MiB `RLIMIT_AS` prevents `libgdal.so.37` from mapping. A real isolated preflight imports GDAL and verifies the configured ceiling. This exceeds the design's proposed 256 MiB budget and requires deployment review; RSS during preflight is reported by the worker.
+- This is Linux/bubblewrap-only. SELinux policy integration, Fedora release support policy, SBOM/license closure, Windows, and scientific/numeric suitability are unverified.
+- The sandbox exposes read-only `/usr`, not the workspace, catalog or other home directories. Temporary execution and published output remain separate host-owned stages.
+- PostGIS remains with the internal `gis-ext-postgis` provider; no remote connection is introduced here. `mcp-geopackage-sql` remains deferred. Scientific validity is `UNVERIFIED`.
+- The pack contains DSH workspace dependency declarations and requires a DSH workspace for dependency resolution; direct public-registry installation is not verified.
+
+## Model Experience
+
+The model sees one query tool and bounded rows with a receipt. Input patterns and bounds are documented on parameters and enforced at the runtime boundary because the DSH author-schema DSL has no min/max/pattern keywords. No additional system prompt or hidden model call is added; returned rows consume normal tool-result context.
+
+## Deployment exception
+
+This Linux evaluation uses external Fedora RPMs instead of mode B's bundled dependency closure: Python 3.14.5-1.fc43 (Python-2.0.1), gdal-libs/python3-gdal 3.11.5-1.fc43 (MIT), and bubblewrap 0.11.0-2.fc43 (LGPL-2.0-or-later). This exception requires explicit deployment approval and is not a portable, self-contained release. `pnpm pack` normalizes workspace ranges in the packed manifest, but unpublished DSH dependency versions prevent an offline npm installation; the gate extracts exact tarball production files into an isolated node_modules projection and reports this separately, not as package-manager install acceptance.
