@@ -1,0 +1,16 @@
+{
+  "sourceOperation": "+proj=utm +zone=32",
+  "sourceInput": [
+    12,
+    56
+  ],
+  "expected": [
+    687071.43910944,
+    6210141.32674801
+  ],
+  "zone54Input": [
+    144,
+    56
+  ],
+  "adaptation": "Shift longitude +132 degrees: equal longitude difference to zone central meridian; WGS84 ellipsoid and scale unchanged. Drop Z/epoch because plugin is strictly 2D."
+}

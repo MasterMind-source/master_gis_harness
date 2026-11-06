@@ -1,0 +1,39 @@
+{
+  "retrieved": "2026-11-06",
+  "D1": {
+    "publisher": "OSGeo PROJ 9.6.2",
+    "url": "https://raw.githubusercontent.com/OSGeo/PROJ/9.6.2/test/gie/builtins.gie",
+    "upstreamSha256": "38d96a74fa75280bb27329148ad6fd8825b8c1f38b6a9d667daa70e227dce804",
+    "license": "MIT-style; upstream notice included as PROJ-COPYING",
+    "subset": "UTM zone32 accept/expect at lines 7590-7593; numerical symmetry adapted to zone54",
+    "purpose": "official numeric regression sample, not independent geodetic truth",
+    "noticeAdjustment": "PROJ-COPYING removes one trailing space from the upstream notice; notice wording is unchanged."
+  },
+  "D2": {
+    "publisher": "Natural Earth",
+    "url": "https://raw.githubusercontent.com/nvkelso/natural-earth-vector/master/geojson/ne_110m_populated_places.geojson",
+    "upstreamSha256": "a86028b083182b68c7620fc6e1a8a47ee547cb9cd2fb62ccbb78bea786440899",
+    "license": "Public domain per https://www.naturalearthdata.com/about/terms-of-use/ (checked 2026-11-06)",
+    "subset": "Tokyo point, all original properties; convert to GPKG in test; no change to coordinate values",
+    "purpose": "real generalized populated-place data; not survey coordinates or measured control monuments"
+  },
+  "D0": {
+    "generator": "tests/fixture.py",
+    "license": "CC0-1.0 for generated synthetic data",
+    "purpose": "six geometry families, holes, multipart, duplicate geometries, unicode/null attributes and invalid cases; not D1/D2 or field truth"
+  },
+  "files": {
+    "PROJ-COPYING": {
+      "sha256": "3951e271565c53556e85caa8e027eac9b05af87a9af0eb8e205cd2a452fa1076",
+      "bytes": 1783
+    },
+    "D1-proj-utm.json": {
+      "sha256": "2189785faef41d2404e9689929af659738741dc1123a9c41d32d22ca0e0d68b8",
+      "bytes": 371
+    },
+    "D2-tokyo.geojson": {
+      "sha256": "db2bc25e519e9800376e7de30bc8fd112298c706fa93d9099b588e9c3ea09c69",
+      "bytes": 4236
+    }
+  }
+}

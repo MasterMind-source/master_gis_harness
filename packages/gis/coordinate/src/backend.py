@@ -1,0 +1,271 @@
+"""Fixed bounded OGR/OSR backend. Invoked in isolated Python by the native Host."""
+import ctypes as C
+import ctypes.util
+import hashlib
+import json
+import math
+import os
+from pathlib import Path
+import sqlite3
+import sys
+from osgeo import gdal, ogr, osr
+
+gdal.UseExceptions()
+ogr.UseExceptions()
+osr.UseExceptions()
+# The option is a comma-separated library list, not a boolean. Empty disables inherited loads.
+gdal.SetConfigOption('OGR_SQLITE_LOAD_EXTENSIONS', '')
+gdal.SetConfigOption('GDAL_PAM_ENABLED', 'NO')
+gdal.SetConfigOption('PROJ_NETWORK', 'OFF')
+os.environ['PROJ_NETWORK'] = 'OFF'
+os.environ.pop('PROJ_AUX_DB', None)
+osr.SetPROJEnableNetwork(False)
+
+
+def fail(code, text):
+    raise ValueError(code + ': ' + text)
+
+
+def srs(code):
+    s = osr.SpatialReference()
+    s.ImportFromEPSG(int(code.split(':')[1]))
+    s.SetAxisMappingStrategy(osr.OAMS_TRADITIONAL_GIS_ORDER)
+    return s
+
+
+def check_pair(source, target):
+    if source == target or {source, target} != {'EPSG:4326', 'EPSG:32654'}:
+        fail('UNSUPPORTED_CRS', 'Only reciprocal EPSG:4326/EPSG:32654 is supported')
+
+
+def validate_point(p, code):
+    if not isinstance(p, (list, tuple)) or len(p) != 2 or any(type(v) not in (int, float) or not math.isfinite(v) for v in p):
+        fail('INVALID_ARGUMENT', 'Exactly two finite numeric coordinates required')
+    x, y = p
+    if code == 'EPSG:4326':
+        valid = -180 <= x <= 180 and -90 <= y <= 90
+    else:
+        valid = 100000 <= x <= 900000 and 0 <= y <= 9400000
+    if not valid:
+        fail('RANGE', 'Coordinates outside bounded CRS range')
+
+
+def operation(source, target, database):
+    """Select a real normalized PROJ operation and pin that pipeline into OSR."""
+    check_pair(source, target)
+    db = Path(database)
+    if not db.is_absolute() or db.name != 'proj.db' or not db.is_file():
+        fail('OPERATION_UNVERIFIED', 'Explicit installed proj.db required')
+    osr.SetPROJSearchPaths([str(db.parent)])
+    p = C.CDLL(ctypes.util.find_library('proj'))
+    declarations = {
+        'proj_context_create': (C.c_void_p, []),
+        'proj_context_destroy': (None, [C.c_void_p]),
+        'proj_context_set_enable_network': (C.c_int, [C.c_void_p, C.c_int]),
+        'proj_context_set_search_paths': (None, [C.c_void_p, C.c_int, C.POINTER(C.c_char_p)]),
+        'proj_context_set_database_path': (C.c_int, [C.c_void_p, C.c_char_p, C.c_void_p, C.c_void_p]),
+        'proj_create_crs_to_crs': (C.c_void_p, [C.c_void_p, C.c_char_p, C.c_char_p, C.c_void_p]),
+        'proj_normalize_for_visualization': (C.c_void_p, [C.c_void_p, C.c_void_p]),
+        'proj_get_name': (C.c_char_p, [C.c_void_p]),
+        'proj_as_proj_string': (C.c_char_p, [C.c_void_p, C.c_void_p, C.c_int, C.c_void_p]),
+        'proj_coordoperation_has_ballpark_transformation': (C.c_int, [C.c_void_p, C.c_void_p]),
+        'proj_coordoperation_get_grid_used_count': (C.c_int, [C.c_void_p, C.c_void_p]),
+        'proj_coordoperation_get_accuracy': (C.c_double, [C.c_void_p, C.c_void_p]),
+        'proj_destroy': (None, [C.c_void_p]),
+    }
+    for name, (restype, argtypes) in declarations.items():
+        f = getattr(p, name)
+        f.restype, f.argtypes = restype, argtypes
+    ctx = p.proj_context_create()
+    raw = normalized = None
+    try:
+        p.proj_context_set_enable_network(ctx, 0)
+        paths = (C.c_char_p * 1)(os.fsencode(db.parent))
+        p.proj_context_set_search_paths(ctx, 1, paths)
+        if not p.proj_context_set_database_path(ctx, os.fsencode(db), None, None):
+            fail('OPERATION_UNVERIFIED', 'PROJ database cannot be opened')
+        raw = p.proj_create_crs_to_crs(ctx, source.encode(), target.encode(), None)
+        if not raw:
+            fail('OPERATION_UNVERIFIED', 'PROJ operation unavailable')
+        normalized = p.proj_normalize_for_visualization(ctx, raw)
+        if not normalized:
+            fail('OPERATION_UNVERIFIED', 'Traditional xy operation unavailable')
+        if p.proj_coordoperation_has_ballpark_transformation(ctx, normalized):
+            fail('OPERATION_UNVERIFIED', 'Ballpark operation forbidden')
+        if p.proj_coordoperation_get_grid_used_count(ctx, normalized) != 0:
+            fail('MISSING_GRID', 'External grids forbidden by this profile')
+        name, pipeline = p.proj_get_name(normalized), p.proj_as_proj_string(ctx, raw, 0, None)
+        if not name or not pipeline:
+            fail('OPERATION_UNVERIFIED', 'Operation name/pipeline unavailable')
+        accuracy = p.proj_coordoperation_get_accuracy(ctx, normalized)
+        version = '.'.join(map(str, [osr.GetPROJVersionMajor(), osr.GetPROJVersionMinor(), osr.GetPROJVersionMicro()]))
+        with sqlite3.connect(db.as_uri() + '?mode=ro', uri=True) as conn:
+            metadata = dict(conn.execute('SELECT key,value FROM metadata'))
+        receipt = {'name': name.decode(), 'pipeline': pipeline.decode(), 'backend': 'GDAL/OGR/OSR + PROJ',
+                   'backendVersion': gdal.VersionInfo('RELEASE_NAME'), 'projVersion': version,
+                   'axisOrder': 'traditional_xy', 'pipelineAxisOrder': 'authority; OSR applies traditional_xy mapping',
+                   'databaseIdentity': 'sha256:' + hashlib.sha256(db.read_bytes()).hexdigest(),
+                   'databaseMetadata': metadata, 'grids': [], 'networkEnabled': False, 'ballpark': False,
+                   'pythonVersion': sys.version.split()[0],
+                   'backendSha256': hashlib.sha256(Path(__file__).read_bytes()).hexdigest()}
+        opts = osr.CoordinateTransformationOptions()
+        opts.SetBallparkAllowed(False)
+        opts.SetOnlyBest(True)
+        opts.SetOperation(pipeline.decode())
+        tr = osr.CreateCoordinateTransformation(srs(source), srs(target), opts)
+        if tr is None:
+            fail('OPERATION_UNVERIFIED', 'OSR refused selected operation')
+        return tr, receipt, None if accuracy < 0 else accuracy
+    finally:
+        if normalized:
+            p.proj_destroy(normalized)
+        if raw:
+            p.proj_destroy(raw)
+        p.proj_context_destroy(ctx)
+
+
+def vertices(g):
+    result = [g.GetPoint(i)[:2] for i in range(g.GetPointCount())]
+    for i in range(g.GetGeometryCount()):
+        result.extend(vertices(g.GetGeometryRef(i)))
+    return result
+
+
+def structure(g):
+    return (g.GetGeometryType(), g.GetPointCount(), tuple(structure(g.GetGeometryRef(i)) for i in range(g.GetGeometryCount())))
+
+
+def load(path, name):
+    ds = gdal.OpenEx(path, gdal.OF_VECTOR | gdal.OF_READONLY, allowed_drivers=['GPKG'])
+    layer = ds.GetLayerByName(name)
+    if layer is None:
+        fail('LAYER', 'Explicit layer missing')
+    s = layer.GetSpatialRef()
+    if s is None or s.GetAuthorityName(None) != 'EPSG' or s.GetAuthorityCode(None) not in ('4326', '32654'):
+        fail('CRS', 'Actual source layer must identify supported EPSG CRS')
+    code = 'EPSG:' + s.GetAuthorityCode(None)
+    if not s.IsSame(srs(code)):
+        fail('CRS', 'Source definition conflicts with EPSG identity')
+    count = layer.GetFeatureCount()
+    if not 1 <= count <= 10000:
+        fail('COUNT', 'Require 1..10000 features')
+    definition = layer.GetLayerDefn()
+    fields = [(definition.GetFieldDefn(i).GetName(), definition.GetFieldDefn(i).GetType(),
+               definition.GetFieldDefn(i).GetSubType(), definition.GetFieldDefn(i).GetWidth(),
+               definition.GetFieldDefn(i).GetPrecision()) for i in range(definition.GetFieldCount())]
+    rows, size = [], 0
+    for feature in layer:
+        g = feature.GetGeometryRef()
+        if g is None or g.IsEmpty() or g.Is3D() or g.IsMeasured() or not g.IsValid():
+            fail('GEOMETRY', 'Valid nonempty 2D unmeasured geometry required')
+        if ogr.GT_Flatten(g.GetGeometryType()) not in (ogr.wkbPoint, ogr.wkbLineString, ogr.wkbPolygon,
+                                                     ogr.wkbMultiPoint, ogr.wkbMultiLineString, ogr.wkbMultiPolygon):
+            fail('GEOMETRY', 'Unsupported geometry type')
+        size += g.WkbSize()
+        if size > 4000000:
+            fail('GEOMETRY', 'WKB total exceeds 4000000 bytes')
+        for point in vertices(g):
+            validate_point(point, code)
+        rows.append((g.Clone(), [feature.GetField(i) for i in range(feature.GetFieldCount())]))
+    if len(rows) != count:
+        fail('COUNT', 'Actual row count differs')
+    return ds, layer, code, fields, rows
+
+
+def vector(q):
+    source, layer, target = q['input'], q['layer'], q['targetCrs']
+    ds, original, code, fields, rows = load(source, layer)
+    tr, op, accuracy = operation(code, target, q['database'])
+    expected = []
+    for g, attrs in rows:
+        g = g.Clone()
+        if g.Transform(tr) != 0:
+            fail('CRS', 'Transformation failed')
+        for point in vertices(g):
+            validate_point(point, target)
+        if not g.IsValid():
+            fail('GEOMETRY', 'Transformation produced invalid geometry')
+        expected.append((g, attrs))
+    if q['mode'] == 'vector':
+        out = ogr.GetDriverByName('GPKG').CreateDataSource(q['output'])
+        dest = out.CreateLayer('reproject', srs(target), original.GetGeomType())
+        for i in range(original.GetLayerDefn().GetFieldCount()):
+            if dest.CreateField(original.GetLayerDefn().GetFieldDefn(i)) != 0:
+                fail('OUTPUT', 'Field creation failed')
+        for g, attrs in expected:
+            f = ogr.Feature(dest.GetLayerDefn())
+            for i, value in enumerate(attrs):
+                if value is None:
+                    f.SetFieldNull(i)
+                elif isinstance(value, (bytes, bytearray)):
+                    f.SetFieldBinaryFromHexString(i, bytes(value).hex())
+                elif isinstance(value, list):
+                    fail('ATTRIBUTE', 'List-valued fields are not losslessly supported')
+                else:
+                    f.SetField(i, value)
+            f.SetGeometry(g)
+            if dest.CreateFeature(f) != 0:
+                fail('OUTPUT', 'Feature creation failed')
+        dest, out = None, None
+    outds, dest, actual_code, actual_fields, actual = load(q['output'], 'reproject')
+    if actual_code != target or fields != actual_fields or len(actual) != len(expected):
+        fail('QC_FAILED', 'CRS, fields or feature count mismatch')
+    tolerance, maximum = (1e-8 if target == 'EPSG:4326' else .001), 0.0
+    remaining = list(actual)
+    for g, attrs in expected:
+        match = None
+        for i, (other, values) in enumerate(remaining):
+            if attrs != values or structure(g) != structure(other):
+                continue
+            error = max((math.hypot(a[0]-b[0], a[1]-b[1]) for a,b in zip(vertices(g), vertices(other))), default=0)
+            if math.isfinite(error) and error <= tolerance:
+                match, maximum = i, max(maximum, error)
+                break
+        if match is None:
+            fail('QC_FAILED', 'Geometry/attributes not matched one-to-one')
+        remaining.pop(match)
+    return {'source': {'crs': code, 'featureCount': len(rows), 'fields': [[v[0], ogr.GetFieldTypeName(v[1])] for v in fields],
+                       'geometryType': ogr.GeometryTypeToName(original.GetGeomType()), 'coordinateUnit': 'degree' if code == 'EPSG:4326' else 'metre'},
+            'operation': op, 'accuracyMetres': accuracy,
+            'qc': {'passed': True, 'method': 'OSR traditional GIS axis order coordinate transform; per-vertex comparison; one-to-one full attribute/structure multiset',
+                   'featureCount': len(actual), 'inputFeatureCount': len(rows), 'completeInputChecked': True,
+                   'uniqueInputRows': True, 'empty': False, 'fieldsPreserved': True, 'validGeometry': True,
+                   'maxError': maximum, 'tolerance': tolerance, 'extent': list(dest.GetExtent()),
+                   'crs': target, 'coordinateUnit': 'degree' if target == 'EPSG:4326' else 'metre'}}
+
+
+def points(q):
+    if set(q) != {'mode','database','sourceCrs','targetCrs','axisOrder','points'} or q['axisOrder'] != 'traditional_xy':
+        fail('INVALID_ARGUMENT', 'Strict traditional_xy request required')
+    if not isinstance(q['points'], list) or not 1 <= len(q['points']) <= 1000:
+        fail('INVALID_ARGUMENT', 'Require 1..1000 points')
+    tr, op, accuracy = operation(q['sourceCrs'], q['targetCrs'], q['database'])
+    result = []
+    for p in q['points']:
+        validate_point(p, q['sourceCrs'])
+        v = list(tr.TransformPoint(*p)[:2])
+        validate_point(v, q['targetCrs'])
+        result.append(v)
+    return {'ok': True, 'points': result, 'sourceCrs': q['sourceCrs'], 'targetCrs': q['targetCrs'],
+            'axisOrder': 'traditional_xy', 'sourceUnit': 'degree' if q['sourceCrs'] == 'EPSG:4326' else 'metre',
+            'targetUnit': 'degree' if q['targetCrs'] == 'EPSG:4326' else 'metre', 'operation': op,
+            'accuracyMetres': accuracy, 'qc': {'passed': True, 'maxError': 0, 'tolerance': 0,
+            'numericErrorEvaluated': False,
+            'method': 'finite/range checks only; maxError=0 and tolerance=0 are placeholders, not measured numeric error or accuracy'},
+            'scientificStatus': 'UNVERIFIED'}
+
+
+def main():
+    q = json.load(sys.stdin)
+    result = points(q) if q['mode'] == 'points' else vector(q)
+    print(json.dumps(result, allow_nan=False))
+
+
+if __name__ == '__main__':
+    try:
+        main()
+    except Exception as error:
+        text = str(error)
+        print(json.dumps({'error': {'code': text.split(':',1)[0] if ':' in text else 'NOT_READY',
+                                   'message': text[:1000], 'retryable': False}}))
+        sys.exit(1)
