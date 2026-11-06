@@ -89,3 +89,40 @@ def test_cli_error_is_structured_without_absolute_path(q):
     q['input']='/private/does-not-exist.gpkg';q['mode']='validate';q['schema']={}
     p=subprocess.run(['/home/master/.local/bin/python3','-I','-B',str(Path(b.__file__))],input=json.dumps(q),text=True,capture_output=True)
     assert p.returncode==1;error=json.loads(p.stdout)['error'];assert error['code']=='FORMAT';assert '/private' not in error['message']
+
+def test_quarantine_counts_attempts_before_later_conversion_failure(q):
+    before=Path(q['input']).read_bytes()
+    q.update(fieldMap=[dict(source='label',target='text',type='string',nullable=True),dict(source='numeric',target='number',type='integer',nullable=False),dict(source='day',target='day',type='date',nullable=False)],valueRules=[dict(field='text',operation='trim',trim=True),dict(field='text',operation='map_null',nullTokens=['NA']),dict(field='day',operation='replace_value',**{'from':'2024-02-29','to':'2024-02-29'})],onInvalid='quarantine')
+    result=b.clean(q);r=result['report']
+    assert 'quarantined' in r['counterScope']
+    assert r['converted']==2 and r['quarantined']==1
+    assert r['fields']['text']==dict(source='label',type='string',attempted=3,unattempted=0,passed=3,failed=0,nulls=2,changed=2,converted=2,nullified=1)
+    assert r['fields']['number']['passed']==2 and r['fields']['number']['failed']==1
+    assert r['fields']['day']['attempted']==2 and r['fields']['day']['unattempted']==1
+    assert r['rules'][0]['changed']==1 and r['rules'][0]['passed']==3
+    assert r['rules'][1]['nullified']==1 and r['nullified']==1
+    assert r['rules'][2]['unattempted']==1
+    for c in [*r['fields'].values(),*r['rules']]:
+        assert c['attempted']==c['passed']+c['failed']
+        assert c['attempted']+c['unattempted']==3
+    ds=ogr.Open(q['output']);source=ogr.Open(q['input']);f=ds.GetLayerByName('quarantine').GetNextFeature();original=source.GetLayerByName('features').GetFeature(f.GetFID())
+    assert f.items()==original.items() and bytes(f.GetGeometryRef().ExportToWkb())==bytes(original.GetGeometryRef().ExportToWkb())
+    assert Path(q['input']).read_bytes()==before
+    q['mode']='qc';assert b.clean(q)['qc']['readbackPassed']
+
+def test_failed_rule_counts_attempts_and_skips_remaining_operations(q):
+    before=Path(q['input']).read_bytes()
+    q.update(fieldMap=[dict(source='label',target='text',type='string',nullable=True),dict(source='number',target='number',type='integer',nullable=False),dict(source='day',target='day',type='date',nullable=False)],valueRules=[dict(field='text',operation='trim',trim=True),dict(field='number',operation='trim',trim=True),dict(field='number',operation='replace_value',**{'from':1,'to':1}),dict(field='day',operation='trim',trim=True)],onInvalid='quarantine')
+    result=b.clean(q);r=result['report']
+    assert r['converted']==0 and r['quarantined']==3
+    assert r['fields']['text']['passed']==3 and r['fields']['text']['changed']==1
+    assert r['fields']['number']['attempted']==3 and r['fields']['number']['failed']==3
+    assert r['fields']['day']['unattempted']==3
+    assert r['rules'][0]['passed']==3 and r['rules'][0]['changed']==1
+    assert r['rules'][1]['attempted']==3 and r['rules'][1]['failed']==3 and r['rules'][1]['passed']==0
+    assert r['rules'][2]['unattempted']==3 and r['rules'][3]['unattempted']==3
+    ds=ogr.Open(q['output']);source=ogr.Open(q['input']);quarantine=ds.GetLayerByName('quarantine')
+    for f in source.GetLayerByName('features'):
+        other=quarantine.GetNextFeature();assert other.GetFID()==f.GetFID();assert other.items()==f.items();assert bytes(other.GetGeometryRef().ExportToWkb())==bytes(f.GetGeometryRef().ExportToWkb())
+    assert quarantine.GetNextFeature() is None and Path(q['input']).read_bytes()==before
+    q['mode']='qc';assert b.clean(q)['qc']['readbackPassed']

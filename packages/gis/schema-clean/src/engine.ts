@@ -109,7 +109,7 @@ export class SchemaCleanEngine {
     await this.directory(dirname(full))
     return full
   }
-  private async snapshot(root: string, value: string): Promise<{ bytes: Buffer; path: string }> {
+  private async snapshot(root: string, value: string, maxBytes: number): Promise<{ bytes: Buffer; path: string }> {
     const path = await this.path(root, value)
     for (const suffix of ['-wal', '-shm', '-journal']) {
       try { await lstat(path + suffix); fail('INPUT_BUSY', 'Close GeoPackage writers before execution') }
@@ -118,7 +118,7 @@ export class SchemaCleanEngine {
     const held = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
     try {
       const before = await held.stat()
-      if (!before.isFile() || before.size < 1 || before.size > this.config.maxFileBytes) fail('LIMIT', 'Input must be a nonempty regular file within the configured byte budget')
+      if (!before.isFile() || before.size < 1 || before.size > maxBytes) fail('LIMIT', 'Snapshot must be a nonempty regular file within its configured byte budget')
       if (await realpath(`/proc/self/fd/${held.fd}`) !== path) fail('PATH_CHANGED', 'Input directory changed')
       const bytes = Buffer.alloc(before.size)
       let offset = 0
@@ -164,7 +164,7 @@ export class SchemaCleanEngine {
    * Validate a private snapshot or clean attributes and publish after complete readback.
    * @param args - closed JSON parameters.
    * @param exec - Host-issued Session root, identities and cancellation.
-   * @returns compatible native result with input/output hashes and operation receipt.
+   * @returns native receipt with explicit parameters, versions, execution identity and input/output hashes.
    */
   private async operationCall(args: ObjectValue, exec: ExecutionContext, cleaning: boolean): Promise<ObjectValue> {
     return this.execute(exec, async (root, signal) => {
@@ -172,7 +172,7 @@ export class SchemaCleanEngine {
       const required = cleaning ? ['input','layer','output','fieldMap','valueRules','onInvalid'] : ['input','layer','schema']
       if (!required.every(key => key in args) || Object.keys(args).some(key => !required.includes(key) && !(cleaning && key === 'outputLayer')) || JSON.stringify(args).length > 131072) fail('SCHEMA', 'Strict bounded tool parameters required')
       if (typeof args.input !== 'string' || cleaning && typeof args.output !== 'string') fail('PATH', 'Relative input and output required')
-      const started = new Date().toISOString(), source = await this.snapshot(root, args.input)
+      const started = new Date().toISOString(), source = await this.snapshot(root, args.input, this.config.maxFileBytes)
       if (source.bytes.length > this.config.maxFileBytes) fail('LIMIT', 'Input byte budget exceeded')
       const outputValue = cleaning ? args.output as string : undefined
       const output = outputValue ? await this.path(root, outputValue, true) : undefined, cleanupWarnings: string[] = []
@@ -232,22 +232,25 @@ export class SchemaCleanEngine {
         }
         if (!cleaning) {
           if (facts.success !== true || facts.tool !== 'dataset.schema_validate' || !['passed','failed'].includes(String(facts.validationStatus))) fail('QC', 'Invalid validation result')
-          const current = await this.snapshot(root, args.input)
+          const current = await this.snapshot(root, args.input, this.config.maxFileBytes)
           if (hash(current.bytes) !== hash(source.bytes)) fail('INPUT_CHANGED', 'Source changed during validation')
           signal.throwIfAborted()
           return { ...facts, callId: exec.callId, sessionId: exec.sessionId,
-            source: { path: args.input, layer: args.layer, sha256: hash(source.bytes) }, cleanupWarnings, schemaVersion: 1 }
+            source: { path: args.input, layer: args.layer, sha256: hash(source.bytes) }, cleanupWarnings,
+            parameters: args, schemaVersion: 1, pluginVersion: '0.2.2-rc.1', toolVersion: '0.2.2-rc.1',
+            execution: { started, completed: new Date().toISOString(),
+              taskId: process.env.GIS_TASK_ID ?? null, runId: process.env.GIS_TASK_RUN_ID ?? null } }
         }
         if (!output || !outputValue) fail('PATH', 'Missing output')
         if (!owned.has('cleaned.gpkg')) fail('CLEANUP_OWNERSHIP', 'Backend supplied no creation identity; resources preserved')
-        const resultSnapshot = await this.snapshot(root, relative(root, result))
+        const resultSnapshot = await this.snapshot(root, relative(root, result), this.config.maxOutputBytes)
         publicationHash = hash(resultSnapshot.bytes)
         if (resultSnapshot.bytes.length > this.config.maxOutputBytes) fail('LIMIT', 'Output byte budget exceeded')
         await (await createOwned('delivery.gpkg', resultSnapshot.bytes)).close()
         const qcFacts = await this.run({ ...request, mode: 'qc', output: copy }, temporary, signal)
         const qc = childObject(qcFacts, 'qc')
         if (qc.readbackPassed !== true || qc.fieldSchemaMatches !== true || qc.featureCountMatches !== true || qc.geometryPreserved !== true) fail('QC_FAILED', 'Full OGR readback QC failed')
-        const current = await this.snapshot(root, args.input)
+        const current = await this.snapshot(root, args.input, this.config.maxFileBytes)
         if (hash(current.bytes) !== hash(source.bytes)) fail('INPUT_CHANGED', 'Source changed during execution; no output delivered')
         const heldDelivery = await open(copy, constants.O_RDONLY | constants.O_NOFOLLOW)
         delivery = heldDelivery
@@ -255,7 +258,7 @@ export class SchemaCleanEngine {
         if (!createdDelivery || identity.dev !== createdDelivery.dev || identity.ino !== createdDelivery.ino) fail('CLEANUP_OWNERSHIP', 'Delivery replaced after creation; resources preserved')
         const assertDelivery = async (path: string) => {
           const info = await lstat(path), held = await heldDelivery.stat()
-          if (!info.isFile() || info.isSymbolicLink() || info.dev !== identity.dev || info.ino !== identity.ino || held.size !== identity.size || held.mtimeMs !== identity.mtimeMs || hash((await this.snapshot(root, relative(root, path))).bytes) !== hash(resultSnapshot.bytes)) fail('OUTPUT_CHANGED', 'QC output changed')
+          if (!info.isFile() || info.isSymbolicLink() || info.dev !== identity.dev || info.ino !== identity.ino || held.size !== identity.size || held.mtimeMs !== identity.mtimeMs || hash((await this.snapshot(root, relative(root, path), this.config.maxOutputBytes)).bytes) !== hash(resultSnapshot.bytes)) fail('OUTPUT_CHANGED', 'QC output changed')
         }
         await this.path(root, outputValue, true)
         directory = await open(dirname(output), constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW)
@@ -269,13 +272,13 @@ export class SchemaCleanEngine {
         if (await realpath(pinned) !== dirname(output)) fail('PUBLICATION_UNKNOWN', 'Output directory moved during publication; verify destination before retry')
         await assertDelivery(output)
         signal.throwIfAborted()
-        const afterPublish = await this.snapshot(root, args.input)
+        const afterPublish = await this.snapshot(root, args.input, this.config.maxFileBytes)
         if (hash(afterPublish.bytes) !== hash(source.bytes)) fail('INPUT_CHANGED', 'Source changed during publication')
         if (facts.success !== true || facts.tool !== 'dataset.attributes.clean') fail('QC', 'Invalid cleaning result')
         return { ...facts, callId: exec.callId, sessionId: exec.sessionId, cleanupWarnings,
           input: { path: args.input, layer: args.layer, sha256: hash(source.bytes) },
           output: { ...childObject(facts, 'output'), path: outputValue, sha256: hash(resultSnapshot.bytes) },
-          parameters: args, qc, schemaVersion: 1, pluginVersion: '0.2.2-rc.1',
+          parameters: args, qc, schemaVersion: 1, pluginVersion: '0.2.2-rc.1', toolVersion: '0.2.2-rc.1',
           execution: { started, completed: new Date().toISOString(),
             taskId: process.env.GIS_TASK_ID ?? null, runId: process.env.GIS_TASK_RUN_ID ?? null },
         }

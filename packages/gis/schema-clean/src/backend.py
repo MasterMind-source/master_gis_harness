@@ -82,7 +82,7 @@ def geometry(f,ordinal):
     g=f.GetGeometryRef()
     if g is None or g.IsEmpty() or g.Is3D() or g.IsMeasured() or g.GetGeometryType() not in GEOMS.values():fail('SCHEMA',f'Feature {ordinal}: nonempty supported 2D geometry required')
     return bytes(g.ExportToWkb())
-def engine():return {'backend':'GDAL/OGR','gdal':gdal.VersionInfo('RELEASE_NAME'),'pythonVersion':sys.version.split()[0],'helperSha256':hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),'networkEnabled':False,'qgis':'not used'}
+def engine():return {'backend':'GDAL/OGR','gdal':gdal.VersionInfo('RELEASE_NAME'),'proj':'.'.join(str(v) for v in (osr.GetPROJVersionMajor(),osr.GetPROJVersionMinor(),osr.GetPROJVersionMicro())),'pythonVersion':sys.version.split()[0],'helperSha256':hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),'networkEnabled':False,'qgis':'not used'}
 def validate(q):
     ds,l,fs,count=load(q,q['input'],q['layer']);s=l.GetSpatialRef();schema=q['schema'];exact(schema,(),('geometryType','crs','requiredFields','valueRules'))
     findings=[];geof=[];lookup={f['name']:f for f in fs};required=schema.get('requiredFields',[]);rules=schema.get('valueRules',[])
@@ -161,27 +161,42 @@ def cleaning_plan(q,fs):
         else:fail('SCHEMA','Unsupported operation')
     return maps,rules
 def mapped(f,maps,rules,fs,ordinal,report=None):
-    vals=[];stats=[];fieldstats=[]
+    vals=[]
     for m in maps:
         index=next(i for i,s in enumerate(fs) if s['name']==m['source']);v=value(f,index,fs[index]['type']);original=v
         location='Feature '+str(ordinal)+', field '+m['target']
-        for i,r in enumerate(rules):
-            if r['field']!=m['target']:continue
-            old=v;op=r['operation']
-            if op in ('trim','change_case'):
-                if v is not None and type(v) is not str:fail('VALUE',location+', rule '+str(i)+': string required')
-                if v is not None:v=v.strip() if op=='trim' else v.lower() if r['caseMode']=='lower' else v.upper()
-            elif op=='replace_value' and same(v,r['from']):v=r['to']
-            elif op=='map_null' and type(v) is str and v in r['nullTokens']:v=None
-            stats.append((i,not same(old,v),v is None and old is not None))
-        try:v=convert(v,m['type'])
-        except Refusal:fail('VALUE',location+': lossless conversion failed')
-        if v is None and not m['nullable']:fail('VALUE',location+': null forbidden')
-        vals.append(v);fieldstats.append((m['target'],v is None,not same(original,v)))
-    if report is not None:
-        for target,null,converted in fieldstats:
-            c=report['fields'][target];c['passed']+=1;c['nulls']+=null;c['converted']+=converted
-        for i,changed,nullified in stats:report['rules'][i]['applied']+=1;report['rules'][i]['changed']+=changed;report['nullified']+=nullified
+        c=report['fields'][m['target']] if report is not None else None
+        if c is not None:c['attempted']+=1;c['unattempted']-=1
+        try:
+            for i,r in enumerate(rules):
+                if r['field']!=m['target']:continue
+                old=v;op=r['operation'];rc=report['rules'][i] if report is not None else None
+                if rc is not None:rc['attempted']+=1;rc['applied']+=1;rc['unattempted']-=1
+                try:
+                    if op in ('trim','change_case'):
+                        if v is not None and type(v) is not str:fail('VALUE',location+', rule '+str(i)+': string required')
+                        if v is not None:v=v.strip() if op=='trim' else v.lower() if r['caseMode']=='lower' else v.upper()
+                    elif op=='replace_value' and same(v,r['from']):v=r['to']
+                    elif op=='map_null' and type(v) is str and v in r['nullTokens']:v=None
+                except Refusal:
+                    if rc is not None:rc['failed']+=1
+                    raise
+                else:
+                    if rc is not None:
+                        rc['passed']+=1;rc['changed']+=not same(old,v);rc['nullified']+=v is None and old is not None
+                        report['nullified']+=v is None and old is not None
+            try:v=convert(v,m['type'])
+            except Refusal:fail('VALUE',location+': lossless conversion failed')
+            if v is None and not m['nullable']:fail('VALUE',location+': null forbidden')
+        except Refusal:
+            if c is not None:c['failed']+=1
+            raise
+        else:
+            vals.append(v)
+            if c is not None:c['passed']+=1
+        finally:
+            if c is not None:
+                c['nulls']+=v is None;c['changed']+=not same(original,v);c['converted']+=not same(original,v);c['nullified']+=v is None and original is not None
     return vals
 def write_feature(dest,g,vals):
     nf=ogr.Feature(dest.GetLayerDefn());nf.SetGeometry(g)
@@ -193,7 +208,7 @@ def write_feature(dest,g,vals):
 def clean(q):
     ds,l,fs,count=load(q,q['input'],q['layer']);maps,rules=cleaning_plan(q,fs);layername=name(q.get('outputLayer','cleaned'))
     if layername.lower()=='quarantine':fail('SCHEMA','outputLayer conflicts with quarantine')
-    report={'converted':0,'nullified':0,'rejected':0,'quarantined':0,'fields':{m['target']:{'source':m['source'],'type':m['type'],'passed':0,'nulls':0,'converted':0} for m in maps},'rules':[dict(r,order=i,applied=0,changed=0) for i,r in enumerate(rules)],'issues':[]}
+    report={'counterScope':'Attempted operations across all source records, including quarantined records; QC replay excluded','converted':0,'nullified':0,'rejected':0,'quarantined':0,'fields':{m['target']:{'source':m['source'],'type':m['type'],'attempted':0,'unattempted':count,'passed':0,'failed':0,'nulls':0,'changed':0,'converted':0,'nullified':0} for m in maps},'rules':[dict(r,order=i,attempted=0,unattempted=count,applied=0,passed=0,failed=0,changed=0,nullified=0) for i,r in enumerate(rules)],'issues':[]}
     out=None
     if q['mode']=='clean':
         # The Host owns the private parent; final publication uses exclusive link creation.

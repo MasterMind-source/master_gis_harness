@@ -28,9 +28,9 @@ kind: package-reference
 
 `dataset.schema_validate` 读取一个 Session 相对 `.gpkg` 文件和显式图层。报告字段、声明的 CRS、坐标单位、几何类型、空值性、几何问题和有序值规则计数。可选字段类型仅包括 string、integer、real、boolean 和 date。值规则支持 `not_null`、有限数值 `range` 和类型匹配的 `allowed_values`；拒绝 pattern 规则、SQL 和规则表达式。源 CRS 缺失时报告错误，不推断 CRS。验证返回 `passed` 或 `failed`，失败检查不会修改源文件。
 
-`dataset.attributes.clean` 要求非空的显式源字段到目标字段映射、每个目标字段的类型和空值性、有序的 `trim`、`change_case`、`replace_value` 或 `map_null` 操作，以及显式 `onInvalid` 策略。无法无损表示的类型转换会被拒绝。使用 `fail` 时，任何要素无效都不会发布成果。使用 `quarantine` 时，插件会将无效要素的完整原始属性和几何复制至 `quarantine` 图层，并返回计数和有界问题报告。主输出复制源几何和图层 CRS，不转换二者。
+`dataset.attributes.clean` 要求非空的显式源字段到目标字段映射、每个目标字段的类型和空值性、有序的 `trim`、`change_case`、`replace_value` 或 `map_null` 操作，以及显式 `onInvalid` 策略。无法无损表示的类型转换会被拒绝。使用 `fail` 时，任何要素无效都不会发布成果。使用 `quarantine` 时，插件会将无效要素的完整原始属性和几何复制至 `quarantine` 图层，并返回计数和有界问题报告。主输出复制源几何和图层 CRS，不转换二者。字段与规则计数涵盖所有源记录中已尝试的操作，包括随后被隔离的记录；独立 QC 回放不增加计数。每项记录尝试、通过、失败、变化和置空数，并以未尝试数记录行失败后跳过的工作。规则 `applied` 等同于尝试数，字段 `converted` 等同于变化数；报告 `converted` 表示被接受的行数，报告 `nullified` 表示成功规则操作导致的置空次数。
 
-两个工具都会拒绝绝对路径、URI 语法、路径穿越、符号链接、含糊图层名、已存在输出文件、正在写入的 GeoPackage、不支持的驱动、缺失 CRS、不支持的几何、超限参数/字段/要素/文件字节数或运行时间。调用前应关闭其他 GeoPackage 写入进程。发布结果不确定时不要重试；先核对报告中的输出路径和哈希。
+两个工具都会拒绝绝对路径、URI 语法、路径穿越、符号链接、含糊图层名、已存在输出文件、正在写入的 GeoPackage、不支持的驱动、缺失 CRS、不支持的几何、超限参数/字段/要素/文件字节数或运行时间。`maxFileBytes` 限制源快照；`maxOutputBytes` 独立限制清洗成果、交付及发布核验，可大于输入限额。调用前应关闭其他 GeoPackage 写入进程。发布结果不确定时不要重试；先核对报告中的输出路径和哈希。
 
 Host 部署使用显式 patch 项，而不是包安装命令：
 
@@ -47,7 +47,7 @@ Host 部署使用显式 patch 项，而不是包安装命令：
     timeoutMs: 30000
 ```
 
-指定解释器、GDAL 3.11.5 构建、本机库及其许可证由部署方负责。本地候选构建使用 `/home/master/.local/bin/python3`、GDAL 3.11.5 和 PROJ 9.5.1；这只证明在该 Linux 主机上的本地行为，不代表 Fedora 兼容性或完整依赖及许可证审批。插件不依赖 QGIS、第二个数据集检查器或转换后端。
+指定解释器、GDAL 3.11.5 构建、本机库及其许可证由部署方负责。本地候选构建使用 `/home/master/.local/bin/python3`、GDAL 3.11.5 和 PROJ 9.6.2；这只证明在该 Linux 主机上的本地行为，不代表 Fedora 兼容性或完整依赖及许可证审批。插件不依赖 QGIS、第二个数据集检查器或转换后端。
 
 -----
 
@@ -57,7 +57,7 @@ Host 部署使用显式 patch 项，而不是包安装命令：
 <details>
 <summary>Host 执行与审计记录</summary>
 
-本包只注册 `dataset.schema_validate` 和 `dataset.attributes.clean`。Host 将私有 Session 快照交给隔离运行的 Python OGR helper。输出先在独占私有目录内创建、关闭、重开并逐要素核验，再通过同文件系统的独占发布完成交付。Host 比较输入哈希，核验输出身份与哈希，并将发布状态不确定的结果保留给操作人员检查。返回收据记录 `callId`、Session 身份、源和输出路径/哈希、映射、规则顺序、计数、后端身份及回读结果。取消和卸载会终止并等待受管子进程退出，然后才清理临时文件。详见 [engine.ts](src/engine.ts)、[backend.py](src/backend.py) 和 [schema.ts](src/schema.ts)。
+本包只注册 `dataset.schema_validate` 和 `dataset.attributes.clean`。Host 将私有 Session 快照交给隔离运行的 Python OGR helper。输出先在独占私有目录内创建、关闭、重开并逐要素核验，再通过同文件系统的独占发布完成交付。Host 比较输入哈希，核验输出身份与哈希，并将发布状态不确定的结果保留给操作人员检查。两种收据均保留完整显式参数（包括验证 schema）、插件/工具/schema 版本、`callId`、Session 身份、源路径与哈希、运行时身份、执行时间戳及任务/运行标识。清洗还记录输出路径与哈希、映射、规则顺序、计数及回读结果。取消和卸载会终止并等待受管子进程退出，然后才清理临时文件。详见 [engine.ts](src/engine.ts)、[backend.py](src/backend.py) 和 [schema.ts](src/schema.ts)。
 
 </details>
 
