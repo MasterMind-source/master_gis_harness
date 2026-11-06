@@ -1,0 +1,9 @@
+{
+  "extends": "../../../tsconfig.base.json",
+  "compilerOptions": { "rootDir": "src", "outDir": "lib/types", "tsBuildInfoFile": "lib/tsconfig.host.tsbuildinfo" },
+  "files": ["src/index.ts", "src/runner.ts"],
+  "references": [
+    { "path": "../../../vendor/cordis" }, { "path": "../../subprocess/subprocess" }, { "path": "../../subprocess/subprocess-local" },
+    { "path": "../../core/tools" }, { "path": "../../util/values" }, { "path": "../../../vendor/schemastery" }, { "path": "../../core/system-prompt" }, { "path": "../../core/tool-executor-native" }
+  ]
+}
