@@ -1,7 +1,7 @@
 /** Actual built package / native provider integration. Each test owns a private root. */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { mkdtemp, readFile, writeFile, rm, readdir, symlink, chmod } from 'node:fs/promises'
+import { mkdtemp, readFile, writeFile, rm, readdir, symlink, chmod, rename, mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { execFileSync } from 'node:child_process'
@@ -160,4 +160,29 @@ test('deployment root and native Session authorization are both enforced',async(
   assert.equal(result.ok,false);assert.equal(result.error.code,'WORKSPACE')
   const missing=await s.service.coordinateTransformPoints(request,{...s.exec,sessionId:''});assert.equal(missing.ok,false)
  }finally{await s.cleanup();await rm(outside,{recursive:true,force:true})}
+})
+
+for (const change of ['replacement', 'moved', 'unknown-file', 'unknown-directory', 'symlink']) test(`private cleanup preserves ownership anomaly: ${change}`,async()=>{
+ const s=await gatedSetup()
+ try {
+  fixtures(s.root);const controller=new AbortController(),pending=s.call(inputs,controller.signal),ready=await barrier(s)
+  const name=(await readdir(s.root)).find(n=>n.startsWith('.gis-coordinate-'));assert.ok(name)
+  const path=join(s.root,name),saved=path+'-original'
+  let foreign
+  if(change==='replacement'||change==='moved'){
+   await rename(path,saved)
+   if(change==='replacement'){await mkdir(path);foreign=join(path,'foreign-owner.txt');await writeFile(foreign,'must survive')}
+  }else if(change==='unknown-file'){foreign=join(path,'foreign-owner.txt');await writeFile(foreign,'must survive')}
+  else if(change==='unknown-directory'){foreign=join(path,'foreign');await mkdir(foreign);await writeFile(join(foreign,'keep'),'must survive')}
+  else{foreign=join(s.root,'foreign-owner.txt');await writeFile(foreign,'must survive');await symlink(foreign,join(path,'unowned-link'))}
+  controller.abort();const result=await pending;assert.equal(result.isError,true);dead(ready.pid)
+  assert.match(JSON.stringify(result),/CLEANUP_OWNERSHIP/)
+  if(foreign)assert.equal(await readFile(change==='unknown-directory'?join(foreign,'keep'):foreign,'utf8'),'must survive')
+  if(change==='replacement'||change==='moved')assert.ok((await readdir(saved)).includes('source.gpkg'))
+  assert.equal((await readdir(s.root)).includes(inputs.output),false)
+ }finally{await s.cleanup()}
+})
+test('real active fiber disposal joins backend exit and private cleanup',async()=>{
+ const s=await gatedSetup()
+ try{fixtures(s.root);const pending=s.call(inputs),ready=await barrier(s);process.kill(ready.pid,0);await s.fiber.dispose();dead(ready.pid);assert.equal((await pending).isError,true);assert.equal(s.ctx.tools.schemas().length,0);assert.equal((await readdir(s.root)).some(n=>n.startsWith('.gis-coordinate-')),false)}finally{await s.cleanup()}
 })

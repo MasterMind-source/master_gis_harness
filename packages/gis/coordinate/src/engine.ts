@@ -1,7 +1,7 @@
 /** Bounded local execution, private snapshots, professional QC and exclusive publication. */
 import { createHash } from 'node:crypto'
 import { constants } from 'node:fs'
-import { lstat, mkdtemp, open, realpath, rm, link, writeFile } from 'node:fs/promises'
+import { lstat, mkdtemp, open, realpath, unlink, rmdir, readdir, link, writeFile } from 'node:fs/promises'
 import type { FileHandle } from 'node:fs/promises'
 import { dirname, isAbsolute, join, relative, resolve, sep, basename } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -66,6 +66,7 @@ export class CoordinateEngine {
       if (!inside(workspace, root)) fail('WORKSPACE', 'Session workspace is outside GIS authorization')
       return await action(root, signal)
     } catch (error) {
+      if (error instanceof CoordinateError && ['CLEANUP_OWNERSHIP', 'CLEANUP_FAILED', 'PUBLICATION_UNKNOWN'].includes(error.code)) throw error
       if (signal.aborted) fail(deadline.aborted && !exec.signal.aborted && !controller.signal.aborted ? 'TIMEOUT' : 'CANCELLED', 'GIS operation stopped; managed process and cleanup joined')
       throw error
     } finally { this.operation = undefined; settle() }
@@ -163,13 +164,38 @@ export class CoordinateEngine {
       const output = await this.path(root, args.output, true), cleanupWarnings: string[] = []
       const temporary = await mkdtemp(join(root, '.gis-coordinate-'))
       let directory: FileHandle | undefined, delivery: FileHandle | undefined, published = false
+      const privateDirectory = await open(temporary, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW)
+      const privateIdentity = await privateDirectory.stat()
+      const pinnedPrivate = `/proc/self/fd/${privateDirectory.fd}`
+      const owned = new Map<string, { dev: number; ino: number }>()
+      let operationError: unknown
+      const assertPrivate = async () => {
+        let named: Awaited<ReturnType<typeof lstat>>
+        try { named = await lstat(temporary) } catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') fail('CLEANUP_OWNERSHIP', 'Temporary directory moved; original resources remain reachable only through the held directory descriptor; operator recovery required')
+          throw error }
+        const held = await privateDirectory.stat()
+        if (!named.isDirectory() || named.isSymbolicLink() || named.dev !== privateIdentity.dev || named.ino !== privateIdentity.ino || held.dev !== privateIdentity.dev || held.ino !== privateIdentity.ino || await realpath(pinnedPrivate) !== temporary) fail('CLEANUP_OWNERSHIP', `Temporary directory moved or replaced; preserved resources at ${temporary}; operator inspection required`)
+      }
+      const remember = async (name: string) => {
+        await assertPrivate()
+        const info = await lstat(join(pinnedPrivate, name))
+        if (!info.isFile() || info.isSymbolicLink()) fail('CLEANUP_OWNERSHIP', `Unexpected temporary entry ${name}; resources preserved`)
+        owned.set(name, { dev: info.dev, ino: info.ino })
+      }
       try {
         const input = join(temporary, 'source.gpkg'), result = join(temporary, 'reproject.gpkg'), copy = join(temporary, 'delivery.gpkg')
+        await assertPrivate()
         await writeFile(input, source.bytes, { mode: 0o600, flag: 'wx' })
+        await remember('source.gpkg')
         const request = { mode: 'vector', input, output: result, layer: args.layer, targetCrs: args.targetCrs }
-        const facts = await this.run(request, temporary, signal)
+        let facts: ObjectValue
+        try { facts = await this.run(request, temporary, signal) } finally {
+          await assertPrivate()
+          try { await remember('reproject.gpkg') } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error }
+        }
         const resultSnapshot = await this.snapshot(root, relative(root, result))
         await writeFile(copy, resultSnapshot.bytes, { mode: 0o600, flag: 'wx' })
+        await remember('delivery.gpkg')
         const qcFacts = await this.run({ ...request, mode: 'qc', output: copy }, temporary, signal)
         const qc = childObject(qcFacts, 'qc')
         if (qc.passed !== true) fail('QC_FAILED', 'Full OGR readback QC failed')
@@ -202,18 +228,30 @@ export class CoordinateEngine {
           execution: { taskId: process.env.GIS_TASK_ID ?? null, runId: process.env.GIS_TASK_RUN_ID ?? null, started, completed: new Date().toISOString(), exitCode: 0, state: 'completed' },
         }
       } catch (error) {
-        if (published && delivery) {
-          const own = await delivery.stat()
-          try {
-            const named = await lstat(output)
-            if (named.dev === own.dev && named.ino === own.ino) await rm(output)
-          } catch (cleanupError) { if ((cleanupError as NodeJS.ErrnoException).code !== 'ENOENT') throw new CoordinateError('PUBLICATION_UNKNOWN', `${errorText(error)}; output cleanup failed: ${errorText(cleanupError)}`) }
-        }
+        operationError = error
+        if (published) throw new CoordinateError('PUBLICATION_UNKNOWN', `${errorText(error)}; published output retained at ${output}; verify ownership and hashes before recovery`)
         throw error
       } finally {
-        await directory?.close(); await delivery?.close()
-        try { await rm(temporary, { recursive: true, force: true }) }
-        catch (error) { cleanupWarnings.push(`Private cleanup failed: ${errorText(error)}`); if (!published) throw error }
+        try {
+          await assertPrivate()
+          const names = await readdir(pinnedPrivate)
+          for (const name of names) {
+            const info = await lstat(join(pinnedPrivate, name)), identity = owned.get(name)
+            if (!identity || !info.isFile() || info.isSymbolicLink() || info.dev !== identity.dev || info.ino !== identity.ino) fail('CLEANUP_OWNERSHIP', `Unknown or replaced temporary entry ${name}; preserved ${temporary}; operator inspection required`)
+          }
+          for (const name of names) {
+            await assertPrivate()
+            const info = await lstat(join(pinnedPrivate, name)), identity = owned.get(name)
+            if (!identity || !info.isFile() || info.isSymbolicLink() || info.dev !== identity.dev || info.ino !== identity.ino) fail('CLEANUP_OWNERSHIP', `Temporary entry changed: ${name}; resources preserved`)
+            await unlink(join(pinnedPrivate, name))
+          }
+          await assertPrivate()
+          await rmdir(temporary)
+        } catch (error) {
+          throw new CoordinateError(error instanceof CoordinateError ? error.code : 'CLEANUP_FAILED', `${operationError ? errorText(operationError) + '; ' : ''}cleanup refused or failed: ${errorText(error)}; resources require operator recovery`)
+        } finally {
+          await directory?.close(); await delivery?.close(); await privateDirectory.close()
+        }
       }
     })
   }
