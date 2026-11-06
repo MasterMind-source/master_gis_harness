@@ -1,0 +1,267 @@
+"""Professional QC via fresh processes and independent analytic/native readback oracles."""
+import hashlib
+import importlib.util
+import json
+import math
+import os
+from pathlib import Path
+import subprocess
+import sys
+import pytest
+from osgeo import ogr
+
+ogr.UseExceptions()
+HERE = Path(__file__).parent
+BACKEND = HERE.parent / 'src/backend.py'
+spec = importlib.util.spec_from_file_location('geometry_fixture', HERE / 'fixture.py')
+fixture = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(fixture)
+
+
+@pytest.fixture
+def workspace(tmp_path):
+    fixture.fixtures(tmp_path)
+    return tmp_path
+
+
+def request(root, operation='measure', name='polygon', **params):
+    q = dict(input=str(root / (name + '.gpkg')), layer='features', output=str(root / 'result.gpkg'), mode='process', operation=operation,
+             outputLimit=16777216, identityChannel=str(root / 'identity.json'), maxFeatures=1000, maxFields=128,
+             maxVertices=100000, maxTotalVertices=200000, maxMemoryBytes=2147483648, timeoutMs=30000)
+    if operation == 'measure':
+        q.update(measures=['area', 'length'], measurementMode='planar_projected', unit='metre', includePerFeature=True)
+    elif operation == 'simplify':
+        q.update(tolerance=.2, unit='metre', preserveTopology=True)
+    else:
+        q.update(method='make_valid', onTypeChange='preserve_multi')
+    q.update(params)
+    return q
+
+
+def run(q, ok=True):
+    p = subprocess.run([sys.executable, '-I', '-B', str(BACKEND)], input=json.dumps(q), text=True, capture_output=True, timeout=40,
+                       env=dict(os.environ, QT_QPA_PLATFORM='offscreen', PROJ_NETWORK='OFF'))
+    try:
+        result = json.loads(p.stdout)
+    except Exception:
+        pytest.fail(f'Backend did not return JSON: status={p.returncode} stdout={p.stdout!r} stderr={p.stderr!r}')
+    assert (p.returncode == 0) == ok, (result, p.stderr)
+    assert bool(result.get('success')) == ok, result
+    return result
+
+
+def digest(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def compare_attributes(root, name):
+    a = ogr.Open(str(root / (name + '.gpkg')))
+    b = ogr.Open(str(root / 'result.gpkg'))
+    for fa, fb in zip(a.GetLayer(0), b.GetLayer(0)):
+        assert fa.GetFID() == fb.GetFID()
+        assert all(fa.GetField(i) == fb.GetField(i) and fa.IsFieldNull(i) == fb.IsFieldNull(i) for i in range(fa.GetFieldCount()))
+
+
+@pytest.mark.parametrize('name,measures,expected', [
+    ('polygon', ['area', 'length'], {'area_m2': 116., 'perimeter_m': 72.}),
+    ('line', ['length'], {'length_m': 8.}),
+    ('multiline', ['length'], {'length_m': 13.}),
+    ('multipolygon', ['area', 'length'], {'area_m2': 64., 'perimeter_m': 40.}),
+])
+def test_analytic_measurement(workspace, name, measures, expected):
+    source = workspace / (name + '.gpkg'); before = digest(source)
+    q = request(workspace, name=name, measures=measures)
+    receipt = run(q)
+    assert receipt['report']['totals'] == expected
+    assert receipt['report']['skipped'] == 0
+    assert receipt['qc']['attributesPreserved'] and receipt['qc']['readbackPassed']
+    compare_attributes(workspace, name)
+    assert digest(source) == before
+    q['mode'] = 'qc'; assert run(q)['qc']['operationPassed']
+
+
+@pytest.mark.parametrize('name', ['point', 'multipoint', 'line', 'multiline', 'polygon', 'multipolygon'])
+def test_valid_repair_all_families_and_exact_attributes(workspace, name):
+    q = request(workspace, 'repair', name)
+    r = run(q)
+    assert r['report']['repaired'] == 0
+    assert r['report']['validAfter'] == r['input']['count']
+    compare_attributes(workspace, name)
+    a, b = ogr.Open(q['input']), ogr.Open(q['output'])
+    for fa, fb in zip(a.GetLayer(0), b.GetLayer(0)):
+        ga, gb = fa.GetGeometryRef(), fb.GetGeometryRef()
+        if ga.GetGeometryType() != gb.GetGeometryType():
+            ga = ga.Clone(); multi = ogr.Geometry(gb.GetGeometryType()); multi.AddGeometry(ga); ga = multi
+        assert ga.Equals(gb)
+
+
+def test_meaningful_invalid_bowtie_and_explicit_type_policy(workspace):
+    q = request(workspace, 'repair', 'bowtie', onTypeChange='reject')
+    assert run(q, False)['error']['code'] == 'GEOMETRY'
+    assert not Path(q['output']).exists()
+    q['onTypeChange'] = 'preserve_multi'
+    r = run(q)
+    assert r['report']['repaired'] == 1 and r['report']['validBefore'] == 1
+    assert r['output']['geometryType'] == 'Multi Polygon'
+    assert r['report']['perFeature'][0]['beforeValid'] is False
+    ds = ogr.Open(q['output']); layer = ds.GetLayer(0)
+    bowtie = layer.GetFeature(10)
+    g = bowtie.GetGeometryRef()
+    assert g.GetArea() == 8 and g.GetGeometryCount() == 2 and g.IsValid()
+    # Independent truth: the crossing square consists of two triangles with base=4 and height=2.
+    assert sorted(g.GetGeometryRef(i).GetArea() for i in range(2)) == [4, 4]
+    compare_attributes(workspace, 'bowtie')
+    q['mode'] = 'qc'; run(q)
+
+
+@pytest.mark.parametrize('preserve', [True, False])
+@pytest.mark.parametrize('name', ['wiggle', 'polygon', 'multipolygon', 'multiline'])
+def test_simplify_native_oracle_and_tolerance(workspace, preserve, name):
+    q = request(workspace, 'simplify', name, preserveTopology=preserve)
+    r = run(q)
+    assert all(x['afterVertices'] <= x['beforeVertices'] for x in r['report']['perFeature'])
+    compare_attributes(workspace, name)
+    a, b = ogr.Open(q['input']), ogr.Open(q['output'])
+    if name == 'wiggle':
+        f = b.GetLayer(0).GetNextFeature()
+        assert f.GetGeometryRef().ExportToWkt() == 'LINESTRING (0 0,4 0)'
+        assert r['report']['perFeature'][0]['beforeVertices'] == 5
+        assert r['report']['perFeature'][0]['afterVertices'] == 2
+    for fa, fb in zip(a.GetLayer(0), b.GetLayer(0)):
+        oracle = fa.GetGeometryRef().SimplifyPreserveTopology(.2) if preserve else fa.GetGeometryRef().Simplify(.2)
+        assert oracle.Equals(fb.GetGeometryRef())
+    q['mode'] = 'qc'; run(q)
+
+
+@pytest.mark.parametrize('name,code', [('geographic', 'CRS'), ('feet', 'UNIT'), ('missingcrs', 'CRS'), ('point', 'GEOMETRY'), ('z', 'GEOMETRY'), ('m', 'GEOMETRY'), ('null', 'GEOMETRY'), ('empty', 'GEOMETRY'), ('mixed', 'GEOMETRY'), ('nan', 'GEOMETRY'), ('bowtie', 'GEOMETRY'), ('emptylayer', 'LIMIT')])
+def test_refuse_uncertain_crs_type_dimension_validity(workspace, name, code):
+    before = digest(workspace / (name + '.gpkg'))
+    for operation in ['measure', 'simplify']:
+        q = request(workspace, operation, name)
+        assert run(q, False)['error']['code'] == code
+        assert not Path(q['output']).exists()
+    assert digest(workspace / (name + '.gpkg')) == before
+
+
+@pytest.mark.parametrize('name', ['collapse', 'collectionrepair'])
+def test_repair_does_not_drop_collections_or_dimensional_collapses(workspace, name):
+    q = request(workspace, 'repair', name)
+    assert run(q, False)['error']['code'] in ('GEOMETRY', 'QC')
+    assert not Path(q['output']).exists()
+
+
+@pytest.mark.parametrize('value', [0, -1, float('inf'), float('nan'), True, '1', None])
+def test_tolerance_is_finite_positive_number(workspace, value):
+    assert run(request(workspace, 'simplify', 'wiggle', tolerance=value), False)['error']['code'] == 'PARAMETER'
+
+
+def test_fresh_qc_rejects_corrupted_attributes_measurements_geometry_and_count(workspace):
+    q = request(workspace)
+    run(q); q['mode'] = 'qc'
+    for field, value in [('label', 'tampered'), ('area_m2', 999)]:
+        ds = ogr.Open(q['output'], 1); layer = ds.GetLayer(0); f = layer.GetFeature(10); original = f.GetField(field)
+        f.SetField(field, value); layer.SetFeature(f); f, layer, ds = None, None, None
+        assert run(q, False)['error']['code'] == 'QC'
+        ds = ogr.Open(q['output'], 1); layer = ds.GetLayer(0); f = layer.GetFeature(10); f.SetField(field, original); layer.SetFeature(f); f, layer, ds = None, None, None
+    ds = ogr.Open(q['output'], 1); layer = ds.GetLayer(0); layer.DeleteFeature(10); layer, ds = None, None
+    assert run(q, False)['error']['code'] == 'QC'
+
+
+def test_independent_simplify_qc_rejects_same_count_displaced_line(workspace):
+    q = request(workspace, 'simplify', 'wiggle'); run(q); q['mode'] = 'qc'
+    ds = ogr.Open(q['output'], 1); l = ds.GetLayer(0); f = l.GetFeature(10)
+    f.SetGeometry(ogr.CreateGeometryFromWkt('LINESTRING (0 1,4 1)')); l.SetFeature(f); f, l, ds = None, None, None
+    assert run(q, False)['error']['code'] == 'QC'
+
+
+def test_budgets_fields_conflicts_and_strict_parameters(workspace):
+    for kwargs in [{'maxFeatures': 1}, {'maxVertices': 3}, {'maxTotalVertices': 6}, {'maxFields': 6}, {'unexpected': 1}]:
+        assert run(request(workspace, **kwargs), False)['error']['code'] in ('LIMIT', 'SCHEMA')
+        assert not (workspace / 'result.gpkg').exists()
+    assert run(request(workspace, name='line', measures=['area']), False)['error']['code'] == 'GEOMETRY'
+    assert run(request(workspace, measures=['area', 'area']), False)['error']['code'] == 'PARAMETER'
+    assert run(request(workspace, 'repair', method='buffer0'), False)['error']['code'] == 'PARAMETER'
+    run(request(workspace)); before = digest(workspace / 'result.gpkg')
+    assert run(request(workspace), False)['error']['code'] == 'OUTPUT_EXISTS'
+    assert digest(workspace / 'result.gpkg') == before
+
+
+def polygon_formula(g):
+    area = perimeter = 0.
+    polygons = [g.GetGeometryRef(i) for i in range(g.GetGeometryCount())] if g.GetGeometryType() == ogr.wkbMultiPolygon else [g]
+    for p in polygons:
+        for i in range(p.GetGeometryCount()):
+            points = p.GetGeometryRef(i).GetPoints()
+            # Shift origin to suppress cancellation in the independent shoelace oracle.
+            ox, oy = points[0][:2]; xy = [(x-ox, y-oy) for x, y, *_ in points]
+            ring_area = abs(math.fsum(x1*y2-x2*y1 for (x1,y1),(x2,y2) in zip(xy,xy[1:]))) / 2
+            area += ring_area if i == 0 else -ring_area
+            perimeter += math.fsum(math.hypot(x2-x1, y2-y1) for (x1,y1),(x2,y2) in zip(xy,xy[1:]))
+    return area, perimeter
+
+
+def test_public_natural_earth_all_three_operations_independent_properties(workspace):
+    source = workspace / 'luxembourg.gpkg'; before = digest(source)
+    provenance = json.loads((HERE / 'data/sources.json').read_text())
+    assert digest(HERE / 'data/D2-luxembourg.geojson') == provenance['files']['D2-luxembourg.geojson']['sha256']
+    ds = ogr.Open(str(source)); f = ds.GetLayer(0).GetNextFeature(); area, perimeter = polygon_formula(f.GetGeometryRef())
+    assert 2e9 < area < 3e9 and 2e5 < perimeter < 5e5
+    r = run(request(workspace, name='luxembourg'))
+    assert math.isclose(r['report']['totals']['area_m2'], area, rel_tol=1e-12)
+    assert math.isclose(r['report']['totals']['perimeter_m'], perimeter, rel_tol=1e-12)
+    (workspace / 'result.gpkg').unlink()
+    r = run(request(workspace, 'simplify', 'luxembourg', tolerance=1000))
+    assert r['report']['perFeature'][0]['afterVertices'] < r['report']['perFeature'][0]['beforeVertices']
+    (workspace / 'result.gpkg').unlink()
+    r = run(request(workspace, 'repair', 'luxembourg'))
+    assert r['report']['repaired'] == 0
+    assert digest(source) == before
+    evidence = os.environ.get('GIS_TASK_OUTPUT')
+    if evidence:
+        (Path(evidence) / 'professional-real-data.json').write_text(json.dumps({'sourceSha256': before, 'analyticAreaM2': area, 'analyticPerimeterM': perimeter, 'attribution': provenance['D2'], 'repair': r}, indent=2)+'\n')
+
+
+def test_measure_rows_omission_retains_fields_and_units(workspace):
+    q = request(workspace, includePerFeature=False)
+    r = run(q)
+    assert r['report']['returned'] == 0 and r['report']['perFeature'] == []
+    assert r['report']['totals'] == {'area_m2': 116., 'perimeter_m': 72.}
+    ds = ogr.Open(q['output']); f = ds.GetLayer(0).GetFeature(10)
+    assert f.GetField('area_m2') == 60 and f.GetField('perimeter_m') == 32
+    assert r['report']['units'] == {'area_m2': 'square metre', 'perimeter_m': 'metre'}
+
+
+def test_hole_and_multipart_topology_preserved_by_simplifier(workspace):
+    fixture.make(workspace, 'holes', ['POLYGON ((0 0,5 0,10 0,10 10,0 10,0 0),(2 2,2 3,2 4,4 4,4 2,2 2))'])
+    q = request(workspace, 'simplify', 'holes', tolerance=.1)
+    r = run(q)
+    assert r['report']['perFeature'][0]['afterVertices'] < r['report']['perFeature'][0]['beforeVertices']
+    ds = ogr.Open(q['output']); f = ds.GetLayer(0).GetNextFeature(); g = f.GetGeometryRef()
+    assert g.GetGeometryCount() == 2 and g.GetArea() == 96
+    assert r['report']['certifiedDeviationUpperBoundMetres'] == .1
+
+
+def test_measure_field_collision_empty_units_and_repair_geographic_policy(workspace):
+    ds = ogr.Open(str(workspace / 'polygon.gpkg'), 1); layer = ds.GetLayer(0)
+    layer.CreateField(ogr.FieldDefn('Area_M2', ogr.OFTString)); layer, ds = None, None
+    assert run(request(workspace), False)['error']['code'] == 'SCHEMA'
+    q = request(workspace, 'repair', 'geographic')
+    r = run(q)
+    assert r['input']['coordinateUnit'] == 'degree'
+    assert r['report']['totals'] == {} and r['report']['units'] == {}
+    assert not r['report']['repaired']
+
+
+def test_fresh_repair_qc_rejects_valid_but_changed_geometry(workspace):
+    q = request(workspace, 'repair', 'bowtie'); run(q); q['mode'] = 'qc'
+    ds = ogr.Open(q['output'], 1); layer = ds.GetLayer(0); f = layer.GetFeature(10)
+    f.SetGeometry(ogr.CreateGeometryFromWkt('MULTIPOLYGON (((0 0,2 0,2 2,0 2,0 0)))'))
+    layer.SetFeature(f); f, layer, ds = None, None, None
+    assert run(q, False)['error']['code'] == 'QC'
+
+
+def test_unsafe_json_feature_identity_is_refused_without_fid_rounding(workspace):
+    ds = ogr.Open(str(workspace / 'line.gpkg'), 1); layer = ds.GetLayer(0); f = layer.GetFeature(10)
+    f.SetFID(9007199254740993); layer.CreateFeature(f); f, layer, ds = None, None, None
+    assert run(request(workspace, name='line', measures=['length']), False)['error']['code'] == 'SCHEMA'
+    assert not (workspace / 'result.gpkg').exists()

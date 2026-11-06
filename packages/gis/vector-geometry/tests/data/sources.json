@@ -1,0 +1,23 @@
+{
+  "D2": {
+    "publisher": "Natural Earth, generalized by QGIS",
+    "source": "/usr/share/qgis/resources/data/world_map.gpkg",
+    "url": "https://github.com/qgis/QGIS/tree/final-3_44_12/resources/data",
+    "upstreamSha256": "01d293159d1b77bd9212b5252587853f61aa9e25b2387135f34afaba8d057190",
+    "license": "Public domain; Natural Earth https://www.naturalearthdata.com/about/terms-of-use/; included QGIS README explains generalization",
+    "retrieved": "2026-11-06",
+    "subset": "countries NAME=Luxembourg; exact geometry and all six source attributes in GeoJSON; fixture reprojects to EPSG:32632 explicitly",
+    "purpose": "Generalized real boundary, operation invariants and independent numerical formulas; no survey truth"
+  },
+  "files": {
+    "D2-luxembourg.geojson": {
+      "sha256": "ddf2a818d734cce5e49b9c98f2746c5b3b0f60081a7d8bf0da838b534f95c9fa",
+      "bytes": 5120
+    }
+  },
+  "D0": {
+    "license": "CC0-1.0",
+    "generator": "tests/fixture.py",
+    "purpose": "Analytical rectangle/holes/lines, invalid self-intersection, multi/empty/null/Z/M and attribute preservation"
+  }
+}

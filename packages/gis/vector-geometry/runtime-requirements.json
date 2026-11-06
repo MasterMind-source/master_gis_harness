@@ -1,0 +1,19 @@
+{
+  "plugin": "gis-vector-geometry",
+  "variant": "qgis-ogr",
+  "pluginVersion": "0.2.2-rc.1",
+  "distributionMode": "B with explicit external system-runtime exception",
+  "runtimeSelection": "Host Config.python absolute executable; no PATH lookup, fallback, package installation or automatic provider switching",
+  "verified": {"os": "Linux Fedora", "architecture": "x86_64", "python": "3.14.5", "qgis": "3.44.12-Solothurn", "gdal": "3.11.5", "geos": "3.14.1", "node": ">=24.9"},
+  "components": [
+    {"name": "QGIS Python/core", "license": "GPL-2.0-or-later; vendor notices included", "source": "https://github.com/qgis/QGIS/tree/final-3_44_12", "delivery": "external pinned system package"},
+    {"name": "GDAL Python/GPKG driver", "license": "MIT-style with third-party exceptions; full installed notice included", "source": "https://github.com/OSGeo/gdal/tree/v3.11.5", "delivery": "external pinned system package"},
+    {"name": "GEOS C library", "license": "LGPL-2.1-or-later", "source": "https://libgeos.org/", "delivery": "external pinned system package"},
+    {"name": "PROJ and proj.db", "license": "MIT-style with data-specific notices", "delivery": "external system packages; network disabled"},
+    {"name": "Python", "license": "PSF-2.0 and bundled notices", "delivery": "external pinned system package"},
+    {"name": "Qt/PyQt/SIP, SQLite, glibc, libstdc++, libgcc and transitive system libraries", "license": "Per-system-package licenses; not redistributed by this artifact", "delivery": "external system packages"}
+  ],
+  "exceptionRationale": "The verified QGIS Python extension and GDAL are ABI-coupled to Fedora system Python and linked Qt/GIS libraries. This package contains adapter, bundle, types and notices, not selected native binaries. Host must provision the pinned runtime through an approved managed installation before enabling the disabled bundle entry.",
+  "licenseClosure": "Runtime inventories/hashes and installed RPM license declarations are captured by test-isolated.py. Native binary redistribution, complete transitive legal review, portable runtime installation and self-contained Mode B distribution remain UNVERIFIED; no blanket compliance claim.",
+  "limitations": ["Windows refused: Linux descriptor pinning and rlimits only", "No geographic measurements, geodesic results, shared-boundary topology, collections or Z/M", "Full managed deployment/PluginManager/HMR not certified by in-process native tests"]
+}

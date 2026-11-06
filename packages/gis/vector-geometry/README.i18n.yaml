@@ -1,0 +1,40 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/gis/vector-geometry/README.md
+/:
+  en: 86e5919f49231d57
+  zh: 3a3911129b96ab9c
+/deepseek-ai-dsh-gis-vector-geometry:
+  en: 3350a93e48a7f967
+  zh: 2ad00d74a4d643ee
+/deepseek-ai-dsh-gis-vector-geometry/summary:
+  en: 068ada7182e44731
+  zh: 0b7c7bfd806238a7
+/deepseek-ai-dsh-gis-vector-geometry/table-of-contents:
+  en: 4d5ec89f7a524c33
+  zh: 4d5ec89f7a524c33
+/deepseek-ai-dsh-gis-vector-geometry/use-this-package:
+  en: bbff250eba0f1b89
+  zh: bbff250eba0f1b89
+/deepseek-ai-dsh-gis-vector-geometry/use-this-package/configuration-and-activation:
+  en: 9437d56762a3ab48
+  zh: c771248a57cba95c
+/deepseek-ai-dsh-gis-vector-geometry/use-this-package/operation-semantics:
+  en: a376f6572d8234d5
+  zh: 32214e6028f57905
+/deepseek-ai-dsh-gis-vector-geometry/understand-the-implementation:
+  en: 8ba56e63faca2166
+  zh: d3253737672a1537
+/deepseek-ai-dsh-gis-vector-geometry/further-exploration:
+  en: ea0c502e988507ab
+  zh: 33693fa7941055da
+/deepseek-ai-dsh-gis-vector-geometry/model-experience:
+  en: 6860e997f0bfdeb2
+  zh: af3ba207b8feba35
+/deepseek-ai-dsh-gis-vector-geometry/known-limitations-and-deferred-work:
+  en: b6fd3d044b8a1f0d
+  zh: 4a8fe7591e95cf82
+/deepseek-ai-dsh-gis-vector-geometry/dev-note:
+  en: b136908bae3d87c4
+  zh: 0661d53ba47faae7

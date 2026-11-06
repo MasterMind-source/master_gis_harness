@@ -1,0 +1,362 @@
+"""Fixed QGIS algorithms on private GeoPackage copies; fresh OGR readback is mandatory."""
+import hashlib
+import json
+import math
+import os
+from pathlib import Path
+import re
+import resource
+import sys
+os.environ['OPENBLAS_NUM_THREADS'] = '1'
+os.environ['OMP_NUM_THREADS'] = '1'
+from osgeo import gdal, ogr, osr
+from qgis.core import Qgis, QgsGeometry, QgsTopologyPreservingSimplifier
+
+gdal.UseExceptions()
+ogr.UseExceptions()
+osr.UseExceptions()
+gdal.PushErrorHandler('CPLQuietErrorHandler')
+osr.SetPROJEnableNetwork(False)
+for key, value in {'OGR_SQLITE_LOAD_EXTENSIONS': '', 'GDAL_PAM_ENABLED': 'NO', 'OGR_SQLITE_JOURNAL': 'OFF', 'PROJ_NETWORK': 'OFF'}.items():
+    gdal.SetConfigOption(key, value)
+GEOMS = {ogr.wkbPoint, ogr.wkbMultiPoint, ogr.wkbLineString, ogr.wkbMultiLineString, ogr.wkbPolygon, ogr.wkbMultiPolygon}
+MULTI = {ogr.wkbPoint: ogr.wkbMultiPoint, ogr.wkbLineString: ogr.wkbMultiLineString, ogr.wkbPolygon: ogr.wkbMultiPolygon}
+LINES = {ogr.wkbLineString, ogr.wkbMultiLineString}
+POLYGONS = {ogr.wkbPolygon, ogr.wkbMultiPolygon}
+FIELDS = {ogr.OFTInteger, ogr.OFTInteger64, ogr.OFTReal, ogr.OFTString, ogr.OFTDate, ogr.OFTDateTime, ogr.OFTBinary}
+
+
+class Refusal(Exception):
+    """Stable actionable backend refusal, projected by the native Tool pipeline."""
+    def __init__(self, code, message):
+        super().__init__(message)
+        self.code, self.message = code, message
+
+
+def fail(code, message):
+    raise Refusal(code, message)
+
+
+def validate(q):
+    common = {'input', 'layer', 'output', 'mode', 'operation', 'outputLimit', 'identityChannel', 'maxFeatures', 'maxFields', 'maxVertices', 'maxTotalVertices', 'maxMemoryBytes', 'timeoutMs'}
+    specific = {'measure': {'measures', 'measurementMode', 'unit', 'includePerFeature'}, 'simplify': {'tolerance', 'unit', 'preserveTopology'}, 'repair': {'method', 'onTypeChange'}}
+    op = q.get('operation')
+    if op not in specific or set(q) != common | specific[op] or q['mode'] not in ('process', 'qc'):
+        fail('SCHEMA', 'Closed geometry operation parameters required')
+    if type(q['layer']) is not str or not re.fullmatch('[A-Za-z][A-Za-z0-9_]{0,62}', q['layer']) or q['layer'].lower().startswith(('gpkg_', 'sqlite_')):
+        fail('LAYER', 'Use an explicit non-reserved simple layer name')
+    ceilings = {'maxFeatures': 1000, 'maxFields': 128, 'maxVertices': 100000, 'maxTotalVertices': 200000, 'maxMemoryBytes': 2147483648, 'timeoutMs': 300000, 'outputLimit': 67108864}
+    for key, ceiling in ceilings.items():
+        if type(q[key]) is not int or not 1 <= q[key] <= ceiling:
+            fail('LIMIT', 'Positive bounded deployment budgets required')
+    if op == 'measure':
+        if not isinstance(q['measures'], list) or not 1 <= len(q['measures']) <= 2 or any(x not in ('area', 'length') for x in q['measures']) or len(set(q['measures'])) != len(q['measures']) or q['measurementMode'] != 'planar_projected' or q['unit'] != 'metre' or type(q['includePerFeature']) is not bool:
+            fail('PARAMETER', 'Unique area/length measures, planar_projected, metre and boolean includePerFeature required')
+    elif op == 'simplify':
+        if type(q['tolerance']) not in (int, float) or not math.isfinite(q['tolerance']) or q['tolerance'] <= 0 or q['unit'] != 'metre' or type(q['preserveTopology']) is not bool:
+            fail('PARAMETER', 'Finite positive metre tolerance and boolean preserveTopology required')
+    elif q['method'] != 'make_valid' or q['onTypeChange'] not in ('preserve_multi', 'reject'):
+        fail('PARAMETER', 'Only make_valid with preserve_multi or reject is supported')
+
+
+def engine():
+    return {'backend': 'QGIS/GEOS + independent OGR readback', 'qgis': Qgis.QGIS_VERSION, 'gdal': gdal.VersionInfo('RELEASE_NAME'),
+            'qgisGeos': Qgis.geosVersion(),
+            'geos': '.'.join(str(x) for x in (ogr.GetGEOSVersionMajor(), ogr.GetGEOSVersionMinor(), ogr.GetGEOSVersionMicro())),
+            'proj': '.'.join(str(x) for x in (osr.GetPROJVersionMajor(), osr.GetPROJVersionMinor(), osr.GetPROJVersionMicro())),
+            'pythonVersion': sys.version.split()[0], 'helperSha256': hashlib.sha256(Path(__file__).read_bytes()).hexdigest(), 'networkEnabled': False,
+            'algorithm': 'QgsGeometry.area/length; QgsGeometry.simplify or QgsTopologyPreservingSimplifier; QgsGeometry.makeValid(Linework, keepCollapsed=False)'}
+
+
+def open_layer(q, path):
+    try:
+        ds = gdal.OpenEx(path, gdal.OF_VECTOR | gdal.OF_READONLY, allowed_drivers=['GPKG'])
+    except RuntimeError:
+        fail('FORMAT', 'A readable closed GeoPackage is required')
+    if ds is None:
+        fail('FORMAT', 'A readable closed GeoPackage is required')
+    layer = ds.GetLayerByName(q['layer'])
+    if layer is None:
+        fail('LAYER', 'Explicit layer not found')
+    if layer.GetGeomType() not in GEOMS:
+        fail('GEOMETRY', 'Only homogeneous nonempty 2D point, line or polygon families are supported')
+    count = layer.GetFeatureCount()
+    if not 1 <= count <= q['maxFeatures']:
+        fail('LIMIT', 'Nonempty layer must fit the configured feature budget')
+    srs = layer.GetSpatialRef()
+    if srs is None or srs.IsLocal() or not (srs.IsProjected() or srs.IsGeographic()) or srs.GetName().startswith('Undefined') or srs.IsCompound():
+        fail('CRS', 'An explicit non-compound horizontal geographic or projected CRS is required')
+    if q['operation'] != 'repair':
+        if not srs.IsProjected():
+            fail('CRS', 'Planar measurement and simplification require a projected metre CRS; no conversion is performed')
+        if srs.GetLinearUnitsName().lower() not in ('metre', 'meter', 'metres', 'meters') or not math.isclose(srs.GetLinearUnits(), 1.0, rel_tol=0, abs_tol=1e-12):
+            fail('UNIT', 'CRS linear units must be metres; reproject explicitly before this tool')
+        if layer.GetGeomType() not in LINES | POLYGONS:
+            fail('GEOMETRY', 'Measurement and simplification support line and polygon families only')
+        if q['operation'] == 'measure' and 'area' in q['measures'] and layer.GetGeomType() not in POLYGONS:
+            fail('GEOMETRY', 'Area measurement requires polygon geometry')
+    definition = layer.GetLayerDefn()
+    if definition.GetGeomFieldCount() != 1 or definition.GetFieldCount() > q['maxFields']:
+        fail('LIMIT', 'One geometry column and bounded attribute fields required')
+    fields = [definition.GetFieldDefn(i) for i in range(definition.GetFieldCount())]
+    if any(f.GetType() not in FIELDS for f in fields) or len({f.GetName().lower() for f in fields}) != len(fields):
+        fail('SCHEMA', 'Unsupported or case-conflicting attribute fields')
+    return ds, layer, fields, count
+
+
+def field_schema(fields):
+    return [(f.GetName(), f.GetType(), f.GetSubType(), f.GetWidth(), f.GetPrecision(), f.IsNullable(), f.GetDefault()) for f in fields]
+
+
+def inspect_geometry(g, expected, q, ordinal, valid=True):
+    if g is None or g.IsEmpty() or g.Is3D() or g.IsMeasured() or g.GetGeometryType() != expected:
+        fail('GEOMETRY', f'Feature {ordinal}: null, empty, mixed type or non-2D geometry is refused')
+    count = 0
+    def walk(part):
+        nonlocal count
+        if part.Is3D() or part.IsMeasured() or part.IsEmpty():
+            fail('GEOMETRY', f'Feature {ordinal}: empty or non-2D component')
+        for i in range(part.GetPointCount()):
+            count += 1
+            if count > q['maxVertices']:
+                fail('LIMIT', f'Feature {ordinal}: vertex budget exceeded')
+            if not all(math.isfinite(x) for x in part.GetPoint(i)[:2]):
+                fail('GEOMETRY', f'Feature {ordinal}: non-finite coordinates')
+        for i in range(part.GetGeometryCount()):
+            walk(part.GetGeometryRef(i))
+    walk(g)
+    if count == 0:
+        fail('GEOMETRY', f'Feature {ordinal}: no finite coordinates')
+    if valid and not g.IsValid():
+        fail('GEOMETRY', f'Feature {ordinal}: invalid source or result; repair explicitly first')
+    return count
+
+
+def qgeometry(g):
+    result = QgsGeometry()
+    result.fromWkb(bytes(g.ExportToWkb()))
+    if result.isNull():
+        fail('NOT_READY', 'QGIS could not import source WKB')
+    return result
+
+
+def transformed(g, q):
+    geom = qgeometry(g)
+    if q['operation'] == 'measure':
+        return g.Clone()
+    if q['operation'] == 'simplify':
+        result = QgsTopologyPreservingSimplifier(q['tolerance']).simplify(geom) if q['preserveTopology'] else geom.simplify(q['tolerance'])
+    else:
+        result = geom.makeValid(Qgis.MakeValidMethod.Linework, False)
+    if result.isNull() or result.isEmpty() or result.lastError():
+        fail('GEOMETRY', 'Native geometry operation failed or collapsed; no output is published')
+    out = ogr.CreateGeometryFromWkb(bytes(result.asWkb()))
+    if out is None or out.GetGeometryType() not in GEOMS:
+        fail('GEOMETRY', 'Native result is a collection or unsupported geometry; no parts are silently dropped')
+    return out
+
+
+def normalize(g, target):
+    if g.GetGeometryType() == target:
+        return g.Clone()
+    if MULTI.get(g.GetGeometryType()) == target:
+        multi = ogr.Geometry(target)
+        multi.AddGeometry(g)
+        return multi
+    fail('GEOMETRY', 'Only single-to-corresponding-multi promotion is allowed; dimensional collapse is refused')
+
+
+def measures(g, requested, native=False):
+    qg = qgeometry(g) if native else None
+    result = {}
+    for kind in requested:
+        if kind == 'area':
+            result['area_m2'] = qg.area() if native else g.GetArea()
+        elif g.GetGeometryType() in POLYGONS:
+            result['perimeter_m'] = qg.length() if native else g.Boundary().Length()
+        else:
+            result['length_m'] = qg.length() if native else g.Length()
+    if any(not math.isfinite(v) or v < 0 for v in result.values()):
+        fail('QC', 'Measurement must be finite and nonnegative')
+    return result
+
+
+def parts(g):
+    return [g.GetGeometryRef(i) for i in range(g.GetGeometryCount())] if g.GetGeometryType() in set(MULTI.values()) else [g]
+
+
+def topology(g):
+    return [p.GetGeometryCount() if p.GetGeometryType() == ogr.wkbPolygon else 0 for p in parts(g)]
+
+
+def deviation_qc(a, b, tolerance):
+    # Polygon boundaries, including holes, are compared rather than filled interiors.
+    aa = a.Boundary() if a.GetGeometryType() in POLYGONS else a
+    bb = b.Boundary() if b.GetGeometryType() in POLYGONS else b
+    for source, target in ((aa, bb), (bb, aa)):
+        band = target.Buffer(tolerance, 32)
+        if band is None or band.IsEmpty() or not source.Difference(band).IsEmpty():
+            fail('QC', 'Simplification boundary deviation exceeds tolerance or cannot be conservatively certified')
+
+
+def operation_qc(a, b, q):
+    op = q['operation']
+    if op == 'measure':
+        if bytes(a.ExportToWkb()) != bytes(b.ExportToWkb()):
+            fail('QC', 'Measurement changed geometry bytes')
+    elif op == 'simplify':
+        if a.GetGeometryType() != b.GetGeometryType():
+            fail('QC', 'Simplification changed geometry type')
+        deviation_qc(a, b, q['tolerance'])
+        oracle = a.SimplifyPreserveTopology(q['tolerance']) if q['preserveTopology'] else a.Simplify(q['tolerance'])
+        if oracle is not None:
+            oracle = normalize(oracle, b.GetGeometryType())
+        if oracle is None or not oracle.Equals(b):
+            fail('QC', 'QGIS simplification differs from independent OGR algorithm')
+        if q['preserveTopology'] and topology(a) != topology(b):
+            fail('QC', 'Per-feature component or hole structure changed')
+    else:
+        oracle = a.MakeValid(['METHOD=LINEWORK'])
+        if oracle is None or oracle.GetGeometryType() not in GEOMS:
+            fail('QC', 'Independent MakeValid cannot certify type or collection result')
+        oracle = normalize(oracle, b.GetGeometryType())
+        if not oracle.Equals(b):
+            fail('QC', 'QGIS repair differs from independent OGR MakeValid')
+        if a.IsValid() and not normalize(a, b.GetGeometryType()).Equals(b):
+            fail('QC', 'Repair changed an already valid feature')
+
+
+def process(q):
+    source, layer, fields, count = open_layer(q, q['input'])
+    source_type = layer.GetGeomType()
+    target_type = MULTI.get(source_type, source_type) if q['operation'] == 'repair' and q['onTypeChange'] == 'preserve_multi' else source_type
+    output = None
+    rows = []
+    totals = {}
+    total_vertices = 0
+    records = []
+    for ordinal, f in enumerate(layer, 1):
+        if not 0 <= f.GetFID() <= 9007199254740991:
+            fail('SCHEMA', 'FID must be a nonnegative JSON-safe integer for exact receipts')
+        g = f.GetGeometryRef()
+        before_vertices = inspect_geometry(g, source_type, q, ordinal, q['operation'] != 'repair')
+        total_vertices += before_vertices
+        if total_vertices > q['maxTotalVertices']:
+            fail('LIMIT', 'Layer vertex budget exceeded')
+        b = transformed(g, q) if q['mode'] == 'process' else None
+        if b is not None:
+            b = normalize(b, target_type)
+            after_vertices = inspect_geometry(b, target_type, q, ordinal)
+            if q['operation'] == 'simplify' and after_vertices > before_vertices:
+                fail('QC', 'Simplification increased vertex count')
+        records.append((f.Clone(), b, before_vertices))
+    if len(records) != count or len({f.GetFID() for f, _, _ in records}) != count:
+        fail('QC', 'Source count or feature identities disagree')
+    extra = list(measures(records[0][0].GetGeometryRef(), q['measures'])) if q['operation'] == 'measure' else []
+    if any(name.lower() in {f.GetName().lower() for f in fields} for name in extra):
+        fail('SCHEMA', 'Measurement field conflicts with source; rename source fields explicitly')
+    if len(fields) + len(extra) > q['maxFields']:
+        fail('LIMIT', 'Output field budget exceeded')
+    if q['mode'] == 'process':
+        if os.path.lexists(q['output']):
+            fail('OUTPUT_EXISTS', 'Private output already exists')
+        output = ogr.GetDriverByName('GPKG').CreateDataSource(q['output'])
+        identity = os.stat(q['output'], follow_symlinks=False)
+        with open(q['identityChannel'], 'w') as channel:
+            json.dump({'dev': identity.st_dev, 'ino': identity.st_ino}, channel)
+            channel.flush()
+        if os.stat(q['output']).st_size > q['outputLimit']:
+            output = None
+            fail('LIMIT', 'GeoPackage scaffold exceeds output byte budget')
+        dest = output.CreateLayer(q['layer'], layer.GetSpatialRef(), target_type, options=['FID=' + layer.GetFIDColumn(), 'GEOMETRY_NAME=' + layer.GetGeometryColumn(), 'SPATIAL_INDEX=NO'])
+        for field in fields:
+            if dest.CreateField(field) != 0:
+                fail('SCHEMA', 'Cannot preserve source field definition')
+        for name in extra:
+            if dest.CreateField(ogr.FieldDefn(name, ogr.OFTReal)) != 0:
+                fail('SCHEMA', 'Cannot create measurement field')
+        try:
+            for f, b, _ in records:
+                new = ogr.Feature(dest.GetLayerDefn())
+                new.SetFrom(f)
+                new.SetFID(f.GetFID())
+                new.SetGeometry(b)
+                if extra:
+                    for key, value in measures(f.GetGeometryRef(), q['measures'], True).items():
+                        new.SetField(key, value)
+                if dest.CreateFeature(new) != 0:
+                    fail('PUBLISH', 'Could not preserve complete feature')
+            new = None
+        finally:
+            dest, output = None, None
+    if Path(q['output']).stat().st_size > q['outputLimit']:
+        fail('LIMIT', 'Output byte budget exceeded')
+    read, result, result_fields, result_count = open_layer(q, q['output'])
+    if read.GetLayerCount() != 1 or result_count != count or result.GetGeomType() != target_type or not layer.GetSpatialRef().IsSame(result.GetSpatialRef()):
+        fail('QC', 'Readback layer count, type, count or CRS differs')
+    if field_schema(result_fields[:len(fields)]) != field_schema(fields) or [f.GetName() for f in result_fields[len(fields):]] != extra:
+        fail('QC', 'Readback attribute schema differs')
+    before_valid = repaired = changed = 0
+    result.ResetReading()
+    for ordinal, (f, _, before_vertices) in enumerate(records, 1):
+        other = result.GetNextFeature()
+        if other is None or other.GetFID() != f.GetFID() or any(f.IsFieldSet(i) != other.IsFieldSet(i) or f.IsFieldNull(i) != other.IsFieldNull(i) or f.GetField(i) != other.GetField(i) for i in range(len(fields))):
+            fail('QC', 'Readback changed FIDs, attributes or null states')
+        a, b = f.GetGeometryRef(), other.GetGeometryRef()
+        after_vertices = inspect_geometry(b, target_type, q, ordinal)
+        if q['operation'] == 'simplify' and after_vertices > before_vertices:
+            fail('QC', 'Readback vertex count increased')
+        operation_qc(a, b, q)
+        isvalid = bool(a.IsValid())
+        before_valid += isvalid
+        repaired += not isvalid
+        modified = bytes(a.ExportToWkb()) != bytes(b.ExportToWkb())
+        changed += modified
+        row = {'fid': f.GetFID(), 'beforeType': ogr.GeometryTypeToName(source_type), 'afterType': ogr.GeometryTypeToName(target_type), 'beforeValid': isvalid, 'afterValid': True, 'beforeVertices': before_vertices, 'afterVertices': after_vertices, 'empty': False, 'changed': modified}
+        if q['operation'] == 'measure':
+            expected = measures(a, q['measures'])
+            for key, value in expected.items():
+                actual = other.GetField(key)
+                if type(actual) not in (int, float) or not math.isfinite(actual) or not math.isclose(actual, value, rel_tol=1e-12, abs_tol=1e-9):
+                    fail('QC', 'Independent OGR measurement disagrees with stored value')
+                totals[key] = totals.get(key, 0.0) + actual
+            row.update(expected)
+        if q['operation'] != 'measure' or q['includePerFeature']:
+            rows.append(row)
+    if result.GetNextFeature() is not None or any(not math.isfinite(v) for v in totals.values()):
+        fail('QC', 'Readback has extra records or non-finite totals')
+    srs = layer.GetSpatialRef()
+    return {'success': True, 'tool': 'vector.geometry.' + q['operation'],
+            'input': {'layer': q['layer'], 'count': count, 'crs': srs.ExportToWkt(), 'axisOrder': 'stored XY, no transformation', 'dimension': 'XY', 'geometryType': ogr.GeometryTypeToName(source_type), 'coordinateUnit': srs.GetLinearUnitsName() if srs.IsProjected() else srs.GetAngularUnitsName()},
+            'output': {'layer': q['layer'], 'count': count, 'geometryType': ogr.GeometryTypeToName(target_type)},
+            'engine': engine(), 'report': {'total': count, 'returned': len(rows), 'truncated': False, 'skipped': 0, 'repaired': repaired, 'changed': changed, 'validBefore': before_valid, 'validAfter': count, 'totals': totals, 'units': {k: 'square metre' if k == 'area_m2' else 'metre' for k in totals}, 'perFeature': rows, 'certifiedDeviationUpperBoundMetres': q['tolerance'] if q['operation'] == 'simplify' else None, 'deviationCheck': 'Bidirectional OGR boundary/line difference against inscribed 32-segment tolerance buffers; conservative full-segment containment' if q['operation'] == 'simplify' else None},
+            'qc': {'readbackPassed': True, 'fieldSchemaMatches': True, 'featureCountMatches': True, 'attributesPreserved': True, 'validGeometry': True, 'operationPassed': True, 'checks': ['Fresh read-only OGR reopen; full FID/schema/null/attribute/CRS/type/validity checks', 'Independent OGR operation oracle; measure exact WKB; simplify boundary tolerance containment; MakeValid type and equality']}}
+
+
+def main():
+    q = json.load(sys.stdin, parse_constant=lambda _: fail('PARAMETER', 'JSON numbers must be finite'))
+    validate(q)
+    os.umask(0o077)
+    # GDAL must create its bounded SQLite scaffold before its inode can be receipted.
+    file_ceiling = max(1048576, q['outputLimit'])
+    resource.setrlimit(resource.RLIMIT_FSIZE, (file_ceiling, file_ceiling))
+    resource.setrlimit(resource.RLIMIT_AS, (q['maxMemoryBytes'], q['maxMemoryBytes']))
+    cpu = max(1, math.ceil(q['timeoutMs'] / 1000))
+    resource.setrlimit(resource.RLIMIT_CPU, (cpu, cpu + 1))
+    if Qgis.QGIS_VERSION != '3.44.12-Solothurn' or gdal.VersionInfo('RELEASE_NAME') != '3.11.5' or engine()['geos'] != '3.14.1' or Qgis.geosVersionInt() != 31401:
+        fail('NOT_READY', 'Approved QGIS 3.44.12 / GDAL 3.11.5 / GEOS 3.14.1 runtime required')
+    print(json.dumps(process(q), allow_nan=False))
+
+
+if __name__ == '__main__':
+    try:
+        main()
+    except Refusal as error:
+        print(json.dumps({'error': {'code': error.code, 'message': error.message}}))
+        sys.exit(1)
+    except MemoryError:
+        print(json.dumps({'error': {'code': 'LIMIT', 'message': 'Backend memory budget exceeded'}}))
+        sys.exit(1)
+    except Exception:
+        print(json.dumps({'error': {'code': 'NOT_READY', 'message': 'Native backend refused the operation; verify approved runtime, permissions and input GeoPackage'}}))
+        sys.exit(1)

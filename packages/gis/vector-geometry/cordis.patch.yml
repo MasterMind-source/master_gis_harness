@@ -1,0 +1,5 @@
+- insert:
+    - id: gis-vector-geometry
+      name: '@deepseek-ai/dsh-gis-vector-geometry'
+      disabled: true
+      # Host must provide all Config fields and approved runtime before enabling.
