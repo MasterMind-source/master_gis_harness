@@ -80,6 +80,7 @@
     "apps/web/tests/details-session-lifecycle.e2e.ts",
     "apps/web/tests/sessionless-header.e2e.ts",
     "apps/web/tests/document-preview.e2e.ts",
+    "apps/web/tests/gis-data-preview.e2e.ts",
     "apps/web/tests/file-browser.e2e.ts",
     "apps/web/tests/file-browser-composition.e2e.ts",
     "apps/web/tests/excel-opc.e2e.ts",

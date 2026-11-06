@@ -62,6 +62,10 @@ open(os.path.join(p,'refused.png'),'w').write('not png')`, cwd])
       await expect.poll(() => pane.innerText()).toContain(format)
       await expect.poll(() => pane.getByTestId('gis-thumbnail').evaluate((node: HTMLImageElement) => node.complete && node.naturalWidth > 0)).toBe(true)
       expect(await pane.innerText()).toContain('scientific')
+      if (format === 'GeoTIFF') {
+        expect(await pane.getByTestId('gis-raster-metadata').innerText()).toContain('EXPLORATORY_ONLY')
+        expect(await pane.getByTestId('gis-raster-metadata').innerText()).toContain('first-band-nearest-sampled-finite-range-grayscale')
+      }
       expect(await pane.innerText()).toContain(String(agent.session.id))
       expect(await pane.innerText()).toContain('Unverified')
       await mkdir(shots, { recursive: true })

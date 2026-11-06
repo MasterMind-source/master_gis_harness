@@ -9,7 +9,7 @@ kind: "package-reference"
 
 ## 概述
 
-`gis-data-preview` 插件通过原生 Gateway 和 Session 文件侧栏显示 PNG、JPEG、GeoPackage 和字节波段 GeoTIFF 静态缩略图。它不增加模型 Tool 或执行引擎。
+`gis-data-preview` 插件通过原生 Gateway 和 Session 文件侧栏显示 PNG、JPEG、GeoPackage 和 GeoTIFF 静态缩略图。它不增加模型 Tool 或执行引擎。
 
 ## 目录
 
@@ -21,7 +21,7 @@ kind: "package-reference"
 
 ## Configuration
 
-通过 `dsh` 配置档覆盖层挂载 `@deepseek-ai/dsh-gis-data-preview`，依赖既有本地子进程、workspace-files 和 Typert 提供者。必填 `python` 为在隔离模式（`-I`）下可用 Pillow 和 GDAL/OGR 的绝对 Python 路径；`workspaceRoot` 为包含允许 Session 工作区的绝对非符号链接目录。插件拒绝其他子进程提供者。Web 客户端模块由包清单发现，文件地址来自原生 Files 页签。
+通过 `dsh` 配置档覆盖层挂载 `@deepseek-ai/dsh-gis-data-preview`，依赖既有本地子进程、workspace-files 和 Typert 提供者。必填 `python` 为在隔离模式（`-I`）下可用 Pillow、NumPy 和 GDAL/OGR 的绝对 Python 路径；`workspaceRoot` 为包含允许 Session 工作区的绝对非符号链接目录。插件拒绝其他子进程提供者。Web 客户端模块由包清单发现，文件地址来自原生 Files 页签。
 
 ```yaml
 - name: '@deepseek-ai/dsh-gis-data-preview'
@@ -36,7 +36,7 @@ kind: "package-reference"
 
 `gisDataPreview.preview` 使用经鉴权的 `workspaceFileScope` 查找，不接受客户端自定根目录。读取同时受部署和 Session 根目录约束。所有路径组件均不可为符号链接，打开的描述符通过 Linux `/proc/self/fd` 核实。限界内存读取后生成独立、权限为 0600 的私有临时快照；成功、拒绝、取消及渲染失败后均移除快照。存在 GeoPackage 事务附属文件时拒绝读取。
 
-输入上限为 16 MiB，图片上限为 1600 万像素，GeoTIFF 仅支持 GTiff 驱动和 1–32 个字节波段，GeoPackage 上限为 8 层、2000 要素、40000 顶点。多层数据须有已知且一致的 CRS。渲染限时 10 秒，标准输出上限 1 MiB，标准错误上限 8 KiB，输出 PNG 上限 512 KiB，缩略图不超过 960 × 640。每个服务同时只允许一个请求。页签导航取消过时请求并抑制迟到结果。
+输入上限为 16 MiB，图片上限为 1600 万像素，GeoTIFF 仅支持 GTiff 驱动和 1–32 个波段，GeoPackage 上限为 8 层、2000 要素、40000 顶点。多层数据须有已知且一致的 CRS。渲染限时 10 秒，标准输出上限 1 MiB，标准错误上限 8 KiB，输出 PNG 上限 512 KiB，缩略图不超过 960 × 640。每个服务同时只允许一个请求。页签导航取消过时请求并抑制迟到结果。
 
 界面展示实际字节哈希和 Session 身份。仅当持久化的成功 Tool 调用/结果配对匹配 Session、调用、工具、绝对路径和当前哈希时，才展示调用身份及已记录 QC。记录缺失、过大、失败或不匹配均保持未核实。QC 仅展示原记录，不由预览重新计算或背书。
 
@@ -58,7 +58,7 @@ kind: "package-reference"
 
 ## Known Limitations and Deferred Work
 
-- 缩略图用于探索性查看，不构成科学验证。几何按原坐标系绘制，不进行重投影或宣称对齐。栅格最多显示前三个字节波段，不应用地理配准、无数据掩码、调色板解释或科学拉伸。不支持或过大的数据会被拒绝，不静默采样。来源匹配识别归档中的矢量缓冲、重投影、裁剪和空间相交计数结果格式；其他格式保持未核实。
+- 缩略图用于探索性查看，不构成科学验证。几何按原坐标系绘制，不进行重投影或宣称对齐。栅格对首波段实数作最近邻采样，排除非有限值、NoData 与 GDAL 掩码无效值。采样有限有效值范围映射为灰度，无效像素透明，常量有效值显示中灰。DTO 和界面报告波段数、CRS、分辨率、NoData、掩码类型、采样范围及 EXPLORATORY_ONLY 状态。该范围不是全数据集统计，缩略图不是真彩色或已认证分类图。不支持或过大的数据会被拒绝。来源匹配识别归档中的矢量缓冲、重投影、裁剪和空间相交计数结果格式；其他格式保持未核实。
 
 - 描述符检查依赖 Linux `/proc`，Windows 尚未验证。解码隔离、私有快照和限时可限制暴露，但不是针对恶意原生解码漏洞的操作系统沙箱。超过 4 MiB 或 10000 事件的 Session 日志不提供来源身份。不提供交互地图、底图、导出、编辑或分析。
 

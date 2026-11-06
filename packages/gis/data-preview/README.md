@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-The `gis-data-preview` plugin displays static PNG, JPEG, GeoPackage and byte-band GeoTIFF thumbnails through the native Gateway and Session file Sidebar. It adds no model Tool or execution engine.
+The `gis-data-preview` plugin displays static PNG, JPEG, GeoPackage and GeoTIFF thumbnails through the native Gateway and Session file Sidebar. It adds no model Tool or execution engine.
 
 ## Table of Contents
 
@@ -21,7 +21,7 @@ The `gis-data-preview` plugin displays static PNG, JPEG, GeoPackage and byte-ban
 
 ## Configuration
 
-Mount `@deepseek-ai/dsh-gis-data-preview` through a `dsh` profile overlay after the existing local subprocess, workspace-files and Typert providers. Set required `python` to an absolute Python executable with Pillow and GDAL/OGR available in isolated mode (`-I`), and `workspaceRoot` to an absolute, non-symlink directory containing permitted Session workspaces. The plugin refuses a different subprocess provider. The Web client module is discovered from the package manifest; file addresses come from the native Files tab.
+Mount `@deepseek-ai/dsh-gis-data-preview` through a `dsh` profile overlay after the existing local subprocess, workspace-files and Typert providers. Set required `python` to an absolute Python executable with Pillow, NumPy and GDAL/OGR available in isolated mode (`-I`), and `workspaceRoot` to an absolute, non-symlink directory containing permitted Session workspaces. The plugin refuses a different subprocess provider. The Web client module is discovered from the package manifest; file addresses come from the native Files tab.
 
 ```yaml
 - name: '@deepseek-ai/dsh-gis-data-preview'
@@ -36,7 +36,7 @@ Use the existing `pnpm dsh web --patch /absolute/overlay.yml` launcher with the 
 
 `gisDataPreview.preview` accepts an authenticated `workspaceFileScope` lookup rather than a client-supplied root. Both deployment and Session roots constrain reads. Every path component must be free of symlinks; the opened descriptor is verified through Linux `/proc/self/fd`. A bounded in-memory read produces a separate mode-0600 snapshot in a private temporary directory. The snapshot is removed after success, refusal, cancellation or renderer failure. GeoPackage transaction sidecars cause refusal.
 
-Input is limited to 16 MiB, images to 16 million pixels, GeoTIFF to the GTiff driver and 1–32 byte bands, GeoPackages to 8 layers, 2000 features and 40000 vertices. Multi-layer data requires matching known CRSs. Rendering has a 10-second deadline, a 1-MiB stdout cap, an 8-KiB stderr cap and a 512-KiB output PNG cap; thumbnails fit 960 × 640. One active request per service is allowed. Tab navigation cancels obsolete requests and suppresses stale results.
+Input is limited to 16 MiB, images to 16 million pixels, GeoTIFF to the GTiff driver and 1–32 bands, GeoPackages to 8 layers, 2000 features and 40000 vertices. Multi-layer data requires matching known CRSs. Rendering has a 10-second deadline, a 1-MiB stdout cap, an 8-KiB stderr cap and a 512-KiB output PNG cap; thumbnails fit 960 × 640. One active request per service is allowed. Tab navigation cancels obsolete requests and suppresses stale results.
 
 The UI shows the actual byte hash and Session identity. A call identity and recorded QC are displayed only when persisted successful Tool call/result pairs match the Session, call, tool, absolute path and current hash. Missing, oversized, failed or mismatched records remain unverified. QC is displayed as recorded data, never recomputed or endorsed by preview.
 
@@ -58,7 +58,7 @@ None. Preview does not modify model request prefixes.
 
 ## Known Limitations and Deferred Work
 
-- Thumbnails are exploratory displays, not scientific validation. Geometry is drawn in its existing coordinate system without reprojection or alignment claims. Raster display uses up to three byte bands without georeferencing, nodata masking, palette interpretation or scientific stretching. Unsupported or oversized data is refused rather than sampled silently. Source matching recognizes the archived vector buffer/reproject/clip and spatial intersection-count result formats; other formats remain unverified.
+- Thumbnails are exploratory displays, not scientific validation. Geometry is drawn in its existing coordinate system without reprojection or alignment claims. Raster display uses nearest-neighbor first-band real numeric samples, excluding nonfinite, NoData and GDAL-masked values. The sampled finite valid range maps to grayscale; invalid pixels are transparent and constant valid values use mid-gray. DTO and UI report band count, CRS, resolution, NoData, mask type, sampled range and EXPLORATORY_ONLY status. This range is not full-dataset statistics; the thumbnail is not RGB true color or certified classification. Unsupported or oversized data is refused. Source matching recognizes the archived vector buffer/reproject/clip and spatial intersection-count result formats; other formats remain unverified.
 
 - The descriptor check requires Linux `/proc`; Windows is unverified. Decoder isolation, private snapshots and deadlines limit exposure but do not constitute an operating-system sandbox for hostile native decoder vulnerabilities. Large Session logs above 4 MiB or 10000 events do not supply source identity. No interactive map, basemap, export, editing or analysis is provided.
 

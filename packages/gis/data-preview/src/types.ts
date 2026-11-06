@@ -10,6 +10,15 @@ export interface GisPreview {
   dimensions?: number[]
   renderedFeatures?: number
   vertices?: number
+  bandCount?: number
+  crs?: string | null
+  resolution?: number[] | null
+  noData?: number | string | null
+  /** Finite valid nearest-thumbnail sample range, not full-dataset statistics. */
+  range?: number[] | null
+  scienceStatus?: string
+  display?: string
+  maskType?: string
   source: { sessionId: string; callId: string | null; qc: string | null }
 }
 /** Read-only preview or a safe, non-diagnostic refusal code. */

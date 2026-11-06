@@ -3,6 +3,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import numpy as np
 from PIL import Image
 from osgeo import gdal, ogr, osr
 
@@ -21,8 +22,27 @@ def test_preview(tmp_path):
         ds = gdal.GetDriverByName("GTiff").Create(str(root / name), size, size, 1, dtype, options=["COMPRESS=DEFLATE"])
         ds.GetRasterBand(1).Fill(100)
         ds = None
-    ds = gdal.GetDriverByName("GTiff").Create(str(root / "mixedbands.tif"), 16, 16, 4, gdal.GDT_Float32)
-    ds = None
+    for name, values, dtype, nodata, masked in [
+        ("float.tif", [[-2.5, 0], [2.5, 7.5]], gdal.GDT_Float32, None, False),
+        ("int.tif", [[-100, 0], [100, 300]], gdal.GDT_Int16, None, False),
+        ("nodata.tif", [[-999, 10], [20, 30]], gdal.GDT_Float32, -999, False),
+        ("mask.tif", [[999, 10], [20, 30]], gdal.GDT_Float32, None, True),
+        ("nonfinite.tif", [[float("nan"), float("inf")], [10, 20]], gdal.GDT_Float64, float("nan"), False),
+        ("invalid.tif", [[float("nan"), float("inf")], [-float("inf"), float("nan")]], gdal.GDT_Float64, None, False),
+        ("constant.tif", [[5, 5], [5, 5]], gdal.GDT_Int16, None, False),
+    ]:
+        ds = gdal.GetDriverByName("GTiff").Create(str(root / name), 2, 2, 3, dtype)
+        band = ds.GetRasterBand(1)
+        band.WriteArray(np.array(values))
+        ds.GetRasterBand(2).Fill(250)
+        ds.GetRasterBand(3).Fill(100)
+        if nodata is not None:
+            band.SetNoDataValue(nodata)
+        if masked:
+            gdal.SetConfigOption("GDAL_TIFF_INTERNAL_MASK", "YES")
+            band.CreateMaskBand(gdal.GMF_PER_DATASET)
+            band.GetMaskBand().WriteArray(np.array([[0, 255], [255, 255]], dtype=np.uint8))
+        ds = None
     for name, count, mixed in [("tiny.gpkg", 2, False), ("many.gpkg", 2001, False), ("mixed.gpkg", 1, True)]:
         ds = ogr.GetDriverByName("GPKG").CreateDataSource(str(root / name))
         for i in range(2 if mixed else 1):

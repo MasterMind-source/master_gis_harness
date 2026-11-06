@@ -33,6 +33,10 @@ export function Pane({ useTabInfo, t, read }: PropsRuntime<'sidebar.right.pane.t
       <img data-testid="gis-thumbnail" src={value.image} alt={t('alt')} onError={() =>{  setResult({ ok: false, code: 'FORMAT' }) }} style={{ width: '100%', height: 'auto', objectFit: 'contain', borderRadius: 6 }} />
       <dl><dt>{t('format')}</dt><dd>{value.format}{value.dimensions ? ` · ${value.dimensions.join(' × ')}` : ''}</dd>
         {value.layers.map((layer, i) => <div key={i}><dt>{t('layer')}</dt><dd>{layer.name} / {layer.crs} / {layer.featureCount ?? t('unknown')}</dd></div>)}
+        {value.format === 'GeoTIFF' && <><dt>{t('raster')}</dt><dd data-testid="gis-raster-metadata">
+          {value.display} / {value.maskType} / {String(value.noData)} / {value.range?.join(' … ')} / {value.scienceStatus}
+          <br />{value.bandCount} / {value.crs ?? t('unknown')} / {value.resolution?.join(' × ') ?? t('unknown')}
+        </dd></>}
         <dt>{t('source')}</dt><dd>{t('session')}: {value.source.sessionId}<br />{t('call')}: {value.source.callId ?? t('unknown')}</dd>
         <dt>{t('path')}</dt><dd>{value.path}</dd>
         <dt>{t('hash')}</dt><dd>{value.sha256}</dd>

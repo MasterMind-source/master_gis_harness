@@ -103,13 +103,39 @@ try:
   if width*height>16000000: fail('PIXEL_LIMIT')
   if ds.RasterCount<1 or ds.RasterCount>32: fail('BAND_LIMIT')
   if ds.GetSubDatasets(): fail('FORMAT')
-  if any(ds.GetRasterBand(i).DataType!=gdal.GDT_Byte for i in range(1,ds.RasterCount+1)): fail('RASTER_TYPE')
+  import numpy as np
+  band=ds.GetRasterBand(1)
+  if gdal.DataTypeIsComplex(band.DataType): fail('RASTER_TYPE')
   scale=min(960/width,640/height,1)
   size=(max(1,int(width*scale)),max(1,int(height*scale)))
-  bands=[ds.GetRasterBand(i).ReadRaster(0,0,width,height,buf_xsize=size[0],buf_ysize=size[1],buf_type=gdal.GDT_Byte) for i in range(1,min(ds.RasterCount,3)+1)]
-  channels=[Image.frombytes('L',size,b) for b in bands]
-  image=Image.merge('RGB',channels if len(channels)==3 else [channels[0]]*3)
-  result={'format':'GeoTIFF','dimensions':[width,height],'layers':[]}
+  values=band.ReadAsArray(buf_xsize=size[0],buf_ysize=size[1],buf_type=gdal.GDT_Float64,resample_alg=gdal.GRIORA_NearestNeighbour)
+  if values is None: fail('FORMAT')
+  mask=band.GetMaskBand().ReadAsArray(buf_xsize=size[0],buf_ysize=size[1],resample_alg=gdal.GRIORA_NearestNeighbour)
+  if mask is None: fail('FORMAT')
+  nodata=band.GetNoDataValue()
+  valid=np.isfinite(values) & (mask!=0)
+  if nodata is not None: valid &= values!=nodata
+  if not valid.any(): fail('NO_VALID_DATA')
+  low=float(values[valid].min()); high=float(values[valid].max())
+  gray=np.zeros(values.shape,dtype=np.uint8)
+  if high>low:
+   magnitude=max(abs(low),abs(high))
+   scaled=(values[valid]-low)/(high-low) if math.isfinite(high-low) else (values[valid]/magnitude-low/magnitude)/(high/magnitude-low/magnitude)
+   gray[valid]=np.rint(np.clip(scaled,0,1)*255).astype(np.uint8)
+  else: gray[valid]=127
+  image=Image.fromarray(gray).convert('RGBA')
+  image.putalpha(Image.fromarray(np.where(valid,255,0).astype(np.uint8)))
+  flags=band.GetMaskFlags()
+  mask_type='all-valid' if flags & gdal.GMF_ALL_VALID else 'nodata' if flags & gdal.GMF_NODATA else 'alpha' if flags & gdal.GMF_ALPHA else 'per-dataset' if flags & gdal.GMF_PER_DATASET else 'per-band'
+  transform=ds.GetGeoTransform(can_return_null=True)
+  spatial=ds.GetSpatialRef()
+  result={'format':'GeoTIFF','dimensions':[width,height],'layers':[],
+   'bandCount':ds.RasterCount,'crs':spatial.ExportToWkt() if spatial else None,
+   'resolution':[math.hypot(transform[1],transform[4]),math.hypot(transform[2],transform[5])] if transform else None,
+   'noData':nodata if nodata is None or math.isfinite(nodata) else str(nodata),
+   'range':[low,high],'scienceStatus':'EXPLORATORY_ONLY',
+   'display':'first-band-nearest-sampled-finite-range-grayscale','maskType':mask_type}
+
  else:
   from osgeo import gdal,ogr
   gdal.UseExceptions(); gdal.SetConfigOption('OGR_SQLITE_LOAD_EXTENSIONS','NO')
@@ -194,6 +220,16 @@ export async function readPreview(
       sha256: createHash('sha256').update(file.bytes).digest('hex'),
       format: value.format, image: value.image, layers: value.layers,
       source: { sessionId: '', callId: null, qc: null },
+    }
+    if (value.format === 'GeoTIFF') {
+      preview.bandCount = value.bandCount
+      preview.crs = value.crs
+      preview.resolution = value.resolution
+      preview.noData = value.noData
+      preview.range = value.range
+      preview.scienceStatus = value.scienceStatus
+      preview.display = value.display
+      preview.maskType = value.maskType
     }
     if (value.bbox !== undefined) preview.bbox = value.bbox
     if (value.dimensions !== undefined) preview.dimensions = value.dimensions
