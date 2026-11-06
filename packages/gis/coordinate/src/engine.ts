@@ -1,7 +1,7 @@
 /** Bounded local execution, private snapshots, professional QC and exclusive publication. */
 import { createHash } from 'node:crypto'
 import { constants } from 'node:fs'
-import { lstat, mkdtemp, open, realpath, unlink, rmdir, readdir, link, writeFile } from 'node:fs/promises'
+import { lstat, mkdtemp, open, realpath, unlink, rmdir, readdir, link } from 'node:fs/promises'
 import type { FileHandle } from 'node:fs/promises'
 import { dirname, isAbsolute, join, relative, resolve, sep, basename } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -163,7 +163,7 @@ export class CoordinateEngine {
       const started = new Date().toISOString(), source = await this.snapshot(root, args.input)
       const output = await this.path(root, args.output, true), cleanupWarnings: string[] = []
       const temporary = await mkdtemp(join(root, '.gis-coordinate-'))
-      let directory: FileHandle | undefined, delivery: FileHandle | undefined, published = false
+      let directory: FileHandle | undefined, delivery: FileHandle | undefined, identityChannel: FileHandle | undefined, published = false
       const privateDirectory = await open(temporary, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW)
       const privateIdentity = await privateDirectory.stat()
       const pinnedPrivate = `/proc/self/fd/${privateDirectory.fd}`
@@ -176,26 +176,48 @@ export class CoordinateEngine {
         const held = await privateDirectory.stat()
         if (!named.isDirectory() || named.isSymbolicLink() || named.dev !== privateIdentity.dev || named.ino !== privateIdentity.ino || held.dev !== privateIdentity.dev || held.ino !== privateIdentity.ino || await realpath(pinnedPrivate) !== temporary) fail('CLEANUP_OWNERSHIP', `Temporary directory moved or replaced; preserved resources at ${temporary}; operator inspection required`)
       }
-      const remember = async (name: string) => {
+      const remember = async (name: string, identity: { dev: number; ino: number }) => {
         await assertPrivate()
         const info = await lstat(join(pinnedPrivate, name))
-        if (!info.isFile() || info.isSymbolicLink()) fail('CLEANUP_OWNERSHIP', `Unexpected temporary entry ${name}; resources preserved`)
-        owned.set(name, { dev: info.dev, ino: info.ino })
+        if (!info.isFile() || info.isSymbolicLink() || info.dev !== identity.dev || info.ino !== identity.ino) fail('CLEANUP_OWNERSHIP', `Unexpected or replaced temporary entry ${name}; resources preserved`)
+        owned.set(name, identity)
+      }
+      const createOwned = async (name: string, bytes: Buffer) => {
+        await assertPrivate()
+        const handle = await open(join(pinnedPrivate, name), 'wx+', 0o600)
+        try {
+          const identity = await handle.stat()
+          await remember(name, identity)
+          await handle.writeFile(bytes)
+          return handle
+        } catch (error) { await handle.close(); throw error }
       }
       try {
         const input = join(temporary, 'source.gpkg'), result = join(temporary, 'reproject.gpkg'), copy = join(temporary, 'delivery.gpkg')
         await assertPrivate()
-        await writeFile(input, source.bytes, { mode: 0o600, flag: 'wx' })
-        await remember('source.gpkg')
-        const request = { mode: 'vector', input, output: result, layer: args.layer, targetCrs: args.targetCrs }
+        await (await createOwned('source.gpkg', source.bytes)).close()
+        identityChannel = await createOwned('creation-identity.json', Buffer.alloc(0))
+        const request = { mode: 'vector', input, output: result, layer: args.layer, targetCrs: args.targetCrs, identityChannel: `/proc/${process.pid}/fd/${identityChannel.fd}` }
         let facts: ObjectValue
         try { facts = await this.run(request, temporary, signal) } finally {
           await assertPrivate()
-          try { await remember('reproject.gpkg') } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error }
+          const size = (await identityChannel.stat()).size
+          if (size > 0) {
+            if (size > 1024) fail('CLEANUP_OWNERSHIP', 'Invalid backend creation identity; resources preserved')
+            const bytes = Buffer.alloc(size)
+            await identityChannel.read(bytes, 0, size, 0)
+            let identity: ObjectValue
+            try { identity = object(JSON.parse(bytes.toString('utf8'))) } catch (error) {
+              fail('CLEANUP_OWNERSHIP', `Unreadable backend creation identity: ${errorText(error)}; resources preserved`)
+            }
+            const { dev, ino } = identity
+            if (typeof dev !== 'number' || typeof ino !== 'number' || !Number.isSafeInteger(dev) || !Number.isSafeInteger(ino) || dev < 0 || ino <= 0) fail('CLEANUP_OWNERSHIP', 'Invalid backend creation identity; resources preserved')
+            await remember('reproject.gpkg', { dev, ino })
+          }
         }
+        if (!owned.has('reproject.gpkg')) fail('CLEANUP_OWNERSHIP', 'Backend supplied no creation identity; resources preserved')
         const resultSnapshot = await this.snapshot(root, relative(root, result))
-        await writeFile(copy, resultSnapshot.bytes, { mode: 0o600, flag: 'wx' })
-        await remember('delivery.gpkg')
+        await (await createOwned('delivery.gpkg', resultSnapshot.bytes)).close()
         const qcFacts = await this.run({ ...request, mode: 'qc', output: copy }, temporary, signal)
         const qc = childObject(qcFacts, 'qc')
         if (qc.passed !== true) fail('QC_FAILED', 'Full OGR readback QC failed')
@@ -203,7 +225,8 @@ export class CoordinateEngine {
         if (hash(current.bytes) !== hash(source.bytes)) fail('INPUT_CHANGED', 'Source changed during execution; no output delivered')
         const heldDelivery = await open(copy, constants.O_RDONLY | constants.O_NOFOLLOW)
         delivery = heldDelivery
-        const identity = await delivery.stat()
+        const identity = await delivery.stat(), createdDelivery = owned.get('delivery.gpkg')
+        if (!createdDelivery || identity.dev !== createdDelivery.dev || identity.ino !== createdDelivery.ino) fail('CLEANUP_OWNERSHIP', 'Delivery replaced after creation; resources preserved')
         const assertDelivery = async (path: string) => {
           const info = await lstat(path), held = await heldDelivery.stat()
           if (!info.isFile() || info.isSymbolicLink() || info.dev !== identity.dev || info.ino !== identity.ino || held.size !== identity.size || held.mtimeMs !== identity.mtimeMs || hash((await this.snapshot(root, relative(root, path))).bytes) !== hash(resultSnapshot.bytes)) fail('OUTPUT_CHANGED', 'QC output changed')
@@ -250,7 +273,7 @@ export class CoordinateEngine {
         } catch (error) {
           throw new CoordinateError(error instanceof CoordinateError ? error.code : 'CLEANUP_FAILED', `${operationError ? errorText(operationError) + '; ' : ''}cleanup refused or failed: ${errorText(error)}; resources require operator recovery`)
         } finally {
-          await directory?.close(); await delivery?.close(); await privateDirectory.close()
+          await directory?.close(); await delivery?.close(); await identityChannel?.close(); await privateDirectory.close()
         }
       }
     })

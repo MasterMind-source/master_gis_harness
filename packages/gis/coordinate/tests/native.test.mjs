@@ -186,3 +186,18 @@ test('real active fiber disposal joins backend exit and private cleanup',async()
  const s=await gatedSetup()
  try{fixtures(s.root);const pending=s.call(inputs),ready=await barrier(s);process.kill(ready.pid,0);await s.fiber.dispose();dead(ready.pid);assert.equal((await pending).isError,true);assert.equal(s.ctx.tools.schemas().length,0);assert.equal((await readdir(s.root)).some(n=>n.startsWith('.gis-coordinate-')),false)}finally{await s.cleanup()}
 })
+
+for (const change of ['backend-result', 'identity-channel']) test(`creation identity preserves replaced ${change} after real backend barrier`,async()=>{
+ const s=await gatedSetup()
+ try{
+  fixtures(s.root);const controller=new AbortController(),pending=s.call(inputs,controller.signal),ready=await barrier(s)
+  assert.equal(ready.returncode,0)
+  const name=(await readdir(s.root)).find(n=>n.startsWith('.gis-coordinate-'));assert.ok(name)
+  const path=join(s.root,name,change==='backend-result'?'reproject.gpkg':'creation-identity.json'),moved=join(s.root,'moved')
+  const original=await readFile(path);await rename(path,moved);await writeFile(path,'foreign owner')
+  controller.abort();const result=await pending;dead(ready.pid)
+  assert.equal(result.isError,true);assert.match(JSON.stringify(result),/CLEANUP_OWNERSHIP/)
+  assert.equal(await readFile(path,'utf8'),'foreign owner');assert.deepEqual(await readFile(moved),original)
+  assert.equal((await readdir(s.root)).includes(inputs.output),false)
+ }finally{await s.cleanup()}
+})
