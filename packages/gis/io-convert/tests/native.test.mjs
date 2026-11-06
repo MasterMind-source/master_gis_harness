@@ -10,8 +10,10 @@ import ToolRuntime, { validateJsonSchemaValue } from "@deepseek-ai/dsh-tools"
 import * as NativeToolExecutor from "@deepseek-ai/dsh-tool-executor-native"
 import { LocalSubprocessRuntime } from "@deepseek-ai/dsh-subprocess-local"
 import SessionStore from "@deepseek-ai/dsh-session"
-import * as Converter from "../lib/index.js"
-import { canonicalJson, parseReceipt, outputSchema } from "../lib/schema.js"
+const Converter = process.env.GIS_TEST_PACKAGE_ENTRY
+  ? await import(process.env.GIS_TEST_PACKAGE_ENTRY)
+  : await import('../lib/index.js')
+import { canonicalJson, parseReceipt, outputSchema } from "./validation-schema.js"
 import { createHash } from "node:crypto"
 const runtimeManifest = process.env.GIS_TEST_RUNTIME_MANIFEST
 if (!runtimeManifest) throw new Error("GIS_TEST_RUNTIME_MANIFEST is required")

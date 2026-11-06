@@ -157,6 +157,6 @@ This development candidate has the following limits.
 <details>
 <summary>Working context for maintainers — click to expand</summary>
 
-The isolated verifier assembles only actual native peers under a supplied private host and records dependency versions and each build/test command. Use the same approved GDAL interpreter for Python tests and the host verifier. Keep generated artifacts, runtime inventories, dependency installs and caches outside the source tree. The source package does not launch an application.
+The isolated verifier assembles actual native peers under a supplied private host, runs this package’s production tsdown configuration, preserves the separate `lib/types` declarations, and packs the original package manifest. It checks the declared `lib/index.js` payload and byte-identical Python modules, then invokes all four profiles through the unpacked entry with real native services. Validation-schema helpers remain outside the package payload. `--production-tooling /absolute/private/tooling` can reuse a private tsdown 0.22.2 installation; otherwise the verifier installs that version in the private host. It records dependency versions, payload hashes and each build/test command. Use the same approved GDAL interpreter for Python tests and the host verifier. Keep generated artifacts, runtime inventories, dependency installs and caches outside the source tree. The source package does not launch an application.
 
 </details>

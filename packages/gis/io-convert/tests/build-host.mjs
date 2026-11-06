@@ -4,6 +4,10 @@ import { resolve } from 'node:path'
 const { build } = await import(resolve('node_modules/esbuild/lib/main.js'))
 const packages = JSON.parse(await readFile('build-input.json', 'utf8'))
 for (const [directory, manifest] of Object.entries(packages)) {
+  if (directory.endsWith('/io-convert')) {
+    await build({ entryPoints: [resolve(directory, 'src/schema.ts')], outfile: resolve(directory, 'tests/validation-schema.js'), bundle: true, packages: 'external', format: 'esm', platform: 'node', target: 'node24', tsconfigRaw: { compilerOptions: {} } })
+    continue
+  }
   const entries = new Map([['index', 'src/index.ts']])
   for (const [key, value] of Object.entries(manifest.exports ?? {})) {
     if (key === '.' || key.includes('*') || key.endsWith('.json') || key.endsWith('.py')) continue
@@ -20,6 +24,4 @@ for (const [directory, manifest] of Object.entries(packages)) {
     await build({ entryPoints: [resolve(directory, source)], outfile: resolve(directory, `lib/${out}.js`), bundle: true, packages: 'external', format: 'esm', platform: 'node', target: 'node24', sourcemap: true, tsconfigRaw: { compilerOptions: {} } })
   }
   if (manifest.name === '@deepseek-ai/schemastery') await copyFile(resolve(directory, 'lib/index.js'), resolve(directory, 'lib/index.mjs'))
-  if (directory.endsWith('/io-convert')) await build({ entryPoints: [resolve(directory, 'src/schema.ts')], outfile: resolve(directory, 'lib/schema.js'), bundle: true, packages: 'external', format: 'esm', platform: 'node', target: 'node24', tsconfigRaw: { compilerOptions: {} } })
-  if (directory.endsWith('/io-convert')) for (const file of ['backend.py','runtime.py']) await copyFile(resolve(directory, 'src/' + file), resolve(directory, 'lib/' + file))
 }
