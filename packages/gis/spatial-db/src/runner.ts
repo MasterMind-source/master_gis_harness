@@ -63,10 +63,10 @@ export class QueryRunner {
       const payload = JSON.stringify({ ...result, artifact })
       if (Buffer.byteLength(payload) > 1048576) throw new Error('BUDGET_EXCEEDED: result too large')
       const actual = await open(outputPath, 'wx', 0o600).catch(error => { if ((error as NodeJS.ErrnoException).code === 'EEXIST') throw new Error('OUTPUT_EXISTS: output is never overwritten'); throw error })
-      try { await actual.writeFile(payload); await actual.sync() } finally { await actual.close() }
+      try { await actual.writeFile(basePayload); await actual.sync() } finally { await actual.close() }
       return { ...result, artifact } as JsonValue
     } finally {
-      if (jobRoot && !this.disposed) await rm(jobRoot, { recursive: true, force: true })
+      if (jobRoot) await rm(jobRoot, { recursive: true, force: true })
       this.busy = false
     }
   }
