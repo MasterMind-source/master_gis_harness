@@ -24,6 +24,7 @@ export class QueryRunner {
     if (this.busy || this.disposed) throw new Error('QUERY_BUSY: query service unavailable')
     this.busy = true
     let jobRoot: string | undefined
+    let quiescent = true
     try {
       if (!identity.cwd || !identity.sessionId) throw new Error('WORKSPACE_REQUIRED: authenticated Session workspace required')
       identity.signal.throwIfAborted(); this.lifetime.signal.throwIfAborted()
@@ -48,9 +49,11 @@ export class QueryRunner {
         env: { HOME: jobRoot, TMPDIR: jobRoot, XDG_CACHE_HOME: jobRoot, CPL_TMPDIR: jobRoot, GDAL_DRIVER_PATH: 'disable', GDAL_SKIP: 'VRT', GDAL_PYTHON_DRIVER_PATH: 'disable', GDAL_CONFIG_FILE: '/dev/null', GDAL_PAM_ENABLED: 'NO', PROJ_NETWORK: 'OFF', PYTHONDONTWRITEBYTECODE: '1', PYTHONNOUSERSITE: '1', PYTHONPATH: '' },
       })
       this.active = handle
+      quiescent = false
       const [direct, exited] = await Promise.allSettled([handle.done, handle.waitForExit()])
       if (exited.status !== 'fulfilled' || !exited.value) { this.disposed = true; throw new Error('PROCESS_ALIVE: worker exit not confirmed; do not retry') }
       this.active = undefined
+      quiescent = true
       if (direct.status !== 'fulfilled' || signal.aborted || direct.value.exitCode !== 0) throw new Error(signal.aborted ? 'CANCELLED: worker terminated' : 'QUERY_FAILED: worker failed')
       const stdout = handle.collected.stdout?.readFrom(0)
       if (!stdout || stdout.lossy) throw new Error('QUERY_FAILED: worker output incomplete')
@@ -66,7 +69,7 @@ export class QueryRunner {
       try { await actual.writeFile(basePayload); await actual.sync() } finally { await actual.close() }
       return { ...result, artifact } as JsonValue
     } finally {
-      if (jobRoot) await rm(jobRoot, { recursive: true, force: true })
+      if (jobRoot && quiescent) await rm(jobRoot, { recursive: true, force: true })
       this.busy = false
     }
   }
