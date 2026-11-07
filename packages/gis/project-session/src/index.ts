@@ -1,0 +1,328 @@
+/** Authorized Workspace project views over native Session records and workspace files. */
+import type { Context } from '@deepseek-ai/cordis'
+import schema from '@deepseek-ai/schemastery'
+import { z } from 'zod'
+import { createHash } from 'node:crypto'
+import { lstat, realpath } from 'node:fs/promises'
+import { isAbsolute, join, relative, sep } from 'node:path'
+import type { JsonValue } from '@deepseek-ai/dsh-util-values'
+import type { ParameterSchemaSpec } from '@deepseek-ai/dsh-tools'
+import { HarnessError } from '@deepseek-ai/dsh-llm'
+import { defineTool } from '@deepseek-ai/dsh-tools'
+import type { ToolRunContext } from '@deepseek-ai/dsh-tools'
+import { SessionId, SessionLogOffset } from '@deepseek-ai/dsh-session'
+import { WorkspaceId } from '@deepseek-ai/dsh-workspace'
+import { defineDomain, domainTable } from '@deepseek-ai/dsh-storage-domain'
+import { SessionPersistenceCorruptionError, SessionPersistenceNotFoundError } from '@deepseek-ai/dsh-session-persistence'
+import type {} from '@deepseek-ai/dsh-api-workspace-files'
+import type {} from '@deepseek-ai/dsh-sandbox-policy'
+import { LocalFileSystem } from '@deepseek-ai/dsh-fs-local'
+
+/** Trusted deployment grants; identifiers alone never authorize access. */
+export interface Config {
+  roots: Record<string, string>
+  grants: { initiator: string; sessions: string[]; workspaces: string[]; roots: string[] }[]
+  maxResultBytes: number
+  maxSessionBytes: number
+  maxEvents: number
+  maxFileBytes: number
+  maxAssociations: number
+  maxProjects: number
+  pageSize: number
+}
+/** Explicit bounded local deployment configuration. */
+export const Config: schema<Config> = schema.object({
+  roots: schema.dict(schema.string()).required(),
+  grants: schema.array(schema.object({
+    initiator: schema.string().required(),
+    sessions: schema.array(schema.string()).required(),
+    workspaces: schema.array(schema.string()).required(),
+    roots: schema.array(schema.string()).required(),
+  })).required(),
+  maxResultBytes: schema.number().step(1).min(1024).max(1048576).required(),
+  maxSessionBytes: schema.number().step(1).min(1).max(16777216).required(),
+  maxEvents: schema.number().step(1).min(1).max(20000).required(),
+  maxFileBytes: schema.number().step(1).min(1).max(16777216).required(),
+  maxAssociations: schema.number().step(1).min(1).max(256).required(),
+  maxProjects: schema.number().step(1).min(1).max(256).required(),
+  pageSize: schema.number().step(1).min(1).max(32).required(),
+})
+/** Logical Plugin identity. */
+export const name = 'gis-project-session'
+/** Native owners required before activation; no fallback stores. */
+export const inject = ['tools', 'sessions', 'sessionPersistence', 'workspaceRegistry', 'storageDomain', 'workspaceFiles', 'sandboxPolicy', 'fs']
+const text = z.string().min(1).max(512)
+const linkSchema = z.object({ sessionId: text, callId: text, kind: z.enum(['dataset', 'artifact', 'result']), pointer: z.string().max(512), path: z.string().max(1024).nullable(), hash: z.string().regex(/^[a-f0-9]{64}$/).nullable(), version: z.string().max(512).nullable() }).strict()
+const recordSchema = z.object({
+  description: z.string().max(2048), revision: z.number().int().nonnegative(), links: z.array(linkSchema).max(256),
+}).strict()
+const spec = defineDomain({ name: 'gis_project_session', version: 1, tables: { projects: domainTable<string, z.infer<typeof recordSchema>>(recordSchema) } })
+type Link = z.infer<typeof linkSchema>
+type State = 'available' | 'missing' | 'stale' | 'unauthorized' | 'unverified' | 'unknown'
+class ProjectError extends HarnessError {
+  constructor(code: string) {
+    super(`GIS_PROJECT_${code}: Project operation refused; check deployment grants, source records and configured limits.`, `GIS_PROJECT_${code}`)
+  }
+}
+function fail(code: string): never { throw new ProjectError(code) }
+function check(signal: AbortSignal) { if (signal.aborted) fail('CANCELLED') }
+function inside(root: string, path: string) { const r = relative(root, path); return r === '' || (!r.startsWith(`..${sep}`) && r !== '..' && !isAbsolute(r)) }
+function object(value: unknown): value is Record<string, unknown> { return value !== null && typeof value === 'object' && !Array.isArray(value) }
+function pointer(value: unknown, path: string): unknown {
+  if (path === '') return value
+  if (!path.startsWith('/') || path.split('/').length > 16) fail('INVALID_LINK')
+  for (const segment of path.slice(1).split('/')) {
+    if (/~(?:[^01]|$)/.test(segment)) fail('INVALID_LINK')
+    const key = segment.replace(/~1/g, '/').replace(/~0/g, '~')
+    if (key === '__proto__' || key === 'constructor' || key === 'prototype') fail('INVALID_LINK')
+    if (Array.isArray(value)) {
+      if (!/^(0|[1-9][0-9]*)$/.test(key)) fail('INVALID_LINK')
+      value = value[Number(key)]
+    }
+    else if (object(value) && Object.hasOwn(value, key)) value = value[key]
+    else fail('INVALID_LINK')
+  }
+  return value
+}
+function key(link: Link) {
+  return JSON.stringify([link.sessionId, link.callId, link.kind, link.pointer, link.path, link.hash, link.version])
+}
+
+/**
+ * Register project management Tools. Metadata commits are atomic in one native domain;
+ * Session membership and titles mutate only through Workspace. Unload drains admitted work.
+ * @param ctx - native Host services.
+ * @param config - trusted deployment roots, initiator grants and budgets.
+ */
+export async function apply(ctx: Context, config: Config): Promise<void> {
+  if (!(ctx.fs instanceof LocalFileSystem)) fail('LOCAL_ONLY')
+  for (const [id, root] of Object.entries(config.roots)) {
+    if (!id || !isAbsolute(root) || (await realpath(root)) !== root || !(await lstat(root)).isDirectory()) fail('CONFIG')
+  }
+  for (const grant of config.grants) {
+    if (!grant.initiator || grant.roots.some(id => !Object.hasOwn(config.roots, id))) fail('CONFIG')
+    if (config.grants.filter(g => g.initiator === grant.initiator).length !== 1) fail('CONFIG')
+  }
+  const domain = await ctx.storageDomain.open(spec)
+  const table = domain.table('projects')
+  let closed = false
+  let tail: Promise<void> = Promise.resolve()
+  ctx.effect(() => async () => { closed = true; await tail; await domain.close() })
+  const grantFor = (exec: ToolRunContext) => {
+    check(exec.signal)
+    const session = exec.agent?.session
+    if (!session || exec.agent.id !== session.id || ctx.sessions.get(session.id) !== session) fail('UNAUTHORIZED')
+    const grant = config.grants.find(g => g.initiator === session.id)
+    if (!grant) fail('UNAUTHORIZED')
+    return grant
+  }
+  type Grant = ReturnType<typeof grantFor>
+  const authorizeSession = (grant: Grant, id: string) => { if (!grant.sessions.includes(id)) fail('UNAUTHORIZED') }
+  async function rootFor(grant: Grant, path: string, signal: AbortSignal) {
+    check(signal)
+    const root = grant.roots.map(id => config.roots[id]).find((root): root is string => root !== undefined && root === path)
+    if (!root || (await realpath(root)) !== root || !(await lstat(root)).isDirectory()) fail('UNAUTHORIZED')
+    return root
+  }
+  async function workspace(grant: Grant, id: string, signal: AbortSignal) {
+    if (!grant.workspaces.includes(id)) fail('UNAUTHORIZED')
+    const project = ctx.workspaceRegistry.get(WorkspaceId(id))
+    if (!project) fail('NOT_FOUND')
+    await rootFor(grant, project.path, signal)
+    return project
+  }
+  async function source(grant: Grant, id: string, signal: AbortSignal) {
+    authorizeSession(grant, id); check(signal)
+    const sid = SessionId(id)
+    const live = ctx.sessions.get(sid)
+    if (live) await ctx.sessions.flush(live)
+    const info = await ctx.sessionPersistence.stat(sid, { signal })
+    if (!info) fail('UNKNOWN_SESSION')
+    if (!info.location || info.location.kind !== 'jsonl' || !info.location.path.endsWith('.jsonl')) fail('UNBOUNDED_ENCODING')
+    if (info.sizeBytes === undefined || info.sizeBytes > config.maxSessionBytes || (info.eventCount !== undefined && info.eventCount > config.maxEvents)) fail('SESSION_LIMIT')
+    const handle = await ctx.sessionPersistence.open(sid, 'read', { signal })
+    try {
+      const header = handle.header
+      if (!header.cwd) fail('UNAUTHORIZED')
+      await rootFor(grant, header.cwd, signal)
+      const page = await handle.read(SessionLogOffset(0), config.maxEvents + 1, { signal })
+      if (page.events.length > config.maxEvents || Buffer.byteLength(JSON.stringify(page.events)) > config.maxSessionBytes) fail('SESSION_LIMIT')
+      check(signal)
+      const after = await ctx.sessionPersistence.stat(sid, { signal })
+      if (!after || after.revision !== info.revision) fail('SOURCE_CHANGED')
+      return { root: header.cwd, events: page.events }
+    } finally { await handle.close() }
+  }
+  async function recorded(grant: Grant, link: Pick<Link, 'sessionId' | 'callId' | 'kind' | 'pointer'>, signal: AbortSignal): Promise<Link> {
+    const { events } = await source(grant, link.sessionId, signal)
+    const calls = events.filter(e => e.type === 'tool/call' && e.data.callId === link.callId)
+    const results = events.filter(e => e.type === 'tool/result' && e.data.message.toolCallId === link.callId)
+    if (calls.length !== 1 || results.length !== 1) fail('INVALID_LINK')
+    const call = calls[0], result = results[0]
+    if (call?.type !== 'tool/call' || result?.type !== 'tool/result' || result.data.message.isError) fail('INVALID_LINK')
+    if (link.kind === 'result') {
+      if (link.pointer !== '') fail('INVALID_LINK')
+      return { ...link, path: null, hash: null, version: null }
+    }
+    const parts = result.data.message.content.filter(p => p.type === 'text')
+    if (parts.length !== 1 || parts[0]?.type !== 'text') fail('INVALID_LINK')
+    let value: unknown
+    try { value = JSON.parse(parts[0].text) } catch (_invalidJson) { fail('INVALID_LINK') }
+    if (!object(value) || value.success === false || (value.sessionId !== undefined && value.sessionId !== link.sessionId) || (value.callId !== undefined && value.callId !== link.callId) || (value.tool !== undefined && value.tool !== call.data.name)) fail('INVALID_LINK')
+    const ref = pointer(value, link.pointer)
+    if (object(ref) && ((ref.sessionId !== undefined && ref.sessionId !== link.sessionId) || (ref.callId !== undefined && ref.callId !== link.callId))) fail('INVALID_LINK')
+    if (!object(ref) || typeof ref.path !== 'string' || !ref.path || ref.path.length > 1024) fail('INVALID_LINK')
+    if (ref.sha256 !== undefined && (typeof ref.sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(ref.sha256))) fail('INVALID_LINK')
+    if (ref.version !== undefined && (typeof ref.version !== 'string' || ref.version.length > 512)) fail('INVALID_LINK')
+    return { ...link, path: ref.path, hash: typeof ref.sha256 === 'string' ? ref.sha256 : null, version: typeof ref.version === 'string' ? ref.version : null }
+  }
+  async function safePath(grant: Grant, sid: string, path: string, signal: AbortSignal) {
+    authorizeSession(grant, sid)
+    const info = await ctx.sessionPersistence.stat(SessionId(sid), { signal })
+    if (!info?.header.cwd) fail('UNKNOWN_SESSION')
+    const root = await rootFor(grant, info.header.cwd, signal)
+    const full = isAbsolute(path) ? path : join(root, path)
+    if (path.includes('\0') || path.includes('\\') || path.split('/').includes('..') || !inside(root, full)) fail('UNAUTHORIZED')
+    let current = root
+    const parts = relative(root, full).split(sep)
+    for (const part of parts) {
+      check(signal); current = join(current, part)
+      try { if ((await lstat(current)).isSymbolicLink()) fail('UNAUTHORIZED') }
+      catch (error) { if (object(error) && error.code === 'ENOENT') return { root, full, missing: true }; throw error }
+    }
+    return { root, full, missing: false }
+  }
+  async function status(grant: Grant, link: Link, signal: AbortSignal): Promise<State> {
+    if (!grant.sessions.includes(link.sessionId)) return 'unauthorized'
+    const actual = await recorded(grant, link, signal)
+    if (key(actual) !== key(link)) return 'stale'
+    if (link.kind === 'result') return 'available'
+    if (!link.path) fail('INVALID_LINK')
+    const path = await safePath(grant, link.sessionId, link.path, signal)
+    if (path.missing) return 'missing'
+    const scope = { sessionId: SessionId(link.sessionId), workspaceRoot: path.root }
+    await safePath(grant, link.sessionId, link.path, signal)
+    const stat = await ctx.workspaceFiles.stat(scope, path.full, signal)
+    if (stat.absolutePath !== path.full) fail('UNAUTHORIZED')
+    if (link.version !== null && link.version !== stat.version) return 'stale'
+    if (!link.hash) return 'unverified'
+    if (stat.bytes === undefined || stat.bytes > config.maxFileBytes) return 'unknown'
+    await safePath(grant, link.sessionId, link.path, signal)
+    const bytes = await ctx.workspaceFiles.readBytes(scope, path.full, { range: { offset: 0, length: config.maxFileBytes } }, signal)
+    if (bytes.absolutePath !== path.full || bytes.data.byteLength > config.maxFileBytes || !bytes.eof) fail('FILE_LIMIT')
+    await safePath(grant, link.sessionId, link.path, signal)
+    const after = await ctx.workspaceFiles.stat(scope, path.full, signal)
+    if (stat.version !== bytes.version || bytes.version !== after.version) return 'stale'
+    return createHash('sha256').update(bytes.data).digest('hex') === link.hash ? 'available' : 'stale'
+  }
+  function bounded<T>(value: T): T {
+    const text = JSON.stringify(value)
+    if (Buffer.byteLength(JSON.stringify({ isError: false, value, content: [{ type: 'text', text }] })) > config.maxResultBytes) fail('RESULT_LIMIT')
+    return value
+  }
+  const string = { type: 'string' as const, required: true as const }
+  const projectParam = { ...string, description: 'Existing native Workspace ID granted to the initiating Session.' }
+  function register(
+    toolName: string, description: string, parameters: ParameterSchemaSpec,
+    run: (args: Record<string, unknown>, exec: ToolRunContext, grant: Grant) => Promise<Record<string, JsonValue>>,
+  ) {
+    ctx.effect(() => ctx.tools.register(defineTool({
+      name: toolName, description, parameters,
+      output: { schema: { type: 'object', additionalProperties: true }, render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }] },
+      async execute(args, exec) {
+        if (closed) fail('CLOSED')
+        const operation = tail.then(async () => {
+          if (closed) fail('CLOSED')
+          const grant = grantFor(exec)
+          try { return bounded(await run(args, exec, grant)) }
+          catch (error) {
+            if (error instanceof ProjectError) throw error
+            if (error instanceof SessionPersistenceNotFoundError) fail('UNKNOWN_SESSION')
+            if (error instanceof SessionPersistenceCorruptionError) fail('CORRUPT_SESSION')
+            fail('UNAVAILABLE')
+          }
+        })
+        tail = operation.then(() => {}, () => {})
+        return operation
+      },
+    })))
+  }
+  function str(args: Record<string, unknown>, field: string, max = 512) { const value = args[field]; if (typeof value !== 'string' || value.length > max || value.includes('\0')) fail('INPUT'); return value }
+  register('project.create', 'Create or retrieve a lightweight project using a trusted existing root. Returns its native Workspace identity.', { root: { ...string, description: 'Deployment-configured root key.' }, title: { ...string, description: 'Display title, 1–128 characters.' } }, async (args, exec, grant) => {
+    const id = str(args, 'root'), title = str(args, 'title', 128)
+    if (!title || !grant.roots.includes(id)) fail('UNAUTHORIZED')
+    const root = config.roots[id]; if (!root) fail('UNAUTHORIZED')
+    await rootFor(grant, root, exec.signal)
+    check(exec.signal)
+    const project = await ctx.workspaceRegistry.create(root, title)
+    return { workspaceId: project.id, access: grant.workspaces.includes(project.id) ? 'available' : 'unauthorized', next: 'Deployment must grant the returned Workspace ID before project access.' }
+  })
+  register('project.query', 'Read authorized project metadata, Session associations and current outcome states. Refresh never runs tools or jobs.', { project: projectParam, offset: { type: 'integer', description: 'Zero-based association offset; defaults to zero.' } }, async (args, exec, grant) => {
+    const project = await workspace(grant, str(args, 'project'), exec.signal)
+    const offset = args.offset ?? 0
+    if (typeof offset !== 'number' || !Number.isSafeInteger(offset) || offset < 0) fail('INPUT')
+    const record = table.get(project.id) ?? { description: '', revision: 0, links: [] }
+    if (record.links.length > config.maxAssociations) fail('ASSOCIATION_LIMIT')
+    const links = []
+    for (const link of record.links.slice(offset, offset + config.pageSize)) {
+      if (!grant.sessions.includes(link.sessionId)) { links.push({ state: 'unauthorized' }); continue }
+      if (!project.sessionIds.includes(SessionId(link.sessionId))) { links.push({ ...link, state: 'detached' }); continue }
+      const state = await status(grant, link, exec.signal)
+      links.push(state === 'unauthorized' ? { state } : { ...link, state })
+    }
+    const sessions = []
+    for (const id of project.sessionIds) {
+      if (sessions.length >= config.maxAssociations) fail('ASSOCIATION_LIMIT')
+      if (!grant.sessions.includes(id)) { sessions.push({ state: 'unauthorized' }); continue }
+      await source(grant, id, exec.signal); sessions.push({ sessionId: id, state: 'available' })
+    }
+    return { workspaceId: project.id, title: project.title, description: record.description, revision: record.revision, sessions, associations: links, nextOffset: offset + links.length < record.links.length ? offset + links.length : null, scientificStatus: 'UNVERIFIED' }
+  })
+  register('project.update', 'Update project description with an expected revision. Conflicting writes fail without losing metadata.', { project: projectParam, description: { ...string, description: 'Description, at most 2048 characters.' }, revision: { type: 'integer', required: true, description: 'Revision returned by project.query.' } }, async (args, exec, grant) => {
+    const project = await workspace(grant, str(args, 'project'), exec.signal)
+    const description = str(args, 'description', 2048), current = table.get(project.id)
+    if (Buffer.byteLength(description) > 2048) fail('INPUT')
+    if ((current?.revision ?? 0) !== args.revision) fail('CONFLICT')
+    if (!current && table.size >= config.maxProjects) fail('PROJECT_LIMIT')
+    check(exec.signal)
+    const next = { description, revision: (current?.revision ?? 0) + 1, links: current?.links ?? [] }
+    bounded({ workspaceId: project.id, revision: next.revision })
+    await table.put(project.id, next)
+    return { workspaceId: project.id, revision: next.revision }
+  })
+  register('project.session', 'Attach or detach an existing authorized Session through native Workspace membership. Session history remains unchanged.', { project: projectParam, session: { ...string, description: 'Existing authorized Session ID with the same root.' }, action: { ...string, enum: ['attach', 'detach'] } }, async (args, exec, grant) => {
+    const project = await workspace(grant, str(args, 'project'), exec.signal), sid = str(args, 'session')
+    const original = await source(grant, sid, exec.signal)
+    if (original.root !== project.path) fail('UNAUTHORIZED')
+    if (args.action === 'detach' && table.get(project.id)?.links.some(l => l.sessionId === sid)) fail('LINKS_EXIST')
+    if (args.action === 'attach' && !project.sessionIds.includes(SessionId(sid)) && project.sessionIds.length >= config.maxAssociations) fail('ASSOCIATION_LIMIT')
+    check(exec.signal)
+    bounded({ workspaceId: project.id, sessionId: sid, action: str(args, 'action') })
+    if (args.action === 'attach') await project.attachSession(SessionId(sid)); else await project.detachSession(SessionId(sid))
+    return { workspaceId: project.id, sessionId: sid, action: str(args, 'action') }
+  })
+  register('project.associate', 'Associate or repair an existing authorized DatasetRef, ArtifactRef or Tool result from its original Session call. Hash and version come only from the recorded result.', { project: projectParam, session: { ...string, description: 'Authorized source Session attached to the Workspace.' }, call: { ...string, description: 'Original Tool call ID.' }, kind: { ...string, enum: ['dataset', 'artifact', 'result'] }, pointer: { ...string, description: 'JSON pointer to the recorded file reference, e.g. /output or /input; empty for result.' } }, async (args, exec, grant) => {
+    const project = await workspace(grant, str(args, 'project'), exec.signal), sid = str(args, 'session')
+    if (!project.sessionIds.includes(SessionId(sid))) fail('SESSION_DETACHED')
+    const kind = args.kind; if (kind !== 'dataset' && kind !== 'artifact' && kind !== 'result') fail('INPUT')
+    const callId = str(args, 'call'), jsonPointer = str(args, 'pointer')
+    const link = await recorded(grant, { sessionId: sid, callId, kind, pointer: jsonPointer }, exec.signal)
+    const state = await status(grant, link, exec.signal)
+    const current = table.get(project.id) ?? { description: '', revision: 0, links: [] }
+    if (!table.get(project.id) && table.size >= config.maxProjects) fail('PROJECT_LIMIT')
+    const identity = (item: Link) => JSON.stringify([item.sessionId, item.callId, item.kind, item.pointer])
+    const existingIndex = current.links.findIndex(item => identity(item) === identity(link))
+    const existing = current.links[existingIndex]
+    if (!existing || key(existing) !== key(link)) {
+      if (existingIndex < 0 && current.links.length >= config.maxAssociations) fail('ASSOCIATION_LIMIT')
+      check(exec.signal)
+      bounded({ association: link, state })
+      const links = [...current.links]
+      if (existingIndex < 0) links.push(link); else links[existingIndex] = link
+      await table.put(project.id, { ...current, revision: current.revision + 1, links })
+    }
+    return { association: link, state }
+  })
+}
+/** Native Loader-compatible named Plugin export; namespace exports are also supported. */
+export const Plugin = { name, inject, Config, apply }

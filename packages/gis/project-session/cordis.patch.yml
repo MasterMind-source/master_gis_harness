@@ -1,0 +1,5 @@
+- insert:
+    - id: gis-project-session
+      name: '@deepseek-ai/dsh-gis-project-session'
+      disabled: true
+      # Supply trusted deployment grants and every budget before enabling.
