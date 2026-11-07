@@ -29,6 +29,7 @@ def main():
         tsc = next(pnpm.glob('typescript@6.0.3/node_modules/typescript/bin/tsc'))
         esbuild = next(pnpm.glob('esbuild@0.28.2/node_modules/esbuild/bin/esbuild'))
         zod = next(pnpm.glob('zod@4.4.3/node_modules/zod'))
+        yaml = next(pnpm.glob('js-yaml@*/node_modules/js-yaml'))
         report['node'] = subprocess.check_output(['node', '--version'], text=True).strip()
         report['gdal'] = subprocess.check_output([args.python, '-B', '-c', 'from osgeo import gdal; print(gdal.VersionInfo("RELEASE_NAME"))'], text=True).strip()
         report['candidateRevision'] = subprocess.check_output(['git', '-C', str(source), 'rev-parse', 'HEAD'], text=True).strip()
@@ -80,6 +81,7 @@ def main():
                 link = installed/'node_modules'/name
                 link.parent.mkdir(parents=True, exist_ok=True)
                 if not link.exists(): link.symlink_to(location, target_is_directory=True)
+            (installed/'node_modules/js-yaml').symlink_to(yaml, target_is_directory=True)
             executable = installed/'node_modules/@deepseek-ai/dsh-gis-metadata-index'
             shutil.copytree(package/'tests', executable/'tests')
             fixtures = executable/'tests/data'

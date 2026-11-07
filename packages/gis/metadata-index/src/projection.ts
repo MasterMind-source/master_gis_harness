@@ -23,11 +23,14 @@ const validation = z.object({
   sessionId: z.string().max(256), callId: z.string().max(256), pluginVersion: z.string().max(64),
   schemaReport: z.object({
     checkedFeatures: count.max(2000), fields: z.array(field).max(128), crs: text, geometryType: z.string().max(128),
+    fieldFindings: z.array(z.object({ kind: z.enum(['missing_or_type', 'crs_mismatch', 'nullability']) })).max(256),
+    geometryFindings: z.array(z.object({ kind: z.enum(['layer_type', 'empty_or_dimension']) })).max(101),
+    ruleCounts: z.array(z.object({ failed: count.max(2000) })).max(128),
   }),
   validationStatus: z.enum(['passed', 'failed']), engine: z.object({ gdal: z.string().max(64) }),
 })
-/** Lossless JSON metadata; null facts always have explicit coverage in missing. */
-export interface Metadata {
+/** One bounded source-bound producer observation; diagnostics and feature values are excluded. */
+export interface Projection {
   path: string
   sourceHash: string
   format: string
@@ -36,11 +39,14 @@ export interface Metadata {
   raster: { dimensions: number[]; bandCount: number; crs: string | null; resolution: number[] | null; noData: number | string | null; range: { value: number[] | null; scope: 'sampled' | 'unknown'; description: string } } | null
   missing: string[]
   producer: { plugin: string; version: string | null; backendVersion: string | null; method: string; acquisition: 'direct-host-service'; sessionId: string; callId: string | null; qc: string | null }
+  validation: { validationStatus: 'passed' | 'failed'; fieldFindings: number; geometryFindings: number; failedRules: number; kinds: string[] } | null
   scienceStatus: string
 }
+/** Combined facts with independently attributed producer observations for the same exact source hash. */
+export interface Metadata extends Omit<Projection, 'producer' | 'validation'> { projections: Projection[] }
 /** @param raw - Return value from a trusted preview service invocation. @param path - Requested relative file.
  * @param sessionId - Authorized native Session. @returns Bounded facts without an asserted native receipt. */
-export function projectPreview(raw: unknown, path: string, sessionId: string): Metadata {
+export function projectPreview(raw: unknown, path: string, sessionId: string): Projection {
   const p = preview.safeParse(raw)
   if (!p.success) throw new IndexError('INVALID_PRODUCER_RESULT')
   const v = p.data
@@ -57,13 +63,13 @@ export function projectPreview(raw: unknown, path: string, sessionId: string): M
     missing: [...(v.layers.length ? ['fields', 'geometryType'] : []), ...(!v.bbox ? ['extent'] : []),
       ...((raster && !knownCrs(v.crs)) || v.layers.some(l => !knownCrs(l.crs)) ? ['crs'] : []), ...(raster ? ['rasterDataType', 'geoTransform', 'noDataMeaning'] : [])],
     producer: { plugin: 'gis-data-preview', version: null, backendVersion: null, method: 'preview', acquisition: 'direct-host-service', sessionId, callId: v.source.callId, qc: v.source.qc },
-    scienceStatus: v.scienceStatus ?? 'UNVERIFIED',
+    validation: null, scienceStatus: 'UNVERIFIED',
   }
 }
 /** @param raw - Direct schemaValidate return value, never caller JSON. @param path - Requested source.
  * @param layer - Exact requested layer. @param sessionId - Native Session. @param callId - Host correlation, not a persisted Tool receipt.
  * @returns Exact bounded validator facts; no extent is inferred. */
-export function projectValidation(raw: unknown, path: string, layer: string, sessionId: string, callId: string): Metadata {
+export function projectValidation(raw: unknown, path: string, layer: string, sessionId: string, callId: string): Projection {
   const p = validation.safeParse(raw)
   if (!p.success) throw new IndexError('INVALID_PRODUCER_RESULT')
   const v = p.data, r = v.schemaReport
@@ -73,6 +79,43 @@ export function projectValidation(raw: unknown, path: string, layer: string, ses
     layers: [{ name: layer, crs: r.crs || null, featureCount: { value: r.checkedFeatures, scope: 'exact' }, fields: r.fields, geometryType: r.geometryType || null }],
     extent: { value: null, scope: 'unknown' }, raster: null, missing: ['extent', ...(!r.crs ? ['crs'] : [])],
     producer: { plugin: 'gis-schema-clean', version: v.pluginVersion, backendVersion: v.engine.gdal, method: 'schemaValidate', acquisition: 'direct-host-service', sessionId, callId, qc: null },
+    validation: { validationStatus: v.validationStatus, fieldFindings: r.fieldFindings.length,
+      geometryFindings: r.geometryFindings.length, failedRules: r.ruleCounts.filter(c => c.failed > 0).length,
+      kinds: [...new Set([...r.fieldFindings, ...r.geometryFindings].map(f => f.kind))].sort() },
     scienceStatus: 'UNVERIFIED',
   }
+}
+
+/** @param previous - Hidden prior observations, usable only for identical bytes.
+ * @param next - Newly checked producer observation. @returns At most nine deduplicated observations and eight layers. */
+export function combine(previous: Metadata | undefined, next: Projection): Metadata {
+  const key = (p: Projection) => JSON.stringify([p.producer.method,
+    p.producer.method === 'preview' ? null : p.layers.map(l => l.name)])
+  const retained = previous?.sourceHash === next.sourceHash ? previous.projections.filter(p => key(p) !== key(next)) : []
+  const projections = [...retained, next].sort((a, b) => a.producer.method.localeCompare(b.producer.method)
+    || key(a).localeCompare(key(b)))
+  if (projections.length > 9) throw new IndexError('LIMIT_EXCEEDED')
+  const layers = new Map<string, Projection['layers'][number]>()
+  let extent: Projection['extent'] = { value: null, scope: 'unknown' }, raster: Projection['raster'] = null
+  for (const p of projections) {
+    if (p.path !== next.path || p.format !== next.format || p.sourceHash !== next.sourceHash
+      || p.producer.sessionId !== next.producer.sessionId) throw new IndexError('INVALID_PRODUCER_RESULT')
+    if (p.extent.value) extent = p.extent
+    if (p.raster) raster = p.raster
+    for (const l of p.layers) {
+      const old = layers.get(l.name)
+      if (old?.featureCount.value !== null && old?.featureCount.value !== undefined && l.featureCount.value !== null
+        && old.featureCount.value !== l.featureCount.value) throw new IndexError('INVALID_PRODUCER_RESULT')
+      layers.set(l.name, { ...l, crs: l.crs ?? old?.crs ?? null, fields: l.fields ?? old?.fields ?? null,
+        geometryType: l.geometryType ?? old?.geometryType ?? null,
+        featureCount: l.featureCount.value === null && old ? old.featureCount : l.featureCount })
+    }
+  }
+  if (layers.size > 8) throw new IndexError('LIMIT_EXCEEDED')
+  const values = [...layers.values()].sort((a, b) => a.name.localeCompare(b.name))
+  return { path: next.path, sourceHash: next.sourceHash, format: next.format, layers: values, extent, raster, projections,
+    missing: [...(!extent.value ? ['extent'] : []), ...(values.some(l => l.fields === null) ? ['fields'] : []),
+      ...(values.some(l => !l.geometryType) ? ['geometryType'] : []),
+      ...(values.some(l => !l.crs) || raster && !raster.crs ? ['crs'] : []),
+      ...(raster ? ['rasterDataType', 'geoTransform', 'noDataMeaning'] : [])], scienceStatus: 'UNVERIFIED' }
 }

@@ -1,3 +1,4 @@
-- id: gis-metadata-index
-  name: '@deepseek-ai/dsh-gis-metadata-index'
-  disabled: true
+- insert:
+    - id: gis-metadata-index
+      name: '@deepseek-ai/dsh-gis-metadata-index'
+      disabled: true

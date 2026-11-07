@@ -5,9 +5,9 @@ import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from
 import { isAbsolute, resolve, join } from 'node:path'
 import { z } from 'zod'
 import { identity, IndexError, safePath, within } from './source.ts'
-import { projectPreview, projectValidation, type Metadata } from './projection.ts'
+import { combine, projectPreview, projectValidation, type Metadata, type Projection } from './projection.ts'
 export { IndexError } from './source.ts'
-export type { Metadata } from './projection.ts'
+export type { Metadata, Projection } from './projection.ts'
 /** Explicit native host scope. Paths and Session ids alone never grant access. */
 export interface Execution { sessionId: string; workspaceRoot: string; signal: AbortSignal }
 /** Trusted deployment adapters; these are not Tool parameters or receipt constructors. */
@@ -17,8 +17,12 @@ export interface Config {
   authorize(scope: Execution, path: string | null): Promise<boolean>
   /** Bind the existing gisDataPreview.preview method; omitted means acquisition unavailable. */
   preview?: { preview(scope: { workspaceRoot: string; sessionId: string }, path: string, signal: AbortSignal): Promise<unknown> }
-  /** Bind the existing gisSchemaClean.schemaValidate method; omitted means validation acquisition unavailable. */
-  validator?: { schemaValidate(args: Record<string, unknown>, exec: Execution & { callId: string }): Promise<unknown> }
+  /** Trusted host binding: deployment must be the frozen configuration used to mount this exact service.
+   * Missing/unproven or incompatible limits refuse acquisition before invoking schemaValidate. */
+  validator?: {
+    service: { schemaValidate(args: Record<string, unknown>, exec: Execution & { callId: string }): Promise<unknown> }
+    deployment: Readonly<{ workspaceRoot: string; maxFeatures: number; maxFields: number; maxFileBytes: number }>
+  }
   maxRecords: number
   maxIndexBytes: number
   maxRecordBytes: number
@@ -106,16 +110,18 @@ export class MetadataIndex extends Service {
     const entry = this.records.get(id)
     if (entry) { this.indexBytes -= entry.bytes; this.records.delete(id); this.revision = randomUUID() }
   }
-  private acquire(path: string, exec: Execution, produce: (current: Execution) => Promise<Metadata>) {
+  private acquire(path: string, exec: Execution, produce: (current: Execution) => Promise<Projection>) {
     return this.run(exec, async (scope, current, budget) => {
       safePath(path)
       const id = digest(JSON.stringify([scope, path]))
+      const previous = this.records.get(id)?.metadata
       // Refresh invalidates previous facts even when the new producer fails.
       this.remove(id)
       const before = await this.source(current, path, budget)
-      const metadata = await produce(current)
+      const projection = await produce(current)
       const after = await this.source(current, path, budget)
-      if (before.sha256 !== after.sha256 || metadata.sourceHash !== after.sha256) fail('SOURCE_CHANGED')
+      if (before.sha256 !== after.sha256 || projection.sourceHash !== after.sha256) fail('SOURCE_CHANGED')
+      const metadata = combine(previous, projection)
       await this.allowed(current, null); await this.allowed(current, path)
       current.signal.throwIfAborted()
       const indexedAt = new Date().toISOString()
@@ -149,10 +155,16 @@ export class MetadataIndex extends Service {
   refreshValidation(path: string, layer: string, exec: Execution) {
     return this.acquire(path, exec, async (current) => {
       const producer = this.options.validator
-      if (!producer) fail('NOT_IMPLEMENTED')
+      const deployment = producer?.deployment
+      if (!producer?.service || typeof producer.service.schemaValidate !== 'function' || !deployment
+        || !Object.isFrozen(deployment) || deployment.workspaceRoot !== this.options.workspaceRoot) fail('NOT_IMPLEMENTED')
+      for (const [value, ceiling] of [[deployment.maxFeatures, 2000], [deployment.maxFields, 128],
+        [deployment.maxFileBytes, 16777216]] as const) {
+        if (!Number.isSafeInteger(value) || value < 1 || value > ceiling) fail('NOT_IMPLEMENTED')
+      }
       if (!/^[A-Za-z][A-Za-z0-9_]{0,62}$/.test(layer)) fail('SCHEMA_INVALID')
       const callId = randomUUID()
-      const raw = await producer.schemaValidate({ input: path, layer, schema: {} }, { ...current, callId })
+      const raw = await producer.service.schemaValidate({ input: path, layer, schema: {} }, { ...current, callId })
       return projectValidation(raw, path, layer, current.sessionId, callId)
     })
   }
@@ -265,7 +277,16 @@ const layerSchema = object({ name: str, crs: nullableString, featureCount: count
   fields: { oneOf: [{ type: 'array', items: object({ name: str, type: str, nullable: { type: 'boolean' } }) }, { type: 'null' }] } })
 const rasterSchema = object({ dimensions: numbers, bandCount: integer, crs: nullableString, resolution: nullableNumbers,
   noData: { oneOf: [num, str, { type: 'null' }] }, range: object({ value: nullableNumbers, scope: { type: 'string', enum: ['sampled', 'unknown'] }, description: str }) })
-const itemSchema = object({ recordId: str, indexedAt: str, path: str, sourceHash: str, format: str, layers: { type: 'array', items: layerSchema },
+const factsSchema = {
+  path: str, sourceHash: str, format: str, layers: { type: 'array', items: layerSchema },
   extent: object({ value: nullableNumbers, scope: { type: 'string', enum: ['reported', 'unknown'] } }), raster: { oneOf: [rasterSchema, { type: 'null' }] },
-  missing: { type: 'array', items: str }, producer: object({ plugin: str, version: nullableString, backendVersion: nullableString, method: str, acquisition: { type: 'string', const: 'direct-host-service' }, sessionId: str, callId: nullableString, qc: nullableString }), scienceStatus: str })
+  missing: { type: 'array', items: str }, scienceStatus: str,
+} satisfies Record<string, ValueSchemaSpec>
+const projectionSchema = object({ ...factsSchema,
+  producer: object({ plugin: str, version: nullableString, backendVersion: nullableString, method: str,
+    acquisition: { type: 'string', const: 'direct-host-service' }, sessionId: str, callId: nullableString, qc: nullableString }),
+  validation: { oneOf: [object({ validationStatus: { type: 'string', enum: ['passed', 'failed'] }, fieldFindings: integer,
+    geometryFindings: integer, failedRules: integer, kinds: { type: 'array', items: str } }), { type: 'null' }] },
+})
+const itemSchema = object({ recordId: str, indexedAt: str, ...factsSchema, projections: { type: 'array', items: projectionSchema } })
 const resultSchema = object({ items: { type: 'array', items: itemSchema }, nextCursor: nullableString, snapshotId: str, returned: integer, total: integer, featureCursor: { type: 'string', const: 'NOT_IMPLEMENTED' } })

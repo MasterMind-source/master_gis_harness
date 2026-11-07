@@ -18,7 +18,7 @@ const { GisDataPreview } = await helper('data-preview.js')
 const SchemaClean = await helper('schema-clean.js')
 const digest = bytes => createHash('sha256').update(bytes).digest('hex')
 const limits = { maxRecords: 32, maxIndexBytes: 1048576, maxRecordBytes: 65536, maxSessions: 16, maxSessionOperations: 200, maxSessionHashBytes: 1073741824, maxSourceBytes: 1048576, maxQueryHashBytes: 33554432, timeoutMs: 30000 }
-async function setup(overrides={}, backendPython=python) {
+async function setup(overrides={}, backendPython=python, producerLimits={}) {
  const root = await mkdtemp(join(tmpdir(), 'metadata-test-')), ctx = new Context(), denied = new Set()
  try {
   await ctx.plugin(SystemPrompt); await ctx.plugin(Tools); await ctx.plugin(Native); await ctx.plugin(LocalSubprocessRuntime)
@@ -26,16 +26,18 @@ async function setup(overrides={}, backendPython=python) {
   await copyFile(new URL('data/byte.tif', import.meta.url), join(root, 'a.tif'))
   await copyFile(new URL('data/byte.tif', import.meta.url), join(root, 'b.tif'))
   execFileSync(python, ['-I', '-B', '-c', 'import sys;from osgeo import gdal;gdal.UseExceptions();gdal.VectorTranslate(sys.argv[2],sys.argv[1],format="GPKG",layerName="countries")', new URL('data/D2-luxembourg.geojson', import.meta.url).pathname, join(root, 'world.gpkg')], { timeout: 30000 })
-  const schemaFiber = ctx.plugin(SchemaClean, { python:backendPython, workspaceRoot: root, maxFileBytes: 16777216, maxOutputBytes: 16777216, maxFeatures: 2000, maxFields: 64, timeoutMs: 30000 }); await schemaFiber
+  const deployment = Object.freeze({ python:backendPython, workspaceRoot: root, maxFileBytes: 16777216,
+   maxOutputBytes: 16777216, maxFeatures: 2000, maxFields: 64, timeoutMs: 30000, ...producerLimits })
+  const schemaFiber = ctx.plugin(SchemaClean, deployment); await schemaFiber
   // Direct Host-only mounting exercises the actual service; no RPC Gateway is needed by this consumer.
   await ctx.plugin({inject:['subprocess'],apply(host){new GisDataPreview(host,{python:backendPython,workspaceRoot:root})}})
   const config = { ...limits, workspaceRoot: root, authorize: async (scope, path) => scope.sessionId === 'session-a' && !denied.has(path ?? '*'),
-   preview: ctx.gisDataPreview, validator: ctx.gisSchemaClean, ...overrides }
+   preview: ctx.gisDataPreview, validator: {service:ctx.gisSchemaClean,deployment}, ...overrides }
   const fiber = ctx.plugin(Plugin, config); await fiber
   const service = ctx.gisMetadataIndex
   let ordinal = 0
   const call = async (args, agent={ session: { id: exec.sessionId, header: { cwd: root } } }) => (await ctx.tools.execute({ calls: [{ type: 'tool-call', id: `query-${++ordinal}`, name: Plugin.TOOL_ID, arguments: JSON.stringify(args) }], signal: exec.signal, agent })).results[0].result
-  return { root, ctx, exec, fiber, service, denied, call, async cleanup() { await ctx.fiber.dispose(); await rm(root, { recursive: true, force: true }) } }
+  return { root, ctx, exec, fiber, service, denied, call, deployment, config, async cleanup() { await ctx.fiber.dispose(); await rm(root, { recursive: true, force: true }) } }
  } catch (error) { await ctx.fiber.dispose(); await rm(root, { recursive: true, force: true }); throw error }
 }
 test('packed native registration, real public raster/vector producers, closed query output and immutable source', async () => {
@@ -46,10 +48,12 @@ test('packed native registration, real public raster/vector producers, closed qu
   await s.service.refreshPreview('world.gpkg',s.exec)
   let q = await s.call({}); assert.equal(q.isError,false,JSON.stringify(q)); assert.equal(q.value.total,2)
   const raster = q.value.items.find(i=>i.path==='a.tif'), vector = q.value.items.find(i=>i.path==='world.gpkg')
-  assert.deepEqual(raster.raster.dimensions,[20,20]); assert.equal(raster.raster.bandCount,1); assert.equal(raster.raster.range.scope,'sampled'); assert.deepEqual(raster.raster.range.value,[74,255]); assert.deepEqual(raster.raster.resolution,[60,60]); assert.match(raster.raster.crs,/26711/); assert.equal(raster.sourceHash,hashes[0]); assert.equal(raster.producer.callId,null)
+  assert.deepEqual(raster.raster.dimensions,[20,20]); assert.equal(raster.raster.bandCount,1); assert.equal(raster.raster.range.scope,'sampled'); assert.deepEqual(raster.raster.range.value,[74,255]); assert.deepEqual(raster.raster.resolution,[60,60]); assert.match(raster.raster.crs,/26711/); assert.equal(raster.sourceHash,hashes[0]); assert.equal(raster.projections[0].producer.callId,null)
   assert.equal(vector.layers[0].featureCount.scope,'exact'); assert.equal(vector.layers[0].featureCount.value,1); assert.equal(vector.layers[0].fields,null)
   await s.service.refreshValidation('world.gpkg','countries',s.exec)
-  q = await s.call({fieldName:'NAME'}); assert.equal(q.isError,false,JSON.stringify(q)); assert.equal(q.value.total,1); assert.equal(q.value.items[0].producer.plugin,'gis-schema-clean'); assert.equal(q.value.items[0].extent.scope,'unknown'); assert.equal(q.value.items[0].producer.backendVersion,'3.11.5')
+  q = await s.call({fieldName:'NAME'}); assert.equal(q.isError,false,JSON.stringify(q)); assert.equal(q.value.total,1)
+  const validation=q.value.items[0].projections.find(p=>p.producer.method==='schemaValidate')
+  assert.equal(validation.producer.plugin,'gis-schema-clean'); assert.equal(q.value.items[0].extent.scope,'reported'); assert.equal(validation.producer.backendVersion,'3.11.5')
   assert.deepEqual(q.value.items[0].layers[0].fields.map(f=>f.name),['iso_a2','NAME','FIPS_10_','ISO_A3','WB_A2','WB_A3']);assert.equal(q.value.items[0].layers[0].geometryType,'Multi Polygon')
   execFileSync(python,['-I','-B','-c',`import sys,json
 from osgeo import gdal
@@ -119,7 +123,7 @@ test('missing CRS, extent and fields remain unknown without guessed values',asyn
  const s=await setup();try{
   execFileSync(python,['-I','-B','-c','import sys;from osgeo import gdal;gdal.UseExceptions();d=gdal.GetDriverByName("GTiff").Create(sys.argv[1],2,2,1,gdal.GDT_Byte);d.GetRasterBand(1).Fill(7);d=None',join(s.root,'unknown.tif')])
   await s.service.refreshPreview('unknown.tif',s.exec)
-  const q=await s.service.query({},s.exec),r=q.items[0];assert.equal(r.raster.crs,null);assert.ok(r.missing.includes('crs'));assert.equal(r.extent.scope,'unknown');assert.equal(r.raster.range.scope,'sampled');assert.equal(r.producer.version,null)
+  const q=await s.service.query({},s.exec),r=q.items[0];assert.equal(r.raster.crs,null);assert.ok(r.missing.includes('crs'));assert.equal(r.extent.scope,'unknown');assert.equal(r.raster.range.scope,'sampled');assert.equal(r.projections[0].producer.version,null)
   assert.equal((await s.service.query({crs:'EPSG',fieldName:'imaginary'},s.exec)).total,0)
  }finally{await s.cleanup()}
 })
@@ -166,6 +170,145 @@ l.CommitTransaction();d=None`,join(s.root,'many.gpkg')])
   await assert.rejects(s.service.refreshValidation('many.gpkg','points',s.exec))
   assert.equal((await s.service.query({},s.exec)).total,0);assert.equal(digest(await readFile(join(s.root,'many.gpkg'))),before)
  }finally{await s.cleanup()}
+})
+const fixEvidence = {}
+async function saveFixEvidence() {
+ if(process.env.METADATA_EVIDENCE) await writeFile(join(process.env.METADATA_EVIDENCE,'fix-regressions.json'),JSON.stringify(fixEvidence,null,2)+'\n')
+}
+test('same-hash two-layer preview and validations retain independently attributed fields and reported extent',async()=>{
+ const s=await setup();try{
+  execFileSync(python,['-I','-B','-c',`import sys
+from osgeo import gdal,ogr
+gdal.UseExceptions();gdal.VectorTranslate(sys.argv[2],sys.argv[1],format='GPKG',accessMode='update',layerName='second')
+d=ogr.Open(sys.argv[2],1);d.GetLayerByName('second').CreateField(ogr.FieldDefn('SECOND',ogr.OFTString));d=None`,new URL('data/D2-luxembourg.geojson',import.meta.url).pathname,join(s.root,'world.gpkg')])
+  const before=digest(await readFile(join(s.root,'world.gpkg')))
+  await s.service.refreshPreview('world.gpkg',s.exec)
+  const preview=(await s.call({})).value.items[0]
+  await s.service.refreshValidation('world.gpkg','countries',s.exec)
+  await s.service.refreshValidation('world.gpkg','second',s.exec)
+  await s.service.refreshPreview('world.gpkg',s.exec)
+  await s.service.refreshValidation('world.gpkg','countries',s.exec)
+  const q=await s.call({});assert.equal(q.isError,false,JSON.stringify(q))
+  const item=q.value.items[0];assert.equal(q.value.total,1);assert.equal(item.projections.length,3)
+  assert.deepEqual(item.layers.map(l=>l.name),['countries','second']);assert.deepEqual(item.extent,preview.extent)
+  assert.equal(item.extent.scope,'reported');assert.equal(item.sourceHash,before);assert.equal('producer' in item,false)
+  for(const layer of item.layers) assert.ok(layer.fields.some(f=>f.name==='NAME'))
+  assert.equal((await s.call({fieldName:'NAME'})).value.total,1);assert.equal((await s.call({fieldName:'SECOND'})).value.total,1)
+  for(const p of item.projections) {
+   assert.equal(p.sourceHash,item.sourceHash);assert.equal(p.path,item.path)
+   if(p.producer.method==='preview'){assert.equal(p.extent.scope,'reported');assert.ok(p.layers.every(l=>l.fields===null))}
+   else {assert.equal(p.layers.length,1);assert.ok(p.layers[0].fields);assert.equal(p.extent.scope,'unknown');assert.equal(p.validation.validationStatus,'passed')}
+  }
+  execFileSync(python,['-I','-B','-c',`import sys
+from osgeo import ogr
+d=ogr.Open(sys.argv[1],1);d.GetLayerByName('countries').CreateField(ogr.FieldDefn('NEW',ogr.OFTString));d=None`,join(s.root,'world.gpkg')])
+  await s.service.refreshPreview('world.gpkg',s.exec)
+  const changed=(await s.call({})).value.items[0];assert.notEqual(changed.sourceHash,before)
+  assert.equal(changed.projections.length,1);assert.ok(changed.layers.every(l=>l.fields===null))
+  assert.equal((await s.call({fieldName:'NAME'})).value.total,0)
+  await writeFile(join(s.root,'world.gpkg'),'invalid source')
+  await assert.rejects(s.service.refreshPreview('world.gpkg',s.exec));assert.equal((await s.call({})).value.total,0)
+  fixEvidence.F1={before:preview,combined:item,changed,failedRefreshTotal:0};await saveFixEvidence()
+ }finally{await s.cleanup()}
+})
+test('actual high-cap validator is refused before invocation; only same-mount bounded deployment is accepted',async()=>{
+ for(const producerLimits of [{maxFeatures:100000},{maxFeatures:2000}]) {
+  const s=await setup({},python,producerLimits);try{
+   execFileSync(python,['-I','-B','-c',`import sys
+from osgeo import ogr,osr,gdal
+gdal.UseExceptions();d=ogr.GetDriverByName('GPKG').CreateDataSource(sys.argv[1]);r=osr.SpatialReference();r.ImportFromEPSG(4326);l=d.CreateLayer('points',r,ogr.wkbPoint);l.StartTransaction()
+for i in range(2001):
+ f=ogr.Feature(l.GetLayerDefn());g=ogr.Geometry(ogr.wkbPoint);g.AddPoint_2D(1,1);f.SetGeometry(g);l.CreateFeature(f)
+l.CommitTransaction();d=None`,join(s.root,'many.gpkg')])
+   let invocations=0;const owner=s.ctx.gisSchemaClean,original=owner.schemaValidate.bind(owner)
+   owner.schemaValidate=(...args)=>{invocations++;return original(...args)}
+   if(producerLimits.maxFeatures===100000){
+    await assert.rejects(s.service.refreshValidation('many.gpkg','points',s.exec),{code:'NOT_IMPLEMENTED'})
+    assert.equal(invocations,0);fixEvidence.F2={configuredMaxFeatures:100000,features:2001,invocations,
+     sourceHash:digest(await readFile(join(s.root,'many.gpkg'))),deployment:s.deployment,result:'NOT_IMPLEMENTED'}
+   }else{
+    await s.service.refreshValidation('world.gpkg','countries',s.exec);assert.equal(invocations,1)
+    const item=(await s.call({})).value.items[0];assert.equal(item.layers[0].featureCount.value,1)
+    fixEvidence.F2.compatible={configuredMaxFeatures:2000,invocations,checkedFeatures:1,sourceHash:item.sourceHash}
+    await assert.rejects(s.service.refreshValidation('many.gpkg','points',s.exec));assert.equal(invocations,2)
+   }
+   await saveFixEvidence()
+  }finally{await s.cleanup()}
+ }
+ for(const validator of [{schemaValidate(){throw Error('unproven service invoked')}},
+  {service:{schemaValidate(){throw Error('unproven service invoked')}},deployment:{maxFeatures:2000,maxFields:64,maxFileBytes:16777216}}]){
+  const s=await setup({validator});try{
+   await assert.rejects(s.service.refreshValidation('world.gpkg','countries',s.exec),{code:'NOT_IMPLEMENTED'})
+  }finally{await s.cleanup()}
+ }
+})
+test('combined projection layer and byte ceilings fail closed and discard previous facts',async()=>{
+ const s=await setup();try{
+  execFileSync(python,['-I','-B','-c',`import sys
+from osgeo import ogr,osr,gdal
+gdal.UseExceptions();d=ogr.GetDriverByName('GPKG').CreateDataSource(sys.argv[1]);r=osr.SpatialReference();r.ImportFromEPSG(4326)
+for i in range(9):
+ l=d.CreateLayer('layer'+str(i),r,ogr.wkbPoint);f=ogr.Feature(l.GetLayerDefn());g=ogr.Geometry(ogr.wkbPoint);g.AddPoint_2D(1,1);f.SetGeometry(g);l.CreateFeature(f)
+d=None`,join(s.root,'nine.gpkg')])
+  for(let i=0;i<8;i++)await s.service.refreshValidation('nine.gpkg','layer'+i,s.exec)
+  const q=await s.service.query({},s.exec);assert.equal(q.items[0].layers.length,8);assert.equal(q.items[0].projections.length,8)
+  await assert.rejects(s.service.refreshValidation('nine.gpkg','layer8',s.exec),{code:'LIMIT_EXCEEDED'})
+  assert.equal((await s.service.query({},s.exec)).total,0)
+ }finally{await s.cleanup()}
+ const t=await setup({maxRecordBytes:2000});try{
+  await t.service.refreshPreview('world.gpkg',t.exec);assert.equal((await t.service.query({},t.exec)).total,1)
+  await assert.rejects(t.service.refreshValidation('world.gpkg','countries',t.exec),{code:'LIMIT_EXCEEDED'})
+  assert.equal((await t.service.query({},t.exec)).total,0)
+ }finally{await t.cleanup()}
+})
+test('unproven deployment bounds and conflicting producer identities are rejected without retained facts',async()=>{
+ for(const bounds of [{maxFeatures:2001},{maxFields:129},{maxFileBytes:16777217},{maxFeatures:0},
+  {maxFeatures:NaN},{workspaceRoot:'/different-root'}]){
+  let calls=0
+  const s=await setup()
+  try{
+   s.config.validator={deployment:Object.freeze({...s.deployment,...bounds}),service:{schemaValidate(){calls++;throw Error('must not run')}}}
+   await assert.rejects(s.service.refreshValidation('world.gpkg','countries',s.exec),{code:'NOT_IMPLEMENTED'})
+   assert.equal(calls,0);assert.equal((await s.service.query({},s.exec)).total,0)
+  }finally{await s.cleanup()}
+ }
+ for(const corrupt of [v=>v.sessionId='another-session',v=>v.source.sha256='0'.repeat(64),
+  v=>v.source.layer='other',v=>v.schemaReport.checkedFeatures=2]){
+  const s=await setup();try{
+   await s.service.refreshPreview('world.gpkg',s.exec)
+   const owner=s.ctx.gisSchemaClean,original=owner.schemaValidate.bind(owner)
+   owner.schemaValidate=async(...args)=>{const v=await original(...args);corrupt(v);return v}
+   await assert.rejects(s.service.refreshValidation('world.gpkg','countries',s.exec),e=>['INVALID_PRODUCER_RESULT','SOURCE_CHANGED'].includes(e.code))
+   assert.equal((await s.service.query({},s.exec)).total,0)
+  }finally{await s.cleanup()}
+ }
+})
+test('failed actual null-geometry validation remains visible after preview without leaking diagnostics',async()=>{
+ const s=await setup();try{
+  execFileSync(python,['-I','-B','-c',`import sys
+from osgeo import ogr,osr,gdal
+gdal.UseExceptions();d=ogr.GetDriverByName('GPKG').CreateDataSource(sys.argv[1]);r=osr.SpatialReference();r.ImportFromEPSG(4326);l=d.CreateLayer('nullpoint',r,ogr.wkbPoint);l.CreateFeature(ogr.Feature(l.GetLayerDefn()));f=ogr.Feature(l.GetLayerDefn());g=ogr.Geometry(ogr.wkbPoint);g.AddPoint_2D(1,1);f.SetGeometry(g);l.CreateFeature(f);d=None`,join(s.root,'null.gpkg')])
+  const raw=await s.ctx.gisSchemaClean.schemaValidate({input:'null.gpkg',layer:'nullpoint',schema:{}},{...s.exec,callId:'negative-control'})
+  assert.equal(raw.success,true);assert.equal(raw.validationStatus,'failed');assert.ok(raw.schemaReport.geometryFindings.length>0)
+  await s.service.refreshValidation('null.gpkg','nullpoint',s.exec);await s.service.refreshPreview('null.gpkg',s.exec)
+  const q=await s.call({});assert.equal(q.isError,false,JSON.stringify(q));const item=q.value.items[0]
+  const p=item.projections.find(p=>p.producer.method==='schemaValidate')
+  assert.equal(item.scienceStatus,'UNVERIFIED');assert.equal(p.validation.validationStatus,'failed')
+  assert.equal(p.validation.geometryFindings,1);assert.deepEqual(p.validation.kinds,['empty_or_dimension'])
+  assert.equal(p.sourceHash,item.sourceHash);assert.equal(p.layers[0].name,'nullpoint')
+  assert.equal(JSON.stringify(item).includes(s.root),false);assert.equal(JSON.stringify(item).includes('feature":'),false)
+  fixEvidence.F3={raw,indexed:item};await saveFixEvidence()
+ }finally{await s.cleanup()}
+})
+test('packed manifest YAML inserts exactly one disabled row through the real include patch engine',async()=>{
+ const {applyEntryPatches}=await import('@deepseek-ai/cordis-plugin-include'),yaml=(await import('js-yaml')).default
+ const manifest=JSON.parse(await readFile(new URL('../package.json',import.meta.url),'utf8'))
+ const patch=yaml.load(await readFile(new URL('../'+manifest.dsh.bundle.patch,import.meta.url),'utf8'))
+ const warnings=[],rows=applyEntryPatches([],patch,(...args)=>warnings.push(args))
+ assert.deepEqual(warnings,[]);assert.deepEqual(rows,[{id:'gis-metadata-index',name:manifest.name,disabled:true}])
+ const enabled=applyEntryPatches(rows,[{id:'gis-metadata-index',disabled:false}],()=>assert.fail('unexpected warning'))
+ assert.equal(enabled.length,1);assert.equal(enabled[0].disabled,false)
+ fixEvidence.F4={patch,rows,warnings,enabled};await saveFixEvidence()
 })
 test('real managed preview child is terminated and joined on index cancellation and disposal',async()=>{
  for(const action of ['abort','dispose']){
