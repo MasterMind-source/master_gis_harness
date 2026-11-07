@@ -140,6 +140,7 @@ interface SdkAssertions {
 }
 
 const SDK_ASSERTIONS: Readonly<Record<string, SdkAssertions>> = {
+  'gis-vector-overlay': { expectedFinalResponse: 'OVERLAY_SESSION_OK' },
   'approval': {
     approvalOutcomes: ['allowed-once', 'rejected'],
     environment: { DSH_PERMISSION_MODE: 'workspace-write' },
@@ -1024,9 +1025,13 @@ async function runScenario(scenario: CorpusScenario): Promise<{
       persistedLogs(sessionsRoot),
       ...(childSessionsRoot === undefined ? [] : [persistedLogs(childSessionsRoot)]),
     ])).flat()
-    const finalWorkspace = await captureWorkspaceSnapshot(cwd, {
+    let finalWorkspace = await captureWorkspaceSnapshot(cwd, {
       ignoredRootEntries: RUNTIME_WORKSPACE_ENTRIES,
     })
+    if (scenario.name === 'gis-vector-overlay') {
+      const { assertOverlaySession } = await import('./gis-vector-overlay/assertions.ts')
+      finalWorkspace = await assertOverlaySession(logs, finalWorkspace, cwd)
+    }
     const modelRequests = assertions.modelRequestsFile !== undefined
       ? records(await readFile(join(dshHome, assertions.modelRequestsFile), 'utf8'))
       : []
@@ -1176,7 +1181,10 @@ describe('TypeScript SDK snapshots over the jsonrpc runtime', () => {
   })
 
   for (const scenario of sdkScenarios) {
-    const scenarioTest = recording
+    // Overlay's managed QGIS runtime and descriptor operations are Linux-only.
+    const scenarioTest = scenario.name === 'gis-vector-overlay' && process.platform !== 'linux'
+      ? it.skip
+      : recording
       && (scenario.manifest.recording === 'authored' || scenario.manifest.sessionFormat !== undefined)
       ? it.skip
       : it

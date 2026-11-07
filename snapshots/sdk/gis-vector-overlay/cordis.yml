@@ -1,0 +1,21 @@
+- id: session-log-deepseek
+  config:
+    enabled: false
+- insert:
+    - id: gis-vector-overlay
+      name: '../../../packages/gis/vector-overlay/lib/index.js'
+      config:
+        python: /usr/bin/python3
+        workspaceRoot: !!js process.cwd()
+        qgisPrefix: /usr
+        qgisVersion: 3.44.12-Solothurn
+        gdalVersion: 3.11.5
+        geosVersion: 3.14.1
+        maxFileBytes: 16777216
+        maxOutputBytes: 16777216
+        maxFeatures: 1000
+        maxFields: 64
+        maxComparisons: 100000
+        timeoutMs: 30000
+        qcAbsoluteAreaTolerance: 0
+        qcRelativeAreaTolerance: 0
