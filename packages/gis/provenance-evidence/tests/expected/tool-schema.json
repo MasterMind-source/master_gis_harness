@@ -1,0 +1,54 @@
+{
+  "name": "gis.provenance.query",
+  "description": "Inspect recorded GIS input/output lineage, parameters, versions and producer QC in the current Session. Returns source pointers and bounded pages; hash matches establish byte integrity, while independent QC and scientific certification remain unverified.",
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "kind": {
+        "type": "string",
+        "description": "session lists invocations; tool selects callId; artifact selects callId and path; evidence selects callId and exact recorded receipt field.",
+        "enum": [
+          "artifact",
+          "session",
+          "tool",
+          "evidence"
+        ]
+      },
+      "sessionId": {
+        "type": "string",
+        "description": "Defaults to invoking Session. Cross-Session access is refused."
+      },
+      "revision": {
+        "type": "string",
+        "description": "Optional producer projection revision from the preceding page; changed evidence fails with STALE_PAGE."
+      },
+      "callId": {
+        "type": "string",
+        "description": "Exact native call ID; required except for session view."
+      },
+      "path": {
+        "type": "string",
+        "description": "Exact recorded output path for artifact view; never an authorization root."
+      },
+      "sha256": {
+        "type": "string",
+        "description": "Optional lowercase recorded SHA-256 for artifact view."
+      },
+      "field": {
+        "type": "string",
+        "description": "Exact result field pointer returned by a tool view; required for evidence view."
+      },
+      "offset": {
+        "type": "integer",
+        "description": "Zero-based page offset, default 0. Each page rechecks authorization."
+      },
+      "limit": {
+        "type": "integer",
+        "description": "Positive page size, default 10, no greater than deployment maxPageSize."
+      }
+    },
+    "required": [
+      "kind"
+    ]
+  }
+}
