@@ -1,0 +1,43 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/gis/provenance-evidence/README.md
+/:
+  en: a3c6af93f31c2188
+  zh: 278c3a3a125529d9
+/deepseek-ai-dsh-gis-provenance-evidence:
+  en: a8a4e921769b5b16
+  zh: fc3f2c3a1c2019cf
+/deepseek-ai-dsh-gis-provenance-evidence/summary:
+  en: 946c0feb115f6a16
+  zh: 46336e3147b6058f
+/deepseek-ai-dsh-gis-provenance-evidence/table-of-contents:
+  en: cbfb676bb9a7a2de
+  zh: 70815ee5e9c0b134
+/deepseek-ai-dsh-gis-provenance-evidence/use-this-package:
+  en: 60cff7a22152b53a
+  zh: fda9316f07e27b6a
+/deepseek-ai-dsh-gis-provenance-evidence/understand-the-implementation:
+  en: 81d52e684394db1f
+  zh: 41000d213e0c675a
+/deepseek-ai-dsh-gis-provenance-evidence/model-experience:
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/deepseek-ai-dsh-gis-provenance-evidence/model-experience/evidence-query:
+  en: c5a13d26dc510e5a
+  zh: bdbba7ff7c742dfe
+/deepseek-ai-dsh-gis-provenance-evidence/model-experience/evidence-query/what-the-model-sees:
+  en: 1764320f8b14bb05
+  zh: 700439ecf3716797
+/deepseek-ai-dsh-gis-provenance-evidence/model-experience/evidence-query/token-effect:
+  en: b50a489e90f12ac2
+  zh: bdf85fd9166fe6ca
+/deepseek-ai-dsh-gis-provenance-evidence/model-experience/evidence-query/kv-cache-effect:
+  en: fbcd55f7b94767c2
+  zh: c317d95d16277649
+/deepseek-ai-dsh-gis-provenance-evidence/known-limitations-and-deferred-work:
+  en: a0f936a21dc8c808
+  zh: 01bf025d44c1ea56
+/deepseek-ai-dsh-gis-provenance-evidence/known-limitations-and-deferred-work/dev-note:
+  en: a2a3671953a01354
+  zh: 816d7096bddd8c16
