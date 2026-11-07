@@ -1,0 +1,115 @@
+{
+  "initial": [
+    {
+      "name": "bash",
+      "description": "Run commands in a bash shell\n* When invoking this tool, the contents of the \"command\" parameter does NOT need to be XML-escaped.\n* Network access depends on the task environment. Prefer configured mirrors/proxies when they are available.\n* State is persistent across command calls and discussions with the user.\n* To inspect a particular line range of a file, e.g. lines 10-25, try 'sed -n 10,25p /path/to/the/file'.\n* Please avoid commands that may produce a very large amount of output.\n* Please run long lived commands in the background, e.g. 'sleep 10 &' or start a server in the background.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "command": {
+            "type": "string",
+            "description": "The bash command to run. Relative path is preferred in the command."
+          }
+        },
+        "required": [
+          "command"
+        ]
+      }
+    },
+    {
+      "name": "read_image",
+      "description": "Read a PNG/JPEG/WebP/GIF file and return the image itself. Large images are downscaled automatically; do not install image libraries or create thumbnails to inspect an image.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "file_path": {
+            "type": "string",
+            "description": "Path to the image file, resolved by the filesystem backend."
+          }
+        },
+        "required": [
+          "file_path"
+        ]
+      }
+    },
+    {
+      "name": "vector.topology.validate",
+      "description": "Diagnose geometry validity, polygon self-intersections and explicit polygon coverage overlaps/gaps without changing source data. Returns source FIDs, issue locations, planar areas and full scan evidence. Truncation or blocked rules cannot establish a clean pass; dataset scientific suitability requires review.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "input": {
+            "type": "string",
+            "description": "Session-relative read-only plain .gpkg; no links or sidecars. Only the documented stock GDAL GeoPackage schema, canonical triggers and declared RTree indexes are supported; custom schemas are refused."
+          },
+          "layer": {
+            "type": "string",
+            "description": "Explicit source layer, letter followed by up to 62 letters, digits or underscores. Linear XY geometries only."
+          },
+          "ruleSetVersion": {
+            "type": "string",
+            "description": "Reviewed fixed rule version.",
+            "enum": [
+              "topology-v1"
+            ]
+          },
+          "rules": {
+            "type": "array",
+            "description": "Unique selected rules. Self-intersection means GEOS polygon/ring validity errors; non-simple lines are not invalid polygons.",
+            "items": {
+              "type": "string",
+              "enum": [
+                "geometry_validity",
+                "self_intersection",
+                "must_not_overlap",
+                "must_not_have_gaps"
+              ]
+            }
+          },
+          "domain": {
+            "type": "object",
+            "description": "Required for either coverage rule; explicit .gpkg path and layer with exactly one valid XY polygon containing every source polygon, in the same projected CRS. Areas use native planar units; no snapping or reprojection.",
+            "additionalProperties": false,
+            "properties": {
+              "input": {
+                "type": "string"
+              },
+              "layer": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "input",
+              "layer"
+            ]
+          },
+          "maxIssues": {
+            "type": "integer",
+            "description": "Positive issue return cap within deployment maxIssues; scanning continues to exact totals. Truncated results never pass."
+          }
+        },
+        "required": [
+          "input",
+          "layer",
+          "ruleSetVersion",
+          "rules",
+          "maxIssues"
+        ]
+      }
+    },
+    {
+      "name": "working_directory",
+      "description": "Read the current working directory, or change it with cd. Relative paths use the current directory. Existing shells and running processes keep their own directories.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "cd": {
+            "type": "string",
+            "description": "Existing directory to enter. Omit to read the current directory."
+          }
+        }
+      }
+    }
+  ],
+  "changes": []
+}

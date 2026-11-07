@@ -1,0 +1,9 @@
+{
+  "tool": "vector.topology.validate",
+  "ruleSetVersion": "topology-v1",
+  "validationStatus": "failed",
+  "rules": {"must_not_have_gaps": {"state": "complete", "applicableFeatures": 2}},
+  "execution": {"scanComplete": true, "featureScanComplete": true, "checkedFeatures": 2, "domainFeatures": 1, "checkedPairs": 0, "pairScanStatus": "not_requested", "checkedVertices": 15},
+  "issues": [{"issueId": "must_not_have_gaps::1", "ruleId": "must_not_have_gaps", "ruleSetVersion": "topology-v1", "severity": "error", "featureFids": [], "location": {"type": "Point", "coordinates": [1.5, 1]}, "locationStatus": "source_crs", "reason": "Uncovered area inside explicit domain", "area": 2, "areaUnit": "metre^2"}],
+  "summary": {"issueTotal": 1, "returned": 1, "truncated": false, "byRule": {"must_not_have_gaps": 1}, "invalidFeatures": 0}
+}

@@ -1,0 +1,15 @@
+version: 1
+scenario: gis-vector-topology
+profile: sdk-minimal
+composition: sdk-gis-vector-topology
+recording: authored
+platform: posix
+header:
+  class: sdk-gis-vector-topology
+  pin: true
+  systemPromptSource: sdk/minimal-image-compaction
+workspace:
+  final: true
+environment:
+  GIS_TASK_ID: snapshot-task
+  GIS_TASK_RUN_ID: snapshot-run

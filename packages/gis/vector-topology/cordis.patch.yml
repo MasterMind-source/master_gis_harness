@@ -1,0 +1,4 @@
+entries:
+  - id: gis-vector-topology
+    name: "@deepseek-ai/dsh-gis-vector-topology"
+    disabled: true

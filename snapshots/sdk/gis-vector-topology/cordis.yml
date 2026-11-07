@@ -1,0 +1,16 @@
+- id: session-log-deepseek
+  config:
+    enabled: false
+- insert:
+    - id: gis-vector-topology
+      name: '../../../packages/gis/vector-topology/lib/index.js'
+      config:
+        python: /usr/bin/python3
+        workspaceRoot: !!js process.cwd()
+        maxFileBytes: 16777216
+        maxOutputBytes: 2097152
+        maxFeatures: 100
+        maxPairs: 1000
+        maxVertices: 10000
+        maxIssues: 100
+        timeoutMs: 30000
