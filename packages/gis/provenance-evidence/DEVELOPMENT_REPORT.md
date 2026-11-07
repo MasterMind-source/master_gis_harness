@@ -1,6 +1,6 @@
 # gis-provenance-evidence 开发报告
 
-日期：2026-11-07。任务：`gis-6cf21e4fb89d41119d8f67a51a1f6455`；run：`provenance-development-03-lint`。候选工作树与只读原生宿主 revision 均为 `f49493ce1588bee1bb4b8639d0542d73a8893db3`，本任务新增文件尚未提交。所有源码、配置、测试与本文位于 `packages/gis/provenance-evidence/`；未修改其他 Plugin、root manifest/lockfile、公开 Ref 契约或冻结登记表。未重复 P0 调研。
+日期：2026-11-07。任务：`gis-6cf21e4fb89d41119d8f67a51a1f6455`；run：`provenance-development-04-semantic`。修复前候选 revision 为 `2d8bd2b73fac137e6ee396d756219b87b1aa282e`，本 Worker 不提交；当前修改待 Main 审阅。所有源码、配置、测试与本文位于 `packages/gis/provenance-evidence/`；未修改其他 Plugin、root manifest/lockfile、公开 Ref 契约或冻结登记表。未重复 P0 调研。
 
 ## A. 原生入口可行性
 
@@ -23,17 +23,17 @@
 
 ## C. 隔离原生装配与调用
 
-指定命令：`/tmp/gis-6cf21e4fb89d41119d8f67a51a1f6455-0my40dp6/runtime/venv/bin/python -m pytest -q packages/gis/provenance-evidence/tests/test_gate.py`。Gate 使用默认只读宿主 `/home/master/data/workspace/master_gis/master_gis_harness`；支持 GIS_PROVENANCE_HOST 与 GIS_PROVENANCE_EVIDENCE 覆盖。输出目录为 `/tmp/gis-6cf21e4fb89d41119d8f67a51a1f6455-0my40dp6/output/`。不下载安装依赖，宿主代码和 built peers 只读链接；临时 package、producer 副本、profile、Session、GIS 数据、npm cache 全在任务输出临时目录。
+指定命令：`/tmp/gis-6cf21e4fb89d41119d8f67a51a1f6455-0my40dp6/runtime/venv/bin/python -m pytest -q packages/gis/provenance-evidence/tests/test_gate.py`。Gate 使用默认只读宿主 `/home/master/data/workspace/master_gis/master_gis_harness`；支持 GIS_PROVENANCE_HOST 与 GIS_PROVENANCE_EVIDENCE 覆盖。本轮输出目录为 `/tmp/gis-6cf21e4fb89d41119d8f67a51a1f6455-0my40dp6/output/repair-semantic-check/`。不下载安装依赖，宿主代码和 built peers 只读链接；临时 package、producer 副本、profile、Session、GIS 数据、npm cache 全在任务输出临时目录。
 
 Gate 顺序为严格 isolated TypeScript emit、tsdown bundle、bundle 后 noEmit 类型复核、既有 schema-clean 副本 bundle、npm pack、解包内容检查、packed artifact 的 native Node tests。TypeScript 6.0.3，tsdown 0.22.2，Node v24.18.0。isolated 编译配置启用 strict、noUncheckedIndexedAccess、exactOptionalPropertyTypes 和 unused 检查；这不替代仓库 root project build/build:check。临时配置只写副本。
 
 原生测试使用 Context、Tools、native executor、Session 与 jsonl persistence、LocalFileSystem、workspace-files；profile 使用 native boot、bundle discovery/composition、PluginManager inventory。schema-clean 是只读宿主既有 producer 的临时副本：通过 `/home/master/.local/bin/python3` 创建真实 GPKG，原生 `dataset.attributes.clean` 执行 trim，真实成功 receipt/content 写入 native Session，随后由打包插件查询。输入/输出 HASH_MATCH、call/event/版本/QC 来源一致，独立 OGR 读回 `Alpha`、1 feature、`POINT (141 35)`。这是新执行产生的证据；其他 adversarial cases 明确标记为 fixture，不冒充真实生产者运行。
 
-11 个 Node subtests 覆盖精确绑定、伪造身份、重复 callId/tool 歧义、失败/取消、scope 拒绝且不探测其他 Session、空/不可用/畸形持久化、secret 递归脱敏/多字节截断、traversal/绝对越界/文件及父目录 symlink、stale/missing/无 hash、Session/node/page/参数/输出/hash budgets、读版本改变/权限拒绝、evidence locator/hash 拒绝替换、producer revision 分页、多/超限/非 JSON body、不完整调用、当前 source adapters，以及 active hash 中插件卸载后无 verified result/残留 Tool。模型 Tool schema 有固定 expected snapshot；真实 receipt 与投影保留在输出证据。
+13 个 Node subtests 覆盖精确绑定、伪造身份、重复 callId/tool 歧义、失败/取消、scope 拒绝且不探测其他 Session、空/不可用/畸形持久化、secret 递归脱敏/多字节截断、traversal/绝对越界/文件及父目录 symlink、stale/missing/无 hash、Session/node/page/参数/输出/hash budgets、读版本改变/权限拒绝、evidence locator/hash 拒绝替换、producer revision 分页、多/超限/非 JSON body、不完整调用、当前 source adapters，以及 active hash 中插件卸载后无 verified result/残留 Tool。模型 Tool schema 有固定 expected snapshot；真实 receipt 与投影保留在输出证据。
 
 ## 验证文件与适用范围
 
-- `provenance-native-package.json`：每条实际命令、exit、stdout/stderr、候选/宿主 revision、所有候选文件和既有 producer 源码 SHA-256、native peer 版本、archive SHA-256/内容及 instanceRemoved。最终运行应为 1 pytest passed，内含 11 Node tests passed；以该文件和 TAP 为证据。
+- `provenance-native-package.json`：每条实际命令、exit、stdout/stderr、候选/宿主 revision、所有候选文件和既有 producer 源码 SHA-256、native peer 版本、archive SHA-256/内容及 instanceRemoved。最终运行应为 1 pytest passed，内含 13 Node tests passed；以该文件和 TAP 为证据。
 - `native-tests.tap`、`native-producer-receipt.json`、`native-projection.json`、`native-assembly.json`、`tool-schema.json`、`deepseek-ai-dsh-gis-provenance-evidence-0.1.0.tgz`：实际运行输出。GPKG 字节 hash 可因真实新建数据中的 SQLite 元数据而改变，不以旧值作为新运行的证明。
 - `final-audit.json`：最终文件清单/hash、Git/staged 状态和任务进程扫描。报告本身不嵌入自身 digest，避免循环；精确源码/包 hash 由上述 JSON 保存。
 
@@ -53,6 +53,16 @@ coordinator inspect 已确认 ownershipVerified、ownerAlive、managedConfigVali
 
 本轮保留已有实现，只修改 src/index.ts、src/projection.ts 和本报告。两个非空断言改为显式 narrowing；Session cwd 在查询开始时捕获并复用；大小写不敏感正则中的重复字符类去除重复大小写；其他修改仅拆分长行。未修改 Tool schema、测试、依赖、hooks 或其他 Plugin，未加入 lint suppression。
 
-完整 staged 规则使用宿主 scripts/run-oxlint.ts、宿主安装的 tsx/oxlint 与逐字复制的 .oxlintrc.staged.json 和其 extends .oxlintrc.json。配置与源码按原 packages/gis/provenance-evidence/src 路径置于 task output/staged-lint 镜像，node_modules 仅从镜像只读链接宿主。首次将镜像外源码传给复制配置时没有选中文件，该 exit 0 不计作验证；镜像内首次真实运行重现 Main 提供的全部 14 个错误。修复后同一脚本 --config .oxlintrc.staged.json --fix --no-error-on-unmatched-pattern 对两个文件 exit 0，随后不带 --fix 且不带 --no-error-on-unmatched-pattern 复核 exit 0；--debug=files 明确列出这两个源码。镜像修复结果回读并与候选逐字比较。没有自定义或放宽规则。output/staged-lint/final-lint.json 保存命令、exit、配置和最终源码 hashes；autofix.json 保存修复前失败证据。
+本轮完整 staged 规则验证使用宿主 scripts/run-oxlint.ts、宿主安装的 tsx/oxlint 与逐字复制的 .oxlintrc.staged.json 和其 extends .oxlintrc.json。配置与源码按原 packages/gis/provenance-evidence/src 路径置于 task output/staged-lint 镜像，node_modules 仅从镜像只读链接宿主。首次将镜像外源码传给复制配置时没有选中文件，该 exit 0 不计作验证；镜像内首次真实运行重现 Main 提供的全部 14 个错误。修复后同一脚本 --config .oxlintrc.staged.json --fix --no-error-on-unmatched-pattern 对两个文件 exit 0，随后不带 --fix 且不带 --no-error-on-unmatched-pattern 复核 exit 0；--debug=files 明确列出这两个源码。镜像修复结果回读并与候选逐字比较。没有自定义或放宽规则。output/staged-lint/final-lint.json 保存命令、exit、配置和最终源码 hashes；autofix.json 保存修复前失败证据。
 
 最终源码通过指定绝对 Python 的 pytest Gate 重新严格构建、打包并运行原生测试，实际结果和源码 SHA-256 以本轮 output/provenance-native-package.json、native-tests.tap 及 final-audit.json 为准。本轮不继承旧包或旧 PASS；Windows、科学认证和全仓 build/lint 仍未验证。
+
+## 语义修复复验
+
+独立验收原有 8 项失败 3 项的原因是状态判定使用首个 truthy 字段遮蔽冲突状态，以及数组值未继承路径字段上下文。现在执行判定检查顶层和 execution 内的 state/status，并独立检查 error、success 与 exitCode；显式失败产生 `FAILED_OR_CANCELLED`，未知、冲突、运行中等状态为 `UNKNOWN`，均不进行 receiptBinding 或 HASH_MATCH。无可选状态字段的真实成功收据仍可依据成功工具结果和身份字段完成绑定。validationStatus/QC 仍作为 producer 声明，不参与执行成败。参数路径敏感性递归传递数组及嵌套对象；outputs、sources、report(s) 的嵌套参数字符串同样隐藏；文件链接仅采用既有受支持的真实收据字段，未新增泛化收据字段解析，未通过授权路径不回显。
+
+永久 Node 回归增补状态矛盾、execution 内失败、running/queued/未知状态、成功收据缺状态、validationStatus failed 与递归参数路径，并覆盖 outputs、sources、report/reports 字段族。独立 runner 和 adversarial.mjs 从原 independent-worker 原样复制到 `output/repair-semantic-check/`，脚本未修改；新 Gate 新鲜打包 archive 后执行原 8 项，8 passed。原失败报告、原 TAP、观察与 worker 证据均保持不变。修复包 Node TAP 13 passed（原 11 + 2 回归）；host pytest 命令 1 passed，包含隔离 strict emit、bundle/noEmit、pack 与全部 Node 测试。
+
+本轮完整 staged lint 使用实际宿主脚本与逐字 host config 镜像，`--debug=files` 明确选中 index.ts 和 projection.ts，随后无 fix 的完整检查 exit 0。初次检查报告 projection.ts 数组递归行 max-len，拆行后复验通过；没有 suppression 或配置修改。新证据为 `output/repair-semantic-check/semantic-lint.json`，包含命令与配置/源码 hashes。英中 README 同步说明执行字段判定与递归路径脱敏，指定 pair 重录和一致性检查通过。先前报告 staged-lint 段落仅描述上轮历史证据，不替代本轮检查。
+
+本轮测试前后均保留未提交修改：HEAD 为旧候选，不把工作树修复称为已接受新 revision；Main 必须提交并对精确新 revision 重新独立验收。没有 staging/commit、集成或释放所有权。原独立证据校验与工作树最终 hashes 记录在 repair-semantic-check/repair-audit.json。未验证全仓 build/build:check/doc-sync、Windows、live HMR、其它专业后端和科学有效性。原生与独立 runner 自报临时实例已清理；进程扫描权限限制以审计记录为准。

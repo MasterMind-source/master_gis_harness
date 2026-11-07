@@ -78,6 +78,27 @@ test('unit fixtures: repeated callId and tool name ambiguity, failed/cancelled/e
  const r=value(await s.call({kind:'session',limit:2}));assert.equal(r.total,6);assert.equal(r.returned,2);assert.equal(r.nextOffset,2);assert.equal(value(await s.call({kind:'session',offset:2,limit:2})).records[0].source.callId,'cancelled')
  }finally{await s.close()}
 })
+test('unit fixtures: contradictory, unknown and nonterminal execution states never bind receipts',async()=>{
+ const s=await setup();try{
+  await writeFile(join(s.workspace,'output.gpkg'),'bytes')
+  for(const [id,receipt] of [
+   ['failed-top',{status:'failed',execution:{state:'completed',exitCode:0}}],['failed-nested',{execution:{state:'completed',status:'failed',exitCode:0}}],
+   ['running',{execution:{state:'running',exitCode:0}}],['queued',{execution:{state:'queued',exitCode:0}}],
+   ['unknown',{execution:{state:'future-state',exitCode:0}}],['malformed-state',{execution:{state:null}}],['nested-unsuccessful',{execution:{success:false}}],['nested-error',{execution:{error:'failed'}}],['nonzero-exit',{execution:{state:'completed',exitCode:1}}],['conflicting',{state:'completed',status:'failed',execution:{state:'completed',exitCode:0}}],
+  ]){
+   await s.pair(id,{}, {...s.receipt(id),...receipt})
+   const node=value(await s.call({kind:'tool',callId:id})).records[0]
+   assert.notEqual(node.execution,'COMPLETED',id);assert.notEqual(node.receiptBinding,'RECORDED_IDENTITY_MATCH',id)
+   assert.equal(node.outputs[0].integrity,'NOT_VERIFIED',id)
+  }
+  const absent={...s.receipt('absent')};delete absent.execution;delete absent.status;await s.pair('absent',{},absent)
+  const node=value(await s.call({kind:'tool',callId:'absent'})).records[0]
+  assert.equal(node.execution,'COMPLETED');assert.equal(node.outputs[0].integrity,'HASH_MATCH')
+  await s.pair('qc-only',{}, {...s.receipt('qc-only'),validationStatus:'failed',qc:{status:'failed',readbackPassed:false}})
+  const qc=value(await s.call({kind:'tool',callId:'qc-only'})).records[0]
+  assert.equal(qc.execution,'COMPLETED');assert.equal(qc.outputs[0].integrity,'HASH_MATCH');assert.equal(qc.claims.find(c=>c.scope==='validationStatus').status,'failed');assert.equal(qc.claims[0].status,'failed')
+ }finally{await s.close()}
+})
 test('unit fixtures: scope, missing/malformed, empty session, query limits and selector isolation',async()=>{
  const s=await setup();try{
  assert.equal(value(await s.call({kind:'session'})).status,'UNKNOWN')
@@ -180,6 +201,16 @@ test('native evidence locator and recorded hash cannot be replaced by a forged o
  await s.pair('b',{},s.receipt('b'));const page=value(await s.call({kind:'session',limit:1}));assert.equal(page.nextOffset,1);assert.equal(value(await s.call({kind:'session',offset:1,limit:1,revision:page.revision})).records[0].source.callId,'b')
  await s.pair('q',{kind:'session'},{records:[]},{name:'gis.provenance.query'});assert.equal(value(await s.call({kind:'session',offset:1,limit:1,revision:page.revision})).records[0].source.callId,'b')
  await s.pair('c',{},s.receipt('c'));failed(await s.call({kind:'session',offset:1,limit:1,revision:page.revision}),/STALE_PAGE/)
+ }finally{await s.close()}
+})
+test('path parameters redact recursively and output, source and report path families remain authorized-only',async()=>{
+ const s=await setup();try{
+  const denied='../restricted-client/medical.gpkg', nested={inputs:[denied],nested:[{files:[denied]}],input:{path:denied},output:denied,source:[denied],outputs:[{path:denied}],sources:{report:{path:denied}},report:{path:denied},reports:[{path:denied}]}
+  const receipt={...s.receipt('paths'),inputs:[{path:denied,sha256:hash('outside')}],outputs:[{path:denied}],sources:{input:{path:denied,beforeSha256:hash('x'),afterSha256:hash('x')}},reports:[{path:denied}],report:{path:denied}}
+  await s.pair('paths',nested,receipt)
+  const node=value(await s.call({kind:'tool',callId:'paths'})).records[0]
+  assert.equal(JSON.stringify(node).includes('restricted-client'),false)
+  assert.ok(JSON.stringify(node.parameters).includes('[PATH: see authorized links]'))
  }finally{await s.close()}
 })
 test('non-JSON, oversized/multiple JSON bodies, absent recorded version and incomplete calls remain unknown',async()=>{

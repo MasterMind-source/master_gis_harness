@@ -29,7 +29,7 @@ kind: package-bundle
 <details>
 <summary>实现细节</summary>
 
-原生 `tool/call` 参数与 `tool/result` 消息定位已有生产记录。文件完整性核验前，收据必须匹配 Session、call 和 tool。密钥类参数递归脱敏，体积有界。输出含原结果字段指针、原收据文本摘要、实际记录版本、授权文件关联和独立列出的生产者 QC 声明。不支持的收据不会成为已核验成果。设计中五类 Ref 仅保留语义视图，不增加公开身份或 DTO。
+原生 `tool/call` 参数与 `tool/result` 消息定位已有生产记录。文件完整性核验前，收据必须匹配 Session、call 和 tool。显式执行 state/status 字段必须全部表示成功完成；失败、非终态或未知状态不能授权收据绑定或 hash 核验。当前成功生产者收据可缺省可选状态字段。生产者 validationStatus 与 QC 仍是独立声明。密钥类参数递归脱敏，体积有界。路径敏感参数字段（包括 input/output/source/report 单复数字段族）通过嵌套对象和数组保留脱敏上下文；路径字符串在展示前被隐藏，只有授权收据关联可显示路径。输出含原结果字段指针、原收据文本摘要、实际记录版本、授权文件关联和独立列出的生产者 QC 声明。不支持的收据不会成为已核验成果。设计中五类 Ref 仅保留语义视图，不增加公开身份或 DTO。
 
 每个文件关联通过原生 fs 包含关系及符号链接检查，再由 workspace-files 对每个有界字节窗口重新授权。SHA-256 计算前、中、后核对 freshness token。改变、缺失、缺 hash、拒绝均有明确状态。插件不启动进程、不安装 GIS 后端、不写 sidecar 日志。执行成功、生产者 QC、独立 QC、科学认证分开；生产者 `readbackPassed` 不提升为独立或科学 PASS。
 

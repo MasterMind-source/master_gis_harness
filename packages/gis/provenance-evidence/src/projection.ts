@@ -70,7 +70,7 @@ export interface Query {
   limit: number
 }
 const secret = /secret|token|password|passwd|credential|api[_.-]?key|authorization|cookie|private[_.-]?key|connection[_.-]?string/i
-const pathKey = /input|output|path|file|source|destination|cwd|root|directory|workspace/i
+const pathKey = /input|output|path|file|source|report|evidence|destination|cwd|root|directory|workspace/i
 const hashPattern = /^[a-f0-9]{64}$/
 const tools = new Set(['dataset.inspect', 'dataset.schema_validate', 'dataset.attributes.clean', 'vector.buffer', 'vector.reproject', 'vector.clip', 'vector.topology.validate', 'spatial.count_intersections', 'spatial.relate', 'vector.geometry.measure', 'vector.geometry.simplify', 'vector.geometry.repair', 'vector.overlay.intersection', 'vector.overlay.union', 'vector.overlay.difference', 'vector.overlay.erase'])
 /** @param value - untrusted stored JSON. @returns object fields or an empty record. */
@@ -87,15 +87,19 @@ function parameters(raw: unknown, limits: Limits): { value: JsonValue; truncated
   let parsed: unknown
   try { parsed = JSON.parse(raw) } catch (_invalidArguments) { return { value: null, truncated: true } }
   let remaining = limits.maxParameterBytes, truncated = false
-  function visit(value: unknown, depth: number): JsonValue {
+  function visit(value: unknown, depth: number, sensitivePath = false): JsonValue {
     if (depth > limits.maxDepth || remaining <= 0) { truncated = true; return '[OMITTED]' }
+    if (typeof value === 'string' && sensitivePath) { truncated = true; return '[PATH: see authorized links]' }
     if (typeof value === 'string') { const out = text(value, Math.min(limits.maxStringBytes, remaining)); remaining -= Buffer.byteLength(out); if (out.length < value.length) truncated = true; return out }
     if (value === null || typeof value === 'boolean' || typeof value === 'number') { remaining -= 16; return value }
-    if (Array.isArray(value)) { if (value.length > 32) truncated = true; return value.slice(0, 32).map(v => visit(v, depth + 1)) }
+    if (Array.isArray(value)) {
+      if (value.length > 32) truncated = true
+      return value.slice(0, 32).map(v => visit(v, depth + 1, sensitivePath))
+    }
     const entries = Object.entries(object(value)); if (entries.length > 32) truncated = true
     return Object.fromEntries(entries.slice(0, 32).map(([key, child]) => {
       remaining -= Buffer.byteLength(key)
-      return [Buffer.from(key).subarray(0, limits.maxStringBytes).toString('utf8'), secret.test(key) ? '[REDACTED]' : pathKey.test(key) && typeof child === 'string' ? '[PATH: see authorized links]' : visit(child, depth + 1)]
+      return [Buffer.from(key).subarray(0, limits.maxStringBytes).toString('utf8'), secret.test(key) ? '[REDACTED]' : visit(child, depth + 1, sensitivePath || pathKey.test(key))]
     }))
   }
   return { value: visit(parsed, 0), get truncated() { return truncated } }
@@ -174,12 +178,19 @@ export function projectEvents(events: readonly unknown[], sessionId: string, lim
     const matches = results.get(callId) ?? [], found = matches[0]
     const ambiguous = entries.length !== 1 || matches.length > 1 || found !== undefined && found.seq <= call.seq
     const parsed = found ? receipt(found.message, limits) : null, value = parsed?.value ?? {}
-    const failed = found?.message.isError === true || found?.error !== undefined || value.success === false || value.error !== undefined
-      || ['failed','cancelled','canceled','aborted','error'].includes(String(object(value.execution).state ?? value.status).toLowerCase())
-      || (object(value.execution).exitCode !== undefined && object(value.execution).exitCode !== 0)
+    const execution = object(value.execution)
+    // Execution fields are independent of producer QC, including validationStatus.
+    const states = [value.state, value.status, execution.state, execution.status].filter(v => v !== undefined)
+    const failed = found?.message.isError === true || found?.error !== undefined
+      || value.success === false || execution.success === false || value.error !== undefined || execution.error !== undefined
+      || states.some(v => typeof v === 'string' && /^(failed|failure|cancelled|canceled|aborted|error|timeout|timed_out)$/i.test(v))
+      || (execution.exitCode !== undefined && execution.exitCode !== 0)
       || (value.exitCode !== undefined && value.exitCode !== 0)
     const paired = !ambiguous && found !== undefined && found.message.isError === false
-    const bound = paired && !failed && value.success === true && value.tool === call.name
+    // Current success receipts may omit state; any explicit unfamiliar or nonterminal state blocks completion.
+    const completed = paired && !failed && value.success === true
+      && states.every(v => typeof v === 'string' && /^(completed|succeeded|success)$/i.test(v))
+    const bound = completed && value.tool === call.name
       && value.sessionId === sessionId && value.callId === callId
     const base = { sessionId, callId, seq: call.seq, field: 'data.arguments' }
     const resultSource = found && parsed ? { sessionId, callId, seq: found.seq, field: `data.message.content[${parsed.part}].text` } : null
@@ -200,7 +211,7 @@ export function projectEvents(events: readonly unknown[], sessionId: string, lim
     // Only existing receipt fields are locators. No synthetic evidence IDs or external pulls.
     for (const key of ['evidence', 'report']) evidence.push(...link(value[key], 'evidence', at(key)))
     nodes.push({ source: base, resultSource, resultSha256: parsed?.sha256 ?? null, tool: call.name,
-      execution: ambiguous ? 'AMBIGUOUS' : failed ? 'FAILED_OR_CANCELLED' : paired ? 'COMPLETED' : 'UNKNOWN',
+      execution: ambiguous ? 'AMBIGUOUS' : failed ? 'FAILED_OR_CANCELLED' : completed ? 'COMPLETED' : 'UNKNOWN',
       receiptBinding: bound ? 'RECORDED_IDENTITY_MATCH' : 'NOT_VERIFIED', parameters: params.value, parametersTruncated: params.truncated, versions,
       inputs, outputs, evidence, claims: resultSource ? claims(value, resultSource, call.name, limits) : [],
       independentQc: 'NOT_VERIFIED', scientificCertification: 'NOT_VERIFIED' })
