@@ -1,0 +1,31 @@
+{
+  "classification": "D1 public upstream test fixtures, not operational D2 data",
+  "organization": "OSGeo GDAL",
+  "licenseEvidence": "LICENSE.TXT from the same tag; no file-specific exception found in selected fixtures; distribution review remains UNVERIFIED",
+  "records": [
+    {
+      "file": "featurecollection_point.json",
+      "url": "https://raw.githubusercontent.com/OSGeo/gdal/v3.11.5/autotest/ogr/data/geojson/featurecollection_point.json",
+      "tag": "v3.11.5",
+      "retrieved": "2026-11-06",
+      "sha256": "918a311c36ddadf7e6d0028df86c2cbb7402dd2d297d001b46cd063b9dd2b7ff",
+      "sizeBytes": 127
+    },
+    {
+      "file": "byte.tif",
+      "url": "https://raw.githubusercontent.com/OSGeo/gdal/v3.11.5/autotest/gcore/data/byte.tif",
+      "tag": "v3.11.5",
+      "retrieved": "2026-11-06",
+      "sha256": "59ed6e9dd19291bbdc230092ab7f6bc46fb0537ee4c9eec15dd58021cd9c12be",
+      "sizeBytes": 736
+    },
+    {
+      "file": "LICENSE.TXT",
+      "url": "https://raw.githubusercontent.com/OSGeo/gdal/v3.11.5/LICENSE.TXT",
+      "tag": "v3.11.5",
+      "retrieved": "2026-11-06",
+      "sha256": "1dae3468e81d00da56e2936f74d33b8b3ad09d726437f19ce209a5dabea41f77",
+      "sizeBytes": 21841
+    }
+  ]
+}
