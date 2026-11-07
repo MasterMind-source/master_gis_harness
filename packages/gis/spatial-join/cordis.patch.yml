@@ -1,0 +1,3 @@
+- id: gis-vector-spatial-join
+  name: '@deepseek-ai/dsh-gis-vector-spatial-join'
+  disabled: true

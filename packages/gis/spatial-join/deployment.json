@@ -1,0 +1,22 @@
+{
+  "plugin": "gis-vector-spatial-join",
+  "variant": "qgis",
+  "pluginVersion": "1.0.0",
+  "distribution": "EXTERNAL_PLATFORM_DEPENDENCY_EXCEPTION",
+  "selfContainedModeB": false,
+  "platforms": {"linux": "requires descriptor-pinned filesystem and approved QGIS Python", "windows": "UNVERIFIED"},
+  "runtime": {
+    "selection": "operator-configured absolute Python; no discovery or provider fallback",
+    "components": ["Python", "QGIS Python bindings", "Qt offscreen platform", "GDAL/OGR GeoPackage driver", "GEOS", "PROJ and CRS database"],
+    "versions": "queried at execution and recorded in receipts; isolated evidence records actual deployment",
+    "network": "disabled; no remote data sources"
+  },
+  "licensing": {
+    "adapter": "MIT",
+    "qgis": "GPL-2.0-or-later; external runtime is not bundled",
+    "references": ["https://github.com/qgis/QGIS/blob/final-3_40_0/COPYING", "https://github.com/qgis/QGIS/blob/final-3_40_0/src/analysis/processing/qgsalgorithmjoinbylocation.cpp"],
+    "redistribution": "Operator must verify exact installed binary/source licenses, notices, ABI and dependency closure before redistribution; no complete SBOM or legal certification is claimed",
+    "thirdPartyCodeCopied": false
+  },
+  "verification": {"scientificCertification": "UNVERIFIED", "fullProductSession": "UNVERIFIED", "numericScope": "bounded exact spatial relation semantics and independent OGR readback"}
+}
