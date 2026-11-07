@@ -1,0 +1,6 @@
+{
+  "recover": ["available", "available", "available", "unverified", "stale"],
+  "changed": ["stale", "missing", "available", "unverified", "missing"],
+  "unauthorized": {"state": "unauthorized"},
+  "scientificStatus": "UNVERIFIED"
+}
