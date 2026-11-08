@@ -1,0 +1,23 @@
+{
+  "classification": "Public OSGeo GDAL fixture reused from io-convert; independently measured for raster-io (not inherited test evidence)",
+  "organization": "OSGeo GDAL",
+  "licenseEvidence": "LICENSE.TXT from the same tag; no file-specific exception found in selected fixtures; distribution review remains UNVERIFIED",
+  "records": [
+    {
+      "file": "byte.tif",
+      "url": "https://raw.githubusercontent.com/OSGeo/gdal/v3.11.5/autotest/gcore/data/byte.tif",
+      "tag": "v3.11.5",
+      "retrieved": "2026-11-06",
+      "sha256": "59ed6e9dd19291bbdc230092ab7f6bc46fb0537ee4c9eec15dd58021cd9c12be",
+      "sizeBytes": 736
+    },
+    {
+      "file": "LICENSE.TXT",
+      "url": "https://raw.githubusercontent.com/OSGeo/gdal/v3.11.5/LICENSE.TXT",
+      "tag": "v3.11.5",
+      "retrieved": "2026-11-06",
+      "sha256": "1dae3468e81d00da56e2936f74d33b8b3ad09d726437f19ce209a5dabea41f77",
+      "sizeBytes": 21841
+    }
+  ]
+}

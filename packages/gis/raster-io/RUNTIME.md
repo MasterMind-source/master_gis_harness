@@ -1,0 +1,7 @@
+# Controlled system runtime
+
+This package uses the configured absolute Python interpreter with system GDAL bindings. GDAL and its driver/native library closure are external deployment dependencies; this package does not bundle them. The Linux runtime also requires libseccomp to deny socket creation and connection before opening a dataset. Missing dependencies fail closed. No automatic backend substitution or installer runs.
+
+The measured development deployment is Fedora Linux x86_64, GDAL 3.11.5. GDAL 3.13.3 in the research document is a research reference only. `src/runtime.py` inventories actual loaded libraries, Python ABI, ENVI/GTiff driver capabilities and RPM license records. Deployment evidence must retain this inventory and license files. GDAL's upstream LICENSE.TXT covers multiple component licenses; installed packages do not imply redistribution approval. Full dependency license/CVE review remains UNVERIFIED.
+
+The runtime requires local Linux filesystems with no-follow directory descriptors. Windows is UNTESTED. Untrusted same-UID processes with access to this process's descriptors/private directories and hostile network filesystems are outside the supported isolation assumptions. GDAL is a native parser: host memory, byte, cell, block and deadline limits reduce exposure but do not certify arbitrary hostile raster safety. The configured interpreter and its system libraries must be controlled by the host administrator.

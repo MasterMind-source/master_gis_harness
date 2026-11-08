@@ -1,0 +1,385 @@
+{
+  "schema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "success": {
+        "type": "boolean",
+        "const": true
+      },
+      "tool": {
+        "type": "string",
+        "const": "raster.inspect"
+      },
+      "path": {
+        "type": "string"
+      },
+      "driver": {
+        "type": "string",
+        "enum": [
+          "ENVI",
+          "GTiff"
+        ]
+      },
+      "width": {
+        "type": "integer"
+      },
+      "height": {
+        "type": "integer"
+      },
+      "bandCount": {
+        "type": "integer"
+      },
+      "bands": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "band": {
+              "type": "integer"
+            },
+            "dataType": {
+              "type": "string"
+            },
+            "description": {
+              "type": "string"
+            },
+            "wavelength": {
+              "oneOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "wavelengthUnit": {
+              "oneOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "noData": {
+              "oneOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "NaN",
+                    "Infinity",
+                    "-Infinity"
+                  ]
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "scale": {
+              "oneOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "offset": {
+              "oneOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "unit": {
+              "oneOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "band",
+            "dataType",
+            "description",
+            "wavelength",
+            "wavelengthUnit",
+            "noData",
+            "scale",
+            "offset",
+            "unit"
+          ]
+        }
+      },
+      "crsWkt": {
+        "oneOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "transform": {
+        "oneOf": [
+          {
+            "type": "array",
+            "items": {
+              "type": "number"
+            }
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "resolution": {
+        "oneOf": [
+          {
+            "type": "array",
+            "items": {
+              "type": "number"
+            }
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "bounds": {
+        "oneOf": [
+          {
+            "type": "array",
+            "items": {
+              "type": "number"
+            }
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "files": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "role": {
+              "type": "string",
+              "enum": [
+                "raster",
+                "header"
+              ]
+            },
+            "path": {
+              "type": "string"
+            },
+            "size": {
+              "type": "integer"
+            },
+            "sha256": {
+              "type": "string"
+            },
+            "modifiedAt": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "role",
+            "path",
+            "size",
+            "sha256",
+            "modifiedAt"
+          ]
+        }
+      },
+      "layout": {
+        "oneOf": [
+          {
+            "type": "null"
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "interleave": {
+                "type": "string",
+                "enum": [
+                  "bsq",
+                  "bil",
+                  "bip"
+                ]
+              },
+              "byteOrder": {
+                "type": "integer"
+              },
+              "headerOffset": {
+                "type": "integer"
+              },
+              "expectedBytes": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "interleave",
+              "byteOrder",
+              "headerOffset",
+              "expectedBytes"
+            ]
+          }
+        ]
+      },
+      "science": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "radiometry": {
+            "type": "string",
+            "const": "UNKNOWN"
+          },
+          "acquisitionDate": {
+            "type": "string",
+            "const": "UNVERIFIED"
+          },
+          "registration": {
+            "type": "string",
+            "const": "UNVERIFIED"
+          },
+          "cloudShadowMask": {
+            "type": "string",
+            "const": "UNVERIFIED"
+          },
+          "forestMask": {
+            "type": "string",
+            "const": "UNVERIFIED"
+          }
+        },
+        "required": [
+          "radiometry",
+          "acquisitionDate",
+          "registration",
+          "cloudShadowMask",
+          "forestMask"
+        ]
+      },
+      "warnings": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "missing": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "gdalVersion": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "success",
+      "tool",
+      "path",
+      "driver",
+      "width",
+      "height",
+      "bandCount",
+      "bands",
+      "crsWkt",
+      "transform",
+      "resolution",
+      "bounds",
+      "files",
+      "layout",
+      "science",
+      "warnings",
+      "missing",
+      "gdalVersion"
+    ]
+  },
+  "descriptor": {
+    "success": true,
+    "tool": "raster.inspect",
+    "path": "input.tif",
+    "driver": "GTiff",
+    "width": 20,
+    "height": 20,
+    "bandCount": 1,
+    "bands": [
+      {
+        "band": 1,
+        "dataType": "Byte",
+        "description": "",
+        "wavelength": null,
+        "wavelengthUnit": null,
+        "noData": null,
+        "scale": null,
+        "offset": null,
+        "unit": null
+      }
+    ],
+    "crsWkt": "PROJCS[\"NAD27 / UTM zone 11N\",GEOGCS[\"NAD27\",DATUM[\"North_American_Datum_1927\",SPHEROID[\"Clarke 1866\",6378206.4,294.978698213898,AUTHORITY[\"EPSG\",\"7008\"]],AUTHORITY[\"EPSG\",\"6267\"]],PRIMEM[\"Greenwich\",0,AUTHORITY[\"EPSG\",\"8901\"]],UNIT[\"degree\",0.0174532925199433,AUTHORITY[\"EPSG\",\"9122\"]],AUTHORITY[\"EPSG\",\"4267\"]],PROJECTION[\"Transverse_Mercator\"],PARAMETER[\"latitude_of_origin\",0],PARAMETER[\"central_meridian\",-117],PARAMETER[\"scale_factor\",0.9996],PARAMETER[\"false_easting\",500000],PARAMETER[\"false_northing\",0],UNIT[\"metre\",1,AUTHORITY[\"EPSG\",\"9001\"]],AXIS[\"Easting\",EAST],AXIS[\"Northing\",NORTH],AUTHORITY[\"EPSG\",\"26711\"]]",
+    "transform": [
+      440720,
+      60,
+      0,
+      3751320,
+      0,
+      -60
+    ],
+    "resolution": [
+      60,
+      60
+    ],
+    "bounds": [
+      440720,
+      3750120,
+      441920,
+      3751320
+    ],
+    "layout": null,
+    "science": {
+      "radiometry": "UNKNOWN",
+      "acquisitionDate": "UNVERIFIED",
+      "registration": "UNVERIFIED",
+      "cloudShadowMask": "UNVERIFIED",
+      "forestMask": "UNVERIFIED"
+    },
+    "warnings": [
+      "FULL_RASTER_NOT_VALIDATED: only one pixel per band was probed",
+      "METADATA_DECLARATIONS_NOT_SCIENTIFIC_CERTIFICATION",
+      "EXTERNAL_SIDECARS_IGNORED"
+    ],
+    "missing": [],
+    "gdalVersion": "3.11.5",
+    "files": [
+      {
+        "role": "raster",
+        "path": "input.tif",
+        "size": 736,
+        "sha256": "59ed6e9dd19291bbdc230092ab7f6bc46fb0537ee4c9eec15dd58021cd9c12be",
+        "modifiedAt": "<source mtime>"
+      }
+    ]
+  }
+}
