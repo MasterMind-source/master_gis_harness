@@ -1,59 +1,59 @@
 ---
-description: Read-only ENVI and GeoTIFF descriptors with bounded probes and stable input hashes.
+description: 只读检查 ENVI 和 GeoTIFF，通过有界探测与稳定输入哈希生成描述信息。
 kind: package-bundle
 ---
 
 # @deepseek-ai/dsh-gis-raster-io
 
-English | [中文](README.zh.md)
+[English](README.md) | 中文
 
-## Summary
+## 概要
 
-Inspect ENVI and GeoTIFF metadata within a Session workspace and host-authorized roots. Results include per-band NoData, CRS, rotated affine bounds and input hashes. Each band receives a one-pixel readability probe. Full-image integrity and scientific suitability remain unverified. This optional bundle is disabled until an administrator configures its controlled system runtime and budgets.
+在 Session 工作目录与宿主授权根目录的交集内检查 ENVI、GeoTIFF 元数据。结果包含逐波段 NoData、CRS、旋转仿射边界及输入文件哈希。每个波段只探测一个像元，整景完整性和科学适用性仍未验证。本可选 bundle 默认禁用，管理员配置受控系统运行时和资源预算后才可启用。
 
-## Table of Contents
+## 目录
 
-- [Use this package](#use-this-package)
-- [Understand the implementation](#understand-the-implementation)
-- [Model Experience](#model-experience)
-- [Known Limitations and Deferred Work](#known-limitations-and-deferred-work)
+- [使用本包](#使用本包)
+- [了解实现](#了解实现)
+- [模型体验](#模型体验)
+- [已知限制与后续工作](#已知限制与后续工作)
 
-## Use this package
+## 使用本包
 
-The native bundle patch contributes one disabled `gis-raster-io` entry. [The profile example](examples/profile.json) declares the bundle selection; it does not activate the tool. Configure the entry with absolute `python`, canonical absolute `trustedRoots`, and positive finite integer `maxFileBytes`, `maxCells`, `memoryBytes`, `timeoutMs`, then enable it. No shipped profile automatically selects this bundle. PluginManager installation, profile restart and HMR are not validated by the package tests.
+原生 bundle patch 提供一个禁用的 `gis-raster-io` 条目。[profile 示例](examples/profile.json) 声明 bundle 选择，不会直接激活工具。为条目配置绝对路径 `python`、规范化绝对路径数组 `trustedRoots`，以及正的有限整数 `maxFileBytes`、`maxCells`、`memoryBytes`、`timeoutMs`，再启用条目。现有默认 profile 不会自动选择本 bundle。包测试未验证 PluginManager 安装、profile 重启或 HMR。
 
-| Setting | Maximum | Meaning |
+| 配置 | 上限 | 含义 |
 |---|---|---|
-| maxFileBytes | 536870912 | Each raster's source bytes; header has a fixed 65536-byte limit |
-| maxCells | 100000000 | Width × height × bands |
-| memoryBytes | 4294967296 | Worker address-space cap; minimum 268435456; decode block cap is one eighth |
-| timeoutMs | 180000 | Worker deadline, including startup |
+| maxFileBytes | 536870912 | 每个栅格源文件的字节上限；header 固定最多 65536 字节 |
+| maxCells | 100000000 | 宽 × 高 × 波段数 |
+| memoryBytes | 4294967296 | Worker 地址空间上限；至少 268435456；解码块上限为其八分之一 |
+| timeoutMs | 180000 | 含启动时间的 Worker 截止期限 |
 
-The sole Tool is `raster.inspect` with `{ "input": "input/scene.tif" }`. Inputs use existing workspace-relative `.dat`, `.tif`, or `.tiff` paths. ENVI needs same-stem `.hdr`, 1–32 bands, supported standard scalar/complex types and exact declared bytes including header offset. BSQ, BIL and BIP are supported. Source and directory symlinks, absolute paths, URI/VSI paths, traversal, empty components, backslashes, pipes and NUL are refused. The authorized read area is the intersection of Session cwd and configured trusted roots.
+唯一 Tool 为 `raster.inspect`，参数示例：`{ "input": "input/scene.tif" }`。输入必须是工作目录内已存在的相对 `.dat`、`.tif` 或 `.tiff` 路径。ENVI 必须有同名 `.hdr`，波段数为 1–32，使用受支持的标准标量或复数类型，实际字节数须精确符合 header 声明（含 header offset）。支持 BSQ、BIL、BIP。拒绝源文件或目录符号链接、绝对路径、URI/VSI 路径、目录遍历、空路径分量、反斜线、管道符及 NUL。可读取区域为 Session cwd 与配置的可信根目录的交集。
 
-Successful results contain the authoritative descriptor fields, explicit nullable metadata, file SHA-256 and timestamps. Zero is valid data unless the band explicitly declares NoData zero. Non-finite NoData is represented as `NaN`, `Infinity`, or `-Infinity` strings. Bounds use all four outer affine corners; resolution is the length of each pixel axis vector. Wavelengths and units from the ENVI header are declarations. External PAM/world/overview/mask sidecars are ignored. Missing CRS or transform remains null and is listed in `missing`.
+成功结果包含合同规定的 descriptor 字段、显式可空元数据、文件 SHA-256 和时间戳。只有波段明确声明 NoData 为零时，零才表示 NoData。非有限 NoData 使用字符串 `NaN`、`Infinity` 或 `-Infinity`。边界由仿射变换后的四个外角计算；分辨率为两个像元轴向量的长度。ENVI 波长及单位属于 header 声明。忽略外部 PAM、world、overview、mask 旁车。缺少 CRS 或 transform 时保留 null，并列入 `missing`。
 
-Failures carry stable design error prefixes, including `PATH`, `SYMLINK`, `OUTSIDE_WORKSPACE`, `INVALID_HEADER`, `SIZE_MISMATCH`, `INPUT_SIZE`, `INVALID_RASTER`, `INVALID_GEOREFERENCE`, `CHANGED`, `CANCELLED`, `TIMEOUT` and `CONTRACT`. A failure publishes no descriptor or GIS file. Native Tool call/result handling owns Session receipts. Cancellation and disposal await worker exit before private-directory cleanup; if exit cannot be established, the instance stops accepting work and retains private state for host inspection.
+失败使用稳定的设计错误前缀，包括 `PATH`、`SYMLINK`、`OUTSIDE_WORKSPACE`、`INVALID_HEADER`、`SIZE_MISMATCH`、`INPUT_SIZE`、`INVALID_RASTER`、`INVALID_GEOREFERENCE`、`CHANGED`、`CANCELLED`、`TIMEOUT`、`CONTRACT`。失败不发布 descriptor 或 GIS 文件。原生 Tool 调用与结果服务负责 Session 收据。取消和销毁会先等待 Worker 退出，再清理私有目录；无法确认退出时停用实例并保留现场，供宿主检查。
 
-## Understand the implementation
+## 了解实现
 
 <details>
-<summary>Implementation internals</summary>
+<summary>实现细节</summary>
 
-The native Cordis plugin registers one Tool through ToolsService and consumes the existing local subprocess provider. Linux directory descriptors and no-follow opens hold input identities during hashing and private snapshot creation. GDAL opens only the expected ENVI or GTiff driver read-only from the private directory. Source identities and hashes are checked again before returning. The installed Python resources are resolved beside the bundled JavaScript entry. [Runtime requirements and license limits](RUNTIME.md) describe the explicit system-runtime exception.
+原生 Cordis 插件通过 ToolsService 注册一个 Tool，并复用现有 local subprocess provider。Linux 目录描述符与禁止跟随符号链接的打开方式在哈希及私有快照过程中固定输入身份。GDAL 只从私有目录以只读方式打开预期的 ENVI 或 GTiff driver。返回前再次核对源身份与哈希。已安装的 Python 资源从 bundle JavaScript 入口旁解析。[运行时要求与许可证限制](RUNTIME.md) 说明显式的系统运行时例外。
 
-Package-owned Python tests measure an independently packed ENVI fixture matrix and a public GDAL TIFF oracle. The isolated build helper compiles the real peer closure, emits declarations, bundles with tsdown, packs with npm, verifies Python resource hashes and invokes the unpacked entry through actual native ToolsService and Session services. All test outputs and dependency installs belong in task-owned directories.
+包内 Python 测试测量独立排列的 ENVI fixture 矩阵和公开 GDAL TIFF oracle。隔离构建脚本编译实际 peer 依赖闭包、生成声明、通过 tsdown 打包、运行 npm pack、核对 Python 资源哈希，并通过真实原生 ToolsService 和 Session 服务调用解包入口。测试输出和依赖安装均须放在任务独占目录。
 
 </details>
 
-## Model Experience
+## 模型体验
 
-The Tool returns bounded metadata and warns that only one pixel per band was probed. It never converts, warps, computes statistics or validates radiometry, dates, registration, clouds or forest truth. `science.radiometry` remains `UNKNOWN`; all other science states remain `UNVERIFIED`.
+Tool 返回有界元数据，并提示每个波段只探测一个像元。它不转换、不重投影、不计算统计量，也不认证辐射量、日期、配准、云或森林真值。`science.radiometry` 始终为 `UNKNOWN`，其他科学状态均为 `UNVERIFIED`。
 
-## Known Limitations and Deferred Work
+## 已知限制与后续工作
 
-Linux is the supported execution target; Windows is UNTESTED. Full-raster decoding, every ENVI variant, every GeoTIFF codec, concurrent hostile same-UID modification and network-filesystem atomicity are not certified. One inspector instance accepts one active call. System GDAL/libseccomp and dependency licensing/CVE review are deployment responsibilities. No scientific or business certification is inferred from readable metadata.
+执行目标为 Linux；Windows 为 UNTESTED。未认证整景解码、所有 ENVI 变种、所有 GeoTIFF codec、同 UID 恶意并发修改或网络文件系统原子性。每个 inspector 实例同一时刻只接收一个活动调用。系统 GDAL/libseccomp 及依赖的许可证、CVE 审核由部署方负责。元数据可读不代表科学或业务认证。
 
-### Dev Note
+### 开发备注
 
-None.
+无。
