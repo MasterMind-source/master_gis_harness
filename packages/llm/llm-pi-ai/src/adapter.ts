@@ -62,6 +62,7 @@ import type { ResolvedPiAiProviderProfile } from './config.ts'
 import { requestImageTarget, toPiContext } from './context.ts'
 import { conversationUpdates, createModels, getSupportedThinkingLevels } from './models.ts'
 import { toStreamChunks } from './stream.ts'
+import { encodeToolNames } from './tool-names.ts'
 import type { PiAiRequestHeaderContext } from './types.ts'
 
 /**
@@ -457,7 +458,8 @@ export class PiAiAdapter extends LlmAdapter {
             maxBytes: profile.requestImageMaxBytes,
           },
         }, onReplayDegrade, updates.systemPromptUpdate === 'in-history')
-      const events = snapshot.models.streamSimple(model, context, {
+      const names = profile.toolNameEncoding === 'ascii' ? encodeToolNames(context, request.tools ?? []) : undefined
+      const events = snapshot.models.streamSimple(model, names?.context ?? context, {
         ...profileOptions(profile, reasoning, apiKey),
         ...options.temperature === undefined ? {} : { temperature: options.temperature },
         ...options.maxTokens === undefined ? {} : { maxTokens: options.maxTokens },
@@ -474,7 +476,14 @@ export class PiAiAdapter extends LlmAdapter {
             exhausted = true
             return
           }
-          yield result.value
+          const chunk = result.value
+          if (names !== undefined && chunk.type === 'tool-call-delta' && chunk.name !== undefined && chunk.name !== '') {
+            yield { ...chunk, name: names.decode(chunk.name) }
+          } else if (names !== undefined && chunk.type === 'block-end' && chunk.block.type === 'tool-call') {
+            yield { ...chunk, block: { ...chunk.block, name: names.decode(chunk.block.name) } }
+          } else {
+            yield chunk
+          }
         }
       } finally {
         if (!exhausted) {

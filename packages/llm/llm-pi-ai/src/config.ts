@@ -169,6 +169,8 @@ export interface PiAiProviderProfile {
   thinkingBudgets?: ThinkingBudgets
   /** Prompt-cache retention preference. */
   cacheRetention?: CacheRetention
+  /** Opt in when this route requires ASCII tool names of at most 64 characters. */
+  toolNameEncoding?: 'ascii'
   /** Streaming transport preference. */
   transport?: Transport
   /** HTTP/provider SDK timeout in milliseconds. */
@@ -367,6 +369,7 @@ const profile = z.object({
   reasoning: z.union(THINKING_LEVELS),
   thinkingBudgets,
   cacheRetention: z.union(['none', 'short', 'long']),
+  toolNameEncoding: z.union(['ascii']).description('Encode tool names at the provider boundary; preserve native IDs in history.'),
   transport: z.union(['sse', 'websocket', 'websocket-cached', 'auto']),
   timeoutMs: z.natural(),
   websocketConnectTimeoutMs: z.natural(),
@@ -455,6 +458,9 @@ export function resolveProfiles(
     }
     if (source.displayName !== undefined && source.displayName.length === 0) {
       throw new Error(`llm-pi-ai: provider "${provider}" has an empty displayName`)
+    }
+    if (source.toolNameEncoding !== undefined && source.toolNameEncoding !== 'ascii') {
+      throw new Error(`llm-pi-ai: provider "${provider}" toolNameEncoding must be ascii when configured`)
     }
     assertValidHeaders(provider, source.headers)
     const streamIdleTimeoutMs = source.streamIdleTimeoutMs ?? DEFAULT_STREAM_IDLE_TIMEOUT_MS
