@@ -1,0 +1,188 @@
+{
+  "tools": [
+    {
+      "name": "raster.prepare_pair",
+      "description": "Check or prepare a raster pair on the reference grid. Requires same CRS, full reference coverage and compatible scalar bands/NoData. Aligned inputs create receipts without copying imagery. Grid alignment does not establish content registration or scientific comparability.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "reference": {
+            "type": "string",
+            "description": "Template raster: exact output CRS, width, height and affine. North-up only."
+          },
+          "output": {
+            "type": "string",
+            "description": "New Session-relative output directory; authorized parent must exist. Never overwritten."
+          },
+          "resampling": {
+            "type": "string",
+            "description": "Explicit interpolation choice; categorical data requires nearest.",
+            "enum": [
+              "nearest",
+              "bilinear"
+            ]
+          },
+          "dataKind": {
+            "type": "string",
+            "description": "Value semantics; does not certify radiometry or scientific comparability.",
+            "enum": [
+              "continuous",
+              "categorical"
+            ]
+          },
+          "target": {
+            "type": "string",
+            "description": "Existing Session-relative .tif/.tiff or ENVI .dat with same-stem .hdr, within host trusted roots."
+          },
+          "mode": {
+            "type": "string",
+            "description": "check rejects unequal grids; align resamples only if needed. Both require same CRS, full extent coverage and compatible bands/NoData.",
+            "enum": [
+              "check",
+              "align"
+            ]
+          }
+        },
+        "required": [
+          "reference",
+          "output",
+          "resampling",
+          "dataKind",
+          "target",
+          "mode"
+        ]
+      }
+    },
+    {
+      "name": "raster.warp_to_grid",
+      "description": "Clip, reproject, resample and align a scalar raster to an exact reference template. Writes a new GeoTIFF directory with grid readback, validity counts and hashes. North-up grids only; explicit masks unsupported. Science and content registration remain unverified.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "reference": {
+            "type": "string",
+            "description": "Template raster: exact output CRS, width, height and affine. North-up only."
+          },
+          "output": {
+            "type": "string",
+            "description": "New Session-relative output directory; authorized parent must exist. Never overwritten."
+          },
+          "resampling": {
+            "type": "string",
+            "description": "Explicit interpolation choice; categorical data requires nearest.",
+            "enum": [
+              "nearest",
+              "bilinear"
+            ]
+          },
+          "dataKind": {
+            "type": "string",
+            "description": "Value semantics; does not certify radiometry or scientific comparability.",
+            "enum": [
+              "continuous",
+              "categorical"
+            ]
+          },
+          "input": {
+            "type": "string",
+            "description": "Existing Session-relative .tif/.tiff or ENVI .dat with same-stem .hdr, within host trusted roots."
+          },
+          "coverage": {
+            "type": "string",
+            "description": "require-full requires coverage of every reference pixel center; partial requires source-declared NoData, used for uncovered cells.",
+            "enum": [
+              "require-full",
+              "allow-partial-nodata"
+            ]
+          }
+        },
+        "required": [
+          "reference",
+          "output",
+          "resampling",
+          "dataKind",
+          "input",
+          "coverage"
+        ]
+      }
+    }
+  ],
+  "pair": {
+    "execution": "ALREADY_GRID_ALIGNED",
+    "imageCreated": false,
+    "prepared": null,
+    "qc": {
+      "GRID_ALIGNED": true,
+      "CONTENT_REGISTRATION": "UNVERIFIED",
+      "RADIOMETRY": "UNKNOWN",
+      "VALID_PIXEL_MASK": "UNVERIFIED",
+      "coveredPixelCenters": 400,
+      "referencePixels": 400,
+      "coverageFraction": 1,
+      "validPixelsPerBand": [
+        400
+      ]
+    },
+    "warnings": [
+      "REGISTRATION_UNVERIFIED",
+      "RADIOMETRY_UNVERIFIED",
+      "ACQUISITION_DATE_UNVERIFIED",
+      "CLOUD_SHADOW_MASK_UNAVAILABLE",
+      "FOREST_MASK_UNAVAILABLE"
+    ],
+    "limitations": [
+      "NORTH_UP_SCALAR_ONLY",
+      "EXPLICIT_MASKS_UNSUPPORTED",
+      "COVERAGE_COUNTS_PIXEL_CENTERS",
+      "SCIENCE_UNVERIFIED"
+    ]
+  },
+  "warp": {
+    "execution": "WARPED_TO_REFERENCE",
+    "imageCreated": true,
+    "qc": {
+      "GRID_ALIGNED": true,
+      "CONTENT_REGISTRATION": "UNVERIFIED",
+      "RADIOMETRY": "UNKNOWN",
+      "VALID_PIXEL_MASK": "UNVERIFIED",
+      "coveredPixelCenters": 400,
+      "referencePixels": 400,
+      "coverageFraction": 1,
+      "validPixelsPerBand": [
+        400
+      ]
+    },
+    "warnings": [
+      "REGISTRATION_UNVERIFIED",
+      "RADIOMETRY_UNVERIFIED",
+      "ACQUISITION_DATE_UNVERIFIED",
+      "CLOUD_SHADOW_MASK_UNAVAILABLE",
+      "FOREST_MASK_UNAVAILABLE"
+    ],
+    "limitations": [
+      "NORTH_UP_SCALAR_ONLY",
+      "EXPLICIT_MASKS_UNSUPPORTED",
+      "COVERAGE_COUNTS_PIXEL_CENTERS",
+      "SCIENCE_UNVERIFIED"
+    ],
+    "grid": {
+      "width": 20,
+      "height": 20,
+      "transform": [
+        440720,
+        60,
+        0,
+        3751320,
+        0,
+        -60
+      ]
+    },
+    "science": {
+      "radiometry": "UNKNOWN",
+      "acquisitionDate": "UNVERIFIED",
+      "registration": "UNVERIFIED",
+      "cloudShadowMask": "UNVERIFIED",
+      "forestMask": "UNVERIFIED"
+    }
+  }
+}

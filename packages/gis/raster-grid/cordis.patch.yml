@@ -1,0 +1,3 @@
+- id: gis-raster-grid
+  name: '@deepseek-ai/dsh-gis-raster-grid'
+  disabled: true
