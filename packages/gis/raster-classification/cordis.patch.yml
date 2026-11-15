@@ -1,0 +1,3 @@
+- id: gis-raster-classification
+  name: '@deepseek-ai/dsh-gis-raster-classification'
+  disabled: true

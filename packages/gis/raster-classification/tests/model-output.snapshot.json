@@ -1,0 +1,162 @@
+{
+  "tools": [
+    {
+      "name": "raster.classify_regions",
+      "description": "Classify one scalar GeoTIFF band into bounded interval codes, or label equal-valued 4/8-connected class regions. Writes a new grid-preserving GeoTIFF and returns hashes, counts and readback QC. Region IDs carry no land-cover meaning; all results are exploratory.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "input": {
+            "type": "string",
+            "description": "Session-relative local GeoTIFF; internal mask supported, external sidecars rejected. Stored scalar values, no scale/offset."
+          },
+          "output": {
+            "type": "string",
+            "description": "New Session-relative .tif/.tiff file under authorized roots; parent exists. Receipt returned separately."
+          },
+          "band": {
+            "type": "integer"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "INTERVAL_CLASSIFY",
+              "CONNECTED_REGIONS"
+            ]
+          },
+          "breaks": {
+            "type": "array",
+            "description": "Interval mode: 2–257 finite increasing boundaries. Region mode: [].",
+            "items": {
+              "type": "number"
+            }
+          },
+          "classes": {
+            "type": "array",
+            "description": "Interval mode: unique codes, length breaks.length-1. Region mode: [].",
+            "items": {
+              "type": "integer"
+            }
+          },
+          "connectivity": {
+            "oneOf": [
+              {
+                "type": "integer",
+                "enum": [
+                  4,
+                  8
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Region mode: 4 or 8 for equal-valued classes. Interval mode: null."
+          },
+          "minimumRegionPixels": {
+            "type": "integer",
+            "description": "1 only. Small-region merging is unsupported."
+          },
+          "intervalRule": {
+            "type": "string"
+          },
+          "outOfRange": {
+            "type": "string",
+            "description": "Outside bounded intervals becomes NoData. Last upper boundary is included."
+          },
+          "nodataPolicy": {
+            "type": "string",
+            "description": "Source NoData, mask-invalid and nonfinite cells remain invalid; output encoding is 0."
+          }
+        },
+        "required": [
+          "input",
+          "output",
+          "band",
+          "mode",
+          "breaks",
+          "classes",
+          "connectivity",
+          "minimumRegionPixels",
+          "intervalRule",
+          "outOfRange",
+          "nodataPolicy"
+        ]
+      }
+    }
+  ],
+  "interval": {
+    "status": "COMPLETED",
+    "qc": {
+      "inputStable": true,
+      "gridPreserved": true,
+      "readbackPassed": true,
+      "totalPixels": 6,
+      "validPixels": 5,
+      "sourceInvalidPixels": 1,
+      "nonfinitePixels": 0,
+      "outOfRangePixels": 0,
+      "nodataPixels": 1,
+      "classCounts": [
+        {
+          "code": 7,
+          "pixels": 2
+        },
+        {
+          "code": 9,
+          "pixels": 3
+        }
+      ],
+      "componentCount": 0,
+      "regions": []
+    },
+    "algorithm": "GDAL raster reclassify",
+    "scienceStatus": "EXPLORATORY_ONLY",
+    "limitations": [
+      "NO_SCIENTIFIC_CERTIFICATION",
+      "NO_SMALL_REGION_MERGE",
+      "NORTH_UP_GEOTIFF_ONLY",
+      "NODATA_NORMALIZED_TO_ZERO",
+      "EXTERNAL_SIDECARS_UNSUPPORTED",
+      "REGION_IDS_HAVE_NO_SEMANTIC_MEANING"
+    ]
+  },
+  "region": {
+    "status": "COMPLETED",
+    "qc": {
+      "inputStable": true,
+      "gridPreserved": true,
+      "readbackPassed": true,
+      "totalPixels": 6,
+      "validPixels": 5,
+      "sourceInvalidPixels": 1,
+      "nonfinitePixels": 0,
+      "outOfRangePixels": 0,
+      "nodataPixels": 1,
+      "classCounts": [
+        {
+          "code": 7,
+          "pixels": 2
+        },
+        {
+          "code": 9,
+          "pixels": 3
+        }
+      ],
+      "componentCount": 2,
+      "regions": [
+        {
+          "id": 1,
+          "classCode": 7,
+          "pixels": 2
+        },
+        {
+          "id": 2,
+          "classCode": 9,
+          "pixels": 3
+        }
+      ]
+    },
+    "algorithm": "GDAL Polygonize + Rasterize"
+  }
+}
