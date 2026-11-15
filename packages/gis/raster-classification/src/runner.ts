@@ -7,7 +7,10 @@ import { tmpdir } from 'node:os'
 import { isAbsolute, join, resolve } from 'node:path'
 import type { Config } from './index.ts'
 import { parseReceipt, type Receipt, type Request } from './schema.ts'
-const ceilings = { maxFileBytes: 536870912, maxCells: 262144, memoryBytes: 2147483648, timeoutMs: 180000, maxRegions: 10000, maxTempBytes: 536870912 }
+const ceilings = {
+  maxFileBytes: 536870912, maxCells: 262144, memoryBytes: 2147483648,
+  timeoutMs: 180000, maxRegions: 10000, maxTempBytes: 536870912,
+}
 const codes = new Set(['SCHEMA_INVALID','PATH_DENIED','INPUT_CHANGED','BAND_INVALID','CRS_UNKNOWN','BREAKS_INVALID','CLASS_CODE_INVALID','BACKEND_UNAVAILABLE','RESOURCE_LIMIT','OUTPUT_EXISTS','OUTPUT_QC_FAILED','CANCELLED','TIMEOUT','TERMINATION_UNKNOWN','BACKEND_ERROR','MERGE_UNSUPPORTED','PATH','SYMLINK','WORKSPACE','CHANGED','NOT_FILE','NOT_FOUND','PERMISSION'])
 function failure(code: string, message: string): Error { return Object.assign(new Error(`${code}: ${message}`), { code }) }
 /** One serial classification worker instance; disposal aborts and awaits all work it owns. */

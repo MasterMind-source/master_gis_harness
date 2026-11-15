@@ -46,8 +46,10 @@ export function parseReceipt(value: unknown, request: Request): Receipt {
   if (r.success !== true || r.tool !== 'raster.classify_regions' || r.plugin !== 'gis-raster-classification' || r.pluginVersion !== '1.0.0' || r.scienceStatus !== 'EXPLORATORY_ONLY') fail()
   if (r.source.transform.length !== 6 || r.output.transform.length !== 6) fail()
   if (r.output.nodata !== 0 || q.inputStable !== true || q.gridPreserved !== true || q.readbackPassed !== true) fail()
-  if (JSON.stringify(r.parameters) !== JSON.stringify(request) || r.mode !== request.mode || r.output.path !== request.output || r.source.path !== request.input || r.source.band !== request.band) fail()
-  if (r.output.width !== r.source.width || r.output.height !== r.source.height || r.output.crs !== r.source.crs || JSON.stringify(r.source.transform) !== JSON.stringify(r.output.transform)) fail()
+  if (JSON.stringify(r.parameters) !== JSON.stringify(request) || r.mode !== request.mode
+    || r.output.path !== request.output || r.source.path !== request.input || r.source.band !== request.band) fail()
+  if (r.output.width !== r.source.width || r.output.height !== r.source.height || r.output.crs !== r.source.crs
+    || JSON.stringify(r.source.transform) !== JSON.stringify(r.output.transform)) fail()
   if (q.totalPixels !== r.source.width * r.source.height || q.validPixels + q.nodataPixels !== q.totalPixels || q.nodataPixels !== q.sourceInvalidPixels + q.nonfinitePixels + q.outOfRangePixels || q.classCounts.reduce((n, c) => n + c.pixels, 0) !== q.validPixels || (r.status === 'EMPTY') !== (q.validPixels === 0)) fail()
   if (q.regions.length !== q.componentCount || request.mode === 'INTERVAL_CLASSIFY' && q.componentCount !== 0 || request.mode === 'CONNECTED_REGIONS' && q.regions.reduce((n, g) => n + g.pixels, 0) !== q.validPixels) fail()
   return r
