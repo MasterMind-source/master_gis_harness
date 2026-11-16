@@ -25,7 +25,7 @@ export class AlgebraRunner {
     if (!(ctx.subprocess instanceof LocalSubprocessRuntime)) throw failure('CONTRACT', 'Requires native local subprocess provider')
     if (!isAbsolute(config.python) || !isAbsolute(modulePath) || !config.trustedRoots.length || config.trustedRoots.some(root => !isAbsolute(root) || resolve(root) !== root)) throw failure('CONTRACT', 'Configure absolute interpreter and canonical trusted roots')
     for (const key of Object.keys(ceilings) as (keyof typeof ceilings)[]) if (!Number.isSafeInteger(config[key]) || config[key] <= 0 || config[key] > ceilings[key]) throw failure('CONTRACT', `Invalid host budget ${key}`)
-    if (config.memoryBytes < 268435456) throw failure('CONTRACT', 'memoryBytes must be at least 256 MiB')
+    if (config.memoryBytes < 1073741824) throw failure('CONTRACT', 'Cold GDAL worker requires at least 1 GiB memoryBytes')
     this.options = { ...config, trustedRoots: [...config.trustedRoots] }
   }
   /**

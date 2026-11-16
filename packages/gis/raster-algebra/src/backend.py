@@ -411,6 +411,9 @@ def main():
         job = json.loads(Path(args.job).read_text())
         budget = Budget(job)
         memory = job['limits']['memoryBytes']
+        # Cold GDAL native loading can stall below this address-space floor.
+        # Reject before applying RLIMIT_AS; never silently raise the host budget.
+        require(memory >= 1073741824, 'RESOURCE_LIMIT', 'Cold GDAL worker requires at least 1 GiB memoryBytes')
         resource.setrlimit(resource.RLIMIT_AS, (memory, memory))
         file_limit = min(job['limits']['maxFileBytes'], job['limits']['maxTempBytes'])
         resource.setrlimit(resource.RLIMIT_FSIZE, (file_limit, file_limit))

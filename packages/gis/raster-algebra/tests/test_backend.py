@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -47,6 +48,16 @@ def create(path, values, dtype=gdal.GDT_Float64, nodata=-9999, epsg=4326,
 
 
 class RasterTest(unittest.TestCase):
+    def test_cli_rejects_memory_below_cold_gdal_floor_before_import(self):
+        job = copy.deepcopy(self.job)
+        job['limits']['memoryBytes'] = 536870912
+        path = Path(self.temp.name) / 'low-memory-job.json'
+        path.write_text(json.dumps(job))
+        result = subprocess.run([os.environ.get('GIS_PYTHON', '/usr/bin/python3'), '-I', '-B', str(PACKAGE / 'src/backend.py'), '--job', str(path)], capture_output=True, text=True, timeout=5)
+        self.assertEqual(result.returncode, 0)
+        self.assertEqual(json.loads(result.stdout), {'success': False, 'code': 'RESOURCE_LIMIT', 'message': 'Cold GDAL worker requires at least 1 GiB memoryBytes'})
+        self.assertEqual(result.stderr, '')
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(prefix='oracle-', dir=os.environ.get('GIS_TEST_TMP'))
         self.addCleanup(self.temp.cleanup)
