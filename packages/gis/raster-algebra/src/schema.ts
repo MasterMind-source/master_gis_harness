@@ -10,7 +10,7 @@ const codes = { type: 'array', required: true, items: { type: 'number' } } as co
 const mask = { ...source, properties: { ...source.properties, trueValues: codes, falseValues: codes, unknownValues: codes } } as const
 const outputType = { ...text, enum: ['Byte', 'UInt16', 'Int16', 'UInt32', 'Int32', 'Float32', 'Float64'] } as const
 export const algebraParameters = {
-  inputs: { type: 'array', required: true, items: { ...source, properties: { ...source.properties, id: { ...text, description: 'Unique non-reserved expression input ID.' } } } },
+  inputs: { type: 'array', required: true, items: { type: 'object', additionalProperties: false, properties: { ...source.properties, id: { ...text, description: 'Unique non-reserved expression input ID.' } } } },
   expression: { ...text, description: 'At most 1024 UTF-8 bytes, 128 AST nodes, 32 levels. Numeric IDs/constants, + - * / %, unary + - !, comparisons, && ||, where(boolean, same-typed branches), valid(inputId), and nodata() only as a where branch. All inputs must remain valid. Arithmetic uses Float64; division by zero and nonfinite intermediates become invalid.' },
   output: path, outputType,
   outputNoData: { required: true, oneOf: [{ type: 'string', enum: ['preserve_or_explicit'] }, { type: 'object', additionalProperties: false, properties: { value: number } }], description: 'Integer outputs require {value: sentinel}; preserve only a shared source sentinel. Valid results must not collide with NoData.' },
