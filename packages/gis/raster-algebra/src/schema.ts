@@ -7,7 +7,7 @@ const flag = { type: 'boolean', required: true } as const
 const path = { ...text, description: 'Session workspace-relative path under host-authorized roots; output is a new directory in an existing parent.' } as const
 const source = { type: 'object', additionalProperties: false, required: true, properties: { path, band: { ...integer } } } as const
 const codes = { type: 'array', required: true, items: { type: 'number' } } as const
-const mask = { ...source, properties: { ...source.properties, trueValues: codes, falseValues: codes, unknownValues: codes } } as const
+const mask = { type: 'object', additionalProperties: false, properties: { ...source.properties, trueValues: codes, falseValues: codes, unknownValues: codes } } as const
 const outputType = { ...text, enum: ['Byte', 'UInt16', 'Int16', 'UInt32', 'Int32', 'Float32', 'Float64'] } as const
 export const algebraParameters = {
   inputs: { type: 'array', required: true, items: { type: 'object', additionalProperties: false, properties: { ...source.properties, id: { ...text, description: 'Unique non-reserved expression input ID.' } } } },
@@ -19,7 +19,7 @@ export const algebraParameters = {
   blockSize: { ...integer, enum: [128, 256, 512] },
 } as const
 export const reclassParameters = {
-  input: source, mask,
+  input: source, mask: { ...mask, required: true },
   mapping: { type: 'array', required: true, items: { type: 'object', additionalProperties: false, properties: {
     when: { ...text, enum: ['true'] }, minInclusive: number, maxExclusive: number, class: integer,
   } }, description: 'Finite nonoverlapping [minInclusive,maxExclusive) ranges. Only true mask cells classify; false/unknown/unmapped become NoData. Class codes must fit dtype and differ from NoData.' },
