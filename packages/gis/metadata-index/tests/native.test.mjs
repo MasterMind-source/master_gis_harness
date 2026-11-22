@@ -97,7 +97,8 @@ test('strict filters, no caller receipts, traversal/symlinks, producer refusal a
   await assert.rejects(s.service.refreshPreview('absent.tif',s.exec),{code:'SOURCE_UNAVAILABLE'})
   assert.equal('ingest' in s.service,false);assert.equal((await s.service.query({},s.exec)).total,0)
  }finally{await s.cleanup()}
- for(const options of [{maxRecords:1},{maxRecordBytes:1},{maxIndexBytes:1,maxRecordBytes:1},{maxSessionOperations:1},{maxSessionHashBytes:1048576,maxQueryHashBytes:1048576},{maxSourceBytes:1}]){
+ const fixtureBytes=(await readFile(new URL('data/byte.tif',import.meta.url))).length
+ for(const options of [{maxRecords:1},{maxRecordBytes:1},{maxIndexBytes:1,maxRecordBytes:1},{maxSessionOperations:1},{maxSessionHashBytes:2*fixtureBytes-1,maxQueryHashBytes:2*fixtureBytes-1},{maxSourceBytes:1}]){
   const t=await setup(options);try{
    if(options.maxRecords){await t.service.refreshPreview('a.tif',t.exec);await assert.rejects(t.service.refreshPreview('b.tif',t.exec),{code:'LIMIT_EXCEEDED'})}
    else if(options.maxSessionOperations){await t.service.query({},t.exec);await assert.rejects(t.service.query({},t.exec),{code:'LIMIT_EXCEEDED'})}
@@ -136,10 +137,10 @@ test('authorized distinct Sessions cannot share records or cursors; query and Se
   await assert.rejects(s.service.query({},{...s.exec,sessionId:'session-c'}),{code:'LIMIT_EXCEEDED'})
  }finally{await s.cleanup()}
  const fixtureBytes=(await readFile(new URL('data/byte.tif',import.meta.url))).length
- const t=await setup({maxQueryHashBytes:1024,maxSessionHashBytes:6*fixtureBytes,maxSourceBytes:1048576});try{
+ const t=await setup({maxQueryHashBytes:2*fixtureBytes,maxSessionHashBytes:6*fixtureBytes,maxSourceBytes:1048576});try{
   await t.service.refreshPreview('a.tif',t.exec);await t.service.refreshPreview('b.tif',t.exec)
   const sizes=await Promise.all(['a.tif','b.tif'].map(async p=>(await readFile(join(t.root,p))).length))
-  assert.equal(sizes[0],sizes[1]);assert.ok(sizes[0]<1024)
+  assert.equal(sizes[0],sizes[1])
   assert.equal(sizes[0],fixtureBytes)
   assert.equal((await t.service.query({limit:1},t.exec)).total,2)
   const queryBound=await setup({maxQueryHashBytes:2*fixtureBytes-1,maxSessionHashBytes:1048576,maxSourceBytes:1048576})
