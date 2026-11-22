@@ -1,0 +1,4 @@
+- insert:
+    - id: gis-map-layout
+      name: '@deepseek-ai/dsh-gis-map-layout'
+      disabled: true
