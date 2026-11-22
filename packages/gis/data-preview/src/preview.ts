@@ -142,7 +142,7 @@ try:
   ds=gdal.OpenEx(p,gdal.OF_VECTOR|gdal.OF_READONLY,allowed_drivers=['GPKG'])
   if ds is None: fail('FORMAT')
   if ds.GetLayerCount()>8: fail('LAYER_LIMIT')
-  layers=[]; shapes=[]; coords=[]; vertices=0; seen=0
+  layers=[]; shapes=[]; coords=[]; vertices=0; seen=0; map_layers=[]; map_bytes=0; map_available=True
   def points(g):
    global vertices
    a=[]
@@ -162,23 +162,46 @@ try:
    elif t in (ogr.wkbMultiPoint,ogr.wkbMultiLineString,ogr.wkbMultiPolygon,ogr.wkbGeometryCollection):
     for i in range(g.GetGeometryCount()): geom(g.GetGeometryRef(i))
    else: fail('GEOMETRY')
-  first_crs=None
+  first_crs=None; first_crs_wkt=None
   for layer in ds:
    spatial=layer.GetSpatialRef()
    key=spatial.ExportToWkt() if spatial else None
    if layers and (key is None or first_crs is None or not spatial.IsSame(first_crs)): fail('MIXED_CRS')
-   if not layers: first_crs=spatial.Clone() if spatial else None
+   if not layers:
+    first_crs=spatial.Clone() if spatial else None
+    first_crs_wkt=spatial.ExportToWkt() if spatial else None
    s=layer.GetSpatialRef(); crs='unknown'
    if s:
     auth=s.GetAuthorityName(None); code=s.GetAuthorityCode(None)
     crs=(auth+':'+code) if auth and code else s.GetName()
    count=layer.GetFeatureCount(0)
    layers.append({'name':layer.GetName(),'crs':crs,'featureCount':count if count>=0 else None})
+   map_features=[]
    for f in layer:
     seen+=1
     if seen>2000: fail('FEATURE_LIMIT')
     g=f.GetGeometryRef()
-    if g: geom(g)
+    if g:
+     first_shape=len(shapes)
+     geom(g)
+     if map_available and len(shapes)>first_shape:
+      properties={}
+      definition=layer.GetLayerDefn()
+      for field_index in range(min(definition.GetFieldCount(),32)):
+       field=definition.GetFieldDefn(field_index); field_name=field.GetName()
+       if len(field_name)>128: continue
+       field_value=f.GetField(field_index)
+       if field_value is None or isinstance(field_value,(bool,int,float,str)):
+        if isinstance(field_value,str): field_value=field_value[:256]
+        if isinstance(field_value,float) and not math.isfinite(field_value): field_value=None
+        if isinstance(field_value,int) and abs(field_value)>9007199254740991: field_value=str(field_value)
+        properties[field_name]=field_value
+      parts=[{'kind':kind,'paths':part if kind=='polygon' else [part]} for kind,part in shapes[first_shape:]]
+      feature={'id':str(f.GetFID()),'shapes':parts,'properties':properties}
+      map_bytes+=len(json.dumps(feature,separators=(',',':')).encode('utf-8'))
+      if map_bytes>245760: map_available=False
+      else: map_features.append(feature)
+   map_layers.append({'name':layer.GetName(),'features':map_features})
   if not coords: fail('EMPTY_GEOMETRY')
   xs,ys=zip(*coords); xmin,xmax=min(xs),max(xs); ymin,ymax=min(ys),max(ys)
   scale=min(576/max(xmax-xmin,1e-12),336/max(ymax-ymin,1e-12))
@@ -193,6 +216,7 @@ try:
    elif t=='point':
     for x,y in project(a): draw.ellipse((x-4,y-4,x+4,y+4),fill='#175e76')
   result={'format':'GPKG','layers':layers,'bbox':[xmin,ymin,xmax,ymax],'renderedFeatures':seen,'vertices':vertices}
+  if map_available and first_crs_wkt and len(first_crs_wkt)<=16384: result['map']={'crs':first_crs_wkt,'layers':map_layers}
  out=io.BytesIO(); image.save(out,format='PNG')
  if len(out.getvalue())>524288: fail('OUTPUT_LIMIT')
  result['image']='data:image/png;base64,'+base64.b64encode(out.getvalue()).decode('ascii')
@@ -235,6 +259,7 @@ export async function readPreview(
     if (value.dimensions !== undefined) preview.dimensions = value.dimensions
     if (value.renderedFeatures !== undefined) preview.renderedFeatures = value.renderedFeatures
     if (value.vertices !== undefined) preview.vertices = value.vertices
+    if (value.format === 'GPKG' && 'map' in value && value.map) preview.map = value.map
     return { ok: true, value: preview }
   } catch (error) {
     const code = signal.aborted ? 'CANCELLED' : error instanceof PreviewError ? error.code : typeof error === 'object' && error && 'code' in error ? String(error.code) : 'READ_FAILED'

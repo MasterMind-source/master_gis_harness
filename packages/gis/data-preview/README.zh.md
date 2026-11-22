@@ -11,6 +11,8 @@ kind: "package-reference"
 
 `gis-data-preview` 插件通过原生 Gateway 和 Session 文件侧栏显示 PNG、JPEG、GeoPackage 和 GeoTIFF 静态缩略图。它不增加模型 Tool 或执行引擎。
 
+带有明确 CRS 且数据量受限的 GeoPackage 还支持只读地图平移、缩放、图层显隐、要素属性查询，以及与同 CRS 的一个工作区 GeoPackage 对比。
+
 ## 目录
 
 - [Configuration](#configuration)

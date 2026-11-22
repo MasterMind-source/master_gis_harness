@@ -24,6 +24,13 @@ for (const [name, format] of [['tiny.png','PNG'],['tiny.jpg','JPEG'],['tiny.tif'
   assert.match(result.value.sha256, /^[a-f0-9]{64}$/)
   assert.match(result.value.image, /^data:image\/png;base64,/)
   assert.equal(result.value.source.callId, null)
+  if (format === 'GPKG') {
+    assert(result.value.map, 'GPKG includes bounded map data')
+    assert.equal(result.value.map.layers.length, 1)
+    assert.equal(result.value.map.layers[0]!.features.length, 2)
+    assert.equal(result.value.map.layers[0]!.features[0]!.shapes[0]!.kind, 'point')
+    assert.deepEqual(result.value.map.layers[0]!.features[0]!.properties, { label: 'sample' })
+  }
   await assert.rejects(access(snapshot))
 }
 for (const [name, code] of [['bad.png','FORMAT'],['invalid.tif','NO_VALID_DATA'],['huge.tif','PIXEL_LIMIT'],['mixed.gpkg','MIXED_CRS'],['many.gpkg','FEATURE_LIMIT'],['busy.gpkg','BUSY_DATASET'],['link.png','SYMLINK'],['big.png','TOO_LARGE'],['../outside.png','OUTSIDE_WORKSPACE'],['https://example/a.png','PATH']]) {

@@ -1,29 +1,54 @@
 /** Static thumbnail pane; each navigation owns and cancels its request. */
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
 import { parseFileAddress } from '@deepseek-ai/dsh-util-workspace-path'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { PreviewResult } from '../types.ts'
 import { zh, type GisKey } from './locales.ts'
+import { MapView } from './MapView.tsx'
 export type ReadPreview = (sessionId: SessionId, path: string, signal: AbortSignal) => Promise<PreviewResult>
 /** @param props - native tab hooks, localized copy, and request callback. @returns static thumbnail and source details. */
 export function Pane({ useTabInfo, t, read }: PropsRuntime<'sidebar.right.pane.tab'> & { t: (key: GisKey) => string } & { read: ReadPreview }) {
   const { tab } = useTabInfo()
   const [result, setResult] = useState<PreviewResult | null>(null)
   const [revision, setRevision] = useState(0)
+  const [comparePath, setComparePath] = useState('')
+  const [compare, setCompare] = useState<PreviewResult | null>(null)
+  const [compareError, setCompareError] = useState('')
+  const comparisonRequest = useRef<AbortController | null>(null)
   useEffect(() => {
     const controller = new AbortController()
     const signal = AbortSignal.any([controller.signal, tab.signal])
     let active = true
     setResult(null)
+    setCompare(null); setCompareError('')
+    comparisonRequest.current?.abort()
     const file = parseFileAddress(tab.navigation.address)
     if (file?.scope !== 'session') { setResult({ ok: false, code: 'FORMAT' }); return }
     void read(file.sessionId as SessionId, file.path, signal).then((reply) => {
       if (active && !signal.aborted) setResult(reply)
     }).catch(() => { if (active && !signal.aborted) setResult({ ok: false, code: 'READ_FAILED' }) })
-    return () => { active = false; controller.abort() }
+    return () => { active = false; controller.abort(); comparisonRequest.current?.abort() }
   }, [tab.navigation.address, tab.navigation.revision, tab.signal, revision, read])
   const value = result?.ok ? result.value : null
+  const file = value && parseFileAddress(tab.navigation.address)
+  const applyCompare = async () => {
+    if (!file || file.scope !== 'session' || !value?.map || !comparePath.trim()) return
+    comparisonRequest.current?.abort()
+    const controller = new AbortController()
+    comparisonRequest.current = controller
+    setCompare(null)
+    setCompareError('')
+    const signal = AbortSignal.any([controller.signal, tab.signal])
+    try {
+      const reply = await read(file.sessionId as SessionId, comparePath.trim(), signal)
+      if (signal.aborted) return
+      if (!reply.ok) { setCompareError(reply.code); setCompare(null); return }
+      if (reply.value.format !== 'GPKG' || !reply.value.map || reply.value.map.crs !== value.map.crs) { setCompareError('CRS_MISMATCH'); setCompare(null); return }
+      setCompare(reply); setCompareError('')
+    } catch { if (!signal.aborted) setCompareError('READ_FAILED') }
+    finally { controller.abort() }
+  }
   return <section data-testid="gis-preview" style={{ padding: 16, overflow: 'auto', height: '100%', overflowWrap: 'anywhere' }}>
     <header style={{ display: 'flex', gap: 12, justifyContent: 'space-between' }}><strong>{t('title')}</strong><button onClick={() =>{  tab.actions.close() }}>{t('close')}</button></header>
     {!result && <p role="status">{t('loading')}</p>}
@@ -31,6 +56,9 @@ export function Pane({ useTabInfo, t, read }: PropsRuntime<'sidebar.right.pane.t
     {value && <>
       <p role="status">{t('success')}</p><p>{t('science')}</p><h3>{value.name}</h3>
       <img data-testid="gis-thumbnail" src={value.image} alt={t('alt')} onError={() =>{  setResult({ ok: false, code: 'FORMAT' }) }} style={{ width: '100%', height: 'auto', objectFit: 'contain', borderRadius: 6 }} />
+      {value.format === 'GPKG' && value.map && <><MapView key={compare?.ok ? compare.value.sha256 : value.sha256} result={value} comparison={compare?.ok ? compare.value : null} t={t} />
+        <label>{t('comparePath')}<input data-testid="gis-compare-path" value={comparePath} onChange={event => setComparePath(event.target.value)} /></label><button data-testid="gis-compare-apply" onClick={() => void applyCompare()}>{t('compare')}</button>
+        {compareError && <p role="alert">{t(compareError in zh ? compareError as GisKey : 'READ_FAILED')}</p>}</>}
       <dl><dt>{t('format')}</dt><dd>{value.format}{value.dimensions ? ` · ${value.dimensions.join(' × ')}` : ''}</dd>
         {value.layers.map((layer, i) => <div key={i}><dt>{t('layer')}</dt><dd>{layer.name} / {layer.crs} / {layer.featureCount ?? t('unknown')}</dd></div>)}
         {value.format === 'GeoTIFF' && <><dt>{t('raster')}</dt><dd data-testid="gis-raster-metadata">

@@ -49,12 +49,14 @@ def test_preview(tmp_path):
             srs = osr.SpatialReference()
             srs.ImportFromEPSG(4326 if i == 0 else 3857)
             layer = ds.CreateLayer("points" + str(i), srs, ogr.wkbPoint)
+            layer.CreateField(ogr.FieldDefn("label", ogr.OFTString))
             layer.StartTransaction()
             for j in range(count):
                 feature = ogr.Feature(layer.GetLayerDefn())
                 geometry = ogr.Geometry(ogr.wkbPoint)
                 geometry.AddPoint_2D(j / 100, j / 100)
                 feature.SetGeometry(geometry)
+                feature.SetField("label", "sample")
                 layer.CreateFeature(feature)
             layer.CommitTransaction()
         ds = None

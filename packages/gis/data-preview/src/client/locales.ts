@@ -1,6 +1,6 @@
 /** Chinese copy for read-only GIS previews and refusal states. */
 export const zh = {
-  science: '探索性缩略图，不代表科学验证；栅格以对首波段作最近邻采样，并按缩略图内有限有效值范围映射灰度，掩码外透明；不代表真彩色、分类认证或地理配准。', session: 'Session', call: 'Tool Call', hash: 'SHA-256', toolReady: '工具成果已生成', title: 'GIS 成果预览', open: '预览成果', loading: '正在只读加载…', failed: '无法预览', retry: '重试', close: '关闭预览',
+  science: '探索性缩略图，不代表科学验证；栅格以对首波段作最近邻采样，并按缩略图内有限有效值范围映射灰度，掩码外透明；不代表真彩色、分类认证或地理配准。', session: 'Session', call: 'Tool Call', hash: 'SHA-256', toolReady: '工具成果已生成', title: 'GIS 成果预览', open: '预览成果', loading: '正在只读加载…', failed: '无法预览', retry: '重试', close: '关闭预览', map: 'GeoPackage 交互地图', zoomIn: '放大', zoomOut: '缩小', comparePath: '对比 GeoPackage 相对路径', compare: '加载对比', CRS_MISMATCH: '拒绝对比：两个文件的 CRS 不完全一致', feature: '要素',
   raster: '栅格显示 / 掩码 / NoData / 采样范围 / 科学状态', unknown: '未核实', source: '来源', format: '格式', layer: '图层 / CRS / 要素数', path: '输出路径', qc: '已记录 QC',
   success: '只读预览成功', alt: '真实文件几何或图片缩略图', pending: '工具执行中', toolError: '工具未产生可预览成果',
   NOT_FOUND: '文件不存在', PERMISSION: '文件无读取权限', FORMAT: '格式无效或不支持', OUTSIDE_WORKSPACE: '拒绝：路径超出 GIS 或 Session 工作区',
@@ -12,7 +12,7 @@ export const zh = {
 export type GisKey = keyof typeof zh
 /** English copy for the GIS interface. */
 export const en: Record<GisKey, string> = {
-  science: 'Exploratory thumbnail, not scientific validation. Rasters use nearest first-band nearest-neighbor samples stretched to their finite valid-value range as grayscale with transparent invalid pixels, not true color, certified classification or georeferencing.',
+  science: 'Exploratory thumbnail, not scientific validation. Rasters use nearest first-band nearest-neighbor samples stretched to their finite valid-value range as grayscale with transparent invalid pixels, not true color, certified classification or georeferencing.', map: 'Interactive GeoPackage map', zoomIn: 'Zoom in', zoomOut: 'Zoom out', comparePath: 'Compare GeoPackage relative path', compare: 'Load comparison', CRS_MISMATCH: 'Comparison refused: the two files have different CRS definitions', feature: 'Feature',
   session: 'Session', call: 'Tool Call', hash: 'SHA-256', toolReady: 'Tool artifact produced', title: 'GIS result preview', open: 'Preview artifact', loading: 'Loading read-only preview…', failed: 'Preview unavailable', retry: 'Retry', close: 'Close preview',
   raster: 'Raster display / mask / NoData / sampled range / science status', unknown: 'Unverified', source: 'Source', format: 'Format', layer: 'Layer / CRS / features', path: 'Output path', qc: 'Recorded QC',
   success: 'Read-only preview ready', alt: 'Geometry or image thumbnail from the actual file', pending: 'Tool running', toolError: 'No successful preview artifact',

@@ -11,6 +11,8 @@ English | [中文](README.zh.md)
 
 The `gis-data-preview` plugin displays static PNG, JPEG, GeoPackage and GeoTIFF thumbnails through the native Gateway and Session file Sidebar. It adds no model Tool or execution engine.
 
+Small GeoPackages with a declared CRS also support read-only pan, zoom, layer visibility, feature attributes and comparison with one workspace GeoPackage in the same CRS.
+
 ## Table of Contents
 
 - [Configuration](#configuration)

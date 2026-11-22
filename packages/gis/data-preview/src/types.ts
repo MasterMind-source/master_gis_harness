@@ -1,3 +1,10 @@
+/** Screen-renderable geometry components in the source CRS. */
+export interface MapFeature {
+  id: string
+  shapes: { kind: 'point' | 'line' | 'polygon'; paths: number[][][] }[]
+  properties: Record<string, string | number | boolean | null>
+}
+
 /** Bounded static preview. A thumbnail does not establish scientific validity. */
 export interface GisPreview {
   name: string
@@ -10,6 +17,8 @@ export interface GisPreview {
   dimensions?: number[]
   renderedFeatures?: number
   vertices?: number
+  /** Bounded screen geometry and attributes in the source CRS, only for GPKG. */
+  map?: { crs: string; layers: { name: string; features: MapFeature[] }[] }
   bandCount?: number
   crs?: string | null
   resolution?: number[] | null
