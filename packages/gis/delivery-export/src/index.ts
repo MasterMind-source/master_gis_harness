@@ -158,7 +158,7 @@ export function apply(ctx: Context, config: Config): void {
       await checkedPath(cwd, outputName, true)
       const scope: WorkspaceFileScope = { sessionId: session.id, workspaceRoot: cwd }
       const invoke = async (kind: string, exactCallId: string, path?: string) => {
-        const result = await ctx.tools.execute({ calls: [{ type: 'tool-call', id: `delivery-${randomUUID()}` as ToolCallId, name: 'gis.provenance.query', arguments: JSON.stringify({ kind, callId: exactCallId, ...(path ? { path } : {}), limit: 2 }) }], agent: exec.agent, signal })
+        const result = await ctx.tools.execute({ calls: [{ type: 'tool-call', id: `delivery-${randomUUID()}` as ToolCallId, name: 'gis.provenance.query', arguments: JSON.stringify({ kind, callId: exactCallId, ...(path ? { path } : {}), limit: 2 }) }], agent: exec.agent as NonNullable<typeof exec.agent>, signal })
         const item = result.results[0]?.result
         if (!item || item.isError || item.value === undefined) fail('PROVENANCE_UNAVAILABLE')
         return item.value
