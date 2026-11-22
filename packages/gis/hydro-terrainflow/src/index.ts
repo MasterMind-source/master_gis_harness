@@ -1,0 +1,64 @@
+/** Native PySheds D8 terrainflow tool. @module */
+import type { Context } from '@deepseek-ai/cordis'
+import type {} from '@deepseek-ai/dsh-subprocess'
+import type {} from '@deepseek-ai/dsh-sandbox-policy'
+import { defineTool } from '@deepseek-ai/dsh-tools'
+import z from '@deepseek-ai/schemastery'
+import { fileURLToPath } from 'node:url'
+import { HydroRunner } from './runner.ts'
+import { failure, outputSchema, parameters, hydroTool } from './schema.ts'
+
+export const name = 'dsh-gis-hydro-terrainflow'
+export const inject = ['tools', 'subprocess', 'sandboxPolicy']
+
+/** Required runtime, authorized workspace roots and resource ceilings. */
+export interface Config {
+  python: string
+  trustedRoots: string[]
+  gdalVersion: string
+  pyshedsVersion: string
+  maxFileBytes: number
+  maxCells: number
+  maxOutputBytes: number
+  memoryBytes: number
+  timeoutMs: number
+}
+
+export const Config: z<Config> = z.object({
+  python: z.string().required(),
+  trustedRoots: z.array(z.string()).required(),
+  gdalVersion: z.string().required(),
+  pyshedsVersion: z.string().required(),
+  maxFileBytes: z.number().required(),
+  maxCells: z.number().required(),
+  maxOutputBytes: z.number().required(),
+  memoryBytes: z.number().required(),
+  timeoutMs: z.number().required(),
+})
+
+/** @param ctx - native tool and worker providers. @param config - backend and Session workspace policy. */
+export function apply(ctx: Context, config: Config): void {
+  const runner = new HydroRunner(ctx, config, fileURLToPath(new URL('./backend.py', import.meta.url)))
+  ctx.effect(() => {
+    const stop = ctx.tools.register(defineTool({
+      name: hydroTool,
+      description: 'Create a complete D8 bundle from a metre DEM. Includes flow directions, upstream counts including the current cell, boundary flags and manifest.',
+      parameters,
+      output: {
+        schema: outputSchema,
+        render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }],
+      },
+      async execute(args, exec) {
+        const session = exec.agent?.session
+        const cwd = session?.header.cwd
+        if (!session || !cwd || session.id !== exec.agent?.id) throw failure('WORKSPACE', 'An authenticated Session workspace is required')
+        const policy = ctx.sandboxPolicy.resolve({ session })
+        if (policy.mode === 'read-only' || policy.workspaceRoot !== cwd) {
+          throw failure('PERMISSION', 'The Session needs write access to publish the D8 bundle')
+        }
+        return runner.execute({ tool: hydroTool, args }, cwd, exec.signal, { sessionId: session.id, callId: exec.callId })
+      },
+    }))
+    return async () => { stop(); await runner.dispose() }
+  })
+}

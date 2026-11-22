@@ -1,0 +1,4 @@
+- insert:
+    - id: gis-hydro-terrainflow
+      name: '@deepseek-ai/dsh-gis-hydro-terrainflow'
+      disabled: true
