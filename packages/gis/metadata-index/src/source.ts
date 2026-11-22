@@ -29,7 +29,7 @@ export function within(root: string, child: string): boolean {
  * @returns SHA-256 and actual byte count.
  */
 export async function identity(
-  root: string, path: string, maxBytes: number, signal: AbortSignal,
+  root: string, path: string, maxBytes: number, signal: AbortSignal, onRead: (bytes: number) => void = () => {},
 ): Promise<{ sha256: string; bytes: number }> {
   safePath(path)
   if (process.platform !== 'linux') throw new IndexError('NOT_IMPLEMENTED')
@@ -58,10 +58,12 @@ export async function identity(
     let bytes = 0
     for (;;) {
       signal.throwIfAborted()
-      const read = await fd.read(buffer, 0, Math.min(buffer.length, maxBytes - bytes + 1), null)
+      const remaining = Math.min(Number(stat.size) - bytes, maxBytes - bytes)
+      if (remaining <= 0) break
+      const read = await fd.read(buffer, 0, Math.min(buffer.length, remaining), null)
       if (read.bytesRead === 0) break
       bytes += read.bytesRead
-      if (bytes > maxBytes) throw new IndexError('LIMIT_EXCEEDED')
+      onRead(read.bytesRead)
       hash.update(buffer.subarray(0, read.bytesRead))
     }
     await sidecars()

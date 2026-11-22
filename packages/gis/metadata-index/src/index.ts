@@ -99,12 +99,15 @@ export class MetadataIndex extends Service {
     void work.finally(() => { this.pending = null }).catch(() => { /* The caller owns the rejection. */ })
     return work
   }
-  private async source(exec: Execution, path: string, budget: Budget): Promise<{ sha256: string; bytes: number }> {
+  private async source(exec: Execution, path: string, budget: Budget, queryRemaining = Number.POSITIVE_INFINITY,
+    onQueryRead?: (bytes: number) => void): Promise<{ sha256: string; bytes: number }> {
     await this.allowed(exec, path)
-    // Reserve the full per-source allowance even on failures, bounding repeated failed reads.
-    if (budget.hashBytes + this.options.maxSourceBytes > this.options.maxSessionHashBytes) fail('LIMIT_EXCEEDED')
-    budget.hashBytes += this.options.maxSourceBytes
-    return identity(exec.workspaceRoot, path, this.options.maxSourceBytes, exec.signal)
+    const allowance = Math.min(this.options.maxSourceBytes, this.options.maxSessionHashBytes - budget.hashBytes, queryRemaining)
+    if (!Number.isSafeInteger(allowance) || allowance < 1) fail('LIMIT_EXCEEDED')
+    return identity(exec.workspaceRoot, path, allowance, exec.signal, (bytes) => {
+      budget.hashBytes += bytes
+      onQueryRead?.(bytes)
+    })
   }
   private remove(id: string): void {
     const entry = this.records.get(id)
@@ -193,10 +196,11 @@ export class MetadataIndex extends Service {
       const token = cursor === undefined ? null : this.decode(cursor)
       if (token && (token.scope !== scope || token.filter !== filter)) fail('INVALID_CURSOR')
       const scoped = [...this.records.values()].filter(e => e.scope === scope)
-      if (scoped.length * this.options.maxSourceBytes > this.options.maxQueryHashBytes) fail('LIMIT_EXCEEDED')
+      let queryHashBytes = 0
       for (const entry of scoped) {
         try {
-          const observed = await this.source(current, entry.metadata.path, budget)
+          const observed = await this.source(current, entry.metadata.path, budget,
+            this.options.maxQueryHashBytes - queryHashBytes, (bytes) => { queryHashBytes += bytes })
           if (observed.sha256 !== entry.metadata.sourceHash) this.remove(entry.recordId)
         } catch (error) {
           if (current.signal.aborted || error instanceof IndexError && error.code === 'LIMIT_EXCEEDED') throw error

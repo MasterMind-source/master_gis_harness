@@ -127,7 +127,7 @@ test('missing CRS, extent and fields remain unknown without guessed values',asyn
   assert.equal((await s.service.query({crs:'EPSG',fieldName:'imaginary'},s.exec)).total,0)
  }finally{await s.cleanup()}
 })
-test('authorized distinct Sessions cannot share records or cursors; per-page query budgets fail closed',async()=>{
+test('authorized distinct Sessions cannot share records or cursors; query and Session budgets charge actual bytes',async()=>{
  const s=await setup({authorize:async()=>true,maxSessions:2});try{
   await s.service.refreshPreview('a.tif',s.exec);await s.service.refreshPreview('b.tif',s.exec)
   const p=await s.service.query({limit:1},s.exec),other={...s.exec,sessionId:'session-b'}
@@ -135,9 +135,21 @@ test('authorized distinct Sessions cannot share records or cursors; per-page que
   await assert.rejects(s.service.query({limit:1,cursor:p.nextCursor},other),{code:'INVALID_CURSOR'})
   await assert.rejects(s.service.query({},{...s.exec,sessionId:'session-c'}),{code:'LIMIT_EXCEEDED'})
  }finally{await s.cleanup()}
- const t=await setup({maxQueryHashBytes:1048576});try{
+ const fixtureBytes=(await readFile(new URL('data/byte.tif',import.meta.url))).length
+ const t=await setup({maxQueryHashBytes:1024,maxSessionHashBytes:6*fixtureBytes,maxSourceBytes:1048576});try{
   await t.service.refreshPreview('a.tif',t.exec);await t.service.refreshPreview('b.tif',t.exec)
-  await assert.rejects(t.service.query({limit:1},t.exec),{code:'LIMIT_EXCEEDED'})
+  const sizes=await Promise.all(['a.tif','b.tif'].map(async p=>(await readFile(join(t.root,p))).length))
+  assert.equal(sizes[0],sizes[1]);assert.ok(sizes[0]<1024)
+  assert.equal(sizes[0],fixtureBytes)
+  assert.equal((await t.service.query({limit:1},t.exec)).total,2)
+  const queryBound=await setup({maxQueryHashBytes:2*fixtureBytes-1,maxSessionHashBytes:1048576,maxSourceBytes:1048576})
+  try { await queryBound.service.refreshPreview('a.tif',queryBound.exec);await queryBound.service.refreshPreview('b.tif',queryBound.exec)
+   await assert.rejects(queryBound.service.query({limit:1},queryBound.exec),{code:'LIMIT_EXCEEDED'})
+  } finally { await queryBound.cleanup() }
+  const sessionBound=await setup({maxQueryHashBytes:1048576,maxSessionHashBytes:6*fixtureBytes-1,maxSourceBytes:1048576})
+  try { await sessionBound.service.refreshPreview('a.tif',sessionBound.exec);await sessionBound.service.refreshPreview('b.tif',sessionBound.exec)
+   await assert.rejects(sessionBound.service.query({limit:1},sessionBound.exec),{code:'LIMIT_EXCEEDED'})
+  } finally { await sessionBound.cleanup() }
  }finally{await t.cleanup()}
 })
 test('producer mismatch, sidecars and authorization callback failures cannot expose facts',async()=>{
