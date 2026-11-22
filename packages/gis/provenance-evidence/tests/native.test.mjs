@@ -261,6 +261,26 @@ test('map layout artifact verification requires an exact recorded identity and m
   }
 })
 
+test('source adapters: exact style identity and zonal zones digest are projected without changing values',async()=>{
+ const s=await setup();try{
+  await writeFile(join(s.workspace,'raster.tif'),'raster');await writeFile(join(s.workspace,'zones.gpkg'),'zones');await writeFile(join(s.workspace,'report.json'),'report');await writeFile(join(s.workspace,'style.json'),'style')
+  const style={schemaVersion:1,upperBounds:[10,20],classes:[{label:'Low',color:'#112233'},{label:'Mid',color:'#445566'},{label:'High',color:'#778899'}],noData:{label:'No data',color:'#000000'}}
+  const styleReceipt={success:true,tool:'map.create_style',sessionId:s.session.id,callId:'style',output:{path:'style.json',sha256:hash('style')},style, sampleValues:[-3,10,25]}
+  await s.pair('style',{},styleReceipt,{name:'map.create_style'})
+  const styleNode=value(await s.call({kind:'tool',callId:'style'})).records[0]
+  assert.equal(styleNode.tool,'map.create_style');assert.equal(styleNode.receiptBinding,'RECORDED_IDENTITY_MATCH');assert.equal(styleNode.outputs[0].integrity,'HASH_MATCH')
+  assert.equal(styleNode.resultSha256,hash(JSON.stringify(styleReceipt)));assert.deepEqual(styleNode.parameters,{})
+  const zonal={success:true,tool:'raster.zonal_statistics',sessionId:s.session.id,callId:'zonal',source:{path:'raster.tif',sha256:hash('raster')},zones:{path:'zones.gpkg',sha256:hash('zones')},output:{path:'report.json',sha256:hash('report')},results:[{zoneId:'A',band:1,mean:7}]}
+  await s.pair('zonal',{},zonal,{name:'raster.zonal_statistics'})
+  const zonalNode=value(await s.call({kind:'tool',callId:'zonal'})).records[0]
+  assert.equal(zonalNode.tool,'raster.zonal_statistics');assert.equal(zonalNode.inputs.length,2)
+  assert.deepEqual(zonalNode.inputs.map(link=>link.path),['raster.tif','zones.gpkg'].map(file=>join(s.workspace,file)))
+  assert.deepEqual(zonalNode.inputs.map(link=>link.recordedHash),[hash('raster'),hash('zones')])
+  assert.deepEqual(zonalNode.inputs.map(link=>link.integrity),['HASH_MATCH','HASH_MATCH'])
+  assert.equal(zonalNode.outputs[0].integrity,'HASH_MATCH');assert.equal(zonalNode.resultSha256,hash(JSON.stringify(zonal)))
+ }finally{await s.close()}
+})
+
 test('source adapters: current overlay arrays, topology before/after sources and actual tool names',async()=>{
  const s=await setup();try{
  await writeFile(join(s.workspace,'input.gpkg'),'input');await writeFile(join(s.workspace,'output.gpkg'),'bytes')

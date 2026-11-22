@@ -53,7 +53,7 @@ kind: package-bundle
 
 ## 已知限制与延后工作
 
-- 识别当前 schema-clean、topology、geometry、overlay、`spatial.relate`、`vector.reproject`、`map.export_layout` 收据，并兼容已有 preview 适配器中的历史 buffer/clip/count/inspection 名称。Topology before/after hash 与多输入数组保留真实来源字段。其他收据不识别；生产者未记录算法版本时为 UNKNOWN。哈希匹配只确认生产声明中的字节一致性，不证明作者真实性或算法正确。外部 URL 和跨 Session 不支持。
+- 识别当前 schema-clean、topology、geometry、overlay、`spatial.relate`、`vector.reproject`、`map.export_layout`、`map.create_style` 和 `raster.zonal_statistics` 收据，并兼容已有 preview 适配器中的历史 buffer/clip/count/inspection 名称。Topology before/after hash 与多输入数组保留真实来源字段。分区统计还按精确工具名将 `zones` GeoPackage 及其记录 hash 投影为输入，不解释报告或改变样本值。样式收据仅用于视觉表达，遵循共享 schemaVersion 1 契约（有限递增边界、有序分类、互异可打印标签及小写唯一颜色）。其他收据不识别；生产者未记录算法版本时为 UNKNOWN。哈希匹配只确认生产声明中的字节一致性，不证明作者真实性或算法正确。外部 URL 和跨 Session 不支持。
 
 - Session persistence 在 open 前提供物理体积，之后提供有界逻辑读取。后端可能在 open 时解码完整压缩日志；原生 API 没有有界解码预检。插件拒绝缺失体积元数据或超限逻辑结果，但不声称解码前硬内存上限。不保留投影缓存。缺失或未授权路径被隐藏；参数键名和字符串保守脱敏不能识别无害键名下的所有密钥。授权探测与版本 token 不保证抵御同用户恶意进程竞争替换目录。Windows、live HMR、registry 安装、全仓构建和科学有效性均未验证。
 
