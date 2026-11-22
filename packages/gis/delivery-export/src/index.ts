@@ -1,4 +1,4 @@
-/** Export one authorized recorded GeoPackage with bounded lineage and QC. */
+/** Export one authorized recorded GIS artifact with bounded lineage and QC. */
 import type { Context } from '@deepseek-ai/cordis'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { HarnessError, type ToolCallId } from '@deepseek-ai/dsh-llm'
@@ -13,6 +13,7 @@ import { constants } from 'node:fs'
 import { mkdtemp, link, lstat, open, realpath, unlink, rmdir } from 'node:fs/promises'
 import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { crc32 } from 'node:zlib'
 
 export interface Config { python: string; workspaceRoot: string; maxSourceBytes: number; timeoutMs: number }
 export const Config = z.object({
@@ -23,6 +24,15 @@ export const name = 'gis-delivery-export'
 export const inject = ['tools', 'subprocess', 'workspaceFiles', 'fs', 'sandboxPolicy']
 const worker = fileURLToPath(new URL('./zip-worker.py', import.meta.url))
 const sha = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex')
+const artifacts = {
+  gpkg: { packagePath: 'data/source.gpkg', mediaType: 'application/geopackage+sqlite3' },
+  png: { packagePath: 'map/map.png', mediaType: 'image/png' },
+} as const
+type ArtifactKind = keyof typeof artifacts
+const pngSignature = Buffer.from('89504e470d0a1a0a', 'hex')
+const pngBitDepths = new Map([
+  [0, [1, 2, 4, 8, 16]], [2, [8, 16]], [3, [1, 2, 4, 8]], [4, [8, 16]], [6, [8, 16]],
+])
 class ExportError extends HarnessError {
   constructor(code: string) { super(`GIS_DELIVERY_${code}: export refused`, `GIS_DELIVERY_${code}`) }
 }
@@ -34,9 +44,15 @@ async function canonicalDirectory(path: string): Promise<string> {
   if (path === '/' || !isAbsolute(path) || resolve(path) !== path || await realpath(path) !== path || !(await lstat(path)).isDirectory()) fail('CONFIG')
   return path
 }
-async function checkedPath(root: string, value: string, output: boolean): Promise<string> {
+function artifactKind(path: string): ArtifactKind {
+  if (/\.gpkg$/i.test(path)) return 'gpkg'
+  if (/\.png$/i.test(path)) return 'png'
+  return fail('PATH')
+}
+
+async function checkedPath(root: string, value: string, purpose: 'source' | 'output'): Promise<string> {
   if (!value || value.length > 1024 || isAbsolute(value) || /[\\:\0|]/.test(value) || value.split('/').some(x => !x || x === '.' || x === '..')) fail('PATH')
-  if (output ? !/^[A-Za-z][A-Za-z0-9_-]{0,80}\.zip$/.test(value) : !/\.gpkg$/i.test(value)) fail('PATH')
+  if (purpose === 'output' && !/^[A-Za-z][A-Za-z0-9_-]{0,80}\.zip$/.test(value)) fail('PATH')
   const full = resolve(root, value)
   if (!inside(root, full) || full === root) fail('PATH')
   let cursor = root
@@ -47,7 +63,7 @@ async function checkedPath(root: string, value: string, output: boolean): Promis
       const stat = await lstat(cursor)
       if (stat.isSymbolicLink() || (i < parts.length - 1 && !stat.isDirectory())) fail('PATH')
       if (i === parts.length - 1) {
-        if (output) fail('OUTPUT_EXISTS')
+        if (purpose === 'output') fail('OUTPUT_EXISTS')
         if (!stat.isFile()) fail('PATH')
       }
     } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; if (i !== parts.length - 1) fail('PATH') }
@@ -55,32 +71,45 @@ async function checkedPath(root: string, value: string, output: boolean): Promis
   return full
 }
 async function readSource(
-  ctx: Context, scope: WorkspaceFileScope, path: string, expected: string, maxBytes: number, signal: AbortSignal,
+  ctx: Context, scope: WorkspaceFileScope, path: string, kind: ArtifactKind, expected: string, maxBytes: number, signal: AbortSignal,
 ): Promise<Buffer> {
-  const full = await checkedPath(scope.workspaceRoot, path, false)
-  await refuseSidecars(full)
+  const full = await checkedPath(scope.workspaceRoot, path, 'source')
+  if (kind === 'gpkg') await refuseSidecars(full)
   const stat = await ctx.workspaceFiles.stat(scope, full, signal)
   if (stat.absolutePath !== full || stat.bytes === undefined || stat.bytes < 1 || stat.bytes > maxBytes || stat.bytes > 67108864) fail('SOURCE_LIMIT')
   const hash = createHash('sha256'), parts: Buffer[] = []
   let offset = 0
   while (offset < stat.bytes) {
     signal.throwIfAborted()
-    await checkedPath(scope.workspaceRoot, path, false)
+    await checkedPath(scope.workspaceRoot, path, 'source')
     const range = { offset, length: Math.min(65536, stat.bytes - offset) }
     const chunk = await ctx.workspaceFiles.readBytes(scope, full, { range }, signal)
     if (chunk.version !== stat.version || chunk.absolutePath !== full || chunk.offset !== offset || !chunk.data.length || offset + chunk.data.length > stat.bytes) fail('SOURCE_CHANGED')
     const bytes = Buffer.from(chunk.data); parts.push(bytes); hash.update(bytes); offset += bytes.length
   }
-  await checkedPath(scope.workspaceRoot, path, false)
+  await checkedPath(scope.workspaceRoot, path, 'source')
   const after = await ctx.workspaceFiles.stat(scope, full, signal)
   const digest = hash.digest('hex')
   if (after.version !== stat.version || after.bytes !== stat.bytes || after.absolutePath !== full || digest !== expected) fail('SOURCE_CHANGED')
-  await refuseSidecars(full)
+  if (kind === 'gpkg') await refuseSidecars(full)
   const buffer = Buffer.concat(parts, stat.bytes)
-  if (buffer.length < 100 || buffer.subarray(0, 16).toString('latin1') !== 'SQLite format 3\0'
+  if (kind === 'png') validatePngHeader(buffer)
+  else if (buffer.length < 100 || buffer.subarray(0, 16).toString('latin1') !== 'SQLite format 3\0'
     || ![0x47504b47, 0x47503130, 0x47503131].includes(buffer.readUInt32BE(68))) fail('GPKG_FORMAT')
   return buffer
 }
+
+function validatePngHeader(bytes: Buffer): void {
+  if (bytes.length < 33 || !bytes.subarray(0, 8).equals(pngSignature)
+    || bytes.readUInt32BE(8) !== 13 || bytes.toString('latin1', 12, 16) !== 'IHDR'
+    || crc32(bytes.subarray(12, 29)) !== bytes.readUInt32BE(29)
+    || !pngBitDepths.get(bytes.readUInt8(25))?.includes(bytes.readUInt8(24))
+    || bytes[26] !== 0 || bytes[27] !== 0 || (bytes[28] !== 0 && bytes[28] !== 1)) fail('PNG_FORMAT')
+
+  const width = bytes.readUInt32BE(16), height = bytes.readUInt32BE(20)
+  if (width === 0 || height === 0 || width > 16384 || height > 16384 || width * height > 67108864) fail('PNG_DIMENSIONS')
+}
+
 async function refuseSidecars(path: string): Promise<void> {
   for (const suffix of ['-wal', '-shm', '-journal']) {
     try { await lstat(path + suffix) }
@@ -112,7 +141,7 @@ async function publish(cwd: string, output: string, archive: Buffer, signal: Abo
   }
 }
 
-function safeMetadata(record: Record<string, unknown>, path: string, hash: string, sizeBytes: number) {
+function safeMetadata(record: Record<string, unknown>, kind: ArtifactKind, path: string, hash: string, sizeBytes: number) {
   const versions = object(record.versions), output: Record<string, unknown> = {}
   for (const key of ['toolVersion', 'pluginVersion', 'algorithmVersion', 'ruleSetVersion', 'engine.gdal', 'engine.qgis']) if (typeof versions[key] === 'string') output[key] = String(versions[key]).slice(0, 128)
   const claims = Array.isArray(record.claims) ? record.claims.slice(0, 8).map((item) => {
@@ -123,7 +152,8 @@ function safeMetadata(record: Record<string, unknown>, path: string, hash: strin
     }
     return { producer: typeof c.producer === 'string' ? c.producer.slice(0, 100) : null, scope: typeof c.scope === 'string' ? c.scope.slice(0, 80) : null, status: typeof c.status === 'string' ? c.status.slice(0, 80) : 'UNKNOWN', observations: clean }
   }) : []
-  return { schemaId: 'gis-harness/delivery-manifest', schemaVersion: 1, createdAt: new Date().toISOString(), completeness: 'COMPLETE', entries: [{ packagePath: 'data/source.gpkg', role: 'recorded-artifact', mediaType: 'application/geopackage+sqlite3', sizeBytes, sha256: hash, source: { callId: String(object(record.source).callId).slice(0, 128), tool: String(record.tool).slice(0, 128), recordedPath: path.slice(0, 512), state: 'VERIFIED' } }], provenance: { independentQc: record.independentQc === 'NOT_VERIFIED' ? 'NOT_VERIFIED' : 'UNKNOWN', scientificCertification: record.scientificCertification === 'NOT_VERIFIED' ? 'NOT_VERIFIED' : 'UNKNOWN', versions: output, producerQc: claims }, limitations: ['PACKAGING_INTEGRITY_ONLY', 'SCIENTIFIC_VALIDITY_NOT_CERTIFIED'] }
+  const { packagePath, mediaType } = artifacts[kind]
+  return { schemaId: 'gis-harness/delivery-manifest', schemaVersion: 1, createdAt: new Date().toISOString(), completeness: 'COMPLETE', entries: [{ packagePath, role: 'recorded-artifact', mediaType, sizeBytes, sha256: hash, source: { callId: String(object(record.source).callId).slice(0, 128), tool: String(record.tool).slice(0, 128), recordedPath: path.slice(0, 512), state: 'VERIFIED' } }], provenance: { independentQc: record.independentQc === 'NOT_VERIFIED' ? 'NOT_VERIFIED' : 'UNKNOWN', scientificCertification: record.scientificCertification === 'NOT_VERIFIED' ? 'NOT_VERIFIED' : 'UNKNOWN', versions: output, producerQc: claims }, limitations: ['PACKAGING_INTEGRITY_ONLY', 'SCIENTIFIC_VALIDITY_NOT_CERTIFIED'] }
 }
 
 /** Register only the Native export Tool. @param ctx - Host providers. @param config - bounded local runtime settings. */
@@ -133,12 +163,12 @@ export function apply(ctx: Context, config: Config): void {
   ctx.effect(() => async () => { lifetime.abort(); await Promise.allSettled([...active]) })
   ctx.effect(() => ctx.tools.register(defineTool({
     name: 'gis.delivery.export',
-    description: 'Package one completed, recorded GeoPackage output from the current Session with bounded provenance and producer QC in a new ZIP. Byte integrity is not scientific certification.',
+    description: 'Package one recorded GeoPackage or map.export_layout PNG from the current Session in a new ZIP with provenance and producer QC.',
     parameters: {
-      path: { type: 'string', required: true, description: 'Exact recorded Session-relative GeoPackage output path.' },
+      path: { type: 'string', required: true, description: 'Exact recorded Session-relative .gpkg or .png output path.' },
       callId: { type: 'string', required: true, description: 'Exact completed producer call ID in this Session.' },
       output: { type: 'string', required: true, description: 'New Session-relative ZIP filename; existing files are never overwritten.' },
-      validationCallId: { type: 'string', description: 'Optional exact recorded schema validation call ID; recorded summary only.' },
+      validationCallId: { type: 'string', description: 'GeoPackage only. Exact completed dataset.schema_validate call ID to include its recorded summary.' },
     },
     output: { schema: { type: 'object', additionalProperties: true }, render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }] },
     async execute(args, exec) {
@@ -154,8 +184,10 @@ export function apply(ctx: Context, config: Config): void {
       }
       requireWrite()
       const sourcePath = String(args.path), callId = String(args.callId), outputName = String(args.output)
-      const sourceFull = await checkedPath(cwd, sourcePath, false)
-      await checkedPath(cwd, outputName, true)
+      const kind = artifactKind(sourcePath)
+      const sourceFull = await checkedPath(cwd, sourcePath, 'source')
+      await checkedPath(cwd, outputName, 'output')
+      if (kind === 'png' && args.validationCallId !== undefined) fail('PNG_SCHEMA_VALIDATION')
       const scope: WorkspaceFileScope = { sessionId: session.id, workspaceRoot: cwd }
       const invoke = async (kind: string, exactCallId: string, path?: string) => {
         const result = await ctx.tools.execute({ calls: [{ type: 'tool-call', id: `delivery-${randomUUID()}` as ToolCallId, name: 'gis.provenance.query', arguments: JSON.stringify({ kind, callId: exactCallId, ...(path ? { path } : {}), limit: 2 }) }], agent: exec.agent as NonNullable<typeof exec.agent>, signal })
@@ -171,6 +203,8 @@ export function apply(ctx: Context, config: Config): void {
         const link = outputs.map(object).find(item => item.path === sourceFull || item.path === sourcePath)
         if (record.execution !== 'COMPLETED' || record.receiptBinding !== 'RECORDED_IDENTITY_MATCH' || object(record.source).callId !== callId || !link || link.integrity !== 'HASH_MATCH' || typeof link.recordedHash !== 'string' || !/^[0-9a-f]{64}$/.test(link.recordedHash) || link.currentHash !== link.recordedHash) fail('SOURCE_NOT_TRUSTED')
         if (object(record.source).sessionId !== session.id) fail('SOURCE_SESSION')
+        if (kind === 'png' && record.tool !== 'map.export_layout') fail('SOURCE_NOT_TRUSTED')
+        const sourceHash = link.recordedHash
         let validation: Record<string, unknown> | undefined
         if (args.validationCallId !== undefined) {
           const v = object(await invoke('tool', String(args.validationCallId))), rs = Array.isArray(v.records) ? v.records : []
@@ -181,15 +215,14 @@ export function apply(ctx: Context, config: Config): void {
           if (!inputs.some(item => (item.path === sourcePath || item.path === sourceFull)
             && item.recordedHash === link.recordedHash && item.currentHash === link.recordedHash && item.integrity === 'HASH_MATCH')) fail('QC_SOURCE_MISMATCH')
           validation = { callId: args.validationCallId, tool: qc.tool, outcome: 'RECORDED',
-            claims: safeMetadata(qc, sourcePath, String(link.recordedHash), 0).provenance.producerQc }
+            claims: safeMetadata(qc, kind, sourcePath, sourceHash, 0).provenance.producerQc }
 
         }
-        const bytes = await readSource(ctx, scope, sourcePath, String(link.recordedHash), config.maxSourceBytes, signal)
-        const manifest = { ...safeMetadata(record, sourcePath, String(link.recordedHash), bytes.length),
+        const bytes = await readSource(ctx, scope, sourcePath, kind, sourceHash, config.maxSourceBytes, signal)
+        const manifest = { ...safeMetadata(record, kind, sourcePath, sourceHash, bytes.length),
           deliveryId: randomUUID(), ...(validation ? { validation } : {}) }
         const manifestText = JSON.stringify(manifest, null, 2) + '\n'
-        const stdin = JSON.stringify({ payload: bytes.toString('base64'), manifest: manifestText })
-        // Worker expects raw bytes via hex-independent base64 decoding.
+        const stdin = JSON.stringify({ packagePath: artifacts[kind].packagePath, payload: bytes.toString('base64'), sourceHash, manifest: manifestText })
         const h = ctx.subprocess.spawn({ argv: [config.python, '-I', '-B', worker], cwd, signal, graceMs: 100, stdio: { stdin: { data: stdin }, stdout: { maxBytes: Math.min(config.maxSourceBytes * 2 + 1048576, 140000000) }, stderr: { maxBytes: 4096 } }, env: { PYTHONNOUSERSITE: '1', PYTHONDONTWRITEBYTECODE: '1', HOME: cwd, TMPDIR: cwd } })
         const [done, exited] = await Promise.all([h.done, h.waitForExit()])
         if (!exited) fail('OUTCOME_UNKNOWN')
@@ -198,10 +231,10 @@ export function apply(ctx: Context, config: Config): void {
         if (done.exitCode !== 0 || !stdout || stdout.lossy) fail('ZIP_FAILED')
         const workerResult = object(JSON.parse(stdout.text)), zip = Buffer.from(String(workerResult.zip), 'hex')
         if (zip.length < 22 || sha(zip) !== workerResult.sha256) fail('ZIP_INVALID')
-        await refuseSidecars(sourceFull)
+        if (kind === 'gpkg') await refuseSidecars(sourceFull)
         requireWrite()
         await publish(cwd, basename(outputName), zip, signal)
-        return { success: true, sessionId: session.id, callId: exec.callId, tool: 'gis.delivery.export', output: { path: outputName, sha256: String(workerResult.sha256), sizeBytes: zip.length, mediaType: 'application/zip' }, manifestSha256: sha(Buffer.from(manifestText)), source: { path: sourcePath, sha256: String(link.recordedHash) }, qc: { packaging: 'PASS', byteIntegrity: 'PASS', producerQc: Array.isArray(record.claims) ? 'RECORDED' : 'UNKNOWN', independentQc: 'NOT_VERIFIED', scientificCertification: 'NOT_VERIFIED' } }
+        return { success: true, sessionId: session.id, callId: exec.callId, tool: 'gis.delivery.export', output: { path: outputName, sha256: String(workerResult.sha256), sizeBytes: zip.length, mediaType: 'application/zip' }, manifestSha256: sha(Buffer.from(manifestText)), source: { path: sourcePath, sha256: sourceHash }, qc: { packaging: 'PASS', byteIntegrity: 'PASS', producerQc: Array.isArray(record.claims) ? 'RECORDED' : 'UNKNOWN', independentQc: 'NOT_VERIFIED', scientificCertification: 'NOT_VERIFIED' } }
       })()
       active.add(pending)
       try { return await pending } finally { active.delete(pending) }
