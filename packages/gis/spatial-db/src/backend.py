@@ -15,6 +15,29 @@ REF = re.compile(r'[a-z][a-z0-9_-]{0,63}$')
 FIELD = re.compile(r'[a-z][a-z0-9_]{0,62}$')
 MAX_FILE = 16777216
 
+# Exact stock GDAL 3.11.5 schema text from vector-topology/src/gpkg-schema.json.
+# These templates are compared with sqlite_schema, never executed.
+RTREE_TABLES = (
+    ('', 'CREATE VIRTUAL TABLE "rtree_{table}_{geometry}" USING rtree(id, minx, maxx, miny, maxy)'),
+    ('_rowid', 'CREATE TABLE "rtree_{table}_{geometry}_rowid"(rowid INTEGER PRIMARY KEY,nodeno)'),
+    ('_node', 'CREATE TABLE "rtree_{table}_{geometry}_node"(nodeno INTEGER PRIMARY KEY,data)'),
+    ('_parent', 'CREATE TABLE "rtree_{table}_{geometry}_parent"(nodeno INTEGER PRIMARY KEY,parentnode)'),
+)
+RTREE_TRIGGERS = (
+    ('_insert', 'CREATE TRIGGER "rtree_{table}_{geometry}_insert" AFTER INSERT ON "{table}" WHEN (new."{geometry}" NOT NULL AND NOT ST_IsEmpty(NEW."{geometry}")) BEGIN INSERT OR REPLACE INTO "rtree_{table}_{geometry}" VALUES (NEW."{fid}",ST_MinX(NEW."{geometry}"), ST_MaxX(NEW."{geometry}"),ST_MinY(NEW."{geometry}"), ST_MaxY(NEW."{geometry}")); END'),
+    ('_update6', 'CREATE TRIGGER "rtree_{table}_{geometry}_update6" AFTER UPDATE OF "{geometry}" ON "{table}" WHEN OLD."{fid}" = NEW."{fid}" AND (NEW."{geometry}" NOTNULL AND NOT ST_IsEmpty(NEW."{geometry}")) AND (OLD."{geometry}" NOTNULL AND NOT ST_IsEmpty(OLD."{geometry}")) BEGIN UPDATE "rtree_{table}_{geometry}" SET minx = ST_MinX(NEW."{geometry}"), maxx = ST_MaxX(NEW."{geometry}"),miny = ST_MinY(NEW."{geometry}"), maxy = ST_MaxY(NEW."{geometry}") WHERE id = NEW."{fid}";END'),
+    ('_update7', 'CREATE TRIGGER "rtree_{table}_{geometry}_update7" AFTER UPDATE OF "{geometry}" ON "{table}" WHEN OLD."{fid}" = NEW."{fid}" AND (NEW."{geometry}" NOTNULL AND NOT ST_IsEmpty(NEW."{geometry}")) AND (OLD."{geometry}" ISNULL OR ST_IsEmpty(OLD."{geometry}")) BEGIN INSERT INTO "rtree_{table}_{geometry}" VALUES (NEW."{fid}",ST_MinX(NEW."{geometry}"), ST_MaxX(NEW."{geometry}"),ST_MinY(NEW."{geometry}"), ST_MaxY(NEW."{geometry}")); END'),
+    ('_update2', 'CREATE TRIGGER "rtree_{table}_{geometry}_update2" AFTER UPDATE OF "{geometry}" ON "{table}" WHEN OLD."{fid}" = NEW."{fid}" AND (NEW."{geometry}" ISNULL OR ST_IsEmpty(NEW."{geometry}")) BEGIN DELETE FROM "rtree_{table}_{geometry}" WHERE id = OLD."{fid}"; END'),
+    ('_update5', 'CREATE TRIGGER "rtree_{table}_{geometry}_update5" AFTER UPDATE ON "{table}" WHEN OLD."{fid}" != NEW."{fid}" AND (NEW."{geometry}" NOTNULL AND NOT ST_IsEmpty(NEW."{geometry}")) BEGIN DELETE FROM "rtree_{table}_{geometry}" WHERE id = OLD."{fid}"; INSERT OR REPLACE INTO "rtree_{table}_{geometry}" VALUES (NEW."{fid}",ST_MinX(NEW."{geometry}"), ST_MaxX(NEW."{geometry}"),ST_MinY(NEW."{geometry}"), ST_MaxY(NEW."{geometry}")); END'),
+    ('_update4', 'CREATE TRIGGER "rtree_{table}_{geometry}_update4" AFTER UPDATE ON "{table}" WHEN OLD."{fid}" != NEW."{fid}" AND (NEW."{geometry}" ISNULL OR ST_IsEmpty(NEW."{geometry}")) BEGIN DELETE FROM "rtree_{table}_{geometry}" WHERE id IN (OLD."{fid}", NEW."{fid}"); END'),
+    ('_delete', 'CREATE TRIGGER "rtree_{table}_{geometry}_delete" AFTER DELETE ON "{table}" WHEN old."{geometry}" NOT NULL BEGIN DELETE FROM "rtree_{table}_{geometry}" WHERE id = OLD."{fid}"; END'),
+)
+GPKG_EXTENSIONS_DDL = 'CREATE TABLE gpkg_extensions (table_name TEXT,column_name TEXT,extension_name TEXT NOT NULL,definition TEXT NOT NULL,scope TEXT NOT NULL,CONSTRAINT ge_tce UNIQUE (table_name, column_name, extension_name))'
+FEATURE_COUNT_TRIGGERS = (
+    ('trigger_insert_feature_count_{table}', '''CREATE TRIGGER "trigger_insert_feature_count_{table}" AFTER INSERT ON "{table}" BEGIN UPDATE gpkg_ogr_contents SET feature_count = feature_count + 1 WHERE lower(table_name) = lower('{table}'); END'''),
+    ('trigger_delete_feature_count_{table}', '''CREATE TRIGGER "trigger_delete_feature_count_{table}" AFTER DELETE ON "{table}" BEGIN UPDATE gpkg_ogr_contents SET feature_count = feature_count - 1 WHERE lower(table_name) = lower('{table}'); END'''),
+)
+
 class Refusal(Exception):
     '''Safe error identity without query values or filesystem diagnostics.'''
     def __init__(self, code):
@@ -133,26 +156,70 @@ def connect(path):
     db.setlimit(sqlite3.SQLITE_LIMIT_SQL_LENGTH, 16384)
     return db
 
+def rtree_schema(db, tables, ordinary, features):
+    '''Resolve declared indexes to the exact GDAL schema before GDAL opens the file.'''
+    index_tables, triggers, indexed = {}, {}, set()
+    if 'gpkg_extensions' not in tables or not db.execute('SELECT 1 FROM gpkg_extensions LIMIT 1').fetchone():
+        return index_tables, triggers
+    require(tables['gpkg_extensions'] == GPKG_EXTENSIONS_DDL, 'QUERY_REJECTED')
+    extensions = db.execute('SELECT table_name,column_name,extension_name,definition,scope FROM gpkg_extensions LIMIT 9').fetchall()
+    require(len(extensions) <= len(features), 'QUERY_REJECTED')
+    geometry_columns = db.execute('SELECT table_name,column_name FROM gpkg_geometry_columns LIMIT 9').fetchall()
+    require(len(geometry_columns) == len(features) and {t for t, _ in geometry_columns} == features, 'QUERY_REJECTED')
+    geometry_by_table = dict(geometry_columns)
+    simple = re.compile(r'[A-Za-z_][A-Za-z0-9_]{0,62}')
+    for table, geometry, extension, definition, scope in extensions:
+        require(extension == 'gpkg_rtree_index' and definition == 'http://www.geopackage.org/spec120/#extension_rtree'
+                and scope == 'write-only', 'QUERY_REJECTED')
+        require(all(type(v) is str and simple.fullmatch(v) for v in (table, geometry))
+                and table in features and table in ordinary and table not in indexed
+                and geometry_by_table[table] == geometry, 'QUERY_REJECTED')
+        columns = db.execute('PRAGMA table_xinfo("' + table + '")').fetchall()
+        primary = [c for c in columns if c[5]]
+        require(len(primary) == 1 and primary[0][2].upper() == 'INTEGER' and simple.fullmatch(primary[0][1])
+                and any(c[1] == geometry and c[5] == c[6] == 0 for c in columns), 'QUERY_REJECTED')
+        values = {'table': table, 'geometry': geometry, 'fid': primary[0][1]}
+        prefix = f'rtree_{table}_{geometry}'
+        require(all(prefix + suffix not in index_tables and (not suffix or prefix + suffix in ordinary)
+                    for suffix, _ in RTREE_TABLES), 'QUERY_REJECTED')
+        index_tables.update((prefix + suffix, sql.format(**values)) for suffix, sql in RTREE_TABLES)
+        triggers.update((prefix + suffix, (table, sql.format(**values))) for suffix, sql in RTREE_TRIGGERS)
+        indexed.add(table)
+    return index_tables, triggers
+
 def admit(path, layer):
     '''Reject unsupported SQLite objects before opening with the fixed GPKG driver.'''
     with connect(path) as db:
         require(db.execute('PRAGMA application_id').fetchone()[0] == 0x47504b47, 'QUERY_REJECTED')
-        objects = db.execute('SELECT type,name,sql FROM sqlite_schema').fetchall()
-        for kind, name, sql in objects:
-            require(kind != 'view' and not (sql and 'VIRTUAL TABLE' in sql.upper()), 'QUERY_REJECTED')
-            if kind == 'trigger': require(name.startswith('gpkg_') or name in ('trigger_insert_feature_count_' + layer['table'], 'trigger_delete_feature_count_' + layer['table']), 'QUERY_REJECTED')
-        names = {r[1] for r in objects if r[0] == 'table'}
+        objects = db.execute('SELECT type,name,tbl_name,sql,rootpage FROM sqlite_schema').fetchall()
+        require(not any(kind == 'view' for kind, *_ in objects), 'QUERY_REJECTED')
+        tables = {name: sql for kind, name, _, sql, _ in objects if kind == 'table'}
+        # Inspect schema text and root pages without connecting any virtual module.
+        ordinary = {name for kind, name, _, sql, rootpage in objects
+                    if kind == 'table' and rootpage > 0 and sql and sql.startswith('CREATE TABLE ')}
         required = {'gpkg_spatial_ref_sys', 'gpkg_contents', 'gpkg_geometry_columns', 'gpkg_tile_matrix', 'gpkg_tile_matrix_set'}
-        require(required <= names, 'QUERY_REJECTED')
-        if 'gpkg_extensions' in names:
-            require(not db.execute('SELECT 1 FROM gpkg_extensions LIMIT 1').fetchone(), 'QUERY_REJECTED')
-        contents = db.execute('SELECT table_name,data_type,srs_id FROM gpkg_contents').fetchall()
+        require(required <= ordinary and ('gpkg_extensions' not in tables or 'gpkg_extensions' in ordinary), 'QUERY_REJECTED')
+        contents = db.execute('SELECT table_name,data_type,srs_id FROM gpkg_contents LIMIT 9').fetchall()
         require(1 <= len(contents) <= 8 and all(r[1] == 'features' for r in contents), 'QUERY_REJECTED')
-        allowed = required | {'gpkg_extensions', 'gpkg_ogr_contents', 'sqlite_sequence'} | {r[0] for r in contents}
-        allowed |= {name for kind, name, _ in objects if kind == 'table' and name.startswith('rtree_') and name.endswith('_node')}
-        require(names <= allowed, 'QUERY_REJECTED')
+        features = {r[0] for r in contents}
+        require(not any(isinstance(t, str) and t.lower().startswith('rtree_') for t in features), 'QUERY_REJECTED')
+        rtree_tables, rtree_triggers = rtree_schema(db, tables, ordinary, features)
+        allowed = required | {'gpkg_extensions', 'gpkg_ogr_contents', 'sqlite_sequence'} | features
+        require(tables.keys() - rtree_tables.keys() <= allowed & ordinary, 'QUERY_REJECTED')
+        require(all(tables.get(name) == sql for name, sql in rtree_tables.items()), 'QUERY_REJECTED')
+        triggers = {name: (target, sql) for kind, name, target, sql, _ in objects if kind == 'trigger'}
+        require({n: value for n, value in triggers.items() if n.lower().startswith('rtree_')} == rtree_triggers, 'QUERY_REJECTED')
+        for kind, name, target, sql, _ in objects:
+            require(target not in rtree_tables or kind == 'table', 'QUERY_REJECTED')
+            if kind != 'trigger' or name in rtree_triggers:
+                continue
+            if rtree_tables and target in features:
+                require(any(name == n.format(table=target) and sql == ddl.format(table=target)
+                            for n, ddl in FEATURE_COUNT_TRIGGERS), 'QUERY_REJECTED')
+            else:
+                require(name.startswith('gpkg_') or name in ('trigger_insert_feature_count_' + layer['table'], 'trigger_delete_feature_count_' + layer['table']), 'QUERY_REJECTED')
         table = layer['table']; identifier(table)
-        require(table in {r[0] for r in contents}, 'SCHEMA_DRIFT')
+        require(table in features, 'SCHEMA_DRIFT')
         info = db.execute('PRAGMA table_info(' + identifier(table) + ')').fetchall()
         primary = [r for r in info if r[5]]
         require(len(primary) == 1 and primary[0][1] == layer['primaryKey'] and primary[0][2].upper() == 'INTEGER', 'SCHEMA_DRIFT')
@@ -168,12 +235,12 @@ def admit(path, layer):
     gdal.SetConfigOption('GDAL_PAM_ENABLED', 'NO')
     gdal.SetConfigOption('PROJ_NETWORK', 'OFF'); osr.SetPROJEnableNetwork(False)
     start = time.monotonic()
-    ds = gdal.OpenEx(str(path), gdal.OF_VECTOR | gdal.OF_READONLY, allowed_drivers=['GPKG'])
+    ds = gdal.OpenEx(str(path), gdal.OF_VECTOR | gdal.OF_READONLY, allowed_drivers=['GPKG'], open_options=['IMMUTABLE=YES'])
     require(ds is not None and 1 <= ds.GetLayerCount() <= 8, 'QUERY_REJECTED')
     crs = None
     for i in range(ds.GetLayerCount()):
         current = ds.GetLayerByIndex(i)
-        require(current.GetName() in {r[0] for r in contents}, 'SCHEMA_DRIFT')
+        require(current.GetName() in features, 'SCHEMA_DRIFT')
         count, wkb = 0, 0
         for feature in current:
             count += 1

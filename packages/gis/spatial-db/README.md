@@ -36,6 +36,8 @@ The host pins workspace and source directory descriptors without following symli
 
 Output rows retain NULL and represent signed 64-bit integers as decimal strings. Results sort by the approved integer key, return at most 500 rows, and mark truncation using one extra row. The output schema is closed; dynamic row and column keys are checked against the request and approved catalog before publication.
 
+The query accepts bounded feature GeoPackages without a spatial index or with the complete stock GDAL 3.11.5 `gpkg_rtree_index` schema. The extension declaration, RTree table, three shadow tables and seven triggers must match the stock definitions for the declared geometry column and integer key. The query does not use the spatial index. Other extensions, virtual tables, views, and undeclared, incomplete or modified RTree objects are rejected before GDAL opens the file.
+
 ## Known Limitations and Deferred Work
 
 - The current GDAL process requires a 768 MiB virtual-address-space ceiling on the measured Fedora build: a 256 MiB `RLIMIT_AS` prevents `libgdal.so.37` from mapping. A real isolated preflight imports GDAL and verifies the configured ceiling. This exceeds the design's proposed 256 MiB budget and requires deployment review; RSS during preflight is reported by the worker.

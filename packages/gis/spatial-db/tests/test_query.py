@@ -1,21 +1,27 @@
 import hashlib
-import importlib.util
+from contextlib import closing
 import json
-import os
 from pathlib import Path
 import sqlite3
 import sys
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src'))
 import backend
-from osgeo import ogr, osr
+from osgeo import gdal, ogr, osr
 
 
-def fixture(tmp_path):
+def stock_profile():
+    path = Path(__file__).resolve().parents[2] / 'vector-topology' / 'src' / 'gpkg-schema.json'
+    return json.loads(path.read_text())
+
+
+def fixture(tmp_path, *, indexed=False, second_index=False):
     path = tmp_path / 'data.gpkg'
     driver = ogr.GetDriverByName('GPKG'); ds = driver.CreateDataSource(str(path))
     srs = osr.SpatialReference(); srs.ImportFromEPSG(4326)
-    layer = ds.CreateLayer('records', srs=srs, geom_type=ogr.wkbPoint, options=['SPATIAL_INDEX=NO'])
+    layer = ds.CreateLayer('records', srs=srs, geom_type=ogr.wkbPoint, options=[] if indexed else ['SPATIAL_INDEX=NO'])
     for name, kind in [('name', ogr.OFTString), ('score', ogr.OFTInteger64), ('ratio', ogr.OFTReal)]:
         layer.CreateField(ogr.FieldDefn(name, kind))
     for fid, name, score, ratio in [(3, 'c', 9223372036854775807, 3.5), (1, 'a', 2, 1.25), (2, 'b', None, None)]:
@@ -25,6 +31,8 @@ def fixture(tmp_path):
         if ratio is None: feature.SetFieldNull('ratio')
         else: feature.SetField('ratio', ratio)
         point = ogr.Geometry(ogr.wkbPoint); point.AddPoint_2D(fid, 2); feature.SetGeometry(point); layer.CreateFeature(feature)
+    if second_index:
+        ds.CreateLayer('other_layer', srs=srs, geom_type=ogr.wkbPoint, options=['FID=object_id', 'GEOMETRY_NAME=shape'])
     ds = None
     data = path.read_bytes()
     catalog = {'version': 1, 'root': str(tmp_path), 'datasets': {'approved': {'path': 'data.gpkg', 'sha256': hashlib.sha256(data).hexdigest(), 'revision': 'rev1', 'sessionIds': ['s1'], 'layers': {'records': {'table': 'records', 'primaryKey': 'fid', 'columns': {'name': 'text', 'score': 'int64', 'ratio': 'real'}}}}}}
@@ -48,6 +56,69 @@ def test_stable_null_int64_and_source_identity(tmp_path):
     assert result['rows'][2]['score'] == '9223372036854775807'
     assert result['source']['sourceHash'] == hashlib.sha256(before).hexdigest()
     assert path.read_bytes() == before and result['truncated'] is False
+
+
+@pytest.mark.parametrize('indexed', [False, True])
+def test_default_gdal_rtree_support(tmp_path, indexed):
+    catalog, path, before = fixture(tmp_path, indexed=indexed, second_index=True)
+    profile = stock_profile()
+    layers = [{'table': 'other_layer', 'geometry': 'shape', 'fid': 'object_id'}]
+    if indexed:
+        layers.append({'table': 'records', 'geometry': 'geom', 'fid': 'fid'})
+    expected = {name.format(**layer): sql.format(**layer) for layer in layers
+                for group in ('rtreeTables', 'featureTriggers') for name, sql in profile[group].items()
+                if name.startswith('rtree_')}
+    with closing(backend.connect(path)) as db:
+        actual = dict(db.execute("SELECT name,sql FROM sqlite_schema WHERE name GLOB 'rtree_*'"))
+        assert db.execute('SELECT sql FROM sqlite_schema WHERE name = ?', ('gpkg_extensions',)).fetchone() == (profile['metadataTables']['gpkg_extensions'],)
+    assert actual == expected
+
+    result = query(tmp_path, catalog, filters=[{'column': 'ratio', 'op': 'gte', 'value': 1}], limit=1)
+    assert result['rows'] == [{'name': 'a', 'score': '2', 'ratio': 1.25}]
+    assert result['truncated'] is True
+    assert result['source']['sourceHash'] == hashlib.sha256(before).hexdigest()
+    assert path.read_bytes() == before
+
+
+def test_empty_extensions_table_without_index(tmp_path):
+    catalog, path, _ = fixture(tmp_path)
+    with closing(sqlite3.connect(path)) as db:
+        db.execute(stock_profile()['metadataTables']['gpkg_extensions'])
+    catalog['datasets']['approved']['sha256'] = hashlib.sha256(path.read_bytes()).hexdigest()
+    assert query(tmp_path, catalog)['returnedCount'] == 3
+
+
+@pytest.mark.parametrize('sql', [
+    'DELETE FROM gpkg_extensions',
+    "UPDATE gpkg_extensions SET extension_name = 'vendor_custom'",
+    "UPDATE gpkg_extensions SET definition = 'https://example.invalid'",
+    "UPDATE gpkg_extensions SET scope = 'read-write'",
+    "UPDATE gpkg_extensions SET column_name = 'name'",
+    'ALTER TABLE gpkg_extensions ADD COLUMN extra TEXT',
+    'DROP TABLE rtree_records_geom_parent',
+    'CREATE TABLE rtree_orphan_geom_node(nodeno INTEGER PRIMARY KEY,data)',
+    'ALTER TABLE rtree_records_geom_node ADD COLUMN extra TEXT',
+    'DROP TRIGGER rtree_records_geom_update6',
+    'DROP TRIGGER rtree_records_geom_insert; '
+    'CREATE TRIGGER rtree_records_geom_insert AFTER INSERT ON records BEGIN SELECT 1; END',
+    'CREATE TRIGGER gpkg_custom AFTER INSERT ON records BEGIN SELECT 1; END',
+    'CREATE VIEW extra_view AS SELECT name FROM records',
+    'CREATE VIRTUAL TABLE extra_index USING rtree(id, minx, maxx, miny, maxy)',
+    'DROP TABLE rtree_records_geom; '
+    'CREATE VIRTUAL TABLE rtree_records_geom USING rtree_i32(id, minx, maxx, miny, maxy)',
+])
+def test_noncanonical_index_rejected_before_gdal(tmp_path, monkeypatch, sql):
+    catalog, path, _ = fixture(tmp_path, indexed=True)
+    with closing(sqlite3.connect(path)) as db:
+        db.executescript(sql)
+    catalog['datasets']['approved']['sha256'] = hashlib.sha256(path.read_bytes()).hexdigest()
+
+    def unexpected_open(*args, **kwargs):
+        pytest.fail('Unsupported schema reached GDAL')
+
+    monkeypatch.setattr(gdal, 'OpenEx', unexpected_open)
+    with pytest.raises(backend.Refusal, match='^QUERY_REJECTED$'):
+        query(tmp_path, catalog)
 
 
 def test_filters_bind_literals_limit_and_truncation(tmp_path):
