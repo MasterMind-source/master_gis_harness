@@ -13,6 +13,7 @@
   },
   "scripts": {
     "bundle": "tsdown",
+    "prepack": "pnpm run bundle",
     "watch": "tsdown --watch"
   },
   "license": "MIT",
@@ -45,5 +46,8 @@
     "bundle": {
       "patch": "cordis.patch.yml"
     }
+  },
+  "engines": {
+    "dsh": "0.2.2-rc.1"
   }
 }

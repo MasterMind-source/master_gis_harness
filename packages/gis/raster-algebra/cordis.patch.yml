@@ -1,3 +1,4 @@
-- id: gis-raster-algebra
-  name: '@deepseek-ai/dsh-gis-raster-algebra'
-  disabled: true
+- insert:
+    - id: gis-raster-algebra
+      name: '@deepseek-ai/dsh-gis-raster-algebra'
+      disabled: true

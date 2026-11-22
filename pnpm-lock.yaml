@@ -12593,6 +12593,31 @@ importers:
         specifier: workspace:*
         version: link:../../util/values
 
+  packages/gis/raster-algebra:
+    dependencies:
+      '@deepseek-ai/dsh-subprocess-local':
+        specifier: workspace:*
+        version: link:../../subprocess/subprocess-local
+      '@deepseek-ai/schemastery':
+        specifier: link:../../../vendor/schemastery
+        version: link:../../../vendor/schemastery
+    devDependencies:
+      '@deepseek-ai/cordis':
+        specifier: workspace:~
+        version: link:../../../vendor/cordis
+      '@deepseek-ai/dsh-gis-raster-grid':
+        specifier: workspace:*
+        version: link:../raster-grid
+      '@deepseek-ai/dsh-gis-raster-io':
+        specifier: workspace:*
+        version: link:../raster-io
+      '@deepseek-ai/dsh-subprocess':
+        specifier: workspace:*
+        version: link:../../subprocess/subprocess
+      '@deepseek-ai/dsh-tools':
+        specifier: workspace:*
+        version: link:../../core/tools
+
   packages/gis/schema-clean:
     dependencies:
       '@deepseek-ai/dsh-subprocess-local':
