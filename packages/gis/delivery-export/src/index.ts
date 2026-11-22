@@ -5,6 +5,7 @@ import { HarnessError } from '@deepseek-ai/dsh-llm'
 import { LocalSubprocessRuntime } from '@deepseek-ai/dsh-subprocess-local'
 import type { WorkspaceFileScope } from '@deepseek-ai/dsh-api-workspace-files'
 import type {} from '@deepseek-ai/dsh-fs'
+import type {} from '@deepseek-ai/dsh-sandbox-policy'
 import type {} from '@deepseek-ai/dsh-session-persistence'
 import z from '@deepseek-ai/schemastery'
 import { createHash, randomUUID } from 'node:crypto'
@@ -19,7 +20,7 @@ export const Config = z.object({
   maxSourceBytes: z.number().required(), timeoutMs: z.number().required(),
 })
 export const name = 'gis-delivery-export'
-export const inject = ['tools', 'subprocess', 'workspaceFiles', 'fs']
+export const inject = ['tools', 'subprocess', 'workspaceFiles', 'fs', 'sandboxPolicy']
 const worker = fileURLToPath(new URL('./zip-worker.py', import.meta.url))
 const sha = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex')
 class ExportError extends HarnessError {
@@ -30,7 +31,7 @@ function inside(root: string, path: string) { const rel = relative(root, path); 
 function object(value: unknown): Record<string, unknown> { return value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {} }
 
 async function canonicalDirectory(path: string): Promise<string> {
-  if (!isAbsolute(path) || resolve(path) !== path || await realpath(path) !== path || !(await lstat(path)).isDirectory()) fail('CONFIG')
+  if (path === '/' || !isAbsolute(path) || resolve(path) !== path || await realpath(path) !== path || !(await lstat(path)).isDirectory()) fail('CONFIG')
   return path
 }
 async function checkedPath(root: string, value: string, output: boolean): Promise<string> {
@@ -45,7 +46,10 @@ async function checkedPath(root: string, value: string, output: boolean): Promis
     try {
       const stat = await lstat(cursor)
       if (stat.isSymbolicLink() || (i < parts.length - 1 && !stat.isDirectory())) fail('PATH')
-      if (output && i === parts.length - 1) fail('OUTPUT_EXISTS')
+      if (i === parts.length - 1) {
+        if (output) fail('OUTPUT_EXISTS')
+        if (!stat.isFile()) fail('PATH')
+      }
     } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; if (i !== parts.length - 1) fail('PATH') }
   }
   return full
@@ -144,6 +148,11 @@ export function apply(ctx: Context, config: Config): void {
       const cwd = await canonicalDirectory(session.header.cwd)
       const deployment = await canonicalDirectory(config.workspaceRoot)
       if (!inside(deployment, cwd)) fail('SESSION_SCOPE')
+      const requireWrite = () => {
+        const policy = ctx.sandboxPolicy.resolve({ session })
+        if (policy.mode === 'read-only' || policy.workspaceRoot !== cwd) fail('WRITE_PERMISSION')
+      }
+      requireWrite()
       const sourcePath = String(args.path), callId = String(args.callId), outputName = String(args.output)
       const sourceFull = await checkedPath(cwd, sourcePath, false)
       await checkedPath(cwd, outputName, true)
@@ -190,6 +199,7 @@ export function apply(ctx: Context, config: Config): void {
         const workerResult = object(JSON.parse(stdout.text)), zip = Buffer.from(String(workerResult.zip), 'hex')
         if (zip.length < 22 || sha(zip) !== workerResult.sha256) fail('ZIP_INVALID')
         await refuseSidecars(sourceFull)
+        requireWrite()
         await publish(cwd, basename(outputName), zip, signal)
         return { success: true, sessionId: session.id, callId: exec.callId, tool: 'gis.delivery.export', output: { path: outputName, sha256: String(workerResult.sha256), sizeBytes: zip.length, mediaType: 'application/zip' }, manifestSha256: sha(Buffer.from(manifestText)), source: { path: sourcePath, sha256: String(link.recordedHash) }, qc: { packaging: 'PASS', byteIntegrity: 'PASS', producerQc: Array.isArray(record.claims) ? 'RECORDED' : 'UNKNOWN', independentQc: 'NOT_VERIFIED', scientificCertification: 'NOT_VERIFIED' } }
       })()
