@@ -42,7 +42,7 @@ export function apply(ctx: Context, config: Config): void {
   ctx.effect(() => {
     const stop = ctx.tools.register(defineTool({
       name: layoutTool,
-      description: 'Render a zonal mean as a fixed PNG with a legend, metric scale bar and EPSG label. Uses the original GeoPackage and its raster.zonal_statistics report.',
+      description: 'Render a zonal mean as a fixed PNG with a legend, metric scale bar and EPSG label. Uses the original GeoPackage and its raster.zonal_statistics report; an optional local JSON style controls visual classes.',
       parameters: layoutParameters,
       output: {
         schema: layoutOutput,

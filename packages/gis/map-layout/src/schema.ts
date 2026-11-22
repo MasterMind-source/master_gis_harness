@@ -12,6 +12,7 @@ export const layoutTool = 'map.export_layout'
 export const layoutParameters = {
   zones: { ...text, description: 'Workspace-relative GeoPackage used to calculate the report.' },
   statistics: { ...text, description: 'Workspace-relative raster.zonal_statistics JSON containing means.' },
+  style: { type: 'string', description: 'Optional Session-relative local JSON style; omitted uses the fixed baseline.' },
   zoneLayer: { ...text, description: 'Exact polygon layer name from the report.' },
   zoneIdField: { ...text, description: 'Exact field of unique zone IDs from the report.' },
   band: { ...integer, description: 'A one-based band number present in the report.' },
@@ -66,11 +67,13 @@ export function parseReceipt(value: unknown, request: Request, identity: CallIde
   if (receipt.sessionId !== identity.sessionId || receipt.callId !== identity.callId
     || receipt.backend.version !== config.qgisVersion || receipt.qc.zoneCount < 1 || receipt.qc.zoneCount > config.maxZones
     || !fileMatches(receipt.output, request.output, config.maxOutputBytes)
-    || receipt.inputs.length !== 2
+    || receipt.inputs.length !== (request.style !== undefined ? 3 : 2)
     || !fileMatches(receipt.inputs[0], request.zones, config.maxFileBytes)
     || !fileMatches(receipt.inputs[1], request.statistics, config.maxFileBytes)
+    || (request.style !== undefined && !fileMatches(receipt.inputs[2], request.style, config.maxFileBytes))
+    || new Set(receipt.inputs.map(input => input.path)).size !== receipt.inputs.length
     || layout.band !== request.band || !/^EPSG:[1-9][0-9]*$/.test(layout.crs)
-    || layout.legend.length !== 4 || !layout.legend.every(row => row.label && /^#[a-f0-9]{6}$/.test(row.color))
+    || layout.legend.length < 3 || layout.legend.length > 5 || !layout.legend.every(row => row.label && /^#[a-f0-9]{6}$/.test(row.color))
     || !Number.isFinite(layout.scale.unitsPerSegment) || layout.scale.unitsPerSegment <= 0) fail()
   return receipt
 }

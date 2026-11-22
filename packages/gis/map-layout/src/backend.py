@@ -1,6 +1,7 @@
 """Render a fixed PyQGIS print layout from private local input snapshots."""
 
 from contextlib import ExitStack
+import bisect
 import hashlib
 import json
 import math
@@ -19,7 +20,11 @@ from runtime import deny_network
 TOOL = 'map.export_layout'
 TITLE = 'Zonal mean'
 LEGEND_TITLE = 'Mean value'
-LEGEND = (('<= 1.5', '#2a9d8f'), ('> 1.5 to 2.5', '#f4a261'), ('> 2.5', '#984973'), ('NoData', '#a6a6a6'))
+BASELINE_STYLE = {'schemaVersion': 1, 'upperBounds': [1.5, 2.5],
+                  'classes': [{'label': '<= 1.5', 'color': '#2a9d8f'},
+                              {'label': '> 1.5 to 2.5', 'color': '#f4a261'},
+                              {'label': '> 2.5', 'color': '#984973'}],
+                  'noData': {'label': 'NoData', 'color': '#a6a6a6'}}
 WIDTH, HEIGHT = 1260, 840
 REPORT_LIMIT = 8 << 20  # Maximum artifact size of the upstream statistics tool.
 
@@ -42,7 +47,41 @@ def zone_id(value):
     return isinstance(value, str) and bool(value.strip()) and len(value.encode('utf-8')) <= 512
 
 
-def read_classes(snapshot, zones, args, max_zones):
+def validate_style(value):
+    require(isinstance(value, dict) and set(value) == {'schemaVersion', 'upperBounds', 'classes', 'noData'},
+            'INVALID_STYLE', 'Style must contain exactly the fixed schema fields')
+    require(type(value['schemaVersion']) is int and value['schemaVersion'] == 1, 'INVALID_STYLE', 'Unsupported style schema version')
+    bounds = value['upperBounds']
+    require(isinstance(bounds, list) and 1 <= len(bounds) <= 3 and all(type(v) in (int, float) and math.isfinite(v) for v in bounds)
+            and all(a < b for a, b in zip(bounds, bounds[1:])), 'INVALID_STYLE', 'Bounds must be strictly increasing finite numbers')
+    classes = value['classes']
+    require(isinstance(classes, list) and len(classes) == len(bounds) + 1, 'INVALID_STYLE', 'Class count must be bounds plus one')
+    rows = classes + [value['noData']]
+    require(all(isinstance(row, dict) and set(row) == {'label', 'color'} for row in rows),
+            'INVALID_STYLE', 'Style classes must contain only label and color')
+    labels = [row['label'] for row in rows]
+    colors = [row['color'] for row in rows]
+    printable = lambda text: isinstance(text, str) and 1 <= len(text) <= 24 and text == text.strip() and all(32 <= ord(c) <= 126 for c in text)
+    require(all(printable(label) for label in labels) and len(set(labels)) == len(labels),
+            'INVALID_STYLE', 'Style labels must be distinct trimmed printable ASCII')
+    color_re = re.compile(r'^#[0-9a-fA-F]{6}$')
+    require(all(isinstance(color, str) and color_re.fullmatch(color) and color.lower() != '#ffffff' for color in colors)
+            and len({color.lower() for color in colors}) == len(colors), 'INVALID_STYLE', 'Style colors must be unique #RRGGBB values')
+    return {'schemaVersion': 1, 'upperBounds': list(bounds),
+            'classes': [{'label': row['label'], 'color': row['color'].lower()} for row in classes],
+            'noData': {'label': value['noData']['label'], 'color': value['noData']['color'].lower()}}
+
+
+def read_style(snapshot):
+    try:
+        with snapshot.destination.open('r', encoding='utf-8') as stream:
+            value = json.load(stream, object_pairs_hook=unique_object, parse_constant=nonfinite)
+    except (ValueError, RecursionError) as error:
+        raise Refusal('INVALID_STYLE', 'Expected a bounded style JSON object') from error
+    return validate_style(value)
+
+
+def read_classes(snapshot, zones, args, max_zones, style):
     try:
         with snapshot.destination.open('r', encoding='utf-8') as stream:
             report = json.load(stream, object_pairs_hook=unique_object, parse_constant=nonfinite)
@@ -73,11 +112,11 @@ def read_classes(snapshot, zones, args, max_zones):
         mean = row['mean']
         if count == 0:
             require(status == 'EMPTY' and mean is None, 'STATISTICS', 'Empty zones must have a null mean')
-            classes[key] = 3
+            classes[key] = len(style['classes'])
         else:
             require(status == 'OK' and type(mean) in (int, float) and math.isfinite(mean),
                     'STATISTICS', 'Nonempty zones must have a finite mean')
-            classes[key] = 0 if mean <= 1.5 else 1 if mean <= 2.5 else 2
+            classes[key] = bisect.bisect_left(style['upperBounds'], mean)
     require(classes, 'BAND', 'Selected band has no zone results')
     return classes
 
@@ -154,15 +193,16 @@ def load_layer(path, args, classes):
     return layer
 
 
-def render(layer, band, path):
-    from qgis.PyQt.QtGui import QFont
+def render(layer, band, path, style):
+    from qgis.PyQt.QtGui import QFont, QFontMetricsF
     from qgis.PyQt.QtCore import QSize
     from qgis.core import (Qgis, QgsCategorizedSymbolRenderer, QgsFillSymbol, QgsLayoutExporter, QgsLayoutItemLabel,
                            QgsLayoutItemLegend, QgsLayoutItemMap, QgsLayoutItemScaleBar, QgsLayoutPoint, QgsLayoutSize,
                            QgsLegendRenderer, QgsLegendStyle, QgsPrintLayout, QgsProject, QgsRectangle, QgsRendererCategory)
 
+    legend_rows = [(row['label'], row['color']) for row in style['classes']] + [(style['noData']['label'], style['noData']['color'])]
     categories = [QgsRendererCategory(i, QgsFillSymbol.createSimple({'color': color, 'outline_style': 'no'}), label)
-                  for i, (label, color) in enumerate(LEGEND)]
+                  for i, (label, color) in enumerate(legend_rows)]
     layer.setRenderer(QgsCategorizedSymbolRenderer('bin', categories))
     project = QgsProject()
     project.setCrs(layer.crs())
@@ -206,9 +246,21 @@ def render(layer, band, path):
     legend.setAutoUpdateModel(False)
     node = legend.model().rootGroup().addLayer(layer)
     QgsLegendRenderer.setNodeLegendStyle(node, QgsLegendStyle.Hidden)
-    legend.setStyleFont(QgsLegendStyle.Title, QFont('DejaVu Sans', 13, QFont.Bold))
-    legend.setStyleFont(QgsLegendStyle.SymbolLabel, QFont('DejaVu Sans', 11))
+    legend_title_font = QFont('DejaVu Sans', 13, QFont.Bold)
+    legend.setStyleFont(QgsLegendStyle.Title, legend_title_font)
     legend.attemptMove(QgsLayoutPoint(152, 27))
+    # Measure the actual export pixels. adjustBoxSize only requests a resize
+    # and its immediate layout width may still be the old value.
+    export_pixels_per_point = (WIDTH / 210) * 25.4 / 72
+    for size in range(11, 4, -1):
+        probe = QFont('DejaVu Sans')
+        probe.setPixelSize(math.ceil(size * export_pixels_per_point))
+        metrics = QFontMetricsF(probe)
+        if all(metrics.horizontalAdvance(label) <= 270 for label, _ in legend_rows):
+            legend.setStyleFont(QgsLegendStyle.SymbolLabel, QFont('DejaVu Sans', size))
+            break
+    else:
+        raise Refusal('INVALID_STYLE', 'Style label is too wide for the fixed legend')
     legend.adjustBoxSize()
 
     scale = QgsLayoutItemScaleBar(layout)
@@ -241,11 +293,11 @@ def render(layer, band, path):
     require(QgsLayoutExporter(layout).exportToImage(str(path), settings) == QgsLayoutExporter.Success,
             'EXPORT_FAILED', 'PyQGIS did not export the layout PNG')
     return {'crs': layer.crs().authid(), 'width': WIDTH, 'height': HEIGHT, 'title': TITLE, 'legendTitle': LEGEND_TITLE,
-            'legend': [{'label': label, 'color': color} for label, color in LEGEND], 'band': band,
+            'legend': [{'label': label, 'color': color} for label, color in legend_rows], 'band': band,
             'scale': {'unit': unit, 'unitsPerSegment': scale.unitsPerSegment(), 'segments': scale.numberOfSegments()}}
 
 
-def readback(path, limit):
+def readback(path, limit, style):
     from qgis.PyQt.QtGui import QColor, QImageReader
 
     require(0 < path.stat().st_size <= limit, 'OUTPUT_LIMIT', 'PNG exceeds maxOutputBytes')
@@ -258,7 +310,8 @@ def readback(path, limit):
     require(not image.isNull(), 'QC_FAILED', 'Could not decode exported PNG')
     # The fixed template reserves distinct regions for legend swatches and metric scale ink.
     colors = {image.pixel(x, y) for x in range(914, 969) for y in range(162, 399)}
-    require(all(QColor(color).rgb() in colors for _, color in LEGEND), 'QC_FAILED', 'A legend color is missing from the PNG')
+    legend_rows = [(row['label'], row['color']) for row in style['classes']] + [(style['noData']['label'], style['noData']['color'])]
+    require(all(QColor(color).rgb() in colors for _, color in legend_rows), 'QC_FAILED', 'A legend color is missing from the PNG')
     require(any(image.pixelColor(x, y).value() < 64 for x in range(48, 290) for y in range(715, 772)),
             'QC_FAILED', 'The scale bar region is blank')
     return content
@@ -266,7 +319,8 @@ def readback(path, limit):
 
 def execute(job, temp):
     args, limits = job['args'], job['limits']
-    require(isinstance(args, dict) and set(args) == {'zones', 'statistics', 'zoneLayer', 'zoneIdField', 'band', 'output'},
+    require(isinstance(args, dict) and set(args).issubset({'zones', 'statistics', 'style', 'zoneLayer', 'zoneIdField', 'band', 'output'})
+            and {'zones', 'statistics', 'zoneLayer', 'zoneIdField', 'band', 'output'}.issubset(args),
             'INPUT', 'Unexpected layout parameters')
     for key in ('zoneLayer', 'zoneIdField'):
         require(isinstance(args[key], str) and 0 < len(args[key]) <= 256 and all(ord(c) >= 32 for c in args[key]),
@@ -274,17 +328,22 @@ def execute(job, temp):
     require(band_number(args['band']), 'BAND', 'Use a one-based band number')
     zones_path = relative(args['zones'], '.gpkg')
     stats_path = relative(args['statistics'], '.json')
+    style_path = relative(args['style'], '.json') if 'style' in args else None
+    require(style_path is None or len({args['zones'], args['statistics'], style_path}) == 3,
+            'INPUT', 'Zones, statistics and style must be distinct files')
     output = png_leaf(args['output'])
     with ExitStack() as stack:
         root = workspace(job['root'], job['trustedRoots'], stack)
         require(not exists(root, output), 'OUTPUT_EXISTS', 'Choose a new output file name')
         zones = Snapshot(root, zones_path, temp / 'zones.gpkg', limits['maxFileBytes'])
         stats = Snapshot(root, stats_path, temp / 'statistics.json', min(limits['maxFileBytes'], REPORT_LIMIT))
-        classes = read_classes(stats, zones, args, limits['maxZones'])
+        style_snapshot = Snapshot(root, style_path, temp / 'style.json', min(limits['maxFileBytes'], 4096)) if style_path else None
+        style = read_style(style_snapshot) if style_snapshot else validate_style(BASELINE_STYLE)
+        classes = read_classes(stats, zones, args, limits['maxZones'], style)
         layer = load_layer(zones.destination, args, classes)
         path = temp / 'layout.png'
-        layout = render(layer, args['band'], path)
-        content = readback(path, limits['maxOutputBytes'])
+        layout = render(layer, args['band'], path, style)
+        content = readback(path, limits['maxOutputBytes'], style)
         sha = hashlib.sha256(content).hexdigest()
 
         def verify_workspace(expected=None):
@@ -296,12 +355,14 @@ def execute(job, temp):
                             'OUTPUT_CHANGED', 'Published path no longer refers to the verified PNG')
                 zones.verify(actual)
                 stats.verify(actual)
+                if style_snapshot is not None:
+                    style_snapshot.verify(actual)
 
         verify_workspace()
         verify_workspace(publish(root, output, content, sha))
         return {'success': True, 'tool': TOOL, **job['context'], 'backend': {'name': 'PyQGIS', 'version': job['qgisVersion']},
                 'output': {'path': output, 'sha256': sha, 'sizeBytes': len(content), 'mediaType': 'image/png'},
-                'inputs': [zones.receipt, stats.receipt], 'qc': {'status': 'PASSED', 'readbackPassed': True,
+                'inputs': [zones.receipt, stats.receipt] + ([style_snapshot.receipt] if style_snapshot is not None else []), 'qc': {'status': 'PASSED', 'readbackPassed': True,
                                                                'zoneCount': len(classes), 'sourceMatch': True},
                 'layout': layout, 'execution': {'state': 'completed'}}
 
