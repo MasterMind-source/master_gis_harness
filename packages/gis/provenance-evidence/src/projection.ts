@@ -72,7 +72,7 @@ export interface Query {
 const secret = /secret|token|password|passwd|credential|api[_.-]?key|authorization|cookie|private[_.-]?key|connection[_.-]?string/i
 const pathKey = /input|output|path|file|source|report|evidence|destination|cwd|root|directory|workspace/i
 const hashPattern = /^[a-f0-9]{64}$/
-const tools = new Set(['dataset.inspect', 'dataset.schema_validate', 'dataset.attributes.clean', 'vector.buffer', 'vector.reproject', 'vector.clip', 'vector.topology.validate', 'spatial.count_intersections', 'spatial.relate', 'vector.geometry.measure', 'vector.geometry.simplify', 'vector.geometry.repair', 'vector.overlay.intersection', 'vector.overlay.union', 'vector.overlay.difference', 'vector.overlay.erase'])
+const tools = new Set(['dataset.inspect', 'dataset.schema_validate', 'dataset.attributes.clean', 'vector.buffer', 'vector.reproject', 'vector.clip', 'vector.topology.validate', 'spatial.count_intersections', 'spatial.relate', 'vector.geometry.measure', 'vector.geometry.simplify', 'vector.geometry.repair', 'vector.overlay.intersection', 'vector.overlay.union', 'vector.overlay.difference', 'vector.overlay.erase', 'map.export_layout'])
 /** @param value - untrusted stored JSON. @returns object fields or an empty record. */
 export function object(value: unknown): Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {}

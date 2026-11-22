@@ -224,6 +224,43 @@ test('non-JSON, oversized/multiple JSON bodies, absent recorded version and inco
  }finally{await s.close()}
 })
 
+test('map layout artifact verification requires an exact recorded identity and matching file bytes', async () => {
+  const s = await setup()
+  try {
+    const tool = 'map.export_layout', callId = 'layout', path = 'layout.png', sha256 = hash('layout')
+    await writeFile(join(s.workspace, 'input.gpkg'), 'input')
+    await writeFile(join(s.workspace, path), 'layout')
+    const receipt = {
+      success: true, tool, sessionId: s.session.id, callId,
+      inputs: [{ path: 'input.gpkg', sha256: hash('input') }],
+      output: { path, sha256 }, qc: { status: 'PASS', readbackPassed: true },
+    }
+    await s.pair(callId, {}, receipt, { name: tool })
+    const query = { kind: 'artifact', callId, path, sha256 }
+    const { records } = value(await s.call(query))
+    assert.equal(records.length, 1)
+    const [node] = records
+    assert.equal(node.tool, tool)
+    assert.equal(node.execution, 'COMPLETED')
+    assert.equal(node.receiptBinding, 'RECORDED_IDENTITY_MATCH')
+    assert.equal(node.inputs[0].integrity, 'HASH_MATCH')
+    assert.equal(node.outputs[0].integrity, 'HASH_MATCH')
+    assert.equal(node.claims[0].scope, 'PRODUCER_REPORTED_QC')
+    assert.equal(node.claims[0].status, 'PASS')
+    assert.equal(node.independentQc, 'NOT_VERIFIED')
+
+    await s.pair('wrong-binding', {}, receipt, { name: tool })
+    const [unbound] = value(await s.call({ ...query, callId: 'wrong-binding' })).records
+    assert.equal(unbound.receiptBinding, 'NOT_VERIFIED')
+    assert.equal(unbound.outputs[0].integrity, 'NOT_VERIFIED')
+
+    await writeFile(join(s.workspace, path), 'changed')
+    assert.equal(value(await s.call(query)).records[0].outputs[0].integrity, 'STALE')
+  } finally {
+    await s.close()
+  }
+})
+
 test('source adapters: current overlay arrays, topology before/after sources and actual tool names',async()=>{
  const s=await setup();try{
  await writeFile(join(s.workspace,'input.gpkg'),'input');await writeFile(join(s.workspace,'output.gpkg'),'bytes')
