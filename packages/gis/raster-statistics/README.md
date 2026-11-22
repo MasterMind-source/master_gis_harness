@@ -1,0 +1,7 @@
+# GIS raster statistics
+
+`raster.band_statistics` reads the full valid population of selected GeoTIFF bands. `raster.zonal_statistics` uses OGR/GEOS intersections between raster pixels and GeoPackage polygons. It reports intersecting valid pixel count, coverage weight, area in square metres, and coverage-weighted sum and mean. Min and max describe valid contributing values. Empty results use null for min, max and mean.
+
+The zonal Tool accepts north-up metre grids and valid 2D polygons with unique string or integer identifiers in the same CRS. It reads stored values with the declared NoData and GDAL masks applied. The report is JSON at a new workspace-relative path, referenced by SHA-256 in the native Session receipt.
+
+The deployment supplies trusted roots, system Python with GDAL, GEOS, NumPy and libseccomp, and bounded source sizes, cells, zones, intersections, report sizes, time and address space. The Linux backend uses private snapshots and exclusive publication. Enable the native tools through a deployment profile and a Session with workspace write access.

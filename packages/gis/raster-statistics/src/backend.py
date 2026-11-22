@@ -1,0 +1,381 @@
+"""Compute full-band or exact polygon coverage statistics on private local snapshots."""
+
+from contextlib import ExitStack
+import hashlib
+import json
+import locale
+import math
+import os
+from pathlib import Path
+import resource
+import sys
+
+# Isolated Python excludes the script directory from its module search path.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from files import Refusal, Snapshot, exists, identity, parent, publish, relative, require, workspace
+from runtime import deny_network
+
+
+BAND = 'raster.band_statistics'
+ZONAL = 'raster.zonal_statistics'
+POLICIES = {'weighting': 'COVERAGE_FRACTION', 'boundaryRule': 'EXACT_COVERAGE',
+            'nodataPolicy': 'EXCLUDE_DECLARED_NODATA_AND_MASK'}
+STATISTICS = {'count', 'valid_area', 'sum', 'mean', 'min', 'max'}
+COMMON = {'bands', 'output'}
+ZONAL_KEYS = {'raster', 'zones', 'zoneLayer', 'zoneIdField', 'statistics', *POLICIES}
+SCALAR_TYPES = {'Byte', 'Int8', 'Int16', 'UInt16', 'Int32', 'UInt32', 'Float32', 'Float64'}
+WINDOW_CELLS = 16384
+
+
+def unique(values, permitted, maximum):
+    return (isinstance(values, list) and 0 < len(values) <= maximum
+            and all(permitted(value) for value in values) and len(values) == len(set(values)))
+
+
+def request_paths(tool, args):
+    zonal = tool == ZONAL
+    require(tool in (BAND, ZONAL) and isinstance(args, dict)
+            and set(args) == COMMON | (ZONAL_KEYS if zonal else {'input'}), 'INPUT', 'Unexpected tool parameters')
+    require(unique(args['bands'], lambda b: type(b) is int and 1 <= b <= 2147483647, 32),
+            'BAND', 'Use 1–32 unique positive band numbers')
+    raster = relative(args['raster' if zonal else 'input'], ('.tif', '.tiff'))
+    output = relative(args['output'], ('.json',), output=True)
+    if not zonal:
+        return raster, None, output
+    for key, expected in POLICIES.items():
+        require(args[key] == expected, 'INPUT', f'Unsupported {key}')
+    for key in ('zoneLayer', 'zoneIdField'):
+        require(isinstance(args[key], str) and 0 < len(args[key]) <= 256
+                and all(ord(c) >= 32 for c in args[key]), 'INPUT', f'Use a literal {key} name')
+    require(unique(args['statistics'], lambda s: isinstance(s, str) and s in STATISTICS, len(STATISTICS)),
+            'STATISTIC_NOT_ALLOWED', 'Select unique supported statistics')
+    return raster, relative(args['zones'], ('.gpkg',)), output
+
+
+def open_local(path, driver, flags):
+    from osgeo import gdal
+
+    try:
+        ds = gdal.OpenEx(str(path), flags | gdal.OF_READONLY, allowed_drivers=[driver], sibling_files=[])
+    except RuntimeError as error:
+        raise Refusal('DRIVER', f'Cannot open a self-contained {driver} dataset') from error
+    require(ds is not None and ds.GetDriver().ShortName == driver
+            and (ds.GetFileList() or [str(path)]) == [str(path)],
+            'DRIVER', f'Expected a self-contained {driver} dataset')
+    return ds
+
+
+def bands_of(ds, requested, limits):
+    from osgeo import gdal
+
+    width, height = ds.RasterXSize, ds.RasterYSize
+    require(width > 0 and height > 0 and width * height * len(requested) <= limits['maxCells'],
+            'RESOURCE_LIMIT', 'Raster dimensions and selected bands exceed maxCells')
+    result = []
+    for index in requested:
+        require(index <= ds.RasterCount, 'BAND', 'Selected band does not exist')
+        band = ds.GetRasterBand(index)
+        require(gdal.GetDataTypeName(band.DataType) in SCALAR_TYPES, 'BAND', 'Use real scalar bands up to Float64, excluding 64-bit integers')
+        result.append(band)
+    return result
+
+
+def values(band, x, y, width, height):
+    from osgeo import gdal
+    import numpy as np
+
+    data = band.ReadAsArray(x, y, width, height)
+    valid = np.isfinite(data)
+    if not band.GetMaskFlags() & gdal.GMF_ALL_VALID:
+        valid &= band.GetMaskBand().ReadAsArray(x, y, width, height) != 0
+    nodata = band.GetNoDataValue()
+    if nodata is not None and math.isfinite(nodata):
+        # Comparing in Float64 avoids rounding a declaration to an integer band dtype.
+        # GDAL stores Float32 NoData in the representable Float32 domain.
+        valid &= data != nodata
+    return data, valid
+
+
+class Total:
+    """Compensated accumulation across bounded windows."""
+
+    def __init__(self):
+        self.total = self.correction = 0.0
+
+    def add(self, value):
+        old = self.total
+        self.total = old + value
+        self.correction += ((old - self.total) + value if abs(old) >= abs(value)
+                            else (value - self.total) + old)
+
+    def result(self):
+        result = self.total + self.correction
+        require(math.isfinite(result), 'NUMERIC_RANGE', 'Statistic exceeds finite Float64 range')
+        return result
+
+
+class Moments:
+    def __init__(self):
+        self.count = 0
+        self.minimum = self.maximum = None
+        self.total = Total()
+
+    def add(self, samples, weights=None):
+        if samples.size == 0:
+            return
+        self.count += int(samples.size)
+        lo, hi = float(samples.min()), float(samples.max())
+        self.minimum = lo if self.minimum is None else min(lo, self.minimum)
+        self.maximum = hi if self.maximum is None else max(hi, self.maximum)
+        values = samples if weights is None else samples * weights
+        self.total.add(math.fsum(values))
+
+    def fields(self, divisor):
+        total = self.total.result()
+        mean = total / divisor if self.count else None
+        require(mean is None or math.isfinite(mean), 'NUMERIC_RANGE', 'Mean exceeds finite Float64 range')
+        return {'sum': total, 'mean': mean, 'min': self.minimum, 'max': self.maximum,
+                'status': 'OK' if self.count else 'EMPTY'}
+
+
+def band_rows(ds, bands):
+    width, height = ds.RasterXSize, ds.RasterYSize
+    stride = min(width, WINDOW_CELLS)
+    rows = max(1, WINDOW_CELLS // stride)
+    for band in bands:
+        acc = Moments()
+        for y in range(0, height, rows):
+            for x in range(0, width, stride):
+                data, valid = values(band, x, y, min(stride, width - x), min(rows, height - y))
+                acc.add(data[valid])
+        yield {'band': band.GetBand(), 'totalCount': width * height, 'validCount': acc.count,
+               'invalidCount': width * height - acc.count, **acc.fields(acc.count)}
+
+
+def grid(ds):
+    geo = ds.GetGeoTransform(can_return_null=True)
+    xsr = ds.GetSpatialRef()
+    require(geo is not None and all(math.isfinite(v) for v in geo)
+            and geo[1] > 0 and geo[5] < 0 and geo[2] == 0 and geo[4] == 0,
+            'GRID_MISMATCH', 'Use a north-up GeoTIFF with a finite affine grid')
+    require(xsr is not None and xsr.IsProjected() and not xsr.IsCompound() and xsr.GetAxesCount() == 2
+            and xsr.GetLinearUnits() == 1.0, 'CRS_MISMATCH', 'Use a projected 2D metre CRS')
+    east, south = geo[0] + geo[1] * ds.RasterXSize, geo[3] + geo[5] * ds.RasterYSize
+    area = geo[1] * -geo[5]
+    require(all(math.isfinite(v) for v in (east, south, area)) and area > 0
+            and geo[1] > max(math.ulp(geo[0]), math.ulp(east))
+            and -geo[5] > max(math.ulp(geo[3]), math.ulp(south)),
+            'GRID_MISMATCH', 'Pixel edges are not representable in this affine grid')
+    return geo, xsr, area
+
+
+def polygon(x0, x1, y0, y1):
+    from osgeo import ogr
+
+    ring = ogr.Geometry(ogr.wkbLinearRing)
+    for x, y in ((x0, y0), (x1, y0), (x1, y1), (x0, y1), (x0, y0)):
+        ring.AddPoint_2D(x, y)
+    geom = ogr.Geometry(ogr.wkbPolygon)
+    geom.AddGeometry(ring)
+    return geom
+
+
+def window(ds, geo, envelope):
+    def index(coordinate, origin, scale, length, upper):
+        position = (coordinate - origin) / scale
+        if position <= 0:
+            return 0
+        if position >= length:
+            return length
+        return math.ceil(position) if upper else math.floor(position)
+
+    lo, hi, bottom, top = envelope
+    return (index(lo, geo[0], geo[1], ds.RasterXSize, False),
+            index(hi, geo[0], geo[1], ds.RasterXSize, True),
+            index(top, geo[3], geo[5], ds.RasterYSize, False),
+            index(bottom, geo[3], geo[5], ds.RasterYSize, True))
+
+
+def check_geometry(geom):
+    from osgeo import ogr
+
+    require(geom is not None and geom.GetGeometryType() in (ogr.wkbPolygon, ogr.wkbMultiPolygon)
+            and not geom.IsEmpty(), 'ZONE_GEOMETRY', 'Each zone must be a nonempty 2D polygon or multipolygon')
+    parts = [geom] if geom.GetGeometryType() == ogr.wkbPolygon else [geom.GetGeometryRef(i) for i in range(geom.GetGeometryCount())]
+    for part in parts:
+        for i in range(part.GetGeometryCount()):
+            ring = part.GetGeometryRef(i)
+            for x, y in ring.GetPoints():
+                require(math.isfinite(x) and math.isfinite(y), 'ZONE_GEOMETRY', 'Zone coordinates must be finite')
+    require(geom.IsValid(), 'ZONE_GEOMETRY', 'Repair invalid zone geometry before analysis')
+
+
+def zone_rows(ds, bands, zones, args, limits, geo, xsr, area):
+    from osgeo import ogr, osr
+    import numpy as np
+
+    layer = zones.GetLayerByName(args['zoneLayer'])
+    require(layer is not None and layer.GetName() == args['zoneLayer'], 'ZONE_LAYER', 'Named zone layer does not exist')
+    zsr = layer.GetSpatialRef()
+    require(zsr is not None, 'CRS_MISMATCH', 'Zones must declare the raster CRS')
+    xsr.SetAxisMappingStrategy(osr.OAMS_TRADITIONAL_GIS_ORDER)
+    zsr = zsr.Clone()
+    zsr.SetAxisMappingStrategy(osr.OAMS_TRADITIONAL_GIS_ORDER)
+    require(xsr.IsSame(zsr), 'CRS_MISMATCH', 'Reproject the zones explicitly to the raster CRS')
+    definition = layer.GetLayerDefn()
+    field = definition.GetFieldIndex(args['zoneIdField'])
+    require(field >= 0 and definition.GetFieldDefn(field).GetName() == args['zoneIdField']
+            and definition.GetFieldDefn(field).GetType() in (ogr.OFTString, ogr.OFTInteger, ogr.OFTInteger64),
+            'ZONE_ID', 'Use a named text or integer zone ID field')
+    comparisons = 0
+    seen = set()
+    for feature in layer:
+        require(len(seen) < limits['maxZones'], 'RESOURCE_LIMIT', 'Feature count exceeds maxZones')
+        zone_id = feature.GetFieldAsString(field) if feature.IsFieldSetAndNotNull(field) else ''
+        require(zone_id.strip() and len(zone_id.encode('utf-8')) <= 512 and zone_id not in seen,
+                'ZONE_ID', 'Zone IDs must be unique, nonblank and at most 512 UTF-8 bytes')
+        seen.add(zone_id)
+        geom = feature.GetGeometryRef()
+        check_geometry(geom)
+        x0, x1, y0, y1 = window(ds, geo, geom.GetEnvelope())
+        comparisons += (x1 - x0) * (y1 - y0) * len(bands)
+        require(comparisons <= limits['maxComparisons'], 'RESOURCE_LIMIT', 'Candidate pixel-band comparisons exceed maxComparisons')
+        moments = [Moments() for _ in bands]
+        weights = [Total() for _ in bands]
+        if x1 > x0 and y1 > y0:
+            for y in range(y0, y1):
+                top, bottom = geo[3] + y * geo[5], geo[3] + (y + 1) * geo[5]
+                for x in range(x0, x1, WINDOW_CELLS):
+                    width = min(WINDOW_CELLS, x1 - x)
+                    coverage = np.zeros(width, dtype='float64')
+                    for offset in range(width):
+                        col = x + offset
+                        left, right = geo[0] + col * geo[1], geo[0] + (col + 1) * geo[1]
+                        pixel = polygon(left, right, bottom, top)
+                        part = geom.Intersection(pixel)
+                        require(part is not None, 'ZONE_GEOMETRY', 'GEOS could not intersect a pixel and zone')
+                        # Intersections can include line/point contacts, which contribute zero area.
+                        fraction = part.GetArea() / pixel.GetArea() if part.GetDimension() == 2 else 0.0
+                        require(math.isfinite(fraction) and 0 <= fraction <= 1, 'NUMERIC_RANGE', 'Coverage is outside [0, 1]')
+                        coverage[offset] = fraction
+                    for i, band in enumerate(bands):
+                        data, valid = values(band, x, y, width, 1)
+                        include = valid[0] & (coverage > 0)
+                        w = coverage[include]
+                        weights[i].add(math.fsum(w))
+                        moments[i].add(data[0, include], w)
+        for band, acc, weight in zip(bands, moments, weights):
+            weight = weight.result()
+            valid_area = weight * area
+            require(math.isfinite(valid_area), 'NUMERIC_RANGE', 'Valid area exceeds finite Float64 range')
+            yield {'zoneId': zone_id, 'band': band.GetBand(), 'count': acc.count, 'weightedCount': weight,
+                   'validArea': valid_area, **acc.fields(weight)}
+
+
+def encode(value):
+    return json.dumps(value, ensure_ascii=True, allow_nan=False, separators=(',', ':')).encode('ascii')
+
+
+def execute(job):
+    from osgeo import gdal, ogr, osr
+
+    tool, args, limits = job['tool'], job['args'], job['limits']
+    raster_path, zones_path, output = request_paths(tool, args)
+    temp = Path.cwd()
+    with ExitStack() as stack:
+        root = workspace(job['root'], job['trustedRoots'], stack)
+        directory, leaf = parent(root, output, stack)
+        require(not exists(directory, leaf), 'OUTPUT_EXISTS', 'Choose a new output file name')
+        raster = Snapshot(root, raster_path, temp / 'raster.tif', limits['maxFileBytes'])
+        ds = stack.enter_context(open_local(raster.destination, 'GTiff', gdal.OF_RASTER))
+        bands = bands_of(ds, args['bands'], limits)
+        backend = {'name': 'GDAL' if zones_path is None else 'GDAL/OGR GEOS', 'gdalVersion': gdal.VersionInfo('RELEASE_NAME'),
+                   'geosVersion': None, 'projVersion': '.'.join(map(str, (osr.GetPROJVersionMajor(), osr.GetPROJVersionMinor(), osr.GetPROJVersionMicro())))}
+        zones = None
+        if zones_path is None:
+            rows = band_rows(ds, bands)
+        else:
+            require(ogr.GetGEOSVersionMajor() > 0, 'BACKEND_UNAVAILABLE', 'GDAL must have GEOS support')
+            backend['geosVersion'] = '.'.join(map(str, (ogr.GetGEOSVersionMajor(), ogr.GetGEOSVersionMinor(), ogr.GetGEOSVersionMicro())))
+            geo, xsr, area = grid(ds)
+            zones = Snapshot(root, zones_path, temp / 'zones.gpkg', limits['maxFileBytes'])
+            dataset = stack.enter_context(open_local(zones.destination, 'GPKG', gdal.OF_VECTOR))
+            rows = zone_rows(ds, bands, dataset, args, limits, geo, xsr, area)
+
+        results, size = [], 0
+        for row in rows:
+            size += len(encode(row)) + 1
+            require(size <= limits['maxOutputBytes'], 'OUTPUT_LIMIT', 'Result exceeds maxOutputBytes')
+            results.append(row)
+        if zones is not None:
+            band_order = {band: i for i, band in enumerate(args['bands'])}
+            results.sort(key=lambda row: (row['zoneId'], band_order[row['band']]))
+        report = {'success': True, 'tool': tool, **job['context'], 'plugin': 'gis-raster-statistics',
+                  'pluginVersion': '1.0.0', 'scienceStatus': 'EXPLORATORY_ONLY', 'backend': backend,
+                  'source': raster.receipt, 'zones': zones.receipt if zones else None, 'results': results}
+        artifact = encode({**report, 'parameters': args}) + b'\n'
+        sha = hashlib.sha256(artifact).hexdigest()
+        receipt = encode({**report, 'output': {'path': output, 'sha256': sha, 'sizeBytes': len(artifact)}})
+        require(max(len(artifact), len(receipt) + 1) <= limits['maxOutputBytes'], 'OUTPUT_LIMIT', 'Receipt or artifact exceeds maxOutputBytes')
+        raster.verify(root)
+        if zones is not None:
+            zones.verify(root)
+
+        def verify_destination(expected=None):
+            with ExitStack() as check:
+                actual_root = workspace(job['root'], job['trustedRoots'], check)
+                actual, name = parent(actual_root, output, check)
+                require(os.path.samestat(os.fstat(directory), os.fstat(actual)), 'OUTPUT_CHANGED', 'Output directory moved during analysis')
+                if expected is not None:
+                    require(identity(os.stat(name, dir_fd=actual, follow_symlinks=False)) == expected,
+                            'OUTPUT_CHANGED', 'Published path no longer refers to the verified artifact')
+
+        verify_destination()
+        published = publish(directory, leaf, artifact, sha)
+        verify_destination(published)
+        return receipt
+
+
+def main():
+    try:
+        require(len(sys.argv) == 3 and sys.argv[1] == '--job', 'CONTRACT', 'Expected a private host job file')
+        with open(sys.argv[2], encoding='utf-8') as stream:
+            job = json.load(stream)
+        limits = job['limits']
+        locale.setlocale(locale.LC_ALL, 'C')
+        resource.setrlimit(resource.RLIMIT_AS, (limits['memoryBytes'],) * 2)
+        file_limit = max(limits['maxFileBytes'], limits['maxOutputBytes'])
+        resource.setrlimit(resource.RLIMIT_FSIZE, (file_limit,) * 2)
+        try:
+            deny_network()
+            from osgeo import gdal, ogr
+            import numpy
+        except (ImportError, OSError, RuntimeError) as error:
+            raise Refusal('BACKEND_UNAVAILABLE', 'Configure system Python with GDAL, NumPy and libseccomp') from error
+        gdal.UseExceptions()
+        ogr.UseExceptions()
+        for key, value in {'GDAL_DRIVER_PATH': 'disable', 'GDAL_PYTHON_DRIVER_PATH': 'disable',
+                           'GDAL_PAM_ENABLED': 'NO', 'GDAL_DISABLE_READDIR_ON_OPEN': 'EMPTY_DIR',
+                           'GEOREF_SOURCES': 'INTERNAL', 'GTIFF_SRS_SOURCE': 'GEOKEYS',
+                           'PROJ_NETWORK': 'OFF', 'OGR_SQLITE_LOAD_EXTENSIONS': '',
+                           'OGR_SQLITE_USE_OGR_VFS': 'NO', 'GDAL_NUM_THREADS': '1'}.items():
+            gdal.SetConfigOption(key, value)
+        gdal.SetCacheMax(16 << 20)
+        result = execute(job)
+    except Refusal as error:
+        result = encode({'success': False, 'code': error.code, 'message': str(error)})
+    except (OverflowError, FloatingPointError):
+        result = encode({'success': False, 'code': 'NUMERIC_RANGE', 'message': 'Statistic exceeds finite Float64 range'})
+    except MemoryError:
+        result = encode({'success': False, 'code': 'RESOURCE_LIMIT', 'message': 'Worker memory limit exceeded'})
+    except FileNotFoundError:
+        result = encode({'success': False, 'code': 'NOT_FOUND', 'message': 'An input or output parent does not exist'})
+    except PermissionError:
+        result = encode({'success': False, 'code': 'PERMISSION', 'message': 'Access or atomic publication was denied'})
+    except (OSError, RuntimeError, ValueError):
+        result = encode({'success': False, 'code': 'STATISTICS_FAILED', 'message': 'GDAL or file operation failed; inspect destination before retrying'})
+    sys.stdout.buffer.write(result + b'\n')
+
+
+if __name__ == '__main__':
+    main()
