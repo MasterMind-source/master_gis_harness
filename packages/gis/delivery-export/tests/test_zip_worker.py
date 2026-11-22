@@ -59,3 +59,27 @@ class ZipWorkerTest(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('source SHA-256 mismatch', result.stderr)
         self.assertEqual(result.stdout, '')
+
+class MultiZipWorkerTest(ZipWorkerTest):
+    def test_png_multi_has_fixed_order_and_all_receipts(self):
+        entries = [
+            ('map/map.png', PNG),
+            ('data/zones.gpkg', b'SQLite format 3\0' + b'x' * 100),
+            ('data/zonal-statistics.json', b'{"values":[1]}'),
+            ('map/style.json', b'{"schemaVersion":1}'),
+        ]
+        manifest = '{}'
+        request = {'mode': 'png-multi', 'entries': [
+            {'packagePath': path, 'payload': base64.b64encode(data).decode(),
+             'sha256': hashlib.sha256(data).hexdigest(), 'sizeBytes': len(data)}
+            for path, data in entries], 'manifest': manifest}
+        result = subprocess.run([sys.executable, '-I', '-B', str(WORKER)], input=json.dumps(request), capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        archive = zipfile.ZipFile(io.BytesIO(bytes.fromhex(json.loads(result.stdout)['zip'])))
+        self.assertEqual(archive.namelist(), ['map/map.png', 'data/zones.gpkg', 'data/zonal-statistics.json', 'map/style.json', 'manifest.json'])
+
+    def test_png_multi_rejects_missing_style(self):
+        request = {'mode': 'png-multi', 'entries': [{'packagePath': 'map/map.png', 'payload': base64.b64encode(PNG).decode(), 'sha256': hashlib.sha256(PNG).hexdigest()}], 'manifest': '{}'}
+        result = subprocess.run([sys.executable, '-I', '-B', str(WORKER)], input=json.dumps(request), capture_output=True, text=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('unexpected payload member set', result.stderr)
