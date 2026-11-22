@@ -3,8 +3,11 @@ import type { Context } from '@deepseek-ai/cordis'
 import schema from '@deepseek-ai/schemastery'
 import { z } from 'zod'
 import { createHash } from 'node:crypto'
-import { lstat, realpath } from 'node:fs/promises'
+import { constants as fsConstants, type BigIntStats } from 'node:fs'
+import { lstat, open, realpath } from 'node:fs/promises'
 import { isAbsolute, join, relative, sep } from 'node:path'
+import { pipeline } from 'node:stream/promises'
+import { constants as zstdConstants, createZstdDecompress } from 'node:zlib'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 import type { ParameterSchemaSpec } from '@deepseek-ai/dsh-tools'
 import { HarnessError } from '@deepseek-ai/dsh-llm'
@@ -66,6 +69,79 @@ class ProjectError extends HarnessError {
 }
 function fail(code: string): never { throw new ProjectError(code) }
 function check(signal: AbortSignal) { if (signal.aborted) fail('CANCELLED') }
+const RANGE_BYTES = 64 * 1024
+
+function sameFile(a: BigIntStats, b: BigIntStats) {
+  return b.isFile() && a.dev === b.dev && a.ino === b.ino && a.size === b.size && a.mtimeNs === b.mtimeNs && a.ctimeNs === b.ctimeNs
+}
+
+// Node may ignore a second frame in one write or accept a torn final frame.
+// Write at most one block at a time to bound output per transform call, even for RLE.
+function* zstdChunks(bytes: Buffer, signal: AbortSignal) {
+  let end = 0
+  while (end < bytes.length) {
+    check(signal)
+    const start = end
+    if (end + 5 > bytes.length || bytes.readUInt32LE(end) !== 0xfd2fb528) fail('CORRUPT_SESSION')
+    const descriptor = bytes.readUInt8(end + 4)
+    if (descriptor & 0x18) fail('CORRUPT_SESSION')
+    const singleSegment = (descriptor & 0x20) !== 0
+    const dictionary = descriptor & 3
+    const sizeFlag = descriptor >>> 6
+    end += 5 + (singleSegment ? 0 : 1) + (dictionary === 3 ? 4 : dictionary) + (sizeFlag ? 1 << sizeFlag : Number(singleSegment))
+    if (end > bytes.length) fail('CORRUPT_SESSION')
+    yield bytes.subarray(start, end)
+    for (;;) {
+      check(signal)
+      const blockStart = end
+      if (end + 3 > bytes.length) fail('CORRUPT_SESSION')
+      const block = bytes.readUIntLE(end, 3)
+      const type = (block >>> 1) & 3
+      const size = block >>> 3
+      const last = (block & 1) !== 0
+      if (type === 3 || size > 128 * 1024) fail('CORRUPT_SESSION')
+      end += 3 + (type === 1 ? 1 : size) + (last && (descriptor & 4) ? 4 : 0)
+      if (end > bytes.length) fail('CORRUPT_SESSION')
+      yield bytes.subarray(blockStart, end)
+      if (last) break
+    }
+  }
+}
+
+async function preflightZstd(path: string, physical: BigIntStats, limit: number, signal: AbortSignal) {
+  const handle = await open(path, fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW | fsConstants.O_NONBLOCK)
+  let bytes: Buffer
+  try {
+    if (!sameFile(physical, await handle.stat({ bigint: true }))) fail('SOURCE_CHANGED')
+    bytes = Buffer.alloc(Number(physical.size))
+    for (let offset = 0; offset < bytes.length;) {
+      check(signal)
+      const { bytesRead } = await handle.read(bytes, offset, Math.min(RANGE_BYTES, bytes.length - offset), offset)
+      if (bytesRead === 0) fail('SOURCE_CHANGED')
+      offset += bytesRead
+    }
+    if (!sameFile(physical, await handle.stat({ bigint: true }))) fail('SOURCE_CHANGED')
+  } finally { await handle.close() }
+
+  check(signal)
+  try {
+    // Cap the decoder window at 16 MiB, the largest admitted Session byte budget.
+    const decoder = createZstdDecompress({ chunkSize: RANGE_BYTES, params: { [zstdConstants.ZSTD_d_windowLogMax]: 24 } })
+    await pipeline(zstdChunks(bytes, signal), decoder, async (output) => {
+      let decodedBytes = 0
+      for await (const chunk of output) {
+        check(signal)
+        decodedBytes += chunk.byteLength
+        if (decodedBytes > limit) fail('SESSION_LIMIT')
+      }
+    }, { signal })
+  } catch (error) {
+    check(signal)
+    if (error instanceof ProjectError) throw error
+    fail('CORRUPT_SESSION')
+  }
+}
+
 function inside(root: string, path: string) { const r = relative(root, path); return r === '' || (!r.startsWith(`..${sep}`) && r !== '..' && !isAbsolute(r)) }
 function object(value: unknown): value is Record<string, unknown> { return value !== null && typeof value === 'object' && !Array.isArray(value) }
 function pointer(value: unknown, path: string): unknown {
@@ -138,19 +214,32 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     if (live) await ctx.sessions.flush(live)
     const info = await ctx.sessionPersistence.stat(sid, { signal })
     if (!info) fail('UNKNOWN_SESSION')
-    if (!info.location || info.location.kind !== 'jsonl' || !info.location.path.endsWith('.jsonl')) fail('UNBOUNDED_ENCODING')
+    if (!info.location || info.location.kind !== 'jsonl') fail('UNBOUNDED_ENCODING')
+    const path = info.location.path
+    const compressed = path.endsWith('.jsonl.zstd')
+    if (!compressed && !path.endsWith('.jsonl')) fail('UNBOUNDED_ENCODING')
+    if (info.header.id !== sid || !info.header.cwd) fail('UNAUTHORIZED')
+    const root = await rootFor(grant, info.header.cwd, signal)
     if (info.sizeBytes === undefined || info.sizeBytes > config.maxSessionBytes || (info.eventCount !== undefined && info.eventCount > config.maxEvents)) fail('SESSION_LIMIT')
+    const physical = await lstat(path, { bigint: true })
+    if (!physical.isFile() || physical.size !== BigInt(info.sizeBytes)) fail('SOURCE_CHANGED')
+    const assertSource = async () => {
+      const current = await ctx.sessionPersistence.stat(sid, { signal })
+      const disk = await lstat(path, { bigint: true })
+      check(signal)
+      if (!current || current.revision !== info.revision || current.location?.kind !== 'jsonl' || current.location.path !== path || current.sizeBytes !== info.sizeBytes || !sameFile(physical, disk)) fail('SOURCE_CHANGED')
+    }
+    if (compressed) await preflightZstd(path, physical, config.maxSessionBytes, signal)
+    await assertSource()
     const handle = await ctx.sessionPersistence.open(sid, 'read', { signal })
     try {
-      const header = handle.header
-      if (!header.cwd) fail('UNAUTHORIZED')
-      await rootFor(grant, header.cwd, signal)
+      if (handle.id !== sid || handle.header.id !== sid || handle.header.cwd !== root) fail('SOURCE_CHANGED')
+      await rootFor(grant, root, signal)
+      check(signal)
       const page = await handle.read(SessionLogOffset(0), config.maxEvents + 1, { signal })
       if (page.events.length > config.maxEvents || Buffer.byteLength(JSON.stringify(page.events)) > config.maxSessionBytes) fail('SESSION_LIMIT')
-      check(signal)
-      const after = await ctx.sessionPersistence.stat(sid, { signal })
-      if (!after || after.revision !== info.revision) fail('SOURCE_CHANGED')
-      return { root: header.cwd, events: page.events }
+      await assertSource()
+      return { root, events: page.events }
     } finally { await handle.close() }
   }
   async function recorded(grant: Grant, link: Pick<Link, 'sessionId' | 'callId' | 'kind' | 'pointer'>, signal: AbortSignal): Promise<Link> {
@@ -176,11 +265,8 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     if (ref.version !== undefined && (typeof ref.version !== 'string' || ref.version.length > 512)) fail('INVALID_LINK')
     return { ...link, path: ref.path, hash: typeof ref.sha256 === 'string' ? ref.sha256 : null, version: typeof ref.version === 'string' ? ref.version : null }
   }
-  async function safePath(grant: Grant, sid: string, path: string, signal: AbortSignal) {
-    authorizeSession(grant, sid)
-    const info = await ctx.sessionPersistence.stat(SessionId(sid), { signal })
-    if (!info?.header.cwd) fail('UNKNOWN_SESSION')
-    const root = await rootFor(grant, info.header.cwd, signal)
+  async function safePath(grant: Grant, root: string, path: string, signal: AbortSignal) {
+    await rootFor(grant, root, signal)
     const full = isAbsolute(path) ? path : join(root, path)
     if (path.includes('\0') || path.includes('\\') || path.split('/').includes('..') || !inside(root, full)) fail('UNAUTHORIZED')
     let current = root
@@ -198,22 +284,38 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     if (key(actual) !== key(link)) return 'stale'
     if (link.kind === 'result') return 'available'
     if (!link.path) fail('INVALID_LINK')
-    const path = await safePath(grant, link.sessionId, link.path, signal)
+    const info = await ctx.sessionPersistence.stat(SessionId(link.sessionId), { signal })
+    if (!info?.header.cwd || info.header.id !== link.sessionId) fail('UNKNOWN_SESSION')
+    const path = await safePath(grant, info.header.cwd, link.path, signal)
     if (path.missing) return 'missing'
     const scope = { sessionId: SessionId(link.sessionId), workspaceRoot: path.root }
-    await safePath(grant, link.sessionId, link.path, signal)
     const stat = await ctx.workspaceFiles.stat(scope, path.full, signal)
+    check(signal)
     if (stat.absolutePath !== path.full) fail('UNAUTHORIZED')
     if (link.version !== null && link.version !== stat.version) return 'stale'
     if (!link.hash) return 'unverified'
-    if (stat.bytes === undefined || stat.bytes > config.maxFileBytes) return 'unknown'
-    await safePath(grant, link.sessionId, link.path, signal)
-    const bytes = await ctx.workspaceFiles.readBytes(scope, path.full, { range: { offset: 0, length: config.maxFileBytes } }, signal)
-    if (bytes.absolutePath !== path.full || bytes.data.byteLength > config.maxFileBytes || !bytes.eof) fail('FILE_LIMIT')
-    await safePath(grant, link.sessionId, link.path, signal)
+    const size = stat.bytes
+    if (size === undefined || !Number.isSafeInteger(size) || size < 0 || size > config.maxFileBytes) return 'unknown'
+    const hash = createHash('sha256')
+    for (let offset = 0;;) {
+      if ((await safePath(grant, path.root, link.path, signal)).missing) return 'stale'
+      check(signal)
+      const expected = Math.min(RANGE_BYTES, size - offset)
+      const bytes = await ctx.workspaceFiles.readBytes(scope, path.full, { range: { offset, length: Math.max(1, expected) } }, signal)
+      check(signal)
+      if (bytes.absolutePath !== path.full) fail('UNAUTHORIZED')
+      if (bytes.version !== stat.version || bytes.bytes !== size) return 'stale'
+      if (bytes.offset !== offset || bytes.data.byteLength !== expected || bytes.eof !== (offset + expected === size)) fail('FILE_LIMIT')
+      hash.update(bytes.data)
+      offset += expected
+      if (bytes.eof) break
+    }
+    if ((await safePath(grant, path.root, link.path, signal)).missing) return 'stale'
     const after = await ctx.workspaceFiles.stat(scope, path.full, signal)
-    if (stat.version !== bytes.version || bytes.version !== after.version) return 'stale'
-    return createHash('sha256').update(bytes.data).digest('hex') === link.hash ? 'available' : 'stale'
+    check(signal)
+    if (after.absolutePath !== path.full) fail('UNAUTHORIZED')
+    if (stat.version !== after.version || size !== after.bytes) return 'stale'
+    return hash.digest('hex') === link.hash ? 'available' : 'stale'
   }
   function bounded<T>(value: T): T {
     const text = JSON.stringify(value)
@@ -236,6 +338,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
           const grant = grantFor(exec)
           try { return bounded(await run(args, exec, grant)) }
           catch (error) {
+            check(exec.signal)
             if (error instanceof ProjectError) throw error
             if (error instanceof SessionPersistenceNotFoundError) fail('UNKNOWN_SESSION')
             if (error instanceof SessionPersistenceCorruptionError) fail('CORRUPT_SESSION')

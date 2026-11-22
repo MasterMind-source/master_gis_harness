@@ -6,25 +6,28 @@ import Include from '@deepseek-ai/cordis-plugin-include'
 import { createToolResultMessage, createMessage } from '@deepseek-ai/dsh-llm'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import { createHash } from 'node:crypto'
-import { readFile,writeFile,mkdir,rm,symlink,rename } from 'node:fs/promises'
+import { readFile,writeFile,mkdir,rm,symlink,rename,appendFile } from 'node:fs/promises'
+import { constants, zstdCompressSync } from 'node:zlib'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import * as Plugin from '../../lib/index.js'
 
 const expectedOutputs=JSON.parse(await readFile(new URL('../expected/states.json',import.meta.url),'utf8'))
-const [root,phase]=process.argv.slice(2), data=join(root,'data'),state=join(root,'state')
+const [root,phase,compression]=process.argv.slice(2), data=join(root,'data'),state=join(root,'state')
 const sid=SessionId('project-source-one'),second=SessionId('project-source-two')
 const digest=x=>createHash('sha256').update(x).digest('hex')
-const options={roots:{data},grants:[{initiator:sid,sessions:[sid,second],workspaces:[],roots:['data']}],maxResultBytes:32768,maxSessionBytes:4194304,maxEvents:2000,maxFileBytes:1048576,maxAssociations:32,maxProjects:16,pageSize:2}
+const artifact=Buffer.alloc(2*1024*1024+19,0x51)
+artifact[0]=0x50;artifact[65536]=0x4b;artifact[artifact.length-1]=0x47
+const options={roots:{data},grants:[{initiator:sid,sessions:[sid,second],workspaces:[],roots:['data']}],maxResultBytes:32768,maxSessionBytes:4194304,maxEvents:2000,maxFileBytes:16777216,maxAssociations:32,maxProjects:16,pageSize:2}
 await symlink(new URL('../../node_modules',import.meta.url).pathname,join(root,'node_modules')).catch(e=>{if(e.code!=='EEXIST')throw e})
 const ctx=new Context();ctx.baseUrl=pathToFileURL(root).href+'/'
 const configPath=join(root,'cordis.yml')
 const rows=[
  ['sessions','@deepseek-ai/dsh-session'],['prompt','@deepseek-ai/dsh-system-prompt'],['tools','@deepseek-ai/dsh-tools'],['native','@deepseek-ai/dsh-tool-executor-native'],
  ['storage','@deepseek-ai/dsh-storage'],['json','@deepseek-ai/dsh-storage-json',{root:state}],['domain','@deepseek-ai/dsh-storage-domain',{backend:'json'}],
- ['persistence','@deepseek-ai/dsh-session-persistence-jsonl',{root:join(root,'sessions'),compression:'none'}],['workspace','@deepseek-ai/dsh-workspace'],
+ ['persistence','@deepseek-ai/dsh-session-persistence-jsonl',{root:join(root,'sessions'),...(compression==='none'?{compression}:{})}],['workspace','@deepseek-ai/dsh-workspace'],
  ['projections','@deepseek-ai/dsh-session-projection'],['typert','@deepseek-ai/dsh-typert-registry'],['fs','@deepseek-ai/dsh-fs-local',{cwd:data} ],['policy','@deepseek-ai/dsh-sandbox-policy',{workspaceRoot:data,mode:'read-only'}],
- ['files','@deepseek-ai/dsh-api-workspace-files',{maxBytes:1048576,maxFileBytes:1048576,maxLines:100,maxEntries:100}],
+ ['files','@deepseek-ai/dsh-api-workspace-files'],
 ]
 await writeFile(configPath,rows.map(([id,name,config])=>`- id: ${id}\n  name: '${name}'${config?'\n  config: '+JSON.stringify(config):''}`).join('\n')+'\n')
 let fiber
@@ -37,12 +40,12 @@ try {
  if(phase==='seed') {
   one=ctx.sessions.create(sid,{meta:{cwd:data}} );two=ctx.sessions.create(second,{meta:{cwd:data}} )
   for(const session of [one,two]) {await ctx.sessionPersistence.create(session.header)}
-  await writeFile(join(data,'input.gpkg'),'existing dataset');await writeFile(join(data,'map.qgz'),'existing qgz artifact');await writeFile(join(data,'unverified.txt'),'no hash')
+  await writeFile(join(data,'input.gpkg'),'existing dataset');await writeFile(join(data,'map.qgz'),artifact);await writeFile(join(data,'unverified.txt'),'no hash')
   for(const [session,name] of [[one,'source.call'],[two,'other.call']]) {
    session.append('turn/start',{turn:1});session.append('step/start',{turn:1,step:1})
    session.append('assistant/message',{turn:1,step:1,stream:[],message:createMessage({role:'assistant',source:{kind:'model',provider:'fixture',model:'fixture'},content:[{type:'tool-call',id:name,name:'fixture.producer',arguments:'{}'}]})},{surfaceOp:'append'})
    session.append('tool/call',{turn:1,step:1,callId:name,name:'fixture.producer',arguments:'{}'})
-   const value={success:true,tool:'fixture.producer',sessionId:session.id,callId:name,input:{path:'input.gpkg',sha256:digest('existing dataset')},output:{path:'map.qgz',sha256:digest('existing qgz artifact')},unverified:{path:'unverified.txt'},escape:{path:'../private'},link:{path:'alias/map.qgz'},versioned:{path:'map.qgz',sha256:digest('existing qgz artifact'),version:'old-version'}}
+   const value={success:true,tool:'fixture.producer',sessionId:session.id,callId:name,input:{path:'input.gpkg',sha256:digest('existing dataset')},output:{path:'map.qgz',sha256:digest(artifact)},unverified:{path:'unverified.txt'},escape:{path:'../private'},link:{path:'alias/map.qgz'},versioned:{path:'map.qgz',sha256:digest(artifact),version:'old-version'}}
    session.append('tool/result',{turn:1,step:1,message:createToolResultMessage({callId:name,content:[{type:'text',text:JSON.stringify(value)}],isError:false})},{surfaceOp:'append'})
    session.append('step/end',{turn:1,step:1});session.append('turn/end',{turn:1,reason:{kind:'completed'}})
    await ctx.sessions.flush(session)
@@ -58,6 +61,7 @@ try {
  const sourceBefore=await ctx.sessionPersistence.open(sid,'read');let originalEvents;try{originalEvents=(await sourceBefore.read()).events}finally{await sourceBefore.close()}
  const agent={id:one.id,session:one}
  const logBefore=await ctx.sessionPersistence.stat(sid)
+ assert.ok(logBefore.location.path.endsWith(compression==='none'?'.jsonl':'.jsonl.zstd'))
  let ordinal=0
  async function call(name,args,signal=new AbortController().signal,caller=agent) {return (await ctx.tools.execute({calls:[{type:'tool-call',id:`test-${++ordinal}`,name,arguments:JSON.stringify(args)}],agent:caller,signal})).results[0].result}
  async function ok(name,args){const r=await call(name,args);assert.equal(r.isError,false,JSON.stringify(r));return r.value}
@@ -68,7 +72,20 @@ try {
   await ok('project.session',{...base,session:sid,action:'attach'});await ok('project.session',{...base,session:second,action:'attach'})
   assert.equal((await ok('project.update',{...base,description:'durable metadata',revision:0})).revision,1)
   const requests=[['dataset','/input',sid,'source.call'],['artifact','/output',second,'other.call'],['result','',second,'other.call'],['artifact','/unverified',sid,'source.call'],['artifact','/versioned',sid,'source.call']]
-  for(const [kind,pointer,session,callId] of requests) await ok('project.associate',{...base,session,call:callId,kind,pointer})
+  for(const [i,[kind,pointer,session,callId]] of requests.entries()) {
+   assert.equal((await ok('project.associate',{...base,session,call:callId,kind,pointer})).state,expectedOutputs.recover[i])
+  }
+  const readBytes=ctx.workspaceFiles.readBytes
+  const cancelRead=new AbortController()
+  let ranges=0
+  ctx.workspaceFiles.readBytes=async function(scope,path,options,signal) {
+   assert.ok(options.range.length<=65536)
+   const reply=await readBytes.call(this,scope,path,options,signal)
+   if (++ranges===2) cancelRead.abort()
+   return reply
+  }
+  try { assert.equal((await call('project.query',base,cancelRead.signal)).isError,true);assert.equal(ranges,2) }
+  finally {ctx.workspaceFiles.readBytes=readBytes}
   await denied('project.update',{...base,description:'你'.repeat(1024),revision:6},'INPUT')
   await denied('project.query',{...base,offset:-1},'INPUT')
   await denied('project.create',{root:'/etc',title:'no'},'UNAUTHORIZED')
@@ -99,6 +116,23 @@ try {
   await fiber.dispose();assert.equal(ctx.tools.schemas().filter(t=>t.name.startsWith('project.')).length,0)
   const mounted=ctx.loader.resolve(await ctx.loader.create({id:'project',name:new URL('../../lib/index.js',import.meta.url).href,config:options}));await ctx.loader.await();fiber=mounted.fiber;assert.ok(fiber);await fiber.await();assert.equal(ctx.tools.schemas().filter(t=>t.name.startsWith('project.')).length,5)
  } else if(phase==='limits') {
+  if (compression==='default') {
+   const source=(await ctx.sessionPersistence.stat(second)).location.path
+   const original=await readFile(source)
+   const frame=zstdCompressSync(Buffer.alloc(options.maxSessionBytes,0x61),{params:{[constants.ZSTD_c_checksumFlag]:1}})
+   const request={...base,session:second,action:'attach'}
+   try {
+    assert.ok(original.length+frame.length<options.maxSessionBytes)
+    await appendFile(source,frame)
+    await denied('project.session',request,'GIS_PROJECT_SESSION_LIMIT')
+    await writeFile(source,Buffer.concat([original,frame.subarray(0,-1)]))
+    await denied('project.session',request,'GIS_PROJECT_CORRUPT_SESSION')
+    const corrupt=zstdCompressSync(Buffer.from('{}\n'),{params:{[constants.ZSTD_c_checksumFlag]:1}})
+    corrupt[corrupt.length-1]^=1
+    await writeFile(source,Buffer.concat([original,corrupt]))
+    await denied('project.session',request,'GIS_PROJECT_CORRUPT_SESSION')
+   } finally {await writeFile(source,original)}
+  }
   await fiber.dispose()
   for(const [field,value,tool,args,code] of [
    ['maxSessionBytes',1,'project.query',base,'SESSION_LIMIT'],
