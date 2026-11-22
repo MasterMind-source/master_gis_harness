@@ -147,7 +147,7 @@ test('authorized distinct Sessions cannot share records or cursors; query and Se
   try { await queryBound.service.refreshPreview('a.tif',queryBound.exec);await queryBound.service.refreshPreview('b.tif',queryBound.exec)
    await assert.rejects(queryBound.service.query({limit:1},queryBound.exec),{code:'LIMIT_EXCEEDED'})
   } finally { await queryBound.cleanup() }
-  const sessionBound=await setup({maxQueryHashBytes:1048576,maxSessionHashBytes:6*fixtureBytes-1,maxSourceBytes:1048576})
+  const sessionBound=await setup({maxQueryHashBytes:2*fixtureBytes,maxSessionHashBytes:6*fixtureBytes-1,maxSourceBytes:1048576})
   try { await sessionBound.service.refreshPreview('a.tif',sessionBound.exec);await sessionBound.service.refreshPreview('b.tif',sessionBound.exec)
    await assert.rejects(sessionBound.service.query({limit:1},sessionBound.exec),{code:'LIMIT_EXCEEDED'})
   } finally { await sessionBound.cleanup() }
