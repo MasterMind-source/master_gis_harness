@@ -1,0 +1,239 @@
+"""Produce a bounded fixed thematic map from a raster and optional overlay."""
+from contextlib import ExitStack
+import hashlib, json, math, os, re, resource, sys
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from files import Refusal, Snapshot, exists, identity, png_leaf, publish, relative, require, workspace
+from runtime import deny_network
+
+TOOL = 'map.produce'
+WIDTH, HEIGHT = 1260, 840
+LEGEND_TITLE = 'Raster classes'
+
+
+def unique_object(pairs):
+    result = dict(pairs)
+    require(len(result) == len(pairs), 'STYLE', 'Duplicate JSON member')
+    return result
+
+
+def nonfinite(_value):
+    raise Refusal('STYLE', 'JSON contains a nonfinite constant')
+
+
+def read_style(snapshot):
+    try:
+        with snapshot.destination.open('r', encoding='utf-8') as stream:
+            value = json.load(stream, object_pairs_hook=unique_object, parse_constant=nonfinite)
+    except (ValueError, RecursionError) as error:
+        raise Refusal('STYLE', 'Expected a bounded style JSON object') from error
+    require(isinstance(value, dict) and set(value) == {'schemaVersion', 'breaks', 'labels', 'colors', 'noData'},
+            'STYLE', 'Style must contain schemaVersion, breaks, labels, colors and noData')
+    require(value['schemaVersion'] == 1, 'STYLE', 'Unsupported style schema version')
+    breaks, labels, colors = value['breaks'], value['labels'], value['colors']
+    require(isinstance(breaks, list) and 1 <= len(breaks) <= 4
+            and all(type(v) in (int, float) and math.isfinite(v) for v in breaks)
+            and all(a < b for a, b in zip(breaks, breaks[1:])), 'STYLE', 'Breaks must be finite and increasing')
+    require(isinstance(labels, list) and len(labels) == len(breaks) + 1
+            and all(isinstance(v, str) and 1 <= len(v) <= 40 and v == v.strip() for v in labels),
+            'STYLE', 'Labels must match breaks plus one')
+    require(isinstance(colors, list) and len(colors) == len(labels)
+            and all(isinstance(v, str) and re.fullmatch(r'#[0-9a-fA-F]{6}', v) for v in colors),
+            'STYLE', 'Colors must be #RRGGBB values')
+    no_data = value['noData']
+    require(isinstance(no_data, dict) and set(no_data) == {'label', 'color'}
+            and isinstance(no_data['label'], str) and 1 <= len(no_data['label']) <= 40
+            and re.fullmatch(r'#[0-9a-fA-F]{6}', no_data['color']), 'STYLE', 'Invalid NoData legend entry')
+    require(len({c.lower() for c in colors + [no_data['color']]}) == len(colors) + 1,
+            'STYLE', 'Legend colors must be unique')
+    return {'schemaVersion': 1, 'breaks': list(breaks), 'labels': list(labels),
+            'colors': [c.lower() for c in colors], 'noData': {'label': no_data['label'], 'color': no_data['color'].lower()}}
+
+
+def verify_raster(path):
+    from osgeo import gdal
+    gdal.UseExceptions()
+    ds = gdal.OpenEx(str(path), gdal.OF_RASTER | gdal.OF_READONLY, allowed_drivers=['GTiff'], sibling_files=[])
+    require(ds is not None and ds.GetFileList() == [str(path)] and ds.RasterCount == 1,
+            'DRIVER', 'Expected a self-contained single-band GeoTIFF')
+    require(ds.RasterXSize >= 2 and ds.RasterYSize >= 2 and ds.RasterXSize * ds.RasterYSize <= 4_000_000,
+            'RASTER', 'Raster dimensions are outside the supported domain')
+    srs = ds.GetSpatialRef()
+    require(srs is not None and srs.IsProjected() and srs.GetAuthorityName(None) == 'EPSG'
+            and srs.GetLinearUnits() == 1, 'CRS', 'Use a projected metre CRS with an EPSG code')
+    code = srs.GetAuthorityCode(None)
+    require(code and code != '3857', 'CRS', 'Use a local projected EPSG CRS')
+    band = ds.GetRasterBand(1)
+    require(band.DataType in (gdal.GDT_Byte, gdal.GDT_Int16, gdal.GDT_UInt16, gdal.GDT_Int32, gdal.GDT_Float32, gdal.GDT_Float64),
+            'RASTER', 'Unsupported raster data type')
+    require(band.GetMaskFlags() in (gdal.GMF_ALL_VALID, gdal.GMF_PER_DATASET, gdal.GMF_NODATA),
+            'RASTER', 'Unsupported raster mask')
+    return ds, f'EPSG:{code}', (ds.RasterXSize, ds.RasterYSize)
+
+
+def verify_overlay(path, layer_name, crs_authid):
+    from osgeo import gdal, ogr
+    ds = gdal.OpenEx(str(path), gdal.OF_VECTOR | gdal.OF_READONLY, allowed_drivers=['GPKG'], sibling_files=[])
+    require(ds is not None and ds.GetFileList() == [str(path)], 'DRIVER', 'Expected a self-contained GeoPackage')
+    layer = ds.GetLayerByName(layer_name)
+    require(layer is not None and layer.GetFeatureCount() > 0, 'OVERLAY', 'Overlay layer is missing or empty')
+    srs = layer.GetSpatialRef()
+    require(srs is not None and srs.IsSame(srs), 'OVERLAY', 'Overlay CRS is unavailable')
+    require(layer.GetGeomType() in (ogr.wkbPolygon, ogr.wkbMultiPolygon, ogr.wkbLineString, ogr.wkbMultiLineString,
+                                    ogr.wkbPoint, ogr.wkbMultiPoint), 'OVERLAY', 'Unsupported overlay geometry')
+    require(srs.GetAuthorityCode(None) and f'EPSG:{srs.GetAuthorityCode(None)}' == crs_authid,
+            'CRS', 'Overlay CRS differs from raster CRS')
+
+
+def render(raster_path, overlay_path, overlay_name, style, title, png_path, qgis_prefix, qgis_version):
+    from qgis.PyQt.QtCore import QSize
+    from qgis.PyQt.QtGui import QFont, QColor
+    from qgis.core import (Qgis, QgsColorRampShader, QgsLayoutExporter, QgsLayoutItemLabel, QgsLayoutItemLegend,
+                           QgsLayoutItemMap, QgsLayoutItemScaleBar, QgsLayoutPoint, QgsLayoutSize, QgsLegendRenderer,
+                           QgsLegendStyle, QgsPrintLayout, QgsProject, QgsRasterLayer, QgsRasterShader,
+                           QgsRectangle, QgsSingleBandPseudoColorRenderer, QgsVectorLayer)
+    raster = QgsRasterLayer(str(raster_path), 'Raster', 'gdal')
+    require(raster.isValid() and raster.crs().authid().startswith('EPSG:'), 'RASTER', 'QGIS could not open the raster')
+    provider = raster.dataProvider()
+    stats = provider.bandStatistics(1)
+    minimum, maximum = float(stats.minimumValue), float(stats.maximumValue)
+    require(math.isfinite(minimum) and math.isfinite(maximum) and minimum <= maximum, 'RASTER', 'Raster has no finite values')
+    items = [QgsColorRampShader.ColorRampItem(minimum, QColor(style['colors'][0]), style['labels'][0])]
+    for value, color, label in zip(style['breaks'], style['colors'][1:], style['labels'][1:]):
+        items.append(QgsColorRampShader.ColorRampItem(float(value), QColor(color), label))
+    shader = QgsColorRampShader()
+    shader.setColorRampType(QgsColorRampShader.Discrete)
+    shader.setColorRampItemList(items)
+    raster_shader = QgsRasterShader(); raster_shader.setRasterShaderFunction(shader)
+    raster.setRenderer(QgsSingleBandPseudoColorRenderer(provider, 1, raster_shader))
+
+    overlay = None
+    if overlay_path is not None:
+        overlay = QgsVectorLayer(f'{overlay_path}|layername={overlay_name}', 'Overlay', 'ogr')
+        require(overlay.isValid() and overlay.crs().authid() == raster.crs().authid(), 'OVERLAY', 'QGIS could not load the overlay')
+    project = QgsProject()
+    project.setCrs(raster.crs())
+    project.setEllipsoid('NONE')
+    project.setFileName(str(Path(png_path).with_suffix('.qgz')))
+    project.addMapLayer(raster)
+    if overlay is not None:
+        project.addMapLayer(overlay)
+    layout = QgsPrintLayout(project)
+    layout.initializeDefaults()
+    layout.pageCollection().pages()[0].setPageSize(QgsLayoutSize(210, 140))
+
+    def label(text, y, size, bold=False):
+        item = QgsLayoutItemLabel(layout)
+        item.setText(text)
+        font = QFont('DejaVu Sans', size)
+        font.setBold(bold)
+        item.setFont(font)
+        layout.addLayoutItem(item)
+        item.adjustSizeToText()
+        item.attemptMove(QgsLayoutPoint(8, y))
+
+    label(title, 5, 22, True)
+    label(f'CRS: {raster.crs().authid()}', 17, 11)
+    label('Fixed thematic map production', 129, 10)
+    item = QgsLayoutItemMap(layout)
+    layout.addLayoutItem(item)
+    item.attemptMove(QgsLayoutPoint(8, 27)); item.attemptResize(QgsLayoutSize(137, 90)); item.setCrs(raster.crs())
+    item.setLayers([layer for layer in (overlay, raster) if layer is not None]); item.setKeepLayerSet(True); item.setFrameEnabled(True)
+    extent = QgsRectangle(raster.extent()); require(extent.width() > 0 and extent.height() > 0, 'RASTER', 'Raster extent is empty')
+    extent.scale(1.08); item.zoomToExtent(extent)
+    legend = QgsLayoutItemLegend(layout); layout.addLayoutItem(legend); legend.setTitle(LEGEND_TITLE); legend.setLinkedMap(item)
+    legend.setAutoUpdateModel(False); QgsLegendRenderer.setNodeLegendStyle(legend.model().rootGroup().addLayer(raster), QgsLegendStyle.Hidden)
+    legend.attemptMove(QgsLayoutPoint(152, 27)); legend.attemptResize(QgsLayoutSize(50, 82)); legend.adjustBoxSize()
+    scale = QgsLayoutItemScaleBar(layout); layout.addLayoutItem(scale); scale.setStyle('Single Box'); scale.setLinkedMap(item)
+    target = item.extent().width() / 10; require(math.isfinite(target) and target > 0, 'LAYOUT', 'Cannot fit a metric scale bar')
+    exponent = math.floor(math.log10(target)); decade = 10.0 ** exponent; segment_m = next(v * decade for v in (5, 2, 1) if target >= v * decade)
+    unit = 'km' if segment_m >= 1000 else 'm'; scale.setUnits(Qgis.DistanceUnit.Kilometers if unit == 'km' else Qgis.DistanceUnit.Meters)
+    scale.setUnitsPerSegment(segment_m / 1000 if unit == 'km' else segment_m); scale.setUnitLabel(unit); scale.setNumberOfSegments(2); scale.setNumberOfSegmentsLeft(0)
+    scale.setHeight(2.5); scale.setFont(QFont('DejaVu Sans', 10)); scale.attemptMove(QgsLayoutPoint(8, 119)); scale.refresh()
+    require(2 < scale.sizeWithUnits().width() < 137, 'LAYOUT', 'Metric scale bar does not fit')
+    settings = QgsLayoutExporter.ImageExportSettings(); settings.imageSize = QSize(WIDTH, HEIGHT); settings.generateWorldFile = False; settings.exportMetadata = False
+    require(QgsLayoutExporter(layout).exportToImage(str(png_path), settings) == QgsLayoutExporter.Success, 'EXPORT_FAILED', 'PyQGIS did not export the PNG')
+    return {'crs': raster.crs().authid(), 'width': WIDTH, 'height': HEIGHT, 'title': title, 'legendTitle': LEGEND_TITLE,
+            'legend': [{'label': label, 'color': color} for label, color in zip(style['labels'] + [style['noData']['label']], style['colors'] + [style['noData']['color']])],
+            'overlay': overlay is not None, 'scale': {'unit': unit, 'unitsPerSegment': scale.unitsPerSegment(), 'segments': 2}}
+
+
+def readback(path):
+    from qgis.PyQt.QtGui import QImage
+    image = QImage(str(path))
+    require(not image.isNull() and (image.width(), image.height()) == (WIDTH, HEIGHT), 'QC_FAILED', 'PNG dimensions differ from the fixed layout')
+    return path.read_bytes()
+
+
+def execute(job, temp):
+    args, limits = job['args'], job['limits']
+    require(job['tool'] == TOOL, 'INPUT', 'Unexpected map-production tool')
+    require(set(args).issubset({'raster', 'overlay', 'overlayLayer', 'style', 'title', 'output'})
+            and set(args) >= {'raster', 'style', 'title', 'output'}, 'INPUT', 'Unexpected map-production parameters')
+    require(isinstance(args['title'], str) and 1 <= len(args['title']) <= 80 and args['title'] == args['title'].strip()
+            and all(32 <= ord(c) <= 126 for c in args['title']), 'INPUT', 'Title must be printable ASCII')
+    require(('overlay' in args) == ('overlayLayer' in args), 'OVERLAY', 'overlay and overlayLayer must be supplied together')
+    with ExitStack() as stack:
+        root = workspace(job['root'], job['trustedRoots'], stack)
+        raster_path = relative(args['raster'], '.tif'); style_path = relative(args['style'], '.json'); output = png_leaf(args['output'])
+        raster = Snapshot(root, raster_path, temp / 'raster.tif', limits['maxFileBytes']); style_snapshot = Snapshot(root, style_path, temp / 'style.json', limits['maxFileBytes'])
+        overlay = None
+        if 'overlay' in args:
+            overlay = Snapshot(root, relative(args['overlay'], '.gpkg'), temp / 'overlay.gpkg', limits['maxFileBytes'])
+        ds, crs, dimensions = verify_raster(raster.destination); style = read_style(style_snapshot)
+        if overlay is not None: verify_overlay(overlay.destination, args['overlayLayer'], crs)
+        png = temp / 'map.png'; layout = render(raster.destination, str(overlay.destination) if overlay else None, args.get('overlayLayer'), style, args['title'], png, job['qgisPrefix'], job['qgisVersion'])
+        content = readback(png); sha = hashlib.sha256(content).hexdigest()
+        actual = workspace(job['root'], job['trustedRoots'], stack); require(os.path.samestat(os.fstat(root), os.fstat(actual)), 'OUTPUT_CHANGED', 'Workspace moved during rendering')
+        raster.verify(actual); style_snapshot.verify(actual)
+        if overlay is not None: overlay.verify(actual)
+        expected = publish(root, output, content, sha)
+        require(identity(os.stat(output, dir_fd=root, follow_symlinks=False)) == expected, 'OUTPUT_CHANGED', 'Published PNG changed')
+        return {'success': True, 'tool': TOOL, **job['context'], 'backend': {'name': 'PyQGIS', 'version': job['qgisVersion']},
+                'inputs': [raster.receipt, style_snapshot.receipt] + ([overlay.receipt] if overlay else []),
+                'output': {'path': output, 'sha256': sha, 'sizeBytes': len(content), 'mediaType': 'image/png'},
+                'qc': {'status': 'PASSED', 'readbackPassed': True, 'sourceMatch': True, 'rasterDimensions': list(dimensions)},
+                'map': layout, 'execution': {'state': 'completed'}}
+
+
+def run(job):
+    limits = job['limits']
+    try:
+        from qgis.core import Qgis, QgsApplication
+        from osgeo import gdal
+    except (ImportError, OSError, RuntimeError) as error:
+        raise Refusal('BACKEND_UNAVAILABLE', 'Configure system Python with PyQGIS, GDAL and libseccomp') from error
+    require(Qgis.QGIS_VERSION == job['qgisVersion'], 'VERSION', 'System PyQGIS version differs from configured version')
+    for key, value in {'GDAL_DISABLE_READDIR_ON_OPEN': 'EMPTY_DIR', 'GDAL_PAM_ENABLED': 'NO', 'GDAL_NUM_THREADS': '1', 'OGR_SQLITE_LOAD_EXTENSIONS': '', 'PROJ_NETWORK': 'OFF'}.items():
+        gdal.SetConfigOption(key, value)
+    temp = Path.cwd()
+    QgsApplication.setPrefixPath(job['qgisPrefix'], True)
+    app = QgsApplication([], False, str(temp / 'qgis'))
+    app.setMaxThreads(1)
+    app.initQgis()
+    deny_network()
+    try:
+        pages = int(Path('/proc/self/statm').read_text().split()[0])
+        baseline = pages * os.sysconf('SC_PAGE_SIZE')
+        resource.setrlimit(resource.RLIMIT_AS, (baseline + limits['memoryBytes'],) * 2)
+        resource.setrlimit(resource.RLIMIT_FSIZE, (max(limits['maxFileBytes'], limits['maxOutputBytes']),) * 2)
+        return execute(job, temp)
+    finally:
+        app.exitQgis()
+
+
+def main():
+    try:
+        require(len(sys.argv) == 3 and sys.argv[1] == '--job', 'CONTRACT', 'Expected a private host job file')
+        with open(sys.argv[2], 'rb') as stream: data = stream.read(65537)
+        require(len(data) <= 65536, 'CONTRACT', 'Host job exceeded its byte limit')
+        result = run(json.loads(data))
+    except Refusal as error: result = {'success': False, 'code': error.code, 'message': str(error)}
+    except (MemoryError, OverflowError): result = {'success': False, 'code': 'RESOURCE_LIMIT', 'message': 'Worker resource limit exceeded'}
+    except FileNotFoundError: result = {'success': False, 'code': 'NOT_FOUND', 'message': 'An input or its directory is missing'}
+    except (OSError, ValueError, RuntimeError):
+        result = {'success': False, 'code': 'MAP_FAILED', 'message': 'Map production failed; inspect the destination before retrying'}
+    print(json.dumps(result, ensure_ascii=True, allow_nan=False, separators=(',', ':')))
+
+
+if __name__ == '__main__': main()
