@@ -5,6 +5,7 @@ import type { Config } from './index.ts'
 
 const text = { type: 'string', required: true } as const
 const integer = { type: 'integer', required: true } as const
+const arrayInteger = { type: 'integer' } as const
 const yes = { type: 'boolean', const: true, required: true } as const
 const item = { type: 'object', additionalProperties: false, required: true } as const
 const file = { path: text, sha256: text, sizeBytes: integer } as const
@@ -27,7 +28,7 @@ export const productionOutput = { type: 'object', additionalProperties: false, p
   output: { ...item, properties: { ...file, mediaType: { ...text, const: 'image/png' } } },
   qc: { ...item, properties: {
     status: { ...text, const: 'PASSED' }, readbackPassed: yes, sourceMatch: yes,
-    rasterDimensions: { type: 'array', items: integer, required: true },
+    rasterDimensions: { type: 'array', items: arrayInteger, required: true },
   } },
   map: { ...item, properties: {
     crs: text, width: { ...integer, const: 1260 }, height: { ...integer, const: 840 },
