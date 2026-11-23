@@ -12,7 +12,7 @@ import type { CallIdentity, Receipt, Request } from './schema.ts'
 
 const ceilings = {
   maxFileBytes: 536870912, maxCells: 65_536,
-  maxOutputBytes: 33_554_432, memoryBytes: 4_294_967_296, timeoutMs: 180000,
+  maxOutputBytes: 33_554_432, memoryBytes: 8_589_934_592, timeoutMs: 180000,
 }
 
 async function verifyOutput(root: string, output: Receipt['source'], signal: AbortSignal) {
