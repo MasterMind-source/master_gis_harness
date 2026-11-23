@@ -7,7 +7,7 @@ import { lstat, mkdtemp, open, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { isAbsolute, join, relative, resolve, sep } from 'node:path'
 import type { Config } from './index.ts'
-import { failure, parseReceipt } from './schema.ts'
+import { failure, parseReceipt, productionTool } from './schema.ts'
 import type { CallIdentity, Receipt, Request } from './schema.ts'
 
 const ceilings = {
@@ -95,7 +95,8 @@ export class ProductionRunner {
     }
     check()
     if (!isAbsolute(root)) throw failure('WORKSPACE', 'Session cwd must be absolute')
-    const job = JSON.stringify({ args: request, root, trustedRoots, qgisPrefix, qgisVersion, limits, context: identity })
+    const job = JSON.stringify({ tool: productionTool, args: request, root, trustedRoots, qgisPrefix,
+      qgisVersion, limits, context: identity })
     if (Buffer.byteLength(job) > 65536) throw failure('INPUT', 'Layout request exceeds the job byte limit')
     const directory = await mkdtemp(join(tmpdir(), 'gis-map-production-'))
     try {
