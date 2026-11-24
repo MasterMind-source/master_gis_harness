@@ -1,0 +1,48 @@
+/** Bounded external GDAL/OGR provider adapter. @module */
+import type { Context } from '@deepseek-ai/cordis'
+import type {} from '@deepseek-ai/dsh-subprocess'
+import { defineTool } from '@deepseek-ai/dsh-tools'
+import z from '@deepseek-ai/schemastery'
+import { fileURLToPath } from 'node:url'
+import { GdalOgrRunner } from './runner.ts'
+import { outputSpec, parameters, providerTool } from './schema.ts'
+
+export const name = 'dsh-gis-ext-gdal-ogr'
+export const inject = ['tools', 'subprocess']
+
+export interface Config {
+  python: string
+  workspaceRoot: string
+  gdalVersion: string
+  maxFileBytes: number
+  maxFeatures: number
+  maxCells: number
+  maxOutputBytes: number
+  memoryBytes: number
+  timeoutMs: number
+}
+
+export const Config: z<Config> = z.object({
+  python: z.string().required(), workspaceRoot: z.string().required(), gdalVersion: z.string().required(),
+  maxFileBytes: z.number().required(), maxFeatures: z.number().required(), maxCells: z.number().required(),
+  maxOutputBytes: z.number().required(), memoryBytes: z.number().required(), timeoutMs: z.number().required(),
+})
+
+export function apply(ctx: Context, config: Config): void {
+  const runner = new GdalOgrRunner(ctx, config, fileURLToPath(new URL('./backend.py', import.meta.url)))
+  ctx.effect(() => {
+    const stop = ctx.tools.register(defineTool({
+      name: providerTool,
+      description: 'Run one fixed, bounded GDAL or OGR provider algorithm. No arbitrary command, SQL, URL, VFS path, or overwrite is allowed.',
+      parameters,
+      output: { schema: outputSpec, render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }] },
+      async execute(args, exec) {
+        const session = exec.agent?.session
+        const cwd = session?.header.cwd
+        if (!session || !cwd) throw Object.assign(new Error('WORKSPACE_REQUIRED: A Session workspace is required'), { code: 'WORKSPACE_REQUIRED' })
+        return runner.execute(args, cwd, exec.signal, { sessionId: session.id, callId: exec.callId })
+      },
+    }))
+    return async () => { stop(); await runner.dispose() }
+  })
+}
