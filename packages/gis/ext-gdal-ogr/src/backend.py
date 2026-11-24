@@ -7,7 +7,6 @@ import json
 import os
 from pathlib import Path
 import re
-import resource
 import shutil
 import tempfile
 import time
@@ -223,7 +222,6 @@ def main():
     try:
         with open(args.job, "rb") as stream:
             job = json.loads(stream.read(65537))
-        resource.setrlimit(resource.RLIMIT_AS, (job["limits"]["memoryBytes"],) * 2)
         result = run_request(job)
     except Refusal as error:
         result = {"success": False, "code": error.code, "message": str(error)}
