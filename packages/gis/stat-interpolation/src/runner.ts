@@ -80,7 +80,7 @@ export class InterpolationRunner {
           || sourceBytes.data.length !== before.size || sourceBytes.version !== sourceStat.version)
         throw failure('INPUT_CHANGED', 'Cannot obtain a versioned bounded Session source snapshot')
       await writeFile(join(directory, 'source-reference.bin'), sourceBytes.data, { flag: 'wx', mode: 0o400 })
-      await writeFile(jobPath, JSON.stringify({ request, root, trustedRoots: [root], limits, runId, context,
+      await writeFile(jobPath, JSON.stringify({ request, root, trustedRoots: this.options.trustedRoots, limits, runId, context,
         sourceSnapshot: 'source-reference.bin', sourceVersion: sourceStat.version }), { flag: 'wx', mode: 0o600 })
       const timeout = AbortSignal.timeout(this.options.timeoutMs), signal = AbortSignal.any([exec.signal, this.lifetime.signal, timeout])
       const check = () => { if (signal.aborted) throw failure(exec.signal.aborted || this.lifetime.signal.aborted ? 'CANCELLED' : 'TIMEOUT', 'Worker exited; inspect the output directory before retrying') }
@@ -112,7 +112,10 @@ export class InterpolationRunner {
       check()
       await this.verifyOutputs(root, request.outputDir, value, sourceBytes.data)
       const after = await this.ctx.workspaceFiles.stat({ sessionId: session.id, workspaceRoot: root }, source, exec.signal)
-      if (after.version !== sourceStat.version || after.bytes !== sourceStat.bytes || after.absolutePath !== source) throw failure('INPUT_CHANGED', 'Source changed during interpolation')
+      if (after.version !== sourceStat.version || after.bytes !== sourceStat.bytes || after.absolutePath !== source) {
+        await this.removePublishedOutput(root, request.outputDir, runId)
+        throw failure('INPUT_CHANGED', 'Source changed during interpolation')
+      }
       return value
     } finally { if (quiescent) await rm(directory, { recursive: true, force: true }) }
   }
@@ -135,6 +138,20 @@ export class InterpolationRunner {
       if (stat.isSymbolicLink() || i < rel.split('/').length - 1 && !stat.isDirectory()) throw failure('PATH', 'Input path contains a symlink or non-directory')
     }
     return cursor
+  }
+
+  private async removePublishedOutput(root: string, name: string, runId: string): Promise<void> {
+    const directory = resolve(root, name)
+    try {
+      const stat = await lstat(directory)
+      if (!stat.isDirectory() || stat.isSymbolicLink() || await realpath(directory) !== directory) return
+      const manifestPath = join(directory, 'run-manifest.json')
+      const manifest = JSON.parse(await readFile(manifestPath, 'utf8')) as { run_id?: unknown }
+      if (manifest.run_id !== runId) return
+      await rm(directory, { recursive: true, force: false })
+    } catch {
+      // Preserve the output if ownership cannot be proven. The caller reports the input change.
+    }
   }
 
   private async verifyOutputs(root: string, name: string,
