@@ -1,0 +1,32 @@
+# GIS 点观测插值
+
+本包唯一拥有的 Tool 是 `spatial.interpolate`。它使用固定的 `gdal_grid:invdistnn` IDW 算法处理命名的 2D GeoPackage 点图层，并在新的 Session 相对输出目录写入 `prediction.tif`、`summary.json`、`validation.json` 和 `run-manifest.json`。结果仅供探索，不构成科学、监管或业务认证。
+
+原生插件配置必须指定 `python`、规范化的 `trustedRoots`，以及有限的 `maxFileBytes`、`maxSamples`、`maxCells`、`maxHullChecks`、`maxOutputBytes`、`memoryBytes` 和 `timeoutMs`。该工具要求 GDAL 3.11+、NumPy Python 绑定、GEOS、libseccomp 和 Linux `renameat2(RENAME_NOREPLACE)`。通过现有部署 profile 启用 Cordis bundle 项，并遵循 Session sandbox 策略；本包不增加 Plugin registry 或执行服务。
+
+请求需声明输入路径、准确的存储图层与数值字段、匹配的投影 EPSG CRS、值单位、观测支撑、范围、像元大小、重复与缺测策略、外推规则、IDW 幂次/邻域和空间分块交叉验证折数/块大小/种子。XY CRS 轴单位必须为米或英尺。数值、范围、像元大小和搜索半径不会自动换算或重投影。范围必须可被北向方形像元精确整除。精确重复坐标会被拒绝；缺失值默认拒绝，只有显式设置 `missingPolicy=exclude` 时才会排除，并记录计数。其他算法参数、方法、掩膜和外推选项均会拒绝。
+
+预测仅覆盖位于样本凸包内的像元中心。输出记录输入及输出 SHA-256、CRS/单位、GDAL 后端/版本、算法参数、样本计数、网格仿射变换、掩膜计数，以及确定性的分块折偏差、MAE、RMSE 和覆盖率。交叉验证只在留出点上计算；位于训练凸包或搜索半径之外的点会降低覆盖率，并仍计入分母。低误差或高覆盖率不能证明科学有效。
+
+Worker 通过 `workspaceFiles` 快照输入，使用固定参数的受管子进程并实施网络、资源和时限限制，回读校验 GDAL 输出，再以不替换方式原子发布完整输出目录。取消和超时会等待子进程退出。进程失败或退出状态未知时不得覆盖输出；重试前检查 Session 目录和 manifest。
+
+## 模型体验
+
+### 请求上下文与条件
+
+#### 模型可见内容
+
+模型只看到一个 `spatial.interpolate` Tool，并收到指向预测栅格和三个来源/验证文件的探索性收据。
+
+#### Token 影响
+
+收据有界；栅格像元和详细分折数值保留在工作区产物中。
+
+#### KV Cache 影响
+
+本包不修改系统提示上下文。
+
+## 已知限制与延期工作
+
+- **探索性科学范围** — 不支持趋势、各向异性、克里金、自动选模、测量不确定性、屏障、掩膜和领域不连续。块交叉验证无法证明样本独立，因为空间相关长度未知。
+- **本机原生依赖** — 本包不安装 GDAL 或替换后端；部署方须核实 GDAL 构建、链接驱动、Python ABI 和许可证。

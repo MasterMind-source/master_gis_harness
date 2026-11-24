@@ -1,0 +1,32 @@
+# GIS point-observation interpolation
+
+`spatial.interpolate` is the only Tool owned by this package. It runs the fixed `gdal_grid:invdistnn` IDW algorithm on a named 2-D GeoPackage point layer and writes a new Session-relative output directory with `prediction.tif`, `summary.json`, `validation.json`, and `run-manifest.json`. The result is exploratory, not a scientific, regulatory, or business certification.
+
+Configure `python`, canonical `trustedRoots`, and finite `maxFileBytes`, `maxSamples`, `maxCells`, `maxHullChecks`, `maxOutputBytes`, `memoryBytes`, and `timeoutMs` values on the native plugin entry. GDAL 3.11+, NumPy Python bindings, GEOS, libseccomp, and Linux `renameat2(RENAME_NOREPLACE)` are required. Enable the disabled Cordis bundle entry with the deployment's existing profile and Session sandbox policy; this package adds no Plugin registry or execution service.
+
+A request declares the input path, exact stored layer and numeric field, matching projected EPSG CRS, value unit, observation support, extent, cell size, duplicate and missing policies, extrapolation rule, IDW power/neighborhood, and spatial-block CV folds, block size, and seed. XY CRS axes must use metres or feet. Values, extents, cell sizes, and search radii are not converted or reprojected. Grid extents must divide exactly into north-up square pixels. Exact duplicate coordinates are rejected; missing values are rejected unless `missingPolicy=exclude` is explicit and every excluded count is recorded. Unsupported algorithm parameters, methods, masks, and extrapolation choices are refused.
+
+Predictions are restricted to pixel centres inside the point convex hull. The output records input and output SHA-256 hashes, CRS/units, GDAL backend/version, algorithm settings, sample counts, grid transform, mask counts, and deterministic block-fold bias, MAE, RMSE, and coverage. CV is computed on held-out points; points outside a fold's training convex hull or search radius reduce coverage and remain in the denominator. A small error or high coverage does not establish scientific validity.
+
+The worker snapshots inputs through `workspaceFiles`, uses a fixed-argument managed subprocess with network denial and time/resource limits, validates GDAL output by readback, and publishes the complete output directory atomically without replacement. Cancellation and timeout wait for child exit. A failed or unknown process outcome is not permission to overwrite an output; inspect the Session directory and manifest before retrying.
+
+## Model Experience
+
+### Request context and condition
+
+#### What the model sees
+
+The model sees one `spatial.interpolate` Tool and receives an exploratory receipt linking to the prediction and three provenance/validation files.
+
+#### Token effect
+
+The receipt is bounded; raster pixels and detailed fold values remain in workspace artifacts.
+
+#### KV Cache effect
+
+The package does not modify system-prompt context.
+
+## Known Limitations and Deferred Work
+
+- **Exploratory scientific scope** — trend, anisotropy, kriging, automatic model selection, measurement uncertainty, barriers, masks, and domain discontinuities are unsupported. Block CV cannot prove independence because the spatial correlation length is unknown.
+- **Local native dependency** — the package does not install GDAL or substitute a different backend; deployments must verify GDAL build, linked drivers, Python ABI, and licensing.
