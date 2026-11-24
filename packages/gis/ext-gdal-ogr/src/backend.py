@@ -176,6 +176,10 @@ def run_request(job: dict) -> dict:
             require(produced is not None and produced.RasterXSize > 0 and produced.RasterYSize > 0, "OUTPUT_QC_FAILED", "Output raster could not be reopened")
             require(produced.GetDriver().ShortName == "GTiff", "OUTPUT_QC_FAILED", "Output driver is not GTiff")
             require(produced.RasterXSize * produced.RasterYSize <= limits["maxCells"], "BUDGET_EXCEEDED", "Output exceeds maxCells")
+            output_info = raster_info(temp_output, limits["maxCells"])
+            info["outputCrs"] = output_info["crs"]
+            if algorithm == "gdal.warp.raster":
+                require(output_info["crs"] == request["target_crs"], "OUTPUT_QC_FAILED", "Warp output CRS does not match the requested target")
             produced = None
             destination = safe_path(root, request["output"], False)
             destination.parent.mkdir(parents=False, exist_ok=True) if not destination.parent.exists() else None

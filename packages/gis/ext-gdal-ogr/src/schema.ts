@@ -26,7 +26,7 @@ export const outputSpec = { type: 'object', additionalProperties: false, propert
   provider: { ...item, properties: { name: text, version: text, mode: { ...text, const: 'python-bindings' } } },
   parametersHash: text, input: { ...item, properties: file }, outputs: { type: 'array', items: { type: 'object', additionalProperties: false, properties: outputFile }, required: true },
   info: { ...item, properties: {
-    width: { type: 'integer' }, height: { type: 'integer' }, bandCount: { type: 'integer' }, driver: { type: 'string' }, crs: { type: 'string' },
+    width: { type: 'integer' }, height: { type: 'integer' }, bandCount: { type: 'integer' }, driver: { type: 'string' }, crs: { type: 'string' }, outputCrs: { type: 'string' },
     layer: { type: 'string' }, featureCount: { type: 'integer' },
   } },
   qc: { ...item, properties: { status: { ...text, const: 'PASS' }, checks: { type: 'array', items: { type: 'string' }, required: true }, warnings: { type: 'array', items: { type: 'string' }, required: true } } },
