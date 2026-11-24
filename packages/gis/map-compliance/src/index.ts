@@ -1,0 +1,64 @@
+/** Native bounded map technical-quality and legal-review precheck. @module */
+import type { Context } from '@deepseek-ai/cordis'
+import type {} from '@deepseek-ai/dsh-sandbox-policy'
+import type {} from '@deepseek-ai/dsh-subprocess'
+import { defineTool } from '@deepseek-ai/dsh-tools'
+import z from '@deepseek-ai/schemastery'
+import { fileURLToPath } from 'node:url'
+import { ComplianceRunner } from './runner.ts'
+import { failure, complianceOutput, complianceParameters, complianceTool } from './schema.ts'
+
+export const name = 'dsh-gis-map-compliance'
+export const inject = ['tools', 'subprocess', 'sandboxPolicy']
+
+/** Required local runtime, authorized roots, and resource ceilings. */
+export interface Config {
+  python: string
+  trustedRoots: string[]
+  qgisPrefix: string
+  qgisVersion: string
+  maxFileBytes: number
+  maxZones: number
+  maxOutputBytes: number
+  memoryBytes: number
+  timeoutMs: number
+}
+
+export const Config: z<Config> = z.object({
+  python: z.string().required(),
+  trustedRoots: z.array(z.string()).required(),
+  qgisPrefix: z.string().required(),
+  qgisVersion: z.string().required(),
+  maxFileBytes: z.number().required(),
+  maxZones: z.number().required(),
+  maxOutputBytes: z.number().required(),
+  memoryBytes: z.number().required(),
+  timeoutMs: z.number().required(),
+})
+
+/** @param ctx - native tool providers. @param config - backend and workspace policy. */
+export function apply(ctx: Context, config: Config): void {
+  const runner = new ComplianceRunner(ctx, config, fileURLToPath(new URL('./backend.py', import.meta.url)))
+  ctx.effect(() => {
+    const stop = ctx.tools.register(defineTool({
+      name: complianceTool,
+      description: 'Run versioned technical map checks and return explicit UNKNOWN legal-review findings. This is a precheck and never a statutory approval.',
+      parameters: complianceParameters,
+      output: {
+        schema: complianceOutput,
+        render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }],
+      },
+      async execute(args, exec) {
+        const session = exec.agent?.session
+        const cwd = session?.header.cwd
+        if (!session || !cwd) throw failure('WORKSPACE', 'A Session workspace is required')
+        const policy = ctx.sandboxPolicy.resolve({ session })
+        if (policy.mode === 'read-only' || policy.workspaceRoot !== cwd) {
+          throw failure('PERMISSION', 'The Session needs write access to publish a compliance report')
+        }
+        return runner.execute(args, cwd, exec.signal, { sessionId: session.id, callId: exec.callId })
+      },
+    }))
+    return async () => { stop(); await runner.dispose() }
+  })
+}
