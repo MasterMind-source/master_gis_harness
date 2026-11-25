@@ -1,0 +1,4 @@
+- insert:
+    - id: gis-job-management
+      name: '@deepseek-ai/dsh-gis-job-management'
+      disabled: true
