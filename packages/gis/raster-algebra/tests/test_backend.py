@@ -19,6 +19,11 @@ ROOT = PACKAGE.parents[2]
 SPEC = importlib.util.spec_from_file_location('algebra_backend', PACKAGE / 'src/backend.py')
 b = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(b)
+RUNTIME_SPEC = importlib.util.spec_from_file_location('raster_runtime', PACKAGE.parent / 'raster-runtime' / 'runtime.py')
+runtime = importlib.util.module_from_spec(RUNTIME_SPEC)
+import sys
+sys.modules[RUNTIME_SPEC.name] = runtime
+RUNTIME_SPEC.loader.exec_module(runtime)
 gdal.UseExceptions()
 osr.UseExceptions()
 
@@ -53,7 +58,7 @@ class RasterTest(unittest.TestCase):
         job['limits']['memoryBytes'] = 536870912
         path = Path(self.temp.name) / 'low-memory-job.json'
         path.write_text(json.dumps(job))
-        result = subprocess.run([os.environ.get('GIS_PYTHON', '/usr/bin/python3'), '-I', '-B', str(PACKAGE / 'src/backend.py'), '--job', str(path)], capture_output=True, text=True, timeout=5)
+        result = subprocess.run([os.environ.get('GIS_PYTHON', '/usr/bin/python3'), '-I', '-B', str(runtime.__file__), '--backend', str(PACKAGE / 'src/backend.py'), '--job', str(path)], capture_output=True, text=True, timeout=5)
         self.assertEqual(result.returncode, 0)
         self.assertEqual(json.loads(result.stdout), {'success': False, 'code': 'RESOURCE_LIMIT', 'message': 'Cold GDAL worker requires at least 1 GiB memoryBytes'})
         self.assertEqual(result.stderr, '')
@@ -68,8 +73,6 @@ class RasterTest(unittest.TestCase):
         self.job = {'root': str(self.root), 'trustedRoots': [str(self.root)], 'tempRoot': str(self.root / 'tmp'),
                     'limits': {'maxFileBytes': 67108864, 'maxCells': 10000000, 'memoryBytes': 1073741824,
                                'maxTempBytes': 268435456, 'timeoutMs': 30000},
-                    'peers': {'io': str(ROOT / 'packages/gis/raster-io/src/backend.py'),
-                              'grid': str(ROOT / 'packages/gis/raster-grid/src/backend.py')},
                     'context': {'sessionId': 'oracle', 'callId': 'case'}}
 
     def algebra(self, **changes):
@@ -89,7 +92,7 @@ class RasterTest(unittest.TestCase):
         return {**q, **changes}
 
     def run_job(self, request, **changes):
-        return b.operate({**self.job, 'request': request, **changes})
+        return b.operate({**self.job, 'request': request, **changes}, runtime)
 
     def assert_clean(self, output='result'):
         self.assertFalse((self.root / output).exists())
@@ -352,62 +355,31 @@ class RasterTest(unittest.TestCase):
             create(self.root / 'a.tif', self.values)
 
     def test_publish_failure_race_and_readback_corruption(self):
-        real_peers = b.adjacent
-        def peers_module(name):
-            module = real_peers(name)
-            if name == 'descriptor':
-                original = module.peers
-                def peers(job):
-                    io, grid = original(job)
-                    def fail(*args):
-                        raise OSError('injected publication failure')
-                    grid.no_replace = fail
-                    return io, grid
-                module.peers = peers
-            return module
-        with patch.object(b, 'adjacent', peers_module):
+        def fail(*args):
+            raise OSError('injected publication failure')
+        with patch.object(runtime, 'no_replace', fail):
             self.refuse(self.algebra())
-        def race_module(name):
-            module = real_peers(name)
-            if name == 'descriptor':
-                original = module.peers
-                def peers(job):
-                    io, grid = original(job)
-                    publish = grid.no_replace
-                    def race(parent, staged, leaf):
-                        (self.root / 'result').mkdir()
-                        (self.root / 'result/keep').write_text('winner')
-                        publish(parent, staged, leaf)
-                    grid.no_replace = race
-                    return io, grid
-                module.peers = peers
-            return module
-        with patch.object(b, 'adjacent', race_module), self.assertRaises(b.Refusal) as caught:
+        publish = runtime.no_replace
+        def race(parent, staged, leaf):
+            (self.root / 'result').mkdir()
+            (self.root / 'result/keep').write_text('winner')
+            return publish(parent, staged, leaf)
+        with patch.object(runtime, 'no_replace', race), self.assertRaises(b.Refusal) as caught:
             self.run_job(self.algebra())
         self.assertEqual(caught.exception.code, 'OUTPUT_EXISTS')
         self.assertEqual((self.root / 'result/keep').read_text(), 'winner')
         shutil.rmtree(self.root / 'result')
         self.assert_clean()
-        def corrupt_module(name):
-            module = real_peers(name)
-            if name == 'descriptor':
-                original = module.peers
-                def peers(job):
-                    io, grid = original(job)
-                    describe = io.describe
-                    def corrupt(path, *args):
-                        desc = describe(path, *args)
-                        ds = gdal.Open(str(path), gdal.GA_Update)
-                        try:
-                            ds.GetRasterBand(1).WriteArray(np.array([[222.0]]), 0, 0)
-                        finally:
-                            ds.Close()
-                        return desc
-                    io.describe = corrupt
-                    return io, grid
-                module.peers = peers
-            return module
-        with patch.object(b, 'adjacent', corrupt_module):
+        describe = runtime.describe
+        def corrupt(path, *args):
+            desc = describe(path, *args)
+            ds = gdal.Open(str(path), gdal.GA_Update)
+            try:
+                ds.GetRasterBand(1).WriteArray(np.array([[222.0]]), 0, 0)
+            finally:
+                ds.Close()
+            return desc
+        with patch.object(runtime, 'describe', corrupt):
             self.refuse(self.algebra(), 'OUTPUT_QC_FAILED')
 
     def test_budgets_and_cancellation_cleanup(self):

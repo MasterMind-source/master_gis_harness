@@ -11,7 +11,5 @@ export default defineConfig({
   copy: [
     { from: 'src/backend.py', to: 'lib' },
     { from: 'src/expression.py', to: 'lib' },
-    { from: 'src/runtime.py', to: 'lib' },
-    { from: 'src/descriptor.py', to: 'lib' },
   ],
 })

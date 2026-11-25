@@ -7,7 +7,10 @@ import { tmpdir } from 'node:os'
 import { isAbsolute, join, resolve } from 'node:path'
 import type { Config } from './index.ts'
 import { parseReceipt, type Receipt, type Request } from './schema.ts'
-const ceilings = { maxFileBytes: 536870912, maxCells: 100000000, memoryBytes: 4294967296, timeoutMs: 180000, maxBands: 32, maxTempBytes: 4294967296, warpMemoryBytes: 268435456 }
+const ceilings = {
+  maxFileBytes: 536870912, maxCells: 100000000, memoryBytes: 4294967296,
+  timeoutMs: 180000, maxBands: 32, maxTempBytes: 4294967296, warpMemoryBytes: 268435456,
+}
 const codes = new Set(['WORKSPACE','PATH','OUTSIDE_WORKSPACE','SYMLINK','NOT_FOUND','NOT_FILE','PERMISSION','MISSING_HEADER','HEADER_LIMIT','INVALID_HEADER','UNSUPPORTED_LAYOUT','SIZE_MISMATCH','INVALID_RASTER','INVALID_GEOREFERENCE','INPUT_SIZE','CHANGED','CANCELLED','TIMEOUT','CONTRACT','RESAMPLING','CRS_OR_GRID_UNKNOWN','UNSUPPORTED_GRID','EXPLICIT_MASK_WARP_UNSUPPORTED','NODATA_MISMATCH_UNSUPPORTED','OUTPUT_SIZE','CRS_MISMATCH_UNSUPPORTED','GRID_MISMATCH','NO_OVERLAP','PARTIAL_COVERAGE_UNSUPPORTED','NODATA_REQUIRED','OUTPUT_EXISTS','WARP_FAILED','OUTPUT_GRID_QC','OUTPUT_NODATA_QC','NO_VALID_PIXELS','PUBLICATION_UNKNOWN','RASTER_READ_FAILED'])
 function failure(code: string, message: string): Error { return Object.assign(new Error(`${code}: ${message}`), { code }) }
 /** One serial grid worker instance; disposal aborts and awaits all work it owns. */
@@ -16,10 +19,15 @@ export class GridRunner {
   private pending: Promise<Receipt> | undefined
   private disposed = false
   private readonly options: Config
-  /** @param ctx - existing local provider. @param config - finite deployment settings. @param modulePath - installed Python resource. */
-  constructor(private readonly ctx: Context, config: Config, private readonly modulePath: string) {
+  /**
+   * @param ctx - existing local provider.
+   * @param config - finite deployment settings.
+   * @param modulePath - installed backend.
+   * @param runtimePath - installed shared raster runtime.
+   */
+  constructor(private readonly ctx: Context, config: Config, private readonly modulePath: string, private readonly runtimePath: string) {
     if (!(ctx.subprocess instanceof LocalSubprocessRuntime)) throw failure('CONTRACT', 'Requires native local subprocess provider')
-    if (!isAbsolute(config.python) || !isAbsolute(modulePath) || !config.trustedRoots.length || config.trustedRoots.some(root => !isAbsolute(root) || resolve(root) !== root)) throw failure('CONTRACT', 'Configure absolute interpreter and canonical trusted roots')
+    if (!isAbsolute(config.python) || !isAbsolute(modulePath) || !isAbsolute(runtimePath) || !config.trustedRoots.length || config.trustedRoots.some(root => !isAbsolute(root) || resolve(root) !== root)) throw failure('CONTRACT', 'Configure absolute interpreter and canonical trusted roots')
     for (const key of Object.keys(ceilings) as (keyof typeof ceilings)[]) if (!Number.isSafeInteger(config[key]) || config[key] <= 0 || config[key] > ceilings[key]) throw failure('CONTRACT', `Invalid host budget ${key}`)
     if (!Number.isFinite(config.gridTolerancePixels) || config.gridTolerancePixels < 0 || config.gridTolerancePixels > 0.000001) throw failure('CONTRACT', 'gridTolerancePixels must be in [0, 1e-6]')
     if (config.warpMemoryBytes < 1048576 || config.warpMemoryBytes > config.memoryBytes / 4) throw failure('CONTRACT', 'warpMemoryBytes must be at least 1 MiB and at most one quarter of memoryBytes')
@@ -55,7 +63,7 @@ export class GridRunner {
       const job = join(temp, 'job.json')
       await writeFile(job, JSON.stringify({ request, root: cwd, trustedRoots: this.options.trustedRoots, limits: this.options, tempRoot: temp, context }), { flag: 'wx', mode: 0o600 })
       if (combined.aborted) throw interrupted()
-      const handle = this.ctx.subprocess.spawn({ argv: [this.options.python, '-I', '-B', this.modulePath, '--job', job], cwd: temp,
+      const handle = this.ctx.subprocess.spawn({ argv: [this.options.python, '-I', '-B', this.runtimePath, '--backend', this.modulePath, '--job', job], cwd: temp,
         stdio: { stdin: 'ignore', stdout: { maxBytes: 1048576 }, stderr: { maxBytes: 16384 } }, graceMs: 100, signal: combined,
         env: { HOME: temp, TMPDIR: temp, XDG_CACHE_HOME: temp, GDAL_CONFIG_FILE: '/dev/null', GDAL_DRIVER_PATH: 'disable', GDAL_PYTHON_DRIVER_PATH: 'disable', GDAL_PAM_ENABLED: 'NO', PROJ_NETWORK: 'OFF', OPENBLAS_NUM_THREADS: '1', OMP_NUM_THREADS: '1', PYTHONPATH: '', PYTHONNOUSERSITE: '1' },
       })

@@ -27,10 +27,7 @@ export const Config: z<Config> = z.object({
 })
 /** @param ctx - existing native services. @param config - authorized interpreter, roots and budgets. */
 export function apply(ctx: Context, config: Config): void {
-  const runner = new AlgebraRunner(ctx, config, fileURLToPath(new URL('./backend.py', import.meta.url)), {
-    io: fileURLToPath(new URL('./backend.py', import.meta.resolve('@deepseek-ai/dsh-gis-raster-io'))),
-    grid: fileURLToPath(new URL('./backend.py', import.meta.resolve('@deepseek-ai/dsh-gis-raster-grid'))),
-  })
+  const runner = new AlgebraRunner(ctx, config, fileURLToPath(new URL('./backend.py', import.meta.url)), fileURLToPath(import.meta.resolve('@deepseek-ai/dsh-raster-runtime/runtime.py')))
   ctx.effect(() => {
     const a = ctx.tools.register(defineTool({
       name: 'raster.algebra',

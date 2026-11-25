@@ -15,6 +15,16 @@ from osgeo import gdal, osr
 gdal.UseExceptions()
 spec = importlib.util.spec_from_file_location('grid_backend', Path(__file__).parents[1] / 'src/backend.py')
 b = importlib.util.module_from_spec(spec); spec.loader.exec_module(b)
+runtime_spec = importlib.util.spec_from_file_location('raster_runtime', Path(__file__).parents[2] / 'raster-runtime' / 'runtime.py')
+runtime = importlib.util.module_from_spec(runtime_spec); sys.modules[runtime_spec.name] = runtime; runtime_spec.loader.exec_module(runtime)
+b.Refusal = runtime.Refusal
+b.d = runtime
+b.same_grid = runtime.same_grid
+b.count_valid = runtime.count_valid
+b.no_replace = runtime.no_replace
+
+def operate(job):
+    return b.operate(job, runtime)
 
 
 def raster(root, name, width=8, height=8, gt=(0, 1, 0, 8, 0, -1), epsg=4326, nodata=-9999, values=None, bands=1, driver='GTiff'):
@@ -51,7 +61,7 @@ def pixels(path):
 
 def refuses(job, code):
     root = Path(job['root'])
-    with pytest.raises(b.Refusal) as error: b.operate(job)
+    with pytest.raises(b.Refusal) as error: operate(job)
     assert error.value.code == code
     assert not (root / 'out').exists()
     assert not list(root.glob('.raster-grid-*'))
@@ -59,7 +69,7 @@ def refuses(job, code):
 
 def test_nearest_clip_receipt_and_independent_pixels(job):
     root = Path(job['root']); before = (root/'input.tif').read_bytes()
-    value = b.operate(job)
+    value = operate(job)
     assert value['success'] and value['imageCreated']
     assert pixels(root / 'out/image.tif') == tuple(x + y*10 for y in range(2, 5) for x in range(2, 5))
     assert value['prepared']['transform'] == [2, 1, 0, 6, 0, -1]
@@ -74,7 +84,7 @@ def test_nearest_clip_receipt_and_independent_pixels(job):
 def test_bilinear_analytic_plane(job):
     root = Path(job['root']); raster(root, 'reference.tif', 3, 3, (2.25, 1, 0, 5.75, 0, -1))
     job['request']['resampling'] = 'bilinear'
-    value = b.operate(job)
+    value = operate(job)
     # Pixel centers are shifted +.25 in source column and row: a linear plane is exact.
     assert pixels(root/'out/image.tif') == pytest.approx([x + .25 + (y + .25)*10 for y in range(2,5) for x in range(2,5)], abs=1e-6)
     assert value['qc']['coverageFraction'] == 1
@@ -82,9 +92,9 @@ def test_bilinear_analytic_plane(job):
 
 def test_pair_legacy_check_align_and_no_copy(job):
     root = Path(job['root']); pair(job, 'check'); refuses(job, 'GRID_MISMATCH')
-    job['request']['mode'] = 'align'; assert b.operate(job)['imageCreated']
+    job['request']['mode'] = 'align'; assert operate(job)['imageCreated']
     job['request']['output'] = 'equal'; job['request']['reference'] = 'input.tif'
-    result = b.operate(job)
+    result = operate(job)
     assert not result['imageCreated'] and result['prepared'] is None and result['output']['image'] is None
     assert sorted(p.name for p in (root/'equal').iterdir()) == ['manifest.json', 'qc.json']
 
@@ -92,7 +102,7 @@ def test_pair_legacy_check_align_and_no_copy(job):
 def test_partial_nodata_counts_and_explicit_policy(job):
     root = Path(job['root']); raster(root,'reference.tif',4,4,(-2,1,0,10,0,-1))
     refuses(job,'PARTIAL_COVERAGE_UNSUPPORTED')
-    job['request']['coverage'] = 'allow-partial-nodata'; value = b.operate(job)
+    job['request']['coverage'] = 'allow-partial-nodata'; value = operate(job)
     assert value['qc']['coveredPixelCenters'] == 4 and value['qc']['validPixelsPerBand'] == [4]
     assert pixels(root/'out/image.tif') == (-9999,)*10 + (0,1) + (-9999,-9999,10,11)
 
@@ -102,7 +112,7 @@ def test_partial_requires_nodata_and_zero_stays_valid(job):
     raster(root,'reference.tif',4,4,(-2,1,0,10,0,-1)); job['request']['coverage']='allow-partial-nodata'
     refuses(job,'NODATA_REQUIRED')
     raster(root,'reference.tif',2,2,(0,1,0,8,0,-1))
-    assert b.operate(job)['qc']['validPixelsPerBand']==[4]
+    assert operate(job)['qc']['validPixelsPerBand']==[4]
     assert pixels(root/'out/image.tif')[0]==0
 
 
@@ -112,7 +122,7 @@ def test_reprojection_independent_web_mercator_oracle(job):
     radius=6378137.0
     west=radius*math.radians(2); north=radius*math.log(math.tan(math.pi/4+math.radians(6)/2))
     raster(root,'reference.tif',3,3,(west,100000,0,north,0,-100000),3857)
-    value=b.operate(job)
+    value=operate(job)
     expected=[]
     for y in range(3):
         lat=math.degrees(2*math.atan(math.exp((north-(y+.5)*100000)/radius))-math.pi/2)
@@ -122,7 +132,7 @@ def test_reprojection_independent_web_mercator_oracle(job):
     assert pixels(root/'out/image.tif')==tuple(expected)
     assert value['prepared']['transform']==value['reference']['transform']
     job['request']['output']='legacy'; pair(job)
-    with pytest.raises(b.Refusal,match='same CRS'): b.operate(job)
+    with pytest.raises(b.Refusal,match='same CRS'): operate(job)
 
 
 @pytest.mark.parametrize('field,value,code', [('input','../input.tif','PATH'),('input','/vsimem/input.tif','PATH'),('reference','https://a.tif','PATH'),('output','../out','PATH'),('output','/tmp/out','PATH'),('resampling','cubic','RESAMPLING'),('dataKind','bad','RESAMPLING'),('coverage','guess','CONTRACT')])
@@ -132,7 +142,7 @@ def test_request_refusals(job,field,value,code):
 
 def test_categorical_nearest_only(job):
     job['request']['dataKind']='categorical'; job['request']['resampling']='bilinear'; refuses(job,'RESAMPLING')
-    job['request']['resampling']='nearest'; assert b.operate(job)['success']
+    job['request']['resampling']='nearest'; assert operate(job)['success']
 
 
 @pytest.mark.parametrize('kind,code',[('crs','CRS_OR_GRID_UNKNOWN'),('transform','CRS_OR_GRID_UNKNOWN'),('rotation','UNSUPPORTED_GRID'),('mask','EXPLICIT_MASK_WARP_UNSUPPORTED'),('empty','NO_VALID_PIXELS'),('far','NO_OVERLAP')])
@@ -150,7 +160,7 @@ def test_unsupported_grids(job,kind,code):
 
 def test_noclobber_atomic_and_roots(job):
     root=Path(job['root']); (root/'out').mkdir(); (root/'out/keep').write_text('keep')
-    with pytest.raises(b.Refusal) as error: b.operate(job)
+    with pytest.raises(b.Refusal) as error: operate(job)
     assert error.value.code=='OUTPUT_EXISTS' and (root/'out/keep').read_text()=='keep'
     (root/'out/keep').unlink(); (root/'out').rmdir()
     job['trustedRoots']=[str(root/'elsewhere')]; refuses(job,'OUTSIDE_WORKSPACE')
@@ -170,21 +180,21 @@ def test_grid_tolerance(job):
 
 
 def test_source_change_before_publish(job,monkeypatch):
-    root=Path(job['root']); original=b.count_valid
+    root=Path(job['root']); original=runtime.count_valid
     def mutate(ds):
         result=original(ds)
         with (root/'input.tif').open('ab') as stream: stream.write(b'changed')
         return result
-    monkeypatch.setattr(b,'count_valid',mutate); refuses(job,'CHANGED')
+    monkeypatch.setattr(runtime,'count_valid',mutate); refuses(job,'CHANGED')
 
 
 def test_publish_collision_race(job,monkeypatch):
-    root=Path(job['root']); original=b.no_replace
+    root=Path(job['root']); original=runtime.no_replace
     def collide(parent,staged,leaf):
         os.mkdir(leaf,dir_fd=parent)
         original(parent,staged,leaf)
-    monkeypatch.setattr(b,'no_replace',collide)
-    with pytest.raises(b.Refusal) as error: b.operate(job)
+    monkeypatch.setattr(runtime,'no_replace',collide)
+    with pytest.raises(b.Refusal) as error: operate(job)
     assert error.value.code=='OUTPUT_EXISTS' and list((root/'out').iterdir())==[]
     assert not list(root.glob('.raster-grid-*'))
 
@@ -192,7 +202,8 @@ def test_publish_collision_race(job,monkeypatch):
 def test_envi_and_cli(job):
     root=Path(job['root']); raster(root,'input.dat',driver='ENVI'); (root/'input.dat.aux.xml').unlink(missing_ok=True); job['request']['input']='input.dat'
     p=root/'job.json';p.write_text(json.dumps(job))
-    run=subprocess.run([sys.executable,'-I','-B',str(Path(b.__file__)),'--job',str(p)],capture_output=True,text=True,timeout=30,env={**os.environ,'OPENBLAS_NUM_THREADS':'1','OMP_NUM_THREADS':'1','GDAL_DRIVER_PATH':'disable','GDAL_PYTHON_DRIVER_PATH':'disable'})
+    runtime_path=Path(runtime.__file__)
+    run=subprocess.run([sys.executable,'-I','-B',str(runtime_path),'--backend',str(Path(b.__file__)),'--job',str(p)],capture_output=True,text=True,timeout=30,env={**os.environ,'OPENBLAS_NUM_THREADS':'1','OMP_NUM_THREADS':'1','GDAL_DRIVER_PATH':'disable','GDAL_PYTHON_DRIVER_PATH':'disable'})
     assert run.returncode==0,run.stderr
     value=json.loads(run.stdout); assert value['success'],value
     assert value['target']['driver']=='ENVI' and len(value['target']['files'])==2
@@ -208,21 +219,21 @@ def test_external_mask_refused_and_hardlink(job):
 
 def test_nodata_zero_nan_multiband_and_output_failure(job,monkeypatch):
     root=Path(job['root']); raster(root,'input.tif',nodata=0,bands=2)
-    value=b.operate(job); assert value['qc']['validPixelsPerBand']==[9,9]
+    value=operate(job); assert value['qc']['validPixelsPerBand']==[9,9]
     job['request']['output']='nan'
     raster(root,'input.tif',nodata=float('nan'),values=[float('nan')]+list(range(1,64)))
-    assert b.operate(job)['prepared']['bands'][0]['noData']=='NaN'
+    assert operate(job)['prepared']['bands'][0]['noData']=='NaN'
     job['request']['output']='out2'
-    monkeypatch.setattr(b,'no_replace',lambda *args: (_ for _ in ()).throw(OSError('injected publication failure')))
-    with pytest.raises(OSError):b.operate(job)
+    monkeypatch.setattr(runtime,'no_replace',lambda *args: (_ for _ in ()).throw(OSError('injected publication failure')))
+    with pytest.raises(OSError):operate(job)
     assert not (root/'out2').exists() and not list(root.glob('.raster-grid-*'))
 
 
 def test_precommit_cancellation_marker(job,monkeypatch):
-    root=Path(job['root']); original=b.count_valid
+    root=Path(job['root']); original=runtime.count_valid
     def cancel(ds):
         result=original(ds); (root/'cancelled').write_text('cancelled');return result
-    monkeypatch.setattr(b,'count_valid',cancel)
+    monkeypatch.setattr(runtime,'count_valid',cancel)
     refuses(job,'CANCELLED')
 
 
@@ -235,7 +246,7 @@ def test_public_source_license_hashes_and_clipping(job):
     ds=gdal.Open(str(root/'input.tif'));gt=ds.GetGeoTransform();projection=ds.GetProjectionRef();source_pixels=ds.ReadRaster();ds.Close()
     reference=gdal.GetDriverByName('GTiff').Create(str(root/'reference.tif'),5,5,1,gdal.GDT_Byte)
     reference.SetGeoTransform((gt[0]+5*gt[1],gt[1],0,gt[3]+5*gt[5],0,gt[5]));reference.SetProjection(projection);reference.Close()
-    value=b.operate(job)
+    value=operate(job)
     ds=gdal.Open(str(root/'out/image.tif'));result=ds.ReadRaster();ds.Close()
     expected=bytes(source_pixels[y*20+x] for y in range(5,10) for x in range(5,10))
     assert result==expected and value['qc']['validPixelsPerBand']==[25]

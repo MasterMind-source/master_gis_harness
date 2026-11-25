@@ -12655,6 +12655,9 @@ importers:
 
   packages/gis/raster-algebra:
     dependencies:
+      '@deepseek-ai/dsh-raster-runtime':
+        specifier: workspace:*
+        version: link:../raster-runtime
       '@deepseek-ai/dsh-subprocess-local':
         specifier: workspace:*
         version: link:../../subprocess/subprocess-local
@@ -12665,12 +12668,6 @@ importers:
       '@deepseek-ai/cordis':
         specifier: workspace:~
         version: link:../../../vendor/cordis
-      '@deepseek-ai/dsh-gis-raster-grid':
-        specifier: workspace:*
-        version: link:../raster-grid
-      '@deepseek-ai/dsh-gis-raster-io':
-        specifier: workspace:*
-        version: link:../raster-io
       '@deepseek-ai/dsh-subprocess':
         specifier: workspace:*
         version: link:../../subprocess/subprocess
@@ -12696,6 +12693,8 @@ importers:
       '@deepseek-ai/dsh-tools':
         specifier: workspace:*
         version: link:../../core/tools
+
+  packages/gis/raster-runtime: {}
 
   packages/gis/raster-statistics:
     dependencies:
@@ -12808,6 +12807,9 @@ importers:
 
   packages/gis/raster-grid:
     dependencies:
+      '@deepseek-ai/dsh-raster-runtime':
+        specifier: workspace:*
+        version: link:../raster-runtime
       '@deepseek-ai/dsh-subprocess-local':
         specifier: workspace:*
         version: link:../../subprocess/subprocess-local
@@ -12827,6 +12829,9 @@ importers:
 
   packages/gis/raster-io:
     dependencies:
+      '@deepseek-ai/dsh-raster-runtime':
+        specifier: workspace:*
+        version: link:../raster-runtime
       '@deepseek-ai/dsh-subprocess-local':
         specifier: workspace:*
         version: link:../../subprocess/subprocess-local

@@ -142,7 +142,7 @@ def production_pack(root, host, output, tooling, run):
     assert manifest['exports']['.']['types'] == './' + manifest['types']
     assert entry.is_file(), 'Production config did not emit the declared entry'
     assert (package / manifest['types']).is_file(), 'Production bundle removed declarations'
-    for module in ['backend.py', 'runtime.py']:
+    for module in ['backend.py']:
         assert (package / 'lib' / module).read_bytes() == (root / relative / 'src' / module).read_bytes()
     digest = hashlib.sha256(entry.read_bytes()).hexdigest()
     packed = output / 'package'
@@ -153,9 +153,9 @@ def production_pack(root, host, output, tooling, run):
     with tarfile.open(archive) as tar:
         tar.extractall(unpacked, filter='data')
     payload = unpacked / 'package'
-    for name in [manifest['main'], manifest['types'], 'lib/backend.py', 'lib/runtime.py']:
+    for name in [manifest['main'], manifest['types'], 'lib/backend.py']:
         assert (payload / name).is_file(), 'Missing artifact payload ' + name
-    for module in ['backend.py', 'runtime.py']:
+    for module in ['backend.py']:
         assert (payload / 'lib' / module).read_bytes() == (root / relative / 'src' / module).read_bytes()
     assert not (payload / 'lib/schema.js').exists(), 'Private validation helper must not be shipped'
     assert hashlib.sha256((payload / manifest['main']).read_bytes()).hexdigest() == digest
@@ -170,7 +170,7 @@ def production_pack(root, host, output, tooling, run):
     (output / 'production-payload.json').write_text(json.dumps({
         'sourceRevision': subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=root, text=True).strip(),
         'entry': str(entry), 'entrySha256': digest, 'payloadEntry': str(payload / manifest['main']),
-        'pythonSha256': {name: hashlib.sha256((payload / 'lib' / name).read_bytes()).hexdigest() for name in ['backend.py', 'runtime.py']},
+        'pythonSha256': {name: hashlib.sha256((payload / 'lib' / name).read_bytes()).hexdigest() for name in ['backend.py']},
         'sourceFiles': {str(path.relative_to(root)): hashlib.sha256(path.read_bytes()).hexdigest() for path in sorted((root / relative).rglob('*')) if path.is_file() and not any(part in {'lib', '__pycache__', 'node_modules'} for part in path.relative_to(root / relative).parts)},
         'tar': str(archive), 'tarSha256': hashlib.sha256(archive.read_bytes()).hexdigest(),
         'nativeEntry': os.environ['GIS_TEST_PACKAGE_ENTRY'], 'files': records[0]['files'],

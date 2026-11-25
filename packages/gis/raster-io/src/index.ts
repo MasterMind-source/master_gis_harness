@@ -24,7 +24,7 @@ export const Config: z<Config> = z.object({
 })
 /** @param ctx - native tools and local subprocess services. @param config - explicit host authorization and budgets. */
 export function apply(ctx: Context, config: Config): void {
-  const inspector = new Inspector(ctx, config, fileURLToPath(new URL('./backend.py', import.meta.url)))
+  const inspector = new Inspector(ctx, config, fileURLToPath(new URL('./backend.py', import.meta.url)), fileURLToPath(import.meta.resolve('@deepseek-ai/dsh-raster-runtime/runtime.py')))
   ctx.effect(() => {
     const unregister = ctx.tools.register(defineTool({
       name: 'raster.inspect',

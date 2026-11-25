@@ -1,165 +1,34 @@
-"""Finite, snapshot-based GDAL grid operations and Linux no-replace publication."""
-from __future__ import annotations
-import argparse
+"""Grid warp adapter; Grid-specific policies remain package-owned."""
 from contextlib import ExitStack
-import ctypes
-import errno
-import hashlib
-import importlib.util
-import json
-import math
-import os
+import errno, hashlib, json, math, os, resource, shutil, signal, tempfile, time
 from pathlib import Path
-import resource
-import shutil
-import signal
-import stat
-import tempfile
-import time
 
-
-def adjacent(name):
-    spec = importlib.util.spec_from_file_location('grid_' + name, Path(__file__).with_name(name + '.py'))
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
-d = adjacent('descriptor')
-Refusal, require = d.Refusal, d.require
-
-
-def relative(value):
-    require(isinstance(value, str) and 0 < len(value) <= 4096 and not any(c in value for c in ('\\', ':', '|', '\0')) and not value.startswith('/') and all(p not in ('', '.', '..') for p in value.split('/')), 'PATH', 'Use a workspace-relative path without special or dot components')
-    return value
-
-
-def authorized(root, value, trusted):
-    relative(value)
-    absolute = os.path.join(root, value)
-    require(any(os.path.isabs(t) and os.path.normpath(t) == t and os.path.commonpath([absolute, t]) == t for t in trusted), 'OUTSIDE_WORKSPACE', 'Path is outside trusted roots')
-    return absolute
-
-
-def same_crs(a, b):
-    from osgeo import osr
-    left, right = osr.SpatialReference(), osr.SpatialReference()
-    left.ImportFromWkt(a['crsWkt']); right.ImportFromWkt(b['crsWkt'])
-    return bool(left.IsSame(right))
-
-
-def same_grid(a, b, tolerance):
-    # Origin/affine error is measured in reference pixel units, independent of large map origins.
-    scale = min(abs(a['transform'][1]), abs(a['transform'][5]))
-    return same_crs(a, b) and a['width'] == b['width'] and a['height'] == b['height'] and all(abs(x-y) <= tolerance * scale for x, y in zip(a['transform'], b['transform']))
-
-
-def snapshot(job, value, private, stack):
-    """Hold original file descriptors and verify both pathname identity and bytes at completion."""
-    authorized(job['root'], value, job['trustedRoots'])
-    # External masks cannot be ignored as all-valid content.
-    with ExitStack() as check:
-        root_fd = d.open_dir(job['root'], check)
-        for suffix in ('.msk', '.aux.xml'):
-            try:
-                probe, _ = d.open_source(root_fd, value + suffix, check)
-            except FileNotFoundError:
-                continue
-            raise Refusal('EXPLICIT_MASK_WARP_UNSUPPORTED', 'External mask/PAM sidecars require explicit ingestion; not silently ignored')
-    # Reuse the established raster descriptor semantics and allowed-driver/header parsing.
-    descriptor = d.inspect({**job, 'request': {'input': value}})
-    root_fd = d.open_dir(job['root'], stack)
-    sources = []
-    for record in descriptor['files']:
-        fd, st = d.open_source(root_fd, record['path'], stack)
-        require(st.st_nlink == 1, 'UNSUPPORTED_LAYOUT', 'Hard-linked sources are unsupported')
-        target = private / ('input.hdr' if record['role'] == 'header' else 'input.dat' if descriptor['driver'] == 'ENVI' else 'input.tif')
-        with target.open('xb') as out:
-            os.chmod(target, 0o600)
-            sha = d.digest(fd, out, job['limits']['maxFileBytes'])
-        require(sha == record['sha256'] and d.identity(st) == d.identity(os.fstat(fd)), 'CHANGED', 'Source changed during grid snapshot')
-        sources.append((record, fd, st))
-    def verify():
-        with ExitStack() as check:
-            current_root = d.open_dir(job['root'], check)
-            require(d.identity(os.fstat(root_fd))[:2] == d.identity(os.fstat(current_root))[:2], 'CHANGED', 'Workspace replaced')
-            for record, fd, before in sources:
-                current, now = d.open_source(current_root, record['path'], check)
-                require(d.identity(before) == d.identity(now) == d.identity(os.fstat(fd)), 'CHANGED', 'Source identity changed')
-                require(d.digest(current, limit=before.st_size) == record['sha256'] == d.digest(fd, limit=before.st_size), 'CHANGED', 'Source bytes changed')
-                require(d.identity(now) == d.identity(os.fstat(current)), 'CHANGED', 'Source changed during verification')
-    return descriptor, private / ('input.dat' if descriptor['driver'] == 'ENVI' else 'input.tif'), verify
-
-
-def open_raster(path, descriptor):
+def validate_grid(desc, dataset, limits, runtime):
     from osgeo import gdal
-    return gdal.OpenEx(str(path), gdal.OF_RASTER | gdal.OF_READONLY, allowed_drivers=[descriptor['driver']], sibling_files=['input.dat', 'input.hdr'] if descriptor['driver'] == 'ENVI' else ['input.tif'], open_options=['GEOREF_SOURCES=INTERNAL'] if descriptor['driver'] == 'GTiff' else [])
-
-
-def validate_grid(desc, dataset, limits):
-    from osgeo import gdal
+    require = runtime.require
     require(desc['crsWkt'] and desc['transform'], 'CRS_OR_GRID_UNKNOWN', 'CRS and affine transform are required')
     gt = desc['transform']
     require(gt[2] == gt[4] == 0 and gt[1] > 0 and gt[5] < 0, 'UNSUPPORTED_GRID', 'Only north-up, non-rotated grids are supported')
     require(desc['bandCount'] <= limits['maxBands'], 'INPUT_SIZE', 'Band budget exceeded')
     require(not dataset.GetGCPCount() and not dataset.GetMetadata('RPC') and not dataset.GetMetadata('GEOLOCATION'), 'UNSUPPORTED_GRID', 'GCP/RPC/geolocation grids are unsupported')
     types = []
-    for i in range(1, dataset.RasterCount + 1):
-        band = dataset.GetRasterBand(i)
+    for index in range(1, dataset.RasterCount + 1):
+        band = dataset.GetRasterBand(index)
         require(band.GetMaskFlags() in (gdal.GMF_ALL_VALID, gdal.GMF_NODATA), 'EXPLICIT_MASK_WARP_UNSUPPORTED', 'Explicit masks and alpha bands are unsupported')
         require(band.GetColorInterpretation() in (gdal.GCI_Undefined, gdal.GCI_GrayIndex) and band.GetColorTable() is None, 'UNSUPPORTED_LAYOUT', 'Only scalar unpaletted bands are supported')
         require(band.DataType in (gdal.GDT_Byte, gdal.GDT_Int16, gdal.GDT_UInt16, gdal.GDT_Int32, gdal.GDT_UInt32, gdal.GDT_Float32, gdal.GDT_Float64), 'UNSUPPORTED_LAYOUT', 'Unsupported scalar datatype')
         require(dataset.RasterXSize * max(8, gdal.GetDataTypeSize(band.DataType) // 8) <= limits['memoryBytes'] // 8, 'INPUT_SIZE', 'Source decode row exceeds memory budget')
         types.append(band.DataType)
     require(len(set(types)) == 1, 'UNSUPPORTED_LAYOUT', 'Band datatypes must agree')
-    nd = [b['noData'] for b in desc['bands']]
-    require(all(v == nd[0] for v in nd) and all(v is None or isinstance(v, (int, float)) and math.isfinite(v) or v == 'NaN' for v in nd), 'NODATA_MISMATCH_UNSUPPORTED', 'NoData must be identical across bands and finite or NaN')
+    nodata_values = [band['noData'] for band in desc['bands']]
+    require(all(value == nodata_values[0] for value in nodata_values) and all(value is None or isinstance(value, (int, float)) and math.isfinite(value) or value == 'NaN' for value in nodata_values), 'NODATA_MISMATCH_UNSUPPORTED', 'NoData must be identical across bands and finite or NaN')
     return types[0]
 
-
-def coverage_dataset(source, reference, private, limits):
-    """Warp an all-valid geometric footprint independently of source validity/NoData."""
-    from osgeo import gdal
-    footprint = gdal.GetDriverByName('GTiff').Create(str(private / 'coverage-source.tif'), source.RasterXSize, source.RasterYSize, 1, gdal.GDT_Byte)
-    footprint.SetGeoTransform(source.GetGeoTransform()); footprint.SetProjection(source.GetProjectionRef()); footprint.GetRasterBand(1).Fill(1)
-    footprint.FlushCache()
-    target = gdal.GetDriverByName('GTiff').Create(str(private / 'coverage.tif'), reference['width'], reference['height'], 1, gdal.GDT_Byte)
-    target.SetGeoTransform(reference['transform']); target.SetProjection(reference['crsWkt']); target.GetRasterBand(1).SetNoDataValue(0); target.GetRasterBand(1).Fill(0)
-    gdal.Warp(target, footprint, resampleAlg='near', warpMemoryLimit=limits['warpMemoryBytes'], multithread=False, errorThreshold=0, warpOptions=['INIT_DEST=NO_DATA', 'NUM_THREADS=1'])
-    target.FlushCache(); footprint.Close()
-    return target
-
-
-def count_valid(dataset):
-    """Count valid cells per band with bounded row windows and GDAL-derived masks."""
-    result = []
-    for i in range(1, dataset.RasterCount + 1):
-        band, valid = dataset.GetRasterBand(i), 0
-        for row in range(dataset.RasterYSize):
-            mask = band.GetMaskBand().ReadRaster(0, row, dataset.RasterXSize, 1)
-            require(mask is not None, 'OUTPUT_GRID_QC', 'Mask readback failed')
-            valid += sum(v != 0 for v in mask)
-        result.append(valid)
-    return result
-
-
-def no_replace(parent, staged, leaf):
-    """Linux renameat2(RENAME_NOREPLACE); never emulate with check-then-rename."""
-    lib = ctypes.CDLL(None, use_errno=True)
-    require(hasattr(lib, 'renameat2'), 'WORKSPACE', 'Linux renameat2 is required')
-    rename = lib.renameat2
-    rename.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint]
-    rename.restype = ctypes.c_int
-    if rename(parent, os.fsencode(staged), parent, os.fsencode(leaf), 1) != 0:
-        code = ctypes.get_errno()
-        if code == errno.EEXIST:
-            raise Refusal('OUTPUT_EXISTS', 'Output directory already exists')
-        raise OSError(code, 'Atomic no-replace publication failed')
-
-
-def operate(job):
+def operate(job, runtime):
     """Return a verified receipt; failures before publication leave no consumable output."""
     from osgeo import gdal, osr
+    d = runtime
+    require = runtime.require
     gdal.UseExceptions(); osr.UseExceptions()
     require(not (Path(job['tempRoot']) / 'cancelled').exists(), 'CANCELLED', 'Operation cancelled before input access')
     started = time.time()
@@ -175,8 +44,8 @@ def operate(job):
     require(268435456 <= limits['memoryBytes'] and 1048576 <= limits['warpMemoryBytes'] <= limits['memoryBytes'] // 4, 'CONTRACT', 'Inconsistent memory budgets')
     tolerance = limits['gridTolerancePixels']
     require(isinstance(tolerance, (int, float)) and 0 <= tolerance <= 0.000001, 'CONTRACT', 'Grid tolerance must be in [0, 1e-6] pixels')
-    output = relative(request['output'])
-    authorized(job['root'], output, job['trustedRoots'])
+    output = runtime.relative(request['output'])
+    runtime.authorized(job['root'], output, job['trustedRoots'])
     target_name = d.relative(request['target'] if pair else request['input'])
     ref_name = d.relative(request['reference'])
     with ExitStack() as stack, tempfile.TemporaryDirectory(prefix='grid-', dir=job.get('tempRoot')) as private_name:
@@ -187,17 +56,17 @@ def operate(job):
             root_fd = d.open_dir(job['root'], preflight)
             source_bytes = 0
             for value in (ref_name, target_name):
-                authorized(job['root'], value, job['trustedRoots'])
+                runtime.authorized(job['root'], value, job['trustedRoots'])
                 names = [value, value[:-4] + '.hdr'] if value.lower().endswith('.dat') else [value]
                 for name in names:
                     _, st = d.open_source(root_fd, name, preflight)
                     source_bytes += st.st_size
             require(source_bytes * 2 + 1048576 <= limits['maxTempBytes'], 'OUTPUT_SIZE', 'Snapshot storage admission exceeds temporary budget')
-        ref, ref_path, verify_ref = snapshot(job, ref_name, private / 'reference', stack)
-        src, src_path, verify_src = snapshot(job, target_name, private / 'target', stack)
-        rds, sds = open_raster(ref_path, ref), open_raster(src_path, src)
+        ref, ref_path, verify_ref = runtime.snapshot(job, ref_name, private / 'reference', stack)
+        src, src_path, verify_src = runtime.snapshot(job, target_name, private / 'target', stack)
+        rds, sds = runtime.open_raster(ref_path, ref), runtime.open_raster(src_path, src)
         stack.callback(rds.Close); stack.callback(sds.Close)
-        validate_grid(ref, rds, limits); dtype = validate_grid(src, sds, limits)
+        validate_grid(ref, rds, limits, runtime); dtype = validate_grid(src, sds, limits, runtime)
         cells = ref['width'] * ref['height'] * src['bandCount']
         output_bytes = cells * (gdal.GetDataTypeSize(dtype) // 8)
         require(cells <= limits['maxCells'] and output_bytes <= limits['maxFileBytes'], 'OUTPUT_SIZE', 'Output exceeds cell/byte budget')
@@ -205,15 +74,15 @@ def operate(job):
         estimated = sum(f['size'] for desc in (ref, src) for f in desc['files']) + src['width'] * src['height'] + ref['width'] * ref['height'] + output_bytes * 3 + 1048576
         require(estimated <= limits['maxTempBytes'], 'OUTPUT_SIZE', 'Temporary storage budget exceeded')
         require(ref['width'] * max(8 * src['bandCount'], 1) <= limits['memoryBytes'] // 8, 'OUTPUT_SIZE', 'Readback row exceeds memory budget')
-        aligned = same_grid(ref, src, tolerance)
+        aligned = runtime.same_grid(ref, src, tolerance)
         if pair:
-            require(same_crs(ref, src), 'CRS_MISMATCH_UNSUPPORTED', 'prepare_pair requires same CRS; use warp_to_grid for reprojection')
+            require(runtime.same_crs(ref, src), 'CRS_MISMATCH_UNSUPPORTED', 'prepare_pair requires same CRS; use warp_to_grid for reprojection')
             require(ref['bandCount'] == src['bandCount'] and [b['dataType'] for b in ref['bands']] == [b['dataType'] for b in src['bands']], 'UNSUPPORTED_LAYOUT', 'Pair band layouts must agree')
             require([b['noData'] for b in ref['bands']] == [b['noData'] for b in src['bands']], 'NODATA_MISMATCH_UNSUPPORTED', 'Pair NoData declarations must agree')
             require(request['mode'] != 'check' or aligned, 'GRID_MISMATCH', 'Pair grids differ')
-        cov = coverage_dataset(sds, ref, private, limits)
+        cov = runtime.coverage_dataset(sds, ref, private, limits)
         stack.callback(cov.Close)
-        covered = count_valid(cov)[0]
+        covered = runtime.count_valid(cov)[0]
         total = ref['width'] * ref['height']
         require(covered > 0, 'NO_OVERLAP', 'Source does not overlap the reference pixel centers')
         require(covered == total or not pair and request['coverage'] == 'allow-partial-nodata', 'PARTIAL_COVERAGE_UNSUPPORTED', 'Reference is not fully covered; select explicit partial NoData policy in warp_to_grid')
@@ -232,7 +101,7 @@ def operate(job):
         except FileNotFoundError:
             pass
         else:
-            raise Refusal('OUTPUT_EXISTS', 'Output directory already exists')
+            raise runtime.Refusal('OUTPUT_EXISTS', 'Output directory already exists')
         # Stage in the authorized destination filesystem; cleanup remains fd-anchored.
         staged_path = Path(tempfile.mkdtemp(prefix='.raster-grid-', dir=f'/proc/self/fd/{parent}'))
         staged_leaf = staged_path.name
@@ -262,13 +131,13 @@ def operate(job):
                 finally:
                     out.Close()
                 require(image.stat().st_size <= limits['maxFileBytes'], 'OUTPUT_SIZE', 'Encoded output exceeds byte budget')
-                prepared = d.describe(image, limits, None, None, None)
-                require(same_grid(ref, prepared, 0), 'OUTPUT_GRID_QC', 'Output grid differs from exact template')
+                prepared = runtime.describe(image, limits, None, None, None)
+                require(runtime.same_grid(ref, prepared, 0), 'OUTPUT_GRID_QC', 'Output grid differs from exact template')
                 for expected, actual in zip(src['bands'], prepared['bands']):
                     require(all(expected[k] == actual[k] for k in ('noData', 'scale', 'offset', 'unit', 'description', 'dataType')), 'OUTPUT_NODATA_QC', 'Output band metadata changed')
-                readback = open_raster(image, prepared)
+                readback = runtime.open_raster(image, prepared)
                 try:
-                    valid = count_valid(readback)
+                    valid = runtime.count_valid(readback)
                     # Decode every output row, not just metadata/probes.
                     for band in range(1, readback.RasterCount + 1):
                         for row in range(readback.RasterYSize):
@@ -280,7 +149,7 @@ def operate(job):
                     sha = hashlib.file_digest(stream, 'sha256').hexdigest()
                 output_files.append({'path': output + '/image.tif', 'sha256': sha, 'size': image.stat().st_size})
             else:
-                valid = count_valid(sds)
+                valid = runtime.count_valid(sds)
                 require(all(v > 0 for v in valid), 'NO_VALID_PIXELS', 'Input contains an empty valid band')
             verify_ref(); verify_src()
             qc = {'GRID_ALIGNED': True, 'CONTENT_REGISTRATION': 'UNVERIFIED', 'RADIOMETRY': 'UNKNOWN', 'VALID_PIXEL_MASK': 'UNVERIFIED', 'coveredPixelCenters': covered, 'referencePixels': total, 'coverageFraction': covered / total, 'validPixelsPerBand': valid}
@@ -297,7 +166,7 @@ def operate(job):
             for p in staged_path.iterdir():
                 with p.open('rb') as stream: os.fsync(stream.fileno())
             require(not job.get('_cancelled', [False])[0] and not (Path(job['tempRoot']) / 'cancelled').exists(), 'CANCELLED', 'Interrupted before publication')
-            no_replace(parent, staged_leaf, leaf)
+            runtime.no_replace(parent, staged_leaf, leaf)
             published = True
             os.fsync(parent)
             # Receipt hashes bind delivered bytes; rename preserves the checked inode.
@@ -310,10 +179,9 @@ def operate(job):
                 shutil.rmtree(staged_path)
 
 
-def main():
-    parser = argparse.ArgumentParser(); parser.add_argument('--job', required=True); args = parser.parse_args()
+def main(job_path,runtime):
     try:
-        job = json.loads(Path(args.job).read_text())
+        job = json.loads(Path(job_path).read_text())
         for key in ('GDAL_DRIVER_PATH', 'GDAL_PYTHON_DRIVER_PATH'):
             os.environ[key] = 'disable'
         os.environ['OPENBLAS_NUM_THREADS'] = '1'
@@ -325,21 +193,17 @@ def main():
             raise Refusal('CANCELLED', 'Worker interrupted; inspect output manifest before retry')
         signal.signal(signal.SIGTERM, interrupted)
         memory = job['limits']['memoryBytes']
-        require(type(memory) is int and 268435456 <= memory <= 4294967296, 'CONTRACT', 'Invalid memory budget')
+        runtime.require(type(memory) is int and 268435456 <= memory <= 4294967296, 'CONTRACT', 'Invalid memory budget')
         resource.setrlimit(resource.RLIMIT_AS, (memory, memory))
         resource.setrlimit(resource.RLIMIT_FSIZE, (job['limits']['maxTempBytes'], job['limits']['maxTempBytes']))
         from osgeo import gdal, osr
         gdal.UseExceptions(); osr.UseExceptions()
-        adjacent('runtime').deny_network()
-        result = operate(job)
-    except Refusal as error:
+        runtime.deny_network()
+        result = operate(job,runtime)
+    except runtime.Refusal as error:
         result = {'success': False, 'code': error.code, 'message': str(error)}
     except OSError as error:
         result = {'success': False, 'code': {errno.ENOENT: 'NOT_FOUND', errno.EACCES: 'PERMISSION', errno.EPERM: 'PERMISSION', errno.ELOOP: 'SYMLINK', errno.ENOTDIR: 'NOT_FILE'}.get(error.errno, 'WARP_FAILED'), 'message': 'Grid operation could not access a required resource'}
     except Exception as error:
         result = {'success': False, 'code': 'WARP_FAILED', 'message': 'Grid operation failed: ' + type(error).__name__}
     print(json.dumps(result, allow_nan=False, separators=(',', ':')))
-
-
-if __name__ == '__main__':
-    main()

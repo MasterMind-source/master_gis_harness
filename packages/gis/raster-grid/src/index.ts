@@ -29,7 +29,7 @@ export const Config: z<Config> = z.object({
 })
 /** @param ctx - native tools and local subprocess provider. @param config - explicit deployment settings. */
 export function apply(ctx: Context, config: Config): void {
-  const runner = new GridRunner(ctx, config, fileURLToPath(new URL('./backend.py', import.meta.url)))
+  const runner = new GridRunner(ctx, config, fileURLToPath(new URL('./backend.py', import.meta.url)), fileURLToPath(import.meta.resolve('@deepseek-ai/dsh-raster-runtime/runtime.py')))
   ctx.effect(() => {
     const prepare = ctx.tools.register(defineTool({
       name: 'raster.prepare_pair',

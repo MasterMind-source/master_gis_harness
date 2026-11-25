@@ -1,4 +1,4 @@
-"""Bounded GDAL block algebra using peer snapshots and atomic no-replace directory publication."""
+"""Bounded GDAL block algebra using shared snapshots and atomic no-replace directory publication."""
 from __future__ import annotations
 import argparse
 from contextlib import ExitStack
@@ -13,7 +13,6 @@ import re
 import resource
 import shutil
 import signal
-import stat
 import tempfile
 import time
 import uuid
@@ -186,7 +185,7 @@ def encode(values, known, dtype, nodata):
     return result
 
 
-def operate(job):
+def operate(job, runtime):
     """Publish exactly one verified image and manifest, or remove owned unpublished staging."""
     from osgeo import gdal, osr
     import numpy as np
@@ -197,29 +196,26 @@ def operate(job):
     budget.check()
     algebra, specs, expr = validate(job['request'])
     q, limits = job['request'], job['limits']
-    io, grid = adjacent('descriptor').peers(job)
-    # The grid adapter's snapshot algorithm consumes the authoritative installed IO inspector.
-    grid.d, grid.Refusal, grid.require = io, io.Refusal, io.require
     try:
-        return _operate(job, budget, algebra, specs, expr, io, grid, gdal, np)
-    except io.Refusal as error:
+        return _operate(job,budget,algebra,specs,expr,runtime,gdal,np)
+    except (runtime.Refusal, Refusal) as error:
         mapping = {'CHANGED': 'INPUT_CHANGED', 'PATH': 'PATH_DENIED', 'OUTSIDE_WORKSPACE': 'PATH_DENIED', 'INPUT_SIZE': 'RESOURCE_LIMIT', 'OUTPUT_SIZE': 'RESOURCE_LIMIT'}
         raise Refusal(mapping.get(error.code, error.code), str(error)) from error
 
 
-def _operate(job, budget, algebra, specs, expr, io, grid, gdal, np):
+def _operate(job,budget,algebra,specs,expr,runtime,gdal,np):
     q, limits = job['request'], job['limits']
     output = q['output']
-    grid.authorized(job['root'], output, job['trustedRoots'])
+    runtime.authorized(job['root'], output, job['trustedRoots'])
     for spec in specs:
-        grid.authorized(job['root'], spec['path'], job['trustedRoots'])
+        runtime.authorized(job['root'], spec['path'], job['trustedRoots'])
         require(spec['path'] != output and not spec['path'].startswith(output + '/'), 'PATH_DENIED', 'Input and output paths must be distinct')
     dtype = np.dtype(TYPES[q['outputType']][0])
     with ExitStack() as stack, tempfile.TemporaryDirectory(prefix='algebra-', dir=job['tempRoot']) as scratch:
         private = Path(scratch)
         parent_value, _, leaf = output.rpartition('/')
         parent_path = os.path.join(job['root'], parent_value) if parent_value else job['root']
-        parent = io.open_dir(parent_path, stack)
+        parent = runtime.open_dir(parent_path, stack)
         parent_id = os.fstat(parent)
         try:
             os.stat(leaf, dir_fd=parent, follow_symlinks=False)
@@ -229,9 +225,9 @@ def _operate(job, budget, algebra, specs, expr, io, grid, gdal, np):
             raise Refusal('OUTPUT_EXISTS', 'Output already exists; choose a new directory')
         # Admission precedes any peer snapshot copy, including the inspector's temporary copy.
         source_bytes = 0
-        root_fd = io.open_dir(job['root'], stack)
+        root_fd = runtime.open_dir(job['root'], stack)
         for spec in specs:
-            _, st = io.open_source(root_fd, spec['path'], stack)
+            _, st = runtime.open_source(root_fd, spec['path'], stack)
             require(st.st_nlink == 1, 'PATH_DENIED', 'Hard-linked inputs are not supported')
             require(0 < st.st_size <= limits['maxFileBytes'], 'RESOURCE_LIMIT', 'Input exceeds file budget')
             source_bytes += st.st_size
@@ -241,9 +237,9 @@ def _operate(job, budget, algebra, specs, expr, io, grid, gdal, np):
             budget.check()
             folder = private / str(i)
             folder.mkdir(mode=0o700)
-            desc, path, verify = grid.snapshot(job, spec['path'], folder, stack)
+            desc, path, verify = runtime.snapshot(job, spec['path'], folder, stack)
             require(desc['driver'] == 'GTiff', 'SCHEMA_INVALID', 'Only GeoTIFF is supported')
-            ds = grid.open_raster(path, desc)
+            ds = runtime.open_raster(path, desc)
             require(ds is not None, 'BACKEND_ERROR', 'Cannot reopen input snapshot')
             stack.callback(ds.Close)
             require(1 <= spec['band'] <= desc['bandCount'], 'BAND_INVALID', 'Requested band does not exist')
@@ -259,7 +255,7 @@ def _operate(job, budget, algebra, specs, expr, io, grid, gdal, np):
             block = band.GetBlockSize()
             require(block[0] * block[1] * 8 <= limits['memoryBytes'] // 8, 'RESOURCE_LIMIT', 'Input decode block exceeds memory budget')
             if descriptors:
-                require(grid.same_grid(descriptors[0], desc, 0), 'GRID_MISMATCH', 'CRS, shape or exact affine grid differs; call raster.prepare_pair separately')
+                require(runtime.same_grid(descriptors[0], desc, 0), 'GRID_MISMATCH', 'CRS, shape or exact affine grid differs; call raster.prepare_pair separately')
             descriptors.append(desc)
             datasets.append(ds)
             verifiers.append(verify)
@@ -332,11 +328,11 @@ def _operate(job, budget, algebra, specs, expr, io, grid, gdal, np):
                 out.Close()
             require(image.stat().st_size <= limits['maxFileBytes'], 'RESOURCE_LIMIT', 'Encoded image exceeds file budget')
             budget.check()
-            delivered = io.describe(image, limits, None, None, None)
+            delivered = runtime.describe(image, limits, None, None, None)
             meta = delivered['bands'][0]
             nd_json = 'NaN' if isinstance(nd, float) and math.isnan(nd) else nd
-            require(grid.same_grid(ref, delivered, 0) and delivered['bandCount'] == 1 and meta['dataType'] == q['outputType'] and meta['noData'] == nd_json, 'OUTPUT_QC_FAILED', 'Readback grid, datatype or NoData differs')
-            readback = grid.open_raster(image, delivered)
+            require(runtime.same_grid(ref, delivered, 0) and delivered['bandCount'] == 1 and meta['dataType'] == q['outputType'] and meta['noData'] == nd_json, 'OUTPUT_QC_FAILED', 'Readback grid, datatype or NoData differs')
+            readback = runtime.open_raster(image, delivered)
             require(readback is not None, 'OUTPUT_QC_FAILED', 'Cannot reopen output')
             counts = {'valid': 0, 'nodata': 0, 'classes': {k: 0 for k in qc['classes']}}
             actual_pixels = hashlib.sha256()
@@ -375,8 +371,8 @@ def _operate(job, budget, algebra, specs, expr, io, grid, gdal, np):
                 stream.write(text)
             budget.storage(private, staged)
             with ExitStack() as check:
-                current = io.open_dir(parent_path, check)
-                require(io.identity(os.fstat(current))[:2] == io.identity(parent_id)[:2], 'INPUT_CHANGED', 'Output parent changed')
+                current = runtime.open_dir(parent_path, check)
+                require(runtime.identity(os.fstat(current))[:2] == runtime.identity(parent_id)[:2], 'INPUT_CHANGED', 'Output parent changed')
             for path in staged.iterdir():
                 os.chmod(path, 0o600)
                 with path.open('rb') as stream:
@@ -387,7 +383,7 @@ def _operate(job, budget, algebra, specs, expr, io, grid, gdal, np):
             finally:
                 os.close(stage_fd)
             budget.check()
-            grid.no_replace(parent, staged.name, leaf)
+            runtime.no_replace(parent, staged.name, leaf)
             published = True
             try:
                 os.fsync(parent)
@@ -403,12 +399,9 @@ def _operate(job, budget, algebra, specs, expr, io, grid, gdal, np):
                 shutil.rmtree(staged)
 
 
-def main():
-    parser = argparse.ArgumentParser()
-    parser.add_argument('--job', required=True)
-    args = parser.parse_args()
+def main(job_path,runtime):
     try:
-        job = json.loads(Path(args.job).read_text())
+        job = json.loads(Path(job_path).read_text())
         budget = Budget(job)
         memory = job['limits']['memoryBytes']
         # Cold GDAL native loading can stall below this address-space floor.
@@ -426,9 +419,9 @@ def main():
         signal.setitimer(signal.ITIMER_REAL, job['limits']['timeoutMs'] / 1000)
         for key, value in {'GDAL_DRIVER_PATH': 'disable', 'GDAL_PYTHON_DRIVER_PATH': 'disable', 'GDAL_CONFIG_FILE': '/dev/null', 'GDAL_PAM_ENABLED': 'NO', 'GDAL_DISABLE_READDIR_ON_OPEN': 'EMPTY_DIR', 'PROJ_NETWORK': 'OFF', 'OPENBLAS_NUM_THREADS': '1', 'OMP_NUM_THREADS': '1'}.items():
             os.environ[key] = value
-        adjacent('runtime').deny_network(job['peers']['io'])
-        result = operate(job)
-    except Refusal as error:
+        runtime.deny_network()
+        result = operate(job,runtime)
+    except (runtime.Refusal, Refusal) as error:
         result = {'success': False, 'code': error.code, 'message': str(error)}
     except OSError as error:
         result = {'success': False, 'code': {errno.ENOENT: 'NOT_FOUND', errno.EACCES: 'PATH_DENIED', errno.EPERM: 'PATH_DENIED', errno.ELOOP: 'PATH_DENIED', errno.ENOTDIR: 'PATH_DENIED', errno.EFBIG: 'RESOURCE_LIMIT'}.get(error.errno, 'BACKEND_ERROR'), 'message': 'A required resource could not be safely accessed'}
@@ -437,7 +430,3 @@ def main():
     finally:
         signal.setitimer(signal.ITIMER_REAL, 0)
     print(json.dumps(result, allow_nan=False, separators=(',', ':')))
-
-
-if __name__ == '__main__':
-    main()

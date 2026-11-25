@@ -15,10 +15,15 @@ export class Inspector {
   private pending: Promise<Descriptor> | undefined
   private disposed = false
   private readonly options: Config
-  /** @param ctx - existing local provider. @param config - finite deployment settings. @param modulePath - installed Python resource. */
-  constructor(private readonly ctx: Context, config: Config, private readonly modulePath: string) {
+  /**
+   * @param ctx - existing local provider.
+   * @param config - finite deployment settings.
+   * @param modulePath - installed backend.
+   * @param runtimePath - installed shared raster runtime.
+   */
+  constructor(private readonly ctx: Context, config: Config, private readonly modulePath: string, private readonly runtimePath: string) {
     if (!(ctx.subprocess instanceof LocalSubprocessRuntime)) throw failure('CONTRACT', 'Requires native local subprocess provider')
-    if (!isAbsolute(config.python) || !isAbsolute(modulePath) || !config.trustedRoots.length || config.trustedRoots.some(root => !isAbsolute(root) || resolve(root) !== root)) throw failure('CONTRACT', 'Configure absolute interpreter and canonical trusted roots')
+    if (!isAbsolute(config.python) || !isAbsolute(modulePath) || !isAbsolute(runtimePath) || !config.trustedRoots.length || config.trustedRoots.some(root => !isAbsolute(root) || resolve(root) !== root)) throw failure('CONTRACT', 'Configure absolute interpreter and canonical trusted roots')
     for (const key of Object.keys(ceilings) as (keyof typeof ceilings)[]) if (!Number.isSafeInteger(config[key]) || config[key] <= 0 || config[key] > ceilings[key]) throw failure('CONTRACT', `Invalid host budget ${key}`)
     if (config.memoryBytes < 268435456) throw failure('CONTRACT', 'memoryBytes must be at least 256 MiB')
     this.options = { ...config, trustedRoots: [...config.trustedRoots] }
@@ -51,7 +56,7 @@ export class Inspector {
       const job = join(temp, 'job.json')
       await writeFile(job, JSON.stringify({ request: { input }, root: cwd, trustedRoots: this.options.trustedRoots, limits: { maxFileBytes: this.options.maxFileBytes, maxCells: this.options.maxCells, memoryBytes: this.options.memoryBytes }, tempRoot: temp }), { flag: 'wx', mode: 0o600 })
       if (combined.aborted) throw interrupted()
-      const handle = this.ctx.subprocess.spawn({ argv: [this.options.python, '-I', '-B', this.modulePath, '--job', job], cwd: temp,
+      const handle = this.ctx.subprocess.spawn({ argv: [this.options.python, '-I', '-B', this.runtimePath, '--backend', this.modulePath, '--job', job], cwd: temp,
         stdio: { stdin: 'ignore', stdout: { maxBytes: 1048576 }, stderr: { maxBytes: 16384 } }, graceMs: 100, signal: combined,
         env: { HOME: temp, TMPDIR: temp, XDG_CACHE_HOME: temp, GDAL_CONFIG_FILE: '/dev/null', GDAL_DRIVER_PATH: 'disable', GDAL_PYTHON_DRIVER_PATH: 'disable', GDAL_PAM_ENABLED: 'NO', PROJ_NETWORK: 'OFF', OPENBLAS_NUM_THREADS: '1', OMP_NUM_THREADS: '1', PYTHONPATH: '', PYTHONNOUSERSITE: '1' },
       })

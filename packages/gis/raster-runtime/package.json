@@ -1,0 +1,14 @@
+{
+  "name": "@deepseek-ai/dsh-raster-runtime",
+  "version": "1.0.0",
+  "description": "Isolated Python and GDAL resources for raster processing",
+  "license": "MIT",
+  "type": "module",
+  "exports": {
+    "./runtime.py": "./runtime.py"
+  },
+  "files": [
+    "runtime.py",
+    "README.md"
+  ]
+}

@@ -28,8 +28,8 @@ def main():
         if result.returncode:raise SystemExit(result.returncode)
     run([sys.executable,'-m','pytest','-q','packages/gis/raster-grid/tests/test_backend.py'],'python-behavior')
     with (output/'runtime-manifest.json').open('w') as log:
-        result=subprocess.run([sys.executable,'packages/gis/raster-grid/src/runtime.py'],cwd=root,env=env,stdout=log,stderr=subprocess.PIPE,text=True)
-    commands.append({'command':sys.executable+' packages/gis/raster-grid/src/runtime.py','result':'passed' if result.returncode==0 else 'failed','summary':f'exit {result.returncode}; actual GDAL/PROJ, shared libraries, RPM/license/driver identities in runtime-manifest.json'})
+        result=subprocess.run([sys.executable,'packages/gis/raster-runtime/runtime.py'],cwd=root,env=env,stdout=log,stderr=subprocess.PIPE,text=True)
+    commands.append({'command':sys.executable+' packages/gis/raster-runtime/runtime.py','result':'passed' if result.returncode==0 else 'failed','summary':f'exit {result.returncode}; actual GDAL/PROJ, shared libraries, RPM/license/driver identities in runtime-manifest.json'})
     if result.returncode:raise SystemExit(result.returncode)
     command=[sys.executable,'packages/gis/raster-grid/test-isolated.py','--host',str(args.host.resolve()),'--output',str(output/'native')]
     if args.reuse_dependencies:command.append('--reuse-dependencies')

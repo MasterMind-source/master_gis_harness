@@ -1,5 +1,10 @@
-"""Bounded Linux read-only GDAL inspector; private snapshots never expose source sidecars."""
+"""GDAL runtime resources for raster descriptors, snapshots and safe publication."""
 from __future__ import annotations
+import argparse, ctypes, ctypes.util, errno, hashlib, importlib.util, json, math, os, platform, re, resource, shutil, signal, stat, subprocess, sys, tempfile, time, uuid
+from contextlib import ExitStack
+from datetime import datetime, timezone
+from pathlib import Path
+"""Bounded Linux read-only GDAL inspector; private snapshots never expose source sidecars."""
 from contextlib import ExitStack
 from datetime import datetime, timezone
 import hashlib
@@ -24,7 +29,7 @@ def require(condition, code, message):
         raise Refusal(code, message)
 
 
-def relative(value):
+def input_relative(value):
     require(isinstance(value, str) and 0 < len(value) <= 4096 and not any(c in value for c in ('\\', ':', '|', '\0')) and not value.startswith('/') and all(p not in ('', '.', '..') for p in value.split('/')), 'PATH', 'Use a workspace-relative path without special or dot components')
     require(Path(value).suffix.lower() in ('.dat', '.tif', '.tiff'), 'PATH', 'Only .dat/.tif/.tiff are supported')
     return value
@@ -142,7 +147,7 @@ def inspect(job):
     require(os.name == 'posix' and hasattr(os, 'O_NOFOLLOW'), 'WORKSPACE', 'This runtime requires Linux no-follow file descriptors')
     request = job['request']
     require(isinstance(request, dict) and set(request) == {'input'}, 'CONTRACT', 'Expected only input')
-    value = relative(request['input'])
+    value = input_relative(request['input'])
     limits = job['limits']
     for key, ceiling in {'maxFileBytes': 536870912, 'maxCells': 100000000, 'memoryBytes': 4294967296}.items():
         require(type(limits.get(key)) is int and 0 < limits[key] <= ceiling, 'CONTRACT', 'Invalid host budget: ' + key)
@@ -253,3 +258,208 @@ def describe(path, limits, layout, shape, fields):
         return {'driver': driver, 'width': w, 'height': h, 'bandCount': n, 'bands': bands, 'crsWkt': crs, 'transform': list(transform) if transform else None, 'resolution': resolution, 'bounds': bounds, 'layout': layout, 'science': {'radiometry': 'UNKNOWN', 'acquisitionDate': 'UNVERIFIED', 'registration': 'UNVERIFIED', 'cloudShadowMask': 'UNVERIFIED', 'forestMask': 'UNVERIFIED'}, 'warnings': ['FULL_RASTER_NOT_VALIDATED: only one pixel per band was probed', 'METADATA_DECLARATIONS_NOT_SCIENTIFIC_CERTIFICATION', 'EXTERNAL_SIDECARS_IGNORED'], 'missing': [key for key, val in [('crsWkt', crs), ('transform', transform)] if val is None], 'gdalVersion': gdal.VersionInfo('RELEASE_NAME')}
     finally:
         dataset.Close()
+
+
+def adjacent(name):
+    spec = importlib.util.spec_from_file_location('grid_' + name, Path(__file__).with_name(name + '.py'))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+d = sys.modules[__name__]
+Refusal, require = d.Refusal, d.require
+
+
+def relative(value):
+    require(isinstance(value, str) and 0 < len(value) <= 4096 and not any(c in value for c in ('\\', ':', '|', '\0')) and not value.startswith('/') and all(p not in ('', '.', '..') for p in value.split('/')), 'PATH', 'Use a workspace-relative path without special or dot components')
+    return value
+
+
+def authorized(root, value, trusted):
+    relative(value)
+    absolute = os.path.join(root, value)
+    require(any(os.path.isabs(t) and os.path.normpath(t) == t and os.path.commonpath([absolute, t]) == t for t in trusted), 'OUTSIDE_WORKSPACE', 'Path is outside trusted roots')
+    return absolute
+
+
+def same_crs(a, b):
+    from osgeo import osr
+    left, right = osr.SpatialReference(), osr.SpatialReference()
+    left.ImportFromWkt(a['crsWkt']); right.ImportFromWkt(b['crsWkt'])
+    return bool(left.IsSame(right))
+
+
+def same_grid(a, b, tolerance):
+    # Origin/affine error is measured in reference pixel units, independent of large map origins.
+    scale = min(abs(a['transform'][1]), abs(a['transform'][5]))
+    return same_crs(a, b) and a['width'] == b['width'] and a['height'] == b['height'] and all(abs(x-y) <= tolerance * scale for x, y in zip(a['transform'], b['transform']))
+
+
+def snapshot(job, value, private, stack):
+    """Hold original file descriptors and verify both pathname identity and bytes at completion."""
+    authorized(job['root'], value, job['trustedRoots'])
+    # External masks cannot be ignored as all-valid content.
+    with ExitStack() as check:
+        root_fd = d.open_dir(job['root'], check)
+        for suffix in ('.msk', '.aux.xml'):
+            try:
+                probe, _ = d.open_source(root_fd, value + suffix, check)
+            except FileNotFoundError:
+                continue
+            raise Refusal('EXPLICIT_MASK_WARP_UNSUPPORTED', 'External mask/PAM sidecars require explicit ingestion; not silently ignored')
+    # Reuse the established raster descriptor semantics and allowed-driver/header parsing.
+    descriptor = d.inspect({**job, 'request': {'input': value}})
+    root_fd = d.open_dir(job['root'], stack)
+    sources = []
+    for record in descriptor['files']:
+        fd, st = d.open_source(root_fd, record['path'], stack)
+        require(st.st_nlink == 1, 'UNSUPPORTED_LAYOUT', 'Hard-linked sources are unsupported')
+        target = private / ('input.hdr' if record['role'] == 'header' else 'input.dat' if descriptor['driver'] == 'ENVI' else 'input.tif')
+        with target.open('xb') as out:
+            os.chmod(target, 0o600)
+            sha = d.digest(fd, out, job['limits']['maxFileBytes'])
+        require(sha == record['sha256'] and d.identity(st) == d.identity(os.fstat(fd)), 'CHANGED', 'Source changed during grid snapshot')
+        sources.append((record, fd, st))
+    def verify():
+        with ExitStack() as check:
+            current_root = d.open_dir(job['root'], check)
+            require(d.identity(os.fstat(root_fd))[:2] == d.identity(os.fstat(current_root))[:2], 'CHANGED', 'Workspace replaced')
+            for record, fd, before in sources:
+                current, now = d.open_source(current_root, record['path'], check)
+                require(d.identity(before) == d.identity(now) == d.identity(os.fstat(fd)), 'CHANGED', 'Source identity changed')
+                require(d.digest(current, limit=before.st_size) == record['sha256'] == d.digest(fd, limit=before.st_size), 'CHANGED', 'Source bytes changed')
+                require(d.identity(now) == d.identity(os.fstat(current)), 'CHANGED', 'Source changed during verification')
+    return descriptor, private / ('input.dat' if descriptor['driver'] == 'ENVI' else 'input.tif'), verify
+
+
+def open_raster(path, descriptor):
+    from osgeo import gdal
+    return gdal.OpenEx(str(path), gdal.OF_RASTER | gdal.OF_READONLY, allowed_drivers=[descriptor['driver']], sibling_files=['input.dat', 'input.hdr'] if descriptor['driver'] == 'ENVI' else ['input.tif'], open_options=['GEOREF_SOURCES=INTERNAL'] if descriptor['driver'] == 'GTiff' else [])
+
+
+def validate_grid(desc, dataset, limits):
+    from osgeo import gdal
+    require(desc['crsWkt'] and desc['transform'], 'CRS_OR_GRID_UNKNOWN', 'CRS and affine transform are required')
+    gt = desc['transform']
+    require(gt[2] == gt[4] == 0 and gt[1] > 0 and gt[5] < 0, 'UNSUPPORTED_GRID', 'Only north-up, non-rotated grids are supported')
+    require(desc['bandCount'] <= limits['maxBands'], 'INPUT_SIZE', 'Band budget exceeded')
+    require(not dataset.GetGCPCount() and not dataset.GetMetadata('RPC') and not dataset.GetMetadata('GEOLOCATION'), 'UNSUPPORTED_GRID', 'GCP/RPC/geolocation grids are unsupported')
+    types = []
+    for i in range(1, dataset.RasterCount + 1):
+        band = dataset.GetRasterBand(i)
+        require(band.GetMaskFlags() in (gdal.GMF_ALL_VALID, gdal.GMF_NODATA), 'EXPLICIT_MASK_WARP_UNSUPPORTED', 'Explicit masks and alpha bands are unsupported')
+        require(band.GetColorInterpretation() in (gdal.GCI_Undefined, gdal.GCI_GrayIndex) and band.GetColorTable() is None, 'UNSUPPORTED_LAYOUT', 'Only scalar unpaletted bands are supported')
+        require(band.DataType in (gdal.GDT_Byte, gdal.GDT_Int16, gdal.GDT_UInt16, gdal.GDT_Int32, gdal.GDT_UInt32, gdal.GDT_Float32, gdal.GDT_Float64), 'UNSUPPORTED_LAYOUT', 'Unsupported scalar datatype')
+        require(dataset.RasterXSize * max(8, gdal.GetDataTypeSize(band.DataType) // 8) <= limits['memoryBytes'] // 8, 'INPUT_SIZE', 'Source decode row exceeds memory budget')
+        types.append(band.DataType)
+    require(len(set(types)) == 1, 'UNSUPPORTED_LAYOUT', 'Band datatypes must agree')
+    nd = [b['noData'] for b in desc['bands']]
+    require(all(v == nd[0] for v in nd) and all(v is None or isinstance(v, (int, float)) and math.isfinite(v) or v == 'NaN' for v in nd), 'NODATA_MISMATCH_UNSUPPORTED', 'NoData must be identical across bands and finite or NaN')
+    return types[0]
+
+
+def coverage_dataset(source, reference, private, limits):
+    """Warp an all-valid geometric footprint independently of source validity/NoData."""
+    from osgeo import gdal
+    footprint = gdal.GetDriverByName('GTiff').Create(str(private / 'coverage-source.tif'), source.RasterXSize, source.RasterYSize, 1, gdal.GDT_Byte)
+    footprint.SetGeoTransform(source.GetGeoTransform()); footprint.SetProjection(source.GetProjectionRef()); footprint.GetRasterBand(1).Fill(1)
+    footprint.FlushCache()
+    target = gdal.GetDriverByName('GTiff').Create(str(private / 'coverage.tif'), reference['width'], reference['height'], 1, gdal.GDT_Byte)
+    target.SetGeoTransform(reference['transform']); target.SetProjection(reference['crsWkt']); target.GetRasterBand(1).SetNoDataValue(0); target.GetRasterBand(1).Fill(0)
+    gdal.Warp(target, footprint, resampleAlg='near', warpMemoryLimit=limits['warpMemoryBytes'], multithread=False, errorThreshold=0, warpOptions=['INIT_DEST=NO_DATA', 'NUM_THREADS=1'])
+    target.FlushCache(); footprint.Close()
+    return target
+
+
+def count_valid(dataset):
+    """Count valid cells per band with bounded row windows and GDAL-derived masks."""
+    result = []
+    for i in range(1, dataset.RasterCount + 1):
+        band, valid = dataset.GetRasterBand(i), 0
+        for row in range(dataset.RasterYSize):
+            mask = band.GetMaskBand().ReadRaster(0, row, dataset.RasterXSize, 1)
+            require(mask is not None, 'OUTPUT_GRID_QC', 'Mask readback failed')
+            valid += sum(v != 0 for v in mask)
+        result.append(valid)
+    return result
+
+
+def no_replace(parent, staged, leaf):
+    """Linux renameat2(RENAME_NOREPLACE); never emulate with check-then-rename."""
+    lib = ctypes.CDLL(None, use_errno=True)
+    require(hasattr(lib, 'renameat2'), 'WORKSPACE', 'Linux renameat2 is required')
+    rename = lib.renameat2
+    rename.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint]
+    rename.restype = ctypes.c_int
+    if rename(parent, os.fsencode(staged), parent, os.fsencode(leaf), 1) != 0:
+        code = ctypes.get_errno()
+        if code == errno.EEXIST:
+            raise Refusal('OUTPUT_EXISTS', 'Output directory already exists')
+        raise OSError(code, 'Atomic no-replace publication failed')
+
+
+def deny_network():
+    """Fail closed unless this process can block network sockets before parsing datasets."""
+    library = ctypes.util.find_library('seccomp')
+    if not library:
+        raise RuntimeError('libseccomp is required for the Linux runtime')
+    lib = ctypes.CDLL(library, use_errno=True)
+    lib.seccomp_init.argtypes = [ctypes.c_uint32]
+    lib.seccomp_init.restype = ctypes.c_void_p
+    lib.seccomp_syscall_resolve_name.argtypes = [ctypes.c_char_p]
+    lib.seccomp_syscall_resolve_name.restype = ctypes.c_int
+    lib.seccomp_rule_add.argtypes = [ctypes.c_void_p, ctypes.c_uint32, ctypes.c_int, ctypes.c_uint]
+    lib.seccomp_load.argtypes = [ctypes.c_void_p]
+    lib.seccomp_release.argtypes = [ctypes.c_void_p]
+    ctx = lib.seccomp_init(0x7fff0000)  # SCMP_ACT_ALLOW; deny socket creation/connect below.
+    if not ctx:
+        raise RuntimeError('Cannot create network restriction')
+    try:
+        for name in (b'socket', b'connect', b'socketpair'):
+            syscall = lib.seccomp_syscall_resolve_name(name)
+            if syscall < 0 or lib.seccomp_rule_add(ctx, 0x00050000 | errno.EPERM, syscall, 0) != 0:
+                raise RuntimeError('Cannot configure network restriction')
+        if lib.seccomp_load(ctx) != 0:
+            raise RuntimeError('Cannot activate network restriction')
+    finally:
+        lib.seccomp_release(ctx)
+
+
+def record(path):
+    path = Path(path).resolve()
+    return {'path': str(path), 'sha256': hashlib.sha256(path.read_bytes()).hexdigest(), 'sizeBytes': path.stat().st_size}
+
+
+def inventory():
+    """Measure loaded system components and package license records; redistribution is unverified."""
+    from osgeo import gdal, osr
+    import osgeo
+    ref = osr.SpatialReference(); ref.ImportFromEPSG(4326)
+    paths = {Path(sys.executable).resolve(), Path(osgeo.__file__)}
+    paths.update(Path(osgeo.__file__).parent.glob('*.so'))
+    for line in Path('/proc/self/maps').read_text().splitlines():
+        path = line.split(maxsplit=5)[-1]
+        if path.startswith('/') and '.so' in path and Path(path).is_file():
+            paths.add(Path(path))
+    records = [record(p) for p in sorted(paths)]
+    packages = {}
+    for item in records:
+        result = subprocess.run(['rpm', '-qf', '--qf', '%{NEVRA}\t%{LICENSE}\t%{URL}\n', item['path']], capture_output=True, text=True)
+        if result.returncode:
+            continue
+        for row in result.stdout.splitlines():
+            nevra, license_id, url = row.split('\t', 2)
+            if nevra in packages:
+                continue
+            licenses = subprocess.check_output(['rpm', '-q', '--licensefiles', nevra], text=True).splitlines()
+            packages[nevra] = {'declaredLicense': license_id, 'upstream': url, 'licenseFiles': [record(p) for p in licenses if Path(p).is_file()]}
+    return {'platform': platform.platform(), 'python': sys.version, 'gdalVersion': gdal.VersionInfo('RELEASE_NAME'), 'projVersion': '.'.join(str(f()) for f in (osr.GetPROJVersionMajor, osr.GetPROJVersionMinor, osr.GetPROJVersionMicro)), 'drivers': {name: dict(gdal.GetDriverByName(name).GetMetadata()) for name in ('ENVI', 'GTiff')}, 'files': records, 'systemPackages': packages, 'licenseReview': 'UNVERIFIED', 'distributionReady': False}
+
+
+def main():
+    parser = argparse.ArgumentParser(); parser.add_argument('--backend', type=Path); parser.add_argument('--job', type=Path); args=parser.parse_args()
+    if args.backend is None and args.job is None: print(json.dumps(inventory(), indent=2)); return
+    if args.backend is None or args.job is None or not args.backend.is_absolute() or not args.job.is_absolute(): parser.error('--backend and --job require absolute paths')
+    spec=importlib.util.spec_from_file_location('raster_backend',args.backend); backend=importlib.util.module_from_spec(spec); spec.loader.exec_module(backend); backend.main(args.job,sys.modules[__name__])
+if __name__ == '__main__': main()

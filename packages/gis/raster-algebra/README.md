@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-This optional native bundle evaluates a small, typed raster expression language or applies explicit mask reclassification to already aligned GeoTIFF bands. Each call reads through the existing raster inspection and grid snapshot peers, computes bounded blocks, and publishes a new image directory containing `image.tif` and `manifest.json`. The result reports the output grid, datatype, NoData value, pixel counts, and hashes. It does not warp, resample, infer scientific meaning, or certify mask truth.
+This optional native bundle evaluates a small, typed raster expression language or applies explicit mask reclassification to already aligned GeoTIFF bands. Each call uses the shared host raster runtime for bounded inspection, snapshots, grid checks and publication, computes bounded blocks, and publishes a new image directory containing `image.tif` and `manifest.json`. The result reports the output grid, datatype, NoData value, pixel counts, and hashes. It does not warp, resample, infer scientific meaning, or certify mask truth.
 
 ## Table of Contents
 
@@ -20,7 +20,7 @@ This optional native bundle evaluates a small, typed raster expression language 
 
 ## Use this package
 
-The [bundle patch](cordis.patch.yml) is disabled by default and requires an administrator to enable it. The package requires the native tools service, the local subprocess provider, and existing `raster.inspect` and `raster.prepare_pair` peer packages. Configure an absolute Python interpreter, canonical trusted roots, and finite file, cell, memory, temporary-storage, and timeout budgets. Cold workers require at least 1 GiB `memoryBytes` (a virtual-address-space limit, not an allocation or a guarantee for all GDAL builds); smaller budgets are rejected before GDAL import. On the tested Fedora GDAL 3.11.5 deployment, a 512 MiB address-space limit stalls native library loading even for a 4×4 GeoTIFF. A 1 GiB budget completes both native calls within the unchanged 10-second deadline. Larger deployment libraries may require a separately measured finite budget.
+The [bundle patch](cordis.patch.yml) is disabled by default and requires an administrator to enable it. The package requires the native tools service, the local subprocess provider and the shared raster runtime. Inputs must already be aligned and explicitly described by the request. Configure an absolute Python interpreter, canonical trusted roots, and finite file, cell, memory, temporary-storage, and timeout budgets. Cold workers require at least 1 GiB `memoryBytes` (a virtual-address-space limit, not an allocation or a guarantee for all GDAL builds); smaller budgets are rejected before GDAL import. On the tested Fedora GDAL 3.11.5 deployment, a 512 MiB address-space limit stalls native library loading even for a 4×4 GeoTIFF. A 1 GiB budget completes both native calls within the unchanged 10-second deadline. Larger deployment libraries may require a separately measured finite budget.
 
 `raster.algebra` accepts one to eight unique input IDs and a UTF-8 expression of at most 1024 bytes, 128 AST nodes, and 32 levels. It permits only numeric input IDs and finite constants, unary `+`, `-`, and `!`, `+`, `-`, `*`, `/`, `%`, comparisons, boolean `&&`/`||`, `where(condition, trueValue, falseValue)`, `valid(inputId)`, and `nodata()` as a direct `where` branch. It rejects attributes, indexes, containers, arbitrary calls, Python execution nodes, unknown IDs, nonfinite constants, type mismatches, division by zero, nonfinite intermediates, output overflow, fractional integer output, and valid values that collide with NoData.
 
@@ -32,7 +32,7 @@ The backend checks exact CRS, dimensions, and affine transform equality, require
 
 ## Understand the implementation
 
-The TypeScript plugin registers the two tools through an effect-owned ToolsService contribution and runs one isolated Python worker at a time. The worker imports the existing raster-io descriptor and raster-grid snapshot/publication helpers rather than implementing another raster read or warp path. The expression module parses Python syntax only as data into a closed internal representation and evaluates that representation directly with NumPy arrays; it never calls `eval` or `compile`.
+The TypeScript plugin registers the two tools through an effect-owned ToolsService contribution and runs one isolated Python worker at a time. The worker uses the shared raster runtime for descriptor, snapshot, grid and publication primitives. The expression module parses Python syntax only as data into a closed internal representation and evaluates that representation directly with NumPy arrays; it never calls `eval` or `compile`.
 
 Run package-local Python checks with `/usr/bin/python3.14 -B -m unittest discover -s packages/gis/raster-algebra/tests -p test_backend.py`. Tests use real GDAL GeoTIFFs, including a 4×4 oracle, a 256×256 multi-block raster, and the public GDAL `byte.tif` fixture with its local license and SHA records. Production bundle and native Loader/ToolsService/NativeToolExecutor checks require the task-owned host gate and existing dependency closure.
 

@@ -15,6 +15,15 @@ gdal.UseExceptions()
 spec = importlib.util.spec_from_file_location('inspector_backend', Path(__file__).parents[1] / 'src/backend.py')
 b = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(b)
+runtime_spec = importlib.util.spec_from_file_location('raster_runtime', Path(__file__).parents[2] / 'raster-runtime' / 'runtime.py')
+runtime = importlib.util.module_from_spec(runtime_spec)
+sys.modules[runtime_spec.name] = runtime
+runtime_spec.loader.exec_module(runtime)
+b.Refusal = runtime.Refusal
+b.inspect = runtime.inspect
+b.describe = runtime.describe
+b.finite_or_null = runtime.finite_or_null
+b.nodata = runtime.nodata
 
 
 @pytest.fixture
@@ -141,18 +150,18 @@ def test_tiff_invalid_shape_budget_and_sidecars(job):
 
 def test_source_replacement_and_mutation(job, monkeypatch):
     root = Path(job['root']); tif(root)
-    original = b.describe
+    original = runtime.describe
     def replace(*args):
         result = original(*args)
         root.joinpath('input.tif').rename(root / 'old.tif'); tif(root)
         return result
-    monkeypatch.setattr(b, 'describe', replace); refusal(job, 'CHANGED')
+    monkeypatch.setattr(runtime, 'describe', replace); refusal(job, 'CHANGED')
     def mutate(*args):
         result = original(*args)
         with root.joinpath('input.tif').open('r+b') as stream:
             stream.seek(-1, 2); stream.write(b'Z')
         return result
-    monkeypatch.setattr(b, 'describe', mutate); refusal(job, 'CHANGED')
+    monkeypatch.setattr(runtime, 'describe', mutate); refusal(job, 'CHANGED')
 
 
 def test_invalid_georeference_and_probe(job, monkeypatch):
@@ -194,15 +203,15 @@ def test_public_oracle_and_cli(job):
     assert result['bands'][0]['dataType'] == oracle['bands'][0]['type'] == 'Byte'
     jobfile = root / 'job.json'; jobfile.write_text(json.dumps(job))
     env = dict(os.environ, OPENBLAS_NUM_THREADS='1', OMP_NUM_THREADS='1')
-    run = subprocess.run([sys.executable, '-I', '-B', str(Path(b.__file__)), '--job', str(jobfile)], capture_output=True, text=True, env=env, timeout=30)
+    run = subprocess.run([sys.executable, '-I', '-B', str(Path(runtime.__file__)), '--backend', str(Path(b.__file__)), '--job', str(jobfile)], capture_output=True, text=True, env=env, timeout=30)
     assert run.returncode == 0, run.stderr
     assert json.loads(run.stdout) == result
     assert not list(root.glob('snapshot-*'))
 
 
 def test_network_denial_subprocess():
-    runtime = Path(b.__file__).with_name('runtime.py')
-    code = "import runpy,socket; r=runpy.run_path(" + repr(str(runtime)) + "); r['deny_network'](); socket.socket()"
+    runtime_path = Path(runtime.__file__)
+    code = "import runpy,socket; r=runpy.run_path(" + repr(str(runtime_path)) + "); r['deny_network'](); socket.socket()"
     run = subprocess.run([sys.executable, '-I', '-B', '-c', code], capture_output=True, text=True, timeout=10)
     assert run.returncode != 0
     assert 'Operation not permitted' in run.stderr

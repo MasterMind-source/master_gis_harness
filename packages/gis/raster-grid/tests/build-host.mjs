@@ -23,6 +23,5 @@ for (const [directory, manifest] of Object.entries(packages)) {
   for (const [out, source] of entries) {
     await build({ entryPoints: [resolve(directory, source)], outfile: resolve(directory, `lib/${out}.js`), bundle: true, packages: 'external', format: 'esm', platform: 'node', target: 'node24', sourcemap: true, tsconfigRaw: { compilerOptions: {} } })
   }
-  if (directory.endsWith('/raster-io')) for (const name of ['backend.py','runtime.py']) await copyFile(resolve(directory, 'src', name), resolve(directory, 'lib', name))
   if (manifest.name === '@deepseek-ai/schemastery') await copyFile(resolve(directory, 'lib/index.js'), resolve(directory, 'lib/index.mjs'))
 }

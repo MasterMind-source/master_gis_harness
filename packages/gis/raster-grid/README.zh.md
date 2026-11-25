@@ -36,9 +36,9 @@ kind: package-bundle
 
 ## 了解实现
 
-原生函数插件通过 effect 注册 ToolsService，并复用 local subprocess provider。Python 采用 Linux no-follow 文件描述符及私有快照，限制 GDAL driver，在打开数据集前禁止网络 socket。发布前重验源路径、身份和字节。Linux `renameat2(RENAME_NOREPLACE)` 在目标文件系统原子发布已验证目录，失败时移除未提交暂存。生产 tsdown 将 Python helper 复制到 JavaScript 入口旁，并发行类型声明。
+原生函数插件通过 effect 注册 ToolsService，并复用 local subprocess provider。Python 采用 Linux no-follow 文件描述符及私有快照，限制 GDAL driver，在打开数据集前禁止网络 socket。发布前重验源路径、身份和字节。Linux `renameat2(RENAME_NOREPLACE)` 在目标文件系统原子发布已验证目录，失败时移除未提交暂存。后端从共享 `@deepseek-ai/dsh-raster-runtime` 包解析运行时，因此本插件不依赖 raster-io 或其他 GIS 插件。
 
-使用批准解释器运行宿主验收：`<python> packages/gis/raster-grid/tests/acceptance.py --host <任务输出>/host --output <任务输出>/gate`，路径必须属于任务。脚本执行 `<python> -m pytest`、记录实际运行时身份、选择性编译真实 peer 与声明、生产 tsdown 打包、核对 helper 哈希，在源包 self-reference 范围外经真实 Loader、原生 executor、Session 消费发行物。`--reuse-dependencies` 复用该独立 host 已装依赖。原始日志和 JSON 留在输出目录。解析像元 oracle 独立于生产 Warp；公开 GDAL fixture 的来源、许可与哈希位于 `tests/data/public`。
+使用批准解释器运行宿主验收：`<python> packages/gis/raster-grid/tests/acceptance.py --host <任务输出>/host --output <任务输出>/gate`，路径必须属于任务。脚本执行 `<python> -m pytest`、记录实际运行时身份、选择性编译真实 peer 与声明、生产 tsdown 打包、核对后端哈希，在源包 self-reference 范围外经真实 Loader、原生 executor、Session 消费发行物。共享 runtime 作为独立包进入隔离依赖闭包。`--reuse-dependencies` 复用该独立 host 已装依赖。原始日志和 JSON 留在输出目录。解析像元 oracle 独立于生产 Warp；公开 GDAL fixture 的来源、许可与哈希位于 `tests/data/public`。
 
 ## 模型体验
 
