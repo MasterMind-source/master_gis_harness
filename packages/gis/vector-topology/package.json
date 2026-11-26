@@ -52,6 +52,7 @@
   "license": "MIT",
   "scripts": {
     "bundle": "tsdown",
+    "test:independence": "node --test tests/independence.test.mjs",
     "watch": "tsdown --watch"
   }
 }
