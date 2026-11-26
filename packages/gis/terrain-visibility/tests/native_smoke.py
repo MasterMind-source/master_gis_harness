@@ -67,6 +67,20 @@ class NativeVisibilitySmoke(unittest.TestCase):
             completed = subprocess.run(["/usr/bin/python3.14", "-I", "-B", str(self.worker), "--job", str(path)], cwd=self.package, capture_output=True, text=True, timeout=60)
             self.assertEqual(json.loads(completed.stdout)["code"], "CRS")
 
+    def test_unimplemented_curvature_model_is_refused(self):
+        with tempfile.TemporaryDirectory(prefix="gis-terrain-visibility-") as temp:
+            workspace = Path(temp); self.make_dem(workspace / "flat.tif")
+            value = self.run_worker_refusal(workspace, {"operation": "viewshed", "dem": "flat.tif", "observer": {"x": 15, "y": 75, "height_m": 2}, "output": "curved.tif", "backend": "gdal_viewshed", "max_distance_m": 1000, "earth_curvature": "backend_model"})
+            self.assertEqual(value["code"], "BACKEND_UNAVAILABLE")
+
+    def run_worker_refusal(self, workspace, args):
+        private = workspace / "private"; private.mkdir()
+        job = {"tool": "terrain.visibility", "args": args, "root": str(workspace), "trustedRoots": [str(workspace)], "gdalVersion": self.gdal_version, "limits": {"maxFileBytes": 16 * 2**20, "maxCells": 10000, "maxOutputBytes": 16 * 2**20, "memoryBytes": 8 * 2**30, "timeoutMs": 30000}, "context": {"sessionId": "native-smoke", "callId": "refusal"}}
+        path = private / "job.json"; path.write_text(json.dumps(job), encoding="utf-8")
+        completed = subprocess.run(["/usr/bin/python3.14", "-I", "-B", str(self.worker), "--job", str(path)], cwd=self.package, capture_output=True, text=True, timeout=60)
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        value = json.loads(completed.stdout); self.assertFalse(value.get("success"), value); return value
+
 
 if __name__ == "__main__":
     unittest.main()

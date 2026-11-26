@@ -11,6 +11,7 @@ const item = { type: 'object', additionalProperties: false, required: true } as 
 const optionalText = { type: 'string' } as const
 const modelPoint = { type: 'object', additionalProperties: false, required: true, properties: { x: number, y: number, height_m: { ...number, minimum: 0 }, ground_m: number } } as const
 const optionalTarget = { oneOf: [modelPoint, { type: 'null' }] } as const
+const warnings = { type: 'array', items: { type: 'string', required: true }, required: true } as const
 
 export const visibilityTool = 'terrain.visibility'
 export const parameters = {
@@ -29,6 +30,7 @@ export const outputSchema = { type: 'object', additionalProperties: false, prope
   success: yes, tool: { ...text, const: visibilityTool }, sessionId: text, callId: text,
   operation: { ...text, enum: ['viewshed', 'line_of_sight'] },
   plugin: { ...text, const: 'gis-terrain-visibility' }, pluginVersion: { ...text, const: '1.0.0' },
+  scientific_validation: { ...text, const: 'UNVERIFIED' }, warnings,
   backend: { ...item, properties: { name: { ...text, const: 'GDAL' }, gdalVersion: text, algorithm: { ...text, const: 'ViewshedGenerate' } } },
   source: { ...item, properties: { path: text, sha256: text, sizeBytes: integer } },
   output: { ...item, properties: { path: text, sha256: text, sizeBytes: integer, mediaType: text } },

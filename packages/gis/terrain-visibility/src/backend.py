@@ -122,6 +122,8 @@ def validate_request(args, width, height, transform):
     require(refraction <= 1, 'INPUT', 'refraction_coefficient must be <= 1')
     curvature = args.get('earth_curvature', 'disabled')
     require(curvature in ('disabled', 'backend_model'), 'INPUT', 'Unsupported earth_curvature mode')
+    require(refraction == 0 and curvature == 'disabled', 'BACKEND_UNAVAILABLE',
+            'The pinned GDAL backend only supports zero refraction with earth curvature disabled')
     require(max_distance is None or max_distance <= 10_000_000, 'RESOURCE_LIMIT', 'max_distance_m exceeds the host ceiling')
     for name, point in [('observer', observer), ('target', target)]:
         if point is not None:
@@ -206,6 +208,8 @@ def execute(job, private, version):
             published = publish(output_dir, output_leaf, data, sha)
             require(published, 'OUTPUT_CHANGED', 'Publication identity could not be verified')
             return {'success': True, 'tool': TOOL, **job['context'], 'plugin': PLUGIN, 'pluginVersion': VERSION,
+                    'scientific_validation': 'UNVERIFIED',
+                    'warnings': ['Visibility is a modelled raster relation; scientific ground-truth validation is not run.'],
                     'operation': operation, 'backend': {'name': 'GDAL', 'gdalVersion': version, 'algorithm': 'ViewshedGenerate'},
                     'source': source.receipt, 'output': {'path': output_rel, 'sha256': sha, 'sizeBytes': len(data), 'mediaType': media_type},
                     'grid': {'width': width, 'height': height, 'crs': epsg, 'geotransform': list(transform), 'pixelSizeMetre': transform[1]},
