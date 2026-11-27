@@ -27,7 +27,10 @@ def job(root, args):
     except Exception: raise AssertionError(f'worker stdout={proc.stdout!r} stderr={proc.stderr!r} rc={proc.returncode}')
     return proc.returncode, value
 
-def main():
+def test_native_smoke():
+    _main()
+
+def _main():
     with tempfile.TemporaryDirectory(prefix='surface-model-workspace-') as tmp:
         root = Path(tmp); (root/'inputs').mkdir(); (root/'out').mkdir()
         base = np.arange(16, dtype='float64').reshape(4,4) + 100; higher = base + 2
@@ -48,4 +51,4 @@ def main():
         assert result['code'] in ('NOT_FOUND','BACKEND_UNAVAILABLE')
     print('terrain surface model native smoke: PASS')
 
-if __name__ == '__main__': main()
+if __name__ == '__main__': _main()
