@@ -1,0 +1,4 @@
+- insert:
+    - id: gis-terrain-surface-model
+      name: '@deepseek-ai/dsh-gis-terrain-surface-model'
+      disabled: true
