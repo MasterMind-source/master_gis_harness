@@ -1,0 +1,58 @@
+import { validateJsonSchemaValue, valueSchemaSpecToJsonSchema } from '@deepseek-ai/dsh-tools'
+
+export const OPERATIONS = ['inspect', 'convert', 'clip', 'tile'] as const
+export const FORMATS = ['las', 'laz'] as const
+
+export const parameters = {
+  operation: { type: 'string', enum: [...OPERATIONS], required: true, description: 'One fixed point-cloud operation.' },
+  input: { type: 'string', required: true, description: 'Existing LAS/LAZ path relative to the authenticated Session workspace.' },
+  output_dir: { type: 'string', required: true, description: 'New workspace-relative output directory; never overwritten.' },
+  target_format: { type: 'string', enum: [...FORMATS], description: 'Required by convert.' },
+  bounds: { type: 'array', minItems: 4, maxItems: 4, items: { type: 'number' }, description: '[xmin,ymin,xmax,ymax], in input CRS.' },
+  bounds_crs: { type: 'string', description: 'Explicit CRS for clip bounds.' },
+  tile_size: { type: 'number', description: 'Positive grid edge in input coordinate units.' },
+  origin: { type: 'array', minItems: 2, maxItems: 2, items: { type: 'number' }, description: 'Grid origin in input coordinates.' },
+  max_points_per_tile: { type: 'integer', minimum: 1, maximum: 5000000, description: 'Bounded tile point count.' },
+} as const
+
+const fileSpec = { type: 'object', additionalProperties: false, properties: {
+  path: { type: 'string', required: true }, sha256: { type: 'string', required: true }, size_bytes: { type: 'integer', required: true },
+  format: { type: 'string', enum: [...FORMATS], required: true }, point_count: { type: 'integer', required: true },
+  bounds: { type: 'array', minItems: 4, maxItems: 4, items: { type: 'number' }, required: true }, crs: { oneOf: [{ type: 'string' }, { type: 'null' }], required: true },
+} } as const
+
+export const outputSpec = { type: 'object', additionalProperties: false, properties: {
+  success: { type: 'boolean', const: true, required: true }, tool: { type: 'string', const: 'pointcloud.io', required: true },
+  operation: { type: 'string', enum: [...OPERATIONS], required: true }, input: { ...fileSpec, required: true },
+  outputs: { type: 'array', required: true, items: fileSpec },
+  qc: { type: 'object', additionalProperties: false, required: true, properties: { status: { type: 'string', enum: ['PASS', 'PARTIAL'], required: true }, checks: { type: 'array', items: { type: 'string' }, required: true }, warnings: { type: 'array', items: { type: 'string' }, required: true } } },
+  provenance: { type: 'object', additionalProperties: false, required: true, properties: {
+    session_id: { type: 'string', required: true }, call_id: { type: 'string', required: true },
+    backend: { type: 'object', additionalProperties: true, properties: {}, required: true },
+    parameters_hash: { type: 'string', required: true },
+  } },
+  limitations: { type: 'array', items: { type: 'string' }, required: true },
+} } as const
+
+export const outputSchema = valueSchemaSpecToJsonSchema(outputSpec)
+export type Receipt = import('@deepseek-ai/dsh-tools').InferValue<typeof outputSpec>
+
+export function canonicalJson(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(',')}]`
+  if (value && typeof value === 'object') return `{${Object.entries(value).sort(([a], [b]) => a.localeCompare(b)).map(([k, v]) => `${JSON.stringify(k)}:${canonicalJson(v)}`).join(',')}}`
+  return JSON.stringify(value)
+}
+
+export function parseReceipt(value: unknown, expected: {
+  operation: string
+  sessionId: string
+  callId: string
+  request: unknown
+}): Receipt {
+  if (validateJsonSchemaValue(outputSchema, value, '').length) throw new Error('RECOVERY_REQUIRED: Invalid pointcloud worker receipt')
+  const r = value as Receipt
+  const hash = (x: unknown): x is string => typeof x === 'string' && /^[a-f0-9]{64}$/.test(x)
+  if (!hash(r.input.sha256) || !hash(r.provenance.parameters_hash) || r.provenance.session_id !== expected.sessionId || r.provenance.call_id !== expected.callId || r.operation !== expected.operation) throw new Error('RECOVERY_REQUIRED: Pointcloud receipt identity mismatch')
+  if (r.input.path.includes('..') || r.input.path.startsWith('/') || r.outputs.some(x => x.path.includes('..') || x.path.startsWith('/') || !hash(x.sha256))) throw new Error('RECOVERY_REQUIRED: Pointcloud receipt path/hash mismatch')
+  return r
+}
