@@ -1,5 +1,4 @@
-bundles:
-  - id: gis-ext-gdal-ogr
-    name: '@deepseek-ai/dsh-gis-ext-gdal-ogr'
-    entry: '@deepseek-ai/dsh-gis-ext-gdal-ogr'
-    disabled: false
+- id: gis-ext-gdal-ogr
+  name: '@deepseek-ai/dsh-gis-ext-gdal-ogr'
+  entry: '@deepseek-ai/dsh-gis-ext-gdal-ogr'
+  disabled: false

@@ -71,15 +71,15 @@ def test_vector_layer_translation_and_readback(tmp_path):
     assert dataset.GetLayerByName("points").GetFeatureCount() == 3
 
 
-@pytest.mark.parametrize("request", [
+@pytest.mark.parametrize("payload", [
     {"algorithm_id": "gdal.warp.raster", "input": "input.tif", "output": "out.tif", "format": "GTiff", "resampling": "near"},
     {"algorithm_id": "ogr.translate.vector", "input": "input.gpkg", "output": "out.gpkg", "format": "GPKG"},
     {"algorithm_id": "gdal.translate.raster", "input": "../input.tif", "output": "out.tif", "format": "GTiff"},
 ])
-def test_invalid_requests_fail_closed(tmp_path, request):
+def test_invalid_requests_fail_closed(tmp_path, payload):
     raster(tmp_path)
     with pytest.raises(backend.Refusal):
-        backend.run_request(job(tmp_path, request))
+        backend.run_request(job(tmp_path, payload))
     assert not (tmp_path / "out.tif").exists()
 
 
