@@ -83,11 +83,13 @@ class BackendTests(unittest.TestCase):
             },
             "context": {"sessionId": "session-1", "callId": call_id},
         }
-        job_path = self.run_dir / f"{call_id}.json"
+        call_dir = self.run_dir / call_id
+        call_dir.mkdir()
+        job_path = call_dir / "job.json"
         job_path.write_text(json.dumps(job), encoding="utf-8")
         result = subprocess.run(
             [PYTHON, "-I", "-B", str(BACKEND), "--job", str(job_path)],
-            cwd=self.run_dir,
+            cwd=call_dir,
             text=True,
             capture_output=True,
             timeout=45,
