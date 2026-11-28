@@ -12,12 +12,19 @@ export const name = 'dsh-gis-raster-algebra'
 export const inject = ['subprocess', 'tools']
 /** Explicit host authorization and finite process, input and staging budgets. */
 export interface Config {
+  /** Absolute Python interpreter used by the isolated GDAL worker. */
   python: string
+  /** Canonical workspace roots that the worker may read and write. */
   trustedRoots: string[]
+  /** Maximum size of each input raster in bytes. */
   maxFileBytes: number
+  /** Maximum number of raster cells processed by one call. */
   maxCells: number
+  /** Virtual address-space budget for the cold GDAL worker. */
   memoryBytes: number
+  /** Maximum private staging bytes used before atomic publication. */
   maxTempBytes: number
+  /** Maximum wall-clock time for one worker call in milliseconds. */
   timeoutMs: number
 }
 export const Config: z<Config> = z.object({
