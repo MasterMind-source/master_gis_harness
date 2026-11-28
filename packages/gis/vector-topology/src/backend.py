@@ -7,6 +7,160 @@ import re
 import sqlite3
 import sys
 
+PROFILE = {'metadataTables': {'gpkg_spatial_ref_sys': 'CREATE TABLE gpkg_spatial_ref_sys (srs_name TEXT NOT NULL,srs_id INTEGER '
+                                            'NOT NULL PRIMARY KEY,organization TEXT NOT NULL,organization_coordsys_id '
+                                            'INTEGER NOT NULL,definition  TEXT NOT NULL,description TEXT)',
+                    'gpkg_contents': 'CREATE TABLE gpkg_contents (table_name TEXT NOT NULL PRIMARY KEY,data_type TEXT '
+                                     "NOT NULL,identifier TEXT UNIQUE,description TEXT DEFAULT '',last_change DATETIME "
+                                     "NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),min_x DOUBLE, min_y "
+                                     'DOUBLE,max_x DOUBLE, max_y DOUBLE,srs_id INTEGER,CONSTRAINT fk_gc_r_srs_id '
+                                     'FOREIGN KEY (srs_id) REFERENCES gpkg_spatial_ref_sys(srs_id))',
+                    'gpkg_ogr_contents': 'CREATE TABLE gpkg_ogr_contents(table_name TEXT NOT NULL PRIMARY '
+                                         'KEY,feature_count INTEGER DEFAULT NULL)',
+                    'gpkg_geometry_columns': 'CREATE TABLE gpkg_geometry_columns (table_name TEXT NOT NULL,column_name '
+                                             'TEXT NOT NULL,geometry_type_name TEXT NOT NULL,srs_id INTEGER NOT NULL,z '
+                                             'TINYINT NOT NULL,m TINYINT NOT NULL,CONSTRAINT pk_geom_cols PRIMARY KEY '
+                                             '(table_name, column_name),CONSTRAINT uk_gc_table_name UNIQUE '
+                                             '(table_name),CONSTRAINT fk_gc_tn FOREIGN KEY (table_name) REFERENCES '
+                                             'gpkg_contents(table_name),CONSTRAINT fk_gc_srs FOREIGN KEY (srs_id) '
+                                             'REFERENCES gpkg_spatial_ref_sys (srs_id))',
+                    'gpkg_tile_matrix_set': 'CREATE TABLE gpkg_tile_matrix_set (table_name TEXT NOT NULL PRIMARY '
+                                            'KEY,srs_id INTEGER NOT NULL,min_x DOUBLE NOT NULL,min_y DOUBLE NOT '
+                                            'NULL,max_x DOUBLE NOT NULL,max_y DOUBLE NOT NULL,CONSTRAINT '
+                                            'fk_gtms_table_name FOREIGN KEY (table_name) REFERENCES '
+                                            'gpkg_contents(table_name),CONSTRAINT fk_gtms_srs FOREIGN KEY (srs_id) '
+                                            'REFERENCES gpkg_spatial_ref_sys (srs_id))',
+                    'gpkg_tile_matrix': 'CREATE TABLE gpkg_tile_matrix (table_name TEXT NOT NULL,zoom_level INTEGER '
+                                        'NOT NULL,matrix_width INTEGER NOT NULL,matrix_height INTEGER NOT '
+                                        'NULL,tile_width INTEGER NOT NULL,tile_height INTEGER NOT NULL,pixel_x_size '
+                                        'DOUBLE NOT NULL,pixel_y_size DOUBLE NOT NULL,CONSTRAINT pk_ttm PRIMARY KEY '
+                                        '(table_name, zoom_level),CONSTRAINT fk_tmm_table_name FOREIGN KEY '
+                                        '(table_name) REFERENCES gpkg_contents(table_name))',
+                    'gpkg_extensions': 'CREATE TABLE gpkg_extensions (table_name TEXT,column_name TEXT,extension_name '
+                                       'TEXT NOT NULL,definition TEXT NOT NULL,scope TEXT NOT NULL,CONSTRAINT ge_tce '
+                                       'UNIQUE (table_name, column_name, extension_name))'},
+ 'metadataTriggers': {'gpkg_tile_matrix_zoom_level_insert': "CREATE TRIGGER 'gpkg_tile_matrix_zoom_level_insert' "
+                                                            "BEFORE INSERT ON 'gpkg_tile_matrix' FOR EACH ROW BEGIN "
+                                                            "SELECT RAISE(ABORT, 'insert on table ''gpkg_tile_matrix'' "
+                                                            "violates constraint: zoom_level cannot be less than 0') "
+                                                            'WHERE (NEW.zoom_level < 0); END',
+                      'gpkg_tile_matrix_zoom_level_update': "CREATE TRIGGER 'gpkg_tile_matrix_zoom_level_update' "
+                                                            "BEFORE UPDATE of zoom_level ON 'gpkg_tile_matrix' FOR "
+                                                            "EACH ROW BEGIN SELECT RAISE(ABORT, 'update on table "
+                                                            "''gpkg_tile_matrix'' violates constraint: zoom_level "
+                                                            "cannot be less than 0') WHERE (NEW.zoom_level < 0); END",
+                      'gpkg_tile_matrix_matrix_width_insert': "CREATE TRIGGER 'gpkg_tile_matrix_matrix_width_insert' "
+                                                              "BEFORE INSERT ON 'gpkg_tile_matrix' FOR EACH ROW BEGIN "
+                                                              "SELECT RAISE(ABORT, 'insert on table "
+                                                              "''gpkg_tile_matrix'' violates constraint: matrix_width "
+                                                              "cannot be less than 1') WHERE (NEW.matrix_width < 1); "
+                                                              'END',
+                      'gpkg_tile_matrix_matrix_width_update': "CREATE TRIGGER 'gpkg_tile_matrix_matrix_width_update' "
+                                                              "BEFORE UPDATE OF matrix_width ON 'gpkg_tile_matrix' FOR "
+                                                              "EACH ROW BEGIN SELECT RAISE(ABORT, 'update on table "
+                                                              "''gpkg_tile_matrix'' violates constraint: matrix_width "
+                                                              "cannot be less than 1') WHERE (NEW.matrix_width < 1); "
+                                                              'END',
+                      'gpkg_tile_matrix_matrix_height_insert': "CREATE TRIGGER 'gpkg_tile_matrix_matrix_height_insert' "
+                                                               "BEFORE INSERT ON 'gpkg_tile_matrix' FOR EACH ROW BEGIN "
+                                                               "SELECT RAISE(ABORT, 'insert on table "
+                                                               "''gpkg_tile_matrix'' violates constraint: "
+                                                               "matrix_height cannot be less than 1') WHERE "
+                                                               '(NEW.matrix_height < 1); END',
+                      'gpkg_tile_matrix_matrix_height_update': "CREATE TRIGGER 'gpkg_tile_matrix_matrix_height_update' "
+                                                               "BEFORE UPDATE OF matrix_height ON 'gpkg_tile_matrix' "
+                                                               "FOR EACH ROW BEGIN SELECT RAISE(ABORT, 'update on "
+                                                               "table ''gpkg_tile_matrix'' violates constraint: "
+                                                               "matrix_height cannot be less than 1') WHERE "
+                                                               '(NEW.matrix_height < 1); END',
+                      'gpkg_tile_matrix_pixel_x_size_insert': "CREATE TRIGGER 'gpkg_tile_matrix_pixel_x_size_insert' "
+                                                              "BEFORE INSERT ON 'gpkg_tile_matrix' FOR EACH ROW BEGIN "
+                                                              "SELECT RAISE(ABORT, 'insert on table "
+                                                              "''gpkg_tile_matrix'' violates constraint: pixel_x_size "
+                                                              "must be greater than 0') WHERE NOT (NEW.pixel_x_size > "
+                                                              '0); END',
+                      'gpkg_tile_matrix_pixel_x_size_update': "CREATE TRIGGER 'gpkg_tile_matrix_pixel_x_size_update' "
+                                                              "BEFORE UPDATE OF pixel_x_size ON 'gpkg_tile_matrix' FOR "
+                                                              "EACH ROW BEGIN SELECT RAISE(ABORT, 'update on table "
+                                                              "''gpkg_tile_matrix'' violates constraint: pixel_x_size "
+                                                              "must be greater than 0') WHERE NOT (NEW.pixel_x_size > "
+                                                              '0); END',
+                      'gpkg_tile_matrix_pixel_y_size_insert': "CREATE TRIGGER 'gpkg_tile_matrix_pixel_y_size_insert' "
+                                                              "BEFORE INSERT ON 'gpkg_tile_matrix' FOR EACH ROW BEGIN "
+                                                              "SELECT RAISE(ABORT, 'insert on table "
+                                                              "''gpkg_tile_matrix'' violates constraint: pixel_y_size "
+                                                              "must be greater than 0') WHERE NOT (NEW.pixel_y_size > "
+                                                              '0); END',
+                      'gpkg_tile_matrix_pixel_y_size_update': "CREATE TRIGGER 'gpkg_tile_matrix_pixel_y_size_update' "
+                                                              "BEFORE UPDATE OF pixel_y_size ON 'gpkg_tile_matrix' FOR "
+                                                              "EACH ROW BEGIN SELECT RAISE(ABORT, 'update on table "
+                                                              "''gpkg_tile_matrix'' violates constraint: pixel_y_size "
+                                                              "must be greater than 0') WHERE NOT (NEW.pixel_y_size > "
+                                                              '0); END'},
+ 'featureTriggers': {'rtree_{table}_{geometry}_insert': 'CREATE TRIGGER "rtree_{table}_{geometry}_insert" AFTER INSERT '
+                                                        'ON "{table}" WHEN (new."{geometry}" NOT NULL AND NOT '
+                                                        'ST_IsEmpty(NEW."{geometry}")) BEGIN INSERT OR REPLACE INTO '
+                                                        '"rtree_{table}_{geometry}" VALUES '
+                                                        '(NEW."{fid}",ST_MinX(NEW."{geometry}"), '
+                                                        'ST_MaxX(NEW."{geometry}"),ST_MinY(NEW."{geometry}"), '
+                                                        'ST_MaxY(NEW."{geometry}")); END',
+                     'rtree_{table}_{geometry}_update6': 'CREATE TRIGGER "rtree_{table}_{geometry}_update6" AFTER '
+                                                         'UPDATE OF "{geometry}" ON "{table}" WHEN OLD."{fid}" = '
+                                                         'NEW."{fid}" AND (NEW."{geometry}" NOTNULL AND NOT '
+                                                         'ST_IsEmpty(NEW."{geometry}")) AND (OLD."{geometry}" NOTNULL '
+                                                         'AND NOT ST_IsEmpty(OLD."{geometry}")) BEGIN UPDATE '
+                                                         '"rtree_{table}_{geometry}" SET minx = '
+                                                         'ST_MinX(NEW."{geometry}"), maxx = '
+                                                         'ST_MaxX(NEW."{geometry}"),miny = ST_MinY(NEW."{geometry}"), '
+                                                         'maxy = ST_MaxY(NEW."{geometry}") WHERE id = NEW."{fid}";END',
+                     'rtree_{table}_{geometry}_update7': 'CREATE TRIGGER "rtree_{table}_{geometry}_update7" AFTER '
+                                                         'UPDATE OF "{geometry}" ON "{table}" WHEN OLD."{fid}" = '
+                                                         'NEW."{fid}" AND (NEW."{geometry}" NOTNULL AND NOT '
+                                                         'ST_IsEmpty(NEW."{geometry}")) AND (OLD."{geometry}" ISNULL '
+                                                         'OR ST_IsEmpty(OLD."{geometry}")) BEGIN INSERT INTO '
+                                                         '"rtree_{table}_{geometry}" VALUES '
+                                                         '(NEW."{fid}",ST_MinX(NEW."{geometry}"), '
+                                                         'ST_MaxX(NEW."{geometry}"),ST_MinY(NEW."{geometry}"), '
+                                                         'ST_MaxY(NEW."{geometry}")); END',
+                     'rtree_{table}_{geometry}_update2': 'CREATE TRIGGER "rtree_{table}_{geometry}_update2" AFTER '
+                                                         'UPDATE OF "{geometry}" ON "{table}" WHEN OLD."{fid}" = '
+                                                         'NEW."{fid}" AND (NEW."{geometry}" ISNULL OR '
+                                                         'ST_IsEmpty(NEW."{geometry}")) BEGIN DELETE FROM '
+                                                         '"rtree_{table}_{geometry}" WHERE id = OLD."{fid}"; END',
+                     'rtree_{table}_{geometry}_update5': 'CREATE TRIGGER "rtree_{table}_{geometry}_update5" AFTER '
+                                                         'UPDATE ON "{table}" WHEN OLD."{fid}" != NEW."{fid}" AND '
+                                                         '(NEW."{geometry}" NOTNULL AND NOT '
+                                                         'ST_IsEmpty(NEW."{geometry}")) BEGIN DELETE FROM '
+                                                         '"rtree_{table}_{geometry}" WHERE id = OLD."{fid}"; INSERT OR '
+                                                         'REPLACE INTO "rtree_{table}_{geometry}" VALUES '
+                                                         '(NEW."{fid}",ST_MinX(NEW."{geometry}"), '
+                                                         'ST_MaxX(NEW."{geometry}"),ST_MinY(NEW."{geometry}"), '
+                                                         'ST_MaxY(NEW."{geometry}")); END',
+                     'rtree_{table}_{geometry}_update4': 'CREATE TRIGGER "rtree_{table}_{geometry}_update4" AFTER '
+                                                         'UPDATE ON "{table}" WHEN OLD."{fid}" != NEW."{fid}" AND '
+                                                         '(NEW."{geometry}" ISNULL OR ST_IsEmpty(NEW."{geometry}")) '
+                                                         'BEGIN DELETE FROM "rtree_{table}_{geometry}" WHERE id IN '
+                                                         '(OLD."{fid}", NEW."{fid}"); END',
+                     'rtree_{table}_{geometry}_delete': 'CREATE TRIGGER "rtree_{table}_{geometry}_delete" AFTER DELETE '
+                                                        'ON "{table}" WHEN old."{geometry}" NOT NULL BEGIN DELETE FROM '
+                                                        '"rtree_{table}_{geometry}" WHERE id = OLD."{fid}"; END',
+                     'trigger_insert_feature_count_{table}': 'CREATE TRIGGER "trigger_insert_feature_count_{table}" '
+                                                             'AFTER INSERT ON "{table}" BEGIN UPDATE gpkg_ogr_contents '
+                                                             'SET feature_count = feature_count + 1 WHERE '
+                                                             "lower(table_name) = lower('{table}'); END",
+                     'trigger_delete_feature_count_{table}': 'CREATE TRIGGER "trigger_delete_feature_count_{table}" '
+                                                             'AFTER DELETE ON "{table}" BEGIN UPDATE gpkg_ogr_contents '
+                                                             'SET feature_count = feature_count - 1 WHERE '
+                                                             "lower(table_name) = lower('{table}'); END"},
+ 'rtreeTables': {'rtree_{table}_{geometry}': 'CREATE VIRTUAL TABLE "rtree_{table}_{geometry}" USING rtree(id, minx, '
+                                             'maxx, miny, maxy)',
+                 'rtree_{table}_{geometry}_rowid': 'CREATE TABLE "rtree_{table}_{geometry}_rowid"(rowid INTEGER '
+                                                   'PRIMARY KEY,nodeno)',
+                 'rtree_{table}_{geometry}_node': 'CREATE TABLE "rtree_{table}_{geometry}_node"(nodeno INTEGER PRIMARY '
+                                                  'KEY,data)',
+                 'rtree_{table}_{geometry}_parent': 'CREATE TABLE "rtree_{table}_{geometry}_parent"(nodeno INTEGER '
+                                                    'PRIMARY KEY,parentnode)'}}
+
 RULES = ('geometry_validity', 'self_intersection', 'must_not_overlap', 'must_not_have_gaps')
 
 
@@ -46,7 +200,7 @@ def preflight(path):
             db.enable_load_extension(False)
             db.execute('PRAGMA trusted_schema=OFF')
             rows = db.execute('SELECT type,name,tbl_name,sql FROM sqlite_schema').fetchall()
-            profile = json.loads(Path(__file__).with_name('gpkg-schema.json').read_text())
+            profile = PROFILE
             tables = {name: sql for kind, name, _, sql in rows if kind == 'table'}
             require(not any(kind == 'view' for kind, _, _, _ in rows), 'FORMAT', 'Views are unsupported')
             # Exact DDL templates are the supported distro GDAL profile, not a SQL parser.
