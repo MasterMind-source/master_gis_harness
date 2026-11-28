@@ -83,7 +83,7 @@ class BackendTests(unittest.TestCase):
             },
             "context": {"sessionId": "session-1", "callId": call_id},
         }
-        call_dir = self.run_dir / call_id
+        call_dir = self.run_dir / f"{call_id}-{len(list(self.run_dir.iterdir()))}"
         call_dir.mkdir()
         job_path = call_dir / "job.json"
         job_path.write_text(json.dumps(job), encoding="utf-8")
