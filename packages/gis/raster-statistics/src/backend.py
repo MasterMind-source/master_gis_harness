@@ -276,6 +276,18 @@ def encode(value):
     return json.dumps(value, ensure_ascii=True, allow_nan=False, separators=(',', ':')).encode('ascii')
 
 
+def virtual_bytes():
+    """Return the current virtual address footprint after native imports."""
+    try:
+        with open('/proc/self/status', encoding='ascii') as stream:
+            for line in stream:
+                if line.startswith('VmSize:'):
+                    return int(line.split()[1]) * 1024
+    except (OSError, ValueError):
+        pass
+    return 0
+
+
 def execute(job):
     from osgeo import gdal, ogr, osr
 
@@ -343,7 +355,6 @@ def main():
             job = json.load(stream)
         limits = job['limits']
         locale.setlocale(locale.LC_ALL, 'C')
-        resource.setrlimit(resource.RLIMIT_AS, (limits['memoryBytes'],) * 2)
         file_limit = max(limits['maxFileBytes'], limits['maxOutputBytes'])
         resource.setrlimit(resource.RLIMIT_FSIZE, (file_limit,) * 2)
         try:
@@ -361,6 +372,11 @@ def main():
                            'OGR_SQLITE_USE_OGR_VFS': 'NO', 'GDAL_NUM_THREADS': '1'}.items():
             gdal.SetConfigOption(key, value)
         gdal.SetCacheMax(16 << 20)
+        # GDAL and NumPy map large shared libraries during cold start. Count
+        # that fixed native footprint separately, then cap allocations made by
+        # the analysis at the configured worker budget.
+        ceiling = virtual_bytes() + limits['memoryBytes']
+        resource.setrlimit(resource.RLIMIT_AS, (ceiling, ceiling))
         result = execute(job)
     except Refusal as error:
         result = encode({'success': False, 'code': error.code, 'message': str(error)})
