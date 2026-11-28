@@ -1,0 +1,3 @@
+- id: gis-pointcloud-processing
+  name: '@deepseek-ai/dsh-gis-pointcloud-processing'
+  disabled: true
