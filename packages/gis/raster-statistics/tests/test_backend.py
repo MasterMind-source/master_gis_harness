@@ -140,6 +140,31 @@ class BackendTests(unittest.TestCase):
         self.assertEqual((row["min"], row["max"]), (1.0, 2.0))
         self.assertEqual(receipt["backend"]["name"], "GDAL/OGR GEOS")
 
+    def test_same_session_band_then_zonal_linkage(self):
+        """Exercise the two native routes with one Session identity and outputs chained."""
+        make_raster(self.root / "input.tif", [[1, 2], [3, -9999]])
+        make_zones(self.root / "zones.gpkg")
+        band = self.run_job(
+            "raster.band_statistics",
+            {"input": "input.tif", "output": "chain-band.json", "bands": [1]},
+            call_id="chain-band",
+        )
+        self.assertEqual(band["callId"], "chain-band")
+        zonal = self.run_job(
+            "raster.zonal_statistics",
+            {
+                "raster": "input.tif", "zones": "zones.gpkg", "zoneLayer": "zones", "zoneIdField": "zone_id",
+                "bands": [1], "output": "chain-zonal.json", "statistics": ["mean"],
+                "weighting": "COVERAGE_FRACTION", "boundaryRule": "EXACT_COVERAGE",
+                "nodataPolicy": "EXCLUDE_DECLARED_NODATA_AND_MASK",
+            },
+            call_id="chain-zonal",
+        )
+        self.assertEqual(zonal["callId"], "chain-zonal")
+        self.assertEqual(band["sessionId"], zonal["sessionId"])
+        self.assertTrue((self.root / "chain-band.json").exists())
+        self.assertTrue((self.root / "chain-zonal.json").exists())
+
     def test_refusals_keep_destination_atomic_and_reject_crs_mismatch(self):
         make_raster(self.root / "input.tif", [[1, 2], [3, 4]])
         self.assertEqual(
