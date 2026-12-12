@@ -9,20 +9,20 @@ const integer = { type: 'integer', required: true } as const
 const yes = { type: 'boolean', const: true, required: true } as const
 const item = { type: 'object', additionalProperties: false, required: true } as const
 const optionalText = { type: 'string' } as const
-const modelPoint = { type: 'object', additionalProperties: false, required: true, properties: { x: number, y: number, height_m: { ...number, minimum: 0 }, ground_m: number } } as const
+const modelPoint = { type: 'object', additionalProperties: false, properties: { x: number, y: number, height_m: number, ground_m: number } } as const
 const optionalTarget = { oneOf: [modelPoint, { type: 'null' }] } as const
-const warnings = { type: 'array', items: { type: 'string', required: true }, required: true } as const
+const warnings = { type: 'array', items: { type: 'string' }, required: true } as const
 
 export const visibilityTool = 'terrain.visibility'
 export const parameters = {
   operation: { ...text, enum: ['viewshed', 'line_of_sight'] },
   dem: { ...text, description: 'Workspace-relative single-band DEM GeoTIFF in a projected metre CRS.' },
-  observer: { ...item, properties: { x: number, y: number, height_m: { ...number, minimum: 0 } } },
-  target: { type: 'object', additionalProperties: false, properties: { x: number, y: number, height_m: { ...number, minimum: 0 } } },
+  observer: { ...item, properties: { x: number, y: number, height_m: number } },
+  target: { type: 'object', additionalProperties: false, properties: { x: number, y: number, height_m: number } },
   output: { ...text, description: 'New workspace-relative .tif for viewshed or .json for line_of_sight.' },
   backend: { ...text, enum: ['gdal_viewshed'] },
-  max_distance_m: { type: 'number', exclusiveMinimum: 0 },
-  refraction_coefficient: { type: 'number', minimum: 0, maximum: 1 },
+  max_distance_m: { type: 'number' },
+  refraction_coefficient: { type: 'number' },
   earth_curvature: { ...optionalText, enum: ['disabled', 'backend_model'] },
 } as const
 
@@ -35,9 +35,9 @@ export const outputSchema = { type: 'object', additionalProperties: false, prope
   source: { ...item, properties: { path: text, sha256: text, sizeBytes: integer } },
   output: { ...item, properties: { path: text, sha256: text, sizeBytes: integer, mediaType: text } },
   grid: { ...item, properties: { width: integer, height: integer, crs: text, pixelSizeMetre: number, geotransform: { type: 'array', items: { type: 'number' }, required: true } } },
-  model: { ...item, properties: { observer: modelPoint, target: optionalTarget, refractionCoefficient: number, earthCurvature: text } },
+  model: { ...item, properties: { observer: { ...modelPoint, required: true }, target: optionalTarget, refractionCoefficient: number, earthCurvature: text } },
   domain: { ...item, properties: { visibleCells: integer, blockedCells: integer, unknownCells: integer } },
-  result: { ...item, properties: { status: { ...text, enum: ['visible', 'blocked', 'indeterminate'] }, samples: integer } },
+  result: { type: 'object', additionalProperties: false, properties: { status: { ...text, enum: ['visible', 'blocked', 'indeterminate'] }, samples: integer, unknownSamples: integer } },
   qc: { ...item, properties: { status: { ...text, const: 'PASSED' }, readbackPassed: yes, gridUnchanged: yes } },
   execution: { ...item, properties: { state: { ...text, const: 'completed' } } },
 } } as const
