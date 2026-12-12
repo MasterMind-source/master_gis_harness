@@ -1,0 +1,4 @@
+- id: gis-ext-pdal
+  name: '@deepseek-ai/dsh-gis-ext-pdal'
+  entry: '@deepseek-ai/dsh-gis-ext-pdal'
+  disabled: true

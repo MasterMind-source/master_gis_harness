@@ -1,0 +1,14 @@
+- id: session-log-deepseek
+  config:
+    enabled: false
+- insert:
+    - id: gis-ext-pdal
+      name: '../../../packages/gis/ext-pdal/lib/index.js'
+      config:
+        workspaceRoot: !!js process.cwd()
+        binarySha256: f27b7af5f8a4c528b201fc13b0ed225787318f18c2eed91297bedabd00b9c1b0
+        librarySha256: 5b46eafc69e280f97b4a557e2c650891e012db1e4230c8cefc032687c2462095
+        datasets:
+          - path: fixture.las
+            sha256: b136085d7eb64a409eba03eb40458420bd9ef1bc2ddf9381b9ef0209331f5444
+            source: USGS and NPS original LAS acceptance fixture
