@@ -74,6 +74,21 @@ test('packaged GIS tool through the real Loader, Session and native tool executo
     assert.equal(result.receipt.call_id, 'photo')
     assert.equal(result.images[0].metadata.focal_length_mm, 35)
     assert.equal(result.images[1].metadata.focal_length_mm, null)
+    const compact = await call('intake', { ...args, detail: 'intake' })
+    assert.equal(compact.gps_units, 'signed_decimal_degrees')
+    assert.equal(compact.scientific_validation, 'UNVERIFIED')
+    assert.equal(compact.receipt.call_id, 'intake')
+    assert.deepEqual(compact.images.map(image => image.source), result.images.map(image => image.source))
+    const metadata = result.images[0].metadata
+    assert.deepEqual(compact.images[0], {
+      image_id: item.imageId, source: result.images[0].source, make: metadata.make, model: metadata.model,
+      width_px: metadata.width_px, height_px: metadata.height_px, gps_latitude: metadata.gps_raw.latitude,
+      gps_longitude: metadata.gps_raw.longitude, gps_map_datum: metadata.gps_raw.map_datum,
+    })
+    assert.equal(compact.images[1].gps_latitude, null)
+    assert.equal(compact.images[1].gps_longitude, null)
+    assert(Buffer.byteLength(JSON.stringify(compact)) < Buffer.byteLength(JSON.stringify(result)))
+    await call('invalid-detail', { ...args, detail: 'brief' }, /detail|full|intake/i)
     await call('traversal', { ...args, images:[{...item,path:'../camera.jpg'}] }, /PATH_DENIED/)
     await call('symlink', { ...args, images:[{...item,path:'linked.jpg'}] }, /PATH_DENIED/)
     await call('corrupt', { ...args, images:[{...item,path:'broken.jpg'}] }, /FILE_CORRUPT/)

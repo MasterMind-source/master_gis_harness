@@ -58,6 +58,8 @@ export function apply(ctx: Context, config: Config): void {
         } } },
         cameraModelRef: { type: 'null', required: true, description: 'This metadata-only slice requires null' },
         controlDatasetRef: { type: 'null', required: true, description: 'This metadata-only slice requires null' },
+        detail: { type: 'string', enum: ['full', 'intake'],
+          description: 'Use intake for camera, image dimensions, signed EXIF coordinates and source hashes. Defaults to full.' },
         limits: { type: 'object', required: true, additionalProperties: false, properties: {
           maxBytes: { type: 'integer', required: true, description: 'Total JPEG input byte limit, at most 16 MiB' },
           timeoutMs: { type: 'integer', required: true, description: 'Deadline in milliseconds, at most 30 seconds' },
@@ -75,7 +77,8 @@ export function apply(ctx: Context, config: Config): void {
         if (policy.workspaceRoot !== root || await realpath(root) !== root) {
           throw failure('PATH_DENIED', 'Session policy does not cover the canonical workspace')
         }
-        if (Object.keys(args).length !== 4 || !args.images.length || args.images.length > 25
+        if (Object.keys(args).some(key => !['images', 'cameraModelRef', 'controlDatasetRef', 'detail', 'limits'].includes(key))
+          || !args.images.length || args.images.length > 25
           || args.limits.maxBytes < 1 || args.limits.maxBytes > 16 * 2 ** 20
           || args.limits.timeoutMs < 1 || args.limits.timeoutMs > 30_000) {
           throw failure('INVALID_ARGUMENT', 'Use 1–25 JPEGs, at most 16 MiB total and a 1–30000 ms deadline')
@@ -111,7 +114,7 @@ export function apply(ctx: Context, config: Config): void {
               throw failure('OUTCOME_UNKNOWN', 'Worker exit could not be confirmed')
             }
             clear = true
-            if (signal.aborted) throw failure(deadline.aborted ? 'TIMEOUT' : 'CANCELLED', 'Worker stopped. Check the output name before retrying')
+            if (signal.aborted) throw failure(deadline.aborted ? 'TIMEOUT' : 'CANCELLED', 'JPEG inspection stopped before returning a receipt')
             const collected = handle.collected.stdout?.readFrom(0)
             if (done.status !== 'fulfilled' || done.value.exitCode !== 0 || !collected || collected.lossy) {
               throw failure('BACKEND_ERROR', 'The approved worker did not return a complete receipt')

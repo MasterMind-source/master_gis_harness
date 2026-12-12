@@ -141,6 +141,7 @@ def run(job, exiftool):
             'MODEL_UNSUPPORTED', 'The JPEG inspection slice does not import external calibration or control points')
     image_ids = set()
     output = []
+    intake = args.get('detail', 'full') == 'intake'
     total = 0
     for i, item in enumerate(args['images']):
         image_id = item['imageId']
@@ -154,15 +155,27 @@ def run(job, exiftool):
         copy = (Path.cwd()/f'image-{i}.jpg')
         copy.write_bytes(data)
         row = metadata(exiftool, copy, job['bubblewrap'])
-        require(digest(snapshot(job['root'], path, len(data))) == digest(data), 'INPUT_CHANGED', 'JPEG changed while being inspected')
-        output.append({'image_id': image_id, 'source': {'path': item['path'], 'sha256': digest(data), 'bytes': len(data)},
-                       'metadata': row, 'camera_model': {'model_id': None, 'parameters': None, 'source_ref': None, 'completeness': 'unknown'},
-                       'qc': {'structural': 'PASS', 'scientific': 'UNVERIFIED',
-                              'missing': [key for key, value in row.items() if value is None],
-                              'limitations': ['CALIBRATION_NOT_VERIFIED', 'EXIF_TIME_AND_POSITION_ARE_OBSERVATIONS']}})
-    return {'status': 'SUCCEEDED', 'images': output, 'camera_model_ref': None, 'control_dataset_ref': None,
-            'backend': {'name': 'ExifTool', 'version': job['version'], 'sha256': job['executableSha256']},
-            'receipt': {'tool': 'photo.camera.inspect', 'pluginVersion': '0.1.0', 'session_id': job['sessionId'], 'call_id': job['callId']}}
+        image_sha = digest(data)
+        require(digest(snapshot(job['root'], path, len(data))) == image_sha, 'INPUT_CHANGED', 'JPEG changed while being inspected')
+        identity = {'image_id': image_id, 'source': {'path': item['path'], 'sha256': image_sha, 'bytes': len(data)}}
+        if intake:
+            gps = row['gps_raw']
+            output.append({**identity, **{key: row[key] for key in ('make', 'model', 'width_px', 'height_px')},
+                           'gps_latitude': gps['latitude'], 'gps_longitude': gps['longitude'], 'gps_map_datum': gps['map_datum']})
+        else:
+            output.append({**identity, 'metadata': row,
+                           'camera_model': {'model_id': None, 'parameters': None, 'source_ref': None, 'completeness': 'unknown'},
+                           'qc': {'structural': 'PASS', 'scientific': 'UNVERIFIED',
+                                  'missing': [key for key, value in row.items() if value is None],
+                                  'limitations': ['CALIBRATION_NOT_VERIFIED', 'EXIF_TIME_AND_POSITION_ARE_OBSERVATIONS']}})
+    result = {'status': 'SUCCEEDED', 'images': output}
+    if intake:
+        result.update(detail='intake', gps_units='signed_decimal_degrees', scientific_validation='UNVERIFIED')
+    else:
+        result.update(camera_model_ref=None, control_dataset_ref=None)
+    result['backend'] = {'name': 'ExifTool', 'version': job['version'], 'sha256': job['executableSha256']}
+    result['receipt'] = {'tool': 'photo.camera.inspect', 'pluginVersion': '0.2.0', 'session_id': job['sessionId'], 'call_id': job['callId']}
+    return result
 
 
 def main():
