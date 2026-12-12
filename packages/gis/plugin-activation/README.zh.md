@@ -15,7 +15,7 @@ kind: "package-reference"
 
 对当前 profile 调用 `readActivationStatus({ kind: 'profile', id: profileName }, signal)`。返回值含映射摘要和当前实例绑定的快照 ID，并分别记录保存选择、启动装配和观察到的 Loader 阶段。缺失的 Loader 观测记为 `null`。
 
-将返回的 ID 传给 `previewActivation({ scope, expectedSnapshot, enable, disable }, signal)`。两个列表使用互不重复的逻辑 ID，且至少一个列表非空。服务重新读取 profile 并拒绝过期 ID。启用闭包按必需依赖在前的顺序展示。缺失的可选依赖产生警告。存在阻断项时清空建议变更。停用预演保留其他已保留映射条目的依赖。建议变更限于原生无保护限制、无覆盖且恰有一个匹配声明条目的组合包。
+将返回的 ID 传给 `previewActivation({ scope, expectedSnapshot, enable, disable }, signal)`。两个列表使用互不重复的逻辑 ID，且至少一个列表非空。服务重新读取 profile 并拒绝过期 ID。启用闭包按必需依赖在前的顺序展示。缺失的可选依赖产生警告。存在阻断项时清空建议变更。停用预演保留其他已保留映射条目的依赖。建议变更限于原生无保护限制、无覆盖、恰有一个匹配声明条目且未观察到与其他层冲突的组合包。
 
 结果给出供审阅的 profile 级组合包选择及该 profile 的活动 Session 数量。列表不会改变原生组合包的装配顺序。宿主未提供 HMR 时，结果标记需重启。宿主存在 HMR 时，预演中的生效方式保持未知。
 

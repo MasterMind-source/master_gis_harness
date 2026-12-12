@@ -6,7 +6,7 @@ const packageName = z.string().max(128).regex(/^(?:@[a-z0-9_.-]+\/)?[a-z0-9_.-]+
 const scope = z.object({ kind: z.literal('profile'), id: z.string().min(1).max(96) }).strict()
 const ids = z.array(id).max(128).refine(values => new Set(values).size === values.length)
 const binding = z.object({ bundle: packageName, rowId, moduleName: packageName }).strict()
-const readiness = z.enum(['not-required','ready','unavailable','unknown'])
+const readiness = z.enum(['not-required', 'ready', 'unavailable', 'unknown'])
 const row = z.object({ id, binding: binding.nullable(), requires: ids, optional: ids, readiness }).strict()
 export const configSchema = z.object({
   schemaVersion: z.literal(1),
@@ -44,7 +44,7 @@ export interface ActivationState {
     error: string | null
     version: string | null
   } | null
-  loader: { enabled: boolean; phase: 'pending'|'loading'|'active'|'failed'|'unloading'|null } | null
+  loader: { enabled: boolean; phase: 'pending' | 'loading' | 'active' | 'failed' | 'unloading' | null } | null
 }
 
 /** An observation of the approved GIS scope and native profile state. */
@@ -98,7 +98,7 @@ export interface ActivationPreview {
   liveSessionCount: number
 }
 
-type ErrorCode = 'INVALID_MAPPING'|'INVALID_INTENT'|'UNSUPPORTED_SCOPE'|'STALE_SNAPSHOT'|'HOST_UNAVAILABLE'|'CANCELLED'
+type ErrorCode = 'INVALID_MAPPING' | 'INVALID_INTENT' | 'UNSUPPORTED_SCOPE' | 'STALE_SNAPSHOT' | 'HOST_UNAVAILABLE' | 'CANCELLED'
 
 /** A sanitized Host-only request, configuration or state error. */
 export class ActivationError extends Error {

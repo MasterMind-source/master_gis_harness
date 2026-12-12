@@ -9,25 +9,25 @@ export function previewSelection(rows: ReadonlyMap<string, Row>, snapshot: Activ
   const disable = [...intent.disable].sort()
   const diagnostics = new Map<string, ActivationDiagnostic>()
   const note = (code: DiagnosticCode, id: string, related: string | null = null, level: ActivationDiagnostic['level'] = 'blocker') => {
-    diagnostics.set(JSON.stringify([code,id,related]), { code,id,related,level })
+    diagnostics.set(JSON.stringify([code, id, related]), { code, id, related, level })
   }
   const ordered: string[] = []
   const visited = new Set<string>()
   const visiting = new Set<string>()
   const visit = (id: string, parent: string | null = null) => {
     if (visiting.has(id)) {
-      note('DEPENDENCY_CYCLE',id,parent)
+      note('DEPENDENCY_CYCLE', id, parent)
       return
     }
     if (visited.has(id)) return
     const row = rows.get(id)
     if (!row) {
-      if (parent === null) note('UNKNOWN_PLUGIN',id)
-      else note('DEPENDENCY_MISSING',parent,id)
+      if (parent === null) note('UNKNOWN_PLUGIN', id)
+      else note('DEPENDENCY_MISSING', parent, id)
       return
     }
     visiting.add(id)
-    for (const required of row.requires) visit(required,id)
+    for (const required of row.requires) visit(required, id)
     visiting.delete(id)
     visited.add(id)
     ordered.push(id)
@@ -43,26 +43,26 @@ export function previewSelection(rows: ReadonlyMap<string, Row>, snapshot: Activ
 
   const operations: ActivationOperation[] = []
   for (const id of ordered) {
-    if (excluded.has(id)) note('DEPENDENCY_IN_USE',id)
+    if (excluded.has(id)) note('DEPENDENCY_IN_USE', id)
   }
-  function plan(id: string, selection: 'enable'|'disable') {
+  function plan(id: string, selection: 'enable' | 'disable') {
     const state = observed.get(id)
-    if (!state) return note('UNKNOWN_PLUGIN',id)
-    if (!state.binding) return note('UNMAPPED_PLUGIN',id)
+    if (!state) return note('UNKNOWN_PLUGIN', id)
+    if (!state.binding) return note('UNMAPPED_PLUGIN', id)
     const bundle = state.bundle
-    if (!bundle || bundle.availability === 'missing') return note('BUNDLE_UNAVAILABLE',id)
-    if (bundle.error) return note('BUNDLE_ERROR',id)
-    if (bundle.declaredRow !== 'matched') return note('BUNDLE_MAPPING_CONFLICT',id)
+    if (!bundle || bundle.availability === 'missing') return note('BUNDLE_UNAVAILABLE', id)
+    if (bundle.error) return note('BUNDLE_ERROR', id)
+    if (bundle.declaredRow !== 'matched') return note('BUNDLE_MAPPING_CONFLICT', id)
     if (selection === 'enable' && state.readiness !== 'ready' && state.readiness !== 'not-required') {
-      note('BACKEND_NOT_READY',id)
+      note('BACKEND_NOT_READY', id)
     }
     if (bundle.selected === (selection === 'enable')) {
-      if (selection === 'enable' && state.loader?.phase !== 'active') note('LOADER_INACTIVE',id,null,'warning')
+      if (selection === 'enable' && state.loader?.phase !== 'active') note('LOADER_INACTIVE', id, null, 'warning')
       return
     }
-    if (!bundle.separateRow) return note('BUNDLE_HAS_OTHER_ROWS',id)
-    if (bundle.protected) return note('BUNDLE_PROTECTED',id)
-    operations.push({ id,bundle:state.binding.bundle,selection })
+    if (!bundle.separateRow) return note('BUNDLE_HAS_OTHER_ROWS', id)
+    if (bundle.protected) return note('BUNDLE_PROTECTED', id)
+    operations.push({ id, bundle: state.binding.bundle, selection })
   }
   for (const id of requiredClosure) {
     const row = rows.get(id)
@@ -71,19 +71,19 @@ export function previewSelection(rows: ReadonlyMap<string, Row>, snapshot: Activ
       if (excluded.has(optional) || (!enabling.has(optional) &&
         (!target?.bundle?.selected || target.bundle.error || target.bundle.declaredRow !== 'matched' ||
           (target.readiness !== 'ready' && target.readiness !== 'not-required')))) {
-        note('OPTIONAL_UNAVAILABLE',id,optional,'warning')
+        note('OPTIONAL_UNAVAILABLE', id, optional, 'warning')
       }
     }
-    plan(id,'enable')
+    plan(id, 'enable')
   }
-  for (const id of disable) plan(id,'disable')
+  for (const id of disable) plan(id, 'disable')
   const items = [...diagnostics.values()]
   const ready = items.every(item => item.level === 'warning')
   return {
-    schemaVersion: 1,snapshotId:snapshot.snapshotId,scope:snapshot.scope,disposition:'review-only',
-    ready,requested:{ enable:include,disable },requiredClosure,
-    operations:ready ? operations : [],diagnostics:items,
-    application:!ready ? 'unknown' : !operations.length ? 'none' : snapshot.nativeHmrObserved ? 'unknown' : 'restart-required',
-    liveSessionCount:snapshot.liveSessionCount,impact:snapshot.impact,
+    schemaVersion: 1, snapshotId: snapshot.snapshotId, scope: snapshot.scope, disposition: 'review-only',
+    ready, requested: { enable: include, disable }, requiredClosure,
+    operations: ready ? operations : [], diagnostics: items,
+    application: !ready ? 'unknown' : !operations.length ? 'none' : snapshot.nativeHmrObserved ? 'unknown' : 'restart-required',
+    liveSessionCount: snapshot.liveSessionCount, impact: snapshot.impact,
   }
 }
