@@ -71,7 +71,7 @@ export default class GisPluginActivation extends Service {
       id:schema.string().required(),
       binding:schema.union([schema.object({
         bundle:schema.string().required(),rowId:schema.string().required(),moduleName:schema.string().required(),
-      }),schema.const(null)]).required(),
+      }),schema.const(null)]),
       requires:schema.array(schema.string()).required(),optional:schema.array(schema.string()).required(),
       readiness:schema.union(['not-required','ready','unavailable','unknown']).required(),
     })).required(),
@@ -96,7 +96,7 @@ export default class GisPluginActivation extends Service {
   }
 
   private selection(): readonly string[] {
-    const manifest = readProfileManifest('dsh',this.ctx.profileContext.dir)
+    const manifest = readProfileManifest(this.ctx.profileContext.name,this.ctx.profileContext.dir)
     const selected = manifest.dsh?.profile?.bundles ?? []
     if (!Array.isArray(selected) || selected.length > 512 || !selected.every(value => typeof value === 'string' && value.length <= 512)) {
       throw new ActivationError('HOST_UNAVAILABLE')

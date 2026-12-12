@@ -74,6 +74,7 @@ test('release archive previews a real current profile without writing or loading
   bundled('core',[
     { id:'plugin-manager',name:'@deepseek-ai/dsh-plugin-manager' },
     { id:'session',name:'@deepseek-ai/dsh-session' },
+    { id:'system-prompt',name:'@deepseek-ai/dsh-system-prompt' },
     { id:'tools',name:'@deepseek-ai/dsh-tools' },
     { id:'gis-plugin-activation',name:pkg,config:options },
   ])
