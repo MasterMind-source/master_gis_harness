@@ -1,0 +1,13 @@
+# QGIS Processing provider
+
+This optional package owns `gis_ext_qgis_processing.run`. It runs only `native:centroids` with one centroid per valid projected Polygon or MultiPolygon feature. The result is a new GeoPackage. Centroids can fall outside source polygons and output FIDs can change.
+
+Enable the bundled Cordis patch with canonical deployment paths for Python with GDAL, Bubblewrap, `qgis_process` and a Session workspace. Pin the QGIS version and binary SHA-256. The worker uses a private network namespace and passes a fixed argument vector to QGIS with third-party plugins and Python disabled. Inputs are snapshotted and outputs are independently reopened before exclusive publication.
+
+## Model Experience
+
+The tool accepts one Session-relative GeoPackage and explicit layer, the pinned algorithm, `allParts: false`, and a new output name. It returns a bounded structured receipt containing source and result identities. Refusals return through the native tool error path.
+
+## Known Limitations and Deferred Work
+
+The first release covers bounded, valid, two-dimensional polygon layers in projected metre coordinates. Other algorithms, other geometry dimensions and formats, whole-platform installation, and scientific data suitability remain open.
