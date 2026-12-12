@@ -36,19 +36,19 @@
           },
           "filterX": {
             "type": "integer",
+            "description": "Window width in cells.",
             "enum": [
               3,
               5
-            ],
-            "description": "Window width in cells."
+            ]
           },
           "filterY": {
             "type": "integer",
+            "description": "Window height in cells.",
             "enum": [
               3,
               5
-            ],
-            "description": "Window height in cells."
+            ]
           },
           "nodataPolicy": {
             "type": "string",
