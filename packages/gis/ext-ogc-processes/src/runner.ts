@@ -252,7 +252,7 @@ export class OgcRunner {
       for (const [file, content] of [['subset.tif', raster], ['receipt.json', Buffer.from(receipt)]] as const) {
         const path = join(staged, file)
         await writeFile(path, content, { flag: 'wx', mode: 0o600, signal })
-        if (!(await readFile(path, { signal })).equals(content)) fail('OUTPUT_QC_FAILED')
+        if (!(await readFile(path, { signal })).equals(content)) fail('QC_FAILED')
       }
       const identity = await lstat(staged, { bigint: true })
       const target = join(held, name)

@@ -53,7 +53,7 @@ test('the published client runs the approved subset in a standalone native Sessi
     conformanceSha256:process.env.OGC_CONFORMANCE_SHA,openapiSha256:process.env.OGC_OPENAPI_SHA,
     descriptionSha256:process.env.OGC_DESCRIPTION_SHA,schemaRevision:'local-1',
     sourcePath:process.env.OGC_SOURCE,sourceSha256:process.env.OGC_SOURCE_SHA,sourceRevision:'usgs-raleigh-20261212',assetRef:'raleigh-3dep',
-    approvals:['subset','bad-grid','misaligned','existing','retry','interrupted','frozen'].map(outputDir => ({
+    approvals:['subset','bad-grid','overflow','misaligned','existing','retry','interrupted','frozen'].map(outputDir => ({
       ref:'allow-'+outputDir,sessionId:'ogc-fixture',bbox:outputDir === 'misaligned' ? misaligned : bbox,outputDir,expiresAt:expires,
     })).concat([{ref:'expired',sessionId:'ogc-fixture',bbox,outputDir:'expired',expiresAt:'2000-01-01T00:00:00.000Z'}]),
   }
@@ -158,6 +158,10 @@ test('the published client runs the approved subset in a standalone native Sessi
   assert(!existsSync(join(runs,'bad-grid')))
   mode('normal')
   await refuse('APPROVAL_CONSUMED',request('bad-grid'))
+  mode('overflow')
+  await refuse('OUTPUT_LIMIT',request('overflow'))
+  assert(!existsSync(join(runs,'overflow')))
+  mode('normal')
   report.retry = await accept(request('retry'))
   assert.equal(report.subset.value.outputSha256,report.retry.value.outputSha256)
   report.checks.push('pinned OGC profile, approval scope, exact pixels, output conflict and one-time submission')
@@ -185,10 +189,10 @@ test('the published client runs the approved subset in a standalone native Sessi
   }
   assert.equal(report.observedRemoteCompletion,true)
   assert(!existsSync(join(runs,'interrupted')) && !existsSync(join(runs,'frozen')))
-  assert.equal(events().filter(item => item.event === 'start').length,4)
+  assert.equal(events().filter(item => item.event === 'start').length,5)
   report.cancel = {clientAborted:true,serviceStillCompleted:true,localOutcome:'SUBMISSION_UNKNOWN',noRetry:true,noPublication:true}
   assert(!readdirSync(tmpdir()).some(entry => entry.startsWith('gis-ext-ogc-processes-')))
-  assert.equal(readdirSync(runs).filter(entry => entry.startsWith('.ogc-submission-')).length,4)
+  assert.equal(readdirSync(runs).filter(entry => entry.startsWith('.ogc-submission-')).length,5)
 
   await gis[0].fiber.dispose()
   assert.deepEqual(ctx.tools.schemas(),[])
