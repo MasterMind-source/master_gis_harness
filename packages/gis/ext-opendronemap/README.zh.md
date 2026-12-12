@@ -19,6 +19,8 @@ kind: "package-reference"
 
 在 `runs/<output_name>/` 一并发布 `dataset.json` 清单和 `receipt.json`。收据包含输入哈希、后端镜像摘要和输出哈希。发布记录排除 EXIF 和坐标。发布已成功时收到取消，工具返回 `OUTPUT_COMMITTED` 及收据引用。
 
+可用 `expected_inputs` 提交筛选得到的完整 JPEG 集合，逐项提供 Session 相对路径和小写 SHA-256。顺序不限。集合不匹配时，工具在读取影像或创建输出前返回 `INPUT_SELECTION_MISMATCH`。工具只读取已批准的文件，并在收据中记录核实后的哈希。
+
 ## 模型体验
 
 ### ODM 数据集检查

@@ -29,6 +29,26 @@
           "output_name": {
             "type": "string",
             "description": "Unused name in the authorized Session runs directory."
+          },
+          "expected_inputs": {
+            "type": "array",
+            "description": "Optional complete set of screened JPEG paths and lowercase SHA-256 digests to match against the approved dataset. Order does not matter.",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "path": {
+                  "type": "string"
+                },
+                "sha256": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "path",
+                "sha256"
+              ]
+            }
           }
         },
         "required": [

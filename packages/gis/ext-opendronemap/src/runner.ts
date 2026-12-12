@@ -21,6 +21,7 @@ const codeText = {
   INVALID_DATASET: 'Choose an approved dataset with unique bounded JPEG images and valid attribution.',
   PATH_DENIED: 'Use an approved dataset in the writable Session workspace.',
   INPUT_CHANGED: 'Use the approved image revisions and unchanged source files.',
+  INPUT_SELECTION_MISMATCH: 'Reconcile the selected JPEG paths and SHA-256 digests with the approved dataset before retrying.',
   LIMIT_EXCEEDED: 'Keep images, pixels and output within the configured budgets.',
   UNSUPPORTED_IMAGE: 'Use readable single-image RGB or grayscale JPEG files.',
   BACKEND_UNAVAILABLE: 'Use the provisioned OpenDroneMap 3.6.2 runtime matching the approved build.',
@@ -169,6 +170,14 @@ export class DatasetRunner {
       || !/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/u.test(args.output_name)) fail('INVALID_DATASET')
     const dataset = this.datasets.get(args.dataset_ref)
     if (!dataset) fail('PATH_DENIED')
+    if (args.expected_inputs !== undefined) {
+      const expected = args.expected_inputs
+      if (expected.length !== dataset.images.length) fail('INPUT_SELECTION_MISMATCH')
+      const expectedHashes = new Map(expected.map(({ path, sha256 }) => [path, sha256]))
+      if (expectedHashes.size !== expected.length || dataset.images.some(image => expectedHashes.get(image.path) !== image.sha256)) {
+        fail('INPUT_SELECTION_MISMATCH')
+      }
+    }
     const parent = join(workspaceRoot, 'runs')
     const approved = await statEntry(parent)
     if (!approved?.isDirectory() || await safeRealpath(parent) !== parent) fail('PATH_DENIED')
@@ -208,7 +217,7 @@ export class DatasetRunner {
         'dataset.json': json({ ...summary, images: reply.images, qc: { structural: 'PASS', scientific: 'UNVERIFIED' } }),
       }
       const receipt = json({
-        schema_id: 'gis-harness/odm-dataset-receipt@1.0', plugin: pluginId, plugin_version: '0.1.0', tool: toolName,
+        schema_id: 'gis-harness/odm-dataset-receipt@1.0', plugin: pluginId, plugin_version: '0.2.0', tool: toolName,
         operation: 'dataset', call_id: summary.call_id, session_id: summary.session_id, dataset_ref: dataset.id,
         source: dataset.source, license: dataset.license, inputs: inputs.map(({ ref, sha256, bytes, name }) => ({ ref, sha256, bytes, name })),
         backend, returned: inputs.length, truncated: false,
