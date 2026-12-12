@@ -1,0 +1,14 @@
+- id: session-log-deepseek
+  config:
+    enabled: false
+- insert:
+    - id: gis-ext-whitebox
+      name: '../../../packages/gis/ext-whitebox/lib/index.js'
+      config:
+        workspaceRoot: !!js process.cwd()
+        backendBinary: !!js process.env.GIS_WHITEBOX_RUNTIME + '/bin/whitebox_tools'
+        backendSha256: 79333dbfb23a7b0eb5e97d948098159727d0bfbf50da4449a135857f2477b3d6
+        datasets:
+          - path: fixture.tif
+            sha256: 5b0b40ba345ebd294064635b63d6db087f6080056bd14a13143c63a2ef09c930
+            source: USGS 3DEP, The National Map, Raleigh
