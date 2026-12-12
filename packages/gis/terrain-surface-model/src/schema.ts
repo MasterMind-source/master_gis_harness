@@ -7,7 +7,7 @@ const text = { type: 'string', required: true } as const
 const yes = { type: 'boolean', const: true, required: true } as const
 const item = { type: 'object', additionalProperties: true, required: true } as const
 const optionalItem = { type: 'object', additionalProperties: true } as const
-const warnings = { type: 'array', items: { type: 'string', required: true }, required: true } as const
+const warnings = { type: 'array', items: { type: 'string' }, required: true } as const
 
 export const surfaceModelTool = 'terrain.surface_model'
 export const operations = ['interpolate', 'volume_to_plane', 'profile', 'compare_surfaces'] as const
@@ -21,10 +21,10 @@ export const parameters = {
   profile_line: { type: 'string', description: 'Workspace-relative line GeoJSON or GPKG.' },
   output: { ...text, description: 'New workspace-relative output path.' },
   algorithm: { type: 'string', enum: ['gdal_linear', 'gdal_nearest', 'gdal_invdist', 'grass_idw'] },
-  resolution_m: { type: 'number', exclusiveMinimum: 0 },
-  bounds_m: { type: 'array', items: { type: 'number', required: true } },
+  resolution_m: { type: 'number' },
+  bounds_m: { type: 'array', items: { type: 'number' } },
   baseline_z_m: { type: 'number' },
-  interval_m: { type: 'number', exclusiveMinimum: 0 },
+  interval_m: { type: 'number' },
   nodata_policy: { type: 'string', enum: ['common_valid_only', 'reject_any_nodata'] },
   area_unit: { type: 'string', enum: ['square_metre'] },
   backend: { type: 'string', enum: ['gdal_raster_api', 'gdal_grid', 'grass_r_volume', 'grass_r_profile'] },
@@ -35,7 +35,7 @@ export const outputSchema = { type: 'object', additionalProperties: false, prope
   operation: { ...text, enum: [...operations] },
   plugin: { ...text, const: 'gis-terrain-surface-model' }, pluginVersion: { ...text, const: '1.0.0' },
   scientific_validation: { ...text, const: 'UNVERIFIED' }, warnings,
-  backend: item, source: item, sources: optionalItem, output: item, grid: optionalItem,
+  backend: item, source: item, sources: { type: 'array', items: optionalItem }, output: item, grid: optionalItem,
   result: optionalItem,
   qc: { ...item, properties: { status: { ...text, const: 'PASSED' }, readbackPassed: yes } },
   execution: { ...item, properties: { state: { ...text, const: 'completed' } } },
