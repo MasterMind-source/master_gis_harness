@@ -290,6 +290,7 @@
     { "path": "./packages/gis/ext-pdal" },
     { "path": "./packages/gis/ext-saga-gis" },
     { "path": "./packages/gis/ext-otb" },
+    { "path": "./packages/gis/ext-postgis" },
     { "path": "./packages/gis/ext-whitebox" },
     { "path": "./packages/gis/3d-conversion" },
     { "path": "./packages/gis/data-preview/tsconfig.host.json" },
