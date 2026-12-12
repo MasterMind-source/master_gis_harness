@@ -56,7 +56,7 @@ def inspect_storage(request, cap):
             if db.execute("SELECT type FROM pragma_table_list WHERE schema='main' AND name=?",(layer,)).fetchall()!=[("table",)]:
                 refuse("validating","INVALID_INPUT")
             srs=db.execute("""
-                SELECT s.srs_id,s.organization,s.organization_coordsys_id
+                SELECT s.srs_id,s.organization,s.organization_coordsys_id,s.srs_name
                 FROM gpkg_geometry_columns g JOIN gpkg_spatial_ref_sys s USING(srs_id)
                 WHERE g.table_name=?
             """,(layer,)).fetchall()
@@ -78,8 +78,9 @@ def inspect_storage(request, cap):
             refuse("validating","INVALID_INPUT")
         if attr and (attr[0] not in ("real","integer","null") or attr[1] is not None and abs(attr[1])>2**53-1):
             refuse("validating","INVALID_INPUT")
-    srs_id,organization,code=srs[0]
-    if srs_id<=0 or organization.upper()=="NONE" or not re.fullmatch(r"[A-Za-z0-9_]{1,32}",organization) or code<=0:
+    srs_id,organization,code,name=srs[0]
+    if (srs_id<=0 or organization.upper()=="NONE" or name.casefold().startswith("undefined")
+        or not re.fullmatch(r"[A-Za-z0-9_]{1,32}",organization) or code<=0):
         return len(storage),None
     return len(storage),f"{organization.upper()}:{code}"
 
