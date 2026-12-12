@@ -1,0 +1,4 @@
+- id: gis-photo-ortho
+  name: '@deepseek-ai/dsh-gis-photo-ortho'
+  entry: '@deepseek-ai/dsh-gis-photo-ortho'
+  disabled: true
