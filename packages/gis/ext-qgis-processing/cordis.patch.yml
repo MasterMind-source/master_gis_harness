@@ -1,0 +1,4 @@
+- id: gis-ext-qgis-processing
+  name: '@deepseek-ai/dsh-gis-ext-qgis-processing'
+  entry: '@deepseek-ai/dsh-gis-ext-qgis-processing'
+  disabled: true
