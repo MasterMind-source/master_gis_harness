@@ -1,0 +1,4 @@
+- id: gis-ext-grass-gis
+  name: '@deepseek-ai/dsh-gis-ext-grass-gis'
+  entry: '@deepseek-ai/dsh-gis-ext-grass-gis'
+  disabled: true

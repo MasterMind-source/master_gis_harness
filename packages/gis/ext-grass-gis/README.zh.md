@@ -1,0 +1,42 @@
+---
+description: "通过 GRASS 固定 3×3 中值滤波处理已授权的 GeoTIFF 网格。"
+kind: "package-reference"
+---
+
+# @deepseek-ai/dsh-gis-ext-grass-gis
+
+[English](README.md) | 中文
+
+此可选 Host 插件通过 `gis_ext_grass_gis.run` 提供固定的 `r.neighbors` 中值滤波。已验部署为 Fedora 43 x86-64、GRASS 8.4.1 和 GDAL 3.11.5。插件使用 DSH 原生 Session、沙箱策略及子进程服务，GIS 插件依赖为零。
+
+## 部署配置
+
+将 `workspaceRoot` 设为可写 Session 工作区，并创建实际的 `runs` 目录。用 `datasets` 登记栅格相对 `path`、SHA-256 和来源。通过 `backendHashes` 核准 `/usr/bin/grass` 和 `/usr/lib64/grass84/bin` 下的模块哈希。配置键 `grass` 对应启动器，`region`、`projection`、`environment`、`import`、`neighbors`、`export` 分别对应 `g.region`、`g.proj`、`g.gisenv`、`r.in.gdal`、`r.neighbors`、`r.out.gdal`。
+
+## 运行和读回网格
+
+传入 `moduleId=r.neighbors`、已登记的 `input` 路径、显式 `region` 及新目录名 `outputDir`。Region 包含 EPSG:26918、东西南北边界和行列数，并须与原栅格网格及范围一致。输入为北向上的方形网格、单波段 Float32 GeoTIFF，可带有限的 NoData 值。源值单位可声明为米或留空。
+
+算法计算 3×3 方形窗口中的无权重中值。边缘只取范围内的有效样本，忽略 NoData。窗口没有有效样本时输出 NoData。输出沿用输入网格和已声明的值单位，采用 Float64，NoData 为 `-1e30`。返回值定位 `filtered.tif` 和版本 1 的 `receipt.json`。收据包含源和输出哈希、区域、资源上限、进程退出与工程质控。
+
+每次调用使用单独的临时 GRASS 工程，后端禁网。默认上限为 8 MiB、262,144 个像元和 25 秒。每次调用的临时文件系统上限为 128 MiB，进程地址空间上限为 1 GiB。产物经读回核验后原子发布到新目录。
+
+## 模型体验
+
+### 固定邻域中值
+
+#### 模型可见内容
+
+模块名、原网格、有效像元数、质控状态、栅格与收据引用。
+
+#### Token 影响
+
+结果包含固定大小的摘要，栅格与详细证据保存为文件。
+
+#### KV Cache 影响
+
+Schema 加入已启用的请求工具集合。结果摘要进入普通工具历史。
+
+## 已知限制与待办
+
+已验范围为这个 GeoTIFF 和 CRS 配置、窗口形状及计算方法。其他模块、CRS、远端执行和平台需单独验证。发行包调用系统安装的 GRASS 和 GDAL。科学及业务验证为 `UNVERIFIED`。在已验部署中设置 `DSH_GIS_GRASS_BACKEND_READY=1` 可运行无密钥 SDK 重放。 [SDK 重放](../../../snapshots/sdk/gis-ext-grass-gis/snapshot.yml)

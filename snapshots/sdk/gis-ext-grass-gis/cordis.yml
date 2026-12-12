@@ -1,0 +1,20 @@
+- id: session-log-deepseek
+  config:
+    enabled: false
+- insert:
+    - id: gis-ext-grass-gis
+      name: '../../../packages/gis/ext-grass-gis/lib/index.js'
+      config:
+        workspaceRoot: !!js process.cwd()
+        backendHashes:
+          grass: f35c80885845cf2c6b68e0636242ee442732ad3375abcad2e776db622389dbdb
+          region: 93520053905721c833071262c2bd27749083728b0fc7fc475a50759e0426ae14
+          projection: 6bd7813c7477a019e0a19305546c90bb2c2163f553438f315d487a8c1f1cf7b7
+          environment: 0bd18eeb3fb1de41124228f9afc2fd03becf39541748ca51f2a787ffcaa90d2a
+          import: 5e0e1f6d21450e824d0580b7ca6dd9625aa6fd4cc4589ae09ecfe0edb741b500
+          neighbors: 684c53bdf10202166dc7c464b05f0b5e13b825b331d456924b19f1e307f01cec
+          export: 1dc4f79859f9fe710fc704a9fb7b846b2fef146ba6a393a1037b8f8618947cef
+        datasets:
+          - path: fixture.tif
+            sha256: 5b0b40ba345ebd294064635b63d6db087f6080056bd14a13143c63a2ef09c930
+            source: USGS 3DEP, The National Map, Raleigh
