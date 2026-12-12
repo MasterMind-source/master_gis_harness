@@ -1,0 +1,37 @@
+{
+  "variant": "pycolmap-cpu-linux-x86_64-cp314",
+  "version": "4.2.1",
+  "python": "3.14",
+  "wheels": [
+    {
+      "filename": "pycolmap-4.2.1-cp314-cp314-manylinux_2_28_x86_64.whl",
+      "url": "https://files.pythonhosted.org/packages/aa/98/4dfb5f6a977376fa409d557d9c8df4c44c3e6398666a1dd9586a529068cf/pycolmap-4.2.1-cp314-cp314-manylinux_2_28_x86_64.whl",
+      "sha256": "7fe254ce4d810d3dfc1602fcf6773fc588778e44c54dfa9886266cfecf10d8c1",
+      "bytes": 38201358
+    },
+    {
+      "filename": "numpy-2.4.6-cp314-cp314-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl",
+      "url": "https://files.pythonhosted.org/packages/f3/eb/ebffaa97dc55502df69584a8f0dcf07f69a3e0b3e2323670a2722db9aa39/numpy-2.4.6-cp314-cp314-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl",
+      "sha256": "a2c306dea656c12c68f51f4cea133cbe78ca7435eb28c735eac1d3ebe73be6e8",
+      "bytes": 16638245
+    }
+  ],
+  "revision": "bd1fcf654d2dd8fefa1466999c190a246f83f4b9",
+  "limits": {
+    "minImages": 3,
+    "maxImages": 6,
+    "maxImageBytes": 8388608,
+    "maxInputBytes": 58720256,
+    "maxImagePixels": 16000000,
+    "maxModelFileBytes": 4194304,
+    "maxOutputBytes": 50331648,
+    "maxDimension": 1600,
+    "maxObservations": 60000,
+    "maxPoints": 20000,
+    "cpuSeconds": 30,
+    "timeoutMs": 40000,
+    "privateTmpBytes": 335544320,
+    "addressSpaceBytes": 2147483648
+  },
+  "license": "BSD-3-Clause (COLMAP); see separately provisioned wheel notices"
+}

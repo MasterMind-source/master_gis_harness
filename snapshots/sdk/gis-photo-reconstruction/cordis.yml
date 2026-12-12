@@ -1,0 +1,56 @@
+[
+  {
+    "id": "session-log-deepseek",
+    "config": {
+      "enabled": false
+    }
+  },
+  {
+    "insert": [
+      {
+        "id": "gis-photo-reconstruction",
+        "name": "../../../packages/gis/photo-reconstruction/lib/index.js",
+        "config": {
+          "workspaceRoot": !<tag:yaml.org,2002:js> "process.cwd()",
+          "runtimeRoot": !<tag:yaml.org,2002:js> "process.env.DSH_GIS_RECONSTRUCTION_BACKEND_DIR",
+          "datasets": [
+            {
+              "id": "radial-control",
+              "source": "Analytic three-camera radial-gradient fixture",
+              "license": "CC0-1.0",
+              "modelSource": "Analytic pinhole projection with known radial coefficient and camera centers",
+              "images": [
+                {
+                  "path": "assets/control/control-1.jpg",
+                  "sha256": "909f0dc9a9fbf7cf8668296711028645440b2c1303d62265e3e9a6926e050c60"
+                },
+                {
+                  "path": "assets/control/control-2.jpg",
+                  "sha256": "2976a30f43bf0af3e0b6c79dade975bc69fed9c400d69184831b5bbf053b6e4e"
+                },
+                {
+                  "path": "assets/control/control-3.jpg",
+                  "sha256": "71c5c64aee5a8bab8ba0de0e431d134b10aafaed014e46e4f20decf2756e8911"
+                }
+              ],
+              "model": {
+                "cameras": {
+                  "path": "assets/control/model/cameras.txt",
+                  "sha256": "fdcba84265b1616bb20b239cd8826434f14f9720b1598675fdb3a18e7b0f0b87"
+                },
+                "images": {
+                  "path": "assets/control/model/images.txt",
+                  "sha256": "d3fd8f4e5379d8537928d2bdf83822bb94fa80a56b8dbc1f86a69f9eae33f0f1"
+                },
+                "points3D": {
+                  "path": "assets/control/model/points3D.txt",
+                  "sha256": "4f98f4ec725cba492e64d4f1fa3139320970e5ff57cbeaa0b60968534242f2c9"
+                }
+              }
+            }
+          ]
+        }
+      }
+    ]
+  }
+]
