@@ -132,6 +132,7 @@ test('packed MVS preparation, Session authorization, worker cancellation and dis
     assert.equal(response.call_id, id)
     assert.equal(response.output_camera_model, 'PINHOLE')
     assert.equal(response.scientific_validation, 'UNVERIFIED')
+    assert.equal(response.downstream_dense_validation, 'UNVERIFIED')
     assert.equal(response.image_count, dataset.images.length)
     assert.equal(response.sparse_points, points)
     assert.equal(response.observations, observations)
@@ -152,6 +153,8 @@ test('packed MVS preparation, Session authorization, worker cancellation and dis
     return response
   }
   report.checks.real = await verify(real, 'brighton-prepared', 1089, 2501)
+  assert(report.checks.real.images.every(row => row.input_width === 4000 && row.input_height === 2250
+    && row.width === 1600 && row.height === 898))
   report.checks.control = await verify(fixtures[1], 'radial-prepared', 5, 15)
   report.checks.pinhole = await verify(fixtures[4], 'pinhole-prepared', 5, 15, 'PINHOLE')
   assert(report.checks.pinhole.images.every(row => row.width === 160 && row.height === 120))

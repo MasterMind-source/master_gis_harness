@@ -107,6 +107,8 @@ const workerReply = z.discriminatedUnion('status', [
     images: z.array(z.strictObject({
       name: z.string().regex(jpegName),
       input_camera_model: z.enum(['SIMPLE_RADIAL', 'PINHOLE']),
+      input_width: positiveInteger.max(8192),
+      input_height: positiveInteger.max(8192),
       width: positiveInteger.max(limits.maxDimension),
       height: positiveInteger.max(limits.maxDimension),
     })).min(limits.minImages).max(limits.maxImages),
@@ -310,7 +312,7 @@ class Runner {
         image_coordinates: 'COLMAP_PIXELS', output_camera_model: 'PINHOLE',
         images: result.images, image_count: result.images.length, sparse_points: result.sparse_points,
         observations: result.observations, workspace_ref: dest, receipt_ref: dest + '/receipt.json',
-        scientific_validation: 'UNVERIFIED',
+        scientific_validation: 'UNVERIFIED', downstream_dense_validation: 'UNVERIFIED',
       } as const
       products['summary.json'] = jsonBytes(summary)
       products['receipt.json'] = jsonBytes({
@@ -395,7 +397,7 @@ export async function apply(ctx: Context, config: Config) {
   const backend = await runner.preflight()
   const registration = defineTool({
     name: tool,
-    description: 'Prepare undistorted pinhole images and a remapped COLMAP sparse model from approved posed photographs. This is MVS input preparation.',
+    description: 'Prepare undistorted pinhole images and a remapped COLMAP sparse model from approved posed photographs. The result is an input workspace. It records image dimensions before and after preparation and the downstream validation status.',
     parameters: {
       dataset_ref: { type: 'string', required: true, description: 'Operator-approved posed photographs and sparse model reference' },
       output_name: { type: 'string', required: true, description: 'An unused directory name under Session runs' },

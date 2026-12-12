@@ -194,6 +194,7 @@ def inspect_models(original, prepared):
         for first, second in zip(before.points2D, after.points2D, strict=True):
             require(first.point3D_id == second.point3D_id and np.isfinite(second.xy).all(), 'OUTPUT_QC_FAILED')
         records.append(dict(name=after.name, input_camera_model=before.camera.model.name,
+                            input_width=before.camera.width, input_height=before.camera.height,
                             width=camera.width, height=camera.height))
     observations = 0
     for point_id, before in original.points3D.items():
