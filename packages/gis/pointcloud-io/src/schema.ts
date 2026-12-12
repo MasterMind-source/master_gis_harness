@@ -8,17 +8,17 @@ export const parameters = {
   input: { type: 'string', required: true, description: 'Existing LAS/LAZ path relative to the authenticated Session workspace.' },
   output_dir: { type: 'string', required: true, description: 'New workspace-relative output directory; never overwritten.' },
   target_format: { type: 'string', enum: [...FORMATS], description: 'Required by convert.' },
-  bounds: { type: 'array', minItems: 4, maxItems: 4, items: { type: 'number' }, description: '[xmin,ymin,xmax,ymax], in input CRS.' },
+  bounds: { type: 'array', items: { type: 'number' }, description: '[xmin,ymin,xmax,ymax], in input CRS.' },
   bounds_crs: { type: 'string', description: 'Explicit CRS for clip bounds.' },
   tile_size: { type: 'number', description: 'Positive grid edge in input coordinate units.' },
-  origin: { type: 'array', minItems: 2, maxItems: 2, items: { type: 'number' }, description: 'Grid origin in input coordinates.' },
-  max_points_per_tile: { type: 'integer', minimum: 1, maximum: 5000000, description: 'Bounded tile point count.' },
+  origin: { type: 'array', items: { type: 'number' }, description: 'Grid origin [x,y] in input coordinates.' },
+  max_points_per_tile: { type: 'integer', description: 'Tile point limit from 1 to 5,000,000, subject to the host budget.' },
 } as const
 
 const fileSpec = { type: 'object', additionalProperties: false, properties: {
   path: { type: 'string', required: true }, sha256: { type: 'string', required: true }, size_bytes: { type: 'integer', required: true },
   format: { type: 'string', enum: [...FORMATS], required: true }, point_count: { type: 'integer', required: true },
-  bounds: { type: 'array', minItems: 4, maxItems: 4, items: { type: 'number' }, required: true }, crs: { oneOf: [{ type: 'string' }, { type: 'null' }], required: true },
+  bounds: { type: 'array', items: { type: 'number' }, required: true }, crs: { oneOf: [{ type: 'string' }, { type: 'null' }], required: true },
 } } as const
 
 export const outputSpec = { type: 'object', additionalProperties: false, properties: {
@@ -53,6 +53,8 @@ export function parseReceipt(value: unknown, expected: {
   const r = value as Receipt
   const hash = (x: unknown): x is string => typeof x === 'string' && /^[a-f0-9]{64}$/.test(x)
   if (!hash(r.input.sha256) || !hash(r.provenance.parameters_hash) || r.provenance.session_id !== expected.sessionId || r.provenance.call_id !== expected.callId || r.operation !== expected.operation) throw new Error('RECOVERY_REQUIRED: Pointcloud receipt identity mismatch')
+  const validBounds = (bounds: number[]): boolean => bounds.length === 4 && bounds.every(Number.isFinite)
+  if (!validBounds(r.input.bounds) || r.outputs.some(x => !validBounds(x.bounds))) throw new Error('RECOVERY_REQUIRED: Invalid pointcloud receipt bounds')
   if (r.input.path.includes('..') || r.input.path.startsWith('/') || r.outputs.some(x => x.path.includes('..') || x.path.startsWith('/') || !hash(x.sha256))) throw new Error('RECOVERY_REQUIRED: Pointcloud receipt path/hash mismatch')
   return r
 }
