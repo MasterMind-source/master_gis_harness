@@ -3,6 +3,7 @@ import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { stat, access } from 'node:fs/promises'
 import { join } from 'node:path'
+import { readDataset } from '../src/progressive.ts'
 import { readPreview } from '../src/preview.ts'
 import { recordedSource } from '../src/preview-source.ts'
 import { decodeRender } from '../src/decode.ts'
@@ -80,4 +81,32 @@ assert.equal(recordedSource(events, 'session', '/output.gpkg', 'b'.repeat(64)).c
 assert.equal(recordedSource(events, 'session', '/different', hash).callId, null)
 assert.throws(() => decodeRender(JSON.stringify({ format:'PNG',image:'data:image/png;base64,'+'a'.repeat(699075),layers:[] })))
 assert.throws(() => decodeRender(JSON.stringify({ format:'PNG',image:'javascript:alert(1)',layers:[] })))
+const detail = (path: string, request: Parameters<typeof readDataset>[4]) => readDataset(
+  runner, root, root, path, request, new AbortController().signal)
+const metadata = await detail('large.gpkg', { kind: 'metadata' })
+assert(metadata.ok && metadata.value.kind === 'metadata', JSON.stringify(metadata))
+assert(metadata.value.bytes > 16 * 1048576)
+assert.equal(metadata.value.layers[0]?.featureCount, 2001)
+const page = await detail('large.gpkg', { kind: 'vector', revision: metadata.value.revision, layer: 0, offset: 2000, window: null })
+assert(page.ok && page.value.kind === 'vector', JSON.stringify(page))
+assert.equal(page.value.rows.length, 1)
+assert.equal(page.value.more, false)
+assert.equal(page.value.rows[0]?.values[0], 'sample')
+assert(page.value.features.length > 0 && page.value.features.length <= 144)
+const region = await detail('large.gpkg', { kind: 'vector', revision: metadata.value.revision, layer: 0,
+  offset: 0, window: { west: 0, south: 0, east: 0.03, north: 0.03 } })
+assert(region.ok && region.value.kind === 'vector' && region.value.features.length > 0 && region.value.features.length <= 4)
+assert.deepEqual(await detail('large.gpkg', { kind: 'vector', revision: 'a'.repeat(64), layer: 0, offset: 0, window: null }),
+  { ok: false, code: 'CHANGED' })
+assert.deepEqual(await detail('busy.gpkg', { kind: 'metadata' }), { ok: false, code: 'BUSY_DATASET' })
+assert.deepEqual(await detail('../outside.gpkg', { kind: 'metadata' }), { ok: false, code: 'OUTSIDE_WORKSPACE' })
+for (const [file, format] of [['tiny.geojson', 'GeoJSON'], ['tiny.fgb', 'FlatGeobuf']] as const) {
+  const value = await detail(file, { kind: 'metadata' })
+  assert(value.ok && value.value.kind === 'metadata' && value.value.format === format, JSON.stringify(value))
+}
+const tiff = await detail('float.tif', { kind: 'metadata' })
+assert(tiff.ok && tiff.value.kind === 'metadata' && tiff.value.raster?.bands === 3)
+const band = await detail('float.tif', { kind: 'raster', revision: tiff.value.revision, band: 2 })
+assert(band.ok && band.value.kind === 'raster', JSON.stringify(band))
+assert.deepEqual(band.value.range, [250, 250])
 console.log('preview checks passed: real PNG/JPEG/GTiff/GPKG, safety refusals, private snapshot cleanup, cancellation, source identity')

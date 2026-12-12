@@ -9,8 +9,9 @@ import { Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import { isAbsolute } from 'node:path'
 import { readPreview } from './preview.ts'
 import { previewRunner } from './runner.ts'
+import { readDataset } from './progressive.ts'
 import { recordedSource } from './preview-source.ts'
-import type { PreviewResult } from './types.ts'
+import type { DatasetPreviewRequest, DatasetPreviewResult, PreviewResult } from './types.ts'
 export type * from './types.ts'
 /** Explicit deployment choices; no engine selection or analysis ownership. */
 export interface Config { python: string; workspaceRoot: string }
@@ -67,5 +68,22 @@ export class GisDataPreview extends TypertRemoteService {
     } finally { this.previewing = false }
   }
 
+  /**
+   * @param workspaceFileScope - authenticated Session workspace.
+   * @param path - supported workspace dataset.
+   * @param request - bounded metadata, vector, or raster view.
+   * @param signal - caller cancellation.
+   * @returns A read-only dataset view or a refusal.
+   */
+  @Remote
+  async inspect(workspaceFileScope: WorkspaceFileScope, path: string, request: DatasetPreviewRequest,
+    signal: AbortSignal): Promise<DatasetPreviewResult> {
+    if (this.previewing) return { ok: false, code: 'BUSY' }
+    this.previewing = true
+    try {
+      return await readDataset(previewRunner(this.ctx.subprocess, this.options.python, this.options.workspaceRoot),
+        this.options.workspaceRoot, workspaceFileScope.workspaceRoot, path, request, signal)
+    } finally { this.previewing = false }
+  }
 }
 export default GisDataPreview

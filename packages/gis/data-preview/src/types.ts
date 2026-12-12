@@ -42,3 +42,48 @@ export interface RecordedArtifact {
   trusted: boolean
   qc: string | null
 }
+
+/** Coordinate window in the selected layer's own CRS. */
+export interface PreviewWindow {
+  west: number
+  south: number
+  east: number
+  north: number
+}
+
+/** All requests are bounded and scoped to one workspace file. */
+export type DatasetPreviewRequest =
+  | { kind: 'metadata' }
+  | { kind: 'vector'; revision: string; layer: number; offset: number; window: PreviewWindow | null }
+  | { kind: 'raster'; revision: string; band: number }
+
+export interface DatasetLayer {
+  name: string
+  crs: string
+  geometry: string
+  featureCount: number | null
+  indexed: boolean
+  bounds: PreviewWindow | null
+}
+
+export interface DatasetField {
+  name: string
+  type: string
+}
+
+export interface DatasetRow {
+  id: string
+  values: (string | number | boolean | null)[]
+}
+
+export type DatasetPreview =
+  | { kind: 'metadata'; name: string; bytes: number; revision: string; format: string; layers: DatasetLayer[];
+      totalLayers: number; raster: { width: number; height: number; bands: number; crs: string;
+        resolution: number[] | null } | null }
+  | { kind: 'vector'; layer: number; offset: number; more: boolean; fields: DatasetField[];
+      totalFields: number; rows: DatasetRow[]; bounds: PreviewWindow | null;
+      features: MapFeature[]; sampleLimited: boolean }
+  | { kind: 'raster'; band: number; image: string; sampledWidth: number; sampledHeight: number;
+      dataType: string; noData: string | null; range: number[] | null; overviews: number }
+
+export type DatasetPreviewResult = { ok: true; value: DatasetPreview } | { ok: false; code: string }
