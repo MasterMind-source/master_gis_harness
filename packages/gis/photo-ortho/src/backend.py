@@ -158,8 +158,20 @@ def mosaic(gdal, osr, np):
     winners = np.bincount(owner.ravel(), minlength=count + 1)
     for index, metadata in enumerate(tiles, 1):
         metadata['winner_pixels'] = int(winners[index])
+    valid = visits > 0
+    covered_rows = np.flatnonzero(valid.any(axis=1))
+    covered_columns = np.flatnonzero(valid.any(axis=0))
+    first_row, last_row = int(covered_rows[0]), int(covered_rows[-1])
+    first_column, last_column = int(covered_columns[0]), int(covered_columns[-1])
+    window_width, window_height = last_column - first_column + 1, last_row - first_row + 1
+    window_pixels = window_width * window_height
+    valid_pixels = int(visits.size - winners[0])
     return dict(status='ok', dimensions=[width, height], bounds=bounds, geotransform=transform,
-                valid_pixels=int(visits.size - winners[0]), uncovered_pixels=int(winners[0]),
+                valid_pixels=valid_pixels, uncovered_pixels=int(winners[0]),
+                coverage_window=dict(column_offset=first_column, row_offset=first_row,
+                                     width=window_width, height=window_height),
+                uncovered_inside_window_pixels=window_pixels - valid_pixels,
+                uncovered_outside_window_pixels=visits.size - window_pixels,
                 overlap_pixels=int(np.count_nonzero(visits >= 2)), tiles=tiles)
 
 
