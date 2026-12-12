@@ -7,13 +7,21 @@ import type { PreviewResult } from '../types.ts'
 import { zh, type GisKey } from './locales.ts'
 import { MapView } from './MapView.tsx'
 import { DatasetPane, type InspectDataset } from './DatasetPane.tsx'
+import { readWithBusyRetry } from './read-preview.ts'
 
 const progressive = /\.(gpkg|geojson|fgb|tiff?)$/i
 const fallback = new Set(['TOO_LARGE', 'FEATURE_LIMIT', 'VERTEX_LIMIT', 'LAYER_LIMIT', 'MIXED_CRS', 'PIXEL_LIMIT', 'BAND_LIMIT', 'EMPTY_GEOMETRY'])
 export type ReadPreview = (sessionId: SessionId, path: string, signal: AbortSignal) => Promise<PreviewResult>
-/** @param props - native tab hooks, localized copy, and request callback. @returns static thumbnail and source details. */
-export function Pane({ useTabInfo, t, read, inspect }: PropsRuntime<'sidebar.right.pane.tab'> & { t: (key: GisKey) => string } & { read: ReadPreview; inspect: InspectDataset }) {
+type PaneProps = PropsRuntime<'sidebar.right.pane.tab'> & { t: (key: GisKey) => string; read: ReadPreview; inspect: InspectDataset }
+type PreviewTab = ReturnType<PaneProps['useTabInfo']>['tab']
+
+/** @param props - native tab hooks, localized copy, and request callbacks. @returns the selected file preview. */
+export function Pane({ useTabInfo, t, read, inspect }: PaneProps) {
   const { tab } = useTabInfo()
+  return <PreviewPane key={tab.navigation.address} tab={tab} t={t} read={read} inspect={inspect} />
+}
+
+function PreviewPane({ tab, t, read, inspect }: Omit<PaneProps, 'useTabInfo'> & { tab: PreviewTab }) {
   const [result, setResult] = useState<PreviewResult | null>(null)
   const [revision, setRevision] = useState(0)
   const current = parseFileAddress(tab.navigation.address)
@@ -35,9 +43,9 @@ export function Pane({ useTabInfo, t, read, inspect }: PropsRuntime<'sidebar.rig
     const file = parseFileAddress(tab.navigation.address)
     if (/\.(geojson|fgb)$/i.test(file?.path ?? '')) return
     if (file?.scope !== 'session') { setResult({ ok: false, code: 'FORMAT' }); return }
-    void read(file.sessionId as SessionId, file.path, signal).then((reply) => {
+    void readWithBusyRetry(() => read(file.sessionId as SessionId, file.path, signal), signal).then(reply => {
       if (active && !signal.aborted) setResult(reply)
-    }).catch(() => { if (active && !signal.aborted) setResult({ ok: false, code: 'READ_FAILED' }) })
+    })
     return () => { active = false; controller.abort(); comparisonRequest.current?.abort() }
   }, [tab.navigation.address, tab.navigation.revision, tab.signal, revision, read])
   const value = result?.ok ? result.value : null
