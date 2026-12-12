@@ -1,0 +1,10 @@
+version: 1
+scenario: gis-trajectory
+profile: sdk-minimal
+composition: sdk-gis-trajectory
+recording: authored
+platform: posix
+header:
+  class: sdk-gis-trajectory
+  pin: true
+  systemPromptSource: sdk/minimal-image-compaction

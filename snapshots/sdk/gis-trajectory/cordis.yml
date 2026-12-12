@@ -1,0 +1,18 @@
+- id: session-log-deepseek
+  config:
+    enabled: false
+- insert:
+    - id: gis-trajectory
+      name: '../../../packages/gis/trajectory/lib/index.js'
+      config:
+        gdalVersion: 3.11.5
+        workspaceRoot: !!js process.cwd()
+        datasets:
+          - id: duplicate
+            path: duplicate.gpkg
+            layer: samples
+            row_id: row_id
+            object_id: object_id
+            observed_at: observed_at
+            epsg: 32618
+            bounds: [100000, 0, 900000, 10000000]

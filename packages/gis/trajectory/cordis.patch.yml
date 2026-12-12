@@ -1,0 +1,4 @@
+- id: gis-trajectory
+  name: '@deepseek-ai/dsh-gis-trajectory'
+  entry: '@deepseek-ai/dsh-gis-trajectory'
+  disabled: true

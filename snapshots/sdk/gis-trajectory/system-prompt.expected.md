@@ -1,0 +1,1 @@
+../minimal-image-compaction/system-prompt.expected.md
