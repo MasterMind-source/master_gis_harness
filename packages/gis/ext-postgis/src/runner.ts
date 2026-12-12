@@ -98,10 +98,11 @@ export class PostgisRunner {
   }
 
   private async query(args: Args, exec: ToolRunContext) {
+    const [east, north] = args.center
     if (Object.keys(args).some(key => !Object.hasOwn(parameters, key)) ||
       args.queryId !== queryId || args.srid !== srid || !reference.test(args.datasetRef) ||
-      args.center.length !== 2 || !args.center.every(Number.isFinite) ||
-      args.center[0] < 100_000 || args.center[0] > 900_000 || args.center[1] < 0 || args.center[1] > 10_000_000 ||
+      args.center.length !== 2 || typeof east !== 'number' || typeof north !== 'number' ||
+      !Number.isFinite(east) || !Number.isFinite(north) || east < 100_000 || east > 900_000 || north < 0 || north > 10_000_000 ||
       !Number.isFinite(args.radiusM) || args.radiusM <= 0 || args.radiusM > 10_000 ||
       !Number.isSafeInteger(args.limit) || args.limit < 1 || args.limit > 1000 || !outputName.test(args.output)) fail('INVALID_ARGUMENT')
     if (args.datasetRef !== this.config.datasetRef) fail('DATASET_NOT_APPROVED')
