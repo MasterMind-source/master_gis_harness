@@ -1,0 +1,4 @@
+- id: gis-agent-plugin-creation
+  name: '@deepseek-ai/dsh-gis-agent-plugin-creation'
+  entry: '@deepseek-ai/dsh-gis-agent-plugin-creation'
+  disabled: true
