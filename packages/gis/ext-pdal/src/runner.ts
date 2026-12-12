@@ -286,9 +286,9 @@ export class PdalRunner {
       fail('RECOVERY_REQUIRED')
     }
     signal.throwIfAborted()
+    const result = await done
     const out = handle.collected.stdout?.readFrom(0)
     const err = handle.collected.stderr?.readFrom(0)
-    const result = await done
     if (!result || !out || !err || out.lossy || err.lossy) fail('PROCESS_FAILED')
     return { code: result.exitCode, stdout: out.text }
   }
