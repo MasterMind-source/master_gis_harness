@@ -19,6 +19,7 @@ function transfer(port: number, ca: Buffer, path: string, signal: AbortSignal, b
   const processing = body !== undefined
   const limit = processing ? maxTiffBytes : jsonMax
   const mediaType = processing ? 'image/tiff' : 'application/json'
+  const expectedMedia = path === '/openapi?f=json' ? 'application/vnd.oai.openapi+json' : mediaType
   return new Promise<Buffer>((resolve, reject) => {
     const req = request({
       hostname: '127.0.0.1', port, path, method: processing ? 'POST' : 'GET',
@@ -29,11 +30,13 @@ function transfer(port: number, ca: Buffer, path: string, signal: AbortSignal, b
         ...(processing ? { prefer: 'respond-sync', 'content-type': 'application/json', 'content-length': Buffer.byteLength(body) } : {}),
       },
     }, response => {
+      response.on('error', reject)
+      response.on('aborted', () => reject(new Error('incomplete response')))
       const stop = (error: unknown) => { reject(error); response.destroy() }
       try {
         if (response.statusCode !== 200 || response.headers.location || response.headers['content-location'] ||
           response.headers['x-powered-by'] !== 'pygeoapi 0.24.0' ||
-          response.headers['content-type']?.split(';')[0]?.trim() !== mediaType ||
+          response.headers['content-type']?.split(';')[0]?.trim() !== expectedMedia ||
           (response.headers['content-encoding'] && response.headers['content-encoding'] !== 'identity')) {
           if (processing && (response.statusCode === 201 || response.statusCode === 202)) fail('SUBMISSION_UNKNOWN')
           fail(processing ? 'RESPONSE_UNSUPPORTED' : 'BACKEND_UNAVAILABLE')
@@ -55,8 +58,6 @@ function transfer(port: number, ca: Buffer, path: string, signal: AbortSignal, b
             try { fail(processing ? 'RESPONSE_UNSUPPORTED' : 'BACKEND_UNAVAILABLE') } catch (error) { stop(error) }
           } else resolve(Buffer.concat(chunks, size))
         })
-        response.on('error', reject)
-        response.on('aborted', () => reject(new Error('incomplete response')))
       } catch (error) { stop(error) }
     })
     req.on('error', reject)
