@@ -34,15 +34,19 @@ test('packaged GIS tool through the real Loader, Session and native tool executo
   }))
   const config = { workspaceRoot: workspace, python, bubblewrap, executable, backendVersion: version,
     executableSha256: digest(readFileSync(executable)) }
-  entries.push({ id: name, name: packageEntry, config })
   const profile = join(fixture.host, 'cordis.test.yml')
   writeFileSync(profile, JSON.stringify(entries))
   await ctx.loader.create({ name: 'cordis:include', config: { path: pathToFileURL(profile).href } })
   await ctx.loader.await()
   for (const entry of ctx.loader.entries()) if (entry.fiber) await entry.fiber.await()
   assert(ctx.sessions && ctx.tools && ctx.subprocess)
-  const plugin = ctx.loader.entries().find(entry => entry.id === name)
-  assert(plugin?.fiber)
+  const key = await ctx.loader.create({ id: name, name: packageEntry, config })
+  await ctx.loader.await()
+  const plugin = ctx.loader.resolve(key)
+  report.loaderEntries = [...ctx.loader.entries()].map(entry => ({ id: entry.id, active: Boolean(entry.fiber),
+    error: entry.error?.message }))
+  assert(plugin?.fiber, JSON.stringify(report.loaderEntries))
+  await plugin.fiber.await()
   assert.deepEqual(ctx.tools.schemas().map(schema => schema.name), [tool])
   report.plugins[name] = { status: 'PASS', registration: tool, entry: packageEntry, nativeProfile: 'cordis.test.yml' }
   const session = ctx.sessions.create(sid, { meta: { cwd: workspace } })
