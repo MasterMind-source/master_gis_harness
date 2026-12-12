@@ -17,7 +17,7 @@ const rowSchema = z.object({
   id: idSchema, name: z.string().min(1).max(160), category: z.string().min(1).max(160), primaryClass: classSchema,
   professionalSubclass: z.enum(['III-A', 'III-B']).nullable(), designStatus,
   packageName: z.string().max(120).regex(/^@deepseek-ai\/dsh-gis-[a-z0-9-]+$/).nullable(),
-  tools: z.array(z.string().min(1).max(128).regex(/^[a-z][a-z0-9_.-]*$/)).max(32),
+  tools: z.array(z.string().min(1).max(128).regex(/^[a-z][A-Za-z0-9_.-]*$/)).max(32),
 }).strict().refine(row => (row.primaryClass === 'III') === (row.professionalSubclass !== null)
   && (row.packageName !== null || row.tools.length === 0))
 const catalogSchema = z.object({
