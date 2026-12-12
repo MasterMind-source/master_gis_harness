@@ -1,0 +1,10 @@
+version: 1
+scenario: gis-stat-pattern
+profile: sdk-minimal
+composition: sdk-gis-stat-pattern
+recording: authored
+platform: posix
+header:
+  class: sdk-gis-stat-pattern
+  pin: true
+  systemPromptSource: sdk/minimal-image-compaction

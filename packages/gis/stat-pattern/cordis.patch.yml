@@ -1,0 +1,4 @@
+- id: gis-stat-pattern
+  name: '@deepseek-ai/dsh-gis-stat-pattern'
+  entry: '@deepseek-ai/dsh-gis-stat-pattern'
+  disabled: true
