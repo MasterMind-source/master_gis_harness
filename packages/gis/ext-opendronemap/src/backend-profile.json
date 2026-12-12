@@ -1,0 +1,30 @@
+{
+  "variant": "linux-x64-oci-odm-dataset",
+  "version": "3.6.2",
+  "revision": "47f41f1f2d09f7c15dff33dd3c15ab29c8a97d45",
+  "image_digest": "sha256:94a0dd2714be4e8b565bdabd8f67e0191f36e37d82c179433adcb0a403aac3bd",
+  "image_repository": "docker.io/opendronemap/odm",
+  "license": "AGPL-3.0-only",
+  "limits": {
+    "maxImages": 12,
+    "minImages": 3,
+    "maxImageBytes": 8388608,
+    "maxInputBytes": 50331648,
+    "maxImagePixels": 24000000,
+    "maxTotalPixels": 120000000,
+    "stdoutBytes": 16384,
+    "outputBytes": 32768,
+    "scratchBytes": 16777216,
+    "tmpBytes": 50331648,
+    "addressSpaceBytes": 2147483648,
+    "cpuSeconds": 20,
+    "maxFileBytes": 8388608
+  },
+  "runtime_files": {
+    "code/VERSION": "bb8408e7188bc6e00f87159c1898e6bfee03926fb2c65b5af3f372a7abfbc7fb",
+    "code/run.py": "87f53e7f94cf6357adfc2a2f8eebc86af2be19c726f4a4cb3915305a630df3de",
+    "code/stages/dataset.py": "8da869c9876d3294f7cd11ea7bae1463cc610702980f95c8352e5c01d035bb85",
+    "code/opendm/photo.py": "45d43d796f83debc18b4fb1babddc45a3b3c92e1e6ed3a1a3cf4a1e7a41b92ce",
+    "code/opendm/config.py": "ac6e6c9605e0e9b9a664de6908a0b380a2b15ef434351b9a095eb762cf855654"
+  }
+}

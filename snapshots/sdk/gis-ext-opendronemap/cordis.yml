@@ -1,0 +1,20 @@
+- id: session-log-deepseek
+  config:
+    enabled: false
+- insert:
+    - id: gis-ext-opendronemap
+      name: '../../../packages/gis/ext-opendronemap/lib/index.js'
+      config:
+        workspaceRoot: !!js process.cwd()
+        runtimeRoot: !!js process.env.DSH_GIS_ODM_BACKEND_DIR
+        datasets:
+          - id: corrupt
+            source: Project-authored synthetic images
+            license: CC0-1.0
+            images:
+              - path: assets/control/control-1.jpg
+                sha256: e312a009fa9982c3747ff8470790d962a9ce96f3e67bce0c2a3b80ea6cdb7f24
+              - path: assets/control/control-2.jpg
+                sha256: 9f9e2736e6d3bb8ef7e3cc72a94cef91343a80d04abb9178f569837578b3b0a5
+              - path: assets/corrupt.jpg
+                sha256: d9e82d00b03ea20fe8c965191eff130cd8add36f582a9307dc98cca457142026
