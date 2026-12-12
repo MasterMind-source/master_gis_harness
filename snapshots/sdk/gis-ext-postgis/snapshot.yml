@@ -1,0 +1,10 @@
+version: 1
+scenario: gis-ext-postgis
+profile: sdk-minimal
+composition: sdk-gis-ext-postgis
+recording: authored
+platform: posix
+header:
+  class: sdk-gis-ext-postgis
+  pin: true
+  systemPromptSource: sdk/minimal-image-compaction

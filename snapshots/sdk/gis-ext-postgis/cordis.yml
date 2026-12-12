@@ -1,0 +1,14 @@
+- id: session-log-deepseek
+  config:
+    enabled: false
+- insert:
+    - id: gis-ext-postgis
+      name: '../../../packages/gis/ext-postgis/lib/index.js'
+      config:
+        workspaceRoot: !!js process.cwd()
+        socketPath: !!js process.env.GIS_POSTGIS_SOCKET
+        connectionRef: sdk-postgis
+        datasetRef: manhattan
+        datasetRevision: manhattan-400-plus-controls-v1
+        datasetSha256: c871abe281003ae781a3e69ec4bd2b8b31df527dd0326e89835dbb673e183fa1
+        relationOid: !!js Number(process.env.GIS_POSTGIS_TABLE_OID)

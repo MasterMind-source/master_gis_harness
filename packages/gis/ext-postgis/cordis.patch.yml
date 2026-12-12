@@ -1,0 +1,4 @@
+- id: gis-ext-postgis
+  name: '@deepseek-ai/dsh-gis-ext-postgis'
+  entry: '@deepseek-ai/dsh-gis-ext-postgis'
+  disabled: true
