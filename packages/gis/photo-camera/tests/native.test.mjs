@@ -27,27 +27,27 @@ test('packaged GIS tool through the real Loader, Session and native tool executo
   ctx.baseUrl = pathToFileURL(resolve(fixture.host) + '/').href
   await ctx.plugin(Loader)
   ctx.loader.builtins.include = Include
-  const basic = ['session','system-prompt','tools','tool-executor-native','subprocess-local','sandbox-policy']
+  const basic = ['session','session-projection','system-prompt','tools','tool-executor-native','subprocess-local','sandbox-policy']
   const entries = basic.map(name => ({
     id: name, name: '@deepseek-ai/dsh-' + name,
     ...(name === 'sandbox-policy' ? { config: { workspaceRoot:workspace, mode:'workspace-write' } } : {}),
   }))
   const config = { workspaceRoot: workspace, python, bubblewrap, executable, backendVersion: version,
     executableSha256: digest(readFileSync(executable)) }
+  entries.push({ id: name, name: packageEntry, config })
   const profile = join(fixture.host, 'cordis.test.yml')
   writeFileSync(profile, JSON.stringify(entries))
   await ctx.loader.create({ name: 'cordis:include', config: { path: pathToFileURL(profile).href } })
   await ctx.loader.await()
   for (const entry of ctx.loader.entries()) if (entry.fiber) await entry.fiber.await()
   assert(ctx.sessions && ctx.tools && ctx.subprocess)
-  const key = await ctx.loader.create({ id: name, name: packageEntry, config })
-  await ctx.loader.await()
-  const plugin = ctx.loader.resolve(key)
-  report.loaderEntries = [...ctx.loader.entries()].map(entry => ({ id: entry.id, active: Boolean(entry.fiber),
-    error: entry.error?.message }))
+  const loaded = [...ctx.loader.entries()]
+  const plugin = loaded.find(entry => entry.id===name || entry.id?.endsWith(':'+name))
+  report.loaderEntries = loaded.map(entry => ({ id: entry.id, active: Boolean(entry.fiber),
+    state:entry.fiber?.state, inject:entry.fiber?.inject, error: entry.error?.message }))
   assert(plugin?.fiber, JSON.stringify(report.loaderEntries))
   await plugin.fiber.await()
-  assert.deepEqual(ctx.tools.schemas().map(schema => schema.name), [tool])
+  assert.deepEqual(ctx.tools.schemas().map(schema => schema.name), [tool], JSON.stringify(report.loaderEntries))
   report.plugins[name] = { status: 'PASS', registration: tool, entry: packageEntry, nativeProfile: 'cordis.test.yml' }
   const session = ctx.sessions.create(sid, { meta: { cwd: workspace } })
   const agent = { id: sid, session, ctx }
