@@ -1,0 +1,10 @@
+version: 1
+scenario: gis-ext-otb
+profile: sdk-minimal
+composition: sdk-gis-ext-otb
+recording: authored
+platform: posix
+header:
+  class: sdk-gis-ext-otb
+  pin: true
+  systemPromptSource: sdk/minimal-image-compaction

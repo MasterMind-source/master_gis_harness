@@ -1,0 +1,13 @@
+- id: session-log-deepseek
+  config:
+    enabled: false
+- insert:
+    - id: gis-ext-otb
+      name: '../../../packages/gis/ext-otb/lib/index.js'
+      config:
+        workspaceRoot: !!js process.cwd()
+        backendRoot: !!js process.env.GIS_OTB_RUNTIME
+        datasets:
+          - path: fixture.tif
+            sha256: 5b0b40ba345ebd294064635b63d6db087f6080056bd14a13143c63a2ef09c930
+            source: USGS 3DEP, The National Map, Raleigh
