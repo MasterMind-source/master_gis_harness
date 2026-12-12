@@ -1,4 +1,5 @@
 """Compute bounded polygon contiguity and global Moran's I with the pinned PySAL runtime."""
+from contextlib import closing
 from hashlib import sha256
 from importlib.metadata import distributions
 import json
@@ -7,6 +8,7 @@ from pathlib import Path
 import platform
 import re
 import resource
+import sqlite3
 import sys
 import warnings
 
@@ -39,12 +41,55 @@ def verify_backend():
     sys.path.insert(0,DEPS)
     return profile
 
+def inspect_storage(request, cap):
+    layer=request["layer"]
+    value=request.get("value_field")
+    id_field=request["id_field"]
+    for name in [layer,id_field]+([] if value is None else [value]):
+        if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,62}",name):
+            refuse("validating","INVALID_INPUT")
+    numeric_types={"TINYINT","SMALLINT","MEDIUMINT","INT","INTEGER","FLOAT","DOUBLE","REAL","NUMERIC","DECIMAL"}
+    try:
+        with closing(sqlite3.connect("file:source.gpkg?mode=ro&immutable=1",uri=True)) as db:
+            db.execute("PRAGMA query_only=ON")
+            db.execute("PRAGMA trusted_schema=OFF")
+            if db.execute("SELECT type FROM pragma_table_list WHERE schema='main' AND name=?",(layer,)).fetchall()!=[("table",)]:
+                refuse("validating","INVALID_INPUT")
+            srs=db.execute("""
+                SELECT s.srs_id,s.organization,s.organization_coordsys_id
+                FROM gpkg_geometry_columns g JOIN gpkg_spatial_ref_sys s USING(srs_id)
+                WHERE g.table_name=?
+            """,(layer,)).fetchall()
+            if len(srs)!=1:
+                refuse("validating","INVALID_GEOMETRY")
+            columns=dict(db.execute("SELECT name,type FROM pragma_table_xinfo(?, 'main') WHERE hidden=0",(layer,)))
+            if id_field not in columns or (value is not None and columns.get(value,"").upper() not in numeric_types):
+                refuse("validating","INVALID_INPUT")
+            selected=f'typeof("{id_field}")'
+            if value is not None:
+                selected+=f""",typeof("{value}"),CASE WHEN typeof("{value}")='integer' THEN "{value}" END"""
+            storage=db.execute(f'SELECT {selected} FROM main."{layer}" LIMIT ?',(cap+1,)).fetchall()
+    except sqlite3.Error:
+        refuse("validating","INVALID_INPUT")
+    if len(storage)>cap:
+        refuse("validating","RESOURCE_LIMIT")
+    for id_type,*attr in storage:
+        if id_type not in ("text","integer"):
+            refuse("validating","INVALID_INPUT")
+        if attr and (attr[0] not in ("real","integer","null") or attr[1] is not None and abs(attr[1])>2**53-1):
+            refuse("validating","INVALID_INPUT")
+    srs_id,organization,code=srs[0]
+    if srs_id<=0 or organization.upper()=="NONE" or not re.fullmatch(r"[A-Za-z0-9_]{1,32}",organization) or code<=0:
+        return len(storage),None
+    return len(storage),f"{organization.upper()}:{code}"
+
 def read_frame(job):
     import numpy as np
     import pyogrio
     import shapely
 
     request=job["request"]
+    storage_n,crs=inspect_storage(request,job["limits"]["max_features"])
     selected=[request["id_field"]]
     field=request.get("value_field")
     if field is not None:
@@ -61,7 +106,7 @@ def read_frame(job):
         geometry=frame.geometry
     except AttributeError:
         refuse("validating","INVALID_GEOMETRY")
-    if not n or not set(selected).issubset(frame.columns):
+    if not n or n!=storage_n or not set(selected).issubset(frame.columns):
         refuse("validating","INVALID_INPUT")
     ids=[]
     for value in frame[request["id_field"]]:
@@ -92,8 +137,6 @@ def read_frame(job):
         refuse("validating","INVALID_GEOMETRY" if source_geometry==n else "INSUFFICIENT_SAMPLE")
     polygons=geometry.iloc[positions].to_list()
     values=None if values is None else values[positions]
-    authority=None if frame.crs is None else frame.crs.to_authority()
-    crs=None if authority is None else ":".join(authority)
     return polygons,[ids[pos] for pos in positions],values,crs,n,source_geometry,excluded_value
 
 def weight_graph(request,limits,polygons,ids,n,bad_geo,bad_value):

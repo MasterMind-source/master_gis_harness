@@ -91,6 +91,7 @@ test('published PySAL tools inspect and analyze Columbus without changing source
   const queen=await value(weightsTool,{...base,method:'queen'},readOnly)
   const rook=await value(weightsTool,{...base,method:'rook',row_standardize:false})
   assert.equal(queen.weights.input_n,49)
+  assert.equal(queen.source.crs,'EPSG:4326')
   assert.equal(rook.weights.input_n,49)
   assert.equal(queen.weights.islands,0)
   assert.equal(rook.weights.islands,0)
@@ -119,6 +120,8 @@ test('published PySAL tools inspect and analyze Columbus without changing source
   checks.push('real 49-neighborhood Columbus asset, Queen and Rook contiguity',
     'fixed-seed global Moran repeat and receipt readback','distinct graph and weight symmetry, study and source identity')
 
+  const unregisteredCrs=await value(weightsTool,{...base,input_ref:'undefined-crs',method:'queen'})
+  assert.equal(unregisteredCrs.source.crs,null)
   const gridInspect=await value(weightsTool,{...base,input_ref:'grid',method:'rook'})
   assert.equal(gridInspect.weights.directed_edges,8)
   assert.equal(gridInspect.weights.degree_min,2)
@@ -143,11 +146,12 @@ test('published PySAL tools inspect and analyze Columbus without changing source
   await refuse('RESOURCE_LIMIT',weightsTool,{...base,input_ref:'budget',method:'queen'})
   await refuse('RESOURCE_LIMIT',moranTool,{...analysis,permutations:98})
   await refuse('INVALID_INPUT',weightsTool,{...base,input_ref:'duplicate',method:'queen'})
+  await refuse('INVALID_INPUT',moranTool,{...analysis,input_ref:'invalid-storage'})
   await refuse('INVALID_INPUT',moranTool,{...analysis,value_field:'HOVAL'})
   await refuse('INVALID_INPUT',weightsTool,{...base,method:'queen',extra:true})
   await refuse('INVALID_INPUT',moranTool,{...analysis,output_name:'../external.json'})
   checks.push('independent four-polygon weights and permutation tie handling',
-    'geometry and null exclusions before weight construction','islands, repeated IDs, constant fields and budgets refused')
+    'geometry and null exclusions before weight construction','islands, repeated IDs, nonnumeric storage, constant fields and budgets refused')
 
   await refuse('UNAUTHORIZED_DATASET',weightsTool,{...base,method:'rook'},unapproved)
   await refuse('UNAUTHORIZED_DATASET',weightsTool,{...base,input_ref:'alias',method:'rook'})
