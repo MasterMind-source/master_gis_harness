@@ -26,7 +26,7 @@ export interface Frame {
   lengthUnit: 'm' | 'mm'
   source: string
   horizontalEpsg?: number
-  originM?: number[]
+  originM?: number[] | null
   heightReference?: string
 }
 
@@ -55,7 +55,7 @@ export const Config: z<Config> = z.object({
     id: z.string().required(), kind: z.union(['LOCAL_UNREFERENCED', 'PROJECTED_ANCHORED'] as const).required(),
     upAxis: z.union(['Y', 'Z'] as const).required(), lengthUnit: z.union(['m', 'mm'] as const).required(),
     source: z.string().required(), horizontalEpsg: z.number().step(1).min(1).max(999_999),
-    originM: z.array(z.number()), heightReference: z.string(),
+    originM: z.union([z.array(z.number()), z.const(null)]), heightReference: z.string(),
   })).required(),
   maxInputBytes: z.number().step(1).min(1024).max(48_000_000).default(16_000_000),
   maxOutputBytes: z.number().step(1).min(4096).max(80_000_000).default(24_000_000),

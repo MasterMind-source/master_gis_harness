@@ -110,7 +110,7 @@ export class ModelRunner {
       if (!id.test(frame.id) || this.frames.has(frame.id) || !clean(frame.source, 300)) fail('INVALID_ARGUMENT')
       const { horizontalEpsg, originM, heightReference } = frame
       if (frame.kind === 'LOCAL_UNREFERENCED') {
-        if (horizontalEpsg !== undefined || originM !== undefined || heightReference !== undefined) fail('CRS_MISMATCH')
+        if (horizontalEpsg !== undefined || originM != null || heightReference !== undefined) fail('CRS_MISMATCH')
       } else {
         if (!horizontalEpsg || !originM || originM.length !== 3
           || originM.some(value => !Number.isFinite(value) || Math.abs(value) > 100_000_000)) fail('CRS_MISMATCH')
