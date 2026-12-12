@@ -19,7 +19,7 @@ Provision the exact CPU PyCOLMAP 4.2.1 and NumPy 2.4.6 wheels listed in `backend
 
 #### What the model sees
 
-The tool receives an approved dataset reference and output name. It returns the input and output camera types, image dimensions before and after preparation, downstream validation status, sparse point and track counts, the local frame and product references.
+`photo.prepare_mvs` receives an approved `dataset_ref` and an unused `output_name`. It returns the input and output camera types, image dimensions before and after preparation, downstream validation status, sparse point and track counts, the local frame and product references.
 
 #### Token effect
 
