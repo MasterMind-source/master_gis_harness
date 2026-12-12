@@ -33,8 +33,20 @@ const selectionOrder = {
 const compare = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0
 const digest = (text: string) => createHash('sha256').update(text).digest('hex')
 
-function inputError(message: string): Error {
-  return new RangeError(`GIS_CONTEXT_INPUT: ${message}`)
+/** Invalid request or unavailable Session scope. */
+export class GisContextError extends Error {
+  /**
+   * @param code - stable failure identity for Host consumers.
+   * @param message - action or input needed to resolve the failure.
+   */
+  constructor(readonly code: 'GIS_CONTEXT_INPUT' | 'GIS_CONTEXT_SCOPE', message: string) {
+    super(`${code}: ${message}`)
+    this.name = 'GisContextError'
+  }
+}
+
+function inputError(message: string): GisContextError {
+  return new GisContextError('GIS_CONTEXT_INPUT', message)
 }
 
 function isRelative(path: string): boolean {
@@ -139,9 +151,19 @@ export default class GisAgentContext extends Service {
     control.throwIfAborted()
     this.assertLive(session)
     validate(input, this.config)
-    const request = structuredClone(input)
+    try {
+      return await this.collect(session, structuredClone(input), authorize, control)
+    } catch (error) {
+      control.throwIfAborted()
+      throw error
+    }
+  }
+
+  private async collect(
+    session: Session, request: ContextRequest, authorize: ContextAuthorize, control: AbortSignal,
+  ): Promise<ContextSnapshot> {
     const cwd = session.header.cwd
-    if (cwd === undefined) throw new Error('GIS_CONTEXT_SCOPE: set a Session workspace before selecting context')
+    if (cwd === undefined) throw new GisContextError('GIS_CONTEXT_SCOPE', 'set a Session workspace before selecting context')
     const root = await this.ctx.fs.resolve(cwd, { signal: control })
     const matches = new Set(request.taskFacets)
     const inspected: { candidate: ContextCandidate; item: ContextItem }[] = []
@@ -189,7 +211,7 @@ export default class GisAgentContext extends Service {
 
   private assertLive(session: Session): void {
     if (this.ctx.sessions.get(session.id) !== session) {
-      throw new Error('GIS_CONTEXT_SCOPE: select context from an attached Session')
+      throw new GisContextError('GIS_CONTEXT_SCOPE', 'select context from an attached Session')
     }
   }
 

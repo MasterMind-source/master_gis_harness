@@ -131,7 +131,7 @@ test('published GIS context resolves only current authorized Session references'
   const smaller = await select({maxBytes:size(tight)-1})
   assert.equal(smaller.items.length,0)
   assert(smaller.omitted.byteBudget===3 && size(smaller)<=size(tight)-1)
-  await assert.rejects(select({maxBytes:1}),/GIS_CONTEXT_INPUT: byte budget/)
+  await assert.rejects(select({maxBytes:1}),{code:'GIS_CONTEXT_INPUT',message:/byte budget/})
   await assert.rejects(select({candidates:[primary,primary]}),/GIS_CONTEXT_INPUT: reference IDs/)
   checks.push('facet tie-breaking', 'exact multi-byte JSON budget and item budget', 'too-small and invalid inputs')
 
@@ -176,7 +176,7 @@ test('published GIS context resolves only current authorized Session references'
     await assert.rejects(select({candidates:[{...primary,relativePath:path}]},()=>true),/GIS_CONTEXT_INPUT: reference paths/)
   }
   const detached = ctx.sessions.prepare('detached',{meta:{cwd:workspace}})
-  await assert.rejects(service.select(detached,request,authorize,new AbortController().signal),/GIS_CONTEXT_SCOPE/)
+  await assert.rejects(service.select(detached,request,authorize,new AbortController().signal),{code:'GIS_CONTEXT_SCOPE'})
   const unrooted = ctx.sessions.create('unrooted')
   await assert.rejects(service.select(unrooted,request,authorize,new AbortController().signal),/GIS_CONTEXT_SCOPE/)
   let revoked = false
@@ -204,10 +204,7 @@ test('published GIS context resolves only current authorized Session references'
   await entered.promise
   stop.abort()
   await assert.rejects(pending,{name:'AbortError'})
-  await assert.rejects(select({}, (_session,_candidate,sig) => delay(5000,true,{signal:sig})), error => {
-    assert.equal(error.cause.name,'TimeoutError')
-    return true
-  })
+  await assert.rejects(select({}, (_session,_candidate,sig) => delay(5000,true,{signal:sig})), {name:'TimeoutError'})
   assert.deepEqual(ctx.tools.schemas(),[])
   assert.deepEqual((await ctx.systemPrompt.assemble()).contexts,[])
   assert.deepEqual(one.snapshotEvents(),initialEvents)
