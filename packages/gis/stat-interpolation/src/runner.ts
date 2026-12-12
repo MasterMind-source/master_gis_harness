@@ -108,9 +108,13 @@ export class InterpolationRunner {
       for (const key of ['prediction','summary','validation','manifest']) {
         if (typeof value[key] !== 'string' || !value[key].startsWith(`${request.outputDir}/`) || (value[key] as string).split('/').includes('..')) throw failure('CONTRACT', 'Worker returned an invalid output path')
       }
-      for (const key of ['sourceSha256','manifestSha256']) if (typeof value[key] !== 'string' || !/^[0-9a-f]{64}$/.test(value[key])) throw failure('CONTRACT', 'Worker returned an invalid hash')
+      const { sourceSha256, manifestSha256 } = value
+      if (typeof sourceSha256 !== 'string' || !/^[0-9a-f]{64}$/.test(sourceSha256)
+          || typeof manifestSha256 !== 'string' || !/^[0-9a-f]{64}$/.test(manifestSha256)) {
+        throw failure('CONTRACT', 'Worker returned an invalid hash')
+      }
       check()
-      await this.verifyOutputs(root, request.outputDir, value, sourceBytes.data)
+      await this.verifyOutputs(root, request.outputDir, { sourceSha256, manifestSha256 }, sourceBytes.data)
       const after = await this.ctx.workspaceFiles.stat({ sessionId: session.id, workspaceRoot: root }, source, exec.signal)
       if (after.version !== sourceStat.version || after.bytes !== sourceStat.bytes || after.absolutePath !== source) {
         await this.removePublishedOutput(root, request.outputDir, runId)
