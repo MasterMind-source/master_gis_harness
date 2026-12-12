@@ -18,50 +18,66 @@
     },
     {
       "name": "gis_ext_ogc_processes.execute",
-      "description": "Find stable point IDs within a bounded EPSG:26918 radius in the approved PostGIS dataset. Writes a JSON list and receipt.",
+      "description": "Run an explicitly approved synchronous OGC raster subset on the pinned HTTPS service. Publish the independently verified GeoTIFF and receipt.",
       "parameters": {
         "type": "object",
         "properties": {
-          "queryId": {
+          "endpointRef": {
+            "type": "string"
+          },
+          "profileRef": {
             "type": "string",
-            "const": "points_within_radius_v1"
+            "const": "approved_raster_subset_v1"
           },
-          "datasetRef": {
+          "schemaRevision": {
+            "type": "string"
+          },
+          "inputs": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "assetRef": {
+                "type": "string"
+              },
+              "bbox": {
+                "type": "array",
+                "description": "An approved edge-aligned CRS84 extent [west,south,east,north].",
+                "items": {
+                  "type": "number"
+                }
+              },
+              "bboxCrs": {
+                "type": "string",
+                "const": "OGC:CRS84"
+              }
+            },
+            "required": [
+              "assetRef",
+              "bbox",
+              "bboxCrs"
+            ]
+          },
+          "mode": {
             "type": "string",
-            "description": "The approved point dataset reference."
+            "const": "sync"
           },
-          "center": {
-            "type": "array",
-            "description": "[easting, northing] in EPSG:26918 metres.",
-            "items": {
-              "type": "number"
-            }
-          },
-          "srid": {
-            "type": "integer",
-            "const": 26918
-          },
-          "radiusM": {
-            "type": "number",
-            "description": "Positive radius of up to 10000 metres."
-          },
-          "limit": {
-            "type": "integer",
-            "description": "Maximum returned IDs, from 1 to 1000."
-          },
-          "output": {
+          "outputDir": {
             "type": "string",
-            "description": "Unused directory name within the Session runs directory."
+            "description": "The approved unused directory name below Session runs."
+          },
+          "approvalRef": {
+            "type": "string",
+            "description": "The Host approval for this Session, exact bbox and output directory."
           }
         },
         "required": [
-          "queryId",
-          "datasetRef",
-          "center",
-          "srid",
-          "radiusM",
-          "limit",
-          "output"
+          "endpointRef",
+          "profileRef",
+          "schemaRevision",
+          "inputs",
+          "mode",
+          "outputDir",
+          "approvalRef"
         ]
       }
     },
