@@ -1,0 +1,4 @@
+- id: gis-ext-saga-gis
+  name: '@deepseek-ai/dsh-gis-ext-saga-gis'
+  entry: '@deepseek-ai/dsh-gis-ext-saga-gis'
+  disabled: true

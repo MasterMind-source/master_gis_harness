@@ -146,6 +146,7 @@ const SDK_ASSERTIONS: Readonly<Record<string, SdkAssertions>> = {
   'gis-3d-conversion': { expectedFinalResponse: 'MODEL_CONVERSION_SESSION_OK' },
   'gis-ext-pdal': { expectedFinalResponse: 'PDAL_SESSION_OK' },
   'gis-ext-grass-gis': { expectedFinalResponse: 'GRASS_SESSION_OK' },
+  'gis-ext-saga-gis': { expectedFinalResponse: 'SAGA_SESSION_OK' },
   'gis-temporal-query': { expectedFinalResponse: 'TEMPORAL_SESSION_OK' },
   'gis-trajectory': { expectedFinalResponse: 'TRAJECTORY_SESSION_OK' },
   'gis-vector-overlay': { expectedFinalResponse: 'OVERLAY_SESSION_OK' },
@@ -1207,7 +1208,9 @@ describe('TypeScript SDK snapshots over the jsonrpc runtime', () => {
       (process.platform !== 'linux' || process.arch !== 'x64' || process.env.DSH_GIS_PDAL_BACKEND_READY !== '1')
     const needsGrassBackend = scenario.name === 'gis-ext-grass-gis' &&
       (process.platform !== 'linux' || process.arch !== 'x64' || process.env.DSH_GIS_GRASS_BACKEND_READY !== '1')
-    const scenarioTest = needsGrassBackend || needsPdalBackend || needsPySAL || needsTimeCubeBackend || needsNetworkBackend || needsModelBackend || ['gis-temporal-query', 'gis-trajectory', 'gis-vector-overlay', 'gis-vector-topology'].includes(scenario.name) && process.platform !== 'linux'
+    const needsSagaBackend = scenario.name === 'gis-ext-saga-gis' &&
+      (process.platform !== 'linux' || process.arch !== 'x64' || process.env.DSH_GIS_SAGA_BACKEND_READY !== '1')
+    const scenarioTest = needsSagaBackend || needsGrassBackend || needsPdalBackend || needsPySAL || needsTimeCubeBackend || needsNetworkBackend || needsModelBackend || ['gis-temporal-query', 'gis-trajectory', 'gis-vector-overlay', 'gis-vector-topology'].includes(scenario.name) && process.platform !== 'linux'
       ? it.skip
       : recording
       && (scenario.manifest.recording === 'authored' || scenario.manifest.sessionFormat !== undefined)
