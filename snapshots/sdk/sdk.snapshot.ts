@@ -143,6 +143,7 @@ const SDK_ASSERTIONS: Readonly<Record<string, SdkAssertions>> = {
   'gis-stat-pattern': { expectedFinalResponse: 'STAT_PATTERN_SESSION_OK' },
   'gis-time-cube': { expectedFinalResponse: 'TIME_CUBE_SESSION_OK' },
   'gis-photo-reconstruction': { expectedFinalResponse: 'MVS_PREPARATION_SESSION_OK' },
+  'gis-rs-products': { expectedFinalResponse: 'LANDSAT_PRODUCTS_SESSION_OK' },
   'gis-network-access': { expectedFinalResponse: 'NETWORK_ACCESS_SESSION_OK' },
   'gis-network-build': { expectedFinalResponse: 'NETWORK_BUILD_SESSION_OK' },
   'gis-network-route': { expectedFinalResponse: 'NETWORK_ROUTE_SESSION_OK' },
@@ -1240,7 +1241,7 @@ describe('TypeScript SDK snapshots over the jsonrpc runtime', () => {
       (process.platform !== 'linux' || process.arch !== 'x64' || process.env.DSH_GIS_POSTGIS_BACKEND_READY !== '1')
     const needsOgcProcessesBackend = scenario.name === 'gis-ext-ogc-processes' &&
       (process.platform !== 'linux' || process.arch !== 'x64' || process.env.DSH_GIS_OGC_PROCESSES_BACKEND_READY !== '1')
-    const scenarioTest = needsOgcProcessesBackend || needsPostgisBackend || needsOtbBackend || needsWhiteboxBackend || needsSagaBackend || needsGrassBackend || needsPdalBackend || needsPySAL || needsTimeCubeBackend || needsNetworkBackend || needsRouteBackend || needsReconstructionBackend || needsAccessBackend || needsOdmBackend || needsRegressionBackend || needsAnalysisBackend || needsModelBackend || ['gis-temporal-query', 'gis-trajectory', 'gis-vector-overlay', 'gis-vector-topology'].includes(scenario.name) && process.platform !== 'linux'
+    const scenarioTest = needsOgcProcessesBackend || needsPostgisBackend || needsOtbBackend || needsWhiteboxBackend || needsSagaBackend || needsGrassBackend || needsPdalBackend || needsPySAL || needsTimeCubeBackend || needsNetworkBackend || needsRouteBackend || needsReconstructionBackend || needsAccessBackend || needsOdmBackend || needsRegressionBackend || needsAnalysisBackend || needsModelBackend || ['gis-temporal-query', 'gis-trajectory', 'gis-vector-overlay', 'gis-vector-topology', 'gis-rs-products'].includes(scenario.name) && process.platform !== 'linux'
       ? it.skip
       : recording
       && (scenario.manifest.recording === 'authored' || scenario.manifest.sessionFormat !== undefined)

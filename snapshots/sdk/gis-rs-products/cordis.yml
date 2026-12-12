@@ -1,0 +1,29 @@
+[
+  {
+    "id": "session-log-deepseek",
+    "config": {
+      "enabled": false
+    }
+  },
+  {
+    "insert": [
+      {
+        "id": "gis-rs-products",
+        "name": "../../../packages/gis/rs-products/lib/index.js",
+        "required": true,
+        "config": {
+          "workspaceRoot": !<tag:yaml.org,2002:js> "process.cwd()",
+          "datasets": [
+            {
+              "id": "landsat-control",
+              "path": "assets/landsat-control.json",
+              "sha256": "7ebbf6d7ac602ff66c53d49ae45d3fd199b8e6d72175ce793ec1861dfb425ad7",
+              "source": "Project-authored MTL control derived from a USGS public-domain original",
+              "license": "CC0-1.0"
+            }
+          ]
+        }
+      }
+    ]
+  }
+]

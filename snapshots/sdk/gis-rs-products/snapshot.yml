@@ -1,0 +1,10 @@
+version: 1
+scenario: gis-rs-products
+profile: sdk-minimal
+composition: sdk-gis-rs-products
+recording: authored
+platform: posix
+header:
+  class: sdk-gis-rs-products
+  pin: true
+  systemPromptSource: sdk/minimal-image-compaction
