@@ -19,7 +19,7 @@ export const parameters={
   measurement_kind:{...text,enum:['intensive','extensive']},
   unit:text,
   min_valid:{...integer,description:'Minimum valid observations to define a cell value.'},
-  output_dir:{...text,description:'New directory directly under the Session workspace.'},
+  output_dir:{...text,description:'New directory name under the approved Session runs directory.'},
 } as const satisfies ParameterSchemaSpec
 
 export type CubeArgs=InferArgs<typeof parameters>

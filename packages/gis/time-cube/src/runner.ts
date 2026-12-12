@@ -190,7 +190,11 @@ export class CubeRunner {
     const variable=pairs[0]?.asset.variable
     if (!variable || pairs.some(pair=>pair.asset.variable!==variable)) fail('UNIT_INCOMPATIBLE')
 
-    const target=join(workspace,args.output_dir)
+    const outputRoot=join(workspace,'runs')
+    const rootStat=await maybeStat(outputRoot)
+    if (!rootStat?.isDirectory() || await realpath(outputRoot).catch(()=>undefined)!==outputRoot) fail('UNAUTHORIZED_DATASET')
+    const outputDir='runs/'+args.output_dir
+    const target=join(outputRoot,args.output_dir)
     const runtime=await mkdtemp(join(tmpdir(),'gis-time-cube-'))
     try {
       signal.throwIfAborted()
@@ -242,16 +246,16 @@ export class CubeRunner {
         || summary.output_cells!==grid.height*grid.width*axis.bins
         || summary.unsupported_cells>summary.output_cells || summary.empty_bins>summary.bins) fail('QC_FAILED')
       const data=await this.readOutputs(join(runtime,'out'),value.artifacts,signal)
-      await this.publish(workspace,args.output_dir,data,signal,async()=>{
+      await this.publish(outputRoot,rootStat,args.output_dir,data,signal,async()=>{
         for (const [path,version] of liveInputs) await unchanged(path,version)
         verifyAccess()
       })
       return {
         schema_version:'1' as const,status:'SUCCEEDED' as const,tool_id:'cube.aggregate_rasters' as const,
-        run_id:runId,session_id:String(session.id),call_id:String(exec.callId),output_dir:args.output_dir,
+        run_id:runId,session_id:String(session.id),call_id:String(exec.callId),output_dir:outputDir,
         operation:args.operation,unit:value.unit,variable,grid_identity:grid,time_axis:axis,summary,backend,
-        source_evidence:args.output_dir+'/manifest.json',
-        artifacts:value.artifacts.map(item=>({path:args.output_dir+'/'+item.name,sha256:item.sha256,bytes:item.bytes})),
+        source_evidence:outputDir+'/manifest.json',
+        artifacts:value.artifacts.map(item=>({path:outputDir+'/'+item.name,sha256:item.sha256,bytes:item.bytes})),
         qc:{status:'PASS' as const,readback:true},scientific_status:'UNVERIFIED' as const,limitations:[...limitations],
       }
     } catch(error) {
@@ -281,24 +285,25 @@ export class CubeRunner {
     return files
   }
 
-  private async publish(workspace:string,output:string,data:ReadonlyMap<string,Buffer>,signal:AbortSignal,verify:()=>Promise<void>) {
-    const root=await open(workspace,constants.O_RDONLY|constants.O_DIRECTORY|constants.O_NOFOLLOW)
+  private async publish(parent:string,approved:BigIntStats,output:string,data:ReadonlyMap<string,Buffer>,signal:AbortSignal,verify:()=>Promise<void>) {
+    const root=await open(parent,constants.O_RDONLY|constants.O_DIRECTORY|constants.O_NOFOLLOW)
     const held=`/proc/${process.pid}/fd/${root.fd}`
     let staged:string|undefined
     try {
-      if (await realpath(held)!==workspace) fail('UNAUTHORIZED_DATASET')
+      const opened=await root.stat({bigint:true})
+      if (opened.dev!==approved.dev || opened.ino!==approved.ino || await realpath(held)!==parent) fail('UNAUTHORIZED_DATASET')
       staged=await mkdtemp(join(held,'.gis-time-cube-'))
       for (const [name,bytes] of data) await writeFile(join(staged,name),bytes,{flag:'wx',mode:0o600,signal})
       const target=join(held,output)
       const directory=await lstat(staged,{bigint:true})
-      if (!directory.isDirectory() || await realpath(held)!==workspace) fail('UNAUTHORIZED_DATASET')
+      if (!directory.isDirectory() || await realpath(held)!==parent) fail('UNAUTHORIZED_DATASET')
       if (await maybeStat(target)) fail('OUTPUT_EXISTS')
       await verify()
-      if (await realpath(held)!==workspace) fail('UNAUTHORIZED_DATASET')
+      if (await realpath(held)!==parent) fail('UNAUTHORIZED_DATASET')
       signal.throwIfAborted()
       // Settle the atomic rename before honoring any further cancellation.
       const done=await this.runLocal(['/usr/bin/mv','--no-copy','--update=none-fail','-T','--',staged,target],
-        workspace,AbortSignal.timeout(this.config.timeoutMs)).catch(()=>{
+        parent,AbortSignal.timeout(this.config.timeoutMs)).catch(()=>{
         this.unknownExit=true
         fail('RESULT_STATE_UNKNOWN')
       })
@@ -307,7 +312,7 @@ export class CubeRunner {
         fail('RESULT_STATE_UNKNOWN')
       })
       if (done.exitCode===0 && placed?.isDirectory() && placed.dev===directory.dev && placed.ino===directory.ino
-        && await realpath(held).catch(()=>undefined)===workspace) return
+        && await realpath(held).catch(()=>undefined)===parent) return
       if (done.exitCode!==0 && placed && (placed.dev!==directory.dev || placed.ino!==directory.ino)) fail('OUTPUT_EXISTS')
       this.unknownExit=true
       fail('RESULT_STATE_UNKNOWN')

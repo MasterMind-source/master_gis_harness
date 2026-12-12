@@ -26,6 +26,7 @@ test('published plugin builds and verifies a native NOAA OISST cube',async t=>{
   })
   const workspace=resolve('workspace')
   const outside=resolve('outside')
+  const outputRoot=join(workspace,'runs')
   mkdirSync(outside)
   const original=oracle.assets.find(asset=>asset.id==='control-a')
   symlinkSync(join(workspace,original.path),join(workspace,'alias.tif'))
@@ -84,7 +85,7 @@ test('published plugin builds and verifies a native NOAA OISST cube',async t=>{
     assert.equal(data.scientific_status,'UNVERIFIED')
     assert.deepEqual(data.qc,{status:'PASS',readback:true})
     assert.deepEqual(data.artifacts.map(entry=>entry.path).sort(),
-      ['cube.nc','manifest.json','qc.json'].map(file=>args.output_dir+'/'+file))
+      ['cube.nc','manifest.json','qc.json'].map(file=>'runs/'+args.output_dir+'/'+file))
     for (const artifact of data.artifacts) {
       const bytes=readFileSync(join(workspace,artifact.path))
       assert.equal(bytes.length,artifact.bytes)
@@ -96,7 +97,7 @@ test('published plugin builds and verifies a native NOAA OISST cube',async t=>{
     assert.equal(manifest.session_id,current.id)
     assert.deepEqual(manifest.summary,data.summary)
     assert.deepEqual(manifest.count_precedence,['source_nodata','qa_excluded','valid'])
-    assert.deepEqual(json(join(workspace,args.output_dir,'qc.json')).summary,data.summary)
+    assert.deepEqual(json(join(outputRoot,args.output_dir,'qc.json')).summary,data.summary)
     for (const obs of manifest.inputs) {
       const source=oracle.assets.find(asset=>asset.id===obs.asset_ref)
       const mask=oracle.masks.find(item=>item.id===obs.qa_ref)
@@ -113,6 +114,12 @@ test('published plugin builds and verifies a native NOAA OISST cube',async t=>{
     return result.content
   }
 
+  await refuse('UNAUTHORIZED_DATASET',base)
+  symlinkSync(outside,outputRoot)
+  try { await refuse('UNAUTHORIZED_DATASET',base) }
+  finally { unlinkSync(outputRoot) }
+  mkdirSync(outputRoot)
+  assert.deepEqual(readdirSync(outside),[])
   const mean=await value(base)
   const count=await value({...base,operation:'count',min_valid:1,output_dir:'real-count'})
   assert.deepEqual(mean.data.time_axis,{start_utc:'2024-01-01T00:00:00.000000Z',end_utc:'2024-01-07T00:00:00.000000Z',
@@ -157,7 +164,7 @@ test('published plugin builds and verifies a native NOAA OISST cube',async t=>{
   await refuse('UNIT_INCOMPATIBLE',{...fail,unit:'kelvin'})
   await refuse('UNAUTHORIZED_DATASET',fail,unapproved)
   await refuse('UNAUTHORIZED_DATASET',fail,readOnly)
-  await refuse('UNAUTHORIZED_DATASET',{...fail,observations:withSecond('control-b',{asset_ref:'alias'})})
+  await refuse('UNAUTHORIZED_DATASET',{...fail,observations:withSecond('control-b',{asset_ref:'alias',qa_ref:original.qaId})})
   await refuse('UNAUTHORIZED_DATASET',{...fail,observations:withSecond('control-b',{asset_ref:'/tmp/source.tif'})})
   await refuse('INVALID_SCHEMA',{...fail,output_dir:'../escape'})
   await refuse('OUTPUT_EXISTS',base)
@@ -184,19 +191,19 @@ test('published plugin builds and verifies a native NOAA OISST cube',async t=>{
     const result=await call({...control,output_dir:'cancelled'},current,controller.signal)
     assert.equal(result.isError,true)
     assert(exited && await exited)
-    assert(!readdirSync(workspace).includes('cancelled'))
+    assert(!readdirSync(outputRoot).includes('cancelled'))
   } finally { ctx.subprocess.spawn=spawn }
   ctx.subprocess.spawn=spec=>{
-    if (spec.argv[0]==='/usr/bin/mv') mkdirSync(join(workspace,'raced'))
+    if (spec.argv[0]==='/usr/bin/mv') mkdirSync(join(outputRoot,'raced'))
     return spawn(spec)
   }
   try { await refuse('OUTPUT_EXISTS',{...control,output_dir:'raced'}) }
   finally { ctx.subprocess.spawn=spawn }
-  assert.deepEqual(readdirSync(join(workspace,'raced')),[])
+  assert.deepEqual(readdirSync(join(outputRoot,'raced')),[])
   assert.deepEqual((await value({...control,output_dir:'control-retry'})).data.summary,synthetic.data.summary)
-  assert(!readdirSync(workspace).includes('refused'))
+  assert(!readdirSync(outputRoot).includes('refused'))
   assert(readdirSync(tmpdir()).every(entry=>!entry.startsWith('gis-time-cube-')))
-  assert(readdirSync(workspace).every(entry=>!entry.startsWith('.gis-time-cube-')))
+  assert(readdirSync(outputRoot).every(entry=>!entry.startsWith('.gis-time-cube-')))
   for (const [file,expected] of Object.entries(oracle.files)) assert.equal(sha(readFileSync(join(workspace,file))),expected)
   const own=[...ctx.loader.entries()].find(entry=>entry.options.name===name)
   await own.fiber.dispose()

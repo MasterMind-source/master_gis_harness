@@ -1,0 +1,10 @@
+version: 1
+scenario: gis-time-cube
+profile: sdk-minimal
+composition: sdk-gis-time-cube
+recording: authored
+platform: posix
+header:
+  class: sdk-gis-time-cube
+  pin: true
+  systemPromptSource: sdk/minimal-image-compaction
