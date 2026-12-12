@@ -120,10 +120,12 @@ async def query(connection, statement, params=()):
 
 
 async def approved_rows(connection, job):
-    # A bound relation read keeps its AccessShare lock for the whole snapshot.
-    await query(connection, 'SELECT feature_id FROM ONLY gis_approved.points_v1 LIMIT 0')
     check(await query(connection, ROLE_SQL) == [(True,)], 'AUTHORIZATION_DENIED')
-    check(await query(connection, RELATION_SQL) == [(job['relationOid'], job['datasetRevision'], True)], 'DATASET_CHANGED')
+    expected_relation = [(job['relationOid'], job['datasetRevision'], True)]
+    check(await query(connection, RELATION_SQL) == expected_relation, 'DATASET_CHANGED')
+    # Recheck the approved identity after obtaining the snapshot's relation lock.
+    await query(connection, 'SELECT feature_id FROM ONLY gis_approved.points_v1 LIMIT 0')
+    check(await query(connection, RELATION_SQL) == expected_relation, 'DATASET_CHANGED')
     check(await query(connection, ATTRIBUTE_SQL) == [
         ('feature_id', 'bigint', True), ('geom', 'gis_postgis.geometry(Point,26918)', True),
     ], 'DATASET_CHANGED')
