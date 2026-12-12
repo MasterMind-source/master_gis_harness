@@ -1,3 +1,31 @@
-canonical: README.md
-translations:
-  zh: README.zh.md
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/gis/plugin-catalog/README.md
+/:
+  en: b6552af627e0cf2d
+  zh: 0d2baa7f4427e90d
+/deepseek-ai-dsh-gis-plugin-catalog:
+  en: 223e2e679812cab9
+  zh: b57c3a8ac171b0e9
+/deepseek-ai-dsh-gis-plugin-catalog/query:
+  en: 1de11f4ce0d849fc
+  zh: b7bfa283bef8e2f0
+/deepseek-ai-dsh-gis-plugin-catalog/model-experience:
+  en: 215e7ba838619b7b
+  zh: 215e7ba838619b7b
+/deepseek-ai-dsh-gis-plugin-catalog/model-experience/host-catalog:
+  en: 04915a9dace554d4
+  zh: 04915a9dace554d4
+/deepseek-ai-dsh-gis-plugin-catalog/model-experience/host-catalog/what-the-model-sees:
+  en: 8632443526392c37
+  zh: cbbe057e6841ff66
+/deepseek-ai-dsh-gis-plugin-catalog/model-experience/host-catalog/token-effect:
+  en: f43a20e53842726b
+  zh: e697758db38a03c5
+/deepseek-ai-dsh-gis-plugin-catalog/model-experience/host-catalog/kv-cache-effect:
+  en: 4f0eadf94828e66e
+  zh: 97d3eb3e79199354
+/deepseek-ai-dsh-gis-plugin-catalog/known-limitations-and-deferred-work:
+  en: e537ef568a11a32a
+  zh: bc639b4960efd687

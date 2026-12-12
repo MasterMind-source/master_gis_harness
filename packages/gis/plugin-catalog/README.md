@@ -17,7 +17,19 @@ A resolvable package is present in the Host resolution view. Loader activation a
 
 ## Model Experience
 
-The Host service contributes no agent tool, prompt or session event. It produces no model tokens or KV-cache effects.
+### Host catalog
+
+#### What the model sees
+
+None. The service supplies native Host callers with a read-only catalog view.
+
+#### Token effect
+
+None.
+
+#### KV Cache effect
+
+None.
 
 ## Known Limitations and Deferred Work
 
