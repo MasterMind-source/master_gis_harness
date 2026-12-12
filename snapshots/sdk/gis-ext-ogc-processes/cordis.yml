@@ -1,0 +1,21 @@
+- id: session-log-deepseek
+  config:
+    enabled: false
+- insert:
+    - id: gis-ext-ogc-processes
+      name: '../../../packages/gis/ext-ogc-processes/lib/index.js'
+      config:
+        workspaceRoot: !!js process.cwd()
+        origin: !!js process.env.OGC_BASE_URL
+        caPath: !!js process.env.OGC_CERT
+        caSha256: !!js process.env.OGC_CA_SHA
+        conformanceSha256: !!js process.env.OGC_CONFORMANCE_SHA
+        openapiSha256: !!js process.env.OGC_OPENAPI_SHA
+        descriptionSha256: !!js process.env.OGC_DESCRIPTION_SHA
+        endpointRef: local-3dep
+        schemaRevision: local-1
+        assetRef: raleigh-3dep
+        sourceRevision: usgs-raleigh-20261212
+        sourcePath: !!js process.env.OGC_SOURCE
+        sourceSha256: !!js process.env.OGC_SOURCE_SHA
+        approvals: []

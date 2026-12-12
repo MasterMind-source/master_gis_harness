@@ -1,0 +1,4 @@
+- id: gis-ext-ogc-processes
+  name: '@deepseek-ai/dsh-gis-ext-ogc-processes'
+  entry: '@deepseek-ai/dsh-gis-ext-ogc-processes'
+  disabled: true

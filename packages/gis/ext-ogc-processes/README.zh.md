@@ -1,0 +1,40 @@
+---
+description: "通过固定 OGC Processes 服务执行授权的 CRS84 栅格裁切。"
+kind: "package-reference"
+---
+
+# @deepseek-ai/dsh-gis-ext-ogc-processes
+
+[English](README.md) | 中文
+
+此可选 Host 插件注册 `gis_ext_ogc_processes.execute`，使用 OGC API - Processes Part 1 1.0.0。首版连接已预配的回环 HTTPS pygeoapi 0.24.0 服务，通过固定 `approved-raster-subset` 流程接收同步内联 GeoTIFF。GIS 插件依赖为零。
+
+## 配置与调用
+
+Host 固定回环源地址、证书及 conformance、OpenAPI 和流程描述的 SHA-256。部署登记源版本和只读参考 GeoTIFF 的哈希。服务持有获批的 `raleigh-3dep` 资产副本。请求只发送资产标识、CRS84 bbox 与固定执行字段。
+
+每次调用需有绑定当前 Session、精确 bbox 和输出目录的有效一次性 Host 审批。请求选择登记端点、`approved_raster_subset_v1`、Schema 版本、资产、`OGC:CRS84` 和 `sync`。bbox 须对齐源像元边界，输出为可写 Session 工作区 `runs` 下的新目录。源为 EPSG:4326 北向上单波段 Float32 GeoTIFF，像元有限且均有效。单次裁切最多 4,096 像元与 2 MiB。
+
+## 读回结果
+
+适配器用禁网的 GDAL 3.11.5 按参考栅格校验网格、CRS、类型、单位、掩膜及逐格值，发布 `subset.tif` 和版本 1 收据。POST 前通过持久提交标记消费一次性审批。提交后的同步响应中断记为未知状态，本部署暂停新调用直至核查。
+
+## 模型体验
+
+### 授权栅格裁切
+
+#### 模型可见内容
+
+网格、像元数量、字节数、质控状态和产物引用。
+
+#### Token 影响
+
+工具返回有界摘要，栅格和收据保存在文件中。
+
+#### KV Cache 影响
+
+已启用工具的 Schema 加入请求头，结果进入普通工具调用历史。
+
+## 限制
+
+已验变体为回环 HTTPS 和同步执行。外部端点授权、凭据、异步任务、服务端 Dismiss 和 WPS 需另行验证。科学与业务适用性待验证。 [SDK 重放](../../../snapshots/sdk/gis-ext-ogc-processes/snapshot.yml)

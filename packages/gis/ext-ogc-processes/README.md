@@ -1,0 +1,40 @@
+---
+description: "Call a pinned OGC Processes service for an approved CRS84 raster subset."
+kind: "package-reference"
+---
+
+# @deepseek-ai/dsh-gis-ext-ogc-processes
+
+English | [中文](README.zh.md)
+
+This optional Host plugin registers `gis_ext_ogc_processes.execute` for OGC API - Processes Part 1 1.0.0. Its first profile is a synchronous raw GeoTIFF response from the pinned `approved-raster-subset` process on a provisioned loopback HTTPS pygeoapi 0.24.0 endpoint. It has zero GIS plugin dependencies.
+
+## Configure and call
+
+The Host pins the loopback origin, certificate, conformance, OpenAPI and process-description SHA-256 digests. Each deployment specifies the source revision and checksum of a read-only reference GeoTIFF. The service holds its own copy of the approved `raleigh-3dep` asset. Only asset identity, CRS84 bbox and fixed execution fields are sent.
+
+Each call requires a current one-use Host approval for the Session, exact bbox and output directory. The request selects the configured endpoint, `approved_raster_subset_v1`, schema revision, asset, `OGC:CRS84`, and `sync`. Use an edge-aligned bbox and a new directory under `runs` in the writable Session workspace. The source is a north-up EPSG:4326 single-band Float32 GeoTIFF with finite data and a fully valid mask. Each subset is limited to 4,096 cells and 2 MiB.
+
+## Read results
+
+The adapter verifies the result against the reference raster using offline GDAL 3.11.5. It compares grid, CRS, type, unit, mask and pixel values. It publishes `subset.tif` with a version 1 receipt. A private submission marker durably consumes each approval before POST. If a synchronous response is interrupted after submission, the plugin records an unknown outcome and blocks new calls in the current deployment pending review.
+
+## Model Experience
+
+### Approved raster subset
+
+#### Model-visible content
+
+Grid, pixel and byte counts, quality status and artifact references.
+
+#### Token impact
+
+The tool returns a bounded summary. The raster and receipt stay in files.
+
+#### KV-cache impact
+
+The enabled tool schema joins the request header. The result becomes ordinary tool-call history.
+
+## Limitations
+
+The verified variant is loopback HTTPS and synchronous execution. External endpoint approval, credentials, asynchronous jobs, server-side Dismiss and WPS require separate verification. Scientific and business applicability are unverified. [SDK replay](../../../snapshots/sdk/gis-ext-ogc-processes/snapshot.yml)
