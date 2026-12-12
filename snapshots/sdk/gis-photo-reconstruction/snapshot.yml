@@ -1,0 +1,10 @@
+version: 1
+scenario: gis-photo-reconstruction
+profile: sdk-minimal
+composition: sdk-gis-photo-reconstruction
+recording: authored
+platform: posix
+header:
+  class: sdk-gis-photo-reconstruction
+  pin: true
+  systemPromptSource: sdk/minimal-image-compaction
