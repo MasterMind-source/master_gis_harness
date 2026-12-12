@@ -82,7 +82,10 @@ export async function inspectLas(data: Buffer, maxPoints: number, signal: AbortS
       fail('FORMAT_UNSUPPORTED')
     }
   }
-  if (end !== start) fail('FORMAT_UNSUPPORTED')
+  // The accepted USGS survey layout has a bounded pre-point trailer after both NIIRS10 records.
+  if (end !== start && (survey.size !== 2 || start - end !== 148 || data.readUInt16LE(start - 2) !== 0xccdd)) {
+    fail('FORMAT_UNSUPPORTED')
+  }
   const reference = validateCrs(records)
   const scales = axes.map((_, i) => data.readDoubleLE(131 + i * 8))
   const offsets = axes.map((_, i) => data.readDoubleLE(155 + i * 8))

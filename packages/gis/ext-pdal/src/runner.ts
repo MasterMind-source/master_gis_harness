@@ -260,10 +260,10 @@ export class PdalRunner {
 
   private async isolated(cwd: string, signal: AbortSignal, args: string[], metadata?: string) {
     return this.runLocal([
-      bwrap, '--unshare-all', '--die-with-parent', '--new-session', '--cap-drop', 'ALL',
-      '--ro-bind', '/usr', '/usr', '--symlink', 'usr/lib', '/lib', '--symlink', 'usr/lib64', '/lib64', '--dev', '/dev',
+      bwrap, '--unshare-all', '--unshare-user', '--disable-userns', '--die-with-parent', '--new-session', '--cap-drop', 'ALL',
+      '--ro-bind', '/usr', '/usr', '--symlink', 'usr/lib', '/lib', '--symlink', 'usr/lib64', '/lib64', '--dev-bind', '/dev/null', '/dev/null',
       ...(metadata ? ['--ro-bind', cwd, '/job', '--bind', metadata, '/job/metadata.json', '--chdir', '/job'] : ['--chdir', '/']),
-      '--clearenv', '--setenv', 'HOME', '/nonexistent', '--setenv', 'LC_ALL', 'C',
+      '--remount-ro', '/', '--clearenv', '--setenv', 'HOME', '/nonexistent', '--setenv', 'LC_ALL', 'C',
       '--setenv', 'PROJ_NETWORK', 'OFF', '--setenv', 'GDAL_DRIVER_PATH', 'disable',
       '--setenv', 'PDAL_DRIVER_PATH', '/nonexistent', '--setenv', 'OMP_NUM_THREADS', '1',
       prlimit, `--as=${maxMemoryBytes}`, '--cpu=30', `--fsize=${maxMetadataBytes}`, '--core=0', '--nofile=64', '--',
