@@ -142,6 +142,7 @@ interface SdkAssertions {
 const SDK_ASSERTIONS: Readonly<Record<string, SdkAssertions>> = {
   'gis-stat-pattern': { expectedFinalResponse: 'STAT_PATTERN_SESSION_OK' },
   'gis-time-cube': { expectedFinalResponse: 'TIME_CUBE_SESSION_OK' },
+  'gis-network-build': { expectedFinalResponse: 'NETWORK_BUILD_SESSION_OK' },
   'gis-temporal-query': { expectedFinalResponse: 'TEMPORAL_SESSION_OK' },
   'gis-trajectory': { expectedFinalResponse: 'TRAJECTORY_SESSION_OK' },
   'gis-vector-overlay': { expectedFinalResponse: 'OVERLAY_SESSION_OK' },
@@ -1195,7 +1196,9 @@ describe('TypeScript SDK snapshots over the jsonrpc runtime', () => {
       (process.platform !== 'linux' || process.arch !== 'x64' || !process.env.DSH_GIS_STAT_BACKEND_DIR)
     const needsTimeCubeBackend = scenario.name === 'gis-time-cube' &&
       (process.platform !== 'linux' || process.arch !== 'x64' || !process.env.DSH_GIS_CUBE_BACKEND_DIR)
-    const scenarioTest = needsPySAL || needsTimeCubeBackend || ['gis-temporal-query', 'gis-trajectory', 'gis-vector-overlay', 'gis-vector-topology'].includes(scenario.name) && process.platform !== 'linux'
+    const needsNetworkBackend = scenario.name === 'gis-network-build' &&
+      (process.platform !== 'linux' || process.arch !== 'x64' || !process.env.DSH_GIS_NETWORK_BACKEND_DIR)
+    const scenarioTest = needsPySAL || needsTimeCubeBackend || needsNetworkBackend || ['gis-temporal-query', 'gis-trajectory', 'gis-vector-overlay', 'gis-vector-topology'].includes(scenario.name) && process.platform !== 'linux'
       ? it.skip
       : recording
       && (scenario.manifest.recording === 'authored' || scenario.manifest.sessionFormat !== undefined)

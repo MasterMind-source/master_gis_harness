@@ -1,0 +1,89 @@
+{
+  "schema_id": "gis-harness/network-graph",
+  "schema_version": "1.0",
+  "graph_model": "DIRECTED_MULTIGRAPH_ARCS",
+  "canonical_json": "python-3.14-json-sort-keys-utf8-no-spaces",
+  "files": {
+    "graph": "graph.gpkg",
+    "qc": "qc.json",
+    "manifest": "manifest.json"
+  },
+  "graph_id_fields": [
+    "schema_id",
+    "schema_version",
+    "source_sha256",
+    "crs",
+    "graph_model",
+    "topology",
+    "cost_model",
+    "turn_policy",
+    "backend",
+    "rules_sha256",
+    "counts",
+    "files"
+  ],
+  "tables": {
+    "nodes": {
+      "geometry": "Point",
+      "key": "node_id",
+      "fields": {
+        "node_id": "text",
+        "x_m": "real",
+        "y_m": "real",
+        "level_key": "text",
+        "weak_component_id": "text",
+        "strong_component_id": "text",
+        "degree_in": "integer",
+        "degree_out": "integer"
+      }
+    },
+    "arcs": {
+      "geometry": "LineString",
+      "key": "arc_id",
+      "fields": {
+        "arc_id": "text",
+        "u": "text",
+        "v": "text",
+        "parallel_key": "text",
+        "source_id": "text",
+        "part_index": "integer",
+        "segment_index": "integer",
+        "direction": "text",
+        "level_from": "text",
+        "level_to": "text",
+        "is_connector": "integer",
+        "length_m": "real",
+        "cost": "real",
+        "cost_unit": "text"
+      }
+    },
+    "turns": {
+      "geometry": null,
+      "key": "restriction_id",
+      "fields": {
+        "restriction_id": "text",
+        "from_arc": "text",
+        "to_arc": "text",
+        "via_node": "text",
+        "kind": "text",
+        "penalty": "real",
+        "unit": "text"
+      }
+    },
+    "source_map": {
+      "geometry": null,
+      "key": "arc_id",
+      "fields": {
+        "arc_id": "text",
+        "source_id": "text",
+        "part_index": "integer",
+        "segment_index": "integer",
+        "direction": "text",
+        "start_fraction": "real",
+        "end_fraction": "real",
+        "original_length_m": "real",
+        "snap_displacement_m": "real"
+      }
+    }
+  }
+}
