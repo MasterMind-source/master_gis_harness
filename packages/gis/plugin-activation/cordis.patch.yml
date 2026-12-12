@@ -1,0 +1,4 @@
+- id: gis-plugin-activation
+  name: '@deepseek-ai/dsh-gis-plugin-activation'
+  entry: '@deepseek-ai/dsh-gis-plugin-activation'
+  disabled: true
