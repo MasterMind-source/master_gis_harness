@@ -18,4 +18,5 @@
         sourceRevision: usgs-raleigh-20261212
         sourcePath: !!js process.env.OGC_SOURCE
         sourceSha256: !!js process.env.OGC_SOURCE_SHA
+        approvalRoot: !!js process.env.OGC_JOB_ROOT + '/approvals'
         approvals: []

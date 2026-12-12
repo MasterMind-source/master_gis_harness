@@ -56,6 +56,7 @@ async function exactFile(path: string, hash: string, maxBytes: number, signal: A
 export class OgcRunner {
   private readonly lifetime = new AbortController()
   private readonly approvals = new Map<string,Approval>()
+  private approvalRoot?: BigIntStats
   private pending?: Promise<unknown>
   private recoveryRequired = false
   private retainScratch = false
@@ -64,9 +65,10 @@ export class OgcRunner {
   constructor(private readonly ctx: Context, private readonly config: Config) {
     if (process.platform !== 'linux' || process.arch !== 'x64' || !(ctx.subprocess instanceof LocalSubprocessRuntime)) fail('BACKEND_UNAVAILABLE')
     validatedPort(config.origin)
-    const { workspaceRoot, sourcePath, caPath } = config
-    if (![workspaceRoot, sourcePath, caPath].every(path => isAbsolute(path) && resolve(path) === path && path !== '/') ||
+    const { workspaceRoot, sourcePath, caPath, approvalRoot } = config
+    if (![workspaceRoot, sourcePath, caPath, approvalRoot].every(path => isAbsolute(path) && resolve(path) === path && path !== '/') ||
       [sourcePath, caPath].some(path => path === workspaceRoot || path.startsWith(workspaceRoot + '/')) ||
+      approvalRoot === workspaceRoot || approvalRoot.startsWith(workspaceRoot + '/') || workspaceRoot.startsWith(approvalRoot + '/') ||
       ![config.endpointRef,config.assetRef,config.schemaRevision,config.sourceRevision].every(value => ref.test(value)) ||
       ![config.sourceSha256,config.caSha256,config.openapiSha256,config.conformanceSha256,config.descriptionSha256].every(value => hashSyntax.test(value)) ||
       !Number.isSafeInteger(config.timeoutMs) || config.timeoutMs < 1000 || config.timeoutMs > 20_000 || config.approvals.length > 32) fail('INVALID_ARGUMENT')
@@ -81,6 +83,9 @@ export class OgcRunner {
   async preflight() {
     const root = this.config.workspaceRoot
     if (await realpath(root).catch(() => undefined) !== root || !(await lstat(root)).isDirectory()) fail('PATH_DENIED')
+    const approvalRoot = await maybeStat(this.config.approvalRoot)
+    if (!approvalRoot?.isDirectory() || await realpath(this.config.approvalRoot).catch(() => undefined) !== this.config.approvalRoot) fail('PATH_DENIED')
+    this.approvalRoot = approvalRoot
     const signal = AbortSignal.timeout(7000)
     try {
       await Promise.all([bwrap, python, prlimit, mv].map(binary => this.ctx.subprocess.resolveExecutable(binary)))
@@ -137,6 +142,8 @@ export class OgcRunner {
     const approval = this.approvals.get(args.approvalRef)
     if (!approval || approval.sessionId !== String(session.id) || approval.outputDir !== args.outputDir ||
       Date.parse(approval.expiresAt) <= Date.now() || !approval.bbox.every((value,index) => value === args.inputs.bbox[index])) fail('APPROVAL_REQUIRED')
+    const approvalRoot = this.approvalRoot
+    if (!approvalRoot) fail('BACKEND_UNAVAILABLE')
     const parent = join(workspace,'runs')
     const parentInfo = await maybeStat(parent)
     if (!parentInfo?.isDirectory() || await realpath(parent).catch(() => undefined) !== parent) fail('PATH_DENIED')
@@ -158,7 +165,7 @@ export class OgcRunner {
       checkAccess()
       if (Date.parse(approval.expiresAt) <= Date.now()) fail('APPROVAL_REQUIRED')
       signal.throwIfAborted()
-      await this.claimApproval(parent,parentInfo,approvalHash, JSON.stringify({
+      await this.claimApproval(this.config.approvalRoot,approvalRoot,approvalHash, JSON.stringify({
         schemaVersion:1, approvalRef:approval.ref, endpointRef:this.config.endpointRef, sessionId:String(session.id),
         callId:String(exec.callId), parametersHash, outputDir:args.outputDir, startedAt,
       }) + '\n')

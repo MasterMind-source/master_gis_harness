@@ -53,6 +53,7 @@ test('the published client runs the approved subset in a standalone native Sessi
     conformanceSha256:process.env.OGC_CONFORMANCE_SHA,openapiSha256:process.env.OGC_OPENAPI_SHA,
     descriptionSha256:process.env.OGC_DESCRIPTION_SHA,schemaRevision:'local-1',
     sourcePath:process.env.OGC_SOURCE,sourceSha256:process.env.OGC_SOURCE_SHA,sourceRevision:'usgs-raleigh-20261212',assetRef:'raleigh-3dep',
+    approvalRoot:join(jobRoot,'approvals'),
     approvals:['subset','bad-grid','overflow','misaligned','existing','retry','interrupted','frozen'].map(outputDir => ({
       ref:'allow-'+outputDir,sessionId:'ogc-fixture',bbox:outputDir === 'misaligned' ? misaligned : bbox,outputDir,expiresAt:expires,
     })).concat([{ref:'expired',sessionId:'ogc-fixture',bbox,outputDir:'expired',expiresAt:'2000-01-01T00:00:00.000Z'}]),
@@ -192,7 +193,8 @@ test('the published client runs the approved subset in a standalone native Sessi
   assert.equal(events().filter(item => item.event === 'start').length,5)
   report.cancel = {clientAborted:true,serviceStillCompleted:true,localOutcome:'SUBMISSION_UNKNOWN',noRetry:true,noPublication:true}
   assert(!readdirSync(tmpdir()).some(entry => entry.startsWith('gis-ext-ogc-processes-')))
-  assert.equal(readdirSync(runs).filter(entry => entry.startsWith('.ogc-submission-')).length,5)
+  assert(!readdirSync(runs).some(entry => entry.startsWith('.ogc-submission-')))
+  assert.equal(readdirSync(config.approvalRoot).filter(entry => entry.startsWith('.ogc-submission-')).length,5)
 
   await gis[0].fiber.dispose()
   assert.deepEqual(ctx.tools.schemas(),[])

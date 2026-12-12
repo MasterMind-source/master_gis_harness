@@ -17,7 +17,7 @@ Each call requires a current one-use Host approval for the Session, exact bbox a
 
 ## Read results
 
-The adapter verifies the result against the reference raster using offline GDAL 3.11.5. It compares grid, CRS, type, unit, mask and pixel values. It publishes `subset.tif` with a version 1 receipt. A private submission marker durably consumes each approval before POST. If a synchronous response is interrupted after submission, the plugin records an unknown outcome and blocks new calls in the current deployment pending review.
+The adapter verifies the result against the reference raster using offline GDAL 3.11.5. It compares grid, CRS, type, unit, mask and pixel values. It publishes `subset.tif` with a version 1 receipt. An exclusive submission marker in the Host-managed `approvalRoot` consumes each approval before POST. Configure this directory outside the writable Session workspace. If a synchronous response is interrupted after submission, the plugin records an unknown outcome and blocks new calls in the current deployment pending review.
 
 ## Model Experience
 

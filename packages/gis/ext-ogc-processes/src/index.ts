@@ -32,6 +32,7 @@ export interface Config {
   sourceRevision: string
   sourcePath: string
   sourceSha256: string
+  approvalRoot: string
   approvals: Approval[]
   timeoutMs: number
 }
@@ -43,7 +44,7 @@ export const Config: z<Config> = z.object({
   caPath: z.string().required(), caSha256: z.string().required(), conformanceSha256: z.string().required(),
   openapiSha256: z.string().required(), descriptionSha256: z.string().required(), schemaRevision: z.string().required(),
   assetRef: z.string().required(), sourceRevision: z.string().required(), sourcePath: z.string().required(),
-  sourceSha256: z.string().required(), approvals: z.array(z.object({
+  sourceSha256: z.string().required(), approvalRoot: z.string().required(), approvals: z.array(z.object({
     ref: z.string().required(), sessionId: z.string().required(), bbox: z.array(z.number()).required(),
     outputDir: z.string().required(), expiresAt: z.string().required(),
   })).required(),
