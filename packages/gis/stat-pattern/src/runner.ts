@@ -318,7 +318,7 @@ export class StatRunner {
       '--ro-bind',stage,'/job','--chdir','/job','--clearenv','--setenv','HOME','/tmp','--setenv','XDG_CACHE_HOME','/tmp',
       '--setenv','PROJ_NETWORK','OFF','--setenv','GDAL_PAM_ENABLED','NO','--setenv','GDAL_DRIVER_PATH','disable',
       '--setenv','OPENBLAS_NUM_THREADS','1','--setenv','OMP_NUM_THREADS','1','--setenv','NUMBA_DISABLE_JIT','1',
-      this.config.python,'-I','-B','/app/backend.py',...(probe?['--probe']:[])]
+      this.config.python,'-I','-S','-B','/app/backend.py',...(probe?['--probe']:[])]
     const handle=this.ctx.subprocess.spawn({argv,cwd:stage,signal,graceMs:100,env:{},
       stdio:{stdin:'ignore',stdout:{maxBytes:this.config.maxOutputBytes+512},stderr:{maxBytes:4096}}})
     const [done,exit]=await Promise.allSettled([handle.done,handle.waitForExit()])
