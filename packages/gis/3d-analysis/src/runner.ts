@@ -330,4 +330,3 @@ export class DistanceRunner {
     return { exitCode: done.value.exitCode, stdout: stream.text }
   }
 }
-
