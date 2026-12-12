@@ -19,7 +19,7 @@ const hash = value => createHash('sha256').update(value).digest('hex')
 const binding = suffix => ({ bundle: name(suffix), rowId: row(suffix), moduleName: mod(suffix) })
 const mapping = (id, suffix, requires = [], optional = [], readiness = 'not-required') =>
   ({ id: 'gis-' + id, binding: suffix === null ? null : binding(suffix), requires, optional, readiness })
-const chosen = ['core', 'anchor', 'retained', 'disabled', 'failed']
+const chosen = ['core', 'anchor', 'retained', 'disabled', 'failed', 'collision-owner']
 
 test('release archive previews a real current profile without writing or loading other GIS plugins', async t => {
   assert.deepEqual(Object.keys(networkInterfaces()), ['lo'])
@@ -58,7 +58,7 @@ test('release archive previews a real current profile without writing or loading
       mapping('multiple', 'multiple'),
       mapping('backend', 'backend', [], [], 'unknown'),
       mapping('overlay', 'overlay'),
-      { ...mapping('collision', 'collision'), binding: { ...binding('collision'), rowId: row('anchor') } },
+      mapping('collision', 'collision'),
     ]
   }
   function bundled(suffix, rows) {
@@ -84,9 +84,9 @@ test('release archive previews a real current profile without writing or loading
     { id: 'tools', name: '@deepseek-ai/dsh-tools' },
     { id: 'gis-plugin-activation', name: pkg, config: options },
   ])
-  for (const suffix of ['target', 'base', 'anchor', 'retained', 'disabled', 'failed', 'missing-dep', 'cycle-one', 'cycle-two', 'multiple', 'backend', 'companion', 'overlay', 'collision']) {
+  for (const suffix of ['target', 'base', 'anchor', 'retained', 'disabled', 'failed', 'missing-dep', 'cycle-one', 'cycle-two', 'multiple', 'backend', 'companion', 'overlay', 'collision', 'collision-owner']) {
     module(suffix)
-    const rows = [{ id: row(suffix === 'collision' ? 'anchor' : suffix), name: mod(suffix), ...(suffix === 'disabled' ? { disabled: true } : {}) }]
+    const rows = [{ id: row(suffix === 'collision-owner' ? 'collision' : suffix), name: mod(suffix), ...(suffix === 'disabled' ? { disabled: true } : {}) }]
     if (suffix === 'multiple') rows.push({ id: row('companion'), name: mod('companion') })
     bundled(suffix, rows)
   }
