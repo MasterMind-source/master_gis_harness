@@ -21,7 +21,7 @@ export function Pane({ useTabInfo, t, read, inspect }: PaneProps) {
   return <PreviewPane key={tab.navigation.address} tab={tab} t={t} read={read} inspect={inspect} />
 }
 
-function PreviewPane({ tab, t, read, inspect }: Omit<PaneProps, 'useTabInfo'> & { tab: PreviewTab }) {
+function PreviewPane({ tab, t, read, inspect }: Pick<PaneProps, 't' | 'read' | 'inspect'> & { tab: PreviewTab }) {
   const [result, setResult] = useState<PreviewResult | null>(null)
   const [revision, setRevision] = useState(0)
   const current = parseFileAddress(tab.navigation.address)

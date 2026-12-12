@@ -12,6 +12,7 @@
     "src/client/MapView.tsx",
     "src/client/definition.ts",
     "src/client/locales.ts",
+    "src/client/read-preview.ts",
     "src/types.ts"
   ],
   "references": [
