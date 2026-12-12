@@ -31,8 +31,10 @@ test('packaged catalog is independent, paginated, current and scoped', async t =
   await ctx.plugin(Loader)
   await ctx.plugin(PluginPackages)
   ctx.loader.builtins.include = Include
-  const native = ['session','session-projection','system-prompt','tools','subprocess-local']
-  const entries = native.map(id => ({id,name:'@deepseek-ai/dsh-'+id}))
+  const native = ['session','session-projection','system-prompt','tools','subprocess-local','sandbox-policy']
+  const entries = native.map(id => ({id,name:'@deepseek-ai/dsh-'+id,
+    ...(id === 'sandbox-policy' ? {config:{workspaceRoot:root,mode:'read-only'}} : {}),
+  }))
   entries.push({ id:'gis-plugin-catalog', name:catalogName })
   const profile = resolve('cordis.test.yml')
   writeFileSync(profile, JSON.stringify(entries))
