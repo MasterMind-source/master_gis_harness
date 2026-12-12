@@ -1,0 +1,4 @@
+- id: gis-network-route
+  name: '@deepseek-ai/dsh-gis-network-route'
+  entry: '@deepseek-ai/dsh-gis-network-route'
+  disabled: true

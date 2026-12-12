@@ -1,0 +1,31 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/gis/network-route/README.md
+/:
+  en: 97aab3f7bf9b190b
+  zh: 0e2cbf3e159edde6
+/deepseek-ai-dsh-gis-network-route:
+  en: 4bb0d4028a1b47b1
+  zh: f23660060ec23434
+/deepseek-ai-dsh-gis-network-route/deployment-and-contract:
+  en: 36a1616996554276
+  zh: 0dd6271a69db6a17
+/deepseek-ai-dsh-gis-network-route/model-experience:
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/deepseek-ai-dsh-gis-network-route/model-experience/route-summary:
+  en: 2c64dcee1fe86115
+  zh: 944c6e8b3a793ea8
+/deepseek-ai-dsh-gis-network-route/model-experience/route-summary/what-the-model-sees:
+  en: 8d3a40efebce53f0
+  zh: cce16749509c51fa
+/deepseek-ai-dsh-gis-network-route/model-experience/route-summary/token-effect:
+  en: 69571d13dad2d956
+  zh: 89fc10535916ad4c
+/deepseek-ai-dsh-gis-network-route/model-experience/route-summary/kv-cache-effect:
+  en: accd0089bef72f25
+  zh: 5547ad11ea231579
+/deepseek-ai-dsh-gis-network-route/known-limitations-and-deferred-work:
+  en: 5f0f60432b227c00
+  zh: 058d5bf62def00b1
