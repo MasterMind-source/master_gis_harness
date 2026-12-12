@@ -1,9 +1,9 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { LocalSubprocessRuntime } from '@deepseek-ai/dsh-subprocess-local'
 import type { ToolRunContext } from '@deepseek-ai/dsh-tools'
-import { createHash,randomUUID } from 'node:crypto'
+import { createHash } from 'node:crypto'
 import { constants,type BigIntStats } from 'node:fs'
-import { lstat,mkdir,mkdtemp,open,readdir,readFile,realpath,rm,stat,writeFile } from 'node:fs/promises'
+import { lstat,mkdir,mkdtemp,open,readdir,realpath,rm,stat,writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname,isAbsolute,join,relative,resolve,sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -250,7 +250,7 @@ export class NetworkRunner {
         graph: {
           schema_id: schemaId, schema_version: schemaVersion, graph_id: result.graph_id,
           manifest_path: outputDir + '/manifest.json', manifest_sha256: digest(manifest),
-        },
+        } as const,
         artifacts: published, qc: result.qc, receipt,
       }
     } catch (error) {
