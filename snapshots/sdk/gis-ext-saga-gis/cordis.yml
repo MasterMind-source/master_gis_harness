@@ -1,0 +1,17 @@
+- id: session-log-deepseek
+  config:
+    enabled: false
+- insert:
+    - id: gis-ext-saga-gis
+      name: '../../../packages/gis/ext-saga-gis/lib/index.js'
+      config:
+        workspaceRoot: !!js process.cwd()
+        backendRoot: !!js process.env.GIS_SAGA_RUNTIME
+        backendHashes:
+          binary: 42f52bba8c1f5d4bfa1e27ae4158e0b9fe2ea5d74f02239274e597d433371025
+          api: cc441f95eb9ca5b923fd0a1541f32732f9de409e8db88ef9dae0c7c0c95b9a75
+          module: e832f47be1517f6682987deee691ea185466188e2f6f3e04a21da3305678ff20
+        datasets:
+          - path: fixture.tif
+            sha256: 5b0b40ba345ebd294064635b63d6db087f6080056bd14a13143c63a2ef09c930
+            source: USGS 3DEP, The National Map, Raleigh

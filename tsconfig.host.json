@@ -288,6 +288,7 @@
     { "path": "./packages/gis/network-build" },
     { "path": "./packages/gis/ext-grass-gis" },
     { "path": "./packages/gis/ext-pdal" },
+    { "path": "./packages/gis/ext-saga-gis" },
     { "path": "./packages/gis/3d-conversion" },
     { "path": "./packages/gis/data-preview/tsconfig.host.json" },
     { "path": "./packages/experimental/action-cards" },

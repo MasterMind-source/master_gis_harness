@@ -1,0 +1,10 @@
+version: 1
+scenario: gis-ext-saga-gis
+profile: sdk-minimal
+composition: sdk-gis-ext-saga-gis
+recording: authored
+platform: posix
+header:
+  class: sdk-gis-ext-saga-gis
+  pin: true
+  systemPromptSource: sdk/minimal-image-compaction
