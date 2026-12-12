@@ -1,0 +1,159 @@
+{
+  "initial": [
+    {
+      "name": "bash",
+      "description": "Run commands in a bash shell\n* When invoking this tool, the contents of the \"command\" parameter does NOT need to be XML-escaped.\n* Network access depends on the task environment. Prefer configured mirrors/proxies when they are available.\n* State is persistent across command calls and discussions with the user.\n* To inspect a particular line range of a file, e.g. lines 10-25, try 'sed -n 10,25p /path/to/the/file'.\n* Please avoid commands that may produce a very large amount of output.\n* Please run long lived commands in the background, e.g. 'sleep 10 &' or start a server in the background.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "command": {
+            "type": "string",
+            "description": "The bash command to run. Relative path is preferred in the command."
+          }
+        },
+        "required": [
+          "command"
+        ]
+      }
+    },
+    {
+      "name": "network.route",
+      "description": "Find a static directed shortest path between two node IDs in an authorized versioned network graph. The graph must explicitly declare no turn restrictions. Returns the cost and route artifact references.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "graphManifest": {
+            "type": "string",
+            "description": "Authorized assets/<graph>/manifest.json."
+          },
+          "graphManifestSha256": {
+            "type": "string",
+            "description": "SHA-256 of the authorized graph manifest."
+          },
+          "origin": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "nodeId": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "nodeId"
+            ]
+          },
+          "destination": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "nodeId": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "nodeId"
+            ]
+          },
+          "objective": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "metric": {
+                "type": "string",
+                "enum": [
+                  "length",
+                  "time"
+                ]
+              },
+              "unit": {
+                "type": "string",
+                "enum": [
+                  "m",
+                  "s"
+                ]
+              },
+              "weightField": {
+                "type": "string",
+                "enum": [
+                  "length_m",
+                  "cost"
+                ]
+              },
+              "turnPolicy": {
+                "type": "string",
+                "const": "REJECT_IF_PRESENT"
+              }
+            },
+            "required": [
+              "metric",
+              "unit",
+              "weightField",
+              "turnPolicy"
+            ]
+          },
+          "limits": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "maxVisitedNodes": {
+                "type": "number",
+                "description": "Maximum graph admission size. The search stays within this node count."
+              },
+              "timeoutMs": {
+                "type": "number",
+                "description": "Requested wall-clock limit in milliseconds, 500–15000."
+              }
+            },
+            "required": [
+              "maxVisitedNodes",
+              "timeoutMs"
+            ]
+          },
+          "outputName": {
+            "type": "string",
+            "description": "Unused directory name under the Session runs directory."
+          }
+        },
+        "required": [
+          "graphManifest",
+          "graphManifestSha256",
+          "origin",
+          "destination",
+          "objective",
+          "limits",
+          "outputName"
+        ]
+      }
+    },
+    {
+      "name": "read_image",
+      "description": "Read a PNG/JPEG/WebP/GIF file and return the image itself. Large images are downscaled automatically; do not install image libraries or create thumbnails to inspect an image.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "file_path": {
+            "type": "string",
+            "description": "Path to the image file, resolved by the filesystem backend."
+          }
+        },
+        "required": [
+          "file_path"
+        ]
+      }
+    },
+    {
+      "name": "working_directory",
+      "description": "Read the current working directory, or change it with cd. Relative paths use the current directory. Existing shells and running processes keep their own directories.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "cd": {
+            "type": "string",
+            "description": "Existing directory to enter. Omit to read the current directory."
+          }
+        }
+      }
+    }
+  ],
+  "changes": []
+}

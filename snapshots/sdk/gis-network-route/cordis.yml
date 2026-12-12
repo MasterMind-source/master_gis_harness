@@ -1,0 +1,9 @@
+- id: session-log-deepseek
+  config:
+    enabled: false
+- insert:
+    - id: gis-network-route
+      name: '../../../packages/gis/network-route/lib/index.js'
+      config:
+        workspaceRoot: !!js process.cwd()
+        runtimeRoot: !!js process.env.DSH_GIS_ROUTE_BACKEND_DIR

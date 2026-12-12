@@ -1,0 +1,10 @@
+version: 1
+scenario: gis-network-route
+profile: sdk-minimal
+composition: sdk-gis-network-route
+recording: authored
+platform: posix
+header:
+  class: sdk-gis-network-route
+  pin: true
+  systemPromptSource: sdk/minimal-image-compaction
