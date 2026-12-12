@@ -12340,6 +12340,22 @@ importers:
         specifier: workspace:*
         version: link:../../core/session
 
+  packages/gis/agent-tool-discovery:
+    dependencies:
+      '@deepseek-ai/schemastery':
+        specifier: workspace:~
+        version: link:../../../vendor/schemastery
+    devDependencies:
+      '@deepseek-ai/cordis':
+        specifier: workspace:~
+        version: link:../../../vendor/cordis
+      '@deepseek-ai/dsh-agent':
+        specifier: workspace:*
+        version: link:../../core/agent
+      '@deepseek-ai/dsh-tools':
+        specifier: workspace:*
+        version: link:../../core/tools
+
   packages/gis/coordinate:
     dependencies:
       '@deepseek-ai/dsh-subprocess-local':
