@@ -40,7 +40,7 @@ test('packed temporal query checks native scope, time windows, pagination and wo
     {id:'executor',name:'@deepseek-ai/dsh-tool-executor-native'},
     {id:'subprocess',name:'@deepseek-ai/dsh-subprocess-local'},
     {id:'gis-temporal-query',name,config:{workspaceRoot:workspace,maxRows:10,maxResultBytes:8192,datasets:[
-      events('events'),events('bad-time'),events('null-time'),events('empty'),events('wide-time'),
+      events('events'),events('events-gpkg','events.gpkg'),events('bad-time'),events('null-time'),events('empty'),events('wide-time'),
       events('large-value'),events('too-many'),events('unapproved'),events('alias'),
       periods('periods'),periods('closed-periods','periods.sqlite',false),periods('bad-range','bad-range.sqlite'),
     ]}},
@@ -57,6 +57,7 @@ test('packed temporal query checks native scope, time windows, pagination and wo
   assert.deepEqual([...ctx.loader.entries()].filter(entry=>entry.options.name.startsWith('@deepseek-ai/dsh-gis-'))
     .map(entry=>entry.options.name),[name])
   assert.deepEqual(ctx.tools.schemas().map(item=>item.name),[tool])
+  report.toolSchema = ctx.tools.schemas()[0]
   const makeAgent = (id,cwd) => {
     const session=ctx.sessions.create(id,{meta:{cwd}})
     return {id:session.id,session,ctx}
@@ -105,7 +106,10 @@ test('packed temporal query checks native scope, time windows, pagination and wo
   assert.equal(first.features[0].time_utc,new Date(oracle.window.start).toISOString().replace(/Z$/,'000Z'))
   assert.equal(first.provenance.backend,'sqlite')
   assert.equal(first.temporal_semantics.interval,'[start,end)')
-  checks.push('real USGS events, start inclusion, end exclusion and independent ID order',
+  const geoPackage = await result({dataset_ref:'events-gpkg',limit:10})
+  assert.deepEqual(geoPackage.features,pages.flatMap(page=>page.features))
+  assert.equal(geoPackage.dataset_identity.sha256,oracle.localFiles['events.gpkg'])
+  checks.push('real USGS events from SQLite and GeoPackage, start inclusion, end exclusion and independent ID order',
     'complete native tool result, SQLite receipt and deterministic page hashes')
 
   const range={
@@ -190,5 +194,5 @@ test('packed temporal query checks native scope, time windows, pagination and wo
   checks.push('in-flight cancellation drains real local worker and allows retry',
     'all fixture hashes unchanged after queries and no temporary snapshots remain','tool unregisters on disposal')
   Object.assign(report,{status:'PASS',nativeEntries:entries.map(entry=>entry.name),oracle,pages,
-    overlap,contains,adjacent,wideTimePages:[tiny,tinyNext],cancelled:true})
+    geoPackage,overlap,contains,adjacent,wideTimePages:[tiny,tinyNext],cancelled:true})
 })
