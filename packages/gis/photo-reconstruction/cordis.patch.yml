@@ -1,0 +1,4 @@
+- id: gis-photo-reconstruction
+  name: '@deepseek-ai/dsh-gis-photo-reconstruction'
+  entry: '@deepseek-ai/dsh-gis-photo-reconstruction'
+  disabled: true
