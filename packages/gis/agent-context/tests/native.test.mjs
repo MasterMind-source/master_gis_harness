@@ -51,6 +51,7 @@ test('published GIS context resolves only current authorized Session references'
     { id:'fs', name:'@deepseek-ai/dsh-fs-local', config:{cwd:workspace} },
     { id:'system-prompt', name:'@deepseek-ai/dsh-system-prompt' },
     { id:'tools', name:'@deepseek-ai/dsh-tools' },
+    { id:'tool-executor', name:'@deepseek-ai/dsh-tool-executor-native' },
     { id:'gis-agent-context', name, config:{timeoutMs:2000} },
   ]
   const profile = resolve('cordis.test.yml')
