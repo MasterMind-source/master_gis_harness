@@ -1,5 +1,27 @@
 {
   "extends": "../../../tsconfig.base.json",
-  "compilerOptions": { "outDir": "lib", "rootDir": "src", "declaration": true, "declarationMap": true },
-  "include": ["src/**/*.ts"]
+  "compilerOptions": {
+    "rootDir": "src",
+    "outDir": "lib/types"
+  },
+  "include": [
+    "src"
+  ],
+  "references": [
+    {
+      "path": "../../../vendor/cordis"
+    },
+    {
+      "path": "../../../vendor/schemastery"
+    },
+    {
+      "path": "../../core/tools"
+    },
+    {
+      "path": "../../subprocess/subprocess"
+    },
+    {
+      "path": "../../subprocess/subprocess-local"
+    }
+  ]
 }
