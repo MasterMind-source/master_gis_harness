@@ -8,6 +8,8 @@
   "files": [
     "src/client/index.ts",
     "src/client/Pane.tsx",
+    "src/client/DatasetPane.tsx",
+    "src/client/MapView.tsx",
     "src/client/definition.ts",
     "src/client/locales.ts",
     "src/types.ts"

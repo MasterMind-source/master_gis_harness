@@ -1,6 +1,6 @@
 /** Bounded, offline, read-only GIS data preview. Never passes an arbitrary live path to GDAL. */
 import { constants } from 'node:fs'
-import { lstat, realpath, open, mkdtemp, writeFile, rm } from 'node:fs/promises'
+import { lstat, realpath, open, mkdtemp, writeFile, rm, type FileHandle } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { resolve, relative, sep, isAbsolute, join, extname, basename } from 'node:path'
 import { createHash } from 'node:crypto'
@@ -15,10 +15,11 @@ function within(root: string, full: string): boolean {
   const part = relative(root, full)
   return part !== '' && part !== '..' && !part.startsWith(`..${sep}`) && !isAbsolute(part)
 }
-/** Strict path policy, including every symlink component. The opened fd is independently checked. */
-export async function snapshotBytes(
-  workspace: string, sessionRoot: string, path: string,
-): Promise<{ bytes: Buffer; path: string; modifiedAt: string }> {
+/** Read a pinned regular file within both authorized roots. */
+export async function withPreviewFile<T>(
+  workspace: string, sessionRoot: string, path: string, maxBytes: number,
+  consume: (file: FileHandle, size: number, path: string, modifiedAt: string) => Promise<T>,
+): Promise<T> {
   if (!workspace || !sessionRoot || !path || path.includes('\0') || path.length > 4096 || /^(?:[a-z][a-z0-9+.-]*:|\/vsi)/i.test(path)) reject('PATH')
   // Do not canonicalize away a symlink in either authorization root.
   const root = resolve(workspace)
@@ -52,27 +53,37 @@ export async function snapshotBytes(
   const info = await lstat(full)
   if (!info.isFile()) reject('NOT_FILE')
   if ((info.mode & 0o444) === 0) reject('PERMISSION')
-  if (info.size > PREVIEW_MAX_BYTES) reject('TOO_LARGE')
+  if (info.size > maxBytes) reject('TOO_LARGE')
   const fd = await open(full, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
   try {
     const stat = await fd.stat()
     if (!stat.isFile() || stat.dev !== info.dev || stat.ino !== info.ino) reject('CHANGED')
     const actual = await realpath(`/proc/self/fd/${fd.fd}`)
     if (actual !== full || !within(root, actual) || !within(session, actual)) reject('CHANGED')
-    if (stat.size > PREVIEW_MAX_BYTES) reject('TOO_LARGE')
-    const buffer = Buffer.alloc(PREVIEW_MAX_BYTES + 1)
-    let size = 0
-    while (size < buffer.length) {
-      const read = await fd.read(buffer, size, buffer.length - size, null)
-      if (read.bytesRead === 0) break
-      size += read.bytesRead
-    }
-    if (size > PREVIEW_MAX_BYTES) reject('TOO_LARGE')
+    if (stat.size > maxBytes) reject('TOO_LARGE')
+    if (stat.size === 0) reject('FORMAT')
+    const result = await consume(fd, stat.size, full, new Date(stat.mtimeMs).toISOString())
     await checkSidecars()
     const after = await fd.stat()
-    if (after.size !== size || after.mtimeMs !== stat.mtimeMs || after.ctimeMs !== stat.ctimeMs) reject('CHANGED')
-    return { bytes: buffer.subarray(0, size), path: full, modifiedAt: new Date(after.mtimeMs).toISOString() }
+    const named = await lstat(full)
+    if (after.size !== stat.size || after.mtimeMs !== stat.mtimeMs || after.ctimeMs !== stat.ctimeMs
+      || named.dev !== stat.dev || named.ino !== stat.ino) reject('CHANGED')
+    return result
   } finally { await fd.close() }
+}
+
+/** Snapshot the legacy, bounded thumbnail input. */
+export async function snapshotBytes(workspace: string, sessionRoot: string, path: string) {
+  return withPreviewFile(workspace, sessionRoot, path, PREVIEW_MAX_BYTES, async (fd, size, full, modifiedAt) => {
+    const bytes = Buffer.alloc(size)
+    let position = 0
+    while (position < size) {
+      const { bytesRead } = await fd.read(bytes, position, size - position, position)
+      if (bytesRead === 0) reject('CHANGED')
+      position += bytesRead
+    }
+    return { bytes, path: full, modifiedAt }
+  })
 }
 
 // Fixed program, isolated Python, no interpolation of path/SQL/HTML. Output is a metadata-free PNG.

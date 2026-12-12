@@ -1,5 +1,6 @@
 """Focused real decoder and TypeScript safety checks; no network or shared paths."""
 import os
+import sqlite3
 from pathlib import Path
 import subprocess
 import sys
@@ -60,16 +61,26 @@ def test_preview(tmp_path):
                 layer.CreateFeature(feature)
             layer.CommitTransaction()
         ds = None
+
+    source = gdal.OpenEx(str(root / "tiny.gpkg"), gdal.OF_VECTOR)
+    for driver, suffix in [("GeoJSON", "geojson"), ("FlatGeobuf", "fgb")]:
+        product = gdal.VectorTranslate(str(root / ("tiny." + suffix)), source, format=driver)
+        product = None
+    source = None
+    (root / "large.gpkg").write_bytes((root / "many.gpkg").read_bytes())
+    with sqlite3.connect(root / "large.gpkg") as connection:
+        connection.execute("CREATE TABLE payload (value BLOB)")
+        connection.execute("INSERT INTO payload VALUES (zeroblob(19000000))")
     (root / "busy.gpkg").write_bytes((root / "tiny.gpkg").read_bytes())
     (root / "busy.gpkg-wal").touch()
     repo = Path(__file__).resolve().parents[4]
-    result = subprocess.run([str(repo / "node_modules/.bin/tsx"), str(Path(__file__).with_name("preview.check.ts")), str(root), sys.executable], cwd=repo, capture_output=True, text=True, timeout=60)
+    result = subprocess.run(["node", "--import", "tsx/esm", str(Path(__file__).with_name("preview.check.ts")), str(root), sys.executable], cwd=repo, capture_output=True, text=True, timeout=60)
     assert result.returncode == 0, result.stdout + result.stderr
     print(result.stdout)
 
 
 def test_native_provider():
     repo = Path(__file__).resolve().parents[4]
-    result = subprocess.run([str(repo / "node_modules/.bin/tsx"), str(Path(__file__).with_name("native.check.ts")), sys.executable], cwd=repo, capture_output=True, text=True, timeout=60)
+    result = subprocess.run(["node", "--import", "tsx/esm", str(Path(__file__).with_name("native.check.ts")), sys.executable], cwd=repo, capture_output=True, text=True, timeout=60)
     assert result.returncode == 0, result.stdout + result.stderr
     print(result.stdout)

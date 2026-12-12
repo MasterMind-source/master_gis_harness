@@ -17,7 +17,10 @@ export function previewRunner(subprocess: SubprocessRuntime, python: string, cwd
       signal.throwIfAborted()
       const deadline = AbortSignal.timeout(timeoutMs)
       const combined = AbortSignal.any([signal, deadline])
-      const handle = subprocess.spawn({ argv: [python, ...args], cwd,
+      const argv = args[0] === '-I' && args[1] === '-c'
+        ? [python, '-I', '-c', 'import os; os.set_blocking(1, True); os.set_blocking(2, True)\n' + args[2], ...args.slice(3)]
+        : [python, ...args]
+      const handle = subprocess.spawn({ argv, cwd,
         stdio: { stdin: 'ignore', stdout: { maxBytes: 1048576 }, stderr: { maxBytes: 8192 } },
         graceMs: 100, signal: combined,
         env: { GDAL_PAM_ENABLED: 'NO', GDAL_DISABLE_READDIR_ON_OPEN: 'EMPTY_DIR', PROJ_NETWORK: 'OFF' },

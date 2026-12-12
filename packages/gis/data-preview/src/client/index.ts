@@ -20,11 +20,15 @@ export async function apply(ctx: Context): Promise<void> {
       const reply = await ctx.remote.gisDataPreview.preview(...args)
       return reply.ok ? reply.value : { ok: false as const, code: 'READ_FAILED' }
     }
+    const inspect = async (...args: Parameters<typeof ctx.remote.gisDataPreview.inspect>) => {
+      const reply = await ctx.remote.gisDataPreview.inspect(...args)
+      return reply.ok ? reply.value : { ok: false as const, code: 'READ_FAILED' }
+    }
     ctx.effect(() => ctx.sidebarRightTabs.register(gisDefinition()))
     ctx.effect(() => ctx.locale.register('gisPreview', { zh, en }))
     ctx.effect(() => ctx.slots.inject('sidebar.right.pane.tab', () => ctx.slots.register(
       { name: 'sidebar.right.pane.tab', key: GIS_ID, locale: 'gisPreview' },
-      props => createElement(Pane, { ...props, read }),
+      props => createElement(Pane, { ...props, read, inspect }),
     )))
   })
 }

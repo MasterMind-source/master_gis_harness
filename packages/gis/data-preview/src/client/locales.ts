@@ -1,5 +1,11 @@
 /** Chinese copy for read-only GIS previews and refusal states. */
 export const zh = {
+  datasetView: '图层与属性', datasetCap: '数据集超出当前预览大小上限（GeoJSON 32 MiB，其余启用格式 256 MiB）',
+  geometry: '几何类型', band: '波段', rows: '属性记录', previous: '上一页', next: '下一页', loadWindow: '读取当前范围',
+  fullExtent: '恢复全图', sample: '地图仅绘制有界采样，属性保留源文件顺序。', emptyView: '当前范围没有可绘制的样本。',
+  fieldsShown: '显示字段', layersShown: '已列图层', unknownCount: '未知', page: '当前记录',
+  VIEW_REQUEST: '请求的图层、范围、页码或波段无效',
+  rasterSample: '所选波段的概览使用最近邻采样。灰度范围只反映预览内的有效值。',
   science: '探索性缩略图，不代表科学验证；栅格以对首波段作最近邻采样，并按缩略图内有限有效值范围映射灰度，掩码外透明；不代表真彩色、分类认证或地理配准。', session: 'Session', call: 'Tool Call', hash: 'SHA-256', toolReady: '工具成果已生成', title: 'GIS 成果预览', open: '预览成果', loading: '正在只读加载…', failed: '无法预览', retry: '重试', close: '关闭预览', map: 'GeoPackage 交互地图', zoomIn: '放大', zoomOut: '缩小', comparePath: '对比 GeoPackage 相对路径', compare: '加载对比', CRS_MISMATCH: '拒绝对比：两个文件的 CRS 不完全一致', feature: '要素',
   raster: '栅格显示 / 掩码 / NoData / 采样范围 / 科学状态', unknown: '未核实', source: '来源', format: '格式', layer: '图层 / CRS / 要素数', path: '输出路径', qc: '已记录 QC',
   success: '只读预览成功', alt: '真实文件几何或图片缩略图', pending: '工具执行中', toolError: '工具未产生可预览成果',
@@ -12,6 +18,12 @@ export const zh = {
 export type GisKey = keyof typeof zh
 /** English copy for the GIS interface. */
 export const en: Record<GisKey, string> = {
+  datasetView: 'Layers and attributes', datasetCap: 'Dataset exceeds the preview size limit (32 MiB for GeoJSON, 256 MiB for other enabled formats)',
+  geometry: 'Geometry type', band: 'Band', rows: 'Attribute records', previous: 'Previous', next: 'Next', loadWindow: 'Load visible extent',
+  fullExtent: 'Full extent', sample: 'The map draws a bounded sample. Attributes stay in source order.', emptyView: 'No drawable samples in this extent.',
+  fieldsShown: 'Fields shown', layersShown: 'Layers shown', unknownCount: 'Unknown', page: 'Records shown',
+  VIEW_REQUEST: 'Invalid layer, extent, page, or band',
+  rasterSample: 'The selected band uses nearest-neighbor sampling. The grayscale range is evaluated on valid preview pixels.',
   science: 'Exploratory thumbnail, not scientific validation. Rasters use nearest first-band nearest-neighbor samples stretched to their finite valid-value range as grayscale with transparent invalid pixels, not true color, certified classification or georeferencing.', map: 'Interactive GeoPackage map', zoomIn: 'Zoom in', zoomOut: 'Zoom out', comparePath: 'Compare GeoPackage relative path', compare: 'Load comparison', CRS_MISMATCH: 'Comparison refused: the two files have different CRS definitions', feature: 'Feature',
   session: 'Session', call: 'Tool Call', hash: 'SHA-256', toolReady: 'Tool artifact produced', title: 'GIS result preview', open: 'Preview artifact', loading: 'Loading read-only preview…', failed: 'Preview unavailable', retry: 'Retry', close: 'Close preview',
   raster: 'Raster display / mask / NoData / sampled range / science status', unknown: 'Unverified', source: 'Source', format: 'Format', layer: 'Layer / CRS / features', path: 'Output path', qc: 'Recorded QC',

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type PointerEvent } from 'react'
-import type { GisPreview, MapFeature } from '../types.ts'
+import type { GisPreview, MapFeature, PreviewWindow } from '../types.ts'
 import type { GisKey } from './locales.ts'
 
 const height = 280
@@ -7,10 +7,11 @@ const colorFor = (index: number) => index === 0 ? '#176c82' : '#b24631'
 type Drawing = { path: Path2D; polygon: boolean; feature: MapFeature }
 type Drag = { x: number; y: number; moved: boolean }
 
-export function MapView({ result, comparison, t }: {
+export function MapView({ result, comparison, t, onLoadWindow }: {
   result: GisPreview
   comparison: GisPreview | null
   t: (key: GisKey) => string
+  onLoadWindow?: (window: PreviewWindow) => void
 }) {
   const canvas = useRef<HTMLCanvasElement>(null)
   const drag = useRef<Drag | null>(null)
@@ -108,6 +109,18 @@ export function MapView({ result, comparison, t }: {
     ctx.restore()
     setSelected(next)
   }
+  const loadWindow = () => {
+    const node = canvas.current
+    const bounds = result.bbox
+    if (!node || !bounds || bounds.length !== 4 || !onLoadWindow) return
+    const [minX, minY, maxX, maxY] = bounds as [number, number, number, number]
+    const width = node.clientWidth
+    const zoom = Math.min(Math.max(1, width - 36) / Math.max(maxX - minX, 1e-12),
+      (height - 36) / Math.max(maxY - minY, 1e-12)) * scale
+    const [x, y] = [(minX + maxX) / 2 - offset[0] / zoom, (minY + maxY) / 2 + offset[1] / zoom]
+    onLoadWindow({ west: x - width / 2 / zoom, east: x + width / 2 / zoom,
+      south: y - height / 2 / zoom, north: y + height / 2 / zoom })
+  }
   return <div data-testid="gis-map" style={{ minWidth: 0, display: 'grid', gap: 8 }}>
     <canvas aria-label={t('map')} ref={canvas} style={{ width: '100%', height, display: 'block', touchAction: 'none', background: '#edf4f7' }}
       onPointerDown={(event) => {
@@ -117,6 +130,7 @@ export function MapView({ result, comparison, t }: {
     <div>
       <button aria-label={t('zoomIn')} data-testid="gis-map-zoom-in" onClick={() => setScale(value => Math.min(32, value * 1.25))}>+</button>
       <button aria-label={t('zoomOut')} onClick={() => setScale(value => Math.max(0.125, value / 1.25))}>−</button>
+      {onLoadWindow && <button onClick={loadWindow}>{t('loadWindow')}</button>}
     </div>
     {files.flatMap((file, index) => file.map?.layers.map((layer) => {
       const key = `${index}:${layer.name}`
