@@ -74,6 +74,9 @@ def distance(lib, inputs):
 
 def main():
     limit()
+    interfaces = {line.split(":", 1)[0].strip() for line in Path("/proc/net/dev").read_text().splitlines()[2:]}
+    if interfaces != {"lo"}:
+        return {"status": "error", "code": "BACKEND_FAILED"}
     profile = json.loads(Path("/app/backend-profile.json").read_bytes())
     try:
         lib = initialize(profile)

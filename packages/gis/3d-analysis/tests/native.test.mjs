@@ -130,6 +130,7 @@ test('release package measures registered points with real DSH and SFCGAL', asyn
   await refuse('unknown asset', /PATH_DENIED/, { ...analytic, model_b: { ...analytic.model_b, dataset_ref: 'missing' } })
   await refuse('bad revision', /INPUT_CHANGED/, { ...analytic, model_b: { ...analytic.model_b, revision: '0'.repeat(64) } })
   await refuse('bad object', /INVALID_ARGUMENT/, { ...analytic, model_b: { ...analytic.model_b, object_ids: ['invented'] } })
+  await refuse('extra object', /INVALID_ARGUMENT/, { ...analytic, model_b: { ...analytic.model_b, object_ids: ['thirteen', 'zero'] } })
   await refuse('bad target', /INVALID_ARGUMENT/, { ...analytic, output_dir: '../escape' })
   await refuse('bad tolerance', /INVALID_ARGUMENT/, { ...analytic, tolerance_m: 1 })
   await refuse('occupied target', /OUTPUT_EXISTS/, analytic)

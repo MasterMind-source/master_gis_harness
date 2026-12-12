@@ -14,7 +14,7 @@ const point = {
   properties: {
     dataset_ref: { ...text, description: 'Approved single-point WKT dataset ID.' },
     revision: { ...text, description: 'SHA-256 of the approved WKT bytes.' },
-    object_ids: { type: 'array', items: { type: 'string' }, required: true, minItems: 1, maxItems: 1 },
+    object_ids: { type: 'array', items: { type: 'string' }, required: true, description: 'Exactly one registered object ID.' },
   },
 } as const
 
