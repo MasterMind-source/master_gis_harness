@@ -1,0 +1,10 @@
+version: 1
+scenario: gis-ext-opendronemap
+profile: sdk-minimal
+composition: sdk-gis-ext-opendronemap
+recording: authored
+platform: posix
+header:
+  class: sdk-gis-ext-opendronemap
+  pin: true
+  systemPromptSource: sdk/minimal-image-compaction

@@ -1,0 +1,4 @@
+- id: gis-ext-opendronemap
+  name: '@deepseek-ai/dsh-gis-ext-opendronemap'
+  entry: '@deepseek-ai/dsh-gis-ext-opendronemap'
+  disabled: true

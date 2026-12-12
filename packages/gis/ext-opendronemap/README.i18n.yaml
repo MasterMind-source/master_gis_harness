@@ -1,0 +1,31 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/gis/ext-opendronemap/README.md
+/:
+  en: 3317652e112431c4
+  zh: 0e36e72c3bc94c12
+/deepseek-ai-dsh-gis-ext-opendronemap:
+  en: 0cfb3fd9c238dd49
+  zh: 59f6071173b23d77
+/deepseek-ai-dsh-gis-ext-opendronemap/deployment-and-contract:
+  en: 4fa8da98eb69b7c6
+  zh: e19c96da6c9424c1
+/deepseek-ai-dsh-gis-ext-opendronemap/model-experience:
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/deepseek-ai-dsh-gis-ext-opendronemap/model-experience/odm-dataset-inspection:
+  en: bb1e307c8cda7543
+  zh: 5e8aff37a6409bed
+/deepseek-ai-dsh-gis-ext-opendronemap/model-experience/odm-dataset-inspection/what-the-model-sees:
+  en: dc90b13faf1a06d2
+  zh: ff1901813eae1351
+/deepseek-ai-dsh-gis-ext-opendronemap/model-experience/odm-dataset-inspection/token-effect:
+  en: 04b66769fa7f1f72
+  zh: 0a462ccf0eea4d68
+/deepseek-ai-dsh-gis-ext-opendronemap/model-experience/odm-dataset-inspection/kv-cache-effect:
+  en: dbc61d10be033274
+  zh: 7fc987150a1d6e8d
+/deepseek-ai-dsh-gis-ext-opendronemap/known-limitations-and-deferred-work:
+  en: e203346bdb36bca8
+  zh: 7b4534db683206b5
