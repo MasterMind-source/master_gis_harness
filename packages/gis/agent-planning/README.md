@@ -1,0 +1,38 @@
+---
+description: "Validate a GIS plan and identify the downstream steps affected by a revision."
+kind: "package-reference"
+---
+
+# @deepseek-ai/dsh-gis-agent-planning
+
+A trusted Host consumer can validate a versioned GIS plan and compute which steps need reconsideration after a change. The optional bundle starts disabled. It uses the native Agent and Tool services.
+
+## Prepare a plan
+
+Call `ctx.gisAgentPlanning.prepare(agent, toolSet, draft, signal)` with the actual live Agent and native step admission. A version 1 draft contains a plan ID, goal, up to 64 versioned artifact references and up to 32 steps. Each step identifies a native tool and its declaration hash, optional declared dependencies, typed bindings, explicit scalar literals, typed outputs and a receipt Schema with QC requirements. Use `planningToolSchemaSha256` with a native declaration to calculate the tool hash. Every numeric literal specifies a unit, including `unitless` when appropriate.
+
+A binding names a declared string parameter and refers to either a versioned artifact or a typed output of another step. Output references imply dependencies. The service checks missing references, duplicate IDs, type mismatches and cycles. It checks admitted native tool declarations for required parameters and literal compatibility. Omitted step admission, unavailable tools, declaration drift and argument mismatches yield blockers, which propagate to their dependent steps. `READY_FOR_AGENT` records structural review for that call. Tool execution and authorization remain with the native Host.
+
+## Compare revisions
+
+Call `compare(agent, previous, next, expectedPreviousRevision, signal)` with both complete drafts and the earlier revision digest. The service rejects a stale digest or different plan ID. It returns added and removed steps, changed roots, transitively invalidated existing steps and structurally preserved steps. An input digest change reaches only its consumers and descendants. A goal change affects every surviving step. Re-run `prepare` against current native step admission before using a revised plan.
+
+## Model Experience
+
+### Host planning
+
+#### What the model sees
+
+The package exposes a Host service. A trusted consumer may choose how to present the plan.
+
+#### Token effect
+
+The validation and revision comparison run locally.
+
+#### KV-cache effect
+
+The service makes no prompt or tool declaration changes.
+
+## Known Limitations and Deferred Work
+
+Typed artifact bindings are symbolic and caller-owned. Checking declarations does not validate file contents, runtime state, authorization or scientific suitability. Receipt Schemas and QC requirements are declared expectations. Structural preservation makes a step a reuse candidate whose evidence still needs review. Persisted plans, receipt ingestion, unit conversion and scheduling are outside this release.
