@@ -279,6 +279,7 @@
     { "path": "./packages/gis/raster-grid" },
     { "path": "./packages/gis/project-session" },
     { "path": "./packages/gis/photo-camera" },
+    { "path": "./packages/gis/plugin-catalog" },
     { "path": "./packages/gis/data-preview/tsconfig.host.json" },
     { "path": "./packages/experimental/action-cards" },
     { "path": "./packages/experimental/creation-recommendations" },
