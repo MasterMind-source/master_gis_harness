@@ -18,41 +18,50 @@
     },
     {
       "name": "gis_ext_postgis.query",
-      "description": "Extract Sobel edge magnitude from an approved GeoTIFF using its first band. Mask incomplete 3-by-3 neighborhoods and write a same-grid GeoTIFF and receipt.",
+      "description": "Find stable point IDs within a bounded EPSG:26918 radius in the approved PostGIS dataset. Writes a JSON list and receipt.",
       "parameters": {
         "type": "object",
         "properties": {
-          "applicationId": {
+          "queryId": {
             "type": "string",
-            "const": "EdgeExtraction"
+            "const": "points_within_radius_v1"
           },
-          "input": {
+          "datasetRef": {
             "type": "string",
-            "description": "Approved Session-relative Float32 GeoTIFF path."
+            "description": "The approved point dataset reference."
           },
-          "outputDir": {
-            "type": "string",
-            "description": "Unused directory name under the Session runs directory."
+          "center": {
+            "type": "array",
+            "description": "[easting, northing] in EPSG:26918 metres.",
+            "items": {
+              "type": "number"
+            }
           },
-          "memoryMb": {
+          "srid": {
             "type": "integer",
-            "description": "OTB streaming RAM budget in MiB.",
-            "enum": [
-              32,
-              64
-            ]
+            "const": 26918
           },
-          "nodataPolicy": {
+          "radiusM": {
+            "type": "number",
+            "description": "Positive radius of up to 10000 metres."
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum returned IDs, from 1 to 1000."
+          },
+          "output": {
             "type": "string",
-            "const": "STRICT_VALID_NEIGHBOURHOOD"
+            "description": "Unused directory name within the Session runs directory."
           }
         },
         "required": [
-          "applicationId",
-          "input",
-          "outputDir",
-          "memoryMb",
-          "nodataPolicy"
+          "queryId",
+          "datasetRef",
+          "center",
+          "srid",
+          "radiusM",
+          "limit",
+          "output"
         ]
       }
     },
