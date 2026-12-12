@@ -1,0 +1,15 @@
+- id: session-log-deepseek
+  config:
+    enabled: false
+- insert:
+    - id: gis-temporal-query
+      name: '../../../packages/gis/temporal-query/lib/index.js'
+      config:
+        workspaceRoot: !!js process.cwd()
+        datasets:
+          - id: observations
+            path: observations.sqlite
+            table: observations
+            primaryKey: id
+            timeField: observed_at
+            returnFields: [label]

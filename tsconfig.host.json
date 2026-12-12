@@ -281,6 +281,7 @@
     { "path": "./packages/gis/photo-camera" },
     { "path": "./packages/gis/plugin-catalog" },
     { "path": "./packages/gis/agent-context" },
+    { "path": "./packages/gis/temporal-query" },
     { "path": "./packages/gis/data-preview/tsconfig.host.json" },
     { "path": "./packages/experimental/action-cards" },
     { "path": "./packages/experimental/creation-recommendations" },

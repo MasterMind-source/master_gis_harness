@@ -140,6 +140,7 @@ interface SdkAssertions {
 }
 
 const SDK_ASSERTIONS: Readonly<Record<string, SdkAssertions>> = {
+  'gis-temporal-query': { expectedFinalResponse: 'TEMPORAL_SESSION_OK' },
   'gis-vector-overlay': { expectedFinalResponse: 'OVERLAY_SESSION_OK' },
   'gis-vector-topology': { expectedFinalResponse: 'TOPOLOGY_SESSION_OK' },
   'approval': {
@@ -1186,8 +1187,8 @@ describe('TypeScript SDK snapshots over the jsonrpc runtime', () => {
   })
 
   for (const scenario of sdkScenarios) {
-    // These managed QGIS runtimes and descriptor operations are Linux-only.
-    const scenarioTest = ['gis-vector-overlay', 'gis-vector-topology'].includes(scenario.name) && process.platform !== 'linux'
+    // These GIS scenarios use Linux-managed subprocess and descriptor operations.
+    const scenarioTest = ['gis-temporal-query', 'gis-vector-overlay', 'gis-vector-topology'].includes(scenario.name) && process.platform !== 'linux'
       ? it.skip
       : recording
       && (scenario.manifest.recording === 'authored' || scenario.manifest.sessionFormat !== undefined)

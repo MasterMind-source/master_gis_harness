@@ -1,0 +1,4 @@
+- id: gis-temporal-query
+  name: '@deepseek-ai/dsh-gis-temporal-query'
+  entry: '@deepseek-ai/dsh-gis-temporal-query'
+  disabled: true
