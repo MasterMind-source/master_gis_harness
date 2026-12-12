@@ -1,0 +1,42 @@
+[
+  {
+    "id": "session-log-deepseek",
+    "config": {
+      "enabled": false
+    }
+  },
+  {
+    "insert": [
+      {
+        "id": "gis-rs-radiometry",
+        "name": "../../../packages/gis/rs-radiometry/lib/index.js",
+        "required": true,
+        "config": {
+          "workspaceRoot": !<tag:yaml.org,2002:js> "process.cwd()",
+          "datasets": [
+            {
+              "id": "encoded-control",
+              "band": 4,
+              "raster": {
+                "path": "assets/control/LC08_L2SR_005009_20240229_20240301_02_T2_SR_B4.TIF",
+                "sha256": "a00edf9c92b7a2180b86a008cd54001a454a86cbc8caf1319ad285d7f31c61f8"
+              },
+              "metadata": {
+                "path": "assets/control/mtl.json",
+                "sha256": "f77afdb815762ada1760f6303d8b342871b6b67bad721a83197ae2a0d5e28f9c"
+              },
+              "window": {
+                "column": 1,
+                "row": 1,
+                "width": 4,
+                "height": 3
+              },
+              "source": "Analytic Landsat encoding control derived from USGS public-domain metadata",
+              "license": "CC0-1.0"
+            }
+          ]
+        }
+      }
+    ]
+  }
+]

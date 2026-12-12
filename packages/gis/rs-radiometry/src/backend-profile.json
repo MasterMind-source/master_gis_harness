@@ -1,0 +1,21 @@
+{
+  "variant": "gdal-python-3.11.5-fedora43-linux-x86_64",
+  "gdal": "3.11.5",
+  "proj": "9.6.2",
+  "python": "3.14",
+  "numpy": "2.3.5",
+  "projDatabaseSha256": "5798c7a56b0de1d56a17938051929381e46d6f05c57a7c5c0427e89051fd2ff7",
+  "limits": {
+    "maxRasterBytes": 201326592,
+    "maxMetadataBytes": 65536,
+    "maxSourceDimension": 12000,
+    "maxSourcePixels": 130000000,
+    "maxOutputPixels": 1048576,
+    "maxDimension": 1024,
+    "maxRasterOutputBytes": 16777216,
+    "timeoutMs": 45000,
+    "cpuSeconds": 35,
+    "addressSpaceBytes": 2147483648,
+    "gdalCacheBytes": 33554432
+  }
+}
