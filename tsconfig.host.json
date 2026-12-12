@@ -285,6 +285,7 @@
     { "path": "./packages/gis/temporal-query" },
     { "path": "./packages/gis/trajectory" },
     { "path": "./packages/gis/stat-pattern" },
+    { "path": "./packages/gis/stat-regression" },
     { "path": "./packages/gis/time-cube" },
     { "path": "./packages/gis/network-build" },
     { "path": "./packages/gis/ext-grass-gis" },

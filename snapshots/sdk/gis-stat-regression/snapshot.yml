@@ -1,0 +1,10 @@
+version: 1
+scenario: gis-stat-regression
+profile: sdk-minimal
+composition: sdk-gis-stat-regression
+recording: authored
+platform: posix
+header:
+  class: sdk-gis-stat-regression
+  pin: true
+  systemPromptSource: sdk/minimal-image-compaction

@@ -12635,7 +12635,9 @@ importers:
         version: link:../../subprocess/subprocess
       '@deepseek-ai/dsh-tools':
         specifier: workspace:*
-        version: link:../../core/tools  packages/gis/ext-ogc-processes:
+        version: link:../../core/tools
+
+  packages/gis/ext-ogc-processes:
     dependencies:
       '@deepseek-ai/dsh-subprocess-local':
         specifier: workspace:*
@@ -12661,7 +12663,9 @@ importers:
         version: link:../../subprocess/subprocess
       '@deepseek-ai/dsh-tools':
         specifier: workspace:*
-        version: link:../../core/tools  packages/gis/ext-postgis:
+        version: link:../../core/tools
+
+  packages/gis/ext-postgis:
     dependencies:
       '@deepseek-ai/dsh-subprocess-local':
         specifier: workspace:*
@@ -13211,6 +13215,34 @@ importers:
         version: link:../../core/tools
 
   packages/gis/stat-pattern:
+    dependencies:
+      '@deepseek-ai/dsh-subprocess-local':
+        specifier: workspace:*
+        version: link:../../subprocess/subprocess-local
+      '@deepseek-ai/schemastery':
+        specifier: workspace:~
+        version: link:../../../vendor/schemastery
+      zod:
+        specifier: 4.4.3
+        version: 4.4.3
+    devDependencies:
+      '@deepseek-ai/cordis':
+        specifier: workspace:~
+        version: link:../../../vendor/cordis
+      '@deepseek-ai/dsh-sandbox-policy':
+        specifier: workspace:*
+        version: link:../../sandbox/sandbox-policy
+      '@deepseek-ai/dsh-session':
+        specifier: workspace:*
+        version: link:../../core/session
+      '@deepseek-ai/dsh-subprocess':
+        specifier: workspace:*
+        version: link:../../subprocess/subprocess
+      '@deepseek-ai/dsh-tools':
+        specifier: workspace:*
+        version: link:../../core/tools
+
+  packages/gis/stat-regression:
     dependencies:
       '@deepseek-ai/dsh-subprocess-local':
         specifier: workspace:*

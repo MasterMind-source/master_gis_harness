@@ -1,0 +1,9 @@
+- id: session-log-deepseek
+  config:
+    enabled: false
+- insert:
+    - id: gis-stat-regression
+      name: '../../../packages/gis/stat-regression/lib/index.js'
+      config:
+        workspaceRoot: !!js process.cwd()
+        runtimeRoot: !!js process.env.DSH_GIS_REGRESSION_BACKEND_DIR

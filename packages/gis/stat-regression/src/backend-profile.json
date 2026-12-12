@@ -1,0 +1,37 @@
+{
+  "variant": "fedora-linux-x64-statsmodels",
+  "python": "3.14.5",
+  "distributions": {
+    "statsmodels": "0.14.5",
+    "numpy": "2.3.5",
+    "scipy": "1.16.3",
+    "pandas": "2.3.3",
+    "patsy": "1.0.2",
+    "packaging": "25.0",
+    "python-dateutil": "2.9.0.post0",
+    "six": "1.17.0",
+    "pytz": "2025.2",
+    "tzdata": "2025.2"
+  },
+  "recipe": "statsmodels.OLS.fit(qr,HC3,use_t=False)+Holm",
+  "limits": {
+    "rows": 2000,
+    "columns": 32,
+    "inputBytes": 2097152,
+    "evidenceBytes": 65536,
+    "stdoutBytes": 1048576,
+    "outputBytes": 1048576,
+    "addressSpaceBytes": 1073741824,
+    "cpuSeconds": 8,
+    "absoluteValue": 1000000000000,
+    "rankRelativeTolerance": 1e-12,
+    "maxConditionNumber": 10000000000,
+    "minOneMinusLeverage": 1e-06,
+    "maxStandardError": 1000000000000,
+    "residualRoundoffFactor": 32
+  },
+  "blas_sha256": {
+    "libscipy_openblas64_-fdde5778.so": "ee2039cf13a45e1e89f04d0cea9585657d93ffaa425594e1935161013fdf4e12",
+    "libscipy_openblas-b75cc656.so": "fa75c980087c08189e30c0d8110aab96783e3664425ba5bf32a73d7345fc8d3d"
+  }
+}

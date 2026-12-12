@@ -1,0 +1,31 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/gis/stat-regression/README.md
+/:
+  en: 3953da1a9d2d2ae2
+  zh: 2b5e150782598e2f
+/deepseek-ai-dsh-gis-stat-regression:
+  en: f0f0d67a3783f3c7
+  zh: 23db548984e4919a
+/deepseek-ai-dsh-gis-stat-regression/deployment-and-contract:
+  en: a681c88eab9c8798
+  zh: 15ebb396e2eeb02c
+/deepseek-ai-dsh-gis-stat-regression/model-experience:
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/deepseek-ai-dsh-gis-stat-regression/model-experience/ols-fit:
+  en: 12ad1f5862a1c841
+  zh: 754c99a9b65170cd
+/deepseek-ai-dsh-gis-stat-regression/model-experience/ols-fit/what-the-model-sees:
+  en: 6229af0db1573ed4
+  zh: c688b4c6c160b101
+/deepseek-ai-dsh-gis-stat-regression/model-experience/ols-fit/token-effect:
+  en: 515faad1305c6892
+  zh: 52030b29180a10bd
+/deepseek-ai-dsh-gis-stat-regression/model-experience/ols-fit/kv-cache-effect:
+  en: f52395bbdff535dc
+  zh: b5c2ef7c4d28f5c9
+/deepseek-ai-dsh-gis-stat-regression/known-limitations-and-deferred-work:
+  en: 7a19debbfa391467
+  zh: db2fa8d694459e68

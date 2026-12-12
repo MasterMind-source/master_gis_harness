@@ -1,0 +1,84 @@
+{
+  "schema_id": "regression-data/1",
+  "ids": [
+    "unit-01",
+    "unit-02",
+    "unit-03",
+    "unit-04",
+    "unit-05",
+    "unit-06",
+    "unit-07",
+    "unit-08"
+  ],
+  "y": [
+    12,
+    10,
+    7,
+    3,
+    18,
+    12,
+    13,
+    5
+  ],
+  "X": [
+    [
+      -1,
+      -1
+    ],
+    [
+      -1,
+      -1
+    ],
+    [
+      -1,
+      -1
+    ],
+    [
+      -1,
+      -1
+    ],
+    [
+      1,
+      1
+    ],
+    [
+      1,
+      1
+    ],
+    [
+      1,
+      1
+    ],
+    [
+      1,
+      1
+    ]
+  ],
+  "features": [
+    {
+      "name": "x1",
+      "unit": "1",
+      "source_field": "x1",
+      "encoding": "numeric_identity",
+      "levels": [],
+      "reference_level": null
+    },
+    {
+      "name": "x2",
+      "unit": "1",
+      "source_field": "x2",
+      "encoding": "numeric_identity",
+      "levels": [],
+      "reference_level": null
+    }
+  ],
+  "response_name": "analytic_response",
+  "response_unit": "1",
+  "sampling_unit": "analytic observation",
+  "observation_window": "constructed cross-section",
+  "missing_policy": "reject",
+  "encoding_receipt": {
+    "ref": "assets/control-encoding.json",
+    "sha256": "92acf9c52457b1ad1a3d9b159fcc18d48cf15a0928554ae82a1703c01fb54ec6"
+  }
+}

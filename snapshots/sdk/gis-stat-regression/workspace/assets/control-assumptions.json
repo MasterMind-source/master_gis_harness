@@ -1,0 +1,11 @@
+{
+  "schema_id": "regression-assumptions/1",
+  "status": "completed",
+  "declaration": {
+    "sampling": "independent_cross_section",
+    "innovation": "independent_heteroskedastic",
+    "exogeneity": "asserted",
+    "mean_specification": "predeclared_linear"
+  },
+  "basis": "Analytic coefficients and paired residuals chosen before fitting. The declaration exercises inference mapping on a constructed control."
+}
