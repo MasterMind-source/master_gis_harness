@@ -293,6 +293,7 @@
     { "path": "./packages/gis/time-cube" },
     { "path": "./packages/gis/network-build" },
     { "path": "./packages/gis/network-access" },
+    { "path": "./packages/gis/photo-solver" },
     { "path": "./packages/gis/ext-colmap" },
     { "path": "./packages/gis/ext-opendronemap" },
     { "path": "./packages/gis/network-route" },
