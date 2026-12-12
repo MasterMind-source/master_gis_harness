@@ -1,0 +1,4 @@
+- id: gis-photo-solver
+  name: '@deepseek-ai/dsh-gis-photo-solver'
+  entry: '@deepseek-ai/dsh-gis-photo-solver'
+  disabled: true

@@ -1,0 +1,36 @@
+{
+  "variant": "opencv-headless-cpu-linux-x86_64-cp314",
+  "version": "4.13.0",
+  "wheelVersion": "4.13.0.92",
+  "numpy": "2.4.6",
+  "python": "3.14",
+  "revision": "pypi-opencv-python-headless-4.13.0.92",
+  "wheels": [
+    {
+      "filename": "opencv_python_headless-4.13.0.92-cp37-abi3-manylinux_2_28_x86_64.whl",
+      "url": "https://files.pythonhosted.org/packages/4b/33/b5db29a6c00eb8f50708110d8d453747ca125c8b805bc437b289dbdcc057/opencv_python_headless-4.13.0.92-cp37-abi3-manylinux_2_28_x86_64.whl",
+      "sha256": "0bd48544f77c68b2941392fcdf9bcd2b9cdf00e98cb8c29b2455d194763cf99e",
+      "bytes": 60391106
+    },
+    {
+      "filename": "numpy-2.4.6-cp314-cp314-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl",
+      "url": "https://files.pythonhosted.org/packages/f3/eb/ebffaa97dc55502df69584a8f0dcf07f69a3e0b3e2323670a2722db9aa39/numpy-2.4.6-cp314-cp314-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl",
+      "sha256": "a2c306dea656c12c68f51f4cea133cbe78ca7435eb28c735eac1d3ebe73be6e8",
+      "bytes": 16638245
+    }
+  ],
+  "limits": {
+    "maxImageBytes": 12000000,
+    "maxInputBytes": 24000000,
+    "maxImagePixels": 20000000,
+    "maxWidth": 8192,
+    "maxHeight": 8192,
+    "maxFeatures": 5000,
+    "maxCsvBytes": 1000000,
+    "timeoutMs": 60000,
+    "privateTmpBytes": 384000000,
+    "addressSpaceBytes": 2147483648,
+    "cpuSeconds": 54,
+    "workingMaxSide": 2000
+  }
+}
