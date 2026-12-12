@@ -1,0 +1,10 @@
+version: 1
+scenario: gis-ext-ogc-processes
+profile: sdk-minimal
+composition: sdk-gis-ext-ogc-processes
+recording: authored
+platform: posix
+header:
+  class: sdk-gis-ext-ogc-processes
+  pin: true
+  systemPromptSource: sdk/minimal-image-compaction

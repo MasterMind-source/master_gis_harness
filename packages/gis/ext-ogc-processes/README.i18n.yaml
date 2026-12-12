@@ -1,0 +1,34 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/gis/ext-ogc-processes/README.md
+/:
+  en: 1092a9ce398c81b2
+  zh: 194725486c8edd17
+/deepseek-ai-dsh-gis-ext-ogc-processes:
+  en: dab578d9db0008ca
+  zh: dd2c0f108f7a4cb4
+/deepseek-ai-dsh-gis-ext-ogc-processes/configure-and-call:
+  en: 60f6d68e4878c73c
+  zh: ff99b21d8c3108ab
+/deepseek-ai-dsh-gis-ext-ogc-processes/read-results:
+  en: 890c25ac1ed9caa2
+  zh: 9ff976577712f5bd
+/deepseek-ai-dsh-gis-ext-ogc-processes/model-experience:
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/deepseek-ai-dsh-gis-ext-ogc-processes/model-experience/approved-raster-subset:
+  en: 73e1cbe371ed2d0c
+  zh: eff96da156da9068
+/deepseek-ai-dsh-gis-ext-ogc-processes/model-experience/approved-raster-subset/model-visible-content:
+  en: 7a5f45defbe121fe
+  zh: 176e3b8962a2a59a
+/deepseek-ai-dsh-gis-ext-ogc-processes/model-experience/approved-raster-subset/token-impact:
+  en: 87e995da077e892f
+  zh: 9c5f67ac888a91f2
+/deepseek-ai-dsh-gis-ext-ogc-processes/model-experience/approved-raster-subset/kv-cache-impact:
+  en: 9c60291d81d3fcb6
+  zh: b9d9ae1370024c12
+/deepseek-ai-dsh-gis-ext-ogc-processes/limitations:
+  en: 37fab7761658134c
+  zh: e0ea0cd8923c5306

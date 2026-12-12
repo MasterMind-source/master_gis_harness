@@ -150,6 +150,7 @@ const SDK_ASSERTIONS: Readonly<Record<string, SdkAssertions>> = {
   'gis-ext-whitebox': { expectedFinalResponse: 'WHITEBOX_SESSION_OK' },
   'gis-ext-otb': { expectedFinalResponse: 'OTB_SESSION_OK' },
   'gis-ext-postgis': { expectedFinalResponse: 'POSTGIS_SESSION_OK' },
+  'gis-ext-ogc-processes': { expectedFinalResponse: 'OGC_SESSION_OK' },
   'gis-temporal-query': { expectedFinalResponse: 'TEMPORAL_SESSION_OK' },
   'gis-trajectory': { expectedFinalResponse: 'TRAJECTORY_SESSION_OK' },
   'gis-vector-overlay': { expectedFinalResponse: 'OVERLAY_SESSION_OK' },
@@ -1219,7 +1220,9 @@ describe('TypeScript SDK snapshots over the jsonrpc runtime', () => {
       (process.platform !== 'linux' || process.arch !== 'x64' || process.env.DSH_GIS_OTB_BACKEND_READY !== '1')
     const needsPostgisBackend = scenario.name === 'gis-ext-postgis' &&
       (process.platform !== 'linux' || process.arch !== 'x64' || process.env.DSH_GIS_POSTGIS_BACKEND_READY !== '1')
-    const scenarioTest = needsPostgisBackend || needsOtbBackend || needsWhiteboxBackend || needsSagaBackend || needsGrassBackend || needsPdalBackend || needsPySAL || needsTimeCubeBackend || needsNetworkBackend || needsModelBackend || ['gis-temporal-query', 'gis-trajectory', 'gis-vector-overlay', 'gis-vector-topology'].includes(scenario.name) && process.platform !== 'linux'
+    const needsOgcProcessesBackend = scenario.name === 'gis-ext-ogc-processes' &&
+      (process.platform !== 'linux' || process.arch !== 'x64' || process.env.DSH_GIS_OGC_PROCESSES_BACKEND_READY !== '1')
+    const scenarioTest = needsOgcProcessesBackend || needsPostgisBackend || needsOtbBackend || needsWhiteboxBackend || needsSagaBackend || needsGrassBackend || needsPdalBackend || needsPySAL || needsTimeCubeBackend || needsNetworkBackend || needsModelBackend || ['gis-temporal-query', 'gis-trajectory', 'gis-vector-overlay', 'gis-vector-topology'].includes(scenario.name) && process.platform !== 'linux'
       ? it.skip
       : recording
       && (scenario.manifest.recording === 'authored' || scenario.manifest.sessionFormat !== undefined)
