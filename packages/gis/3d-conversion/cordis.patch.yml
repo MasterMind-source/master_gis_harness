@@ -1,0 +1,4 @@
+- id: gis-3d-conversion
+  name: '@deepseek-ai/dsh-gis-3d-conversion'
+  entry: '@deepseek-ai/dsh-gis-3d-conversion'
+  disabled: true

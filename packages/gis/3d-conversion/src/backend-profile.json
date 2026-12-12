@@ -1,0 +1,8 @@
+{
+  "python": "3.14",
+  "assimp_release": "6.0.4-1.fc43",
+  "assimp_cli_sha256": "f1ad443f2a3bd3a9a056c18d5b665372f3da6ae818b9d0b032c432d42f5db398",
+  "assimp_library_sha256": "f6d331506ab5c12bdd932309da6c1b8a934623728842e966409db3c47d9aa7bc",
+  "gdal": "3.11.5",
+  "proj": "9.6.2"
+}
