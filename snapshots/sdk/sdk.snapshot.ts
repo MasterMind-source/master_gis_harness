@@ -142,6 +142,7 @@ interface SdkAssertions {
 const SDK_ASSERTIONS: Readonly<Record<string, SdkAssertions>> = {
   'gis-stat-pattern': { expectedFinalResponse: 'STAT_PATTERN_SESSION_OK' },
   'gis-time-cube': { expectedFinalResponse: 'TIME_CUBE_SESSION_OK' },
+  'gis-network-access': { expectedFinalResponse: 'NETWORK_ACCESS_SESSION_OK' },
   'gis-network-build': { expectedFinalResponse: 'NETWORK_BUILD_SESSION_OK' },
   'gis-network-route': { expectedFinalResponse: 'NETWORK_ROUTE_SESSION_OK' },
   'gis-3d-conversion': { expectedFinalResponse: 'MODEL_CONVERSION_SESSION_OK' },
@@ -1207,6 +1208,8 @@ describe('TypeScript SDK snapshots over the jsonrpc runtime', () => {
       (process.platform !== 'linux' || process.arch !== 'x64' || !process.env.DSH_GIS_STAT_BACKEND_DIR)
     const needsTimeCubeBackend = scenario.name === 'gis-time-cube' &&
       (process.platform !== 'linux' || process.arch !== 'x64' || !process.env.DSH_GIS_CUBE_BACKEND_DIR)
+    const needsAccessBackend = scenario.name === 'gis-network-access' &&
+      (process.platform !== 'linux' || process.arch !== 'x64' || !process.env.DSH_GIS_ACCESS_BACKEND_DIR)
     const needsRouteBackend = scenario.name === 'gis-network-route' &&
       (process.platform !== 'linux' || process.arch !== 'x64' || !process.env.DSH_GIS_ROUTE_BACKEND_DIR)
     const needsNetworkBackend = scenario.name === 'gis-network-build' &&
@@ -1231,7 +1234,7 @@ describe('TypeScript SDK snapshots over the jsonrpc runtime', () => {
       (process.platform !== 'linux' || process.arch !== 'x64' || process.env.DSH_GIS_POSTGIS_BACKEND_READY !== '1')
     const needsOgcProcessesBackend = scenario.name === 'gis-ext-ogc-processes' &&
       (process.platform !== 'linux' || process.arch !== 'x64' || process.env.DSH_GIS_OGC_PROCESSES_BACKEND_READY !== '1')
-    const scenarioTest = needsOgcProcessesBackend || needsPostgisBackend || needsOtbBackend || needsWhiteboxBackend || needsSagaBackend || needsGrassBackend || needsPdalBackend || needsPySAL || needsTimeCubeBackend || needsNetworkBackend || needsRouteBackend || needsRegressionBackend || needsAnalysisBackend || needsModelBackend || ['gis-temporal-query', 'gis-trajectory', 'gis-vector-overlay', 'gis-vector-topology'].includes(scenario.name) && process.platform !== 'linux'
+    const scenarioTest = needsOgcProcessesBackend || needsPostgisBackend || needsOtbBackend || needsWhiteboxBackend || needsSagaBackend || needsGrassBackend || needsPdalBackend || needsPySAL || needsTimeCubeBackend || needsNetworkBackend || needsRouteBackend || needsAccessBackend || needsRegressionBackend || needsAnalysisBackend || needsModelBackend || ['gis-temporal-query', 'gis-trajectory', 'gis-vector-overlay', 'gis-vector-topology'].includes(scenario.name) && process.platform !== 'linux'
       ? it.skip
       : recording
       && (scenario.manifest.recording === 'authored' || scenario.manifest.sessionFormat !== undefined)

@@ -1,0 +1,31 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/gis/network-access/README.md
+/:
+  en: 049cb2997db3e143
+  zh: 2d1eeae3a22dec04
+/deepseek-ai-dsh-gis-network-access:
+  en: 2ad5505a620135d0
+  zh: 464ba03c5a43b356
+/deepseek-ai-dsh-gis-network-access/deployment-and-contract:
+  en: 4847f8d037d0e0e0
+  zh: 2a57e13ff446e4f6
+/deepseek-ai-dsh-gis-network-access/model-experience:
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/deepseek-ai-dsh-gis-network-access/model-experience/network-access-summary:
+  en: 6ee26019c9468d30
+  zh: db00fa7639374c01
+/deepseek-ai-dsh-gis-network-access/model-experience/network-access-summary/what-the-model-sees:
+  en: 3aebb3a4e70c2dc2
+  zh: 61c4023816b918bb
+/deepseek-ai-dsh-gis-network-access/model-experience/network-access-summary/token-effect:
+  en: ccf5f4c3aa710bcf
+  zh: ec27564b6625d388
+/deepseek-ai-dsh-gis-network-access/model-experience/network-access-summary/kv-cache-effect:
+  en: 8d9e8cc4997fa2a2
+  zh: 816a4a08d056f03c
+/deepseek-ai-dsh-gis-network-access/known-limitations-and-deferred-work:
+  en: 688ca3d5b88db067
+  zh: 97307885b682bd32

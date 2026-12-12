@@ -1,0 +1,4 @@
+- id: gis-network-access
+  name: '@deepseek-ai/dsh-gis-network-access'
+  entry: '@deepseek-ai/dsh-gis-network-access'
+  disabled: true

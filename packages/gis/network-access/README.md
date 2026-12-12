@@ -1,0 +1,42 @@
+---
+description: "Find graph nodes within static network cost thresholds from a facility."
+kind: "package-reference"
+---
+
+# @deepseek-ai/dsh-gis-network-access
+
+English | [中文](README.zh.md)
+
+`network.access` calculates the minimum static costs for nodes within requested thresholds from or to one known facility node. The default-disabled bundle runs independently of other GIS plugins.
+
+## Deployment and contract
+
+Enable the bundle in a trusted DSH profile. Set the writable Session `workspaceRoot`, a separate read-only `runtimeRoot` and optionally `timeoutMs` (500–15,000, default 8,000). Create `runs/` in the workspace. Use Fedora Linux x86-64, CPython 3.14.5, SQLite 3.50.2, bubblewrap and GNU coreutils. Install the package’s `lib/backend-requirements.txt` into the runtime root with pip's `--require-hashes --only-binary=:all: --target` options. The worker uses NetworkX 3.6.1 and Python SQLite. [NetworkX release](https://pypi.org/project/networkx/3.6.1/)
+
+Pass `graphManifest` and `graphManifestSha256` for a regular `assets/<graph>/manifest.json`. The `gis-harness/network-graph@1.0` bundle declares `graph.gpkg` and `qc.json` in the same directory. The worker validates hashes, graph identity, QC, projected metre metadata, node and arc references, weak components, and the static cost model. The graph must declare `EXPLICIT_NONE_DECLARED` with an empty turns table and `ALLOW` U-turns.
+
+Pass `facility.nodeId`, `direction`, `thresholds`, `outputMode`, `limits` and an unused `outputName`. `OUTBOUND` measures cost from the facility. `INBOUND` measures cost to it. Supply 1–32 distinct positive `{value, unit}` thresholds no greater than 1e12 and in the graph's unit, either metres or seconds. Membership includes equality with the threshold in the worker's floating-point costs. The facility has cost zero. Threshold counts preserve request order. The supported output mode uses `edges: NONE`, `coverage: NONE` and `mergeFacilities: false`.
+
+The worker caps the GeoPackage at 32,000,000 bytes, and the manifest and QC file at 64 KiB each. `limits.maxVisitedNodes` caps the admitted graph and `limits.maxOutputNodes` caps the widest node result. Both range from 1 to 10,000. A graph may contain up to 20,000 arcs. The requested wall clock limit `limits.timeoutMs` is bounded by the deployment timeout. The network-isolated worker processes one call at a time with a 512 MiB address-space limit and 6 CPU seconds.
+
+The tool publishes `access.json`, `qc.json` and `receipt.json` together under `runs/<outputName>/`. The node list covers the widest threshold and is ordered by cost and then node ID. A node belongs to each threshold at or above its cost. The receipt binds the graph, request, backend and output hashes. An existing result is protected by exclusive publication. A cancellation received during successful publication returns `OUTPUT_COMMITTED` with the receipt reference.
+
+## Model Experience
+
+### Network access summary
+
+#### What the model sees
+
+The structured result contains the facility node, direction, counts for each threshold, and references to the result and receipt. The node list and costs stay in the result artifact.
+
+#### Token effect
+
+Tool output grows with the threshold count, which is capped at 32. Node rows stay outside the tool response.
+
+#### KV-cache effect
+
+The tool uses ordinary Session history and introduces no cache settings.
+
+## Known Limitations and Deferred Work
+
+This release accepts a pre-resolved facility node. Coordinate snapping, multiple facilities, complete or partial arc exports, coverage polygons, restricted turns and live traffic costs are deferred. Engineering checks cover graph reachability and artifact integrity. Real travel rules and coverage remain unverified.

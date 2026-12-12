@@ -1,0 +1,9 @@
+- id: session-log-deepseek
+  config:
+    enabled: false
+- insert:
+    - id: gis-network-access
+      name: '../../../packages/gis/network-access/lib/index.js'
+      config:
+        workspaceRoot: !!js process.cwd()
+        runtimeRoot: !!js process.env.DSH_GIS_ACCESS_BACKEND_DIR
