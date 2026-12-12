@@ -60,7 +60,11 @@ export class SurfaceRunner {
       const [done, exit] = await Promise.allSettled([handle.done, handle.waitForExit()])
       if (exit.status !== 'fulfilled' || !exit.value) { this.exitUnknown = true; handle.terminate(); throw failure('TERMINATION_UNKNOWN', 'Could not verify surface worker exit') }
       check(); const stdout = handle.collected.stdout?.readFrom(0)
-      if (done.status !== 'fulfilled' || done.value.exitCode !== 0 || !stdout || stdout.lossy) {
+      if (done.status !== 'fulfilled' || !stdout || stdout.lossy) {
+        throw failure('BACKEND_ERROR', 'Surface worker did not return a complete receipt')
+      }
+      const { exitCode } = done.value
+      if (exitCode !== 0 && exitCode !== 2) {
         throw failure('BACKEND_ERROR', 'Surface worker did not return a complete receipt')
       }
       let value: unknown; try { value = JSON.parse(stdout.text) } catch { throw failure('CONTRACT', 'Surface worker returned invalid JSON') }
@@ -68,6 +72,7 @@ export class SurfaceRunner {
         if ('code' in value && typeof value.code === 'string' && /^[A-Z_]{1,40}$/.test(value.code) && 'message' in value && typeof value.message === 'string') throw failure(value.code, value.message)
         throw failure('CONTRACT', 'Surface worker returned an invalid refusal')
       }
+      if (exitCode === 2) throw failure('CONTRACT', 'Surface worker exited without a refusal receipt')
       const receipt = parseReceipt(value, request, identity, this.options)
       await verifyOutput(root, receipt.output, signal); check(); return receipt
     } finally { if (!this.exitUnknown) await rm(directory, { recursive: true, force: true }) }
