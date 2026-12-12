@@ -285,6 +285,7 @@
     { "path": "./packages/gis/trajectory" },
     { "path": "./packages/gis/stat-pattern" },
     { "path": "./packages/gis/time-cube" },
+    { "path": "./packages/gis/network-build" },
     { "path": "./packages/gis/data-preview/tsconfig.host.json" },
     { "path": "./packages/experimental/action-cards" },
     { "path": "./packages/experimental/creation-recommendations" },
