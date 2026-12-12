@@ -1,0 +1,4 @@
+- id: gis-time-cube
+  name: '@deepseek-ai/dsh-gis-time-cube'
+  entry: '@deepseek-ai/dsh-gis-time-cube'
+  disabled: true
