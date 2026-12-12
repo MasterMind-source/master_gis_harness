@@ -12324,6 +12324,22 @@ importers:
         specifier: workspace:*
         version: link:../../core/tools
 
+  packages/gis/agent-context:
+    dependencies:
+      zod:
+        specifier: 4.4.3
+        version: 4.4.3
+    devDependencies:
+      '@deepseek-ai/cordis':
+        specifier: workspace:~
+        version: link:../../../vendor/cordis
+      '@deepseek-ai/dsh-fs':
+        specifier: workspace:*
+        version: link:../../fs/fs
+      '@deepseek-ai/dsh-session':
+        specifier: workspace:*
+        version: link:../../core/session
+
   packages/gis/coordinate:
     dependencies:
       '@deepseek-ai/dsh-subprocess-local':

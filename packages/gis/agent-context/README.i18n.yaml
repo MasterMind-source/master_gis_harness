@@ -1,0 +1,31 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/gis/agent-context/README.md
+/:
+  en: 2b04481dacc31fab
+  zh: 2bf0d0f20efc327a
+/deepseek-ai-dsh-gis-agent-context:
+  en: 00e0075da50d4215
+  zh: b0245a8fdd9dfa34
+/deepseek-ai-dsh-gis-agent-context/select-context:
+  en: c51b227f695dbc21
+  zh: 69b6b5a3145564ba
+/deepseek-ai-dsh-gis-agent-context/model-experience:
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/deepseek-ai-dsh-gis-agent-context/model-experience/host-selection:
+  en: 8c9ecfa8676a6004
+  zh: 8ee05be60f96f362
+/deepseek-ai-dsh-gis-agent-context/model-experience/host-selection/what-the-model-sees:
+  en: 2276f4cdb798ef34
+  zh: d9ef3320247758e2
+/deepseek-ai-dsh-gis-agent-context/model-experience/host-selection/token-effect:
+  en: 907d6361a4b9501a
+  zh: 60c45777d43d9e8c
+/deepseek-ai-dsh-gis-agent-context/model-experience/host-selection/kv-cache-effect:
+  en: 4f0eadf94828e66e
+  zh: 173d6d7020e6aae1
+/deepseek-ai-dsh-gis-agent-context/known-limitations-and-deferred-work:
+  en: cd875f4b540c8bc8
+  zh: 7f0d88a8ff4893fd
