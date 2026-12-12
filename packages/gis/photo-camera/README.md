@@ -6,7 +6,7 @@ Enable the bundled Cordis patch with canonical deployment paths for Python, Bubb
 
 ## Model Experience
 
-The tool takes Session-relative JPEG paths and distinct image IDs. A successful result returns bounded structured metadata and a source receipt. Unsafe paths and unavailable or mismatched runtimes return native errors. Results enter model context only through the ordinary tool-result mechanism.
+The tool takes Session-relative JPEG paths and distinct image IDs. A successful result returns bounded structured metadata and a source receipt. Unsafe paths and unavailable or mismatched runtimes return native errors. Omit `detail` or set it to `full` for the full metadata result. Select `intake` for a smaller model-visible result with camera, dimensions, signed EXIF latitude and longitude in decimal degrees, datum, source path, byte count and SHA-256. Missing observations remain `null`. Treat the coordinates as observations and use the source digest to verify the selected image revision. Both modes include the ExifTool identity and call receipt.
 
 ## Known Limitations and Deferred Work
 

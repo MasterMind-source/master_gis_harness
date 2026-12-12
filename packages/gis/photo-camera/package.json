@@ -1,6 +1,6 @@
 {
   "name": "@deepseek-ai/dsh-gis-photo-camera",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "ExifTool JPEG camera metadata inspection",
   "type": "module",
   "main": "lib/index.js",
