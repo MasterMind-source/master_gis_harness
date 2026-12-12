@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { mkdtemp, writeFile, rm } from 'node:fs/promises'
+import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
@@ -20,6 +20,7 @@ test('native registration rejects unsafe input and disposes cleanly', async () =
     assert.equal(ctx.tools.schemas().filter(x => x.name === 'pointcloud.io').length, 1)
     const bad = await ctx.tools.execute({ agent, signal: new AbortController().signal, calls: [{ type: 'tool-call', id: 'bad', name: 'pointcloud.io', arguments: JSON.stringify({ operation: 'inspect', input: '../escape.las', output_dir: 'out' }) }] })
     assert.equal(bad.results[0].result.isError, true)
+    assert.match(bad.results[0].result.error?.message ?? '', /^PATH_DENIED: /)
     await plugin.dispose(); assert.equal(ctx.tools.schemas().filter(x => x.name === 'pointcloud.io').length, 0)
   } finally { await ctx.fiber.dispose(); await rm(root, { recursive: true, force: true }) }
 })

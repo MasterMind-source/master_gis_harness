@@ -47,13 +47,20 @@ export class PointCloudRunner {
         if (exited.status !== 'fulfilled' || !exited.value) throw Object.assign(new Error('PROCESS_ALIVE: PDAL worker exit not confirmed'), { code: 'PROCESS_ALIVE' })
         quiescent = true
         if (done.status !== 'fulfilled' || signal.aborted) throw Object.assign(new Error('RECOVERY_REQUIRED: PDAL worker outcome is unknown'), { code: 'RECOVERY_REQUIRED' })
+        const { exitCode } = done.value
         const output = child.collected.stdout?.readFrom(0)
-        if (done.value.exitCode !== 0 || !output || output.lossy) throw Object.assign(new Error('RECOVERY_REQUIRED: PDAL worker failed or output was truncated'), { code: 'RECOVERY_REQUIRED' })
+        if ((exitCode !== 0 && exitCode !== 2) || !output || output.lossy) {
+          throw Object.assign(new Error('RECOVERY_REQUIRED: PDAL worker failed or output was truncated'), { code: 'RECOVERY_REQUIRED' })
+        }
         let value: unknown
         try { value = JSON.parse(output.text) } catch { throw Object.assign(new Error('RECOVERY_REQUIRED: invalid worker JSON'), { code: 'RECOVERY_REQUIRED' }) }
-        if (value && typeof value === 'object' && 'success' in value && value.success === false) {
-          const failure = value as { code?: unknown; message?: unknown }
-          throw Object.assign(new Error(`${String(failure.code)}: ${String(failure.message)}`), { code: String(failure.code) })
+        if (exitCode === 2) {
+          if (value && typeof value === 'object' && 'success' in value && value.success === false
+            && 'code' in value && typeof value.code === 'string' && /^[A-Z][A-Z0-9_]*$/.test(value.code)
+            && 'message' in value && typeof value.message === 'string' && value.message.trim()) {
+            throw Object.assign(new Error(`${value.code}: ${value.message}`), { code: value.code })
+          }
+          throw Object.assign(new Error('RECOVERY_REQUIRED: invalid PDAL worker refusal'), { code: 'RECOVERY_REQUIRED' })
         }
         const operation = request && typeof request === 'object' && 'operation' in request ? String(request.operation) : ''
         return parseReceipt(value, { operation, sessionId: identity.sessionId, callId: identity.callId, request })
