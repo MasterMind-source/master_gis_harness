@@ -1,0 +1,4 @@
+- id: gis-ext-colmap
+  name: '@deepseek-ai/dsh-gis-ext-colmap'
+  entry: '@deepseek-ai/dsh-gis-ext-colmap'
+  disabled: true
