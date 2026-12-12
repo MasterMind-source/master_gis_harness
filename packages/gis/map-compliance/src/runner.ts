@@ -16,7 +16,7 @@ const ceilings = {
 }
 
 /** Verify the bounded JSON report returned by the local worker before issuing the native receipt. */
-async function verifyOutput(root: string, output: Receipt['output'], signal: AbortSignal) {
+async function verifyOutput(root: string, output: Receipt['report'], signal: AbortSignal) {
   const path = resolve(root, output.path)
   const inside = relative(root, path)
   if (!inside || inside === '..' || inside.startsWith(`..${sep}`) || isAbsolute(inside) || await realpath(path) !== path) {
@@ -39,7 +39,7 @@ async function verifyOutput(root: string, output: Receipt['output'], signal: Abo
     const after = await lstat(path, { bigint: true })
     if (after.dev !== before.dev || after.ino !== before.ino || after.size !== before.size
       || after.ctimeNs !== before.ctimeNs || await realpath(path) !== path || hash.digest('hex') !== output.sha256) {
-      throw failure('OUTPUT_CHANGED', 'Published PNG changed during verification')
+      throw failure('OUTPUT_CHANGED', 'Published report changed during verification')
     }
   } finally { await held.close() }
 }
