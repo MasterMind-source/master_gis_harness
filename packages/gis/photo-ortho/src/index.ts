@@ -100,6 +100,11 @@ const workerReply = z.discriminatedUnion('status', [
   z.strictObject({ status: z.literal('error'), code: z.enum(workerErrors) }),
   z.strictObject({ status: z.literal('ok'), dimensions, bounds: z.array(z.number().finite()).length(4),
     geotransform: transform, valid_pixels: pixelCount.positive(), uncovered_pixels: pixelCount, overlap_pixels: pixelCount,
+    coverage_window: z.strictObject({
+      column_offset: z.number().int().min(0).max(limits.maxDimension),
+      row_offset: z.number().int().min(0).max(limits.maxDimension), width: dimension, height: dimension,
+    }),
+    uncovered_inside_window_pixels: pixelCount, uncovered_outside_window_pixels: pixelCount,
     tiles: z.array(z.strictObject({
       dimensions, geotransform: transform, alpha: z.boolean(), source_order: z.number().int().min(1).max(limits.maxRasters),
       valid_pixels: pixelCount.positive(), winner_pixels: pixelCount,
@@ -268,7 +273,11 @@ class Runner {
       const { width, height, origin: [west, north], pixelSize } = dataset.grid
       const expectedTransform = [west, pixelSize, 0, north, 0, -pixelSize]
       const expectedBounds = [west, north - pixelSize * height, west + pixelSize * width, north]
-      if (result.status !== 'ok' || result.tiles.length !== snapshots.length
+      if (result.status !== 'ok') return fail('OUTPUT_QC_FAILED')
+      const { coverage_window: window, uncovered_inside_window_pixels: inside, uncovered_outside_window_pixels: outside } = result
+      if (window.column_offset + window.width > width || window.row_offset + window.height > height
+        || inside + outside !== result.uncovered_pixels || window.width * window.height !== result.valid_pixels + inside
+        || result.tiles.length !== snapshots.length
         || result.dimensions[0] !== width || result.dimensions[1] !== height
         || result.valid_pixels + result.uncovered_pixels !== width * height || result.overlap_pixels > result.valid_pixels
         || result.tiles.reduce((sum, tile) => sum + tile.winner_pixels, 0) !== result.valid_pixels
@@ -294,7 +303,7 @@ class Runner {
       } as const
       const report = jsonBytes(summary)
       const receipt = jsonBytes({
-        ...summary, schema_id: 'gis-harness/ortho-mosaic-receipt@1.0', plugin: name, plugin_version: '0.1.0', tool,
+        ...summary, schema_id: 'gis-harness/ortho-mosaic-receipt@1.0', plugin: name, plugin_version: '0.1.1', tool,
         source: dataset.source, license: dataset.license,
         inputs: snapshots.map(({ ref, sha256, name, bytes }) => ({ ref, sha256, name, bytes })),
         backend: { ...backend, variant: profile.variant, proj_database_sha256: profile.projDatabaseSha256 },
