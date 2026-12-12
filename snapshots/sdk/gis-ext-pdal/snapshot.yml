@@ -1,0 +1,10 @@
+version: 1
+scenario: gis-ext-pdal
+profile: sdk-minimal
+composition: sdk-gis-ext-pdal
+recording: authored
+platform: posix
+header:
+  class: sdk-gis-ext-pdal
+  pin: true
+  systemPromptSource: sdk/minimal-image-compaction
