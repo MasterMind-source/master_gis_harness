@@ -1,0 +1,31 @@
+{
+  "schema_id": "regression-encoding/1",
+  "status": "completed",
+  "features": [
+    {
+      "name": "x1",
+      "unit": "1",
+      "source_field": "x1",
+      "encoding": "numeric_identity",
+      "levels": [],
+      "reference_level": null
+    },
+    {
+      "name": "x2",
+      "unit": "1",
+      "source_field": "x2",
+      "encoding": "numeric_identity",
+      "levels": [],
+      "reference_level": null
+    }
+  ],
+  "response_field": "y",
+  "sources": [
+    {
+      "id": "control-source.csv",
+      "source": "Project-authored analytic control",
+      "license": "CC0-1.0",
+      "sha256": "69940b2f28f0d48dc73f5ab57dfc0af7b2ddbf481d55140e8b731f9cf0c72042"
+    }
+  ]
+}

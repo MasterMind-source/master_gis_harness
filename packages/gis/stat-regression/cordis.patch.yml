@@ -1,0 +1,4 @@
+- id: gis-stat-regression
+  name: '@deepseek-ai/dsh-gis-stat-regression'
+  entry: '@deepseek-ai/dsh-gis-stat-regression'
+  disabled: true
