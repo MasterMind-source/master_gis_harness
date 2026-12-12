@@ -283,6 +283,7 @@
     { "path": "./packages/gis/agent-context" },
     { "path": "./packages/gis/temporal-query" },
     { "path": "./packages/gis/trajectory" },
+    { "path": "./packages/gis/stat-pattern" },
     { "path": "./packages/gis/data-preview/tsconfig.host.json" },
     { "path": "./packages/experimental/action-cards" },
     { "path": "./packages/experimental/creation-recommendations" },

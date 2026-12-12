@@ -1,0 +1,15 @@
+- id: session-log-deepseek
+  config:
+    enabled: false
+- insert:
+    - id: gis-stat-pattern
+      name: '../../../packages/gis/stat-pattern/lib/index.js'
+      config:
+        workspaceRoot: !!js process.cwd()
+        backendRoot: !!js process.env.DSH_GIS_STAT_BACKEND_DIR
+        datasets:
+          - id: grid
+            path: grid.gpkg
+            layer: areas
+            idField: POLYID
+            valueFields: [CRIME]
