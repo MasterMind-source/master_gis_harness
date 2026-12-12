@@ -111,6 +111,8 @@ test('packed creation service prioritizes native reuse and gates reviewed GIS sp
   assert.throws(()=>invoke(findings(b.agent)),/REVIEW_SCOPE_MISMATCH/)
   assert.throws(()=>invoke(findings(a.agent),request,{...a.agent}),/SCOPE_REQUIRED/)
   report.checks.push('Native admission and exact fingerprints prioritize reuse, without revealing unavailable names')
+  assert.notEqual(reuse.revision,invoke(findings(a.agent,[observation(match)]),
+    edited(request,x=>{x.goal='Review a different outcome'})).revision)
   report.reuse=reuse
   report.restricted=restricted
 
@@ -133,6 +135,7 @@ test('packed creation service prioritizes native reuse and gates reviewed GIS sp
   blocked(findings(a.agent),edited(request,x=>{x.candidate.tool.inputSchemaJson='{"$ref":"https://invalid.example/"}'}),'CONTRACT_SCHEMA_INVALID')
   blocked(findings(a.agent),edited(request,x=>{x.candidate.data.unit='metre'}),'DATA_POLICY_INCOMPLETE')
   blocked(findings(a.agent),edited(request,x=>{x.candidate.data.licenseEvidence='missing-ref'}),'LICENSE_EVIDENCE_REQUIRED')
+  blocked(findings(a.agent),edited(request,x=>{x.candidate.data.sourceLicense='NOASSERTION'}),'LICENSE_EVIDENCE_REQUIRED')
   blocked(findings(a.agent),edited(request,x=>{x.candidate.qc=['source-integrity']}),'QUALITY_CHECKS_REQUIRED')
   blocked(findings(a.agent),edited(request,x=>{x.candidate.dependencies=[
     {kind:'native-host',identifier:'@deepseek-ai/dsh-gis-agent-planning',version:'0.1.0'},

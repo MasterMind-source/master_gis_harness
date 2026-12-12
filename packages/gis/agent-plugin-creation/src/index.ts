@@ -85,7 +85,6 @@ type Blocker = 'NATIVE_STEP_REQUIRED' | 'REVIEW_EVIDENCE_REQUIRED' | 'SEARCH_INC
 type Evidence = z.output<typeof evidence>
 type ToolContract = { name: string; inputSchema: ObjectJsonSchema; outputSchema: ObjectJsonSchema }
 type Specification = Pick<z.output<typeof proposed>, 'canonicalId'|'data'|'resources'|'qc'|'dependencies'> & {
-  goal: string
   tool: ToolContract
   sourceAccess: 'READ_ONLY'
   outputPolicy: 'NO_OVERWRITE'
@@ -96,6 +95,7 @@ interface ReviewBasis {
   schemaVersion: 1
   requestId: string
   capability: string
+  goal: string
   sessionId: string
   revision: string
   evidence: Evidence[]
@@ -121,6 +121,10 @@ function digest(value: unknown): string {
 /** Match a finding to the native model-facing declaration without evaluating the tool. */
 export function creationToolSchemaSha256(declaration: ReturnType<typeof projectToolSchema>): string {
   return digest(declaration)
+}
+
+function knownLicense(value: string | undefined): boolean {
+  return value !== undefined && !/^(?:unknown|unverified|noassertion|none)$/iu.test(value)
 }
 
 function parseContract(input: string): ObjectJsonSchema | undefined {
@@ -186,7 +190,7 @@ export default class GisAgentPluginCreation extends Service {
     }
     const result = this.evaluate(agent, toolSet, input, facts, evidenceById)
     const base = {
-      schemaVersion: 1 as const, requestId: input.requestId, capability: input.capability, sessionId: facts.sessionId,
+      schemaVersion: 1 as const, requestId: input.requestId, capability: input.capability, goal:input.goal, sessionId: facts.sessionId,
       evidence: [...evidenceById.values()].sort((a,b) => compare(a.id,b.id)),
       ...result,
     }
@@ -230,8 +234,8 @@ export default class GisAgentPluginCreation extends Service {
     if (!inputSchema || !outputSchema) blockers.push('CONTRACT_SCHEMA_INVALID')
     if ((spec.data.coordinates === 'image-pixels' && spec.data.unit !== 'pixel')
       || (spec.data.coordinates === 'not-applicable' && spec.data.unit !== 'none')) blockers.push('DATA_POLICY_INCOMPLETE')
-    if (!spec.data.sourceLicense || !spec.data.licenseEvidence || proofs.get(spec.data.licenseEvidence)?.kind !== 'data-license'
-      || spec.dependencies.some(dep => !dep.license || !dep.licenseEvidence
+    if (!knownLicense(spec.data.sourceLicense) || !spec.data.licenseEvidence || proofs.get(spec.data.licenseEvidence)?.kind !== 'data-license'
+      || spec.dependencies.some(dep => !knownLicense(dep.license) || !dep.licenseEvidence
         || proofs.get(dep.licenseEvidence)?.kind !== 'dependency-license')) blockers.push('LICENSE_EVIDENCE_REQUIRED')
     if (!qcChecks.slice(0,3).every(check => spec.qc.includes(check))) blockers.push('QUALITY_CHECKS_REQUIRED')
     if (spec.dependencies.some(dep => dep.kind === 'gis-plugin'
@@ -242,7 +246,7 @@ export default class GisAgentPluginCreation extends Service {
     return {
       status:'REVIEW_REQUIRED',
       specification:{
-        canonicalId:spec.canonicalId,goal:input.goal,
+        canonicalId:spec.canonicalId,
         tool:{name:spec.tool.name,inputSchema,outputSchema},
         data:spec.data,resources:spec.resources,qc:[...new Set(spec.qc)].sort(compare),
         dependencies:[...spec.dependencies].sort((a,b) => compare(a.identifier,b.identifier)),
