@@ -1,0 +1,4 @@
+- id: gis-ext-whitebox
+  name: '@deepseek-ai/dsh-gis-ext-whitebox'
+  entry: '@deepseek-ai/dsh-gis-ext-whitebox'
+  disabled: true

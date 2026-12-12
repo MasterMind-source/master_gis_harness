@@ -1,0 +1,10 @@
+version: 1
+scenario: gis-ext-whitebox
+profile: sdk-minimal
+composition: sdk-gis-ext-whitebox
+recording: authored
+platform: posix
+header:
+  class: sdk-gis-ext-whitebox
+  pin: true
+  systemPromptSource: sdk/minimal-image-compaction

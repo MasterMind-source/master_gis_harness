@@ -147,6 +147,7 @@ const SDK_ASSERTIONS: Readonly<Record<string, SdkAssertions>> = {
   'gis-ext-pdal': { expectedFinalResponse: 'PDAL_SESSION_OK' },
   'gis-ext-grass-gis': { expectedFinalResponse: 'GRASS_SESSION_OK' },
   'gis-ext-saga-gis': { expectedFinalResponse: 'SAGA_SESSION_OK' },
+  'gis-ext-whitebox': { expectedFinalResponse: 'WHITEBOX_SESSION_OK' },
   'gis-temporal-query': { expectedFinalResponse: 'TEMPORAL_SESSION_OK' },
   'gis-trajectory': { expectedFinalResponse: 'TRAJECTORY_SESSION_OK' },
   'gis-vector-overlay': { expectedFinalResponse: 'OVERLAY_SESSION_OK' },
@@ -1210,7 +1211,9 @@ describe('TypeScript SDK snapshots over the jsonrpc runtime', () => {
       (process.platform !== 'linux' || process.arch !== 'x64' || process.env.DSH_GIS_GRASS_BACKEND_READY !== '1')
     const needsSagaBackend = scenario.name === 'gis-ext-saga-gis' &&
       (process.platform !== 'linux' || process.arch !== 'x64' || process.env.DSH_GIS_SAGA_BACKEND_READY !== '1')
-    const scenarioTest = needsSagaBackend || needsGrassBackend || needsPdalBackend || needsPySAL || needsTimeCubeBackend || needsNetworkBackend || needsModelBackend || ['gis-temporal-query', 'gis-trajectory', 'gis-vector-overlay', 'gis-vector-topology'].includes(scenario.name) && process.platform !== 'linux'
+    const needsWhiteboxBackend = scenario.name === 'gis-ext-whitebox' &&
+      (process.platform !== 'linux' || process.arch !== 'x64' || process.env.DSH_GIS_WHITEBOX_BACKEND_READY !== '1')
+    const scenarioTest = needsWhiteboxBackend || needsSagaBackend || needsGrassBackend || needsPdalBackend || needsPySAL || needsTimeCubeBackend || needsNetworkBackend || needsModelBackend || ['gis-temporal-query', 'gis-trajectory', 'gis-vector-overlay', 'gis-vector-topology'].includes(scenario.name) && process.platform !== 'linux'
       ? it.skip
       : recording
       && (scenario.manifest.recording === 'authored' || scenario.manifest.sessionFormat !== undefined)
