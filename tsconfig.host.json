@@ -274,6 +274,7 @@
   ],
   "references": [
     { "path": "./packages/gis/ext-gdal-ogr" },
+    { "path": "./packages/gis/schema-clean" },
     { "path": "./packages/gis/raster-grid" },
     { "path": "./packages/gis/project-session" },
     { "path": "./packages/gis/data-preview/tsconfig.host.json" },
