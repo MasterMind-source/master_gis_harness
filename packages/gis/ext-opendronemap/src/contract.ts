@@ -6,6 +6,11 @@ const text = { type: 'string', required: true } as const
 export const parameters = {
   dataset_ref: { ...text, description: 'Operator-approved JPEG dataset ID for this Session workspace.' },
   output_name: { ...text, description: 'Unused name in the authorized Session runs directory.' },
+  expected_inputs: {
+    type: 'array',
+    description: 'Optional complete set of screened JPEG paths and lowercase SHA-256 digests to match against the approved dataset. Order does not matter.',
+    items: { type: 'object', additionalProperties: false, properties: { path: text, sha256: text } },
+  },
 } as const satisfies ParameterSchemaSpec
 export type InspectRequest = InferArgs<typeof parameters>
 

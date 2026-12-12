@@ -19,6 +19,8 @@ Each image is limited to 8 MiB and 24 million pixels. The whole dataset is limit
 
 The `dataset.json` inventory and `receipt.json` publish together below `runs/<output_name>/`. The receipt includes the input hashes, backend digest and output hash. Published records exclude EXIF and coordinates. When cancellation arrives during successful publication, the tool reports `OUTPUT_COMMITTED` with the receipt reference.
 
+Supply optional `expected_inputs` with the complete set of Session-relative JPEG paths and lowercase SHA-256 digests from screening. The order is immaterial. A mismatch returns `INPUT_SELECTION_MISMATCH` before reading images or creating outputs. The tool still reads only the approved files and records their verified hashes in the receipt.
+
 ## Model Experience
 
 ### ODM dataset inspection

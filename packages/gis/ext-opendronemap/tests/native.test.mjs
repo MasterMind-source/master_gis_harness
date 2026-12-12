@@ -111,7 +111,33 @@ test('packed ODM dataset inspection runs in native DSH with only the ODM plugin 
   assert.deepEqual(readdirSync(outside), [])
   mkdirSync(runs)
   await inspect(control)
-  await inspect(request('brighton', 'brighton'))
+  const brighton = o.registry.find(item => item.id === 'brighton').images
+  await inspect({ ...request('brighton', 'brighton'), expected_inputs: [...brighton].reverse() })
+  const captures = []
+  const spawnBeforeSelection = ctx.subprocess.spawn
+  ctx.subprocess.spawn = spec => {
+    captures.push(spec.argv[0])
+    return spawnBeforeSelection.call(ctx.subprocess, spec)
+  }
+  try {
+    await refuse('missing screened image', 'INPUT_SELECTION_MISMATCH', {
+      ...request('brighton'), expected_inputs: brighton.slice(1),
+    })
+    await refuse('duplicate screened image', 'INPUT_SELECTION_MISMATCH', {
+      ...request('brighton'), expected_inputs: [brighton[1], ...brighton.slice(1)],
+    })
+    await refuse('wrong screened path', 'INPUT_SELECTION_MISMATCH', {
+      ...request('brighton'), expected_inputs: [{ ...brighton[0], path: 'assets/overview.jpg' }, ...brighton.slice(1)],
+    })
+    await refuse('wrong revision', 'INPUT_SELECTION_MISMATCH', {
+      ...request('brighton'), expected_inputs: [{ ...brighton[0], sha256: '0'.repeat(64) }, ...brighton.slice(1)],
+    })
+    await refuse('unapproved dataset with a screened set', 'PATH_DENIED', {
+      ...request('unknown'), expected_inputs: brighton,
+    })
+    assert.deepEqual(captures, [])
+    assert.deepEqual(readdirSync(runs).sort(), ['brighton', 'control'])
+  } finally { ctx.subprocess.spawn = spawnBeforeSelection }
 
   for (const [kind, code] of Object.entries({
     corrupt: 'UNSUPPORTED_IMAGE', oversize: 'LIMIT_EXCEEDED', 'bad-hash': 'INPUT_CHANGED', linked: 'PATH_DENIED',
