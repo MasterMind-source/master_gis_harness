@@ -1,0 +1,4 @@
+- id: gis-agent-context
+  name: '@deepseek-ai/dsh-gis-agent-context'
+  entry: '@deepseek-ai/dsh-gis-agent-context'
+  disabled: true
