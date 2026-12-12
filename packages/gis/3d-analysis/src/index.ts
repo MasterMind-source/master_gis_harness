@@ -1,0 +1,72 @@
+import type { Context } from '@deepseek-ai/cordis'
+import type {} from '@deepseek-ai/dsh-session'
+import type {} from '@deepseek-ai/dsh-subprocess'
+import type {} from '@deepseek-ai/dsh-sandbox-policy'
+import { defineTool } from '@deepseek-ai/dsh-tools'
+import schema from '@deepseek-ai/schemastery'
+import { output, parameters, pluginId, toolName } from './contract.ts'
+import { DistanceRunner } from './runner.ts'
+
+/** Trusted document identity and point registration. */
+export interface Dataset {
+  id: string
+  path: string
+  revision: string
+  objectId: string
+  frameRef: string
+  source: string
+}
+
+/** An operator-approved local XYZ frame. Its horizontal and vertical units are metres. */
+export interface Frame {
+  id: string
+  verticalReference: string
+  source: string
+}
+
+/** Deployment configuration for the currently authorized workspace and fixed worker. */
+export interface Config {
+  workspaceRoot: string
+  runtimeRoot: string
+  datasets: Dataset[]
+  frames: Frame[]
+  timeoutMs: number
+}
+
+export const name = pluginId
+export const inject = ['tools', 'sessions', 'subprocess', 'sandboxPolicy']
+
+export const Config: schema<Config> = schema.object({
+  workspaceRoot: schema.string().required(),
+  runtimeRoot: schema.string().required(),
+  datasets: schema.array(schema.object({
+    id: schema.string().required(), path: schema.string().required(), revision: schema.string().required(),
+    objectId: schema.string().required(), frameRef: schema.string().required(), source: schema.string().required(),
+  })).required(),
+  frames: schema.array(schema.object({
+    id: schema.string().required(), verticalReference: schema.string().required(), source: schema.string().required(),
+  })).required(),
+  timeoutMs: schema.number().step(1).min(500).max(10_000).default(5000),
+})
+
+/** Mount the single SFCGAL capability after the isolated worker passes its startup probe. */
+export async function apply(ctx: Context, config: Config): Promise<void> {
+  const runner = new DistanceRunner(ctx, config)
+  await runner.preflight()
+  const tool = defineTool({
+    name: toolName,
+    description: 'Measure 3D Euclidean distance between two registered Point Z WKT objects in the same local metric frame.',
+    parameters,
+    output: {
+      schema: output,
+      render: (_args, value) => [{ type: 'text', text: JSON.stringify({
+        distance_m: value.result.distance_m, qc: value.qc, artifact_ref: value.output_artifact_ref,
+      }) }],
+    },
+    execute: (args, execution) => runner.execute(args, execution),
+  })
+  ctx.effect(() => {
+    const unregister = ctx.tools.register(tool)
+    return async () => { unregister(); await runner.dispose() }
+  })
+}

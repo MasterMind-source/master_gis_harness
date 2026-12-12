@@ -1,0 +1,4 @@
+- id: gis-3d-analysis
+  name: '@deepseek-ai/dsh-gis-3d-analysis'
+  entry: '@deepseek-ai/dsh-gis-3d-analysis'
+  disabled: true
