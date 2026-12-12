@@ -1,0 +1,34 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/gis/time-cube/README.md
+/:
+  en: 98114709e9638cea
+  zh: cc3f3dbf214832d9
+/deepseek-ai-dsh-gis-time-cube:
+  en: 23f3242ee8b2a83a
+  zh: 084894d09b41e72b
+/deepseek-ai-dsh-gis-time-cube/register-observations-and-choose-time-bins:
+  en: 51a3f922bdf518dd
+  zh: 030bc5f0febeb01f
+/deepseek-ai-dsh-gis-time-cube/read-the-result:
+  en: d876001f66d18a9d
+  zh: 4d375cf5437c942e
+/deepseek-ai-dsh-gis-time-cube/model-experience:
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/deepseek-ai-dsh-gis-time-cube/model-experience/aligned-raster-aggregation:
+  en: bf75557080726c47
+  zh: 44621b9a48120c65
+/deepseek-ai-dsh-gis-time-cube/model-experience/aligned-raster-aggregation/what-the-model-sees:
+  en: df520fa398d8cf55
+  zh: 67d06003447b95fa
+/deepseek-ai-dsh-gis-time-cube/model-experience/aligned-raster-aggregation/token-effect:
+  en: 48aea2f94ab974ba
+  zh: 33615bdbc4b0ff58
+/deepseek-ai-dsh-gis-time-cube/model-experience/aligned-raster-aggregation/kv-cache-effect:
+  en: 476c2fd2d01642f5
+  zh: 2791040264ef7c4c
+/deepseek-ai-dsh-gis-time-cube/known-limitations-and-deferred-work:
+  en: c25dbb50cf747a5c
+  zh: d61543cd4f1067ff

@@ -1,0 +1,22 @@
+- id: session-log-deepseek
+  config:
+    enabled: false
+- insert:
+    - id: gis-time-cube
+      name: '../../../packages/gis/time-cube/lib/index.js'
+      config:
+        workspaceRoot: !!js process.cwd()
+        backendRoot: !!js process.env.DSH_GIS_CUBE_BACKEND_DIR
+        assets:
+          - id: control-end
+            path: control-end.tif
+            band: 1
+            acquiredAt: "2024-01-02T00:00:00Z"
+            qaId: control-end-qa
+            variable: sea_surface_temperature
+            unit: degree_Celsius
+            measurementKind: intensive
+        masks:
+          - id: control-end-qa
+            path: control-end-qa.tif
+            rule: control_binary
