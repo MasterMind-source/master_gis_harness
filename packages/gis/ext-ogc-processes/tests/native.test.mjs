@@ -136,7 +136,7 @@ test('the published client runs the approved subset in a standalone native Sessi
     ['approved_raster_subset_v1',{profileRef:'generic'}],
     ['SCHEMA_DRIFT',{schemaRevision:'unknown'}],
     ['SCHEMA_DRIFT',{inputs:{...model.inputs,assetRef:'other'}}],
-    ['INVALID_ARGUMENT',{inputs:{...model.inputs,href:'https://example.invalid/file'}}],
+    ['inputs.href',{inputs:{...model.inputs,href:'https://example.invalid/file'}}],
     ['INVALID_ARGUMENT',{inputs:{...model.inputs,bbox:[-78.75,35.76,-78.75,35.79]}}],
     ['INVALID_ARGUMENT',{outputDir:'../other'}],
     ['INVALID_ARGUMENT',{origin:'https://example.invalid'}],
