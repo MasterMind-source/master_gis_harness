@@ -1,0 +1,4 @@
+- id: gis-photo-camera
+  name: '@deepseek-ai/dsh-gis-photo-camera'
+  entry: '@deepseek-ai/dsh-gis-photo-camera'
+  disabled: true
