@@ -1,0 +1,34 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/gis/3d-conversion/README.md
+/:
+  en: d34031ce753747d0
+  zh: 4b6b2dcc9c4846bd
+/deepseek-ai-dsh-gis-3d-conversion:
+  en: 6dce0ae92acb0ff3
+  zh: 0a3fbf5e1ebc4142
+/deepseek-ai-dsh-gis-3d-conversion/register-a-mesh-and-frame:
+  en: 613c375ffd06dc8d
+  zh: b6edcc8b36159e96
+/deepseek-ai-dsh-gis-3d-conversion/convert-and-read-the-package:
+  en: ac25888c862c3c15
+  zh: 5cf4fd54e15dbb55
+/deepseek-ai-dsh-gis-3d-conversion/model-experience:
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/deepseek-ai-dsh-gis-3d-conversion/model-experience/static-3d-model-conversion:
+  en: ae37190e67fdaa88
+  zh: 06af7d38c64073e2
+/deepseek-ai-dsh-gis-3d-conversion/model-experience/static-3d-model-conversion/what-the-model-sees:
+  en: 5354f19c33ec4d94
+  zh: 18c176d896878d2d
+/deepseek-ai-dsh-gis-3d-conversion/model-experience/static-3d-model-conversion/token-effect:
+  en: 73173f5b58d07104
+  zh: ff4df3a78cd8f97f
+/deepseek-ai-dsh-gis-3d-conversion/model-experience/static-3d-model-conversion/kv-cache-effect:
+  en: 74f789f9a3d1bbb3
+  zh: 5e3b346791a1e1c7
+/deepseek-ai-dsh-gis-3d-conversion/known-limitations-and-deferred-work:
+  en: 049537e8511236e3
+  zh: 1aa591e0917a7f7d

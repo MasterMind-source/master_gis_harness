@@ -1,0 +1,50 @@
+{
+  "schema_id": "three_d_model",
+  "schema_version": 1,
+  "byte_order": "little",
+  "geometry_role": "triangle_surface",
+  "format_pairs": [
+    [
+      "ply_triangle",
+      "three_d_model_1"
+    ],
+    [
+      "three_d_model_1",
+      "ply_triangle"
+    ]
+  ],
+  "geometry": {
+    "file": "geometry.bin",
+    "vertices": {
+      "components": 3,
+      "component_type": "float64",
+      "stride_bytes": 24,
+      "order": "XYZ"
+    },
+    "triangles": {
+      "components": 3,
+      "component_type": "uint32",
+      "stride_bytes": 12,
+      "index_base": 0
+    },
+    "layout_order": [
+      "vertices",
+      "triangles"
+    ]
+  },
+  "required_files": [
+    "model.json",
+    "geometry.bin",
+    "mapping.json",
+    "losses.json",
+    "qc.json",
+    "receipt.json"
+  ],
+  "frame_kinds": [
+    "LOCAL_UNREFERENCED",
+    "PROJECTED_ANCHORED"
+  ],
+  "matrix_convention": "row_major_column_vector",
+  "revision": "sha256_of_model_json_bytes",
+  "storage": "one_indexed_triangle_object"
+}

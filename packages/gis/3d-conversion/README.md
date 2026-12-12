@@ -1,0 +1,42 @@
+---
+description: "Convert ASCII PLY triangle meshes and versioned 3D model packages."
+kind: "package-reference"
+---
+
+# @deepseek-ai/dsh-gis-3d-conversion
+
+English | [中文](README.zh.md)
+
+This optional Host plugin uses the Assimp, CPython, GDAL and PROJ builds in the release's `lib/backend-profile.json`. The pinned Fedora 43 x86-64 Assimp RPM is `6.0.4-1.fc43`. The Host verifies the executable and library hashes. It runs the codec through the native local subprocess service with a read-only input snapshot and no network access. GIS plugin dependencies are zero.
+
+## Register a mesh and frame
+
+Register a workspace-relative PLY or `model.json` path with an approved asset ID, object ID, frame ID and SHA-256 revision. A PLY revision hashes the file, and a model revision hashes `model.json`. The reader checks the package members against their recorded identities. Create a real `runs` directory in the writable Session workspace, then give a fresh directory name as `output_dir`.
+
+Use an explicitly right-handed XYZ frame with Y or Z up and units of metres or millimetres. A `LOCAL_UNREFERENCED` frame has no geographic coordinates or height reference. A `PROJECTED_ANCHORED` frame requires an approved two-axis, metre-based projected EPSG CRS, an easting/northing/height origin and a documented local height reference. The package records the full horizontal WKT and a row-major matrix acting on column vectors. Z-up maps XYZ to east, north and height. Y-up maps X, −Z and Y to east, north and height. Format conversion preserves the source coordinates and this frame.
+
+## Convert and read the package
+
+`three_d.convert` converts one ASCII PLY 1.0 triangle object to `three_d_model/1` or exports a registered package to ASCII PLY. The accepted PLY fields are XYZ (`float` or `double`), ordered optional `confidence` and `intensity` floats, triangle indices and safe header notes. Resource references, point clouds, nontriangular faces and other attributes are refused. Only `reject_loss` is enabled. The host validates the complete mesh and the Assimp readback against the requested coordinate error in metres.
+
+The complete delivery includes `model.json`, `geometry.bin`, `mapping.json`, `losses.json`, `qc.json` and `receipt.json`. Little-endian Float64 XYZ values precede Uint32 zero-based triangle triples. The model identifies object and byte spans, geometry and mapping hashes, and frame. PLY export adds `mesh.ply` and keeps the coordinate and object sidecars. Use the complete delivery for geographic placement. The Host reads all coordinates and triangles back, verifies file hashes and publishes the directory atomically. The release exports the descriptor as `@deepseek-ai/dsh-gis-3d-conversion/model-contract.json`.
+
+## Model Experience
+
+### Static 3D model conversion
+
+#### What the model sees
+
+The tool schema, output package path, object and geometry counts, revision, coordinate discrepancy and limitations.
+
+#### Token effect
+
+The tool output is bounded. Coordinates, per-vertex properties and indices are stored in the delivery files.
+
+#### KV Cache effect
+
+The enabled tool schema joins the request's tool set. Results enter normal tool history.
+
+## Known Limitations and Deferred Work
+
+The first release supports format conversion for this PLY profile. OBJ, GLB, CityJSON, frame changes, CRS and vertical datum transformations, repair and declared losses require separate acceptance. Successful geometry readback leaves scientific and solid validity `UNVERIFIED`. Set `DSH_GIS_MODEL_BACKEND_READY=1` on the pinned runtime to enable the keyless replay. [SDK replay](../../../snapshots/sdk/gis-3d-conversion/snapshot.yml)

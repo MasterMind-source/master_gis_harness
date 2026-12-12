@@ -1,0 +1,22 @@
+- id: session-log-deepseek
+  config:
+    enabled: false
+- insert:
+    - id: gis-3d-conversion
+      name: '../../../packages/gis/3d-conversion/lib/index.js'
+      config:
+        workspaceRoot: !!js process.cwd()
+        frames:
+          - id: bunny-local
+            kind: LOCAL_UNREFERENCED
+            upAxis: Y
+            lengthUnit: m
+            source: Project-authored validation control
+        datasets:
+          - id: resource
+            path: resource.ply
+            format: ply_triangle
+            revision: 9eae13e1685aed9a00fb60c626d5d4071064e1cde661ceb85908d791e3246954
+            frameRef: bunny-local
+            objectId: resource
+            sourceNote: Project-authored validation control
