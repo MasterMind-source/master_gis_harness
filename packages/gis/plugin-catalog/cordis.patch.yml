@@ -1,0 +1,4 @@
+- id: gis-plugin-catalog
+  name: '@deepseek-ai/dsh-gis-plugin-catalog'
+  entry: '@deepseek-ai/dsh-gis-plugin-catalog'
+  disabled: true
