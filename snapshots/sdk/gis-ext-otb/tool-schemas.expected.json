@@ -18,7 +18,7 @@
     },
     {
       "name": "gis_ext_otb.run",
-      "description": "Measure the maximum minus minimum in each full 3- or 5-cell rectangular neighborhood of an approved GeoTIFF. Mask incomplete windows and write a same-grid GeoTIFF and receipt.",
+      "description": "Extract Sobel edge magnitude from an approved GeoTIFF using its first band. Mask incomplete 3-by-3 neighborhoods and write a same-grid GeoTIFF and receipt.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -34,20 +34,12 @@
             "type": "string",
             "description": "Unused directory name under the Session runs directory."
           },
-          "filterX": {
+          "memoryMb": {
             "type": "integer",
-            "description": "Window width in cells.",
+            "description": "OTB streaming RAM budget in MiB.",
             "enum": [
-              3,
-              5
-            ]
-          },
-          "filterY": {
-            "type": "integer",
-            "description": "Window height in cells.",
-            "enum": [
-              3,
-              5
+              32,
+              64
             ]
           },
           "nodataPolicy": {
@@ -59,8 +51,7 @@
           "applicationId",
           "input",
           "outputDir",
-          "filterX",
-          "filterY",
+          "memoryMb",
           "nodataPolicy"
         ]
       }
