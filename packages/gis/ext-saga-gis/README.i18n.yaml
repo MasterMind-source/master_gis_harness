@@ -1,0 +1,34 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/gis/ext-saga-gis/README.md
+/:
+  en: 366210cfc838dcbb
+  zh: 77769f7dbe12db18
+/deepseek-ai-dsh-gis-ext-saga-gis:
+  en: f8165f58505f4eb5
+  zh: 9bf861acc5b37991
+/deepseek-ai-dsh-gis-ext-saga-gis/configure-the-runtime:
+  en: b36e1c279fa3b2a9
+  zh: cfe3a8ebdb82fc79
+/deepseek-ai-dsh-gis-ext-saga-gis/smooth-and-read-a-geotiff:
+  en: 2f97ab406550de3f
+  zh: 8c4bf23b01c1d4ed
+/deepseek-ai-dsh-gis-ext-saga-gis/model-experience:
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/deepseek-ai-dsh-gis-ext-saga-gis/model-experience/circular-mean:
+  en: 99a3868780fce47c
+  zh: 2e05b6b91d539470
+/deepseek-ai-dsh-gis-ext-saga-gis/model-experience/circular-mean/what-the-model-sees:
+  en: a5fa64ec24ff7571
+  zh: 426626273f87d2db
+/deepseek-ai-dsh-gis-ext-saga-gis/model-experience/circular-mean/token-effect:
+  en: 50a757f0e66a32f8
+  zh: 6b5ad4aca0c5d493
+/deepseek-ai-dsh-gis-ext-saga-gis/model-experience/circular-mean/kv-cache-effect:
+  en: c1642c51fdfdd89c
+  zh: c7f7e1130c09f24b
+/deepseek-ai-dsh-gis-ext-saga-gis/known-limitations-and-deferred-work:
+  en: 530d7d78a3fcc8cf
+  zh: 1ef4540cde71c6a4
