@@ -146,6 +146,13 @@ test('published network.build builds a native graph from real Manhattan roads', 
   assert.equal(fixture.qc.self_loop_arcs, 1)
   assert.equal(fixture.qc.closed_parts, 1)
   assert(fixture.qc.strong_components > fixture.qc.weak_components)
+  const metricSpeed = await value({ ...control, input: 'control_mps.gpkg', outputDir: 'control-mps',
+    cost: { ...time, speedUnit: 'm/s' } })
+  assert.equal(metricSpeed.manifest.files.graph.sha256, fixture.manifest.files.graph.sha256)
+  const unsnapped = await value({ ...control, input: 'near.gpkg', outputDir: 'near-separated',
+    topology: { ...base.topology, coordinatePrecisionM: 0.0001 } })
+  assert.equal(unsnapped.manifest.counts.weak_components, 2)
+  assert.equal(unsnapped.manifest.counts.nodes, 4)
   const invalid = { ...control, outputDir: 'refused' }
   const negative = [
     ['AMBIGUOUS_TOPOLOGY', 'crossing'], ['AMBIGUOUS_TOPOLOGY', 'touch'], ['AMBIGUOUS_TOPOLOGY', 'overlap'],

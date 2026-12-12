@@ -1,0 +1,21 @@
+- id: session-log-deepseek
+  config:
+    enabled: false
+- insert:
+    - id: gis-network-build
+      name: '../../../packages/gis/network-build/lib/index.js'
+      config:
+        workspaceRoot: !!js process.cwd()
+        backendRoot: !!js process.env.DSH_GIS_NETWORK_BACKEND_DIR
+        datasets:
+          - path: crossing.gpkg
+            layer: roads
+            idField: source_id
+            levelField: road_level
+            directionField: travel_dir
+            bridgeField: bridge
+            tunnelField: tunnel
+            licenseRef: Project-authored synthetic control
+            acquiredAt: "2026-12-12T00:00:00Z"
+            sourceUrl: synthetic:network-build-acceptance
+            turnsStatus: EXPLICIT_NONE_DECLARED

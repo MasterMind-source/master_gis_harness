@@ -60,6 +60,7 @@ from qgis.core import Qgis, QgsApplication, QgsFeature, QgsGeometry, QgsPointXY,
 
 gdal.UseExceptions()
 ogr.UseExceptions()
+osr.UseExceptions()
 
 
 def version():
@@ -333,9 +334,18 @@ def read_graph(path, tables, crs):
     storage = gdal.OpenEx(str(path), gdal.OF_VECTOR | gdal.OF_READONLY, allowed_drivers=["GPKG"])
     if storage is None or {layer.GetName() for layer in storage} != set(tables):
         raise Refusal("QC_FAILED")
+    field_types = {"integer": ogr.OFTInteger, "real": ogr.OFTReal, "text": ogr.OFTString}
+    geometry_types = {"Point": ogr.wkbPoint, "LineString": ogr.wkbLineString, None: ogr.wkbNone}
     for name, expected in tables.items():
         layer = storage.GetLayerByName(name)
         spec = CONTRACT["tables"][name]
+        definition = layer.GetLayerDefn()
+        types = {field.GetName(): field.GetType() for field in
+                 (definition.GetFieldDefn(i) for i in range(definition.GetFieldCount()))}
+        if types != {key: field_types[value] for key, value in spec["fields"].items()}:
+            raise Refusal("QC_FAILED")
+        if layer.GetGeomType() != geometry_types[spec["geometry"]]:
+            raise Refusal("QC_FAILED")
         if spec["geometry"] and normalized_crs(layer)[1] != crs:
             raise Refusal("QC_FAILED")
         if layer.GetFeatureCount() != len(expected):
