@@ -32,6 +32,7 @@
           },
           "region": {
             "type": "object",
+            "additionalProperties": false,
             "properties": {
               "crs": {
                 "type": "string",
@@ -64,8 +65,7 @@
               "north",
               "rows",
               "cols"
-            ],
-            "additionalProperties": false
+            ]
           },
           "outputDir": {
             "type": "string",
