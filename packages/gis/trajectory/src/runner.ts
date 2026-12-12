@@ -279,8 +279,12 @@ export class TrajectoryRunner {
       this.unknownExit=true
       fail('RESULT_STATE_UNKNOWN')
     } finally {
-      if (staged && !this.unknownExit) await rm(staged,{recursive:true,force:true})
-      await root.close()
+      if (staged && !this.unknownExit) await rm(staged,{recursive:true,force:true}).catch(error=>{
+        this.ctx.logger.warn('trajectory.prepare could not remove its workspace staging directory',error)
+      })
+      await root.close().catch(error=>{
+        this.ctx.logger.warn('trajectory.prepare could not close its workspace descriptor',error)
+      })
     }
   }
 

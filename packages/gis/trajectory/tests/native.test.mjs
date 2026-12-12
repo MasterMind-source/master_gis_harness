@@ -161,6 +161,7 @@ test('published prepare tool operates on a real projected track and preserves ev
   await refuse('CRS_UNSUPPORTED',{input_ref:'unprojected'})
   await refuse('CRS_UNSUPPORTED',{input_ref:'outside-bounds'})
   await refuse('GEOMETRY_INVALID',{input_ref:'point-z'})
+  await refuse('BUDGET_EXCEEDED',{input_ref:'row-budget'})
   await refuse('FIELD_NOT_ALLOWED',{fields:{...columns,observed_at:'row_id'}})
   await refuse('UNAUTHORIZED_DATASET',{input_ref:'../external.gpkg'})
   await refuse('UNAUTHORIZED_DATASET',{input_ref:'alias'})
@@ -174,7 +175,7 @@ test('published prepare tool operates on a real projected track and preserves ev
   await refuse('INPUT_CHANGED')
   unlinkSync(source+'-wal')
   checks.push('invalid source IDs, frozen and outside Sessions, unavailable fields and symlink refused',
-    'bad times, row and timestamp conflicts, degree CRS, 3D and out-of-region points refused',
+    'bad times, row and timestamp conflicts, degree CRS, 3D, out-of-region points and excess rows refused',
     'existing output and active database sidecars refused')
 
   const spawn=ctx.subprocess.spawn.bind(ctx.subprocess)

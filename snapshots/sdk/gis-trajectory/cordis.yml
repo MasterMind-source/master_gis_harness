@@ -1,10 +1,6 @@
 - id: session-log-deepseek
   config:
     enabled: false
-- id: sandbox-policy
-  config:
-    workspaceRoot: !!js process.cwd()
-    mode: workspace-write
 - insert:
     - id: gis-trajectory
       name: '../../../packages/gis/trajectory/lib/index.js'
