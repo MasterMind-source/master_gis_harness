@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import { Service, type Context } from '@deepseek-ai/cordis'
 import type { FsTarget } from '@deepseek-ai/dsh-fs'
 import type { Session } from '@deepseek-ai/dsh-session'
-import { z } from 'zod'
+import z from '@deepseek-ai/schemastery'
 import type {
   ContextAuthorize, ContextCandidate, ContextFieldResult, ContextGap, ContextItem, ContextRequest, ContextSnapshot,
 } from './types.ts'
@@ -49,8 +49,9 @@ function validate(request: ContextRequest, config: Config): void {
     || !Number.isSafeInteger(maxBytes) || maxBytes < 1 || maxBytes > config.maxBytes) {
     throw inputError('reference, item or byte budget exceeds the configured range')
   }
-  if (taskFacets.length > 32 || taskFacets.some(facet => facet.length > 128)) {
-    throw inputError('task facets exceed the metadata limit')
+  if (taskFacets.length > 32 || taskFacets.some(facet => facet.length > 128)
+    || request.requiredFields.length > 11 || (request.optionalFields?.length ?? 0) > 11) {
+    throw inputError('task facets or fields exceed the metadata limit')
   }
   const ids = new Set<string>()
   for (const ref of candidates) {
@@ -107,9 +108,9 @@ export default class GisAgentContext extends Service {
   private readonly ended = new AbortController()
 
   static Config: z<Config> = z.object({
-    maxReferences: z.number().int().min(1).max(128).default(32),
-    maxBytes: z.number().int().min(1).max(1_048_576).default(32_768),
-    timeoutMs: z.number().int().min(1).max(60_000).default(5_000),
+    maxReferences: z.number().step(1).min(1).max(128).default(32),
+    maxBytes: z.number().step(1).min(1).max(1_048_576).default(32_768),
+    timeoutMs: z.number().step(1).min(1).max(60_000).default(5_000),
   })
 
   /**
@@ -198,6 +199,7 @@ export default class GisAgentContext extends Service {
     const fs = this.ctx.fs
     const rootPath = fs.processPath(root)
     const { relativePath, expectedVersion } = candidate
+    const expected = expectedVersion === undefined ? {} : { expectedVersion }
     const target = await fs.resolve(relativePath, { cwd: rootPath, signal })
     const rootLocation = fileLocation(fs, root).replace(/\/$/u, '')
     if (!fs.contains(root, target) || fileLocation(fs, target) !== `${rootLocation}/${relativePath}`) {
@@ -205,13 +207,13 @@ export default class GisAgentContext extends Service {
     }
     const entry = await fs.lstat(relativePath, { cwd: rootPath }, signal)
     if (entry?.type === 'symlink') return undefined
-    if (entry?.type !== 'file') return { expectedVersion, freshness: 'STALE' }
+    if (entry?.type !== 'file') return { ...expected, freshness: 'STALE' }
     const info = await fs.stat(target, signal)
     if (info?.type !== 'file' || entry.version !== info.version) {
-      return { expectedVersion, freshness: 'STALE' }
+      return { ...expected, freshness: 'STALE' }
     }
     const freshness = expectedVersion === undefined ? 'UNKNOWN' : expectedVersion === info.version ? 'CURRENT' : 'STALE'
-    return { expectedVersion, version: info.version, bytes: info.size, freshness }
+    return { ...expected, version: info.version, ...(info.size === undefined ? {} : { bytes: info.size }), freshness }
   }
 
   private pack(

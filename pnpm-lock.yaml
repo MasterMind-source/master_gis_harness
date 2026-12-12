@@ -12326,9 +12326,9 @@ importers:
 
   packages/gis/agent-context:
     dependencies:
-      zod:
-        specifier: 4.4.3
-        version: 4.4.3
+      '@deepseek-ai/schemastery':
+        specifier: workspace:~
+        version: link:../../../vendor/schemastery
     devDependencies:
       '@deepseek-ai/cordis':
         specifier: workspace:~

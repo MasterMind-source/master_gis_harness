@@ -26,7 +26,7 @@
     "README.i18n.yaml"
   ],
   "dependencies": {
-    "zod": "4.4.3"
+    "@deepseek-ai/schemastery": "workspace:~"
   },
   "peerDependencies": {
     "@deepseek-ai/cordis": "workspace:~",
