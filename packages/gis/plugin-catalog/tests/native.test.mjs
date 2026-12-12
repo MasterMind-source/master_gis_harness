@@ -98,7 +98,9 @@ test('packaged catalog is independent, paginated, current and scoped', async t =
     assert.notEqual((await service.listCatalog({text:'gis-photo-camera'})).snapshotId,disabled.snapshotId)
     await assert.rejects(service.listCatalog({limit:100,cursor:first.nextCursor}),{message:'STALE_CURSOR'})
     const key = {}
-    const scope = createScope(ctx, key)
+    let scope
+    await ctx.plugin(Object.assign(inner => { scope = createScope(inner, key) }, {inject:['tools']}))
+    assert(scope)
     t.after(() => scope.dispose())
     const restore = scope.ctx.tools.restrict({deny:[photoTool]})
     assert.deepEqual((await service.getCatalogEntry('gis-photo-camera',{scope:key})).tools,[{name:photoTool,visibility:'hidden'}])
