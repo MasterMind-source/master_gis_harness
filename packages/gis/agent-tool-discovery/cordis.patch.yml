@@ -1,0 +1,4 @@
+- id: gis-agent-tool-discovery
+  name: '@deepseek-ai/dsh-gis-agent-tool-discovery'
+  entry: '@deepseek-ai/dsh-gis-agent-tool-discovery'
+  disabled: true

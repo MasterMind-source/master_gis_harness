@@ -1,0 +1,193 @@
+/** Read-only GIS candidate selection over the native Agent and step tool registries. */
+import { Service, type Context } from '@deepseek-ai/cordis'
+import type { Agent } from '@deepseek-ai/dsh-agent'
+import { projectToolSchema, type ResolvedToolSet, type ToolDefinition } from '@deepseek-ai/dsh-tools'
+import schema from '@deepseek-ai/schemastery'
+import { createHash, createHmac, randomBytes, randomUUID } from 'node:crypto'
+
+const toolName = /^[a-zA-Z][a-zA-Z0-9_.:-]{0,127}$/u
+const facet = /^[a-z][a-z0-9-]{0,39}$/u
+const hash = /^[a-f0-9]{64}$/u
+const inputField = /^[a-zA-Z_][a-zA-Z0-9_-]{0,63}$/u
+const compare = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0
+
+/** Operator-supplied labels pinned to an exact native declaration. */
+export interface ToolLabel {
+  name: string
+  schemaSha256: string
+  domain: string
+  capability: string
+  inputKind: string
+  outputKind: string
+}
+
+export interface Config {
+  labels: ToolLabel[]
+}
+
+/** An exact-facet search, with an optional name fragment and revalidation against a prior result. */
+export interface DiscoveryRequest {
+  text?: string
+  domain?: string
+  capability?: string
+  inputKind?: string
+  outputKind?: string
+  inputFields?: readonly string[]
+  limit?: number
+  expectedSnapshotRef?: string
+}
+
+export interface DiscoveryCandidate extends ToolLabel {
+  stepAdmission: 'ADMITTED'
+  owner: null
+  executable: 'UNKNOWN'
+}
+
+/** A bounded view of approved declarations. A gap applies only to this step and its labels. */
+export interface DiscoveryResult {
+  schemaVersion: 1
+  snapshotRef: string
+  status: 'MATCHES' | 'NO_ADMITTED_MATCH'
+  candidates: DiscoveryCandidate[]
+  truncated: boolean
+}
+
+type Code = 'INVALID_CONFIG' | 'INVALID_QUERY' | 'SCOPE_REQUIRED' | 'STEP_REQUIRED'
+  | 'STALE_SNAPSHOT' | 'DISCOVERY_UNAVAILABLE'
+
+/** A discovery request that did not produce a snapshot. */
+export class DiscoveryError extends Error {
+  constructor(readonly code: Code) {
+    super(code)
+    this.name = 'DiscoveryError'
+  }
+}
+
+function stableJson(value: unknown): string {
+  return JSON.stringify(value, (_key, item) => {
+    if (item === null || typeof item !== 'object' || Array.isArray(item)) return item
+    return Object.fromEntries(Object.entries(item).sort(([a], [b]) => compare(a, b)))
+  })
+}
+
+/** Hash a native ToolSchema declaration with sorted object keys and original array order. */
+export function toolSchemaSha256(declaration: ReturnType<typeof projectToolSchema>): string {
+  return createHash('sha256').update(stableJson(declaration)).digest('hex')
+}
+
+function checkLabel(label: ToolLabel): boolean {
+  return toolName.test(label.name) && hash.test(label.schemaSha256)
+    && [label.domain, label.capability, label.inputKind, label.outputKind].every(value => facet.test(value))
+}
+
+function inspectQuery(request: DiscoveryRequest) {
+  const fields = request.inputFields ?? []
+  const limit = request.limit ?? 10
+  const text = request.text?.trim().toLowerCase() ?? ''
+  const facets = [request.domain, request.capability, request.inputKind, request.outputKind]
+  if ((request.text !== undefined && (!text || request.text.length > 128))
+    || facets.some(value => value !== undefined && !facet.test(value))
+    || !Number.isInteger(limit) || limit < 1 || limit > 20
+    || fields.length > 8 || fields.some(field => !inputField.test(field))
+    || (request.expectedSnapshotRef !== undefined && !hash.test(request.expectedSnapshotRef))) {
+    throw new DiscoveryError('INVALID_QUERY')
+  }
+  return {limit, text, fields}
+}
+
+function score(name: string, text: string) {
+  if (!text) return 0
+  const folded = name.toLowerCase()
+  if (folded === text) return 2
+  return folded.startsWith(text) ? 1 : 0
+}
+
+declare module '@deepseek-ai/cordis' {
+  interface Context {
+    /** Trusted Host consumer of GIS labels and current Agent step admission. */
+    gisAgentToolDiscovery: GisAgentToolDiscovery
+  }
+}
+
+/** Select approved declarations without running tools or resolving their activation conditions. */
+export default class GisAgentToolDiscovery extends Service {
+  static inject = ['agents', 'tools']
+  static Config: schema<Config> = schema.object({
+    labels: schema.array(schema.object({
+      name: schema.string().required(), schemaSha256: schema.string().required(),
+      domain: schema.string().required(), capability: schema.string().required(),
+      inputKind: schema.string().required(), outputKind: schema.string().required(),
+    })).default([]),
+  })
+
+  private readonly labels: ReadonlyMap<string, ToolLabel>
+  private readonly signingKey = randomBytes(32)
+  private readonly nativeRefs = new WeakMap<object, string>()
+  private closed = false
+
+  /** @param ctx - Loader-owned context. @param config - attestations for approved native declarations. */
+  constructor(ctx: Context, config: Config) {
+    super(ctx, 'gisAgentToolDiscovery')
+    if (config.labels.length > 128 || config.labels.some(label => !checkLabel(label))
+      || new Set(config.labels.map(label => label.name)).size !== config.labels.length) {
+      throw new DiscoveryError('INVALID_CONFIG')
+    }
+    this.labels = new Map(config.labels.map(label => [label.name, Object.freeze({ ...label })]))
+    ctx.effect(() => () => { this.closed = true }, 'close GIS discovery reads on disposal')
+  }
+
+  private identity(native: object): string {
+    const saved = this.nativeRefs.get(native)
+    if (saved !== undefined) return saved
+    const fresh = randomUUID()
+    this.nativeRefs.set(native, fresh)
+    return fresh
+  }
+
+  /**
+   * Compare only the live, admitted definitions in a genuine Agent's step.
+   * @param agent - exact live Agent, held by the trusted Host caller.
+   * @param toolSet - native admission captured for this step. Omission rejects before reading names.
+   * @param request - exact filters, bounds and optional revalidation reference.
+   * @param signal - caller cancellation, propagated without publishing a result.
+   * @returns candidates or a gap in the authorized, labelled view. This view grants no dispatch permission.
+   */
+  discover(agent: Agent, toolSet: ResolvedToolSet | undefined, request: DiscoveryRequest, signal: AbortSignal): DiscoveryResult {
+    signal.throwIfAborted()
+    if (this.closed) throw new DiscoveryError('DISCOVERY_UNAVAILABLE')
+    if (this.ctx.agents.get(agent.id) !== agent) throw new DiscoveryError('SCOPE_REQUIRED')
+    if (!toolSet) throw new DiscoveryError('STEP_REQUIRED')
+    const { limit, text, fields } = inspectQuery(request)
+    const current = new Map(this.ctx.tools.definitions(agent).map(definition => [definition.name, definition]))
+    const labeled: { label: ToolLabel, declaration: ReturnType<typeof projectToolSchema>,
+      output: ToolDefinition['output']['schema'] }[] = []
+    for (const definition of this.ctx.tools.definitions(agent, toolSet)) {
+      const label = this.labels.get(definition.name)
+      if (!label || current.get(label.name) !== definition) continue
+      const declaration = projectToolSchema(definition, false)
+      if (toolSchemaSha256(declaration) !== label.schemaSha256) continue
+      labeled.push({ label, declaration, output: definition.output.schema })
+    }
+    labeled.sort((a, b) => compare(a.label.name, b.label.name))
+    const snapshotRef = createHmac('sha256', this.signingKey)
+      .update(stableJson([this.identity(agent), this.identity(toolSet), labeled.map(({ label, output }) => [label, output])])).digest('hex')
+    if (request.expectedSnapshotRef !== undefined && request.expectedSnapshotRef !== snapshotRef) {
+      throw new DiscoveryError('STALE_SNAPSHOT')
+    }
+    const eligible = labeled.filter(({ label, declaration }) => {
+      const properties = declaration.parameters.properties
+      return (request.domain === undefined || label.domain === request.domain)
+        && (request.capability === undefined || label.capability === request.capability)
+        && (request.inputKind === undefined || label.inputKind === request.inputKind)
+        && (request.outputKind === undefined || label.outputKind === request.outputKind)
+        && (!text || label.name.toLowerCase().includes(text))
+        && fields.every(field => properties !== null && typeof properties === 'object' && Object.hasOwn(properties, field))
+    }).sort((a, b) => score(b.label.name, text) - score(a.label.name, text) || compare(a.label.name, b.label.name))
+    const candidates = eligible.slice(0, limit).map(({ label }): DiscoveryCandidate => ({
+      ...label, stepAdmission: 'ADMITTED', owner: null, executable: 'UNKNOWN',
+    }))
+    signal.throwIfAborted()
+    return {schemaVersion: 1, snapshotRef, status: candidates.length ? 'MATCHES' : 'NO_ADMITTED_MATCH',
+      candidates, truncated: eligible.length > limit}
+  }
+}
