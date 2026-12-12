@@ -1,0 +1,29 @@
+- id: session-log-deepseek
+  config:
+    enabled: false
+- insert:
+    - id: gis-3d-analysis
+      name: '../../../packages/gis/3d-analysis/lib/index.js'
+      config:
+        workspaceRoot: !!js process.cwd()
+        runtimeRoot: !!js process.env.DSH_GIS_ANALYSIS_BACKEND_DIR
+        frames:
+          - id: local-a
+            verticalReference: Analytic origin A
+            source: Project-authored distance control
+          - id: local-b
+            verticalReference: Analytic origin B
+            source: Project-authored foreign frame
+        datasets:
+          - id: a
+            path: a.wkt
+            revision: 56f177728092006dbfe4bf6ed88f9e7235e8ae2e032bb58767462b05e864e5cc
+            frameRef: local-a
+            objectId: a
+            source: Project-authored distance control
+          - id: b
+            path: b.wkt
+            revision: 446f5c308075a9f3ece3f5296b6ea18b9c16d9d13c735d1c43e09e9c5ed8146f
+            frameRef: local-b
+            objectId: b
+            source: Project-authored distance control

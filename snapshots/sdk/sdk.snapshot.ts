@@ -144,6 +144,7 @@ const SDK_ASSERTIONS: Readonly<Record<string, SdkAssertions>> = {
   'gis-time-cube': { expectedFinalResponse: 'TIME_CUBE_SESSION_OK' },
   'gis-network-build': { expectedFinalResponse: 'NETWORK_BUILD_SESSION_OK' },
   'gis-3d-conversion': { expectedFinalResponse: 'MODEL_CONVERSION_SESSION_OK' },
+  'gis-3d-analysis': { expectedFinalResponse: 'POINT_DISTANCE_SESSION_OK' },
   'gis-ext-pdal': { expectedFinalResponse: 'PDAL_SESSION_OK' },
   'gis-ext-grass-gis': { expectedFinalResponse: 'GRASS_SESSION_OK' },
   'gis-ext-saga-gis': { expectedFinalResponse: 'SAGA_SESSION_OK' },
@@ -1206,6 +1207,8 @@ describe('TypeScript SDK snapshots over the jsonrpc runtime', () => {
       (process.platform !== 'linux' || process.arch !== 'x64' || !process.env.DSH_GIS_CUBE_BACKEND_DIR)
     const needsNetworkBackend = scenario.name === 'gis-network-build' &&
       (process.platform !== 'linux' || process.arch !== 'x64' || !process.env.DSH_GIS_NETWORK_BACKEND_DIR)
+    const needsAnalysisBackend = scenario.name === 'gis-3d-analysis' &&
+      (process.platform !== 'linux' || process.arch !== 'x64' || !process.env.DSH_GIS_ANALYSIS_BACKEND_DIR)
     const needsModelBackend = scenario.name === 'gis-3d-conversion' &&
       (process.platform !== 'linux' || process.arch !== 'x64' || process.env.DSH_GIS_MODEL_BACKEND_READY !== '1')
     const needsPdalBackend = scenario.name === 'gis-ext-pdal' &&
@@ -1222,7 +1225,7 @@ describe('TypeScript SDK snapshots over the jsonrpc runtime', () => {
       (process.platform !== 'linux' || process.arch !== 'x64' || process.env.DSH_GIS_POSTGIS_BACKEND_READY !== '1')
     const needsOgcProcessesBackend = scenario.name === 'gis-ext-ogc-processes' &&
       (process.platform !== 'linux' || process.arch !== 'x64' || process.env.DSH_GIS_OGC_PROCESSES_BACKEND_READY !== '1')
-    const scenarioTest = needsOgcProcessesBackend || needsPostgisBackend || needsOtbBackend || needsWhiteboxBackend || needsSagaBackend || needsGrassBackend || needsPdalBackend || needsPySAL || needsTimeCubeBackend || needsNetworkBackend || needsModelBackend || ['gis-temporal-query', 'gis-trajectory', 'gis-vector-overlay', 'gis-vector-topology'].includes(scenario.name) && process.platform !== 'linux'
+    const scenarioTest = needsOgcProcessesBackend || needsPostgisBackend || needsOtbBackend || needsWhiteboxBackend || needsSagaBackend || needsGrassBackend || needsPdalBackend || needsPySAL || needsTimeCubeBackend || needsNetworkBackend || needsAnalysisBackend || needsModelBackend || ['gis-temporal-query', 'gis-trajectory', 'gis-vector-overlay', 'gis-vector-topology'].includes(scenario.name) && process.platform !== 'linux'
       ? it.skip
       : recording
       && (scenario.manifest.recording === 'authored' || scenario.manifest.sessionFormat !== undefined)

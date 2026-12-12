@@ -294,6 +294,7 @@
     { "path": "./packages/gis/ext-ogc-processes" },
     { "path": "./packages/gis/ext-postgis" },
     { "path": "./packages/gis/ext-whitebox" },
+    { "path": "./packages/gis/3d-analysis" },
     { "path": "./packages/gis/3d-conversion" },
     { "path": "./packages/gis/data-preview/tsconfig.host.json" },
     { "path": "./packages/experimental/action-cards" },

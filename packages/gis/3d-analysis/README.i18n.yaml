@@ -1,0 +1,31 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/gis/3d-analysis/README.md
+/:
+  en: ea182296b288efd7
+  zh: 77ed8cc6a48dd3df
+/deepseek-ai-dsh-gis-3d-analysis:
+  en: 58b8eb5cefa65237
+  zh: 60bac933e62e5592
+/deepseek-ai-dsh-gis-3d-analysis/deployment-and-contract:
+  en: ec34eb2c30ed035d
+  zh: 2b3c80a9b6279950
+/deepseek-ai-dsh-gis-3d-analysis/model-experience:
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/deepseek-ai-dsh-gis-3d-analysis/model-experience/3d-point-distance:
+  en: 41aef12a51827ad2
+  zh: 4fc67180d4486fa7
+/deepseek-ai-dsh-gis-3d-analysis/model-experience/3d-point-distance/what-the-model-sees:
+  en: b38538610de183e1
+  zh: 8e57e372fe04a8c1
+/deepseek-ai-dsh-gis-3d-analysis/model-experience/3d-point-distance/token-effect:
+  en: d3cfa4ecec5d9925
+  zh: 39f788a3ae39d6d3
+/deepseek-ai-dsh-gis-3d-analysis/model-experience/3d-point-distance/kv-cache-effect:
+  en: eff8f38c13224810
+  zh: 7b6c49a95e825b47
+/deepseek-ai-dsh-gis-3d-analysis/known-limitations-and-deferred-work:
+  en: b3536bd4df684f3e
+  zh: 70bf260bc8d0d220
