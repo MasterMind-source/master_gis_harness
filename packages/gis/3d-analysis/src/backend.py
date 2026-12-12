@@ -94,7 +94,7 @@ def main():
                 raw = source.read(513)
             if not 0 < len(raw) <= 512:
                 raise ValueError("BUDGET_EXCEEDED")
-            inputs.append(raw)
+            inputs.append(raw.strip(b" \t\r\n"))
         return {"status": "ok", "distance_m": distance(lib, inputs)}
     except ValueError as error:
         return {"status": "error", "code": str(error)}
