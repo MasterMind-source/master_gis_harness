@@ -1,0 +1,10 @@
+version: 1
+scenario: gis-temporal-query
+profile: sdk-minimal
+composition: sdk-gis-temporal-query
+recording: authored
+platform: posix
+header:
+  class: sdk-gis-temporal-query
+  pin: true
+  systemPromptSource: sdk/minimal-image-compaction
