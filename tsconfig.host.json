@@ -284,6 +284,7 @@
     { "path": "./packages/gis/agent-context" },
     { "path": "./packages/gis/agent-planning" },
     { "path": "./packages/gis/agent-plugin-creation" },
+    { "path": "./packages/gis/bundle-manifest" },
     { "path": "./packages/gis/agent-tool-discovery" },
     { "path": "./packages/gis/temporal-query" },
     { "path": "./packages/gis/trajectory" },

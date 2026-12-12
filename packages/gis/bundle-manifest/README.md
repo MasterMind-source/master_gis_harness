@@ -1,0 +1,43 @@
+---
+description: "Validate GIS bundle declarations against an authorized, read-only Host inventory."
+kind: "package-reference"
+---
+
+# @deepseek-ai/dsh-gis-bundle-manifest
+
+This optional Cordis bundle exposes `ctx.gisBundleManifest.validateBundle(document, inventory, signal)`. The Host enables it explicitly. The service returns a preview of typed composition references, version conflicts, and dependency readiness within the supplied inventory.
+
+## Manifest version 1.0
+
+Pass parsed JSON from a trusted Host parser. A YAML consumer controls input size and rejects duplicate keys, custom tags and aliases before calling the service. The service accepts closed version 1.0 records bounded to 1,000 references and 256 KiB of normalized JSON. A combination can use the same ID in distinct entity types.
+
+```yaml
+schema_id: gis-harness/bundle
+schema_version: "1.0"
+id: bundle-project-intake
+version: "0.1.0"
+name: Project intake
+includes_plugins: [gis-schema-clean]
+optional_plugins: []
+includes_skills: []
+includes_pipeline_templates: []
+optional_mcp_connectors: []
+version_constraints:
+  - type: plugin
+    id: gis-schema-clean
+    version: "0.1.0"
+activation: {mode: explicit, scope: profile}
+status: REVIEWED_METADATA
+```
+
+Each optional `version_constraints` entry pins one declared member to an exact SemVer. The Host supplies the `BundleInventory` v1 input. It covers the authorized subset of Plugin, Skill, Pipeline, and MCP references, with SHA-256 source revisions, coverage, UTC read times and explicit member state. For every available member it declares the required transitive references and any exact versions on those edges. The caller owns source authentication, freshness at collection, and filtering the inventory to the authorized scope. An inventory without trusted coverage cannot establish that a member is absent. A source read over 24 hours before the check yields an unknown outcome for affected dependencies.
+
+The service reports `ready`, `partial`, `blocked` or `unknown`, with member JSON Pointers, source attribution and a versioned SHA-256 receipt for normalized inputs and the result. A known blocker on a required branch takes precedence over unknown required references. Optional branch issues are warnings. Recheck the scoped inventory before using a preflight to make an activation decision.
+
+## Model Experience
+
+The package contributes a Host service. A Host may present selected diagnostics or a receipt as text. It changes no model prompt, native Tool declaration, or KV-cache behavior by itself.
+
+## Known Limitations and Deferred Work
+
+Inventory assembly and parser integration belong to the Host. Version ranges, persistent indexing, and transitive optional edges are outside the v1 contract. Profile mutation, installing packages, and enabling an MCP connector belong to their existing DSH owners. Readiness concerns references in the supplied inventory. Scientific and alignment limitations carried by direct members appear as declared.

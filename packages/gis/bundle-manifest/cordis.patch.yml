@@ -1,0 +1,4 @@
+- id: gis-bundle-manifest
+  name: '@deepseek-ai/dsh-gis-bundle-manifest'
+  entry: '@deepseek-ai/dsh-gis-bundle-manifest'
+  disabled: true

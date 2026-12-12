@@ -12416,6 +12416,22 @@ importers:
         specifier: workspace:*
         version: link:../../core/tools
 
+  packages/gis/bundle-manifest:
+    dependencies:
+      semver:
+        specifier: 7.8.5
+        version: 7.8.5
+      zod:
+        specifier: 4.4.3
+        version: 4.4.3
+    devDependencies:
+      '@deepseek-ai/cordis':
+        specifier: workspace:~
+        version: link:../../../vendor/cordis
+      '@types/semver':
+        specifier: 7.8.0
+        version: 7.8.0
+
   packages/gis/data-preview:
     dependencies:
       '@deepseek-ai/dsh-subprocess-local':
