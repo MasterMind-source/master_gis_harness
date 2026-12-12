@@ -1,0 +1,4 @@
+- id: gis-agent-planning
+  name: '@deepseek-ai/dsh-gis-agent-planning'
+  entry: '@deepseek-ai/dsh-gis-agent-planning'
+  disabled: true

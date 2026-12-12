@@ -1,0 +1,306 @@
+/** Read-only GIS plan validation and revision impact for trusted Host consumers. */
+import { Service, type Context } from '@deepseek-ai/cordis'
+import type { Agent } from '@deepseek-ai/dsh-agent'
+import {
+  assertObjectJsonSchema, JsonSchemaError, projectToolSchema, validateJsonSchemaValue,
+  type ObjectJsonSchema, type ResolvedToolSet, type ToolDefinition,
+} from '@deepseek-ai/dsh-tools'
+import { createHash } from 'node:crypto'
+import { z } from 'zod'
+
+const id = z.string().regex(/^[a-z][a-z0-9-]{0,63}$/u)
+const field = z.string().regex(/^[a-zA-Z_][a-zA-Z0-9_-]{0,63}$/u)
+const fingerprint = z.string().regex(/^[a-f0-9]{64}$/u)
+const tool = z.strictObject({
+  name: z.string().regex(/^[a-zA-Z][a-zA-Z0-9_.:-]{0,127}$/u),
+  schemaSha256: fingerprint,
+})
+const artifact = z.strictObject({ id, kind: id, sha256: fingerprint })
+const source = z.discriminatedUnion('type', [
+  z.strictObject({ type: z.literal('artifact'), artifactId: id }),
+  z.strictObject({ type: z.literal('step-output'), stepId: id, outputId: id }),
+])
+const binding = z.strictObject({ parameter: field, kind: id, from: source })
+const literal = z.strictObject({
+  parameter: field,
+  value: z.union([z.string().max(256), z.number().finite(), z.boolean(), z.null()]),
+  unit: id.optional(),
+}).refine(item => (typeof item.value === 'number') === (item.unit !== undefined))
+const step = z.strictObject({
+  id, tool, dependsOn: z.array(id).max(16).default([]),
+  bindings: z.array(binding).max(12).default([]), literals: z.array(literal).max(12).default([]),
+  outputs: z.array(z.strictObject({ id, kind: id })).min(1).max(8),
+  completion: z.strictObject({
+    receiptSchema: z.string().regex(/^[a-zA-Z][a-zA-Z0-9_.:/@-]{0,95}$/u),
+    qc: z.array(id).min(1).max(8),
+  }),
+})
+const draft = z.strictObject({
+  schemaVersion: z.literal(1), planId: id, goal: z.string().min(1).max(256),
+  artifacts: z.array(artifact).max(64).default([]), steps: z.array(step).min(1).max(32),
+})
+
+/** Bounded plan intent. An artifact is a versioned reference supplied by the caller. */
+export type PlanDraft = z.input<typeof draft>
+type NormalizedPlan = z.output<typeof draft>
+type Step = z.output<typeof step>
+
+type Failure = 'INVALID_PLAN' | 'DUPLICATE_ID' | 'UNKNOWN_REFERENCE' | 'TYPE_MISMATCH'
+  | 'DEPENDENCY_CYCLE' | 'SCOPE_REQUIRED' | 'STALE_REVISION' | 'PLANNING_UNAVAILABLE'
+
+/** Graph admission or revision check failed before a plan result was produced. */
+export class PlanningError extends Error {
+  constructor(readonly code: Failure, readonly stepId?: string) {
+    super(stepId ? code + ': ' + stepId : code)
+    this.name = 'PlanningError'
+  }
+}
+
+type BlockCode = 'NATIVE_ADMISSION_REQUIRED' | 'TOOL_NOT_ADMITTED' | 'SCHEMA_CHANGED'
+  | 'SCHEMA_UNSUPPORTED' | 'MISSING_PARAMETER' | 'PARAMETER_MISMATCH' | 'DEPENDENCY_BLOCKED'
+
+export interface PlanBlocker {
+  code: BlockCode
+  parameter?: string
+  upstreamStepId?: string
+}
+
+/** Verified plan shape and scoped declaration checks for a single call. */
+export interface PlanProposal {
+  schemaVersion: 1
+  planId: string
+  revision: string
+  status: 'READY_FOR_AGENT' | 'BLOCKED'
+  order: string[]
+  steps: { id: string; dependsOn: string[]; status: 'READY_FOR_AGENT' | 'BLOCKED'; blockers: PlanBlocker[] }[]
+}
+
+/** Structural impact. A preserved entry is only a candidate for independent evidence reuse. */
+export interface PlanImpact {
+  schemaVersion: 1
+  planId: string
+  previousRevision: string
+  revision: string
+  added: string[]
+  removed: string[]
+  changed: { id: string; reason: 'GOAL_CHANGED' | 'STEP_CHANGED' | 'INPUT_REVISION_CHANGED' }[]
+  invalidated: string[]
+  structurallyPreserved: string[]
+}
+
+type Graph = {
+  plan: NormalizedPlan
+  byId: Map<string, Step>
+  inputs: Map<string, z.output<typeof artifact>>
+  dependencies: Map<string, string[]>
+  order: string[]
+}
+
+const compare = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0
+
+function canonicalHash(value: unknown): string {
+  const text = JSON.stringify(value, (_key, item) => {
+    if (item === null || typeof item !== 'object' || Array.isArray(item)) return item
+    return Object.fromEntries(Object.entries(item).sort(([a], [b]) => compare(a, b)))
+  })
+  return createHash('sha256').update(text).digest('hex')
+}
+
+/** Hash the native model-facing declaration for use as a versioned tool reference. */
+export function planningToolSchemaSha256(declaration: ReturnType<typeof projectToolSchema>): string {
+  return canonicalHash(declaration)
+}
+
+function unique(keys: string[], stepId?: string): void {
+  if (new Set(keys).size !== keys.length) throw new PlanningError('DUPLICATE_ID', stepId)
+}
+
+function buildGraph(input: unknown): Graph {
+  const parsed = draft.safeParse(input)
+  if (!parsed.success) throw new PlanningError('INVALID_PLAN')
+  const plan = parsed.data
+  unique(plan.steps.map(item => item.id))
+  unique(plan.artifacts.map(item => item.id))
+  plan.steps.sort((a, b) => compare(a.id, b.id))
+  plan.artifacts.sort((a, b) => compare(a.id, b.id))
+  const byId = new Map(plan.steps.map(item => [item.id, item]))
+  const inputs = new Map(plan.artifacts.map(item => [item.id, item]))
+  const dependencies = new Map<string, string[]>()
+  for (const item of plan.steps) {
+    unique([...item.bindings, ...item.literals].map(entry => entry.parameter), item.id)
+    unique(item.outputs.map(entry => entry.id), item.id)
+    unique(item.dependsOn, item.id)
+    unique(item.completion.qc, item.id)
+    item.bindings.sort((a, b) => compare(a.parameter, b.parameter))
+    item.literals.sort((a, b) => compare(a.parameter, b.parameter))
+    item.outputs.sort((a, b) => compare(a.id, b.id))
+    item.dependsOn.sort(compare)
+    item.completion.qc.sort(compare)
+    const needs = new Set(item.dependsOn)
+    for (const predecessor of needs) {
+      if (!byId.has(predecessor)) throw new PlanningError('UNKNOWN_REFERENCE', item.id)
+    }
+    for (const binding of item.bindings) {
+      const ref = binding.from
+      const actual = ref.type === 'artifact'
+        ? inputs.get(ref.artifactId)
+        : byId.get(ref.stepId)?.outputs.find(output => output.id === ref.outputId)
+      if (!actual) throw new PlanningError('UNKNOWN_REFERENCE', item.id)
+      if (actual.kind !== binding.kind) throw new PlanningError('TYPE_MISMATCH', item.id)
+      if (ref.type === 'step-output') needs.add(ref.stepId)
+    }
+    dependencies.set(item.id, [...needs].sort(compare))
+  }
+
+  const pending = new Set(byId.keys())
+  const ordered = new Set<string>()
+  while (pending.size > 0) {
+    const ready = [...pending].find(id => dependencies.get(id)?.every(predecessor => ordered.has(predecessor)))
+    if (ready === undefined) throw new PlanningError('DEPENDENCY_CYCLE')
+    pending.delete(ready)
+    ordered.add(ready)
+  }
+  return { plan, byId, inputs, dependencies, order: [...ordered] }
+}
+
+function compareDeclaration(item: Step, admitted: ToolDefinition | undefined): PlanBlocker[] {
+  if (admitted === undefined) return [{code:'TOOL_NOT_ADMITTED'}]
+  const declaration = projectToolSchema(admitted, false)
+  if (planningToolSchemaSha256(declaration) !== item.tool.schemaSha256) return [{code:'SCHEMA_CHANGED'}]
+
+  const parameters = declaration.parameters
+  let object: ObjectJsonSchema
+  try {
+    assertObjectJsonSchema(parameters)
+    object = parameters
+  } catch (error) {
+    if (error instanceof JsonSchemaError) return [{code:'SCHEMA_UNSUPPORTED'}]
+    throw error
+  }
+  const supplied = new Set([...item.bindings, ...item.literals].map(entry => entry.parameter))
+  const properties = object.properties ?? {}
+  const issues: PlanBlocker[] = []
+  for (const parameter of [...object.required ?? []].sort(compare)) {
+    if (!supplied.has(parameter)) issues.push({code:'MISSING_PARAMETER',parameter})
+  }
+  for (const { parameter } of item.bindings) {
+    const rule = Object.hasOwn(properties, parameter) ? properties[parameter] : undefined
+    if (rule?.type !== 'string' || rule.enum !== undefined || rule.const !== undefined) {
+      issues.push({code:'PARAMETER_MISMATCH',parameter})
+    }
+  }
+  for (const { parameter, value } of item.literals) {
+    const rule = Object.hasOwn(properties, parameter) ? properties[parameter] : undefined
+    if (!rule || validateJsonSchemaValue(rule, value, parameter).length > 0) {
+      issues.push({code:'PARAMETER_MISMATCH',parameter})
+    }
+  }
+  return issues
+}
+
+function inputHash(item: Step, graph: Graph): string {
+  return canonicalHash(item.bindings.flatMap(({ from }) => from.type === 'artifact' ? [graph.inputs.get(from.artifactId)] : []))
+}
+
+declare module '@deepseek-ai/cordis' {
+  interface Context {
+    /** Host-only validation and structural replan impact. */
+    gisAgentPlanning: GisAgentPlanning
+  }
+}
+
+/** Project plan shape and revision impact from caller-owned drafts. */
+export default class GisAgentPlanning extends Service {
+  static inject = ['agents', 'tools']
+  private closed = false
+
+  constructor(ctx: Context) {
+    super(ctx, 'gisAgentPlanning')
+    ctx.effect(() => () => { this.closed = true }, 'close GIS planning on unload')
+  }
+
+  private verifyCaller(agent: Agent, signal: AbortSignal): void {
+    signal.throwIfAborted()
+    if (this.closed) throw new PlanningError('PLANNING_UNAVAILABLE')
+    if (this.ctx.agents.get(agent.id) !== agent) throw new PlanningError('SCOPE_REQUIRED')
+  }
+
+  /**
+   * Validate a graph and its proposed tool arguments against live step declarations.
+   * @param agent - private reference to the live Agent.
+   * @param toolSet - the native step admission, or undefined to return a blocked proposal.
+   * @param input - a version 1 PlanDraft, validated at this boundary.
+   * @param signal - caller cancellation.
+   * @returns Topology and blockers. READY_FOR_AGENT indicates structural checks passed.
+   */
+  prepare(agent: Agent, toolSet: ResolvedToolSet | undefined, input: unknown, signal: AbortSignal): PlanProposal {
+    this.verifyCaller(agent, signal)
+    const graph = buildGraph(input)
+    const approved = new Map<string, ToolDefinition>()
+    if (toolSet) {
+      const visible = new Map(this.ctx.tools.definitions(agent).map(item => [item.name, item]))
+      for (const definition of this.ctx.tools.definitions(agent, toolSet)) {
+        if (visible.get(definition.name) === definition) approved.set(definition.name, definition)
+      }
+    }
+    const blocked = new Set<string>()
+    const steps = graph.order.map(id => {
+      const item = graph.byId.get(id)!
+      const dependsOn = graph.dependencies.get(id)!
+      const blockers: PlanBlocker[] = toolSet
+        ? compareDeclaration(item, approved.get(item.tool.name))
+        : [{ code:'NATIVE_ADMISSION_REQUIRED' }]
+      for (const predecessor of dependsOn) {
+        if (blocked.has(predecessor)) blockers.push({code:'DEPENDENCY_BLOCKED',upstreamStepId:predecessor})
+      }
+      if (blockers.length > 0) blocked.add(id)
+      return {id, dependsOn, status: blockers.length > 0 ? 'BLOCKED' as const : 'READY_FOR_AGENT' as const, blockers}
+    })
+    signal.throwIfAborted()
+    return { schemaVersion:1, planId:graph.plan.planId, revision:canonicalHash([agent.id, graph.plan]),
+      status: blocked.size > 0 ? 'BLOCKED' : 'READY_FOR_AGENT', order:graph.order, steps }
+  }
+
+  /**
+   * Review a proposed revision against the exact earlier draft and propagate structural impact.
+   * @param agent - private reference to the live Agent.
+   * @param previous - caller-retained version 1 PlanDraft.
+   * @param next - revised version 1 PlanDraft with the same planId.
+   * @param expectedPreviousRevision - matching fingerprint from prepare or compare.
+   * @param signal - caller cancellation.
+   * @returns A deterministic change set. Run prepare again to check the new step's admission.
+   */
+  compare(agent: Agent, previous: unknown, next: unknown, expectedPreviousRevision: string, signal: AbortSignal): PlanImpact {
+    this.verifyCaller(agent, signal)
+    const before = buildGraph(previous)
+    const previousRevision = canonicalHash([agent.id, before.plan])
+    if (previousRevision !== expectedPreviousRevision) throw new PlanningError('STALE_REVISION')
+    const after = buildGraph(next)
+    if (before.plan.planId !== after.plan.planId) throw new PlanningError('STALE_REVISION')
+    const added: string[] = []
+    const removed = before.order.filter(id => !after.byId.has(id))
+    const changed: PlanImpact['changed'] = []
+    const affected = new Set<string>()
+    for (const id of after.order) {
+      const old = before.byId.get(id)
+      const item = after.byId.get(id)!
+      if (old === undefined) {
+        added.push(id)
+        affected.add(id)
+        continue
+      }
+      let reason: PlanImpact['changed'][number]['reason'] | undefined
+      if (before.plan.goal !== after.plan.goal) reason = 'GOAL_CHANGED'
+      else if (canonicalHash(old) !== canonicalHash(item)) reason = 'STEP_CHANGED'
+      else if (inputHash(old,before) !== inputHash(item,after)) reason = 'INPUT_REVISION_CHANGED'
+      if (reason) {
+        changed.push({id, reason})
+        affected.add(id)
+      } else if (after.dependencies.get(id)?.some(predecessor => affected.has(predecessor))) affected.add(id)
+    }
+    signal.throwIfAborted()
+    return { schemaVersion:1, planId:after.plan.planId, previousRevision, revision:canonicalHash([agent.id, after.plan]),
+      added, removed, changed, invalidated:after.order.filter(id => before.byId.has(id) && affected.has(id)),
+      structurallyPreserved:after.order.filter(id => !affected.has(id)) }
+  }
+}
