@@ -1,0 +1,4 @@
+- id: gis-ext-otb
+  name: '@deepseek-ai/dsh-gis-ext-otb'
+  entry: '@deepseek-ai/dsh-gis-ext-otb'
+  disabled: true

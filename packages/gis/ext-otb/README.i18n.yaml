@@ -1,0 +1,34 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/gis/ext-otb/README.md
+/:
+  en: b7f700ecdcffd33e
+  zh: 81dc688689c71a13
+/deepseek-ai-dsh-gis-ext-otb:
+  en: 93810b467ac0e143
+  zh: 143ac087d9a68b67
+/deepseek-ai-dsh-gis-ext-otb/configure-and-call:
+  en: 9faba54b860ba774
+  zh: 3ec30ee8dd45189a
+/deepseek-ai-dsh-gis-ext-otb/read-the-output:
+  en: 56d7068796fc54d1
+  zh: e448d4c45fabac3b
+/deepseek-ai-dsh-gis-ext-otb/model-experience:
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/deepseek-ai-dsh-gis-ext-otb/model-experience/sobel-edges:
+  en: 0ce9b78bc89cd19a
+  zh: 6cd24d0d5642351d
+/deepseek-ai-dsh-gis-ext-otb/model-experience/sobel-edges/model-visible-content:
+  en: df4b8454a8485d9d
+  zh: 6a6dc26cdc4ae293
+/deepseek-ai-dsh-gis-ext-otb/model-experience/sobel-edges/token-impact:
+  en: b583bc5928d545ac
+  zh: 187c73a3bdbac295
+/deepseek-ai-dsh-gis-ext-otb/model-experience/sobel-edges/kv-cache-impact:
+  en: 139590b2d11540d5
+  zh: a4e0aeab6bc06b33
+/deepseek-ai-dsh-gis-ext-otb/limitations:
+  en: 713c922027de303c
+  zh: 315c37321b8f05ae
