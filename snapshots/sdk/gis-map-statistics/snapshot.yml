@@ -1,0 +1,10 @@
+version: 1
+scenario: gis-map-statistics
+profile: sdk-minimal
+composition: sdk-gis-map-statistics
+recording: authored
+platform: posix
+header:
+  class: sdk-gis-map-statistics
+  pin: true
+  systemPromptSource: sdk/minimal-image-compaction
