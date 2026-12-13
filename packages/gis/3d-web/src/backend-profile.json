@@ -1,0 +1,20 @@
+{
+  "id": "offline_local_glb_viewer_v1",
+  "name": "CPython offline GLB admission worker",
+  "version": "1.0.0",
+  "variant": "linux-x64-cpython314",
+  "renderer": "three@0.180.0",
+  "limits": {
+    "maxInputBytes": 4194304,
+    "maxReplyBytes": 8192,
+    "maxViewerBytes": 8388608,
+    "maxLocalPositionM": 1000000,
+    "maxOriginM": 1000000000,
+    "maxVertices": 100000,
+    "maxTriangles": 100000,
+    "maxAccessors": 32,
+    "maxMemoryBytes": 268435456,
+    "cpuSeconds": 8,
+    "timeoutMs": 15000
+  }
+}

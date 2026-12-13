@@ -1,0 +1,38 @@
+[
+  {
+    "id": "session-log-deepseek",
+    "config": {
+      "enabled": false
+    }
+  },
+  {
+    "insert": [
+      {
+        "id": "gis-3d-web",
+        "name": "../../../packages/gis/3d-web/lib/index.js",
+        "required": true,
+        "config": {
+          "workspaceRoot": !<tag:yaml.org,2002:js> "process.cwd()",
+          "inputs": [
+            {
+              "path": "assets/sample.glb",
+              "sha256": "b2ae631f118f1d13f829cdf9d9dc0fe7cb582de20b8c51d17f81f77a1cbf290c",
+              "objectId": "ControlBox",
+              "frameId": "LOCAL:WebViewerControl",
+              "originM": [
+                850000000,
+                -620000000,
+                1250000
+              ],
+              "allowPreviewCopy": true,
+              "source": "https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Assets/main/Models/BoxInterleaved/README.md",
+              "sourceVersion": "BoxInterleaved original SHA-256 b2ae631f118f1d13f829cdf9d9dc0fe7cb582de20b8c51d17f81f77a1cbf290c; viewer control sample",
+              "terms": "CC-BY-4.0; approved offline reproduction for local verification",
+              "attribution": "Cesium (2017), Khronos glTF Sample Assets"
+            }
+          ]
+        }
+      }
+    ]
+  }
+]

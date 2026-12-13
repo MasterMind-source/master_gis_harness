@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="__POLICY__">
+  <title>Local 3D viewer</title>
+  <style>__STYLE__</style>
+</head>
+<body>
+  <header class="topbar">
+    <div>
+      <h1>Local 3D viewer</h1>
+      <p id="frame">Opening model</p>
+    </div>
+    <div class="tools" aria-label="Camera controls">
+      <button id="rotate" type="button" disabled>Rotate</button>
+      <button id="zoom-in" type="button" disabled>Zoom in</button>
+      <button id="zoom-out" type="button" disabled>Zoom out</button>
+      <button id="reset" type="button" disabled>Reset view</button>
+    </div>
+  </header>
+  <main class="workspace">
+    <section id="viewport" aria-label="3D model view" data-state="loading">
+      <p id="viewer-status" role="status">Verifying model bytes…</p>
+      <p class="interaction">Drag to orbit · Scroll to zoom · Click a surface to pick</p>
+    </section>
+    <aside class="details" aria-label="Model inspection">
+      <section>
+        <h2>Model</h2>
+        <p id="model-id"></p>
+        <p id="model-counts"></p>
+        <p id="attribution" class="muted"></p>
+      </section>
+      <section>
+        <h2>Selected point</h2>
+        <p id="selection" role="status">Pick a surface in the model.</p>
+        <dl id="coordinates" hidden>
+          <div><dt>X</dt><dd id="coordinate-x"></dd></div>
+          <div><dt>Y</dt><dd id="coordinate-y"></dd></div>
+          <div><dt>Z</dt><dd id="coordinate-z"></dd></div>
+        </dl>
+        <button id="export" type="button" disabled>Download pick event</button>
+      </section>
+      <details>
+        <summary>Renderer license</summary>
+        <pre>__LICENSE__</pre>
+      </details>
+    </aside>
+  </main>
+  <script id="viewer-data" type="application/json">__DATA__</script>
+  <script>__SCRIPT__</script>
+</body>
+</html>
