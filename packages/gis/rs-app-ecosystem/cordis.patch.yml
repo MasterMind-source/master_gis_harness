@@ -1,0 +1,4 @@
+- id: gis-rs-app-ecosystem
+  name: '@deepseek-ai/dsh-gis-rs-app-ecosystem'
+  entry: '@deepseek-ai/dsh-gis-rs-app-ecosystem'
+  disabled: true
