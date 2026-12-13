@@ -1,0 +1,10 @@
+version: 1
+scenario: gis-rs-sar
+profile: sdk-minimal
+composition: sdk-gis-rs-sar
+recording: authored
+platform: posix
+header:
+  class: sdk-gis-rs-sar
+  pin: true
+  systemPromptSource: sdk/minimal-image-compaction

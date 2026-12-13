@@ -1,0 +1,4 @@
+- id: gis-rs-sar
+  name: '@deepseek-ai/dsh-gis-rs-sar'
+  entry: '@deepseek-ai/dsh-gis-rs-sar'
+  disabled: true
