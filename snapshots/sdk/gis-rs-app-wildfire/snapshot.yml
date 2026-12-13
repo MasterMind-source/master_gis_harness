@@ -1,0 +1,10 @@
+version: 1
+scenario: gis-rs-app-wildfire
+profile: sdk-minimal
+composition: sdk-gis-rs-app-wildfire
+recording: authored
+platform: posix
+header:
+  class: sdk-gis-rs-app-wildfire
+  pin: true
+  systemPromptSource: sdk/minimal-image-compaction
