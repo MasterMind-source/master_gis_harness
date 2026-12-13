@@ -1,0 +1,26 @@
+[
+  {
+    "id": "session-log-deepseek",
+    "config": {
+      "enabled": false
+    }
+  },
+  {
+    "insert": [
+      {
+        "id": "gis-map-statistics",
+        "name": "../../../packages/gis/map-statistics/lib/index.js",
+        "required": true,
+        "config": {
+          "workspaceRoot": !<tag:yaml.org,2002:js> "process.cwd()",
+          "inputs": [
+            {
+              "path": "assets/2024_Gaz_state_national.zip",
+              "sha256": "608678c4b1aee5bd7577d7ee8754763af5b9c662d44cef23f30fead56d9284ae"
+            }
+          ]
+        }
+      }
+    ]
+  }
+]

@@ -1,0 +1,30 @@
+{
+  "variant": "fedora43-x64-cpython-3.14.5",
+  "python": "3.14.5",
+  "source": {
+    "dataset": "U.S. Census Bureau 2024 State Gazetteer",
+    "version": "2024",
+    "sha256": "608678c4b1aee5bd7577d7ee8754763af5b9c662d44cef23f30fead56d9284ae",
+    "bytes": 2915,
+    "url": "https://www2.census.gov/geo/docs/maps-data/data/gazetteer/2024_Gazetteer/2024_Gaz_state_national.zip",
+    "catalog": "https://www.census.gov/geographies/reference-files/time-series/geo/gazetteer-files.2024.html",
+    "author": "U.S. Census Bureau",
+    "license": "U.S. federal government public domain",
+    "terms": "https://www2.census.gov/foia/ds_policies/ds027.pdf",
+    "layout": "https://www.census.gov/programs-surveys/geography/technical-documentation/records-layout/gaz-record-layouts/gaz24-record-layouts.html",
+    "citation": "https://www.census.gov/about/policies/citation.html",
+    "count": 52,
+    "member": "2024_Gaz_state_national.txt"
+  },
+  "limits": {
+    "timeoutMs": 30000,
+    "cpuSeconds": 8,
+    "addressSpaceBytes": 268435456,
+    "maxInputBytes": 16384,
+    "maxReplyBytes": 65536,
+    "maxResultBytes": 16384,
+    "maxTextBytes": 32768,
+    "maxAreaM2": 2000000000000,
+    "maxClasses": 12
+  }
+}
