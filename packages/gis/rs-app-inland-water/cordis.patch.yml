@@ -1,0 +1,4 @@
+- id: gis-rs-app-inland-water
+  name: '@deepseek-ai/dsh-gis-rs-app-inland-water'
+  entry: '@deepseek-ai/dsh-gis-rs-app-inland-water'
+  disabled: true
