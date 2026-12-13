@@ -1,0 +1,40 @@
+[
+  {
+    "id": "session-log-deepseek",
+    "config": {
+      "enabled": false
+    }
+  },
+  {
+    "insert": [
+      {
+        "id": "gis-rs-change",
+        "name": "../../../packages/gis/rs-change/lib/index.js",
+        "required": true,
+        "config": {
+          "workspaceRoot": !<tag:yaml.org,2002:js> "process.cwd()",
+          "pairs": [
+            {
+              "before": {
+                "path": "assets/before.tif",
+                "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+              },
+              "after": {
+                "path": "assets/after.tif",
+                "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+              },
+              "mask": {
+                "path": "assets/mask.tif",
+                "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+              },
+              "declaration": {
+                "path": "assets/pair.json",
+                "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+              }
+            }
+          ]
+        }
+      }
+    ]
+  }
+]

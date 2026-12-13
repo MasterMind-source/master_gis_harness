@@ -1,0 +1,4 @@
+- id: gis-rs-change
+  name: '@deepseek-ai/dsh-gis-rs-change'
+  entry: '@deepseek-ai/dsh-gis-rs-change'
+  disabled: true
