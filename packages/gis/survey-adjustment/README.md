@@ -30,6 +30,6 @@ The input budget is 1 MiB, 256 points and 4,096 observations. The calculation us
 
 The response size stays bounded as the network grows. Heights, observations and covariance entries are stored in the detailed adjustment file.
 
-#### Replay
+#### KV Cache effect
 
-The SDK replay exercises refusal of a GKF path outside the deployment approvals. The package test exercises the public Stroner leveling fixture through the native executor.
+Enabling the bundle adds one tool declaration. Each invocation appends a bounded result to the Session history.
