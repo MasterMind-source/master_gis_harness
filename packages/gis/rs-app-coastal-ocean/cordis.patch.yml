@@ -1,0 +1,4 @@
+- id: gis-rs-app-coastal-ocean
+  name: '@deepseek-ai/dsh-gis-rs-app-coastal-ocean'
+  entry: '@deepseek-ai/dsh-gis-rs-app-coastal-ocean'
+  disabled: true
