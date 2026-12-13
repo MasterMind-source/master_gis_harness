@@ -1,0 +1,10 @@
+version: 1
+scenario: gis-3d-scene
+profile: sdk-minimal
+composition: sdk-gis-3d-scene
+recording: authored
+platform: posix
+header:
+  class: sdk-gis-3d-scene
+  pin: true
+  systemPromptSource: sdk/minimal-image-compaction
