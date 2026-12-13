@@ -1,0 +1,4 @@
+- id: gis-rs-app-cryosphere
+  name: '@deepseek-ai/dsh-gis-rs-app-cryosphere'
+  entry: '@deepseek-ai/dsh-gis-rs-app-cryosphere'
+  disabled: true

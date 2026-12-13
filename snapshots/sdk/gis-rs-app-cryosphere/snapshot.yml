@@ -1,0 +1,10 @@
+version: 1
+scenario: gis-rs-app-cryosphere
+profile: sdk-minimal
+composition: sdk-gis-rs-app-cryosphere
+recording: authored
+platform: posix
+header:
+  class: sdk-gis-rs-app-cryosphere
+  pin: true
+  systemPromptSource: sdk/minimal-image-compaction

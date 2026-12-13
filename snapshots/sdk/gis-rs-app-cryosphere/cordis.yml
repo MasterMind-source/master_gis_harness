@@ -1,0 +1,34 @@
+[
+  {
+    "id": "session-log-deepseek",
+    "config": {
+      "enabled": false
+    }
+  },
+  {
+    "insert": [
+      {
+        "id": "gis-rs-app-cryosphere",
+        "name": "../../../packages/gis/rs-app-cryosphere/lib/index.js",
+        "required": true,
+        "config": {
+          "workspaceRoot": !<tag:yaml.org,2002:js> "process.cwd()",
+          "inputs": [
+            {
+              "declaration": {
+                "path": "assets/site.json",
+                "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+              },
+              "rasters": [
+                {
+                  "path": "assets/site/ims2024159_4km_GIS_v1.3.tif.gz",
+                  "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    ]
+  }
+]
