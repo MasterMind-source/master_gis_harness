@@ -1,0 +1,10 @@
+version: 1
+scenario: gis-rs-app-atmosphere
+profile: sdk-minimal
+composition: sdk-gis-rs-app-atmosphere
+recording: authored
+platform: posix
+header:
+  class: sdk-gis-rs-app-atmosphere
+  pin: true
+  systemPromptSource: sdk/minimal-image-compaction

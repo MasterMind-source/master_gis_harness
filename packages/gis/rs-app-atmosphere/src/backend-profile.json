@@ -1,0 +1,16 @@
+{
+  "variant": "linux-x64-cpython-3.14.5",
+  "python": "3.14.5",
+  "minAod": -1,
+  "maxAod": 100,
+  "missingAod": -999,
+  "limits": {
+    "timeoutMs": 15000,
+    "cpuSeconds": 4,
+    "addressSpaceBytes": 536870912,
+    "maxInputBytes": 2000000,
+    "maxRecords": 10000,
+    "maxDailyRecords": 2048,
+    "maxReplyBytes": 131072
+  }
+}

@@ -1,0 +1,29 @@
+[
+  {
+    "id": "session-log-deepseek",
+    "config": {
+      "enabled": false
+    }
+  },
+  {
+    "insert": [
+      {
+        "id": "gis-rs-app-atmosphere",
+        "name": "../../../packages/gis/rs-app-atmosphere/lib/index.js",
+        "required": true,
+        "config": {
+          "workspaceRoot": !<tag:yaml.org,2002:js> "process.cwd()",
+          "inputs": [
+            {
+              "path": "assets/GSFC_20240712_20240716_lev20_all.csv",
+              "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+              "site": "GSFC",
+              "start": "2024-07-12",
+              "end": "2024-07-16"
+            }
+          ]
+        }
+      }
+    ]
+  }
+]
