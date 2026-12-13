@@ -1,0 +1,10 @@
+version: 1
+scenario: gis-3d-modeling
+profile: sdk-minimal
+composition: sdk-gis-3d-modeling
+recording: authored
+platform: posix
+header:
+  class: sdk-gis-3d-modeling
+  pin: true
+  systemPromptSource: sdk/minimal-image-compaction

@@ -1,0 +1,4 @@
+- insert:
+    - id: gis-3d-modeling
+      name: '@deepseek-ai/dsh-gis-3d-modeling'
+      disabled: true
