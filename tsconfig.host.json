@@ -281,6 +281,7 @@
     { "path": "./packages/gis/rs-detection" },
     { "path": "./packages/gis/rs-geometric" },
     { "path": "./packages/gis/rs-hyperspectral" },
+    { "path": "./packages/gis/rs-lidar" },
     { "path": "./packages/gis/rs-products" },
     { "path": "./packages/gis/rs-quality" },
     { "path": "./packages/gis/rs-radiometry" },

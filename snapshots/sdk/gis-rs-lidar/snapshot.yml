@@ -1,0 +1,10 @@
+version: 1
+scenario: gis-rs-lidar
+profile: sdk-minimal
+composition: sdk-gis-rs-lidar
+recording: authored
+platform: posix
+header:
+  class: sdk-gis-rs-lidar
+  pin: true
+  systemPromptSource: sdk/minimal-image-compaction
