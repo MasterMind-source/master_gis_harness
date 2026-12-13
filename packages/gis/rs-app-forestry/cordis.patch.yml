@@ -1,0 +1,4 @@
+- id: gis-rs-app-forestry
+  name: '@deepseek-ai/dsh-gis-rs-app-forestry'
+  entry: '@deepseek-ai/dsh-gis-rs-app-forestry'
+  disabled: true
