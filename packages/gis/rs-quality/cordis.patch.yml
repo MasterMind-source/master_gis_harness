@@ -1,0 +1,4 @@
+- id: gis-rs-quality
+  name: '@deepseek-ai/dsh-gis-rs-quality'
+  entry: '@deepseek-ai/dsh-gis-rs-quality'
+  disabled: true
