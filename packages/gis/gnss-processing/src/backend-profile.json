@@ -1,0 +1,18 @@
+{
+  "id": "gps-rinex211-observation-inspection",
+  "name": "GeoRinex",
+  "version": "1.16.2",
+  "variant": "linux-x64-cpython314",
+  "runtimeManifestSha256": "80133f4b410805870f369cd78e7ef93956a58344596a5fff616ff9e0bc34fc94",
+  "limits": {
+    "maxInputBytes": 4194304,
+    "maxRuntimeBytes": 536870912,
+    "maxRuntimeFiles": 5000,
+    "maxResultBytes": 4194304,
+    "maxReplyBytes": 16384,
+    "maxEpochs": 4096,
+    "maxMemoryBytes": 805306368,
+    "cpuSeconds": 18,
+    "timeoutMs": 25000
+  }
+}

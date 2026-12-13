@@ -1,0 +1,10 @@
+version: 1
+scenario: gis-gnss-processing
+profile: sdk-minimal
+composition: sdk-gis-gnss-processing
+recording: authored
+platform: posix
+header:
+  class: sdk-gis-gnss-processing
+  pin: true
+  systemPromptSource: sdk/minimal-image-compaction
