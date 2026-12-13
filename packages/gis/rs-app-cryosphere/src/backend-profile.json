@@ -1,0 +1,34 @@
+{
+  "variant": "gdal-python-3.11.5-fedora43-linux-x86_64",
+  "gdal": "3.11.5",
+  "proj": "9.6.2",
+  "python": "3.14.5",
+  "projDatabaseSha256": "5798c7a56b0de1d56a17938051929381e46d6f05c57a7c5c0427e89051fd2ff7",
+  "algorithm": "ims_4km_first_confirmed_snow_retreat_v1",
+  "grid": {
+    "id": "USNIC_IMS_4KM_GIS_V1_3",
+    "width": 6144,
+    "height": 6144,
+    "affine": [
+      -12288000,
+      4000,
+      0,
+      12288000,
+      0,
+      -4000
+    ],
+    "crsWkt": "PROJCRS[\"IMS v3 Projection\",\n    BASEGEOGCRS[\"D_Unknown\",\n        DATUM[\"unnamed\",\n            ELLIPSOID[\"unnamed\",6378137,291.505347349177,\n                LENGTHUNIT[\"metre\",1,\n                    ID[\"EPSG\",9001]]]],\n        PRIMEM[\"Greenwich\",0,\n            ANGLEUNIT[\"degree\",0.0174532925199433,\n                ID[\"EPSG\",9122]]]],\n    CONVERSION[\"Polar Stereographic (variant B)\",\n        METHOD[\"Polar Stereographic (variant B)\",\n            ID[\"EPSG\",9829]],\n        PARAMETER[\"Latitude of standard parallel\",60,\n            ANGLEUNIT[\"degree\",0.0174532925199433],\n            ID[\"EPSG\",8832]],\n        PARAMETER[\"Longitude of origin\",-80,\n            ANGLEUNIT[\"degree\",0.0174532925199433],\n            ID[\"EPSG\",8833]],\n        PARAMETER[\"False easting\",0,\n            LENGTHUNIT[\"metre\",1],\n            ID[\"EPSG\",8806]],\n        PARAMETER[\"False northing\",0,\n            LENGTHUNIT[\"metre\",1],\n            ID[\"EPSG\",8807]]],\n    CS[Cartesian,2],\n        AXIS[\"(E)\",south,\n            MERIDIAN[90,\n                ANGLEUNIT[\"degree\",0.0174532925199433,\n                    ID[\"EPSG\",9122]]],\n            ORDER[1],\n            LENGTHUNIT[\"metre\",1]],\n        AXIS[\"(N)\",south,\n            MERIDIAN[180,\n                ANGLEUNIT[\"degree\",0.0174532925199433,\n                    ID[\"EPSG\",9122]]],\n            ORDER[2],\n            LENGTHUNIT[\"metre\",1]]]",
+    "crsWktSha256": "7fb088bbe3ee31134133cf5e3ee31e1e8e5c71f1ca8357c98c7e55311c45ffef"
+  },
+  "limits": {
+    "maxDeclarationBytes": 32768,
+    "maxInputBytes": 1048576,
+    "maxUnpackedBytes": 62914560,
+    "maxDays": 16,
+    "maxProductBytes": 16384,
+    "timeoutMs": 25000,
+    "cpuSeconds": 18,
+    "addressSpaceBytes": 1073741824,
+    "gdalCacheBytes": 16777216
+  }
+}
