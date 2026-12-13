@@ -1,0 +1,10 @@
+version: 1
+scenario: gis-rs-segmentation
+profile: sdk-minimal
+composition: sdk-gis-rs-segmentation
+recording: authored
+platform: posix
+header:
+  class: sdk-gis-rs-segmentation
+  pin: true
+  systemPromptSource: sdk/minimal-image-compaction

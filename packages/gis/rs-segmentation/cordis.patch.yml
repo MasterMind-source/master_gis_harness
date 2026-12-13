@@ -1,0 +1,4 @@
+- id: gis-rs-segmentation
+  name: '@deepseek-ai/dsh-gis-rs-segmentation'
+  entry: '@deepseek-ai/dsh-gis-rs-segmentation'
+  disabled: true
