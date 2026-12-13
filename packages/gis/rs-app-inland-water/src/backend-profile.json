@@ -1,0 +1,24 @@
+{
+  "variant": "cpython-3.14.5-stdlib-fedora43-linux-x86_64",
+  "python": "3.14.5",
+  "algorithm": "funil_2bda_hyperspectral_table6_v1",
+  "model": {
+    "doi": "10.3390/rs61211689",
+    "wavelengthNm": [
+      665,
+      709
+    ],
+    "slope": "47.3",
+    "intercept": "-17.9",
+    "roundingPlaces": 6
+  },
+  "limits": {
+    "maxDeclarationBytes": 16384,
+    "maxInputBytes": 1048576,
+    "maxTableBytes": 786432,
+    "maxRows": 4096,
+    "timeoutMs": 15000,
+    "cpuSeconds": 8,
+    "addressSpaceBytes": 536870912
+  }
+}
