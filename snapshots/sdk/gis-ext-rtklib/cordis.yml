@@ -1,0 +1,38 @@
+[
+  {
+    "id": "session-log-deepseek",
+    "config": {
+      "enabled": false
+    }
+  },
+  {
+    "insert": [
+      {
+        "id": "gis-ext-rtklib",
+        "name": "../../../packages/gis/ext-rtklib/lib/index.js",
+        "required": true,
+        "config": {
+          "workspaceRoot": !<tag:yaml.org,2002:js> "process.cwd()",
+          "backendPath": !<tag:yaml.org,2002:js> "process.env.DSH_GIS_RTKLIB_BACKEND",
+          "datasets": [
+            {
+              "id": "gsi-0759",
+              "station": "0759",
+              "observation": {
+                "path": "assets/07590920.05o",
+                "sha256": "8474af556633e9c03293a8fb1e2c1f55180b42336b17574a84fda06eb6a02f9e"
+              },
+              "navigation": {
+                "path": "assets/07590920.05n",
+                "sha256": "eb26dce205b59269147035be49db481d38dc51bb8601dac6e84c0c868bb8094a"
+              },
+              "source": "https://github.com/tomojitakasu/RTKLIB/tree/v2.4.3-b34/test/data/rinex",
+              "sourceVersion": "RTKLIB v2.4.3-b34 commit 180043ee24b6",
+              "terms": "GSI Japan sample distributed in RTKLIB; preserve attribution"
+            }
+          ]
+        }
+      }
+    ]
+  }
+]

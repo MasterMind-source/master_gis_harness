@@ -1,0 +1,21 @@
+{
+  "id": "gps-l1-c1-single-rinex-2.10",
+  "name": "RTKLIB rnx2rtkp",
+  "version": "2.4.3 b34",
+  "commit": "180043ee24b6d2b168f98b64be15f69d50046b1a",
+  "executableSha256": "bc22e5f2b8ca860842f6faa461cc3db8bc704097bcb7ac8eb65c6e46af4690ba",
+  "variant": "fedora43-linux-x64-gps",
+  "configSha256": "cb5b57f38c2d85238fb2e7a9a1b0cd4fe3ff59c3bd9e2262e4dc0aabbc8d74f8",
+  "limits": {
+    "maxInputBytes": 4194304,
+    "maxBinaryBytes": 16777216,
+    "maxResultBytes": 4194304,
+    "maxReplyBytes": 8192,
+    "maxEpochs": 4096,
+    "maxNavigationRecords": 4096,
+    "maxSpanSeconds": 86400,
+    "maxMemoryBytes": 402653184,
+    "cpuSeconds": 8,
+    "timeoutMs": 15000
+  }
+}

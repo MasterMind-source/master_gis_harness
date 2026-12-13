@@ -1,0 +1,10 @@
+version: 1
+scenario: gis-ext-rtklib
+profile: sdk-minimal
+composition: sdk-gis-ext-rtklib
+recording: authored
+platform: posix
+header:
+  class: sdk-gis-ext-rtklib
+  pin: true
+  systemPromptSource: sdk/minimal-image-compaction
