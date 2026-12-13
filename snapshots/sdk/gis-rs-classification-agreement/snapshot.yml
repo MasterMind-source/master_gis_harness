@@ -1,0 +1,10 @@
+version: 1
+scenario: gis-rs-classification-agreement
+profile: sdk-minimal
+composition: sdk-gis-rs-classification-agreement
+recording: authored
+platform: posix
+header:
+  class: sdk-gis-rs-classification-agreement
+  pin: true
+  systemPromptSource: sdk/minimal-image-compaction

@@ -14,7 +14,9 @@
     "timeoutMs": 25000,
     "cpuSeconds": 18,
     "addressSpaceBytes": 1073741824,
-    "gdalCacheBytes": 33554432
+    "gdalCacheBytes": 33554432,
+    "maxRegions": 8,
+    "maxMatrixBytes": 131072
   },
   "algorithm": "gdal_reference_mask_v1"
 }

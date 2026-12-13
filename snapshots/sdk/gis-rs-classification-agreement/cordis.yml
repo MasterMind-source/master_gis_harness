@@ -1,0 +1,46 @@
+[
+  {
+    "id": "session-log-deepseek",
+    "config": {
+      "enabled": false
+    }
+  },
+  {
+    "insert": [
+      {
+        "id": "gis-rs-classification",
+        "name": "../../../packages/gis/rs-classification/lib/index.js",
+        "required": true,
+        "config": {
+          "workspaceRoot": !<tag:yaml.org,2002:js> "process.cwd()",
+          "assets": [],
+          "agreementCases": [
+            {
+              "id": "allowed",
+              "reference": {
+                "path": "assets/reference.tif",
+                "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+                "declaration": {
+                  "path": "assets/reference.json",
+                  "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+                }
+              },
+              "candidate": {
+                "path": "assets/reference.tif",
+                "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+                "declaration": {
+                  "path": "assets/reference.json",
+                  "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+                }
+              },
+              "regions": {
+                "path": "assets/regions.json",
+                "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+              }
+            }
+          ]
+        }
+      }
+    ]
+  }
+]

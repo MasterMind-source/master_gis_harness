@@ -15,13 +15,22 @@ Use a self-contained classic GeoTIFF with one unscaled Byte, UInt16 or Int16 ban
 
 Run with the pinned Fedora 43 GDAL 3.11.5, PROJ 9.6.2, CPython 3.14 and NumPy 2.3.5 runtime. Invalid or undeclared codes fail before publication. `CANCELLED` confirms the operation stopped before publication. `OUTCOME_UNKNOWN` requires workspace inspection before retry.
 
+## Label agreement by region
+
+Configure optional `agreementCases` entries with a case ID, reference and candidate GeoTIFFs and their prepared-label declarations, and a separate region declaration. Approve each file by its `assets/` path and SHA-256. An agreement-only workspace can use an empty `assets` list. A relocated GeoTIFF retains the producer declaration's original `raster_ref`. Its contents must match the declared `raster_sha256`.
+
+Call `raster.classification.agreement` with `caseRef` and a new `outputDir` under `runs/`. The paired inputs must share the same declared grid and class schema. Each must be a single-band Byte GeoTIFF with NoData 0 and reserved unknown code 255, with a `gis-harness/reference-label-raster@1.0` declaration. The `gis-harness/label-agreement-regions@1.0` document binds both raster hashes and supplies one to eight disjoint, zero-based pixel windows. Each window has an ID, column, row, width and height.
+
+The matrices use reference rows and candidate columns. A pair containing NoData or an internal-mask exclusion contributes to `excludedNoData`. Among remaining pairs a 255 value contributes to `excludedUnknown`. Ratios use only paired classified pixels, with null for a zero denominator. `agreement.json` contains overall and per-window matrices and row and column class agreement. `receipt.json` binds the approved declarations and outputs. The evidence describes pixel label agreement within the specified windows. Training independence and scientific validity remain unverified.
+
+
 ## Model Experience
 
 ### Declared reference labels
 
 #### What the model sees
 
-`raster.reference_mask.prepare` returns output references, class counts, missing-value counts, and the declared reference status.
+`raster.reference_mask.prepare` returns output references, class counts, missing-value counts, and the declared reference status. `raster.classification.agreement` returns paired, matching, different, and excluded counts by region, plus references to the matrices and receipt.
 
 #### Token effect
 
@@ -33,4 +42,4 @@ Tool summaries append to Session history. The worker processes local files witho
 
 ## Known Limitations and Deferred Work
 
-The supported source mode is `DECLARED_GEOTIFF_REFERENCE`. Historical ENVI and legacy source modes require separate compatibility work. Model training, prediction, segmentation, resampling, and independent accuracy evaluation are outside the supported scope.
+Reference preparation supports `DECLARED_GEOTIFF_REFERENCE`. Historical ENVI and legacy source modes require separate compatibility work. Agreement reports describe the declared raster pairs and windows. Model training, independent spatial validation, accuracy estimates, and change attribution require separate evidence.
