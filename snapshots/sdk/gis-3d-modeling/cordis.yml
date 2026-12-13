@@ -1,0 +1,31 @@
+[
+  {
+    "id": "session-log-deepseek",
+    "config": {
+      "enabled": false
+    }
+  },
+  {
+    "insert": [
+      {
+        "id": "gis-3d-modeling",
+        "name": "../../../packages/gis/3d-modeling/lib/index.js",
+        "required": true,
+        "config": {
+          "workspaceRoot": !<tag:yaml.org,2002:js> "process.cwd()",
+          "inputs": [
+            {
+              "path": "assets/repair.obj",
+              "sha256": "ed09f87b7353fbad82d1a27d7c6ffe2116ee3243c4be66b26945e912bdc0695d",
+              "source": "https://formatodyssey.com/sample/obj",
+              "sourceVersion": "Derived fixture v1 repair from 036c9c1f083396535adc25ec29acc9727d89dda22f05cf3b22d878ea252168ce",
+              "terms": "CC0-1.0; local validation use",
+              "coordinateFrame": "UNSPECIFIED",
+              "coordinateUnit": "UNSPECIFIED"
+            }
+          ]
+        }
+      }
+    ]
+  }
+]
