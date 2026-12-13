@@ -1,0 +1,26 @@
+[
+  {
+    "id": "session-log-deepseek",
+    "config": {
+      "enabled": false
+    }
+  },
+  {
+    "insert": [
+      {
+        "id": "gis-rs-app-geohazard",
+        "name": "../../../packages/gis/rs-app-geohazard/lib/index.js",
+        "required": true,
+        "config": {
+          "workspaceRoot": !<tag:yaml.org,2002:js> "process.cwd()",
+          "inputs": [
+            {
+              "path": "assets/Global_Landslide_Catalog_Export_rows.csv",
+              "sha256": "2c4898899dd4f373c4320e121c5b655ebb5394d431fa42e57ec4828d07d48b04"
+            }
+          ]
+        }
+      }
+    ]
+  }
+]

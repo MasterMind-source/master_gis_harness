@@ -1,0 +1,25 @@
+{
+  "variant": "fedora43-x64-cpython-3.14.5",
+  "python": "3.14.5",
+  "source": {
+    "version": "nasa-legacy-export-2c4898899dd4",
+    "sha256": "2c4898899dd4f373c4320e121c5b655ebb5394d431fa42e57ec4828d07d48b04",
+    "bytes": 8479717,
+    "rows": 11033,
+    "url": "https://data.nasa.gov/docs/legacy/Global_Landslide_Catalog_Export/Global_Landslide_Catalog_Export_rows.csv",
+    "catalog": "https://data.nasa.gov/dataset/global-landslide-catalog-export",
+    "attribution": "NASA Goddard Space Flight Center, Global Landslide Catalog",
+    "rights": "Public NASA data portal download. The catalog specifies no license. Derived output uses only factual columns.",
+    "crs": "OGC:CRS84"
+  },
+  "limits": {
+    "timeoutMs": 30000,
+    "cpuSeconds": 10,
+    "addressSpaceBytes": 268435456,
+    "maxInputBytes": 10000000,
+    "maxReplyBytes": 65536,
+    "maxResultBytes": 4000000,
+    "maxRecords": 12000,
+    "maxFieldChars": 32768
+  }
+}
