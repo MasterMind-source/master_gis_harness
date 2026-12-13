@@ -1,0 +1,10 @@
+version: 1
+scenario: gis-geodesy-reference
+profile: sdk-minimal
+composition: sdk-gis-geodesy-reference
+recording: authored
+platform: posix
+header:
+  class: sdk-gis-geodesy-reference
+  pin: true
+  systemPromptSource: sdk/minimal-image-compaction

@@ -1,0 +1,36 @@
+{
+  "variant": "fedora43-x64-cpython-3.14.5",
+  "python": "3.14.5",
+  "source": {
+    "model": "GEOID18",
+    "grid": "CONUS-4",
+    "revision": "2019-11-25-corrected-le",
+    "sha256": "17f11f6b1f3d0078fbf89ed2bf462ceed2916fcab3d8f4e464a7c6a57afff018",
+    "bytes": 4933728,
+    "url": "https://www.ngs.noaa.gov/PC_PROD/GEOID18/Format_pc/g2018u4.bin",
+    "author": "NOAA National Geodetic Survey",
+    "rights": "NOAA/NGS U.S. government public domain",
+    "terms": "https://geodesy.noaa.gov/disclaimer.html",
+    "frame": "NAD83(2011)",
+    "coordinateEpoch": 2010.0,
+    "verticalDatum": "NAVD88",
+    "layout": {
+      "rows": 1081,
+      "columns": 1141,
+      "south": 40.0,
+      "westEastDegrees": 281.0,
+      "stepLat": 0.016666666667,
+      "stepLon": 0.01666666666699,
+      "format": 1
+    },
+    "unit": "m"
+  },
+  "limits": {
+    "timeoutMs": 30000,
+    "cpuSeconds": 10,
+    "addressSpaceBytes": 268435456,
+    "maxInputBytes": 5500000,
+    "maxReplyBytes": 65536,
+    "maxResultBytes": 16384
+  }
+}
