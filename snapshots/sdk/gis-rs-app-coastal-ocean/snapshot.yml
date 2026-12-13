@@ -1,0 +1,10 @@
+version: 1
+scenario: gis-rs-app-coastal-ocean
+profile: sdk-minimal
+composition: sdk-gis-rs-app-coastal-ocean
+recording: authored
+platform: posix
+header:
+  class: sdk-gis-rs-app-coastal-ocean
+  pin: true
+  systemPromptSource: sdk/minimal-image-compaction

@@ -1,0 +1,15 @@
+{
+  "variant": "cpython-3.14.5-stdlib-fedora43-linux-x86_64",
+  "python": "3.14.5",
+  "algorithm": "coops_verified_6min_acquisition_tide_pair_v1",
+  "intervalMinutes": 6,
+  "limits": {
+    "maxDeclarationBytes": 16384,
+    "maxInputBytes": 1048576,
+    "maxProductBytes": 16384,
+    "maxRows": 7440,
+    "timeoutMs": 15000,
+    "cpuSeconds": 8,
+    "addressSpaceBytes": 536870912
+  }
+}
