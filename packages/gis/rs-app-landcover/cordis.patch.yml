@@ -1,0 +1,4 @@
+- id: gis-rs-app-landcover
+  name: '@deepseek-ai/dsh-gis-rs-app-landcover'
+  entry: '@deepseek-ai/dsh-gis-rs-app-landcover'
+  disabled: true

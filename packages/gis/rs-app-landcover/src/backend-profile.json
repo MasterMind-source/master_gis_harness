@@ -1,0 +1,29 @@
+{
+  "variant": "gdal-python-3.11.5-fedora43-linux-x86_64",
+  "gdal": "3.11.5",
+  "proj": "9.6.2",
+  "python": "3.14",
+  "numpy": "2.3.5",
+  "projDatabaseSha256": "5798c7a56b0de1d56a17938051929381e46d6f05c57a7c5c0427e89051fd2ff7",
+  "limits": {
+    "maxDeclarationBytes": 16384,
+    "timeoutMs": 25000,
+    "cpuSeconds": 18,
+    "addressSpaceBytes": 1073741824,
+    "gdalCacheBytes": 33554432,
+    "maxInputBytes": 134217728,
+    "maxRasterOutputBytes": 8388608,
+    "maxDimension": 2048
+  },
+  "algorithm": "worldcover_2021_v200_thematic_v1",
+  "legend": [
+    { "id": 1, "label": "woody_cover", "sourceCodes": [10, 20, 95] },
+    { "id": 2, "label": "grass_moss_lichen", "sourceCodes": [30, 100] },
+    { "id": 3, "label": "cropland", "sourceCodes": [40] },
+    { "id": 4, "label": "built_up", "sourceCodes": [50] },
+    { "id": 5, "label": "bare_sparse", "sourceCodes": [60] },
+    { "id": 6, "label": "snow_ice", "sourceCodes": [70] },
+    { "id": 7, "label": "permanent_water", "sourceCodes": [80] },
+    { "id": 8, "label": "herbaceous_wetland", "sourceCodes": [90] }
+  ]
+}
