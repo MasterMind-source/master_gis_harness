@@ -1,0 +1,10 @@
+version: 1
+scenario: gis-rs-app-soil
+profile: sdk-minimal
+composition: sdk-gis-rs-app-soil
+recording: authored
+platform: posix
+header:
+  class: sdk-gis-rs-app-soil
+  pin: true
+  systemPromptSource: sdk/minimal-image-compaction

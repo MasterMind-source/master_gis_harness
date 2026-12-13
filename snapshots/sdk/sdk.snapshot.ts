@@ -161,6 +161,7 @@ const SDK_ASSERTIONS: Readonly<Record<string, SdkAssertions>> = {
   'gis-rs-lidar': { expectedFinalResponse: 'GEDI_RX_SESSION_OK' },
   'gis-rs-app-landcover': { expectedFinalResponse: 'WORLDCOVER_SESSION_OK' },
   'gis-rs-app-forestry': { expectedFinalResponse: 'NEON_CHM_SESSION_OK' },
+  'gis-rs-app-soil': { expectedFinalResponse: 'SOILGRIDS_SOC_SESSION_OK' },
   'gis-rs-app-agriculture': { expectedFinalResponse: 'NASS_CORN_SESSION_OK' },
   'gis-rs-hyperspectral': { expectedFinalResponse: 'HYPERSPECTRAL_ANGLE_SESSION_OK' },
   'gis-network-access': { expectedFinalResponse: 'NETWORK_ACCESS_SESSION_OK' },
@@ -1237,6 +1238,8 @@ describe('TypeScript SDK snapshots over the jsonrpc runtime', () => {
     const needsHyperspectralBackend = scenario.name === 'gis-rs-hyperspectral' && process.platform !== 'linux'
     const needsAgricultureBackend = scenario.name === 'gis-rs-app-agriculture' &&
       (process.platform !== 'linux' || process.arch !== 'x64' || process.env.DSH_GIS_AGRICULTURE_BACKEND_READY !== '1')
+    const needsSoilBackend = scenario.name === 'gis-rs-app-soil' &&
+      (process.platform !== 'linux' || process.arch !== 'x64' || process.env.DSH_GIS_SOIL_BACKEND_READY !== '1')
     const needsForestryBackend = scenario.name === 'gis-rs-app-forestry' &&
       (process.platform !== 'linux' || process.arch !== 'x64' || process.env.DSH_GIS_FORESTRY_BACKEND_READY !== '1')
     const needsLandcoverBackend = scenario.name === 'gis-rs-app-landcover' &&
@@ -1295,7 +1298,7 @@ describe('TypeScript SDK snapshots over the jsonrpc runtime', () => {
       (process.platform !== 'linux' || process.arch !== 'x64' || process.env.DSH_GIS_POSTGIS_BACKEND_READY !== '1')
     const needsOgcProcessesBackend = scenario.name === 'gis-ext-ogc-processes' &&
       (process.platform !== 'linux' || process.arch !== 'x64' || process.env.DSH_GIS_OGC_PROCESSES_BACKEND_READY !== '1')
-    const scenarioTest = needsOgcProcessesBackend || needsPostgisBackend || needsOtbBackend || needsWhiteboxBackend || needsSagaBackend || needsGrassBackend || needsPdalBackend || needsPySAL || needsTimeCubeBackend || needsNetworkBackend || needsRouteBackend || needsReconstructionBackend || needsRadiometryBackend || needsGeometricBackend || needsQualityBackend || needsSpectralBackend || needsReferenceMaskBackend || needsHyperspectralBackend || needsAgricultureBackend || needsForestryBackend || needsLandcoverBackend || needsLidarBackend || needsThermalBackend || needsSarBackend || needsDetectionBackend || needsSegmentationBackend || needsSpatialFeaturesBackend || needsVegetationBackend || needsTimeSeriesBackend || needsChangeBackend || needsAccessBackend || needsOdmBackend || needsRegressionBackend || needsAnalysisBackend || needsModelBackend || ['gis-temporal-query', 'gis-trajectory', 'gis-vector-overlay', 'gis-vector-topology', 'gis-rs-products'].includes(scenario.name) && process.platform !== 'linux'
+    const scenarioTest = needsOgcProcessesBackend || needsPostgisBackend || needsOtbBackend || needsWhiteboxBackend || needsSagaBackend || needsGrassBackend || needsPdalBackend || needsPySAL || needsTimeCubeBackend || needsNetworkBackend || needsRouteBackend || needsReconstructionBackend || needsRadiometryBackend || needsGeometricBackend || needsQualityBackend || needsSpectralBackend || needsReferenceMaskBackend || needsHyperspectralBackend || needsAgricultureBackend || needsSoilBackend || needsForestryBackend || needsLandcoverBackend || needsLidarBackend || needsThermalBackend || needsSarBackend || needsDetectionBackend || needsSegmentationBackend || needsSpatialFeaturesBackend || needsVegetationBackend || needsTimeSeriesBackend || needsChangeBackend || needsAccessBackend || needsOdmBackend || needsRegressionBackend || needsAnalysisBackend || needsModelBackend || ['gis-temporal-query', 'gis-trajectory', 'gis-vector-overlay', 'gis-vector-topology', 'gis-rs-products'].includes(scenario.name) && process.platform !== 'linux'
       ? it.skip
       : recording
       && (scenario.manifest.recording === 'authored' || scenario.manifest.sessionFormat !== undefined)
