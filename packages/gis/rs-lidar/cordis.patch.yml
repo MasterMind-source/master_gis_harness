@@ -1,0 +1,4 @@
+- id: gis-rs-lidar
+  name: '@deepseek-ai/dsh-gis-rs-lidar'
+  entry: '@deepseek-ai/dsh-gis-rs-lidar'
+  disabled: true

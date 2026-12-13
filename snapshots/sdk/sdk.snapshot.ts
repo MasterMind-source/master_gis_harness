@@ -158,6 +158,7 @@ const SDK_ASSERTIONS: Readonly<Record<string, SdkAssertions>> = {
   'gis-rs-detection': { expectedFinalResponse: 'LANDSAT_DETECTION_SESSION_OK' },
   'gis-rs-sar': { expectedFinalResponse: 'OPERA_SAR_SESSION_OK' },
   'gis-rs-thermal': { expectedFinalResponse: 'LANDSAT_THERMAL_SESSION_OK' },
+  'gis-rs-lidar': { expectedFinalResponse: 'GEDI_RX_SESSION_OK' },
   'gis-rs-hyperspectral': { expectedFinalResponse: 'HYPERSPECTRAL_ANGLE_SESSION_OK' },
   'gis-network-access': { expectedFinalResponse: 'NETWORK_ACCESS_SESSION_OK' },
   'gis-network-build': { expectedFinalResponse: 'NETWORK_BUILD_SESSION_OK' },
@@ -1231,6 +1232,8 @@ describe('TypeScript SDK snapshots over the jsonrpc runtime', () => {
     const needsAccessBackend = scenario.name === 'gis-network-access' &&
       (process.platform !== 'linux' || process.arch !== 'x64' || !process.env.DSH_GIS_ACCESS_BACKEND_DIR)
     const needsHyperspectralBackend = scenario.name === 'gis-rs-hyperspectral' && process.platform !== 'linux'
+    const needsLidarBackend = scenario.name === 'gis-rs-lidar' &&
+      (process.platform !== 'linux' || process.arch !== 'x64' || process.env.DSH_GIS_LIDAR_BACKEND_READY !== '1')
     const needsThermalBackend = scenario.name === 'gis-rs-thermal' &&
       (process.platform !== 'linux' || process.arch !== 'x64' || process.env.DSH_GIS_THERMAL_BACKEND_READY !== '1')
     const needsSarBackend = scenario.name === 'gis-rs-sar' &&
@@ -1283,7 +1286,7 @@ describe('TypeScript SDK snapshots over the jsonrpc runtime', () => {
       (process.platform !== 'linux' || process.arch !== 'x64' || process.env.DSH_GIS_POSTGIS_BACKEND_READY !== '1')
     const needsOgcProcessesBackend = scenario.name === 'gis-ext-ogc-processes' &&
       (process.platform !== 'linux' || process.arch !== 'x64' || process.env.DSH_GIS_OGC_PROCESSES_BACKEND_READY !== '1')
-    const scenarioTest = needsOgcProcessesBackend || needsPostgisBackend || needsOtbBackend || needsWhiteboxBackend || needsSagaBackend || needsGrassBackend || needsPdalBackend || needsPySAL || needsTimeCubeBackend || needsNetworkBackend || needsRouteBackend || needsReconstructionBackend || needsRadiometryBackend || needsGeometricBackend || needsQualityBackend || needsSpectralBackend || needsReferenceMaskBackend || needsHyperspectralBackend || needsThermalBackend || needsSarBackend || needsDetectionBackend || needsSegmentationBackend || needsSpatialFeaturesBackend || needsVegetationBackend || needsTimeSeriesBackend || needsChangeBackend || needsAccessBackend || needsOdmBackend || needsRegressionBackend || needsAnalysisBackend || needsModelBackend || ['gis-temporal-query', 'gis-trajectory', 'gis-vector-overlay', 'gis-vector-topology', 'gis-rs-products'].includes(scenario.name) && process.platform !== 'linux'
+    const scenarioTest = needsOgcProcessesBackend || needsPostgisBackend || needsOtbBackend || needsWhiteboxBackend || needsSagaBackend || needsGrassBackend || needsPdalBackend || needsPySAL || needsTimeCubeBackend || needsNetworkBackend || needsRouteBackend || needsReconstructionBackend || needsRadiometryBackend || needsGeometricBackend || needsQualityBackend || needsSpectralBackend || needsReferenceMaskBackend || needsHyperspectralBackend || needsLidarBackend || needsThermalBackend || needsSarBackend || needsDetectionBackend || needsSegmentationBackend || needsSpatialFeaturesBackend || needsVegetationBackend || needsTimeSeriesBackend || needsChangeBackend || needsAccessBackend || needsOdmBackend || needsRegressionBackend || needsAnalysisBackend || needsModelBackend || ['gis-temporal-query', 'gis-trajectory', 'gis-vector-overlay', 'gis-vector-topology', 'gis-rs-products'].includes(scenario.name) && process.platform !== 'linux'
       ? it.skip
       : recording
       && (scenario.manifest.recording === 'authored' || scenario.manifest.sessionFormat !== undefined)
