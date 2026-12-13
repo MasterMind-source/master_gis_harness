@@ -1,0 +1,4 @@
+- id: gis-rs-app-agriculture
+  name: '@deepseek-ai/dsh-gis-rs-app-agriculture'
+  entry: '@deepseek-ai/dsh-gis-rs-app-agriculture'
+  disabled: true
