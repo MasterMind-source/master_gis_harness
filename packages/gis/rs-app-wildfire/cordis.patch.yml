@@ -1,0 +1,4 @@
+- insert:
+    - id: gis-rs-app-wildfire
+      name: '@deepseek-ai/dsh-gis-rs-app-wildfire'
+      disabled: true
