@@ -1,0 +1,26 @@
+[
+  {
+    "id": "session-log-deepseek",
+    "config": {
+      "enabled": false
+    }
+  },
+  {
+    "insert": [
+      {
+        "id": "gis-geodesy-reference",
+        "name": "../../../packages/gis/geodesy-reference/lib/index.js",
+        "required": true,
+        "config": {
+          "workspaceRoot": !<tag:yaml.org,2002:js> "process.cwd()",
+          "inputs": [
+            {
+              "path": "assets/g2018u4.bin",
+              "sha256": "17f11f6b1f3d0078fbf89ed2bf462ceed2916fcab3d8f4e464a7c6a57afff018"
+            }
+          ]
+        }
+      }
+    ]
+  }
+]
