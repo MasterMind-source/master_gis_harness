@@ -1,0 +1,62 @@
+[
+  {
+    "id": "session-log-deepseek",
+    "config": {
+      "enabled": false
+    }
+  },
+  {
+    "insert": [
+      {
+        "id": "gis-3d-scene",
+        "name": "../../../packages/gis/3d-scene/lib/index.js",
+        "required": true,
+        "config": {
+          "workspaceRoot": !<tag:yaml.org,2002:js> "process.cwd()",
+          "inputs": [
+            {
+              "path": "assets/sample/scene.json",
+              "sha256": "dbe5796d0cab7811f5772091c10da0e7ba5a3ffcd092d55b8bc6883f3b6163ac",
+              "frameId": "LOCAL:SceneFixture",
+              "resources": [
+                {
+                  "uri": "models/alias.glb",
+                  "sha256": "ed52f7192b8311d700ac0ce80644e3852cd01537e4d62241b9acba023da3d54e",
+                  "frameId": "LOCAL:SceneFixture",
+                  "allowPackageCopy": true,
+                  "source": "https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Assets/main/Models/Box/README.md",
+                  "sourceVersion": "Box original SHA-256 ed52f7192b8311d700ac0ce80644e3852cd01537e4d62241b9acba023da3d54e",
+                  "terms": "CC-BY-4.0; approved local validation copy",
+                  "attribution": "Cesium (2017), Khronos glTF Sample Assets"
+                },
+                {
+                  "uri": "models/box.glb",
+                  "sha256": "ed52f7192b8311d700ac0ce80644e3852cd01537e4d62241b9acba023da3d54e",
+                  "frameId": "LOCAL:SceneFixture",
+                  "allowPackageCopy": true,
+                  "source": "https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Assets/main/Models/Box/README.md",
+                  "sourceVersion": "Box original SHA-256 ed52f7192b8311d700ac0ce80644e3852cd01537e4d62241b9acba023da3d54e",
+                  "terms": "CC-BY-4.0; approved local validation copy",
+                  "attribution": "Cesium (2017), Khronos glTF Sample Assets"
+                },
+                {
+                  "uri": "models/interleaved.glb",
+                  "sha256": "b2ae631f118f1d13f829cdf9d9dc0fe7cb582de20b8c51d17f81f77a1cbf290c",
+                  "frameId": "LOCAL:SceneFixture",
+                  "allowPackageCopy": true,
+                  "source": "https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Assets/main/Models/BoxInterleaved/README.md",
+                  "sourceVersion": "BoxInterleaved original SHA-256 b2ae631f118f1d13f829cdf9d9dc0fe7cb582de20b8c51d17f81f77a1cbf290c",
+                  "terms": "CC-BY-4.0; approved local validation copy",
+                  "attribution": "Cesium (2017), Khronos glTF Sample Assets"
+                }
+              ],
+              "source": "Local independent control plan for two Khronos glTF assets",
+              "sourceVersion": "Local portable scene validation plan v1 sample",
+              "terms": "Approved for local DSH acceptance"
+            }
+          ]
+        }
+      }
+    ]
+  }
+]
