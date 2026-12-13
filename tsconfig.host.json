@@ -279,6 +279,7 @@
     { "path": "./packages/gis/rs-products" },
     { "path": "./packages/gis/rs-quality" },
     { "path": "./packages/gis/rs-radiometry" },
+    { "path": "./packages/gis/rs-spectral" },
     { "path": "./packages/gis/schema-clean" },
     { "path": "./packages/gis/raster-grid" },
     { "path": "./packages/gis/project-session" },

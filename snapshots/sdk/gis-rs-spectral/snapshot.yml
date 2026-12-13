@@ -1,0 +1,10 @@
+version: 1
+scenario: gis-rs-spectral
+profile: sdk-minimal
+composition: sdk-gis-rs-spectral
+recording: authored
+platform: posix
+header:
+  class: sdk-gis-rs-spectral
+  pin: true
+  systemPromptSource: sdk/minimal-image-compaction

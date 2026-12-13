@@ -1,0 +1,36 @@
+---
+description: "Compute McFeeters NDWI from approved physical green and near-infrared reflectance."
+kind: "package-reference"
+---
+
+# @deepseek-ai/dsh-gis-rs-spectral
+
+Enable the optional Linux x64 bundle in a writable Session workspace with an approved asset list. Each asset binds a GeoTIFF and a separate JSON declaration by `assets/` path and SHA-256. The `gis-harness/surface-reflectance-input@1.0` declaration binds the same raster path and digest, quantity `SURFACE_REFLECTANCE`, unit `1`, encoding `PHYSICAL_VALUES`, pixel QA `UNVERIFIED`, source, license, sensor, and green/NIR band indices and wavelength ranges in nanometres.
+
+Call `raster.spectral_index` with `input`, `index: NDWI_MCFEETERS`, `formulaVersion: mcfeeters-1996-v1`, distinct one-based `bandMap.green` and `bandMap.nir` values, and a new `output` directory under `runs/`. The roles must match the approved declaration and source band descriptions `green` and `nir`.
+
+Use an internally georeferenced classic GeoTIFF on a north-up projected metre grid. Bands must be Float32 physical values with unit `1` and identity scaling. Embed NoData or an internal GDAL validity mask when needed. Limits are 2048 pixels per axis, 48 MiB per GeoTIFF, and 16 KiB per declaration.
+
+The worker computes `(green - nir) / (green + nir)` in bounded row blocks, then writes Float32 `ndwi.tif` on the source grid. An invalid input in either band or an absolute denominator at most 0.000001 produces NaN. Finite signed reflectance participates in the formula. Values outside the nominal input and output intervals are retained and counted. An all-invalid window has null extrema. The host publishes the raster with `summary.json` and a versioned `receipt.json` after readback.
+
+The bundle uses the pinned Fedora 43 GDAL 3.11.5, PROJ 9.6.2, CPython 3.14, and NumPy 2.3.5 runtime. `DECLARATION_INVALID` identifies incomplete or mismatched provenance. `UNIT_INVALID` identifies encoded or undeclared values. `CANCELLED` confirms the operation stopped before publication. `OUTCOME_UNKNOWN` requires workspace inspection before retry.
+
+## Model Experience
+
+### McFeeters NDWI
+
+#### What the model sees
+
+`raster.spectral_index` returns the named formula, observed range, invalid counts, validation status and references to the index and receipt.
+
+#### Token effect
+
+Registration contributes a fixed tool declaration. Results are bounded and raster samples stay in the GeoTIFF.
+
+#### KV Cache effect
+
+Tool results append to Session history. The isolated worker uses local files.
+
+## Known Limitations and Deferred Work
+
+This release covers McFeeters NDWI on declared physical reflectance. Other indices, spectral profiles, RGB composites, encoded DN, reprojection, external QA and independent water classification validation are outside the supported scope.
