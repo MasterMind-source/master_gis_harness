@@ -330,6 +330,7 @@
     { "path": "./packages/gis/survey-adjustment" },
     { "path": "./packages/gis/ext-rtklib" },
     { "path": "./packages/gis/gnss-processing" },
+    { "path": "./packages/gis/survey-engineering" },
     { "path": "./packages/gis/photo-quality" },
     { "path": "./packages/gis/photo-reconstruction" },
     { "path": "./packages/gis/photo-solver" },
