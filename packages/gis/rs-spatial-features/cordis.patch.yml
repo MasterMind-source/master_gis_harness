@@ -1,0 +1,4 @@
+- id: gis-rs-spatial-features
+  name: '@deepseek-ai/dsh-gis-rs-spatial-features'
+  entry: '@deepseek-ai/dsh-gis-rs-spatial-features'
+  disabled: true

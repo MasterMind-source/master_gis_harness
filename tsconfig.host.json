@@ -282,6 +282,7 @@
     { "path": "./packages/gis/rs-products" },
     { "path": "./packages/gis/rs-quality" },
     { "path": "./packages/gis/rs-radiometry" },
+    { "path": "./packages/gis/rs-spatial-features" },
     { "path": "./packages/gis/rs-spectral" },
     { "path": "./packages/gis/rs-time-series" },
     { "path": "./packages/gis/schema-clean" },
