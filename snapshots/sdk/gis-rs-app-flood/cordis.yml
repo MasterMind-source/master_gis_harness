@@ -1,0 +1,32 @@
+[
+  {
+    "id": "session-log-deepseek",
+    "config": {
+      "enabled": false
+    }
+  },
+  {
+    "insert": [
+      {
+        "id": "gis-rs-app-flood",
+        "name": "../../../packages/gis/rs-app-flood/lib/index.js",
+        "required": true,
+        "config": {
+          "workspaceRoot": !<tag:yaml.org,2002:js> "process.cwd()",
+          "inputs": [
+            {
+              "path": "assets/EMSR773_AOI01_DEL_PRODUCT_observedEventA_v1.json",
+              "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+              "acquisitions": [
+                {
+                  "sensor": "Sentinel-2",
+                  "acquiredAt": "2024-10-31T10:51:00Z"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    ]
+  }
+]

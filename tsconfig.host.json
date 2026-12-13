@@ -280,6 +280,7 @@
     { "path": "./packages/gis/rs-app-coastal-ocean" },
     { "path": "./packages/gis/rs-app-cryosphere" },
     { "path": "./packages/gis/rs-app-ecosystem" },
+    { "path": "./packages/gis/rs-app-flood" },
     { "path": "./packages/gis/rs-app-forestry" },
     { "path": "./packages/gis/rs-app-geology" },
     { "path": "./packages/gis/rs-app-inland-water" },
