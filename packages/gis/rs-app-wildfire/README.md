@@ -22,7 +22,7 @@ The tool publishes `summary.json` and a versioned `receipt.json` in the new outp
 
 #### What the model sees
 
-The tool returns the original five severity labels, projected area totals, feature counts, source identity and receipt references.
+`wildfire.mtbs.severity_area` returns the original five severity labels, projected area totals, feature counts, source identity and receipt references.
 
 #### Token effect
 
