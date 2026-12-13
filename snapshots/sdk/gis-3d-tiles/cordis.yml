@@ -1,0 +1,40 @@
+[
+  {
+    "id": "session-log-deepseek",
+    "config": {
+      "enabled": false
+    }
+  },
+  {
+    "insert": [
+      {
+        "id": "gis-3d-tiles",
+        "name": "../../../packages/gis/3d-tiles/lib/index.js",
+        "required": true,
+        "config": {
+          "workspaceRoot": !<tag:yaml.org,2002:js> "process.cwd()",
+          "inputs": [
+            {
+              "path": "assets/sample/tileset.json",
+              "sha256": "9bdf57a75e649abbe9eed10af45a9170dc64848c2616fabaec4d139ad610429c",
+              "contents": [
+                {
+                  "uri": "content/original.glb",
+                  "sha256": "ed52f7192b8311d700ac0ce80644e3852cd01537e4d62241b9acba023da3d54e"
+                },
+                {
+                  "uri": "content/translated.glb",
+                  "sha256": "97dfdbead00ee998649b357a25112a14e91d66870f817c40d2438cf8248bafed"
+                }
+              ],
+              "source": "https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Assets/main/Models/Box/README.md",
+              "sourceVersion": "Khronos Box SHA-256 ed52f7192b8311d700ac0ce80644e3852cd01537e4d62241b9acba023da3d54e; local derived tileset fixture v1 sample",
+              "terms": "CC-BY-4.0, Cesium (2017); generated fixture for verification",
+              "frameId": "LOCAL:KhronosBoxFixture"
+            }
+          ]
+        }
+      }
+    ]
+  }
+]
