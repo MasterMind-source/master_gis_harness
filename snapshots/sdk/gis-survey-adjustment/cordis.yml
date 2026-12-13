@@ -1,0 +1,33 @@
+[
+  {
+    "id": "session-log-deepseek",
+    "config": {
+      "enabled": false
+    }
+  },
+  {
+    "insert": [
+      {
+        "id": "gis-survey-adjustment",
+        "name": "../../../packages/gis/survey-adjustment/lib/index.js",
+        "required": true,
+        "config": {
+          "workspaceRoot": !<tag:yaml.org,2002:js> "process.cwd()",
+          "backendPath": !<tag:yaml.org,2002:js> "process.env.DSH_GIS_SURVEY_ADJUSTMENT_BACKEND",
+          "backendSha256": !<tag:yaml.org,2002:js> "process.env.DSH_GIS_SURVEY_ADJUSTMENT_SHA256",
+          "inputs": [
+            {
+              "path": "assets/stroner-levelling-a.gkf",
+              "sha256": "fda3330b313719227113cb5a92d5d45e5f2465c993c5da4a55a80be92bbb4ab8",
+              "source": "https://ftp.gnu.org/gnu/gama/gama-2.33.tar.gz",
+              "sourceVersion": "GNU Gama 2.33, tests/gama-local/input/stroner-levelling-a.gkf",
+              "license": "GPL-3.0-or-later",
+              "verticalDatum": "LOCAL:STRONER-DEMO-A",
+              "heightType": "LOCAL"
+            }
+          ]
+        }
+      }
+    ]
+  }
+]

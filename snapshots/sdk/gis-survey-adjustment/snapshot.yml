@@ -1,0 +1,10 @@
+version: 1
+scenario: gis-survey-adjustment
+profile: sdk-minimal
+composition: sdk-gis-survey-adjustment
+recording: authored
+platform: posix
+header:
+  class: sdk-gis-survey-adjustment
+  pin: true
+  systemPromptSource: sdk/minimal-image-compaction

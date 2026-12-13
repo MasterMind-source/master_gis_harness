@@ -1,0 +1,17 @@
+{
+  "name": "GNU Gama gama-local",
+  "version": "2.33",
+  "variant": "linux-x64-external-gama",
+  "algorithm": "envelope",
+  "limits": {
+    "maxInputBytes": 1048576,
+    "maxBinaryBytes": 16777216,
+    "maxResultBytes": 4194304,
+    "maxReplyBytes": 8192,
+    "maxPoints": 256,
+    "maxObservations": 4096,
+    "maxMemoryBytes": 402653184,
+    "cpuSeconds": 8,
+    "timeoutMs": 15000
+  }
+}

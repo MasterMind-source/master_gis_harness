@@ -177,6 +177,7 @@ const SDK_ASSERTIONS: Readonly<Record<string, SdkAssertions>> = {
   'gis-map-statistics': { expectedFinalResponse: 'MAP_STATISTICS_LEGEND_OK' },
   'gis-photo-quality': { expectedFinalResponse: 'PHOTO_QUALITY_POSE_OK' },
   'gis-geodesy-reference': { expectedFinalResponse: 'GEODESY_REFERENCE_GEOID_OK' },
+  'gis-survey-adjustment': { expectedFinalResponse: 'SURVEY_ADJUSTMENT_DENIED_OK' },
   'gis-rs-hyperspectral': { expectedFinalResponse: 'HYPERSPECTRAL_ANGLE_SESSION_OK' },
   'gis-network-access': { expectedFinalResponse: 'NETWORK_ACCESS_SESSION_OK' },
   'gis-network-build': { expectedFinalResponse: 'NETWORK_BUILD_SESSION_OK' },
@@ -1250,6 +1251,9 @@ describe('TypeScript SDK snapshots over the jsonrpc runtime', () => {
     const needsAccessBackend = scenario.name === 'gis-network-access' &&
       (process.platform !== 'linux' || process.arch !== 'x64' || !process.env.DSH_GIS_ACCESS_BACKEND_DIR)
     const needsHyperspectralBackend = scenario.name === 'gis-rs-hyperspectral' && process.platform !== 'linux'
+    const needsSurveyAdjustmentBackend = scenario.name === 'gis-survey-adjustment' &&
+      (process.platform !== 'linux' || process.arch !== 'x64' || !process.env.DSH_GIS_SURVEY_ADJUSTMENT_BACKEND
+        || !process.env.DSH_GIS_SURVEY_ADJUSTMENT_SHA256)
     const needsGeodesyReferenceBackend = scenario.name === 'gis-geodesy-reference' &&
       (process.platform !== 'linux' || process.arch !== 'x64' || process.env.DSH_GIS_GEODESY_REFERENCE_BACKEND_READY !== '1')
     const needsPhotoQualityBackend = scenario.name === 'gis-photo-quality' &&
@@ -1340,7 +1344,7 @@ describe('TypeScript SDK snapshots over the jsonrpc runtime', () => {
       (process.platform !== 'linux' || process.arch !== 'x64' || process.env.DSH_GIS_POSTGIS_BACKEND_READY !== '1')
     const needsOgcProcessesBackend = scenario.name === 'gis-ext-ogc-processes' &&
       (process.platform !== 'linux' || process.arch !== 'x64' || process.env.DSH_GIS_OGC_PROCESSES_BACKEND_READY !== '1')
-    const scenarioTest = needsOgcProcessesBackend || needsPostgisBackend || needsOtbBackend || needsWhiteboxBackend || needsSagaBackend || needsGrassBackend || needsPdalBackend || needsPySAL || needsTimeCubeBackend || needsNetworkBackend || needsRouteBackend || needsReconstructionBackend || needsRadiometryBackend || needsGeometricBackend || needsQualityBackend || needsSpectralBackend || needsReferenceMaskBackend || needsHyperspectralBackend || needsGeodesyReferenceBackend || needsPhotoQualityBackend || needsMapStatisticsBackend || needsMapAssetsBackend || needsGeohazardBackend || needsWildfireBackend || needsFloodBackend || needsAtmosphereBackend || needsGeologyBackend || needsUrbanBackend || needsCryosphereBackend || needsCoastalOceanBackend || needsInlandWaterBackend || needsEcosystemBackend || needsAgricultureBackend || needsSoilBackend || needsForestryBackend || needsLandcoverBackend || needsLidarBackend || needsThermalBackend || needsSarBackend || needsDetectionBackend || needsSegmentationBackend || needsSpatialFeaturesBackend || needsVegetationBackend || needsTimeSeriesBackend || needsChangeBackend || needsAccessBackend || needsOdmBackend || needsRegressionBackend || needsAnalysisBackend || needsModelBackend || ['gis-temporal-query', 'gis-trajectory', 'gis-vector-overlay', 'gis-vector-topology', 'gis-rs-products'].includes(scenario.name) && process.platform !== 'linux'
+    const scenarioTest = needsOgcProcessesBackend || needsPostgisBackend || needsOtbBackend || needsWhiteboxBackend || needsSagaBackend || needsGrassBackend || needsPdalBackend || needsPySAL || needsTimeCubeBackend || needsNetworkBackend || needsRouteBackend || needsReconstructionBackend || needsRadiometryBackend || needsGeometricBackend || needsQualityBackend || needsSpectralBackend || needsReferenceMaskBackend || needsHyperspectralBackend || needsSurveyAdjustmentBackend || needsGeodesyReferenceBackend || needsPhotoQualityBackend || needsMapStatisticsBackend || needsMapAssetsBackend || needsGeohazardBackend || needsWildfireBackend || needsFloodBackend || needsAtmosphereBackend || needsGeologyBackend || needsUrbanBackend || needsCryosphereBackend || needsCoastalOceanBackend || needsInlandWaterBackend || needsEcosystemBackend || needsAgricultureBackend || needsSoilBackend || needsForestryBackend || needsLandcoverBackend || needsLidarBackend || needsThermalBackend || needsSarBackend || needsDetectionBackend || needsSegmentationBackend || needsSpatialFeaturesBackend || needsVegetationBackend || needsTimeSeriesBackend || needsChangeBackend || needsAccessBackend || needsOdmBackend || needsRegressionBackend || needsAnalysisBackend || needsModelBackend || ['gis-temporal-query', 'gis-trajectory', 'gis-vector-overlay', 'gis-vector-topology', 'gis-rs-products'].includes(scenario.name) && process.platform !== 'linux'
       ? it.skip
       : recording
       && (scenario.manifest.recording === 'authored' || scenario.manifest.sessionFormat !== undefined)
