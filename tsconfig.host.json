@@ -288,6 +288,7 @@
     { "path": "./packages/gis/rs-segmentation" },
     { "path": "./packages/gis/rs-spatial-features" },
     { "path": "./packages/gis/rs-spectral" },
+    { "path": "./packages/gis/rs-thermal" },
     { "path": "./packages/gis/rs-time-series" },
     { "path": "./packages/gis/schema-clean" },
     { "path": "./packages/gis/raster-grid" },
