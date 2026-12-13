@@ -21,7 +21,7 @@ Use the pinned Fedora 43 GDAL 3.11.5, PROJ 9.6.2, CPython 3.14 and NumPy 2.3.5 r
 
 #### What the model sees
 
-The tool returns sorted UTC times, valid observation counts, fit coverage, signed slope extrema and references to GeoTIFFs and a receipt.
+`raster.time_series.summarize` returns sorted UTC times, valid observation counts, fit coverage, signed slope extrema and references to GeoTIFFs and a receipt.
 
 #### Token effect
 
