@@ -1,0 +1,10 @@
+version: 1
+scenario: gis-rs-thermal
+profile: sdk-minimal
+composition: sdk-gis-rs-thermal
+recording: authored
+platform: posix
+header:
+  class: sdk-gis-rs-thermal
+  pin: true
+  systemPromptSource: sdk/minimal-image-compaction

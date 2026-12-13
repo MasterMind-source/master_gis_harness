@@ -1,0 +1,44 @@
+[
+  {
+    "id": "session-log-deepseek",
+    "config": {
+      "enabled": false
+    }
+  },
+  {
+    "insert": [
+      {
+        "id": "gis-rs-thermal",
+        "name": "../../../packages/gis/rs-thermal/lib/index.js",
+        "required": true,
+        "config": {
+          "workspaceRoot": !<tag:yaml.org,2002:js> "process.cwd()",
+          "inputs": [
+            {
+              "declaration": {
+                "path": "assets/site.json",
+                "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+              },
+              "temperature": {
+                "path": "assets/st.tif",
+                "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+              },
+              "uncertainty": {
+                "path": "assets/st-qa.tif",
+                "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+              },
+              "quality": {
+                "path": "assets/qa.tif",
+                "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+              },
+              "metadata": {
+                "path": "assets/mtl.json",
+                "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+              }
+            }
+          ]
+        }
+      }
+    ]
+  }
+]
