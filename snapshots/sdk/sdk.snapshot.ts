@@ -152,6 +152,7 @@ const SDK_ASSERTIONS: Readonly<Record<string, SdkAssertions>> = {
   'gis-rs-classification-agreement': { expectedFinalResponse: 'LABEL_AGREEMENT_SESSION_OK' },
   'gis-rs-change': { expectedFinalResponse: 'NDVI_CHANGE_SESSION_OK' },
   'gis-rs-time-series': { expectedFinalResponse: 'NDVI_TIME_SERIES_SESSION_OK' },
+  'gis-rs-app-vegetation': { expectedFinalResponse: 'VEGETATION_PROXY_SESSION_OK' },
   'gis-network-access': { expectedFinalResponse: 'NETWORK_ACCESS_SESSION_OK' },
   'gis-network-build': { expectedFinalResponse: 'NETWORK_BUILD_SESSION_OK' },
   'gis-network-route': { expectedFinalResponse: 'NETWORK_ROUTE_SESSION_OK' },
@@ -1223,6 +1224,8 @@ describe('TypeScript SDK snapshots over the jsonrpc runtime', () => {
       (process.platform !== 'linux' || process.arch !== 'x64' || !process.env.DSH_GIS_ODM_BACKEND_DIR)
     const needsAccessBackend = scenario.name === 'gis-network-access' &&
       (process.platform !== 'linux' || process.arch !== 'x64' || !process.env.DSH_GIS_ACCESS_BACKEND_DIR)
+    const needsVegetationBackend = scenario.name === 'gis-rs-app-vegetation' &&
+      (process.platform !== 'linux' || process.arch !== 'x64' || process.env.DSH_GIS_VEGETATION_BACKEND_READY !== '1')
     const needsTimeSeriesBackend = scenario.name === 'gis-rs-time-series' &&
       (process.platform !== 'linux' || process.arch !== 'x64' || process.env.DSH_GIS_TIME_SERIES_BACKEND_READY !== '1')
     const needsChangeBackend = scenario.name === 'gis-rs-change' &&
@@ -1263,7 +1266,7 @@ describe('TypeScript SDK snapshots over the jsonrpc runtime', () => {
       (process.platform !== 'linux' || process.arch !== 'x64' || process.env.DSH_GIS_POSTGIS_BACKEND_READY !== '1')
     const needsOgcProcessesBackend = scenario.name === 'gis-ext-ogc-processes' &&
       (process.platform !== 'linux' || process.arch !== 'x64' || process.env.DSH_GIS_OGC_PROCESSES_BACKEND_READY !== '1')
-    const scenarioTest = needsOgcProcessesBackend || needsPostgisBackend || needsOtbBackend || needsWhiteboxBackend || needsSagaBackend || needsGrassBackend || needsPdalBackend || needsPySAL || needsTimeCubeBackend || needsNetworkBackend || needsRouteBackend || needsReconstructionBackend || needsRadiometryBackend || needsGeometricBackend || needsQualityBackend || needsSpectralBackend || needsReferenceMaskBackend || needsTimeSeriesBackend || needsChangeBackend || needsAccessBackend || needsOdmBackend || needsRegressionBackend || needsAnalysisBackend || needsModelBackend || ['gis-temporal-query', 'gis-trajectory', 'gis-vector-overlay', 'gis-vector-topology', 'gis-rs-products'].includes(scenario.name) && process.platform !== 'linux'
+    const scenarioTest = needsOgcProcessesBackend || needsPostgisBackend || needsOtbBackend || needsWhiteboxBackend || needsSagaBackend || needsGrassBackend || needsPdalBackend || needsPySAL || needsTimeCubeBackend || needsNetworkBackend || needsRouteBackend || needsReconstructionBackend || needsRadiometryBackend || needsGeometricBackend || needsQualityBackend || needsSpectralBackend || needsReferenceMaskBackend || needsVegetationBackend || needsTimeSeriesBackend || needsChangeBackend || needsAccessBackend || needsOdmBackend || needsRegressionBackend || needsAnalysisBackend || needsModelBackend || ['gis-temporal-query', 'gis-trajectory', 'gis-vector-overlay', 'gis-vector-topology', 'gis-rs-products'].includes(scenario.name) && process.platform !== 'linux'
       ? it.skip
       : recording
       && (scenario.manifest.recording === 'authored' || scenario.manifest.sessionFormat !== undefined)

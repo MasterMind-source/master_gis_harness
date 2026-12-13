@@ -1,0 +1,4 @@
+- id: gis-rs-app-vegetation
+  name: '@deepseek-ai/dsh-gis-rs-app-vegetation'
+  entry: '@deepseek-ai/dsh-gis-rs-app-vegetation'
+  disabled: true
