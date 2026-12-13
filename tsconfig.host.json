@@ -277,6 +277,7 @@
     { "path": "./packages/gis/ext-qgis-processing" },
     { "path": "./packages/gis/rs-geometric" },
     { "path": "./packages/gis/rs-products" },
+    { "path": "./packages/gis/rs-quality" },
     { "path": "./packages/gis/rs-radiometry" },
     { "path": "./packages/gis/schema-clean" },
     { "path": "./packages/gis/raster-grid" },
