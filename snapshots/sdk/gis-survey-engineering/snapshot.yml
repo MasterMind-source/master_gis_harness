@@ -1,0 +1,10 @@
+version: 1
+scenario: gis-survey-engineering
+profile: sdk-minimal
+composition: sdk-gis-survey-engineering
+recording: authored
+platform: posix
+header:
+  class: sdk-gis-survey-engineering
+  pin: true
+  systemPromptSource: sdk/minimal-image-compaction

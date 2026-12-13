@@ -1,0 +1,21 @@
+{
+  "id": "known-station-local-grid-setout",
+  "name": "QGIS QgsPointXY",
+  "version": "3.44.12-Solothurn",
+  "variant": "fedora43-linux-x64-cpython314",
+  "bindingSha256": "dff60bcb76e0bcca997afc92903522485f82797bc92b5f89cd2ac8364051e61b",
+  "coreSha256": "16eca3d0dfd33a8103f1f911a2c32eaacebab3d8bca75acdab980289d52037d2",
+  "limits": {
+    "maxInputBytes": 1048576,
+    "maxResultBytes": 2097152,
+    "maxReplyBytes": 8192,
+    "maxTargets": 4096,
+    "maxCoordinateM": 10000000,
+    "minSightM": 0.001,
+    "maxSightM": 100000,
+    "maxReconstructionDifferenceM": 0.0000001,
+    "maxMemoryBytes": 1610612736,
+    "cpuSeconds": 8,
+    "timeoutMs": 15000
+  }
+}

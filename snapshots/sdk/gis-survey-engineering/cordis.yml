@@ -1,0 +1,32 @@
+[
+  {
+    "id": "session-log-deepseek",
+    "config": {
+      "enabled": false
+    }
+  },
+  {
+    "insert": [
+      {
+        "id": "gis-survey-engineering",
+        "name": "../../../packages/gis/survey-engineering/lib/index.js",
+        "required": true,
+        "config": {
+          "workspaceRoot": !<tag:yaml.org,2002:js> "process.cwd()",
+          "inputs": [
+            {
+              "path": "assets/usace.setout.json",
+              "sha256": "c3856ce048b5a6463ca3043ec9a6bfec1fa12da757300ff5e85de921b47c0833",
+              "crs": "LOCAL:USACE-TRAINING",
+              "orientationRef": "usace-sec36-example-320deg",
+              "source": "https://www.publications.usace.army.mil/portals/76/publications/engineermanuals/em_1110-1-1005.pdf#page=70",
+              "sourceVersion": "USACE EM 1110-1-1005 2007, section 3-6 and generated local validation cases",
+              "controlApproval": "TRAINING-FIXTURE-20261213",
+              "terms": "Published USACE training example, verification use"
+            }
+          ]
+        }
+      }
+    ]
+  }
+]
