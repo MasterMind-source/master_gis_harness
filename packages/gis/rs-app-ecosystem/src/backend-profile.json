@@ -1,0 +1,15 @@
+{
+  "variant": "cpython-3.14.5-stdlib-fedora43-linux-x86_64",
+  "python": "3.14.5",
+  "algorithm": "fluxnet2015_dd_nee_quality_gate_v1",
+  "limits": {
+    "maxDeclarationBytes": 16384,
+    "maxInputBytes": 16777216,
+    "maxTableBytes": 65536,
+    "maxRows": 23000,
+    "maxDays": 366,
+    "timeoutMs": 15000,
+    "cpuSeconds": 8,
+    "addressSpaceBytes": 536870912
+  }
+}
