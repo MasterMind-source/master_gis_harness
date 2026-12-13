@@ -1,0 +1,36 @@
+[
+  {
+    "id": "session-log-deepseek",
+    "config": {
+      "enabled": false
+    }
+  },
+  {
+    "insert": [
+      {
+        "id": "gis-rs-spatial-features",
+        "name": "../../../packages/gis/rs-spatial-features/lib/index.js",
+        "required": true,
+        "config": {
+          "workspaceRoot": !<tag:yaml.org,2002:js> "process.cwd()",
+          "inputs": [
+            {
+              "declaration": {
+                "path": "assets/site.json",
+                "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+              },
+              "ndvi": {
+                "path": "assets/index.tif",
+                "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+              },
+              "quality": {
+                "path": "assets/quality.tif",
+                "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+              }
+            }
+          ]
+        }
+      }
+    ]
+  }
+]
