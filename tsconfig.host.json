@@ -278,6 +278,7 @@
     { "path": "./packages/gis/rs-app-agriculture" },
     { "path": "./packages/gis/rs-app-forestry" },
     { "path": "./packages/gis/rs-app-landcover" },
+    { "path": "./packages/gis/rs-app-soil" },
     { "path": "./packages/gis/rs-app-vegetation" },
     { "path": "./packages/gis/rs-change" },
     { "path": "./packages/gis/rs-classification" },

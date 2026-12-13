@@ -1,0 +1,4 @@
+- id: gis-rs-app-soil
+  name: '@deepseek-ai/dsh-gis-rs-app-soil'
+  entry: '@deepseek-ai/dsh-gis-rs-app-soil'
+  disabled: true
