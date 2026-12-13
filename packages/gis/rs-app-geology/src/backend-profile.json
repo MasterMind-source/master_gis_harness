@@ -1,0 +1,19 @@
+{
+  "variant": "linux-x64-cpython-3.14.5",
+  "python": "3.14.5",
+  "waveFile": "assets/s07_AV14_Wavelengths_in_microns_224_ch_AVIRIS14a.txt",
+  "waveSha256": "5179442e0fe25bbdc2b2413270a8b1dbe51bc83c709b77a0138820ec5bbc705f",
+  "waveHeader": "s07_AV14 Record=19: Wavelengths in microns 224 ch AVIRIS14a",
+  "channels": 224,
+  "left": 186,
+  "right": 198,
+  "center": [192, 193, 194, 195],
+  "deleted": -1.23e34,
+  "minShoulder": 0.01,
+  "limits": {
+    "timeoutMs": 15000,
+    "cpuSeconds": 4,
+    "addressSpaceBytes": 134217728,
+    "maxInputBytes": 16384
+  }
+}
