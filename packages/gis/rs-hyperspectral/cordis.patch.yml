@@ -1,0 +1,4 @@
+- id: gis-rs-hyperspectral
+  name: '@deepseek-ai/dsh-gis-rs-hyperspectral'
+  entry: '@deepseek-ai/dsh-gis-rs-hyperspectral'
+  disabled: true
