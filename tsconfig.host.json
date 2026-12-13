@@ -275,6 +275,7 @@
   "references": [
     { "path": "./packages/gis/ext-gdal-ogr" },
     { "path": "./packages/gis/ext-qgis-processing" },
+    { "path": "./packages/gis/map-assets" },
     { "path": "./packages/gis/rs-app-agriculture" },
     { "path": "./packages/gis/rs-app-atmosphere" },
     { "path": "./packages/gis/rs-app-coastal-ocean" },

@@ -1,0 +1,10 @@
+version: 1
+scenario: gis-map-assets
+profile: sdk-minimal
+composition: sdk-gis-map-assets
+recording: authored
+platform: posix
+header:
+  class: sdk-gis-map-assets
+  pin: true
+  systemPromptSource: sdk/minimal-image-compaction

@@ -1,0 +1,34 @@
+{
+  "variant": "fedora43-x64-cpython-3.14.5",
+  "python": "3.14.5",
+  "source": {
+    "version": "8.2.0",
+    "revision": "6ab50f392294aeb20b3af83e8a10067151876eb9",
+    "license": "CC0-1.0",
+    "author": "Mapbox",
+    "sha256": "f6e59156521117c311c0e73a6aeef8d5039daea9c7fbe1ff9264e18a3ebec87f",
+    "bytes": 524739,
+    "registryIntegrity": "sha512-sTd/fEBfkBSidVwwtbijHZYJC7NhqvgLrXzSRHgxbLi52x4IciyTVUufqvJr8oIChw7hT7MIBHu5fyqrrpfFdA==",
+    "licenseSha256": "36ffd9dc085d529a7e60e1276d73ae5a030b020313e6c5408593a6ae2af39673",
+    "url": "https://registry.npmjs.org/@mapbox/maki/-/maki-8.2.0.tgz",
+    "package": "@mapbox/maki",
+    "count": 215,
+    "width": 15,
+    "height": 15,
+    "licenseRef": "https://creativecommons.org/publicdomain/zero/1.0/legalcode",
+    "redistribution": "CC0_COPY_MODIFY_DISTRIBUTE",
+    "sourceBase": "https://raw.githubusercontent.com/mapbox/maki/6ab50f392294aeb20b3af83e8a10067151876eb9/icons/"
+  },
+  "limits": {
+    "timeoutMs": 30000,
+    "cpuSeconds": 10,
+    "addressSpaceBytes": 268435456,
+    "maxInputBytes": 1000000,
+    "maxReplyBytes": 65536,
+    "maxResultBytes": 32768,
+    "maxArchiveMembers": 300,
+    "maxExpandedBytes": 5200000,
+    "maxSvgBytes": 12000,
+    "maxLicenseBytes": 16384
+  }
+}

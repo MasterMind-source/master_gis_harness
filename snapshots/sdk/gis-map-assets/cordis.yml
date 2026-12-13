@@ -1,0 +1,26 @@
+[
+  {
+    "id": "session-log-deepseek",
+    "config": {
+      "enabled": false
+    }
+  },
+  {
+    "insert": [
+      {
+        "id": "gis-map-assets",
+        "name": "../../../packages/gis/map-assets/lib/index.js",
+        "required": true,
+        "config": {
+          "workspaceRoot": !<tag:yaml.org,2002:js> "process.cwd()",
+          "inputs": [
+            {
+              "path": "assets/maki-8.2.0.tgz",
+              "sha256": "f6e59156521117c311c0e73a6aeef8d5039daea9c7fbe1ff9264e18a3ebec87f"
+            }
+          ]
+        }
+      }
+    ]
+  }
+]
