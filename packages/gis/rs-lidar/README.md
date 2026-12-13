@@ -40,18 +40,15 @@ stored receive bins, and 4,096 bins per output.
 
 #### What the model sees
 
-`lidar.gedi.rx_waveform` returns source endpoints, sample statistics, quality
-flags, and links to the CSV and the versioned receipt.
+`lidar.gedi.rx_waveform` returns source endpoints, sample statistics, quality flags, and links to the CSV and the versioned receipt.
 
 #### Token effect
 
-One fixed tool declaration and a bounded summary keep token use independent of
-the number of waveform samples.
+One fixed tool declaration and a bounded summary keep token use independent of the number of waveform samples.
 
 #### KV Cache effect
 
-Tool arguments and the summary enter Session history. The worker reads the HDF5
-and stores the sample values in the local CSV.
+Tool arguments and the summary enter Session history. The worker reads the HDF5 and stores the sample values in the local CSV.
 
 ## Known Limitations and Deferred Work
 
