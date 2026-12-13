@@ -1,0 +1,38 @@
+[
+  {
+    "id": "session-log-deepseek",
+    "config": {
+      "enabled": false
+    }
+  },
+  {
+    "insert": [
+      {
+        "id": "gis-rs-app-agriculture",
+        "name": "../../../packages/gis/rs-app-agriculture/lib/index.js",
+        "required": true,
+        "config": {
+          "workspaceRoot": !<tag:yaml.org,2002:js> "process.cwd()",
+          "inputs": [
+            {
+              "declaration": {
+                "path": "assets/site.json",
+                "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+              },
+              "reports": [
+                {
+                  "path": "assets/prog-1.txt",
+                  "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+                },
+                {
+                  "path": "assets/prog-2.txt",
+                  "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    ]
+  }
+]

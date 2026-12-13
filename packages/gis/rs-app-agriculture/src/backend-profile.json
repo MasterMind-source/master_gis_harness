@@ -1,0 +1,34 @@
+{
+  "variant": "cpython-3.14.5-stdlib-fedora43-linux-x86_64",
+  "python": "3.14.5",
+  "algorithm": "nass_corn_weekly_calendar_v1",
+  "states": {
+    "CO": "Colorado",
+    "IL": "Illinois",
+    "IN": "Indiana",
+    "IA": "Iowa",
+    "KS": "Kansas",
+    "KY": "Kentucky",
+    "MI": "Michigan",
+    "MN": "Minnesota",
+    "MO": "Missouri",
+    "NE": "Nebraska",
+    "NC": "North Carolina",
+    "ND": "North Dakota",
+    "OH": "Ohio",
+    "PA": "Pennsylvania",
+    "SD": "South Dakota",
+    "TN": "Tennessee",
+    "TX": "Texas",
+    "WI": "Wisconsin"
+  },
+  "limits": {
+    "maxDeclarationBytes": 32768,
+    "maxInputBytes": 262144,
+    "maxTableBytes": 16384,
+    "maxReports": 16,
+    "timeoutMs": 15000,
+    "cpuSeconds": 8,
+    "addressSpaceBytes": 536870912
+  }
+}
