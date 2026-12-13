@@ -1,0 +1,4 @@
+- id: gis-rs-detection
+  name: '@deepseek-ai/dsh-gis-rs-detection'
+  entry: '@deepseek-ai/dsh-gis-rs-detection'
+  disabled: true

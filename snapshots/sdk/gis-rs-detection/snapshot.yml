@@ -1,0 +1,10 @@
+version: 1
+scenario: gis-rs-detection
+profile: sdk-minimal
+composition: sdk-gis-rs-detection
+recording: authored
+platform: posix
+header:
+  class: sdk-gis-rs-detection
+  pin: true
+  systemPromptSource: sdk/minimal-image-compaction
