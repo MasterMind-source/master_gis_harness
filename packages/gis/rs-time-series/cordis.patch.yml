@@ -1,0 +1,4 @@
+- id: gis-rs-time-series
+  name: '@deepseek-ai/dsh-gis-rs-time-series'
+  entry: '@deepseek-ai/dsh-gis-rs-time-series'
+  disabled: true
