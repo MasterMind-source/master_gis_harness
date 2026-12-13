@@ -1,0 +1,10 @@
+version: 1
+scenario: gis-rs-app-flood
+profile: sdk-minimal
+composition: sdk-gis-rs-app-flood
+recording: authored
+platform: posix
+header:
+  class: sdk-gis-rs-app-flood
+  pin: true
+  systemPromptSource: sdk/minimal-image-compaction

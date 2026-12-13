@@ -1,0 +1,22 @@
+{
+  "variant": "fedora43-x64-gdal-3.11.5",
+  "python": "3.14.5",
+  "gdal": "3.11.5",
+  "proj": "9.6.2",
+  "geos": "3.14.1",
+  "projDatabaseSha256": "5798c7a56b0de1d56a17938051929381e46d6f05c57a7c5c0427e89051fd2ff7",
+  "crs": "OGC:CRS84",
+  "axisTag": "urn:ogc:def:crs:OGC:1.3:CRS84",
+  "sourceScale": 1000000,
+  "maxAreaUnits": 1000000000000,
+  "limits": {
+    "timeoutMs": 30000,
+    "cpuSeconds": 12,
+    "addressSpaceBytes": 805306368,
+    "gdalCacheBytes": 16777216,
+    "maxInputBytes": 24000000,
+    "maxReplyBytes": 1048576,
+    "maxFeatures": 8192,
+    "maxVertices": 800000
+  }
+}
