@@ -1,0 +1,10 @@
+version: 1
+scenario: gis-rs-app-landcover
+profile: sdk-minimal
+composition: sdk-gis-rs-app-landcover
+recording: authored
+platform: posix
+header:
+  class: sdk-gis-rs-app-landcover
+  pin: true
+  systemPromptSource: sdk/minimal-image-compaction

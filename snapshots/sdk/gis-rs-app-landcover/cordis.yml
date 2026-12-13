@@ -1,0 +1,32 @@
+[
+  {
+    "id": "session-log-deepseek",
+    "config": {
+      "enabled": false
+    }
+  },
+  {
+    "insert": [
+      {
+        "id": "gis-rs-app-landcover",
+        "name": "../../../packages/gis/rs-app-landcover/lib/index.js",
+        "required": true,
+        "config": {
+          "workspaceRoot": !<tag:yaml.org,2002:js> "process.cwd()",
+          "inputs": [
+            {
+              "declaration": {
+                "path": "assets/site.json",
+                "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+              },
+              "raster": {
+                "path": "assets/source.tif",
+                "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+              }
+            }
+          ]
+        }
+      }
+    ]
+  }
+]
