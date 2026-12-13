@@ -1,4 +1,4 @@
-- id: gis-rs-app-urban
-  name: '@deepseek-ai/dsh-gis-rs-app-urban'
-  entry: '@deepseek-ai/dsh-gis-rs-app-urban'
-  disabled: true
+- insert:
+    - id: gis-rs-app-urban
+      name: '@deepseek-ai/dsh-gis-rs-app-urban'
+      disabled: true
