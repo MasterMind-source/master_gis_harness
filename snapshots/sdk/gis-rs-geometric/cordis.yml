@@ -1,0 +1,31 @@
+[
+  {
+    "id": "session-log-deepseek",
+    "config": {
+      "enabled": false
+    }
+  },
+  {
+    "insert": [
+      {
+        "id": "gis-rs-geometric",
+        "name": "../../../packages/gis/rs-geometric/lib/index.js",
+        "required": true,
+        "config": {
+          "workspaceRoot": !<tag:yaml.org,2002:js> "process.cwd()",
+          "assets": [
+            {
+              "path": "assets/approved.tif",
+              "band": 1,
+              "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+              "source": "Authored SDK denial scenario",
+              "license": "CC0-1.0",
+              "quantity": "continuous signal",
+              "unit": "1"
+            }
+          ]
+        }
+      }
+    ]
+  }
+]

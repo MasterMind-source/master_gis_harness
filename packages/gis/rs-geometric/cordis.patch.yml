@@ -1,0 +1,4 @@
+- id: gis-rs-geometric
+  name: '@deepseek-ai/dsh-gis-rs-geometric'
+  entry: '@deepseek-ai/dsh-gis-rs-geometric'
+  disabled: true
