@@ -1,0 +1,21 @@
+{
+  "variant": "fedora43-x64-gdal-3.11.5",
+  "python": "3.14.5",
+  "gdal": "3.11.5",
+  "proj": "9.6.2",
+  "projDatabaseSha256": "5798c7a56b0de1d56a17938051929381e46d6f05c57a7c5c0427e89051fd2ff7",
+  "crs": "ESRI:54009",
+  "resolutionM": 1000,
+  "maxCellM2": 1000000,
+  "nodata": 4294967295,
+  "limits": {
+    "timeoutMs": 30000,
+    "cpuSeconds": 8,
+    "addressSpaceBytes": 805306368,
+    "gdalCacheBytes": 16777216,
+    "maxInputBytes": 8000000,
+    "maxProductBytes": 180000,
+    "maxTileSide": 1000,
+    "maxWindowCells": 16384
+  }
+}
