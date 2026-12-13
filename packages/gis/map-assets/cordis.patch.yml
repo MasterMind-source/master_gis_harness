@@ -1,0 +1,4 @@
+- insert:
+    - id: gis-map-assets
+      name: '@deepseek-ai/dsh-gis-map-assets'
+      disabled: true
