@@ -1,0 +1,30 @@
+[
+  {
+    "id": "session-log-deepseek",
+    "config": {
+      "enabled": false
+    }
+  },
+  {
+    "insert": [
+      {
+        "id": "gis-gnss-processing",
+        "name": "../../../packages/gis/gnss-processing/lib/index.js",
+        "required": true,
+        "config": {
+          "workspaceRoot": !<tag:yaml.org,2002:js> "process.cwd()",
+          "runtimeRoot": !<tag:yaml.org,2002:js> "process.env.DSH_GIS_GNSS_RUNTIME",
+          "inputs": [
+            {
+              "path": "assets/ab020270.21o",
+              "sha256": "70cf28f4d6a624f99bc8b96a9a2d2e09cd2623de8eef54831a31ff8133efdb2d",
+              "source": "https://noaa-cors-pds.s3.amazonaws.com/rinex/2021/027/ab02/ab020270.21o.gz",
+              "sourceVersion": "NOAA NCN AB02 2021-027 publication via NODD",
+              "terms": "NOAA NODD open use; NOAA NGS CORS and UNAVCO attribution"
+            }
+          ]
+        }
+      }
+    ]
+  }
+]

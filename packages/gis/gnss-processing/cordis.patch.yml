@@ -1,0 +1,4 @@
+- insert:
+    - id: gis-gnss-processing
+      name: '@deepseek-ai/dsh-gis-gnss-processing'
+      disabled: true
