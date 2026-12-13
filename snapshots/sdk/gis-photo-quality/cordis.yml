@@ -1,0 +1,30 @@
+[
+  {
+    "id": "session-log-deepseek",
+    "config": {
+      "enabled": false
+    }
+  },
+  {
+    "insert": [
+      {
+        "id": "gis-photo-quality",
+        "name": "../../../packages/gis/photo-quality/lib/index.js",
+        "required": true,
+        "config": {
+          "workspaceRoot": !<tag:yaml.org,2002:js> "process.cwd()",
+          "inputs": [
+            {
+              "path": "assets/shingle-roof",
+              "sha256s": {
+                "cameras.txt": "7820790d048a8511ff18502bfe8818fe1b268620af31e941c61a9b11033bbc90",
+                "images.txt": "b446f9d8bd0553e266bd26089c20b39f0010f8d42bf60c1e460e173f78c1bcee",
+                "images.csv": "4b4730118328b4fca5efa34522c0354b7570f722dddd5534589d1b52151713e5"
+              }
+            }
+          ]
+        }
+      }
+    ]
+  }
+]

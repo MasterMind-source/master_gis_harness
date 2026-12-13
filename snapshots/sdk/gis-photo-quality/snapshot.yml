@@ -1,0 +1,10 @@
+version: 1
+scenario: gis-photo-quality
+profile: sdk-minimal
+composition: sdk-gis-photo-quality
+recording: authored
+platform: posix
+header:
+  class: sdk-gis-photo-quality
+  pin: true
+  systemPromptSource: sdk/minimal-image-compaction

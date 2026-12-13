@@ -1,0 +1,71 @@
+{
+  "variant": "fedora43-x64-cpython-3.14.5",
+  "python": "3.14.5",
+  "source": {
+    "dataset": "Drone Building Scans",
+    "author": "Matthew Guertin",
+    "revision": "19b3ce9cccf3e8fd414ff705f75d0f2105846fc1",
+    "catalog": "https://github.com/Matt1Up/drone-building-scans-dataset",
+    "license": "CC-BY-4.0",
+    "licenseRef": "https://creativecommons.org/licenses/by/4.0/legalcode",
+    "formatRef": "https://colmap.github.io/format.html",
+    "scope": "Published PINHOLE pose exports and image manifest"
+  },
+  "scenes": {
+    "flat-roof": {
+      "registered": 951,
+      "inventory": 951,
+      "scale": "PUBLISHER_METRIC_SCALE",
+      "files": {
+        "cameras.txt": {
+          "url": "https://raw.githubusercontent.com/Matt1Up/drone-building-scans-dataset/19b3ce9cccf3e8fd414ff705f75d0f2105846fc1/poses/flat-roof/colmap/cameras.txt",
+          "bytes": 66556,
+          "sha256": "1b96fdecca65f4caed3c98c3d7bfafc3d4e28dc9f0c5b943e58db94ba3f35883"
+        },
+        "images.txt": {
+          "url": "https://raw.githubusercontent.com/Matt1Up/drone-building-scans-dataset/19b3ce9cccf3e8fd414ff705f75d0f2105846fc1/poses/flat-roof/colmap/images.txt",
+          "bytes": 120780,
+          "sha256": "1e00cfa9f4bca431dea59b1c538e761c7d033c25cb00ab6c6dcd5e9e7c4c1279"
+        },
+        "images.csv": {
+          "url": "https://raw.githubusercontent.com/Matt1Up/drone-building-scans-dataset/19b3ce9cccf3e8fd414ff705f75d0f2105846fc1/manifest/flat-roof/images.csv",
+          "bytes": 197214,
+          "sha256": "2257267365b910d28525c144ee49e4a64a00723cd9508cadf239eed1b6f1e680"
+        }
+      }
+    },
+    "shingle-roof": {
+      "registered": 384,
+      "inventory": 395,
+      "scale": "UNSCALED",
+      "files": {
+        "cameras.txt": {
+          "url": "https://raw.githubusercontent.com/Matt1Up/drone-building-scans-dataset/19b3ce9cccf3e8fd414ff705f75d0f2105846fc1/poses/shingle-roof/colmap/cameras.txt",
+          "bytes": 26866,
+          "sha256": "7820790d048a8511ff18502bfe8818fe1b268620af31e941c61a9b11033bbc90"
+        },
+        "images.txt": {
+          "url": "https://raw.githubusercontent.com/Matt1Up/drone-building-scans-dataset/19b3ce9cccf3e8fd414ff705f75d0f2105846fc1/poses/shingle-roof/colmap/images.txt",
+          "bytes": 48505,
+          "sha256": "b446f9d8bd0553e266bd26089c20b39f0010f8d42bf60c1e460e173f78c1bcee"
+        },
+        "images.csv": {
+          "url": "https://raw.githubusercontent.com/Matt1Up/drone-building-scans-dataset/19b3ce9cccf3e8fd414ff705f75d0f2105846fc1/manifest/shingle-roof/images.csv",
+          "bytes": 82003,
+          "sha256": "4b4730118328b4fca5efa34522c0354b7570f722dddd5534589d1b52151713e5"
+        }
+      }
+    }
+  },
+  "limits": {
+    "timeoutMs": 30000,
+    "cpuSeconds": 10,
+    "addressSpaceBytes": 268435456,
+    "maxInputBytes": 250000,
+    "maxReplyBytes": 65536,
+    "maxResultBytes": 400000,
+    "maxRecords": 1200,
+    "maxTranslation": 1000000,
+    "maxQuaternionNormError": 1e-06
+  }
+}
