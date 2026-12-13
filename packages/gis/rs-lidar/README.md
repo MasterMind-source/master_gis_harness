@@ -1,4 +1,9 @@
-# GIS Remote Sensing LiDAR
+---
+description: "Extract and verify one approved GEDI L1B receive waveform."
+kind: "package-reference"
+---
+
+# @deepseek-ai/dsh-gis-rs-lidar
 
 `lidar.gedi.rx_waveform` extracts one receive waveform from a deployment-approved
 GEDI01_B HDF5 file (VersionID 01, PGE 003). Enable the optional Cordis patch in a
@@ -27,5 +32,28 @@ The pinned Linux x86-64 worker uses Bubblewrap namespaces, CPython 3.14, GDAL
 3.11.5 with the HDF5 multidimensional driver, HDF5 1.14.6, PROJ 9.6.2, and NumPy
 2.3.5. It receives a read-only copy of the approved HDF5 file and has no network.
 The initial limits are 64 MiB per HDF5 file, 1,000,000 shots per beam, 16,000,000
-stored receive bins, and 4,096 bins per output. Other GEDI releases and bulk
-extraction require separate qualification.
+stored receive bins, and 4,096 bins per output.
+
+## Model Experience
+
+### GEDI receive waveform
+
+#### What the model sees
+
+`lidar.gedi.rx_waveform` returns source endpoints, sample statistics, quality
+flags, and links to the CSV and the versioned receipt.
+
+#### Token effect
+
+One fixed tool declaration and a bounded summary keep token use independent of
+the number of waveform samples.
+
+#### KV Cache effect
+
+Tool arguments and the summary enter Session history. The worker reads the HDF5
+and stores the sample values in the local CSV.
+
+## Known Limitations and Deferred Work
+
+Other GEDI releases, large granules above the file limit, and bulk extraction
+require separate qualification. Science status remains `UNVERIFIED`.
