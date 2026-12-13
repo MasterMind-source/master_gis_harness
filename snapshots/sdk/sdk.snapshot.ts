@@ -145,6 +145,7 @@ const SDK_ASSERTIONS: Readonly<Record<string, SdkAssertions>> = {
   'gis-photo-reconstruction': { expectedFinalResponse: 'MVS_PREPARATION_SESSION_OK' },
   'gis-rs-products': { expectedFinalResponse: 'LANDSAT_PRODUCTS_SESSION_OK' },
   'gis-rs-radiometry': { expectedFinalResponse: 'LANDSAT_RADIOMETRY_SESSION_OK' },
+  'gis-rs-geometric': { expectedFinalResponse: 'REGISTRATION_DIAGNOSTIC_SESSION_OK' },
   'gis-network-access': { expectedFinalResponse: 'NETWORK_ACCESS_SESSION_OK' },
   'gis-network-build': { expectedFinalResponse: 'NETWORK_BUILD_SESSION_OK' },
   'gis-network-route': { expectedFinalResponse: 'NETWORK_ROUTE_SESSION_OK' },
@@ -1216,6 +1217,8 @@ describe('TypeScript SDK snapshots over the jsonrpc runtime', () => {
       (process.platform !== 'linux' || process.arch !== 'x64' || !process.env.DSH_GIS_ODM_BACKEND_DIR)
     const needsAccessBackend = scenario.name === 'gis-network-access' &&
       (process.platform !== 'linux' || process.arch !== 'x64' || !process.env.DSH_GIS_ACCESS_BACKEND_DIR)
+    const needsGeometricBackend = scenario.name === 'gis-rs-geometric' &&
+      (process.platform !== 'linux' || process.arch !== 'x64' || process.env.DSH_GIS_GEOMETRIC_BACKEND_READY !== '1')
     const needsRadiometryBackend = scenario.name === 'gis-rs-radiometry' &&
       (process.platform !== 'linux' || process.arch !== 'x64' || process.env.DSH_GIS_RADIOMETRY_BACKEND_READY !== '1')
     const needsReconstructionBackend = scenario.name === 'gis-photo-reconstruction' &&
@@ -1244,7 +1247,7 @@ describe('TypeScript SDK snapshots over the jsonrpc runtime', () => {
       (process.platform !== 'linux' || process.arch !== 'x64' || process.env.DSH_GIS_POSTGIS_BACKEND_READY !== '1')
     const needsOgcProcessesBackend = scenario.name === 'gis-ext-ogc-processes' &&
       (process.platform !== 'linux' || process.arch !== 'x64' || process.env.DSH_GIS_OGC_PROCESSES_BACKEND_READY !== '1')
-    const scenarioTest = needsOgcProcessesBackend || needsPostgisBackend || needsOtbBackend || needsWhiteboxBackend || needsSagaBackend || needsGrassBackend || needsPdalBackend || needsPySAL || needsTimeCubeBackend || needsNetworkBackend || needsRouteBackend || needsReconstructionBackend || needsRadiometryBackend || needsAccessBackend || needsOdmBackend || needsRegressionBackend || needsAnalysisBackend || needsModelBackend || ['gis-temporal-query', 'gis-trajectory', 'gis-vector-overlay', 'gis-vector-topology', 'gis-rs-products'].includes(scenario.name) && process.platform !== 'linux'
+    const scenarioTest = needsOgcProcessesBackend || needsPostgisBackend || needsOtbBackend || needsWhiteboxBackend || needsSagaBackend || needsGrassBackend || needsPdalBackend || needsPySAL || needsTimeCubeBackend || needsNetworkBackend || needsRouteBackend || needsReconstructionBackend || needsRadiometryBackend || needsGeometricBackend || needsAccessBackend || needsOdmBackend || needsRegressionBackend || needsAnalysisBackend || needsModelBackend || ['gis-temporal-query', 'gis-trajectory', 'gis-vector-overlay', 'gis-vector-topology', 'gis-rs-products'].includes(scenario.name) && process.platform !== 'linux'
       ? it.skip
       : recording
       && (scenario.manifest.recording === 'authored' || scenario.manifest.sessionFormat !== undefined)
