@@ -1,0 +1,4 @@
+- id: gis-rs-classification
+  name: '@deepseek-ai/dsh-gis-rs-classification'
+  entry: '@deepseek-ai/dsh-gis-rs-classification'
+  disabled: true

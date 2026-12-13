@@ -275,6 +275,7 @@
   "references": [
     { "path": "./packages/gis/ext-gdal-ogr" },
     { "path": "./packages/gis/ext-qgis-processing" },
+    { "path": "./packages/gis/rs-classification" },
     { "path": "./packages/gis/rs-geometric" },
     { "path": "./packages/gis/rs-products" },
     { "path": "./packages/gis/rs-quality" },
