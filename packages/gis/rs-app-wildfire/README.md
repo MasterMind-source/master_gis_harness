@@ -14,4 +14,24 @@ Call the tool in a writable Session rooted at that workspace.
 {"input":"assets/Habitat_Management_2024.zip","fire":"Vista","output":"runs/vista"}
 ```
 
-The tool publishes `summary.json` and a versioned `receipt.json` in the new output directory. The receipt records input provenance and digest, the area method, the output digest, backend versions and execution identity. Existing output directories are preserved. The five class labels are the training layer's own strata. Projected feature sums can include overlaps. Scientific accuracy remains unverified, and operations for active fires, creating severity maps and measuring vegetation recovery are outside this release.
+The tool publishes `summary.json` and a versioned `receipt.json` in the new output directory. The receipt records input provenance and digest, the area method, the output digest, backend versions and execution identity. Existing output directories are preserved. The input limit is 50 MB, the feature limit is 20,000, and the deadline is 30 seconds.
+
+## Model Experience
+
+### Training fire severity areas
+
+#### What the model sees
+
+The tool returns the original five severity labels, projected area totals, feature counts, source identity and receipt references.
+
+#### Token effect
+
+One tool declaration and five summary rows enter the context. The archive and detailed polygon geometries stay in local storage.
+
+#### KV Cache effect
+
+The tool appends each result to Session history. Enabling or disabling the bundle changes the tool declarations.
+
+## Known Limitations and Deferred Work
+
+The five class labels are the training layer's own strata. Projected feature sums can include overlaps. Scientific accuracy remains unverified, and operations for active fires, creating severity maps and measuring vegetation recovery are outside this release.
