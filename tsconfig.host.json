@@ -326,6 +326,7 @@
     { "path": "./packages/gis/network-build" },
     { "path": "./packages/gis/network-access" },
     { "path": "./packages/gis/photo-ortho" },
+    { "path": "./packages/gis/photo-quality" },
     { "path": "./packages/gis/photo-reconstruction" },
     { "path": "./packages/gis/photo-solver" },
     { "path": "./packages/gis/ext-colmap" },
