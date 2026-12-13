@@ -149,6 +149,7 @@ const SDK_ASSERTIONS: Readonly<Record<string, SdkAssertions>> = {
   'gis-rs-quality': { expectedFinalResponse: 'QUALITY_MASK_SESSION_OK' },
   'gis-rs-spectral': { expectedFinalResponse: 'SPECTRAL_INDEX_SESSION_OK' },
   'gis-rs-classification': { expectedFinalResponse: 'REFERENCE_MASK_SESSION_OK' },
+  'gis-rs-classification-agreement': { expectedFinalResponse: 'LABEL_AGREEMENT_SESSION_OK' },
   'gis-network-access': { expectedFinalResponse: 'NETWORK_ACCESS_SESSION_OK' },
   'gis-network-build': { expectedFinalResponse: 'NETWORK_BUILD_SESSION_OK' },
   'gis-network-route': { expectedFinalResponse: 'NETWORK_ROUTE_SESSION_OK' },
@@ -1220,7 +1221,7 @@ describe('TypeScript SDK snapshots over the jsonrpc runtime', () => {
       (process.platform !== 'linux' || process.arch !== 'x64' || !process.env.DSH_GIS_ODM_BACKEND_DIR)
     const needsAccessBackend = scenario.name === 'gis-network-access' &&
       (process.platform !== 'linux' || process.arch !== 'x64' || !process.env.DSH_GIS_ACCESS_BACKEND_DIR)
-    const needsReferenceMaskBackend = scenario.name === 'gis-rs-classification' &&
+    const needsReferenceMaskBackend = ['gis-rs-classification', 'gis-rs-classification-agreement'].includes(scenario.name) &&
       (process.platform !== 'linux' || process.arch !== 'x64' || process.env.DSH_GIS_CLASSIFICATION_BACKEND_READY !== '1')
     const needsSpectralBackend = scenario.name === 'gis-rs-spectral' &&
       (process.platform !== 'linux' || process.arch !== 'x64' || process.env.DSH_GIS_SPECTRAL_BACKEND_READY !== '1')

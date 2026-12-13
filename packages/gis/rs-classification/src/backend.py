@@ -163,11 +163,71 @@ def prepare(gdal, osr, np, declaration):
     return dict(status='ok',**grid,pixelCount=width*height,sourceDatatype=dtype,counts=counts,classCounts=classes)
 
 
+def agreement_band(gdal,dataset):
+    require(dataset.RasterCount==1,'BAND_INVALID')
+    band=dataset.GetRasterBand(1)
+    require(band.DataType==gdal.GDT_Byte and band.GetNoDataValue()==0
+            and band.GetScale() in (None,1.0) and band.GetOffset() in (None,0.0)
+            and band.GetColorInterpretation()!=gdal.GCI_AlphaBand
+            and band.GetMaskFlags() in (0,gdal.GMF_ALL_VALID,gdal.GMF_NODATA,gdal.GMF_PER_DATASET),'BAND_INVALID')
+    return band
+
+
+def region_pixels(gdal,np,band,window,lookup):
+    raw=band.ReadAsArray(*window)
+    nodata=raw==NODATA
+    if band.GetMaskFlags() in (0,gdal.GMF_PER_DATASET):
+        nodata |= band.GetMaskBand().ReadAsArray(*window)==0
+    unknown=(raw==UNKNOWN) & ~nodata
+    indices=lookup[raw]
+    require(np.all(nodata|unknown|(indices>=0)),'CLASS_VALUE_UNDECLARED')
+    return indices,nodata,unknown
+
+
+def compare_regions(gdal,osr,np,request):
+    reference,rcrs,grid=open_grid(gdal,osr,Path('/input/reference.tif'))
+    candidate,ccrs,other=open_grid(gdal,osr,Path('/input/candidate.tif'))
+    require(rcrs.IsSame(ccrs) and all(grid[key]==other[key] for key in
+            ('dimensions','geotransform','pixelRegistration','coordinateUnit')),'GRID_MISMATCH')
+    bands=(agreement_band(gdal,reference),agreement_band(gdal,candidate))
+    lookup=np.full(256,-1,dtype=np.int16)
+    codes=request['codes']
+    for index,code in enumerate(codes):
+        lookup[code]=index
+    width,height=grid['dimensions']
+    size=len(codes)
+    summaries=[]
+    for region in request['regions']:
+        left,top,w,h=(region[key] for key in ('column','row','width','height'))
+        require(0<=left<width and 0<=top<height and left+w<=width and top+h<=height,'REGION_OUTSIDE')
+        missing=unassigned=0
+        flat=np.zeros(size*size,dtype=np.int64)
+        for row in range(top,top+h,ROW_BLOCK):
+            window=(left,row,w,min(ROW_BLOCK,top+h-row))
+            (base,b_missing,b_unknown),(comp,c_missing,c_unknown)=[
+                region_pixels(gdal,np,band,window,lookup) for band in bands]
+            nodata=b_missing|c_missing
+            unknown=(b_unknown|c_unknown) & ~nodata
+            eligible=~(nodata|unknown)
+            flat += np.bincount(base[eligible]*size+comp[eligible],minlength=size*size)
+            missing += int(np.count_nonzero(nodata))
+            unassigned += int(np.count_nonzero(unknown))
+        require(int(flat.sum())+missing+unassigned==w*h,'OUTPUT_QC_FAILED')
+        summaries.append(dict(id=region['id'],excludedNoData=missing,excludedUnknown=unassigned,
+                              matrix=flat.reshape(size,size).tolist()))
+    result=dict(grid=grid,regions=summaries)
+    Path('/output/matrices.json').write_text(json.dumps(result,allow_nan=False,separators=(',',':')))
+    return dict(status='agreement')
+
+
+
 def main():
     try:
         gdal,osr,np = backend()
         if sys.argv[1:] == ['--probe']:
             result = dict(status='ready', build='GDAL 3.11.5 / PROJ 9.6.2 / NumPy 2.3.5')
+        elif sys.argv[1:] == ['--agreement']:
+            result = compare_regions(gdal,osr,np,json.loads(Path('/input/comparison.json').read_text()))
         else:
             result = prepare(gdal,osr,np,json.loads(Path('/input/labels.json').read_text()))
     except Refusal as exc:

@@ -1,7 +1,7 @@
 {
   "name": "@deepseek-ai/dsh-gis-rs-classification",
-  "version": "0.1.0",
-  "description": "Prepare reference-label GeoTIFFs from declared categorical rasters",
+  "version": "0.2.0",
+  "description": "Prepare reference labels and compare aligned classification rasters",
   "type": "module",
   "main": "lib/index.js",
   "types": "lib/types/index.d.ts",
