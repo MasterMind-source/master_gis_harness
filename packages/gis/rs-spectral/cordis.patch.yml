@@ -1,0 +1,4 @@
+- id: gis-rs-spectral
+  name: '@deepseek-ai/dsh-gis-rs-spectral'
+  entry: '@deepseek-ai/dsh-gis-rs-spectral'
+  disabled: true

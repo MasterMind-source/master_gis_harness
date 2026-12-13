@@ -1,0 +1,19 @@
+# Keyless TypeScript SDK replay patch over the live profile patch.
+
+- id: deepseek-llm-api-extensions
+  disabled: true
+
+- id: llm-deepseek
+  name: '@deepseek-ai/dsh-llm-deepseek-api-key'
+  disabled: true
+
+- insert:
+    - id: llm-replay
+      required: true
+      name: '@deepseek-ai/dsh-llm-replay'
+      config:
+        providers:
+          - id: gis-spectral-replay
+            name: DeepSeek
+            models:
+              - id: spectral-fixture
