@@ -19,6 +19,14 @@ Pass the returned ID to `previewActivation({ scope, expectedSnapshot, enable, di
 
 The result gives advisory profile-level bundle selections and counts live sessions in that profile. These lists do not alter the order of native bundle layers. The result reports restart required when the Host provides no HMR service. When HMR is present, its effect on the preview remains unknown.
 
+## Session tool admission
+
+Call `gateSessionTool(agent, name)` for each Agent that needs confirmation-based access to an existing unconditional global tool. The handle starts revoked. `confirm(signal)` admits future steps, `revoke()` invalidates pending calls, and `restore()` restores inherited access. A second confirmation invalidates the prior registration. Native scope ownership binds the admission to the Agent.
+
+## Profile mutation and recovery
+
+Pass a freshly confirmed single-operation intent to `applyProfileSelection`. The receipt records the PluginManager outcome and configuration digests before and after dispatch. Pass the original receipt to `compensateProfileSelection` to request the inverse through PluginManager. It rejects observed drift and requires the original ordered selection to be reproducible. For drift, unknown outcomes or a failed inverse, call `readProfileRecoveryState` and reconcile the profile manifest and patch against the recorded intent before restarting the Profile.
+
 ## Model Experience
 
 ### Host preview
@@ -37,4 +45,4 @@ None.
 
 ## Known Limitations and Deferred Work
 
-This release covers preview and readback. Actual selection changes, installation, multi-row and override-aware planning, live HMR verification, Session-level activation and Session tool visibility checks are deferred. The operator is responsible for the completeness of mapping dependencies and readiness evidence.
+Profile writes use the native manager. Serialize external Profile edits and GIS activation requests because the native manager provides no compare-and-swap. Multi-operation plans remain advisory. The operator owns mapping completeness and readiness.

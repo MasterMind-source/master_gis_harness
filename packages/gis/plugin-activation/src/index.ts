@@ -1,4 +1,4 @@
-/** Read-only GIS bundle selection previews backed by the current DSH profile. */
+/** Agent-local tool admission and native bundle selection for the active Profile. */
 import { createHash, createHmac, randomBytes } from 'node:crypto'
 import { join } from 'node:path'
 import { Service, type Context } from '@deepseek-ai/cordis'
@@ -12,12 +12,16 @@ import {
   ActivationError, configSchema, intentSchema, scopeSchema, type ActivationIntent, type ActivationPreview, type ActivationSnapshot,
   type ActivationState, type Config, type ProfileScope, type Row,
 } from './contract.ts'
+import { gateTool, type AdmissionAgent, type SessionToolAdmission } from './admission.ts'
+import { mutateProfile, profileState, type ProfileCompensation, type ProfileMutationReceipt } from './profile-mutation.ts'
 import { previewSelection } from './planner.ts'
 
 export type {
   ActivationDiagnostic, ActivationIntent, ActivationOperation, ActivationPreview, ActivationSnapshot,
   ActivationState, Config, DiagnosticCode, ProfileScope,
 } from './contract.ts'
+export type { AdmissionAgent, SessionToolAdmission } from './admission.ts'
+export type { ProfileCompensation, ProfileMutationReceipt } from './profile-mutation.ts'
 export { ActivationError } from './contract.ts'
 
 declare module '@deepseek-ai/cordis' {
@@ -44,7 +48,9 @@ function overlayTargets(patches: ReturnType<typeof loadOptionalPatches>): string
 
 function observe(row: Row, bundle: BundleInfo | undefined, inventory: ReadonlyMap<string, PluginInventoryEntry>,
   started: ReadonlySet<string>, overlays: ReadonlySet<string>, competing: ReadonlyMap<string, Set<string>>): ActivationState {
-  const state: ActivationState = { id: row.id, binding: row.binding ? { ...row.binding } : null, readiness: row.readiness, bundle: null, loader: null }
+  const state: ActivationState = {
+    id: row.id, binding: row.binding ? { ...row.binding } : null, readiness: row.readiness, bundle: null, loader: null,
+  }
   if (!row.binding || !bundle) return state
   const { rowId, moduleName } = row.binding
   const matches = bundle.rows.filter(candidate => candidate.rowId === rowId)
@@ -85,7 +91,7 @@ function normalizedMapping(value: unknown) {
 
 /** Projects native bundle and Loader facts and plans approved single-row bundle selections. */
 export default class GisPluginActivation extends Service {
-  static inject = ['profileContext', 'loader', 'pluginManager', 'sessions']
+  static inject = ['profileContext', 'loader', 'pluginManager', 'sessions', 'tools']
   static Config: schema<Config> = schema.object({
     schemaVersion: schema.const(1).required(), revision: schema.string().required(),
     entries: schema.array(schema.object({
@@ -100,6 +106,8 @@ export default class GisPluginActivation extends Service {
   private readonly mapping: ReturnType<typeof normalizedMapping>
   private readonly key = randomBytes(32)
   private readonly mappingSha256: string
+  private readonly receipts = new WeakSet<ProfileMutationReceipt>()
+  private mutating = false
   private readonly lifetime = new AbortController()
 
   /** @param ctx - trusted DSH profile context. @param config - operator-managed logical mapping. */
@@ -162,7 +170,7 @@ export default class GisPluginActivation extends Service {
           competing.set(rowId, owners)
         }
       }
-      const entries = [...this.mapping.rows.values()].map(row => {
+      const entries = [...this.mapping.rows.values()].map((row) => {
         const bundle = row.binding ? byBundle.get(row.binding.bundle) : undefined
         if (bundle && bundle.enabled !== selected.includes(bundle.name)) throw new ActivationError('STALE_SNAPSHOT')
         return observe(row, bundle, byEntry, started, overlays, competing)
@@ -190,5 +198,69 @@ export default class GisPluginActivation extends Service {
     const snapshot = await this.readActivationStatus(parsed.data.scope, signal)
     if (snapshot.snapshotId !== parsed.data.expectedSnapshot) throw new ActivationError('STALE_SNAPSHOT')
     return previewSelection(this.mapping.rows, snapshot, parsed.data)
+  }
+
+  /** @param agent - Agent in the current Profile. @param name - an already registered global tool.
+   * @returns Agent-local control with admission initially revoked. */
+  gateSessionTool(agent: AdmissionAgent, name: string): SessionToolAdmission {
+    this.check()
+    return gateTool(this.ctx, agent, name)
+  }
+
+  /** @param intent - confirmed single-operation intent tied to a current preview.
+   * @param signal - cancellation before dispatch. A native operation already dispatched is read back.
+   * @returns Native outcome and the Profile digests for compensation. */
+  async applyProfileSelection(intent: ActivationIntent, signal: AbortSignal): Promise<ProfileMutationReceipt> {
+    if (this.mutating) throw new ActivationError('PROFILE_BUSY')
+    this.mutating = true
+    try {
+      const before = profileState(this.ctx)
+      const preview = await this.previewActivation(intent)
+      const [operation, additional] = preview.operations
+      if (!preview.ready || !operation || additional) throw new ActivationError('NOT_READY')
+      if (profileState(this.ctx).digest !== before.digest) throw new ActivationError('STALE_SNAPSHOT')
+      const receipt = Object.freeze(await mutateProfile(this.ctx, operation.bundle, operation.selection === 'enable', before,
+        AbortSignal.any([signal, this.lifetime.signal])))
+      this.receipts.add(receipt)
+      return receipt
+    } finally {
+      this.mutating = false
+    }
+  }
+
+  /** @param receipt - original receipt from this service instance.
+   * @param signal - cancellation before dispatch.
+   * @returns Verified restoration, drift, or the reason the operator must recover manually. */
+  async compensateProfileSelection(receipt: ProfileMutationReceipt, signal: AbortSignal): Promise<ProfileCompensation> {
+    if (this.mutating) throw new ActivationError('PROFILE_BUSY')
+    this.mutating = true
+    try {
+      const now = profileState(this.ctx)
+      const observedDigest = now.digest
+      if (signal.aborted || this.lifetime.signal.aborted) return { status: 'cancelled', observedDigest }
+      if (!this.receipts.has(receipt) || receipt.afterDigest === null || receipt.afterDigest !== receipt.expectedDigest) {
+        return { status: 'manual-recovery-required', observedDigest }
+      }
+      if (observedDigest !== receipt.afterDigest) return { status: 'concurrent-drift', observedDigest }
+      if (now.select(receipt.bundle, !receipt.enabled) !== receipt.beforeDigest) {
+        return { status: 'manual-recovery-required', observedDigest }
+      }
+      const result = await mutateProfile(this.ctx, receipt.bundle, !receipt.enabled, now,
+        AbortSignal.any([signal, this.lifetime.signal]))
+      if (result.afterDigest === receipt.beforeDigest && (result.application === 'applied' || result.application === 'restart-required')) {
+        this.receipts.delete(receipt)
+        return { status: 'restored', receipt: result }
+      }
+      return { status: 'rollback-failed', receipt: result }
+    } finally {
+      this.mutating = false
+    }
+  }
+
+  /** @returns Identity, location, ordered selection and digest for an operator's manual Profile recovery. */
+  readProfileRecoveryState(): { name: string; dir: string; patchPath: string; bundles: string[]; digest: string } {
+    const { name, dir, patchPath } = this.ctx.profileContext
+    const { bundles, digest } = profileState(this.ctx)
+    return { name, dir, patchPath, bundles: [...bundles], digest }
   }
 }

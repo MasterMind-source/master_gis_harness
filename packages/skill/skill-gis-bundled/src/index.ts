@@ -1,5 +1,5 @@
 /** Register standard GIS skill directories at bundled precedence. */
-import { readFileSync, readdirSync } from 'node:fs'
+import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { isAbsolute, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -11,12 +11,14 @@ import { parse } from 'yaml'
 /** Profile-scoped registration of installed GIS skills. */
 export interface Config {
   skillsRoot?: string
+  profileDirectory?: string
   allowlist: string[]
 }
 
 /** Deployment directory and Profile allowlist. */
 export const Config: z<Config> = z.object({
   skillsRoot: z.string().min(1),
+  profileDirectory: z.string().min(1),
   allowlist: z.array(z.string().pattern(/^[a-z0-9]+(?:-[a-z0-9]+)*$/u)).required(),
 })
 
@@ -38,7 +40,9 @@ function splitSkill(raw: string, path: string): { metadata: Record<string, unkno
  * @param config - Profile allowlist and optional absolute Skill directory.
  */
 export function apply(ctx: Context, config: Config): void {
-  const root = config.skillsRoot ?? fileURLToPath(new URL('../../../../skills/', import.meta.url))
+  const installed = config.profileDirectory === undefined ? undefined : join(config.profileDirectory, 'skills')
+  const root = config.skillsRoot ?? (installed !== undefined && existsSync(installed)
+    ? installed : fileURLToPath(new URL('../../../../skills/', import.meta.url)))
   if (!isAbsolute(root)) throw new Error('skill-gis-bundled requires an absolute skillsRoot')
   const allowed = new Set(config.allowlist)
   const candidates: SkillCandidate[] = readdirSync(root, { withFileTypes: true })

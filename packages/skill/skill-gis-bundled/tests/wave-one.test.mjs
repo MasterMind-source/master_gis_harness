@@ -8,7 +8,7 @@ import { loadLayeredEnv } from '../../../../packages/boot/app-boot/lib/index.js'
 import { SessionId } from '../../../../packages/core/session/lib/index.js'
 import { checkSkill } from '../../../../scripts/gis-skills/check-skills.mjs'
 
-import { profileSkills, releasedProfiles } from '../../../../scripts/gis-skills/profiles.mjs'
+import { profileSkills } from '../../../../scripts/gis-skills/profiles.mjs'
 
 const diagnosis = 'skill-gis-environment-diagnosis'
 const skillRoot = new URL('../../../../skills/', import.meta.url)
@@ -32,9 +32,6 @@ test('offline DSH admission filters all fifteen Skills by Profile and honors pro
   t.after(() => rm(root, { recursive: true, force: true }))
   const copied = join(root, 'bundled')
   await cp(skillRoot, copied, { recursive: true })
-  await mkdir(join(copied, diagnosis))
-  await writeFile(join(copied, diagnosis, 'SKILL.md'),
-    `---\nname: ${diagnosis}\ndescription: Fixture only\ndisable-model-invocation: true\nuser-invocable: true\n---\nDiagnostic.\n`)
   const keys = ['GIS_WORKSPACE_ROOT', 'GIS_SKILLS_ROOT', 'DSH_HOME', 'DSH_TELEMETRY_DISABLED']
   const saved = keys.map(key => process.env[key])
   try {
@@ -49,26 +46,7 @@ test('offline DSH admission filters all fifteen Skills by Profile and honors pro
       process.env.GIS_WORKSPACE_ROOT = workspace
       process.env.GIS_SKILLS_ROOT = copied
       process.env.DSH_HOME = join(workspace, 'dsh')
-      const patchFiles = []
-      const launchProfile = releasedProfiles.has(profile) ? profile : 'gis-terrain-hydro'
-      if (!releasedProfiles.has(profile)) {
-        const config = { id: profile, name: profile, plugins: [
-          { id: 'skill-filesystem', name: '@deepseek-ai/dsh-skill-filesystem',
-            config: { includeDefaultRoots: false, watchFollowSymlinks: false, workspaceSkillRoot: workspace } },
-          { id: 'tool-skill', name: '@deepseek-ai/dsh-tool-skill',
-            config: { sessionWorkspaceOnly: true, modelSkillAllowlist: expected, userSkillAllowlist: [...expected, diagnosis] } },
-          { id: 'skill-gis-bundled', name: '@deepseek-ai/dsh-skill-gis-bundled',
-            config: { skillsRoot: copied, allowlist: [...expected, diagnosis] } },
-        ] }
-        const patch = join(workspace, 'skills-profile.json')
-        await writeFile(patch, JSON.stringify([
-          { id: 'agent-preset-registry', config: { default: profile } },
-          { id: 'preset-gis-terrain-hydro', config },
-          { id: 'gis-context-bridge', disabled: true },
-        ]))
-        patchFiles.push(patch)
-      }
-      const { ctx } = await runProfile({ environment: loadLayeredEnv('dsh'), profile: launchProfile, patchFiles,
+      const { ctx } = await runProfile({ environment: loadLayeredEnv('dsh'), profile, patchFiles: [],
         args: ['--port', '0', '--no-open'] })
       let handle
       try {

@@ -32,7 +32,7 @@
             name: '@deepseek-ai/dsh-tool-skill'
             config:
               sessionWorkspaceOnly: true
-              modelSkillAllowlist: &gisModelSkills
+              modelSkillAllowlist: &ref_1
                 - skill-geodata-intake
                 - skill-crs-and-measurements
                 - skill-map-delivery-qc
@@ -41,7 +41,7 @@
                 - skill-vector-overlay-topology
                 - skill-spatiotemporal-analysis
                 - skill-scientific-claims-review
-              userSkillAllowlist: &gisUserSkills
+              userSkillAllowlist: &ref_0
                 - skill-geodata-intake
                 - skill-crs-and-measurements
                 - skill-map-delivery-qc
@@ -51,21 +51,25 @@
                 - skill-spatiotemporal-analysis
                 - skill-scientific-claims-review
                 - skill-gis-environment-diagnosis
-                - skill-interpolation-model-choice
           - id: skill-gis-bundled
             name: '@deepseek-ai/dsh-skill-gis-bundled'
             config:
               skillsRoot: !!js process.env.GIS_SKILLS_ROOT
-              allowlist: *gisUserSkills
+              profileDirectory: !!js ctx.get('profileContext')?.dir
+              allowlist: *ref_0
           - id: gis-data-workspace
             name: '@deepseek-ai/dsh-gis-data-workspace'
           - id: gis-metadata-index
             name: '@deepseek-ai/dsh-gis-metadata-index'
-            isolate: { gisMetadataIndex: true }
-            inject: [sessions, workspaceFiles, gisDataPreview]
+            isolate:
+              gisMetadataIndex: true
+            inject:
+              - sessions
+              - workspaceFiles
+              - gisDataPreview
             config:
               workspaceRoot: !!js process.env.GIS_WORKSPACE_ROOT ?? process.cwd()
-              authorize: !!js >-
+              authorize: !!js |-
                 async (scope, path) => {
                   if (ctx.sessions.get(scope.sessionId)?.header.cwd !== scope.workspaceRoot) return false;
                   if (path !== null) await ctx.workspaceFiles.stat(scope, path, scope.signal);
@@ -83,16 +87,20 @@
               timeoutMs: 30000
           - id: gis-coordinate
             name: '@deepseek-ai/dsh-gis-coordinate'
-            isolate: { gisCoordinate: true }
+            isolate:
+              gisCoordinate: true
             config:
               python: !!js process.env.GIS_BACKEND_PYTHON ?? '/usr/bin/python3'
               workspaceRoot: !!js process.env.GIS_WORKSPACE_ROOT ?? process.cwd()
               projDatabase: !!js process.env.GIS_PROJ_DATABASE ?? '/usr/share/proj/proj.db'
           - id: gis-schema-clean
             name: '@deepseek-ai/dsh-gis-schema-clean'
-            isolate: { gisSchemaClean: true }
+            isolate:
+              gisSchemaClean: true
             config:
-              python: !!js process.env.SCHEMA_CLEAN_BACKEND_PYTHON ?? process.env.GIS_BACKEND_PYTHON ?? '/usr/bin/python3'
+              python: !!js >-
+                process.env.SCHEMA_CLEAN_BACKEND_PYTHON ?? process.env.GIS_BACKEND_PYTHON ??
+                '/usr/bin/python3'
               workspaceRoot: !!js process.env.GIS_WORKSPACE_ROOT ?? process.cwd()
               maxFileBytes: 16777216
               maxOutputBytes: 16777216
@@ -229,7 +237,7 @@
     - id: gis-context-bridge
       name: '@deepseek-ai/dsh-gis-context-bridge'
       config:
-        profile: gis-core
         workspaceRoot: !!js process.env.GIS_WORKSPACE_ROOT ?? process.cwd()
-        modelSkillAllowlist: *gisModelSkills
         doctorSnapshot: !!js process.env.GIS_DOCTOR_SNAPSHOT
+        profile: gis-core
+        modelSkillAllowlist: *ref_1

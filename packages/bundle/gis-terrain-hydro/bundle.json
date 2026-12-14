@@ -5,6 +5,7 @@
   "name": "GIS terrain and hydrology",
   "version": "1.0.0",
   "includes_plugins": [
+    "gis-workbench-policy",
     "gis-data-workspace",
     "gis-metadata-index",
     "gis-coordinate",
@@ -38,8 +39,7 @@
     "skill-raster-nodata-masks",
     "skill-raster-fullscene-qc",
     "skill-watershed-exploration",
-    "skill-gis-environment-diagnosis",
-    "skill-interpolation-model-choice"
+    "skill-gis-environment-diagnosis"
   ],
   "includes_pipeline_templates": [],
   "optional_mcp_connectors": [],

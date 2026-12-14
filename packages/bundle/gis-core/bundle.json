@@ -5,6 +5,7 @@
   "name": "GIS core",
   "version": "1.0.0",
   "includes_plugins": [
+    "gis-workbench-policy",
     "gis-data-workspace",
     "gis-metadata-index",
     "gis-coordinate",
@@ -32,8 +33,7 @@
     "skill-vector-overlay-topology",
     "skill-spatiotemporal-analysis",
     "skill-scientific-claims-review",
-    "skill-gis-environment-diagnosis",
-    "skill-interpolation-model-choice"
+    "skill-gis-environment-diagnosis"
   ],
   "includes_pipeline_templates": [],
   "optional_mcp_connectors": [],

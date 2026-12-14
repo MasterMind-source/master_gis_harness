@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { writeFileSync } from 'node:fs'
+import { readFileSync, writeFileSync } from 'node:fs'
 import { networkInterfaces } from 'node:os'
 import { resolve } from 'node:path'
 import { test } from 'node:test'
@@ -8,6 +8,7 @@ import { pathToFileURL } from 'node:url'
 import { boot } from '@deepseek-ai/dsh-app-boot'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import { defineTool } from '@deepseek-ai/dsh-tools'
+import { compileProfiles } from '../compile.mjs'
 
 const pkg='@deepseek-ai/dsh-gis-bundle-manifest'
 const report={status:'FAIL',entry:import.meta.resolve(pkg),checks:[]}
@@ -69,6 +70,21 @@ test('packed bundle preflight in the native DSH host',async t=>{
     else assert.deepEqual(result.diagnostics,[])
     report.results[label]={manifest,snapshot,result}
     return result
+  }
+  for (const [id, compiled] of Object.entries(compileProfiles())) {
+    const checkedIn = JSON.parse(readFileSync(new URL(`../../../bundle/${id}/bundle.json`, import.meta.url)))
+    assert.deepEqual(checkedIn, compiled.bundle)
+    const { includes_plugins, optional_plugins, includes_skills } = checkedIn
+    const readAt = new Date().toISOString()
+    const result = await check(checkedIn, {
+      schemaVersion: 1,
+      sources: ['plugin', 'skill'].map(type => ({ type, revision: hash(type), coverage: 'complete', readAt })),
+      members: [
+        ...[...includes_plugins, ...optional_plugins].map(id => ({ type: 'plugin', id, state: 'available' })),
+        ...includes_skills.map(id => ({ type: 'skill', id, state: 'available' })),
+      ],
+    })
+    assert.equal(result.status, 'ready', id)
   }
   const ready=await audit('ready','ready')
   assert.deepEqual(ready.members.map(row=>[row.entityType,row.entityId]),[['plugin','qc'],['skill','qc'],['pipeline','handover']])
