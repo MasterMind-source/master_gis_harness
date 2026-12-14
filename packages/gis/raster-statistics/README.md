@@ -7,3 +7,5 @@ The zonal Tool accepts north-up metre grids and valid 2D polygons with unique st
 The deployment supplies trusted roots, system Python with GDAL, GEOS, NumPy and libseccomp, and bounded source sizes, cells, zones, intersections, report sizes, time and address space. The Linux backend uses private snapshots and exclusive publication. Enable the native tools through a deployment profile and a Session with workspace write access.
 
 The acceptance slice covers GDAL 3.11 on Linux, full-band NoData handling, exact polygon coverage weights, CRS and path refusals, atomic output publication, and one-session band/zonal execution. The worker reports `scienceStatus: EXPLORATORY_ONLY`; it does not provide scientific certification, reprojection, resampling, quantiles, or histogram estimates. GDAL and OGR/GEOS remain the raster and geometry engines. The address-space limit is applied after native library loading and is added to the measured cold-start virtual footprint so normal GDAL/NumPy startup is not rejected by `RLIMIT_AS`.
+
+A package-local `pnpm pack` builds the runtime and its TypeScript declarations before creating the archive.

@@ -12,7 +12,7 @@
     }
   },
   "scripts": {
-    "bundle": "tsdown",
+    "bundle": "tsc -p tsconfig.json && tsdown",
     "test:backend": "python3.14 -B -m unittest discover -s tests -p 'test_backend.py' -v",
     "test:native": "node --test tests/native.test.mjs",
     "prepack": "pnpm run bundle"
