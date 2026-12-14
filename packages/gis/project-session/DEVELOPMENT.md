@@ -1,4 +1,6 @@
-# gis-project-session development evidence
+# gis-project-session historical development evidence
+
+For current verification commands, see [Verification](README.md#verification).
 
 Source implementation: five native Tools (`project.create`, `project.query`, `project.update`, `project.session`, `project.associate`); native Workspace identity and membership; bounded Session/file revalidation; one durable storage-domain metadata projection. No Session creation, replay, job start, QGIS dependency, other Plugin implementation, or frozen API edits.
 
@@ -10,7 +12,7 @@ B — standalone strict TypeScript compilation, runtime build and npm pack succe
 
 C — the packed artifact is loaded by the real native Loader, registers all five Tools and executes authorized calls against native Session/Workspace/storage services. Main reran this scenario and the repository-discovered Vitest entry (2 tests passed). Final independent native Acceptance Gate evidence is archived by Main outside the task root before integration. This scoped C does not claim a production UI/profile or cross-Plugin integration. Root checks are not globally green: product-use and Cordis checks identify pre-existing GIS package issues; dependency/locale checks are blocked by incomplete shared dependency links; package metadata passes. Only this package's importer, source alias, Host reference and maintained optional product policy are added.
 
-## Commands
+## Commands recorded during the historical run
 
 The verification script preserves each run's stdout, stderr, exact argv, exit code, package peer versions, artifact hash, source hashes and cleanup state in `project-session-results.json`. It creates a task-local copy, symlinks read-only Host dependencies, builds, compiles, packs, extracts and tests the packed artifact; it never installs packages or writes Host peer files.
 

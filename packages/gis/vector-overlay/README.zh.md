@@ -79,11 +79,11 @@ A 字段保留名称；B 字段使用 `overlay_` 前缀。前缀、大小写不�
 
 ### Verification
 
-在任务环境运行 `/home/master/.local/share/uv/tools/pytest/bin/python -B -m pytest -p no:cacheprovider -q packages/gis/vector-overlay/tests`。pytest 解释器调用 `/usr/bin/python3` 运行 QGIS/OGR。`tests/test-isolated.py --host <built-DSH-root> --output <task-output>` 执行严格包编译、真实包内 tsdown 构建、构建后类型检查、npm 打包、解包及基于只读 Host peer 的原生/Loader 执行。构建与测试实例留在任务内，不改共享产物和锁文件。
+将 `GIS_PYTEST_PYTHON` 设为已安装 pytest 的解释器，然后在任务环境运行 `"$GIS_PYTEST_PYTHON" -B -m pytest -p no:cacheprovider -q packages/gis/vector-overlay/tests`。pytest 解释器调用 `/usr/bin/python3` 运行 QGIS/OGR。`tests/test-isolated.py --host <built-DSH-root> --output <task-output>` 执行严格包编译、真实包内 tsdown 构建、构建后类型检查、npm 打包、解包及基于只读 Host peer 的原生/Loader 执行。构建与测试实例留在任务内，不改共享产物和锁文件。
 
 手工编写的 [SDK 场景](../../../snapshots/sdk/gis-vector-overlay/snapshot.yml) 通过场景专用 patch 启动真实 `dsh --profile sdk-minimal` 进程，无 API 凭据重放持久 Session。它检查四个 Tool 注册、依次执行 intersection 与 union、比较完整工作区，并用独立 OGR 检查精确几何、schema、int64/null 属性与来源关联。比较前验证原始输出哈希与 SQLite 完整性；仅在比较副本中稳定 GeoPackage 时间戳与配对 SQLite 事务计数器。真实 Session/输出文件不变。
 
-运行 `/home/master/.local/share/uv/tools/pytest/bin/python -B packages/gis/vector-overlay/tests/test-session-replay.py --host <built-DSH-root> --output <new-task-output-directory>`，利用任务私有依赖链接构建/打包适配层、重放 Session 并检查语料所有权与规范化固定点。此测试仅适用于 Linux，要求上述精确受管运行时与既有 Host 构建依赖；不下载依赖。runner 删除临时依赖投影，保留日志、哈希、tarball 与包内生成的 `lib/` 供检查。
+运行 `"$GIS_PYTEST_PYTHON" -B packages/gis/vector-overlay/tests/test-session-replay.py --host <built-DSH-root> --output <new-task-output-directory>`，利用任务私有依赖链接构建/打包适配层、重放 Session 并检查语料所有权与规范化固定点。此测试仅适用于 Linux，要求上述精确受管运行时与既有 Host 构建依赖；不下载依赖。runner 删除临时依赖投影，保留日志、哈希、tarball 与包内生成的 `lib/` 供检查。
 
 -----
 

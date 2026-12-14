@@ -1,4 +1,6 @@
-# gis-provenance-evidence 开发报告
+# gis-provenance-evidence 历史开发报告
+
+当前验证命令见 [README](README.zh.md)。
 
 日期：2026-11-07。任务：`gis-6cf21e4fb89d41119d8f67a51a1f6455`；run：`provenance-development-04-semantic`。修复前候选 revision 为 `2d8bd2b73fac137e6ee396d756219b87b1aa282e`，本 Worker 不提交；当前修改待 Main 审阅。所有源码、配置、测试与本文位于 `packages/gis/provenance-evidence/`；未修改其他 Plugin、root manifest/lockfile、公开 Ref 契约或冻结登记表。未重复 P0 调研。
 

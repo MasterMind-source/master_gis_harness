@@ -45,12 +45,12 @@ Every trigger must match its complete supported DDL, exact name and owning table
 
 ## Reproduce verification
 
-Run from the assigned candidate worktree under the coordinator's existing `GIS_TASK_ID`, `GIS_TASK_WORKTREE`, `GIS_TASK_RUN_ID`, `GIS_TASK_OUTPUT` and `TMPDIR` environment. The commands require the read-only formal host's existing dependencies and the approved `/usr/bin/python3`; they do not install another runtime. Keep pytest and npm caches in task-owned output.
+Run from the assigned candidate worktree under the coordinator's existing `GIS_TASK_ID`, `GIS_TASK_WORKTREE`, `GIS_TASK_RUN_ID`, `GIS_TASK_OUTPUT` and `TMPDIR` environment. The commands require the read-only formal host's existing dependencies and the approved `/usr/bin/python3`; they do not install another runtime. Set `GIS_BUILT_HOST` to the absolute path of that built checkout and `PYTHONPATH` to a pytest installation compatible with the approved Python if pytest is unavailable on its default module path. Keep pytest and npm caches in task-owned output.
 
 ```sh
-PYTHONPATH=/home/master/.local/share/uv/tools/pytest/lib/python3.13/site-packages PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 -B -m pytest -q -o cache_dir="$GIS_TASK_OUTPUT/dev06-pytest-cache" packages/gis/vector-topology/tests
-PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 -B packages/gis/vector-topology/test-isolated.py --host /home/master/data/workspace/master_gis/master_gis_harness --output "$GIS_TASK_OUTPUT"
-PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 -B packages/gis/vector-topology/tests/test-session-replay.py --host /home/master/data/workspace/master_gis/master_gis_harness --output "$GIS_TASK_OUTPUT/dev06-gate-session"
+PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 -B -m pytest -q -o cache_dir="$GIS_TASK_OUTPUT/dev06-pytest-cache" packages/gis/vector-topology/tests
+PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 -B packages/gis/vector-topology/test-isolated.py --host "$GIS_BUILT_HOST" --output "$GIS_TASK_OUTPUT"
+PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 -B packages/gis/vector-topology/tests/test-session-replay.py --host "$GIS_BUILT_HOST" --output "$GIS_TASK_OUTPUT/dev06-gate-session"
 ```
 
 `test-isolated.py` creates a task-owned package copy, type-checks declarations, and runs the package's normal `tsdown.config.ts`, including worker/schema copies. It packs the result and executes `npm install --offline --ignore-scripts` on that actual tarball in a separate instance. Existing host peers are linked read-only; the installed topology package is a real directory, not a source link. Eleven native tests exercise schema registration, Loader activation, actual execution, hostile SQLite schemas, cancellation, timeout and disposal. Success removes only that owned instance; failures retain it and its logs. `topology-isolated.json` records exact commands, source hashes, host revision and artifact SHA-256. Neither generated `lib` nor `node_modules` belongs in Git.

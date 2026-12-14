@@ -15,6 +15,8 @@ import tarfile
 def main():
     parser=argparse.ArgumentParser(); parser.add_argument('--host',type=Path,required=True); parser.add_argument('--output',type=Path,required=True); args=parser.parse_args()
     host,output=args.host.resolve(),args.output.resolve(); output.mkdir(parents=True,exist_ok=True); report={'runs':[],'instanceRemoved':False,'host':str(host),'pythonLauncher':sys.executable}; path=output/'schema-clean-results.json'
+    python = os.environ.get('SCHEMA_CLEAN_BACKEND_PYTHON') or os.environ.get('GIS_BACKEND_PYTHON') or sys.executable
+    proj_database = Path(os.environ.get('SCHEMA_CLEAN_PROJ_DATABASE') or '/usr/share/proj/proj.db').resolve()
     try:
         report['hostRevision']=subprocess.check_output(['git','-C',str(host),'rev-parse','HEAD'],text=True).strip()
         common=Path(subprocess.check_output(['git','-C',str(host),'rev-parse','--path-format=absolute','--git-common-dir'],text=True).strip()).parent
@@ -29,11 +31,11 @@ def main():
             (modules/'@types').symlink_to(peerhost/'node_modules/@types',target_is_directory=True)
             required=['@deepseek-ai/cordis','@deepseek-ai/dsh-tools','@deepseek-ai/dsh-subprocess','@deepseek-ai/dsh-subprocess-local','@deepseek-ai/dsh-system-prompt','@deepseek-ai/dsh-tool-executor-native']
             report['peerVersions']={name:json.loads((packages[name]/'package.json').read_text())['version'] for name in required}
-            report['pythonBackend']={'path':'/home/master/.local/bin/python3','version':subprocess.check_output(['/home/master/.local/bin/python3','--version'],text=True).strip(),'gdal':subprocess.check_output(['/home/master/.local/bin/python3','-c','from osgeo import gdal;print(gdal.VersionInfo("RELEASE_NAME"))'],text=True).strip(),'proj':subprocess.check_output(['/home/master/.local/bin/python3','-c','from osgeo import osr;print(str(osr.GetPROJVersionMajor())+"."+str(osr.GetPROJVersionMinor())+"."+str(osr.GetPROJVersionMicro()))'],text=True).strip(),'projDatabase':'/usr/share/proj/proj.db','projDatabaseSha256':hashlib.sha256(Path('/usr/share/proj/proj.db').read_bytes()).hexdigest()}
+            report['pythonBackend']={'path':python,'version':subprocess.check_output([python,'--version'],text=True).strip(),'gdal':subprocess.check_output([python,'-c','from osgeo import gdal;print(gdal.VersionInfo("RELEASE_NAME"))'],text=True).strip(),'proj':subprocess.check_output([python,'-c','from osgeo import osr;print(str(osr.GetPROJVersionMajor())+"."+str(osr.GetPROJVersionMinor())+"."+str(osr.GetPROJVersionMicro()))'],text=True).strip(),'projDatabase':str(proj_database),'projDatabaseSha256':hashlib.sha256(proj_database.read_bytes()).hexdigest()}
             (package/'lib').mkdir(); shutil.copy2(package/'src/backend.py',package/'lib/backend.py')
             (package/'tsconfig.isolated.json').write_text(json.dumps({'compilerOptions':{'target':'es2024','module':'nodenext','moduleResolution':'nodenext','strict':True,'noUncheckedIndexedAccess':True,'exactOptionalPropertyTypes':True,'skipLibCheck':True,'types':['node'],'declaration':True,'outDir':'lib/types','rootDir':'src','rewriteRelativeImportExtensions':True},'include':['src/**/*.ts']}))
             commands=[['node',str(tsc),'--project','tsconfig.isolated.json'],[str(esbuild),'src/index.ts','--bundle','--platform=node','--format=esm','--packages=external','--outfile=lib/index.js','--tsconfig=tsconfig.isolated.json'],['npm','pack','--ignore-scripts','--json','--pack-destination',str(output)],['node','--test','--test-concurrency=1','tests/native.test.mjs']]
-            env=dict(os.environ,TMPDIR=str(Path(directory)),npm_config_cache=str(Path(directory)/'npm-cache'),npm_config_update_notifier='false',SCHEMA_CLEAN_BACKEND_PYTHON='/home/master/.local/bin/python3',SCHEMA_CLEAN_PROJ_DATABASE='/usr/share/proj/proj.db',SCHEMA_CLEAN_EVIDENCE=str(output))
+            env=dict(os.environ,TMPDIR=str(Path(directory)),npm_config_cache=str(Path(directory)/'npm-cache'),npm_config_update_notifier='false',SCHEMA_CLEAN_BACKEND_PYTHON=python,SCHEMA_CLEAN_PROJ_DATABASE=str(proj_database),SCHEMA_CLEAN_EVIDENCE=str(output))
             for ordinal,cmd in enumerate(commands):
                 if ordinal==3:
                     archive=output/f"deepseek-ai-dsh-gis-schema-clean-{json.loads((package/'package.json').read_text())['version']}.tgz"

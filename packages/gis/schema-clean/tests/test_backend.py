@@ -87,7 +87,8 @@ def test_empty_and_z_geometry_reported(q):
     q['schema']={};r=b.validate(q);assert r['validationStatus']=='failed';assert r['schemaReport']['geometryFindings']
 def test_cli_error_is_structured_without_absolute_path(q):
     q['input']='/private/does-not-exist.gpkg';q['mode']='validate';q['schema']={}
-    p=subprocess.run(['/home/master/.local/bin/python3','-I','-B',str(Path(b.__file__))],input=json.dumps(q),text=True,capture_output=True)
+    python = os.environ.get('SCHEMA_CLEAN_BACKEND_PYTHON') or os.environ.get('GIS_BACKEND_PYTHON') or sys.executable
+    p=subprocess.run([python,'-I','-B',str(Path(b.__file__))],input=json.dumps(q),text=True,capture_output=True)
     assert p.returncode==1;error=json.loads(p.stdout)['error'];assert error['code']=='FORMAT';assert '/private' not in error['message']
 
 def test_quarantine_counts_attempts_before_later_conversion_failure(q):

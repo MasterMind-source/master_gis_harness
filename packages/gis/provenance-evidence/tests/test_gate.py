@@ -10,7 +10,7 @@ import sys
 import tarfile
 import tempfile
 
-HOST = Path(os.environ.get('GIS_PROVENANCE_HOST', '/home/master/data/workspace/master_gis/master_gis_harness'))
+HOST = Path(os.environ.get('GIS_PROVENANCE_HOST', Path(__file__).resolve().parents[4]))
 SOURCE = Path(__file__).resolve().parents[1]
 
 
@@ -53,7 +53,7 @@ def test_native_package():
             # The bundle-only build uses the same explicit artifact-plane compiler settings.
             (package / 'tsconfig.json').write_text(json.dumps(config))
             (producer / 'tsconfig.json').write_text(json.dumps(config))
-            env = {**os.environ, 'TMPDIR': temporary, 'npm_config_cache': str(root / 'npm-cache'), 'npm_config_update_notifier': 'false', 'GIS_TEST_PRODUCER': str(producer / 'lib/index.js'), 'GIS_PROVENANCE_EVIDENCE': str(output), 'GIS_BACKEND_PYTHON': '/home/master/.local/bin/python3'}
+            env = {**os.environ, 'TMPDIR': temporary, 'npm_config_cache': str(root / 'npm-cache'), 'npm_config_update_notifier': 'false', 'GIS_TEST_PRODUCER': str(producer / 'lib/index.js'), 'GIS_PROVENANCE_EVIDENCE': str(output), 'GIS_BACKEND_PYTHON': os.environ.get('GIS_BACKEND_PYTHON') or sys.executable}
             def run(command, cwd=package):
                 process = subprocess.Popen(command, cwd=cwd, env=env, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
                 try:
