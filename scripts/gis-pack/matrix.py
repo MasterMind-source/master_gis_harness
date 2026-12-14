@@ -88,7 +88,7 @@ def fork(output, host_template, browser_module=None):
             if browser_module:
                 command.append(str(browser_module))
             with (lane / (name + ".log")).open("w") as log:
-                subprocess.run(["node", host / "lib/bin.js", "web", "--profile", name, "--dump-config"],
+                subprocess.run(["node", host / "lib/bin.js", "--profile", name, "--dump-config"],
                                cwd=workspace, env=env, stdout=log, stderr=subprocess.STDOUT, check=True, timeout=30)
                 run = subprocess.run(command, cwd=workspace, env=env, stdout=log, stderr=subprocess.STDOUT, timeout=100)
             result[name] = {"exit": run.returncode, "report": str(report)}

@@ -7,7 +7,7 @@ kind: "package-reference"
 
 [English](README.md) | 中文
 
-在获准的工作区运行 `dsh web --profile gis-terrain-hydro --no-open`。启动目录是默认部署根目录。可通过 `GIS_WORKSPACE_ROOT` 指定另一个规范化的绝对路径。
+在获准的工作区运行 `dsh --profile gis-terrain-hydro --no-open`。启动目录是默认部署根目录。可通过 `GIS_WORKSPACE_ROOT` 指定另一个规范化的绝对路径。
 
 运行 `node scripts/gis-doctor/cli.mjs --profile gis-terrain-hydro --json` 检查后端就绪情况。Python 默认为 `/usr/bin/python3`，可通过 `GIS_BACKEND_PYTHON` 设置。[Cordis 补丁](cordis.patch.yml)列出后端版本、部署覆盖项及处理限额。
 

@@ -7,7 +7,7 @@ kind: "package-reference"
 
 English | [中文](README.zh.md)
 
-Run `dsh web --profile gis-terrain-hydro --no-open` from the authorized workspace. The launch directory is the default deployment root. Set `GIS_WORKSPACE_ROOT` to an absolute, canonical directory to select another root.
+Run `dsh --profile gis-terrain-hydro --no-open` from the authorized workspace. The launch directory is the default deployment root. Set `GIS_WORKSPACE_ROOT` to an absolute, canonical directory to select another root.
 
 Run `node scripts/gis-doctor/cli.mjs --profile gis-terrain-hydro --json` to check backend readiness. Python defaults to `/usr/bin/python3` and can be set with `GIS_BACKEND_PYTHON`. The [Cordis patch](cordis.patch.yml) lists the backend versions, deployment overrides and processing limits.
 
