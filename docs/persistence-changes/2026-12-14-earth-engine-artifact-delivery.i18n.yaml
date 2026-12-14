@@ -1,0 +1,28 @@
+# Bilingual-pair consistency record for 2026-12-14-earth-engine-artifact-delivery.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write docs/persistence-changes/2026-12-14-earth-engine-artifact-delivery.md
+/:
+  en: 3d5a424ae7d7e46b
+  zh: c22a8e4a62d8cc1a
+/2026-12-14-earth-engine-artifact-delivery:
+  en: c4530b42393cf5fe
+  zh: 5233bedd405606df
+/2026-12-14-earth-engine-artifact-delivery/summary:
+  en: 0acc976a4de4c907
+  zh: 50114e10f2a40761
+/2026-12-14-earth-engine-artifact-delivery/table-of-contents:
+  en: 6cf314a069ceb451
+  zh: 9adff678e9ecab3b
+/2026-12-14-earth-engine-artifact-delivery/declaration:
+  en: 6907136f28e48c90
+  zh: 02f8298485f3d8e7
+/2026-12-14-earth-engine-artifact-delivery/compatibility:
+  en: b7de382b0686f682
+  zh: 841403a4536aa7b8
+/2026-12-14-earth-engine-artifact-delivery/verification:
+  en: 865f5627073ec3dd
+  zh: d4cc1b3a4c597620
+/2026-12-14-earth-engine-artifact-delivery/dev-note:
+  en: b75c8458928b72b9
+  zh: 003ba4e17b4b5269

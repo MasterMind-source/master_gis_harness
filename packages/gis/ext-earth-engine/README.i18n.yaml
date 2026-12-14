@@ -1,0 +1,43 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/gis/ext-earth-engine/README.md
+/:
+  en: f0861b54bc033799
+  zh: 7368321f89f5b680
+/earth-engine-image-export-contract:
+  en: e2bf1c008cae22ae
+  zh: 215e5aac04f82ec5
+/earth-engine-image-export-contract/summary:
+  en: 361744afc0bc0416
+  zh: bdffb2347f54965d
+/earth-engine-image-export-contract/table-of-contents:
+  en: dc8243eaa7c7e74a
+  zh: 8e40281911228b09
+/earth-engine-image-export-contract/profile-and-recovery:
+  en: 6f1c9066099f78b1
+  zh: 0bed4bf88ea5f494
+/earth-engine-image-export-contract/local-artifact-collection:
+  en: 05db7241fe21e0e9
+  zh: dc8d97be6baf6ee6
+/earth-engine-image-export-contract/model-experience:
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/earth-engine-image-export-contract/model-experience/offline-candidate:
+  en: b3e1afac433788bd
+  zh: d26c64131eacd0ff
+/earth-engine-image-export-contract/model-experience/offline-candidate/what-the-model-sees:
+  en: 46d7e685468ead84
+  zh: e275153aa4179872
+/earth-engine-image-export-contract/model-experience/offline-candidate/token-effect:
+  en: 11c601be9fc1a9b5
+  zh: bfb62c1b3c13fb68
+/earth-engine-image-export-contract/model-experience/offline-candidate/kv-cache-effect:
+  en: c24bb5a1a36d2b6b
+  zh: 84299d76887c5ce9
+/earth-engine-image-export-contract/known-limitations-and-deferred-work:
+  en: 312ee29b6c2f93c9
+  zh: c17915d9ed30d604
+/earth-engine-image-export-contract/known-limitations-and-deferred-work/dev-note:
+  en: 526d053939282931
+  zh: f82644ea87a7c485
