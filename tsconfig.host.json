@@ -373,6 +373,7 @@
     { "path": "./packages/gis/ext-otb" },
     { "path": "./packages/gis/ext-ogc-processes" },
     { "path": "./packages/gis/ext-postgis" },
+    { "path": "./packages/gis/ext-earth-engine" },
     { "path": "./packages/gis/ext-whitebox" },
     { "path": "./packages/gis/3d-analysis" },
     { "path": "./packages/gis/3d-modeling" },

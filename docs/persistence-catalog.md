@@ -40,6 +40,7 @@ The [format references](persistence-changes/historical-formats/README.md) cover 
 | `event:feedback/message-delete` | event | `3ee93b06f3a125850337602bcdf155d2538c43a5c944ec55b1b3c365152d6796` | [`{ type: "feedback/message-delete" }`](#persistence-type-sha256-3ee93b06f3a125850337602bcdf155d2538c43a5c944ec55b1b3c365152d6796) |
 | `event:feedback/message-put` | event | `b5086d249e8502e9ead1d39156bb8d559bde7951cac0f14ce150345b4e42a2bf` | [`{ type: "feedback/message-put" }`](#persistence-type-sha256-b5086d249e8502e9ead1d39156bb8d559bde7951cac0f14ce150345b4e42a2bf) |
 | `event:feedback/record` | event | `b54940ff095c17e874c5be03815f4c2145a256cf3a1d34dae4ab2f7769dfffe8` | [`{ type: "feedback/record" }`](#persistence-type-sha256-b54940ff095c17e874c5be03815f4c2145a256cf3a1d34dae4ab2f7769dfffe8) |
+| `event:gis-ext-earth-engine/operation` | event | `1322881764f625284ca1a089b8b7fcd8e99017a4384a9e999ee0c5e303e75aef` | [`{ type: "gis-ext-earth-engine/operation" }`](#persistence-type-sha256-1322881764f625284ca1a089b8b7fcd8e99017a4384a9e999ee0c5e303e75aef) |
 | `event:goal/change` | event | `763c8a20af487263a0080548274f7437ef4a86e0ba8769127d1ced10a72c664d` | [`{ type: "goal/change" }`](#persistence-type-sha256-763c8a20af487263a0080548274f7437ef4a86e0ba8769127d1ced10a72c664d) |
 | `event:hook/invoked` | event | `8a6e1ec9e8db346b0e02f027db73c07a94f067a26d40c1aef1abd09c47ce7ba0` | [`{ type: "hook/invoked" }`](#persistence-type-sha256-8a6e1ec9e8db346b0e02f027db73c07a94f067a26d40c1aef1abd09c47ce7ba0) |
 | `event:hook/result` | event | `e75916628f3f10c2d50658bd143052a46285fbf1a9a700ba54947614603d26b4` | [`{ type: "hook/result" }`](#persistence-type-sha256-e75916628f3f10c2d50658bd143052a46285fbf1a9a700ba54947614603d26b4) |
@@ -547,6 +548,19 @@ Source: [`packages/feedback/message-feedback/src/types.ts:56`](../packages/feedb
 ```
 
 Source: [`packages/feedback/command-feedback/src/types.ts:40`](../packages/feedback/command-feedback/src/types.ts)
+
+### `gis-ext-earth-engine/*`
+
+<a id="gis-ext-earth-engineoperation--log-only"></a>
+
+#### `gis-ext-earth-engine/operation` — log-only
+
+```ts persistence-catalog
+/** Local evidence for one Earth Engine export intent and its reconciliation. Never projects into model history. */
+'gis-ext-earth-engine/operation': ImageExportOperationEvent
+```
+
+Source: [`packages/gis/ext-earth-engine/src/recovery.ts:24`](../packages/gis/ext-earth-engine/src/recovery.ts)
 
 ### `goal/*`
 
@@ -1341,6 +1355,46 @@ Source: [`packages/deliverables/workspace-changes/src/types.ts:106`](../packages
 
 Each definition appears once. References preserve sharing and recursion; the digest beside a definition includes its complete reachable structure. Source names and locations identify its declarations but are excluded from its digest.
 
+<a id="persistence-type-sha256-7a56cc5c618c99d24f2276097bdb60a9dbffd854463363f04fc1d8523e1f9112"></a>
+
+### `"CANCELLED_BEFORE_SUBMIT"`
+
+SHA-256: `7a56cc5c618c99d24f2276097bdb60a9dbffd854463363f04fc1d8523e1f9112`
+
+`"CANCELLED_BEFORE_SUBMIT"`
+
+<a id="persistence-type-sha256-6c5c8fa197f1ff6e06008a136167adfb3d8aa893854ca9b1b0efbe11881241a2"></a>
+
+### `"REMOTE_CANCELLED"`
+
+SHA-256: `6c5c8fa197f1ff6e06008a136167adfb3d8aa893854ca9b1b0efbe11881241a2`
+
+`"REMOTE_CANCELLED"`
+
+<a id="persistence-type-sha256-cde155bab15ec336970224d942ff52f787742213bdc5ef10e56dc44dea1e9bd1"></a>
+
+### `"REMOTE_FAILED"`
+
+SHA-256: `cde155bab15ec336970224d942ff52f787742213bdc5ef10e56dc44dea1e9bd1`
+
+`"REMOTE_FAILED"`
+
+<a id="persistence-type-sha256-fc5c498ef6826e8c9839f84a0b8c76b55ede68b8a18640e97af635d8ecf0872c"></a>
+
+### `"REMOTE_SUCCEEDED"`
+
+SHA-256: `fc5c498ef6826e8c9839f84a0b8c76b55ede68b8a18640e97af635d8ecf0872c`
+
+`"REMOTE_SUCCEEDED"`
+
+<a id="persistence-type-sha256-05d533d36b4053935d0605bc5e8bb26dd14026dc8fd4710e9daeb08bd87a5c9a"></a>
+
+### `"REMOTE_SUCCEEDED_AFTER_CANCEL"`
+
+SHA-256: `05d533d36b4053935d0605bc5e8bb26dd14026dc8fd4710e9daeb08bd87a5c9a`
+
+`"REMOTE_SUCCEEDED_AFTER_CANCEL"`
+
 <a id="persistence-type-sha256-1e0b0b66b6f0c53fc72e52289d06b4708d776f1ca9df4c86a22bff621d403cf0"></a>
 
 ### `"aborted"`
@@ -1461,6 +1515,30 @@ SHA-256: `36d6a9a871d949ea4f3edd919d81d66aa69218bebef38899d2a1282c39420a1f`
 
 `"approval/policy"`
 
+<a id="persistence-type-sha256-04543a2dc0c444299f663d7b63f04604228b581334dcc98e16bb93526d900e1c"></a>
+
+### `"artifact-prepared"`
+
+SHA-256: `04543a2dc0c444299f663d7b63f04604228b581334dcc98e16bb93526d900e1c`
+
+`"artifact-prepared"`
+
+<a id="persistence-type-sha256-b38f345cb3137800c4bde49e3a2d4240dda0018b9f1d35780eef0a80575614d0"></a>
+
+### `"artifact-published"`
+
+SHA-256: `b38f345cb3137800c4bde49e3a2d4240dda0018b9f1d35780eef0a80575614d0`
+
+`"artifact-published"`
+
+<a id="persistence-type-sha256-d36c02e92de8956a1f4b418c7b1af4dfc75fd863519573791d2fd6cd14a31068"></a>
+
+### `"artifact-selected"`
+
+SHA-256: `d36c02e92de8956a1f4b418c7b1af4dfc75fd863519573791d2fd6cd14a31068`
+
+`"artifact-selected"`
+
 <a id="persistence-type-sha256-9e07693fd7cd9babe0688c22c986e4d519ae1c0e40eeea13b2dc583bed2abc86"></a>
 
 ### `"ask"`
@@ -1532,6 +1610,14 @@ SHA-256: `cbca49bde16b656d5b8fbe4a8a507769f7b594c6287782b809c03814941bc5e3`
 SHA-256: `254dce209e735f9cb6f6b7aec0354712b1611759ec02af4d35a96f2081e666f6`
 
 `"blocked"`
+
+<a id="persistence-type-sha256-a201c0ea1efbb71830cec881e89db236320c085f1a3a2e2c4277761f25e2378b"></a>
+
+### `"cancel"`
+
+SHA-256: `a201c0ea1efbb71830cec881e89db236320c085f1a3a2e2c4277761f25e2378b`
+
+`"cancel"`
 
 <a id="persistence-type-sha256-d4e4d575abeb4b72d616dc65c17ac0eaa943cc135609395044c38d5afcb10e31"></a>
 
@@ -1893,6 +1979,14 @@ SHA-256: `dd2780e7e07684332f7a9ab047237798d260e7eaffb1321cb38eca695d184c3d`
 
 `"fresh"`
 
+<a id="persistence-type-sha256-f22888c2ee90e4e82a65dc6023b0231e5726a046cb83ced67533323e5c94eb37"></a>
+
+### `"gis-ext-earth-engine/operation"`
+
+SHA-256: `f22888c2ee90e4e82a65dc6023b0231e5726a046cb83ced67533323e5c94eb37`
+
+`"gis-ext-earth-engine/operation"`
+
 <a id="persistence-type-sha256-b815d7b91cdd9fc6ccc7dcba05cfc5ce1d55fab5fc0c0801803cd3630cedb602"></a>
 
 ### `"goal"`
@@ -2042,6 +2136,14 @@ SHA-256: `e4cac694f8b6e1d52e48c699464f1c4c26111ef87e558f7931040d00fdc8d486`
 SHA-256: `fee1caf8ab6a65c1bc981f5a1730164490f22a2a89ffa3d0b76f1f432c44c8b5`
 
 `"instructions"`
+
+<a id="persistence-type-sha256-3e3aec9fb7ad8bebaa8726f4ac3eeac043fa5c7e581b7ef8a279c22075bd82a1"></a>
+
+### `"intent"`
+
+SHA-256: `3e3aec9fb7ad8bebaa8726f4ac3eeac043fa5c7e581b7ef8a279c22075bd82a1`
+
+`"intent"`
 
 <a id="persistence-type-sha256-69d238a6e9b08d67f601b1825962963d8d3523cb69ebf6208c697dc5d058c199"></a>
 
@@ -2194,6 +2296,14 @@ SHA-256: `e8de0f457fed5b9ff94dc4950b59ef75fd8ba8af665cc7899485924a62653367`
 SHA-256: `d28765f87d6b6ab408e0b2f3e7e297791b004b806d8e302c49903ebae815feb2`
 
 `"one-shot"`
+
+<a id="persistence-type-sha256-db5343b0f10e28142a7fd167ac3dc3edf5214ca0a9c07715cb2694330c58284a"></a>
+
+### `"operation"`
+
+SHA-256: `db5343b0f10e28142a7fd167ac3dc3edf5214ca0a9c07715cb2694330c58284a`
+
+`"operation"`
 
 <a id="persistence-type-sha256-9d80129e13edfb6feb03ed327e6085c6ef60b97ad074244b2f5fd4667424a6a4"></a>
 
@@ -2538,6 +2648,14 @@ SHA-256: `587bb11da730e06aa52b62c087d217d6f8f22459b25f31cb9e1e1baf17944e5e`
 SHA-256: `b765ee31033cea463863faf3fc6a0a1b85c47c6a2f13fe1ce833abe56105114b`
 
 `"set"`
+
+<a id="persistence-type-sha256-9a0cf0c67339c457474630045da0c462b8869a391b4989edec70c35f370ffd20"></a>
+
+### `"settled"`
+
+SHA-256: `9a0cf0c67339c457474630045da0c462b8869a391b4989edec70c35f370ffd20`
+
+`"settled"`
 
 <a id="persistence-type-sha256-6ba7edb6447b6a3e7947dddf5e4116c1526000c4e62882a6d65edc67ba797c2c"></a>
 
@@ -3751,6 +3869,48 @@ Sources: [`packages/llm/llm/src/types.ts:86`](../packages/llm/llm/src/types.ts)
 | `attachment` | required | [`ImageAttachmentRef`](#persistence-type-sha256-b0b0eb1b16490f6bee135b2377e8f8c39227974c799ad7d49ff418af23ecbc35) |
 | `offloaded` | optional | `true` |
 | `type` | required | `"image"` |
+
+<a id="persistence-type-sha256-822e3ed486345eeb7834b31c4783c4a99879fd8e3242cad39881019d3656bac2"></a>
+
+<a id="persistence-type-imageexportoperationevent"></a>
+
+<a id="persistence-type-packagesgisext-earth-enginesrcrecoverytsimageexportoperationevent"></a>
+
+### `ImageExportOperationEvent`
+
+SHA-256: `822e3ed486345eeb7834b31c4783c4a99879fd8e3242cad39881019d3656bac2`
+
+Sources: [`packages/gis/ext-earth-engine/src/recovery.ts:11`](../packages/gis/ext-earth-engine/src/recovery.ts)
+
+| kind | Form property | Other required fields | Full definition |
+|---|---|---|---|
+| `artifact-prepared` | not declared | `receiptSha256`: `string`; `requestId`: `string`; `version`: `1` | [`{ kind: "artifact-prepared" }`](#persistence-type-sha256-c124560d456ac48a709c33fceffcf4d9e39b531399128100b465266b4f5809a9) |
+| `artifact-published` | not declared | `receiptSha256`: `string`; `requestId`: `string`; `version`: `1` | [`{ kind: "artifact-published" }`](#persistence-type-sha256-f945f0baf0485b2f2e23fa990def3523bae15e8465cf45d013ccaca8dc9a0c25) |
+| `artifact-selected` | not declared | `objectSha256`: `string`; `requestId`: `string`; `version`: `1` | [`{ kind: "artifact-selected" }`](#persistence-type-sha256-3f13f257357e766e1b0493c102e4068565a3e7556fb4f26e73c117aed3c461f9) |
+| `cancel` | not declared | `requestId`: `string`; `version`: `1` | [`{ kind: "cancel" }`](#persistence-type-sha256-8af851175ecfa6820b0e8f019555850716cf3fe2907e945959689fb4cc86b47f) |
+| `intent` | not declared | `approvalSha256`: `string`; `parameterSha256`: `string`; `requestId`: `string`; `scopeSha256`: `string`; `version`: `1` | [`{ kind: "intent" }`](#persistence-type-sha256-f483b8111bb55eb5b74fb4929c561dbe5df02c798eff220ad75a3784f0615af9) |
+| `operation` | not declared | `operationId`: `string`; `requestId`: `string`; `version`: `1` | [`{ kind: "operation" }`](#persistence-type-sha256-53bec3816b34a86c8462e0805480a853b18bbcac0294e4fc9a51372c1095529c) |
+| `settled` | not declared | `requestId`: `string`; `status`: [`ImageExportTerminalStatus`](#persistence-type-sha256-f2f5d2a495e8f42a9399809d738a543aa0135bf417b13ef817633d5abba1e7e0); `version`: `1` | [`{ kind: "settled" }`](#persistence-type-sha256-47eee41d2d2c5619004967b331c34860f6ad409fd9b65fac2f71e1dd4945d92c) |
+
+<a id="persistence-type-sha256-f2f5d2a495e8f42a9399809d738a543aa0135bf417b13ef817633d5abba1e7e0"></a>
+
+<a id="persistence-type-imageexportterminalstatus"></a>
+
+<a id="persistence-type-packagesgisext-earth-enginesrcrecoverytsimageexportterminalstatus"></a>
+
+### `ImageExportTerminalStatus`
+
+SHA-256: `f2f5d2a495e8f42a9399809d738a543aa0135bf417b13ef817633d5abba1e7e0`
+
+Sources: [`packages/gis/ext-earth-engine/src/recovery.ts:32`](../packages/gis/ext-earth-engine/src/recovery.ts)
+
+One of:
+
+- `"CANCELLED_BEFORE_SUBMIT"`
+- `"REMOTE_CANCELLED"`
+- `"REMOTE_FAILED"`
+- `"REMOTE_SUCCEEDED"`
+- `"REMOTE_SUCCEEDED_AFTER_CANCEL"`
 
 <a id="persistence-type-sha256-2f1e6a7ebace43d727ae138ddcd352eb3813960009e5805b8c5ac84300c97716"></a>
 
@@ -6556,6 +6716,45 @@ SHA-256: `3247e566f4340029325b70e4366b56fa9719977f1e39033b769a2ec221ab22a9`
 | `sections` | required | [`ContextSnapshotSection[]`](#persistence-type-sha256-c748fb42c80a120038a8c587af80ec39924803c401364db11c8974d5bf6d0262) |
 | `through` | required | `number` |
 
+<a id="persistence-type-sha256-c124560d456ac48a709c33fceffcf4d9e39b531399128100b465266b4f5809a9"></a>
+
+### `{ kind: "artifact-prepared" }`
+
+SHA-256: `c124560d456ac48a709c33fceffcf4d9e39b531399128100b465266b4f5809a9`
+
+| Property | Presence | Type |
+|---|---|---|
+| `kind` | required | `"artifact-prepared"` |
+| `receiptSha256` | required | `string` |
+| `requestId` | required | `string` |
+| `version` | required | `1` |
+
+<a id="persistence-type-sha256-f945f0baf0485b2f2e23fa990def3523bae15e8465cf45d013ccaca8dc9a0c25"></a>
+
+### `{ kind: "artifact-published" }`
+
+SHA-256: `f945f0baf0485b2f2e23fa990def3523bae15e8465cf45d013ccaca8dc9a0c25`
+
+| Property | Presence | Type |
+|---|---|---|
+| `kind` | required | `"artifact-published"` |
+| `receiptSha256` | required | `string` |
+| `requestId` | required | `string` |
+| `version` | required | `1` |
+
+<a id="persistence-type-sha256-3f13f257357e766e1b0493c102e4068565a3e7556fb4f26e73c117aed3c461f9"></a>
+
+### `{ kind: "artifact-selected" }`
+
+SHA-256: `3f13f257357e766e1b0493c102e4068565a3e7556fb4f26e73c117aed3c461f9`
+
+| Property | Presence | Type |
+|---|---|---|
+| `kind` | required | `"artifact-selected"` |
+| `objectSha256` | required | `string` |
+| `requestId` | required | `string` |
+| `version` | required | `1` |
+
 <a id="persistence-type-sha256-023a355b2be0d688fb6e4df8388dadb942761d46cfe96d0f499aae9631a159d4"></a>
 
 ### `{ kind: "blocked" }`
@@ -6567,6 +6766,18 @@ Sources: [`packages/core/session/src/types.ts:211`](../packages/core/session/src
 | Property | Presence | Type |
 |---|---|---|
 | `kind` | required | `"blocked"` |
+
+<a id="persistence-type-sha256-8af851175ecfa6820b0e8f019555850716cf3fe2907e945959689fb4cc86b47f"></a>
+
+### `{ kind: "cancel" }`
+
+SHA-256: `8af851175ecfa6820b0e8f019555850716cf3fe2907e945959689fb4cc86b47f`
+
+| Property | Presence | Type |
+|---|---|---|
+| `kind` | required | `"cancel"` |
+| `requestId` | required | `string` |
+| `version` | required | `1` |
 
 <a id="persistence-type-sha256-b6ef9c6210be8350cd465f485cf520031fffa6bf3809c61a1e713e834c5982d0"></a>
 
@@ -6875,6 +7086,21 @@ SHA-256: `88841202942c7683b3b7e5ea6a796047ec326b6701ac23e58cc236d85613b9fa`
 | `kind` | required | `"hooks-codex"` |
 | `sections` | required | [`ContextSnapshotSection[]`](#persistence-type-sha256-c748fb42c80a120038a8c587af80ec39924803c401364db11c8974d5bf6d0262) |
 
+<a id="persistence-type-sha256-f483b8111bb55eb5b74fb4929c561dbe5df02c798eff220ad75a3784f0615af9"></a>
+
+### `{ kind: "intent" }`
+
+SHA-256: `f483b8111bb55eb5b74fb4929c561dbe5df02c798eff220ad75a3784f0615af9`
+
+| Property | Presence | Type |
+|---|---|---|
+| `approvalSha256` | required | `string` |
+| `kind` | required | `"intent"` |
+| `parameterSha256` | required | `string` |
+| `requestId` | required | `string` |
+| `scopeSha256` | required | `string` |
+| `version` | required | `1` |
+
 <a id="persistence-type-sha256-56b7c047694875a843ba020dfea3c8380d54ae4ff88ab349e72004dc21e07c23"></a>
 
 ### `{ kind: "interrupted" }`
@@ -6988,6 +7214,19 @@ SHA-256: `52c6113cb0e53f345324bf84f01928bea5d5df57ee80bc0dd65407b8bc5a3734`
 | `form` | required | `"snapshot"` |
 | `kind` | required | `"model-selection"` |
 | `sections` | required | [`ContextSnapshotSection[]`](#persistence-type-sha256-c748fb42c80a120038a8c587af80ec39924803c401364db11c8974d5bf6d0262) |
+
+<a id="persistence-type-sha256-53bec3816b34a86c8462e0805480a853b18bbcac0294e4fc9a51372c1095529c"></a>
+
+### `{ kind: "operation" }`
+
+SHA-256: `53bec3816b34a86c8462e0805480a853b18bbcac0294e4fc9a51372c1095529c`
+
+| Property | Presence | Type |
+|---|---|---|
+| `kind` | required | `"operation"` |
+| `operationId` | required | `string` |
+| `requestId` | required | `string` |
+| `version` | required | `1` |
 
 <a id="persistence-type-sha256-deebfc7c62177ea840f23c6362b8615bc78ffa93377dd5d243c04e541c413af5"></a>
 
@@ -7350,6 +7589,19 @@ SHA-256: `28936c614bd4e7e2774806edcbb3cbfd3ee643ac1cbf0bbdff43d915505a8fe3`
 | `form` | required | `"snapshot"` |
 | `kind` | required | `"schedule"` |
 | `sections` | required | [`ContextSnapshotSection[]`](#persistence-type-sha256-c748fb42c80a120038a8c587af80ec39924803c401364db11c8974d5bf6d0262) |
+
+<a id="persistence-type-sha256-47eee41d2d2c5619004967b331c34860f6ad409fd9b65fac2f71e1dd4945d92c"></a>
+
+### `{ kind: "settled" }`
+
+SHA-256: `47eee41d2d2c5619004967b331c34860f6ad409fd9b65fac2f71e1dd4945d92c`
+
+| Property | Presence | Type |
+|---|---|---|
+| `kind` | required | `"settled"` |
+| `requestId` | required | `string` |
+| `status` | required | [`ImageExportTerminalStatus`](#persistence-type-sha256-f2f5d2a495e8f42a9399809d738a543aa0135bf417b13ef817633d5abba1e7e0) |
+| `version` | required | `1` |
 
 <a id="persistence-type-sha256-1d76406cbb2ddadb0dbbb51e9d8bc6cf678fed455cf8eb512f36f7c86d37a62f"></a>
 
@@ -8436,6 +8688,22 @@ Sources: [`packages/llm/llm/src/types.ts:503`](../packages/llm/llm/src/types.ts)
 | `reason` | required | [`FinishReason`](#persistence-type-sha256-5808e36c95355f0e745201b5db1b6bcec4ebf5adb75d3e82d7d59cc89635ab80) |
 | `replayState` | optional | [`ReplayEnvelope`](#persistence-type-sha256-0acd94fe8794574c9ae72c7855ee16d29c546096d4af760d16d1225385764555) |
 | `type` | required | `"finish"` |
+
+<a id="persistence-type-sha256-1322881764f625284ca1a089b8b7fcd8e99017a4384a9e999ee0c5e303e75aef"></a>
+
+<a id="persistence-type-eventgis-ext-earth-engineoperation"></a>
+
+### `{ type: "gis-ext-earth-engine/operation" }`
+
+SHA-256: `1322881764f625284ca1a089b8b7fcd8e99017a4384a9e999ee0c5e303e75aef`
+
+| Property | Presence | Type |
+|---|---|---|
+| `data` | required | [`ImageExportOperationEvent`](#persistence-type-sha256-822e3ed486345eeb7834b31c4783c4a99879fd8e3242cad39881019d3656bac2) |
+| `ignorable` | optional | `true` |
+| `seq` | required | `number` |
+| `time` | required | `number` |
+| `type` | required | `"gis-ext-earth-engine/operation"` |
 
 <a id="persistence-type-sha256-763c8a20af487263a0080548274f7437ef4a86e0ba8769127d1ced10a72c664d"></a>
 

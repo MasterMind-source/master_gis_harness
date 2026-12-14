@@ -1,0 +1,28 @@
+# Bilingual-pair consistency record for 2026-12-14-earth-engine-export-recovery.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write docs/persistence-changes/2026-12-14-earth-engine-export-recovery.md
+/:
+  en: 3d5a424ae7d7e46b
+  zh: c22a8e4a62d8cc1a
+/2026-12-14-earth-engine-export-recovery:
+  en: 1502039bde17af14
+  zh: 0607a7eea49446ca
+/2026-12-14-earth-engine-export-recovery/summary:
+  en: 9d2aab0e90f58d28
+  zh: c99969922ce427b3
+/2026-12-14-earth-engine-export-recovery/table-of-contents:
+  en: 6cf314a069ceb451
+  zh: 9adff678e9ecab3b
+/2026-12-14-earth-engine-export-recovery/declaration:
+  en: 6907136f28e48c90
+  zh: 02f8298485f3d8e7
+/2026-12-14-earth-engine-export-recovery/compatibility:
+  en: 79b212d7c7770608
+  zh: 7430a1ecf689edc9
+/2026-12-14-earth-engine-export-recovery/verification:
+  en: caf8a4ea66ea8c68
+  zh: b5a5a7ef0a0fa558
+/2026-12-14-earth-engine-export-recovery/dev-note:
+  en: b75c8458928b72b9
+  zh: 003ba4e17b4b5269
