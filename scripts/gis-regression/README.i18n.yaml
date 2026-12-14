@@ -1,0 +1,16 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write scripts/gis-regression/README.md
+/gis-business-regressions:
+  en: 55428f41221795b6
+  zh: 4bbed2e2f1da7a49
+/gis-business-regressions/prerequisites:
+  en: 5fa62925a339d0ae
+  zh: 876fbd682181c70f
+/gis-business-regressions/stage-and-run:
+  en: e0dad0b7922c266e
+  zh: 7405cb3dbc43cbfb
+/gis-business-regressions/read-the-evidence:
+  en: e358db1f10f0ba26
+  zh: 819c4ce7c73744f1
