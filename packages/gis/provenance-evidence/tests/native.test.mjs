@@ -309,7 +309,7 @@ test('recorded map.produce PNG passes provenance and delivery with standalone st
     assert.equal(view.records[0].receiptBinding, 'RECORDED_IDENTITY_MATCH')
     assert.equal(view.records[0].outputs[0].integrity, 'HASH_MATCH')
     assert.deepEqual(view.records[0].inputs.map(input => input.integrity), ['HASH_MATCH', 'HASH_MATCH'])
-    const delivery = await import('../../delivery-export/lib/index.js')
+    const delivery = await import('@deepseek-ai/dsh-gis-delivery-export')
     await s.ctx.plugin(LocalSubprocessRuntime)
     await s.ctx.plugin(delivery, { python: process.env.GIS_BACKEND_PYTHON ?? '/usr/bin/python3',
       workspaceRoot: s.workspace, maxSourceBytes: 65536, timeoutMs: 10000 })
