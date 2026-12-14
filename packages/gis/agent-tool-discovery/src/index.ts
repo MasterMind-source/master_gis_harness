@@ -3,6 +3,7 @@ import { Service, type Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { projectToolSchema, type ResolvedToolSet, type ToolDefinition } from '@deepseek-ai/dsh-tools'
 import type GisPluginCatalog from '@deepseek-ai/dsh-gis-plugin-catalog'
+import type { CapabilitySourceMetadata } from '@deepseek-ai/dsh-gis-plugin-catalog'
 import type { RuntimeReader } from './model.ts'
 export { discoveryToolId, discoveryToolName, installDiscoveryTool } from './model.ts'
 import schema from '@deepseek-ai/schemastery'
@@ -55,6 +56,22 @@ export interface DiscoveryResult {
   candidates: DiscoveryCandidate[]
   truncated: boolean
 }
+
+type CapabilityCard = { id: string; source: string; tools: string[]; status: string }
+
+export type RuntimeDiscoveryResult =
+  | { status: 'STALE_SNAPSHOT'; catalogVersion: string }
+  | {
+    status: 'OK'
+    catalogVersion: string
+    snapshotRef: string
+    admittedTools: string[]
+    candidateCapabilities: CapabilityCard[]
+    candidateSkills: string[]
+    truncated: boolean
+    sources: CapabilitySourceMetadata[]
+    backendReady: boolean | null
+  }
 
 type Code = 'INVALID_CONFIG' | 'INVALID_QUERY' | 'SCOPE_REQUIRED' | 'STEP_REQUIRED'
   | 'STALE_SNAPSHOT' | 'DISCOVERY_UNAVAILABLE'
@@ -200,12 +217,11 @@ export default class GisAgentToolDiscovery extends Service {
   }
   /** Model discovery revalidates the directory across steps and reports step-local admission separately. */
   async discoverCapabilities(agent: Agent, toolSet: ResolvedToolSet, request: DiscoveryRequest,
-    catalog: GisPluginCatalog, readRuntime: RuntimeReader, signal: AbortSignal) {
+    catalog: GisPluginCatalog, readRuntime: RuntimeReader, signal: AbortSignal): Promise<RuntimeDiscoveryResult> {
     this.assertScope(agent, toolSet, signal)
     const { text, limit } = inspectQuery(request)
     const source = await readRuntime(agent, signal)
-    const aggregate = await catalog.runtimeAggregate({ scope: agent, toolSet, signal }, source,
-      () => this.ctx.tools.definitions(agent, toolSet).map(tool => tool.name))
+    const aggregate = await catalog.runtimeAggregate({ scope: agent, toolSet, signal }, source)
     this.assertScope(agent, toolSet, signal)
     const directory = this.ctx.tools.definitions(agent).map(tool => projectToolSchema(tool, false))
       .sort((a, b) => compare(a.name, b.name))
@@ -222,7 +238,7 @@ export default class GisAgentToolDiscovery extends Service {
     const safeName = (value: string) => toolName.test(value)
     const admittedTools = [...admitted].filter(name => safeName(name) && matches(name)).sort(compare)
     const mcp = (sources.mcp.value ?? []).filter(name => safeName(name) && !admitted.has(name) && matches(name))
-    const candidates: { id: string; source: string; tools: string[]; status: string }[] = (sources.catalog.value ?? [])
+    const candidates: CapabilityCard[] = (sources.catalog.value ?? [])
       .filter(row => matches(row.id, row.name, row.category, ...row.tools)
         && (!row.tools.length || row.tools.some(name => !admitted.has(name))))
       .map(row => ({

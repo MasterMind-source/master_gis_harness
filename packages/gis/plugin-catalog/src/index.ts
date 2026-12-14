@@ -7,9 +7,9 @@ import type { ResolvedToolSet } from '@deepseek-ai/dsh-tools'
 import { createHash, createHmac, randomBytes } from 'node:crypto'
 import { z } from 'zod'
 import generated from './catalog.generated.ts'
-import { aggregateSources, type RuntimeSources } from './runtime.ts'
+import { aggregateSources, type RuntimeAggregate, type RuntimeSources } from './runtime.ts'
 
-export type { LiveSource, RuntimeSources } from './runtime.ts'
+export type { CapabilitySourceMetadata, LiveSource, RuntimeAggregate, RuntimeSources } from './runtime.ts'
 
 const idSchema = z.string().max(96).regex(/^gis-[a-z0-9]+(?:-[a-z0-9]+)*$/)
 const classSchema = z.enum(['I', 'II', 'III'])
@@ -228,13 +228,14 @@ export default class GisPluginCatalog extends Service {
     return this.entry(row, await this.inventory(view), view)
   }
   /** Read all packaged designs with independent live source observations. */
-  async runtimeAggregate(view: CatalogView, inputs: RuntimeSources, admitted: () => readonly string[]) {
+  async runtimeAggregate(view: CatalogView, inputs: RuntimeSources): Promise<RuntimeAggregate> {
     const inventory = await this.inventory(view)
     const observedAt = Date.now()
+    const admitted = view.toolSet ? [...view.toolSet.view(view.scope).keys()] : []
     return {
       catalogVersion: sha(this.catalog),
       sources: aggregateSources(this.catalog.entries.map(row => this.entry(row, inventory, view)),
-        inventory !== null, admitted(), inputs, observedAt, observedAt),
+        inventory !== null, admitted, inputs, observedAt, observedAt),
     }
   }
 
