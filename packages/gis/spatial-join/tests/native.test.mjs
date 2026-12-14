@@ -133,9 +133,11 @@ test('untrusted backend receipt validation rejects missing, wrong, inconsistent 
 test('complete model render excludes source fields and stays within 8 KiB',async()=>{
  const s=await setup();try{s.fixture();const r=await s.call();assert.equal(r.isError,false);assert.ok(Buffer.byteLength(JSON.stringify(r),'utf8')<196608);assert.ok(Buffer.byteLength(JSON.stringify(r.content),'utf8')<8192);assert.equal(JSON.stringify(r.content).includes('right_amount'),false)}finally{await s.cleanup()}
 })
-test('noncanonical authorization roots and outside Session authorization fail closed',async()=>{
+test('noncanonical authorization roots and outside Session authorization fail closed',async t=>{
  const noncanonical=await setup({workspaceRoot:tmpdir()+'/missing/..'});try{noncanonical.fixture();assert.equal((await noncanonical.call()).isError,true);await expectClean(noncanonical)}finally{await noncanonical.cleanup()}
- const outside=await setup({workspaceRoot:process.cwd()});try{outside.fixture();const r=await outside.call();assert.equal(r.isError,true);assert.match(JSON.stringify(r),/WORKSPACE/);await expectClean(outside)}finally{await outside.cleanup()}
+ const authorizedRoot = await mkdtemp(join(tmpdir(), 'spatial-authorized-'))
+ t.after(() => rm(authorizedRoot, { recursive: true, force: true }))
+ const outside=await setup({workspaceRoot:authorizedRoot});try{outside.fixture();const r=await outside.call();assert.equal(r.isError,true);assert.match(JSON.stringify(r),/WORKSPACE/);await expectClean(outside)}finally{await outside.cleanup()}
 })
 
 test('model rendering is bounded even when backend includes large receipt-only geometry metadata',async()=>{
