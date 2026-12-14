@@ -26,6 +26,7 @@
             name: '@deepseek-ai/dsh-skill-filesystem'
             config:
               includeDefaultRoots: false
+              watchFollowSymlinks: false
               workspaceSkillRoot: !!js process.env.GIS_WORKSPACE_ROOT ?? process.cwd()
           - id: tool-skill
             name: '@deepseek-ai/dsh-tool-skill'

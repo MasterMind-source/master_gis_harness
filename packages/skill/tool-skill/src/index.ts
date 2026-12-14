@@ -65,9 +65,9 @@ export interface Config {
   /** Maximum normalized description length rendered in the session catalog; minimum 3. */
   catalogDescriptionMaxLength?: number
   /** Names eligible for the model catalog and loader. Omit to honor frontmatter alone. */
-  modelSkillAllowlist?: string[]
+  modelSkillAllowlist?: string[] | undefined
   /** Names eligible for explicit user invocation. Omit to honor frontmatter alone. */
-  userSkillAllowlist?: string[]
+  userSkillAllowlist?: string[] | undefined
   /** Discover skills relative to the Session workspace even after a directory change. */
   sessionWorkspaceOnly?: boolean
 }
