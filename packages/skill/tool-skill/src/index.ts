@@ -64,11 +64,20 @@ function catalogSourceEntries(
 export interface Config {
   /** Maximum normalized description length rendered in the session catalog; minimum 3. */
   catalogDescriptionMaxLength?: number
+  /** Names eligible for the model catalog and loader. Omit to honor frontmatter alone. */
+  modelSkillAllowlist?: string[] | undefined
+  /** Names eligible for explicit user invocation. Omit to honor frontmatter alone. */
+  userSkillAllowlist?: string[] | undefined
+  /** Discover skills relative to the Session workspace even after a directory change. */
+  sessionWorkspaceOnly?: boolean
 }
 
 /** Validate and default the model-facing skill catalog configuration. */
 export const Config: z<Config> = z.object({
   catalogDescriptionMaxLength: z.number().default(DEFAULT_CATALOG_DESCRIPTION_MAX_LENGTH),
+  modelSkillAllowlist: (z.array(z.string()) as z<string[] | undefined>).default(undefined),
+  userSkillAllowlist: (z.array(z.string()) as z<string[] | undefined>).default(undefined),
+  sessionWorkspaceOnly: z.boolean().default(false),
 })
 
 /**
@@ -80,6 +89,16 @@ export const Config: z<Config> = z.object({
 export function apply(ctx: Context, config: Config = {}): void {
   const catalogDescriptionMaxLength = config.catalogDescriptionMaxLength ?? DEFAULT_CATALOG_DESCRIPTION_MAX_LENGTH
   assertPositiveInteger('catalogDescriptionMaxLength', catalogDescriptionMaxLength, 3)
+
+  const modelNames = config.modelSkillAllowlist === undefined ? undefined : new Set(config.modelSkillAllowlist)
+  const userNames = config.userSkillAllowlist === undefined ? undefined : new Set(config.userSkillAllowlist)
+  const modelVisible = (skill: SkillSummary) =>
+    (modelNames === undefined || modelNames.has(skill.name)) && isModelInvocable(skill)
+
+  const skillCwd = (agent: Agent | undefined, signal: AbortSignal) =>
+    agent === undefined || config.sessionWorkspaceOnly === true
+      ? agent?.session.header.cwd
+      : ctx.workingDirectory.ensure(agent, signal)
 
   const skillTool = defineTool({
     name: 'skill',
@@ -133,20 +152,20 @@ export function apply(ctx: Context, config: Config = {}): void {
       }
       // The agent is its own scope key, so the lookup resolves the layered
       // registry exactly as this agent's composition sees it.
-      const cwd = exec.agent === undefined ? undefined : await ctx.workingDirectory.ensure(exec.agent, exec.signal)
+      const cwd = await skillCwd(exec.agent, exec.signal)
       const lookup = { cwd, signal: exec.signal, scope: exec.agent }
       const summary = (await ctx.skills.list(lookup)).find(skill => skill.name === args.name)
       if (!summary) {
         throw new Error(`skill "${args.name}" is unknown or no longer available`)
       }
-      if (!isModelInvocable(summary)) {
+      if (!modelVisible(summary)) {
         throw new Error(`skill "${args.name}" is not available for model invocation`)
       }
       const skill = await ctx.skills.get(args.name, lookup)
       if (!skill) {
         throw new Error(`skill "${args.name}" is unknown or no longer available`)
       }
-      if (!isModelInvocable(skill)) {
+      if (!modelVisible(skill)) {
         throw new Error(`skill "${args.name}" is not available for model invocation`)
       }
       return {
@@ -187,9 +206,10 @@ export function apply(ctx: Context, config: Config = {}): void {
     const names = invokedSkillNames(messages)
     if (names.length === 0) return decision
     signal.throwIfAborted()
-    const lookup = { cwd: await ctx.workingDirectory.ensure(agent, signal), signal, scope: agent }
+    const lookup = { cwd: await skillCwd(agent, signal), signal, scope: agent }
     const injections: UserMessage[] = []
     for (const name of names) {
+      if (userNames !== undefined && !userNames.has(name)) continue
       const skill = await ctx.skills.get(name, lookup)
       signal.throwIfAborted()
       // Unknown names and user-disabled skills stay plain prose: the
@@ -223,10 +243,10 @@ export function apply(ctx: Context, config: Config = {}): void {
     signal.throwIfAborted()
     const toolVisible = ctx.tools.get(skillTool.name, agent) === skillTool
     const snapshot = toolVisible
-      ? await ctx.skills.snapshot({ cwd: await ctx.workingDirectory.ensure(agent, signal), signal, scope: agent })
+      ? await ctx.skills.snapshot({ cwd: await skillCwd(agent, signal), signal, scope: agent })
       : { skills: [], complete: true }
     signal.throwIfAborted()
-    const skills = snapshot.skills.filter(isModelInvocable)
+    const skills = snapshot.skills.filter(modelVisible)
     const entries = catalogSourceEntries(skills, catalogDescriptionMaxLength)
     const incomplete = !snapshot.complete
     const digest = digestCatalogEntries(entries, incomplete)

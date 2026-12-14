@@ -1,0 +1,54 @@
+{
+  "name": "@deepseek-ai/dsh-gis-core",
+  "description": "GIS core workbench profile composition",
+  "version": "0.2.2-rc.1",
+  "type": "module",
+  "license": "MIT",
+  "publishConfig": {
+    "access": "public"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/deepseek-ai/deepseek-harness.git",
+    "directory": "packages/bundle/gis-core"
+  },
+  "exports": {
+    "./cordis.patch.yml": "./cordis.patch.yml",
+    "./bundle.json": "./bundle.json",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "cordis.patch.yml",
+    "bundle.json"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "dependencies": {
+    "@deepseek-ai/dsh-agent-preset": "workspace:*",
+    "@deepseek-ai/dsh-skill-filesystem": "workspace:*",
+    "@deepseek-ai/dsh-tool-skill": "workspace:*",
+    "@deepseek-ai/dsh-gis-workbench-policy": "workspace:*",
+    "@deepseek-ai/dsh-gis-plugin-catalog": "workspace:*",
+    "@deepseek-ai/dsh-gis-data-workspace": "workspace:*",
+    "@deepseek-ai/dsh-gis-metadata-index": "workspace:*",
+    "@deepseek-ai/dsh-gis-coordinate": "workspace:*",
+    "@deepseek-ai/dsh-gis-schema-clean": "workspace:*",
+    "@deepseek-ai/dsh-gis-vector-geometry": "workspace:*",
+    "@deepseek-ai/dsh-gis-vector-overlay": "workspace:*",
+    "@deepseek-ai/dsh-gis-vector-topology": "workspace:*",
+    "@deepseek-ai/dsh-gis-vector-spatial-join": "workspace:*",
+    "@deepseek-ai/dsh-gis-map-production": "workspace:*",
+    "@deepseek-ai/dsh-gis-map-compliance": "workspace:*",
+    "@deepseek-ai/dsh-gis-delivery-export": "workspace:*",
+    "@deepseek-ai/dsh-gis-provenance-evidence": "workspace:*"
+  },
+  "peerDependencies": {
+    "@deepseek-ai/cordis": "workspace:~"
+  },
+  "devDependencies": {
+    "@deepseek-ai/cordis": "workspace:~"
+  }
+}

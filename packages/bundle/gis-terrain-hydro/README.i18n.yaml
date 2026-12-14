@@ -1,0 +1,10 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/bundle/gis-terrain-hydro/README.md
+/:
+  en: 9eed2af59c9095bd
+  zh: 6979d4573a75dc6b
+/gis-terrain-and-hydrology:
+  en: 2cd1ffaf5f8ac6a0
+  zh: 5fd3c190bd1c3336
