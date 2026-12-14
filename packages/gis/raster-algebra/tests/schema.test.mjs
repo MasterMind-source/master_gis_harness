@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { parameterSchemaSpecToJsonSchema, valueSchemaSpecToJsonSchema, validateJsonSchemaValue } from '@deepseek-ai/dsh-tools'
-import { algebraParameters, reclassParameters, outputSpec } from '../lib/schema.js'
+import { algebraParameters, reclassParameters, outputSpec } from '../src/schema.ts'
 
 const mask = { path: 'mask.tif', band: 1, trueValues: [1], falseValues: [0], unknownValues: [2] }
 const algebra = { inputs: [{ path: 'input.tif', band: 1, id: 'a' }], expression: 'a', output: 'out', outputType: 'Float32', outputNoData: 'preserve_or_explicit', maskMode: 'all_inputs_valid', explicitMask: null, blockSize: 128 }

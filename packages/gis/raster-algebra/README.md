@@ -36,6 +36,8 @@ The TypeScript plugin registers the two tools through an effect-owned ToolsServi
 
 Run package-local Python checks with `/usr/bin/python3.14 -B -m unittest discover -s packages/gis/raster-algebra/tests -p test_backend.py`. Tests use real GDAL GeoTIFFs, including a 4×4 oracle, a 256×256 multi-block raster, and the public GDAL `byte.tif` fixture with its local license and SHA records. Production bundle and native Loader/ToolsService/NativeToolExecutor checks require the task-owned host gate and existing dependency closure.
 
+A package-local `pnpm pack` builds the runtime and its TypeScript declarations before creating the archive.
+
 ## Model Experience
 
 The two tools return bounded receipts and output paths rather than pixel arrays. Descriptions state that inputs must already be aligned and that scientific suitability, mask truth, and content registration remain unverified. Results include stable tool identity, normalized parameters, input identities, output grid and datatype, NoData, hashes, counts, and limitations. No model-history or KV-cache behavior changes.
