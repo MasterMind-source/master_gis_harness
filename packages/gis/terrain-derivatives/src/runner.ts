@@ -77,15 +77,17 @@ export class TerrainRunner {
    * @param identity - authenticated Session and call IDs.
    * @returns Validated receipt after the worker exits and its temporary files are removed.
    */
-  async execute(request: Request, root: string, caller: AbortSignal, identity: CallIdentity): Promise<Receipt> {
+  async execute(request: Request, root: string, caller: AbortSignal, identity: CallIdentity,
+    progress?: (line: string) => void): Promise<Receipt> {
     if (this.lifetime.signal.aborted || this.exitUnknown) throw failure('BACKEND_UNAVAILABLE', 'Worker is not available')
     if (this.pending) throw failure('BUSY', 'Wait for the active terrain call to finish')
-    const pending = this.run(request, root, caller, identity)
+    const pending = this.run(request, root, caller, identity, progress)
     this.pending = pending
     try { return await pending } finally { this.pending = undefined }
   }
 
-  private async run(request: Request, root: string, caller: AbortSignal, identity: CallIdentity): Promise<Receipt> {
+  private async run(request: Request, root: string, caller: AbortSignal, identity: CallIdentity,
+    progress?: (line: string) => void): Promise<Receipt> {
     const { python, trustedRoots, gdalVersion, ...limits } = this.options
     const signal = AbortSignal.any([caller, this.lifetime.signal, AbortSignal.timeout(limits.timeoutMs)])
     const check = () => {
@@ -101,6 +103,7 @@ export class TerrainRunner {
       const jobPath = join(directory, 'job.json')
       await writeFile(jobPath, job, { mode: 0o600, flag: 'wx' })
       check()
+      progress?.('Running GDAL terrain derivatives')
       const handle = this.ctx.subprocess.spawn({
         argv: [python, '-I', '-B', this.backend, '--job', jobPath], cwd: directory, signal, graceMs: 100,
         stdio: { stdin: 'ignore', stdout: { maxBytes: 16_384 }, stderr: { maxBytes: 4096 } },
@@ -131,6 +134,7 @@ export class TerrainRunner {
         throw failure('CONTRACT', 'Worker returned an invalid refusal')
       }
       const receipt = parseReceipt(value, request, identity, this.options)
+      progress?.('Verifying published GeoTIFF')
       await verifyOutput(root, receipt.output, signal)
       check()
       return receipt

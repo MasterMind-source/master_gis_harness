@@ -6,7 +6,9 @@ import { MapView } from './MapView.tsx'
 import { readWithBusyRetry } from './read-preview.ts'
 import { zh, type GisKey } from './locales.ts'
 
-export type InspectDataset = (sessionId: SessionId, path: string, request: DatasetPreviewRequest, signal: AbortSignal) => Promise<DatasetPreviewResult>
+export type InspectDataset = (
+  sessionId: SessionId, path: string, request: DatasetPreviewRequest, signal: AbortSignal,
+) => Promise<DatasetPreviewResult>
 type Metadata = Extract<DatasetPreview, { kind: 'metadata' }>
 type DatasetProps = { sessionId: SessionId; path: string; signal: AbortSignal; inspect: InspectDataset; t: (key: GisKey) => string }
 type ViewSelection = { layer: number; offset: number; window: PreviewWindow | null; band: number }
@@ -33,7 +35,7 @@ export function DatasetPane({ sessionId, path, signal, inspect, t }: DatasetProp
   useEffect(() => {
     const controller = new AbortController()
     const owned = AbortSignal.any([controller.signal, signal])
-    void readWithBusyRetry(() => inspect(sessionId, path, { kind: 'metadata' }, owned), owned).then(result => {
+    void readWithBusyRetry(() => inspect(sessionId, path, { kind: 'metadata' }, owned), owned).then((result) => {
       if (!owned.aborted) setMetadata(result)
     })
     return () => controller.abort()
@@ -64,7 +66,7 @@ function DatasetView({ metadata, refresh, sessionId, path, signal, inspect, t }:
     const request: DatasetPreviewRequest = metadata.raster
       ? { kind: 'raster', revision: metadata.revision, band }
       : { kind: 'vector', revision: metadata.revision, layer, offset, window }
-    void readWithBusyRetry(() => inspect(sessionId, path, request, owned), owned).then(result => {
+    void readWithBusyRetry(() => inspect(sessionId, path, request, owned), owned).then((result) => {
       if (!owned.aborted) setRead(previous =>
         ({ selection, result, lastView: result.ok ? result.value : result.code === 'CHANGED' ? null : previous?.lastView ?? null }))
     })
@@ -87,7 +89,7 @@ function DatasetView({ metadata, refresh, sessionId, path, signal, inspect, t }:
   const shownPage = Math.floor(offset / pageSize) + 1
   const map: GisPreview | null = selected && vector?.features.length && bounds ? {
     name: metadata.name, path, format: metadata.format, sha256: '', image: '', layers: [],
-    source: { sessionId, callId: null, qc: null },
+    source: metadata.source,
     bbox: [bounds.west, bounds.south, bounds.east, bounds.north],
     map: { crs: selected.crs, layers: [{ name: selected.name, features: vector.features }] },
   } : null
@@ -99,7 +101,7 @@ function DatasetView({ metadata, refresh, sessionId, path, signal, inspect, t }:
     {selected && <>
       <label style={{ display: 'grid', gap: 4 }}>{t('currentLayer')}
         {' '}{metadata.layers.length > 1 && <small>{t('layersShown')} {metadata.layers.length}/{metadata.totalLayers}</small>}
-        <select value={layer} onChange={event => {
+        <select value={layer} onChange={(event) => {
           const next = Number(event.target.value)
           setSelection(current => ({ ...current, layer: next, offset: 0, window: null }))
         }}>
@@ -118,7 +120,7 @@ function DatasetView({ metadata, refresh, sessionId, path, signal, inspect, t }:
         {metadata.raster.resolution && <> · {metadata.raster.resolution.map(value => Number(value.toPrecision(6))).join(' × ')}</>}
       </div>
       <label>{t('band')} ({metadata.raster.bands}){' '}
-        <select value={band} onChange={event => {
+        <select value={band} onChange={(event) => {
           const next = Number(event.target.value)
           setSelection(current => ({ ...current, band: next }))
         }}>

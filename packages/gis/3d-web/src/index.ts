@@ -12,6 +12,8 @@ import { tmpdir } from 'node:os'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { z } from 'zod'
+import { ViewerDelivery } from './delivery.ts'
+export type { ViewerDeliveryResult } from './delivery.ts'
 import profile from './backend-profile.json' with { type: 'json' }
 
 /** Canonical plugin identity and native loader name. */
@@ -183,7 +185,7 @@ class Runner {
   private pending?: Promise<unknown>
   private uncertain = false
 
-  constructor(private readonly ctx: Context, private readonly config: Pick<Config, 'workspaceRoot' | 'inputs'>,
+  constructor(private readonly ctx: Context, private readonly delivery: ViewerDelivery, private readonly config: Pick<Config, 'workspaceRoot' | 'inputs'>,
     private readonly paths: {
       bwrap: string
       python: string
@@ -314,7 +316,7 @@ class Runner {
       const summary = {
         schema_version: '1', ok: true, tool, call_id: callId, session_id: sessionId, profile: profile.id,
         model_sha256: approved.sha256, objectId: approved.objectId, frame, counts: reply.counts, qc,
-        viewer_ref: request.output_dir + '/viewer.html', receipt_ref: request.output_dir + '/receipt.json',
+        viewer_ref: request.output_dir + '/viewer.html', viewer_sha256: sha(html), receipt_ref: request.output_dir + '/receipt.json',
       }
       const products: Record<string, Buffer> = { 'viewer.html': html, 'summary.json': jsonBytes(summary) }
       products['receipt.json'] = jsonBytes({
@@ -330,11 +332,12 @@ class Runner {
           file, { bytes: contents.length, sha256: sha(contents) },
         ])),
       })
-      await this.publish(parent, parentIdentity, target, products, signal, async () => {
+      const identity = await this.publish(parent, parentIdentity, target, products, signal, async () => {
         authorize()
         const current = await stat(source)
         if (!current || !sameFile(current, original) || await real(source) !== source) fail('INPUT_CHANGED')
       })
+      this.delivery.record(summary.viewer_ref, sessionId, summary.viewer_sha256, identity)
       if (signal.aborted) throw new ViewerError('OUTPUT_COMMITTED', summary.receipt_ref)
       return summary
     } catch (error) {
@@ -362,6 +365,8 @@ class Runner {
         await writeFile(path, bytes, { flag: 'wx', mode: 0o600, signal })
         if (!(await readFile(path, { signal })).equals(bytes)) return fail('OUTPUT_QC_FAILED')
       }
+      const viewer = await stat(join(stage, 'viewer.html'))
+      if (!viewer) return fail('OUTPUT_QC_FAILED')
       const target = join(held, output)
       await verify()
       if (await real(held) !== parent) return fail('PATH_DENIED')
@@ -372,7 +377,7 @@ class Runner {
         const argv = [this.paths.mv, '--no-copy', '--update=none-fail', '-T', '--', stage, target]
         const result = await this.local(argv, parent, AbortSignal.timeout(limits.timeoutMs))
         const atTarget = await stat(target)
-        if (result.code === 0 && atTarget?.isDirectory() && sameInode(staged, atTarget) && await real(held) === parent) return
+        if (result.code === 0 && atTarget?.isDirectory() && sameInode(staged, atTarget) && await real(held) === parent) return viewer
         if (result.code !== 0 && atTarget && !sameInode(staged, atTarget)) return fail('OUTPUT_CONFLICT')
       } catch (error) {
         if (error instanceof ViewerError && error.code === 'OUTPUT_CONFLICT') throw error
@@ -403,8 +408,10 @@ export async function apply(ctx: Context, config: Config) {
   ])
   const canonicalPython = await real(python)
   if (!canonicalPython) return fail('BACKEND_UNAVAILABLE')
-  const runner = new Runner(ctx, verified.data, { bwrap, python: canonicalPython, mv })
+  const delivery = new ViewerDelivery(verified.data.workspaceRoot)
+  const runner = new Runner(ctx, delivery, verified.data, { bwrap, python: canonicalPython, mv })
   await runner.preflight()
+  ctx.provide('gisViewerDelivery', delivery)
   const registration = defineTool({
     name: tool,
     description: 'Package an approved static GLB as a self-contained offline WebGL2 viewer with orbit, zoom, local surface picking and a receipt.',

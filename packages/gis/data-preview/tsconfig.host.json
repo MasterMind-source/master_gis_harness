@@ -12,6 +12,7 @@
     "src/progressive.ts",
     "src/preview-source.ts",
     "src/runner.ts",
+    "src/snapshots.ts",
     "src/decode.ts"
   ],
   "references": [

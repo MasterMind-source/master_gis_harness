@@ -28,7 +28,7 @@ export interface GisPreview {
   scienceStatus?: string
   display?: string
   maskType?: string
-  source: { sessionId: string; callId: string | null; qc: string | null }
+  source: PreviewSource
 }
 /** Read-only preview or a safe, non-diagnostic refusal code. */
 export type PreviewResult = { ok: true; value: GisPreview } | { ok: false; code: string }
@@ -43,7 +43,7 @@ export interface RecordedArtifact {
   qc: string | null
 }
 
-/** Coordinate window in the selected layer's own CRS. */
+/** Coordinate window in target CRS when supplied, otherwise the source CRS. */
 export interface PreviewWindow {
   west: number
   south: number
@@ -51,15 +51,47 @@ export interface PreviewWindow {
   north: number
 }
 
+export interface PreviewSource {
+  sessionId: string
+  callId: string | null
+  qc: string | null
+  recordedHash: string | null
+  verified: boolean
+}
+
+interface VectorRequest {
+  revision: string
+  layer: number
+  requestId?: string
+}
+
+export interface RasterRequest {
+  kind: 'raster'
+  revision: string
+  band?: number
+  window?: PreviewWindow | null
+  targetCrs?: string | null
+  maxWidth?: number
+  maxHeight?: number
+  bands?: number[]
+  stretch?: { mode: 'minmax' | 'percentile' | 'histogram'; low?: number; high?: number }
+  noDataMask?: 'transparent' | 'highlight'
+  requestId?: string
+}
+
 /** All requests are bounded and scoped to one workspace file. */
 export type DatasetPreviewRequest =
   | { kind: 'metadata' }
   | { kind: 'vector'; revision: string; layer: number; offset: number; window: PreviewWindow | null }
-  | { kind: 'raster'; revision: string; band: number }
+  | (VectorRequest & { kind: 'vector-viewport'; window: PreviewWindow | null; targetCrs?: string })
+  | (VectorRequest & { kind: 'vector-attributes'; offset: number; limit?: number })
+  | (VectorRequest & { kind: 'vector-feature'; fid: string | number; targetCrs?: string })
+  | RasterRequest
 
 export interface DatasetLayer {
   name: string
   crs: string
+  crsKnown: boolean
   geometry: string
   featureCount: number | null
   indexed: boolean
@@ -77,13 +109,82 @@ export interface DatasetRow {
 }
 
 export type DatasetPreview =
-  | { kind: 'metadata'; name: string; bytes: number; revision: string; format: string; layers: DatasetLayer[];
-      totalLayers: number; raster: { width: number; height: number; bands: number; crs: string;
-        resolution: number[] | null } | null }
-  | { kind: 'vector'; layer: number; offset: number; more: boolean; fields: DatasetField[];
-      totalFields: number; rows: DatasetRow[]; bounds: PreviewWindow | null;
-      features: MapFeature[]; sampleLimited: boolean }
-  | { kind: 'raster'; band: number; image: string; sampledWidth: number; sampledHeight: number;
-      dataType: string; noData: string | null; range: number[] | null; overviews: number }
+  | {
+    kind: 'metadata'
+    schemaVersion: 2
+    sha256: string
+    scienceStatus: string
+    source: PreviewSource
+    name: string
+    bytes: number
+    revision: string
+    format: string
+    layers: DatasetLayer[]
+    totalLayers: number
+    raster: {
+      width: number
+      height: number
+      bands: number
+      crs: string
+      resolution: number[] | null
+      crsKnown: boolean
+      noData: string | null
+      dataType: string
+    } | null
+  }
+  | {
+    kind: 'vector'
+    layer: number
+    offset: number
+    more: boolean
+    fields: DatasetField[]
+    totalFields: number
+    rows: DatasetRow[]
+    bounds: PreviewWindow | null
+    features: MapFeature[]
+    sampleLimited: boolean
+  }
+  | {
+    kind: 'vector-viewport'
+    features: MapFeature[]
+    crs: string
+    bounds: PreviewWindow | null
+    renderedFeatures: number
+    vertices: number
+    sampleLimited: boolean
+    requestId?: string | undefined
+  }
+  | {
+    kind: 'vector-attributes'
+    fields: DatasetField[]
+    totalFields: number
+    rows: DatasetRow[]
+    more: boolean
+    totalRows: number | null
+    requestId?: string | undefined
+  }
+  | { kind: 'vector-feature'; feature: MapFeature | null; bounds: PreviewWindow | null; crs: string; requestId?: string | undefined }
+  | {
+    kind: 'raster'
+    crs: string
+    bounds: PreviewWindow | null
+    bands: number[]
+    histogram: number[][]
+    scienceStatus: string
+    requestId?: string | undefined
+    band: number
+    image: string
+    sampledWidth: number
+    sampledHeight: number
+    dataType: string
+    noData: string | null
+    range: number[] | null
+    overviews: number
+  }
 
 export type DatasetPreviewResult = { ok: true; value: DatasetPreview } | { ok: false; code: string }
+
+/** Session-authorized, hash-bound self-contained HTML for an opaque sandbox. */
+export type ViewerDeliveryResult =
+  | { ok: true; html: string; sha256: string }
+  | { ok: false; code: 'PATH_DENIED' | 'SESSION_DENIED' | 'REVISION_MISMATCH' | 'INPUT_CHANGED' | 'CANCELLED' }
