@@ -3,7 +3,7 @@ import { Service, type Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { LocalSubprocessRuntime } from '@deepseek-ai/dsh-subprocess-local'
-import { CoordinateEngine, CoordinateError, type EngineConfig, type ExecutionContext, type PointRequest } from './engine.ts'
+import { CoordinateEngine, CoordinateError, type EngineConfig, type ExecutionContext, type ObjectValue, type PointRequest } from './engine.ts'
 
 declare module '@deepseek-ai/cordis' {
   interface Context { /** Host-owned bounded coordinate executor. */ gisCoordinate: CoordinateService }
@@ -28,7 +28,9 @@ export class CoordinateService extends Service {
    * @param exec - trusted Host Session execution context; never JSON tool input.
    * @returns complete point result or typed failure without partial points.
    */
-  coordinateTransformPoints(request: PointRequest, exec: ExecutionContext) { return this.engine.coordinateTransformPoints(request, exec) }
+  coordinateTransformPoints(request: PointRequest, exec: ExecutionContext): Promise<ObjectValue> {
+    return this.engine.coordinateTransformPoints(request, exec)
+  }
 }
 /**
  * Mount the unique Tool owner; registration and execution unwind with this scope.

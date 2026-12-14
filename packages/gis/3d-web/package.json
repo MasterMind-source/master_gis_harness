@@ -14,7 +14,7 @@
     "./cordis.patch.yml": "./cordis.patch.yml"
   },
   "scripts": {
-    "bundle": "tsc -p tsconfig.json && tsdown --config-loader native && cp src/backend.py src/backend-profile.json lib/ && esbuild src/viewer.mjs --bundle --platform=browser --format=iife --target=es2022 --minify --legal-comments=inline --outfile=lib/viewer.js && cp src/viewer.html src/viewer.css lib/ && cp node_modules/three/LICENSE lib/three-LICENSE.txt",
+    "bundle": "tsc -p tsconfig.json && tsdown --config-loader native",
     "prepack": "pnpm run bundle"
   },
   "files": [

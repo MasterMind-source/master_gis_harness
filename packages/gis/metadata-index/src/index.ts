@@ -1,7 +1,7 @@
 /** Native metadata consumer. Host deployment owns authorization and producer selection. */
 import { Service, type Context } from '@deepseek-ai/cordis'
 import { defineTool, type ValueSchemaSpec } from '@deepseek-ai/dsh-tools'
-import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
+import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual, type UUID } from 'node:crypto'
 import { isAbsolute, resolve, join } from 'node:path'
 import { z } from 'zod'
 import { identity, IndexError, safePath, within } from './source.ts'
@@ -40,6 +40,17 @@ const querySchema = z.object({
   limit: z.number().int().min(1).max(100).default(50), cursor: z.string().max(512).optional() }).strict()
 /** Missing filters match every authorized record; omitted cursor starts a fresh snapshot. */
 export type Query = z.input<typeof querySchema>
+/** Stable identity returned after indexing a source. */
+export interface IndexedIdentity { recordId: string; snapshotId: UUID }
+/** Bounded metadata results for the current snapshot. */
+export interface MetadataPage {
+  items: (Metadata & { recordId: string; indexedAt: string })[]
+  nextCursor: string | null
+  snapshotId: UUID
+  returned: number
+  total: number
+  featureCursor: 'NOT_IMPLEMENTED'
+}
 interface RecordEntry { scope: string; recordId: string; metadata: Metadata; bytes: number; indexedAt: string }
 interface Budget { operations: number; hashBytes: number }
 const digest = (text: string) => createHash('sha256').update(text).digest('hex')
@@ -113,7 +124,7 @@ export class MetadataIndex extends Service {
     const entry = this.records.get(id)
     if (entry) { this.indexBytes -= entry.bytes; this.records.delete(id); this.revision = randomUUID() }
   }
-  private acquire(path: string, exec: Execution, produce: (current: Execution) => Promise<Projection>) {
+  private acquire(path: string, exec: Execution, produce: (current: Execution) => Promise<Projection>): Promise<IndexedIdentity> {
     return this.run(exec, async (scope, current, budget) => {
       safePath(path)
       const id = digest(JSON.stringify([scope, path]))
@@ -137,7 +148,7 @@ export class MetadataIndex extends Service {
   }
   /** Explicit host-only preview acquisition. No caller-provided metadata or provenance is accepted.
    * @param path - Safe relative source. @param exec - Native authorized Session. @returns Indexed identity. */
-  refreshPreview(path: string, exec: Execution) {
+  refreshPreview(path: string, exec: Execution): Promise<IndexedIdentity> {
     return this.acquire(path, exec, async (current) => {
       const producer = this.options.preview
       if (!producer) fail('NOT_IMPLEMENTED')
@@ -155,7 +166,7 @@ export class MetadataIndex extends Service {
   /** Explicit bounded schema validation through the existing professional owner.
    * @param path - Safe relative GeoPackage. @param layer - Exact layer.
    * @param exec - Native authorized Session. @returns Indexed identity. */
-  refreshValidation(path: string, layer: string, exec: Execution) {
+  refreshValidation(path: string, layer: string, exec: Execution): Promise<IndexedIdentity> {
     return this.acquire(path, exec, async (current) => {
       const producer = this.options.validator
       const deployment = producer?.deployment
@@ -188,8 +199,8 @@ export class MetadataIndex extends Service {
   /** Query metadata only. Every page checks live authorization and rehashes scoped sources within budgets.
    * @param input - Bounded filters and opaque cursor. @param exec - Native Session.
    * @returns A stable sorted page; changed/revoked sources are hidden and old cursors fail. */
-  query(input: Query, exec: Execution) {
-    return this.run(exec, async (scope, current, budget) => {
+  query(input: Query, exec: Execution): Promise<MetadataPage> {
+    return this.run<MetadataPage>(exec, async (scope, current, budget) => {
       const parsed = querySchema.safeParse(input)
       if (!parsed.success) fail('SCHEMA_INVALID')
       const q = parsed.data, { cursor, ...filters } = q, filter = digest(JSON.stringify(filters))
@@ -227,7 +238,7 @@ export class MetadataIndex extends Service {
       return { items: page.map(e => ({ recordId: e.recordId, indexedAt: e.indexedAt, ...structuredClone(e.metadata) })),
         nextCursor: offset + page.length < records.length && last
           ? this.cursor({ revision: this.revision, scope, filter, last: last.recordId }) : null,
-        snapshotId: this.revision, returned: page.length, total: records.length, featureCursor: 'NOT_IMPLEMENTED' as const }
+        snapshotId: this.revision, returned: page.length, total: records.length, featureCursor: 'NOT_IMPLEMENTED' }
     })
   }
   /** Abort and await owned operations, then discard all volatile records and signing material. */

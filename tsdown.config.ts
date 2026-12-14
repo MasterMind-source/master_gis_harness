@@ -1,5 +1,6 @@
-import { globSync } from 'node:fs'
-import { defineConfig } from 'tsdown'
+import { existsSync, globSync, statSync } from 'node:fs'
+import { resolve } from 'node:path'
+import { defineConfig, type CopyOptionsFn } from 'tsdown'
 import { decoratorPlugin } from './packages/typert/generator/lib/types/tsdown-plugin.js'
 import { workspacePackageGlobs } from './scripts/workspace-package-globs.ts'
 
@@ -7,6 +8,17 @@ function isBuildFaceClient(value: unknown): boolean {
   if (value === undefined || value === 'host') return false
   if (value === 'client') return true
   throw new Error(`tsdown: --env.DSH_BUILD_FACE must be host or client, received ${String(value)}`)
+}
+
+/** Copy declared GIS runtime resources with a same-named source. A package can supply its own copy rules. */
+const copyGisResources: CopyOptionsFn = ({ cwd, pkg }) => {
+  if (resolve(cwd, '..') !== resolve(import.meta.dirname, 'packages/gis')) return []
+  return (pkg?.files ?? []).flatMap(file => {
+    const name = /^lib\/([\w][\w.-]*)$/.exec(file)?.[1]
+    if (name === undefined || /\.[cm]?[jt]sx?$/.test(name)) return []
+    const source = `src/${name}`
+    return statSync(resolve(cwd, source), { throwIfNoEntry: false })?.isFile() ? [{ from: source }] : []
+  })
 }
 
 /**
@@ -20,7 +32,10 @@ function isBuildFaceClient(value: unknown): boolean {
  */
 export default defineConfig(({ env }) => {
   const client = isBuildFaceClient(env?.DSH_BUILD_FACE)
-  const packages = workspacePackageGlobs(globSync(['vendor/*/package.json', 'packages/*/*/package.json'], { cwd: import.meta.dirname }))
+  const manifests = globSync(['vendor/*/package.json', 'packages/*/*/package.json'], { cwd: import.meta.dirname })
+  // Resource-only packages ship their files directly and have no JavaScript entry to bundle.
+  const packages = workspacePackageGlobs(manifests)
+    .filter(dir => existsSync(resolve(import.meta.dirname, dir, 'tsconfig.json')))
   return {
     workspace: [...packages, 'apps/cli', ...client ? [] : ['apps/desktop-host']],
     entry: client ? '' : ['lib/types/{index,startup}.js'],
@@ -31,6 +46,7 @@ export default defineConfig(({ env }) => {
     fixedExtension: false,
     dts: false,
     clean: false,
+    copy: client ? undefined : copyGisResources,
     plugins: client ? [] : [decoratorPlugin()],
   }
 })
