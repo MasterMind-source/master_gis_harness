@@ -3,6 +3,7 @@ import { Service, type Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { LocalSubprocessRuntime } from '@deepseek-ai/dsh-subprocess-local'
+import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 import { SchemaCleanEngine, SchemaCleanError, type EngineConfig, type ExecutionContext } from './engine.ts'
 import { validationParameters, cleaningParameters } from './schema.ts'
 declare module '@deepseek-ai/cordis' { interface Context { /** Host-owned schema and attribute executor. */ gisSchemaClean: SchemaCleanService } }
@@ -22,10 +23,10 @@ export class SchemaCleanService extends Service {
   /** @param ctx - Host services. @param engine - Plugin-owned executor. */
   constructor(ctx: Context,private readonly engine: SchemaCleanEngine) { super(ctx,'gisSchemaClean') }
   /** @param args - Strict validation JSON. @param exec - Host Session identity. @returns Read-only findings or refusal. */
-  schemaValidate(args: Record<string,unknown>,exec:ExecutionContext) { return this.engine.schemaValidate(args,exec) }
+  schemaValidate(args: Record<string,unknown>,exec:ExecutionContext): Promise<Record<string, JsonValue>> { return this.engine.schemaValidate(args,exec) }
   /** @param args - Explicit mapping and ordered rules. @param exec - Host Session identity.
    * @returns Readback-verified output receipt or refusal. */
-  attributesClean(args: Record<string,unknown>,exec:ExecutionContext) { return this.engine.attributesClean(args,exec) }
+  attributesClean(args: Record<string,unknown>,exec:ExecutionContext): Promise<Record<string, JsonValue>> { return this.engine.attributesClean(args,exec) }
 }
 /** @param ctx - Native Tools and local subprocess services. @param config - Explicit approved runtime and authorization. */
 export async function apply(ctx:Context,config:Config):Promise<void> {
