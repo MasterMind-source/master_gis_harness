@@ -21,7 +21,9 @@
     "gis-delivery-export",
     "gis-provenance-evidence",
     "gis-data-preview",
-    "gis-plugin-catalog"
+    "gis-plugin-catalog",
+    "gis-agent-context",
+    "gis-agent-tool-discovery"
   ],
   "optional_plugins": [
     "gis-hydro-terrainflow",

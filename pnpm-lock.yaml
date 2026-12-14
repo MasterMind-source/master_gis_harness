@@ -2705,6 +2705,15 @@ importers:
       '@deepseek-ai/dsh-agent-preset':
         specifier: workspace:*
         version: link:../../preset/agent-preset
+      '@deepseek-ai/dsh-gis-agent-context':
+        specifier: workspace:*
+        version: link:../../gis/agent-context
+      '@deepseek-ai/dsh-gis-agent-tool-discovery':
+        specifier: workspace:*
+        version: link:../../gis/agent-tool-discovery
+      '@deepseek-ai/dsh-gis-context-bridge':
+        specifier: workspace:*
+        version: link:../../preset/gis-context-bridge
       '@deepseek-ai/dsh-gis-coordinate':
         specifier: workspace:*
         version: link:../../gis/coordinate
@@ -2763,6 +2772,15 @@ importers:
       '@deepseek-ai/dsh-agent-preset':
         specifier: workspace:*
         version: link:../../preset/agent-preset
+      '@deepseek-ai/dsh-gis-agent-context':
+        specifier: workspace:*
+        version: link:../../gis/agent-context
+      '@deepseek-ai/dsh-gis-agent-tool-discovery':
+        specifier: workspace:*
+        version: link:../../gis/agent-tool-discovery
+      '@deepseek-ai/dsh-gis-context-bridge':
+        specifier: workspace:*
+        version: link:../../preset/gis-context-bridge
       '@deepseek-ai/dsh-gis-coordinate':
         specifier: workspace:*
         version: link:../../gis/coordinate
@@ -12720,6 +12738,9 @@ importers:
       '@deepseek-ai/dsh-agent':
         specifier: workspace:*
         version: link:../../core/agent
+      '@deepseek-ai/dsh-gis-plugin-catalog':
+        specifier: workspace:*
+        version: link:../plugin-catalog
       '@deepseek-ai/dsh-tools':
         specifier: workspace:*
         version: link:../../core/tools
@@ -16921,6 +16942,52 @@ importers:
       '@types/js-yaml':
         specifier: ^4.0.9
         version: 4.0.9
+
+  packages/preset/gis-context-bridge:
+    dependencies:
+      '@deepseek-ai/dsh-gis-agent-tool-discovery':
+        specifier: workspace:*
+        version: link:../../gis/agent-tool-discovery
+      '@deepseek-ai/dsh-llm':
+        specifier: workspace:*
+        version: link:../../llm/llm
+      '@deepseek-ai/dsh-skill':
+        specifier: workspace:*
+        version: link:../../skill/skill
+      zod:
+        specifier: 4.4.3
+        version: 4.4.3
+    devDependencies:
+      '@deepseek-ai/cordis':
+        specifier: workspace:~
+        version: link:../../../vendor/cordis
+      '@deepseek-ai/dsh-agent':
+        specifier: workspace:*
+        version: link:../../core/agent
+      '@deepseek-ai/dsh-api-workspace-files':
+        specifier: workspace:*
+        version: link:../../api/workspace-files
+      '@deepseek-ai/dsh-gis-agent-context':
+        specifier: workspace:*
+        version: link:../../gis/agent-context
+      '@deepseek-ai/dsh-gis-plugin-catalog':
+        specifier: workspace:*
+        version: link:../../gis/plugin-catalog
+      '@deepseek-ai/dsh-sandbox-policy':
+        specifier: workspace:*
+        version: link:../../sandbox/sandbox-policy
+      '@deepseek-ai/dsh-session':
+        specifier: workspace:*
+        version: link:../../core/session
+      '@deepseek-ai/dsh-session-projection':
+        specifier: workspace:*
+        version: link:../../session/session-projection
+      '@deepseek-ai/dsh-system-prompt':
+        specifier: workspace:*
+        version: link:../../core/system-prompt
+      '@deepseek-ai/dsh-tools':
+        specifier: workspace:*
+        version: link:../../core/tools
 
   packages/preset/gis-workbench-policy:
     devDependencies:
