@@ -69,6 +69,28 @@ describe('gis.job_view', () => {
     expect(f.registry.kill).toHaveBeenCalledWith(running.id, f.id, 'stop')
   })
 
+  it('uses the first observed stop time and confirms only a killed job', () => {
+    const f = fixture()
+    const stopping = f.add('job-a', 'stopping')
+    const complete = { ...f.add('job-b', 'completed'), finishedAt: 95 }
+    f.jobs[1] = complete
+    expect(f.service.list(f.id).items.map(job => job.cancel)).toEqual([{ allowed: true }, { allowed: false }])
+    const now = vi.spyOn(Date, 'now').mockReturnValue(100)
+    try {
+      f.listener[0]?.({ type: 'stopping', job: stopping })
+      now.mockReturnValue(110)
+      f.listener[0]?.({ type: 'stopping', job: stopping })
+      expect(f.service.list(f.id).items[0]?.cancel).toEqual({ allowed: true, requestedAt: 100 })
+      f.jobs[0] = { ...stopping, status: 'completed', finishedAt: 115 }
+      expect(f.service.list(f.id).items[0]?.cancel).toEqual({ allowed: false, requestedAt: 100 })
+      f.jobs[0] = { ...stopping, status: 'killed', finishedAt: 120 }
+      expect(f.service.list(f.id).items[0]?.cancel).toEqual({ allowed: false, requestedAt: 100, confirmedAt: 120 })
+      f.listener[0]?.({ type: 'removed', job: f.jobs[0] })
+      f.jobs[0] = stopping
+      expect(f.service.list(f.id).items[0]?.cancel).toEqual({ allowed: true })
+    } finally { now.mockRestore() }
+  })
+
   it('projects explicit advisory/enforced budgets and linked result refs only', () => {
     const f = fixture({ jobViewMetadata: () => ({ budget: { memoryBytes: 1024, source: 'advisory' as const }, resultRefs: ['artifact:one'] }) })
     f.add('job-a')

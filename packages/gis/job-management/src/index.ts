@@ -34,7 +34,13 @@ export interface GisJobViewItem {
   startedAt: number
   finishedAt?: number
   detail?: string
-  cancel: { allowed: boolean; requestedAt?: number; confirmedAt?: number }
+  cancel: {
+    allowed: boolean
+    /** Epoch ms when this service first observed the native stopping event. */
+    requestedAt?: number
+    /** Epoch ms when the native registry reported a killed outcome. */
+    confirmedAt?: number
+  }
   settlement: 'known' | 'reconcile_required'
   budget?: JobViewMetadata['budget']
   resultRefs?: readonly string[]
@@ -67,11 +73,18 @@ export class GisJobView extends Service implements GisJobViewService {
   private readonly key = randomBytes(32)
   private revision = 0
   private readonly metadata: Config['jobViewMetadata']
+  private readonly stoppingObservedAt = new Map<JobId, number>()
 
   constructor(ctx: Context, config: Config) {
     super(ctx, 'gis.job_view')
     this.metadata = config.jobViewMetadata
-    ctx.jobs.events.subscribe({ owners: 'all' }, () => { this.revision += 1 })
+    ctx.jobs.events.subscribe({ owners: 'all' }, event => {
+      this.revision += 1
+      if (event.type === 'stopping' && !this.stoppingObservedAt.has(event.job.id)) {
+        this.stoppingObservedAt.set(event.job.id, Date.now())
+      }
+      if (event.type === 'removed') this.stoppingObservedAt.delete(event.job.id)
+    })
   }
 
   list(session: SessionId, filter: JobViewFilter = 'all', pageSize = 50, cursor?: string): GisJobViewPage {
@@ -110,6 +123,8 @@ export class GisJobView extends Service implements GisJobViewService {
     const budgetSource = meta?.budget?.source as string | undefined
     if (budgetSource !== undefined && !['enforced', 'advisory'].includes(budgetSource)) throw new Error('invalid budget source')
     const live = job.status === 'running' || job.status === 'stopping'
+    const requestedAt = this.stoppingObservedAt.get(job.id)
+    const confirmedAt = job.status === 'killed' ? job.finishedAt : undefined
     return {
       id: job.id, kind: job.kind, label: job.label,
       status: job.status, startedAt: job.startedAt,
@@ -117,7 +132,7 @@ export class GisJobView extends Service implements GisJobViewService {
       ...(job.detail !== undefined
         ? { detail: job.detail.slice(0, MAX_DETAIL) }
         : job.progress !== undefined ? { detail: job.progress.slice(0, MAX_DETAIL) } : {}),
-      cancel: { allowed: live, ...(job.status === 'stopping' ? { requestedAt: Date.now() } : {}), ...(job.finishedAt !== undefined ? { confirmedAt: job.finishedAt } : {}) },
+      cancel: { allowed: live, ...(requestedAt !== undefined ? { requestedAt } : {}), ...(confirmedAt !== undefined ? { confirmedAt } : {}) },
       settlement: 'known',
       ...(meta?.budget !== undefined ? { budget: { ...meta.budget } } : {}),
       ...(meta?.resultRefs !== undefined ? { resultRefs: meta.resultRefs.slice(0, 32).map(ref => ref.slice(0, 1024)) } : {}),
