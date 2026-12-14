@@ -60,3 +60,5 @@ export function apply(ctx: Context, { workspaceRoot }: Config): void {
     return 'This GIS tool requires a writable Session workspace.'
   }))
 }
+
+export { GisHarnessError, gisRetryPolicies, type GisErrorCode, type GisRetryPolicy } from './errors.ts'
