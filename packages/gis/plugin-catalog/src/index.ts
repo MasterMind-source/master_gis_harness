@@ -7,6 +7,9 @@ import type { ResolvedToolSet } from '@deepseek-ai/dsh-tools'
 import { createHash, createHmac, randomBytes } from 'node:crypto'
 import { z } from 'zod'
 import generated from './catalog.generated.ts'
+import { aggregateSources, type RuntimeSources } from './runtime.ts'
+
+export type { LiveSource, RuntimeSources } from './runtime.ts'
 
 const idSchema = z.string().max(96).regex(/^gis-[a-z0-9]+(?:-[a-z0-9]+)*$/)
 const classSchema = z.enum(['I', 'II', 'III'])
@@ -156,7 +159,7 @@ export default class GisPluginCatalog extends Service {
       }
     }
     const toolService = this.ctx.get('tools')
-    const tools = row.tools.map(name => {
+    const tools = row.tools.map((name) => {
       let visibility: Visibility = 'unknown'
       if (toolService) {
         const binding = toolService.get(name, view.scope, view.toolSet)
@@ -209,7 +212,8 @@ export default class GisPluginCatalog extends Service {
     const end = offset + limit
     const body = Buffer.from(JSON.stringify({ snapshotId, queryId, offset: end })).toString('base64url')
     return { items: matches.slice(offset, end), nextCursor: end < matches.length ? body + '.' + this.sign(body) : null,
-      snapshotId, generatedAt: new Date().toISOString(), source: { ...source, registrationSha256: [...source.registrationSha256] }, sourceStatus }
+      snapshotId, generatedAt: new Date().toISOString(),
+      source: { ...source, registrationSha256: [...source.registrationSha256] }, sourceStatus }
   }
 
   /**
@@ -223,4 +227,15 @@ export default class GisPluginCatalog extends Service {
     if (!row) throw new CatalogError('NOT_FOUND')
     return this.entry(row, await this.inventory(view), view)
   }
+  /** Read all packaged designs with independent live source observations. */
+  async runtimeAggregate(view: CatalogView, inputs: RuntimeSources, admitted: () => readonly string[]) {
+    const inventory = await this.inventory(view)
+    const observedAt = Date.now()
+    return {
+      catalogVersion: sha(this.catalog),
+      sources: aggregateSources(this.catalog.entries.map(row => this.entry(row, inventory, view)),
+        inventory !== null, admitted(), inputs, observedAt, observedAt),
+    }
+  }
+
 }

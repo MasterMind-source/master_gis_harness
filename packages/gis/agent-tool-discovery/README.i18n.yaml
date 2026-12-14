@@ -1,0 +1,16 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/gis/agent-tool-discovery/README.md
+/:
+  en: ffbf1afc7f839c46
+  zh: ecc503cf20ca2b6a
+/deepseek-ai-dsh-gis-agent-tool-discovery:
+  en: afc85fa3454990ca
+  zh: b795887750185626
+/deepseek-ai-dsh-gis-agent-tool-discovery/model-discovery:
+  en: 6a6ca2438a4c3af2
+  zh: 61cd356f8df2be2a
+/deepseek-ai-dsh-gis-agent-tool-discovery/host-discovery:
+  en: 44ca65f58b8da170
+  zh: 1b4b36e91aa76f1e

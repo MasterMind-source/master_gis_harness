@@ -2,6 +2,9 @@
 import { Service, type Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { projectToolSchema, type ResolvedToolSet, type ToolDefinition } from '@deepseek-ai/dsh-tools'
+import type GisPluginCatalog from '@deepseek-ai/dsh-gis-plugin-catalog'
+import type { RuntimeReader } from './model.ts'
+export { discoveryToolId, discoveryToolName, installDiscoveryTool } from './model.ts'
 import schema from '@deepseek-ai/schemastery'
 import { createHash, createHmac, randomBytes, randomUUID } from 'node:crypto'
 
@@ -35,6 +38,7 @@ export interface DiscoveryRequest {
   inputFields?: readonly string[]
   limit?: number
   expectedSnapshotRef?: string
+  expectedCatalogVersion?: string
 }
 
 export interface DiscoveryCandidate extends ToolLabel {
@@ -89,10 +93,11 @@ function inspectQuery(request: DiscoveryRequest) {
     || facets.some(value => value !== undefined && !facet.test(value))
     || !Number.isInteger(limit) || limit < 1 || limit > 20
     || fields.length > 8 || fields.some(field => !inputField.test(field))
+    || (request.expectedCatalogVersion !== undefined && !hash.test(request.expectedCatalogVersion))
     || (request.expectedSnapshotRef !== undefined && !hash.test(request.expectedSnapshotRef))) {
     throw new DiscoveryError('INVALID_QUERY')
   }
-  return {limit, text, fields}
+  return { limit, text, fields }
 }
 
 function score(name: string, text: string) {
@@ -159,8 +164,11 @@ export default class GisAgentToolDiscovery extends Service {
     if (!toolSet) throw new DiscoveryError('STEP_REQUIRED')
     const { limit, text, fields } = inspectQuery(request)
     const current = new Map(this.ctx.tools.definitions(agent).map(definition => [definition.name, definition]))
-    const labeled: { label: ToolLabel, declaration: ReturnType<typeof projectToolSchema>,
-      output: ToolDefinition['output']['schema'] }[] = []
+    const labeled: {
+      label: ToolLabel
+      declaration: ReturnType<typeof projectToolSchema>
+      output: ToolDefinition['output']['schema']
+    }[] = []
     for (const definition of this.ctx.tools.definitions(agent, toolSet)) {
       const label = this.labels.get(definition.name)
       if (!label || current.get(label.name) !== definition) continue
@@ -187,7 +195,59 @@ export default class GisAgentToolDiscovery extends Service {
       ...label, stepAdmission: 'ADMITTED', owner: null, executable: 'UNKNOWN',
     }))
     signal.throwIfAborted()
-    return {schemaVersion: 1, snapshotRef, status: candidates.length ? 'MATCHES' : 'NO_ADMITTED_MATCH',
-      candidates, truncated: eligible.length > limit}
+    return { schemaVersion: 1, snapshotRef, status: candidates.length ? 'MATCHES' : 'NO_ADMITTED_MATCH',
+      candidates, truncated: eligible.length > limit }
   }
+  /** Model discovery revalidates the directory across steps and reports step-local admission separately. */
+  async discoverCapabilities(agent: Agent, toolSet: ResolvedToolSet, request: DiscoveryRequest,
+    catalog: GisPluginCatalog, readRuntime: RuntimeReader, signal: AbortSignal) {
+    this.assertScope(agent, toolSet, signal)
+    const { text, limit } = inspectQuery(request)
+    const source = await readRuntime(agent, signal)
+    const aggregate = await catalog.runtimeAggregate({ scope: agent, toolSet, signal }, source,
+      () => this.ctx.tools.definitions(agent, toolSet).map(tool => tool.name))
+    this.assertScope(agent, toolSet, signal)
+    const directory = this.ctx.tools.definitions(agent).map(tool => projectToolSchema(tool, false))
+      .sort((a, b) => compare(a.name, b.name))
+    const catalogVersion = createHash('sha256')
+      .update(stableJson([1, aggregate.catalogVersion, [...this.labels.values()], directory])).digest('hex')
+    if (request.expectedCatalogVersion !== undefined && request.expectedCatalogVersion !== catalogVersion) {
+      return { status: 'STALE_SNAPSHOT', catalogVersion }
+    }
+    const { sources } = aggregate
+    const admitted = new Set(sources.tools.value ?? [])
+    const snapshotRef = createHmac('sha256', this.signingKey)
+      .update(stableJson([this.identity(agent), this.identity(toolSet), [...admitted].sort(compare)])).digest('hex')
+    const matches = (...values: string[]) => !text || values.some(value => value.toLowerCase().includes(text))
+    const safeName = (value: string) => toolName.test(value)
+    const admittedTools = [...admitted].filter(name => safeName(name) && matches(name)).sort(compare)
+    const mcp = (sources.mcp.value ?? []).filter(name => safeName(name) && !admitted.has(name) && matches(name))
+    const candidates: { id: string; source: string; tools: string[]; status: string }[] = (sources.catalog.value ?? [])
+      .filter(row => matches(row.id, row.name, row.category, ...row.tools)
+        && (!row.tools.length || row.tools.some(name => !admitted.has(name))))
+      .map(row => ({
+        id: row.id, source: 'gis-plugin-catalog',
+        tools: row.tools.filter(name => !admitted.has(name)).slice(0, 4),
+        status: row.designStatus,
+      }))
+    for (const name of mcp) candidates.push({ id: name, source: 'MCP', tools: [name], status: 'REGISTERED' })
+    const skills = (sources.skills.value ?? []).filter(name => safeName(name) && matches(name)).sort(compare)
+    return {
+      status: 'OK', catalogVersion, snapshotRef,
+      admittedTools: admittedTools.slice(0, limit),
+      candidateCapabilities: candidates.slice(0, limit),
+      candidateSkills: skills.slice(0, limit),
+      truncated: [admittedTools, candidates, skills].some(items => items.length > limit),
+      sources: Object.values(sources).map(({ value: _value, ...metadata }) => metadata),
+      backendReady: sources.doctor.value?.ready ?? null,
+    }
+  }
+
+  private assertScope(agent: Agent, toolSet: ResolvedToolSet | undefined, signal: AbortSignal): void {
+    signal.throwIfAborted()
+    if (this.closed) throw new DiscoveryError('DISCOVERY_UNAVAILABLE')
+    if (this.ctx.agents.get(agent.id) !== agent) throw new DiscoveryError('SCOPE_REQUIRED')
+    if (!toolSet) throw new DiscoveryError('STEP_REQUIRED')
+  }
+
 }

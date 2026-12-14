@@ -10,6 +10,7 @@ export const inject = ['tools', 'sandboxPolicy']
 
 const readOnlyTools = new Set([
   'skill',
+  'gis_discover_capabilities',
   'workspace.discover',
   'workspace.reference',
   'workspace.resolve',
