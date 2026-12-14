@@ -8,12 +8,6 @@ export type ViewerDeliveryResult =
   | { ok: true; html: string; sha256: string }
   | { ok: false; code: 'PATH_DENIED' | 'SESSION_DENIED' | 'REVISION_MISMATCH' | 'INPUT_CHANGED' | 'CANCELLED' }
 
-declare module '@deepseek-ai/cordis' {
-  interface Context {
-    gisViewerDelivery: Pick<ViewerDelivery, 'deliver'>
-  }
-}
-
 interface Authorization { sessionId: string; sha256: string; identity: BigIntStats }
 const ref = /^runs\/[A-Za-z0-9][A-Za-z0-9_-]{0,63}\/viewer\.html$/u
 
