@@ -58,7 +58,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   const skillNames = new Set(config.modelSkillAllowlist)
   const mcpNames = new Set(config.mcpToolAllowlist ?? [])
   await installContext(ctx, config)
-  installDiscoveryTool(ctx, async (agent, signal) => {
+  installDiscoveryTool(ctx, config.profile, async (agent, signal) => {
     const cwd = agent.session.header.cwd
     const [catalog, doctor] = await Promise.all([
       cwd === undefined ? undefined : ctx.skills.snapshot({ cwd, scope: agent, signal }),

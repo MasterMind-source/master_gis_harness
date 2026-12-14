@@ -2,7 +2,7 @@
 import { Service, type Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/cordis-plugin-loader'
 import type {} from '@deepseek-ai/dsh-app-boot'
-import { readPluginInventory, type PluginInventoryEntry } from '@deepseek-ai/dsh-host-plugin-inventory'
+import { readPluginInventory, type AgentPresetPluginRow, type PluginInventoryEntry, type PluginInventorySnapshot } from '@deepseek-ai/dsh-host-plugin-inventory'
 import type { ResolvedToolSet } from '@deepseek-ai/dsh-tools'
 import { createHash, createHmac, randomBytes } from 'node:crypto'
 import { z } from 'zod'
@@ -41,6 +41,7 @@ type LoaderState = z.infer<typeof loaderStatus>
 type Source = Omit<z.infer<typeof catalogSchema>, 'entries'>
 type Visibility = 'visible' | 'hidden' | 'unknown'
 type PackageResolution = 'resolvable' | 'unresolved' | 'unknown'
+type InventoryRow = Pick<PluginInventoryEntry | AgentPresetPluginRow, 'moduleName' | 'enabled' | 'fiberPhase'>
 
 /** Optional filters use exact class, category or status and substring matching for text. */
 export type CatalogQuery = z.input<typeof querySchema>
@@ -49,6 +50,8 @@ export type CatalogQuery = z.input<typeof querySchema>
 export interface CatalogView {
   scope?: object
   toolSet?: ResolvedToolSet
+  /** A trusted profile composition to include in the aggregate installation source. */
+  presetId?: string
   signal?: AbortSignal
 }
 
@@ -108,14 +111,15 @@ function validatedCatalog() {
   return parsed.data
 }
 
-function packageEntries(entries: readonly PluginInventoryEntry[], name: string) {
+function packageEntries(entries: readonly InventoryRow[], name: string) {
   return entries.filter(entry => entry.moduleName === name || entry.moduleName.startsWith(name + '/'))
 }
 
-function observedLoader(entries: readonly PluginInventoryEntry[]): LoaderState {
+function observedLoader(entries: readonly InventoryRow[]): LoaderState {
   if (!entries.length) return 'unconfigured'
-  if (entries.some(entry => entry.enabled && entry.fiberPhase === 'active')) return 'active'
-  return entries.some(entry => entry.enabled) ? 'enabled' : 'disabled'
+  if (entries.some(entry => entry.enabled === true && entry.fiberPhase === 'active')) return 'active'
+  if (entries.some(entry => entry.enabled === true)) return 'enabled'
+  return entries.some(entry => entry.enabled === 'conditional') ? 'unknown' : 'disabled'
 }
 
 /** Native Host-only catalog provider. Every query observes current registrations and package resolution. */
@@ -135,19 +139,19 @@ export default class GisPluginCatalog extends Service {
     if (this.ended.signal.aborted || view.signal?.aborted) throw new CatalogError('CANCELLED')
   }
 
-  private async inventory(view: CatalogView): Promise<readonly PluginInventoryEntry[] | null> {
+  private async inventory(view: CatalogView): Promise<PluginInventorySnapshot | null> {
     this.check(view)
-    let entries: readonly PluginInventoryEntry[] | null = null
+    let snapshot: PluginInventorySnapshot | null = null
     try {
-      entries = (await readPluginInventory(this.ctx)).entries
+      snapshot = await readPluginInventory(this.ctx)
     } catch {
       // The packaged catalog remains queryable when the Host inventory is unavailable.
     }
     this.check(view)
-    return entries
+    return snapshot
   }
 
-  private entry(row: Row, inventory: readonly PluginInventoryEntry[] | null, view: CatalogView): CatalogEntry {
+  private entry(row: Row, inventory: readonly InventoryRow[] | null, view: CatalogView): CatalogEntry {
     const loader = row.packageName && inventory ? observedLoader(packageEntries(inventory, row.packageName)) : 'unknown'
     const manager = this.ctx.get('pluginPackages')
     let packageResolution: PackageResolution = 'unknown'
@@ -199,7 +203,7 @@ export default class GisPluginCatalog extends Service {
     const { cursor, text, primaryClass, category, designStatus, loader, limit } = parsed.data
     const needle = text?.toLowerCase()
     const { entries, ...source } = this.catalog
-    const inventory = await this.inventory(view)
+    const inventory = (await this.inventory(view))?.entries ?? null
     const eligible = entries.filter(row => (!primaryClass || row.primaryClass === primaryClass)
       && (!category || row.category === category) && (!designStatus || row.designStatus === designStatus)
       && (!needle || [row.id, row.name, row.category, ...row.tools].some(value => value.toLowerCase().includes(needle))))
@@ -225,11 +229,13 @@ export default class GisPluginCatalog extends Service {
     if (!idSchema.safeParse(id).success) throw new CatalogError('INVALID_ID')
     const row = this.catalog.entries.find(entry => entry.id === id)
     if (!row) throw new CatalogError('NOT_FOUND')
-    return this.entry(row, await this.inventory(view), view)
+    return this.entry(row, (await this.inventory(view))?.entries ?? null, view)
   }
   /** Read all packaged designs with independent live source observations. */
   async runtimeAggregate(view: CatalogView, inputs: RuntimeSources): Promise<RuntimeAggregate> {
-    const inventory = await this.inventory(view)
+    const snapshot = await this.inventory(view)
+    const preset = snapshot?.agentPresets?.find(group => group.id === view.presetId)
+    const inventory = snapshot ? [...snapshot.entries, ...(preset?.rows ?? [])] : null
     const observedAt = Date.now()
     const admitted = view.toolSet ? [...view.toolSet.view(view.scope).keys()] : []
     return {

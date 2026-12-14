@@ -10,7 +10,7 @@ export const discoveryToolName = 'gis_discover_capabilities'
 export type RuntimeReader = (agent: Agent, signal: AbortSignal) => Promise<RuntimeSources>
 
 
-export function installDiscoveryTool(ctx: Context, runtime: RuntimeReader): void {
+export function installDiscoveryTool(ctx: Context, presetId: string, runtime: RuntimeReader): void {
   const definition = defineTool({
     name: discoveryToolName,
     description: 'Find GIS tools admitted in this step and discover related capability and skill candidates.',
@@ -25,7 +25,7 @@ export function installDiscoveryTool(ctx: Context, runtime: RuntimeReader): void
     },
     async execute(args, { agent, toolSet, signal }) {
       if (!agent || !toolSet) return { status: 'STEP_REQUIRED' }
-      return ctx.gisAgentToolDiscovery.discoverCapabilities(agent, toolSet, args, ctx.gisPluginCatalog, runtime, signal)
+      return ctx.gisAgentToolDiscovery.discoverCapabilities(agent, toolSet, args, ctx.gisPluginCatalog, presetId, runtime, signal)
     },
   })
   ctx.effect(() => ctx.tools.register(definition))

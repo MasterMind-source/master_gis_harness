@@ -217,11 +217,11 @@ export default class GisAgentToolDiscovery extends Service {
   }
   /** Model discovery revalidates the directory across steps and reports step-local admission separately. */
   async discoverCapabilities(agent: Agent, toolSet: ResolvedToolSet, request: DiscoveryRequest,
-    catalog: GisPluginCatalog, readRuntime: RuntimeReader, signal: AbortSignal): Promise<RuntimeDiscoveryResult> {
+    catalog: GisPluginCatalog, presetId: string, readRuntime: RuntimeReader, signal: AbortSignal): Promise<RuntimeDiscoveryResult> {
     this.assertScope(agent, toolSet, signal)
     const { text, limit } = inspectQuery(request)
     const source = await readRuntime(agent, signal)
-    const aggregate = await catalog.runtimeAggregate({ scope: agent, toolSet, signal }, source)
+    const aggregate = await catalog.runtimeAggregate({ scope: agent, toolSet, presetId, signal }, source)
     this.assertScope(agent, toolSet, signal)
     const directory = this.ctx.tools.definitions(agent).map(tool => projectToolSchema(tool, false))
       .sort((a, b) => compare(a.name, b.name))

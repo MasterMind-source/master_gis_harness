@@ -177,8 +177,9 @@ await test('real DSH GIS profiles', async t => {
         assert.ok(a.candidateCapabilities.length)
         assert.ok(a.admittedTools.every(name => !a.candidateCapabilities.flatMap(card => card.tools).includes(name)))
         assert.doesNotMatch(JSON.stringify(a), /"parameters":/u)
-        const view = await ctx.gisPluginCatalog.runtimeAggregate({ scope: agent }, {})
+        const view = await ctx.gisPluginCatalog.runtimeAggregate({ scope: agent, presetId: profile }, {})
         assert.equal(view.sources.catalog.value.length, 108)
+        assert.equal(view.sources.installation.value.find(row => row.id === 'gis-coordinate').loader, 'active')
       })
       await t.test(`M2.2 ${profile}: unchanged steps preserve offline prefix and append zero context bytes`, async () => {
         assert.ok(first)
