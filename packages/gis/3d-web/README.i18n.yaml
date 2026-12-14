@@ -1,0 +1,28 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/gis/3d-web/README.md
+/offline-3d-viewer:
+  en: d16ee8e44a626f39
+  zh: c2b5a4cd8e288b3e
+/offline-3d-viewer/deploy-and-invoke:
+  en: 093dab1598535887
+  zh: 0e65941adb750d11
+/offline-3d-viewer/model-experience:
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/offline-3d-viewer/model-experience/offline-webgl-viewer:
+  en: 9b438ea9543db9f9
+  zh: 17aaf3db8795355d
+/offline-3d-viewer/model-experience/offline-webgl-viewer/what-the-model-sees:
+  en: 133fe7ce91c47bd4
+  zh: 2489eaf7e1db32f6
+/offline-3d-viewer/model-experience/offline-webgl-viewer/token-effect:
+  en: e18bd1a23c022f9e
+  zh: 3c2e881deb2f2e7a
+/offline-3d-viewer/model-experience/offline-webgl-viewer/kv-cache-effect:
+  en: b9c2a04075ced80e
+  zh: 1d7aacb8286dedf7
+/offline-3d-viewer/known-limitations-and-deferred-work:
+  en: 2f53543aebf41dca
+  zh: 9d6b194abe00a765
