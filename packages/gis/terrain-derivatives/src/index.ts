@@ -53,7 +53,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   ctx.effect(() => {
     const stop = ctx.tools.register(defineTool({
       name: terrainTool,
-      description: 'Derive one slope or aspect Float32 GeoTIFF from a local metre DEM with GDAL Horn. Slope is in degrees; aspect is the downslope azimuth from grid north.',
+      description: 'Derive Horn slope (degrees) or downslope aspect (clockwise from grid north).',
       parameters,
       output: {
         schema: { ...outputSchema, properties: { ...outputSchema.properties, jobId: { type: 'string' } } },

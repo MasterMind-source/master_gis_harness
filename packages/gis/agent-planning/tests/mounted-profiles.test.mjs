@@ -100,6 +100,36 @@ test('mounted profiles expose Host planning and validate the scalar reprojection
           invalid.steps[0].literals.find(item => item.parameter === 'preserveTopology').value = 'true'
           assert.deepEqual(prepare(admission, invalid).steps[1].blockers,
             [{ code: 'PARAMETER_MISMATCH', parameter: 'preserveTopology' }])
+          const planning = ctx.gisAgentPlanning
+          const broken = structuredClone(draft)
+          broken.steps[1].literals.find(item => item.parameter === 'targetCrs').value = 'EPSG:0'
+          const brokenRevision = prepare(admission, broken).revision
+          const call = { type: 'tool-call', id: 'unrecognized-crs', name: reproject.name,
+            arguments: JSON.stringify({ input: 'source.gpkg', layer: 'parcels', output: 'projected.gpkg', targetCrs: 'EPSG:0' }) }
+          const execute = async (item, callSignal = signal) => (await ctx.tools.execute({
+            agent, toolSet: admission, signal: callSignal, calls: [item], log: { turn: 1, step: 1 },
+          })).results[0]
+          const failed = await execute(call)
+          const observation = planning.observe(agent, broken, brokenRevision, 'reproject', call, failed, signal)
+          assert.equal(observation.status, 'failed')
+          assert.equal(observation.retryPolicy, 'correct-input')
+          assert.deepEqual({ name: observation.error.name, code: observation.error.code }, { name: 'CoordinateError', code: 'CRS' })
+          assert.equal(agent.session.snapshotEvents().find(event => event.type === 'tool/result'
+            && event.data.message.toolCallId === call.id).data.error.code, 'CRS')
+          const recovery = planning.replan(agent, broken, draft, observation, signal)
+          assert.deepEqual(recovery.invalidated, ['reproject', 'simplify'])
+          assert.throws(() => planning.replan(agent, broken, broken, observation, signal), /NONLOCAL_REVISION/)
+          assert.throws(() => planning.replan(agent, draft, broken, observation, signal), /STALE_REVISION/)
+          assert.throws(() => planning.observe(agent, broken, brokenRevision, 'simplify', call, failed, signal), /UNMATCHED_EXECUTION/)
+          assert.throws(() => planning.replan(agent, broken, draft, { ...observation }, signal), /UNMATCHED_EXECUTION/)
+
+          const cancelledCall = { ...call, id: 'cancelled-reproject' }
+          const stopped = await execute(cancelledCall, AbortSignal.abort())
+          const cancellation = planning.observe(agent, broken, brokenRevision, 'reproject', cancelledCall, stopped, signal)
+          assert.equal(cancellation.status, 'cancelled')
+          assert.equal(cancellation.retryPolicy, 'no-auto-retry')
+          assert.throws(() => planning.replan(agent, broken, draft, cancellation, signal), /NO_AUTO_RETRY/)
+
           const definition = definitions.find(item => item.name === reproject.name)
           for (const change of [{ description: definition.description + ' Changed.' },
             { parameters: { ...definition.parameters, targetCrs: { type: 'integer', required: true } } }]) {

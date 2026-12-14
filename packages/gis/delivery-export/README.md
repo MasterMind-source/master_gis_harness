@@ -11,3 +11,5 @@ The Tool uses Native Cordis `tools`, `workspaceFiles`, `fs`, `sandboxPolicy`, an
 For a complete thematic delivery, provide both `statisticsCallId` and `styleCallId` with the map call. The exporter verifies the exact recorded zonal statistics and style results in the current Session, matches their paths and SHA-256 hashes to the map inputs, and checks that both the map and statistics used the same GeoPackage. The ZIP adds `data/zones.gpkg`, `data/zonal-statistics.json` and `map/style.json`. Each member records its verified source in the manifest. The configured source byte limit applies to the combined payload.
 
 A hash-matched PNG from `map.produce` can be delivered by its recorded call ID. The optional thematic companion mode still requires both the statistics and the style call IDs.
+
+Native tool failures expose the original refusal code on DSH tool results. The GIS workbench retry policy uses that code to guide input correction or stop dependent work for review.

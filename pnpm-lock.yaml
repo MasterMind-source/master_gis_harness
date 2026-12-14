@@ -12708,6 +12708,9 @@ importers:
 
   packages/gis/agent-planning:
     dependencies:
+      '@deepseek-ai/dsh-gis-workbench-policy':
+        specifier: workspace:~
+        version: link:../../preset/gis-workbench-policy
       zod:
         specifier: 4.4.3
         version: 4.4.3
@@ -12775,6 +12778,9 @@ importers:
 
   packages/gis/coordinate:
     dependencies:
+      '@deepseek-ai/dsh-gis-workbench-policy':
+        specifier: workspace:~
+        version: link:../../preset/gis-workbench-policy
       '@deepseek-ai/dsh-subprocess-local':
         specifier: workspace:*
         version: link:../../subprocess/subprocess-local
@@ -12898,6 +12904,9 @@ importers:
 
   packages/gis/delivery-export:
     dependencies:
+      '@deepseek-ai/dsh-gis-workbench-policy':
+        specifier: workspace:~
+        version: link:../../preset/gis-workbench-policy
       '@deepseek-ai/dsh-subprocess-local':
         specifier: workspace:*
         version: link:../../subprocess/subprocess-local
@@ -13327,6 +13336,9 @@ importers:
 
   packages/gis/hydro-flood:
     dependencies:
+      '@deepseek-ai/dsh-gis-workbench-policy':
+        specifier: workspace:~
+        version: link:../../preset/gis-workbench-policy
       '@deepseek-ai/dsh-subprocess-local':
         specifier: workspace:*
         version: link:../../subprocess/subprocess-local
@@ -15176,6 +15188,9 @@ importers:
 
   packages/gis/terrain-derivatives:
     dependencies:
+      '@deepseek-ai/dsh-gis-workbench-policy':
+        specifier: workspace:~
+        version: link:../../preset/gis-workbench-policy
       '@deepseek-ai/dsh-subprocess-local':
         specifier: workspace:*
         version: link:../../subprocess/subprocess-local
@@ -15322,6 +15337,9 @@ importers:
 
   packages/gis/vector-geometry:
     dependencies:
+      '@deepseek-ai/dsh-gis-workbench-policy':
+        specifier: workspace:~
+        version: link:../../preset/gis-workbench-policy
       '@deepseek-ai/dsh-subprocess-local':
         specifier: workspace:*
         version: link:../../subprocess/subprocess-local

@@ -1,7 +1,8 @@
 /** Export one authorized recorded GIS artifact with bounded lineage and QC. */
+import { GisHarnessError } from '@deepseek-ai/dsh-gis-workbench-policy'
 import type { Context } from '@deepseek-ai/cordis'
 import { defineTool } from '@deepseek-ai/dsh-tools'
-import { HarnessError, type ToolCallId } from '@deepseek-ai/dsh-llm'
+import type { ToolCallId } from '@deepseek-ai/dsh-llm'
 import { LocalSubprocessRuntime } from '@deepseek-ai/dsh-subprocess-local'
 import type { WorkspaceFileScope } from '@deepseek-ai/dsh-api-workspace-files'
 import type {} from '@deepseek-ai/dsh-fs'
@@ -33,7 +34,7 @@ const pngSignature = Buffer.from('89504e470d0a1a0a', 'hex')
 const pngBitDepths = new Map([
   [0, [1, 2, 4, 8, 16]], [2, [8, 16]], [3, [1, 2, 4, 8]], [4, [8, 16]], [6, [8, 16]],
 ])
-class ExportError extends HarnessError {
+class ExportError extends GisHarnessError {
   constructor(code: string) { super(`GIS_DELIVERY_${code}: export refused`, `GIS_DELIVERY_${code}`) }
 }
 function fail(code: string): never { throw new ExportError(code) }
@@ -229,7 +230,7 @@ export function apply(ctx: Context, config: Config): void {
   ctx.effect(() => async () => { lifetime.abort(); await Promise.allSettled([...active]) })
   ctx.effect(() => ctx.tools.register(defineTool({
     name: 'gis.delivery.export',
-    description: 'Package a recorded GeoPackage or map layout. Supply both companion receipt IDs to include the exact zones, statistics and style used in the map.',
+    description: 'Package a recorded GeoPackage or map PNG with hashes and optional companion receipts.',
     parameters: {
       path: { type: 'string', required: true, description: 'Exact recorded Session-relative .gpkg or .png output path.' },
       callId: { type: 'string', required: true, description: 'Exact completed producer call ID in this Session.' },

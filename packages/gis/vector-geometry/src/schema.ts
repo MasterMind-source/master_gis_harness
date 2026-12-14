@@ -2,6 +2,7 @@
 const path = { type: 'string', required: true, description: 'Session-relative new .gpkg output or existing read-only input; no traversal, URI, symlink or hardlinked source. Parent must exist.' } as const
 const layer = { type: 'string', required: true, description: 'Exact source layer, ASCII letter followed by at most 62 ASCII letters, digits or underscores. Output retains this name.' } as const
 const common = { input: path, layer, output: path } as const
+const bufferPath = { type: 'string', required: true } as const
 /** Planar area and polygon perimeter or line length in projected metres. */
 export const measureParameters = { ...common,
   measures: { type:'array',required:true,items:{ type:'string',enum:['area','length'] },description:'Nonempty unique measures; area only for polygon families; length is perimeter including holes for polygons.' },
@@ -21,7 +22,10 @@ export const repairParameters = { ...common,
   onTypeChange: { type:'string',enum:['preserve_multi','reject'],required:true,description:'preserve_multi permits only single-to-corresponding-multi promotion; the entire layer is normalized to multi. Collections and lower dimensions always fail.' },
 } as const
 /** Polygon buffers in the input's projected metre CRS. */
-export const bufferParameters = { ...common,
+export const bufferParameters = {
+  input: { ...bufferPath, description: 'Read-only Session-relative .gpkg.' },
+  layer: { ...bufferPath, description: 'Exact layer name beginning with an ASCII letter.' },
+  output: { ...bufferPath, description: 'New Session-relative .gpkg in an existing directory.' },
   distance_m: { type: 'number', required: true, description: 'Finite positive buffer radius in metres.' },
   segments: { type: 'integer', description: 'Segments per quadrant, 1 to 64. Defaults to 16.' },
   quad_segs: { type: 'integer', description: 'Alias for segments. Supply at most one.' },

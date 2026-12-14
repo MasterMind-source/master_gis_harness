@@ -34,7 +34,7 @@ export function apply(ctx:Context,config:Config):void {
       },
     })))
   }
-  register('buffer','Buffer projected-metre features into a new GeoPackage with verified polygon geometry, counts and hashes.',bufferParameters)
+  register('buffer','Buffer projected-metre features and verify the resulting GeoPackage.',bufferParameters)
   register('measure','Measure per-feature projected-metre polygon area/perimeter or line length into a new GeoPackage. Returns totals, explicit units and source/output hashes after full readback QC.',measureParameters)
   register('simplify','Simplify each line or polygon into a new GeoPackage. Returns vertex/type/validity evidence and verified tolerance containment; does not preserve shared boundaries between features.',simplifyParameters)
   register('repair','Repair per-feature geometry with native linework MakeValid into a new GeoPackage. Returns before/after validity and type evidence; rejects collections, empty results and dimensional collapse.',repairParameters)

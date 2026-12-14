@@ -13,6 +13,14 @@ export const gisRetryPolicies = {
   RECOVERY_REQUIRED: 'no-auto-retry',
   OUTPUT_CONFLICT: 'no-auto-retry',
   OUTPUT_EXISTS: 'no-auto-retry',
+  CRS: 'correct-input',
+  UNSUPPORTED_CRS: 'correct-input',
+  UNIT: 'correct-input',
+  RANGE: 'correct-input',
+  INVALID_ARGUMENT: 'correct-input',
+  GPKG_FORMAT: 'correct-input',
+  INPUT_SIZE: 'correct-input',
+  GIS_DELIVERY_MAP_INPUTS: 'correct-input',
   INVALID_ARGS: 'correct-input',
   INVALID_INPUT: 'correct-input',
   SCHEMA_INVALID: 'correct-input',
@@ -24,12 +32,22 @@ export const gisRetryPolicies = {
 /** A supported GIS failure code. */
 export type GisErrorCode = keyof typeof gisRetryPolicies
 
+/**
+ * Recover the retry policy from a native tool result or Session error code.
+ * @param code - Structured failure code recorded by DSH, when available.
+ * @returns The declared policy, or a stop for an unclassified outcome.
+ */
+export function gisRetryPolicyFor(code: string | undefined): GisRetryPolicy {
+  if (code === undefined || !Object.hasOwn(gisRetryPolicies, code)) return 'no-auto-retry'
+  return gisRetryPolicies[code as GisErrorCode]
+}
+
 /** GIS failure with a machine-readable code preserved by the native tool pipeline. */
 export class GisHarnessError extends HarnessError {
   readonly retryPolicy: GisRetryPolicy
 
-  constructor(message: string, code: GisErrorCode, options?: ErrorOptions) {
+  constructor(message: string, code: string, options?: ErrorOptions) {
     super(message, code, options)
-    this.retryPolicy = gisRetryPolicies[code]
+    this.retryPolicy = gisRetryPolicyFor(code)
   }
 }

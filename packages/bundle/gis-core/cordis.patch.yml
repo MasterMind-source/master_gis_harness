@@ -207,13 +207,13 @@
       config:
         labels:
           - name: vector.reproject
-            schemaSha256: 295441596cca4e2eaeda56f759dd18c8e23663cd9fe6a686618f3ba5c6baa19a
+            schemaSha256: 4bb8c608d765c802bd6f7d5effe9d89a2f268b4606c2e5d916c5872d69cdb095
             domain: vector
             capability: reprojection
             inputKind: geo-package
             outputKind: geo-package
           - name: vector.buffer
-            schemaSha256: d852e3c9c4e6f079d17638ed17babb14333e5dcdba54a812d2d9b151533f263a
+            schemaSha256: 30fd1bd76c009fa2d8340c7f9e4e170f022d618fe32f89bd873b9adad5bf1da2
             domain: vector
             capability: buffer
             inputKind: geo-package

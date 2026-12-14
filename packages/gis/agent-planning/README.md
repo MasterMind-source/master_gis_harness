@@ -17,6 +17,12 @@ A binding names a declared string parameter and refers to either a versioned art
 
 Call `compare(agent, previous, next, expectedPreviousRevision, signal)` with both complete drafts and the earlier revision digest. The service rejects a stale digest or different plan ID. It returns added and removed steps, changed roots, transitively invalidated existing steps and structurally preserved steps. An input digest change reaches only its consumers and descendants. A goal change affects every surviving step. Re-run `prepare` against current native step admission before using a revised plan.
 
+## Observe and correct execution
+
+Call `observe` with the dispatched tool identity, settled native result, step ID and plan revision. The Host associates calls with steps and keeps the resulting execution-local observations. A completed observation carries the canonical receipt. A failed or cancelled observation carries the native error identity and a retry policy resolved from its code. Unknown codes stop automatic retry.
+
+Call `replan` with a recorded `correct-input` failure and a corrected draft. The correction must change the failed step or its input revision without changing other roots or adding or removing steps. The comparison returns the exact downstream invalidation set. The Host must recheck admission with `prepare` and independently review preserved evidence before dispatching corrected work.
+
 ## Model Experience
 
 ### Host planning
@@ -35,4 +41,4 @@ The service makes no prompt or tool declaration changes.
 
 ## Known Limitations and Deferred Work
 
-Typed artifact bindings are symbolic and caller-owned. Checking declarations does not validate file contents, runtime state, authorization or scientific suitability. Receipt Schemas and QC requirements are declared expectations. Structural preservation makes a step a reuse candidate whose evidence still needs review. Persisted plans, receipt ingestion, unit conversion and scheduling are outside this release.
+Typed artifact bindings are symbolic and caller-owned. Checking declarations does not validate file contents, runtime state, authorization or scientific suitability. Receipt Schemas and QC requirements are declared expectations. Structural preservation makes a step a reuse candidate whose evidence still needs review. Persisted plans, unit conversion and scheduling are outside this release.

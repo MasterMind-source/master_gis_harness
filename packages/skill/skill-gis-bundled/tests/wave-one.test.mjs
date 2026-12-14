@@ -8,18 +8,15 @@ import { loadLayeredEnv } from '../../../../packages/boot/app-boot/lib/index.js'
 import { SessionId } from '../../../../packages/core/session/lib/index.js'
 import { checkSkill } from '../../../../scripts/gis-skills/check-skills.mjs'
 
-const defaultSkills = ['skill-crs-and-measurements', 'skill-geodata-intake', 'skill-map-delivery-qc']
-const coreSkills = [...defaultSkills, 'skill-vector-overlay-topology']
-const rasterSkills = [...defaultSkills, 'skill-raster-fullscene-qc', 'skill-raster-nodata-masks']
-const terrainSkills = [...rasterSkills, 'skill-watershed-exploration']
-const remoteSkills = [...rasterSkills, 'skill-forest-canopy-monitoring']
+import { profileSkills, releasedProfiles } from '../../../../scripts/gis-skills/profiles.mjs'
+
 const diagnosis = 'skill-gis-environment-diagnosis'
 const skillRoot = new URL('../../../../skills/', import.meta.url)
-const waveOne = [...new Set([...coreSkills, ...terrainSkills, ...remoteSkills])].sort()
+const admitted = [...new Set(Object.values(profileSkills).flat())].sort()
 
-test('Wave 1 has eight portable documents within the description and body budgets', async () => {
-  assert.equal(waveOne.length, 8)
-  for (const name of waveOne) {
+test('Wave 1 and Wave 2 provide fifteen portable Skill documents', async () => {
+  assert.equal(admitted.length, 15)
+  for (const name of admitted) {
     const folder = new URL(name + '/', skillRoot)
     assert.deepEqual(await readdir(folder), ['SKILL.md'])
     const text = await readFile(new URL('SKILL.md', folder), 'utf8')
@@ -30,7 +27,7 @@ test('Wave 1 has eight portable documents within the description and body budget
   }
 })
 
-test('offline DSH admission filters all eight Skills by Profile and honors project precedence', async t => {
+test('offline DSH admission filters all fifteen Skills by Profile and honors project precedence', async t => {
   const root = await mkdtemp(join(tmpdir(), 's9-skills-'))
   t.after(() => rm(root, { recursive: true, force: true }))
   const copied = join(root, 'bundled')
@@ -42,8 +39,7 @@ test('offline DSH admission filters all eight Skills by Profile and honors proje
   const saved = keys.map(key => process.env[key])
   try {
     process.env.DSH_TELEMETRY_DISABLED = '1'
-    for (const [profile, expected] of [['gis-core', coreSkills], ['gis-terrain-hydro', terrainSkills],
-      ['gis-remote-sensing', remoteSkills]]) {
+    for (const [profile, expected] of Object.entries(profileSkills)) {
       const workspace = join(root, profile)
       const project = join(workspace, 'project')
       const projectSkill = join(project, 'skills', 'skill-geodata-intake')
@@ -54,9 +50,9 @@ test('offline DSH admission filters all eight Skills by Profile and honors proje
       process.env.GIS_SKILLS_ROOT = copied
       process.env.DSH_HOME = join(workspace, 'dsh')
       const patchFiles = []
-      const launchProfile = profile === 'gis-remote-sensing' ? 'gis-terrain-hydro' : profile
-      if (profile === 'gis-remote-sensing') {
-        const config = { id: profile, name: 'GIS remote sensing', plugins: [
+      const launchProfile = releasedProfiles.has(profile) ? profile : 'gis-terrain-hydro'
+      if (!releasedProfiles.has(profile)) {
+        const config = { id: profile, name: profile, plugins: [
           { id: 'skill-filesystem', name: '@deepseek-ai/dsh-skill-filesystem',
             config: { includeDefaultRoots: false, watchFollowSymlinks: false, workspaceSkillRoot: workspace } },
           { id: 'tool-skill', name: '@deepseek-ai/dsh-tool-skill',
@@ -64,7 +60,7 @@ test('offline DSH admission filters all eight Skills by Profile and honors proje
           { id: 'skill-gis-bundled', name: '@deepseek-ai/dsh-skill-gis-bundled',
             config: { skillsRoot: copied, allowlist: [...expected, diagnosis] } },
         ] }
-        const patch = join(workspace, 'remote.json')
+        const patch = join(workspace, 'skills-profile.json')
         await writeFile(patch, JSON.stringify([
           { id: 'agent-preset-registry', config: { default: profile } },
           { id: 'preset-gis-terrain-hydro', config },

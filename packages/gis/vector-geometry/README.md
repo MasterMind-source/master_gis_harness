@@ -100,3 +100,5 @@ The isolated script performs package-only strict TypeScript/declaration compilat
 </details>
 
 `vector.buffer` buffers 2D points, lines and polygons in a projected metre CRS. Supply a positive `distance_m` and optionally 1 to 64 `segments` per quadrant (alias `quad_segs`, default 16). The GeoPackage preserves source attributes and feature IDs unless `dissolve` is true, which emits one union feature. The receipt includes input and output hashes, area and expanded extent after independent OGR readback.
+
+Native tool failures expose the original refusal code on DSH tool results. The GIS workbench retry policy uses that code to guide input correction or stop dependent work for review.
