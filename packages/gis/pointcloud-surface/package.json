@@ -6,7 +6,7 @@
   "main": "lib/index.js",
   "types": "lib/types/index.d.ts",
   "exports": { ".": { "types": "./lib/types/index.d.ts", "default": "./lib/index.js" } },
-  "scripts": { "bundle": "tsdown", "prepack": "pnpm run bundle" },
+  "scripts": { "bundle": "tsc -p tsconfig.json && tsdown", "prepack": "pnpm run bundle" },
   "license": "MIT",
   "peerDependencies": {
     "@deepseek-ai/cordis": "workspace:~",
