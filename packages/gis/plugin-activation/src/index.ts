@@ -9,7 +9,7 @@ import type { BundleInfo } from '@deepseek-ai/dsh-plugin-manager'
 import type { } from '@deepseek-ai/dsh-session'
 import schema from '@deepseek-ai/schemastery'
 import {
-  ActivationError, configSchema, intentSchema, scopeSchema, type ActivationIntent, type ActivationSnapshot,
+  ActivationError, configSchema, intentSchema, scopeSchema, type ActivationIntent, type ActivationPreview, type ActivationSnapshot,
   type ActivationState, type Config, type ProfileScope, type Row,
 } from './contract.ts'
 import { previewSelection } from './planner.ts'
@@ -183,7 +183,7 @@ export default class GisPluginActivation extends Service {
 
   /** @param intent - logical selects and deselects tied to a current snapshot. @param signal - optional cancellation signal.
    * @returns Read-only plan with required closure, blockers and profile-wide impact. */
-  async previewActivation(intent: ActivationIntent, signal?: AbortSignal) {
+  async previewActivation(intent: ActivationIntent, signal?: AbortSignal): Promise<ActivationPreview> {
     this.check(signal)
     const parsed = intentSchema.safeParse(intent)
     if (!parsed.success) throw new ActivationError('INVALID_INTENT')
