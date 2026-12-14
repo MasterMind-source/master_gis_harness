@@ -47,10 +47,12 @@ export interface GisJobViewItem {
 }
 /** A page of visible native jobs. */
 export interface GisJobViewPage { items: readonly GisJobViewItem[]; nextCursor?: string }
+/** The native cancellation outcome and current job projection. */
+export interface GisJobCancelResult { outcome: 'requested' | 'already-finished'; job: GisJobViewItem }
 /** UI projection service contract. */
 export interface GisJobViewService {
   list(session: SessionId, filter?: JobViewFilter, pageSize?: number, cursor?: string): GisJobViewPage
-  cancel(session: SessionId, jobId: JobId, reason?: string): { outcome: 'requested' | 'already-finished'; job: GisJobViewItem }
+  cancel(session: SessionId, jobId: JobId, reason?: string): GisJobCancelResult
 }
 
 declare module '@deepseek-ai/cordis' {
@@ -104,7 +106,7 @@ export class GisJobView extends Service implements GisJobViewService {
     }
   }
 
-  cancel(session: SessionId, jobId: JobId, reason?: string) {
+  cancel(session: SessionId, jobId: JobId, reason?: string): GisJobCancelResult {
     const agent = this.authorize(session)
     if (reason !== undefined && (reason.length > 512 || reason.includes('\0'))) throw new Error('reason must be at most 512 characters')
     const outcome = this.ctx.jobs.kill(jobId, agent.id, reason)

@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
-import { aggregateCheckArgs, buildHostContracts, buildLibraryArtifacts, compileReferencedProjects } from './compile-referenced-projects.ts'
+import { aggregateCheckArgs, buildHostContracts, buildLibraryArtifacts, compileReferencedProjects, referencedProjectsCompilerArgs } from './compile-referenced-projects.ts'
 import { runCiBench } from './run-ci-bench.ts'
 import { removeFixtureSafely } from './test-fixture-cleanup.ts'
 import { setPublishedFiles, writeTypertWorkspace } from './typert-workspace.fixture.ts'
@@ -76,6 +76,18 @@ function recordedCommands(root: string, failHostBundle = false): () => { args: s
 }
 
 describe('internal artifact build order', () => {
+  it('compiles every GIS Host project before bundling', () => {
+    const root = resolve(import.meta.dirname, '..')
+    const projects = globSync('packages/gis/*/tsconfig.json', { cwd: root })
+    const references = new Set(referencedProjectsCompilerArgs(root, 'host').map(path => resolve(root, path)))
+    const missing = projects.filter(project => {
+      const dir = resolve(root, project, '..')
+      const leaf = join(dir, 'tsconfig.host.json')
+      return !references.has(existsSync(leaf) ? leaf : dir) && !references.has(resolve(root, project))
+    })
+    expect(missing).toEqual([])
+  })
+
   it('resolves pnpm for a direct CLI without npm_execpath and preserves its environment', () => {
     const { root } = fixture()
     const marker = join(root, 'direct-cli-title.txt')

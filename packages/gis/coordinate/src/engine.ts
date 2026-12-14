@@ -25,7 +25,7 @@ export interface PointRequest { sourceCrs: string; targetCrs: string; axisOrder:
 /** Host-issued Session authorization and execution identity. */
 export interface ExecutionContext { workspaceRoot: string; sessionId: string; callId: string; signal: AbortSignal }
 /** Native result JSON, validated at the external process boundary. */
-type ObjectValue = { [key: string]: import('@deepseek-ai/dsh-util-values').JsonValue }
+export type ObjectValue = { [key: string]: import('@deepseek-ai/dsh-util-values').JsonValue }
 function object(value: unknown): ObjectValue {
   if (!value || typeof value !== 'object' || Array.isArray(value)) fail('NOT_READY', 'Backend did not return a JSON object')
   return value as ObjectValue
