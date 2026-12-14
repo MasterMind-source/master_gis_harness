@@ -7,7 +7,7 @@
   "types": "lib/types/index.d.ts",
   "exports": { ".": { "types": "./lib/types/index.d.ts", "default": "./lib/index.js" }, "./package.json": "./package.json" },
   "files": ["lib/index.js", "lib/types/**/*.js", "lib/types/**/*.d.ts", "cordis.patch.yml", "README.md", "README.zh.md"],
-  "scripts": { "bundle": "tsdown", "prepack": "pnpm run bundle", "watch": "tsdown --watch" },
+  "scripts": { "bundle": "tsc -p tsconfig.json && tsdown", "prepack": "pnpm run bundle", "watch": "tsdown --watch" },
   "dependencies": { "@deepseek-ai/schemastery": "workspace:~" },
   "peerDependencies": {
     "@deepseek-ai/cordis": "workspace:~",
