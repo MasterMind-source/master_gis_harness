@@ -25,7 +25,8 @@ class RecordingAdapter extends LlmAdapter {
   }
 
   async *stream(options) {
-    this.requests.push(options)
+    // Background Session titles use the same adapter, outside the agent turn.
+    if (options.purpose !== 'session-title') this.requests.push(options)
     yield { type: 'block-start', index: 0, blockType: 'text' }
     yield { type: 'block-end', index: 0, block: { type: 'text', text: 'Done.' } }
     yield { type: 'finish', reason: { kind: 'stop' } }
@@ -118,7 +119,7 @@ test('real DSH scoped Skill catalog, invocation, shadowing and compaction recove
         const previous = adapter.requests.length
         caller.followup(user('Continue GIS work.'))
         await caller.whenIdle()
-        assert.equal(adapter.requests.length - previous, 1, 'simple turn uses one provider request')
+        assert.equal(adapter.requests.length - previous, 1, 'simple turn uses one non-title provider request')
         const request = adapter.requests.at(-1)
         assert.equal(request.tools.length, count)
         assert.equal(request.tools.some(tool => /planning/u.test(tool.name)), false)

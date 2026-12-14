@@ -21,7 +21,7 @@ function compatibility(declaration) {
   const fields = Object.entries(properties).filter(([, rule]) =>
     !['boolean', 'integer', 'number', 'string', 'null'].includes(rule.type)).map(([field]) => field)
   const requiredExtensions = fields.filter(field => required.includes(field))
-  return { name: declaration.name, scalarOnly: fields.length === 0, requiredExtensions, optionalExtensions: fields.filter(field => !required.includes(field)) }
+  return { name: declaration.name, schemaSha256: planningToolSchemaSha256(declaration), scalarOnly: fields.length === 0, requiredExtensions, optionalExtensions: fields.filter(field => !required.includes(field)) }
 }
 
 test('mounted profiles expose Host planning and validate the scalar reprojection and simplification chain', async t => {

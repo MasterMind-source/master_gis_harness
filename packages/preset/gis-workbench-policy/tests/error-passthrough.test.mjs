@@ -44,11 +44,15 @@ test('native tool execution and session logging preserve only structured Harness
     }
   }
 
+  const executed = []
   for (const [name, error] of cases) {
     ctx.tools.register(defineTool({
       name, description: 'Fixture for a structured GIS failure.', parameters: {},
       output: { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: value }] },
-      async execute() { throw error },
+      async execute() {
+        executed.push(name)
+        throw error
+      },
     }))
   }
   const handle = await ctx.agents.create({
@@ -63,18 +67,20 @@ test('native tool execution and session logging preserve only structured Harness
     })
     const eventErrors = new Map(agent.session.snapshotEvents().filter(event => event.type === 'tool/result')
       .map(event => [event.data.message.toolCallId, event.data.error]))
+    assert.deepEqual(executed.sort(), cases.map(([name]) => name).sort())
     assert.equal(batch.results.length, cases.length)
     assert.equal(eventErrors.size, cases.length)
     for (const [index, [name, error]] of cases.entries()) {
       const result = batch.results[index].result.error.info
       const event = eventErrors.get(name)
-      assert.ok(event, name)
+      assert.ok(eventErrors.has(name), name)
       const expectedCode = error instanceof HarnessError ? error.code : undefined
       assert.equal(result?.code, expectedCode, name)
-      assert.equal(event.code, expectedCode, name)
+      assert.equal(event?.code, expectedCode, name)
       if (expectedCode !== undefined) {
         assert.equal(result.name, 'GisHarnessError', name)
         assert.equal(event.name, 'GisHarnessError', name)
+        assert.equal(gisRetryPolicies[event.code], error.retryPolicy, name)
       }
     }
   } finally {
