@@ -1,0 +1,10 @@
+version: 1
+scenario: gis-3d-digital-twin
+profile: sdk-minimal
+composition: sdk-gis-3d-digital-twin
+recording: authored
+platform: posix
+header:
+  class: sdk-gis-3d-digital-twin
+  pin: true
+  systemPromptSource: sdk/minimal-image-compaction
