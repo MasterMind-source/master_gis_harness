@@ -52,16 +52,23 @@ def projected_grid(dataset, max_cells):
             and transform[1] > 0 and transform[5] == -transform[1] and transform[2] == transform[4] == 0,
             'GRID', 'Use a north-up grid with square pixels')
     srs = dataset.GetSpatialRef()
-    code = srs.GetAuthorityCode(None) if srs is not None else None
     require(srs is not None and srs.IsProjected() and not srs.IsCompound() and srs.GetAxesCount() == 2
-            and srs.GetLinearUnits() == 1 and srs.GetAuthorityName(None) == 'EPSG' and code
-            and re.fullmatch(r'[1-9][0-9]{0,6}', code), 'CRS', 'Use a projected metre CRS with an EPSG code')
+            and srs.GetLinearUnits() == 1, 'CRS', 'Use a two-dimensional projected metre CRS')
+    authority = srs.GetAuthorityName(None)
+    code = srs.GetAuthorityCode(None) if authority == 'EPSG' else None
+    if authority is None:
+        matches = {candidate.GetAuthorityCode(None) for candidate, confidence in srs.FindMatches()
+                   if confidence == 100 and candidate.GetAuthorityName(None) == 'EPSG'}
+        if len(matches) == 1:
+            code = matches.pop()
+    require(code and re.fullmatch(r'[1-9][0-9]{0,6}', code), 'CRS',
+            'Use a projected metre CRS with a declared or uniquely matching EPSG code')
     canonical = osr.SpatialReference()
     require(canonical.ImportFromEPSG(int(code)) == 0, 'CRS', 'Could not resolve the declared EPSG code')
     canonical.SetAxisMappingStrategy(osr.OAMS_TRADITIONAL_GIS_ORDER)
     srs.SetAxisMappingStrategy(osr.OAMS_TRADITIONAL_GIS_ORDER)
     require(srs.IsSame(canonical), 'CRS', 'DEM CRS differs from its EPSG definition')
-    return width, height, transform, srs, f'EPSG:{code}'
+    return width, height, transform, canonical, f'EPSG:{code}'
 
 
 def normalized_dem(dataset, width, height, transform, srs):
