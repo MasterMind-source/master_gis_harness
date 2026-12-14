@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os'
 import { dirname,isAbsolute,join,relative,resolve,sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { z } from 'zod'
-import { artifacts, parameters, workerReply, sourceParts, type ConvertArgs } from './contract.ts'
+import { artifacts, parameters, workerReply, sourceParts, surfaceFiles, surfaceReply, type ConvertArgs, type SurfaceArgs } from './contract.ts'
 import type { Config, Dataset, Frame } from './index.ts'
 
 const app = dirname(fileURLToPath(import.meta.url))
@@ -57,7 +57,7 @@ function sameFile(a:BigIntStats,b:BigIntStats):boolean {
   return a.nlink===b.nlink && a.dev===b.dev && a.ino===b.ino && a.size===b.size && a.mtimeNs===b.mtimeNs && a.ctimeNs===b.ctimeNs
 }
 async function maybeStat(path:string):Promise<BigIntStats|undefined> {
-  try { return await lstat(path,{bigint:true}) }
+  try { return await lstat(path,{ bigint:true }) }
   catch(error) {
     if (error instanceof Error && 'code' in error && error.code==='ENOENT') return undefined
     throw error
@@ -72,7 +72,7 @@ async function readPinned(path:string,cap:number,signal:AbortSignal,identity?:Bi
   const handle=await open(path,constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_NONBLOCK)
   try {
     if (await realpath(`/proc/self/fd/${handle.fd}`)!==path) fail('PATH_DENIED')
-    const before=await handle.stat({bigint:true})
+    const before=await handle.stat({ bigint:true })
     if (!before.isFile() || before.size<1n || before.nlink!==1n) fail('UNSUPPORTED_SCHEMA')
     if (identity && !sameFile(identity,before)) fail('INPUT_CHANGED')
     if (before.size>cap) fail('BUDGET_EXCEEDED')
@@ -80,11 +80,11 @@ async function readPinned(path:string,cap:number,signal:AbortSignal,identity?:Bi
     let offset=0
     while (offset<data.length) {
       signal.throwIfAborted()
-      const {bytesRead}=await handle.read(data,offset,Math.min(262_144,data.length-offset),offset)
+      const { bytesRead }=await handle.read(data,offset,Math.min(262_144,data.length-offset),offset)
       if (!bytesRead) fail('INPUT_CHANGED')
       offset+=bytesRead
     }
-    if (!sameFile(before,await handle.stat({bigint:true}))) fail('INPUT_CHANGED')
+    if (!sameFile(before,await handle.stat({ bigint:true }))) fail('INPUT_CHANGED')
     return data
   } finally { await handle.close() }
 }
@@ -96,6 +96,7 @@ export class ModelRunner {
   private readonly lifecycle = new AbortController()
   private readonly frames = new Map<string, Frame>()
   private readonly datasets = new Map<string, Dataset>()
+  private readonly surfaces = new Map<string, NonNullable<Config['surfaces']>[number]>()
   private pending?: Promise<unknown>
   private unknownExit = false
 
@@ -105,7 +106,15 @@ export class ModelRunner {
     if (process.platform !== 'linux' || process.arch !== 'x64'
       || !(ctx.subprocess instanceof LocalSubprocessRuntime)) fail('BACKEND_CHANGED')
     if (!isAbsolute(workspaceRoot) || resolve(workspaceRoot) !== workspaceRoot || workspaceRoot === '/'
-      || frames.length < 1 || frames.length > 128 || datasets.length < 1 || datasets.length > 128) fail('INVALID_ARGUMENT')
+      || frames.length > 128 || datasets.length > 128
+      || (datasets.length ? frames.length < 1 : !config.surfaces?.length)) fail('INVALID_ARGUMENT')
+    if ((config.surfaces?.length ?? 0) > 32) fail('INVALID_ARGUMENT')
+    for (const surface of config.surfaces ?? []) {
+      if (!id.test(surface.id) || this.surfaces.has(surface.id) || !hash.test(surface.revision)
+        || !relativePath(surface.path) || !/\.tiff?$/iu.test(surface.path)
+        || !clean(surface.heightReference, 240)) fail('INVALID_ARGUMENT')
+      this.surfaces.set(surface.id, { ...surface })
+    }
     for (const frame of frames) {
       if (!id.test(frame.id) || this.frames.has(frame.id) || !clean(frame.source, 300)) fail('INVALID_ARGUMENT')
       const { horizontalEpsg, originM, heightReference } = frame
@@ -151,9 +160,18 @@ export class ModelRunner {
 
   /** @param args - registered format pair. @param exec - current Session context. @returns complete artifact receipt. */
   async execute(args: ConvertArgs, exec: ToolRunContext) {
+    return this.runExclusive(() => this.convert(args, exec))
+  }
+
+  /** @param args - registered surface and required revision. @param exec - current Session context. @returns verified GLB receipt. */
+  async executeSurface(args: SurfaceArgs, exec: ToolRunContext) {
+    return this.runExclusive(() => this.convertSurface(args, exec))
+  }
+
+  private async runExclusive<T>(work: () => Promise<T>): Promise<T> {
     if (this.unknownExit) fail('RECOVERY_REQUIRED')
     if (this.pending) fail('BUSY')
-    const pending = this.convert(args, exec)
+    const pending = work()
     this.pending = pending
     try { return await pending }
     finally { delete this.pending }
@@ -241,13 +259,77 @@ export class ModelRunner {
       if (error instanceof Error && 'code' in error && typeof error.code === 'string' && Object.hasOwn(messages, error.code)) throw error
       fail('QC_FAILED')
     } finally {
-      if (!this.unknownExit) await rm(stage, { recursive: true, force: true }).catch(error => {
+      if (!this.unknownExit) await rm(stage, { recursive: true, force: true }).catch((error) => {
         this.ctx.logger.warn('3D conversion could not remove its private staging directory', error)
       })
     }
   }
 
-  private async readOutputs(out:string,index:ReadonlyArray<{name:string;sha256:string;bytes:number}>,signal:AbortSignal,expected:ReadonlyArray<string>) {
+  private async convertSurface(args: SurfaceArgs, exec: ToolRunContext) {
+    const workspace = this.config.workspaceRoot
+    const session = exec.agent?.session
+    if (!session || session.id !== exec.agent?.id || session.header.cwd !== workspace) fail('PATH_DENIED')
+    const verifyAccess = () => {
+      const policy = this.ctx.sandboxPolicy.resolve({ session })
+      if (this.ctx.sessions.get(session.id) !== session || policy.workspaceRoot !== workspace || policy.mode === 'read-only') fail('PATH_DENIED')
+    }
+    verifyAccess()
+    if (!outputName.test(args.output_dir)) fail('INVALID_ARGUMENT')
+    const surface = this.surfaces.get(args.dataset_ref)
+    if (!surface) fail('PATH_DENIED')
+    if (surface.revision !== args.revision) fail('INPUT_CHANGED')
+    const parent = join(workspace, 'assets')
+    const approved = await maybeStat(parent)
+    if (!approved?.isDirectory() || await realpath(parent).catch(() => undefined) !== parent) fail('PATH_DENIED')
+    if (await maybeStat(join(parent, args.output_dir))) fail('OUTPUT_EXISTS')
+    const deadline = AbortSignal.timeout(this.config.timeoutMs)
+    const signal = AbortSignal.any([exec.signal, deadline, this.lifecycle.signal])
+    const stage = await mkdtemp(join(tmpdir(), 'gis-3d-conversion-'))
+    try {
+      const source = join(workspace, surface.path)
+      const version = await maybeStat(source)
+      if (!version?.isFile() || await realpath(source).catch(() => undefined) !== source) fail('PATH_DENIED')
+      const bytes = await readPinned(source, this.config.maxInputBytes, signal, version)
+      if (digest(bytes) !== surface.revision) fail('INPUT_CHANGED')
+      await Promise.all(['input', 'out', 'scratch'].map(name => mkdir(join(stage, name), { mode: 0o700 })))
+      await writeFile(join(stage, 'input', 'surface.tif'), bytes, { flag: 'wx', mode: 0o400, signal })
+      const { maxVertices, maxTriangles, maxOutputBytes } = this.config
+      const receipt = { call_id: String(exec.callId), session_id: String(session.id) }
+      await writeFile(join(stage, 'job.json'), JSON.stringify({
+        target: 'static_glb', surface, receipt, limits: { maxVertices, maxTriangles, maxOutputBytes },
+      }), { flag: 'wx', mode: 0o400, signal })
+      const raw = await this.worker(stage, signal, false)
+      const errorReply = workerReply.safeParse(raw)
+      if (errorReply.success && errorReply.data.status === 'error') fail(errorReply.data.code)
+      const parsed = surfaceReply.safeParse(raw)
+      if (!parsed.success) fail('QC_FAILED')
+      const { status: _status, artifacts: produced, ...geo } = parsed.data
+      const files = await this.readOutputs(join(stage, 'out'), produced, signal, surfaceFiles)
+      const glb = files.get('surface.glb')
+      if (!glb || glb.length !== geo.bytes || digest(glb) !== geo.sha256
+        || glb.toString('ascii', 0, 4) !== 'glTF' || glb.readUInt32LE(4) !== 2
+        || glb.readUInt32LE(8) !== glb.length) fail('QC_FAILED')
+      await this.publish(parent, approved, args.output_dir, files, signal, async () => {
+        await unchanged(source, version)
+        verifyAccess()
+      })
+      const dir = 'assets/' + args.output_dir
+      return { ok: true, ...receipt, ...geo, objectId: surface.id, heightReference: surface.heightReference,
+        artifact_ref: dir + '/surface.glb', receipt_ref: dir + '/receipt.json', sourceSha256: surface.revision }
+    } catch (error) {
+      if (this.unknownExit) fail('RECOVERY_REQUIRED')
+      if (signal.aborted) fail(exec.signal.aborted || this.lifecycle.signal.aborted ? 'CANCELLED' : 'TIMEOUT')
+      if (error instanceof Error && 'code' in error && typeof error.code === 'string' && Object.hasOwn(messages, error.code)) throw error
+      fail('QC_FAILED')
+    } finally {
+      if (!this.unknownExit) await rm(stage, { recursive: true, force: true }).catch((error) => {
+        this.ctx.logger.warn('3D conversion could not remove its private staging directory', error)
+      })
+    }
+  }
+
+  private async readOutputs(out: string, index: ReadonlyArray<{ name: string; sha256: string; bytes: number }>,
+    signal: AbortSignal, expected: ReadonlyArray<string>) {
     const names=await readdir(out)
     if (names.length!==expected.length || names.length!==index.length || new Set(index.map(file=>file.name)).size!==index.length
       || !expected.every(name=>names.includes(name))) fail('QC_FAILED')
@@ -262,17 +344,18 @@ export class ModelRunner {
     return files
   }
 
-  private async publish(parent:string,approved:BigIntStats,output:string,data:ReadonlyMap<string,Buffer>,signal:AbortSignal,verify:()=>Promise<void>) {
+  private async publish(parent: string, approved: BigIntStats, output: string, data: ReadonlyMap<string, Buffer>,
+    signal: AbortSignal, verify: () => Promise<void>) {
     const root=await open(parent,constants.O_RDONLY|constants.O_DIRECTORY|constants.O_NOFOLLOW)
     const held=`/proc/${process.pid}/fd/${root.fd}`
     let staged:string|undefined
     try {
-      const opened=await root.stat({bigint:true})
+      const opened=await root.stat({ bigint:true })
       if (opened.dev!==approved.dev || opened.ino!==approved.ino || await realpath(held)!==parent) fail('PATH_DENIED')
       staged=await mkdtemp(join(held,'.gis-3d-conversion-'))
-      for (const [name,bytes] of data) await writeFile(join(staged,name),bytes,{flag:'wx',mode:0o600,signal})
+      for (const [name,bytes] of data) await writeFile(join(staged,name),bytes,{ flag:'wx',mode:0o600,signal })
       const target=join(held,output)
-      const directory=await lstat(staged,{bigint:true})
+      const directory=await lstat(staged,{ bigint:true })
       if (!directory.isDirectory() || await realpath(held)!==parent) fail('PATH_DENIED')
       if (await maybeStat(target)) fail('OUTPUT_EXISTS')
       await verify()
@@ -294,7 +377,7 @@ export class ModelRunner {
       this.unknownExit=true
       fail('RECOVERY_REQUIRED')
     } finally {
-      if (staged && !this.unknownExit) await rm(staged,{recursive:true,force:true}).catch(error=>{
+      if (staged && !this.unknownExit) await rm(staged,{ recursive:true,force:true }).catch((error)=>{
         this.ctx.logger.warn('time cube could not remove workspace staging',error)
       })
       await root.close().catch(error=>this.ctx.logger.warn('time cube could not close its workspace descriptor',error))
@@ -310,7 +393,7 @@ export class ModelRunner {
         .flatMap(name => ['--ro-bind', join(app, name), '/app/' + name]),
       ...(probe ? [] : ['--bind', join(stage, 'out'), '/job/out', '--bind', join(stage, 'scratch'), '/job/scratch']),
       '--chdir', '/job', '--clearenv', '--setenv', 'HOME', '/tmp', '--setenv', 'LC_ALL', 'C',
-      '--setenv', 'PROJ_NETWORK', 'OFF', '--setenv', 'GDAL_DRIVER_PATH', 'disable',
+      '--setenv', 'GDAL_PAM_ENABLED', 'NO', '--setenv', 'PROJ_NETWORK', 'OFF', '--setenv', 'GDAL_DRIVER_PATH', 'disable',
       '--setenv', 'OMP_NUM_THREADS', '1',
       '/usr/bin/python3', '-I', '-S', '-B', '/app/backend.py', ...(probe ? ['--probe'] : []),
     ]
@@ -321,8 +404,8 @@ export class ModelRunner {
   }
 
   private async runLocal(argv:string[],cwd:string,signal:AbortSignal) {
-    const handle=this.ctx.subprocess.spawn({argv,cwd,signal,graceMs:100,env:{},
-      stdio:{stdin:'ignore',stdout:{maxBytes:32_768},stderr:{maxBytes:8192}}})
+    const handle=this.ctx.subprocess.spawn({ argv,cwd,signal,graceMs:100,env:{},
+      stdio:{ stdin:'ignore',stdout:{ maxBytes:32_768 },stderr:{ maxBytes:8192 } } })
     const [done,exit]=await Promise.allSettled([handle.done,handle.waitForExit()])
     if (exit.status!=='fulfilled' || !exit.value) {
       handle.terminate()
@@ -334,6 +417,6 @@ export class ModelRunner {
       signal.throwIfAborted()
       fail('BACKEND_FAILED')
     }
-    return {exitCode:done.value.exitCode,stdout:stream.text}
+    return { exitCode:done.value.exitCode,stdout:stream.text }
   }
 }

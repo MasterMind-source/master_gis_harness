@@ -20,6 +20,13 @@ export const repairParameters = { ...common,
   method: { type:'string',enum:['make_valid'],required:true },
   onTypeChange: { type:'string',enum:['preserve_multi','reject'],required:true,description:'preserve_multi permits only single-to-corresponding-multi promotion; the entire layer is normalized to multi. Collections and lower dimensions always fail.' },
 } as const
+/** Polygon buffers in the input's projected metre CRS. */
+export const bufferParameters = { ...common,
+  distance_m: { type: 'number', required: true, description: 'Finite positive buffer radius in metres.' },
+  segments: { type: 'integer', description: 'Segments per quadrant, 1 to 64. Defaults to 16.' },
+  quad_segs: { type: 'integer', description: 'Alias for segments. Supply at most one.' },
+  dissolve: { type: 'boolean', description: 'Union all buffers into one feature without source attributes.' },
+} as const
 /** Host validates required receipt sections while backend QC checks every record. */
 export const outputSchema = { type:'object',additionalProperties:false,properties:{
   success:{ type:'boolean',const:true,required:true },tool:{ type:'string',required:true },

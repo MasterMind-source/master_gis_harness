@@ -212,6 +212,12 @@
             capability: reprojection
             inputKind: geo-package
             outputKind: geo-package
+          - name: vector.buffer
+            schemaSha256: d852e3c9c4e6f079d17638ed17babb14333e5dcdba54a812d2d9b151533f263a
+            domain: vector
+            capability: buffer
+            inputKind: geo-package
+            outputKind: geo-package
           - name: vector.geometry.simplify
             schemaSha256: 0e86f919f634fea528ca065c7467192a1a52df32e987f606f919ee4ffd39c2b7
             domain: vector

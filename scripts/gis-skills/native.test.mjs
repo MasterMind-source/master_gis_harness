@@ -68,7 +68,7 @@ test('real DSH scoped Skill catalog, invocation, shadowing and compaction recove
   const held = []
   try {
     for (const [profile, own, other, count] of [
-      ['gis-core', coreSkill, terrainSkill, 24],
+      ['gis-core', coreSkill, terrainSkill, 25],
       ['gis-terrain-hydro', terrainSkill, coreSkill, 22],
     ]) {
       const deployment = join(fixture, profile)

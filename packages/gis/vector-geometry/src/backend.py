@@ -39,9 +39,11 @@ def fail(code, message):
 
 def validate(q):
     common = {'input', 'layer', 'output', 'mode', 'operation', 'outputLimit', 'identityChannel', 'maxFeatures', 'maxFields', 'maxVertices', 'maxTotalVertices', 'maxMemoryBytes', 'timeoutMs'}
-    specific = {'measure': {'measures', 'measurementMode', 'unit', 'includePerFeature'}, 'simplify': {'tolerance', 'unit', 'preserveTopology'}, 'repair': {'method', 'onTypeChange'}}
+    specific = {'measure': {'measures', 'measurementMode', 'unit', 'includePerFeature'}, 'simplify': {'tolerance', 'unit', 'preserveTopology'}, 'repair': {'method', 'onTypeChange'}, 'buffer': {'distance_m'}}
     op = q.get('operation')
-    if op not in specific or set(q) != common | specific[op] or q['mode'] not in ('process', 'qc'):
+    required = common | specific.get(op, set())
+    optional = {'segments', 'quad_segs', 'dissolve'} if op == 'buffer' else set()
+    if op not in specific or not required <= set(q) <= required | optional or q['mode'] not in ('process', 'qc'):
         fail('SCHEMA', 'Closed geometry operation parameters required')
     if type(q['layer']) is not str or not re.fullmatch('[A-Za-z][A-Za-z0-9_]{0,62}', q['layer']) or q['layer'].lower().startswith(('gpkg_', 'sqlite_')):
         fail('LAYER', 'Use an explicit non-reserved simple layer name')
@@ -55,6 +57,15 @@ def validate(q):
     elif op == 'simplify':
         if type(q['tolerance']) not in (int, float) or not math.isfinite(q['tolerance']) or q['tolerance'] <= 0 or q['unit'] != 'metre' or type(q['preserveTopology']) is not bool:
             fail('PARAMETER', 'Finite positive metre tolerance and boolean preserveTopology required')
+    elif op == 'buffer':
+        radius = q['distance_m']
+        segments = q.get('segments', q.get('quad_segs', 16))
+        if type(radius) not in (int, float) or not math.isfinite(radius) or radius <= 0:
+            fail('PARAMETER', 'Use a finite positive distance_m')
+        if ('segments' in q and 'quad_segs' in q) or type(segments) is not int or not 1 <= segments <= 64 or type(q.get('dissolve', False)) is not bool:
+            fail('PARAMETER', 'Use one segment count from 1 to 64 and optional boolean dissolve')
+        q['segments'] = segments
+        q['dissolve'] = q.get('dissolve', False)
     elif q['method'] != 'make_valid' or q['onTypeChange'] not in ('preserve_multi', 'reject'):
         fail('PARAMETER', 'Only make_valid with preserve_multi or reject is supported')
 
@@ -88,10 +99,10 @@ def open_layer(q, path):
         fail('CRS', 'An explicit non-compound horizontal geographic or projected CRS is required')
     if q['operation'] != 'repair':
         if not srs.IsProjected():
-            fail('CRS', 'Planar measurement and simplification require a projected metre CRS; no conversion is performed')
+            fail('CRS', 'Planar geometry operations require a projected metre CRS; no conversion is performed')
         if srs.GetLinearUnitsName().lower() not in ('metre', 'meter', 'metres', 'meters') or not math.isclose(srs.GetLinearUnits(), 1.0, rel_tol=0, abs_tol=1e-12):
             fail('UNIT', 'CRS linear units must be metres; reproject explicitly before this tool')
-        if layer.GetGeomType() not in LINES | POLYGONS:
+        if q['operation'] != 'buffer' and layer.GetGeomType() not in LINES | POLYGONS:
             fail('GEOMETRY', 'Measurement and simplification support line and polygon families only')
         if q['operation'] == 'measure' and 'area' in q['measures'] and layer.GetGeomType() not in POLYGONS:
             fail('GEOMETRY', 'Area measurement requires polygon geometry')
@@ -226,6 +237,108 @@ def operation_qc(a, b, q):
             fail('QC', 'Repair changed an already valid feature')
 
 
+def buffer(q):
+    source, layer, fields, count = open_layer(q, q['input'])
+    srs = layer.GetSpatialRef()
+    radius, segments = q['distance_m'], q['segments']
+    dissolved = q['dissolve']
+    if dissolved:
+        fields = []
+    features = list(layer)
+    total = sum(inspect_geometry(f.GetGeometryRef(), layer.GetGeomType(), q, i)
+                for i, f in enumerate(features, 1))
+    if total > q['maxTotalVertices'] or len(features) != count:
+        fail('LIMIT', 'Source feature or vertex budget exceeded')
+
+    def buffers(native):
+        records = []
+        total = 0
+        for i, feature in enumerate(features, 1):
+            geom = feature.GetGeometryRef()
+            if native:
+                buffered = qgeometry(geom).buffer(radius, segments)
+                if buffered.isNull() or buffered.lastError():
+                    fail('GEOMETRY', 'QGIS buffer failed')
+                result = ogr.CreateGeometryFromWkb(bytes(buffered.asWkb()))
+            else:
+                result = geom.Buffer(radius, segments)
+            result = normalize(result, ogr.wkbMultiPolygon)
+            total += inspect_geometry(result, ogr.wkbMultiPolygon, q, i)
+            if total > q['maxTotalVertices']:
+                fail('LIMIT', 'Buffered vertex budget exceeded')
+            records.append((feature, result))
+        if not dissolved:
+            return records
+        if native:
+            combined = QgsGeometry.unaryUnion([qgeometry(g) for _, g in records])
+            if combined.isNull() or combined.lastError():
+                fail('GEOMETRY', 'QGIS dissolve failed')
+            union = ogr.CreateGeometryFromWkb(bytes(combined.asWkb()))
+        else:
+            collection = ogr.Geometry(ogr.wkbMultiPolygon)
+            for _, geom in records:
+                for i in range(geom.GetGeometryCount()):
+                    collection.AddGeometry(geom.GetGeometryRef(i))
+            union = collection.UnionCascaded()
+        return [(None, normalize(union, ogr.wkbMultiPolygon))]
+
+    if q['mode'] == 'process':
+        if os.path.lexists(q['output']):
+            fail('OUTPUT_EXISTS', 'Private output already exists')
+        records = buffers(True)
+        with ogr.GetDriverByName('GPKG').CreateDataSource(q['output']) as output:
+            identity = os.stat(q['output'], follow_symlinks=False)
+            with open(q['identityChannel'], 'w') as channel:
+                json.dump({'dev': identity.st_dev, 'ino': identity.st_ino}, channel)
+            dest = output.CreateLayer(q['layer'], srs, ogr.wkbMultiPolygon, options=[
+                'FID=' + layer.GetFIDColumn(), 'GEOMETRY_NAME=' + layer.GetGeometryColumn(), 'SPATIAL_INDEX=NO'])
+            for field in fields:
+                if dest.CreateField(field) != 0:
+                    fail('SCHEMA', 'Cannot preserve source field definition')
+            for feature, geom in records:
+                new = ogr.Feature(dest.GetLayerDefn())
+                if feature is not None:
+                    new.SetFrom(feature)
+                    new.SetFID(feature.GetFID())
+                new.SetGeometry(geom)
+                if dest.CreateFeature(new) != 0:
+                    fail('PUBLISH', 'Could not write buffer feature')
+            dest = None
+
+    if Path(q['output']).stat().st_size > q['outputLimit']:
+        fail('LIMIT', 'Output byte budget exceeded')
+    read, result, result_fields, result_count = open_layer(q, q['output'])
+    expected_count = 1 if dissolved else count
+    if (read.GetLayerCount() != 1 or result_count != expected_count
+            or result.GetGeomType() != ogr.wkbMultiPolygon or not srs.IsSame(result.GetSpatialRef())
+            or field_schema(result_fields) != field_schema(fields)):
+        fail('QC', 'Buffer readback disagrees on geometry type, feature count, CRS or field schema')
+    area = 0.0
+    for i, (feature, expected) in enumerate(buffers(False), 1):
+        actual = result.GetNextFeature() if feature is None else result.GetFeature(feature.GetFID())
+        if actual is None or (feature is not None and actual.items() != feature.items()):
+            fail('QC', 'Buffer readback feature identity or attributes changed')
+        geom = actual.GetGeometryRef()
+        inspect_geometry(geom, ogr.wkbMultiPolygon, q, i)
+        measured = geom.GetArea()
+        difference = geom.SymDifference(expected).GetArea()
+        if not math.isfinite(measured) or measured <= 0 or not math.isfinite(difference) or difference > measured * 1e-8:
+            fail('QC', 'Buffer differs from independent OGR buffer')
+        area += measured
+    before, after = layer.GetExtent(), result.GetExtent()
+    expansion = [before[0]-after[0], after[1]-before[1], before[2]-after[2], after[3]-before[3]]
+    tolerance = radius * (1 - math.cos(math.pi / (4 * segments))) + max(map(abs, after)) * 1e-14
+    if not math.isfinite(area) or any(abs(delta - radius) > tolerance for delta in expansion):
+        fail('QC', 'Buffer extent is inconsistent with the distance and arc resolution')
+    return {'success': True, 'tool': 'vector.buffer',
+            'input': {'count': count, 'crs': srs.ExportToWkt(), 'extent': before},
+            'output': {'count': result_count, 'crs': result.GetSpatialRef().ExportToWkt(), 'extent': after},
+            'engine': {**engine(), 'algorithm': 'QgsGeometry.buffer and unaryUnion; OGR Buffer and UnionCascaded readback'},
+            'report': {'areaM2': area, 'extentExpansionM': expansion, 'segments': segments, 'dissolved': dissolved},
+            'qc': {'readbackPassed': True, 'fieldSchemaMatches': True, 'featureCountMatches': True,
+                   'attributesPreserved': not dissolved, 'validGeometry': True, 'operationPassed': True}}
+
+
 def process(q):
     source, layer, fields, count = open_layer(q, q['input'])
     source_type = layer.GetGeomType()
@@ -345,7 +458,7 @@ def main():
     resource.setrlimit(resource.RLIMIT_CPU, (cpu, cpu + 1))
     if Qgis.QGIS_VERSION != '3.44.12-Solothurn' or gdal.VersionInfo('RELEASE_NAME') != '3.11.5' or engine()['geos'] != '3.14.1' or Qgis.geosVersionInt() != 31401:
         fail('NOT_READY', 'Approved QGIS 3.44.12 / GDAL 3.11.5 / GEOS 3.14.1 runtime required')
-    print(json.dumps(process(q), allow_nan=False))
+    print(json.dumps(buffer(q) if q['operation'] == 'buffer' else process(q), allow_nan=False))
 
 
 if __name__ == '__main__':

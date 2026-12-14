@@ -83,3 +83,25 @@ export const workerReply = z.discriminatedUnion('status', [
     ]),
   }),
 ])
+
+
+/** Convert an approved projected-metre elevation grid to a bounded static GLB. */
+export const surfaceParameters = {
+  dataset_ref: text, revision: text,
+  output_dir: { ...text, description: 'Unused directory name under the Session assets directory.' },
+} as const satisfies ParameterSchemaSpec
+
+export type SurfaceArgs = InferArgs<typeof surfaceParameters>
+
+export const surfaceFiles = ['surface.glb', 'receipt.json'] as const
+export const surfaceReply = z.strictObject({
+  status: z.literal('surface'),
+  frameId: z.string().regex(/^LOCAL:[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/u),
+  sourceCrs: z.string().regex(/^EPSG:[1-9][0-9]*$/u),
+  originM: z.tuple([z.number(), z.number(), z.number()]),
+  scale: z.literal(1),
+  vertexCount: count.min(3).max(100000),
+  triangleCount: count.min(1).max(100000),
+  stride: count.positive(), bytes: count.min(28).max(4194304), sha256: checksum,
+  artifacts: z.array(z.strictObject({ name: z.enum(surfaceFiles), sha256: checksum, bytes: count.positive() })).length(2),
+})

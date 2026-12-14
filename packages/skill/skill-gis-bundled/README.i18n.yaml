@@ -3,5 +3,5 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/skill/skill-gis-bundled/README.md
 /gis-bundled-skills:
-  en: 87372df05203865a
-  zh: 165db7c336086923
+  en: f9150eef3526be49
+  zh: 3fcce218d6c10d5b

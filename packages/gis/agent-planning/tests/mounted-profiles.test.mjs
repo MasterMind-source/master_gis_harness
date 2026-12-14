@@ -28,7 +28,7 @@ test('mounted profiles expose Host planning and validate the scalar reprojection
   const work = await mkdtemp(join(tmpdir(), 'gis-mounted-planning-'))
   t.after(() => rm(work, { recursive: true, force: true }))
   const matrix = {}
-  for (const [profile, count] of [['gis-core', 24], ['gis-terrain-hydro', 22]]) {
+  for (const [profile, count] of [['gis-core', 25], ['gis-terrain-hydro', 22]]) {
     await t.test(profile, async () => {
       const previous = [process.env.GIS_WORKSPACE_ROOT, process.env.DSH_HOME]
       process.env.GIS_WORKSPACE_ROOT = work
