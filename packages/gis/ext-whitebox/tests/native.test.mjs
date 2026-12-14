@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import {
   chmodSync, copyFileSync, existsSync, linkSync, mkdirSync, readFileSync, readdirSync,
-  statSync, symlinkSync, writeFileSync,
+  symlinkSync, writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -26,17 +26,37 @@ const grid = { crs: 'EPSG:26918', west: 168000, south: 3963200, east: 168960, no
 const request = { toolName: 'RangeFilter', input: 'usgs.tif', filterX: 3, filterY: 3,
   nodataPolicy: 'STRICT_VALID_NEIGHBOURHOOD', outputDir: 'usgs' }
 
-function findModule(cwd) {
-  const job = statSync(cwd)
-  for (const pid of readdirSync('/proc').filter(entry => /^[0-9]+$/u.test(entry))) {
-    try {
-      if (readFileSync('/proc/' + pid + '/comm', 'utf8').trim() !== 'whitebox_tools') continue
-      const bound = statSync('/proc/' + pid + '/root/job')
-      if (bound.dev === job.dev && bound.ino === job.ino) return pid
-    } catch (error) {
-      // Unrelated processes may exit or belong to a different namespace.
-      if (!['ENOENT', 'ESRCH', 'EACCES', 'EPERM'].includes(error.code)) throw error
+// Keep the real isolated worker alive after launching the real CLI, even if the
+// operating system finishes the short raster operation before Node runs again.
+const cancellationBarrier = `
+import runpy
+import signal
+import subprocess
+
+class ObservedProcess(subprocess.Popen):
+    def __init__(self, argv, *args, **kwargs):
+        super().__init__(argv, *args, **kwargs)
+        if "-r=RangeFilter" in argv:
+            print("whitebox-range-started", flush=True)
+            signal.pause()
+
+subprocess.Popen = ObservedProcess
+runpy.run_path("/app/backend.py", run_name="__main__")
+`
+
+async function cancelWhenStarted(handle, controller) {
+  const started = async () => {
+    const deadline = Date.now() + 10000
+    while (!controller.signal.aborted && Date.now() < deadline) {
+      if (handle.collected.stdout.readFrom(0).text.includes('whitebox-range-started\n')) return true
+      await setTimeout(10)
     }
+    return false
+  }
+  try {
+    return await Promise.race([started(), handle.done.then(() => false)])
+  } finally {
+    controller.abort()
   }
 }
 
@@ -186,30 +206,21 @@ test('the published WhiteboxTools range filter runs in a standalone native Sessi
 
   const spawn = ctx.subprocess.spawn.bind(ctx.subprocess)
   const controller = new AbortController()
-  let exited, observer, observedPid
+  let handle, observer
   ctx.subprocess.spawn = spec => {
-    const handle = spawn(spec)
-    if (spec.argv.includes('/job/filtered.tif')) {
-      exited = handle.waitForExit()
-      observer = (async () => {
-        for (let i = 0; i < 600; i++) {
-          observedPid = findModule(spec.cwd)
-          if (observedPid) {
-            controller.abort()
-            return
-          }
-          await setTimeout(2)
-        }
-      })()
-    }
+    if (!spec.argv.includes('/job/filtered.tif')) return spawn(spec)
+    assert.equal(spec.argv.at(-1), '/app/backend.py')
+    handle = spawn({ ...spec, argv: [...spec.argv.slice(0, -1), '-c', cancellationBarrier] })
+    observer = cancelWhenStarted(handle, controller)
     return handle
   }
   try {
     const result = await call({ ...request, input: 'large.tif', filterX: 5, filterY: 5, outputDir: 'cancelled' }, current, controller.signal)
-    await observer
-    assert(observedPid, 'saw the live WhiteboxTools CLI process')
-    assert(result.isError && exited && await exited)
-    assert(!existsSync('/proc/' + observedPid) && !existsSync(join(runs, 'cancelled')))
+    assert.equal(await observer, true, 'the isolated worker launched the WhiteboxTools CLI')
+    assert.equal(result.isError, true)
+    assert.match(JSON.stringify(result.content), /CANCELLED/)
+    assert.equal(await handle.waitForExit(AbortSignal.timeout(5000)), true)
+    assert(!existsSync(join(runs, 'cancelled')))
   } finally {
     ctx.subprocess.spawn = spawn
   }
