@@ -1,153 +1,617 @@
-import { useEffect, useRef, useState, type PointerEvent } from 'react'
-import type { GisPreview, MapFeature, PreviewWindow } from '../types.ts'
+/** Adaptive offline Canvas 2D GIS map with metric graticule, dynamic scale bar, multi-layer compositing, swipe, and FID zoom. */
+import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent, type WheelEvent } from 'react'
+import type { MapFeature, PreviewWindow } from '../types.ts'
 import type { GisKey } from './locales.ts'
+import type { CompareMode } from './view-state.ts'
+import css from './GisPreview.module.css'
 
-const height = 280
-const colorFor = (index: number) => index === 0 ? '#176c82' : '#b24631'
+export type LayerPalette = 'teal' | 'coral' | 'viridis' | 'categorical'
+
+export interface MapLayerSpec {
+  id: string
+  label: string
+  features: MapFeature[]
+  visible: boolean
+  opacity: number
+  palette: LayerPalette
+  bounds: PreviewWindow | null
+}
+
+const PALETTES: Record<LayerPalette, string[]> = {
+  teal: ['#0f766e', '#14b8a6', '#0d9488', '#115e59', '#2dd4bf'],
+  coral: ['#c2410c', '#ea580c', '#f97316', '#9a3412', '#fb923c'],
+  viridis: ['#440154', '#3b528b', '#21918c', '#5ec962', '#fde725'],
+  categorical: ['#0f766e', '#d97706', '#2563eb', '#be123c', '#7c3aed'],
+}
+
+export function paletteSwatch(palette: LayerPalette): string {
+  return PALETTES[palette][0] ?? '#0f766e'
+}
+
+export function paletteSwatches(palette: LayerPalette): string[] {
+  return PALETTES[palette]
+}
+
+function isGeographicCrs(crs: string): boolean {
+  const upper = crs.toUpperCase()
+  return upper === 'EPSG:4326' || upper === 'EPSG:4269' || upper === 'OGC:CRS84' || upper.includes('CRS84') || upper.includes('WGS 84') && !upper.includes('UTM')
+}
+
+function niceStep(raw: number): number {
+  if (!Number.isFinite(raw) || raw <= 0) return 1
+  const exp = Math.floor(Math.log10(raw))
+  const frac = raw / 10 ** exp
+  const nice = frac <= 1.5 ? 1 : frac <= 3.5 ? 2 : frac <= 7.5 ? 5 : 10
+  return nice * 10 ** exp
+}
+
+function formatMetricDistance(metres: number): string {
+  if (metres >= 1000) {
+    const km = metres / 1000
+    return `${Number.isInteger(km) ? km : km.toFixed(1)} km`
+  }
+  if (metres >= 1) return `${Math.round(metres)} m`
+  return `${metres.toFixed(2)} m`
+}
+
+function formatCoord(value: number, geographic: boolean): string {
+  if (geographic) return `${value.toFixed(5)}°`
+  return value.toLocaleString('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 1 })
+}
+
+function featureColor(feature: MapFeature, index: number, palette: LayerPalette): string {
+  const colors = PALETTES[palette]
+  if (palette === 'teal' || palette === 'coral') return colors[0] ?? '#0f766e'
+  // Deterministic class index from first numeric property or feature index / FID
+  const numeric = Object.values(feature.properties).find(v => typeof v === 'number' && Number.isFinite(v)) as number | undefined
+  const bucket = numeric !== undefined
+    ? Math.abs(Math.floor(numeric)) % colors.length
+    : (Number.parseInt(feature.id, 10) || index) % colors.length
+  return colors[Math.abs(bucket) % colors.length] ?? colors[0] ?? '#0f766e'
+}
+
+function hexAlpha(hex: string, alpha: number): string {
+  const clamped = Math.max(0, Math.min(1, alpha))
+  const r = Number.parseInt(hex.slice(1, 3), 16)
+  const g = Number.parseInt(hex.slice(3, 5), 16)
+  const b = Number.parseInt(hex.slice(5, 7), 16)
+  return `rgba(${r}, ${g}, ${b}, ${clamped.toFixed(3)})`
+}
+
 type Drawing = { path: Path2D; polygon: boolean; feature: MapFeature }
 type Drag = { x: number; y: number; moved: boolean }
 
-export function MapView({ result, comparison, t, onLoadWindow }: {
-  result: GisPreview
-  comparison: GisPreview | null
-  t: (key: GisKey) => string
-  onLoadWindow?: (window: PreviewWindow) => void
-}) {
-  const canvas = useRef<HTMLCanvasElement>(null)
-  const drag = useRef<Drag | null>(null)
-  const drawing = useRef<Drawing[]>([])
-  const [scale, setScale] = useState(1)
-  const [offset, setOffset] = useState<[number, number]>([0, 0])
-  const [hidden, setHidden] = useState<string[]>([])
-  const [selected, setSelected] = useState<MapFeature | null>(null)
-  const files = comparison ? [result, comparison] : [result]
+function mergeBounds(layers: MapLayerSpec[], fallback: PreviewWindow | null, highlight: PreviewWindow | null): PreviewWindow {
+  let west = Infinity
+  let south = Infinity
+  let east = -Infinity
+  let north = -Infinity
+  const include = (b: PreviewWindow | null) => {
+    if (!b) return
+    if (Number.isFinite(b.west)) west = Math.min(west, b.west)
+    if (Number.isFinite(b.south)) south = Math.min(south, b.south)
+    if (Number.isFinite(b.east)) east = Math.max(east, b.east)
+    if (Number.isFinite(b.north)) north = Math.max(north, b.north)
+  }
+  include(fallback)
+  for (const layer of layers) if (layer.visible) include(layer.bounds)
+  include(highlight)
+  if (!Number.isFinite(west) || !Number.isFinite(east)) return { west: 0, south: 0, east: 100, north: 100 }
+  if (east <= west) { west -= 1; east += 1 }
+  if (north <= south) { south -= 1; north += 1 }
+  return { west, south, east, north }
+}
 
-  useEffect(() => {
-    const node = canvas.current
-    const ctx = node?.getContext('2d')
-    if (!node || !ctx || !result.bbox) return
-    const box = result.bbox
-    const other = comparison?.bbox ?? box
-    const minX = Math.min(box[0] ?? 0, other[0] ?? 0), minY = Math.min(box[1] ?? 0, other[1] ?? 0)
-    const maxX = Math.max(box[2] ?? 0, other[2] ?? 0), maxY = Math.max(box[3] ?? 0, other[3] ?? 0)
-    function draw() {
-      if (!node || !ctx) return
-      const width = node.clientWidth
-      const dpr = window.devicePixelRatio || 1
-      const zoom = Math.min(Math.max(1, width - 36) / Math.max(maxX - minX, 1e-12), (height - 36) / Math.max(maxY - minY, 1e-12)) * scale
-      const x = (value: number) => width / 2 + offset[0] + (value - (minX + maxX) / 2) * zoom
-      const y = (value: number) => height / 2 + offset[1] - (value - (minY + maxY) / 2) * zoom
-      node.width = Math.ceil(width * dpr)
-      node.height = Math.ceil(height * dpr)
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
-      drawing.current = []
-      for (const [index, file] of (comparison ? [result, comparison] : [result]).entries()) {
-        for (const layer of file.map?.layers ?? []) {
-          if (hidden.includes(`${index}:${layer.name}`)) continue
-          const color = colorFor(index)
-          for (const feature of layer.features) {
-            for (const shape of feature.shapes) {
-              const path = new Path2D()
-              for (const segment of shape.paths) {
-                for (const [i, point] of segment.entries()) {
-                  const px = x(point[0] ?? 0), py = y(point[1] ?? 0)
-                  if (shape.kind === 'point') {
-                    path.moveTo(px + 4, py)
-                    path.arc(px, py, 4, 0, Math.PI * 2)
-                  } else if (i === 0) path.moveTo(px, py)
-                  else path.lineTo(px, py)
-                }
-                if (shape.kind === 'polygon') path.closePath()
-              }
-              ctx.strokeStyle = color
-              ctx.lineWidth = 2
-              if (shape.kind !== 'line') {
-                ctx.fillStyle = shape.kind === 'polygon' ? color + '45' : color
-                ctx.fill(path, 'evenodd')
-              }
-              ctx.stroke(path)
-              drawing.current.push({ path, polygon: shape.kind === 'polygon', feature })
-            }
-          }
+interface ViewportTransform {
+  width: number
+  height: number
+  zoom: number
+  baseZoom: number
+  centerX: number
+  centerY: number
+  toScreenX: (wx: number) => number
+  toScreenY: (wy: number) => number
+  toWorldX: (sx: number) => number
+  toWorldY: (sy: number) => number
+}
+
+function computeTransform(
+  width: number,
+  height: number,
+  bounds: PreviewWindow,
+  scale: number,
+  offset: [number, number],
+): ViewportTransform {
+  const pad = 42
+  const spanX = Math.max(bounds.east - bounds.west, 1e-9)
+  const spanY = Math.max(bounds.north - bounds.south, 1e-9)
+  const baseZoom = Math.min(Math.max(1, width - pad * 2) / spanX, Math.max(1, height - pad * 2) / spanY)
+  const zoom = baseZoom * scale
+  const centerX = (bounds.west + bounds.east) / 2
+  const centerY = (bounds.south + bounds.north) / 2
+  const toScreenX = (wx: number) => width / 2 + offset[0] + (wx - centerX) * zoom
+  const toScreenY = (wy: number) => height / 2 + offset[1] - (wy - centerY) * zoom
+  const toWorldX = (sx: number) => centerX + (sx - width / 2 - offset[0]) / zoom
+  const toWorldY = (sy: number) => centerY - (sy - height / 2 - offset[1]) / zoom
+  return { width, height, zoom, baseZoom, centerX, centerY, toScreenX, toScreenY, toWorldX, toWorldY }
+}
+
+function drawGraticule(ctx: CanvasRenderingContext2D, tf: ViewportTransform, geographic: boolean) {
+  const worldLeft = tf.toWorldX(0)
+  const worldRight = tf.toWorldX(tf.width)
+  const worldTop = tf.toWorldY(0)
+  const worldBottom = tf.toWorldY(tf.height)
+  const step = niceStep(95 / tf.zoom)
+  const startX = Math.ceil(worldLeft / step) * step
+  const startY = Math.ceil(worldBottom / step) * step
+
+  ctx.save()
+  ctx.strokeStyle = 'rgba(15, 23, 42, 0.085)'
+  ctx.lineWidth = 1
+  ctx.fillStyle = 'rgba(15, 23, 42, 0.56)'
+  ctx.font = '10px ui-monospace, SFMono-Regular, monospace'
+
+  let guard = 0
+  for (let gx = startX; gx <= worldRight && guard < 40; gx += step, guard++) {
+    const sx = tf.toScreenX(gx)
+    ctx.beginPath()
+    ctx.moveTo(sx, 0)
+    ctx.lineTo(sx, tf.height)
+    ctx.stroke()
+    const label = geographic ? `${gx.toFixed(3)}°` : `${Math.round(gx).toLocaleString('en-US')}`
+    ctx.fillText(label, sx + 3, 12)
+  }
+  guard = 0
+  for (let gy = startY; gy <= worldTop && guard < 40; gy += step, guard++) {
+    const sy = tf.toScreenY(gy)
+    ctx.beginPath()
+    ctx.moveTo(0, sy)
+    ctx.lineTo(tf.width, sy)
+    ctx.stroke()
+    const label = geographic ? `${gy.toFixed(3)}°` : `${Math.round(gy).toLocaleString('en-US')}`
+    if (sy > 22 && sy < tf.height - 26) ctx.fillText(label, 6, sy - 3)
+  }
+  ctx.restore()
+}
+
+function buildFeaturePath(feature: MapFeature, tf: ViewportTransform): { path: Path2D; kind: 'point' | 'line' | 'polygon' }[] {
+  const out: { path: Path2D; kind: 'point' | 'line' | 'polygon' }[] = []
+  for (const shape of feature.shapes) {
+    const path = new Path2D()
+    for (const segment of shape.paths) {
+      for (let i = 0; i < segment.length; i++) {
+        const pt = segment[i]
+        const px = tf.toScreenX(pt?.[0] ?? 0)
+        const py = tf.toScreenY(pt?.[1] ?? 0)
+        if (shape.kind === 'point') {
+          path.moveTo(px + 4.5, py)
+          path.arc(px, py, 4.5, 0, Math.PI * 2)
+        } else if (i === 0) {
+          path.moveTo(px, py)
+        } else {
+          path.lineTo(px, py)
         }
       }
+      if (shape.kind === 'polygon') path.closePath()
     }
-    const observer = new ResizeObserver(draw)
-    observer.observe(node)
-    draw()
-    return () => observer.disconnect()
-  }, [result, comparison, scale, offset, hidden])
+    out.push({ path, kind: shape.kind })
+  }
+  return out
+}
 
-  const move = (event: PointerEvent<HTMLCanvasElement>) => {
-    const current = drag.current
+function drawLayer(
+  ctx: CanvasRenderingContext2D,
+  layer: MapLayerSpec,
+  tf: ViewportTransform,
+  drawings: Drawing[] | null,
+  clipRect?: { x: number; w: number },
+) {
+  if (!layer.visible) return
+  ctx.save()
+  if (clipRect) {
+    ctx.beginPath()
+    ctx.rect(clipRect.x, 0, clipRect.w, tf.height)
+    ctx.clip()
+  }
+  const alpha = Math.max(0.05, Math.min(1, layer.opacity))
+  for (let i = 0; i < layer.features.length; i++) {
+    const feature = layer.features[i]
+    if (!feature) continue
+    const color = featureColor(feature, i, layer.palette)
+    for (const item of buildFeaturePath(feature, tf)) {
+      ctx.strokeStyle = hexAlpha(color, alpha)
+      ctx.lineWidth = item.kind === 'point' ? 1.75 : 2
+      if (item.kind !== 'line') {
+        ctx.fillStyle = hexAlpha(color, item.kind === 'polygon' ? alpha * 0.28 : alpha * 0.85)
+        ctx.fill(item.path, 'evenodd')
+      }
+      ctx.stroke(item.path)
+      drawings?.push({ path: item.path, polygon: item.kind === 'polygon', feature })
+    }
+  }
+  ctx.restore()
+}
+
+function drawHighlightedFeature(ctx: CanvasRenderingContext2D, feature: MapFeature, tf: ViewportTransform) {
+  ctx.save()
+  for (const item of buildFeaturePath(feature, tf)) {
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.95)'
+    ctx.lineWidth = item.kind === 'point' ? 6 : 6.5
+    ctx.stroke(item.path)
+    ctx.strokeStyle = '#d97706'
+    ctx.lineWidth = item.kind === 'point' ? 3 : 3.5
+    if (item.kind !== 'line') {
+      ctx.fillStyle = item.kind === 'polygon' ? 'rgba(245, 158, 11, 0.38)' : '#f59e0b'
+      ctx.fill(item.path, 'evenodd')
+    }
+    ctx.stroke(item.path)
+  }
+  ctx.restore()
+}
+
+export interface MapViewProps {
+  crs: string
+  layers: MapLayerSpec[]
+  baseBounds: PreviewWindow | null
+  selectedFid: string | null
+  highlightedFeature: MapFeature | null
+  highlightedBounds: PreviewWindow | null
+  focusBounds: PreviewWindow | null
+  focusNonce: number
+  compareMode: CompareMode
+  swipePos: number
+  onSwipePosChange?: (pos: number) => void
+  onSelectFeature?: (feature: MapFeature | null) => void
+  onLoadWindow?: (window: PreviewWindow) => void
+  onResetExtent?: () => void
+  t: (key: GisKey) => string
+}
+
+export function MapView({
+  crs,
+  layers,
+  baseBounds,
+  selectedFid,
+  highlightedFeature,
+  highlightedBounds,
+  focusBounds,
+  focusNonce,
+  compareMode,
+  swipePos,
+  onSwipePosChange,
+  onSelectFeature,
+  onLoadWindow,
+  onResetExtent,
+  t,
+}: MapViewProps) {
+  const wrapRef = useRef<HTMLDivElement>(null)
+  const canvasRef = useRef<HTMLCanvasElement>(null)
+  const secondaryCanvasRef = useRef<HTMLCanvasElement>(null)
+  const dragRef = useRef<Drag | null>(null)
+  const swipeDraggingRef = useRef(false)
+  const drawingRef = useRef<Drawing[]>([])
+
+  const [size, setSize] = useState<[number, number]>([480, 360])
+  const [scale, setScale] = useState(1)
+  const [offset, setOffset] = useState<[number, number]>([0, 0])
+  const [cursor, setCursor] = useState<[number, number] | null>(null)
+
+  const geographic = isGeographicCrs(crs)
+  const worldBounds = useMemo(() => mergeBounds(layers, baseBounds, highlightedBounds), [layers, baseBounds, highlightedBounds])
+
+  // Adaptive ResizeObserver (no fixed 280px height)
+  useEffect(() => {
+    const el = wrapRef.current
+    if (!el) return
+    const update = () => {
+      const rect = el.getBoundingClientRect()
+      if (rect.width > 0 && rect.height > 0) {
+        setSize([Math.round(rect.width), Math.round(rect.height)])
+      }
+    }
+    const observer = new ResizeObserver(update)
+    observer.observe(el)
+    update()
+    return () => observer.disconnect()
+  }, [])
+
+  // Zoom & center smoothly onto a specific FID's bounds when focusNonce increments
+  useEffect(() => {
+    if (!focusBounds || focusNonce === 0) return
+    const [w, h] = size
+    const tfBase = computeTransform(w, h, worldBounds, 1, [0, 0])
+    const fSpanX = Math.max(focusBounds.east - focusBounds.west, (worldBounds.east - worldBounds.west) * 0.04, 1e-6)
+    const fSpanY = Math.max(focusBounds.north - focusBounds.south, (worldBounds.north - worldBounds.south) * 0.04, 1e-6)
+    const targetZoom = Math.min((w * 0.62) / fSpanX, (h * 0.62) / fSpanY)
+    const nextScale = Math.max(0.5, Math.min(64, targetZoom / tfBase.baseZoom))
+    const actualZoom = tfBase.baseZoom * nextScale
+    const fx = (focusBounds.west + focusBounds.east) / 2
+    const fy = (focusBounds.south + focusBounds.north) / 2
+    setScale(nextScale)
+    setOffset([-(fx - tfBase.centerX) * actualZoom, (fy - tfBase.centerY) * actualZoom])
+  }, [focusBounds, focusNonce, size, worldBounds])
+
+  const activeHighlight = useMemo(() => {
+    if (highlightedFeature) return highlightedFeature
+    if (!selectedFid) return null
+    for (const layer of layers) {
+      const found = layer.features.find(f => f.id === selectedFid)
+      if (found) return found
+    }
+    return null
+  }, [highlightedFeature, selectedFid, layers])
+
+  const hasComparison = layers.length >= 2
+  const effectiveCompareMode: CompareMode = hasComparison ? compareMode : 'overlay'
+
+  // Draw primary canvas (and side-by-side secondary canvas when active)
+  useEffect(() => {
+    const primary = canvasRef.current
+    const ctx = primary?.getContext('2d')
+    if (!primary || !ctx) return
+    const dpr = window.devicePixelRatio || 1
+    const drawWidth = Math.max(1, primary.clientWidth || size[0])
+    const drawHeight = Math.max(1, primary.clientHeight || size[1])
+    primary.width = Math.ceil(drawWidth * dpr)
+    primary.height = Math.ceil(drawHeight * dpr)
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
+    ctx.fillStyle = '#eef4f7'
+    ctx.fillRect(0, 0, drawWidth, drawHeight)
+
+    const tf = computeTransform(drawWidth, drawHeight, worldBounds, scale, offset)
+    drawGraticule(ctx, tf, geographic)
+    drawingRef.current = []
+
+    if (effectiveCompareMode === 'swipe' && layers.length >= 2) {
+      const splitX = Math.round((drawWidth * swipePos) / 100)
+      const [first, second, ...rest] = layers
+      if (first) drawLayer(ctx, first, tf, drawingRef.current, { x: 0, w: splitX })
+      if (second) drawLayer(ctx, second, tf, drawingRef.current, { x: splitX, w: drawWidth - splitX })
+      for (const extra of rest) drawLayer(ctx, extra, tf, drawingRef.current)
+    } else if (effectiveCompareMode === 'side-by-side' && layers.length >= 2) {
+      const first = layers[0]
+      if (first) drawLayer(ctx, first, tf, drawingRef.current)
+      const secondary = secondaryCanvasRef.current
+      const sctx = secondary?.getContext('2d')
+      if (secondary && sctx) {
+        const sw = Math.max(1, secondary.clientWidth || Math.floor(size[0] / 2))
+        const sh = Math.max(1, secondary.clientHeight || size[1])
+        secondary.width = Math.ceil(sw * dpr)
+        secondary.height = Math.ceil(sh * dpr)
+        sctx.setTransform(dpr, 0, 0, dpr, 0, 0)
+        sctx.fillStyle = '#eef4f7'
+        sctx.fillRect(0, 0, sw, sh)
+        const stf = computeTransform(sw, sh, worldBounds, scale, offset)
+        drawGraticule(sctx, stf, geographic)
+        for (let i = 1; i < layers.length; i++) {
+          const layer = layers[i]
+          if (layer) drawLayer(sctx, layer, stf, null)
+        }
+        if (activeHighlight) drawHighlightedFeature(sctx, activeHighlight, stf)
+      }
+    } else {
+      for (const layer of layers) drawLayer(ctx, layer, tf, drawingRef.current)
+    }
+
+    if (activeHighlight) drawHighlightedFeature(ctx, activeHighlight, tf)
+  }, [layers, worldBounds, scale, offset, size, geographic, activeHighlight, effectiveCompareMode, swipePos])
+
+  // Dynamic scale bar metric calculation
+  const scaleBar = useMemo(() => {
+    const tf = computeTransform(size[0], size[1], worldBounds, scale, offset)
+    const targetPx = 92
+    const rawUnits = targetPx / tf.zoom
+    const nice = niceStep(rawUnits)
+    const px = Math.max(28, Math.min(140, Math.round(nice * tf.zoom)))
+    const label = geographic ? `${nice < 0.01 ? nice.toFixed(4) : nice.toFixed(2)}°` : formatMetricDistance(nice)
+    return { px, label }
+  }, [size, worldBounds, scale, offset, geographic])
+
+  const handlePointerMove = useCallback((event: PointerEvent<HTMLCanvasElement>) => {
+    const node = event.currentTarget
+    const rect = node.getBoundingClientRect()
+    const sx = event.clientX - rect.left
+    const sy = event.clientY - rect.top
+    const tf = computeTransform(rect.width || size[0], rect.height || size[1], worldBounds, scale, offset)
+    setCursor([tf.toWorldX(sx), tf.toWorldY(sy)])
+
+    const current = dragRef.current
     if (!current) return
     const dx = event.clientX - current.x
     const dy = event.clientY - current.y
     if (!current.moved && Math.hypot(dx, dy) < 4) return
-    drag.current = { x: event.clientX, y: event.clientY, moved: true }
-    setOffset(([x, y]) => [x + dx, y + dy])
-  }
-  const select = (event: PointerEvent<HTMLCanvasElement>) => {
-    const current = drag.current
-    drag.current = null
+    dragRef.current = { x: event.clientX, y: event.clientY, moved: true }
+    setOffset(([ox, oy]) => [ox + dx, oy + dy])
+  }, [size, worldBounds, scale, offset])
+
+  const handlePointerUp = useCallback((event: PointerEvent<HTMLCanvasElement>) => {
+    const current = dragRef.current
+    dragRef.current = null
     const ctx = event.currentTarget.getContext('2d')
     if (!current || current.moved || !ctx) return
     const rect = event.currentTarget.getBoundingClientRect()
     const dpr = window.devicePixelRatio || 1
-    const x = (event.clientX - rect.left) * dpr
-    const y = (event.clientY - rect.top) * dpr
+    const px = (event.clientX - rect.left) * dpr
+    const py = (event.clientY - rect.top) * dpr
     ctx.save()
-    ctx.lineWidth = 10
-    let next: MapFeature | null = null
-    for (let i = drawing.current.length - 1; i >= 0; i--) {
-      const row = drawing.current[i]
-      if (row && (ctx.isPointInStroke(row.path, x, y) || (row.polygon && ctx.isPointInPath(row.path, x, y, 'evenodd')))) {
-        next = row.feature
+    ctx.lineWidth = 12
+    let hit: MapFeature | null = null
+    for (let i = drawingRef.current.length - 1; i >= 0; i--) {
+      const row = drawingRef.current[i]
+      if (row && (ctx.isPointInStroke(row.path, px, py) || (row.polygon && ctx.isPointInPath(row.path, px, py, 'evenodd')))) {
+        hit = row.feature
         break
       }
     }
     ctx.restore()
-    setSelected(next)
-  }
-  const loadWindow = () => {
-    const node = canvas.current
-    const bounds = result.bbox
-    if (!node || !bounds || bounds.length !== 4 || !onLoadWindow) return
-    const [minX, minY, maxX, maxY] = bounds as [number, number, number, number]
-    const width = node.clientWidth
-    const zoom = Math.min(Math.max(1, width - 36) / Math.max(maxX - minX, 1e-12),
-      (height - 36) / Math.max(maxY - minY, 1e-12)) * scale
-    const [x, y] = [(minX + maxX) / 2 - offset[0] / zoom, (minY + maxY) / 2 + offset[1] / zoom]
-    onLoadWindow({ west: x - width / 2 / zoom, east: x + width / 2 / zoom,
-      south: y - height / 2 / zoom, north: y + height / 2 / zoom })
-  }
-  return <div data-testid="gis-map" style={{ minWidth: 0, display: 'grid', gap: 8 }}>
-    <canvas aria-label={t('map')} ref={canvas} style={{ width: '100%', height, display: 'block', touchAction: 'none', background: '#edf4f7' }}
-      onPointerDown={(event) => {
-        event.currentTarget.setPointerCapture(event.pointerId)
-        drag.current = { x: event.clientX, y: event.clientY, moved: false }
-      }} onPointerMove={move} onPointerUp={select} onPointerCancel={() => { drag.current = null }} />
-    <div>
-      <button aria-label={t('zoomIn')} data-testid="gis-map-zoom-in" onClick={() => setScale(value => Math.min(32, value * 1.25))}>+</button>
-      <button aria-label={t('zoomOut')} onClick={() => setScale(value => Math.max(0.125, value / 1.25))}>−</button>
-      {onLoadWindow && <button onClick={loadWindow}>{t('loadWindow')}</button>}
+    onSelectFeature?.(hit)
+  }, [onSelectFeature])
+
+  const handleWheel = useCallback((event: WheelEvent<HTMLCanvasElement>) => {
+    event.preventDefault()
+    const factor = event.deltaY < 0 ? 1.2 : 1 / 1.2
+    const rect = event.currentTarget.getBoundingClientRect()
+    const sx = event.clientX - rect.left - rect.width / 2
+    const sy = event.clientY - rect.top - rect.height / 2
+    setScale((prev) => {
+      const next = Math.max(0.2, Math.min(64, prev * factor))
+      const ratio = next / prev
+      setOffset(([ox, oy]) => [sx - (sx - ox) * ratio, sy - (sy - oy) * ratio])
+      return next
+    })
+  }, [])
+
+  const resetView = useCallback(() => {
+    setScale(1)
+    setOffset([0, 0])
+    onResetExtent?.()
+  }, [onResetExtent])
+
+  const emitVisibleWindow = useCallback(() => {
+    const node = canvasRef.current
+    if (!node || !onLoadWindow) return
+    const w = node.clientWidth || size[0]
+    const h = node.clientHeight || size[1]
+    const tf = computeTransform(w, h, worldBounds, scale, offset)
+    onLoadWindow({
+      west: tf.toWorldX(0),
+      east: tf.toWorldX(w),
+      south: tf.toWorldY(h),
+      north: tf.toWorldY(0),
+    })
+  }, [onLoadWindow, size, worldBounds, scale, offset])
+
+  const updateSwipeFromClientX = useCallback((clientX: number) => {
+    const el = wrapRef.current
+    if (!el || !onSwipePosChange) return
+    const rect = el.getBoundingClientRect()
+    if (rect.width <= 0) return
+    const pct = Math.round(((clientX - rect.left) / rect.width) * 100)
+    onSwipePosChange(Math.max(5, Math.min(95, pct)))
+  }, [onSwipePosChange])
+
+  const coordText = cursor
+    ? geographic
+      ? `Lon ${formatCoord(cursor[0], true)} · Lat ${formatCoord(cursor[1], true)}`
+      : `E ${formatCoord(cursor[0], false)} m · N ${formatCoord(cursor[1], false)} m`
+    : crs || t('unknownCount')
+
+  return (
+    <div data-testid="gis-map" style={{ display: 'grid', gap: 8, minWidth: 0 }}>
+      {effectiveCompareMode === 'side-by-side' ? (
+        <div ref={wrapRef} className={css.sideBySideGrid} data-testid="gis-map-side-by-side">
+          <div className={css.sideBySidePanel}>
+            <span className={css.sideBySideLabel}>{layers[0]?.label ?? 'A'}</span>
+            <div className={css.mapStageWrap}>
+              <canvas
+                ref={canvasRef}
+                aria-label={t('map')}
+                className={css.mapCanvas}
+                onPointerDown={(e) => {
+                  e.currentTarget.setPointerCapture(e.pointerId)
+                  dragRef.current = { x: e.clientX, y: e.clientY, moved: false }
+                }}
+                onPointerMove={handlePointerMove}
+                onPointerUp={handlePointerUp}
+                onPointerLeave={() => setCursor(null)}
+                onPointerCancel={() => { dragRef.current = null }}
+                onWheel={handleWheel}
+              />
+              <div className={css.mapHudBottomLeft} data-testid="gis-cursor-coords">{coordText}</div>
+              <div className={css.mapScaleBar} data-testid="gis-scale-bar">
+                <span>{scaleBar.label}</span>
+                <div className={css.scaleRule} style={{ width: scaleBar.px }} />
+              </div>
+            </div>
+          </div>
+          <div className={css.sideBySidePanel}>
+            <span className={css.sideBySideLabel}>{layers[1]?.label ?? 'B'}</span>
+            <div className={css.mapStageWrap}>
+              <canvas ref={secondaryCanvasRef} aria-label={`${t('map')} (B)`} className={css.mapCanvas} />
+            </div>
+          </div>
+        </div>
+      ) : (
+        <div
+          ref={wrapRef}
+          className={css.mapStageWrap}
+          data-testid="gis-map-stage"
+          onPointerMove={(e) => { if (swipeDraggingRef.current) updateSwipeFromClientX(e.clientX) }}
+          onPointerUp={() => { swipeDraggingRef.current = false }}
+          onPointerCancel={() => { swipeDraggingRef.current = false }}
+        >
+          <canvas
+            ref={canvasRef}
+            aria-label={t('map')}
+            className={css.mapCanvas}
+            onPointerDown={(e) => {
+              e.currentTarget.setPointerCapture(e.pointerId)
+              dragRef.current = { x: e.clientX, y: e.clientY, moved: false }
+            }}
+            onPointerMove={handlePointerMove}
+            onPointerUp={handlePointerUp}
+            onPointerLeave={() => setCursor(null)}
+            onPointerCancel={() => { dragRef.current = null }}
+            onWheel={handleWheel}
+          />
+          {effectiveCompareMode === 'swipe' && (
+            <div
+              className={css.swipeDivider}
+              data-testid="gis-swipe-divider"
+              role="slider"
+              tabIndex={0}
+              aria-label={t('swipePosition')}
+              aria-valuemin={5}
+              aria-valuemax={95}
+              aria-valuenow={swipePos}
+              style={{ left: `${swipePos}%` }}
+              onPointerDown={(e) => {
+                e.stopPropagation()
+                swipeDraggingRef.current = true
+                e.currentTarget.setPointerCapture(e.pointerId)
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'ArrowLeft') onSwipePosChange?.(Math.max(5, swipePos - 5))
+                if (e.key === 'ArrowRight') onSwipePosChange?.(Math.min(95, swipePos + 5))
+              }}
+            >
+              <div className={css.swipeHandle}>↔</div>
+            </div>
+          )}
+          <div className={css.mapToolbar}>
+            <button type="button" className={`${css.btn} ${css.btnIcon}`} aria-label={t('zoomIn')} data-testid="gis-map-zoom-in"
+              onClick={() => setScale(v => Math.min(64, v * 1.35))}>+</button>
+            <button type="button" className={`${css.btn} ${css.btnIcon}`} aria-label={t('zoomOut')} data-testid="gis-map-zoom-out"
+              onClick={() => setScale(v => Math.max(0.2, v / 1.35))}>−</button>
+            <button type="button" className={css.btn} data-testid="gis-map-reset" onClick={resetView}>{t('resetView')}</button>
+            {onLoadWindow && (
+              <button type="button" className={css.btn} data-testid="gis-map-load-window" onClick={emitVisibleWindow}>{t('loadWindow')}</button>
+            )}
+          </div>
+          <div className={css.mapHudBottomLeft} data-testid="gis-cursor-coords">{coordText}</div>
+          <div className={css.mapScaleBar} data-testid="gis-scale-bar">
+            <span>{scaleBar.label}</span>
+            <div className={css.scaleRule} style={{ width: scaleBar.px }} />
+          </div>
+        </div>
+      )}
+
+      {activeHighlight && (
+        <div className={css.featureCard} data-testid="gis-map-feature" tabIndex={0}>
+          <div className={css.headerTitleRow}>
+            <strong>{t('feature')} #{activeHighlight.id}</strong>
+            <button type="button" className={css.btn} onClick={() => onSelectFeature?.(null)}>×</button>
+          </div>
+          <dl className={css.featureGrid}>
+            {Object.entries(activeHighlight.properties).map(([key, value]) => (
+              <div key={key}>
+                <dt>{key}</dt>
+                <dd>{value === null ? '—' : String(value)}</dd>
+              </div>
+            ))}
+          </dl>
+        </div>
+      )}
     </div>
-    {files.flatMap((file, index) => file.map?.layers.map((layer) => {
-      const key = `${index}:${layer.name}`
-      return <label key={key} style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-        <input data-testid="gis-map-layer-toggle" type="checkbox" checked={!hidden.includes(key)} onChange={() => {
-          setSelected(null)
-          setHidden(value => value.includes(key) ? value.filter(item => item !== key) : [...value, key])
-        }} />
-        <span aria-hidden="true" style={{ width: 8, height: 8, background: colorFor(index) }} />
-        {file.name} / {layer.name}
-      </label>
-    }) ?? [])}
-    {selected && <div data-testid="gis-map-feature" tabIndex={0}>
-      <strong>{t('feature')} {selected.id}</strong>
-      <dl>{Object.entries(selected.properties).map(([key, value]) => <div key={key}>
-        <dt>{key}</dt><dd>{value === null ? '—' : String(value)}</dd>
-      </div>)}</dl>
-    </div>}
-  </div>
+  )
 }

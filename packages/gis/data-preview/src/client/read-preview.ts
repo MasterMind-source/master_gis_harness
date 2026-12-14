@@ -8,7 +8,7 @@ export async function readWithBusyRetry<T extends { ok: true } | { ok: false; co
       const result = await read()
       if (result.ok || result.code !== 'BUSY') return result
       signal.throwIfAborted()
-      await new Promise<void>(resolve => {
+      await new Promise<void>((resolve) => {
         const finish = () => {
           clearTimeout(timer)
           signal.removeEventListener('abort', finish)
