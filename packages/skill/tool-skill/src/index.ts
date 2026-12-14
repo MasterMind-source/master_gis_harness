@@ -68,13 +68,16 @@ export interface Config {
   modelSkillAllowlist?: string[]
   /** Names eligible for explicit user invocation. Omit to honor frontmatter alone. */
   userSkillAllowlist?: string[]
+  /** Discover skills relative to the Session workspace even after a directory change. */
+  sessionWorkspaceOnly?: boolean
 }
 
 /** Validate and default the model-facing skill catalog configuration. */
 export const Config: z<Config> = z.object({
   catalogDescriptionMaxLength: z.number().default(DEFAULT_CATALOG_DESCRIPTION_MAX_LENGTH),
-  modelSkillAllowlist: z.array(z.string()),
-  userSkillAllowlist: z.array(z.string()),
+  modelSkillAllowlist: (z.array(z.string()) as z<string[] | undefined>).default(undefined),
+  userSkillAllowlist: (z.array(z.string()) as z<string[] | undefined>).default(undefined),
+  sessionWorkspaceOnly: z.boolean().default(false),
 })
 
 /**
@@ -91,6 +94,11 @@ export function apply(ctx: Context, config: Config = {}): void {
   const userNames = config.userSkillAllowlist === undefined ? undefined : new Set(config.userSkillAllowlist)
   const modelVisible = (skill: SkillSummary) =>
     (modelNames === undefined || modelNames.has(skill.name)) && isModelInvocable(skill)
+
+  const skillCwd = (agent: Agent | undefined, signal: AbortSignal) =>
+    agent === undefined || config.sessionWorkspaceOnly === true
+      ? agent?.session.header.cwd
+      : ctx.workingDirectory.ensure(agent, signal)
 
   const skillTool = defineTool({
     name: 'skill',
@@ -144,7 +152,7 @@ export function apply(ctx: Context, config: Config = {}): void {
       }
       // The agent is its own scope key, so the lookup resolves the layered
       // registry exactly as this agent's composition sees it.
-      const cwd = exec.agent === undefined ? undefined : await ctx.workingDirectory.ensure(exec.agent, exec.signal)
+      const cwd = await skillCwd(exec.agent, exec.signal)
       const lookup = { cwd, signal: exec.signal, scope: exec.agent }
       const summary = (await ctx.skills.list(lookup)).find(skill => skill.name === args.name)
       if (!summary) {
@@ -198,7 +206,7 @@ export function apply(ctx: Context, config: Config = {}): void {
     const names = invokedSkillNames(messages)
     if (names.length === 0) return decision
     signal.throwIfAborted()
-    const lookup = { cwd: await ctx.workingDirectory.ensure(agent, signal), signal, scope: agent }
+    const lookup = { cwd: await skillCwd(agent, signal), signal, scope: agent }
     const injections: UserMessage[] = []
     for (const name of names) {
       if (userNames !== undefined && !userNames.has(name)) continue
@@ -235,7 +243,7 @@ export function apply(ctx: Context, config: Config = {}): void {
     signal.throwIfAborted()
     const toolVisible = ctx.tools.get(skillTool.name, agent) === skillTool
     const snapshot = toolVisible
-      ? await ctx.skills.snapshot({ cwd: await ctx.workingDirectory.ensure(agent, signal), signal, scope: agent })
+      ? await ctx.skills.snapshot({ cwd: await skillCwd(agent, signal), signal, scope: agent })
       : { skills: [], complete: true }
     signal.throwIfAborted()
     const skills = snapshot.skills.filter(modelVisible)

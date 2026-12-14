@@ -203,8 +203,9 @@ export function parseDshArgs(argv: readonly string[], version: string, manageDes
   }
 
   try {
-    // Web compositions also accept the surface-first spelling.
-    const input = first === 'web' && argv[1] === '--profile' ? argv.slice(1) : argv
+    // The two GIS workbenches also accept the surface-first spelling.
+    const gisWorkbench = argv[2] === 'gis-core' || argv[2] === 'gis-terrain-hydro'
+    const input = first === 'web' && argv[1] === '--profile' && gisWorkbench ? argv.slice(1) : argv
     const firstInput = input[0]
     const expanded = firstInput !== undefined && !firstInput.startsWith('-') && firstInput !== 'plugin'
       ? ['--profile', ...input]

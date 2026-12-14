@@ -46,8 +46,14 @@ export function apply(ctx: Context, { workspaceRoot }: Config): void {
     if (canonicalPath !== cwd) return 'GIS tools require a canonical Session workspace.'
     const policy = ctx.sandboxPolicy.resolve({ session })
     if (policy.workspaceRoot !== session.header.cwd) return 'GIS tools require access to the Session workspace.'
-    if (policy.mode !== 'read-only' || readOnlyTools.has(execution.name)) return
     const input = execution.arguments
+    if (execution.name === 'working_directory') {
+      if (input !== null && typeof input === 'object' && 'cd' in input) {
+        return 'GIS tools use the fixed Session workspace directory.'
+      }
+      return
+    }
+    if (policy.mode !== 'read-only' || readOnlyTools.has(execution.name)) return
     if (execution.name === 'gis_ext_gdal_ogr.run' && input !== null && typeof input === 'object'
       && 'algorithm_id' in input && input.algorithm_id === 'gdal.info.raster') return
     return 'This GIS tool requires a writable Session workspace.'

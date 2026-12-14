@@ -26,10 +26,11 @@
             name: '@deepseek-ai/dsh-skill-filesystem'
             config:
               includeDefaultRoots: false
-              workspaceSkillDir: skills
+              workspaceSkillRoot: !!js process.env.GIS_WORKSPACE_ROOT ?? process.cwd()
           - id: tool-skill
             name: '@deepseek-ai/dsh-tool-skill'
             config:
+              sessionWorkspaceOnly: true
               modelSkillAllowlist:
                 - skill-geodata-intake
                 - skill-crs-and-measurements
