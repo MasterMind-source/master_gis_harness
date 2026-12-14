@@ -27,6 +27,8 @@
     }
   },
   "dependencies": {
+    "@deepseek-ai/dsh-skill-gis-bundled": "workspace:*",
+    "@deepseek-ai/dsh-gis-agent-planning": "workspace:*",
     "@deepseek-ai/dsh-agent-preset": "workspace:*",
     "@deepseek-ai/dsh-skill-filesystem": "workspace:*",
     "@deepseek-ai/dsh-tool-skill": "workspace:*",

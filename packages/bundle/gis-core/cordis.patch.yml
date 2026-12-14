@@ -41,7 +41,7 @@
                 - skill-vector-overlay-topology
                 - skill-spatiotemporal-analysis
                 - skill-scientific-claims-review
-              userSkillAllowlist:
+              userSkillAllowlist: &gisUserSkills
                 - skill-geodata-intake
                 - skill-crs-and-measurements
                 - skill-map-delivery-qc
@@ -52,6 +52,11 @@
                 - skill-scientific-claims-review
                 - skill-gis-environment-diagnosis
                 - skill-interpolation-model-choice
+          - id: skill-gis-bundled
+            name: '@deepseek-ai/dsh-skill-gis-bundled'
+            config:
+              skillsRoot: !!js process.env.GIS_SKILLS_ROOT
+              allowlist: *gisUserSkills
           - id: gis-data-workspace
             name: '@deepseek-ai/dsh-gis-data-workspace'
           - id: gis-metadata-index
@@ -199,6 +204,22 @@
       name: '@deepseek-ai/dsh-gis-agent-context'
     - id: gis-agent-tool-discovery
       name: '@deepseek-ai/dsh-gis-agent-tool-discovery'
+      config:
+        labels:
+          - name: vector.reproject
+            schemaSha256: 295441596cca4e2eaeda56f759dd18c8e23663cd9fe6a686618f3ba5c6baa19a
+            domain: vector
+            capability: reprojection
+            inputKind: geo-package
+            outputKind: geo-package
+          - name: vector.geometry.simplify
+            schemaSha256: 0e86f919f634fea528ca065c7467192a1a52df32e987f606f919ee4ffd39c2b7
+            domain: vector
+            capability: simplification
+            inputKind: geo-package
+            outputKind: geo-package
+    - id: gis-agent-planning
+      name: '@deepseek-ai/dsh-gis-agent-planning'
     - id: gis-context-bridge
       name: '@deepseek-ai/dsh-gis-context-bridge'
       config:

@@ -41,7 +41,7 @@
                 - skill-raster-nodata-masks
                 - skill-raster-fullscene-qc
                 - skill-watershed-exploration
-              userSkillAllowlist:
+              userSkillAllowlist: &gisUserSkills
                 - skill-geodata-intake
                 - skill-crs-and-measurements
                 - skill-map-delivery-qc
@@ -52,6 +52,11 @@
                 - skill-watershed-exploration
                 - skill-gis-environment-diagnosis
                 - skill-interpolation-model-choice
+          - id: skill-gis-bundled
+            name: '@deepseek-ai/dsh-skill-gis-bundled'
+            config:
+              skillsRoot: !!js process.env.GIS_SKILLS_ROOT
+              allowlist: *gisUserSkills
           - id: gis-data-workspace
             name: '@deepseek-ai/dsh-gis-data-workspace'
           - id: gis-metadata-index
@@ -231,6 +236,8 @@
       name: '@deepseek-ai/dsh-gis-agent-context'
     - id: gis-agent-tool-discovery
       name: '@deepseek-ai/dsh-gis-agent-tool-discovery'
+    - id: gis-agent-planning
+      name: '@deepseek-ai/dsh-gis-agent-planning'
     - id: gis-context-bridge
       name: '@deepseek-ai/dsh-gis-context-bridge'
       config:
