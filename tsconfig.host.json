@@ -349,6 +349,7 @@
     { "path": "./packages/gis/3d-tiles" },
     { "path": "./packages/gis/3d-scene" },
     { "path": "./packages/gis/3d-web" },
+    { "path": "./packages/gis/3d-digital-twin" },
     { "path": "./packages/gis/3d-conversion" },
     { "path": "./packages/gis/data-preview/tsconfig.host.json" },
     { "path": "./packages/experimental/action-cards" },

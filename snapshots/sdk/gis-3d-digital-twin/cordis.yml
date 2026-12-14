@@ -1,0 +1,31 @@
+[
+  {
+    "id": "session-log-deepseek",
+    "config": {
+      "enabled": false
+    }
+  },
+  {
+    "insert": [
+      {
+        "id": "gis-3d-digital-twin",
+        "name": "../../../packages/gis/3d-digital-twin/lib/index.js",
+        "required": true,
+        "config": {
+          "workspaceRoot": !<tag:yaml.org,2002:js> "process.cwd()",
+          "inputs": [
+            {
+              "mappingPath": "assets/public/mapping.json",
+              "mappingSha256": "cf2317a8c760af321673edeafb26596346dff227acdc3dab308eb36c53b59c18",
+              "observationsSha256": "b6d9323d7b7622432cc9c1952fab2ecbc4d5d3943c1288264f9fc07d192cd365",
+              "mappingVersion": "coops-2-gauges-v1",
+              "source": "https://api.tidesandcurrents.noaa.gov/api/prod/",
+              "sourceVersion": "NOAA water_level, 2024-01-15T00:00:00Z to 01:00:00Z, 9414290 and 9414750; local fixture public v1",
+              "terms": "US Government public-domain NOAA observations; derived acceptance fixture, local projection use"
+            }
+          ]
+        }
+      }
+    ]
+  }
+]
