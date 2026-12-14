@@ -381,6 +381,15 @@ importers:
       '@deepseek-ai/dsh-fs-local':
         specifier: workspace:*
         version: link:../../packages/fs/fs-local
+      '@deepseek-ai/dsh-gis-core':
+        specifier: workspace:*
+        version: link:../../packages/bundle/gis-core
+      '@deepseek-ai/dsh-gis-data-preview':
+        specifier: workspace:*
+        version: link:../../packages/gis/data-preview
+      '@deepseek-ai/dsh-gis-terrain-hydro':
+        specifier: workspace:*
+        version: link:../../packages/bundle/gis-terrain-hydro
       '@deepseek-ai/dsh-goal':
         specifier: workspace:*
         version: link:../../packages/goal/goal
@@ -2686,6 +2695,131 @@ importers:
       '@deepseek-ai/dsh-working-directory':
         specifier: workspace:*
         version: link:../../session/working-directory
+    devDependencies:
+      '@deepseek-ai/cordis':
+        specifier: workspace:~
+        version: link:../../../vendor/cordis
+
+  packages/bundle/gis-core:
+    dependencies:
+      '@deepseek-ai/dsh-agent-preset':
+        specifier: workspace:*
+        version: link:../../preset/agent-preset
+      '@deepseek-ai/dsh-gis-coordinate':
+        specifier: workspace:*
+        version: link:../../gis/coordinate
+      '@deepseek-ai/dsh-gis-data-workspace':
+        specifier: workspace:*
+        version: link:../../gis/data-workspace
+      '@deepseek-ai/dsh-gis-delivery-export':
+        specifier: workspace:*
+        version: link:../../gis/delivery-export
+      '@deepseek-ai/dsh-gis-map-compliance':
+        specifier: workspace:*
+        version: link:../../gis/map-compliance
+      '@deepseek-ai/dsh-gis-map-production':
+        specifier: workspace:*
+        version: link:../../gis/map-production
+      '@deepseek-ai/dsh-gis-metadata-index':
+        specifier: workspace:*
+        version: link:../../gis/metadata-index
+      '@deepseek-ai/dsh-gis-plugin-catalog':
+        specifier: workspace:*
+        version: link:../../gis/plugin-catalog
+      '@deepseek-ai/dsh-gis-provenance-evidence':
+        specifier: workspace:*
+        version: link:../../gis/provenance-evidence
+      '@deepseek-ai/dsh-gis-schema-clean':
+        specifier: workspace:*
+        version: link:../../gis/schema-clean
+      '@deepseek-ai/dsh-gis-vector-geometry':
+        specifier: workspace:*
+        version: link:../../gis/vector-geometry
+      '@deepseek-ai/dsh-gis-vector-overlay':
+        specifier: workspace:*
+        version: link:../../gis/vector-overlay
+      '@deepseek-ai/dsh-gis-vector-spatial-join':
+        specifier: workspace:*
+        version: link:../../gis/spatial-join
+      '@deepseek-ai/dsh-gis-vector-topology':
+        specifier: workspace:*
+        version: link:../../gis/vector-topology
+      '@deepseek-ai/dsh-gis-workbench-policy':
+        specifier: workspace:*
+        version: link:../../preset/gis-workbench-policy
+      '@deepseek-ai/dsh-skill-filesystem':
+        specifier: workspace:*
+        version: link:../../skill/skill-filesystem
+      '@deepseek-ai/dsh-tool-skill':
+        specifier: workspace:*
+        version: link:../../skill/tool-skill
+    devDependencies:
+      '@deepseek-ai/cordis':
+        specifier: workspace:~
+        version: link:../../../vendor/cordis
+
+  packages/bundle/gis-terrain-hydro:
+    dependencies:
+      '@deepseek-ai/dsh-agent-preset':
+        specifier: workspace:*
+        version: link:../../preset/agent-preset
+      '@deepseek-ai/dsh-gis-coordinate':
+        specifier: workspace:*
+        version: link:../../gis/coordinate
+      '@deepseek-ai/dsh-gis-data-workspace':
+        specifier: workspace:*
+        version: link:../../gis/data-workspace
+      '@deepseek-ai/dsh-gis-delivery-export':
+        specifier: workspace:*
+        version: link:../../gis/delivery-export
+      '@deepseek-ai/dsh-gis-ext-gdal-ogr':
+        specifier: workspace:*
+        version: link:../../gis/ext-gdal-ogr
+      '@deepseek-ai/dsh-gis-hydro-flood':
+        specifier: workspace:*
+        version: link:../../gis/hydro-flood
+      '@deepseek-ai/dsh-gis-map-compliance':
+        specifier: workspace:*
+        version: link:../../gis/map-compliance
+      '@deepseek-ai/dsh-gis-map-production':
+        specifier: workspace:*
+        version: link:../../gis/map-production
+      '@deepseek-ai/dsh-gis-metadata-index':
+        specifier: workspace:*
+        version: link:../../gis/metadata-index
+      '@deepseek-ai/dsh-gis-plugin-catalog':
+        specifier: workspace:*
+        version: link:../../gis/plugin-catalog
+      '@deepseek-ai/dsh-gis-provenance-evidence':
+        specifier: workspace:*
+        version: link:../../gis/provenance-evidence
+      '@deepseek-ai/dsh-gis-raster-io':
+        specifier: workspace:*
+        version: link:../../gis/raster-io
+      '@deepseek-ai/dsh-gis-raster-statistics':
+        specifier: workspace:*
+        version: link:../../gis/raster-statistics
+      '@deepseek-ai/dsh-gis-stat-interpolation':
+        specifier: workspace:*
+        version: link:../../gis/stat-interpolation
+      '@deepseek-ai/dsh-gis-terrain-derivatives':
+        specifier: workspace:*
+        version: link:../../gis/terrain-derivatives
+      '@deepseek-ai/dsh-gis-terrain-surface-model':
+        specifier: workspace:*
+        version: link:../../gis/terrain-surface-model
+      '@deepseek-ai/dsh-gis-terrain-visibility':
+        specifier: workspace:*
+        version: link:../../gis/terrain-visibility
+      '@deepseek-ai/dsh-gis-workbench-policy':
+        specifier: workspace:*
+        version: link:../../preset/gis-workbench-policy
+      '@deepseek-ai/dsh-skill-filesystem':
+        specifier: workspace:*
+        version: link:../../skill/skill-filesystem
+      '@deepseek-ai/dsh-tool-skill':
+        specifier: workspace:*
+        version: link:../../skill/tool-skill
     devDependencies:
       '@deepseek-ai/cordis':
         specifier: workspace:~
@@ -16787,6 +16921,18 @@ importers:
       '@types/js-yaml':
         specifier: ^4.0.9
         version: 4.0.9
+
+  packages/preset/gis-workbench-policy:
+    devDependencies:
+      '@deepseek-ai/cordis':
+        specifier: workspace:~
+        version: link:../../../vendor/cordis
+      '@deepseek-ai/dsh-sandbox-policy':
+        specifier: workspace:*
+        version: link:../../sandbox/sandbox-policy
+      '@deepseek-ai/dsh-tools':
+        specifier: workspace:*
+        version: link:../../core/tools
 
   packages/preset/persona:
     dependencies:

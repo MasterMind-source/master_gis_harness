@@ -23,16 +23,7 @@ Small GeoPackages with a declared CRS also support read-only pan, zoom, layer vi
 
 ## Configuration
 
-Mount `@deepseek-ai/dsh-gis-data-preview` through a `dsh` profile overlay after the existing local subprocess, workspace-files and Typert providers. Set required `python` to an absolute Python executable with Pillow, NumPy and GDAL/OGR available in isolated mode (`-I`), and `workspaceRoot` to an absolute, non-symlink directory containing permitted Session workspaces. The plugin refuses a different subprocess provider. The Web client module is discovered from the package manifest; file addresses come from the native Files tab.
-
-```yaml
-- name: '@deepseek-ai/dsh-gis-data-preview'
-  config:
-    python: /absolute/path/to/python3
-    workspaceRoot: /absolute/permitted/workspace
-```
-
-Use the existing `pnpm dsh web --patch /absolute/overlay.yml` launcher with the profile that owns these providers. Python native libraries must be installed by the deployment owner; this package does not install or select another GIS backend.
+Add `@deepseek-ai/dsh-gis-data-preview` to a Web profile’s bundle list. Its patch mounts the existing Typert provider and the native right-sidebar client. Both shipped GIS profiles include this bundle. Set `GIS_BACKEND_PYTHON` to an absolute Python executable with Pillow, NumPy and GDAL/OGR available in isolated mode (`-I`). Set `GIS_WORKSPACE_ROOT` to an absolute, canonical root for permitted Session workspaces. The defaults are `/usr/bin/python3` and the launch directory.
 
 ## Implementation
 

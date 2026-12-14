@@ -35,12 +35,12 @@
         "timeout",
         "prlimit",
         "qgis",
-        "flowPython",
-        "flowGdal",
-        "flowProj"
+        "grass"
       ],
       "optional": [
-        "grass",
+        "flowPython",
+        "flowGdal",
+        "flowProj",
         "pysheds"
       ]
     },
