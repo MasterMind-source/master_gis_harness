@@ -1,12 +1,15 @@
 /** Native GDAL terrain derivative tool. @module */
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-subprocess'
+import type {} from '@deepseek-ai/dsh-agent'
+import type {} from '@deepseek-ai/dsh-api-job-controller'
 import type {} from '@deepseek-ai/dsh-sandbox-policy'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import z from '@deepseek-ai/schemastery'
 import { fileURLToPath } from 'node:url'
+import { reconcileTerrainJobs, runTerrainJob, terrainRecovery } from './jobs.ts'
 import { TerrainRunner } from './runner.ts'
-import { failure, outputSchema, parameters, terrainTool } from './schema.ts'
+import { failure, outputSchema, parameters, terrainTool, type Request } from './schema.ts'
 
 export const name = 'dsh-gis-terrain-derivatives'
 export const inject = ['tools', 'subprocess', 'sandboxPolicy']
@@ -35,15 +38,25 @@ export const Config: z<Config> = z.object({
 })
 
 /** @param ctx - native tool and worker providers. @param config - backend and Session workspace policy. */
-export function apply(ctx: Context, config: Config): void {
+export async function apply(ctx: Context, config: Config): Promise<void> {
   const runner = new TerrainRunner(ctx, config, fileURLToPath(new URL('./backend.py', import.meta.url)))
+  const controllerBinding = ctx.inject(['jobs', 'jobController'], scope => scope.jobs.attachController('GIS terrain browser controller'))
+  if (ctx.get('jobs') && ctx.get('jobController')) await controllerBinding
+  const recoveryBinding = ctx.inject(['sessionProjections', 'jobs'], async (scope) => {
+    const recovery = await scope.sessionProjections.register(terrainRecovery)
+    scope.on('agent/created', ({ agent }) => {
+      try { reconcileTerrainJobs(scope.jobs, agent.session, recovery.stateOf(agent.session).interrupted) }
+      catch (error) { scope.logger.warn('Terrain job reconciliation unavailable', error) }
+    })
+  })
+  if (ctx.get('sessionProjections') && ctx.get('jobs')) await recoveryBinding
   ctx.effect(() => {
     const stop = ctx.tools.register(defineTool({
       name: terrainTool,
       description: 'Derive one slope or aspect Float32 GeoTIFF from a local metre DEM with GDAL Horn. Slope is in degrees; aspect is the downslope azimuth from grid north.',
       parameters,
       output: {
-        schema: outputSchema,
+        schema: { ...outputSchema, properties: { ...outputSchema.properties, jobId: { type: 'string' } } },
         render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }],
       },
       async execute(args, exec) {
@@ -54,7 +67,11 @@ export function apply(ctx: Context, config: Config): void {
         if (policy.mode === 'read-only' || policy.workspaceRoot !== cwd) {
           throw failure('PERMISSION', 'The Session needs write access to publish a GeoTIFF')
         }
-        return runner.execute({ tool: terrainTool, args }, cwd, exec.signal, { sessionId: session.id, callId: exec.callId })
+        const request: Request = { tool: terrainTool, args }
+        const identity = { sessionId: session.id, callId: exec.callId }
+        const jobs = ctx.get('jobs')
+        if (!jobs) return runner.execute(request, cwd, exec.signal, identity)
+        return runTerrainJob(jobs, session, exec, (signal, progress) => runner.execute(request, cwd, signal, identity, progress))
       },
     }))
     return async () => { stop(); await runner.dispose() }

@@ -231,7 +231,17 @@ path.unlink()
   const data=JSON.parse(embedded)
   assert.equal(sha(Buffer.from(data.modelBase64,'base64')),before[callArgs.model_ref])
   assert.equal(receipt.viewer.embeddedDataSha256,sha(Buffer.from(embedded)))
-  assert(html.includes("connect-src 'none'"))
+  const viewerScript=html.match(/<script>(.*?)<\/script>/su)?.[1]
+  const viewerCss=html.match(/<style>(.*?)<\/style>/su)?.[1]
+  assert(viewerScript && viewerCss)
+  const csp=html.match(/http-equiv="Content-Security-Policy" content="([^"]+)"/u)?.[1]
+  assert.equal(csp, [
+    "default-src 'none'", "connect-src 'none'", "object-src 'none'", "base-uri 'none'", "form-action 'none'",
+    "script-src 'sha256-"+createHash('sha256').update(viewerScript).digest('base64')+"'",
+    "style-src 'sha256-"+createHash('sha256').update(viewerCss).digest('base64')+"'",
+  ].join('; '))
+  assert.equal(receipt.viewer.scriptSha256,sha(Buffer.from(viewerScript)))
+  assert.equal(receipt.viewer.styleSha256,sha(Buffer.from(viewerCss)))
   assert.deepEqual(summary.counts,{primitives:1,vertices:24,triangles:12})
   assert.deepEqual(summary.frame,{id:'LOCAL:WebViewerControl',kind:'LOCAL_UNREFERENCED',unit:'m',upAxis:'Z',
     originM:[850000000,-620000000,1250000]})
@@ -246,6 +256,19 @@ path.unlink()
     const data=readFileSync(join(workspace,summary.receipt_ref,'..',file))
     assert.deepEqual(info,{bytes:data.length,sha256:sha(data)})
   }
+  const deliver=(sessionId,digest=summary.viewer_sha256)=>ctx.gisViewerDelivery.deliver(
+    sessionId,workspace,summary.viewer_ref,digest,new AbortController().signal)
+  assert.deepEqual(await deliver(current.session.id),{ok:true,html,sha256:sha(Buffer.from(html))})
+  assert.deepEqual(await deliver('another-session'),{ok:false,code:'SESSION_DENIED'})
+  assert.deepEqual(await deliver(current.session.id,'a'.repeat(64)),{ok:false,code:'REVISION_MISMATCH'})
+  const viewerPath=join(workspace,summary.viewer_ref)
+  const replacement=viewerPath+'.replacement'
+  writeFileSync(replacement,html)
+  renameSync(replacement,viewerPath)
+  assert.deepEqual(await deliver(current.session.id),{ok:false,code:'INPUT_CHANGED'})
+  writeFileSync(viewerPath,'tampered')
+  assert.deepEqual(await deliver(current.session.id),{ok:false,code:'INPUT_CHANGED'})
+  report.checks.authorizedDelivery=true
   const previous=readFileSync(join(workspace,summary.receipt_ref))
   await refuse('protect previous result','OUTPUT_CONFLICT',callArgs)
   assert(readFileSync(join(workspace,summary.receipt_ref)).equals(previous))

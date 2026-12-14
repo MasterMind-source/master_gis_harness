@@ -6,12 +6,13 @@ import { LocalSubprocessRuntime } from '@deepseek-ai/dsh-subprocess-local'
 import type {} from '@deepseek-ai/dsh-session-persistence'
 import type { WorkspaceFileScope } from '@deepseek-ai/dsh-api-workspace-files'
 import { Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
-import { isAbsolute } from 'node:path'
+import { isAbsolute, resolve } from 'node:path'
 import { readPreview } from './preview.ts'
 import { previewRunner } from './runner.ts'
+import { SnapshotCache } from './snapshots.ts'
 import { readDataset } from './progressive.ts'
 import { recordedSource } from './preview-source.ts'
-import type { DatasetPreviewRequest, DatasetPreviewResult, PreviewResult } from './types.ts'
+import type { DatasetPreviewRequest, DatasetPreviewResult, PreviewResult, PreviewSource, ViewerDeliveryResult } from './types.ts'
 export type * from './types.ts'
 /** Explicit deployment choices; no engine selection or analysis ownership. */
 export interface Config { python: string; workspaceRoot: string }
@@ -22,7 +23,68 @@ declare module '@deepseek-ai/cordis' {
 export class GisDataPreview extends TypertRemoteService {
   static inject = ['subprocess', 'workspaceFiles', 'typert']
   static Config: z<Config> = z.object({ python: z.string().required(), workspaceRoot: z.string().required() })
-  private previewing = false
+  private readonly cache = new SnapshotCache()
+  private readonly lanes = new Map<string, AbortController>()
+  private readonly waiters = new Set<() => void>()
+  private active = 0
+
+  private async bounded<T extends PreviewResult | DatasetPreviewResult>(
+    signal: AbortSignal, execute: (signal: AbortSignal) => Promise<T>, lane?: string,
+  ): Promise<T | { ok: false; code: string }> {
+    const sequence = lane ? new AbortController() : undefined
+    if (lane && sequence) {
+      this.lanes.get(lane)?.abort()
+      this.lanes.set(lane, sequence)
+    }
+    const lifetime = sequence ? AbortSignal.any([sequence.signal, signal]) : signal
+    let acquired = false
+    try {
+      while (this.active >= 4) {
+        if (this.waiters.size >= 64) return { ok: false, code: 'QUEUE_LIMIT' }
+        lifetime.throwIfAborted()
+        await new Promise<void>((resolve) => {
+          const wake = () => {
+            lifetime.removeEventListener('abort', wake)
+            this.waiters.delete(wake)
+            resolve()
+          }
+          this.waiters.add(wake)
+          lifetime.addEventListener('abort', wake, { once: true })
+        })
+      }
+      lifetime.throwIfAborted()
+      this.active++
+      acquired = true
+      const result = await execute(lifetime)
+      lifetime.throwIfAborted()
+      return result
+    } catch (error) {
+      if (lifetime.aborted) return { ok: false, code: signal.aborted ? 'CANCELLED' : 'STALE' }
+      throw error
+    } finally {
+      if (acquired) this.active--
+      if (this.active < 4) this.waiters.values().next().value?.()
+      if (lane && this.lanes.get(lane) === sequence) this.lanes.delete(lane)
+    }
+  }
+
+  private async source(sessionId: WorkspaceFileScope['sessionId'], path: string, sha256: string, signal: AbortSignal): Promise<PreviewSource> {
+    const persistence = this.ctx.get('sessionPersistence')
+    if (persistence) {
+      try {
+        const stat = await persistence.stat(sessionId)
+        if (stat && stat.sizeBytes !== undefined && stat.sizeBytes <= 4 * 1024 * 1024
+          && (stat.eventCount === undefined || stat.eventCount <= 10000)) {
+          const handle = await persistence.open(sessionId, 'read', { signal })
+          try {
+            const { events } = await handle.read(0, 10001, { signal })
+            if (events.length <= 10000) return recordedSource(events, sessionId, path, sha256)
+          } finally { await handle.close() }
+        }
+      } catch (_unavailableSource) { /* Source remains unknown. */ }
+    }
+    return { sessionId, callId: null, qc: null, recordedHash: null, verified: false }
+  }
   /** @param ctx - native Host services. @param config - absolute local runtime and workspace paths. */
   constructor(ctx: Context, private readonly options: Config) {
     super(ctx, 'gisDataPreview')
@@ -37,35 +99,16 @@ export class GisDataPreview extends TypertRemoteService {
    */
   @Remote
   async preview(workspaceFileScope: WorkspaceFileScope, path: string, signal: AbortSignal): Promise<PreviewResult> {
-    if (this.previewing) return { ok: false, code: 'BUSY' }
-    this.previewing = true
-    try {
+    return this.bounded(signal, async (lifetime) => {
       const result = await readPreview(
         previewRunner(this.ctx.subprocess, this.options.python, this.options.workspaceRoot),
-        this.options.workspaceRoot, workspaceFileScope.workspaceRoot, path, signal,
+        this.options.workspaceRoot, workspaceFileScope.workspaceRoot, path, lifetime,
       )
       if (result.ok) {
-        result.value.source = { sessionId: workspaceFileScope.sessionId, callId: null, qc: null }
-        const persistence = this.ctx.get('sessionPersistence')
-        // Missing/oversized source identity never invents a call identity or prevents viewing a safe file.
-        if (persistence) {
-          try {
-            const stat = await persistence.stat(workspaceFileScope.sessionId)
-            if (stat && stat.sizeBytes !== undefined && stat.sizeBytes <= 4 * 1024 * 1024
-              && (stat.eventCount === undefined || stat.eventCount <= 10000)) {
-              const handle = await persistence.open(workspaceFileScope.sessionId, 'read', { signal })
-              try {
-                const { events } = await handle.read(0, 10001, { signal })
-                if (events.length <= 10000) {
-                  result.value.source = recordedSource(events, workspaceFileScope.sessionId, result.value.path, result.value.sha256)
-                }
-              } finally { await handle.close() }
-            }
-          } catch (_unavailableSource) { /* Unavailable source identity stays explicitly unknown. */ }
-        }
+        result.value.source = await this.source(workspaceFileScope.sessionId, result.value.path, result.value.sha256, lifetime)
       }
       return result
-    } finally { this.previewing = false }
+    })
   }
 
   /**
@@ -78,12 +121,27 @@ export class GisDataPreview extends TypertRemoteService {
   @Remote
   async inspect(workspaceFileScope: WorkspaceFileScope, path: string, request: DatasetPreviewRequest,
     signal: AbortSignal): Promise<DatasetPreviewResult> {
-    if (this.previewing) return { ok: false, code: 'BUSY' }
-    this.previewing = true
-    try {
-      return await readDataset(previewRunner(this.ctx.subprocess, this.options.python, this.options.workspaceRoot),
-        this.options.workspaceRoot, workspaceFileScope.workspaceRoot, path, request, signal)
-    } finally { this.previewing = false }
+    const lane = request && typeof request === 'object' && 'requestId' in request && typeof request.requestId === 'string'
+      && typeof path === 'string' && path.length <= 4096
+      ? JSON.stringify([workspaceFileScope.sessionId, resolve(workspaceFileScope.workspaceRoot, path), request.kind,
+        'layer' in request ? request.layer : null])
+      : undefined
+    return this.bounded(signal, lifetime => readDataset(
+      previewRunner(this.ctx.subprocess, this.options.python, this.options.workspaceRoot),
+      this.options.workspaceRoot, workspaceFileScope.workspaceRoot, path, request, lifetime, this.cache,
+      (full, sha256) => this.source(workspaceFileScope.sessionId, full, sha256, lifetime),
+    ), lane)
+  }
+  /** Read the exact HTML granted by 3D preparation to this authenticated Session. */
+  @Remote
+  async viewer3d(workspaceFileScope: WorkspaceFileScope, artifactRef: string, expectedSha256: string,
+    signal: AbortSignal): Promise<ViewerDeliveryResult> {
+    const delivery = this.ctx.get('gisViewerDelivery') as {
+      deliver(sessionId: string, workspaceRoot: string, artifactRef: string, expectedSha256: string,
+        signal: AbortSignal): Promise<ViewerDeliveryResult>
+    } | undefined
+    if (!delivery) return { ok: false, code: 'PATH_DENIED' }
+    return delivery.deliver(workspaceFileScope.sessionId, workspaceFileScope.workspaceRoot, artifactRef, expectedSha256, signal)
   }
 }
 export default GisDataPreview

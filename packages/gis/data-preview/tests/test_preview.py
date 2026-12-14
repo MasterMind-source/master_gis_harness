@@ -62,6 +62,35 @@ def test_preview(tmp_path):
             layer.CommitTransaction()
         ds = None
 
+    for name, epsg in [("projected.gpkg", 26918), ("unreferenced.gpkg", None)]:
+        ds = ogr.GetDriverByName("GPKG").CreateDataSource(str(root / name))
+        srs = osr.SpatialReference() if epsg else None
+        if srs:
+            srs.ImportFromEPSG(epsg)
+        layer = ds.CreateLayer("points", srs, ogr.wkbPoint)
+        layer.CreateField(ogr.FieldDefn("index", ogr.OFTInteger))
+        layer.StartTransaction()
+        for i in range(250):
+            f = ogr.Feature(layer.GetLayerDefn())
+            f.SetFID(i + 1)
+            f.SetField("index", i)
+            point = ogr.Geometry(ogr.wkbPoint)
+            point.AddPoint_2D(500000 + i, 4400000)
+            f.SetGeometry(point)
+            layer.CreateFeature(f)
+        layer.CommitTransaction()
+        ds = None
+    ds = gdal.GetDriverByName("GTiff").Create(str(root / "rgb.tif"), 8, 8, 3, gdal.GDT_Byte)
+    srs = osr.SpatialReference()
+    srs.ImportFromEPSG(26918)
+    ds.SetSpatialRef(srs)
+    ds.SetGeoTransform([500000, 10, 0, 4400000, 0, -10])
+    for i in range(1, 4):
+        values = (np.arange(64, dtype=np.uint8).reshape(8, 8) * i)
+        ds.GetRasterBand(i).WriteArray(values)
+        ds.GetRasterBand(i).SetNoDataValue(0)
+    ds = None
+
     source = gdal.OpenEx(str(root / "tiny.gpkg"), gdal.OF_VECTOR)
     for driver, suffix in [("GeoJSON", "geojson"), ("FlatGeobuf", "fgb")]:
         product = gdal.VectorTranslate(str(root / ("tiny." + suffix)), source, format=driver)

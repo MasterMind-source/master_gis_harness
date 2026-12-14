@@ -8,6 +8,11 @@
     "src"
   ],
   "references": [
+    { "path": "../../api/job-controller/tsconfig.host.json" },
+    { "path": "../../core/agent" },
+    { "path": "../../core/session" },
+    { "path": "../../jobs/jobs" },
+    { "path": "../../session/session-projection" },
     {
       "path": "../../../vendor/cordis"
     },
