@@ -56,6 +56,15 @@ test('packaged catalog is independent, paginated, current and scoped', async t =
   assert.equal(rows.length,108)
   assert.equal(new Set(ids).size,108)
   assert.deepEqual(ids,[...ids].sort())
+  for (const [id, tool] of [
+    ['gis-vector-geometry', 'vector.buffer'],
+    ['gis-rs-spectral', 'raster.spectral_index'],
+    ['gis-3d-conversion', 'three_d.convert_surface'],
+    ['gis-3d-web', 'three_d.web.prepare_viewer'],
+  ]) {
+    const row = rows.find(row => row.id === id)
+    assert.ok(row?.tools.some(entry => entry.name === tool), tool)
+  }
   assert.equal(last.nextCursor,null)
   assert.equal(first.snapshotId,last.snapshotId)
   assert.equal((await service.getCatalogEntry('gis-plugin-catalog')).runtime.loader,'active')

@@ -61,3 +61,5 @@ The Tool adds a declaration when this optional bundle is enabled. Queries do not
 ### Dev Note
 
 Run the task-owned native gate from the checkout root with `python3 -B -m pytest -p no:cacheprovider -q packages/gis/provenance-evidence/tests/test_gate.py`. Set `GIS_PROVENANCE_EVIDENCE` to a task-owned output directory. The host defaults to this checkout and can be overridden by `GIS_PROVENANCE_HOST`. Set `GIS_BACKEND_PYTHON` if the pytest interpreter lacks GDAL/OGR. The gate uses installed native TypeScript/tsdown tools, packs the plugin, boots an isolated native profile and records fresh schema-clean producer results. See [DEVELOPMENT_REPORT.md](DEVELOPMENT_REPORT.md) for historical execution scope, hashes and cleanup.
+
+Recorded `map.produce` calls contribute their hash-bound visual style and raster inputs and their PNG output. Legacy layout and style receipts remain supported.

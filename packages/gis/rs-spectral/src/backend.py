@@ -73,7 +73,6 @@ def open_grid(gdal, osr, path):
 
 DENOMINATOR_MINIMUM = 1e-6
 ROW_BLOCK = 128
-OUTPUT = '/output/ndwi.tif'
 
 
 def source_band(gdal, source, index, role):
@@ -107,24 +106,26 @@ def stripe(gdal, np, band, width, row, height):
     return values,valid,counts
 
 
-def index_rows(gdal, np, green, nir, width, row, height):
-    g,green_valid,green_counts = stripe(gdal,np,green,width,row,height)
+def index_rows(gdal, np, visible, nir, ndvi, width, row, height):
+    v,visible_valid,visible_counts = stripe(gdal,np,visible,width,row,height)
     n,nir_valid,nir_counts = stripe(gdal,np,nir,width,row,height)
-    paired = green_valid & nir_valid
+    paired = visible_valid & nir_valid
     # Only evaluate finite, unmasked pairs, including any valid signed reflectance.
-    denominators = g[paired] + n[paired]
-    usable = np.abs(denominators) > DENOMINATOR_MINIMUM
-    selected = (g[paired][usable] - n[paired][usable]) / denominators[usable]
+    denominators = v[paired] + n[paired]
+    absolute = np.abs(denominators)
+    usable = absolute >= DENOMINATOR_MINIMUM if ndvi else absolute > DENOMINATOR_MINIMUM
+    difference = n[paired] - v[paired] if ndvi else v[paired] - n[paired]
+    selected = difference[usable] / denominators[usable]
     paired_output = np.full(denominators.shape,np.nan,dtype=np.float32)
     paired_output[usable] = selected.astype(np.float32)
     finite = paired_output[usable]
     require(np.isfinite(finite).all(), 'OUTPUT_QC_FAILED')
-    values = np.full(g.shape,np.nan,dtype=np.float32)
+    values = np.full(v.shape,np.nan,dtype=np.float32)
     values[paired] = paired_output
     counts = dict(invalidInput=values.size-denominators.size, nearZeroDenominator=denominators.size-finite.size,
                   valid=finite.size, outsideNominal=np.count_nonzero((finite < -1) | (finite > 1)))
     extremes = (float(finite.min()),float(finite.max())) if finite.size else (None,None)
-    return values,counts,(green_counts,nir_counts),extremes
+    return values,counts,(visible_counts,nir_counts),extremes
 
 
 def add_counts(total,counts):
@@ -135,40 +136,44 @@ def add_counts(total,counts):
 def compute(gdal, osr, np, request):
     source,crs,grid = open_grid(gdal,osr,Path('/input/reflectance.tif'))
     width,height = grid['dimensions']
-    green,nir = [source_band(gdal,source,request['bandMap'][role],role) for role in ('green','nir')]
-    output_counts,green_counts,nir_counts = {},{},{}
+    ndvi = request.get('index') == 'ndvi'
+    index_name = 'ndvi' if ndvi else 'NDWI_MCFEETERS'
+    visible_role = 'red' if ndvi else 'green'
+    output = '/output/ndvi.tif' if ndvi else '/output/ndwi.tif'
+    visible,nir = [source_band(gdal,source,request['bandMap'][role],role) for role in (visible_role,'nir')]
+    output_counts,visible_counts,nir_counts = {},{},{}
     minimum = maximum = None
     options = ['TILED=YES','COMPRESS=DEFLATE','PREDICTOR=3','NUM_THREADS=1','BIGTIFF=NO']
-    with gdal.GetDriverByName('GTiff').Create(OUTPUT,width,height,1,gdal.GDT_Float32,options=options) as out:
+    with gdal.GetDriverByName('GTiff').Create(output,width,height,1,gdal.GDT_Float32,options=options) as out:
         out.SetGeoTransform(grid['geotransform'])
         out.SetSpatialRef(crs)
         out.SetMetadataItem('AREA_OR_POINT',grid['pixelRegistration'])
         band = out.GetRasterBand(1)
-        band.SetDescription('NDWI_MCFEETERS')
+        band.SetDescription(index_name)
         band.SetUnitType('1')
         band.SetNoDataValue(float('nan'))
         for row in range(0,height,ROW_BLOCK):
-            values,counts,input_counts,(low,high) = index_rows(gdal,np,green,nir,width,row,min(ROW_BLOCK,height-row))
+            values,counts,input_counts,(low,high) = index_rows(gdal,np,visible,nir,ndvi,width,row,min(ROW_BLOCK,height-row))
             add_counts(output_counts,counts)
-            for total,new_counts in zip((green_counts,nir_counts),input_counts,strict=True):
+            for total,new_counts in zip((visible_counts,nir_counts),input_counts,strict=True):
                 add_counts(total,new_counts)
             if low is not None:
                 minimum = low if minimum is None else min(minimum,low)
                 maximum = high if maximum is None else max(maximum,high)
             band.WriteArray(values,0,row)
-    verified,vcrs,vgrid = open_grid(gdal,osr,Path(OUTPUT))
+    verified,vcrs,vgrid = open_grid(gdal,osr,Path(output))
     require(vcrs.IsSame(crs) and verified.RasterCount == 1 and
             all(vgrid[key]==grid[key] for key in ('dimensions','geotransform','pixelRegistration')), 'OUTPUT_QC_FAILED')
     band = verified.GetRasterBand(1)
     marker = band.GetNoDataValue()
     require(band.DataType==gdal.GDT_Float32 and marker is not None and math.isnan(marker)
-            and band.GetDescription()=='NDWI_MCFEETERS' and band.GetUnitType()=='1', 'OUTPUT_QC_FAILED')
+            and band.GetDescription()==index_name and band.GetUnitType()=='1', 'OUTPUT_QC_FAILED')
     for row in range(0,height,ROW_BLOCK):
         size = min(ROW_BLOCK,height-row)
-        expect,*_ = index_rows(gdal,np,green,nir,width,row,size)
+        expect,*_ = index_rows(gdal,np,visible,nir,ndvi,width,row,size)
         require(np.array_equal(band.ReadAsArray(0,row,width,size),expect,equal_nan=True), 'OUTPUT_QC_FAILED')
     return dict(status='ok', **grid, pixelCount=width*height, counts=output_counts,
-                inputCounts=dict(green=green_counts,nir=nir_counts), minimum=minimum, maximum=maximum)
+                inputCounts={visible_role: visible_counts, 'nir': nir_counts}, minimum=minimum, maximum=maximum)
 
 
 def main():

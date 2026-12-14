@@ -17,7 +17,6 @@ import profile from './backend-profile.json' with { type: 'json' }
 export const name = 'gis-rs-spectral'
 export const inject = ['tools', 'sessions', 'sandboxPolicy', 'subprocess']
 const tool = 'raster.spectral_index'
-const recipe = 'gdal_mcfeeters_ndwi_v1'
 const app = dirname(fileURLToPath(import.meta.url))
 const limits = profile.limits
 const digest = /^[a-f0-9]{64}$/u
@@ -33,13 +32,13 @@ const errors = {
   BACKEND_UNAVAILABLE: 'Provide the pinned Fedora GDAL, NumPy, PROJ and CPython runtime.',
   BACKEND_FAILED: 'The isolated spectral index worker failed.',
   PATH_DENIED: 'Use the approved GeoTIFF and a writable Session runs directory.',
-  INVALID_REQUEST: 'Request NDWI_MCFEETERS with approved green and nir band indices and a new output.',
+  INVALID_REQUEST: 'Request NDWI_MCFEETERS with green and nir or ndvi with red and nir and a new output.',
   DECLARATION_INVALID: 'Use the approved versioned surface reflectance declaration for this exact GeoTIFF.',
   INPUT_CHANGED: 'Restore the approved GeoTIFF and declaration revisions.',
   INVALID_RASTER: 'Use a self-contained classic GeoTIFF.',
   UNSUPPORTED_GRID: 'Use a declared north-up projected metre grid.',
   UNIT_INVALID: 'Use physical Float32 reflectance with unit 1 and no pending scale or offset.',
-  BAND_INVALID: 'Use the exact declared green and nir roles and their supported GDAL masks.',
+  BAND_INVALID: 'Use the exact declared visible and nir roles and their supported GDAL masks.',
   BUDGET_EXCEEDED: 'Use an input within the configured byte and pixel limits.',
   OUTPUT_CONFLICT: 'Choose an unused runs directory.',
   OUTPUT_QC_FAILED: 'The index or receipt failed local readback.',
@@ -64,11 +63,13 @@ const safeDeclaration = /^assets\/(?:[a-zA-Z0-9][a-zA-Z0-9_.-]{0,79}\/){0,5}[a-z
 const safeRun = /^runs\/[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/u
 const label = z.string().min(1).max(500).refine(value => value === value.trim() && !/\p{Cc}/u.test(value))
 const bandIndex = z.number().int().min(1).max(32)
-const requestSpec = z.strictObject({
-  input: z.string().regex(safeRaster), output: z.string().regex(safeRun),
-  index: z.literal(indexName), formulaVersion: z.literal(formulaVersion),
-  bandMap: z.strictObject({ green: bandIndex, nir: bandIndex }).refine(value => value.green !== value.nir),
-})
+const requestPaths = { input: z.string().regex(safeRaster), output: z.string().regex(safeRun) }
+const requestSpec = z.discriminatedUnion('index', [
+  z.strictObject({ ...requestPaths, index: z.literal(indexName), formulaVersion: z.literal(formulaVersion),
+    bandMap: z.strictObject({ green: bandIndex, nir: bandIndex }).refine(value => value.green !== value.nir) }),
+  z.strictObject({ ...requestPaths, index: z.literal('ndvi'), formulaVersion: z.literal('ndvi-v1').optional(),
+    bandMap: z.strictObject({ red: bandIndex, nir: bandIndex }).refine(value => value.red !== value.nir) }),
+])
 type Request = z.infer<typeof requestSpec>
 const configSpec = z.strictObject({
   workspaceRoot: z.string().refine(canonical),
@@ -98,10 +99,16 @@ const declarationSpec = z.strictObject({
   quantity: z.literal('SURFACE_REFLECTANCE'), unit: z.literal('1'),
   encoding: z.literal('PHYSICAL_VALUES'), pixel_qa: z.literal('UNVERIFIED'),
   source: label, license: label, sensor: label,
-  roles: z.strictObject({
-    green: z.strictObject({ band: bandIndex, wavelengths_nm: wavelengths(500,600) }),
-    nir: z.strictObject({ band: bandIndex, wavelengths_nm: wavelengths(750,1000) }),
-  }).refine(roles => roles.green.band !== roles.nir.band),
+  roles: z.union([
+    z.strictObject({
+      green: z.strictObject({ band: bandIndex, wavelengths_nm: wavelengths(500,600) }),
+      nir: z.strictObject({ band: bandIndex, wavelengths_nm: wavelengths(750,1000) }),
+    }).refine(roles => roles.green.band !== roles.nir.band),
+    z.strictObject({
+      red: z.strictObject({ band: bandIndex, wavelengths_nm: wavelengths(600,700) }),
+      nir: z.strictObject({ band: bandIndex, wavelengths_nm: wavelengths(750,1000) }),
+    }).refine(roles => roles.red.band !== roles.nir.band),
+  ]),
 })
 const workerErrors = ['BACKEND_UNAVAILABLE', 'BACKEND_FAILED', 'INVALID_RASTER', 'UNSUPPORTED_GRID',
   'UNIT_INVALID', 'BAND_INVALID', 'BUDGET_EXCEEDED', 'OUTPUT_QC_FAILED'] as const
@@ -117,7 +124,8 @@ const workerReply = z.discriminatedUnion('status', [
     geotransform: z.tuple([finite, finite.positive(), z.literal(0), finite, z.literal(0), finite.negative()]),
     crsWkt: z.string().min(1).max(2048), pixelRegistration: z.enum(['Area', 'Point']),
     counts: z.strictObject({ valid: count, invalidInput: count, nearZeroDenominator: count, outsideNominal: count }),
-    inputCounts: z.strictObject({ green: inputCounts, nir: inputCounts }),
+    inputCounts: z.union([z.strictObject({ green: inputCounts, nir: inputCounts }),
+      z.strictObject({ red: inputCounts, nir: inputCounts })]),
     minimum: finite.nullable(), maximum: finite.nullable(),
   }),
 ])
@@ -130,7 +138,8 @@ async function stat(path: string) {
   }
 }
 
-async function snapshot(root: string, approved: { path: string, sha256: string }, budget: number, destination: string, signal: AbortSignal) {
+async function snapshot(root: string, approved: { path: string; sha256: string }, budget: number,
+  destination: string, signal: AbortSignal) {
   signal.throwIfAborted()
   const path = join(root, approved.path)
   const entry = await stat(path)
@@ -285,9 +294,13 @@ class Runner {
       const declared = await snapshot(root, asset.declaration, limits.maxDeclarationBytes, declarationPath, signal)
       const declaration = await this.declaration(declarationPath, signal)
       if (declaration.raster_ref !== asset.path || declaration.raster_sha256 !== asset.sha256) return fail('DECLARATION_INVALID')
-      if (declaration.roles.green.band !== request.bandMap.green || declaration.roles.nir.band !== request.bandMap.nir) return fail('BAND_INVALID')
+      const ndvi = request.index === 'ndvi'
+      const visibleBand = request.index === 'ndvi'
+        ? ('red' in declaration.roles && declaration.roles.red.band === request.bandMap.red)
+        : ('green' in declaration.roles && declaration.roles.green.band === request.bandMap.green)
+      if (!visibleBand || declaration.roles.nir.band !== request.bandMap.nir) return fail('BAND_INVALID')
       const numeric = await snapshot(root, asset, limits.maxRasterBytes, join(inputDir, 'reflectance.tif'), signal)
-      await writeFile(join(inputDir, 'request.json'), jsonBytes({ bandMap: request.bandMap }),
+      await writeFile(join(inputDir, 'request.json'), jsonBytes({ index: request.index, bandMap: request.bandMap }),
         { flag: 'wx', mode: 0o400, signal })
       const result = await this.worker(stage, signal)
       if (result.status !== 'ok') return fail('OUTPUT_QC_FAILED')
@@ -295,28 +308,30 @@ class Runner {
       const { valid, invalidInput, nearZeroDenominator, outsideNominal } = result.counts
       if (pixels !== result.pixelCount || valid + invalidInput + nearZeroDenominator !== pixels
         || outsideNominal > valid || Object.values(result.inputCounts).some(band =>
-          band.valid + band.noData + band.nonfinite + band.masked !== pixels
+        band.valid + band.noData + band.nonfinite + band.masked !== pixels
           || band.outsideNominal > band.valid || valid + nearZeroDenominator > band.valid)
         || (valid ? result.minimum === null || result.maximum === null || result.minimum > result.maximum
           : result.minimum !== null || result.maximum !== null)) return fail('OUTPUT_QC_FAILED')
       const directory = join(stage, 'output')
-      const raster = join(directory, 'ndwi.tif')
+      const filename = ndvi ? 'ndvi.tif' : 'ndwi.tif'
+      const raster = join(directory, filename)
       const entry = await stat(raster)
       const products = await readdir(directory)
-      if (products.length !== 1 || products[0] !== 'ndwi.tif'
+      if (products.length !== 1 || products[0] !== filename
         || !entry?.isFile() || entry.nlink !== 1n || entry.size < 4n || entry.size > limits.maxRasterOutputBytes) return fail('OUTPUT_QC_FAILED')
       const bytes = await readFile(raster, { signal })
       const magic = bytes.subarray(0, 4).toString('hex')
       if (bytes.length !== Number(entry.size) || (magic !== '49492a00' && magic !== '4d4d002a')) return fail('OUTPUT_QC_FAILED')
       const { status: _status, ...gridAndCounts } = result
       const summary = {
-        schema_id: 'gis-harness/spectral-index-result@1.0', status: 'SUCCEEDED', recipe_id: recipe,
+        schema_id: 'gis-harness/spectral-index-result@1.0', status: 'SUCCEEDED', recipe_id: ndvi ? 'gdal_ndvi_v1' : 'gdal_mcfeeters_ndwi_v1',
         call_id: String(exec.callId), session_id: String(session.id),
-        index: indexName, formulaVersion, formula: '(green - nir) / (green + nir)',
+        index: request.index, formulaVersion: ndvi ? 'ndvi-v1' : formulaVersion,
+        formula: ndvi ? '(nir - red) / (nir + red)' : '(green - nir) / (green + nir)',
         denominatorMinimum, axisOrder: 'easting,northing', coordinateUnit: 'metre',
         unit: '1', outputDatatype: 'Float32', outputNoData: 'NaN',
         roles: declaration.roles, ...gridAndCounts,
-        indexRaster: request.output + '/ndwi.tif', receiptRef: request.output + '/receipt.json',
+        indexRaster: request.output + '/' + filename, receiptRef: request.output + '/receipt.json',
         pixelQA: 'UNVERIFIED', scientificValidation: 'UNVERIFIED',
       } as const
       const report = jsonBytes(summary)
@@ -327,10 +342,10 @@ class Runner {
         backend: { ...backend, variant: profile.variant, proj_database_sha256: profile.projDatabaseSha256 },
         execution: { state: 'completed', exitCode: 0, started_at: started, verified_at: new Date().toISOString(), limits, threads: 1 },
         qc: { structural: 'PASS', gdalReadback: 'PASS', counts: 'PASS', science: 'UNVERIFIED' },
-        outputs: { 'ndwi.tif': { sha256: sha(bytes), bytes: bytes.length },
+        outputs: { [filename]: { sha256: sha(bytes), bytes: bytes.length },
           'summary.json': { sha256: sha(report), bytes: report.length } },
       })
-      await this.publish(parent, approved, output, { 'ndwi.tif': bytes, 'summary.json': report, 'receipt.json': receipt },
+      await this.publish(parent, approved, output, { [filename]: bytes, 'summary.json': report, 'receipt.json': receipt },
         signal, async () => {
           authorize()
           for (const input of [numeric, declared]) {
@@ -409,13 +424,13 @@ export async function apply(ctx: Context, config: Config) {
   const backend = await runner.preflight()
   const registration = defineTool({
     name: tool,
-    description: 'Compute McFeeters NDWI from approved physical green and near-infrared reflectance. Returns an index raster and a receipt.',
+    description: 'Compute NDVI or McFeeters NDWI from approved physical reflectance. Returns an index raster and a receipt.',
     parameters: {
       input: { type: 'string', required: true, description: 'Operator-approved physical reflectance GeoTIFF under assets' },
-      index: { type: 'string', required: true, description: 'Use NDWI_MCFEETERS' },
+      index: { type: 'string', required: true, description: 'Use ndvi or NDWI_MCFEETERS' },
       bandMap: { type: 'object', required: true, additionalProperties: false, description: 'Approved one-based band indices by role',
-        properties: { green: { type: 'number', required: true }, nir: { type: 'number', required: true } } },
-      formulaVersion: { type: 'string', required: true, description: 'Use mcfeeters-1996-v1' },
+        properties: { green: { type: 'number' }, red: { type: 'number' }, nir: { type: 'number', required: true } } },
+      formulaVersion: { type: 'string', description: 'Required mcfeeters-1996-v1 for NDWI. Optional ndvi-v1 for NDVI.' },
       output: { type: 'string', required: true, description: 'A new runs/name in the Session workspace' },
     },
     output: { schema: { type: 'object', additionalProperties: true },

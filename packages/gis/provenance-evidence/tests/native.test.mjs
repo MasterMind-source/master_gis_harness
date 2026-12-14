@@ -291,3 +291,33 @@ test('source adapters: current overlay arrays, topology before/after sources and
  await s.pair('topology',{},topology,{name:topology.tool});n=value(await s.call({kind:'tool',callId:'topology'})).records[0];assert.equal(n.inputs[0].integrity,'HASH_MATCH');assert.equal(n.outputs.length,0);assert.equal(n.execution,'COMPLETED');assert.equal(n.claims.find(c=>c.scope==='validationStatus').status,'failed');assert.equal(n.independentQc,'NOT_VERIFIED');assert.equal(n.versions.ruleSetVersion,'topology-v1')
  }finally{await s.close()}
 })
+
+test('recorded map.produce PNG passes provenance and delivery with standalone style inputs', async () => {
+  const s = await setup()
+  try {
+    const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jDt0AAAAASUVORK5CYII=', 'base64')
+    const inputs = [{ path: 'input.tif', sha256: hash('raster') }, { path: 'style.json', sha256: hash('{}') }]
+    await writeFile(join(s.workspace, 'input.tif'), 'raster')
+    await writeFile(join(s.workspace, 'style.json'), '{}')
+    await writeFile(join(s.workspace, 'map.png'), png)
+    await s.pair('map', { raster: 'input.tif', style: 'style.json', output: 'map.png' }, {
+      success: true, tool: 'map.produce', callId: 'map', sessionId: s.session.id, inputs,
+      output: { path: 'map.png', sha256: hash(png), mediaType: 'image/png', sizeBytes: png.length },
+      execution: { state: 'completed' }, qc: { status: 'PASSED', readbackPassed: true },
+    }, { name: 'map.produce' })
+    const view = value(await s.call({ kind: 'artifact', callId: 'map', path: 'map.png' }))
+    assert.equal(view.records[0].receiptBinding, 'RECORDED_IDENTITY_MATCH')
+    assert.equal(view.records[0].outputs[0].integrity, 'HASH_MATCH')
+    assert.deepEqual(view.records[0].inputs.map(input => input.integrity), ['HASH_MATCH', 'HASH_MATCH'])
+    const delivery = await import('../../delivery-export/lib/index.js')
+    await s.ctx.plugin(LocalSubprocessRuntime)
+    await s.ctx.plugin(delivery, { python: process.env.GIS_BACKEND_PYTHON ?? '/usr/bin/python3',
+      workspaceRoot: s.workspace, maxSourceBytes: 65536, timeoutMs: 10000 })
+    const result = (await s.ctx.tools.execute({ agent: s.agent, signal: signal(), calls: [{
+      type: 'tool-call', id: 'export-produce', name: 'gis.delivery.export',
+      arguments: JSON.stringify({ path: 'map.png', callId: 'map', output: 'map.zip' }),
+    }] })).results[0].result
+    value(result)
+    assert.equal((await readFile(join(s.workspace, 'map.zip'))).subarray(0, 4).toString('hex'), '504b0304')
+  } finally { await s.close() }
+})

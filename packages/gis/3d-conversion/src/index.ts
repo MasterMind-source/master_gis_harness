@@ -4,7 +4,7 @@ import type {} from '@deepseek-ai/dsh-subprocess'
 import type {} from '@deepseek-ai/dsh-sandbox-policy'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import z from '@deepseek-ai/schemastery'
-import { formats, output, parameters, toolName } from './contract.ts'
+import { formats, output, parameters, surfaceParameters, toolName } from './contract.ts'
 import { ModelRunner } from './runner.ts'
 
 /** Trusted input, its revision and source frame. Package paths identify model.json. */
@@ -33,6 +33,7 @@ export interface Frame {
 /** Limits apply to the source snapshot, codec and published package. */
 export interface Config {
   workspaceRoot: string
+  surfaces?: { id: string; path: string; revision: string; heightReference: string }[]
   datasets: Dataset[]
   frames: Frame[]
   maxInputBytes: number
@@ -46,6 +47,8 @@ export const name = 'gis-3d-conversion'
 export const inject = ['sessions', 'tools', 'subprocess', 'sandboxPolicy']
 export const Config: z<Config> = z.object({
   workspaceRoot: z.string().required(),
+  surfaces: z.array(z.object({ id: z.string().required(), path: z.string().required(),
+    revision: z.string().required(), heightReference: z.string().required() })),
   datasets: z.array(z.object({
     id: z.string().required(), path: z.string().required(), format: z.union(formats).required(),
     revision: z.string().required(), frameRef: z.string().required(), objectId: z.string().required(),
@@ -81,6 +84,16 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     },
     execute: (args, execution) => runner.execute(args, execution),
   })
+  if (config.surfaces?.length) {
+    ctx.effect(() => ctx.tools.register(defineTool({
+      name: 'three_d.convert_surface',
+      description: 'Convert an approved metre DEM or DSM GeoTIFF into a static local metre GLB with a geolocation receipt.',
+      parameters: surfaceParameters,
+      output: { schema: { type: 'object', additionalProperties: true },
+        render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }] },
+      execute: (args, execution) => runner.executeSurface(args, execution),
+    })))
+  }
   ctx.effect(() => {
     const unregister = ctx.tools.register(tool)
     return async () => { unregister(); await runner.dispose() }

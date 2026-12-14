@@ -394,7 +394,113 @@ def check_input_package(directory, mesh, frame, files, revision):
         raise Refusal("QC_FAILED")
 
 
+def surface_mesh(job):
+    from osgeo import gdal
+    import numpy as np
+
+    gdal.UseExceptions()
+    limit = job["limits"]
+    surface = job["surface"]
+    path = Path("input/surface.tif")
+    if hash_file(path) != surface["revision"]:
+        raise Refusal("INPUT_CHANGED")
+    with gdal.OpenEx(str(path), gdal.OF_RASTER | gdal.OF_READONLY, allowed_drivers=["GTiff"]) as raster:
+        width, height = raster.RasterXSize, raster.RasterYSize
+        if raster.RasterCount != 1 or not 2 <= min(width, height) or width * height > 4_000_000:
+            raise Refusal("BUDGET_EXCEEDED")
+        crs, gt = raster.GetSpatialRef(), raster.GetGeoTransform(can_return_null=True)
+        if (crs is None or not crs.IsProjected() or crs.IsCompound() or crs.GetLinearUnits() != 1
+            or gt is None or not all(map(math.isfinite, gt)) or not (gt[1] > 0 > gt[5]) or gt[2] != 0 or gt[4] != 0
+            or crs.GetAuthorityName(None) != "EPSG" or not crs.GetAuthorityCode(None)):
+            raise Refusal("CRS_MISMATCH")
+        band = raster.GetRasterBand(1)
+        if band.GetUnitType() not in ("", "m", "metre", "meter") or band.GetScale() not in (None, 1) or band.GetOffset() not in (None, 0):
+            raise Refusal("UNSUPPORTED_SCHEMA")
+        elevation = band.ReadAsArray().astype(np.float64)
+        valid = np.isfinite(elevation) & (band.GetMaskBand().ReadAsArray() != 0)
+    if not valid.any():
+        raise Refusal("UNSUPPORTED_GEOMETRY")
+    origin = [gt[0] + gt[1] / 2, gt[3] + gt[5] / 2, float(elevation[valid].min())]
+    if any(abs(v) > 1_000_000_000 for v in origin):
+        raise Refusal("CRS_MISMATCH")
+    output_limit = min(4194304, limit["maxOutputBytes"])
+    # Budget for JSON and the two GLB chunk headers before choosing a grid stride.
+    for stride in range(1, max(width, height)):
+        cols = list(range(0, width - 1, stride)) + [width - 1]
+        rows = list(range(0, height - 1, stride)) + [height - 1]
+        vertices = len(cols) * len(rows)
+        faces = 2 * (len(cols) - 1) * (len(rows) - 1)
+        if (vertices <= min(100000, limit["maxVertices"]) and faces <= min(100000, limit["maxTriangles"])
+            and 12 * (vertices + faces) + 2048 <= output_limit):
+            break
+    else:
+        raise Refusal("BUDGET_EXCEEDED")
+    points, triangles, indices = [], [], {}
+
+    def vertex(row, col):
+        key = (row, col)
+        if key not in indices:
+            local = (col * gt[1], row * gt[5], float(elevation[key]) - origin[2])
+            if any(abs(v) > 1_000_000 for v in local):
+                raise Refusal("BUDGET_EXCEEDED")
+            indices[key] = len(points)
+            points.append(struct.unpack("<3f", struct.pack("<3f", *local)))
+        return indices[key]
+
+    for top, bottom in zip(rows, rows[1:]):
+        for left, right in zip(cols, cols[1:]):
+            if valid[top:bottom+1, left:right+1].all():
+                a, b, c, d = [vertex(r, c) for r, c in ((top, left), (bottom, left), (bottom, right), (top, right))]
+                triangles.extend(((a, b, c), (a, c, d)))
+    if not triangles:
+        raise Refusal("UNSUPPORTED_GEOMETRY")
+    return points, triangles, origin, 'EPSG:' + crs.GetAuthorityCode(None), stride
+
+
+def build_surface(job):
+    signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
+    resource.setrlimit(resource.RLIMIT_FSIZE, (4194304, 4194304))
+    resource.setrlimit(resource.RLIMIT_AS, (1_200_000_000, 1_200_000_000))
+    points, triangles, origin, crs, stride = surface_mesh(job)
+    positions = b"".join(struct.pack("<3f", *point) for point in points)
+    faces = b"".join(TRIANGLE.pack(*triangle) for triangle in triangles)
+    axes = list(zip(*points))
+    document = {
+        "asset": {"version": "2.0"}, "scene": 0, "scenes": [{"nodes": [0]}],
+        "nodes": [{"mesh": 0}], "meshes": [{"primitives": [{"attributes": {"POSITION": 0}, "indices": 1}]}],
+        "buffers": [{"byteLength": len(positions) + len(faces)}],
+        "bufferViews": [
+            {"buffer": 0, "byteLength": len(positions), "target": 34962},
+            {"buffer": 0, "byteOffset": len(positions), "byteLength": len(faces), "target": 34963},
+        ],
+        "accessors": [
+            {"bufferView": 0, "componentType": 5126, "count": len(points), "type": "VEC3",
+             "min": list(map(min, axes)), "max": list(map(max, axes))},
+            {"bufferView": 1, "componentType": 5125, "count": len(triangles) * 3, "type": "SCALAR"},
+        ],
+    }
+    descriptor = canonical(document)
+    descriptor += b" " * (-len(descriptor) % 4)
+    chunk = struct.pack("<I4s", len(descriptor), b"JSON") + descriptor
+    chunk += struct.pack("<I4s", len(positions) + len(faces), b"BIN\0") + positions + faces
+    out = Path("out")
+    glb = out / "surface.glb"
+    data = struct.pack("<4sII", b"glTF", 2, len(chunk) + 12) + chunk
+    glb.write_bytes(data)
+    if glb.read_bytes() != data:
+        raise Refusal("QC_FAILED")
+    surface = job["surface"]
+    geo = dict(frameId="LOCAL:" + surface["id"], sourceCrs=crs, originM=origin, scale=1,
+               sha256=hash_file(glb), bytes=len(data), vertexCount=len(points), triangleCount=len(triangles), stride=stride)
+    receipt = out / "receipt.json"
+    write_json(receipt, dict(**geo, **job["receipt"], objectId=surface["id"], heightReference=surface["heightReference"],
+                             sourceSha256=surface["revision"], upAxis="Z", tool="three_d.convert_surface"))
+    return dict(status="surface", **geo, artifacts=[identity(glb), identity(receipt)])
+
+
 def build(job, backend):
+    if job["target"] == "static_glb":
+        return build_surface(job)
     source, out = Path("input"), Path("out")
     dataset, limits = job["dataset"], job["limits"]
     signal.signal(signal.SIGXFSZ,signal.SIG_IGN)

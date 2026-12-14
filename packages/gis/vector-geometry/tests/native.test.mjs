@@ -34,16 +34,36 @@ async function setup(options={}) {
   }
   const fiber=ctx.plugin(Plugin,{python,workspaceRoot:dirname(root),maxFileBytes:16777216,maxOutputBytes:16777216,maxFields:128,maxFeatures:1000,maxVertices:100000,maxTotalVertices:200000,maxMemoryBytes:2147483648,timeoutMs:30000,...options});await fiber
   const agent={id:'geometry-native-session',session:{id:'geometry-native-session',header:{cwd:root}}};let ordinal=0
-  const call=async(operation,args,signal=new AbortController().signal,session=agent)=>(await ctx.tools.execute({calls:[{type:'tool-call',id:`native-${++ordinal}`,name:prefix+operation,arguments:JSON.stringify(args)}],signal,agent:session})).results[0].result
+  const call=async(operation,args,signal=new AbortController().signal,session=agent)=>(await ctx.tools.execute({calls:[{type:'tool-call',id:`native-${++ordinal}`,name:operation==='buffer'?'vector.buffer':prefix+operation,arguments:JSON.stringify(args)}],signal,agent:session})).results[0].result
   return {root,ctx,fiber,call,fixtures(){execFileSync(python,['-I','-B','tests/fixture.py',root],{timeout:30000,stdio:'pipe'})},async cleanup(){await ctx.fiber.dispose();await rm(root,{recursive:true,force:true})}}
  }catch(error){await ctx.fiber.dispose();await rm(root,{recursive:true,force:true});throw error}
 }
 function checkError(r,code){assert.equal(r.isError,true,JSON.stringify(r));if(code)assert.match(JSON.stringify(r),new RegExp(code));return r}
 async function noPrivate(s){assert.equal((await readdir(s.root)).some(n=>n.startsWith('.gis-vector-geometry-')),false)}
 async function receipt(operation,args,s){const r=await s.call(operation,args);assert.equal(r.isError,false,JSON.stringify(r));assert.deepEqual(JSON.parse(r.content.find(item=>item.type==='text').text),r.value);return r.value}
+test('metre buffer expands and dissolves a valid GeoPackage and rejects unsafe segment counts', async () => {
+ const s = await setup()
+ try {
+  s.fixtures()
+  const args = { input: 'polygon.gpkg', layer: 'features', output: 'buffered.gpkg', distance_m: 10, quad_segs: 16 }
+  const data = await receipt('buffer', args, s)
+  assert.equal(data.tool, 'vector.buffer')
+  assert.equal(data.qc.readbackPassed, true)
+  assert.equal(data.qc.attributesPreserved, true)
+  assert.equal(data.output.count, data.input.count)
+  assert.ok(data.report.areaM2 > 0)
+  assert.deepEqual(data.report.extentExpansionM, [10, 10, 10, 10])
+  assert.equal(data.output.sha256, digest(await readFile(join(s.root, args.output))))
+  const dissolved = await receipt('buffer', { ...args, output: 'union.gpkg', dissolve: true }, s)
+  assert.equal(dissolved.output.count, 1)
+  assert.equal(dissolved.qc.attributesPreserved, false)
+  checkError(await s.call('buffer', { ...args, output: 'refused.gpkg', quad_segs: 65 }), 'PARAMETER')
+  await noPrivate(s)
+ } finally { await s.cleanup() }
+})
 test('packed plugin native registration schemas all operations hashes output and scope disposal',async()=>{
  const s=await setup();try{
- s.fixtures();const schemas=s.ctx.tools.schemas();assert.deepEqual(schemas.map(x=>x.name).sort(),['vector.geometry.measure','vector.geometry.repair','vector.geometry.simplify']);assert.equal(schemas.some(x=>x.name==='vector.buffer'),false)
+ s.fixtures();const schemas=s.ctx.tools.schemas();assert.deepEqual(schemas.map(x=>x.name).sort(),['vector.buffer','vector.geometry.measure','vector.geometry.repair','vector.geometry.simplify'])
  for(const schema of schemas){assert.ok(schema.parameters);assert.match(JSON.stringify(schema),/input/)}
  const hashes=Object.fromEntries(await Promise.all(['polygon','wiggle','bowtie'].map(async name=>[name,digest(await readFile(join(s.root,name+'.gpkg')))])))
  const m=await receipt('measure',measure,s);assert.deepEqual(m.report.totals,{area_m2:116,perimeter_m:72});assert.equal(m.input.sha256,hashes.polygon)

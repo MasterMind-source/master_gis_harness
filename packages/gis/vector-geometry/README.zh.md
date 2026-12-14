@@ -98,3 +98,5 @@ Host 不跟随链接，以只读方式打开源文件，检查身份/大小/时�
 隔离脚本执行包级严格 TypeScript/声明编译、ESM bundling、npm 打包及解包，再从产物真实调用原生 Cordis `ctx.tools.register`/`ctx.tools.execute`。测试涵盖解析矩形/洞/3–4–5 线、简化对照和偏差负例、具有实际意义的无效蝴蝶结修复（两个面积 4 的三角形）、全部修复类型、源字节/FID/空值/二进制/Unicode 属性、CRS/单位/维度/类型失败、路径保护、覆盖竞态、busy/取消/截止时间/卸载及 inode 安全清理。公开的 [Natural Earth 卢森堡子集](tests/data/sources.json) 重新运行全部三个操作；独立平移后的鞋带公式和线段长度和验证面积/周长。该数据是综合制图数据，不是测量真值。
 
 </details>
+
+`vector.buffer` 在投影单位为米的坐标参考系中对二维点、线和面建立缓冲区。指定正数 `distance_m`，可选每象限 1 至 64 个 `segments`（别名 `quad_segs`，默认 16）。GeoPackage 保留源属性和要素 ID，设置 `dissolve` 为真时输出一个合并要素。收据提供输入和输出哈希，以及经独立 OGR 读回核验的面积与扩展范围。

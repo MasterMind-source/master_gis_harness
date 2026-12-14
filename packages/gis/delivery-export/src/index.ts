@@ -273,7 +273,7 @@ export function apply(ctx: Context, config: Config): void {
         const link = outputs.map(object).find(item => item.path === sourceFull || item.path === sourcePath)
         if (record.execution !== 'COMPLETED' || record.receiptBinding !== 'RECORDED_IDENTITY_MATCH' || object(record.source).callId !== callId || !link || link.integrity !== 'HASH_MATCH' || typeof link.recordedHash !== 'string' || !/^[0-9a-f]{64}$/.test(link.recordedHash) || link.currentHash !== link.recordedHash) fail('SOURCE_NOT_TRUSTED')
         if (object(record.source).sessionId !== session.id) fail('SOURCE_SESSION')
-        if (kind === 'png' && record.tool !== 'map.export_layout') fail('SOURCE_NOT_TRUSTED')
+        if (kind === 'png' && record.tool !== 'map.export_layout' && record.tool !== 'map.produce') fail('SOURCE_NOT_TRUSTED')
         const sourceHash = link.recordedHash
         const companion = async (id: string, tool: string) => {
           const view = object(await invoke('tool', id))
@@ -309,7 +309,7 @@ export function apply(ctx: Context, config: Config): void {
               sizeBytes: item.bytes.length, sha256: item.sha256,
               source: { callId: item.callId.slice(0, 128), tool: item.tool, recordedPath: item.path.slice(0, 512), state: 'VERIFIED' },
             })),
-            mapReceipt: { callId: callId.slice(0, 128), tool: 'map.export_layout', inputHashes: multiEntries.slice(1).map(item => item.sha256) },
+            mapReceipt: { callId: callId.slice(0, 128), tool: record.tool, inputHashes: multiEntries.slice(1).map(item => item.sha256) },
           } : {}),
         }
         const manifestText = JSON.stringify(manifest, null, 2) + '\n'
