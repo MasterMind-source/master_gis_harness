@@ -12,7 +12,7 @@
     }
   },
   "scripts": {
-    "bundle": "tsdown",
+    "bundle": "tsc -p tsconfig.json && tsdown",
     "prepack": "pnpm run bundle"
   },
   "license": "MIT",
