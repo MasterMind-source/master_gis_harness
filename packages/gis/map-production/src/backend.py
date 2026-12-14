@@ -27,9 +27,17 @@ def read_style(snapshot):
             value = json.load(stream, object_pairs_hook=unique_object, parse_constant=nonfinite)
     except (ValueError, RecursionError) as error:
         raise Refusal('STYLE', 'Expected a bounded style JSON object') from error
+    if isinstance(value, dict) and set(value) == {'schemaVersion', 'upperBounds', 'classes', 'noData'}:
+        classes = value['classes']
+        require(isinstance(classes, list) and 2 <= len(classes) <= 4
+                and all(isinstance(row, dict) and set(row) == {'label', 'color'} for row in classes),
+                'STYLE', 'Use two to four style classes with a label and color each')
+        value = {'schemaVersion': value['schemaVersion'], 'breaks': value['upperBounds'],
+                 'labels': [row['label'] for row in classes], 'colors': [row['color'] for row in classes],
+                 'noData': value['noData']}
     require(isinstance(value, dict) and set(value) == {'schemaVersion', 'breaks', 'labels', 'colors', 'noData'},
-            'STYLE', 'Style must contain schemaVersion, breaks, labels, colors and noData')
-    require(value['schemaVersion'] == 1, 'STYLE', 'Unsupported style schema version')
+            'STYLE', 'Use a schemaVersion 1 map style with class bounds, labels, colors and NoData')
+    require(type(value['schemaVersion']) is int and value['schemaVersion'] == 1, 'STYLE', 'Unsupported style schema version')
     breaks, labels, colors = value['breaks'], value['labels'], value['colors']
     require(isinstance(breaks, list) and 1 <= len(breaks) <= 4
             and all(type(v) in (int, float) and math.isfinite(v) for v in breaks)
@@ -68,7 +76,7 @@ def verify_raster(path):
             'RASTER', 'Unsupported raster data type')
     require(band.GetMaskFlags() in (gdal.GMF_ALL_VALID, gdal.GMF_PER_DATASET, gdal.GMF_NODATA),
             'RASTER', 'Unsupported raster mask')
-    return ds, f'EPSG:{code}', (ds.RasterXSize, ds.RasterYSize)
+    return f'EPSG:{code}', (ds.RasterXSize, ds.RasterYSize)
 
 
 def verify_overlay(path, layer_name, crs_authid):
@@ -85,10 +93,10 @@ def verify_overlay(path, layer_name, crs_authid):
             'CRS', 'Overlay CRS differs from raster CRS')
 
 
-def render(raster_path, overlay_path, overlay_name, style, title, png_path, qgis_prefix, qgis_version):
+def render(raster_path, overlay_path, overlay_name, style, title, png_path):
     from qgis.PyQt.QtCore import QSize
     from qgis.PyQt.QtGui import QFont, QColor
-    from qgis.core import (Qgis, QgsColorRampShader, QgsLayoutExporter, QgsLayoutItemLabel, QgsLayoutItemLegend,
+    from qgis.core import (Qgis, QgsColorRampShader, QgsFillSymbol, QgsLayoutExporter, QgsLayoutItemLabel, QgsLayoutItemLegend,
                            QgsLayoutItemMap, QgsLayoutItemScaleBar, QgsLayoutPoint, QgsLayoutSize, QgsLegendRenderer,
                            QgsLegendStyle, QgsPrintLayout, QgsProject, QgsRasterLayer, QgsRasterShader,
                            QgsRectangle, QgsSingleBandPseudoColorRenderer, QgsVectorLayer)
@@ -98,19 +106,24 @@ def render(raster_path, overlay_path, overlay_name, style, title, png_path, qgis
     stats = provider.bandStatistics(1)
     minimum, maximum = float(stats.minimumValue), float(stats.maximumValue)
     require(math.isfinite(minimum) and math.isfinite(maximum) and minimum <= maximum, 'RASTER', 'Raster has no finite values')
-    items = [QgsColorRampShader.ColorRampItem(minimum, QColor(style['colors'][0]), style['labels'][0])]
-    for value, color, label in zip(style['breaks'], style['colors'][1:], style['labels'][1:]):
-        items.append(QgsColorRampShader.ColorRampItem(float(value), QColor(color), label))
+    bounds = [*style['breaks'], math.inf]
+    items = [QgsColorRampShader.ColorRampItem(float(value), QColor(color), label)
+             for value, color, label in zip(bounds, style['colors'], style['labels'])]
     shader = QgsColorRampShader()
     shader.setColorRampType(QgsColorRampShader.Discrete)
     shader.setColorRampItemList(items)
     raster_shader = QgsRasterShader(); raster_shader.setRasterShaderFunction(shader)
-    raster.setRenderer(QgsSingleBandPseudoColorRenderer(provider, 1, raster_shader))
+    renderer = QgsSingleBandPseudoColorRenderer(provider, 1, raster_shader)
+    renderer.setNodataColor(QColor(style['noData']['color']))
+    raster.setRenderer(renderer)
 
     overlay = None
     if overlay_path is not None:
         overlay = QgsVectorLayer(f'{overlay_path}|layername={overlay_name}', 'Overlay', 'ogr')
         require(overlay.isValid() and overlay.crs().authid() == raster.crs().authid(), 'OVERLAY', 'QGIS could not load the overlay')
+        if overlay.geometryType() == Qgis.GeometryType.Polygon:
+            overlay.renderer().setSymbol(QgsFillSymbol.createSimple(
+                {'style': 'no', 'outline_color': '#243644', 'outline_width': '0.35'}))
     project = QgsProject()
     project.setCrs(raster.crs())
     project.setEllipsoid('NONE')
@@ -181,9 +194,10 @@ def execute(job, temp):
         overlay = None
         if 'overlay' in args:
             overlay = Snapshot(root, relative(args['overlay'], '.gpkg'), temp / 'overlay.gpkg', limits['maxFileBytes'])
-        ds, crs, dimensions = verify_raster(raster.destination); style = read_style(style_snapshot)
+        style = read_style(style_snapshot)
+        crs, dimensions = verify_raster(raster.destination)
         if overlay is not None: verify_overlay(overlay.destination, args['overlayLayer'], crs)
-        png = temp / 'map.png'; layout = render(raster.destination, str(overlay.destination) if overlay else None, args.get('overlayLayer'), style, args['title'], png, job['qgisPrefix'], job['qgisVersion'])
+        png = temp / 'map.png'; layout = render(raster.destination, str(overlay.destination) if overlay else None, args.get('overlayLayer'), style, args['title'], png)
         content = readback(png); sha = hashlib.sha256(content).hexdigest()
         actual = workspace(job['root'], job['trustedRoots'], stack); require(os.path.samestat(os.fstat(root), os.fstat(actual)), 'OUTPUT_CHANGED', 'Workspace moved during rendering')
         raster.verify(actual); style_snapshot.verify(actual)
@@ -218,23 +232,30 @@ def run(job):
         baseline = pages * os.sysconf('SC_PAGE_SIZE')
         resource.setrlimit(resource.RLIMIT_AS, (baseline + limits['memoryBytes'],) * 2)
         resource.setrlimit(resource.RLIMIT_FSIZE, (max(limits['maxFileBytes'], limits['maxOutputBytes']),) * 2)
-        return execute(job, temp)
+        return worker_reply(execute, job, temp)
     finally:
         app.exitQgis()
 
 
-def main():
+def worker_reply(execute_request, *args):
     try:
-        require(len(sys.argv) == 3 and sys.argv[1] == '--job', 'CONTRACT', 'Expected a private host job file')
-        with open(sys.argv[2], 'rb') as stream: data = stream.read(65537)
-        require(len(data) <= 65536, 'CONTRACT', 'Host job exceeded its byte limit')
-        result = run(json.loads(data))
-    except Refusal as error: result = {'success': False, 'code': error.code, 'message': str(error)}
-    except (MemoryError, OverflowError): result = {'success': False, 'code': 'RESOURCE_LIMIT', 'message': 'Worker resource limit exceeded'}
-    except FileNotFoundError: result = {'success': False, 'code': 'NOT_FOUND', 'message': 'An input or its directory is missing'}
+        return execute_request(*args)
+    except Refusal as error: return {'success': False, 'code': error.code, 'message': str(error)}
+    except (MemoryError, OverflowError): return {'success': False, 'code': 'RESOURCE_LIMIT', 'message': 'Worker resource limit exceeded'}
+    except FileNotFoundError: return {'success': False, 'code': 'NOT_FOUND', 'message': 'An input or its directory is missing'}
     except (OSError, ValueError, RuntimeError):
-        result = {'success': False, 'code': 'MAP_FAILED', 'message': 'Map production failed; inspect the destination before retrying'}
-    print(json.dumps(result, ensure_ascii=True, allow_nan=False, separators=(',', ':')))
+        return {'success': False, 'code': 'MAP_FAILED', 'message': 'Map production failed; inspect the destination before retrying'}
+
+
+def read_job():
+    require(len(sys.argv) == 3 and sys.argv[1] == '--job', 'CONTRACT', 'Expected a private host job file')
+    with open(sys.argv[2], 'rb') as stream: data = stream.read(65537)
+    require(len(data) <= 65536, 'CONTRACT', 'Host job exceeded its byte limit')
+    return run(json.loads(data))
+
+
+def main():
+    print(json.dumps(worker_reply(read_job), ensure_ascii=True, allow_nan=False, separators=(',', ':')))
 
 
 if __name__ == '__main__': main()
