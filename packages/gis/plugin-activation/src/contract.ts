@@ -98,7 +98,7 @@ export interface ActivationPreview {
   liveSessionCount: number
 }
 
-type ErrorCode = 'INVALID_MAPPING' | 'INVALID_INTENT' | 'UNSUPPORTED_SCOPE' | 'STALE_SNAPSHOT' | 'HOST_UNAVAILABLE' | 'CANCELLED'
+type ErrorCode = 'INVALID_MAPPING' | 'INVALID_INTENT' | 'UNSUPPORTED_SCOPE' | 'STALE_SNAPSHOT' | 'HOST_UNAVAILABLE' | 'CANCELLED' | 'UNSUPPORTED_TOOL' | 'STALE_ADMISSION' | 'PROFILE_BUSY' | 'NOT_READY'
 
 /** A sanitized Host-only request, configuration or state error. */
 export class ActivationError extends Error {

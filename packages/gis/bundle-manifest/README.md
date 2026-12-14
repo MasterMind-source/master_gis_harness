@@ -41,3 +41,7 @@ The package contributes a Host service. A Host may present selected diagnostics 
 ## Known Limitations and Deferred Work
 
 Inventory assembly and parser integration belong to the Host. Version ranges, persistent indexing, and transitive optional edges are outside the v1 contract. Profile mutation, installing packages, and enabling an MCP connector belong to their existing DSH owners. Readiness concerns references in the supplied inventory. Scientific and alignment limitations carried by direct members appear as declared.
+
+## Business Profile compiler
+
+Edit [profiles.json](profiles.json) to change the four business Profile declarations. Run `node packages/gis/bundle-manifest/compile.mjs --write` to update the bundle descriptors and Cordis patches. Run the same command without arguments to check the generated files and dependencies. The pack builder consumes the compiler’s `--pack-profiles` output.

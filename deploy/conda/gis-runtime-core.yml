@@ -1,0 +1,9 @@
+name: gis-runtime-core
+channels:
+  - conda-forge
+dependencies:
+  - python=3.14.5
+  - gdal=3.11.5
+  - proj=9.6.2
+  - qgis=3.44.12
+  - grass=8.4.1

@@ -1,0 +1,735 @@
+{
+  "version": "1.0.0",
+  "overrides": [
+    {
+      "id": "preset-standard",
+      "disabled": true
+    },
+    {
+      "id": "preset-minimal",
+      "disabled": true
+    },
+    {
+      "id": "preset-ptc",
+      "disabled": true
+    },
+    {
+      "id": "preset-cordis",
+      "disabled": true
+    }
+  ],
+  "rows": {
+    "gis-workbench-policy": {
+      "id": "gis-workbench-policy",
+      "name": "@deepseek-ai/dsh-gis-workbench-policy",
+      "config": {
+        "workspaceRoot": {
+          "expression": "process.env.GIS_WORKSPACE_ROOT ?? process.cwd()"
+        }
+      }
+    },
+    "skill-filesystem": {
+      "id": "skill-filesystem",
+      "name": "@deepseek-ai/dsh-skill-filesystem",
+      "config": {
+        "includeDefaultRoots": false,
+        "watchFollowSymlinks": false,
+        "workspaceSkillRoot": {
+          "expression": "process.env.GIS_WORKSPACE_ROOT ?? process.cwd()"
+        }
+      }
+    },
+    "tool-skill": {
+      "id": "tool-skill",
+      "name": "@deepseek-ai/dsh-tool-skill",
+      "config": {
+        "sessionWorkspaceOnly": true
+      }
+    },
+    "skill-gis-bundled": {
+      "id": "skill-gis-bundled",
+      "name": "@deepseek-ai/dsh-skill-gis-bundled",
+      "config": {
+        "skillsRoot": {
+          "expression": "process.env.GIS_SKILLS_ROOT"
+        },
+        "profileDirectory": {
+          "expression": "ctx.get('profileContext')?.dir"
+        }
+      }
+    },
+    "gis-data-workspace": {
+      "id": "gis-data-workspace",
+      "name": "@deepseek-ai/dsh-gis-data-workspace"
+    },
+    "gis-metadata-index": {
+      "id": "gis-metadata-index",
+      "name": "@deepseek-ai/dsh-gis-metadata-index",
+      "isolate": {
+        "gisMetadataIndex": true
+      },
+      "inject": [
+        "sessions",
+        "workspaceFiles",
+        "gisDataPreview"
+      ],
+      "config": {
+        "workspaceRoot": {
+          "expression": "process.env.GIS_WORKSPACE_ROOT ?? process.cwd()"
+        },
+        "authorize": {
+          "expression": "async (scope, path) => {\n  if (ctx.sessions.get(scope.sessionId)?.header.cwd !== scope.workspaceRoot) return false;\n  if (path !== null) await ctx.workspaceFiles.stat(scope, path, scope.signal);\n  return true;\n}"
+        },
+        "preview": {
+          "expression": "ctx.gisDataPreview"
+        },
+        "maxRecords": 32,
+        "maxIndexBytes": 1048576,
+        "maxRecordBytes": 65536,
+        "maxSessions": 16,
+        "maxSessionOperations": 200,
+        "maxSessionHashBytes": 1073741824,
+        "maxSourceBytes": 1048576,
+        "maxQueryHashBytes": 33554432,
+        "timeoutMs": 30000
+      }
+    },
+    "gis-coordinate": {
+      "id": "gis-coordinate",
+      "name": "@deepseek-ai/dsh-gis-coordinate",
+      "isolate": {
+        "gisCoordinate": true
+      },
+      "config": {
+        "python": {
+          "expression": "process.env.GIS_BACKEND_PYTHON ?? '/usr/bin/python3'"
+        },
+        "workspaceRoot": {
+          "expression": "process.env.GIS_WORKSPACE_ROOT ?? process.cwd()"
+        },
+        "projDatabase": {
+          "expression": "process.env.GIS_PROJ_DATABASE ?? '/usr/share/proj/proj.db'"
+        }
+      }
+    },
+    "gis-schema-clean": {
+      "id": "gis-schema-clean",
+      "name": "@deepseek-ai/dsh-gis-schema-clean",
+      "isolate": {
+        "gisSchemaClean": true
+      },
+      "config": {
+        "python": {
+          "expression": "process.env.SCHEMA_CLEAN_BACKEND_PYTHON ?? process.env.GIS_BACKEND_PYTHON ?? '/usr/bin/python3'"
+        },
+        "workspaceRoot": {
+          "expression": "process.env.GIS_WORKSPACE_ROOT ?? process.cwd()"
+        },
+        "maxFileBytes": 16777216,
+        "maxOutputBytes": 16777216,
+        "maxFeatures": 1000,
+        "maxFields": 64,
+        "timeoutMs": 30000
+      }
+    },
+    "gis-vector-geometry": {
+      "id": "gis-vector-geometry",
+      "name": "@deepseek-ai/dsh-gis-vector-geometry",
+      "config": {
+        "python": {
+          "expression": "process.env.GIS_BACKEND_PYTHON ?? '/usr/bin/python3'"
+        },
+        "workspaceRoot": {
+          "expression": "process.env.GIS_WORKSPACE_ROOT ?? process.cwd()"
+        },
+        "maxFileBytes": 16777216,
+        "maxOutputBytes": 16777216,
+        "maxFeatures": 1000,
+        "maxFields": 64,
+        "timeoutMs": 30000,
+        "maxVertices": 10000,
+        "maxTotalVertices": 100000,
+        "maxMemoryBytes": 1610612736
+      }
+    },
+    "gis-vector-overlay": {
+      "id": "gis-vector-overlay",
+      "name": "@deepseek-ai/dsh-gis-vector-overlay",
+      "config": {
+        "python": {
+          "expression": "process.env.GIS_BACKEND_PYTHON ?? '/usr/bin/python3'"
+        },
+        "workspaceRoot": {
+          "expression": "process.env.GIS_WORKSPACE_ROOT ?? process.cwd()"
+        },
+        "qgisPrefix": {
+          "expression": "process.env.GIS_QGIS_PREFIX ?? '/usr'"
+        },
+        "qgisVersion": {
+          "expression": "process.env.GIS_QGIS_VERSION ?? '3.44.12-Solothurn'"
+        },
+        "gdalVersion": {
+          "expression": "process.env.GIS_GDAL_VERSION ?? '3.11.5'"
+        },
+        "maxFileBytes": 16777216,
+        "maxOutputBytes": 16777216,
+        "maxFeatures": 1000,
+        "maxFields": 64,
+        "timeoutMs": 30000,
+        "geosVersion": {
+          "expression": "process.env.GIS_GEOS_VERSION ?? '3.14.1'"
+        },
+        "maxComparisons": 100000,
+        "qcAbsoluteAreaTolerance": 0,
+        "qcRelativeAreaTolerance": 0
+      }
+    },
+    "gis-vector-topology": {
+      "id": "gis-vector-topology",
+      "name": "@deepseek-ai/dsh-gis-vector-topology",
+      "config": {
+        "python": {
+          "expression": "process.env.GIS_BACKEND_PYTHON ?? '/usr/bin/python3'"
+        },
+        "workspaceRoot": {
+          "expression": "process.env.GIS_WORKSPACE_ROOT ?? process.cwd()"
+        },
+        "maxFileBytes": 16777216,
+        "maxOutputBytes": 16777216,
+        "maxFeatures": 1000,
+        "timeoutMs": 30000,
+        "maxPairs": 100000,
+        "maxVertices": 10000,
+        "maxIssues": 1000
+      }
+    },
+    "gis-vector-spatial-join": {
+      "id": "gis-vector-spatial-join",
+      "name": "@deepseek-ai/dsh-gis-vector-spatial-join",
+      "config": {
+        "python": {
+          "expression": "process.env.GIS_BACKEND_PYTHON ?? '/usr/bin/python3'"
+        },
+        "workspaceRoot": {
+          "expression": "process.env.GIS_WORKSPACE_ROOT ?? process.cwd()"
+        },
+        "maxFileBytes": 16777216,
+        "maxOutputBytes": 16777216,
+        "maxFeatures": 1000,
+        "maxFields": 64,
+        "timeoutMs": 30000,
+        "maxPairs": 100000,
+        "maxCandidates": 10000,
+        "maxOutputRows": 1000
+      }
+    },
+    "gis-map-production": {
+      "id": "gis-map-production",
+      "name": "@deepseek-ai/dsh-gis-map-production",
+      "config": {
+        "python": {
+          "expression": "process.env.GIS_BACKEND_PYTHON ?? '/usr/bin/python3'"
+        },
+        "trustedRoots": [
+          {
+            "expression": "process.env.GIS_WORKSPACE_ROOT ?? process.cwd()"
+          }
+        ],
+        "qgisPrefix": {
+          "expression": "process.env.GIS_QGIS_PREFIX ?? '/usr'"
+        },
+        "qgisVersion": {
+          "expression": "process.env.GIS_QGIS_VERSION ?? '3.44.12-Solothurn'"
+        },
+        "maxFileBytes": 16777216,
+        "maxZones": 16,
+        "maxOutputBytes": 8388608,
+        "memoryBytes": 1073741824,
+        "timeoutMs": 30000
+      }
+    },
+    "gis-map-compliance": {
+      "id": "gis-map-compliance",
+      "name": "@deepseek-ai/dsh-gis-map-compliance",
+      "config": {
+        "python": {
+          "expression": "process.env.GIS_BACKEND_PYTHON ?? '/usr/bin/python3'"
+        },
+        "trustedRoots": [
+          {
+            "expression": "process.env.GIS_WORKSPACE_ROOT ?? process.cwd()"
+          }
+        ],
+        "qgisPrefix": {
+          "expression": "process.env.GIS_QGIS_PREFIX ?? '/usr'"
+        },
+        "qgisVersion": {
+          "expression": "process.env.GIS_QGIS_VERSION ?? '3.44.12-Solothurn'"
+        },
+        "maxFileBytes": 16777216,
+        "maxZones": 16,
+        "maxOutputBytes": 8388608,
+        "memoryBytes": 1073741824,
+        "timeoutMs": 30000
+      }
+    },
+    "gis-delivery-export": {
+      "id": "gis-delivery-export",
+      "name": "@deepseek-ai/dsh-gis-delivery-export",
+      "config": {
+        "python": {
+          "expression": "process.env.GIS_BACKEND_PYTHON ?? '/usr/bin/python3'"
+        },
+        "workspaceRoot": {
+          "expression": "process.env.GIS_WORKSPACE_ROOT ?? process.cwd()"
+        },
+        "maxSourceBytes": 16777216,
+        "timeoutMs": 30000
+      }
+    },
+    "gis-provenance-evidence": {
+      "id": "gis-provenance-evidence",
+      "name": "@deepseek-ai/dsh-gis-provenance-evidence",
+      "config": {
+        "maxSessionBytes": 4194304,
+        "maxEvents": 10000,
+        "maxNodes": 1024,
+        "maxPageSize": 50,
+        "maxResultBytes": 65536,
+        "maxParameterBytes": 8192,
+        "maxStringBytes": 1024,
+        "maxHashBytes": 16777216,
+        "hashChunkBytes": 65536,
+        "maxDepth": 16
+      }
+    },
+    "gis-terrain-derivatives": {
+      "id": "gis-terrain-derivatives",
+      "name": "@deepseek-ai/dsh-gis-terrain-derivatives",
+      "config": {
+        "python": {
+          "expression": "process.env.GIS_BACKEND_PYTHON ?? '/usr/bin/python3'"
+        },
+        "trustedRoots": [
+          {
+            "expression": "process.env.GIS_WORKSPACE_ROOT ?? process.cwd()"
+          }
+        ],
+        "gdalVersion": {
+          "expression": "process.env.GIS_GDAL_VERSION ?? '3.11.5'"
+        },
+        "maxFileBytes": 16777216,
+        "maxCells": 1000000,
+        "maxOutputBytes": 16777216,
+        "memoryBytes": 1073741824,
+        "timeoutMs": 30000
+      }
+    },
+    "gis-terrain-surface-model": {
+      "id": "gis-terrain-surface-model",
+      "name": "@deepseek-ai/dsh-gis-terrain-surface-model",
+      "config": {
+        "python": {
+          "expression": "process.env.GIS_BACKEND_PYTHON ?? '/usr/bin/python3'"
+        },
+        "trustedRoots": [
+          {
+            "expression": "process.env.GIS_WORKSPACE_ROOT ?? process.cwd()"
+          }
+        ],
+        "gdalVersion": {
+          "expression": "process.env.GIS_GDAL_VERSION ?? '3.11.5'"
+        },
+        "maxFileBytes": 16777216,
+        "maxCells": 1000000,
+        "maxOutputBytes": 16777216,
+        "memoryBytes": 1073741824,
+        "timeoutMs": 30000
+      }
+    },
+    "gis-terrain-visibility": {
+      "id": "gis-terrain-visibility",
+      "name": "@deepseek-ai/dsh-gis-terrain-visibility",
+      "config": {
+        "python": {
+          "expression": "process.env.GIS_BACKEND_PYTHON ?? '/usr/bin/python3'"
+        },
+        "trustedRoots": [
+          {
+            "expression": "process.env.GIS_WORKSPACE_ROOT ?? process.cwd()"
+          }
+        ],
+        "gdalVersion": {
+          "expression": "process.env.GIS_GDAL_VERSION ?? '3.11.5'"
+        },
+        "maxFileBytes": 16777216,
+        "maxCells": 1000000,
+        "maxOutputBytes": 16777216,
+        "memoryBytes": 1073741824,
+        "timeoutMs": 30000
+      }
+    },
+    "gis-raster-io": {
+      "id": "gis-raster-io",
+      "name": "@deepseek-ai/dsh-gis-raster-io",
+      "config": {
+        "python": {
+          "expression": "process.env.GIS_BACKEND_PYTHON ?? '/usr/bin/python3'"
+        },
+        "trustedRoots": [
+          {
+            "expression": "process.env.GIS_WORKSPACE_ROOT ?? process.cwd()"
+          }
+        ],
+        "maxFileBytes": 16777216,
+        "maxCells": 1000000,
+        "memoryBytes": 1073741824,
+        "timeoutMs": 30000
+      }
+    },
+    "gis-raster-statistics": {
+      "id": "gis-raster-statistics",
+      "name": "@deepseek-ai/dsh-gis-raster-statistics",
+      "config": {
+        "python": {
+          "expression": "process.env.GIS_BACKEND_PYTHON ?? '/usr/bin/python3'"
+        },
+        "trustedRoots": [
+          {
+            "expression": "process.env.GIS_WORKSPACE_ROOT ?? process.cwd()"
+          }
+        ],
+        "maxFileBytes": 16777216,
+        "maxCells": 1000000,
+        "maxOutputBytes": 8388608,
+        "memoryBytes": 1073741824,
+        "timeoutMs": 30000,
+        "maxZones": 16,
+        "maxComparisons": 1000000
+      }
+    },
+    "gis-stat-interpolation": {
+      "id": "gis-stat-interpolation",
+      "name": "@deepseek-ai/dsh-gis-stat-interpolation",
+      "config": {
+        "python": {
+          "expression": "process.env.GIS_BACKEND_PYTHON ?? '/usr/bin/python3'"
+        },
+        "trustedRoots": [
+          {
+            "expression": "process.env.GIS_WORKSPACE_ROOT ?? process.cwd()"
+          }
+        ],
+        "maxFileBytes": 16777216,
+        "maxCells": 1000000,
+        "maxOutputBytes": 8388608,
+        "memoryBytes": 1073741824,
+        "timeoutMs": 30000,
+        "maxSamples": 1000,
+        "maxHullChecks": 1000000
+      }
+    },
+    "gis-hydro-flood": {
+      "id": "gis-hydro-flood",
+      "name": "@deepseek-ai/dsh-gis-hydro-flood",
+      "config": {
+        "python": {
+          "expression": "process.env.GIS_BACKEND_PYTHON ?? '/usr/bin/python3'"
+        },
+        "trustedRoots": [
+          {
+            "expression": "process.env.GIS_WORKSPACE_ROOT ?? process.cwd()"
+          }
+        ],
+        "gdalVersion": {
+          "expression": "process.env.GIS_GDAL_VERSION ?? '3.11.5'"
+        },
+        "maxFileBytes": 16777216,
+        "maxCells": 65536,
+        "maxOutputBytes": 16777216,
+        "memoryBytes": 1073741824,
+        "timeoutMs": 30000,
+        "grassBinary": {
+          "expression": "process.env.GIS_GRASS_BIN ?? '/usr/bin/grass'"
+        },
+        "grassVersion": "8.4.1"
+      }
+    },
+    "gis-ext-gdal-ogr": {
+      "id": "gis-ext-gdal-ogr",
+      "name": "@deepseek-ai/dsh-gis-ext-gdal-ogr",
+      "config": {
+        "python": {
+          "expression": "process.env.GIS_BACKEND_PYTHON ?? '/usr/bin/python3'"
+        },
+        "workspaceRoot": {
+          "expression": "process.env.GIS_WORKSPACE_ROOT ?? process.cwd()"
+        },
+        "gdalVersion": {
+          "expression": "process.env.GIS_GDAL_VERSION ?? '3.11.5'"
+        },
+        "maxFileBytes": 16777216,
+        "maxCells": 1000000,
+        "maxOutputBytes": 16777216,
+        "memoryBytes": 1073741824,
+        "timeoutMs": 30000,
+        "maxFeatures": 1000
+      }
+    },
+    "gis-3d-conversion": {
+      "id": "gis-3d-conversion",
+      "name": "@deepseek-ai/dsh-gis-3d-conversion",
+      "config": {
+        "workspaceRoot": {
+          "expression": "process.env.GIS_WORKSPACE_ROOT ?? process.cwd()"
+        },
+        "datasets": {
+          "expression": "process.env.GIS_3D_DATASETS ? JSON.parse(process.env.GIS_3D_DATASETS) : []"
+        },
+        "frames": {
+          "expression": "process.env.GIS_3D_FRAMES ? JSON.parse(process.env.GIS_3D_FRAMES) : []"
+        }
+      },
+      "disabled": {
+        "expression": "!process.env.GIS_3D_DATASETS || !process.env.GIS_3D_FRAMES"
+      }
+    },
+    "gis-rs-spectral": {
+      "id": "gis-rs-spectral",
+      "name": "@deepseek-ai/dsh-gis-rs-spectral",
+      "disabled": {
+        "expression": "!process.env.GIS_RS_APPROVED_ASSETS"
+      },
+      "config": {
+        "workspaceRoot": {
+          "expression": "process.env.GIS_WORKSPACE_ROOT ?? process.cwd()"
+        },
+        "assets": {
+          "expression": "process.env.GIS_RS_APPROVED_ASSETS ? JSON.parse(process.env.GIS_RS_APPROVED_ASSETS) : []"
+        }
+      }
+    },
+    "gis-3d-web": {
+      "id": "gis-3d-web",
+      "name": "@deepseek-ai/dsh-gis-3d-web",
+      "disabled": {
+        "expression": "!process.env.GIS_3D_WEB_INPUTS"
+      },
+      "config": {
+        "workspaceRoot": {
+          "expression": "process.env.GIS_WORKSPACE_ROOT ?? process.cwd()"
+        },
+        "inputs": {
+          "expression": "process.env.GIS_3D_WEB_INPUTS ? JSON.parse(process.env.GIS_3D_WEB_INPUTS) : []"
+        }
+      }
+    }
+  },
+  "hosts": {
+    "gis-plugin-catalog": {
+      "id": "gis-plugin-catalog",
+      "name": "@deepseek-ai/dsh-gis-plugin-catalog"
+    },
+    "gis-agent-context": {
+      "id": "gis-agent-context",
+      "name": "@deepseek-ai/dsh-gis-agent-context"
+    },
+    "gis-agent-tool-discovery": {
+      "id": "gis-agent-tool-discovery",
+      "name": "@deepseek-ai/dsh-gis-agent-tool-discovery"
+    },
+    "gis-agent-planning": {
+      "id": "gis-agent-planning",
+      "name": "@deepseek-ai/dsh-gis-agent-planning"
+    },
+    "gis-context-bridge": {
+      "id": "gis-context-bridge",
+      "name": "@deepseek-ai/dsh-gis-context-bridge",
+      "config": {
+        "workspaceRoot": {
+          "expression": "process.env.GIS_WORKSPACE_ROOT ?? process.cwd()"
+        },
+        "doctorSnapshot": {
+          "expression": "process.env.GIS_DOCTOR_SNAPSHOT"
+        }
+      }
+    }
+  },
+  "profiles": {
+    "gis-core": {
+      "name": "GIS core",
+      "tools": [
+        "gis-workbench-policy",
+        "skill-filesystem",
+        "tool-skill",
+        "skill-gis-bundled",
+        "gis-data-workspace",
+        "gis-metadata-index",
+        "gis-coordinate",
+        "gis-schema-clean",
+        "gis-vector-geometry",
+        "gis-vector-overlay",
+        "gis-vector-topology",
+        "gis-vector-spatial-join",
+        "gis-map-production",
+        "gis-map-compliance",
+        "gis-delivery-export",
+        "gis-provenance-evidence"
+      ],
+      "discovery": {
+        "labels": [
+          {
+            "name": "vector.reproject",
+            "schemaSha256": "4bb8c608d765c802bd6f7d5effe9d89a2f268b4606c2e5d916c5872d69cdb095",
+            "domain": "vector",
+            "capability": "reprojection",
+            "inputKind": "geo-package",
+            "outputKind": "geo-package"
+          },
+          {
+            "name": "vector.buffer",
+            "schemaSha256": "30fd1bd76c009fa2d8340c7f9e4e170f022d618fe32f89bd873b9adad5bf1da2",
+            "domain": "vector",
+            "capability": "buffer",
+            "inputKind": "geo-package",
+            "outputKind": "geo-package"
+          },
+          {
+            "name": "vector.geometry.simplify",
+            "schemaSha256": "0e86f919f634fea528ca065c7467192a1a52df32e987f606f919ee4ffd39c2b7",
+            "domain": "vector",
+            "capability": "simplification",
+            "inputKind": "geo-package",
+            "outputKind": "geo-package"
+          }
+        ]
+      },
+      "optional": [],
+      "modelSkills": [
+        "skill-geodata-intake",
+        "skill-crs-and-measurements",
+        "skill-map-delivery-qc",
+        "skill-gis-task-planning",
+        "skill-gis-job-recovery",
+        "skill-vector-overlay-topology",
+        "skill-spatiotemporal-analysis",
+        "skill-scientific-claims-review"
+      ],
+      "userOnly": [
+        "skill-gis-environment-diagnosis"
+      ]
+    },
+    "gis-terrain-hydro": {
+      "name": "GIS terrain and hydrology",
+      "tools": [
+        "gis-workbench-policy",
+        "skill-filesystem",
+        "tool-skill",
+        "skill-gis-bundled",
+        "gis-data-workspace",
+        "gis-metadata-index",
+        "gis-coordinate",
+        "gis-terrain-derivatives",
+        "gis-terrain-surface-model",
+        "gis-terrain-visibility",
+        "gis-raster-io",
+        "gis-raster-statistics",
+        "gis-stat-interpolation",
+        "gis-hydro-flood",
+        "gis-ext-gdal-ogr",
+        "gis-map-production",
+        "gis-map-compliance",
+        "gis-delivery-export",
+        "gis-provenance-evidence"
+      ],
+      "discovery": null,
+      "optional": [
+        "gis-hydro-terrainflow",
+        "gis-hydro-watershed"
+      ],
+      "modelSkills": [
+        "skill-geodata-intake",
+        "skill-crs-and-measurements",
+        "skill-map-delivery-qc",
+        "skill-gis-task-planning",
+        "skill-gis-job-recovery",
+        "skill-raster-nodata-masks",
+        "skill-raster-fullscene-qc",
+        "skill-watershed-exploration"
+      ],
+      "userOnly": [
+        "skill-gis-environment-diagnosis"
+      ]
+    },
+    "gis-remote-sensing": {
+      "name": "GIS remote sensing",
+      "tools": [
+        "gis-workbench-policy",
+        "skill-filesystem",
+        "tool-skill",
+        "skill-gis-bundled",
+        "gis-data-workspace",
+        "gis-metadata-index",
+        "gis-coordinate",
+        "gis-raster-io",
+        "gis-raster-statistics",
+        "gis-ext-gdal-ogr",
+        "gis-delivery-export",
+        "gis-provenance-evidence",
+        "gis-rs-spectral"
+      ],
+      "discovery": null,
+      "optional": [
+        "gis-rs-spectral"
+      ],
+      "modelSkills": [
+        "skill-geodata-intake",
+        "skill-crs-and-measurements",
+        "skill-map-delivery-qc",
+        "skill-gis-task-planning",
+        "skill-gis-job-recovery",
+        "skill-raster-nodata-masks",
+        "skill-raster-fullscene-qc",
+        "skill-forest-canopy-monitoring",
+        "skill-specialized-rs-analysis",
+        "skill-disaster-rs-assessment"
+      ],
+      "userOnly": [
+        "skill-gis-environment-diagnosis"
+      ]
+    },
+    "gis-3d-survey": {
+      "name": "GIS 3D survey",
+      "tools": [
+        "gis-workbench-policy",
+        "skill-filesystem",
+        "tool-skill",
+        "skill-gis-bundled",
+        "gis-data-workspace",
+        "gis-metadata-index",
+        "gis-coordinate",
+        "gis-delivery-export",
+        "gis-provenance-evidence",
+        "gis-3d-conversion",
+        "gis-3d-web"
+      ],
+      "discovery": null,
+      "optional": [
+        "gis-3d-web",
+        "gis-3d-conversion"
+      ],
+      "modelSkills": [
+        "skill-geodata-intake",
+        "skill-crs-and-measurements",
+        "skill-map-delivery-qc",
+        "skill-gis-task-planning",
+        "skill-gis-job-recovery",
+        "skill-scientific-claims-review",
+        "skill-3d-glb-delivery"
+      ],
+      "userOnly": [
+        "skill-gis-environment-diagnosis"
+      ]
+    }
+  }
+}

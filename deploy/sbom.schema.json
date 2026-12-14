@@ -1,0 +1,12 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "software", "engines", "publicSampleDatasets"],
+  "properties": {
+    "schemaVersion": {"const": 1},
+    "software": {"type": "array", "items": {"type": "object", "required": ["name", "version", "license"]}},
+    "engines": {"type": "array", "items": {"type": "object", "required": ["name", "license", "licenseReference"]}},
+    "publicSampleDatasets": {"type": "array", "items": {"type": "object", "required": ["provider", "terms", "termsReference", "bundled"]}}
+  }
+}

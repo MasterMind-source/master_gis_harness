@@ -58,7 +58,6 @@ test('real DSH scoped Skill catalog, invocation, shadowing and compaction recove
   t.after(() => rm(fixture, { recursive: true, force: true }))
   const skillsRoot = join(fixture, 'independent-skills')
   await cp(new URL('../../skills/', import.meta.url), skillsRoot, { recursive: true })
-  await addSkill(skillsRoot, privateSkill, 'Explicit diagnostics only', true)
   await addSkill(skillsRoot, coreSkill, 'Core overlay fixture')
   await addSkill(skillsRoot, terrainSkill, 'Terrain exploration fixture')
   await addSkill(skillsRoot, excluded, 'Excluded fixture')
@@ -70,6 +69,8 @@ test('real DSH scoped Skill catalog, invocation, shadowing and compaction recove
     for (const [profile, own, other, count] of [
       ['gis-core', coreSkill, terrainSkill, 25],
       ['gis-terrain-hydro', terrainSkill, coreSkill, 22],
+      ['gis-remote-sensing', 'skill-forest-canopy-monitoring', coreSkill],
+      ['gis-3d-survey', 'skill-3d-glb-delivery', terrainSkill],
     ]) {
       const deployment = join(fixture, profile)
       const primary = join(deployment, 'primary')
@@ -121,7 +122,7 @@ test('real DSH scoped Skill catalog, invocation, shadowing and compaction recove
         await caller.whenIdle()
         assert.equal(adapter.requests.length - previous, 1, 'simple turn uses one non-title provider request')
         const request = adapter.requests.at(-1)
-        assert.equal(request.tools.length, count)
+        if (count !== undefined) assert.equal(request.tools.length, count)
         assert.equal(request.tools.some(tool => /planning/u.test(tool.name)), false)
         return request.messages.filter(message => message.source?.kind === 'skill-catalog' && !message.source.superseded)
       }
@@ -138,6 +139,13 @@ test('real DSH scoped Skill catalog, invocation, shadowing and compaction recove
       assert.ok(!secondaryCatalog.includes(excluded))
       assert.ok(!secondaryCatalog.includes(privateSkill))
       assert.ok(!secondaryCatalog.includes('Project override'))
+      separate.followup(user('/' + privateSkill))
+      await separate.whenIdle()
+      const request = adapter.requests.at(-1)
+      const invocation = request.messages.find(message =>
+        message.source?.kind === 'skill-invocation' && message.source.name === privateSkill)
+      assert.match(JSON.stringify(invocation.content), /gis-doctor\/cli\.mjs/u)
+
     }
   } finally {
     for (const { ctx, handles } of held.reverse()) {

@@ -57,6 +57,9 @@ function main() {
     || skill.totalLines > 150 || !/\p{Script=Han}/u.test(skill.description))) {
     throw new Error('Expected 15 model-visible Skills with 70–110 character descriptions')
   }
+  const diagnostics = skills.find(skill => skill.name === 'skill-gis-environment-diagnosis')
+  if (!diagnostics || diagnostics.modelVisible || diagnostics.descriptionChars < 70 || diagnostics.descriptionChars > 110
+    || !/\p{Script=Han}/u.test(diagnostics.description)) throw new Error('Invalid user-only GIS diagnostics Skill')
   const declared = new Set(Object.values(profileSkills).flat())
   if (declared.size !== visible.size || [...declared].some(name => !visible.has(name))) {
     throw new Error('Profile admissions must cover all 15 model-visible Skills')
@@ -66,8 +69,9 @@ function main() {
     if (released) {
       const patch = load(readFileSync(join(root, 'packages/bundle', profile, 'cordis.patch.yml'), 'utf8'), { schema: loaderSchema })
       const preset = patch.flatMap(row => row.insert ?? []).find(row => row.id === `preset-${profile}`)
-      const configured = preset.config.plugins.find(row => row.id === 'tool-skill').config.modelSkillAllowlist
-      if (JSON.stringify(configured) !== JSON.stringify(names)) throw new Error(`${profile}: model Skill allowlist drift`)
+      const configured = preset.config.plugins.find(row => row.id === 'tool-skill').config
+      if (!configured.userSkillAllowlist.includes(diagnostics.name)) throw new Error(`${profile}: missing diagnostic Skill`)
+      if (JSON.stringify(configured.modelSkillAllowlist) !== JSON.stringify(names)) throw new Error(`${profile}: model Skill allowlist drift`)
     }
     if (names.length > 10 || new Set(names).size !== names.length) {
       throw new Error(`${profile}: invalid model Skill allowlist`)
