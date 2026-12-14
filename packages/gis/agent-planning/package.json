@@ -24,6 +24,7 @@
     "README.md"
   ],
   "dependencies": {
+    "@deepseek-ai/dsh-gis-workbench-policy": "workspace:~",
     "zod": "4.4.3"
   },
   "peerDependencies": {

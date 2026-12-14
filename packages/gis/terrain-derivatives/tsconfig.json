@@ -8,6 +8,7 @@
     "src"
   ],
   "references": [
+    { "path": "../../preset/gis-workbench-policy" },
     { "path": "../../api/job-controller/tsconfig.host.json" },
     { "path": "../../core/agent" },
     { "path": "../../core/session" },

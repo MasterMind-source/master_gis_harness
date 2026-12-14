@@ -2,6 +2,7 @@
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { profileSkills, releasedProfiles } from './profiles.mjs'
 import { DEFAULT_SCHEMA, Type, load } from 'js-yaml'
 
 const root = fileURLToPath(new URL('../../', import.meta.url))
@@ -15,7 +16,7 @@ const loaderSchema = DEFAULT_SCHEMA.extend([new Type('tag:yaml.org,2002:js', { k
  * Validate frontmatter, text budget and distributable content.
  * @param {string} text - Complete Skill file.
  * @param {string} name - Parent directory name.
- * @returns {{name: string, descriptionChars: number, bodyLines: number, totalLines: number, modelVisible: boolean}}
+ * @returns {{name: string, description: string, descriptionChars: number, bodyLines: number, totalLines: number, modelVisible: boolean}}
  * Measured document metadata.
  */
 export function checkSkill(text, name) {
@@ -39,8 +40,11 @@ export function checkSkill(text, name) {
   if (!modelVisible && data['user-invocable'] !== true) throw new Error(`${name}: user-only Skill requires user-invocable: true`)
   const bodyLines = parts[2].split('\n').length
   if (bodyLines < 30 || bodyLines > 150) throw new Error(`${name}: body must contain 30–150 lines`)
+  if (/@deepseek-ai\/|\bmcp__[a-zA-Z0-9_]+|(?:\x60|\b)(?:vector|raster|hydro|three_d|map)\.[a-z_]+/u.test(parts[2])) {
+    throw new Error(`${name}: hardcoded implementation tool binding`)
+  }
   if (privateData.test(raw)) throw new Error(`${name}: local path or credential pattern`)
-  return { name, descriptionChars, bodyLines, totalLines: raw.split('\n').length, modelVisible }
+  return { name, description: data.description, descriptionChars, bodyLines, totalLines: raw.split('\n').length, modelVisible }
 }
 
 function main() {
@@ -48,18 +52,30 @@ function main() {
   const skills = readdirSync(skillsRoot, { withFileTypes: true })
     .filter(entry => entry.isDirectory())
     .map(({ name }) => checkSkill(readFileSync(join(skillsRoot, name, 'SKILL.md'), 'utf8'), name))
-  const profiles = ['gis-core', 'gis-terrain-hydro'].map(profile => {
-    const patch = load(readFileSync(join(root, 'packages/bundle', profile, 'cordis.patch.yml'), 'utf8'), { schema: loaderSchema })
-    const preset = patch.flatMap(row => row.insert ?? []).find(row => row.id === `preset-${profile}`)
-    const names = preset.config.plugins.find(row => row.id === 'tool-skill').config.modelSkillAllowlist
-    if (!Array.isArray(names) || names.length > 10 || new Set(names).size !== names.length
-      || names.some(name => typeof name !== 'string' || !kebab.test(name))) {
+  const visible = new Map(skills.filter(skill => skill.modelVisible).map(skill => [skill.name, skill]))
+  if (visible.size !== 15 || [...visible.values()].some(skill => skill.descriptionChars < 70 || skill.descriptionChars > 110
+    || skill.totalLines > 150 || !/\p{Script=Han}/u.test(skill.description))) {
+    throw new Error('Expected 15 model-visible Skills with 70–110 character descriptions')
+  }
+  const declared = new Set(Object.values(profileSkills).flat())
+  if (declared.size !== visible.size || [...declared].some(name => !visible.has(name))) {
+    throw new Error('Profile admissions must cover all 15 model-visible Skills')
+  }
+  const profiles = Object.entries(profileSkills).map(([profile, names]) => {
+    const released = releasedProfiles.has(profile)
+    if (released) {
+      const patch = load(readFileSync(join(root, 'packages/bundle', profile, 'cordis.patch.yml'), 'utf8'), { schema: loaderSchema })
+      const preset = patch.flatMap(row => row.insert ?? []).find(row => row.id === `preset-${profile}`)
+      const configured = preset.config.plugins.find(row => row.id === 'tool-skill').config.modelSkillAllowlist
+      if (JSON.stringify(configured) !== JSON.stringify(names)) throw new Error(`${profile}: model Skill allowlist drift`)
+    }
+    if (names.length > 10 || new Set(names).size !== names.length) {
       throw new Error(`${profile}: invalid model Skill allowlist`)
     }
-    if (skills.some(skill => !skill.modelVisible && names.includes(skill.name))) {
-      throw new Error(`${profile}: user-only Skill declared model-visible`)
-    }
-    return { profile, configured: names.length, installed: skills.filter(skill => names.includes(skill.name)).length }
+    const entries = names.map(name => `- \`${name}\`: ${visible.get(name).description}`).join('\n')
+    const catalogEntryBytes = Buffer.byteLength(entries)
+    const estimatedEntryTokens = Math.ceil(catalogEntryBytes / 3)
+    return { profile, released, configured: names.length, installed: names.length, catalogEntryBytes, estimatedEntryTokens }
   })
   console.log(JSON.stringify({ skills, profiles }, null, 2))
 }

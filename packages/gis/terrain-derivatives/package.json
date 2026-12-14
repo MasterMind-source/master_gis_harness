@@ -23,6 +23,7 @@
     "@deepseek-ai/dsh-sandbox-policy": "workspace:*"
   },
   "dependencies": {
+    "@deepseek-ai/dsh-gis-workbench-policy": "workspace:~",
     "@deepseek-ai/dsh-subprocess-local": "workspace:*",
     "@deepseek-ai/schemastery": "workspace:~",
     "zod": "4.4.3"

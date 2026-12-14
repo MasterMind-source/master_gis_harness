@@ -1,4 +1,5 @@
 /** Static connected water-level scenario request and receipt. @module */
+import { GisHarnessError } from '@deepseek-ai/dsh-gis-workbench-policy'
 import { validateJsonSchemaValue, valueSchemaSpecToJsonSchema } from '@deepseek-ai/dsh-tools'
 import type { InferArgs, InferValue } from '@deepseek-ai/dsh-tools'
 import type { Config } from './index.ts'
@@ -29,7 +30,7 @@ export type Request={ tool:typeof floodTool;args:InferArgs<typeof parameters> }
 export type Receipt=InferValue<typeof outputSchema>
 export interface CallIdentity{ sessionId:string;callId:string }
 const receiptSchema=valueSchemaSpecToJsonSchema(outputSchema)
-export function failure(code:string,message:string):Error{return Object.assign(new Error(`${code}: ${message}`),{ code })}
+export function failure(code:string,message:string):Error{return new GisHarnessError(`${code}: ${message}`,code)}
 export function parseReceipt(value:unknown,request:Request,identity:CallIdentity,config:Config):Receipt{
   const invalid=():never=>{throw failure('CONTRACT','Invalid flood scenario receipt; inspect the destination before retrying')}
   if(validateJsonSchemaValue(receiptSchema,value,'').length)invalid(); const r=value as Receipt; const root=request.args.output_dir; const match=(e:Receipt['source'],p:string,b:number)=>e.path===p&&/^[a-f0-9]{64}$/.test(e.sha256)&&Number.isSafeInteger(e.sizeBytes)&&e.sizeBytes>0&&e.sizeBytes<=b; const bytes=Object.values(r.outputs).reduce((n,e)=>n+e.sizeBytes,0)

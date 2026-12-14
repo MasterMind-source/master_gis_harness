@@ -1,4 +1,5 @@
 /** Bounded local execution, private snapshots, professional QC and exclusive publication. */
+import { GisHarnessError } from '@deepseek-ai/dsh-gis-workbench-policy'
 import { createHash } from 'node:crypto'
 import { constants } from 'node:fs'
 import { lstat, mkdtemp, open, realpath, unlink, rmdir, readdir, link } from 'node:fs/promises'
@@ -12,9 +13,9 @@ import type { SubprocessRuntime } from '@deepseek-ai/dsh-subprocess'
 const hash = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex')
 const helper = fileURLToPath(new URL('./backend.py', import.meta.url))
 /** Structured local refusal; tool execution preserves native throwing semantics. */
-export class GeometryError extends Error {
+export class GeometryError extends GisHarnessError {
   /** @param code - stable refusal category. @param message - actionable bounded diagnostic. */
-  constructor(readonly code: string, message: string) { super(`[${code}] ${message}`) }
+  constructor(code: string, message: string) { super(`[${code}] ${message}`, code) }
 }
 function fail(code: string, message: string): never { throw new GeometryError(code, message) }
 /** Explicit deployment paths, all owned by the Host rather than tool JSON. */
@@ -325,7 +326,7 @@ export class GeometryEngine {
           await assertPrivate()
           await rmdir(temporary)
         } catch (error) {
-          throw new GeometryError(error instanceof GeometryError ? error.code : 'CLEANUP_FAILED', `${published ? 'Published output retained at ' + outputValue + ' (sha256 ' + publicationHash + '); verify before recovery; ' : ''}${operationError ? errorText(operationError) + '; ' : ''}cleanup refused or failed: ${errorText(error)}; resources require operator recovery`)
+          throw new GeometryError(error instanceof GeometryError && error.code === 'CLEANUP_OWNERSHIP' ? error.code : 'CLEANUP_FAILED', `${published ? 'Published output retained at ' + outputValue + ' (sha256 ' + publicationHash + '); verify before recovery; ' : ''}${operationError ? errorText(operationError) + '; ' : ''}cleanup refused or failed: ${errorText(error)}; resources require operator recovery`)
         } finally {
           await directory?.close(); await delivery?.close(); await identityChannel?.close(); await privateDirectory.close()
         }
