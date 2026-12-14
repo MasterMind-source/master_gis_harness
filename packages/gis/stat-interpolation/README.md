@@ -10,6 +10,8 @@ Predictions are restricted to pixel centres inside the point convex hull. The ou
 
 The worker snapshots inputs through `workspaceFiles`, uses a fixed-argument managed subprocess with network denial and time/resource limits, validates GDAL output by readback, and publishes the complete output directory atomically without replacement. Cancellation and timeout wait for child exit. A failed or unknown process outcome is not permission to overwrite an output; inspect the Session directory and manifest before retrying.
 
+A package-local `pnpm pack` builds the runtime and its TypeScript declarations before creating the archive.
+
 ## Model Experience
 
 ### Request context and condition
