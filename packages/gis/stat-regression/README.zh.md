@@ -1,5 +1,5 @@
 ---
-description: "使用 statsmodels HC3 协方差拟合横截面普通最小二乘模型。"
+description: "使用 HC3 协方差拟合普通最小二乘模型，读回 GeoTIFF 验证叶绿素 a 预测值。"
 kind: "package-reference"
 ---
 
@@ -7,11 +7,19 @@ kind: "package-reference"
 
 [English](README.md) | 中文
 
-`spatial.regression.fit` 对一组预先声明的横截面数据执行带截距的普通最小二乘拟合，使用 HC3 协方差。发行变体在 Fedora Linux x86-64 上使用锁版 statsmodels worker。组合包条目默认停用。
+## 摘要
+
+对横截面数据拟合带截距的普通最小二乘模型，使用 HC3 协方差。配置 GDAL 后，可准备叶绿素 a 训练数据，并用独立样本核验交付的预测栅格。拟合本身只报告样本内关联。
 
 ## 部署与合同
 
-在工作区外配置独立的只读运行时根目录。使用 CPython 3.14.5 按包内 `lib/backend-requirements.txt` 安装轮子闭包。运行 pip 时使用 `--require-hashes --only-binary=:all: --target /absolute/runtime`。条目的 `runtimeRoot` 指向该目录，`workspaceRoot` 指向可写 Session 工作区。调用前创建其 `runs/` 目录。注册、执行和授权由 DSH Session、Tools、本地 subprocess 和 sandbox-policy 提供。Linux bubblewrap 隔离 worker。启动探针核对版本并执行 HC3 控制样例。
+在配有 Bubblewrap 和本地子进程服务的 Linux x86-64 主机上启用默认停用的组合包条目。将 `workspaceRoot` 指向包含 `assets/` 和 `runs/` 的可写 Session 规范目录。Session 的 cwd 和沙箱工作区必须均与该目录相同。`timeoutMs` 取 500 至 15000 的整数，默认 8000。
+
+将 `runtimeRoot` 指向工作区外的独立规范目录。使用 CPython 3.14.5，按 `lib/backend-requirements.txt` 用 pip 的 `--require-hashes --only-binary=:all: --target /absolute/runtime` 参数安装轮子。启动时核验发行包版本（包括 statsmodels 0.14.5、NumPy 2.3.5）、两份 OpenBLAS 哈希及 HC3 控制样例。工作进程以只读方式挂载该目录。
+
+仅安装轮子时启用 `spatial.regression.fit`。要启用两项栅格工具，还需在 `runtimeRoot/osgeo` 提供兼容的 GDAL Python 绑定，在 `/usr` 提供系统 GDAL 库（已测试 3.11.5）。此时启动还需通过 GTiff 驱动与两个工作目录的检查。探针失败时不注册工具。
+
+### 拟合已登记的设计
 
 传入 `model: ols_hc3`、`data` 文件引用、附证据引用的 `assumptions`、介于 0 和 1 之间的 `alpha`、`multiple_testing: holm_all_parameters` 和未占用的 `output_name`。文件引用包含工作区 `assets/` 下的相对路径 `ref` 及小写十六进制 `sha256`。入口拒绝符号链接、硬链接和只读 Session，拟合前对表格与两份收据取快照。
 
@@ -21,13 +29,21 @@ kind: "package-reference"
 
 拟合摘要、系数、拟合 CSV、QC 和版本化收据一起发布到 `runs/<output_name>/`。收据绑定输入、后端、调用和输出哈希。独占发布保护已有结果。插件新增 GIS 包和服务依赖均为零。 数据表上限为 2 MiB，每份证据上限为 64 KiB。worker 禁网，同时执行一个调用，地址空间上限为 1 GiB，CPU 时间上限为 8 秒。调用墙钟预算默认 8 秒。若收到取消时发布已成功，返回 `OUTPUT_COMMITTED` 和收据引用。
 
+### 准备和验证叶绿素 a 数据
+
+调用 `spatial.regression.prepare_from_samples` 时传入 `samples` 和未占用的 `output_name`。在 `assets/` 下提供用哈希绑定的 `raster-samples/1` 训练文件，含 3 至 2,000 个不同 ID、实测值与单位、投影坐标、来源收据和有效的 B3 > 0、B4 ≥ 0。适配器保持行序，记录采样文件、栅格和源表哈希。三个拟合输入及其清单一起发布至 `assets/<output_name>/`。拟合时直接传入返回的 `data` 和 `assumptions`。四项假设均为 `unknown`。
+
+调用 `spatial.regression.validate` 时保留训练表和编码文件。传入带拟合收据路径 `runs/<fit>/manifest.json` 和 SHA-256 的 `manifest`，用 `samples` 引用同一景影像上与训练点分离的验证点，用 `prediction` 引用最终单波段 Float32 或 Float64 GeoTIFF（.tif 或 .tiff，最多 128 MiB），另设未占用的 `output_name`。两个验证输入均使用 `assets/` 下哈希绑定的文件。实测单位、坐标参考系和网格须一致。
+
+每个有效像元的存储值须等于截距加斜率乘以 B4/B3 后按栅格精度舍入一次的结果。遇到 NoData、错位或 `PREDICTION_MISMATCH` 时不发布结果。重试前先核对交付文件与系数。指标使用实际像元值。`R2_corr` 为皮尔逊相关系数的平方，`R2_1to1` 为 1 减去误差平方和与实测总离差平方和之比。RMSE 和 MAE 使用实测单位。`runs/<output_name>/` 下的收据和 `residuals.json` 保留角色、原始 ID、源行号、实测减预测的残差及方程预测值。
+
 ## 模型体验
 
-### OLS 拟合
+### 样本准备、OLS 拟合与验证
 
 #### 模型看到什么
 
-结构化结果包括样本数、预测变量数、样本内 R²、推断资格，以及拟合和收据引用。系数和逐观测结果保留在文件中。
+准备阶段返回文件引用和声明。拟合返回计数、训练 R²、推断资格与文件引用。验证返回四项指标、`max_abs_difference` 及带 SHA-256 的引用。逐点记录保留在文件中。
 
 #### Token 影响
 
@@ -39,4 +55,5 @@ kind: "package-reference"
 
 ## 已知限制与后续工作
 
-该数值表对应一组已声明的横截面。分类特征、权重、SAR、SEM、MGWR 和直接读取几何超出本版范围。HC3 推断要求误差相互独立。QC 覆盖工程与数值检查，科学有效性仍未核验。工具报告样本内关联，样本外表现和因果推断超出范围。
+- HC3 推断要求误差相互独立。拟合保留 `out_of_sample_validation: NOT_RUN`。只有独立验证工具评估留出点的像元。上述检查无法证明因果关系或科学有效性。
+- 栅格流程仅支持 B4/B3 设计。数值拟合不支持分类特征、权重、SAR、SEM、MGWR 或直接读取几何。

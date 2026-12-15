@@ -1,0 +1,223 @@
+[
+  {
+    "name": "spatial.regression.fit",
+    "description": "Fit a predeclared cross-sectional ordinary least squares model with HC3 covariance. Uses a registered numeric table and hash-pinned evidence. Returns in-sample fit and artifact references.",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "model": {
+          "type": "string",
+          "description": "Ordinary least squares with HC3 covariance.",
+          "const": "ols_hc3"
+        },
+        "data": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "ref": {
+              "type": "string",
+              "description": "Authorized workspace-relative JSON file."
+            },
+            "sha256": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "ref",
+            "sha256"
+          ]
+        },
+        "assumptions": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "sampling": {
+              "type": "string",
+              "enum": [
+                "independent_cross_section",
+                "unknown",
+                "repeated_or_clustered"
+              ]
+            },
+            "innovation": {
+              "type": "string",
+              "enum": [
+                "independent_homoskedastic",
+                "independent_heteroskedastic",
+                "independent_homoskedastic_gaussian",
+                "spatial_or_temporal",
+                "unknown"
+              ]
+            },
+            "exogeneity": {
+              "type": "string",
+              "enum": [
+                "asserted",
+                "unknown"
+              ]
+            },
+            "mean_specification": {
+              "type": "string",
+              "enum": [
+                "predeclared_linear",
+                "unknown"
+              ]
+            },
+            "evidence": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "ref": {
+                  "type": "string",
+                  "description": "Authorized workspace-relative JSON file."
+                },
+                "sha256": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "ref",
+                "sha256"
+              ]
+            }
+          },
+          "required": [
+            "sampling",
+            "innovation",
+            "exogeneity",
+            "mean_specification",
+            "evidence"
+          ]
+        },
+        "alpha": {
+          "type": "number",
+          "description": "Two-sided test level strictly between 0 and 1."
+        },
+        "multiple_testing": {
+          "type": "string",
+          "const": "holm_all_parameters"
+        },
+        "output_name": {
+          "type": "string",
+          "description": "Unused name in the authorized Session runs directory."
+        }
+      },
+      "required": [
+        "model",
+        "data",
+        "assumptions",
+        "alpha",
+        "multiple_testing",
+        "output_name"
+      ]
+    }
+  },
+  {
+    "name": "spatial.regression.prepare_from_samples",
+    "description": "Convert training raster-samples/1 to OLS fit inputs for Chl-a versus B4/B3. Scientific assumptions remain unknown.",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "samples": {
+          "type": "object",
+          "description": "SHA-256 pinned raster-samples/1 JSON under assets/ with measured Chl-a and bands 3 and 4.",
+          "additionalProperties": false,
+          "properties": {
+            "ref": {
+              "type": "string",
+              "description": "Authorized workspace-relative JSON file."
+            },
+            "sha256": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "ref",
+            "sha256"
+          ]
+        },
+        "output_name": {
+          "type": "string",
+          "description": "Unused directory name under assets/ for the three fit inputs."
+        }
+      },
+      "required": [
+        "samples",
+        "output_name"
+      ]
+    }
+  },
+  {
+    "name": "spatial.regression.validate",
+    "description": "Score validation raster-samples/1 using the final Chl-a GeoTIFF. Reject disagreement with the B4/B3 fit and save point residuals.",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "samples": {
+          "type": "object",
+          "description": "SHA-256 pinned raster-samples/1 JSON under assets/ with measured Chl-a and bands 3 and 4.",
+          "additionalProperties": false,
+          "properties": {
+            "ref": {
+              "type": "string",
+              "description": "Authorized workspace-relative JSON file."
+            },
+            "sha256": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "ref",
+            "sha256"
+          ]
+        },
+        "manifest": {
+          "type": "object",
+          "description": "SHA-256 pinned runs/<fit>/manifest.json from the prepared training fit.",
+          "additionalProperties": false,
+          "properties": {
+            "ref": {
+              "type": "string",
+              "description": "Authorized workspace-relative JSON file."
+            },
+            "sha256": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "ref",
+            "sha256"
+          ]
+        },
+        "prediction": {
+          "type": "object",
+          "description": "Final single-band Chl-a GeoTIFF under assets/ with SHA-256.",
+          "additionalProperties": false,
+          "properties": {
+            "ref": {
+              "type": "string",
+              "description": "Workspace-relative .tif or .tiff path."
+            },
+            "sha256": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "ref",
+            "sha256"
+          ]
+        },
+        "output_name": {
+          "type": "string",
+          "description": "Unused name in the authorized Session runs directory."
+        }
+      },
+      "required": [
+        "samples",
+        "manifest",
+        "prediction",
+        "output_name"
+      ]
+    }
+  }
+]
