@@ -18,6 +18,7 @@
     "rows": 2000,
     "columns": 32,
     "inputBytes": 2097152,
+    "rasterBytes": 134217728,
     "evidenceBytes": 65536,
     "stdoutBytes": 1048576,
     "outputBytes": 1048576,

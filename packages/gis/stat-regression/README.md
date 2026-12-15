@@ -1,5 +1,5 @@
 ---
-description: "Fit cross-sectional ordinary least squares with statsmodels HC3 covariance."
+description: "Fit ordinary least squares with HC3 covariance and validate Chl-a predictions against a GeoTIFF."
 kind: "package-reference"
 ---
 
@@ -7,11 +7,19 @@ kind: "package-reference"
 
 English | [中文](README.zh.md)
 
-`spatial.regression.fit` fits one predeclared cross-sectional ordinary least squares model with an intercept and HC3 covariance. The release variant uses the pinned statsmodels worker on Fedora Linux x86-64. The bundle entry starts disabled.
+## Summary
+
+Fit a cross-sectional ordinary least squares model with an intercept and HC3 covariance. With GDAL, prepare Chl-a training observations and check a delivered prediction raster against independent samples. Fitting alone reports in-sample association.
 
 ## Deployment and contract
 
-Provision a dedicated read-only runtime root outside the workspace. Install the wheel closure from the package’s `lib/backend-requirements.txt` using CPython 3.14.5. Run pip with `--require-hashes --only-binary=:all: --target /absolute/runtime`. Point the entry’s `runtimeRoot` at that root and its `workspaceRoot` at the writable Session workspace. Create its `runs/` directory before use. The DSH Session, Tools, local subprocess and sandbox-policy peers provide registration, execution and authorization. Linux bubblewrap supplies the isolated worker. The startup probe checks versions and an HC3 control.
+Enable the disabled bundle entry on Linux x86-64 with Bubblewrap and a local subprocess provider. Set `workspaceRoot` to the canonical writable Session directory with `assets/` and `runs/`. The Session cwd and sandbox workspace must both equal this directory. Set `timeoutMs` to an integer from 500 through 15000 (default 8000).
+
+Set `runtimeRoot` to a separate canonical directory outside the workspace. Install the CPython 3.14.5 wheels in `lib/backend-requirements.txt` there with pip using `--require-hashes --only-binary=:all: --target /absolute/runtime`. Startup verifies distribution versions including statsmodels 0.14.5 and NumPy 2.3.5, both OpenBLAS hashes and an HC3 control. The worker reads this directory through a read-only mount.
+
+The wheel-only runtime enables `spatial.regression.fit`. To enable both raster tools, also provision compatible GDAL Python bindings at `runtimeRoot/osgeo` and system GDAL libraries under `/usr` (tested with 3.11.5). Startup then requires the GTiff driver and both workspace directories. A failed probe prevents registration.
+
+### Fit a registered design
 
 Pass `model: ols_hc3`, a `data` file reference, `assumptions` with its evidence reference, `alpha` between zero and one, `multiple_testing: holm_all_parameters` and an unused `output_name`. Every file reference contains a workspace-relative `ref` below `assets/` and a lowercase hex `sha256`. The runner rejects symlinks, hard links and read-only Sessions. It snapshots the table and both receipts before fitting.
 
@@ -21,22 +29,31 @@ Pass `model: ols_hc3`, a `data` file reference, `assumptions` with its evidence 
 
 The fit, coefficients, fitted CSV, QC record and versioned manifest publish together under `runs/<output_name>/`. The manifest binds the input files, backend, call and output hashes. An existing result is protected by exclusive publication. The plug-in adds zero GIS package and service dependencies. The source table has a 2 MiB limit and each evidence file has a 64 KiB limit. The worker runs without network access, with one concurrent call, 1 GiB address space and 8 CPU seconds. The wall-clock limit defaults to 8 seconds. A cancellation received during successful publication reports `OUTPUT_COMMITTED` with the receipt reference.
 
+### Prepare and validate Chl-a
+
+Pass `samples` and an unused `output_name` to `spatial.regression.prepare_from_samples`. Supply a hash-pinned `raster-samples/1` training file in `assets/` with 3–2,000 distinct IDs, measured values and units, projected coordinates, source receipts and valid B3 > 0 and B4 ≥ 0. The adapter preserves row order and records the sampling file, raster and source table hashes. It publishes the three fit inputs and their manifest under `assets/<output_name>/`. Pass the returned `data` and `assumptions` directly to fit. All four assumptions are `unknown`.
+
+For `spatial.regression.validate`, keep the training table and encoding available. Pass `manifest` with the fit receipt path `runs/<fit>/manifest.json` and its SHA-256, `samples` for distinct validation points on the same scene, `prediction` for the final single-band Float32 or Float64 GeoTIFF (.tif or .tiff, up to 128 MiB), and a fresh `output_name`. Both validation inputs use hash-pinned files in `assets/`. The measured units, CRS and grid must agree.
+
+Each valid stored pixel must equal the intercept plus slope times B4/B3 rounded once to the raster precision. NoData, misalignment or `PREDICTION_MISMATCH` prevents publication. Check the delivered file and coefficients before retrying. Metrics use stored pixels. `R2_corr` squares Pearson correlation and `R2_1to1` subtracts the ratio of squared error to total measured variation from one. RMSE and MAE use the measured unit. The receipt and `residuals.json` under `runs/<output_name>/` preserve role, original ID, source row, measured minus predicted values and direct predictions.
+
 ## Model Experience
 
-### OLS fit
+### Sample preparation, OLS fit and validation
 
 #### What the model sees
 
-The structured result contains sample and predictor counts, training R², inference eligibility and links to the fit and receipt. Coefficients and per-observation results stay in the files.
+Preparation returns file references and declarations. Fit returns counts, training R², inference eligibility and file references. Validation returns four metrics, `max_abs_difference` and SHA-256 references. Per-point rows stay in files.
 
 #### Token effect
 
 Tool output size is independent of sample and predictor counts apart from the length of numeric values and references.
 
-#### KV-cache effect
+#### KV Cache effect
 
 The tool introduces no cache setting. Its summary and file references appear in ordinary Session history.
 
 ## Known Limitations and Deferred Work
 
-The numeric table represents one declared cross-section. Categorical features, weights, SAR, SEM, MGWR and direct geometry ingestion are outside this release. HC3 assumes independent errors for inference. The QC fields cover engineering and numerical checks, and scientific validity remains unverified. The tool reports in-sample association. Out-of-sample performance and causality are outside its scope.
+- HC3 inference assumes independent errors. The fit retains `out_of_sample_validation: NOT_RUN`. Only the separate validation tool evaluates holdout pixels. These checks establish neither causality nor scientific validity.
+- The raster workflow supports the B4/B3 design only. The numeric fit excludes categorical features, weights, SAR, SEM, MGWR and direct geometry ingestion.

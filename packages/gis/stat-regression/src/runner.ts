@@ -1,3 +1,4 @@
+/** Isolate regression inputs, verify worker replies and publish exclusively. @module */
 import type { Context } from '@deepseek-ai/cordis'
 import { LocalSubprocessRuntime } from '@deepseek-ai/dsh-subprocess-local'
 import type { ToolRunContext } from '@deepseek-ai/dsh-tools'
@@ -9,7 +10,10 @@ import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { z } from 'zod'
 import profile from './backend-profile.json' with { type: 'json' }
-import { parameters, pluginId, toolName, type FileRef, type FitRequest } from './contract.ts'
+import {
+  parameters, pluginId, toolName, prepareParameters, validateParameters, prepareName, validateName,
+  type FileRef, type FitRequest, type PrepareRequest, type ValidateRequest,
+} from './contract.ts'
 import type { Config } from './index.ts'
 
 const app = dirname(fileURLToPath(import.meta.url))
@@ -18,8 +22,12 @@ const appFiles = ['backend.py', 'backend-profile.json'] as const
 const sha = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex')
 const json = (value: unknown) => Buffer.from(JSON.stringify(value, null, 2) + '\n')
 const codeText = {
+  MODEL_MISMATCH: 'Use the prepared B4/B3 fit and distinct holdout observations with matching sources and units.',
+  RASTER_INVALID: 'Supply valid single-band floating-point GeoTIFF predictions at every validation point.',
+  GRID_MISMATCH: 'Match the sampling CRS and pixel grid of the holdout table.',
+  PREDICTION_MISMATCH: 'At least one GeoTIFF value differs from the fitted equation at the stored precision. Check the delivered raster.',
   INVALID_SCHEMA: 'Supply the declared regression request and versioned JSON files.',
-  PATH_DENIED: 'Use regular files under the authorized Session assets directory and a writable runs directory.',
+  PATH_DENIED: 'Use regular assets, a runs/<fit>/manifest.json for validation and a writable Session workspace.',
   FILE_HASH_CHANGED: 'Use the approved SHA-256 and unchanged input bytes.',
   RESOURCE_LIMIT: 'Reduce the input or result to the approved byte budget.',
   RESOURCE_OR_SAMPLE_LIMIT: 'Use a supported matrix with more rows than parameters.',
@@ -35,7 +43,7 @@ const codeText = {
   BACKEND_UNVERIFIED: 'Use the approved statsmodels runtime and matching distribution versions.',
   BACKEND_WARNING: 'The worker reported a numerical warning.',
   BACKEND_FAILED: 'The isolated statsmodels worker failed.',
-  QC_FAILED: 'The fit or its artifacts failed readback checks.',
+  QC_FAILED: 'Regression output failed readback checks. Inspect the input files and runtime.',
   OUTPUT_CONFLICT: 'Choose an unused output name.',
   CANCELLED: 'The call stopped before publication.',
   OUTPUT_COMMITTED: 'Publication completed before cancellation settled. Read the receipt.',
@@ -57,7 +65,25 @@ const fileRef = z.strictObject({
   ref: z.string().max(240).regex(/^assets\/(?:[A-Za-z0-9][A-Za-z0-9_.-]{0,79}\/){0,5}[A-Za-z0-9][A-Za-z0-9_.-]{0,74}\.json$/u),
   sha256: digest,
 })
+const modelRef = fileRef.extend({
+  ref: z.string().regex(/^runs\/[A-Za-z0-9][A-Za-z0-9_-]{0,63}\/(?:manifest|fit|coefficients)\.json$/u),
+})
+const rasterRef = fileRef.extend({
+  ref: z.string().max(240).regex(/^assets\/(?:[A-Za-z0-9][A-Za-z0-9_.-]{0,79}\/){0,5}[A-Za-z0-9][A-Za-z0-9_.-]{0,74}\.tiff?$/u),
+})
 const number = z.number()
+const rowCount = z.number().int().min(3).max(limits.rows)
+const artifact = z.strictObject({ sha256: digest, bytes: z.number().int().positive() })
+const manifestFields = z.object({
+  schema_id: z.literal('regression-manifest/1'),
+  inputs: z.object({ encoding: fileRef.extend({ bytes: artifact.shape.bytes }) }),
+  outputs: z.object({ 'fit.json': artifact, 'coefficients.json': artifact }),
+})
+const sourceFields = z.object({
+  schema_id: z.literal('regression-encoding/1'),
+  sources: z.array(z.object({ id: z.string(), source: z.string(), sha256: digest })).length(3),
+})
+const unknownAssumption = z.literal('unknown')
 const identity = z.strictObject({
   variant: z.literal(profile.variant), python: z.literal(profile.python),
   distributions: z.record(z.string(), z.string()), blas_sha256: z.record(z.string(), digest),
@@ -73,7 +99,21 @@ const coefficient = z.strictObject({
   ci: z.tuple([number, number]).nullable(), unit: z.string(),
 })
 const results = z.discriminatedUnion('status', [
-  z.strictObject({ status: z.literal('ready'), backend: identity, probe_slope: number }),
+  z.strictObject({ status: z.literal('ready'), backend: identity, probe_slope: number, gdal: z.string().nullable() }),
+  z.strictObject({
+    status: z.literal('prepared'), n: rowCount, data: z.string(), encoding: z.string(), evidence: z.string(),
+    declaration: z.strictObject({
+      sampling: unknownAssumption, innovation: unknownAssumption, exogeneity: unknownAssumption, mean_specification: unknownAssumption,
+    }),
+  }),
+  z.strictObject({
+    status: z.literal('validated'), n: rowCount, unit: z.string().max(240),
+    metrics: z.strictObject({ R2_corr: number, R2_1to1: number, RMSE: number, MAE: number, max_abs_difference: number }),
+    points: z.array(z.strictObject({
+      dataset_role: z.literal('validation'), original_id: z.string(), source_row: number, row: number, col: number,
+      measured: number, predicted: number, equation: number, residual: number,
+    })).max(limits.rows),
+  }),
   z.strictObject({ status: z.literal('error'), code: z.enum(Object.keys(codeText) as [Code, ...Code[]]) }),
   z.strictObject({
     status: z.literal('ok'), backend: identity,
@@ -110,9 +150,9 @@ async function statEntry(path: string) {
   }
 }
 
-async function snapshot(workspace: string, value: unknown, limit: number, signal: AbortSignal) {
+async function snapshot(workspace: string, value: unknown, limit: number, signal: AbortSignal, schema = fileRef) {
   signal.throwIfAborted()
-  const parsed = fileRef.safeParse(value)
+  const parsed = schema.safeParse(value)
   if (!parsed.success) fail('PATH_DENIED')
   const ref = parsed.data
   const path = join(workspace, ref.ref)
@@ -136,13 +176,22 @@ async function snapshot(workspace: string, value: unknown, limit: number, signal
   } finally { await fd.close() }
 }
 
-function encodingRef(bytes: Uint8Array): FileRef {
+function readDocument<T>(bytes: Uint8Array, schema: z.ZodType<T>): T {
   try {
-    const value: unknown = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes))
-    return z.object({ encoding_receipt: fileRef }).parse(value).encoding_receipt
+    return schema.parse(JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)))
   } catch {
     fail('INVALID_SCHEMA')
   }
+}
+
+type Input = Awaited<ReturnType<typeof snapshot>>
+interface Job {
+  dir: string
+  sessionId: string
+  started: string
+  take: (name: string, ref: FileRef, limit?: number, schema?: typeof fileRef) => Promise<Input>
+  invoke: (request: object) => Promise<z.infer<typeof results>>
+  publish: (products: Record<string, Buffer>) => Promise<void>
 }
 
 /** Own one worker at a time and publish all regression artifacts as one directory. */
@@ -161,6 +210,10 @@ export class RegressionRunner {
     if (!Number.isInteger(timeoutMs) || timeoutMs < 500 || timeoutMs > 15_000) fail('INVALID_SCHEMA')
   }
 
+  /**
+   * Probe the pinned solver before registration.
+   * @returns Whether this deployment also supplies GDAL.
+   */
   async preflight() {
     for (const root of [this.config.workspaceRoot, this.config.runtimeRoot]) {
       if (await safeRealpath(root) !== root || !(await statEntry(root))?.isDirectory()) fail('PATH_DENIED')
@@ -172,20 +225,31 @@ export class RegressionRunner {
     try {
       const reply = await this.worker(stage, AbortSignal.timeout(this.config.timeoutMs), true)
       if (reply.status !== 'ready' || Math.abs(reply.probe_slope - 0.9) >= 1e-12) fail('BACKEND_UNVERIFIED')
+      if (reply.gdal === null) return false
+      for (const area of ['assets', 'runs']) {
+        const path = join(this.config.workspaceRoot, area)
+        if (!(await statEntry(path))?.isDirectory() || await safeRealpath(path) !== path) fail('PATH_DENIED')
+      }
+      return true
     } finally {
       if (!this.unknownExit) await this.remove(stage)
     }
   }
 
+  /** Cancel the current operation and wait for staging cleanup. */
   async dispose() {
     this.shutdown.abort()
     await this.pending?.catch(() => undefined)
   }
 
-  async execute(args: FitRequest, exec: ToolRunContext) {
+  private async execute<T extends { receipt_ref: string }>(
+    args: { output_name: string }, exec: ToolRunContext, area: 'assets' | 'runs', fields: object, run: (job: Job) => Promise<T>,
+  ) {
     if (this.unknownExit) fail('OUTCOME_UNKNOWN')
     if (this.pending) fail('BUSY')
-    const pending = this.fit(args, exec)
+    if (Object.keys(args).some(key => !Object.hasOwn(fields, key))
+      || !/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/u.test(args.output_name)) fail('INVALID_SCHEMA')
+    const pending = this.run(area, args.output_name, exec, run)
     this.pending = pending
     try {
       const result = await pending
@@ -194,7 +258,7 @@ export class RegressionRunner {
     } finally { delete this.pending }
   }
 
-  private async fit(args: FitRequest, exec: ToolRunContext) {
+  private async run<T>(area: 'assets' | 'runs', name: string, exec: ToolRunContext, operation: (job: Job) => Promise<T>) {
     const { workspaceRoot, timeoutMs } = this.config
     const session = exec.agent?.session
     if (!session || exec.agent?.id !== session.id || session.header.cwd !== workspaceRoot) fail('PATH_DENIED')
@@ -204,27 +268,61 @@ export class RegressionRunner {
         || policy.mode === 'read-only') fail('PATH_DENIED')
     }
     verifyAccess()
-    if (Object.keys(args).some(key => !Object.hasOwn(parameters, key))
-      || !/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/u.test(args.output_name)
-      || !(args.alpha > 0 && args.alpha < 1)) fail('INVALID_SCHEMA')
-    const parent = join(workspaceRoot, 'runs')
+    const parent = join(workspaceRoot, area)
     const approved = await statEntry(parent)
     if (!approved?.isDirectory() || await safeRealpath(parent) !== parent) fail('PATH_DENIED')
-    if (await statEntry(join(parent, args.output_name))) fail('OUTPUT_CONFLICT')
+    if (await statEntry(join(parent, name))) fail('OUTPUT_CONFLICT')
     const signal = AbortSignal.any([exec.signal, this.shutdown.signal, AbortSignal.timeout(timeoutMs)])
     const started = new Date().toISOString()
     const stage = await mkdtemp(join(tmpdir(), 'gis-stat-regression-'))
     try {
+      const inputs: Input[] = []
+      const write = (file: string, body: Buffer) => writeFile(join(stage, file), body, { flag: 'wx', mode: 0o400, signal })
+      return await operation({
+        started, dir: area + '/' + name, sessionId: String(session.id),
+        take: async (file, ref, limit = limits.inputBytes, schema = fileRef) => {
+          const input = await snapshot(workspaceRoot, ref, limit, signal, schema)
+          inputs.push(input)
+          await write(file, input.body)
+          return input
+        },
+        invoke: async (request) => {
+          await write('request.json', json(request))
+          return this.worker(stage, signal)
+        },
+        publish: products => this.publish(parent, approved, name, products, signal, async () => {
+          verifyAccess()
+          for (const input of inputs) {
+            const current = await statEntry(input.path)
+            if (!current || !sameBytes(current, input.entry) || await safeRealpath(input.path) !== input.path) fail('FILE_HASH_CHANGED')
+          }
+        }),
+      })
+    } catch (error) {
+      if (this.unknownExit) fail('OUTCOME_UNKNOWN')
+      if (signal.aborted) fail(exec.signal.aborted || this.shutdown.signal.aborted ? 'CANCELLED' : 'TIMEOUT')
+      if (error instanceof RegressionError) throw error
+      fail('QC_FAILED')
+    } finally {
+      if (!this.unknownExit) await this.remove(stage)
+    }
+  }
+
+  /**
+   * Fit the registered numeric design and publish its five in-sample artifacts.
+   * @param args - Hash-bound fit request.
+   * @param exec - Session and cancellation scope.
+   * @returns Bounded fit summary.
+   */
+  fit(args: FitRequest, exec: ToolRunContext) {
+    return this.execute(args, exec, 'runs', parameters, async (job) => {
+      if (!(args.alpha > 0 && args.alpha < 1)) fail('INVALID_SCHEMA')
       const { evidence: evidenceRef, ...assumptions } = args.assumptions
-      const data = await snapshot(workspaceRoot, args.data, limits.inputBytes, signal)
-      const encoding = await snapshot(workspaceRoot, encodingRef(data.body), limits.evidenceBytes, signal)
-      const evidence = await snapshot(workspaceRoot, evidenceRef, limits.evidenceBytes, signal)
-      const files = { 'data.json': data.body, 'encoding.json': encoding.body, 'evidence.json': evidence.body,
-        'request.json': json({ assumptions, alpha: args.alpha }) }
-      for (const [name, bytes] of Object.entries(files)) {
-        await writeFile(join(stage, name), bytes, { flag: 'wx', mode: 0o400, signal })
-      }
-      const reply = await this.worker(stage, signal)
+      const data = await job.take('data.json', args.data)
+      const { encoding_receipt } = readDocument(data.body, z.object({ encoding_receipt: fileRef }))
+      const encoding = await job.take('encoding.json', encoding_receipt, limits.evidenceBytes)
+      const evidence = await job.take('evidence.json', evidenceRef, limits.evidenceBytes)
+      const reply = await job.invoke({ operation: 'fit', assumptions, alpha: args.alpha })
       if (reply.status !== 'ok') fail('QC_FAILED')
       const { ids, coefficients, fitted, residuals, features, inference_eligible, covariance } = reply
       const n = ids.length
@@ -237,8 +335,8 @@ export class RegressionRunner {
         || (covariance !== null) !== inference_eligible
         || (covariance && (covariance.length !== p + 1 || covariance.some(row => row.length !== p + 1)))) fail('QC_FAILED')
 
-      const dir = 'runs/' + args.output_name
-      const call = { status: 'completed', model: 'ols_hc3', call_id: String(exec.callId), session_id: String(session.id) } as const
+      const { dir, started, sessionId } = job
+      const call = { status: 'completed', model: 'ols_hc3', call_id: String(exec.callId), session_id: sessionId } as const
       const inputs = { data: data.ref, encoding: encoding.ref, assumptions: evidence.ref }
       const backend = { name: 'statsmodels', version: reply.backend.distributions.statsmodels,
         ...reply.backend, worker_sha256: this.workerSha256, profile_sha256: sha(await readFile(join(app, 'backend-profile.json'))) }
@@ -268,26 +366,83 @@ export class RegressionRunner {
         schema_id: 'regression-manifest/1', ...call, tool: toolName, plugin: pluginId, plugin_version: '0.1.0',
         backend, inputs, request_sha256: sha(json(args)), units: reply.units, n, p, returned: n, truncated: false,
         execution: { state: 'completed', exit_code: 0, started_at: started, verified_at: new Date().toISOString(),
-          timeout_ms: timeoutMs, limits },
+          timeout_ms: this.config.timeoutMs, limits },
         outputs: Object.fromEntries(Object.entries(products).map(([name, bytes]) => [name, { sha256: sha(bytes), bytes: bytes.length }])),
         qc, limitations,
       })
-      await this.publish(parent, approved, args.output_name, { ...products, 'manifest.json': receipt }, signal, async () => {
-        verifyAccess()
-        for (const input of [data, encoding, evidence]) {
-          const current = await statEntry(input.path)
-          if (!current || !sameBytes(current, input.entry) || await safeRealpath(input.path) !== input.path) fail('FILE_HASH_CHANGED')
-        }
-      })
+      await job.publish({ ...products, 'manifest.json': receipt })
       return summary
-    } catch (error) {
-      if (this.unknownExit) fail('OUTCOME_UNKNOWN')
-      if (signal.aborted) fail(exec.signal.aborted || this.shutdown.signal.aborted ? 'CANCELLED' : 'TIMEOUT')
-      if (error instanceof RegressionError) throw error
-      fail('QC_FAILED')
-    } finally {
-      if (!this.unknownExit) await this.remove(stage)
+    })
+  }
+
+  /**
+   * Convert the authorized training sample table to registered fit inputs.
+   * @param args - Sample reference and unused assets directory name.
+   * @param exec - Session and cancellation scope.
+   * @returns File hashes and the declaration to submit for fitting.
+   */
+  prepare(args: PrepareRequest, exec: ToolRunContext) {
+    return this.execute(args, exec, 'assets', prepareParameters, async (job) => {
+      const samples = await job.take('samples.json', args.samples)
+      const reply = await job.invoke({ operation: 'prepare', samples: samples.ref, encoding_path: job.dir + '/encoding.json' })
+      if (reply.status !== 'prepared') fail('QC_FAILED')
+      const data = Buffer.from(reply.data)
+      const encoding = Buffer.from(reply.encoding)
+      const evidence = Buffer.from(reply.evidence)
+      if (Math.max(encoding.length, evidence.length) > limits.evidenceBytes) fail('RESOURCE_LIMIT')
+      const reference = (name: string, body: Buffer) => ({ ref: job.dir + '/' + name + '.json', sha256: sha(body) })
+      const summary = {
+        schema_id: 'regression-prepared/1', n: reply.n, scientific_validation: 'UNVERIFIED',
+        data: reference('data', data), encoding: reference('encoding', encoding),
+        assumptions: { ...reply.declaration, evidence: reference('assumptions', evidence) },
+      } as const
+      const receipt = json({ ...summary, tool: prepareName, session_id: job.sessionId, call_id: exec.callId, samples: samples.ref })
+      await job.publish({ 'data.json': data, 'encoding.json': encoding, 'assumptions.json': evidence, 'manifest.json': receipt })
+      return { ...summary, receipt_ref: job.dir + '/manifest.json', receipt_sha256: sha(receipt) }
+    })
+  }
+
+  private async loadModel(job: Job, ref: FileRef) {
+    if (!ref.ref.endsWith('/manifest.json')) fail('PATH_DENIED')
+    const manifest = await job.take('manifest.json', ref, limits.evidenceBytes, modelRef)
+    const { outputs, inputs } = readDocument(manifest.body, manifestFields)
+    for (const name of ['fit.json', 'coefficients.json'] as const) {
+      const path = ref.ref.slice(0, -'manifest.json'.length) + name
+      const part = await job.take(name, { ref: path, sha256: outputs[name].sha256 }, limits.outputBytes, modelRef)
+      if (part.ref.bytes !== outputs[name].bytes) fail('MODEL_MISMATCH')
     }
+    const { ref: path, sha256, bytes } = inputs.encoding
+    const encoding = await job.take('encoding.json', { ref: path, sha256 }, limits.evidenceBytes)
+    const [source] = readDocument(encoding.body, sourceFields).sources
+    if (encoding.ref.bytes !== bytes || source?.id !== 'raster-samples/1') fail('MODEL_MISMATCH')
+    const training = await job.take('training.json', { ref: source.source, sha256: source.sha256 })
+    return { manifest: manifest.ref, training: training.ref }
+  }
+
+  /**
+   * Cross-check every holdout pixel before publishing accuracy metrics.
+   * @param args - Model manifest, holdout samples and prediction GeoTIFF.
+   * @param exec - Session and cancellation scope.
+   * @returns Metrics and the SHA-256 of the complete residual table.
+   */
+  validate(args: ValidateRequest, exec: ToolRunContext) {
+    return this.execute(args, exec, 'runs', validateParameters, async (job) => {
+      const model = await this.loadModel(job, args.manifest)
+      const samples = await job.take('samples.json', args.samples)
+      const prediction = await job.take('prediction.tif', args.prediction, limits.rasterBytes, rasterRef)
+      const reply = await job.invoke({ operation: 'validate' })
+      if (reply.status !== 'validated' || reply.points.length !== reply.n) fail('QC_FAILED')
+      const table = json({ schema_id: 'regression-residuals/1', unit: reply.unit, records: reply.points })
+      const summary = {
+        schema_id: 'regression-validation/1', n: reply.n, unit: reply.unit, ...reply.metrics,
+        scientific_validation: 'UNVERIFIED',
+        residuals: { ref: job.dir + '/residuals.json', bytes: table.length, sha256: sha(table) },
+      } as const
+      const receipt = json({ ...summary, tool: validateName, session_id: job.sessionId, call_id: exec.callId,
+        cross_check: 'MATCH_AT_STORED_PRECISION', inputs: { ...model, samples: samples.ref, prediction: prediction.ref } })
+      await job.publish({ 'residuals.json': table, 'manifest.json': receipt })
+      return { ...summary, receipt_ref: job.dir + '/manifest.json', receipt_sha256: sha(receipt) }
+    })
   }
 
   private async remove(path: string) {
@@ -305,7 +460,8 @@ export class RegressionRunner {
     try {
       if (!sameIdentity(await root.stat({ bigint: true }), approved) || await safeRealpath(held) !== parent) fail('PATH_DENIED')
       staged = await mkdtemp(join(held, '.gis-stat-regression-'))
-      const directory = (await statEntry(staged))!
+      const directory = await statEntry(staged)
+      if (!directory?.isDirectory()) fail('PATH_DENIED')
       for (const [name, bytes] of Object.entries(products)) {
         remaining -= bytes.length
         if (remaining < 0) fail('RESOURCE_LIMIT')
