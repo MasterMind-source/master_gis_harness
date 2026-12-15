@@ -13,7 +13,10 @@ export interface Config {
   python: string
   trustedRoots: string[]
   maxFileBytes: number
+  /** Cell limit for connected regions and for intervals without an explicit override. */
   maxCells: number
+  /** Optional interval-only cell limit, at most 8,000,000. */
+  maxIntervalCells?: number
   maxRegions: number
   maxTempBytes: number
   memoryBytes: number
@@ -21,7 +24,8 @@ export interface Config {
 }
 export const Config: z<Config> = z.object({
   python: z.string().required(), trustedRoots: z.array(z.string()).required(),
-  maxFileBytes: z.number().required(), maxCells: z.number().required(), maxRegions: z.number().required(),
+  maxFileBytes: z.number().required(), maxCells: z.number().required(),
+  maxIntervalCells: z.number(), maxRegions: z.number().required(),
   maxTempBytes: z.number().required(), memoryBytes: z.number().required(), timeoutMs: z.number().required(),
 })
 /** @param ctx - native tools and local subprocess provider. @param config - explicit trusted roots and budgets. */
