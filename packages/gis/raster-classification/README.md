@@ -27,6 +27,8 @@ This package adds `raster.classify_regions` for one authorized GeoTIFF band. Int
 
 Mount the function plugin through a Cordis row with an absolute Python interpreter and explicitly authorized canonical roots. The supplied interpreter must import GDAL 3.11-compatible `osgeo` bindings and NumPy. The package does not install or redistribute those components.
 
+`maxCells` limits connected regions to at most 262,144 cells. Interval classification inherits that value unless you set `maxIntervalCells` separately, up to 8,000,000. `maxRegions` allows up to 10,000 regions. Receipts are limited to 512 KiB. Set `maxFileBytes` up to 256 MiB per input or output and `maxTempBytes` up to 512 MiB. The snapshot, intermediate files and staged output must fit the [runtime budgets](RUNTIME.md#budgets-and-semantics). Reduce the input extent or region count on `RESOURCE_LIMIT`.
+
 Interval mode uses `[breaks[i], breaks[i+1])`, with the final interval closed on its upper endpoint. Values outside the range, source NoData, invalid mask cells, and nonfinite values become output NoData `0`. `breaks` must be finite and strictly increasing; `classes` must contain one unique positive Byte or UInt16 code per interval. Region mode requires empty interval arrays and `connectivity` `4` or `8`; it labels equal-valued valid cells and does not merge small regions.
 
 The output path must be a new workspace-relative `.tif` or `.tiff` file whose parent already exists. Absolute paths, URI-like values, dot components, symlinks, hard links, external sidecars, source/output aliasing, and existing outputs are rejected. The worker uses fixed GDAL operations, bounded windows, a scrubbed environment, worker-process network syscall denial, cancellation, and an atomic no-replace publication.
@@ -37,7 +39,7 @@ The output path must be a new workspace-relative `.tif` or `.tiff` file whose pa
 <details>
 <summary>Implementation internals — click to expand</summary>
 
-The TypeScript plugin owns the sole tool registration and lifecycle. A private Python worker snapshots the input through no-follow directory descriptors, uses GDAL Raster Reclassify for interval mapping and GDAL Polygonize/Rasterize for region labels, then reopens the published output for grid, mask, value, count, hash, and input-stability QC. The worker reports `CANCELLED`, `TIMEOUT`, or `TERMINATION_UNKNOWN` without publishing a consumable result when execution is interrupted.
+The TypeScript plugin owns the sole tool registration and lifecycle. A private Python worker snapshots the input through no-follow directory descriptors, uses GDAL Raster Reclassify for interval mapping and GDAL Polygonize/Rasterize for region labels, then reopens the staged output for grid, mask, value, count, hash, and input-stability QC. On `CANCELLED`, `TIMEOUT` or `TERMINATION_UNKNOWN`, inspect the destination before retrying.
 
 </details>
 
@@ -53,7 +55,19 @@ The TypeScript plugin owns the sole tool registration and lifecycle. A private P
 <a id="model-experience"></a>
 ## Model Experience
 
-The model sees one bounded Tool with two explicit modes. Results provide a new output path, hashes, counts, grid metadata, region counts, QC, and an exploratory limitation. The Tool does not accept expressions, arbitrary GDAL arguments, automatic breaks, small-region merge rules, URLs, or scientific labels.
+### Raster classification
+
+#### What the model sees
+
+The model sees `raster.classify_regions` with two explicit modes. Results provide a new output path, hashes, counts, grid metadata, region counts, QC, and an exploratory limitation. The Tool does not accept expressions, arbitrary GDAL arguments, automatic breaks, small-region merge rules, URLs, or scientific labels.
+
+#### Token effect
+
+The tool definition has a fixed token cost. Receipt size grows with class and region counts and excludes pixel arrays.
+
+#### KV Cache effect
+
+Both modes share the same tool definition. Arguments and receipts change the context for subsequent calls.
 
 ## Known Limitations and Deferred Work
 

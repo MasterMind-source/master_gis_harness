@@ -28,14 +28,17 @@ def adjacent(name):
 
 p = adjacent('paths')
 Refusal, require = p.Refusal, p.require
-CEILINGS = {'maxFileBytes': 536870912, 'maxCells': 262144, 'maxRegions': 10000,
+CEILINGS = {'maxFileBytes': 268435456, 'maxCells': 262144, 'maxIntervalCells': 8000000, 'maxRegions': 10000,
             'maxTempBytes': 536870912, 'memoryBytes': 2147483648, 'timeoutMs': 180000}
+MIB = 1 << 20
+CACHE_BYTES = 16 * MIB
 FIELDS = {'input', 'output', 'band', 'mode', 'breaks', 'classes', 'connectivity',
           'minimumRegionPixels', 'intervalRule', 'outOfRange', 'nodataPolicy'}
 
 
 def validate(request, limits):
     require(set(request) == FIELDS, 'SCHEMA_INVALID', 'Supply exactly the declared classification fields')
+    limits = {'maxIntervalCells': limits.get('maxCells'), **limits}
     for key, ceiling in CEILINGS.items():
         require(type(limits.get(key)) is int and 0 < limits[key] <= ceiling, 'RESOURCE_LIMIT', 'Invalid host budget ' + key)
     require(limits['memoryBytes'] >= 536870912, 'RESOURCE_LIMIT', 'At least 512 MiB address space is required')
@@ -51,6 +54,7 @@ def validate(request, limits):
         require(request['connectivity'] is None, 'SCHEMA_INVALID', 'Interval mode requires null connectivity')
     else:
         require(request['mode'] == 'CONNECTED_REGIONS' and not breaks and not classes and type(request['connectivity']) is int and request['connectivity'] in (4, 8), 'SCHEMA_INVALID', 'Region mode requires empty rules and connectivity 4 or 8')
+    return limits
 
 
 def authorized(job, value):
@@ -88,7 +92,8 @@ def snapshot(job, folder, stack):
     source, before = p.open_source(root, name, stack)
     require(before.st_nlink == 1, 'PATH_DENIED', 'Hard-linked sources require ingestion')
     require(0 < before.st_size <= job['limits']['maxFileBytes'], 'RESOURCE_LIMIT', 'Encoded input exceeds the byte budget')
-    require(before.st_size * 2 + 1048576 <= job['limits']['maxTempBytes'], 'RESOURCE_LIMIT', 'Input snapshot exceeds temporary storage budget')
+    require(before.st_size * 2 + MIB <= job['limits']['maxTempBytes']
+            and before.st_size + MIB <= shutil.disk_usage(folder).free, 'RESOURCE_LIMIT', 'Input snapshot exceeds temporary storage budget')
     target = folder / 'input.tif'
     with target.open('xb') as dest:
         os.chmod(target, 0o600)
@@ -125,6 +130,29 @@ def create(path, width, height, dtype, transform, crs):
     return ds
 
 
+def window_rows(width):
+    return max(1, min(64, MIB // (width * 32)))
+
+
+def admit_interval(limits, private, parent, source_bytes, width, height, sample_bytes, block_bytes):
+    """Reserve a full row even when it exceeds the usual window, plus the largest decode block."""
+    cells = width * height
+    # Float64 source and conversion, masks, codes, audit and unique/sort work arrays.
+    buffers = width * window_rows(width) * 64
+    require(128 * MIB + CACHE_BYTES + block_bytes + buffers <= limits['memoryBytes'] // 2,
+            'RESOURCE_LIMIT', 'Interval window or decode block exceeds memory budget')
+    # Uncompressed Float64 finite.tif, mapped and classified codes, and staged output.
+    # Reserve a MiB for GeoTIFF headers and strip tables, then check actual sizes before publication.
+    output = cells * sample_bytes
+    intermediates = cells * 8 + 2 * output + MIB
+    require(output <= limits['maxFileBytes'] and source_bytes + intermediates + output <= limits['maxTempBytes'],
+            'RESOURCE_LIMIT', 'Interval files exceed encoded output or temporary storage budget')
+    same_disk = private.stat().st_dev == os.fstat(parent).st_dev
+    require(shutil.disk_usage(private).free >= intermediates + (output if same_disk else 0)
+            and (same_disk or shutil.disk_usage(parent).free >= output + MIB),
+            'RESOURCE_LIMIT', 'Insufficient space for interval files')
+
+
 def classify_rows(job, src, prepared):
     """GDAL Reclassify owns threshold mapping; windows normalize invalid cells and audit counts."""
     import numpy as np
@@ -132,7 +160,7 @@ def classify_rows(job, src, prepared):
     request = job['request']; band = src.GetRasterBand(request['band'])
     width, height = src.RasterXSize, src.RasterYSize
     counts = Counter(); invalid = nonfinite = outside = 0
-    rows = max(1, min(64, 1048576 // max(width * 32, 1)))
+    rows = window_rows(width)
     nodata = band.GetNoDataValue()
     cleaned = gdal.GetDriverByName('GTiff').Create(str(Path(job['_private'])/'finite.tif'), width, height, 1, gdal.GDT_Float64)
     cleaned.SetGeoTransform(src.GetGeoTransform()); cleaned.SetProjection(src.GetProjectionRef())
@@ -141,14 +169,15 @@ def classify_rows(job, src, prepared):
         mask = band.GetMaskBand().ReadAsArray(0,y,width,n) != 0
         if nodata is not None:
             mask &= ~np.isnan(values) if math.isnan(nodata) else values != nodata
-        return values, mask, np.isfinite(values)
+        # Compare the same Float64 values as GDAL at decimal breaks adjacent to Float32 values.
+        return values.astype(np.float64, copy=False), mask, np.isfinite(values)
     try:
         for y in range(0,height,rows):
             check_cancel(job)
             n = min(rows,height-y)
             values, mask, finite = window(y,n)
             invalid += int(np.count_nonzero(~mask)); nonfinite += int(np.count_nonzero(mask & ~finite))
-            cleaned.GetRasterBand(1).WriteArray(np.where(mask & finite, values, 0).astype(np.float64),0,y)
+            cleaned.GetRasterBand(1).WriteArray(np.where(mask & finite, values, 0),0,y)
         cleaned.FlushCache()
         mapped = None
         if request['mode'] == 'INTERVAL_CLASSIFY':
@@ -158,7 +187,7 @@ def classify_rows(job, src, prepared):
             def progress(complete,message,data):
                 check_cancel(job)
                 return 1
-            with gdal.Run('raster','reclassify',input=cleaned,output=str(Path(job['_private'])/'mapped.tif'),output_format='GTiff',mapping=mapping,output_data_type=gdal.GetDataTypeName(prepared.GetRasterBand(1).DataType),progress=progress) as algorithm:
+            with gdal.Run('raster','reclassify',input=cleaned,output=str(Path(job['_private'])/'mapped.tif'),output_format='GTiff',creation_option=['COMPRESS=NONE','TILED=NO'],mapping=mapping,output_data_type=gdal.GetDataTypeName(prepared.GetRasterBand(1).DataType),progress=progress) as algorithm:
                 mapped = algorithm.Output()
                 for y in range(0,height,rows):
                     check_cancel(job); n=min(rows,height-y)
@@ -278,20 +307,27 @@ def operate(job):
     gdal.UseExceptions(); osr.UseExceptions()
     started = time.time(); job['_deadline'] = time.monotonic() + job['limits']['timeoutMs']/1000
     request, limits = job['request'], job['limits']
-    validate(request, limits); check_cancel(job)
+    limits = validate(request, limits)
+    check_cancel(job)
     authorized(job, request['input']); authorized(job, request['output'])
     require(request['input'] != request['output'], 'PATH_DENIED', 'Input and output must differ')
     # Output is a GeoTIFF file. Its complete receipt is returned by the native tool.
-    for key, value in {'GDAL_DRIVER_PATH':'disable','GDAL_PYTHON_DRIVER_PATH':'disable','GDAL_PAM_ENABLED':'NO','GDAL_DISABLE_READDIR_ON_OPEN':'EMPTY_DIR','PROJ_NETWORK':'OFF','GDAL_TIFF_INTERNAL_MASK':'YES','GDAL_CACHEMAX':'16'}.items():
+    for key, value in {'GDAL_DRIVER_PATH':'disable','GDAL_PYTHON_DRIVER_PATH':'disable','GDAL_PAM_ENABLED':'NO','GDAL_DISABLE_READDIR_ON_OPEN':'EMPTY_DIR','PROJ_NETWORK':'OFF','GDAL_TIFF_INTERNAL_MASK':'YES'}.items():
         gdal.SetConfigOption(key,value)
+    gdal.SetCacheMax(CACHE_BYTES)
     with ExitStack() as stack, tempfile.TemporaryDirectory(prefix='classification-', dir=job['tempRoot']) as private_name:
         private = Path(private_name); job['_private'] = private_name
         image, digest, source_bytes, verify = snapshot(job, private, stack)
         source = gdal.OpenEx(str(image), gdal.OF_RASTER | gdal.OF_READONLY, allowed_drivers=['GTiff'], sibling_files=['input.tif'], open_options=['GEOREF_SOURCES=INTERNAL'])
         require(source is not None, 'BACKEND_ERROR', 'Cannot open GeoTIFF snapshot'); stack.callback(source.Close)
         width, height = source.RasterXSize, source.RasterYSize
-        require(0 < width*height <= limits['maxCells'] and width*height*2048 + 134217728 <= limits['memoryBytes']//2, 'RESOURCE_LIMIT', 'Raster exceeds pixel or conservative polygon memory budget')
-        require(source_bytes + width*height*40 + 1048576 <= limits['maxTempBytes'], 'RESOURCE_LIMIT', 'Raster exceeds temporary storage budget')
+        cells = width * height
+        interval = request['mode'] == 'INTERVAL_CLASSIFY'
+        cell_limit = limits['maxIntervalCells'] if interval else limits['maxCells']
+        require(0 < cells <= cell_limit, 'RESOURCE_LIMIT', 'Raster exceeds cell budget for ' + request['mode'])
+        if not interval:
+            require(cells * 2048 + 128 * MIB <= limits['memoryBytes'] // 2, 'RESOURCE_LIMIT', 'Raster exceeds polygon memory budget')
+            require(source_bytes + cells * 40 + MIB <= limits['maxTempBytes'], 'RESOURCE_LIMIT', 'Raster exceeds temporary storage budget')
         require(request['band'] <= source.RasterCount, 'BAND_INVALID', 'Requested band does not exist')
         gt, crs = source.GetGeoTransform(can_return_null=True), source.GetProjectionRef()
         require(gt and crs and all(math.isfinite(v) for v in gt) and gt[1]>0 and gt[5]<0 and gt[2]==gt[4]==0, 'CRS_UNKNOWN', 'A declared north-up affine grid and CRS are required')
@@ -300,11 +336,10 @@ def operate(job):
         band = source.GetRasterBand(request['band'])
         require(band.DataType in (gdal.GDT_Byte,gdal.GDT_UInt16,gdal.GDT_Int16,gdal.GDT_UInt32,gdal.GDT_Int32,gdal.GDT_Float32,gdal.GDT_Float64) and band.GetColorTable() is None and band.GetColorInterpretation() in (gdal.GCI_Undefined,gdal.GCI_GrayIndex), 'CLASS_CODE_INVALID', 'Only unpaletted real scalar bands are supported')
         block = band.GetBlockSize()
-        require(block[0]*block[1]*8 <= limits['memoryBytes']//8, 'RESOURCE_LIMIT', 'Raster decode block exceeds memory budget')
+        block_bytes = block[0] * block[1] * 8
+        require(block_bytes <= limits['memoryBytes']//8, 'RESOURCE_LIMIT', 'Raster decode block exceeds memory budget')
         require(band.GetScale() in (None,1) and band.GetOffset() in (None,0), 'SCHEMA_INVALID', 'Scaled or offset rasters require explicit ingestion; thresholds apply to stored values')
         dtype = gdal.GDT_UInt16 if request['mode']=='CONNECTED_REGIONS' or max(request['classes'])>255 else gdal.GDT_Byte
-        prepared = create(private/'classified.tif',width,height,dtype,gt,crs); stack.callback(prepared.Close)
-        counts, invalid, nonfinite, outside = classify_rows(job,source,prepared)
         parent_text, _, leaf = request['output'].rpartition('/')
         parent_path = os.path.join(job['root'], parent_text) if parent_text else job['root']
         parent = p.open_dir(parent_path, stack); parent_identity = os.fstat(parent)
@@ -314,6 +349,10 @@ def operate(job):
             pass
         else:
             raise Refusal('OUTPUT_EXISTS','Output already exists')
+        if interval:
+            admit_interval(limits, private, parent, source_bytes, width, height, gdal.GetDataTypeSize(dtype) // 8, block_bytes)
+        prepared = create(private/'classified.tif',width,height,dtype,gt,crs); stack.callback(prepared.Close)
+        counts, invalid, nonfinite, outside = classify_rows(job,source,prepared)
         stage_path = Path(tempfile.mkdtemp(prefix='.classification-', dir=f'/proc/self/fd/{parent}'))
         stage_fd = os.open(str(stage_path), os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
         stack.callback(os.close, stage_fd)
@@ -334,7 +373,10 @@ def operate(job):
         groups = readback(job,source,prepared,output_path,counts,groups)
         valid = sum(counts.values())
         require(valid+invalid+nonfinite+outside == width*height, 'OUTPUT_QC_FAILED','Pixel conservation failed')
-        require(output_path.stat().st_size <= limits['maxFileBytes'] and sum(f.stat().st_size for f in private.iterdir() if f.is_file()) <= limits['maxTempBytes'], 'RESOURCE_LIMIT','Encoded output or temporary storage exceeds budget')
+        output_bytes = output_path.stat().st_size
+        private_bytes = sum(f.stat().st_size for f in private.iterdir() if f.is_file())
+        require(output_bytes <= limits['maxFileBytes'] and output_bytes + private_bytes <= limits['maxTempBytes'],
+                'RESOURCE_LIMIT', 'Encoded output or temporary storage exceeds budget')
         verify(); check_cancel(job)
         qc = {'inputStable':True,'gridPreserved':True,'readbackPassed':True,'totalPixels':width*height,'validPixels':valid,'sourceInvalidPixels':invalid,'nonfinitePixels':nonfinite,'outOfRangePixels':outside,'nodataPixels':invalid+nonfinite+outside,'classCounts':[{'code':int(k),'pixels':v} for k,v in counts.items()],'componentCount':len(groups),'regions':groups}
         receipt = {'success':True,'tool':'raster.classify_regions','plugin':'gis-raster-classification','pluginVersion':'1.0.0','executionId':str(uuid.uuid4()),'mode':request['mode'],'status':'EMPTY' if not valid else 'COMPLETED','source':{'path':request['input'],'sha256':digest,'bytes':source_bytes,'band':request['band'],'crs':crs,'transform':list(gt),'width':width,'height':height,'nodata':encode_nodata(band.GetNoDataValue()),'dtype':gdal.GetDataTypeName(band.DataType),'maskFlags':band.GetMaskFlags()},'parameters':dict(request),'output':{'path':request['output'],'sha256':sha(output_path),'bytes':output_path.stat().st_size,'dtype':gdal.GetDataTypeName(dtype),'nodata':0,'width':width,'height':height,'crs':crs,'transform':list(gt)},'qc':qc,'algorithm':{'name':'GDAL Polygonize + Rasterize' if request['mode']=='CONNECTED_REGIONS' else 'GDAL raster reclassify','version':gdal.VersionInfo('RELEASE_NAME'),'connectivity':request['connectivity']},'scienceStatus':'EXPLORATORY_ONLY','limitations':['NO_SCIENTIFIC_CERTIFICATION','NO_SMALL_REGION_MERGE','NORTH_UP_GEOTIFF_ONLY','NODATA_NORMALIZED_TO_ZERO','EXTERNAL_SIDECARS_UNSUPPORTED','REGION_IDS_HAVE_NO_SEMANTIC_MEANING'],'context':job.get('context',{'sessionId':'unknown','callId':'unknown'}),'startedAt':started,'completedAt':time.time()}

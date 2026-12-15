@@ -8,7 +8,7 @@ import { isAbsolute, join, resolve } from 'node:path'
 import type { Config } from './index.ts'
 import { parseReceipt, type Receipt, type Request } from './schema.ts'
 const ceilings = {
-  maxFileBytes: 536870912, maxCells: 262144, memoryBytes: 2147483648,
+  maxFileBytes: 268435456, maxCells: 262144, maxIntervalCells: 8000000, memoryBytes: 2147483648,
   timeoutMs: 180000, maxRegions: 10000, maxTempBytes: 536870912,
 }
 const codes = new Set(['SCHEMA_INVALID','PATH_DENIED','INPUT_CHANGED','BAND_INVALID','CRS_UNKNOWN','BREAKS_INVALID','CLASS_CODE_INVALID','BACKEND_UNAVAILABLE','RESOURCE_LIMIT','OUTPUT_EXISTS','OUTPUT_QC_FAILED','CANCELLED','TIMEOUT','TERMINATION_UNKNOWN','BACKEND_ERROR','MERGE_UNSUPPORTED','PATH','SYMLINK','WORKSPACE','CHANGED','NOT_FILE','NOT_FOUND','PERMISSION'])
@@ -18,14 +18,16 @@ export class ClassificationRunner {
   private readonly lifetime = new AbortController()
   private pending: Promise<Receipt> | undefined
   private disposed = false
-  private readonly options: Config
+  private readonly options: Required<Config>
   /** @param ctx - existing local provider. @param config - finite deployment settings. @param modulePath - installed Python resource. */
   constructor(private readonly ctx: Context, config: Config, private readonly modulePath: string) {
     if (!(ctx.subprocess instanceof LocalSubprocessRuntime)) throw failure('CONTRACT', 'Requires native local subprocess provider')
     if (!isAbsolute(config.python) || !isAbsolute(modulePath) || !config.trustedRoots.length || config.trustedRoots.some(root => !isAbsolute(root) || resolve(root) !== root)) throw failure('CONTRACT', 'Configure absolute interpreter and canonical trusted roots')
-    for (const key of Object.keys(ceilings) as (keyof typeof ceilings)[]) if (!Number.isSafeInteger(config[key]) || config[key] <= 0 || config[key] > ceilings[key]) throw failure('CONTRACT', `Invalid host budget ${key}`)
+    const { maxIntervalCells = config.maxCells } = config
+    const budgets = { ...config, maxIntervalCells, trustedRoots: [...config.trustedRoots] }
+    for (const key of Object.keys(ceilings) as (keyof typeof ceilings)[]) if (!Number.isSafeInteger(budgets[key]) || budgets[key] <= 0 || budgets[key] > ceilings[key]) throw failure('CONTRACT', `Invalid host budget ${key}`)
     if (config.memoryBytes < 536870912) throw failure('CONTRACT', 'memoryBytes must be at least 512 MiB')
-    this.options = { ...config, trustedRoots: [...config.trustedRoots] }
+    this.options = budgets
   }
   /**
    * @param request - explicit grid operation.
@@ -81,7 +83,7 @@ export class ClassificationRunner {
           if (!('code' in value) || typeof value.code !== 'string' || !codes.has(value.code) || !('message' in value) || typeof value.message !== 'string') throw failure('CONTRACT', 'Invalid worker refusal')
           throw failure(value.code, value.message)
         }
-        return parseReceipt(value, request)
+        return parseReceipt(value, request, this.options)
       } finally { combined.removeEventListener('abort', stop); if (!quiescent) handle.terminate() }
     } finally { if (quiescent) await rm(temp, { recursive: true, force: true }) }
   }

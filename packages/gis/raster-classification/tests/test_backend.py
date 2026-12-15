@@ -208,3 +208,77 @@ def test_actual_cli_seccomp_and_json(job):
     assert run.returncode==0,run.stderr
     r=json.loads(run.stdout);assert r['success'],(r,run.stderr)
     assert r['qc']['validPixels']==7 and r['algorithm']['version']=='3.11.5'
+
+
+def test_float32_six_classes_and_final_threshold(tmp_path):
+    import numpy as np
+    below = np.nextafter(np.float32(.25), np.float32(0))
+    above = np.nextafter(np.float32(.25), np.float32(1))
+    raster(tmp_path, [-1, -.25, -.1, -.05, 0, .1, below, .25, above, 1, 2], dtype=gdal.GDT_Float32)
+    job = job_for(tmp_path)
+    job['request'].update(breaks=[-1, -.25, -.1, 0, .1, .25, 1], classes=[1, 2, 3, 4, 5, 6])
+    b.operate(job)
+    # Stored Float32 -0.1 is just below the exact decimal threshold.
+    assert read(tmp_path/'out.tif') == (1, 2, 2, 3, 4, 5, 5, 6, 6, 6, 0)
+
+
+@pytest.mark.parametrize('key,value', [
+    ('maxIntervalCells', 8000001), ('maxIntervalCells', 0), ('maxIntervalCells', None),
+    ('maxIntervalCells', True), ('maxIntervalCells', 1.5), ('maxCells', 262145),
+    ('maxRegions', 10001), ('maxFileBytes', 268435457), ('maxTempBytes', 536870913),
+])
+def test_hard_budgets(job, key, value):
+    job['limits'][key] = value
+    refuses(job, 'RESOURCE_LIMIT')
+
+
+def test_mode_limits_and_legacy_default(tmp_path):
+    cells = 513 * 512
+    raster(tmp_path, [1] * cells, width=513, dtype=gdal.GDT_Float32)
+    job = job_for(tmp_path)
+    job['limits'].update(maxCells=262144, memoryBytes=2147483648)
+    refuses(job, 'RESOURCE_LIMIT')
+    job['limits']['maxIntervalCells'] = cells - 1
+    refuses(job, 'RESOURCE_LIMIT')
+    job['limits']['maxIntervalCells'] = cells
+    regions = job_for(tmp_path, 'CONNECTED_REGIONS', 4)
+    regions['limits'] = dict(job['limits'])
+    refuses(regions, 'RESOURCE_LIMIT')
+    assert b.operate(job)['qc']['validPixels'] == cells
+
+
+@pytest.mark.parametrize('code,bytes_per_code', [(7, 1), (256, 2)])
+def test_interval_disk_reservation(tmp_path, code, bytes_per_code):
+    cells = 256 * 256
+    raster(tmp_path, [1] * cells, width=256, dtype=gdal.GDT_Float32)
+    job = job_for(tmp_path)
+    job['request']['classes'] = [1, code, 3]
+    budget = (tmp_path/'input.tif').stat().st_size + cells * (8 + 3 * bytes_per_code) + b.MIB
+    job['limits']['maxTempBytes'] = budget - 1
+    refuses(job, 'RESOURCE_LIMIT')
+    job['limits']['maxTempBytes'] = budget
+    assert b.operate(job)['qc']['validPixels'] == cells
+
+
+@pytest.mark.parametrize('space', [0, b.MIB + 600])
+def test_insufficient_free_space(job, monkeypatch, space):
+    usage = b.shutil.disk_usage(job['tempRoot'])
+    monkeypatch.setattr(b.shutil, 'disk_usage', lambda path: usage._replace(free=space))
+    if space:
+        job['request']['classes'] = [1, 2, 3]
+        raster(Path(job['root']), [1] * 200, width=20, nodata=None, dtype=gdal.GDT_Byte)
+    refuses(job, 'RESOURCE_LIMIT')
+
+
+def test_wide_interval_needs_room_for_one_row(job, tmp_path):
+    job['limits']['memoryBytes'] = 512 * b.MIB
+    with pytest.raises(b.Refusal, match='Interval window'):
+        b.admit_interval(job['limits'], tmp_path, None, 1000, 4000000, 1, 1, 32000000)
+
+
+def test_receipt_limit_prevents_publication(tmp_path):
+    raster(tmp_path, list(range(1, 10001)), width=100, nodata=0, dtype=gdal.GDT_UInt16)
+    job = job_for(tmp_path, 'CONNECTED_REGIONS', 4)
+    with pytest.raises(b.Refusal, match='Receipt exceeds'):
+        b.operate(job)
+    assert sorted(p.name for p in tmp_path.iterdir()) == ['input.tif']

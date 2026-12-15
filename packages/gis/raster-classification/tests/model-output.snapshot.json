@@ -26,7 +26,7 @@
           },
           "breaks": {
             "type": "array",
-            "description": "Interval mode: 2–257 finite increasing boundaries. Region mode: [].",
+            "description": "Interval mode: 2–257 finite increasing boundaries. Use [a,b) except [a,b] for the last class. Region mode: [].",
             "items": {
               "type": "number"
             }

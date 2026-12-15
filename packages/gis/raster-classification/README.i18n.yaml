@@ -1,0 +1,46 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/gis/raster-classification/README.md
+/:
+  en: d49ed9a1ac732e5e
+  zh: 4326a2adf1c771c7
+/deepseek-ai-dsh-gis-raster-classification:
+  en: e4a89eaa4f4cef58
+  zh: e4a89eaa4f4cef58
+/deepseek-ai-dsh-gis-raster-classification/summary:
+  en: 144e27a6c116e1a7
+  zh: 694350db3f635c32
+/deepseek-ai-dsh-gis-raster-classification/table-of-contents:
+  en: d152484eb41ac6b4
+  zh: d152484eb41ac6b4
+/deepseek-ai-dsh-gis-raster-classification/use-this-package:
+  en: f4f847af279ef7a8
+  zh: e11197dcf65e6d55
+/deepseek-ai-dsh-gis-raster-classification/understand-the-implementation:
+  en: a06fd6679f9c4547
+  zh: 3126b06024084587
+/deepseek-ai-dsh-gis-raster-classification/further-exploration:
+  en: d61041d0456f70da
+  zh: a518ebe11ce20006
+/deepseek-ai-dsh-gis-raster-classification/model-experience:
+  en: 215e7ba838619b7b
+  zh: 215e7ba838619b7b
+/deepseek-ai-dsh-gis-raster-classification/model-experience/raster-classification:
+  en: 4725b78e2fcfdfd9
+  zh: 4725b78e2fcfdfd9
+/deepseek-ai-dsh-gis-raster-classification/model-experience/raster-classification/what-the-model-sees:
+  en: d329a860379a1eb8
+  zh: 7afa9ff79c7508de
+/deepseek-ai-dsh-gis-raster-classification/model-experience/raster-classification/token-effect:
+  en: 135e4613e29c5653
+  zh: 7dcea4a9222be022
+/deepseek-ai-dsh-gis-raster-classification/model-experience/raster-classification/kv-cache-effect:
+  en: a9243dd17118b120
+  zh: a13abb0f26b650c9
+/deepseek-ai-dsh-gis-raster-classification/known-limitations-and-deferred-work:
+  en: 5ab0586e405156f2
+  zh: dba96e2d1f0e897a
+/deepseek-ai-dsh-gis-raster-classification/known-limitations-and-deferred-work/dev-note:
+  en: 99ec56b52d3887af
+  zh: 8c4ee17534b0128f

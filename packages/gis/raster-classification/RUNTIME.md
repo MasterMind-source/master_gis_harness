@@ -16,7 +16,11 @@ The worker runs with a fixed argv, no shell command construction, disabled GDAL 
 
 ## Budgets and semantics
 
-The host supplies finite limits for encoded bytes, cells, regions, temporary bytes, address space, and wall-clock time. The implementation has hard upper ceilings of 512 MiB input, 262,144 cells, 10,000 regions, 512 MiB temporary data, 2 GiB address space, and 180 seconds. Values outside the explicit interval domain, source NoData, invalid masks, and nonfinite values become output NoData `0`; valid counts and each exclusion count are reported. Interval boundaries are `[left,right)` except for the final interval, which is closed on the right. Class codes are unique positive Byte/UInt16 values.
+The [host limits](README.md#use-this-package) apply alongside a 512 MiB to 2 GiB address space and a timeout of at most 180 seconds. The input snapshot requires a temporary budget of twice the encoded input plus 1 MiB. The worker also checks available disk space. These limits apply together, so an input at the file ceiling can exceed the snapshot budget.
+
+Interval admission reserves 128 MiB for the runtime, 16 MiB for the GDAL cache, the decode block and 64 bytes per cell in a working window within half the address space. The disk estimate adds the input snapshot, a Float64 raster, three Byte or UInt16 rasters (mapped, classified and staged), and 1 MiB for metadata. The worker checks actual sizes before publication. Region admission retains separate per-cell estimates for in-memory polygons and temporary rasters.
+
+Values outside the explicit interval domain, source NoData, invalid masks, and nonfinite values become output NoData `0`; valid counts and each exclusion count are reported. Interval boundaries are `[left,right)` except for the final interval, which is closed on the right. Class codes are unique positive Byte/UInt16 values.
 
 Region mode labels equal-valued valid cells using GDAL's 4- or 8-connectivity and does not merge small regions. Region IDs are execution-local labels without land-cover or scientific meaning. Scale/offset metadata, missing CRS, rotated transforms, unknown grid metadata, and unsupported masks fail closed. Output is read back before publication and the receipt records grid, CRS, hashes, counts, component information, backend version, and `EXPLORATORY_ONLY` limitations.
 

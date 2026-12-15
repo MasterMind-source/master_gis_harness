@@ -7,6 +7,8 @@ import { join } from 'node:path'
 import { createHash } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
 import { Context } from '@deepseek-ai/cordis'
+import Loader from '@deepseek-ai/cordis-plugin-loader'
+import { parseReceipt } from './validation-schema.js'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import ToolRuntime from '@deepseek-ai/dsh-tools'
 import * as NativeToolExecutor from '@deepseek-ai/dsh-tool-executor-native'
@@ -28,7 +30,22 @@ function caller(ctx,root){
   }
 }
 async function fixture(ctx,root){
-  const program=`from osgeo import gdal,osr; import struct; gdal.UseExceptions(); d=gdal.GetDriverByName('GTiff').Create('input.tif',6,1,1,gdal.GDT_Float64); d.SetGeoTransform((0,1,0,1,0,-1)); s=osr.SpatialReference(); s.ImportFromEPSG(4326); d.SetProjection(s.ExportToWkt()); b=d.GetRasterBand(1); b.SetNoDataValue(-9999); b.WriteRaster(0,0,6,1,struct.pack('<6d',0,1,2,3,4,-9999)); d.Close()`
+  const program = `from osgeo import gdal, osr
+import struct
+gdal.UseExceptions()
+s = osr.SpatialReference()
+s.ImportFromEPSG(4326)
+for name, width, height, dtype in [('input.tif', 6, 1, gdal.GDT_Float64), ('wide.tif', 513, 512, gdal.GDT_Float32)]:
+    d = gdal.GetDriverByName('GTiff').Create(name, width, height, 1, dtype)
+    d.SetGeoTransform((0, 1, 0, 1, 0, -1))
+    d.SetProjection(s.ExportToWkt())
+    band = d.GetRasterBand(1)
+    if name == 'input.tif':
+        band.SetNoDataValue(-9999)
+        band.WriteRaster(0, 0, 6, 1, struct.pack('<6d', 0, 1, 2, 3, 4, -9999))
+    else:
+        band.Fill(1)
+    d.Close()`
   const h=ctx.subprocess.spawn({argv:[python,'-I','-B','-c',program],cwd:root,graceMs:100,env:{GDAL_DRIVER_PATH:'disable',GDAL_PYTHON_DRIVER_PATH:'disable',GDAL_PAM_ENABLED:'NO',OPENBLAS_NUM_THREADS:'1',OMP_NUM_THREADS:'1'},stdio:{stdin:'ignore',stdout:{maxBytes:4096},stderr:{maxBytes:4096}}})
   assert.equal((await h.done).exitCode,0);assert.equal(await h.waitForExit(),true)
 }
@@ -106,4 +123,77 @@ test('actual child cancellation, timeout and dispose reach exit and cleanup',{ti
     }
     await writeFile(join(evidence,'pid-lifecycle.json'),JSON.stringify({records},null,2)+'\n')
   }finally{await ctx.fiber.dispose();await rm(root,{recursive:true,force:true})}
+})
+
+test('Loader rolls back partial registration and reloads both budget profiles from the tarball', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'classification-loader-'))
+  const ctx = new Context()
+  const legacy = { ...configFor(root), maxCells: 262144, maxTempBytes: 134217728, memoryBytes: 2147483648 }
+  const expanded = { ...legacy, maxFileBytes: 268435456, maxTempBytes: 536870912, maxIntervalCells: 8000000 }
+  const entry = process.env.GIS_TEST_PACKAGE_ENTRY
+  const id = 'gis-raster-classification'
+  const schemas = () => ctx.tools.schemas().map(tool => tool.name)
+  try {
+    await services(ctx)
+    await ctx.plugin(Loader, { baseUrl: import.meta.url })
+    const load = async (config, name = entry) => {
+      await ctx.loader.root.update([{ id, name, config }])
+      await ctx.loader.await()
+      return ctx.loader.resolve(id).fiber.await()
+    }
+    const unload = async () => {
+      await ctx.loader.update(id, { disabled: true })
+      await ctx.loader.root.update([])
+      await ctx.loader.await()
+      assert.deepEqual(schemas(), [])
+    }
+    let first
+    ctx.loader.builtins.conflictingClassification = {
+      inject: Plugin.inject,
+      apply(context, settings) {
+        Plugin.apply(context, settings)
+        first = schemas()
+        Plugin.apply(context, settings)
+      },
+    }
+    await assert.rejects(load(legacy, 'cordis:conflictingClassification'), /raster\.classify_regions/)
+    assert.deepEqual(first, ['raster.classify_regions'])
+    assert.deepEqual(schemas(), [])
+    await unload()
+    for (const field of ['maxCells', 'maxIntervalCells', 'maxFileBytes', 'maxTempBytes', 'maxRegions']) {
+      await assert.rejects(load({ ...expanded, [field]: expanded[field] + 1 }), new RegExp(field))
+      await unload()
+    }
+    await fixture(ctx, root)
+    const call = caller(ctx, root)
+    const wide = { ...request('wide-out.tif'), input: 'wide.tif' }
+    await load(legacy)
+    assert.deepEqual(schemas(), ['raster.classify_regions'])
+    const small = await call(request('small.tif'))
+    assert.equal(small.isError, false)
+    const denied = await call(wide)
+    assert.match(JSON.stringify(denied), /RESOURCE_LIMIT/)
+    await unload()
+    await load(expanded)
+    assert.deepEqual(schemas(), ['raster.classify_regions'])
+    const accepted = await call(wide)
+    assert.equal(accepted.isError, false, JSON.stringify(accepted))
+    assert.equal(accepted.value.qc.totalPixels, 513 * 512)
+    assert.throws(() => parseReceipt(accepted.value, wide, { ...expanded, maxIntervalCells: 262144 }), { code: 'OUTPUT_QC_FAILED' })
+    assert.throws(() => parseReceipt({ ...accepted.value, limitations: ['x'.repeat(524288)] }, wide, expanded), { code: 'OUTPUT_QC_FAILED' })
+    const duplicate = await call(wide)
+    assert.match(JSON.stringify(duplicate), /OUTPUT_EXISTS/)
+    assert.equal(digest(await readFile(join(root, wide.output))), accepted.value.output.sha256)
+    const region = await call({ ...wide, output: 'regions.tif', mode: 'CONNECTED_REGIONS', connectivity: 4, breaks: [], classes: [] })
+    assert.match(JSON.stringify(region), /RESOURCE_LIMIT/)
+    await unload()
+    await load(expanded)
+    assert.deepEqual(schemas(), ['raster.classify_regions'])
+    await unload()
+    assert.deepEqual((await readdir(root)).sort(), ['input.tif', 'small.tif', 'wide-out.tif', 'wide.tif'])
+    await writeFile(join(evidence, 'loader.json'), JSON.stringify({ entry, legacy, expanded, first, small, denied, accepted, duplicate, region, after: schemas() }, null, 2))
+  } finally {
+    await ctx.fiber.dispose()
+    await rm(root, { recursive: true, force: true })
+  }
 })

@@ -1,5 +1,6 @@
 /** Strict native request and worker receipt schemas for bounded classification. @module */
 import { valueSchemaSpecToJsonSchema, validateJsonSchemaValue } from '@deepseek-ai/dsh-tools'
+import type { Config } from './index.ts'
 const text = { type: 'string', required: true } as const
 const int = { type: 'integer', required: true } as const
 const number = { type: 'number', required: true } as const
@@ -13,7 +14,7 @@ export const parameters = {
   output: { ...text, description: 'New Session-relative .tif/.tiff file under authorized roots; parent exists. Receipt returned separately.' },
   band: { ...int },
   mode: { ...text, enum: ['INTERVAL_CLASSIFY', 'CONNECTED_REGIONS'] },
-  breaks: { type: 'array', items: { type: 'number' }, required: true, description: 'Interval mode: 2–257 finite increasing boundaries. Region mode: [].' },
+  breaks: { type: 'array', items: { type: 'number' }, required: true, description: 'Interval mode: 2–257 finite increasing boundaries. Use [a,b) except [a,b] for the last class. Region mode: [].' },
   classes: { type: 'array', items: { type: 'integer' }, required: true, description: 'Interval mode: unique codes, length breaks.length-1. Region mode: [].' },
   connectivity: { ...nullableInt, description: 'Region mode: 4 or 8 for equal-valued classes. Interval mode: null.' },
   minimumRegionPixels: { ...int, description: '1 only. Small-region merging is unsupported.' },
@@ -37,11 +38,19 @@ export const outputSpec = { type: 'object', additionalProperties: false, propert
 } } as const
 export type Receipt = import('@deepseek-ai/dsh-tools').InferValue<typeof outputSpec>
 const schema = valueSchemaSpecToJsonSchema(outputSpec)
-/** @param value - worker JSON. @param request - authenticated native request. @returns validated receipt bound to its paths and counts. */
-export function parseReceipt(value: unknown, request: Request): Receipt {
+/**
+ * @param value - Worker JSON.
+ * @param request - Authenticated native request.
+ * @param limits - Resolved host budgets for the call.
+ * @returns Receipt bound to the requested paths, mode and counts.
+ */
+export function parseReceipt(value: unknown, request: Request, limits: Required<Config>): Receipt {
   const fail = (): never => { throw Object.assign(new Error('OUTPUT_QC_FAILED: Invalid receipt; inspect destination before retrying'), { code: 'OUTPUT_QC_FAILED' }) }
   if (validateJsonSchemaValue(schema, value, '').length) fail()
   const r = value as Receipt, q = r.qc
+  const maxPixels = request.mode === 'INTERVAL_CLASSIFY' ? limits.maxIntervalCells : limits.maxCells
+  if (r.source.width <= 0 || r.source.height <= 0 || q.totalPixels > maxPixels || q.componentCount > limits.maxRegions
+    || r.source.bytes > limits.maxFileBytes || r.output.bytes > limits.maxFileBytes || Buffer.byteLength(JSON.stringify(r)) > 524288) fail()
   if (!/^[a-f0-9]{64}$/.test(r.source.sha256) || !/^[a-f0-9]{64}$/.test(r.output.sha256)) fail()
   if (r.success !== true || r.tool !== 'raster.classify_regions' || r.plugin !== 'gis-raster-classification' || r.pluginVersion !== '1.0.0' || r.scienceStatus !== 'EXPLORATORY_ONLY') fail()
   if (r.source.transform.length !== 6 || r.output.transform.length !== 6) fail()
