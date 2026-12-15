@@ -7,13 +7,22 @@ import { cloud, output, read, root, save, sha } from './evidence.mjs'
 const gis = join(root, 'packages/gis')
 const catalogFile = join(gis, 'plugin-catalog/src/catalog.generated.ts')
 const catalog = (await import(catalogFile)).default
+const packagePrefix = '@deepseek-ai/dsh-'
 assert.equal(catalog.entries.length, 108)
 assert.equal(new Set(catalog.entries.map(entry => entry.id)).size, 108)
 const native = 'NATIVE_SUPPORTED'
 const isolated = 'LINUX_CONTAINER_OR_REMOTE_ONLY'
 const reject = 'EXPLICIT_REJECT'
-const packageFiles = new Map(readdirSync(gis).filter(name => existsSync(join(gis, name, 'package.json')))
-  .map(name => [read(join(gis, name, 'package.json')).name, name]))
+const packagesByName = new Map()
+const packageDirectories = new Set()
+for (const directory of readdirSync(gis).sort()) {
+  const manifest = join(gis, directory, 'package.json')
+  if (!existsSync(manifest)) continue
+  const { name } = read(manifest)
+  assert(!packagesByName.has(name), `Duplicate GIS package name: ${name}`)
+  packagesByName.set(name, directory)
+  packageDirectories.add(directory)
+}
 const cache = new Map()
 
 function inspect(name, visited = new Set()) {
@@ -36,12 +45,15 @@ function inspect(name, visited = new Set()) {
       manifest: relative(root, join(base, 'package.json')) })
   }
   const data = cache.get(name)
-  return [data, ...data.dependencies.flatMap(dep => packageFiles.has(dep) ? inspect(packageFiles.get(dep), visited) : [])]
+  return [data, ...data.dependencies.flatMap(dep => packagesByName.has(dep) ? inspect(packagesByName.get(dep), visited) : [])]
 }
 
 const rows = catalog.entries.map(entry => {
-  const name = entry.id.slice(4)
-  const evidence = [...packageFiles.values()].includes(name) ? inspect(name) : []
+  assert(entry.id.startsWith('gis-'), `Invalid GIS catalog ID: ${entry.id}`)
+  const canonicalName = packagePrefix + entry.id
+  if (entry.packageName !== null) assert.equal(entry.packageName, canonicalName, `GIS catalog package mismatch for ${entry.id}`)
+  const directory = packagesByName.get(canonicalName) ?? entry.id.slice(4)
+  const evidence = packageDirectories.has(directory) ? inspect(directory) : []
   const findings = evidence.flatMap(item => item.findings)
   const linuxWorker = findings.some(item => /bwrap|--unshare|\/usr\/(?:bin|lib|share)|linux-x64|manylinux|platform.*linux/i.test(item.excerpt))
     || evidence.some(item => item.files.some(file => file.endsWith('.py')))
