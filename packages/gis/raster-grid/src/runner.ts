@@ -6,17 +6,18 @@ import { mkdtemp, writeFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { isAbsolute, join, resolve } from 'node:path'
 import type { Config } from './index.ts'
-import { parseReceipt, type Receipt, type Request } from './schema.ts'
+import { parseReceipt, type ClipReceipt, type ClipRequest, type Receipt, type Request } from './schema.ts'
+interface CallIdentity { sessionId: string; callId: string }
 const ceilings = {
   maxFileBytes: 536870912, maxCells: 100000000, memoryBytes: 4294967296,
   timeoutMs: 180000, maxBands: 32, maxTempBytes: 4294967296, warpMemoryBytes: 268435456,
 }
-const codes = new Set(['WORKSPACE','PATH','OUTSIDE_WORKSPACE','SYMLINK','NOT_FOUND','NOT_FILE','PERMISSION','MISSING_HEADER','HEADER_LIMIT','INVALID_HEADER','UNSUPPORTED_LAYOUT','SIZE_MISMATCH','INVALID_RASTER','INVALID_GEOREFERENCE','INPUT_SIZE','CHANGED','CANCELLED','TIMEOUT','CONTRACT','RESAMPLING','CRS_OR_GRID_UNKNOWN','UNSUPPORTED_GRID','EXPLICIT_MASK_WARP_UNSUPPORTED','NODATA_MISMATCH_UNSUPPORTED','OUTPUT_SIZE','CRS_MISMATCH_UNSUPPORTED','GRID_MISMATCH','NO_OVERLAP','PARTIAL_COVERAGE_UNSUPPORTED','NODATA_REQUIRED','OUTPUT_EXISTS','WARP_FAILED','OUTPUT_GRID_QC','OUTPUT_NODATA_QC','NO_VALID_PIXELS','PUBLICATION_UNKNOWN','RASTER_READ_FAILED'])
+const codes = new Set(['WORKSPACE','PATH','OUTSIDE_WORKSPACE','SYMLINK','NOT_FOUND','NOT_FILE','PERMISSION','MISSING_HEADER','HEADER_LIMIT','INVALID_HEADER','UNSUPPORTED_LAYOUT','SIZE_MISMATCH','INVALID_RASTER','INVALID_GEOREFERENCE','INPUT_SIZE','CHANGED','CANCELLED','TIMEOUT','CONTRACT','RESAMPLING','CRS_OR_GRID_UNKNOWN','UNSUPPORTED_GRID','EXPLICIT_MASK_WARP_UNSUPPORTED','NODATA_MISMATCH_UNSUPPORTED','OUTPUT_SIZE','CRS_MISMATCH_UNSUPPORTED','GRID_MISMATCH','NO_OVERLAP','PARTIAL_COVERAGE_UNSUPPORTED','NODATA_REQUIRED','OUTPUT_EXISTS','WARP_FAILED','OUTPUT_GRID_QC','OUTPUT_NODATA_QC','NO_VALID_PIXELS','PUBLICATION_UNKNOWN','RASTER_READ_FAILED','INVALID_POLYGON','INVALID_SENTINEL','CLIP_FAILED'])
 function failure(code: string, message: string): Error { return Object.assign(new Error(`${code}: ${message}`), { code }) }
 /** One serial grid worker instance; disposal aborts and awaits all work it owns. */
 export class GridRunner {
   private readonly lifetime = new AbortController()
-  private pending: Promise<Receipt> | undefined
+  private pending: Promise<Receipt | ClipReceipt> | undefined
   private disposed = false
   private readonly options: Config
   /**
@@ -41,7 +42,9 @@ export class GridRunner {
    * @param context - authenticated Session/call identity.
    * @returns receipt after worker exit.
    */
-  execute(request: Request, cwd: string, signal: AbortSignal, context: { sessionId: string; callId: string }): Promise<Receipt> {
+  execute(request: ClipRequest, cwd: string, signal: AbortSignal, context: CallIdentity): Promise<ClipReceipt>
+  execute(request: Exclude<Request, ClipRequest>, cwd: string, signal: AbortSignal, context: CallIdentity): Promise<Receipt>
+  execute(request: Request, cwd: string, signal: AbortSignal, context: CallIdentity): Promise<Receipt | ClipReceipt> {
     if (this.disposed || this.pending) return Promise.reject(failure('WARP_FAILED', 'GridRunner disposed or busy'))
     const pending = this.run(request, cwd, signal, context)
     this.pending = pending
@@ -50,7 +53,7 @@ export class GridRunner {
     }).catch(() => { /* Caller owns the original rejection. */ })
     return pending
   }
-  private async run(request: Request, cwd: string, signal: AbortSignal, context: { sessionId: string; callId: string }): Promise<Receipt> {
+  private async run(request: Request, cwd: string, signal: AbortSignal, context: CallIdentity): Promise<Receipt | ClipReceipt> {
     if (!isAbsolute(cwd)) throw failure('WORKSPACE', 'Session cwd must be absolute')
 
     const timeout = AbortSignal.timeout(this.options.timeoutMs)
