@@ -65,7 +65,7 @@ The tool definitions remain stable across inputs. Changing arguments or report h
 
 ## Known Limitations and Deferred Work
 
-Results are `EXPLORATORY_ONLY`. The tools read stored values without calibration or resampling. Convert other formats and compute derived bands separately. The complete job must fit 64 KiB. Split large tables if their JSON output exceeds `maxOutputBytes`.
+- Results are `EXPLORATORY_ONLY`. The tools read stored values without calibration or resampling. Convert other formats and compute derived bands separately. The complete job must fit 64 KiB. Split large tables if their JSON output exceeds `maxOutputBytes`.
 
 ### Dev Note
 

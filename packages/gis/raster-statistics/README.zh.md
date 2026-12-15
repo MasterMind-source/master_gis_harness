@@ -65,7 +65,7 @@ English | [中文](README.md)
 
 ## Known Limitations and Deferred Work
 
-结果标记为 `EXPLORATORY_ONLY`。工具读取存储值，不做定标或重采样。其他格式转换和派生波段计算须单独完成。完整作业不得超过 64 KiB。若 JSON 输出超过 `maxOutputBytes`，请拆分大表。
+- 结果标记为 `EXPLORATORY_ONLY`。工具读取存储值，不做定标或重采样。其他格式转换和派生波段计算须单独完成。完整作业不得超过 64 KiB。若 JSON 输出超过 `maxOutputBytes`，请拆分大表。
 
 ### Dev Note
 
