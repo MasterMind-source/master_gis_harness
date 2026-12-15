@@ -61,3 +61,5 @@ kind: "package-reference"
 ### 开发备注
 
 使用 `node_modules/.bin/tsx scripts/generate-typert.ts` 生成描述符，以 `tsc -b` 编译包的两个编译面项目，并运行包 `tsdown` 配置。定向 Python 测试生成真实 Pillow/GDAL 数据并调用 TypeScript 检查；使用部署 Python 执行 `-m pytest packages/gis/data-preview/tests/test_preview.py`。原生提供者检查覆盖进程完成、取消、限时和输出丢失。浏览器验证基于已构建 Host/Web 产物及既有 `apps/web/tests/scaffold.ts`。
+
+已保存的调用和结果与会话、路径、调用 ID 及文件 SHA-256 一致时，导入收据可验证预览数据的来源。

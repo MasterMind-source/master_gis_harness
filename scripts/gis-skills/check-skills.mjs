@@ -53,16 +53,16 @@ function main() {
     .filter(entry => entry.isDirectory())
     .map(({ name }) => checkSkill(readFileSync(join(skillsRoot, name, 'SKILL.md'), 'utf8'), name))
   const visible = new Map(skills.filter(skill => skill.modelVisible).map(skill => [skill.name, skill]))
-  if (visible.size !== 15 || [...visible.values()].some(skill => skill.descriptionChars < 70 || skill.descriptionChars > 110
+  if (visible.size !== 21 || [...visible.values()].some(skill => skill.descriptionChars < 70 || skill.descriptionChars > 110
     || skill.totalLines > 150 || !/\p{Script=Han}/u.test(skill.description))) {
-    throw new Error('Expected 15 model-visible Skills with 70–110 character descriptions')
+    throw new Error('Expected 21 model-visible Skills with 70–110 character descriptions')
   }
   const diagnostics = skills.find(skill => skill.name === 'skill-gis-environment-diagnosis')
-  if (!diagnostics || diagnostics.modelVisible || diagnostics.descriptionChars < 70 || diagnostics.descriptionChars > 110
+  if (skills.length !== 22 || !diagnostics || diagnostics.modelVisible || diagnostics.descriptionChars < 70 || diagnostics.descriptionChars > 110
     || !/\p{Script=Han}/u.test(diagnostics.description)) throw new Error('Invalid user-only GIS diagnostics Skill')
   const declared = new Set(Object.values(profileSkills).flat())
   if (declared.size !== visible.size || [...declared].some(name => !visible.has(name))) {
-    throw new Error('Profile admissions must cover all 15 model-visible Skills')
+    throw new Error('Profile admissions must cover all 21 model-visible Skills')
   }
   const profiles = Object.entries(profileSkills).map(([profile, names]) => {
     const released = releasedProfiles.has(profile)

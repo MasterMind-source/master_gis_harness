@@ -227,3 +227,7 @@ This Dev Note is working context for maintainers: open design questions and dire
 - The pinned MCP SDK is still evolving; a breaking upstream change requires updating the bridge.
 
 </details>
+
+### Programmatic pre-registration policy
+
+A connector can call `mountMcpClient` with a policy to validate the raw tool inventory, filter instructions and resource URIs, and authorize execution. Refresh revokes the previous inventory at entry. Previously resolved tools reject execution once their inventory is revoked.

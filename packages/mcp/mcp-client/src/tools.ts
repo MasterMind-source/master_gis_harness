@@ -22,6 +22,7 @@ import type { ContentBlock } from '@deepseek-ai/dsh-llm'
 import type { ToolDefinition, ToolExecution, ToolExecutionResult } from '@deepseek-ai/dsh-tools'
 import { assertSupportedJsonSchema } from '@deepseek-ai/dsh-tools'
 import type { JsonSchemaNode } from '@deepseek-ai/dsh-tools'
+import type { McpPreRegistration } from './pre-registration.ts'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 
 /** Resolved options relevant to tool bridging. */
@@ -30,6 +31,12 @@ export interface ToolBridgeOptions {
   registrationFailure: 'contain' | 'throw'
   serverName: string
   toolCallTimeoutMs: number
+  /** Optional validation and execution guards for this inventory. */
+  preRegistration?: {
+    policy: McpPreRegistration
+    isLatest(): boolean
+    assertActive(): void
+  }
 }
 
 /** State for one sync generation: the current set of disposers keyed by public name. */
@@ -121,7 +128,24 @@ export async function syncTools(
   const response = client.getServerCapabilities()?.tools === undefined
     ? { tools: [] }
     : await client.listTools(undefined, { cacheMode: 'refresh' })
-  for (const tool of response.tools) {
+  const { preRegistration } = opts
+  if (preRegistration && !preRegistration.isLatest()) return new Map()
+  const rawTools = [...response.tools]
+  if (preRegistration) {
+    let cursor = 'nextCursor' in response ? response.nextCursor : undefined
+    const visited = new Set<string>()
+    while (typeof cursor === 'string') {
+      if (visited.has(cursor)) throw new Error('MCP tool list repeated a cursor')
+      visited.add(cursor)
+      const page = await client.listTools({ cursor }, { cacheMode: 'refresh' })
+      if (!preRegistration.isLatest()) return new Map()
+      rawTools.push(...page.tools)
+      cursor = page.nextCursor
+    }
+  }
+  const admitted = preRegistration?.policy.tools(rawTools)
+  for (const tool of rawTools) {
+    if (admitted && !admitted.has(tool.name)) continue
     const publicName = publicToolName(opts.serverName, tool.name)
     if (definitions.has(publicName)) {
       throw new Error(
@@ -131,14 +155,27 @@ export async function syncTools(
     definitions.set(publicName, createMcpToolDefinition(ctx, {
       name: publicName,
       rawName: tool.name,
-      description: tool.description ?? '',
+      description: admitted?.get(tool.name) ?? tool.description ?? '',
       inputSchema: tool.inputSchema,
       outputSchema: tool.outputSchema,
       taskRequired: tool.execution?.taskSupport === 'required',
-      call: (args, execution) => client.callTool(
-        { name: tool.name, arguments: args },
-        { signal: execution.signal, timeout: opts.toolCallTimeoutMs, toolDefinition: tool },
-      ),
+      call: (args, execution) => {
+        const call = () => {
+          preRegistration?.assertActive()
+          return client.callTool(
+            { name: tool.name, arguments: args },
+            { signal: execution.signal, timeout: opts.toolCallTimeoutMs, toolDefinition: tool },
+          )
+        }
+        if (!preRegistration) return call()
+        preRegistration.assertActive()
+        return preRegistration.policy.execute(tool.name, args, execution, async () => {
+          const result = await call()
+          preRegistration.assertActive()
+          if (result.isError) throw new Error('Policy-managed MCP tool reported a failure')
+          return result
+        })
+      },
     }))
   }
 

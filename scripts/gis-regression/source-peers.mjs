@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
 const root = process.env.GIS_REGRESSION_HOST
+const installed = join(process.cwd(), 'node_modules')
 const groups = ['vendor', ...readdirSync(join(root, 'packages'), { withFileTypes: true })
   .filter(item => item.isDirectory()).map(item => join('packages', item.name))]
 const entries = new Map()
@@ -24,6 +25,9 @@ for (const group of groups) {
 }
 registerHooks({
   resolve(specifier, context, next) {
+    if (specifier.startsWith('@deepseek-ai/') && existsSync(join(installed, specifier, 'package.json'))) {
+      return next(specifier, context)
+    }
     const source = entries.get(specifier)
     if (source) return next(source, context)
     if (specifier === 'zod') {

@@ -1,0 +1,68 @@
+- id: agent-preset-registry
+  config:
+    default: gis-dev-authoring
+- id: preset-standard
+  disabled: true
+- id: preset-minimal
+  disabled: true
+- id: preset-ptc
+  disabled: true
+- id: preset-cordis
+  disabled: true
+- insert:
+    - id: gis-plugin-catalog
+      name: '@deepseek-ai/dsh-gis-plugin-catalog'
+    - id: preset-gis-dev-authoring
+      name: '@deepseek-ai/dsh-agent-preset'
+      config:
+        id: gis-dev-authoring
+        name: GIS developer authoring
+        plugins:
+          - id: gis-workbench-policy
+            name: '@deepseek-ai/dsh-gis-workbench-policy'
+            config:
+              workspaceRoot: !!js process.env.GIS_WORKSPACE_ROOT ?? process.cwd()
+          - id: skill-filesystem
+            name: '@deepseek-ai/dsh-skill-filesystem'
+            config:
+              includeDefaultRoots: false
+              watchFollowSymlinks: false
+              workspaceSkillRoot: !!js process.env.GIS_WORKSPACE_ROOT ?? process.cwd()
+          - id: tool-skill
+            name: '@deepseek-ai/dsh-tool-skill'
+            config:
+              sessionWorkspaceOnly: true
+              modelSkillAllowlist: &ref_1
+                - skill-dsh-native-gis-tool
+                - skill-agent-skill-authoring
+                - skill-plugin-manifest-audit
+                - skill-gis-resource-pack-build
+                - skill-mcp-client-integration
+                - skill-native-mcp-routing
+              userSkillAllowlist: &ref_0
+                - skill-dsh-native-gis-tool
+                - skill-agent-skill-authoring
+                - skill-plugin-manifest-audit
+                - skill-gis-resource-pack-build
+                - skill-mcp-client-integration
+                - skill-native-mcp-routing
+                - skill-gis-environment-diagnosis
+          - id: skill-gis-bundled
+            name: '@deepseek-ai/dsh-skill-gis-bundled'
+            config:
+              skillsRoot: !!js process.env.GIS_SKILLS_ROOT
+              profileDirectory: !!js ctx.get('profileContext')?.dir
+              allowlist: *ref_0
+    - id: gis-agent-context
+      name: '@deepseek-ai/dsh-gis-agent-context'
+    - id: gis-agent-tool-discovery
+      name: '@deepseek-ai/dsh-gis-agent-tool-discovery'
+    - id: gis-agent-planning
+      name: '@deepseek-ai/dsh-gis-agent-planning'
+    - id: gis-context-bridge
+      name: '@deepseek-ai/dsh-gis-context-bridge'
+      config:
+        workspaceRoot: !!js process.env.GIS_WORKSPACE_ROOT ?? process.cwd()
+        doctorSnapshot: !!js process.env.GIS_DOCTOR_SNAPSHOT
+        profile: gis-dev-authoring
+        modelSkillAllowlist: *ref_1

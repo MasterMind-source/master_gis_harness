@@ -31,6 +31,11 @@ export const Config: z<Config> = z.object({
   backendVersion: z.string().required(),
 })
 
+interface RoutePolicy {
+  revision(sessionId: string, name: string): number | null | undefined
+  execute<T>(sessionId: string, name: string, revision: number, args: unknown, token: string, call: () => Promise<T>): Promise<T>
+}
+
 function failure(code: string, message: string): Error {
   return Object.assign(new Error(`${code}: ${message}`), { code })
 }
@@ -50,7 +55,7 @@ export function apply(ctx: Context, config: Config): void {
   ctx.effect(() => {
     const unregister = ctx.tools.register(defineTool({
       name: tool,
-      description: "Create one QGIS centroid per valid projected polygon feature in a new GeoPackage. The centroid can lie outside the polygon.",
+      description: 'Create one QGIS centroid per valid projected polygon feature in a new GeoPackage. The centroid can lie outside the polygon.',
       parameters: {
         algorithmId: { type: 'string', const: 'native:centroids', required: true },
         input: { type: 'string', required: true, description: 'Session-relative projected GeoPackage' },
@@ -66,6 +71,9 @@ export function apply(ctx: Context, config: Config): void {
         if (!session || exec.agent?.id !== session.id || root !== config.workspaceRoot) {
           throw failure('PATH_DENIED', 'An authenticated Session in the configured workspace is required')
         }
+        const route: RoutePolicy | undefined = ctx.get('gisRoutePolicy')
+        const revision = route?.revision(session.id, tool)
+        if (revision === null) throw failure('ROUTE_DENIED', 'QGIS task route denied native execution')
         const policy = ctx.sandboxPolicy.resolve({ session })
         if (policy.workspaceRoot !== root || policy.mode === 'read-only' || await realpath(root) !== root) {
           throw failure('PATH_DENIED', 'Session policy does not cover the canonical workspace')
@@ -75,7 +83,7 @@ export function apply(ctx: Context, config: Config): void {
         if (current || exitUnknown || lifetime.signal.aborted) throw failure('BACKEND_UNAVAILABLE', 'Wait for the worker or inspect an unconfirmed exit')
         const deadline = AbortSignal.timeout(timeoutMs)
         const signal = AbortSignal.any([exec.signal, lifetime.signal, deadline])
-        const pending = (async () => {
+        const run = async () => {
           const privateDir = await mkdtemp(join(tmpdir(), 'gis-ext-qgis-processing-'))
           let clear = true
           try {
@@ -88,7 +96,7 @@ export function apply(ctx: Context, config: Config): void {
             const handle = ctx.subprocess.spawn({
               argv: [config.bubblewrap, '--die-with-parent', '--unshare-net', '--ro-bind', '/', '/',
                 '--proc', '/proc', '--dev', '/dev', '--bind', privateDir, privateDir,
-          '--bind', root, root,
+                '--bind', root, root,
                 '--clearenv', '--setenv', 'PATH', '/usr/bin:/bin',
                 '--setenv', 'HOME', privateDir, '--setenv', 'TMPDIR', privateDir,
                 '--setenv', 'LC_ALL', 'C.UTF-8', '--', config.python, '-I', '-B', worker, job],
@@ -120,7 +128,10 @@ export function apply(ctx: Context, config: Config): void {
           } finally {
             if (clear) await rm(privateDir, { recursive: true, force: true })
           }
-        })()
+        }
+        const pending = route && revision !== undefined
+          ? route.execute(session.id, tool, revision, args, exec.callId, run)
+          : run()
         current = pending
         try { return await pending } finally { current = undefined }
       },

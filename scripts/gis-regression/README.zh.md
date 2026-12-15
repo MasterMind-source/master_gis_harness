@@ -6,7 +6,7 @@
 
 ## 前置条件
 
-使用带 Bubblewrap 的 Linux、Node.js 24.9 或更高版本、npm、jq，以及配有中文字体的 Fontconfig。参考部署使用系统 Python、GDAL 3.11.5、QGIS 3.44.12-Solothurn、NumPy、Matplotlib、Pillow 和 GRASS 8.4.1。安装目标检出目录的工作区依赖，并构建待测版本的产物。每次运行都会离线重新打包已构建的 GIS 包。其他工作区对等依赖从该检出目录的源码解析。
+使用带 Bubblewrap 的 Linux、Node.js 24.9 或更高版本、npm、jq，以及配有中文字体的 Fontconfig。参考部署使用系统 Python、GDAL 3.11.5、QGIS 3.44.12-Solothurn、NumPy、Matplotlib、Pillow 和 GRASS 8.4.1。安装目标检出目录的工作区依赖，并构建待测版本的产物。每次运行都会离线打包已构建的 GIS 插件、GIS 工作台策略和 Raleigh 的作业控制器。其余工作区对等依赖从宿主检出目录的源码解析。
 
 ## 准备数据并运行
 

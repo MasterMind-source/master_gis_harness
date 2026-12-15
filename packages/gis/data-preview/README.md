@@ -61,3 +61,5 @@ None. Preview does not modify model request prefixes.
 ### Dev Note
 
 Generate descriptors with `node_modules/.bin/tsx scripts/generate-typert.ts`, compile both package face projects using `tsc -b`, and run the package `tsdown` configuration. Focused Python tests invoke real Pillow/GDAL fixtures and TypeScript checks; use the deployment Python executable with `-m pytest packages/gis/data-preview/tests/test_preview.py`. Native-provider checks exercise process completion, cancellation, deadline and output loss. Browser verification uses the shipped `apps/web/tests/scaffold.ts` against built Host and Web artifacts.
+
+An ingestion receipt can verify a preview when the saved call and result match its Session, path, call ID, and file SHA-256. This status verifies artifact identity.

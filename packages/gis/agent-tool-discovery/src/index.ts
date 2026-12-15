@@ -158,6 +158,11 @@ export default class GisAgentToolDiscovery extends Service {
     ctx.effect(() => () => { this.closed = true }, 'close GIS discovery reads on disposal')
   }
 
+  private routeRevision(agent: Agent, name: string): number | null | undefined {
+    const policy: { revision(sessionId: string, name: string): number | null | undefined } | undefined = this.ctx.get('gisRoutePolicy')
+    return policy?.revision(agent.session.id, name)
+  }
+
   private identity(native: object): string {
     const saved = this.nativeRefs.get(native)
     if (saved !== undefined) return saved
@@ -188,14 +193,14 @@ export default class GisAgentToolDiscovery extends Service {
     }[] = []
     for (const definition of this.ctx.tools.definitions(agent, toolSet)) {
       const label = this.labels.get(definition.name)
-      if (!label || current.get(label.name) !== definition) continue
+      if (!label || current.get(label.name) !== definition || this.routeRevision(agent, label.name) === null) continue
       const declaration = projectToolSchema(definition, false)
       if (toolSchemaSha256(declaration) !== label.schemaSha256) continue
       labeled.push({ label, declaration, output: definition.output.schema })
     }
     labeled.sort((a, b) => compare(a.label.name, b.label.name))
     const snapshotRef = createHmac('sha256', this.signingKey)
-      .update(stableJson([this.identity(agent), this.identity(toolSet), labeled.map(({ label, output }) => [label, output])])).digest('hex')
+      .update(stableJson([this.identity(agent), this.identity(toolSet), labeled.map(({ label, output }) => [label, output, this.routeRevision(agent, label.name)])])).digest('hex')
     if (request.expectedSnapshotRef !== undefined && request.expectedSnapshotRef !== snapshotRef) {
       throw new DiscoveryError('STALE_SNAPSHOT')
     }
@@ -223,30 +228,37 @@ export default class GisAgentToolDiscovery extends Service {
     const source = await readRuntime(agent, signal)
     const aggregate = await catalog.runtimeAggregate({ scope: agent, toolSet, presetId, signal }, source)
     this.assertScope(agent, toolSet, signal)
-    const directory = this.ctx.tools.definitions(agent).map(tool => projectToolSchema(tool, false))
+    const inventoryPolicy: { revision(name: string): number | null | undefined } | undefined = this.ctx.get('gisMcpInventory')
+    const routeAllowed = (name: string) => this.routeRevision(agent, name) !== null && inventoryPolicy?.revision(name) !== null
+    const inventory = this.ctx.tools.definitions(agent)
+    const directory = inventory.filter(tool => routeAllowed(tool.name)).map(tool => projectToolSchema(tool, false))
       .sort((a, b) => compare(a.name, b.name))
     const catalogVersion = createHash('sha256')
-      .update(stableJson([1, aggregate.catalogVersion, [...this.labels.values()], directory])).digest('hex')
+      .update(stableJson([1, aggregate.catalogVersion, [...this.labels.values()], directory.map(tool => [tool, this.routeRevision(agent, tool.name), inventoryPolicy?.revision(tool.name)])])).digest('hex')
     if (request.expectedCatalogVersion !== undefined && request.expectedCatalogVersion !== catalogVersion) {
       return { status: 'STALE_SNAPSHOT', catalogVersion }
     }
     const { sources } = aggregate
-    const admitted = new Set(sources.tools.value ?? [])
+    const admitted = new Set((sources.tools.value ?? []).filter(routeAllowed))
     const snapshotRef = createHmac('sha256', this.signingKey)
       .update(stableJson([this.identity(agent), this.identity(toolSet), [...admitted].sort(compare)])).digest('hex')
     const matches = (...values: string[]) => !text || values.some(value => value.toLowerCase().includes(text))
     const safeName = (value: string) => toolName.test(value)
     const admittedTools = [...admitted].filter(name => safeName(name) && matches(name)).sort(compare)
-    const mcp = (sources.mcp.value ?? []).filter(name => safeName(name) && !admitted.has(name) && matches(name))
+    const mcp = (sources.mcp.value ?? []).filter(name => safeName(name) && routeAllowed(name) && inventory.some(tool => tool.name === name)
+      && (!admitted.has(name) || typeof inventoryPolicy?.revision(name) === 'number') && matches(name))
     const candidates: CapabilityCard[] = (sources.catalog.value ?? [])
       .filter(row => matches(row.id, row.name, row.category, ...row.tools)
-        && (!row.tools.length || row.tools.some(name => !admitted.has(name))))
+        && (!row.tools.length || row.tools.some(name => routeAllowed(name) && !admitted.has(name))))
       .map(row => ({
         id: row.id, source: 'gis-plugin-catalog',
-        tools: row.tools.filter(name => !admitted.has(name)).slice(0, 4),
+        tools: row.tools.filter(name => routeAllowed(name) && !admitted.has(name)).slice(0, 4),
         status: row.designStatus,
       }))
-    for (const name of mcp) candidates.push({ id: name, source: 'MCP', tools: [name], status: 'REGISTERED' })
+    for (const name of mcp) candidates.push({
+      id: name, source: 'MCP', tools: [name],
+      status: typeof inventoryPolicy?.revision(name) === 'number' ? 'POLICY_VALIDATED' : 'REGISTERED',
+    })
     const skills = (sources.skills.value ?? []).filter(name => safeName(name) && matches(name)).sort(compare)
     return {
       status: 'OK', catalogVersion, snapshotRef,

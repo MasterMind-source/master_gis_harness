@@ -46,3 +46,5 @@ None.
 ## Known Limitations and Deferred Work
 
 Profile writes use the native manager. Serialize external Profile edits and GIS activation requests because the native manager provides no compare-and-swap. Multi-operation plans remain advisory. The operator owns mapping completeness and readiness.
+
+Path A captures the active host route revision at confirmation for a mapped tool. A route change invalidates that admission and its prepared calls.
