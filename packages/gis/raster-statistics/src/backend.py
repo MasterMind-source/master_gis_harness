@@ -1,4 +1,4 @@
-"""Compute full-band or exact polygon coverage statistics on private local snapshots."""
+"""Sample points and compute band or exact polygon statistics on private local snapshots."""
 
 from contextlib import ExitStack
 import hashlib
@@ -12,10 +12,11 @@ import sys
 
 # Isolated Python excludes the script directory from its module search path.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from files import Refusal, Snapshot, exists, identity, parent, publish, relative, require, workspace
+from files import Refusal, Snapshot, exists, identity, parent, point_rows, publish, relative, require, workspace
 from runtime import deny_network
 
 
+SAMPLE = 'raster.sample_points'
 BAND = 'raster.band_statistics'
 ZONAL = 'raster.zonal_statistics'
 POLICIES = {'weighting': 'COVERAGE_FRACTION', 'boundaryRule': 'EXACT_COVERAGE',
@@ -32,16 +33,56 @@ def unique(values, permitted, maximum):
             and all(permitted(value) for value in values) and len(values) == len(set(values)))
 
 
+def check_distribution(spec):
+    def finite(v):
+        return type(v) in (int, float) and math.isfinite(v)
+
+    require(isinstance(spec, dict) and set(spec) == {'ddof', 'method', 'quantiles', 'breaks'}
+            and type(spec['ddof']) is int and spec['ddof'] in (0, 1) and spec['method'] == 'linear',
+            'INPUT', 'Use ddof 0 or 1 and linear interpolation with quantiles and breaks')
+    require(unique(spec['quantiles'], lambda v: finite(v) and 0 <= v <= 1, 100)
+            and unique(spec['breaks'], finite, 256) and spec['breaks'] == sorted(spec['breaks']),
+            'INPUT', 'Use 1–100 distinct probabilities in [0,1] and 1–256 increasing finite class thresholds')
+
+
+def check_table(args):
+    def label(v):
+        return isinstance(v, str) and v.strip() and v == v.strip() and v.isprintable() and len(v) <= 256
+
+    columns = args['columns']
+    required = {'id', 'longitude', 'latitude'}
+    if 'measuredUnit' in args:
+        required.add('measured')
+        require(label(args['measuredUnit']), 'COLUMNS', 'Specify the measured value unit')
+    require(isinstance(columns, dict) and set(columns) == required and all(map(label, columns.values()))
+            and len(set(columns.values())) == len(columns), 'COLUMNS',
+            'Map distinct ID, longitude and latitude headers. Pair the measured column with measuredUnit')
+    require(label(args['datasetRole']) and args['encoding'] in ('UTF-8', 'GB18030')
+            and args['axisOrder'] == 'lon_lat' and type(args['tableEpsg']) is int and 0 < args['tableEpsg'] <= 2147483647,
+            'INPUT', 'Specify datasetRole, encoding, lon_lat axis order and a geographic tableEpsg')
+
+
 def request_paths(tool, args):
-    zonal = tool == ZONAL
-    require(tool in (BAND, ZONAL) and isinstance(args, dict)
-            and set(args) == COMMON | (ZONAL_KEYS if zonal else {'input'}), 'INPUT', 'Unexpected tool parameters')
+    if tool == SAMPLE:
+        required = {'raster', 'table', 'columns', 'encoding', 'datasetRole', 'axisOrder', 'tableEpsg'}
+        optional = {'measuredUnit'}
+    elif tool == BAND:
+        required, optional = {'input'}, {'mask', 'distribution'}
+    else:
+        required, optional = ZONAL_KEYS, set()
+    require(tool in (BAND, ZONAL, SAMPLE) and isinstance(args, dict)
+            and set(args) - optional == COMMON | required, 'INPUT', 'Unexpected tool parameters')
     require(unique(args['bands'], lambda b: type(b) is int and 1 <= b <= 2147483647, 32),
             'BAND', 'Use 1–32 unique positive band numbers')
-    raster = relative(args['raster' if zonal else 'input'], ('.tif', '.tiff'))
+    raster = relative(args['input' if tool == BAND else 'raster'], ('.tif', '.tiff'))
     output = relative(args['output'], ('.json',), output=True)
-    if not zonal:
-        return raster, None, output
+    if tool == SAMPLE:
+        check_table(args)
+        return raster, relative(args['table'], ('.csv', '.txt')), output
+    if tool == BAND:
+        if 'distribution' in args:
+            check_distribution(args['distribution'])
+        return raster, relative(args['mask'], ('.tif', '.tiff')) if 'mask' in args else None, output
     for key, expected in POLICIES.items():
         require(args[key] == expected, 'INPUT', f'Unsupported {key}')
     for key in ('zoneLayer', 'zoneIdField'):
@@ -138,18 +179,158 @@ class Moments:
                 'status': 'OK' if self.count else 'EMPTY'}
 
 
-def band_rows(ds, bands):
+def sample_points(ds, bands, table, args, limits):
+    from osgeo import gdal, osr
+
+    geo = ds.GetGeoTransform(can_return_null=True)
+    require(geo and all(map(math.isfinite, geo)), 'GRID_MISMATCH', 'GeoTIFF needs a finite affine grid')
+    try:
+        inverse = gdal.InvGeoTransform(geo)
+    except RuntimeError as error:
+        raise Refusal('GRID_MISMATCH', 'Use an invertible affine grid') from error
+    require(inverse and all(map(math.isfinite, inverse)), 'GRID_MISMATCH', 'Use an invertible affine grid')
+    target = ds.GetSpatialRef()
+    require(target and (target.IsProjected() or target.IsGeographic()) and target.GetAxesCount() == 2,
+            'CRS_MISMATCH', 'Use a GeoTIFF with a 2D projected or geographic CRS')
+    source = osr.SpatialReference()
+    try:
+        source.ImportFromEPSG(args['tableEpsg'])
+        require(source.IsGeographic() and source.GetAxesCount() == 2
+                and math.isclose(source.GetAngularUnits(), math.pi / 180),
+                'CRS_MISMATCH', 'Use a geographic EPSG code with longitude and latitude in degrees')
+        for srs in (source, target):
+            srs.SetAxisMappingStrategy(osr.OAMS_TRADITIONAL_GIS_ORDER)
+        transform = osr.CoordinateTransformation(source, target)
+    except RuntimeError as error:
+        raise Refusal('CRS_MISMATCH', 'Check the table EPSG code and available offline CRS transformation') from error
+
+    summary = {'rows': 0, 'duplicateRows': 0, 'parseFailures': 0, 'outOfBounds': 0,
+               'bands': [{'band': b.GetBand(), 'ok': 0, 'noData': 0} for b in bands]}
+    records, seen = [], {}
+    size = 0
+    for line, fields, complete in point_rows(table, args['encoding'], args['columns']):
+        summary['rows'] += 1
+        require(summary['rows'] * len(bands) <= limits['maxComparisons'],
+                'RESOURCE_LIMIT', 'Point-band comparisons exceed maxComparisons')
+        identifier = fields['id']
+        key = (args['datasetRole'], identifier)
+        record = {'dataset_role': key[0], 'original_id': identifier, 'source_row': line,
+                  'duplicate_id': False, 'measured_value': None, 'measured_unit': args.get('measuredUnit'),
+                  'longitude': None, 'latitude': None, 'x': None, 'y': None, 'row': None, 'col': None, 'bands': []}
+        if identifier:
+            first = seen.setdefault(key, record)
+            if first is not record:
+                summary['duplicateRows'] += 1 if first['duplicate_id'] else 2
+                first['duplicate_id'] = record['duplicate_id'] = True
+        status = 'OK'
+        for name in ('longitude', 'latitude', 'measured'):
+            if name in fields:
+                try:
+                    value = float(fields[name])
+                except ValueError:
+                    value = math.nan
+                if math.isfinite(value):
+                    record['measured_value' if name == 'measured' else name] = value
+                else:
+                    status = 'PARSE_FAILURE'
+        lon, lat = record['longitude'], record['latitude']
+        if not complete or not identifier:
+            status = 'PARSE_FAILURE'
+        if lon is None or lat is None or abs(lon) > 180 or abs(lat) > 90:
+            status = 'PARSE_FAILURE'
+        else:
+            try:
+                x, y, _ = transform.TransformPoint(lon, lat)
+                col, row = gdal.ApplyGeoTransform(inverse, x, y)
+                if not all(map(math.isfinite, (x, y, col, row))):
+                    raise ValueError
+                col, row = math.floor(col), math.floor(row)
+                record.update(x=x, y=y, col=col, row=row)
+                if status == 'OK' and not (0 <= col < ds.RasterXSize and 0 <= row < ds.RasterYSize):
+                    status = 'OUT_OF_BOUNDS'
+                    summary['outOfBounds'] += 1
+            except (RuntimeError, ValueError):
+                status = 'PARSE_FAILURE'
+        if status == 'PARSE_FAILURE':
+            summary['parseFailures'] += 1
+        for band, counts in zip(bands, summary['bands']):
+            item = {'band': counts['band'], 'status': status, 'value': None}
+            if status == 'OK':
+                data, valid = values(band, col, row, 1, 1)
+                if valid[0, 0]:
+                    item['value'] = data.item()
+                    counts['ok'] += 1
+                else:
+                    item['status'] = 'NODATA'
+                    counts['noData'] += 1
+            record['bands'].append(item)
+        size += len(encode(record)) + 1
+        require(size <= limits['maxOutputBytes'], 'OUTPUT_LIMIT', 'Split the point table to fit maxOutputBytes')
+        records.append(record)
+    require(records, 'INPUT', 'Supply at least one point row after the header')
+    return summary, {'raster_crs_wkt': target.ExportToWkt(), 'transform': geo, 'records': records}
+
+
+def distribution_fields(samples, spec, area, histogram, mean):
+    import numpy as np
+
+    n = samples.size
+    ddof = spec['ddof']
+    # A second pass over bounded slices avoids a full-band array of squared deviations.
+    squares = Total()
+    with np.errstate(over='raise', invalid='raise'):
+        for start in range(0, n, WINDOW_CELLS):
+            centered = samples[start:start + WINDOW_CELLS] - mean
+            squares.add(float(np.dot(centered, centered)))
+        probabilities = [0.5, *spec['quantiles']]
+        quantiles = (np.quantile(samples, probabilities, method='linear', overwrite_input=True).tolist()
+                     if n else [None] * len(probabilities))
+        require(math.isfinite(area * n), 'NUMERIC_RANGE', 'Valid area exceeds finite Float64 range')
+        return {'ddof': ddof, 'method': spec['method'], 'breaks': spec['breaks'],
+                'stddev': math.sqrt(squares.result() / (n - ddof)) if n > ddof else None,
+                'median': quantiles[0], 'probabilities': spec['quantiles'], 'quantiles': quantiles[1:],
+                'histogram': histogram.tolist(), 'classAreas': (histogram * area).tolist(),
+                'pixelArea': area, 'validArea': area * n}
+
+
+def band_rows(ds, bands, spec, mask):
+    import numpy as np
+
     width, height = ds.RasterXSize, ds.RasterYSize
     stride = min(width, WINDOW_CELLS)
     rows = max(1, WINDOW_CELLS // stride)
+    if spec or mask is not None:
+        geo, srs, area = grid(ds)
+    if mask is not None:
+        mask_geo, mask_srs, _ = grid(mask)
+        require(mask.RasterCount == 1 and mask.RasterXSize == width and mask.RasterYSize == height
+                and mask_geo == geo and srs.IsSame(mask_srs), 'GRID_MISMATCH', 'Use a single-band mask on the same grid and CRS')
+        mask_band = mask.GetRasterBand(1)
+    if spec:
+        # Exact order statistics need a single reusable Float64 buffer, bounded by maxCells.
+        samples = np.empty(width * height, dtype='float64')
     for band in bands:
         acc = Moments()
+        if spec:
+            histogram = np.zeros(len(spec['breaks']) + 1, dtype='int64')
         for y in range(0, height, rows):
             for x in range(0, width, stride):
-                data, valid = values(band, x, y, min(stride, width - x), min(rows, height - y))
-                acc.add(data[valid])
-        yield {'band': band.GetBand(), 'totalCount': width * height, 'validCount': acc.count,
-               'invalidCount': width * height - acc.count, **acc.fields(acc.count)}
+                window_size = min(stride, width - x), min(rows, height - y)
+                data, valid = values(band, x, y, *window_size)
+                if mask is not None:
+                    cells, included = values(mask_band, x, y, *window_size)
+                    valid &= included & (cells != 0)
+                selected = data[valid]
+                if spec:
+                    samples[acc.count:acc.count + selected.size] = selected
+                    bins = np.searchsorted(spec['breaks'], selected, side='right')
+                    histogram += np.bincount(bins, minlength=histogram.size)
+                acc.add(selected)
+        result = {'band': band.GetBand(), 'totalCount': width * height, 'validCount': acc.count,
+                  'invalidCount': width * height - acc.count, **acc.fields(acc.count)}
+        if spec:
+            result['distribution'] = distribution_fields(samples[:acc.count], spec, area, histogram, result['mean'])
+        yield result
 
 
 def grid(ds):
@@ -292,7 +473,7 @@ def execute(job):
     from osgeo import gdal, ogr, osr
 
     tool, args, limits = job['tool'], job['args'], job['limits']
-    raster_path, zones_path, output = request_paths(tool, args)
+    raster_path, extra_path, output = request_paths(tool, args)
     temp = Path.cwd()
     with ExitStack() as stack:
         root = workspace(job['root'], job['trustedRoots'], stack)
@@ -301,37 +482,45 @@ def execute(job):
         raster = Snapshot(root, raster_path, temp / 'raster.tif', limits['maxFileBytes'])
         ds = stack.enter_context(open_local(raster.destination, 'GTiff', gdal.OF_RASTER))
         bands = bands_of(ds, args['bands'], limits)
-        backend = {'name': 'GDAL' if zones_path is None else 'GDAL/OGR GEOS', 'gdalVersion': gdal.VersionInfo('RELEASE_NAME'),
+        backend = {'name': 'GDAL/OGR GEOS' if tool == ZONAL else 'GDAL', 'gdalVersion': gdal.VersionInfo('RELEASE_NAME'),
                    'geosVersion': None, 'projVersion': '.'.join(map(str, (osr.GetPROJVersionMajor(), osr.GetPROJVersionMinor(), osr.GetPROJVersionMicro())))}
-        zones = None
-        if zones_path is None:
-            rows = band_rows(ds, bands)
+        report = {'success': True, 'tool': tool, **job['context'], 'plugin': 'gis-raster-statistics',
+                  'pluginVersion': '1.0.0', 'scienceStatus': 'EXPLORATORY_ONLY', 'backend': backend,
+                  'source': raster.receipt}
+        extra = None
+        if extra_path:
+            extra = Snapshot(root, extra_path, temp / ('input' + Path(extra_path).suffix), limits['maxFileBytes'])
+        details = {}
+        if tool == SAMPLE:
+            summary, details = sample_points(ds, bands, extra, args, limits)
+            report.update(schema='raster-samples/1', table=extra.receipt, summary=summary)
+        elif tool == BAND:
+            mask = None
+            if extra:
+                mask = stack.enter_context(open_local(extra.destination, 'GTiff', gdal.OF_RASTER))
+                bands_of(mask, [1], limits)
+                report['mask'] = extra.receipt
+            report.update(zones=None, results=list(band_rows(ds, bands, args.get('distribution'), mask)))
         else:
             require(ogr.GetGEOSVersionMajor() > 0, 'BACKEND_UNAVAILABLE', 'GDAL must have GEOS support')
             backend['geosVersion'] = '.'.join(map(str, (ogr.GetGEOSVersionMajor(), ogr.GetGEOSVersionMinor(), ogr.GetGEOSVersionMicro())))
             geo, xsr, area = grid(ds)
-            zones = Snapshot(root, zones_path, temp / 'zones.gpkg', limits['maxFileBytes'])
-            dataset = stack.enter_context(open_local(zones.destination, 'GPKG', gdal.OF_VECTOR))
-            rows = zone_rows(ds, bands, dataset, args, limits, geo, xsr, area)
-
-        results, size = [], 0
-        for row in rows:
-            size += len(encode(row)) + 1
-            require(size <= limits['maxOutputBytes'], 'OUTPUT_LIMIT', 'Result exceeds maxOutputBytes')
-            results.append(row)
-        if zones is not None:
+            dataset = stack.enter_context(open_local(extra.destination, 'GPKG', gdal.OF_VECTOR))
+            results, size = [], 0
+            for row in zone_rows(ds, bands, dataset, args, limits, geo, xsr, area):
+                size += len(encode(row)) + 1
+                require(size <= limits['maxOutputBytes'], 'OUTPUT_LIMIT', 'Result exceeds maxOutputBytes')
+                results.append(row)
             band_order = {band: i for i, band in enumerate(args['bands'])}
             results.sort(key=lambda row: (row['zoneId'], band_order[row['band']]))
-        report = {'success': True, 'tool': tool, **job['context'], 'plugin': 'gis-raster-statistics',
-                  'pluginVersion': '1.0.0', 'scienceStatus': 'EXPLORATORY_ONLY', 'backend': backend,
-                  'source': raster.receipt, 'zones': zones.receipt if zones else None, 'results': results}
-        artifact = encode({**report, 'parameters': args}) + b'\n'
+            report.update(zones=extra.receipt, results=results)
+        artifact = encode({**report, 'parameters': args, **details}) + b'\n'
         sha = hashlib.sha256(artifact).hexdigest()
         receipt = encode({**report, 'output': {'path': output, 'sha256': sha, 'sizeBytes': len(artifact)}})
         require(max(len(artifact), len(receipt) + 1) <= limits['maxOutputBytes'], 'OUTPUT_LIMIT', 'Receipt or artifact exceeds maxOutputBytes')
         raster.verify(root)
-        if zones is not None:
-            zones.verify(root)
+        if extra:
+            extra.verify(root)
 
         def verify_destination(expected=None):
             with ExitStack() as check:
@@ -351,20 +540,23 @@ def execute(job):
 def main():
     try:
         require(len(sys.argv) == 3 and sys.argv[1] == '--job', 'CONTRACT', 'Expected a private host job file')
-        with open(sys.argv[2], encoding='utf-8') as stream:
-            job = json.load(stream)
+        with open(sys.argv[2], 'rb') as stream:
+            raw = stream.read(65537)
+            require(len(raw) <= 65536, 'INPUT', 'Statistics request exceeds the job byte limit')
+            job = json.loads(raw)
         limits = job['limits']
         locale.setlocale(locale.LC_ALL, 'C')
         file_limit = max(limits['maxFileBytes'], limits['maxOutputBytes'])
         resource.setrlimit(resource.RLIMIT_FSIZE, (file_limit,) * 2)
         try:
             deny_network()
-            from osgeo import gdal, ogr
+            from osgeo import gdal, ogr, osr
             import numpy
         except (ImportError, OSError, RuntimeError) as error:
             raise Refusal('BACKEND_UNAVAILABLE', 'Configure system Python with GDAL, NumPy and libseccomp') from error
         gdal.UseExceptions()
         ogr.UseExceptions()
+        osr.UseExceptions()
         for key, value in {'GDAL_DRIVER_PATH': 'disable', 'GDAL_PYTHON_DRIVER_PATH': 'disable',
                            'GDAL_PAM_ENABLED': 'NO', 'GDAL_DISABLE_READDIR_ON_OPEN': 'EMPTY_DIR',
                            'GEOREF_SOURCES': 'INTERNAL', 'GTIFF_SRS_SOURCE': 'GEOKEYS',

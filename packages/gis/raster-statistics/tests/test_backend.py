@@ -66,7 +66,7 @@ class BackendTests(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
-    def run_job(self, tool, args, call_id="call-1", expect_success=True):
+    def run_job(self, tool, args, call_id="call-1", expect_success=True, limits=None):
         job = {
             "tool": tool,
             "args": args,
@@ -83,6 +83,7 @@ class BackendTests(unittest.TestCase):
             },
             "context": {"sessionId": "session-1", "callId": call_id},
         }
+        job["limits"].update(limits or {})
         call_dir = self.run_dir / f"{call_id}-{len(list(self.run_dir.iterdir()))}"
         call_dir.mkdir()
         job_path = call_dir / "job.json"
@@ -100,6 +101,89 @@ class BackendTests(unittest.TestCase):
         receipt = json.loads(result.stdout)
         self.assertEqual(receipt.get("success"), expect_success, receipt)
         return receipt
+
+    def sample_args(self):
+        return dict(raster="input.tif", output="samples.json", table="验证点.txt", datasetRole="validation",
+                    bands=[1], encoding="GB18030", tableEpsg=4326, axisOrder="lon_lat", measuredUnit="mg/L",
+                    columns=dict(id="ID", longitude="Lon", latitude="Lan", measured="实测"))
+
+    def test_points_9_and_10_swap_preserves_id_measurement_and_physical_row(self):
+        make_raster(self.root / "input.tif", [[1, 2], [3, -9999]], srs=projected_srs(4326))
+        args = self.sample_args()
+        header = "ID\tLan\t   Lon\t   \t实测\r\n"
+        rows = ["9\t2\t0\t0.041", "10\t2\t1\t0.0445"]
+        for i in range(2):
+            (self.root / args["table"]).write_text(header + "\n" + "\r\n".join(rows), encoding="gb18030")
+            args["output"] = f"order{i}.json"
+            result = self.run_job("raster.sample_points", args)
+            self.assertNotIn("records", result)
+            self.assertEqual(result["schema"], "raster-samples/1")
+            records = json.loads((self.root / args["output"]).read_text())["records"]
+            self.assertEqual([r["source_row"] for r in records], [3, 4])
+            self.assertEqual([r["original_id"] for r in records], ["9", "10"] if i == 0 else ["10", "9"])
+            self.assertEqual({(r["dataset_role"], r["original_id"]): (r["measured_value"], r["measured_unit"],
+                              r["col"], r["bands"][0]["value"]) for r in records},
+                             {("validation", "9"): (0.041, "mg/L", 0, 1), ("validation", "10"): (0.0445, "mg/L", 1, 2)})
+            rows.reverse()
+
+    def test_csv_duplicate_parse_nodata_and_half_open_edges(self):
+        make_raster(self.root / "input.tif", [[1, 2], [3, -9999]], srs=projected_srs(4326))
+        args = dict(self.sample_args(), encoding="UTF-8", table="points.csv")
+        (self.root / args["table"]).write_text(
+            '\ufeffID,Lan,Lon,实测\n"9,0",1,0,2\n10,1,1,3\n10,2,2,4\n11,0,0,5\n12,1,,0\n13,2,-0.1,5\n14,2,1,nan\n',
+            encoding="utf-8")
+        receipt = self.run_job("raster.sample_points", args)
+        self.assertEqual(receipt["summary"], dict(rows=7, duplicateRows=2, parseFailures=2, outOfBounds=3,
+                                                   bands=[dict(band=1, ok=1, noData=1)]))
+        rows = json.loads((self.root / args["output"]).read_text())["records"]
+        self.assertEqual(rows[0]["original_id"], "9,0")
+        self.assertEqual(rows[0]["bands"][0]["value"], 3)
+        self.assertEqual([r["duplicate_id"] for r in rows[:3]], [False, True, True])
+        self.assertEqual([r["bands"][0]["status"] for r in rows],
+                         ["OK", "NODATA", "OUT_OF_BOUNDS", "OUT_OF_BOUNDS", "PARSE_FAILURE", "OUT_OF_BOUNDS", "PARSE_FAILURE"])
+        self.assertTrue(all(r["bands"][0]["value"] is None for r in rows[1:]))
+
+    def test_point_table_refusals_and_budgets(self):
+        make_raster(self.root / "input.tif", [[1]])
+        args = self.sample_args()
+        (self.root / args["table"]).write_text("ID Lan Lon 实测\n1 1 1 1\n2 1 1 2", encoding="gb18030")
+        for patch, code in [({"points": []}, "INPUT"), ({"encoding": "UTF-8"}, "ENCODING"),
+                            ({"table": "points.json"}, "PATH"), ({"tableEpsg": 3857}, "CRS_MISMATCH"),
+                            ({"datasetRole": "x" * 65536}, "INPUT"), ({"columns": {}}, "COLUMNS"),
+                            ({"axisOrder": "lat_lon"}, "INPUT"), ({"bands": [1, 1]}, "BAND")]:
+            refusal = self.run_job("raster.sample_points", {**args, **patch}, expect_success=False)
+            self.assertEqual(refusal["code"], code)
+        for limits, code in [({"maxComparisons": 1}, "RESOURCE_LIMIT"), ({"maxOutputBytes": 512}, "OUTPUT_LIMIT")]:
+            refusal = self.run_job("raster.sample_points", args, expect_success=False, limits=limits)
+            self.assertEqual(refusal["code"], code)
+        self.assertFalse((self.root / args["output"]).exists())
+
+    def test_masked_distribution_denominators_empty_bins_and_class_edges(self):
+        make_raster(self.root / "input.tif", [[1, 2, 3], [4, -9999, 20]])
+        make_raster(self.root / "mask.tif", [[1, 1, 1], [1, 1, 0]])
+        spec = dict(ddof=0, method="linear", breaks=[1, 2, 3, 4], quantiles=[0.75, 0, 0.25, 1])
+        args = dict(input="input.tif", bands=[1], mask="mask.tif", distribution=spec)
+        for ddof in (0, 1):
+            spec["ddof"] = ddof
+            row = self.run_job("raster.band_statistics", dict(args, output=f"d{ddof}.json"))["results"][0]
+            self.assertEqual(row["validCount"], 4)
+            d = row["distribution"]
+            self.assertEqual((d["ddof"], d["median"], d["method"]), (ddof, 2.5, "linear"))
+            self.assertAlmostEqual(d["stddev"], (5 / (4 - ddof)) ** 0.5)
+            self.assertEqual(d["quantiles"], [3.25, 1, 1.75, 4])
+            self.assertEqual(d["histogram"], [0, 1, 1, 1, 1])
+            self.assertEqual(sum(d["classAreas"]), d["validArea"])
+        for n in (0, 1):
+            make_raster(self.root / "mask.tif", [[n, 0, 0], [0, 0, 0]])
+            d = self.run_job("raster.band_statistics", dict(args, output=f"small{n}.json"))["results"][0]["distribution"]
+            self.assertIsNone(d["stddev"])
+            self.assertEqual(d["median"], 1 if n else None)
+        for patch in [{"method": "nearest"}, {"ddof": 2}, {"quantiles": [-1]}, {"breaks": [3, 3]}]:
+            invalid = dict(args, output="bad.json", distribution={**spec, **patch})
+            self.assertEqual(self.run_job("raster.band_statistics", invalid, expect_success=False)["code"], "INPUT")
+        make_raster(self.root / "mask.tif", [[1]])
+        self.assertEqual(self.run_job("raster.band_statistics", dict(args, output="bad.json"),
+                                      expect_success=False)["code"], "GRID_MISMATCH")
 
     def test_full_band_statistics_exclude_declared_nodata(self):
         make_raster(self.root / "input.tif", [[1, 2], [3, -9999]])

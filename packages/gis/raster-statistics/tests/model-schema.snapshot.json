@@ -1,0 +1,235 @@
+[
+  {
+    "name": "raster.band_statistics",
+    "description": "Summarize stored GeoTIFF band values, optionally using an aligned pixel-center mask and exact distribution statistics. Writes a new JSON report.",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "input": {
+          "type": "string",
+          "description": "Workspace-relative, self-contained scalar GeoTIFF."
+        },
+        "output": {
+          "type": "string",
+          "description": "New ASCII workspace-relative .json file in an existing directory."
+        },
+        "bands": {
+          "type": "array",
+          "description": "One to 32 unique, one-based band numbers.",
+          "items": {
+            "type": "integer"
+          }
+        },
+        "mask": {
+          "type": "string",
+          "description": "Optional aligned single-band GeoTIFF of pixel centers. Only valid nonzero cells participate."
+        },
+        "distribution": {
+          "type": "object",
+          "description": "Request standard deviation, median, quantiles, histogram and class areas on a projected north-up metre grid.",
+          "additionalProperties": false,
+          "properties": {
+            "ddof": {
+              "type": "integer",
+              "description": "0 for population, 1 for sample standard deviation.",
+              "enum": [
+                0,
+                1
+              ]
+            },
+            "method": {
+              "type": "string",
+              "const": "linear"
+            },
+            "quantiles": {
+              "type": "array",
+              "description": "1–100 distinct probabilities in [0,1]. Median is always included separately.",
+              "items": {
+                "type": "number"
+              }
+            },
+            "breaks": {
+              "type": "array",
+              "description": "1–256 increasing finite class thresholds. Equality enters the upper bin. Includes both tails.",
+              "items": {
+                "type": "number"
+              }
+            }
+          },
+          "required": [
+            "ddof",
+            "method",
+            "quantiles",
+            "breaks"
+          ]
+        }
+      },
+      "required": [
+        "input",
+        "output",
+        "bands"
+      ]
+    }
+  },
+  {
+    "name": "raster.zonal_statistics",
+    "description": "Summarize valid raster pixels by exact polygon coverage and write a new JSON report. Areas are in square metres; sums and means are coverage-weighted. Does not reproject or resample inputs.",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "raster": {
+          "type": "string",
+          "description": "Workspace-relative north-up GeoTIFF in a projected metre CRS."
+        },
+        "zones": {
+          "type": "string",
+          "description": "Workspace-relative GeoPackage with valid 2D polygons or multipolygons in the raster CRS."
+        },
+        "zoneLayer": {
+          "type": "string",
+          "description": "Literal polygon layer name."
+        },
+        "zoneIdField": {
+          "type": "string",
+          "description": "Literal field name with unique nonblank text or integer IDs."
+        },
+        "bands": {
+          "type": "array",
+          "description": "One to 32 unique, one-based band numbers.",
+          "items": {
+            "type": "integer"
+          }
+        },
+        "output": {
+          "type": "string",
+          "description": "New ASCII workspace-relative .json file in an existing directory."
+        },
+        "statistics": {
+          "type": "array",
+          "description": "Select unique supported statistics. Returns the fixed set of result fields.",
+          "items": {
+            "type": "string",
+            "enum": [
+              "count",
+              "valid_area",
+              "sum",
+              "mean",
+              "min",
+              "max"
+            ]
+          }
+        },
+        "weighting": {
+          "type": "string",
+          "const": "COVERAGE_FRACTION"
+        },
+        "boundaryRule": {
+          "type": "string",
+          "const": "EXACT_COVERAGE"
+        },
+        "nodataPolicy": {
+          "type": "string",
+          "const": "EXCLUDE_DECLARED_NODATA_AND_MASK"
+        }
+      },
+      "required": [
+        "raster",
+        "zones",
+        "zoneLayer",
+        "zoneIdField",
+        "bands",
+        "output",
+        "statistics",
+        "weighting",
+        "boundaryRule",
+        "nodataPolicy"
+      ]
+    }
+  },
+  {
+    "name": "raster.sample_points",
+    "description": "Sample selected GeoTIFF bands at longitude/latitude points from a local table. Writes raster-samples/1 JSON in source order and returns counts and file hashes only.",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "raster": {
+          "type": "string",
+          "description": "Workspace-relative, self-contained scalar GeoTIFF."
+        },
+        "output": {
+          "type": "string",
+          "description": "New ASCII workspace-relative .json file in an existing directory."
+        },
+        "bands": {
+          "type": "array",
+          "description": "One to 32 unique, one-based band numbers.",
+          "items": {
+            "type": "integer"
+          }
+        },
+        "table": {
+          "type": "string",
+          "description": "Workspace-relative .csv (comma) or .txt (tabs or whitespace). One physical line per point."
+        },
+        "encoding": {
+          "type": "string",
+          "enum": [
+            "UTF-8",
+            "GB18030"
+          ]
+        },
+        "datasetRole": {
+          "type": "string",
+          "description": "Dataset role such as training or validation. IDs are unique within this role."
+        },
+        "tableEpsg": {
+          "type": "integer",
+          "description": "Geographic EPSG code for point coordinates in degrees, e.g. 4326."
+        },
+        "axisOrder": {
+          "type": "string",
+          "const": "lon_lat"
+        },
+        "columns": {
+          "type": "object",
+          "description": "Exact trimmed header names. Map latitude to Lat or Lan as written. Omit measured and measuredUnit together for unmeasured points.",
+          "additionalProperties": false,
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "longitude": {
+              "type": "string"
+            },
+            "latitude": {
+              "type": "string"
+            },
+            "measured": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "longitude",
+            "latitude"
+          ]
+        },
+        "measuredUnit": {
+          "type": "string",
+          "description": "Unit of measured values, e.g. mg/L. Required with columns.measured."
+        }
+      },
+      "required": [
+        "raster",
+        "output",
+        "bands",
+        "table",
+        "encoding",
+        "datasetRole",
+        "tableEpsg",
+        "axisOrder",
+        "columns"
+      ]
+    }
+  }
+]

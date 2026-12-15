@@ -140,3 +140,44 @@ def publish(directory, leaf, content, expected_sha):
                     'OUTPUT_CHANGED', 'Published output no longer matches the verified file')
         os.fsync(directory)
         return identity(published)
+
+
+def point_rows(snapshot, encoding, columns):
+    """Keep physical line numbers and empty data fields. Only TXT header padding is discarded."""
+    import csv
+
+    def lines(stream):
+        while line := stream.readline(65537):
+            require(len(line) <= 65536, 'INPUT_SIZE', 'Limit each point table line to 65536 characters')
+            yield line.rstrip('\r\n')
+
+    try:
+        with open(snapshot.destination, encoding='utf-8-sig' if encoding == 'UTF-8' else 'gb18030') as stream:
+            records = lines(stream)
+            header = next(records, '')
+            txt = snapshot.path.lower().endswith('.txt')
+            delimiter = ',' if not txt else ('\t' if '\t' in header else None)
+
+            def split(line):
+                if delimiter is None:
+                    return line.split()
+                return [v.strip() for v in next(csv.reader([line], delimiter=delimiter, strict=True))]
+
+            names = split(header)
+            if txt:
+                names = [name for name in names if name]
+            require(all(names.count(name) == 1 for name in columns.values()),
+                    'COLUMNS', 'Map each column to one exact header name after trimming whitespace')
+            indices = {key: names.index(name) for key, name in columns.items()}
+            for number, line in enumerate(records, 2):
+                if not line.strip():
+                    continue
+                try:
+                    fields = split(line)
+                except csv.Error:
+                    fields = []
+                yield number, {key: fields[i] if i < len(fields) else '' for key, i in indices.items()}, len(fields) == len(names)
+    except UnicodeError as error:
+        raise Refusal('ENCODING', 'Use the actual UTF-8 or GB18030 encoding of the point table') from error
+    except csv.Error as error:
+        raise Refusal('COLUMNS', 'Use a single, correctly quoted table header') from error
