@@ -25,11 +25,11 @@
 
 ## C. 隔离原生装配与调用
 
-指定命令：`/tmp/gis-6cf21e4fb89d41119d8f67a51a1f6455-0my40dp6/runtime/venv/bin/python -m pytest -q packages/gis/provenance-evidence/tests/test_gate.py`。Gate 使用默认只读宿主 `/home/master/data/workspace/master_gis/master_gis_harness`；支持 GIS_PROVENANCE_HOST 与 GIS_PROVENANCE_EVIDENCE 覆盖。本轮输出目录为 `/tmp/gis-6cf21e4fb89d41119d8f67a51a1f6455-0my40dp6/output/repair-semantic-check/`。不下载安装依赖，宿主代码和 built peers 只读链接；临时 package、producer 副本、profile、Session、GIS 数据、npm cache 全在任务输出临时目录。
+指定命令：`/tmp/gis-6cf21e4fb89d41119d8f67a51a1f6455-0my40dp6/runtime/venv/bin/python -m pytest -q packages/gis/provenance-evidence/tests/test_gate.py`。Gate 使用默认只读宿主 `/path/to/master_gis_harness`；支持 GIS_PROVENANCE_HOST 与 GIS_PROVENANCE_EVIDENCE 覆盖。本轮输出目录为 `/tmp/gis-6cf21e4fb89d41119d8f67a51a1f6455-0my40dp6/output/repair-semantic-check/`。不下载安装依赖，宿主代码和 built peers 只读链接；临时 package、producer 副本、profile、Session、GIS 数据、npm cache 全在任务输出临时目录。
 
 Gate 顺序为严格 isolated TypeScript emit、tsdown bundle、bundle 后 noEmit 类型复核、既有 schema-clean 副本 bundle、npm pack、解包内容检查、packed artifact 的 native Node tests。TypeScript 6.0.3，tsdown 0.22.2，Node v24.18.0。isolated 编译配置启用 strict、noUncheckedIndexedAccess、exactOptionalPropertyTypes 和 unused 检查；这不替代仓库 root project build/build:check。临时配置只写副本。
 
-原生测试使用 Context、Tools、native executor、Session 与 jsonl persistence、LocalFileSystem、workspace-files；profile 使用 native boot、bundle discovery/composition、PluginManager inventory。schema-clean 是只读宿主既有 producer 的临时副本：通过 `/home/master/.local/bin/python3` 创建真实 GPKG，原生 `dataset.attributes.clean` 执行 trim，真实成功 receipt/content 写入 native Session，随后由打包插件查询。输入/输出 HASH_MATCH、call/event/版本/QC 来源一致，独立 OGR 读回 `Alpha`、1 feature、`POINT (141 35)`。这是新执行产生的证据；其他 adversarial cases 明确标记为 fixture，不冒充真实生产者运行。
+原生测试使用 Context、Tools、native executor、Session 与 jsonl persistence、LocalFileSystem、workspace-files；profile 使用 native boot、bundle discovery/composition、PluginManager inventory。schema-clean 是只读宿主既有 producer 的临时副本：通过 `/path/to/venv/bin/python3` 创建真实 GPKG，原生 `dataset.attributes.clean` 执行 trim，真实成功 receipt/content 写入 native Session，随后由打包插件查询。输入/输出 HASH_MATCH、call/event/版本/QC 来源一致，独立 OGR 读回 `Alpha`、1 feature、`POINT (141 35)`。这是新执行产生的证据；其他 adversarial cases 明确标记为 fixture，不冒充真实生产者运行。
 
 13 个 Node subtests 覆盖精确绑定、伪造身份、重复 callId/tool 歧义、失败/取消、scope 拒绝且不探测其他 Session、空/不可用/畸形持久化、secret 递归脱敏/多字节截断、traversal/绝对越界/文件及父目录 symlink、stale/missing/无 hash、Session/node/page/参数/输出/hash budgets、读版本改变/权限拒绝、evidence locator/hash 拒绝替换、producer revision 分页、多/超限/非 JSON body、不完整调用、当前 source adapters，以及 active hash 中插件卸载后无 verified result/残留 Tool。模型 Tool schema 有固定 expected snapshot；真实 receipt 与投影保留在输出证据。
 

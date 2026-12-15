@@ -57,12 +57,18 @@ def validate(archive_path):
     return payload
 
 
+def experiments_dir():
+    """Resolve the external experiments root from GIS_EXPERIMENTS_DIR or the checkout location."""
+    default = Path(__file__).resolve().parents[3] / "master_gis_experiments"
+    return Path(os.environ.get("GIS_EXPERIMENTS_DIR") or default).expanduser().resolve()
+
+
 def run(out):
     repo = Path(__file__).resolve().parents[2]
     out = out.resolve()
-    experiments = Path("/home/master/data/workspace/develop/master_gis_experiments")
+    experiments = experiments_dir()
     if not out.is_relative_to(experiments):
-        raise ValueError("The output must live in the external experiments tree")
+        raise ValueError(f"Output must be under {experiments}")
     out.mkdir(parents=True, exist_ok=True)
     stage = Path(mkdtemp(prefix="round-trip-", dir=out))
     tarballs = stage / "tarballs"
@@ -129,5 +135,5 @@ def run(out):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("output", type=Path)
+    parser.add_argument("output", type=Path, help="directory under GIS_EXPERIMENTS_DIR (default: sibling master_gis_experiments)")
     run(parser.parse_args().output)

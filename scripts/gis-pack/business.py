@@ -11,7 +11,7 @@ import subprocess
 import tarfile
 from pathlib import Path, PurePosixPath
 
-from probe import digest, document, write_archive
+from probe import digest, document, experiments_dir, write_archive
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -218,10 +218,10 @@ def round_trip(packs, target):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=("build", "round-trip"))
-    parser.add_argument("output", type=Path)
+    parser.add_argument("output", type=Path, help="directory under GIS_EXPERIMENTS_DIR/m4 (default: sibling master_gis_experiments/m4)")
     options = parser.parse_args()
     location = options.output.resolve()
-    allowed = Path("/home/master/data/workspace/develop/master_gis_experiments/m4")
+    allowed = experiments_dir() / "m4"
     if not location.is_relative_to(allowed):
         parser.error(f"Output must be under {allowed}")
     if options.action == "build":

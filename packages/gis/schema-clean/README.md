@@ -47,7 +47,7 @@ A minimal Host deployment uses an explicit patch entry, not a package installati
     timeoutMs: 30000
 ```
 
-The selected interpreter, GDAL 3.11.5 build, its native libraries and their licenses remain deployment-owned. Historical verification used `/home/master/.local/bin/python3`, GDAL 3.11.5 and PROJ 9.6.2; this is evidence for that local Linux host only. It is not Fedora compatibility or a complete dependency/license approval. No QGIS, second dataset inspector, or conversion backend is required.
+The selected interpreter, GDAL 3.11.5 build, its native libraries and their licenses remain deployment-owned. Historical verification used `/path/to/gis-python/bin/python3`, GDAL 3.11.5 and PROJ 9.6.2; this is evidence for that local Linux host only. It is not Fedora compatibility or a complete dependency/license approval. No QGIS, second dataset inspector, or conversion backend is required.
 
 Set `SCHEMA_CLEAN_BACKEND_PYTHON` or `GIS_BACKEND_PYTHON` and `SCHEMA_CLEAN_WORKSPACE_ROOT` before loading the sample `cordis.patch.yml`. The isolated test falls back to its invoking interpreter and uses `SCHEMA_CLEAN_PROJ_DATABASE` to select the PROJ database recorded in evidence (default `/usr/share/proj/proj.db`).
 
