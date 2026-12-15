@@ -18,6 +18,7 @@ import re
 import shutil
 import signal
 import stat
+import struct
 import sqlite3
 import sys
 import tempfile
@@ -28,7 +29,11 @@ gdal.UseExceptions()
 ogr.UseExceptions()
 osr.UseExceptions()
 
+REMOTE = "raster_envi_remote_to_gtiff"
+SHP = "vector_shp_to_gpkg"
 PROFILES = {
+    REMOTE: ("ENVI", "GTiff", ".dat", ".tif"),
+    SHP: ("ESRI Shapefile", "GPKG", ".shp", ".gpkg"),
     "vector_geojson_to_gpkg": ("GeoJSON", "GPKG", ".geojson", ".gpkg"),
     "vector_gpkg_to_geojson": ("GPKG", "GeoJSON", ".gpkg", ".geojson"),
     "raster_envi_to_gtiff": ("ENVI", "GTiff", ".dat", ".tif"),
@@ -37,8 +42,8 @@ PROFILES = {
 IDENTIFIER = re.compile(r"[A-Za-z][A-Za-z0-9_-]{0,62}\Z")
 LAYER = re.compile(r"[A-Za-z][A-Za-z0-9_]{0,62}\Z")
 ITEM_ID = re.compile(r"[A-Za-z][A-Za-z0-9_-]{0,31}\Z")
-DEFAULT_LIMITS = {"maxFileBytes": 16777216, "maxBatchBytes": 536870912,
-                  "maxFeatures": 10000, "maxCells": 4000000, "maxOutputBytes": 536870912}
+DEFAULT_LIMITS = {"maxFileBytes": 268435456, "maxBatchBytes": 536870912,
+                  "maxFeatures": 10000, "maxCells": 64000000, "maxOutputBytes": 536870912}
 
 
 class Refusal(Exception):
@@ -66,7 +71,7 @@ def digest(data):
 
 def safe_parts(value):
     """Validate a workspace-relative POSIX file path before opening it."""
-    if not isinstance(value, str) or not value or len(value) > 1024 or any(c in value for c in ("\\", "\0", ":")):
+    if not isinstance(value, str) or not value or len(value.encode("utf-16-le", "surrogatepass")) > 2048 or any(c in value for c in ("\\", "\0", ":")):
         refuse("PATH_DENIED", "Use a bounded workspace-relative POSIX path")
     parts = value.split("/")
     if any(p in ("", ".", "..") or p.startswith(".gis-convert-") for p in parts):
@@ -138,16 +143,21 @@ def snapshot(root_fd, item, destination, limits, total):
         names = os.listdir(parent)
         name = parts[-1]
         group = [(name, "main")]
-        if item["profile"] == "raster_envi_to_gtiff":
+        if PROFILES[item["profile"]][0] == "ENVI":
             header = str(Path(name).with_suffix(".hdr"))
             if header not in names:
                 refuse("INPUT_GROUP_INCOMPLETE", "ENVI requires the same-stem .hdr sidecar")
             group.append((header, "header"))
+        if item["profile"] == SHP:
+            for ext, role in [(".shx", "index"), (".dbf", "attributes"), (".prj", "projection"), (".cpg", "encoding")]:
+                sidecar = str(Path(name).with_suffix(ext))
+                if sidecar in names or ext != ".cpg":
+                    group.append((sidecar, role))
         # Additional driver state cannot be omitted from a supposedly lossless snapshot.
         allowed = {entry[0] for entry in group}
         # Same-stem files are one input group. Unknown companions cannot be ignored.
         stem = Path(name).stem
-        if any(n not in allowed and (n.startswith(name + ".") or n.startswith(stem + ".")) for n in names):
+        if any(n not in allowed and (n.startswith(name + ".") or n.casefold().startswith(stem.casefold() + ".")) for n in names):
             refuse("LOSS_NOT_ALLOWED", "Unknown same-stem sidecar is unsupported")
         companions = {name + suffix for suffix in ("-wal", "-shm", "-journal", ".aux.xml", ".ovr", ".msk", ".hdr", ".xml")}
         companions |= {str(Path(name).with_suffix(suffix)) for suffix in (".prj", ".wld", ".tfw", ".stx", ".clr", ".sta", ".aux", ".xml")}
@@ -161,7 +171,9 @@ def snapshot(root_fd, item, destination, limits, total):
             if not stat.S_ISREG(before.st_mode):
                 refuse("PATH_DENIED", "Only regular input files are supported")
             total[0] += before.st_size
-            if before.st_size > limits["maxFileBytes"] or total[0] > limits["maxBatchBytes"]:
+            if role == "header" and item["profile"] == REMOTE and before.st_size > 1048576:
+                refuse("BUDGET_EXCEEDED", "ENVI header exceeds 1 MiB")
+            if before.st_size > limits["maxFileBytes"] or total[0] > min(limits["maxBatchBytes"], limits["maxOutputBytes"]):
                 refuse("BUDGET_EXCEEDED", "Input byte budget exceeded")
             record = identity(fd, "/".join(parts[:-1] + [source]), role)
             os.lseek(fd, 0, os.SEEK_SET)
@@ -172,7 +184,9 @@ def snapshot(root_fd, item, destination, limits, total):
                     if copied > limits["maxFileBytes"] or copied > before.st_size:
                         refuse("INPUT_CHANGED", "Input grew while being snapshotted")
                     output.write(data)
-            if digest((destination / source).read_bytes()) != record["sha256"]:
+            with (destination / source).open("rb") as copied_file:
+                copied_hash = hashlib.file_digest(copied_file, "sha256").hexdigest()
+            if copied_hash != record["sha256"]:
                 refuse("INPUT_CHANGED", "Input changed while being snapshotted")
             records.append(record)
         # Keep the parent open for final path/descriptor checks.
@@ -292,10 +306,128 @@ def vector_container(path, driver):
                 refuse("LOSS_NOT_ALLOWED", "GeoPackage views are unsupported")
 
 
-def vector_state(path, driver, layer_name, limits):
+def shape_group(path, limits):
+    """Cross-check index offsets, physical record counts and DBF values before OGR conversion."""
+    def invalid():
+        refuse("FORMAT_UNSUPPORTED", "Check SHP/SHX records, DBF values and declared encoding")
+
+    with path.open("rb") as shp, path.with_suffix(".shx").open("rb") as shx:
+        headers = []
+        for stream in (shp, shx):
+            header = stream.read(100)
+            if (len(header) != 100 or struct.unpack_from(">I", header)[0] != 9994
+                    or struct.unpack_from(">I", header, 24)[0] * 2 != os.fstat(stream.fileno()).st_size
+                    or struct.unpack_from("<I", header, 28)[0] != 1000):
+                invalid()
+            headers.append(header[28:])
+        if headers[0] != headers[1]:
+            invalid()
+        count = 0
+        while index := shx.read(8):
+            count += 1
+            if count > limits["maxFeatures"]:
+                refuse("BUDGET_EXCEEDED", "Shapefile feature budget exceeded")
+            offset, length = struct.unpack(">II", index)
+            if (length < 2 or offset * 2 != shp.tell() or struct.unpack(">II", shp.read(8)) != (count, length)
+                    or shp.read(4) != headers[0][4:8]):
+                invalid()
+            shape_type = struct.unpack_from("<I", headers[0], 4)[0]
+            if shape_type == 1:
+                expected = 20
+            elif shape_type in (3, 5, 8):
+                if length * 2 < 40:
+                    invalid()
+                shp.seek(32, os.SEEK_CUR)
+                parts = 0 if shape_type == 8 else struct.unpack("<I", shp.read(4))[0]
+                points = struct.unpack("<I", shp.read(4))[0]
+                expected = (40 if shape_type == 8 else 44) + 4 * parts + 16 * points
+            else:
+                refuse("LOSS_NOT_ALLOWED", "Only 2D Shapefile points, lines and polygons are supported")
+            if length * 2 != expected:
+                invalid()
+            shp.seek(offset * 2 + 8 + expected)
+        if shp.tell() != path.stat().st_size or not count:
+            invalid()
+
+    cpg = path.with_suffix(".cpg")
+    with path.with_suffix(".dbf").open("rb") as dbf:
+        header = dbf.read(32)
+        records, start, size = struct.unpack_from("<IHH", header, 4)
+        if len(header) != 32 or header[0] != 3 or records != count or start < 33 or (start - 33) % 32:
+            invalid()
+        encoding = {0: "ASCII", 87: "ISO-8859-1"}.get(header[29])
+        if cpg.exists():
+            if cpg.stat().st_size > 64:
+                invalid()
+            encoding = {"UTF-8": "UTF-8", "UTF8": "UTF-8", "65001": "UTF-8", "GB18030": "GB18030",
+                        "GBK": "GBK", "936": "GBK", "1252": "CP1252", "ISO-8859-1": "ISO-8859-1"}.get(
+                            cpg.read_text(encoding="ascii").strip().upper())
+        if not encoding:
+            invalid()
+        fields = []
+        for _ in range((start - 33) // 32):
+            field = dbf.read(32)
+            if len(field) != 32 or field[11:12] not in (b"C", b"N", b"F") or not field[16]:
+                invalid()
+            fields.append((field[:11].split(b"\0")[0].decode(encoding), field[11:12], field[16]))
+        if dbf.read(1) != b"\r" or sum(f[2] for f in fields) + 1 != size:
+            invalid()
+        rows = []
+        for _ in range(records):
+            if dbf.read(1) != b" ":
+                invalid()
+            values = []
+            for _, kind, width in fields:
+                raw = dbf.read(width)
+                if len(raw) != width or b"\0" in raw:
+                    invalid()
+                text = raw.decode(encoding).strip(" ")
+                if kind == b"C":
+                    values.append(text or None)
+                elif not text or text == "*" * width:
+                    values.append(None)
+                else:
+                    values.append(int(text) if re.fullmatch(r"[+-]?[0-9]+", text) else float(text))
+            rows.append(values)
+        if dbf.read(2) not in (b"", b"\x1a"):
+            invalid()
+    return encoding, [f[0] for f in fields], rows
+
+
+def import_shape(state, target):
+    """Write verified attributes, original FIDs and 2D WKB into a single GeoPackage layer."""
+    with gdal.GetDriverByName("GPKG").Create(str(target), 0, 0, 0, gdal.GDT_Unknown) as ds:
+        layer = ds.CreateLayer(state["layer"], osr.SpatialReference(state["crs"]), state["geometryType"])
+        types = {"String": ogr.OFTString, "Integer": ogr.OFTInteger, "Integer64": ogr.OFTInteger64, "Real": ogr.OFTReal}
+        for field in state["fields"]:
+            layer.CreateField(ogr.FieldDefn(field["name"], types[field["type"]]))
+        layer.StartTransaction()
+        for row in state["rows"]:
+            feature = ogr.Feature(layer.GetLayerDefn())
+            feature.SetFID(row["fid"])
+            feature.SetGeometry(ogr.CreateGeometryFromWkb(bytes.fromhex(row["geometry"])))
+            for i, value in enumerate(row["values"]):
+                if value is None:
+                    feature.SetFieldNull(i)
+                else:
+                    feature.SetField(i, value)
+            layer.CreateFeature(feature)
+        layer.CommitTransaction()
+
+
+def vector_state(path, driver, layer_name, limits, shp=False):
     """Read every attribute and geometry; reject unrepresentable rich layer state."""
-    raw = vector_container(path, driver)
-    ds = gdal.OpenEx(str(path), gdal.OF_VECTOR | gdal.OF_READONLY, allowed_drivers=[driver])
+    shape_input = driver == "ESRI Shapefile"
+    options = []
+    if shape_input:
+        if layer_name != path.stem:
+            refuse("LAYER_REQUIRED", "Use the exact .shp filename stem as layer")
+        encoding, names, attributes = shape_group(path, limits)
+        options.append("ENCODING=" + encoding)
+        raw = None
+    else:
+        raw = vector_container(path, driver)
+    ds = gdal.OpenEx(str(path), gdal.OF_VECTOR | gdal.OF_READONLY, allowed_drivers=[driver], open_options=options)
     if ds is None or ds.GetDriver().ShortName != driver:
         refuse("FORMAT_UNSUPPORTED", "Input driver does not match profile")
     if ds.GetLayerCount() != 1:
@@ -308,8 +440,11 @@ def vector_state(path, driver, layer_name, limits):
     if hasattr(ds, "GetRelationshipNames") and ds.GetRelationshipNames():
         refuse("LOSS_NOT_ALLOWED", "Relationships are unsupported")
     metadata_domains(ds, {"", "DERIVED_SUBDATASETS"})
-    metadata_domains(layer, {""})
-    if ds.GetMetadata() or layer.GetMetadata():
+    metadata_domains(layer, {"", "SHAPEFILE"} if shape_input else {""})
+    layer_metadata = layer.GetMetadata()
+    if shape_input:
+        layer_metadata.pop("DBF_DATE_LAST_UPDATE", None)
+    if ds.GetMetadata() or layer_metadata:
         refuse("LOSS_NOT_ALLOWED", "Dataset/layer user metadata is unsupported")
     definition = layer.GetLayerDefn()
     if definition.GetGeomFieldCount() != 1:
@@ -317,6 +452,8 @@ def vector_state(path, driver, layer_name, limits):
     ref = layer.GetSpatialRef()
     if ref is None:
         refuse("CRS_REQUIRED", "Vector CRS is required")
+    if shp and (not (ref.IsProjected() or ref.IsGeographic()) or ref.Validate() != 0):
+        refuse("CRS_REQUIRED", "Shapefile import requires a valid projected or geographic CRS")
     if driver == "GeoJSON" and not srs_equal(ref.ExportToWkt(), osr.SpatialReference("EPSG:4326").ExportToWkt()):
         refuse("LOSS_NOT_ALLOWED", "GeoJSON profile requires explicit WGS84 longitude/latitude semantics")
     fields = []
@@ -324,12 +461,15 @@ def vector_state(path, driver, layer_name, limits):
         f = definition.GetFieldDefn(i)
         if f.GetType() not in (ogr.OFTInteger, ogr.OFTInteger64, ogr.OFTReal, ogr.OFTString) or f.GetSubType() not in (ogr.OFSTNone, ogr.OFSTBoolean):
             refuse("LOSS_NOT_ALLOWED", "Field type/subtype cannot be preserved by both formats")
-        if f.GetWidth() or f.GetPrecision() or f.GetDefault() is not None or not f.IsNullable() or f.IsUnique() or f.GetDomainName():
+        if (not shape_input and (f.GetWidth() or f.GetPrecision())) or f.GetDefault() is not None or not f.IsNullable() or f.IsUnique() or f.GetDomainName():
             refuse("LOSS_NOT_ALLOWED", "Field constraints, width, precision and domains are unsupported")
         if f.GetName().casefold() in ("fid", "geom", "geometry"):
             refuse("LOSS_NOT_ALLOWED", "Field collides with fixed output identifiers")
         fields.append({"name": f.GetName(), "type": f.GetTypeName(), "subtype": f.GetSubType()})
+    if shape_input and (not all(names) or names != [f["name"] for f in fields] or len(set(n.casefold() for n in names)) != len(names)):
+        refuse("LOSS_NOT_ALLOWED", "Ambiguous DBF field mapping")
     rows = []
+    geometry_type = definition.GetGeomType()
     if ogr.GT_HasZ(definition.GetGeomType()) or ogr.GT_HasM(definition.GetGeomType()):
         refuse("LOSS_NOT_ALLOWED", "Only 2D geometry is supported")
     for row_index, feature in enumerate(layer):
@@ -355,10 +495,18 @@ def vector_state(path, driver, layer_name, limits):
                 if original != value or (isinstance(original, bool) and fields[i]["subtype"] != ogr.OFSTBoolean):
                     refuse("LOSS_NOT_ALLOWED", "OGR changed an original JSON property value or type")
             values.append(value)
+        if shape_input:
+            if row_index >= len(attributes) or values != attributes[row_index] or feature.GetFID() != row_index:
+                refuse("LOSS_NOT_ALLOWED", "OGR changed DBF attributes, encoding or record identity")
+            if not row_index:
+                geometry_type = geometry.GetGeometryType()
+            if geometry.GetGeometryType() != geometry_type or geometry_type not in range(1, 7):
+                refuse("LOSS_NOT_ALLOWED", "Use a single supported 2D geometry type")
+
         def check_coordinates(geom):
             for j in range(geom.GetPointCount()):
                 x, y, *_ = geom.GetPoint(j)
-                if not math.isfinite(x) or not math.isfinite(y) or not -180 <= x <= 180 or not -90 <= y <= 90:
+                if not math.isfinite(x) or not math.isfinite(y) or (not (shp and ref.IsProjected()) and not (-180 <= x <= 180 and -90 <= y <= 90)):
                     refuse("LOSS_NOT_ALLOWED", "Coordinates must be finite WGS84 longitude/latitude")
             for j in range(geom.GetGeometryCount()):
                 check_coordinates(geom.GetGeometryRef(j))
@@ -370,13 +518,108 @@ def vector_state(path, driver, layer_name, limits):
                      "geometry": bytes(geometry.ExportToIsoWkb(ogr.wkbNDR)).hex()})
     if not rows:
         refuse("LOSS_NOT_ALLOWED", "Empty-layer geometry and field declarations cannot be preserved by both profiles")
+    if shape_input and len(rows) != len(attributes):
+        refuse("LOSS_NOT_ALLOWED", "Incomplete Shapefile record readback")
     state = {"kind": "vector", "driver": driver, "layer": layer_name, "crs": ref.ExportToWkt(),
-             "geometryType": definition.GetGeomType(), "fields": fields, "rows": rows}
+             "geometryType": geometry_type, "fields": fields, "rows": rows}
     ds = None
     return state
 
 
-def raster_state(path, driver, limits, description_path=None):
+def envi_manifest(path, state, header_hash):
+    """Parse the pinned header directly. GDAL omits some descriptions containing '='."""
+    header = path.with_suffix(".hdr")
+    lines = iter(header.read_text(encoding="utf-8-sig").splitlines())
+    if next(lines, "").strip() != "ENVI":
+        refuse("FORMAT_UNSUPPORTED", "Expected an ENVI header")
+    fields = {}
+    for line in lines:
+        if not line.strip():
+            continue
+        key, sep, value = line.partition("=")
+        key = key.strip().lower()
+        value = value.strip()
+        if not sep or not value or key in fields:
+            refuse("LOSS_NOT_ALLOWED", "Invalid or duplicate ENVI field")
+        if value.startswith("{"):
+            parts = [value]
+            while not parts[-1].endswith("}"):
+                part = next(lines, None)
+                if part is None:
+                    refuse("LOSS_NOT_ALLOWED", "Unclosed ENVI field")
+                parts.append(part.rstrip())
+            value = "\n".join(parts)[1:-1].strip()
+        fields[key] = value
+    structural = {"samples", "lines", "bands", "header offset", "file type", "data type",
+                  "interleave", "byte order", "map info", "coordinate system string", "data ignore value"}
+    companion = {"wavelength", "fwhm", "bbl", "band names", "wavelength units", "sensor type",
+                 "x start", "y start", "description", "reflectance scale factor"}
+    if set(fields) - structural - companion or fields.get("file type") != "ENVI Standard":
+        refuse("LOSS_NOT_ALLOWED", "Only standard ENVI grids and declared spectral fields are supported")
+    count = len(state["bands"])
+    offset = int(fields.get("header offset", "0"))
+    sample_bytes = {"Byte": 1, "UInt16": 2, "Int16": 2, "Float32": 4}[state["bands"][0]["type"]]
+    if (offset < 0 or path.stat().st_size != offset + state["width"] * state["height"] * count * sample_bytes
+            or int(fields["samples"]) != state["width"] or int(fields["lines"]) != state["height"]
+            or int(fields["bands"]) != count):
+        refuse("FORMAT_UNSUPPORTED", "ENVI dimensions and data length must agree")
+
+    def number(text):
+        value = float(text)
+        if not math.isfinite(value):
+            refuse("LOSS_NOT_ALLOWED", "ENVI spectral numbers must be finite")
+        return value
+
+    def per_band(key, parse):
+        if key not in fields:
+            return None
+        parts = [part.strip() for part in fields[key].split(",")]
+        if len(parts) != count or not all(parts):
+            refuse("LOSS_NOT_ALLOWED", "Expected one ENVI value per band for " + key)
+        return [parse(part) for part in parts]
+
+    scale = number(fields["reflectance scale factor"]) if "reflectance scale factor" in fields else None
+    bbl = per_band("bbl", int)
+    if (scale is not None and scale <= 0) or (bbl and set(bbl) - {0, 1}):
+        refuse("LOSS_NOT_ALLOWED", "Expected positive reflectance scale and binary bbl")
+    return {"schemaVersion": "envi-metadata/1", "sampleEncoding": "raw_dn", "headerSha256": header_hash,
+            "reflectanceScaleFactor": scale, "wavelength": per_band("wavelength", number),
+            "wavelengthUnits": fields.get("wavelength units"), "fwhm": per_band("fwhm", number),
+            "bbl": bbl, "bandNames": per_band("band names", str), "description": fields.get("description"),
+            "fieldsOutsideGeoTiff": sorted(companion.intersection(fields)), "headerFields": fields}
+
+
+def raster_windows(ds, band):
+    """Bound each read/write buffer to 1 MiB including very wide single rows."""
+    width = ds.RasterXSize
+    capacity = 1048576 // (gdal.GetDataTypeSize(band.DataType) // 8)
+    step = max(1, min(128, capacity // width))
+    for y in range(0, ds.RasterYSize, step):
+        for x in range(0, width, capacity):
+            yield x, y, min(capacity, width - x), min(step, ds.RasterYSize - y)
+
+
+def import_envi(source, target, before, manifest):
+    """Write raw samples and grid only. Spectral interpretation lives in the companion."""
+    with gdal.OpenEx(str(source), gdal.OF_RASTER, allowed_drivers=["ENVI"]) as src:
+        with gdal.GetDriverByName("GTiff").Create(
+                str(target), before["width"], before["height"], len(before["bands"]),
+                src.GetRasterBand(1).DataType, options=["INTERLEAVE=BAND", "PHOTOMETRIC=MINISBLACK"]) as dst:
+            dst.SetGeoTransform(before["transform"])
+            dst.SetProjection(before["crs"])
+            for i, info in enumerate(before["bands"], 1):
+                band, output = src.GetRasterBand(i), dst.GetRasterBand(i)
+                if info["nodata"] is not None:
+                    output.SetNoDataValue(info["nodata"])
+                for window in raster_windows(src, band):
+                    output.WriteRaster(*window, band.ReadRaster(*window))
+    companion = target.with_suffix(".envi.json")
+    companion.write_text(canonical(manifest) + "\n", encoding="utf-8")
+    if json.loads(companion.read_text(encoding="utf-8")) != manifest:
+        refuse("OUTPUT_QC_FAILED", "ENVI companion readback failed")
+
+
+def raster_state(path, driver, limits, description_path=None, remote=False):
     """Read all raster samples, masks and supported scientific metadata in bounded rows."""
     ds = gdal.OpenEx(str(path), gdal.OF_RASTER | gdal.OF_READONLY, allowed_drivers=[driver])
     if ds is None or ds.GetDriver().ShortName != driver:
@@ -397,18 +640,23 @@ def raster_state(path, driver, limits, description_path=None):
     structural = {"samples", "lines", "bands", "header_offset", "file_type", "data_type", "interleave", "byte_order", "map_info", "coordinate_system_string", "band_names", "description", "data_ignore_value", "default_bands"}
     envi = ds.GetMetadata("ENVI")
     description = envi.get("description")
-    if description is not None and description.strip().removeprefix("{").removesuffix("}").strip() != str(description_path or path):
+    if not remote and description is not None and description.strip().removeprefix("{").removesuffix("}").strip() != str(description_path or path):
         refuse("LOSS_NOT_ALLOWED", "Custom ENVI dataset descriptions cannot be preserved")
     if "default_bands" in envi and envi["default_bands"].replace(" ", "") not in ("{1}",):
         refuse("LOSS_NOT_ALLOWED", "ENVI custom display bands are unsupported")
+    if remote:
+        structural.update({"sensor_type", "x_start", "y_start", "wavelength_units", "reflectance_scale_factor",
+                           "wavelength", "fwhm", "bbl"})
     if set(envi) - structural:
         refuse("LOSS_NOT_ALLOWED", "ENVI spectral or custom metadata cannot be preserved")
     if ds.GetMetadata():
         metadata = dict(ds.GetMetadata())
         metadata.pop("AREA_OR_POINT", None)
+        if remote:
+            metadata.pop("wavelength_units", None)
         for i in range(1, ds.RasterCount + 1):
-            if metadata.get(f"Band_{i}") == f"Band {i}":
-                metadata.pop(f"Band_{i}")
+            if metadata.get(f"Band_{i}") == f"Band {i}" or remote:
+                metadata.pop(f"Band_{i}", None)
         if metadata:
             refuse("LOSS_NOT_ALLOWED", "Raster user metadata cannot be preserved")
     if ds.GetMetadata().get("AREA_OR_POINT", "Area") != "Area":
@@ -416,12 +664,16 @@ def raster_state(path, driver, limits, description_path=None):
     bands = []
     for i in range(1, ds.RasterCount + 1):
         band = ds.GetRasterBand(i)
-        metadata_domains(band, {""})
-        if band.GetDescription() not in ("", f"Band {i}"):
+        metadata_domains(band, {"", "IMAGERY"} if remote else {""})
+        if not remote and band.GetDescription() not in ("", f"Band {i}"):
             refuse("LOSS_NOT_ALLOWED", "Custom band descriptions cannot be preserved")
         if band.DataType not in (gdal.GDT_Byte, gdal.GDT_Int16, gdal.GDT_UInt16, gdal.GDT_Float32):
             refuse("LOSS_NOT_ALLOWED", "Raster sample type is outside the fixed common subset")
-        if band.GetOverviewCount() or band.GetColorTable() or band.GetCategoryNames() or band.GetMetadata() or band.GetUnitType() or band.GetScale() not in (None, 1.0) or band.GetOffset() not in (None, 0.0):
+        extra = set(band.GetMetadata())
+        if remote:
+            extra -= {"wavelength", "wavelength_units"}
+            extra |= set(band.GetMetadata("IMAGERY")) - {"CENTRAL_WAVELENGTH_UM", "FWHM_UM"}
+        if band.GetOverviewCount() or band.GetColorTable() or band.GetCategoryNames() or extra or band.GetUnitType() or band.GetScale() not in (None, 1.0) or band.GetOffset() not in (None, 0.0):
             refuse("LOSS_NOT_ALLOWED", "Overviews, palettes, categories, metadata, units and scaled samples are unsupported")
         if band.GetMaskFlags() not in (gdal.GMF_ALL_VALID, gdal.GMF_NODATA):
             refuse("LOSS_NOT_ALLOWED", "Explicit or alpha masks cannot be preserved")
@@ -431,14 +683,12 @@ def raster_state(path, driver, limits, description_path=None):
         if nodata is not None and not math.isfinite(nodata):
             refuse("LOSS_NOT_ALLOWED", "Nonfinite NoData is unsupported")
         h, mask_hash = hashlib.sha256(), hashlib.sha256()
-        step = max(1, min(128, 1048576 // max(1, ds.RasterXSize * (gdal.GetDataTypeSize(band.DataType) // 8))))
-        for y in range(0, ds.RasterYSize, step):
-            height = min(step, ds.RasterYSize-y)
-            data = band.ReadRaster(0, y, ds.RasterXSize, height)
+        for window in raster_windows(ds, band):
+            data = band.ReadRaster(*window)
             if data is None:
                 refuse("OUTPUT_QC_FAILED", "Raster sample read failed")
             h.update(data)
-            mask_hash.update(band.GetMaskBand().ReadRaster(0, y, ds.RasterXSize, height))
+            mask_hash.update(band.GetMaskBand().ReadRaster(*window))
         bands.append({"type": gdal.GetDataTypeName(band.DataType), "nodata": 0 if nodata == 0 else nodata,
                       "sampleHash": h.hexdigest(), "maskHash": mask_hash.hexdigest(),
                       "colorInterpretation": gdal.GetColorInterpretationName(band.GetColorInterpretation())})
@@ -472,12 +722,21 @@ def summary(state):
     return result
 
 
-def convert(item, source, target, limits, source_origin=None, target_origin=None):
-    """Execute one fixed mature GDAL API call, then independently reopen the output."""
+def convert(item, source, target, limits, source_origin=None, target_origin=None, records=None):
+    """Convert the validated snapshot and reopen the staged output for full comparison."""
     input_driver, output_driver, _, _ = PROFILES[item["profile"]]
     if not gdal.GetDriverByName(input_driver) or not gdal.GetDriverByName(output_driver):
         refuse("DRIVER_UNAVAILABLE", "A required fixed-profile GDAL driver is missing")
-    if item["profile"].startswith("vector_"):
+    if item["profile"] == REMOTE:
+        before = raster_state(source, input_driver, limits, source_origin, remote=True)
+        manifest = envi_manifest(source, before, records[1]["sha256"])
+        import_envi(source, target, before, manifest)
+        after = raster_state(target, output_driver, limits)
+    elif item["profile"] == SHP:
+        before = vector_state(source, input_driver, item["layer"], limits, shp=True)
+        import_shape(before, target)
+        after = vector_state(target, output_driver, item["layer"], limits, shp=True)
+    elif item["profile"].startswith("vector_"):
         before = vector_state(source, input_driver, item["layer"], limits)
         if output_driver == "GeoJSON" and not srs_equal(before["crs"], osr.SpatialReference("EPSG:4326").ExportToWkt()):
             refuse("LOSS_NOT_ALLOWED", "GeoJSON output requires WGS84 without reprojection")
@@ -532,6 +791,8 @@ def run_batch(request, root, session_id, call_id, limits=None, runtime_hash="D0_
         refuse("VERSION_UNSUPPORTED", "This profile revision is validated only with GDAL 3.11.5")
     for key, value in {"GDAL_PAM_ENABLED": "NO", "PROJ_NETWORK": "OFF", "OGR_GPKG_FOREIGN_KEY_CHECK": "YES", "GDAL_DISABLE_READDIR_ON_OPEN": "FALSE"}.items():
         gdal.SetConfigOption(key, value)
+    gdal.SetCacheMax(32 * 1024 * 1024)
+    gdal.SetConfigOption("GDAL_NUM_THREADS", "1")
     driver_names = sorted(gdal.GetDriver(i).ShortName for i in range(gdal.GetDriverCount()))
     root_path = Path(root)
     if not root_path.is_absolute() or root_path.resolve() != root_path:
@@ -569,16 +830,23 @@ def run_batch(request, root, session_id, call_id, limits=None, runtime_hash="D0_
             snap = snapshots[index]
             records, handles, source_parent = sources[index]
             target = publish_dir / (item["outputStem"] + PROFILES[item["profile"]][3])
-            before, after = convert(item, snap / Path(item["input"]).name, target, limits, root_path / item["input"], root_path / request["outputDir"] / target.name)
+            try:
+                before, after = convert(item, snap / Path(item["input"]).name, target, limits,
+                                        root_path / item["input"], root_path / request["outputDir"] / target.name, records)
+            except (ValueError, RuntimeError, struct.error, OverflowError, KeyError) as error:
+                raise Refusal("PROCESS_FAILED", "Check the dataset, companion files and encoding") from error
             # Each item has its own namespace of complete generated files.
-            generated = [target]
+            generated = [(target, "main")]
             if item["profile"] == "raster_gtiff_to_envi":
-                generated.append(target.with_suffix(".hdr"))
+                generated.append((target.with_suffix(".hdr"), "header"))
+            if item["profile"] == REMOTE:
+                generated.append((target.with_suffix(".envi.json"), "metadata"))
             identities = []
-            for output in generated:
+            for output, role in generated:
                 fd = os.open(output, os.O_RDONLY | os.O_NOFOLLOW)
                 try:
-                    info = identity(fd, request["outputDir"] + "/" + output.name, "header" if output.suffix == ".hdr" else "main")
+                    info = identity(fd, request["outputDir"] + "/" + output.name, role)
+                    safe_parts(info["path"])
                     if info["sizeBytes"] > limits["maxOutputBytes"]:
                         refuse("BUDGET_EXCEEDED", "Output file budget exceeded")
                     os.fsync(fd)
@@ -588,6 +856,12 @@ def run_batch(request, root, session_id, call_id, limits=None, runtime_hash="D0_
             normalized = before["kind"] == "raster" and any(a["colorInterpretation"] != b["colorInterpretation"] for a, b in zip(before["bands"], after["bands"]))
             changes = ["container", "driver", "physical_layout"] + (["grayscale_interpretation_normalization"] if normalized else [])
             checks = ["full_readback", "file_identity", "crs", "common_subset_metadata"] + (["color_interpretation"] if before["kind"] == "raster" else [])
+            if item["profile"] == REMOTE:
+                changes.append("envi_metadata_companion")
+                checks.extend(["raw_dn", "default_scale_offset", "envi_manifest"])
+            if item["profile"] == SHP:
+                changes.append("dbf_to_sqlite")
+                checks.extend(["shp_group", "field_mapping", "encoding", "geometry_wkb"])
             items.append({"id": item["id"], "profile": item["profile"], "inputFiles": records,
                           "outputFiles": identities, "sourceMetadata": before, "outputMetadata": after,
                           "changesAllowed": changes, "losses": [], "qc": {"status": "PASS", "checks": checks}})
@@ -617,6 +891,8 @@ def run_batch(request, root, session_id, call_id, limits=None, runtime_hash="D0_
                   "outputDir": request["outputDir"], "items": items,
                   "qc": {"status": "PASS", "manifestHash": digest(canonical(items).encode())},
                   "scientificValidation": "UNVERIFIED", "cleanupWarnings": []}
+        if len(canonical(result).encode()) + 256 > 4194304:
+            refuse("BUDGET_EXCEEDED", "Receipt exceeds the worker output budget")
         receipt = publish_dir / "receipt.json"
         with receipt.open("x", encoding="utf-8") as f:
             f.write(canonical(result) + "\n")

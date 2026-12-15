@@ -1,5 +1,5 @@
 ---
-description: "Convert bounded GeoJSON, GeoPackage, ENVI and GeoTIFF datasets through fixed GDAL profiles with read-back QC and atomic publication."
+description: "Convert bounded vector and raster datasets or import Shapefiles and multispectral ENVI scenes through GDAL with atomic publication."
 kind: "package-reference"
 ---
 
@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-Convert supported vector and raster datasets with four fixed GDAL profiles. Complete read-back checks precede exclusive publication of a new directory and its receipt. Unsupported or unrepresentable content is refused. Runtime inventory and public-data tests support development review; production distribution and scientific validation remain unverified.
+Convert supported vector and raster datasets with six fixed GDAL profiles. Complete read-back checks precede exclusive publication of a new directory and its receipt. Unsupported or unrepresentable content is refused. Runtime inventory and public-data tests support development review; production distribution and scientific validation remain unverified.
 
 ## Table of Contents
 
@@ -39,11 +39,11 @@ Choose this package for bounded conversion with explicit source/output identity 
     python: /absolute/runtime/venv/bin/python
     workspaceRoot: /absolute/workspaces
     runtimeManifest: /absolute/deployment/runtime-manifest.json
-    maxFileBytes: 16777216
-    maxBatchBytes: 536870912
+    maxFileBytes: 268435456
+    maxBatchBytes: 268435456
     maxFeatures: 10000
-    maxCells: 4000000
-    maxOutputBytes: 536870912
+    maxCells: 64000000
+    maxOutputBytes: 268435456
     timeoutMs: 30000
 ```
 
@@ -52,10 +52,10 @@ Choose this package for bounded conversion with explicit source/output identity 
 | `python` | required | Absolute interpreter with the pinned GDAL 3.11.5 Python bindings. |
 | `workspaceRoot` | required | Absolute allowed root for authenticated Session working directories. |
 | `runtimeManifest` | required | Absolute measured deployment manifest; component/driver drift is refused. |
-| `maxFileBytes` | required | Per-file source cap, at most 16777216 bytes. |
+| `maxFileBytes` | required | Per-file source cap, at most 268435456 bytes. |
 | `maxBatchBytes` | required | Aggregate source plus output cap, at most 536870912 bytes. |
 | `maxFeatures` | required | Per-item vector cap, at most 10000 features. |
-| `maxCells` | required | Per-item raster samples across all bands, at most 4000000. |
+| `maxCells` | required | Per-item raster samples across all bands, at most 64000000. |
 | `maxOutputBytes` | required | Output reservation/cap, at most 536870912 bytes. |
 | `timeoutMs` | required | Positive integer deadline, at most 180000 ms. |
 
@@ -77,10 +77,18 @@ Retain the manifest, copied license texts, exact system package inventory and pr
 | `vector_gpkg_to_geojson` | `.gpkg` | `.geojson` |
 | `raster_envi_to_gtiff` | `.dat` plus same-stem `.hdr` | `.tif` |
 | `raster_gtiff_to_envi` | `.tif` | `.dat` plus `.hdr` |
+| `raster_envi_remote_to_gtiff` | Standard ENVI `.dat` and `.hdr` | Raw DN `.tif` and `.envi.json` |
+| `vector_shp_to_gpkg` | `.shp`, `.shx`, `.dbf`, `.prj` and optional `.cpg` | `.gpkg` |
+
+Remote import preserves the grid, DN, NoData and masks without setting GDAL scale or offset. The UTF-8 header may be up to 1 MiB. The `envi-metadata/1` companion records its SHA-256, description, band names, reflectance scale factor, wavelengths, units, FWHM, BBL and the fields stored outside GeoTIFF in `fieldsOutsideGeoTiff`. Missing spectral values are null. The receipt binds both files by size and SHA-256. Use the companion for spectral interpretation.
+
+Shapefile import requires the exact ASCII stem as `layer`, a valid projected or geographic CRS, and one actual 2D geometry type. It preserves FIDs, feature geometry, field names and scalar values. DBF widths, decimal formatting and update date are physical source properties. Unmarked DBF text must be ASCII. LDID 87 selects ISO-8859-1. A declared CPG can select UTF-8, GBK, GB18030, CP1252 or ISO-8859-1. Unknown same-stem files, invalid encodings and inconsistent records abort the batch.
+
+All source and output dataset bytes including companions must fit both `maxBatchBytes` and `maxOutputBytes`. Free staging space must cover their sum. Each raster counts width × height × bands. Remote imports use windows of at most 1 MiB, a 32 MiB GDAL cache and one GDAL thread. There is no independent `RLIMIT_AS`. Measure peak memory on full scenes before increasing deployment budgets.
 
 Call `gis_io_convert.batch` with 1–32 items containing unique `id`, `profile`, workspace-relative `input`, unique `outputStem`, and an exact `layer` for vector items only. Also supply a new workspace-relative `outputDir`, `lossPolicy: reject` and `failurePolicy: atomic_batch`. Parent directories must already exist. Arbitrary drivers, command options, CRS assignment and reprojection are unavailable.
 
-Vector conversion requires one nonempty layer, explicit WGS84 longitude/latitude CRS, valid 2D geometry and safe scalar attributes with preserved FIDs. GeoJSON foreign members, duplicate keys, coercions, missing properties and unsupported field/container declarations are refused. Raster conversion requires finite north-up transforms, one to 32 bands and Byte/UInt16/Int16/Float32 common samples/NoData. NaN samples are checked byte-for-byte; nonfinite NoData is refused. Unrepresented metadata, custom ENVI dataset descriptions, custom masks, overviews, palettes, unsupported sidecars and active database journals are refused. Only SQLite-verified RTree virtual tables and their three shadow tables are accepted; disguised ancillary business tables are refused. Grayscale drivers can normalize Undefined/Gray interpretation; receipts record source/output `colorInterpretation` for every band, include the `color_interpretation` check and declare `grayscale_interpretation_normalization` only when it occurs. Samples, masks and NoData are unchanged by this display interpretation normalization.
+The four strict profiles use the following common subset. Vector conversion requires one nonempty layer, explicit WGS84 longitude/latitude CRS, valid 2D geometry and safe scalar attributes with preserved FIDs. GeoJSON foreign members, duplicate keys, coercions, missing properties and unsupported field/container declarations are refused. Raster conversion requires finite north-up transforms, one to 32 bands and Byte/UInt16/Int16/Float32 common samples/NoData. NaN samples are checked byte-for-byte; nonfinite NoData is refused. Unrepresented metadata, custom ENVI dataset descriptions, custom masks, overviews, palettes, unsupported sidecars and active database journals are refused. Only SQLite-verified RTree virtual tables and their three shadow tables are accepted; disguised ancillary business tables are refused. Grayscale drivers can normalize Undefined/Gray interpretation; receipts record source/output `colorInterpretation` for every band, include the `color_interpretation` check and declare `grayscale_interpretation_normalization` only when it occurs. Samples, masks and NoData are unchanged by this display interpretation normalization.
 
 -----
 
@@ -126,7 +134,7 @@ The receipt identifies every source and generated dataset file by path, role, by
 
 #### What the model sees
 
-One tool schema and a bounded JSON receipt with paths, hashes, driver metadata and QC outcomes. Source data is not injected into context. Refusals carry actionable messages; interrupted/unknown outcomes require receipt inspection before retry.
+The `gis_io_convert.batch` schema and a bounded JSON receipt with paths, hashes, driver metadata and QC outcomes. Source data is not injected into context. Refusals carry actionable messages; interrupted/unknown outcomes require receipt inspection before retry.
 
 #### Token effect
 
@@ -143,7 +151,7 @@ The tool definition is stable for a mounted composition. Each distinct receipt c
 This development candidate has the following limits.
 
 - Only Linux `/proc` and filesystem support for exclusive atomic directory publication are tested.
-- Only GDAL 3.11.5 and the four fixed profiles are validated; the complete system runtime must be separately deployed and verified.
+- Only GDAL 3.11.5 and the six fixed profiles are validated; the complete system runtime must be separately deployed and verified.
 - Empty/null geometries, empty layers, rich metadata and unsupported types are rejected; scientific validity and D2 business data remain unverified.
 - GDAL configuration is not process confinement; OS-level deployment isolation remains necessary for untrusted files.
 - Snapshots are checked during reading and before/after publication; root/output paths are checked against pinned descriptors after commit. Arbitrary concurrent OS writers can still rename paths or modify sources after the last check; deployment must exclude concurrent namespace mutation. Detected post-commit changes return `RECOVERY_REQUIRED` and retain results for inspection at the pinned directory and receipt, without blind retry. The guarantee concerns the verified snapshot and cannot freeze sources.
@@ -157,6 +165,6 @@ This development candidate has the following limits.
 <details>
 <summary>Working context for maintainers — click to expand</summary>
 
-The isolated verifier assembles actual native peers under a supplied private host, runs this package’s production tsdown configuration, preserves the separate `lib/types` declarations, and packs the original package manifest. It checks the declared `lib/index.js` payload and byte-identical Python modules, then invokes all four profiles through the unpacked entry with real native services. Validation-schema helpers remain outside the package payload. `--production-tooling /absolute/private/tooling` can reuse a private tsdown 0.22.2 installation; otherwise the verifier installs that version in the private host. It records dependency versions, payload hashes and each build/test command. Use the same approved GDAL interpreter for Python tests and the host verifier. Keep generated artifacts, runtime inventories, dependency installs and caches outside the source tree. The source package does not launch an application.
+The isolated verifier assembles actual native peers under a supplied private host, runs this package’s production tsdown configuration, preserves the separate `lib/types` declarations, and packs the original package manifest. It checks the declared `lib/index.js` payload and byte-identical Python modules, then invokes the four strict profiles through the unpacked entry with real native services. Set `GIS_TEST_SCENES` to the clean fixture directory and `GIS_TEST_READBACK` to a separate empty directory to exercise both imports and retain outputs for [independent checks](tests/readback.py). Use `--offline-modules` for preinstalled external dependencies. Validation-schema helpers remain outside the package payload. `--production-tooling /absolute/private/tooling` can reuse a private tsdown 0.22.2 installation; otherwise the verifier installs that version in the private host. It records dependency versions, payload hashes and each build/test command. Use the same approved GDAL interpreter for Python tests and the host verifier. Keep generated artifacts, runtime inventories, dependency installs and caches outside the source tree. The source package does not launch an application.
 
 </details>

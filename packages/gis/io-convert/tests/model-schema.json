@@ -1,0 +1,77 @@
+{
+  "name": "gis_io_convert.batch",
+  "description": "Convert GeoJSON ↔ GeoPackage or ENVI ↔ GeoTIFF in strict mode. Use raster_envi_remote_to_gtiff for multispectral .dat + .hdr to keep raw DN with default scale/offset and a hashed .envi.json companion (reflectance scale factor, wavelength, fwhm, bbl, description and band names). Use vector_shp_to_gpkg for .shp + .shx + .dbf + .prj and optional .cpg, including projected CRS. Rejects extra sidecars. Publishes a new workspace directory after full readback QC. Scientific validity remains unverified.",
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "items": {
+        "type": "array",
+        "description": "1–32 conversion or import items.",
+        "items": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "id": {
+              "type": "string",
+              "description": "Unique ASCII item identifier."
+            },
+            "profile": {
+              "type": "string",
+              "description": "One fixed converter profile.",
+              "enum": [
+                "vector_geojson_to_gpkg",
+                "vector_gpkg_to_geojson",
+                "raster_envi_to_gtiff",
+                "raster_gtiff_to_envi",
+                "raster_envi_remote_to_gtiff",
+                "vector_shp_to_gpkg"
+              ]
+            },
+            "input": {
+              "type": "string",
+              "description": "Existing path relative to the authenticated session workspace."
+            },
+            "outputStem": {
+              "type": "string",
+              "description": "Unique ASCII output filename stem."
+            },
+            "layer": {
+              "type": "string",
+              "description": "Exact layer name for vectors (the .shp stem for Shapefile). Omit for rasters."
+            }
+          },
+          "required": [
+            "id",
+            "profile",
+            "input",
+            "outputStem"
+          ]
+        }
+      },
+      "outputDir": {
+        "type": "string",
+        "description": "New workspace-relative directory; never overwritten."
+      },
+      "lossPolicy": {
+        "type": "string",
+        "description": "Reject any unsupported or lossy input.",
+        "enum": [
+          "reject"
+        ]
+      },
+      "failurePolicy": {
+        "type": "string",
+        "description": "Publish only after every item passes complete read-back QC.",
+        "enum": [
+          "atomic_batch"
+        ]
+      }
+    },
+    "required": [
+      "items",
+      "outputDir",
+      "lossPolicy",
+      "failurePolicy"
+    ]
+  }
+}

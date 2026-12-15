@@ -1,5 +1,5 @@
 ---
-description: "通过固定 GDAL profile 转换有界 GeoJSON、GeoPackage、ENVI 与 GeoTIFF 数据，执行读回 QC 并原子发布。"
+description: "通过 GDAL 转换有界矢量和栅格数据，导入 Shapefile 和多光谱 ENVI 影像，原子发布成果。"
 kind: "package-reference"
 ---
 
@@ -9,7 +9,7 @@ kind: "package-reference"
 
 ## 摘要
 
-使用四个固定 GDAL profile 转换受支持的矢量和栅格数据集。完整读回检查通过后才排他发布新目录与收据。不支持或无法保真的内容将被拒绝。运行时清单与公开数据测试支撑开发审查；生产分发与科学有效性仍未验证。
+使用六个固定 GDAL profile 转换受支持的矢量和栅格数据集。完整读回检查通过后才排他发布新目录与收据。不支持或无法保真的内容将被拒绝。运行时清单与公开数据测试支撑开发审查；生产分发与科学有效性仍未验证。
 
 ## 目录
 
@@ -39,11 +39,11 @@ kind: "package-reference"
     python: /absolute/runtime/venv/bin/python
     workspaceRoot: /absolute/workspaces
     runtimeManifest: /absolute/deployment/runtime-manifest.json
-    maxFileBytes: 16777216
-    maxBatchBytes: 536870912
+    maxFileBytes: 268435456
+    maxBatchBytes: 268435456
     maxFeatures: 10000
-    maxCells: 4000000
-    maxOutputBytes: 536870912
+    maxCells: 64000000
+    maxOutputBytes: 268435456
     timeoutMs: 30000
 ```
 
@@ -52,10 +52,10 @@ kind: "package-reference"
 | `python` | 必填 | 包含锁定 GDAL 3.11.5 Python 绑定的绝对解释器路径。 |
 | `workspaceRoot` | 必填 | 认证 Session 工作目录允许的绝对根路径。 |
 | `runtimeManifest` | 必填 | 实测部署清单绝对路径；组件/驱动漂移将被拒绝。 |
-| `maxFileBytes` | 必填 | 每个源文件最多 16777216 字节。 |
+| `maxFileBytes` | 必填 | 每个源文件最多 268435456 字节。 |
 | `maxBatchBytes` | 必填 | 源文件加输出总量最多 536870912 字节。 |
 | `maxFeatures` | 必填 | 每项矢量最多 10000 个要素。 |
-| `maxCells` | 必填 | 每项栅格全部波段合计最多 4000000 个样本。 |
+| `maxCells` | 必填 | 每项栅格全部波段合计最多 64000000 个样本。 |
 | `maxOutputBytes` | 必填 | 输出预留/上限最多 536870912 字节。 |
 | `timeoutMs` | 必填 | 正整数期限，最多 180000 毫秒。 |
 
@@ -77,10 +77,18 @@ kind: "package-reference"
 | `vector_gpkg_to_geojson` | `.gpkg` | `.geojson` |
 | `raster_envi_to_gtiff` | `.dat` 及同名 `.hdr` | `.tif` |
 | `raster_gtiff_to_envi` | `.tif` | `.dat` 及 `.hdr` |
+| `raster_envi_remote_to_gtiff` | 标准 ENVI `.dat` 和 `.hdr` | 原始 DN `.tif` 和 `.envi.json` |
+| `vector_shp_to_gpkg` | `.shp`、`.shx`、`.dbf`、`.prj` 和可选 `.cpg` | `.gpkg` |
+
+遥感导入保留网格、DN、NoData 和掩膜，不设置 GDAL 缩放和偏移。UTF-8 头文件最多 1 MiB。`envi-metadata/1` 伴随清单记录头文件 SHA-256、描述、波段名、反射率缩放因子、波长、单位、FWHM 和 BBL，并以 `fieldsOutsideGeoTiff` 列出在 GeoTIFF 外保存的字段。缺失光谱值写为 null。收据以大小和 SHA-256 绑定两份成果。光谱解释需读取该清单。
+
+Shapefile 导入要求 `layer` 与 ASCII 文件主名完全一致，CRS 必须是有效投影或地理坐标系，实际二维几何类型须一致。导入保留 FID、要素几何、字段名和标量值。DBF 宽度、小数格式和更新日期属于源文件的物理属性。无编码标记的 DBF 文本仅接受 ASCII，LDID 87 使用 ISO-8859-1。CPG 可声明 UTF-8、GBK、GB18030、CP1252 或 ISO-8859-1。同名未知文件、无效编码或记录不一致均中止整批导入。
+
+所有源数据及输出数据的合计字节数含伴随文件，须同时满足 `maxBatchBytes` 和 `maxOutputBytes`，暂存盘可用空间须覆盖两项预算之和。每景按宽 × 高 × 波段数计量。遥感导入使用最多 1 MiB 的窗口、32 MiB GDAL 缓存和单个 GDAL 线程。本包无独立 `RLIMIT_AS`，提高部署预算前须整景实测内存峰值。
 
 调用 `gis_io_convert.batch`，提供 1–32 项，每项包含唯一 `id`、`profile`、工作区相对 `input`、唯一 `outputStem`，且仅矢量项提供精确 `layer`。另需提供新的工作区相对 `outputDir`、`lossPolicy: reject`、`failurePolicy: atomic_batch`。父目录须已存在。不提供任意驱动、命令选项、CRS 赋值或重投影。
 
-矢量转换要求单个非空层、显式 WGS84 经度/纬度 CRS、有效二维几何和保留 FID 的安全标量属性。拒绝 GeoJSON 外来成员、重复键、强制转换、缺失属性及不支持的字段/容器声明。栅格要求有限北向上变换、1–32 波段及 Byte/UInt16/Int16/Float32 共同样本/NoData。NaN 样本逐字节检查；拒绝非有限 NoData。拒绝无法表示的元数据、自定义 ENVI 数据集描述、自定义掩码、概览、调色板、不支持的伴随文件和活动数据库日志。仅接受经 SQLite 验证的 RTree 虚表及其三个 shadow 表；拒绝伪装为索引的附属业务表。单波段/多波段灰度驱动可能在 Undefined 与 Gray 间归一化；收据逐波段记录源/输出 `colorInterpretation`，通过 `color_interpretation` 检查并仅在实际变化时声明 `grayscale_interpretation_normalization`。样本、掩码及 NoData 不受此显示解释归一化影响。
+四个严格转换配置使用以下共同子集。矢量转换要求单个非空层、显式 WGS84 经度/纬度 CRS、有效二维几何和保留 FID 的安全标量属性。拒绝 GeoJSON 外来成员、重复键、强制转换、缺失属性及不支持的字段/容器声明。栅格要求有限北向上变换、1–32 波段及 Byte/UInt16/Int16/Float32 共同样本/NoData。NaN 样本逐字节检查；拒绝非有限 NoData。拒绝无法表示的元数据、自定义 ENVI 数据集描述、自定义掩码、概览、调色板、不支持的伴随文件和活动数据库日志。仅接受经 SQLite 验证的 RTree 虚表及其三个 shadow 表；拒绝伪装为索引的附属业务表。单波段/多波段灰度驱动可能在 Undefined 与 Gray 间归一化；收据逐波段记录源/输出 `colorInterpretation`，通过 `color_interpretation` 检查并仅在实际变化时声明 `grayscale_interpretation_normalization`。样本、掩码及 NoData 不受此显示解释归一化影响。
 
 -----
 
@@ -126,7 +134,7 @@ kind: "package-reference"
 
 #### What the model sees
 
-一个 tool schema，以及带路径、哈希、驱动元数据和 QC 结果的有界 JSON 收据。源数据不注入上下文。拒绝提供可操作消息；中断/未知结果要求重试前检查收据。
+`gis_io_convert.batch` 的工具 schema，以及带路径、哈希、驱动元数据和 QC 结果的有界 JSON 收据。源数据不注入上下文。拒绝提供可操作消息；中断/未知结果要求重试前检查收据。
 
 #### Token effect
 
@@ -143,7 +151,7 @@ Schema 增加固定工具定义 token。收据大小随项数、字段和波段�
 当前开发候选具有以下限制。
 
 - 仅测试 Linux `/proc` 及支持排他原子目录发布的文件系统。
-- 仅验证 GDAL 3.11.5 和四个固定 profile；完整系统运行时须另行部署并核验。
+- 仅验证 GDAL 3.11.5 和六个固定 profile；完整系统运行时须另行部署并核验。
 - 拒绝空/null 几何、空层、丰富元数据和不支持类型；科学有效性和 D2 业务数据仍未验证。
 - GDAL 配置不是进程隔离；不可信文件仍需 OS 级部署隔离。
 - 快照在读取时及发布前后核验源文件，发布后再次核验根目录和输出路径对应的描述符。任意并发 OS 写者仍可在最后检查后更名或改源；部署须排除并发命名空间修改。检测到提交后的变化返回 `RECOVERY_REQUIRED` 并保留成果，调用者须检查原 pin 目录及收据，不可盲目重试。保证针对已验证快照，不能冻结源文件。
@@ -157,6 +165,6 @@ Schema 增加固定工具定义 token。收据大小随项数、字段和波段�
 <details>
 <summary>维护者工作上下文 — 点击展开</summary>
 
-隔离验证器将真实原生 peer 装配到指定私有宿主，执行本包的生产 tsdown 配置，保留独立的 `lib/types` 声明，再使用原始包清单打包。验证器检查声明的 `lib/index.js` 载荷和字节相同的 Python 模块，然后通过解包入口与真实原生服务调用四个 profile。验证 schema 助手不进入包载荷。`--production-tooling /absolute/private/tooling` 可复用私有 tsdown 0.22.2 安装；否则验证器在私有宿主安装该版本。验证器记录依赖版本、载荷哈希和每条构建/测试命令。Python 测试与宿主验证器使用同一批准的 GDAL 解释器。生成产物、运行时清单、依赖安装与缓存留在源树外。此源码包不启动应用。
+隔离验证器将真实原生 peer 装配到指定私有宿主，执行本包的生产 tsdown 配置，保留独立的 `lib/types` 声明，再使用原始包清单打包。验证器检查声明的 `lib/index.js` 载荷和字节相同的 Python 模块，然后通过解包入口与真实原生服务调用四个严格转换配置。将 `GIS_TEST_SCENES` 指向干净样本目录，`GIS_TEST_READBACK` 指向单独的空目录，可执行两种导入并保留输出供[独立核验](tests/readback.py)。用 `--offline-modules` 复用预装外部依赖。验证 schema 助手不进入包载荷。`--production-tooling /absolute/private/tooling` 可复用私有 tsdown 0.22.2 安装；否则验证器在私有宿主安装该版本。验证器记录依赖版本、载荷哈希和每条构建/测试命令。Python 测试与宿主验证器使用同一批准的 GDAL 解释器。生成产物、运行时清单、依赖安装与缓存留在源树外。此源码包不启动应用。
 
 </details>

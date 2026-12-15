@@ -9,6 +9,7 @@ import { parameterSchema, outputSpec } from './schema.ts'
 
 export const name = 'dsh-gis-io-convert'
 export const inject = ['subprocess', 'tools']
+/** Explicit worker paths, workspace authorization and per-call budgets. */
 export interface Config {
   python: string
   workspaceRoot: string
@@ -34,7 +35,7 @@ export function apply(ctx: Context, config: Config): void {
   const converter = new Converter(ctx, config, fileURLToPath(new URL('./backend.py', import.meta.url)))
   const tool = defineTool({
     name: 'gis_io_convert.batch',
-    description: 'Convert GeoJSON/GeoPackage or ENVI/GeoTIFF using four fixed GDAL profiles. Rejects unsupported/lossy state; publishes a new directory only after full read-back QC. Requires a workspace Session; scientific correctness remains unverified.',
+    description: 'Convert GeoJSON ↔ GeoPackage or ENVI ↔ GeoTIFF in strict mode. Use raster_envi_remote_to_gtiff for multispectral .dat + .hdr to keep raw DN with default scale/offset and a hashed .envi.json companion (reflectance scale factor, wavelength, fwhm, bbl, description and band names). Use vector_shp_to_gpkg for .shp + .shx + .dbf + .prj and optional .cpg, including projected CRS. Rejects extra sidecars. Publishes a new workspace directory after full readback QC. Scientific validity remains unverified.',
     parameters: parameterSchema,
     output: { schema: outputSpec, render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }] },
     async execute(args, exec) {

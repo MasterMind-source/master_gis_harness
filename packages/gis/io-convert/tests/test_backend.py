@@ -432,3 +432,114 @@ def test_envi_sibling_discovery_is_enabled_for_snapshot(tmp_path, monkeypatch):
         assert result["success"] is True
     finally:
         backend.gdal.SetConfigOption("GDAL_DISABLE_READDIR_ON_OPEN", None)
+
+
+def spectral(root):
+    raster(root, "ENVI", "input.dat")
+    header = root / "input.hdr"
+    text = header.read_text()
+    text = text[:text.index("band names")] if "band names" in text else text
+    header.write_text(text + """band names = {Blue}
+wavelength units = Micrometers
+wavelength = {0.475}
+fwhm = {-1}
+bbl = {1}
+reflectance scale factor = 10000
+""")
+    return request("raster_envi_remote_to_gtiff", "input.dat")
+
+
+def test_remote_companion_raw_dn_and_exact_budgets(tmp_path):
+    args = spectral(tmp_path)
+    item = run(tmp_path, args)["items"][0]
+    manifest = json.loads((tmp_path / "output/converted.envi.json").read_text())
+    assert manifest["headerSha256"] == item["inputFiles"][1]["sha256"]
+    assert manifest["reflectanceScaleFactor"] == 10000
+    assert manifest["bandNames"] == ["Blue"]
+    assert manifest["bbl"] == [1] and manifest["fwhm"] == [-1]
+    assert manifest["wavelength"] == [0.475]
+    assert [file["role"] for file in item["outputFiles"]] == ["main", "metadata"]
+    with gdal.Open(str(tmp_path / "output/converted.tif")) as ds:
+        band = ds.GetRasterBand(1)
+        assert band.GetScale() in (None, 1) and band.GetOffset() in (None, 0)
+        assert band.ReadRaster() == (tmp_path / "input.dat").read_bytes()
+    assert gdal.GetCacheMax() == 32 * 1024 * 1024
+    assert gdal.GetConfigOption("GDAL_NUM_THREADS") == "1"
+    total = sum(f["sizeBytes"] for f in item["inputFiles"] + item["outputFiles"])
+    for key in ("maxOutputBytes", "maxBatchBytes"):
+        args["outputDir"] = key
+        limits = dict(backend.DEFAULT_LIMITS, maxCells=20)
+        limits[key] = total - 1
+        with pytest.raises(backend.Refusal, match="budget exceeded"):
+            backend.run_batch(args, tmp_path, "s", "c", limits)
+        assert not (tmp_path / key).exists()
+        limits[key] = total
+        assert backend.run_batch(args, tmp_path, "s", "c", limits)["success"]
+
+
+@pytest.mark.parametrize("bad", ["bbl = {2}", "wavelength = {1,2}", "fwhm = {NaN}",
+                                  "reflectance scale factor = 0", "custom = {untracked}", "sidecar"])
+def test_remote_rejects_untracked_or_invalid_spectral_state(tmp_path, bad):
+    args = spectral(tmp_path)
+    if bad == "sidecar":
+        (tmp_path / "input.dat.aux.xml").write_text("<PAMDataset/>")
+    else:
+        header = tmp_path / "input.hdr"
+        key = bad.split(" = ")[0]
+        lines = [line for line in header.read_text().splitlines() if not line.startswith(key + " = ")]
+        header.write_text("\n".join(lines + [bad, ""]))
+    with pytest.raises(backend.Refusal):
+        run(tmp_path, args)
+    assert not (tmp_path / "output").exists()
+
+
+@pytest.mark.parametrize("key,cap", [("maxCells", 64_000_000), ("maxFileBytes", 256 * 1024**2)])
+def test_import_hard_caps(tmp_path, key, cap):
+    args = spectral(tmp_path)
+    assert backend.DEFAULT_LIMITS[key] == cap
+    limits = dict(backend.DEFAULT_LIMITS)
+    limits[key] = cap + 1
+    with pytest.raises(backend.Refusal, match="design caps"):
+        backend.run_batch(args, tmp_path, "s", "c", limits)
+
+
+def projected_shape(root):
+    with ogr.GetDriverByName("ESRI Shapefile").CreateDataSource(str(root / "lake.shp")) as ds:
+        layer = ds.CreateLayer("lake", osr.SpatialReference("EPSG:32651"), ogr.wkbPoint, options=["ENCODING=UTF-8"])
+        layer.CreateField(ogr.FieldDefn("label", ogr.OFTString))
+        feature = ogr.Feature(layer.GetLayerDefn())
+        feature.SetGeometry(ogr.CreateGeometryFromWkt("POINT (321000 3410000)"))
+        feature.SetField(0, "太湖")
+        layer.CreateFeature(feature)
+    return request("vector_shp_to_gpkg", "lake.shp", "lake")
+
+
+def test_projected_shape_with_utf8_cpg(tmp_path):
+    item = run(tmp_path, projected_shape(tmp_path))["items"][0]
+    assert [f["role"] for f in item["inputFiles"]] == ["main", "index", "attributes", "projection", "encoding"]
+    assert item["sourceMetadata"]["featuresHash"] == item["outputMetadata"]["featuresHash"]
+    with ogr.Open(str(tmp_path / "output/converted.gpkg")) as ds:
+        layer = ds.GetLayer(0)
+        assert layer.GetSpatialRef().GetAuthorityCode(None) == "32651"
+        assert layer.GetFeature(0).GetField("label") == "太湖"
+
+
+@pytest.mark.parametrize("damage", ["shp", "shx", "dbf", "prj", "cpg", "extra", "index", "unmarked_utf8",
+                                    "missing-shp", "missing-shx", "missing-prj", "missing-dbf"])
+def test_invalid_shape_group_never_publishes(tmp_path, damage):
+    args = projected_shape(tmp_path)
+    if damage.startswith("missing-"):
+        (tmp_path / ("lake." + damage[8:])).unlink()
+    elif damage == "extra":
+        (tmp_path / "lake.qix").write_bytes(b"unexpected")
+    elif damage == "index":
+        index = tmp_path / "lake.shx"
+        index.write_bytes(index.read_bytes()[:100] + struct.pack(">II", 49, 10))
+    elif damage == "unmarked_utf8":
+        (tmp_path / "lake.cpg").unlink()
+    else:
+        (tmp_path / ("lake." + damage)).write_bytes(b"bad")
+    with pytest.raises(backend.Refusal):
+        run(tmp_path, args)
+    assert not (tmp_path / "output").exists()
+    assert not list(tmp_path.glob(".gis-convert-*"))
