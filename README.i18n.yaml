@@ -3,40 +3,43 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write README.md
 /master-gis-harness:
-  en: 4a8cc016eef40eff
-  zh: 273e5becaba245d7
-/master-gis-harness/architecture:
-  en: 8c42c0696c6f6856
-  zh: 4748b105a5eb6f70
-/master-gis-harness/architecture/core-capabilities:
-  en: 771eb4f4618b51cd
-  zh: e69c1923d27fa589
+  en: 213b0a8082ed403f
+  zh: f3cbe2b622b19d8f
+/master-gis-harness/live-showcase:
+  en: 9a6e1f9a7a904a99
+  zh: d605d38c9c1c48d5
+/master-gis-harness/live-showcase/1-urban-flood-screening-exact-fid-inspection-gis-core:
+  en: 20b83f6c21a87733
+  zh: f2665d2ceb7ed0ac
+/master-gis-harness/live-showcase/2-terrain-derivatives-hydrologic-inundation-map-delivery-gis-terrain-hydro:
+  en: 7ec9c8b5f09e12eb
+  zh: 97784666f6944e2c
+/master-gis-harness/live-showcase/3-dual-temporal-sentinel-2-ndvi-change-swipe-studio-gis-remote-sensing:
+  en: 4659968250ac273a
+  zh: 1f5964f52da62c71
+/master-gis-harness/live-showcase/4-3d-terrain-meshing-offline-sandboxed-viewer-gis-3d-survey:
+  en: 6db10a91bcecd34b
+  zh: 6627472ca597929b
+/master-gis-harness/choose-a-profile-by-task:
+  en: 69add95683c78360
+  zh: 49e62bbd504e805c
 /master-gis-harness/quick-start:
-  en: 1985dd2230f19f78
-  zh: 37665fe48339b410
-/master-gis-harness/quick-start/prerequisites:
-  en: 200cbb092ffb4000
-  zh: c9a02be00c74fe43
-/master-gis-harness/quick-start/build-and-launch-from-source:
-  en: a700896dbda09fcd
-  zh: bec40c80fdf3a8e2
-/master-gis-harness/quick-start/regression-verification-entrypoints:
-  en: a7f4170d279b19a4
-  zh: c93d9976460f5040
-/master-gis-harness/profiles-and-distribution:
-  en: 5d9b8df5a3d22b49
-  zh: 8114e92a6bae2036
+  en: 8ae4962f1a566aaa
+  zh: 5e99fd215bf04692
+/master-gis-harness/why-this-architecture:
+  en: e8288c4022ca3539
+  zh: 297e1952473686ca
 /master-gis-harness/verification-status-and-boundaries:
-  en: 5855a4b7657a2d33
-  zh: 76accbf7d26bca79
+  en: 1eec002acba04138
+  zh: 9f65e00dcda97a89
 /master-gis-harness/repository-layout:
-  en: 602341a543f79dc4
-  zh: 53c5d9c6f6a9fc2a
+  en: 571383c406e2661d
+  zh: d56de6d0506e26be
 /master-gis-harness/development:
   en: a179b4d863bc3f57
-  zh: d04bcbde275a1809
+  zh: 114cd12a8b2e5d53
 /master-gis-harness/acknowledgements:
-  en: 2a0ac631bf385d60
+  en: 8beeea96956f3612
   zh: 1cc6d37088c4a386
 /master-gis-harness/license:
   en: 926995344fc1c72b
