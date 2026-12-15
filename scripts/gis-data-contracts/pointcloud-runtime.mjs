@@ -54,7 +54,6 @@ test('D06 hands authenticated point records to native filtering, DSM and PDAL st
   const filtered = await call('pointcloud.filter', filter)
   assert.equal(filtered.input.sha256, inspected.input.sha256)
   assert.equal(filtered.output.pointCount, 4)
-  assert.equal(filtered.provenance.version, '2.9.3')
   await call('pointcloud.filter', { ...filter, output: 'refused.las', maximum: 6 }, /INVALID_ARGUMENT/)
   const filteredBytes = await readFile(join(workspaceRoot, filtered.output.path))
   assert.equal(sha256(filteredBytes), filtered.output.sha256)
@@ -76,6 +75,7 @@ test('D06 hands authenticated point records to native filtering, DSM and PDAL st
   assert.equal(dsm.input.sha256, filtered.output.sha256)
   assert.equal(dsm.input.pointCount, handoff.pointCount)
   assert.equal(dsm.qc.readbackPassed, true)
+  assert.equal(dsm.backend.version, '2.9.3')
   await call('pointcloud.surface', { ...surface, crs: 'EPSG:4326', output: 'refused.tif' }, /CRS_UNVERIFIED/)
 
   const tagged = withProjectedKeys(filteredBytes)

@@ -1,5 +1,7 @@
 # GIS data handoff contracts
 
+English | [中文](README.zh.md)
+
 Version 1 handoff validation uses a contract identifier and explicit units, references, and quality fields. Run `node --test scripts/gis-data-contracts/contracts.test.mjs` with a local PROJ coordinate database. The validator resolves projected metre CRS definitions locally and refuses geographic or unresolved definitions.
 
 | Contract | Plugins at the handoff | Required evidence |
