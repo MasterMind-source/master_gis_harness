@@ -2,33 +2,42 @@
 # section, a hash of its English and Chinese blocks outside code blocks and generated regions.
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write README.md
-/deepseek-harness:
-  en: f68c4f080ce55ff2
-  zh: 88a76d7f7f0b260e
-/deepseek-harness/developer-preview:
-  en: 4ef4d8a71ac143f0
-  zh: 1bfc3149ba8e5543
-/deepseek-harness/run:
-  en: 4e0248e4c6474fc6
-  zh: eb2fb8d78c7d6bc0
-/deepseek-harness/run/run-from-npm:
-  en: e22005cd42e6cbad
-  zh: 0f536f4208df1d60
-/deepseek-harness/run/run-from-source:
-  en: 819e3f7c144d0d64
-  zh: de815f040975dba7
-/deepseek-harness/community-and-support:
-  en: 20acf6451fdc869b
-  zh: d06246dd019ecef7
-/deepseek-harness/contributing:
-  en: cabc2d3e9f8898bd
-  zh: 83b6d238bae29ce3
-/deepseek-harness/development:
-  en: 803ca2b11b497bed
-  zh: 8b4071eb0e7783ef
-/deepseek-harness/citation:
-  en: 6704e9e5a8d49a91
-  zh: 85c9cdd8d56f8e9d
-/deepseek-harness/license:
+/master-gis-harness:
+  en: 4a8cc016eef40eff
+  zh: 273e5becaba245d7
+/master-gis-harness/architecture:
+  en: 8c42c0696c6f6856
+  zh: 4748b105a5eb6f70
+/master-gis-harness/architecture/core-capabilities:
+  en: 771eb4f4618b51cd
+  zh: e69c1923d27fa589
+/master-gis-harness/quick-start:
+  en: 1985dd2230f19f78
+  zh: 37665fe48339b410
+/master-gis-harness/quick-start/prerequisites:
+  en: 200cbb092ffb4000
+  zh: c9a02be00c74fe43
+/master-gis-harness/quick-start/build-and-launch-from-source:
+  en: a700896dbda09fcd
+  zh: bec40c80fdf3a8e2
+/master-gis-harness/quick-start/regression-verification-entrypoints:
+  en: a7f4170d279b19a4
+  zh: c93d9976460f5040
+/master-gis-harness/profiles-and-distribution:
+  en: 5d9b8df5a3d22b49
+  zh: 8114e92a6bae2036
+/master-gis-harness/verification-status-and-boundaries:
+  en: 5855a4b7657a2d33
+  zh: 76accbf7d26bca79
+/master-gis-harness/repository-layout:
+  en: 602341a543f79dc4
+  zh: 53c5d9c6f6a9fc2a
+/master-gis-harness/development:
+  en: a179b4d863bc3f57
+  zh: d04bcbde275a1809
+/master-gis-harness/acknowledgements:
+  en: 2a0ac631bf385d60
+  zh: 1cc6d37088c4a386
+/master-gis-harness/license:
   en: 926995344fc1c72b
   zh: c92fab5abf85932f
