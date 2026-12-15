@@ -6,11 +6,15 @@ import z from '@deepseek-ai/schemastery'
 import { createHash } from 'node:crypto'
 import { constants } from 'node:fs'
 import { link, mkdtemp, open, realpath, rmdir, unlink } from 'node:fs/promises'
-import { isAbsolute, join, resolve, sep } from 'node:path'
+import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path'
 
 export const name = 'dsh-gis-map-styling'
 export const inject = ['tools', 'sandboxPolicy']
-export interface Config { trustedRoots: string[] }
+/** Canonical writable workspace roots on Linux. */
+export interface Config {
+  /** Session workspaces must be inside these absolute directories. */
+  trustedRoots: string[]
+}
 export const Config: z<Config> = z.object({ trustedRoots: z.array(z.string()).required() })
 
 const text = { type: 'string', required: true } as const
@@ -18,16 +22,18 @@ const swatch = {
   type: 'object', additionalProperties: false, properties: { label: text, color: text },
 } as const
 const parameters = {
+  schemaVersion: { type: 'integer', enum: [1, 2], description: 'Omit for v1. Use 2 for Unicode, white and left-closed classes.' },
+  classCodes: { type: 'array', items: { type: 'integer' }, description: 'v2 only. Unique integer raster codes (1–65535) in legend order. Defaults to 1 through N.' },
   upperBounds: {
     type: 'array', items: { type: 'number' }, required: true,
-    description: 'One to three strictly increasing finite upper bounds; a value on a bound stays in the lower class.',
+    description: 'Increasing finite thresholds. Equality stays below in v1 (1–3 bounds) and goes above in v2 (1–7 bounds, final class ≥ last threshold).',
   },
   classes: {
     type: 'array', items: swatch, required: true,
-    description: 'Two to four ordered classes with distinct labels and #RRGGBB colors.',
+    description: 'One more class than thresholds. Distinct labels and #RRGGBB colors. v2 labels can include Chinese, units, area and percent.',
   },
-  noData: { ...swatch, required: true, description: 'Label and color for zones with no valid values.' },
-  output: { ...text, description: 'New ASCII .json filename directly in the Session workspace.' },
+  noData: { ...swatch, required: true, description: 'NoData swatch. Use white for blank v2 background.' },
+  output: { ...text, description: 'New .json file. v1 uses an ASCII filename at workspace root. v2 accepts Unicode paths under existing workspace directories.' },
 } as const
 const output = {
   type: 'object', additionalProperties: false, properties: {
@@ -51,10 +57,12 @@ function fail(code: string, message: string): never {
   throw Object.assign(new Error(`GIS_STYLE_${code}: ${message}`), { code: `GIS_STYLE_${code}` })
 }
 
-function canonicalStyle({ upperBounds, classes, noData }: InferArgs<typeof parameters>) {
+function canonicalStyle({ schemaVersion = 1, classCodes, upperBounds, classes, noData }: InferArgs<typeof parameters>) {
+  const thematic = schemaVersion === 2
+  if (!thematic && (schemaVersion !== 1 || classCodes !== undefined)) fail('VERSION', 'Use v2 for class codes')
   let previous = -Infinity
-  if (upperBounds.length < 1 || upperBounds.length > 3 || classes.length !== upperBounds.length + 1) {
-    fail('BOUNDS', 'Use one to three upper bounds and one more class than bounds')
+  if (upperBounds.length < 1 || upperBounds.length > (thematic ? 7 : 3) || classes.length !== upperBounds.length + 1) {
+    fail('BOUNDS', 'Use 2–4 classes in v1 or 2–8 in v2 with one fewer threshold')
   }
   for (const bound of upperBounds) {
     if (!Number.isFinite(bound) || bound <= previous) fail('BOUNDS', 'Use finite, strictly increasing bounds')
@@ -64,17 +72,25 @@ function canonicalStyle({ upperBounds, classes, noData }: InferArgs<typeof param
   const colors = new Set<string>()
   const normalize = ({ label, color }: { label: string; color: string }) => {
     const hex = color.toLowerCase()
-    if (label !== label.trim() || !/^[\x20-\x7e]{1,24}$/.test(label) || labels.has(label)) {
-      fail('LABEL', 'Use distinct trimmed printable ASCII labels with at most 24 characters')
+    const printable = thematic ? /^[^\p{C}\p{Zl}\p{Zp}]{1,64}$/u : /^[\x20-\x7e]{1,24}$/
+    if (label !== label.trim() || !printable.test(label) || labels.has(label)) {
+      fail('LABEL', 'Use unique trimmed labels up to 24 printable ASCII characters in v1 or 64 printable characters in v2')
     }
-    if (!/^#[a-f0-9]{6}$/.test(hex) || hex === '#ffffff' || colors.has(hex)) {
-      fail('COLOR', 'Use distinct nonwhite #RRGGBB colors')
+    if (!/^#[a-f0-9]{6}$/.test(hex) || (!thematic && hex === '#ffffff') || colors.has(hex)) {
+      fail('COLOR', 'Use distinct #RRGGBB colors. White requires v2')
     }
     labels.add(label)
     colors.add(hex)
     return { label, color: hex }
   }
-  return { schemaVersion: 1, upperBounds, classes: classes.map(normalize), noData: normalize(noData) }
+  const style = { schemaVersion, upperBounds, classes: classes.map(normalize), noData: normalize(noData) }
+  if (!thematic) return style
+  const codes = classCodes ?? classes.map((_, i) => i + 1)
+  if (codes.length !== classes.length || new Set(codes).size !== codes.length
+    || codes.some(code => !Number.isInteger(code) || code < 1 || code > 65535)) {
+    fail('CODES', 'Provide one unique positive UInt16 code per class')
+  }
+  return { ...style, classCodes: codes }
 }
 
 async function publish(cwd: string, filename: string, bytes: Buffer, signal: AbortSignal): Promise<void> {
@@ -123,7 +139,7 @@ export function apply(ctx: Context, config: Config): void {
   ctx.effect(() => {
     const unregister = ctx.tools.register(defineTool({
       name: 'map.create_style',
-      description: 'Write a reusable visual style with explicit zonal mean bounds, colors and legend labels.',
+      description: 'Write a reusable v1 zonal or v2 thematic JSON style with explicit thresholds, colors and legend labels.',
       parameters,
       output: { schema: output, render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }] },
       async execute(args, exec) {
@@ -135,11 +151,19 @@ export function apply(ctx: Context, config: Config): void {
           || !isAbsolute(cwd) || resolve(cwd) !== cwd || !roots.some(root => cwd === root || cwd.startsWith(root + sep))) {
           fail('PATH', 'Session workspace is outside the configured writable roots')
         }
-        if (!/^[A-Za-z0-9_-][A-Za-z0-9_.-]{0,120}\.json$/.test(args.output)) fail('PATH', 'Use a new ASCII .json filename')
+        if (args.schemaVersion === 2) {
+          if (args.output.length > 1024 || !args.output.endsWith('.json') || basename(args.output) === '.json'
+            || /[\\:|\p{C}]/u.test(args.output)
+            || args.output.split('/').some(part => !part || part === '.' || part === '..' || Buffer.byteLength(part) > 255)) {
+            fail('PATH', 'Use a workspace-relative .json file in an existing directory')
+          }
+        } else if (!/^[A-Za-z0-9_-][A-Za-z0-9_.-]{0,120}\.json$/.test(args.output)) {
+          fail('PATH', 'Use a new ASCII .json filename')
+        }
         const bytes = Buffer.from(JSON.stringify(canonicalStyle(args)) + '\n')
         const signal = AbortSignal.any([exec.signal, lifetime.signal])
         signal.throwIfAborted()
-        const pending = publish(cwd, args.output, bytes, signal)
+        const pending = publish(join(cwd, dirname(args.output)), basename(args.output), bytes, signal)
         active.add(pending)
         try { await pending } finally { active.delete(pending) }
         return {

@@ -121,7 +121,7 @@ class Snapshot:
                     'INPUT_CHANGED', 'Input changed during rendering')
 
 
-def publish(directory, leaf, content, expected_sha):
+def publish(directory, leaf, content, expected_sha, checked_parent):
     # An unnamed inode leaves no staging file after a timeout or SIGKILL.
     fd = os.open('.', os.O_TMPFILE | os.O_RDWR, 0o600, dir_fd=directory)
     with os.fdopen(fd, 'w+b') as stream:
@@ -132,7 +132,7 @@ def publish(directory, leaf, content, expected_sha):
         require(hash_stream(stream, len(content)) == (expected_sha, len(content)),
                 'OUTPUT_CHANGED', 'Output failed verification before publication')
         try:
-            os.link(f'/proc/self/fd/{fd}', leaf, dst_dir_fd=directory, follow_symlinks=True)
+            os.link(f'/proc/self/fd/{fd}', leaf, dst_dir_fd=checked_parent(), follow_symlinks=True)
         except FileExistsError as error:
             raise Refusal('OUTPUT_EXISTS', 'Choose a new output file name') from error
         published = os.fstat(fd)

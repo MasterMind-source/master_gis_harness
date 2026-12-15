@@ -1,9 +1,9 @@
-"""Produce a bounded fixed thematic map from a raster and optional overlay."""
+"""Produce a bounded thematic map from a raster and optional overlay."""
 from contextlib import ExitStack
 import hashlib, json, math, os, re, resource, sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from files import Refusal, Snapshot, exists, identity, png_leaf, publish, relative, require, workspace
+from files import Refusal, Snapshot, identity, parent, png_leaf, publish, relative, require, workspace
 from runtime import deny_network
 
 TOOL = 'map.produce'
@@ -27,6 +27,9 @@ def read_style(snapshot):
             value = json.load(stream, object_pairs_hook=unique_object, parse_constant=nonfinite)
     except (ValueError, RecursionError) as error:
         raise Refusal('STYLE', 'Expected a bounded style JSON object') from error
+    if isinstance(value, dict) and value.get('schemaVersion') == 2:
+        from thematic import validate_style
+        return validate_style(value)
     if isinstance(value, dict) and set(value) == {'schemaVersion', 'upperBounds', 'classes', 'noData'}:
         classes = value['classes']
         require(isinstance(classes, list) and 2 <= len(classes) <= 4
@@ -58,13 +61,13 @@ def read_style(snapshot):
             'colors': [c.lower() for c in colors], 'noData': {'label': no_data['label'], 'color': no_data['color'].lower()}}
 
 
-def verify_raster(path):
+def verify_raster(path, thematic=False):
     from osgeo import gdal
     gdal.UseExceptions()
     ds = gdal.OpenEx(str(path), gdal.OF_RASTER | gdal.OF_READONLY, allowed_drivers=['GTiff'], sibling_files=[])
     require(ds is not None and ds.GetFileList() == [str(path)] and ds.RasterCount == 1,
             'DRIVER', 'Expected a self-contained single-band GeoTIFF')
-    require(ds.RasterXSize >= 2 and ds.RasterYSize >= 2 and ds.RasterXSize * ds.RasterYSize <= 4_000_000,
+    require(ds.RasterXSize >= 2 and ds.RasterYSize >= 2 and ds.RasterXSize * ds.RasterYSize <= (8_000_000 if thematic else 4_000_000),
             'RASTER', 'Raster dimensions are outside the supported domain')
     srs = ds.GetSpatialRef()
     require(srs is not None and srs.IsProjected() and srs.GetAuthorityName(None) == 'EPSG'
@@ -76,7 +79,7 @@ def verify_raster(path):
             'RASTER', 'Unsupported raster data type')
     require(band.GetMaskFlags() in (gdal.GMF_ALL_VALID, gdal.GMF_PER_DATASET, gdal.GMF_NODATA),
             'RASTER', 'Unsupported raster mask')
-    return f'EPSG:{code}', (ds.RasterXSize, ds.RasterYSize)
+    return f'EPSG:{code}', ds
 
 
 def verify_overlay(path, layer_name, crs_authid):
@@ -172,43 +175,97 @@ def render(raster_path, overlay_path, overlay_name, style, title, png_path):
             'overlay': overlay is not None, 'scale': {'unit': unit, 'unitsPerSegment': scale.unitsPerSegment(), 'segments': 2}}
 
 
-def readback(path):
+def readback(path, layout):
     from qgis.PyQt.QtGui import QImage
     image = QImage(str(path))
-    require(not image.isNull() and (image.width(), image.height()) == (WIDTH, HEIGHT), 'QC_FAILED', 'PNG dimensions differ from the fixed layout')
+    require(not image.isNull() and (image.width(), image.height()) == (layout['width'], layout['height']),
+            'QC_FAILED', 'PNG dimensions differ from the requested layout')
     return path.read_bytes()
 
 
 def execute(job, temp):
     args, limits = job['args'], job['limits']
     require(job['tool'] == TOOL, 'INPUT', 'Unexpected map-production tool')
-    require(set(args).issubset({'raster', 'overlay', 'overlayLayer', 'style', 'title', 'output'})
-            and set(args) >= {'raster', 'style', 'title', 'output'}, 'INPUT', 'Unexpected map-production parameters')
-    require(isinstance(args['title'], str) and 1 <= len(args['title']) <= 80 and args['title'] == args['title'].strip()
-            and all(32 <= ord(c) <= 126 for c in args['title']), 'INPUT', 'Title must be printable ASCII')
-    require(('overlay' in args) == ('overlayLayer' in args), 'OVERLAY', 'overlay and overlayLayer must be supplied together')
+    version = args.get('layoutVersion', 1)
+    require(type(version) is int and version in (1, 2), 'INPUT', 'Unsupported layout version')
+    required = {'raster', 'style', 'title', 'output'}
+    optional = {'layoutVersion', 'overlay', 'overlayLayer'}
+    if version == 2:
+        required.update({'widthMm', 'heightMm', 'dpi'})
+        optional = {'layoutVersion', 'subtitle', 'unit', 'rasterMode', 'qaRaster'}
+    require(required <= set(args) <= required | optional, 'INPUT', 'Unexpected or missing layout parameters')
+    if version == 1:
+        require(isinstance(args['title'], str) and 1 <= len(args['title']) <= 80 and args['title'] == args['title'].strip()
+                and all(32 <= ord(c) <= 126 for c in args['title']), 'INPUT', 'Title must be printable ASCII')
+        require(('overlay' in args) == ('overlayLayer' in args), 'OVERLAY', 'Supply overlay and overlayLayer together')
+        output = png_leaf(args['output'])
+    else:
+        try:
+            from thematic import page_size, draw_page
+            import numpy, PIL.ImageFont, fontTools.ttLib
+        except ImportError as error:
+            raise Refusal('BACKEND_UNAVAILABLE', 'Install NumPy, Pillow and fontTools for v2 layouts') from error
+        size = page_size(args)
+        output = relative(args['output'], '.png')
     with ExitStack() as stack:
         root = workspace(job['root'], job['trustedRoots'], stack)
-        raster_path = relative(args['raster'], '.tif'); style_path = relative(args['style'], '.json'); output = png_leaf(args['output'])
-        raster = Snapshot(root, raster_path, temp / 'raster.tif', limits['maxFileBytes']); style_snapshot = Snapshot(root, style_path, temp / 'style.json', limits['maxFileBytes'])
-        overlay = None
-        if 'overlay' in args:
-            overlay = Snapshot(root, relative(args['overlay'], '.gpkg'), temp / 'overlay.gpkg', limits['maxFileBytes'])
-        style = read_style(style_snapshot)
-        crs, dimensions = verify_raster(raster.destination)
-        if overlay is not None: verify_overlay(overlay.destination, args['overlayLayer'], crs)
-        png = temp / 'map.png'; layout = render(raster.destination, str(overlay.destination) if overlay else None, args.get('overlayLayer'), style, args['title'], png)
-        content = readback(png); sha = hashlib.sha256(content).hexdigest()
-        actual = workspace(job['root'], job['trustedRoots'], stack); require(os.path.samestat(os.fstat(root), os.fstat(actual)), 'OUTPUT_CHANGED', 'Workspace moved during rendering')
-        raster.verify(actual); style_snapshot.verify(actual)
-        if overlay is not None: overlay.verify(actual)
-        expected = publish(root, output, content, sha)
-        require(identity(os.stat(output, dir_fd=root, follow_symlinks=False)) == expected, 'OUTPUT_CHANGED', 'Published PNG changed')
-        return {'success': True, 'tool': TOOL, **job['context'], 'backend': {'name': 'PyQGIS', 'version': job['qgisVersion']},
-                'inputs': [raster.receipt, style_snapshot.receipt] + ([overlay.receipt] if overlay else []),
+        directory, leaf = parent(root, output, stack)
+        inputs = []
+
+        def snapshot(key, suffix):
+            path = relative(args[key], suffix)
+            require(path not in [entry.path for entry in inputs], 'INPUT', 'Use separate input files')
+            limit = limits['maxFileBytes']
+            if key == 'style' and version == 2:
+                limit = min(limit, 65536)
+            entry = Snapshot(root, path, temp / (key + suffix), limit)
+            inputs.append(entry)
+            return entry
+
+        raster = snapshot('raster', '.tif')
+        style = read_style(snapshot('style', '.json'))
+        require(style['schemaVersion'] == version, 'STYLE', 'Match layoutVersion to the style schemaVersion')
+        crs, dataset = verify_raster(raster.destination, version == 2)
+        dimensions = (dataset.RasterXSize, dataset.RasterYSize)
+        png = temp / 'map.png'
+        if version == 2:
+            qa = verify_raster(snapshot('qaRaster', '.tif').destination, True)[1] if 'qaRaster' in args else None
+            layout = draw_page(dataset, qa, crs, args, style, size, png)
+        else:
+            overlay = snapshot('overlay', '.gpkg') if 'overlay' in args else None
+            if overlay:
+                verify_overlay(overlay.destination, args['overlayLayer'], crs)
+            layout = render(raster.destination, str(overlay.destination) if overlay else None,
+                            args.get('overlayLayer'), style, args['title'], png)
+        budget = limits['maxOutputBytes']
+        require(0 < png.stat().st_size <= budget, 'OUTPUT_SIZE', 'PNG exceeds maxOutputBytes')
+        content = readback(png, layout)
+        sha = hashlib.sha256(content).hexdigest()
+        actual = workspace(job['root'], job['trustedRoots'], stack)
+        require(os.path.samestat(os.fstat(root), os.fstat(actual)), 'OUTPUT_CHANGED', 'Workspace moved during rendering')
+        for entry in inputs:
+            entry.verify(actual)
+        receipt = {'success': True, 'tool': TOOL, **job['context'], 'backend': {'name': 'PyQGIS', 'version': job['qgisVersion']},
+                'inputs': [entry.receipt for entry in inputs],
                 'output': {'path': output, 'sha256': sha, 'sizeBytes': len(content), 'mediaType': 'image/png'},
                 'qc': {'status': 'PASSED', 'readbackPassed': True, 'sourceMatch': True, 'rasterDimensions': list(dimensions)},
                 'map': layout, 'execution': {'state': 'completed'}}
+        require(len(content) <= budget and len(serialize(receipt)) <= budget,
+                'OUTPUT_SIZE', 'PNG or serialized receipt exceeds maxOutputBytes')
+
+        def checked_parent():
+            location = workspace(job['root'], job['trustedRoots'], stack)
+            current, _ = parent(location, output, stack)
+            require(os.path.samestat(os.fstat(directory), os.fstat(current)), 'OUTPUT_CHANGED', 'Output directory moved')
+            return current
+
+        expected = publish(directory, leaf, content, sha, checked_parent)
+        require(identity(os.stat(leaf, dir_fd=checked_parent(), follow_symlinks=False)) == expected, 'OUTPUT_CHANGED', 'Published PNG changed')
+        return receipt
+
+
+def serialize(receipt):
+    return (json.dumps(receipt, ensure_ascii=True, allow_nan=False, separators=(',', ':')) + '\n').encode('ascii')
 
 
 def run(job):
@@ -255,7 +312,7 @@ def read_job():
 
 
 def main():
-    print(json.dumps(worker_reply(read_job), ensure_ascii=True, allow_nan=False, separators=(',', ':')))
+    sys.stdout.buffer.write(serialize(worker_reply(read_job)))
 
 
 if __name__ == '__main__': main()

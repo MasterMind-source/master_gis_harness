@@ -1,0 +1,80 @@
+[
+  {
+    "name": "map.create_style",
+    "description": "Write a reusable v1 zonal or v2 thematic JSON style with explicit thresholds, colors and legend labels.",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "schemaVersion": {
+          "type": "integer",
+          "description": "Omit for v1. Use 2 for Unicode, white and left-closed classes.",
+          "enum": [
+            1,
+            2
+          ]
+        },
+        "classCodes": {
+          "type": "array",
+          "description": "v2 only. Unique integer raster codes (1–65535) in legend order. Defaults to 1 through N.",
+          "items": {
+            "type": "integer"
+          }
+        },
+        "upperBounds": {
+          "type": "array",
+          "description": "Increasing finite thresholds. Equality stays below in v1 (1–3 bounds) and goes above in v2 (1–7 bounds, final class ≥ last threshold).",
+          "items": {
+            "type": "number"
+          }
+        },
+        "classes": {
+          "type": "array",
+          "description": "One more class than thresholds. Distinct labels and #RRGGBB colors. v2 labels can include Chinese, units, area and percent.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "label": {
+                "type": "string"
+              },
+              "color": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "label",
+              "color"
+            ]
+          }
+        },
+        "noData": {
+          "type": "object",
+          "description": "NoData swatch. Use white for blank v2 background.",
+          "additionalProperties": false,
+          "properties": {
+            "label": {
+              "type": "string"
+            },
+            "color": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "label",
+            "color"
+          ]
+        },
+        "output": {
+          "type": "string",
+          "description": "New .json file. v1 uses an ASCII filename at workspace root. v2 accepts Unicode paths under existing workspace directories."
+        }
+      },
+      "required": [
+        "upperBounds",
+        "classes",
+        "noData",
+        "output"
+      ]
+    }
+  }
+]
