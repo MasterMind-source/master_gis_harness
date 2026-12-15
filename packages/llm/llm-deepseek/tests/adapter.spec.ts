@@ -13,6 +13,7 @@ import AgentRegistry from '@deepseek-ai/dsh-agent'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import AgentLoop from '@deepseek-ai/dsh-agent-loop'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
+import { defineContentToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import ToolRuntime from '@deepseek-ai/dsh-tools'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import { AttachmentId } from '@deepseek-ai/dsh-attachment'
@@ -25,11 +26,12 @@ import LocalCredentials from '@deepseek-ai/dsh-credentials-local'
 import { profileComposition } from '../../../settings/settings/tests/profile-composition.ts'
 import SessionStore, { SessionId } from '@deepseek-ai/dsh-session'
 import { DeepSeekAdapter } from '../src/adapter.ts'
+import { ToolNames } from '../src/tool-names.ts'
 import { object } from '../src/replay.ts'
 import { DeepSeekFileStore } from '../src/file-store.ts'
 import * as Messages from '@deepseek-ai/dsh-llm-deepseek-api-key'
 import * as AccountProvider from '@deepseek-ai/dsh-llm-deepseek-account'
-import { adapter, assemble, chunks, MODEL, options, prepareExtensions, server, sse, textEvents, user, sourceModuleLoader } from './helpers.ts'
+import { adapter, assemble, chunks, end, MODEL, options, prepareExtensions, server, sse, start, textEvents, user, sourceModuleLoader } from './helpers.ts'
 
 const cleanup: (() => Promise<unknown>)[] = []
 afterEach(async () => {
@@ -62,6 +64,13 @@ declare module '@deepseek-ai/dsh-llm' {
   interface MessageSourceMap {
     'saved-notice': { kind: 'saved-notice' }
   }
+}
+
+function toolResponse(name: string) {
+  return sse([start,
+    { type: 'content_block_start', index: 0, content_block: { type: 'tool_use', id: 'gis.call', name, input: {} } },
+    { type: 'content_block_stop', index: 0 }, ...end('tool_use'),
+  ])
 }
 
 describe('direct Messages HTTP', () => {
@@ -124,6 +133,35 @@ describe('direct Messages HTTP', () => {
     })
     await assemble(llm.stream(options({ tools })))
     expect(http.requests[1]?.headers).not.toHaveProperty('anthropic-beta')
+  })
+
+  it('isolates concurrent activations and rebuilds the wire mapping after an interrupted stream', async () => {
+    const name = 'raster.clip_by_polygon'
+    const tool = { name, description: '', parameters: {} }
+    const wire = new ToolNames([tool], []).encode(name)
+    const http = await endpoint((response, count) => response.end(count === 1 ? sse([start]) : toolResponse(wire)))
+    const bodies: unknown[] = []
+    const llm = adapter({ baseURL: http.url }, { prepareExtensions: async ({ body }) => {
+      bodies.push(body)
+      return prepareExtensions()
+    } })
+    const add = createDeveloperMessage({ source: { kind: 'tool-registry' }, content: [{ type: 'tool-addition', toolName: name }] })
+    const remove = createDeveloperMessage({ source: { kind: 'tool-registry' }, content: [{ type: 'tool-removal', toolName: name }] })
+    const deferred = { ...tool, deferLoading: true as const }
+    const active = options({ tools: [deferred], messages: [user(), add, remove, add] })
+    await expect(chunks(llm.stream(active))).rejects.toMatchObject({ code: 'STREAM_CLOSED' })
+    await Promise.all([
+      expect(assemble(llm.stream(active))).resolves.toMatchObject({ message: { content: [{ name }] } }),
+      ...[options({ tools: [tool], messages: [user(), remove] }), options({ tools: [deferred] }), options()].map(async request =>
+        expect(llm.stream(request)[Symbol.asyncIterator]().next()).rejects.toMatchObject({ code: 'MALFORMED_RESPONSE' })),
+    ])
+    expect(http.requests).toHaveLength(5)
+    expect(bodies.filter(body => JSON.stringify(body) === JSON.stringify(http.requests[0]!.body))).toHaveLength(2)
+    expect(http.requests[0]).toMatchObject({
+      headers: { 'anthropic-beta': 'mid-conversation-tool-changes-2026-07-01' },
+      body: { tools: [{ name: wire }], messages: [{ role: 'user' }, ...['tool_addition', 'tool_removal', 'tool_addition'].map(type =>
+        ({ role: 'system', content: [{ type, tool: { name: wire } }] }))] },
+    })
   })
 
   it('uses the Messages endpoint, authentication, attribution and final usage', async () => {
@@ -331,6 +369,31 @@ describe('Cordis provider composition', () => {
     await profileComposition(ctx, home, join(home, 'cordis.yml'))
     return { ctx, http }
   }
+
+  it('keeps canonical names in the registry, Session events and tool receipt through a second request', async () => {
+    const name = 'gis_io_convert.batch'
+    const wire = new ToolNames([{ name, description: '', parameters: {} }], []).encode(name)
+    const { ctx, http } = await boot((response, count) => response.end(count === 1 ? toolResponse(wire) : sse(textEvents)))
+    ctx.effect(() => ctx.tools.register(defineContentToolFixture({
+      name, description: 'Convert a file', parameters: {},
+      async execute(_args, exec) {
+        const receipt = { tool: exec.name, schemaVersion: '1', success: true }
+        return [{ type: 'text', text: JSON.stringify(receipt) }]
+      },
+    })))
+    const agent = await ctx.agentLoop.create(SessionId('gis-receipt'), { provider: 'deepseek-official', model: MODEL })
+    await send(agent, 'convert')
+    const events = agent.session.snapshotEvents()
+    expect(events.find(event => event.type === 'tool/call')?.data).toMatchObject({ name, callId: 'gis.call' })
+    const receipt = JSON.stringify({ tool: name, schemaVersion: '1', success: true })
+    expect(events.find(event => event.type === 'tool/result')?.data.message.content).toEqual([{ type: 'text', text: receipt }])
+    expect(JSON.stringify(events)).not.toContain('dshx_')
+    expect(http.requests[0]?.body.tools).toContainEqual(expect.objectContaining({ name: wire }))
+    expect(http.requests[1]?.body.messages).toMatchObject([
+      { role: 'user' }, { role: 'assistant', content: [{ type: 'tool_use', name: wire, id: 'gis.call' }] },
+      { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'gis.call', content: [{ text: receipt }] }] },
+    ])
+  })
 
   it.each(['deepseek-account', 'deepseek-official'].flatMap(provider => [
     { provider, body: JSON.stringify({ error: { type: 'authentication_error', message: 'API key is invalid' } }) },

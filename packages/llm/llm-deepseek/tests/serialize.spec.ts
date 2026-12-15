@@ -72,6 +72,34 @@ describe('Messages request conversion', () => {
     }
   })
 
+  it('uses the same wire name in declarations, updates and signed history without rewriting call ids', () => {
+    const name = 'io.convert'
+    const id = ToolCallId('call.io.convert')
+    const message = createAssistantMessage({
+      source: { provider: 'deepseek-official', model: MODEL, replayState: replayState(MODEL, [
+        { type: 'reasoning', signature: 'opaque' }, { type: 'tool-call' },
+      ]) },
+      content: [{ type: 'reasoning', text: 'plan' }, { type: 'tool-call', name, id, arguments: '{}' }],
+    })
+    const update = (type: 'tool-addition' | 'tool-removal') =>
+      createDeveloperMessage({ source: { kind: 'tool-registry' }, content: [{ type, toolName: name }] })
+    const messages = [user(), update('tool-addition'), message, result(id), update('tool-removal')]
+    const tools = [{ name, description: '', parameters: {}, deferLoading: true as const }]
+    const saved = JSON.stringify({ messages, tools })
+    const request = body(messages, { tools })
+    const wire = request.tools?.[0]?.name
+    expect(wire).toMatch(/^dshx_io_convert_[a-f0-9]{32}$/u)
+    expect(request.messages).toMatchObject([
+      { role: 'user' },
+      { role: 'system', content: [{ type: 'tool_addition', tool: { name: wire } }] },
+      { role: 'assistant', content: [{ type: 'thinking', signature: 'opaque' }, { type: 'tool_use', name: wire, id }] },
+      { role: 'user', content: [{ type: 'tool_result', tool_use_id: id }] },
+      { role: 'system', content: [{ type: 'tool_removal', tool: { name: wire } }] },
+    ])
+    expect(body([message, result(id)]).messages[0]?.content).toEqual(request.messages[2]?.content)
+    expect(JSON.stringify({ messages, tools })).toBe(saved)
+  })
+
   it('declares deferred tools with defer_loading and leaves others unmarked', () => {
     const tools = [{ name: 'search', description: 'Search', parameters: {}, deferLoading: true as const }, { name: 'fetch', description: 'Fetch', parameters: {} }]
     expect(body([user()], { tools }).tools).toEqual([

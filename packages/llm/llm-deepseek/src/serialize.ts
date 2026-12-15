@@ -5,6 +5,7 @@ import type { ContentBlock, GenerateOptions, ImageAttachmentAccessResolver, Mess
 import type { ImageAttachmentRef, RequestImageAttachment } from '@deepseek-ai/dsh-attachment'
 import type { DeepSeekConnectionOptions as Connection } from './types.ts'
 import type { DeepSeekFileId } from './file-id.ts'
+import { ToolNames } from './tool-names.ts'
 import { readReplay } from './replay.ts'
 import type { WireBlock, WireInput, WireMessage, WireRequest } from './wire-types.ts'
 
@@ -23,7 +24,7 @@ function toolInput(raw: string): Record<string, unknown> {
     : {}
 }
 
-function assistant(message: Message, model: string, onReplayDegrade?: (reason: string) => void): WireBlock[] {
+function assistant(message: Message, model: string, names: ToolNames, onReplayDegrade?: (reason: string) => void): WireBlock[] {
   const replay = readReplay(message, model, onReplayDegrade)
   return message.content.flatMap((block, index): WireBlock | WireBlock[] => {
     switch (block.type) {
@@ -32,7 +33,7 @@ function assistant(message: Message, model: string, onReplayDegrade?: (reason: s
         type: 'thinking', thinking: block.text,
         ...replay?.[index]?.signature === undefined ? {} : { signature: replay[index].signature },
       }
-      case 'tool-call': return { type: 'tool_use', id: block.id, name: block.name, input: toolInput(block.arguments) }
+      case 'tool-call': return { type: 'tool_use', id: block.id, name: names.encode(block.name), input: toolInput(block.arguments) }
       default: return unsupported(`assistant content ${block.type}`)
     }
   })
@@ -52,6 +53,7 @@ function assistant(message: Message, model: string, onReplayDegrade?: (reason: s
  * @param access - execution-world paths for image descriptions.
  * @param onReplayDegrade - diagnostic for discarded native replay metadata.
  * @param fileIds - resolved Files references; omission selects inline image bytes.
+ * @param names - request mapping shared across Files attempts. Standalone serialization builds it from the supplied history.
  * @returns the Messages API JSON body.
  */
 export function serialize(
@@ -59,6 +61,7 @@ export function serialize(
   images: ReadonlyMap<ImageAttachmentRef['attachmentId'], RequestImageAttachment>, access: ImageAttachmentAccessResolver,
   onReplayDegrade?: (reason: string) => void,
   fileIds?: ReadonlyMap<ImageAttachmentRef['attachmentId'], DeepSeekFileId>,
+  names = new ToolNames(options.tools, history),
 ): WireRequest {
   const model = connection.models.find(entry => entry.id === options.model)
   const inHistory = model?.systemPromptUpdate === 'in-history'
@@ -92,8 +95,8 @@ export function serialize(
       const content = message.content.flatMap((block): WireBlock[] => {
         switch (block.type) {
           case 'text': return block.text.length === 0 ? [] : [{ type: 'text', text: block.text }]
-          case 'tool-addition': return [{ type: 'tool_addition', tool: { type: 'tool_reference', name: block.toolName } }]
-          case 'tool-removal': return [{ type: 'tool_removal', tool: { type: 'tool_reference', name: block.toolName } }]
+          case 'tool-addition': return [{ type: 'tool_addition', tool: { type: 'tool_reference', name: names.encode(block.toolName) } }]
+          case 'tool-removal': return [{ type: 'tool_removal', tool: { type: 'tool_reference', name: names.encode(block.toolName) } }]
           default: return unsupported(`developer content ${block.type}`)
         }
       })
@@ -116,7 +119,7 @@ export function serialize(
       continue
     }
     const content: WireBlock[] = message.role === 'assistant'
-      ? assistant(message, options.model, onReplayDegrade)
+      ? assistant(message, options.model, names, onReplayDegrade)
       : message.role === 'tool'
         ? [{ type: 'tool_result', tool_use_id: message.toolCallId, content: input(message.content), ...message.isError === undefined ? {} : { is_error: message.isError } }]
         : message.content.flatMap((block): WireBlock[] => input([block]))
@@ -159,7 +162,7 @@ export function serialize(
     ...options.stop === undefined ? {} : { stop_sequences: options.stop },
     ...options.tools === undefined ? {} : {
       tools: options.tools.map(tool => ({
-        name: tool.name,
+        name: names.encode(tool.name),
         description: tool.description,
         input_schema: tool.parameters,
         ...tool.deferLoading === true ? { defer_loading: true as const } : {},

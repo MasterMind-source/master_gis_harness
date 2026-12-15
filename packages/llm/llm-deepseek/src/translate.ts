@@ -3,6 +3,7 @@
 import { LlmError, ToolCallId } from '@deepseek-ai/dsh-llm'
 import type { ContentBlock, FinishReason, StreamChunk, TokenUsage } from '@deepseek-ai/dsh-llm'
 import { object, replayState } from './replay.ts'
+import type { ToolNames } from './tool-names.ts'
 import type { ReplayBlock } from './replay.ts'
 
 interface Block {
@@ -42,7 +43,7 @@ function updateUsage(usage: TokenUsage, raw: unknown): void {
   }
 }
 
-function startBlock(event: Record<string, unknown>, index: number): Block {
+function startBlock(event: Record<string, unknown>, index: number, names: ToolNames): Block {
   const native = object(event.content_block)
   let content: Block['content']
   let replay: ReplayBlock
@@ -52,11 +53,13 @@ function startBlock(event: Record<string, unknown>, index: number): Block {
       content = { type: 'reasoning', text: string(native.thinking) }
       replay = { type: 'reasoning', ...native.signature === undefined ? {} : { signature: string(native.signature) } }
       break
-    case 'tool_use':
-      content = { type: 'tool-call', id: ToolCallId(string(native.id)), name: string(native.name), arguments: JSON.stringify(object(native.input)) }
-      if (!content.id || !content.name) return malformed('empty tool identity')
+    case 'tool_use': {
+      const name = names.decode(string(native.name))
+      content = { type: 'tool-call', id: ToolCallId(string(native.id)), name, arguments: JSON.stringify(object(native.input)) }
+      if (!content.id || !name) return malformed('empty tool identity')
       replay = { type: 'tool-call' }
       break
+    }
     default: throw new LlmError(`DeepSeek Messages does not support response block ${String(native.type)}`, 'UNSUPPORTED_CONTENT')
   }
   return { index, content, replay, closed: false, json: '' }
@@ -99,9 +102,12 @@ function stopReason(raw: unknown): FinishReason {
 /** Translate decoded SSE data into the Harness stream protocol.
  * @param events - framed, decoded provider events in arrival order.
  * @param model - requested model id stored in durable replay state.
+ * @param names - request mapping that admits only active tool calls before the first chunk.
  * @returns blocks, one final usage value, and exactly one terminal finish.
  */
-export async function* translate(events: AsyncIterable<Record<string, unknown>>, model: string): AsyncGenerator<StreamChunk> {
+export async function* translate(
+  events: AsyncIterable<Record<string, unknown>>, model: string, names: ToolNames,
+): AsyncGenerator<StreamChunk> {
   const blocks = new Map<number, Block>()
   const usage: TokenUsage = { inputTokens: 0, outputTokens: 0 }
   let started = false
@@ -121,7 +127,7 @@ export async function* translate(events: AsyncIterable<Record<string, unknown>>,
     if (event.type === 'content_block_start') {
       const wireIndex = indexOf(event)
       if (blocks.has(wireIndex) || reason !== undefined) return malformed('block starts after settlement or repeats an index')
-      const block = startBlock(event, blocks.size)
+      const block = startBlock(event, blocks.size, names)
       blocks.set(wireIndex, block)
       yield { type: 'block-start', index: block.index, blockType: block.content.type }
       if (block.content.type === 'text' || block.content.type === 'reasoning') {

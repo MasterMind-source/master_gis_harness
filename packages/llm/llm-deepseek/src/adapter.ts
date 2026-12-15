@@ -11,6 +11,7 @@ import { MESSAGES_FILES_BETA, MESSAGES_TOOL_CHANGES_BETA, messagesApiRoot } from
 import { FileResolutionFailure, RequestFiles } from './request-files.ts'
 import { prepareRequestExtensions } from './request-extensions.ts'
 import { imagePricing, inlineImages, prepareFileIds, prepareImages } from './images.ts'
+import { ToolNames } from './tool-names.ts'
 import { serialize } from './serialize.ts'
 import { parseSse } from './sse.ts'
 import { translate } from './translate.ts'
@@ -92,6 +93,7 @@ export class DeepSeekAdapter<C extends Connection = Connection> extends LlmAdapt
     options: GenerateOptions<string>, connection: C, signal: AbortSignal, activity: () => void,
   ): AsyncGenerator<StreamChunk> {
     signal.throwIfAborted()
+    const names = new ToolNames(options.tools, options.messages)
     const { messages, versions } = await prepareImages(
       options.messages, connection, options.model, this.dependencies.resolveAttachments?.(), this.imageAccess, signal,
     )
@@ -118,7 +120,7 @@ export class DeepSeekAdapter<C extends Connection = Connection> extends LlmAdapt
         const history = inline ? inlineImages(messages, versions, connection) : messages
         const body = serialize(options, connection, history, versions, this.imageAccess, (reason) => {
           this.dependencies.onReplayDegrade?.({ provider: options.provider, model: options.model, reason })
-        }, fileIds)
+        }, fileIds, names)
         const requestIdentity: Omit<DeepSeekLlmApiExtensionRequest, 'body'> = {
           signal,
           ...options.sessionId === undefined ? {} : { sessionId: String(options.sessionId) },
@@ -166,7 +168,7 @@ export class DeepSeekAdapter<C extends Connection = Connection> extends LlmAdapt
         }
         await extensions.accept()
         if (response.body === null) throw new LlmError('DeepSeek Messages returned no response body', 'EMPTY_RESPONSE')
-        yield* translate(parseSse(response.body, activity), options.model)
+        yield* translate(parseSse(response.body, activity), options.model, names)
         return
       }
     } catch (error) {

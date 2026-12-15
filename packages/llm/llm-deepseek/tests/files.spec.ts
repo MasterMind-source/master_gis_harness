@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { AttachmentId, ImageVariantId } from '@deepseek-ai/dsh-attachment'
 import type { ImageAttachmentRef, RequestImageAttachment } from '@deepseek-ai/dsh-attachment'
 import { createAssistantMessage, createToolResultMessage, LlmError, ToolCallId } from '@deepseek-ai/dsh-llm'
+import { ToolNames } from '../src/tool-names.ts'
 import { DeepSeekFileId } from '../src/file-id.ts'
 import { DeepSeekFileStore } from '../src/file-store.ts'
 import { resolveAdapterOptions } from '../src/config.ts'
@@ -66,6 +67,37 @@ describe('Messages Files requests', () => {
       { type: 'text' }, { type: 'image', source: { type: 'file', file_id: 'file-a' } },
     ] })
     expect(body(init)).not.toContain('base64')
+  })
+
+  it('fails duplicate declarations before image upload or extension preparation', async () => {
+    const h = harness()
+    const tool = { name: 'io.convert', parameters: {}, description: '' }
+    await expect(chunks(h.adapter.stream({ ...request(), tools: [tool, tool] }))).rejects.toMatchObject({ code: 'INVALID_REQUEST' })
+    expect(h.ensureUploaded).not.toHaveBeenCalled()
+    expect(h.prepare).not.toHaveBeenCalled()
+  })
+
+  it.each([false, true])('reuses the same mapping after stale Files rejection, inline fallback=%s', async (fallback) => {
+    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValueOnce(rejected('file-a expired')).mockResolvedValueOnce(success())
+    vi.stubGlobal('fetch', fetchImpl)
+    const h = harness()
+    if (fallback) h.invalidate.mockImplementationOnce(async () => {
+      h.ensureUploaded.mockRejectedValueOnce(new Error('offline'))
+    })
+    const tools = [{ name: 'io.convert', parameters: {}, description: '' }]
+    const wire = new ToolNames(tools, []).encode(tools[0]!.name)
+    const encode = vi.spyOn(ToolNames.prototype, 'encode')
+    try {
+      await chunks(h.adapter.stream({ ...request(), tools }))
+      expect(encode.mock.contexts).toHaveLength(2)
+      expect(encode.mock.contexts[1]).toBe(encode.mock.contexts[0])
+    } finally {
+      encode.mockRestore()
+    }
+    const attempts = fetchImpl.mock.calls.map(([, init]) => body(init))
+    for (const payload of attempts) expect(payload).toContain(JSON.stringify(wire))
+    expect(attempts[0]).toContain('file_id')
+    expect(attempts[1]).toContain(fallback ? 'base64' : 'file_id')
   })
 
   it('invalidates the named stale id once and prepares extensions for each HTTP attempt', async () => {

@@ -84,6 +84,10 @@ kind: "package-reference"
 
 Messages 以内容块发送文本、思考、工具调用和工具结果，以 `output_config.effort` 发送推理强度，并以 Files 引用或内联 base64 发送图片。声明 `systemPromptUpdate: in-history` 的模型保留初始顶层 system，在对应 user/tool-result 轮次之后发送新的 system 快照；未声明能力时，使用最新快照作为顶层 system。回放元数据保留模型与思考签名。无效的回放元数据产生警告并省略签名，不丢弃文本或工具历史。 模型条目可声明 `toolUpdate: addition-only` 或 `in-history`；默认 `deepseek-flash` 条目声明 `addition-only`。投影后的 developer 工具更新转换为 system 角色的 `tool_addition` 和 `tool_removal` 块，引用已声明名称，延迟声明携带 `defer_loading`。包含这些块的请求发送 `mid-conversation-tool-changes-2026-07-01` beta 请求头。 Messages 会省略 assistant 的空文本块，并跳过转换后没有内容的 assistant 消息，包括其他协议保存的历史。已存储的 Session 内容保持原样。
 
+适配器自动为工具声明、历史记录和 Files 重试使用一致的协议名称。匹配 `^[A-Za-z0-9_-]{1,64}$` 且不以 `dshx_` 开头的名称原样保留。其余名称由该前缀、最多 26 个 ASCII 提示字符、下划线和完整原名的 SHA-256 摘要前 32 位十六进制数字组成。64 字符上限是本地兼容策略。pi-ai 的 `toolNameEncoding` 设置不适用于此适配器。
+
+声明重复或名称冲突会在上传前触发 `INVALID_REQUEST`。初始仅启用未延迟加载的工具，再按投影后的 developer 消息顺序添加或移除工具。响应中的工具名未知或未启用时，适配器在工具块开始前以 `MALFORMED_RESPONSE` 拒绝调用。流式片段和 Session 历史保留工具原名和原始调用 ID。
+
 ### 账号凭据
 
 `deepseek-official` 仅解析配置的 API Key 引用。`deepseek-account` 仅解析[账号提供者](../../credentials/deepseek-account-platform/README.zh.md)保存的授权，其允许的 `inferenceOrigin` 默认为 `https://api.deepseek.com`。两条路由均不回退到另一凭证。退出登录删除账号授权，保留 API Key。

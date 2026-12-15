@@ -1,13 +1,23 @@
 /** Protocol invariants at JSON/SSE boundaries, including partial and failed responses. */
 import { describe, expect, it } from 'vitest'
+import { ToolNames } from '../src/tool-names.ts'
 import { translate } from '../src/translate.ts'
 import { parseSse } from '../src/sse.ts'
 import { providerError } from '../src/transport.ts'
 import { assemble, chunks, end, events, MODEL, sse, start, textEvents } from './helpers.ts'
 
+const readNames = new ToolNames([{ name: 'read', description: '', parameters: {} }], [])
+
 describe('Messages stream', () => {
+  it.each(['unknown', 'dshx_read', 'dshx_forged_' + '0'.repeat(32)])('refuses %s before block-start', async (name) => {
+    const stream = translate(events([start,
+      { type: 'content_block_start', index: 0, content_block: { type: 'tool_use', id: 'call', name, input: {} } },
+    ]), MODEL, readNames)
+    await expect(stream.next()).rejects.toMatchObject({ code: 'MALFORMED_RESPONSE' })
+  })
+
   it('streams text already present in the starting block', async () => {
-    const result = await chunks(translate(events([start, { ...textEvents[1], content_block: { type: 'text', text: 'initial' } }, textEvents[3]!, ...end()]), MODEL))
+    const result = await chunks(translate(events([start, { ...textEvents[1], content_block: { type: 'text', text: 'initial' } }, textEvents[3]!, ...end()]), MODEL, readNames))
     expect(result).toContainEqual({ type: 'text-delta', index: 0, text: 'initial' })
     expect(providerError({ error: { code: 'insufficient_balance' } }, 400)).toMatchObject({ code: 'QUOTA' })
   })
@@ -27,7 +37,7 @@ describe('Messages stream', () => {
       { type: 'message_delta', delta: {}, usage: { output_tokens: 3 } },
       ...end('tool_use'),
     ]
-    const result = await assemble(translate(events(values), MODEL))
+    const result = await assemble(translate(events(values), MODEL, readNames))
     expect(result.message.content).toEqual([{ type: 'reasoning', text: 'first thought' }, { type: 'tool-call', id: 'call_1', name: 'read', arguments: '{"path": "a"}' }])
     expect(result.output.at(-2)).toEqual({ type: 'usage', usage: { inputTokens: 12, outputTokens: 5, cacheReadTokens: 30, cacheWriteTokens: 7, totalTokens: 54 } })
     expect(result.output.at(-1)).toMatchObject({ type: 'finish', reason: { kind: 'tool-calls' }, replayState: { blocks: [{ type: 'reasoning', signature: 'signature' }, { type: 'tool-call' }] } })
@@ -35,14 +45,14 @@ describe('Messages stream', () => {
   })
 
   it.each(['end_turn', 'stop_sequence'])('maps %s and ignores forward-compatible envelope events', async (reason) => {
-    const result = await chunks(translate(events([start, { type: 'future_event' }, ...textEvents.slice(1, 4), ...end(reason)]), MODEL))
+    const result = await chunks(translate(events([start, { type: 'future_event' }, ...textEvents.slice(1, 4), ...end(reason)]), MODEL, readNames))
     expect(result.at(-1)).toMatchObject({ reason: { kind: 'stop' } })
   })
 
   it.each([{}, { key: 'initial' }])('preserves initial tool input %j without JSON deltas', async (input) => {
     const result = await assemble(translate(events([start,
       { type: 'content_block_start', index: 0, content_block: { type: 'tool_use', id: 'a', name: 'read', input } },
-      { type: 'content_block_stop', index: 0 }, ...end('tool_use')]), MODEL))
+      { type: 'content_block_stop', index: 0 }, ...end('tool_use')]), MODEL, readNames))
     expect(result.message.content[0]).toMatchObject({ arguments: JSON.stringify(input) })
   })
 
@@ -53,7 +63,7 @@ describe('Messages stream', () => {
       { type: 'content_block_stop', index: 0 },
       { type: 'content_block_start', index: 1, content_block: { type: 'tool_use', id: 'a', name: 'read', input: {} } },
       { type: 'content_block_delta', index: 1, delta: { type: 'input_json_delta', partial_json: '{' } },
-      { type: 'content_block_stop', index: 1 }, ...end('max_tokens')]), MODEL))
+      { type: 'content_block_stop', index: 1 }, ...end('max_tokens')]), MODEL, readNames))
     expect(result.message.content).toEqual([{ type: 'reasoning', text: '' }])
     expect(result.message.source.replayState).toMatchObject({ blocks: [{ type: 'reasoning', signature: 'opaque' }] })
   })
@@ -75,25 +85,25 @@ describe('Messages stream', () => {
     [start, { type: 'content_block_start', index: 0, content_block: { type: 'tool_use', id: '', name: 'read', input: {} } }],
     [start, { type: 'content_block_start', index: 0, content_block: { type: 'tool_use', id: 'x', name: 'read', input: [] } }],
   ])('rejects malformed event ordering or fields %#', async (...values) => {
-    await expect(chunks(translate(events(values as Record<string, unknown>[]), MODEL))).rejects.toMatchObject({ code: 'MALFORMED_RESPONSE' })
+    await expect(chunks(translate(events(values as Record<string, unknown>[]), MODEL, readNames))).rejects.toMatchObject({ code: 'MALFORMED_RESPONSE' })
   })
 
   it.each(['{', '[]'])('refuses completed non-object tool JSON %s without repairing it', async (partial_json) => {
     await expect(chunks(translate(events([start,
       { type: 'content_block_start', index: 0, content_block: { type: 'tool_use', id: 'a', name: 'read', input: {} } },
       { type: 'content_block_delta', index: 0, delta: { type: 'input_json_delta', partial_json } },
-      { type: 'content_block_stop', index: 0 }, ...end('tool_use')]), MODEL))).rejects.toMatchObject({ code: 'MALFORMED_RESPONSE' })
+      { type: 'content_block_stop', index: 0 }, ...end('tool_use')]), MODEL, readNames))).rejects.toMatchObject({ code: 'MALFORMED_RESPONSE' })
   })
 
   it('refuses unsupported response content, empty responses and premature EOF', async () => {
-    await expect(chunks(translate(events([start, { type: 'content_block_start', index: 0, content_block: { type: 'redacted_thinking', data: 'x' } }]), MODEL))).rejects.toMatchObject({ code: 'UNSUPPORTED_CONTENT' })
-    await expect(chunks(translate(events([start, ...end()]), MODEL))).rejects.toMatchObject({ code: 'EMPTY_RESPONSE' })
-    await expect(chunks(translate(events(textEvents.slice(0, -1)), MODEL))).rejects.toMatchObject({ code: 'STREAM_CLOSED' })
+    await expect(chunks(translate(events([start, { type: 'content_block_start', index: 0, content_block: { type: 'redacted_thinking', data: 'x' } }]), MODEL, readNames))).rejects.toMatchObject({ code: 'UNSUPPORTED_CONTENT' })
+    await expect(chunks(translate(events([start, ...end()]), MODEL, readNames))).rejects.toMatchObject({ code: 'EMPTY_RESPONSE' })
+    await expect(chunks(translate(events(textEvents.slice(0, -1)), MODEL, readNames))).rejects.toMatchObject({ code: 'STREAM_CLOSED' })
   })
 })
 
 describe('SSE framing and provider failures', () => {
-  async function read(text: string, bytewise = false) {
+  async function read(text: string, bytewise = false, names = readNames) {
     const bytes = new TextEncoder().encode(text)
     let offset = 0
     const body = new ReadableStream<Uint8Array<ArrayBuffer>>({ pull(controller) {
@@ -102,9 +112,32 @@ describe('SSE framing and provider failures', () => {
       controller.enqueue(bytes.slice(offset, end)); offset = end
     } })
     let activity = 0
-    const result = await chunks(translate(parseSse(body, () => { activity++ }), MODEL))
+    const result = await chunks(translate(parseSse(body, () => { activity++ }), MODEL, names))
     return { result, activity }
   }
+  it('decodes both tool starts before emitting bytewise SSE with split JSON and signed thinking', async () => {
+    const tools = ['raster.clip_by_polygon', 'io.convert'].map(name => ({ name, parameters: {}, description: '' }))
+    const names = new ToolNames(tools, [])
+    const { result } = await read(sse([start,
+      { type: 'content_block_start', index: 5, content_block: { type: 'thinking', thinking: 'plan', signature: 'signed' } },
+      { type: 'content_block_stop', index: 5 },
+      ...tools.flatMap(({ name }, index) => [
+        { type: 'content_block_start', index, content_block: { type: 'tool_use', id: 'call.' + String(index), name: names.encode(name), input: {} } },
+        ...['{"path":', '"图"}'].map(partial_json => ({ type: 'content_block_delta', index, delta: { type: 'input_json_delta', partial_json } })),
+        { type: 'content_block_stop', index },
+      ]), ...end('tool_use'),
+    ]), true, names)
+    for (const [index, { name }] of tools.entries()) {
+      const id = 'call.' + String(index)
+      expect(result).toContainEqual({ type: 'tool-call-delta', index: index + 1, id, name, argumentsDelta: '' })
+      expect(result).toContainEqual({ type: 'block-end', index: index + 1, block: { type: 'tool-call', id, name, arguments: '{"path":"图"}' } })
+    }
+    expect(result.at(-1)).toMatchObject({ replayState: {
+      response: { kind: 'deepseek-messages', model: MODEL, version: 1 },
+      blocks: [{ type: 'reasoning', signature: 'signed' }, { type: 'tool-call' }, { type: 'tool-call' }],
+    } })
+    expect(JSON.stringify(result)).not.toContain('dshx_')
+  })
   it('frames UTF-8 split at every byte and counts comments and ping as transport activity', async () => {
     const result = await read(`\uFEFF: heartbeat\r\n\r\n${sse([{ type: 'ping' }, ...textEvents]).replaceAll('\n', '\r\n')}`, true)
     expect(result.result).toContainEqual({ type: 'text-delta', index: 0, text: 'Hello 世界' })
