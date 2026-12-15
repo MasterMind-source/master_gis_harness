@@ -3,14 +3,14 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/gis/io-convert/README.md
 /:
-  en: 38fc876845c304e9
-  zh: 09532646c34fdf72
+  en: 3ed56382f8eab435
+  zh: 82d243fdca288b8a
 /deepseek-ai-dsh-gis-io-convert:
   en: 55c9e2a98767148f
   zh: 17e6513c94b97e41
 /deepseek-ai-dsh-gis-io-convert/summary:
-  en: 6b40c96eb86c99fe
-  zh: 4a3f22a8fffc5f0a
+  en: 23279bb1bf5d13c3
+  zh: 1cacb66f4fd887e7
 /deepseek-ai-dsh-gis-io-convert/table-of-contents:
   en: d152484eb41ac6b4
   zh: d063aa34b4dbc79a
@@ -21,14 +21,14 @@
   en: de927c846e6fa9ff
   zh: fb679442311dcb73
 /deepseek-ai-dsh-gis-io-convert/use-this-package/minimal-configuration:
-  en: 1cc4df819312b3c6
-  zh: 5603795524e2ed85
+  en: 166073293b31e542
+  zh: 33eb189e392b69db
 /deepseek-ai-dsh-gis-io-convert/use-this-package/runtime-deployment:
   en: 78df2a9109a5c798
   zh: 4cfbe25ab303a55f
 /deepseek-ai-dsh-gis-io-convert/use-this-package/supported-conversions:
-  en: cecc2d8cd692ba1e
-  zh: 7a2f6b27394ca8df
+  en: b475f7266469ea41
+  zh: 109261c2cae854cd
 /deepseek-ai-dsh-gis-io-convert/understand-the-implementation:
   en: 6d56ead6d233a66c
   zh: c5ee7a29c3823f6a
@@ -42,8 +42,8 @@
   en: 0249f47bf14d5fe0
   zh: eea69cd4bf43ddd4
 /deepseek-ai-dsh-gis-io-convert/model-experience/fixed-profile-batch-conversion/what-the-model-sees:
-  en: 409cb5be975108cf
-  zh: 85ca037bb8e2757f
+  en: 461fe46aef2f2aeb
+  zh: 4022894ecc258f8e
 /deepseek-ai-dsh-gis-io-convert/model-experience/fixed-profile-batch-conversion/token-effect:
   en: 96ed0e560e400f60
   zh: 3abca58f352f3cb0
@@ -51,8 +51,8 @@
   en: 052b0b14c40a6fd8
   zh: b1034cdd84525a44
 /deepseek-ai-dsh-gis-io-convert/known-limitations-and-deferred-work:
-  en: d2b1725ba1f861ea
-  zh: ed6ed99c098ef81a
+  en: d29259b60d91c107
+  zh: 2352c526dcf0c089
 /deepseek-ai-dsh-gis-io-convert/known-limitations-and-deferred-work/dev-note:
-  en: 44842f8e2d136afa
-  zh: 346af5ca1a3d60ae
+  en: 8e957fad2e1d3a50
+  zh: 4e1d74be37664635

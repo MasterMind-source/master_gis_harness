@@ -16,6 +16,7 @@ def main():
     parser.add_argument('--host', type=Path, required=True)
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--production-tooling', type=Path, help='Private tsdown installation; defaults to the isolated host')
+    parser.add_argument('--offline-modules', type=Path, help='Preinstalled external dependencies for the private host')
     args = parser.parse_args()
     root = Path(__file__).resolve().parents[3]
     host, output = args.host.resolve(), args.output.resolve()
@@ -25,7 +26,7 @@ def main():
     for path in list(root.glob('packages/*/*/package.json')) + list(root.glob('vendor/*/package.json')):
         data = json.loads(path.read_text())
         manifests[data['name']] = path, data
-    seeds = ['@deepseek-ai/dsh-gis-io-convert', '@deepseek-ai/dsh-tool-executor-native', '@deepseek-ai/dsh-system-prompt', '@deepseek-ai/dsh-agent', '@deepseek-ai/dsh-session']
+    seeds = ['@deepseek-ai/cordis-plugin-loader', '@deepseek-ai/dsh-gis-io-convert', '@deepseek-ai/dsh-tool-executor-native', '@deepseek-ai/dsh-system-prompt', '@deepseek-ai/dsh-agent', '@deepseek-ai/dsh-session']
     selected, external = {}, {'esbuild': '0.25.12', 'typescript': '6.0.3', '@types/node': '22.20.1'}
     if not args.production_tooling:
         external['tsdown'] = '0.22.2'
@@ -81,7 +82,21 @@ def main():
         if result.returncode:
             raise SystemExit(result.returncode)
         return (output / (label + '.log')).read_text()
-    run(['npm', 'install', '--ignore-scripts', '--no-audit', '--no-fund', '--cache', str(host.parent / 'npm-cache')], 'native-install')
+    if args.offline_modules:
+        for name, version in external.items():
+            source = (args.offline_modules / name).resolve(strict=True)
+            package = json.loads((source / 'package.json').read_text())
+            assert package['name'] == name
+            if version[0].isdigit():
+                assert version == package['version'], (name, version, package['version'])
+            link = host / 'node_modules' / name
+            link.parent.mkdir(parents=True, exist_ok=True)
+            if link.is_symlink():
+                link.unlink()
+            link.symlink_to(source, target_is_directory=True)
+            external[name] = package['version']
+    else:
+        run(['npm', 'install', '--ignore-scripts', '--no-audit', '--no-fund', '--cache', str(host.parent / 'npm-cache')], 'native-install')
     # npm prunes unmanaged links; restore the exact selected source peers.
     for name, (path, _) in selected.items():
         link = host / 'node_modules' / name

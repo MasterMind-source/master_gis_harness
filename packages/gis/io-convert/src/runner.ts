@@ -6,11 +6,9 @@ import { mkdtemp, open, rm, stat, readFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { isAbsolute, join, resolve } from 'node:path'
 import type { Config } from './index.ts'
-import { canonicalJson, parseReceipt } from './schema.ts'
+import { canonicalJson, ceilings, parseReceipt } from './schema.ts'
 import type { Receipt } from './schema.ts'
-const DEFAULT_LIMITS = {
-  maxFileBytes: 16777216, maxBatchBytes: 536870912, maxFeatures: 10000, maxCells: 4000000, maxOutputBytes: 536870912,
-}
+
 /** Fixed-profile GDAL conversion service owned by the plugin lifecycle. */
 export class Converter {
   private active = false
@@ -26,8 +24,8 @@ export class Converter {
     if (!(ctx.subprocess instanceof LocalSubprocessRuntime)) throw new Error('GIS conversion requires the existing local subprocess provider')
     if (!isAbsolute(options.python) || !isAbsolute(options.runtimeManifest) || !isAbsolute(options.workspaceRoot) || !isAbsolute(modulePath)) throw new Error('GIS conversion requires absolute configured paths')
     if (options.timeoutMs <= 0 || options.timeoutMs > 180000 || !Number.isSafeInteger(options.timeoutMs)) throw new Error('GIS conversion timeout must be a positive safe integer')
-    for (const key of Object.keys(DEFAULT_LIMITS) as (keyof typeof DEFAULT_LIMITS)[]) {
-      if (!Number.isSafeInteger(options[key]) || options[key] <= 0 || options[key] > DEFAULT_LIMITS[key]) throw new Error(`GIS conversion ${key} must be a positive safe integer`)
+    for (const key of Object.keys(ceilings) as (keyof typeof ceilings)[]) {
+      if (!Number.isSafeInteger(options[key]) || options[key] <= 0 || options[key] > ceilings[key]) throw new Error(`GIS conversion ${key} must be a positive safe integer`)
     }
     this.options = options
     this.pythonModule = modulePath
@@ -93,7 +91,7 @@ export class Converter {
         if (outcome.exitCode !== 0 || !stdout || stdout.lossy) throw Object.assign(new Error('RECOVERY_REQUIRED: GDAL worker failed or output was truncated; inspect outputDir before retry'), { code: 'RECOVERY_REQUIRED' })
         const result = JSON.parse(stdout.text)
         if (!result.success) throw Object.assign(new Error(`${result.code}: ${result.message}`), { code: result.code })
-        return parseReceipt(result, { request: input, sessionId: identity.sessionId, callId: identity.callId, runtimeHash: createHash('sha256').update(canonicalJson(runtimeManifest)).digest('hex') })
+        return parseReceipt(result, { request: input, limits: job.limits, sessionId: identity.sessionId, callId: identity.callId, runtimeHash: createHash('sha256').update(canonicalJson(runtimeManifest)).digest('hex') })
       } finally {
         combined.removeEventListener('abort', stop)
         if (quiescent) this.children.delete(handle)

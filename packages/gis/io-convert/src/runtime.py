@@ -40,7 +40,7 @@ def driver_records():
 
 def components():
     """Collect loaded native libraries, osgeo Python modules and the fixed PROJ database."""
-    # Exercise the same library families used by all four profiles before reading maps.
+    # Exercise the same library families used by the profiles before reading maps.
     ref = osr.SpatialReference(); ref.ImportFromEPSG(4326)
     geometry = ogr.CreateGeometryFromWkt("POINT (0 0)"); geometry.IsValid()
     import osgeo
