@@ -59,12 +59,12 @@ run_isolated() {
 }
 
 pack() {
-  local slug manifest name archive
-  for slug in "$@"; do
-    manifest="$host/packages/gis/$slug/package.json"
+  local package manifest name archive
+  for package in "$@"; do
+    manifest="$host/packages/$package/package.json"
     name=$(jq -er .name "$manifest")
     archive=$(run_isolated npm pack --ignore-scripts --offline --cache "$lane/npm-cache" \
-      --pack-destination "$lane/archives" "$host/packages/gis/$slug")
+      --pack-destination "$lane/archives" "$host/packages/$package")
     tar -xzf "$lane/archives/$archive" -C "$lane"
     mv "$lane/package" "$lane/node_modules/$name"
     test -s "$lane/node_modules/$name/lib/index.js"
@@ -86,7 +86,7 @@ run_driver() {
 lane="$output_dir/nyc"
 prepare_lane
 run_isolated "$python" -I -B "$script_dir/verify-datasets.py" "$script_dir/datasets.manifest.json" "$data_dir" nyc evidence/datasets.json
-pack spatial-join
+pack gis/spatial-join
 run_isolated "$python" -I -B "$script_dir/prepare-nyc.py" "$data_dir/nyc" "$script_dir/datasets.manifest.json"
 run_driver nyc-native.mjs
 font=$(fc-match --format '%{file}' 'sans:lang=zh-cn')
@@ -108,10 +108,10 @@ if ((${#evidence_packages[@]} != 1)) || [[ ! -f "${evidence_packages[0]}/package
 fi
 GIS_EVIDENCE_PACKAGE=$(jq -er .name "${evidence_packages[0]}/package.json")
 export GIS_EVIDENCE_PACKAGE
-pack "${evidence_packages[0]##*/}"
-pack terrain-derivatives terrain-surface-model terrain-visibility raster-statistics \
-  map-styling map-production map-layout map-compliance hydro-flood hydro-terrainflow \
-  hydro-watershed data-preview delivery-export stat-interpolation ext-gdal-ogr
+pack "gis/${evidence_packages[0]##*/}" preset/gis-workbench-policy api/job-controller
+pack gis/terrain-derivatives gis/terrain-surface-model gis/terrain-visibility gis/raster-statistics \
+  gis/map-styling gis/map-production gis/map-layout gis/map-compliance gis/hydro-flood gis/hydro-terrainflow \
+  gis/hydro-watershed gis/data-preview gis/delivery-export gis/stat-interpolation gis/ext-gdal-ogr
 if [[ -z "$flow_python" ]]; then
   run_isolated "$python" -I -B "$script_dir/prepare-flow-python.py" "$wheel_cache" "$lane/py"
   flow_python="$lane/py/bin/python3"

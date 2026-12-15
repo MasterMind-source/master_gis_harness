@@ -6,7 +6,7 @@ Run NYC subway flood screening and the Raleigh terrain, hydrology, cartography, 
 
 ## Prerequisites
 
-Use Linux with Bubblewrap, Node.js 24.9 or newer, npm, jq, and Fontconfig with a Chinese-capable font. The reference deployment uses system Python with GDAL 3.11.5, QGIS 3.44.12-Solothurn, NumPy, Matplotlib, Pillow, and GRASS 8.4.1. Install the host workspace dependencies and build its artifacts for the revision under test. Each run freshly packs the host's built GIS packages offline. Other workspace peers resolve from that checkout's source.
+Use Linux with Bubblewrap, Node.js 24.9 or newer, npm, jq, and Fontconfig with a Chinese-capable font. The reference deployment uses system Python with GDAL 3.11.5, QGIS 3.44.12-Solothurn, NumPy, Matplotlib, Pillow, and GRASS 8.4.1. Install the host workspace dependencies and build its artifacts for the revision under test. Each run packs the built GIS plugins, GIS workbench policy and Raleigh job controller offline. Remaining workspace peers resolve from the host checkout’s source.
 
 ## Stage and run
 

@@ -8,6 +8,57 @@
       "additionalProperties": false,
       "properties": {
         "contract": {
+          "const": "D01-OBSERVATION"
+        },
+        "schemaVersion": {
+          "const": 1
+        },
+        "format": {
+          "const": "RINEX 2.11 OBS"
+        },
+        "timeSystem": {
+          "const": "GPST"
+        },
+        "sourceSha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "inspectionSha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "epochsScanned": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4096
+        },
+        "complete": {
+          "type": "boolean"
+        },
+        "totalEpochs": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "contract",
+        "schemaVersion",
+        "format",
+        "timeSystem",
+        "sourceSha256",
+        "inspectionSha256",
+        "epochsScanned",
+        "complete",
+        "totalEpochs"
+      ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "contract": {
           "const": "D06"
         },
         "schemaVersion": {

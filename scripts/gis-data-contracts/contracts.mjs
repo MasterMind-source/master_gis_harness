@@ -86,6 +86,10 @@ const validators = {
     require(data.frame !== 'COLMAP_WORLD_TO_CAMERA' || (data.crs === null && data.scaleMPerUnit === null), 'PHOTO_SCALE_UNVERIFIED')
     require(data.accuracy === 'UNVERIFIED', 'PHOTO_ACCURACY_UNVERIFIED')
   },
+  'D01-OBSERVATION'(data) {
+    require(data.complete ? data.totalEpochs === data.epochsScanned : data.totalEpochs === null,
+      'GNSS_OBSERVATION_SCOPE_INVALID')
+  },
   D01(data) {
     require(data.timeSystem === 'GPST' || data.timeSystem === 'UTC', 'GNSS_TIME_SYSTEM_INVALID')
     require(data.timeSystem !== 'UTC' || (calendarDate(data.leapSecondTableDate) && Number.isInteger(data.gpstMinusUtcS)
