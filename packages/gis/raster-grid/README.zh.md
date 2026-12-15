@@ -63,7 +63,8 @@ kind: package-bundle
 
 挂载期间 schema 稳定。各次调用的收据进入历史，不改变缓存策略。
 
-<a id="known-limitations-and-deferred-work"></a>
 ## 已知限制与后续工作
+
+<a id="known-limitations-and-deferred-work"></a>
 
 - 目标为 Linux，Windows 为 UNVERIFIED。配对和模板 Warp 拒绝旋转。各工具拒绝 GCP/RPC/geolocation、显式 mask warp、调色板/RGB/alpha、混合类型或 NoData、复数/int64 及任意 GDAL 选项。要求本地文件系统原子 rename，未认证同 UID 恶意竞争或网络文件系统语义。不下载 datum grid，部署须提供所需 PROJ 资源。真实 DEM/业务独立评价、科学认证、PluginManager 安装或重启、HMR 尚未验证。部署方负责运行依赖许可、CVE 与再发行审批；本包不附带整套 GIS。

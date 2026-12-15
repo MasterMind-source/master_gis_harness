@@ -63,7 +63,8 @@ Tool definitions add fixed tokens. Receipt length varies with bands and metadata
 
 Schemas remain stable while mounted. Each receipt enters history without changing cache policy.
 
-<a id="known-limitations-and-deferred-work"></a>
 ## Known Limitations and Deferred Work
+
+<a id="known-limitations-and-deferred-work"></a>
 
 - Linux is the supported target; Windows is UNVERIFIED. Pair and warp refuse rotations. GCP/RPC/geolocation arrays, explicit mask warping, palette/RGB/alpha, mixed-band types/NoData, complex/int64 types and arbitrary GDAL options are refused. Local filesystem atomic rename semantics are required; hostile same-UID races and network filesystem guarantees are not certified. No datum-grid downloading occurs and deployment must provide any required PROJ resources. Independent real DEM/business evaluation, scientific validation, PluginManager installation/restart and HMR remain unverified. Runtime dependency license/CVE review and redistribution approval belong to deployment; the package does not bundle a complete GIS stack.
