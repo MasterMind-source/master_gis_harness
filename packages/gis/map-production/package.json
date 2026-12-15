@@ -1,6 +1,6 @@
 {
   "name": "@deepseek-ai/dsh-gis-map-production",
-  "description": "Fixed PyQGIS thematic map production from raster inputs",
+  "description": "Fixed and multilingual thematic maps from local raster inputs",
   "version": "1.0.0",
   "type": "module",
   "main": "lib/index.js",
@@ -36,7 +36,8 @@
     "lib",
     "cordis.patch.yml",
     "README.md",
-    "README.zh.md"
+    "README.zh.md",
+    "README.i18n.yaml"
   ],
   "dsh": {
     "bundle": {

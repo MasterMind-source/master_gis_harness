@@ -1,0 +1,43 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/gis/map-production/README.md
+/:
+  en: 1d6e2477e026ce1b
+  zh: e5321f478ea1b504
+/deepseek-ai-dsh-gis-map-production:
+  en: ae6ad11570985286
+  zh: 21454111505edde6
+/deepseek-ai-dsh-gis-map-production/summary:
+  en: 03c0f266dd6daa49
+  zh: 75c6dd33486bb99a
+/deepseek-ai-dsh-gis-map-production/use-this-package:
+  en: 320ed003c4ded425
+  zh: 66df740f5520218a
+/deepseek-ai-dsh-gis-map-production/use-this-package/fixed-layout:
+  en: 14b455147be5e6fc
+  zh: 98af73b1fe9d3e48
+/deepseek-ai-dsh-gis-map-production/use-this-package/thematic-layout:
+  en: cfe8c94b3f82c23c
+  zh: d5cc6b26ba1a52ba
+/deepseek-ai-dsh-gis-map-production/publication-and-recovery:
+  en: 87530942fd27b5ca
+  zh: 8fcca543b38eb41c
+/deepseek-ai-dsh-gis-map-production/model-experience:
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/deepseek-ai-dsh-gis-map-production/model-experience/map-export:
+  en: b1e5aab71d3eb3c6
+  zh: 53660fb128e33a3d
+/deepseek-ai-dsh-gis-map-production/model-experience/map-export/what-the-model-sees:
+  en: 5d28595a419e046c
+  zh: 89b24c31dadc9cbd
+/deepseek-ai-dsh-gis-map-production/model-experience/map-export/token-effect:
+  en: 1ed4258004660e22
+  zh: 940a312faf498b1d
+/deepseek-ai-dsh-gis-map-production/model-experience/map-export/kv-cache-effect:
+  en: fb04d5b3fe4cfb94
+  zh: ca4c7c7f5b257a40
+/deepseek-ai-dsh-gis-map-production/known-limitations-and-deferred-work:
+  en: 1d8910310341e033
+  zh: cde8742b220115ce

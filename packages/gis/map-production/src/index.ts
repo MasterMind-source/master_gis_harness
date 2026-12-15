@@ -1,4 +1,4 @@
-/** Native fixed-template export of local zonal statistics. @module */
+/** Native export of fixed and Unicode thematic maps. @module */
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-sandbox-policy'
 import type {} from '@deepseek-ai/dsh-subprocess'
@@ -13,14 +13,23 @@ export const inject = ['tools', 'subprocess', 'sandboxPolicy']
 
 /** Required local runtime, authorized roots, and resource ceilings. */
 export interface Config {
+  /** Absolute system Python with the PyQGIS bindings. */
   python: string
+  /** Canonical Linux directories allowed to contain Session workspaces. */
   trustedRoots: string[]
+  /** Absolute QGIS installation prefix. */
   qgisPrefix: string
+  /** Exact QGIS version reported by the worker. */
   qgisVersion: string
+  /** Per-input byte limit, at most 512 MiB. */
   maxFileBytes: number
+  /** Reserved overlay configuration key, from 1 through 1000. */
   maxZones: number
+  /** Separate byte limit for each PNG and serialized receipt, at most 16 MiB. */
   maxOutputBytes: number
+  /** Additional worker address space in bytes, from 1 to 4 GiB. */
   memoryBytes: number
+  /** Wall-clock limit in milliseconds, up to 180000. */
   timeoutMs: number
 }
 
@@ -42,7 +51,7 @@ export function apply(ctx: Context, config: Config): void {
   ctx.effect(() => {
     const stop = ctx.tools.register(defineTool({
       name: productionTool,
-      description: 'Produce a fixed thematic PNG from a local GeoTIFF, optional GeoPackage overlay and explicit visual style. Adds a legend, metric scale bar and EPSG label without changing source data.',
+      description: 'Render a projected metre GeoTIFF and local JSON style to PNG. v2 adds a Unicode legend, coordinate grid, north arrow, scale bar and optional gray QA mask.',
       parameters: productionParameters,
       output: {
         schema: productionOutput,

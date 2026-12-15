@@ -1,0 +1,81 @@
+[
+  {
+    "name": "map.produce",
+    "description": "Render a projected metre GeoTIFF and local JSON style to PNG. v2 adds a Unicode legend, coordinate grid, north arrow, scale bar and optional gray QA mask.",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "layoutVersion": {
+          "type": "integer",
+          "description": "Match the style version. Omit for fixed v1. For v2 supply widthMm, heightMm and dpi.",
+          "enum": [
+            1,
+            2
+          ]
+        },
+        "rasterMode": {
+          "type": "string",
+          "description": "v2 prefers preclassified integer codes (default). Use values for [a,b) intervals with final ≥ last threshold.",
+          "enum": [
+            "codes",
+            "values"
+          ]
+        },
+        "qaRaster": {
+          "type": "string",
+          "description": "v2 optional aligned .tif mask. 1 paints gray above classes or NoData, 0 and masked pixels leave the base unchanged."
+        },
+        "subtitle": {
+          "type": "string",
+          "description": "Optional v2 Unicode subtitle."
+        },
+        "unit": {
+          "type": "string",
+          "description": "Optional v2 legend unit."
+        },
+        "widthMm": {
+          "type": "integer",
+          "description": "v2 paper width, 180–420 mm."
+        },
+        "heightMm": {
+          "type": "integer",
+          "description": "v2 paper height, 140–420 mm."
+        },
+        "dpi": {
+          "type": "integer",
+          "description": "v2 resolution, 96–300 dpi. Maximum 4800 pixels per side and 16 million pixels total."
+        },
+        "raster": {
+          "type": "string",
+          "description": "Workspace-relative single-band GeoTIFF to render."
+        },
+        "overlay": {
+          "type": "string",
+          "description": "Optional v1 workspace-relative GeoPackage overlay."
+        },
+        "overlayLayer": {
+          "type": "string",
+          "description": "Required when overlay is supplied."
+        },
+        "style": {
+          "type": "string",
+          "description": "Workspace-relative schemaVersion 1 or 2 visual class JSON."
+        },
+        "title": {
+          "type": "string",
+          "description": "Map title, printable ASCII in v1 or Unicode in v2."
+        },
+        "output": {
+          "type": "string",
+          "description": "New .png file. v1 requires an ASCII filename at workspace root. v2 accepts existing workspace subdirectories and Unicode."
+        }
+      },
+      "required": [
+        "raster",
+        "style",
+        "title",
+        "output"
+      ]
+    }
+  }
+]

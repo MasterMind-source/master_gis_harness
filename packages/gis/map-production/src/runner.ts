@@ -12,7 +12,7 @@ import type { CallIdentity, Receipt, Request } from './schema.ts'
 
 const ceilings = {
   maxFileBytes: 536870912, maxZones: 1000,
-  maxOutputBytes: 8388608, memoryBytes: 4294967296, timeoutMs: 180000,
+  maxOutputBytes: 16777216, memoryBytes: 4294967296, timeoutMs: 180000,
 }
 
 /** Verify the bounded PNG returned by the local worker before issuing the native receipt. */
