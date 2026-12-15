@@ -4,6 +4,7 @@ import { resolve } from 'node:path'
 const { build } = await import(resolve('node_modules/esbuild/lib/main.js'))
 const packages = JSON.parse(await readFile('build-input.json', 'utf8'))
 for (const [directory, manifest] of Object.entries(packages)) {
+  if (manifest.name === '@deepseek-ai/dsh-raster-runtime') continue
   if (directory.endsWith('/raster-grid')) {
     await build({ entryPoints: [resolve(directory, 'src/schema.ts')], outfile: resolve(directory, 'tests/validation-schema.js'), bundle: true, packages: 'external', format: 'esm', platform: 'node', target: 'node24', tsconfigRaw: { compilerOptions: {} } })
     continue

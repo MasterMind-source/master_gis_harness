@@ -26,7 +26,7 @@ def main():
     for path in list(root.glob('packages/*/*/package.json')) + list(root.glob('vendor/*/package.json')):
         data = json.loads(path.read_text())
         manifests[data['name']] = path, data
-    seeds = ['@deepseek-ai/dsh-gis-raster-io', '@deepseek-ai/dsh-gis-raster-grid', '@deepseek-ai/dsh-tool-executor-native', '@deepseek-ai/dsh-system-prompt', '@deepseek-ai/dsh-agent', '@deepseek-ai/dsh-session', '@deepseek-ai/cordis-plugin-loader', '@deepseek-ai/cordis-plugin-include']
+    seeds = ['@deepseek-ai/dsh-gis-raster-grid', '@deepseek-ai/dsh-tool-executor-native', '@deepseek-ai/dsh-system-prompt', '@deepseek-ai/dsh-agent', '@deepseek-ai/dsh-session', '@deepseek-ai/cordis-plugin-loader', '@deepseek-ai/cordis-plugin-include']
     selected, external = {}, {'esbuild': '0.25.12', 'typescript': '6.0.3', '@types/node': '22.20.1'}
     if not args.production_tooling:
         external['tsdown'] = '0.22.2'
@@ -96,11 +96,10 @@ def main():
         relative = str(path.parent.relative_to(root))
         entries[relative] = data
     (host / 'build-input.json').write_text(json.dumps(entries) + '\n')
-    run(['node', 'node_modules/typescript/bin/tsc', '-b', 'packages/gis/raster-io', 'packages/gis/raster-grid'], 'native-declarations')
+    run(['node', 'node_modules/typescript/bin/tsc', '-b', 'packages/gis/raster-grid'], 'native-declarations')
     run(['node', str(root / 'packages/gis/raster-grid/tests/build-host.mjs')], 'native-build')
     production_pack(root, host, output, args.production_tooling or host, run)
     run(['node', 'node_modules/typescript/bin/tsc', '-p', 'packages/gis/raster-grid', '--noEmit', '--incremental', 'false', '--composite', 'false'], 'native-typecheck')
-    # Build raster-io runtime from its unchanged real sources for co-loading.
     # Run outside the source package scope so Node's package self-reference cannot
     # resolve its source-side manifest instead of the installed packed payload.
     consumer_tests = host / 'raster-consumer-tests'

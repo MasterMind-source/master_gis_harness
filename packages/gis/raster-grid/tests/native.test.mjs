@@ -16,7 +16,9 @@ import ToolRuntime from '@deepseek-ai/dsh-tools'
 import * as NativeToolExecutor from '@deepseek-ai/dsh-tool-executor-native'
 import { LocalSubprocessRuntime } from '@deepseek-ai/dsh-subprocess-local'
 import SessionStore from '@deepseek-ai/dsh-session'
-import * as RasterIO from '@deepseek-ai/dsh-gis-raster-io'
+import { execFileSync } from 'node:child_process'
+import { parseReceipt } from './validation-schema.js'
+const names = ['raster.prepare_pair', 'raster.warp_to_grid', 'raster.clip_by_polygon']
 const Plugin = await import('@deepseek-ai/dsh-gis-raster-grid')
 const python = process.env.GIS_TEST_PYTHON, payload = process.env.GIS_TEST_PAYLOAD, evidence = process.env.GIS_TEST_EVIDENCE
 if (!python || !payload || !evidence) throw new Error('Approved Python, packed payload and evidence directory required')
@@ -49,7 +51,7 @@ async function workerPid(job) {
 }
 function absent(pid) { assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' }) }
 
-test('packed Loader composition, unique co-loaded owners, actual executor success, policy/errors, hashes and descriptor compatibility', {timeout:60000}, async () => {
+test('packed Loader composition, independent tools, actual executor success, policy/errors, hashes and descriptor compatibility', {timeout:60000}, async () => {
   const root = await mkdtemp(join(tmpdir(),'grid-loader-')), ctx = new Context(), records=[]
   try {
     await services(ctx)
@@ -62,25 +64,58 @@ test('packed Loader composition, unique co-loaded owners, actual executor succes
     assert.deepEqual(profile.dsh.profile.bundles,['@deepseek-ai/dsh-gis-raster-grid'])
     assert.equal(patch.length,1);assert.equal(patch[0].disabled,true)
     const filename=join(root,'cordis.yml')
-    await writeFile(filename,yaml.dump([{...patch[0],disabled:false,config},{id:'io',name:'@deepseek-ai/dsh-gis-raster-io',config:{python,trustedRoots:[root],maxFileBytes:config.maxFileBytes,maxCells:config.maxCells,memoryBytes:config.memoryBytes,timeoutMs:30000}}]))
+    await writeFile(filename,yaml.dump([{...patch[0],disabled:false,config}]))
     await ctx.plugin(Loader,{baseUrl:pathToFileURL(join(payload,'package.json')).href})
     ctx.loader.builtins.include=Include
     const imports=[]
     ctx.loader.internal={version:'v2',async import(specifier){imports.push(specifier);return import(specifier)}}
     await ctx.loader.create({name:'cordis:include',config:{path:pathToFileURL(filename).href}});await ctx.loader.await()
-    assert.deepEqual(imports,['@deepseek-ai/dsh-gis-raster-grid','@deepseek-ai/dsh-gis-raster-io'])
-    for(const name of ['raster.inspect','raster.prepare_pair','raster.warp_to_grid']) assert.equal(ctx.tools.schemas().filter(t=>t.name===name).length,1)
-    const inspect=await call('raster.inspect',{input:'input.tif'});assert.equal(inspect.isError,false,JSON.stringify(inspect))
+    assert.deepEqual(imports,['@deepseek-ai/dsh-gis-raster-grid'])
+    for(const name of names) assert.equal(ctx.tools.schemas().filter(t=>t.name===name).length,1)
     const checked=await call('raster.prepare_pair',pair('checked'));assert.equal(checked.isError,false,JSON.stringify(checked));assert.equal(checked.value.imageCreated,false)
-    assert.deepEqual(checked.value.target,inspect.value)
+    assert.equal(checked.value.target.files[0].sha256, digest(bytes))
     const warped=await call('raster.warp_to_grid',warp('warped'));assert.equal(warped.isError,false,JSON.stringify(warped))
     assert.equal(warped.value.imageCreated,true);assert.equal(warped.value.qc.validPixelsPerBand[0],400)
     assert.equal(warped.value.qc.CONTENT_REGISTRATION,'UNVERIFIED')
     const image=await readFile(join(root,warped.value.output.image));assert.equal(digest(image),warped.value.files[0].sha256)
-    const delivered=await call('raster.inspect',{input:'warped/image.tif'});assert.equal(delivered.isError,false,JSON.stringify(delivered))
-    for (const key of ['width','height','bandCount','transform','crsWkt','bands']) assert.deepEqual(delivered.value[key],warped.value.prepared[key])
+    for (const key of ['width','height','bandCount','transform','crsWkt','bands']) assert.deepEqual(checked.value.target[key],warped.value.prepared[key])
     assert.equal(digest(await readFile(join(root,'input.tif'))),digest(bytes))
-    records.push({inspect:inspect.value,pair:checked.value,warp:warped.value,delivered:delivered.value})
+    execFileSync(python, ['-I', '-B', '-c', `
+from osgeo import ogr, gdal
+gdal.UseExceptions()
+with gdal.Open('input.tif') as src, ogr.GetDriverByName('GPKG').CreateDataSource('area.gpkg') as ds:
+    layer = ds.CreateLayer('area', src.GetSpatialRef(), ogr.wkbPolygon)
+    feature = ogr.Feature(layer.GetLayerDefn())
+    feature.SetGeometry(ogr.CreateGeometryFromWkt('POLYGON ((440720 3751320,441320 3751320,441320 3750120,440720 3750120,440720 3751320))'))
+    assert layer.CreateFeature(feature) == 0
+`], { cwd: root })
+    const args = { input: 'input.tif', polygon: 'area.gpkg', output: 'clipped' }
+    const clip = await call('raster.clip_by_polygon', args)
+    assert.equal(clip.isError, false, JSON.stringify(clip))
+    assert.equal(clip.value.qc.coveredPixelCenters, 200)
+    assert.equal(clip.value.context.callId, 'grid-3')
+    assert.ok(clip.value.context.sessionId)
+    assert.deepEqual(JSON.parse(await readFile(join(root, 'clipped/manifest.json'))), clip.value)
+    for (const file of clip.value.files) assert.equal(digest(await readFile(join(root, file.path))), file.sha256)
+    const geometry = await readFile(join(root, 'clipped/mask.tif'))
+    const duplicate = await call('raster.clip_by_polygon', args)
+    assert.match(JSON.stringify(duplicate), /OUTPUT_EXISTS/)
+    assert.equal(duplicate.isError, true)
+    assert.deepEqual(await readFile(join(root, 'clipped/mask.tif')), geometry)
+    for (const change of [{ polygon: '../area.gpkg' }, { sentinel: -1 }, { cropToBounds: 'yes' }, { reference: 'bad' }]) {
+      assert.equal((await call('raster.clip_by_polygon', { ...args, output: 'invalid', ...change })).isError, true)
+    }
+    assert.ok(!(await readdir(root)).some(n => n === 'invalid' || n.startsWith('.raster-grid-')))
+    for (const mutate of [
+      r => { r.qc.coveredPixelCenters = 401 }, r => { r.qc.validPixelsPerBand = [201] },
+      r => { r.output.mask = null }, r => { r.files[1].sha256 = 'bad' }, r => { r.polygon.path = 'other.gpkg' },
+      r => { r.prepared.transform[0]++ }, r => { r.prepared.bands[0].dataType = 'Float32' },
+    ]) {
+      const invalid = structuredClone(clip.value)
+      mutate(invalid)
+      assert.throws(() => parseReceipt(invalid, { ...args, tool: 'raster.clip_by_polygon' }), /CONTRACT/)
+    }
+    records.push({pair:checked.value,warp:warped.value,clip:clip.value})
     // Real output operation with public pixels: nearest on exact grid is an identity oracle.
     const handle=ctx.subprocess.spawn({argv:[python,'-I','-B','-c',`from osgeo import gdal; a=gdal.Open(${JSON.stringify(join(root,'input.tif'))}); b=gdal.Open(${JSON.stringify(join(root,'warped/image.tif'))}); assert a.ReadRaster()==b.ReadRaster(); print('public nearest identity: 400 exact bytes')`],cwd:root,graceMs:100,env:{GDAL_DRIVER_PATH:'disable',GDAL_PYTHON_DRIVER_PATH:'disable',OPENBLAS_NUM_THREADS:'1',OMP_NUM_THREADS:'1'},stdio:{stdin:'ignore',stdout:{maxBytes:4096},stderr:{maxBytes:4096}}})
     assert.equal((await handle.done).exitCode,0);assert.equal(await handle.waitForExit(),true)
@@ -95,13 +130,14 @@ test('packed Loader composition, unique co-loaded owners, actual executor succes
     const policy=ctx.on('tools/pre-execute',()=>({kind:'deny',reason:'test host policy denial'}))
     const denied=await call('raster.warp_to_grid',warp('denied'));assert.equal(denied.isError,true);assert.match(JSON.stringify(denied),/host policy denial/);assert.equal(spawned,false);policy();ctx.subprocess.spawn=original
     const snapshot={
-      tools:ctx.tools.schemas().filter(t=>['raster.prepare_pair','raster.warp_to_grid'].includes(t.name)),
+      tools:ctx.tools.schemas().filter(t=>names.includes(t.name)),
+      clip: { qc: clip.value.qc, output: clip.value.output, parts: clip.value.polygon.parts, holes: clip.value.polygon.holes },
       pair:{execution:checked.value.execution,imageCreated:checked.value.imageCreated,prepared:checked.value.prepared,qc:checked.value.qc,warnings:checked.value.warnings,limitations:checked.value.limitations},
       warp:{execution:warped.value.execution,imageCreated:warped.value.imageCreated,qc:warped.value.qc,warnings:warped.value.warnings,limitations:warped.value.limitations,grid:{width:warped.value.prepared.width,height:warped.value.prepared.height,transform:warped.value.prepared.transform},science:warped.value.prepared.science}
     }
     await writeFile(join(evidence,'model-output.actual.json'),JSON.stringify(snapshot,null,2)+'\n')
     assert.deepEqual(snapshot,JSON.parse(await readFile(new URL('./model-output.snapshot.json',import.meta.url),'utf8')))
-    const tools=ctx.tools;await ctx.fiber.dispose();for(const name of ['raster.inspect','raster.prepare_pair','raster.warp_to_grid']) assert.ok(!tools.schemas().some(t=>t.name===name))
+    const tools=ctx.tools;await ctx.fiber.dispose();for(const name of names) assert.ok(!tools.schemas().some(t=>t.name===name))
     await writeFile(join(evidence,'loader-oracles.json'),JSON.stringify({imports,resolved:import.meta.resolve('@deepseek-ai/dsh-gis-raster-grid'),profile,patch,records,publicPixelOracle:'400 exact bytes unchanged'},null,2)+'\n')
   } finally {await ctx.fiber.dispose();await rm(root,{recursive:true,force:true})}
 })
@@ -122,7 +158,8 @@ test('live worker cancellation, timeout and disposal await true exit and remove 
         readyResolve({handle,job});return handle
       }
       const plugin=ctx.plugin(Plugin,{...config,timeoutMs:mode==='timeout'?1500:30000});await plugin
-      const abort=new AbortController();const pending=call('raster.warp_to_grid',warp(mode),abort.signal)
+      const abort=new AbortController();const pending=mode === 'dispose' ? call('raster.warp_to_grid',warp(mode),abort.signal)
+        : call('raster.clip_by_polygon',{input:'input.tif', polygon:'area.gpkg', output:mode},abort.signal)
       const {handle,job}=await ready;const pid=await workerPid(job)
       const stoppedDeadline=Date.now()+3000
       while(!(await readFile(`/proc/${pid}/status`,'utf8')).includes('State:\tT')) {
@@ -143,4 +180,42 @@ test('live worker cancellation, timeout and disposal await true exit and remove 
     }
     await writeFile(join(evidence,'pid-lifecycle.json'),JSON.stringify({records},null,2)+'\n')
   } finally {await ctx.fiber.dispose();await rm(root,{recursive:true,force:true})}
+})
+
+test('Loader rolls back two earlier registrations on a clip conflict, then unloads and reloads', async () => {
+  const ctx = new Context()
+  try {
+    await services(ctx)
+    await ctx.plugin(Loader, { baseUrl: import.meta.url })
+    const registered = () => ctx.tools.schemas().filter(t => names.includes(t.name)).map(t => t.name)
+    const load = async config => {
+      await ctx.loader.root.update([{ id: 'grid', name: process.env.GIS_TEST_PACKAGE_ENTRY, config }])
+      await ctx.loader.await()
+      return ctx.loader.resolve('grid')
+    }
+    const unload = async () => {
+      await ctx.loader.update('grid', { disabled: true })
+      await ctx.loader.root.update([])
+      await ctx.loader.await()
+    }
+    const config = configFor(tmpdir())
+    const remove = ctx.tools.register({
+      name: 'raster.clip_by_polygon', description: 'Existing owner', parameters: {},
+      output: { schema: { type: 'string' }, render: () => [] }, execute: async () => '',
+    })
+    const failed = await load(config)
+    await assert.rejects(failed.fiber.await(), /clip_by_polygon/)
+    assert.deepEqual(registered(), ['raster.clip_by_polygon'])
+    await unload()
+    remove()
+    for (const budgets of [
+      { maxFileBytes: 16777216, maxCells: 4000000, maxTempBytes: 134217728 },
+      { maxFileBytes: 268435456, maxCells: 64000000, maxTempBytes: 1073741824 },
+    ]) {
+      await load({ ...config, ...budgets, memoryBytes: 2147483648, gridTolerancePixels: 1e-6 })
+      assert.deepEqual(registered().sort(), [...names].sort())
+      await unload()
+      assert.deepEqual(registered(), [])
+    }
+  } finally { await ctx.fiber.dispose() }
 })

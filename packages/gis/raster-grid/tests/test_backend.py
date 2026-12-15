@@ -251,3 +251,150 @@ def test_public_source_license_hashes_and_clipping(job):
     expected=bytes(source_pixels[y*20+x] for y in range(5,10) for x in range(5,10))
     assert result==expected and value['qc']['validPixelsPerBand']==[25]
     assert (root/'input.tif').read_bytes()==source
+
+
+def clip(job, wkt='MULTIPOLYGON (((1 7,5 7,5 3,1 3,1 7),(2 6,2 4,4 4,4 6,2 6)),((6 2,7 2,7 1,6 1,6 2)))', epsg=4326, **options):
+    from osgeo import ogr
+    root = Path(job['root'])
+    path = root / 'area.gpkg'
+    crs = osr.SpatialReference()
+    crs.ImportFromEPSG(epsg)
+    with ogr.GetDriverByName('GPKG').CreateDataSource(str(path)) as ds:
+        geom = ogr.CreateGeometryFromWkt(wkt)
+        layer = ds.CreateLayer('area', crs, geom.GetGeometryType())
+        feature = ogr.Feature(layer.GetLayerDefn())
+        feature.SetGeometry(geom)
+        assert layer.CreateFeature(feature) == 0
+    job['request'] = dict(tool='raster.clip_by_polygon', input='input.tif', polygon=path.name, output='out', **options)
+    return root
+
+
+@pytest.mark.parametrize('crop', [False, True])
+def test_polygon_parts_hole_band_masks_and_offset(job, crop):
+    import numpy as np
+    root = clip(job, writeMask=True, **({'cropToBounds': True} if crop else {}))
+    raster(root, 'input.tif', bands=2)
+    with gdal.Open(str(root/'input.tif'), gdal.GA_Update) as source:
+        source.GetRasterBand(2).WriteRaster(1, 1, 1, 1, struct.pack('f', -9999))
+        data = source.ReadAsArray()
+    result = operate(job)
+    assert result['polygon']['parts'] == 2 and result['polygon']['holes'] == 1
+    assert result['qc']['coveredPixelCenters'] == 13
+    assert result['qc']['validPixelsPerBand'] == [13, 12]
+    expected = np.zeros((8, 8), dtype=np.uint8)
+    expected[1:5, 1:5] = 1
+    expected[2:4, 2:4] = 0
+    expected[6, 6] = 1
+    if crop:
+        expected = expected[1:7, 1:7]
+        data = data[:, 1:7, 1:7]
+    with gdal.Open(str(root/'out/mask.tif')) as mask, gdal.Open(str(root/'out/image.tif')) as image:
+        assert image.GetGeoTransform() == mask.GetGeoTransform() == (int(crop), 1, 0, 8-int(crop), 0, -1)
+        assert image.GetSpatialRef().IsSame(mask.GetSpatialRef())
+        assert mask.GetRasterBand(1).GetNoDataValue() is None
+        np.testing.assert_array_equal(mask.ReadAsArray(), expected)
+        np.testing.assert_array_equal(image.ReadAsArray(), np.where(expected, data, -9999))
+    assert json.loads((root/'out/manifest.json').read_text()) == result
+    for file in result['files']:
+        assert hashlib.sha256((root/file['path']).read_bytes()).hexdigest() == file['sha256']
+
+
+def test_polygon_center_forced_geometry_mask_and_internal_missing(job):
+    root = clip(job, 'POLYGON ((0 8,1.4 8,1.4 5,0 5,0 8))', writeMask=False)
+    raster(root, 'input.tif', nodata=None)
+    with gdal.Open(str(root/'input.tif'), gdal.GA_Update) as ds:
+        ds.CreateMaskBand(gdal.GMF_PER_DATASET)
+        band = ds.GetRasterBand(1).GetMaskBand()
+        band.Fill(255)
+        band.WriteRaster(0, 1, 1, 1, bytes([0]))
+    result = operate(job)
+    assert result['qc']['coveredPixelCenters'] == 3 and result['qc']['validPixelsPerBand'] == [2]
+    with gdal.Open(str(root/result['output']['mask'])) as mask, gdal.Open(str(root/'out/image.tif')) as image:
+        assert mask.ReadAsArray()[:, 0].tolist() == [1, 1, 1, 0, 0, 0, 0, 0]
+        assert image.GetRasterBand(1).GetMaskBand().ReadAsArray()[:, 0].tolist() == [255, 0, 255, 0, 0, 0, 0, 0]
+        assert image.GetRasterBand(1).GetNoDataValue() is None
+        assert image.ReadAsArray()[0, 0] == 0
+
+
+def test_polygon_sentinel_no_collision_in_any_band_or_outside_crop(job):
+    root = clip(job, cropToBounds=True)
+    raster(root, 'input.tif', nodata=None, bands=2)
+    with gdal.Open(str(root/'input.tif'), gdal.GA_Update) as ds:
+        ds.GetRasterBand(2).WriteRaster(0, 0, 1, 1, struct.pack('f', -55))
+    for invalid in (-55, 11, False, None, 1.1, float('inf')):
+        job['request']['sentinel'] = invalid
+        refuses(job, 'INVALID_SENTINEL')
+    job['request']['sentinel'] = -99
+    result = operate(job)
+    assert result['output']['mask'] is None
+    assert not (root/'out/mask.tif').exists()
+    with gdal.Open(str(root/'out/image.tif')) as ds:
+        assert ds.GetRasterBand(2).GetNoDataValue() == -99
+        assert ds.ReadAsArray()[:, 1, 1].tolist() == [-99, -99]
+
+
+@pytest.mark.parametrize('options,code', [
+    ({'epsg': 3857}, 'CRS_MISMATCH_UNSUPPORTED'),
+    ({'wkt': 'POINT (2 2)'}, 'INVALID_POLYGON'),
+    ({'wkt': 'POLYGON ((1 1,5 5,5 1,1 5,1 1))'}, 'INVALID_POLYGON'),
+    ({'wkt': 'POLYGON ((1 1,1.1 1,1.1 1.1,1 1))'}, 'NO_OVERLAP'),
+    ({'wkt': 'POLYGON ((20 20,30 20,30 30,20 20))','cropToBounds': True}, 'NO_OVERLAP'),
+    ({'cropToBounds': 1}, 'CONTRACT'), ({'writeMask': 'yes'}, 'CONTRACT'),
+    ({'unknown': True}, 'CONTRACT'), ({'sentinel': -1}, 'INVALID_SENTINEL'),
+])
+def test_polygon_refusals(job, options, code):
+    clip(job, **options)
+    refuses(job, code)
+
+
+def test_polygon_path_budget_and_snapshot(job, monkeypatch):
+    root = clip(job)
+    original = job['limits'].copy()
+    for key, value, code in [('maxFileBytes', 2048, 'INPUT_SIZE'), ('maxCells', 63, 'INPUT_SIZE'),
+                             ('maxTempBytes', 1048576, 'OUTPUT_SIZE')]:
+        job['limits'][key] = value
+        refuses(job, code)
+        job['limits'].update(original)
+    (root/'link.gpkg').symlink_to(root/'area.gpkg')
+    for name, code in [('link.gpkg', 'SYMLINK'), ('../area.gpkg', 'PATH'), ('input.tif', 'PATH')]:
+        job['request']['polygon'] = name
+        refuses(job, code)
+    job['request']['polygon'] = 'area.gpkg'
+    (root/'area.gpkg-wal').touch()
+    refuses(job, 'INVALID_POLYGON')
+    (root/'area.gpkg-wal').unlink()
+    read = b.clip_pixels
+    def mutate(*args, **kwargs):
+        result = read(*args, **kwargs)
+        if kwargs['verify']:
+            with (root/'area.gpkg').open('ab') as stream:
+                stream.write(b'changed')
+        return result
+    monkeypatch.setattr(b, 'clip_pixels', mutate)
+    refuses(job, 'CHANGED')
+
+
+def test_polygon_affine_nan_and_implicit_no_mask(job):
+    root = clip(job, 'POLYGON ((-2 10,12 10,12 -2,-2 -2,-2 10))')
+    gt = (0, 1, .125, 8, .125, -1)
+    raster(root, 'input.tif', gt=gt, nodata=float('nan'), values=[float('nan')] + list(range(1, 64)))
+    result = operate(job)
+    assert result['output']['mask'] is None
+    assert result['qc']['validPixelsPerBand'] == [63]
+    assert result['qc']['coveredPixelCenters'] == 64
+    assert result['prepared']['transform'] == list(gt)
+    assert result['prepared']['bands'][0]['noData'] == 'NaN'
+
+
+def test_polygon_encoded_output_budget_and_cancellation(job, monkeypatch):
+    root = clip(job, writeMask=True)
+    job['limits']['maxTempBytes'] = 1048576 + sum((root/name).stat().st_size for name in ('input.tif', 'area.gpkg'))
+    refuses(job, 'OUTPUT_SIZE')
+    job['limits']['maxTempBytes'] = 67108864
+    read = b.clip_pixels
+    def cancel(*args, **kwargs):
+        result = read(*args, **kwargs)
+        (root/'cancelled').touch()
+        return result
+    monkeypatch.setattr(b, 'clip_pixels', cancel)
+    refuses(job, 'CANCELLED')

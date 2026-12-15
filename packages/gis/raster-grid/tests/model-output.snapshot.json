@@ -105,8 +105,65 @@
           "coverage"
         ]
       }
+    },
+    {
+      "name": "raster.clip_by_polygon",
+      "description": "Clip all raster bands by same-CRS polygon pixel centers without resampling. Keep the source grid by default. Geometry includes missing pixels, while image validity excludes them.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "input": {
+            "type": "string",
+            "description": "Existing Session-relative .tif/.tiff or ENVI .dat with same-stem .hdr, within host trusted roots."
+          },
+          "polygon": {
+            "type": "string",
+            "description": "Session-relative single-layer .gpkg of valid Polygon or MultiPolygon features in the raster CRS. Holes are excluded."
+          },
+          "output": {
+            "type": "string",
+            "description": "New Session-relative output directory; authorized parent must exist. Never overwritten."
+          },
+          "cropToBounds": {
+            "type": "boolean",
+            "description": "Shrink to the polygon bounds on whole source pixels. Omit or set false to retain the full grid."
+          },
+          "writeMask": {
+            "type": "boolean",
+            "description": "Write mask.tif (Byte, inside 1 including missing data, outside 0). Forced without source NoData or a sentinel, otherwise off by default."
+          },
+          "sentinel": {
+            "type": "number",
+            "description": "Only for a source without NoData. Must be exactly representable and absent from every valid source band. Omit to use an internal validity mask."
+          }
+        },
+        "required": [
+          "input",
+          "polygon",
+          "output"
+        ]
+      }
     }
   ],
+  "clip": {
+    "qc": {
+      "columnOffset": 0,
+      "rowOffset": 0,
+      "coveredPixelCenters": 200,
+      "validPixelsPerBand": [
+        200
+      ]
+    },
+    "output": {
+      "directory": "clipped",
+      "image": "clipped/image.tif",
+      "mask": "clipped/mask.tif",
+      "qc": "clipped/qc.json",
+      "manifest": "clipped/manifest.json"
+    },
+    "parts": 1,
+    "holes": 0
+  },
   "pair": {
     "execution": "ALREADY_GRID_ALIGNED",
     "imageCreated": false,
