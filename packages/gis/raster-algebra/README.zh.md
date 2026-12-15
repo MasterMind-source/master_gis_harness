@@ -1,45 +1,65 @@
 ---
-description: Finite GeoTIFF pixel algebra and explicit mask reclassification with verified new-output receipts.
+description: 通过显式输入有效性和掩膜，对已对齐的 GeoTIFF 波段求值和分类。
 kind: package-bundle
 ---
 
 # @deepseek-ai/dsh-gis-raster-algebra
 
-English | [中文](README.zh.md)
+[English](README.md) | 中文
 
-## Summary
+## 摘要
 
-This optional native bundle evaluates a small, typed raster expression language or applies explicit mask reclassification to already aligned GeoTIFF bands. Each call uses the shared host raster runtime for bounded inspection, snapshots, grid checks and publication, computes bounded blocks, and publishes a new image directory containing `image.tif` and `manifest.json`. The result reports the output grid, datatype, NoData value, pixel counts, and hashes. It does not warp, resample, infer scientific meaning, or certify mask truth.
+在已对齐的 GeoTIFF 波段上计算像元表达式并分类。每次调用发布一个新目录，包含 `image.tif` 和核验过的 `manifest.json`。调用方提供网格、缺测值、计算范围和科学判据。
 
-## Table of Contents
+## 目录
 
-- [Use this package](#use-this-package)
-- [Understand the implementation](#understand-the-implementation)
+- [使用本包](#use-this-package)
+- [理解实现](#understand-the-implementation)
 - [Model Experience](#model-experience)
-- [Known Limitations and Deferred Work](#known-limitations-and-deferred-work)
+- [已知限制与后续工作](#known-limitations-and-deferred-work)
 
-## Use this package
+<a id="use-this-package"></a>
+## 使用本包
 
-The [bundle patch](cordis.patch.yml) is disabled by default and requires an administrator to enable it. The package requires the native tools service, the local subprocess provider and the shared raster runtime. Inputs must already be aligned and explicitly described by the request. Configure an absolute Python interpreter, canonical trusted roots, and finite file, cell, memory, temporary-storage, and timeout budgets. Cold workers require at least 1 GiB `memoryBytes` (a virtual-address-space limit, not an allocation or a guarantee for all GDAL builds); smaller budgets are rejected before GDAL import. On the tested Fedora GDAL 3.11.5 deployment, a 512 MiB address-space limit stalls native library loading even for a 4×4 GeoTIFF. A 1 GiB budget completes both native calls within the unchanged 10-second deadline. Larger deployment libraries may require a separately measured finite budget.
+[配置补丁](cordis.patch.yml)默认禁用。启用时需要原生工具、本地子进程和共享栅格运行时。配置解释器绝对路径 `python`、规范化的 `trustedRoots` 以及 `maxFileBytes`、`maxCells`、`memoryBytes`、`maxTempBytes`、`timeoutMs`。GDAL 冷启动至少需要 1 GiB 虚拟地址空间。每个源文件的全部波段都计入该文件的像元限制，选中波段和掩膜的合计像元数也须满足限制。临时空间按每次引用各预留一份快照，重复路径分别计入。
 
-`raster.algebra` accepts one to eight unique input IDs and a UTF-8 expression of at most 1024 bytes, 128 AST nodes, and 32 levels. It permits only numeric input IDs and finite constants, unary `+`, `-`, and `!`, `+`, `-`, `*`, `/`, `%`, comparisons, boolean `&&`/`||`, `where(condition, trueValue, falseValue)`, `valid(inputId)`, and `nodata()` as a direct `where` branch. It rejects attributes, indexes, containers, arbitrary calls, Python execution nodes, unknown IDs, nonfinite constants, type mismatches, division by zero, nonfinite intermediates, output overflow, fractional integer output, and valid values that collide with NoData.
+`raster.algebra` 接受一至八个唯一输入 ID。表达式上限为 1024 个 UTF-8 字节、128 个 AST 节点、32 层。可使用有限数值、输入 ID、一元 `+`、`-`、`!`、算术运算 `+ - * / %`、比较、`&&`、`||`、`valid(id)` 和 `where(condition, trueValue, falseValue)`。`nodata()` 只能直接作为分支。除零和非有限算术结果使该项无效。编码溢出、整数输出含小数或有效结果与输出 NoData 冲突时会拒绝调用。
 
-`raster.mask_reclass` requires disjoint, complete mask code sets for true, false, and unknown values. Only true cells are classified by finite nonoverlapping half-open ranges `[minInclusive,maxExclusive)`. False, unknown, invalid, and unmapped cells become output NoData. Output class codes and NoData must fit the selected integer datatype and remain distinct. NoData and nonfinite mask values are unknown, never false.
+各输入可以通过 `missingValues` 声明 1 至 256 个互不重复的有限原始值。在波段掩膜、NoData 和非有限值检查之外，精确匹配的样本也视为缺测。省略该字段时只执行原有检查。缩放和阈值由调用方在表达式中指定。
 
-Inputs and outputs are workspace-relative paths under configured authorized roots. Absolute paths, URI/VSI forms, dot components, backslashes, symlinks, hard links, nonregular files, sidecar-backed ambiguity, path escape, input/output identity, and existing output directories are rejected. Publication uses a private staging directory and atomic no-replace creation; failed operations remove their own staging files and never overwrite an existing destination.
+`all_inputs_valid` 和 `explicit_mask` 都排除任一输入无效的像元。前者要求 `explicitMask` 为空，后者要求提供掩膜。使用 `per_input_validity` 可在空掩膜时逐波段检查整个网格，或仅检查显式掩膜内的像元。例如，`where(valid(a) && valid(b), 1, 2)` 将缺测编码为 2。直接读取缺测样本仍然得到未知值。掩膜为假或未知时始终输出 NoData。回执中的输入无效数按全网格统计，与掩膜和输出计数相互独立。
 
-The backend checks exact CRS, dimensions, and affine transform equality, requires scalar north-up GeoTIFF bands, and rechecks source identity and content hashes after block processing. It reads and verifies every output block before publishing. Cancellation, deadlines, cell, file, memory, and temporary-storage budgets stop the operation without publishing a consumable result.
+`raster.mask_reclass` 在掩膜为真的像元上按互不重叠的左闭右开区间 `[minInclusive,maxExclusive)` 赋予整数类别。无效和未命中样本输出 NoData。两个工具均要求掩膜的真、假、未知编码列表互斥且完整。掩膜中的 NoData 和非有限值均为未知。
 
-## Understand the implementation
+使用授权根目录下相对 Session 工作目录的路径。拒绝绝对路径、URI/VSI、点路径分量、反斜杠、链接、非常规文件、有歧义的侧车文件和已存在的目标。发布时在已有父目录下原子创建目录。中断或发布状态不明时，重试前先检查目标和清单。
 
-The TypeScript plugin registers the two tools through an effect-owned ToolsService contribution and runs one isolated Python worker at a time. The worker uses the shared raster runtime for descriptor, snapshot, grid and publication primitives. The expression module parses Python syntax only as data into a closed internal representation and evaluates that representation directly with NumPy arrays; it never calls `eval` or `compile`.
+<a id="understand-the-implementation"></a>
+## 理解实现
 
-Run package-local Python checks with `/usr/bin/python3.14 -B -m unittest discover -s packages/gis/raster-algebra/tests -p test_backend.py`. Tests use real GDAL GeoTIFFs, including a 4×4 oracle, a 256×256 multi-block raster, and the public GDAL `byte.tif` fixture with its local license and SHA records. Production bundle and native Loader/ToolsService/NativeToolExecutor checks require the task-owned host gate and existing dependency closure.
+两个工具分别注册并释放。一次只运行一个隔离工作进程。工作进程建立输入快照，检查坐标参考系、尺寸和仿射变换。受限解释器将表达式作为数据解析，使用 NumPy 分块计算，不执行 Python 表达式。发布前逐像元复核输出并复核源文件哈希。
 
+运行 `/usr/bin/python3.14 -B -m unittest discover -s packages/gis/raster-algebra/tests -p test_backend.py` 执行 GDAL 测试，其中包含附许可证的公开样例。在包目录执行 `pnpm pack` 会构建工作进程所需文件和类型声明。[隔离宿主测试](tests/host.mjs)在安装宿主服务并解包插件后运行。测试读取 `GIS_OVERLAYS` 和 `GIS_SCENES` 两个目录，可将核验后的结果复制到 `GIS_RESULTS`。
+
+<a id="model-experience"></a>
 ## Model Experience
 
-The two tools return bounded receipts and output paths rather than pixel arrays. Descriptions state that inputs must already be aligned and that scientific suitability, mask truth, and content registration remain unverified. Results include stable tool identity, normalized parameters, input identities, output grid and datatype, NoData, hashes, counts, and limitations. No model-history or KV-cache behavior changes.
+### 栅格计算与分类
 
-## Known Limitations and Deferred Work
+#### What the model sees
 
-Linux system GDAL and NumPy are required; Windows and scientific validation are unverified. Only scalar north-up GeoTIFF bands with CRS and affine transforms are supported. Reprojection, resampling, clipping, scale/offset conversion, palette/RGB/alpha, external mask ingestion, and unit conversion remain outside this package. Hostile same-UID changes after final hash verification and filesystem guarantees outside the supported local Linux filesystem require deployment review.
+[工具参数定义](tests/model-schema.json)描述 `raster.algebra` 和 `raster.mask_reclass` 的表达式、掩膜和输出选项。成功调用返回参数、输入标识、输出网格、类型、NoData、计数、哈希、路径和限制。科学适用性尚未验证。
+
+#### Token effect
+
+两个工具可见时会向请求添加固定的参数说明。每次调用追加回执，清单上限为 512 KiB。像元数组留在磁盘上。
+
+#### KV Cache effect
+
+回执追加到历史末尾。改变工具可见性或参数定义可能使可复用前缀从首个受影响的 token 起失效。
+
+## 已知限制与后续工作
+<a id="known-limitations-and-deferred-work"></a>
+
+- 需要 Linux 下的 GDAL 和 NumPy。Windows 支持尚未验证。
+- 输入须为自包含、北向上的标量 GeoTIFF，数据单位一致，且没有非默认缩放或偏移。不支持重投影、重采样、调色板及 RGB 解释、外部侧车和单位转换。
+- 哈希反映核验时的文件内容。同一账户下其他进程在此后所作的修改需要单独检查。

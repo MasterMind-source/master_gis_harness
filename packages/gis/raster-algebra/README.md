@@ -1,5 +1,5 @@
 ---
-description: Finite GeoTIFF pixel algebra and explicit mask reclassification with verified new-output receipts.
+description: Evaluate GeoTIFF expressions and classify aligned pixels with explicit input validity and masks.
 kind: package-bundle
 ---
 
@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-This optional native bundle evaluates a small, typed raster expression language or applies explicit mask reclassification to already aligned GeoTIFF bands. Each call uses the shared host raster runtime for bounded inspection, snapshots, grid checks and publication, computes bounded blocks, and publishes a new image directory containing `image.tif` and `manifest.json`. The result reports the output grid, datatype, NoData value, pixel counts, and hashes. It does not warp, resample, infer scientific meaning, or certify mask truth.
+Evaluate pixel expressions and classify values on aligned GeoTIFF bands. Each call publishes a new directory with `image.tif` and a verified `manifest.json`. You supply the grid, missing values, domain and scientific criteria.
 
 ## Table of Contents
 
@@ -18,30 +18,48 @@ This optional native bundle evaluates a small, typed raster expression language 
 - [Model Experience](#model-experience)
 - [Known Limitations and Deferred Work](#known-limitations-and-deferred-work)
 
+<a id="use-this-package"></a>
 ## Use this package
 
-The [bundle patch](cordis.patch.yml) is disabled by default and requires an administrator to enable it. The package requires the native tools service, the local subprocess provider and the shared raster runtime. Inputs must already be aligned and explicitly described by the request. Configure an absolute Python interpreter, canonical trusted roots, and finite file, cell, memory, temporary-storage, and timeout budgets. Cold workers require at least 1 GiB `memoryBytes` (a virtual-address-space limit, not an allocation or a guarantee for all GDAL builds); smaller budgets are rejected before GDAL import. On the tested Fedora GDAL 3.11.5 deployment, a 512 MiB address-space limit stalls native library loading even for a 4×4 GeoTIFF. A 1 GiB budget completes both native calls within the unchanged 10-second deadline. Larger deployment libraries may require a separately measured finite budget.
+The [bundle patch](cordis.patch.yml) is disabled by default. Enable it with native tools, local subprocesses and the shared raster runtime. Set absolute `python`, canonical `trustedRoots`, `maxFileBytes`, `maxCells`, `memoryBytes`, `maxTempBytes` and `timeoutMs`. Cold GDAL workers require at least 1 GiB of virtual address space. Each source counts all its bands against the cell limit. The combined selected bands and mask must also fit. Reserve temporary space for a snapshot per reference, even for repeated paths.
 
-`raster.algebra` accepts one to eight unique input IDs and a UTF-8 expression of at most 1024 bytes, 128 AST nodes, and 32 levels. It permits only numeric input IDs and finite constants, unary `+`, `-`, and `!`, `+`, `-`, `*`, `/`, `%`, comparisons, boolean `&&`/`||`, `where(condition, trueValue, falseValue)`, `valid(inputId)`, and `nodata()` as a direct `where` branch. It rejects attributes, indexes, containers, arbitrary calls, Python execution nodes, unknown IDs, nonfinite constants, type mismatches, division by zero, nonfinite intermediates, output overflow, fractional integer output, and valid values that collide with NoData.
+`raster.algebra` accepts one to eight unique input IDs and up to 1024 UTF-8 bytes, 128 AST nodes and 32 levels. Use finite numbers, input IDs, unary `+`, `-`, `!`, arithmetic `+ - * / %`, comparisons, `&&`, `||`, `valid(id)` and `where(condition, trueValue, falseValue)`. Use `nodata()` only as a direct branch. Division by zero and nonfinite arithmetic invalidate that result. Overflow at encoding, fractional integer output and valid values equal to output NoData reject the call.
 
-`raster.mask_reclass` requires disjoint, complete mask code sets for true, false, and unknown values. Only true cells are classified by finite nonoverlapping half-open ranges `[minInclusive,maxExclusive)`. False, unknown, invalid, and unmapped cells become output NoData. Output class codes and NoData must fit the selected integer datatype and remain distinct. NoData and nonfinite mask values are unknown, never false.
+Each input may declare `missingValues` as 1–256 distinct finite raw values. Exact matches supplement the band mask, NoData and nonfinite checks. Omit the field to use those checks alone. Supply scaling and thresholds in the expression.
 
-Inputs and outputs are workspace-relative paths under configured authorized roots. Absolute paths, URI/VSI forms, dot components, backslashes, symlinks, hard links, nonregular files, sidecar-backed ambiguity, path escape, input/output identity, and existing output directories are rejected. Publication uses a private staging directory and atomic no-replace creation; failed operations remove their own staging files and never overwrite an existing destination.
+Both `all_inputs_valid` and `explicit_mask` exclude cells with any invalid input. The former requires a null `explicitMask`, the latter a mask. Choose `per_input_validity` to inspect each band independently across the grid with a null mask or only inside an explicit mask. For example, `where(valid(a) && valid(b), 1, 2)` assigns 2 to missing samples. Reading a missing value directly still yields an unknown value. False and unknown mask cells always become output NoData. The receipt counts invalid input cells across the whole grid, independently of mask and output counts.
 
-The backend checks exact CRS, dimensions, and affine transform equality, requires scalar north-up GeoTIFF bands, and rechecks source identity and content hashes after block processing. It reads and verifies every output block before publishing. Cancellation, deadlines, cell, file, memory, and temporary-storage budgets stop the operation without publishing a consumable result.
+`raster.mask_reclass` assigns integer classes to nonoverlapping half-open ranges `[minInclusive,maxExclusive)` on true mask cells. Invalid and unmapped samples become NoData. Both tools require disjoint, exhaustive true, false and unknown code lists for a supplied mask. Mask NoData and nonfinite values are unknown.
 
+Use Session-relative paths within authorized roots. Absolute paths, URI/VSI forms, dot components, backslashes, links, nonregular files, ambiguous sidecars and existing destinations are rejected. Publication atomically creates a directory in an existing parent. If interrupted or publication is uncertain, inspect the destination and manifest before retrying.
+
+<a id="understand-the-implementation"></a>
 ## Understand the implementation
 
-The TypeScript plugin registers the two tools through an effect-owned ToolsService contribution and runs one isolated Python worker at a time. The worker uses the shared raster runtime for descriptor, snapshot, grid and publication primitives. The expression module parses Python syntax only as data into a closed internal representation and evaluates that representation directly with NumPy arrays; it never calls `eval` or `compile`.
+Each tool registration owns its disposer. One isolated worker runs at a time. The worker snapshots inputs and checks CRS, dimensions and affine transforms. The closed interpreter parses expressions as data and computes bounded NumPy blocks without executing Python expressions. The worker verifies all output pixels and source hashes before publication.
 
-Run package-local Python checks with `/usr/bin/python3.14 -B -m unittest discover -s packages/gis/raster-algebra/tests -p test_backend.py`. Tests use real GDAL GeoTIFFs, including a 4×4 oracle, a 256×256 multi-block raster, and the public GDAL `byte.tif` fixture with its local license and SHA records. Production bundle and native Loader/ToolsService/NativeToolExecutor checks require the task-owned host gate and existing dependency closure.
+Run `/usr/bin/python3.14 -B -m unittest discover -s packages/gis/raster-algebra/tests -p test_backend.py` for GDAL tests including the licensed public fixture. Package-local `pnpm pack` builds the worker bundle and declarations. The [isolated host test](tests/host.mjs) runs beside an unpacked package with the host services installed. It reads `GIS_OVERLAYS` and `GIS_SCENES` directories and optionally copies verified results to `GIS_RESULTS`.
 
-A package-local `pnpm pack` builds the runtime and its TypeScript declarations before creating the archive.
-
+<a id="model-experience"></a>
 ## Model Experience
 
-The two tools return bounded receipts and output paths rather than pixel arrays. Descriptions state that inputs must already be aligned and that scientific suitability, mask truth, and content registration remain unverified. Results include stable tool identity, normalized parameters, input identities, output grid and datatype, NoData, hashes, counts, and limitations. No model-history or KV-cache behavior changes.
+### Raster calculations and classification
+
+#### What the model sees
+
+The [tool schemas](tests/model-schema.json) describe expressions, masks and output options for `raster.algebra` and `raster.mask_reclass`. Successful calls return parameters, input identities, output grid, datatype, NoData, counts, hashes, paths and limitations. Scientific suitability remains unverified.
+
+#### Token effect
+
+The two schemas add fixed request text while visible. Each result adds a receipt bounded by the 512 KiB manifest limit. Pixel arrays stay on disk.
+
+#### KV Cache effect
+
+Receipts append to history. Changing tool visibility or schemas can invalidate a reusable prefix from the first affected token.
 
 ## Known Limitations and Deferred Work
+<a id="known-limitations-and-deferred-work"></a>
 
-Linux system GDAL and NumPy are required; Windows and scientific validation are unverified. Only scalar north-up GeoTIFF bands with CRS and affine transforms are supported. Reprojection, resampling, clipping, scale/offset conversion, palette/RGB/alpha, external mask ingestion, and unit conversion remain outside this package. Hostile same-UID changes after final hash verification and filesystem guarantees outside the supported local Linux filesystem require deployment review.
+- Linux GDAL and NumPy are required. Windows support is unverified.
+- Inputs must be self-contained north-up scalar GeoTIFFs with matching data units and no nondefault scale or offset. Reprojection, resampling, palette and RGB interpretation, external sidecars and unit conversion are unsupported.
+- Hashes cover the checked files at verification time. Later changes by another process under the same account require independent checks.

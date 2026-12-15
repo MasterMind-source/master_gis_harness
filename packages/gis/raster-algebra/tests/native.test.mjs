@@ -9,7 +9,7 @@ import { join } from 'node:path'
 
 const run = promisify(execFile)
 const python = process.env.GIS_TEST_PYTHON || '/usr/bin/python3.14'
-const fixture = new URL('../../raster-grid/tests/data/public/byte.tif', import.meta.url)
+const fixture = new URL('./data/public/byte.tif', import.meta.url)
 const runtime = new URL('../../raster-runtime/runtime.py', import.meta.url)
 const backend = new URL('../src/backend.py', import.meta.url)
 const env = { ...process.env, GDAL_DRIVER_PATH: 'disable', GDAL_PYTHON_DRIVER_PATH: 'disable', GDAL_CONFIG_FILE: '/dev/null', PROJ_NETWORK: 'OFF', PYTHONPATH: '', PYTHONNOUSERSITE: '1' }

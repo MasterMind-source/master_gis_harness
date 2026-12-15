@@ -43,7 +43,16 @@ def finite(value):
 
 
 def specification(value, identified=False, mask=False):
-    fields(value, ('id ' if identified else '') + 'path band' + (' trueValues falseValues unknownValues' if mask else ''), 'input')
+    expected = 'id path band' if identified else 'path band'
+    if mask:
+        expected += ' trueValues falseValues unknownValues'
+    if identified and isinstance(value, dict) and 'missingValues' in value:
+        expected += ' missingValues'
+        missing = value['missingValues']
+        require(isinstance(missing, list) and 1 <= len(missing) <= 256 and all(finite(v) for v in missing)
+                and len(set(missing)) == len(missing), 'SCHEMA_INVALID',
+                'missingValues must list 1..256 distinct finite numbers')
+    fields(value, expected, 'input')
     require(type(value['band']) is int and 1 <= value['band'] <= 32, 'BAND_INVALID', 'Band must be a 1-based integer up to 32')
     path = value['path']
     require(isinstance(path, str) and Path(path).suffix.lower() in ('.tif', '.tiff'), 'PATH_DENIED', 'Only relative GeoTIFF inputs are supported')
@@ -72,11 +81,11 @@ def validate(request):
         require(len(set(ids)) == len(ids), 'SCHEMA_INVALID', 'Input IDs must be unique')
         expr = expression_module.Expression(request['expression'], ids)
         require(type(request['blockSize']) is int and request['blockSize'] in (128, 256, 512), 'SCHEMA_INVALID', 'Unsupported block size')
-        require(request['maskMode'] in ('all_inputs_valid', 'explicit_mask'), 'SCHEMA_INVALID', 'Unknown mask mode')
-        if request['maskMode'] == 'explicit_mask':
-            specification(request['explicitMask'], mask=True)
-        else:
+        require(request['maskMode'] in ('all_inputs_valid', 'explicit_mask', 'per_input_validity'), 'SCHEMA_INVALID', 'Unknown mask mode')
+        if request['maskMode'] == 'all_inputs_valid':
             require(request['explicitMask'] is None, 'SCHEMA_INVALID', 'all_inputs_valid requires null explicitMask')
+        elif request['maskMode'] == 'explicit_mask' or request['explicitMask'] is not None:
+            specification(request['explicitMask'], mask=True)
         nd = request['outputNoData']
         require(nd == 'preserve_or_explicit' or isinstance(nd, dict), 'NODATA_AMBIGUOUS', 'Use preserve_or_explicit or an explicit value object')
         if isinstance(nd, dict):
@@ -140,6 +149,8 @@ def read_block(dataset, spec, window):
     nd = band.GetNoDataValue()
     if nd is not None:
         known &= ~np.isnan(a) if math.isnan(nd) else a != nd
+    if 'missingValues' in spec:
+        known &= ~np.isin(a, spec['missingValues'])
     return a, known
 
 
@@ -245,7 +256,7 @@ def _operate(job,budget,algebra,specs,expr,runtime,gdal,np):
             require(1 <= spec['band'] <= desc['bandCount'], 'BAND_INVALID', 'Requested band does not exist')
             require(desc['crsWkt'] and desc['transform'], 'CRS_UNKNOWN', 'Declared CRS and affine transform are required')
             t = desc['transform']
-            require(t[2] == t[4] == 0 and t[1] > 0 and t[5] < 0 and not ds.GetGCPCount() and not ds.GetMetadata('RPC') and not ds.GetMetadata('GEOLOCATION'), 'GRID_MISMATCH', 'Use raster.prepare_pair for supported north-up affine inputs before algebra')
+            require(t[2] == t[4] == 0 and t[1] > 0 and t[5] < 0 and not ds.GetGCPCount() and not ds.GetMetadata('RPC') and not ds.GetMetadata('GEOLOCATION'), 'GRID_MISMATCH', 'Provide north-up affine inputs without alternative georeferencing')
             require(desc['width'] * desc['height'] * desc['bandCount'] <= limits['maxCells'], 'RESOURCE_LIMIT', 'Input cell budget exceeded')
             meta = desc['bands'][spec['band'] - 1]
             require(meta['dataType'] in TYPES and meta['noData'] not in ('Infinity', '-Infinity'), 'SCHEMA_INVALID', 'Unsupported input scalar datatype or NoData')
@@ -255,7 +266,7 @@ def _operate(job,budget,algebra,specs,expr,runtime,gdal,np):
             block = band.GetBlockSize()
             require(block[0] * block[1] * 8 <= limits['memoryBytes'] // 8, 'RESOURCE_LIMIT', 'Input decode block exceeds memory budget')
             if descriptors:
-                require(runtime.same_grid(descriptors[0], desc, 0), 'GRID_MISMATCH', 'CRS, shape or exact affine grid differs; call raster.prepare_pair separately')
+                require(runtime.same_grid(descriptors[0], desc, 0), 'GRID_MISMATCH', 'CRS, shape or exact affine grid differs; align input grids before calculation')
             descriptors.append(desc)
             datasets.append(ds)
             verifiers.append(verify)
@@ -294,16 +305,17 @@ def _operate(job,budget,algebra,specs,expr,runtime,gdal,np):
                     arrays, known = zip(*(read_block(ds, s, window) for ds, s in zip(datasets, specs)))
                     all_valid = np.logical_and.reduce(known[:data_count])
                     qc['inputInvalid'] += int((~all_valid).sum())
-                    has_mask = not algebra or q['explicitMask'] is not None
-                    if has_mask:
+                    # In per-input mode the expression consumes each band's validity independently.
+                    independent = algebra and q['maskMode'] == 'per_input_validity'
+                    if not algebra or q['explicitMask'] is not None:
                         mask_spec = q['explicitMask'] if algebra else q['mask']
                         true, false, unknown = tri_state(arrays[-1], known[-1], mask_spec)
                         qc['maskTrue'] += int(true.sum())
                         qc['maskFalse'] += int(false.sum())
                         qc['maskUnknown'] += int(unknown.sum())
-                        active = all_valid & true
+                        active = true if independent else all_valid & true
                     else:
-                        active = all_valid
+                        active = np.ones_like(all_valid) if independent else all_valid
                     if algebra:
                         values, valid, faults = expr.run(dict(zip([s['id'] for s in q['inputs']], arrays)), dict(zip([s['id'] for s in q['inputs']], known)), active)
                         qc['arithmeticInvalid'] += int(faults.sum())

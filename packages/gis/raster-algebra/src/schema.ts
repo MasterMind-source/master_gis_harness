@@ -9,13 +9,18 @@ const source = { type: 'object', additionalProperties: false, required: true, pr
 const codes = { type: 'array', required: true, items: { type: 'number' } } as const
 const mask = { type: 'object', additionalProperties: false, properties: { ...source.properties, trueValues: codes, falseValues: codes, unknownValues: codes } } as const
 const outputType = { ...text, enum: ['Byte', 'UInt16', 'Int16', 'UInt32', 'Int32', 'Float32', 'Float64'] } as const
+/** Inputs and validity policy for a bounded pixel expression. */
 export const algebraParameters = {
-  inputs: { type: 'array', required: true, items: { type: 'object', additionalProperties: false, properties: { ...source.properties, id: { ...text, description: 'Unique non-reserved expression input ID.' } } } },
-  expression: { ...text, description: 'At most 1024 UTF-8 bytes, 128 AST nodes, 32 levels. Numeric IDs/constants, + - * / %, unary + - !, comparisons, && ||, where(boolean, same-typed branches), valid(inputId), and nodata() only as a where branch. All inputs must remain valid. Arithmetic uses Float64; division by zero and nonfinite intermediates become invalid.' },
+  inputs: { type: 'array', required: true, items: { type: 'object', additionalProperties: false, properties: {
+    ...source.properties,
+    id: { ...text, description: 'Unique non-reserved input ID matching [a-z][a-z0-9_]{0,15}.' },
+    missingValues: { type: 'array', items: { type: 'number' }, description: 'Optional 1..256 distinct finite raw values to treat as missing in addition to the band mask, NoData and nonfinite values.' },
+  } } },
+  expression: { ...text, description: 'At most 1024 UTF-8 bytes, 128 AST nodes, 32 levels. Numeric IDs/constants, + - * / %, unary + - !, comparisons, && ||, where(boolean, same-typed branches), valid(inputId), and nodata() only as a where branch. Use where(valid(a), a, 0) in per_input_validity mode to replace missing a. Arithmetic uses Float64. Division by zero and nonfinite intermediates become invalid.' },
   output: path, outputType,
   outputNoData: { required: true, oneOf: [{ type: 'string', enum: ['preserve_or_explicit'] }, { type: 'object', additionalProperties: false, properties: { value: number } }], description: 'Integer outputs require {value: sentinel}; preserve only a shared source sentinel. Valid results must not collide with NoData.' },
-  maskMode: { ...text, enum: ['all_inputs_valid', 'explicit_mask'] },
-  explicitMask: { required: true, oneOf: [{ type: 'null' }, mask], description: 'Null for all_inputs_valid; otherwise explicit disjoint complete codes. NoData/nonfinite mask cells are unknown. Only true cells are retained.' },
+  maskMode: { ...text, enum: ['all_inputs_valid', 'explicit_mask', 'per_input_validity'], description: 'Only per_input_validity lets valid(id) inspect missing inputs. Direct reads of missing values stay unknown. Other modes require every input to be valid.' },
+  explicitMask: { required: true, oneOf: [{ type: 'null' }, mask], description: 'Use null for all_inputs_valid, a mask for explicit_mask, and either for per_input_validity. Declare disjoint complete codes. NoData/nonfinite mask cells are unknown. Only true cells are retained.' },
   blockSize: { ...integer, enum: [128, 256, 512] },
 } as const
 export const reclassParameters = {
