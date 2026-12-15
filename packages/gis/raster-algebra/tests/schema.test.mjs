@@ -62,3 +62,16 @@ test('null/object oneOf branches preserve all nested mask constraints', () => {
   // Cross-field maskMode/codes/finite-range semantics belong to the backend,
   // unchanged by this syntax fix; backend tests cover their refusal paths.
 })
+
+test('per-input validity accepts optional fill codes and an independent domain', () => {
+  const input = { ...algebra.inputs[0], missingValues: [-9, -10] }
+  const qa = { ...algebra, maskMode: 'per_input_validity', expression: 'where(valid(a), a, 0)', inputs: [input] }
+  assert.ok(valid(schemas[0], qa))
+  assert.ok(valid(schemas[0], { ...qa, explicitMask: mask }))
+  for (const missingValues of [false, 0, null, {}, ['0'], [true]]) {
+    assert.equal(valid(schemas[0], { ...qa, inputs: [{ ...input, missingValues }] }), false)
+  }
+  assert.equal(valid(schemas[0], { ...qa, explicitMask: input }), false)
+  assert.equal(valid(schemas[0], { ...qa, maskMode: 'unknown' }), false)
+  assert.equal(valid(schemas[1], { ...reclass, input: { ...reclass.input, missingValues: [0] } }), false)
+})

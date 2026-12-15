@@ -15,7 +15,6 @@ import numpy as np
 from osgeo import gdal, osr
 
 PACKAGE = Path(__file__).resolve().parents[1]
-ROOT = PACKAGE.parents[2]
 SPEC = importlib.util.spec_from_file_location('algebra_backend', PACKAGE / 'src/backend.py')
 b = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(b)
@@ -143,7 +142,7 @@ class RasterTest(unittest.TestCase):
         self.assert_receipt(receipt)
 
     def test_public_fixture_sha_license_and_pixels(self):
-        data = ROOT / 'packages/gis/raster-grid/tests/data/public'
+        data = PACKAGE / 'tests/data/public'
         records = json.loads((data / 'sources.json').read_text())['records']
         for record in records:
             raw = (data / record['file']).read_bytes()
@@ -171,6 +170,63 @@ class RasterTest(unittest.TestCase):
         self.assertEqual(receipt['qc']['inputInvalid'], 3)
         self.assertEqual(receipt['qc']['valid'], 13)
         self.assert_receipt(receipt)
+
+    def test_validity_is_independent_only_when_requested(self):
+        a = self.values.copy()
+        a[0] = [-9999, np.nan, np.inf, -8]
+        create(self.root / 'a.tif', a)
+        mask = np.full((4, 4), 255)
+        mask[1, 0] = 0
+        create(self.root / 'b.tif', self.values, internal_mask=mask)
+        domain = np.ones((4, 4))
+        domain[2] = [0, 255, -9999, 1]
+        create(self.root / 'mask.tif', domain)
+        inputs = [{'id': 'a', 'band': 1, 'path': 'a.tif', 'missingValues': [-8, 8]},
+                  {'id': 'b', 'band': 1, 'path': 'b.tif', 'missingValues': [5, 6]}]
+        expression = 'where(valid(a), where(valid(b), 1, 2), 3)'
+        for mode in ('all_inputs_valid', 'explicit_mask', 'per_input_validity'):
+            q = self.algebra(inputs=inputs, expression=expression, output=mode, maskMode=mode,
+                             explicitMask=None if mode == 'all_inputs_valid' else self.mask())
+            receipt = self.run_job(q)
+            expected = np.ones((4, 4))
+            expected[0] = expected[2, 0] = 3
+            expected[1, :3] = 2
+            if mode != 'per_input_validity':
+                expected[expected > 1] = -9999
+            if mode != 'all_inputs_valid':
+                expected[2, :3] = -9999
+                self.assertEqual([receipt['qc'][k] for k in ('maskTrue', 'maskFalse', 'maskUnknown')], [13, 1, 2])
+            np.testing.assert_array_equal(self.read(mode), expected)
+            self.assertEqual(receipt['qc']['inputInvalid'], 8)
+            self.assert_receipt(receipt)
+
+        receipt = self.run_job(self.algebra(inputs=inputs, maskMode='per_input_validity',
+                                            expression='where(valid(b), a, 42)'))
+        expected = self.values.copy()
+        expected[0] = expected[2, 0] = -9999
+        expected[1, :3] = 42
+        np.testing.assert_array_equal(self.read(), expected)
+        self.assert_receipt(receipt)
+
+    def test_selected_ratio_threshold_includes_equality_and_avoids_zero_division(self):
+        create(self.root / 'den.tif', [[0, -1, 2, 2, 2, 2]])
+        create(self.root / 'num.tif', [[2, 2, 6, 7, -1, -9]])
+        inputs = [dict(id='den', path='den.tif', band=1), dict(id='num', path='num.tif', band=1, missingValues=[-9])]
+        expression = ('where(valid(num), where(num >= 0, '
+                      'where(den > 0, where(num / den <= 3, 4, 3), 3), 2), 1)')
+        receipt = self.run_job(self.algebra(inputs=inputs, expression=expression, maskMode='per_input_validity'))
+        np.testing.assert_array_equal(self.read(), [[3, 3, 4, 3, 2, 1]])
+        self.assertEqual(receipt['qc']['arithmeticInvalid'], 0)
+        self.assert_receipt(receipt)
+
+    def test_missing_values_and_domain_refusals(self):
+        for values in ([], [1, 1.0], [True], ['1'], [None], [np.inf], [np.nan], list(range(257)), None):
+            source = dict(self.algebra()['inputs'][0], missingValues=values)
+            self.refuse(self.algebra(inputs=[source], maskMode='per_input_validity'), 'SCHEMA_INVALID')
+        create(self.root / 'mask.tif', self.values)
+        self.refuse(self.algebra(maskMode='per_input_validity', explicitMask=self.mask()), 'MASK_ENCODING_INVALID')
+        self.refuse(self.algebra(maskMode='per_input_validity', explicitMask=dict(self.mask(), missingValues=[1])),
+                    'SCHEMA_INVALID')
 
     def test_nan_preserve_and_missing_or_mixed_nodata(self):
         create(self.root / 'a.tif', np.where(self.values == 0, np.nan, self.values), nodata=np.nan)

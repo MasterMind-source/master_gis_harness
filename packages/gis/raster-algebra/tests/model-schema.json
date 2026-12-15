@@ -1,0 +1,286 @@
+[
+  {
+    "name": "raster.algebra",
+    "description": "Calculate a finite pixel expression on already aligned GeoTIFF bands and publish a new image directory with verified counts and hashes. Use per_input_validity to classify missing samples within an optional domain mask. Scientific suitability remains unverified.",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "inputs": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "path": {
+                "type": "string",
+                "description": "Session workspace-relative path under host-authorized roots; output is a new directory in an existing parent."
+              },
+              "band": {
+                "type": "integer"
+              },
+              "id": {
+                "type": "string",
+                "description": "Unique non-reserved input ID matching [a-z][a-z0-9_]{0,15}."
+              },
+              "missingValues": {
+                "type": "array",
+                "description": "Optional 1..256 distinct finite raw values to treat as missing in addition to the band mask, NoData and nonfinite values.",
+                "items": {
+                  "type": "number"
+                }
+              }
+            },
+            "required": [
+              "path",
+              "band",
+              "id"
+            ]
+          }
+        },
+        "expression": {
+          "type": "string",
+          "description": "At most 1024 UTF-8 bytes, 128 AST nodes, 32 levels. Numeric IDs/constants, + - * / %, unary + - !, comparisons, && ||, where(boolean, same-typed branches), valid(inputId), and nodata() only as a where branch. Use where(valid(a), a, 0) in per_input_validity mode to replace missing a. Arithmetic uses Float64. Division by zero and nonfinite intermediates become invalid."
+        },
+        "output": {
+          "type": "string",
+          "description": "Session workspace-relative path under host-authorized roots; output is a new directory in an existing parent."
+        },
+        "outputType": {
+          "type": "string",
+          "enum": [
+            "Byte",
+            "UInt16",
+            "Int16",
+            "UInt32",
+            "Int32",
+            "Float32",
+            "Float64"
+          ]
+        },
+        "outputNoData": {
+          "oneOf": [
+            {
+              "type": "string",
+              "enum": [
+                "preserve_or_explicit"
+              ]
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "value": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "value"
+              ]
+            }
+          ],
+          "description": "Integer outputs require {value: sentinel}; preserve only a shared source sentinel. Valid results must not collide with NoData."
+        },
+        "maskMode": {
+          "type": "string",
+          "description": "Only per_input_validity lets valid(id) inspect missing inputs. Direct reads of missing values stay unknown. Other modes require every input to be valid.",
+          "enum": [
+            "all_inputs_valid",
+            "explicit_mask",
+            "per_input_validity"
+          ]
+        },
+        "explicitMask": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "path": {
+                  "type": "string",
+                  "description": "Session workspace-relative path under host-authorized roots; output is a new directory in an existing parent."
+                },
+                "band": {
+                  "type": "integer"
+                },
+                "trueValues": {
+                  "type": "array",
+                  "items": {
+                    "type": "number"
+                  }
+                },
+                "falseValues": {
+                  "type": "array",
+                  "items": {
+                    "type": "number"
+                  }
+                },
+                "unknownValues": {
+                  "type": "array",
+                  "items": {
+                    "type": "number"
+                  }
+                }
+              },
+              "required": [
+                "path",
+                "band",
+                "trueValues",
+                "falseValues",
+                "unknownValues"
+              ]
+            }
+          ],
+          "description": "Use null for all_inputs_valid, a mask for explicit_mask, and either for per_input_validity. Declare disjoint complete codes. NoData/nonfinite mask cells are unknown. Only true cells are retained."
+        },
+        "blockSize": {
+          "type": "integer",
+          "enum": [
+            128,
+            256,
+            512
+          ]
+        }
+      },
+      "required": [
+        "inputs",
+        "expression",
+        "output",
+        "outputType",
+        "outputNoData",
+        "maskMode",
+        "explicitMask",
+        "blockSize"
+      ]
+    }
+  },
+  {
+    "name": "raster.mask_reclass",
+    "description": "Classify finite half-open value ranges under an explicit true/false/unknown mask on an aligned GeoTIFF grid. Publish a new image directory with class counts and hashes; mask truth and classification accuracy remain unverified.",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "input": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "path": {
+              "type": "string",
+              "description": "Session workspace-relative path under host-authorized roots; output is a new directory in an existing parent."
+            },
+            "band": {
+              "type": "integer"
+            }
+          },
+          "required": [
+            "path",
+            "band"
+          ]
+        },
+        "mask": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "path": {
+              "type": "string",
+              "description": "Session workspace-relative path under host-authorized roots; output is a new directory in an existing parent."
+            },
+            "band": {
+              "type": "integer"
+            },
+            "trueValues": {
+              "type": "array",
+              "items": {
+                "type": "number"
+              }
+            },
+            "falseValues": {
+              "type": "array",
+              "items": {
+                "type": "number"
+              }
+            },
+            "unknownValues": {
+              "type": "array",
+              "items": {
+                "type": "number"
+              }
+            }
+          },
+          "required": [
+            "path",
+            "band",
+            "trueValues",
+            "falseValues",
+            "unknownValues"
+          ]
+        },
+        "mapping": {
+          "type": "array",
+          "description": "Finite nonoverlapping [minInclusive,maxExclusive) ranges. Only true mask cells classify; false/unknown/unmapped become NoData. Class codes must fit dtype and differ from NoData.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "when": {
+                "type": "string",
+                "enum": [
+                  "true"
+                ]
+              },
+              "minInclusive": {
+                "type": "number"
+              },
+              "maxExclusive": {
+                "type": "number"
+              },
+              "class": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "when",
+              "minInclusive",
+              "maxExclusive",
+              "class"
+            ]
+          }
+        },
+        "unmapped": {
+          "type": "string",
+          "enum": [
+            "NoData"
+          ]
+        },
+        "output": {
+          "type": "string",
+          "description": "Session workspace-relative path under host-authorized roots; output is a new directory in an existing parent."
+        },
+        "outputType": {
+          "type": "string",
+          "enum": [
+            "Byte",
+            "UInt16",
+            "Int16",
+            "UInt32",
+            "Int32"
+          ]
+        },
+        "outputNoData": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "input",
+        "mask",
+        "mapping",
+        "unmapped",
+        "output",
+        "outputType",
+        "outputNoData"
+      ]
+    }
+  }
+]
