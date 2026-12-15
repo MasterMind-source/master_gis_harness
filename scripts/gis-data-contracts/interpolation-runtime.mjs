@@ -35,7 +35,8 @@ test('D07 native interpolation rejects geographic coordinates before publishing'
     idw: { power: 2, neighbors: 2, maxPoints: 12, radius: 960 },
     validation: { scheme: 'spatial_block', folds: 4, blockSize: 240, seed: 0 },
   }
-  await call('spatial.interpolate', { ...args, input: geographic, crs: 'EPSG:4326', outputDir: 'refused-geographic' }, /INPUT_CRS/)
+  await call('spatial.interpolate', { ...args, input: geographic, outputDir: 'refused-geographic' }, /INPUT_CRS/)
+  await call('spatial.interpolate', { ...args, crs: 'EPSG:4326', outputDir: 'refused-request' }, /INTERPOLATION_PARAMETER/)
   assert.deepEqual((await readdir(workspaceRoot)).sort(), [geographic, input])
   const value = await call('spatial.interpolate', args)
   assert(value.validCells > 0)
