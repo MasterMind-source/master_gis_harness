@@ -44,6 +44,7 @@
     "@deepseek-ai/dsh-gis-3d-survey": "workspace:*",
     "@deepseek-ai/dsh-gis-core": "workspace:*",
     "@deepseek-ai/dsh-gis-data-preview": "workspace:*",
+    "@deepseek-ai/dsh-gis-dev-authoring": "workspace:*",
     "@deepseek-ai/dsh-gis-remote-sensing": "workspace:*",
     "@deepseek-ai/dsh-gis-terrain-hydro": "workspace:*",
     "@deepseek-ai/dsh-goal": "workspace:*",

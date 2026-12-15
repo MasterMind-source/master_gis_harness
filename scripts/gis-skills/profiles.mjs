@@ -1,4 +1,4 @@
-/** Model-visible Skill admissions for the four shipped GIS Profiles. */
+/** Model-visible Skill admissions for the shipped GIS Profiles. */
 import { compileProfiles } from '../../packages/gis/bundle-manifest/compile.mjs'
 
 /** One model Skill allowlist per Profile. */

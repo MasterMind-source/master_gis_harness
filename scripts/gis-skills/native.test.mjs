@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { cp, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { profileSkills } from './profiles.mjs'
 import { test } from 'node:test'
 import { runProfile } from '../../apps/cli/lib/profile-boot.js'
 import { loadLayeredEnv } from '../../packages/boot/app-boot/lib/index.js'
@@ -71,6 +72,7 @@ test('real DSH scoped Skill catalog, invocation, shadowing and compaction recove
       ['gis-terrain-hydro', terrainSkill, coreSkill, 22],
       ['gis-remote-sensing', 'skill-forest-canopy-monitoring', coreSkill],
       ['gis-3d-survey', 'skill-3d-glb-delivery', terrainSkill],
+      ['gis-dev-authoring', 'skill-dsh-native-gis-tool', coreSkill],
     ]) {
       const deployment = join(fixture, profile)
       const primary = join(deployment, 'primary')
@@ -105,8 +107,10 @@ test('real DSH scoped Skill catalog, invocation, shadowing and compaction recove
       }
       const { skills: project } = await snapshot(agent)
       const { skills: bundled } = await snapshot(separate)
-      assert.equal(project.find(skill => skill.name === intake).description, `Project override for ${profile}`)
-      assert.equal(bundled.find(skill => skill.name === intake).source, 'bundled')
+      if (profileSkills[profile].includes(intake)) {
+        assert.equal(project.find(skill => skill.name === intake).description, `Project override for ${profile}`)
+        assert.equal(bundled.find(skill => skill.name === intake).source, 'bundled')
+      }
 
       const callSkill = async name => {
         const result = await ctx.tools.execute({ agent: separate, signal: new AbortController().signal,
@@ -114,7 +118,9 @@ test('real DSH scoped Skill catalog, invocation, shadowing and compaction recove
         return result.results[0].result
       }
       assert.match((await callSkill(privateSkill)).error.message, /not available for model invocation/u)
-      assert.equal((await callSkill(intake)).error, undefined)
+      for (const name of profileSkills[profile]) {
+        assert.equal((await callSkill(name)).error, undefined, name)
+      }
 
       async function run(caller) {
         const previous = adapter.requests.length
@@ -134,7 +140,12 @@ test('real DSH scoped Skill catalog, invocation, shadowing and compaction recove
       assert.equal(recovered.length, 1)
       assert.notEqual(recovered[0].id, first[0].id)
       const secondaryCatalog = JSON.stringify(await run(separate))
-      assert.ok(secondaryCatalog.includes(own))
+      for (const name of profileSkills[profile]) {
+        assert.ok(secondaryCatalog.includes(name), name)
+      }
+      for (const name of new Set(Object.values(profileSkills).flat())) {
+        if (!profileSkills[profile].includes(name)) assert.ok(!secondaryCatalog.includes(name), name)
+      }
       assert.ok(!secondaryCatalog.includes(other))
       assert.ok(!secondaryCatalog.includes(excluded))
       assert.ok(!secondaryCatalog.includes(privateSkill))

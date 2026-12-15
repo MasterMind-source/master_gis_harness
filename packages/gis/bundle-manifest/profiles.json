@@ -730,6 +730,29 @@
       "userOnly": [
         "skill-gis-environment-diagnosis"
       ]
+    },
+    "gis-dev-authoring": {
+      "name": "GIS developer authoring",
+      "pack": false,
+      "tools": [
+        "gis-workbench-policy",
+        "skill-filesystem",
+        "tool-skill",
+        "skill-gis-bundled"
+      ],
+      "discovery": null,
+      "optional": [],
+      "modelSkills": [
+        "skill-dsh-native-gis-tool",
+        "skill-agent-skill-authoring",
+        "skill-plugin-manifest-audit",
+        "skill-gis-resource-pack-build",
+        "skill-mcp-client-integration",
+        "skill-native-mcp-routing"
+      ],
+      "userOnly": [
+        "skill-gis-environment-diagnosis"
+      ]
     }
   }
 }

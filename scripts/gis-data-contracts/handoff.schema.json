@@ -1,0 +1,441 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:gis-harness:cross-plugin:handoff:1",
+  "title": "GIS cross-plugin handoff",
+  "oneOf": [
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "contract": {
+          "const": "D06"
+        },
+        "schemaVersion": {
+          "const": 1
+        },
+        "horizontalCrs": {
+          "type": "string",
+          "minLength": 1
+        },
+        "verticalDatum": {
+          "type": "string",
+          "minLength": 1
+        },
+        "horizontalUnit": {
+          "const": "m"
+        },
+        "verticalUnit": {
+          "const": "m"
+        },
+        "pointCount": {
+          "type": "integer"
+        },
+        "bounds": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 6,
+          "maxItems": 6
+        },
+        "classes": {
+          "type": "array",
+          "items": {
+            "type": "integer"
+          }
+        }
+      },
+      "required": [
+        "contract",
+        "schemaVersion",
+        "horizontalCrs",
+        "verticalDatum",
+        "horizontalUnit",
+        "verticalUnit",
+        "pointCount",
+        "bounds",
+        "classes"
+      ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "contract": {
+          "const": "D04"
+        },
+        "schemaVersion": {
+          "const": 1
+        },
+        "crs": {
+          "type": "string",
+          "minLength": 1
+        },
+        "coordinateUnit": {
+          "const": "m"
+        },
+        "graphModel": {
+          "const": "DIRECTED_MULTIGRAPH_ARCS"
+        },
+        "snapToleranceM": {
+          "const": 0
+        },
+        "metric": {
+          "enum": [
+            "time",
+            "length"
+          ]
+        },
+        "unit": {
+          "enum": [
+            "s",
+            "m"
+          ]
+        },
+        "nodes": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "arcs": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "from": {
+                "type": "string",
+                "minLength": 1
+              },
+              "to": {
+                "type": "string",
+                "minLength": 1
+              },
+              "cost": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "from",
+              "to",
+              "cost"
+            ]
+          }
+        },
+        "origin": {
+          "type": "string",
+          "minLength": 1
+        },
+        "destination": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "contract",
+        "schemaVersion",
+        "crs",
+        "coordinateUnit",
+        "graphModel",
+        "snapToleranceM",
+        "metric",
+        "unit",
+        "nodes",
+        "arcs",
+        "origin",
+        "destination"
+      ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "contract": {
+          "const": "D02"
+        },
+        "schemaVersion": {
+          "const": 1
+        },
+        "frame": {
+          "enum": [
+            "COLMAP_WORLD_TO_CAMERA",
+            "GEOREFERENCED"
+          ]
+        },
+        "crs": {
+          "oneOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "scaleMPerUnit": {
+          "oneOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "pixelUnit": {
+          "const": "px"
+        },
+        "fx": {
+          "type": "number"
+        },
+        "fy": {
+          "type": "number"
+        },
+        "principalPoint": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "distortionModel": {
+          "enum": [
+            "PINHOLE",
+            "SIMPLE_RADIAL",
+            "RADIAL",
+            "OPENCV"
+          ]
+        },
+        "distortion": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          }
+        },
+        "gcpCount": {
+          "type": "integer"
+        },
+        "accuracy": {
+          "const": "UNVERIFIED"
+        }
+      },
+      "required": [
+        "contract",
+        "schemaVersion",
+        "frame",
+        "crs",
+        "scaleMPerUnit",
+        "pixelUnit",
+        "fx",
+        "fy",
+        "principalPoint",
+        "distortionModel",
+        "distortion",
+        "gcpCount",
+        "accuracy"
+      ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "contract": {
+          "const": "D01"
+        },
+        "schemaVersion": {
+          "const": 1
+        },
+        "timeSystem": {
+          "enum": [
+            "GPST",
+            "UTC"
+          ]
+        },
+        "leapSecondTableDate": {
+          "type": "string",
+          "minLength": 1
+        },
+        "gpstMinusUtcS": {
+          "type": "integer"
+        },
+        "frame": {
+          "type": "string",
+          "minLength": 1
+        },
+        "positionM": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "quality": {
+          "enum": [
+            "SINGLE",
+            "FLOAT",
+            "FIXED"
+          ]
+        },
+        "ephemerisSha256": {
+          "type": "string",
+          "minLength": 1
+        },
+        "baseStation": {
+          "oneOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "contract",
+        "schemaVersion",
+        "timeSystem",
+        "frame",
+        "positionM",
+        "quality",
+        "ephemerisSha256",
+        "baseStation"
+      ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "contract": {
+          "const": "D03"
+        },
+        "schemaVersion": {
+          "const": 1
+        },
+        "unit": {
+          "const": "m"
+        },
+        "verticalDatum": {
+          "type": "string",
+          "minLength": 1
+        },
+        "observations": {
+          "type": "integer"
+        },
+        "unknowns": {
+          "type": "integer"
+        },
+        "dof": {
+          "type": "integer"
+        },
+        "rank": {
+          "type": "integer"
+        },
+        "inverseVarianceWeights": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          }
+        },
+        "covarianceM2": {
+          "type": "array",
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            }
+          }
+        },
+        "chiSquare": {
+          "type": "number"
+        },
+        "closureM": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "contract",
+        "schemaVersion",
+        "unit",
+        "verticalDatum",
+        "observations",
+        "unknowns",
+        "dof",
+        "rank",
+        "chiSquare",
+        "closureM"
+      ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "contract": {
+          "const": "D07"
+        },
+        "schemaVersion": {
+          "const": 1
+        },
+        "crs": {
+          "type": "string",
+          "minLength": 1
+        },
+        "projected": {
+          "const": true
+        },
+        "distanceUnit": {
+          "const": "m"
+        },
+        "sampleCount": {
+          "type": "integer"
+        },
+        "parameterCount": {
+          "type": "integer"
+        },
+        "designRank": {
+          "type": "integer"
+        },
+        "weights": {
+          "enum": [
+            "ROW_STANDARDIZED",
+            "SYMMETRIC"
+          ]
+        },
+        "matrix": {
+          "type": "array",
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            }
+          }
+        },
+        "claim": {
+          "const": "NON_CAUSAL"
+        },
+        "uncertainty": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "contract",
+        "schemaVersion",
+        "crs",
+        "projected",
+        "distanceUnit",
+        "sampleCount",
+        "parameterCount",
+        "designRank",
+        "weights",
+        "matrix",
+        "claim",
+        "uncertainty"
+      ]
+    }
+  ]
+}

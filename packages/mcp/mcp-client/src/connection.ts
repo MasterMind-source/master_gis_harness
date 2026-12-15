@@ -23,6 +23,7 @@ import { MAX_TIMER_DELAY_MS } from '@deepseek-ai/dsh-timeout'
 import { createTransport } from './transport.ts'
 import { syncTools } from './tools.ts'
 import type { ToolBridgeOptions, ToolDisposers } from './tools.ts'
+import type { McpPreRegistration } from './pre-registration.ts'
 import type { Config } from './index.ts'
 
 /** Automatic reconnect policy for one MCP server connection. */
@@ -122,9 +123,12 @@ export interface ConnectionHandle extends ServerContext {
  * @param ctx - Cordis context providing the `tools` registry and logger.
  * @param config - Resolved plugin config selecting the transport and server identity.
  * @param policy - Resolved reconnect policy from {@link resolveReconnectPolicy}.
+ * @param preRegistration - Optional pre-registration policy for this server.
  * @returns Handle with a `ready` promise for startup-await and a `dispose` for teardown.
  */
-export function startConnection(ctx: Context, config: Config, policy: ResolvedReconnectPolicy): ConnectionHandle {
+export function startConnection(
+  ctx: Context, config: Config, policy: ResolvedReconnectPolicy, preRegistration?: McpPreRegistration,
+): ConnectionHandle {
   const label = `mcp-client(${config.serverName})`
   const incompleteDisposalMessage = `${label}: transport closure could not be confirmed during disposal — server shutdown may be incomplete`
   const opts: ToolBridgeOptions = {
@@ -148,6 +152,18 @@ export function startConnection(ctx: Context, config: Config, policy: ResolvedRe
   let closeClient: (() => Promise<boolean>) | undefined
   /** Live tool registrations owned by this server; only {@link enqueueSync} and dispose swap it. */
   let disposers: ToolDisposers = new Map()
+  let inventoryRevision = 0
+  let approvedRevision: number | undefined
+
+  function revokeInventory(): void {
+    inventoryRevision += 1
+    approvedRevision = undefined
+    serverInstructions = ''
+    preRegistration?.inventoryChanged?.(new Set(), null)
+    for (const dispose of disposers.values()) dispose()
+    disposers = new Map()
+  }
+
   let reconnectTimer: NodeJS.Timeout | undefined
   /** Consecutive failed connection attempts within the current outage. */
   let failedAttempts = 0
@@ -167,9 +183,33 @@ export function startConnection(ctx: Context, config: Config, policy: ResolvedRe
    */
   let syncChain: Promise<void> = Promise.resolve()
   function enqueueSync(generation: Client, syncOpts: ToolBridgeOptions = opts): Promise<void> {
+    if (preRegistration) revokeInventory()
+    const revision = inventoryRevision
+    const isLatest = (): boolean => isCurrent(generation) && revision === inventoryRevision
+    const assertActive = (): void => {
+      if (!isLatest() || approvedRevision !== revision) throw new Error(`${label}: tool generation revoked`)
+    }
     const run = syncChain.then(async () => {
       if (!isCurrent(generation)) return
-      disposers = await syncTools(generation, ctx, syncOpts, disposers)
+      if (!preRegistration) {
+        disposers = await syncTools(generation, ctx, syncOpts, disposers)
+        return
+      }
+      if (!isLatest()) return
+      const serverText = preRegistration.instructions(generation.getInstructions() ?? '')
+      const text = serverText ? `### MCP server: ${config.serverName}\n\n${serverText}` : ''
+      const next = await syncTools(generation, ctx, {
+        ...syncOpts, registrationFailure: 'throw',
+        preRegistration: { policy: preRegistration, isLatest, assertActive },
+      }, disposers)
+      if (!isLatest()) {
+        for (const dispose of next.values()) dispose()
+        return
+      }
+      disposers = next
+      serverInstructions = text
+      approvedRevision = revision
+      preRegistration.inventoryChanged?.(new Set(next.keys()), revision)
     })
     // The chain tail must survive a failed sync; the enqueuing caller owns reporting.
     syncChain = run.catch(() => {})
@@ -179,6 +219,7 @@ export function startConnection(ctx: Context, config: Config, policy: ResolvedRe
   /** One disconnect decision per generation: the isCurrent guard makes racing close/error signals idempotent. */
   function generationDown(generation: Client): void {
     if (!isCurrent(generation)) return
+    if (preRegistration) revokeInventory()
     client = undefined
     closeClient = undefined
     scheduleReconnect()
@@ -316,7 +357,7 @@ export function startConnection(ctx: Context, config: Config, policy: ResolvedRe
         return
       }
       const serverText = generation.getInstructions()?.trimEnd() ?? ''
-      instructions = serverText ? `### MCP server: ${config.serverName}\n\n${serverText}` : ''
+      instructions = !preRegistration && serverText ? `### MCP server: ${config.serverName}\n\n${serverText}` : ''
       if (Buffer.byteLength(instructions) > maxInstructionBytes) {
         throw new Error(`${label}: server instructions exceed maxInstructionBytes (${maxInstructionBytes})`)
       }
@@ -337,7 +378,7 @@ export function startConnection(ctx: Context, config: Config, policy: ResolvedRe
       return
     }
     if (!isCurrent(generation)) return
-    serverInstructions = instructions
+    if (!preRegistration) serverInstructions = instructions
     connectedAt = Date.now()
     if (failedAttempts > 0) ctx.logger.info(`${label}: reconnected and re-synced tools (attempt ${failedAttempts}/${policy.maxAttempts})`)
   }
@@ -367,12 +408,30 @@ export function startConnection(ctx: Context, config: Config, policy: ResolvedRe
       async request(request, exec): Promise<JsonValue> {
         const generation = client
         if (!generation || connectedAt === undefined) throw new Error(`${label}: server is disconnected`)
+        if (preRegistration) {
+          if (approvedRevision === undefined) throw new Error(`${label}: resource generation revoked`)
+          if (request.method === 'resources/templates/list') return { resourceTemplates: [] }
+          if (request.method === 'resources/read' && !preRegistration.allowsResource(request.uri)) {
+            throw new Error(`${label}: resource URI denied`)
+          }
+        }
+        const revision = approvedRevision
+        const assertResourceActive = (): void => {
+          if (preRegistration && (!isCurrent(generation) || revision !== approvedRevision)) {
+            throw new Error(`${label}: resource generation revoked`)
+          }
+        }
         const options = { signal: exec.signal, timeout: config.toolCallTimeoutMs }
         // The SDK answers an unadvertised capability with the same empty page, but
         // writes a console.debug line to stdout, which the ACP profile reserves for JSON-RPC.
         const listable = generation.getServerCapabilities()?.resources !== undefined
         switch (request.method) {
           case 'resources/list':
+            if (preRegistration && listable) {
+              const page = await generation.listResources(request.cursor === undefined ? undefined : { cursor: request.cursor }, options)
+              assertResourceActive()
+              return { ...page, resources: page.resources.filter(item => preRegistration.allowsResource(item.uri)) } as JsonValue
+            }
             return listable
               ? await generation.listResources(
                 request.cursor === undefined ? undefined : { cursor: request.cursor }, options,
@@ -385,6 +444,12 @@ export function startConnection(ctx: Context, config: Config, policy: ResolvedRe
               ) as JsonValue
               : { resourceTemplates: [] }
           case 'resources/read':
+            if (preRegistration) {
+              const result = await generation.readResource({ uri: request.uri }, options)
+              assertResourceActive()
+              if (result.contents.some(content => content.uri !== request.uri)) throw new Error(`${label}: unexpected resource URI`)
+              return result as JsonValue
+            }
             return await generation.readResource({ uri: request.uri }, options) as JsonValue
           /* v8 ignore next 2 -- resource requests are the closed, typed tool operation union */
           default:
@@ -394,6 +459,7 @@ export function startConnection(ctx: Context, config: Config, policy: ResolvedRe
     },
     async dispose(): Promise<void> {
       disposed = true
+      if (preRegistration) revokeInventory()
       serverInstructions = ''
       if (reconnectTimer !== undefined) {
         clearTimeout(reconnectTimer)

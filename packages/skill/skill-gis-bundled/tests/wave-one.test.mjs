@@ -14,8 +14,8 @@ const diagnosis = 'skill-gis-environment-diagnosis'
 const skillRoot = new URL('../../../../skills/', import.meta.url)
 const admitted = [...new Set(Object.values(profileSkills).flat())].sort()
 
-test('Wave 1 and Wave 2 provide fifteen portable Skill documents', async () => {
-  assert.equal(admitted.length, 15)
+test('Three waves provide twenty-one portable Skill documents', async () => {
+  assert.equal(admitted.length, 21)
   for (const name of admitted) {
     const folder = new URL(name + '/', skillRoot)
     assert.deepEqual(await readdir(folder), ['SKILL.md'])
@@ -27,7 +27,7 @@ test('Wave 1 and Wave 2 provide fifteen portable Skill documents', async () => {
   }
 })
 
-test('offline DSH admission filters all fifteen Skills by Profile and honors project precedence', async t => {
+test('offline DSH admission filters all model Skills by Profile and honors project precedence', async t => {
   const root = await mkdtemp(join(tmpdir(), 's9-skills-'))
   t.after(() => rm(root, { recursive: true, force: true }))
   const copied = join(root, 'bundled')
@@ -39,10 +39,11 @@ test('offline DSH admission filters all fifteen Skills by Profile and honors pro
     for (const [profile, expected] of Object.entries(profileSkills)) {
       const workspace = join(root, profile)
       const project = join(workspace, 'project')
-      const projectSkill = join(project, 'skills', 'skill-geodata-intake')
+      const override = expected[0]
+      const projectSkill = join(project, 'skills', override)
       await mkdir(projectSkill, { recursive: true })
       await writeFile(join(projectSkill, 'SKILL.md'),
-        '---\nname: skill-geodata-intake\ndescription: Project override\n---\nProject intake instructions.\n')
+        `---\nname: ${override}\ndescription: Project override\n---\nProject instructions.\n`)
       process.env.GIS_WORKSPACE_ROOT = workspace
       process.env.GIS_SKILLS_ROOT = copied
       process.env.DSH_HOME = join(workspace, 'dsh')
@@ -58,7 +59,7 @@ test('offline DSH admission filters all fifteen Skills by Profile and honors pro
         assert.deepEqual(skills.filter(skill => skill.invocation.modelInvocable).map(skill => skill.name).sort(),
           [...expected].sort(), profile)
         assert.equal(skills.find(skill => skill.name === diagnosis)?.invocation.modelInvocable, false)
-        assert.equal(skills.find(skill => skill.name === 'skill-geodata-intake')?.description, 'Project override')
+        assert.equal(skills.find(skill => skill.name === override)?.description, 'Project override')
         for (const name of expected) {
           const { results } = await ctx.tools.execute({ agent, signal: AbortSignal.timeout(10000), calls: [
             { type: 'tool-call', name: 'skill', id: crypto.randomUUID(), arguments: JSON.stringify({ name }) },

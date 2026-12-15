@@ -14,6 +14,10 @@ interface RegisteredTool {
   execute(args: unknown, execution: unknown): Promise<unknown>
 }
 
+interface RouteAdmission {
+  revision(sessionId: string, name: string): number | null | undefined
+}
+
 interface AdmissionTools {
   executable(name: string): RegisteredTool | undefined
   get(name: string, scope: AdmissionAgent): RegisteredTool | undefined
@@ -51,19 +55,26 @@ export function gateTool(ctx: Context, agent: AdmissionAgent, name: string): Ses
   const profileTools = global
   let dispose: (() => void) | undefined
   let retired = false
+  function routeRevision(): number | null | undefined {
+    const policy: RouteAdmission | undefined = ctx.get('gisRoutePolicy')
+    return policy?.revision(agent.session.id, name)
+  }
   function install(admitted: boolean): void {
     dispose?.()
+    const revision = routeRevision()
     const shadow = {
       ...definition,
       execute: (...args: Parameters<typeof definition.execute>) => {
-        if (!admitted || retired || scopeTools.get(name, agent) !== shadow || profileTools.executable(name) !== original) {
+        if (!admitted || retired || revision === null || routeRevision() !== revision ||
+          scopeTools.get(name, agent) !== shadow || profileTools.executable(name) !== original) {
           throw new ActivationError('STALE_ADMISSION')
         }
         return definition.execute(...args)
       },
     }
     dispose = scopeTools.register(shadow, { when: step =>
-      admitted && !retired && step.agent === agent && profileTools.executable(name) === original })
+      admitted && !retired && revision !== null && routeRevision() === revision &&
+      step.agent === agent && profileTools.executable(name) === original })
   }
 
   install(false)
@@ -74,7 +85,7 @@ export function gateTool(ctx: Context, agent: AdmissionAgent, name: string): Ses
   }, 'restore inherited tool on GIS activation unload')
   return {
     confirm(signal) {
-      if (signal.aborted || retired || profileTools.executable(name) !== original) return false
+      if (signal.aborted || retired || routeRevision() === null || profileTools.executable(name) !== original) return false
       install(true)
       return true
     },

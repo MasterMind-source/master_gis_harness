@@ -23,6 +23,9 @@ export const PROFILE_TEMPLATES: Record<string, ProfileTemplate> = {
   'gis-remote-sensing': {
     bundles: ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app', '@deepseek-ai/dsh-gis-data-preview', '@deepseek-ai/dsh-gis-remote-sensing'],
   },
+  'gis-dev-authoring': {
+    bundles: ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app', '@deepseek-ai/dsh-gis-data-preview', '@deepseek-ai/dsh-gis-dev-authoring'],
+  },
   'gis-3d-survey': {
     bundles: ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app', '@deepseek-ai/dsh-gis-data-preview', '@deepseek-ai/dsh-gis-3d-survey'],
   },

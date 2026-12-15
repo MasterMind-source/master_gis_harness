@@ -18,6 +18,9 @@ const shippingLayers = ['base', 'web-app', 'gis-data-preview'].map(id => prefix 
 export function compileProfiles() {
   return Object.fromEntries(Object.entries(source.profiles).map(([id, profile]) => {
     const { name, modelSkills, userOnly, optional, tools, discovery } = profile
+    if (id === 'gis-dev-authoring' && modelSkills.length !== 6) {
+      throw new Error('GIS developer authoring requires six model Skills')
+    }
     const skills = [...modelSkills, ...userOnly]
     if (modelSkills.length > 10 || new Set(skills).size !== skills.length) throw new Error(`Invalid Skill admission in ${id}`)
     const agentRows = tools.map(key => {
@@ -57,7 +60,9 @@ export function compileProfiles() {
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const profiles = compileProfiles()
   if (process.argv[2] === '--pack-profiles') {
-    console.log(JSON.stringify(Object.values(profiles).map(profile => profile.packProfile)))
+    console.log(JSON.stringify(Object.entries(profiles)
+      .filter(([id]) => source.profiles[id].pack !== false)
+      .map(([, profile]) => profile.packProfile)))
   } else {
     for (const [id, profile] of Object.entries(profiles)) {
       const directory = join(root, 'packages/bundle', id)

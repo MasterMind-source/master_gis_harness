@@ -11,3 +11,5 @@ The tool accepts one Session-relative GeoPackage and explicit layer, the pinned 
 ## Known Limitations and Deferred Work
 
 The first release covers bounded, valid, two-dimensional polygon layers in projected metre coordinates. Other algorithms, other geometry dimensions and formats, whole-platform installation, and scientific data suitability remain open.
+
+When the host maps the tool to a GIS route, execution requires the current native route and an exclusive lease on the mapped target.

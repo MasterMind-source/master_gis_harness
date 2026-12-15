@@ -75,5 +75,20 @@ test('Agent admission isolates Sessions and invalidates stale native step dispat
   assert.equal(gate.confirm(live), false)
   assert.equal((await execute(a, await resolve(a))).isError, false)
   assert.equal((await execute(b, await resolve(b))).isError, true)
+  let revision = null
+  host.provide('gisRoutePolicy', {
+    revision: (sessionId, tool) => tool === name ? sessionId === a.session.id ? revision : null : undefined,
+  })
+  const routed = activation.gateSessionTool(a, name)
+  assert.equal(routed.confirm(live), false)
+  revision = 1
+  assert.equal(routed.confirm(live), true)
+  const routedStep = await resolve(a)
+  assert.equal((await execute(a, routedStep)).isError, false)
+  revision = 2
+  assert.equal((await execute(a, routedStep)).isError, true)
+  routedStep.dispose()
+  assert.equal((await resolve(a)).view(a).has(name), false)
+  routed.restore()
   other.restore()
 })

@@ -15,7 +15,7 @@ const outputRecord = z.object({
  */
 export function recordedArtifacts(events: readonly unknown[], sessionId: string): RecordedArtifact[] {
   const calls = new Map<string, string>()
-  const tools = ['vector.buffer', 'vector.reproject', 'vector.clip', 'spatial.count_intersections', 'map.export_layout', 'map.create_style', 'map.produce']
+  const tools = ['vector.buffer', 'vector.reproject', 'vector.clip', 'spatial.count_intersections', 'map.export_layout', 'map.create_style', 'map.produce', 'gis.artifact.ingest']
   const artifacts: RecordedArtifact[] = []
   const seen = new Set<string>()
   for (const raw of events) {
