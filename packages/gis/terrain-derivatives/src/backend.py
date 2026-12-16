@@ -1,7 +1,6 @@
 """Produce single-band slope and aspect GeoTIFFs with GDAL DEMProcessing."""
 
 from contextlib import ExitStack
-import hashlib
 import json
 import math
 import os
@@ -11,7 +10,7 @@ import resource
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from files import Refusal, Snapshot, exists, identity, parent, publish, require, workspace
+from files import Refusal, Snapshot, exists, hash_stream, identity, parent, publish, require, workspace
 from runtime import deny_network
 
 TOOL = 'terrain.derive'
@@ -71,7 +70,13 @@ def projected_grid(dataset, max_cells):
     return width, height, transform, canonical, f'EPSG:{code}'
 
 
-def normalized_dem(dataset, width, height, transform, srs):
+def windows(width, height):
+    for y in range(0, height, 256):
+        for x in range(0, width, 256):
+            yield x, y, min(256, width - x), min(256, height - y)
+
+
+def normalized_dem(dataset, width, height, transform, srs, path):
     from osgeo import gdal
     import numpy as np
 
@@ -83,24 +88,25 @@ def normalized_dem(dataset, width, height, transform, srs):
             'UNITS', 'Use elevations stored as metre values without a band scale or offset')
     require(band.GetUnitType().strip().lower() in ('', 'm', 'meter', 'meters', 'metre', 'metres'),
             'UNITS', 'DEM band unit conflicts with the declared metre elevations')
-    elevation = band.ReadAsArray(buf_type=gdal.GDT_Float64)
-    valid = np.isfinite(elevation)
-    declared_nodata = band.GetNoDataValue()
-    if declared_nodata is not None and math.isfinite(declared_nodata):
-        valid &= elevation != declared_nodata
-    if band.GetMaskFlags() != gdal.GMF_ALL_VALID:
-        valid &= band.GetMaskBand().ReadAsArray() != 0
-    # DEMProcessing evaluates the raster's nodata values. Normalize the
-    # explicit mask and nonfinite values into the same private input band.
-    elevation[~valid] = np.nan
-    mem = gdal.GetDriverByName('MEM').Create('', width, height, 1, gdal.GDT_Float64)
-    mem.SetGeoTransform(transform)
-    mem.SetSpatialRef(srs)
-    staged = mem.GetRasterBand(1)
-    staged.SetUnitType('metre')
-    staged.SetNoDataValue(float('nan'))
-    staged.WriteArray(elevation)
-    return mem, valid
+    declared = band.GetNoDataValue()
+    mask = None if band.GetMaskFlags() == gdal.GMF_ALL_VALID else band.GetMaskBand()
+    with gdal.GetDriverByName('GTiff').Create(str(path), width, height, 1, gdal.GDT_Float64,
+                                               options=['TILED=YES', 'COMPRESS=DEFLATE']) as staged:
+        staged.SetGeoTransform(transform)
+        staged.SetSpatialRef(srs)
+        target = staged.GetRasterBand(1)
+        target.SetUnitType('metre')
+        target.SetNoDataValue(float('nan'))
+        for window in windows(width, height):
+            elevation = band.ReadAsArray(*window, buf_type=gdal.GDT_Float64)
+            valid = np.isfinite(elevation)
+            if declared is not None and math.isfinite(declared):
+                valid &= elevation != declared
+            if mask is not None:
+                valid &= mask.ReadAsArray(*window) != 0
+            elevation[~valid] = np.nan
+            target.WriteArray(elevation, *window[:2])
+    return local_tiff(path)
 
 
 def derive(path, source, operation):
@@ -115,7 +121,7 @@ def derive(path, source, operation):
         output.FlushCache()
 
 
-def verify_output(path, width, height, transform, srs, valid, operation):
+def verify_output(path, width, height, transform, srs, prepared, operation):
     from osgeo import gdal
     import numpy as np
 
@@ -127,19 +133,26 @@ def verify_output(path, width, height, transform, srs, valid, operation):
         band = dataset.GetRasterBand(1)
         require(band.DataType == gdal.GDT_Float32 and band.GetNoDataValue() == NODATA and band.GetUnitType() == 'degree',
                 'QC', 'Unexpected datatype, angular unit or NoData sentinel')
-        values = band.ReadAsArray()
-        actual = values != NODATA
-        require(np.isfinite(values).all() and np.array_equal(actual, band.GetMaskBand().ReadAsArray() != 0),
-                'QC', 'Output validity mask or finite values failed readback')
-    complete = np.zeros_like(valid)
-    windows = np.lib.stride_tricks.sliding_window_view(valid, (3, 3))
-    complete[1:-1, 1:-1] = windows.all(axis=(-2, -1))
-    require(not np.any(actual & ~complete), 'QC', 'An incomplete neighborhood has a value')
-    if operation == 'slope':
-        require(np.array_equal(actual, complete), 'QC', 'A complete slope neighborhood is missing')
-    maximum = 90 if operation == 'slope' else 360
-    require(np.all((values[actual] >= 0) & (values[actual] <= maximum)), 'QC', 'Angular values are outside the domain')
-    valid_cells = int(actual.sum())
+        source = prepared.GetRasterBand(1)
+        valid_cells = 0
+        maximum = 90 if operation == 'slope' else 360
+        for x, y, w, h in windows(width, height):
+            values = band.ReadAsArray(x, y, w, h)
+            actual = values != NODATA
+            require(np.isfinite(values).all() and np.array_equal(actual, band.GetMaskBand().ReadAsArray(x, y, w, h) != 0),
+                    'QC', 'Output validity mask or finite values failed readback')
+            # Only the outer grid edge lacks a halo. Interior tile seams use real neighbours.
+            left, top = max(0, x - 1), max(0, y - 1)
+            right, bottom = min(width, x + w + 1), min(height, y + h + 1)
+            halo = np.zeros((h + 2, w + 2), dtype=bool)
+            halo[top-y+1:bottom-y+1, left-x+1:right-x+1] = np.isfinite(
+                source.ReadAsArray(left, top, right - left, bottom - top))
+            complete = np.lib.stride_tricks.sliding_window_view(halo, (3, 3)).all(axis=(-2, -1))
+            require(not np.any(actual & ~complete), 'QC', 'An incomplete neighborhood has a value')
+            if operation == 'slope':
+                require(np.array_equal(actual, complete), 'QC', 'A complete slope neighborhood is missing')
+            require(np.all((values[actual] >= 0) & (values[actual] <= maximum)), 'QC', 'Invalid angle')
+            valid_cells += int(actual.sum())
     return {'edgePolicy': 'strict_3x3_nodata', 'nodata': NODATA,
             'validCells': valid_cells, 'nodataCells': width * height - valid_cells}
 
@@ -161,16 +174,14 @@ def execute(job, temp, version):
         source = Snapshot(root, dem_path, temp / 'dem.tif', limits['maxFileBytes'])
         with local_tiff(source.destination) as input_dem:
             width, height, transform, srs, epsg = projected_grid(input_dem, limits['maxCells'])
-            prepared, valid = normalized_dem(input_dem, width, height, transform, srs)
+            prepared = normalized_dem(input_dem, width, height, transform, srs, temp / 'normalized.tif')
         path = temp / 'terrain.tif'
         with prepared:
             derive(path, prepared, operation)
-        domain = verify_output(path, width, height, transform, srs, valid, operation)
+            domain = verify_output(path, width, height, transform, srs, prepared, operation)
         require(0 < path.stat().st_size <= limits['maxOutputBytes'], 'OUTPUT_LIMIT', 'GeoTIFF exceeds maxOutputBytes')
         with path.open('rb') as file:
-            data = file.read(limits['maxOutputBytes'] + 1)
-        require(len(data) <= limits['maxOutputBytes'], 'OUTPUT_LIMIT', 'GeoTIFF exceeded the byte limit')
-        sha = hashlib.sha256(data).hexdigest()
+            sha, size = hash_stream(file, limits['maxOutputBytes'])
 
         def verify_destination(expected=None):
             with ExitStack() as check:
@@ -184,10 +195,10 @@ def execute(job, temp, version):
                             'OUTPUT_CHANGED', 'Published path changed')
 
         verify_destination()
-        verify_destination(publish(directory, leaf, data, sha))
-        return {'success': True, 'tool': TOOL, **job['context'], 'plugin': 'gis-terrain-derivatives', 'pluginVersion': '1.0.0',
+        verify_destination(publish(directory, leaf, path, size, sha))
+        return {'success': True, 'tool': TOOL, **job['context'], 'plugin': 'gis-terrain-derivatives', 'pluginVersion': '1.1.0',
                 'operation': operation, 'backend': {'name': 'GDAL', 'gdalVersion': version, 'algorithm': 'Horn'},
-                'source': source.receipt, 'output': {'path': output, 'sha256': sha, 'sizeBytes': len(data), 'mediaType': 'image/tiff'},
+                'source': source.receipt, 'output': {'path': output, 'sha256': sha, 'sizeBytes': size, 'mediaType': 'image/tiff'},
                 'grid': {'width': width, 'height': height, 'crs': epsg, 'geotransform': list(transform), 'pixelSizeMetre': transform[1]},
                 'units': {'verticalUnitToMetre': 1, 'slope': 'degree' if operation == 'slope' else None,
                           'aspect': 'clockwise_from_grid_north_downslope' if operation == 'aspect' else None},

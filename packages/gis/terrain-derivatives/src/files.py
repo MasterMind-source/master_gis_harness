@@ -117,16 +117,19 @@ class Snapshot:
                     'INPUT_CHANGED', 'Input changed during analysis')
 
 
-def publish(directory, leaf, content, expected_sha):
+def publish(directory, leaf, path, size, expected_sha):
     # An unnamed inode leaves no staging file after a timeout or SIGKILL.
     fd = os.open('.', os.O_TMPFILE | os.O_RDWR, 0o600, dir_fd=directory)
     with os.fdopen(fd, 'w+b') as stream:
-        stream.write(content)
+        with path.open('rb') as source:
+            require(hash_stream(source, size, stream) == (expected_sha, size),
+                    'OUTPUT_CHANGED', 'Staged GeoTIFF changed during publication')
         stream.flush()
         os.fsync(fd)
         stream.seek(0)
-        require(hash_stream(stream, len(content)) == (expected_sha, len(content)),
+        require(hash_stream(stream, size) == (expected_sha, size),
                 'OUTPUT_CHANGED', 'Output failed verification before publication')
+        require(os.path.isfile('job.json'), 'CANCELLED', 'Publication cancelled')
         try:
             os.link(f'/proc/self/fd/{fd}', leaf, dst_dir_fd=directory, follow_symlinks=True)
         except FileExistsError as error:
@@ -135,7 +138,7 @@ def publish(directory, leaf, content, expected_sha):
         with os.fdopen(os.open(leaf, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK,
                               dir_fd=directory), 'rb') as reader:
             require(identity(os.fstat(reader.fileno())) == identity(published)
-                    and hash_stream(reader, len(content)) == (expected_sha, len(content))
+                    and hash_stream(reader, size) == (expected_sha, size)
                     and identity(os.fstat(reader.fileno())) == identity(published),
                     'OUTPUT_CHANGED', 'Published output no longer matches the verified file')
         os.fsync(directory)

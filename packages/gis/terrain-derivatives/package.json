@@ -1,7 +1,7 @@
 {
   "name": "@deepseek-ai/dsh-gis-terrain-derivatives",
   "description": "Strict GDAL slope and aspect derivatives for projected metre DEM GeoTIFFs",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "type": "module",
   "main": "lib/index.js",
   "types": "lib/index.d.ts",
