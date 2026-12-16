@@ -17,10 +17,12 @@ export const parameters = {
 } as const
 export const outputSchema = { type: 'object', additionalProperties: false, properties: {
   success: yes, tool: { ...text, const: hydroTool }, sessionId: text, callId: text,
-  plugin: { ...text, const: 'gis-hydro-terrainflow' }, pluginVersion: { ...text, const: '1.0.0' },
+  plugin: { ...text, const: 'gis-hydro-terrainflow' }, pluginVersion: { ...text, const: '1.1.0' },
   source: { ...item, properties: file },
   output: { ...item, properties: { ...file, mediaType: { ...text, const: 'application/json' } } },
-  artifacts: { ...item, properties: { direction: raster, accumulation: raster, boundaryFlags: raster } },
+  artifacts: { ...item, properties: {
+    filled: raster, conditioned: raster, direction: raster, accumulation: raster, boundaryFlags: raster,
+  } },
   qc: { ...item, properties: {
     status: { ...text, const: 'PASSED' }, readbackPassed: yes, validCells: integer,
     filledCells: integer, flatAdjustedCells: integer, outletCells: integer, potentiallyTruncatedCells: integer,
@@ -49,12 +51,14 @@ export function parseReceipt(value: unknown, request: Request, identity: CallIde
     && /^[a-f0-9]{64}$/.test(entry.sha256) && Number.isSafeInteger(entry.sizeBytes)
     && entry.sizeBytes > 0 && entry.sizeBytes <= budget
   const root = request.args.output_dir
-  const { direction, accumulation, boundaryFlags } = receipt.artifacts
+  const { filled, conditioned, direction, accumulation, boundaryFlags } = receipt.artifacts
   const { validCells, outletCells, filledCells, flatAdjustedCells, potentiallyTruncatedCells } = receipt.qc
-  const bytes = [receipt.output, direction, accumulation, boundaryFlags].reduce((sum, entry) => sum + entry.sizeBytes, 0)
+  const bytes = [receipt.output, ...Object.values(receipt.artifacts)].reduce((sum, entry) => sum + entry.sizeBytes, 0)
   if (receipt.sessionId !== identity.sessionId || receipt.callId !== identity.callId
     || !matches(receipt.source, request.args.dem, config.maxFileBytes) || bytes > config.maxOutputBytes
     || !matches(receipt.output, `${root}/manifest.json`, config.maxOutputBytes)
+    || !matches(filled, `${root}/filled.tif`, config.maxOutputBytes)
+    || !matches(conditioned, `${root}/conditioned.tif`, config.maxOutputBytes)
     || !matches(direction, `${root}/direction.tif`, config.maxOutputBytes)
     || !matches(accumulation, `${root}/accumulation.tif`, config.maxOutputBytes)
     || !matches(boundaryFlags, `${root}/boundary-flags.tif`, config.maxOutputBytes)

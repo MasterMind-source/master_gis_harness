@@ -54,7 +54,7 @@ def dem_grid(data, max_cells):
     width, height = data.RasterXSize, data.RasterYSize
     require(data.RasterCount == 1 and width >= 3 and height >= 3,
             'GRID', 'Use one band with at least three rows and columns')
-    require(width * height <= max_cells, 'RESOURCE_LIMIT', 'DEM exceeds maxCells')
+    require(width * height <= min(max_cells, 262_144), 'RESOURCE_LIMIT', 'DEM exceeds maxCells')
     transform = data.GetGeoTransform(can_return_null=True)
     require(transform is not None and all(map(math.isfinite, transform)) and transform[1] > 0
             and transform[5] == -transform[1] and transform[2] == transform[4] == 0,
@@ -144,6 +144,8 @@ def calculate(height, valid, transform, epsg):
     grid = Grid(view)
     pits_filled = grid.fill_pits(Raster(prepared, view), nodata_out=sentinel)
     filled = grid.fill_depressions(pits_filled, nodata_out=sentinel)
+    require(np.all(np.isfinite(filled[valid])) and np.all(filled[valid] >= height[valid])
+            and np.all(filled[~valid] == sentinel), 'QC', 'Filling lowered terrain or changed the mask')
     conditioned = grid.resolve_flats(filled, nodata_out=sentinel, eps=FLAT_EPSILON, max_iter=FLAT_ITERATIONS)
     require(np.all(np.isfinite(conditioned[valid])) and np.all(conditioned[valid] != sentinel),
             'QC', 'Conditioning produced invalid elevations')
@@ -176,7 +178,9 @@ def calculate(height, valid, transform, epsg):
         'flatAdjustedCells': int(np.count_nonzero(conditioned[valid] != filled[valid])),
         'outletCells': int(terminals.sum()), 'potentiallyTruncatedCells': int(affected.sum()),
     }
-    return directions, counts, flags, qc
+    require(int(counts[terminals].sum()) == int(valid.sum()), 'QC', 'Outlet mass balance failed')
+    return (directions, counts, flags, qc, np.where(valid, filled, np.nan),
+            np.where(valid, conditioned, np.nan))
 
 
 def write_tiff(path, pixels, transform, srs, valid, nodata, dtype):
@@ -197,8 +201,8 @@ def write_tiff(path, pixels, transform, srs, valid, nodata, dtype):
                 and data.GetGeoTransform() == transform and actual_srs is not None and actual_srs.IsSame(srs),
                 'QC', 'An output grid or CRS changed')
         band = data.GetRasterBand(1)
-        require(band.DataType == dtype and band.GetNoDataValue() == nodata
-                and np.array_equal(band.ReadAsArray(), pixels)
+        require(band.DataType == dtype and np.array_equal(band.GetNoDataValue(), nodata, equal_nan=True)
+                and np.array_equal(band.ReadAsArray(), pixels, equal_nan=True)
                 and np.array_equal(band.GetMaskBand().ReadAsArray() != 0, valid),
                 'QC', 'Output values or mask changed during GeoTIFF readback')
 
@@ -228,8 +232,10 @@ def execute(job, temp, versions):
         with local_tiff(source.destination) as data:
             transform, srs, epsg = dem_grid(data, limits['maxCells'])
             height, valid = elevations(data)
-        direction, accumulation, flags, qc = calculate(height, valid, transform, epsg)
+        direction, accumulation, flags, qc, filled, conditioned = calculate(height, valid, transform, epsg)
         specs = [
+            ('filled', 'filled.tif', filled, float('nan'), gdal.GDT_Float64),
+            ('conditioned', 'conditioned.tif', conditioned, float('nan'), gdal.GDT_Float64),
             ('direction', 'direction.tif', direction, 255, gdal.GDT_Byte),
             ('accumulation', 'accumulation.tif', accumulation, 0, gdal.GDT_UInt32),
             ('boundaryFlags', 'boundary-flags.tif', flags, 255, gdal.GDT_Byte),
@@ -243,7 +249,7 @@ def execute(job, temp, versions):
             remaining -= artifacts[role]['sizeBytes']
         manifest = {
             'schema_id': 'hydro-flow-bundle', 'schema_version': 1,
-            'producer': 'gis-hydro-terrainflow', 'pluginVersion': '1.0.0',
+            'producer': 'gis-hydro-terrainflow', 'pluginVersion': '1.1.0',
             'artifacts': {key: {**value, 'path': Path(value['path']).name} for key, value in artifacts.items()},
             'source': source.receipt, 'backend': versions,
             'grid': {'width': int(valid.shape[1]), 'height': int(valid.shape[0]), 'crs': f'EPSG:{epsg}',
@@ -262,7 +268,7 @@ def execute(job, temp, versions):
         path.write_text(json.dumps(manifest, ensure_ascii=True, allow_nan=False, indent=2) + '\n', encoding='utf-8')
         manifest_entry = file_entry(path, f'{output}/manifest.json', 'application/json', remaining)
         publish_bundle(job, root, output, temp, source, [*artifacts.values(), manifest_entry])
-        return {'success': True, 'tool': TOOL, **job['context'], 'plugin': 'gis-hydro-terrainflow', 'pluginVersion': '1.0.0',
+        return {'success': True, 'tool': TOOL, **job['context'], 'plugin': 'gis-hydro-terrainflow', 'pluginVersion': '1.1.0',
                 'source': source.receipt, 'output': manifest_entry, 'artifacts': artifacts, 'qc': qc,
                 'execution': {'state': 'completed'}}
 
@@ -276,9 +282,13 @@ def run(job):
         from osgeo import gdal, osr
         import numpy as np
         import pysheds
+        import numba
+        from pysheds.grid import Grid
+        from pysheds.sview import Raster, ViewFinder
     except (ImportError, RuntimeError, OSError) as error:
         raise Refusal('BACKEND_UNAVAILABLE', 'Configure Linux Python with GDAL, PySheds and libseccomp') from error
     gdal_version = gdal.VersionInfo('RELEASE_NAME')
+    require(numba.config.DISABLE_JIT == 1, 'BACKEND_VERSION', 'Disable Numba JIT in the worker')
     require(pysheds.__version__ == job['pyshedsVersion'] == '0.5' and np.__version__ == '2.3.5'
             and gdal_version == job['gdalVersion'], 'BACKEND_VERSION', 'Installed PySheds, NumPy or GDAL version differs from the deployment')
     gdal.UseExceptions()
@@ -289,7 +299,7 @@ def run(job):
     gdal.SetCacheMax(16 << 20)
     return execute(job, Path.cwd(), {'name': 'PySheds', 'pyshedsVersion': pysheds.__version__, 'gdalVersion': gdal_version,
                                      'numpyVersion': np.__version__, 'numbaVersion': importlib.metadata.version('numba'),
-                                     'executionMode': 'python'})
+                                     'executionMode': 'python', 'jit': False})
 
 
 def main():

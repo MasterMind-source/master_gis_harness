@@ -1,7 +1,7 @@
 {
   "name": "@deepseek-ai/dsh-gis-hydro-terrainflow",
   "description": "Audited PySheds D8 flow directions and accumulation from local metre DEMs",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "type": "module",
   "main": "lib/index.js",
   "types": "lib/index.d.ts",
