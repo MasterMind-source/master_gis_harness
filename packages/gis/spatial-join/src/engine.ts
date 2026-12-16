@@ -10,7 +10,6 @@ import { validateJsonSchemaValue, valueSchemaSpecToJsonSchema, type InferValue }
 import { snapshotJsonValue } from '@deepseek-ai/dsh-util-values'
 import { backendSchema, outputSchema } from './schema.ts'
 
-const hash = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex')
 const helper = fileURLToPath(new URL('./backend.py', import.meta.url))
 /** Structured local refusal; tool execution preserves native throwing semantics. */
 export class SpatialJoinError extends Error {
@@ -69,7 +68,13 @@ export class SpatialJoinEngine {
       fail('CONFIG', 'timeoutMs must be 1..300000')
     }
     if (process.platform !== 'linux') fail('NOT_READY', 'Only Linux pinned directory semantics are verified')
-    for (const key of ['maxFileBytes', 'maxOutputBytes', 'maxFeatures', 'maxFields', 'maxPairs', 'maxCandidates', 'maxOutputRows'] as const) if (!Number.isSafeInteger(config[key]) || config[key] < 1 || config[key] > (key === 'maxFields' ? 128 : key === 'maxFeatures' ? 100000 : 64 * 1024 * 1024)) fail('CONFIG', 'Positive budgets within package ceilings required')
+    const caps = { maxFileBytes: 128 << 20, maxOutputBytes: 128 << 20, maxFeatures: 100000, maxFields: 128,
+      maxPairs: 1000000, maxCandidates: 1000000, maxOutputRows: 100000 }
+    for (const key of Object.keys(caps) as (keyof typeof caps)[]) {
+      if (!Number.isSafeInteger(config[key]) || config[key] < 1 || config[key] > caps[key]) {
+        fail('CONFIG', 'Positive budgets within package ceilings required')
+      }
+    }
   }
   /** Abort active work and retain provider/resources until its cleanup has settled. */
   async dispose(): Promise<void> {
@@ -136,8 +141,8 @@ export class SpatialJoinEngine {
     await this.directory(dirname(full))
     return full
   }
-  private async snapshot(root: string, value: string, maxBytes: number): Promise<{
-    bytes: Buffer
+  private async snapshot(root: string, value: string, maxBytes: number, signal: AbortSignal, file?: FileHandle): Promise<{
+    sha256: string
     path: string
     dev:number
     ino:number
@@ -153,16 +158,20 @@ export class SpatialJoinEngine {
       const before = await held.stat()
       if (!before.isFile() || before.size < 1 || before.size > maxBytes) fail('RESOURCE_LIMIT', 'Snapshot must be a nonempty regular file within its configured byte budget')
       if (await realpath(`/proc/self/fd/${held.fd}`) !== path) fail('PATH_CHANGED', 'Input directory changed')
-      const bytes = Buffer.alloc(before.size)
+      const bytes = Buffer.alloc(65536), digest = createHash('sha256')
       let offset = 0
-      while (offset < bytes.length) {
-        const part = await held.read(bytes, offset, bytes.length - offset, offset)
-        if (!part.bytesRead) fail('INPUT_CHANGED', 'Input shortened during snapshot')
-        offset += part.bytesRead
+      while (offset < before.size) {
+        signal.throwIfAborted()
+        const { bytesRead } = await held.read(bytes, 0, Math.min(bytes.length, before.size - offset), offset)
+        if (!bytesRead) fail('INPUT_CHANGED', 'Input shortened during snapshot')
+        const chunk = bytes.subarray(0, bytesRead)
+        digest.update(chunk)
+        if (file) await file.writeFile(chunk)
+        offset += bytesRead
       }
       const after = await held.stat(), named = await lstat(path)
       if (after.size !== before.size || after.mtimeMs !== before.mtimeMs || after.ctimeMs !== before.ctimeMs || named.dev !== before.dev || named.ino !== before.ino || await realpath(`/proc/self/fd/${held.fd}`) !== path) fail('INPUT_CHANGED', 'Input changed during snapshot')
-      return { bytes, path, dev:before.dev, ino:before.ino, ctimeMs:before.ctimeMs }
+      return { sha256:digest.digest('hex'), path, dev:before.dev, ino:before.ino, ctimeMs:before.ctimeMs }
     } finally { await held.close() }
   }
   private async run(request: ObjectValue, cwd: string, signal: AbortSignal): Promise<ObjectValue> {
@@ -170,7 +179,7 @@ export class SpatialJoinEngine {
     let child: ReturnType<SubprocessRuntime['spawn']>
     try {
       child = this.subprocess.spawn({ argv: [this.config.python, '-I', '-B', helper], cwd,
-        stdio: { stdin: { data: JSON.stringify({ ...request, maxFields: this.config.maxFields }) },
+        stdio: { stdin: { data: JSON.stringify({ ...request, maxFields: this.config.maxFields, maxFileBytes: this.config.maxFileBytes }) },
           stdout: { maxBytes: 1048576 }, stderr: { maxBytes: 16384 } },
         graceMs: 200, signal, env: { QT_QPA_PLATFORM:'offscreen', SQLITE_TMPDIR:cwd, PROJ_NETWORK: 'OFF', GDAL_PAM_ENABLED: 'NO', GDAL_DISABLE_READDIR_ON_OPEN: 'EMPTY_DIR', PYTHONNOUSERSITE: '1', PROJ_DATA: undefined, PROJ_LIB: undefined, PROJ_AUX_DB: undefined, OGR_SQLITE_LOAD_EXTENSIONS: undefined },
       })
@@ -227,14 +236,6 @@ export class SpatialJoinEngine {
       if (typeof value.output!=='string') fail('PATH','Relative output required')
       const args=value
       const started=new Date().toISOString()
-      const source=await this.snapshot(root,String(a.input),this.config.maxFileBytes)
-      const second=await this.snapshot(root,String(b.input),this.config.maxFileBytes)
-      const verifySources=async()=>{
-        for(const [ref,previous] of [[a,source],[b,second]] as const){
-          const now=await this.snapshot(root,String(ref.input),this.config.maxFileBytes)
-          if(now.dev!==previous.dev || now.ino!==previous.ino || now.ctimeMs!==previous.ctimeMs || hash(now.bytes)!==hash(previous.bytes)) fail('INPUT_CHANGED','Source identity or content changed; no safe dependent operation')
-        }
-      }
       const outputValue=value.output,output=await this.path(root,outputValue,true),cleanupWarnings:string[]=[]
       const outputParentIdentity = output ? await lstat(dirname(output)) : undefined
       const temporary = await mkdtemp(join(root, '.gis-spatial-join-'))
@@ -257,21 +258,37 @@ export class SpatialJoinEngine {
         if (!info.isFile() || info.isSymbolicLink() || info.dev !== identity.dev || info.ino !== identity.ino) fail('CLEANUP_OWNERSHIP', `Unexpected or replaced temporary entry ${name}; resources preserved`)
         owned.set(name, identity)
       }
-      const createOwned = async (name: string, bytes: Buffer) => {
+      const createOwned = async (name: string) => {
         await assertPrivate()
         const handle = await open(join(pinnedPrivate, name), 'wx+', 0o600)
         try {
           const identity = await handle.stat()
           await remember(name, identity)
-          await handle.writeFile(bytes)
           return handle
         } catch (error) { await handle.close(); throw error }
+      }
+      const snapshotTo = async (name: string, path: string, limit: number) => {
+        const file = await createOwned(name)
+        try {
+          const result = await this.snapshot(root, path, limit, signal, file)
+          await file.chmod(0o400)
+          return result
+        } finally { await file.close() }
       }
       try {
         const input = join(temporary, 'a.gpkg'), bInput = join(temporary, 'b.gpkg'), result = join(temporary, 'relations.gpkg'), copy = join(temporary, 'delivery.gpkg')
         await assertPrivate()
-        for(const [name,bytes] of [['a.gpkg',source.bytes],['b.gpkg',second.bytes]] as const){const snapshot=await createOwned(name,bytes);await snapshot.chmod(0o400);await snapshot.close()}
-        identityChannel = await createOwned('creation-identity.json', Buffer.alloc(0))
+        const source = await snapshotTo('a.gpkg',String(a.input),this.config.maxFileBytes)
+        const second = await snapshotTo('b.gpkg',String(b.input),this.config.maxFileBytes)
+        const verifySources = async () => {
+          for (const previous of [source,second]) {
+            const now = await this.snapshot(root,relative(root,previous.path),this.config.maxFileBytes,signal)
+            if (now.dev!==previous.dev || now.ino!==previous.ino || now.ctimeMs!==previous.ctimeMs || now.sha256!==previous.sha256) {
+              fail('INPUT_CHANGED','Source identity or content changed; no safe dependent operation')
+            }
+          }
+        }
+        identityChannel = await createOwned('creation-identity.json')
         const request = {
           ...args, action:'relate', a:{ ...a,input }, b:{ ...b,input:bInput }, output: result, budgets,
           identityChannel: `/proc/${process.pid}/fd/${identityChannel.fd}`,
@@ -295,28 +312,37 @@ export class SpatialJoinEngine {
         }
         if (!output || !outputValue) fail('PATH', 'Missing output')
         if (!owned.has('relations.gpkg')) fail('CLEANUP_OWNERSHIP', 'Backend supplied no creation identity; resources preserved')
-        const resultSnapshot = await this.snapshot(root, relative(root, result), this.config.maxOutputBytes)
-        publicationHash = hash(resultSnapshot.bytes)
-        if (resultSnapshot.bytes.length > this.config.maxOutputBytes) fail('RESOURCE_LIMIT', 'Output byte budget exceeded')
-        await (await createOwned('delivery.gpkg', resultSnapshot.bytes)).close()
-        const qcFacts = backendFacts(await this.run({ ...request, action: 'qc', output: copy,prior_candidates:facts.metrics.candidate_work }, temporary, signal))
+        const resultSnapshot = await snapshotTo('delivery.gpkg', relative(root, result), budgets.max_bytes)
+        publicationHash = resultSnapshot.sha256
+        const qcFacts = backendFacts(await this.run({ ...request, action: 'qc', output: copy }, temporary, signal))
         if(JSON.stringify(childObject(qcFacts,'engine'))!==JSON.stringify(childObject(facts,'engine'))) fail('ENGINE_CHANGED','Backend versions changed during execution; repeat only after deployment verification')
         for (const f of [facts,qcFacts]) {
+          const work = f.metrics.qc_candidate_work
+          if (!Number.isSafeInteger(work) || work < f.metrics.pairs || work > budgets.max_candidates) {
+            fail('BACKEND_RECEIPT','Invalid independent candidate count')
+          }
           for (const n of [f.metrics.a,f.metrics.b,f.metrics.pairs,f.metrics.output_rows,f.metrics.candidate_work,f.qc.rows,f.output.featureCount]) if (!Number.isSafeInteger(n) || n < 0) fail('BACKEND_RECEIPT','Nonnegative safe receipt counts required')
           if (f.mode!==args.mode || f.predicate!==args.predicate || f.metrics.a>budgets.max_input_features || f.metrics.b>budgets.max_input_features || f.metrics.pairs>budgets.max_pairs || f.metrics.output_rows>budgets.max_output_rows || f.metrics.candidate_work>budgets.max_candidates || f.output.featureCount!==f.metrics.output_rows || f.qc.rows!==f.output.featureCount || f.schema.length>this.config.maxFields || f.field_mapping.length!==f.schema.length || f.schema.some((d,i)=>d.name!==f.field_mapping[i])) fail('BACKEND_RECEIPT','Backend facts disagree with request, budgets or field schema')
+        }
+        if (facts.metrics.candidate_work < facts.metrics.pairs || facts.metrics.qc_candidate_work !== qcFacts.metrics.qc_candidate_work ||
+            facts.metrics.a !== qcFacts.metrics.a || facts.metrics.b !== qcFacts.metrics.b) {
+          fail('BACKEND_RECEIPT','Independent candidate or source counts disagree')
         }
         if (facts.metrics.pairs!==qcFacts.metrics.pairs || facts.output.featureCount!==qcFacts.output.featureCount || JSON.stringify(facts.schema)!==JSON.stringify(qcFacts.schema) || JSON.stringify(facts.budgets)!==JSON.stringify(budgets) || JSON.stringify(qcFacts.budgets)!==JSON.stringify(budgets)) fail('BACKEND_RECEIPT','Independent backend receipts disagree')
         const qc = childObject(qcFacts, 'qc')
         if (qc.readbackPassed !== true || qc.fieldSchemaMatches !== true || qc.featureCountMatches !== true || qc.geometryPreserved !== true) fail('QC_FAILED', 'Full OGR readback QC failed')
         await verifySources()
-        for(const [name,original] of [['a.gpkg',source.bytes],['b.gpkg',second.bytes]] as const) if(hash((await this.snapshot(root,relative(root,join(temporary,name)),this.config.maxFileBytes)).bytes)!==hash(original)) fail('INPUT_CHANGED','Private snapshot changed')
+        for (const [path,original] of [[input,source],[bInput,second]] as const) {
+          const current = await this.snapshot(root,relative(root,path),this.config.maxFileBytes,signal)
+          if (current.sha256 !== original.sha256) fail('INPUT_CHANGED','Private snapshot changed')
+        }
         const heldDelivery = await open(copy, constants.O_RDONLY | constants.O_NOFOLLOW)
         delivery = heldDelivery
         const identity = await delivery.stat(), createdDelivery = owned.get('delivery.gpkg')
         if (!createdDelivery || identity.dev !== createdDelivery.dev || identity.ino !== createdDelivery.ino) fail('CLEANUP_OWNERSHIP', 'Delivery replaced after creation; resources preserved')
         const assertDelivery = async (path: string) => {
           const info = await lstat(path), held = await heldDelivery.stat()
-          if (!info.isFile() || info.isSymbolicLink() || info.dev !== identity.dev || info.ino !== identity.ino || held.size !== identity.size || held.mtimeMs !== identity.mtimeMs || hash((await this.snapshot(root, relative(root, path), this.config.maxOutputBytes)).bytes) !== hash(resultSnapshot.bytes)) fail('OUTPUT_CHANGED', 'QC output changed')
+          if (!info.isFile() || info.isSymbolicLink() || info.dev !== identity.dev || info.ino !== identity.ino || held.size !== identity.size || held.mtimeMs !== identity.mtimeMs || (await this.snapshot(root, relative(root, path), budgets.max_bytes, signal)).sha256 !== resultSnapshot.sha256) fail('OUTPUT_CHANGED', 'QC output changed')
         }
         await this.path(root, outputValue, true)
         directory = await open(dirname(output), constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW)
@@ -326,11 +352,11 @@ export class SpatialJoinEngine {
         await assertDelivery(copy)
         signal.throwIfAborted()
         const verifiedReceipt = receipt({
-          ...facts, metrics:{ ...facts.metrics,candidate_work:qcFacts.metrics.candidate_work },
+          ...facts,
           callId:exec.callId, sessionId:exec.sessionId, cleanupWarnings,
           inputs:[
-            { path:String(a.input),layer:String(a.layer),sha256:hash(source.bytes) },
-            { path:String(b.input),layer:String(b.layer),sha256:hash(second.bytes) },
+            { path:String(a.input),layer:String(a.layer),sha256:source.sha256 },
+            { path:String(b.input),layer:String(b.layer),sha256:second.sha256 },
           ],
           output:{ ...facts.output,path:outputValue,sha256:publicationHash }, parameters:args, qc, schemaVersion:1, pluginVersion:'1.0.0',toolVersion:'1.0.0',variant:'qgis',
           execution:{ started,completed:new Date().toISOString(),taskId:process.env.GIS_TASK_ID ?? null,runId:process.env.GIS_TASK_RUN_ID ?? null,state:'completed',exitCode:0 },

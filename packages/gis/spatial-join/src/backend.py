@@ -10,6 +10,7 @@ import os
 from pathlib import Path
 import re
 import resource
+import sqlite3
 import sys
 import time
 from osgeo import gdal, ogr, osr
@@ -51,7 +52,17 @@ class Work:
         self.r = request
         self.budgets = request['budgets']
         self.started = time.monotonic()
-        self.candidates = request.get('prior_candidates',0)
+        caps = dict(max_input_features=100000, max_pairs=1000000, max_candidates=1000000,
+                    max_output_rows=100000, max_bytes=128 << 20, deadline_ms=300000)
+        require(self.budgets.keys() == caps.keys() and all(type(v) is int and 1 <= v <= caps[k]
+                for k, v in self.budgets.items()), 'RESOURCE_LIMIT', 'Invalid relation limits')
+        cap = request.get('maxFileBytes', 128 << 20)
+        require(type(cap) is int and 1 <= cap <= 128 << 20 and
+                all(0 < os.stat(request[k]['input']).st_size <= cap for k in ('a','b')),
+                'RESOURCE_LIMIT', 'File size exceeds configured budget')
+        require(type(request['maxFields']) is int and 1 <= request['maxFields'] <= 128,
+                'RESOURCE_LIMIT', 'Invalid field limit')
+        self.candidates = self.qc_candidates = 0
         self.pairs = 0
         self.rows = 0
         self.qc_pairs = 0
@@ -65,9 +76,13 @@ class Work:
         if os.path.exists(out):
             require(os.stat(out).st_size <= self.budgets['max_bytes'], 'RESOURCE_LIMIT', 'Output bytes exceed budget')
 
-    def candidate(self):
-        self.candidates += 1
-        require(self.candidates <= self.budgets['max_candidates'], 'RESOURCE_LIMIT', 'Candidate plus independent QC work exceeds budget')
+    def candidate(self, independent=False):
+        if independent:
+            self.qc_candidates += 1
+        else:
+            self.candidates += 1
+        require(max(self.candidates, self.qc_candidates) <= self.budgets['max_candidates'],
+                'RESOURCE_LIMIT', 'Spatial candidate budget exceeded')
         self.check()
 
     def validate(self):
@@ -75,7 +90,7 @@ class Work:
         require(r.get('mode') in ('relation_join', 'relation_count', 'relation_aggregate'), 'SCHEMA', 'Select a relation mode')
         require(r.get('predicate') in ('intersects','within','contains','touches','overlaps','crosses','equals'), 'SCHEMA', 'Select a supported directed predicate')
         keys = set(r)
-        common = {'a','b','mode','predicate','output','limits','action','budgets','maxFields','identityChannel','prior_candidates'}
+        common = {'a','b','mode','predicate','output','limits','action','budgets','maxFields','identityChannel','maxFileBytes'}
         mode_keys = {'relation_join': {'join_type','b_fields','b_prefix'}, 'relation_count': set(), 'relation_aggregate': {'group_by','aggregates'}}[r['mode']]
         require(not keys-common-mode_keys, 'SCHEMA', 'Arguments do not apply to selected mode')
         if r['mode'] == 'relation_join':
@@ -108,13 +123,26 @@ class Work:
         require(all(safe_name(n) for n in names) and len({n.lower() for n in names})==len(names), 'FIELD_CONFLICT', 'Source field names must be safe and case-insensitively unique')
         scalar_types = (ogr.OFTInteger,ogr.OFTInteger64,ogr.OFTReal,ogr.OFTString,ogr.OFTDate,ogr.OFTDateTime)
         require(all(f.GetType() in scalar_types for f in fields), 'FIELD_TYPE', 'Unsupported source field type')
-        records = []
-        ids = set()
+        data = {'ds':ds, 'layer':layer, 'srs':srs.Clone(), 'type':typ, 'fields':fields, 'names':names, 'count':count}
+        if side == 'b':
+            require(count * len(fields) <= 4000000, 'RESOURCE_LIMIT', 'Indexed attribute cell budget exceeded')
+            data['records'] = {row['fid']:row for row in self.records(data, side)}
+        return data
+
+    def records(self, data, side):
+        layer = data['layer']
+        layer.ResetReading()
+        self.empty[side] = 0
+        allowed = (ogr.wkbPoint,ogr.wkbMultiPoint,ogr.wkbLineString,ogr.wkbMultiLineString,ogr.wkbPolygon,ogr.wkbMultiPolygon)
+        count = 0
+        previous = -1
         for f in layer:
             self.check()
             fid = f.GetFID()
-            require(fid>=0 and fid not in ids,'IDENTITY','Source fids must be stable and unique')
-            ids.add(fid)
+            count += 1
+            require(count <= data['count'], 'RESOURCE_LIMIT', 'Source grew past feature limit')
+            require(fid > previous, 'IDENTITY', 'GeoPackage FIDs must be unique, nonnegative and increasing')
+            previous = fid
             geom = f.GetGeometryRef()
             q = None
             wkb = None
@@ -128,12 +156,10 @@ class Work:
                     require(q.isGeosValid() and q.isSimple() and not q.lastError(), 'GEOMETRY', 'Invalid nonempty geometry; repair explicitly before relating')
             if q is None:
                 self.empty[side] += 1
-            values = [null_value(f,i) for i in range(len(fields))]
+            values = [null_value(f,i) for i in range(len(data['fields']))]
             require(all(not isinstance(v,float) or math.isfinite(v) for v in values),'NUMERIC','Nonfinite source attribute')
-            records.append({'fid':fid,'wkb':wkb,'q':q,'values':values})
-            require(len(records)<=self.budgets['max_input_features'],'RESOURCE_LIMIT','Source grew past feature limit')
-        require(len(records)==count,'INPUT_CHANGED','Snapshot count changed')
-        return {'ds':ds,'layer':layer,'srs':srs.Clone(),'type':typ,'fields':fields,'names':names,'records':sorted(records,key=lambda f:f['fid'])}
+            yield {'fid':fid, 'wkb':wkb if side == 'a' else None, 'q':q, 'values':values}
+        require(count == data['count'], 'INPUT_CHANGED', 'Snapshot count changed')
 
     def schema(self, a, b):
         r=self.r
@@ -173,31 +199,46 @@ class Work:
     def matches(self, a, b, independent=False):
         """No whole relation materialization; candidates are charged before evaluation."""
         if independent:
-            # Complete all-pairs QC charges every B, including bbox false positives.
+            # Build a separate envelope filter from OGR's own full scan. Never trust
+            # a missing or stale GeoPackage RTree to exclude a QC candidate.
             method={'intersects':'Intersects','within':'Within','contains':'Contains','touches':'Touches','overlaps':'Overlaps','crosses':'Crosses'}
-            for ar in a['records']:
-                matches=[]
-                if ar['q'] is not None:
-                    ag=ogr.CreateGeometryFromWkb(ar['wkb'])
-                    for br in b['records']:
-                        self.candidate()
-                        if br['q'] is None:continue
-                        bg=ogr.CreateGeometryFromWkb(br['wkb'])
-                        # OGR Equals compares coordinate order; mutual Within is topological equality.
-                        hit=(ag.Within(bg) and bg.Within(ag)) if self.r['predicate']=='equals' else getattr(ag,method[self.r['predicate']])(bg)
-                        if hit:
-                            require(self.qc_pairs<self.budgets['max_pairs'],'RESOURCE_LIMIT','Independent pair limit reached before materialization')
-                            self.qc_pairs+=1
-                            matches.append(br['fid'])
-                yield ar,matches
+            layer=b['layer']
+            layer.ResetReading()
+            db=sqlite3.connect(':memory:')
+            try:
+                db.execute('CREATE VIRTUAL TABLE boxes USING rtree(fid,x0,x1,y0,y1)')
+                for f in layer:
+                    self.check()
+                    g=f.GetGeometryRef()
+                    if g is not None and not g.IsEmpty():
+                        db.execute('INSERT INTO boxes VALUES(?,?,?,?,?)',(f.GetFID(),*g.GetEnvelope()))
+                for ar in self.records(a,'a'):
+                    matches=[]
+                    if ar['q'] is not None:
+                        ag=ogr.CreateGeometryFromWkb(ar['wkb'])
+                        bounds=ag.GetEnvelope()
+                        for fid, in db.execute('SELECT fid FROM boxes WHERE x1>=? AND x0<=? AND y1>=? AND y0<=?',bounds):
+                            self.candidate(True)
+                            feature=layer.GetFeature(fid)
+                            require(feature is not None and feature.GetFID()==fid,'QC','Unstable OGR feature reference')
+                            bg=feature.GetGeometryRef()
+                            # Mutual Within tests topological equality regardless of vertex order.
+                            hit=(ag.Within(bg) and bg.Within(ag)) if self.r['predicate']=='equals' else getattr(ag,method[self.r['predicate']])(bg)
+                            if hit:
+                                require(self.qc_pairs<self.budgets['max_pairs'],'RESOURCE_LIMIT','Independent pair limit reached before materialization')
+                                self.qc_pairs+=1
+                                matches.append(fid)
+                    yield ar,sorted(matches)
+            finally:
+                db.close()
             return
         index=QgsSpatialIndex()
-        by_id={f['fid']:f for f in b['records']}
-        for br in b['records']:
+        by_id=b['records']
+        for br in by_id.values():
             if br['q'] is not None:
                 feature=QgsFeature(br['fid']);feature.setGeometry(br['q'])
                 require(index.addFeature(feature),'BACKEND','QGIS index insert failed')
-        for ar in a['records']:
+        for ar in self.records(a,'a'):
             matches=[]
             if ar['q'] is not None:
                 # A single returned bbox list is bounded by max_input_features.
@@ -214,7 +255,7 @@ class Work:
             yield ar,matches
 
     def rows_for(self,a,b,independent=False):
-        r=self.r;by_id={f['fid']:f for f in b['records']}
+        r=self.r;by_id=b['records']
         def ref(side,f):return [f['fid'],r[side]['layer'],self.hashes[side]] if f else [None,None,None]
         def aggregate(acc,ids):
             acc[0]+=len(ids)
@@ -250,6 +291,8 @@ class Work:
                 key=tuple(ar['values'][a['names'].index(n)] for n in r['group_by'])
                 if key not in groups:
                     require(len(groups)<self.budgets['max_output_rows'],'RESOURCE_LIMIT','Group row budget reached')
+                    require((len(groups)+1)*(1+len(r['aggregates'])) <= 500000,
+                            'RESOURCE_LIMIT', 'Grouped accumulator budget exceeded')
                     groups[key]=fresh()
                 aggregate(groups[key],ids)
             else:
@@ -262,7 +305,7 @@ class Work:
         require(a['srs'].IsSame(b['srs']) and a['srs'].ExportToWkt()==b['srs'].ExportToWkt(),'CRS_MISMATCH','Sources must declare the same CRS; reproject explicitly')
         names,fields=self.schema(a,b)
         if self.r['mode']=='relation_count' or self.r['mode']=='relation_aggregate' and 'group_by' not in self.r or self.r['mode']=='relation_join' and self.r['join_type']=='left':
-            require(len(a['records'])<=self.budgets['max_output_rows'],'RESOURCE_LIMIT','Predictable per-A/left minimum exceeds row budget')
+            require(a['count']<=self.budgets['max_output_rows'],'RESOURCE_LIMIT','Predictable per-A/left minimum exceeds row budget')
         if self.r['action']=='relate':
             require(not os.path.lexists(self.r['output']),'OUTPUT_EXISTS','Private output already exists')
             require(self.budgets['max_bytes']>=65536,'RESOURCE_LIMIT','Byte budget cannot hold a valid GeoPackage')
@@ -274,6 +317,7 @@ class Work:
             ds.ExecuteSQL('PRAGMA journal_mode=OFF')
             layer=ds.CreateLayer('relations',srs=None if 'group_by' in self.r else a['srs'],geom_type=ogr.wkbNone if 'group_by' in self.r else a['type'],options=['SPATIAL_INDEX=NO'])
             for d in fields:require(layer.CreateField(d)==0,'WRITE','Cannot create exact output field')
+            layer.StartTransaction()
             for wkb,values in self.rows_for(a,b):
                 self.check()
                 require(self.rows<self.budgets['max_output_rows'],'RESOURCE_LIMIT','Output row budget reached before creation')
@@ -284,13 +328,17 @@ class Work:
                 if wkb is not None:f.SetGeometry(ogr.CreateGeometryFromWkb(wkb))
                 require(layer.CreateFeature(f)==0,'WRITE','Output row creation failed')
                 self.rows+=1
-                if self.rows%32==0:ds.FlushCache();self.check()
+                if self.rows%1024==0:
+                    layer.CommitTransaction()
+                    self.check()
+                    layer.StartTransaction()
+            layer.CommitTransaction()
             ds.FlushCache();layer=None;ds=None;self.check()
         qc=self.readback(a,b,names,fields)
         return {'success':True,'status':'SUCCEEDED','tool':'spatial.relate','plugin':'gis-vector-spatial-join','variant':'qgis','mode':self.r['mode'],'predicate':self.r['predicate'],
                 'engine':versions(),'crs':{'wkt':a['srs'].ExportToWkt(),'axisMapping':a['srs'].GetDataAxisToSRSAxisMapping(),'units':a['srs'].GetAngularUnitsName() if a['srs'].IsGeographic() else a['srs'].GetLinearUnitsName(),'dimensions':'XY'},
                 'field_mapping':names,'schema':[{'name':d.GetName(),'type':d.GetFieldTypeName(d.GetType()),'subtype':d.GetSubType()} for d in fields],
-                'metrics':{'a':len(a['records']),'b':len(b['records']),'pairs':self.pairs if self.r['action']=='relate' else self.qc_pairs,'unmatched_a':self.unmatched if self.r['action']=='relate' else None,'output_rows':self.rows,'candidate_work':self.candidates,'empty_or_null':self.empty},
+                'metrics':{'a':a['count'],'b':b['count'],'pairs':self.pairs if self.r['action']=='relate' else self.qc_pairs,'unmatched_a':self.unmatched if self.r['action']=='relate' else None,'output_rows':self.rows,'candidate_work':self.candidates,'qc_candidate_work':self.qc_candidates,'empty_or_null':self.empty},
                 'budgets':self.budgets,'output':{'layer':'relations','featureCount':self.rows,'geometry': 'none' if 'group_by' in self.r else ogr.GeometryTypeToName(a['type'])},'qc':qc,
                 'limitations':['Bounded relational correctness; no general scientific certification','QGIS/Qt/GDAL/GEOS/PROJ are external platform dependencies','Windows UNVERIFIED']}
 
@@ -315,7 +363,7 @@ class Work:
         require(layer.GetNextFeature() is None,'QC','Extra output relation rows')
         self.rows=n
         if self.r['action']=='relate':require(self.pairs==self.qc_pairs,'QC','Pair count differs from independent relations')
-        return {'readbackPassed':True,'fieldSchemaMatches':True,'featureCountMatches':True,'geometryPreserved':True,'pairOracle':'independent complete all-pairs OGR/GEOS predicates and full row readback','rows':n}
+        return {'readbackPassed':True,'fieldSchemaMatches':True,'featureCountMatches':True,'geometryPreserved':True,'pairOracle':'independent envelope-filtered OGR/GEOS predicates and full row readback','rows':n}
 
 
 def versions():

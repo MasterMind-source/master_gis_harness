@@ -163,7 +163,7 @@ try:
  w=m['Work'](json.loads(sys.argv[2]));a=w.source('a');b=w.source('b')
  try:next(w.matches(a,b,True))
  except m['Refusal'] as e:
-  assert e.code=='RESOURCE_LIMIT';assert w.qc_pairs==1;assert w.candidates==2
+  assert e.code=='RESOURCE_LIMIT';assert w.qc_pairs==1;assert w.qc_candidates==2 and w.candidates==0
  else:raise AssertionError('Independent QC accumulated an over-budget A row')
 finally:
  del w,a,b
@@ -171,3 +171,20 @@ finally:
 '''
     p=subprocess.run([sys.executable,'-I','-B','-c',script,str(BACKEND),json.dumps(r)],text=True,capture_output=True,env=dict(os.environ,QT_QPA_PLATFORM='offscreen'),timeout=30)
     assert p.returncode==0,(p.stdout,p.stderr)
+
+
+def test_sparse_indexes_charge_each_pass_separately(tmp_path):
+    points = [f'POINT({i} {i})' for i in range(20)]
+    make(tmp_path/'a.gpkg', points)
+    make(tmp_path/'b.gpkg', points)
+    receipt = run(request(tmp_path, budgets={**BUDGETS, 'max_candidates':20}))
+    metrics = receipt['metrics']
+    assert metrics['pairs'] == metrics['candidate_work'] == metrics['qc_candidate_work'] == 20
+
+
+@pytest.mark.parametrize('key,value', [('max_output_rows',100001), ('max_candidates',1000001),
+                                        ('max_pairs',1000001), ('max_bytes',(128 << 20)+1)])
+def test_hard_work_limits(tmp_path, key, value):
+    fixtures(tmp_path)
+    result=run(request(tmp_path,budgets={**BUDGETS,key:value}),False)
+    assert result['error']['code']=='RESOURCE_LIMIT'

@@ -20,7 +20,8 @@
     "README.md",
     "lib/backend.py",
     "deployment.json",
-    "CONTRACT.md"
+    "CONTRACT.md",
+    "README.zh.md"
   ],
   "dependencies": {
     "@deepseek-ai/dsh-subprocess-local": "workspace:*",
