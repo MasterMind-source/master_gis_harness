@@ -18,7 +18,7 @@ from files import Refusal, exists, hash_stream, parent, require, workspace
 from request import algorithm, validate
 from runtime import deny_network
 
-LIMITS = {'maxFileBytes': (1, 128 * 2**20), 'maxSamples': (3, 4096), 'maxCells': (1, 2_000_000),
+LIMITS = {'maxFileBytes': (1, 128 * 2**20), 'maxSamples': (3, 8192), 'maxCells': (1, 2_000_000),
           'maxHullChecks': (1, 50_000_000), 'memoryBytes': (2**30, 4 * 2**30)}
 OUTPUTS = ('prediction.tif', 'summary.json', 'validation.json', 'run-manifest.json')
 LIMITATIONS = [
@@ -79,16 +79,14 @@ def run(job, private):
         require(isinstance(snapshot_name, str) and snapshot_name == 'source-reference.bin', 'CONTRACT', 'Invalid Host-provided source snapshot')
         snapshot = private / snapshot_name
         require(snapshot.is_file() and snapshot.parent == private, 'CONTRACT', 'Host source snapshot is missing')
-        data = snapshot.read_bytes()
-        require(0 < len(data) <= limits['maxFileBytes'], 'INPUT_SIZE', 'Session snapshot is empty or oversized')
         private_input = private / 'source.gpkg'
-        with private_input.open('xb') as stream:
-            stream.write(data)
+        with snapshot.open('rb') as source_file, private_input.open('xb') as stream:
+            digest, size = hash_stream(source_file, limits['maxFileBytes'], stream)
+            require(size > 0, 'INPUT_SIZE', 'Session snapshot is empty')
             stream.flush()
             os.fsync(stream.fileno())
-        import hashlib
         source = type('VerifiedHostSnapshot', (), {})()
-        source.receipt = {'path': req['input'], 'sha256': hashlib.sha256(data).hexdigest(), 'sizeBytes': len(data)}
+        source.receipt = {'path': req['input'], 'sha256': digest, 'sizeBytes': size}
         source.verify = lambda _root: None
 
         rows, counts, crs, crs_receipt = read_samples(private / 'source.gpkg', req, limits)

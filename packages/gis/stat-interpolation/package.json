@@ -37,6 +37,7 @@
   },
   "files": [
     "lib",
+    "scripts/prepare_sites.py",
     "cordis.patch.yml",
     "README.md",
     "README.zh.md"

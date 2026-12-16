@@ -12,6 +12,8 @@ The worker snapshots inputs through `workspaceFiles`, uses a fixed-argument mana
 
 A package-local `pnpm pack` builds the runtime and its TypeScript declarations before creating the archive.
 
+The deployment admits at most 8,192 observations. The tool still rejects repeated XY. For a separately authorized preprocessing step, call `prepare_sites` from `scripts/prepare_sites.py` on records carrying XY, value, CRS, unit, time and support. Verify the source declarations first. Explicit `duplicate_policy="mean"` groups exact XY only after the missing policy is applied. Preserve the group counts, population deviations and hashes of the source and derived layer. Submit only the unique sites to IDW and recheck training geometry and coverage.
+
 ## Model Experience
 
 ### Request context and condition
