@@ -17,7 +17,7 @@ kind: "package-reference"
 
 传入 `facility.nodeId`、`direction`、`thresholds`、`outputMode`、`limits` 和未占用的 `outputName`。`OUTBOUND` 求从设施出发的代价，`INBOUND` 求到达设施的代价。传入 1–32 个不同的正数阈值 `{value, unit}`，最大为 1e12，单位与图一致，可为米或秒。按 worker 浮点代价比较，等于阈值计入可达。设施节点代价为零。每个阈值的计数保留请求顺序。支持的输出模式为 `edges: NONE`、`coverage: NONE` 和 `mergeFacilities: false`。
 
-GeoPackage 上限为 32,000,000 字节，清单和 QC 文件各限 64 KiB。`limits.maxVisitedNodes` 限制整图节点数，`limits.maxOutputNodes` 限制最大阈值的节点数，两者都取 1 至 10,000。图中弧数最多 20,000。`limits.timeoutMs` 受部署墙钟时限约束。worker 禁网，同时执行一个调用，地址空间上限为 512 MiB，CPU 时间上限为 6 秒。
+GeoPackage 上限为 67,108,864 字节，清单和 QC 文件各限 64 KiB。`limits.maxVisitedNodes` 限制整图节点数，`limits.maxOutputNodes` 限制最大阈值的节点数，两者都取 1 至 24,000。输出总量另限 2 MiB，超过即拒绝。图中弧数最多 64,000。`limits.timeoutMs` 受部署墙钟时限约束。worker 禁网，同时执行一个调用，地址空间上限为 512 MiB，CPU 时间上限为 6 秒。
 
 工具原子发布 `access.json`、`qc.json` 和 `receipt.json` 至 `runs/<outputName>/`。文件中的节点覆盖最大阈值，按代价、节点 ID 排序。代价不超过某阈值的节点均归入该阈值。收据绑定图、请求、后端和输出哈希。已有结果受排他发布保护，发布期间取消且发布已完成时返回 `OUTPUT_COMMITTED` 和收据引用。
 

@@ -30,8 +30,8 @@ export const parameters = {
   limits: {
     required: true, type: 'object', additionalProperties: false,
     properties: {
-      maxVisitedNodes: { ...number, description: 'Maximum node count admitted in the graph, 1–10000.' },
-      maxOutputNodes: { ...number, description: 'Maximum nodes returned across all thresholds, 1–10000.' },
+      maxVisitedNodes: { ...number, description: 'Maximum node count admitted in a graph with at most 64000 directed arcs, 1–24000.' },
+      maxOutputNodes: { ...number, description: 'Maximum nodes returned across all thresholds within the 2 MiB output budget, 1–24000.' },
       timeoutMs: { ...number, description: 'Requested wall-clock limit in milliseconds, 500–15000.' },
     },
   },
