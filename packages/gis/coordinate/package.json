@@ -18,7 +18,8 @@
     "lib/types/**/*.d.ts",
     "cordis.patch.yml",
     "README.md",
-    "lib/backend.py"
+    "lib/backend.py",
+    "README.zh.md"
   ],
   "dependencies": {
     "@deepseek-ai/dsh-subprocess-local": "workspace:*",

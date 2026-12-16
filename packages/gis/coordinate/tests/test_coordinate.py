@@ -140,3 +140,11 @@ def test_unsupported_crs_has_no_partial_result(source,target):
 @pytest.mark.parametrize('change',[{'axisOrder':'lat_lon'},{'extra':1}])
 def test_backend_strict_point_fields(change):
     assert invoke(dict(point_request([[141,35]]),**change),ok=False)['error']['code']=='INVALID_ARGUMENT'
+
+@pytest.mark.parametrize('key,value', [('maxFeatures', 1), ('maxWkbBytes', 41), ('maxFileBytes', 100), ('maxFeatures', 100001)])
+def test_stream_limits(datasets, key, value):
+    limits = dict(maxFeatures=100000, maxWkbBytes=64 << 20, maxFileBytes=128 << 20)
+    limits[key] = value
+    result = invoke(dict(mode='vector', input=str(datasets/'Point-4326.gpkg'), layer='features',
+                         targetCrs='EPSG:32654', output=str(datasets/f'{key}-{value}.gpkg'), limits=limits), ok=False)
+    assert result['error']['code'] in ('CONFIG', 'GEOMETRY', 'INPUT_SIZE', 'COUNT')

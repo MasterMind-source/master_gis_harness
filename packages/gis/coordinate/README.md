@@ -41,7 +41,7 @@ The normal deployment composes the package into a `dsh` profile overlay, using t
 | `python` | Required | Absolute executable importing `osgeo` under `-I`; no backend discovery. |
 | `projDatabase` | Required | Explicit installed `proj.db`, used by both operation selection and OSR. |
 | `workspaceRoot` | Required | Canonical, non-symlink directory containing the allowed native Session workspaces. |
-| `timeoutMs` | Default 30000 | Integer 1–30000, covering validation, processes, QC and publication. |
+| `timeoutMs` | Default 30000 | Integer 1–120000, covering validation, processes, QC and publication. |
 
 The native executor supplies `agent.session.header.cwd`, Session id, call id and cancellation signal. Both the configured root and the actual Session root constrain every file operation. A missing Session or an unauthorized root fails explicitly. The internal `gisCoordinate.coordinateTransformPoints(request, exec)` requires a trusted Host-issued execution context with those same identities and authorization; never take that context from model JSON.
 
@@ -57,13 +57,17 @@ The deployment owner must install ABI-compatible Python bindings, GDAL libraries
 
 `vector.reproject` retains exactly four required string parameters: `input`, `layer`, `output`, `targetCrs`. The JSON schema does not introduce a target enum. Execution accepts only reciprocal EPSG:4326/32654, using the actual source layer CRS. Paths must be Session-relative `.gpkg` files without traversal, URLs, symlinks or transaction sidecars; the output parent must exist and the destination must be new. Layer names start with a letter and contain at most 63 letters, digits or underscores.
 
-Inputs and outputs are limited to 16 MiB. A layer must contain 1–10000 valid nonempty 2D unmeasured Point, LineString, Polygon, MultiPoint, MultiLineString or MultiPolygon features, with at most 4000000 bytes of geometry WKB. Unsupported/list-valued attributes fail rather than silently losing data. Longitude/latitude is traditional x/y in degrees, bounded to [-180,180]/[-90,90]; UTM eastings are [100000,900000] and northings [0,9400000] metres. These are safety bounds, not evidence that the data belongs in the intended zone.
+Inputs and outputs are limited to 128 MiB. A layer must contain 1–100000 valid nonempty 2D unmeasured Point, LineString, Polygon, MultiPoint, MultiLineString or MultiPolygon features, with at most 4000000 bytes per geometry and 64 MiB of total geometry WKB. Unsupported/list-valued attributes fail rather than silently losing data. Longitude/latitude is traditional x/y in degrees, bounded to [-180,180]/[-90,90]; UTM eastings are [100000,900000] and northings [0,9400000] metres. These are safety bounds, not evidence that the data belongs in the intended zone.
 
 Internal point requests have exactly `sourceCrs`, `targetCrs`, `axisOrder: traditional_xy` and 1–1000 finite numeric coordinate pairs. Z/M, extra fields, unknown/same CRS and partial results are rejected. Operations require a real database identity and operation; networking, ballpark transformations and external grids are forbidden.
 
 Successful file receipts retain the compatible `success`, `tool`, `callId`, `sessionId`, `input`, `output`, `parameters`, `engine`, `qc` and `cleanupWarnings` fields. They include actual GDAL/PROJ/Python versions, operation pipeline, backend hash, database SHA-256, plugin version and execution timestamps; task/run ids come from Host environment and are explicitly null outside task orchestration. Point receipts include the same operation facts and Host execution identity. Tool failures throw through the native executor; point failures return `{ok:false,error:{code,message,retryable}}` without coordinates. Only BUSY is marked retryable. Check native Session results and file hashes before retrying an unknown publication state.
 
 The plugin does not create a separate coordinate database or send coordinates over a network. Tool results enter the existing native Session flow; the internal service does not log point arrays itself. Do not place sensitive coordinates or deployment paths in public evidence.
+
+## Model experience
+
+Confirm the UTM zone and axis order before transformation. Check the deployed maxFeatures, maxFileBytes and maxWkbBytes against the layer. For large jobs set timeoutMs up to 120000. Read back by FID and measure projected residuals independently. Point receipts contain range checks only.
 
 ## Understand the implementation
 

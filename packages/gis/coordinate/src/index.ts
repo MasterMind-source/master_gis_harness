@@ -8,12 +8,15 @@ import { CoordinateEngine, CoordinateError, type EngineConfig, type ExecutionCon
 declare module '@deepseek-ai/cordis' {
   interface Context { /** Host-owned bounded coordinate executor. */ gisCoordinate: CoordinateService }
 }
-/** Required Host deployment choices; a shorter timeout can tighten the 30-second ceiling. */
+/** Required Host deployment choices; a shorter timeout can tighten the 120-second ceiling. */
 export interface Config extends EngineConfig {}
 /** Explicit configuration; no implicit backend discovery or fallback. */
 export const Config = z.object({
   python: z.string().required(), workspaceRoot: z.string().required(), projDatabase: z.string().required(),
-  timeoutMs: z.number().min(1).max(30000).default(30000),
+  timeoutMs: z.number().min(1).max(120000).default(30000),
+  maxFileBytes: z.number().min(1).max(134217728).default(134217728),
+  maxFeatures: z.number().min(1).max(100000).default(100000),
+  maxWkbBytes: z.number().min(1).max(67108864).default(67108864),
 })
 /** Unique logical Plugin identity. */
 export const name = 'gis-coordinate'
@@ -46,7 +49,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     name: 'vector.reproject',
     description: 'Transform valid 2D GeoPackage coordinates between EPSG:32654 and EPSG:4326. Returns a new file, input/output hashes and full attribute/geometry QC. Longitude/latitude uses traditional x/y degrees. Results do not certify survey accuracy or scientific validity.',
     parameters: {
-      input: { type: 'string', required: true, description: 'Current Session workspace-relative .gpkg path; no traversal or symlinks. At most 16 MiB.' },
+      input: { type: 'string', required: true, description: 'Current Session workspace-relative .gpkg path; no traversal or symlinks. Check configured limits first. Up to 128 MiB, 100000 features and 64 MiB total WKB.' },
       layer: { type: 'string', required: true, description: 'Explicit source layer name: letter followed by at most 62 letters, digits or underscores.' },
       output: { type: 'string', required: true, description: 'New Session-relative .gpkg under an existing authorized parent; never overwrite.' },
       targetCrs: { type: 'string', required: true, description: 'EPSG:4326 or EPSG:32654, different from actual source CRS.' },
