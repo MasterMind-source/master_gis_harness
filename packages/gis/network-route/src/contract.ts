@@ -21,7 +21,7 @@ export const parameters = {
   limits: {
     required: true, type: 'object', additionalProperties: false,
     properties: {
-      maxVisitedNodes: { ...number, description: 'Maximum graph admission size. The search stays within this node count.' },
+      maxVisitedNodes: { ...number, description: 'Graph admission limit, 1–24000 nodes. At most 64000 directed arcs per graph and 4096 arcs per route.' },
       timeoutMs: { ...number, description: 'Requested wall-clock limit in milliseconds, 500–15000.' },
     },
   },
