@@ -20,7 +20,7 @@ export const parameters = {
 } as const
 export const outputSchema = { type: 'object', additionalProperties: false, properties: {
   success: yes, tool: { ...text, const: terrainTool }, sessionId: text, callId: text, operation,
-  plugin: { ...text, const: 'gis-terrain-derivatives' }, pluginVersion: { ...text, const: '1.0.0' },
+  plugin: { ...text, const: 'gis-terrain-derivatives' }, pluginVersion: { ...text, const: '1.1.0' },
   backend: { ...item, properties: { name: { ...text, const: 'GDAL' }, gdalVersion: text, algorithm: { ...text, const: 'Horn' } } },
   source: { ...item, properties: file },
   output: { ...item, properties: { ...file, mediaType: { ...text, const: 'image/tiff' } } },
