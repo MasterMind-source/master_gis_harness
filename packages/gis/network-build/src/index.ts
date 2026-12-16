@@ -55,12 +55,12 @@ export const Config: z<Config> = z.object({
     turnsStatus: z.union(['EXPLICIT_NONE_DECLARED', 'UNKNOWN'] as const).required(),
   })).required(),
   maxInputBytes: z.number().step(1).min(4096).max(100_000_000).default(24_000_000),
-  maxOutputBytes: z.number().step(1).min(16_384).max(200_000_000).default(32_000_000),
-  maxFeatures: z.number().step(1).min(1).max(100_000).default(12_000),
+  maxOutputBytes: z.number().step(1).min(16_384).max(200_000_000).default(67_108_864),
+  maxFeatures: z.number().step(1).min(1).max(100_000).default(64_000),
   maxNodes: z.number().step(1).min(1).max(200_000).default(24_000),
-  maxArcs: z.number().step(1).min(1).max(400_000).default(32_000),
+  maxArcs: z.number().step(1).min(1).max(400_000).default(64_000),
   maxVertices: z.number().step(1).min(2).max(2_000_000).default(300_000),
-  maxIntersectionChecks: z.number().step(1).min(1).max(2_000_000).default(160_000),
+  maxIntersectionChecks: z.number().step(1).min(1).max(2_000_000).default(500_000),
   timeoutMs: z.number().step(1).min(1).max(180_000).default(45_000),
 })
 
@@ -70,7 +70,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   await runner.preflight()
   const tool = defineTool({
     name: toolName,
-    description: 'Build a versioned directed road multigraph from registered pre-noded GeoPackage roads. Validates same-level junctions, direction and planar length or static time. Writes a graph, manifest and QC in a new Session runs directory.',
+    description: 'Default graph budgets are 24,000 nodes and 64,000 directed arcs. Build a versioned directed road multigraph from registered pre-noded GeoPackage roads. Validates same-level junctions, direction and planar length or static time. Writes a graph, manifest and QC in a new Session runs directory.',
     parameters,
     output: {
       schema: output,

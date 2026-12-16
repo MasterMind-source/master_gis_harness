@@ -17,6 +17,8 @@ Call `network.build` with the registered fields and the direction map. FWD follo
 
 Length in metres uses the planar line length. Time in seconds divides length by the approved positive speed after converting km/h or m/s. Each arc has uniform cost per metre. The deployment records the declared turn status. `UNKNOWN` yields `TURN_RULES_UNKNOWN`. A consumer must check that declaration before treating the graph as usable for unrestricted turns.
 
+Default budgets allow 64,000 source features, 24,000 nodes, 64,000 directed arcs, 300,000 vertices, 500,000 intersection checks and 64 MiB of combined output. Lower request limits still apply.
+
 ## Read the versioned graph
 
 Create a real `runs` directory in the writable Session workspace and supply an unused directory name with `outputDir`. The Host reads back and atomically publishes `graph.gpkg`, `qc.json` and `manifest.json`. The graph format is `gis-harness/network-graph@1.0`. Consumers check the schema version, file hashes and turn policy before using the four tables `nodes`, `arcs`, `turns` and `source_map`. Source fractions follow the input part order for both arc directions. Weak and strong components remain separate, and disconnected components are preserved.
