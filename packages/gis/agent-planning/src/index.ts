@@ -40,6 +40,35 @@ const draft = z.strictObject({
   artifacts: z.array(artifact).max(64).default([]), steps: z.array(step).min(1).max(32),
 })
 
+const version = z.string().min(1).max(128)
+const evidence = z.strictObject({
+  schemaVersion: z.literal(1), session: version, branch: version, planId: id, revision: fingerprint,
+  steps: z.array(z.strictObject({
+    id, toolVersion: version, runtimeVersion: version, schemaSha256: fingerprint,
+    paramsSha256: fingerprint, qcSha256: fingerprint,
+    status: z.enum(['PASS', 'FAILED', 'UNKNOWN', 'REVOKED', 'ROLLED_BACK']),
+    outputs: z.array(z.strictObject({ id, sha256: fingerprint, readbackSha256: fingerprint.nullable() })).max(8),
+  })).max(32),
+})
+
+function verifiedEvidence(value: unknown, graph: Graph, session: string, revision: string) {
+  const parsed = evidence.safeParse(value)
+  if (!parsed.success || parsed.data.session !== session || parsed.data.planId !== graph.plan.planId
+    || parsed.data.revision !== revision) throw new PlanningError('STALE_REVISION')
+  const rows = parsed.data.steps
+  unique(rows.map(row => row.id))
+  rows.sort((a, b) => compare(a.id, b.id))
+  for (const row of rows) {
+    const item = graph.byId.get(row.id)
+    if (!item || row.outputs.some(output => !item.outputs.some(o => o.id === output.id))) {
+      throw new PlanningError('UNKNOWN_REFERENCE', row.id)
+    }
+    unique(row.outputs.map(output => output.id), row.id)
+    row.outputs.sort((a, b) => compare(a.id, b.id))
+  }
+  return parsed.data
+}
+
 /** Bounded plan intent. An artifact is a versioned reference supplied by the caller. */
 export type PlanDraft = z.input<typeof draft>
 type NormalizedPlan = z.output<typeof draft>
@@ -164,9 +193,9 @@ function buildGraph(input: unknown): Graph {
 }
 
 function compareDeclaration(item: Step, admitted: ToolDefinition | undefined): PlanBlocker[] {
-  if (admitted === undefined) return [{code:'TOOL_NOT_ADMITTED'}]
+  if (admitted === undefined) return [{ code:'TOOL_NOT_ADMITTED' }]
   const declaration = projectToolSchema(admitted, false)
-  if (planningToolSchemaSha256(declaration) !== item.tool.schemaSha256) return [{code:'SCHEMA_CHANGED'}]
+  if (planningToolSchemaSha256(declaration) !== item.tool.schemaSha256) return [{ code:'SCHEMA_CHANGED' }]
 
   const parameters = declaration.parameters
   let object: ObjectJsonSchema
@@ -174,25 +203,25 @@ function compareDeclaration(item: Step, admitted: ToolDefinition | undefined): P
     assertObjectJsonSchema(parameters)
     object = parameters
   } catch (error) {
-    if (error instanceof JsonSchemaError) return [{code:'SCHEMA_UNSUPPORTED'}]
+    if (error instanceof JsonSchemaError) return [{ code:'SCHEMA_UNSUPPORTED' }]
     throw error
   }
   const supplied = new Set([...item.bindings, ...item.literals].map(entry => entry.parameter))
   const properties = object.properties ?? {}
   const issues: PlanBlocker[] = []
   for (const parameter of [...object.required ?? []].sort(compare)) {
-    if (!supplied.has(parameter)) issues.push({code:'MISSING_PARAMETER',parameter})
+    if (!supplied.has(parameter)) issues.push({ code:'MISSING_PARAMETER',parameter })
   }
   for (const { parameter } of item.bindings) {
     const rule = Object.hasOwn(properties, parameter) ? properties[parameter] : undefined
     if (rule?.type !== 'string' || rule.enum !== undefined || rule.const !== undefined) {
-      issues.push({code:'PARAMETER_MISMATCH',parameter})
+      issues.push({ code:'PARAMETER_MISMATCH',parameter })
     }
   }
   for (const { parameter, value } of item.literals) {
     const rule = Object.hasOwn(properties, parameter) ? properties[parameter] : undefined
     if (!rule || validateJsonSchemaValue(rule, value, parameter).length > 0) {
-      issues.push({code:'PARAMETER_MISMATCH',parameter})
+      issues.push({ code:'PARAMETER_MISMATCH',parameter })
     }
   }
   return issues
@@ -244,17 +273,18 @@ export default class GisAgentPlanning extends Service {
       }
     }
     const blocked = new Set<string>()
-    const steps = graph.order.map(id => {
-      const item = graph.byId.get(id)!
-      const dependsOn = graph.dependencies.get(id)!
+    const steps = graph.order.map((id) => {
+      const item = graph.byId.get(id)
+      if (!item) throw new PlanningError('UNKNOWN_REFERENCE')
+      const dependsOn = graph.dependencies.get(id) ?? []
       const blockers: PlanBlocker[] = toolSet
         ? compareDeclaration(item, approved.get(item.tool.name))
         : [{ code:'NATIVE_ADMISSION_REQUIRED' }]
       for (const predecessor of dependsOn) {
-        if (blocked.has(predecessor)) blockers.push({code:'DEPENDENCY_BLOCKED',upstreamStepId:predecessor})
+        if (blocked.has(predecessor)) blockers.push({ code:'DEPENDENCY_BLOCKED',upstreamStepId:predecessor })
       }
       if (blockers.length > 0) blocked.add(id)
-      return {id, dependsOn, status: blockers.length > 0 ? 'BLOCKED' as const : 'READY_FOR_AGENT' as const, blockers}
+      return { id, dependsOn, status: blockers.length > 0 ? 'BLOCKED' as const : 'READY_FOR_AGENT' as const, blockers }
     })
     signal.throwIfAborted()
     return { schemaVersion:1, planId:graph.plan.planId, revision:canonicalHash([agent.id, graph.plan]),
@@ -283,7 +313,8 @@ export default class GisAgentPlanning extends Service {
     const affected = new Set<string>()
     for (const id of after.order) {
       const old = before.byId.get(id)
-      const item = after.byId.get(id)!
+      const item = after.byId.get(id)
+      if (!item) throw new PlanningError('UNKNOWN_REFERENCE')
       if (old === undefined) {
         added.push(id)
         affected.add(id)
@@ -294,7 +325,7 @@ export default class GisAgentPlanning extends Service {
       else if (canonicalHash(old) !== canonicalHash(item)) reason = 'STEP_CHANGED'
       else if (inputHash(old,before) !== inputHash(item,after)) reason = 'INPUT_REVISION_CHANGED'
       if (reason) {
-        changed.push({id, reason})
+        changed.push({ id, reason })
         affected.add(id)
       } else if (after.dependencies.get(id)?.some(predecessor => affected.has(predecessor))) affected.add(id)
     }
@@ -302,5 +333,75 @@ export default class GisAgentPlanning extends Service {
     return { schemaVersion:1, planId:after.plan.planId, previousRevision, revision:canonicalHash([agent.id, after.plan]),
       added, removed, changed, invalidated:after.order.filter(id => before.byId.has(id) && affected.has(id)),
       structurallyPreserved:after.order.filter(id => !affected.has(id)) }
+  }
+
+  /**
+   * Bind a separately versioned, host-verified evidence set to one structural revision.
+   * @param agent - owning live Agent.
+   * @param input - version one plan.
+   * @param records - host receipts and readback digests.
+   * @param signal - caller cancellation.
+   * @returns The immutable evidence fingerprint to retain outside the manifest.
+   */
+  evidenceRevision(agent: Agent, input: unknown, records: unknown, signal: AbortSignal): string {
+    this.verifyCaller(agent, signal)
+    const graph = buildGraph(input)
+    return canonicalHash(verifiedEvidence(records, graph, agent.id, canonicalHash([agent.id, graph.plan])))
+  }
+
+  /**
+   * Propagate version, integrity and permission changes through the dependency graph.
+   * @param agent - owning live Agent.
+   * @param previous - earlier plan draft.
+   * @param next - revised plan draft.
+   * @param proof - prior and current host observations plus independently held revision pins.
+   * @param signal - caller cancellation.
+   * @returns Structural impact, evidence reasons and affected steps in topological order.
+   */
+  compareEvidence(agent: Agent, previous: unknown, next: unknown, proof: {
+    previous: unknown
+    current: unknown
+    revision: string
+    evidenceRevision: string
+    branch: string
+  }, signal: AbortSignal) {
+    const impact = this.compare(agent, previous, next, proof.revision, signal)
+    const graph = buildGraph(next)
+    const prior = verifiedEvidence(proof.previous, buildGraph(previous), agent.id, proof.revision)
+    const current = verifiedEvidence(proof.current, graph, agent.id, impact.revision)
+    if (proof.branch !== prior.branch || current.branch !== prior.branch || canonicalHash(prior) !== proof.evidenceRevision) {
+      throw new PlanningError('STALE_REVISION')
+    }
+    const invalid = new Set([...impact.invalidated, ...impact.added])
+    const replaced = new Set<string>()
+    const reasons: Record<string, string[]> = {}
+    for (const key of graph.order) {
+      const item = graph.byId.get(key)
+      if (!item) throw new PlanningError('UNKNOWN_REFERENCE')
+      const old = prior.steps.find(row => row.id === key)
+      const fresh = current.steps.find(row => row.id === key)
+      const causes: string[] = []
+      if (!old || !fresh) causes.push('MISSING_EVIDENCE')
+      else {
+        if (fresh.status !== 'PASS' || old.status !== 'PASS') causes.push('RECEIPT_UNTRUSTED')
+        if (fresh.schemaSha256 !== item.tool.schemaSha256 || old.schemaSha256 !== fresh.schemaSha256
+          || old.toolVersion !== fresh.toolVersion || old.runtimeVersion !== fresh.runtimeVersion
+          || old.paramsSha256 !== fresh.paramsSha256 || old.qcSha256 !== fresh.qcSha256) causes.push('VERSION_CHANGED')
+        if ([old, fresh].some(row => row.outputs.length !== item.outputs.length
+          || row.outputs.some(output => output.sha256 !== output.readbackSha256))) causes.push('OUTPUT_UNTRUSTED')
+        else if (canonicalHash(old.outputs) !== canonicalHash(fresh.outputs)) replaced.add(key)
+      }
+      if (graph.dependencies.get(key)?.some(parent => invalid.has(parent) || replaced.has(parent))) {
+        causes.push('UPSTREAM_CHANGED')
+      }
+      if (causes.length) {
+        reasons[key] = causes
+        invalid.add(key)
+      }
+    }
+    signal.throwIfAborted()
+    return { ...impact, evidenceRevision: canonicalHash(current), reasons,
+      verifiedReplacements: graph.order.filter(key => replaced.has(key) && !invalid.has(key)),
+      invalidated: graph.order.filter(key => invalid.has(key)) }
   }
 }

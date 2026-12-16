@@ -155,6 +155,38 @@ test('packed Host planning validates native admissions and follows only affected
   assert.deepEqual(shape.removed,['report'])
   assert.deepEqual(shape.invalidated,[])
   report.checks.push('Exact earlier revision, input hash and transitive effects, surviving branch and add/remove checks')
+  const old={schemaVersion:1,session:a.agent.id,branch:'main',planId:original.planId,revision:first.revision,
+    steps:original.steps.map(step=>({id:step.id,status:'PASS',toolVersion:'1',runtimeVersion:'1',
+      schemaSha256:step.tool.schemaSha256,paramsSha256:digest('params'),qcSha256:digest('qc'),
+      outputs:step.outputs.map(o=>({id:o.id,sha256:digest(o.id),readbackSha256:digest(o.id)}))}))}
+  const proof={previous:old,branch:'main',revision:first.revision,
+    evidenceRevision:service.evidenceRevision(a.agent,original,old,signal)}
+  const review=(mutate,patch={})=>{
+    const current=structuredClone(old)
+    mutate(find(current,'earlier-index'),current)
+    return service.compareEvidence(a.agent,original,original,{...proof,current,...patch},signal)
+  }
+  const downstream=['earlier-index','difference','report']
+  assert.deepEqual(review(()=>{}).invalidated,[])
+  for(const mutation of [r=>r.runtimeVersion='2',r=>r.toolVersion='2',r=>r.paramsSha256=digest('p2'),
+    r=>r.qcSha256=digest('q2'),r=>r.schemaSha256=digest('s2'),r=>r.status='REVOKED',r=>r.status='UNKNOWN',
+    r=>r.outputs=[],r=>r.outputs[0].readbackSha256=digest('corrupt')]){
+    assert.deepEqual(review(mutation).invalidated,downstream)
+  }
+  assert.deepEqual(review(r=>r.outputs[0].readbackSha256=r.outputs[0].sha256=digest('fresh')).invalidated,downstream.slice(1))
+  assert.throws(()=>review(()=>{},{evidenceRevision:digest('stale')}),/STALE_REVISION/)
+  assert.throws(()=>review((_,c)=>c.branch='fork'),/STALE_REVISION/)
+  const diamond=change(p=>{
+    find(p,'later-index').dependsOn=['earlier-index']
+    find(p,'report').dependsOn=['later-index']
+  })
+  const diamondProof=structuredClone(old)
+  diamondProof.revision=prepare(diamond).revision
+  const broken=structuredClone(diamondProof)
+  find(broken,'earlier-index').status='FAILED'
+  assert.deepEqual(service.compareEvidence(a.agent,diamond,diamond,{previous:diamondProof,current:broken,
+    branch:'main',revision:diamondProof.revision,evidenceRevision:service.evidenceRevision(a.agent,diamond,diamondProof,signal)},signal).invalidated,first.order)
+  report.checks.push('Diamond propagation, isolated branch, version and readback drift, missing output, revocation, stale pins')
   assert.equal(gateReads,readsAtAdmission)
   assert.equal(candidateCalls,0)
   aStep.dispose()
