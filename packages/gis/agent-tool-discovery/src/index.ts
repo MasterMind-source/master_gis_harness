@@ -1,7 +1,7 @@
 /** Read-only GIS candidate selection over the native Agent and step tool registries. */
 import { Service, type Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
-import { projectToolSchema, type ResolvedToolSet, type ToolDefinition } from '@deepseek-ai/dsh-tools'
+import { projectToolSchema, type ResolvedToolSet } from '@deepseek-ai/dsh-tools'
 import schema from '@deepseek-ai/schemastery'
 import { createHash, createHmac, randomBytes, randomUUID } from 'node:crypto'
 
@@ -33,11 +33,14 @@ export interface DiscoveryRequest {
   inputKind?: string
   outputKind?: string
   inputFields?: readonly string[]
+  offset?: number
   limit?: number
   expectedSnapshotRef?: string
 }
 
 export interface DiscoveryCandidate extends ToolLabel {
+  capabilities: ToolLabel[]
+  bindingRef: string
   stepAdmission: 'ADMITTED'
   owner: null
   executable: 'UNKNOWN'
@@ -82,17 +85,19 @@ function checkLabel(label: ToolLabel): boolean {
 
 function inspectQuery(request: DiscoveryRequest) {
   const fields = request.inputFields ?? []
+  const offset = request.offset ?? 0
   const limit = request.limit ?? 10
   const text = request.text?.trim().toLowerCase() ?? ''
   const facets = [request.domain, request.capability, request.inputKind, request.outputKind]
   if ((request.text !== undefined && (!text || request.text.length > 128))
     || facets.some(value => value !== undefined && !facet.test(value))
+    || !Number.isInteger(offset) || offset < 0 || offset > 128
     || !Number.isInteger(limit) || limit < 1 || limit > 20
     || fields.length > 8 || fields.some(field => !inputField.test(field))
     || (request.expectedSnapshotRef !== undefined && !hash.test(request.expectedSnapshotRef))) {
     throw new DiscoveryError('INVALID_QUERY')
   }
-  return {limit, text, fields}
+  return { limit, offset, text, fields }
 }
 
 function score(name: string, text: string) {
@@ -120,7 +125,7 @@ export default class GisAgentToolDiscovery extends Service {
     })).default([]),
   })
 
-  private readonly labels: ReadonlyMap<string, ToolLabel>
+  private readonly labels: ReadonlyMap<string, ToolLabel[]>
   private readonly signingKey = randomBytes(32)
   private readonly nativeRefs = new WeakMap<object, string>()
   private closed = false
@@ -128,11 +133,19 @@ export default class GisAgentToolDiscovery extends Service {
   /** @param ctx - Loader-owned context. @param config - attestations for approved native declarations. */
   constructor(ctx: Context, config: Config) {
     super(ctx, 'gisAgentToolDiscovery')
-    if (config.labels.length > 128 || config.labels.some(label => !checkLabel(label))
-      || new Set(config.labels.map(label => label.name)).size !== config.labels.length) {
-      throw new DiscoveryError('INVALID_CONFIG')
+    const groups = new Map<string, ToolLabel[]>()
+    if (config.labels.length > 128 * 16) throw new DiscoveryError('INVALID_CONFIG')
+    for (const label of config.labels) {
+      const rows = groups.get(label.name) ?? []
+      if (!checkLabel(label) || rows.some(row => row.schemaSha256 !== label.schemaSha256)) {
+        throw new DiscoveryError('INVALID_CONFIG')
+      }
+      if (!rows.some(row => stableJson(row) === stableJson(label))) rows.push(Object.freeze({ ...label }))
+      groups.set(label.name, rows)
+      if (groups.size > 128 || rows.length > 16) throw new DiscoveryError('INVALID_CONFIG')
     }
-    this.labels = new Map(config.labels.map(label => [label.name, Object.freeze({ ...label })]))
+    for (const rows of groups.values()) rows.sort((a, b) => compare(stableJson(a), stableJson(b)))
+    this.labels = groups
     ctx.effect(() => () => { this.closed = true }, 'close GIS discovery reads on disposal')
   }
 
@@ -157,37 +170,53 @@ export default class GisAgentToolDiscovery extends Service {
     if (this.closed) throw new DiscoveryError('DISCOVERY_UNAVAILABLE')
     if (this.ctx.agents.get(agent.id) !== agent) throw new DiscoveryError('SCOPE_REQUIRED')
     if (!toolSet) throw new DiscoveryError('STEP_REQUIRED')
-    const { limit, text, fields } = inspectQuery(request)
-    const current = new Map(this.ctx.tools.definitions(agent).map(definition => [definition.name, definition]))
-    const labeled: { label: ToolLabel, declaration: ReturnType<typeof projectToolSchema>,
-      output: ToolDefinition['output']['schema'] }[] = []
-    for (const definition of this.ctx.tools.definitions(agent, toolSet)) {
-      const label = this.labels.get(definition.name)
-      if (!label || current.get(label.name) !== definition) continue
+    const { limit, offset, text, fields } = inspectQuery(request)
+    const sign = (value: unknown) => createHmac('sha256', this.signingKey).update(stableJson(value)).digest('hex')
+    const labeled = this.ctx.tools.definitions(agent, toolSet).flatMap((definition) => {
+      const rows = this.labels.get(definition.name)
+      const registration = toolSet.registration?.(definition.name)
+      if (!registration || !rows?.length || this.ctx.tools.get(definition.name, agent) !== definition) return []
       const declaration = projectToolSchema(definition, false)
-      if (toolSchemaSha256(declaration) !== label.schemaSha256) continue
-      labeled.push({ label, declaration, output: definition.output.schema })
-    }
-    labeled.sort((a, b) => compare(a.label.name, b.label.name))
-    const snapshotRef = createHmac('sha256', this.signingKey)
-      .update(stableJson([this.identity(agent), this.identity(toolSet), labeled.map(({ label, output }) => [label, output])])).digest('hex')
+      if (toolSchemaSha256(declaration) !== rows[0]?.schemaSha256) return []
+      const bindingRef = sign(['policy-v2', this.identity(agent), this.identity(registration), rows, definition.output.schema])
+      return [{ name: definition.name, rows, declaration, bindingRef }]
+    }).sort((a, b) => compare(a.name, b.name))
+    const snapshotRef = sign([this.identity(agent), this.identity(toolSet), labeled.map(row => row.bindingRef)])
     if (request.expectedSnapshotRef !== undefined && request.expectedSnapshotRef !== snapshotRef) {
       throw new DiscoveryError('STALE_SNAPSHOT')
     }
-    const eligible = labeled.filter(({ label, declaration }) => {
+    const eligible = labeled.flatMap(({ name, rows, declaration, bindingRef }) => {
       const properties = declaration.parameters.properties
-      return (request.domain === undefined || label.domain === request.domain)
+      if ((text && !name.toLowerCase().includes(text))
+        || !fields.every(field => properties !== null && typeof properties === 'object' && Object.hasOwn(properties, field))) return []
+      const capabilities = rows.filter(label => (request.domain === undefined || label.domain === request.domain)
         && (request.capability === undefined || label.capability === request.capability)
         && (request.inputKind === undefined || label.inputKind === request.inputKind)
-        && (request.outputKind === undefined || label.outputKind === request.outputKind)
-        && (!text || label.name.toLowerCase().includes(text))
-        && fields.every(field => properties !== null && typeof properties === 'object' && Object.hasOwn(properties, field))
-    }).sort((a, b) => score(b.label.name, text) - score(a.label.name, text) || compare(a.label.name, b.label.name))
-    const candidates = eligible.slice(0, limit).map(({ label }): DiscoveryCandidate => ({
-      ...label, stepAdmission: 'ADMITTED', owner: null, executable: 'UNKNOWN',
+        && (request.outputKind === undefined || label.outputKind === request.outputKind))
+      const first = capabilities[0]
+      return first ? [{ ...first, capabilities, bindingRef }] : []
+    }).sort((a, b) => score(b.name, text) - score(a.name, text) || compare(a.name, b.name))
+    const candidates = eligible.slice(offset, offset + limit).map((row): DiscoveryCandidate => ({
+      ...row, stepAdmission: 'ADMITTED', owner: null, executable: 'UNKNOWN',
     }))
     signal.throwIfAborted()
-    return {schemaVersion: 1, snapshotRef, status: candidates.length ? 'MATCHES' : 'NO_ADMITTED_MATCH',
-      candidates, truncated: eligible.length > limit}
+    return { schemaVersion: 1, snapshotRef, status: candidates.length ? 'MATCHES' : 'NO_ADMITTED_MATCH',
+      candidates, truncated: eligible.length > offset + limit }
+  }
+
+  /**
+   * Recheck a signed binding in a newly admitted step without dispatching.
+   * @param agent - original live Agent.
+   * @param toolSet - new native step selection.
+   * @param prior - earlier candidate whose registration must still be active.
+   * @param signal - cancellation supplied by the caller.
+   * @returns The refreshed candidate, with runtime executability still unknown.
+   */
+  reverify(agent: Agent, toolSet: ResolvedToolSet, prior: DiscoveryCandidate, signal: AbortSignal): DiscoveryCandidate {
+    const fresh = this.discover(agent, toolSet, { text: prior.name, domain: prior.domain, capability: prior.capability,
+      inputKind: prior.inputKind, outputKind: prior.outputKind }, signal).candidates.find(row => row.name === prior.name)
+    if (!fresh || fresh.bindingRef !== prior.bindingRef || fresh.schemaSha256 !== prior.schemaSha256
+      || !this.ctx.tools.executable(fresh.name, agent, toolSet)) throw new DiscoveryError('STALE_SNAPSHOT')
+    return fresh
   }
 }

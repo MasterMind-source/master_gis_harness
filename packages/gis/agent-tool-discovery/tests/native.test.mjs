@@ -35,6 +35,8 @@ const label = definition => ({
 })
 const config = {labels:[...([match,secondary,restricted,dormant,scoped].map(label)),
   label(fixture('gis.fixture.schema_drift','Original deployed description'))]}
+const alternative={...label(match),capability:'export',inputKind:'sqlite',outputKind:'geojson'}
+config.labels.push(alternative,alternative)
 const query = {domain:'photogrammetry',capability:'match-database',inputKind:'jpeg',outputKind:'sqlite',
   inputFields:['image_path']}
 const names = result => result.candidates.map(row=>row.name)
@@ -127,7 +129,23 @@ test('discovery filters real native Agent scopes and step admission without exec
   const next = await step(a.agent)
   assert.throws(()=>find(a.agent,next,{...query,expectedSnapshotRef:aVisible.snapshotRef}),/STALE_SNAPSHOT/)
   assert.equal(gateReads,gatesAtAdmission+1)
+  const all=find(a.agent,next,{})
+  assert.equal(all.candidates[0].capabilities.length,2)
+  assert.deepEqual(names(find(a.agent,next,{offset:1,limit:1})),[secondary.name])
+  assert.deepEqual(names(find(a.agent,next,{inputKind:'jpeg',outputKind:'geojson'})),[])
+  const recheck=(agent,set,row)=>hostDiscovery.reverify(agent,set,row,cancel.signal)
+  assert.equal(recheck(a.agent,next,aVisible.candidates[0]).executable,'UNKNOWN')
+  assert.throws(()=>recheck(b.agent,bStep,aVisible.candidates[0]),/STALE_SNAPSHOT/)
+  ctx.tools.stage(a.agent,[match.name],[])
+  const deferred=await step(a.agent)
+  assert.throws(()=>recheck(a.agent,deferred,aVisible.candidates[0]),/STALE_SNAPSHOT/)
+  ctx.tools.stage(a.agent,[match.name],[match.name])
+  assert.equal(recheck(a.agent,await step(a.agent),aVisible.candidates[0]).executable,'UNKNOWN')
   removeSecondary()
+  removals.push(ctx.tools.register(secondary))
+  const awaited=await step(a.agent)
+  assert.throws(()=>recheck(a.agent,awaited,aVisible.candidates[1]),/STALE_SNAPSHOT/)
+  report.checks.push('Tuple filtering, pagination, cross-step activation, cross-Agent and same-instance reload rejection')
   assert.throws(()=>find(a.agent,aStep,{...query,expectedSnapshotRef:aVisible.snapshotRef}),/STALE_SNAPSHOT/)
   assert.deepEqual(names(find(a.agent,aStep)),[match.name])
   aStep.dispose()
