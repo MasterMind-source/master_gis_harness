@@ -7,8 +7,8 @@ import { dirname, isAbsolute, join, relative, resolve, sep, basename } from 'nod
 import { fileURLToPath } from 'node:url'
 import type { SubprocessRuntime } from '@deepseek-ai/dsh-subprocess'
 
-const LIMIT = 16 * 1024 * 1024
-const hash = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex')
+const LIMIT = 128 * 1024 * 1024
+const ceilings = { maxFileBytes: LIMIT, maxFeatures: 100000, maxWkbBytes: 64 * 1024 * 1024 }
 const helper = fileURLToPath(new URL('./backend.py', import.meta.url))
 /** Structured local refusal; tool execution preserves native throwing semantics. */
 export class CoordinateError extends Error {
@@ -17,7 +17,13 @@ export class CoordinateError extends Error {
 }
 function fail(code: string, message: string): never { throw new CoordinateError(code, message) }
 /** Explicit deployment paths, all owned by the Host rather than tool JSON. */
-export interface EngineConfig { python: string; workspaceRoot: string; projDatabase: string; timeoutMs: number }
+export interface EngineConfig { python: string
+  workspaceRoot: string
+  projDatabase: string
+  timeoutMs: number
+  maxFileBytes?: number
+  maxFeatures?: number
+  maxWkbBytes?: number }
 /** Historical four-string tool input. */
 export interface ReprojectRequest { input: string; layer: string; targetCrs: string; output: string }
 /** Internal strict point request; no additional public Tool. */
@@ -37,11 +43,19 @@ function errorText(error: unknown): string { return error instanceof Error ? err
 /** One active operation per instance; teardown aborts and joins the complete operation. */
 export class CoordinateEngine {
   private operation: { controller: AbortController; done: Promise<void> } | undefined
+  private readonly limits: typeof ceilings
   private disposed = false
   /** @param subprocess - Host local native provider. @param config - validated deployment choices. */
   constructor(private readonly subprocess: SubprocessRuntime, private readonly config: EngineConfig) {
+    this.limits = { maxFileBytes: config.maxFileBytes ?? LIMIT,
+      maxFeatures: config.maxFeatures ?? ceilings.maxFeatures,
+      maxWkbBytes: config.maxWkbBytes ?? ceilings.maxWkbBytes }
+    for (const key of Object.keys(ceilings) as (keyof typeof ceilings)[]) {
+      const value = this.limits[key]
+      if (!Number.isSafeInteger(value) || value < 1 || value > ceilings[key]) fail('CONFIG', 'Invalid ' + key)
+    }
     for (const path of [config.python, config.workspaceRoot, config.projDatabase]) if (!isAbsolute(path)) fail('CONFIG', 'Runtime, database and workspace paths must be absolute')
-    if (!Number.isInteger(config.timeoutMs) || config.timeoutMs < 1 || config.timeoutMs > 30000) fail('CONFIG', 'timeoutMs must be 1..30000')
+    if (!Number.isInteger(config.timeoutMs) || config.timeoutMs < 1 || config.timeoutMs > 120000) fail('CONFIG', 'timeoutMs must be 1..120000')
   }
   /** Abort active work and retain provider/resources until its cleanup has settled. */
   async dispose(): Promise<void> {
@@ -100,7 +114,8 @@ export class CoordinateEngine {
     await this.directory(dirname(full))
     return full
   }
-  private async snapshot(root: string, value: string): Promise<{ bytes: Buffer; path: string }> {
+  private async snapshot(root: string, value: string, signal: AbortSignal,
+    destination?: FileHandle): Promise<{ sha256: string; path: string }> {
     const path = await this.path(root, value)
     for (const suffix of ['-wal', '-shm', '-journal']) {
       try { await lstat(path + suffix); fail('INPUT_BUSY', 'Close GeoPackage writers before execution') }
@@ -109,18 +124,22 @@ export class CoordinateEngine {
     const held = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
     try {
       const before = await held.stat()
-      if (!before.isFile() || before.size < 1 || before.size > LIMIT) fail('INPUT_SIZE', 'Input must be a regular file of 1 byte..16 MiB')
+      if (!before.isFile() || before.size < 1 || before.size > this.limits.maxFileBytes) fail('INPUT_SIZE', 'Input must be a regular file of within the configured file budget')
       if (await realpath(`/proc/self/fd/${held.fd}`) !== path) fail('PATH_CHANGED', 'Input directory changed')
-      const bytes = Buffer.alloc(before.size)
+      const bytes = Buffer.alloc(65536), digest = createHash('sha256')
       let offset = 0
-      while (offset < bytes.length) {
-        const part = await held.read(bytes, offset, bytes.length - offset, offset)
-        if (!part.bytesRead) fail('INPUT_CHANGED', 'Input shortened during snapshot')
-        offset += part.bytesRead
+      while (offset < before.size) {
+        signal.throwIfAborted()
+        const { bytesRead } = await held.read(bytes, 0, Math.min(bytes.length, before.size - offset), offset)
+        if (!bytesRead) fail('INPUT_CHANGED', 'Input shortened during snapshot')
+        const chunk = bytes.subarray(0, bytesRead)
+        digest.update(chunk)
+        if (destination) await destination.writeFile(chunk)
+        offset += bytesRead
       }
       const after = await held.stat(), named = await lstat(path)
       if (after.size !== before.size || after.mtimeMs !== before.mtimeMs || after.ctimeMs !== before.ctimeMs || named.dev !== before.dev || named.ino !== before.ino || await realpath(`/proc/self/fd/${held.fd}`) !== path) fail('INPUT_CHANGED', 'Input changed during snapshot')
-      return { bytes, path }
+      return { sha256: digest.digest('hex'), path }
     } finally { await held.close() }
   }
   private async run(request: ObjectValue, cwd: string, signal: AbortSignal): Promise<ObjectValue> {
@@ -160,7 +179,7 @@ export class CoordinateEngine {
     return this.execute(exec, async (root, signal) => {
       if (typeof args.layer !== 'string' || !/^[A-Za-z][A-Za-z0-9_]{0,62}$/.test(args.layer)) fail('LAYER', 'A simple explicit layer name is required')
       if (!['EPSG:4326', 'EPSG:32654'].includes(args.targetCrs)) fail('CRS', 'Only EPSG:4326 and EPSG:32654 are supported')
-      const started = new Date().toISOString(), source = await this.snapshot(root, args.input)
+      const started = new Date().toISOString()
       const output = await this.path(root, args.output, true), cleanupWarnings: string[] = []
       const temporary = await mkdtemp(join(root, '.gis-coordinate-'))
       let directory: FileHandle | undefined, delivery: FileHandle | undefined, identityChannel: FileHandle | undefined, published = false
@@ -182,22 +201,25 @@ export class CoordinateEngine {
         if (!info.isFile() || info.isSymbolicLink() || info.dev !== identity.dev || info.ino !== identity.ino) fail('CLEANUP_OWNERSHIP', `Unexpected or replaced temporary entry ${name}; resources preserved`)
         owned.set(name, identity)
       }
-      const createOwned = async (name: string, bytes: Buffer) => {
+      const createOwned = async (name: string) => {
         await assertPrivate()
         const handle = await open(join(pinnedPrivate, name), 'wx+', 0o600)
         try {
           const identity = await handle.stat()
           await remember(name, identity)
-          await handle.writeFile(bytes)
           return handle
         } catch (error) { await handle.close(); throw error }
+      }
+      const copyToPrivate = async (name: string, path: string) => {
+        const dest = await createOwned(name)
+        try { return await this.snapshot(root, path, signal, dest) } finally { await dest.close() }
       }
       try {
         const input = join(temporary, 'source.gpkg'), result = join(temporary, 'reproject.gpkg'), copy = join(temporary, 'delivery.gpkg')
         await assertPrivate()
-        await (await createOwned('source.gpkg', source.bytes)).close()
-        identityChannel = await createOwned('creation-identity.json', Buffer.alloc(0))
-        const request = { mode: 'vector', input, output: result, layer: args.layer, targetCrs: args.targetCrs, identityChannel: `/proc/${process.pid}/fd/${identityChannel.fd}` }
+        const source = await copyToPrivate('source.gpkg', args.input)
+        identityChannel = await createOwned('creation-identity.json')
+        const request = { mode: 'vector', limits: this.limits, input, output: result, layer: args.layer, targetCrs: args.targetCrs, identityChannel: `/proc/${process.pid}/fd/${identityChannel.fd}` }
         let facts: ObjectValue
         try { facts = await this.run(request, temporary, signal) } finally {
           await assertPrivate()
@@ -216,20 +238,19 @@ export class CoordinateEngine {
           }
         }
         if (!owned.has('reproject.gpkg')) fail('CLEANUP_OWNERSHIP', 'Backend supplied no creation identity; resources preserved')
-        const resultSnapshot = await this.snapshot(root, relative(root, result))
-        await (await createOwned('delivery.gpkg', resultSnapshot.bytes)).close()
+        const resultSnapshot = await copyToPrivate('delivery.gpkg', relative(root, result))
         const qcFacts = await this.run({ ...request, mode: 'qc', output: copy }, temporary, signal)
         const qc = childObject(qcFacts, 'qc')
         if (qc.passed !== true) fail('QC_FAILED', 'Full OGR readback QC failed')
-        const current = await this.snapshot(root, args.input)
-        if (hash(current.bytes) !== hash(source.bytes)) fail('INPUT_CHANGED', 'Source changed during execution; no output delivered')
+        const current = await this.snapshot(root, args.input, signal)
+        if (current.sha256 !== source.sha256) fail('INPUT_CHANGED', 'Source changed during execution; no output delivered')
         const heldDelivery = await open(copy, constants.O_RDONLY | constants.O_NOFOLLOW)
         delivery = heldDelivery
         const identity = await delivery.stat(), createdDelivery = owned.get('delivery.gpkg')
         if (!createdDelivery || identity.dev !== createdDelivery.dev || identity.ino !== createdDelivery.ino) fail('CLEANUP_OWNERSHIP', 'Delivery replaced after creation; resources preserved')
         const assertDelivery = async (path: string) => {
           const info = await lstat(path), held = await heldDelivery.stat()
-          if (!info.isFile() || info.isSymbolicLink() || info.dev !== identity.dev || info.ino !== identity.ino || held.size !== identity.size || held.mtimeMs !== identity.mtimeMs || hash((await this.snapshot(root, relative(root, path))).bytes) !== hash(resultSnapshot.bytes)) fail('OUTPUT_CHANGED', 'QC output changed')
+          if (!info.isFile() || info.isSymbolicLink() || info.dev !== identity.dev || info.ino !== identity.ino || held.size !== identity.size || held.mtimeMs !== identity.mtimeMs || (await this.snapshot(root, relative(root, path), signal)).sha256 !== resultSnapshot.sha256) fail('OUTPUT_CHANGED', 'QC output changed')
         }
         await this.path(root, args.output, true)
         directory = await open(dirname(output), constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW)
@@ -243,8 +264,8 @@ export class CoordinateEngine {
         await assertDelivery(output)
         signal.throwIfAborted()
         return { success: true, tool: 'vector.reproject', callId: exec.callId, sessionId: exec.sessionId, cleanupWarnings,
-          input: { path: source.path, layer: args.layer, sha256: hash(source.bytes), ...childObject(facts, 'source') },
-          output: { path: output, layer: 'reproject', crs: args.targetCrs, sha256: hash(resultSnapshot.bytes) },
+          input: { path: source.path, layer: args.layer, sha256: source.sha256, ...childObject(facts, 'source') },
+          output: { path: output, layer: 'reproject', crs: args.targetCrs, sha256: resultSnapshot.sha256 },
           parameters: { targetCrs: args.targetCrs, coordinateUnit: qc.coordinateUnit ?? null },
           engine: { status: 'ready', backend: 'OGR/OSR', operation: childObject(facts, 'operation'), accuracyMetres: facts.accuracyMetres ?? null, python: this.config.python }, qc,
           plugin: 'gis-coordinate', pluginVersion: '0.2.2-rc.1', variant: 'system-ogr', scientificStatus: 'UNVERIFIED',

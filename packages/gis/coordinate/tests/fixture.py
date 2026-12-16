@@ -16,7 +16,7 @@ for kind,wkt in shapes.items():
   for i in range(2):
    f=ogr.Feature(l.GetLayerDefn());f.SetField('name','東京 α');f.SetField('count',i);f.SetField('height',12.125);f.SetFieldNull('nullable');f.SetGeometry(geom);l.CreateFeature(f)
   f=None;l=None;d=None
-for name,epsg,n in [('unknown',3857,1),('empty',4326,0),('many',4326,10001)]:
+for name,epsg,n in [('unknown',3857,1),('empty',4326,0),('many',4326,100001)]:
  s=osr.SpatialReference();s.ImportFromEPSG(epsg);d=ogr.GetDriverByName('GPKG').CreateDataSource(str(root/f'{name}.gpkg'));l=d.CreateLayer('features',s,ogr.wkbPoint);l.StartTransaction()
  for _ in range(n):
   f=ogr.Feature(l.GetLayerDefn());f.SetGeometry(ogr.CreateGeometryFromWkt('POINT (141 35)'));l.CreateFeature(f)

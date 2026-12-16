@@ -135,7 +135,12 @@ def structure(g):
     return (g.GetGeometryType(), g.GetPointCount(), tuple(structure(g.GetGeometryRef(i)) for i in range(g.GetGeometryCount())))
 
 
-def load(path, name):
+CEILINGS = dict(maxFeatures=100000, maxFileBytes=128 << 20, maxWkbBytes=64 << 20)
+
+
+def load(path, name, limits):
+    if not 0 < os.stat(path).st_size <= limits['maxFileBytes']:
+        fail('INPUT_SIZE', 'GeoPackage exceeds file budget')
     ds = gdal.OpenEx(path, gdal.OF_VECTOR | gdal.OF_READONLY, allowed_drivers=['GPKG'])
     layer = ds.GetLayerByName(name)
     if layer is None:
@@ -147,14 +152,21 @@ def load(path, name):
     if not s.IsSame(srs(code)):
         fail('CRS', 'Source definition conflicts with EPSG identity')
     count = layer.GetFeatureCount()
-    if not 1 <= count <= 10000:
-        fail('COUNT', 'Require 1..10000 features')
+    if not 1 <= count <= limits['maxFeatures']:
+        fail('COUNT', 'Invalid feature count or feature budget exceeded')
     definition = layer.GetLayerDefn()
     fields = [(definition.GetFieldDefn(i).GetName(), definition.GetFieldDefn(i).GetType(),
                definition.GetFieldDefn(i).GetSubType(), definition.GetFieldDefn(i).GetWidth(),
                definition.GetFieldDefn(i).GetPrecision()) for i in range(definition.GetFieldCount())]
-    rows, size = [], 0
+    return ds, layer, code, fields, count
+
+
+def rows(layer, code, count, limits, transform=None, target=None):
+    seen = size = 0
     for feature in layer:
+        seen += 1
+        if seen > count:
+            fail('COUNT', 'Actual row count exceeds metadata')
         g = feature.GetGeometryRef()
         if g is None or g.IsEmpty() or g.Is3D() or g.IsMeasured() or not g.IsValid():
             fail('GEOMETRY', 'Valid nonempty 2D unmeasured geometry required')
@@ -162,31 +174,33 @@ def load(path, name):
                                                      ogr.wkbMultiPoint, ogr.wkbMultiLineString, ogr.wkbMultiPolygon):
             fail('GEOMETRY', 'Unsupported geometry type')
         size += g.WkbSize()
-        if size > 4000000:
-            fail('GEOMETRY', 'WKB total exceeds 4000000 bytes')
+        if g.WkbSize() > 4000000 or size > limits['maxWkbBytes']:
+            fail('GEOMETRY', 'Single or cumulative WKB budget exceeded')
         for point in vertices(g):
             validate_point(point, code)
-        rows.append((g.Clone(), [feature.GetField(i) for i in range(feature.GetFieldCount())]))
-    if len(rows) != count:
+        if transform:
+            if g.Transform(transform) != 0:
+                fail('CRS', 'Transformation failed')
+            for point in vertices(g):
+                validate_point(point, target)
+            if not g.IsValid():
+                fail('GEOMETRY', 'Transformation produced invalid geometry')
+        yield feature.GetFID(), g.Clone(), [feature.GetField(i) for i in range(feature.GetFieldCount())]
+    if seen != count:
         fail('COUNT', 'Actual row count differs')
-    return ds, layer, code, fields, rows
 
 
 def vector(q):
+    limits = q.get('limits', CEILINGS)
+    if (not isinstance(limits, dict) or limits.keys() != CEILINGS.keys()
+            or any(type(v) is not int or not 1 <= v <= CEILINGS[k] for k, v in limits.items())):
+        fail('CONFIG', 'Invalid vector budgets')
     source, layer, target = q['input'], q['layer'], q['targetCrs']
-    ds, original, code, fields, rows = load(source, layer)
+    ds, original, code, fields, count = load(source, layer, limits)
     tr, op, accuracy = operation(code, target, q['database'])
-    expected = []
-    for g, attrs in rows:
-        g = g.Clone()
-        if g.Transform(tr) != 0:
-            fail('CRS', 'Transformation failed')
-        for point in vertices(g):
-            validate_point(point, target)
-        if not g.IsValid():
-            fail('GEOMETRY', 'Transformation produced invalid geometry')
-        expected.append((g, attrs))
     if q['mode'] == 'vector':
+        # Only the unpublished private copy is writable. Avoid a dangling disk journal on cancellation.
+        gdal.SetConfigOption('OGR_SQLITE_JOURNAL', 'MEMORY')
         out = ogr.GetDriverByName('GPKG').CreateDataSource(q['output'])
         if out is None:
             fail('OUTPUT', 'GeoPackage creation failed')
@@ -200,8 +214,11 @@ def vector(q):
         for i in range(original.GetLayerDefn().GetFieldCount()):
             if dest.CreateField(original.GetLayerDefn().GetFieldDefn(i)) != 0:
                 fail('OUTPUT', 'Field creation failed')
-        for g, attrs in expected:
+        for irow, (fid, g, attrs) in enumerate(rows(original, code, count, limits, tr, target)):
+            if irow % 1024 == 0:
+                dest.StartTransaction()
             f = ogr.Feature(dest.GetLayerDefn())
+            f.SetFID(fid)
             for i, value in enumerate(attrs):
                 if value is None:
                     f.SetFieldNull(i)
@@ -214,29 +231,29 @@ def vector(q):
             f.SetGeometry(g)
             if dest.CreateFeature(f) != 0:
                 fail('OUTPUT', 'Feature creation failed')
-        dest, out = None, None
-    outds, dest, actual_code, actual_fields, actual = load(q['output'], 'reproject')
-    if actual_code != target or fields != actual_fields or len(actual) != len(expected):
+            if (irow + 1) % 1024 == 0 or irow + 1 == count:
+                dest.CommitTransaction()
+                if os.stat(q['output']).st_size > limits['maxFileBytes']:
+                    fail('OUTPUT', 'Output exceeds file budget')
+        f = dest = out = None
+    outds, dest, actual_code, actual_fields, actual = load(q['output'], 'reproject', limits)
+    if actual_code != target or fields != actual_fields or actual != count:
         fail('QC_FAILED', 'CRS, fields or feature count mismatch')
     tolerance, maximum = (1e-8 if target == 'EPSG:4326' else .001), 0.0
-    remaining = list(actual)
-    for g, attrs in expected:
-        match = None
-        for i, (other, values) in enumerate(remaining):
-            if attrs != values or structure(g) != structure(other):
-                continue
-            error = max((math.hypot(a[0]-b[0], a[1]-b[1]) for a,b in zip(vertices(g), vertices(other))), default=0)
-            if math.isfinite(error) and error <= tolerance:
-                match, maximum = i, max(maximum, error)
-                break
-        if match is None:
-            fail('QC_FAILED', 'Geometry/attributes not matched one-to-one')
-        remaining.pop(match)
-    return {'source': {'crs': code, 'featureCount': len(rows), 'fields': [[v[0], ogr.GetFieldTypeName(v[1])] for v in fields],
+    original.ResetReading()
+    expected = rows(original, code, count, limits, tr, target)
+    for (fid, g, attrs), (key, other, values) in zip(expected, rows(dest, target, count, limits), strict=True):
+        if fid != key or attrs != values or structure(g) != structure(other):
+            fail('QC_FAILED', 'FID, attributes or structure mismatch')
+        error = max((math.dist(a, b) for a, b in zip(vertices(g), vertices(other), strict=True)), default=0)
+        if not math.isfinite(error) or error > tolerance:
+            fail('QC_FAILED', 'Coordinate error exceeds tolerance')
+        maximum = max(maximum, error)
+    return {'source': {'crs': code, 'featureCount': count, 'fields': [[v[0], ogr.GetFieldTypeName(v[1])] for v in fields],
                        'geometryType': ogr.GeometryTypeToName(original.GetGeomType()), 'coordinateUnit': 'degree' if code == 'EPSG:4326' else 'metre'},
             'operation': op, 'accuracyMetres': accuracy,
-            'qc': {'passed': True, 'method': 'OSR traditional GIS axis order coordinate transform; per-vertex comparison; one-to-one full attribute/structure multiset',
-                   'featureCount': len(actual), 'inputFeatureCount': len(rows), 'completeInputChecked': True,
+            'qc': {'passed': True, 'method': 'OSR traditional GIS axis order coordinate transform; per-vertex comparison; stable FID and full attribute/structure comparison',
+                   'featureCount': actual, 'inputFeatureCount': count, 'completeInputChecked': True,
                    'uniqueInputRows': True, 'empty': False, 'fieldsPreserved': True, 'validGeometry': True,
                    'maxError': maximum, 'tolerance': tolerance, 'extent': list(dest.GetExtent()),
                    'crs': target, 'coordinateUnit': 'degree' if target == 'EPSG:4326' else 'metre'}}
