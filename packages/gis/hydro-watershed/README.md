@@ -7,3 +7,7 @@ The nearest valid cell centre within `snap_max_distance_m` is selected. Ties use
 The published directory contains `watershed.gpkg`, `basin-mask.tif`, `qc.json`, `provenance.json` and `manifest.json`. The GeoPackage contains `basin` as a polygon or multipolygon, `outlet` with snap metadata, and `network` with one edge per in-basin D8 connection. `downstream_id` is null when an edge exits the basin or the source is a terminal. The network is a connectivity view of all basin cells and carries `network_threshold_cells: 1` in the manifest.
 
 The basin mask uses 1 for the selected upstream domain, 0 for valid cells outside it and 255 for input NoData. Polygon area is checked against basin cell count times pixel area. Boundary-truncated upstream contributors are reported in QC and provenance. Results are engineering outputs for the selected DEM extent and carry no hydrologic truth certification.
+
+## Model Experience
+
+Use a projected outlet in the same grid. The NumPy/GDAL reader validates producer versions 1.0.0 and 1.1.0, PySheds 0.5 provenance and graph consistency without importing the producer. Allow up to 262,144 cells and 128 MiB output. Set the per-file input budget separately. The full connectivity layer needs an explicit contributing-area threshold for stream interpretation.

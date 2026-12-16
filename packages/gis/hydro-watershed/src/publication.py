@@ -1,4 +1,4 @@
-"""Atomically publish the complete terrainflow directory on Linux."""
+"""Atomically publish the complete watershed directory on Linux."""
 
 from contextlib import ExitStack
 import ctypes
@@ -39,7 +39,7 @@ def copy_verified(source, directory, name, entry):
                 'QC', 'Bundle member failed publication readback')
 
 
-def publish_bundle(job, root, destination, temporary, source, entries):
+def publish_bundle(job, root, destination, temporary, sources, entries):
     stage = f'.gis-hydro-stage-{secrets.token_hex(12)}'
     os.mkdir(stage, 0o700, dir_fd=root)
     names = [Path(entry['path']).name for entry in entries]
@@ -55,12 +55,15 @@ def publish_bundle(job, root, destination, temporary, source, entries):
                 require(os.path.samestat(os.fstat(root), os.fstat(current))
                         and os.path.samestat(os.fstat(held), os.stat(stage, dir_fd=root, follow_symlinks=False)),
                         'PUBLICATION', 'Workspace or staging directory changed')
-                source.verify(current)
+                for source in sources:
+                    source.verify(current)
+                require((temporary / 'job.json').is_file(), 'CANCELLED', 'Publication cancelled')
                 replace_never(root, stage, destination)
                 renamed = True
                 require(os.path.samestat(os.fstat(held), os.stat(destination, dir_fd=current, follow_symlinks=False)),
                         'PUBLICATION', 'Published directory changed')
-                source.verify(current)
+                for source in sources:
+                    source.verify(current)
             os.fsync(root)
         finally:
             if not renamed:
