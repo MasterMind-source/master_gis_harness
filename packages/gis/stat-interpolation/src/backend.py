@@ -85,9 +85,7 @@ def run(job, private):
             require(size > 0, 'INPUT_SIZE', 'Session snapshot is empty')
             stream.flush()
             os.fsync(stream.fileno())
-        source = type('VerifiedHostSnapshot', (), {})()
-        source.receipt = {'path': req['input'], 'sha256': digest, 'sizeBytes': size}
-        source.verify = lambda _root: None
+        source_receipt = {'path': req['input'], 'sha256': digest, 'sizeBytes': size}
 
         rows, counts, crs, crs_receipt = read_samples(private / 'source.gpkg', req, limits)
         require(len(rows) >= req['idw']['neighbors'], 'SAMPLE_COUNT', 'Too few valid observations for the minimum neighbors')
@@ -116,7 +114,7 @@ def run(job, private):
                         'plugin_version': '0.2.2-rc.1', 'variant': 'local-gdal-idw', 'run_id': job['runId'], **job['context'],
                         'development_mode': 'THIN_ADAPTER', 'algorithm_strategy': 'GDAL_IDW_FIRST_PYKRIGE_OPTIONAL',
                         'self_development_scope': 'HARNESS_SCHEMA_QC_CV_EXECUTION_GUARD',
-                        'parameters': req, 'backend': backend, 'source': {**source.receipt, 'sha256After': source.receipt['sha256']},
+                        'parameters': req, 'backend': backend, 'source': {**source_receipt, 'sha256After': source_receipt['sha256']},
                         'limits': limits, 'outputs': artifacts, 'grid': grid, 'crs': crs_receipt, 'value_unit': req['valueUnit'],
                         'samples': counts, 'validation': summary['validation'], 'limitations': LIMITATIONS,
                         'execution': {'state': 'ready_for_publication', 'started_at': started, 'qc_completed_at': timestamp()},
@@ -133,7 +131,6 @@ def run(job, private):
             fresh_out, _ = parent(fresh, req['outputDir'], stack)
             require(os.path.samestat(os.fstat(root), os.fstat(fresh)) and os.path.samestat(os.fstat(out), os.fstat(fresh_out)),
                     'PATH', 'Session root or output parent changed during the run')
-            source.verify(fresh)
             publish(out, staged.name, leaf)
             try:
                 os.fsync(out)
@@ -142,7 +139,7 @@ def run(job, private):
             return {'status': 'exploratory', 'backend': BACKEND, 'backendVersion': backend['version'], 'runId': job['runId'],
                     'prediction': artifacts[0]['path'], 'summary': artifacts[1]['path'], 'validation': artifacts[2]['path'],
                     'manifest': f"{req['outputDir']}/{OUTPUTS[3]}", 'manifestSha256': manifest_hash,
-                    'sourceSha256': source.receipt['sha256'], 'validCells': mask['valid_cells'], 'coverage': cv['metrics']['coverage']}
+                    'sourceSha256': source_receipt['sha256'], 'validCells': mask['valid_cells'], 'coverage': cv['metrics']['coverage']}
         finally:
             if staged.exists():
                 shutil.rmtree(staged)

@@ -120,10 +120,19 @@ export class InterpolationRunner {
         tool: 'spatial.interpolate',
         plugin: 'gis-stat-interpolation',
       }
+      const timeout = AbortSignal.timeout(this.options.timeoutMs),
+        signal = AbortSignal.any([exec.signal, this.lifetime.signal, timeout])
+      const check = () => {
+        if (signal.aborted)
+          throw failure(
+            exec.signal.aborted || this.lifetime.signal.aborted ? 'CANCELLED' : 'TIMEOUT',
+            'Operation stopped. Inspect the output directory before retrying.',
+          )
+      }
       const sourceStat = await this.ctx.workspaceFiles.stat(
         { sessionId: session.id, workspaceRoot: root },
         source,
-        exec.signal,
+        signal,
       )
       if (sourceStat.absolutePath !== source || sourceStat.bytes !== before.size)
         throw failure('INPUT_CHANGED', 'Session file service reported a different source')
@@ -131,12 +140,13 @@ export class InterpolationRunner {
       const snapshot = await open(join(directory, 'source-reference.bin'), 'wx', 0o400)
       try {
         for (let offset = 0; offset < before.size; offset += 65_536) {
+          check()
           const length = Math.min(before.size - offset, 65_536)
           const chunk = await this.ctx.workspaceFiles.readBytes(
             { sessionId: session.id, workspaceRoot: root },
             source,
             { range: { offset, length } },
-            exec.signal,
+            signal,
           )
           if (
             chunk.absolutePath !== source ||
@@ -146,7 +156,7 @@ export class InterpolationRunner {
           )
             throw failure('INPUT_CHANGED', 'Cannot obtain a versioned bounded Session source snapshot')
           inputHash.update(chunk.data)
-          await snapshot.writeFile(chunk.data, { signal: exec.signal })
+          await snapshot.writeFile(chunk.data, { signal })
         }
       } finally {
         await snapshot.close()
@@ -165,15 +175,6 @@ export class InterpolationRunner {
         }),
         { flag: 'wx', mode: 0o600 },
       )
-      const timeout = AbortSignal.timeout(this.options.timeoutMs),
-        signal = AbortSignal.any([exec.signal, this.lifetime.signal, timeout])
-      const check = () => {
-        if (signal.aborted)
-          throw failure(
-            exec.signal.aborted || this.lifetime.signal.aborted ? 'CANCELLED' : 'TIMEOUT',
-            'Worker exited; inspect the output directory before retrying',
-          )
-      }
       check()
       const handle = this.ctx.subprocess.spawn({
         argv: [this.options.python, '-I', '-B', this.worker, '--job', jobPath],
