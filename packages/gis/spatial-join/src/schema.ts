@@ -16,13 +16,14 @@ export const parameters = {
   aggregates:{ type:'array',description:'Required nonempty only for aggregate. Each matching pair contributes, including repeated B across A.',items:{ type:'object',additionalProperties:false,properties:{
     b_field:{ ...field,required:true },reducer:{ type:'string',required:true,enum:['sum','mean','min','max'] },output_field:{ type:'string',required:true,description:'New output name; also reserves <name>_valid_value_count.' },
   } } },
-  limits:{ type:'object',additionalProperties:false,description:'Optional positive integers tighten deployment budgets; omitted members use Config.',properties:{
+  limits:{ type:'object',additionalProperties:false,description:'Only tighten Config. Up to 128 MiB per file, 100000 features per input, 100000 rows and 1000000 pairs or candidates per pass.',properties:{
     max_input_features:{ type:'integer' },max_pairs:{ type:'integer' },max_candidates:{ type:'integer' },max_output_rows:{ type:'integer' },max_bytes:{ type:'integer' },deadline_ms:{ type:'integer' },
   } },
 } as const
 const metrics = { type:'object',required:true,additionalProperties:false,properties:{
   a:{ type:'integer',required:true },b:{ type:'integer',required:true },pairs:{ type:'integer',required:true },
   unmatched_a:{ oneOf:[{ type:'integer' },{ type:'null' }],required:true },output_rows:{ type:'integer',required:true },candidate_work:{ type:'integer',required:true },
+  qc_candidate_work:{ type:'integer',required:true },
   empty_or_null:{ type:'object',required:true,additionalProperties:false,properties:{ a:{ type:'integer',required:true },b:{ type:'integer',required:true } } },
 } } as const
 const qc = { type:'object',required:true,additionalProperties:false,properties:{

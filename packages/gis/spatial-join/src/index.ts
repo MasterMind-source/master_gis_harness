@@ -9,9 +9,15 @@ import { parameters, outputSchema } from './schema.ts'
 export interface Config extends EngineConfig {}
 /** No runtime discovery, implicit reprojection or provider fallback. */
 export const Config = z.object({
-  python:z.string().required(),workspaceRoot:z.string().required(),maxFileBytes:z.number().required(),
-  maxOutputBytes:z.number().required(),maxFeatures:z.number().required(),maxFields:z.number().required(),
-  maxPairs:z.number().required(),maxCandidates:z.number().required(),maxOutputRows:z.number().required(),timeoutMs:z.number().required(),
+  python:z.string().required(),workspaceRoot:z.string().required(),
+  maxFileBytes:z.number().min(1).max(134217728).required(),
+  maxOutputBytes:z.number().min(1).max(134217728).required(),
+  maxFeatures:z.number().min(1).max(100000).required(),
+  maxFields:z.number().min(1).max(128).required(),
+  maxPairs:z.number().min(1).max(1000000).required(),
+  maxCandidates:z.number().min(1).max(1000000).required(),
+  maxOutputRows:z.number().min(1).max(100000).required(),
+  timeoutMs:z.number().min(1).max(300000).required(),
 })
 /** Logical Plugin identity; qgis variant version is recorded in each receipt. */
 export const name = 'gis-vector-spatial-join'
