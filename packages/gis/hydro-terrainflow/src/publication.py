@@ -56,6 +56,7 @@ def publish_bundle(job, root, destination, temporary, source, entries):
                         and os.path.samestat(os.fstat(held), os.stat(stage, dir_fd=root, follow_symlinks=False)),
                         'PUBLICATION', 'Workspace or staging directory changed')
                 source.verify(current)
+                require((temporary / 'job.json').is_file(), 'CANCELLED', 'Publication cancelled')
                 replace_never(root, stage, destination)
                 renamed = True
                 require(os.path.samestat(os.fstat(held), os.stat(destination, dir_fd=current, follow_symlinks=False)),

@@ -42,7 +42,7 @@ export function apply(ctx: Context, config: Config): void {
   ctx.effect(() => {
     const stop = ctx.tools.register(defineTool({
       name: hydroTool,
-      description: 'Create a complete D8 bundle from a metre DEM. Includes flow directions, upstream counts including the current cell, boundary flags and manifest.',
+      description: 'Create a complete D8 bundle from a metre DEM. Includes filled and conditioned elevations, flow directions, upstream counts including the current cell, boundary flags and manifest.',
       parameters,
       output: {
         schema: outputSchema,

@@ -1,6 +1,6 @@
 # GIS Hydro Terrainflow
 
-`hydro.terrainflow` accepts a workspace-relative single-band DEM GeoTIFF, `vertical_unit_to_metre: 1`, and a new workspace-root `output_dir`. Use a north-up, square-cell projected metre grid. GeoTIFF CRS keys must declare an EPSG definition or match one EPSG definition exactly. Configure a Linux Python environment with GDAL bindings, PySheds 0.5, NumPy 2.3.5, and libseccomp. The bounded deployment supports up to 65,536 cells and runs PySheds without JIT compilation.
+`hydro.terrainflow` accepts a workspace-relative single-band DEM GeoTIFF, `vertical_unit_to_metre: 1`, and a new workspace-root `output_dir`. Use a north-up, square-cell projected metre grid. GeoTIFF CRS keys must declare an EPSG definition or match one EPSG definition exactly. Configure a Linux Python environment with GDAL bindings, PySheds 0.5, NumPy 2.3.5, and libseccomp. The bounded deployment supports up to 262,144 cells and runs PySheds without JIT compilation.
 
 | File | Values |
 |---|---|
@@ -12,3 +12,7 @@
 The worker fills pits and depressions and resolves flats with a 0.00001 m increment and a 1000-iteration budget. It preserves the input DEM, vertical declaration and all NoData, invalid-number and internal-mask exclusions. It refuses entirely flat inputs and any unresolved interior flow. Counts are limited to the DEM's valid domain. Boundary flags identify locations with potentially missing upstream coverage.
 
 The bundle is published exclusively as a complete directory. Native receipts bind the manifest and each GeoTIFF to the current Session for Files and project association.
+
+## Model Experience
+
+Use filled.tif to audit filling and conditioned.tif to reproduce routing after flat resolution. Both store Float64 metres with NaN for excluded cells. Run the whole domain under a single budget. Allow 64 MiB for output and set maxFileBytes independently. A missing or mismatched PySheds runtime is refused.

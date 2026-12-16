@@ -2,7 +2,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { LocalSubprocessRuntime } from '@deepseek-ai/dsh-subprocess-local'
 import { createHash } from 'node:crypto'
-import { constants } from 'node:fs'
+import { constants, rmSync } from 'node:fs'
 import { lstat, mkdtemp, open, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { isAbsolute, join, relative, resolve, sep } from 'node:path'
@@ -11,8 +11,8 @@ import { failure, parseReceipt } from './schema.ts'
 import type { CallIdentity, Receipt, Request } from './schema.ts'
 
 const ceilings = {
-  maxFileBytes: 536870912, maxCells: 65_536,
-  maxOutputBytes: 16_777_216, memoryBytes: 4294967296, timeoutMs: 180000,
+  maxFileBytes: 536870912, maxCells: 262_144,
+  maxOutputBytes: 67_108_864, memoryBytes: 4294967296, timeoutMs: 180000,
 }
 
 /** Verify the bounded bundle member returned by the local worker before issuing the native receipt. */
@@ -101,6 +101,11 @@ export class HydroRunner {
       const jobPath = join(directory, 'job.json')
       await writeFile(jobPath, job, { mode: 0o600, flag: 'wx' })
       check()
+      // Withdraw publication consent even if process termination is delayed.
+      const withdraw = () => {
+        try { rmSync(jobPath, { force: true }) } catch { /* subprocess cancellation still applies */ }
+      }
+      signal.addEventListener('abort', withdraw, { once: true })
       const handle = this.ctx.subprocess.spawn({
         argv: [python, '-I', '-B', this.backend, '--job', jobPath], cwd: directory, signal, graceMs: 100,
         stdio: { stdin: 'ignore', stdout: { maxBytes: 16_384 }, stderr: { maxBytes: 4096 } },
@@ -111,6 +116,7 @@ export class HydroRunner {
         },
       })
       const [done, exit] = await Promise.allSettled([handle.done, handle.waitForExit()])
+      signal.removeEventListener('abort', withdraw)
       if (exit.status !== 'fulfilled' || !exit.value) {
         this.exitUnknown = true
         handle.terminate()
