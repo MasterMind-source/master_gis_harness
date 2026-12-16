@@ -35,7 +35,7 @@ const qc = { ...item, properties: {
 } } as const
 export const outputSchema = { type: 'object', additionalProperties: false, properties: {
   success: yes, tool: { ...text, const: watershedTool }, sessionId: text, callId: text,
-  plugin: { ...text, const: 'gis-hydro-watershed' }, pluginVersion: { ...text, const: '1.0.0' },
+  plugin: { ...text, const: 'gis-hydro-watershed' }, pluginVersion: { ...text, const: '1.1.0' },
   source: file, output: { ...artifact, properties: { ...artifact.properties, mediaType: { ...text, const: 'application/json' } } },
   artifacts: { ...item, properties: {
     basinMask: { ...artifact, properties: { ...artifact.properties, mediaType: { ...text, const: 'image/tiff' } } },
@@ -83,6 +83,6 @@ export function parseReceipt(value: unknown, request: Request, identity: CallIde
     || snapped.distanceM < 0 || snapped.maxDistanceM !== request.args.snap_max_distance_m
     || area.basinCells < 1 || area.basinCells > config.maxCells || area.areaM2 <= 0
     || area.polygonAreaM2 <= 0 || receipt.qc.basinCells !== area.basinCells
-    || receipt.qc.networkEdges < 0 || receipt.qc.networkEdges > area.basinCells) invalid()
+    || receipt.qc.networkEdges !== area.basinCells - 1) invalid()
   return receipt
 }
