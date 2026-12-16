@@ -29,6 +29,8 @@ Use `dsh-tools` to expose typed capabilities to models, validate calls, enforce 
 
 Mount `dsh-tools` wherever agents call tools: it provides `ctx.tools`, the registry every tool plugin registers into and the selected executor resolves. Registering a tool is enough to make it visible — the registry feeds its schemas into the system-prompt assembly automatically.
 
+Native Agents may call `ctx.tools.stage(agent, deferred, active)` before the next resolution. Each request is pinned to a live registration and must pass step admission. Deferred declarations retain native argument validation. Replacing a registration requires a fresh activation. PTC profiles do not use this policy.
+
 ### Register a tool
 
 `defineTool` builds a typed tool definition: a model-facing name, description, and parameter schema, a canonical output declaration, and an `execute` body that returns only the declared JSON value. Model arguments are validated before execution; invalid input becomes a normal error result.

@@ -106,6 +106,20 @@ export class ToolsService extends Service {
   private readonly layers = new ScopedLayers(scope => new ToolLayer(scope), () => { this.ctx.emit('tools/change') })
   private readonly scoped = new WeakMap<ScopeKey, Registration>()
   private root: Registration | undefined
+  private readonly stages = new WeakMap<ScopeKey, Map<string, ToolRegistration | undefined>>()
+
+  /**
+   * Replace the next native step's deferred pool and requested activations.
+   * Requests are pinned to registration identity and still require fresh admission.
+   * @param agent - live Agent owning this policy.
+   * @param deferred - names withheld from immediate execution, including future registrations.
+   * @param active - subset to offer on subsequent admitted steps.
+   */
+  stage(agent: ScopeKey, deferred: readonly string[], active: readonly string[]): void {
+    const registrations = this.view(agent).registrations
+    const requested = new Set(active)
+    this.stages.set(agent, new Map(deferred.map(name => [name, requested.has(name) ? registrations.get(name) : undefined])))
+  }
   private readonly guards = new ScopedLayers(() => new GuardLayer(), () => {})
 
   constructor(ctx: Context) {
@@ -249,7 +263,11 @@ export class ToolsService extends Service {
    * @returns the executable definition, or undefined when the call must fail as `UNKNOWN_TOOL`.
    */
   executable(name: string, scope?: ScopeKey, toolSet?: ResolvedToolSet): ToolDefinition | undefined {
-    if (toolSet !== undefined) return toolSet.view(scope).get(name)
+    if (toolSet !== undefined) {
+      if (toolSet.exposure?.(name) === 'deferred') return undefined
+      return toolSet.view(scope).get(name)
+    }
+    if (scope && this.stages.get(scope)?.has(name)) return undefined
     const view = this.view(scope)
     return view.registrations.get(name)?.when === undefined ? view.visible.get(name) : undefined
   }
@@ -265,6 +283,7 @@ export class ToolsService extends Service {
     const { agent, signal } = context
     signal.throwIfAborted()
     const view = this.view(agent)
+    const stage = this.stages.get(agent)
     const admitted = new Map<string, ToolDefinition>()
     for (const [name, definition] of view.visible) {
       const registration = view.registrations.get(name)
@@ -279,7 +298,20 @@ export class ToolsService extends Service {
       if (enabled) admitted.set(name, definition)
     }
     let closed = false
+    const registration = (name: string) => {
+      if (closed || !admitted.has(name)) return undefined
+      const captured = view.registrations.get(name)
+      return this.view(agent).registrations.get(name) === captured ? captured : undefined
+    }
+    const exposure = (name: string) => {
+      const current = registration(name)
+      if (!current) return undefined
+      if (!stage?.has(name)) return 'immediate' as const
+      return stage.get(name) === current ? 'activated' as const : 'deferred' as const
+    }
     return Object.freeze({
+      registration,
+      ...stage ? { exposure } : {},
       dispose: () => { closed = true },
       view: (scope: ScopeKey | undefined): ReadonlyMap<string, ToolDefinition> => {
         const visible = new Map<string, ToolDefinition>()

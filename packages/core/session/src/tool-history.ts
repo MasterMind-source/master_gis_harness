@@ -37,7 +37,7 @@ export class ToolHistoryProjection {
         this.baselineSeq = event.seq
         this.declared = new Map(tools.map(tool => [tool.name, tool]))
         this.history = deepFreeze({ tools, updates: [] })
-        this.available = new Set(tools.map(tool => tool.name))
+        this.available = new Set(tools.filter(tool => !tool.deferLoading).map(tool => tool.name))
       }
       this.active = tools
     } else if (event.type === 'developer/message') {
@@ -67,7 +67,8 @@ export class ToolHistoryProjection {
    */
   snapshot(): ToolHistory {
     // Sessions written before tool-update emission have headers without matching updates.
-    if (this.active.length !== this.available.size || this.active.some(tool => !this.available.has(tool.name))) {
+    if (this.active.some(tool => !tool.deferLoading && !this.available.has(tool.name))
+      || [...this.available].some(name => !this.active.some(tool => tool.name === name))) {
       return deepFreeze({ tools: this.active, updates: [] })
     }
     return this.history

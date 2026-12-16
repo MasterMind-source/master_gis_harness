@@ -260,3 +260,97 @@ describe('step-time tool activation', () => {
     expect(JSON.stringify(adapter.requests[0]?.messages)).not.toContain('Conditional guidance')
   })
 })
+
+describe('native staged exposure', () => {
+  async function staged() {
+    const adapter = new MockAdapter(Array.from({ length: 8 }, () => textResponse('ok')))
+    adapter.toolUpdate = 'addition-only'
+    const { ctx, agent } = await harness(adapter)
+    const definition = defineContentToolFixture({
+      name: 'measure', description: 'Measure distance', parameters: {},
+      execute: async () => [{ type: 'text', text: 'done' }],
+    })
+    const remove = ctx.tools.register(definition)
+    const stage = (enabled: boolean) => ctx.tools.stage(agent, ['measure'], enabled ? ['measure'] : [])
+    stage(false)
+    await send(agent, 'first')
+    expect(adapter.requests[0]?.tools).toMatchObject([{ name: 'measure', deferLoading: true }])
+    expect(developerContent(adapter.requests[0]!)).toEqual([])
+    return { ctx, agent, adapter, stage, remove, definition }
+  }
+
+  function references(agent: Agent) {
+    const additions = developerEvents(agent).filter(event => event.data.headerSeq !== undefined)
+    expect(additions.length).toBeGreaterThan(0)
+    for (const event of additions) {
+      const header = headerEvents(agent).find(item => item.seq === event.data.headerSeq)
+      expect(header!.seq).toBeLessThan(event.seq)
+      expect(header!.data.header.tools).toMatchObject([{ name: 'measure', deferLoading: true }])
+      expect(event.data.message.content).toEqual([{ type: 'tool-addition', toolName: 'measure' }])
+    }
+    return additions
+  }
+
+  it('compaction rebinds only active additions to the fresh declaration series', async () => {
+    const { agent, adapter, stage } = await staged()
+    stage(true)
+    await send(agent, 'activate')
+    expect(adapter.requests[1]?.tools).toEqual(adapter.requests[0]?.tools)
+    expect(headerEvents(agent)).toHaveLength(1)
+    const nodes = agent.session.surface.nodes.slice(1)
+    const user = agent.session.snapshotEvents().find(event => event.type === 'user/message')!
+    agent.session.append('user/message', { ...user.data, content: [{ type: 'text', text: 'summary' }] }, {
+      surfaceOp: { op: 'replace', startSeq: nodes[0]!, endSeq: nodes.at(-1)! }, sourceEventSeqs: nodes,
+    })
+    await send(agent, 'continue')
+    expect(references(agent).map(event => event.data.headerSeq)).toEqual(headerEvents(agent).map(event => event.seq))
+    expect(developerContent(adapter.requests[2]!)).toHaveLength(1)
+    stage(false)
+    await send(agent, 'revoke')
+    expect(developerContent(adapter.requests[3]!)).toEqual([])
+  })
+
+  it('undo forks closed turns without inheriting future activations or changing the parent', async () => {
+    const { ctx, agent, stage } = await staged()
+    const cutoff = agent.session.snapshotEvents().at(-1)!.seq
+    stage(true)
+    await send(agent, 'activate')
+    const parent = references(agent)
+    const before = ctx.sessions.fork(agent.session, cutoff, SessionId('before'))
+    const after = ctx.sessions.fork(agent.session, undefined, SessionId('after'))
+    expect(before.toolHistory().updates).toEqual([])
+    expect(after.toolHistory().updates).toHaveLength(1)
+    expect(before.snapshotEvents().some(event => event.type === 'developer/message')).toBe(false)
+    expect(references(agent)).toEqual(parent)
+  })
+
+  it('unload-reload rejects old sets and same-object registrations until staged again', async () => {
+    const { ctx, agent, stage, definition, remove, adapter } = await staged()
+    const resolve = () => ctx.tools.resolve({ agent, modelSelection: agent.model.current()!, signal: new AbortController().signal })
+    const cold = await resolve()
+    expect(cold.view(agent).has('measure')).toBe(true)
+    expect(ctx.tools.executable('measure', agent, cold)).toBeUndefined()
+    stage(true)
+    await send(agent, 'activate')
+    const hot = await resolve()
+    expect(ctx.tools.executable('measure', agent, hot)).toBe(definition)
+    remove()
+    await send(agent, 'removed')
+    expect(adapter.requests[2]?.tools ?? []).toEqual([])
+    const drop = ctx.tools.register(definition)
+    expect(ctx.tools.executable('measure', agent, hot)).toBeUndefined()
+    const fresh = await resolve()
+    expect(ctx.tools.executable('measure', agent, fresh)).toBeUndefined()
+    await send(agent, 'reload')
+    expect(developerContent(adapter.requests[3]!)).toEqual([])
+    stage(true)
+    await send(agent, 're-admit')
+    expect(references(agent)).toHaveLength(2)
+    drop()
+    tool(ctx, 'measure')
+    await send(agent, 'changed')
+    expect(developerContent(adapter.requests[5]!)).toEqual([])
+    expect(adapter.requests[5]?.tools?.[0]?.description).toBe('measure tool')
+    for (const set of [cold, hot, fresh]) set.dispose()
+  })
+})

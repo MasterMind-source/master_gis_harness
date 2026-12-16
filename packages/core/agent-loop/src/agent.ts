@@ -126,6 +126,8 @@ export class ReactLoopAgent implements Agent {
   private requestHeaderLogged = false
   /** Surface generation at attachment or the preceding built request. */
   private requestSurfaceGeneration: number
+  private declarationSeq?: SessionSeq
+  private offered: Set<string> | undefined
   private readonly runtimeContext: RuntimeContextProjection
   /** Process-local revision of assistant frames for this attached Session. */
   private assistantStreamRevision = 0
@@ -476,7 +478,7 @@ export class ReactLoopAgent implements Agent {
         this.session.append('user/message', context, { surfaceOp: 'append' })
       }
       firstAttempt = false
-      const request = this.buildRequest(config, preparedCall, assembly.tools, { turn, step }, startsRequestSeries, signal)
+      const request = this.buildRequest(config, preparedCall, decision.toolSet, assembly.tools, { turn, step }, startsRequestSeries, signal)
       const live = new AssistantStreamAttempt(
         this.session.id,
         ++this.assistantAttemptCounter,
@@ -656,20 +658,34 @@ export class ReactLoopAgent implements Agent {
   private buildRequest(
     config: LlmCallConfig,
     preparedCall: PreparedLlmCall | undefined,
-    tools: GenerateOptions['tools'] & object,
+    toolSet: ResolvedToolSet,
+    schemas: GenerateOptions['tools'] & object,
     position: { turn: number; step: number },
     startsRequestSeries: boolean,
     signal: AbortSignal,
   ): GenerateOptions {
     const { session } = this
     const surfaceGeneration = session.surface.contentGeneration
+    const exposure = toolSet.exposure
+    const offered = new Set<string>()
+    const tools = exposure === undefined ? schemas : schemas.flatMap((schema) => {
+      const status = exposure(schema.name)
+      if (!status) return []
+      if (status !== 'deferred') offered.add(schema.name)
+      if (status === 'immediate') return [schema]
+      if (!preparedCall?.toolUpdate) return status === 'activated' ? [schema] : []
+      return [{ ...schema, deferLoading: true as const }]
+    })
     const header = canonicalHeader({
       config,
       ...preparedCall === undefined ? {} : { adapterDefaults: preparedCall.adapterDefaults },
       ...tools.length > 0 ? { tools } : {},
     })
     const baseline = this.session.requestHeader()
-    const startsSeries = startsRequestSeries
+    const staged = exposure !== undefined || this.offered !== undefined || baseline?.tools?.some(tool => tool.deferLoading)
+    const reset = staged && (this.offered === undefined || this.toolsChanged(tools)
+      || [...this.offered].some(name => !offered.has(name)))
+    const startsSeries = startsRequestSeries || !!reset
       || this.requestSurfaceGeneration !== surfaceGeneration
     let headerSeq: SessionSeq | undefined
     if (!this.requestHeaderLogged) {
@@ -687,23 +703,27 @@ export class ReactLoopAgent implements Agent {
         ...startsSeries ? { startsSeries: true } : {},
       }).seq
     } else if (startsSeries) {
-      this.session.append('request/header', { header, reason: 'series' })
+      headerSeq = this.session.append('request/header', { header, reason: 'series' }).seq
     }
-    if (baseline !== undefined && headerSeq !== undefined) {
-      const previousNames = new Set(baseline.tools?.map(tool => tool.name))
-      const currentNames = new Set(tools.map(tool => tool.name))
-      const additions = tools.filter(tool => !previousNames.has(tool.name))
+    if (headerSeq !== undefined) this.declarationSeq = headerSeq
+    if (staged || (baseline !== undefined && headerSeq !== undefined)) {
+      const previousNames = staged
+        ? startsSeries ? new Set(tools.filter(tool => !tool.deferLoading).map(tool => tool.name)) : this.offered ?? new Set<string>()
+        : new Set(baseline?.tools?.map(tool => tool.name))
+      const currentNames = exposure ? offered : new Set(tools.map(tool => tool.name))
+      const additions = tools.filter(tool => currentNames.has(tool.name) && !previousNames.has(tool.name))
         .map(tool => ({ type: 'tool-addition' as const, toolName: tool.name }))
-      const removals = (baseline.tools ?? []).filter(tool => !currentNames.has(tool.name))
+      const removals = (baseline?.tools ?? []).filter(tool => previousNames.has(tool.name) && !currentNames.has(tool.name))
         .map(tool => ({ type: 'tool-removal' as const, toolName: tool.name }))
       if (additions.length > 0 || removals.length > 0) {
         session.append('developer/message', {
           ...position,
           message: createDeveloperMessage({ source: { kind: 'tool-registry' }, content: [...additions, ...removals] }),
-          ...additions.length > 0 ? { headerSeq } : {},
+          ...additions.length > 0 && this.declarationSeq !== undefined ? { headerSeq: this.declarationSeq } : {},
         }, { surfaceOp: 'append' })
       }
     }
+    this.offered = exposure ? offered : undefined
     this.requestSurfaceGeneration = surfaceGeneration
 
     const contextWindow = preparedCall?.context?.contextWindow
@@ -732,11 +752,16 @@ export class ReactLoopAgent implements Agent {
       this.frozenMessages.add(message)
     }
     Object.freeze(boundaryMessages)
+    // A native reference carries only a name. Preserve all parameter constraints
+    // and the complete durable header even when shortening wire descriptions.
+    const compact = (items: Readonly<typeof tools>) => items.map(tool => tool.deferLoading && tool.description.length > 160
+      ? { ...tool, description: tool.description.slice(0, 159) + '…' } : tool)
+    const history = session.toolHistory()
     const request = markAgentLoopRequest(Object.freeze({
       ...header.config,
       messages: boundaryMessages,
-      toolHistory: session.toolHistory(),
-      ...header.tools !== undefined ? { tools: header.tools } : {},
+      toolHistory: exposure ? deepFreeze({ ...history, tools: compact(history.tools) }) : history,
+      ...header.tools !== undefined ? { tools: exposure ? deepFreeze(compact(header.tools)) : header.tools } : {},
       sessionId: this.session.id,
       signal,
     }))

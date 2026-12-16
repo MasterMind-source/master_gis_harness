@@ -1493,3 +1493,40 @@ describe('configured-start failure edges', () => {
     await configured.fiber.dispose()
   })
 })
+
+it('resume rechecks staged admission before and after activation without replaying grants', async () => {
+  const adapter = new MockAdapter(Array.from({ length: 6 }, () => textResponse('ok')))
+  adapter.toolUpdate = 'addition-only'
+  const initial = await persistentHarness(adapter)
+  const id = SessionId('stage-resume')
+  for (const phase of [0, 1, 2]) {
+    const ctx = phase === 0 ? initial.ctx : await mountPersistentHarness(initial.root, adapter)
+    try {
+      ctx.tools.register(defineContentToolFixture({
+        name: 'measure', description: 'Measure distance', parameters: {},
+        execute: async () => [{ type: 'text', text: 'done' }],
+      }), { when: () => phase !== 2 })
+      const { agent } = phase === 0
+        ? await ctx.agents.create({ sessionId: id, agentOptions: { provider: 'mock', model: 'model' } })
+        : await ctx.agents.resume({ resumeSessionId: id })
+      ctx.tools.stage(agent, ['measure'], phase === 0 ? [] : ['measure'])
+      for (let i = 0; i < 2; i++) {
+        agent.followup(createUserMessage({ content: [{ type: 'text', text: 'q' }], source: { kind: 'user' } }))
+        await agent.whenIdle()
+      }
+      const events = agent.session.snapshotEvents()
+      const additions = events.filter(event => event.type === 'developer/message')
+      expect(additions).toHaveLength(phase === 0 ? 0 : 1)
+      if (phase === 1) {
+        expect(additions[0]?.data.headerSeq).toBe(events.filter(event => event.type === 'request/header').at(-1)?.seq)
+        expect(additions[0]?.data.message.content).toEqual([{ type: 'tool-addition', toolName: 'measure' }])
+      }
+      if (phase === 2) {
+        expect(adapter.requests.at(-1)?.tools ?? []).toEqual([])
+        expect(agent.session.toolHistory().updates).toEqual([])
+      }
+    } finally {
+      await ctx.fiber.dispose()
+    }
+  }
+})

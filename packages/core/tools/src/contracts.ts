@@ -125,6 +125,10 @@ export interface ToolRegistrationOptions {
 
 /** One step's admitted registrations, also used by nested PTC calls. */
 export interface ResolvedToolSet {
+  /** Native staged declaration status. Undefined outside an opt-in policy. */
+  readonly exposure?: (name: string) => 'immediate' | 'deferred' | 'activated' | undefined
+  /** Opaque registration identity for comparing live steps, never a dispatch grant. */
+  readonly registration?: (name: string) => object | undefined
   /** Close admission after the step's tool batch settles. */
   dispose(): void
   /**

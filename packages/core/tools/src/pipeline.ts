@@ -68,6 +68,10 @@ export class ToolExecutionPipeline {
   }
 
   private get(name: string, scope: ScopeKey | undefined, toolSet: ResolvedToolSet | undefined): ToolDefinition | undefined {
+    if (toolSet?.exposure && this.source.get) {
+      const allowed = this.tools.executable(name, scope, toolSet)
+      return allowed && this.source.get(name, scope, toolSet) === allowed ? allowed : undefined
+    }
     return this.source.get === undefined
       ? this.tools.executable(name, scope, toolSet)
       : this.source.get(name, scope, toolSet)
