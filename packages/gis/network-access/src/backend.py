@@ -75,6 +75,8 @@ def manifest_info(req, limits):
     check(doc["graph_id"] == "sha256:" + digest(identity), "GRAPH_HASH_MISMATCH")
     counts = doc["counts"]
     check(all(type(counts[key]) is int and counts[key] >= 0 for key in ("nodes", "arcs", "turns")))
+    check(type(req["max_visited_nodes"]) is int and 1 <= req["max_visited_nodes"] <= limits["nodes"],
+          "LIMIT_EXCEEDED")
     check(counts["nodes"] <= min(req["max_visited_nodes"], limits["nodes"])
           and counts["arcs"] <= limits["arcs"], "LIMIT_EXCEEDED")
     check(counts["nodes"] > 0)
@@ -145,6 +147,8 @@ def load_graph(db, manifest, epsg, unit, limits):
 
 
 def access(nx, req, limits):
+    check(type(req["max_output_nodes"]) is int and 1 <= req["max_output_nodes"] <= limits["nodes"],
+          "LIMIT_EXCEEDED")
     thresholds = [item["value"] for item in req["thresholds"]]
     check(0 < len(thresholds) <= limits["thresholds"]
           and all(type(cost) in (int, float) and 0 < cost <= limits["thresholdCost"] for cost in thresholds)
@@ -206,7 +210,10 @@ def main():
         reply = dict(status="error", code="BACKEND_UNAVAILABLE")
     except (KeyError, ValueError, TypeError, sqlite3.Error, UnicodeError, OSError, OverflowError, RecursionError):
         reply = dict(status="error", code="GRAPH_SCHEMA_UNSUPPORTED")
-    print(json.dumps(reply, separators=(",", ":"), ensure_ascii=True, allow_nan=False))
+    wire = json.dumps(reply, separators=(",", ":"), ensure_ascii=True, allow_nan=False)
+    if len(wire) + 1 > limits["stdoutBytes"]:
+        wire = json.dumps(dict(status="error", code="LIMIT_EXCEEDED"))
+    print(wire)
 
 
 if __name__ == "__main__":

@@ -16,6 +16,8 @@ const app = dirname(fileURLToPath(import.meta.url))
 const limits = profile.limits
 const appFiles = ['backend.py', 'backend-profile.json'] as const
 const sha = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex')
+// Keep long graph identifiers within the independent output byte budget.
+const compact = (value: unknown) => Buffer.from(JSON.stringify(value) + '\n')
 const json = (value: unknown) => Buffer.from(JSON.stringify(value, null, 2) + '\n')
 const codeText = {
   INVALID_SCHEMA: 'Supply the facility node, direction, output mode, graph reference and limits.',
@@ -94,7 +96,7 @@ async function statEntry(path: string) {
   }
 }
 
-async function snapshot(workspace: string, ref: { ref: string, sha256: string }, limit: number, signal: AbortSignal) {
+async function snapshot(workspace: string, ref: { ref: string; sha256: string }, limit: number, signal: AbortSignal, destination?: string) {
   signal.throwIfAborted()
   const path = join(workspace, ref.ref)
   const entry = await statEntry(path)
@@ -103,17 +105,28 @@ async function snapshot(workspace: string, ref: { ref: string, sha256: string },
   const fd = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK).catch(() => fail('PATH_DENIED'))
   try {
     if (await safeRealpath('/proc/self/fd/' + fd.fd) !== path || !sameBytes(entry, await fd.stat({ bigint: true }))) fail('GRAPH_HASH_MISMATCH')
-    const bytes = Buffer.alloc(Number(entry.size) + 1)
-    let size = 0
-    while (size < bytes.length) {
-      signal.throwIfAborted()
-      const { bytesRead } = await fd.read(bytes, size, bytes.length - size, size)
-      if (bytesRead === 0) break
-      size += bytesRead
-    }
-    const body = bytes.subarray(0, size)
-    if (size !== Number(entry.size) || !sameBytes(entry, await fd.stat({ bigint: true })) || sha(body) !== ref.sha256) fail('GRAPH_HASH_MISMATCH')
-    return { body, entry, path, ref: { ...ref, bytes: size } }
+    // Stream the graph into private staging. Only small JSON inputs stay in memory.
+    const target = destination ? await open(destination, 'wx', 0o400) : undefined
+    try {
+      const hash = createHash('sha256')
+      const bytes = Buffer.alloc(65_536)
+      const chunks: Buffer[] = []
+      let size = 0
+      while (size <= Number(entry.size)) {
+        signal.throwIfAborted()
+        const { bytesRead } = await fd.read(bytes, 0, Math.min(bytes.length, Number(entry.size) - size + 1), size)
+        if (!bytesRead) break
+        size += bytesRead
+        if (size > Number(entry.size)) fail('GRAPH_HASH_MISMATCH')
+        const chunk = bytes.subarray(0, bytesRead)
+        hash.update(chunk)
+        if (target) await target.writeFile(chunk, { signal })
+        else chunks.push(Buffer.from(chunk))
+      }
+      if (size !== Number(entry.size) || !sameBytes(entry, await fd.stat({ bigint: true }))
+        || hash.digest('hex') !== ref.sha256) fail('GRAPH_HASH_MISMATCH')
+      return { body: Buffer.concat(chunks), entry, path, ref: { ...ref, bytes: size } }
+    } finally { await target?.close() }
   } finally { await fd.close() }
 }
 
@@ -209,19 +222,21 @@ export class AccessRunner {
     const started = new Date().toISOString()
     const stage = await mkdtemp(join(tmpdir(), 'gis-network-access-'))
     try {
-      const manifest = await snapshot(workspaceRoot, { ref: args.graphManifest, sha256: args.graphManifestSha256 }, limits.jsonBytes, signal)
+      const manifest = await snapshot(workspaceRoot, { ref: args.graphManifest, sha256: args.graphManifestSha256 },
+        limits.jsonBytes, signal)
       const files = fileContract(manifest.body)
       const inputDir = dirname(args.graphManifest)
-      const graph = await snapshot(workspaceRoot, { ref: join(inputDir, files.graph.path), sha256: files.graph.sha256 }, limits.graphBytes, signal)
+      const graph = await snapshot(workspaceRoot, { ref: join(inputDir, files.graph.path), sha256: files.graph.sha256 },
+        limits.graphBytes, signal, join(stage, 'graph.gpkg'))
       const qc = await snapshot(workspaceRoot, { ref: join(inputDir, files.qc.path), sha256: files.qc.sha256 }, limits.jsonBytes, signal)
-      if (graph.body.length !== files.graph.bytes || qc.body.length !== files.qc.bytes) fail('GRAPH_HASH_MISMATCH')
+      if (graph.ref.bytes !== files.graph.bytes || qc.body.length !== files.qc.bytes) fail('GRAPH_HASH_MISMATCH')
       const request = json({ facility: args.facility.nodeId, direction: args.direction, thresholds: args.thresholds,
         max_visited_nodes: args.limits.maxVisitedNodes, max_output_nodes: args.limits.maxOutputNodes, files })
       for (const [name, bytes] of Object.entries({
-        'manifest.json': manifest.body, 'graph.gpkg': graph.body, 'qc.json': qc.body, 'request.json': request,
+        'manifest.json': manifest.body, 'qc.json': qc.body, 'request.json': request,
       })) await writeFile(join(stage, name), bytes, { flag: 'wx', mode: 0o400, signal })
       const reply = await this.worker(stage, signal)
-      if (reply.status !== 'ok') fail('QC_FAILED')
+      if (reply.status !== 'ok' || reply.graph_nodes > args.limits.maxVisitedNodes) fail('QC_FAILED')
       const cutoff = Math.max(...thresholdValues)
       const { nodes } = reply
       if (nodes.length > args.limits.maxOutputNodes || nodes.length > reply.graph_nodes
@@ -250,7 +265,7 @@ export class AccessRunner {
       const semantics = { network: 'NETWORK_NODE_REACHABILITY', edges: 'NONE', coverage: 'NONE',
         threshold_boundary: 'INCLUSIVE', cost_unit: reply.unit } as const
       const products = {
-        'access.json': json({ ...summary, graph_schema: 'gis-harness/network-graph@1.0', crs: reply.crs,
+        'access.json': compact({ ...summary, graph_schema: 'gis-harness/network-graph@1.0', crs: reply.crs,
           semantics, nodes, limitations }),
         'qc.json': json({ schema_id: 'gis-harness/network-access-qc@1.0', structural: 'PASS', scientific: 'UNVERIFIED',
           graph_nodes: reply.graph_nodes, graph_arcs: reply.graph_arcs, weak_components: reply.weak_components,
@@ -303,7 +318,8 @@ export class AccessRunner {
     try {
       if (!sameIdentity(await root.stat({ bigint: true }), approved) || await safeRealpath(held) !== parent) fail('PATH_DENIED')
       staged = await mkdtemp(join(held, '.gis-network-access-'))
-      const directory = (await statEntry(staged))!
+      const directory = await statEntry(staged)
+      if (!directory?.isDirectory()) fail('PATH_DENIED')
       for (const [name, bytes] of Object.entries(products)) {
         remaining -= bytes.length
         if (remaining < 0) fail('LIMIT_EXCEEDED')
