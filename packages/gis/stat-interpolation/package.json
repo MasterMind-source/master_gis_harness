@@ -36,7 +36,11 @@
     "@deepseek-ai/dsh-api-workspace-files": "workspace:*"
   },
   "files": [
-    "lib",
+    "lib/index.js",
+    "lib/*.py",
+    "lib/types/**/*.d.ts",
+    "lib/types/**/*.js",
+    "scripts/prepare_sites.py",
     "cordis.patch.yml",
     "README.md",
     "README.zh.md"

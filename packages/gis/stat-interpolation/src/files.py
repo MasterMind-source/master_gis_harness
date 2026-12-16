@@ -24,7 +24,7 @@ def identity(st):
 
 def hash_stream(stream, limit, target=None):
     digest, size = hashlib.sha256(), 0
-    while block := stream.read(1 << 20):
+    while block := stream.read(1 << 16):
         size += len(block)
         require(size <= limit, 'INPUT_SIZE', 'File exceeded its byte budget')
         digest.update(block)
