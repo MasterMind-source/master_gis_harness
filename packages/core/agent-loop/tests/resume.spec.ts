@@ -1509,6 +1509,10 @@ it('resume rechecks staged admission before and after activation without replayi
       const { agent } = phase === 0
         ? await ctx.agents.create({ sessionId: id, agentOptions: { provider: 'mock', model: 'model' } })
         : await ctx.agents.resume({ resumeSessionId: id })
+      ctx.tools.register(defineContentToolFixture({
+        name: 'anchor', description: 'Always available', parameters: {},
+        execute: async () => [{ type: 'text', text: 'done' }],
+      }))
       ctx.tools.stage(agent, ['measure'], phase === 0 ? [] : ['measure'])
       for (let i = 0; i < 2; i++) {
         agent.followup(createUserMessage({ content: [{ type: 'text', text: 'q' }], source: { kind: 'user' } }))
@@ -1522,7 +1526,7 @@ it('resume rechecks staged admission before and after activation without replayi
         expect(additions[0]?.data.message.content).toEqual([{ type: 'tool-addition', toolName: 'measure' }])
       }
       if (phase === 2) {
-        expect(adapter.requests.at(-1)?.tools ?? []).toEqual([])
+        expect(adapter.requests.at(-1)?.tools?.map(tool => tool.name)).toEqual(['anchor'])
         expect(agent.session.toolHistory().updates).toEqual([])
       }
     } finally {

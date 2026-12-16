@@ -270,11 +270,12 @@ describe('native staged exposure', () => {
       name: 'measure', description: 'Measure distance', parameters: {},
       execute: async () => [{ type: 'text', text: 'done' }],
     })
+    tool(ctx, 'z_anchor')
     const remove = ctx.tools.register(definition)
     const stage = (enabled: boolean) => ctx.tools.stage(agent, ['measure'], enabled ? ['measure'] : [])
     stage(false)
     await send(agent, 'first')
-    expect(adapter.requests[0]?.tools).toMatchObject([{ name: 'measure', deferLoading: true }])
+    expect(adapter.requests[0]?.tools).toMatchObject([{ name: 'measure', deferLoading: true }, { name: 'z_anchor' }])
     expect(developerContent(adapter.requests[0]!)).toEqual([])
     return { ctx, agent, adapter, stage, remove, definition }
   }
@@ -285,11 +286,25 @@ describe('native staged exposure', () => {
     for (const event of additions) {
       const header = headerEvents(agent).find(item => item.seq === event.data.headerSeq)
       expect(header!.seq).toBeLessThan(event.seq)
-      expect(header!.data.header.tools).toMatchObject([{ name: 'measure', deferLoading: true }])
+      expect(header!.data.header.tools).toMatchObject([{ name: 'measure', deferLoading: true }, { name: 'z_anchor' }])
       expect(event.data.message.content).toEqual([{ type: 'tool-addition', toolName: 'measure' }])
     }
     return additions
   }
+
+  it('falls back to immediate admitted activations without a stable prefix tool', async () => {
+    const adapter = new MockAdapter([textResponse('ok'), textResponse('ok')])
+    adapter.toolUpdate = 'addition-only'
+    const { ctx, agent } = await harness(adapter)
+    tool(ctx, 'measure')
+    ctx.tools.stage(agent, ['measure'], [])
+    await send(agent, 'defer')
+    expect(adapter.requests[0]?.tools ?? []).toEqual([])
+    ctx.tools.stage(agent, ['measure'], ['measure'])
+    await send(agent, 'activate')
+    expect(adapter.requests[1]?.tools?.[0]?.name).toBe('measure')
+    expect(adapter.requests[1]?.tools?.[0]?.deferLoading).toBeUndefined()
+  })
 
   it('compaction rebinds only active additions to the fresh declaration series', async () => {
     const { agent, adapter, stage } = await staged()
@@ -336,7 +351,7 @@ describe('native staged exposure', () => {
     expect(ctx.tools.executable('measure', agent, hot)).toBe(definition)
     remove()
     await send(agent, 'removed')
-    expect(adapter.requests[2]?.tools ?? []).toEqual([])
+    expect(adapter.requests[2]?.tools?.map(tool => tool.name)).toEqual(['z_anchor'])
     const drop = ctx.tools.register(definition)
     expect(ctx.tools.executable('measure', agent, hot)).toBeUndefined()
     const fresh = await resolve()

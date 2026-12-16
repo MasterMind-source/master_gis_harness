@@ -667,13 +667,16 @@ export class ReactLoopAgent implements Agent {
     const { session } = this
     const surfaceGeneration = session.surface.contentGeneration
     const exposure = toolSet.exposure
+    // Messages rejects a pool consisting entirely of deferred declarations.
+    const deferredRoute = exposure && preparedCall?.toolUpdate
+      && schemas.some(schema => exposure(schema.name) === 'immediate' && !schema.deferLoading)
     const offered = new Set<string>()
     const tools = exposure === undefined ? schemas : schemas.flatMap((schema) => {
       const status = exposure(schema.name)
       if (!status) return []
       if (status !== 'deferred') offered.add(schema.name)
       if (status === 'immediate') return [schema]
-      if (!preparedCall?.toolUpdate) return status === 'activated' ? [schema] : []
+      if (!deferredRoute) return status === 'activated' ? [schema] : []
       return [{ ...schema, deferLoading: true as const }]
     })
     const header = canonicalHeader({

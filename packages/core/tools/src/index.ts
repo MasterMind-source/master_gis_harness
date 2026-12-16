@@ -297,6 +297,11 @@ export class ToolsService extends Service {
       signal.throwIfAborted()
       if (enabled) admitted.set(name, definition)
     }
+    if (stage && this.stages.get(agent) === stage) {
+      for (const [name, requested] of stage) {
+        if (requested && !admitted.has(name)) stage.set(name, undefined)
+      }
+    }
     let closed = false
     const registration = (name: string) => {
       if (closed || !admitted.has(name)) return undefined
