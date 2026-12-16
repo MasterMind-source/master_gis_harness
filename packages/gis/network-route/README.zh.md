@@ -17,7 +17,7 @@ kind: "package-reference"
 
 传入 `origin.nodeId`、`destination.nodeId`、`objective`、`limits` 和未占用的 `outputName`。目标支持 `length`、`m`、`length_m` 的组合，或 `time`、`s`、`cost` 的组合。两者均使用 `turnPolicy: REJECT_IF_PRESENT`。图须声明 `EXPLICIT_NONE_DECLARED`，转向表为空且 `ALLOW` 掉头。端点未知、不可达、转向状态未知或存在转向限制时返回错误。同一节点作为起终点时返回一节点、零弧、零代价。平行弧取代价最低项，代价相等时按弧 ID 和平行键排序。
 
-GeoPackage 上限为 32,000,000 字节，清单和 QC 文件各限 64 KiB。整图节点数上限取 `limits.maxVisitedNodes` 和 10,000 的较小值，弧数最多 20,000。请求墙钟时限受部署超时值约束。worker 禁网、单调用并发，地址空间上限为 512 MiB，CPU 时间上限为 6 秒。
+GeoPackage 上限为 67,108,864 字节，清单和 QC 文件各限 64 KiB。整图节点数上限取 `limits.maxVisitedNodes` 和 24,000 的较小值，弧数最多 64,000。请求墙钟时限受部署超时值约束。worker 禁网、单调用并发，地址空间上限为 512 MiB，CPU 时间上限为 6 秒。
 
 工具原子发布 `route.json`、`qc.json` 和 `receipt.json` 至 `runs/<outputName>/`。路径保留有序的原始弧 ID、平行键、来源映射、方向和代价。收据绑定源数据、图、后端和产物哈希。已有成果受排他发布保护。若取消请求到达时发布已成功，则返回 `OUTPUT_COMMITTED` 和收据引用。
 

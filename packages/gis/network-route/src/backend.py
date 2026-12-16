@@ -75,6 +75,8 @@ def manifest_info(req, limits):
     check(doc["graph_id"] == "sha256:" + digest(identity), "GRAPH_HASH_MISMATCH")
     counts = doc["counts"]
     check(all(type(counts[key]) is int and counts[key] >= 0 for key in ("nodes", "arcs", "turns")))
+    check(type(req["max_visited_nodes"]) is int and 1 <= req["max_visited_nodes"] <= limits["nodes"],
+          "LIMIT_EXCEEDED")
     check(counts["nodes"] <= min(req["max_visited_nodes"], limits["nodes"])
           and counts["arcs"] <= limits["arcs"], "LIMIT_EXCEEDED")
     check(counts["nodes"] > 0)
