@@ -129,6 +129,7 @@ def publish(directory, leaf, path, size, expected_sha):
         stream.seek(0)
         require(hash_stream(stream, size) == (expected_sha, size),
                 'OUTPUT_CHANGED', 'Output failed verification before publication')
+        require(os.path.isfile('job.json'), 'CANCELLED', 'Publication cancelled')
         try:
             os.link(f'/proc/self/fd/{fd}', leaf, dst_dir_fd=directory, follow_symlinks=True)
         except FileExistsError as error:

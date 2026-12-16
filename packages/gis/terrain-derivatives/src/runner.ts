@@ -2,7 +2,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { LocalSubprocessRuntime } from '@deepseek-ai/dsh-subprocess-local'
 import { createHash } from 'node:crypto'
-import { constants } from 'node:fs'
+import { constants, rmSync } from 'node:fs'
 import { lstat, mkdtemp, open, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { isAbsolute, join, relative, resolve, sep } from 'node:path'
@@ -101,6 +101,11 @@ export class TerrainRunner {
       const jobPath = join(directory, 'job.json')
       await writeFile(jobPath, job, { mode: 0o600, flag: 'wx' })
       check()
+      // Withdraw publication consent even if process termination is delayed.
+      const withdraw = () => {
+        try { rmSync(jobPath, { force: true }) } catch { /* subprocess cancellation still applies */ }
+      }
+      signal.addEventListener('abort', withdraw, { once: true })
       const handle = this.ctx.subprocess.spawn({
         argv: [python, '-I', '-B', this.backend, '--job', jobPath], cwd: directory, signal, graceMs: 100,
         stdio: { stdin: 'ignore', stdout: { maxBytes: 16_384 }, stderr: { maxBytes: 4096 } },
@@ -111,6 +116,7 @@ export class TerrainRunner {
         },
       })
       const [done, exit] = await Promise.allSettled([handle.done, handle.waitForExit()])
+      signal.removeEventListener('abort', withdraw)
       if (exit.status !== 'fulfilled' || !exit.value) {
         this.exitUnknown = true
         handle.terminate()
