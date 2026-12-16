@@ -117,6 +117,13 @@ export interface PlanImpact {
   structurallyPreserved: string[]
 }
 
+/** Evidence-qualified revision impact, including direct integrity failures. */
+export interface EvidenceImpact extends PlanImpact {
+  evidenceRevision: string
+  reasons: Record<string, string[]>
+  verifiedReplacements: string[]
+}
+
 type Graph = {
   plan: NormalizedPlan
   byId: Map<string, Step>
@@ -364,7 +371,7 @@ export default class GisAgentPlanning extends Service {
     revision: string
     evidenceRevision: string
     branch: string
-  }, signal: AbortSignal) {
+  }, signal: AbortSignal): EvidenceImpact {
     const impact = this.compare(agent, previous, next, proof.revision, signal)
     const graph = buildGraph(next)
     const prior = verifiedEvidence(proof.previous, buildGraph(previous), agent.id, proof.revision)
