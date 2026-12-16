@@ -177,10 +177,13 @@ def require(condition, code, message):
 def validate_request(r):
     require(isinstance(r, dict), 'PARAMETER', 'Object required')
     allowed = {'input', 'layer', 'domain', 'rules', 'ruleSetVersion', 'maxIssues', 'maxFeatures', 'maxPairs', 'maxVertices'}
-    require(set(r) <= allowed and allowed - {'domain'} <= set(r), 'PARAMETER', 'Closed topology request required')
+    for key in ('maxFileBytes', 'maxOutputBytes'):
+        cap = r.get(key, 128 << 20)
+        require(type(cap) is int and 1 <= cap <= 128 << 20, 'LIMIT', 'Invalid byte budget')
+    require(set(r) <= allowed | {'maxFileBytes', 'maxOutputBytes'} and allowed - {'domain'} <= set(r), 'PARAMETER', 'Closed topology request required')
     require(r['ruleSetVersion'] == 'topology-v1', 'RULESET', 'Only topology-v1 is reviewed')
     require(isinstance(r['rules'], list) and 0 < len(r['rules']) <= 4 and all(isinstance(x, str) and x in RULES for x in r['rules']) and len(set(r['rules'])) == len(r['rules']), 'RULESET', 'Select unique fixed rule ids')
-    for k, ceiling in [('maxIssues', 1000), ('maxFeatures', 10000), ('maxPairs', 1000000), ('maxVertices', 1000000)]:
+    for k, ceiling in [('maxIssues', 1000), ('maxFeatures', 100000), ('maxPairs', 1000000), ('maxVertices', 1000000)]:
         require(type(r[k]) is int and 1 <= r[k] <= ceiling, 'LIMIT', 'Invalid execution budget')
     require(isinstance(r['layer'], str) and re.fullmatch('[A-Za-z][A-Za-z0-9_]{0,62}', r['layer']), 'LAYER', 'Explicit simple layer required')
     if 'domain' in r:
@@ -253,15 +256,18 @@ def diagnose(r):
     cross = validate_request(r)
     try:
         from osgeo import gdal, ogr
-        from qgis.core import QgsGeometry, Qgis
+        from qgis.core import QgsGeometry, Qgis, QgsSpatialIndex
     except ImportError:
         raise Refusal('BACKEND_UNAVAILABLE', 'Configured Python requires distro QGIS and GDAL bindings') from None
     gdal.UseExceptions()
     vertices = 0
+    remaining = r.get("maxFileBytes", 128 << 20)
 
     def load(spec, domain=False):
-        nonlocal vertices
+        nonlocal vertices, remaining
         preflight(spec['input'])
+        remaining -= Path(spec['input']).stat().st_size
+        require(remaining >= 0, 'LIMIT', 'Combined byte budget exceeded')
         try:
             ds = gdal.OpenEx(spec['input'], gdal.OF_VECTOR | gdal.OF_READONLY, allowed_drivers=['GPKG'], open_options=['IMMUTABLE=YES', 'LIST_ALL_TABLES=NO'])
             require(ds is not None, 'FORMAT', 'GeoPackage read failed')
@@ -381,9 +387,15 @@ def diagnose(r):
             require(not domain_geometry.lastError(), 'KERNEL', 'GEOS domain containment failed')
             require(covered, 'DOMAIN', 'Every source polygon must be covered by the domain, including its boundary')
         if 'must_not_overlap' in states:
-            require(len(items) * (len(items) - 1) // 2 <= r['maxPairs'], 'LIMIT', 'Full pair scan exceeds pair budget')
+            index = QgsSpatialIndex()
+            for i, item in enumerate(items):
+                require(index.addFeature(i, item['geometry'].boundingBox()), 'KERNEL', 'Index insertion failed')
             for i, a in enumerate(items):
-                for b in items[i+1:]:
+                # One index entry per feature. Sort by stable FID rank for deterministic issue sampling.
+                matches = sorted(j for j in index.intersects(a['geometry'].boundingBox()) if j > i)
+                require(pairs + len(matches) <= r['maxPairs'], 'LIMIT', 'Indexed candidate pair budget exceeded')
+                for j in matches:
+                    b = items[j]
                     pairs += 1
                     intersection = a['geometry'].intersection(b['geometry'])
                     require(not intersection.lastError(), 'KERNEL', 'GEOS intersection failed')
@@ -394,8 +406,18 @@ def diagnose(r):
                         add('must_not_overlap', [a['fid'], b['fid']], 'Positive-area polygon intersection within explicit coverage domain', intersection, area)
             states['must_not_overlap']['applicableFeatures'] = len(items)
         if 'must_not_have_gaps' in states:
-            union = QgsGeometry.unaryUnion([x['geometry'] for x in items]) if items else None
-            require(union is None or (not union.isNull() and not union.lastError()), 'KERNEL', 'GEOS union failed')
+            # Merge spatial batches without clipping, then dissolve every batch seam before testing the domain.
+            parts = sorted((x['geometry'] for x in items), key=lambda g: (
+                g.boundingBox().yMinimum(), g.boundingBox().xMinimum()))
+            while len(parts) > 1:
+                merged = []
+                for start in range(0, len(parts), 512):
+                    part = QgsGeometry.unaryUnion(parts[start:start + 512])
+                    require(not part.isNull() and not part.lastError() and not part.isEmpty(), 'KERNEL', 'GEOS union failed')
+                    require(part.constGet().nCoordinates() <= r['maxVertices'], 'LIMIT', 'Union vertex budget exceeded')
+                    merged.append(part)
+                parts = merged
+            union = parts[0] if parts else None
             gap = domain_geometry.difference(union) if union is not None else QgsGeometry(domain_geometry)
             require(not gap.isNull() and not gap.lastError() and math.isfinite(gap.area()), 'KERNEL', 'GEOS gap computation failed')
             if gap.area() > 0:
@@ -409,15 +431,18 @@ def diagnose(r):
     complete = all(x['state'] == 'complete' for x in states.values())
     total = sum(totals.values())
     truncated = total > len(issues)
-    return {'success': True, 'tool': 'vector.topology.validate', 'ruleSetVersion': 'topology-v1', 'validationStatus': 'incomplete' if not complete or truncated else 'failed' if total else 'passed', 'input': source, 'domain': domain_facts, 'rules': states, 'execution': {'scanComplete': complete, 'featureScanComplete': True, 'checkedFeatures': len(items), 'domainFeatures': len(domain_items), 'checkedPairs': pairs, 'pairScanStatus': 'blocked_invalid_features' if cross and invalid else 'complete' if 'must_not_overlap' in states else 'not_requested', 'checkedVertices': vertices}, 'issues': issues, 'summary': {'issueTotal': total, 'returned': len(issues), 'truncated': truncated, 'byRule': totals, 'invalidFeatures': invalid}, 'engine': {'qgis': Qgis.QGIS_VERSION, 'gdal': gdal.VersionInfo('RELEASE_NAME'), 'geos': '.'.join(str(f()) for f in (ogr.GetGEOSVersionMajor, ogr.GetGEOSVersionMinor, ogr.GetGEOSVersionMicro)), 'backend': 'PyQGIS GEOS; OGR immutable GPKG reader', 'helperSha256': hashlib.sha256(Path(__file__).read_bytes()).hexdigest()}, 'policy': {'dimension': 'XY only', 'tolerance': 0, 'snapping': False, 'reprojection': False, 'area': 'planar native CRS units squared', 'selfIntersection': 'GEOS polygon/ring validity self-intersection errors only; non-simple lines are not polygon-invalid', 'fidScope': 'FID is stable only for the recorded input hash'}, 'qc': {'fullReadCountMatches': True, 'science': 'known-answer fixture evidence only; dataset applicability unverified'}, 'limitations': ['No repair or output layer', 'No scientific certification', 'No independent runtime engine comparison; OGR QC shares GEOS', 'Null/empty locations unavailable; missing XY is never invented']}
+    return {'success': True, 'tool': 'vector.topology.validate', 'ruleSetVersion': 'topology-v1', 'validationStatus': 'incomplete' if not complete or truncated else 'failed' if total else 'passed', 'input': source, 'domain': domain_facts, 'rules': states, 'execution': {'scanComplete': complete and not truncated, 'featureScanComplete': True, 'checkedFeatures': len(items), 'domainFeatures': len(domain_items), 'checkedPairs': pairs, 'pairScanStatus': 'blocked_invalid_features' if cross and invalid else 'complete' if 'must_not_overlap' in states else 'not_requested', 'checkedVertices': vertices}, 'issues': issues, 'summary': {'issueTotal': total, 'returned': len(issues), 'truncated': truncated, 'byRule': totals, 'invalidFeatures': invalid}, 'engine': {'qgis': Qgis.QGIS_VERSION, 'gdal': gdal.VersionInfo('RELEASE_NAME'), 'geos': '.'.join(str(f()) for f in (ogr.GetGEOSVersionMajor, ogr.GetGEOSVersionMinor, ogr.GetGEOSVersionMicro)), 'backend': 'PyQGIS GEOS; OGR immutable GPKG reader', 'helperSha256': hashlib.sha256(Path(__file__).read_bytes()).hexdigest()}, 'policy': {'dimension': 'XY only', 'tolerance': 0, 'snapping': False, 'reprojection': False, 'area': 'planar native CRS units squared', 'selfIntersection': 'GEOS polygon/ring validity self-intersection errors only; non-simple lines are not polygon-invalid', 'fidScope': 'FID is stable only for the recorded input hash'}, 'qc': {'fullReadCountMatches': True, 'science': 'known-answer fixture evidence only; dataset applicability unverified'}, 'limitations': ['No repair or output layer', 'No scientific certification', 'No independent runtime engine comparison; OGR QC shares GEOS', 'Null/empty locations unavailable; missing XY is never invented']}
 
 
 def main():
     try:
         text = sys.stdin.read(16385)
         require(len(text) <= 16384, 'LIMIT', 'Request exceeds byte budget')
-        result = diagnose(json.loads(text))
-        print(json.dumps(result, allow_nan=False, separators=(',', ':')))
+        request = json.loads(text)
+        result = diagnose(request)
+        payload = json.dumps(result, allow_nan=False, separators=(',', ':'))
+        require(len(payload) + 1 <= request.get('maxOutputBytes', 128 << 20), 'LIMIT', 'Report exceeds output budget')
+        print(payload)
         return 0
     except Refusal as e:
         print(json.dumps({'success': False, 'error': {'code': e.code, 'message': e.message}}))

@@ -43,7 +43,7 @@ def test_denials_and_bounded_issue_truth(data):
     with pytest.raises(backend.Refusal):backend.validate_request({**request(data), 'rules':['__import__']})
     a=request(data,rules=('geometry_validity','self_intersection'),maxIssues=1)
     r=backend.diagnose(a)
-    assert r['validationStatus']=='incomplete' and r['execution']['scanComplete'] and r['summary']['issueTotal']==2 and r['summary']['returned']==1 and r['summary']['truncated']
+    assert r['validationStatus']=='incomplete' and not r['execution']['scanComplete'] and r['execution']['featureScanComplete'] and r['summary']['issueTotal']==2 and r['summary']['returned']==1 and r['summary']['truncated']
 
 def test_input_unchanged(data):
     p=data/'overlap.gpkg';before=hashlib.sha256(p.read_bytes()).hexdigest()
@@ -210,3 +210,14 @@ def test_supported_profile_rejects_custom_ddl_and_incomplete_indexes(data,tmp_pa
     with sqlite3.connect(p) as db:db.executescript(sql)
     with pytest.raises(backend.Refusal) as error:backend.preflight(str(p))
     assert error.value.code=='FORMAT'
+
+
+def test_index_excludes_disjoint_envelopes_and_enforces_combined_limit(data):
+    args = request(data, name='gap.gpkg', rules=('must_not_overlap',), domain=True, maxFeatures=100000)
+    assert backend.diagnose(args)['execution']['checkedPairs'] == 0
+    args['maxFileBytes'] = Path(args['input']).stat().st_size
+    with pytest.raises(backend.Refusal, match='byte budget'):
+        backend.diagnose(args)
+    args['maxFeatures'] += 1
+    with pytest.raises(backend.Refusal, match='execution budget'):
+        backend.diagnose(args)

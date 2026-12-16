@@ -25,7 +25,7 @@ Configure absolute `python` and canonical authorized `workspaceRoot`, plus posit
 
 Select unique rules from `geometry_validity`, `self_intersection`, `must_not_overlap`, and `must_not_have_gaps`, with `ruleSetVersion: topology-v1` and a positive `maxIssues` within the deployment cap. Both coverage rules require `domain: {input, layer}` containing exactly one valid XY polygon in the same projected CRS. Every source polygon must be contained by that domain. Areas use native planar CRS units squared. Polygon self-intersection uses GEOS validity diagnostics; a non-simple line is not automatically an invalid polygon. Missing or unsupported CRS, curves, Z/M and nonfinite coordinates are refused; there is no snapping or reprojection.
 
-An execution can succeed while validation fails. Invalid features block coverage completeness, and issue truncation produces `incomplete` even when the feature scan finished. Exact totals and rule states remain available. Budgets limit complete scans; sampling never establishes a pass. Input FIDs are scoped to the recorded SHA-256.
+An execution can succeed while validation fails. Invalid features block coverage completeness, and issue truncation produces `incomplete` and clears scanComplete even when featureScanComplete is true. Exact totals and rule states remain available. Budgets limit complete scans; sampling never establishes a pass. Input FIDs are scoped to the recorded SHA-256.
 
 ### Deployment and license boundary
 
@@ -90,4 +90,8 @@ Tool schema context stays stable across calls. Paths, hashes, timings, execution
 
 - Linux descriptor semantics and the explicit preinstalled GIS runtime are required. Windows/macOS, portable runtime/license closure, full PluginManager installation/removal/HMR, real D2/D3 data, and scientific/business suitability remain unverified. This candidate's scoped builds and tests do not replace repository integration gates.
 
-- There is no repair, arbitrary expression, remote/VSI input, multi-feature domain, spatially indexed scan or new topology kernel. Exact supported-schema matching deliberately refuses otherwise valid customized GeoPackages. No output layer is written. Cross-feature pair scans are quadratic within configured budgets; there is no clean pass from partial scanning.
+- There is no repair, arbitrary expression, remote/VSI input, multi-feature domain or new topology kernel. Exact supported-schema matching deliberately refuses otherwise valid customized GeoPackages. No output layer is written. Partial scans cannot yield a clean pass.
+
+## Model experience
+
+Use a projected coverage domain and check deployed limits first. Up to 100000 features, 128 MiB combined input, 128 MiB report, one million vertices, one million unique indexed envelope pairs, and 1000 issue samples are supported. Shared edges count toward the pair budget. Only positive-area intersections are errors. Spatial batches are dissolved together before the domain difference. A dense candidate set stops execution. Distinguish truncated or blocked diagnostics from complete coverage.

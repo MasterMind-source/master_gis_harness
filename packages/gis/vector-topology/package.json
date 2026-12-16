@@ -19,7 +19,8 @@
     "cordis.patch.yml",
     "README.md",
     "lib/backend.py",
-    "lib/gpkg-schema.json"
+    "lib/gpkg-schema.json",
+    "README.zh.md"
   ],
   "dependencies": {
     "@deepseek-ai/dsh-subprocess-local": "workspace:*",

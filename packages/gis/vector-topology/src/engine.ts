@@ -1,12 +1,12 @@
 /** Bounded read-only diagnostics, private snapshots and joined process cleanup. */
 import { createHash } from 'node:crypto'
 import { constants } from 'node:fs'
+import type { FileHandle } from 'node:fs/promises'
 import { lstat, mkdtemp, open, realpath, unlink, rmdir, readdir } from 'node:fs/promises'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { SubprocessRuntime } from '@deepseek-ai/dsh-subprocess'
 
-const hash = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex')
 const helper = fileURLToPath(new URL('./backend.py', import.meta.url))
 /** Structured local refusal; tool execution preserves native throwing semantics. */
 export class TopologyError extends Error {
@@ -49,7 +49,13 @@ export class TopologyEngine {
     for (const path of [config.python, config.workspaceRoot]) if (!isAbsolute(path)) fail('CONFIG', 'Runtime and workspace paths must be absolute')
     if (!Number.isInteger(config.timeoutMs) || config.timeoutMs < 1 || config.timeoutMs > 300000) fail('CONFIG', 'timeoutMs must be 1..300000')
     if (process.platform !== 'linux') fail('NOT_READY', 'Only Linux pinned directory semantics are verified')
-    for (const key of ['maxFileBytes', 'maxOutputBytes', 'maxFeatures', 'maxPairs', 'maxVertices', 'maxIssues'] as const) if (!Number.isSafeInteger(config[key]) || config[key] < 1 || config[key] > (key === 'maxIssues' ? 1000 : key === 'maxPairs' || key === 'maxVertices' ? 1000000 : key === 'maxFeatures' ? 10000 : 64 * 1024 * 1024)) fail('CONFIG', 'Positive budgets within package ceilings required')
+    const caps = { maxFileBytes: 128 << 20, maxOutputBytes: 128 << 20, maxFeatures: 100000,
+      maxPairs: 1000000, maxVertices: 1000000, maxIssues: 1000 }
+    for (const key of Object.keys(caps) as (keyof typeof caps)[]) {
+      if (!Number.isSafeInteger(config[key]) || config[key] < 1 || config[key] > caps[key]) {
+        fail('CONFIG', 'Positive budgets within package ceilings required')
+      }
+    }
   }
   /** Abort active work and retain provider/resources until its cleanup has settled. */
   async dispose(): Promise<void> {
@@ -106,7 +112,7 @@ export class TopologyEngine {
     await this.directory(dirname(full))
     return full
   }
-  private async snapshot(root: string, value: string, maxBytes: number): Promise<{ bytes: Buffer; path: string }> {
+  private async snapshot(root: string, value: string, maxBytes: number, signal: AbortSignal, file?: FileHandle) {
     const path = await this.path(root, value)
     for (const suffix of ['-wal', '-shm', '-journal']) {
       try { await lstat(path + suffix); fail('INPUT_BUSY', 'Close GeoPackage writers before execution') }
@@ -117,16 +123,20 @@ export class TopologyEngine {
       const before = await held.stat()
       if (!before.isFile() || before.size < 1 || before.size > maxBytes) fail('LIMIT', 'Snapshot must be a nonempty regular file within its configured byte budget')
       if (await realpath(`/proc/self/fd/${held.fd}`) !== path) fail('PATH_CHANGED', 'Input directory changed')
-      const bytes = Buffer.alloc(before.size)
+      const bytes = Buffer.alloc(65536), digest = createHash('sha256')
       let offset = 0
-      while (offset < bytes.length) {
-        const part = await held.read(bytes, offset, bytes.length - offset, offset)
-        if (!part.bytesRead) fail('INPUT_CHANGED', 'Input shortened during snapshot')
-        offset += part.bytesRead
+      while (offset < before.size) {
+        signal.throwIfAborted()
+        const { bytesRead } = await held.read(bytes, 0, Math.min(bytes.length, before.size - offset), offset)
+        if (!bytesRead) fail('INPUT_CHANGED', 'Input shortened during snapshot')
+        const chunk = bytes.subarray(0, bytesRead)
+        digest.update(chunk)
+        if (file) await file.writeFile(chunk)
+        offset += bytesRead
       }
       const after = await held.stat(), named = await lstat(path)
       if (after.size !== before.size || after.mtimeMs !== before.mtimeMs || after.ctimeMs !== before.ctimeMs || named.dev !== before.dev || named.ino !== before.ino || await realpath(`/proc/self/fd/${held.fd}`) !== path) fail('INPUT_CHANGED', 'Input changed during snapshot')
-      return { bytes, path }
+      return { size: offset, sha256: digest.digest('hex') }
     } finally { await held.close() }
   }
   private async run(request: ObjectValue, cwd: string, signal: AbortSignal): Promise<ObjectValue> {
@@ -135,6 +145,7 @@ export class TopologyEngine {
     try {
       child = this.subprocess.spawn({ argv: [this.config.python, '-I', '-B', helper], cwd,
         stdio: { stdin: { data: JSON.stringify({ ...request,
+          maxFileBytes: this.config.maxFileBytes, maxOutputBytes: this.config.maxOutputBytes,
           maxPairs: this.config.maxPairs, maxFeatures: this.config.maxFeatures, maxVertices: this.config.maxVertices }) },
         stdout: { maxBytes: this.config.maxOutputBytes }, stderr: { maxBytes: 16384 } },
         graceMs: 200, signal, env: { ...Object.fromEntries(Object.keys(process.env).filter(k => /KEY|SECRET|TOKEN|PASSWORD/i.test(k)).map(k => [k, undefined])), QT_QPA_PLATFORM: 'offscreen', PROJ_NETWORK: 'OFF', GDAL_PAM_ENABLED: 'NO', GDAL_DISABLE_READDIR_ON_OPEN: 'EMPTY_DIR', PYTHONNOUSERSITE: '1', PROJ_DATA: undefined, PROJ_LIB: undefined, PROJ_AUX_DB: undefined, OGR_SQLITE_LOAD_EXTENSIONS: undefined },
@@ -185,9 +196,6 @@ export class TopologyEngine {
         domain = { input: supplied.input, layer: supplied.layer }
       }
       const started = new Date().toISOString()
-      const source = await this.snapshot(root, args.input, this.config.maxFileBytes)
-      const coverage = domain ? await this.snapshot(root, domain.input, this.config.maxFileBytes) : undefined
-      if (source.bytes.length + (coverage?.bytes.length ?? 0) > this.config.maxFileBytes) fail('LIMIT', 'Combined input byte cap exceeded')
       signal.throwIfAborted()
       const temporary = await mkdtemp(join(root, '.gis-vector-topology-'))
       const held = await open(temporary, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW)
@@ -197,28 +205,29 @@ export class TopologyEngine {
         const named = await lstat(temporary)
         if (!named.isDirectory() || named.isSymbolicLink() || named.dev !== identity.dev || named.ino !== identity.ino || await realpath(pinned) !== temporary) fail('CLEANUP_OWNERSHIP', 'Private directory changed; operator recovery required')
       }
-      const copy = async (name: string, bytes: Buffer) => {
+      const copy = async (name: string, path: string, maxBytes: number) => {
         await assertOwned()
         const file = await open(join(pinned, name), 'wx', 0o600)
-        try { owned.set(name, await file.stat()); await file.writeFile(bytes) } finally { await file.close() }
+        try { owned.set(name, await file.stat())
+          return await this.snapshot(root, path, maxBytes, signal, file) } finally { await file.close() }
       }
       let processUncertain = false
       try {
-        await copy('source.gpkg', source.bytes)
-        if (coverage) await copy('domain.gpkg', coverage.bytes)
+        const source = await copy('source.gpkg', args.input, this.config.maxFileBytes)
+        const coverage = domain ? await copy('domain.gpkg', domain.input, this.config.maxFileBytes - source.size) : undefined
         const facts = await this.run(object({ ...args, input: join(temporary, 'source.gpkg'), ...(domain ? { domain: { input: join(temporary, 'domain.gpkg'), layer: domain.layer } } : {}) }), temporary, signal)
         if (facts.success !== true || facts.tool !== 'vector.topology.validate' || typeof facts.validationStatus !== 'string' || !['passed','failed','incomplete'].includes(facts.validationStatus)) fail('QC_FAILED', 'Malformed backend report')
-        const current = await this.snapshot(root, args.input, this.config.maxFileBytes)
-        const domainAfter = domain ? await this.snapshot(root, domain.input, this.config.maxFileBytes) : undefined
-        if (hash(current.bytes) !== hash(source.bytes) || coverage && domainAfter && hash(coverage.bytes) !== hash(domainAfter.bytes)) fail('INPUT_CHANGED', 'Input bytes changed during diagnostics')
+        const current = await this.snapshot(root, args.input, this.config.maxFileBytes, signal)
+        const domainAfter = domain ? await this.snapshot(root, domain.input, this.config.maxFileBytes - current.size, signal) : undefined
+        if (current.sha256 !== source.sha256 || coverage && domainAfter && coverage.sha256 !== domainAfter.sha256) fail('INPUT_CHANGED', 'Input bytes changed during diagnostics')
         const report = { ...facts, callId: exec.callId, sessionId: exec.sessionId, plugin: 'gis-vector-topology', pluginVersion: '0.2.2-rc.1', variant: 'qgis',
           origins: { taskId: process.env.GIS_TASK_ID ?? null, runId: process.env.GIS_TASK_RUN_ID ?? null },
           timing: { started, completed: new Date().toISOString() }, parameters: object(args),
           sources: {
-            input: { path: args.input, layer: args.layer, beforeSha256: hash(source.bytes), afterSha256: hash(current.bytes) },
+            input: { path: args.input, layer: args.layer, beforeSha256: source.sha256, afterSha256: current.sha256 },
             domain: coverage && domainAfter && domain
               ? { path: domain.input, layer: domain.layer,
-                beforeSha256: hash(coverage.bytes), afterSha256: hash(domainAfter.bytes) }
+                beforeSha256: coverage.sha256, afterSha256: domainAfter.sha256 }
               : null,
           },
           inputUnchanged: true }
