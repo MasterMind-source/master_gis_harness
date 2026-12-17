@@ -98,8 +98,6 @@ export class SpatialJoinEngine {
     try {
       signal.throwIfAborted()
       if (!exec.workspaceRoot || !exec.sessionId || !exec.callId) fail('WORKSPACE', 'A native Session execution context is required')
-      if ([exec.callId, exec.sessionId].some(id => id.length > 128 || /[\x00-\x1f]/.test(id)))
-        fail('WORKSPACE', 'Invalid native Session or call identity')
       const workspace = await this.directory(this.config.workspaceRoot)
       const root = await this.directory(exec.workspaceRoot)
       if (!inside(workspace, root)) fail('WORKSPACE', 'Session workspace is outside GIS authorization')

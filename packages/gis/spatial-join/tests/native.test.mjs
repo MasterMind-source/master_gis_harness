@@ -152,3 +152,17 @@ test('noncanonical authorization roots and outside Session authorization fail cl
 test('model rendering is bounded even when backend includes large receipt-only geometry metadata',async()=>{
  const s=await alteredBackend("r['output']['geometry']='x'*100000");try{s.fixture();const r=await s.call();assert.equal(r.isError,false,JSON.stringify(r));assert.ok(Buffer.byteLength(JSON.stringify(r.content),'utf8')<8192);assert.equal(JSON.stringify(r.content).includes('x'.repeat(1000)),false);await expectClean(s)}finally{await s.cleanup()}
 })
+
+test('invalid native call identity is refused before publication',async()=>{
+ const s=await setup()
+ try{
+  const agent={id:'local',session:{id:'local',header:{cwd:s.root}}}
+  for(const id of ['x'.repeat(129),'bad\ncall']){
+   const calls=[{type:'tool-call',id,name:'spatial.relate',arguments:JSON.stringify(args)}]
+   const r=(await s.ctx.tools.execute({agent,calls,signal:new AbortController().signal})).results[0].result
+   assert.equal(r.isError,true)
+   assert.match(JSON.stringify(r.content),/Invalid native Session or call identity/)
+   assert.equal((await readdir(s.root)).includes('out.gpkg'),false)
+  }
+ }finally{await s.cleanup()}
+})

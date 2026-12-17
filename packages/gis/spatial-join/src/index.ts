@@ -46,6 +46,9 @@ export function apply(ctx:Context,config:Config):void {
     }) }] },
     async execute(args,exec) {
       if (!exec.agent?.session.header.cwd) throw new SpatialJoinError('WORKSPACE','Native Session required')
+      if ([exec.callId, exec.agent.session.id].some(id => id.length > 128 || /[\x00-\x1f]/.test(id))) {
+        throw new SpatialJoinError('WORKSPACE','Invalid native Session or call identity')
+      }
       return engine.relate(args,{
         workspaceRoot:exec.agent.session.header.cwd,sessionId:exec.agent.session.id,callId:exec.callId,signal:exec.signal,
       })
