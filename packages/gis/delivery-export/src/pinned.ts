@@ -1,11 +1,27 @@
 import { constants } from 'node:fs'
 import { open, readFile, realpath, type FileHandle } from 'node:fs/promises'
 
-const directory = constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW
-const source = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK
+// Keep ownership here until all checks on the opened descriptor have passed.
+async function checkedOpen(path: string, file: boolean, check: (fd: FileHandle) => Promise<void>): Promise<FileHandle> {
+  const mode = file ? constants.O_NONBLOCK : constants.O_DIRECTORY
+  const fd = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | mode)
+  try {
+    await check(fd)
+    return fd
+  } catch (error) {
+    await fd.close()
+    throw error
+  }
+}
+
 /** @param fd - live host descriptor. @returns Local descriptor reference. */
 export function ref(fd: FileHandle): string {
   return `/proc/self/fd/${fd.fd}`
+}
+/** @param fd - pinned file. @returns Mutation-sensitive local identity. */
+export async function identity(fd: FileHandle): Promise<string> {
+  const s = await fd.stat({ bigint: true })
+  return [s.dev, s.ino, s.nlink, s.size, s.mtimeNs, s.ctimeNs].join(':')
 }
 async function mount(fd: FileHandle): Promise<string> {
   const info = await readFile(`/proc/self/fdinfo/${fd.fd}`, 'utf8')
@@ -13,22 +29,12 @@ async function mount(fd: FileHandle): Promise<string> {
   if (!id) throw new Error('Missing local mount identity')
   return id
 }
-/** @param fd - pinned file. @returns Mutation-sensitive local identity. */
-export async function identity(fd: FileHandle): Promise<string> {
-  const s = await fd.stat({ bigint: true })
-  return [s.dev, s.ino, s.nlink, s.size, s.mtimeNs, s.ctimeNs].join(':')
-}
 /** @param cwd - trusted absolute Session directory. @returns Pinned local root, owned by caller. */
 export async function pinRoot(cwd: string): Promise<FileHandle> {
   if (!cwd.startsWith('/') || cwd === '/' || (await realpath(cwd)) !== cwd) throw new Error('Invalid root')
-  const root = await open(cwd, directory)
-  try {
+  return checkedOpen(cwd, false, async (root) => {
     if ((await realpath(ref(root))) !== cwd) throw new Error('Root replaced')
-    return root
-  } catch (error) {
-    await root.close()
-    throw error
-  }
+  })
 }
 /** @param root - pinned Session directory. @param path - relative source.
  * @returns A single-link regular file descriptor owned by the caller.
@@ -41,23 +47,24 @@ export async function pin(root: FileHandle, path: string): Promise<FileHandle> {
     parts.some(p => !p || p === '.' || p.endsWith('.') || /[\\:%|\x00-\x1f]/.test(p))
   )
     throw new Error('Invalid path')
+  const leaf = parts.pop()
+  if (!leaf) throw new Error('Empty source')
   const expected = await mount(root)
+  async function sameMount(fd: FileHandle) {
+    if ((await mount(fd)) !== expected) throw new Error('Cross-mount path')
+  }
   let parent = root
   try {
-    for (const [i, part] of parts.entries()) {
-      const last = i === parts.length - 1
-      const next = await open(`${ref(parent)}/${part}`, last ? source : directory)
-      if (parent !== root) await parent.close()
-      parent = next
-      if ((await mount(next)) !== expected) throw new Error('Cross-mount path')
-      if (last) {
-        const stat = await next.stat()
-        if (!stat.isFile() || stat.nlink !== 1) throw new Error('Invalid file')
-        parent = root
-        return next
-      }
+    for (const part of parts) {
+      const previous = parent
+      parent = await checkedOpen(`${ref(previous)}/${part}`, false, sameMount)
+      if (previous !== root) await previous.close()
     }
-    throw new Error('Empty source')
+    return await checkedOpen(`${ref(parent)}/${leaf}`, true, async (fd) => {
+      await sameMount(fd)
+      const stat = await fd.stat()
+      if (!stat.isFile() || stat.nlink !== 1) throw new Error('Invalid file')
+    })
   } finally {
     if (parent !== root) await parent.close()
   }

@@ -209,7 +209,14 @@ export async function deliver(ctx: Context, config: Config, job: Job) {
     })
     const size = (await archive.stat()).size
     const chunks = entries.reduce((sum, e) => sum + Math.ceil(e.sizeBytes / chunk), 0)
-    if (result.chunks !== chunks || result.maxRead !== Math.min(chunk, Math.max(...entries.map(e => e.sizeBytes))))
+    const { rssKiB, maxRead } = result
+    if (
+      typeof rssKiB !== 'number' ||
+      !Number.isSafeInteger(rssKiB) ||
+      rssKiB < 0 ||
+      result.chunks !== chunks ||
+      maxRead !== Math.min(chunk, Math.max(...entries.map(e => e.sizeBytes)))
+    )
       fail('ZIP_INVALID')
     if (
       size !== result.size ||
@@ -271,9 +278,9 @@ export async function deliver(ctx: Context, config: Config, job: Job) {
         sourceBytes: total,
         sessionBytes: account.used,
         chunkBytes: chunk,
-        workerRssKiB: result.rssKiB,
+        workerRssKiB: rssKiB,
         chunks,
-        maxRead: result.maxRead,
+        maxRead,
       },
     }
   } catch (error) {

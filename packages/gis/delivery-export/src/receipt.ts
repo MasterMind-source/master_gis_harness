@@ -25,48 +25,43 @@ export function object(value: unknown): Record<string, unknown> {
  */
 function approved(r: Record<string, unknown>): boolean {
   const rc = '0.2.2-rc.1'
-  const version = (plugin: string | undefined, v: string) =>
-    r.plugin === plugin && r.pluginVersion === v && r.toolVersion === v && r.schemaVersion === 1
-  const implicit = r.schemaVersion === undefined && r.toolVersion === undefined
+  if (typeof r.tool !== 'string') return false
+  if (r.schemaVersion === 1 && r.pluginVersion === r.toolVersion) {
+    if (r.tool === 'spatial.relate') return r.plugin === 'gis-vector-spatial-join' && r.pluginVersion === '1.0.0'
+    if (r.pluginVersion !== rc) return false
+    switch (r.plugin) {
+      case undefined:
+        return r.tool === 'dataset.attributes.clean' || r.tool === 'dataset.schema_validate'
+      case 'gis-vector-overlay':
+        return ['vector.overlay.difference', 'vector.overlay.erase', 'vector.overlay.union', 'vector.overlay.intersection'].includes(r.tool)
+      case 'gis-vector-geometry':
+        return ['vector.geometry.repair', 'vector.geometry.measure', 'vector.geometry.simplify'].includes(r.tool)
+      default:
+        return false
+    }
+  }
+  if (r.schemaVersion !== undefined || r.toolVersion !== undefined) return false
   switch (r.tool) {
-    case 'dataset.attributes.clean':
-    case 'dataset.schema_validate':
-      return version(undefined, rc)
-    case 'vector.overlay.difference':
-    case 'vector.overlay.erase':
-    case 'vector.overlay.union':
-    case 'vector.overlay.intersection':
-      return version('gis-vector-overlay', rc)
-    case 'vector.geometry.repair':
-    case 'vector.geometry.measure':
-    case 'vector.geometry.simplify':
-      return version('gis-vector-geometry', rc)
-    case 'spatial.relate':
-      return version('gis-vector-spatial-join', '1.0.0')
     case 'vector.reproject':
-      return implicit && r.plugin === 'gis-coordinate' && r.pluginVersion === rc
+      return r.plugin === 'gis-coordinate' && r.pluginVersion === rc
     case 'vector.topology.validate':
-      return implicit && r.plugin === 'gis-vector-topology' && r.pluginVersion === rc && r.ruleSetVersion === 'topology-v1'
+      return r.plugin === 'gis-vector-topology' && r.pluginVersion === rc && r.ruleSetVersion === 'topology-v1'
     case 'raster.zonal_statistics':
-      return implicit && r.plugin === 'gis-raster-statistics' && r.pluginVersion === '1.0.0'
+      return r.plugin === 'gis-raster-statistics' && r.pluginVersion === '1.0.0'
     case 'map.create_style':
       return (
-        implicit &&
         r.plugin === undefined &&
         r.pluginVersion === '1.0.0' &&
         (r.style === undefined || object(r.style).schemaVersion === 1) &&
         object(r.qc).readbackPassed === true
       )
     case 'map.export_layout': {
-      const backend = object(r.backend),
-        layout = object(r.layout),
-        qc = object(r.qc)
+      if (r.plugin !== undefined || r.pluginVersion !== undefined) return false
+      const backend = object(r.backend)
+      if (backend.name !== 'PyQGIS' || backend.version !== '3.44.12-Solothurn') return false
+      const layout = object(r.layout)
+      const qc = object(r.qc)
       return (
-        implicit &&
-        r.plugin === undefined &&
-        r.pluginVersion === undefined &&
-        backend.name === 'PyQGIS' &&
-        backend.version === '3.44.12-Solothurn' &&
         layout.width === 1260 &&
         layout.height === 840 &&
         object(r.output).mediaType === 'image/png' &&
