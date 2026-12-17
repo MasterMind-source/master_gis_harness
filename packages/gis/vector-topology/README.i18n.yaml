@@ -1,0 +1,49 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/gis/vector-topology/README.md
+/:
+  en: ada0fb0cc6783f1e
+  zh: 9729bfa6c0131021
+/deepseek-ai-dsh-gis-vector-topology:
+  en: 288dca32fb1137f1
+  zh: d7fad31beb2f6999
+/deepseek-ai-dsh-gis-vector-topology/summary:
+  en: 6b034ef34864c58b
+  zh: 48c41f810f928254
+/deepseek-ai-dsh-gis-vector-topology/table-of-contents:
+  en: f81e2fecd6733967
+  zh: 2e12f16edbae545e
+/deepseek-ai-dsh-gis-vector-topology/use-this-package:
+  en: 21fef49d2b2d38e7
+  zh: 1dc4fa8a9fe43311
+/deepseek-ai-dsh-gis-vector-topology/use-this-package/deployment-and-license-boundary:
+  en: 1e6394baa7520d58
+  zh: a50b2fc41b4c60e3
+/deepseek-ai-dsh-gis-vector-topology/sqlite-supported-profile:
+  en: 763dbc6a1e33fc4f
+  zh: 1e216f11ab457a2e
+/deepseek-ai-dsh-gis-vector-topology/reproduce-verification:
+  en: 3372ad4c62c96db5
+  zh: 6d41a43360e7e8a5
+/deepseek-ai-dsh-gis-vector-topology/understand-the-implementation:
+  en: 5258a32209dd7a25
+  zh: a5a43f3c68e4ceea
+/deepseek-ai-dsh-gis-vector-topology/model-experience:
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/deepseek-ai-dsh-gis-vector-topology/model-experience/read-only-topology-diagnostics:
+  en: bc760e654ad5c83d
+  zh: a4ee47b1528cfab1
+/deepseek-ai-dsh-gis-vector-topology/model-experience/read-only-topology-diagnostics/what-the-model-sees:
+  en: f145d086a2f91128
+  zh: 6c1d9bf623890499
+/deepseek-ai-dsh-gis-vector-topology/model-experience/read-only-topology-diagnostics/token-effect:
+  en: fa5f4701b2996673
+  zh: 713870c5cda7dbf6
+/deepseek-ai-dsh-gis-vector-topology/model-experience/read-only-topology-diagnostics/kv-cache-effect:
+  en: 7d873435416833f5
+  zh: 66aea4d3e86e11ae
+/deepseek-ai-dsh-gis-vector-topology/known-limitations-and-deferred-work:
+  en: 44e04d8b5c121d7f
+  zh: cd1e9840620e9a35

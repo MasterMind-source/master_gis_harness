@@ -14,6 +14,16 @@ export class TopologyError extends Error {
   constructor(readonly code: string, message: string) { super(`[${code}] ${message}`) }
 }
 function fail(code: string, message: string): never { throw new TopologyError(code, message) }
+/** Upper bounds shared by the deployment schema and direct engine construction. */
+export const caps = Object.freeze({
+  maxFileBytes: 128 << 20,
+  maxOutputBytes: 128 << 20,
+  maxFeatures: 100_000,
+  maxPairs: 1_000_000,
+  maxVertices: 1_000_000,
+  maxIssues: 1_000,
+})
+
 /** Explicit deployment paths, all owned by the Host rather than tool JSON. */
 export interface EngineConfig {
   python: string
@@ -49,8 +59,6 @@ export class TopologyEngine {
     for (const path of [config.python, config.workspaceRoot]) if (!isAbsolute(path)) fail('CONFIG', 'Runtime and workspace paths must be absolute')
     if (!Number.isInteger(config.timeoutMs) || config.timeoutMs < 1 || config.timeoutMs > 300000) fail('CONFIG', 'timeoutMs must be 1..300000')
     if (process.platform !== 'linux') fail('NOT_READY', 'Only Linux pinned directory semantics are verified')
-    const caps = { maxFileBytes: 128 << 20, maxOutputBytes: 128 << 20, maxFeatures: 100000,
-      maxPairs: 1000000, maxVertices: 1000000, maxIssues: 1000 }
     for (const key of Object.keys(caps) as (keyof typeof caps)[]) {
       if (!Number.isSafeInteger(config[key]) || config[key] < 1 || config[key] > caps[key]) {
         fail('CONFIG', 'Positive budgets within package ceilings required')
