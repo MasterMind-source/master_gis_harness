@@ -1,11 +1,27 @@
 # GIS Terrain Derivatives
 
+English | [中文](README.zh.md)
+
 `terrain.derive` creates one Float32 slope or aspect GeoTIFF with GDAL Horn. Pass the workspace-relative `dem`, `operation` (`slope` or `aspect`), a new `output` path, and `vertical_unit_to_metre: 1`.
 
 Use a self-contained, single-band DEM with stored metre elevations and a north-up, square-cell projected metre grid. GeoTIFF CRS keys must declare an EPSG definition or match one EPSG definition exactly. The output preserves the grid and CRS. Slope is in degrees. Aspect is the downslope direction measured clockwise from grid north. At flat cells, raster edges or neighborhoods containing NoData, the result is NoData as applicable. The GeoTIFF NoData value is -9999.
 
 Enable the disabled-by-default bundle with system GDAL/NumPy Python, a measured GDAL version, authorized workspace roots and resource limits. The worker uses Linux and libseccomp. The native receipt links the input and output SHA-256 and reports the grid, angular units and readback checks.
 
+Confirm metre units before deriving angles. Mask normalization and readback use tiles with a one-cell QC halo. Allow temporary disk for the Float64 grid. The deployment sets byte and cell limits independently.
+
 ## Model Experience
 
-Confirm metre units before deriving angles. Mask normalization and readback use tiles with a one-cell QC halo. Allow temporary disk for the Float64 grid. The deployment sets byte and cell limits independently.
+### `terrain.derive` receipt
+
+#### What the model sees
+
+A successful call returns input and output hashes, grid, angular units and readback checks.
+
+#### Token effect
+
+Enabling the tool adds a fixed schema. Each call adds a JSON receipt or an error. Raster cells stay in the workspace.
+
+#### KV Cache effect
+
+The request prefix can be reused while the tool list stays fixed. Paths, hashes and checks vary in the appended result. Disabling the tool changes the prefix.
