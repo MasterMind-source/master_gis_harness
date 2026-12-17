@@ -128,7 +128,7 @@ Use Linux x86_64 and run these commands from the repository root. Check the [env
 
 ## Live workbench showcase
 
-Four of five V5.1 tasks passed the strict checks. These **2240×1260** captures from `gc25f8c02c4` show complete answers with no error banners or truncation. Playwright collapsed the sidebar and used a 35% chat / 65% workbench split after each live turn. A scientific status of `UNKNOWN` means the preview lacks a bound scientific receipt.
+V5.1 passed **4/5** showcase tasks under the strict checks. These **2240×1260** captures from `gc25f8c02c4` show complete answers with no error banners or truncation. Playwright collapsed the sidebar and used a 35% chat / 65% workbench split after each live turn. A scientific status of `UNKNOWN` means the preview lacks a bound scientific receipt.
 
 ### Run 1 · Which entrance intersects the flood screening area?
 
@@ -147,13 +147,13 @@ GDAL computed slope and aspect from the Raleigh elevation grid. An independent 3
 *Runs 7, 11 and 9 use the same public-domain USGS 3DEP grid (224×224). The CONUS service specifies NAVD88 heights in metres. The GeoTIFF omits the vertical CRS and band unit.*
 
 <details>
-<summary>Run 5 · Falls Lake swipe comparison — archived Wave 2 image and V5.1 limits</summary>
+<summary>Run 5 · Falls Lake swipe comparison (Wave 2 archive)</summary>
 
-The archived 2112×1550 capture shows the McFeeters water index (NDWI) on 19 February and 27 August 2024. The Wave 2 answer reached its output limit. This image is excluded from the four V5.1 passes.
+The swipe compares the McFeeters normalized difference water index (NDWI) on 19 February and 27 August 2024. The histogram groups pixel values into 32 bins.
 
 ![Archived Falls Lake swipe with two NDWI grids and a histogram](docs/assets/showcase/03-sentinel2-ndwi-swipe.png)
 
-The final V5.1 session processed February before August. Both grids, each with 63,969 valid pixels, and the coverage-weighted zonal statistics matched the reference. GDAL rewrote the February file in the requested directory with a different digest. Its original receipt remained elsewhere. Both verifiers rejected the result.
+The V5.1 retry wrote the February raster and its receipt directly to `runs/t1`. The model returned invalid tool arguments before the first statistics report. Both verifiers rejected the incomplete run.
 
 *Contains modified Copernicus Sentinel-2 data (2024). NDWI alone cannot establish a change in water quality or extent.*
 
@@ -198,7 +198,7 @@ The Oracle checks files, calculations, required steps or expected refusals. End-
 
 **Wave 2** addressed spatial join delivery, reprojection receipts, interpolation errors, mesh orientation, viewer activation and static previews. Five fixes passed targeted checks. Of Runs 1, 2, 3, 5, 7, 9, 10, 11 and 14, seven passed the Oracle on the first paid attempt. Recovering Run 1 brought the archive to eight. Runs 1 and 5 had incomplete answers. Run 3 remained blocked by input lookup in both waves.
 
-**V5.1** used Chinese task descriptions and a 32,768-token output limit. Run 9 repeated after two skill lookup errors. Run 5 had an interruption, an early second inspection and finally a misplaced receipt. All five final turns completed without error banners or truncation. Only four met the full criteria.
+**V5.1** used Chinese task descriptions and a 32,768-token output limit. Run 9 repeated after two skill lookup errors. Earlier Run 5 attempts encountered an interruption, an early second inspection and a misplaced receipt. The direct-write retry ended with `MALFORMED_RESPONSE` before the August inspection. The archived Wave 2 image shows a truncated answer and does not count toward V5.1.
 
 </details>
 
@@ -211,9 +211,10 @@ Runs 16–18 repeated the NYC task in fresh workspaces. Archived wall times incl
 |---|---:|---:|---:|
 | V5 Waves 1–2 | 83.93 → 81.27 | 515/519 | 5.608123 |
 | V5.1 initial captures | 81.09 → 80.85 | 93/94 | 0.621570 |
-| V5.1 final Run 5 | 80.78 → 80.78 | 32/32 | 0.189316 |
+| V5.1 Run 5 · misplaced receipt | 80.78 → 80.78 | 32/32 | 0.189316 |
+| V5.1 Run 5 · direct-write retry | 80.69 → 80.69 | 5/5 | 0.020306 |
 
-Balances cover the whole account and round to cents. Estimates cover settled requests. Four V5 reservations (¥6.304296) and one interrupted V5.1 request (¥1.100032) lack usage. The final retry’s title request differed by 128 input tokens between the observer and the proxy. These figures cannot isolate actual charges.
+Balances cover the whole account and round to cents. Estimates cover settled requests. Four V5 reservations (¥6.304296) and one interrupted V5.1 request (¥1.100032) lack usage. For each Run 5 retry listed above, the proxy counted 128 more input tokens than the observer on the session title request. These figures cannot isolate actual charges.
 
 </details>
 
@@ -250,7 +251,7 @@ Balances cover the whole account and round to cents. Estimates cover settled req
 | `packages/core/`, `packages/host/`, `packages/client/`, `apps/` | Agent runtime, host, clients and launchers |
 | `deploy/` | Conda, Pixi and OCI runtime specifications |
 | `scripts/gis-*/` | Environment checks, [workflow regressions](scripts/gis-regression/README.md), pack tests and benchmarks |
-| `docs/assets/showcase/` | Four V5.1 screenshots and one Wave 2 comparison |
+| `docs/assets/showcase/` | Four verified V5.1 captures and the archived Wave 2 swipe |
 
 <a id="contribute"></a>
 
