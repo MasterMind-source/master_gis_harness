@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { z } from 'zod'
+import cgal60 from './backend-cgal60.json' with { type: 'json' }
 import backend from './backend-profile.json' with { type: 'json' }
 import { capability, limitations, parameters, pluginId, toolName, type AnalyzeArgs } from './contract.ts'
 import type { Config, Dataset, Frame } from './index.ts'
@@ -27,9 +28,10 @@ const descriptions = {
   PATH_DENIED: 'Use approved assets and the exact writable Session workspace.',
   INPUT_CHANGED: 'The input identity or bytes differ from the registration.',
   UNSUPPORTED_GEOMETRY: 'Use one nonempty, finite metric POINT Z WKT record per input.',
+  VERTICAL_REFERENCE_REQUIRED: 'Register a named vertical reference for the local metre frame.',
   CRS_MISMATCH: 'Use points registered in the same local XYZ metre frame.',
   BUDGET_EXCEEDED: 'The approved coordinate, byte or execution budget was exceeded.',
-  BACKEND_CHANGED: 'Use the approved Fedora SFCGAL runtime and dependency builds.',
+  BACKEND_CHANGED: 'Use the exact SFCGAL and dependency builds selected by the deployment.',
   BACKEND_FAILED: 'The isolated SFCGAL worker did not complete successfully.',
   QC_FAILED: 'The backend output did not pass structural or numerical verification.',
   CANCELLED: 'The call stopped before publication.',
@@ -65,10 +67,10 @@ function readPoint(bytes: Buffer): bigint[] {
   if (bytes.some(value => value > 127)) fail('UNSUPPORTED_GEOMETRY')
   const match = pointWkt.exec(bytes.toString('ascii'))
   if (!match || match[0].length !== bytes.length) fail('UNSUPPORTED_GEOMETRY')
-  return match.slice(1).map(value => {
+  return match.slice(1).map((value) => {
     const [whole, fraction = ''] = value.replace(/^-/, '').split('.')
     const scale = 1_000_000_000n
-    const magnitude = BigInt(whole!) * scale + BigInt(fraction.padEnd(9, '0'))
+    const magnitude = BigInt(whole ?? fail('UNSUPPORTED_GEOMETRY')) * scale + BigInt(fraction.padEnd(9, '0'))
     if (magnitude > BigInt(metricLimit) * scale) fail('BUDGET_EXCEEDED')
     return value.startsWith('-') ? -magnitude : magnitude
   })
@@ -106,6 +108,7 @@ const replySchema = z.discriminatedUnion('status', [
 
 /** Run the fixed SFCGAL operation with native cancellation and exclusive publication. */
 export class DistanceRunner {
+  private readonly profile: typeof backend
   private readonly frames = new Map<string, Frame>()
   private readonly datasets = new Map<string, Dataset>()
   private readonly shutdown = new AbortController()
@@ -119,10 +122,17 @@ export class DistanceRunner {
     if (!canonicalRoot(workspaceRoot) || !canonicalRoot(runtimeRoot) || !Number.isInteger(timeoutMs)
       || timeoutMs < 500 || timeoutMs > 10_000 || frames.length < 1 || frames.length > 64
       || datasets.length < 1 || datasets.length > 128) fail('INVALID_ARGUMENT')
+    const selected = config.runtimeProfile ?? 'fedora43'
+    if (selected !== 'fedora43' && selected !== 'cgal60') fail('BACKEND_CHANGED')
+    this.profile = selected === 'cgal60' ? cgal60 : backend
     const rel = relative(workspaceRoot, runtimeRoot)
     if (!rel || (!isAbsolute(rel) && rel !== '..' && !rel.startsWith('..' + sep))) fail('PATH_DENIED')
     for (const frame of frames) {
-      if (!id.test(frame.id) || this.frames.has(frame.id) || !clean(frame.source) || !clean(frame.verticalReference)) fail('INVALID_ARGUMENT')
+      if (!id.test(frame.id) || this.frames.has(frame.id) || !clean(frame.source)) fail('INVALID_ARGUMENT')
+      if (!clean(frame.verticalReference)
+        || /^(?:unknown|undefined|unspecified|none|null|n\/?a|未知|未指定)$/iu.test(frame.verticalReference.trim())) {
+        fail('VERTICAL_REFERENCE_REQUIRED')
+      }
       this.frames.set(frame.id, { ...frame })
     }
     for (const item of datasets) {
@@ -183,7 +193,7 @@ export class DistanceRunner {
       || !Number.isFinite(args.tolerance_m) || args.tolerance_m < 1e-9 || args.tolerance_m > 1e-3) fail('INVALID_ARGUMENT')
     const left = this.lookup(args.model_a)
     const right = this.lookup(args.model_b)
-    const frame = this.frames.get(left.frameRef)!
+    const frame = this.frames.get(left.frameRef) ?? fail('CRS_MISMATCH')
     if (left.frameRef !== right.frameRef) fail('CRS_MISMATCH')
     const parent = join(workspaceRoot, 'runs')
     const approved = await statEntry(parent)
@@ -194,8 +204,9 @@ export class DistanceRunner {
     const started = new Date().toISOString()
     const stage = await mkdtemp(join(tmpdir(), 'gis-3d-analysis-'))
     try {
-      const paths = [join(workspaceRoot, left.path), join(workspaceRoot, right.path)]
-      const [a, b] = await Promise.all([snapshot(paths[0]!, left.revision, signal), snapshot(paths[1]!, right.revision, signal)])
+      const paths = [join(workspaceRoot, left.path), join(workspaceRoot, right.path)] as const
+      const a = await snapshot(paths[0], left.revision, signal)
+      const b = await snapshot(paths[1], right.revision, signal)
       await Promise.all([
         writeFile(join(stage, 'left.wkt'), a.bytes, { flag: 'wx', mode: 0o400, signal }),
         writeFile(join(stage, 'right.wkt'), b.bytes, { flag: 'wx', mode: 0o400, signal }),
@@ -204,21 +215,23 @@ export class DistanceRunner {
       if (reply.status !== 'ok') fail('QC_FAILED')
       const result = { distance_m: reply.distance_m }
       // Check the C API result using integer nanometre differences. Publish only the backend's measured value.
-      const control = Math.hypot(...a.coords.map((coordinate, i) => Number(coordinate - b.coords[i]!))) / 1e9
+      const delta = b.coords.map((coordinate, i) => Number(coordinate - (a.coords[i] ?? fail('QC_FAILED'))))
+      const control = Math.hypot(...delta) / 1e9
       const error = Math.abs(result.distance_m - control)
-      if (error > Math.min(args.tolerance_m, Math.max(1e-15, control * 1e-12))) fail('QC_FAILED')
+      const allowed = Math.min(args.tolerance_m, Math.max(1e-15, control * Number.EPSILON * 4))
+      if (error > allowed || (control === 0 && result.distance_m !== 0)) fail('QC_FAILED')
       const coordinates = { frame_ref: frame.id, kind: 'local', axis_order: 'XYZ', units: 'm',
         vertical_reference: frame.verticalReference, source: frame.source }
       const qc = { structural: 'PASS', numerical: 'PASS', scientific: 'UNVERIFIED' } as const
       const identity = { schema_version: '1', operation: 'distance_3d', call_id: String(exec.callId), session_id: String(session.id) } as const
       const resultFile = json({ ...identity, ...result, units: 'm' })
-      const qcFile = json({ ...qc, error_m: error, tolerance_m: args.tolerance_m })
+      const qcFile = json({ ...qc, delta_z_m: (delta[2] ?? fail('QC_FAILED')) / 1e9, error_m: error, allowed_error_m: allowed, tolerance_m: args.tolerance_m })
       const dir = 'runs/' + args.output_dir
       const inputs = [left, right].map(({ id, revision, objectId, source }, index) => ({
-        id, sha256: revision, object_id: objectId, source, bytes: [a, b][index]!.bytes.length, format: 'OGC-WKT-PointZ',
+        id, sha256: revision, object_id: objectId, source, bytes: (index === 0 ? a : b).bytes.length, format: 'OGC-WKT-PointZ',
       }))
       const receipt = json({
-        ...identity, plugin: pluginId, plugin_version: '0.1.0', tool: toolName, capability, backend, coordinates, inputs,
+        ...identity, plugin: pluginId, plugin_version: '0.1.0', tool: toolName, capability, backend: this.profile, coordinates, inputs,
         execution: { state: 'completed', exit_code: 0, started_at: started, verified_at: new Date().toISOString(),
           timeout_ms: timeoutMs, memory_bytes: 384 * 1024 * 1024, cpu_seconds: 2,
           max_input_bytes_per_point: maxInputBytes, max_output_bytes: maxOutputBytes, workers: 1 },
@@ -227,7 +240,7 @@ export class DistanceRunner {
       await this.publish(parent, approved, args.output_dir, { 'result.json': resultFile, 'qc.json': qcFile, 'receipt.json': receipt }, signal, async () => {
         verifyAccess()
         for (const [i, value] of [a, b].entries()) {
-          const path = paths[i]!
+          const path = paths[i] ?? fail('QC_FAILED')
           const current = await statEntry(path)
           if (!current || !sameBytes(current, value.entry) || await safeRealpath(path) !== path) fail('INPUT_CHANGED')
         }
@@ -258,7 +271,7 @@ export class DistanceRunner {
     try {
       if (!sameIdentity(await root.stat({ bigint: true }), approved) || await safeRealpath(held) !== parent) fail('PATH_DENIED')
       staged = await mkdtemp(join(held, '.gis-3d-analysis-'))
-      const directory = (await statEntry(staged))!
+      const directory = await statEntry(staged) ?? fail('QC_FAILED')
       for (const [name, bytes] of Object.entries(data)) {
         remaining -= bytes.length
         if (remaining < 0) fail('BUDGET_EXCEEDED')
@@ -299,7 +312,8 @@ export class DistanceRunner {
       '/usr/bin/bwrap', '--unshare-all', '--die-with-parent', '--new-session', '--cap-drop', 'ALL',
       '--ro-bind', '/usr', '/usr', '--symlink', 'usr/lib', '/lib', '--symlink', 'usr/lib64', '/lib64',
       '--dev', '/dev', '--proc', '/proc', '--dir', '/app', '--dir', '/approved', '--ro-bind', stage, '/input',
-      ...['backend.py', 'backend-profile.json'].flatMap(name => ['--ro-bind', join(app, name), '/app/' + name]),
+      '--ro-bind', join(app, 'backend.py'), '/app/backend.py',
+      '--ro-bind', join(app, this.profile === cgal60 ? 'backend-cgal60.json' : 'backend-profile.json'), '/app/backend-profile.json',
       ...files.flatMap(name => ['--ro-bind', join(this.config.runtimeRoot, name), '/approved/' + name]),
       '--clearenv', '--setenv', 'LC_ALL', 'C', '--setenv', 'OMP_NUM_THREADS', '1', '--chdir', '/input',
       '/usr/bin/python3', '-I', '-S', '-B', '/app/backend.py', ...(probe ? ['--probe'] : []),

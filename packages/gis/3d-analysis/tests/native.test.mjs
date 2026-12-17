@@ -37,7 +37,7 @@ test('release package measures registered points with real DSH and SFCGAL', asyn
     { ...origin, id: 'alias', path: 'alias.wkt' },
     { ...origin, id: 'linked', path: 'linked.wkt' },
   ]
-  const config = { workspaceRoot: workspace, runtimeRoot: process.env.GIS_ANALYSIS_RUNTIME, frames: oracle.frames, datasets }
+  const config = { workspaceRoot: workspace, runtimeRoot: process.env.GIS_ANALYSIS_RUNTIME, runtimeProfile: process.env.GIS_ANALYSIS_PROFILE ?? 'fedora43', frames: oracle.frames, datasets }
   const entries = [
     { id: 'session', name: '@deepseek-ai/dsh-session' },
     { id: 'session-projection', name: '@deepseek-ai/dsh-session-projection' },
@@ -175,5 +175,11 @@ test('release package measures registered points with real DSH and SFCGAL', asyn
   await gis[0].fiber.dispose()
   assert.deepEqual(ctx.tools.schemas(), [])
   report.unloaded = true
+  const reloaded = ctx.plugin(await import(pkg), config)
+  await reloaded.await()
+  assert.deepEqual(ctx.tools.schemas().map(item => item.name), [tool])
+  const after = await call(request('thirteen', 'zero', 'reloaded'), agent('after-reload', workspace))
+  assert.equal(after.value.result.distance_m, 13)
+  report.reloaded = true
   report.status = 'PASS'
 })

@@ -4,7 +4,9 @@ from hashlib import file_digest
 import json
 import math
 from pathlib import Path
+import re
 import resource
+from decimal import Decimal
 import sys
 
 
@@ -44,6 +46,22 @@ def initialize(profile):
     if full != profile["fullVersion"]:
         raise ValueError("BACKEND_CHANGED")
     return lib
+
+
+NUMBER = rb"(-?(?:0|[1-9][0-9]{0,6})(?:\.[0-9]{1,9})?)"
+POINT = re.compile(rb"[ \t]*POINT[ \t]+Z[ \t]*\([ \t]*" +
+                   rb"[ \t]+".join([NUMBER] * 3) + rb"[ \t]*\)[ \t]*(?:\r?\n)?")
+
+
+def checked_point(raw):
+    if not 0 < len(raw) <= 512:
+        raise ValueError("BUDGET_EXCEEDED")
+    match = POINT.fullmatch(raw)
+    if not match:
+        raise ValueError("UNSUPPORTED_GEOMETRY")
+    if any(abs(Decimal(n.decode("ascii"))) > 1_000_000 for n in match.groups()):
+        raise ValueError("BUDGET_EXCEEDED")
+    return raw.strip(b" \t\r\n")
 
 
 def distance(lib, inputs):
@@ -92,9 +110,7 @@ def main():
         for name in ("left.wkt", "right.wkt"):
             with (Path("/input") / name).open("rb") as source:
                 raw = source.read(513)
-            if not 0 < len(raw) <= 512:
-                raise ValueError("BUDGET_EXCEEDED")
-            inputs.append(raw.strip(b" \t\r\n"))
+            inputs.append(checked_point(raw))
         return {"status": "ok", "distance_m": distance(lib, inputs)}
     except ValueError as error:
         return {"status": "error", "code": str(error)}

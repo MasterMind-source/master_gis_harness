@@ -5,7 +5,7 @@
     "outDir": "lib/types"
   },
   "include": [
-    "src", "src/backend-profile.json"
+    "src", "src/backend-profile.json", "src/backend-cgal60.json"
   ],
   "references": [
     {
