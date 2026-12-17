@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/gis/hydro-watershed/README.md
+/gis-hydro-watershed:
+  en: 1fc8c199eb8c1d55
+  zh: c388c9faff1baf2c
+/gis-hydro-watershed/model-experience:
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/gis-hydro-watershed/model-experience/hydro-watershed-receipt:
+  en: 7a638047fe5a56f7
+  zh: e7248733c79b010e
+/gis-hydro-watershed/model-experience/hydro-watershed-receipt/what-the-model-sees:
+  en: b08486ec2b6faef6
+  zh: 1d6a8b307fd257c7
+/gis-hydro-watershed/model-experience/hydro-watershed-receipt/token-effect:
+  en: 6ea98ac9a4e4ad48
+  zh: 52a60fbb73bd1109
+/gis-hydro-watershed/model-experience/hydro-watershed-receipt/kv-cache-effect:
+  en: 02dad019e6da0172
+  zh: 0082cda51f7b4290

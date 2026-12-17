@@ -1,5 +1,7 @@
 # GIS Hydro Watershed
 
+English | [中文](README.zh.md)
+
 `hydro.watershed` consumes a verified `hydro-flow-bundle/1` produced by `gis-hydro-terrainflow`. It reads the bundle's D8 direction and accumulation GeoTIFFs without conditioning the DEM or recomputing flow. The input outlet is a projected metre coordinate in the exact bundle CRS. No reprojection is performed.
 
 The nearest valid cell centre within `snap_max_distance_m` is selected. Ties use row then column order. The receipt records the requested coordinate, snapped coordinate, row, column, Euclidean distance and search limit. A point outside the valid grid, a CRS mismatch, a missing candidate, a changed bundle member or an unsupported D8 encoding is refused.
@@ -8,6 +10,20 @@ The published directory contains `watershed.gpkg`, `basin-mask.tif`, `qc.json`, 
 
 The basin mask uses 1 for the selected upstream domain, 0 for valid cells outside it and 255 for input NoData. Polygon area is checked against basin cell count times pixel area. Boundary-truncated upstream contributors are reported in QC and provenance. Results are engineering outputs for the selected DEM extent and carry no hydrologic truth certification.
 
+Use a projected outlet in the same grid. The NumPy/GDAL reader validates producer versions 1.0.0 and 1.1.0, the recorded PySheds 0.5 version and graph consistency without importing the producer. Allow up to 262,144 cells and 128 MiB output. Set the per-file input budget separately. The full connectivity layer needs an explicit contributing-area threshold for stream interpretation.
+
 ## Model Experience
 
-Use a projected outlet in the same grid. The NumPy/GDAL reader validates producer versions 1.0.0 and 1.1.0, PySheds 0.5 provenance and graph consistency without importing the producer. Allow up to 262,144 cells and 128 MiB output. Set the per-file input budget separately. The full connectivity layer needs an explicit contributing-area threshold for stream interpretation.
+### `hydro.watershed` receipt
+
+#### What the model sees
+
+A successful call returns the snapped outlet, basin statistics, artifact references and area checks.
+
+#### Token effect
+
+Enabling the tool adds a fixed schema. Each call adds a JSON receipt or an error. Raster cells stay in the workspace.
+
+#### KV Cache effect
+
+The request prefix can be reused while the tool list stays fixed. Paths, hashes and checks vary in the appended result. Disabling the tool changes the prefix.
