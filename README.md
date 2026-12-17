@@ -79,7 +79,7 @@ Triage separated plan or fixture errors (6), host gaps (10), expected refusals (
 
 | Plugins | Tested change |
 |---|---|
-| `gis-vector-spatial-join`, `gis-provenance-evidence` | Preserve producer identity for delivery and verify reprojection output paths. Run 3 remains open. |
+| `gis-vector-spatial-join`, GIS evidence query plugin | Preserve producer identity for delivery and verify output paths recorded by `vector.reproject`. Run 3 remains open. |
 | `gis-stat-interpolation` | Report per-fold and pooled IDW errors to the model. |
 | `gis-3d-web`, `gis-bundle-manifest`, `gis-data-preview` | Respect the mesh axis, isolate viewer activation and keep the static preview visible. |
 

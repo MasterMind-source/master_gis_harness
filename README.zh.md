@@ -79,7 +79,7 @@
 
 | 插件 | 核验内容 |
 |---|---|
-| `gis-vector-spatial-join`、`gis-provenance-evidence` | 保留交付所需的生产者标识，核验重投影输出路径。第 3 场仍未关闭。 |
+| `gis-vector-spatial-join`、GIS 证据查询插件 | 保留交付所需的生产者标识，核验 `vector.reproject` 记录的输出路径。第 3 场仍未关闭。 |
 | `gis-stat-interpolation` | 向模型返回 IDW 分折与汇总误差。 |
 | `gis-3d-web`、`gis-bundle-manifest`、`gis-data-preview` | 正确处理网格轴向，隔离查看器服务，保持静态预览可见。 |
 
