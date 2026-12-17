@@ -23,7 +23,7 @@ Use filled.tif to audit filling and conditioned.tif to reproduce routing after f
 
 #### What the model sees
 
-A successful call returns the manifest, file references, hashes and routing checks.
+A successful `hydro.terrainflow` call returns the manifest, file references, hashes and routing checks.
 
 #### Token effect
 
