@@ -16,11 +16,11 @@ kind: package-bundle
 
 #### 模型看到的内容
 
-调用 gis.delivery.export 时，给出带版本的成功 GeoPackage 或地图 PNG 的精确 callId、相对路径和全新 ZIP 文件名。同一 GeoPackage 可附 validationCallId，地图可同时附 statisticsCallId 和 styleCallId。专题包依序绑定分区、统计和样式。结果包含归档和清单摘要、消耗及封装检查。独立 QC 与科学适用性保持未验证。
+调用 `gis.delivery.export` 时，给出带版本的成功 GeoPackage 或地图 PNG 的精确 callId、相对路径和全新 ZIP 文件名。同一 GeoPackage 可附 validationCallId，地图可同时附 statisticsCallId 和 styleCallId。专题包依序绑定分区、统计和样式。结果包含归档和清单摘要、消耗及封装检查。独立 QC 与科学适用性保持未验证。
 
 #### Token 影响
 
-调用追加路径、摘要和计数，包括以 KiB 计的工作进程峰值常驻内存。归档字节留在工作区。
+调用追加路径、摘要和计数，包括以 KiB 计的工作进程峰值常驻内存 `usage.workerRssKiB`。归档字节留在工作区。
 
 #### KV Cache 影响
 

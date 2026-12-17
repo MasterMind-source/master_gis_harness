@@ -18,10 +18,13 @@ async function checkedOpen(path: string, file: boolean, check: (fd: FileHandle) 
 export function ref(fd: FileHandle): string {
   return `/proc/self/fd/${fd.fd}`
 }
-/** @param fd - pinned file. @returns Mutation-sensitive local identity. */
-export async function identity(fd: FileHandle): Promise<string> {
-  const s = await fd.stat({ bigint: true })
-  return [s.dev, s.ino, s.nlink, s.size, s.mtimeNs, s.ctimeNs].join(':')
+/** @param fd - pinned file. @returns Size and worker signature from a single stat sample. */
+export async function snapshot(fd: FileHandle) {
+  const { dev, ino, nlink, size, mtimeNs, ctimeNs } = await fd.stat({ bigint: true })
+  return {
+    size: Number(size),
+    identity: [dev, ino, nlink, size, mtimeNs, ctimeNs].join(':'),
+  }
 }
 async function mount(fd: FileHandle): Promise<string> {
   const info = await readFile(`/proc/self/fdinfo/${fd.fd}`, 'utf8')
@@ -40,13 +43,9 @@ export async function pinRoot(cwd: string): Promise<FileHandle> {
  * @returns A single-link regular file descriptor owned by the caller.
  */
 export async function pin(root: FileHandle, path: string): Promise<FileHandle> {
+  if (path.length > 1024 || /[\\:%|\x00-\x1f]/.test(path)) throw new Error('Invalid path')
   const parts = path.split('/')
-  if (
-    path.length > 1024 ||
-    parts.length > 64 ||
-    parts.some(p => !p || p === '.' || p.endsWith('.') || /[\\:%|\x00-\x1f]/.test(p))
-  )
-    throw new Error('Invalid path')
+  if (parts.length > 64 || parts.some(part => !part || part.endsWith('.'))) throw new Error('Invalid path')
   const leaf = parts.pop()
   if (!leaf) throw new Error('Empty source')
   const expected = await mount(root)
