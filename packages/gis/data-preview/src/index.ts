@@ -18,8 +18,8 @@ export type * from './types.ts'
 // Optional Host services. Static previews also run without an Agent preset.
 interface ViewerAgent {
   id: string
-  ctx: Context
-  session: { id: string; header: { cwd?: string } }
+  ctx?: Context
+  session?: { id: string; header: { cwd?: string } }
 }
 interface ViewerDelivery {
   deliver(sessionId: string, workspaceRoot: string, artifactRef: string, expectedSha256: string,
@@ -155,7 +155,7 @@ export class GisDataPreview extends TypertRemoteService {
         || agent.session !== this.ctx.get('sessions')?.get(sessionId)
         || agent.session.header.cwd !== workspaceRoot) return
       const presets = this.ctx.get('agentPresets') as {
-        serviceFor(agent: ViewerAgent, name: 'gisViewerDelivery'): ViewerDelivery | undefined
+        serviceFor?(agent: ViewerAgent, name: 'gisViewerDelivery'): ViewerDelivery | undefined
       } | undefined
       const delivery = presets?.serviceFor?.(agent, 'gisViewerDelivery')
       if (typeof delivery?.deliver === 'function') return { agent, delivery }

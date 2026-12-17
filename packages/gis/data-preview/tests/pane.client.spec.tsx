@@ -11,7 +11,7 @@ it('settles a PNG once, refreshes by revision and cancels obsolete navigation', 
     signals.push(signal)
     if (signals.length > 4) return new Promise(() => {})
     if (path === 'pending.png') await new Promise<void>((resolve) => {
-      signal.addEventListener('abort', () => resolve(), { once: true })
+      signal.addEventListener('abort', () => { resolve() }, { once: true })
     })
     return { ok: true, value: {
       name: path, path, sha256: 'a'.repeat(64), format: 'PNG', image: 'data:image/png;base64,AA==', layers: [],
