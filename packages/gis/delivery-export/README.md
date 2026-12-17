@@ -1,11 +1,21 @@
+---
+description: "Deliver Session artifacts as a bounded, verified local ZIP."
+kind: package-bundle
+---
 # GIS delivery export
 
-`gis.delivery.export` packages one completed, recorded GeoPackage or `map.export_layout` PNG from the invoking Session. It queries the registered `gis.provenance.query` Tool for the exact call and output, requires `COMPLETED`, `RECORDED_IDENTITY_MATCH`, a current `HASH_MATCH`, and re-reads the bounded source bytes before creating a ZIP. For GeoPackages, `validationCallId` can include the recorded summary of a completed `dataset.schema_validate` call bound to the same path and SHA-256. Omit this argument for PNGs.
+English | [中文](README.zh.md)
 
-The ZIP contains `manifest.json` and one payload at a fixed member path, `data/source.gpkg` (`application/geopackage+sqlite3`) or `map/map.png` (`image/png`). The manifest records the member path, media type, and a small allowlist of producer version and QC fields. Archive and source SHA-256 values are returned in the Tool result. Archive readback checks the payload SHA-256 and the ZIP member CRCs. These checks establish byte integrity only.
+## Use this package
 
-The Tool uses Native Cordis `tools`, `workspaceFiles`, `fs`, `sandboxPolicy`, and `LocalSubprocessRuntime`. The Session must have write permission for its workspace. Configure an absolute Python executable and workspace root, a source cap from 1 byte to 64 MiB, and a timeout from 1 to 30000 ms. The package patch inserts the entry disabled by default; the host must register `gis-provenance-evidence` first.
+Enable the disabled Cordis patch with native Tools, local subprocess, workspace files, fs, Session persistence and sandbox policy. Set python to an absolute trusted Python executable and workspaceRoot to the exact private, non-nested Session directory. Linux requires procfs and linkable anonymous temporary files. Set maxSourceBytes for combined input and timeoutMs for the entire call. Existing 16 MiB and 30 s settings remain valid. Hard ceilings are 256 MiB per file, 512 MiB per call, 1 GiB per live Session and 120 s. A deployment may lower the limits.
 
-`path` and `output` are Session-relative. The source must be a regular `.gpkg` or `.png`. The output must be a new `.zip` leaf in that Session. Symlinks, traversal, GeoPackage SQLite sidecars, modified or unrecorded sources, and existing targets are refused. The PNG check covers the signature and IHDR, including its CRC, and accepts dimensions up to 16,384 pixels per axis and 67,108,864 pixels total. Output creation uses a private synced staging file and atomic no-overwrite publication. The local worker uses Python's standard-library `zipfile`.
+## Model Experience
 
-For a complete thematic delivery, provide both `statisticsCallId` and `styleCallId` with the map call. The exporter verifies the exact recorded zonal statistics and style results in the current Session, matches their paths and SHA-256 hashes to the map inputs, and checks that both the map and statistics used the same GeoPackage. The ZIP adds `data/zones.gpkg`, `data/zonal-statistics.json` and `map/style.json`. Each member records its verified source in the manifest. The configured source byte limit applies to the combined payload.
+Use gis.delivery.export with the exact callId and relative path of a successful, versioned GeoPackage or map PNG and a new ZIP leaf. Optionally add validationCallId for the same GeoPackage or both statisticsCallId and styleCallId for the map. A thematic archive binds the recorded zones, report and style in order. The result returns archive and manifest digests, consumption and packaging checks. Independent QC and scientific validity stay unverified.
+
+## Upgrade and limits
+
+Version 0.2 reads native event pairs directly. No other GIS tool is required. Deploy Session persistence and bind the exact root before enabling. Unknown producer versions fail closed. Layout receipts require the PyQGIS 3.44.12-Solothurn schema. TIFF export is unavailable. Validation covers headers and bytes, not GIS semantics. Logical logs are limited to 16 MiB and 20000 events. Use uncompressed local logs.
+
+Sources and ZIP_STORED members stream in 64 KiB chunks. At most four sources, one 64 KiB manifest and 128 KiB total overhead are allowed. Publication uses an anonymous file and an atomic exclusive link. A publication with unknown outcome blocks further exports pending reconciliation. Reservations are local to the active Session in one process. Use a single owner. Cross-process coordination, restart accounting and forced interruption of blocked kernel I/O are outside this contract.
