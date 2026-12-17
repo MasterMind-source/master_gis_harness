@@ -2,126 +2,98 @@
 
 English | [中文](README.zh.md)
 
-[Quick start](#run) · [Profiles](#choose-a-profile) · [Live showcase](#live-showcase) · [V4 validation](#validation) · [Architecture](#why-this-architecture) · [Verification limits](#verification-status-and-boundaries) · [Repository](#repository-layout) · [License](#license)
+[Quick start](#run) · [Profiles](#choose-a-profile) · [Live showcase](#live-showcase) · [V5 validation](#validation) · [Architecture](#why-this-architecture) · [Verification limits](#verification-status-and-boundaries) · [Repository](#repository-layout) · [License](#license)
 
 **Master GIS Harness** is an open-source workbench where an AI agent runs local GIS, remote sensing and surveying tools. You can inspect the results on an offline 2D map or 3D terrain model and check the files against SHA-256 receipts.
 
 Pasting scripts into a model prompt fills the context window without checking the data. A buffer can silently use degrees instead of metres, a plausible map can conceal an unchecked output, and an unrestricted script can read host files.
 
-**5 task profiles** select from **108 canonical GIS plugins** and **22 lightweight `SKILL.md` playbooks**. Offline `.dspack` v3 packs support reinstallation. The workbench rejects overlays with an unknown coordinate reference system (CRS). The [V4 evaluation](#validation) combined `bwrap` process isolation with `fs-sandbox` read restrictions.
+**5 task profiles** select from **108 canonical GIS plugins** and **22 lightweight `SKILL.md` playbooks**. Offline `.dspack` v3 packs support reinstallation. The workbench rejects overlays with an unknown coordinate reference system (CRS). The [V5 evaluation](#validation) combined `bwrap` process isolation with `fs-sandbox` read restrictions.
 
-> **[Safety notice](SAFETY.md)** · This experimental software can execute commands. Use a disposable environment and copies of your data. A standard launch does not set up the V4 isolation or spending limit.
-
-![NYC flood screening results beside a projected map with subway entrance 34 selected](docs/assets/showcase/00-workbench-hero.png)
-
-*In `gis-core`, select a row to locate the same feature on the map. Here, FID 34 is W 8 St–NY Aquarium.*
+> **[Safety notice](SAFETY.md)** · This experimental software can execute commands. Use a disposable environment and copies of your data. A standard launch does not set up the V5 sandbox or request ledger.
 
 <a id="live-showcase"></a>
 
 ## Live showcase
 
-These Chromium captures show `deepseek-flash` working with public datasets in a local `dsh` workbench. The four examples are separate from the [six V4 runs](#scorecard).
+These five **2112×1550** screenshots come from the same Wave 2 build (`ge613e09ae0`). Playwright operated the live workbench after each turn. The images preserve the model’s errors and show what an operator could inspect.
 
-### 1. New York City flood screening · `gis-core`
+### Run 1 · Which subway entrance did the map select?
 
-![NYC GeoPackage layers and the attribute table with FID 34 highlighted](docs/assets/showcase/01-nyc-flood-core.png)
+![Canal St feature 28 selected on the flood layer and in the attribute table](docs/assets/showcase/01-nyc-flood-core.png)
 
-- **Task** · How many of the 2,120 MTA subway entrances intersect a PFIRM flood zone or lie within 25 m or 50 m of one?
-- **Toolchain** · Repair and project flood polygons during staging. Use `vector.reproject`, `vector.buffer` and `vector.overlay.intersection` in batches in `EPSG:26918`.
-- **Verified readback** · Independent GeoPackage counts were **106 / 134 / 164 entrances** across **30 / 36 / 50 station complexes**, respectively. Each wider distance includes the previous count.
+The map and table agree on Canal St feature 28 (`source_fid` 381). The recovered session passed the file check, but the answer ended with `MALFORMED_RESPONSE`.
 
-### 2. Raleigh terrain and inundation · `gis-terrain-hydro`
+MTA subway entrances (2024). NYC DOT / NYC Open Data utilizing FEMA 2015 Preliminary FIRM — informational screening only, no warranty. The archived layer has no separate display license. This view cannot determine flood risk for a property.
 
-![Raleigh slope raster with a 2–98 percentile stretch and 32-bin histogram](docs/assets/showcase/02-raleigh-terrain-hydro.png)
+### Run 7 · Where does the slope change?
 
-- **Task** · Derive slope and aspect from a 224 × 224 USGS 3DEP digital elevation model (DEM), compare two static water levels and deliver a map.
-- **Toolchain** · `terrain.derive`, GRASS `hydro.flood_scenario`, PySheds `hydro.watershed` and `map.produce`. Full-tile D8 routing returned `UNRESOLVED_FLOW`, so the watershed used a 48 × 48 window.
-- **Verified readback** · Mean slope was **4.4397°** over 49,284 valid cells. Inundation covered **2.2305 km² at 90 m** and **2.8523 km² at 95 m**. The local watershed covered 82,200 m². Outputs included a slope GeoTIFF, PNG and ZIP.
+![Raleigh slope with a 2–98 percentile stretch and a 32-bin histogram](docs/assets/showcase/02-raleigh-slope.png)
 
-### 3. Falls Lake vegetation change · `gis-remote-sensing`
+The stretch reveals local gradients. The independent check recomputed slope and aspect separately with a 3×3 Horn operator. Runs 7, 9 and 11 use the same 224×224 Raleigh elevation grid from USGS 3DEP (public domain). The CONUS service specifies NAVD88 metres. The GeoTIFF header omits the vertical CRS and band unit.
 
-![Swipe divider comparing two Sentinel-2 NDVI images with a histogram](docs/assets/showcase/03-sentinel2-ndvi-swipe.png)
+### Run 5 · How do the two lake images compare?
 
-- **Task** · Compare the normalized difference vegetation index (NDVI) in Sentinel-2 L2A imagery from 2024-02-19 and 2024-08-27.
-- **Toolchain** · Apply the scene classification mask, run `raster.spectral_index`, approve the output hashes and run `raster.change_detect`. Compare dates with the swipe control.
-- **Verified readback** · Mean ΔNDVI was **+0.17378** across 65,529 common valid pixels. Counts were 49,058 increases (≥ +0.05), 10,600 stable and 5,871 decreases. This sensitivity test used scale `0.0001` and offset `0`. The source STAC metadata specifies offset `−0.1`.
+![Swipe divider over two Falls Lake NDWI grids with a histogram](docs/assets/showcase/03-sentinel2-ndwi-swipe.png)
 
-### 4. Offline 3D terrain · `gis-3d-survey`
+Contains modified Copernicus Sentinel-2 data (2024). Both dates share 63,969 valid pixels. The McFeeters water index (NDWI), area-weighted statistics and swipe worked. The answer stopped at `max-tokens`. An index difference alone cannot establish a change in water extent.
 
-![Raleigh terrain mesh in the sandboxed WebGL2 viewer beside its geolocation receipt](docs/assets/showcase/04-3dep-3d-sandbox.png)
+### Run 11 · Can the viewer locate a point on the mesh?
 
-- **Task** · Convert the Raleigh DEM to a static GLB within 4 MiB and inspect its position and geometry offline.
-- **Toolchain** · Run `three_d.convert_surface`, approve the exact GLB SHA-256 and prepare the scene with `three_d.web.prepare_viewer`.
-- **Verified readback** · The **1.71 MiB** mesh contained 50,176 vertices and 99,458 triangles in `LOCAL:raleigh`. The isolated viewer displayed `Receipt VERIFIED` and rendered the mesh without network access.
+![Offline Raleigh mesh, verified receipt and selected XYZ coordinates](docs/assets/showcase/04-3dep-3d-sandbox.png)
+
+Run 10 built the GLB. Run 11 used a separate grant for its exact SHA-256. The WebGL2 viewer verified the receipt and rendered offline. An independent check placed the selected point on the Z-up mesh.
+
+### Run 9 · What did the delivery check cover?
+
+![Raleigh elevation map with legend, scale, north arrow and delivery steps](docs/assets/showcase/05-raleigh-map-delivery.png)
+
+The preview stayed visible after export. The checker reopened the PNG and ZIP. Technical compliance **PASS** covers the tested rules. Legal status and scientific validity remain **UNKNOWN**.
 
 <a id="validation"></a>
 
-## Controlled live validation: process and results
+## V5 real API benchmark
 
-On 2026-12-17, the V4 evaluation used frozen public datasets and `deepseek-flash` with high reasoning effort. The strict test required zero tool errors. **Five of six runs passed**. Two rejections in Run 5 made the overall strict verdict **FAIL**. Independent checks of the final files passed **6/6**.
+On 2026-12-17, the unmodified Wave 1 build (`ga9b2bff635`) ran the **17+1-3-5-0** plan. It used 17 factory configurations (14 `A` and 3 `A*` with declared permissions) and one extension (`B`, Run 10 added only `surfaces`), three public datasets, five new captures and zero synthetic business data. All guardrail limits stayed in force.
 
-### How the evaluation worked
-
-1. **Isolate the entire run.** One outer `bwrap` enclosed the `dsh` Web host and Playwright browser in a loopback-only network namespace with private `HOME`, `/tmp`, PID namespace and `/proc`. [`fs-sandbox`](packages/fs/fs-sandbox/src/index.ts) restricted canonical native reads to `/work` and `/inputs`. Bash, Python, native file tools and the GIS backend passed **28/28** checks. All four could read the workspace and read-only inputs. All probes for the host home, prior or sibling runs, credentials and grader files were blocked.
-2. **Keep secrets outside and cap spending.** Only the external proxy held the real API key in memory. Each run used one Unix domain socket and a `socat` loopback bridge. The proxy admitted one request at a time, reserved the worst-case cost before sending, retained unsettled reservations and charged retries separately against a shared **¥12.00** cap. **9/9** offline budget, failure and concurrency tests passed. Session scans found **0** credential leaks.
-3. **Count only verified reuse.** For a successful tool call, the immutable manifest must show publication before consumption, an explicit input role, a matching version and SHA-256 digest, and revalidation immediately before use. Deterministic offline replay passed **38/38** with **0** false hits. Tampering isolated the affected version and all its dependants while independent branches remained usable. A static audit of the change-monitoring skill found **0** hard-coded test values and detected **12/12** negative probes.
-4. **Reopen every delivery independently.** Standalone Python checks (oracles) ran outside the GIS plugins. They recomputed rasters with GDAL, inspected vector geometry with OGR and implemented Horn terrain derivatives independently. Any tool error failed the strict run, even if the final artifact passed its oracle.
+The 18 scored runs include **17 runs submitted to `deepseek-flash`**. Run 11 failed during viewer registration before submission. Run 15 used two sessions, bringing the primary session count to 18. The first attempts of Runs 2 and 17 were interrupted. Restarts earned no baseline credit.
 
 <a id="scorecard"></a>
 
-### Six runs with `deepseek-flash`
+### What passed?
 
-The proxy settled **¥0.832497 CNY**. The reconciled server balance fell from ¥84.76 to ¥83.93, a **¥0.83 CNY** charge. Time runs from the first prompt to the final turn in each session, excluding setup, gaps between runs and settlement. Totals use unrounded milliseconds.
+The frozen Oracle independently checks files, calculations or expected refusals. End-to-end success also requires a complete, correct answer and applicable receipt and UI checks. Manual interactions earn no model credit.
 
-| Run | API requests | Tokens | Wall time | Cost (CNY) | Strict | Oracle |
-|---|---:|---:|---:|---:|:---:|:---:|
-| 1 · E0 control | 21 | 615,915 | 67.9 s | ¥0.186848 | PASS | PASS |
-| 2 · E2 reuse | 16 | 452,410 | 51.8 s | ¥0.144616 | PASS | PASS |
-| 3 · Wilson | 24 | 643,015 | 104.3 s | ¥0.166629 | PASS | PASS |
-| 4 · Córdoba | 14 | 354,471 | 45.3 s | ¥0.124744 | PASS | PASS |
-| 5 · W2 + W6 | 28 | 746,878 | 73.1 s | ¥0.188510 | **FAIL** | PASS |
-| 6 · W3 | 5 | 44,461 | 8.8 s | ¥0.021150 | PASS | PASS |
-| **Total** | **108** | **2,857,150** | **351.14 s** | **¥0.832497** | **5/6** | **6/6** |
-
-### What the independent checks found
-
-**Runs 1–2 · Manifest reuse.** Both runs used the same 512 × 512 Wilson subset and the same two-round prompt sequence. Round one computed the NDVI difference. Round two reused it to test different classification thresholds. Both runs retained files and context. Only `reuseEnabled` changed. GDAL confirmed identical differences and classifications over 261,424 common valid pixels. Publication counts sum available versions across snapshots, so a version can appear twice. **One pair cannot establish statistical significance, repeatable speedups or savings.**
-
-| Run | `publish` | `read` | `revalidate` | `reuse_hit` | `false_reuse_hits` |
-|---|---:|---:|---:|---:|---:|
-| E0 | 11 | 0 | 0 | 0 | 0 |
-| E2 | 19 | 4 | 1 | 1 | 0 |
-
-**Run 3 · Wilson, North Carolina.** The Sentinel-2 regression computed NDVI separately for 2024-02-19 and 2024-08-27 with zero pixel error. Later minus earlier NDVI, split at −0.1 and +0.1, gave **63,709 decreases / 539,445 stable / 1,720,458 increases**. These sum to 2,323,612 valid pixels (232,361,200 m²). Serial batches for `east`, `rim` and `west` matched the oracle.
-
-**Run 4 · Córdoba, Spain.** The blind holdout used Sentinel-2B L2A scenes from 2025-02-04 and 2025-07-21 on a 1,536 × 1,536 grid at 10 m (`EPSG:32630`). GDAL found **zero deviation** in both NDVI rasters, their difference, masks and classifications. The common valid area covered 2,333,359 pixels (233,335,900 m²). These two dates describe seasonal variation only.
-
-**Run 5 · Natural Earth vector cleaning and delivery (W2 + W6).** **Strict FAIL** includes both rejections in 26 tool calls. The exporter rejected `outputs/delivery.zip` as an invalid export name. Then `fs-sandbox` blocked a native read of implementation files outside the allowed roots. The shell could still see the read-only runtime inside `bwrap`.
-
-The agent reused the producer call ID in the same session and exported `delivery.zip`. Independent streaming extraction verified the GeoPackage SHA-256. OGR confirmed **14,240 valid polygons** with identical geometry bytes (WKB). **Oracle PASS** covers same-session `single-v1` vector delivery only. Cross-session receipt import and cross-wave multimodal delivery remain unverified.
-
-**Run 6 · Raleigh USGS 3DEP terrain (W3).** An independent 3 × 3 Horn implementation checked slope and aspect on a 96 × 96 DEM. Each output had **8,836 valid pixels** with identical masks. Aspect errors use the shortest angular distance.
-
-| Quantity | Mean absolute error (MAE) | Root mean square error (RMSE) | Maximum absolute error |
+| Check | Wave 1 · all 18 | Wave 1 · same nine | Wave 2 · same nine |
 |---|---:|---:|---:|
-| Slope | 0.00001052° | 0.00001325° | 0.00005861° |
-| Aspect | 0.00052116° | 0.00163780° | 0.06490221° |
+| Frozen Oracle | 12/18 | 6/9 | 7/9 first paid attempt, 8/9 archived |
+| End to end | 6/18 | 2/9 | 6/9 |
 
-*Contains modified Copernicus Sentinel data 2024 and 2025.*
+Wave 2 retested Runs 1, 2, 3, 5, 7, 9, 10, 11 and 14 on `ge613e09ae0`. Runs 2, 7, 9, 10, 11 and 14 passed end to end. Run 1’s first launch left no transcript. Recovery added one Oracle pass. Runs 1 and 5 both lacked a complete answer.
 
-### Engineering checks on the merged branch
+**Run 3 remains BLOCKED.** Both attempts produced `HASH_MATCH` for the output and 0 m maximum error against PROJ across 230 features. Line 1207 of the frozen Oracle selects the last directory listing, which covered the output directory or workspace root. Input verification remained unauthorized or unavailable. Neither attempt received credit.
 
-These package checks and builds were recorded separately from the live runs.
+### What did the fixes change?
 
-| Package | Behavior under test | Passed |
-|---|---|---:|
-| `fs-sandbox` | Canonical read roots configured through `DSH_FS_READ_ROOTS` | 35/35 |
-| [`llm-deepseek`](packages/llm/llm-deepseek/src/tool-names.ts) | Reversible API names for dotted or non-ASCII tool IDs | 724/724 |
-| `gis-data-workspace` | Versioned streaming pages, one-entry lookahead and a 1,000,000 offset limit | 11/11 |
-| `gis-hydro-flood` | 65,536-pixel DEM limit, static GRASS inundation and GDAL readback | 27/27 |
-| `gis-map-compliance` | PNG chunks, CRC checksums, schema version and numeric rule limits | 61/61 |
+Triage separated plan or fixture errors (6), host gaps (10), expected refusals (8) and product defects (7). One D00 batch addressed six P1 causes. Five passed targeted verification. One P2 area precision issue stayed outside the batch.
 
-Merge verification passed `typecheck` **5/5**, `build:artifacts` **8/8** and `build:check` **2/2**. The V4 Gate 0 audit found **0 new failures and 0 new strict clones** relative to its incremental baseline. **Repository-wide Gate 0 remained RED** with 4 checks passing and 8 failing, including documentation and duplication. Historical lint and duplication debt remains.
+| Plugins | Tested change |
+|---|---|
+| `gis-vector-spatial-join`, `gis-provenance-evidence` | Preserve producer identity for delivery and verify reprojection output paths. Run 3 remains open. |
+| `gis-stat-interpolation` | Report per-fold and pooled IDW errors to the model. |
+| `gis-3d-web`, `gis-bundle-manifest`, `gis-data-preview` | Respect the mesh axis, isolate viewer activation and keep the static preview visible. |
+
+Incremental Gate 0 found zero new failing commands and zero new strict clones. Repository-wide Gate 0 stayed **RED**, including four additional plugin README wrap diagnostics.
+
+### Guardrails, timing and cost
+
+Run 15 counted once. Paging passed **1/1**. Expected refusals passed **5/5** separately for stale or out-of-range pages, oversized elevation grids, missing CRS, truncated PNGs and reads outside the sandbox.
+
+Runs 16–18 repeated the NYC task in fresh workspaces. Archived wall times including the Run 17 restart were **209.21, 366.61 and 158.44 s** from proxy launch through shutdown (mean 244.75 s, sample SD 108.54 s, range 208.18 s). First-request upstream SSE events arrived after 372, 410 and 621 ms. These events can precede text. Peak sampled CLI RSS was 361,300–365,056 KiB at five-second intervals plus startup and shutdown. Server caching was uncontrolled. Three samples describe variation only.
+
+The real Cordis Loader registered 6/7 configurations in Wave 1 and **7/7** in Wave 2 after the viewer fix. Bash, Python, native file access and the GIS backend passed **28/28** isolation checks. Only the external proxy held the key. Evidence scans found **0 credential matches**.
+
+Across both waves the account balance moved **¥83.93 → ¥81.27**. Of 519 requests, 515 settled with a peak-rate estimate of ¥5.608123. Four unresolved reservations totalled ¥6.304296. The account change includes activity between stages. Actual benchmark charges cannot be isolated from these figures.
 
 <a id="choose-a-profile"></a>
 
@@ -206,7 +178,7 @@ The MCP client checks connector schemas and allowlists before registration. A ta
 
 ## Verification status and boundaries
 
-A receipt links a file to a recorded operation. An independent calculation checks specific values. Neither establishes scientific validity, legal approval or fitness for a safety-critical decision. The following checks cover different datasets and environments. Only the [scorecard](#scorecard) counts V4 live runs.
+A receipt links a file to a recorded operation. An independent calculation checks specific values. Neither establishes scientific validity, legal approval or fitness for a safety-critical decision. The following checks cover different datasets and environments. Only the [scorecard](#scorecard) counts V5 live runs.
 
 <details>
 <summary>Scope and limits across ten areas</summary>
@@ -214,7 +186,7 @@ A receipt links a file to a recorded operation. An independent calculation check
 | Area | Evidence | Limit |
 |---|---|---|
 | 1. Installation and builds | Fedora 43 x86_64 clean-home Web smoke test with preinstalled dependencies and a warm package cache | The V4 smoke test used a scoped frozen install and skipped Desktop. Full-workspace installation hit lockfile conflicts on that revision. |
-| 2. Plugins and workflows | E1–E5 included flood screening, terrain, NDVI, GLB, QGIS 3.44.12 and Playwright | The 108-plugin inventory exceeds the live sample. W4 (networks and interpolation) and W5 (3D and services) have V3 evidence only. |
+| 2. Plugins and workflows | E1–E5 included flood screening, terrain, NDVI, GLB, QGIS 3.44.12 and Playwright | The 108-plugin inventory exceeds the live sample. V5 samples interpolation and offline 3D. It does not cover the full network or service workflows. |
 | 3. Skills and packs | 22/22 static checks, offline skill loading and five pack reinstalls under `bwrap --unshare-net` with empty cache and `DSH_HOME` | Paired blind skill evaluation requires a model provider. |
 | 4. Cross-plugin data | D01–D07 passed 51/51 standalone checks. D01, D04, D05 and D06 passed locally. | D03 requires a caller-side join. D02 and D07 had partial coverage due to missing offline wheels. |
 | 5. R05 accuracy | `PARTIAL_SCOPE_PASS` for registration, Sentinel-2 decoding and NDVI, D8, RINEX headers and timing, and synthetic LAS filtering | Atmospheric retrieval and full GNSS processing remain outside this scope. |

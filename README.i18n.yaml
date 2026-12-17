@@ -3,38 +3,38 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write README.md
 /master-gis-harness:
-  en: 896f13ee847c5442
-  zh: ccd5984a96ba5853
+  en: 4f9ef5e5eadf5bd4
+  zh: 3b969b139cb44eac
 /master-gis-harness/live-showcase:
-  en: f87405963d0d4bf2
-  zh: c85bb74c01002e23
-/master-gis-harness/live-showcase/1-new-york-city-flood-screening-gis-core:
-  en: 116e8abd5be787c5
-  zh: a3c43c6e0f32078c
-/master-gis-harness/live-showcase/2-raleigh-terrain-and-inundation-gis-terrain-hydro:
-  en: 1b5022314fbaea86
-  zh: d018ce11d35d1c15
-/master-gis-harness/live-showcase/3-falls-lake-vegetation-change-gis-remote-sensing:
-  en: 4802b026bef69881
-  zh: 3b1cae94c88065ae
-/master-gis-harness/live-showcase/4-offline-3d-terrain-gis-3d-survey:
-  en: 6c0304992b4164d1
-  zh: 174103c82f61f4c7
-/master-gis-harness/controlled-live-validation-process-and-results:
-  en: e207eef4f1e4e71f
-  zh: 5500803c1e2d7f76
-/master-gis-harness/controlled-live-validation-process-and-results/how-the-evaluation-worked:
-  en: 832c9acd5917b2c7
-  zh: 1e541494411423f5
-/master-gis-harness/controlled-live-validation-process-and-results/six-runs-with-deepseek-flash:
-  en: a20cdf0b7dde47fd
-  zh: 0bbcc82d33522d2f
-/master-gis-harness/controlled-live-validation-process-and-results/what-the-independent-checks-found:
-  en: 5f7863a1fdf645d5
-  zh: c3ff48277f660fc8
-/master-gis-harness/controlled-live-validation-process-and-results/engineering-checks-on-the-merged-branch:
-  en: 076717f8c2fe4dc6
-  zh: b769ef01e1323a68
+  en: 12bbb4faf8654022
+  zh: b9cc68f1eb2e76b4
+/master-gis-harness/live-showcase/run-1-which-subway-entrance-did-the-map-select:
+  en: 27094e69140dea49
+  zh: cc3865115c7ca612
+/master-gis-harness/live-showcase/run-7-where-does-the-slope-change:
+  en: 34e6658a877818ec
+  zh: 9deba60f4293ecbe
+/master-gis-harness/live-showcase/run-5-how-do-the-two-lake-images-compare:
+  en: 94cf53a50cf2dfba
+  zh: cd19eff6c327135d
+/master-gis-harness/live-showcase/run-11-can-the-viewer-locate-a-point-on-the-mesh:
+  en: 561945a9a841cc3d
+  zh: 6e4fafc4221bca51
+/master-gis-harness/live-showcase/run-9-what-did-the-delivery-check-cover:
+  en: d240274fcaa65816
+  zh: 25c3c9a0754568b2
+/master-gis-harness/v5-real-api-benchmark:
+  en: d5a47341a797e3d5
+  zh: dc962868cb2aa6f6
+/master-gis-harness/v5-real-api-benchmark/what-passed:
+  en: f1b6fa18b5234f1e
+  zh: 856cebbe98df0252
+/master-gis-harness/v5-real-api-benchmark/what-did-the-fixes-change:
+  en: 1c835bea37c46129
+  zh: d5a7819bfd6d6322
+/master-gis-harness/v5-real-api-benchmark/guardrails-timing-and-cost:
+  en: 769f597086e50e6d
+  zh: 9115a7637f0f1488
 /master-gis-harness/choose-a-profile:
   en: 87bee2c2cce1e59b
   zh: 394ade2ac9f9e6a1
@@ -51,8 +51,8 @@
   en: 9230e216a585c14b
   zh: 84d660f909188bbc
 /master-gis-harness/verification-status-and-boundaries:
-  en: 62e7fc15a772961a
-  zh: 85313a48b0112001
+  en: 6e4e4af79b0deec6
+  zh: 075c82fe36452a4a
 /master-gis-harness/repository-layout:
   en: 6871ecc2f81eaed9
   zh: e2d156dd0627ce22
