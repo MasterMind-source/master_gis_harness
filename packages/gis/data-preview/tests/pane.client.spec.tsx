@@ -22,8 +22,9 @@ it('settles a PNG once, refreshes by revision and cancels obsolete navigation', 
   const view = (path: string, revision = 1) => {
     const navigation = { address: 'dsh-resource://file/session/s1/' + path, revision }
     const useTabInfo = () => ({ tab: { navigation, signal: tab.signal } })
-    return <Pane useTabInfo={useTabInfo as unknown as ComponentProps<typeof Pane>['useTabInfo']}
-      usePanelInfo={vi.fn()} useContextMenu={vi.fn()} read={read} t={key => en[key]} inspect={vi.fn()} viewer3d={vi.fn()} />
+    // The Host augments global slot props. This pane only consumes the tab hook.
+    const slot = { useTabInfo } as unknown as ComponentProps<typeof Pane>
+    return <Pane {...slot} read={read} t={key => en[key]} />
   }
   const ui = render(view('one.png'))
   try {
