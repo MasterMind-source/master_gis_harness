@@ -1,18 +1,18 @@
 /**
  * Tests for the sandbox-enforcing filesystem backend: the per-call policy fence
  * on write/edit (read-only denies, workspace-write contains, danger-full-access
- * passes through), reads always passing through, the capability fact, and the
+ * passes through), unrestricted reads by default, the capability fact, and the
  * containment matrix — `..` traversal, absolute paths outside, and symlink
  * escapes (a symlinked directory inside the workspace pointing out, and a new
  * file created under one). The fence is exercised on a real filesystem: a
  * denied write leaves no file on disk.
  */
 
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join, parse } from 'node:path'
+import { delimiter, join, parse } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
 import { FsError, FsTargetKey } from '@deepseek-ai/dsh-fs'
 import type { FsTarget } from '@deepseek-ai/dsh-fs'
@@ -286,5 +286,51 @@ describe('patch, delete, and move fences', () => {
       expect(await readFile(outsidePath, 'utf8')).toBe('patched\n')
       expect(await fs.deleteFile(out)).toEqual({ before: 'patched\n' })
     }
+  })
+})
+
+describe('deployment read roots', () => {
+  const denied = { code: 'FS_SANDBOX_DENIED' }
+  beforeEach(async ({ onTestFinished }) => {
+    const inputs = join(base, 'inputs')
+    await mkdir(inputs)
+    vi.stubEnv('DSH_FS_READ_ROOTS', [workspace, inputs].join(delimiter))
+    onTestFinished(() => { vi.unstubAllEnvs() })
+    await boot('danger-full-access')
+  })
+
+  it.each(['ws', 'inputs'])('allows reads and metadata in %s', async (root) => {
+    const path = join(base, root, 'valid')
+    await writeFile(path, 'ok')
+    expect(await fs.readText(await target(path))).toBe('ok')
+    expect(await fs.stat(await target(path))).toMatchObject({ size: 2 })
+    expect(await fs.listDir(await target(join(base, root)))).toHaveLength(1)
+  })
+
+  it.each(['out', 'ws-sibling', 'credentials'])('rejects observations outside the roots in %s', async (root) => {
+    const dir = join(base, root)
+    await mkdir(dir, { recursive: true })
+    const path = join(dir, 'private')
+    await writeFile(path, 'hidden')
+    const file = await target(path)
+    await expect(fs.readText(file)).rejects.toMatchObject(denied)
+    await expect(fs.streamText(file)).rejects.toMatchObject(denied)
+    await expect(fs.readBytes(file, undefined, 128)).rejects.toMatchObject(denied)
+    await expect(fs.readByteRange(file, { offset: 0, length: 1 })).rejects.toMatchObject(denied)
+    await expect(fs.stat(file)).rejects.toMatchObject(denied)
+    await expect(fs.lstat(path)).rejects.toMatchObject(denied)
+    await expect(fs.listDir(await target(dir))).rejects.toMatchObject(denied)
+    await expect(fs.watch(file, () => {}, new AbortController().signal)).rejects.toMatchObject(denied)
+    await expect(fs.writeText(file, 'overwrite')).rejects.toMatchObject(denied)
+  })
+
+  it('rechecks symlinks after resolution and withholds escaped child metadata', async () => {
+    const link = join(workspace, 'link')
+    const stale = await target(join(link, 'private'))
+    await writeFile(join(outside, 'private'), 'hidden')
+    await symlink(outside, link, 'junction')
+    await expect(fs.readText(stale)).rejects.toMatchObject(denied)
+    await expect(fs.readText(await target(stale.displayPath))).rejects.toMatchObject(denied)
+    await expect(fs.listDir(await target(workspace))).rejects.toMatchObject(denied)
   })
 })

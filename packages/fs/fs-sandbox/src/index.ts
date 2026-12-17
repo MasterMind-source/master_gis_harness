@@ -3,9 +3,8 @@
  * `@deepseek-ai/dsh-fs` Service Definition. It extends `LocalFileSystem` so all
  * text-storage mechanics — resolve, stat, read/stream, list, the atomic
  * write and the read-match-write edit critical section — are the local
- * implementation's, verbatim; this package adds only the per-call POLICY fence
- * on all five mutations. Reads pass through untouched: every mode permits
- * reading.
+ * implementation's, verbatim; this package fences mutations by mode and optionally limits
+ * file access to deployment read roots in every mode.
  *
  * The fence is a policy check in TRUSTED code over a MODEL-CONTROLLED path,
  * NOT a kernel boundary — the operations are the seam's own (open, rename),
@@ -26,6 +25,8 @@
  * @module @deepseek-ai/dsh-fs-sandbox
  */
 
+import { realpathSync, statSync } from 'node:fs'
+import { delimiter, isAbsolute, relative, sep } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
 import { LocalFileSystem } from '@deepseek-ai/dsh-fs-local'
 import type { Config as LocalConfig } from '@deepseek-ai/dsh-fs-local'
@@ -55,6 +56,13 @@ export type Config = LocalConfig
 export class SandboxedFileSystem extends LocalFileSystem {
   static inject = ['sandboxPolicy']
 
+  private readonly readRoots = process.env.DSH_FS_READ_ROOTS?.split(delimiter).map((root) => {
+    if (!isAbsolute(root) || !statSync(root).isDirectory()) {
+      throw new Error('DSH_FS_READ_ROOTS requires absolute directories')
+    }
+    return realpathSync.native(root)
+  })
+
   private readonly defaultMode: SandboxMode
   constructor(ctx: Context, config: Config) {
     super(ctx, config)
@@ -64,6 +72,56 @@ export class SandboxedFileSystem extends LocalFileSystem {
   /** The deployment default mode — the capability fact the tool layer reads to advertise escalation. */
   override get sandboxMode(): SandboxMode {
     return this.defaultMode
+  }
+
+  private checkRoot(target: FsTarget): FsTarget {
+    if (this.readRoots && !this.readRoots.some((root) => {
+      const path = relative(root, target.targetKey)
+      return !isAbsolute(path) && path !== '..' && !path.startsWith(`..${sep}`)
+    })) {
+      throw new FsError('file access denied outside configured read roots', 'FS_SANDBOX_DENIED')
+    }
+    return target
+  }
+
+  private async checkedRead(target: FsTarget, signal?: AbortSignal): Promise<FsTarget> {
+    if (!this.readRoots) return target
+    return this.checkRoot(await this.resolve(target.displayPath, signal ? { signal } : undefined))
+  }
+
+  override async stat(target: FsTarget, signal?: AbortSignal) {
+    return super.stat(await this.checkedRead(target, signal), signal)
+  }
+
+  override async lstat(path: string, opts?: { cwd?: string }, signal?: AbortSignal) {
+    if (this.readRoots) this.checkRoot(await this.resolve(path, signal ? { ...opts, signal } : opts))
+    return super.lstat(path, opts, signal)
+  }
+
+  override async readText(target: FsTarget, signal?: AbortSignal) {
+    return super.readText(await this.checkedRead(target, signal), signal)
+  }
+
+  override async streamText(target: FsTarget, signal?: AbortSignal) {
+    return super.streamText(await this.checkedRead(target, signal), signal)
+  }
+
+  override async readBytes(target: FsTarget, signal: AbortSignal | undefined, maxBytes: number) {
+    return super.readBytes(await this.checkedRead(target, signal), signal, maxBytes)
+  }
+
+  override async readByteRange(target: FsTarget, range: { offset: number; length: number }, signal?: AbortSignal) {
+    return super.readByteRange(await this.checkedRead(target, signal), range, signal)
+  }
+
+  override async listDir(target: FsTarget, signal?: AbortSignal) {
+    const entries = await super.listDir(await this.checkedRead(target, signal), signal)
+    if (this.readRoots) for (const entry of entries) this.checkRoot(entry.target)
+    return entries
+  }
+
+  override async watch(target: FsTarget, changed: (error?: Error) => void, signal: AbortSignal) {
+    return super.watch(await this.checkedRead(target, signal), changed, signal)
   }
 
   /**
@@ -149,21 +207,21 @@ export class SandboxedFileSystem extends LocalFileSystem {
    * re-canonicalizes NOW (`resolve` realpaths the deepest existing ancestor,
    * reflecting a concurrently swapped symlink), requires containment under a
    * writable root, and returns THAT fresh target; `danger-full-access` returns
-   * the caller's target unfenced. Throws the structured `FS_SANDBOX_DENIED` on
+   * the target subject to deployment read roots. Throws the structured `FS_SANDBOX_DENIED` on
    * refusal — the tool layer maps it to the model-facing `[sandbox: …]` marker
    * and the escalation hint.
    */
   private async checkedTarget(target: FsTarget, sandboxPolicy?: SandboxExecutionPolicy): Promise<FsTarget> {
     const policy = sandboxPolicy ?? this.ctx.sandboxPolicy.resolve()
     const { mode } = policy
-    if (mode === 'danger-full-access') return target
+    if (mode === 'danger-full-access') return this.checkedRead(target)
     if (mode === 'read-only') {
       throw new FsError(`cannot write "${target.displayPath}": file access denied under read-only mode`, 'FS_SANDBOX_DENIED')
     }
     // workspace-write: containment on the FRESH canonical path (catches a
     // symlink ancestor swapped since the tool resolved this target), and the
     // mutation delegates with THIS fresh target — never the stale one.
-    const fresh = await this.resolve(target.displayPath)
+    const fresh = this.checkRoot(await this.resolve(target.displayPath))
     let contained = false
     for (const root of writableRoots(policy)) {
       if (await isPathUnder(fresh.targetKey, root)) {
