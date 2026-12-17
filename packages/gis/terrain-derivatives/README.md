@@ -16,7 +16,7 @@ Confirm metre units before deriving angles. Mask normalization and readback use 
 
 #### What the model sees
 
-A successful call returns input and output hashes, grid, angular units and readback checks.
+A successful `terrain.derive` call returns input and output hashes, grid, angular units and readback checks.
 
 #### Token effect
 
