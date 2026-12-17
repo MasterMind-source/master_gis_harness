@@ -45,9 +45,15 @@ def bad_constant(_):
     raise Rejection('INVALID_JSON')
 
 
+def finite_float(token):
+    value = float(token)
+    require(math.isfinite(value), 'INVALID_JSON')
+    return value
+
+
 def read_json(raw):
     try:
-        return json.loads(raw.decode('utf-8'), object_pairs_hook=object_pairs, parse_constant=bad_constant)
+        return json.loads(raw.decode('utf-8'), object_pairs_hook=object_pairs, parse_constant=bad_constant, parse_float=finite_float)
     except (UnicodeError, json.JSONDecodeError, RecursionError, ValueError) as error:
         if isinstance(error, Rejection):
             raise
@@ -108,6 +114,7 @@ def read_glb(path):
     require(json_kind == b'JSON' and json_length % 4 == 0 and cursor + 8 <= len(data), 'INVALID_GLB')
     bin_length, bin_kind = struct.unpack_from('<I4s', data, cursor)
     require(bin_kind == b'BIN\x00' and bin_length % 4 == 0 and cursor + 8 + bin_length == len(data), 'INVALID_GLB')
+    require(json_length <= LIMITS['maxGlbJsonBytes'], 'BUDGET_EXCEEDED')
     doc = read_json(data[20:cursor])
     read_object(doc, GLTF_KEYS, {'asset', 'scenes', 'nodes', 'meshes', 'accessors', 'bufferViews', 'buffers'}, 'UNSUPPORTED_GLB')
     require(isinstance(doc['asset'], dict) and doc['asset'].get('version') == '2.0', 'UNSUPPORTED_GLB')
@@ -146,7 +153,9 @@ def records(doc, data, accessor_index, kind, component_types, remaining):
     start, offset = view.get('byteOffset', 0), acc.get('byteOffset', 0)
     size, stride = view['byteLength'], view.get('byteStride', element.size)
     require(all(type(n) is int and n >= 0 for n in (start,offset,size,stride)), 'INVALID_GLB')
-    require(stride >= element.size and stride % dimension == 0 and
+    if 'byteStride' in view:
+        require(kind == 'VEC3' and 4 <= stride <= 252 and stride % 4 == 0, 'INVALID_GLB')
+    require(offset % dimension == 0 and stride >= element.size and stride % dimension == 0 and
             (start + offset) % dimension == 0 and start + size <= len(data) and
             offset + (count - 1) * stride + element.size <= size, 'INVALID_GLB')
     return count, (element.unpack_from(data, start + offset + j * stride) for j in range(count))
@@ -209,9 +218,13 @@ def content_bounds(path, vertex_room, triangle_room):
     vertices = triangles = 0
     for primitive in primitives:
         read_object(primitive, {'attributes','indices','material','mode'}, {'attributes'}, 'UNSUPPORTED_GLB')
-        require(primitive.get('mode',4) == 4 and isinstance(primitive['attributes'], dict) and
+        require(type(primitive.get('mode',4)) is int and primitive.get('mode',4) == 4 and isinstance(primitive['attributes'], dict) and
                 'POSITION' in primitive['attributes'], 'UNSUPPORTED_GLB')
         count, points = records(doc, data, primitive['attributes']['POSITION'], 'VEC3', {5126: ('fff', 4)}, vertex_room-vertices)
+        acc = index(doc['accessors'], primitive['attributes']['POSITION'])
+        declared_min = vector(acc.get('min'), 3, 'INVALID_GLB')
+        declared_max = vector(acc.get('max'), 3, 'INVALID_GLB')
+        raw_min, raw_max = [math.inf]*3, [-math.inf]*3
         vertices += count
         triangle_indices = count
         if 'indices' in primitive:
@@ -221,18 +234,33 @@ def content_bounds(path, vertex_room, triangle_room):
         triangles += triangle_indices // 3
         require(triangles <= triangle_room, 'BUDGET_EXCEEDED')
         for point in points:
+            for i, coordinate in enumerate(point):
+                metric(coordinate, 'INVALID_GLB')
+                raw_min[i] = min(raw_min[i], coordinate)
+                raw_max[i] = max(raw_max[i], coordinate)
             x,y,z = (metric(signs[i]*point[axes[i]] + translation[i], 'INVALID_GLB') for i in range(3))
             # 3D Tiles applies the glTF Y-up to tile Z-up rotation after glTF node transforms.
             for axis, value in enumerate((x, -z, y)):
                 mins[axis] = min(mins[axis], value)
                 maxs[axis] = max(maxs[axis], value)
+        for declared, actual in ((declared_min, raw_min), (declared_max, raw_max)):
+            require(struct.unpack('<3f', struct.pack('<3f', *declared)) == tuple(actual), 'INVALID_GLB')
     return mins, maxs, vertices, triangles
 
 
 def validate(root, declared):
-    tileset = read_object(read_json((root/'tileset.json').read_bytes()), ROOT_KEYS, ROOT_KEYS, 'UNSUPPORTED_TILESET')
+    manifest = root/'tileset.json'
+    require(0 < manifest.stat().st_size <= LIMITS['maxTilesetBytes'], 'BUDGET_EXCEEDED')
+    require(0 < len(declared) <= LIMITS['maxContents'], 'BUDGET_EXCEEDED')
+    bundle_bytes = manifest.stat().st_size
+    for uri in sorted(declared):
+        require(isinstance(uri, str) and GLB_URI.fullmatch(uri), 'UNSUPPORTED_CONTENT')
+        size = (root/uri).stat().st_size
+        bundle_bytes += size
+        require(0 < size <= LIMITS['maxInputBytes'] and bundle_bytes <= LIMITS['maxBundleBytes'], 'BUDGET_EXCEEDED')
+    tileset = read_object(read_json(manifest.read_bytes()), ROOT_KEYS, ROOT_KEYS, 'UNSUPPORTED_TILESET')
     asset = read_object(tileset['asset'], {'version', 'tilesetVersion'}, {'version'}, 'UNSUPPORTED_TILESET')
-    require(asset['version'] == '1.1', 'UNSUPPORTED_TILESET')
+    require(asset['version'] == '1.1' and isinstance(asset.get('tilesetVersion', ''), str), 'UNSUPPORTED_TILESET')
     total_error = metric(tileset['geometricError'], 'INVALID_GEOMETRIC_ERROR')
     counts = dict(tiles=0, contents=0, vertices=0, triangles=0, maxDepth=0, maxBoundsOverrunM=0)
     seen, items = set(), []
@@ -288,7 +316,10 @@ def main():
                         (resource.RLIMIT_FSIZE, LIMITS['maxResultBytes'])):
         resource.setrlimit(kind, (limit,limit))
     root = Path('/input')
-    declared = set(read_json((root/'approved.json').read_bytes()))
+    approved = read_json((root/'approved.json').read_bytes())
+    require(isinstance(approved, list) and all(isinstance(uri, str) for uri in approved), 'UNSUPPORTED_CONTENT')
+    declared = set(approved)
+    require(len(declared) == len(approved), 'CLOSURE_MISMATCH')
     counts, items = validate(root, declared)
     report = dict(counts=counts, contents=items)
     with Path('/result/report.json').open('x') as stream:
@@ -301,6 +332,8 @@ if __name__ == '__main__':
         result = main()
     except Rejection as error:
         result = dict(status='error', code=str(error))
-    except (OSError, MemoryError):
+    except MemoryError:
+        result = dict(status='error', code='BUDGET_EXCEEDED')
+    except OSError:
         result = dict(status='error', code='BACKEND_FAILED')
     print(json.dumps(result, allow_nan=False, ensure_ascii=True))

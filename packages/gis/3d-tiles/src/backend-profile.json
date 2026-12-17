@@ -6,6 +6,7 @@
   "limits": {
     "maxInputBytes": 8388608,
     "maxTilesetBytes": 262144,
+    "maxGlbJsonBytes": 262144,
     "maxBundleBytes": 33554432,
     "maxResultBytes": 262144,
     "maxReplyBytes": 8192,

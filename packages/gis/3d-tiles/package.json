@@ -23,6 +23,8 @@
     "lib/types/**/*.js",
     "cordis.patch.yml",
     "README.md",
+    "README.zh.md",
+    "README.i18n.yaml",
     "lib/backend.py",
     "lib/backend-profile.json"
   ],
