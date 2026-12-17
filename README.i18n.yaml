@@ -3,44 +3,65 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write README.md
 /master-gis-harness:
-  en: 213b0a8082ed403f
-  zh: f3cbe2b622b19d8f
+  en: 896f13ee847c5442
+  zh: ccd5984a96ba5853
 /master-gis-harness/live-showcase:
-  en: 9a6e1f9a7a904a99
-  zh: d605d38c9c1c48d5
-/master-gis-harness/live-showcase/1-urban-flood-screening-exact-fid-inspection-gis-core:
-  en: 20b83f6c21a87733
-  zh: f2665d2ceb7ed0ac
-/master-gis-harness/live-showcase/2-terrain-derivatives-hydrologic-inundation-map-delivery-gis-terrain-hydro:
-  en: 7ec9c8b5f09e12eb
-  zh: 97784666f6944e2c
-/master-gis-harness/live-showcase/3-dual-temporal-sentinel-2-ndvi-change-swipe-studio-gis-remote-sensing:
-  en: 4659968250ac273a
-  zh: 1f5964f52da62c71
-/master-gis-harness/live-showcase/4-3d-terrain-meshing-offline-sandboxed-viewer-gis-3d-survey:
-  en: 6db10a91bcecd34b
-  zh: 6627472ca597929b
-/master-gis-harness/choose-a-profile-by-task:
-  en: 69add95683c78360
-  zh: 49e62bbd504e805c
+  en: f87405963d0d4bf2
+  zh: c85bb74c01002e23
+/master-gis-harness/live-showcase/1-new-york-city-flood-screening-gis-core:
+  en: 116e8abd5be787c5
+  zh: a3c43c6e0f32078c
+/master-gis-harness/live-showcase/2-raleigh-terrain-and-inundation-gis-terrain-hydro:
+  en: 1b5022314fbaea86
+  zh: d018ce11d35d1c15
+/master-gis-harness/live-showcase/3-falls-lake-vegetation-change-gis-remote-sensing:
+  en: 4802b026bef69881
+  zh: 3b1cae94c88065ae
+/master-gis-harness/live-showcase/4-offline-3d-terrain-gis-3d-survey:
+  en: 6c0304992b4164d1
+  zh: 174103c82f61f4c7
+/master-gis-harness/controlled-live-validation-process-and-results:
+  en: e207eef4f1e4e71f
+  zh: 5500803c1e2d7f76
+/master-gis-harness/controlled-live-validation-process-and-results/how-the-evaluation-worked:
+  en: 832c9acd5917b2c7
+  zh: 1e541494411423f5
+/master-gis-harness/controlled-live-validation-process-and-results/six-runs-with-deepseek-flash:
+  en: a20cdf0b7dde47fd
+  zh: 0bbcc82d33522d2f
+/master-gis-harness/controlled-live-validation-process-and-results/what-the-independent-checks-found:
+  en: 5f7863a1fdf645d5
+  zh: c3ff48277f660fc8
+/master-gis-harness/controlled-live-validation-process-and-results/engineering-checks-on-the-merged-branch:
+  en: 076717f8c2fe4dc6
+  zh: b769ef01e1323a68
+/master-gis-harness/choose-a-profile:
+  en: 87bee2c2cce1e59b
+  zh: 394ade2ac9f9e6a1
 /master-gis-harness/quick-start:
-  en: 8ae4962f1a566aaa
-  zh: 5e99fd215bf04692
-/master-gis-harness/why-this-architecture:
-  en: e8288c4022ca3539
-  zh: 297e1952473686ca
+  en: a50c3574e506a3a8
+  zh: 8bdeb0cd464c1b9d
+/master-gis-harness/quick-start/system-dependencies:
+  en: 88ce44be200ea29b
+  zh: 63d1c76c30d8f477
+/master-gis-harness/quick-start/run-from-source-in-four-steps:
+  en: bcf90b9734a63505
+  zh: b00feb1ac9e9aa74
+/master-gis-harness/architecture:
+  en: 9230e216a585c14b
+  zh: 84d660f909188bbc
 /master-gis-harness/verification-status-and-boundaries:
-  en: 1eec002acba04138
-  zh: 9f65e00dcda97a89
+  en: 62e7fc15a772961a
+  zh: 85313a48b0112001
 /master-gis-harness/repository-layout:
-  en: 571383c406e2661d
-  zh: d56de6d0506e26be
+  en: 6871ecc2f81eaed9
+  zh: e2d156dd0627ce22
 /master-gis-harness/development:
-  en: a179b4d863bc3f57
-  zh: 114cd12a8b2e5d53
+  en: ca718407cd3b54e2
+  zh: d4d63d514003f145
 /master-gis-harness/acknowledgements:
-  en: 8beeea96956f3612
-  zh: 1cc6d37088c4a386
+  en: 61f82290aa32e3f1
+  zh: 81339fa815873d14
 /master-gis-harness/license:
-  en: 926995344fc1c72b
-  zh: c92fab5abf85932f
+  en: 4e70e8fb41b76207
+  zh: 942f33de6afe8f7b
