@@ -299,9 +299,12 @@ export function MapView({
   const geographic = isGeographicCrs(crs)
   const worldBounds = useMemo(() => mergeBounds(layers, baseBounds, highlightedBounds), [layers, baseBounds, highlightedBounds])
 
-  // Adaptive ResizeObserver (no fixed 280px height)
+  const effectiveCompareMode: CompareMode = layers.length >= 2 ? compareMode : 'overlay'
+  const sideBySide = effectiveCompareMode === 'side-by-side'
+
+  // The primary canvas is replaced when entering or leaving side-by-side mode.
   useEffect(() => {
-    const el = wrapRef.current
+    const el = canvasRef.current
     if (!el) return
     const update = () => {
       const rect = el.getBoundingClientRect()
@@ -313,7 +316,7 @@ export function MapView({
     observer.observe(el)
     update()
     return () => observer.disconnect()
-  }, [])
+  }, [sideBySide])
 
   // Zoom & center smoothly onto a specific FID's bounds when focusNonce increments
   useEffect(() => {
@@ -340,9 +343,6 @@ export function MapView({
     }
     return null
   }, [highlightedFeature, selectedFid, layers])
-
-  const hasComparison = layers.length >= 2
-  const effectiveCompareMode: CompareMode = hasComparison ? compareMode : 'overlay'
 
   // Draw primary canvas (and side-by-side secondary canvas when active)
   useEffect(() => {
@@ -497,7 +497,7 @@ export function MapView({
     : crs || t('unknownCount')
 
   return (
-    <div data-testid="gis-map" style={{ display: 'grid', gap: 8, minWidth: 0 }}>
+    <div data-testid="gis-map" className={css.body}>
       {effectiveCompareMode === 'side-by-side' ? (
         <div ref={wrapRef} className={css.sideBySideGrid} data-testid="gis-map-side-by-side">
           <div className={css.sideBySidePanel}>
@@ -597,19 +597,19 @@ export function MapView({
       )}
 
       {activeHighlight && (
-        <div className={css.featureCard} data-testid="gis-map-feature" tabIndex={0}>
-          <div className={css.headerTitleRow}>
-            <strong>{t('feature')} #{activeHighlight.id}</strong>
-            <button type="button" className={css.btn} onClick={() => onSelectFeature?.(null)}>×</button>
-          </div>
-          <dl className={css.featureGrid}>
-            {Object.entries(activeHighlight.properties).map(([key, value]) => (
-              <div key={key}>
-                <dt>{key}</dt>
-                <dd>{value === null ? '—' : String(value)}</dd>
-              </div>
-            ))}
-          </dl>
+        <div className={css.featureCard} data-testid="gis-map-feature">
+          <details>
+            <summary><strong>{t('feature')} #{activeHighlight.id}</strong></summary>
+            <dl className={css.featureGrid}>
+              {Object.entries(activeHighlight.properties).map(([key, value]) => (
+                <div key={key}>
+                  <dt>{key}</dt>
+                  <dd>{value === null ? '—' : String(value)}</dd>
+                </div>
+              ))}
+            </dl>
+          </details>
+          <button type="button" className={css.btn} aria-label={t('close')} onClick={() => onSelectFeature?.(null)}>×</button>
         </div>
       )}
     </div>

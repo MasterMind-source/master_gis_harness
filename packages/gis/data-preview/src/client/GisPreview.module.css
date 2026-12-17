@@ -1,11 +1,14 @@
 /* GIS Workbench Preview Surface — native DSH theme-aware cartographic styling */
 
 .root {
+  container-type: size;
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  box-sizing: border-box;
+  gap: 6px;
   height: 100%;
-  padding: 14px 16px 20px;
+  min-height: 0;
+  padding: 8px 10px;
   overflow: auto;
   overflow-wrap: anywhere;
   color: var(--dsw-alias-label-primary, #17212b);
@@ -15,12 +18,18 @@
   background: var(--dsw-alias-bg-layer-1, #f7f9fb);
 }
 
+.root *,
+.root *::before,
+.root *::after {
+  box-sizing: border-box;
+}
+
 .topBar {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  padding-bottom: 8px;
+  padding-bottom: 5px;
   border-bottom: 1px solid var(--dsw-alias-border-l2, rgba(23, 33, 43, 0.12));
 }
 
@@ -34,17 +43,39 @@
 }
 
 .card {
-  display: grid;
-  gap: 10px;
-  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  gap: 6px;
+  padding: 8px;
   border-radius: 10px;
   border: 1px solid var(--dsw-alias-border-l2, rgba(23, 33, 43, 0.12));
   background: var(--dsw-alias-bg-layer-2, #ffffff);
 }
 
+/* Let short panes scroll at the root while preserving usable stage and table sizes. */
+.body {
+  display: flex;
+  flex-direction: column;
+  flex: 1 0 auto;
+  min-width: 0;
+  min-height: 0;
+  gap: 6px;
+}
+
 .headerBlock {
-  display: grid;
-  gap: 8px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+}
+
+.headerBlock > .headerTitleRow {
+  justify-content: flex-start;
+}
+
+.headerBlock > .muted {
+  flex: 1 1 auto;
 }
 
 .headerTitleRow {
@@ -109,8 +140,13 @@
 }
 
 .provenanceDetails {
-  border-top: 1px dashed var(--dsw-alias-border-l2, rgba(23, 33, 43, 0.14));
-  padding-top: 8px;
+  margin-left: auto;
+}
+
+.provenanceDetails[open] {
+  flex-basis: 100%;
+  max-height: 12rem;
+  overflow: auto;
 }
 
 .provenanceSummary {
@@ -224,9 +260,8 @@
 .mapStageWrap {
   position: relative;
   width: 100%;
-  min-height: 340px;
-  height: clamp(340px, 44vh, 520px);
-  resize: vertical;
+  flex: 1 0 180px;
+  min-height: 0;
   overflow: hidden;
   border-radius: 8px;
   border: 1px solid var(--dsw-alias-border-l2, rgba(23, 33, 43, 0.16));
@@ -305,6 +340,7 @@
 
 /* Swipe Comparison Divider */
 .swipeDivider {
+  touch-action: none;
   position: absolute;
   top: 0;
   bottom: 0;
@@ -338,12 +374,15 @@
 
 .sideBySideGrid {
   display: grid;
+  flex: 1 0 210px;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
 }
 
 .sideBySidePanel {
-  display: grid;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
   gap: 4px;
 }
 
@@ -356,16 +395,24 @@
 
 /* Layer Stack & Legend */
 .layerList {
-  display: grid;
-  gap: 6px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  max-height: 9rem;
+  overflow: auto;
+}
+
+.layerList > .controlRow {
+  flex: 1 1 280px;
 }
 
 .layerItem {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
-  padding: 6px 8px;
+  gap: 6px;
+  padding: 3px 6px;
   border-radius: 7px;
   border: 1px solid var(--dsw-alias-border-l1, rgba(23, 33, 43, 0.1));
   background: var(--dsw-alias-bg-layer-1, #f7f9fb);
@@ -390,7 +437,7 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 10px;
-  padding: 6px 8px;
+  padding: 3px 6px;
   border-radius: 6px;
   background: var(--dsw-alias-bg-layer-1, #f7f9fb);
   font-size: 11px;
@@ -407,18 +454,29 @@
 .rasterStage {
   position: relative;
   width: 100%;
-  min-height: 240px;
+  flex: 1 0 160px;
+  min-height: 0;
+  display: grid;
+  place-items: center;
+  container-type: size;
   border-radius: 8px;
   overflow: hidden;
   border: 1px solid var(--dsw-alias-border-l2, rgba(23, 33, 43, 0.15));
-  background: repeating-conic-gradient(#dfe6ec 0% 25%, #f4f7fa 0% 50%) 50% / 16px 16px;
+  background: var(--dsw-alias-bg-layer-1, #eef3f7);
+}
+
+/* The swipe coordinates and clip path share the fitted image bounds. */
+.rasterFit {
+  position: relative;
+  height: 100cqh;
+  max-width: 100cqw;
+  overflow: hidden;
 }
 
 .rasterImg {
   display: block;
   width: 100%;
-  height: auto;
-  max-height: 460px;
+  height: 100%;
   object-fit: contain;
 }
 
@@ -440,9 +498,15 @@
 }
 
 /* Attribute Table */
+.attributes {
+  flex: 0 0 18cqh;
+  min-height: 145px;
+}
+
 .tableWrap {
+  flex: 1;
+  min-height: 0;
   overflow: auto;
-  max-height: 300px;
   border-radius: 8px;
   border: 1px solid var(--dsw-alias-border-l2, rgba(23, 33, 43, 0.12));
 }
@@ -488,11 +552,25 @@
 }
 
 .featureCard {
-  padding: 10px;
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 3px 8px;
   border-radius: 8px;
   border: 1px solid rgba(217, 119, 6, 0.42);
   background: rgba(254, 243, 199, 0.32);
   font-size: 12px;
+}
+
+.featureCard details {
+  flex: 1;
+  max-height: 9rem;
+  overflow: auto;
+}
+
+.featureCard summary {
+  line-height: 26px;
+  cursor: pointer;
 }
 
 .featureGrid {
@@ -544,8 +622,10 @@
 /* 3D Sandboxed Viewer */
 .sandboxFrame {
   width: 100%;
-  min-height: 440px;
-  height: clamp(440px, 56vh, 620px);
+  display: block;
+  flex: 1 0 220px;
+  min-height: 0;
+  height: 100%;
   border: 1px solid var(--dsw-alias-border-l2, rgba(23, 33, 43, 0.16));
   border-radius: 8px;
   background: #111c27;

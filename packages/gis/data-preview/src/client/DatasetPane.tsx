@@ -87,7 +87,7 @@ export function DatasetPane({ sessionId, path, signal, inspect, t }: DatasetProp
   }, [sessionId, path, signal, inspect, refreshNonce])
 
   return (
-    <div data-testid="gis-dataset-view" style={{ display: 'grid', gap: 12 }}>
+    <div data-testid="gis-dataset-view" className={css.body}>
       {!metadata && <p role="status" className={css.muted}>{t('loading')}</p>}
       {metadata?.ok && metadata.value.kind === 'metadata' && (
         <DatasetWorkbench
@@ -579,7 +579,7 @@ function DatasetWorkbench({
       {/* VECTOR WORKBENCH */}
       {isVector && selectedLayer && (
         <>
-          <section className={css.card} aria-label={t('mapSample')}>
+          <section className={`${css.card} ${css.body}`} aria-label={t('mapSample')}>
             <div className={css.headerTitleRow}>
               <div className={css.controlRow}>
                 <label className={css.fieldLabel}>
@@ -608,6 +608,7 @@ function DatasetWorkbench({
                 )}
               </div>
 
+              {fidNotice && <div className={css.notice} data-testid="gis-fid-status">{fidNotice}</div>}
               {orderedMapLayers.length >= 2 && (
                 <div className={css.controlRow} role="group" aria-label={t('compareMode')}>
                   {(['overlay', 'swipe', 'side-by-side'] as CompareMode[]).map(mode => (
@@ -631,7 +632,6 @@ function DatasetWorkbench({
                 <span>{errorMessage(viewportError, t)} ({viewportError})</span>
               </div>
             )}
-            {fidNotice && <div className={css.notice} data-testid="gis-fid-status">{fidNotice}</div>}
 
             <MapView
               crs={viewport?.crs || selectedLayer.crs}
@@ -741,9 +741,10 @@ function DatasetWorkbench({
           </section>
 
           {/* DECOUPLED PAGINATED ATTRIBUTE TABLE */}
-          <section className={css.card} aria-label={t('rows')}>
+          <section className={`${css.card} ${css.attributes}`} aria-label={t('rows')}>
             <div className={css.headerTitleRow}>
               <strong>{t('rows')}</strong>
+              <span className={css.muted}>{t('fullLayerOrder')}</span>
               <div className={css.controlRow}>
                 <span data-testid="gis-attribute-page" className={css.muted}>
                   {t('page')} {fmtNum(shownPage)}{shownRange && <> · {t('recordsShown')} {shownRange}</>}
@@ -768,7 +769,6 @@ function DatasetWorkbench({
                 </button>
               </div>
             </div>
-            <div className={css.muted}>{t('fullLayerOrder')}</div>
             {attributesLoading && <span role="status" className={css.muted}>{t('loading')}</span>}
             {attributesError && (
               <div className={css.alert} role="alert">
@@ -822,7 +822,7 @@ function DatasetWorkbench({
 
       {/* RASTER STUDIO WORKBENCH */}
       {isRaster && metadata.raster && (
-        <section className={css.card} aria-label={t('raster')} data-testid="gis-raster-studio">
+        <section className={`${css.card} ${css.body}`} aria-label={t('raster')} data-testid="gis-raster-studio">
           <div className={css.controlRow}>
             {maxBands >= 3 && (
               <label className={css.fieldLabel}>
@@ -1005,52 +1005,55 @@ function DatasetWorkbench({
                   </div>
                 </div>
               ) : (
-                <div
-                  ref={rasterStageRef}
-                  className={css.rasterStage}
-                  data-testid="gis-raster-stage"
-                  onPointerMove={(e) => {
-                    if (!rasterSwipeDragging.current || !rasterStageRef.current) return
-                    const rect = rasterStageRef.current.getBoundingClientRect()
-                    if (rect.width > 0) setSwipePos(Math.max(5, Math.min(95, Math.round(((e.clientX - rect.left) / rect.width) * 100))))
-                  }}
-                  onPointerUp={() => { rasterSwipeDragging.current = false }}
-                  onPointerCancel={() => { rasterSwipeDragging.current = false }}
-                >
-                  <img data-testid="gis-band-preview" src={raster.image} alt={t('alt')} className={css.rasterImg} />
-                  {compareRaster && (
-                    <>
-                      <img
-                        data-testid="gis-compare-raster-preview"
-                        src={compareRaster.view.image}
-                        alt={t('alt')}
-                        className={css.rasterOverlayImg}
-                        style={{ clipPath: `inset(0 0 0 ${swipePos}%)` }}
-                      />
-                      <div
-                        className={css.swipeDivider}
-                        data-testid="gis-swipe-divider"
-                        role="slider"
-                        tabIndex={0}
-                        aria-label={t('swipePosition')}
-                        aria-valuemin={5}
-                        aria-valuemax={95}
-                        aria-valuenow={swipePos}
-                        style={{ left: `${swipePos}%` }}
-                        onPointerDown={(e) => {
-                          e.stopPropagation()
-                          rasterSwipeDragging.current = true
-                          e.currentTarget.setPointerCapture(e.pointerId)
-                        }}
-                        onKeyDown={(e) => {
-                          if (e.key === 'ArrowLeft') setSwipePos(p => Math.max(5, p - 5))
-                          if (e.key === 'ArrowRight') setSwipePos(p => Math.min(95, p + 5))
-                        }}
-                      >
-                        <div className={css.swipeHandle}>↔</div>
-                      </div>
-                    </>
-                  )}
+                <div className={css.rasterStage}>
+                  <div
+                    ref={rasterStageRef}
+                    className={css.rasterFit}
+                    style={{ aspectRatio: `${raster.sampledWidth} / ${raster.sampledHeight}` }}
+                    data-testid="gis-raster-stage"
+                    onPointerMove={(e) => {
+                      if (!rasterSwipeDragging.current || !rasterStageRef.current) return
+                      const rect = rasterStageRef.current.getBoundingClientRect()
+                      if (rect.width > 0) setSwipePos(Math.max(5, Math.min(95, Math.round(((e.clientX - rect.left) / rect.width) * 100))))
+                    }}
+                    onPointerUp={() => { rasterSwipeDragging.current = false }}
+                    onPointerCancel={() => { rasterSwipeDragging.current = false }}
+                  >
+                    <img data-testid="gis-band-preview" src={raster.image} alt={t('alt')} className={css.rasterImg} />
+                    {compareRaster && (
+                      <>
+                        <img
+                          data-testid="gis-compare-raster-preview"
+                          src={compareRaster.view.image}
+                          alt={t('alt')}
+                          className={css.rasterOverlayImg}
+                          style={{ clipPath: `inset(0 0 0 ${swipePos}%)` }}
+                        />
+                        <div
+                          className={css.swipeDivider}
+                          data-testid="gis-swipe-divider"
+                          role="slider"
+                          tabIndex={0}
+                          aria-label={t('swipePosition')}
+                          aria-valuemin={5}
+                          aria-valuemax={95}
+                          aria-valuenow={swipePos}
+                          style={{ left: `${swipePos}%` }}
+                          onPointerDown={(e) => {
+                            e.stopPropagation()
+                            rasterSwipeDragging.current = true
+                            e.currentTarget.setPointerCapture(e.pointerId)
+                          }}
+                          onKeyDown={(e) => {
+                            if (e.key === 'ArrowLeft') setSwipePos(p => Math.max(5, p - 5))
+                            if (e.key === 'ArrowRight') setSwipePos(p => Math.min(95, p + 5))
+                          }}
+                        >
+                          <div className={css.swipeHandle}>↔</div>
+                        </div>
+                      </>
+                    )}
+                  </div>
                 </div>
               )}
 

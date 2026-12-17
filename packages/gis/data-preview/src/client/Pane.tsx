@@ -94,7 +94,7 @@ function PreviewPane({
           t={t}
         />
       ) : (
-        <div className={css.card}>
+        <div className={`${css.card} ${css.body}`}>
           {!result && <p role="status" className={css.muted}>{t('loading')}</p>}
           {result && !result.ok && (
             <div className={css.alert} role="alert">
@@ -104,32 +104,36 @@ function PreviewPane({
           )}
           {value && (
             <>
-              <div className={css.headerTitleRow}>
-                <h3 className={css.fileName}>{value.name}</h3>
-                <div className={css.badgeRow}>
-                  <span className={css.badge}>{value.format}{value.dimensions ? ` · ${value.dimensions.join(' × ')}` : ''}</span>
-                  <span className={`${css.badge} ${verified ? css.badgeVerified : css.badgeUnknown}`} data-testid="gis-science-badge">
-                    {verified ? t('scienceVerified') : t('scienceUnknown')}
-                  </span>
+              <div className={css.headerBlock}>
+                <div className={css.headerTitleRow}>
+                  <h3 className={css.fileName}>{value.name}</h3>
+                  <div className={css.badgeRow}>
+                    <span className={css.badge}>{value.format}{value.dimensions ? ` · ${value.dimensions.join(' × ')}` : ''}</span>
+                    <span className={`${css.badge} ${verified ? css.badgeVerified : css.badgeUnknown}`} data-testid="gis-science-badge">
+                      {verified ? t('scienceVerified') : t('scienceUnknown')}
+                    </span>
+                  </div>
                 </div>
+                <details className={css.provenanceDetails}>
+                  <summary className={css.provenanceSummary}>{t('provenanceDrawer')}</summary>
+                  <dl className={css.provenanceGrid}>
+                    <div><dt>{t('session')}</dt><dd>{value.source.sessionId}</dd></div>
+                    <div><dt>{t('call')}</dt><dd>{value.source.callId ?? t('unknown')}</dd></div>
+                    <div><dt>{t('path')}</dt><dd>{value.path}</dd></div>
+                    <div><dt>{t('hash')}</dt><dd>{value.sha256}</dd></div>
+                    <div><dt>{t('qc')}</dt><dd>{value.source.qc ?? t('unknown')}</dd></div>
+                  </dl>
+                </details>
               </div>
-              <img
-                data-testid="gis-thumbnail"
-                src={value.image}
-                alt={t('alt')}
-                onError={() => setResult({ ok: false, code: 'FORMAT' })}
-                className={css.rasterImg}
-              />
-              <details className={css.provenanceDetails}>
-                <summary className={css.provenanceSummary}>{t('provenanceDrawer')}</summary>
-                <dl className={css.provenanceGrid}>
-                  <div><dt>{t('session')}</dt><dd>{value.source.sessionId}</dd></div>
-                  <div><dt>{t('call')}</dt><dd>{value.source.callId ?? t('unknown')}</dd></div>
-                  <div><dt>{t('path')}</dt><dd>{value.path}</dd></div>
-                  <div><dt>{t('hash')}</dt><dd>{value.sha256}</dd></div>
-                  <div><dt>{t('qc')}</dt><dd>{value.source.qc ?? t('unknown')}</dd></div>
-                </dl>
-              </details>
+              <div className={css.rasterStage}>
+                <img
+                  data-testid="gis-thumbnail"
+                  src={value.image}
+                  alt={t('alt')}
+                  onError={() => setResult({ ok: false, code: 'FORMAT' })}
+                  className={css.rasterImg}
+                />
+              </div>
             </>
           )}
         </div>
