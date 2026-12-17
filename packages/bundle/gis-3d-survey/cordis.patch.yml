@@ -120,6 +120,8 @@
             disabled: !!js '!process.env.GIS_3D_DATASETS || !process.env.GIS_3D_FRAMES'
           - id: gis-3d-web
             name: '@deepseek-ai/dsh-gis-3d-web'
+            isolate:
+              gisViewerDelivery: true
             disabled: !!js '!process.env.GIS_3D_WEB_INPUTS'
             config:
               workspaceRoot: !!js process.env.GIS_WORKSPACE_ROOT ?? process.cwd()

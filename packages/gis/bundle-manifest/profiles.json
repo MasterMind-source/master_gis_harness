@@ -512,6 +512,9 @@
     "gis-3d-web": {
       "id": "gis-3d-web",
       "name": "@deepseek-ai/dsh-gis-3d-web",
+      "isolate": {
+        "gisViewerDelivery": true
+      },
       "disabled": {
         "expression": "!process.env.GIS_3D_WEB_INPUTS"
       },
