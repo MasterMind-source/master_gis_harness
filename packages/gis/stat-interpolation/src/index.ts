@@ -6,7 +6,7 @@ import type {} from '@deepseek-ai/dsh-subprocess'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import type { InferArgs, ToolRunContext } from '@deepseek-ai/dsh-tools'
 import z from '@deepseek-ai/schemastery'
-import { parameters } from './schema.ts'
+import { outputSpec, parameters } from './schema.ts'
 import { InterpolationRunner } from './runner.ts'
 export const name = 'dsh-gis-stat-interpolation'
 export const inject = ['tools','subprocess','workspaceFiles','sandboxPolicy']
@@ -32,30 +32,17 @@ export function apply(ctx: Context, config: Config): void {
   ctx.effect(() => {
     const tool = defineTool({
       name: 'spatial.interpolate',
-      description: 'Create an exploratory GDAL gdal_grid:invdistnn Float64 GeoTIFF from a named 2-D point layer. Requires exact projected CRS and declared measurement unit, duplicate/missing-value rules, bounded square grid and explicit IDW settings. Predicts only inside the sample convex hull. Writes prediction.tif and hash/QC, deterministic spatial-block CV, and limitations receipts into a new Session directory. Does not certify scientific or regulatory use.',
+      description: 'Create an exploratory GDAL gdal_grid:invdistnn Float64 GeoTIFF from a projected 2-D point layer. '
+        + 'Predicts inside the sample convex hull. Writes prediction.tif, validation.json and QC files. '
+        + 'Report cv.metrics and cv.per_fold in cv.unit. Bias is prediction minus observation. '
+        + 'RMSE, MAE and bias use predicted holdouts only, with null errors for empty predictions. '
+        + 'Coverage is predicted_count / test_count. Grid counts are validCells / totalCells. No scientific certification.',
       parameters,
-      output: { schema: { type:'object', additionalProperties:false, properties: {
-        status:{ type:'string',const:'exploratory',required:true }, backend:{ type:'string',const:'gdal_grid:invdistnn',required:true }, backendVersion:{ type:'string',required:true }, runId:{ type:'string',required:true },
-        prediction:{ type:'string',required:true }, summary:{ type:'string',required:true }, validation:{ type:'string',required:true }, manifest:{ type:'string',required:true },
-        manifestSha256:{ type:'string',required:true }, sourceSha256:{ type:'string',required:true }, validCells:{ type:'integer',required:true }, coverage:{ type:'number',required:true },
-      } }, render: (_args, value) => [{ type: 'text' as const, text: JSON.stringify(value) }] },
+      output: outputSpec,
       async execute(args: InferArgs<typeof parameters>, exec: ToolRunContext) {
         if (Object.keys(args).length !== Object.keys(parameters).length || Object.keys(args).some(key => !(key in parameters)))
           throw Object.assign(new Error('INTERPOLATION_CONTRACT: Unsupported request property'), { code: 'CONTRACT' })
-        return runner.execute(args as Record<string, unknown>, exec) as Promise<{
-          status: 'exploratory'
-          backend: 'gdal_grid:invdistnn'
-          backendVersion: string
-          runId: string
-          prediction: string
-          summary: string
-          validation: string
-          manifest: string
-          manifestSha256: string
-          sourceSha256: string
-          validCells: number
-          coverage: number
-        }>
+        return runner.execute(args as Record<string, unknown>, exec)
       },
     })
     const unregister = ctx.tools.register(tool)

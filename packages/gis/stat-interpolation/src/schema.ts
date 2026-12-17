@@ -51,10 +51,48 @@ export const parameters: ParameterSchemaSpec = {
     seed: { ...integer, required: true, description: 'Unsigned 32-bit block assignment seed.' },
   }), required: true, description: 'Fixed grid-origin block assignment. Insufficient or zero-coverage designs fail.' },
 }
-export const receiptSchema = ({ type:'object' as const,additionalProperties:false,properties:{ status: { type: 'string', const: 'exploratory', required:true }, backend: { type: 'string', const: 'gdal_grid:invdistnn', required:true }, backendVersion: { ...text, required:true }, runId:{ ...text,required:true }, prediction:{ ...text,required:true }, summary:{ ...text,required:true }, validation:{ ...text,required:true }, manifest:{ ...text,required:true }, manifestSha256:{ ...text,required:true }, sourceSha256:{ ...text,required:true }, validCells:{ ...integer,required:true }, coverage:{ ...number,required:true } } })
+const count = { ...integer, required: true } as const
+const scalar = { ...number, required: true } as const
+const labelField = { ...text, required: true } as const
+const nullableError = { oneOf: [number, { type: 'null' }], required: true } as const
+const holdouts = {
+  test_count: count, predicted_count: count, unpredicted_count: count, coverage: scalar,
+} as const
+const fold = {
+  type: 'object', additionalProperties: false,
+  properties: {
+    fold_id: count, train_count: count, ...holdouts,
+    bias: nullableError, mae: nullableError, rmse: nullableError,
+  },
+} as const
+/** Compact spatial-block validation. Errors use predicted holdouts only. */
+export const receiptSchema = {
+  type: 'object', additionalProperties: false,
+  properties: {
+    status: { type: 'string', const: 'exploratory', required: true },
+    backend: { type: 'string', const: 'gdal_grid:invdistnn', required: true },
+    backendVersion: labelField, runId: labelField, prediction: labelField, summary: labelField,
+    validation: labelField, manifest: labelField, manifestSha256: labelField, sourceSha256: labelField,
+    validCells: count, totalCells: count, coverage: scalar,
+    cv: {
+      type: 'object', additionalProperties: false, required: true,
+      properties: {
+        scheme: { type: 'string', const: 'spatial_block', required: true }, folds: count, unit: labelField,
+        metrics: {
+          type: 'object', additionalProperties: false, required: true,
+          properties: { ...holdouts, bias: scalar, mae: scalar, rmse: scalar },
+        },
+        per_fold: { type: 'array', items: fold, required: true },
+      },
+    },
+  },
+} as const
+/** Validated worker result, also serialized into the Session. */
+export type Receipt = InferValue<typeof receiptSchema>
+/** Shared native output definition and lossless Session rendering. */
 export const outputSpec = {
   schema: receiptSchema,
-  render: (_args: unknown, value: InferValue<typeof receiptSchema>) => [{ type: 'text' as const, text: JSON.stringify(value) }],
+  render: (_args: unknown, value: Receipt) => [{ type: 'text' as const, text: JSON.stringify(value) }],
 }
 export function validateRequest(value: Record<string, unknown>, maxCells: number): Request {
   function fail(): never { throw Object.assign(new Error('INTERPOLATION_PARAMETER: Unsupported or out-of-range request'), { code: 'PARAMETER' }) }

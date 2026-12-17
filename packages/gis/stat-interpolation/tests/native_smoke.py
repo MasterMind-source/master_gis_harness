@@ -88,6 +88,15 @@ class NativeSmokeTest(unittest.TestCase):
             self.assertEqual((dataset.RasterXSize, dataset.RasterYSize), (4, 4))
             self.assertEqual(dataset.GetGeoTransform(), (0, 1, 0, 4, 0, -1))
             self.assertGreater(receipt["validCells"], 0)
+            self.assertEqual(receipt["totalCells"], dataset.RasterXSize * dataset.RasterYSize)
+            self.assertEqual(receipt["validCells"], int((dataset.GetRasterBand(1).GetMaskBand().ReadAsArray() != 0).sum()))
+            validation = json.loads((output / "validation.json").read_text(encoding="utf-8"))
+            self.assertEqual(receipt["coverage"], validation["metrics"]["coverage"])
+            self.assertEqual(validation["metrics"]["test_count"], 9)
+            for fold in validation["per_fold"]:
+                del fold["blocks"]
+            self.assertEqual(receipt["cv"], {key: validation[key] for key in
+                                           ("scheme", "unit", "folds", "metrics", "per_fold")})
             manifest = json.loads((output / "run-manifest.json").read_text(encoding="utf-8"))
             self.assertEqual(manifest["plugin_version"], "0.2.2-rc.1")
             self.assertEqual(manifest["qc"]["raster_readback"], "PASS")

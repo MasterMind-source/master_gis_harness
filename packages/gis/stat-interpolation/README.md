@@ -1,5 +1,7 @@
 # GIS point-observation interpolation
 
+English | [中文](README.zh.md)
+
 `spatial.interpolate` is the only Tool owned by this package. It runs the fixed `gdal_grid:invdistnn` IDW algorithm on a named 2-D GeoPackage point layer and writes a new Session-relative output directory with `prediction.tif`, `summary.json`, `validation.json`, and `run-manifest.json`. The result is exploratory, not a scientific, regulatory, or business certification.
 
 Configure `python`, canonical `trustedRoots`, and finite `maxFileBytes`, `maxSamples`, `maxCells`, `maxHullChecks`, `maxOutputBytes`, `memoryBytes`, and `timeoutMs` values on the native plugin entry. GDAL 3.11+, NumPy Python bindings, GEOS, libseccomp, and Linux `renameat2(RENAME_NOREPLACE)` are required. Enable the disabled Cordis bundle entry with the deployment's existing profile and Session sandbox policy; this package adds no Plugin registry or execution service.
@@ -24,7 +26,7 @@ The model sees one `spatial.interpolate` Tool and receives an exploratory receip
 
 #### Token effect
 
-The receipt is bounded; raster pixels and detailed fold values remain in workspace artifacts.
+The receipt exposes pooled errors in `cv.metrics` and 3–20 fold summaries in `cv.per_fold`. Each group reports predicted and unpredicted counts, test count and coverage. Bias (prediction minus observation), MAE and RMSE use only predicted holdouts in `cv.unit`. Folds with no predictions report null errors. Grid support uses `validCells` and `totalCells`. Raster pixels and block assignments stay in the workspace.
 
 #### KV Cache effect
 
