@@ -40,9 +40,11 @@ export function parseReceipt(value: unknown, request: Request, identity: CallIde
   const fail = (): never => { throw failure('CONTRACT', 'Invalid compliance receipt') }
   if (validateJsonSchemaValue(outputSchema, value, '').length) fail()
   const receipt = value as Receipt
-  const match = (entry: Receipt['inputs'][number] | undefined, path: string) => entry?.path === path && /^[a-f0-9]{64}$/.test(entry.sha256) && Number.isSafeInteger(entry.sizeBytes) && entry.sizeBytes > 0 && entry.sizeBytes <= config.maxFileBytes
+  const match = (entry: Receipt['inputs'][number] | undefined, path: string, limit = config.maxFileBytes) =>
+    entry?.path === path && /^[a-f0-9]{64}$/.test(entry.sha256)
+      && Number.isSafeInteger(entry.sizeBytes) && entry.sizeBytes > 0 && entry.sizeBytes <= limit
   if (receipt.sessionId !== identity.sessionId || receipt.callId !== identity.callId || receipt.inputs.length !== 3
     || !match(receipt.inputs[0], request.map) || !match(receipt.inputs[1], request.metadata) || !match(receipt.inputs[2], request.rules)
-    || !match(receipt.report, 'compliance-report.json') || new Set(receipt.inputs.map(x => x.path)).size !== 3) fail()
+    || !match(receipt.report, 'compliance-report.json', config.maxOutputBytes) || new Set(receipt.inputs.map(x => x.path)).size !== 3) fail()
   return receipt
 }

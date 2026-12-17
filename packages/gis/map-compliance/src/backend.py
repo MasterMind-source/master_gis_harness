@@ -1,6 +1,6 @@
 """Run bounded technical checks and emit explicit UNKNOWN legal review findings."""
 from contextlib import ExitStack
-import hashlib, json, os, re, resource, struct, sys
+import hashlib, json, math, re, resource, struct, sys, zlib
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from files import Refusal, Snapshot, identity, publish, relative, require, workspace
@@ -9,18 +9,56 @@ TOOL = 'map.compliance_check'
 
 
 def load_json(snapshot, code):
+    def finite(value):
+        number = float(value)
+        require(math.isfinite(number), code, 'Expected a finite JSON number')
+        return number
+
     try:
-        with snapshot.destination.open('r', encoding='utf-8') as stream: return json.load(stream)
+        with snapshot.destination.open('r', encoding='utf-8') as stream:
+            data = json.load(stream, parse_constant=finite, parse_float=finite)
     except (ValueError, RecursionError) as error: raise Refusal(code, 'Expected bounded JSON') from error
+    require(isinstance(data, dict) and type(data.get('schemaVersion')) is int and data['schemaVersion'] == 1,
+            code, 'Expected a JSON object with schemaVersion 1')
+    return data
+
+
+def valid_dimension(value):
+    return type(value) is int and 0 < value <= 10000
 
 
 def png_info(path):
+    # Verify chunk framing and checksums without inflating untrusted image data.
     with path.open('rb') as stream:
-        header = stream.read(24)
-    require(header[:8] == b'\x89PNG\r\n\x1a\n' and header[12:16] == b'IHDR', 'MAP_FORMAT', 'Expected a PNG map')
-    width, height = struct.unpack('>II', header[16:24])
-    require(0 < width <= 10000 and 0 < height <= 10000, 'MAP_FORMAT', 'PNG dimensions are outside the supported range')
-    return width, height
+        def read(size):
+            data = stream.read(size)
+            require(len(data) == size, 'MAP_FORMAT', 'Truncated PNG map')
+            return data
+
+        require(read(8) == b'\x89PNG\r\n\x1a\n', 'MAP_FORMAT', 'Expected a PNG map')
+        dimensions = None
+        has_data = False
+        while True:
+            length, kind = struct.unpack('>I4s', read(8))
+            crc = zlib.crc32(kind)
+            if dimensions is None:
+                require(kind == b'IHDR' and length == 13, 'MAP_FORMAT', 'Expected a PNG header')
+                header = read(length)
+                dimensions = struct.unpack('>II', header[:8])
+                require(all(map(valid_dimension, dimensions)), 'MAP_FORMAT', 'PNG dimensions are outside the supported range')
+                crc = zlib.crc32(header, crc)
+            else:
+                require(kind != b'IHDR', 'MAP_FORMAT', 'Duplicate PNG header')
+                has_data |= kind == b'IDAT' and length > 0
+                remaining = length
+                while remaining:
+                    block = read(min(remaining, 65536))
+                    crc = zlib.crc32(block, crc)
+                    remaining -= len(block)
+            require(crc == int.from_bytes(read(4), 'big'), 'MAP_FORMAT', 'PNG checksum mismatch')
+            if kind == b'IEND':
+                require(has_data and length == 0 and not stream.read(1), 'MAP_FORMAT', 'Invalid PNG image or terminator')
+                return dimensions
 
 
 def check(id, category, result, review, message):
@@ -28,20 +66,20 @@ def check(id, category, result, review, message):
 
 
 def evaluate(metadata, rules, dimensions):
-    require(isinstance(metadata, dict) and isinstance(rules, dict), 'RULESET', 'Metadata and rules must be JSON objects')
-    require(metadata.get('schemaVersion') == 1, 'METADATA', 'Unsupported metadata schema version')
-    require(rules.get('schemaVersion') == 1 and isinstance(rules.get('ruleSetId'), str) and rules.get('ruleSetId'), 'RULESET', 'Rules must declare schemaVersion and ruleSetId')
+    require(isinstance(rules.get('ruleSetId'), str) and rules['ruleSetId'].strip(), 'RULESET', 'Rules must declare ruleSetId')
     require(isinstance(rules.get('rules'), list) and 1 <= len(rules['rules']) <= 64, 'RULESET', 'Rules must be a bounded array')
     findings = []
     for rule in rules['rules']:
-        require(isinstance(rule, dict) and isinstance(rule.get('id'), str) and isinstance(rule.get('category'), str) and isinstance(rule.get('type'), str), 'RULESET', 'Each rule needs id, category and type')
+        require(isinstance(rule, dict) and all(isinstance(rule.get(key), str) and rule[key].strip() for key in ('id', 'category', 'type')), 'RULESET', 'Each rule needs id, category and type')
         rid, category, kind = rule['id'], rule['category'], rule['type']
         if category.lower() == 'legal':
             findings.append(check(rid, 'legal', 'UNKNOWN', True, 'Legal or jurisdictional rule requires expert review'))
             continue
         require(category.lower() == 'technical', 'RULESET', 'Rule category must be technical or legal')
         if kind == 'png_dimensions':
-            expected = rule.get('expected'); require(isinstance(expected, dict) and type(expected.get('width')) is int and type(expected.get('height')) is int, 'RULESET', 'png_dimensions requires integer expected width and height')
+            expected = rule.get('expected')
+            require(isinstance(expected, dict) and all(valid_dimension(expected.get(k)) for k in ('width', 'height')),
+                    'RULESET', 'png_dimensions requires integer width and height from 1 to 10000')
             ok = dimensions == (expected['width'], expected['height'])
             findings.append(check(rid, 'technical', 'PASS' if ok else 'FAIL', False, 'PNG dimensions match the rule' if ok else 'PNG dimensions do not match the rule'))
         elif kind == 'metadata_required':
@@ -65,6 +103,7 @@ def execute(job, temp):
     with ExitStack() as stack:
         root = workspace(job['root'], job['trustedRoots'], stack)
         map_path, metadata_path, rules_path = relative(args['map'], '.png'), relative(args['metadata'], '.json'), relative(args['rules'], '.json')
+        require(metadata_path != rules_path, 'INPUT', 'Supply distinct metadata and rule files')
         map_snapshot = Snapshot(root, map_path, temp / 'map.png', limits['maxFileBytes'])
         metadata_snapshot = Snapshot(root, metadata_path, temp / 'metadata.json', limits['maxFileBytes'])
         rules_snapshot = Snapshot(root, rules_path, temp / 'rules.json', limits['maxFileBytes'])
