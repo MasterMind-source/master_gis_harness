@@ -2,120 +2,85 @@
 
 [English](README.md) | 中文
 
-[快速开始](#run) · [选择配置](#choose-a-profile) · [实战展示](#live-showcase) · [V5 实测](#validation) · [架构](#why-this-architecture) · [验证边界](#verification-status-and-boundaries) · [仓库目录](#repository-layout) · [许可证](#license)
+**在一个本地 GIS 工作台里，由 AI（人工智能）智能体调度专业工具，你可以逐项核验成果。**
 
-**Master GIS Harness** 是面向 GIS、遥感与测绘的开源工作台。智能体调用本地工具完成分析，你可以在离线二维地图或三维地形上查看结果，并用 SHA-256 收据核对产物文件。
+[![MIT License](https://img.shields.io/badge/license-MIT-17695c)](LICENSE) [![Node.js ≥ 24.9](https://img.shields.io/badge/Node.js-%E2%89%A524.9-17695c)](package.json) [![108 GIS plugins](https://img.shields.io/badge/GIS_plugins-108-21618c)](#why-this-architecture) [![5 task profiles](https://img.shields.io/badge/task_profiles-5-21618c)](#choose-a-profile) [![Offline packs](https://img.shields.io/badge/.dspack-v3_offline-21618c)](#packs) [![Real API verified](https://img.shields.io/badge/real_API-verified_runs-17695c)](#validation)
 
-把大量脚本贴进提示词会挤占模型上下文，却无法保证数据正确。缓冲距离的单位可能悄然从米变成度，外观合理的地图也可能来自未经核验的文件。权限过大的脚本还可能读取宿主机文件。
+[项目初衷](#why) · [架构](#why-this-architecture) · [任务配置](#choose-a-profile) · [快速开始](#run) · [实战展示](#live-showcase) · [实测结果](#validation) · [参与贡献](#contribute) · [许可证](#license)
 
-**5 套任务配置**（Profile）从 **108 项规范 GIS 插件**和 **22 份轻量 `SKILL.md` 作业指南**中按需选用工具与流程。`.dspack` v3 整合包支持离线复装。工作台会拒绝叠加坐标参考系（CRS）未知的图层。[V5 实测](#validation) 同时使用 `bwrap` 隔离进程、用 `fs-sandbox` 限制读取范围。
+> **[安全说明](SAFETY.zh.md)** · 本项目处于实验阶段，可以执行命令。请使用可丢弃的环境和数据副本。常规启动不会启用基准测试专用的沙箱与请求账本。使用托管模型可能会发送任务数据并产生费用。
 
-> **[安全说明](SAFETY.zh.md)** · 本项目处于实验阶段，可以执行命令。请使用可丢弃的环境和数据副本。常规启动不会自动启用 V5 实测的隔离环境或逐请求账本。
+<a id="why"></a>
 
-<a id="live-showcase"></a>
+## 为什么做 Master GIS Harness？
 
-## 实战展示
+哪些地铁出入口距洪泛区不超过 50 米？回答这个问题要先核对单位，再逐点生成缓冲区、关联面要素，还要能从地图上的标记查回原始记录。桌面项目、命令行、Python 笔记本和云服务各有自己的数据约定。来回切换时，很容易遗漏坐标系，或拿错文件版本。
 
-这五张 **2112×1550** 截图均来自第二轮（Wave 2）同一构建版本（`ge613e09ae0`）。每场回答结束后，Playwright 在原工作台上操作并截图。图中保留了模型报错，也展示了操作人员可以核对的结果。
+Master GIS Harness 把分散的工具接入同一个智能体会话。插件用带类型的接口约定各引擎接受的输入，轻量的 `SKILL.md` 作业指南说明操作顺序。本地计算可在沙箱中运行，SHA-256 收据让你核对具体调用生成了哪个文件。
 
-### 第 1 场 · 地图选中了哪个地铁出入口？
+| 工作环节 | 传统分散式 GIS | Master GIS Harness |
+|---|---|---|
+| 规划 | 逐个查找工具命令和参数 | 查询当前任务配置可用的操作 |
+| 计算 | 手动传递路径、单位与掩膜 | 计算前核对坐标参考系（CRS）、单位与输入授权 |
+| 复核 | 对照截图寻找对应的导出文件 | 联动定位地图要素和属性行，再核对输出摘要 |
 
-![洪泛图层与属性表同步选中 Canal St 的 28 号要素](docs/assets/showcase/01-nyc-flood-core.png)
+<a id="why-this-architecture"></a>
 
-地图与属性表都选中了 Canal St 的 28 号要素（`source_fid` 为 381）。恢复会话通过了文件核验，回答因 `MALFORMED_RESPONSE` 中止。
+## 整体架构与计算引擎
 
-地铁出入口来自 MTA（2024）。洪泛区来自 NYC DOT / NYC Open Data，采用 FEMA 2015 Preliminary FIRM，仅供初步筛查，不作担保。归档图层未单列展示许可。本图无法判定具体房产的洪水风险。
+从提出问题到检查成果，工作流经过五层。任务配置决定智能体能看到哪些工具，各适配器负责检查引擎可以处理哪些输入。
 
-### 第 7 场 · 哪些地方坡度变化明显？
+```mermaid
+flowchart TD
+  A["1 · DSH + Cordis"] --> B["2 · Task profile + skills"]
+  B --> C["3 · Typed GIS adapters"]
+  C --> D["4 · Input checks + execution policy"]
+  D --> E["Local engines"]
+  D --> F["Approved connectors"]
+  E --> G["Files + SHA-256 receipts"]
+  F --> G
+  G --> H["5 · Offline map, raster and 3D views"]
+  P[".dspack v3"] -.-> B
+```
 
-![罗利坡度图采用第 2 至 98 百分位拉伸，旁边显示 32 组直方图](docs/assets/showcase/02-raleigh-slope.png)
+1. **智能体与宿主。** DeepSeek Harness（DSH）通过 Cordis 加载插件。`gis_discover_capabilities` 列出可用操作，`agent/pre-step` 在每一步前提供上下文。
+2. **任务配置与技能。** [配置编译器](packages/gis/bundle-manifest/compile.mjs)从 108 项规范 GIS 插件与 22 份作业指南中选配出五套方案，每套向模型开放的技能不超过十项。
+3. **引擎适配器。** 插件将带类型的参数转换为桌面、命令行或 Python 操作。部分专业插件需要单独的运行环境或已授权的数据集。
+4. **隔离与收据。** 工作进程检查 CRS、资源限额和允许清单。MCP 客户端检查连接器参数定义与访问策略。V5 使用 `bwrap` 和 `fs-sandbox` 限制进程与文件读取范围。收据把输出哈希与调用关联起来。
+5. **工作台与分发。** 离线查看地图、栅格对比和沙箱中的 WebGL2 场景，通过 `.dspack` v3 包离线复装任务配置。实时云端操作仍需联网。
 
-拉伸让局部坡度变化更醒目。独立校验程序用 3×3 Horn 算子分别复算坡度和坡向。第 7、9、11 场共用 USGS 3DEP 公有领域数据中的罗利 224×224 高程网格。美国本土（CONUS）服务规范注明 NAVD88 高程、单位为米。GeoTIFF 文件头缺少垂直 CRS 和波段单位标签。
+### 能力与引擎集成矩阵
 
-### 第 5 场 · 两期湖区影像有何差异？
-
-![卷帘对比福尔斯湖两期 NDWI 栅格，旁边显示直方图](docs/assets/showcase/03-sentinel2-ndwi-swipe.png)
-
-图中使用经处理的 Copernicus Sentinel-2 数据（2024）。两期共有 63,969 个有效像元。McFeeters 归一化差异水体指数（NDWI）、面积加权统计和卷帘均通过核验。回答因 `max-tokens` 截断。单凭指数差异无法认定水域面积发生了变化。
-
-### 第 11 场 · 查看器能在网格上定位选点吗？
-
-![罗利离线地形网格、已核验的收据和选点 XYZ 坐标](docs/assets/showcase/04-3dep-3d-sandbox.png)
-
-第 10 场生成 GLB，第 11 场按其确切 SHA-256 单独授权。WebGL2 查看器核验收据后离线渲染。独立核验确认选点落在 Z 轴向上的网格上。
-
-### 第 9 场 · 交付检查覆盖了什么？
-
-![罗利高程专题图带图例、比例尺和指北针，左侧列出交付步骤](docs/assets/showcase/05-raleigh-map-delivery.png)
-
-导出后预览持续可见。校验程序重新打开 PNG 和 ZIP。技术合规 **PASS** 仅覆盖受测规则，法律状态与科学有效性仍为 **UNKNOWN**。
-
-<a id="validation"></a>
-
-## V5 真实 API 实测
-
-2026-12-17，第一轮（Wave 1）在未修改的基线版本（`ga9b2bff635`）执行 **17+1-3-5-0** 方案。17 场使用原厂配置（14 场 `A`，3 场 `A*` 按声明授权），1 场最小扩展（`B`，仅第 10 场增加 `surfaces`），覆盖 3 组公开数据、5 张全新实拍图，合成业务数据为零。全程保留原厂护栏上限。
-
-18 个计分场次中，**17 场实际向 `deepseek-flash` 提交请求**。第 11 场在提交前因查看器注册失败而受阻。第 15 场使用两个会话，主样本合计提交 18 个会话。第 2、17 场首次中断，重启结果未补入基线成绩。
-
-<a id="scorecard"></a>
-
-### 哪些检查通过了？
-
-冻结的独立校验程序（Oracle）检查文件、计算结果或预期拒绝。端到端通过还要求回答正确完整，并通过适用的收据与界面检查。人工交互不计作模型能力。
-
-| 检查 | 第一轮全部 18 场 | 第一轮同一组 9 场 | 第二轮同一组 9 场 |
-|---|---:|---:|---:|
-| 冻结 Oracle | 12/18 | 6/9 | 首次付费 7/9，归档 8/9 |
-| 端到端 | 6/18 | 2/9 | 6/9 |
-
-第二轮在 `ge613e09ae0` 复测第 1、2、3、5、7、9、10、11、14 场。第 2、7、9、10、11、14 场端到端通过。第 1 场首次中断未导出会话，恢复后增加一次 Oracle 通过记录。第 1、5 场均未完成回答。
-
-**第 3 场仍为 BLOCKED。** 两次输出均为 `HASH_MATCH`，230 个要素与 PROJ 复算结果的最大误差均为 0 m。冻结 Oracle 第 1207 行选取最后一次目录发现结果，两次分别指向输出目录和工作区根目录。输入核验仍未获准或不可用，两次均未计为通过。
-
-### 集中修复解决了什么问题？
-
-归因分为计划或夹具错误（6 项）、宿主环境缺口（10 项）、预期拒绝（8 项）和产品缺陷（7 项）。一个 D00 批次处理 6 个 P1 根因，其中 5 个通过针对性核验。另有 1 个 P2 面积精度问题未纳入本批次。
-
-| 插件 | 核验内容 |
-|---|---|
-| `gis-vector-spatial-join`、GIS 证据查询插件 | 保留交付所需的生产者标识，核验 `vector.reproject` 记录的输出路径。第 3 场仍未关闭。 |
-| `gis-stat-interpolation` | 向模型返回 IDW 分折与汇总误差。 |
-| `gis-3d-web`、`gis-bundle-manifest`、`gis-data-preview` | 正确处理网格轴向，隔离查看器服务，保持静态预览可见。 |
-
-增量 Gate 0 未新增失败命令或严格重复代码。全仓 Gate 0 仍为 **RED**，其中插件 README 新增 4 条换行诊断。
-
-### 护栏、耗时和费用
-
-第 15 场只计一次。正向分页通过 **1/1**，预期拒绝单独计分，通过 **5/5**，覆盖过期或越界分页、超限高程网格、缺失 CRS、截断 PNG 和沙箱越界读取。
-
-第 16–18 场在独立空工作区重复纽约任务。归档样本含第 17 场重启，从代理启动到关闭分别耗时 **209.21、366.61、158.44 秒**（均值 244.75 秒，样本标准差 108.54 秒，极差 208.18 秒）。首次请求的上游 SSE 首事件分别用时 372、410、621 毫秒，事件可能早于正文。仅采样 CLI 进程的常驻内存（RSS），每 5 秒及启停时采样，峰值为 361,300–365,056 KiB。服务端缓存不受控，三次观测仅作描述。
-
-真实 Cordis Loader 第一轮注册通过 6/7 组配置，修复查看器后第二轮通过 **7/7**。Bash、Python、原生文件访问和 GIS 后端四通道隔离通过 **28/28**。仅外置代理持有密钥，证据扫描发现 **0 处凭据匹配**。
-
-两轮期间账户余额从 **¥83.93 → ¥81.27**。519 次请求中，515 次已结算，按峰值费率估算为 ¥5.608123。另有 4 笔未结预留合计 ¥6.304296。账户变动包含阶段间活动，无法据此单独确定基准实际扣款。
+| 领域 | 操作与底层引擎 | 任务配置或额外部署 |
+|---|---|---|
+| 矢量与空间分析 | GDAL/OGR、PROJ 处理数据转换，QGIS/PyQGIS 生成缓冲区并做[空间连接](packages/gis/spatial-join/README.zh.md) | `gis-core` |
+| 多光谱遥感 | GDAL、NumPy 处理掩膜反射率、[McFeeters NDWI](packages/gis/rs-spectral/) 和分区统计 | `gis-remote-sensing`，须授权影像 |
+| 地形与水文 | GDAL Horn 坡度、NumPy/SciPy 数值分析、GRASS GIS 与 PySheds 汇流和流域分析 | `gis-terrain-hydro`，按需启用水文工具 |
+| 专题制图与合规 | PyQGIS 排版、PNG 检查、ZIP 交付前规则核验 | `gis-core` 或 `gis-terrain-hydro` |
+| 三维、点云与测绘 | WebGL2 网格拾取、[PDAL](packages/gis/ext-pdal/README.zh.md) LAS 统计、[GNU Gama](packages/gis/survey-adjustment/) 水准平差 | `gis-3d-survey` 处理网格，PDAL 与 Gama 单独配置 |
+| 桌面与云连接器 | QGIS Processing、经 MCP 连接的 QGIS Desktop、Google Earth Engine（GEE）和 OGC Processes | `gis-dev-authoring` 提供接入指南，连接器单独启用 |
 
 <a id="choose-a-profile"></a>
 
 ## 选择任务配置
 
-处理矢量数据可以从 `gis-core` 开始。每套[任务配置](packages/gis/bundle-manifest/profiles.json)分别选择插件，向模型开放的技能不超过 10 项。在无图形界面的主机上，启动时追加 `--no-open`。
+<a id="packs"></a>
 
-| Profile | 任务 | 源码启动命令 | 典型产物 |
-|---|---|---|---|
-| `gis-core` | 矢量重投影、缓冲、空间连接、拓扑修复 | `pnpm dsh --profile gis-core` | GeoPackage 与地图联动选中 |
-| `gis-terrain-hydro` | 地形、淹没与流域分析 | `pnpm dsh --profile gis-terrain-hydro` | 坡度和水深 GeoTIFF、专题图 |
-| `gis-remote-sensing` | 多光谱影像对比 | `pnpm dsh --profile gis-remote-sensing` | NDVI、变化分类图与卷帘视图 |
-| `gis-3d-survey` | 地形转换与三维检查 | `pnpm dsh --profile gis-3d-survey` | GLB、地理定位收据与离线查看器 |
-| `gis-dev-authoring` | 编写插件、技能与整合包 | `pnpm dsh --profile gis-dev-authoring` | 插件清单、`SKILL.md` 和打包配置 |
+根据输入选择[任务配置](packages/gis/bundle-manifest/profiles.json)。[离线分发](scripts/gis-pack/business.py)提供四个独立的 `.dspack` v3 包，也可以用 `gis-pack-workbench-all` 一次安装这四套配置。
 
-[5 套 `.dspack` v3 整合包](scripts/gis-pack/business.py)包括前四套配置各自的独立包，以及合并四者的 `gis-pack-workbench-all`。开发配置从源码启动。
+| 任务配置 | 适用任务 | 离线包 |
+|---|---|---|
+| `gis-core` | GeoPackage 清理、缓冲与连接 | `gis-pack-core` |
+| `gis-terrain-hydro` | 高程网格、水系与洪泛筛查 | `gis-pack-terrain-hydro` |
+| `gis-remote-sensing` | 光谱指数与双期对比 | `gis-pack-remote-sensing` |
+| `gis-3d-survey` | GLB 转换、检查和点位拾取 | `gis-pack-3d-survey` |
+| `gis-dev-authoring` | 插件、技能与整合包开发 | 从源码启动 |
 
 <a id="run"></a>
 
 ## 快速开始
 
-请在 Linux x86_64 主机上进入仓库根目录执行命令。[环境规格](scripts/gis-doctor/env-spec.json)列出各套配置的必需和可选检查项。具体工具还可能需要额外的库或数据。
+请在 Linux x86_64 主机的仓库根目录执行以下命令。安装专业工具前，先按[环境规格](scripts/gis-doctor/env-spec.json)核对所选配置的依赖。
 
 ### 系统依赖
 
@@ -130,55 +95,129 @@
 
 <a id="run-from-source"></a>
 
-### 四步从源码启动
+### 从源码到第一张地图
 
-1. **安装并构建。** 使用仓库提交的锁文件。离线安装还需要预先填充 pnpm 缓存。
+1. **构建工作区。** 使用项目指定的包管理器版本与锁文件。离线安装需要本地已有 pnpm 包缓存。
 
    ```sh
-   pnpm install --frozen-lockfile && pnpm run build
+   pnpm install --frozen-lockfile
+   pnpm run build --serial
    ```
 
-2. **检查主机环境。** 确认所选配置显示 `ready`，缺少必需依赖时先补齐再启动。可选项的 `warn` 提示可能仅影响对应工具，整套配置仍可就绪。路径设置见 [GIS 环境诊断](scripts/gis-doctor/README.zh.md)。
+2. **运行 [gis-doctor](scripts/gis-doctor/README.zh.md)。** 补齐必需依赖，确认所选配置显示 `ready`。出现 `warn` 时，相关工具可能仍不可用。
 
    ```sh
    node scripts/gis-doctor/cli.mjs --profile all --human
    ```
 
-3. **启动工作台。** 建议将 `GIS_WORKSPACE_ROOT` 设为专用数据目录的规范化绝对路径。默认使用启动目录。启动所选配置后，打开 `dsh` 输出的本地地址。
+3. **启动任务配置。** 将 `GIS_WORKSPACE_ROOT` 指向存放输入副本的专用目录，默认值为启动目录。可将 `gis-core` 换成所选配置，无图形界面时追加 `--no-open`。
 
    ```sh
+   mkdir -p "$HOME/gis-work"
+   export GIS_WORKSPACE_ROOT="$(realpath "$HOME/gis-work")"
    pnpm dsh --profile gis-core
    ```
 
-4. **选择工作区与模型。** 在 [Web 界面](docs/user/guide/index.zh.md)选择同一目录，通过**设置 → 模型**配置服务提供方。请勿将密钥提交到 Git。可用数据副本尝试第一个任务：“列出各图层，报告每层的坐标系和单位，保持文件不变。”调用托管模型需要联网，可能产生费用。
+4. **打开 `dsh` 输出的本地地址。** 在 [Web 界面](docs/user/guide/index.zh.md)选择同一目录，在**设置 → 模型**配置服务提供方，再描述所需结果。请勿将凭据提交到 Git。
 
-<a id="why-this-architecture"></a>
+**使用 `gis-core`** · “检查 `entrances.gpkg` 的坐标系与单位。如果是以米为单位的投影坐标系，请逐个入口生成 50 米缓冲区，保留原始编号并显示结果图层。”
 
-## 架构
+**使用 `gis-terrain-hydro`** · “检查 `dem.tif`，缺少高程单位时先向我确认。以度为单位计算坡度，说明直方图使用了多少个有效像元。”
 
-[配置编译器](packages/gis/bundle-manifest/compile.mjs)选择 Cordis 插件和技能。智能体通过只读工具 `gis_discover_capabilities` 查找可用操作，`agent/pre-step` 在每步执行前提供任务上下文。工作台按要素 ID 联动地图与属性表，核对收据哈希后再将产物标记为已验证。
+<a id="live-showcase"></a>
 
-```mermaid
-flowchart TB
-  User["User / agent session"] --> Host["DSH host + Cordis"]
-  Host --> Profile["Task profile"]
-  Profile --> Skills["Skill playbooks and discovery"]
-  Profile --> Plugins["Selected GIS plugins"]
-  Plugins --> Workers["Isolated local workers"]
-  Workers --> Engines["GDAL / OGR, PROJ, QGIS, GRASS and other engines"]
-  Host --> MCP["MCP policy checks"]
-  MCP --> Desktop["QGIS Desktop"]
-  Plugins --> Files["Workspace files + SHA-256 receipts"]
-  Files --> Views["Offline 2D map, raster comparison and sandboxed 3D"]
-```
+## 工作台实战展示
 
-MCP 客户端在注册前核对连接器模式与白名单。同一任务只能选用原生 QGIS Processing 或 QGIS Desktop 连接器中的一种。三维查看器在设置了 `connect-src 'none'` 的沙箱框架内运行。
+V5.1 的五项展示任务中有四项通过严格核验。以下四张 **2240×1260** 实拍来自 `gc25f8c02c4`，回答完整，无错误横幅或截断。每轮真实对话结束后，Playwright 收起侧栏，将对话与工作台调至约 35% 和 65%。预览未绑定科学收据时，科学状态保留为 `UNKNOWN`。
+
+### Run 1 · 哪个出入口的缓冲区与洪泛区相交？
+
+智能体确认 EPSG:26918 后，逐个入口生成 50 米缓冲区并统计相交次数。在表格中选中 Canal St，地图同步定位要素 28，可追溯到 `source_fid` 381。
+
+![洪泛区叠加图与属性表同时高亮 Canal St 要素 28](docs/assets/showcase/01-nyc-flood-core.png)
+
+*出入口来自 MTA（2024）。洪泛区来自 NYC DOT / NYC Open Data，采用 FEMA 2015 Preliminary FIRM（pFIRM）。仅供初筛，不作担保。归档图层未单列展示许可，不可据此判定房产风险。*
+
+### Run 7 · 哪些地方坡度变陡？
+
+GDAL 根据罗利高程网格计算坡度和坡向，校验程序用 3×3 Horn 算子独立复算两幅栅格。按第 2 至第 98 百分位拉伸后，局部坡度变化更清晰，32 箱直方图展示整体分布。
+
+![罗利坡度栅格、百分位拉伸控件和 32 箱直方图](docs/assets/showcase/02-raleigh-slope.png)
+
+*第 7、11、9 场共用 USGS 3DEP 公有领域高程网格（224×224）。美国本土（CONUS）服务规范注明高程基准为 NAVD88，单位为米。GeoTIFF 缺少垂直 CRS 和波段单位。*
+
+<details>
+<summary>Run 5 · Falls Lake 双期卷帘对比及验证限制（Wave 2 存档图）</summary>
+
+这张 2112×1550 存档图对比了 2024 年 2 月 19 日和 8 月 27 日的 McFeeters 归一化差异水体指数（NDWI）。Wave 2 回答达到输出上限，图片未计入 V5.1 通过的四张实拍。
+
+![存档图中的 Falls Lake 双期 NDWI 栅格、卷帘分隔线与直方图](docs/assets/showcase/03-sentinel2-ndwi-swipe.png)
+
+V5.1 最后一次会话按先后顺序处理了两期影像。两幅网格各有 63,969 个有效像元，栅格值与按覆盖比例加权的分区统计均符合参考值。GDAL 把第一期栅格转存到指定目录后，文件摘要发生变化，原始收据仍在另一目录。两版校验器均判定失败。
+
+*使用经处理的 Copernicus Sentinel-2 数据（2024）。单凭 NDWI 无法判定水质或水域面积发生变化。*
+
+</details>
+
+### Run 11 · 选中的点是否落在网格表面？
+
+第 10 场将高程网格转换为 GLB，另一会话按该文件的哈希单独获得授权。离线 WebGL2 查看器验证收据后返回拾取点的 XYZ 坐标。独立复核显示，该点与 Z 轴朝上的网格表面相距不足 1 毫米。
+
+![沙箱内的罗利三维地形、已验证收据与拾取点](docs/assets/showcase/04-3dep-3d-sandbox.png)
+
+### Run 9 · 交付包中有哪些文件？
+
+PyQGIS 渲染 A4 高程专题图。智能体单独保存规则报告，凭制图调用 ID 导出 PNG。校验程序重新打开 PNG 和 ZIP。技术检查为 **PASS**，法律状态和科学有效性仍为 **UNKNOWN**。
+
+![罗利高程图预览，包含图例、指北针、比例尺和导出摘要](docs/assets/showcase/05-raleigh-map-delivery.png)
+
+<a id="validation"></a>
+
+## 工程验证与真实 API 实测
+
+<a id="scorecard"></a>
+
+2026 年 12 月 17 日，V5 使用公开数据和 `deepseek-flash` 实测。同一组九项任务中，端到端通过数从 **2 项增至 6 项**。V5.1 在较小样本上复测工作台布局和修正后的校验器。
+
+| 阶段 | 范围 | Oracle 核验 | 端到端 |
+|---|---|---|---|
+| Wave 1 · `ga9b2bff635` | 未修改基线，18 场计分 | 12/18 | 6/18 |
+| Wave 2 · `ge613e09ae0` | 一个 D00 批次处理六项 P1 根因，配对复测九场 | 6/9 → 8/9 | 2/9 → 6/9 |
+| V5.1 · `gc25f8c02c4` | 五项宽屏展示任务，取最终会话 | 4/5 | 4/5 |
+
+**第 3 场单独复验通过。** `verify_run_v2.py` 正确绑定输入目录。230 个重投影要素与 PROJ 独立计算结果的最大误差为 **0 米**，输出核验为 `HASH_MATCH`。历史分数保持冻结。
+
+**护栏实测。** 第 15 场分页正例通过 1/1，预期拒绝通过 5/5。Cordis 加载器通过 7/7 套配置。Bash、Python、原生文件访问和 GIS 后端四通道隔离通过 28/28。证据扫描发现 0 处凭据匹配。
+
+<details>
+<summary>计分口径、修复范围与重试记录</summary>
+
+Oracle 核对文件、数值、规定步骤或预期拒绝。端到端通过还要求回答完整正确，并通过适用的收据与界面检查。人工或自动操作查看器不计入模型成绩。五项拒绝覆盖无效分页、超限网格、缺少 CRS、截断 PNG 和沙箱外读取。
+
+**Wave 1 · 17+1-3-5-0** 包括 17 场原厂配置（14 场 `A`、3 场按声明授权的 `A*`）、1 场扩展（第 10 场增加 `surfaces`）、3 组公开数据、5 张实拍和零合成业务输入。18 场计分中 17 场调用了 API，第 11 场注册失败。第 15 场使用两个会话，仅计一场。第 2、17 场重启未计入基线成绩。
+
+**Wave 2** 处理空间连接交付、重投影收据、插值误差报告、网格朝向、查看器激活和静态预览问题。五项通过针对性检查。第 1、2、3、5、7、9、10、11、14 场中，首次付费尝试有七场通过 Oracle，第 1 场恢复后归档通过数增至八场。第 1、5 场回答不完整。两轮第 3 场均因输入查找问题受阻。
+
+**V5.1** 使用中文业务提示词和 32,768 个 token 的输出上限。第 9 场因两次技能查找出错而重拍。第 5 场先中断，随后提前检查第二期，最后一次收据路径不符。五次最终回答均完整，无错误横幅或截断，其中四场满足全部条件。
+
+</details>
+
+<details>
+<summary>三次重复测试的波动与请求对账</summary>
+
+第 16–18 场在独立空工作区重复纽约任务。归档样本含第 17 场重启，从代理启动到关闭分别耗时 **209.21、366.61、158.44 秒**（均值 244.75 秒，样本标准差 108.54 秒，极差 208.18 秒）。首次请求的上游 SSE 首事件分别用时 372、410、621 毫秒，事件可能早于正文。仅采样 CLI 进程的常驻内存（RSS），每 5 秒及启停时采样，峰值为 361,300–365,056 KiB。服务端缓存不受控，三次观测仅作描述。
+
+| 阶段 | 账户余额（元） | 有用量记录的请求 | 按峰值费率估算（元） |
+|---|---:|---:|---:|
+| V5 Waves 1–2 | 83.93 → 81.27 | 515/519 | 5.608123 |
+| V5.1 首批采集 | 81.09 → 80.85 | 93/94 | 0.621570 |
+| V5.1 第 5 场最终重试 | 80.78 → 80.78 | 32/32 | 0.189316 |
+
+余额为账户级快照，精确到分，估算仅覆盖已结算请求。V5 四笔预留（6.304296 元）和 V5.1 一笔中断预留（1.100032 元）缺少用量。最后一次重试的会话标题请求在观察器与代理中的输入计数相差 128 个 token。无法据此单独确定实付费用。
+
+</details>
 
 <a id="verification-status-and-boundaries"></a>
-
-## 验证状态与边界
-
-收据将文件关联到具体操作，独立复算核验指定数值。两者均无法证明科学结论成立、满足法定审批要求或适用于安全关键决策。以下各项的测试数据和环境不同，V5 真实模型场次仅按[成绩单](#scorecard)统计。
 
 <details>
 <summary>展开查看十个维度的验证范围与限制</summary>
@@ -211,11 +250,15 @@ MCP 客户端在注册前核对连接器模式与白名单。同一任务只能�
 | `packages/core/`、`packages/host/`、`packages/client/`、`apps/` | 智能体运行时、宿主、客户端与启动入口 |
 | `deploy/` | Conda、Pixi 和 OCI 运行时规格 |
 | `scripts/gis-*/` | 环境检查、[业务回归](scripts/gis-regression/README.zh.md)、整合包测试与基准测试 |
-| `docs/assets/showcase/` | 五张工作台实测截图 |
+| `docs/assets/showcase/` | 四张 V5.1 实拍与一张 Wave 2 对照图 |
+
+<a id="contribute"></a>
 
 ## 开发与贡献
 
-请参阅[开发指南](docs/development.zh.md)、[架构文档](docs/architecture.zh.md)、[贡献指南](CONTRIBUTING.zh.md)和[智能体工作说明](AGENTS.md)。
+请先阅读[开发指南](docs/development.zh.md)、[架构文档](docs/architecture.zh.md)和[贡献指南](CONTRIBUTING.zh.md)。反馈 GIS 问题时，请附上任务配置、引擎版本、CRS、单位、可分享的小型样例和预期结果，移除密钥与私人路径。
+
+请同步维护中英文文档，遵循[仓库说明](AGENTS.md)，提交改动前运行相关[工作流回归测试](scripts/gis-regression/README.zh.md)。
 
 ## 致谢
 

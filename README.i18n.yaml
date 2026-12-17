@@ -3,62 +3,53 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write README.md
 /master-gis-harness:
-  en: 4f9ef5e5eadf5bd4
-  zh: 3b969b139cb44eac
-/master-gis-harness/live-showcase:
-  en: 12bbb4faf8654022
-  zh: b9cc68f1eb2e76b4
-/master-gis-harness/live-showcase/run-1-which-subway-entrance-did-the-map-select:
-  en: 27094e69140dea49
-  zh: cc3865115c7ca612
-/master-gis-harness/live-showcase/run-7-where-does-the-slope-change:
-  en: 34e6658a877818ec
-  zh: 9deba60f4293ecbe
-/master-gis-harness/live-showcase/run-5-how-do-the-two-lake-images-compare:
-  en: 94cf53a50cf2dfba
-  zh: cd19eff6c327135d
-/master-gis-harness/live-showcase/run-11-can-the-viewer-locate-a-point-on-the-mesh:
-  en: 561945a9a841cc3d
-  zh: 6e4fafc4221bca51
-/master-gis-harness/live-showcase/run-9-what-did-the-delivery-check-cover:
-  en: d240274fcaa65816
-  zh: 25c3c9a0754568b2
-/master-gis-harness/v5-real-api-benchmark:
-  en: d5a47341a797e3d5
-  zh: dc962868cb2aa6f6
-/master-gis-harness/v5-real-api-benchmark/what-passed:
-  en: f1b6fa18b5234f1e
-  zh: 856cebbe98df0252
-/master-gis-harness/v5-real-api-benchmark/what-did-the-fixes-change:
-  en: 158470f3760a2824
-  zh: 281b9f08f99a5c8a
-/master-gis-harness/v5-real-api-benchmark/guardrails-timing-and-cost:
-  en: 769f597086e50e6d
-  zh: 9115a7637f0f1488
-/master-gis-harness/choose-a-profile:
-  en: 87bee2c2cce1e59b
-  zh: 394ade2ac9f9e6a1
+  en: 0830513fd63c3062
+  zh: fc6c021cbbe33809
+/master-gis-harness/why-master-gis-harness:
+  en: 7886dec908ace86c
+  zh: 690f5d6f5457634f
+/master-gis-harness/architecture-and-engines:
+  en: 34d11539947ed4e0
+  zh: 8a02918c8b94e161
+/master-gis-harness/architecture-and-engines/capabilities-and-engine-integration:
+  en: e9340e130c004fdf
+  zh: 8a23445e1ace665f
+/master-gis-harness/choose-a-task-profile:
+  en: 5fcb3c7389b8d937
+  zh: 60434699b39d048c
 /master-gis-harness/quick-start:
-  en: a50c3574e506a3a8
-  zh: 8bdeb0cd464c1b9d
+  en: 1c6f2e2985486b9d
+  zh: aac9f2fc66de28ad
 /master-gis-harness/quick-start/system-dependencies:
   en: 88ce44be200ea29b
   zh: 63d1c76c30d8f477
-/master-gis-harness/quick-start/run-from-source-in-four-steps:
-  en: bcf90b9734a63505
-  zh: b00feb1ac9e9aa74
-/master-gis-harness/architecture:
-  en: 9230e216a585c14b
-  zh: 84d660f909188bbc
-/master-gis-harness/verification-status-and-boundaries:
-  en: 6e4e4af79b0deec6
-  zh: 075c82fe36452a4a
+/master-gis-harness/quick-start/from-source-to-your-first-map:
+  en: 37047c2ab39e8370
+  zh: 1694a02327e68809
+/master-gis-harness/live-workbench-showcase:
+  en: 76989611b4c10d24
+  zh: 0055fb4195ab4645
+/master-gis-harness/live-workbench-showcase/run-1-which-entrance-intersects-the-flood-screening-area:
+  en: 9d6de25f1a603113
+  zh: 6c819539ff1a131c
+/master-gis-harness/live-workbench-showcase/run-7-where-does-the-terrain-steepen:
+  en: e1a987658e288fc9
+  zh: e1849a99bafacc8b
+/master-gis-harness/live-workbench-showcase/run-11-does-the-selected-point-lie-on-the-mesh:
+  en: 2d90ab80f4a1c628
+  zh: 11b9d58978824876
+/master-gis-harness/live-workbench-showcase/run-9-what-went-into-the-delivery-zip:
+  en: e6aab538a103a1ce
+  zh: 075446f89238d671
+/master-gis-harness/engineering-verification-and-real-api-benchmark:
+  en: c6a51c0277fa6783
+  zh: 39b712497da4378a
 /master-gis-harness/repository-layout:
-  en: 6871ecc2f81eaed9
-  zh: e2d156dd0627ce22
-/master-gis-harness/development:
-  en: ca718407cd3b54e2
-  zh: d4d63d514003f145
+  en: fdc189cfb3a2ac50
+  zh: 2f51874310139197
+/master-gis-harness/development-and-contributing:
+  en: 1f48780b4596002a
+  zh: a29397b5f63fa24a
 /master-gis-harness/acknowledgements:
   en: 61f82290aa32e3f1
   zh: 81339fa815873d14

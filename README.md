@@ -2,120 +2,85 @@
 
 English | [中文](README.zh.md)
 
-[Quick start](#run) · [Profiles](#choose-a-profile) · [Live showcase](#live-showcase) · [V5 validation](#validation) · [Architecture](#why-this-architecture) · [Verification limits](#verification-status-and-boundaries) · [Repository](#repository-layout) · [License](#license)
+**One local GIS workbench where an AI agent runs specialist tools and you can verify the results.**
 
-**Master GIS Harness** is an open-source workbench where an AI agent runs local GIS, remote sensing and surveying tools. You can inspect the results on an offline 2D map or 3D terrain model and check the files against SHA-256 receipts.
+[![MIT License](https://img.shields.io/badge/license-MIT-17695c)](LICENSE) [![Node.js ≥ 24.9](https://img.shields.io/badge/Node.js-%E2%89%A524.9-17695c)](package.json) [![108 GIS plugins](https://img.shields.io/badge/GIS_plugins-108-21618c)](#why-this-architecture) [![5 task profiles](https://img.shields.io/badge/task_profiles-5-21618c)](#choose-a-profile) [![Offline packs](https://img.shields.io/badge/.dspack-v3_offline-21618c)](#packs) [![Real API verified](https://img.shields.io/badge/real_API-verified_runs-17695c)](#validation)
 
-Pasting scripts into a model prompt fills the context window without checking the data. A buffer can silently use degrees instead of metres, a plausible map can conceal an unchecked output, and an unrestricted script can read host files.
+[Why](#why) · [Architecture](#why-this-architecture) · [Profiles](#choose-a-profile) · [Quick start](#run) · [Showcase](#live-showcase) · [Benchmarks](#validation) · [Contribute](#contribute) · [License](#license)
 
-**5 task profiles** select from **108 canonical GIS plugins** and **22 lightweight `SKILL.md` playbooks**. Offline `.dspack` v3 packs support reinstallation. The workbench rejects overlays with an unknown coordinate reference system (CRS). The [V5 evaluation](#validation) combined `bwrap` process isolation with `fs-sandbox` read restrictions.
+> **[Safety](SAFETY.md)** · This experimental software can execute commands. Use a disposable environment and data copies. A standard launch omits the benchmark sandbox and request ledger. Hosted models can receive task data and incur charges.
 
-> **[Safety notice](SAFETY.md)** · This experimental software can execute commands. Use a disposable environment and copies of your data. A standard launch does not set up the V5 sandbox or request ledger.
+<a id="why"></a>
 
-<a id="live-showcase"></a>
+## Why Master GIS Harness?
 
-## Live showcase
+Which subway entrances are within 50 metres of a flood zone? To answer, you need to check units, buffer each point, join polygons and trace a mark on the map back to its source. Moving between desktop projects, command lines, Python notebooks and cloud services makes it easy to lose the coordinate system or confuse two versions of a file.
 
-These five **2112×1550** screenshots come from the same Wave 2 build (`ge613e09ae0`). Playwright operated the live workbench after each turn. The images preserve the model’s errors and show what an operator could inspect.
+Master GIS Harness brings those tools into one agent session. Typed plugin contracts specify what each engine accepts. Short `SKILL.md` playbooks guide the sequence. Local workers can run in a sandbox, and SHA-256 receipts let you check which file a tool produced.
 
-### Run 1 · Which subway entrance did the map select?
+| Task | Traditional fragmented GIS | Master GIS Harness |
+|---|---|---|
+| Plan | Match commands and parameters across tools | Discover operations available in the active profile |
+| Process | Carry paths, units and masks between applications | Check the coordinate reference system (CRS), units and input permissions before calculation |
+| Review | Reconcile exported files with screenshots | Select the same feature on the map and in the table, then verify the output digest |
 
-![Canal St feature 28 selected on the flood layer and in the attribute table](docs/assets/showcase/01-nyc-flood-core.png)
+<a id="why-this-architecture"></a>
 
-The map and table agree on Canal St feature 28 (`source_fid` 381). The recovered session passed the file check, but the answer ended with `MALFORMED_RESPONSE`.
+## Architecture and engines
 
-MTA subway entrances (2024). NYC DOT / NYC Open Data utilizing FEMA 2015 Preliminary FIRM — informational screening only, no warranty. The archived layer has no separate display license. This view cannot determine flood risk for a property.
+Five layers connect a request to an inspectable result. The profile controls which tools the agent can see. Each adapter controls which inputs its engine can process.
 
-### Run 7 · Where does the slope change?
+```mermaid
+flowchart TD
+  A["1 · DSH + Cordis"] --> B["2 · Task profile + skills"]
+  B --> C["3 · Typed GIS adapters"]
+  C --> D["4 · Input checks + execution policy"]
+  D --> E["Local engines"]
+  D --> F["Approved connectors"]
+  E --> G["Files + SHA-256 receipts"]
+  F --> G
+  G --> H["5 · Offline map, raster and 3D views"]
+  P[".dspack v3"] -.-> B
+```
 
-![Raleigh slope with a 2–98 percentile stretch and a 32-bin histogram](docs/assets/showcase/02-raleigh-slope.png)
+1. **Agent and host.** DeepSeek Harness (DSH) loads plugins through Cordis. `gis_discover_capabilities` lists available operations. `agent/pre-step` supplies context before each step.
+2. **Profiles and skills.** The [compiler](packages/gis/bundle-manifest/compile.mjs) assembles five profiles from a catalog of 108 canonical GIS plugins and 22 playbooks. Each profile exposes at most ten skills to the model.
+3. **Engine adapters.** Plugins translate typed arguments into desktop, command-line or Python operations. A specialist plugin may require an approved dataset or a separate runtime.
+4. **Isolation and receipts.** Workers check CRS, resource budgets and allowlists. MCP clients check connector schemas and policies. V5 used `bwrap` and `fs-sandbox` to confine processes and file reads. Receipts bind output hashes to calls.
+5. **Workbench and distribution.** Review maps, raster comparisons and sandboxed WebGL2 scenes offline. Reinstall profiles from `.dspack` v3 archives. Live cloud operations still require a network connection.
 
-The stretch reveals local gradients. The independent check recomputed slope and aspect separately with a 3×3 Horn operator. Runs 7, 9 and 11 use the same 224×224 Raleigh elevation grid from USGS 3DEP (public domain). The CONUS service specifies NAVD88 metres. The GeoTIFF header omits the vertical CRS and band unit.
+### Capabilities and engine integration
 
-### Run 5 · How do the two lake images compare?
-
-![Swipe divider over two Falls Lake NDWI grids with a histogram](docs/assets/showcase/03-sentinel2-ndwi-swipe.png)
-
-Contains modified Copernicus Sentinel-2 data (2024). Both dates share 63,969 valid pixels. The McFeeters water index (NDWI), area-weighted statistics and swipe worked. The answer stopped at `max-tokens`. An index difference alone cannot establish a change in water extent.
-
-### Run 11 · Can the viewer locate a point on the mesh?
-
-![Offline Raleigh mesh, verified receipt and selected XYZ coordinates](docs/assets/showcase/04-3dep-3d-sandbox.png)
-
-Run 10 built the GLB. Run 11 used a separate grant for its exact SHA-256. The WebGL2 viewer verified the receipt and rendered offline. An independent check placed the selected point on the Z-up mesh.
-
-### Run 9 · What did the delivery check cover?
-
-![Raleigh elevation map with legend, scale, north arrow and delivery steps](docs/assets/showcase/05-raleigh-map-delivery.png)
-
-The preview stayed visible after export. The checker reopened the PNG and ZIP. Technical compliance **PASS** covers the tested rules. Legal status and scientific validity remain **UNKNOWN**.
-
-<a id="validation"></a>
-
-## V5 real API benchmark
-
-On 2026-12-17, the unmodified Wave 1 build (`ga9b2bff635`) ran the **17+1-3-5-0** plan. It used 17 factory configurations (14 `A` and 3 `A*` with declared permissions) and one extension (`B`, Run 10 added only `surfaces`), three public datasets, five new captures and zero synthetic business data. All guardrail limits stayed in force.
-
-The 18 scored runs include **17 runs submitted to `deepseek-flash`**. Run 11 failed during viewer registration before submission. Run 15 used two sessions, bringing the primary session count to 18. The first attempts of Runs 2 and 17 were interrupted. Restarts earned no baseline credit.
-
-<a id="scorecard"></a>
-
-### What passed?
-
-The frozen Oracle independently checks files, calculations or expected refusals. End-to-end success also requires a complete, correct answer and applicable receipt and UI checks. Manual interactions earn no model credit.
-
-| Check | Wave 1 · all 18 | Wave 1 · same nine | Wave 2 · same nine |
-|---|---:|---:|---:|
-| Frozen Oracle | 12/18 | 6/9 | 7/9 first paid attempt, 8/9 archived |
-| End to end | 6/18 | 2/9 | 6/9 |
-
-Wave 2 retested Runs 1, 2, 3, 5, 7, 9, 10, 11 and 14 on `ge613e09ae0`. Runs 2, 7, 9, 10, 11 and 14 passed end to end. Run 1’s first launch left no transcript. Recovery added one Oracle pass. Runs 1 and 5 both lacked a complete answer.
-
-**Run 3 remains BLOCKED.** Both attempts produced `HASH_MATCH` for the output and 0 m maximum error against PROJ across 230 features. Line 1207 of the frozen Oracle selects the last directory listing, which covered the output directory or workspace root. Input verification remained unauthorized or unavailable. Neither attempt received credit.
-
-### What did the fixes change?
-
-Triage separated plan or fixture errors (6), host gaps (10), expected refusals (8) and product defects (7). One D00 batch addressed six P1 causes. Five passed targeted verification. One P2 area precision issue stayed outside the batch.
-
-| Plugins | Tested change |
-|---|---|
-| `gis-vector-spatial-join`, GIS evidence query plugin | Preserve producer identity for delivery and verify output paths recorded by `vector.reproject`. Run 3 remains open. |
-| `gis-stat-interpolation` | Report per-fold and pooled IDW errors to the model. |
-| `gis-3d-web`, `gis-bundle-manifest`, `gis-data-preview` | Respect the mesh axis, isolate viewer activation and keep the static preview visible. |
-
-Incremental Gate 0 found zero new failing commands and zero new strict clones. Repository-wide Gate 0 stayed **RED**, including four additional plugin README wrap diagnostics.
-
-### Guardrails, timing and cost
-
-Run 15 counted once. Paging passed **1/1**. Expected refusals passed **5/5** separately for stale or out-of-range pages, oversized elevation grids, missing CRS, truncated PNGs and reads outside the sandbox.
-
-Runs 16–18 repeated the NYC task in fresh workspaces. Archived wall times including the Run 17 restart were **209.21, 366.61 and 158.44 s** from proxy launch through shutdown (mean 244.75 s, sample SD 108.54 s, range 208.18 s). First-request upstream SSE events arrived after 372, 410 and 621 ms. These events can precede text. Peak sampled CLI RSS was 361,300–365,056 KiB at five-second intervals plus startup and shutdown. Server caching was uncontrolled. Three samples describe variation only.
-
-The real Cordis Loader registered 6/7 configurations in Wave 1 and **7/7** in Wave 2 after the viewer fix. Bash, Python, native file access and the GIS backend passed **28/28** isolation checks. Only the external proxy held the key. Evidence scans found **0 credential matches**.
-
-Across both waves the account balance moved **¥83.93 → ¥81.27**. Of 519 requests, 515 settled with a peak-rate estimate of ¥5.608123. Four unresolved reservations totalled ¥6.304296. The account change includes activity between stages. Actual benchmark charges cannot be isolated from these figures.
+| Domain | Operations and engines | Profile or separate setup |
+|---|---|---|
+| Vector and spatial analysis | GDAL/OGR and PROJ for data conversion, QGIS/PyQGIS for buffers and [spatial joins](packages/gis/spatial-join/README.md) | `gis-core` |
+| Multispectral remote sensing | GDAL and NumPy for masked reflectance, [McFeeters NDWI](packages/gis/rs-spectral/) and zonal statistics | `gis-remote-sensing` with approved assets |
+| Terrain and hydrology | GDAL Horn slope, NumPy/SciPy analysis, GRASS GIS and PySheds for flow and catchments | `gis-terrain-hydro` with optional hydrology tools |
+| Thematic maps and compliance | PyQGIS layouts, PNG inspection and rule checks before ZIP delivery | `gis-core` or `gis-terrain-hydro` |
+| 3D, point clouds and surveying | WebGL2 mesh picking, [PDAL](packages/gis/ext-pdal/README.md) LAS statistics and [GNU Gama](packages/gis/survey-adjustment/) levelling | `gis-3d-survey` for meshes. Configure PDAL and Gama separately. |
+| Desktop and cloud connectors | QGIS Processing, QGIS Desktop via MCP, Google Earth Engine (GEE) and OGC Processes | `gis-dev-authoring` guides integration. Enable each connector separately. |
 
 <a id="choose-a-profile"></a>
 
-## Choose a profile
+## Choose a task profile
 
-Start with `gis-core` for vector data. Each [profile declaration](packages/gis/bundle-manifest/profiles.json) selects its plugins and exposes at most 10 skills to the model. Add `--no-open` on a headless host.
+<a id="packs"></a>
 
-| Profile | Task | Launch from source | Typical output |
-|---|---|---|---|
-| `gis-core` | Reproject, buffer, join or repair vectors | `pnpm dsh --profile gis-core` | GeoPackage and linked map selection |
-| `gis-terrain-hydro` | Model terrain, inundation and watersheds | `pnpm dsh --profile gis-terrain-hydro` | Slope and depth GeoTIFFs, thematic maps |
-| `gis-remote-sensing` | Compare multispectral imagery | `pnpm dsh --profile gis-remote-sensing` | NDVI, change classes and swipe views |
-| `gis-3d-survey` | Convert and inspect terrain | `pnpm dsh --profile gis-3d-survey` | GLB, geolocation receipt and offline viewer |
-| `gis-dev-authoring` | Author plugins, skills and packs | `pnpm dsh --profile gis-dev-authoring` | Plugin manifests, `SKILL.md` and pack definitions |
+Start with the [profile](packages/gis/bundle-manifest/profiles.json) that matches your input. The [offline distribution](scripts/gis-pack/business.py) offers four standalone `.dspack` v3 packs or all four together in `gis-pack-workbench-all`.
 
-The [five `.dspack` v3 packs](scripts/gis-pack/business.py) cover the first four profiles individually and together as `gis-pack-workbench-all`. The authoring profile runs from source.
+| Profile | Start here for | Offline pack |
+|---|---|---|
+| `gis-core` | GeoPackage cleanup, buffers and joins | `gis-pack-core` |
+| `gis-terrain-hydro` | Elevation grids, drainage and flood screening | `gis-pack-terrain-hydro` |
+| `gis-remote-sensing` | Spectral indices and two-date comparisons | `gis-pack-remote-sensing` |
+| `gis-3d-survey` | GLB conversion, inspection and point picking | `gis-pack-3d-survey` |
+| `gis-dev-authoring` | Plugin, skill and pack development | Source only |
 
 <a id="run"></a>
 
 ## Quick start
 
-Use a Linux x86_64 host and run the commands from the repository root. The [environment specification](scripts/gis-doctor/env-spec.json) lists required and optional probes for each profile. Individual tools can require additional libraries or data.
+Use Linux x86_64 and run these commands from the repository root. Check the [environment specification](scripts/gis-doctor/env-spec.json) for your profile before installing specialist tools.
 
 ### System dependencies
 
@@ -130,55 +95,129 @@ Use a Linux x86_64 host and run the commands from the repository root. The [envi
 
 <a id="run-from-source"></a>
 
-### Run from source in four steps
+### From source to your first map
 
-1. **Install and build.** Use the committed lockfile. An offline install also requires a populated pnpm store.
+1. **Build the workspace.** Use the pinned package manager and lockfile. Offline installation needs a populated pnpm store.
 
    ```sh
-   pnpm install --frozen-lockfile && pnpm run build
+   pnpm install --frozen-lockfile
+   pnpm run build --serial
    ```
 
-2. **Check the host.** Look for `ready` on your chosen profile. Fix missing required dependencies before launch. An optional `warn` can leave the profile ready while the affected tool remains unavailable. See the [GIS environment doctor](scripts/gis-doctor/README.md) for path overrides.
+2. **Run [gis-doctor](scripts/gis-doctor/README.md).** Resolve missing required dependencies until your profile reports `ready`. A `warn` can leave a specific tool unavailable.
 
    ```sh
    node scripts/gis-doctor/cli.mjs --profile all --human
    ```
 
-3. **Launch the workbench.** Set `GIS_WORKSPACE_ROOT` to the absolute, canonical path of a dedicated data directory. It defaults to the launch directory. Start the profile and open the local URL printed by `dsh`.
+3. **Launch a profile.** Point `GIS_WORKSPACE_ROOT` at a dedicated directory containing copies of your inputs. It defaults to the launch directory. Replace `gis-core` with your chosen profile and add `--no-open` on a headless host.
 
    ```sh
+   mkdir -p "$HOME/gis-work"
+   export GIS_WORKSPACE_ROOT="$(realpath "$HOME/gis-work")"
    pnpm dsh --profile gis-core
    ```
 
-4. **Select the workspace and model.** Choose the same directory in the [Web UI](docs/user/guide/index.md). Use **Settings → Models** to configure your provider. Keep keys out of Git. A first task with a copied dataset could be “List the layers and report each CRS and its units. Leave the files unchanged.” A hosted model requires network access and may incur charges.
+4. **Open the local URL printed by `dsh`.** Select the same directory in the [Web UI](docs/user/guide/index.md), configure a provider in **Settings → Models**, then describe the result you want. Keep credentials out of Git.
 
-<a id="why-this-architecture"></a>
+**With `gis-core`** · “Check the CRS and units of `entrances.gpkg`. If the projected units are metres, create a 50 m buffer around each entrance. Keep the source IDs and show the output layer.”
 
-## Architecture
+**With `gis-terrain-hydro`** · “Inspect `dem.tif`. Ask me if the elevation unit is missing. Compute slope in degrees and report how many valid cells contributed to the histogram.”
 
-The [profile compiler](packages/gis/bundle-manifest/compile.mjs) selects Cordis plugins and skills. The read-only `gis_discover_capabilities` tool helps the agent find available operations. Before each step, `agent/pre-step` supplies task context. The workbench links map and table selections by feature ID and checks receipt hashes before displaying verified artifacts.
+<a id="live-showcase"></a>
 
-```mermaid
-flowchart TB
-  User["User / agent session"] --> Host["DSH host + Cordis"]
-  Host --> Profile["Task profile"]
-  Profile --> Skills["Skill playbooks and discovery"]
-  Profile --> Plugins["Selected GIS plugins"]
-  Plugins --> Workers["Isolated local workers"]
-  Workers --> Engines["GDAL / OGR, PROJ, QGIS, GRASS and other engines"]
-  Host --> MCP["MCP policy checks"]
-  MCP --> Desktop["QGIS Desktop"]
-  Plugins --> Files["Workspace files + SHA-256 receipts"]
-  Files --> Views["Offline 2D map, raster comparison and sandboxed 3D"]
-```
+## Live workbench showcase
 
-The MCP client checks connector schemas and allowlists before registration. A task can use either native QGIS Processing or the QGIS Desktop connector. The 3D viewer runs in a sandboxed frame with `connect-src 'none'`.
+Four of five V5.1 tasks passed the strict checks. These **2240×1260** captures from `gc25f8c02c4` show complete answers with no error banners or truncation. Playwright collapsed the sidebar and used a 35% chat / 65% workbench split after each live turn. A scientific status of `UNKNOWN` means the preview lacks a bound scientific receipt.
+
+### Run 1 · Which entrance intersects the flood screening area?
+
+The agent checked EPSG:26918, buffered each entrance by 50 m and counted intersections. Select Canal St in the table and the map locates feature 28, traceable to `source_fid` 381.
+
+![Canal St feature 28 highlighted on the flood overlay and in the attribute table](docs/assets/showcase/01-nyc-flood-core.png)
+
+*MTA subway entrances (2024). NYC DOT / NYC Open Data using FEMA 2015 Preliminary FIRM (pFIRM). Screening only, without warranty. The archived layer lists no separate display licence. Do not infer property risk.*
+
+### Run 7 · Where does the terrain steepen?
+
+GDAL computed slope and aspect from the Raleigh elevation grid. An independent 3×3 Horn calculation checked both rasters. The 2nd–98th percentile stretch reveals slopes while the 32-bin histogram shows their distribution.
+
+![Raleigh slope raster with percentile stretch and 32 histogram bins](docs/assets/showcase/02-raleigh-slope.png)
+
+*Runs 7, 11 and 9 use the same public-domain USGS 3DEP grid (224×224). The CONUS service specifies NAVD88 heights in metres. The GeoTIFF omits the vertical CRS and band unit.*
+
+<details>
+<summary>Run 5 · Falls Lake swipe comparison — archived Wave 2 image and V5.1 limits</summary>
+
+The archived 2112×1550 capture shows the McFeeters water index (NDWI) on 19 February and 27 August 2024. The Wave 2 answer reached its output limit. This image is excluded from the four V5.1 passes.
+
+![Archived Falls Lake swipe with two NDWI grids and a histogram](docs/assets/showcase/03-sentinel2-ndwi-swipe.png)
+
+The final V5.1 session processed February before August. Both grids, each with 63,969 valid pixels, and the coverage-weighted zonal statistics matched the reference. GDAL rewrote the February file in the requested directory with a different digest. Its original receipt remained elsewhere. Both verifiers rejected the result.
+
+*Contains modified Copernicus Sentinel-2 data (2024). NDWI alone cannot establish a change in water quality or extent.*
+
+</details>
+
+### Run 11 · Does the selected point lie on the mesh?
+
+Run 10 converted the elevation grid to GLB. A separate session received approval for that exact hash. The offline WebGL2 viewer verified the receipt and returned XYZ coordinates within 1 mm of the Z-up mesh in an independent check.
+
+![Sandboxed Raleigh terrain with a verified receipt and a selected 3D point](docs/assets/showcase/04-3dep-3d-sandbox.png)
+
+### Run 9 · What went into the delivery ZIP?
+
+PyQGIS rendered an A4 elevation map. The agent kept the rule report separate and exported the PNG using its production call ID. The checker reopened the PNG and ZIP. Technical checks **PASS**. Legal status and scientific validity remain **UNKNOWN**.
+
+![Raleigh map preview with legend, north arrow, scale and export summary](docs/assets/showcase/05-raleigh-map-delivery.png)
+
+<a id="validation"></a>
+
+## Engineering verification and real API benchmark
+
+<a id="scorecard"></a>
+
+On 17 December 2026, the V5 evaluation used public data and `deepseek-flash`. On the same nine tasks, end-to-end passes rose from **2 to 6**. V5.1 tested the workbench layout and a corrected verifier on a smaller sample.
+
+| Stage | Scope | Oracle | End to end |
+|---|---|---|---|
+| Wave 1 · `ga9b2bff635` | Unmodified baseline, 18 scored runs | 12/18 | 6/18 |
+| Wave 2 · `ge613e09ae0` | One D00 batch addressed six P1 causes, nine matched runs | 6/9 → 8/9 | 2/9 → 6/9 |
+| V5.1 · `gc25f8c02c4` | Five widescreen showcase tasks, final sessions | 4/5 | 4/5 |
+
+**Run 3 passed separately.** `verify_run_v2.py` bound the input directory correctly. All 230 reprojected features agreed with PROJ to a maximum error of **0 m** and the output returned `HASH_MATCH`. Earlier scores remain frozen.
+
+**Guardrails.** Run 15 passed 1/1 paging case and 5/5 expected refusals. Cordis loaded 7/7 configurations. Isolation checks passed 28/28 across Bash, Python, native file access and the GIS backend. Evidence scans found 0 credential matches.
+
+<details>
+<summary>Scoring, fixes and retry history</summary>
+
+The Oracle checks files, calculations, required steps or expected refusals. End-to-end success also requires a complete, correct answer and applicable receipt and UI checks. Viewer interactions earn no model credit. The five refusals covered invalid pages, oversized grids, missing CRS, truncated PNGs and reads outside the sandbox.
+
+**Wave 1 · 17+1-3-5-0** counted 17 stock configurations (14 `A` and 3 `A*` with declared permissions), one extension (Run 10 added `surfaces`), three public datasets, five captures and zero synthetic business inputs. Of 18 scored runs, 17 reached the API. Run 11 failed at registration. Run 15 used two sessions but counted once. Restarts for Runs 2 and 17 earned no baseline credit.
+
+**Wave 2** addressed spatial join delivery, reprojection receipts, interpolation errors, mesh orientation, viewer activation and static previews. Five fixes passed targeted checks. Of Runs 1, 2, 3, 5, 7, 9, 10, 11 and 14, seven passed the Oracle on the first paid attempt. Recovering Run 1 brought the archive to eight. Runs 1 and 5 had incomplete answers. Run 3 remained blocked by input lookup in both waves.
+
+**V5.1** used Chinese task descriptions and a 32,768-token output limit. Run 9 repeated after two skill lookup errors. Run 5 had an interruption, an early second inspection and finally a misplaced receipt. All five final turns completed without error banners or truncation. Only four met the full criteria.
+
+</details>
+
+<details>
+<summary>Three-run variability and request accounting</summary>
+
+Runs 16–18 repeated the NYC task in fresh workspaces. Archived wall times including the Run 17 restart were **209.21, 366.61 and 158.44 s** from proxy launch through shutdown (mean 244.75 s, sample SD 108.54 s, range 208.18 s). First-request upstream SSE events arrived after 372, 410 and 621 ms. These events can precede text. Peak sampled CLI RSS was 361,300–365,056 KiB at five-second intervals plus startup and shutdown. Server caching was uncontrolled. Three samples describe variation only.
+
+| Window | Account balance (CNY) | Requests with usage | Peak-rate estimate (CNY) |
+|---|---:|---:|---:|
+| V5 Waves 1–2 | 83.93 → 81.27 | 515/519 | 5.608123 |
+| V5.1 initial captures | 81.09 → 80.85 | 93/94 | 0.621570 |
+| V5.1 final Run 5 | 80.78 → 80.78 | 32/32 | 0.189316 |
+
+Balances cover the whole account and round to cents. Estimates cover settled requests. Four V5 reservations (¥6.304296) and one interrupted V5.1 request (¥1.100032) lack usage. The final retry’s title request differed by 128 input tokens between the observer and the proxy. These figures cannot isolate actual charges.
+
+</details>
 
 <a id="verification-status-and-boundaries"></a>
-
-## Verification status and boundaries
-
-A receipt links a file to a recorded operation. An independent calculation checks specific values. Neither establishes scientific validity, legal approval or fitness for a safety-critical decision. The following checks cover different datasets and environments. Only the [scorecard](#scorecard) counts V5 live runs.
 
 <details>
 <summary>Scope and limits across ten areas</summary>
@@ -211,11 +250,15 @@ A receipt links a file to a recorded operation. An independent calculation check
 | `packages/core/`, `packages/host/`, `packages/client/`, `apps/` | Agent runtime, host, clients and launchers |
 | `deploy/` | Conda, Pixi and OCI runtime specifications |
 | `scripts/gis-*/` | Environment checks, [workflow regressions](scripts/gis-regression/README.md), pack tests and benchmarks |
-| `docs/assets/showcase/` | Five original workbench screenshots |
+| `docs/assets/showcase/` | Four V5.1 screenshots and one Wave 2 comparison |
 
-## Development
+<a id="contribute"></a>
 
-See the [development guide](docs/development.md), [architecture](docs/architecture.md), [contribution guidelines](CONTRIBUTING.md) and [agent instructions](AGENTS.md).
+## Development and contributing
+
+Start with the [development guide](docs/development.md), [architecture](docs/architecture.md) and [contribution guidelines](CONTRIBUTING.md). For a reproducible GIS issue, include the profile, engine versions, CRS, units, a small shareable input and the expected result. Remove keys and private paths.
+
+Keep the English and Chinese documentation in sync. Follow the [repository instructions](AGENTS.md) and run the relevant [workflow regressions](scripts/gis-regression/README.md) before submitting changes.
 
 ## Acknowledgements
 
