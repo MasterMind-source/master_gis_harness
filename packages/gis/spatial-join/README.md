@@ -1,5 +1,9 @@
 # GIS vector spatial join
 
+English | [中文](README.zh.md)
+
+## Summary
+
 Reference for the opt-in `gis-vector-spatial-join` Plugin, `qgis` variant, software version 1.0.0. It contributes exactly one native Tool, `spatial.relate`, using the Host's existing local managed subprocess service. The historical `spatial.count_intersections` and `vector.clip` are neither registered nor changed by this package.
 
 ## Configuration and deployment
@@ -7,8 +11,6 @@ Reference for the opt-in `gis-vector-spatial-join` Plugin, `qgis` variant, softw
 Mount the named exports through native Cordis Loader, with Tools, native executor and local subprocess provider already mounted. The bundled patch is disabled until an operator supplies every Config property. `python` is the absolute approved Python executable with working QGIS, osgeo and Qt imports; `workspaceRoot` is a canonical authorization directory. All Session workspaces must be within that root. Required positive integer budgets are `maxFileBytes` (each source), `maxOutputBytes`, `maxFeatures` (each source), `maxFields`, `maxPairs`, `maxCandidates` (including independent QC), `maxOutputRows`, and `timeoutMs`. Upper ceilings are 128 MiB per file, 1000000 matched pairs and candidates per pass, 100000 output rows, 100000 features per source, 128 fields, and 300000 ms. Each caller limit may only tighten its corresponding Config value.
 
 Linux descriptor-pinned path handling is required; other operating systems fail readiness. Configure `QT_QPA_PLATFORM=offscreen` for direct worker tests; the native engine sets it for its managed worker. Readiness is established by an actual QGIS query in the isolated test runner, never a hardcoded version claim. See [deployment.json](deployment.json) for the external platform dependency exception and redistribution limitations. The package does not contain a mode-B self-contained QGIS runtime.
-
-## Model Experience
 
 The Tool accepts two explicit `{input,layer}` references, a `mode`, directed `predicate`, new `output`, and the mode-specific arguments in [CONTRACT.md](CONTRACT.md). Paths are Session-relative single closed `.gpkg` files under authorized existing parents. URLs, traversal, compound data sources and symlink components are refused. No implicit reprojection, geometry repair, first match, field renaming, backend fallback or network access occurs.
 
@@ -25,10 +27,22 @@ QT_QPA_PLATFORM=offscreen "$PYTHON" packages/gis/spatial-join/test-isolated.py -
 
 The isolated runner uses its own `sys.executable`, task-local copied sources, read-only links to built Host peers, strict TypeScript declaration checking, the ordinary package-local `tsdown.config.ts` build, npm pack, SHA-256 equality checks between source/packed/unpacked `backend.py`, and native Tools.execute/Loader tests against the unpacked artifact. It writes logs, package hash and actual QGIS/GDAL/GEOS/PROJ query results outside the source tree. There is no package-manager install or mutation of shared dependencies. Native tests cover cancellation, deadline, reload disposal, source changes and publication races. A full product-profile recorded Session and Windows distribution are unverified. Numerical evidence concerns the bounded spatial relation rules, not general scientific suitability, source data accuracy or a legal compliance certification.
 
+## Model Experience
+
+### Spatial relation results
+
+#### What the model sees
+
+`spatial.relate` returns status, mode, predicate, output path, layer, digest, feature count, metrics and selected QC fields. Check both CRS definitions and the direction of the predicate. Estimate fanout before selecting a left join. Review candidate_work for the QGIS pass and qc_candidate_work for each independent readback. Both passes enforce the same ceiling separately. The indexed side accepts up to four million attribute cells. Grouping stops beyond half a million group and reducer slots. Never infer a complete result from a refused run.
+
+#### Token effect
+
+The tool schema adds a fixed cost. Each call adds a summary or an error. Feature rows stay in the GeoPackage.
+
+#### KV Cache effect
+
+Appending the result preserves the request prefix. Paths, hashes and counts vary in the suffix. Enabling or disabling the tool changes the schema list.
+
 ## Known Limitations and Deferred Work
 
-Only the Linux QGIS variant is verified. Independent OGR QC uses a separate in-memory SQLite RTree reconstructed from envelopes. QGIS and OGR both use GEOS, so independent enumeration does not provide a second topology kernel. Deployment supplies QGIS/Qt/GDAL/GEOS/PROJ; the package is not self-contained. Full product-profile Session replay, PluginManager install/remove, Windows, complete dependency licensing/SBOM and general scientific certification remain unverified. Main owns repository-wide build/documentation gates and integration outside the isolated worker write scope.
-
-## Model experience
-
-Check both CRS definitions and the direction of the predicate. Estimate fanout before selecting a left join. Review candidate_work for the QGIS pass and qc_candidate_work for each independent readback. Both passes enforce the same ceiling separately. The indexed side accepts up to four million attribute cells. Grouping stops beyond half a million group and reducer slots. Never infer a complete result from a refused run.
+- Only the Linux QGIS variant is verified. Independent OGR QC uses a separate in-memory SQLite RTree reconstructed from envelopes. QGIS and OGR both use GEOS, so independent enumeration does not provide a second topology kernel. Deployment supplies QGIS/Qt/GDAL/GEOS/PROJ; the package is not self-contained. Full product-profile Session replay, PluginManager install/remove, Windows, complete dependency licensing/SBOM and general scientific certification remain unverified.

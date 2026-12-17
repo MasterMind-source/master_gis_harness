@@ -1,0 +1,34 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/gis/spatial-join/README.md
+/gis-vector-spatial-join:
+  en: 01c7aaaecd7cc6a0
+  zh: db1a14cf8693b0b0
+/gis-vector-spatial-join/summary:
+  en: 34dbc246e538d69a
+  zh: c921fc5dbaade9b2
+/gis-vector-spatial-join/configuration-and-deployment:
+  en: af295635cacc837c
+  zh: 0b9818aa1374b965
+/gis-vector-spatial-join/verification:
+  en: 7f9e2427c302a514
+  zh: 674faf2e145e568b
+/gis-vector-spatial-join/model-experience:
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/gis-vector-spatial-join/model-experience/spatial-relation-results:
+  en: 5b99fdc02774e113
+  zh: f82511ea734fa90b
+/gis-vector-spatial-join/model-experience/spatial-relation-results/what-the-model-sees:
+  en: 97c678118159db9f
+  zh: b3624f2503bbbe5c
+/gis-vector-spatial-join/model-experience/spatial-relation-results/token-effect:
+  en: 76466c49204c1c69
+  zh: 01493cf573cac184
+/gis-vector-spatial-join/model-experience/spatial-relation-results/kv-cache-effect:
+  en: 1bba934055a54ab5
+  zh: 5a80a823b610bc14
+/gis-vector-spatial-join/known-limitations-and-deferred-work:
+  en: 92861c226d5b9f8d
+  zh: 573a97e7033bb340
