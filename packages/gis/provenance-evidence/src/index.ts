@@ -91,11 +91,16 @@ function tick(signal: AbortSignal, deadline: number): void {
   if (performance.now() >= deadline) throw new EvidenceError('TIMEOUT', 'Evidence deadline reached')
 }
 async function checkLink(
-  ctx: Context, scope: WorkspaceFileScope, link: Link, trusted: boolean,
+  ctx: Context, scope: WorkspaceFileScope, link: Link, node: Node,
   config: Config, budget: Budget, signal: AbortSignal,
 ): Promise<Link> {
-  const path = link.path
-  if (path === null) return link
+  if (link.path === null) return link
+  const trusted = node.execution === 'COMPLETED' && node.receiptBinding === 'RECORDED_IDENTITY_MATCH'
+  const prefix = scope.workspaceRoot + '/'
+  // Strip only the literal root. Keep empty, dot and traversal segments visible to authorize and pin.
+  const absoluteIO = trusted && node.tool === 'vector.reproject' && link.role !== 'evidence'
+    && link.pointer.field.endsWith('.' + link.role) && link.path.startsWith(prefix)
+  const path = absoluteIO ? link.path.slice(prefix.length) : link.path
   try {
     const full = await authorize(ctx, scope, path, signal)
     const before = await ctx.workspaceFiles.stat(scope, full, signal)
@@ -198,10 +203,9 @@ export function apply(ctx: Context, config: Config): void {
             const records: Node[] = []
             for (const node of page) {
               signal.throwIfAborted()
-              const trusted = node.execution === 'COMPLETED' && node.receiptBinding === 'RECORDED_IDENTITY_MATCH'
               const checked = async (links: Link[]): Promise<Link[]> => {
                 const items: Link[] = []
-                for (const link of links) items.push(await checkLink(ctx, scope, link, trusted, config, budget, signal))
+                for (const link of links) items.push(await checkLink(ctx, scope, link, node, config, budget, signal))
                 return items
               }
               records.push({

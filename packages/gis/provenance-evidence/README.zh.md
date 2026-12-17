@@ -9,6 +9,7 @@ kind: package-bundle
 ## 概要
 
 通过 `gis.provenance.query` 查看已记录的 GIS 输入、输出、参数、版本和生产者 QC。可选 profile 层只读已有 Session 事件和授权文件，不写生产文件或替代 Session 存储。哈希匹配只核验字节；独立 QC 与科学认证保持未验证。
+对身份匹配的 vector.reproject 收据，查询支持当前会话目录内的绝对输入与输出路径。请用收据原路径选择产物。符号链接和路径穿越仍会被拒绝。
 
 ## 目录
 
