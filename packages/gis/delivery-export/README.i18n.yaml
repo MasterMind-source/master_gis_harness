@@ -8,12 +8,24 @@
 /gis-delivery-export:
   en: 3771a5b73c53fb6a
   zh: 81960a5dc4651c01
-/gis-delivery-export/use-this-package:
-  en: 9d36ddfd86823dbf
-  zh: ae39cabdf0f3853e
+/gis-delivery-export/summary:
+  en: 3aa02648a7c33cf0
+  zh: 7ed27d8c01fb0af6
 /gis-delivery-export/model-experience:
-  en: fa37a9e8ffcc002d
-  zh: b9bd6b2e09bc2c9e
-/gis-delivery-export/upgrade-and-limits:
-  en: fed0aff9da6a9699
-  zh: f3cb3c1718d44109
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/gis-delivery-export/model-experience/archive-receipt:
+  en: 4ad66f7f8366b1db
+  zh: a19d8671e84d60fe
+/gis-delivery-export/model-experience/archive-receipt/what-the-model-sees:
+  en: 6b3c08967400a98d
+  zh: 6fe42235b725c359
+/gis-delivery-export/model-experience/archive-receipt/token-effect:
+  en: 0248ffbff1909cc6
+  zh: c36e56c9dabd5f72
+/gis-delivery-export/model-experience/archive-receipt/kv-cache-effect:
+  en: d7102ab175eabb2e
+  zh: 05369df935382976
+/gis-delivery-export/known-limitations-and-deferred-work:
+  en: 247ed6360b63a801
+  zh: 51c0b1c9b2cbc31f

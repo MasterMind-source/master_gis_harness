@@ -180,6 +180,7 @@ test('packed tool, native Session, streaming, hard limits, lifecycle and rollbac
       assert.equal(r.isError, false, JSON.stringify(r))
       assert.equal(r.value.qc.independentQc, 'NOT_VERIFIED')
       assert.equal(r.value.usage.chunkBytes, 65536)
+      assert.ok(Number.isSafeInteger(r.value.usage.workerRssKiB) && r.value.usage.workerRssKiB >= 0)
       assert.ok(r.value.usage.workerRssKiB < 192 * 1024)
       report.results.push(r.value)
       return r.value
