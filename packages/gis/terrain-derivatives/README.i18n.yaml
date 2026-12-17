@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/gis/terrain-derivatives/README.md
+/gis-terrain-derivatives:
+  en: 3086372705278e41
+  zh: 8c34abcfe0686dad
+/gis-terrain-derivatives/model-experience:
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/gis-terrain-derivatives/model-experience/terrain-derive-receipt:
+  en: 907fb3eeb6e9a1cf
+  zh: 32d412fa01b1fc0d
+/gis-terrain-derivatives/model-experience/terrain-derive-receipt/what-the-model-sees:
+  en: 67300f0f2a370e64
+  zh: fd57fc85e5216722
+/gis-terrain-derivatives/model-experience/terrain-derive-receipt/token-effect:
+  en: 6ea98ac9a4e4ad48
+  zh: 52a60fbb73bd1109
+/gis-terrain-derivatives/model-experience/terrain-derive-receipt/kv-cache-effect:
+  en: 02dad019e6da0172
+  zh: 0082cda51f7b4290
