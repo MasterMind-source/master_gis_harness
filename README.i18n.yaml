@@ -3,59 +3,77 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write README.md
 /master-gis-harness:
-  en: 9f632bcbbf423450
-  zh: 065e52cc16a3e4a9
-/master-gis-harness/why-master-gis-harness:
-  en: 7886dec908ace86c
-  zh: 690f5d6f5457634f
-/master-gis-harness/architecture-and-engines:
-  en: 34d11539947ed4e0
-  zh: 8a02918c8b94e161
-/master-gis-harness/architecture-and-engines/capabilities-and-engine-integration:
-  en: e9340e130c004fdf
-  zh: 8a23445e1ace665f
-/master-gis-harness/choose-a-task-profile:
-  en: 5fcb3c7389b8d937
-  zh: 60434699b39d048c
-/master-gis-harness/quick-start:
-  en: 1c6f2e2985486b9d
-  zh: aac9f2fc66de28ad
-/master-gis-harness/quick-start/system-dependencies:
+  en: 3ad385a7202aa1e8
+  zh: d9b7bce2ba660054
+/master-gis-harness/1-project-overview-and-goals:
+  en: fbc8d2f0d22e1d6d
+  zh: 8171e8b25cd1db5e
+/master-gis-harness/2-overall-architecture-and-core-design:
+  en: 69e713037f907f15
+  zh: 0c1de0a40d2a2e71
+/master-gis-harness/2-overall-architecture-and-core-design/2-1-five-layer-architecture:
+  en: 10b2661cd755cea2
+  zh: cf70440b9f979856
+/master-gis-harness/2-overall-architecture-and-core-design/2-2-layered-plugin-system:
+  en: 205e7d038be86a14
+  zh: 9c9c8b8ba921f0d8
+/master-gis-harness/2-overall-architecture-and-core-design/2-2-layered-plugin-system/capability-and-engine-matrix-by-domain:
+  en: 90cb3ccaf807adb8
+  zh: e353d3af060501a4
+/master-gis-harness/2-overall-architecture-and-core-design/2-3-skill-driven-agent-orchestration:
+  en: eb2eba97e9865347
+  zh: 36375e7130fc9840
+/master-gis-harness/2-overall-architecture-and-core-design/2-4-compiling-task-profiles-and-packaging-by-domain:
+  en: 740092aa71806e3e
+  zh: ccacde5c5a27aa2d
+/master-gis-harness/2-overall-architecture-and-core-design/2-5-security-isolation-guardrails-and-verifiable-delivery:
+  en: a8d2c8db8ea5c8ff
+  zh: 795b5072ddd48df2
+/master-gis-harness/3-task-profiles-and-quick-start:
+  en: 2252b01c14df9226
+  zh: cf1efdfa0f1fbf7c
+/master-gis-harness/3-task-profiles-and-quick-start/system-dependencies:
   en: 88ce44be200ea29b
   zh: 63d1c76c30d8f477
-/master-gis-harness/quick-start/from-source-to-your-first-map:
-  en: 37047c2ab39e8370
-  zh: 1694a02327e68809
-/master-gis-harness/live-workbench-showcase:
-  en: 778dbeef04b04d98
-  zh: 71045664e2d73781
-/master-gis-harness/live-workbench-showcase/run-1-which-entrance-intersects-the-flood-screening-area:
-  en: 9d6de25f1a603113
-  zh: 6c819539ff1a131c
-/master-gis-harness/live-workbench-showcase/run-7-where-does-the-terrain-steepen:
-  en: 529c386a0ea6a691
-  zh: 550096fb09f7fe2d
-/master-gis-harness/live-workbench-showcase/run-5-how-does-falls-lake-look-on-two-dates:
-  en: 58e759e6d904ad2e
-  zh: 665a33abd1857094
-/master-gis-harness/live-workbench-showcase/run-11-does-the-selected-point-lie-on-the-mesh:
-  en: 2d90ab80f4a1c628
-  zh: 11b9d58978824876
-/master-gis-harness/live-workbench-showcase/run-9-what-went-into-the-delivery-zip:
-  en: e6aab538a103a1ce
-  zh: 075446f89238d671
-/master-gis-harness/engineering-verification-and-real-api-benchmark:
-  en: b2eabb3a02240f95
-  zh: 8a10e1d170bdbdd9
-/master-gis-harness/repository-layout:
-  en: 5747c6b081184d42
-  zh: bca6e2164f1db2c1
-/master-gis-harness/development-and-contributing:
-  en: 1f48780b4596002a
-  zh: a29397b5f63fa24a
-/master-gis-harness/acknowledgements:
-  en: 61f82290aa32e3f1
-  zh: 81339fa815873d14
-/master-gis-harness/license:
-  en: 4e70e8fb41b76207
-  zh: 942f33de6afe8f7b
+/master-gis-harness/3-task-profiles-and-quick-start/run-from-source-in-four-steps:
+  en: 6d6edf67a8df1bbd
+  zh: 9390e5f2305ae60b
+/master-gis-harness/3-task-profiles-and-quick-start/example-prompts:
+  en: 9fc447a65d41d638
+  zh: aeb69fe9993ab891
+/master-gis-harness/4-live-workbench-showcase:
+  en: 61f0fb781be5fdb8
+  zh: 612bdff2f7bf1ce6
+/master-gis-harness/4-live-workbench-showcase/run-1-nyc-entrance-buffers-and-flood-screening:
+  en: 796fcf2f302d97bd
+  zh: 5fcf2722b9de1272
+/master-gis-harness/4-live-workbench-showcase/run-7-raleigh-slope-and-aspect:
+  en: 32fba2ff0d634e98
+  zh: 6b44258f0d743c99
+/master-gis-harness/4-live-workbench-showcase/run-5-falls-lake-ndwi-swipe:
+  en: 5782635465cab3c8
+  zh: 316273669055a7ca
+/master-gis-harness/4-live-workbench-showcase/run-11-offline-3d-point-picking:
+  en: 905fd142da4c4eb5
+  zh: bd73412e3fcf8e46
+/master-gis-harness/4-live-workbench-showcase/run-9-map-production-and-zip-verification:
+  en: 05aff99320a38e70
+  zh: 351dad1d9a16b9af
+/master-gis-harness/5-engineering-verification-and-real-api-benchmarks:
+  en: e421d057d78269ce
+  zh: 9cd5a4a750e73c3b
+/master-gis-harness/6-repository-and-development:
+  en: 910f3b72b0795f1e
+  zh: 8d294f0855d73c3a
+/master-gis-harness/6-repository-and-development/repository-layout:
+  en: 2a66a3c189c09c37
+  zh: 2cea824b29ecd336
+/master-gis-harness/6-repository-and-development/development-and-contributing:
+  en: 64e9fed2870af2b0
+  zh: b3e0ea55156da6d1
+/master-gis-harness/6-repository-and-development/acknowledgements:
+  en: 00a85a1211738340
+  zh: f7660520feafc945
+/master-gis-harness/6-repository-and-development/license:
+  en: c1f671963c606489
+  zh: 446e1595ed6993c6

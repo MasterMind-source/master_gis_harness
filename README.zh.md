@@ -1,55 +1,60 @@
 # Master GIS Harness
 
-[English](README.md) | 中文
-
-**在一个本地 GIS 工作台里，由 AI（人工智能）智能体调度专业工具，你可以逐项核验成果。**
+**智能体编排 GIS 分析，用户离线复核，交付成果可追溯。**
 
 [![MIT License](https://img.shields.io/badge/license-MIT-17695c)](LICENSE) [![Node.js ≥ 24.9](https://img.shields.io/badge/Node.js-%E2%89%A524.9-17695c)](package.json) [![108 GIS plugins](https://img.shields.io/badge/GIS_plugins-108-21618c)](#why-this-architecture) [![5 task profiles](https://img.shields.io/badge/task_profiles-5-21618c)](#choose-a-profile) [![Offline packs](https://img.shields.io/badge/.dspack-v3_offline-21618c)](#packs) [![Real API verified](https://img.shields.io/badge/real_API-verified_runs-17695c)](#validation)
 
-[项目初衷](#why) · [架构](#why-this-architecture) · [任务配置](#choose-a-profile) · [快速开始](#run) · [实战展示](#live-showcase) · [实测结果](#validation) · [参与贡献](#contribute) · [许可证](#license)
+[English](README.md) | 中文
+
+[概述](#why) · [架构](#why-this-architecture) · [分业务打包](#packs) · [任务配置](#choose-a-profile) · [快速开始](#run) · [实战展示](#live-showcase) · [实测验证](#validation) · [仓库目录](#repository-layout) · [参与贡献](#contribute) · [许可证](#license)
 
 > **[安全说明](docs/project/SAFETY.zh.md)** · 本项目处于实验阶段，可以执行命令。请使用可丢弃的环境和数据副本。常规启动不会启用基准测试专用的沙箱与请求账本。使用托管模型可能会发送任务数据并产生费用。
 
 <a id="why"></a>
 
-## 为什么做 Master GIS Harness？
+## 1 · 项目概述与核心目标
 
-哪些地铁出入口距洪泛区不超过 50 米？回答这个问题要先核对单位，再逐点生成缓冲区、关联面要素，还要能从地图上的标记查回原始记录。桌面项目、命令行、Python 笔记本和云服务各有自己的数据约定。来回切换时，很容易遗漏坐标系，或拿错文件版本。
+Master GIS Harness 是基于 DeepSeek Harness（DSH）和 Cordis 构建的开源 AI 智能体地理空间工程工作台。任务配置指定会话可用的工具和技能。智能体规划步骤，GIS 引擎执行计算，用户可以离线查看成果并核验文件来源。
 
-Master GIS Harness 把分散的工具接入同一个智能体会话。插件用带类型的接口约定各引擎接受的输入，轻量的 `SKILL.md` 作业指南说明操作顺序。本地计算可在沙箱中运行，SHA-256 收据让你核对具体调用生成了哪个文件。
-
-| 工作环节 | 传统分散式 GIS | Master GIS Harness |
-|---|---|---|
-| 规划 | 逐个查找工具命令和参数 | 查询当前任务配置可用的操作 |
-| 计算 | 手动传递路径、单位与掩膜 | 计算前核对坐标参考系（CRS）、单位与输入授权 |
-| 复核 | 对照截图寻找对应的导出文件 | 联动定位地图要素和属性行，再核对输出摘要 |
+1. **统一地理空间引擎接口。** 通过带类型约束的本地插件和连接器，在同一流程中组合 GDAL/OGR、PROJ、QGIS/PyQGIS、GRASS GIS、PDAL、GNU Gama、PySheds、NumPy/SciPy、WebGL2 以及 Google Earth Engine（GEE）和 OGC Processes。
+2. **让智能体编排多步分析。** 模型发现可用操作、规划步骤依赖、调用不同引擎，再根据结构化错误修正输入。适配器负责拼装各引擎的命令，提示词只需描述任务和约束。
+3. **保障执行安全、规则确定、结果可核验。** 计算前检查坐标参考系（CRS）、单位和资源预算，执行时可用 `bwrap` 与 `fs-sandbox` 隔离，交付时按 SHA-256 收据核对文件并在工作台离线复核。
 
 <a id="why-this-architecture"></a>
 
-## 整体架构与计算引擎
+## 2 · 总体架构与核心设计
 
-从提出问题到检查成果，工作流经过五层。任务配置决定智能体能看到哪些工具，各适配器负责检查引擎可以处理哪些输入。
+### 2.1 · 五层架构
 
 ```mermaid
 flowchart TD
-  A["1 · DSH + Cordis"] --> B["2 · Task profile + skills"]
-  B --> C["3 · Typed GIS adapters"]
-  C --> D["4 · Input checks + execution policy"]
-  D --> E["Local engines"]
-  D --> F["Approved connectors"]
-  E --> G["Files + SHA-256 receipts"]
-  F --> G
-  G --> H["5 · Offline map, raster and 3D views"]
-  P[".dspack v3"] -.-> B
+  A["1 · Agent and host orchestration · DSH + Cordis"] -->|Task| B["2 · Task profile and skills"]
+  B -->|Admitted tools| C["3 · GIS plugins and engine adapters"]
+  C -->|Typed call| D["4 · Isolation, guardrails and receipts"]
+  D -->|Files and hashes| E["5 · Offline workbench and distribution"]
+  E -.->|Reinstall profile| B
 ```
 
-1. **智能体与宿主。** DeepSeek Harness（DSH）通过 Cordis 加载插件。`gis_discover_capabilities` 列出可用操作，`agent/pre-step` 在每一步前提供上下文。
-2. **任务配置与技能。** [配置编译器](packages/gis/bundle-manifest/compile.mjs)从 108 项规范 GIS 插件与 22 份作业指南中选配出五套方案，每套向模型开放的技能不超过十项。
-3. **引擎适配器。** 插件将带类型的参数转换为桌面、命令行或 Python 操作。部分专业插件需要单独的运行环境或已授权的数据集。
-4. **隔离与收据。** 工作进程检查 CRS、资源限额和允许清单。MCP 客户端检查连接器参数定义与访问策略。V5 使用 `bwrap` 和 `fs-sandbox` 限制进程与文件读取范围。收据把输出哈希与调用关联起来。
-5. **工作台与分发。** 离线查看地图、栅格对比和沙箱中的 WebGL2 场景，通过 `.dspack` v3 包离线复装任务配置。实时云端操作仍需联网。
+| 层次 | 职责 |
+|---|---|
+| 1 · 智能体与宿主 | DSH 管理会话与工具调用，Cordis 注册插件并绑定服务。 |
+| 2 · 任务配置与技能 | 配置选定操作范围，技能说明任务的前置条件、执行顺序和检查方法。 |
+| 3 · 分层插件与适配器 | 插件定义输入输出，适配器将其映射为本地引擎参数或获准的远端请求。 |
+| 4 · 隔离、护栏与来源追踪 | 策略限定访问范围与计算规模，收据把工具调用和产物文件关联起来。 |
+| 5 · 离线工作台与分发 | 在本地复核并导出成果，可复用的任务配置单独打包分发。 |
 
-### 能力与引擎集成矩阵
+### 2.2 · 分层插件体系
+
+按职责可以把 **108 项规范 GIS 插件**归为以下四层。分层说明 [GIS 模块](packages/gis/)之间如何协作，一套任务配置可以跨层选用插件。
+
+| 层级 | 能力与分工 |
+|---|---|
+| **L0 · 共享运行时与基础设施** | [工作区发现与分页](packages/gis/data-workspace/)、元数据索引、栅格与矢量共用运行时、资源限额、收据校验及附带 SHA-256 摘要的 ZIP 交付。[离线工作台](packages/gis/data-preview/)支持二维地图、栅格卷帘（Swipe）、PNG 和三维预览。 |
+| **L1 · 通用空间处理** | 坐标重投影、矢量属性清洗、拓扑检查、几何处理、叠加和空间连接。支持栅格检查、[波段与分区统计](packages/gis/raster-statistics/)、栅格代数和重分类。 |
+| **L2 · 业务分析与引擎适配** | 多光谱指数与变化检测，地形因子、剖面、通视、[静水位淹没筛查](packages/gis/hydro-flood/)与流域分析，空间插值与回归，专题制图与合规检查。地形表面可转为 GLB，在 WebGL2 沙箱中查看。本地适配器对接 GDAL/OGR、QGIS、GRASS GIS、PDAL 和 GNU Gama。 |
+| **L3 · 外部桌面与云连接器** | 宿主按策略授权 [QGIS Desktop 的 MCP 连接器](packages/mcp/mcp-qgis-desktop/)。同一任务中，桌面连接器与本地 PyQGIS 处理互斥。远端连接器对接 GEE 和 OGC Processes。 |
+
+#### 六大业务领域与引擎集成矩阵
 
 | 领域 | 操作与底层引擎 | 任务配置或额外部署 |
 |---|---|---|
@@ -58,27 +63,52 @@ flowchart TD
 | 地形与水文 | GDAL Horn 坡度、NumPy/SciPy 数值分析、GRASS GIS 与 PySheds 汇流和流域分析 | `gis-terrain-hydro`，按需启用水文工具 |
 | 专题制图与合规 | PyQGIS 排版、PNG 检查、ZIP 交付前规则核验 | `gis-core` 或 `gis-terrain-hydro` |
 | 三维、点云与测绘 | WebGL2 网格拾取、[PDAL](packages/gis/ext-pdal/README.zh.md) LAS 统计、[GNU Gama](packages/gis/survey-adjustment/) 水准平差 | `gis-3d-survey` 处理网格，PDAL 与 Gama 单独配置 |
-| 桌面与云连接器 | QGIS Processing、经 MCP 连接的 QGIS Desktop、Google Earth Engine（GEE）和 OGC Processes | `gis-dev-authoring` 提供接入指南，连接器单独启用 |
+| 桌面与云连接器 | 经 MCP 连接的 QGIS Desktop、Google Earth Engine（GEE）和 OGC Processes | `gis-dev-authoring` 提供接入指南，连接器单独启用 |
 
-<a id="choose-a-profile"></a>
+### 2.3 · 技能驱动的智能体编排
 
-## 选择任务配置
+一次挂载全部 108 项插件，会让大量相似的工具说明挤占模型上下文。模型可能在任务中途选错工具，或混用不同接口的参数，生成不存在的字段。项目内置 22 份 `SKILL.md` 作业指南，每套配置向模型开放 **至多 10 份**。
+
+1. **发现能力。** 只读工具 [`gis_discover_capabilities`](packages/gis/agent-tool-discovery/) 区分当前可调用的工具与候选能力，报告后端就绪状态。查询不会增加权限。
+2. **规划步骤。** 技能给出操作与复核顺序。[上下文桥接插件](packages/preset/gis-context-bridge/)在 `agent/pre-step` 阶段按容量限制注入已授权数据的摘要，包括 CRS 和空间范围。
+3. **执行与恢复。** 工具按类型定义校验参数，智能体依据确定的错误码判断能否修正请求。例如，分页超限可以缩小每页条数，CRS 未知时则暂停依赖该信息的计算。
 
 <a id="packs"></a>
 
-根据输入选择[任务配置](packages/gis/bundle-manifest/profiles.json)。[离线分发](scripts/gis-pack/business.py)提供四个独立的 `.dspack` v3 包，也可以用 `gis-pack-workbench-all` 一次安装这四套配置。
+### 2.4 · 任务配置编译与离线分业务打包
 
-| 任务配置 | 适用任务 | 离线包 |
-|---|---|---|
-| `gis-core` | GeoPackage 清理、缓冲与连接 | `gis-pack-core` |
-| `gis-terrain-hydro` | 高程网格、水系与洪泛筛查 | `gis-pack-terrain-hydro` |
-| `gis-remote-sensing` | 光谱指数与双期对比 | `gis-pack-remote-sensing` |
-| `gis-3d-survey` | GLB 转换、检查和点位拾取 | `gis-pack-3d-survey` |
-| `gis-dev-authoring` | 插件、技能与整合包开发 | 从源码启动 |
+[`profiles.json`](packages/gis/bundle-manifest/profiles.json) 统一声明五套配置的工具、可选插件与技能清单。[`compile.mjs`](packages/gis/bundle-manifest/compile.mjs) 在 `packages/bundle/gis-*/` 下生成 `bundle.json` 与 `cordis.patch.yml`，打包程序也从同一份定义读取配置。
+
+| 启用方式 | 操作者需要提供什么 |
+|---|---|
+| `A` · 原厂默认 | 选择内置配置和工作区，备齐本地依赖即可使用默认工具。 |
+| `A*` · 条件授权 | 指定获准的光谱数据，或按 SHA-256 授权查看单个 GLB。文件内容改变后摘要随之改变，需要重新授权。 |
+| `B` · 按需扩展 | 显式增配专业能力及其运行环境，例如第 10 场启用的 `surfaces` 扩展。 |
+
+[`business.py`](scripts/gis-pack/business.py) 生成四个独立的 **`.dspack` v3** 业务包和一个 `gis-pack-workbench-all` 合集。五个包均在 `bwrap --unshare-net` 断网、缓存与 `DSH_HOME` 为空的条件下通过复装验证。合集安装四套配置，运行时仍按任务选择其中一套。
+
+本地引擎按 [`deploy/`](deploy/) 中的 Conda、Pixi 或 OCI 规格单独部署，再用 [`gis-doctor`](scripts/gis-doctor/) 逐套检查宿主环境。调用云服务仍需联网并取得授权。
+
+### 2.5 · 安全隔离、执行护栏与可核验交付
+
+- **四通道隔离。** V5 沙箱使用 Bubblewrap（`bwrap`）限制 Bash、Python 和 GIS 后端进程，用 `fs-sandbox` 限制原生文件访问（Native FS）。常规启动不会自动启用完整的基准测试隔离配置。
+- **校验失败即停止。** 操作要求明确 CRS 或单位时，缺少依据就停止。输入文件大小、顶点数或像元数超过该工具的限额时，工作进程拒绝执行。
+- **离线三维复核。** WebGL2 查看器在 `sandbox="allow-scripts"` 的 iframe 中运行，内容安全策略通过 `connect-src 'none'` 禁止查看器脚本对外建立连接。
+- **核验交付。** 验收前核对生成文件的调用 ID，重新计算文件的 SHA-256 摘要并与收据比对。摘要一致可确认文件身份，科学有效性还需独立证据。
+
+<a id="choose-a-profile"></a>
+
+## 3 · 任务配置与快速开始
+
+| 任务配置 | 典型任务 | 模型可见技能数 | 独立 `.dspack` v3 业务包 |
+|---|---|---:|---|
+| `gis-core` | GeoPackage 清洗、缓冲与空间连接 | 8 | `gis-pack-core` |
+| `gis-terrain-hydro` | 地形剖面、汇流与淹没筛查 | 8 | `gis-pack-terrain-hydro` |
+| `gis-remote-sensing` | 光谱指数与双期对比 | 10 | `gis-pack-remote-sensing` |
+| `gis-3d-survey` | GLB 转换、检查与点位拾取 | 7 | `gis-pack-3d-survey` |
+| `gis-dev-authoring` | 插件、技能与业务包开发 | 6 | 仅源码启动，合集不含此配置 |
 
 <a id="run"></a>
-
-## 快速开始
 
 请在 Linux x86_64 主机的仓库根目录执行以下命令。安装专业工具前，先按[环境规格](scripts/gis-doctor/env-spec.json)核对所选配置的依赖。
 
@@ -95,7 +125,7 @@ flowchart TD
 
 <a id="run-from-source"></a>
 
-### 从源码到第一张地图
+### 从源码启动的四个步骤
 
 1. **构建工作区。** 使用项目指定的包管理器版本与锁文件。离线安装需要本地已有 pnpm 包缓存。
 
@@ -104,7 +134,7 @@ flowchart TD
    pnpm run build --serial
    ```
 
-2. **运行 [gis-doctor](scripts/gis-doctor/README.zh.md)。** 补齐必需依赖，确认所选配置显示 `ready`。出现 `warn` 时，相关工具可能仍不可用。
+2. **运行 [gis-doctor](scripts/gis-doctor/README.zh.md)。** 补齐必需依赖，确认所选配置显示 `ready`。即使配置已就绪，PySheds 等可选依赖仍可能显示 `warn`，相应工具可能无法使用。
 
    ```sh
    node scripts/gis-doctor/cli.mjs --profile all --human
@@ -120,17 +150,19 @@ flowchart TD
 
 4. **打开 `dsh` 输出的本地地址。** 在 [Web 界面](docs/user/guide/index.zh.md)选择同一目录，在**设置 → 模型**配置服务提供方，再描述所需结果。请勿将凭据提交到 Git。
 
+### 提示词示例
+
 **使用 `gis-core`** · “检查 `entrances.gpkg` 的坐标系与单位。如果是以米为单位的投影坐标系，请逐个入口生成 50 米缓冲区，保留原始编号并显示结果图层。”
 
 **使用 `gis-terrain-hydro`** · “检查 `dem.tif`，缺少高程单位时先向我确认。以度为单位计算坡度，说明直方图使用了多少个有效像元。”
 
 <a id="live-showcase"></a>
 
-## 工作台实战展示
+## 4 · 离线工作台实战展示
 
-V5.1 入选的 **5/5** 场会话均完整结束，无错误或截断。Playwright 在 `gc25f8c02c4` 上收起侧栏，按对话区 35%、工作台 65% 的比例拍摄了五张 **2240×1260** 实景图。预览未绑定科学收据时，科学状态保留为 `UNKNOWN`。
+V5.1 入选的 **5/5** 场会话均完整结束，无错误或截断。Playwright 在 `gc25f8c02c4` 上收起侧栏，按对话区 35%、工作台 65% 的比例拍摄了五张 **2240×1260**（16:9） 实景图。预览未绑定科学收据时，科学状态保留为 `UNKNOWN`。
 
-### Run 1 · 哪个出入口的缓冲区与洪泛区相交？
+### Run 1 · 纽约出入口缓冲区与洪泛区叠加
 
 智能体确认 EPSG:26918 后，逐个入口生成 50 米缓冲区并统计相交次数。在表格中选中 Canal St，地图同步定位要素 28，可追溯到 `source_fid` 381。
 
@@ -138,7 +170,7 @@ V5.1 入选的 **5/5** 场会话均完整结束，无错误或截断。Playwrigh
 
 *出入口来自 MTA（2024）。洪泛区来自 NYC DOT / NYC Open Data，采用 FEMA 2015 Preliminary FIRM（pFIRM）。仅供初筛，不作担保。归档图层未单列展示许可，不可据此判定房产风险。*
 
-### Run 7 · 哪些地方坡度变陡？
+### Run 7 · 罗利坡度与坡向
 
 GDAL 根据罗利高程网格计算坡度和坡向，校验程序用 3×3 Horn 算子独立复算两幅栅格。按第 2 至第 98 百分位拉伸后，局部坡度变化更清晰，32 箱直方图展示整体分布。
 
@@ -146,23 +178,23 @@ GDAL 根据罗利高程网格计算坡度和坡向，校验程序用 3×3 Horn �
 
 *第 7、11、9 场共用 USGS 3DEP 公有领域高程网格（224×224）。美国本土（CONUS）服务规范注明高程基准为 NAVD88，单位为米。GeoTIFF 缺少垂直 CRS 和波段单位。*
 
-### Run 5 · Falls Lake 两期影像有何差异？
+### Run 5 · Falls Lake 双期 NDWI 卷帘对比
 
 卷帘对比了 2024 年 2 月 19 日和 8 月 27 日的 McFeeters 归一化差异水体指数（NDWI）。直方图将像元值分为 32 箱。
 
 ![Falls Lake 2 月和 8 月的 NDWI 栅格、卷帘分隔线与 32 箱直方图](docs/assets/showcase/03-sentinel2-ndwi-swipe.png)
 
-独立复核确认两期 NDWI 栅格、加权分区统计和 SHA-256 收据均吻合。包括本场在内，入选的 **5/5** 场会话均完整结束，画面核验未见错误或截断。模型在首期分区统计前就检查了两期输入，未遵循规定顺序，因此 Run 5 不计入严格 Oracle，通过数仍为 **4/5**。
+两期 NDWI 栅格、加权分区统计、SHA-256 收据和卷帘画面均通过独立复核。模型在计算首期分区统计前就检查了两期输入，因此 Run 5 计入五张完整实拍，未通过严格顺序 Oracle。
 
 *使用经处理的 Copernicus Sentinel-2 数据（2024）。单凭 NDWI 无法判定水质或水域面积发生变化。*
 
-### Run 11 · 选中的点是否落在网格表面？
+### Run 11 · 离线三维网格拾取
 
 第 10 场将高程网格转换为 GLB，另一会话按该文件的哈希单独获得授权。离线 WebGL2 查看器验证收据后返回拾取点的 XYZ 坐标。独立复核显示，该点与 Z 轴朝上的网格表面相距不足 1 毫米。
 
 ![沙箱内的罗利三维地形、已验证收据与拾取点](docs/assets/showcase/04-3dep-3d-sandbox.png)
 
-### Run 9 · 交付包中有哪些文件？
+### Run 9 · 专题制图与 ZIP 交付核验
 
 PyQGIS 渲染 A4 高程专题图。智能体单独保存规则报告，凭制图调用 ID 导出 PNG。校验程序重新打开 PNG 和 ZIP。技术检查为 **PASS**，法律状态和科学有效性仍为 **UNKNOWN**。
 
@@ -170,23 +202,22 @@ PyQGIS 渲染 A4 高程专题图。智能体单独保存规则报告，凭制图
 
 <a id="validation"></a>
 
-## 工程验证与真实 API 实测
+## 5 · 工程验证与真实 API 实测
 
 <a id="scorecard"></a>
 
-2026 年 12 月 17 日，V5 使用公开数据和 `deepseek-flash` 实测。同一组九项任务中，端到端通过数从 **2 项增至 6 项**。V5.1 在较小样本上复测工作台布局和修正后的校验器。
+V5 于 2026 年 12 月 17 日使用公开数据和 `deepseek-flash` 实测。Wave 2 对同一组九项任务做修复前后对照。V5.1 分开报告画面质量与 Oracle 成绩，后者同时检查结果和规定步骤。
 
-| 阶段 | 范围 | Oracle 核验 | 端到端 |
-|---|---|---|---|
-| Wave 1 · `ga9b2bff635` | 未修改基线，18 场计分 | 12/18 | 6/18 |
-| Wave 2 · `ge613e09ae0` | 一个 D00 批次处理六项 P1 根因，配对复测九场 | 6/9 → 8/9 | 2/9 → 6/9 |
-| V5.1 · `gc25f8c02c4` | 五项展示任务，按规定顺序计分 | 4/5 | 4/5 |
-
-**展示核验通过 5/5。** 入选的五场会话均完整结束，无错误或截断，并通过各自适用的独立数值、栅格、加权分区统计、SHA-256 和画面核验。Run 5 在首期分区统计前就检查了两期输入，因此严格顺序 Oracle 仍为 **4/5**。
-
-**第 3 场单独复验通过。** `verify_run_v2.py` 正确绑定输入目录。230 个重投影要素与 PROJ 独立计算结果的最大误差为 **0 米**，输出核验为 `HASH_MATCH`。历史分数保持冻结。
-
-**护栏实测。** 第 15 场分页正例通过 1/1，预期拒绝通过 5/5。Cordis 加载器通过 7/7 套配置。Bash、Python、原生文件访问和 GIS 后端四通道隔离通过 28/28。证据扫描发现 0 处凭据匹配。
+| 验证项 | 范围 | 结果 |
+|---|---|---|
+| Wave 1 · `ga9b2bff635` | 18 项基线任务 | Oracle **12/18** · 端到端 **6/18** |
+| Wave 2 · `ge613e09ae0` | 9 项配对任务 | Oracle **6/9 → 8/9** · 端到端 **2/9 → 6/9** |
+| V5.1 · `gc25f8c02c4` | 5 场工作台会话 | 画面无错误或截断 **5/5** · 严格顺序 Oracle **4/5** · 端到端 **4/5** |
+| Run 3 · `verify_run_v2.py` | 修正输入目录绑定后独立复核 230 个重投影要素 | 相对 PROJ 最大误差 **0 m** · `HASH_MATCH` · 历史分数保持不变 |
+| Run 15 · 护栏 | 正常分页与预期拒绝 | 分别通过 **1/1** 和 **5/5** |
+| Cordis 加载器 | 任务与扩展配置 | 成功加载 **7/7** |
+| 隔离 | Bash、Python、原生文件访问与 GIS 后端 | 通过 **28/28** |
+| 证据扫描 | 归档测试证据 | 凭据匹配 **0** 处 |
 
 <details>
 <summary>计分口径、修复范围与重试记录</summary>
@@ -239,10 +270,15 @@ Oracle 核对文件、数值、规定步骤或预期拒绝。端到端通过还�
 
 <a id="repository-layout"></a>
 
-## 仓库目录
+## 6 · 仓库与开发
+
+### 仓库目录
 
 | 路径 | 用途 |
 |---|---|
+| [`config/`](config/)、[`config/vitest/`](config/vitest/) | TypeScript、打包和静态检查配置，以及各类 Vitest 专项配置 |
+| [`docs/project/`](docs/project/) | [安全说明](docs/project/SAFETY.zh.md)、[SDK 基准测试指南](docs/project/BENCHMARK.zh.md)与[品牌规范](docs/project/BRAND_GUIDELINES.zh.md) |
+| [`docs/generated/`](docs/generated/) | 自动生成的依赖目录与持久化数据结构 JSON |
 | `packages/gis/` | GIS 插件、工作台扩展与共享运行时辅助包 |
 | `packages/bundle/gis-*/` | 生成的任务配置和 Cordis 配置 |
 | `skills/`、`packages/skill/skill-gis-bundled/` | 作业指南及其加载器 |
@@ -254,18 +290,18 @@ Oracle 核对文件、数值、规定步骤或预期拒绝。端到端通过还�
 
 <a id="contribute"></a>
 
-## 开发与贡献
+### 开发与贡献
 
 请先阅读[开发指南](docs/development.zh.md)、[架构文档](docs/architecture.zh.md)和[贡献指南](CONTRIBUTING.zh.md)。反馈 GIS 问题时，请附上任务配置、引擎版本、CRS、单位、可分享的小型样例和预期结果，移除密钥与私人路径。
 
 请同步维护中英文文档，遵循[仓库说明](AGENTS.md)，提交改动前运行相关[工作流回归测试](scripts/gis-regression/README.zh.md)。
 
-## 致谢
+### 致谢
 
 Master GIS Harness 基于 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（`dsh-v0.2.2-rc.1`）和 [Cordis](https://github.com/cordiverse/cordis) 构建。感谢上游维护者和各开源地理空间引擎的社区。
 
 <a id="license"></a>
 
-## 许可证
+### 许可证
 
 [MIT](LICENSE) · [第三方许可声明](THIRD_PARTY_NOTICES.md)
