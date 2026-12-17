@@ -175,8 +175,8 @@ test('release package measures registered points with real DSH and SFCGAL', asyn
   await gis[0].fiber.dispose()
   assert.deepEqual(ctx.tools.schemas(), [])
   report.unloaded = true
-  await ctx.fiber.dispose()
-  ctx = await boot('point-reload', profile, undefined, undefined, pathToFileURL(process.cwd() + '/').href)
+  const reloaded = ctx.plugin(await import(pkg), config)
+  await reloaded.await()
   assert.deepEqual(ctx.tools.schemas().map(item => item.name), [tool])
   const after = await call(request('thirteen', 'zero', 'reloaded'), agent('after-reload', workspace))
   assert.equal(after.value.result.distance_m, 13)
