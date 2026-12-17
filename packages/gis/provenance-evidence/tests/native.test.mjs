@@ -367,3 +367,44 @@ test('recorded map.produce PNG passes provenance and delivery with standalone st
     assert.equal((await readFile(join(s.workspace, 'map.zip'))).subarray(0, 4).toString('hex'), '504b0304')
   } finally { await s.close() }
 })
+
+test('only bound reproject input and output paths below the exact Session root may use absolute paths',async()=>{
+ const s=await setup()
+ try{
+  const name='vector.reproject', input=join(s.workspace,'in.gpkg'), output=join(s.workspace,'out.gpkg')
+  await writeFile(input,'source');await writeFile(output,'bytes')
+  const pair=(id,path,extra={})=>s.pair(id,{},{
+   success:true,sessionId:s.session.id,callId:id,tool:name,plugin:'gis-coordinate',pluginVersion:'0.2.2-rc.1',
+   output:{path,sha256:hash('bytes')},...extra,
+  },{name})
+  const read=async callId=>value(await s.call({kind:'tool',callId}))
+  await pair('valid',output,{input:{path:input,sha256:hash('source')},report:{path:output,sha256:hash('bytes')}})
+  const result=value(await s.call({kind:'artifact',callId:'valid',path:output}))
+  assert.equal(result.hashBytes,11)
+  const [node]=result.records
+  assert.equal(node.inputs[0].integrity,'HASH_MATCH')
+  assert.equal(node.outputs[0].integrity,'HASH_MATCH')
+  assert.equal(node.evidence[0].integrity,'UNAUTHORIZED')
+  await symlink(output,join(s.workspace,'link'))
+  await symlink(s.workspace,join(s.workspace,'dir'))
+  await writeFile(s.workspace+'-sibling','bytes')
+  for(const [i,path] of [s.workspace+'-sibling',join(s.root,'other'),s.workspace+'/../workspace/out.gpkg',
+    s.workspace+'//out.gpkg',s.workspace+'/./out.gpkg',join(s.workspace,'link'),join(s.workspace,'dir','out.gpkg')].entries()){
+   const id='outside-'+i
+   await pair(id,path)
+   const denied=await read(id)
+   assert.equal(denied.hashBytes,0)
+   assert.equal(denied.records[0].outputs[0].path,null)
+   assert.equal(denied.records[0].outputs[0].integrity,'UNAUTHORIZED')
+  }
+  await pair('mismatch',output,{sessionId:'other'})
+  await s.pair('other',{},s.receipt('other',output))
+  for(const id of ['mismatch','other']){
+   const denied=await read(id)
+   assert.equal(denied.hashBytes,0)
+   assert.equal(denied.records[0].outputs[0].integrity,'UNAUTHORIZED')
+  }
+  await writeFile(output,'stale')
+  assert.equal((await read('valid')).records[0].outputs[0].integrity,'STALE')
+ }finally{await s.close()}
+})

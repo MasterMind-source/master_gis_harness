@@ -9,6 +9,7 @@ English | [中文](README.zh.md)
 ## Summary
 
 Inspect recorded GIS inputs, outputs, parameters, versions and producer QC through `gis.provenance.query`. The optional profile layer reads existing Session events and authorized files. It never writes production files or replaces the Session store. A hash match verifies bytes; independent QC and scientific certification remain unverified.
+For a verified vector.reproject identity, the query accepts absolute input and output paths under the exact Session directory. Select artifacts by their recorded path. Symlink and traversal checks still apply.
 
 ## Table of Contents
 
