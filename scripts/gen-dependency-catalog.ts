@@ -13,7 +13,7 @@ const ENTRY = `node_modules/${PACKAGE}`
 const REGISTRY = 'https://registry.npmjs.org/'
 const LOCK = 'scripts/dependency-catalog/package-lock.json'
 const METADATA = 'scripts/dependency-catalog/resolution.json'
-const OUT = 'docs/dependency-catalog.json'
+const OUT = 'docs/generated/dependency-catalog.json'
 
 /** npm lockfile fields used to describe an installed package or optional candidate. */
 interface PackageEntry {
@@ -287,6 +287,7 @@ async function refreshResolution(): Promise<void> {
 async function main(): Promise<void> {
   const { values } = parseArgs({ options: { check: { type: 'boolean' }, refresh: { type: 'boolean' } } })
   if (values.check && values.refresh) throw new Error('dependency-catalog: --check cannot refresh the registry record')
+  if (!values.check) mkdirSync(resolve(ROOT, dirname(OUT)), { recursive: true })
   if (values.refresh) {
     await refreshResolution()
   } else if (values.check) {

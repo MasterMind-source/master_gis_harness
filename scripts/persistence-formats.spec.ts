@@ -53,7 +53,7 @@ function write(root: string, path: string, content: string): void {
 }
 
 function schemaPath(version: number, currentVersion: number): string {
-  return version === currentVersion ? 'docs/persistence-schema.json' : `docs/persistence-changes/historical-formats/v${version}.schema.json`
+  return version === currentVersion ? 'docs/generated/persistence-schema.json' : `docs/persistence-changes/historical-formats/v${version}.schema.json`
 }
 
 function replaceSnapshot(root: string, version: number, currentVersion: number, snapshot: PersistenceSchemaInventory): void {
@@ -68,7 +68,7 @@ function driftDigest(digest: string): string {
 function saveReference(root: string, version: number, currentVersion: number, snapshot = inventory(version)): void {
   const current = version === currentVersion
   const filename = current ? 'persistence-catalog' : `persistence-changes/historical-formats/v${version}`
-  const schemaName = current ? 'persistence-schema.json' : `v${version}.schema.json`
+  const schemaName = current ? 'generated/persistence-schema.json' : `v${version}.schema.json`
   const record = {
     schemaVersion: 1, sessionFormatVersion: version,
     source: version === 1 ? { pullRequest: 3349 } : { tag: 'dsh-v0.1.0-rc.5' },
@@ -88,6 +88,7 @@ function fixture(currentVersion = 3): string {
   temporary.push(root)
   mkdirSync(join(root, 'packages/core/session/src'), { recursive: true })
   mkdirSync(join(root, 'docs/persistence-changes/historical-formats'), { recursive: true })
+  mkdirSync(join(root, 'docs/generated'))
   write(root, 'packages/core/session/src/types.ts', `export const SESSION_FORMAT_VERSION = ${currentVersion} as const\n`)
   for (let version = 0; version <= currentVersion; version += 1) saveReference(root, version, currentVersion)
   return root
@@ -126,7 +127,7 @@ describe('archive current persistence format', () => {
     const types = original.types.map(type => ({ ...type, names: ['Example'], sources }))
     const schema = canonicalizeSchema([{ kind: 'literal', value: 'unreferenced' }], 0)
     replaceSnapshot(root, 3, 3, { ...original, types: [...types, { schema, digest: schemaDigest(schema), names: [], sources: [] }] })
-    const before = readFileSync(join(root, 'docs/persistence-schema.json'), 'utf8')
+    const before = readFileSync(join(root, 'docs/generated/persistence-schema.json'), 'utf8')
 
     expect(runPersistenceFormats(['--archive', '3'], root)).toBe('Archived Session format v3 to docs/persistence-changes/historical-formats/v3.schema.json.')
     const serialized = readFileSync(join(root, 'docs/persistence-changes/historical-formats/v3.schema.json'), 'utf8')
@@ -138,7 +139,7 @@ describe('archive current persistence format', () => {
       ] })),
     })
     expect(serialized).toBe(encodePersistenceSnapshot(archived))
-    expect(readFileSync(join(root, 'docs/persistence-schema.json'), 'utf8')).toBe(before)
+    expect(readFileSync(join(root, 'docs/generated/persistence-schema.json'), 'utf8')).toBe(before)
     expect(existsSync(join(root, 'docs/persistence-changes/historical-formats/v3.md'))).toBe(false)
 
     saveReference(root, 3, 4, archived)
@@ -182,10 +183,10 @@ describe('archive current persistence format', () => {
   it.each(['invalid-json', 'digest-drift', 'missing-type', 'missing-source-metadata', 'outdated-header'])('rejects %s before creating an archive', (variant) => {
     const root = fixture()
     const original = inventory(3)
-    if (variant === 'invalid-json') write(root, 'docs/persistence-schema.json', '{')
+    if (variant === 'invalid-json') write(root, 'docs/generated/persistence-schema.json', '{')
     else if (variant === 'digest-drift') replaceSnapshot(root, 3, 3, { ...original, roots: [{ ...original.roots[0]!, digest: driftDigest(original.roots[0]!.digest) }, ...original.roots.slice(1)] })
     else if (variant === 'missing-type') replaceSnapshot(root, 3, 3, { ...original, types: original.types.slice(1) })
-    else if (variant === 'missing-source-metadata') edit(root, 'docs/persistence-schema.json', ',"sources":[]', '')
+    else if (variant === 'missing-source-metadata') edit(root, 'docs/generated/persistence-schema.json', ',"sources":[]', '')
     else replaceSnapshot(root, 3, 3, inventory(2))
     expect(() => runPersistenceFormats(['--archive', '3'], root)).toThrow(variant === 'invalid-json' ? SyntaxError
       : variant === 'digest-drift' ? 'schema digest mismatch' : variant === 'missing-type' ? 'cover every reachable type'
@@ -213,7 +214,7 @@ describe('complete persistence format references', () => {
     expect(formats.entries.map(entry => entry.version)).toEqual([0, 1, 2, 3])
     expect(formats.entries[0]?.source).toEqual({ tag: 'dsh-v0.1.0-rc.5' })
     expect(formats.entries[1]?.source).toEqual({ pullRequest: 3349 })
-    expect(formats.entries[3]).toMatchObject({ document: 'docs/persistence-catalog.md', schemaPath: 'docs/persistence-schema.json' })
+    expect(formats.entries[3]).toMatchObject({ document: 'docs/persistence-catalog.md', schemaPath: 'docs/generated/persistence-schema.json' })
     expect(formats.entries[3]?.source).toBeUndefined()
   })
 
@@ -235,7 +236,7 @@ describe('complete persistence format references', () => {
     expect(() => loadPersistenceFormats(root)).toThrow('v1: missing persistence format artifact')
   })
 
-  it.each(['persistence-catalog.md', 'persistence-catalog.zh.md', 'persistence-schema.json'])('requires the current reference artifact %s', (filename) => {
+  it.each(['persistence-catalog.md', 'persistence-catalog.zh.md', 'generated/persistence-schema.json'])('requires the current reference artifact %s', (filename) => {
     const root = fixture()
     rmSync(join(root, `docs/${filename}`))
     expect(() => loadPersistenceFormats(root)).toThrow(`missing persistence format artifact docs/${filename}`)
@@ -396,14 +397,14 @@ describe('complete persistence format references', () => {
 
   it.each(['persistence-changes/historical-formats/v1.md', 'persistence-changes/historical-formats/v1.zh.md', 'persistence-catalog.md', 'persistence-catalog.zh.md'])('requires the matching schema link in %s', (document) => {
     const root = fixture()
-    const schema = document.startsWith('persistence-changes/historical-formats/') ? 'v1.schema.json' : 'persistence-schema.json'
+    const schema = document.startsWith('persistence-changes/historical-formats/') ? 'v1.schema.json' : 'generated/persistence-schema.json'
     edit(root, `docs/${document}`, `](${schema})`, '](wrong.schema.json)')
     expect(() => loadPersistenceFormats(root)).toThrow(`missing link to ${schema}`)
   })
 
   it.each(['persistence-catalog.md', 'persistence-catalog.zh.md'])('rejects a placeholder current catalog in %s', (document) => {
     const root = fixture()
-    write(root, `docs/${document}`, '# Placeholder\n\n[Inventory](persistence-schema.json)\n')
+    write(root, `docs/${document}`, '# Placeholder\n\n[Inventory](generated/persistence-schema.json)\n')
     expect(() => loadPersistenceFormats(root)).toThrow('missing schema index entry for SessionHeader')
   })
 
@@ -419,10 +420,10 @@ describe('complete persistence format references', () => {
     const index = readFileSync(join(root, 'docs/persistence-changes/historical-formats/README.md'), 'utf8')
     expect(index).toContain('Authored context.')
     expect(index).toContain('[V1](v1.md) | [JSON](v1.schema.json)')
-    expect(index).toContain('[Current catalog](../../persistence-catalog.md) | [JSON](../../persistence-schema.json)')
+    expect(index).toContain('[Current catalog](../../persistence-catalog.md) | [JSON](../../generated/persistence-schema.json)')
     const translatedIndex = readFileSync(join(root, 'docs/persistence-changes/historical-formats/README.zh.md'), 'utf8')
     expect(translatedIndex).toContain('[V1](v1.zh.md) | [JSON](v1.schema.json)')
-    expect(translatedIndex).toContain('[当前目录](../../persistence-catalog.zh.md) | [JSON](../../persistence-schema.json)')
+    expect(translatedIndex).toContain('[当前目录](../../persistence-catalog.zh.md) | [JSON](../../generated/persistence-schema.json)')
     const english = readFileSync(join(root, 'docs/persistence-changes/historical-formats/v1.md'), 'utf8')
     expect(english).toContain('pullRequest: 3349')
     const [visible, collapsed] = english.split('<details>')

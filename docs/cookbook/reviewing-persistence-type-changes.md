@@ -36,7 +36,7 @@ Read the reported root, path, change kind, and compatibility-review requirement.
 To review a PR independently of its acknowledgement history, save the base and head inventories as local JSON files and run:
 
 ```sh
-pnpm --silent run persistence-review --before .artifacts/base.schema.json --after docs/persistence-schema.json
+pnpm --silent run persistence-review --before .artifacts/base.schema.json --after docs/generated/persistence-schema.json
 ```
 
 A recorded decision does not hide the transition from this comparison. `--check` only compares current source with acknowledged history; after recording, it cannot replace a base/head review or establish that a human reviewed the change.

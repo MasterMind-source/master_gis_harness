@@ -20,7 +20,7 @@ import { loadPersistenceFinalization } from './persistence-finalization.ts'
 import type { PersistenceArtifact } from './persistence-artifacts.ts'
 
 const HISTORY_DIRECTORY = 'docs/persistence-changes'
-const CURRENT_SCHEMA = 'docs/persistence-schema.json'
+const CURRENT_SCHEMA = 'docs/generated/persistence-schema.json'
 const ID_PATTERN = /^\d{4}-\d{2}-\d{2}-[a-z0-9]+(?:-[a-z0-9]+)*$/u
 const DIGEST_PATTERN = /^[a-f0-9]{64}$/u
 const EXPLANATION_PLACEHOLDER = 'TODO: explain this change.'

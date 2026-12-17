@@ -121,9 +121,9 @@ describe('published npm dependency catalog', () => {
   it('rejects missing, edited, or stale JSON without rewriting it', () => {
     const root = fixture()
     const output = computeDependencyCatalog(root)
-    const path = join(root, 'docs/dependency-catalog.json')
+    const path = join(root, 'docs/generated/dependency-catalog.json')
     expect(isDependencyCatalogCurrent(root)).toBe(false)
-    mkdirSync(join(root, 'docs'))
+    mkdirSync(join(root, 'docs/generated'), { recursive: true })
     writeFileSync(path, output)
     expect(isDependencyCatalogCurrent(root)).toBe(true)
     writeFileSync(path, `${output}stale\n`)

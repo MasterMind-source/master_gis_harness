@@ -80,7 +80,7 @@ describe('internal artifact build order', () => {
     const root = resolve(import.meta.dirname, '..')
     const projects = globSync('packages/gis/*/tsconfig.json', { cwd: root })
     const references = new Set(referencedProjectsCompilerArgs(root, 'host').map(path => resolve(root, path)))
-    const missing = projects.filter(project => {
+    const missing = projects.filter((project) => {
       const dir = resolve(root, project, '..')
       const leaf = join(dir, 'tsconfig.host.json')
       return !references.has(existsSync(leaf) ? leaf : dir) && !references.has(resolve(root, project))
@@ -114,10 +114,10 @@ describe('internal artifact build order', () => {
     buildLibraryArtifacts(root, hostOnly)
 
     const expected = [
-      ['exec', 'tsdown', '--config-loader', 'native', '--env.DSH_BUILD_FACE', 'host'],
+      ['exec', 'tsdown', '--config-loader', 'native', '--config', 'config/tsdown.config.ts', '--env.DSH_BUILD_FACE', 'host'],
       ...hostOnly ? [] : [
         ['--filter', '@deepseek-ai/dsh-desktop', 'run', 'bundle'],
-        ['exec', 'tsdown', '--config-loader', 'native', '--env.DSH_BUILD_FACE', 'client'],
+        ['exec', 'tsdown', '--config-loader', 'native', '--config', 'config/tsdown.config.ts', '--env.DSH_BUILD_FACE', 'client'],
       ],
     ]
     expect(commands()).toEqual(expected.map(args => ({ args, title: 'Inherited Build Title' })))
@@ -144,7 +144,7 @@ describe('internal artifact build order', () => {
 
     expect(readFileSync(join(consumer, 'lib/types/index.js'), 'utf8')).toContain('TYPERT')
     expect(commands().map(command => command.args)).toEqual([
-      ['exec', 'tsdown', '--config-loader', 'native', '--env.DSH_BUILD_FACE', 'host'],
+      ['exec', 'tsdown', '--config-loader', 'native', '--config', 'config/tsdown.config.ts', '--env.DSH_BUILD_FACE', 'host'],
     ])
   })
 
@@ -165,9 +165,9 @@ describe('internal artifact build order', () => {
 
     expect(commands()).toEqual([
       ['run', 'build:native-system'],
-      ['exec', 'tsdown', '--config-loader', 'native', '--env.DSH_BUILD_FACE', 'host'],
+      ['exec', 'tsdown', '--config-loader', 'native', '--config', 'config/tsdown.config.ts', '--env.DSH_BUILD_FACE', 'host'],
       ['--filter', '@deepseek-ai/dsh-desktop', 'run', 'bundle'],
-      ['exec', 'tsdown', '--config-loader', 'native', '--env.DSH_BUILD_FACE', 'client'],
+      ['exec', 'tsdown', '--config-loader', 'native', '--config', 'config/tsdown.config.ts', '--env.DSH_BUILD_FACE', 'client'],
       ['exec', 'tsdown', '--config-loader', 'native', '--config', 'benchmarks/tsdown.config.ts'],
       ['run', 'build:web'],
       ['run', 'test:bench:built'],

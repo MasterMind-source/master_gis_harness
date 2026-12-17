@@ -8,7 +8,7 @@ English | [中文](README.zh.md)
 
 [Why](#why) · [Architecture](#why-this-architecture) · [Profiles](#choose-a-profile) · [Quick start](#run) · [Showcase](#live-showcase) · [Benchmarks](#validation) · [Contribute](#contribute) · [License](#license)
 
-> **[Safety](SAFETY.md)** · This experimental software can execute commands. Use a disposable environment and data copies. A standard launch omits the benchmark sandbox and request ledger. Hosted models can receive task data and incur charges.
+> **[Safety](docs/project/SAFETY.md)** · This experimental software can execute commands. Use a disposable environment and data copies. A standard launch omits the benchmark sandbox and request ledger. Hosted models can receive task data and incur charges.
 
 <a id="why"></a>
 

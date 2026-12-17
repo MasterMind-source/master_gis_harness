@@ -83,7 +83,7 @@ describe('persistence schema catalog', () => {
     const index = renderPersistenceSchemaIndex(inventory, 'en', ['[Historical schema](v0.schema.json)'], 3)
     expect(index).toContain('[Historical schema](v0.schema.json)')
     expect(index).toContain('### Persistence type fingerprints')
-    expect(index).not.toContain('(persistence-schema.json)')
+    expect(index).not.toContain('(generated/persistence-schema.json)')
     expect(renderPersistenceSchemaDefinitions(current)).toContain('[`packages/core/example/src/types.ts:8`](../packages/core/example/src/types.ts)')
   })
 

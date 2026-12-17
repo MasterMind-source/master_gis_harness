@@ -7,7 +7,7 @@
  * a separate current-source catalog. `--check` verifies every generated artifact.
  */
 
-import { readFileSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { githubSlug } from './verify-md-links.ts'
 import {
@@ -28,7 +28,7 @@ const root = resolve(import.meta.dirname, '..')
 const OUT = 'docs/persistence-catalog.md'
 const OUT_PLUGIN_RECORDS = 'docs/experimental-persistence-catalog.md'
 const OUT_RUNTIME_TYPES = 'packages/core/session/src/known-event-types.ts'
-const OUT_SCHEMA = 'docs/persistence-schema.json'
+const OUT_SCHEMA = 'docs/generated/persistence-schema.json'
 
 /** The fenced-block info string for generated declaration blocks (skipped by
  * doc-typecheck, since their imported types are not standalone-compilable). */
@@ -256,6 +256,7 @@ function main(): void {
     process.exit(1)
   }
 
+  mkdirSync(resolve(root, OUT_SCHEMA, '..'), { recursive: true })
   for (const artifact of artifacts) {
     writeFileSync(resolve(root, artifact.path), artifact.content)
     console.log(`gen-persistence-catalog: wrote ${artifact.path}.`)

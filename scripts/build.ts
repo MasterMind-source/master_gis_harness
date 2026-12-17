@@ -160,7 +160,7 @@ function environmentOverlay(parent: NodeJS.ProcessEnv, child: NodeJS.ProcessEnv)
 }
 
 async function main(): Promise<number> {
-  // tsdown.config.ts loads only through Node type stripping (`--config-loader native`); this names the cause before tsdown fails.
+  // config/tsdown.config.ts loads only through Node type stripping (`--config-loader native`); this names the cause before tsdown fails.
   if (!process.features.typescript) {
     throw new Error('build: Node.js TypeScript type stripping is unavailable in this Node.js process; remove --no-experimental-strip-types from NODE_OPTIONS or use a Node.js build with TypeScript support')
   }

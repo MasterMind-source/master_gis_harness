@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write README.md
 /master-gis-harness:
-  en: 0830513fd63c3062
-  zh: fc6c021cbbe33809
+  en: 9f632bcbbf423450
+  zh: 065e52cc16a3e4a9
 /master-gis-harness/why-master-gis-harness:
   en: 7886dec908ace86c
   zh: 690f5d6f5457634f

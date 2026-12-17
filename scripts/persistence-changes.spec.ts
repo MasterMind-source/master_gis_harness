@@ -25,7 +25,7 @@ function runPersistenceChanges(
   args: readonly string[], root: string, extract: (root: string) => PersistenceSchemaInventory,
 ): string {
   return executePersistenceChanges(args, root, extract, (_root, current) => [{
-    path: 'docs/persistence-schema.json', content: encodePersistenceSnapshot(current),
+    path: 'docs/generated/persistence-schema.json', content: encodePersistenceSnapshot(current),
   }])
 }
 
@@ -396,7 +396,8 @@ function finishDocuments(root: string, id: string): void {
 }
 
 function commitCurrent(root: string, schema: PersistenceSchemaInventory): void {
-  writeFileSync(join(root, 'docs/persistence-schema.json'), encodePersistenceSnapshot(schema))
+  mkdirSync(join(root, 'docs/generated'), { recursive: true })
+  writeFileSync(join(root, 'docs/generated/persistence-schema.json'), encodePersistenceSnapshot(schema))
 }
 
 function baseline(root: string, schema = inventory()): void {
@@ -663,7 +664,7 @@ describe('persistence changes current-tree commands', () => {
     runPersistenceChanges(['--baseline', BASE_ID], root, () => before)
     expect(() => loadPersistenceHistory(root)).toThrow('complete compatibility')
     finishDocuments(root, BASE_ID)
-    rmSync(join(root, 'docs/persistence-schema.json'))
+    rmSync(join(root, 'docs/generated/persistence-schema.json'))
     expect(() => verifyPersistenceChanges(root, before)).toThrow('is missing')
     commitCurrent(root, before)
     const after = inventory({ value: 'string', 'label?': 'string' })
@@ -730,7 +731,7 @@ describe('persistence changes current-tree commands', () => {
     const prose = proseFile(root)
     const directory = join(root, 'docs/persistence-changes')
     const files = readdirSync(directory).sort()
-    const inventoryPath = join(root, 'docs/persistence-schema.json')
+    const inventoryPath = join(root, 'docs/generated/persistence-schema.json')
     const before = readFileSync(inventoryPath, 'utf8')
     const result = jsonResult(runPersistenceChanges(['--record', NEXT_ID, '--prose', prose, '--json'], root,
       () => inventory({ value: 'number' })))
@@ -754,7 +755,7 @@ describe('persistence changes current-tree commands', () => {
     const written = jsonResult(runPersistenceChanges(['--record', NEXT_ID, '--decision', 'same-version', '--prose', proseFile(root), '--json'], root, () => after))
     expect(written).toMatchObject({ ok: true, operation: 'record', recordId: NEXT_ID })
     expect(written.files).toEqual([
-      'docs/persistence-schema.json', `docs/persistence-changes/${NEXT_ID}.md`, `docs/persistence-changes/${NEXT_ID}.zh.md`,
+      'docs/generated/persistence-schema.json', `docs/persistence-changes/${NEXT_ID}.md`, `docs/persistence-changes/${NEXT_ID}.zh.md`,
       `docs/persistence-changes/${NEXT_ID}.i18n.yaml`, `docs/persistence-changes/${NEXT_ID}.schema.json`,
     ])
     expect(written).toMatchObject({ roots: [{ root: 'event:example/value', kind: 'event',

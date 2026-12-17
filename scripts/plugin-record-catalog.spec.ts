@@ -211,7 +211,7 @@ export type SessionEvent<T extends keyof SessionEventMap = keyof SessionEventMap
     expect(empty.map(artifact => artifact.path)).toEqual([
       'docs/persistence-catalog.md', 'docs/persistence-catalog.zh.md', 'docs/persistence-catalog.i18n.yaml',
       ...experimentalPaths,
-      'packages/core/session/src/known-event-types.ts', 'docs/persistence-schema.json',
+      'packages/core/session/src/known-event-types.ts', 'docs/generated/persistence-schema.json',
     ])
     put(root, RECORDS, `interface SavedEntry { value: string }\n${augmentation(ENTRY)}`)
     const declared = persistenceCatalogArtifacts(root, schema)

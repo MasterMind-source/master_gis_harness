@@ -20,7 +20,7 @@ export const SERIAL_BENCH_FILES = [
   'benchmarks/agent-continuation/agent-continuation.bench.ts',
 ] as const
 
-const CONFIG = ['--config', 'vitest.bench.config.ts'] as const
+const CONFIG = ['--config', 'config/vitest/vitest.bench.config.ts'] as const
 
 /**
  * Run one phase of the suite.

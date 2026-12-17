@@ -78,7 +78,7 @@ describe('concrete terminology policy', () => {
       'docs/persistence-changes/releases/manifest.json',
       'docs/persistence-changes/releases/other.schema.json',
       'docs/persistence-changes/2026-09-11-initial.schema.json',
-      'docs/persistence-schema.json',
+      'docs/generated/persistence-schema.json',
       'packages/example/src/types.ts',
     ]) {
       expect(findConcreteTermViolations(file, blockedTerm)).toEqual([{ file, line: 1 }])
@@ -104,7 +104,7 @@ describe('concrete terminology policy', () => {
     'docs/persistence-changes/historical-formats/versions/v1.schema.json',
     'docs/persistence-changes/historical-formats-extra/v1.schema.json',
     'docs/other/persistence-changes/historical-formats/v1.schema.json',
-    'docs/persistence-schema.json',
+    'docs/generated/persistence-schema.json',
   ])('keeps machine content strict outside canonical historical schema path %s', (file) => {
     expect(findConcreteTermViolations(file, blockedTerm)).toEqual([{ file, line: 1 }])
   })
@@ -135,7 +135,7 @@ describe('concrete terminology policy', () => {
     'docs/other/persistence-changes/historical-formats/v1.zh.md',
     'docs/persistence-catalog.md',
     'docs/persistence-catalog.zh.md',
-    'docs/persistence-schema.json',
+    'docs/generated/persistence-schema.json',
   ])('keeps generated-looking content strict outside canonical historical reference path %s', (file) => {
     expect(findConcreteTermViolations(file, [
       '<!-- persistence-format-schema:start -->', blockedTerm, '<!-- persistence-format-schema:end -->',

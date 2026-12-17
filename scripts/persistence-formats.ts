@@ -13,7 +13,7 @@ import { withoutPersistenceSourceLines } from './persistence-source-metadata.ts'
 
 const DIRECTORY = 'docs/persistence-changes/historical-formats'
 const CURRENT_DOCUMENT = 'docs/persistence-catalog.md'
-const CURRENT_SCHEMA = 'docs/persistence-schema.json'
+const CURRENT_SCHEMA = 'docs/generated/persistence-schema.json'
 
 /** Historical checkout that supplies a format's complete declared persistence inventory. */
 export type PersistenceFormatSource = { readonly tag: string } | { readonly pullRequest: number }
@@ -173,7 +173,7 @@ export function loadPersistenceFormats(root: string): PersistenceFormats {
       || inventory.roots.some(root => recordedRoots.get(root.key) !== root.digest))) {
       throw new Error(`v${version}: recorded roots do not match the complete schema inventory`)
     }
-    const schemaName = current ? 'persistence-schema.json' : `v${version}.schema.json`
+    const schemaName = current ? 'generated/persistence-schema.json' : `v${version}.schema.json`
     validateDocument(english, schemaName, inventory, document, current)
     validateDocument(chinese, schemaName, inventory, document.replace(/\.md$/u, '.zh.md'), current)
     entries.push({ version, document, schemaPath, inventory, ...(record === undefined ? {} : { source: record.source }) })

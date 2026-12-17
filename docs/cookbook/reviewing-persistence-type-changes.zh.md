@@ -36,7 +36,7 @@ pnpm --silent run verify-persistence-changes --json
 要独立于确认历史评审 PR，先将 base 和 head 的目录保存为本地 JSON 文件，再运行：
 
 ```sh
-pnpm --silent run persistence-review --before .artifacts/base.schema.json --after docs/persistence-schema.json
+pnpm --silent run persistence-review --before .artifacts/base.schema.json --after docs/generated/persistence-schema.json
 ```
 
 记录决策不会使转换从此比较中消失。`--check` 仅比较当前源码与已确认历史；记录完成后，它不能替代 base/head 评审，也不能证明人类已评审该变更。

@@ -190,14 +190,15 @@ it('rebuilds a client-plugin bundle after its source changes', async () => {
   try {
     await symlink(join(import.meta.dirname, '..', 'node_modules'), join(root, 'node_modules'), 'dir')
     await writeFile(join(root, 'package.json'), JSON.stringify({ name: '@dsh-test/dev-web-watch', private: true, type: 'module' }))
-    await writeFile(join(root, 'tsdown.config.ts'), `
+    await mkdir(join(root, 'config'))
+    await writeFile(join(root, 'config/tsdown.config.ts'), `
 import { defineConfig } from 'tsdown'
 export default defineConfig({
   entry: { client: 'src.ts' }, outDir: 'lib', format: 'cjs', platform: 'browser', dts: false, clean: false,
   outputOptions: { entryFileNames: 'client.js' },
   hooks: { 'build:done': async () => {
     const { writeFile } = await import('node:fs/promises')
-    await writeFile(new URL('./hook-complete', import.meta.url), 'ready')
+    await writeFile(new URL('../hook-complete', import.meta.url), 'ready')
   } },
 })
 `)

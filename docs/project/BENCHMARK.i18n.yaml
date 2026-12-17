@@ -1,0 +1,7 @@
+# Bilingual-pair consistency record for BENCHMARK.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write docs/project/BENCHMARK.md
+/running-benchmarks:
+  en: b9de0f6f5abe61bc
+  zh: e260df96203449fc
