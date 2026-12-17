@@ -1,5 +1,7 @@
 # GIS Hydro Terrainflow
 
+English | [中文](README.zh.md)
+
 `hydro.terrainflow` accepts a workspace-relative single-band DEM GeoTIFF, `vertical_unit_to_metre: 1`, and a new workspace-root `output_dir`. Use a north-up, square-cell projected metre grid. GeoTIFF CRS keys must declare an EPSG definition or match one EPSG definition exactly. Configure a Linux Python environment with GDAL bindings, PySheds 0.5, NumPy 2.3.5, and libseccomp. The bounded deployment supports up to 262,144 cells and runs PySheds without JIT compilation.
 
 | File | Values |
@@ -13,6 +15,20 @@ The worker fills pits and depressions and resolves flats with a 0.00001 m increm
 
 The bundle is published exclusively as a complete directory. Native receipts bind the manifest and each GeoTIFF to the current Session for Files and project association.
 
+Use filled.tif to audit filling and conditioned.tif to reproduce routing after flat resolution. Both store Float64 metres with NaN for excluded cells. Run the whole domain under a single budget. Allow 64 MiB for output and set maxFileBytes independently. A missing or mismatched PySheds runtime is refused.
+
 ## Model Experience
 
-Use filled.tif to audit filling and conditioned.tif to reproduce routing after flat resolution. Both store Float64 metres with NaN for excluded cells. Run the whole domain under a single budget. Allow 64 MiB for output and set maxFileBytes independently. A missing or mismatched PySheds runtime is refused.
+### `hydro.terrainflow` receipt
+
+#### What the model sees
+
+A successful call returns the manifest, file references, hashes and routing checks.
+
+#### Token effect
+
+Enabling the tool adds a fixed schema. Each call adds a JSON receipt or an error. Raster cells stay in the workspace.
+
+#### KV Cache effect
+
+The request prefix can be reused while the tool list stays fixed. Paths, hashes and checks vary in the appended result. Disabling the tool changes the prefix.
