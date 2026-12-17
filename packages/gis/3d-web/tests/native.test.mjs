@@ -1,7 +1,8 @@
 /** Test packed offline viewer preparation in the Assembly Loader and native tool executor. */
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { mkdirSync, readFileSync, readlinkSync, readdirSync, renameSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
+import { copyFileSync, mkdirSync, readFileSync, readlinkSync, realpathSync, readdirSync, renameSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
 import { networkInterfaces, tmpdir } from 'node:os'
 import { basename, join, resolve } from 'node:path'
 import { test } from 'node:test'
@@ -49,16 +50,48 @@ test('packed web viewer enforces source identity, portable bytes, permissions an
     {id:'subprocess',name:'@deepseek-ai/dsh-subprocess-local'},
     {id:'sandbox-policy',name:'@deepseek-ai/dsh-sandbox-policy',config:{mode:'workspace-write',workspaceRoot:workspace}},
   ]
-  const config={workspaceRoot:workspace,inputs}
+  const paths={bwrapPath:resolve('custom-bwrap'),pythonPath:resolve('custom-python')}
+  symlinkSync('/usr/bin/bwrap',paths.bwrapPath)
+  const useEnv=process.env.GIS_LOCAL_WEB_OVERRIDE==='env'
+  if(useEnv) copyFileSync('/usr/bin/python3',paths.pythonPath)
+  else symlinkSync('/usr/bin/python3',paths.pythonPath)
+  process.env.GIS_3D_WEB_BWRAP=useEnv ? paths.bwrapPath : 'invalid-env-bwrap'
+  process.env.GIS_3D_WEB_PYTHON=useEnv ? paths.pythonPath : 'invalid-env-python'
+  const config={workspaceRoot:workspace,inputs,...(useEnv ? {} : paths)}
   const plugin={id:pluginName,name:pkg,required:true,config}
   const profile=resolve('cordis.test.yml')
+  const coreProfile=resolve('cordis.core.yml')
+  write(coreProfile,core)
+  const parent=pathToFileURL(cwd+'/').href
+  const coreContext=await boot(pluginName+'-invalid',coreProfile,undefined,undefined,parent)
+  try {
+    const {apply}=await import(pkg)
+    const badConfigs=[
+      [{...config,bwrapPath:'bwrap'},'INVALID_REQUEST'],
+      [{...config,pythonPath:cwd+'/../python'},'INVALID_REQUEST'],
+      [{...config,bwrapPath:resolve('missing-bwrap')},'BACKEND_UNAVAILABLE'],
+      [{...config,pythonPath:resolve('missing-python')},'BACKEND_UNAVAILABLE'],
+    ]
+    for(const [bad,code] of badConfigs) {
+      await assert.rejects(apply(coreContext,bad),new RegExp(code,'u'))
+      assert.deepEqual(coreContext.tools.schemas(),[])
+    }
+    process.env.GIS_3D_WEB_BWRAP='relative-bwrap'
+    try {
+      await assert.rejects(apply(coreContext,{workspaceRoot:workspace,inputs,pythonPath:paths.pythonPath}),/BACKEND_UNAVAILABLE/u)
+      assert.deepEqual(coreContext.tools.schemas(),[])
+    } finally {
+      process.env.GIS_3D_WEB_BWRAP=useEnv ? paths.bwrapPath : 'invalid-env-bwrap'
+    }
+    report.checks.invalidOverrides=true
+  } finally { await coreContext.fiber.dispose() }
   write(profile,[...core,plugin])
   let ctx
   t.after(async()=>{
     await ctx?.fiber.dispose()
     write(process.env.GIS_LOCAL_WEB_REPORT,report)
   })
-  ctx=await boot(pluginName+'-native',profile,undefined,undefined,pathToFileURL(cwd+'/').href)
+  ctx=await boot(pluginName+'-native',profile,undefined,undefined,parent)
   const gis=Array.from(ctx.loader.entries()).filter(entry=>entry.options.name.startsWith('@deepseek-ai/dsh-gis-'))
   assert.deepEqual(gis.map(entry=>entry.options.name),[pkg])
   assert.deepEqual(ctx.tools.schemas().map(entry=>entry.name),[tool])
@@ -122,8 +155,40 @@ test('packed web viewer enforces source identity, portable bytes, permissions an
   const spawn=ctx.subprocess.spawn.bind(ctx.subprocess)
   let exit,watch,worker
   ctx.subprocess.spawn=spec=>{
-    const handle=spawn(spec)
-    if(spec.argv[0]==='/usr/bin/bwrap') {
+    let handle
+    if(spec.argv[0]===paths.bwrapPath) {
+      const script=spec.argv.indexOf('/backend.py',spec.argv.indexOf('--chdir'))
+      const executable=useEnv ? '/python' : realpathSync(paths.pythonPath)
+      assert.equal(spec.argv[script-3],executable)
+      if(useEnv) {
+        const mount=spec.argv.indexOf(executable)
+        assert.deepEqual(spec.argv.slice(mount-2,mount+1),['--ro-bind',paths.pythonPath,executable])
+      }
+      const probe=`
+import errno, os, pathlib, subprocess
+assert os.getuid() != 0
+for kind, parent in zip(('user', 'mnt', 'net'), __import__('sys').argv[1:]):
+    assert os.readlink('/proc/self/ns/' + kind) != parent
+assert subprocess.run(['/usr/bin/unshare', '--user', '/usr/bin/true'], capture_output=True).returncode != 0
+try:
+    pathlib.Path('/input/forbidden').write_text('denied')
+except OSError as error:
+    assert error.errno == errno.EROFS, error
+else:
+    raise AssertionError('Input mount accepted a write')
+path = pathlib.Path('/result/mount-proof')
+path.write_text('writable')
+assert path.read_text() == 'writable'
+path.unlink()
+`
+      execFileSync(spec.argv[0],[
+        ...spec.argv.slice(1,script),'-c',probe,
+        ...['user','mnt','net'].map(kind=>readlinkSync('/proc/self/ns/'+kind)),
+      ],{timeout:5000})
+      report.checks.rootlessAndMounts=true
+      report.checks.overrides=useEnv ? 'environment' : 'config'
+
+      handle=spawn(spec)
       exit=handle.waitForExit()
       watch=(async()=>{
         const limit=Date.now()+4000
@@ -131,7 +196,8 @@ test('packed web viewer enforces source identity, portable bytes, permissions an
           for(const pid of descendants(process.pid)) {
             const exe=basename(proc(pid,'exe',readlinkSync))
             const state=proc(pid,'status').match(/^State:\s+(\S)/mu)?.[1]
-            if(exe==='python3.14' && state && state!=='Z') {
+            const cmdline=proc(pid,'cmdline').split('\0')
+            if(cmdline[0]===executable && cmdline.includes('/backend.py') && state && state!=='Z') {
               worker={pid:Number(pid),exe,state}
               stop.abort()
               return
@@ -141,7 +207,7 @@ test('packed web viewer enforces source identity, portable bytes, permissions an
         }
       })()
     }
-    return handle
+    return handle ?? spawn(spec)
   }
   try {
     await refuse('running GLB worker cancellation','CANCELLED|aborted',request('large','cancelled'),current,stop.signal)
@@ -165,7 +231,17 @@ test('packed web viewer enforces source identity, portable bytes, permissions an
   const data=JSON.parse(embedded)
   assert.equal(sha(Buffer.from(data.modelBase64,'base64')),before[callArgs.model_ref])
   assert.equal(receipt.viewer.embeddedDataSha256,sha(Buffer.from(embedded)))
-  assert(html.includes("connect-src 'none'"))
+  const viewerScript=html.match(/<script>(.*?)<\/script>/su)?.[1]
+  const viewerCss=html.match(/<style>(.*?)<\/style>/su)?.[1]
+  assert(viewerScript && viewerCss)
+  const csp=html.match(/http-equiv="Content-Security-Policy" content="([^"]+)"/u)?.[1]
+  assert.equal(csp, [
+    "default-src 'none'", "connect-src 'none'", "object-src 'none'", "base-uri 'none'", "form-action 'none'",
+    "script-src 'sha256-"+createHash('sha256').update(viewerScript).digest('base64')+"'",
+    "style-src 'sha256-"+createHash('sha256').update(viewerCss).digest('base64')+"'",
+  ].join('; '))
+  assert.equal(receipt.viewer.scriptSha256,sha(Buffer.from(viewerScript)))
+  assert.equal(receipt.viewer.styleSha256,sha(Buffer.from(viewerCss)))
   assert.deepEqual(summary.counts,{primitives:1,vertices:24,triangles:12})
   assert.deepEqual(summary.frame,{id:'LOCAL:WebViewerControl',kind:'LOCAL_UNREFERENCED',unit:'m',upAxis:'Z',
     originM:[850000000,-620000000,1250000]})
@@ -180,6 +256,19 @@ test('packed web viewer enforces source identity, portable bytes, permissions an
     const data=readFileSync(join(workspace,summary.receipt_ref,'..',file))
     assert.deepEqual(info,{bytes:data.length,sha256:sha(data)})
   }
+  const deliver=(sessionId,digest=summary.viewer_sha256)=>ctx.gisViewerDelivery.deliver(
+    sessionId,workspace,summary.viewer_ref,digest,new AbortController().signal)
+  assert.deepEqual(await deliver(current.session.id),{ok:true,html,sha256:sha(Buffer.from(html))})
+  assert.deepEqual(await deliver('another-session'),{ok:false,code:'SESSION_DENIED'})
+  assert.deepEqual(await deliver(current.session.id,'a'.repeat(64)),{ok:false,code:'REVISION_MISMATCH'})
+  const viewerPath=join(workspace,summary.viewer_ref)
+  const replacement=viewerPath+'.replacement'
+  writeFileSync(replacement,html)
+  renameSync(replacement,viewerPath)
+  assert.deepEqual(await deliver(current.session.id),{ok:false,code:'INPUT_CHANGED'})
+  writeFileSync(viewerPath,'tampered')
+  assert.deepEqual(await deliver(current.session.id),{ok:false,code:'INPUT_CHANGED'})
+  report.checks.authorizedDelivery=true
   const previous=readFileSync(join(workspace,summary.receipt_ref))
   await refuse('protect previous result','OUTPUT_CONFLICT',callArgs)
   assert(readFileSync(join(workspace,summary.receipt_ref)).equals(previous))

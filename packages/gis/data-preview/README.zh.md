@@ -23,16 +23,7 @@ kind: "package-reference"
 
 ## Configuration
 
-通过 `dsh` 配置档覆盖层挂载 `@deepseek-ai/dsh-gis-data-preview`，依赖既有本地子进程、workspace-files 和 Typert 提供者。必填 `python` 为在隔离模式（`-I`）下可用 Pillow、NumPy 和 GDAL/OGR 的绝对 Python 路径；`workspaceRoot` 为包含允许 Session 工作区的绝对非符号链接目录。插件拒绝其他子进程提供者。Web 客户端模块由包清单发现，文件地址来自原生 Files 页签。
-
-```yaml
-- name: '@deepseek-ai/dsh-gis-data-preview'
-  config:
-    python: /absolute/path/to/python3
-    workspaceRoot: /absolute/permitted/workspace
-```
-
-使用既有 `pnpm dsh web --patch /absolute/overlay.yml` 启动器和拥有上述提供者的配置档。Python 原生库由部署方安装；本包不安装或选择其他 GIS 后端。
+在 Web 配置档的 Bundle 列表中加入 `@deepseek-ai/dsh-gis-data-preview`。其补丁会挂载 Typert 提供者和原生右侧边栏客户端。两个内置 GIS 配置档均包含此 Bundle。可用 `GIS_BACKEND_PYTHON` 指定在隔离模式（`-I`）下可导入 Pillow、NumPy 和 GDAL/OGR 的绝对 Python 路径，可用 `GIS_WORKSPACE_ROOT` 指定允许 Session 使用的规范化绝对工作区根目录。默认使用 `/usr/bin/python3` 和启动目录。
 
 ## Implementation
 
@@ -70,3 +61,5 @@ kind: "package-reference"
 ### 开发备注
 
 使用 `node_modules/.bin/tsx scripts/generate-typert.ts` 生成描述符，以 `tsc -b` 编译包的两个编译面项目，并运行包 `tsdown` 配置。定向 Python 测试生成真实 Pillow/GDAL 数据并调用 TypeScript 检查；使用部署 Python 执行 `-m pytest packages/gis/data-preview/tests/test_preview.py`。原生提供者检查覆盖进程完成、取消、限时和输出丢失。浏览器验证基于已构建 Host/Web 产物及既有 `apps/web/tests/scaffold.ts`。
+
+已保存的调用和结果与会话、路径、调用 ID 及文件 SHA-256 一致时，导入收据可验证预览数据的来源。

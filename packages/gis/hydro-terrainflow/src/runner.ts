@@ -61,6 +61,9 @@ export class HydroRunner {
       || config.trustedRoots.some(root => !isAbsolute(root) || root === sep || resolve(root) !== root || root.includes('\0'))) {
       throw failure('CONTRACT', 'Configure an absolute interpreter and canonical trusted roots')
     }
+    if (!Number.isFinite(config.flatEpsilonMetres) || config.flatEpsilonMetres < 1e-8 || config.flatEpsilonMetres > 1e-5) {
+      throw failure('CONTRACT', 'flatEpsilonMetres must be within 0.00000001–0.00001 m')
+    }
     for (const key of Object.keys(ceilings) as (keyof typeof ceilings)[]) {
       const value = config[key]
       if (!Number.isSafeInteger(value) || value <= 0 || value > ceilings[key]) throw failure('CONTRACT', `Invalid host budget ${key}`)
@@ -85,7 +88,7 @@ export class HydroRunner {
   }
 
   private async run(request: Request, root: string, caller: AbortSignal, identity: CallIdentity): Promise<Receipt> {
-    const { python, trustedRoots, gdalVersion, pyshedsVersion, ...limits } = this.options
+    const { python, trustedRoots, gdalVersion, pyshedsVersion, flatEpsilonMetres, ...limits } = this.options
     const signal = AbortSignal.any([caller, this.lifetime.signal, AbortSignal.timeout(limits.timeoutMs)])
     const check = () => {
       if (signal.aborted) throw failure(caller.aborted || this.lifetime.signal.aborted ? 'CANCELLED' : 'TIMEOUT',
@@ -93,7 +96,9 @@ export class HydroRunner {
     }
     check()
     if (!isAbsolute(root)) throw failure('WORKSPACE', 'Session cwd must be absolute')
-    const job = JSON.stringify({ ...request, root, trustedRoots, gdalVersion, pyshedsVersion, limits, context: identity })
+    const job = JSON.stringify({
+      ...request, root, trustedRoots, gdalVersion, pyshedsVersion, flatEpsilonMetres, limits, context: identity,
+    })
     if (Buffer.byteLength(job) > 65536) throw failure('INPUT', 'Terrain request exceeds the job byte limit')
     const directory = await mkdtemp(join(tmpdir(), 'gis-hydro-'))
     try {

@@ -1,6 +1,6 @@
 /** Hash-matched source identity from native persisted Tool call/result pairs. */
 import { z } from 'zod'
-import type { RecordedArtifact } from './types.ts'
+import type { PreviewSource, RecordedArtifact } from './types.ts'
 
 const textPart = z.object({ type: z.literal('text'), text: z.string() })
 const outputRecord = z.object({
@@ -15,7 +15,7 @@ const outputRecord = z.object({
  */
 export function recordedArtifacts(events: readonly unknown[], sessionId: string): RecordedArtifact[] {
   const calls = new Map<string, string>()
-  const tools = ['vector.buffer', 'vector.reproject', 'vector.clip', 'spatial.count_intersections']
+  const tools = ['vector.buffer', 'vector.reproject', 'vector.clip', 'spatial.count_intersections', 'map.export_layout', 'map.create_style', 'map.produce', 'gis.artifact.ingest']
   const artifacts: RecordedArtifact[] = []
   const seen = new Set<string>()
   for (const raw of events) {
@@ -62,7 +62,7 @@ export function recordedArtifacts(events: readonly unknown[], sessionId: string)
  */
 export function recordedSource(
   events: readonly unknown[], sessionId: string, path: string, sha256: string,
-): { sessionId: string; callId: string | null; qc: string | null } {
+): PreviewSource {
   const item = recordedArtifacts(events, sessionId).findLast(item => item.trusted && item.path === path && item.recordedHash === sha256)
-  return { sessionId, callId: item?.callId ?? null, qc: item?.qc ?? null }
+  return { sessionId, callId: item?.callId ?? null, qc: item?.qc ?? null, recordedHash: item?.recordedHash ?? null, verified: !!item }
 }

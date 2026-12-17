@@ -20,7 +20,6 @@ TOOL = 'hydro.terrainflow'
 CODES = (64, 128, 1, 2, 4, 8, 16, 32)
 COMPASS = ('N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW')
 OFFSETS = ((-1, 0), (-1, 1), (0, 1), (1, 1), (1, 0), (1, -1), (0, -1), (-1, -1))
-FLAT_EPSILON = 1e-5
 FLAT_ITERATIONS = 1000
 
 
@@ -124,7 +123,7 @@ def quality_check(directions, accumulation, affected, exposed, valid, conditione
             'QC', 'Accumulation or boundary flags disagree with the D8 directions')
 
 
-def calculate(height, valid, transform, epsg):
+def calculate(height, valid, transform, epsg, flat_epsilon):
     from affine import Affine
     import numpy as np
     from pyproj import CRS
@@ -146,7 +145,7 @@ def calculate(height, valid, transform, epsg):
     filled = grid.fill_depressions(pits_filled, nodata_out=sentinel)
     require(np.all(np.isfinite(filled[valid])) and np.all(filled[valid] >= height[valid])
             and np.all(filled[~valid] == sentinel), 'QC', 'Filling lowered terrain or changed the mask')
-    conditioned = grid.resolve_flats(filled, nodata_out=sentinel, eps=FLAT_EPSILON, max_iter=FLAT_ITERATIONS)
+    conditioned = grid.resolve_flats(filled, nodata_out=sentinel, eps=flat_epsilon, max_iter=FLAT_ITERATIONS)
     require(np.all(np.isfinite(conditioned[valid])) and np.all(conditioned[valid] != sentinel),
             'QC', 'Conditioning produced invalid elevations')
     raw = np.asarray(grid.flowdir(conditioned, routing='d8', dirmap=CODES, flats=-1, pits=-2, nodata_out=255)).copy()
@@ -223,6 +222,9 @@ def execute(job, temp, versions):
             'INPUT', 'Unexpected terrainflow parameters')
     require(type(args['vertical_unit_to_metre']) in (int, float) and args['vertical_unit_to_metre'] == 1,
             'UNITS', 'Declare stored metre elevations')
+    flat_epsilon = job['flatEpsilonMetres']
+    require(type(flat_epsilon) in (int, float) and 1e-8 <= flat_epsilon <= 1e-5,
+            'CONTRACT', 'Flat resolution increment is outside its deployment bounds')
     dem = input_path(args['dem'])
     output = output_name(args['output_dir'])
     with ExitStack() as stack:
@@ -232,7 +234,7 @@ def execute(job, temp, versions):
         with local_tiff(source.destination) as data:
             transform, srs, epsg = dem_grid(data, limits['maxCells'])
             height, valid = elevations(data)
-        direction, accumulation, flags, qc, filled, conditioned = calculate(height, valid, transform, epsg)
+        direction, accumulation, flags, qc, filled, conditioned = calculate(height, valid, transform, epsg, flat_epsilon)
         specs = [
             ('filled', 'filled.tif', filled, float('nan'), gdal.GDT_Float64),
             ('conditioned', 'conditioned.tif', conditioned, float('nan'), gdal.GDT_Float64),
@@ -260,7 +262,7 @@ def execute(job, temp, versions):
             'boundary_flags': {'1': 'terminal at grid or NoData boundary',
                                '2': 'cell or upstream contributor touches grid or NoData boundary'},
             'conditioning': {'method': ['fill_pits', 'fill_depressions', 'resolve_flats'],
-                             'flat_epsilon_metres': FLAT_EPSILON, 'flat_max_iterations': FLAT_ITERATIONS,
+                             'flat_epsilon_metres': flat_epsilon, 'flat_max_iterations': FLAT_ITERATIONS,
                              'nodata_policy': 'preserve_excluded_cells'},
             'qc': qc,
         }

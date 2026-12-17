@@ -71,7 +71,7 @@ function members(record: Receipt, kind: ArtifactKind, stats?: Receipt, style?: R
   const primary = { ...link(record.output), ...artifacts[kind], source: source(record), role: 'recorded-artifact' }
   if (
     kind === 'png'
-      ? record.tool !== 'map.export_layout'
+      ? record.tool !== 'map.export_layout' && record.tool !== 'map.produce'
       : ![
         'dataset.attributes.clean',
         'vector.geometry.repair',
@@ -87,6 +87,7 @@ function members(record: Receipt, kind: ArtifactKind, stats?: Receipt, style?: R
     fail('PRODUCER')
   if (!stats || !style) return [primary]
   if (
+    record.tool !== 'map.export_layout' ||
     stats.tool !== 'raster.zonal_statistics' ||
     style.tool !== 'map.create_style' ||
     !Array.isArray(record.inputs) ||
@@ -223,7 +224,7 @@ export function apply(ctx: Context, config: Config): void {
               const record = history.get(args.callId)
               if (link(record.output).path !== args.path) fail('SOURCE_NOT_RECORDED')
               if (
-                record.tool === 'map.export_layout' &&
+                (record.tool === 'map.export_layout' || record.tool === 'map.produce') &&
                 (!Array.isArray(record.inputs) || ![2, 3].includes(record.inputs.length))
               )
                 fail('MAP_INPUTS')

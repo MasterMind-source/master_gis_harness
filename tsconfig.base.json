@@ -28,6 +28,7 @@
     // not declaration path aliases, keep each package/vendor source compiled
     // under its own tsconfig boundary.
     "paths": {
+      "@deepseek-ai/dsh-gis-ext-earth-engine": ["./packages/gis/ext-earth-engine/src/index.ts"],
       "@deepseek-ai/dsh-gis-raster-grid": ["./packages/gis/raster-grid/src/index.ts"],
       "@deepseek-ai/dsh-gis-project-session": ["./packages/gis/project-session/src/index.ts"],
       "@deepseek-ai/dsh-gis-data-preview": ["./packages/gis/data-preview/src/index.ts"],
@@ -497,6 +498,11 @@
       "@deepseek-ai/dsh-output-retention": ["./packages/util/output-retention/src"],
       "@deepseek-ai/dsh-package-manifest": ["./packages/util/package-manifest/src"],
       "@deepseek-ai/dsh-permission-presets": ["./packages/interaction/permission-presets/src"],
+      "@deepseek-ai/dsh-gis-agent-context": ["./packages/gis/agent-context/src/index.ts"],
+      "@deepseek-ai/dsh-gis-agent-tool-discovery": ["./packages/gis/agent-tool-discovery/src/index.ts"],
+      "@deepseek-ai/dsh-gis-plugin-catalog": ["./packages/gis/plugin-catalog/src/index.ts"],
+      "@deepseek-ai/dsh-gis-context-bridge": ["./packages/preset/gis-context-bridge/src"],
+      "@deepseek-ai/dsh-gis-workbench-policy": ["./packages/preset/gis-workbench-policy/src"],
       "@deepseek-ai/dsh-persona": ["./packages/preset/persona/src"],
       "@deepseek-ai/dsh-personalized-recommendations": ["./packages/experimental/personalized-recommendations/src"],
       "@deepseek-ai/dsh-plan-mode": ["./packages/plan/plan-mode/src"],
@@ -549,6 +555,7 @@
       "@deepseek-ai/dsh-skill": ["./packages/skill/skill/src"],
       "@deepseek-ai/dsh-skill-badge": ["./packages/experimental/skill-badge/src"],
       "@deepseek-ai/dsh-skill-filesystem": ["./packages/skill/skill-filesystem/src"],
+      "@deepseek-ai/dsh-skill-gis-bundled": ["./packages/skill/skill-gis-bundled/src"],
       "@deepseek-ai/dsh-skill-office": ["./packages/skill/skill-office/src"],
       "@deepseek-ai/dsh-spill": ["./packages/spill/spill/src"],
       "@deepseek-ai/dsh-spill-local": ["./packages/spill/spill-local/src"],

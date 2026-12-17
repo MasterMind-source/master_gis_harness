@@ -12,6 +12,8 @@ import { tmpdir } from 'node:os'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { z } from 'zod'
+import { ViewerDelivery } from './delivery.ts'
+export type { ViewerDeliveryResult } from './delivery.ts'
 import profile from './backend-profile.json' with { type: 'json' }
 
 /** Canonical plugin identity and native loader name. */
@@ -59,7 +61,7 @@ class ViewerError extends Error {
 }
 function fail(code: ErrorCode): never { throw new ViewerError(code) }
 
-const absolutePath = z.string().refine(path => isAbsolute(path) && path === resolve(path) && path !== '/')
+const absolutePath = z.string().refine(path => isAbsolute(path) && path === resolve(path) && path !== '/' && !path.includes('\0'))
 const metadata = z.string().trim().min(1).max(240)
 const digest = z.string().regex(hashPattern)
 const frameId = z.string().regex(/^LOCAL:[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/u)
@@ -72,14 +74,25 @@ const approval = z.strictObject({
   source: metadata, sourceVersion: metadata, terms: metadata,
 })
 const configSpec = z.strictObject({
-  workspaceRoot: absolutePath, inputs: z.array(approval).min(1).max(32),
+  workspaceRoot: absolutePath, bwrapPath: absolutePath.optional(), pythonPath: absolutePath.optional(),
+  mvPath: absolutePath.optional(), inputs: z.array(approval).min(1).max(32),
 }).refine(config => new Set(config.inputs.map(item => item.path.toLowerCase())).size === config.inputs.length)
 
 /** Deployment approval for model bytes, local object placement and permission to embed a copy. */
-export type Config = z.infer<typeof configSpec>
+export type Config = Pick<z.infer<typeof configSpec>, 'workspaceRoot' | 'inputs'> & {
+  /** Absolute Bubblewrap executable. */
+  bwrapPath?: string
+  /** Absolute CPython 3.14 executable with libraries available inside the sandbox. */
+  pythonPath?: string
+  /** Absolute GNU mv executable for exclusive publication. */
+  mvPath?: string
+}
 /** Native loader deployment schema. */
 export const Config: schema<Config> = schema.object({
   workspaceRoot: schema.string().required(),
+  bwrapPath: schema.string(),
+  pythonPath: schema.string(),
+  mvPath: schema.string(),
   inputs: schema.array(schema.object({
     path: schema.string().required(), sha256: schema.string().required(), objectId: schema.string().required(),
     frameId: schema.string().required(), originM: schema.array(schema.number()).required(),
@@ -158,12 +171,26 @@ async function snapshot(path: string, expectedHash: string, target: string, maxB
   } finally { await file.close() }
 }
 
+async function executable(ctx: Context, path: string) {
+  if (!absolutePath.safeParse(path).success) return fail('BACKEND_UNAVAILABLE')
+  try {
+    return await ctx.subprocess.resolveExecutable(path)
+  } catch {
+    throw new ViewerError('BACKEND_UNAVAILABLE', 'Executable is unavailable at ' + path)
+  }
+}
+
 class Runner {
   private readonly lifetime = new AbortController()
   private pending?: Promise<unknown>
   private uncertain = false
 
-  constructor(private readonly ctx: Context, private readonly config: Config) {}
+  constructor(private readonly ctx: Context, private readonly delivery: ViewerDelivery, private readonly config: Pick<Config, 'workspaceRoot' | 'inputs'>,
+    private readonly paths: {
+      bwrap: string
+      python: string
+      mv: string
+    }) {}
 
   private async local(argv: string[], cwd: string, signal: AbortSignal) {
     signal.throwIfAborted()
@@ -182,15 +209,18 @@ class Runner {
   }
 
   private async worker(stage: string, signal: AbortSignal, probe = false) {
+    const inSystemTree = this.paths.python.startsWith('/usr/')
+    const python = inSystemTree ? this.paths.python : '/python'
     const reply = await this.local([
-      '/usr/bin/bwrap', '--unshare-all', '--unshare-user', '--disable-userns', '--die-with-parent', '--new-session', '--cap-drop', 'ALL',
+      this.paths.bwrap, '--unshare-all', '--unshare-user', '--disable-userns', '--die-with-parent', '--new-session', '--cap-drop', 'ALL',
       '--ro-bind', '/usr', '/usr', '--symlink', 'usr/lib64', '/lib64', '--symlink', 'usr/lib', '/lib',
       '--dev', '/dev', '--proc', '/proc', '--size', '16000000', '--tmpfs', '/tmp',
       '--ro-bind', join(stage, 'input'), '/input', '--bind', join(stage, 'result'), '/result',
       '--ro-bind', join(app, 'backend.py'), '/backend.py', '--ro-bind', join(app, 'backend-profile.json'), '/backend-profile.json',
+      ...(inSystemTree ? [] : ['--ro-bind', this.paths.python, python]),
       '--clearenv', '--setenv', 'HOME', '/tmp', '--setenv', 'LC_ALL', 'C.UTF-8',
       '--chdir', '/tmp',
-      '/usr/bin/python3', '-I', '-B', '/backend.py', ...(probe ? ['--probe'] : []),
+      python, '-I', '-B', '/backend.py', ...(probe ? ['--probe'] : []),
     ], stage, signal)
     if (reply.code !== 0) return fail(probe ? 'BACKEND_UNAVAILABLE' : 'BACKEND_FAILED')
     const checked = workerReply.safeParse(JSON.parse(reply.text))
@@ -213,7 +243,7 @@ class Runner {
 
   private async remove(path: string) {
     try { await rm(path, { recursive: true, force: true }) }
-    catch (error) {
+    catch (_error) {
       this.uncertain = true
       throw new ViewerError('OUTCOME_UNKNOWN')
     }
@@ -222,7 +252,6 @@ class Runner {
   async preflight() {
     const root = this.config.workspaceRoot
     if (await real(root) !== root || !(await stat(root))?.isDirectory()) return fail('PATH_DENIED')
-    await Promise.all(['/usr/bin/bwrap', '/usr/bin/mv', '/usr/bin/python3'].map(path => this.ctx.subprocess.resolveExecutable(path)))
     const stage = await this.stage()
     try {
       const reply = await this.worker(stage, AbortSignal.timeout(limits.timeoutMs), true)
@@ -287,7 +316,7 @@ class Runner {
       const summary = {
         schema_version: '1', ok: true, tool, call_id: callId, session_id: sessionId, profile: profile.id,
         model_sha256: approved.sha256, objectId: approved.objectId, frame, counts: reply.counts, qc,
-        viewer_ref: request.output_dir + '/viewer.html', receipt_ref: request.output_dir + '/receipt.json',
+        viewer_ref: request.output_dir + '/viewer.html', viewer_sha256: sha(html), receipt_ref: request.output_dir + '/receipt.json',
       }
       const products: Record<string, Buffer> = { 'viewer.html': html, 'summary.json': jsonBytes(summary) }
       products['receipt.json'] = jsonBytes({
@@ -299,13 +328,16 @@ class Runner {
         execution: { state: 'completed', exitCode: 0, startedAt, verifiedAt: new Date().toISOString(), limits,
           taskId: process.env.GIS_TASK_ID ?? null, runId: process.env.GIS_TASK_RUN_ID ?? null,
           attemptId: process.env.GIS_TASK_ATTEMPT_ID ?? null },
-        outputs: Object.fromEntries(Object.entries(products).map(([file, contents]) => [file, { bytes: contents.length, sha256: sha(contents) }])),
+        outputs: Object.fromEntries(Object.entries(products).map(([file, contents]) => [
+          file, { bytes: contents.length, sha256: sha(contents) },
+        ])),
       })
-      await this.publish(parent, parentIdentity, target, products, signal, async () => {
+      const identity = await this.publish(parent, parentIdentity, target, products, signal, async () => {
         authorize()
         const current = await stat(source)
         if (!current || !sameFile(current, original) || await real(source) !== source) fail('INPUT_CHANGED')
       })
+      this.delivery.record(summary.viewer_ref, sessionId, summary.viewer_sha256, identity)
       if (signal.aborted) throw new ViewerError('OUTPUT_COMMITTED', summary.receipt_ref)
       return summary
     } catch (error) {
@@ -333,6 +365,8 @@ class Runner {
         await writeFile(path, bytes, { flag: 'wx', mode: 0o600, signal })
         if (!(await readFile(path, { signal })).equals(bytes)) return fail('OUTPUT_QC_FAILED')
       }
+      const viewer = await stat(join(stage, 'viewer.html'))
+      if (!viewer) return fail('OUTPUT_QC_FAILED')
       const target = join(held, output)
       await verify()
       if (await real(held) !== parent) return fail('PATH_DENIED')
@@ -340,10 +374,10 @@ class Runner {
       signal.throwIfAborted()
       // Settle exclusive publication before reporting the outcome of a racing cancellation.
       try {
-        const result = await this.local(['/usr/bin/mv', '--no-copy', '--update=none-fail', '-T', '--', stage, target],
-          parent, AbortSignal.timeout(limits.timeoutMs))
+        const argv = [this.paths.mv, '--no-copy', '--update=none-fail', '-T', '--', stage, target]
+        const result = await this.local(argv, parent, AbortSignal.timeout(limits.timeoutMs))
         const atTarget = await stat(target)
-        if (result.code === 0 && atTarget?.isDirectory() && sameInode(staged, atTarget) && await real(held) === parent) return
+        if (result.code === 0 && atTarget?.isDirectory() && sameInode(staged, atTarget) && await real(held) === parent) return viewer
         if (result.code !== 0 && atTarget && !sameInode(staged, atTarget)) return fail('OUTPUT_CONFLICT')
       } catch (error) {
         if (error instanceof ViewerError && error.code === 'OUTPUT_CONFLICT') throw error
@@ -367,8 +401,17 @@ export async function apply(ctx: Context, config: Config) {
   if (process.platform !== 'linux' || process.arch !== 'x64' || !(ctx.subprocess instanceof LocalSubprocessRuntime)) return fail('BACKEND_UNAVAILABLE')
   const verified = configSpec.safeParse(config)
   if (!verified.success) return fail('INVALID_REQUEST')
-  const runner = new Runner(ctx, verified.data)
+  const [bwrap, python, mv] = await Promise.all([
+    executable(ctx, verified.data.bwrapPath ?? (process.env.GIS_3D_WEB_BWRAP || process.env.GIS_BWRAP_BIN || '/usr/bin/bwrap')),
+    executable(ctx, verified.data.pythonPath ?? (process.env.GIS_3D_WEB_PYTHON || process.env.GIS_BACKEND_PYTHON || '/usr/bin/python3')),
+    executable(ctx, verified.data.mvPath ?? '/usr/bin/mv'),
+  ])
+  const canonicalPython = await real(python)
+  if (!canonicalPython) return fail('BACKEND_UNAVAILABLE')
+  const delivery = new ViewerDelivery(verified.data.workspaceRoot)
+  const runner = new Runner(ctx, delivery, verified.data, { bwrap, python: canonicalPython, mv })
   await runner.preflight()
+  ctx.provide('gisViewerDelivery', delivery)
   const registration = defineTool({
     name: tool,
     description: 'Package an approved static GLB as a self-contained offline WebGL2 viewer with orbit, zoom, local surface picking and a receipt.',

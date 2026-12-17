@@ -1,0 +1,45 @@
+{
+  "schema_id": "gis-harness/bundle",
+  "schema_version": "1.0",
+  "id": "gis-core",
+  "name": "GIS core",
+  "version": "1.0.0",
+  "includes_plugins": [
+    "gis-workbench-policy",
+    "gis-data-workspace",
+    "gis-metadata-index",
+    "gis-coordinate",
+    "gis-schema-clean",
+    "gis-vector-geometry",
+    "gis-vector-overlay",
+    "gis-vector-topology",
+    "gis-vector-spatial-join",
+    "gis-map-production",
+    "gis-map-compliance",
+    "gis-delivery-export",
+    "gis-provenance-evidence",
+    "gis-data-preview",
+    "gis-plugin-catalog",
+    "gis-agent-context",
+    "gis-agent-tool-discovery"
+  ],
+  "optional_plugins": [],
+  "includes_skills": [
+    "skill-geodata-intake",
+    "skill-crs-and-measurements",
+    "skill-map-delivery-qc",
+    "skill-gis-task-planning",
+    "skill-gis-job-recovery",
+    "skill-vector-overlay-topology",
+    "skill-spatiotemporal-analysis",
+    "skill-scientific-claims-review",
+    "skill-gis-environment-diagnosis"
+  ],
+  "includes_pipeline_templates": [],
+  "optional_mcp_connectors": [],
+  "activation": {
+    "mode": "explicit",
+    "scope": "profile"
+  },
+  "status": "REVIEWED_METADATA"
+}

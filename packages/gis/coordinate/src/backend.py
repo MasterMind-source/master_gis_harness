@@ -33,9 +33,11 @@ def srs(code):
     return s
 
 
-def check_pair(source, target):
+def check_pair(source, target, extent):
+    if source == 'EPSG:4326' and target == 'EPSG:26918' and extent is not None:
+        return
     if source == target or {source, target} != {'EPSG:4326', 'EPSG:32654'}:
-        fail('UNSUPPORTED_CRS', 'Only reciprocal EPSG:4326/EPSG:32654 is supported')
+        fail('UNSUPPORTED_CRS', 'Use EPSG:4326/EPSG:32654 or a zone 18N layer from EPSG:4326 to EPSG:26918')
 
 
 def validate_point(p, code):
@@ -50,9 +52,9 @@ def validate_point(p, code):
         fail('RANGE', 'Coordinates outside bounded CRS range')
 
 
-def operation(source, target, database):
+def operation(source, target, database, extent=None):
     """Select a real normalized PROJ operation and pin that pipeline into OSR."""
-    check_pair(source, target)
+    check_pair(source, target, extent)
     db = Path(database)
     if not db.is_absolute() or db.name != 'proj.db' or not db.is_file():
         fail('OPERATION_UNVERIFIED', 'Explicit installed proj.db required')
@@ -64,6 +66,14 @@ def operation(source, target, database):
         'proj_context_set_enable_network': (C.c_int, [C.c_void_p, C.c_int]),
         'proj_context_set_search_paths': (None, [C.c_void_p, C.c_int, C.POINTER(C.c_char_p)]),
         'proj_context_set_database_path': (C.c_int, [C.c_void_p, C.c_char_p, C.c_void_p, C.c_void_p]),
+        'proj_create': (C.c_void_p, [C.c_void_p, C.c_char_p]),
+        'proj_create_operation_factory_context': (C.c_void_p, [C.c_void_p, C.c_char_p]),
+        'proj_operation_factory_context_set_area_of_interest': (None, [C.c_void_p, C.c_void_p, C.c_double, C.c_double, C.c_double, C.c_double]),
+        'proj_create_operations': (C.c_void_p, [C.c_void_p, C.c_void_p, C.c_void_p, C.c_void_p]),
+        'proj_list_get_count': (C.c_int, [C.c_void_p]),
+        'proj_list_get': (C.c_void_p, [C.c_void_p, C.c_void_p, C.c_int]),
+        'proj_list_destroy': (None, [C.c_void_p]),
+        'proj_operation_factory_context_destroy': (None, [C.c_void_p]),
         'proj_create_crs_to_crs': (C.c_void_p, [C.c_void_p, C.c_char_p, C.c_char_p, C.c_void_p]),
         'proj_normalize_for_visualization': (C.c_void_p, [C.c_void_p, C.c_void_p]),
         'proj_get_name': (C.c_char_p, [C.c_void_p]),
@@ -77,14 +87,36 @@ def operation(source, target, database):
         f = getattr(p, name)
         f.restype, f.argtypes = restype, argtypes
     ctx = p.proj_context_create()
-    raw = normalized = None
+    raw = normalized = factory = candidates = source_crs = target_crs = None
     try:
         p.proj_context_set_enable_network(ctx, 0)
         paths = (C.c_char_p * 1)(os.fsencode(db.parent))
         p.proj_context_set_search_paths(ctx, 1, paths)
         if not p.proj_context_set_database_path(ctx, os.fsencode(db), None, None):
             fail('OPERATION_UNVERIFIED', 'PROJ database cannot be opened')
-        raw = p.proj_create_crs_to_crs(ctx, source.encode(), target.encode(), None)
+        if target == 'EPSG:26918':
+            west, east, south, north = extent
+            # Use the source coverage to select the local NAD83 operation.
+            if not -78 <= west <= east <= -72 or not 0 <= south <= north <= 84:
+                fail('RANGE', 'Source coverage is outside UTM zone 18N')
+            source_crs = p.proj_create(ctx, source.encode())
+            target_crs = p.proj_create(ctx, target.encode())
+            factory = p.proj_create_operation_factory_context(ctx, None)
+            if not source_crs or not target_crs or not factory:
+                fail('OPERATION_UNVERIFIED', 'PROJ operation factory unavailable')
+            p.proj_operation_factory_context_set_area_of_interest(ctx, factory, west, south, east, north)
+            candidates = p.proj_create_operations(ctx, source_crs, target_crs, factory)
+            for index in range(p.proj_list_get_count(candidates) if candidates else 0):
+                candidate = p.proj_list_get(ctx, candidates, index)
+                if not candidate:
+                    continue
+                if (not p.proj_coordoperation_has_ballpark_transformation(ctx, candidate)
+                        and p.proj_coordoperation_get_grid_used_count(ctx, candidate) == 0):
+                    raw = candidate
+                    break
+                p.proj_destroy(candidate)
+        else:
+            raw = p.proj_create_crs_to_crs(ctx, source.encode(), target.encode(), None)
         if not raw:
             fail('OPERATION_UNVERIFIED', 'PROJ operation unavailable')
         normalized = p.proj_normalize_for_visualization(ctx, raw)
@@ -121,6 +153,13 @@ def operation(source, target, database):
             p.proj_destroy(normalized)
         if raw:
             p.proj_destroy(raw)
+        if candidates:
+            p.proj_list_destroy(candidates)
+        if factory:
+            p.proj_operation_factory_context_destroy(factory)
+        for crs in (source_crs, target_crs):
+            if crs:
+                p.proj_destroy(crs)
         p.proj_context_destroy(ctx)
 
 
@@ -146,7 +185,7 @@ def load(path, name, limits):
     if layer is None:
         fail('LAYER', 'Explicit layer missing')
     s = layer.GetSpatialRef()
-    if s is None or s.GetAuthorityName(None) != 'EPSG' or s.GetAuthorityCode(None) not in ('4326', '32654'):
+    if s is None or s.GetAuthorityName(None) != 'EPSG' or s.GetAuthorityCode(None) not in ('4326', '32654', '26918'):
         fail('CRS', 'Actual source layer must identify supported EPSG CRS')
     code = 'EPSG:' + s.GetAuthorityCode(None)
     if not s.IsSame(srs(code)):
@@ -197,7 +236,7 @@ def vector(q):
         fail('CONFIG', 'Invalid vector budgets')
     source, layer, target = q['input'], q['layer'], q['targetCrs']
     ds, original, code, fields, count = load(source, layer, limits)
-    tr, op, accuracy = operation(code, target, q['database'])
+    tr, op, accuracy = operation(code, target, q['database'], original.GetExtent() if target == 'EPSG:26918' else None)
     if q['mode'] == 'vector':
         # Only the unpublished private copy is writable. Avoid a dangling disk journal on cancellation.
         gdal.SetConfigOption('OGR_SQLITE_JOURNAL', 'MEMORY')

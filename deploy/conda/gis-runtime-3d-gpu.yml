@@ -1,0 +1,13 @@
+# Linux x86_64 input specification. Resolve and lock with admitted local packages.
+name: gis-runtime-3d-gpu
+channels:
+  - nvidia
+  - conda-forge
+dependencies:
+  - python=3.14.5
+  - gdal=3.11.5
+  - proj=9.6.2
+  - numpy
+  - cuda-runtime=13.0
+variables:
+  CUDA_VISIBLE_DEVICES: ""

@@ -1,0 +1,32 @@
+/** Model-facing GIS discovery, registered in the owning preset's scope. */
+import { defineTool } from '@deepseek-ai/dsh-tools'
+import type { Agent } from '@deepseek-ai/dsh-agent'
+import type { RuntimeSources } from '@deepseek-ai/dsh-gis-plugin-catalog'
+import type { Context } from '@deepseek-ai/cordis'
+
+export const discoveryToolId = 'gis.discover_capabilities'
+export const discoveryToolName = 'gis_discover_capabilities'
+
+export type RuntimeReader = (agent: Agent, signal: AbortSignal) => Promise<RuntimeSources>
+
+
+export function installDiscoveryTool(ctx: Context, presetId: string, runtime: RuntimeReader): void {
+  const definition = defineTool({
+    name: discoveryToolName,
+    description: 'Find GIS tools admitted in this step and discover related capability and skill candidates.',
+    parameters: {
+      text: { type: 'string', description: 'Optional name or category fragment.' },
+      limit: { type: 'integer', description: 'Maximum cards per group (1–20, default 10).' },
+      expectedCatalogVersion: { type: 'string', description: 'Catalog version from a previous discovery.' },
+    },
+    output: {
+      schema: { type: 'object', additionalProperties: true },
+      render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }],
+    },
+    async execute(args, { agent, toolSet, signal }) {
+      if (!agent || !toolSet) return { status: 'STEP_REQUIRED' }
+      return ctx.gisAgentToolDiscovery.discoverCapabilities(agent, toolSet, args, ctx.gisPluginCatalog, presetId, runtime, signal)
+    },
+  })
+  ctx.effect(() => ctx.tools.register(definition))
+}

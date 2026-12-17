@@ -1,10 +1,10 @@
-import { HarnessError } from '@deepseek-ai/dsh-llm'
+import { GisHarnessError } from '@deepseek-ai/dsh-gis-workbench-policy'
 import type { Context } from '@deepseek-ai/cordis'
 import type { WorkspaceFileScope } from '@deepseek-ai/dsh-api-workspace-files'
 import type {} from '@deepseek-ai/dsh-session-persistence'
 
 /** Typed refusal with no filesystem paths in the tool response. */
-export class ExportError extends HarnessError {
+export class ExportError extends GisHarnessError {
   /** @param code - stable delivery failure code. */
   constructor(code: string) {
     super(`GIS_DELIVERY_${code}: export refused, inspect Session receipts before retrying`, `GIS_DELIVERY_${code}`)
@@ -55,15 +55,22 @@ function approved(r: Record<string, unknown>): boolean {
         (r.style === undefined || object(r.style).schemaVersion === 1) &&
         object(r.qc).readbackPassed === true
       )
+    case 'map.produce':
     case 'map.export_layout': {
       if (r.plugin !== undefined || r.pluginVersion !== undefined) return false
       const backend = object(r.backend)
       if (backend.name !== 'PyQGIS' || backend.version !== '3.44.12-Solothurn') return false
-      const layout = object(r.layout)
+      const layout = object(r.tool === 'map.produce' ? r.map : r.layout)
       const qc = object(r.qc)
+      const { width, height } = layout
+      const validLayout = r.tool === 'map.produce' && layout.thematic !== undefined
+        ? object(layout.thematic).layoutVersion === 2
+          && typeof width === 'number' && Number.isInteger(width) && width > 0 && width <= 4800
+          && typeof height === 'number' && Number.isInteger(height) && height > 0 && height <= 4800
+          && width * height <= 16_000_000
+        : width === 1260 && height === 840
       return (
-        layout.width === 1260 &&
-        layout.height === 840 &&
+        validLayout &&
         object(r.output).mediaType === 'image/png' &&
         object(r.execution).state === 'completed' &&
         qc.status === 'PASSED' &&

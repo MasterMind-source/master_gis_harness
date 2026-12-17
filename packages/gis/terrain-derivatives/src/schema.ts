@@ -1,4 +1,5 @@
 /** Native terrain request and verified worker receipt. @module */
+import { GisHarnessError } from '@deepseek-ai/dsh-gis-workbench-policy'
 import { validateJsonSchemaValue, valueSchemaSpecToJsonSchema } from '@deepseek-ai/dsh-tools'
 import type { InferArgs, InferValue } from '@deepseek-ai/dsh-tools'
 import type { Config } from './index.ts'
@@ -47,7 +48,7 @@ const receiptSchema = valueSchemaSpecToJsonSchema(outputSchema)
 
 /** @param code - stable error code. @param message - public diagnostic. @returns Native error. */
 export function failure(code: string, message: string): Error {
-  return Object.assign(new Error(`${code}: ${message}`), { code })
+  return new GisHarnessError(`${code}: ${message}`, code)
 }
 
 /** Verify the worker returned the expected request, identity, grid and file digests. */

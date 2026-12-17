@@ -47,14 +47,15 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   await ctx.plugin(CoordinateService, engine)
   ctx.effect(() => ctx.tools.register(defineTool({
     name: 'vector.reproject',
-    description: 'Transform valid 2D GeoPackage coordinates between EPSG:32654 and EPSG:4326. Returns a new file, input/output hashes and full attribute/geometry QC. Longitude/latitude uses traditional x/y degrees. Results do not certify survey accuracy or scientific validity.',
+    description: 'Reproject 2D GeoPackage features with traditional XY axes and readback QC.',
     parameters: {
       input: { type: 'string', required: true, description: 'Current Session workspace-relative .gpkg path; no traversal or symlinks. Check configured limits first. Up to 128 MiB, 100000 features and 64 MiB total WKB.' },
       layer: { type: 'string', required: true, description: 'Explicit source layer name: letter followed by at most 62 letters, digits or underscores.' },
-      output: { type: 'string', required: true, description: 'New Session-relative .gpkg under an existing authorized parent; never overwrite.' },
-      targetCrs: { type: 'string', required: true, description: 'EPSG:4326 or EPSG:32654, different from actual source CRS.' },
+      output: { type: 'string', required: true, description: 'New Session-relative .gpkg in an existing directory.' },
+      targetCrs: { type: 'string', required: true, description: 'EPSG:4326 ↔ EPSG:32654, or EPSG:4326 → EPSG:26918.' },
     },
-    output: { schema: { type: 'object', additionalProperties: true }, render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }] },
+    output: { schema: { type: 'object', additionalProperties: true }, render: (_args, value) => [{ type: 'text', text: JSON.stringify(value, (key, field) =>
+      key === 'databaseMetadata' ? undefined : field) }] },
     async execute(args, exec) {
       const root = exec.agent?.session.header.cwd
       if (!root) throw new CoordinateError('WORKSPACE', 'A native Session workspace is required')

@@ -1,0 +1,40 @@
+{
+  "schema_id": "gis-harness/bundle",
+  "schema_version": "1.0",
+  "id": "gis-3d-survey",
+  "name": "GIS 3D survey",
+  "version": "1.0.0",
+  "includes_plugins": [
+    "gis-workbench-policy",
+    "gis-data-workspace",
+    "gis-metadata-index",
+    "gis-coordinate",
+    "gis-delivery-export",
+    "gis-provenance-evidence",
+    "gis-data-preview",
+    "gis-plugin-catalog",
+    "gis-agent-context",
+    "gis-agent-tool-discovery"
+  ],
+  "optional_plugins": [
+    "gis-3d-web",
+    "gis-3d-conversion"
+  ],
+  "includes_skills": [
+    "skill-geodata-intake",
+    "skill-crs-and-measurements",
+    "skill-map-delivery-qc",
+    "skill-gis-task-planning",
+    "skill-gis-job-recovery",
+    "skill-scientific-claims-review",
+    "skill-3d-glb-delivery",
+    "skill-gis-environment-diagnosis"
+  ],
+  "includes_pipeline_templates": [],
+  "optional_mcp_connectors": [],
+  "activation": {
+    "mode": "explicit",
+    "scope": "profile"
+  },
+  "status": "REVIEWED_METADATA"
+}

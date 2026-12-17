@@ -1,0 +1,99 @@
+{
+  "schemaVersion": 1,
+  "datasets": [
+    {
+      "file": "nyc/mta-entrances-2024.json",
+      "publisher": "MTA",
+      "title": "MTA Subway Entrances and Exits: 2024",
+      "url": "https://data.ny.gov/d/i9wp-a4ja",
+      "request": "https://data.ny.gov/resource/i9wp-a4ja.json?$limit=5000",
+      "vintage": "2024",
+      "sha256": "49bd9745ae09d9f26b516195b40074a754bb8950ca39faee21fdcb0e7e0b79eb",
+      "bytes": 901109,
+      "downloadedLocalDate": "2026-12-12",
+      "crs": "EPSG:4326",
+      "featureCount": 2120,
+      "terms": {
+        "name": "New York State Open Data terms of use",
+        "url": "https://data.ny.gov/terms-of-use"
+      }
+    },
+    {
+      "file": "nyc/pfirm-complete.geojson",
+      "publisher": "NYC DOT / FEMA",
+      "title": "Current 100-Year Floodplain (2015 PFIRM)",
+      "url": "https://a841-dotweb01.nyc.gov/arcgis/rest/services/Climate_Resiliency/Climate_Resiliency/MapServer/7",
+      "request": "https://a841-dotweb01.nyc.gov/arcgis/rest/services/Climate_Resiliency/Climate_Resiliency/MapServer/7/query?objectIds={batch}&outFields=OBJECTID%2CFLD_ZONE%2CSFHA_TF&outSR=4326&f=geojson&returnGeometry=true",
+      "vintage": "2015 preliminary map",
+      "sha256": "0cbec4709e066e5b6ae94543f8af72a21cd6bd5730dc61f7d60896e7b121791a",
+      "bytes": 21501891,
+      "downloadedLocalDate": "2026-12-12",
+      "crs": "EPSG:4326",
+      "featureCount": 1722,
+      "terms": {
+        "name": "NYC DOT ArcGIS service terms; FEMA preliminary mapping. No explicit dataset license recorded in the archived layer metadata.",
+        "url": "https://www.nyc.gov/site/oti/about/terms-of-use.page"
+      },
+      "assembly": "Sort OBJECTIDs, query nine batches of up to 200 IDs, concatenate features and serialize a compact GeoJSON FeatureCollection."
+    },
+    {
+      "file": "nyc/nyc-boroughs.geojson",
+      "publisher": "NYC Department of City Planning",
+      "title": "Borough Boundaries",
+      "url": "https://data.cityofnewyork.us/d/gthc-hcne",
+      "request": "https://data.cityofnewyork.us/resource/gthc-hcne.geojson?$limit=10",
+      "vintage": "26c context only",
+      "sha256": "be770a4463b68c2bacc0b0443380fe77936be0fb9c1835b5e9de53ff21effc34",
+      "bytes": 3166888,
+      "downloadedLocalDate": "2026-12-12",
+      "crs": "EPSG:4326",
+      "featureCount": 5,
+      "terms": {
+        "name": "NYC Open Data terms of use",
+        "url": "https://opendata.cityofnewyork.us/overview/#termsofuse"
+      }
+    },
+    {
+      "file": "nyc/pfirm-objectids.json",
+      "publisher": "NYC DOT / FEMA",
+      "title": "PFIRM object ID query",
+      "url": "https://a841-dotweb01.nyc.gov/arcgis/rest/services/Climate_Resiliency/Climate_Resiliency/MapServer/7",
+      "request": "https://a841-dotweb01.nyc.gov/arcgis/rest/services/Climate_Resiliency/Climate_Resiliency/MapServer/7/query?where=1%3D1&returnIdsOnly=true&f=json",
+      "vintage": "2015 preliminary map",
+      "sha256": "1a3c98411b261b48f7f4e494144717cd49cd295f81642414adfea36fa9890862",
+      "bytes": 7549,
+      "downloadedLocalDate": "2026-12-12",
+      "crs": null,
+      "featureCount": 1722,
+      "terms": {
+        "name": "NYC DOT ArcGIS service terms; FEMA preliminary mapping. No explicit dataset license recorded in the archived layer metadata.",
+        "url": "https://www.nyc.gov/site/oti/about/terms-of-use.page"
+      },
+      "assembly": "Verbatim query response."
+    },
+    {
+      "file": "raleigh/usgs-3dep.tif",
+      "publisher": "USGS",
+      "title": "USGS 3DEP Raleigh elevation crop",
+      "url": "https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer",
+      "request": "https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer/exportImage?bbox=168000%2C3963200%2C168960%2C3964160&bboxSR=26918&imageSR=26918&size=96%2C96&format=tiff&pixelType=F32&interpolation=RSP_NearestNeighbor&f=image",
+      "downloadedLocalDate": "2026-12-12",
+      "bytes": 66695,
+      "sha256": "5b0b40ba345ebd294064635b63d6db087f6080056bd14a13143c63a2ef09c930",
+      "crs": "EPSG:26918",
+      "dimensions": [
+        96,
+        96
+      ],
+      "bands": 1,
+      "pixelSizeMetres": [
+        10,
+        10
+      ],
+      "terms": {
+        "name": "USGS public domain",
+        "url": "https://www.usgs.gov/information-policies-and-instructions/copyrights-and-credits"
+      }
+    }
+  ]
+}

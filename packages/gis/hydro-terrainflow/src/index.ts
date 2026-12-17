@@ -17,6 +17,7 @@ export interface Config {
   trustedRoots: string[]
   gdalVersion: string
   pyshedsVersion: string
+  flatEpsilonMetres: number
   maxFileBytes: number
   maxCells: number
   maxOutputBytes: number
@@ -29,6 +30,7 @@ export const Config: z<Config> = z.object({
   trustedRoots: z.array(z.string()).required(),
   gdalVersion: z.string().required(),
   pyshedsVersion: z.string().required(),
+  flatEpsilonMetres: z.number().min(1e-8).max(1e-5).default(1e-5),
   maxFileBytes: z.number().required(),
   maxCells: z.number().required(),
   maxOutputBytes: z.number().required(),

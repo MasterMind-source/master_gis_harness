@@ -1,0 +1,364 @@
+{
+  "schemaVersion": 1,
+  "profiles": {
+    "gis-core": {
+      "required": [
+        "python",
+        "gdal",
+        "proj",
+        "proc",
+        "bwrap",
+        "userns",
+        "mv",
+        "tar",
+        "sha256sum",
+        "timeout",
+        "prlimit",
+        "schemaPython",
+        "schemaGdal",
+        "schemaProj",
+        "qgis"
+      ],
+      "optional": []
+    },
+    "gis-terrain-hydro": {
+      "required": [
+        "python",
+        "gdal",
+        "proj",
+        "proc",
+        "bwrap",
+        "userns",
+        "mv",
+        "tar",
+        "sha256sum",
+        "timeout",
+        "prlimit",
+        "qgis",
+        "grass"
+      ],
+      "optional": [
+        "flowPython",
+        "flowGdal",
+        "flowProj",
+        "pysheds"
+      ]
+    },
+    "gis-remote-sensing": {
+      "required": [
+        "python",
+        "gdal",
+        "proj",
+        "proc",
+        "bwrap",
+        "userns",
+        "mv",
+        "tar",
+        "sha256sum",
+        "timeout",
+        "prlimit"
+      ],
+      "optional": [
+        "qgis"
+      ]
+    },
+    "gis-3d-survey": {
+      "required": [
+        "python",
+        "gdal",
+        "proj",
+        "proc",
+        "bwrap",
+        "userns",
+        "mv",
+        "tar",
+        "sha256sum",
+        "timeout",
+        "prlimit",
+        "webPython",
+        "webBwrap",
+        "webUserns",
+        "webPythonSandbox",
+        "webMv"
+      ],
+      "optional": [
+        "qgis"
+      ]
+    },
+    "gis-dev-authoring": {
+      "required": [
+        "python",
+        "gdal",
+        "proj",
+        "proc",
+        "bwrap",
+        "userns",
+        "mv",
+        "tar",
+        "sha256sum",
+        "timeout",
+        "prlimit",
+        "schemaPython",
+        "schemaGdal",
+        "schemaProj",
+        "qgis"
+      ],
+      "optional": [
+        "grass",
+        "flowPython",
+        "pysheds"
+      ]
+    }
+  },
+  "checks": {
+    "python": {
+      "kind": "python",
+      "config": [
+        "pythonPath"
+      ],
+      "env": [
+        "GIS_BACKEND_PYTHON"
+      ],
+      "paths": [
+        "/usr/bin/python3"
+      ],
+      "minVersion": "3.14",
+      "maxVersionExclusive": "3.15"
+    },
+    "schemaPython": {
+      "kind": "python",
+      "config": [
+        "gis-schema-clean.python",
+        "pythonPath"
+      ],
+      "env": [
+        "SCHEMA_CLEAN_BACKEND_PYTHON",
+        "GIS_BACKEND_PYTHON"
+      ],
+      "paths": [
+        "/usr/bin/python3"
+      ],
+      "minVersion": "3.14",
+      "maxVersionExclusive": "3.15"
+    },
+    "flowPython": {
+      "kind": "python",
+      "config": [
+        "gis-hydro-terrainflow.python",
+        "pythonPath"
+      ],
+      "env": [
+        "GIS_FLOW_PYTHON",
+        "GIS_BACKEND_PYTHON"
+      ],
+      "paths": [
+        "/usr/bin/python3"
+      ],
+      "minVersion": "3.14",
+      "maxVersionExclusive": "3.15"
+    },
+    "webPython": {
+      "kind": "python",
+      "config": [
+        "gis-3d-web.pythonPath",
+        "pythonPath"
+      ],
+      "env": [
+        "GIS_3D_WEB_PYTHON",
+        "GIS_BACKEND_PYTHON"
+      ],
+      "paths": [
+        "/usr/bin/python3"
+      ],
+      "minVersion": "3.14",
+      "maxVersionExclusive": "3.15"
+    },
+    "gdal": {
+      "kind": "gdal",
+      "dependency": "python",
+      "minVersion": "3.0",
+      "maxVersionExclusive": "4"
+    },
+    "schemaGdal": {
+      "kind": "gdal",
+      "dependency": "schemaPython",
+      "minVersion": "3.0",
+      "maxVersionExclusive": "4"
+    },
+    "flowGdal": {
+      "kind": "gdal",
+      "dependency": "flowPython",
+      "minVersion": "3.0",
+      "maxVersionExclusive": "4"
+    },
+    "proj": {
+      "kind": "proj",
+      "dependency": "gdal",
+      "minVersion": "6",
+      "maxVersionExclusive": "10"
+    },
+    "schemaProj": {
+      "kind": "proj",
+      "dependency": "schemaGdal",
+      "config": [
+        "gis-schema-clean.projDatabase",
+        "projDatabase"
+      ],
+      "env": [
+        "SCHEMA_CLEAN_PROJ_DATABASE"
+      ],
+      "minVersion": "6",
+      "maxVersionExclusive": "10"
+    },
+    "flowProj": {
+      "kind": "proj",
+      "dependency": "flowGdal",
+      "minVersion": "6",
+      "maxVersionExclusive": "10"
+    },
+    "qgis": {
+      "kind": "version",
+      "paths": [
+        "/usr/bin/qgis_process",
+        "/usr/bin/qgis"
+      ],
+      "config": [
+        "qgisPath"
+      ],
+      "env": [
+        "GIS_QGIS_BIN"
+      ],
+      "prefixConfig": [
+        "gis-vector-overlay.qgisPrefix",
+        "gis-map-production.qgisPrefix",
+        "gis-map-layout.qgisPrefix",
+        "gis-map-compliance.qgisPrefix",
+        "qgisPrefix"
+      ],
+      "prefixEnv": [
+        "GIS_QGIS_PREFIX"
+      ],
+      "sandbox": true,
+      "minVersion": "3",
+      "maxVersionExclusive": "5"
+    },
+    "grass": {
+      "kind": "version",
+      "paths": [
+        "/usr/bin/grass"
+      ],
+      "config": [
+        "gis-hydro-flood.grassBinary",
+        "grassPath"
+      ],
+      "env": [
+        "GIS_GRASS_BIN"
+      ],
+      "sandbox": true,
+      "minVersion": "8.4.1",
+      "maxVersionExclusive": "8.4.2"
+    },
+    "webPythonSandbox": {
+      "kind": "webPythonSandbox",
+      "dependency": "webPython",
+      "requires": ["webUserns"],
+      "minVersion": "3.14",
+      "maxVersionExclusive": "3.15"
+    },
+    "pysheds": {
+      "kind": "pysheds",
+      "sandbox": true,
+      "dependency": "flowPython",
+      "minVersion": "0.5",
+      "maxVersionExclusive": "0.6"
+    },
+    "proc": {
+      "kind": "proc"
+    },
+    "bwrap": {
+      "kind": "version",
+      "paths": [
+        "/usr/bin/bwrap"
+      ],
+      "config": [
+        "bwrapPath"
+      ],
+      "env": [
+        "GIS_BWRAP_BIN"
+      ],
+      "minVersion": "0.8"
+    },
+    "webBwrap": {
+      "kind": "version",
+      "paths": [
+        "/usr/bin/bwrap"
+      ],
+      "config": [
+        "gis-3d-web.bwrapPath",
+        "bwrapPath"
+      ],
+      "env": [
+        "GIS_3D_WEB_BWRAP",
+        "GIS_BWRAP_BIN"
+      ],
+      "minVersion": "0.8"
+    },
+    "userns": {
+      "kind": "userns",
+      "dependency": "bwrap"
+    },
+    "webUserns": {
+      "kind": "userns",
+      "dependency": "webBwrap"
+    },
+    "mv": {
+      "kind": "version",
+      "paths": [
+        "/usr/bin/mv"
+      ],
+      "config": [
+        "mvPath"
+      ],
+      "gnu": true
+    },
+    "webMv": {
+      "kind": "version",
+      "paths": [
+        "/usr/bin/mv"
+      ],
+      "config": [
+        "gis-3d-web.mvPath",
+        "mvPath"
+      ],
+      "gnu": true,
+      "mvFlags": true
+    },
+    "tar": {
+      "kind": "version",
+      "paths": [
+        "/usr/bin/tar"
+      ],
+      "gnu": true
+    },
+    "sha256sum": {
+      "kind": "version",
+      "paths": [
+        "/usr/bin/sha256sum"
+      ],
+      "gnu": true
+    },
+    "timeout": {
+      "kind": "version",
+      "paths": [
+        "/usr/bin/timeout"
+      ],
+      "gnu": true
+    },
+    "prlimit": {
+      "kind": "version",
+      "paths": [
+        "/usr/bin/prlimit"
+      ]
+    }
+  }
+}

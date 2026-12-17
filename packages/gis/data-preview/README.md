@@ -23,16 +23,7 @@ Small GeoPackages with a declared CRS also support read-only pan, zoom, layer vi
 
 ## Configuration
 
-Mount `@deepseek-ai/dsh-gis-data-preview` through a `dsh` profile overlay after the existing local subprocess, workspace-files and Typert providers. Set required `python` to an absolute Python executable with Pillow, NumPy and GDAL/OGR available in isolated mode (`-I`), and `workspaceRoot` to an absolute, non-symlink directory containing permitted Session workspaces. The plugin refuses a different subprocess provider. The Web client module is discovered from the package manifest; file addresses come from the native Files tab.
-
-```yaml
-- name: '@deepseek-ai/dsh-gis-data-preview'
-  config:
-    python: /absolute/path/to/python3
-    workspaceRoot: /absolute/permitted/workspace
-```
-
-Use the existing `pnpm dsh web --patch /absolute/overlay.yml` launcher with the profile that owns these providers. Python native libraries must be installed by the deployment owner; this package does not install or select another GIS backend.
+Add `@deepseek-ai/dsh-gis-data-preview` to a Web profile’s bundle list. Its patch mounts the existing Typert provider and the native right-sidebar client. Both shipped GIS profiles include this bundle. Set `GIS_BACKEND_PYTHON` to an absolute Python executable with Pillow, NumPy and GDAL/OGR available in isolated mode (`-I`). Set `GIS_WORKSPACE_ROOT` to an absolute, canonical root for permitted Session workspaces. The defaults are `/usr/bin/python3` and the launch directory.
 
 ## Implementation
 
@@ -70,3 +61,5 @@ None. Preview does not modify model request prefixes.
 ### Dev Note
 
 Generate descriptors with `node_modules/.bin/tsx scripts/generate-typert.ts`, compile both package face projects using `tsc -b`, and run the package `tsdown` configuration. Focused Python tests invoke real Pillow/GDAL fixtures and TypeScript checks; use the deployment Python executable with `-m pytest packages/gis/data-preview/tests/test_preview.py`. Native-provider checks exercise process completion, cancellation, deadline and output loss. Browser verification uses the shipped `apps/web/tests/scaffold.ts` against built Host and Web artifacts.
+
+An ingestion receipt can verify a preview when the saved call and result match its Session, path, call ID, and file SHA-256. This status verifies artifact identity.

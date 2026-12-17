@@ -154,6 +154,22 @@ test('packed Host planning validates native admissions and follows only affected
   assert.deepEqual(shape.added,['review'])
   assert.deepEqual(shape.removed,['report'])
   assert.deepEqual(shape.invalidated,[])
+  const observe = (step, outcome, id = 'observed') => service.observe(a.agent, original, first.revision, step,
+    { id, name: find(original, step).tool.name }, { callId: id, result: outcome }, signal)
+  const receipt = { artifact: { path: 'index.tif', sha256: digest('output') }, qc: { readback: true } }
+  const completed = observe('earlier-index', { isError: false, value: receipt, content: [] })
+  assert.equal(completed.status, 'completed')
+  assert.deepEqual(completed.receipt, receipt)
+  assert.notEqual(completed.receipt, receipt)
+  const failure = observe('later-index', { isError: true, content: [],
+    error: { message: 'Input revision changed', info: { name: 'GisHarnessError', code: 'INVALID_INPUT' } } })
+  assert.deepEqual(service.replan(a.agent, original, revised, failure, signal), impact)
+  assert.deepEqual(impact.structurallyPreserved, [completed.stepId])
+  assert.throws(() => service.replan(a.agent, original, changedGoal, failure, signal), /NONLOCAL_REVISION/)
+  const unknown = observe('later-index', { isError: true, content: [],
+    error: { message: 'Worker exit unknown', info: { name: 'GisHarnessError', code: 'OUTCOME_UNKNOWN' } } })
+  assert.equal(unknown.retryPolicy, 'no-auto-retry')
+  assert.throws(() => service.replan(a.agent, original, revised, unknown, signal), /NO_AUTO_RETRY/)
   report.checks.push('Exact earlier revision, input hash and transitive effects, surviving branch and add/remove checks')
   const old={schemaVersion:1,session:a.agent.id,branch:'main',planId:original.planId,revision:first.revision,
     steps:original.steps.map(step=>({id:step.id,status:'PASS',toolVersion:'1',runtimeVersion:'1',

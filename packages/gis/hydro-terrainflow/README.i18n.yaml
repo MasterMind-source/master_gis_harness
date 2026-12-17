@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/gis/hydro-terrainflow/README.md
 /gis-hydro-terrainflow:
-  en: 982d835debd11029
-  zh: b5d5adb45ea76c6d
+  en: cae3fe91da0ab599
+  zh: 62b5b9de7fab8620
 /gis-hydro-terrainflow/model-experience:
   en: 215e7ba838619b7b
   zh: a311da3843709f90

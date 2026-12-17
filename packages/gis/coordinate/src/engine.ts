@@ -1,4 +1,5 @@
 /** Bounded local execution, private snapshots, professional QC and exclusive publication. */
+import { GisHarnessError } from '@deepseek-ai/dsh-gis-workbench-policy'
 import { createHash } from 'node:crypto'
 import { constants } from 'node:fs'
 import { lstat, mkdtemp, open, realpath, unlink, rmdir, readdir, link } from 'node:fs/promises'
@@ -11,9 +12,9 @@ const LIMIT = 128 * 1024 * 1024
 const ceilings = { maxFileBytes: LIMIT, maxFeatures: 100000, maxWkbBytes: 64 * 1024 * 1024 }
 const helper = fileURLToPath(new URL('./backend.py', import.meta.url))
 /** Structured local refusal; tool execution preserves native throwing semantics. */
-export class CoordinateError extends Error {
+export class CoordinateError extends GisHarnessError {
   /** @param code - stable refusal category. @param message - actionable bounded diagnostic. */
-  constructor(readonly code: string, message: string) { super(`[${code}] ${message}`) }
+  constructor(code: string, message: string) { super(`[${code}] ${message}`, code) }
 }
 function fail(code: string, message: string): never { throw new CoordinateError(code, message) }
 /** Explicit deployment paths, all owned by the Host rather than tool JSON. */
@@ -195,7 +196,7 @@ export class CoordinateEngine {
   async reproject(args: ReprojectRequest, exec: ExecutionContext): Promise<ObjectValue> {
     return this.execute(exec, async (root, signal) => {
       if (typeof args.layer !== 'string' || !/^[A-Za-z][A-Za-z0-9_]{0,62}$/.test(args.layer)) fail('LAYER', 'A simple explicit layer name is required')
-      if (!['EPSG:4326', 'EPSG:32654'].includes(args.targetCrs)) fail('CRS', 'Only EPSG:4326 and EPSG:32654 are supported')
+      if (!['EPSG:4326', 'EPSG:32654', 'EPSG:26918'].includes(args.targetCrs)) fail('CRS', 'Use EPSG:4326, EPSG:32654 or EPSG:26918')
       const started = new Date().toISOString()
       const output = await this.path(root, args.output, true), cleanupWarnings: string[] = []
       const temporary = await mkdtemp(join(root, '.gis-coordinate-'))
@@ -311,7 +312,7 @@ export class CoordinateEngine {
           await assertPrivate()
           await rmdir(temporary)
         } catch (error) {
-          throw new CoordinateError(error instanceof CoordinateError ? error.code : 'CLEANUP_FAILED', `${operationError ? errorText(operationError) + '; ' : ''}cleanup refused or failed: ${errorText(error)}; resources require operator recovery`)
+          throw new CoordinateError(error instanceof CoordinateError && error.code === 'CLEANUP_OWNERSHIP' ? error.code : 'CLEANUP_FAILED', `${operationError ? errorText(operationError) + '; ' : ''}cleanup refused or failed: ${errorText(error)}; resources require operator recovery`)
         } finally {
           await directory?.close(); await delivery?.close(); await identityChannel?.close(); await privateDirectory.close()
         }

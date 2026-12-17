@@ -72,7 +72,7 @@ export interface Query {
 const secret = /secret|token|password|passwd|credential|api[_.-]?key|authorization|cookie|private[_.-]?key|connection[_.-]?string/i
 const pathKey = /input|output|path|file|source|report|evidence|destination|cwd|root|directory|workspace/i
 const hashPattern = /^[a-f0-9]{64}$/
-const tools = new Set(['dataset.inspect', 'dataset.schema_validate', 'dataset.attributes.clean', 'vector.buffer', 'vector.reproject', 'vector.clip', 'vector.topology.validate', 'spatial.count_intersections', 'spatial.relate', 'vector.geometry.measure', 'vector.geometry.simplify', 'vector.geometry.repair', 'vector.overlay.intersection', 'vector.overlay.union', 'vector.overlay.difference', 'vector.overlay.erase', 'map.export_layout', 'map.create_style', 'raster.zonal_statistics'])
+const tools = new Set(['dataset.inspect', 'dataset.schema_validate', 'dataset.attributes.clean', 'vector.buffer', 'vector.reproject', 'vector.clip', 'vector.topology.validate', 'spatial.count_intersections', 'spatial.relate', 'vector.geometry.measure', 'vector.geometry.simplify', 'vector.geometry.repair', 'vector.overlay.intersection', 'vector.overlay.union', 'vector.overlay.difference', 'vector.overlay.erase', 'map.export_layout', 'map.create_style', 'map.produce', 'raster.zonal_statistics'])
 /** @param value - untrusted stored JSON. @returns object fields or an empty record. */
 export function object(value: unknown): Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {}
@@ -198,7 +198,7 @@ export function projectEvents(events: readonly unknown[], sessionId: string, lim
     for (const key of ['toolVersion','pluginVersion','algorithmVersion','ruleSetVersion']) versions[key] = typeof value[key] === 'string' ? text(value[key] as string, limits.maxStringBytes) : 'UNKNOWN'
     for (const key of ['gdal','proj','geos','qgis','version','helperSha256']) if (typeof object(value.engine)[key] === 'string') versions[`engine.${key}`] = text(object(value.engine)[key] as string, limits.maxStringBytes)
     if (typeof value.schemaVersion === 'number') versions.schemaVersion = String(value.schemaVersion)
-    if (call.name === 'map.export_layout' && bound) versions['backend.version'] = String(object(value.backend).version)
+    if ((call.name === 'map.export_layout' || call.name === 'map.produce') && bound) versions['backend.version'] = String(object(value.backend).version)
     const at = (field: string): Pointer => ({ ...(resultSource ?? base), field: `${resultSource?.field ?? base.field}.${field}` })
     const inputs = [...link(value.input, 'input', at('input')), ...link(value.source, 'input', at('source'))]
     if (Array.isArray(value.inputs)) for (const [index, input] of value.inputs.slice(0, 16).entries()) inputs.push(...link(input, 'input', at(`inputs[${index}]`)))
@@ -256,11 +256,16 @@ function approved(r: Record<string, unknown>): boolean {
     case 'raster.zonal_statistics': return implicit && r.plugin === 'gis-raster-statistics' && r.pluginVersion === '1.0.0'
     case 'map.create_style': return implicit && r.plugin === undefined && r.pluginVersion === '1.0.0'
       && object(r.style).schemaVersion === 1
+    case 'map.produce':
     case 'map.export_layout': {
-      const backend = object(r.backend), layout = object(r.layout), qc = object(r.qc)
+      const backend = object(r.backend), layout = object(r.tool === 'map.produce' ? r.map : r.layout), qc = object(r.qc)
+      const validLayout = r.tool === 'map.produce' && layout.thematic !== undefined
+        ? object(layout.thematic).layoutVersion === 2
+        : layout.width === 1260 && layout.height === 840
+      if (r.tool === 'map.produce' && (!Array.isArray(r.inputs) || ![2, 3].includes(r.inputs.length))) return false
       return implicit && r.plugin === undefined && r.pluginVersion === undefined
         && backend.name === 'PyQGIS' && backend.version === '3.44.12-Solothurn'
-        && layout.width === 1260 && layout.height === 840 && object(r.output).mediaType === 'image/png'
+        && validLayout && object(r.output).mediaType === 'image/png'
         && object(r.execution).state === 'completed' && qc.status === 'PASSED'
         && qc.readbackPassed === true && qc.sourceMatch === true
     }

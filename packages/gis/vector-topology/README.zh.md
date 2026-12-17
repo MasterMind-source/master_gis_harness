@@ -53,12 +53,12 @@ RTree 虚表必须匹配声明的几何列、标准扩展及三个影子表。�
 
 ## 复现验证
 
-在协调器分配的工作树和任务环境中运行，使用宿主只读依赖。命令中的宿主路径须与实际部署一致。
+在协调器分配的工作树和任务环境中运行，使用宿主只读依赖。将 `GIS_BUILT_HOST` 设为已构建宿主的绝对路径。如果系统 Python 无法导入 pytest，请将 `PYTHONPATH` 指向与之兼容的 pytest 安装目录。pytest 和 npm 缓存保存在任务输出目录。
 
 ```sh
-PYTHONPATH=/home/master/.local/share/uv/tools/pytest/lib/python3.13/site-packages PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 -B -m pytest -q -o cache_dir="$GIS_TASK_OUTPUT/dev06-pytest-cache" packages/gis/vector-topology/tests
-PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 -B packages/gis/vector-topology/test-isolated.py --host /home/master/data/workspace/master_gis/master_gis_harness --output "$GIS_TASK_OUTPUT"
-PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 -B packages/gis/vector-topology/tests/test-session-replay.py --host /home/master/data/workspace/master_gis/master_gis_harness --output "$GIS_TASK_OUTPUT/dev06-gate-session"
+PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 -B -m pytest -q -o cache_dir="$GIS_TASK_OUTPUT/dev06-pytest-cache" packages/gis/vector-topology/tests
+PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 -B packages/gis/vector-topology/test-isolated.py --host "$GIS_BUILT_HOST" --output "$GIS_TASK_OUTPUT"
+PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 -B packages/gis/vector-topology/tests/test-session-replay.py --host "$GIS_BUILT_HOST" --output "$GIS_TASK_OUTPUT/dev06-gate-session"
 ```
 
 隔离脚本复制本包，检查类型并将工作进程和模式文件随包构建。在离线环境中安装压缩包并验证原生工具。

@@ -47,6 +47,7 @@ async function mount(root, config) {
   const entries = services.map(path => linkPackage(join(host, 'packages', path)))
   linkPackage(join(host, 'vendor/cordis'))
   linkPackage(join(host, 'vendor/schemastery'))
+  linkPackage(join(host, 'packages/preset/gis-workbench-policy'))
   linkPackage(join(host, 'packages/subprocess/subprocess'))
   entries.find(entry => entry.name === '@deepseek-ai/dsh-sandbox-policy').config = { mode: 'workspace-write' }
   entries.push({ id: 'gis-hydro-flood', name: manifest.name, config })

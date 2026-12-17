@@ -10,7 +10,8 @@ def main():
   report['hostRevision']=subprocess.check_output(['git','-C',str(host),'rev-parse','HEAD'],text=True).strip()
   peerhost=host
   if not (peerhost/'node_modules/.pnpm').is_dir():
-   candidates=[host.parent/'dsh', host.parent/'master_gis_harness', Path('/home/master/data/workspace/master_gis/dsh')]
+   common=Path(subprocess.check_output(['git','-C',str(host),'rev-parse','--path-format=absolute','--git-common-dir'],text=True).strip()).parent
+   candidates=[common, package.parents[2]]
    peerhost=next((p for p in candidates if (p/'node_modules/.pnpm').is_dir()), peerhost)
   manifests=list((peerhost/'packages').glob('*/*/package.json'))+list((peerhost/'vendor').glob('*/package.json')); packages={json.loads(m.read_text())['name']:m.parent for m in manifests}; pnpm=peerhost/'node_modules/.pnpm'
   tsc=next(pnpm.glob('typescript@*/node_modules/typescript/bin/tsc')); esbuild=next(pnpm.glob('esbuild@*/node_modules/esbuild/bin/esbuild'))

@@ -1,0 +1,62 @@
+{
+  "name": "@deepseek-ai/dsh-gis-terrain-hydro",
+  "description": "GIS terrain and hydrology workbench profile composition",
+  "version": "0.2.2-rc.1",
+  "type": "module",
+  "license": "MIT",
+  "publishConfig": {
+    "access": "public"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/deepseek-ai/deepseek-harness.git",
+    "directory": "packages/bundle/gis-terrain-hydro"
+  },
+  "exports": {
+    "./cordis.patch.yml": "./cordis.patch.yml",
+    "./bundle.json": "./bundle.json",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "cordis.patch.yml",
+    "bundle.json"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "dependencies": {
+    "@deepseek-ai/dsh-skill-gis-bundled": "workspace:*",
+    "@deepseek-ai/dsh-gis-agent-planning": "workspace:*",
+    "@deepseek-ai/dsh-agent-preset": "workspace:*",
+    "@deepseek-ai/dsh-skill-filesystem": "workspace:*",
+    "@deepseek-ai/dsh-tool-skill": "workspace:*",
+    "@deepseek-ai/dsh-gis-workbench-policy": "workspace:*",
+    "@deepseek-ai/dsh-gis-plugin-catalog": "workspace:*",
+    "@deepseek-ai/dsh-gis-data-workspace": "workspace:*",
+    "@deepseek-ai/dsh-gis-metadata-index": "workspace:*",
+    "@deepseek-ai/dsh-gis-coordinate": "workspace:*",
+    "@deepseek-ai/dsh-gis-terrain-derivatives": "workspace:*",
+    "@deepseek-ai/dsh-gis-terrain-surface-model": "workspace:*",
+    "@deepseek-ai/dsh-gis-terrain-visibility": "workspace:*",
+    "@deepseek-ai/dsh-gis-raster-io": "workspace:*",
+    "@deepseek-ai/dsh-gis-raster-statistics": "workspace:*",
+    "@deepseek-ai/dsh-gis-stat-interpolation": "workspace:*",
+    "@deepseek-ai/dsh-gis-hydro-flood": "workspace:*",
+    "@deepseek-ai/dsh-gis-ext-gdal-ogr": "workspace:*",
+    "@deepseek-ai/dsh-gis-map-production": "workspace:*",
+    "@deepseek-ai/dsh-gis-map-compliance": "workspace:*",
+    "@deepseek-ai/dsh-gis-delivery-export": "workspace:*",
+    "@deepseek-ai/dsh-gis-provenance-evidence": "workspace:*",
+    "@deepseek-ai/dsh-gis-agent-tool-discovery": "workspace:*",
+    "@deepseek-ai/dsh-gis-agent-context": "workspace:*",
+    "@deepseek-ai/dsh-gis-context-bridge": "workspace:*"
+  },
+  "peerDependencies": {
+    "@deepseek-ai/cordis": "workspace:~"
+  },
+  "devDependencies": {
+    "@deepseek-ai/cordis": "workspace:~"
+  }
+}

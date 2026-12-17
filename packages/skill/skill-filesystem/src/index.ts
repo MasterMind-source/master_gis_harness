@@ -54,6 +54,8 @@ export interface Config {
   dshHome?: string
   /** Shared agent config root. Defaults to `$DSH_AGENTS_HOME` or `~/.agents`. */
   agentsHome?: string
+  /** Deployment root under which a Session workspace may contribute its skills/ directory. */
+  workspaceSkillRoot?: string
   /** Additional skill roots scanned after project roots and before user roots. */
   customSkillDirs?: string[]
   /** Whether host-local skill roots are watched for catalog changes. */
@@ -77,6 +79,7 @@ export const Config: Schema<Config> = z.object({
   includeDefaultRoots: z.boolean().default(true),
   dshHome: z.string(),
   agentsHome: z.string(),
+  workspaceSkillRoot: z.string(),
   customSkillDirs: z.array(z.string()).default([]),
   watch: z.boolean().default(true),
   watchUsePolling: z.boolean().default(false),
@@ -94,6 +97,7 @@ interface SkillRoot {
   skipSystem?: boolean
   projectRoot?: string
   trustedHost?: boolean
+  rejectLinks?: boolean
 }
 
 interface SkillRootEntry {
@@ -118,6 +122,7 @@ interface ParsedSkill extends SkillText {
 interface LocalLocator {
   path: string
   directory: string
+  rejectLinks?: boolean
 }
 
 interface ResolvedWatchConfig {
@@ -151,6 +156,7 @@ export class FileSystemSkillProvider implements SkillProvider {
   private readonly includeDefaultRoots: boolean
   private readonly dshHome: string
   private readonly agentsHome: string
+  private readonly workspaceSkillRoot: string | undefined
   private readonly customSkillDirs: string[]
   private readonly watchManager: SkillWatchManager
   private readonly bundledSkillDir: string | undefined
@@ -165,6 +171,7 @@ export class FileSystemSkillProvider implements SkillProvider {
     this.includeDefaultRoots = config.includeDefaultRoots ?? true
     this.dshHome = resolveDshHome(config.dshHome)
     this.agentsHome = resolveAgentsHome(config.agentsHome)
+    this.workspaceSkillRoot = config.workspaceSkillRoot
     this.customSkillDirs = (config.customSkillDirs ?? []).map(root => resolve(root))
     this.watchManager = new SkillWatchManager(ctx, control.invalidate, resolveWatchConfig(config))
     control.signal.addEventListener('abort', () => { void this.dispose() }, { once: true })
@@ -215,7 +222,7 @@ export class FileSystemSkillProvider implements SkillProvider {
    */
   async get(candidate: SkillCandidate, options: SkillLookupOptions): Promise<SkillDefinition | undefined> {
     const locator = candidate.locator as LocalLocator
-    const parsed = await parseSkillFile(locator.path, this.ctx, options.signal, candidate.source === 'bundled')
+    const parsed = await parseSkillFile(locator.path, this.ctx, options.signal, candidate.source === 'bundled', locator.rejectLinks)
     if (parsed === undefined) return undefined
     return {
       name: parsed.name,
@@ -256,6 +263,16 @@ export class FileSystemSkillProvider implements SkillProvider {
         { path: join(projectRoot, '.dsh/skills'), source: 'project-dsh', rank: PROJECT_DSH_RANK, projectRoot },
         { path: join(projectRoot, '.agents/skills'), source: 'project-agents', rank: PROJECT_AGENTS_RANK, projectRoot },
       )
+    }
+    if (cwd !== undefined && this.workspaceSkillRoot !== undefined
+      && containedSegments(this.workspaceSkillRoot, cwd) !== undefined) {
+      try {
+        if (await realpath(cwd) === cwd) {
+          roots.push({ path: join(cwd, 'skills'), source: 'project-dsh', rank: PROJECT_DSH_RANK, projectRoot: cwd, rejectLinks: true })
+        }
+      } catch (_unavailable) {
+        // A vanished or inaccessible workspace provides no local skills.
+      }
     }
     roots.push(...this.customSkillDirs.map(path => ({ path, source: 'custom' as const, rank: CUSTOM_RANK })))
     if (this.includeDefaultRoots) {
@@ -745,7 +762,7 @@ async function discoverRoot(root: SkillRoot, ctx: Context, provider: string): Pr
         ? { path: entry.path, directory: root.path }
         : undefined
     if (locator === undefined) continue
-    const parsed = await parseSkillFile(locator.path, ctx, undefined, root.trustedHost === true)
+    const parsed = await parseSkillFile(locator.path, ctx, undefined, root.trustedHost === true, root.rejectLinks)
     if (parsed === undefined) continue
     skills.push({
       name: parsed.name,
@@ -755,7 +772,7 @@ async function discoverRoot(root: SkillRoot, ctx: Context, provider: string): Pr
       provider,
       source: root.source,
       rank: root.rank,
-      locator,
+      locator: { ...locator, ...root.rejectLinks === true ? { rejectLinks: true } : {} },
       resourceBase: { kind: 'directory', path: locator.directory },
       path: parsed.path,
       ...parsed.metadata !== undefined ? { metadata: parsed.metadata } : {},
@@ -772,16 +789,13 @@ async function listSkillRootEntries(root: SkillRoot, ctx: Context): Promise<Skil
 
 async function listSkillRootEntriesFromFileSystem(root: SkillRoot, fs: FileSystem): Promise<SkillRootEntry[]> {
   try {
-    return (await fsListDir(fs, root.path)).map(entryFromFs)
+    const target = await fs.resolve(root.path)
+    if (root.rejectLinks === true && fs.processPath(target) !== root.path) return []
+    return (await fs.listDir(target)).map(entryFromFs)
   } catch (error) {
     if (isAbsentSkillPathError(error)) return []
     throw error
   }
-}
-
-async function fsListDir(fs: FileSystem, path: string): Promise<FsDirEntry[]> {
-  const target = await fs.resolve(path)
-  return await fs.listDir(target)
 }
 
 function entryFromFs(entry: FsDirEntry): SkillRootEntry {
@@ -791,6 +805,7 @@ function entryFromFs(entry: FsDirEntry): SkillRootEntry {
 async function listSkillRootEntriesFromNode(root: SkillRoot, ctx: Context): Promise<SkillRootEntry[]> {
   let entries
   try {
+    if (root.rejectLinks === true && await realpath(root.path) !== root.path) return []
     entries = await readdir(root.path, { withFileTypes: true, encoding: 'utf8' })
   } catch (error) {
     /* v8 ignore else -- Native non-absence directory failures are provider-dependent; the ctx.fs path pins incomplete discovery. */
@@ -808,8 +823,10 @@ async function listSkillRootEntriesFromNode(root: SkillRoot, ctx: Context): Prom
   return result
 }
 
-async function parseSkillFile(path: string, ctx: Context, signal?: AbortSignal, trustedHost = false): Promise<ParsedSkill | undefined> {
-  const raw = await readSkillText(ctx, path, signal, trustedHost)
+async function parseSkillFile(
+  path: string, ctx: Context, signal?: AbortSignal, trustedHost = false, rejectLinks = false,
+): Promise<ParsedSkill | undefined> {
+  const raw = await readSkillText(ctx, path, signal, trustedHost, rejectLinks)
   signal?.throwIfAborted()
   if (raw === undefined) {
     return undefined
@@ -857,14 +874,17 @@ function optionalFileSystem(ctx: Context): FileSystem | undefined {
   return ctx.get('fs')
 }
 
-async function readSkillText(ctx: Context, path: string, signal?: AbortSignal, trustedHost = false): Promise<SkillText | undefined> {
+async function readSkillText(
+  ctx: Context, path: string, signal?: AbortSignal, trustedHost = false, rejectLinks = false,
+): Promise<SkillText | undefined> {
   signal?.throwIfAborted()
   const fs = optionalFileSystem(ctx)
   if (fs !== undefined && !trustedHost) {
-    return await readSkillTextFromFileSystem(ctx, fs, path, signal)
+    return await readSkillTextFromFileSystem(ctx, fs, path, signal, rejectLinks)
   }
   try {
     const resolvedPath = await realpath(path)
+    if (rejectLinks && resolvedPath !== path) return undefined
     return { path: resolvedPath, content: await readFile(resolvedPath, { encoding: 'utf8', signal }) }
   } catch (error) {
     signal?.throwIfAborted()
@@ -874,7 +894,7 @@ async function readSkillText(ctx: Context, path: string, signal?: AbortSignal, t
 }
 
 async function readSkillTextFromFileSystem(
-  ctx: Context, fs: FileSystem, path: string, signal?: AbortSignal,
+  ctx: Context, fs: FileSystem, path: string, signal: AbortSignal | undefined, rejectLinks: boolean,
 ): Promise<SkillText | undefined> {
   // A missing or temporarily inaccessible skill file is not fatal to discovery.
   signal?.throwIfAborted()
@@ -886,6 +906,7 @@ async function readSkillTextFromFileSystem(
     throw error
   }
   signal?.throwIfAborted()
+  if (rejectLinks && fs.processPath(target) !== path) return undefined
   let info
   try {
     info = await fs.stat(target, signal)

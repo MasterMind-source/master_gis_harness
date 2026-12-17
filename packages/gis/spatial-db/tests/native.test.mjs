@@ -4,7 +4,7 @@ import { test } from 'node:test'
 import { mkdtemp, readFile, rm, writeFile, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { tmpdir } from 'node:os'
+import { tmpdir, userInfo } from 'node:os'
 import { execFileSync } from 'node:child_process'
 import { Context } from '@deepseek-ai/cordis'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
@@ -61,13 +61,15 @@ test('Linux namespace hides host files and denies network; live GDAL worker canc
  const ctx = new Context()
  try {
   await ctx.plugin(LocalSubprocessRuntime)
+  const hostHome = userInfo().homedir
+  assert.equal((await stat(hostHome)).isDirectory(), true)
   const probe = join(root,'probe.py')
   await writeFile(probe, `import json,os,socket,sys,resource,time
 resource.setrlimit(resource.RLIMIT_AS,(768*1024**2,768*1024**2))
 resource.setrlimit(resource.RLIMIT_NPROC,(0,0))
 from osgeo import ogr
 assert not os.path.exists(${JSON.stringify(process.cwd())})
-assert not os.path.exists('/home/master')
+assert not os.path.exists(${JSON.stringify(hostHome)})
 assert not os.path.exists('/etc/passwd')
 try:
  open('/input/forbidden','w'); raise AssertionError('writable input')

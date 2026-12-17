@@ -14,6 +14,21 @@ export const PROFILE_TEMPLATES: Record<string, ProfileTemplate> = {
   web: {
     bundles: ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app'],
   },
+  'gis-core': {
+    bundles: ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app', '@deepseek-ai/dsh-gis-data-preview', '@deepseek-ai/dsh-gis-core'],
+  },
+  'gis-terrain-hydro': {
+    bundles: ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app', '@deepseek-ai/dsh-gis-data-preview', '@deepseek-ai/dsh-gis-terrain-hydro'],
+  },
+  'gis-remote-sensing': {
+    bundles: ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app', '@deepseek-ai/dsh-gis-data-preview', '@deepseek-ai/dsh-gis-remote-sensing'],
+  },
+  'gis-dev-authoring': {
+    bundles: ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app', '@deepseek-ai/dsh-gis-data-preview', '@deepseek-ai/dsh-gis-dev-authoring'],
+  },
+  'gis-3d-survey': {
+    bundles: ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app', '@deepseek-ai/dsh-gis-data-preview', '@deepseek-ai/dsh-gis-3d-survey'],
+  },
   headless: {
     bundles: ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-headless'],
   },

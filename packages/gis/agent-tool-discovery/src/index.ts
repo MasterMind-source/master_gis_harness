@@ -2,6 +2,10 @@
 import { Service, type Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { projectToolSchema, type ResolvedToolSet } from '@deepseek-ai/dsh-tools'
+import type GisPluginCatalog from '@deepseek-ai/dsh-gis-plugin-catalog'
+import type { CapabilitySourceMetadata } from '@deepseek-ai/dsh-gis-plugin-catalog'
+import type { RuntimeReader } from './model.ts'
+export { discoveryToolId, discoveryToolName, installDiscoveryTool } from './model.ts'
 import schema from '@deepseek-ai/schemastery'
 import { createHash, createHmac, randomBytes, randomUUID } from 'node:crypto'
 
@@ -36,6 +40,7 @@ export interface DiscoveryRequest {
   offset?: number
   limit?: number
   expectedSnapshotRef?: string
+  expectedCatalogVersion?: string
 }
 
 export interface DiscoveryCandidate extends ToolLabel {
@@ -54,6 +59,22 @@ export interface DiscoveryResult {
   candidates: DiscoveryCandidate[]
   truncated: boolean
 }
+
+type CapabilityCard = { id: string; source: string; tools: string[]; status: string }
+
+export type RuntimeDiscoveryResult =
+  | { status: 'STALE_SNAPSHOT'; catalogVersion: string }
+  | {
+    status: 'OK'
+    catalogVersion: string
+    snapshotRef: string
+    admittedTools: string[]
+    candidateCapabilities: CapabilityCard[]
+    candidateSkills: string[]
+    truncated: boolean
+    sources: CapabilitySourceMetadata[]
+    backendReady: boolean | null
+  }
 
 type Code = 'INVALID_CONFIG' | 'INVALID_QUERY' | 'SCOPE_REQUIRED' | 'STEP_REQUIRED'
   | 'STALE_SNAPSHOT' | 'DISCOVERY_UNAVAILABLE'
@@ -94,6 +115,7 @@ function inspectQuery(request: DiscoveryRequest) {
     || !Number.isInteger(offset) || offset < 0 || offset > 128
     || !Number.isInteger(limit) || limit < 1 || limit > 20
     || fields.length > 8 || fields.some(field => !inputField.test(field))
+    || (request.expectedCatalogVersion !== undefined && !hash.test(request.expectedCatalogVersion))
     || (request.expectedSnapshotRef !== undefined && !hash.test(request.expectedSnapshotRef))) {
     throw new DiscoveryError('INVALID_QUERY')
   }
@@ -149,6 +171,11 @@ export default class GisAgentToolDiscovery extends Service {
     ctx.effect(() => () => { this.closed = true }, 'close GIS discovery reads on disposal')
   }
 
+  private routeRevision(agent: Agent, name: string): number | null | undefined {
+    const policy: { revision(sessionId: string, name: string): number | null | undefined } | undefined = this.ctx.get('gisRoutePolicy')
+    return policy?.revision(agent.session.id, name)
+  }
+
   private identity(native: object): string {
     const saved = this.nativeRefs.get(native)
     if (saved !== undefined) return saved
@@ -166,19 +193,18 @@ export default class GisAgentToolDiscovery extends Service {
    * @returns candidates or a gap in the authorized, labelled view. This view grants no dispatch permission.
    */
   discover(agent: Agent, toolSet: ResolvedToolSet | undefined, request: DiscoveryRequest, signal: AbortSignal): DiscoveryResult {
-    signal.throwIfAborted()
-    if (this.closed) throw new DiscoveryError('DISCOVERY_UNAVAILABLE')
-    if (this.ctx.agents.get(agent.id) !== agent) throw new DiscoveryError('SCOPE_REQUIRED')
-    if (!toolSet) throw new DiscoveryError('STEP_REQUIRED')
+    this.assertScope(agent, toolSet, signal)
     const { limit, offset, text, fields } = inspectQuery(request)
     const sign = (value: unknown) => createHmac('sha256', this.signingKey).update(stableJson(value)).digest('hex')
     const labeled = this.ctx.tools.definitions(agent, toolSet).flatMap((definition) => {
       const rows = this.labels.get(definition.name)
       const registration = toolSet.registration?.(definition.name)
       if (!registration || !rows?.length || this.ctx.tools.get(definition.name, agent) !== definition) return []
+      const route = this.routeRevision(agent, definition.name)
+      if (route === null) return []
       const declaration = projectToolSchema(definition, false)
       if (toolSchemaSha256(declaration) !== rows[0]?.schemaSha256) return []
-      const bindingRef = sign(['policy-v2', this.identity(agent), this.identity(registration), rows, definition.output.schema])
+      const bindingRef = sign(['policy-v2', this.identity(agent), this.identity(registration), rows, definition.output.schema, route])
       return [{ name: definition.name, rows, declaration, bindingRef }]
     }).sort((a, b) => compare(a.name, b.name))
     const snapshotRef = sign([this.identity(agent), this.identity(toolSet), labeled.map(row => row.bindingRef)])
@@ -219,4 +245,62 @@ export default class GisAgentToolDiscovery extends Service {
       || !this.ctx.tools.executable(fresh.name, agent, toolSet)) throw new DiscoveryError('STALE_SNAPSHOT')
     return fresh
   }
+  /** Model discovery revalidates the directory across steps and reports step-local admission separately. */
+  async discoverCapabilities(agent: Agent, toolSet: ResolvedToolSet, request: DiscoveryRequest,
+    catalog: GisPluginCatalog, presetId: string, readRuntime: RuntimeReader, signal: AbortSignal): Promise<RuntimeDiscoveryResult> {
+    this.assertScope(agent, toolSet, signal)
+    const { text, limit } = inspectQuery(request)
+    const source = await readRuntime(agent, signal)
+    const aggregate = await catalog.runtimeAggregate({ scope: agent, toolSet, presetId, signal }, source)
+    this.assertScope(agent, toolSet, signal)
+    const inventoryPolicy: { revision(name: string): number | null | undefined } | undefined = this.ctx.get('gisMcpInventory')
+    const routeAllowed = (name: string) => this.routeRevision(agent, name) !== null && inventoryPolicy?.revision(name) !== null
+    const inventory = this.ctx.tools.definitions(agent)
+    const directory = inventory.filter(tool => routeAllowed(tool.name)).map(tool => projectToolSchema(tool, false))
+      .sort((a, b) => compare(a.name, b.name))
+    const catalogVersion = createHash('sha256')
+      .update(stableJson([1, aggregate.catalogVersion, [...this.labels.values()], directory.map(tool => [tool, this.routeRevision(agent, tool.name), inventoryPolicy?.revision(tool.name)])])).digest('hex')
+    if (request.expectedCatalogVersion !== undefined && request.expectedCatalogVersion !== catalogVersion) {
+      return { status: 'STALE_SNAPSHOT', catalogVersion }
+    }
+    const { sources } = aggregate
+    const admitted = new Set((sources.tools.value ?? []).filter(routeAllowed))
+    const snapshotRef = createHmac('sha256', this.signingKey)
+      .update(stableJson([this.identity(agent), this.identity(toolSet), catalogVersion, [...admitted].sort(compare)])).digest('hex')
+    const matches = (...values: string[]) => !text || values.some(value => value.toLowerCase().includes(text))
+    const safeName = (value: string) => toolName.test(value)
+    const admittedTools = [...admitted].filter(name => safeName(name) && matches(name)).sort(compare)
+    const mcp = (sources.mcp.value ?? []).filter(name => safeName(name) && routeAllowed(name) && inventory.some(tool => tool.name === name)
+      && (!admitted.has(name) || typeof inventoryPolicy?.revision(name) === 'number') && matches(name))
+    const candidates: CapabilityCard[] = (sources.catalog.value ?? [])
+      .filter(row => matches(row.id, row.name, row.category, ...row.tools)
+        && (!row.tools.length || row.tools.some(name => routeAllowed(name) && !admitted.has(name))))
+      .map(row => ({
+        id: row.id, source: 'gis-plugin-catalog',
+        tools: row.tools.filter(name => routeAllowed(name) && !admitted.has(name)).slice(0, 4),
+        status: row.designStatus,
+      }))
+    for (const name of mcp) candidates.push({
+      id: name, source: 'MCP', tools: [name],
+      status: typeof inventoryPolicy?.revision(name) === 'number' ? 'POLICY_VALIDATED' : 'REGISTERED',
+    })
+    const skills = (sources.skills.value ?? []).filter(name => safeName(name) && matches(name)).sort(compare)
+    return {
+      status: 'OK', catalogVersion, snapshotRef,
+      admittedTools: admittedTools.slice(0, limit),
+      candidateCapabilities: candidates.slice(0, limit),
+      candidateSkills: skills.slice(0, limit),
+      truncated: [admittedTools, candidates, skills].some(items => items.length > limit),
+      sources: Object.values(sources).map(({ value: _value, ...metadata }) => metadata),
+      backendReady: sources.doctor.value?.ready ?? null,
+    }
+  }
+
+  private assertScope(agent: Agent, toolSet: ResolvedToolSet | undefined, signal: AbortSignal): asserts toolSet is ResolvedToolSet {
+    signal.throwIfAborted()
+    if (this.closed) throw new DiscoveryError('DISCOVERY_UNAVAILABLE')
+    if (this.ctx.agents.get(agent.id) !== agent) throw new DiscoveryError('SCOPE_REQUIRED')
+    if (!toolSet) throw new DiscoveryError('STEP_REQUIRED')
+  }
+
 }

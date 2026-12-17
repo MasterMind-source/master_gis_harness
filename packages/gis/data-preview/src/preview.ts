@@ -56,17 +56,17 @@ export async function withPreviewFile<T>(
   if (info.size > maxBytes) reject('TOO_LARGE')
   const fd = await open(full, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
   try {
-    const stat = await fd.stat()
-    if (!stat.isFile() || stat.dev !== info.dev || stat.ino !== info.ino) reject('CHANGED')
+    const stat = await fd.stat({ bigint: true })
+    if (!stat.isFile() || stat.dev !== BigInt(info.dev) || stat.ino !== BigInt(info.ino)) reject('CHANGED')
     const actual = await realpath(`/proc/self/fd/${fd.fd}`)
     if (actual !== full || !within(root, actual) || !within(session, actual)) reject('CHANGED')
     if (stat.size > maxBytes) reject('TOO_LARGE')
-    if (stat.size === 0) reject('FORMAT')
-    const result = await consume(fd, stat.size, full, new Date(stat.mtimeMs).toISOString())
+    if (stat.size === 0n) reject('FORMAT')
+    const result = await consume(fd, Number(stat.size), full, new Date(Number(stat.mtimeMs)).toISOString())
     await checkSidecars()
-    const after = await fd.stat()
-    const named = await lstat(full)
-    if (after.size !== stat.size || after.mtimeMs !== stat.mtimeMs || after.ctimeMs !== stat.ctimeMs
+    const after = await fd.stat({ bigint: true })
+    const named = await lstat(full, { bigint: true })
+    if (after.size !== stat.size || after.mtimeNs !== stat.mtimeNs || after.ctimeNs !== stat.ctimeNs
       || named.dev !== stat.dev || named.ino !== stat.ino) reject('CHANGED')
     return result
   } finally { await fd.close() }
@@ -254,7 +254,7 @@ export async function readPreview(
       name: basename(file.path), path: file.path,
       sha256: createHash('sha256').update(file.bytes).digest('hex'),
       format: value.format, image: value.image, layers: value.layers,
-      source: { sessionId: '', callId: null, qc: null },
+      source: { sessionId: '', callId: null, qc: null, recordedHash: null, verified: false },
     }
     if (value.format === 'GeoTIFF') {
       preview.bandCount = value.bandCount

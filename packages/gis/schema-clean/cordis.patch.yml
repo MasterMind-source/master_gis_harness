@@ -1,8 +1,8 @@
 - id: gis-schema-clean
   name: '@deepseek-ai/dsh-gis-schema-clean'
   config:
-    python: /home/master/.local/bin/python3
-    workspaceRoot: /home/master/data/workspace
+    python: !!js process.env.SCHEMA_CLEAN_BACKEND_PYTHON || process.env.GIS_BACKEND_PYTHON
+    workspaceRoot: !!js process.env.SCHEMA_CLEAN_WORKSPACE_ROOT
     maxFileBytes: 16777216
     maxOutputBytes: 16777216
     maxFeatures: 100000

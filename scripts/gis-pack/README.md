@@ -1,0 +1,19 @@
+# GIS business pack verification
+
+Build DSH before packing its release files. Pass an external M4 output directory to the pack commands.
+
+```sh
+python3 -B scripts/gis-pack/business.py build "$M4"
+python3 -B scripts/gis-pack/business.py round-trip "$M4"
+python3 -B scripts/gis-pack/matrix.py deploy "$M4/fork-host" "$PWD"
+python3 -B scripts/gis-pack/matrix.py fork "$M4" "$M4/fork-host" --browser-module "$PWD/apps/web/node_modules/playwright/index.mjs"
+python3 -B scripts/gis-pack/reinstall.py stage "$M4/offline-bundle" "$M4/fork-host"
+python3 -B scripts/gis-pack/reinstall.py run "$M4/offline-bundle" "$M4/offline-test"
+python3 -B scripts/gis-pack/sbom.py "$M4" --installation "$M4/fork-host"
+```
+
+The fork verifier imports each pack into a fresh host deployment and fresh DSH home. A Profile keeps its own Skill overrides under its home directory. The browser smoke loads a local raster through the installed data preview client. Coexistence tests a project Skill override and restoration of the bundled Skill after removal.
+
+Use `matrix.py stock` with a separately deployed stock host. The atomic whitelist includes only packages mounted individually on that host. Other tarballs receive exclusion reasons. Local v3/v5 structural verification reports external HDSL and PackForge interoperability separately.
+
+The offline verifier checks the unified hashes and installs the deployment tarball and Profile archives in a rootless Bubblewrap namespace with loopback-only networking. It uses the referenced Linux platform runtime and fresh package cache directories. The runtime archive includes the production DSH packages and their materialized dependencies. The installer consumes the checked artifacts directly.

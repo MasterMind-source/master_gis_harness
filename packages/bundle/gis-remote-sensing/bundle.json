@@ -1,0 +1,45 @@
+{
+  "schema_id": "gis-harness/bundle",
+  "schema_version": "1.0",
+  "id": "gis-remote-sensing",
+  "name": "GIS remote sensing",
+  "version": "1.0.0",
+  "includes_plugins": [
+    "gis-workbench-policy",
+    "gis-data-workspace",
+    "gis-metadata-index",
+    "gis-coordinate",
+    "gis-raster-io",
+    "gis-raster-statistics",
+    "gis-ext-gdal-ogr",
+    "gis-delivery-export",
+    "gis-provenance-evidence",
+    "gis-data-preview",
+    "gis-plugin-catalog",
+    "gis-agent-context",
+    "gis-agent-tool-discovery"
+  ],
+  "optional_plugins": [
+    "gis-rs-spectral"
+  ],
+  "includes_skills": [
+    "skill-geodata-intake",
+    "skill-crs-and-measurements",
+    "skill-map-delivery-qc",
+    "skill-gis-task-planning",
+    "skill-gis-job-recovery",
+    "skill-raster-nodata-masks",
+    "skill-raster-fullscene-qc",
+    "skill-forest-canopy-monitoring",
+    "skill-specialized-rs-analysis",
+    "skill-disaster-rs-assessment",
+    "skill-gis-environment-diagnosis"
+  ],
+  "includes_pipeline_templates": [],
+  "optional_mcp_connectors": [],
+  "activation": {
+    "mode": "explicit",
+    "scope": "profile"
+  },
+  "status": "REVIEWED_METADATA"
+}

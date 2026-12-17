@@ -126,6 +126,18 @@ test('discovery filters real native Agent scopes and step admission without exec
   ]})
   assert.equal(results[0].result.isError,false,JSON.stringify(results[0].result))
   assert.deepEqual(results[0].result.value,aVisible)
+  let routeRevision = 1
+  ctx.provide('gisRoutePolicy', {
+    revision: (sessionId, name) => name === match.name ? sessionId === a.agent.session.id ? routeRevision : null : undefined,
+  })
+  const routed = find(a.agent, aStep)
+  assert.ok(names(routed).includes(match.name))
+  routeRevision = 2
+  assert.throws(() => hostDiscovery.reverify(a.agent, aStep, routed.candidates[0], cancel.signal), /STALE_SNAPSHOT/)
+  routeRevision = null
+  assert.ok(!names(find(a.agent, aStep)).includes(match.name))
+  assert.throws(() => find(a.agent, aStep, {...query, expectedSnapshotRef: routed.snapshotRef}), /STALE_SNAPSHOT/)
+  routeRevision = undefined
   const next = await step(a.agent)
   assert.throws(()=>find(a.agent,next,{...query,expectedSnapshotRef:aVisible.snapshotRef}),/STALE_SNAPSHOT/)
   assert.equal(gateReads,gatesAtAdmission+1)

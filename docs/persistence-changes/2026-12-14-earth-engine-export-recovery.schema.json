@@ -1,0 +1,30 @@
+{
+  "formatVersion": 2,
+  "roots": [
+    {"key":"event:gis-ext-earth-engine/operation","kind":"event","event":"gis-ext-earth-engine/operation","surface":false,"digest":"e2ce79d4ce4852e33c4a062e5d13e67566ac9b6cd7c1ff165183c2d9194648f4"}
+  ],
+  "types": [],
+  "nodes": {
+    "05d533d36b405393": {"kind":"literal","value":"REMOTE_SUCCEEDED_AFTER_CANCEL"},
+    "0657d3ca5ac4e7bf": {"kind":"primitive","type":"number"},
+    "3e3aec9fb7ad8beb": {"kind":"literal","value":"intent"},
+    "47eee41d2d2c5619": {"kind":"object","properties":[{"name":"kind","type":"9a0cf0c67339c457","optional":false},{"name":"requestId","type":"4cd48f3e5108bd6e","optional":false},{"name":"status","type":"f2f5d2a495e8f42a","optional":false},{"name":"version","type":"f88f1b7b6bb733f6","optional":false}],"indices":[]},
+    "4cd48f3e5108bd6e": {"kind":"primitive","type":"string"},
+    "53bec3816b34a86c": {"kind":"object","properties":[{"name":"kind","type":"db5343b0f10e2814","optional":false},{"name":"operationId","type":"4cd48f3e5108bd6e","optional":false},{"name":"requestId","type":"4cd48f3e5108bd6e","optional":false},{"name":"version","type":"f88f1b7b6bb733f6","optional":false}],"indices":[]},
+    "6c5c8fa197f1ff6e": {"kind":"literal","value":"REMOTE_CANCELLED"},
+    "7a56cc5c618c99d2": {"kind":"literal","value":"CANCELLED_BEFORE_SUBMIT"},
+    "8af851175ecfa682": {"kind":"object","properties":[{"name":"kind","type":"a201c0ea1efbb718","optional":false},{"name":"requestId","type":"4cd48f3e5108bd6e","optional":false},{"name":"version","type":"f88f1b7b6bb733f6","optional":false}],"indices":[]},
+    "9a0cf0c67339c457": {"kind":"literal","value":"settled"},
+    "a201c0ea1efbb718": {"kind":"literal","value":"cancel"},
+    "cde155bab15ec336": {"kind":"literal","value":"REMOTE_FAILED"},
+    "dacf3d5f3e4ff619": {"kind":"literal","value":true},
+    "db5343b0f10e2814": {"kind":"literal","value":"operation"},
+    "dc5e6a6eb1a0c087": {"kind":"union","types":["47eee41d2d2c5619","53bec3816b34a86c","8af851175ecfa682","f483b8111bb55eb5"]},
+    "e2ce79d4ce4852e3": {"kind":"object","properties":[{"name":"data","type":"dc5e6a6eb1a0c087","optional":false},{"name":"ignorable","type":"dacf3d5f3e4ff619","optional":true},{"name":"seq","type":"0657d3ca5ac4e7bf","optional":false},{"name":"time","type":"0657d3ca5ac4e7bf","optional":false},{"name":"type","type":"f22888c2ee90e4e8","optional":false}],"indices":[]},
+    "f22888c2ee90e4e8": {"kind":"literal","value":"gis-ext-earth-engine/operation"},
+    "f2f5d2a495e8f42a": {"kind":"union","types":["05d533d36b405393","6c5c8fa197f1ff6e","7a56cc5c618c99d2","cde155bab15ec336","fc5c498ef6826e8c"]},
+    "f483b8111bb55eb5": {"kind":"object","properties":[{"name":"approvalSha256","type":"4cd48f3e5108bd6e","optional":false},{"name":"kind","type":"3e3aec9fb7ad8beb","optional":false},{"name":"parameterSha256","type":"4cd48f3e5108bd6e","optional":false},{"name":"requestId","type":"4cd48f3e5108bd6e","optional":false},{"name":"scopeSha256","type":"4cd48f3e5108bd6e","optional":false},{"name":"version","type":"f88f1b7b6bb733f6","optional":false}],"indices":[]},
+    "f88f1b7b6bb733f6": {"kind":"literal","value":1},
+    "fc5c498ef6826e8c": {"kind":"literal","value":"REMOTE_SUCCEEDED"}
+  }
+}

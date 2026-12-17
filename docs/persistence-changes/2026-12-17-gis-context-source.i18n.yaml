@@ -1,0 +1,28 @@
+# Bilingual-pair consistency record for 2026-12-17-gis-context-source.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write docs/persistence-changes/2026-12-17-gis-context-source.md
+/:
+  en: 3d5a424ae7d7e46b
+  zh: c22a8e4a62d8cc1a
+/2026-12-17-gis-context-source:
+  en: 0f31a970ac3f667b
+  zh: b4d049a5f2d41621
+/2026-12-17-gis-context-source/summary:
+  en: 09ccd77cc5f72015
+  zh: 75b4a14551899fb8
+/2026-12-17-gis-context-source/table-of-contents:
+  en: 6cf314a069ceb451
+  zh: 9adff678e9ecab3b
+/2026-12-17-gis-context-source/declaration:
+  en: 6907136f28e48c90
+  zh: 02f8298485f3d8e7
+/2026-12-17-gis-context-source/compatibility:
+  en: a31cf40c806d33e7
+  zh: 8ba45888a27f90d5
+/2026-12-17-gis-context-source/verification:
+  en: 4b68733a49b12944
+  zh: 9f596e07924d21ff
+/2026-12-17-gis-context-source/dev-note:
+  en: b75c8458928b72b9
+  zh: 003ba4e17b4b5269

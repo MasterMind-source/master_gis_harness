@@ -148,3 +148,28 @@ def test_stream_limits(datasets, key, value):
     result = invoke(dict(mode='vector', input=str(datasets/'Point-4326.gpkg'), layer='features',
                          targetCrs='EPSG:32654', output=str(datasets/f'{key}-{value}.gpkg'), limits=limits), ok=False)
     assert result['error']['code'] in ('CONFIG', 'GEOMETRY', 'INPUT_SIZE', 'COUNT')
+
+
+def test_zone18_streamed_layer_and_extent_rejection(datasets):
+    source = datasets / 'zone18.gpkg'
+    subprocess.run([GIS, '-I', '-B', '-c', """
+from osgeo import ogr, osr
+import sys
+ogr.UseExceptions()
+srs = osr.SpatialReference()
+srs.ImportFromEPSG(4326)
+with ogr.GetDriverByName('GPKG').CreateDataSource(sys.argv[1]) as ds:
+    layer = ds.CreateLayer('features', srs, ogr.wkbPoint)
+    for wkt in ('POINT (-75 40)', 'POINT (-74 41)'):
+        feature = ogr.Feature(layer.GetLayerDefn())
+        feature.SetGeometry(ogr.CreateGeometryFromWkt(wkt))
+        layer.CreateFeature(feature)
+""", str(source)], check=True, timeout=30)
+    args = dict(mode='vector', input=str(source), layer='features', targetCrs='EPSG:26918',
+                output=str(datasets / 'projected-zone18.gpkg'))
+    result = invoke(args)
+    assert result['qc']['passed'] and result['qc']['featureCount'] == 2
+    assert result['qc']['crs'] == 'EPSG:26918' and not result['operation']['ballpark']
+    outside = dict(args, input=str(datasets / 'Point-4326.gpkg'), output=str(datasets / 'outside.gpkg'))
+    assert invoke(outside, ok=False)['error']['code'] == 'RANGE'
+    assert not Path(outside['output']).exists()

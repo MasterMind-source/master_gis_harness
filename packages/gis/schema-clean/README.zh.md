@@ -47,7 +47,9 @@ Host 部署使用显式 patch 项，而不是包安装命令：
     timeoutMs: 30000
 ```
 
-指定解释器、GDAL 3.11.5 构建、本机库及其许可证由部署方负责。本地候选构建使用 `/home/master/.local/bin/python3`、GDAL 3.11.5 和 PROJ 9.6.2；这只证明在该 Linux 主机上的本地行为，不代表 Fedora 兼容性或完整依赖及许可证审批。插件不依赖 QGIS、第二个数据集检查器或转换后端。
+指定解释器、GDAL 3.11.5 构建、本机库及其许可证由部署方负责。历史验证使用 `/path/to/gis-python/bin/python3`、GDAL 3.11.5 和 PROJ 9.6.2；这只证明在该 Linux 主机上的本地行为，不代表 Fedora 兼容性或完整依赖及许可证审批。插件不依赖 QGIS、第二个数据集检查器或转换后端。
+
+加载示例 `cordis.patch.yml` 前，请设置 `SCHEMA_CLEAN_BACKEND_PYTHON` 或 `GIS_BACKEND_PYTHON`，并设置 `SCHEMA_CLEAN_WORKSPACE_ROOT`。隔离测试默认使用启动测试的解释器，可通过 `SCHEMA_CLEAN_PROJ_DATABASE` 指定写入证据记录的 PROJ 数据库（默认为 `/usr/share/proj/proj.db`）。
 
 -----
 

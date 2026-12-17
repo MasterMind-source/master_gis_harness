@@ -324,3 +324,46 @@ test('version binding, cumulative pages, timeout and reload', async () => {
   failed(await s.call({kind:'session'}))
  } finally {await s.close()}
 })
+
+test('recorded map.produce PNG passes provenance and delivery with standalone style inputs', async () => {
+  const s = await setup()
+  try {
+    const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jDt0AAAAASUVORK5CYII=', 'base64')
+    const inputs = [{ path: 'input.tif', sha256: hash('raster') }, { path: 'style.json', sha256: hash('{}') }]
+    await writeFile(join(s.workspace, 'input.tif'), 'raster')
+    await writeFile(join(s.workspace, 'style.json'), '{}')
+    await writeFile(join(s.workspace, 'map.png'), png)
+    const args = { raster: 'input.tif', style: 'style.json', output: 'map.png' }
+    const receipt = {
+      backend: { name: 'PyQGIS', version: '3.44.12-Solothurn' }, map: { width: 1260, height: 840 },
+      success: true, tool: 'map.produce', callId: 'map', sessionId: s.session.id, inputs,
+      output: { path: 'map.png', sha256: hash(png), mediaType: 'image/png', sizeBytes: png.length },
+      execution: { state: 'completed' }, qc: { status: 'PASSED', readbackPassed: true, sourceMatch: true },
+    }
+    await s.pair('map', args, receipt, { name: 'map.produce' })
+    await s.pair('future-map', args, { ...receipt, callId: 'future-map',
+      backend: { ...receipt.backend, version: 'unknown' } }, { name: 'map.produce' })
+    const future = value(await s.call({ kind: 'tool', callId: 'future-map' }))
+    assert.equal(future.records[0].receiptBinding, 'NOT_VERIFIED')
+    const view = value(await s.call({ kind: 'artifact', callId: 'map', path: 'map.png' }))
+    assert.equal(view.records[0].receiptBinding, 'RECORDED_IDENTITY_MATCH')
+    assert.equal(view.records[0].outputs[0].integrity, 'HASH_MATCH')
+    assert.deepEqual(view.records[0].inputs.map(input => input.integrity), ['HASH_MATCH', 'HASH_MATCH'])
+    const delivery = await import('@deepseek-ai/dsh-gis-delivery-export')
+    await s.ctx.plugin(LocalSubprocessRuntime)
+    await s.ctx.plugin(delivery, { python: process.env.GIS_BACKEND_PYTHON ?? '/usr/bin/python3',
+      workspaceRoot: s.workspace, maxSourceBytes: 65536, timeoutMs: 10000 })
+    const deliver = async (callId, output) => (await s.ctx.tools.execute({ agent: s.agent, signal: signal(), calls: [{
+      type: 'tool-call', id: 'export-' + callId, name: 'gis.delivery.export',
+      arguments: JSON.stringify({ path: 'map.png', callId, output }),
+    }] })).results[0].result
+    failed(await deliver('future-map', 'unknown.zip'), /GIS_DELIVERY_PRODUCER/)
+    value(await deliver('map', 'map.zip'))
+    await s.pair('thematic', args, { ...receipt, callId: 'thematic',
+      map: { width: 1600, height: 1000, thematic: { layoutVersion: 2 } } }, { name: 'map.produce' })
+    const thematic = value(await s.call({ kind: 'tool', callId: 'thematic' }))
+    assert.equal(thematic.records[0].receiptBinding, 'RECORDED_IDENTITY_MATCH')
+    value(await deliver('thematic', 'thematic.zip'))
+    assert.equal((await readFile(join(s.workspace, 'map.zip'))).subarray(0, 4).toString('hex'), '504b0304')
+  } finally { await s.close() }
+})

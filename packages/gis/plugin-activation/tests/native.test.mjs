@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { copyFileSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
+import { copyFileSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from 'node:fs'
 import { networkInterfaces } from 'node:os'
 import { join, resolve } from 'node:path'
 import { test } from 'node:test'
@@ -46,6 +46,7 @@ test('release archive previews a real current profile without writing or loading
     schemaVersion: 1, revision: 'fixture-20261212', entries: [
       mapping('plan-target', 'target', ['gis-plan-base'], ['gis-missing-optional']),
       mapping('plan-base', 'base'),
+      mapping('compensate', 'compensate'),
       mapping('retained', 'retained', ['gis-anchor']),
       mapping('anchor', 'anchor'),
       mapping('disabled-row', 'disabled'),
@@ -84,7 +85,7 @@ test('release archive previews a real current profile without writing or loading
     { id: 'tools', name: '@deepseek-ai/dsh-tools' },
     { id: 'gis-plugin-activation', name: pkg, config: options },
   ])
-  for (const suffix of ['target', 'base', 'anchor', 'retained', 'disabled', 'failed', 'missing-dep', 'cycle-one', 'cycle-two', 'multiple', 'backend', 'companion', 'overlay', 'collision', 'collision-owner']) {
+  for (const suffix of ['target', 'base', 'compensate', 'anchor', 'retained', 'disabled', 'failed', 'missing-dep', 'cycle-one', 'cycle-two', 'multiple', 'backend', 'companion', 'overlay', 'collision', 'collision-owner']) {
     module(suffix)
     const rows = [{ id: row(suffix === 'collision-owner' ? 'collision' : suffix), name: mod(suffix), ...(suffix === 'disabled' ? { disabled: true } : {}) }]
     if (suffix === 'multiple') rows.push({ id: row('companion'), name: mod('companion') })
@@ -211,6 +212,50 @@ test('release archive previews a real current profile without writing or loading
   report.profileDigests = { before, afterPreview, afterOperatorEdit: afterEdit, afterRead: files() }
   report.sessionDigests.afterRead = hash(JSON.stringify(sessionFacts()))
   report.checks.push('saved selection re-read, stale snapshot, retired record retained, no mutation or restart')
+  write(manifestPath, manifest)
+  const confirmed = () => planner.readActivationStatus(scope)
+    .then(snapshot => request(['gis-compensate'], [], snapshot.snapshotId))
+  const live = new AbortController().signal
+  const cancelled = await planner.applyProfileSelection(await confirmed(), AbortSignal.abort())
+  assert.equal(cancelled.application, 'cancelled')
+  assert.equal(cancelled.beforeDigest, cancelled.afterDigest)
+  const first = await planner.applyProfileSelection(await confirmed(), live)
+  assert.equal(first.application, 'restart-required', JSON.stringify(first))
+  assert.equal(first.afterDigest, first.expectedDigest)
+  assert.notEqual(first.beforeDigest, first.afterDigest)
+  assert.ok(planner.readProfileRecoveryState().bundles.includes(name('compensate')))
+  const restored = await planner.compensateProfileSelection(first, live)
+  assert.equal(restored.status, 'restored')
+  assert.equal(restored.receipt.afterDigest, first.beforeDigest)
+  assert.equal((await planner.compensateProfileSelection(first, live)).status, 'manual-recovery-required')
+
+  const second = await planner.applyProfileSelection(await confirmed(), live)
+  const originalPatch = readFileSync(patchPath, 'utf8')
+  writeFileSync(patchPath, originalPatch + '# concurrent operator edit\n')
+  const drift = planner.readProfileRecoveryState()
+  assert.equal((await planner.compensateProfileSelection(second, live)).status, 'concurrent-drift')
+  assert.deepEqual(planner.readProfileRecoveryState(), drift)
+  assert.equal((await planner.compensateProfileSelection(second, AbortSignal.abort())).status, 'cancelled')
+  writeFileSync(patchPath, originalPatch)
+  assert.equal((await planner.compensateProfileSelection(second, live)).status, 'restored')
+  const third = await planner.applyProfileSelection(await confirmed(), live)
+  const selected = await planner.readActivationStatus(scope)
+  const removal = await planner.applyProfileSelection(request([], ['gis-compensate'], selected.snapshotId), live)
+  assert.equal(removal.application, 'restart-required')
+  const bundlePatch = join(dir, 'node_modules', name('compensate'), 'cordis.patch.yml')
+  renameSync(bundlePatch, bundlePatch + '.hold')
+  try {
+    const failed = await planner.compensateProfileSelection(removal, live)
+    assert.equal(failed.status, 'rollback-failed')
+    assert.equal(failed.receipt.application, 'failed')
+    assert.equal(failed.receipt.afterDigest, removal.afterDigest)
+    assert.deepEqual(planner.readProfileRecoveryState().bundles.includes(name('compensate')), false)
+  } finally {
+    renameSync(bundlePatch + '.hold', bundlePatch)
+  }
+  assert.equal((await planner.compensateProfileSelection(removal, live)).status, 'restored')
+  assert.equal((await planner.compensateProfileSelection(third, live)).status, 'restored')
+  report.profileMutation = { cancelled, first, restored, drift, rollbackFailure: 'PASS' }
   await gisEntries[0].fiber.dispose()
   assert.equal(host.get('gisPluginActivation'), undefined)
   await assert.rejects(planner.readActivationStatus(scope), /CANCELLED/)

@@ -21,7 +21,9 @@
     "lib/types/**/*.d.ts",
     "lib/types/**/*.js",
     "cordis.patch.yml",
-    "README.md"
+    "README.md",
+    "README.zh.md",
+    "README.i18n.yaml"
   ],
   "dependencies": {
     "@deepseek-ai/schemastery": "workspace:~"
@@ -29,12 +31,14 @@
   "peerDependencies": {
     "@deepseek-ai/cordis": "workspace:~",
     "@deepseek-ai/dsh-agent": "workspace:*",
-    "@deepseek-ai/dsh-tools": "workspace:*"
+    "@deepseek-ai/dsh-tools": "workspace:*",
+    "@deepseek-ai/dsh-gis-plugin-catalog": "workspace:*"
   },
   "devDependencies": {
     "@deepseek-ai/cordis": "workspace:~",
     "@deepseek-ai/dsh-agent": "workspace:*",
-    "@deepseek-ai/dsh-tools": "workspace:*"
+    "@deepseek-ai/dsh-tools": "workspace:*",
+    "@deepseek-ai/dsh-gis-plugin-catalog": "workspace:*"
   },
   "engines": {
     "node": ">=24.9",

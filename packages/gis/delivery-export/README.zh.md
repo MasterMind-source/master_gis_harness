@@ -16,7 +16,7 @@ kind: package-bundle
 
 #### 模型看到的内容
 
-调用 `gis.delivery.export` 时，给出带版本的成功 GeoPackage 或地图 PNG 的精确 callId、相对路径和全新 ZIP 文件名。同一 GeoPackage 可附 validationCallId，地图可同时附 statisticsCallId 和 styleCallId。专题包依序绑定分区、统计和样式。结果包含归档和清单摘要、消耗及封装检查。独立 QC 与科学适用性保持未验证。
+调用 `gis.delivery.export` 时，给出带版本的成功 GeoPackage 或地图 PNG 的精确 callId、相对路径和全新 ZIP 文件名。同一 GeoPackage 可附 validationCallId。哈希匹配的 `map.produce` PNG 可单独交付。`map.export_layout` 专题包需同时提供 statisticsCallId 和 styleCallId，导出工具按路径和哈希核对统计、样式回执和共用的分区 GeoPackage。清单记录各成员的来源，包括 `data/zones.gpkg`、`data/zonal-statistics.json` 和 `map/style.json`。结果包含归档和清单摘要、消耗及封装检查。独立 QC 与科学适用性保持未验证。工作台按原生拒绝码选择重试策略。
 
 #### Token 影响
 

@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-Convert valid two-dimensional GeoPackage layers between EPSG:4326 and EPSG:32654 while preserving attributes and geometry structure. Each successful file operation returns a new path, source/output hashes, native Session/call identity and full readback QC. A Host-only service converts small point arrays with the same operation policy. Local GDAL/OGR, OSR and PROJ are required; successful conversion does not certify survey accuracy.
+Convert valid two-dimensional GeoPackage layers between EPSG:4326 and EPSG:32654 or from EPSG:4326 to EPSG:26918 while preserving attributes and geometry structure. Each successful file operation returns a new path, source/output hashes, native Session/call identity and full readback QC. A Host-only service converts small point arrays between EPSG:4326 and EPSG:32654. Local GDAL/OGR, OSR and PROJ are required; successful conversion does not certify survey accuracy.
 
 ## Table of Contents
 
@@ -49,7 +49,7 @@ The native executor supplies `agent.session.header.cwd`, Session id, call id and
 
 ### External dependency exception B
 
-The controlled single backend uses system GDAL/OGR/OSR and PROJ. Shipping a second QGIS stack adds substantial dependencies without independent numerical certification: QGIS and OSR commonly share PROJ. This bounded adapter selects a real PROJ operation, pins its pipeline into OSR, writes the GeoPackage with OGR, and independently reopens all output rows for structural/attribute/vertex QC. This replaces the design's QGIS execution step within the explicitly authorized two-CRS scope. It does not claim an independent implementation of projection mathematics.
+The controlled single backend uses system GDAL/OGR/OSR and PROJ. Shipping a second QGIS stack adds substantial dependencies without independent numerical certification: QGIS and OSR commonly share PROJ. This bounded adapter selects a real PROJ operation, pins its pipeline into OSR, writes the GeoPackage with OGR, and independently reopens all output rows for structural/attribute/vertex QC. This replaces the design's QGIS execution step for the supported CRS pairs. It does not claim an independent implementation of projection mathematics.
 
 System native dependencies are an explicit exception to a self-contained B distribution. The exercised environment has Node 24.18.0, Python 3.14.5 at `/usr/bin/python3`, GDAL 3.11.5, PROJ 9.6.2 and `/usr/share/proj/proj.db`. Cordis is 4.1.0 and native Harness peers are 0.2.2-rc.1; TypeScript 6.0.3 and esbuild 0.28.2 build only this package. The isolated test receipt records actual versions and database/source hashes. These observations are not a full Fedora ABI, dependency vulnerability, or transitive-license audit.
 
@@ -57,7 +57,7 @@ The deployment owner must install ABI-compatible Python bindings, GDAL libraries
 
 ### Inputs, results and refusals
 
-`vector.reproject` retains exactly four required string parameters: `input`, `layer`, `output`, `targetCrs`. The JSON schema does not introduce a target enum. Execution accepts only reciprocal EPSG:4326/32654, using the actual source layer CRS. Paths must be Session-relative `.gpkg` files without traversal, URLs, symlinks or transaction sidecars; the output parent must exist and the destination must be new. Layer names start with a letter and contain at most 63 letters, digits or underscores.
+`vector.reproject` retains exactly four required string parameters: `input`, `layer`, `output`, `targetCrs`. The JSON schema does not introduce a target enum. Execution accepts reciprocal EPSG:4326/32654 and forward EPSG:4326 to EPSG:26918 within UTM zone 18N. It reads the actual source layer CRS and uses the geographic extent to select the NAD83 operation. The rendered receipt retains the selected operation and PROJ database digest. The canonical execution value also carries the PROJ database metadata rows. Paths must be Session-relative `.gpkg` files without traversal, URLs, symlinks or transaction sidecars; the output parent must exist and the destination must be new. Layer names start with a letter and contain at most 63 letters, digits or underscores.
 
 Inputs and outputs are limited to 128 MiB. A layer must contain 1–100000 valid nonempty 2D unmeasured Point, LineString, Polygon, MultiPoint, MultiLineString or MultiPolygon features, with at most 4000000 bytes per geometry and 64 MiB of total geometry WKB. Unsupported/list-valued attributes fail rather than silently losing data. Longitude/latitude is traditional x/y in degrees, bounded to [-180,180]/[-90,90]; UTM eastings are [100000,900000] and northings [0,9400000] metres. These are safety bounds, not evidence that the data belongs in the intended zone.
 
@@ -114,7 +114,7 @@ The fixed schema can share a request prefix; call parameters, hashes, paths and 
 ## Known Limitations and Deferred Work
 
 - Scientific certification and Windows execution are UNVERIFIED. Linux `/proc/self/fd` and hard-link publication are required by this candidate; no portable implementation is claimed.
-- Only the two stated EPSG CRSs, 2D coordinates and GPKG are supported. No grid downloads, epochs, vertical transforms, rasters, generalized GIS backend or scientific error propagation are supplied.
+- Only the stated EPSG transformations, 2D coordinates and GPKG are supported. No grid downloads, epochs, vertical transforms, rasters, generalized GIS backend or scientific error propagation are supplied.
 - Same-engine QC cannot detect a common PROJ mathematical defect. Independent arithmetic tests cover a small domain, and generalized D2 data does not establish field accuracy.
 - Full dependency/license closure, package-manager/profile installation, shipped-profile recorded Session snapshots, Fedora distribution matrix and repository-wide build/documentation gates require integration review. The included native test supplies a minimal Host-issued Session context, not a complete interactive Agent lifecycle.
 

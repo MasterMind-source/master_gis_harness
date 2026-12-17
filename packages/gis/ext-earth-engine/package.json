@@ -1,0 +1,52 @@
+{
+  "name": "@deepseek-ai/dsh-gis-ext-earth-engine",
+  "version": "0.1.0",
+  "description": "Offline request, operation recovery and GeoTIFF delivery for authorized Earth Engine exports",
+  "type": "module",
+  "main": "lib/index.js",
+  "types": "lib/types/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./lib/types/index.d.ts",
+      "default": "./lib/index.js"
+    },
+    "./package.json": "./package.json",
+    "./cordis.patch.yml": "./cordis.patch.yml"
+  },
+  "scripts": {
+    "bundle": "tsc -p tsconfig.json && tsdown --config-loader native && node --input-type=module -e \"import {copyFileSync} from 'node:fs'; copyFileSync('src/artifact-worker.py', 'lib/artifact-worker.py')\"",
+    "prepack": "pnpm run bundle"
+  },
+  "files": [
+    "lib/index.js",
+    "lib/artifact-worker.py",
+    "lib/types/**/*.d.ts",
+    "lib/types/**/*.js",
+    "cordis.patch.yml",
+    "README.md",
+    "README.zh.md"
+  ],
+  "dependencies": {
+    "zod": "4.4.3"
+  },
+  "peerDependencies": {
+    "@deepseek-ai/dsh-session": "workspace:*",
+    "@deepseek-ai/dsh-session-persistence": "workspace:*",
+    "@deepseek-ai/dsh-subprocess": "workspace:*"
+  },
+  "engines": {
+    "node": ">=24.9",
+    "dsh": "0.2.2-rc.1"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "cordis.patch.yml"
+    }
+  },
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/deepseek-ai/deepseek-harness.git",
+    "directory": "packages/gis/ext-earth-engine"
+  }
+}

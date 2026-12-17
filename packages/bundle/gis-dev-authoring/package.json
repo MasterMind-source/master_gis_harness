@@ -1,0 +1,47 @@
+{
+  "name": "@deepseek-ai/dsh-gis-dev-authoring",
+  "description": "GIS developer authoring profile composition",
+  "version": "0.2.2-rc.1",
+  "type": "module",
+  "license": "MIT",
+  "publishConfig": {
+    "access": "public"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/deepseek-ai/deepseek-harness.git",
+    "directory": "packages/bundle/gis-dev-authoring"
+  },
+  "exports": {
+    "./cordis.patch.yml": "./cordis.patch.yml",
+    "./bundle.json": "./bundle.json",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "cordis.patch.yml",
+    "bundle.json"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "dependencies": {
+    "@deepseek-ai/dsh-agent-preset": "workspace:*",
+    "@deepseek-ai/dsh-gis-agent-context": "workspace:*",
+    "@deepseek-ai/dsh-gis-agent-planning": "workspace:*",
+    "@deepseek-ai/dsh-gis-agent-tool-discovery": "workspace:*",
+    "@deepseek-ai/dsh-gis-context-bridge": "workspace:*",
+    "@deepseek-ai/dsh-gis-plugin-catalog": "workspace:*",
+    "@deepseek-ai/dsh-gis-workbench-policy": "workspace:*",
+    "@deepseek-ai/dsh-skill-filesystem": "workspace:*",
+    "@deepseek-ai/dsh-skill-gis-bundled": "workspace:*",
+    "@deepseek-ai/dsh-tool-skill": "workspace:*"
+  },
+  "peerDependencies": {
+    "@deepseek-ai/cordis": "workspace:~"
+  },
+  "devDependencies": {
+    "@deepseek-ai/cordis": "workspace:~"
+  }
+}

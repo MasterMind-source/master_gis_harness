@@ -1,4 +1,5 @@
 /** Bounded local execution, private snapshots, professional QC and exclusive publication. */
+import { GisHarnessError } from '@deepseek-ai/dsh-gis-workbench-policy'
 import { createHash } from 'node:crypto'
 import { constants } from 'node:fs'
 import { lstat, mkdtemp, open, realpath, unlink, rmdir, readdir, link } from 'node:fs/promises'
@@ -12,9 +13,9 @@ import type { SubprocessRuntime } from '@deepseek-ai/dsh-subprocess'
 const hash = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex')
 const helper = fileURLToPath(new URL('./backend.py', import.meta.url))
 /** Structured local refusal; tool execution preserves native throwing semantics. */
-export class GeometryError extends Error {
+export class GeometryError extends GisHarnessError {
   /** @param code - stable refusal category. @param message - actionable bounded diagnostic. */
-  constructor(readonly code: string, message: string) { super(`[${code}] ${message}`) }
+  constructor(code: string, message: string) { super(`[${code}] ${message}`, code) }
 }
 function fail(code: string, message: string): never { throw new GeometryError(code, message) }
 /** Explicit deployment paths, all owned by the Host rather than tool JSON. */
@@ -196,9 +197,11 @@ export class GeometryEngine {
   private async operationCall(args: ObjectValue, exec: ExecutionContext, operation: string): Promise<InferValue<typeof outputSchema>> {
     return this.execute(operation, exec, async (root, signal) => {
       if (typeof args.layer !== 'string' || !/^[A-Za-z][A-Za-z0-9_]{0,62}$/.test(args.layer)) fail('LAYER', 'A simple explicit layer name is required')
-      const specific: Record<string, string[]> = { measure: ['measures','measurementMode','unit','includePerFeature'], simplify: ['tolerance','unit','preserveTopology'], repair: ['method','onTypeChange'] }
+      const specific: Record<string, string[]> = { measure: ['measures','measurementMode','unit','includePerFeature'], simplify: ['tolerance','unit','preserveTopology'], repair: ['method','onTypeChange'], buffer: ['distance_m'] }
       const required = ['input','layer','output', ...(specific[operation] ?? [])]
-      if (!required.every(key => key in args) || Object.keys(args).some(key => !required.includes(key)) || JSON.stringify(args).length > 16384) fail('SCHEMA', 'Strict bounded tool parameters required')
+      const allowed = operation === 'buffer' ? [...required, 'segments', 'quad_segs', 'dissolve'] : required
+      const tool = operation === 'buffer' ? 'vector.buffer' : 'vector.geometry.' + operation
+      if (!required.every(key => key in args) || Object.keys(args).some(key => !allowed.includes(key)) || JSON.stringify(args).length > 16384) fail('SCHEMA', 'Strict bounded tool parameters required')
       if (typeof args.input !== 'string' || typeof args.output !== 'string') fail('PATH', 'Relative input and output required')
       const started = new Date().toISOString(), source = await this.snapshot(root, args.input, this.config.maxFileBytes)
       const outputValue = args.output
@@ -267,8 +270,8 @@ export class GeometryEngine {
         const privateSource = await this.snapshot(root, relative(root, input), this.config.maxFileBytes)
         if (hash(privateSource.bytes) !== hash(source.bytes)) fail('INPUT_CHANGED', 'Private input snapshot changed; no output delivered')
         const qc = childObject(qcFacts, 'qc')
-        if (qc.readbackPassed !== true || qc.fieldSchemaMatches !== true || qc.featureCountMatches !== true || qc.attributesPreserved !== true || qc.validGeometry !== true || qc.operationPassed !== true) fail('QC_FAILED', 'Full OGR readback QC failed')
-        if (facts.success !== true || facts.tool !== 'vector.geometry.' + operation) fail('QC', 'Invalid geometry result')
+        if (qc.readbackPassed !== true || qc.fieldSchemaMatches !== true || qc.featureCountMatches !== true || (args.dissolve !== true && qc.attributesPreserved !== true) || qc.validGeometry !== true || qc.operationPassed !== true) fail('QC_FAILED', 'Full OGR readback QC failed')
+        if (facts.success !== true || facts.tool !== tool) fail('QC', 'Invalid geometry result')
         childObject(facts, 'engine'); childObject(facts, 'report'); childObject(facts, 'input'); childObject(facts, 'output')
         const current = await this.snapshot(root, args.input, this.config.maxFileBytes)
         if (hash(current.bytes) !== hash(source.bytes) || JSON.stringify(current.identity) !== JSON.stringify(source.identity)) fail('INPUT_CHANGED', 'Source changed during execution; no output delivered')
@@ -295,7 +298,7 @@ export class GeometryEngine {
         signal.throwIfAborted()
         const afterPublish = await this.snapshot(root, args.input, this.config.maxFileBytes)
         if (hash(afterPublish.bytes) !== hash(source.bytes) || JSON.stringify(afterPublish.identity) !== JSON.stringify(source.identity)) fail('INPUT_CHANGED', 'Source changed during publication')
-        return { success: true, tool: 'vector.geometry.' + operation, engine: childObject(facts, 'engine'), report: childObject(facts, 'report'), callId: exec.callId, sessionId: exec.sessionId, cleanupWarnings,
+        return { success: true, tool, engine: childObject(facts, 'engine'), report: childObject(facts, 'report'), callId: exec.callId, sessionId: exec.sessionId, cleanupWarnings,
           input: { ...childObject(facts, 'input'), path: args.input, layer: args.layer, sha256: hash(source.bytes), identity: source.identity },
           output: { ...childObject(facts, 'output'), path: outputValue, sha256: hash(resultSnapshot.bytes), identity: { device: identity.dev, inode: identity.ino, byteSize: identity.size } },
           parameters: args, qc, plugin: 'gis-vector-geometry', variant: 'qgis-ogr', schemaVersion: 1, pluginVersion: '0.2.2-rc.1', toolVersion: '0.2.2-rc.1',
@@ -323,7 +326,7 @@ export class GeometryEngine {
           await assertPrivate()
           await rmdir(temporary)
         } catch (error) {
-          throw new GeometryError(error instanceof GeometryError ? error.code : 'CLEANUP_FAILED', `${published ? 'Published output retained at ' + outputValue + ' (sha256 ' + publicationHash + '); verify before recovery; ' : ''}${operationError ? errorText(operationError) + '; ' : ''}cleanup refused or failed: ${errorText(error)}; resources require operator recovery`)
+          throw new GeometryError(error instanceof GeometryError && error.code === 'CLEANUP_OWNERSHIP' ? error.code : 'CLEANUP_FAILED', `${published ? 'Published output retained at ' + outputValue + ' (sha256 ' + publicationHash + '); verify before recovery; ' : ''}${operationError ? errorText(operationError) + '; ' : ''}cleanup refused or failed: ${errorText(error)}; resources require operator recovery`)
         } finally {
           await directory?.close(); await delivery?.close(); await identityChannel?.close(); await privateDirectory.close()
         }
@@ -337,7 +340,7 @@ export class GeometryEngine {
    * @param exec - Host-issued Session identity and cancellation.
    * @returns Receipt with source/output hashes; throws on refusal or uncertain publication.
    */
-  process(operation: 'measure' | 'simplify' | 'repair', args: Record<string, unknown>, exec: ExecutionContext): Promise<InferValue<typeof outputSchema>> {
+  process(operation: 'measure' | 'simplify' | 'repair' | 'buffer', args: Record<string, unknown>, exec: ExecutionContext): Promise<InferValue<typeof outputSchema>> {
     return this.operationCall(object(args), exec, operation)
   }
 }

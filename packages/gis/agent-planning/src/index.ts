@@ -1,9 +1,11 @@
 /** Read-only GIS plan validation and revision impact for trusted Host consumers. */
 import { Service, type Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
+import { gisRetryPolicyFor, type GisRetryPolicy } from '@deepseek-ai/dsh-gis-workbench-policy'
 import {
   assertObjectJsonSchema, JsonSchemaError, projectToolSchema, validateJsonSchemaValue,
-  type ObjectJsonSchema, type ResolvedToolSet, type ToolDefinition,
+  TOOL_ABORTED, TOOL_ABORTED_BEFORE_DISPATCH,
+  type ObjectJsonSchema, type ResolvedToolSet, type ToolCallResult, type ToolDefinition, type ToolExecutionSuccess,
 } from '@deepseek-ai/dsh-tools'
 import { createHash } from 'node:crypto'
 import { z } from 'zod'
@@ -76,6 +78,7 @@ type Step = z.output<typeof step>
 
 type Failure = 'INVALID_PLAN' | 'DUPLICATE_ID' | 'UNKNOWN_REFERENCE' | 'TYPE_MISMATCH'
   | 'DEPENDENCY_CYCLE' | 'SCOPE_REQUIRED' | 'STALE_REVISION' | 'PLANNING_UNAVAILABLE'
+  | 'UNMATCHED_EXECUTION' | 'NO_AUTO_RETRY' | 'NONLOCAL_REVISION'
 
 /** Graph admission or revision check failed before a plan result was produced. */
 export class PlanningError extends Error {
@@ -123,6 +126,20 @@ export interface EvidenceImpact extends PlanImpact {
   reasons: Record<string, string[]>
   verifiedReplacements: string[]
 }
+
+/** A settled native call attributed to one step of one plan revision. */
+export type PlanExecutionObservation = Readonly<{
+  stepId: string
+  revision: string
+  callId: ToolCallResult['callId']
+} & ({
+  status: 'completed'
+  receipt: ToolExecutionSuccess['value']
+} | {
+  status: 'failed' | 'cancelled'
+  error: Readonly<{ message: string; name?: string; code?: string }>
+  retryPolicy: GisRetryPolicy
+})>
 
 type Graph = {
   plan: NormalizedPlan
@@ -249,6 +266,7 @@ declare module '@deepseek-ai/cordis' {
 export default class GisAgentPlanning extends Service {
   static inject = ['agents', 'tools']
   private closed = false
+  private readonly observations = new WeakMap<PlanExecutionObservation, Agent>()
 
   constructor(ctx: Context) {
     super(ctx, 'gisAgentPlanning')
@@ -282,8 +300,8 @@ export default class GisAgentPlanning extends Service {
     const blocked = new Set<string>()
     const steps = graph.order.map((id) => {
       const item = graph.byId.get(id)
-      if (!item) throw new PlanningError('UNKNOWN_REFERENCE')
-      const dependsOn = graph.dependencies.get(id) ?? []
+      const dependsOn = graph.dependencies.get(id)
+      if (!item || !dependsOn) throw new PlanningError('UNKNOWN_REFERENCE', id)
       const blockers: PlanBlocker[] = toolSet
         ? compareDeclaration(item, approved.get(item.tool.name))
         : [{ code:'NATIVE_ADMISSION_REQUIRED' }]
@@ -296,6 +314,66 @@ export default class GisAgentPlanning extends Service {
     signal.throwIfAborted()
     return { schemaVersion:1, planId:graph.plan.planId, revision:canonicalHash([agent.id, graph.plan]),
       status: blocked.size > 0 ? 'BLOCKED' : 'READY_FOR_AGENT', order:graph.order, steps }
+  }
+
+  /**
+   * Record a settled native result supplied by the Host that dispatched the call.
+   * @param agent - Owner of the execution and plan revision.
+   * @param input - Exact draft used for dispatch.
+   * @param revision - Digest from plan preparation.
+   * @param stepId - Step the host dispatched.
+   * @param call - Dispatched tool identity.
+   * @param settled - Corresponding result from native execution.
+   * @param signal - Cancellation of the observation request itself.
+   * @returns An agent-scoped observation with a detached success receipt or classified failure.
+   */
+  observe(agent: Agent, input: unknown, revision: string, stepId: string,
+    call: { id: ToolCallResult['callId']; name: string }, settled: ToolCallResult, signal: AbortSignal): PlanExecutionObservation {
+    this.verifyCaller(agent, signal)
+    const graph = buildGraph(input)
+    if (canonicalHash([agent.id, graph.plan]) !== revision) throw new PlanningError('STALE_REVISION')
+    if (graph.byId.get(stepId)?.tool.name !== call.name || call.id !== settled.callId) {
+      throw new PlanningError('UNMATCHED_EXECUTION', stepId)
+    }
+    const { result, callId } = settled
+    const identity = { stepId, revision, callId }
+    let observation: PlanExecutionObservation
+    if (result.isError) {
+      const { info, message } = result.error
+      const code = info?.code
+      const cancelled = code === TOOL_ABORTED || code === TOOL_ABORTED_BEFORE_DISPATCH || code === 'CANCELLED'
+      observation = Object.freeze({ ...identity, status: cancelled ? 'cancelled' : 'failed',
+        error: Object.freeze({ message, ...(info && { name: info.name, code: info.code }) }),
+        retryPolicy: gisRetryPolicyFor(code) })
+    } else {
+      observation = Object.freeze({ ...identity, status: 'completed', receipt: structuredClone(result.value) })
+    }
+    this.observations.set(observation, agent)
+    return observation
+  }
+
+  /**
+   * Review a correction to the failed step's inputs or arguments without dispatching it.
+   * @param agent - Agent that owns the failure observation.
+   * @param previous - Exact draft that produced the observation.
+   * @param next - Proposed draft with a local correction.
+   * @param observation - Settled result recorded by observe.
+   * @param signal - Caller cancellation.
+   * @returns The corrected step and transitively invalidated steps from compare.
+   */
+  replan(agent: Agent, previous: unknown, next: unknown, observation: PlanExecutionObservation, signal: AbortSignal): PlanImpact {
+    this.verifyCaller(agent, signal)
+    if (this.observations.get(observation) !== agent) throw new PlanningError('UNMATCHED_EXECUTION')
+    if (observation.status !== 'failed' || observation.retryPolicy !== 'correct-input') {
+      throw new PlanningError('NO_AUTO_RETRY', observation.stepId)
+    }
+    const impact = this.compare(agent, previous, next, observation.revision, signal)
+    const [root] = impact.changed
+    if (impact.added.length || impact.removed.length || impact.changed.length !== 1
+      || root?.id !== observation.stepId || root.reason === 'GOAL_CHANGED') {
+      throw new PlanningError('NONLOCAL_REVISION', observation.stepId)
+    }
+    return impact
   }
 
   /**

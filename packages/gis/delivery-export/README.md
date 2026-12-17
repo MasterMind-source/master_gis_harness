@@ -16,7 +16,7 @@ Enable the disabled Cordis patch with native Tools, local subprocess, workspace 
 
 #### What the model sees
 
-Use `gis.delivery.export` with the exact callId and relative path of a successful, versioned GeoPackage or map PNG and a new ZIP leaf. Optionally add validationCallId for the same GeoPackage or both statisticsCallId and styleCallId for the map. A thematic archive binds the recorded zones, report and style in order. The result returns archive and manifest digests, consumption and packaging checks. Independent QC and scientific validity stay unverified.
+Use `gis.delivery.export` with the exact callId and relative path of a successful, versioned GeoPackage or map PNG and a new ZIP leaf. Optionally add validationCallId for the same GeoPackage. Use the recorded call ID alone with the path and destination for a hash-matched `map.produce` PNG. For a thematic `map.export_layout` ZIP, supply both statisticsCallId and styleCallId. The exporter matches the input paths and hashes against the statistics and style receipts and verifies the shared zones GeoPackage. The manifest binds each member to its producer, including `data/zones.gpkg`, `data/zonal-statistics.json` and `map/style.json`. The result returns archive and manifest digests, consumption and packaging checks. Independent QC and scientific validity stay unverified. Native refusal codes guide the workbench retry policy.
 
 #### Token effect
 

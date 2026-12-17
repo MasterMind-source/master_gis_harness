@@ -1,0 +1,243 @@
+- id: agent-preset-registry
+  config:
+    default: gis-core
+- id: preset-standard
+  disabled: true
+- id: preset-minimal
+  disabled: true
+- id: preset-ptc
+  disabled: true
+- id: preset-cordis
+  disabled: true
+- insert:
+    - id: gis-plugin-catalog
+      name: '@deepseek-ai/dsh-gis-plugin-catalog'
+    - id: preset-gis-core
+      name: '@deepseek-ai/dsh-agent-preset'
+      config:
+        id: gis-core
+        name: GIS core
+        plugins:
+          - id: gis-workbench-policy
+            name: '@deepseek-ai/dsh-gis-workbench-policy'
+            config:
+              workspaceRoot: !!js process.env.GIS_WORKSPACE_ROOT ?? process.cwd()
+          - id: skill-filesystem
+            name: '@deepseek-ai/dsh-skill-filesystem'
+            config:
+              includeDefaultRoots: false
+              watchFollowSymlinks: false
+              workspaceSkillRoot: !!js process.env.GIS_WORKSPACE_ROOT ?? process.cwd()
+          - id: tool-skill
+            name: '@deepseek-ai/dsh-tool-skill'
+            config:
+              sessionWorkspaceOnly: true
+              modelSkillAllowlist: &ref_1
+                - skill-geodata-intake
+                - skill-crs-and-measurements
+                - skill-map-delivery-qc
+                - skill-gis-task-planning
+                - skill-gis-job-recovery
+                - skill-vector-overlay-topology
+                - skill-spatiotemporal-analysis
+                - skill-scientific-claims-review
+              userSkillAllowlist: &ref_0
+                - skill-geodata-intake
+                - skill-crs-and-measurements
+                - skill-map-delivery-qc
+                - skill-gis-task-planning
+                - skill-gis-job-recovery
+                - skill-vector-overlay-topology
+                - skill-spatiotemporal-analysis
+                - skill-scientific-claims-review
+                - skill-gis-environment-diagnosis
+          - id: skill-gis-bundled
+            name: '@deepseek-ai/dsh-skill-gis-bundled'
+            config:
+              skillsRoot: !!js process.env.GIS_SKILLS_ROOT
+              profileDirectory: !!js ctx.get('profileContext')?.dir
+              allowlist: *ref_0
+          - id: gis-data-workspace
+            name: '@deepseek-ai/dsh-gis-data-workspace'
+          - id: gis-metadata-index
+            name: '@deepseek-ai/dsh-gis-metadata-index'
+            isolate:
+              gisMetadataIndex: true
+            inject:
+              - sessions
+              - workspaceFiles
+              - gisDataPreview
+            config:
+              workspaceRoot: !!js process.env.GIS_WORKSPACE_ROOT ?? process.cwd()
+              authorize: !!js |-
+                async (scope, path) => {
+                  if (ctx.sessions.get(scope.sessionId)?.header.cwd !== scope.workspaceRoot) return false;
+                  if (path !== null) await ctx.workspaceFiles.stat(scope, path, scope.signal);
+                  return true;
+                }
+              preview: !!js ctx.gisDataPreview
+              maxRecords: 32
+              maxIndexBytes: 1048576
+              maxRecordBytes: 65536
+              maxSessions: 16
+              maxSessionOperations: 200
+              maxSessionHashBytes: 1073741824
+              maxSourceBytes: 1048576
+              maxQueryHashBytes: 33554432
+              timeoutMs: 30000
+          - id: gis-coordinate
+            name: '@deepseek-ai/dsh-gis-coordinate'
+            isolate:
+              gisCoordinate: true
+            config:
+              python: !!js process.env.GIS_BACKEND_PYTHON ?? '/usr/bin/python3'
+              workspaceRoot: !!js process.env.GIS_WORKSPACE_ROOT ?? process.cwd()
+              projDatabase: !!js process.env.GIS_PROJ_DATABASE ?? '/usr/share/proj/proj.db'
+          - id: gis-schema-clean
+            name: '@deepseek-ai/dsh-gis-schema-clean'
+            isolate:
+              gisSchemaClean: true
+            config:
+              python: !!js >-
+                process.env.SCHEMA_CLEAN_BACKEND_PYTHON ?? process.env.GIS_BACKEND_PYTHON ??
+                '/usr/bin/python3'
+              workspaceRoot: !!js process.env.GIS_WORKSPACE_ROOT ?? process.cwd()
+              maxFileBytes: 16777216
+              maxOutputBytes: 16777216
+              maxFeatures: 1000
+              maxFields: 64
+              timeoutMs: 30000
+          - id: gis-vector-geometry
+            name: '@deepseek-ai/dsh-gis-vector-geometry'
+            config:
+              python: !!js process.env.GIS_BACKEND_PYTHON ?? '/usr/bin/python3'
+              workspaceRoot: !!js process.env.GIS_WORKSPACE_ROOT ?? process.cwd()
+              maxFileBytes: 16777216
+              maxOutputBytes: 16777216
+              maxFeatures: 1000
+              maxFields: 64
+              timeoutMs: 30000
+              maxVertices: 10000
+              maxTotalVertices: 100000
+              maxMemoryBytes: 1610612736
+          - id: gis-vector-overlay
+            name: '@deepseek-ai/dsh-gis-vector-overlay'
+            config:
+              python: !!js process.env.GIS_BACKEND_PYTHON ?? '/usr/bin/python3'
+              workspaceRoot: !!js process.env.GIS_WORKSPACE_ROOT ?? process.cwd()
+              qgisPrefix: !!js process.env.GIS_QGIS_PREFIX ?? '/usr'
+              qgisVersion: !!js process.env.GIS_QGIS_VERSION ?? '3.44.12-Solothurn'
+              gdalVersion: !!js process.env.GIS_GDAL_VERSION ?? '3.11.5'
+              maxFileBytes: 16777216
+              maxOutputBytes: 16777216
+              maxFeatures: 1000
+              maxFields: 64
+              timeoutMs: 30000
+              geosVersion: !!js process.env.GIS_GEOS_VERSION ?? '3.14.1'
+              maxComparisons: 100000
+              qcAbsoluteAreaTolerance: 0
+              qcRelativeAreaTolerance: 0
+          - id: gis-vector-topology
+            name: '@deepseek-ai/dsh-gis-vector-topology'
+            config:
+              python: !!js process.env.GIS_BACKEND_PYTHON ?? '/usr/bin/python3'
+              workspaceRoot: !!js process.env.GIS_WORKSPACE_ROOT ?? process.cwd()
+              maxFileBytes: 16777216
+              maxOutputBytes: 16777216
+              maxFeatures: 1000
+              timeoutMs: 30000
+              maxPairs: 100000
+              maxVertices: 10000
+              maxIssues: 1000
+          - id: gis-vector-spatial-join
+            name: '@deepseek-ai/dsh-gis-vector-spatial-join'
+            config:
+              python: !!js process.env.GIS_BACKEND_PYTHON ?? '/usr/bin/python3'
+              workspaceRoot: !!js process.env.GIS_WORKSPACE_ROOT ?? process.cwd()
+              maxFileBytes: 16777216
+              maxOutputBytes: 16777216
+              maxFeatures: 1000
+              maxFields: 64
+              timeoutMs: 30000
+              maxPairs: 100000
+              maxCandidates: 10000
+              maxOutputRows: 1000
+          - id: gis-map-production
+            name: '@deepseek-ai/dsh-gis-map-production'
+            config:
+              python: !!js process.env.GIS_BACKEND_PYTHON ?? '/usr/bin/python3'
+              trustedRoots:
+                - !!js process.env.GIS_WORKSPACE_ROOT ?? process.cwd()
+              qgisPrefix: !!js process.env.GIS_QGIS_PREFIX ?? '/usr'
+              qgisVersion: !!js process.env.GIS_QGIS_VERSION ?? '3.44.12-Solothurn'
+              maxFileBytes: 16777216
+              maxZones: 16
+              maxOutputBytes: 8388608
+              memoryBytes: 1073741824
+              timeoutMs: 30000
+          - id: gis-map-compliance
+            name: '@deepseek-ai/dsh-gis-map-compliance'
+            config:
+              python: !!js process.env.GIS_BACKEND_PYTHON ?? '/usr/bin/python3'
+              trustedRoots:
+                - !!js process.env.GIS_WORKSPACE_ROOT ?? process.cwd()
+              qgisPrefix: !!js process.env.GIS_QGIS_PREFIX ?? '/usr'
+              qgisVersion: !!js process.env.GIS_QGIS_VERSION ?? '3.44.12-Solothurn'
+              maxFileBytes: 16777216
+              maxZones: 16
+              maxOutputBytes: 8388608
+              memoryBytes: 1073741824
+              timeoutMs: 30000
+          - id: gis-delivery-export
+            name: '@deepseek-ai/dsh-gis-delivery-export'
+            config:
+              python: !!js process.env.GIS_BACKEND_PYTHON ?? '/usr/bin/python3'
+              workspaceRoot: !!js process.env.GIS_WORKSPACE_ROOT ?? process.cwd()
+              maxSourceBytes: 16777216
+              timeoutMs: 30000
+          - id: gis-provenance-evidence
+            name: '@deepseek-ai/dsh-gis-provenance-evidence'
+            config:
+              maxSessionBytes: 4194304
+              maxEvents: 10000
+              maxNodes: 1024
+              maxPageSize: 50
+              maxResultBytes: 65536
+              maxParameterBytes: 8192
+              maxStringBytes: 1024
+              maxHashBytes: 16777216
+              hashChunkBytes: 65536
+              maxDepth: 16
+    - id: gis-agent-context
+      name: '@deepseek-ai/dsh-gis-agent-context'
+    - id: gis-agent-tool-discovery
+      name: '@deepseek-ai/dsh-gis-agent-tool-discovery'
+      config:
+        labels:
+          - name: vector.reproject
+            schemaSha256: 5cc3c56a2de40eb65eb83a2c7827bcc1f2151bb1574b28110583b5b2642cc0ba
+            domain: vector
+            capability: reprojection
+            inputKind: geo-package
+            outputKind: geo-package
+          - name: vector.buffer
+            schemaSha256: 30fd1bd76c009fa2d8340c7f9e4e170f022d618fe32f89bd873b9adad5bf1da2
+            domain: vector
+            capability: buffer
+            inputKind: geo-package
+            outputKind: geo-package
+          - name: vector.geometry.simplify
+            schemaSha256: 0e86f919f634fea528ca065c7467192a1a52df32e987f606f919ee4ffd39c2b7
+            domain: vector
+            capability: simplification
+            inputKind: geo-package
+            outputKind: geo-package
+    - id: gis-agent-planning
+      name: '@deepseek-ai/dsh-gis-agent-planning'
+    - id: gis-context-bridge
+      name: '@deepseek-ai/dsh-gis-context-bridge'
+      config:
+        workspaceRoot: !!js process.env.GIS_WORKSPACE_ROOT ?? process.cwd()
+        doctorSnapshot: !!js process.env.GIS_DOCTOR_SNAPSHOT
+        profile: gis-core
+        modelSkillAllowlist: *ref_1
