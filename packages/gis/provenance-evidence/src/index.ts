@@ -13,7 +13,10 @@ import { EvidenceError, object, projectEvents, projectionRevision } from './proj
 import type { Limits, Link, Node, Query } from './projection.ts'
 
 /** Explicit deployment budgets. No caller-provided authorization root. */
-export interface Config extends Limits { timeoutMs?: number }
+export interface Config extends Limits {
+  /** Per-query deadline in milliseconds. Defaults to the ceiling of 120000. */
+  timeoutMs?: number
+}
 /** Loader validates presence; apply validates positive integer budgets and relative bounds. */
 export const Config = z.object({
   maxSessionBytes: z.number().required(), maxEvents: z.number().required(), maxNodes: z.number().required(),
