@@ -17,6 +17,10 @@ Use Fedora 43 x86-64, CPython 3.14, Bubblewrap and the fixed Fedora SFCGAL 2.0.0
 
 Pass `schema_version: "1"`, `operation: "distance_3d"`, `model_a`, `model_b`, `tolerance_m` and `output_dir`. Each model identifies `dataset_ref`, `revision` and exactly one registered entry in `object_ids`. Each input has a 512-byte limit, coordinate magnitudes up to 1,000,000 m and up to nine fractional decimal digits. The tolerance is a numerical consistency budget from 1e-9 to 1e-3 m. One concurrent worker runs without network access and with a 384 MiB address-space limit and 2 CPU seconds. Publication is exclusive and caps the total output at 16 KiB. `result.json`, `qc.json` and `receipt.json` record distance, checks and the input/output identities.
 
+The default `runtimeProfile` is `fedora43`. Explicit `cgal60` selects the amd64 builds pinned in `backend-cgal60.json` (SFCGAL 2.0.0, CGAL 6.0 and GMP C++ 6.3.0) with the same host libraries. Provision those two files separately. A mismatch stops registration. No automatic fallback occurs.
+
+Unknown vertical references are refused. QC records signed `delta_z_m` (B minus A), absolute residual and the smaller of the requested tolerance and a four-epsilon relative check with a 1e-15 m floor. Coincident points require zero. No height transformation, profile extraction or mesh generation is performed.
+
 ## Model Experience
 
 ### 3D point distance

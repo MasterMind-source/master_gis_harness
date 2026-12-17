@@ -1,0 +1,14 @@
+{
+  "name": "SFCGAL",
+  "version": "2.0.0",
+  "distribution": "libsfcgal2 2.0.0-1 / libgmpxx4ldbl 2:6.3.0+dfsg-3 (amd64)",
+  "fullVersion": "SFCGAL 2.0.0, CGAL 6.0, BOOST 1.83.0",
+  "method": "sfcgal_geometry_distance_3d",
+  "libraries": {
+    "/approved/libSFCGAL.so.2.0.0": "b4c4c1b15318d050db6d3f8547bc931ca6a25be560ca58d93b62e1f1ce7aab89",
+    "/approved/libgmpxx.so.4": "b00baca634cc83c58e2b80b2abe171d3983f8925e75089f17d0f4fa169a1dd8a",
+    "/usr/lib64/libgmp.so.10": "8f1fc44cabf3551e781faa4cfda37999059a7107bafecf81c2e7a6741001b648",
+    "/usr/lib64/libmpfr.so.6": "62278d7f4fe622b139cefe5888092ae658dbbc56269cf70c70a25d9556ed4844",
+    "/usr/lib64/libboost_serialization.so.1.83.0": "366da1d963985acade21c2b5c1d9f86f17e67f734373564120ce5e1cc3941c54"
+  }
+}

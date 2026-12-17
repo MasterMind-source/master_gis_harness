@@ -28,17 +28,22 @@ export interface Frame {
 export interface Config {
   workspaceRoot: string
   runtimeRoot: string
+  runtimeProfile?: string
   datasets: Dataset[]
   frames: Frame[]
   timeoutMs: number
 }
 
+/** Canonical plugin identity. */
 export const name = pluginId
+/** Required host services. */
 export const inject = ['tools', 'sessions', 'subprocess', 'sandboxPolicy']
 
+/** Deployment fields only. The model cannot select the native build. */
 export const Config: schema<Config> = schema.object({
   workspaceRoot: schema.string().required(),
   runtimeRoot: schema.string().required(),
+  runtimeProfile: schema.string().default('fedora43'),
   datasets: schema.array(schema.object({
     id: schema.string().required(), path: schema.string().required(), revision: schema.string().required(),
     objectId: schema.string().required(), frameRef: schema.string().required(), source: schema.string().required(),
@@ -55,7 +60,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   await runner.preflight()
   const tool = defineTool({
     name: toolName,
-    description: 'Measure 3D Euclidean distance between two registered Point Z WKT objects in the same local metric frame.',
+    description: 'Measure 3D Euclidean distance between two registered Point Z WKT objects in the same local metre frame with a known vertical reference. No mesh or datum conversion.',
     parameters,
     output: {
       schema: output,

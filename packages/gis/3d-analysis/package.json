@@ -14,7 +14,7 @@
     "./backend-profile.json": "./lib/backend-profile.json"
   },
   "scripts": {
-    "bundle": "tsc -p tsconfig.json && tsdown --config-loader native && cp src/backend.py src/backend-profile.json lib/",
+    "bundle": "tsc -p tsconfig.json && tsdown --config-loader native && cp src/backend.py src/backend-profile.json src/backend-cgal60.json lib/",
     "prepack": "pnpm run bundle"
   },
   "files": [
@@ -26,7 +26,8 @@
     "README.zh.md",
     "README.i18n.yaml",
     "lib/backend.py",
-    "lib/backend-profile.json"
+    "lib/backend-profile.json",
+    "lib/backend-cgal60.json"
   ],
   "dependencies": {
     "@deepseek-ai/schemastery": "workspace:~",

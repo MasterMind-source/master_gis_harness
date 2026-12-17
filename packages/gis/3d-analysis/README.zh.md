@@ -17,6 +17,10 @@ kind: "package-reference"
 
 输入为 `schema_version: "1"`、`operation: "distance_3d"`、`model_a`、`model_b`、`tolerance_m` 和 `output_dir`。每个模型传 `dataset_ref`、`revision` 和恰含一个登记条目的 `object_ids`。每个输入限 512 字节，坐标绝对值最多 1,000,000 m，最多九位小数。容差用于数值一致性核验，范围 1e-9 至 1e-3 m。并发限一个隔离 worker，禁网，地址空间限 384 MiB，CPU 时间限 2 秒。排他发布的总输出限 16 KiB。`result.json`、`qc.json` 和 `receipt.json` 记录距离、检查和输入输出身份。
 
+默认 `runtimeProfile` 为 `fedora43`。显式设置 `cgal60` 可选用 `backend-cgal60.json` 固定的 amd64 构建（SFCGAL 2.0.0、CGAL 6.0、GMP C++ 6.3.0），其余宿主库相同。两件运行库须另行部署，摘要不符即停止注册，无自动回退。
+
+拒绝未知高程参考。QC 记录有符号高差 `delta_z_m`（B 减 A）、绝对残差与实际限差。限差取请求值与四倍机器精度相对检查值（下限 1e-15 米）中的较小值。重合点要求零距离。不做高程转换、剖面提取或网格生成。
+
 ## 模型体验
 
 ### 三维点距离
