@@ -1,0 +1,25 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/gis/stat-interpolation/README.md
+/gis-point-observation-interpolation:
+  en: 37a911031bb2e58e
+  zh: e5336c0fc8f99008
+/gis-point-observation-interpolation/model-experience:
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/gis-point-observation-interpolation/model-experience/request-context-and-condition:
+  en: cd8530c72534ee6b
+  zh: 16dbf6046e7e51fd
+/gis-point-observation-interpolation/model-experience/request-context-and-condition/what-the-model-sees:
+  en: 619072f9b72c27ce
+  zh: c9320fb290966d8c
+/gis-point-observation-interpolation/model-experience/request-context-and-condition/token-effect:
+  en: 6734d9087b880a60
+  zh: 39755bd831ae01f0
+/gis-point-observation-interpolation/model-experience/request-context-and-condition/kv-cache-effect:
+  en: 9f873be43a41a9da
+  zh: b05519b08994ed32
+/gis-point-observation-interpolation/known-limitations-and-deferred-work:
+  en: baa3db868f3201d5
+  zh: 82eb97178f0a0108

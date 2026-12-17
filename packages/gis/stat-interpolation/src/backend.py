@@ -55,7 +55,7 @@ def write_json(path, value):
 
 def run(job, private):
     from osgeo import gdal, ogr, osr
-    from interpolate import BACKEND, hull, read_samples, validate_spatial, write_prediction
+    from interpolate import BACKEND, hull, read_samples, validate_spatial, validation_receipt, write_prediction
 
     for module in (gdal, ogr, osr):
         module.UseExceptions()
@@ -139,7 +139,9 @@ def run(job, private):
             return {'status': 'exploratory', 'backend': BACKEND, 'backendVersion': backend['version'], 'runId': job['runId'],
                     'prediction': artifacts[0]['path'], 'summary': artifacts[1]['path'], 'validation': artifacts[2]['path'],
                     'manifest': f"{req['outputDir']}/{OUTPUTS[3]}", 'manifestSha256': manifest_hash,
-                    'sourceSha256': source_receipt['sha256'], 'validCells': mask['valid_cells'], 'coverage': cv['metrics']['coverage']}
+                    'sourceSha256': source_receipt['sha256'], 'validCells': mask['valid_cells'],
+                    'totalCells': grid['width'] * grid['height'], 'coverage': cv['metrics']['coverage'],
+                    'cv': validation_receipt(cv)}
         finally:
             if staged.exists():
                 shutil.rmtree(staged)

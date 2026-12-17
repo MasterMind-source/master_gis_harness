@@ -172,6 +172,13 @@ def validate_spatial(rows, request, alg):
             'unit': request['valueUnit'], 'per_fold': results, 'metrics': metrics(pooled, len(rows))}
 
 
+def validation_receipt(cv):
+    """Project the same pooled and per-fold errors without the per-site block assignments."""
+    return {**{key: cv[key] for key in ('scheme', 'folds', 'unit', 'metrics')},
+            'per_fold': [{key: value for key, value in fold.items() if key != 'blocks'}
+                         for fold in cv['per_fold']]}
+
+
 def write_prediction(path, rows, ring, crs, request, alg, dimensions, limits):
     width, height = dimensions
     xmin, ymin, xmax, ymax = request['extent']

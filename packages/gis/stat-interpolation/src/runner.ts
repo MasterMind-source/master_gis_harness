@@ -8,7 +8,9 @@ import { lstat, mkdtemp, open, readFile, realpath, readdir, rm, writeFile } from
 import { tmpdir } from 'node:os'
 import { isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { validateRequest } from './schema.ts'
+import { isDeepStrictEqual } from 'node:util'
+import { validateJsonSchemaValue, valueSchemaSpecToJsonSchema } from '@deepseek-ai/dsh-tools'
+import { receiptSchema, validateRequest, type Receipt, type Request } from './schema.ts'
 
 const ceiling = {
   maxFileBytes: 128 * 2 ** 20,
@@ -29,6 +31,43 @@ function object(value: unknown): value is Record<string, unknown> {
 function inside(root: string, path: string) {
   const rel = relative(root, path)
   return rel !== '' && rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel)
+}
+
+const workerSchema = valueSchemaSpecToJsonSchema(receiptSchema)
+
+function validReceipt(value: unknown, request: Request, maxSamples: number): value is Receipt {
+  if (validateJsonSchemaValue(workerSchema, value).length) return false
+  const { cv, coverage, validCells, totalCells } = value as Receipt
+  const { metrics, per_fold: folds } = cv
+  if (
+    cv.unit !== request.valueUnit || cv.folds !== request.validation.folds || folds.length !== cv.folds ||
+    metrics.test_count > maxSamples || metrics.predicted_count < 1 || coverage !== metrics.coverage ||
+    totalCells < 1 || totalCells > ceiling.maxCells || validCells < 0 || validCells > totalCells
+  ) return false
+  for (const m of [metrics, ...folds]) {
+    if (
+      m.test_count < 1 || m.predicted_count < 0 || m.unpredicted_count < 0 ||
+      m.predicted_count + m.unpredicted_count !== m.test_count || m.coverage !== m.predicted_count / m.test_count
+    ) return false
+    if (m.predicted_count === 0) {
+      if (m.rmse !== null || m.mae !== null || m.bias !== null) return false
+    } else if (m.rmse === null || m.mae === null || m.bias === null || m.mae < 0 || m.rmse < 0) return false
+  }
+  return folds.every((f, i) => f.fold_id === i && f.train_count > 0 && f.train_count + f.test_count === metrics.test_count)
+    && folds.reduce((sum, f) => sum + f.test_count, 0) === metrics.test_count
+    && folds.reduce((sum, f) => sum + f.predicted_count, 0) === metrics.predicted_count
+}
+
+function matchesValidation(bytes: Buffer, cv: Receipt['cv']): boolean {
+  const raw: unknown = JSON.parse(bytes.toString('utf8'))
+  if (!object(raw) || !Array.isArray(raw.per_fold) || raw.per_fold.length !== cv.folds) return false
+  return raw.scheme === cv.scheme && raw.unit === cv.unit && raw.folds === cv.folds
+    && isDeepStrictEqual(raw.metrics, cv.metrics)
+    && raw.per_fold.every((item: unknown, index: number) => {
+      if (!object(item)) return false
+      const { blocks, ...summary } = item
+      return Array.isArray(blocks) && isDeepStrictEqual(summary, cv.per_fold[index])
+    })
 }
 
 /** Native tools, Session file service, sandbox and managed subprocess provider. */
@@ -65,7 +104,7 @@ export class InterpolationRunner {
   }
 
   /** @param args - the single registered spatial.interpolate request. @param exec - native call context and cancellation. */
-  execute(args: Record<string, unknown>, exec: ToolRunContext): Promise<unknown> {
+  execute(args: Record<string, unknown>, exec: ToolRunContext): Promise<Receipt> {
     if (this.lifetime.signal.aborted || this.unavailable || this.pending)
       return Promise.reject(failure('CONTRACT', 'Runner is disposed or already processing one call'))
     const pending = this.run(args, exec)
@@ -78,7 +117,7 @@ export class InterpolationRunner {
     return pending
   }
 
-  private async run(args: Record<string, unknown>, exec: ToolRunContext): Promise<unknown> {
+  private async run(args: Record<string, unknown>, exec: ToolRunContext): Promise<Receipt> {
     const session = exec.agent?.session,
       root = session?.header.cwd
     if (!session || session.id !== exec.agent?.id || !root || !isAbsolute(root) || resolve(root) !== root)
@@ -223,17 +262,9 @@ export class InterpolationRunner {
           throw failure('CONTRACT', 'Worker refusal is malformed')
         throw failure(value.code, value.message.slice(0, 256))
       }
-      if (
-        !object(value) ||
-        Object.keys(value).length !== 12 ||
-        value.status !== 'exploratory' ||
-        value.backend !== 'gdal_grid:invdistnn' ||
-        value.runId !== runId ||
-        typeof value.coverage !== 'number' ||
-        !Number.isSafeInteger(value.validCells)
-      )
+      if (!validReceipt(value, request, this.options.maxSamples) || value.runId !== runId)
         throw failure('CONTRACT', 'Worker returned an invalid interpolation receipt')
-      for (const key of ['prediction', 'summary', 'validation', 'manifest']) {
+      for (const key of ['prediction', 'summary', 'validation', 'manifest'] as const) {
         if (
           typeof value[key] !== 'string' ||
           !value[key].startsWith(`${request.outputDir}/`) ||
@@ -251,7 +282,7 @@ export class InterpolationRunner {
         throw failure('CONTRACT', 'Worker returned an invalid hash')
       }
       check()
-      await this.verifyOutputs(root, request.outputDir, { sourceSha256, manifestSha256 }, inputHash.digest('hex'))
+      await this.verifyOutputs(root, request.outputDir, value, inputHash.digest('hex'))
       const after = await this.ctx.workspaceFiles.stat({ sessionId: session.id, workspaceRoot: root }, source, exec.signal)
       if (after.version !== sourceStat.version || after.bytes !== sourceStat.bytes || after.absolutePath !== source) {
         await this.removePublishedOutput(root, request.outputDir, runId)
@@ -309,7 +340,7 @@ export class InterpolationRunner {
   private async verifyOutputs(
     root: string,
     name: string,
-    receipt: { manifestSha256: string; sourceSha256: string },
+    receipt: Receipt,
     snapshotHash: string,
   ): Promise<void> {
     const directory = resolve(root, name),
@@ -329,11 +360,16 @@ export class InterpolationRunner {
       manifest.backend === undefined
     )
       throw failure('OUTPUT_QC', 'Manifest lacks source, output hashes or backend')
+    const grid = manifest.grid
+    if (!object(grid) || typeof grid.width !== 'number' || typeof grid.height !== 'number'
+      || grid.width * grid.height !== receipt.totalCells)
+      throw failure('OUTPUT_QC', 'Grid denominator differs from the manifest')
     const source = manifest.source as Record<string, unknown>
     if (source.sha256 !== receipt.sourceSha256 || source.sha256After !== source.sha256)
       throw failure('INPUT_CHANGED', 'Worker source hashes do not match')
     const outputs = manifest.outputs
     if (!Array.isArray(outputs) || outputs.length !== 3) throw failure('OUTPUT_QC', 'Manifest output index is invalid')
+    let validationChecked = false
     for (const entry of outputs) {
       if (
         !object(entry) ||
@@ -355,10 +391,15 @@ export class InterpolationRunner {
           throw failure('OUTPUT_QC', 'Output size differs from its manifest')
         const hash = createHash('sha256'),
           buffer = Buffer.alloc(65536)
+        const validation = rel === 'validation.json'
+        if (validation && (entry.sizeBytes > 2 ** 20 || entry.path !== receipt.validation))
+          throw failure('OUTPUT_QC', 'Invalid validation file reference or size')
+        const bytes = validation ? Buffer.alloc(entry.sizeBytes) : undefined
         let offset = 0
         while (offset < Number(before.size)) {
           const { bytesRead } = await handle.read(buffer, 0, Math.min(buffer.length, Number(before.size) - offset), offset)
           if (!bytesRead) throw failure('OUTPUT_QC', 'Published output truncated during verification')
+          if (bytes) buffer.copy(bytes, offset, 0, bytesRead)
           hash.update(buffer.subarray(0, bytesRead))
           offset += bytesRead
         }
@@ -371,11 +412,15 @@ export class InterpolationRunner {
           before.mtimeNs !== after.mtimeNs
         )
           throw failure('OUTPUT_QC', 'Output changed during verification')
-        // The worker performs GDAL readback before atomic publication.
+        if (bytes) {
+          if (!matchesValidation(bytes, receipt.cv)) throw failure('OUTPUT_QC', 'CV metrics differ from validation.json')
+          validationChecked = true
+        }
       } finally {
         await handle.close()
       }
     }
+    if (!validationChecked) throw failure('OUTPUT_QC', 'Missing validation receipt')
     if (snapshotHash !== receipt.sourceSha256)
       throw failure('INPUT_CHANGED', 'Session snapshot digest does not match the worker input')
   }

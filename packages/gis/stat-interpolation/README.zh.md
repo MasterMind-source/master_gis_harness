@@ -1,5 +1,7 @@
 # GIS 点观测插值
 
+[English](README.md) | 中文
+
 本包唯一拥有的 Tool 是 `spatial.interpolate`。它使用固定的 `gdal_grid:invdistnn` IDW 算法处理命名的 2D GeoPackage 点图层，并在新的 Session 相对输出目录写入 `prediction.tif`、`summary.json`、`validation.json` 和 `run-manifest.json`。结果仅供探索，不构成科学、监管或业务认证。
 
 原生插件配置必须指定 `python`、规范化的 `trustedRoots`，以及有限的 `maxFileBytes`、`maxSamples`、`maxCells`、`maxHullChecks`、`maxOutputBytes`、`memoryBytes` 和 `timeoutMs`。该工具要求 GDAL 3.11+、NumPy Python 绑定、GEOS、libseccomp 和 Linux `renameat2(RENAME_NOREPLACE)`。通过现有部署 profile 启用 Cordis bundle 项，并遵循 Session sandbox 策略；本包不增加 Plugin registry 或执行服务。
@@ -22,7 +24,7 @@ Worker 通过 `workspaceFiles` 快照输入，使用固定参数的受管子进�
 
 #### Token 影响
 
-收据有界；栅格像元和详细分折数值保留在工作区产物中。
+收据的 `cv.metrics` 提供汇总误差，`cv.per_fold` 提供 3–20 折摘要。每组列出有预测和无预测的留出样本数、测试样本总数和覆盖率。偏差（预测减观测）、MAE 和 RMSE 仅按有预测值的留出样本计算，单位为 `cv.unit`，没有预测值的折返回空误差。栅格有效像元和总像元分别见 `validCells` 和 `totalCells`。像元值和分块明细保留在工作区。
 
 #### KV Cache 影响
 
