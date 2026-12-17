@@ -3,19 +3,23 @@ import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { LocalSubprocessRuntime } from '@deepseek-ai/dsh-subprocess-local'
-import { TopologyEngine, TopologyError, type EngineConfig } from './engine.ts'
+import { caps, TopologyEngine, TopologyError, type EngineConfig } from './engine.ts'
 
 /** Explicit runtime, authorization root and bounded deployment resources. */
 export interface Config extends EngineConfig {}
+function budget(key: keyof typeof caps) {
+  return z.number().min(1).max(caps[key]).required()
+}
+
 /** Required deployment choices; there is no runtime discovery or fallback. */
 export const Config = z.object({
   python: z.string().required(), workspaceRoot: z.string().required(),
-  maxFileBytes: z.number().min(1).max(134217728).required(),
-  maxOutputBytes: z.number().min(1).max(134217728).required(),
-  maxFeatures: z.number().min(1).max(100000).required(),
-  maxPairs: z.number().min(1).max(1000000).required(),
-  maxVertices: z.number().min(1).max(1000000).required(),
-  maxIssues: z.number().min(1).max(1000).required(),
+  maxFileBytes: budget('maxFileBytes'),
+  maxOutputBytes: budget('maxOutputBytes'),
+  maxFeatures: budget('maxFeatures'),
+  maxPairs: budget('maxPairs'),
+  maxVertices: budget('maxVertices'),
+  maxIssues: budget('maxIssues'),
   timeoutMs: z.number().min(1).max(300000).required(),
 })
 /** Sole logical topology plugin identity. */

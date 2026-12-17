@@ -4,6 +4,8 @@ kind: package-reference
 ---
 # @deepseek-ai/dsh-gis-vector-topology
 
+English | [中文](README.zh.md)
+
 ## Summary
 
 Diagnose geometry validity, polygon self-intersections, overlaps and gaps without changing input data. Coverage rules require an explicit valid polygon domain in the source projected CRS. Each successful execution returns bounded issues, exact totals, full-scan status, input hashes and runtime evidence. These checks establish the selected rules' results, not scientific or business suitability.
@@ -76,7 +78,7 @@ The [backend](src/backend.py) owns scientific-rule execution, [engine](src/engin
 
 #### What the model sees
 
-The model sees `vector.topology.validate` with explicit source, layer, fixed versioned rules, optional coverage domain and issue cap. Results carry bounded diagnostic locations, planar areas, exact totals, full scan evidence, runtime versions, source hashes and execution identities. The plugin adds no prompt section or extra model request.
+The model sees `vector.topology.validate` with explicit source, layer, fixed versioned rules, optional coverage domain and issue cap. Results carry bounded diagnostic locations, planar areas, exact totals, full scan evidence, runtime versions, source hashes and execution identities. The plugin adds no prompt section or extra model request. Use a projected coverage domain and check deployed limits first. Up to 100000 features, 128 MiB combined input, 128 MiB report, one million vertices, one million unique indexed envelope pairs, and 1000 issue samples are supported. Shared edges count toward the pair budget. Only positive-area intersections are errors. Spatial batches are dissolved together before the domain difference. A dense candidate set stops execution. Distinguish truncated or blocked diagnostics from complete coverage.
 
 #### Token effect
 
@@ -91,7 +93,3 @@ Tool schema context stays stable across calls. Paths, hashes, timings, execution
 - Linux descriptor semantics and the explicit preinstalled GIS runtime are required. Windows/macOS, portable runtime/license closure, full PluginManager installation/removal/HMR, real D2/D3 data, and scientific/business suitability remain unverified. This candidate's scoped builds and tests do not replace repository integration gates.
 
 - There is no repair, arbitrary expression, remote/VSI input, multi-feature domain or new topology kernel. Exact supported-schema matching deliberately refuses otherwise valid customized GeoPackages. No output layer is written. Partial scans cannot yield a clean pass.
-
-## Model experience
-
-Use a projected coverage domain and check deployed limits first. Up to 100000 features, 128 MiB combined input, 128 MiB report, one million vertices, one million unique indexed envelope pairs, and 1000 issue samples are supported. Shared edges count toward the pair budget. Only positive-area intersections are errors. Spatial batches are dissolved together before the domain difference. A dense candidate set stops execution. Distinguish truncated or blocked diagnostics from complete coverage.
