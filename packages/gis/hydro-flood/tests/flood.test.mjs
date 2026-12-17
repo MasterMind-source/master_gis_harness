@@ -39,14 +39,15 @@ async function mount(root, config) {
     'core/session', 'session/session-projection', 'core/system-prompt', 'core/tools',
     'core/tool-executor-native', 'subprocess/subprocess-local', 'sandbox/sandbox-policy',
   ]
-  const entries = services.map(path => {
-    const dir = join(host, 'packages', path)
+  function linkPackage(dir) {
     const { name } = JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8'))
     symlinkSync(dir, join(root, 'node_modules', name))
     return { name }
-  })
-  for (const vendor of ['cordis', 'schemastery']) symlinkSync(join(host, 'vendor', vendor), join(scope, vendor))
-  symlinkSync(join(host, 'packages/subprocess/subprocess'), join(scope, 'dsh-subprocess'))
+  }
+  const entries = services.map(path => linkPackage(join(host, 'packages', path)))
+  linkPackage(join(host, 'vendor/cordis'))
+  linkPackage(join(host, 'vendor/schemastery'))
+  linkPackage(join(host, 'packages/subprocess/subprocess'))
   entries.find(entry => entry.name === '@deepseek-ai/dsh-sandbox-policy').config = { mode: 'workspace-write' }
   entries.push({ id: 'gis-hydro-flood', name: manifest.name, config })
   const path = join(root, 'cordis.yml')
