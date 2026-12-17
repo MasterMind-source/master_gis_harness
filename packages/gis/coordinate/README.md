@@ -5,6 +5,8 @@ kind: "package-bundle"
 
 # @deepseek-ai/dsh-gis-coordinate
 
+English | [中文](README.zh.md)
+
 ## Summary
 
 Convert valid two-dimensional GeoPackage layers between EPSG:4326 and EPSG:32654 while preserving attributes and geometry structure. Each successful file operation returns a new path, source/output hashes, native Session/call identity and full readback QC. A Host-only service converts small point arrays with the same operation policy. Local GDAL/OGR, OSR and PROJ are required; successful conversion does not certify survey accuracy.
@@ -65,10 +67,6 @@ Successful file receipts retain the compatible `success`, `tool`, `callId`, `ses
 
 The plugin does not create a separate coordinate database or send coordinates over a network. Tool results enter the existing native Session flow; the internal service does not log point arrays itself. Do not place sensitive coordinates or deployment paths in public evidence.
 
-## Model experience
-
-Confirm the UTM zone and axis order before transformation. Check the deployed maxFeatures, maxFileBytes and maxWkbBytes against the layer. For large jobs set timeoutMs up to 120000. Read back by FID and measure projected residuals independently. Point receipts contain range checks only.
-
 ## Understand the implementation
 
 <details>
@@ -103,7 +101,7 @@ The script copies only this package, projects existing built Host peers read-onl
 
 #### What the model sees
 
-One Tool, `vector.reproject`, with the four-string schema and a new-file receipt or native failure. No point Tool, prompt section, raster transform, or arbitrary EPSG operation is added.
+One Tool, `vector.reproject`, with the four-string schema and a new-file receipt or native failure. No point Tool, prompt section, raster transform, or arbitrary EPSG operation is added. Confirm the UTM zone and axis order before transformation. Check the deployed maxFeatures, maxFileBytes and maxWkbBytes against the layer. For large jobs set timeoutMs up to 120000. Read back by FID and measure projected residuals independently. Point receipts contain range checks only.
 
 #### Token effect
 

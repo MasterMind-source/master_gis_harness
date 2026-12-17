@@ -17,13 +17,18 @@ export class CoordinateError extends Error {
 }
 function fail(code: string, message: string): never { throw new CoordinateError(code, message) }
 /** Explicit deployment paths, all owned by the Host rather than tool JSON. */
-export interface EngineConfig { python: string
+export interface EngineConfig {
+  python: string
   workspaceRoot: string
   projDatabase: string
   timeoutMs: number
+  /** Maximum bytes per input or delivered GeoPackage. */
   maxFileBytes?: number
+  /** Maximum feature count accepted for reprojection. */
   maxFeatures?: number
-  maxWkbBytes?: number }
+  /** Maximum combined geometry size in well-known binary bytes. */
+  maxWkbBytes?: number
+}
 /** Historical four-string tool input. */
 export interface ReprojectRequest { input: string; layer: string; targetCrs: string; output: string }
 /** Internal strict point request; no additional public Tool. */
@@ -37,6 +42,10 @@ function object(value: unknown): ObjectValue {
   return value as ObjectValue
 }
 function childObject(value: ObjectValue, key: string): ObjectValue { return object(value[key]) }
+type FileIdentity = { dev: number; ino: number }
+function sameFile(actual: FileIdentity, expected: FileIdentity): boolean {
+  return actual.dev === expected.dev && actual.ino === expected.ino
+}
 function inside(root: string, path: string): boolean { return path === root || path.startsWith(root + sep) }
 function errorText(error: unknown): string { return error instanceof Error ? error.message : String(error) }
 
@@ -124,21 +133,29 @@ export class CoordinateEngine {
     const held = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
     try {
       const before = await held.stat()
-      if (!before.isFile() || before.size < 1 || before.size > this.limits.maxFileBytes) fail('INPUT_SIZE', 'Input must be a regular file of within the configured file budget')
-      if (await realpath(`/proc/self/fd/${held.fd}`) !== path) fail('PATH_CHANGED', 'Input directory changed')
-      const bytes = Buffer.alloc(65536), digest = createHash('sha256')
-      let offset = 0
-      while (offset < before.size) {
+      if (!before.isFile() || before.size < 1 || before.size > this.limits.maxFileBytes) {
+        fail('INPUT_SIZE', 'Input must be a nonempty regular file within the configured file budget')
+      }
+      const descriptor = `/proc/self/fd/${held.fd}`
+      if (await realpath(descriptor) !== path) fail('PATH_CHANGED', 'Input directory changed')
+      const digest = createHash('sha256')
+      const data = held.createReadStream({ autoClose: false, end: before.size - 1, signal })
+      let remaining = before.size
+      for await (const chunk of data) {
         signal.throwIfAborted()
-        const { bytesRead } = await held.read(bytes, 0, Math.min(bytes.length, before.size - offset), offset)
-        if (!bytesRead) fail('INPUT_CHANGED', 'Input shortened during snapshot')
-        const chunk = bytes.subarray(0, bytesRead)
         digest.update(chunk)
         if (destination) await destination.writeFile(chunk)
-        offset += bytesRead
+        remaining -= chunk.length
       }
-      const after = await held.stat(), named = await lstat(path)
-      if (after.size !== before.size || after.mtimeMs !== before.mtimeMs || after.ctimeMs !== before.ctimeMs || named.dev !== before.dev || named.ino !== before.ino || await realpath(`/proc/self/fd/${held.fd}`) !== path) fail('INPUT_CHANGED', 'Input changed during snapshot')
+      if (remaining !== 0) fail('INPUT_CHANGED', 'Input shortened during snapshot')
+      const after = await held.stat()
+      if (
+        after.size !== before.size ||
+        after.mtimeMs !== before.mtimeMs ||
+        after.ctimeMs !== before.ctimeMs ||
+        !sameFile(await lstat(path), before) ||
+        await realpath(descriptor) !== path
+      ) fail('INPUT_CHANGED', 'Input changed during snapshot')
       return { sha256: digest.digest('hex'), path }
     } finally { await held.close() }
   }
@@ -186,19 +203,24 @@ export class CoordinateEngine {
       const privateDirectory = await open(temporary, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW)
       const privateIdentity = await privateDirectory.stat()
       const pinnedPrivate = `/proc/self/fd/${privateDirectory.fd}`
-      const owned = new Map<string, { dev: number; ino: number }>()
+      const owned = new Map<string, FileIdentity>()
       let operationError: unknown
       const assertPrivate = async () => {
         let named: Awaited<ReturnType<typeof lstat>>
         try { named = await lstat(temporary) } catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') fail('CLEANUP_OWNERSHIP', 'Temporary directory moved; original resources remain reachable only through the held directory descriptor; operator recovery required')
           throw error }
         const held = await privateDirectory.stat()
-        if (!named.isDirectory() || named.isSymbolicLink() || named.dev !== privateIdentity.dev || named.ino !== privateIdentity.ino || held.dev !== privateIdentity.dev || held.ino !== privateIdentity.ino || await realpath(pinnedPrivate) !== temporary) fail('CLEANUP_OWNERSHIP', `Temporary directory moved or replaced; preserved resources at ${temporary}; operator inspection required`)
+        if (!named.isDirectory() || named.isSymbolicLink() || !sameFile(named, privateIdentity) || !sameFile(held, privateIdentity) || await realpath(pinnedPrivate) !== temporary) fail('CLEANUP_OWNERSHIP', `Temporary directory moved or replaced; preserved resources at ${temporary}; operator inspection required`)
       }
-      const remember = async (name: string, identity: { dev: number; ino: number }) => {
-        await assertPrivate()
+      const checkEntry = async (name: string, identity = owned.get(name)) => {
         const info = await lstat(join(pinnedPrivate, name))
-        if (!info.isFile() || info.isSymbolicLink() || info.dev !== identity.dev || info.ino !== identity.ino) fail('CLEANUP_OWNERSHIP', `Unexpected or replaced temporary entry ${name}; resources preserved`)
+        if (!identity || !info.isFile() || info.isSymbolicLink() || !sameFile(info, identity)) {
+          fail('CLEANUP_OWNERSHIP', `Unknown or replaced temporary entry ${name}; preserved ${temporary}; operator inspection required`)
+        }
+      }
+      const remember = async (name: string, identity: FileIdentity) => {
+        await assertPrivate()
+        await checkEntry(name, identity)
         owned.set(name, identity)
       }
       const createOwned = async (name: string) => {
@@ -247,10 +269,10 @@ export class CoordinateEngine {
         const heldDelivery = await open(copy, constants.O_RDONLY | constants.O_NOFOLLOW)
         delivery = heldDelivery
         const identity = await delivery.stat(), createdDelivery = owned.get('delivery.gpkg')
-        if (!createdDelivery || identity.dev !== createdDelivery.dev || identity.ino !== createdDelivery.ino) fail('CLEANUP_OWNERSHIP', 'Delivery replaced after creation; resources preserved')
+        if (!createdDelivery || !sameFile(identity, createdDelivery)) fail('CLEANUP_OWNERSHIP', 'Delivery replaced after creation; resources preserved')
         const assertDelivery = async (path: string) => {
           const info = await lstat(path), held = await heldDelivery.stat()
-          if (!info.isFile() || info.isSymbolicLink() || info.dev !== identity.dev || info.ino !== identity.ino || held.size !== identity.size || held.mtimeMs !== identity.mtimeMs || (await this.snapshot(root, relative(root, path), signal)).sha256 !== resultSnapshot.sha256) fail('OUTPUT_CHANGED', 'QC output changed')
+          if (!info.isFile() || info.isSymbolicLink() || !sameFile(info, identity) || held.size !== identity.size || held.mtimeMs !== identity.mtimeMs || (await this.snapshot(root, relative(root, path), signal)).sha256 !== resultSnapshot.sha256) fail('OUTPUT_CHANGED', 'QC output changed')
         }
         await this.path(root, args.output, true)
         directory = await open(dirname(output), constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW)
@@ -279,14 +301,11 @@ export class CoordinateEngine {
         try {
           await assertPrivate()
           const names = await readdir(pinnedPrivate)
-          for (const name of names) {
-            const info = await lstat(join(pinnedPrivate, name)), identity = owned.get(name)
-            if (!identity || !info.isFile() || info.isSymbolicLink() || info.dev !== identity.dev || info.ino !== identity.ino) fail('CLEANUP_OWNERSHIP', `Unknown or replaced temporary entry ${name}; preserved ${temporary}; operator inspection required`)
-          }
+          // Check the whole directory before removing anything, then recheck each entry at unlink.
+          for (const name of names) await checkEntry(name)
           for (const name of names) {
             await assertPrivate()
-            const info = await lstat(join(pinnedPrivate, name)), identity = owned.get(name)
-            if (!identity || !info.isFile() || info.isSymbolicLink() || info.dev !== identity.dev || info.ino !== identity.ino) fail('CLEANUP_OWNERSHIP', `Temporary entry changed: ${name}; resources preserved`)
+            await checkEntry(name)
             await unlink(join(pinnedPrivate, name))
           }
           await assertPrivate()
