@@ -23,7 +23,7 @@ def main():
     report = {'commandsRun': [], 'host': str(host), 'python': sys.executable, 'platform': sys.platform, 'cleanup': False}
     try:
         report['hostRevision'] = subprocess.check_output(['git', '-C', str(host), 'rev-parse', 'HEAD'], text=True).strip()
-        manifests = list((host/'packages').glob('*/*/package.json')) + list((host/'vendor').glob('*/package.json'))
+        manifests = [p for group in (host/'packages').iterdir() if group.name != 'gis' for p in group.glob('*/package.json')] + list((host/'vendor').glob('*/package.json'))
         packages = {json.loads(p.read_text())['name']: p.parent for p in manifests}
         report['peerVersions'] = {n: json.loads((packages[n]/'package.json').read_text())['version'] for n in ['@deepseek-ai/cordis', '@deepseek-ai/dsh-tools', '@deepseek-ai/dsh-fs-sandbox', '@deepseek-ai/dsh-session']}
         report['sourceHashes'] = {str(p.relative_to(source)): hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted(source.rglob('*')) if p.is_file() and not any(x in p.relative_to(source).parts for x in ('node_modules', 'lib', '__pycache__'))}
@@ -58,8 +58,8 @@ def main():
                 if run.returncode: return run.returncode
             report['ABC'] = {'A': 'poc.test.mjs native FS + Session authority and initialized directory', 'B': 'functional.test.mjs functional and safety cases', 'C': 'packed.test.mjs unpacked npm artifact native Tools.execute and bytes consumer'}
             report['dataProvenance'] = json.loads((source/'tests/data/sources.json').read_text())
-            report['residualRisks'] = ['Native listDir enumerates a complete directory before paging; no hard memory bound for enormous directories.', 'Trusted single-user local Host threat model; native canonicalization TOCTOU remains.', 'Linux only; Windows, full profile install/HMR, recorded model Session and repository-wide gates not verified.', 'Directory initialization may leave empty parents if native atomic create fails after parent creation.']
-        report['validationOutput'] = ['Strict standalone TypeScript passed', 'Installed tsdown build passed', 'A: 1 native POC passed', 'B: 5 native functional/safety tests passed', 'C: 1 unpacked artifact native execution test passed']
+            report['residualRisks'] = ['Native directory order is version-bound. Large offsets require scanning skipped positions.', 'Trusted single-user local Host threat model; native canonicalization TOCTOU remains.', 'Linux only; Windows, full profile install/HMR, recorded model Session and repository-wide gates not verified.', 'Directory initialization may leave empty parents if native atomic create fails after parent creation.']
+        report['validationOutput'] = ['Strict standalone TypeScript passed', 'Installed tsdown build passed', 'A: 1 native POC passed', 'B: native functional/safety tests passed', 'C: unpacked artifact native execution tests passed']
         report['cleanup'] = not work.exists()
         return 0
     except Exception as error:
