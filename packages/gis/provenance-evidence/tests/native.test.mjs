@@ -24,7 +24,7 @@ const signal=()=>new AbortController().signal
 const hash=b=>createHash('sha256').update(b).digest('hex')
 function advertisement(id,name,args){return {turn:1,step:1,message:createAssistantMessage({content:[{type:'tool-call',id,name,arguments:args}],source:{provider:'fixture',model:'fixture'}}),stream:[{type:'tool-call-chunks',time0:Date.now(),index:0,id,name,dt:[],args:[args]},{type:'chunk',time:Date.now(),chunk:{type:'finish',reason:{kind:'tool-calls'}}}]}}
 const evidence=process.env.GIS_PROVENANCE_EVIDENCE
-const producer=await import(pathToFileURL(process.env.GIS_TEST_PRODUCER).href)
+
 async function base(ctx,root){
  await ctx.plugin(SystemPrompt);await ctx.plugin(Tools);await ctx.plugin(Native);await ctx.plugin(Sessions)
  await ctx.plugin(Persistence,{root:join(root,'sessions'),compression:'none'})
@@ -48,7 +48,7 @@ async function setup(config={}){
   await append('tool/call',{turn:1,step:1,callId:id,name,arguments:argumentsText})
   return append('tool/result',{turn:1,step:1,message:createToolResultMessage({callId:id,content:options.content??[{type:'text',text:JSON.stringify(value)}],isError:options.isError??false}),...(options.error?{error:options.error}:{})})
  }
- const receipt=(id,path='output.gpkg',sha=hash('bytes'))=>({success:true,tool:'dataset.attributes.clean',sessionId:session.id,callId:id,input:{path:'input.gpkg',sha256:hash('input')},output:{path,sha256:sha},toolVersion:'recorded-1',qc:{readbackPassed:true,geometryPreserved:true,method:'producer full readback'}})
+ const receipt=(id,path='output.gpkg',sha=hash('bytes'))=>({success:true,tool:'dataset.attributes.clean',sessionId:session.id,callId:id,input:{path:'input.gpkg',sha256:hash('input')},output:{path,sha256:sha},schemaVersion:1,pluginVersion:'0.2.2-rc.1',toolVersion:'0.2.2-rc.1',qc:{readbackPassed:true,geometryPreserved:true,method:'producer full readback'}})
  return{root,workspace:join(root,'workspace'),ctx,session,agent,writer,fiber,call,append,pair,receipt,async close(){await writer.close();await ctx.fiber.dispose();await rm(root,{recursive:true,force:true})}}
  }catch(e){await ctx.fiber.dispose();await rm(root,{recursive:true,force:true});throw e}
 }
@@ -60,7 +60,7 @@ test('unit fixtures: exact native call/result identity, stale/missing/path-only 
  await writeFile(join(s.workspace,'input.gpkg'),'input');await writeFile(join(s.workspace,'output.gpkg'),'bytes')
  await s.pair('a',{input:'input.gpkg',secret:'top-secret',nested:{apiKey:'hidden',count:2}},s.receipt('a'))
  let r=value(await s.call({kind:'artifact',callId:'a',path:'output.gpkg'}));assert.equal(r.records.length,1);let n=r.records[0]
- assert.equal(n.outputs[0].integrity,'HASH_MATCH');assert.equal(n.inputs[0].integrity,'HASH_MATCH');assert.equal(n.parameters.secret,'[REDACTED]');assert.equal(n.parameters.nested.apiKey,'[REDACTED]');assert.equal(n.parameters.nested.count,2);assert.equal(n.independentQc,'NOT_VERIFIED');assert.equal(n.scientificCertification,'NOT_VERIFIED');assert.equal(n.claims[0].observations.readbackPassed,true);assert.equal(n.claims[0].status,'UNKNOWN');assert.equal(n.versions.toolVersion,'recorded-1');assert.equal(n.resultSource.seq,4)
+ assert.equal(n.outputs[0].integrity,'HASH_MATCH');assert.equal(n.inputs[0].integrity,'HASH_MATCH');assert.equal(n.parameters.secret,'[REDACTED]');assert.equal(n.parameters.nested.apiKey,'[REDACTED]');assert.equal(n.parameters.nested.count,2);assert.equal(n.independentQc,'NOT_VERIFIED');assert.equal(n.scientificCertification,'NOT_VERIFIED');assert.equal(n.claims[0].observations.readbackPassed,true);assert.equal(n.claims[0].status,'UNKNOWN');assert.equal(n.versions.toolVersion,'0.2.2-rc.1');assert.equal(n.resultSource.seq,4)
  await writeFile(join(s.workspace,'output.gpkg'),'changed');r=value(await s.call({kind:'tool',callId:'a'}));assert.equal(r.records[0].outputs[0].integrity,'STALE')
  await rm(join(s.workspace,'output.gpkg'));r=value(await s.call({kind:'tool',callId:'a'}));assert.equal(r.records[0].outputs[0].integrity,'MISSING');assert.equal(r.records[0].outputs[0].path,null)
  await writeFile(join(s.workspace,'output.gpkg'),'bytes');const nohash=s.receipt('b');delete nohash.output.sha256;await s.pair('b',{},nohash);r=value(await s.call({kind:'tool',callId:'b'}));assert.equal(r.records[0].outputs[0].integrity,'MISSING_HASH')
@@ -120,12 +120,13 @@ test('native lifecycle cancellation and plugin removal do not publish verified r
  const s=await setup();try{
  const ac=new AbortController();ac.abort();failed(await s.call({kind:'session'},ac.signal))
  await s.pair('pending',{},s.receipt('pending'));await writeFile(join(s.workspace,'output.gpkg'),'bytes')
- const original=s.ctx.workspaceFiles.readBytes.bind(s.ctx.workspaceFiles),entered=Promise.withResolvers();let released=false
- s.ctx.workspaceFiles.readBytes=async(...args)=>{entered.resolve();await new Promise((resolve,reject)=>{const sig=args[3];if(sig.aborted)reject(sig.reason);else sig.addEventListener('abort',()=>{released=true;reject(sig.reason)},{once:true})});return original(...args)}
+ const original=s.ctx.workspaceFiles.stat.bind(s.ctx.workspaceFiles),entered=Promise.withResolvers();let released=false
+ s.ctx.workspaceFiles.stat=async(...args)=>{entered.resolve();await new Promise((resolve,reject)=>{const sig=args[2];if(sig.aborted)reject(sig.reason);else sig.addEventListener('abort',()=>{released=true;reject(sig.reason)},{once:true})});return original(...args)}
  const pending=s.call({kind:'tool',callId:'pending'});await Promise.race([entered.promise,pending.then(r=>{throw new Error('read not entered: '+JSON.stringify(r))})]);await s.fiber.dispose();failed(await pending);assert.equal(released,true);assert.equal(s.ctx.tools.schemas().some(x=>x.name==='gis.provenance.query'),false)
  }finally{await s.close()}
 })
 test('real native schema-clean execution, Session persistence recording and packed profile PluginManager assembly',async()=>{
+ const producer=await import(pathToFileURL(process.env.GIS_TEST_PRODUCER).href)
  const root=await mkdtemp(join(tmpdir(),'gis-packed-profile-')),dir=join(root,'profiles','isolated');await mkdir(join(root,'workspace'));let ctx
  try{
  const name='@deepseek-ai/dsh-gis-provenance-evidence';initProfile(dir,[name]);await mkdir(join(dir,'node_modules','@deepseek-ai'),{recursive:true});await symlink(join(import.meta.dirname,'..'),join(dir,'node_modules',name))
@@ -150,7 +151,7 @@ test('real native schema-clean execution, Session persistence recording and pack
  const result=(await ctx.tools.execute({calls:[{type:'tool-call',id:'actual-query',name:'gis.provenance.query',arguments:JSON.stringify({kind:'tool',callId})}],agent,signal:signal()})).results[0].result
  const projected=value(result),node=projected.records[0];assert.equal(node.outputs[0].integrity,'HASH_MATCH');assert.equal(node.inputs[0].integrity,'HASH_MATCH');assert.equal(node.source.callId,callId);assert.equal(node.resultSource.seq,event.seq);assert.equal(node.versions.toolVersion,r.value.toolVersion);assert.equal(node.versions['engine.gdal'],r.value.engine.gdal);assert.equal(node.claims[0].observations.readbackPassed,true);assert.equal(node.independentQc,'NOT_VERIFIED');assert.equal(node.scientificCertification,'NOT_VERIFIED')
  execFileSync(process.env.GIS_BACKEND_PYTHON,['-I','-B','-c',`from osgeo import ogr;ogr.UseExceptions();d=ogr.Open(${JSON.stringify(join(root,'workspace','clean.gpkg'))});l=d.GetLayerByName('cleaned');assert l.GetFeatureCount()==1;f=l.GetNextFeature();assert f.GetField('name')=='Alpha';assert f.GetGeometryRef().ExportToWkt()=='POINT (141 35)'`],{timeout:30000})
- if(evidence){await writeFile(join(evidence,'tool-schema.json'),JSON.stringify(ctx.tools.schemas().find(t=>t.name==='gis.provenance.query'),null,2));await writeFile(join(evidence,'native-producer-receipt.json'),JSON.stringify(r.value,null,2));await writeFile(join(evidence,'native-projection.json'),JSON.stringify(projected,null,2));await writeFile(join(evidence,'native-assembly.json'),JSON.stringify({bundles,inventory,sessionId:session.id,producerEventSeq:event.seq,sourceHash:hash(await readFile(join(root,'workspace','input.gpkg'))),outputHash:hash(await readFile(join(root,'workspace','clean.gpkg')))},null,2))}
+ if(evidence){for(const file of ['input.gpkg','clean.gpkg']) await writeFile(join(evidence,file),await readFile(join(root,'workspace',file)));await writeFile(join(evidence,'tool-schema.json'),JSON.stringify(ctx.tools.schemas().find(t=>t.name==='gis.provenance.query'),null,2));await writeFile(join(evidence,'native-producer-receipt.json'),JSON.stringify(r.value,null,2));await writeFile(join(evidence,'native-projection.json'),JSON.stringify(projected,null,2));await writeFile(join(evidence,'native-assembly.json'),JSON.stringify({bundles,inventory,sessionId:session.id,producerEventSeq:event.seq,sourceHash:hash(await readFile(join(root,'workspace','input.gpkg'))),outputHash:hash(await readFile(join(root,'workspace','clean.gpkg')))},null,2))}
  assert.equal((await readdir(join(root,'workspace'))).some(x=>x.startsWith('.gis-schema-clean-')),false)
  }finally{await writer.close()}
  }finally{await ctx?.fiber.dispose();await rm(root,{recursive:true,force:true})}
@@ -182,10 +183,10 @@ test('bounded storage, parameters, nodes, result output, files and mutable read 
  }
  const s=await setup();try{
   await writeFile(join(s.workspace,'output.gpkg'),'bytes');await s.pair('a',{},s.receipt('a'))
-  const original=s.ctx.workspaceFiles.readBytes.bind(s.ctx.workspaceFiles)
-  s.ctx.workspaceFiles.readBytes=async(...args)=>({...await original(...args),version:'different-version'})
+  const original=s.ctx.workspaceFiles.stat.bind(s.ctx.workspaceFiles)
+  let count=0; s.ctx.workspaceFiles.stat=async(...args)=>({...await original(...args),version:String(++count)})
   assert.equal(value(await s.call({kind:'tool',callId:'a'})).records[0].outputs[0].integrity,'STALE')
-  s.ctx.workspaceFiles.readBytes=async()=>{throw Object.assign(new Error('permission denied /sensitive'),{code:'EACCES'})}
+  s.ctx.workspaceFiles.stat=async()=>{throw Object.assign(new Error('permission denied /sensitive'),{code:'EACCES'})}
   const r=value(await s.call({kind:'tool',callId:'a'}));assert.equal(r.records[0].outputs[0].path,null);assert.equal(JSON.stringify(r).includes('/sensitive'),false)
  }finally{await s.close()}
 })
@@ -233,7 +234,8 @@ test('map layout artifact verification requires an exact recorded identity and m
     const receipt = {
       success: true, tool, sessionId: s.session.id, callId,
       inputs: [{ path: 'input.gpkg', sha256: hash('input') }],
-      output: { path, sha256 }, qc: { status: 'PASS', readbackPassed: true },
+      backend: { name: 'PyQGIS', version: '3.44.12-Solothurn' }, layout: { width: 1260, height: 840 },
+      execution: { state: 'completed' }, output: { path, sha256, mediaType: 'image/png' }, qc: { status: 'PASSED', sourceMatch: true, readbackPassed: true },
     }
     await s.pair(callId, {}, receipt, { name: tool })
     const query = { kind: 'artifact', callId, path, sha256 }
@@ -246,7 +248,7 @@ test('map layout artifact verification requires an exact recorded identity and m
     assert.equal(node.inputs[0].integrity, 'HASH_MATCH')
     assert.equal(node.outputs[0].integrity, 'HASH_MATCH')
     assert.equal(node.claims[0].scope, 'PRODUCER_REPORTED_QC')
-    assert.equal(node.claims[0].status, 'PASS')
+    assert.equal(node.claims[0].status, 'PASSED')
     assert.equal(node.independentQc, 'NOT_VERIFIED')
 
     await s.pair('wrong-binding', {}, receipt, { name: tool })
@@ -265,12 +267,12 @@ test('source adapters: exact style identity and zonal zones digest are projected
  const s=await setup();try{
   await writeFile(join(s.workspace,'raster.tif'),'raster');await writeFile(join(s.workspace,'zones.gpkg'),'zones');await writeFile(join(s.workspace,'report.json'),'report');await writeFile(join(s.workspace,'style.json'),'style')
   const style={schemaVersion:1,upperBounds:[10,20],classes:[{label:'Low',color:'#112233'},{label:'Mid',color:'#445566'},{label:'High',color:'#778899'}],noData:{label:'No data',color:'#000000'}}
-  const styleReceipt={success:true,tool:'map.create_style',sessionId:s.session.id,callId:'style',output:{path:'style.json',sha256:hash('style')},style, sampleValues:[-3,10,25]}
+  const styleReceipt={pluginVersion:"1.0.0",success:true,tool:'map.create_style',sessionId:s.session.id,callId:'style',output:{path:'style.json',sha256:hash('style')},style, sampleValues:[-3,10,25]}
   await s.pair('style',{},styleReceipt,{name:'map.create_style'})
   const styleNode=value(await s.call({kind:'tool',callId:'style'})).records[0]
   assert.equal(styleNode.tool,'map.create_style');assert.equal(styleNode.receiptBinding,'RECORDED_IDENTITY_MATCH');assert.equal(styleNode.outputs[0].integrity,'HASH_MATCH')
   assert.equal(styleNode.resultSha256,hash(JSON.stringify(styleReceipt)));assert.deepEqual(styleNode.parameters,{})
-  const zonal={success:true,tool:'raster.zonal_statistics',sessionId:s.session.id,callId:'zonal',source:{path:'raster.tif',sha256:hash('raster')},zones:{path:'zones.gpkg',sha256:hash('zones')},output:{path:'report.json',sha256:hash('report')},results:[{zoneId:'A',band:1,mean:7}]}
+  const zonal={plugin:"gis-raster-statistics",pluginVersion:"1.0.0",success:true,tool:'raster.zonal_statistics',sessionId:s.session.id,callId:'zonal',source:{path:'raster.tif',sha256:hash('raster')},zones:{path:'zones.gpkg',sha256:hash('zones')},output:{path:'report.json',sha256:hash('report')},results:[{zoneId:'A',band:1,mean:7}]}
   await s.pair('zonal',{},zonal,{name:'raster.zonal_statistics'})
   const zonalNode=value(await s.call({kind:'tool',callId:'zonal'})).records[0]
   assert.equal(zonalNode.tool,'raster.zonal_statistics');assert.equal(zonalNode.inputs.length,2)
@@ -284,10 +286,41 @@ test('source adapters: exact style identity and zonal zones digest are projected
 test('source adapters: current overlay arrays, topology before/after sources and actual tool names',async()=>{
  const s=await setup();try{
  await writeFile(join(s.workspace,'input.gpkg'),'input');await writeFile(join(s.workspace,'output.gpkg'),'bytes')
- const overlay={...s.receipt('overlay'),tool:'vector.overlay.intersection',inputs:[{path:'input.gpkg',sha256:hash('input')},{path:'output.gpkg',sha256:hash('bytes')}],input:undefined}
+ const overlay={...s.receipt('overlay'),tool:'vector.overlay.intersection',plugin:'gis-vector-overlay',inputs:[{path:'input.gpkg',sha256:hash('input')},{path:'output.gpkg',sha256:hash('bytes')}],input:undefined}
  // JSON.stringify models the producer's durable JSON, removing absent optional fields.
  await s.pair('overlay',{},overlay,{name:overlay.tool});let n=value(await s.call({kind:'tool',callId:'overlay'})).records[0];assert.equal(n.inputs.length,2);assert.equal(n.inputs[0].integrity,'HASH_MATCH')
- const topology={success:true,sessionId:s.session.id,callId:'topology',tool:'vector.topology.validate',ruleSetVersion:'topology-v1',validationStatus:'failed',sources:{input:{path:'input.gpkg',beforeSha256:hash('input'),afterSha256:hash('input')}},qc:{fullReadCountMatches:true},engine:{qgis:'recorded-qgis',geos:'recorded-geos'}}
+ const topology={plugin:"gis-vector-topology",pluginVersion:"0.2.2-rc.1",success:true,sessionId:s.session.id,callId:'topology',tool:'vector.topology.validate',ruleSetVersion:'topology-v1',validationStatus:'failed',sources:{input:{path:'input.gpkg',beforeSha256:hash('input'),afterSha256:hash('input')}},qc:{fullReadCountMatches:true},engine:{qgis:'recorded-qgis',geos:'recorded-geos'}}
  await s.pair('topology',{},topology,{name:topology.tool});n=value(await s.call({kind:'tool',callId:'topology'})).records[0];assert.equal(n.inputs[0].integrity,'HASH_MATCH');assert.equal(n.outputs.length,0);assert.equal(n.execution,'COMPLETED');assert.equal(n.claims.find(c=>c.scope==='validationStatus').status,'failed');assert.equal(n.independentQc,'NOT_VERIFIED');assert.equal(n.versions.ruleSetVersion,'topology-v1')
  }finally{await s.close()}
+})
+
+test('version binding, cumulative pages, timeout and reload', async () => {
+ const s = await setup({maxHashBytes: 9, hashChunkBytes: 4})
+ try {
+  await writeFile(join(s.workspace, 'output.gpkg'), 'bytes')
+  for (const id of ['first','second']) await s.pair(id, {}, s.receipt(id))
+  const page = value(await s.call({kind:'session',limit:1}))
+  const next = value(await s.call({kind:'session',limit:1,offset:1,revision:page.revision}))
+  assert.equal(next.records[0].outputs[0].integrity, 'LIMIT')
+  assert.equal(next.sessionHashBytes,5)
+  for (const [id,change] of [['old',{schemaVersion:0}],['future',{pluginVersion:'unknown'}],['missing',{toolVersion:undefined}]]) {
+   await s.pair(id,{}, {...s.receipt(id),...change})
+   assert.equal(value(await s.call({kind:'tool',callId:id})).records[0].receiptBinding,'NOT_VERIFIED')
+  }
+  await assert.rejects(async()=>{await s.ctx.plugin(Plugin,limits)})
+  assert.equal(s.ctx.tools.schemas().filter(t=>t.name==='gis.provenance.query').length,1)
+  await s.fiber.dispose()
+  assert.equal(s.ctx.tools.schemas().some(t=>t.name==='gis.provenance.query'),false)
+  const reload = s.ctx.plugin(Plugin,limits)
+  await reload
+  const refreshed=value(await s.call({kind:'tool',callId:'second'}))
+  assert.equal(refreshed.sessionHashBytes,10)
+  assert.equal(refreshed.records[0].outputs[0].integrity,'HASH_MATCH')
+  if(evidence) await writeFile(join(evidence,'pages.json'),JSON.stringify({page,next,refreshed}))
+  await reload.dispose()
+  await s.ctx.plugin(Plugin,{...limits,timeoutMs:1})
+  const original = s.ctx.sessionPersistence.stat.bind(s.ctx.sessionPersistence)
+  s.ctx.sessionPersistence.stat=async(...args)=>{await new Promise(resolve=>setTimeout(resolve,10));return original(...args)}
+  failed(await s.call({kind:'session'}))
+ } finally {await s.close()}
 })

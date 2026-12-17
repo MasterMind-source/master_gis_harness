@@ -10,6 +10,8 @@ kind: package-bundle
 
 通过 `gis.provenance.query` 查看已记录的 GIS 输入、输出、参数、版本和生产者 QC。可选 profile 层只读已有 Session 事件和授权文件，不写生产文件或替代 Session 存储。哈希匹配只核验字节；独立 QC 与科学认证保持未验证。
 
+只有白名单内的版本组合可绑定。Linux 固定普通文件描述符计算摘要，每块至多 64 KiB，单件至多 256 MiB。maxHashBytes 按查询跨页累计，默认补丁为 16 MiB，最高 512 MiB。偏移零开始新查询。同一活动 Session 跨查询和插件重载共享 1 GiB，拒绝并发查询。timeoutMs 默认和上限均为 120000。
+
 ## 目录
 
 - [使用本包](#use-this-package)
@@ -31,7 +33,7 @@ kind: package-bundle
 
 原生 `tool/call` 参数与 `tool/result` 消息定位已有生产记录。文件完整性核验前，收据必须匹配 Session、call 和 tool。显式执行 state/status 字段必须全部表示成功完成；失败、非终态或未知状态不能授权收据绑定或 hash 核验。当前成功生产者收据可缺省可选状态字段。生产者 validationStatus 与 QC 仍是独立声明。密钥类参数递归脱敏，体积有界。路径敏感参数字段（包括 input/output/source/report 单复数字段族）通过嵌套对象和数组保留脱敏上下文；路径字符串在展示前被隐藏，只有授权收据关联可显示路径。输出含原结果字段指针、原收据文本摘要、实际记录版本、授权文件关联和独立列出的生产者 QC 声明。不支持的收据不会成为已核验成果。设计中五类 Ref 仅保留语义视图，不增加公开身份或 DTO。
 
-每个文件关联通过原生 fs 包含关系及符号链接检查，再由 workspace-files 对每个有界字节窗口重新授权。SHA-256 计算前、中、后核对 freshness token。改变、缺失、缺 hash、拒绝均有明确状态。插件不启动进程、不安装 GIS 后端、不写 sidecar 日志。执行成功、生产者 QC、独立 QC、科学认证分开；生产者 `readbackPassed` 不提升为独立或科学 PASS。
+每个文件关联通过原生 fs 包含关系及符号链接检查，由 workspace-files 在固定描述符读取前后重新授权。SHA-256 计算前、中、后核对 freshness token。改变、缺失、缺 hash、拒绝均有明确状态。插件不启动进程、不安装 GIS 后端、不写 sidecar 日志。执行成功、生产者 QC、独立 QC、科学认证分开；生产者 `readbackPassed` 不提升为独立或科学 PASS。
 
 </details>
 

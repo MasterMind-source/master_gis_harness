@@ -10,6 +10,8 @@ English | [中文](README.zh.md)
 
 Inspect recorded GIS inputs, outputs, parameters, versions and producer QC through `gis.provenance.query`. The optional profile layer reads existing Session events and authorized files. It never writes production files or replaces the Session store. A hash match verifies bytes; independent QC and scientific certification remain unverified.
 
+Only reviewed version pairs can bind. Linux SHA-256 reads use pinned regular files, at most 64 KiB per chunk and 256 MiB per file. maxHashBytes covers a query including its subsequent pages (default patch 16 MiB, maximum 512 MiB). Offset zero starts a new query. One live Session shares 1 GiB across queries and plugin reloads. Concurrent queries are refused. timeoutMs defaults to and cannot exceed 120000.
+
 ## Table of Contents
 
 - [Use this package](#use-this-package)
@@ -31,7 +33,7 @@ Selectors are `session`, `tool` (exact callId), `artifact` (callId and exact rec
 
 The native `tool/call` arguments and `tool/result` message identify the existing producer record. Receipts must match Session, call and tool before file integrity can be checked. Explicit execution state/status fields must all indicate successful completion; failed, nonterminal or unfamiliar states cannot authorize receipt binding or hash verification. Optional state fields may be absent in current successful producer receipts. Producer validationStatus and QC remain separate claims. Secret-key arguments are recursively redacted and sizes are bounded. Path-sensitive argument fields, including input/output/source/report singular and plural families, retain their redaction context through nested objects and arrays; path strings are suppressed before display and only authorized receipt links expose paths. Output includes pointers to original result fields, a digest of the original receipt text, actual recorded versions, authorized file links and separate producer QC assertions. Unsupported receipts do not become verified artifacts. The five design Ref terms remain semantic views, without new public identities or DTOs.
 
-Every linked file is checked through native fs containment and symlink probes, then reauthorized by workspace-files for each bounded byte window. Freshness tokens are checked before, during and after SHA-256 hashing. Changes, missing files, absent hashes and refusal remain explicit. The plugin spawns no process, installs no GIS backend and writes no sidecar log. Successful execution, producer QC, independent QC and scientific certification have separate fields. A producer's `readbackPassed` never becomes independent or scientific PASS.
+Every linked file is checked through native fs containment and symlink probes, with workspace-files authorization before and after the pinned read. Freshness tokens are checked before, during and after SHA-256 hashing. Changes, missing files, absent hashes and refusal remain explicit. The plugin spawns no process, installs no GIS backend and writes no sidecar log. Successful execution, producer QC, independent QC and scientific certification have separate fields. A producer's `readbackPassed` never becomes independent or scientific PASS.
 
 </details>
 

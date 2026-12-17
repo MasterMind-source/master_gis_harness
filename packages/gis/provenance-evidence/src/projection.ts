@@ -190,14 +190,15 @@ export function projectEvents(events: readonly unknown[], sessionId: string, lim
     // Current success receipts may omit state; any explicit unfamiliar or nonterminal state blocks completion.
     const completed = paired && !failed && value.success === true
       && states.every(v => typeof v === 'string' && /^(completed|succeeded|success)$/i.test(v))
-    const bound = completed && value.tool === call.name
+    const bound = completed && approved(value) && value.tool === call.name
       && value.sessionId === sessionId && value.callId === callId
     const base = { sessionId, callId, seq: call.seq, field: 'data.arguments' }
     const resultSource = found && parsed ? { sessionId, callId, seq: found.seq, field: `data.message.content[${parsed.part}].text` } : null
     const params = parameters(call.arguments, limits), versions: Record<string, string> = {}
     for (const key of ['toolVersion','pluginVersion','algorithmVersion','ruleSetVersion']) versions[key] = typeof value[key] === 'string' ? text(value[key] as string, limits.maxStringBytes) : 'UNKNOWN'
     for (const key of ['gdal','proj','geos','qgis','version','helperSha256']) if (typeof object(value.engine)[key] === 'string') versions[`engine.${key}`] = text(object(value.engine)[key] as string, limits.maxStringBytes)
-    if (Object.keys(versions).length === 0) versions.recording = 'UNKNOWN'
+    if (typeof value.schemaVersion === 'number') versions.schemaVersion = String(value.schemaVersion)
+    if (call.name === 'map.export_layout' && bound) versions['backend.version'] = String(object(value.backend).version)
     const at = (field: string): Pointer => ({ ...(resultSource ?? base), field: `${resultSource?.field ?? base.field}.${field}` })
     const inputs = [...link(value.input, 'input', at('input')), ...link(value.source, 'input', at('source'))]
     if (Array.isArray(value.inputs)) for (const [index, input] of value.inputs.slice(0, 16).entries()) inputs.push(...link(input, 'input', at(`inputs[${index}]`)))
@@ -227,3 +228,42 @@ function sha256(bytes: Uint8Array | string): string { return createHash('sha256'
  * @returns SHA-256 of current producer facts, never a new durable identity.
  */
 export function projectionRevision(nodes: readonly Node[]): string { return sha256(JSON.stringify(nodes)) }
+
+/** Match only reviewed native receipt formats, including producers whose version
+ * lives in a backend or nested style field. Never infer a version from a suffix.
+ * @param r - parsed tool result from the invoking Session.
+ * @returns Whether the producer and schema match a known pair.
+ */
+function approved(r: Record<string, unknown>): boolean {
+  const rc = '0.2.2-rc.1'
+  const version = (plugin: string | undefined, v: string) =>
+    r.plugin === plugin && r.pluginVersion === v && r.toolVersion === v && r.schemaVersion === 1
+  const implicit = r.schemaVersion === undefined && r.toolVersion === undefined
+  switch (r.tool) {
+    case 'dataset.attributes.clean':
+    case 'dataset.schema_validate': return version(undefined, rc)
+    case 'vector.overlay.difference':
+    case 'vector.overlay.erase':
+    case 'vector.overlay.union':
+    case 'vector.overlay.intersection': return version('gis-vector-overlay', rc)
+    case 'vector.geometry.repair':
+    case 'vector.geometry.measure':
+    case 'vector.geometry.simplify': return version('gis-vector-geometry', rc)
+    case 'spatial.relate': return version('gis-vector-spatial-join', '1.0.0')
+    case 'vector.reproject': return implicit && r.plugin === 'gis-coordinate' && r.pluginVersion === rc
+    case 'vector.topology.validate': return implicit && r.plugin === 'gis-vector-topology'
+      && r.pluginVersion === rc && r.ruleSetVersion === 'topology-v1'
+    case 'raster.zonal_statistics': return implicit && r.plugin === 'gis-raster-statistics' && r.pluginVersion === '1.0.0'
+    case 'map.create_style': return implicit && r.plugin === undefined && r.pluginVersion === '1.0.0'
+      && object(r.style).schemaVersion === 1
+    case 'map.export_layout': {
+      const backend = object(r.backend), layout = object(r.layout), qc = object(r.qc)
+      return implicit && r.plugin === undefined && r.pluginVersion === undefined
+        && backend.name === 'PyQGIS' && backend.version === '3.44.12-Solothurn'
+        && layout.width === 1260 && layout.height === 840 && object(r.output).mediaType === 'image/png'
+        && object(r.execution).state === 'completed' && qc.status === 'PASSED'
+        && qc.readbackPassed === true && qc.sourceMatch === true
+    }
+    default: return false
+  }
+}
