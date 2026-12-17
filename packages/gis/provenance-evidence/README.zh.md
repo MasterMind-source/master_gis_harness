@@ -21,8 +21,8 @@ kind: package-bundle
 ## 使用本包
 
 可选组合补丁为 [cordis.patch.yml](cordis.patch.yml)。宿主必须已有 Tools、Session persistence、fs、workspace-files provider，资源上限由补丁显式配置。跨 Session 查询在持久化查找前拒绝，调用者不能提交授权根目录。本包不进入默认 profile。隔离测试验证打包包发现、原生 profile 组合与 PluginManager 库存；registry 安装和 live HMR 未验证。
-只有白名单内的版本组合可绑定。Linux 固定普通文件描述符计算摘要，每块至多 64 KiB，单件至多 256 MiB。maxHashBytes 按查询跨页累计，默认补丁为 16 MiB，最高 512 MiB。偏移零开始新查询。同一活动 Session 跨查询和插件重载共享 1 GiB，拒绝并发查询。timeoutMs 默认和上限均为 120000。
 
+只有白名单内的版本组合可绑定。Linux 固定普通文件描述符计算摘要，每块至多 64 KiB，单件至多 256 MiB。maxHashBytes 按查询跨页累计，默认补丁为 16 MiB，最高 512 MiB。偏移零开始新查询。同一活动 Session 跨查询和插件重载共享 1 GiB，拒绝并发查询。timeoutMs 默认和上限均为 120000。
 
 选择器为 `session`、`tool`（精确 callId）、`artifact`（callId 与精确记录输出路径，可附 hash）、`evidence`（callId 与返回的精确结果字段，可附 hash）。分页用 `offset`、`limit`，后续页携带返回的 `revision`；生产者证据改变时拒绝并返回 `STALE_PAGE`。查询自身持久化事件不使该生产者 revision 失效。每页重新鉴权。重复 callId 为歧义，证据缺失或格式错误保持未知。
 
