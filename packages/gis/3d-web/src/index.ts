@@ -70,7 +70,7 @@ const axis = z.number().min(-limits.maxOriginM).max(limits.maxOriginM)
 const origin = z.array(axis).length(3)
 const approval = z.strictObject({
   path: z.string().regex(sourcePattern), sha256: digest, objectId: identifier, frameId,
-  originM: origin, allowPreviewCopy: z.boolean(), attribution: metadata,
+  originM: origin, upAxis: z.enum(['Y', 'Z']).exactOptional(), allowPreviewCopy: z.boolean(), attribution: metadata,
   source: metadata, sourceVersion: metadata, terms: metadata,
 })
 const configSpec = z.strictObject({
@@ -96,6 +96,7 @@ export const Config: schema<Config> = schema.object({
   inputs: schema.array(schema.object({
     path: schema.string().required(), sha256: schema.string().required(), objectId: schema.string().required(),
     frameId: schema.string().required(), originM: schema.array(schema.number()).required(),
+    upAxis: schema.union([schema.const('Y'), schema.const('Z')]),
     allowPreviewCopy: schema.boolean().required(), attribution: schema.string().required(),
     source: schema.string().required(), sourceVersion: schema.string().required(), terms: schema.string().required(),
   })).required(),
@@ -304,7 +305,8 @@ class Runner {
       if (reply.status !== 'ok') return fail('OUTPUT_QC_FAILED')
       const model = await readFile(input, { signal })
       if (sha(model) !== approved.sha256 || model.length !== Number(original.size)) return fail('OUTPUT_QC_FAILED')
-      const frame = { id: approved.frameId, kind: 'LOCAL_UNREFERENCED', unit: 'm', upAxis: 'Z', originM: approved.originM }
+      const frame = { id: approved.frameId, kind: 'LOCAL_UNREFERENCED', unit: 'm', upAxis: 'Z', modelUpAxis: approved.upAxis ?? 'Y',
+        originM: approved.originM }
       const qc = { inputIntegrity: 'PASS', staticGlbProfile: 'PASS', endpoint: 'OFFLINE_FILE',
         modelAccuracy: 'NOT_EVALUATED', browserExecution: 'REQUIRES_BROWSER' }
       const callId = String(exec.callId)

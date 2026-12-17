@@ -5,6 +5,8 @@ import {
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 
+import { alignModel, pickPosition } from './frame.mjs'
+
 const element = id => document.getElementById(id)
 const viewport = element('viewport')
 const status = element('viewer-status')
@@ -66,6 +68,7 @@ function verifyRenderer(renderer) {
 function configureViewer(renderer, data, model) {
   const scene = new Scene()
   scene.background = new Color(0x111c27)
+  alignModel(model, data.frame.modelUpAxis)
   scene.add(model, new AmbientLight(0xffffff, 2.3))
   const key = new DirectionalLight(0xffffff, 2.6)
   key.position.set(3, 5, 8)
@@ -140,8 +143,6 @@ function configureViewer(renderer, data, model) {
       exportButton.disabled = true
       return
     }
-    const { x, y, z } = hit.point
-    const [ox, oy, oz] = data.frame.originM
     latestPick = {
       schema_id: 'gis-harness/3d-web-pick@1.0',
       eventId: crypto.randomUUID(),
@@ -151,7 +152,7 @@ function configureViewer(renderer, data, model) {
       inputSha256: data.sha256,
       objectId: data.objectId,
       frameId: data.frame.id,
-      positionM: [ox + x, oy - z, oz + y],
+      positionM: pickPosition(hit.point, data.frame.originM),
     }
     element('selection').textContent = data.objectId
     element('coordinates').hidden = false

@@ -16,7 +16,7 @@
 {"schema_version":"1","model_ref":"assets/structure.glb","model_sha256":"<64 lowercase hex digits>","output_dir":"runs/structure-viewer"}
 ```
 
-在支持 WebGL2 的浏览器中打开 `viewer.html`。拖动以旋转，滚动以缩放，也可使用相机按钮。点击模型表面并选择 **Download pick event**。事件包含源文件 SHA-256、模型 ID、DSH 调用和 Session，以及声明的无地理参考、Z 轴向上、以米为单位的坐标系中的命中点。渲染使用 glTF 的局部 Y 轴向上坐标。导出时，查看器将拾取点旋转到 Z 轴向上坐标系，再加上审批指定的局部原点。单个 HTML 文件可连同其中原样嵌入的模型一起移动。
+在支持 WebGL2 的浏览器中打开 `viewer.html`。拖动以旋转，滚动以缩放，也可使用相机按钮。点击模型表面并选择 **Download pick event**。事件包含源文件 SHA-256、模型 ID、DSH 调用和 Session，以及声明的无地理参考、Z 轴向上、以米为单位的坐标系中的命中点。按模型收据设置 `inputs[].upAxis`。标准 glTF 默认使用 `Y`。对 `three_d.convert_surface` 产物指定 `Z`，查看器会将东、北、高坐标旋转到 Y 轴向上的渲染坐标系。导出时，查看器将拾取点旋转到 Z 轴向上坐标系，再加上审批指定的局部原点。单个 HTML 文件可连同其中原样嵌入的模型一起移动。
 
 该 Profile 支持一个静态网格，输入上限为 4 MiB、100,000 个顶点和 100,000 个三角形。源文件使用内嵌二进制缓冲区，且无远程引用。读取 `summary.json` 和 `receipt.json` 可核验生成的包。取消准备会等待工作进程退出。若取消生效前已完成发布，`OUTPUT_COMMITTED` 会指向回执。
 

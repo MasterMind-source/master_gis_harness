@@ -243,7 +243,7 @@ path.unlink()
   assert.equal(receipt.viewer.scriptSha256,sha(Buffer.from(viewerScript)))
   assert.equal(receipt.viewer.styleSha256,sha(Buffer.from(viewerCss)))
   assert.deepEqual(summary.counts,{primitives:1,vertices:24,triangles:12})
-  assert.deepEqual(summary.frame,{id:'LOCAL:WebViewerControl',kind:'LOCAL_UNREFERENCED',unit:'m',upAxis:'Z',
+  assert.deepEqual(summary.frame,{id:'LOCAL:WebViewerControl',kind:'LOCAL_UNREFERENCED',unit:'m',upAxis:'Z',modelUpAxis:'Y',
     originM:[850000000,-620000000,1250000]})
   assert.deepEqual(summary.qc,{inputIntegrity:'PASS',staticGlbProfile:'PASS',endpoint:'OFFLINE_FILE',
     modelAccuracy:'NOT_EVALUATED',browserExecution:'REQUIRES_BROWSER'})
