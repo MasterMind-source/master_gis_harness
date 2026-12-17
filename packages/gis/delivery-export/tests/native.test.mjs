@@ -260,6 +260,24 @@ test('packed tool, native Session, streaming, hard limits, lifecycle and rollbac
   await record('huge', { ...huge, sizeBytes: file + 1 })
   await refuse('file+1', { ...base, callId: 'huge', path: huge.path }, /FILE_LIMIT/)
   const spawn = ctx.subprocess.spawn.bind(ctx.subprocess)
+  // Corrupt only the memory counter in an otherwise valid worker response.
+  for (const rssKiB of [undefined, '12', -1, 0.5, Number.MAX_SAFE_INTEGER + 1]) {
+    ctx.subprocess.spawn = (spec) => {
+      const child = spawn(spec)
+      const output = child.collected.stdout
+      const read = output.readFrom.bind(output)
+      output.readFrom = (offset) => {
+        const result = read(offset)
+        return { ...result, text: JSON.stringify({ ...JSON.parse(result.text), rssKiB }) }
+      }
+      return child
+    }
+    try {
+      await refuse('invalid rss ' + rssKiB, base, /ZIP_INVALID/)
+    } finally {
+      ctx.subprocess.spawn = spawn
+    }
+  }
   const during = async (label, change, restore, pattern) => {
     let triggered = false
     const ac = new AbortController()

@@ -16,11 +16,11 @@ Enable the disabled Cordis patch with native Tools, local subprocess, workspace 
 
 #### What the model sees
 
-Use gis.delivery.export with the exact callId and relative path of a successful, versioned GeoPackage or map PNG and a new ZIP leaf. Optionally add validationCallId for the same GeoPackage or both statisticsCallId and styleCallId for the map. A thematic archive binds the recorded zones, report and style in order. The result returns archive and manifest digests, consumption and packaging checks. Independent QC and scientific validity stay unverified.
+Use `gis.delivery.export` with the exact callId and relative path of a successful, versioned GeoPackage or map PNG and a new ZIP leaf. Optionally add validationCallId for the same GeoPackage or both statisticsCallId and styleCallId for the map. A thematic archive binds the recorded zones, report and style in order. The result returns archive and manifest digests, consumption and packaging checks. Independent QC and scientific validity stay unverified.
 
 #### Token effect
 
-Each call adds paths, digests and counters, including peak worker memory in KiB. Archive bytes stay in the workspace.
+Each call adds paths, digests and counters, including `usage.workerRssKiB` for peak worker memory in KiB. Archive bytes stay in the workspace.
 
 #### KV Cache effect
 

@@ -2,7 +2,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { WorkspaceFileScope } from '@deepseek-ai/dsh-api-workspace-files'
 import type { Config } from './index.ts'
 import { ExportError, fail, object } from './receipt.ts'
-import { identity, pin, ref } from './pinned.ts'
+import { pin, ref, snapshot } from './pinned.ts'
 import { createHash, randomUUID } from 'node:crypto'
 import { constants } from 'node:fs'
 import { lstat, open, realpath, type FileHandle } from 'node:fs/promises'
@@ -148,14 +148,14 @@ export async function deliver(ctx: Context, config: Config, job: Job) {
       files.push(fd)
       const full = scope.workspaceRoot + '/' + item.path
       const stat = await ctx.workspaceFiles.stat(scope, full, signal)
-      const size = (await fd.stat()).size
+      const { size, identity } = await snapshot(fd)
       if (stat.absolutePath !== full || stat.bytes !== size || (item.size !== undefined && item.size !== size))
         fail('SOURCE_CHANGED')
       if (size < 1 || size > 256 * 2 ** 20) fail('FILE_LIMIT')
       total += size
       if (total > config.maxSourceBytes) fail('OPERATION_LIMIT')
       if (/\.gpkg$/i.test(item.path)) await refuseSidecars(ref(root) + '/' + item.path)
-      entries.push({ ...item, fd, sizeBytes: size, identity: await identity(fd), version: stat.version })
+      entries.push({ ...item, fd, sizeBytes: size, identity, version: stat.version })
     }
     const used = account.used + account.reserved
     if (used + total > 2 ** 30) fail('SESSION_LIMIT')
@@ -185,7 +185,7 @@ export async function deliver(ctx: Context, config: Config, job: Job) {
       }) + '\n'
     if (Buffer.byteLength(manifest) > chunk) fail('MANIFEST_LIMIT')
     for (const e of entries) {
-      if ((await digest(e.fd, e.sizeBytes, job, e.path)) !== e.sha256 || (await identity(e.fd)) !== e.identity)
+      if ((await digest(e.fd, e.sizeBytes, job, e.path)) !== e.sha256 || (await snapshot(e.fd)).identity !== e.identity)
         fail('SOURCE_CHANGED')
     }
     if ((await realpath(ref(root))) !== scope.workspaceRoot) fail('ROOT_CHANGED')
@@ -207,7 +207,7 @@ export async function deliver(ctx: Context, config: Config, job: Job) {
         packagePath: e.packagePath,
       })),
     })
-    const size = (await archive.stat()).size
+    const { size, identity: archiveIdentity } = await snapshot(archive)
     const chunks = entries.reduce((sum, e) => sum + Math.ceil(e.sizeBytes / chunk), 0)
     const { rssKiB, maxRead } = result
     if (
@@ -224,7 +224,8 @@ export async function deliver(ctx: Context, config: Config, job: Job) {
       size > total + 2 * chunk ||
       result.chunk !== chunk ||
       (await digest(archive, size, job)) !== result.sha256 ||
-      (await identity(archive)) !== result.identity
+      (await snapshot(archive)).identity !== archiveIdentity ||
+      archiveIdentity !== result.identity
     )
       fail('ZIP_INVALID')
     for (const e of entries) {
@@ -236,8 +237,8 @@ export async function deliver(ctx: Context, config: Config, job: Job) {
           stat.absolutePath !== full ||
           stat.version !== e.version ||
           stat.bytes !== e.sizeBytes ||
-          (await identity(e.fd)) !== e.identity ||
-          (await identity(now)) !== e.identity
+          (await snapshot(e.fd)).identity !== e.identity ||
+          (await snapshot(now)).identity !== e.identity
         )
           fail('SOURCE_CHANGED')
       } finally {
