@@ -34,9 +34,21 @@ export function apply(ctx:Context,config:Config):void {
   ctx.effect(()=>()=>engine.dispose())
   ctx.effect(()=>ctx.tools.register(defineTool({
     name:'spatial.relate',description:'Join attributes, count matching B features per A, or aggregate numeric B values over spatial pairs. Preserves A geometry except grouped tables. Returns a new GeoPackage and bounded QC receipt; no scientific certification.',parameters,
-    output:{ schema:outputSchema,render:(_args,value)=>[{ type:'text',text:JSON.stringify({ status:value.status,mode:value.mode,predicate:value.predicate,output:{ path:value.output.path,layer:value.output.layer,sha256:value.output.sha256,featureCount:value.output.featureCount },metrics:value.metrics,qc:{ readbackPassed:value.qc.readbackPassed,fieldSchemaMatches:value.qc.fieldSchemaMatches,featureCountMatches:value.qc.featureCountMatches,geometryPreserved:value.qc.geometryPreserved,rows:value.qc.rows } }) }] },
+    output:{ schema:outputSchema,render:(_args,value)=>[{ type:'text',text:JSON.stringify({
+      success:value.success,tool:value.tool,plugin:value.plugin,schemaVersion:value.schemaVersion,
+      pluginVersion:value.pluginVersion,toolVersion:value.toolVersion,sessionId:value.sessionId,callId:value.callId,
+      status:value.status,mode:value.mode,predicate:value.predicate,
+      output:{ path:value.output.path,layer:value.output.layer,
+        sha256:value.output.sha256,featureCount:value.output.featureCount },
+      metrics:value.metrics,qc:{ readbackPassed:value.qc.readbackPassed,fieldSchemaMatches:value.qc.fieldSchemaMatches,
+        featureCountMatches:value.qc.featureCountMatches,geometryPreserved:value.qc.geometryPreserved,
+        rows:value.qc.rows },
+    }) }] },
     async execute(args,exec) {
       if (!exec.agent?.session.header.cwd) throw new SpatialJoinError('WORKSPACE','Native Session required')
+      if ([exec.callId, exec.agent.session.id].some(id => id.length > 128 || /[\x00-\x1f]/.test(id))) {
+        throw new SpatialJoinError('WORKSPACE','Invalid native Session or call identity')
+      }
       return engine.relate(args,{
         workspaceRoot:exec.agent.session.header.cwd,sessionId:exec.agent.session.id,callId:exec.callId,signal:exec.signal,
       })
