@@ -1,6 +1,6 @@
 {
   "name": "@deepseek-ai/dsh-gis-delivery-export",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Session-scoped ZIP delivery of recorded GIS artifacts",
   "type": "module",
   "main": "lib/index.js",
@@ -17,7 +17,9 @@
     "lib/types/**/*.d.ts",
     "lib/zip-worker.py",
     "cordis.patch.yml",
-    "README.md"
+    "README.md",
+    "README.zh.md",
+    "README.i18n.yaml"
   ],
   "scripts": {
     "bundle": "tsdown"
@@ -33,7 +35,8 @@
     "@deepseek-ai/dsh-api-workspace-files": "workspace:*",
     "@deepseek-ai/dsh-fs": "workspace:*",
     "@deepseek-ai/dsh-llm": "workspace:*",
-    "@deepseek-ai/dsh-sandbox-policy": "workspace:*"
+    "@deepseek-ai/dsh-sandbox-policy": "workspace:*",
+    "@deepseek-ai/dsh-session-persistence": "workspace:*"
   },
   "devDependencies": {
     "@deepseek-ai/cordis": "workspace:~",

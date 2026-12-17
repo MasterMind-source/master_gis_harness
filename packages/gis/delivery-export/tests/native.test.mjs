@@ -1,0 +1,428 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { join } from 'node:path'
+import { tmpdir } from 'node:os'
+import { pathToFileURL } from 'node:url'
+import { createHash } from 'node:crypto'
+import { crc32 } from 'node:zlib'
+import {
+  statSync,
+  readlinkSync,
+  mkdirSync,
+  writeFileSync,
+  symlinkSync,
+  linkSync,
+  renameSync,
+  copyFileSync,
+  readdirSync,
+  unlinkSync,
+  readFileSync,
+  truncateSync,
+  existsSync,
+  mkdtempSync,
+  openSync,
+  readSync,
+  closeSync,
+} from 'node:fs'
+import { boot } from '@deepseek-ai/dsh-app-boot'
+import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
+import Tools from '@deepseek-ai/dsh-tools'
+import * as Native from '@deepseek-ai/dsh-tool-executor-native'
+import Sessions from '@deepseek-ai/dsh-session'
+import * as Persistence from '@deepseek-ai/dsh-session-persistence-jsonl'
+import { LocalFileSystem } from '@deepseek-ai/dsh-fs-local'
+import { WorkspaceFiles } from '@deepseek-ai/dsh-api-workspace-files'
+import { LocalSubprocessRuntime } from '@deepseek-ai/dsh-subprocess-local'
+import { createToolResultMessage, createAssistantMessage } from '@deepseek-ai/dsh-llm'
+
+const pkg = '@deepseek-ai/dsh-gis-delivery-export'
+const name = 'gis.delivery.export'
+const file = 256 * 2 ** 20
+const hash = (b) => createHash('sha256').update(b).digest('hex')
+const full = process.env.STAGE === 'C'
+const root = mkdtempSync(join(tmpdir(), 'delivery-'))
+const cwd = join(root, 'workspace')
+const path = (p) => join(cwd, p)
+const config = { python: '/usr/bin/python3', workspaceRoot: cwd, maxSourceBytes: 2 * file, timeoutMs: 120000 }
+const report = { confirmed: [], results: [], sources: {}, rejected: {}, package: import.meta.resolve(pkg) }
+const data = Buffer.alloc(100)
+data.write('SQLite format 3\0')
+data.write('GPKG', 68)
+const png = Buffer.from('89504e470d0a1a0a0000000d49484452000004ec00000348080200000000000000', 'hex')
+png.writeUInt32BE(crc32(png.subarray(12, 29)), 29)
+function fixture(p, bytes, n = bytes.length) {
+  writeFileSync(path(p), bytes)
+  truncateSync(path(p), n)
+  const fd = openSync(path(p), 'r')
+  const buffer = Buffer.alloc(65536),
+    h = createHash('sha256')
+  for (let count; (count = readSync(fd, buffer, 0, buffer.length, null)); ) h.update(buffer.subarray(0, count))
+  closeSync(fd)
+  const link = { path: p, sha256: h.digest('hex'), sizeBytes: n }
+  report.sources[p] = link
+  return link
+}
+
+test('packed tool, native Session, streaming, hard limits, lifecycle and rollback', async (t) => {
+  mkdirSync(cwd)
+  const profile = join(root, 'cordis.yml')
+  writeFileSync(profile, JSON.stringify([{ id: 'gis-delivery-export', name: pkg, required: true, config }]))
+  let writable = true
+  const ctx = await boot(
+    'delivery-test',
+    profile,
+    undefined,
+    async (c) => {
+      await c.plugin(SystemPrompt)
+      await c.plugin(Tools)
+      await c.plugin(Native)
+      await c.plugin(Sessions)
+      await c.plugin(Persistence, { root: join(root, 'sessions'), compression: 'none' })
+      await c.plugin(LocalFileSystem, { cwd })
+      await c.plugin(LocalSubprocessRuntime)
+      c.provide('sandboxPolicy', {
+        workspaceRoot: cwd,
+        resolve: ({ session }) => ({
+          mode: writable ? 'workspace-write' : 'read-only',
+          workspaceRoot: cwd,
+          sessionId: session.id,
+        }),
+      })
+      new WorkspaceFiles(c, { maxBytes: 65536, maxFileBytes: file, maxLines: 100, maxEntries: 100 })
+    },
+    pathToFileURL(join(import.meta.dirname, '..') + '/').href,
+  )
+  t.after(async () => {
+    await ctx.fiber.dispose()
+  })
+  const loaded = [...ctx.loader.entries()].filter((e) => e.options.name === pkg)
+  assert.equal(loaded.length, 1)
+  let fiber = loaded[0].fiber
+  const plugin = await import(pkg)
+  const check = () =>
+    assert.deepEqual(
+      ctx.tools.schemas().map((t) => t.name),
+      [name],
+    )
+  check()
+  await assert.rejects(async () => {
+    await ctx.plugin(plugin, config)
+  })
+  check()
+  report.confirmed.push('Loader', 'duplicate registration refused')
+  const reload = async (options) => {
+    await fiber.dispose()
+    assert.deepEqual(ctx.tools.schemas(), [])
+    fiber = ctx.plugin(plugin, { ...config, ...options })
+    await fiber
+    check()
+  }
+  async function client() {
+    const session = ctx.sessions.create(undefined, { meta: { cwd } })
+    const agent = { session, id: session.id }
+    const writer = await ctx.sessionPersistence.create(session.header)
+    t.after(async () => {
+      await writer.close()
+    })
+    async function append(type, data) {
+      if (['assistant/message', 'tool/result'].includes(type)) session.append(type, data, { surfaceOp: 'append' })
+      else session.append(type, data)
+      await ctx.sessions.flush(session)
+    }
+    await append('turn/start', { turn: 1 })
+    await append('step/start', { turn: 1, step: 1 })
+    async function record(id, output, fields = {}) {
+      const value = {
+        success: true,
+        tool: 'dataset.attributes.clean',
+        sessionId: session.id,
+        callId: id,
+        schemaVersion: 1,
+        pluginVersion: '0.2.2-rc.1',
+        toolVersion: '0.2.2-rc.1',
+        output,
+        ...fields,
+      }
+      const tool = value.tool
+      const args = JSON.stringify({ output: output?.path })
+      const message = createAssistantMessage({
+        content: [{ type: 'tool-call', id, name: tool, arguments: args }],
+        source: { provider: 'local', model: 'local' },
+      })
+      await append('assistant/message', {
+        turn: 1,
+        step: 1,
+        message,
+        stream: [
+          { type: 'tool-call-chunks', time0: Date.now(), index: 0, id, name: tool, dt: [], args: [args] },
+          { type: 'chunk', time: Date.now(), chunk: { type: 'finish', reason: { kind: 'tool-calls' } } },
+        ],
+      })
+      await append('tool/call', { turn: 1, step: 1, callId: id, name: tool, arguments: args })
+      await append('tool/result', {
+        turn: 1,
+        step: 1,
+        message: createToolResultMessage({
+          callId: id,
+          isError: false,
+          content: [{ type: 'text', text: JSON.stringify(value) }],
+        }),
+      })
+      await writer.flush()
+    }
+    let seq = 0
+    const call = async (args, signal = new AbortController().signal) => {
+      const calls = [{ type: 'tool-call', id: 'export-' + ++seq, name, arguments: JSON.stringify(args) }]
+      return (await ctx.tools.execute({ agent, calls, signal })).results[0].result
+    }
+    const success = async (args) => {
+      const r = await call(args)
+      assert.equal(r.isError, false, JSON.stringify(r))
+      assert.equal(r.value.qc.independentQc, 'NOT_VERIFIED')
+      assert.equal(r.value.usage.chunkBytes, 65536)
+      assert.ok(r.value.usage.workerRssKiB < 192 * 1024)
+      report.results.push(r.value)
+      return r.value
+    }
+    const refuse = async (label, args, pattern, signal) => {
+      const result = await call(args, signal)
+      assert.equal(result.isError, true, label + JSON.stringify(result))
+      if (pattern) assert.match(JSON.stringify(result), pattern)
+      if (args.output === 'reject.zip') assert.equal(existsSync(path('reject.zip')), false)
+      report.rejected[label] = JSON.stringify(result.content).slice(0, 280)
+    }
+    return { record, call, refuse, success }
+  }
+  const { record, success, refuse } = await client()
+  const item = fixture('source.gpkg', data)
+  const base = { path: item.path, callId: 'clean', output: 'reject.zip' }
+  await record('clean', item)
+  await record('validation', undefined, { tool: 'dataset.schema_validate', source: item, validationStatus: 'passed' })
+  await success({ ...base, output: 'sample.zip', validationCallId: 'validation' })
+  await refuse('existing', { ...base, output: 'sample.zip' }, /OUTPUT_EXISTS/)
+  await refuse('missing', { ...base, callId: 'missing' }, /PRODUCER/)
+  for (const [label, change] of Object.entries({
+    tool: { tool: 'unknown' },
+    version: { pluginVersion: 'alien' },
+    schema: { schemaVersion: 2 },
+    unverified: { pluginVersion: undefined },
+    failed: { success: false },
+    foreign: { sessionId: 'foreign' },
+    pending: { execution: { state: 'running' } },
+    stale: { output: { ...item, sha256: '0'.repeat(64) } },
+  })) {
+    await record(label, item, change)
+    await refuse(label, { ...base, callId: label }, label === 'stale' ? /SOURCE_CHANGED/ : /PRODUCER|EXECUTION/)
+  }
+  await record('dup', item)
+  await record('dup', item)
+  await refuse('duplicate', { ...base, callId: 'dup' }, /AMBIGUOUS/)
+  const outside = join(root, 'outside.gpkg')
+  writeFileSync(outside, data)
+  symlinkSync(outside, path('alias.gpkg'))
+  symlinkSync(root, path('alias'))
+  linkSync(outside, path('hard.gpkg'))
+  for (const [i, p] of [
+    'alias.gpkg',
+    'alias/outside.gpkg',
+    'hard.gpkg',
+    '../outside.gpkg',
+    outside,
+    './source.gpkg',
+    'a/../source.gpkg',
+    '%2e%2e/outside.gpkg',
+    'C:\\source.gpkg',
+  ].entries()) {
+    await record('path' + i, { ...item, path: p })
+    await refuse('path ' + p, { ...base, callId: 'path' + i, path: p }, /UNAVAILABLE|PATH/)
+  }
+  await refuse('output traversal', { ...base, output: '../escape.zip' }, /PATH/)
+  assert.ok(!existsSync(join(root, 'escape.zip')))
+  writeFileSync(path('source.gpkg-wal'), '')
+  await refuse('sidecar', base, /SIDECAR/)
+  unlinkSync(path('source.gpkg-wal'))
+  writable = false
+  await refuse('permission', base, /PERMISSION/)
+  writable = true
+  await reload({ maxSourceBytes: 99 })
+  await refuse('configured cap', base, /OPERATION_LIMIT/)
+  await reload({ timeoutMs: 1 })
+  await refuse('deadline', base, /TIMEOUT/)
+  await reload({})
+  await success({ ...base, output: 'reload.zip' })
+  report.confirmed.push('unload', 'reload')
+  const bad = fixture('bad.gpkg', Buffer.alloc(100))
+  await record('bad', bad)
+  await refuse('GPKG header', { ...base, callId: 'bad', path: bad.path }, /GPKG_FORMAT/)
+  const huge = fixture('too-big.gpkg', data)
+  truncateSync(path(huge.path), file + 1)
+  await record('huge', { ...huge, sizeBytes: file + 1 })
+  await refuse('file+1', { ...base, callId: 'huge', path: huge.path }, /FILE_LIMIT/)
+  const spawn = ctx.subprocess.spawn.bind(ctx.subprocess)
+  const during = async (label, change, restore, pattern) => {
+    let triggered = false
+    const ac = new AbortController()
+    ctx.subprocess.spawn = (spec) => {
+      const child = spawn(spec)
+      if (!triggered) {
+        triggered = true
+        change(ac)
+      }
+      return child
+    }
+    try {
+      await refuse(label, label === 'output race' ? { ...base, output: 'raced.zip' } : base, pattern, ac.signal)
+      assert.ok(triggered)
+    } finally {
+      ctx.subprocess.spawn = spawn
+      restore()
+    }
+  }
+  await during(
+    'cancel',
+    (ac) => ac.abort(),
+    () => {},
+    /CANCEL|abort/i,
+  )
+  await during(
+    'revoke',
+    () => {
+      writable = false
+    },
+    () => {
+      writable = true
+    },
+    /PERMISSION/,
+  )
+  await during(
+    'root swap',
+    () => {
+      renameSync(cwd, cwd + '-old')
+      mkdirSync(cwd)
+      writeFileSync(path(item.path), data)
+    },
+    () => {
+      assert.deepEqual(readdirSync(cwd), [item.path])
+      renameSync(cwd, cwd + '-replacement')
+      renameSync(cwd + '-old', cwd)
+    },
+    /ROOT_CHANGED|SOURCE_CHANGED|UNAVAILABLE|ZIP_FAILED/,
+  )
+  await during(
+    'source swap',
+    () => {
+      renameSync(path(item.path), path('old'))
+      copyFileSync(path('old'), path(item.path))
+    },
+    () => {
+      renameSync(path('old'), path(item.path))
+    },
+    /SOURCE_CHANGED|ZIP_FAILED/,
+  )
+  await during(
+    'output race',
+    () => writeFileSync(path('raced.zip'), 'intact'),
+    () => {},
+    /ZIP_FAILED/,
+  )
+  assert.equal(readFileSync(path('raced.zip'), 'utf8'), 'intact')
+  assert.ok(!readdirSync(cwd).some((x) => x.startsWith('.')))
+  const retry = await success({ ...base, output: 'retry.zip' })
+  assert.equal(retry.usage.sessionBytes, 300)
+  report.confirmed.push('rollback', 'no partial file')
+  const large = await client()
+  const implicit = { schemaVersion: undefined, toolVersion: undefined, pluginVersion: '1.0.0' }
+  const size = full ? file : 65537
+  const zones = fixture('zones.gpkg', data, size)
+  const stats = fixture('stats.json', '{}')
+  const style = fixture('style.json', '{}')
+  const map = { ...fixture('map.png', png, size - 4), mediaType: 'image/png' }
+  const inputs = [zones, stats, style]
+  const layout = {
+    ...implicit,
+    pluginVersion: undefined,
+    tool: 'map.export_layout',
+    inputs,
+    backend: { name: 'PyQGIS', version: '3.44.12-Solothurn' },
+    layout: { width: 1260, height: 840 },
+    execution: { state: 'completed' },
+    qc: { status: 'PASSED', readbackPassed: true, sourceMatch: true },
+  }
+  await large.record('map', map, layout)
+  await large.record('stats', stats, {
+    ...implicit,
+    tool: 'raster.zonal_statistics',
+    plugin: 'gis-raster-statistics',
+    zones,
+  })
+  const styling = { ...implicit, tool: 'map.create_style', qc: { readbackPassed: true } }
+  await large.record('style', style, styling)
+  await large.record('foreign', style, { ...styling, sessionId: 'wrong' })
+  const multi = { path: map.path, callId: 'map', statisticsCallId: 'stats', styleCallId: 'style', output: 'reject.zip' }
+  await large.refuse('wrong companion', { ...multi, styleCallId: 'foreign' }, /PRODUCER/)
+  await large.refuse('missing companion', { ...multi, styleCallId: undefined }, /COMPANION/)
+  const bigger = { ...fixture('bigger.png', png, size - 3), mediaType: 'image/png' }
+  await large.record('extra', bigger, layout)
+  if (!full) await reload({ maxSourceBytes: 2 * size })
+  await large.refuse('operation+1', { ...multi, callId: 'extra', path: bigger.path }, /OPERATION_LIMIT/)
+  if (full) {
+    const ac = new AbortController()
+    function anonymousFiles() {
+      const sizes = []
+      for (const id of readdirSync('/proc/self/fd')) {
+        const descriptor = '/proc/self/fd/' + id
+        try {
+          if (readlinkSync(descriptor).startsWith(cwd + '/#')) sizes.push(statSync(descriptor).size)
+        } catch (error) {
+          if (error.code !== 'ENOENT') throw error
+        }
+      }
+      return sizes
+    }
+    const monitor = setInterval(() => {
+      const n = anonymousFiles().find((value) => value > 65536 && value < file)
+      if (n) {
+        report.cancelledAtBytes = n
+        ac.abort()
+        clearInterval(monitor)
+      }
+    }, 3)
+    try {
+      await large.refuse('cancel during write', multi, /CANCEL|abort/i, ac.signal)
+    } finally {
+      clearInterval(monitor)
+    }
+    assert.ok(report.cancelledAtBytes)
+    assert.deepEqual(anonymousFiles(), [])
+  }
+  const first = await large.success({ ...multi, output: 'thematic.zip' })
+  assert.equal(first.usage.sourceBytes, 2 * size)
+  if (full) {
+    const barrier = Promise.withResolvers()
+    ctx.subprocess.spawn = (spec) => {
+      barrier.resolve()
+      return spawn(spec)
+    }
+    const pending = large.success({ ...multi, output: 'second.zip' })
+    await Promise.race([barrier.promise, pending])
+    await large.refuse('concurrent reservation', multi, /SESSION_LIMIT/)
+    const second = await pending
+    ctx.subprocess.spawn = spawn
+    assert.equal(second.usage.sessionBytes, 2 ** 30)
+    await reload({})
+    await large.refuse('session limit after reload', multi, /SESSION_LIMIT/)
+  }
+  await fiber.dispose()
+  for (const overrides of [{ timeoutMs: 120001 }, { maxSourceBytes: 2 * file + 1 }]) {
+    await assert.rejects(async () => {
+      await ctx.plugin(plugin, { ...config, ...overrides })
+    })
+    assert.deepEqual(ctx.tools.schemas(), [])
+  }
+  report.confirmed.push('configuration ceilings')
+  report.workspace = cwd
+  report.hostPeakKiB = process.resourceUsage().maxRSS
+  assert.ok(report.hostPeakKiB < 320 * 1024)
+  report.status = 'PASS'
+  if (process.env.E) writeFileSync(join(process.env.E, full ? 'host.json' : 'unit.json'), JSON.stringify(report, null, 2))
+})
