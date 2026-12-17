@@ -66,6 +66,17 @@ function completeAttempt(...middle: readonly SessionEvent[]): SessionEvent[] {
 }
 
 describe('deriveTurnTokenUsage', () => {
+  it('uses one sample per request across built-in retries and duplicate stream reports', () => {
+    const sample = usage()
+    const failed = (seq: number, requestId: string) => event(seq, 'assistant/attempt', {
+      ...attempt(seq, [{ type: 'usage', usage: sample }]).data, requestId,
+    })
+    expect(deriveTurnTokenUsage(completeAttempt(
+      failed(3, 'a'), failed(4, 'b'), failed(5, 'a'), failed(6, 'c'),
+      event(7, 'assistant/message', { ...message(7, sample).data, requestId: 'c' }),
+    ))).toMatchObject({ uncachedInputTokens: 300, outputTokens: 60, totalTokens: 510 })
+  })
+
   it('preserves authoritative totals and explicit optional buckets', () => {
     expect(deriveTurnTokenUsage(completeAttempt(message(3, usage({
       cacheWriteTokens: 0,

@@ -1,6 +1,6 @@
 /** Direct Messages transport with one cancellable lifecycle per model request. */
 
-import { attributionHeaders, LlmAdapter, LlmError } from '@deepseek-ai/dsh-llm'
+import { attributionHeaders, LlmAdapter, LlmAttemptId, LlmError } from '@deepseek-ai/dsh-llm'
 import type { GenerateOptions, ImageAttachmentAccessResolver, PreparedAdapterCall, StreamChunk } from '@deepseek-ai/dsh-llm'
 import type { DeepSeekLlmApiExtensionRequest, DeepSeekLlmApiJson } from '@deepseek-ai/dsh-deepseek-llm-api-extensions'
 import { idleWatchdog, timeoutOf } from '@deepseek-ai/dsh-timeout'
@@ -104,6 +104,7 @@ export class DeepSeekAdapter<C extends Connection = Connection> extends LlmAdapt
       },
       connection.filePolicy, connection.filesApiTimeoutMs, signal, activity)
       let inline = false
+      let requestId = options.requestId ?? LlmAttemptId()
       while (true) {
         signal.throwIfAborted()
         files.beginAttempt()
@@ -149,6 +150,7 @@ export class DeepSeekAdapter<C extends Connection = Connection> extends LlmAdapt
             ...auth.headers,
             'anthropic-version': '2023-06-01',
             ...betas.length === 0 ? {} : { 'anthropic-beta': betas.join(',') },
+            'x-deepseek-harness-request-id': requestId,
             'x-deepseek-harness-user-id': this.dependencies.resolveUserId(),
             ...options.sessionId === undefined ? {} : { 'x-deepseek-harness-session-id': String(options.sessionId) },
             ...requestIdentity.purpose === 'compaction' ? { 'x-deepseek-harness-compact': '1' } : {},
@@ -161,7 +163,10 @@ export class DeepSeekAdapter<C extends Connection = Connection> extends LlmAdapt
             // HTTP status is authoritative when a gateway does not return JSON.
           }
           const detail = providerErrorDetail(raw)
-          if (await files.retry(detail)) continue
+          if (await files.retry(detail)) {
+            requestId = LlmAttemptId()
+            continue
+          }
           const failure = providerError(raw, response.status, response.headers)
           const message = files.errorMessage(response.status, failure.message, detail)
           throw new LlmError(message, failure.code, { ...failure.failure, cause: new Error(text) })

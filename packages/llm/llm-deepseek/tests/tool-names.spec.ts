@@ -9,7 +9,7 @@ const tool = (name: string) => ({ name, description: '', parameters: {} })
 const change = (type: 'tool-addition' | 'tool-removal', toolName: string) =>
   createDeveloperMessage({ source: { kind: 'tool-registry' }, content: [{ type, toolName }] })
 const invalid: unknown = expect.objectContaining({ code: 'INVALID_REQUEST' })
-const malformed: unknown = expect.objectContaining({ code: 'MALFORMED_RESPONSE' })
+const malformed: unknown = expect.objectContaining({ code: 'UNKNOWN_OR_INACTIVE_TOOL' })
 
 describe('Messages tool names', () => {
   it.each(['a', 'Read_1-foo', 'a'.repeat(63), 'Z'.repeat(64), 'DSHX_read'])('preserves %s', (name) => {

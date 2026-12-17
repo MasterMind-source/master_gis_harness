@@ -30,6 +30,7 @@ import {
   parseSnapshotManifest,
   parseSessionFixtureName,
   parseToolSchemasSnapshot,
+  expectedRequestRecords,
   redactSessionSnapshotIds,
   refreshFixtureReplacements,
   REPLAY_CREDENTIAL_ENV,
@@ -1513,7 +1514,7 @@ describe('headless recorded-session snapshots', () => {
         expect(await fixtureSessions(scenario), 'historical replay input remains unchanged').toEqual(fixtures)
       }
       const actualSnapshots = normalizeSessionSnapshots(actualLogs.map(log => log.content), actualContext, { nativeWriterOutput: true })
-      const expectedSnapshots = normalizeSessionSnapshots(expected, contextOf(expected), { nativeWriterOutput: true })
+      const expectedSnapshots = expectedRequestRecords(normalizeSessionSnapshots(expected, contextOf(expected), { nativeWriterOutput: true }))
       for (const [index, actual] of actualSnapshots.entries()) {
         const actualRecords = records(actual)
         const expectedRecords = scenario.name === 'session-reference-spill' && index === 0

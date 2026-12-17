@@ -21,6 +21,12 @@ export class HarnessError extends Error {
   }
 }
 
+/** The provider returned syntactically invalid tool argument JSON. */
+export const MALFORMED_TOOL_ARGS_JSON = 'MALFORMED_TOOL_ARGS_JSON'
+
+/** The provider requested a tool absent from the active declaration set. */
+export const UNKNOWN_OR_INACTIVE_TOOL = 'UNKNOWN_OR_INACTIVE_TOOL'
+
 /** Canonical provider-neutral code for a model request rejected because its context window was exceeded. */
 export const CONTEXT_WINDOW_EXCEEDED_CODE = 'CONTEXT_WINDOW_EXCEEDED'
 

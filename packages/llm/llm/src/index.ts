@@ -30,8 +30,8 @@ import type {
 import { freezeMessage } from './message.ts'
 import { resolveRetryPolicy } from './retry-policy.ts'
 import type { ResolvedRetryPolicy } from './retry-policy.ts'
-import type { ProviderRequestId } from './brand.ts'
-import { callConfigEquals } from './call-config.ts'
+import { LlmAttemptId, type ProviderRequestId } from './brand.ts'
+import { callConfigEquals, isAgentLoopRequest } from './call-config.ts'
 import type { ConfigureCall, LlmCallConfig, LlmCallConfigAdapterDefaults } from './call-config.ts'
 import { HarnessError, INVALID_CREDENTIAL_CODE } from './error.ts'
 import { normalizeLlmFailure } from './adapter-failure.ts'
@@ -1111,9 +1111,13 @@ export class LlmRuntime extends TypertRemoteService {
       const projectedTools = projectToolUpdates(projectedMessages, resolvedOptions.tools, modelInfo.toolUpdate, resolvedOptions.toolHistory)
       projectedMessages = projectedTools.messages
       let projectedOptions = resolvedOptions
-      if (projectedMessages !== resolvedOptions.messages || projectedTools.tools !== resolvedOptions.tools) {
+      const requestId = isAgentLoopRequest(options) && options.requestId !== undefined
+        ? options.requestId : LlmAttemptId()
+      if (projectedMessages !== resolvedOptions.messages || projectedTools.tools !== resolvedOptions.tools
+        || requestId !== resolvedOptions.requestId) {
         projectedOptions = {
           ...resolvedOptions,
+          requestId,
           messages: projectedMessages as RequestMessage[],
           ...projectedTools.tools === undefined ? {} : { tools: projectedTools.tools as ToolSchema[] },
         }

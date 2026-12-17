@@ -113,7 +113,7 @@ describe('timeout-policy TOOL_TIMEOUT replacement (deadline wins)', () => {
       isError: true,
       error: {
         message: 'tool call timed out after 100ms',
-        info: { name: 'ToolTimeoutError', code: 'TOOL_TIMEOUT' },
+        info: { name: 'ToolTimeoutError', code: 'TOOL_TIMEOUT', publicationOutcome: 'unknown' },
       },
     })
   })
@@ -127,7 +127,7 @@ describe('timeout-policy TOOL_TIMEOUT replacement (deadline wins)', () => {
     expect(result.isError).toBe(true)
     expect(result.error).toEqual({
       message: 'tool call timed out after 100ms',
-      info: { name: 'ToolTimeoutError', code: 'TOOL_TIMEOUT' },
+      info: { name: 'ToolTimeoutError', code: 'TOOL_TIMEOUT', publicationOutcome: 'unknown' },
     })
     expect(result.content[0]).toMatchObject({ text: 'Error: tool call timed out after 100ms' })
   })
@@ -155,7 +155,7 @@ describe('timeout-policy TOOL_TIMEOUT replacement (deadline wins)', () => {
     expect(result.isError).toBe(true)
     expect(result.error).toEqual({
       message: 'tool call aborted',
-      info: { name: 'AbortError', code: TOOL_ABORTED },
+      info: { name: 'AbortError', code: TOOL_ABORTED, publicationOutcome: 'unknown' },
     })
     expect(result.content[0]).toMatchObject({ text: 'Error: tool call aborted' })
   })
@@ -191,7 +191,7 @@ describe('timeout-policy TOOL_TIMEOUT replacement (deadline wins)', () => {
       isError: true,
       error: {
         message: 'tool call timed out after 100ms',
-        info: { name: 'ToolTimeoutError', code: 'TOOL_TIMEOUT' },
+        info: { name: 'ToolTimeoutError', code: 'TOOL_TIMEOUT', publicationOutcome: 'unknown' },
       },
     })
   })

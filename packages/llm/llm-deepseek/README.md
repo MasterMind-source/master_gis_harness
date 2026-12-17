@@ -86,7 +86,7 @@ Messages sends text, thinking, tool calls, and tool results as content blocks, r
 
 The adapter automatically uses the same wire names for tool declarations, history and Files retries. Names matching `^[A-Za-z0-9_-]{1,64}$` keep their spelling unless they start with `dshx_`. Other names use that prefix, up to 26 ASCII hint characters, an underscore and the first 32 hexadecimal digits of the full name’s SHA-256 digest. The 64-character limit is a local compatibility policy. The pi-ai setting `toolNameEncoding` does not apply here.
 
-Duplicate declarations and name collisions fail with `INVALID_REQUEST` before uploads. Only non-deferred tools start active. Projected developer additions and removals update availability in order. An unknown or inactive response name fails with `MALFORMED_RESPONSE` before the tool block starts. Stream chunks and Session history retain canonical tool names and original call IDs.
+Duplicate declarations and name collisions fail with `INVALID_REQUEST` before uploads. Only non-deferred tools start active. Developer additions and removals update availability in order. Unknown or inactive names fail with `UNKNOWN_OR_INACTIVE_TOOL` without emitting a call. Invalid argument JSON fails with `MALFORMED_TOOL_ARGS_JSON`. Both retain reported usage. Truncation discards all calls. Each Messages POST carries `x-deepseek-harness-request-id`.
 
 ### Account credentials
 

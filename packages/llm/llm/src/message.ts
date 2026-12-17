@@ -108,7 +108,11 @@ export type ContextFormed =
  * producer's kind, and consumers fall through unknown kinds.
  */
 export interface MessageSourceMap {
-  user: { kind: 'user' }
+  user: {
+    kind: 'user'
+    /** An explicit instruction to regenerate work from this truncated turn. */
+    recoverTurn?: number
+  }
   model: ModelMessageSource
   tool: ToolMessageSource
   'system-prompt': SystemPromptMessageSource

@@ -1,7 +1,7 @@
 /** Request-local names for DeepSeek Messages declarations, projected history and streamed calls. */
 
 import { hash } from 'node:crypto'
-import { LlmError } from '@deepseek-ai/dsh-llm'
+import { LlmError, UNKNOWN_OR_INACTIVE_TOOL } from '@deepseek-ai/dsh-llm'
 import type { GenerateOptions, RequestMessage } from '@deepseek-ai/dsh-llm'
 
 function wireName(name: string): string {
@@ -59,12 +59,12 @@ export class ToolNames {
   /** Admit a response only if the projected history leaves the tool active.
    * @param wire - name received in a tool_use block.
    * @returns the active canonical name.
-   * @throws MALFORMED_RESPONSE for an unknown or inactive tool.
+   * @throws UNKNOWN_OR_INACTIVE_TOOL for an unknown or inactive tool.
    */
   decode(wire: string): string {
     const name = this.reverse.get(wire)
     if (name === undefined || !this.active.has(name)) {
-      throw new LlmError('DeepSeek Messages returned an unknown or inactive tool', 'MALFORMED_RESPONSE')
+      throw new LlmError('DeepSeek Messages returned an unknown or inactive tool', UNKNOWN_OR_INACTIVE_TOOL)
     }
     return name
   }

@@ -46,6 +46,7 @@ interface ToolAskResolution {
 interface ToolCancellationState {
   readonly callerSignal: AbortSignal
   bodyInvoked: boolean
+  dispatchSignal?: AbortSignal
 }
 
 /** One dispatch-scoped fused signal plus listener cleanup after the body settles. */
@@ -254,6 +255,19 @@ export class ToolExecutionPipeline {
       : toolAbortedBeforeDispatchResult(prior)
   }
 
+  /** A wrapper may restore its signal or a post policy may replace a timed-out result. */
+  private settleCancellation(exec: ToolRunContext, result: ToolExecutionResult): ToolExecutionResult {
+    const state = this.cancellationStates.get(exec)
+    if (!state || (!state.callerSignal.aborted && !state.dispatchSignal?.aborted)) return result
+    if (!result.isError) return this.cancellationResult(exec, result)
+    if (!state.bodyInvoked) return result
+    const info = result.error.info ?? { name: 'AbortError', code: TOOL_ABORTED }
+    return {
+      ...result,
+      error: { ...result.error, info: { ...info, publicationOutcome: 'unknown' } },
+    }
+  }
+
   /**
    * Dispatch the registered body with the original caller signal fused back
    * into any around-wrapper replacement. Cancellation never abandons the body:
@@ -276,6 +290,7 @@ export class ToolExecutionPipeline {
       const tool = this.resolveExecution(exec.name, exec.agent, exec.parent !== undefined, exec.toolSet)
       if (!tool) throw new ToolNotFoundError(exec.name)
       state.bodyInvoked = true
+      state.dispatchSignal = wrapperSignal
       const returned = await tool.execute(exec.arguments, exec)
       const result = this.createSuccessResult(exec, tool, returned)
       return isAborted(signal)
@@ -319,9 +334,7 @@ export class ToolExecutionPipeline {
         })
       return {
         kind: 'post-result',
-        result: this.callerCancelled(exec) && !resultWithDeferredContexts.isError
-          ? this.cancellationResult(exec, resultWithDeferredContexts)
-          : resultWithDeferredContexts,
+        result: this.settleCancellation(exec, resultWithDeferredContexts),
       }
     } catch (error: unknown) {
       return { kind: 'final-result', result: toolErrorResult(error) }
@@ -356,12 +369,7 @@ export class ToolExecutionPipeline {
         ? result
         : this.markCanonical(exec, this.materializeFinalResult({ ...result, content }))
       const postResult = await this.postExecute(exec, projected)
-      return this.finish(
-        exec,
-        this.callerCancelled(exec) && !postResult.isError
-          ? this.cancellationResult(exec, postResult)
-          : postResult,
-      )
+      return this.finish(exec, postResult)
     } catch (error: unknown) {
       return this.finish(exec, toolErrorResult(error))
     }
@@ -378,15 +386,15 @@ export class ToolExecutionPipeline {
   private finish(exec: ToolRunContext, result: ToolExecutionResult): ToolExecutionResult {
     let materializedResult: ToolExecutionResult
     try {
-      materializedResult = this.materializeFinalResult(result)
+      materializedResult = this.materializeFinalResult(this.settleCancellation(exec, result))
     } catch (error: unknown) {
-      materializedResult = this.materializeFinalResult(toolErrorResult(error))
+      materializedResult = this.materializeFinalResult(this.settleCancellation(exec, toolErrorResult(error)))
     }
     let finalResult: ToolExecutionResult
     try {
       finalResult = this.materializeFinalResult(this.applyFinalContent(exec, materializedResult))
     } catch (error: unknown) {
-      finalResult = this.materializeFinalResult(toolErrorResult(error))
+      finalResult = this.materializeFinalResult(this.settleCancellation(exec, toolErrorResult(error)))
     }
     this.notifyResult(exec, finalResult)
     return finalResult
@@ -752,7 +760,7 @@ function toolAbortedResult(prior?: ToolExecutionResult): ToolExecutionResult {
     isError: true,
     error: {
       message: 'tool call aborted',
-      info: { name: 'AbortError', code: TOOL_ABORTED },
+      info: { name: 'AbortError', code: TOOL_ABORTED, publicationOutcome: 'unknown' },
     },
     ...additionalContexts.length > 0 ? { additionalContexts } : {},
   }

@@ -2878,6 +2878,13 @@ def normalize_snapshot_value(
     if not isinstance(value, dict):
         return value
 
+    if value.get("type") in ("assistant/attempt", "assistant/message"):
+        data = value.get("data")
+        request_id = data.get("requestId") if isinstance(data, dict) else None
+        if isinstance(request_id, str) and request_id and not any(key == request_id for key, _ in replacements):
+            ordinal = 1 + sum(token.startswith("{{request:") for _, token in replacements)
+            replacements.append((request_id, "{{request:" + str(ordinal) + "}}"))
+
     if value.get("type") in ("job/registered", "job/settled"):
         data = value.get("data")
         job_id = data.get("jobId") if isinstance(data, dict) else None
@@ -3177,6 +3184,44 @@ def normalize_snapshot_comparison_text(
     return content
 
 
+def expected_request_log(content: str, ordinal: int) -> tuple[str, int]:
+    """Project the writer's request IDs and failure diagnostics onto older Session expectations."""
+    rows = []
+    provider = None
+    diagnostics: list[int] = []
+    for index, line in enumerate(content.splitlines()):
+        record = json.loads(line)
+        event = record["type"]
+        data = record.get("data", {})
+        if diagnostics:
+            if "sourceEventSeqs" in record:
+                record["sourceEventSeqs"] = [
+                    seq + sum(after < seq for after in diagnostics) for seq in record["sourceEventSeqs"]
+                ]
+            if event == "session-log-deepseek/delivery-accepted":
+                data["throughSeq"] += sum(after < data["throughSeq"] for after in diagnostics)
+        if event == "request/context":
+            provider = data["provider"]
+        if event in ("assistant/attempt", "assistant/message"):
+            ordinal += 1
+            if "requestId" not in data:
+                request_id = "{{request:" + str(ordinal) + "}}"
+                identity = {"turn": data["turn"], "step": data["step"], "requestId": request_id}
+                record["data"] = {**identity, **data}
+                if event == "assistant/attempt" and data.get("stream"):
+                    reason = data["stream"][-1].get("chunk", {}).get("reason", {})
+                    if reason.get("kind") in ("error", "aborted"):
+                        diagnostics.append(index - 1)
+                        rows.append(record)
+                        record = {
+                            "type": "agent/request-error",
+                            "data": {**identity, "provider": provider, "failure": reason["failure"]},
+                            "ignorable": True,
+                        }
+        rows.append(record)
+    return render_jsonl(rows), ordinal
+
+
 def compare_snapshot_files(
     files: dict[str, str],
     update: bool,
@@ -3249,10 +3294,13 @@ def compare_snapshot_files(
         expected_native_version = common_generation([
             (path.name, path.read_text(encoding="utf-8")) for path in selected_expected.values()
         ])
+    ordinal = 0
     for name, actual in files.items():
         parsed = parse_snapshot_session_filename(name)
         expected_path = directory / name if parsed is None else selected_expected[parsed[0]]
         expected_text = expected_path.read_text(encoding="utf-8")
+        if parsed is not None:
+            expected_text, ordinal = expected_request_log(expected_text, ordinal)
         compared_actual = normalize_snapshot_comparison_text(name, actual, actual_native_version)
         compared_expected = normalize_snapshot_comparison_text(expected_path.name, expected_text, expected_native_version)
         if compared_actual == compared_expected:

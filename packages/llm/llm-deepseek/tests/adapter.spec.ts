@@ -153,7 +153,7 @@ describe('direct Messages HTTP', () => {
     await Promise.all([
       expect(assemble(llm.stream(active))).resolves.toMatchObject({ message: { content: [{ name }] } }),
       ...[options({ tools: [tool], messages: [user(), remove] }), options({ tools: [deferred] }), options()].map(async request =>
-        expect(llm.stream(request)[Symbol.asyncIterator]().next()).rejects.toMatchObject({ code: 'MALFORMED_RESPONSE' })),
+        expect(chunks(llm.stream(request))).rejects.toMatchObject({ code: 'UNKNOWN_OR_INACTIVE_TOOL' })),
     ])
     expect(http.requests).toHaveLength(5)
     expect(bodies.filter(body => JSON.stringify(body) === JSON.stringify(http.requests[0]!.body))).toHaveLength(2)
@@ -369,6 +369,48 @@ describe('Cordis provider composition', () => {
     await profileComposition(ctx, home, join(home, 'cordis.yml'))
     return { ctx, http }
   }
+
+  it('settles mixed retries, truncation and a fresh explicit recovery through Messages', async () => {
+    const broken = (reason: string) => sse([start, ...textEvents.slice(1, 4),
+      { type: 'content_block_start', index: 1, content_block: { type: 'tool_use', id: 'partial', name: 'read', input: {} } },
+      { type: 'content_block_delta', index: 1, delta: { type: 'input_json_delta', partial_json: '{"path":' } },
+      { type: 'content_block_stop', index: 1 }, ...end(reason)])
+    const script = [broken('tool_use'), toolResponse('missing'), broken('max_tokens'), sse(textEvents)]
+    const { ctx, http } = await boot((response, count) => response.end(script[count - 1]))
+    const execute = vi.fn(async () => [])
+    ctx.effect(() => ctx.tools.register(defineContentToolFixture({ name: 'read', description: 'Read', parameters: {}, execute })))
+    const agent = await ctx.agentLoop.create(SessionId('recovery'), { provider: 'deepseek-official', model: MODEL })
+    agent.followup(user('inspect'))
+    await agent.whenIdle()
+    expect(http.requests).toHaveLength(3)
+    const original = agent.session.snapshotEvents().at(-1)
+    expect(original).toMatchObject({ type: 'turn/end', data: { turn: 1, reason: { kind: 'max-tokens' } } })
+    agent.followup(createUserMessage({ source: { kind: 'user', recoverTurn: 1 },
+      content: [{ type: 'text', text: 'Regenerate the complete call.' }] }))
+    await agent.whenIdle()
+    const log = agent.session.snapshotEvents()
+    const settlements = log.filter(e => e.type === 'assistant/message' || e.type === 'assistant/attempt')
+    expect(settlements.map(e => e.type)).toEqual(['assistant/attempt', 'assistant/attempt', 'assistant/message', 'assistant/message'])
+    expect(new Set(settlements.map(e => e.data.requestId)).size).toBe(4)
+    expect(http.requests.map(r => r.headers['x-deepseek-harness-request-id'])).toEqual(settlements.map(e => e.data.requestId))
+    for (const event of settlements) {
+      expect(event.data.requestId).toBeTruthy()
+      expect(event.data.stream).toContainEqual(expect.objectContaining({ chunk: { type: 'usage',
+        usage: { inputTokens: 12, outputTokens: 5, totalTokens: 17 } } }))
+    }
+    expect(log.filter(e => e.type === 'agent/request-error').map(e => e.data.failure.code))
+      .toEqual(['MALFORMED_TOOL_ARGS_JSON', 'UNKNOWN_OR_INACTIVE_TOOL'])
+    expect(log.filter(e => e.type === 'turn/end')).toEqual([original, expect.objectContaining({
+      data: { turn: 2, reason: { kind: 'completed' }, recoveredTurn: 1 },
+    })])
+    expect(execute).not.toHaveBeenCalled()
+    expect(log.some(e => e.type === 'tool/result' || e.type === 'tool/call')).toBe(false)
+    expect(http.requests[3]?.body.messages).toEqual([
+      { role: 'user', content: [{ type: 'text', text: 'inspect' }] },
+      { role: 'assistant', content: [{ type: 'text', text: 'Hello 世界' }] },
+      { role: 'user', content: [{ type: 'text', text: 'Regenerate the complete call.' }] },
+    ])
+  })
 
   it('keeps canonical names in the registry, Session events and tool receipt through a second request', async () => {
     const name = 'gis_io_convert.batch'

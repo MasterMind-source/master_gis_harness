@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { redactSessionSnapshotIds } from '../src/identity.ts'
+import { expectedRequestRecords, redactSessionSnapshotIds } from '../src/identity.ts'
 
 const parentId = '11111111-1111-4111-8111-111111111111'
 const childId = '22222222-2222-4222-8222-222222222222'
@@ -120,4 +120,23 @@ describe('session snapshot identity redaction', () => {
     expect(redacted).toContain('"id":"{{message:8}}"')
     expect(redacted).not.toContain('{{id:')
   })
+})
+
+it('requires fresh request identities across settlements and preserves failure correlation', () => {
+  const failure = { code: 'EMPTY_RESPONSE', message: 'empty' }
+  const stream = [{ type: 'chunk', chunk: { type: 'finish', reason: { kind: 'error', failure } } }]
+  const context = { type: 'request/context', data: { provider: 'test' } }
+  const attempt = { type: 'assistant/attempt', data: { turn: 1, step: 1, stream } }
+  const message = { type: 'assistant/message', data: { turn: 1, step: 1 } }
+  const logs = (id: string) => [[context,
+    { ...attempt, data: { turn: 1, step: 1, requestId: parentId, stream } },
+    { type: 'agent/request-error', ignorable: true,
+      data: { turn: 1, step: 1, requestId: parentId, provider: 'test', failure } },
+  ], [{ ...message, data: { ...message.data, requestId: id } }]]
+    .map(rows => rows.map(row => JSON.stringify(row)).join('\n'))
+  const legacy = [[context, attempt], [message]].map(rows => rows.map(row => JSON.stringify(row)).join('\n'))
+  const expected = expectedRequestRecords(legacy)
+  expect(redactSessionSnapshotIds(logs(childId))).toEqual(expected)
+  expect(redactSessionSnapshotIds(logs(parentId))).not.toEqual(expected)
+  expect(expectedRequestRecords(expected)).toEqual(expected)
 })

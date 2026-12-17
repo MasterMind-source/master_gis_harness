@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
-import { createMessage, createUserMessage } from '@deepseek-ai/dsh-llm'
+import { LlmAttemptId, createMessage, createUserMessage } from '@deepseek-ai/dsh-llm'
 import type { TokenUsage } from '@deepseek-ai/dsh-llm'
-import SessionStore from '@deepseek-ai/dsh-session'
-import type { Session, SessionSeq } from '@deepseek-ai/dsh-session'
+import SessionStore, { Session, SessionLogOffset } from '@deepseek-ai/dsh-session'
+import type { SessionSeq } from '@deepseek-ai/dsh-session'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import TokenMeter from '@deepseek-ai/dsh-token-meter'
 import type { ContextPressureProjection, TokenUsageProjection } from '@deepseek-ai/dsh-token-meter/client'
@@ -111,6 +111,31 @@ describe('tokenUsage session projection', () => {
       retry: 1,
     })
     expect(projected(ctx, session)).toEqual(ZERO)
+  })
+
+  it('counts retries independently and replaces only the same request across interleaved settlements', async () => {
+    const { ctx, session } = await harness()
+    const usage = { inputTokens: 12, outputTokens: 5 }
+    const stream = [{ type: 'chunk' as const, time: 1, chunk: { type: 'usage' as const, usage } }]
+    const attempt = (id: string) => session.append('assistant/attempt', { requestId: LlmAttemptId(id), turn: 1, step: 1, stream })
+    attempt('first')
+    attempt('second')
+    const checkpoint = structuredClone(ctx.sessionProjections.checkpoint(session))
+    const cut = session.seq
+    attempt('first')
+    for (const id of ['third', 'third', 'fourth']) {
+      session.append('assistant/message', {
+        turn: id === 'fourth' ? 2 : 1, step: 1, requestId: LlmAttemptId(id), stream, usage,
+        message: createMessage({ role: 'assistant', content: [], source: { kind: 'model', provider: 'mock', model: 'mock' } }),
+      }, { surfaceOp: 'append' })
+    }
+    attempt('third')
+    expect(projected(ctx, session)).toEqual({ ...ZERO, uncachedInputTokens: 48, outputTokens: 20 })
+    const events = session.snapshotEvents()
+    const restored = Session.fromRestore(session.id, events, session.header, SessionLogOffset(0), 'detached')
+    ctx.sessionProjections.hydrate(restored, checkpoint, events.slice(cut), cut)
+    expect(projected(ctx, restored)).toEqual(projected(ctx, session))
+    await ctx.fiber.dispose()
   })
 
   it('does not count a usage chunk and identical final usage twice', async () => {

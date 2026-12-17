@@ -3,10 +3,10 @@
 const UUID_FRAGMENT_RE = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i
 const SHORT_JOB_ID_RE = /-[0-9a-f]{16}$/i
 const LEGACY_TOKEN_RE = /^\{\{(?:sessionId|messageId)\}\}$/
-const CANONICAL_TOKEN_RE = /^\{\{(session|message|approval|workflow|command|rpc|retry|id):([1-9]\d*)\}\}$/
+const CANONICAL_TOKEN_RE = /^\{\{(session|message|approval|workflow|command|rpc|retry|request|id):([1-9]\d*)\}\}$/
 const ID_KEY_RE = /(?:^id$|Id$|Ids$)/
 
-type IdentityKind = 'session' | 'message' | 'approval' | 'workflow' | 'command' | 'rpc' | 'retry' | 'id'
+type IdentityKind = 'session' | 'message' | 'approval' | 'workflow' | 'command' | 'rpc' | 'retry' | 'request' | 'id'
 
 interface ParsedLog {
   readonly records: Record<string, unknown>[]
@@ -107,6 +107,10 @@ export function redactSessionSnapshotIds(logs: readonly string[]): string[] {
       if (record.type === 'feedback/message-put' && isRecord(record.data) && isRecord(record.data.item)) {
         claim(record.data.item.version, 'id')
       }
+      if (isRecord(record.data) && (record.type === 'assistant/message'
+        || record.type === 'assistant/attempt' || record.type === 'agent/request-error')) {
+        claim(record.data.requestId, 'request')
+      }
       collect(record, record.type)
     }
   }
@@ -131,5 +135,44 @@ export function redactSessionSnapshotIds(logs: readonly string[]): string[] {
   return parsed.map((log) => {
     const content = log.records.map(record => JSON.stringify(replace(record))).join('\n')
     return log.trailingNewline ? `${content}\n` : content
+  })
+}
+
+/**
+ * Supply current writer expectations for immutable fixtures recorded before request IDs.
+ * @param logs - normalized expected logs in parent-first order.
+ * @returns expected settlements with distinct request tokens and matching failure diagnostics.
+ */
+export function expectedRequestRecords(logs: readonly string[]): string[] {
+  let ordinal = 0
+  return logs.map((log) => {
+    const { records, trailingNewline } = parseLog(log)
+    let provider: unknown
+    const diagnostics: number[] = []
+    const expected = records.flatMap((record, index) => {
+      if (diagnostics.length && Array.isArray(record.sourceEventSeqs)) {
+        record.sourceEventSeqs = record.sourceEventSeqs.map((seq: unknown) =>
+          typeof seq === 'number' ? seq + diagnostics.filter(after => after < seq).length : seq)
+      }
+      const { type, data } = record
+      if (!isRecord(data)) return [record]
+      if (type === 'request/context') provider = data.provider
+      if (type !== 'assistant/message' && type !== 'assistant/attempt') return [record]
+      const requestId = `{{request:${++ordinal}}}`
+      if (data.requestId !== undefined) return [record]
+      const settlement = { ...record, data: { turn: data.turn, step: data.step, requestId, ...data } }
+      const last: unknown = Array.isArray(data.stream) ? data.stream.at(-1) : undefined
+      const chunk = isRecord(last) ? last.chunk : undefined
+      const reason = isRecord(chunk) && chunk.type === 'finish' ? chunk.reason : undefined
+      if (type !== 'assistant/attempt' || !isRecord(reason)
+        || (reason.kind !== 'error' && reason.kind !== 'aborted')) return [settlement]
+      // The header occupies index zero. The new diagnostic follows this attempt.
+      diagnostics.push(index - 1)
+      return [settlement, {
+        type: 'agent/request-error', ignorable: true,
+        data: { turn: data.turn, step: data.step, requestId, provider, failure: reason.failure },
+      }]
+    })
+    return expected.map(record => JSON.stringify(record)).join('\n') + (trailingNewline ? '\n' : '')
   })
 }

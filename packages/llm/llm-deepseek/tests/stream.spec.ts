@@ -13,7 +13,8 @@ describe('Messages stream', () => {
     const stream = translate(events([start,
       { type: 'content_block_start', index: 0, content_block: { type: 'tool_use', id: 'call', name, input: {} } },
     ]), MODEL, readNames)
-    await expect(stream.next()).rejects.toMatchObject({ code: 'MALFORMED_RESPONSE' })
+    await expect(stream.next()).resolves.toMatchObject({ value: { type: 'usage', usage: { inputTokens: 12 } } })
+    await expect(stream.next()).rejects.toMatchObject({ code: 'UNKNOWN_OR_INACTIVE_TOOL' })
   })
 
   it('streams text already present in the starting block', async () => {
@@ -92,7 +93,7 @@ describe('Messages stream', () => {
     await expect(chunks(translate(events([start,
       { type: 'content_block_start', index: 0, content_block: { type: 'tool_use', id: 'a', name: 'read', input: {} } },
       { type: 'content_block_delta', index: 0, delta: { type: 'input_json_delta', partial_json } },
-      { type: 'content_block_stop', index: 0 }, ...end('tool_use')]), MODEL, readNames))).rejects.toMatchObject({ code: 'MALFORMED_RESPONSE' })
+      { type: 'content_block_stop', index: 0 }, ...end('tool_use')]), MODEL, readNames))).rejects.toMatchObject({ code: partial_json === '{' ? 'MALFORMED_TOOL_ARGS_JSON' : 'MALFORMED_RESPONSE' })
   })
 
   it('refuses unsupported response content, empty responses and premature EOF', async () => {

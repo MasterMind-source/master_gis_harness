@@ -1,6 +1,6 @@
 /** Translate Messages events while preserving block order and cumulative usage. */
 
-import { LlmError, ToolCallId } from '@deepseek-ai/dsh-llm'
+import { LlmError, MALFORMED_TOOL_ARGS_JSON, ToolCallId, UNKNOWN_OR_INACTIVE_TOOL } from '@deepseek-ai/dsh-llm'
 import type { ContentBlock, FinishReason, StreamChunk, TokenUsage } from '@deepseek-ai/dsh-llm'
 import { object, replayState } from './replay.ts'
 import type { ToolNames } from './tool-names.ts'
@@ -110,6 +110,7 @@ export async function* translate(
 ): AsyncGenerator<StreamChunk> {
   const blocks = new Map<number, Block>()
   const usage: TokenUsage = { inputTokens: 0, outputTokens: 0 }
+  let rejectedTool: LlmError | undefined
   let started = false
   let reason: FinishReason | undefined
   for await (const event of events) {
@@ -124,10 +125,19 @@ export async function* translate(
       continue
     }
     if (!started) return malformed('event precedes message_start')
+    // Drain rejected calls for the provider's final counters without emitting unadmitted blocks.
+    if (rejectedTool && event.type !== 'message_delta' && event.type !== 'message_stop') continue
     if (event.type === 'content_block_start') {
       const wireIndex = indexOf(event)
       if (blocks.has(wireIndex) || reason !== undefined) return malformed('block starts after settlement or repeats an index')
-      const block = startBlock(event, blocks.size, names)
+      let block: Block
+      try {
+        block = startBlock(event, blocks.size, names)
+      } catch (error) {
+        if (!(error instanceof LlmError) || error.code !== UNKNOWN_OR_INACTIVE_TOOL) throw error
+        rejectedTool = error
+        continue
+      }
       blocks.set(wireIndex, block)
       yield { type: 'block-start', index: block.index, blockType: block.content.type }
       if (block.content.type === 'text' || block.content.type === 'reasoning') {
@@ -151,6 +161,9 @@ export async function* translate(
       if (delta.stop_reason != null) reason = stopReason(delta.stop_reason)
       if (event.usage !== undefined) updateUsage(usage, event.usage)
     } else {
+      usage.totalTokens = usage.inputTokens + usage.outputTokens + (usage.cacheReadTokens ?? 0) + (usage.cacheWriteTokens ?? 0)
+      yield { type: 'usage', usage }
+      if (rejectedTool && reason?.kind !== 'max-tokens') throw rejectedTool
       if (reason === undefined || [...blocks.values()].some(block => !block.closed)) return malformed('message_stop without settled blocks and stop reason')
       if (blocks.size === 0 && reason.kind === 'stop') throw new LlmError('DeepSeek Messages returned no content', 'EMPTY_RESPONSE')
       // Truncated tool JSON is retained in the stream, then pruned by the shared assembler.
@@ -158,15 +171,19 @@ export async function* translate(
         for (const { content } of blocks.values()) {
           if (content.type !== 'tool-call') continue
           let parsed: unknown
-          try { parsed = JSON.parse(content.arguments) } catch (_invalidProviderToolJson) { return malformed('tool input is invalid JSON') }
+          try { parsed = JSON.parse(content.arguments) } catch (cause) {
+            throw new LlmError('DeepSeek Messages stream: tool input is invalid JSON', MALFORMED_TOOL_ARGS_JSON, { cause })
+          }
           object(parsed)
         }
       }
-      usage.totalTokens = usage.inputTokens + usage.outputTokens + (usage.cacheReadTokens ?? 0) + (usage.cacheWriteTokens ?? 0)
-      yield { type: 'usage', usage }
       yield { type: 'finish', reason, replayState: replayState(model, [...blocks.values()].map(block => block.replay)) }
       return
     }
+  }
+  if (rejectedTool) {
+    yield { type: 'usage', usage }
+    throw rejectedTool
   }
   throw new LlmError('DeepSeek Messages stream ended before message_stop', 'STREAM_CLOSED')
 }

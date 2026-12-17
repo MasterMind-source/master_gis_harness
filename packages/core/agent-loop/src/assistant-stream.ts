@@ -3,7 +3,7 @@
 import {
   AssistantStreamAccumulator,
   BlockAssembler,
-  LlmAttemptId,
+  type LlmAttemptId,
   type AssistantStreamRecord,
   type ContentBlock,
   type FinishReason,
@@ -12,7 +12,7 @@ import {
   type TokenUsage,
 } from '@deepseek-ai/dsh-llm'
 import type { AssistantStreamFrame } from '@deepseek-ai/dsh-agent'
-import type { SessionEventMap, SessionId, SessionSeq } from '@deepseek-ai/dsh-session'
+import type { SessionEventMap, SessionSeq } from '@deepseek-ai/dsh-session'
 
 /** Folds one model attempt into one compact stream plus ordered transient frames. */
 export class AssistantStreamAttempt {
@@ -20,30 +20,24 @@ export class AssistantStreamAttempt {
   private readonly assembler = new BlockAssembler()
   private index = 0
   private terminal = false
-  /** Attempt identity unique within this Agent lifecycle. */
-  readonly attemptId: LlmAttemptId
 
   /** Whether this started attempt has emitted its terminal frame. */
   get ended(): boolean { return this.terminal }
 
   /**
-   * @param sessionId - identity embedded only in the Agent-lifecycle-local attempt id.
-   * @param attempt - attached-Session-local attempt counter.
+   * @param attemptId - request identity shared with durable settlement.
    * @param nextRevision - allocates the next emitted frame revision.
    * @param turn - durable turn owning the request.
    * @param step - durable step owning the request.
    * @param emit - agent-scoped notification publisher.
    */
   constructor(
-    sessionId: SessionId,
-    attempt: number,
+    readonly attemptId: LlmAttemptId,
     private readonly nextRevision: () => number,
     readonly turn: number,
     readonly step: number,
     private readonly emit: (frame: AssistantStreamFrame) => void,
-  ) {
-    this.attemptId = LlmAttemptId(`${sessionId}:${attempt}`)
-  }
+  ) {}
 
   /** Publish the opening marker before the first delivered chunk. */
   start(): void {

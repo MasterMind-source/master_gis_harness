@@ -272,6 +272,8 @@ export const TOOL_ABORTED_BEFORE_DISPATCH = 'ABORTED_BEFORE_DISPATCH'
 
 /** Structured error metadata for a failed tool call (alongside the model-facing text). */
 export interface ToolErrorInfo {
+  /** Cancellation after dispatch leaves external publication unverified. */
+  publicationOutcome?: 'unknown'
   name: string
   code: string
   /** Optional raw user-facing detail; durable projections preserve it but model-facing content does not include it. */

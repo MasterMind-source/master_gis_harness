@@ -10,6 +10,7 @@
  * @module @deepseek-ai/dsh-llm/brand
  */
 
+import { randomUUID } from '@deepseek-ai/dsh-util-crypto'
 import { brandString, type Branded } from '@deepseek-ai/dsh-brand'
 
 /** Stable identity carried by one message across inbox, log, and model-request boundaries. */
@@ -51,15 +52,15 @@ export function ProviderRequestId(id: string): ProviderRequestId {
   return brandString<ProviderRequestId>(id)
 }
 
-/** Identity of one model streaming attempt, unique within one Agent lifecycle. */
+/** Local request identity shared by one stream and its durable settlement. */
 export type LlmAttemptId = Branded<'LlmAttemptId'>
 
 /**
- * Brand one loop-owned streaming attempt identifier.
- * @param id - the opaque Agent-lifecycle-local identifier.
+ * Mint a fresh request ID or brand an existing one.
+ * @param id - the recorded identity, omitted for a new request.
  * @returns the same string with the attempt-id brand.
  */
-export function LlmAttemptId(id: string): LlmAttemptId {
+export function LlmAttemptId(id: string = randomUUID()): LlmAttemptId {
   return brandString<LlmAttemptId>(id)
 }
 

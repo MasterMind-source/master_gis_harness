@@ -168,6 +168,17 @@ export function validateSessionEventData(
   subject: string,
 ): void {
   const data: unknown = event.data
+  if (event.type === 'assistant/message' || event.type === 'assistant/attempt' || event.type === 'agent/request-error') {
+    if (isRecord(data) && (event.type === 'agent/request-error' || data.requestId !== undefined)
+      && (typeof data.requestId !== 'string' || data.requestId.length === 0)) {
+      throw new Error(`${subject} requires a nonempty requestId`)
+    }
+  }
+  if (event.type === 'turn/end' && isRecord(data) && data.recoveredTurn !== undefined
+    && (!isRecord(data.reason) || data.reason.kind !== 'completed' || typeof data.turn !== 'number'
+      || data.recoveredTurn !== data.turn - 1 || data.turn < 2)) {
+    throw new Error(`${subject} recovery requires a completed turn following the referenced turn`)
+  }
   if (SURFACE_EVENT_TYPES.has(event.type) && isRecord(data)) {
     const message = event.type === 'user/message' ? data : data['message']
     if (isRecord(message)) {

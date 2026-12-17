@@ -1528,7 +1528,7 @@ describe('ToolRuntime', () => {
     await expect(pending).resolves.toMatchObject({
       content: [{ type: 'text', text: 'Error: tool call aborted' }],
       isError: true,
-      error: { info: { name: 'AbortError', code: TOOL_ABORTED } },
+      error: { info: { name: 'AbortError', code: TOOL_ABORTED, publicationOutcome: 'unknown' } },
       additionalContexts: [
         { source: { kind: 'child' } },
         { source: { kind: 'post' } },

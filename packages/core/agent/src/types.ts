@@ -73,6 +73,8 @@ export interface TurnBoundaryProjection {
   readonly lastStepBoundary: { readonly kind: 'start' | 'end'; readonly seq: SessionSeq } | null
   /** Turn number of the latest `turn/start`; 0 before the first turn. */
   readonly lastTurn: number
+  /** Last closed turn eligible for explicit recovery, cleared on the next start. */
+  readonly truncatedTurn?: number | undefined
 }
 
 /** Complete provider, model, and optional reasoning effort chosen for one Session's model steps. */

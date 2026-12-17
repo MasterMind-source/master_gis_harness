@@ -519,6 +519,8 @@ type ToolExecutionResult = ToolExecutionSuccess | ToolExecutionFailure
 ```ts type-equiv
 /** Structured error metadata for a failed tool call (alongside the model-facing text). */
 interface ToolErrorInfo {
+  /** Cancellation after dispatch leaves external publication unverified. */
+  publicationOutcome?: 'unknown'
   name: string
   code: string
   /** Optional raw user-facing detail; durable projections preserve it but model-facing content does not include it. */
@@ -796,7 +798,7 @@ Source: [`packages/core/tools/src/events.ts`](../../packages/core/tools/src/even
 
 #### `tools/post-execute` — waterfall
 
-Accept, replace, enrich, or block a normalized dispatch result. `next()` accepts it unchanged; thrown tools still reach this waterfall as errors. Async listeners must observe `exec.signal`; after they settle, caller cancellation replaces only a successful accepted outcome with the code selected by whether the tool body was invoked. Scope-filtered dispatch (`@deepseek-ai/dsh-scope`): agent-scoped listeners receive only that agent's calls.
+Accept, replace, enrich, or block a normalized dispatch result. `next()` accepts it unchanged; thrown tools still reach this waterfall as errors. Async listeners must observe `exec.signal`; after they settle, caller cancellation replaces only a successful accepted outcome with the code selected by whether the tool body was invoked. After invocation, cancellation marks error.info.publicationOutcome as unknown, including on tools/result when cancellation arrives during post-execute. Scope-filtered dispatch (`@deepseek-ai/dsh-scope`): agent-scoped listeners receive only that agent's calls.
 
 ```ts cordis-catalog
 /**
@@ -804,7 +806,9 @@ Accept, replace, enrich, or block a normalized dispatch result. `next()` accepts
  * accepts it unchanged; thrown tools still reach this waterfall as errors. Async
  * listeners must observe `exec.signal`; after they settle, caller
  * cancellation replaces only a successful accepted outcome with the code
- * selected by whether the tool body was invoked.
+ * selected by whether the tool body was invoked. After invocation, cancellation
+ * marks error.info.publicationOutcome as unknown, including on tools/result
+ * when cancellation arrives during post-execute.
  * Scope-filtered dispatch (`@deepseek-ai/dsh-scope`): agent-scoped listeners receive only that agent's calls.
  * @param exec - the call that just ran (name, parsed arguments, caller agent).
  * @param result - the dispatch outcome a listener may accept, replace, or block.

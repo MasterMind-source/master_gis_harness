@@ -55,6 +55,8 @@ const projectionSchema = z.object({
  */
 const tokenUsageStateSchema = z.object({
   totals: projectionSchema,
+  // One entry per billed request survives checkpoints and non-adjacent duplicates.
+  requests: z.record(z.string(), z.object({ buckets: projectionSchema, final: z.boolean() })),
   last: z.object({
     turn: z.number().int().nonnegative(),
     step: z.number().int().nonnegative(),
@@ -104,15 +106,14 @@ export type ContextPressureState = z.infer<typeof contextPressureStateSchema>
 /**
  * Token-meter's session projection unit.
  *
- * Each v2 Assistant settlement contributes the last usage sample embedded in
- * its stream. `llm/retry-started` closes the replacement slot so the retried
- * attempt adds to the total.
+ * A final message supersedes the same request's stream counters. Sessions
+ * predating request IDs retain the step and retry-marker replacement rule.
  */
 export const tokenUsageProjectionDefinition = {
   key: 'tokenUsage',
-  stateVersion: 2,
+  stateVersion: 3,
   stateSchema: tokenUsageStateSchema,
-  init: () => ({ totals: zeroBuckets(), last: null }),
+  init: () => ({ totals: zeroBuckets(), requests: {}, last: null }),
   apply: (state, event) => {
     if (event.type === 'llm/retry-started') {
       return state.last?.turn === event.data.turn && state.last.step === event.data.step
@@ -124,10 +125,19 @@ export const tokenUsageProjectionDefinition = {
     }
     const sample = usageOf(event)
     if (sample === undefined) return state
-    const { turn, step } = event.data
-    const usage: TokenUsage = sample
-
-    const buckets = bucketsFrom(usage)
+    const { turn, step, requestId } = event.data
+    const buckets = bucketsFrom(sample)
+    if (requestId !== undefined) {
+      const key = `request:${requestId}`
+      const previous = state.requests[key]
+      const final = event.type === 'assistant/message'
+      if (previous?.final || (previous && !final && bucketsEqual(previous.buckets, buckets))) return state
+      return {
+        totals: addReplacing(state.totals, previous?.buckets, buckets),
+        requests: { ...state.requests, [key]: { buckets, final } },
+        last: null,
+      }
+    }
     const previous = state.last !== null
       && state.last.turn === turn
       && state.last.step === step
@@ -136,6 +146,7 @@ export const tokenUsageProjectionDefinition = {
     if (previous !== undefined && bucketsEqual(previous, buckets)) return state
 
     return {
+      ...state,
       totals: addReplacing(state.totals, previous, buckets),
       last: { turn, step, buckets },
     }

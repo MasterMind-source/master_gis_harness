@@ -15,12 +15,13 @@ const turnBoundaryProjectionSchema: zod.ZodType<TurnBoundaryProjection> = zod.ob
     seq: sessionSeqSchema,
   }).nullable(),
   lastTurn: zod.number().int().nonnegative(),
+  truncatedTurn: zod.number().int().positive().optional(),
 })
 
 /** Host projection of agent turn and step boundaries. */
 export const turnBoundaryProjectionDefinition = {
   key: 'turnBoundary',
-  stateVersion: 2,
+  stateVersion: 3,
   stateSchema: turnBoundaryProjectionSchema,
   init: () => ({
     openTurnStartSeq: null,
@@ -30,16 +31,19 @@ export const turnBoundaryProjectionDefinition = {
   }),
   apply: (state, event) => {
     switch (event.type) {
-      case 'turn/start':
+      case 'turn/start': {
+        const { truncatedTurn: _previous, ...rest } = state
         return {
-          ...state,
+          ...rest,
           openTurnStartSeq: event.seq,
           lastTurn: event.data.turn,
         }
+      }
       case 'turn/end':
         return {
           ...state,
           openTurnStartSeq: null,
+          ...event.data.reason.kind === 'max-tokens' ? { truncatedTurn: event.data.turn } : {},
         }
       case 'step/start':
         return {

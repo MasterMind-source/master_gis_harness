@@ -86,7 +86,7 @@ Messages 以内容块发送文本、思考、工具调用和工具结果，以 `
 
 适配器自动为工具声明、历史记录和 Files 重试使用一致的协议名称。匹配 `^[A-Za-z0-9_-]{1,64}$` 且不以 `dshx_` 开头的名称原样保留。其余名称由该前缀、最多 26 个 ASCII 提示字符、下划线和完整原名的 SHA-256 摘要前 32 位十六进制数字组成。64 字符上限是本地兼容策略。pi-ai 的 `toolNameEncoding` 设置不适用于此适配器。
 
-声明重复或名称冲突会在上传前触发 `INVALID_REQUEST`。初始仅启用未延迟加载的工具，再按投影后的 developer 消息顺序添加或移除工具。响应中的工具名未知或未启用时，适配器在工具块开始前以 `MALFORMED_RESPONSE` 拒绝调用。流式片段和 Session 历史保留工具原名和原始调用 ID。
+声明重复或名称冲突会在上传前触发 `INVALID_REQUEST`。初始仅启用未延迟加载的工具，再按 developer 消息顺序添加或移除。工具名未知或未启用时返回 `UNKNOWN_OR_INACTIVE_TOOL`，不发出调用。参数 JSON 语法错误时返回 `MALFORMED_TOOL_ARGS_JSON`。两者均保留已报告用量。截断时丢弃全部调用。每个 Messages POST 请求均携带 `x-deepseek-harness-request-id`。
 
 ### 账号凭据
 

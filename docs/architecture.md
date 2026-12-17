@@ -98,6 +98,7 @@ turn/start
        assistant/message | assistant/attempt -> agent/assistant-stream end
      tool/call* -> tools/pre-execute -> tools/execute -> tools/post-execute -> tool/result*
      step/end
+     max-tokens -> turn/end (explicit recovery starts a new turn)
      tools owe another request, or next-step input arrived -> claim -> next step
   -> agent/turn-stopping
 turn/end

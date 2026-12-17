@@ -21,7 +21,10 @@ import type {
 import { AgentModel, agentEvents, assembleContextFor } from '@deepseek-ai/dsh-agent'
 import type { GenerateOptions, LlmCallConfig, Message, PreparedLlmCall } from '@deepseek-ai/dsh-llm'
 import {
+  LlmAttemptId,
   LlmError,
+  MALFORMED_TOOL_ARGS_JSON,
+  UNKNOWN_OR_INACTIVE_TOOL,
   createAssistantMessage,
   createDeveloperMessage,
   errorChain,
@@ -131,7 +134,6 @@ export class ReactLoopAgent implements Agent {
   private readonly runtimeContext: RuntimeContextProjection
   /** Process-local revision of assistant frames for this attached Session. */
   private assistantStreamRevision = 0
-  private assistantAttemptCounter = 0
   private readonly systemPrompt: SystemPromptProjection
   /** Identities fully frozen by this loop; weak references do not retain replaced history. */
   private readonly frozenMessages = new WeakSet<Message>()
@@ -333,6 +335,8 @@ export class ReactLoopAgent implements Agent {
     const phase = this.phase
     const { signal } = phase.abort
     signal.throwIfAborted()
+    const { truncatedTurn } = this.loopCtx.agents.turnBoundaryOf(this.session)
+    let recoveredTurn: number | undefined
     const turn = phase.turn + 1
     try {
       this.session.append('turn/start', { turn })
@@ -360,19 +364,25 @@ export class ReactLoopAgent implements Agent {
             return false
           }
           signal.throwIfAborted()
+          if (step === 1 && truncatedTurn === turn - 1 && decision.messages.some(message =>
+            message.source.kind === 'user' && message.source.recoverTurn === truncatedTurn
+            && message.content.some(block => block.type === 'text' && block.text.trim().length > 0))) {
+            recoveredTurn = truncatedTurn
+          }
           this.session.append('step/start', { turn, step })
           phase.step = step
           const toolRecovery = new ToolCallRecovery()
           const stopRecovery = this.ctx.on('session/event', (session, event) => {
-            if (session === this.session) toolRecovery.observe(event)
+            if (session !== this.session) return
+            if (event.type === 'agent/request-error' || (event.type === 'tool/result' && event.data.message.isError)) {
+              recoveredTurn = undefined
+            }
+            toolRecovery.observe(event)
           })
           try {
-            // max-tokens is sticky: once any step hits the ceiling, later steps
-            // that complete normally must not downgrade the turn outcome.
-            const stepEnd = await this.step(decision)
-            // max-tokens stays sticky: a later completed step must not
-            // downgrade the turn outcome.
-            if (turnEnds === null || turnEnds.kind !== 'max-tokens') turnEnds = stepEnd
+            turnEnds = await this.step(decision)
+            // A truncation closes this turn before any continuation can claim another step.
+            if (turnEnds?.kind === 'max-tokens') break
           } catch (error: unknown) {
             try {
               for (const event of toolRecovery.results()) {
@@ -420,8 +430,12 @@ export class ReactLoopAgent implements Agent {
       this.throwError(error)
     } finally {
       try {
-        // oxlint-disable-next-line typescript/no-non-null-assertion -- every exit assigns a turn ending
-        this.session.append('turn/end', { turn, reason: turnEnds! })
+        this.session.append('turn/end', {
+          turn,
+          // oxlint-disable-next-line typescript/no-non-null-assertion -- every exit assigns a turn ending
+          reason: turnEnds!,
+          ...turnEnds?.kind === 'completed' && recoveredTurn !== undefined ? { recoveredTurn } : {},
+        })
       } catch (error: unknown) {
         this.throwError(error)
       }
@@ -442,6 +456,7 @@ export class ReactLoopAgent implements Agent {
 
     const { assembly } = decision
     const renderedPrompt = renderPrompt(assembly)
+    let toolRetries = 0
     let firstAttempt = true
     while (true) {
       const { config, preparedCall } = await this.prepareRequest(turn, step, decision.selection, signal)
@@ -478,10 +493,12 @@ export class ReactLoopAgent implements Agent {
         this.session.append('user/message', context, { surfaceOp: 'append' })
       }
       firstAttempt = false
-      const request = this.buildRequest(config, preparedCall, decision.toolSet, assembly.tools, { turn, step }, startsRequestSeries, signal)
+      const requestId = LlmAttemptId()
+      const request = this.buildRequest(
+        config, preparedCall, decision.toolSet, assembly.tools, { turn, step }, startsRequestSeries, signal, requestId,
+      )
       const live = new AssistantStreamAttempt(
-        this.session.id,
-        ++this.assistantAttemptCounter,
+        requestId,
         () => ++this.assistantStreamRevision,
         turn,
         step,
@@ -507,6 +524,7 @@ export class ReactLoopAgent implements Agent {
               live.settle('assistant/message', () => this.session.append('assistant/message', {
                 turn,
                 step,
+                requestId,
                 message: createAssistantMessage({
                   content,
                   source: {
@@ -522,13 +540,13 @@ export class ReactLoopAgent implements Agent {
             } else {
               live.settle(
                 'assistant/attempt',
-                () => this.session.append('assistant/attempt', { turn, step, stream: live.stream }).seq,
+                () => this.session.append('assistant/attempt', { turn, step, requestId, stream: live.stream }).seq,
               )
             }
           } else {
             live.settle(
               'assistant/attempt',
-              () => this.session.append('assistant/attempt', { turn, step, stream: live.stream }).seq,
+              () => this.session.append('assistant/attempt', { turn, step, requestId, stream: live.stream }).seq,
             )
           }
         } catch (settlementError: unknown) {
@@ -545,23 +563,25 @@ export class ReactLoopAgent implements Agent {
         if (finish.kind === 'error' || finish.kind === 'aborted') {
           live.settle(
             'assistant/attempt',
-            () => this.session.append('assistant/attempt', { turn, step, stream: live.stream }).seq,
+            () => this.session.append('assistant/attempt', { turn, step, requestId, stream: live.stream }).seq,
           )
+          const diagnostic = { turn, step, requestId, provider: request.provider, failure: finish.failure }
+          this.session.append('agent/request-error', diagnostic)
+          const toolFailure = finish.kind === 'error' && (finish.failure.code === MALFORMED_TOOL_ARGS_JSON
+            || finish.failure.code === UNKNOWN_OR_INACTIVE_TOOL)
           const action = await this.dispatch.waterfall(
             'agent/request-error', {
-              turn,
-              step,
-              provider: request.provider,
-              failure: finish.failure,
-              retryPolicy: preparedCall?.retryPolicy,
+              ...diagnostic,
+              retryPolicy: toolFailure ? undefined : preparedCall?.retryPolicy,
               signal,
             },
             () => Promise.resolve<RequestErrorAction>(undefined),
           )
           signal.throwIfAborted()
-          if (action?.kind !== 'retry') {
+          if (toolFailure ? toolRetries >= 2 : action?.kind !== 'retry') {
             throw new LlmError(finish.failure.message, finish.failure.code, finish.failure)
           }
+          if (toolFailure) toolRetries++
           continue
         }
 
@@ -578,6 +598,7 @@ export class ReactLoopAgent implements Agent {
           () => this.session.append('assistant/message', {
             turn,
             step,
+            requestId,
             message,
             ...live.usage === undefined ? {} : { usage: live.usage },
             stream: live.stream,
@@ -663,6 +684,7 @@ export class ReactLoopAgent implements Agent {
     position: { turn: number; step: number },
     startsRequestSeries: boolean,
     signal: AbortSignal,
+    requestId: LlmAttemptId,
   ): GenerateOptions {
     const { session } = this
     const surfaceGeneration = session.surface.contentGeneration
@@ -762,6 +784,7 @@ export class ReactLoopAgent implements Agent {
     const history = session.toolHistory()
     const request = markAgentLoopRequest(Object.freeze({
       ...header.config,
+      requestId,
       messages: boundaryMessages,
       toolHistory: exposure ? deepFreeze({ ...history, tools: compact(history.tools) }) : history,
       ...header.tools !== undefined ? { tools: exposure ? deepFreeze(compact(header.tools)) : header.tools } : {},

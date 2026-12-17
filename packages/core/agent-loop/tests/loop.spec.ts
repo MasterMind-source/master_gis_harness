@@ -17,7 +17,6 @@ import { MockAdapter, maxTokensResponse, textResponse, toolCallResponse } from '
 declare module '@deepseek-ai/dsh-llm' {
   interface MessageSourceMap {
     'loop-test': { kind: 'loop-test' } & ContextFormed
-    'max-tokens-test': { kind: 'max-tokens-test' } & ContextFormed
     'test': { kind: 'test' } & ContextFormed
     'test-compaction': { kind: 'test-compaction' } & ContextFormed
     'test-context': { kind: 'test-context' } & ContextFormed
@@ -1446,57 +1445,38 @@ describe('agent loop', () => {
     expect(turnEnd!.data.reason).toEqual({ kind: 'max-tokens' })
   })
 
-  it('a max-tokens step earlier in a turn still surfaces as max-tokens after a later completed step', async () => {
-    // Step 1 is cut off (max-tokens, no tool calls → would stop by default), so continuation
-    // must be FORCED to reach step 2 which finishes normally (stop).
-    const adapter = new MockAdapter([
-      maxTokensResponse('first half'),
-      textResponse('second half'),
-    ])
+  it('closes a truncation before any turn-stopping continuation can run', async () => {
+    const adapter = new MockAdapter([maxTokensResponse('first half')])
     const ctx = await harness(adapter)
-    const agent = await ctx.agentLoop.create(SessionId('a1'), { provider: 'mock', model: 'mock' })
-
-    let steps = 0
-    ctx.on('session/event', (_session, event) => { if (event.type === 'step/end') steps++ })
-    // Force exactly one continuation (step 1 → step 2), then defer to default
-    // (step 2 is a plain stop with no tool calls → stops).
-    ctx.on('agent/turn-stopping', ({ agent: subject }) => {
-      if (steps < 2) {
-        subject.steer(createUserMessage({ content: [{ type: 'text', text: 'continue after truncation' }], source: { kind: 'max-tokens-test' } }))
-      }
-    })
-
-    const reasons: TurnEndReason[] = []
-    ctx.on('session/event', (_s, event) => { if (event.type === 'turn/end') reasons.push(event.data.reason) })
-
+    const agent = await ctx.agentLoop.create(SessionId('truncated'), { provider: 'mock', model: 'mock' })
+    const stopping = vi.fn()
+    ctx.on('agent/turn-stopping', stopping)
     send(agent, 'go')
-    await waitForIdle(ctx, agent)
-
-    expect(steps).toBe(2)
-    expect(adapter.requests).toHaveLength(2)
-    expect(adapter.requests[1]!.messages.slice(1)).toEqual([
-      {
-        id: expect.any(String) as unknown,
-        role: 'user',
-        content: [{ type: 'text', text: 'go' }],
-        source: { kind: 'user' },
-      },
-      {
-        id: expect.any(String) as unknown,
-        role: 'assistant',
-        content: [{ type: 'text', text: 'first half' }],
-        source: { kind: 'model', provider: 'mock', model: 'mock' },
-      },
-      {
-        id: expect.any(String) as unknown,
-        role: 'user',
-        content: [{ type: 'text', text: 'continue after truncation' }],
-        source: { kind: 'max-tokens-test' },
-      },
+    await agent.whenIdle()
+    expect(stopping).not.toHaveBeenCalled()
+    expect(agent.session.snapshotEvents().slice(-2)).toMatchObject([
+      { type: 'step/end' }, { type: 'turn/end', data: { reason: { kind: 'max-tokens' } } },
     ])
-    // A max-token step is sticky: the later completed step must not
-    // downgrade the turn outcome.
-    expect(reasons).toEqual([{ kind: 'max-tokens' }])
+  })
+
+  it.each(['max-tokens', 'error', 'ordinary', 'empty', 'wrong turn', 'retried'])('omits a recovery marker for %s', async (mode) => {
+    const adapter = new MockAdapter([maxTokensResponse('first half'),
+      ...mode === 'retried' ? [() => { throw new LlmError('retry', 'UNKNOWN_OR_INACTIVE_TOOL') }] : [],
+      mode === 'max-tokens' ? maxTokensResponse('cut again') : mode === 'error'
+        ? () => { throw new LlmError('failed', 'MALFORMED_RESPONSE') } : textResponse('other')])
+    const ctx = await harness(adapter)
+    const agent = await ctx.agentLoop.create(SessionId('incomplete'), { provider: 'mock', model: 'mock' })
+    send(agent, 'first')
+    await agent.whenIdle()
+    agent.followup(createUserMessage({
+      source: mode === 'ordinary' ? { kind: 'user' } : { kind: 'user', recoverTurn: mode === 'wrong turn' ? 3 : 1 },
+      content: [{ type: 'text', text: mode === 'empty' ? ' ' : 'regenerate' }],
+    }))
+    await agent.whenIdle()
+    const ends = agent.session.snapshotEvents().filter(event => event.type === 'turn/end')
+    expect(ends.map(event => event.data.reason.kind)).toEqual(['max-tokens',
+      mode === 'max-tokens' || mode === 'error' ? mode : 'completed'])
+    expect(ends[1]?.data).not.toHaveProperty('recoveredTurn')
   })
 
   it('a completed step after no max-tokens keeps the turn completed (max-tokens does not leak across turns)', async () => {

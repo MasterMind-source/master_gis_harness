@@ -30,7 +30,7 @@ import {
   writesCurrentSessionFixtures,
   type SnapshotSessionFormatManifest,
 } from './manifest.ts'
-import { redactSessionSnapshotIds } from './identity.ts'
+import { expectedRequestRecords, redactSessionSnapshotIds } from './identity.ts'
 import { captureExpectedWorkspaceSnapshot } from './workspace.ts'
 import {
   assertSessionFixtureVersion,
@@ -1477,7 +1477,7 @@ export function defineAcpSnapshotSuite(options: SnapshotSuiteOptions): void {
             cwd: (fixtureContexts[0] as NormalizeContext).cwd,
           }
           const actualSnapshots = normalizeSessionSnapshots(harvested, ctx, { nativeWriterOutput: true })
-          const expectedSnapshots = normalizeSessionSnapshots(fixtures, fixtureCtx, { nativeWriterOutput: true })
+          const expectedSnapshots = expectedRequestRecords(normalizeSessionSnapshots(fixtures, fixtureCtx, { nativeWriterOutput: true }))
           for (const [index, actual] of actualSnapshots.entries()) {
             expect(actual, `${fixtureFiles[index]} mismatch`).toEqual(expectedSnapshots[index])
           }

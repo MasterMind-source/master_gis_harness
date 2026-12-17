@@ -18,6 +18,7 @@
  */
 
 export {
+  expectedRequestRecords,
   redactSessionSnapshotIds,
 } from './identity.ts'
 export {

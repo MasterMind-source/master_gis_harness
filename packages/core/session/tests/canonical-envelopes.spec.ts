@@ -80,6 +80,18 @@ const invalidData = [
 ]
 
 describe('canonical event payload acceptance', () => {
+  it('rejects empty request identities and inconsistent recovery outcomes on restore', () => {
+    const envelope = { seq: SessionSeq(0), time: 1 }
+    for (const type of ['assistant/attempt', 'assistant/message', 'agent/request-error']) {
+      const event = { ...envelope, type, data: { requestId: '' } } as SessionEvent
+      expect(() => adoptSessionEvent(event)).toThrow('nonempty requestId')
+    }
+    for (const [turn, kind] of [[3, 'completed'], [2, 'max-tokens']] as const) {
+      const event = { ...envelope, type: 'turn/end', data: { turn, reason: { kind }, recoveredTurn: 1 } } as const
+      expect(() => adoptSessionEvent(event)).toThrow('recovery requires')
+    }
+  })
+
   it('restores system prompts only with system-prompt producer attribution', () => {
     const message = createSystemMessage('prompt')
     const event: SessionEvent<'system/message'> = {

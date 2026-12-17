@@ -83,7 +83,11 @@ type Message = MessageRoleMap[keyof MessageRoleMap]
  * producer's kind, and consumers fall through unknown kinds.
  */
 interface MessageSourceMap {
-  user: { kind: 'user' }
+  user: {
+    kind: 'user'
+    /** An explicit instruction to regenerate work from this truncated turn. */
+    recoverTurn?: number
+  }
   model: ModelMessageSource
   tool: ToolMessageSource
   'system-prompt': SystemPromptMessageSource
@@ -663,6 +667,8 @@ type LlmRequestPurpose = Extract<keyof LlmRequestPurposeMap, string>
  * @typeParam Purpose - declared purpose keys for callers; forwarding adapters may accept `string`.
  */
 interface GenerateOptions<Purpose extends string = LlmRequestPurpose> {
+  /** Local identity of this dispatch, independent of provider diagnostic IDs. */
+  readonly requestId?: LlmAttemptId
   /** Registered provider route selecting the adapter instance. */
   provider: string
   model: string

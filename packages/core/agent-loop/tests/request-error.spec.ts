@@ -32,6 +32,43 @@ function fail(message: string, code: string): () => never {
 }
 
 describe('agent/request-error', () => {
+  it.each([
+    ['MALFORMED_TOOL_ARGS_JSON', 'MALFORMED_TOOL_ARGS_JSON', 'MALFORMED_TOOL_ARGS_JSON'],
+    ['UNKNOWN_OR_INACTIVE_TOOL', 'MALFORMED_TOOL_ARGS_JSON', 'UNKNOWN_OR_INACTIVE_TOOL'],
+  ])('stops after three failed requests starting with %s even under retry middleware', async (...codes) => {
+    const adapter = new MockAdapter([...codes.map(code => fail('bad tool', code)), textResponse('unused')])
+    const ctx = await harness(adapter)
+    const agent = await ctx.agentLoop.create(SessionId('cap'), { provider: 'mock', model: 'mock' })
+    const live: string[] = []
+    ctx.on('agent/request-error', async ({ requestId }) => {
+      live.push(requestId)
+      return { kind: 'retry' }
+    })
+    agent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: 'go' }] }))
+    await agent.whenIdle()
+    const events = agent.session.snapshotEvents()
+    const ids = adapter.requests.map(request => request.requestId)
+    expect(ids).toHaveLength(3)
+    expect(new Set(ids).size).toBe(3)
+    expect(live).toEqual(ids)
+    expect(events.filter(e => e.type === 'assistant/attempt').map(e => e.data.requestId)).toEqual(ids)
+    expect(events.filter(e => e.type === 'agent/request-error').map(e => e.data.failure.code)).toEqual(codes)
+    expect(events.some(e => e.type === 'tool/call' || e.type === 'tool/result' || e.type === 'assistant/message')).toBe(false)
+    expect(events.at(-1)).toMatchObject({ type: 'turn/end', data: { reason: { kind: 'error', error: { code: codes[2] } } } })
+    await ctx.fiber.dispose()
+  })
+
+  it('leaves other malformed responses terminal', async () => {
+    const adapter = new MockAdapter([fail('malformed', 'MALFORMED_RESPONSE'), textResponse('unused')])
+    const ctx = await harness(adapter)
+    const agent = await ctx.agentLoop.create(SessionId('generic'), { provider: 'mock', model: 'mock' })
+    agent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: 'go' }] }))
+    await agent.whenIdle()
+    expect(adapter.requests).toHaveLength(1)
+    expect(agent.session.snapshotEvents().at(-1)).toMatchObject({ data: { reason: { kind: 'error' } } })
+    await ctx.fiber.dispose()
+  })
+
   it('does not offer middleware failures to request recovery', async () => {
     const adapter = new MockAdapter([textResponse('unused')])
     const ctx = await harness(adapter)

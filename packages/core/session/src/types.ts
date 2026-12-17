@@ -4,6 +4,7 @@ import type {
   DeveloperMessage,
   AssistantStreamRecord,
   ToolCallId,
+  LlmAttemptId,
   LlmCallConfig,
   LlmCallConfigAdapterDefaults,
   LlmFailure,
@@ -300,7 +301,12 @@ export interface SessionEventMap {
    * `whenIdle()` flush themselves. Success commits the turn; rejection is
    * reported live and does not prevent later work.
    */
-  'turn/end': { turn: number; reason: TurnEndReason }
+  'turn/end': {
+    turn: number
+    reason: TurnEndReason
+    /** Present only on a completed turn explicitly recovering the preceding truncation. */
+    recoveredTurn?: number
+  }
   /** Opens step `step` of turn `turn` — one model call plus the tool executions it requested. */
   'step/start': { turn: number; step: number }
   /** Closes step `step` of turn `turn`. */
@@ -347,6 +353,7 @@ export interface SessionEventMap {
    * boundaries. An aborted turn with no such event streamed no visible content.
    */
   'assistant/message': {
+    requestId?: LlmAttemptId
     turn: number
     step: number
     message: AssistantMessage
@@ -360,7 +367,9 @@ export interface SessionEventMap {
    * preserves a failed, retried, cancelled, or stream-error attempt that
    * reached settlement without fabricating model-visible history.
    */
-  'assistant/attempt': { turn: number; step: number; stream: AssistantStreamRecord[] }
+  'assistant/attempt': { turn: number; step: number; requestId?: LlmAttemptId; stream: AssistantStreamRecord[] }
+  /** Diagnostic copy of the live request failure before any retry decision. */
+  'agent/request-error': { turn: number; step: number; requestId: LlmAttemptId; provider: string; failure: LlmFailure }
   /**
    * The model requested one tool invocation: `name` with the raw `arguments`
    * JSON string exactly as the model produced it (unparsed). `callId` pairs the
@@ -388,7 +397,7 @@ export interface SessionEventMap {
      * Optional failure identity and raw user-facing reason, outside model content;
      * allowed only when the message has `isError: true`.
      */
-    error?: { name: string; code: string; reason?: string }
+    error?: { name: string; code: string; reason?: string; publicationOutcome?: 'unknown' }
     meta?: JsonValue
   }
   /**

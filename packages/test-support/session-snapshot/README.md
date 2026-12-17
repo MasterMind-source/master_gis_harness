@@ -123,7 +123,7 @@ The shared core owns manifests, generation-qualified role selection, workspace s
 | [`src/harness.ts`](src/harness.ts) | Scripted scenario driver and session-log harvest |
 | [`src/manifest.ts`](src/manifest.ts) | Closed `snapshot.yml` schema, collection, and ownership rules |
 | [`src/session-files.ts`](src/session-files.ts) | Canonical parent/child generation grammar, header agreement, and highest-role selection |
-| [`src/identity.ts`](src/identity.ts) | Typed first-seen identity tokenization across parent and child logs |
+| [`src/identity.ts`](src/identity.ts) | Typed identity tokens and expected request IDs for older parent and child logs |
 | [`src/normalize.ts`](src/normalize.ts) | Pure normalizers and scrubbing helpers |
 | [`src/workspace.ts`](src/workspace.ts) | Scenario workspace setup and complete expected-state comparison |
 | [`src/suite.ts`](src/suite.ts) | Scenario-table suite factory, fixture guards, record/refresh write-back |

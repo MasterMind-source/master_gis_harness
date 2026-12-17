@@ -190,6 +190,13 @@ export function deriveTurnTokenUsage(events: readonly SessionEvent[]): TurnToken
     return true
   }
 
+  const requests = new Map<string, SessionEvent>()
+  for (const event of events) {
+    if (event.type !== 'assistant/attempt' && event.type !== 'assistant/message') continue
+    const id = event.data.requestId
+    if (id !== undefined && requests.get(id)?.type !== 'assistant/message') requests.set(id, event)
+  }
+
   for (const event of events) {
     if (invalid) break
     if (event.type === 'turn/start') {
@@ -222,6 +229,14 @@ export function deriveTurnTokenUsage(events: readonly SessionEvent[]): TurnToken
         || !sameAttempt(state, event.data.turn, event.data.step)) invalid = true
       else state = { kind: 'open', turn, step: event.data.step }
       continue
+    }
+    if ((event.type === 'assistant/attempt' || event.type === 'assistant/message') && event.data.requestId !== undefined) {
+      if (requests.get(event.data.requestId) !== event) continue
+      requests.delete(event.data.requestId)
+      // Built-in tool recovery can start a new attempt without an optional backoff plugin.
+      if (state.kind === 'finishClosed' && sameAttempt(state, event.data.turn, event.data.step)) {
+        state = { kind: 'open', turn, step: event.data.step }
+      }
     }
     if (event.type === 'assistant/attempt') {
       if (event.data.turn !== turn

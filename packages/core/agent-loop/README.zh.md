@@ -127,7 +127,9 @@ loop 在发布工厂前等待必需的注册完成。它对模型选择和 inbox
 
 `turn/end` 声明的类型是 `TurnEndCancelCause`；取消时，循环在其中记录一份新的 `AgentCancelCause`，保留调用方的 `kind` 和 hook 的 `reason` 文本。实时 `AbortSignal.reason` 仍是调用方的那个对象，传输层可能向其添加属性——Node 的 fetch 会给它赋一个 `stack`——因此这份拷贝既让该调用栈不进入日志，也让结束事件保持可追加。
 
-最终适配器选择、分发与迭代失败以终止结束的形式到达并进入 `agent/request-error`；处理该失败的监听器返回 `{ kind: 'retry' }` 且不调用 `next()`，未被处理的失败则是终态。Middleware、结果处理、工具及其他扩展失败仍会抛出并直接关闭轮次——插件失败结束的是轮次，不是循环。取消后未分发的模型工具调用会收到合成的 `tool/call` 加 `ABORTED_BEFORE_DISPATCH` 结果对。
+循环先将提供方返回的每次失败记为 `assistant/attempt` 和 `agent/request-error`，再调用实时恢复钩子。`MALFORMED_TOOL_ARGS_JSON` 与 `UNKNOWN_OR_INACTIVE_TOOL` 在每一步共用两次重试机会。其他失败需要监听器返回 `{ kind: 'retry' }` 才能重试。中间件和工具管线抛出的异常直接结束本轮。
+
+遇到 `max-tokens` 时，循环在续跑钩子之前结束步骤和轮次。若要重新生成，请在截断的第 `n` 轮之后立即用 `agent.followup()` 发送来源为 `{ kind: 'user', recoverTurn: n }` 的非空白文本消息。只有正常完成且没有请求或工具失败的新轮次才在自己的 `turn/end` 上记录 `recoveredTurn: n`。原轮结果和流保持不变。
 
 关闭失败步骤之前，驱动器为每个尚无结果的 assistant 工具调用记录错误结果。已有 `tool/call` 记录但尚无已提交结果的调用获得 `TOOL_OUTCOME_UNKNOWN`；没有调用记录的请求获得 `TOOL_NOT_STARTED`。已提交的结果保持完整，已启动的派发先结算再恢复，轮次保留原始失败。这些结果让后续请求使用配对完整的工具历史，而不自动重试结果不明的操作。
 

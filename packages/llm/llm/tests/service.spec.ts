@@ -1119,7 +1119,7 @@ describe('LlmRuntime', () => {
     })
     expect(prepared.adapterDefaults).toEqual({})
     await collect(prepared.stream({ ...prepared.config, messages: [] }))
-    expect(adapter.lastOptions).toEqual({ ...prepared.config, messages: [] })
+    expect(adapter.lastOptions).toEqual({ ...prepared.config, messages: [], requestId: expect.any(String) as string })
     expect(calls).toBe(1)
   })
 
