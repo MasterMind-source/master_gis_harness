@@ -28,6 +28,7 @@ export interface Frame {
 export interface Config {
   workspaceRoot: string
   runtimeRoot: string
+  /** Selects the approved SFCGAL and CGAL library versions for the local worker. */
   runtimeProfile?: string
   datasets: Dataset[]
   frames: Frame[]
