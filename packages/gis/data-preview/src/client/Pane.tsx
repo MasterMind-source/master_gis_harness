@@ -1,5 +1,5 @@
 /** GIS Workbench sidebar pane routing vector/raster datasets, static images, and authorized 3D sandbox viewers. */
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import type { PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
 import { parseFileAddress } from '@deepseek-ai/dsh-util-workspace-path'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
@@ -42,7 +42,8 @@ function PreviewPane({
 }: Pick<PaneProps, 't' | 'read' | 'inspect' | 'viewer3d'> & { tab: PreviewTab }) {
   const [result, setResult] = useState<PreviewResult | null>(null)
   const [revision, setRevision] = useState(0)
-  const current = parseFileAddress(stripAddressQuery(tab.navigation.address))
+  const address = tab.navigation.address
+  const current = useMemo(() => parseFileAddress(stripAddressQuery(address)), [address])
   const isSession = current?.scope === 'session'
   const isViewer3d = isSession && viewer3dPattern.test(current.path)
   const isDataset = isSession && datasetFormat.test(current.path)
@@ -61,7 +62,7 @@ function PreviewPane({
       if (active && !signal.aborted) setResult(reply)
     })
     return () => { active = false; controller.abort() }
-  }, [tab.navigation.address, tab.navigation.revision, tab.signal, revision, read, isViewer3d, isDataset, isSession, current])
+  }, [address, tab.navigation.revision, tab.signal, revision, read, isViewer3d, isDataset, isSession, current])
 
   const value = result?.ok ? result.value : null
   const verified = Boolean(value && value.scienceStatus === 'VERIFIED' && value.source.verified)

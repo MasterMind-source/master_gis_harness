@@ -14,6 +14,18 @@ import { readDataset } from './progressive.ts'
 import { recordedSource } from './preview-source.ts'
 import type { DatasetPreviewRequest, DatasetPreviewResult, PreviewResult, PreviewSource, ViewerDeliveryResult } from './types.ts'
 export type * from './types.ts'
+
+// Optional Host services. Static previews also run without an Agent preset.
+interface ViewerAgent {
+  id: string
+  ctx: Context
+  session: { id: string; header: { cwd?: string } }
+}
+interface ViewerDelivery {
+  deliver(sessionId: string, workspaceRoot: string, artifactRef: string, expectedSha256: string,
+    signal: AbortSignal): Promise<ViewerDeliveryResult>
+}
+
 /** Explicit deployment choices; no engine selection or analysis ownership. */
 export interface Config { python: string; workspaceRoot: string }
 declare module '@deepseek-ai/cordis' {
@@ -136,12 +148,27 @@ export class GisDataPreview extends TypertRemoteService {
   @Remote
   async viewer3d(workspaceFileScope: WorkspaceFileScope, artifactRef: string, expectedSha256: string,
     signal: AbortSignal): Promise<ViewerDeliveryResult> {
-    const delivery = this.ctx.get('gisViewerDelivery') as {
-      deliver(sessionId: string, workspaceRoot: string, artifactRef: string, expectedSha256: string,
-        signal: AbortSignal): Promise<ViewerDeliveryResult>
-    } | undefined
-    if (!delivery) return { ok: false, code: 'PATH_DENIED' }
-    return delivery.deliver(workspaceFileScope.sessionId, workspaceFileScope.workspaceRoot, artifactRef, expectedSha256, signal)
+    const { sessionId, workspaceRoot } = workspaceFileScope
+    const resolveGrant = () => {
+      const agent = this.ctx.get('agents')?.get(sessionId) as ViewerAgent | undefined
+      if (!agent || agent.id !== sessionId || agent.session?.id !== sessionId || !agent.ctx
+        || agent.session !== this.ctx.get('sessions')?.get(sessionId)
+        || agent.session.header.cwd !== workspaceRoot) return
+      const presets = this.ctx.get('agentPresets') as {
+        serviceFor(agent: ViewerAgent, name: 'gisViewerDelivery'): ViewerDelivery | undefined
+      } | undefined
+      const delivery = presets?.serviceFor?.(agent, 'gisViewerDelivery')
+      if (typeof delivery?.deliver === 'function') return { agent, delivery }
+    }
+    const grant = resolveGrant()
+    if (!grant) return { ok: false, code: 'SESSION_DENIED' }
+    const result = await grant.delivery.deliver(sessionId, workspaceRoot, artifactRef, expectedSha256, signal)
+    if (!result.ok) return result
+    if (signal.aborted) return { ok: false, code: 'CANCELLED' }
+    // Do not return bytes after a Session closes or switches presets during the read.
+    const live = resolveGrant()
+    return live?.agent === grant.agent && live.delivery === grant.delivery
+      ? result : { ok: false, code: 'SESSION_DENIED' }
   }
 }
 export default GisDataPreview
