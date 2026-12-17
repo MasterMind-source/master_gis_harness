@@ -11,9 +11,11 @@ This optional Host plugin registers `gis_ext_ogc_processes.execute` for OGC API 
 
 ## Configure and call
 
-The Host pins the loopback origin, certificate, conformance, OpenAPI and process-description SHA-256 digests. Each deployment specifies the source revision and checksum of a read-only reference GeoTIFF. The service holds its own copy of the approved `raleigh-3dep` asset. Only asset identity, CRS84 bbox and fixed execution fields are sent.
+The Host pins the loopback origin, certificate, conformance, OpenAPI and process-description SHA-256 digests. Each deployment specifies the source revision and checksum of a read-only reference GeoTIFF. The service holds its own copy of the approved asset identified by the deployment’s `assetRef`. Only asset identity, CRS84 bbox and fixed execution fields are sent.
 
 Each call requires a current one-use Host approval for the Session, exact bbox and output directory. The request selects the configured endpoint, `approved_raster_subset_v1`, schema revision, asset, `OGC:CRS84`, and `sync`. Use an edge-aligned bbox and a new directory under `runs` in the writable Session workspace. The source is a north-up EPSG:4326 single-band Float32 GeoTIFF with finite data and a fully valid mask. Each subset is limited to 4,096 cells and 2 MiB.
+
+Each deployment maps one asset to one source revision and SHA-256. Issue fresh approvals when changing the source. The durable one-use key covers endpoint, Session and approval ID. The marker and receipt also share a `grantHash` over that key, the versioned request digest, expiration and tool schema digest. Redirects and asynchronous delivery are unsupported. A lost POST response requires reconciliation before any new submission.
 
 ## Read results
 

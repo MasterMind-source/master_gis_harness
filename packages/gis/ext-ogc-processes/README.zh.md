@@ -11,9 +11,11 @@ kind: "package-reference"
 
 ## 配置与调用
 
-Host 固定回环源地址、证书及 conformance、OpenAPI 和流程描述的 SHA-256。部署登记源版本和只读参考 GeoTIFF 的哈希。服务持有获批的 `raleigh-3dep` 资产副本。请求只发送资产标识、CRS84 bbox 与固定执行字段。
+Host 固定回环源地址、证书及 conformance、OpenAPI 和流程描述的 SHA-256。部署登记源版本和只读参考 GeoTIFF 的哈希。服务持有部署配置 `assetRef` 指定的获批资产副本。请求只发送资产标识、CRS84 bbox 与固定执行字段。
 
 每次调用需有绑定当前 Session、精确 bbox 和输出目录的有效一次性 Host 审批。请求选择登记端点、`approved_raster_subset_v1`、Schema 版本、资产、`OGC:CRS84` 和 `sync`。bbox 须对齐源像元边界，输出为可写 Session 工作区 `runs` 下的新目录。源为 EPSG:4326 北向上单波段 Float32 GeoTIFF，像元有限且均有效。单次裁切最多 4,096 像元与 2 MiB。
+
+每个部署只映射一项资产、源版本与 SHA-256。变更源时需重新审批。持久一次性键绑定端点、Session 和审批标识。标记与回执还记录 `grantHash`，覆盖该键、含版本的请求摘要、过期时间及工具模式摘要。拒绝重定向和异步交付。POST 响应丢失时先核对提交状态。
 
 ## 读回结果
 
