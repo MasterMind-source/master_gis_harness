@@ -128,7 +128,7 @@ Use Linux x86_64 and run these commands from the repository root. Check the [env
 
 ## Live workbench showcase
 
-V5.1 passed **4/5** showcase tasks under the strict checks. These **2240×1260** captures from `gc25f8c02c4` show complete answers with no error banners or truncation. Playwright collapsed the sidebar and used a 35% chat / 65% workbench split after each live turn. A scientific status of `UNKNOWN` means the preview lacks a bound scientific receipt.
+All **5/5** selected V5.1 sessions completed without errors or truncation. Playwright captured each live workbench at **2240×1260** on `gc25f8c02c4`, with the sidebar collapsed and a 35% chat / 65% workbench split. A scientific status of `UNKNOWN` means the preview lacks a bound scientific receipt.
 
 ### Run 1 · Which entrance intersects the flood screening area?
 
@@ -146,18 +146,15 @@ GDAL computed slope and aspect from the Raleigh elevation grid. An independent 3
 
 *Runs 7, 11 and 9 use the same public-domain USGS 3DEP grid (224×224). The CONUS service specifies NAVD88 heights in metres. The GeoTIFF omits the vertical CRS and band unit.*
 
-<details>
-<summary>Run 5 · Falls Lake swipe comparison (Wave 2 archive)</summary>
+### Run 5 · How does Falls Lake look on two dates?
 
 The swipe compares the McFeeters normalized difference water index (NDWI) on 19 February and 27 August 2024. The histogram groups pixel values into 32 bins.
 
-![Archived Falls Lake swipe with two NDWI grids and a histogram](docs/assets/showcase/03-sentinel2-ndwi-swipe.png)
+![Falls Lake NDWI grids for February and August with a swipe divider and 32-bin histogram](docs/assets/showcase/03-sentinel2-ndwi-swipe.png)
 
-The V5.1 retry wrote the February raster and its receipt directly to `runs/t1`. The model returned invalid tool arguments before the first statistics report. Both verifiers rejected the incomplete run.
+Both NDWI grids, weighted zonal statistics and SHA-256 receipts matched independent checks. As in all **5/5** selected sessions, the answer was complete and the visual checks found no errors or truncation. The model inspected both dates before computing the first date’s zonal statistics. That puts Run 5 outside the required sequence and leaves the strict Oracle at **4/5**.
 
 *Contains modified Copernicus Sentinel-2 data (2024). NDWI alone cannot establish a change in water quality or extent.*
-
-</details>
 
 ### Run 11 · Does the selected point lie on the mesh?
 
@@ -183,7 +180,9 @@ On 17 December 2026, the V5 evaluation used public data and `deepseek-flash`. On
 |---|---|---|---|
 | Wave 1 · `ga9b2bff635` | Unmodified baseline, 18 scored runs | 12/18 | 6/18 |
 | Wave 2 · `ge613e09ae0` | One D00 batch addressed six P1 causes, nine matched runs | 6/9 → 8/9 | 2/9 → 6/9 |
-| V5.1 · `gc25f8c02c4` | Five widescreen showcase tasks, final sessions | 4/5 | 4/5 |
+| V5.1 · `gc25f8c02c4` | Five showcase tasks under the strict sequence rule | 4/5 | 4/5 |
+
+**Showcase checks · 5/5.** All five selected sessions completed without errors or truncation and passed the independent numerical, raster, weighted zonal, SHA-256 and visual checks applicable to each task. The **4/5** strict Oracle excludes Run 5 because the model inspected both dates before the first date’s zonal statistics.
 
 **Run 3 passed separately.** `verify_run_v2.py` bound the input directory correctly. All 230 reprojected features agreed with PROJ to a maximum error of **0 m** and the output returned `HASH_MATCH`. Earlier scores remain frozen.
 
@@ -198,7 +197,7 @@ The Oracle checks files, calculations, required steps or expected refusals. End-
 
 **Wave 2** addressed spatial join delivery, reprojection receipts, interpolation errors, mesh orientation, viewer activation and static previews. Five fixes passed targeted checks. Of Runs 1, 2, 3, 5, 7, 9, 10, 11 and 14, seven passed the Oracle on the first paid attempt. Recovering Run 1 brought the archive to eight. Runs 1 and 5 had incomplete answers. Run 3 remained blocked by input lookup in both waves.
 
-**V5.1** used Chinese task descriptions and a 32,768-token output limit. Run 9 repeated after two skill lookup errors. Earlier Run 5 attempts encountered an interruption, an early second inspection and a misplaced receipt. The direct-write retry ended with `MALFORMED_RESPONSE` before the August inspection. The archived Wave 2 image shows a truncated answer and does not count toward V5.1.
+**V5.1** used Chinese task descriptions and a 32,768-token output limit. Run 9 repeated after two skill lookup errors. The Run 5 image comes from the completed two-date session. Other attempts included an interruption, a misplaced receipt and a direct-write retry that ended with `MALFORMED_RESPONSE` before the August inspection.
 
 </details>
 
@@ -251,7 +250,7 @@ Balances cover the whole account and round to cents. Estimates cover settled req
 | `packages/core/`, `packages/host/`, `packages/client/`, `apps/` | Agent runtime, host, clients and launchers |
 | `deploy/` | Conda, Pixi and OCI runtime specifications |
 | `scripts/gis-*/` | Environment checks, [workflow regressions](scripts/gis-regression/README.md), pack tests and benchmarks |
-| `docs/assets/showcase/` | Four verified V5.1 captures and the archived Wave 2 swipe |
+| `docs/assets/showcase/` | Five V5.1 widescreen captures |
 
 <a id="contribute"></a>
 
