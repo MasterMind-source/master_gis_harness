@@ -1,0 +1,55 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/gis/coordinate/README.md
+/:
+  en: da918d00dbe164eb
+  zh: 593c713874d1de0b
+/deepseek-ai-dsh-gis-coordinate:
+  en: 11340cf4d8fa026a
+  zh: afe952820bc1f8b6
+/deepseek-ai-dsh-gis-coordinate/summary:
+  en: 83ce75da341dde2f
+  zh: 459622e62aa85c00
+/deepseek-ai-dsh-gis-coordinate/table-of-contents:
+  en: 6b5b04f185b76f0f
+  zh: 0950679ca1cb21d0
+/deepseek-ai-dsh-gis-coordinate/use-this-package:
+  en: 69e7b59477419059
+  zh: 27e8003f3cfdab12
+/deepseek-ai-dsh-gis-coordinate/use-this-package/host-configuration:
+  en: 7dccb80abd0256d3
+  zh: c046d8f4537d9ade
+/deepseek-ai-dsh-gis-coordinate/use-this-package/external-dependency-exception-b:
+  en: 8beebaf850957133
+  zh: 613d81a151a38dba
+/deepseek-ai-dsh-gis-coordinate/use-this-package/inputs-results-and-refusals:
+  en: e524534863564f91
+  zh: 14dd5154157acb44
+/deepseek-ai-dsh-gis-coordinate/understand-the-implementation:
+  en: f66b70ee53e533d1
+  zh: 346d19622506882d
+/deepseek-ai-dsh-gis-coordinate/validation-and-samples:
+  en: 2469e72c8ceba4db
+  zh: 7abd2bcec1812044
+/deepseek-ai-dsh-gis-coordinate/model-experience:
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/deepseek-ai-dsh-gis-coordinate/model-experience/bounded-reprojection:
+  en: 84603645dffe6ea6
+  zh: 7a5c28b0c3c9e842
+/deepseek-ai-dsh-gis-coordinate/model-experience/bounded-reprojection/what-the-model-sees:
+  en: 46c218d54b0a961d
+  zh: 6ac762c82eaf8026
+/deepseek-ai-dsh-gis-coordinate/model-experience/bounded-reprojection/token-effect:
+  en: e85a0190665d13f3
+  zh: 63aba23b52b7198e
+/deepseek-ai-dsh-gis-coordinate/model-experience/bounded-reprojection/kv-cache-effect:
+  en: 744f3df232bcbb32
+  zh: 9c370a3ddbf686b4
+/deepseek-ai-dsh-gis-coordinate/known-limitations-and-deferred-work:
+  en: 95115454c0b23cd9
+  zh: c9fa57786567bfa1
+/deepseek-ai-dsh-gis-coordinate/known-limitations-and-deferred-work/dev-note:
+  en: e67f633dc6fe7773
+  zh: f413e9268b3b99f6
