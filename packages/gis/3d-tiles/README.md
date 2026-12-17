@@ -1,4 +1,11 @@
+---
+description: "Validate local 3D Tiles references and Cartesian bounds."
+kind: "package-reference"
+---
+
 # Local 3D Tiles closure and bounds
+
+English | [中文](README.zh.md)
 
 `gis-3d-tiles@0.1.0` registers `three_d.tiles.validate`. The `explicit_local_glb_bounds_v1` profile checks that a 3D Tiles 1.1 tree references its exact approved GLB closure, and that decoded triangle positions and child boxes fit the declared tile bounds. It has zero GIS plugin package, tool and service dependencies.
 
@@ -17,6 +24,8 @@ Calculate `tileset_revision` as SHA-256 over the UTF-8 compact JSON array `[tile
 The profile accepts an explicit REPLACE tree with empty parents and one distinct embedded GLB at each leaf. Boxes are axis-aligned with positive half lengths. Tile transforms are translations. The worker applies the static glTF node chain, then the glTF Y-up to tile Z-up rotation, before comparing decoded positions with tile bounds. The box tolerance is 1 µm. The report includes world coordinates within the declared local frame and counts over position records and triangles. The profile allows 128 tiles, depth 8 from the root, up to 64 GLBs, and 32 MiB for the approved input snapshot.
 
 Read `report.json`, `summary.json` and `receipt.json` in the new result directory. Cancellation waits for worker exit. `OUTPUT_COMMITTED` points to the receipt if publication won the race. `OUTCOME_UNKNOWN` blocks the instance pending review.
+
+Both tileset and per-GLB JSON are limited to 256 KiB. Each GLB is limited to 8 MiB. The aggregate caps are 200,000 positions and 200,000 triangles. POSITION min and max must match decoded float32 extrema before transforms. Geometric errors cannot increase down the tree and must be zero at leaves. Validation covers only the approved file set. Unlisted workspace files are never enumerated.
 
 ## Model Experience
 

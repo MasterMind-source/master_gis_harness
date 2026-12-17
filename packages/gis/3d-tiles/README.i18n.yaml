@@ -1,0 +1,31 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/gis/3d-tiles/README.md
+/:
+  en: f3a2a8c77518132d
+  zh: 77ff9abf21834f32
+/local-3d-tiles-closure-and-bounds:
+  en: 1934113e396d0b6a
+  zh: 8cf0a62066ba2605
+/local-3d-tiles-closure-and-bounds/deploy-and-invoke:
+  en: 9f6028643abaddee
+  zh: 021d5904623f8f80
+/local-3d-tiles-closure-and-bounds/model-experience:
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/local-3d-tiles-closure-and-bounds/model-experience/local-tileset-validation:
+  en: a75a88a0a5d375eb
+  zh: 7ce89f20c76aa766
+/local-3d-tiles-closure-and-bounds/model-experience/local-tileset-validation/what-the-model-sees:
+  en: ec0935540f3bd367
+  zh: bbcfb971d580c011
+/local-3d-tiles-closure-and-bounds/model-experience/local-tileset-validation/token-effect:
+  en: 80e5f87cfb0494d8
+  zh: 370ef4009a5b5a5e
+/local-3d-tiles-closure-and-bounds/model-experience/local-tileset-validation/kv-cache-effect:
+  en: b48ddf0dc0f65270
+  zh: 35010d8ac1c0ceba
+/local-3d-tiles-closure-and-bounds/known-limitations-and-deferred-work:
+  en: 1cf0f5e97192c59d
+  zh: ac80c7c14a551657

@@ -107,7 +107,7 @@ const contentReport = z.strictObject({
   uri: z.string().regex(uriPattern), depth: z.int().min(0).max(limits.maxDepth),
   vertices: z.int().min(1).max(limits.maxVertices), triangles: z.int().min(1).max(limits.maxTriangles),
   minM: point, maxM: point,
-}).refine(item => item.minM.every((v, i) => v <= item.maxM[i]!))
+}).refine(item => item.minM.every((v, i) => v <= (item.maxM[i] ?? -Infinity)))
 const reportSpec = z.strictObject({ counts, contents: z.array(contentReport).min(1).max(limits.maxContents) })
 const identity = { python: z.string().regex(/^3\.14\.\d+$/u), version: z.literal(profile.version) }
 const workerReply = z.discriminatedUnion('status', [
@@ -121,7 +121,7 @@ const workerReply = z.discriminatedUnion('status', [
 ])
 
 function bundleRevision(approval: Config['inputs'][number]) {
-  const files = approval.contents.map(file => [file.uri, file.sha256]).sort(([a], [b]) => a! < b! ? -1 : 1)
+  const files = approval.contents.map(file => [file.uri, file.sha256] as const).sort(([a], [b]) => a < b ? -1 : 1)
   return sha(jsonBytes([approval.sha256, ...files]))
 }
 
@@ -142,15 +142,22 @@ async function snapshot(path: string, expectedHash: string, target: string, maxB
     .catch(() => fail('PATH_DENIED'))
   try {
     if (await real('/proc/self/fd/' + file.fd) !== path || !sameFile(entry, await file.stat({ bigint: true }))) return fail('INPUT_CHANGED')
-    const bytes = Buffer.alloc(Number(entry.size))
-    for (let cursor = 0; cursor < bytes.length;) {
-      signal.throwIfAborted()
-      const { bytesRead } = await file.read(bytes, cursor, Math.min(bytes.length - cursor, 1024 * 1024), cursor)
-      if (!bytesRead) return fail('INPUT_CHANGED')
-      cursor += bytesRead
-    }
-    if (sha(bytes) !== expectedHash || !sameFile(entry, await file.stat({ bigint: true }))) return fail('INPUT_CHANGED')
-    await writeFile(target, bytes, { flag: 'wx', mode: 0o400, signal })
+    const size = Number(entry.size)
+    const bytes = Buffer.alloc(Math.min(65_536, size))
+    const hash = createHash('sha256')
+    const out = await open(target, 'wx', 0o400)
+    try {
+      for (let cursor = 0; cursor < size;) {
+        signal.throwIfAborted()
+        const { bytesRead } = await file.read(bytes, 0, Math.min(bytes.length, size - cursor), cursor)
+        if (!bytesRead) return fail('INPUT_CHANGED')
+        const chunk = bytes.subarray(0, bytesRead)
+        hash.update(chunk)
+        await out.writeFile(chunk, { signal })
+        cursor += bytesRead
+      }
+    } finally { await out.close() }
+    if (hash.digest('hex') !== expectedHash || !sameFile(entry, await file.stat({ bigint: true }))) return fail('INPUT_CHANGED')
     return entry
   } finally { await file.close() }
 }
@@ -210,7 +217,7 @@ class Runner {
 
   private async remove(path: string) {
     try { await rm(path, { recursive: true, force: true }) }
-    catch (error) {
+    catch (_error) {
       this.uncertain = true
       throw new TilesError('OUTCOME_UNKNOWN')
     }
@@ -390,7 +397,7 @@ export async function apply(ctx: Context, config: Config) {
   await runner.preflight()
   const registration = defineTool({
     name: tool,
-    description: 'Validate the local GLB resource closure and Cartesian bounds of an approved explicit 3D Tiles 1.1 bundle. Returns counts and report and receipt references.',
+    description: 'Check local explicit 3D Tiles 1.1 GLB closure and boxes only. No tiling, rendering or full conformance check.',
     parameters: {
       schema_version: { type: 'string', required: true, description: 'Request schema version 1' },
       tileset_ref: { type: 'string', required: true, description: 'Deployment-approved assets/name/tileset.json' },
