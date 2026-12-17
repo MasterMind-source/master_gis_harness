@@ -41,7 +41,21 @@ export function failure(code: string, message: string): Error {
 }
 
 /** Check the worker's output before using it as an authenticated native receipt. */
-export function parseReceipt(value: unknown, request: Request, identity: CallIdentity, config: Config): Receipt {
+export function parseReceipt(text: string, request: Request, identity: CallIdentity, config: Config): Receipt {
+  let value: unknown
+  try {
+    value = JSON.parse(text)
+  } catch (error) {
+    throw new Error('CONTRACT: Worker returned invalid JSON; inspect the destination before retrying', { cause: error })
+  }
+  if (value && typeof value === 'object' && 'success' in value && value.success === false) {
+    const code = 'code' in value ? value.code : undefined
+    const message = 'message' in value ? value.message : undefined
+    if (typeof code !== 'string' || !/^[A-Z_]{1,40}$/.test(code) || typeof message !== 'string' || message.length > 256) {
+      throw failure('CONTRACT', 'Worker returned an invalid refusal')
+    }
+    throw failure(code, message)
+  }
   const invalid = (): never => {
     throw failure('CONTRACT', 'Invalid terrainflow receipt; inspect the destination before retrying')
   }

@@ -2,6 +2,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { LocalSubprocessRuntime } from '@deepseek-ai/dsh-subprocess-local'
 import { createHash } from 'node:crypto'
+import { addAbortListener } from 'node:events'
 import { constants, rmSync } from 'node:fs'
 import { lstat, mkdtemp, open, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -27,15 +28,13 @@ async function verifyOutput(root: string, output: Receipt['source'], signal: Abo
     const before = await held.stat({ bigint: true })
     if (!before.isFile() || before.size !== BigInt(output.sizeBytes)) throw failure('OUTPUT_CHANGED', 'bundle member size changed')
     const hash = createHash('sha256')
-    const chunk = Buffer.alloc(Math.min(65536, output.sizeBytes))
-    for (let offset = 0; offset < output.sizeBytes;) {
-      signal.throwIfAborted()
-      const size = Math.min(chunk.length, output.sizeBytes - offset)
-      const { bytesRead } = await held.read(chunk, 0, size, offset)
-      if (!bytesRead) throw failure('OUTPUT_CHANGED', 'bundle member shrank during verification')
-      hash.update(chunk.subarray(0, bytesRead))
-      offset += bytesRead
+    const data = held.createReadStream({ autoClose: false, end: output.sizeBytes - 1, signal })
+    let remaining = output.sizeBytes
+    for await (const bytes of data) {
+      hash.update(bytes)
+      remaining -= bytes.length
     }
+    if (remaining !== 0) throw failure('OUTPUT_CHANGED', 'bundle member shrank during verification')
     const after = await lstat(path, { bigint: true })
     if (after.dev !== before.dev || after.ino !== before.ino || after.size !== before.size
       || after.ctimeNs !== before.ctimeNs || await realpath(path) !== path || hash.digest('hex') !== output.sha256) {
@@ -101,11 +100,14 @@ export class HydroRunner {
       const jobPath = join(directory, 'job.json')
       await writeFile(jobPath, job, { mode: 0o600, flag: 'wx' })
       check()
-      // Withdraw publication consent even if process termination is delayed.
-      const withdraw = () => {
-        try { rmSync(jobPath, { force: true }) } catch { /* subprocess cancellation still applies */ }
-      }
-      signal.addEventListener('abort', withdraw, { once: true })
+      // Remove consent on cancellation even when worker termination is delayed.
+      using _consent = addAbortListener(signal, () => {
+        try {
+          rmSync(jobPath, { force: true })
+        } catch (_error) {
+          // The subprocess still receives the abort signal and cleanup checks exit.
+        }
+      })
       const handle = this.ctx.subprocess.spawn({
         argv: [python, '-I', '-B', this.backend, '--job', jobPath], cwd: directory, signal, graceMs: 100,
         stdio: { stdin: 'ignore', stdout: { maxBytes: 16_384 }, stderr: { maxBytes: 4096 } },
@@ -116,7 +118,6 @@ export class HydroRunner {
         },
       })
       const [done, exit] = await Promise.allSettled([handle.done, handle.waitForExit()])
-      signal.removeEventListener('abort', withdraw)
       if (exit.status !== 'fulfilled' || !exit.value) {
         this.exitUnknown = true
         handle.terminate()
@@ -127,16 +128,7 @@ export class HydroRunner {
       if (done.status !== 'fulfilled' || done.value.exitCode !== 0 || !stdout || stdout.lossy) {
         throw failure('BACKEND_ERROR', 'PySheds worker did not return a complete receipt; check the backend and destination before retrying')
       }
-      let value: unknown
-      try { value = JSON.parse(stdout.text) } catch (error) {
-        throw new Error('CONTRACT: Worker returned invalid JSON; inspect the destination before retrying', { cause: error })
-      }
-      if (value && typeof value === 'object' && 'success' in value && value.success === false) {
-        if ('code' in value && typeof value.code === 'string' && /^[A-Z_]{1,40}$/.test(value.code)
-          && 'message' in value && typeof value.message === 'string' && value.message.length <= 256) throw failure(value.code, value.message)
-        throw failure('CONTRACT', 'Worker returned an invalid refusal')
-      }
-      const receipt = parseReceipt(value, request, identity, this.options)
+      const receipt = parseReceipt(stdout.text, request, identity, this.options)
       for (const artifact of [receipt.output, ...Object.values(receipt.artifacts)]) {
         await verifyOutput(root, artifact, signal)
       }
