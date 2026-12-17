@@ -5,7 +5,7 @@ import { defineTool } from '@deepseek-ai/dsh-tools'
 import { WorkspaceAdapter } from './workspace.ts'
 /** Deployment page and path budgets. */
 export interface Config { maxEntries: number; maxPathLength: number; timeoutMs: number }
-/** Native listDir enumerates the complete direct directory before pagination. */
+/** Maximum page size, path length and cooperative timeout. */
 export const Config: z<Config> = z.object({
   maxEntries: z.number().step(1).min(1).max(200).default(50),
   maxPathLength: z.number().step(1).min(64).max(4096).default(1024),
@@ -27,7 +27,12 @@ export function apply(ctx: Context, config: Config): void {
   const metadata = { type: 'object' as const, additionalProperties: false, properties: { label: { type: 'string' as const }, note: { type: 'string' as const } }, description: 'Optional unverified user label and note, each at most 512 printable characters.' }
   ctx.effect(() => ctx.tools.register(defineTool({
     name: 'workspace.discover', description: 'List one Session workspace directory as a bounded page. Extension candidates are hints, never GIS validation.',
-    parameters: { path, offset: { type: 'integer', description: 'Zero-based offset; omitted means 0.' }, version: { type: 'string', description: 'Previous directory version; required for nonzero offset. Restart on stale.' } }, output,
+    parameters: {
+      path,
+      offset: { type: 'integer', description: 'Zero-based position in native directory order, 0 to 1000000. Follow nextOffset until null.' },
+      limit: { type: 'integer', description: `Number of directory entries to inspect, 1 to ${config.maxEntries}. Defaults to the maximum. Omitted entries count toward this limit.` },
+      version: { type: 'string', description: 'Previous directory version required for nonzero offsets. Restart on stale.' },
+    }, output,
     async execute(args, exec) { return adapter.run('discover', args, exec) },
   })))
   ctx.effect(() => ctx.tools.register(defineTool({

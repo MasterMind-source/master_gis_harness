@@ -1,4 +1,5 @@
 /** Thin adapter over native Session, filesystem and sandbox policy authority. @module */
+import fs from 'node:fs/promises'
 import { relative, isAbsolute, sep } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import { FsError } from '@deepseek-ai/dsh-fs'
@@ -10,6 +11,8 @@ import type {} from '@deepseek-ai/dsh-sandbox-policy'
 import { parseFileAddress, sessionFileAddress } from '@deepseek-ai/dsh-util-workspace-path'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 import type { Config } from './index.ts'
+
+const maxOffset = 1_000_000
 
 type Operation = 'discover' | 'reference' | 'resolve' | 'initializeDirectory'
 type RecordValue = Record<string, unknown>
@@ -57,6 +60,7 @@ export class WorkspaceAdapter {
   private readonly pending = new Set<Promise<Record<string, JsonValue>>>()
   /** @param ctx - composed native services. @param config - deployment budgets. */
   constructor(private readonly ctx: Context, private readonly config: Config) {
+    if (!Number.isSafeInteger(config.maxEntries) || config.maxEntries < 1 || config.maxEntries > 200) fail('WORKSPACE_INPUT', 'Configure maxEntries as an integer between 1 and 200.')
     if (!(ctx.fs instanceof SandboxedFileSystem)) fail('WORKSPACE_BACKEND', 'Mount the native sandboxed local filesystem provider.')
   }
   /** Abort and join owned calls before releasing the mount. */
@@ -128,31 +132,46 @@ export class WorkspaceAdapter {
     let result: Record<string, JsonValue>
     switch (operation) {
       case 'discover': {
-        keys(args, ['path', 'offset', 'version'])
+        keys(args, ['path', 'offset', 'limit', 'version'])
         const path = pathOf(args.path), offset = args.offset === undefined ? 0 : args.offset
-        if (typeof offset !== 'number' || !Number.isSafeInteger(offset) || offset < 0 || offset > 1000000) fail('WORKSPACE_INPUT', 'Offset must be an integer between 0 and 1000000.')
+        if (typeof offset !== 'number' || !Number.isSafeInteger(offset) || offset < 0 || offset > maxOffset) fail('WORKSPACE_INPUT', 'Offset must be an integer between 0 and 1000000.')
+        const limit = args.limit === undefined ? this.config.maxEntries : args.limit
+        if (typeof limit !== 'number' || !Number.isSafeInteger(limit) || limit < 1 || limit > this.config.maxEntries) fail('WORKSPACE_INPUT', `Limit must be an integer between 1 and ${this.config.maxEntries}.`)
         if (offset > 0 && args.version === undefined) fail('WORKSPACE_INPUT', 'Pagination requires the previous directory version.')
         const target = await locate(path), before = await this.ctx.fs.stat(target, signal)
         if (!before) fail('WORKSPACE_MISSING', 'Directory is missing.')
         if (before.type !== 'directory') fail('WORKSPACE_KIND', 'Discovery requires a directory.')
         if (args.version !== undefined && args.version !== before.version) fail('WORKSPACE_STALE', 'Directory changed; restart pagination.')
-        const children = await this.ctx.fs.listDir(target, signal), after = await this.ctx.fs.stat(target, signal)
-        if (after?.version !== before.version) fail('WORKSPACE_STALE', 'Directory changed during discovery; restart pagination.')
-        const entries: JsonValue[] = [], end = Math.min(offset + this.config.maxEntries, children.length)
-        let omitted = 0
-        for (const child of children.slice(offset, end)) {
+        // The sandboxed local provider authorizes stat but only offers a whole-directory list.
+        // Stream names from that canonical directory and reauthorize each visible child below.
+        const entries: JsonValue[] = []
+        let seen = 0, omitted = 0, truncated = false
+        live()
+        const end = offset + limit
+        const directory = await fs.opendir(this.ctx.fs.processPath(target), { bufferSize: Math.min(end + 1, 32) })
+        for await (const child of directory) {
+          signal.throwIfAborted()
+          if (seen === end) { truncated = true; break }
+          seen++
+          if (seen <= offset) continue
           live()
           const childPath = path === '.' ? child.name : `${path}/${child.name}`
           if ([String.fromCharCode(92), '%', ':', '~'].some(c => child.name.includes(c)) || control(child.name) || childPath.length > this.config.maxPathLength) { omitted++; continue }
           const info = await this.ctx.fs.lstat(childPath, { cwd }, signal), fresh = await this.ctx.fs.resolve(childPath, { cwd, signal })
           if (!info || info.type === 'symlink' || !this.ctx.fs.contains(root, fresh)) { omitted++; continue }
-          const candidate = child.type === 'file' && /[.](?:geojson|json|gpkg|tiff?|shp|csv|parquet|fgb|las|laz)$/iu.test(child.name)
+          const candidate = info.type === 'file' && /[.](?:geojson|json|gpkg|tiff?|shp|csv|parquet|fgb|las|laz)$/iu.test(child.name)
           entries.push({
             name: child.name, path: childPath, type: info.type, candidate,
-            ...(child.size === undefined ? {} : { bytes: child.size }),
+            ...(info.size === undefined ? {} : { bytes: info.size }),
           })
         }
-        result = { path, entries, returned: entries.length, total: children.length, offset, version: before.version, truncated: end < children.length, nextOffset: end < children.length ? end : null, omitted, validation: 'unverified' }
+        const after = await this.ctx.fs.stat(target, signal)
+        if (after?.version !== before.version) fail('WORKSPACE_STALE', 'Directory changed during discovery; restart pagination.')
+        if (seen < offset) fail('WORKSPACE_INPUT', 'Offset is past the end of the directory. Restart pagination.')
+        result = {
+          path, entries, returned: entries.length, total: truncated ? null : seen, offset, version: before.version,
+          truncated, nextOffset: truncated && seen <= maxOffset ? seen : null, omitted, validation: 'unverified',
+        }
         break
       }
       case 'reference': {
