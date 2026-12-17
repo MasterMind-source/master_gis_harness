@@ -37,8 +37,11 @@ export interface Config {
   timeoutMs: number
 }
 
+/** Canonical plugin identity. */
 export const name = 'gis-ext-ogc-processes'
+/** Native dependencies used by this client. */
 export const inject = ['sessions', 'tools', 'subprocess', 'sandboxPolicy']
+/** One approved source per deployment. */
 export const Config: z<Config> = z.object({
   workspaceRoot: z.string().required(), endpointRef: z.string().required(), origin: z.string().required(),
   caPath: z.string().required(), caSha256: z.string().required(), conformanceSha256: z.string().required(),
@@ -53,14 +56,14 @@ export const Config: z<Config> = z.object({
 
 /** @param ctx - native DSH services. @param config - approved endpoint, data and calls. */
 export async function apply(ctx: Context, config: Config) {
-  const runner = new OgcRunner(ctx, config)
+  const runner = new OgcRunner(ctx, { ...config })
   await runner.preflight()
   ctx.effect(() => {
     const unregister = ctx.tools.register(defineTool({
       name: tool,
-      description: 'Run an explicitly approved synchronous OGC raster subset on the pinned HTTPS service. Publish the independently verified GeoTIFF and receipt.',
+      description: 'Run one approved sync raster subset on pinned loopback HTTPS. Check the receipt. Never retry an unknown submission.',
       parameters,
-      output: { schema: output, render: (_args, value) => [{type:'text',text:JSON.stringify(value)}] },
+      output: { schema: output, render: (_args, value) => [{ type:'text',text:JSON.stringify(value) }] },
       execute: (args, exec) => runner.execute(args, exec),
     }))
     return async () => { unregister(); await runner.dispose() }

@@ -70,7 +70,8 @@ export class OgcRunner {
       [sourcePath, caPath].some(path => path === workspaceRoot || path.startsWith(workspaceRoot + '/')) ||
       approvalRoot === workspaceRoot || approvalRoot.startsWith(workspaceRoot + '/') || workspaceRoot.startsWith(approvalRoot + '/') ||
       ![config.endpointRef,config.assetRef,config.schemaRevision,config.sourceRevision].every(value => ref.test(value)) ||
-      ![config.sourceSha256,config.caSha256,config.openapiSha256,config.conformanceSha256,config.descriptionSha256].every(value => hashSyntax.test(value)) ||
+      ![config.sourceSha256,config.caSha256,config.openapiSha256,
+        config.conformanceSha256,config.descriptionSha256].every(value => hashSyntax.test(value)) ||
       !Number.isSafeInteger(config.timeoutMs) || config.timeoutMs < 1000 || config.timeoutMs > 20_000 || config.approvals.length > 32) fail('INVALID_ARGUMENT')
     for (const approval of config.approvals) {
       if (!ref.test(approval.ref) || !approval.sessionId || approval.sessionId.length > 128 || this.approvals.has(approval.ref) ||
@@ -126,7 +127,8 @@ export class OgcRunner {
   }
 
   private async run(args: Args, exec: ToolRunContext) {
-    if (Object.keys(args).some(key => !Object.hasOwn(parameters,key)) || Object.keys(args.inputs).some(key => !Object.hasOwn(parameters.inputs.properties,key)) ||
+    if (Object.keys(args).some(key => !Object.hasOwn(parameters,key)) ||
+      Object.keys(args.inputs).some(key => !Object.hasOwn(parameters.inputs.properties,key)) ||
       args.profileRef !== profileRef || args.mode !== 'sync' || args.inputs.bboxCrs !== bboxCrs ||
       !validBbox(args.inputs.bbox) || !ref.test(args.approvalRef) || !outputName.test(args.outputDir)) fail('INVALID_ARGUMENT')
     if (args.endpointRef !== this.config.endpointRef) fail('ENDPOINT_NOT_APPROVED')
@@ -150,15 +152,20 @@ export class OgcRunner {
     if (await maybeStat(join(parent,args.outputDir))) fail('OUTPUT_EXISTS')
     const signal = AbortSignal.any([AbortSignal.timeout(this.config.timeoutMs), exec.signal, this.lifetime.signal])
     const startedAt = new Date().toISOString()
-    const parametersHash = digest(JSON.stringify([args.endpointRef, profileRef, args.schemaRevision, args.inputs.assetRef, args.inputs.bbox, bboxCrs, args.outputDir]))
+    const parametersHash = digest(JSON.stringify([
+      args.endpointRef, profileRef, args.schemaRevision, this.config.descriptionSha256, args.inputs.assetRef,
+      this.config.sourceRevision, this.config.sourceSha256, approval.bbox, bboxCrs, args.mode, approval.outputDir,
+    ]))
+    // Keep the one-use key stable across redeployments. Bind the exact grant separately.
     const approvalHash = digest(JSON.stringify([this.config.endpointRef, String(session.id), approval.ref]))
+    const grantHash = digest(JSON.stringify([approvalHash, parametersHash, approval.expiresAt, schemaHash]))
     let scratch: string | undefined
     try {
       signal.throwIfAborted()
       const source = await exactFile(this.config.sourcePath, this.config.sourceSha256, 8_388_608, signal)
       scratch = await mkdtemp(join(tmpdir(),prefix))
-      await writeFile(join(scratch,'source.tif'),source,{flag:'wx',mode:0o400,signal})
-      await writeFile(join(scratch,'bbox.json'),JSON.stringify(args.inputs.bbox),{flag:'wx',mode:0o400,signal})
+      await writeFile(join(scratch,'source.tif'),source,{ flag:'wx',mode:0o400,signal })
+      await writeFile(join(scratch,'bbox.json'),JSON.stringify(approval.bbox),{ flag:'wx',mode:0o400,signal })
       const plan = await this.rasterCheck(scratch,'plan',signal)
       const ca = await this.identity(signal)
       await this.ctx.sessions.flush(session)
@@ -167,11 +174,11 @@ export class OgcRunner {
       signal.throwIfAborted()
       await this.claimApproval(this.config.approvalRoot,approvalRoot,approvalHash, JSON.stringify({
         schemaVersion:1, approvalRef:approval.ref, endpointRef:this.config.endpointRef, sessionId:String(session.id),
-        callId:String(exec.callId), parametersHash, outputDir:args.outputDir, startedAt,
+        callId:String(exec.callId), parametersHash, grantHash, outputDir:args.outputDir, startedAt,
       }) + '\n')
-      const subset = await submitSubset(this.config,ca,args.inputs.bbox,signal)
+      const subset = await submitSubset(this.config,ca,approval.bbox,signal)
       signal.throwIfAborted()
-      await writeFile(join(scratch,'subset.tif'),subset,{flag:'wx',mode:0o400,signal})
+      await writeFile(join(scratch,'subset.tif'),subset,{ flag:'wx',mode:0o400,signal })
       const verified = await this.rasterCheck(scratch,'verify',signal)
       if (JSON.stringify(plan) !== JSON.stringify(verified)) fail('QC_FAILED')
       const { width,height,pixelCount,transform,unit } = verified
@@ -179,7 +186,7 @@ export class OgcRunner {
       const summary = {
         success:true, tool, profileRef, endpointRef:args.endpointRef, schemaRevision:args.schemaRevision,
         assetRef:args.inputs.assetRef, sourceRevision:this.config.sourceRevision, sessionId:String(session.id), callId:String(exec.callId),
-        mode:'sync', bboxCrs, grid:{width,height,pixelCount,transform,unit}, outputSha256, bytes:subset.length,
+        mode:'sync', bboxCrs, grid:{ width,height,pixelCount,transform,unit }, outputSha256, bytes:subset.length,
         qc:'PASS', scientificValidation:'UNVERIFIED',
       } as const
       const receipt = JSON.stringify({
@@ -187,11 +194,11 @@ export class OgcRunner {
         backend:{ protocol:'OGC API - Processes Part 1', version:'1.0.0', service:'pygeoapi 0.24.0',
           process:remoteProcess, processVersion:'1.0.0', conformanceSha256:this.config.conformanceSha256,
           openapiSha256:this.config.openapiSha256, descriptionSha256:this.config.descriptionSha256, caSha256:this.config.caSha256, gdal:'3.11.5' },
-        approvalRef:approval.ref, approvalHash, schemaHash, parametersHash, bbox:args.inputs.bbox,
+        approvalRef:approval.ref, approvalHash, schemaHash, parametersHash, grantHash, expiresAt:approval.expiresAt, bbox:approval.bbox,
         sourceSha256:this.config.sourceSha256, verification:'independent_source_window_pixel_readback',
-        limits:{wallMs:this.config.timeoutMs,responseBytes:maxTiffBytes,cells:4096},
-        execution:{startedAt,verifiedAt:new Date().toISOString(),httpStatus:200,delivery:'synchronous-inline'},
-        artifact:{path:'subset.tif',sha256:outputSha256,bytes:subset.length,mediaType:'image/tiff'},
+        limits:{ wallMs:this.config.timeoutMs,responseBytes:maxTiffBytes,cells:4096 },
+        execution:{ startedAt,verifiedAt:new Date().toISOString(),httpStatus:200,delivery:'synchronous-inline' },
+        artifact:{ path:'subset.tif',sha256:outputSha256,bytes:subset.length,mediaType:'image/tiff' },
       }, null, 2) + '\n'
       await this.publish(parent,parentInfo,args.outputDir,subset,receipt,signal,async () => { checkAccess() })
       const directory = 'runs/' + args.outputDir
@@ -206,7 +213,7 @@ export class OgcRunner {
       if (isRecipeError(error)) throw error
       fail('QC_FAILED')
     } finally {
-      if (scratch && !this.retainScratch) await rm(scratch,{recursive:true,force:true}).catch(error => {
+      if (scratch && !this.retainScratch) await rm(scratch,{ recursive:true,force:true }).catch((error) => {
         this.ctx.logger.warn('Could not remove private OGC readback workspace',error)
       })
     }
@@ -216,7 +223,7 @@ export class OgcRunner {
     const dir = await open(parent,constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW)
     try {
       const held = '/proc/' + process.pid + '/fd/' + dir.fd
-      if (!sameInode(await dir.stat({bigint:true}),expected) || await realpath(held) !== parent) fail('PATH_DENIED')
+      if (!sameInode(await dir.stat({ bigint:true }),expected) || await realpath(held) !== parent) fail('PATH_DENIED')
       let claim
       try { claim = await open(join(held,'.ogc-submission-' + hash + '.json'),constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW,0o600) }
       catch (error) {
@@ -286,7 +293,7 @@ export class OgcRunner {
       this.recoveryRequired = true
       fail('RECOVERY_REQUIRED')
     } finally {
-      if (staged && !this.recoveryRequired) await rm(staged, { recursive: true, force: true }).catch(error => {
+      if (staged && !this.recoveryRequired) await rm(staged, { recursive: true, force: true }).catch((error) => {
         this.ctx.logger.warn('Could not remove private OGC publication staging', error)
       })
       await root.close()

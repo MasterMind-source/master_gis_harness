@@ -29,16 +29,19 @@ function transfer(port: number, ca: Buffer, path: string, signal: AbortSignal, b
         accept: mediaType, 'accept-encoding': 'identity',
         ...(processing ? { prefer: 'respond-sync', 'content-type': 'application/json', 'content-length': Buffer.byteLength(body) } : {}),
       },
-    }, response => {
+    }, (response) => {
       response.on('error', reject)
       response.on('aborted', () => reject(new Error('incomplete response')))
       const stop = (error: unknown) => { reject(error); response.destroy() }
       try {
-        if (response.statusCode !== 200 || response.headers.location || response.headers['content-location'] ||
+        const asyncReply = /\brespond-async\b/iu.test(String(response.headers['preference-applied'] ?? ''))
+        if (response.statusCode !== 200 || response.headers.location !== undefined ||
+          response.headers['content-location'] !== undefined || asyncReply ||
           response.headers['x-powered-by'] !== 'pygeoapi 0.24.0' ||
           response.headers['content-type']?.split(';')[0]?.trim() !== expectedMedia ||
           (response.headers['content-encoding'] && response.headers['content-encoding'] !== 'identity')) {
-          if (processing && (response.statusCode === 201 || response.statusCode === 202)) fail('SUBMISSION_UNKNOWN')
+          if (processing && (response.statusCode === 201 || response.statusCode === 202 ||
+            asyncReply)) fail('SUBMISSION_UNKNOWN')
           fail(processing ? 'RESPONSE_UNSUPPORTED' : 'BACKEND_UNAVAILABLE')
         }
         const declared = response.headers['content-length']
@@ -81,7 +84,9 @@ export async function verifyEndpoint(config: Config, ca: Buffer, signal: AbortSi
   const [classes, api, process] = await Promise.all(routes.map(async ([path, expected]) => {
     const bytes = await transfer(port, ca, path, signal)
     if (digest(bytes) !== expected) fail('SCHEMA_DRIFT')
-    const value: unknown = JSON.parse(bytes.toString('utf8'))
+    let value: unknown
+    try { value = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)) }
+    catch (_error) { fail('SCHEMA_DRIFT') }
     if (!record(value)) fail('SCHEMA_DRIFT')
     return value
   }))
@@ -100,7 +105,7 @@ export async function verifyEndpoint(config: Config, ca: Buffer, signal: AbortSi
  * @param bbox - authorized CRS84 rectangle. @param signal - execution lifetime. @returns Received GeoTIFF bytes. */
 export async function submitSubset(config: Config, ca: Buffer, bbox: number[], signal: AbortSignal) {
   const body = JSON.stringify({
-    inputs: { asset: 'raleigh-3dep', bbox, bboxCrs },
+    inputs: { asset: config.assetRef, bbox, bboxCrs },
     outputs: { raster: { transmissionMode: 'value', format: { mediaType: 'image/tiff' } } },
     response: 'raw',
   })
