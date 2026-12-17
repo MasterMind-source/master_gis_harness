@@ -18,7 +18,7 @@ Use a projected outlet in the same grid. The NumPy/GDAL reader validates produce
 
 #### What the model sees
 
-A successful call returns the snapped outlet, basin statistics, artifact references and area checks.
+A successful `hydro.watershed` call returns the snapped outlet, basin statistics, artifact references and area checks.
 
 #### Token effect
 
