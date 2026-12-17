@@ -91,7 +91,7 @@ export function Viewer3DPane({
   }
 
   return (
-    <div data-testid="gis-3d-pane" className={css.card}>
+    <div data-testid="gis-3d-pane" className={`${css.card} ${css.body}`}>
       <div className={css.headerBlock}>
         <div className={css.headerTitleRow}>
           <h3 className={css.fileName}>{t('viewer3dTitle')}</h3>
@@ -101,8 +101,17 @@ export function Viewer3DPane({
           </div>
         </div>
         <div className={css.muted}>{artifactRef}</div>
+        {result?.ok && (
+          <details className={css.provenanceDetails}>
+            <summary className={css.provenanceSummary}>{t('provenanceDrawer')}</summary>
+            <dl className={css.provenanceGrid}>
+              <div><dt>{t('session')}</dt><dd>{sessionId}</dd></div>
+              <div><dt>{t('path')}</dt><dd>{artifactRef}</dd></div>
+              <div><dt>{t('hash')}</dt><dd>{result.sha256}</dd></div>
+            </dl>
+          </details>
+        )}
       </div>
-
       <div className={css.controlRow}>
         <label className={css.fieldLabel} style={{ flex: '1 1 280px' }}>
           <span>{t('viewer3dShaLabel')}</span>
@@ -141,35 +150,25 @@ export function Viewer3DPane({
       )}
 
       {result?.ok && (
-        <>
-          {!webgl2Available ? (
-            <div className={css.fallbackBox} role="status" data-testid="gis-3d-webgl2-fallback">
-              <strong>{t('webgl2UnavailableTitle')}</strong>
-              <p style={{ margin: 0 }}>{t('webgl2UnavailableBody')}</p>
-              <dl className={css.provenanceGrid}>
-                <div><dt>{t('path')}</dt><dd>{artifactRef}</dd></div>
-                <div><dt>{t('hash')}</dt><dd>{result.sha256}</dd></div>
-              </dl>
-            </div>
-          ) : (
-            <iframe
-              key={result.sha256}
-              data-testid="gis-3d-sandbox-frame"
-              className={css.sandboxFrame}
-              sandbox="allow-scripts"
-              srcDoc={result.html}
-              title={t('viewer3dTitle')}
-            />
-          )}
-          <details className={css.provenanceDetails}>
-            <summary className={css.provenanceSummary}>{t('provenanceDrawer')}</summary>
+        !webgl2Available ? (
+          <div className={css.fallbackBox} role="status" data-testid="gis-3d-webgl2-fallback">
+            <strong>{t('webgl2UnavailableTitle')}</strong>
+            <p style={{ margin: 0 }}>{t('webgl2UnavailableBody')}</p>
             <dl className={css.provenanceGrid}>
-              <div><dt>{t('session')}</dt><dd>{sessionId}</dd></div>
               <div><dt>{t('path')}</dt><dd>{artifactRef}</dd></div>
               <div><dt>{t('hash')}</dt><dd>{result.sha256}</dd></div>
             </dl>
-          </details>
-        </>
+          </div>
+        ) : (
+          <iframe
+            key={result.sha256}
+            data-testid="gis-3d-sandbox-frame"
+            className={css.sandboxFrame}
+            sandbox="allow-scripts"
+            srcDoc={result.html}
+            title={t('viewer3dTitle')}
+          />
+        )
       )}
     </div>
   )
