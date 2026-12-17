@@ -43,7 +43,16 @@ async function expectClean(s){assert.equal((await readdir(s.root)).some(n=>n.sta
 test('packed native Tools.execute: three modes, source identity, exact readback and unique registration',async()=>{
  const s=await setup();try{
  s.fixture();const before=await readFile(join(s.root,'a.gpkg'));assert.deepEqual(s.ctx.tools.schemas().map(x=>x.name),['spatial.relate']);assert.equal('default' in Plugin,false)
- const joinResult=await s.call();assert.equal(joinResult.isError,false,JSON.stringify(joinResult));const r=joinResult.value;assert.equal(r.metrics.pairs,3);assert.equal(r.metrics.output_rows,6);assert.equal(r.qc.readbackPassed,true);assert.equal(r.output.sha256,digest(await readFile(join(s.root,'out.gpkg'))));assert.equal(r.inputs[0].sha256,digest(before));assert.equal(r.pluginVersion,'1.0.0');assert.equal(r.variant,'qgis');assert.equal(r.engine.index,'QgsSpatialIndex');assert.equal(r.engine.qgis,'3.44.12-Solothurn');assert.equal(r.execution.taskId,process.env.GIS_TASK_ID??null);assert.equal(r.execution.runId,process.env.GIS_TASK_RUN_ID??null);assert.equal(Object.hasOwn(r.execution,'taskId'),true);assert.equal(Object.hasOwn(r.execution,'runId'),true);assert.deepEqual(JSON.parse(JSON.stringify(r.execution)),r.execution)
+ const joinResult=await s.call();assert.equal(joinResult.isError,false,JSON.stringify(joinResult));const r=joinResult.value
+ const rendered=JSON.parse(joinResult.content[0].text)
+ assert.deepEqual(rendered,{
+  success:true,tool:'spatial.relate',plugin:'gis-vector-spatial-join',schemaVersion:1,
+  pluginVersion:'1.0.0',toolVersion:'1.0.0',sessionId:'spatial-session',callId:'spatial-1',
+  status:'SUCCEEDED',mode:args.mode,predicate:args.predicate,metrics:r.metrics,
+  output:{path:'out.gpkg',layer:'relations',sha256:r.output.sha256,featureCount:6},
+  qc:{readbackPassed:true,fieldSchemaMatches:true,featureCountMatches:true,geometryPreserved:true,rows:6},
+ })
+ assert.equal(r.metrics.pairs,3);assert.equal(r.metrics.output_rows,6);assert.equal(r.qc.readbackPassed,true);assert.equal(r.output.sha256,digest(await readFile(join(s.root,'out.gpkg'))));assert.equal(r.inputs[0].sha256,digest(before));assert.equal(r.pluginVersion,'1.0.0');assert.equal(r.variant,'qgis');assert.equal(r.engine.index,'QgsSpatialIndex');assert.equal(r.engine.qgis,'3.44.12-Solothurn');assert.equal(r.execution.taskId,process.env.GIS_TASK_ID??null);assert.equal(r.execution.runId,process.env.GIS_TASK_RUN_ID??null);assert.equal(Object.hasOwn(r.execution,'taskId'),true);assert.equal(Object.hasOwn(r.execution,'runId'),true);assert.deepEqual(JSON.parse(JSON.stringify(r.execution)),r.execution)
  const count={...args,mode:'relation_count',output:'count.gpkg'};for(const k of ['join_type','b_fields','b_prefix'])delete count[k]
  const c=await s.call(count);assert.equal(c.isError,false,JSON.stringify(c));assert.equal(c.value.metrics.output_rows,5)
  const aggregate={...count,mode:'relation_aggregate',group_by:['category'],aggregates:[{b_field:'amount',reducer:'sum',output_field:'total'}],output:'aggregate.gpkg'}
@@ -126,7 +135,7 @@ async function alteredBackend(change){
  }catch(error){await rm(dir,{recursive:true,force:true});throw error}
 }
 test('untrusted backend receipt validation rejects missing, wrong, inconsistent and oversized facts before publication',async()=>{
- for(const [change,code] of [["del r['output']['featureCount']",'BACKEND_RECEIPT'],["r['metrics']['pairs']='3'",'BACKEND_RECEIPT'],["r['mode']='relation_count'",'BACKEND_RECEIPT'],["r['metrics']['pairs']=-1",'BACKEND_RECEIPT'],["r['qc']['readbackPassed']=False",'BACKEND_RECEIPT'],["r['limitations']=['x'*200000]",'OUTPUT_LIMIT']]){
+ for(const [change,code] of [["r['plugin']='foreign'",'BACKEND_RECEIPT'],["r['tool']='vector.reproject'",'BACKEND_RECEIPT'],["del r['output']['featureCount']",'BACKEND_RECEIPT'],["r['metrics']['pairs']='3'",'BACKEND_RECEIPT'],["r['mode']='relation_count'",'BACKEND_RECEIPT'],["r['metrics']['pairs']=-1",'BACKEND_RECEIPT'],["r['qc']['readbackPassed']=False",'BACKEND_RECEIPT'],["r['limitations']=['x'*200000]",'OUTPUT_LIMIT']]){
  const s=await alteredBackend(change);try{s.fixture();const r=await s.call();assert.equal(r.isError,true,change);assert.match(JSON.stringify(r),new RegExp(code));assert.equal((await readdir(s.root)).includes('out.gpkg'),false);await expectClean(s)}finally{await s.cleanup()}
  }
 })
