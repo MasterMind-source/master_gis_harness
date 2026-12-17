@@ -5,6 +5,7 @@ English | [中文](README.zh.md)
 ## Summary
 
 Reference for the opt-in `gis-vector-spatial-join` Plugin, `qgis` variant, software version 1.0.0. It contributes exactly one native Tool, `spatial.relate`, using the Host's existing local managed subprocess service. The historical `spatial.count_intersections` and `vector.clip` are neither registered nor changed by this package.
+
 The Session receipt includes the producer and schema versions, success flag, Session and call IDs, and output digest. Use the original call ID and output path for delivery. Both IDs must be free of control characters and at most 128 characters long.
 
 ## Configuration and deployment
