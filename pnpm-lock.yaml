@@ -14108,6 +14108,9 @@ importers:
 
   packages/gis/project-session:
     dependencies:
+      '@deepseek-ai/dsh-gis-workbench-policy':
+        specifier: workspace:*
+        version: link:../../preset/gis-workbench-policy
       '@deepseek-ai/dsh-llm':
         specifier: workspace:*
         version: link:../../llm/llm
