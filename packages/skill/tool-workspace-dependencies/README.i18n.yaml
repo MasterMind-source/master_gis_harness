@@ -15,23 +15,23 @@
   en: d152484eb41ac6b4
   zh: 43ad67236ccda19a
 /deepseek-ai-dsh-tool-workspace-dependencies/use-this-package:
-  en: 5e244ff5e354bc47
-  zh: 2ab0c4288708a59c
+  en: e760c10521a5a3c8
+  zh: 5b097cd931652b73
 /deepseek-ai-dsh-tool-workspace-dependencies/use-this-package/minimal-configuration:
   en: 97b1f99b4e9c2569
   zh: bf6c6ce74073413f
 /deepseek-ai-dsh-tool-workspace-dependencies/use-this-package/payload-layout:
-  en: 709eda9a01bc0a81
-  zh: bb4693ddd755866a
+  en: ffec1183d3090e7d
+  zh: dde4bb0ff49346b9
 /deepseek-ai-dsh-tool-workspace-dependencies/use-this-package/build-a-carrier-payload:
-  en: 0f3e570525053f09
-  zh: 1b0cd3b653e1bd5d
+  en: 7eea81826e048c55
+  zh: db0d1f2b92b36a67
 /deepseek-ai-dsh-tool-workspace-dependencies/understand-the-implementation:
   en: 0121e57a754cb26f
   zh: 2933fc0415da013d
 /deepseek-ai-dsh-tool-workspace-dependencies/further-exploration:
-  en: e78508a7d92652c4
-  zh: 5788b94b7af15ada
+  en: fff2aecbccdb218e
+  zh: f2603ba0ad26681e
 /deepseek-ai-dsh-tool-workspace-dependencies/model-experience:
   en: 215e7ba838619b7b
   zh: a311da3843709f90
@@ -42,8 +42,8 @@
   en: 5e004798009885c4
   zh: e80c616c7ece2b08
 /deepseek-ai-dsh-tool-workspace-dependencies/model-experience/tool-schema/token-effect:
-  en: 615cce9c7fcb746d
-  zh: 6b9f58e263a38d61
+  en: 0b125141b5ffb441
+  zh: d330a6e15a226161
 /deepseek-ai-dsh-tool-workspace-dependencies/model-experience/tool-schema/kv-cache-effect:
   en: 4ee92571a5f8a71a
   zh: 6fa2a5b21b9f0150

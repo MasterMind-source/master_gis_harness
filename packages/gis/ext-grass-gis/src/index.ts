@@ -10,18 +10,27 @@ import { GrassRunner } from './runner.ts'
 
 /** A Session-relative raster approved by the operator at a specific SHA-256. */
 export interface Dataset {
+  /** Path of the registered input. */
   path: string
+  /** Expected SHA-256 digest of the input bytes. */
   sha256: string
+  /** Origin recorded for this registration. */
   source: string
 }
 
 /** Approved deployment inputs and resource limits. */
 export interface Config {
+  /** Authorized root for Session files. */
   workspaceRoot: string
+  /** Dataset registrations available to this deployment. */
   datasets: Dataset[]
+  /** Expected digests of backend files. */
   backendHashes: Record<string, string>
+  /** Maximum input bytes allowed by the deployment. */
   maxInputBytes: number
+  /** Maximum cells allowed by the deployment. */
   maxCells: number
+  /** Execution deadline in milliseconds. */
   timeoutMs: number
 }
 export const name = 'gis-ext-grass-gis'

@@ -1,6 +1,6 @@
 ---
 description: "Bounded two-dimensional GeoPackage reprojection and internal point conversion with explicit local GDAL/PROJ dependencies."
-kind: "package-bundle"
+kind: package-bundle
 ---
 
 # @deepseek-ai/dsh-gis-coordinate
@@ -16,9 +16,9 @@ Convert valid two-dimensional GeoPackage layers between EPSG:4326 and EPSG:32654
 - [Use this package](#use-this-package)
 - [Understand the implementation](#understand-the-implementation)
 - [Validation and samples](#validation-and-samples)
+- [Dev Note](#dev-note)
 - [Model Experience](#model-experience)
 - [Known Limitations and Deferred Work](#known-limitations-and-deferred-work)
-- [Dev Note](#dev-note)
 
 ## Use this package
 
@@ -95,6 +95,15 @@ The script copies only this package, projects existing built Host peers read-onl
 
 [Sample identities and sources](tests/data/sources.json) record URLs, retrieval information, subset descriptions and SHA-256 values. D1 is the PROJ 9.6.2 UTM regression sample adapted by a central-meridian longitude shift from zone 32 to zone 54, under the included MIT-style [notice](tests/data/PROJ-COPYING); it is not independent truth. D2 is Natural Earth's public-domain generalized Tokyo populated-place point with original properties; it is real geographic data, not survey control. D0 is generated CC0 synthetic geometry and attribute data, including holes, multipart and invalid cases. The independent Snyder arithmetic lives only in tests, never in the production algorithm. These small samples do not represent arbitrary engineering workloads.
 
+## Dev Note
+
+<details>
+<summary>Working context for maintainers — click to expand</summary>
+
+None.
+
+</details>
+
 ## Model Experience
 
 ### Bounded reprojection
@@ -117,12 +126,3 @@ The fixed schema can share a request prefix; call parameters, hashes, paths and 
 - Only the stated EPSG transformations, 2D coordinates and GPKG are supported. No grid downloads, epochs, vertical transforms, rasters, generalized GIS backend or scientific error propagation are supplied.
 - Same-engine QC cannot detect a common PROJ mathematical defect. Independent arithmetic tests cover a small domain, and generalized D2 data does not establish field accuracy.
 - Full dependency/license closure, package-manager/profile installation, shipped-profile recorded Session snapshots, Fedora distribution matrix and repository-wide build/documentation gates require integration review. The included native test supplies a minimal Host-issued Session context, not a complete interactive Agent lifecycle.
-
-### Dev Note
-
-<details>
-<summary>Working context for maintainers — click to expand</summary>
-
-None.
-
-</details>

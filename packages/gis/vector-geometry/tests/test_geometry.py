@@ -202,8 +202,8 @@ def polygon_formula(g):
 
 def test_public_natural_earth_all_three_operations_independent_properties(workspace):
     source = workspace / 'luxembourg.gpkg'; before = digest(source)
-    provenance = json.loads((HERE / 'data/sources.json').read_text())
-    assert digest(HERE / 'data/D2-luxembourg.geojson') == provenance['files']['D2-luxembourg.geojson']['sha256']
+    dataset_sources = json.loads((HERE / 'data/sources.json').read_text())
+    assert digest(HERE / 'data/D2-luxembourg.geojson') == dataset_sources['files']['D2-luxembourg.geojson']['sha256']
     ds = ogr.Open(str(source)); f = ds.GetLayer(0).GetNextFeature(); area, perimeter = polygon_formula(f.GetGeometryRef())
     assert 2e9 < area < 3e9 and 2e5 < perimeter < 5e5
     r = run(request(workspace, name='luxembourg'))
@@ -218,7 +218,7 @@ def test_public_natural_earth_all_three_operations_independent_properties(worksp
     assert digest(source) == before
     evidence = os.environ.get('GIS_TASK_OUTPUT')
     if evidence:
-        (Path(evidence) / 'professional-real-data.json').write_text(json.dumps({'sourceSha256': before, 'analyticAreaM2': area, 'analyticPerimeterM': perimeter, 'attribution': provenance['D2'], 'repair': r}, indent=2)+'\n')
+        (Path(evidence) / 'professional-real-data.json').write_text(json.dumps({'sourceSha256': before, 'analyticAreaM2': area, 'analyticPerimeterM': perimeter, 'attribution': dataset_sources['D2'], 'repair': r}, indent=2)+'\n')
 
 
 def test_measure_rows_omission_retains_fields_and_units(workspace):

@@ -81,7 +81,7 @@ const configSpec = z.strictObject({
   workspaceRoot: absolutePath, inputs: z.array(approval).min(1).max(32),
 }).refine(config => new Set(config.inputs.map(item => item.mappingPath.toLowerCase())).size === config.inputs.length)
 
-/** Deployment approval for mapping and observations with exact provenance and version. */
+/** Deployment approval for mapping and observations with exact source history and version. */
 export type Config = z.infer<typeof configSpec>
 /** Native loader deployment schema. */
 export const Config: schema<Config> = schema.object({
@@ -149,7 +149,7 @@ function checkStates(projection: z.infer<typeof projectionSpec>) {
     rows.filter(row => row.status === 'STALE').length !== counts.stale ||
     rows.filter(row => row.status === 'MISSING').length !== counts.missing ||
     rows.filter(row => row.status === 'CONFLICT').length !== counts.conflicts) return false
-  return rows.every(row => {
+  return rows.every((row) => {
     if (row.status === 'MISSING') return true
     if (row.status === 'CONFLICT') return row.conflict.phenomenonTime <= asOf
     if (row.observation.phenomenonTime > asOf) return false
@@ -174,7 +174,7 @@ async function snapshot(path: string, expectedHash: string, target: string, maxB
   const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
     .catch(() => fail('PATH_DENIED'))
   try {
-    if (await real('/proc/self/fd/' + file.fd) !== path || !sameFile(entry, await file.stat({ bigint: true }))) return fail('INPUT_CHANGED')
+    if (await real('/proc/self/fd/' + String(file.fd)) !== path || !sameFile(entry, await file.stat({ bigint: true }))) return fail('INPUT_CHANGED')
     const bytes = Buffer.alloc(Number(entry.size))
     for (let cursor = 0; cursor < bytes.length;) {
       signal.throwIfAborted()
@@ -243,7 +243,7 @@ class Runner {
 
   private async remove(path: string) {
     try { await rm(path, { recursive: true, force: true }) }
-    catch (error) {
+    catch (_publicationError) {
       this.uncertain = true
       throw new ProjectionError('OUTCOME_UNKNOWN')
     }
@@ -278,7 +278,7 @@ class Runner {
   private async project(request: Request, exec: ToolRunContext) {
     const root = this.config.workspaceRoot
     const session = exec.agent?.session
-    if (!session || exec.agent?.id !== session.id || session.header.cwd !== root) return fail('PATH_DENIED')
+    if (!session || exec.agent.id !== session.id || session.header.cwd !== root) return fail('PATH_DENIED')
     const authorize = () => {
       const policy = this.ctx.sandboxPolicy.resolve({ session })
       if (this.ctx.sessions.get(session.id) !== session || policy.workspaceRoot !== root || policy.mode === 'read-only') fail('PATH_DENIED')
@@ -339,7 +339,8 @@ class Runner {
         qc, execution: { state: 'completed', exitCode: 0, startedAt, verifiedAt: new Date().toISOString(), limits,
           taskId: process.env.GIS_TASK_ID ?? null, runId: process.env.GIS_TASK_RUN_ID ?? null,
           attemptId: process.env.GIS_TASK_ATTEMPT_ID ?? null },
-        outputs: Object.fromEntries(Object.entries(products).map(([file, contents]) => [file, { bytes: contents.length, sha256: sha(contents) }])),
+        outputs: Object.fromEntries(Object.entries(products).map(([file, contents]) => [file, { bytes: contents.length,
+          sha256: sha(contents) }])),
       })
       await this.publish(parent, parentIdentity, target, products, signal, async () => {
         authorize()
@@ -363,7 +364,7 @@ class Runner {
     signal: AbortSignal, verify: () => Promise<void>) {
     const root = await open(parent, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW)
       .catch(() => fail('PATH_DENIED'))
-    const held = '/proc/' + process.pid + '/fd/' + root.fd
+    const held = '/proc/' + String(process.pid) + '/fd/' + String(root.fd)
     let stage: string | undefined
     try {
       if (!sameInode(await root.stat({ bigint: true }), approved) || await real(held) !== parent) return fail('PATH_DENIED')
@@ -402,7 +403,7 @@ class Runner {
 /**
  * Verify the isolated backend and register offline object state projection.
  * @param ctx Native DSH context with Session, sandbox policy, tools and subprocess services.
- * @param config Deployment-owned workspace and approved mapping and observation provenance.
+ * @param config Deployment-owned workspace and approved mapping and observation source history.
  * @returns A promise that resolves after registration or rejects an invalid deployment.
  */
 export async function apply(ctx: Context, config: Config) {

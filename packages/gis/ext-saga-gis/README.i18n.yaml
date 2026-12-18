@@ -3,17 +3,29 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/gis/ext-saga-gis/README.md
 /:
-  en: 366210cfc838dcbb
-  zh: 77769f7dbe12db18
+  en: 06f3c3c94232caa1
+  zh: 80b1a3b1875764bb
 /deepseek-ai-dsh-gis-ext-saga-gis:
-  en: f8165f58505f4eb5
-  zh: 9bf861acc5b37991
+  en: 2035101cdb4683e0
+  zh: 8c411ce060da0cee
+/deepseek-ai-dsh-gis-ext-saga-gis/summary:
+  en: 9f8e657673664f45
+  zh: fbd2865a6d8781be
+/deepseek-ai-dsh-gis-ext-saga-gis/table-of-contents:
+  en: 346125096d4f40f6
+  zh: 1f5183b896f1cd16
+/deepseek-ai-dsh-gis-ext-saga-gis/usage:
+  en: 98e7699540ed9a99
+  zh: b260fff21d02c0ac
 /deepseek-ai-dsh-gis-ext-saga-gis/configure-the-runtime:
   en: b36e1c279fa3b2a9
-  zh: cfe3a8ebdb82fc79
+  zh: a7c9d09e745d7810
 /deepseek-ai-dsh-gis-ext-saga-gis/smooth-and-read-a-geotiff:
   en: 2f97ab406550de3f
-  zh: 8c4bf23b01c1d4ed
+  zh: 6ebd2e4decfbacca
+/deepseek-ai-dsh-gis-ext-saga-gis/dev-note:
+  en: b75c8458928b72b9
+  zh: eaac63c14c20b932
 /deepseek-ai-dsh-gis-ext-saga-gis/model-experience:
   en: 215e7ba838619b7b
   zh: a311da3843709f90
@@ -21,14 +33,14 @@
   en: 99a3868780fce47c
   zh: 2e05b6b91d539470
 /deepseek-ai-dsh-gis-ext-saga-gis/model-experience/circular-mean/what-the-model-sees:
-  en: a5fa64ec24ff7571
+  en: 27973804426b412c
   zh: 426626273f87d2db
 /deepseek-ai-dsh-gis-ext-saga-gis/model-experience/circular-mean/token-effect:
   en: 50a757f0e66a32f8
   zh: 6b5ad4aca0c5d493
 /deepseek-ai-dsh-gis-ext-saga-gis/model-experience/circular-mean/kv-cache-effect:
   en: c1642c51fdfdd89c
-  zh: c7f7e1130c09f24b
+  zh: 31f6908df9cf31de
 /deepseek-ai-dsh-gis-ext-saga-gis/known-limitations-and-deferred-work:
-  en: 530d7d78a3fcc8cf
-  zh: 1ef4540cde71c6a4
+  en: 0571f0a3a4425619
+  zh: 07e0f0a42fd38e2c

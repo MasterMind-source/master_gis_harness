@@ -4,7 +4,7 @@ import { dirname, join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { resolveDesktopPaths } from '../src/paths.ts'
 import { DesktopProjectManager } from '../src/project-manager.ts'
-import { readProfilePlugins } from '@deepseek-ai/dsh-app-boot'
+import { initProfile, readProfileManifest, readProfilePlugins } from '@deepseek-ai/dsh-app-boot'
 import { runtimeFixture } from './runtime-fixture.ts'
 
 const roots: string[] = []
@@ -43,6 +43,20 @@ afterEach(() => {
 })
 
 describe('desktop external plugin profile', () => {
+  it.each([false, true])('migrates only the old installation-owned Web layers (custom: %s)', async (custom) => {
+    const { manager } = setup()
+    const profile = manager.paths.profile
+    const layers = ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app']
+    if (custom) layers.push('my-bundle')
+    initProfile(profile, layers)
+    const patch = join(profile, 'cordis.patch.yml')
+    const before = readFileSync(patch)
+    await manager.applyRelease()
+    expect(readProfileManifest('dsh', profile).dsh?.profile?.bundles).toEqual(custom
+      ? layers : [...layers, '@deepseek-ai/dsh-gis-data-preview', '@deepseek-ai/dsh-gis-core'])
+    expect(readFileSync(patch)).toEqual(before)
+  })
+
   it('preserves installed packages, profile state, and the lockfile when preparing a launch', async () => {
     const { manager } = setup()
     await manager.applyRelease()

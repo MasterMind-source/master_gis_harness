@@ -5,15 +5,25 @@ import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 
 /** Deployment-selected projection and read budgets. */
 export interface Limits {
+  /** Maximum session bytes allowed by the deployment. */
   maxSessionBytes: number
+  /** Maximum events allowed by the deployment. */
   maxEvents: number
+  /** Maximum nodes allowed by the deployment. */
   maxNodes: number
+  /** Maximum page size allowed by the deployment. */
   maxPageSize: number
+  /** Maximum result bytes allowed by the deployment. */
   maxResultBytes: number
+  /** Maximum parameter bytes allowed by the deployment. */
   maxParameterBytes: number
+  /** Maximum string bytes allowed by the deployment. */
   maxStringBytes: number
+  /** Maximum hash bytes allowed by the deployment. */
   maxHashBytes: number
+  /** Bytes read per digest update. */
   hashChunkBytes: number
+  /** Maximum depth allowed by the deployment. */
   maxDepth: number
 }
 /** Stable, non-sensitive refusal with no partial mutation. */
@@ -213,7 +223,7 @@ export function projectEvents(events: readonly unknown[], sessionId: string, lim
     const base = { sessionId, callId, seq: call.seq, field: 'data.arguments' }
     const resultSource = found && parsed ? { sessionId, callId, seq: found.seq, field: `data.message.content[${parsed.part}].text` } : null
     const params = parameters(call.arguments, limits), versions: Record<string, string> = {}
-    for (const key of ['toolVersion','pluginVersion','algorithmVersion','ruleSetVersion']) versions[key] = typeof value[key] === 'string' ? text(value[key] as string, limits.maxStringBytes) : 'UNKNOWN'
+    for (const key of ['toolVersion','pluginVersion','algorithmVersion','ruleSetVersion']) versions[key] = typeof value[key] === 'string' ? text(value[key], limits.maxStringBytes) : 'UNKNOWN'
     for (const key of ['gdal','proj','geos','qgis','version','helperSha256']) if (typeof object(value.engine)[key] === 'string') versions[`engine.${key}`] = text(object(value.engine)[key] as string, limits.maxStringBytes)
     if (typeof value.schemaVersion === 'number') versions.schemaVersion = String(value.schemaVersion)
     if ((call.name === 'map.export_layout' || call.name === 'map.produce') && bound) versions['backend.version'] = String(object(value.backend).version)

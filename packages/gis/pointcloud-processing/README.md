@@ -1,12 +1,24 @@
+---
+description: "Inclusive Z and intensity filtering for uncompressed LAS through PDAL."
+kind: package-bundle
+---
+
 # Point cloud processing
+
+English | [中文](README.zh.md)
 
 ## Summary
 
 `gis-pointcloud-processing` owns `pointcloud.filter`. The first executable slice applies one inclusive PDAL range to `Z` or `Intensity` in a workspace-relative, uncompressed LAS 1.2 point-format-0 file and creates a new LAS file. Only the PDAL 2.9.3 Release binary is accepted.
 
-## Model Experience
+## Table of Contents
 
-The tool takes one LAS input, one new output path, one dimension, and inclusive lower and upper bounds. It returns input and output hashes, point counts, XYZ bounds, backend identity, the fixed recipe ID, and a LAS read-back QC result. Range filtering changes the point population and does not certify scientific suitability.
+- [Configuration](#configuration)
+- [Input and output](#input-and-output)
+- [Interaction details](#interaction-details)
+- [Dev Note](#dev-note)
+- [Model Experience](#model-experience)
+- [Known Limitations and Deferred Work](#known-limitations-and-deferred-work)
 
 ## Configuration
 
@@ -28,6 +40,30 @@ The managed Linux subprocess uses a bounded filesystem view, a network-disabled 
 
 The backend reopens its output with PDAL, scans each LAS record, verifies exact retained records, count, coordinate encoding and XYZ bounds, and records input/output SHA-256, size, paths, range parameters, Session/call identity and PDAL binary hash. Engineering QC does not assert that removed points are noise; scientific validation is `UNVERIFIED`.
 
-## Limitations
+## Interaction details
 
-The input deliberately excludes LAS versions, records, metadata and coordinate reference systems outside the exact supported profile. Filtering is inclusive at both bounds. Statistical and radius filters, downsampling, arbitrary pipelines, URLs, LAZ, COPC, classification and derived surfaces are not registered. PDAL 2.9.3 on Fedora 43 is the only runtime exercised here; distribution licensing closure and scientific applicability remain unverified.
+The tool takes one LAS input, one new output path, one dimension, and inclusive lower and upper bounds. It returns input and output hashes, point counts, XYZ bounds, backend identity, the fixed recipe ID, and a LAS read-back QC result. Range filtering changes the point population and does not certify scientific suitability.
+
+## Dev Note
+
+None.
+
+## Model Experience
+
+### Session context
+
+#### What the model sees
+
+When admitted, the step receives the schema for `pointcloud.filter`.
+
+#### Token effect
+
+Tool definitions and returned results occupy request tokens.
+
+#### KV Cache effect
+
+Changes to the active tool set can invalidate the cached prefix.
+
+## Known Limitations and Deferred Work
+
+- The input deliberately excludes LAS versions, records, metadata and coordinate reference systems outside the exact supported profile. Filtering is inclusive at both bounds. Statistical and radius filters, downsampling, arbitrary pipelines, URLs, LAZ, COPC, classification and derived surfaces are not registered. PDAL 2.9.3 on Fedora 43 is the only runtime exercised here; distribution licensing closure and scientific applicability remain unverified.

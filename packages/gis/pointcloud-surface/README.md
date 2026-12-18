@@ -1,11 +1,49 @@
+---
+description: "Bounded DSM max-grid products from LAS/LAZ through PDAL."
+kind: package-bundle
+---
+
 # `@deepseek-ai/dsh-gis-pointcloud-surface`
 
-The first delivery slice owns `pointcloud.surface` with one fixed operation: `dsm`.
-It runs PDAL 2.9.3 `writers.gdal` with `output_type=max`, `window_size=0`, an explicit
-grid, radius, projected metre CRS and GeoTIFF NoData value. It reads LAS/LAZ from the
-authorized Session workspace, publishes a new GeoTIFF without overwriting, and returns
-a read-back receipt with hashes and grid metadata.
+English | [中文](README.zh.md)
 
-DTM and CHM are intentionally not enabled in version 0.1.0. Scientific validity,
-canopy interpretation, ground classification quality and Windows support remain
-`UNVERIFIED`/`NOT_RUN`.
+## Summary
+
+Bounded DSM max-grid products from LAS/LAZ through PDAL.
+
+## Table of Contents
+
+- [Usage](#usage)
+- [Dev Note](#dev-note)
+- [Model Experience](#model-experience)
+- [Known Limitations and Deferred Work](#known-limitations-and-deferred-work)
+
+## Usage
+
+The first delivery slice owns `pointcloud.surface` with one fixed operation: `dsm`. It runs PDAL 2.9.3 `writers.gdal` with `output_type=max`, `window_size=0`, an explicit grid, radius, projected metre CRS and GeoTIFF NoData value. It reads LAS/LAZ from the authorized Session workspace, publishes a new GeoTIFF without overwriting, and returns a read-back receipt with hashes and grid metadata.
+
+DTM and CHM are intentionally not enabled in version 0.1.0. Scientific validity, canopy interpretation, ground classification quality and Windows support remain `UNVERIFIED`/`NOT_RUN`.
+
+## Dev Note
+
+None.
+
+## Model Experience
+
+### Session context
+
+#### What the model sees
+
+When admitted, the step receives the schema for `pointcloud.surface`.
+
+#### Token effect
+
+Tool definitions and returned results occupy request tokens.
+
+#### KV Cache effect
+
+Changes to the active tool set can invalidate the cached prefix.
+
+## Known Limitations and Deferred Work
+
+- Availability depends on the active profile and its workspace permissions.

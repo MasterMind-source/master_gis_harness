@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/gis/ext-earth-engine/README.md
 /:
-  en: f0861b54bc033799
-  zh: 7368321f89f5b680
+  en: 1febde4fccf705d2
+  zh: 48b23d3b2d4682e9
 /earth-engine-image-export-contract:
   en: e2bf1c008cae22ae
   zh: 215e5aac04f82ec5
@@ -12,14 +12,17 @@
   en: 361744afc0bc0416
   zh: bdffb2347f54965d
 /earth-engine-image-export-contract/table-of-contents:
-  en: dc8243eaa7c7e74a
-  zh: 8e40281911228b09
+  en: a9eb1dfbb6b0fb94
+  zh: 388e25f72a2e8d05
 /earth-engine-image-export-contract/profile-and-recovery:
   en: 6f1c9066099f78b1
   zh: 0bed4bf88ea5f494
 /earth-engine-image-export-contract/local-artifact-collection:
   en: 05db7241fe21e0e9
-  zh: dc8d97be6baf6ee6
+  zh: 10f4fe0c3277b38e
+/earth-engine-image-export-contract/dev-note:
+  en: 1bfdee8db30624a7
+  zh: 3475f4277a246ba1
 /earth-engine-image-export-contract/model-experience:
   en: 215e7ba838619b7b
   zh: a311da3843709f90
@@ -34,10 +37,7 @@
   zh: bfb62c1b3c13fb68
 /earth-engine-image-export-contract/model-experience/offline-candidate/kv-cache-effect:
   en: c24bb5a1a36d2b6b
-  zh: 84299d76887c5ce9
+  zh: aafe870cd00438f6
 /earth-engine-image-export-contract/known-limitations-and-deferred-work:
   en: 312ee29b6c2f93c9
-  zh: c17915d9ed30d604
-/earth-engine-image-export-contract/known-limitations-and-deferred-work/dev-note:
-  en: 526d053939282931
-  zh: f82644ea87a7c485
+  zh: 738d3a19229232de

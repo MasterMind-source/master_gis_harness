@@ -1,7 +1,8 @@
 ---
 description: "Configure and verify bounded read-only topology-v1 diagnostics using the controlled Linux QGIS, OGR and GEOS runtime."
-kind: package-reference
+kind: package-bundle
 ---
+
 # @deepseek-ai/dsh-gis-vector-topology
 
 English | [中文](README.zh.md)
@@ -16,6 +17,7 @@ Diagnose geometry validity, polygon self-intersections, overlaps and gaps withou
 - [SQLite supported profile](#sqlite-supported-profile)
 - [Reproduce verification](#reproduce-verification)
 - [Understand the implementation](#understand-the-implementation)
+- [Dev Note](#dev-note)
 - [Model Experience](#model-experience)
 - [Known Limitations and Deferred Work](#known-limitations-and-deferred-work)
 
@@ -71,6 +73,10 @@ The Host authorizes paths and pins input files before copying them to an owned p
 The [backend](src/backend.py) owns scientific-rule execution, [engine](src/engine.ts) owns filesystem/process handling, and [native plugin](src/index.ts) owns the model-facing Tool. Known-answer tests use exact planar fixtures; OGR reference checks share the same GEOS family and are not independent scientific certification.
 
 </details>
+
+## Dev Note
+
+None.
 
 ## Model Experience
 

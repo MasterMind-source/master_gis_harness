@@ -31,6 +31,18 @@ function violationsIn(root: string, rel: string): { url: string; reason: string 
 }
 
 describe('Markdown source discovery', () => {
+  it.each(['.md', '.zh.md'])('limits retired targets to their published guide and locale %s', (suffix) => {
+    const ssh = 'docs/upgrade-guide/v0.2.1-alpha.1/ssh-helper-launch/guide' + suffix
+    const cua = 'docs/upgrade-guide/v0.2.1-rc.3/computer-use-helper-permissions/guide' + suffix
+    const oldSsh = '../../../../packages/ssh/ssh/README' + suffix + '#use-this-package'
+    const oldCua = '../../../../packages/experimental/cua-macos/native/README' + suffix + '#build-and-service'
+    const both = '[SSH](' + oldSsh + ') [CUA](' + oldCua + ')'
+    const root = layout({ [ssh]: both, [cua]: both, 'docs/current.md': both })
+    expect(violationsIn(root, ssh)).toEqual([{ url: oldCua, reason: 'target' }])
+    expect(violationsIn(root, cua)).toEqual([{ url: oldSsh, reason: 'target' }])
+    expect(violationsIn(root, 'docs/current.md')).toHaveLength(2)
+  })
+
   it('rejects broken links in both top-level package indexes', () => {
     const root = layout({
       'packages/README.md': '[removed group](removed/README.md)\n',

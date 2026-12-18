@@ -1,6 +1,24 @@
+---
+description: "Exploratory point-observation interpolation with bounded GDAL IDW."
+kind: package-bundle
+---
+
 # GIS point-observation interpolation
 
 English | [中文](README.zh.md)
+
+## Summary
+
+Exploratory point-observation interpolation with bounded GDAL IDW.
+
+## Table of Contents
+
+- [Usage](#usage)
+- [Dev Note](#dev-note)
+- [Model Experience](#model-experience)
+- [Known Limitations and Deferred Work](#known-limitations-and-deferred-work)
+
+## Usage
 
 `spatial.interpolate` is the only Tool owned by this package. It runs the fixed `gdal_grid:invdistnn` IDW algorithm on a named 2-D GeoPackage point layer and writes a new Session-relative output directory with `prediction.tif`, `summary.json`, `validation.json`, and `run-manifest.json`. The result is exploratory, not a scientific, regulatory, or business certification.
 
@@ -16,13 +34,17 @@ A package-local `pnpm pack` builds the runtime and its TypeScript declarations b
 
 The deployment admits at most 8,192 observations. The tool still rejects repeated XY. For a separately authorized preprocessing step, call `prepare_sites` from `scripts/prepare_sites.py` on records carrying XY, value, CRS, unit, time and support. Verify the source declarations first. Explicit `duplicate_policy="mean"` groups exact XY only after the missing policy is applied. Preserve the group counts, population deviations and hashes of the source and derived layer. Submit only the unique sites to IDW and recheck training geometry and coverage.
 
+## Dev Note
+
+None.
+
 ## Model Experience
 
 ### Request context and condition
 
 #### What the model sees
 
-The model sees one `spatial.interpolate` Tool and receives an exploratory receipt linking to the prediction and three provenance/validation files.
+The model sees one `spatial.interpolate` Tool and receives an exploratory receipt linking to the prediction and three source and validation files.
 
 #### Token effect
 

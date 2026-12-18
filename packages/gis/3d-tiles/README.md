@@ -1,11 +1,25 @@
 ---
 description: "Validate local 3D Tiles references and Cartesian bounds."
-kind: "package-reference"
+kind: package-bundle
 ---
 
 # Local 3D Tiles closure and bounds
 
 English | [中文](README.zh.md)
+
+## Summary
+
+Validate local 3D Tiles references and Cartesian bounds.
+
+## Table of Contents
+
+- [Usage](#usage)
+- [Deploy and invoke](#deploy-and-invoke)
+- [Dev Note](#dev-note)
+- [Model Experience](#model-experience)
+- [Known Limitations and Deferred Work](#known-limitations-and-deferred-work)
+
+## Usage
 
 `gis-3d-tiles@0.1.0` registers `three_d.tiles.validate`. The `explicit_local_glb_bounds_v1` profile checks that a 3D Tiles 1.1 tree references its exact approved GLB closure, and that decoded triangle positions and child boxes fit the declared tile bounds. It has zero GIS plugin package, tool and service dependencies.
 
@@ -27,6 +41,10 @@ Read `report.json`, `summary.json` and `receipt.json` in the new result director
 
 Both tileset and per-GLB JSON are limited to 256 KiB. Each GLB is limited to 8 MiB. The aggregate caps are 200,000 positions and 200,000 triangles. POSITION min and max must match decoded float32 extrema before transforms. Geometric errors cannot increase down the tree and must be zero at leaves. Validation covers only the approved file set. Unlisted workspace files are never enumerated.
 
+## Dev Note
+
+None.
+
 ## Model Experience
 
 ### Local tileset validation
@@ -45,4 +63,4 @@ Enabling the bundle adds one tool declaration. Each invocation appends one bound
 
 ## Known Limitations and Deferred Work
 
-This release covers the local resource closure and Cartesian bounds of the declared profile. Full Cesium Validator format conformance, source-model equivalence, measured accuracy, oriented boxes, geodetic frames, archive containers, external and implicit tilesets, texture and metadata extensions, generation, LOD and network publishing remain outside the profile.
+- This release covers the local resource closure and Cartesian bounds of the declared profile. Full Cesium Validator format conformance, source-model equivalence, measured accuracy, oriented boxes, geodetic frames, archive containers, external and implicit tilesets, texture and metadata extensions, generation, LOD and network publishing remain outside the profile.

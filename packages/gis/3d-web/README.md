@@ -1,6 +1,25 @@
+---
+description: "Prepare an offline local WebGL viewer for an approved static GLB."
+kind: package-bundle
+---
+
 # Offline 3D viewer
 
 English | [中文](README.zh.md)
+
+## Summary
+
+Prepare an offline local WebGL viewer for an approved static GLB.
+
+## Table of Contents
+
+- [Usage](#usage)
+- [Deploy and invoke](#deploy-and-invoke)
+- [Dev Note](#dev-note)
+- [Model Experience](#model-experience)
+- [Known Limitations and Deferred Work](#known-limitations-and-deferred-work)
+
+## Usage
 
 `gis-3d-web@0.1.0` registers `three_d.web.prepare_viewer`. It builds a self-contained WebGL2 HTML file for an approved static GLB. In the browser, orbit or zoom the model, reset the view, pick a surface and download the pick event. GIS plugin package, tool and service dependencies are zero.
 
@@ -20,6 +39,10 @@ Open `viewer.html` in a WebGL2 browser. Drag to orbit, scroll to zoom, or use th
 
 The profile supports up to 4 MiB input, 100,000 vertex records, 100,000 triangles and one static mesh. The source must use an embedded binary buffer with no remote references. Read `summary.json` and `receipt.json` to verify the generated package. Preparation cancellation waits for the worker to exit. `OUTPUT_COMMITTED` points to the receipt when publication completed before cancellation settled.
 
+## Dev Note
+
+None.
+
 ## Model Experience
 
 ### Offline WebGL viewer
@@ -38,4 +61,4 @@ Enabling the bundle adds one tool declaration. A preparation call appends one bo
 
 ## Known Limitations and Deferred Work
 
-This release supports a single untextured, static, self-contained GLB in a local frame. Terrain, 3D Tiles streaming, geographic coordinate transformation, model editing, texture and compression extensions, measurement accuracy and external event delivery remain outside this profile.
+- This release supports a single untextured, static, self-contained GLB in a local frame. Terrain, 3D Tiles streaming, geographic coordinate transformation, model editing, texture and compression extensions, measurement accuracy and external event delivery remain outside this profile.

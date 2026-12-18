@@ -1,4 +1,29 @@
+---
+description: "Session-authorized GIS workspace discovery, references and directory initialization."
+kind: package-bundle
+---
+
 # GIS data workspace
+
+English | [中文](README.zh.md)
+
+## Summary
+
+Session-authorized GIS workspace discovery, references and directory initialization.
+
+## Table of Contents
+
+- [Usage](#usage)
+- [Native tools](#native-tools)
+- [Authority and lifecycle](#authority-and-lifecycle)
+- [Verification and limits](#verification-and-limits)
+- [Dev Note](#dev-note)
+- [Model Experience](#model-experience)
+- [Known Limitations and Deferred Work](#known-limitations-and-deferred-work)
+
+## Usage
+
+The following reference includes deployment and verification details.
 
 Canonical II-A `gis-data-workspace`, thin native adapter, package `@deepseek-ai/dsh-gis-data-workspace` version `0.2.2-rc.1`. No GIS engine, database, filesystem provider, global Dataset ID or permission service is introduced.
 
@@ -30,3 +55,27 @@ Public GDAL v3.11.5 GeoJSON/TIFF and license are copied byte-for-byte from trace
 Linux is the tested scope. Windows, interactive GUI, profile package-manager installation, HMR, shipped-profile recorded model sessions and repository-wide gates remain unverified. These native Tools and README initialization implement the explicit current scope; historical UI-only/DataLibrary APIs are not assumed. Main owns shared integration.
 
 Discovery reads direct children in native directory order, skipping offset positions and inspecting at most limit positions plus one lookahead. Omitted names consume positions. While truncated, total is null. Stop when nextOffset is null, including when more entries exist beyond the offset cap. Restart from zero if the directory changes. Directory versions detect structural changes, not snapshots of all file contents. Trusted local single-user Host semantics retain native canonicalize/use TOCTOU limitations with hostile concurrent writers; no multi-tenant or kernel isolation claim is made.
+
+## Dev Note
+
+None.
+
+## Model Experience
+
+### Session context
+
+#### What the model sees
+
+When admitted, the step receives the schema for `workspace.discover`, `workspace.initializeDirectory`, `workspace.reference`, `workspace.resolve`.
+
+#### Token effect
+
+Tool definitions and returned results occupy request tokens.
+
+#### KV Cache effect
+
+Changes to the active tool set can invalidate the cached prefix.
+
+## Known Limitations and Deferred Work
+
+- Availability depends on the active profile and its workspace permissions.

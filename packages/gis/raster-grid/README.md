@@ -1,5 +1,5 @@
 ---
-description: Exact reference-grid comparison, clipping and bounded GDAL warp with readback receipts.
+description: "Exact reference-grid comparison, clipping and bounded GDAL warp with readback receipts."
 kind: package-bundle
 ---
 
@@ -15,10 +15,10 @@ This optional native bundle owns `raster.clip_by_polygon`, `raster.prepare_pair`
 
 - [Use this package](#use-this-package)
 - [Understand the implementation](#understand-the-implementation)
+- [Dev Note](#dev-note)
 - [Model Experience](#model-experience)
 - [Known Limitations and Deferred Work](#known-limitations-and-deferred-work)
 
-<a id="use-this-package"></a>
 ## Use this package
 
 The [bundle patch](cordis.patch.yml) is disabled by default. The [profile example](examples/profile.json) selects this package; an administrator must configure and enable the entry. It requires the native tools service and local subprocess provider. See [runtime deployment requirements](RUNTIME.md) for the explicit system GDAL exception, ABI and licensing obligations.
@@ -40,6 +40,7 @@ A successful result contains input raster descriptors and SHA-256 identities, op
 Errors carry stable prefixes such as `GRID_MISMATCH`, `CRS_MISMATCH_UNSUPPORTED`, `PARTIAL_COVERAGE_UNSUPPORTED`, `NODATA_REQUIRED`, `EXPLICIT_MASK_WARP_UNSUPPORTED`, `OUTPUT_EXISTS`, `CHANGED`, `CANCELLED`, `TIMEOUT` and `PUBLICATION_UNKNOWN`. Errors never constitute success. Cancellation/disposal await true process exit. Interruption near the publication commit can leave a complete published directory while the Tool returns an interruption; inspect its manifest and hashes before retrying. Never overwrite or blindly repeat an uncertain operation.
 
 <a id="understand-the-implementation"></a>
+
 ## Understand the implementation
 
 The native function plugin registers through effect-owned ToolsService contributions and uses the existing local subprocess provider. Python workers hold Linux no-follow file descriptors, create private snapshots, constrain allowed GDAL drivers and disable network sockets before opening datasets. Source paths, identity and bytes are checked again before publication. Linux `renameat2(RENAME_NOREPLACE)` publishes the verified directory on the destination filesystem. Failed uncommitted staging is removed. The backend resolves the shared `@deepseek-ai/dsh-raster-runtime` package at runtime, so this Plugin has no dependency on raster-io or another GIS Plugin.
@@ -47,6 +48,11 @@ The native function plugin registers through effect-owned ToolsService contribut
 Run the reproducible host gate with the approved Python: `<python> packages/gis/raster-grid/tests/acceptance.py --host <task-output>/host --output <task-output>/gate`. All paths must be task-owned. It runs `<python> -m pytest`, records runtime identities, selectively builds actual peer sources and declarations, bundles through production tsdown, packs the payload, verifies helper hashes and consumes it outside source self-reference through real Loader, native executor and Session services. `--reuse-dependencies` reuses that host's prior private installation. Raw logs and JSON evidence remain in output. Analytic pixel oracles are independent of the production Warp implementation; public GDAL fixture bytes have source, license and hashes under `tests/data/public`.
 
 <a id="model-experience"></a>
+
+## Dev Note
+
+None.
+
 ## Model Experience
 
 ### Grid preparation and polygon clipping

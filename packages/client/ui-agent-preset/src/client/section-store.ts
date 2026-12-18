@@ -91,11 +91,11 @@ export class AgentPresetSectionController {
     if (!shouldReset() || this.store.getSnapshot().status !== 'ready') return
     const rows = this.store.getSnapshot().rows
     if (!requiresCodingTools(rows.find(row => row.isDefault))) return
-    if (!rows.some(row => row.id === 'standard' && row.broken === undefined)) {
-      this.set({ error: this.ctx.locale.bind('settings.agentPreset')('standardUnavailable') })
+    if (!rows.some(row => row.id === 'gis-core' && row.broken === undefined)) {
+      this.set({ error: this.ctx.locale.bind('settings.agentPreset')('gisCoreUnavailable') })
       return
     }
-    await this.save(() => writeDefaultPreset(this.ctx, 'standard', settings.revision))
+    await this.save(() => writeDefaultPreset(this.ctx, 'gis-core', settings.revision))
   }
 
   private async save(write: () => Promise<string | undefined>, sync?: (id: string) => Promise<string | undefined>): Promise<void> {

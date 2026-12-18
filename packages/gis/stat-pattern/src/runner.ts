@@ -39,15 +39,22 @@ const messages={
 type Code=keyof typeof messages
 type Phase='validating'|'weights'|'analyzing'|'writing'|'qc'
 function fail(code:Code,phase:Phase='validating'):never {
-  throw Object.assign(new Error(`${code} [${phase}]: ${messages[code]}`),{code})
+  throw Object.assign(new Error(`${code} [${phase}]: ${messages[code]}`),{ code })
 }
 
 type Request={
-  input_ref:string,layer:string,id_field:string,value_field?:string,method:Method,row_standardize:boolean,
-  permutations?:number,seed?:number,output_name?:string,
+  input_ref:string
+  layer:string
+  id_field:string
+  value_field?:string
+  method:Method
+  row_standardize:boolean
+  permutations?:number
+  seed?:number
+  output_name?:string
 }
 
-const probeResult=z.strictObject({status:z.literal('ready'),lock_sha256:z.string().regex(/^[a-f0-9]{64}$/u)})
+const probeResult=z.strictObject({ status:z.literal('ready'),lock_sha256:z.string().regex(/^[a-f0-9]{64}$/u) })
 
 function inside(root:string,path:string):boolean {
   const sub=relative(root,path)
@@ -57,7 +64,7 @@ function fileVersion(a:BigIntStats,b:BigIntStats):boolean {
   return a.dev===b.dev && a.ino===b.ino && a.size===b.size && a.ctimeNs===b.ctimeNs && a.mtimeNs===b.mtimeNs
 }
 async function maybeStat(path:string):Promise<BigIntStats|undefined> {
-  try { return await lstat(path,{bigint:true}) }
+  try { return await lstat(path,{ bigint:true }) }
   catch(error) {
     if (error instanceof Error && 'code' in error && error.code==='ENOENT') return undefined
     throw error
@@ -76,22 +83,22 @@ async function snapshot(path:string,limit:number,signal:AbortSignal) {
   const handle=await open(path,constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_NONBLOCK)
   try {
     if (await realpath(`/proc/self/fd/${handle.fd}`)!==path) fail('UNAUTHORIZED_DATASET')
-    if (!fileVersion(await handle.stat({bigint:true}),before)) fail('INPUT_CHANGED')
+    if (!fileVersion(await handle.stat({ bigint:true }),before)) fail('INPUT_CHANGED')
     if (before.size<512n || before.size>limit) fail('RESOURCE_LIMIT')
     const bytes=Buffer.allocUnsafe(Number(before.size))
     let offset=0
     while(offset<bytes.length) {
       signal.throwIfAborted()
-      const {bytesRead}=await handle.read(bytes,offset,Math.min(262_144,bytes.length-offset),offset)
+      const { bytesRead }=await handle.read(bytes,offset,Math.min(262_144,bytes.length-offset),offset)
       if (!bytesRead) fail('INPUT_CHANGED')
       offset+=bytesRead
     }
-    if (!fileVersion(await handle.stat({bigint:true}),before)) fail('INPUT_CHANGED')
+    if (!fileVersion(await handle.stat({ bigint:true }),before)) fail('INPUT_CHANGED')
     await checkSource(path,before)
     if (bytes.subarray(0,16).toString('latin1')!=='SQLite format 3\0'
       || !['47504b47','47503130','47503131'].includes(bytes.subarray(68,72).toString('hex'))) fail('INVALID_INPUT')
     if (bytes[18]!==1 || bytes[19]!==1) fail('INPUT_CHANGED')
-    return {bytes,before}
+    return { bytes,before }
   } finally { await handle.close() }
 }
 
@@ -118,7 +125,7 @@ export class StatRunner {
 
   /** @param ctx - native Host services. @param config - workspace, backend and deployment ceilings. */
   constructor(private readonly ctx:Context,private readonly config:Config) {
-    const {workspaceRoot,backendRoot,python,bubblewrap}=config
+    const { workspaceRoot,backendRoot,python,bubblewrap }=config
     if (process.platform!=='linux' || process.arch!=='x64' || !(ctx.subprocess instanceof LocalSubprocessRuntime)) fail('DEPENDENCY_UNAVAILABLE')
     if (![workspaceRoot,backendRoot].every(path=>isAbsolute(path) && path!=='/' && resolve(path)===path)
       || inside(workspaceRoot,backendRoot) || ![python,bubblewrap].every(path=>path.startsWith('/usr/bin/') && resolve(path)===path)
@@ -143,14 +150,18 @@ export class StatRunner {
       const probe=probeResult.safeParse(raw)
       if (!probe.success || probe.data.lock_sha256!==this.lockHash) fail('DEPENDENCY_UNAVAILABLE')
     } finally {
-      if (!this.unknownExit) await rm(stage,{recursive:true,force:true})
+      if (!this.unknownExit) await rm(stage,{ recursive:true,force:true })
     }
   }
 
-  /** @param args - authorized registered polygon and contiguity request. @param exec - native execution and signal. @returns a bounded weights receipt. */
+  /**
+   * @param args - authorized registered polygon and contiguity request.
+   * @param exec - native execution and signal.
+   * @returns a bounded weights receipt.
+   */
   inspect(args:InspectArgs,exec:ToolRunContext) {
     if (Object.keys(args).some(key=>!Object.hasOwn(inspectParameters,key))) fail('INVALID_INPUT')
-    return this.execute({...args,row_standardize:args.row_standardize ?? true},exec)
+    return this.execute({ ...args,row_standardize:args.row_standardize ?? true },exec)
   }
 
   /** @param args - seeded global Moran request. @param exec - native execution and signal. @returns one global statistic. */
@@ -159,9 +170,9 @@ export class StatRunner {
       || args.seed<0 || args.seed>0xffff_ffff || (args.output_name!==undefined && !namePattern.test(args.output_name))) fail('INVALID_INPUT')
     const permutations=args.permutations ?? this.config.defaultPermutations
     if (permutations<99 || permutations>this.config.maxPermutations) fail('RESOURCE_LIMIT')
-    const {input_ref,layer,id_field,value_field,output_name,seed}=args
-    return this.execute({input_ref,layer,id_field,value_field,permutations,seed,...args.weights,
-      ...(output_name===undefined?{}:{output_name})},exec)
+    const { input_ref,layer,id_field,value_field,output_name,seed }=args
+    return this.execute({ input_ref,layer,id_field,value_field,permutations,seed,...args.weights,
+      ...(output_name===undefined?{}:{ output_name }) },exec)
   }
 
   /** Abort outstanding work and await the managed worker. */
@@ -186,7 +197,7 @@ export class StatRunner {
     const session=exec.agent?.session
     const data=this.datasets.get(args.input_ref)
     const workspace=this.config.workspaceRoot
-    if (!data || !session || session.id!==exec.agent?.id || this.ctx.sessions.get(session.id)!==session
+    if (!data || !session || session.id!==exec.agent.id || this.ctx.sessions.get(session.id)!==session
       || session.header.cwd!==workspace) fail('UNAUTHORIZED_DATASET')
     if (args.layer!==data.layer || args.id_field!==data.idField
       || (args.value_field!==undefined && !data.valueFields.includes(args.value_field))) fail('INVALID_INPUT')
@@ -194,7 +205,7 @@ export class StatRunner {
     const verifyAccess=()=>{
       if (this.ctx.sessions.get(session.id)!==session) fail('UNAUTHORIZED_DATASET')
       if (output) {
-        const policy=this.ctx.sandboxPolicy.resolve({session})
+        const policy=this.ctx.sandboxPolicy.resolve({ session })
         if (policy.workspaceRoot!==workspace || policy.mode==='read-only') fail('UNAUTHORIZED_DATASET','writing')
       }
     }
@@ -204,23 +215,23 @@ export class StatRunner {
     try {
       signal.throwIfAborted()
       if (output && await maybeStat(join(workspace,output))) fail('OUTPUT_CONFLICT','writing')
-      const {bytes,before}=await snapshot(sourcePath,this.config.maxSourceBytes,signal)
+      const { bytes,before }=await snapshot(sourcePath,this.config.maxSourceBytes,signal)
       const sha256=digest(bytes)
-      await writeFile(join(stage,'source.gpkg'),bytes,{flag:'wx',mode:0o400,signal})
+      await writeFile(join(stage,'source.gpkg'),bytes,{ flag:'wx',mode:0o400,signal })
       const request={
         layer:args.layer,id_field:args.id_field,value_field:args.value_field,method:args.method,
         row_standardize:args.row_standardize,seed:args.seed,permutations:args.permutations,
       }
-      await writeFile(join(stage,'job.json'),JSON.stringify({request,limits:{
+      await writeFile(join(stage,'job.json'),JSON.stringify({ request,limits:{
         max_features:this.config.maxFeatures,max_vertices:this.config.maxVertices,max_edges:this.config.maxDirectedEdges,
         max_permutations:this.config.maxPermutations,max_edge_traversals:this.config.maxEdgeTraversals,
-      }}),{flag:'wx',mode:0o400,signal})
+      } }),{ flag:'wx',mode:0o400,signal })
       const raw=await this.worker(stage,signal,false)
       const parsed=workerReply.safeParse(raw)
       if (!parsed.success) fail('QC_FAILED','qc')
       const response=parsed.data
       if (response.status==='error') fail(response.code,response.phase)
-      const {weights,analysis,crs,backend}=response
+      const { weights,analysis,crs,backend }=response
       if (backend.lock_sha256!==this.lockHash || weights.input_n!==weights.effective_n+weights.excluded_geometry+weights.excluded_value
         || weights.method!==request.method || weights.row_standardize!==request.row_standardize || !weights.symmetric_graph
         || weights.effective_n<1 || weights.directed_edges>this.config.maxDirectedEdges
@@ -230,7 +241,7 @@ export class StatRunner {
       const common={
         schema_version:'gis-stat-pattern/v1' as const,status:'ok' as const,run_id:randomUUID(),
         tool_id:analysis===null?'spatial.weights.inspect' as const:'spatial.pattern.analyze' as const,
-        source:{id:data.id,sha256,bytes:bytes.length,layer:data.layer,id_field:data.idField,value_field:args.value_field ?? null,crs},
+        source:{ id:data.id,sha256,bytes:bytes.length,layer:data.layer,id_field:data.idField,value_field:args.value_field ?? null,crs },
         weights,analysis,backend,qc:'PASS' as const,scientific_validation:'UNVERIFIED' as const,limitations:[...limitations],
       }
       await checkSource(sourcePath,before)
@@ -238,7 +249,7 @@ export class StatRunner {
       signal.throwIfAborted()
       let receiptHash:null|string=null
       if (output) {
-        const text=JSON.stringify({...common,session_id:session.id,call_id:exec.callId,started_at:begin,completed_at:new Date().toISOString()},null,2)+'\n'
+        const text=JSON.stringify({ ...common,session_id:session.id,call_id:exec.callId,started_at:begin,completed_at:new Date().toISOString() },null,2)+'\n'
         const receipt=Buffer.from(text)
         if (receipt.length>this.config.maxOutputBytes) fail('RESOURCE_LIMIT','writing')
         receiptHash=digest(receipt)
@@ -247,14 +258,14 @@ export class StatRunner {
           verifyAccess()
         })
       }
-      return {...common,receipt_path:output ?? null,receipt_sha256:receiptHash}
+      return { ...common,receipt_path:output ?? null,receipt_sha256:receiptHash }
     } catch(error) {
       if (this.unknownExit) fail('RESULT_STATE_UNKNOWN','qc')
       if (signal.aborted) fail(exec.signal.aborted || this.lifetime.signal.aborted?'CANCELLED':'TIMEOUT','analyzing')
       if (error instanceof Error && 'code' in error && typeof error.code==='string' && Object.hasOwn(messages,error.code)) throw error
       fail('QC_FAILED','qc')
     } finally {
-      if (!this.unknownExit) await rm(stage,{recursive:true,force:true}).catch(error=>{
+      if (!this.unknownExit) await rm(stage,{ recursive:true,force:true }).catch((error: unknown)=>{
         this.ctx.logger.warn('spatial pattern could not remove private staging',error)
       })
     }
@@ -271,17 +282,17 @@ export class StatRunner {
       const staged=join(stage,'receipt.json')
       const file=await open(staged,constants.O_RDWR|constants.O_CREAT|constants.O_EXCL|constants.O_NOFOLLOW,0o600)
       try {
-        await file.writeFile(bytes,{signal})
+        await file.writeFile(bytes,{ signal })
         await file.sync()
-        const before=await file.stat({bigint:true})
+        const before=await file.stat({ bigint:true })
         const verified=Buffer.alloc(bytes.length)
         const readback=async()=>{
-          const {bytesRead}=await file.read(verified,0,verified.length,0)
+          const { bytesRead }=await file.read(verified,0,verified.length,0)
           return bytesRead===verified.length && verified.equals(bytes)
         }
         if (!await readback()) fail('QC_FAILED','qc')
         await verifyAccess()
-        if (await realpath(root)!==workspace || !fileVersion(await lstat(staged,{bigint:true}),before)) fail('UNAUTHORIZED_DATASET','writing')
+        if (await realpath(root)!==workspace || !fileVersion(await lstat(staged,{ bigint:true }),before)) fail('UNAUTHORIZED_DATASET','writing')
         signal.throwIfAborted()
         const target=join(root,output)
         try { await link(staged,target); linked=true }
@@ -289,7 +300,7 @@ export class StatRunner {
           if (error instanceof Error && 'code' in error && error.code==='EEXIST') fail('OUTPUT_CONFLICT','writing')
           throw error
         }
-        const published=await lstat(target,{bigint:true})
+        const published=await lstat(target,{ bigint:true })
         if (published.dev!==before.dev || published.ino!==before.ino || published.size!==before.size
           || !await readback() || await realpath(root)!==workspace) fail('RESULT_STATE_UNKNOWN','writing')
       } finally { await file.close() }
@@ -300,10 +311,10 @@ export class StatRunner {
       }
       throw error
     } finally {
-      if (stage && !this.unknownExit) await rm(stage,{recursive:true,force:true}).catch(error=>{
+      if (stage && !this.unknownExit) await rm(stage,{ recursive:true,force:true }).catch((error: unknown)=>{
         this.ctx.logger.warn('spatial pattern could not remove receipt staging',error)
       })
-      await held.close().catch(error=>{
+      await held.close().catch((error: unknown)=>{
         this.ctx.logger.warn('spatial pattern could not close workspace descriptor',error)
       })
     }
@@ -319,8 +330,8 @@ export class StatRunner {
       '--setenv','PROJ_NETWORK','OFF','--setenv','GDAL_PAM_ENABLED','NO','--setenv','GDAL_DRIVER_PATH','disable',
       '--setenv','OPENBLAS_NUM_THREADS','1','--setenv','OMP_NUM_THREADS','1','--setenv','NUMBA_DISABLE_JIT','1',
       this.config.python,'-I','-S','-B','/app/backend.py',...(probe?['--probe']:[])]
-    const handle=this.ctx.subprocess.spawn({argv,cwd:stage,signal,graceMs:100,env:{},
-      stdio:{stdin:'ignore',stdout:{maxBytes:this.config.maxOutputBytes+512},stderr:{maxBytes:4096}}})
+    const handle=this.ctx.subprocess.spawn({ argv,cwd:stage,signal,graceMs:100,env:{},
+      stdio:{ stdin:'ignore',stdout:{ maxBytes:this.config.maxOutputBytes+512 },stderr:{ maxBytes:4096 } } })
     const [done,exit]=await Promise.allSettled([handle.done,handle.waitForExit()])
     if (exit.status!=='fulfilled' || !exit.value) {
       handle.terminate()

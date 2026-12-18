@@ -1,0 +1,40 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/gis/rs-app-agriculture/README.md
+/:
+  en: 9fedcdbf896c3fac
+  zh: 0c8dae90af07517f
+/deepseek-ai-dsh-gis-rs-app-agriculture:
+  en: 80c1b64cf1caf96e
+  zh: 8ac6057984566050
+/deepseek-ai-dsh-gis-rs-app-agriculture/summary:
+  en: f26a6c73b5daff4f
+  zh: 2c13a2dc5c758a00
+/deepseek-ai-dsh-gis-rs-app-agriculture/table-of-contents:
+  en: 77e9635c36fedf25
+  zh: 41f6c2abc7f30bf7
+/deepseek-ai-dsh-gis-rs-app-agriculture/usage:
+  en: 3f7f121f684c68d5
+  zh: ef162dd9e5641ed2
+/deepseek-ai-dsh-gis-rs-app-agriculture/dev-note:
+  en: b75c8458928b72b9
+  zh: eaac63c14c20b932
+/deepseek-ai-dsh-gis-rs-app-agriculture/model-experience:
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/deepseek-ai-dsh-gis-rs-app-agriculture/model-experience/corn-planting-and-emergence-calendar:
+  en: 6bad84902b8bd027
+  zh: 6bad84902b8bd027
+/deepseek-ai-dsh-gis-rs-app-agriculture/model-experience/corn-planting-and-emergence-calendar/what-the-model-sees:
+  en: 23a14e4d05680606
+  zh: ab73822842c42d9c
+/deepseek-ai-dsh-gis-rs-app-agriculture/model-experience/corn-planting-and-emergence-calendar/token-effect:
+  en: bbb19eb6759e58c1
+  zh: e05d9801cd3f29c8
+/deepseek-ai-dsh-gis-rs-app-agriculture/model-experience/corn-planting-and-emergence-calendar/kv-cache-effect:
+  en: 2d9d1da8b0eb998e
+  zh: ab1576bdfe3d5585
+/deepseek-ai-dsh-gis-rs-app-agriculture/known-limitations-and-deferred-work:
+  en: 6d6a8a03470864ae
+  zh: 70d66fa3ce965b7c

@@ -1,0 +1,40 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/gis/rs-lidar/README.md
+/:
+  en: aa60e9197a1a1d75
+  zh: 4a21d28243179829
+/deepseek-ai-dsh-gis-rs-lidar:
+  en: 13ba92feb6477ea1
+  zh: 3a2f4c148c39c961
+/deepseek-ai-dsh-gis-rs-lidar/summary:
+  en: b62af9198ffd97f2
+  zh: c49be825b1656568
+/deepseek-ai-dsh-gis-rs-lidar/table-of-contents:
+  en: 77e9635c36fedf25
+  zh: 41f6c2abc7f30bf7
+/deepseek-ai-dsh-gis-rs-lidar/usage:
+  en: abc18f5b0714cbe6
+  zh: dac0e11ff4702959
+/deepseek-ai-dsh-gis-rs-lidar/dev-note:
+  en: b75c8458928b72b9
+  zh: eaac63c14c20b932
+/deepseek-ai-dsh-gis-rs-lidar/model-experience:
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/deepseek-ai-dsh-gis-rs-lidar/model-experience/gedi-receive-waveform:
+  en: d916ed88c555d41c
+  zh: d916ed88c555d41c
+/deepseek-ai-dsh-gis-rs-lidar/model-experience/gedi-receive-waveform/what-the-model-sees:
+  en: d57d80ed00e0e853
+  zh: 9a31ec2ac1178b46
+/deepseek-ai-dsh-gis-rs-lidar/model-experience/gedi-receive-waveform/token-effect:
+  en: 1cf45cef25d54518
+  zh: 4eb87ac02e5a35a7
+/deepseek-ai-dsh-gis-rs-lidar/model-experience/gedi-receive-waveform/kv-cache-effect:
+  en: ab289346432f2aaa
+  zh: c5a47d7c66659099
+/deepseek-ai-dsh-gis-rs-lidar/known-limitations-and-deferred-work:
+  en: c82e8e35b00cc356
+  zh: 91034b64604e24ad

@@ -3,17 +3,29 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/gis/stat-pattern/README.md
 /:
-  en: 5ef7059de0722095
-  zh: fbac779d3ca83c67
+  en: a67ac67624d9c11a
+  zh: e839f20848e1489f
 /deepseek-ai-dsh-gis-stat-pattern:
-  en: a3b9a8cd54dd8965
-  zh: 48d15bc4af0c7fc0
+  en: 804afa767d7e86fd
+  zh: 0b74228f0c02cdf9
+/deepseek-ai-dsh-gis-stat-pattern/summary:
+  en: 541f9f624496f1f2
+  zh: e7a51250f26df9be
+/deepseek-ai-dsh-gis-stat-pattern/table-of-contents:
+  en: 191856235b7f6236
+  zh: 3e83909f6500b765
+/deepseek-ai-dsh-gis-stat-pattern/usage:
+  en: 6e420f8484e32967
+  zh: 953c9c3950216109
 /deepseek-ai-dsh-gis-stat-pattern/approve-observations-and-choose-weights:
   en: 01f2c14754321d52
-  zh: 34f39a8049cb4450
+  zh: 473d2410750fdd9b
 /deepseek-ai-dsh-gis-stat-pattern/read-the-result:
   en: 119831a91dbd1061
-  zh: 2d41c5ddfc8e6fae
+  zh: 8c7359ac0197810b
+/deepseek-ai-dsh-gis-stat-pattern/dev-note:
+  en: b75c8458928b72b9
+  zh: eaac63c14c20b932
 /deepseek-ai-dsh-gis-stat-pattern/model-experience:
   en: 215e7ba838619b7b
   zh: a311da3843709f90
@@ -21,14 +33,14 @@
   en: cbfe4b3d4aabb886
   zh: f426a3d80e4120ad
 /deepseek-ai-dsh-gis-stat-pattern/model-experience/polygon-spatial-association/what-the-model-sees:
-  en: a1254424d3cf80fe
+  en: 93d464e819c930bf
   zh: 10888926e212cbc6
 /deepseek-ai-dsh-gis-stat-pattern/model-experience/polygon-spatial-association/token-effect:
   en: f7a308d1da1c460a
   zh: 92dff98450f9cc8e
 /deepseek-ai-dsh-gis-stat-pattern/model-experience/polygon-spatial-association/kv-cache-effect:
   en: 1b768233e4b40250
-  zh: f4ead6553a9a12c4
+  zh: eb1dc462d832a4ce
 /deepseek-ai-dsh-gis-stat-pattern/known-limitations-and-deferred-work:
-  en: 5e01db7702430dcb
-  zh: 9402522f9bca3edd
+  en: c984908f3097f3a1
+  zh: e4374df465cc3f93

@@ -21,7 +21,10 @@ const app = dirname(fileURLToPath(import.meta.url))
 const { limits, resolutionM, maxCellM2 } = profile
 const productName = 'GHS_BUILT_S_E2020_GLOBE_R2023A_54009_1000'
 const attribution = 'Pesaresi and Politis, European Commission Joint Research Centre, GHS-BUILT-S R2023A, doi:10.2905/9F06F36F-4B11-47EC-ABB0-4F8B7B1D72EA'
-const sourcePattern = /^assets\/(?:[A-Za-z0-9][A-Za-z0-9_.-]{0,79}\/){0,5}GHS_BUILT_S_E2020_GLOBE_R2023A_54009_1000_V1_0_(R(?:[1-9]|1[0-8])_C(?:[1-9]|[12][0-9]|3[0-6]))\.tif$/u
+const sourcePattern = new RegExp(
+  String.raw`^assets\/(?:[A-Za-z0-9][A-Za-z0-9_.-]{0,79}\/){0,5}`
+  + String.raw`GHS_BUILT_S_E2020_GLOBE_R2023A_54009_1000_V1_0_(R(?:[1-9]|1[0-8])_C(?:[1-9]|[12][0-9]|3[0-6]))\.tif$`, 'u',
+)
 const runPattern = /^runs\/[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/u
 const sha = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex')
 const jsonBytes = (value: object) => Buffer.from(JSON.stringify(value) + '\n')
@@ -120,7 +123,7 @@ async function snapshot(path: string, approved: z.infer<typeof input>, target: s
   const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
     .catch(() => fail('PATH_DENIED'))
   try {
-    if (await real('/proc/self/fd/' + file.fd) !== path || !sameFile(entry, await file.stat({ bigint: true }))) {
+    if (await real('/proc/self/fd/' + String(file.fd)) !== path || !sameFile(entry, await file.stat({ bigint: true }))) {
       return fail('INPUT_CHANGED')
     }
     const bytes = Buffer.alloc(Number(entry.size))
@@ -195,7 +198,7 @@ class Runner {
   }
 
   private async remove(path: string) {
-    await rm(path, { recursive: true, force: true }).catch(() => this.ctx.logger.warn('Could not clear GHSL staging'))
+    await rm(path, { recursive: true, force: true }).catch(() => { this.ctx.logger.warn('Could not clear GHSL staging') })
   }
 
   async preflight() {
@@ -228,7 +231,7 @@ class Runner {
   private async summarize(request: Request, exec: ToolRunContext, backend: Backend) {
     const root = this.config.workspaceRoot
     const session = exec.agent?.session
-    if (!session || exec.agent?.id !== session.id || session.header.cwd !== root) return fail('PATH_DENIED')
+    if (!session || exec.agent.id !== session.id || session.header.cwd !== root) return fail('PATH_DENIED')
     const authorize = () => {
       const policy = this.ctx.sandboxPolicy.resolve({ session })
       if (this.ctx.sessions.get(session.id) !== session || policy.workspaceRoot !== root || policy.mode === 'read-only') fail('PATH_DENIED')
@@ -325,7 +328,7 @@ class Runner {
     }
   }
 
-  private async readCells(directory: string, identity: { bytes: number, sha256: string }, count: number, signal: AbortSignal) {
+  private async readCells(directory: string, identity: { bytes: number; sha256: string }, count: number, signal: AbortSignal) {
     const files = await readdir(directory)
     if (files.length !== 1 || files[0] !== 'cells.json') return fail('OUTPUT_QC_FAILED')
     const path = join(directory, 'cells.json')
@@ -342,7 +345,7 @@ class Runner {
     signal: AbortSignal, verify: () => Promise<void>) {
     const root = await open(parent, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW)
       .catch(() => fail('PATH_DENIED'))
-    const held = '/proc/' + process.pid + '/fd/' + root.fd
+    const held = '/proc/' + String(process.pid) + '/fd/' + String(root.fd)
     let stage: string | undefined
     try {
       if (!sameInode(await root.stat({ bigint: true }), approved) || await real(held) !== parent) return fail('PATH_DENIED')

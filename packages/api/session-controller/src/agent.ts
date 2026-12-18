@@ -6,7 +6,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { Agent, AgentOptions, AgentSetup } from '@deepseek-ai/dsh-agent'
 import type {} from '@deepseek-ai/dsh-agent-default-model'
 import { installModelSelection } from '@deepseek-ai/dsh-agent'
-import type {} from '@deepseek-ai/dsh-agent-preset-registry'
+import { assertCompatiblePreset } from '@deepseek-ai/dsh-agent-preset-registry'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import type { Session, SessionId } from '@deepseek-ai/dsh-session'
 import { SessionQueryError, type SessionObservation } from '@deepseek-ai/dsh-session-query'
@@ -83,7 +83,7 @@ interface ApiSessionComposition {
 }
 
 /** Failures produced while resolving one ordinary Session identity to its live Agent. */
-export type ApiSessionAgentError = RemoteError<'session/not-found' | 'session/agent-busy' | 'session/writer-held' | 'gateway/internal'>
+export type ApiSessionAgentError = RemoteError<'session/not-found' | 'session/agent-busy' | 'session/writer-held' | 'gateway/internal' | 'agent-preset/not-found'>
 
 /** Result of resolving one ordinary Session identity to its live Agent. */
 export type ApiSessionAgentResult =
@@ -200,6 +200,8 @@ export class ApiSessionAgentController {
       if (error instanceof ApiSessionSubagentOwnership) {
         return { error: apiSessionSubagentOwnershipError(error.sessionId) }
       }
+      const failure = remoteErrorOf(error)
+      if (failure?.code === 'agent-preset/not-found') return { error: failure }
       const raced = this.liveAgent(sessionId)
       if (raced !== undefined) return raced
       const racedSession = this.ctx.sessions.get(sessionId)
@@ -222,8 +224,8 @@ export class ApiSessionAgentController {
   /**
    * Create a Session for a new conversation, reusing the named blank Session
    * while it is still reusable. A reused Session runs the requested preset, or
-   * the configured default when the request names none; the preset it recorded
-   * is not resolved, and a change is logged as `agent-preset/selected` before
+   * the configured default when the request names none. Removed Web presets block
+   * reuse in GIS profiles. A change is logged as `agent-preset/selected` before
    * the Agent is published. A named Session that has started a turn, fails the
    * caller's placement rule, or is written by another owner stays unchanged,
    * and a new Session is created instead. Requests naming one identity run in
@@ -273,6 +275,7 @@ export class ApiSessionAgentController {
     if (presets === undefined) {
       return { setup: (agentCtx) => { installModelSelection(agentCtx) } }
     }
+    assertCompatiblePreset(presetId, presets.config.default)
     const resolvedId = (await presets.resolve(presetId)).id
     return {
       agentPreset: resolvedId,
@@ -289,6 +292,11 @@ export class ApiSessionAgentController {
     return hasApiSessionSubagentOwner(this.ctx, agent.session, agent)
       ? { error: apiSessionSubagentOwnershipError(sessionId) }
       : { agent }
+  }
+
+  private checkRecordedPreset(id: string | undefined): void {
+    const presets = this.ctx.get('agentPresets')
+    if (presets !== undefined) assertCompatiblePreset(id, presets.config.default)
   }
 
   private async resume(sessionId: SessionId, supplied?: SessionObservation): Promise<Agent> {
@@ -324,7 +332,10 @@ export class ApiSessionAgentController {
     return (await this.ctx.agents.resume({
       resumeSessionId: sessionId,
       agentOptions: this.agentOptions(),
-      setup: composition.setup,
+      setup: (scope, agent) => {
+        this.checkRecordedPreset(this.presetForSession(agent.session))
+        return composition.setup(scope, agent)
+      },
     })).agent
   }
 
@@ -370,6 +381,7 @@ export class ApiSessionAgentController {
         throw new ApiSessionCwdConflict(sessionId, request.cwd, observed.header.cwd)
       }
       reusable = request.reusable(sessionId) && !observed.events.some(event => event.type === 'turn/start')
+      if (reusable) this.checkRecordedPreset(this.presetForObservation(observed))
     }
     const composition = await this.composeAgent(request.agentPreset)
     if (!reusable) return this.createMinted(request.cwd, composition)
@@ -399,6 +411,7 @@ export class ApiSessionAgentController {
     if (!request.reusable(live.id) || !this.isBlank(live.session)) return undefined
     this.assertPresetApplicable(live.id, request.agentPreset)
     const current = this.presetForSession(live.session)
+    this.checkRecordedPreset(current)
     const presets = this.ctx.get('agentPresets')
     const target = composition.agentPreset
     if (presets === undefined || target === undefined || target === current) return live
@@ -415,6 +428,7 @@ export class ApiSessionAgentController {
   private reuseSetup(composition: ApiSessionComposition): AgentSetup {
     return async (agentCtx, agent) => {
       if (!this.isBlank(agent.session)) throw new ApiSessionStartedSinceObserved()
+      this.checkRecordedPreset(this.presetForSession(agent.session))
       const commit = await composition.setup(agentCtx, agent)
       const target = composition.agentPreset
       if (target !== undefined && this.presetForSession(agent.session) !== target) {

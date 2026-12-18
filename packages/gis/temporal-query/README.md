@@ -1,11 +1,25 @@
 ---
 description: "Bounded half-open temporal queries over approved local SQLite datasets."
-kind: "package-reference"
+kind: package-bundle
 ---
 
 # @deepseek-ai/dsh-gis-temporal-query
 
 English | [中文](README.zh.md)
+
+## Summary
+
+Bounded half-open temporal queries over approved local SQLite datasets.
+
+## Table of Contents
+
+- [Usage](#usage)
+- [Query contract](#query-contract)
+- [Dev Note](#dev-note)
+- [Model Experience](#model-experience)
+- [Known Limitations and Deferred Work](#known-limitations-and-deferred-work)
+
+## Usage
 
 Enable the optional `gis-temporal-query` entry on a Linux Host with its native local subprocess runtime, system Python with SQLite, and bubblewrap. A Host administrator registers a canonical `workspaceRoot` and up to 64 `datasets` in the entry. Each registration names an ID, workspace-relative `.sqlite` or `.gpkg` path, ordinary table, integer rowid primary key, and approved result fields. Register `timeField` for instant queries or `validFrom` and `validTo` for validity queries. Set `allowOpenEnd: true` only when the source explicitly uses a NULL end for an unbounded validity interval. Calls require a live Session rooted in that workspace.
 
@@ -17,13 +31,17 @@ The tool returns the exact total within the configured scan cap, up to one page 
 
 The deployment sets `maxSourceBytes`, `maxRows`, `maxResultBytes`, and `timeoutMs`. Oversized datasets or pages fail with `QUERY_LIMIT_EXCEEDED`. Reduce the page size or register a smaller snapshot. The subprocess runs without network access against a read-only private copy. Cancellation waits for confirmed worker exit. If worker exit cannot be confirmed, the Host retains private staging and refuses later queries until the runtime is inspected. [SDK replay scenario](../../../snapshots/sdk/gis-temporal-query/snapshot.yml)
 
+## Dev Note
+
+None.
+
 ## Model Experience
 
 ### Temporal query
 
 #### What the model sees
 
-The tool schema and a JSON page with result counts, UTC timestamps, approved attributes, source identity and a continuation cursor. The tool reports actionable errors through the native execution result.
+`temporal.query_features` — The tool schema and a JSON page with result counts, UTC timestamps, approved attributes, source identity and a continuation cursor. The tool reports actionable errors through the native execution result.
 
 #### Token effect
 
@@ -35,4 +53,4 @@ The stable tool schema joins the enabled tools for the request. Result pages ent
 
 ## Known Limitations and Deferred Work
 
-The first release supports attribute queries over approved local SQLite files. GeoPackage geometry stays outside the returned attributes. Spatial predicates, CRS conversion, artifact publication and PostGIS remain deferred. The Host checks all timestamp rows within the scan cap before returning a page. Query results describe the timestamps supplied by the source.
+- The first release supports attribute queries over approved local SQLite files. GeoPackage geometry stays outside the returned attributes. Spatial predicates, CRS conversion, artifact publication and PostGIS remain deferred. The Host checks all timestamp rows within the scan cap before returning a page. Query results describe the timestamps supplied by the source.

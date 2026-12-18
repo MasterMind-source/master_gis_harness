@@ -25,7 +25,6 @@
   "files": [
     "locale/*.json",
     "lib/index.js",
-    "skills",
     "lib/types/**/*.d.ts"
   ],
   "license": "MIT",

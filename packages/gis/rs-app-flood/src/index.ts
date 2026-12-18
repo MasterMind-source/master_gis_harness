@@ -19,7 +19,10 @@ export const inject = ['tools', 'sessions', 'sandboxPolicy', 'subprocess']
 const tool = 'flood.cems.delineation_area'
 const app = dirname(fileURLToPath(import.meta.url))
 const { limits } = profile
-const sourcePattern = /^assets\/(?:[A-Za-z0-9][A-Za-z0-9_.-]{0,79}\/){0,5}(EMSR[0-9]{3,5})_(AOI[0-9]{2,3})_(DEL_(?:PRODUCT|MONIT[0-9]{2}))_observedEventA_(v[1-9][0-9]{0,3})\.json$/u
+const sourcePattern = new RegExp(
+  String.raw`^assets\/(?:[A-Za-z0-9][A-Za-z0-9_.-]{0,79}\/){0,5}`
+  + String.raw`(EMSR[0-9]{3,5})_(AOI[0-9]{2,3})_(DEL_(?:PRODUCT|MONIT[0-9]{2}))_observedEventA_(v[1-9][0-9]{0,3})\.json$`, 'u',
+)
 const runPattern = /^runs\/[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/u
 const sha = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex')
 const jsonBytes = (value: object) => Buffer.from(JSON.stringify(value) + '\n')
@@ -94,7 +97,7 @@ const workerReply = z.discriminatedUnion('status', [
   z.strictObject({ status: z.literal('ok'), rows: z.array(rowSpec).max(limits.maxFeatures),
     vertices: z.number().int().min(0).max(limits.maxVertices) }),
 ])
-type Backend = { python: string, gdal: string, proj: string, geos: string }
+type Backend = { python: string; gdal: string; proj: string; geos: string }
 
 async function stat(path: string) {
   try { return await lstat(path, { bigint: true }) }
@@ -112,7 +115,7 @@ async function snapshot(path: string, expectedHash: string, target: string, sign
   const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
     .catch(() => fail('PATH_DENIED'))
   try {
-    if (await real('/proc/self/fd/' + file.fd) !== path || !sameFile(entry, await file.stat({ bigint: true }))) {
+    if (await real('/proc/self/fd/' + String(file.fd)) !== path || !sameFile(entry, await file.stat({ bigint: true }))) {
       return fail('INPUT_CHANGED')
     }
     const bytes = Buffer.alloc(Number(entry.size))
@@ -186,7 +189,7 @@ class Runner {
   }
 
   private async remove(path: string) {
-    await rm(path, { recursive: true, force: true }).catch(() => this.ctx.logger.warn('Could not clear CEMS flood staging'))
+    await rm(path, { recursive: true, force: true }).catch(() => { this.ctx.logger.warn('Could not clear CEMS flood staging') })
   }
 
   async preflight() {
@@ -219,7 +222,7 @@ class Runner {
   private async summarize(request: Request, exec: ToolRunContext, backend: Backend) {
     const root = this.config.workspaceRoot
     const session = exec.agent?.session
-    if (!session || exec.agent?.id !== session.id || session.header.cwd !== root) return fail('PATH_DENIED')
+    if (!session || exec.agent.id !== session.id || session.header.cwd !== root) return fail('PATH_DENIED')
     const authorize = () => {
       const policy = this.ctx.sandboxPolicy.resolve({ session })
       if (this.ctx.sessions.get(session.id) !== session || policy.workspaceRoot !== root || policy.mode === 'read-only') fail('PATH_DENIED')
@@ -250,7 +253,7 @@ class Runner {
       const details = reply.rows.map(([classCode, publishedUnits, geometryAreaHa], featureIndex) => ({
         featureIndex, classCode, publishedAreaHa: publishedUnits / profile.sourceScale, geometryAreaHa,
       }))
-      const summaries = classes.map(classCode => {
+      const summaries = classes.map((classCode) => {
         const rows = reply.rows.filter(row => row[0] === classCode)
         let publishedUnits = 0
         let geometryAreaHa = 0
@@ -268,10 +271,10 @@ class Runner {
       const invalidGeometryCount = summaries.reduce((sum, item) => sum + item.invalidGeometryCount, 0)
       const summary = {
         schema_id: 'gis-harness/cems-flood-area-result@1.0',
-        dataset: 'Copernicus EMS Rapid Mapping', activation: activation!, aoi: aoi!, product: product!, version: version!,
+        dataset: 'Copernicus EMS Rapid Mapping', activation: (activation ?? fail('OUTPUT_QC_FAILED')), aoi: (aoi ?? fail('OUTPUT_QC_FAILED')), product: (product ?? fail('OUTPUT_QC_FAILED')), version: (version ?? fail('OUTPUT_QC_FAILED')),
         status: !details.length ? 'NO_FEATURES' : invalidGeometryCount ? 'PARTIAL_GEOMETRY_QC' : 'CHECKED',
         areaUnit: 'ha', featureCount: details.length, invalidGeometryCount, vertices: reply.vertices,
-        floodedAreaHa: flooded!.publishedAreaHa, floodTraceAreaHa: trace!.publishedAreaHa,
+        floodedAreaHa: (flooded ?? fail('OUTPUT_QC_FAILED')).publishedAreaHa, floodTraceAreaHa: (trace ?? fail('OUTPUT_QC_FAILED')).publishedAreaHa,
         classes: summaries, featuresRef: request.output + '/flood-features.json', receiptRef: request.output + '/receipt.json',
         scienceStatus: 'UNVERIFIED',
       }
@@ -318,7 +321,7 @@ class Runner {
     signal: AbortSignal, verify: () => Promise<void>) {
     const root = await open(parent, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW)
       .catch(() => fail('PATH_DENIED'))
-    const held = '/proc/' + process.pid + '/fd/' + root.fd
+    const held = '/proc/' + String(process.pid) + '/fd/' + String(root.fd)
     let stage: string | undefined
     try {
       if (!sameInode(await root.stat({ bigint: true }), approved) || await real(held) !== parent) return fail('PATH_DENIED')

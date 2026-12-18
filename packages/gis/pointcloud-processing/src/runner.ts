@@ -61,13 +61,13 @@ export class FilterRunner {
     const deadline = AbortSignal.timeout(this.config.timeoutMs)
     const signal = AbortSignal.any([caller, this.lifetime.signal, deadline])
     const interruption = () => new FilterError(signal.reason === deadline.reason && deadline.aborted ? 'TIMEOUT' : 'CANCELLED', 'Stopped before output publication.')
-    if (signal.aborted) throw interruption()
+    if (isAborted(signal)) throw interruption()
     const directory = await mkdtemp(join(tmpdir(), 'gis-pointcloud-processing-'))
     try {
       const job = join(directory, 'job.json')
       const { maxFileBytes, maxPoints } = this.config
       await writeFile(job, JSON.stringify({ request, root, identity, maxFileBytes, maxPoints, timeoutMs: this.config.timeoutMs }), { flag: 'wx', mode: 0o600 })
-      if (signal.aborted) throw interruption()
+      if (isAborted(signal)) throw interruption()
       const handle = this.runtime.spawn({
         argv: [this.config.python, '-I', '-B', this.backend, job], cwd: directory, signal, graceMs: 200,
         stdio: { stdin: 'ignore', stdout: { maxBytes: 8192 }, stderr: { maxBytes: 8192 } },
@@ -97,7 +97,7 @@ export class FilterRunner {
       if (await couldHavePublished(directory)) {
         throw new FilterError('RECOVERY_REQUIRED', 'Output may have been published. Check the destination before retrying.')
       }
-      if (signal.aborted) throw interruption()
+      if (isAborted(signal)) throw interruption()
       throw new FilterError('PROCESS_FAILED', 'The LAS worker exited before publishing a result.')
     } finally {
       if (!this.unknownExit) await rm(directory, { recursive: true, force: true })
@@ -110,3 +110,5 @@ export class FilterRunner {
     await Promise.allSettled([this.pending])
   }
 }
+
+function isAborted(signal: AbortSignal): boolean { return signal.aborted }

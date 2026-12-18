@@ -4,6 +4,7 @@ import { lstat, open, realpath } from 'node:fs/promises'
 import { join } from 'node:path'
 import profile from './backend-profile.json' with { type: 'json' }
 
+/** Verified viewer document or a refusal to deliver it. */
 export type ViewerDeliveryResult =
   | { ok: true; html: string; sha256: string }
   | { ok: false; code: 'PATH_DENIED' | 'SESSION_DENIED' | 'REVISION_MISMATCH' | 'INPUT_CHANGED' | 'CANCELLED' }
@@ -31,7 +32,7 @@ export class ViewerDelivery {
 
   async deliver(sessionId: string, workspaceRoot: string, artifactRef: string, expectedSha256: string,
     signal: AbortSignal): Promise<ViewerDeliveryResult> {
-    if (signal.aborted) return { ok: false, code: 'CANCELLED' }
+    if (isAborted(signal)) return { ok: false, code: 'CANCELLED' }
     if (workspaceRoot !== this.root || typeof artifactRef !== 'string' || !ref.test(artifactRef)) return { ok: false, code: 'PATH_DENIED' }
     const grant = this.grants.get(artifactRef)
     if (!grant || grant.sessionId !== sessionId) return { ok: false, code: 'SESSION_DENIED' }
@@ -43,7 +44,7 @@ export class ViewerDelivery {
       try {
         const before = await file.stat({ bigint: true })
         if (!before.isFile() || before.nlink !== 1n || before.size > profile.limits.maxViewerBytes
-          || !unchanged(grant.identity, before) || await realpath('/proc/self/fd/' + file.fd) !== path) {
+          || !unchanged(grant.identity, before) || await realpath('/proc/self/fd/' + String(file.fd)) !== path) {
           return { ok: false, code: 'INPUT_CHANGED' }
         }
         const bytes = Buffer.alloc(Number(before.size))
@@ -62,7 +63,9 @@ export class ViewerDelivery {
         return { ok: true, html: bytes.toString('utf8'), sha256: digest }
       } finally { await file.close() }
     } catch (_error) {
-      return { ok: false, code: signal.aborted ? 'CANCELLED' : 'INPUT_CHANGED' }
+      return { ok: false, code: isAborted(signal) ? 'CANCELLED' : 'INPUT_CHANGED' }
     }
   }
 }
+
+function isAborted(signal: AbortSignal): boolean { return signal.aborted }

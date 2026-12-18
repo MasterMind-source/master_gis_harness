@@ -1,0 +1,40 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/gis/rs-segmentation/README.md
+/:
+  en: 4e310c0e45627a79
+  zh: ffa5530ebbab96f3
+/deepseek-ai-dsh-gis-rs-segmentation:
+  en: 2575835f5d9d70f2
+  zh: 1199fd19b1c7d5ef
+/deepseek-ai-dsh-gis-rs-segmentation/summary:
+  en: fdf60451322051ba
+  zh: 6e9f241fdf66c9dd
+/deepseek-ai-dsh-gis-rs-segmentation/table-of-contents:
+  en: 77e9635c36fedf25
+  zh: 41f6c2abc7f30bf7
+/deepseek-ai-dsh-gis-rs-segmentation/usage:
+  en: 39d64e1fba9c3844
+  zh: 120098e2339378ef
+/deepseek-ai-dsh-gis-rs-segmentation/dev-note:
+  en: b75c8458928b72b9
+  zh: eaac63c14c20b932
+/deepseek-ai-dsh-gis-rs-segmentation/model-experience:
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/deepseek-ai-dsh-gis-rs-segmentation/model-experience/connected-ndvi-regions:
+  en: 76300d06b7f262aa
+  zh: 76300d06b7f262aa
+/deepseek-ai-dsh-gis-rs-segmentation/model-experience/connected-ndvi-regions/what-the-model-sees:
+  en: 62512dc17def0891
+  zh: ff6e312a1ea2c39f
+/deepseek-ai-dsh-gis-rs-segmentation/model-experience/connected-ndvi-regions/token-effect:
+  en: 3986a5a9aa679b21
+  zh: d1de5baa1240e61a
+/deepseek-ai-dsh-gis-rs-segmentation/model-experience/connected-ndvi-regions/kv-cache-effect:
+  en: 3b79841bff9072a1
+  zh: 3ee8caad2ca8c7bf
+/deepseek-ai-dsh-gis-rs-segmentation/known-limitations-and-deferred-work:
+  en: 5250b024792ba215
+  zh: 165f8408168b0026

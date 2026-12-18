@@ -84,13 +84,18 @@ function isDriftedPackageReference(repoRoot: string, packageNames: ReadonlySet<s
  * @returns missing references naming a live package, with original source line numbers.
  */
 export function findPackagePathViolations(repoRoot: string, absPath: string, packageNames: ReadonlySet<string>): Violation[] {
+  // The released guide and decision record name the original location of the removed Web preset.
+  const historical = ['docs/upgrade-guide/v0.2.2-alpha.2/fs-observation-policy-default-off/guide',
+    '.agents/notes/implemented/architecture/2026-09-24-preset-scoped-time-context']
+    .some(stem => absPath === resolve(repoRoot, stem + '.md') || absPath === resolve(repoRoot, stem + '.zh.md'))
   return findReferenceViolations(
     repoRoot,
     absPath,
     PKG_REF,
     // Remove trailing separators or sentence punctuation matched greedily.
     ref => ref.replace(/[./]+$/, ''),
-    ref => isDriftedPackageReference(repoRoot, packageNames, ref),
+    ref => !(historical && ref === 'packages/bundle/web-app/presets/standard.patch.yml')
+      && isDriftedPackageReference(repoRoot, packageNames, ref),
     historicalSchemaRegion,
   )
 }

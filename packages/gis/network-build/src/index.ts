@@ -7,36 +7,61 @@ import z from '@deepseek-ai/schemastery'
 import { output, parameters, toolName } from './contract.ts'
 import { NetworkRunner } from './runner.ts'
 
-/** Approved input path, field roles and source provenance. */
+/** Approved input path, field roles and source history. */
 export interface Dataset {
+  /** Path of the registered input. */
   path: string
+  /** Layer selected from the registered dataset. */
   layer: string
+  /** Column containing id values. */
   idField: string
+  /** Column containing level values. */
   levelField: string
+  /** Column containing direction values. */
   directionField: string
+  /** Column containing bridge values. */
   bridgeField?: string
+  /** Column containing tunnel values. */
   tunnelField?: string
+  /** Column containing speed values. */
   speedField?: string
+  /** Speed unit specified by the data provider. */
   speedUnit?: 'km/h' | 'm/s'
+  /** Reference to the license governing the dataset. */
   licenseRef: string
+  /** Acquisition timestamp of this observation. */
   acquiredAt: string
+  /** Location from which the dataset was obtained. */
   sourceUrl: string
+  /** Expected SHA-256 digest of the source. */
   sourceSha256?: string
+  /** Turns status specified by the data provider. */
   turnsStatus: 'EXPLICIT_NONE_DECLARED' | 'UNKNOWN'
 }
 
 /** Deployment workspace, isolated backend and ceilings. */
 export interface Config {
+  /** Authorized root for Session files. */
   workspaceRoot: string
+  /** Root directory of the approved backend files. */
   backendRoot: string
+  /** Dataset registrations available to this deployment. */
   datasets: Dataset[]
+  /** Maximum input bytes allowed by the deployment. */
   maxInputBytes: number
+  /** Maximum output bytes allowed by the deployment. */
   maxOutputBytes: number
+  /** Maximum features allowed by the deployment. */
   maxFeatures: number
+  /** Maximum nodes allowed by the deployment. */
   maxNodes: number
+  /** Maximum arcs allowed by the deployment. */
   maxArcs: number
+  /** Maximum vertices allowed by the deployment. */
   maxVertices: number
+  /** Maximum intersection checks allowed by the deployment. */
   maxIntersectionChecks: number
+  /** Execution deadline in milliseconds. */
   timeoutMs: number
 }
 

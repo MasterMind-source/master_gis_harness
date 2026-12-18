@@ -901,24 +901,23 @@ describe('PluginManagerPage', () => {
     expect(screen.getByText(`${en.reasonLabel}: native preparation unavailable`)).toBeTruthy()
   })
 
-  it('shows Computer Use permission guidance on the experimental plugins page', () => {
+  it('shows Session search permission guidance on the experimental plugins page', () => {
     const description = 'Review application access before use.'
     const { actions } = renderTab({ packages: [pkg({
-      name: '@deepseek-ai/dsh-cua-bundle', enabled: false, optional: true, installed: false,
-      meta: { title: 'Computer Use', description },
+      name: '@deepseek-ai/dsh-experimental-session-search', enabled: false, optional: true, installed: false,
+      meta: { title: 'Session search', description },
     })] })
     fireEvent.click(screen.getByRole('button', { name: en.moreAction }))
     expect(screen.getByText(en.statusBeta)).toBeTruthy()
     expect(screen.getByText(description)).toBeTruthy()
-    fireEvent.click(screen.getByRole('switch', { name: en.enableToggle.replace('{name}', 'Computer Use') }))
-    expect(actions.setEnabled).toHaveBeenCalledExactlyOnceWith('@deepseek-ai/dsh-cua-bundle', true)
+    fireEvent.click(screen.getByRole('switch', { name: en.enableToggle.replace('{name}', 'Session search') }))
+    expect(actions.setEnabled).toHaveBeenCalledExactlyOnceWith('@deepseek-ai/dsh-experimental-session-search', true)
   })
 
   it.each([
     ['@deepseek-ai/dsh-experimental-agent-team-profile', true],
     ['@deepseek-ai/dsh-experimental-auto-review', true],
     ['@deepseek-ai/dsh-experimental-fixture-input', false],
-    ['@deepseek-ai/dsh-cua-bundle', true],
     ['@acme/dsh-local-tools', false],
   ] as const)('localizes Host metadata for %s across cards, details, switches, and uninstall confirmation', (name, experimental) => {
     const meta = {
@@ -1270,7 +1269,6 @@ describe('PluginManagerPage', () => {
     })
 
     it.each([
-      '@deepseek-ai/dsh-cua-bundle',
       '@deepseek-ai/dsh-experimental-session-search',
       '@deepseek-ai/dsh-experimental-ralph-bundle',
       '@acme/shipped-exploration',
@@ -1301,8 +1299,8 @@ describe('PluginManagerPage', () => {
       expect(card()).not.toBeNull()
     })
 
-    it.each([en, zh])('hides unsupported CUA by default and retains installed or selected entries for management', (dict) => {
-      const name = '@deepseek-ai/dsh-cua-bundle'
+    it.each([en, zh])('hides unsupported session search by default and retains installed or selected entries for management', (dict) => {
+      const name = '@deepseek-ai/dsh-experimental-session-search'
       const entry = pkg({ name, installed: false, enabled: false, optional: true, listedByDefault: false,
         error: { code: 'unsupported-platform' } })
       const other = pkg({ name: '@deepseek-ai/dsh-experimental-session-titles-bundle', installed: false, optional: true, enabled: false })
@@ -1328,19 +1326,19 @@ describe('PluginManagerPage', () => {
       expect(actions.setEnabled).toHaveBeenCalledExactlyOnceWith(name, false)
     })
 
-    it.each([en, zh])('keeps disabled CUA on the secondary page with experimental labels', (dict) => {
-      const name = '@deepseek-ai/dsh-cua-bundle'
-      const entry = (enabled: boolean) => pkg({ name, official: true, enabled, meta: { title: 'Computer Use' } })
+    it.each([en, zh])('keeps disabled session search on the secondary page with experimental labels', (dict) => {
+      const name = '@deepseek-ai/dsh-experimental-session-search'
+      const entry = (enabled: boolean) => pkg({ name, official: true, enabled, meta: { title: 'Session search' } })
       const b = renderTab({ packages: [entry(false)] })
       b.setLanguage(dict)
       expect(document.querySelector(`[data-plugin-package="${name}"]`)).toBeNull()
       fireEvent.click(screen.getByRole('button', { name: dict.moreAction }))
       const card = document.querySelector(`[data-plugin-package="${name}"]`) as HTMLElement
       expect(within(card).getByText(dict.statusBeta)).toBeTruthy()
-      fireEvent.click(within(card).getByRole('button', { name: dict.openDetail.replace('{name}', 'Computer Use') }))
+      fireEvent.click(within(card).getByRole('button', { name: dict.openDetail.replace('{name}', 'Session search') }))
       const detail = document.querySelector('[data-plugin-detail]') as HTMLElement
       expect(within(detail).getByText(dict.statusBeta)).toBeTruthy()
-      fireEvent.click(within(detail).getByRole('switch', { name: dict.enableToggle.replace('{name}', 'Computer Use') }))
+      fireEvent.click(within(detail).getByRole('switch', { name: dict.enableToggle.replace('{name}', 'Session search') }))
       expect(b.actions.setEnabled).toHaveBeenCalledExactlyOnceWith(name, true)
       b.set({ packages: [entry(true)] })
       fireEvent.click(screen.getByRole('button', { name: dict.backToPackage.replace('{name}', dict.moreTitle) }))
@@ -1348,7 +1346,7 @@ describe('PluginManagerPage', () => {
       fireEvent.click(screen.getByRole('button', { name: dict.backToList }))
       const enabledCard = document.querySelector(`[data-plugin-package="${name}"]`) as HTMLElement
       expect(within(enabledCard).getByText(dict.statusBeta)).toBeTruthy()
-      fireEvent.click(within(enabledCard).getByRole('switch', { name: dict.enableToggle.replace('{name}', 'Computer Use') }))
+      fireEvent.click(within(enabledCard).getByRole('switch', { name: dict.enableToggle.replace('{name}', 'Session search') }))
       expect(b.actions.setEnabled).toHaveBeenLastCalledWith(name, false)
       b.set({ packages: [entry(false)] })
       expect(document.querySelector(`[data-plugin-package="${name}"]`)).toBeNull()

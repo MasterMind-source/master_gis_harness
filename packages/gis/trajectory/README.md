@@ -1,11 +1,25 @@
 ---
 description: "Audited preparation of approved GeoPackage point trajectories."
-kind: "package-reference"
+kind: package-bundle
 ---
 
 # @deepseek-ai/dsh-gis-trajectory
 
 English | [中文](README.zh.md)
+
+## Summary
+
+Audited preparation of approved GeoPackage point trajectories.
+
+## Table of Contents
+
+- [Usage](#usage)
+- [Prepare observations](#prepare-observations)
+- [Dev Note](#dev-note)
+- [Model Experience](#model-experience)
+- [Known Limitations and Deferred Work](#known-limitations-and-deferred-work)
+
+## Usage
 
 Enable the optional `gis-trajectory` entry on a Linux Host with the native local subprocess runtime, bubblewrap, GNU coreutils and system Python with GDAL. Set the exact `gdalVersion`, the canonical `workspaceRoot` and the approved `datasets`. Each registration specifies a workspace-relative GeoPackage path, layer and string fields for source row, object and observation time. Register a WGS84 UTM EPSG code and approved easting/northing bounds in metres. Calls require an attached Session with write access to that workspace.
 
@@ -17,13 +31,17 @@ The tool sorts by object, UTC instant and row ID. With `collapse_exact`, observa
 
 Success publishes `prepared.gpkg`, `segments.csv`, `audit.csv`, `qc.json` and `manifest.json` after readback. The worker uses a no-network sandbox and a read-only input copy. The output directory is published with a Linux no-replace rename. Failure before publication leaves the workspace without the requested directory. If publication or process exit is uncertain, the tool retains staging and refuses subsequent runs until the Host is inspected. [SDK replay scenario](../../../snapshots/sdk/gis-trajectory/snapshot.yml)
 
+## Dev Note
+
+None.
+
 ## Model Experience
 
 ### Trajectory preparation
 
 #### What the model sees
 
-The preparation tool schema, or a bounded result containing status, output directory, counts, manifest path and scientific status. Failures include a native tool error. Raw point positions and source row IDs remain in the output files.
+`trajectory.prepare` — The preparation tool schema, or a bounded result containing status, output directory, counts, manifest path and scientific status. Failures include a native tool error. Raw point positions and source row IDs remain in the output files.
 
 #### Token effect
 
@@ -35,4 +53,4 @@ The enabled tool schema joins the request's tool set. The bounded result enters 
 
 ## Known Limitations and Deferred Work
 
-This release prepares projected WGS84 UTM points with structural QC. Distance, speed, explicit exclusion, MovingPandas stop detection and relations to regions are deferred. Keep source accuracy, sampling method, gaps and projection limitations with downstream analysis.
+- This release prepares projected WGS84 UTM points with structural QC. Distance, speed, explicit exclusion, MovingPandas stop detection and relations to regions are deferred. Keep source accuracy, sampling method, gaps and projection limitations with downstream analysis.

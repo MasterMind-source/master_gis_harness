@@ -1,0 +1,43 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/gis/survey-adjustment/README.md
+/:
+  en: 9b2bfe63f3953351
+  zh: a4c2444ce0ab62a5
+/fixed-datum-leveling-adjustment:
+  en: 4eef813f60ee4762
+  zh: 8092818bd041209f
+/fixed-datum-leveling-adjustment/summary:
+  en: 2217f3e7e434b979
+  zh: 4daab6a9f2e84f14
+/fixed-datum-leveling-adjustment/table-of-contents:
+  en: 4a5a959906267e65
+  zh: e2051821ff9ebfdd
+/fixed-datum-leveling-adjustment/usage:
+  en: 6289d5c9a55b741f
+  zh: f62ce629793d44be
+/fixed-datum-leveling-adjustment/deploy-and-invoke:
+  en: a38f5eff8922ece3
+  zh: 9a4c612f7afff76d
+/fixed-datum-leveling-adjustment/dev-note:
+  en: b75c8458928b72b9
+  zh: eaac63c14c20b932
+/fixed-datum-leveling-adjustment/model-experience:
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/fixed-datum-leveling-adjustment/model-experience/leveling-adjustment:
+  en: 529259a7419e9fa4
+  zh: 529259a7419e9fa4
+/fixed-datum-leveling-adjustment/model-experience/leveling-adjustment/what-the-model-sees:
+  en: d45f5674e608e609
+  zh: e126d50dfadaf79e
+/fixed-datum-leveling-adjustment/model-experience/leveling-adjustment/token-effect:
+  en: ff7e22263851d5a9
+  zh: e5e9014dc7ce1f3e
+/fixed-datum-leveling-adjustment/model-experience/leveling-adjustment/kv-cache-effect:
+  en: 60e9c087e7367d2f
+  zh: 4815ad53789b9c84
+/fixed-datum-leveling-adjustment/known-limitations-and-deferred-work:
+  en: 574d661376027e56
+  zh: 096f8fbaa5e94453

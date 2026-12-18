@@ -1,14 +1,32 @@
 ---
 description: "通过固定的 Orfeo ToolBox 部署提取栅格 Sobel 边缘幅值。"
-kind: "package-reference"
+kind: package-bundle
 ---
 
 # @deepseek-ai/dsh-gis-ext-otb
 
 [English](README.md) | 中文
 
+## 概述
+
+通过固定的 Orfeo ToolBox 部署提取栅格 Sobel 边缘幅值。
+
+## 目录
+
+- [用法](#usage)
+- [配置与调用](#configure-and-call)
+- [读回输出](#read-the-output)
+- [交互说明](#interaction-details)
+- [开发备注](#dev-note)
+- [模型体验](#model-experience)
+- [已知限制与后续工作](#known-limitations-and-deferred-work)
+
+<a id="usage"></a>
+## 用法
+
 此可选 Host 插件注册 `gis_ext_otb.run`，通过 `EdgeExtraction` 对第 1 波段计算 Sobel 边缘幅值。已验部署为 Fedora 43 x86-64 上的 OTB 10.0.0 Linux RedHat 上游构建，输入检查和输出读回使用 GDAL 3.11.5。插件使用 DSH 原生 Session、子进程和沙箱服务，GIS 插件依赖为零。
 
+<a id="configure-and-call"></a>
 ## 配置与调用
 
 将 `backendRoot` 设为可写 Session 工作区之外、已核准的规范绝对路径。按 `lib/backend-files.json` 中的相对路径和 SHA-256 部署 OTB 启动器、应用、库和 PROJ 数据。注册前校验所挂载文件与应用帮助，调用时重新校验文件。
@@ -17,13 +35,15 @@ kind: "package-reference"
 
 输入为 EPSG:26918、北向上方形网格的单波段 Float32 GeoTIFF。有效值有限且在 ±10,000,000 内，可带有限的 NoData，波段单位可为米或留空。Sobel 幅值使用 3×3 像元核，无物理间距换算。邻域中含缺失或越界像元时掩膜该位置。Float32 输出保留网格、CRS 和原波段单位，以 `-16777216` 表示 NoData。
 
+<a id="read-the-output"></a>
 ## 读回输出
 
 `filtered.tif` 和版本 1 收据读回复核后在新目录中发布。收据记录输入、后端、参数、输出哈希、处理预算和实测 OTB 峰值 RSS。
 
 每次调用在禁网环境使用一个管线线程。默认预算为 8 MiB 输入、262,144 像元、25 秒时限和单并发。系统限制为 1 GiB 地址空间、20 CPU 秒、128 MiB 临时存储和 8 MiB 单文件。OTB 流式处理的内存参数另行传入。
 
-## 模型体验
+<a id="interaction-details"></a>
+## 交互说明
 
 ### Sobel 边缘
 
@@ -39,6 +59,29 @@ kind: "package-reference"
 
 Schema 加入已启用的请求工具，结果摘要进入普通工具调用历史。
 
-## 限制
+<a id="dev-note"></a>
+## 开发备注
 
-其他应用、平台、输入 CRS 和栅格格式需单独验收。科学与业务适用性待验证。无密钥 SDK 重放使用 `DSH_GIS_OTB_BACKEND_READY=1`，用 `GIS_OTB_RUNTIME` 指向已验部署目录。 [SDK 重放](../../../snapshots/sdk/gis-ext-otb/snapshot.yml)
+无。
+
+<a id="model-experience"></a>
+## 模型体验
+
+### 会话上下文
+
+#### 模型可见内容
+
+获准后，当前步骤可见 `gis_ext_otb.run` 的工具定义。
+
+#### 令牌影响
+
+工具定义和返回结果占用请求令牌。
+
+#### KV 缓存影响
+
+工具集合变化可能使前缀缓存失效。
+
+<a id="known-limitations-and-deferred-work"></a>
+## 已知限制与后续工作
+
+- 其他应用、平台、输入 CRS 和栅格格式需单独验收。科学与业务适用性待验证。无密钥 SDK 重放使用 `DSH_GIS_OTB_BACKEND_READY=1`，用 `GIS_OTB_RUNTIME` 指向已验部署目录。 [SDK 重放](../../../snapshots/sdk/gis-ext-otb/snapshot.yml)

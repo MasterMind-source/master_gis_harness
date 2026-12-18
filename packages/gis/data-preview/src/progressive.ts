@@ -77,7 +77,18 @@ export function datasetRevision(full: string, info: import('node:fs').BigIntStat
 
 const defaults = new SnapshotCache()
 
-/** @returns Metadata or a bounded view over a private snapshot. */
+/**
+ * Read a bounded dataset snapshot under both workspace roots.
+ * @returns Metadata or a bounded view over a private snapshot.
+ * @param runner - Isolated dataset reader.
+ * @param workspace - Root authorized by the deployment.
+ * @param session - Authorized Session workspace.
+ * @param path - Workspace file to preview.
+ * @param request - Requested dataset operation and view bounds.
+ * @param signal - Cancels the operation.
+ * @param cache - Private snapshot cache.
+ * @param resolveSource - Looks up recorded evidence for the file digest.
+ */
 export async function readDataset(runner: PreviewRunner, workspace: string, session: string, path: string,
   request: DatasetPreviewRequest, signal: AbortSignal, cache = defaults,
   resolveSource?: (path: string, sha256: string) => Promise<PreviewSource>): Promise<DatasetPreviewResult> {
@@ -93,7 +104,7 @@ export async function readDataset(runner: PreviewRunner, workspace: string, sess
       const key = datasetRevision(full, info)
       if (request.kind !== 'metadata' && request.revision !== key) return null
       const lease = await cache.acquire(key, fd, bytes, suffix, signal)
-      release = lease.release
+      release = () => { lease.release() }
       return { ...lease, bytes, key, full }
     })
     if (!snapshot) return { ok: false, code: 'CHANGED' }

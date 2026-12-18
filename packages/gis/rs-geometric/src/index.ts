@@ -92,9 +92,9 @@ const method = {
 const workerErrors = ['BACKEND_UNAVAILABLE', 'BACKEND_FAILED', 'BAND_INVALID', 'INVALID_RASTER',
   'UNSUPPORTED_GRID', 'GRID_MISMATCH', 'UNSUPPORTED_VALIDITY', 'BUDGET_EXCEEDED'] as const
 const dimension = z.number().int().min(128).max(limits.maxDimension)
-const number = z.number().finite()
+const number = z.number()
 const coordinate = z.number().int().min(0).max(limits.maxDimension - 1)
-const shift = z.number().finite().min(-method.search_radius_px).max(method.search_radius_px)
+const shift = z.number().min(-method.search_radius_px).max(method.search_radius_px)
 const offset = z.tuple([shift, shift]).nullable()
 const window = z.strictObject({
   center_px: z.tuple([coordinate, coordinate]),
@@ -133,7 +133,8 @@ async function stat(path: string) {
   }
 }
 
-async function snapshot(root: string, approved: { path: string, sha256: string }, budget: number, destination: string, signal: AbortSignal) {
+async function snapshot(root: string, approved: { path: string; sha256: string }, budget: number, destination: string,
+  signal: AbortSignal) {
   signal.throwIfAborted()
   const path = join(root, approved.path)
   const entry = await stat(path)
@@ -142,7 +143,7 @@ async function snapshot(root: string, approved: { path: string, sha256: string }
   const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
     .catch(() => fail('PATH_DENIED'))
   try {
-    if (await real('/proc/self/fd/' + file.fd) !== path || !sameInput(entry, await file.stat({ bigint: true }))) {
+    if (await real('/proc/self/fd/' + String(file.fd)) !== path || !sameInput(entry, await file.stat({ bigint: true }))) {
       return fail('INPUT_CHANGED')
     }
     const output = await open(destination, 'wx', 0o400)
@@ -231,7 +232,7 @@ class Runner {
   }
 
   private async remove(path: string) {
-    await rm(path, { recursive: true, force: true }).catch(() => this.ctx.logger.warn('Could not clear private registration staging'))
+    await rm(path, { recursive: true, force: true }).catch(() => { this.ctx.logger.warn('Could not clear private registration staging') })
   }
 
   async preflight() {
@@ -254,7 +255,7 @@ class Runner {
   }
 
 
-async execute(request: Request, exec: ToolRunContext, backend: { build: string }) {
+  async execute(request: Request, exec: ToolRunContext, backend: { build: string }) {
     if (this.uncertain) return fail('OUTCOME_UNKNOWN')
     if (this.pending) return fail('BUSY')
     const call = this.inspect(request, exec, backend)
@@ -265,7 +266,7 @@ async execute(request: Request, exec: ToolRunContext, backend: { build: string }
   private async inspect(request: Request, exec: ToolRunContext, backend: { build: string }) {
     const root = this.config.workspaceRoot
     const session = exec.agent?.session
-    if (!session || exec.agent?.id !== session.id || session.header.cwd !== root) return fail('PATH_DENIED')
+    if (!session || exec.agent.id !== session.id || session.header.cwd !== root) return fail('PATH_DENIED')
     const authorize = () => {
       const policy = this.ctx.sandboxPolicy.resolve({ session })
       if (this.ctx.sessions.get(session.id) !== session || policy.workspaceRoot !== root || policy.mode === 'read-only') fail('PATH_DENIED')
@@ -339,7 +340,7 @@ async execute(request: Request, exec: ToolRunContext, backend: { build: string }
     products: Record<string, Buffer>, signal: AbortSignal, verify: () => Promise<void>) {
     const root = await open(parent, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW)
       .catch(() => fail('PATH_DENIED'))
-    const held = '/proc/' + process.pid + '/fd/' + root.fd
+    const held = '/proc/' + String(process.pid) + '/fd/' + String(root.fd)
     let stage: string | undefined
     try {
       if (!sameIdentity(await root.stat({ bigint: true }), approved) || await real(held) !== parent) return fail('PATH_DENIED')

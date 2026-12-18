@@ -805,11 +805,13 @@ describe('ui-agent-preset apply', () => {
     expect(calls.filter(call => call === 'select:minimal')).toHaveLength(spent)
   })
 
-  it.each(['standard', 'cordis', 'mine', 'ptc', 'minimal']
+  const gisRoster = ROSTER_MOVED.value.presets.map(row => row.id === 'standard' ? { ...row, id: 'gis-core' } : row)
+
+  it.each(['gis-core', 'cordis', 'mine', 'ptc', 'minimal']
     .flatMap(preset => ['unbound', 'inactive bound'].map(source => ({ preset, source }))))(
     'clears the staged $preset choice on Coding Tools off without changing the Session ($source)', async ({ preset, source }) => {
       const { ctx, slots, calls, setDeveloperTools } = await bench({ presets: [
-        ...ROSTER_MOVED.value.presets, { id: 'ptc', isDefault: false },
+        ...gisRoster, { id: 'ptc', isDefault: false },
         { id: 'cordis', isDefault: false }, { id: 'mine', name: 'Mine', isDefault: false },
       ] })
       declareRoot(slots)
@@ -831,9 +833,9 @@ describe('ui-agent-preset apply', () => {
       await chip.load()
       await chip.select(preset)
       await setDeveloperTools(false)
-      await vi.waitFor(() => { expect(calls.filter(call => call.startsWith('settings:'))).toEqual(['settings:{"selectedDefault":"standard"}']) })
+      await vi.waitFor(() => { expect(calls.filter(call => call.startsWith('settings:'))).toEqual(['settings:{"selectedDefault":"gis-core"}']) })
       await chip.load()
-      expect(chip.hooks.agentPresetSeat.getSnapshot().current).toBe('standard')
+      expect(chip.hooks.agentPresetSeat.getSnapshot().current).toBe('gis-core')
       expect(calls.filter(call => call.startsWith('select:'))).toEqual([])
 
       state.current = 's1'
@@ -842,7 +844,7 @@ describe('ui-agent-preset apply', () => {
       await bound.load()
       expect(calls.filter(call => call.startsWith('select:'))).toEqual([])
       expect(bound.hooks.agentPresetSeat.getSnapshot().current).toBe('minimal')
-      if (['standard', 'cordis', 'mine'].includes(preset)) {
+      if (['gis-core', 'cordis', 'mine'].includes(preset)) {
         await bound.select(preset)
         expect(calls.filter(call => call.startsWith('select:'))).toEqual([`select:${preset}`])
         expect(bound.hooks.agentPresetSeat.getSnapshot().current).toBe(preset)
@@ -853,13 +855,13 @@ describe('ui-agent-preset apply', () => {
 
   it('does not cancel an in-flight preset selection when Coding Tools turn off', async () => {
     const selection = Promise.withResolvers<undefined>()
-    const b = await bench({ selectGate: selection.promise, presets: ROSTER_MOVED.value.presets })
+    const b = await bench({ selectGate: selection.promise, presets: gisRoster })
     try {
       declareRoot(b.slots)
       declareConversation(b.slots)
       b.ctx.provide('conversation', {} as never)
       b.ctx.provide('sessions', sessionsDouble(b.ctx, {
-        current: 's1', byId: { s1: { id: 's1', blank: true, projectionValues: { agentPreset: 'standard' } } },
+        current: 's1', byId: { s1: { id: 's1', blank: true, projectionValues: { agentPreset: 'gis-core' } } },
       }) as never)
       b.ctx.provide('uiWorkspace', uiWorkspaceDouble() as never)
       await b.ctx.plugin({ inject: [...inject], apply }).await()
@@ -869,7 +871,7 @@ describe('ui-agent-preset apply', () => {
       const selecting = chip.select('minimal')
       expect(chip.hooks.agentPresetSeat.getSnapshot().busy).toBe(true)
       await b.setDeveloperTools(false)
-      await vi.waitFor(() => { expect(b.calls.filter(call => call.startsWith('settings:'))).toEqual(['settings:{"selectedDefault":"standard"}']) })
+      await vi.waitFor(() => { expect(b.calls.filter(call => call.startsWith('settings:'))).toEqual(['settings:{"selectedDefault":"gis-core"}']) })
       expect(b.calls.filter(call => call.startsWith('select:'))).toEqual(['select:minimal'])
       selection.resolve(undefined)
       await selecting
@@ -883,7 +885,7 @@ describe('ui-agent-preset apply', () => {
 
   it('does not reset a default during bootstrap or after accepting Coding Tools on', async () => {
     const described = Promise.withResolvers<undefined>()
-    const b = await bench({ describeGate: described.promise, presets: ROSTER_MOVED.value.presets })
+    const b = await bench({ describeGate: described.promise, presets: gisRoster })
     b.ctx.provide('sessions', sessionsDouble(b.ctx, { byId: {} }) as never)
     declareRoot(b.slots)
     await b.ctx.plugin({ inject: [...inject], apply }).await()
@@ -898,25 +900,25 @@ describe('ui-agent-preset apply', () => {
 
   it.each(['ptc', 'minimal'])('resets an accepted disabled %s default once, without restoring it on enable', async (id) => {
     const b = await bench({ developerToolsEnabled: false, presets: [
-      { id: 'standard', isDefault: false }, { id, isDefault: true },
+      { id: 'gis-core', isDefault: false }, { id, isDefault: true },
     ] })
     b.ctx.provide('sessions', sessionsDouble(b.ctx, { byId: {} }) as never)
     declareRoot(b.slots)
     await b.ctx.plugin({ inject: [...inject], apply }).await()
-    await vi.waitFor(() => { expect(b.calls.filter(call => call.startsWith('settings:'))).toEqual(['settings:{"selectedDefault":"standard"}']) })
+    await vi.waitFor(() => { expect(b.calls.filter(call => call.startsWith('settings:'))).toEqual(['settings:{"selectedDefault":"gis-core"}']) })
     const section = (b.slots.entries('settings.section')[0]!.inject as () => AgentPresetSectionInjected & Record<string, unknown>)()
-    await vi.waitFor(() => { expect(section.hooks.agentPresetSection.getSnapshot().rows.find(row => row.isDefault)?.id).toBe('standard') })
+    await vi.waitFor(() => { expect(section.hooks.agentPresetSection.getSnapshot().rows.find(row => row.isDefault)?.id).toBe('gis-core') })
     await b.setDeveloperTools(true)
-    expect(b.calls.filter(call => call.startsWith('settings:'))).toEqual(['settings:{"selectedDefault":"standard"}'])
-    expect(section.hooks.agentPresetSection.getSnapshot().rows.find(row => row.isDefault)?.id).toBe('standard')
+    expect(b.calls.filter(call => call.startsWith('settings:'))).toEqual(['settings:{"selectedDefault":"gis-core"}'])
+    expect(section.hooks.agentPresetSection.getSnapshot().rows.find(row => row.isDefault)?.id).toBe('gis-core')
     await b.ctx.fiber.dispose()
   })
 
-  it.each([['standard', undefined], ['cordis', undefined], ['mine', 'Mine'], ['ptc', 'Custom PTC'], ['minimal', 'Custom Minimal']] as const)(
+  it.each([['gis-core', undefined], ['cordis', undefined], ['mine', 'Mine'], ['ptc', 'Custom PTC'], ['minimal', 'Custom Minimal']] as const)(
     'keeps the allowed default %s (%s) when Coding Tools are disabled', async (id, name) => {
       const b = await bench({ developerToolsEnabled: false, presets: [
         { id, isDefault: true, ...(name === undefined ? {} : { name }) },
-        ...(id === 'standard' ? [] : [{ id: 'standard', isDefault: false }]),
+        ...(id === 'gis-core' ? [] : [{ id: 'gis-core', isDefault: false }]),
       ] })
       b.ctx.provide('sessions', sessionsDouble(b.ctx, { byId: {} }) as never)
       declareRoot(b.slots)
@@ -931,18 +933,18 @@ describe('ui-agent-preset apply', () => {
   )
 
   it('resets an existing hidden default when the accepted preference turns off', async () => {
-    const b = await bench({ presets: ROSTER_MOVED.value.presets })
+    const b = await bench({ presets: gisRoster })
     b.ctx.provide('sessions', sessionsDouble(b.ctx, { byId: {} }) as never)
     declareRoot(b.slots)
     await b.ctx.plugin({ inject: [...inject], apply }).await()
     expect(b.calls.filter(call => call.startsWith('settings:'))).toEqual([])
     await b.setDeveloperTools(false)
-    await vi.waitFor(() => { expect(b.calls.filter(call => call.startsWith('settings:'))).toEqual(['settings:{"selectedDefault":"standard"}']) })
+    await vi.waitFor(() => { expect(b.calls.filter(call => call.startsWith('settings:'))).toEqual(['settings:{"selectedDefault":"gis-core"}']) })
     await b.ctx.fiber.dispose()
   })
 
   it('corrects a hidden default when accepted settings arrive as the previous reconciliation settles', async () => {
-    const b = await bench({ presets: ROSTER_MOVED.value.presets })
+    const b = await bench({ presets: gisRoster })
     b.ctx.provide('sessions', sessionsDouble(b.ctx, { byId: {} }) as never)
     declareRoot(b.slots)
     const answer = await b.ctx.remote.settings.describe()
@@ -965,7 +967,7 @@ describe('ui-agent-preset apply', () => {
     try {
       await b.ctx.plugin({ inject: [...inject], apply }).await()
       await disabled.promise
-      expect(b.calls.filter(call => call.startsWith('settings:'))).toEqual(['settings:{"selectedDefault":"standard"}'])
+      expect(b.calls.filter(call => call.startsWith('settings:'))).toEqual(['settings:{"selectedDefault":"gis-core"}'])
     } finally {
       await b.ctx.fiber.dispose()
       reconcile.mockRestore()
@@ -976,7 +978,7 @@ describe('ui-agent-preset apply', () => {
   it.each([['cordis', true], ['mine', true], ['ptc', true], ['minimal', true], ['ptc', false], ['minimal', false]] as const)(
     'resets only the default while the current task uses %s (blank: %s)', async (preset, blank) => {
       const b = await bench({ presets: [
-        { id: 'standard', isDefault: false }, { id: 'minimal', isDefault: true }, { id: 'ptc', isDefault: false },
+        { id: 'gis-core', isDefault: false }, { id: 'minimal', isDefault: true }, { id: 'ptc', isDefault: false },
         { id: 'cordis', isDefault: false }, { id: 'mine', name: 'Mine', isDefault: false },
       ] })
       declareRoot(b.slots)
@@ -991,7 +993,7 @@ describe('ui-agent-preset apply', () => {
       await chip.load()
       expect(chip.hooks.agentPresetSeat.getSnapshot().current).toBe(preset)
       await b.setDeveloperTools(false)
-      await vi.waitFor(() => { expect(b.calls.filter(call => call.startsWith('settings:'))).toEqual(['settings:{"selectedDefault":"standard"}']) })
+      await vi.waitFor(() => { expect(b.calls.filter(call => call.startsWith('settings:'))).toEqual(['settings:{"selectedDefault":"gis-core"}']) })
       await chip.load()
       expect(b.calls.filter(call => call.startsWith('select:'))).toEqual([])
       expect(chip.hooks.agentPresetSeat.getSnapshot().current).toBe(preset)
@@ -1007,7 +1009,7 @@ describe('ui-agent-preset apply', () => {
 
   it('does not correct a default when settings first arrive after the feature is disposed', async () => {
     const described = Promise.withResolvers<undefined>()
-    const b = await bench({ describeGate: described.promise, developerToolsEnabled: false, presets: ROSTER_MOVED.value.presets })
+    const b = await bench({ describeGate: described.promise, developerToolsEnabled: false, presets: gisRoster })
     b.ctx.provide('sessions', sessionsDouble(b.ctx, { byId: {} }) as never)
     declareRoot(b.slots)
     const feature = b.ctx.plugin({ inject: [...inject], apply })
@@ -1021,14 +1023,14 @@ describe('ui-agent-preset apply', () => {
   })
 
   it('exposes a refused correction without repeatedly writing the same default', async () => {
-    const b = await bench({ failSettingsUpdate: true, presets: ROSTER_MOVED.value.presets })
+    const b = await bench({ failSettingsUpdate: true, presets: gisRoster })
     b.ctx.provide('sessions', sessionsDouble(b.ctx, { byId: {} }) as never)
     declareRoot(b.slots)
     await b.ctx.plugin({ inject: [...inject], apply }).await()
     const section = (b.slots.entries('settings.section')[0]!.inject as () => AgentPresetSectionInjected & Record<string, unknown>)()
     await b.setDeveloperTools(false)
     await vi.waitFor(() => { expect(section.hooks.agentPresetSection.getSnapshot().error).toBe('settings write disconnected') })
-    expect(b.calls.filter(call => call.startsWith('settings:'))).toEqual(['settings:{"selectedDefault":"standard"}'])
+    expect(b.calls.filter(call => call.startsWith('settings:'))).toEqual(['settings:{"selectedDefault":"gis-core"}'])
     expect(section.hooks.agentPresetSection.getSnapshot().rows.find(row => row.isDefault)?.id).toBe('minimal')
     await b.ctx.fiber.dispose()
   })

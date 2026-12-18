@@ -74,15 +74,12 @@ const CATALOG_FIXTURE = join(CATALOG_SNAPSHOT_DIR, 'session.v3.jsonl')
 const CATALOG_EXPECTED = join(CATALOG_SNAPSHOT_DIR, 'catalog.expected.md')
 const BASE_PATCH = fileURLToPath(new URL('../../../packages/bundle/base/cordis.patch.yml', import.meta.url))
 const WEB_BUNDLE = fileURLToPath(new URL('../../../packages/bundle/web-app/', import.meta.url))
-const WEB_PATCHES = bundlePatchPaths(WEB_BUNDLE, (JSON.parse(readFileSync(join(WEB_BUNDLE, 'package.json'), 'utf8')) as { dsh: { bundle: { patch: string[] } } }).dsh.bundle)
+const WEB_PATCHES = [...bundlePatchPaths(WEB_BUNDLE, (JSON.parse(readFileSync(join(WEB_BUNDLE, 'package.json'), 'utf8')) as { dsh: { bundle: { patch: string } } }).dsh.bundle),
+  join(WEB_BUNDLE, '../gis-core/cordis.patch.yml')]
 
 /**
  * Write the overlay that makes every step carry a fresh clock reading.
  *
- * The shipped Web composition carries no `time-context` row and the `standard`
- * preset owns the clock, so an overlay naming a Host row reaches nothing. The
- * overlay therefore restates the shipped `preset-standard` row with its
- * `time-context` plugin configured to re-read on every step.
  * @param dir - Directory that receives the overlay file.
  * @returns Absolute path of the written overlay.
  */
@@ -91,15 +88,17 @@ async function writeEveryStepOverlay(dir: string): Promise<string> {
     loadOverlayPatches('Schedule Web every-step overlay', BASE_PATCH),
     ...WEB_PATCHES.map(file => loadOverlayPatches('Schedule Web every-step overlay', file)),
   ]
-  const row = composeEntries(layers).find(entry => entry.id === 'preset-standard')
-  if (row === undefined) throw new Error('the shipped Web surface declares no preset-standard row')
+  const row = composeEntries(layers).find(entry => entry.id === 'preset-gis-core')
+  if (row === undefined) throw new Error('the shipped Web surface declares no preset-gis-core row')
   const config = row.config as { plugins: Array<{ id?: string; config?: unknown }> }
-  const plugins = config.plugins.map(plugin => plugin.id === 'time-context'
-    ? { ...plugin, config: { refreshIntervalMs: 0 } }
-    : plugin)
+  const plugins = [...config.plugins,
+    { id: 'time-context', name: '@deepseek-ai/dsh-time-context', config: { refreshIntervalMs: 0 } },
+    { id: 'tool-schedule', name: '@deepseek-ai/dsh-tool-schedule' },
+  ]
   const path = join(dir, 'time-context-every-step.patch.yml')
   await writeFile(path, dump([
-    { id: 'preset-standard', config: { ...config, plugins } },
+    { id: 'ui-schedule', disabled: false },
+    { id: 'preset-gis-core', config: { ...config, plugins } },
   ], { schema: entryListSchema, noRefs: true, lineWidth: -1 }))
   return path
 }
@@ -789,7 +788,7 @@ describe.skipIf(MODE === 'record')('web e2e: active Schedule catalog', () => {
     scaffold = await launchWebScaffold({
       extraOverlayPath: [await writeEveryStepOverlay(root)],
     })
-    await seedSession(scaffold, fixture, CATALOG_SESSION_ID, 'standard')
+    await seedSession(scaffold, fixture, CATALOG_SESSION_ID, 'gis-core')
     const events = fixture.trim().split('\n').slice(1).map(line => JSON.parse(line) as SessionEvent)
     const records = events.flatMap(event => event.type === 'schedule/change' && event.data.operation === 'create'
       ? [event.data.schedule] : [])
@@ -844,7 +843,7 @@ describe.skipIf(MODE === 'record')('web e2e: active Schedule catalog', () => {
 
   it('manages cross-Session tasks from the sidebar without activating their Sessions', async () => {
     const otherSessionId = SessionId('schedule-manager-other-session')
-    await seedSession(scaffold, await readFile(CATALOG_FIXTURE, 'utf8'), otherSessionId, 'standard')
+    await seedSession(scaffold, await readFile(CATALOG_FIXTURE, 'utf8'), otherSessionId, 'gis-core')
     const other = await scaffold.ctx.schedule.create({ prompt: 'Inspect the second workspace deployment', title: 'Second workspace deployment', timing: { kind: 'at', at: '2099-08-25T12:08:00.000Z' }, target: { kind: 'session', sessionId: otherSessionId } }, otherSessionId)
     await page.getByRole('button', { name: 'Automation tasks', exact: true }).click()
     const manager = page.getByTestId('task-manager-page')
@@ -937,26 +936,12 @@ describe.skipIf(MODE === 'record')('web e2e: active Schedule catalog', () => {
         .toHaveLength(1)
     }
     expect(shipped.some(entry => entry.id === 'time-context')).toBe(false)
-    // Each preset that offers reminders declares the clock and the tool package
-    // in its own scope and ships them enabled; `minimal` declares neither.
     const presetPlugins = (id: string): Array<{ id?: string; name?: string; disabled?: boolean }> => {
       const row = shipped.find(entry => entry.id === id)
       if (row === undefined) throw new Error(`missing shipped preset row ${id}`)
       return (row.config as { plugins: Array<{ id?: string; name?: string; disabled?: boolean }> }).plugins
     }
-    for (const id of ['preset-standard', 'preset-ptc', 'preset-cordis']) {
-      const plugins = presetPlugins(id)
-      expect(plugins.filter(row => row.id === 'time-context'
-        && row.name === '@deepseek-ai/dsh-time-context')).toHaveLength(1)
-      expect(plugins.filter(row => row.id === 'tool-schedule'
-        && row.name === '@deepseek-ai/dsh-tool-schedule')).toHaveLength(1)
-      for (const name of ['@deepseek-ai/dsh-time-context', '@deepseek-ai/dsh-tool-schedule']) {
-        const matches = plugins.filter(row => row.name === name)
-        expect(matches).toHaveLength(1)
-        expect(matches[0]?.disabled).not.toBe(true)
-      }
-    }
-    expect(presetPlugins('preset-minimal').some(row => row.name === '@deepseek-ai/dsh-time-context'
+    expect(presetPlugins('preset-gis-core').some(row => row.name === '@deepseek-ai/dsh-time-context'
       || row.name === '@deepseek-ai/dsh-tool-schedule')).toBe(false)
 
     await page.getByRole('button', { name: 'Automation tasks', exact: true }).click()
@@ -1298,7 +1283,7 @@ describe.skipIf(MODE === 'record')('web e2e: active Schedule catalog', () => {
     const before = SessionId('schedule-destination-before')
     const after = SessionId('schedule-destination-after')
     const fixture = await readFile(CATALOG_FIXTURE, 'utf8')
-    for (const id of [before, after]) await seedSession(scaffold, fixture, id, 'standard')
+    for (const id of [before, after]) await seedSession(scaffold, fixture, id, 'gis-core')
     const created = await scaffold.ctx.schedule.create({ title: 'Destination recovery', prompt: 'Review the destination',
       timing: { kind: 'at', at: '2099-09-01T12:00:00.000Z' }, target: { kind: 'session', sessionId: before } })
     try {

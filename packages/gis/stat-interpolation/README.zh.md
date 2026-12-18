@@ -1,6 +1,25 @@
+---
+description: "工作台组件 @deepseek-ai/dsh-gis-stat-interpolation 的部署与使用说明。"
+kind: package-bundle
+---
+
 # GIS 点观测插值
 
 [English](README.md) | 中文
+
+## 概述
+
+工作台组件 @deepseek-ai/dsh-gis-stat-interpolation 的部署与使用说明。
+
+## 目录
+
+- [用法](#usage)
+- [开发备注](#dev-note)
+- [模型体验](#model-experience)
+- [已知限制与后续工作](#known-limitations-and-deferred-work)
+
+<a id="usage"></a>
+## 用法
 
 本包唯一拥有的 Tool 是 `spatial.interpolate`。它使用固定的 `gdal_grid:invdistnn` IDW 算法处理命名的 2D GeoPackage 点图层，并在新的 Session 相对输出目录写入 `prediction.tif`、`summary.json`、`validation.json` 和 `run-manifest.json`。结果仅供探索，不构成科学、监管或业务认证。
 
@@ -14,6 +33,12 @@ Worker 通过 `workspaceFiles` 快照输入，使用固定参数的受管子进�
 
 部署最多接收 8,192 条观测。工具仍拒绝同址记录。获准单独预处理后，先核对来源声明，再将坐标、值、坐标系、单位、时间和观测支撑传入 `scripts/prepare_sites.py` 的 `prepare_sites`。显式指定 `duplicate_policy="mean"` 时，先执行缺测策略，再对精确同址记录求均值。保留分组数量、总体标准差及原始和派生图层摘要。仅将唯一站点交给 IDW，重新检查训练几何和覆盖率。
 
+<a id="dev-note"></a>
+## 开发备注
+
+无。
+
+<a id="model-experience"></a>
 ## 模型体验
 
 ### 请求上下文与条件
@@ -30,7 +55,8 @@ Worker 通过 `workspaceFiles` 快照输入，使用固定参数的受管子进�
 
 本包不修改系统提示上下文。
 
-## 已知限制与延期工作
+<a id="known-limitations-and-deferred-work"></a>
+## 已知限制与后续工作
 
 - **探索性科学范围** — 不支持趋势、各向异性、克里金、自动选模、测量不确定性、屏障、掩膜和领域不连续。块交叉验证无法证明样本独立，因为空间相关长度未知。
 - **本机原生依赖** — 本包不安装 GDAL 或替换后端；部署方须核实 GDAL 构建、链接驱动、Python ABI 和许可证。

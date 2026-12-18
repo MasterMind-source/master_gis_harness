@@ -65,7 +65,7 @@ function sameFile(a:BigIntStats,b:BigIntStats):boolean {
   return a.dev===b.dev && a.ino===b.ino && a.size===b.size && a.mtimeNs===b.mtimeNs && a.ctimeNs===b.ctimeNs
 }
 async function maybeStat(path:string):Promise<BigIntStats|undefined> {
-  try { return await lstat(path,{bigint:true}) }
+  try { return await lstat(path,{ bigint:true }) }
   catch(error) {
     if (error instanceof Error && 'code' in error && error.code==='ENOENT') return undefined
     throw error
@@ -83,7 +83,7 @@ async function readPinned(path:string,cap:number,signal:AbortSignal,identity?:Bi
   const handle=await open(path,constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_NONBLOCK)
   try {
     if (await realpath(`/proc/self/fd/${handle.fd}`)!==path) fail('PATH_DENIED')
-    const before=await handle.stat({bigint:true})
+    const before=await handle.stat({ bigint:true })
     if (!before.isFile() || before.size<1n) fail('SCHEMA_UNSUPPORTED')
     if (identity && !sameFile(identity,before)) fail('INPUT_CHANGED')
     if (before.size>cap) fail('LIMIT_EXCEEDED')
@@ -91,11 +91,11 @@ async function readPinned(path:string,cap:number,signal:AbortSignal,identity?:Bi
     let offset=0
     while (offset<data.length) {
       signal.throwIfAborted()
-      const {bytesRead}=await handle.read(data,offset,Math.min(262_144,data.length-offset),offset)
+      const { bytesRead }=await handle.read(data,offset,Math.min(262_144,data.length-offset),offset)
       if (!bytesRead) fail('INPUT_CHANGED')
       offset+=bytesRead
     }
-    if (!sameFile(before,await handle.stat({bigint:true}))) fail('INPUT_CHANGED')
+    if (!sameFile(before,await handle.stat({ bigint:true }))) fail('INPUT_CHANGED')
     return data
   } finally { await handle.close() }
 }
@@ -198,7 +198,7 @@ export class NetworkRunner {
   private async build(args: BuildArgs, exec: ToolRunContext) {
     const workspace = this.config.workspaceRoot
     const session = exec.agent?.session
-    if (!session || session.id !== exec.agent?.id || session.header.cwd !== workspace) fail('PATH_DENIED')
+    if (!session || session.id !== exec.agent.id || session.header.cwd !== workspace) fail('PATH_DENIED')
     const verifyAccess = () => {
       const policy = this.ctx.sandboxPolicy.resolve({ session })
       if (this.ctx.sessions.get(session.id) !== session || policy.workspaceRoot !== workspace || policy.mode === 'read-only') fail('PATH_DENIED')
@@ -240,7 +240,7 @@ export class NetworkRunner {
         path: outputDir + '/' + item.name, sha256: item.sha256, bytes: item.bytes, media_type: media[item.name],
       }))
       const manifest = files.get('manifest.json')
-      if (!manifest || JSON.parse(manifest.toString('utf8')).graph_id !== result.graph_id) fail('QC_FAILED')
+      if (!manifest || (JSON.parse(manifest.toString('utf8')) as { graph_id?: unknown } | null)?.graph_id !== result.graph_id) fail('QC_FAILED')
       await this.publish(parent, approved, args.outputDir, files, signal, async () => {
         await unchanged(sourcePath, before)
         verifyAccess()
@@ -259,13 +259,13 @@ export class NetworkRunner {
       if (error instanceof Error && 'code' in error && typeof error.code === 'string' && Object.hasOwn(messages, error.code)) throw error
       fail('QC_FAILED')
     } finally {
-      if (!this.unknownExit) await rm(stage, { recursive: true, force: true }).catch(error => {
+      if (!this.unknownExit) await rm(stage, { recursive: true, force: true }).catch((error: unknown) => {
         this.ctx.logger.warn('network build could not remove its private staging directory', error)
       })
     }
   }
 
-  private async readOutputs(out:string,index:ReadonlyArray<{name:string;sha256:string;bytes:number}>,signal:AbortSignal) {
+  private async readOutputs(out:string,index:ReadonlyArray<{ name:string;sha256:string;bytes:number }>,signal:AbortSignal) {
     const names=await readdir(out)
     if (names.length!==artifacts.length || new Set(index.map(file=>file.name)).size!==artifacts.length
       || !artifacts.every(name=>names.includes(name))) fail('QC_FAILED')
@@ -280,17 +280,18 @@ export class NetworkRunner {
     return files
   }
 
-  private async publish(parent:string,approved:BigIntStats,output:string,data:ReadonlyMap<string,Buffer>,signal:AbortSignal,verify:()=>Promise<void>) {
+  private async publish(parent:string,approved:BigIntStats,output:string,data:ReadonlyMap<string,Buffer>,signal:AbortSignal,
+    verify:()=>Promise<void>) {
     const root=await open(parent,constants.O_RDONLY|constants.O_DIRECTORY|constants.O_NOFOLLOW)
     const held=`/proc/${process.pid}/fd/${root.fd}`
     let staged:string|undefined
     try {
-      const opened=await root.stat({bigint:true})
+      const opened=await root.stat({ bigint:true })
       if (opened.dev!==approved.dev || opened.ino!==approved.ino || await realpath(held)!==parent) fail('PATH_DENIED')
       staged=await mkdtemp(join(held,'.gis-network-build-'))
-      for (const [name,bytes] of data) await writeFile(join(staged,name),bytes,{flag:'wx',mode:0o600,signal})
+      for (const [name,bytes] of data) await writeFile(join(staged,name),bytes,{ flag:'wx',mode:0o600,signal })
       const target=join(held,output)
-      const directory=await lstat(staged,{bigint:true})
+      const directory=await lstat(staged,{ bigint:true })
       if (!directory.isDirectory() || await realpath(held)!==parent) fail('PATH_DENIED')
       if (await maybeStat(target)) fail('OUTPUT_EXISTS')
       await verify()
@@ -312,10 +313,10 @@ export class NetworkRunner {
       this.unknownExit=true
       fail('PUBLISH_UNKNOWN')
     } finally {
-      if (staged && !this.unknownExit) await rm(staged,{recursive:true,force:true}).catch(error=>{
+      if (staged && !this.unknownExit) await rm(staged,{ recursive:true,force:true }).catch((error: unknown)=>{
         this.ctx.logger.warn('time cube could not remove workspace staging',error)
       })
-      await root.close().catch(error=>this.ctx.logger.warn('time cube could not close its workspace descriptor',error))
+      await root.close().catch((error: unknown)=>{ this.ctx.logger.warn('time cube could not close its workspace descriptor',error) })
     }
   }
 
@@ -341,8 +342,8 @@ export class NetworkRunner {
   }
 
   private async runLocal(argv:string[],cwd:string,signal:AbortSignal) {
-    const handle=this.ctx.subprocess.spawn({argv,cwd,signal,graceMs:100,env:{},
-      stdio:{stdin:'ignore',stdout:{maxBytes:32_768},stderr:{maxBytes:8192}}})
+    const handle=this.ctx.subprocess.spawn({ argv,cwd,signal,graceMs:100,env:{},
+      stdio:{ stdin:'ignore',stdout:{ maxBytes:32_768 },stderr:{ maxBytes:8192 } } })
     const [done,exit]=await Promise.allSettled([handle.done,handle.waitForExit()])
     if (exit.status!=='fulfilled' || !exit.value) {
       handle.terminate()
@@ -354,6 +355,6 @@ export class NetworkRunner {
       signal.throwIfAborted()
       fail('BACKEND_UNAVAILABLE')
     }
-    return {exitCode:done.value.exitCode,stdout:stream.text}
+    return { exitCode:done.value.exitCode,stdout:stream.text }
   }
 }

@@ -127,11 +127,11 @@ export class PdalRunner {
   }
 
   private async statistics(args: Args, exec: ToolRunContext) {
-    if (Object.keys(args).some(key => !Object.hasOwn(parameters, key)) || args.recipeId !== recipeId ||
+    if (Object.keys(args).some(key => !Object.hasOwn(parameters, key)) || !Object.is(args.recipeId, recipeId) ||
       args.input.length > 512 || !relativeLas.test(args.input) || !reportName.test(args.output)) fail('INVALID_ARGUMENT')
     const workspace = this.config.workspaceRoot
     const session = exec.agent?.session
-    if (!session || session.id !== exec.agent?.id || session.header.cwd !== workspace) fail('PATH_DENIED')
+    if (!session || session.id !== exec.agent.id || session.header.cwd !== workspace) fail('PATH_DENIED')
     const checkAccess = () => {
       const policy = this.ctx.sandboxPolicy.resolve({ session })
       if (this.ctx.sessions.get(session.id) !== session || policy.workspaceRoot !== workspace || policy.mode === 'read-only') fail('PATH_DENIED')
@@ -206,7 +206,7 @@ export class PdalRunner {
       if (isRecipeError(error)) throw error
       fail('OUTPUT_QC_FAILED')
     } finally {
-      if (scratch && !this.recoveryRequired) await rm(scratch, { recursive: true, force: true }).catch(error => {
+      if (scratch && !this.recoveryRequired) await rm(scratch, { recursive: true, force: true }).catch((error: unknown) => {
         this.ctx.logger.warn('Could not remove private PDAL scratch', error)
       })
     }
@@ -251,7 +251,7 @@ export class PdalRunner {
       this.recoveryRequired = true
       fail('RECOVERY_REQUIRED')
     } finally {
-      if (staged && !this.recoveryRequired) await rm(staged, { recursive: true, force: true }).catch(error => {
+      if (staged && !this.recoveryRequired) await rm(staged, { recursive: true, force: true }).catch((error: unknown) => {
         this.ctx.logger.warn('Could not remove private PDAL publication staging', error)
       })
       await root.close()

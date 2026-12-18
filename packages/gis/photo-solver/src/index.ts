@@ -21,7 +21,7 @@ const recipe = 'sift_homography_cpu_v1'
 const app = dirname(fileURLToPath(import.meta.url))
 const limits = profile.limits
 const safeId = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/u
-const jpegRef = /^assets\/(?:[a-zA-Z0-9][a-zA-Z0-9_.-]{0,79}\/){0,5}[a-zA-Z0-9][a-zA-Z0-9_.-]{0,74}\.jpe?g$/iu
+const jpegRef = /^assets\/(?:[a-z0-9][a-z0-9_.-]{0,79}\/){0,5}[a-z0-9][a-z0-9_.-]{0,74}\.jpe?g$/iu
 const digest = /^[a-f0-9]{64}$/u
 const sha = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex')
 const jsonBytes = (value: object) => Buffer.from(JSON.stringify(value, null, 2) + '\n')
@@ -86,7 +86,7 @@ const workerErrors = ['BACKEND_UNAVAILABLE', 'BACKEND_FAILED', 'INVALID_IMAGE', 
 const featureCount = z.number().int().min(16).max(limits.maxFeatures)
 const positivePixels = z.tuple([z.number().int().min(1).max(limits.maxWidth), z.number().int().min(1).max(limits.maxHeight)])
 const cells = z.number().int().min(4).max(16)
-const residual = z.number().finite().min(0).max(3)
+const residual = z.number().min(0).max(3)
 const workerReply = z.discriminatedUnion('status', [
   z.strictObject({ status: z.literal('ready'), build: z.literal('OpenCV 4.13.0 / NumPy 2.4.6') }),
   z.strictObject({ status: z.literal('error'), code: z.enum(workerErrors) }),
@@ -94,7 +94,7 @@ const workerReply = z.discriminatedUnion('status', [
     dimensions: z.tuple([positivePixels, positivePixels]), working_dimensions: z.tuple([positivePixels, positivePixels]),
     detected: z.tuple([featureCount, featureCount]),
     ratio_candidates: z.tuple([featureCount, featureCount]), mutual: featureCount, inliers: featureCount,
-    coverage_cells: z.tuple([cells, cells]), homography: z.array(z.array(z.number().finite()).length(3)).length(3),
+    coverage_cells: z.tuple([cells, cells]), homography: z.array(z.array(z.number()).length(3)).length(3),
     residual_px: z.strictObject({ p50: residual, p95: residual, max: residual }),
   }),
 ])
@@ -110,7 +110,8 @@ function checkTiePoints(bytes: Buffer, quality: WorkerMatch): boolean {
   for (const row of rows) {
     const fields = row.split(',')
     if (fields.length !== 9 || fields.some(field => !/^\d+(?:\.\d+)?$/u.test(field))) return false
-    const [i, j, ax, ay, bx, by, distance, forward, backward] = fields.map(Number) as [number, number, number, number, number, number, number, number, number]
+    const [i, j, ax, ay, bx, by, distance, forward, backward] = fields.map(Number) as [number, number, number, number, number,
+      number, number, number, number]
     if (!Number.isInteger(i) || !Number.isInteger(j) || i >= quality.detected[0] || j >= quality.detected[1]
       || referenceIndices.has(i) || targetIndices.has(j) || ax >= widthA || ay >= heightA || bx >= widthB || by >= heightB
       || !Number.isFinite(distance) || forward > 3 || backward > 3) return false
@@ -137,7 +138,7 @@ async function snapshot(root: string, approved: z.infer<typeof image>, budget: n
   const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
     .catch(() => fail('PATH_DENIED'))
   try {
-    if (await real('/proc/self/fd/' + file.fd) !== path || !sameInput(entry, await file.stat({ bigint: true }))) {
+    if (await real('/proc/self/fd/' + String(file.fd)) !== path || !sameInput(entry, await file.stat({ bigint: true }))) {
       return fail('INPUT_CHANGED')
     }
     const buffer = Buffer.alloc(Number(entry.size) + 1)
@@ -222,7 +223,7 @@ class Runner {
   }
 
   private async remove(path: string) {
-    await rm(path, { recursive: true, force: true }).catch(() => this.ctx.logger.warn('Could not clear private photo-matching staging'))
+    await rm(path, { recursive: true, force: true }).catch(() => { this.ctx.logger.warn('Could not clear private photo-matching staging') })
   }
 
   async preflight() {
@@ -255,7 +256,7 @@ class Runner {
   private async inspect(datasetRef: string, outputName: string, exec: ToolRunContext, backend: { build: string }) {
     const root = this.config.workspaceRoot
     const session = exec.agent?.session
-    if (!session || exec.agent?.id !== session.id || session.header.cwd !== root) return fail('PATH_DENIED')
+    if (!session || exec.agent.id !== session.id || session.header.cwd !== root) return fail('PATH_DENIED')
     const authorize = () => {
       const policy = this.ctx.sandboxPolicy.resolve({ session })
       if (this.ctx.sessions.get(session.id) !== session || policy.workspaceRoot !== root || policy.mode === 'read-only') fail('PATH_DENIED')
@@ -272,7 +273,7 @@ class Runner {
     const signal = AbortSignal.any([exec.signal, this.lifetime.signal, timeout])
     const stage = await this.stage()
     try {
-      const snapshots: { path: string, entry: BigIntStats, ref: string, sha256: string, name: string, bytes: number }[] = []
+      const snapshots: { path: string; entry: BigIntStats; ref: string; sha256: string; name: string; bytes: number }[] = []
       let budget = limits.maxInputBytes
       for (const [i, image] of dataset.images.entries()) {
         const { path, entry, body } = await snapshot(root, image, Math.min(budget, limits.maxImageBytes), signal)
@@ -338,7 +339,7 @@ class Runner {
     products: Record<string, Buffer>, signal: AbortSignal, verify: () => Promise<void>) {
     const root = await open(parent, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW)
       .catch(() => fail('PATH_DENIED'))
-    const held = '/proc/' + process.pid + '/fd/' + root.fd
+    const held = '/proc/' + String(process.pid) + '/fd/' + String(root.fd)
     let stage: string | undefined
     try {
       if (!sameIdentity(await root.stat({ bigint: true }), approved) || await real(held) !== parent) return fail('PATH_DENIED')
@@ -394,7 +395,7 @@ export async function apply(ctx: Context, config: Config) {
     output: { schema: { type: 'object', additionalProperties: true },
       render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }] },
     execute(args, exec) {
-      if (Object.keys(args).length !== 3 || args.geometry_model !== 'HOMOGRAPHY') return fail('INVALID_REQUEST')
+      if (Object.keys(args).length !== 3 || !Object.is(args.geometry_model, 'HOMOGRAPHY')) return fail('INVALID_REQUEST')
       return runner.execute(args.dataset_ref, args.output_name, exec, backend)
     },
   })

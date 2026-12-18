@@ -100,7 +100,7 @@ export class PostgisRunner {
   private async query(args: Args, exec: ToolRunContext) {
     const [east, north] = args.center
     if (Object.keys(args).some(key => !Object.hasOwn(parameters, key)) ||
-      args.queryId !== queryId || args.srid !== srid || !reference.test(args.datasetRef) ||
+      !Object.is(args.queryId, queryId) || !Object.is(args.srid, srid) || !reference.test(args.datasetRef) ||
       args.center.length !== 2 || typeof east !== 'number' || typeof north !== 'number' ||
       !Number.isFinite(east) || !Number.isFinite(north) || east < 100_000 || east > 900_000 || north < 0 || north > 10_000_000 ||
       !Number.isFinite(args.radiusM) || args.radiusM <= 0 || args.radiusM > 10_000 ||
@@ -108,7 +108,7 @@ export class PostgisRunner {
     if (args.datasetRef !== this.config.datasetRef) fail('DATASET_NOT_APPROVED')
     const root = this.config.workspaceRoot
     const session = exec.agent?.session
-    if (!session || session.id !== exec.agent?.id || session.header.cwd !== root) fail('PATH_DENIED')
+    if (!session || session.id !== exec.agent.id || session.header.cwd !== root) fail('PATH_DENIED')
     const checkAccess = () => {
       const policy = this.ctx.sandboxPolicy.resolve({ session })
       if (this.ctx.sessions.get(session.id) !== session || policy.workspaceRoot !== root || policy.mode === 'read-only') fail('PATH_DENIED')
@@ -123,13 +123,13 @@ export class PostgisRunner {
     const startedAt = new Date().toISOString()
     const signal = AbortSignal.any([AbortSignal.timeout(this.config.timeoutMs), exec.signal, this.lifetime.signal])
     const interrupted = () => exec.signal.aborted || this.lifetime.signal.aborted ? cancelCode : timeoutCode
-    if (signal.aborted) fail(interrupted())
+    if (isAborted(signal)) fail(interrupted())
     const reply = await this.runJob({ mode: 'query', center: args.center, radiusM: args.radiusM, limit: args.limit }, signal)
     if (reply.status === 'error') {
       if (reply.code === 'REMOTE_STATE_UNKNOWN') this.recoveryRequired = true
       fail(reply.code === 'CANCELLED' ? interrupted() : reply.code)
     }
-    if (signal.aborted) fail(interrupted())
+    if (isAborted(signal)) fail(interrupted())
     if (reply.status !== 'ok' || reply.ids.length > args.limit || reply.ids.length > reply.checkedPoints ||
       (reply.truncated && (reply.ids.length !== args.limit || reply.checkedPoints <= args.limit))) fail('OUTPUT_QC_FAILED')
     let last = -(1n << 63n) - 1n
@@ -161,7 +161,7 @@ export class PostgisRunner {
       await this.publish(parent, parentInfo, args.output, matches, receipt, signal, checkAccess)
     } catch (error) {
       if (isRecipeError(error)) throw error
-      if (signal.aborted) fail(interrupted())
+      if (isAborted(signal)) fail(interrupted())
       fail('OUTPUT_QC_FAILED')
     }
     const folder = 'runs/' + args.output
@@ -182,14 +182,14 @@ export class PostgisRunner {
         datasetRevision: this.config.datasetRevision, datasetSha256: this.config.datasetSha256,
       }), { flag: 'wx', mode: 0o400 })
       signal.addEventListener('abort', onAbort, { once: true })
-      if (signal.aborted) onAbort()
+      if (isAborted(signal)) onAbort()
       const handle = this.ctx.subprocess.spawn({
         argv: [bwrap, '--unshare-all', '--unshare-user', '--disable-userns', '--die-with-parent', '--new-session', '--cap-drop', 'ALL',
           '--ro-bind', '/usr', '/usr', '--symlink', 'usr/lib', '/lib', '--symlink', 'usr/lib64', '/lib64',
           '--symlink', 'usr/sbin', '/sbin', '--ro-bind', '/etc/ld.so.cache', '/etc/ld.so.cache',
           '--dev-bind', '/dev/null', '/dev/null', '--proc', '/proc', '--remount-ro', '/proc',
           '--size', '16777216', '--tmpfs', '/tmp', '--ro-bind', worker, '/app/backend.py',
-          '--ro-bind', scratch, '/job', '--ro-bind', this.config.socketPath, '/pg/.s.PGSQL.' + this.port,
+          '--ro-bind', scratch, '/job', '--ro-bind', this.config.socketPath, '/pg/.s.PGSQL.' + String(this.port),
           '--chdir', '/tmp', '--remount-ro', '/', '--clearenv', '--setenv', 'PATH', '/usr/bin',
           '--setenv', 'HOME', '/tmp', '--setenv', 'TMPDIR', '/tmp', '--setenv', 'LC_ALL', 'C.UTF-8',
           prlimit, '--as=536870912', '--cpu=10', '--fsize=1048576', '--core=0', '--nofile=64',
@@ -220,7 +220,7 @@ export class PostgisRunner {
     } finally {
       signal.removeEventListener('abort', onAbort)
       await cancelWrite
-      if (!this.recoveryRequired) await rm(scratch, { recursive: true, force: true }).catch(error => {
+      if (!this.recoveryRequired) await rm(scratch, { recursive: true, force: true }).catch((error: unknown) => {
         this.ctx.logger.warn('Could not remove private PostGIS scratch', error)
       })
     }
@@ -265,7 +265,7 @@ export class PostgisRunner {
       this.recoveryRequired = true
       fail('RECOVERY_REQUIRED')
     } finally {
-      if (staged && !this.recoveryRequired) await rm(staged, { recursive: true, force: true }).catch(error => {
+      if (staged && !this.recoveryRequired) await rm(staged, { recursive: true, force: true }).catch((error: unknown) => {
         this.ctx.logger.warn('Could not remove private PostGIS publication staging', error)
       })
       await root.close()
@@ -293,3 +293,5 @@ export class PostgisRunner {
     return { code: result.exitCode, stdout: out.text }
   }
 }
+
+function isAborted(signal: AbortSignal): boolean { return signal.aborted }

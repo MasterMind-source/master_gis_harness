@@ -66,7 +66,7 @@ export class StatisticsRunner {
       if (!Number.isSafeInteger(value) || value <= 0 || value > ceilings[key]) throw failure('CONTRACT', `Invalid host budget ${key}`)
     }
     if (config.memoryBytes < 1_073_741_824) throw failure('CONTRACT', 'Cold GDAL requires at least 1 GiB memoryBytes')
-    this.options = { ...config, trustedRoots: [...config.trustedRoots] }
+    this.options = Object.assign({}, config, { trustedRoots: [...config.trustedRoots] })
   }
 
   /**

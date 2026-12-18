@@ -260,7 +260,8 @@ it.each(['image/png', 'image/jpeg'] as const)('inline-only sends %s without File
   const [url, init] = send.mock.calls[0]!
   expect(url).toBe('https://gateway.example/custom/v1/messages')
   expect(new Headers(init?.headers).has('anthropic-beta')).toBe(false)
-  expect(JSON.parse(body(init))).toMatchObject({ messages: [{ content: expect.arrayContaining([
+  const content: unknown = expect.arrayContaining([
     { type: 'image', source: { type: 'base64', media_type: mediaType, data: 'AQID' } },
-  ]) as unknown }] })
+  ])
+  expect(JSON.parse(body(init))).toMatchObject({ messages: [{ content }] })
 })

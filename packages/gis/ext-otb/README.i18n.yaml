@@ -3,32 +3,59 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/gis/ext-otb/README.md
 /:
-  en: b7f700ecdcffd33e
-  zh: 81dc688689c71a13
+  en: cb8520f57f66a14d
+  zh: abc19c58ba2b02c1
 /deepseek-ai-dsh-gis-ext-otb:
-  en: 93810b467ac0e143
-  zh: 143ac087d9a68b67
+  en: 0f17989455a0ca98
+  zh: 354c12bfa4ac70e0
+/deepseek-ai-dsh-gis-ext-otb/summary:
+  en: b3a1b03510a2ca0c
+  zh: 597387126ea99e60
+/deepseek-ai-dsh-gis-ext-otb/table-of-contents:
+  en: 4605bf3b25b8ac7f
+  zh: bd7d8235e020d8bb
+/deepseek-ai-dsh-gis-ext-otb/usage:
+  en: aa180530965120e3
+  zh: 671d841a2b61bb57
 /deepseek-ai-dsh-gis-ext-otb/configure-and-call:
   en: 9faba54b860ba774
-  zh: 3ec30ee8dd45189a
+  zh: 8d2e1b58cffce3fc
 /deepseek-ai-dsh-gis-ext-otb/read-the-output:
   en: 56d7068796fc54d1
-  zh: e448d4c45fabac3b
+  zh: 2c80a7cbbca21608
+/deepseek-ai-dsh-gis-ext-otb/interaction-details:
+  en: cdd6ccb090ed7793
+  zh: 3a7eea196637c5e9
+/deepseek-ai-dsh-gis-ext-otb/interaction-details/sobel-edges:
+  en: 0ce9b78bc89cd19a
+  zh: 6cd24d0d5642351d
+/deepseek-ai-dsh-gis-ext-otb/interaction-details/sobel-edges/model-visible-content:
+  en: df4b8454a8485d9d
+  zh: 6a6dc26cdc4ae293
+/deepseek-ai-dsh-gis-ext-otb/interaction-details/sobel-edges/token-impact:
+  en: b583bc5928d545ac
+  zh: 187c73a3bdbac295
+/deepseek-ai-dsh-gis-ext-otb/interaction-details/sobel-edges/kv-cache-impact:
+  en: 139590b2d11540d5
+  zh: d581a4d3a24e2d97
+/deepseek-ai-dsh-gis-ext-otb/dev-note:
+  en: b75c8458928b72b9
+  zh: eaac63c14c20b932
 /deepseek-ai-dsh-gis-ext-otb/model-experience:
   en: 215e7ba838619b7b
   zh: a311da3843709f90
-/deepseek-ai-dsh-gis-ext-otb/model-experience/sobel-edges:
-  en: 0ce9b78bc89cd19a
-  zh: 6cd24d0d5642351d
-/deepseek-ai-dsh-gis-ext-otb/model-experience/sobel-edges/model-visible-content:
-  en: df4b8454a8485d9d
-  zh: 6a6dc26cdc4ae293
-/deepseek-ai-dsh-gis-ext-otb/model-experience/sobel-edges/token-impact:
-  en: b583bc5928d545ac
-  zh: 187c73a3bdbac295
-/deepseek-ai-dsh-gis-ext-otb/model-experience/sobel-edges/kv-cache-impact:
-  en: 139590b2d11540d5
-  zh: a4e0aeab6bc06b33
-/deepseek-ai-dsh-gis-ext-otb/limitations:
-  en: 713c922027de303c
-  zh: 315c37321b8f05ae
+/deepseek-ai-dsh-gis-ext-otb/model-experience/session-context:
+  en: b25f1b45c3311735
+  zh: 402a86ccfb308b77
+/deepseek-ai-dsh-gis-ext-otb/model-experience/session-context/what-the-model-sees:
+  en: 5d5c6d5da97a23e1
+  zh: b75a3f8fea937cbf
+/deepseek-ai-dsh-gis-ext-otb/model-experience/session-context/token-effect:
+  en: 1d07ddcc9a2667eb
+  zh: ed47dac75f584da3
+/deepseek-ai-dsh-gis-ext-otb/model-experience/session-context/kv-cache-effect:
+  en: 2b0a25982b5494ea
+  zh: 09fb09edd2c084e8
+/deepseek-ai-dsh-gis-ext-otb/known-limitations-and-deferred-work:
+  en: 8b88c424090159e2
+  zh: 792baaa9a481cf18

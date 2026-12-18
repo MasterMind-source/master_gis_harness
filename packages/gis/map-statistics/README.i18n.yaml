@@ -1,0 +1,43 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/gis/map-statistics/README.md
+/:
+  en: 9704e438761b59f9
+  zh: 61f492cdaad5e046
+/census-area-legends:
+  en: 6ac17a4b1d128fc6
+  zh: 810a583edcfd7f80
+/census-area-legends/summary:
+  en: 111e6a522c825f1f
+  zh: ae96769536538398
+/census-area-legends/table-of-contents:
+  en: 4a5a959906267e65
+  zh: e2051821ff9ebfdd
+/census-area-legends/usage:
+  en: e516b017973b1642
+  zh: 4ea6e1f57e0dcafd
+/census-area-legends/deploy-and-invoke:
+  en: 596dfacce93ea2dd
+  zh: 007b7eac75f6ad5f
+/census-area-legends/dev-note:
+  en: b75c8458928b72b9
+  zh: eaac63c14c20b932
+/census-area-legends/model-experience:
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/census-area-legends/model-experience/area-classification-legend:
+  en: 0db8a9bcc9381827
+  zh: 0db8a9bcc9381827
+/census-area-legends/model-experience/area-classification-legend/what-the-model-sees:
+  en: 75571295603f9d32
+  zh: aa1e1b593bf55f04
+/census-area-legends/model-experience/area-classification-legend/token-effect:
+  en: 41d513102523ab9e
+  zh: 4e1d311fc072ed03
+/census-area-legends/model-experience/area-classification-legend/kv-cache-effect:
+  en: 4ee64858d64bd19f
+  zh: b7c5398ba727aeda
+/census-area-legends/known-limitations-and-deferred-work:
+  en: 794256c1eb773405
+  zh: 848c34734ab0ee05

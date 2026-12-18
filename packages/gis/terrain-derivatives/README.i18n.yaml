@@ -2,9 +2,24 @@
 # section, a hash of its English and Chinese blocks outside code blocks and generated regions.
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/gis/terrain-derivatives/README.md
+/:
+  en: adf1b351456ad07b
+  zh: 9ac3256096f237e7
 /gis-terrain-derivatives:
-  en: 3086372705278e41
-  zh: 8c34abcfe0686dad
+  en: 9dfa7bfe14dfbdb7
+  zh: b90436d145e30e87
+/gis-terrain-derivatives/summary:
+  en: 169a1ca95c9b0fdc
+  zh: 0a0332660eb3cdad
+/gis-terrain-derivatives/table-of-contents:
+  en: 77e9635c36fedf25
+  zh: 41f6c2abc7f30bf7
+/gis-terrain-derivatives/usage:
+  en: a75ec11034bc25f0
+  zh: 0e05986b4dd269c1
+/gis-terrain-derivatives/dev-note:
+  en: b75c8458928b72b9
+  zh: eaac63c14c20b932
 /gis-terrain-derivatives/model-experience:
   en: 215e7ba838619b7b
   zh: a311da3843709f90
@@ -19,4 +34,7 @@
   zh: 52a60fbb73bd1109
 /gis-terrain-derivatives/model-experience/terrain-derive-receipt/kv-cache-effect:
   en: 02dad019e6da0172
-  zh: 0082cda51f7b4290
+  zh: 617421c1b8265823
+/gis-terrain-derivatives/known-limitations-and-deferred-work:
+  en: 574d661376027e56
+  zh: 87c751907bece897

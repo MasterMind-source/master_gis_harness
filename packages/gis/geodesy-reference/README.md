@@ -1,4 +1,27 @@
+---
+description: "Evaluate the NOAA GEOID18 CONUS grid 4 for NAD83(2011), epoch 2010.0 and NAVD88 heights."
+kind: package-bundle
+---
+
 # NOAA GEOID18 reference heights
+
+English | [中文](README.zh.md)
+
+## Summary
+
+Evaluate the NOAA GEOID18 CONUS grid 4 for NAD83(2011), epoch 2010.0 and NAVD88 heights.
+
+## Table of Contents
+
+- [Usage](#usage)
+- [Deploy and invoke](#deploy-and-invoke)
+- [Dev Note](#dev-note)
+- [Model Experience](#model-experience)
+- [Known Limitations and Deferred Work](#known-limitations-and-deferred-work)
+
+## Usage
+
+The following reference includes deployment and verification details.
 
 `gis-geodesy-reference@0.1.0` registers `geodesy.reference.geoid18_height`. It evaluates the corrected GEOID18 CONUS grid 4 and reports the modeled NAVD88 height from an NAD83(2011) ellipsoid height at coordinate epoch 2010.0. GIS plugin package, tool and service dependencies are zero.
 
@@ -12,7 +35,11 @@ Install the bundle in DSH 0.2.2-rc.1 with native Session, sandbox policy, tools 
 
 Coordinates are signed decimal degrees and heights are in metres. For points within a complete grid interior window, the tool applies a separable 6×6 natural spline and returns `H = h − N`, with orthometric height `H`, input ellipsoid height `h` and modeled geoid height `N`. It checks the frame, epoch and datum declarations and rejects outside and near-edge points. Establish that the surveyed location and coordinate source are appropriate for NAVD88 before using the model. [NOAA GEOID18 technical details](https://geodesy.noaa.gov/GEOID/GEOID18/geoid18_tech_details.shtml)
 
-The result directory contains `summary.json` and a versioned `receipt.json` with the model release, provenance, input and output hashes. The offline Linux x86-64 variant uses Node 24, CPython 3.14.5, Bubblewrap and GNU coreutils. The grid budget is 5.5 MB with a 30-second deadline. The tool protects existing outputs and waits for worker exit on cancellation.
+The result directory contains `summary.json` and a versioned `receipt.json` with the model release, source history, input and output hashes. The offline Linux x86-64 variant uses Node 24, CPython 3.14.5, Bubblewrap and GNU coreutils. The grid budget is 5.5 MB with a 30-second deadline. The tool protects existing outputs and waits for worker exit on cancellation.
+
+## Dev Note
+
+None.
 
 ## Model Experience
 
@@ -32,4 +59,4 @@ Each invocation appends a result to the Session history. Enabling the bundle cha
 
 ## Known Limitations and Deferred Work
 
-This release covers the corrected CONUS grid 4 interior. Uncertainty grids, datum coverage certification, tide or epoch conversion and external surveyed height accuracy require separate evaluation.
+- This release covers the corrected CONUS grid 4 interior. Uncertainty grids, datum coverage certification, tide or epoch conversion and external surveyed height accuracy require separate evaluation.

@@ -3,14 +3,41 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/gis/agent-tool-discovery/README.md
 /:
-  en: ffbf1afc7f839c46
-  zh: ecc503cf20ca2b6a
+  en: 07af3c0cedfbf58a
+  zh: eb4a8e2587ab6329
 /deepseek-ai-dsh-gis-agent-tool-discovery:
   en: afc85fa3454990ca
   zh: b795887750185626
+/deepseek-ai-dsh-gis-agent-tool-discovery/summary:
+  en: b66e6b37e3be4e7c
+  zh: 32b9372b042c58ce
+/deepseek-ai-dsh-gis-agent-tool-discovery/table-of-contents:
+  en: 6b5443ee18ac565c
+  zh: 617d98994f3c5910
 /deepseek-ai-dsh-gis-agent-tool-discovery/model-discovery:
   en: 6a6ca2438a4c3af2
-  zh: 61cd356f8df2be2a
+  zh: afdba9ee477ccc43
 /deepseek-ai-dsh-gis-agent-tool-discovery/host-discovery:
   en: 07cff9a86e42065d
-  zh: cb7d4c27ea952098
+  zh: 18aa16f3755972ec
+/deepseek-ai-dsh-gis-agent-tool-discovery/dev-note:
+  en: b75c8458928b72b9
+  zh: eaac63c14c20b932
+/deepseek-ai-dsh-gis-agent-tool-discovery/model-experience:
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/deepseek-ai-dsh-gis-agent-tool-discovery/model-experience/session-context:
+  en: b25f1b45c3311735
+  zh: 402a86ccfb308b77
+/deepseek-ai-dsh-gis-agent-tool-discovery/model-experience/session-context/what-the-model-sees:
+  en: 93b2dbb3545a9ee0
+  zh: 56dc412e28e06fd2
+/deepseek-ai-dsh-gis-agent-tool-discovery/model-experience/session-context/token-effect:
+  en: 1d07ddcc9a2667eb
+  zh: ed47dac75f584da3
+/deepseek-ai-dsh-gis-agent-tool-discovery/model-experience/session-context/kv-cache-effect:
+  en: 2b0a25982b5494ea
+  zh: 09fb09edd2c084e8
+/deepseek-ai-dsh-gis-agent-tool-discovery/known-limitations-and-deferred-work:
+  en: 574d661376027e56
+  zh: 87c751907bece897

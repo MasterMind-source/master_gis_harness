@@ -104,18 +104,16 @@ for (const profile of ['web', ...Object.keys(profiles)]) {
     const { ctx } = await runProfile({ environment: loadLayeredEnv('dsh'), profile, patchFiles: [],
       args: ['--port', '0', '--host', '127.0.0.1', '--no-open'] })
     try {
-      const gis = profile !== 'web'
+      const preset = profile === 'web' ? 'gis-core' : profile
       await t.test('Layer 2: runtime mounts', async () => {
         const entries = [...ctx.loader.entries()].filter(entry => entry.fiber && !entry.disabled)
         const active = new Set(entries.map(entry => entry.options.id))
-        assert.equal(Boolean(ctx.get('ptcRuntime')), !gis)
-        assert.equal(active.has('ptc-runtime'), !gis)
-        assert.equal(active.has('bash-sandbox'), !gis && process.platform !== 'win32')
-        assert.equal(active.has('pwsh-sandbox'), !gis && process.platform === 'win32')
-        assert.deepEqual([...active].filter(id => id.startsWith('preset-')).sort(), gis
-          ? ['preset-' + profile] : ['preset-cordis', 'preset-minimal', 'preset-ptc', 'preset-standard'])
+        assert.equal(Boolean(ctx.get('ptcRuntime')), false)
+        assert.equal(active.has('ptc-runtime'), false)
+        assert.equal(active.has('bash-sandbox'), false)
+        assert.equal(active.has('pwsh-sandbox'), false)
+        assert.deepEqual([...active].filter(id => id.startsWith('preset-')).sort(), ['preset-' + preset])
         for (const id of ['permission', 'workspace-files', 'fs-sandbox', 'tool-executor-native']) assert.ok(active.has(id), id)
-        if (!gis) return
         assert.ok(ctx.get('permissionPresets'))
         assert.throws(() => ctx.shell.resolve({ command: 'unused' }), { code: 'SHELL_DISABLED' })
         await assert.rejects(ctx.shell.execute({}), { code: 'SHELL_DISABLED' })
@@ -134,13 +132,13 @@ for (const profile of ['web', ...Object.keys(profiles)]) {
           'client-ui-entry-customization', 'client-ui-plugin-manager', 'client-ui-settings-plugins',
           'client-ui-settings-agent-loop', 'client-ui-settings-subagent', 'client-ui-settings-web-search',
           'client-ui-subagent', 'client-ui-jobs', 'client-ui-schedule', 'client-ui-goal', 'client-ui-plan']) {
-          assert.equal(ids.has(prefix + name), !gis, name)
+          assert.equal(ids.has(prefix + name), false, name)
         }
-        assert.equal(ids.has(prefix + 'gis-data-preview'), gis)
+        assert.equal(ids.has(prefix + 'gis-data-preview'), true)
         assert.deepEqual([...ids].filter(id => id.includes('ui-sidebar')).sort(),
-          ['sidebar', 'sidebar-right', 'sidebar-files', 'sidebar-documentpreview', ...gis ? [] : ['sidebar-terminal']]
+          ['sidebar', 'sidebar-right', 'sidebar-files', 'sidebar-documentpreview']
             .map(name => prefix + 'client-ui-' + name).sort())
-        if (gis) assert.deepEqual([...ids].filter(name => /-(?:ptc|browser-use|computer-use|lsp)\b/u.test(name)), [])
+        assert.deepEqual([...ids].filter(name => /-(?:ptc|browser-use|computer-use|lsp)\b/u.test(name)), [])
         for (const { id, inject } of graph) {
           for (const dependency of inject ?? []) {
             if (['client-ui-primitives', 'client-ui-slots'].some(name => dependency === prefix + name)) continue
@@ -148,7 +146,7 @@ for (const profile of ['web', ...Object.keys(profiles)]) {
           }
         }
       })
-      if (gis) await t.test('Layer 3: exact model request tools', async () => {
+      await t.test('Layer 3: exact model request tools', async () => {
         const adapter = new OfflineModel()
         const provider = 'offline-workbench'
         ctx.effect(() => ctx.llm.registerAdapter([provider], adapter))
@@ -157,7 +155,7 @@ for (const profile of ['web', ...Object.keys(profiles)]) {
         try {
           const { agent } = handle
           assert.ok(ctx.permissionPresets.current(agent.session))
-          for (const task of loadTasks().filter(item => item.profile === profile)) {
+          for (const task of loadTasks().filter(item => item.profile === preset)) {
             const { skills } = await ctx.skills.snapshot({ cwd: root, scope: agent })
             for (const name of task.skills) assert.ok(skills.some(skill => skill.name === name), name)
             for (const { tool } of task.steps) assert.ok(ctx.tools.executable(tool, agent), tool)
@@ -182,8 +180,8 @@ for (const profile of ['web', ...Object.keys(profiles)]) {
           }
           agent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: 'List datasets.' }] }))
           await agent.whenIdle()
-          assert.deepEqual(adapter.requests, [[...tools[profile]].sort()])
-          t.diagnostic(profile + ' model tools: ' + tools[profile].length)
+          assert.deepEqual(adapter.requests, [[...tools[preset]].sort()])
+          t.diagnostic(profile + ' model tools: ' + tools[preset].length)
           for (const name of ['ptc', 'bash', 'read', 'edit', 'write', 'workflow', 'run_code']) {
             assert.equal(ctx.tools.executable(name, agent), undefined, name)
           }

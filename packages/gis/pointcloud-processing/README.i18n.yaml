@@ -1,0 +1,46 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/gis/pointcloud-processing/README.md
+/:
+  en: 1ee5933acce7d6fa
+  zh: 1ac48a35d46ff964
+/point-cloud-processing:
+  en: d93964b186696724
+  zh: 3cda404bad94908b
+/point-cloud-processing/summary:
+  en: 50a9785abebe35f8
+  zh: b220d201efd9c9d4
+/point-cloud-processing/table-of-contents:
+  en: 615e67231550b7d3
+  zh: 64de2b8ce5943cac
+/point-cloud-processing/configuration:
+  en: ae5981c844ffdb27
+  zh: 7d591ebb2b417d22
+/point-cloud-processing/input-and-output:
+  en: 7ceb15a1c1bf6ee4
+  zh: 4614e7091b662e37
+/point-cloud-processing/interaction-details:
+  en: ed112990bcd94da0
+  zh: ee8b321f59538b2b
+/point-cloud-processing/dev-note:
+  en: b75c8458928b72b9
+  zh: eaac63c14c20b932
+/point-cloud-processing/model-experience:
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/point-cloud-processing/model-experience/session-context:
+  en: b25f1b45c3311735
+  zh: 402a86ccfb308b77
+/point-cloud-processing/model-experience/session-context/what-the-model-sees:
+  en: 2c1e8e99c8501928
+  zh: 1ac7e3406ea7381f
+/point-cloud-processing/model-experience/session-context/token-effect:
+  en: 1d07ddcc9a2667eb
+  zh: ed47dac75f584da3
+/point-cloud-processing/model-experience/session-context/kv-cache-effect:
+  en: 2b0a25982b5494ea
+  zh: 09fb09edd2c084e8
+/point-cloud-processing/known-limitations-and-deferred-work:
+  en: e04a9458242209dd
+  zh: f1e6ca4507906a3e

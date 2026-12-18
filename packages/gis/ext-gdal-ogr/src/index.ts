@@ -10,15 +10,25 @@ import { outputSpec, parameters, providerTool } from './schema.ts'
 export const name = 'dsh-gis-ext-gdal-ogr'
 export const inject = ['tools', 'subprocess']
 
+/** Host deployment settings for this plugin. */
 export interface Config {
+  /** Python executable for the configured worker. */
   python: string
+  /** Authorized root for Session files. */
   workspaceRoot: string
+  /** GDAL version required by the deployment. */
   gdalVersion: string
+  /** Maximum file bytes allowed by the deployment. */
   maxFileBytes: number
+  /** Maximum features allowed by the deployment. */
   maxFeatures: number
+  /** Maximum cells allowed by the deployment. */
   maxCells: number
+  /** Maximum output bytes allowed by the deployment. */
   maxOutputBytes: number
+  /** Memory budget in bytes. */
   memoryBytes: number
+  /** Execution deadline in milliseconds. */
   timeoutMs: number
 }
 

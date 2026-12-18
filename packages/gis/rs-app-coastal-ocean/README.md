@@ -1,9 +1,26 @@
 ---
 description: "Compare coast acquisition tides using approved NOAA CO-OPS water levels."
-kind: "package-reference"
+kind: package-bundle
 ---
 
 # @deepseek-ai/dsh-gis-rs-app-coastal-ocean
+
+English | [中文](README.zh.md)
+
+## Summary
+
+Compare coast acquisition tides using approved NOAA CO-OPS water levels.
+
+## Table of Contents
+
+- [Usage](#usage)
+- [Dev Note](#dev-note)
+- [Model Experience](#model-experience)
+- [Known Limitations and Deferred Work](#known-limitations-and-deferred-work)
+
+## Usage
+
+The following reference includes deployment and verification details.
 
 Deploy this Linux x86-64 package with an absolute `workspaceRoot` and one or more `inputs` approvals. Each entry binds `declaration` and `data` JSON files under `assets/`, by exact path and SHA-256. The plugin uses native DSH Session, sandbox policy, tools and local subprocess services. A CPython 3.14.5 standard-library worker runs without network access.
 
@@ -12,6 +29,10 @@ The declaration uses `gis-harness/coops-water-level-input@1.0`. Set `sourceKind`
 Call `coastal_ocean.tide.compare` with the `input` declaration, `firstUtc` and `secondUtc` as ISO timestamps with Z, seconds and optional microseconds, `maxDeltaMm` as an inclusive whole-millimetre threshold, and a new `runs/<name>` path in `output`. Each instant returns an exact gauge level or a linear interpolation between adjacent observations six minutes apart. Eligibility requires a finite level, verified quality `v` and all four verified flags clear. An out-of-range instant, series gap, preliminary or inferred record, missing level, or unknown flags yields an explicit match state with a null level. The tool never extrapolates or substitutes predictions.
 
 When both levels are available, the tool compares the absolute unrounded difference against `maxDeltaMm` and reports the signed difference as second minus first. The displayed levels and differences are metre strings rounded half-even to six decimal places. The product includes candidate gauge endpoints and their quality flags. The summary and versioned receipt bind input data, request and output identities.
+
+## Dev Note
+
+None.
 
 ## Model Experience
 
@@ -31,4 +52,4 @@ The request and comparison enter Session history. Original gauge observations an
 
 ## Known Limitations and Deferred Work
 
-The tool evaluates one gauge and its declared tidal datum. A threshold pass establishes gauge-level similarity for the requested instants. Offshore water levels, gauge-to-pixel transfers, shoreline motion, a tidal datum transform, and scientific accuracy at the image footprint require separate evidence.
+- The tool evaluates one gauge and its declared tidal datum. A threshold pass establishes gauge-level similarity for the requested instants. Offshore water levels, gauge-to-pixel transfers, shoreline motion, a tidal datum transform, and scientific accuracy at the image footprint require separate evidence.

@@ -1,0 +1,40 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/gis/rs-change/README.md
+/:
+  en: 2df3a301c44733a0
+  zh: a7221cb08a910cb3
+/deepseek-ai-dsh-gis-rs-change:
+  en: 632a090b70f49f81
+  zh: 3ae6172de5a448f9
+/deepseek-ai-dsh-gis-rs-change/summary:
+  en: 305eacf97f6bd87b
+  zh: 879ec92270e49a97
+/deepseek-ai-dsh-gis-rs-change/table-of-contents:
+  en: 77e9635c36fedf25
+  zh: 41f6c2abc7f30bf7
+/deepseek-ai-dsh-gis-rs-change/usage:
+  en: da6dbed00ced4b1f
+  zh: f772bad5f7d1dccd
+/deepseek-ai-dsh-gis-rs-change/dev-note:
+  en: b75c8458928b72b9
+  zh: eaac63c14c20b932
+/deepseek-ai-dsh-gis-rs-change/model-experience:
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/deepseek-ai-dsh-gis-rs-change/model-experience/two-date-ndvi-differences:
+  en: 3493decccf568108
+  zh: 3493decccf568108
+/deepseek-ai-dsh-gis-rs-change/model-experience/two-date-ndvi-differences/what-the-model-sees:
+  en: e9c3bee889e1f722
+  zh: cc5ba6940a6d3564
+/deepseek-ai-dsh-gis-rs-change/model-experience/two-date-ndvi-differences/token-effect:
+  en: 6cba54a6c4f8bc91
+  zh: 86f5b98e7c28282e
+/deepseek-ai-dsh-gis-rs-change/model-experience/two-date-ndvi-differences/kv-cache-effect:
+  en: ccaadda4022ac1ff
+  zh: cb194c8436f4cbcc
+/deepseek-ai-dsh-gis-rs-change/known-limitations-and-deferred-work:
+  en: f7a198a9348b0caa
+  zh: 1f6d40d38d3a94dd

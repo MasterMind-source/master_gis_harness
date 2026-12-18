@@ -5,7 +5,7 @@ const fields = (properties: ParameterSchemaSpec) => ({ type: 'object' as const, 
 const text = { type: 'string' as const }
 const number = { type: 'number' as const }
 const integer = { type: 'integer' as const }
-export interface Request {
+export type Request = {
   input: string
   outputDir: string
   layer: string
@@ -105,7 +105,7 @@ export function validateRequest(value: Record<string, unknown>, maxCells: number
   const safe = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v)
   const bounded = (v: unknown, min: number, max: number, int = false): v is number =>
     safe(v) && v >= min && v <= max && (!int || Number.isSafeInteger(v))
-  const label = (v: unknown, limit: number) => typeof v === 'string' && v.length > 0 && v.length <= limit && v.trim() === v && [...v].every(c => c >= ' ' && c !== '\x7f')
+  const label = (v: unknown, limit: number) => typeof v === 'string' && v.length > 0 && v.length <= limit && v.trim() === v && Array.from(v).every(c => c >= ' ' && c !== '\x7f')
   if (!path(req.input) || typeof req.input !== 'string' || !req.input.endsWith('.gpkg') || !path(req.outputDir) || typeof req.outputDir !== 'string' || !req.outputDir.split('/').every((part: string) => /^[A-Za-z0-9_-][A-Za-z0-9_.-]*$/.test(part))
       || !label(req.layer, 128) || !label(req.valueField, 128) || req.method !== 'idw'
       || typeof req.crs !== 'string' || !/^EPSG:[1-9][0-9]{0,5}$/.test(req.crs) || req.crs === 'EPSG:4326' || req.crs === 'EPSG:4269' || req.crs === 'EPSG:3857'
@@ -114,23 +114,23 @@ export function validateRequest(value: Record<string, unknown>, maxCells: number
       || !['reject','exclude'].includes(String(req.missingPolicy)) || req.extrapolation !== 'inside_hull_only') fail()
   if (!Array.isArray(req.extent) || req.extent.length !== 4 || !req.extent.every(v => bounded(v, -1e9, 1e9))
       || !bounded(req.cellSize, 1e-4, 1e9)) fail()
-  const extent = req.extent as number[]
+  const extent = req.extent
   const [xmin, ymin, xmax, ymax] = extent as [number, number, number, number]
   if (xmin >= xmax || ymin >= ymax) fail()
-  const cell = req.cellSize as number
+  const cell = req.cellSize
   const width = (xmax - xmin) / cell, height = (ymax - ymin) / cell
   if (Math.abs(width - Math.round(width)) > 1e-8 || Math.abs(height - Math.round(height)) > 1e-8
       || Math.round(width) > 8192 || Math.round(height) > 8192 || Math.round(width) * Math.round(height) > maxCells) fail()
   if (!exact(req.idw, ['power','neighbors','maxPoints','radius'])) fail()
-  const idw = req.idw as Record<string, unknown>
+  const idw = req.idw
   const power = idw.power, maxPoints = idw.maxPoints, neighbors = idw.neighbors, radius = idw.radius
   if (!bounded(power, .1, 10) || !bounded(maxPoints, 1, 512, true)
-      || !bounded(neighbors, 1, maxPoints as number, true) || !bounded(radius, 1e-4, 1e9)) fail()
+      || !bounded(neighbors, 1, maxPoints, true) || !bounded(radius, 1e-4, 1e9)) fail()
   if (!Array.isArray(req.missingSentinels) || req.missingSentinels.length > 32
       || !req.missingSentinels.every(v => bounded(v, -1e100, 1e100))
       || new Set(req.missingSentinels).size !== req.missingSentinels.length) fail()
   if (!exact(req.validation,['scheme','folds','blockSize','seed'])) fail()
   const cv = req.validation
   if (cv.scheme !== 'spatial_block' || !bounded(cv.folds,3,20,true) || !bounded(cv.blockSize,1e-4,1e9) || !bounded(cv.seed,0,2**32-1,true)) fail()
-  return req as unknown as Request
+  return req as Request
 }

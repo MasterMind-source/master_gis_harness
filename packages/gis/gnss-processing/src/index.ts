@@ -146,7 +146,7 @@ async function snapshot(path: string, expectedHash: string, target: string, sign
   const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
     .catch(() => fail('PATH_DENIED'))
   try {
-    if (await real('/proc/self/fd/' + file.fd) !== path || !sameFile(entry, await file.stat({ bigint: true }))) return fail('INPUT_CHANGED')
+    if (await real('/proc/self/fd/' + String(file.fd)) !== path || !sameFile(entry, await file.stat({ bigint: true }))) return fail('INPUT_CHANGED')
     const bytes = Buffer.alloc(Number(entry.size))
     for (let cursor = 0; cursor < bytes.length;) {
       signal.throwIfAborted()
@@ -218,7 +218,7 @@ class Runner {
 
   private async remove(path: string) {
     try { await rm(path, { recursive: true, force: true }) }
-    catch (error) {
+    catch (_publicationError) {
       this.uncertain = true
       throw new ObservationError('OUTCOME_UNKNOWN')
     }
@@ -253,7 +253,7 @@ class Runner {
   private async inspect(request: Request, exec: ToolRunContext) {
     const root = this.config.workspaceRoot
     const session = exec.agent?.session
-    if (!session || exec.agent?.id !== session.id || session.header.cwd !== root) return fail('PATH_DENIED')
+    if (!session || exec.agent.id !== session.id || session.header.cwd !== root) return fail('PATH_DENIED')
     const authorize = () => {
       const policy = this.ctx.sandboxPolicy.resolve({ session })
       if (this.ctx.sessions.get(session.id) !== session || policy.workspaceRoot !== root || policy.mode === 'read-only') fail('PATH_DENIED')
@@ -327,7 +327,7 @@ class Runner {
     signal: AbortSignal, verify: () => Promise<void>) {
     const root = await open(parent, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW)
       .catch(() => fail('PATH_DENIED'))
-    const held = '/proc/' + process.pid + '/fd/' + root.fd
+    const held = '/proc/' + String(process.pid) + '/fd/' + String(root.fd)
     let stage: string | undefined
     try {
       if (!sameInode(await root.stat({ bigint: true }), approved) || await real(held) !== parent) return fail('PATH_DENIED')

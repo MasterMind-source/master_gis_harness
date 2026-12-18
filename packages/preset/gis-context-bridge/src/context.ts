@@ -26,9 +26,13 @@ declare module '@deepseek-ai/dsh-llm' {
   }
 }
 
+/** Session authorization and candidate sources for GIS context. */
 export interface ContextConfig {
+  /** Authorized root for Session files. */
   workspaceRoot: string
+  /** Supplies candidate items for the current Session. */
   candidates?: (session: Session, signal: AbortSignal) => Promise<readonly ContextCandidate[]>
+  /** Checks access before exposing a context item. */
   authorize?: (session: Session, candidate: ContextCandidate | null, signal: AbortSignal) => boolean | Promise<boolean>
 }
 
@@ -40,10 +44,10 @@ function summary(snapshot: ContextSnapshot): string {
   })), gaps: snapshot.gaps, omitted: snapshot.omitted.itemLimit + snapshot.omitted.byteBudget })
 }
 
-function supersede(session: Session): void {
+function supersede(session: Session, positions: readonly number[]): void {
+  const selected = new Set(positions)
   for (const seq of [...session.surface.nodes]) {
-    const event = session.eventAt(seq)
-    if (event?.type !== 'user/message' || event.data.source.kind !== source || event.data.source.superseded) continue
+    if (!selected.has(seq)) continue
     const content = [{ type: 'text' as const, text: 'Earlier GIS workspace context was superseded.' }]
     session.append('user/message', createUserMessage({
       content, source: { kind: source, key: '', digest: digest(content), superseded: true },
@@ -51,15 +55,24 @@ function supersede(session: Session): void {
   }
 }
 
+/**
+ * Register the GIS Session projection and context provider.
+ * @param ctx - Cordis context owning the registration.
+ * @param config - Approved workspace and context sources.
+ */
 export async function installContext(ctx: Context, config: ContextConfig): Promise<void> {
   const projection = await ctx.sessionProjections.register({
     key: 'gisAgentContext',
-    stateVersion: 1,
-    stateSchema: z.object({ key: z.string(), id: z.string(), digest: z.string() }).nullable(),
+    stateVersion: 2,
+    stateSchema: z.object({
+      key: z.string(), id: z.string(), digest: z.string(), positions: z.array(z.number().int().nonnegative()),
+    }).nullable(),
     init: () => null,
     apply(state, event) {
       if (event.type !== 'user/message' || event.data.source.kind !== source || event.data.source.superseded) return state
-      return { key: event.data.source.key, id: event.data.id, digest: event.data.source.digest }
+      // Revocation must replace every GIS message still visible, including selections from older steps.
+      return { key: event.data.source.key, id: event.data.id, digest: event.data.source.digest,
+        positions: [...state?.positions ?? [], event.seq] }
     },
   })
   ctx.effect(() => ctx.systemPrompt.section({
@@ -131,7 +144,7 @@ export async function installContext(ctx: Context, config: ContextConfig): Promi
       refusal ? 'refused' : 'authorized', contentDigest])
     if (prior?.key === key && session.deriveMessages().some(message => message.id === prior.id
       && digest(message.content) === prior.digest)) return decision
-    if (refusal > 0) supersede(session)
+    if (refusal > 0 && prior) supersede(session, prior.positions)
     return { ...decision, messages: [...decision.messages, createUserMessage({
       content, source: { kind: source, key, digest: contentDigest },
     })] }

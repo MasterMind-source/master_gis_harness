@@ -1,20 +1,38 @@
 ---
 description: "通过 SAGA 固定圆形邻域均值平滑已授权的 GeoTIFF。"
-kind: "package-reference"
+kind: package-bundle
 ---
 
 # @deepseek-ai/dsh-gis-ext-saga-gis
 
 [English](README.md) | 中文
 
+## 概述
+
+通过 SAGA 固定圆形邻域均值平滑已授权的 GeoTIFF。
+
+## 目录
+
+- [用法](#usage)
+- [配置运行环境](#configure-the-runtime)
+- [平滑和读回 GeoTIFF](#smooth-and-read-a-geotiff)
+- [开发备注](#dev-note)
+- [模型体验](#model-experience)
+- [已知限制与后续工作](#known-limitations-and-deferred-work)
+
+<a id="usage"></a>
+## 用法
+
 此可选 Host 插件注册 `gis_ext_saga_gis.run`，运行 SAGA Simple Filter 的 `grid_filter` 工具 0。已验部署为 Fedora 43 x86-64，使用 Debian SAGA `9.8.0+dfsg-1` amd64 产物及 GDAL 3.11.5。插件使用 DSH 原生 Session、沙箱策略和本地子进程服务，GIS 插件依赖为零。
 
+<a id="configure-the-runtime"></a>
 ## 配置运行环境
 
 将 `backendRoot` 设为 Session 工作区之外由部署方管理的规范目录。通过 `backendHashes` 固定其中三个普通文件的 SHA-256。键 `binary` 对应 `bin/saga_cmd`，`api` 对应 `lib/libsaga_api.so.9`，`module` 对应 `tools/libgrid_filter.so`。注册前检查实际版本、滤波模块参数，以及 GeoTIFF 和 SAGA 驱动。部署提供独立后端，插件发行包提供适配器。
 
 将 `workspaceRoot` 设为可写 Session 工作区并创建实际的 `runs` 目录。通过 `datasets` 登记授权栅格的 Session 相对 `path`、SHA-256 与来源 `source`。
 
+<a id="smooth-and-read-a-geotiff"></a>
 ## 平滑和读回 GeoTIFF
 
 请求包含 `algorithmId=grid_filter:0:smooth_circle`、`nodataPolicy=STRICT_VALID_NEIGHBOURHOOD`、已登记的 `input`、1 到 5 个像元的 `radiusCells` 和新的 `outputDir`。输入为米制 EPSG:26918 的北向上方形像元、单波段 Float32 GeoTIFF，有效值有限且在 ±10,000,000 以内，可声明有限的 NoData 值。源波段值单位可声明为米或留空。
@@ -23,6 +41,12 @@ SAGA 计算无权重圆形算术均值。适配器只保留圆窗内全部样本
 
 同一时间运行一次禁网调用。默认输入 8 MiB、262,144 个像元，截止时间 25 秒。沙箱内临时存储上限为 128 MiB，地址空间为 1 GiB，宿主可见的唯一输出文件上限为 8 MiB。
 
+<a id="dev-note"></a>
+## 开发备注
+
+无。
+
+<a id="model-experience"></a>
 ## 模型体验
 
 ### 圆形均值
@@ -39,6 +63,7 @@ SAGA 计算无权重圆形算术均值。适配器只保留圆窗内全部样本
 
 Schema 加入已启用的请求工具集合。摘要进入普通工具历史。
 
-## 已知限制与待办
+<a id="known-limitations-and-deferred-work"></a>
+## 已知限制与后续工作
 
-其他算法、CRS、远程数据和平台需要分别验证。适配器要求已批准的本地 CLI 运行时。科学与业务验证为 `UNVERIFIED`。无密钥 SDK 重放使用 `DSH_GIS_SAGA_BACKEND_READY=1`，并通过 `GIS_SAGA_RUNTIME` 指向已验部署目录。 [SDK 重放](../../../snapshots/sdk/gis-ext-saga-gis/snapshot.yml)
+- 其他算法、CRS、远程数据和平台需要分别验证。适配器要求已批准的本地 CLI 运行时。科学与业务验证为 `UNVERIFIED`。无密钥 SDK 重放使用 `DSH_GIS_SAGA_BACKEND_READY=1`，并通过 `GIS_SAGA_RUNTIME` 指向已验部署目录。 [SDK 重放](../../../snapshots/sdk/gis-ext-saga-gis/snapshot.yml)

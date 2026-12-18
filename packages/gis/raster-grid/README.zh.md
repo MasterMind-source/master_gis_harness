@@ -1,5 +1,5 @@
 ---
-description: 精确参考网格比较、裁切与有界 GDAL 重投影，输出复读收据。
+description: "精确参考网格比较、裁切与有界 GDAL 重投影，输出复读收据。"
 kind: package-bundle
 ---
 
@@ -7,7 +7,7 @@ kind: package-bundle
 
 [English](README.md) | 中文
 
-## 概要
+## 概述
 
 本原生可选 bundle 拥有 `raster.clip_by_polygon`、`raster.prepare_pair` 与 `raster.warp_to_grid`。它比较网格，并调用系统 GDAL，按参考模板裁切、重投影、重采样及像元对齐。在模板操作中，参考模板决定精确 CRS、尺寸和仿射变换。输出包含 GeoTIFF、QC 计数和哈希清单。网格对齐不能认证影像内容配准、辐射量或科学结论。
 
@@ -15,6 +15,7 @@ kind: package-bundle
 
 - [使用本包](#use-this-package)
 - [了解实现](#understand-the-implementation)
+- [开发备注](#dev-note)
 - [模型体验](#model-experience)
 - [已知限制与后续工作](#known-limitations-and-deferred-work)
 
@@ -39,12 +40,19 @@ kind: package-bundle
 
 错误使用稳定前缀，如 `GRID_MISMATCH`、`CRS_MISMATCH_UNSUPPORTED`、`PARTIAL_COVERAGE_UNSUPPORTED`、`NODATA_REQUIRED`、`EXPLICIT_MASK_WARP_UNSUPPORTED`、`OUTPUT_EXISTS`、`CHANGED`、`CANCELLED`、`TIMEOUT` 和 `PUBLICATION_UNKNOWN`。错误不视为成功。取消与销毁等待进程真正退出。发布提交点附近被中断可能留下完整目录，同时 Tool 返回中断；重试前应核对清单与哈希，不覆盖或盲目重跑不确定操作。
 
+
 <a id="understand-the-implementation"></a>
 ## 了解实现
 
 原生函数插件通过 effect 注册 ToolsService，并复用 local subprocess provider。Python 采用 Linux no-follow 文件描述符及私有快照，限制 GDAL driver，在打开数据集前禁止网络 socket。发布前重验源路径、身份和字节。Linux `renameat2(RENAME_NOREPLACE)` 在目标文件系统原子发布已验证目录，失败时移除未提交暂存。后端从共享 `@deepseek-ai/dsh-raster-runtime` 包解析运行时，因此本插件不依赖 raster-io 或其他 GIS 插件。
 
 使用批准解释器运行宿主验收：`<python> packages/gis/raster-grid/tests/acceptance.py --host <任务输出>/host --output <任务输出>/gate`，路径必须属于任务。脚本执行 `<python> -m pytest`、记录实际运行时身份、选择性编译真实 peer 与声明、生产 tsdown 打包、核对后端哈希，在源包 self-reference 范围外经真实 Loader、原生 executor、Session 消费发行物。共享 runtime 作为独立包进入隔离依赖闭包。`--reuse-dependencies` 复用该独立 host 已装依赖。原始日志和 JSON 留在输出目录。解析像元 oracle 独立于生产 Warp；公开 GDAL fixture 的来源、许可与哈希位于 `tests/data/public`。
+
+
+<a id="dev-note"></a>
+## 开发备注
+
+无。
 
 <a id="model-experience"></a>
 ## 模型体验
@@ -63,8 +71,8 @@ kind: package-bundle
 
 挂载期间 schema 稳定。各次调用的收据进入历史，不改变缓存策略。
 
+<a id="known-limitations-and-deferred-work"></a>
 ## 已知限制与后续工作
 
-<a id="known-limitations-and-deferred-work"></a>
 
 - 目标为 Linux，Windows 为 UNVERIFIED。配对和模板 Warp 拒绝旋转。各工具拒绝 GCP/RPC/geolocation、显式 mask warp、调色板/RGB/alpha、混合类型或 NoData、复数/int64 及任意 GDAL 选项。要求本地文件系统原子 rename，未认证同 UID 恶意竞争或网络文件系统语义。不下载 datum grid，部署须提供所需 PROJ 资源。真实 DEM/业务独立评价、科学认证、PluginManager 安装或重启、HMR 尚未验证。部署方负责运行依赖许可、CVE 与再发行审批；本包不附带整套 GIS。

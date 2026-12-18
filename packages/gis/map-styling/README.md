@@ -1,6 +1,6 @@
 ---
 description: "Create reusable JSON styles for fixed zonal maps and multilingual thematic rasters."
-kind: "package-bundle"
+kind: package-bundle
 ---
 
 # @deepseek-ai/dsh-gis-map-styling
@@ -10,6 +10,14 @@ English | [中文](README.zh.md)
 ## Summary
 
 Enable the bundled entry to write a reusable JSON legend in a Linux Session workspace. The style records explicit thresholds, ordered classes and a separate NoData entry. Choose v1 for fixed zonal layouts or v2 for multilingual maps and integer class codes.
+
+## Table of Contents
+
+- [Use this package](#use-this-package)
+- [Publication](#publication)
+- [Dev Note](#dev-note)
+- [Model Experience](#model-experience)
+- [Known Limitations and Deferred Work](#known-limitations-and-deferred-work)
 
 ## Use this package
 
@@ -22,6 +30,10 @@ Set `schemaVersion: 2` for two to eight classes and printable Unicode labels up 
 ## Publication
 
 The tool links a complete private file into place and checks the published bytes. Existing files are preserved. After an interruption inspect the output before choosing a new name.
+
+## Dev Note
+
+None.
 
 ## Model Experience
 

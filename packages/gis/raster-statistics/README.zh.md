@@ -1,26 +1,24 @@
 ---
 description: "在实测点采样 GeoTIFF，并统计波段、掩膜和多边形覆盖范围。"
-kind: "package-bundle"
+kind: package-bundle
 ---
 
 # @deepseek-ai/dsh-gis-raster-statistics
 
-English | [中文](README.md)
+[English](README.md) | 中文
 
-## Summary
+## 概述
 
 对实测点采样本地 GeoTIFF 波段，或按全图、掩膜和多边形统计存储的像元值。调用成功后，工具写入含输入哈希的新 JSON 文件，返回路径、字节数和 SHA-256。逐点记录仅保存在文件中。工具应用声明的 NoData 和 GDAL 掩膜，排除非有限值。
 
-## Table of Contents
+## 目录
 
 - [Use this package](#use-this-package)
 - [Understand the implementation](#understand-the-implementation)
 - [Further Exploration](#further-exploration)
-- [Model Experience](#model-experience)
-- [Known Limitations and Deferred Work](#known-limitations-and-deferred-work)
-- [Dev Note](#dev-note)
-
------
+- [开发备注](#dev-note)
+- [模型体验](#model-experience)
+- [已知限制与后续工作](#known-limitations-and-deferred-work)
 
 ## Use this package
 
@@ -47,7 +45,18 @@ English | [中文](README.md)
 
 参阅[模型可见参数](tests/model-schema.snapshot.json)和[工作进程](src/backend.py)。
 
-## Model Experience
+<a id="dev-note"></a>
+## 开发备注
+
+<details>
+<summary>Working context for maintainers — click to expand</summary>
+
+地址空间预算在原生库冷启动占用的基础上累加。
+
+</details>
+
+<a id="model-experience"></a>
+## 模型体验
 
 ### Raster statistics and sampling
 
@@ -63,15 +72,7 @@ English | [中文](README.md)
 
 输入变化时工具定义保持稳定。参数或报告哈希变化时，从该次调用起会话内容发生变化。
 
-## Known Limitations and Deferred Work
+<a id="known-limitations-and-deferred-work"></a>
+## 已知限制与后续工作
 
 - 结果标记为 `EXPLORATORY_ONLY`。工具读取存储值，不做定标或重采样。其他格式转换和派生波段计算须单独完成。完整作业不得超过 64 KiB。若 JSON 输出超过 `maxOutputBytes`，请拆分大表。
-
-### Dev Note
-
-<details>
-<summary>Working context for maintainers — click to expand</summary>
-
-地址空间预算在原生库冷启动占用的基础上累加。
-
-</details>

@@ -9,9 +9,16 @@ import { combine, projectPreview, projectValidation, type Metadata, type Project
 export { IndexError } from './source.ts'
 export type { Metadata, Projection } from './projection.ts'
 /** Explicit native host scope. Paths and Session ids alone never grant access. */
-export interface Execution { sessionId: string; workspaceRoot: string; signal: AbortSignal }
+export interface Execution {
+  /** Session authorized for this operation. */
+  sessionId: string
+  /** Authorized root for Session files. */
+  workspaceRoot: string
+  /** Cancellation signal for the active operation. */
+  signal: AbortSignal }
 /** Trusted deployment adapters; these are not Tool parameters or receipt constructors. */
 export interface Config {
+  /** Authorized root for Session files. */
   workspaceRoot: string
   /** Recheck live Session/workspace access for every operation and source. Null path checks the Session. */
   authorize(scope: Execution, path: string | null): Promise<boolean>
@@ -20,17 +27,36 @@ export interface Config {
   /** Trusted host binding: deployment must be the frozen configuration used to mount this exact service.
    * Missing/unproven or incompatible limits refuse acquisition before invoking schemaValidate. */
   validator?: {
+    /** Host service used to validate registered datasets. */
     service: { schemaValidate(args: Record<string, unknown>, exec: Execution & { callId: string }): Promise<unknown> }
-    deployment: Readonly<{ workspaceRoot: string; maxFeatures: number; maxFields: number; maxFileBytes: number }>
+    /** Limits applied by the schema validation service. */
+    deployment: Readonly<{
+      /** Authorized root for Session files. */
+      workspaceRoot: string
+      /** Maximum features allowed by the deployment. */
+      maxFeatures: number
+      /** Maximum fields allowed by the deployment. */
+      maxFields: number
+      /** Maximum file bytes allowed by the deployment. */
+      maxFileBytes: number }>
   }
+  /** Maximum records allowed by the deployment. */
   maxRecords: number
+  /** Maximum index bytes allowed by the deployment. */
   maxIndexBytes: number
+  /** Maximum record bytes allowed by the deployment. */
   maxRecordBytes: number
+  /** Maximum sessions allowed by the deployment. */
   maxSessions: number
+  /** Maximum session operations allowed by the deployment. */
   maxSessionOperations: number
+  /** Maximum session hash bytes allowed by the deployment. */
   maxSessionHashBytes: number
+  /** Maximum source bytes allowed by the deployment. */
   maxSourceBytes: number
+  /** Maximum query hash bytes allowed by the deployment. */
   maxQueryHashBytes: number
+  /** Execution deadline in milliseconds. */
   timeoutMs: number
 }
 const filterText = z.string().max(128)
@@ -68,7 +94,7 @@ export class MetadataIndex extends Service {
   /** @param ctx - Native Cordis context. @param options - Trusted host adapters and explicit budgets. */
   constructor(ctx: Context, private readonly options: Config) {
     super(ctx, 'gisMetadataIndex')
-    if (!options || !isAbsolute(options.workspaceRoot) || resolve(options.workspaceRoot) !== options.workspaceRoot || typeof options.authorize !== 'function') fail('CONFIG')
+    if (!isAbsolute(options.workspaceRoot) || resolve(options.workspaceRoot) !== options.workspaceRoot || typeof options.authorize !== 'function') fail('CONFIG')
     for (const key of ['maxRecords', 'maxIndexBytes', 'maxRecordBytes', 'maxSessions', 'maxSessionOperations', 'maxSessionHashBytes', 'maxSourceBytes', 'maxQueryHashBytes', 'timeoutMs'] as const) {
       if (!Number.isSafeInteger(options[key]) || options[key] < 1) fail('CONFIG')
     }
@@ -86,7 +112,7 @@ export class MetadataIndex extends Service {
     let authorized = false
     try { authorized = await this.options.authorize(exec, path) } catch (_authorizationFailure) { fail('PERMISSION_DENIED') }
     exec.signal.throwIfAborted()
-    if (authorized !== true) fail('PERMISSION_DENIED')
+    if (!authorized) fail('PERMISSION_DENIED')
   }
   private run<T>(exec: Execution, operation: (scope: string, current: Execution, budget: Budget) => Promise<T>): Promise<T> {
     if (this.stopped.signal.aborted) return Promise.reject(new IndexError('INDEX_UNAVAILABLE'))
@@ -146,8 +172,12 @@ export class MetadataIndex extends Service {
       return { recordId: id, snapshotId: this.revision }
     })
   }
-  /** Explicit host-only preview acquisition. No caller-provided metadata or provenance is accepted.
-   * @param path - Safe relative source. @param exec - Native authorized Session. @returns Indexed identity. */
+  /**
+   * Explicit host-only preview acquisition. No caller-provided metadata or source history is accepted.
+   * @param path - Safe relative source.
+   * @param exec - Native authorized Session.
+   * @returns Indexed identity.
+   */
   refreshPreview(path: string, exec: Execution): Promise<IndexedIdentity> {
     return this.acquire(path, exec, async (current) => {
       const producer = this.options.preview
@@ -163,9 +193,13 @@ export class MetadataIndex extends Service {
       return metadata
     })
   }
-  /** Explicit bounded schema validation through the existing professional owner.
-   * @param path - Safe relative GeoPackage. @param layer - Exact layer.
-   * @param exec - Native authorized Session. @returns Indexed identity. */
+  /**
+   * Explicit bounded schema validation through the existing professional owner.
+   * @param path - Safe relative GeoPackage.
+   * @param layer - Exact layer.
+   * @param exec - Native authorized Session.
+   * @returns Indexed identity.
+   */
   refreshValidation(path: string, layer: string, exec: Execution): Promise<IndexedIdentity> {
     return this.acquire(path, exec, async (current) => {
       const producer = this.options.validator
@@ -193,12 +227,15 @@ export class MetadataIndex extends Service {
     const [body, sig] = parts as [string, string]
     const expected = createHmac('sha256', this.secret).update(body).digest(), actual = Buffer.from(sig, 'base64url')
     if (actual.toString('base64url') !== sig || actual.length !== expected.length || !timingSafeEqual(actual, expected)) fail('INVALID_CURSOR')
-    try { return z.object({ revision: z.string().uuid(), scope: z.string().length(64), filter: z.string().length(64), last: z.string().length(64) }).strict().parse(JSON.parse(Buffer.from(body, 'base64url').toString())) }
+    try { return z.object({ revision: z.uuid(), scope: z.string().length(64), filter: z.string().length(64), last: z.string().length(64) }).strict().parse(JSON.parse(Buffer.from(body, 'base64url').toString())) }
     catch (_invalidCursor) { return fail('INVALID_CURSOR') }
   }
-  /** Query metadata only. Every page checks live authorization and rehashes scoped sources within budgets.
-   * @param input - Bounded filters and opaque cursor. @param exec - Native Session.
-   * @returns A stable sorted page; changed/revoked sources are hidden and old cursors fail. */
+  /**
+   * Query metadata only. Every page checks live authorization and rehashes scoped sources within budgets.
+   * @param input - Bounded filters and opaque cursor.
+   * @param exec - Native Session.
+   * @returns A stable sorted page; changed/revoked sources are hidden and old cursors fail.
+   */
   query(input: Query, exec: Execution): Promise<MetadataPage> {
     return this.run<MetadataPage>(exec, async (scope, current, budget) => {
       const parsed = querySchema.safeParse(input)
@@ -256,7 +293,7 @@ export const inject = ['tools']
 /** Unique query Tool; never claims dataset.inspect ownership. */
 export const TOOL_ID = 'gis_metadata_index.query'
 /** @param ctx - Native Cordis host. @param config - Trusted adapters plus bounded budgets. */
-export async function apply(ctx: Context, config: Config): Promise<void> {
+export function apply(ctx: Context, config: Config): void {
   const service = new MetadataIndex(ctx, config)
   ctx.effect(() => () => service.close())
   ctx.effect(() => ctx.tools.register(defineTool({

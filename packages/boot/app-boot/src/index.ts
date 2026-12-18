@@ -64,6 +64,7 @@ export {
   bundlePatchFiles,
   bundlePatchPaths,
   initProfile,
+  normalizeShippedProfile,
   removeLinkProjections,
   loadProfile,
   loadProfileDirectory,

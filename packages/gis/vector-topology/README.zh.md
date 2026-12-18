@@ -1,12 +1,13 @@
 ---
 description: "在受控的 Linux QGIS、OGR 和 GEOS 环境中配置和验证只读 topology-v1 诊断。"
-kind: package-reference
+kind: package-bundle
 ---
+
 # @deepseek-ai/dsh-gis-vector-topology
 
 [English](README.md) | 中文
 
-## 概要
+## 概述
 
 使用 `vector.topology.validate` 只读检查几何有效性、多边形自相交、重叠和缺口。覆盖检查要求明确的同投影单面域，域与源共享输入字节预算。样例截断、输入无效或预算不足时不得宣称无错误。
 
@@ -16,11 +17,11 @@ kind: package-reference
 - [支持的 SQLite 结构](#sqlite-supported-profile)
 - [复现验证](#reproduce-verification)
 - [实现说明](#understand-the-implementation)
+- [开发备注](#dev-note)
 - [模型体验](#model-experience)
-- [已知限制与延后工作](#known-limitations-and-deferred-work)
+- [已知限制与后续工作](#known-limitations-and-deferred-work)
 
 <a id="use-this-package"></a>
-
 ## 使用本包
 
 参照 [SDK 场景](../../../snapshots/sdk/gis-vector-topology/cordis.yml)配置 Cordis 补丁。部署方提供配置前，组合入口保持禁用。安装、移除和热重载尚未完整验证。
@@ -37,8 +38,8 @@ kind: package-reference
 
 npm 包包含 MIT 许可的适配器、固定工作进程及模式模板。部署方提供 QGIS、OGR、GEOS、驱动及 PROJ 资源，需单独核验依赖许可和再分发义务。
 
-<a id="sqlite-supported-profile"></a>
 
+<a id="sqlite-supported-profile"></a>
 ## 支持的 SQLite 结构
 
 在 GDAL 打开前对私有不可变副本关闭扩展加载并设置 `trusted_schema=OFF`。[结构模板](src/gpkg-schema.json)按 GDAL 3.11.5 和 QGIS 3.44.12 的原始建表语句完整匹配。不支持的结构返回 FORMAT。
@@ -49,8 +50,8 @@ RTree 虚表必须匹配声明的几何列、标准扩展及三个影子表。�
 
 触发器的名称、所属表和完整语句都须匹配受支持的瓦片矩阵约束、要素计数或 RTree 维护模板。只读检查允许缺少索引。其他版本的模式须单独审查。
 
-<a id="reproduce-verification"></a>
 
+<a id="reproduce-verification"></a>
 ## 复现验证
 
 在协调器分配的工作树和任务环境中运行，使用宿主只读依赖。将 `GIS_BUILT_HOST` 设为已构建宿主的绝对路径。如果系统 Python 无法导入 pytest，请将 `PYTHONPATH` 指向与之兼容的 pytest 安装目录。pytest 和 npm 缓存保存在任务输出目录。
@@ -67,8 +68,8 @@ PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 -B packages/gis/vector-topology/tests
 
 [会话样本](../../../snapshots/sdk/gis-vector-topology/session.v4.jsonl)由 SDK 和无密钥的本地模型片段生成，覆盖成功、缺少覆盖域的拒绝、面积为 3 的重叠和面积为 29 的缺口，以及截断报告。回放核验会话、工具、哈希、规则版本、计数与质检限制。
 
-<a id="understand-the-implementation"></a>
 
+<a id="understand-the-implementation"></a>
 ## 实现说明
 
 <details>
@@ -80,8 +81,13 @@ PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 -B packages/gis/vector-topology/tests
 
 </details>
 
-<a id="model-experience"></a>
 
+<a id="dev-note"></a>
+## 开发备注
+
+无。
+
+<a id="model-experience"></a>
 ## 模型体验
 
 ### 只读拓扑诊断
@@ -98,9 +104,9 @@ PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 -B packages/gis/vector-topology/tests
 
 工具说明可共享前缀，路径、哈希、时长、调用标识及问题改变结果后缀。插件不维护独立缓存。
 
-<a id="known-limitations-and-deferred-work"></a>
 
-## 已知限制与延后工作
+<a id="known-limitations-and-deferred-work"></a>
+## 已知限制与后续工作
 
 - 需要 Linux 文件描述符和预装 GIS 环境。跨平台部署、完整许可与插件管理流程、真实大规模数据及科学适用性仍待验证。
 - 不执行修复、任意表达式、远程读取或多要素域检查。严格匹配会拒绝自定义结构。部分扫描不能作为通过依据。

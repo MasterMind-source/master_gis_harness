@@ -97,7 +97,7 @@ const declarationSpec = z.strictObject({
   license: z.enum(['CC-BY-4.0', 'CC0-1.0']), attribution: label,
   source: z.url().max(400).refine(value => /^(https:\/\/|urn:)/u.test(value)), data: csvSpec,
 }).refine(value => value.startYear <= value.endYear && value.data.path.split('/').at(-1) ===
-  ['FLX', value.site, 'FLUXNET2015_FULLSET_DD', value.startYear + '-' + value.endYear, value.fileVersion + '.csv'].join('_'))
+  ['FLX', value.site, 'FLUXNET2015_FULLSET_DD', String(value.startYear) + '-' + String(value.endYear), value.fileVersion + '.csv'].join('_'))
 
 const workerErrors = ['BACKEND_UNAVAILABLE', 'BACKEND_FAILED', 'WINDOW_INVALID', 'WINDOW_OUTSIDE', 'CSV_FORMAT',
   'DAILY_SERIES_INVALID', 'NEE_VALUE_INVALID', 'QC_VALUE_INVALID', 'BUDGET_EXCEEDED', 'OUTPUT_QC_FAILED'] as const
@@ -121,7 +121,7 @@ const dayMs = 86_400_000
 const unit = 10n ** 18n
 function scaled(value: string) {
   const [whole, fraction = ''] = value.replace(/^-/, '').split('.')
-  const magnitude = BigInt(whole!) * unit + BigInt(fraction.padEnd(18, '0'))
+  const magnitude = BigInt((whole ?? fail('OUTPUT_QC_FAILED'))) * unit + BigInt(fraction.padEnd(18, '0'))
   return value.startsWith('-') ? -magnitude : magnitude
 }
 
@@ -133,7 +133,8 @@ async function stat(path: string) {
   }
 }
 
-async function snapshot(root: string, approved: { path: string, sha256: string }, budget: number, destination: string, signal: AbortSignal) {
+async function snapshot(root: string, approved: { path: string; sha256: string }, budget: number, destination: string,
+  signal: AbortSignal) {
   signal.throwIfAborted()
   const path = join(root, approved.path)
   const entry = await stat(path)
@@ -142,7 +143,7 @@ async function snapshot(root: string, approved: { path: string, sha256: string }
   const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
     .catch(() => fail('PATH_DENIED'))
   try {
-    if (await real('/proc/self/fd/' + file.fd) !== path || !sameInput(entry, await file.stat({ bigint: true }))) {
+    if (await real('/proc/self/fd/' + String(file.fd)) !== path || !sameInput(entry, await file.stat({ bigint: true }))) {
       return fail('INPUT_CHANGED')
     }
     const output = await open(destination, 'wx', 0o400)
@@ -229,7 +230,7 @@ class Runner {
   }
 
   private async remove(path: string) {
-    await rm(path, { recursive: true, force: true }).catch(() => this.ctx.logger.warn('Could not clear private ecosystem staging'))
+    await rm(path, { recursive: true, force: true }).catch(() => { this.ctx.logger.warn('Could not clear private ecosystem staging') })
   }
 
   async preflight() {
@@ -262,7 +263,7 @@ class Runner {
   private async summarize(request: Request, exec: ToolRunContext, backend: { build: string }) {
     const root = this.config.workspaceRoot
     const session = exec.agent?.session
-    if (!session || exec.agent?.id !== session.id || session.header.cwd !== root) return fail('PATH_DENIED')
+    if (!session || exec.agent.id !== session.id || session.header.cwd !== root) return fail('PATH_DENIED')
     const authorize = () => {
       const policy = this.ctx.sandboxPolicy.resolve({ session })
       if (this.ctx.sessions.get(session.id) !== session || policy.workspaceRoot !== root || policy.mode === 'read-only') fail('PATH_DENIED')
@@ -395,7 +396,7 @@ class Runner {
     products: Record<string, Buffer>, signal: AbortSignal, verify: () => Promise<void>) {
     const root = await open(parent, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW)
       .catch(() => fail('PATH_DENIED'))
-    const held = '/proc/' + process.pid + '/fd/' + root.fd
+    const held = '/proc/' + String(process.pid) + '/fd/' + String(root.fd)
     let stage: string | undefined
     try {
       if (!sameIdentity(await root.stat({ bigint: true }), approved) || await real(held) !== parent) return fail('PATH_DENIED')

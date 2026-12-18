@@ -1,6 +1,6 @@
 ---
 description: "Sample GeoTIFFs at field observations and summarize bands, masks and polygon coverage."
-kind: "package-bundle"
+kind: package-bundle
 ---
 
 # @deepseek-ai/dsh-gis-raster-statistics
@@ -16,11 +16,9 @@ Sample local GeoTIFF bands at field observations or summarize stored pixel value
 - [Use this package](#use-this-package)
 - [Understand the implementation](#understand-the-implementation)
 - [Further Exploration](#further-exploration)
+- [Dev Note](#dev-note)
 - [Model Experience](#model-experience)
 - [Known Limitations and Deferred Work](#known-limitations-and-deferred-work)
-- [Dev Note](#dev-note)
-
------
 
 ## Use this package
 
@@ -47,6 +45,15 @@ The worker transforms coordinates offline with OSR and reads private snapshots. 
 
 See the [model-visible schemas](tests/model-schema.snapshot.json) and [worker](src/backend.py).
 
+## Dev Note
+
+<details>
+<summary>Working context for maintainers — click to expand</summary>
+
+The address-space budget applies above the cold native library footprint.
+
+</details>
+
 ## Model Experience
 
 ### Raster statistics and sampling
@@ -66,12 +73,3 @@ The tool definitions remain stable across inputs. Changing arguments or report h
 ## Known Limitations and Deferred Work
 
 - Results are `EXPLORATORY_ONLY`. The tools read stored values without calibration or resampling. Convert other formats and compute derived bands separately. The complete job must fit 64 KiB. Split large tables if their JSON output exceeds `maxOutputBytes`.
-
-### Dev Note
-
-<details>
-<summary>Working context for maintainers — click to expand</summary>
-
-The address-space budget applies above the cold native library footprint.
-
-</details>

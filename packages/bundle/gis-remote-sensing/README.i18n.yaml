@@ -3,8 +3,38 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/bundle/gis-remote-sensing/README.md
 /:
-  en: 9be827aab723f5bc
-  zh: 76212da61d56fbb8
+  en: 3745251747a5999f
+  zh: 39ab402e7ce660c4
 /gis-remote-sensing:
-  en: 13864d5844e68a05
-  zh: 68fad60606abc809
+  en: 768cde8da1b4b0b1
+  zh: 3d6c90ab82e762ad
+/gis-remote-sensing/summary:
+  en: 62d630a4830f2de3
+  zh: 51368fb6bbd73d53
+/gis-remote-sensing/table-of-contents:
+  en: 77e9635c36fedf25
+  zh: 41f6c2abc7f30bf7
+/gis-remote-sensing/usage:
+  en: daed16290afbe545
+  zh: 956724afed23fbe0
+/gis-remote-sensing/dev-note:
+  en: b75c8458928b72b9
+  zh: eaac63c14c20b932
+/gis-remote-sensing/model-experience:
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/gis-remote-sensing/model-experience/session-context:
+  en: b25f1b45c3311735
+  zh: 402a86ccfb308b77
+/gis-remote-sensing/model-experience/session-context/what-the-model-sees:
+  en: e5297d287e3f7e4e
+  zh: f5731ec0fa2d7dad
+/gis-remote-sensing/model-experience/session-context/token-effect:
+  en: 87dce41a1bd59e35
+  zh: 08dbe686bd7c12e0
+/gis-remote-sensing/model-experience/session-context/kv-cache-effect:
+  en: 97ed6374d70eee16
+  zh: 94d4511c2dde6a17
+/gis-remote-sensing/known-limitations-and-deferred-work:
+  en: 79ee3100ad5d4796
+  zh: a4e4c512dc155b0b

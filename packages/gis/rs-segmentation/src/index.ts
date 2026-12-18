@@ -101,7 +101,7 @@ const workerErrors = ['BACKEND_UNAVAILABLE', 'BACKEND_FAILED', 'INVALID_RASTER',
   'NO_VALID_PIXELS', 'BUDGET_EXCEEDED', 'OUTPUT_QC_FAILED'] as const
 const count = z.number().int().min(0).max(limits.maxPixels)
 const dimension = z.number().int().min(1).max(limits.maxDimension)
-const finite = z.number().finite()
+const finite = z.number()
 const workerReply = z.discriminatedUnion('status', [
   z.strictObject({ status: z.literal('ready'), build: z.literal('GDAL 3.11.5 / PROJ 9.6.2 / NumPy 2.3.5') }),
   z.strictObject({ status: z.literal('error'), code: z.enum(workerErrors) }),
@@ -125,7 +125,8 @@ async function stat(path: string) {
   }
 }
 
-async function snapshot(root: string, approved: { path: string, sha256: string }, budget: number, destination: string, signal: AbortSignal) {
+async function snapshot(root: string, approved: { path: string; sha256: string }, budget: number, destination: string,
+  signal: AbortSignal) {
   signal.throwIfAborted()
   const path = join(root, approved.path)
   const entry = await stat(path)
@@ -134,7 +135,7 @@ async function snapshot(root: string, approved: { path: string, sha256: string }
   const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
     .catch(() => fail('PATH_DENIED'))
   try {
-    if (await real('/proc/self/fd/' + file.fd) !== path || !sameInput(entry, await file.stat({ bigint: true }))) {
+    if (await real('/proc/self/fd/' + String(file.fd)) !== path || !sameInput(entry, await file.stat({ bigint: true }))) {
       return fail('INPUT_CHANGED')
     }
     const output = await open(destination, 'wx', 0o400)
@@ -224,7 +225,7 @@ class Runner {
   }
 
   private async remove(path: string) {
-    await rm(path, { recursive: true, force: true }).catch(() => this.ctx.logger.warn('Could not clear private segmentation staging'))
+    await rm(path, { recursive: true, force: true }).catch(() => { this.ctx.logger.warn('Could not clear private segmentation staging') })
   }
 
   async preflight() {
@@ -257,7 +258,7 @@ class Runner {
   private async segment(request: Request, exec: ToolRunContext, backend: { build: string }) {
     const root = this.config.workspaceRoot
     const session = exec.agent?.session
-    if (!session || exec.agent?.id !== session.id || session.header.cwd !== root) return fail('PATH_DENIED')
+    if (!session || exec.agent.id !== session.id || session.header.cwd !== root) return fail('PATH_DENIED')
     const authorize = () => {
       const policy = this.ctx.sandboxPolicy.resolve({ session })
       if (this.ctx.sessions.get(session.id) !== session || policy.workspaceRoot !== root || policy.mode === 'read-only') fail('PATH_DENIED')
@@ -392,7 +393,7 @@ class Runner {
     products: Record<string, Buffer>, signal: AbortSignal, verify: () => Promise<void>) {
     const root = await open(parent, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW)
       .catch(() => fail('PATH_DENIED'))
-    const held = '/proc/' + process.pid + '/fd/' + root.fd
+    const held = '/proc/' + String(process.pid) + '/fd/' + String(root.fd)
     let stage: string | undefined
     try {
       if (!sameIdentity(await root.stat({ bigint: true }), approved) || await real(held) !== parent) return fail('PATH_DENIED')

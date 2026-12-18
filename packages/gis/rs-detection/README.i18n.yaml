@@ -1,0 +1,40 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/gis/rs-detection/README.md
+/:
+  en: 6c2d31fa7904d052
+  zh: 9749be447624e458
+/deepseek-ai-dsh-gis-rs-detection:
+  en: f95a9ead99bbac96
+  zh: 0e1600be14cec9fb
+/deepseek-ai-dsh-gis-rs-detection/summary:
+  en: 8dd978f847fcae9d
+  zh: 377cf4b8920b1bf1
+/deepseek-ai-dsh-gis-rs-detection/table-of-contents:
+  en: 77e9635c36fedf25
+  zh: 41f6c2abc7f30bf7
+/deepseek-ai-dsh-gis-rs-detection/usage:
+  en: ce10970e6b931b3f
+  zh: 69236d9accf38514
+/deepseek-ai-dsh-gis-rs-detection/dev-note:
+  en: b75c8458928b72b9
+  zh: eaac63c14c20b932
+/deepseek-ai-dsh-gis-rs-detection/model-experience:
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/deepseek-ai-dsh-gis-rs-detection/model-experience/landsat-template-matches:
+  en: f9b7ec3267d9cbff
+  zh: f9b7ec3267d9cbff
+/deepseek-ai-dsh-gis-rs-detection/model-experience/landsat-template-matches/what-the-model-sees:
+  en: 7f22c81f26dbc38c
+  zh: f0e9dce2d0af885f
+/deepseek-ai-dsh-gis-rs-detection/model-experience/landsat-template-matches/token-effect:
+  en: a31b2a8909a737e8
+  zh: 3ed4cf54c22a0b7f
+/deepseek-ai-dsh-gis-rs-detection/model-experience/landsat-template-matches/kv-cache-effect:
+  en: ab2da36d842ab095
+  zh: 507cd9c4b0dd1661
+/deepseek-ai-dsh-gis-rs-detection/known-limitations-and-deferred-work:
+  en: 6782c3108af638c3
+  zh: 7fbf3f1189b2114e

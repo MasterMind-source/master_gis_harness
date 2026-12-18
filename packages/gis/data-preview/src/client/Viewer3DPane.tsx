@@ -114,7 +114,7 @@ export function Viewer3DPane({
         setLoading(false)
       }
     })
-    return () => controller.abort()
+    return () => { controller.abort() }
   }, [sessionId, artifactRef, activeSha, signal, fetchViewer3d, nonce])
 
   const submitSha = () => {
@@ -137,9 +137,9 @@ export function Viewer3DPane({
         </div>
         <div className={css.muted}>{artifactRef}</div>
         {result?.ok && (
-          <details className={css.provenanceDetails}>
-            <summary className={css.provenanceSummary}>{t('provenanceDrawer')}</summary>
-            <dl className={css.provenanceGrid}>
+          <details className={css.evidenceDetails}>
+            <summary className={css.evidenceSummary}>{t('evidenceDrawer')}</summary>
+            <dl className={css.evidenceGrid}>
               <div><dt>{t('session')}</dt><dd>{sessionId}</dd></div>
               <div><dt>{t('path')}</dt><dd>{artifactRef}</dd></div>
               <div><dt>{t('hash')}</dt><dd>{result.sha256}</dd></div>
@@ -156,7 +156,7 @@ export function Viewer3DPane({
             style={{ flex: 1, minWidth: 180 }}
             value={shaInput}
             placeholder="64-hex SHA-256"
-            onChange={e => setShaInput(e.target.value)}
+            onChange={(e) => { setShaInput(e.target.value) }}
             onKeyDown={(e) => { if (e.key === 'Enter') submitSha() }}
           />
         </label>
@@ -179,8 +179,8 @@ export function Viewer3DPane({
 
       {result && !result.ok && (
         <div className={css.alert} role="alert" data-testid="gis-3d-refusal">
-          <span>{t(Object.hasOwn(zh, result.code) ? result.code as GisKey : 'READ_FAILED')} ({result.code})</span>
-          <button type="button" className={css.btn} onClick={() => setNonce(v => v + 1)}>{t('retry')}</button>
+          <span>{t(Object.hasOwn(zh, result.code) ? result.code : 'READ_FAILED')} ({result.code})</span>
+          <button type="button" className={css.btn} onClick={() => { setNonce(v => v + 1) }}>{t('retry')}</button>
         </div>
       )}
 
@@ -189,7 +189,7 @@ export function Viewer3DPane({
           <div className={css.fallbackBox} role="status" data-testid="gis-3d-webgl2-fallback">
             <strong>{t('webgl2UnavailableTitle')}</strong>
             <p style={{ margin: 0 }}>{t('webgl2UnavailableBody')}</p>
-            <dl className={css.provenanceGrid}>
+            <dl className={css.evidenceGrid}>
               <div><dt>{t('path')}</dt><dd>{artifactRef}</dd></div>
               <div><dt>{t('hash')}</dt><dd>{result.sha256}</dd></div>
             </dl>

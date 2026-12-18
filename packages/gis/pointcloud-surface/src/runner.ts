@@ -21,7 +21,9 @@ async function verifyOutput(root: string, output: Receipt['output'], signal: Abo
     const before = await held.stat({ bigint: true })
     if (!before.isFile() || before.size !== BigInt(output.sizeBytes)) throw failure('OUTPUT_CHANGED', 'Published output size changed')
     const hash = createHash('sha256'); const stream = createReadStream(path)
-    for await (const chunk of stream) { signal.throwIfAborted(); hash.update(chunk) }
+    for await (const chunk of stream) {
+      if (!Buffer.isBuffer(chunk)) throw new TypeError('Expected a binary stream')
+      signal.throwIfAborted(); hash.update(chunk) }
     const after = await lstat(path, { bigint: true })
     if (after.dev !== before.dev || after.ino !== before.ino || after.size !== before.size || after.ctimeNs !== before.ctimeNs || hash.digest('hex') !== output.sha256 || await realpath(path) !== path) throw failure('OUTPUT_CHANGED', 'Published output identity changed during verification')
   } finally { await held.close() }
@@ -37,7 +39,7 @@ export class SurfaceRunner {
     if (process.platform !== 'linux' || !(ctx.subprocess instanceof LocalSubprocessRuntime)) throw failure('BACKEND_UNAVAILABLE', 'Requires the Linux native local subprocess provider')
     if (!isAbsolute(config.python) || resolve(config.python) !== config.python || !isAbsolute(config.pdalBinary) || resolve(config.pdalBinary) !== config.pdalBinary || !/^\d+\.\d+\.\d+$/.test(config.pdalVersion) || !isAbsolute(config.workspaceRoot) || resolve(config.workspaceRoot) !== config.workspaceRoot) throw failure('CONTRACT', 'Configure canonical absolute backend paths and workspaceRoot')
     for (const key of Object.keys(ceilings) as (keyof typeof ceilings)[]) { const value = config[key]; if (!Number.isSafeInteger(value) || value <= 0 || value > ceilings[key]) throw failure('CONTRACT', `Invalid host budget ${key}`) }
-    this.options = { ...config }
+    this.options = Object.assign({}, config)
   }
 
   async execute(request: Request, root: string, caller: AbortSignal, identity: CallIdentity): Promise<Receipt> {

@@ -51,6 +51,7 @@ export interface PreviewWindow {
   north: number
 }
 
+/** Evidence tying displayed bytes to the recorded tool output. */
 export interface PreviewSource {
   sessionId: string
   callId: string | null
@@ -65,6 +66,7 @@ interface VectorRequest {
   requestId?: string
 }
 
+/** Raster display options for a bounded preview. */
 export interface RasterRequest {
   kind: 'raster'
   revision: string
@@ -88,6 +90,7 @@ export type DatasetPreviewRequest =
   | (VectorRequest & { kind: 'vector-feature'; fid: string | number; targetCrs?: string })
   | RasterRequest
 
+/** Layer identity and extent reported by the data reader. */
 export interface DatasetLayer {
   name: string
   crs: string
@@ -98,16 +101,19 @@ export interface DatasetLayer {
   bounds: PreviewWindow | null
 }
 
+/** Column metadata for a preview table. */
 export interface DatasetField {
   name: string
   type: string
 }
 
+/** One bounded record from the selected layer. */
 export interface DatasetRow {
   id: string
   values: (string | number | boolean | null)[]
 }
 
+/** Dataset metadata or a bounded vector or raster view. */
 export type DatasetPreview =
   | {
     kind: 'metadata'
@@ -182,6 +188,7 @@ export type DatasetPreview =
     overviews: number
   }
 
+/** Dataset view or a safe error code for the client. */
 export type DatasetPreviewResult = { ok: true; value: DatasetPreview } | { ok: false; code: string }
 
 /** Session-authorized, hash-bound self-contained HTML for an opaque sandbox. */

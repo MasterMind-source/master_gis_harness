@@ -1,0 +1,43 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/gis/rs-app-wildfire/README.md
+/:
+  en: 2eb4750e75d00aac
+  zh: 1d831af85c3935b0
+/gis-remote-sensing-wildfire:
+  en: c0f8b7839349ea87
+  zh: 165c9d777f7a8449
+/gis-remote-sensing-wildfire/summary:
+  en: c065e1dea4b510bc
+  zh: a18fd1e7a442b4de
+/gis-remote-sensing-wildfire/table-of-contents:
+  en: cd3aadd7e2b8a6ac
+  zh: 672ba00ef997c800
+/gis-remote-sensing-wildfire/usage:
+  en: c6543e53abf6eb5f
+  zh: 3ef925a5e3d6ec36
+/gis-remote-sensing-wildfire/install-and-configure:
+  en: 15bae89b796e78be
+  zh: a6f2cead98958b53
+/gis-remote-sensing-wildfire/dev-note:
+  en: b75c8458928b72b9
+  zh: eaac63c14c20b932
+/gis-remote-sensing-wildfire/model-experience:
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/gis-remote-sensing-wildfire/model-experience/training-fire-severity-areas:
+  en: fb448eee9bbf5679
+  zh: fb448eee9bbf5679
+/gis-remote-sensing-wildfire/model-experience/training-fire-severity-areas/what-the-model-sees:
+  en: 5a7df54e3f3d9d7e
+  zh: 2d924ea33216820f
+/gis-remote-sensing-wildfire/model-experience/training-fire-severity-areas/token-effect:
+  en: 110fa3452002ac05
+  zh: ac55635d040a7739
+/gis-remote-sensing-wildfire/model-experience/training-fire-severity-areas/kv-cache-effect:
+  en: edb246d8e775399e
+  zh: 6be59e44ddab665d
+/gis-remote-sensing-wildfire/known-limitations-and-deferred-work:
+  en: 6846c762cdb13205
+  zh: 3679910c9fd9a8bf

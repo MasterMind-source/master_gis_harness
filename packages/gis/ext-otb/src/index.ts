@@ -10,18 +10,27 @@ import { OtbRunner } from './runner.ts'
 
 /** Immutable dataset revision and attribution approved by the deployment. */
 export interface Dataset {
+  /** Path of the registered input. */
   path: string
+  /** Expected SHA-256 digest of the input bytes. */
   sha256: string
+  /** Origin recorded for this registration. */
   source: string
 }
 
 /** Trust configuration and upper bounds for one local Orfeo ToolBox deployment. */
 export interface Config {
+  /** Authorized root for Session files. */
   workspaceRoot: string
+  /** Dataset registrations available to this deployment. */
   datasets: Dataset[]
+  /** Root directory of the approved backend files. */
   backendRoot: string
+  /** Maximum input bytes allowed by the deployment. */
   maxInputBytes: number
+  /** Maximum cells allowed by the deployment. */
   maxCells: number
+  /** Execution deadline in milliseconds. */
   timeoutMs: number
 }
 

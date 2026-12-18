@@ -10,13 +10,21 @@ import { PostgisRunner } from './runner.ts'
 
 /** Trusted deployment identity and the sole dataset admitted to the query. */
 export interface Config {
+  /** Authorized root for Session files. */
   workspaceRoot: string
+  /** Local socket used for the approved connection. */
   socketPath: string
+  /** Reference to the authorized database connection. */
   connectionRef: string
+  /** Identifier of the approved dataset. */
   datasetRef: string
+  /** Expected revision of the dataset. */
   datasetRevision: string
+  /** Expected SHA-256 digest of the dataset. */
   datasetSha256: string
+  /** PostgreSQL object ID of the authorized relation. */
   relationOid: number
+  /** Execution deadline in milliseconds. */
   timeoutMs: number
 }
 

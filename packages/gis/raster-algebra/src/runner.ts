@@ -31,7 +31,7 @@ export class AlgebraRunner {
     if (!isAbsolute(config.python) || !isAbsolute(modulePath) || !isAbsolute(runtimePath) || !config.trustedRoots.length || config.trustedRoots.some(root => !isAbsolute(root) || resolve(root) !== root)) throw failure('CONTRACT', 'Configure absolute interpreter and canonical trusted roots')
     for (const key of Object.keys(ceilings) as (keyof typeof ceilings)[]) if (!Number.isSafeInteger(config[key]) || config[key] <= 0 || config[key] > ceilings[key]) throw failure('CONTRACT', `Invalid host budget ${key}`)
     if (config.memoryBytes < 1073741824) throw failure('CONTRACT', 'Cold GDAL worker requires at least 1 GiB memoryBytes')
-    this.options = { ...config, trustedRoots: [...config.trustedRoots] }
+    this.options = Object.assign({}, config, { trustedRoots: [...config.trustedRoots] })
   }
   /**
    * @param request - finite raster operation.
@@ -55,13 +55,13 @@ export class AlgebraRunner {
     const timeout = AbortSignal.timeout(this.options.timeoutMs)
     const combined = AbortSignal.any([signal, this.lifetime.signal, timeout])
     const interrupted = () => failure(signal.aborted || this.lifetime.signal.aborted ? 'CANCELLED' : 'TIMEOUT', 'Operation interrupted; inspect output manifest before retrying')
-    if (combined.aborted) throw interrupted()
+    if (isAborted(combined)) throw interrupted()
     const temp = await mkdtemp(join(tmpdir(), 'gis-raster-algebra-'))
     let quiescent = true
     try {
       const job = join(temp, 'job.json')
       await writeFile(job, JSON.stringify({ request, root: cwd, trustedRoots: this.options.trustedRoots, limits: this.options, tempRoot: temp, context }), { flag: 'wx', mode: 0o600 })
-      if (combined.aborted) throw interrupted()
+      if (isAborted(combined)) throw interrupted()
       const handle = this.ctx.subprocess.spawn({ argv: [this.options.python, '-I', '-B', this.runtimePath, '--backend', this.modulePath, '--job', job], cwd: temp,
         stdio: { stdin: 'ignore', stdout: { maxBytes: 1048576 }, stderr: { maxBytes: 16384 } }, graceMs: 100, signal: combined,
         env: { HOME: temp, TMPDIR: temp, XDG_CACHE_HOME: temp, GDAL_CONFIG_FILE: '/dev/null', GDAL_DRIVER_PATH: 'disable', GDAL_PYTHON_DRIVER_PATH: 'disable', GDAL_PAM_ENABLED: 'NO', PROJ_NETWORK: 'OFF', OPENBLAS_NUM_THREADS: '1', OMP_NUM_THREADS: '1', PYTHONPATH: '', PYTHONNOUSERSITE: '1' },
@@ -75,11 +75,11 @@ export class AlgebraRunner {
       }
       combined.addEventListener('abort', stop, { once: true })
       try {
-        if (combined.aborted) stop()
+        if (isAborted(combined)) stop()
         const [done, exit] = await Promise.allSettled([handle.done, handle.waitForExit()])
         if (exit.status !== 'fulfilled' || !exit.value) { this.disposed = true; throw failure('BACKEND_ERROR', 'Worker exit unknown; retain private directory for host review') }
         quiescent = true
-        if (combined.aborted) throw interrupted()
+        if (isAborted(combined)) throw interrupted()
         const stdout = handle.collected.stdout?.readFrom(0)
         if (done.status !== 'fulfilled' || done.value.exitCode !== 0 || !stdout || stdout.lossy) throw failure('BACKEND_ERROR', 'GDAL worker failed or exceeded output budget')
         const value: unknown = JSON.parse(stdout.text)
@@ -98,3 +98,5 @@ export class AlgebraRunner {
     await Promise.allSettled([this.pending])
   }
 }
+
+function isAborted(signal: AbortSignal): boolean { return signal.aborted }

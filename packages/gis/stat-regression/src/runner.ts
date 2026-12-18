@@ -161,7 +161,7 @@ async function snapshot(workspace: string, value: unknown, limit: number, signal
   if (entry.size > limit) fail('RESOURCE_LIMIT')
   const fd = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK).catch(() => fail('PATH_DENIED'))
   try {
-    if (await safeRealpath('/proc/self/fd/' + fd.fd) !== path || !sameBytes(entry, await fd.stat({ bigint: true }))) fail('FILE_HASH_CHANGED')
+    if (await safeRealpath('/proc/self/fd/' + String(fd.fd)) !== path || !sameBytes(entry, await fd.stat({ bigint: true }))) fail('FILE_HASH_CHANGED')
     const bytes = Buffer.alloc(Number(entry.size) + 1)
     let size = 0
     while (size < bytes.length) {
@@ -261,7 +261,7 @@ export class RegressionRunner {
   private async run<T>(area: 'assets' | 'runs', name: string, exec: ToolRunContext, operation: (job: Job) => Promise<T>) {
     const { workspaceRoot, timeoutMs } = this.config
     const session = exec.agent?.session
-    if (!session || exec.agent?.id !== session.id || session.header.cwd !== workspaceRoot) fail('PATH_DENIED')
+    if (!session || exec.agent.id !== session.id || session.header.cwd !== workspaceRoot) fail('PATH_DENIED')
     const verifyAccess = () => {
       const policy = this.ctx.sandboxPolicy.resolve({ session })
       if (this.ctx.sessions.get(session.id) !== session || policy.workspaceRoot !== workspaceRoot

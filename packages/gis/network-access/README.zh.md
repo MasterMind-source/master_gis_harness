@@ -1,14 +1,30 @@
 ---
 description: "计算设施在静态路网代价阈值内的可达节点。"
-kind: "package-reference"
+kind: package-bundle
 ---
 
 # @deepseek-ai/dsh-gis-network-access
 
 [English](README.md) | 中文
 
+## 概述
+
+计算设施在静态路网代价阈值内的可达节点。
+
+## 目录
+
+- [用法](#usage)
+- [部署与合同](#deployment-and-contract)
+- [开发备注](#dev-note)
+- [模型体验](#model-experience)
+- [已知限制与后续工作](#known-limitations-and-deferred-work)
+
+<a id="usage"></a>
+## 用法
+
 `network.access` 计算单个已知设施节点出发或到达该设施时，各阈值内节点的最小静态代价。组合包条目默认停用，可独立于其他 GIS 插件运行。
 
+<a id="deployment-and-contract"></a>
 ## 部署与合同
 
 在受信任的 DSH profile 中启用组合包。设置可写 Session 的 `workspaceRoot`、独立只读的 `runtimeRoot`，可选设置 `timeoutMs`（500–15,000，默认 8,000）。在工作区创建 `runs/`。使用 Fedora Linux x86-64、CPython 3.14.5、SQLite 3.50.2、bubblewrap 和 GNU coreutils。以 pip 的 `--require-hashes --only-binary=:all: --target` 参数按包内 `lib/backend-requirements.txt` 安装运行时。worker 使用 NetworkX 3.6.1 和 Python SQLite。 [NetworkX 发行版](https://pypi.org/project/networkx/3.6.1/)
@@ -21,6 +37,12 @@ GeoPackage 上限为 67,108,864 字节，清单和 QC 文件各限 64 KiB。`lim
 
 工具原子发布 `access.json`、`qc.json` 和 `receipt.json` 至 `runs/<outputName>/`。文件中的节点覆盖最大阈值，按代价、节点 ID 排序。代价不超过某阈值的节点均归入该阈值。收据绑定图、请求、后端和输出哈希。已有结果受排他发布保护，发布期间取消且发布已完成时返回 `OUTPUT_COMMITTED` 和收据引用。
 
+<a id="dev-note"></a>
+## 开发备注
+
+无。
+
+<a id="model-experience"></a>
 ## 模型体验
 
 ### 可达性摘要
@@ -37,6 +59,7 @@ GeoPackage 上限为 67,108,864 字节，清单和 QC 文件各限 64 KiB。`lim
 
 工具沿用常规 Session 历史，无需调整缓存设置。
 
+<a id="known-limitations-and-deferred-work"></a>
 ## 已知限制与后续工作
 
-首版接收已确定的设施节点。坐标吸附、多设施、整弧或部分弧导出、覆盖面、转向限制和实时交通代价留待后续。工程检查覆盖图上可达性与产物完整性。实际通行规则与现实覆盖率仍未验证。
+- 首版接收已确定的设施节点。坐标吸附、多设施、整弧或部分弧导出、覆盖面、转向限制和实时交通代价留待后续。工程检查覆盖图上可达性与产物完整性。实际通行规则与现实覆盖率仍未验证。

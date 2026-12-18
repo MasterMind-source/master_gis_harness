@@ -158,7 +158,7 @@ function drawGraticule(ctx: CanvasRenderingContext2D, tf: ViewportTransform, geo
     ctx.moveTo(sx, 0)
     ctx.lineTo(sx, tf.height)
     ctx.stroke()
-    const label = geographic ? `${gx.toFixed(3)}°` : `${Math.round(gx).toLocaleString('en-US')}`
+    const label = geographic ? `${gx.toFixed(3)}°` : Math.round(gx).toLocaleString('en-US')
     ctx.fillText(label, sx + 3, 12)
   }
   guard = 0
@@ -168,7 +168,7 @@ function drawGraticule(ctx: CanvasRenderingContext2D, tf: ViewportTransform, geo
     ctx.moveTo(0, sy)
     ctx.lineTo(tf.width, sy)
     ctx.stroke()
-    const label = geographic ? `${gy.toFixed(3)}°` : `${Math.round(gy).toLocaleString('en-US')}`
+    const label = geographic ? `${gy.toFixed(3)}°` : Math.round(gy).toLocaleString('en-US')
     if (sy > 22 && sy < tf.height - 26) ctx.fillText(label, 6, sy - 3)
   }
   ctx.restore()
@@ -315,7 +315,7 @@ export function MapView({
     const observer = new ResizeObserver(update)
     observer.observe(el)
     update()
-    return () => observer.disconnect()
+    return () => { observer.disconnect() }
   }, [sideBySide])
 
   // Zoom & center smoothly onto a specific FID's bounds when focusNonce increments
@@ -513,7 +513,7 @@ export function MapView({
                 }}
                 onPointerMove={handlePointerMove}
                 onPointerUp={handlePointerUp}
-                onPointerLeave={() => setCursor(null)}
+                onPointerLeave={() => { setCursor(null) }}
                 onPointerCancel={() => { dragRef.current = null }}
                 onWheel={handleWheel}
               />
@@ -550,7 +550,7 @@ export function MapView({
             }}
             onPointerMove={handlePointerMove}
             onPointerUp={handlePointerUp}
-            onPointerLeave={() => setCursor(null)}
+            onPointerLeave={() => { setCursor(null) }}
             onPointerCancel={() => { dragRef.current = null }}
             onWheel={handleWheel}
           />
@@ -580,9 +580,9 @@ export function MapView({
           )}
           <div className={css.mapToolbar}>
             <button type="button" className={`${css.btn} ${css.btnIcon}`} aria-label={t('zoomIn')} data-testid="gis-map-zoom-in"
-              onClick={() => setScale(v => Math.min(64, v * 1.35))}>+</button>
+              onClick={() => { setScale(v => Math.min(64, v * 1.35)) }}>+</button>
             <button type="button" className={`${css.btn} ${css.btnIcon}`} aria-label={t('zoomOut')} data-testid="gis-map-zoom-out"
-              onClick={() => setScale(v => Math.max(0.2, v / 1.35))}>−</button>
+              onClick={() => { setScale(v => Math.max(0.2, v / 1.35)) }}>−</button>
             <button type="button" className={css.btn} data-testid="gis-map-reset" onClick={resetView}>{t('resetView')}</button>
             {onLoadWindow && (
               <button type="button" className={css.btn} data-testid="gis-map-load-window" onClick={emitVisibleWindow}>{t('loadWindow')}</button>

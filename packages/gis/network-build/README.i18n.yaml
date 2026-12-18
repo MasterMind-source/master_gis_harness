@@ -3,17 +3,29 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/gis/network-build/README.md
 /:
-  en: 274fa33a24e7eac3
-  zh: 96bb59ff56fe777b
+  en: 250235413be6249a
+  zh: 063984f299e4e686
 /deepseek-ai-dsh-gis-network-build:
-  en: 17cea5591e11da41
-  zh: bd10b9a019c0fdf2
+  en: aa0aa1bb4e410f59
+  zh: d2a273bf0a0d2d80
+/deepseek-ai-dsh-gis-network-build/summary:
+  en: c90a819bc5db1e3a
+  zh: 37cef667a7adbb31
+/deepseek-ai-dsh-gis-network-build/table-of-contents:
+  en: c22c01b0e7ba801d
+  zh: 15eb8ce29c1958e9
+/deepseek-ai-dsh-gis-network-build/usage:
+  en: 6abcbb63a79cf700
+  zh: d15c955213ccff62
 /deepseek-ai-dsh-gis-network-build/register-roads-and-choose-costs:
   en: 73179b6654c46c9c
-  zh: 83e8a124949773ca
+  zh: 2e310529257dbaa6
 /deepseek-ai-dsh-gis-network-build/read-the-versioned-graph:
   en: e20a9f0ec1131738
-  zh: 0b4e453ce6646ef8
+  zh: 10f856d430336e71
+/deepseek-ai-dsh-gis-network-build/dev-note:
+  en: b75c8458928b72b9
+  zh: eaac63c14c20b932
 /deepseek-ai-dsh-gis-network-build/model-experience:
   en: 215e7ba838619b7b
   zh: a311da3843709f90
@@ -21,14 +33,14 @@
   en: bc66770acc1d3801
   zh: 6eef9081bffbd274
 /deepseek-ai-dsh-gis-network-build/model-experience/road-graph-construction/what-the-model-sees:
-  en: 67215816f4abf1f6
+  en: 1b0ee492f2257509
   zh: faf4999b05804d3e
 /deepseek-ai-dsh-gis-network-build/model-experience/road-graph-construction/token-effect:
   en: ffc2d63e0d773062
   zh: 938242dd2c5d4f96
 /deepseek-ai-dsh-gis-network-build/model-experience/road-graph-construction/kv-cache-effect:
   en: 476c2fd2d01642f5
-  zh: 2791040264ef7c4c
+  zh: a6f1da659757f9bc
 /deepseek-ai-dsh-gis-network-build/known-limitations-and-deferred-work:
-  en: 20909054dddc83db
-  zh: 66e1831686716f24
+  en: 1f7576a4a6070702
+  zh: 2d54a3f4471972c1

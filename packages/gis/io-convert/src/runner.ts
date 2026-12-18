@@ -89,8 +89,12 @@ export class Converter {
         if (combined.aborted) throw Object.assign(new Error('RECOVERY_REQUIRED: Conversion interrupted; inspect outputDir/receipt.json and private staging before retry'), { code: 'RECOVERY_REQUIRED' })
         const stdout = handle.collected.stdout?.readFrom(0)
         if (outcome.exitCode !== 0 || !stdout || stdout.lossy) throw Object.assign(new Error('RECOVERY_REQUIRED: GDAL worker failed or output was truncated; inspect outputDir before retry'), { code: 'RECOVERY_REQUIRED' })
-        const result = JSON.parse(stdout.text)
-        if (!result.success) throw Object.assign(new Error(`${result.code}: ${result.message}`), { code: result.code })
+        const result: unknown = JSON.parse(stdout.text)
+        if (!result || typeof result !== 'object' || !('success' in result)) throw new Error('Invalid conversion receipt')
+        if (!result.success && 'code' in result && typeof result.code === 'string'
+          && 'message' in result && typeof result.message === 'string') {
+          throw Object.assign(new Error(`${result.code}: ${result.message}`), { code: result.code })
+        }
         return parseReceipt(result, { request: input, limits: job.limits, sessionId: identity.sessionId, callId: identity.callId, runtimeHash: createHash('sha256').update(canonicalJson(runtimeManifest)).digest('hex') })
       } finally {
         combined.removeEventListener('abort', stop)

@@ -3,17 +3,17 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/gis/raster-classification/README.md
 /:
-  en: d49ed9a1ac732e5e
-  zh: 4326a2adf1c771c7
+  en: 1975c976a96f58d6
+  zh: 6f1a02dd8a7512e4
 /deepseek-ai-dsh-gis-raster-classification:
   en: e4a89eaa4f4cef58
-  zh: e4a89eaa4f4cef58
+  zh: 6ff4443f5373cf93
 /deepseek-ai-dsh-gis-raster-classification/summary:
   en: 144e27a6c116e1a7
-  zh: 694350db3f635c32
+  zh: 2642ca1309ef3197
 /deepseek-ai-dsh-gis-raster-classification/table-of-contents:
-  en: d152484eb41ac6b4
-  zh: d152484eb41ac6b4
+  en: 054c6d2af439db12
+  zh: 5c78e940a48c324c
 /deepseek-ai-dsh-gis-raster-classification/use-this-package:
   en: f4f847af279ef7a8
   zh: e11197dcf65e6d55
@@ -22,10 +22,13 @@
   zh: 3126b06024084587
 /deepseek-ai-dsh-gis-raster-classification/further-exploration:
   en: d61041d0456f70da
-  zh: a518ebe11ce20006
+  zh: 33e634b14fd19ac5
+/deepseek-ai-dsh-gis-raster-classification/dev-note:
+  en: 97f8db70bb49b387
+  zh: 2de9d35eea002d6e
 /deepseek-ai-dsh-gis-raster-classification/model-experience:
   en: 215e7ba838619b7b
-  zh: 215e7ba838619b7b
+  zh: a311da3843709f90
 /deepseek-ai-dsh-gis-raster-classification/model-experience/raster-classification:
   en: 4725b78e2fcfdfd9
   zh: 4725b78e2fcfdfd9
@@ -37,10 +40,7 @@
   zh: 7dcea4a9222be022
 /deepseek-ai-dsh-gis-raster-classification/model-experience/raster-classification/kv-cache-effect:
   en: a9243dd17118b120
-  zh: a13abb0f26b650c9
+  zh: 75f23c63431567e3
 /deepseek-ai-dsh-gis-raster-classification/known-limitations-and-deferred-work:
-  en: 5ab0586e405156f2
-  zh: dba96e2d1f0e897a
-/deepseek-ai-dsh-gis-raster-classification/known-limitations-and-deferred-work/dev-note:
-  en: 99ec56b52d3887af
-  zh: 8c4ee17534b0128f
+  en: 99f8c6122f1a35e9
+  zh: 8092e0cf82a3da4d

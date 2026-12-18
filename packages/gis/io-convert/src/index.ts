@@ -11,14 +11,23 @@ export const name = 'dsh-gis-io-convert'
 export const inject = ['subprocess', 'tools']
 /** Explicit worker paths, workspace authorization and per-call budgets. */
 export interface Config {
+  /** Python executable for the configured worker. */
   python: string
+  /** Authorized root for Session files. */
   workspaceRoot: string
+  /** Manifest identifying the approved runtime files. */
   runtimeManifest: string
+  /** Maximum file bytes allowed by the deployment. */
   maxFileBytes: number
+  /** Maximum batch bytes allowed by the deployment. */
   maxBatchBytes: number
+  /** Maximum features allowed by the deployment. */
   maxFeatures: number
+  /** Maximum cells allowed by the deployment. */
   maxCells: number
+  /** Maximum output bytes allowed by the deployment. */
   maxOutputBytes: number
+  /** Execution deadline in milliseconds. */
   timeoutMs: number
 }
 

@@ -1,18 +1,21 @@
 /** Source-attributed, read-only inputs for GIS capability discovery. */
 import type { CatalogEntry } from './index.ts'
 
+/** Runtime observation with an independent availability status. */
 export interface LiveSource<T> {
   readonly observedAt: number
   readonly ttlMs: number
   readonly value: T
 }
 
+/** Live observations supplied by the host for a catalog read. */
 export interface RuntimeSources {
   readonly skills?: LiveSource<readonly string[]>
   readonly mcp?: LiveSource<readonly string[]>
   readonly doctor?: LiveSource<{ readonly profile: string; readonly ready: boolean }>
 }
 
+/** Origin and freshness of a capability observation. */
 export type CapabilitySourceMetadata = {
   source: string
   freshness: 'fresh' | 'expired' | 'unknown'
@@ -22,6 +25,7 @@ export type CapabilitySourceMetadata = {
 
 type CapabilitySource<T> = CapabilitySourceMetadata & { value: T | null }
 
+/** Catalog entries combined with current host and tool observations. */
 export interface RuntimeAggregate {
   catalogVersion: string
   sources: {

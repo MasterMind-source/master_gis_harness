@@ -1,11 +1,26 @@
 ---
 description: "Measure local raster value ranges with the pinned WhiteboxTools Open Core."
-kind: "package-reference"
+kind: package-bundle
 ---
 
 # @deepseek-ai/dsh-gis-ext-whitebox
 
 English | [中文](README.zh.md)
+
+## Summary
+
+Measure local raster value ranges with the pinned WhiteboxTools Open Core.
+
+## Table of Contents
+
+- [Usage](#usage)
+- [Configure and run](#configure-and-run)
+- [Read the output](#read-the-output)
+- [Dev Note](#dev-note)
+- [Model Experience](#model-experience)
+- [Known Limitations and Deferred Work](#known-limitations-and-deferred-work)
+
+## Usage
 
 This optional Host plugin registers `gis_ext_whitebox.run` for `RangeFilter`. It measures the difference between maximum and minimum raster values in each rectangular window. The tested runtime combines the conda-forge WhiteboxTools Open Core 2.4.0 build `py314h7e8cd81_4` with Fedora 43 x86-64 and GDAL 3.11.5. It uses native DSH Session, sandbox policy and subprocess services. It has zero GIS plugin dependencies.
 
@@ -23,13 +38,17 @@ The adapter keeps a range value only where the full window is valid and in bound
 
 Each invocation uses a fresh network-disabled sandbox. The default input cap is 8 MiB, with at most 262,144 cells and one simultaneous call. The wall-time deadline defaults to 25 seconds. The worker has 1 GiB of address space and 128 MiB of temporary storage, with a single host-visible output file capped at 8 MiB.
 
+## Dev Note
+
+None.
+
 ## Model Experience
 
 ### Rectangular range
 
 #### What the model sees
 
-The output grid, window, NoData policy, valid cell counts, QC status and artifact references.
+`gis_ext_whitebox.run` — The output grid, window, NoData policy, valid cell counts, QC status and artifact references.
 
 #### Token effect
 
@@ -41,4 +60,4 @@ The schema joins the enabled request tools. Result summaries enter normal tool h
 
 ## Known Limitations and Deferred Work
 
-Additional WhiteboxTools algorithms, backend builds, CRS profiles, data types and platforms require separate validation. Scientific and business validation remain `UNVERIFIED`. Use `DSH_GIS_WHITEBOX_BACKEND_READY=1` and `GIS_WHITEBOX_RUNTIME` pointing to the verified deployment directory for the keyless SDK replay. [SDK replay](../../../snapshots/sdk/gis-ext-whitebox/snapshot.yml)
+- Additional WhiteboxTools algorithms, backend builds, CRS profiles, data types and platforms require separate validation. Scientific and business validation remain `UNVERIFIED`. Use `DSH_GIS_WHITEBOX_BACKEND_READY=1` and `GIS_WHITEBOX_RUNTIME` pointing to the verified deployment directory for the keyless SDK replay. [SDK replay](../../../snapshots/sdk/gis-ext-whitebox/snapshot.yml)

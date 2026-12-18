@@ -1,14 +1,6 @@
 - id: agent-preset-registry
   config:
     default: gis-terrain-hydro
-- id: preset-standard
-  disabled: true
-- id: preset-minimal
-  disabled: true
-- id: preset-ptc
-  disabled: true
-- id: preset-cordis
-  disabled: true
 - insert:
     - id: gis-plugin-catalog
       name: '@deepseek-ai/dsh-gis-plugin-catalog'

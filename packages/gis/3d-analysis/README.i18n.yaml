@@ -3,14 +3,26 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/gis/3d-analysis/README.md
 /:
-  en: ea182296b288efd7
-  zh: 77ed8cc6a48dd3df
+  en: 9cd8250ab3d0e815
+  zh: f0b450c4a0512a95
 /deepseek-ai-dsh-gis-3d-analysis:
-  en: 58b8eb5cefa65237
-  zh: 60bac933e62e5592
+  en: 36813b7ab9851664
+  zh: bb93f00a33b561eb
+/deepseek-ai-dsh-gis-3d-analysis/summary:
+  en: 08cbe5fba3483431
+  zh: d05b93851e11b2d3
+/deepseek-ai-dsh-gis-3d-analysis/table-of-contents:
+  en: 9a05f7d386de118f
+  zh: e7ef0bc28997cd62
+/deepseek-ai-dsh-gis-3d-analysis/usage:
+  en: c32cb83a2e9b6fee
+  zh: 46fd339df6fda257
 /deepseek-ai-dsh-gis-3d-analysis/deployment-and-contract:
   en: 7125998b7fa65939
-  zh: 0d4e14e03f4a861f
+  zh: b7494729631a7bb7
+/deepseek-ai-dsh-gis-3d-analysis/dev-note:
+  en: b75c8458928b72b9
+  zh: eaac63c14c20b932
 /deepseek-ai-dsh-gis-3d-analysis/model-experience:
   en: 215e7ba838619b7b
   zh: a311da3843709f90
@@ -18,14 +30,14 @@
   en: 41aef12a51827ad2
   zh: 4fc67180d4486fa7
 /deepseek-ai-dsh-gis-3d-analysis/model-experience/3d-point-distance/what-the-model-sees:
-  en: b38538610de183e1
+  en: 91793f30876ce20e
   zh: 8e57e372fe04a8c1
 /deepseek-ai-dsh-gis-3d-analysis/model-experience/3d-point-distance/token-effect:
   en: d3cfa4ecec5d9925
   zh: 39f788a3ae39d6d3
 /deepseek-ai-dsh-gis-3d-analysis/model-experience/3d-point-distance/kv-cache-effect:
   en: eff8f38c13224810
-  zh: 7b6c49a95e825b47
+  zh: ecb0fba6b39a9ffb
 /deepseek-ai-dsh-gis-3d-analysis/known-limitations-and-deferred-work:
-  en: b3536bd4df684f3e
-  zh: 70bf260bc8d0d220
+  en: b0360c600162ccb4
+  zh: 9470a0d7482ad779

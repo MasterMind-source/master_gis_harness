@@ -2,12 +2,27 @@
 # section, a hash of its English and Chinese blocks outside code blocks and generated regions.
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/gis/3d-web/README.md
+/:
+  en: ecdf719575bf0b38
+  zh: cbad08b2034bf7a7
 /offline-3d-viewer:
-  en: d16ee8e44a626f39
-  zh: c2b5a4cd8e288b3e
+  en: ad06a8edd15f3ebb
+  zh: 47f6f6c621b7e9af
+/offline-3d-viewer/summary:
+  en: 1c43b4b59cd2196c
+  zh: 3ab605f4234aa451
+/offline-3d-viewer/table-of-contents:
+  en: 4a5a959906267e65
+  zh: ccf6e1dc956e4bd3
+/offline-3d-viewer/usage:
+  en: 335dcc8d89ea16cd
+  zh: a04ef06703c7e824
 /offline-3d-viewer/deploy-and-invoke:
   en: 7171e3b808ca6930
-  zh: 17c2a90740462cc9
+  zh: 0c7f8933a7f44bc3
+/offline-3d-viewer/dev-note:
+  en: b75c8458928b72b9
+  zh: eaac63c14c20b932
 /offline-3d-viewer/model-experience:
   en: 215e7ba838619b7b
   zh: a311da3843709f90
@@ -22,7 +37,7 @@
   zh: 3c2e881deb2f2e7a
 /offline-3d-viewer/model-experience/offline-webgl-viewer/kv-cache-effect:
   en: b9c2a04075ced80e
-  zh: 1d7aacb8286dedf7
+  zh: 89f521765334350c
 /offline-3d-viewer/known-limitations-and-deferred-work:
-  en: 2f53543aebf41dca
-  zh: 9d6b194abe00a765
+  en: 1cfb770be4fcc30e
+  zh: c89e99e08f14b71b

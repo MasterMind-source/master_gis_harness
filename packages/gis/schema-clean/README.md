@@ -1,7 +1,8 @@
 ---
 description: "Validate bounded GeoPackage structure and apply explicit, auditable attribute mappings into a new output for GIS Harness Host deployments."
-kind: package-reference
+kind: package-bundle
 ---
+
 # @deepseek-ai/dsh-gis-schema-clean
 
 English | [中文](README.zh.md)
@@ -15,13 +16,11 @@ Inspect GeoPackage vector fields, declared CRS, units and two-dimensional geomet
 - [Use this package](#use-this-package)
 - [Understand the implementation](#understand-the-implementation)
 - [Further Exploration](#further-exploration)
+- [Interaction details](#interaction-details)
+- [Dev Note](#dev-note)
 - [Model Experience](#model-experience)
 - [Known Limitations and Deferred Work](#known-limitations-and-deferred-work)
-- [Dev Note](#dev-note)
 
------
-
-<a id="use-this-package"></a>
 ## Use this package
 
 Mount `gis-schema-clean` as a function Plugin in a Host composition that already provides `tools` and the Host's `LocalSubprocessRuntime`. Configure the absolute Python executable, GIS authorization root and positive file, output, feature, field and runtime budgets. The selected interpreter must import GDAL/OGR 3.11.5; no dependency discovery, download, installation, or alternate backend is performed. The caller must supply a real Session and use its workspace root.
@@ -54,6 +53,7 @@ Set `SCHEMA_CLEAN_BACKEND_PYTHON` or `GIS_BACKEND_PYTHON` and `SCHEMA_CLEAN_WORK
 -----
 
 <a id="understand-the-implementation"></a>
+
 ## Understand the implementation
 
 <details>
@@ -66,6 +66,7 @@ The package registers only `dataset.schema_validate` and `dataset.attributes.cle
 -----
 
 <a id="further-exploration"></a>
+
 ## Further Exploration
 
 See the [GDAL/OGR vector API](https://gdal.org/en/stable/api/vector_layers.html), the [GIS package group](../README.md), and [repository defensive patterns](../../../docs/defensive-patterns/general.md).
@@ -73,18 +74,12 @@ See the [GDAL/OGR vector API](https://gdal.org/en/stable/api/vector_layers.html)
 -----
 
 <a id="model-experience"></a>
-## Model Experience
+
+## Interaction details
 
 The model can request the two registered tools with explicit field and validation parameters. Outputs contain bounded findings or a cleaning receipt; unsupported rules, unsafe paths and invalid mappings fail closed. These tools make no claim about topology, positional accuracy, or the truth of domain rules.
 
-## Known Limitations and Deferred Work
-
-<a id="known-limitations-and-deferred-work"></a>
-
-Only Linux path pinning and the stated local GDAL 3.11.5 runtime have been exercised. Use a deployment-controlled local filesystem: inode checks detect the tested replacements, but are not an operating-system sandbox against a hostile concurrent writer. Output byte limits are checked before publication, not enforced as a filesystem quota while OGR writes. Cleanup verifies exact device/inode ownership and preserves unknown or replaced temporary entries for operator recovery. PATH failures omit absolute filesystem paths; uncertain publication reports the Session-relative output and expected SHA-256 and retains the output. A detected source change before publication refuses delivery; a change after exclusive publication returns PUBLICATION_UNKNOWN and preserves the published file. No automatic retry or deletion of uncertain output is permitted. Other operating systems, Fedora packages, native ABI compatibility, transitive licenses and full profile installation require independent deployment verification. OGR driver semantics can vary by build. The accepted helper uses no QGIS and does not certify scientific or business correctness.
-
-<a id="dev-note"></a>
-### Dev Note
+## Dev Note
 
 <details>
 <summary>Maintainer verification evidence</summary>
@@ -92,3 +87,27 @@ Only Linux path pinning and the stated local GDAL 3.11.5 runtime have been exerc
 The isolated build produces and tests the packed package using read-only built Host peers and temporary task-local files. It does not install this plugin into a shipped profile. The test suite creates small local GeoPackages through OGR. Research evidence (A) is the supplied GDAL/OGR selection and bounded algorithm design; candidate build evidence (B) is strict package-only TypeScript compilation, bundling and tarball inspection; Host execution evidence (C) exercises the packed artifact with actual built Cordis peers, ToolsService, native executor and local managed subprocess. The test uses a minimal Host-issued Session context, not a durable Session log or full profile launch. The isolated report records exact commands, peer revisions and versions, runtime identity, source hashes, packed artifact hash, native test output and temporary-instance removal. Package-only compilation does not establish repository-wide build or hygiene acceptance.
 
 </details>
+
+## Model Experience
+
+### Session context
+
+#### What the model sees
+
+When admitted, the step receives the schema for `dataset.attributes.clean`, `dataset.schema_validate`.
+
+#### Token effect
+
+Tool definitions and returned results occupy request tokens.
+
+#### KV Cache effect
+
+Changes to the active tool set can invalidate the cached prefix.
+
+## Known Limitations and Deferred Work
+
+- <a id="known-limitations-and-deferred-work"></a>
+
+Only Linux path pinning and the stated local GDAL 3.11.5 runtime have been exercised. Use a deployment-controlled local filesystem: inode checks detect the tested replacements, but are not an operating-system sandbox against a hostile concurrent writer. Output byte limits are checked before publication, not enforced as a filesystem quota while OGR writes. Cleanup verifies exact device/inode ownership and preserves unknown or replaced temporary entries for operator recovery. PATH failures omit absolute filesystem paths; uncertain publication reports the Session-relative output and expected SHA-256 and retains the output. A detected source change before publication refuses delivery; a change after exclusive publication returns PUBLICATION_UNKNOWN and preserves the published file. No automatic retry or deletion of uncertain output is permitted. Other operating systems, Fedora packages, native ABI compatibility, transitive licenses and full profile installation require independent deployment verification. OGR driver semantics can vary by build. The accepted helper uses no QGIS and does not certify scientific or business correctness.
+
+<a id="dev-note"></a>

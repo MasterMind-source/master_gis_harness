@@ -92,10 +92,7 @@ describe.each(['web', 'desktop'] as const)('%s optional bundle overrides', (surf
 })
 
 describe('optional bundles', () => {
-  it('admits Computer Use only on macOS Hosts', () => {
-    expect(bundles.get('@deepseek-ai/dsh-cua-bundle')?.manifest.dsh?.bundle?.platforms).toEqual(['darwin'])
-  })
-  const shipped = ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app'].map(name => bundle(name).patches)
+  const shipped = PROFILE_TEMPLATES.web!.bundles.map(name => bundle(name).patches)
 
   it('ships at least one bundle switched off', () => {
     expect(OPTIONAL_BUNDLES.length).toBeGreaterThan(0)
@@ -194,9 +191,7 @@ describe('optional bundles', () => {
       const warnings: string[] = []
       const composed = composeEntries([...shipped, ...selected], warning => warnings.push(warning))
       expect(warnings).toEqual([])
-      for (const id of ['preset-standard', 'preset-cordis', 'preset-ptc', 'preset-minimal']) {
-        expect(presetRows(composed, id)).toEqual(presetRows(baseline, id))
-      }
+      expect(presetRows(composed, 'preset-gis-core')).toEqual(presetRows(baseline, 'preset-gis-core'))
       const ids = flattenRows(composed).map(row => row.id)
       expect(new Set(ids).size).toBe(ids.length)
     }
@@ -237,42 +232,13 @@ describe('optional bundles', () => {
     expect(composed.some(entry => entry.id === 'time-context')).toBe(false)
   })
 
-  it('keeps the clock and the reminder tools on the presets that declare them', () => {
-    const composed = composeEntries(shipped)
-    type PresetRow = { id?: string; name?: string; disabled?: boolean; config?: unknown }
-    const presetPlugins = (id: string): PresetRow[] => {
-      const row = composed.find(entry => entry.id === id)
-      if (row === undefined) throw new Error(`missing delivered preset row ${id}`)
-      const flat: PresetRow[] = []
-      // A `cordis:group` row nests its children in its own `config` array.
-      const walk = (rows: PresetRow[]): void => {
-        for (const entry of rows) {
-          flat.push(entry)
-          if (Array.isArray(entry.config)) walk(entry.config as PresetRow[])
-        }
-      }
-      walk((row.config as { plugins: PresetRow[] }).plugins)
-      return flat
+
+  it('keeps scheduling, shell and delegation tools outside GIS core', () => {
+    const plugins = presetRows(composeEntries(shipped), 'preset-gis-core')
+    expect(plugins.map(row => row.id)).toContain('gis-workbench-policy')
+    for (const id of ['time-context', 'tool-schedule', 'tool-bash', 'tool-pwsh', 'tool-subagent']) {
+      expect(plugins.map(row => row.id)).not.toContain(id)
     }
-    for (const id of ['preset-standard', 'preset-cordis', 'preset-ptc']) {
-      const plugins = presetPlugins(id)
-      for (const plugin of [
-        { id: 'time-context', name: '@deepseek-ai/dsh-time-context' },
-        { id: 'tool-schedule', name: '@deepseek-ai/dsh-tool-schedule' },
-      ]) {
-        const matches = plugins.filter(row => row.id === plugin.id && row.name === plugin.name)
-        expect(matches).toHaveLength(1)
-        expect(matches[0]?.disabled).not.toBe(true)
-      }
-    }
-    for (const id of ['preset-standard', 'preset-cordis', 'preset-ptc']) {
-      for (const rowId of ['tool-subagent', 'tool-subagent-fork']) {
-        expect(presetPlugins(id).find(plugin => plugin.id === rowId)?.config).not.toHaveProperty('toolFilter')
-      }
-    }
-    // `minimal` declares neither, so it composes no clock reading and no reminder tool.
-    expect(presetPlugins('preset-minimal').some(row => row.name === '@deepseek-ai/dsh-time-context'
-      || row.name === '@deepseek-ai/dsh-tool-schedule')).toBe(false)
   })
 
   it.each(OPTIONAL_BUNDLES)('%s resolves a title, description, and icon in both shipped languages', (name) => {

@@ -9,29 +9,43 @@ import { DistanceRunner } from './runner.ts'
 
 /** Trusted document identity and point registration. */
 export interface Dataset {
+  /** Stable identifier used to reference this registration. */
   id: string
+  /** Path of the registered input. */
   path: string
+  /** Expected revision of the registered input. */
   revision: string
+  /** Identifier of the registered object. */
   objectId: string
+  /** Identifier of the coordinate frame for this object. */
   frameRef: string
+  /** Origin recorded for this registration. */
   source: string
 }
 
 /** An operator-approved local XYZ frame. Its horizontal and vertical units are metres. */
 export interface Frame {
+  /** Stable identifier used to reference this registration. */
   id: string
+  /** Datum or local reference for vertical coordinates. */
   verticalReference: string
+  /** Origin recorded for this registration. */
   source: string
 }
 
 /** Deployment configuration for the currently authorized workspace and fixed worker. */
 export interface Config {
+  /** Authorized root for Session files. */
   workspaceRoot: string
+  /** Directory containing the approved worker runtime. */
   runtimeRoot: string
   /** Selects the approved SFCGAL and CGAL library versions for the local worker. */
   runtimeProfile?: string
+  /** Dataset registrations available to this deployment. */
   datasets: Dataset[]
+  /** Coordinate frames accepted by this deployment. */
   frames: Frame[]
+  /** Execution deadline in milliseconds. */
   timeoutMs: number
 }
 

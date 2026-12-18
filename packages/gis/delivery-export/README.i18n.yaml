@@ -10,7 +10,13 @@
   zh: 81960a5dc4651c01
 /gis-delivery-export/summary:
   en: 3aa02648a7c33cf0
-  zh: 7ed27d8c01fb0af6
+  zh: a14f98b52bc3d422
+/gis-delivery-export/table-of-contents:
+  en: f578317793d5f589
+  zh: 246160e5a90ca369
+/gis-delivery-export/dev-note:
+  en: b75c8458928b72b9
+  zh: eaac63c14c20b932
 /gis-delivery-export/model-experience:
   en: 215e7ba838619b7b
   zh: a311da3843709f90
@@ -25,7 +31,7 @@
   zh: ee26a8f55446d519
 /gis-delivery-export/model-experience/archive-receipt/kv-cache-effect:
   en: d7102ab175eabb2e
-  zh: 05369df935382976
+  zh: 94d76c24836d5141
 /gis-delivery-export/known-limitations-and-deferred-work:
   en: 247ed6360b63a801
-  zh: 51c0b1c9b2cbc31f
+  zh: 84f54e8e7125a1bf

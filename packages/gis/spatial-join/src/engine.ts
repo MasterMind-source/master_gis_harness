@@ -19,15 +19,25 @@ export class SpatialJoinError extends Error {
 function fail(code: string, message: string): never { throw new SpatialJoinError(code, message) }
 /** Explicit deployment paths, all owned by the Host rather than tool JSON. */
 export interface EngineConfig {
+  /** Python executable for the configured worker. */
   python: string
+  /** Authorized root for Session files. */
   workspaceRoot: string
+  /** Maximum file bytes allowed by the deployment. */
   maxFileBytes: number
+  /** Maximum output bytes allowed by the deployment. */
   maxOutputBytes: number
+  /** Maximum features allowed by the deployment. */
   maxFeatures: number
+  /** Maximum fields allowed by the deployment. */
   maxFields: number
+  /** Maximum pairs allowed by the deployment. */
   maxPairs: number
+  /** Maximum candidates allowed by the deployment. */
   maxCandidates: number
+  /** Maximum output rows allowed by the deployment. */
   maxOutputRows: number
+  /** Execution deadline in milliseconds. */
   timeoutMs: number
 }
 /** Host-issued Session authorization and execution identity. */
@@ -278,8 +288,11 @@ export class SpatialJoinEngine {
       try {
         const input = join(temporary, 'a.gpkg'), bInput = join(temporary, 'b.gpkg'), result = join(temporary, 'relations.gpkg'), copy = join(temporary, 'delivery.gpkg')
         await assertPrivate()
-        const source = await snapshotTo('a.gpkg',String(a.input),this.config.maxFileBytes)
-        const second = await snapshotTo('b.gpkg',String(b.input),this.config.maxFileBytes)
+        if (typeof a.input !== 'string' || typeof a.layer !== 'string' || typeof b.input !== 'string' || typeof b.layer !== 'string') {
+          fail('INPUT', 'Expected file and layer names for both inputs')
+        }
+        const source = await snapshotTo('a.gpkg',a.input,this.config.maxFileBytes)
+        const second = await snapshotTo('b.gpkg',b.input,this.config.maxFileBytes)
         const verifySources = async () => {
           for (const previous of [source,second]) {
             const now = await this.snapshot(root,relative(root,previous.path),this.config.maxFileBytes,signal)
@@ -355,8 +368,8 @@ export class SpatialJoinEngine {
           ...facts,
           callId:exec.callId, sessionId:exec.sessionId, cleanupWarnings,
           inputs:[
-            { path:String(a.input),layer:String(a.layer),sha256:source.sha256 },
-            { path:String(b.input),layer:String(b.layer),sha256:second.sha256 },
+            { path:a.input,layer:a.layer,sha256:source.sha256 },
+            { path:b.input,layer:b.layer,sha256:second.sha256 },
           ],
           output:{ ...facts.output,path:outputValue,sha256:publicationHash }, parameters:args, qc, schemaVersion:1, pluginVersion:'1.0.0',toolVersion:'1.0.0',variant:'qgis',
           execution:{ started,completed:new Date().toISOString(),taskId:process.env.GIS_TASK_ID ?? null,runId:process.env.GIS_TASK_RUN_ID ?? null,state:'completed',exitCode:0 },

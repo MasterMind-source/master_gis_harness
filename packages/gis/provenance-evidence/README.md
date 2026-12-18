@@ -2,6 +2,7 @@
 description: "Query bounded native GIS lineage and producer evidence in the current Session."
 kind: package-bundle
 ---
+
 # @deepseek-ai/dsh-gis-provenance-evidence
 
 English | [中文](README.zh.md)
@@ -16,9 +17,9 @@ For a verified vector.reproject identity, the query accepts absolute input and o
 
 - [Use this package](#use-this-package)
 - [Understand the implementation](#understand-the-implementation)
+- [Dev Note](#dev-note)
 - [Model Experience](#model-experience)
 - [Known Limitations and Deferred Work](#known-limitations-and-deferred-work)
-- [Dev Note](#dev-note)
 
 ## Use this package
 
@@ -38,6 +39,12 @@ The native `tool/call` arguments and `tool/result` message identify the existing
 Every linked file is checked through native fs containment and symlink probes, with workspace-files authorization before and after the pinned read. Freshness tokens are checked before, during and after SHA-256 hashing. Changes, missing files, absent hashes and refusal remain explicit. The plugin spawns no process, installs no GIS backend and writes no sidecar log. Successful execution, producer QC, independent QC and scientific certification have separate fields. A producer's `readbackPassed` never becomes independent or scientific PASS.
 
 </details>
+
+## Dev Note
+
+Run the task-owned native gate from the checkout root with `python3 -B -m pytest -p no:cacheprovider -q packages/gis/provenance-evidence/tests/test_gate.py`. Set `GIS_PROVENANCE_EVIDENCE` to a task-owned output directory. The host defaults to this checkout and can be overridden by `GIS_PROVENANCE_HOST`. Set `GIS_BACKEND_PYTHON` if the pytest interpreter lacks GDAL/OGR. The gate uses installed native TypeScript/tsdown tools, packs the plugin, boots an isolated native profile and records fresh schema-clean producer results. See [DEVELOPMENT_REPORT.md](DEVELOPMENT_REPORT.md) for historical execution scope, hashes and cleanup.
+
+Recorded `map.produce` calls contribute their hash-bound visual style and raster inputs and their PNG output. Legacy layout and style receipts remain supported.
 
 ## Model Experience
 
@@ -62,8 +69,3 @@ The Tool adds a declaration when this optional bundle is enabled. Queries do not
 - Session persistence supplies a physical size before open and bounded logical reads afterwards. A backend may decode its complete compressed log during open; the native API has no bounded decoder preflight. The plugin refuses unavailable size metadata and oversized logical results, but does not claim a hard pre-decode memory bound. It holds no projection cache. Missing/inaccessible paths are suppressed; parameters use conservative key and string redaction, which cannot recognize every secret embedded under an innocuous key. Read authorization probes and provider version tokens do not guarantee immunity to a hostile same-user process racing directory replacement. Windows, live HMR, registry installation, the full repository build and scientific validity remain unverified.
 
 <a id="dev-note"></a>
-### Dev Note
-
-Run the task-owned native gate from the checkout root with `python3 -B -m pytest -p no:cacheprovider -q packages/gis/provenance-evidence/tests/test_gate.py`. Set `GIS_PROVENANCE_EVIDENCE` to a task-owned output directory. The host defaults to this checkout and can be overridden by `GIS_PROVENANCE_HOST`. Set `GIS_BACKEND_PYTHON` if the pytest interpreter lacks GDAL/OGR. The gate uses installed native TypeScript/tsdown tools, packs the plugin, boots an isolated native profile and records fresh schema-clean producer results. See [DEVELOPMENT_REPORT.md](DEVELOPMENT_REPORT.md) for historical execution scope, hashes and cleanup.
-
-Recorded `map.produce` calls contribute their hash-bound visual style and raster inputs and their PNG output. Legacy layout and style receipts remain supported.

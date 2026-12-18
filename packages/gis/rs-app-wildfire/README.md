@@ -1,4 +1,27 @@
+---
+description: "Summarize USGS MTBS training fire severity strata by published polygon area."
+kind: package-bundle
+---
+
 # GIS Remote Sensing Wildfire
+
+English | [中文](README.zh.md)
+
+## Summary
+
+Summarize USGS MTBS training fire severity strata by published polygon area.
+
+## Table of Contents
+
+- [Usage](#usage)
+- [Install and configure](#install-and-configure)
+- [Dev Note](#dev-note)
+- [Model Experience](#model-experience)
+- [Known Limitations and Deferred Work](#known-limitations-and-deferred-work)
+
+## Usage
+
+The following reference includes deployment and verification details.
 
 `wildfire.mtbs.severity_area` summarizes the five training severity classes in the USGS and USDA Forest Service MTBS Habitat Management 2024 archive. The supported layers are Vista (2001) and Aspen (2009), both one-year post-fire extended assessments. The tool sums the published `SHAPE_Area` attributes and checks each polygon's area in NAD83(HARN) / UTM zone 12N (EPSG:3742).
 
@@ -14,7 +37,11 @@ Call the tool in a writable Session rooted at that workspace.
 {"input":"assets/Habitat_Management_2024.zip","fire":"Vista","output":"runs/vista"}
 ```
 
-The tool publishes `summary.json` and a versioned `receipt.json` in the new output directory. The receipt records input provenance and digest, the area method, the output digest, backend versions and execution identity. Existing output directories are preserved. The input limit is 50 MB, the feature limit is 20,000, and the deadline is 30 seconds.
+The tool publishes `summary.json` and a versioned `receipt.json` in the new output directory. The receipt records input source history and digest, the area method, the output digest, backend versions and execution identity. Existing output directories are preserved. The input limit is 50 MB, the feature limit is 20,000, and the deadline is 30 seconds.
+
+## Dev Note
+
+None.
 
 ## Model Experience
 
@@ -34,4 +61,4 @@ The tool appends each result to Session history. Enabling or disabling the bundl
 
 ## Known Limitations and Deferred Work
 
-The five class labels are the training layer's own strata. Projected feature sums can include overlaps. Scientific accuracy remains unverified, and operations for active fires, creating severity maps and measuring vegetation recovery are outside this release.
+- The five class labels are the training layer's own strata. Projected feature sums can include overlaps. Scientific accuracy remains unverified, and operations for active fires, creating severity maps and measuring vegetation recovery are outside this release.

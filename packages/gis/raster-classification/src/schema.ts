@@ -52,9 +52,9 @@ export function parseReceipt(value: unknown, request: Request, limits: Required<
   if (r.source.width <= 0 || r.source.height <= 0 || q.totalPixels > maxPixels || q.componentCount > limits.maxRegions
     || r.source.bytes > limits.maxFileBytes || r.output.bytes > limits.maxFileBytes || Buffer.byteLength(JSON.stringify(r)) > 524288) fail()
   if (!/^[a-f0-9]{64}$/.test(r.source.sha256) || !/^[a-f0-9]{64}$/.test(r.output.sha256)) fail()
-  if (r.success !== true || r.tool !== 'raster.classify_regions' || r.plugin !== 'gis-raster-classification' || r.pluginVersion !== '1.0.0' || r.scienceStatus !== 'EXPLORATORY_ONLY') fail()
+  if (!r.success || r.tool !== 'raster.classify_regions' || r.plugin !== 'gis-raster-classification' || r.pluginVersion !== '1.0.0' || r.scienceStatus !== 'EXPLORATORY_ONLY') fail()
   if (r.source.transform.length !== 6 || r.output.transform.length !== 6) fail()
-  if (r.output.nodata !== 0 || q.inputStable !== true || q.gridPreserved !== true || q.readbackPassed !== true) fail()
+  if (r.output.nodata !== 0 || ! q.inputStable || ! q.gridPreserved || ! q.readbackPassed) fail()
   if (JSON.stringify(r.parameters) !== JSON.stringify(request) || r.mode !== request.mode
     || r.output.path !== request.output || r.source.path !== request.input || r.source.band !== request.band) fail()
   if (r.output.width !== r.source.width || r.output.height !== r.source.height || r.output.crs !== r.source.crs

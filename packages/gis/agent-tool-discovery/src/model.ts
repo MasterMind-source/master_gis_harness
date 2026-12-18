@@ -4,12 +4,20 @@ import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { RuntimeSources } from '@deepseek-ai/dsh-gis-plugin-catalog'
 import type { Context } from '@deepseek-ai/cordis'
 
+/** Registration ID of the capability discovery tool. */
 export const discoveryToolId = 'gis.discover_capabilities'
+/** Model-visible name of the capability discovery tool. */
 export const discoveryToolName = 'gis_discover_capabilities'
 
 export type RuntimeReader = (agent: Agent, signal: AbortSignal) => Promise<RuntimeSources>
 
 
+/**
+ * Register capability discovery for the selected preset.
+ * @param ctx - Cordis context owning the registration.
+ * @param presetId - Preset used to resolve current tool admission.
+ * @param runtime - Reads live capability observations.
+ */
 export function installDiscoveryTool(ctx: Context, presetId: string, runtime: RuntimeReader): void {
   const definition = defineTool({
     name: discoveryToolName,

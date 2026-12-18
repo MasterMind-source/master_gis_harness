@@ -28,7 +28,7 @@ const thresholds = {
     nativeEpochCountError: 0, nativeIntervalErrorSeconds: 0, nativeDurationErrorSeconds: 0 },
   pointcloud: { typeI: 0.05, typeII: 0.1, totalError: 0.05, minKappa: 0.85, groundElevationRmseM: 0.15 },
 }
-const provenance = {
+const datasetSources = {
   sentinel: { item: scene.item_id, stac: scene.stac_url, source: admission.scenes[sceneId].assets,
     admissionSha256: sha(join(sentinelRoot, 'admission-probe.json')) },
   raleigh: { source: 'USGS 3DEP Raleigh admitted E2 snapshot', path: dem, sha256: sha(dem) },
@@ -68,7 +68,7 @@ function limits(metrics, bounds) {
 }
 
 try {
-  await domain('registration', provenance.sentinel, 'Same-grid translation diagnostic with nearest-neighbor GDAL warp; one UTM scene, five windows, 10 m resolution.', async () => {
+  await domain('registration', datasetSources.sentinel, 'Same-grid translation diagnostic with nearest-neighbor GDAL warp; one UTM scene, five windows, 10 m resolution.', async () => {
     const assets = ['reference.tif','target.tif'].map(name => ({ ...file(name),
       band: 1, source: label, license, quantity: 'red reflectance DN', unit: 'DN',
     }))
@@ -86,7 +86,7 @@ try {
     return { metrics, scientificVerdict: limits(metrics, thresholds.registration) ? 'PASS' : 'FAIL' }
   })
 
-  await domain('radiometry', provenance.sentinel, 'Sentinel-2 L2A decoding at scale 0.0001 and offset −0.1, then rs-spectral NDVI for absolute reflectance sums ≥ 0.02. Includes a native rs-radiometry Landsat control. Atmospheric retrieval is outside this benchmark.', async () => {
+  await domain('radiometry', datasetSources.sentinel, 'Sentinel-2 L2A decoding at scale 0.0001 and offset −0.1, then rs-spectral NDVI for absolute reflectance sums ≥ 0.02. Includes a native rs-radiometry Landsat control. Atmospheric retrieval is outside this benchmark.', async () => {
     const raster = file('reflectance.tif')
     const declaration = declare('reflectance', { schema_id: 'gis-harness/surface-reflectance-input@1.0',
       raster_ref: raster.path, raster_sha256: raster.sha256, quantity: 'SURFACE_REFLECTANCE',
@@ -130,7 +130,7 @@ try {
       scientificVerdict: passes ? 'PASS_L2A_DECODING_AND_NDVI_ONLY' : 'FAIL' }
   })
 
-  await domain('hydrology', { ...provenance.raleigh, plane: '24 × 32 eastward slope z = 200 − column; unit cell weights' },
+  await domain('hydrology', { ...datasetSources.raleigh, plane: '24 × 32 eastward slope z = 200 − column; unit cell weights' },
     'D8 routing and accumulation conservation. Raleigh uses a fixed NW 48 × 48 crop if the full DEM has unresolved interior flow. Public terrain consistency is conditional on computed directions.', async () => {
     const runtime = { python: process.env.GIS_FLOW_PYTHON ?? join(experiments, 'm3/flow-venv/bin/python'),
       trustedRoots: [workspace], gdalVersion: '3.11.5', pyshedsVersion: '0.5', flatEpsilonMetres: 1e-5,
@@ -160,7 +160,7 @@ try {
       scientificVerdict: Object.values(metrics).every(value => limits(value, thresholds.hydrology)) ? 'PASS' : 'FAIL' }
   })
 
-  await domain('gnss', { ...provenance.gnss, truth: 'ECEF header delta (3, 4, 12) m, 13 m length, 30 s epochs' },
+  await domain('gnss', { ...datasetSources.gnss, truth: 'ECEF header delta (3, 4, 12) m, 13 m length, 30 s epochs' },
     'RINEX 3.04 header coordinates and GPS epoch framing via GeoRinex. Native plugin inspects public RINEX 2.11. Carrier-phase position accuracy requires a different solver.', async () => {
     const metrics = run('rinex3', workspace, gnssRuntime)
     copyFileSync(observation, join(workspace, 'assets/ab020270.21o'))

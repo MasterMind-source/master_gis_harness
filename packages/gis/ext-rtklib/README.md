@@ -1,4 +1,27 @@
+---
+description: "Run a deployment-approved offline RTKLIB GPS L1 single-point solution."
+kind: package-bundle
+---
+
 # Offline RTKLIB single-point positioning
+
+English | [中文](README.zh.md)
+
+## Summary
+
+Run a deployment-approved offline RTKLIB GPS L1 single-point solution.
+
+## Table of Contents
+
+- [Usage](#usage)
+- [Deploy and invoke](#deploy-and-invoke)
+- [Dev Note](#dev-note)
+- [Model Experience](#model-experience)
+- [Known Limitations and Deferred Work](#known-limitations-and-deferred-work)
+
+## Usage
+
+The following reference includes deployment and verification details.
 
 `gis-ext-rtklib@0.1.0` registers `ext.rtklib.submit`. This call runs synchronously through the native DSH Session and publishes a raw RTKLIB solution, per-epoch JSON and a versioned receipt. GIS plugin package, tool and service dependencies are zero.
 
@@ -15,6 +38,10 @@ Enable with canonical absolute `workspaceRoot`, canonical absolute `backendPath`
 The verified profile uses plain GPS RINEX 2.10, explicit GPST, L1 C1 pseudorange, broadcast ephemerides and ionosphere correction, Saastamoinen troposphere and a 15-degree elevation mask. The observation header may carry L1, L2 and P2 fields alongside C1. The fixed solution uses C1 only. Satellite lists fit one epoch header line. Each input is limited to 4 MiB, with at most 4,096 observation epochs within 24 hours and 4,096 NAV records. The sandbox has a 15-second pre-publication deadline, CPU and memory limits, and no network.
 
 The native `solution.pos`, parsed `positions.json`, `summary.json`, effective `gps-single.conf` and `receipt.json` are published together. Positions use ECEF X, Y, Z in metres and GPST timestamps. `covarianceM2` lists xx, yy, zz, xy, yz, zx from RTKLIB's rounded standard deviations and signed square roots of cross-covariances. Each solution timestamp must match a unique observation timestamp within 50 ms. Both timestamps are recorded when the solver applies receiver clock corrections. The output preserves unsolved observation epochs and RTKLIB's quality code 5. It records frame realization and antenna reference point as unverified. Existing run directories are protected. Cancellation waits for the worker to stop. `OUTPUT_COMMITTED` identifies a published receipt if cancellation races publication, and `OUTCOME_UNKNOWN` blocks further calls in that plugin instance pending inspection.
+
+## Dev Note
+
+None.
 
 ## Model Experience
 
@@ -34,4 +61,4 @@ Enabling the bundle adds one declaration. Each invocation appends one bounded to
 
 ## Known Limitations and Deferred Work
 
-Receiver antenna calibration, precise frame realization, field accuracy, additional RINEX versions and constellations, differential and static solutions, real-time streams and durable background jobs require separate validation. The published artifacts are exploratory broadcast single-point results.
+- Receiver antenna calibration, precise frame realization, field accuracy, additional RINEX versions and constellations, differential and static solutions, real-time streams and durable background jobs require separate validation. The published artifacts are exploratory broadcast single-point results.

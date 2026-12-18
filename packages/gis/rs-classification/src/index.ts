@@ -83,7 +83,7 @@ const agreementCase = z.strictObject({
 const configSpec = z.strictObject({
   workspaceRoot: z.string().refine(canonical), assets: z.array(assetSpec).max(64),
   agreementCases: z.array(agreementCase).max(32).nullish(),
-}).refine(config => {
+}).refine((config) => {
   const cases = config.agreementCases ?? []
   return config.assets.length + cases.length > 0
     && new Set(config.assets.map(asset => asset.path)).size === config.assets.length
@@ -92,8 +92,11 @@ const configSpec = z.strictObject({
 
 /** Approve reference preparation inputs and optional pixel agreement cases. */
 export interface Config {
+  /** Authorized root for Session files. */
   workspaceRoot: string
+  /** Input assets available to this deployment. */
   assets: Array<z.infer<typeof assetSpec>>
+  /** Registered cases for checking agreement between engines. */
   agreementCases?: Array<z.infer<typeof agreementCase>> | null
 }
 const declarationConfig = schema.object({ path: schema.string().required(), sha256: schema.string().required() }).required()
@@ -140,7 +143,7 @@ const workerErrors = ['BACKEND_UNAVAILABLE', 'BACKEND_FAILED', 'INVALID_RASTER',
   'NODATA_MISMATCH', 'CLASS_MAP_INVALID', 'CLASS_VALUE_UNDECLARED', 'GRID_MISMATCH', 'REGION_OUTSIDE', 'BUDGET_EXCEEDED', 'OUTPUT_QC_FAILED'] as const
 const count = z.number().int().min(0).max(limits.maxPixels)
 const dimension = z.number().int().min(1).max(limits.maxDimension)
-const finite = z.number().finite()
+const finite = z.number()
 const workerReply = z.discriminatedUnion('status', [
   z.strictObject({ status: z.literal('ready'), build: z.literal('GDAL 3.11.5 / PROJ 9.6.2 / NumPy 2.3.5') }),
   z.strictObject({ status: z.literal('error'), code: z.enum(workerErrors) }),
@@ -158,7 +161,10 @@ const workerReply = z.discriminatedUnion('status', [
 const agreementTool = 'raster.classification.agreement'
 const agreementRequest = z.strictObject({ caseRef: caseId, outputDir: z.string().regex(safeRun) })
 type AgreementRequest = z.infer<typeof agreementRequest>
-const portableRaster = /^(?:assets|runs)\/(?:[a-zA-Z0-9][a-zA-Z0-9_.-]{0,79}\/){0,5}[a-zA-Z0-9][a-zA-Z0-9_.-]{0,96}\.[tT][iI][fF](?:[fF])?$/u
+const portableRaster = new RegExp(
+  String.raw`^(?:assets|runs)\/(?:[a-zA-Z0-9][a-zA-Z0-9_.-]{0,79}\/){0,5}`
+  + String.raw`[a-zA-Z0-9][a-zA-Z0-9_.-]{0,96}\.[tT][iI][fF](?:[fF])?$`, 'u',
+)
 const preparedLabels = z.strictObject({
   schema_id: z.literal('gis-harness/reference-label-raster@1.0'),
   raster_ref: z.string().regex(portableRaster), raster_sha256: z.string().regex(digest),
@@ -197,7 +203,7 @@ function matrixStats(matrix: number[][], excludedNoData: number, excludedUnknown
   let paired = 0
   let matching = 0
   for (const [row, cells] of matrix.entries()) {
-    matching += cells[row]!
+    matching += (cells[row] ?? fail('OUTPUT_QC_FAILED'))
     paired += cells.reduce((sum, value) => sum + value, 0)
   }
   return { paired, matching, different: paired - matching, excludedNoData, excludedUnknown,
@@ -211,21 +217,22 @@ function summarizeMatrices(result: z.infer<typeof matricesSpec>, regions: Region
   let unknown = 0
   if (result.regions.length !== regions.length) return fail('OUTPUT_QC_FAILED')
   const details = result.regions.map(({ id, matrix, excludedNoData, excludedUnknown }, index) => {
-    const region = regions[index]!
+    const region = (regions[index] ?? fail('OUTPUT_QC_FAILED'))
     if (id !== region.id || matrix.length !== size || matrix.some(row => row.length !== size)) return fail('OUTPUT_QC_FAILED')
     const stats = matrixStats(matrix, excludedNoData, excludedUnknown)
     if (stats.paired + excludedNoData + excludedUnknown !== region.width * region.height) return fail('OUTPUT_QC_FAILED')
     missing += excludedNoData
     unknown += excludedUnknown
     for (const [row, values] of matrix.entries()) {
-      for (const [column, value] of values.entries()) overallMatrix[row]![column]! += value
+      const totals = overallMatrix[row] ?? fail('BACKEND_FAILED')
+      for (const [column, value] of values.entries()) totals[column] = (totals[column] ?? fail('BACKEND_FAILED')) + value
     }
     return { ...region, ...stats, matrix }
   })
   const byClass = labels.map(({ code }, index) => {
-    const referencePixels = overallMatrix[index]!.reduce((sum, value) => sum + value, 0)
-    const candidatePixels = overallMatrix.reduce((sum, row) => sum + row[index]!, 0)
-    const matching = overallMatrix[index]![index]!
+    const referencePixels = (overallMatrix[index] ?? fail('OUTPUT_QC_FAILED')).reduce((sum, value) => sum + value, 0)
+    const candidatePixels = overallMatrix.reduce((sum, row) => sum + (row[index] ?? fail('OUTPUT_QC_FAILED')), 0)
+    const matching = overallMatrix[index]?.[index] ?? fail('BACKEND_FAILED')
     return { code, referencePixels, candidatePixels, matching,
       referenceAgreement: referencePixels ? matching / referencePixels : null,
       candidateAgreement: candidatePixels ? matching / candidatePixels : null }
@@ -241,7 +248,8 @@ async function stat(path: string) {
   }
 }
 
-async function snapshot(root: string, approved: { path: string, sha256: string }, budget: number, destination: string, signal: AbortSignal) {
+async function snapshot(root: string, approved: { path: string; sha256: string }, budget: number, destination: string,
+  signal: AbortSignal) {
   signal.throwIfAborted()
   const path = join(root, approved.path)
   const entry = await stat(path)
@@ -250,7 +258,7 @@ async function snapshot(root: string, approved: { path: string, sha256: string }
   const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
     .catch(() => fail('PATH_DENIED'))
   try {
-    if (await real('/proc/self/fd/' + file.fd) !== path || !sameInput(entry, await file.stat({ bigint: true }))) {
+    if (await real('/proc/self/fd/' + String(file.fd)) !== path || !sameInput(entry, await file.stat({ bigint: true }))) {
       return fail('INPUT_CHANGED')
     }
     const output = await open(destination, 'wx', 0o400)
@@ -286,7 +294,7 @@ type OutputScope = {
   signal: AbortSignal
   sessionId: string
   started: string
-  commit(products: Record<string, Buffer>, inputs: Array<Awaited<ReturnType<typeof snapshot>>>, receiptRef: string): Promise<void>
+  commit: (products: Record<string, Buffer>, inputs: Array<Awaited<ReturnType<typeof snapshot>>>, receiptRef: string) => Promise<void>
 }
 
 class Runner {
@@ -349,7 +357,7 @@ class Runner {
   }
 
   private async remove(path: string) {
-    await rm(path, { recursive: true, force: true }).catch(() => this.ctx.logger.warn('Could not clear private reference mask staging'))
+    await rm(path, { recursive: true, force: true }).catch(() => { this.ctx.logger.warn('Could not clear private reference mask staging') })
   }
 
   async preflight() {
@@ -455,7 +463,7 @@ class Runner {
     operation: (input: Input, scope: OutputScope) => Promise<Result>) {
     const root = this.config.workspaceRoot
     const session = exec.agent?.session
-    if (!session || exec.agent?.id !== session.id || session.header.cwd !== root) return fail('PATH_DENIED')
+    if (!session || exec.agent.id !== session.id || session.header.cwd !== root) return fail('PATH_DENIED')
     const authorize = () => {
       const policy = this.ctx.sandboxPolicy.resolve({ session })
       if (this.ctx.sessions.get(session.id) !== session || policy.workspaceRoot !== root || policy.mode === 'read-only') fail('PATH_DENIED')
@@ -583,7 +591,7 @@ class Runner {
     products: Record<string, Buffer>, signal: AbortSignal, verify: () => Promise<void>) {
     const root = await open(parent, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW)
       .catch(() => fail('PATH_DENIED'))
-    const held = '/proc/' + process.pid + '/fd/' + root.fd
+    const held = '/proc/' + String(process.pid) + '/fd/' + String(root.fd)
     let stage: string | undefined
     try {
       if (!sameIdentity(await root.stat({ bigint: true }), approved) || await real(held) !== parent) return fail('PATH_DENIED')

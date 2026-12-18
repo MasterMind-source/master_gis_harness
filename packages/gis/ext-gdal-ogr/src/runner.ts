@@ -29,7 +29,7 @@ export class GdalOgrRunner {
       const value = config[key]
       if (!Number.isSafeInteger(value) || value <= 0 || value > ceilings[key]) throw failure('CONTRACT', `Invalid host budget ${key}`)
     }
-    this.options = { ...config }
+    this.options = Object.assign({}, config)
   }
 
   async execute(request: Request, root: string, caller: AbortSignal, identity: CallIdentity): Promise<Receipt> {
@@ -46,7 +46,7 @@ export class GdalOgrRunner {
     const configured = resolve(this.options.workspaceRoot)
     if (workspace !== configured && !workspace.startsWith(`${configured}/`)) throw failure('PATH_DENIED', 'Session workspace is outside the configured workspaceRoot')
     const signal = AbortSignal.any([caller, this.lifetime.signal, AbortSignal.timeout(this.options.timeoutMs)])
-    if (signal.aborted) throw failure(caller.aborted ? 'CANCELLED' : 'TIMEOUT', 'GDAL/OGR call was interrupted')
+    if (isAborted(signal)) throw failure(caller.aborted ? 'CANCELLED' : 'TIMEOUT', 'GDAL/OGR call was interrupted')
     const directory = await mkdtemp(join(tmpdir(), 'gis-ext-gdal-ogr-'))
     let quiescent = true
     try {
@@ -58,14 +58,14 @@ export class GdalOgrRunner {
         env: { HOME: directory, TMPDIR: directory, XDG_CACHE_HOME: directory, GDAL_CONFIG_FILE: '/dev/null', GDAL_DRIVER_PATH: 'disable', GDAL_PYTHON_DRIVER_PATH: 'disable', GDAL_PAM_ENABLED: 'NO', GDAL_DISABLE_READDIR_ON_OPEN: 'TRUE', PROJ_NETWORK: 'OFF', PYTHONDONTWRITEBYTECODE: '1', PYTHONNOUSERSITE: '1', PYTHONPATH: '' },
       })
       quiescent = false
-      const stop = () => handle.terminate()
+      const stop = () => { handle.terminate() }
       signal.addEventListener('abort', stop, { once: true })
       try {
-        if (signal.aborted) stop()
+        if (isAborted(signal)) stop()
         const [done, exited] = await Promise.allSettled([handle.done, handle.waitForExit()])
         if (exited.status !== 'fulfilled' || !exited.value) { this.unknownExit = true; throw failure('PROCESS_ALIVE', 'Could not confirm GDAL/OGR worker exit') }
         quiescent = true
-        if (signal.aborted) throw failure(caller.aborted || this.lifetime.signal.aborted ? 'CANCELLED' : 'TIMEOUT', 'GDAL/OGR call was interrupted after worker exit')
+        if (isAborted(signal)) throw failure(caller.aborted || this.lifetime.signal.aborted ? 'CANCELLED' : 'TIMEOUT', 'GDAL/OGR call was interrupted after worker exit')
         const stdout = handle.collected.stdout?.readFrom(0)
         if (done.status !== 'fulfilled' || done.value.exitCode !== 0 || !stdout || stdout.lossy) throw failure('BACKEND_ERROR', 'GDAL/OGR worker did not return a complete receipt')
         let value: unknown
@@ -86,3 +86,5 @@ export class GdalOgrRunner {
     await Promise.allSettled([this.pending])
   }
 }
+
+function isAborted(signal: AbortSignal): boolean { return signal.aborted }

@@ -14,10 +14,15 @@ export const inject = ['subprocess', 'tools']
 
 /** Host-selected executable, workspace authorization and per-call budgets. */
 export interface Config {
+  /** Python executable for the configured worker. */
   python: string
+  /** Authorized root for Session files. */
   workspaceRoot: string
+  /** Maximum file bytes allowed by the deployment. */
   maxFileBytes: number
+  /** Maximum points allowed by the deployment. */
   maxPoints: number
+  /** Execution deadline in milliseconds. */
   timeoutMs: number
 }
 

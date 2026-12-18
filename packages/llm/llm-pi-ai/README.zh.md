@@ -83,6 +83,7 @@ kind: "package-reference"
 | `models` | 已安装目录 | 整体替换路由目录；每个条目从已安装模型取默认值 |
 | `modelOverrides` | 无 | 重塑个别已安装目录模型，而不替换其余模型 |
 | `compat` | 目录检测 | 无法识别端点的协议兼容开关 |
+| `toolNameEncoding` | 未设置 | 若路由仅允许 ASCII 字母、数字、下划线和连字符，且长度上限为 64，请设置为 `ascii` |
 | `defaultContextWindow` | `1,000,000` | 未描述模型的容量回退 |
 | `defaultMaxTokens` | `128,000` | 未描述模型的输出上限回退 |
 | `requestImagePixelBudget` | `4,194,304` | 每张确定性请求图片的总像素预算 |
@@ -91,6 +92,8 @@ kind: "package-reference"
 | `maxRequestImages` | `50` | 保留请求图片数量上限，保留图片超过时请求以 `IMAGE_OFFLOAD_REQUIRED` 失败。默认值取 Azure OpenAI 的 50 张上限；提供方接受更多图片的路由应调高 |
 | `imageOffloadCountQuantum` | `10`，不超过 `maxRequestImages` | 每次数量超限时省略的最老图片数 |
 | `retryPolicy` | normal，5 次重试 | 由 `dsh-llm-retry` 执行的提供方自有重试策略 |
+
+若网关拒绝带点的工具名，可在对应提供方配置中设置 `toolNameEncoding: ascii`。适配器只在请求副本中编码当前工具列表和历史调用及结果，执行前解码返回的调用。编码名为 `h_` 加 60 位 SHA-256 十六进制字符。原生 ID、调用 ID、参数、会话历史和审计记录保持原样。重复声明或哈希冲突会阻止发送。未知或当前未声明的返回名会触发 `MALFORMED_RESPONSE`。历史记录不授予调用权限。此选项保留 ToolRuntime 授权与校验，未启用的路由保持原有行为。
 
 生成的[配置目录](../../../docs/config-catalog.zh.md#deepseek-aidsh-llm-pi-ai)是每个受支持字段及其 JSDoc 的穷尽式真源。
 

@@ -2,6 +2,7 @@
 description: "Configure and verify bounded polygon intersection, union, difference and erase with managed QGIS Processing and independent OGR readback."
 kind: package-reference
 ---
+
 # @deepseek-ai/dsh-gis-vector-overlay
 
 English | [中文](README.zh.md)
@@ -15,13 +16,10 @@ Create new GeoPackages containing polygon intersections, union fragments or A-mi
 - [Use this package](#use-this-package)
 - [Understand the implementation](#understand-the-implementation)
 - [Further Exploration](#further-exploration)
+- [Dev Note](#dev-note)
 - [Model Experience](#model-experience)
 - [Known Limitations and Deferred Work](#known-limitations-and-deferred-work)
-- [Dev Note](#dev-note)
 
------
-
-<a id="use-this-package"></a>
 ## Use this package
 
 Mount the named-export plugin in a Host composition that already supplies native Tools, native tool execution and the existing local subprocess provider. Configure the approved Python/QGIS runtime, workspace authorization, versions, budgets and comparison tolerances explicitly. No backend discovery, provider installation, package download or fallback occurs. The disabled example in [cordis.patch.yml](cordis.patch.yml) is a deployment template; this package does not declare or automatically activate a profile bundle.
@@ -62,6 +60,7 @@ Installed RPM metadata declares QGIS a composite GPL-2.0-or-later/component lice
 -----
 
 <a id="understand-the-implementation"></a>
+
 ## Understand the implementation
 
 <details>
@@ -88,6 +87,7 @@ Run `"$GIS_PYTEST_PYTHON" -B packages/gis/vector-overlay/tests/test-session-repl
 -----
 
 <a id="further-exploration"></a>
+
 ## Further Exploration
 
 See [native Tools](../../../docs/subsystems/tools.md), [architecture](../../../docs/architecture.md), and the [package tests](tests/native.test.mjs) for execution ownership and reproducible examples.
@@ -95,6 +95,16 @@ See [native Tools](../../../docs/subsystems/tools.md), [architecture](../../../d
 -----
 
 <a id="model-experience"></a>
+
+## Dev Note
+
+<details>
+<summary>Maintainer verification scope</summary>
+
+D0 fixtures are purpose-written exact polygons and attributes, released under CC0 for these tests. The isolated report records commands, runtime/peer versions, source hashes, tarball identity and instance removal. It verifies packed-artifact native execution and actual cordis.yml loading, not formal integration or host Acceptance. Main owns those independent decisions.
+
+</details>
+
 ## Model Experience
 
 ### Polygon overlay Tools
@@ -121,11 +131,3 @@ Tool schemas remain stable across calls. Parameters, paths, hashes and execution
 - Pairwise QC and in-memory Processing bound practical data scale. Resource settings do not establish kernel memory/CPU/disk quotas. Repository-wide integration gates remain separate from the package tests.
 
 <a id="dev-note"></a>
-### Dev Note
-
-<details>
-<summary>Maintainer verification scope</summary>
-
-D0 fixtures are purpose-written exact polygons and attributes, released under CC0 for these tests. The isolated report records commands, runtime/peer versions, source hashes, tarball identity and instance removal. It verifies packed-artifact native execution and actual cordis.yml loading, not formal integration or host Acceptance. Main owns those independent decisions.
-
-</details>

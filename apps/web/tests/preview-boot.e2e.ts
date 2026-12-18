@@ -694,7 +694,6 @@ async function toggleOptionalBundles(page: Page): Promise<void> {
       })
     }
     return {
-      cua: bundles.filter(entry => entry.name === '@deepseek-ai/dsh-cua-bundle'),
       optional: bundles.filter(entry => entry.optional).map(entry => ({
         name: entry.name, enabled: entry.enabled, availability: entry.availability, error: entry.error ?? null,
         title: typeof entry.meta?.title, icon: typeof entry.meta?.icon, metaError: entry.meta?.error ?? null,
@@ -707,14 +706,10 @@ async function toggleOptionalBundles(page: Page): Promise<void> {
   expect(result.optional.map(entry => entry.name).sort()).toEqual([...OPTIONAL_BUNDLES].sort())
   expect(result.optional.filter(entry => entry.enabled || entry.availability !== 'installation')).toEqual([])
   expect(result.optional.filter(entry => entry.error !== null)).toEqual([])
-  expect(result.cua).toHaveLength(1)
-  expect(result.cua[0]).toMatchObject({ name: '@deepseek-ai/dsh-cua-bundle', optional: false,
-    availability: 'missing', error: { code: 'unsupported-platform' } })
   // Metadata resolves through the Worker's Node internal modules: every optional bundle shows its title and icon.
   expect(result.optional.filter(entry => entry.metaError !== null || entry.title !== 'object' || entry.icon !== 'string')).toEqual([])
   expect(result.inventoryErrors).toEqual([])
   console.info(`preview boot: optional bundle toggles ${JSON.stringify(result.toggles.map(({ name, enable, disable, error }) => ({ name, enable, disable, error })))}`)
-  expect(result.toggles.find(toggle => toggle.name === '@deepseek-ai/dsh-cua-bundle')).toBeUndefined()
   const supported = result.toggles
   expect(supported.filter(toggle => toggle.enable !== 'applied' || toggle.disable !== 'applied')
     .map(({ name, enable, disable }) => ({ name, enable, disable }))).toEqual([])

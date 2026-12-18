@@ -1,0 +1,93 @@
+---
+description: "对照已安装资源预检 GIS 组合清单。"
+kind: package-bundle
+---
+
+# @deepseek-ai/dsh-gis-bundle-manifest
+
+[English](README.md) | 中文
+
+## 概述
+
+对照已安装资源预检 GIS 组合清单。
+
+## 目录
+
+- [用法](#usage)
+- [清单版本 1.0](#manifest-version-10)
+- [Business Profile compiler](#business-profile-compiler)
+- [交互说明](#interaction-details)
+- [开发备注](#dev-note)
+- [模型体验](#model-experience)
+- [已知限制与后续工作](#known-limitations-and-deferred-work)
+
+<a id="usage"></a>
+## 用法
+
+以下保留英文技术说明中的参数、示例和核验条件，便于与原始实现逐项核对。
+
+This optional Cordis bundle exposes `ctx.gisBundleManifest.validateBundle(document, inventory, signal)`. The Host enables it explicitly. The service returns a preview of typed composition references, version conflicts, and dependency readiness within the supplied inventory.
+
+<a id="manifest-version-10"></a>
+## 清单版本 1.0
+
+Pass parsed JSON from a trusted Host parser. A YAML consumer controls input size and rejects duplicate keys, custom tags and aliases before calling the service. The service accepts closed version 1.0 records bounded to 1,000 references and 256 KiB of normalized JSON. A combination can use the same ID in distinct entity types.
+
+```yaml
+schema_id: gis-harness/bundle
+schema_version: "1.0"
+id: bundle-project-intake
+version: "0.1.0"
+name: Project intake
+includes_plugins: [gis-schema-clean]
+optional_plugins: []
+includes_skills: []
+includes_pipeline_templates: []
+optional_mcp_connectors: []
+version_constraints:
+  - type: plugin
+    id: gis-schema-clean
+    version: "0.1.0"
+activation: {mode: explicit, scope: profile}
+status: REVIEWED_METADATA
+```
+
+Each optional `version_constraints` entry pins one declared member to an exact SemVer. The Host supplies the `BundleInventory` v1 input. It covers the authorized subset of Plugin, Skill, Pipeline, and MCP references, with SHA-256 source revisions, coverage, UTC read times and explicit member state. For every available member it declares the required transitive references and any exact versions on those edges. The caller owns source authentication, freshness at collection, and filtering the inventory to the authorized scope. An inventory without trusted coverage cannot establish that a member is absent. A source read over 24 hours before the check yields an unknown outcome for affected dependencies.
+
+The service reports `ready`, `partial`, `blocked` or `unknown`, with member JSON Pointers, source attribution and a versioned SHA-256 receipt for normalized inputs and the result. A known blocker on a required branch takes precedence over unknown required references. Optional branch issues are warnings. Recheck the scoped inventory before using a preflight to make an activation decision.
+
+## Business Profile compiler
+
+Edit [profiles.json](profiles.json) to change the four business Profile declarations. Run `node packages/gis/bundle-manifest/compile.mjs --write` to update the bundle descriptors and Cordis patches. Run the same command without arguments to check the generated files and dependencies. The pack builder consumes the compiler’s `--pack-profiles` output.
+
+<a id="interaction-details"></a>
+## 交互说明
+
+The package contributes a Host service. A Host may present selected diagnostics or a receipt as text. It changes no model prompt, native Tool declaration, or KV-cache behavior by itself.
+
+<a id="dev-note"></a>
+## 开发备注
+
+无。
+
+<a id="model-experience"></a>
+## 模型体验
+
+### 会话上下文
+
+#### 模型可见内容
+
+`@deepseek-ai/dsh-gis-bundle-manifest` 向宿主提供功能。调用方决定模型可见的内容。
+
+#### 令牌影响
+
+只有调用方加入请求的内容占用令牌。
+
+#### KV 缓存影响
+
+缓存复用取决于调用方的请求前缀。
+
+<a id="known-limitations-and-deferred-work"></a>
+## 已知限制与后续工作
+
+- 宿主负责组装清单和解析输入，预检不写入配置。

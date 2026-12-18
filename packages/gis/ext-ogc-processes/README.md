@@ -1,11 +1,27 @@
 ---
 description: "Call a pinned OGC Processes service for an approved CRS84 raster subset."
-kind: "package-reference"
+kind: package-bundle
 ---
 
 # @deepseek-ai/dsh-gis-ext-ogc-processes
 
 English | [中文](README.zh.md)
+
+## Summary
+
+Call a pinned OGC Processes service for an approved CRS84 raster subset.
+
+## Table of Contents
+
+- [Usage](#usage)
+- [Configure and call](#configure-and-call)
+- [Read results](#read-results)
+- [Interaction details](#interaction-details)
+- [Dev Note](#dev-note)
+- [Model Experience](#model-experience)
+- [Known Limitations and Deferred Work](#known-limitations-and-deferred-work)
+
+## Usage
 
 This optional Host plugin registers `gis_ext_ogc_processes.execute` for OGC API - Processes Part 1 1.0.0. Its first profile is a synchronous raw GeoTIFF response from the pinned `approved-raster-subset` process on a provisioned loopback HTTPS pygeoapi 0.24.0 endpoint. It has zero GIS plugin dependencies.
 
@@ -21,7 +37,7 @@ Each deployment maps one asset to one source revision and SHA-256. Issue fresh a
 
 The adapter verifies the result against the reference raster using offline GDAL 3.11.5. It compares grid, CRS, type, unit, mask and pixel values. It publishes `subset.tif` with a version 1 receipt. An exclusive submission marker in the Host-managed `approvalRoot` consumes each approval before POST. Configure this directory outside the writable Session workspace. If a synchronous response is interrupted after submission, the plugin records an unknown outcome and blocks new calls in the current deployment pending review.
 
-## Model Experience
+## Interaction details
 
 ### Approved raster subset
 
@@ -37,6 +53,26 @@ The tool returns a bounded summary. The raster and receipt stay in files.
 
 The enabled tool schema joins the request header. The result becomes ordinary tool-call history.
 
-## Limitations
+## Dev Note
 
-The verified variant is loopback HTTPS and synchronous execution. External endpoint approval, credentials, asynchronous jobs, server-side Dismiss and WPS require separate verification. Scientific and business applicability are unverified. [SDK replay](../../../snapshots/sdk/gis-ext-ogc-processes/snapshot.yml)
+None.
+
+## Model Experience
+
+### Session context
+
+#### What the model sees
+
+When admitted, the step receives the schema for `gis_ext_ogc_processes.execute`.
+
+#### Token effect
+
+Tool definitions and returned results occupy request tokens.
+
+#### KV Cache effect
+
+Changes to the active tool set can invalidate the cached prefix.
+
+## Known Limitations and Deferred Work
+
+- The verified variant is loopback HTTPS and synchronous execution. External endpoint approval, credentials, asynchronous jobs, server-side Dismiss and WPS require separate verification. Scientific and business applicability are unverified. [SDK replay](../../../snapshots/sdk/gis-ext-ogc-processes/snapshot.yml)

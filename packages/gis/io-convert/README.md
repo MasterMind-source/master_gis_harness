@@ -1,6 +1,6 @@
 ---
 description: "Convert bounded vector and raster datasets or import Shapefiles and multispectral ENVI scenes through GDAL with atomic publication."
-kind: "package-reference"
+kind: package-reference
 ---
 
 # @deepseek-ai/dsh-gis-io-convert
@@ -16,13 +16,10 @@ Convert supported vector and raster datasets with six fixed GDAL profiles. Compl
 - [Use this package](#use-this-package)
 - [Understand the implementation](#understand-the-implementation)
 - [Further Exploration](#further-exploration)
+- [Dev Note](#dev-note)
 - [Model Experience](#model-experience)
 - [Known Limitations and Deferred Work](#known-limitations-and-deferred-work)
-- [Dev Note](#dev-note)
 
------
-
-<a id="use-this-package"></a>
 ## Use this package
 
 Mount the plugin beside the existing native tools and local subprocess services in a `dsh` composition.
@@ -93,6 +90,7 @@ The four strict profiles use the following common subset. Vector conversion requ
 -----
 
 <a id="understand-the-implementation"></a>
+
 ## Understand the implementation
 
 <details>
@@ -118,6 +116,7 @@ The receipt identifies every source and generated dataset file by path, role, by
 -----
 
 <a id="further-exploration"></a>
+
 ## Further Exploration
 
 - [Architecture](../../../docs/architecture.md) — native services and composition.
@@ -128,6 +127,16 @@ The receipt identifies every source and generated dataset file by path, role, by
 -----
 
 <a id="model-experience"></a>
+
+## Dev Note
+
+<details>
+<summary>Working context for maintainers — click to expand</summary>
+
+The isolated verifier assembles actual native peers under a supplied private host, runs this package’s production tsdown configuration, preserves the separate `lib/types` declarations, and packs the original package manifest. It checks the declared `lib/index.js` payload and byte-identical Python modules, then invokes the four strict profiles through the unpacked entry with real native services. Set `GIS_TEST_SCENES` to the clean fixture directory and `GIS_TEST_READBACK` to a separate empty directory to exercise both imports and retain outputs for [independent checks](tests/readback.py). Use `--offline-modules` for preinstalled external dependencies. Validation-schema helpers remain outside the package payload. `--production-tooling /absolute/private/tooling` can reuse a private tsdown 0.22.2 installation; otherwise the verifier installs that version in the private host. It records dependency versions, payload hashes and each build/test command. Use the same approved GDAL interpreter for Python tests and the host verifier. Keep generated artifacts, runtime inventories, dependency installs and caches outside the source tree. The source package does not launch an application.
+
+</details>
+
 ## Model Experience
 
 ### Fixed-profile batch conversion
@@ -160,11 +169,3 @@ This development candidate has the following limits.
 - Shared root manifest, lockfile, configuration catalog and corpus-wide snapshot/gates are outside this package-only candidate; Main owns integration and acceptance.
 
 <a id="dev-note"></a>
-### Dev Note
-
-<details>
-<summary>Working context for maintainers — click to expand</summary>
-
-The isolated verifier assembles actual native peers under a supplied private host, runs this package’s production tsdown configuration, preserves the separate `lib/types` declarations, and packs the original package manifest. It checks the declared `lib/index.js` payload and byte-identical Python modules, then invokes the four strict profiles through the unpacked entry with real native services. Set `GIS_TEST_SCENES` to the clean fixture directory and `GIS_TEST_READBACK` to a separate empty directory to exercise both imports and retain outputs for [independent checks](tests/readback.py). Use `--offline-modules` for preinstalled external dependencies. Validation-schema helpers remain outside the package payload. `--production-tooling /absolute/private/tooling` can reuse a private tsdown 0.22.2 installation; otherwise the verifier installs that version in the private host. It records dependency versions, payload hashes and each build/test command. Use the same approved GDAL interpreter for Python tests and the host verifier. Keep generated artifacts, runtime inventories, dependency installs and caches outside the source tree. The source package does not launch an application.
-
-</details>

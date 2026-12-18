@@ -272,7 +272,7 @@ describe('native staged exposure', () => {
     })
     tool(ctx, 'z_anchor')
     const remove = ctx.tools.register(definition)
-    const stage = (enabled: boolean) => ctx.tools.stage(agent, ['measure'], enabled ? ['measure'] : [])
+    const stage = (enabled: boolean) => { ctx.tools.stage(agent, ['measure'], enabled ? ['measure'] : []) }
     stage(false)
     await send(agent, 'first')
     expect(adapter.requests[0]?.tools).toMatchObject([{ name: 'measure', deferLoading: true }, { name: 'z_anchor' }])

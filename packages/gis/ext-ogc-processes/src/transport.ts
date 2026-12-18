@@ -31,8 +31,8 @@ function transfer(port: number, ca: Buffer, path: string, signal: AbortSignal, b
       },
     }, (response) => {
       response.on('error', reject)
-      response.on('aborted', () => reject(new Error('incomplete response')))
-      const stop = (error: unknown) => { reject(error); response.destroy() }
+      response.on('aborted', () => { reject(new Error('incomplete response')) })
+      const stop = (error: unknown) => { reject(error instanceof Error ? error : new Error('Invalid service response', { cause: error })); response.destroy() }
       try {
         const asyncReply = /\brespond-async\b/iu.test(String(response.headers['preference-applied'] ?? ''))
         if (response.statusCode !== 200 || response.headers.location !== undefined ||

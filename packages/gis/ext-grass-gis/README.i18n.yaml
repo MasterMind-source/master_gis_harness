@@ -3,17 +3,29 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/gis/ext-grass-gis/README.md
 /:
-  en: 6544c1ad538f71e1
-  zh: 364c514fb3399b56
+  en: a99e0d344079e39b
+  zh: b1d9e69c6721248f
 /deepseek-ai-dsh-gis-ext-grass-gis:
-  en: 0ca60b72b8774de0
-  zh: 8e533f85722d015f
+  en: 95b80b8cc0b6b249
+  zh: e41a924e87190ee3
+/deepseek-ai-dsh-gis-ext-grass-gis/summary:
+  en: 5d087f466fe23dca
+  zh: c864ce6ddca3c50e
+/deepseek-ai-dsh-gis-ext-grass-gis/table-of-contents:
+  en: 872ffdc3a33eaee6
+  zh: 516b656be24e8d30
+/deepseek-ai-dsh-gis-ext-grass-gis/usage:
+  en: 0c5302f81e9c86a5
+  zh: 996a758b349a14a4
 /deepseek-ai-dsh-gis-ext-grass-gis/set-up-a-deployment:
   en: 02fa87107a1c8f13
-  zh: ca6ba09333ef5643
+  zh: b09af9ae77ff0c03
 /deepseek-ai-dsh-gis-ext-grass-gis/run-and-read-back-a-grid:
   en: 5186320a8a3c114c
-  zh: 9cb88ce0302789df
+  zh: 6baeab5034e50c48
+/deepseek-ai-dsh-gis-ext-grass-gis/dev-note:
+  en: b75c8458928b72b9
+  zh: eaac63c14c20b932
 /deepseek-ai-dsh-gis-ext-grass-gis/model-experience:
   en: 215e7ba838619b7b
   zh: a311da3843709f90
@@ -21,14 +33,14 @@
   en: bf57d0e87dca1f0d
   zh: bbe97fc2ad31af7f
 /deepseek-ai-dsh-gis-ext-grass-gis/model-experience/fixed-focal-median/what-the-model-sees:
-  en: ab9905ac671f47ea
+  en: addb95cf92ebf943
   zh: 79ecdb5f9b8933d0
 /deepseek-ai-dsh-gis-ext-grass-gis/model-experience/fixed-focal-median/token-effect:
   en: d766e66c6d435dbc
   zh: 1d4964c59f475c69
 /deepseek-ai-dsh-gis-ext-grass-gis/model-experience/fixed-focal-median/kv-cache-effect:
   en: 456343f4389df2ff
-  zh: 8773c4440701abb7
+  zh: b892667a34ea1d97
 /deepseek-ai-dsh-gis-ext-grass-gis/known-limitations-and-deferred-work:
-  en: 48ec67185f8813fc
-  zh: 19474257211fded8
+  en: 55e2c4b41d0662f8
+  zh: f935bdd1b64c86f0

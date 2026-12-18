@@ -1,5 +1,5 @@
 ---
-description: Evaluate GeoTIFF expressions and classify aligned pixels with explicit input validity and masks.
+description: "Evaluate GeoTIFF expressions and classify aligned pixels with explicit input validity and masks."
 kind: package-bundle
 ---
 
@@ -15,10 +15,10 @@ Evaluate pixel expressions and classify values on aligned GeoTIFF bands. Each ca
 
 - [Use this package](#use-this-package)
 - [Understand the implementation](#understand-the-implementation)
+- [Dev Note](#dev-note)
 - [Model Experience](#model-experience)
 - [Known Limitations and Deferred Work](#known-limitations-and-deferred-work)
 
-<a id="use-this-package"></a>
 ## Use this package
 
 The [bundle patch](cordis.patch.yml) is disabled by default. Enable it with native tools, local subprocesses and the shared raster runtime. Set absolute `python`, canonical `trustedRoots`, `maxFileBytes`, `maxCells`, `memoryBytes`, `maxTempBytes` and `timeoutMs`. Cold GDAL workers require at least 1 GiB of virtual address space. Each source counts all its bands against the cell limit. The combined selected bands and mask must also fit. Reserve temporary space for a snapshot per reference, even for repeated paths.
@@ -34,6 +34,7 @@ Both `all_inputs_valid` and `explicit_mask` exclude cells with any invalid input
 Use Session-relative paths within authorized roots. Absolute paths, URI/VSI forms, dot components, backslashes, links, nonregular files, ambiguous sidecars and existing destinations are rejected. Publication atomically creates a directory in an existing parent. If interrupted or publication is uncertain, inspect the destination and manifest before retrying.
 
 <a id="understand-the-implementation"></a>
+
 ## Understand the implementation
 
 Each tool registration owns its disposer. One isolated worker runs at a time. The worker snapshots inputs and checks CRS, dimensions and affine transforms. The closed interpreter parses expressions as data and computes bounded NumPy blocks without executing Python expressions. The worker verifies all output pixels and source hashes before publication.
@@ -41,6 +42,11 @@ Each tool registration owns its disposer. One isolated worker runs at a time. Th
 Run `/usr/bin/python3.14 -B -m unittest discover -s packages/gis/raster-algebra/tests -p test_backend.py` for GDAL tests including the licensed public fixture. Package-local `pnpm pack` builds the worker bundle and declarations. The [isolated host test](tests/host.mjs) runs beside an unpacked package with the host services installed. It reads `GIS_OVERLAYS` and `GIS_SCENES` directories and optionally copies verified results to `GIS_RESULTS`.
 
 <a id="model-experience"></a>
+
+## Dev Note
+
+None.
+
 ## Model Experience
 
 ### Raster calculations and classification
@@ -58,6 +64,7 @@ The two schemas add fixed request text while visible. Each result adds a receipt
 Receipts append to history. Changing tool visibility or schemas can invalidate a reusable prefix from the first affected token.
 
 ## Known Limitations and Deferred Work
+
 <a id="known-limitations-and-deferred-work"></a>
 
 - Linux GDAL and NumPy are required. Windows support is unverified.

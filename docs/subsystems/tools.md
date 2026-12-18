@@ -650,6 +650,15 @@ Concrete tool registry and scoped executor dispatcher.
 
 ```ts cordis-catalog
 /**
+ * Replace the next native step's deferred pool and requested activations.
+ * Requests are pinned to registration identity and still require fresh admission.
+ * @param agent - live Agent owning this policy.
+ * @param deferred - names withheld from immediate execution, including future registrations.
+ * @param active - subset to offer on subsequent admitted steps.
+ */
+stage(agent: ScopeKey, deferred: readonly string[], active: readonly string[]): void
+
+/**
  * Register globally or in the calling agent scope. Scoped tools shadow
  * globals; duplicates within one layer and the reserved `run_code` name fail.
  * @param definition - tool schema, execution, and optional finalization/presentation callbacks.

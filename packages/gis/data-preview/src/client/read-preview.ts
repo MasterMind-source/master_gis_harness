@@ -1,4 +1,9 @@
-/** Retry a busy Host while a superseded preview releases its subprocess slot. */
+/**
+ * Retry a busy Host while a superseded preview releases its subprocess slot.
+ * @param read - Performs one preview request.
+ * @param signal - Cancels the operation.
+ * @returns Preview response after bounded retries for a busy host.
+ */
 export async function readWithBusyRetry<T extends { ok: true } | { ok: false; code: string }>(
   read: () => Promise<T>, signal: AbortSignal,
 ): Promise<T | { ok: false; code: string }> {

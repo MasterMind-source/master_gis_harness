@@ -12,7 +12,7 @@ function fixture(files: Record<string, string | Record<string, unknown>>): strin
   roots.push(root)
   for (const [relative, value] of Object.entries(files)) {
     const preset = /^preset:(.+)$/.exec(relative)
-    const path = join(root, preset === null ? relative : `packages/bundle/web-app/presets/${preset[1]}.patch.yml`)
+    const path = join(root, preset === null ? relative : `packages/bundle/gis-${preset[1]}/cordis.patch.yml`)
     mkdirSync(dirname(path), { recursive: true })
     writeFileSync(path, preset === null ? (typeof value === 'string' ? value : `${JSON.stringify(value, null, 2)}\n`) : JSON.stringify([{ insert: [{ name: '@deepseek-ai/dsh-agent-preset', config: { id: preset[1], plugins: typeof value === 'string' ? loadCordisYaml(value) : value } }] }]))
   }
@@ -40,7 +40,7 @@ afterEach(() => {
 
 describe('verifyRuntimeClosure', () => {
   it('checks a private worker closure without requiring application presets', async () => {
-    const manifestPath = 'packages/ssh/ssh-helper-runtime/package.json'
+    const manifestPath = 'packages/core/private-worker/package.json'
     const root = fixture({ [manifestPath]: { name: 'helper', dependencies: { '@scope/worker': 'workspace:^' } } })
     workspace(root, '@scope/worker', { peerDependencies: { '@scope/peer': 'workspace:^' } })
     workspace(root, '@scope/peer', {})
@@ -144,7 +144,7 @@ describe('verifyRuntimeClosure', () => {
 
     expect(result.presetCount).toBe(0)
     expect(result.failures).toEqual([
-      'no agent presets matched packages/bundle/web-app/presets/*.patch.yml',
+      'no agent presets matched packages/bundle/gis-*/cordis.patch.yml',
     ])
   })
 

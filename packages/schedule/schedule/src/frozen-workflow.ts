@@ -59,7 +59,8 @@ export function freezeWorkflow(inspection: SessionInspection, review: {
       const args: unknown = JSON.parse(raw)
       if (hasBinding(args)) throw new Error('Reserved sample placeholder')
       pending.set(callId, event.data)
-      steps.push({ callId, tool: name, parameters: JSON.parse(replace(args, review.original, '$sample')) as unknown, expect: 'success' })
+      const parameters: unknown = JSON.parse(replace(args, review.original, '$sample'))
+      steps.push({ callId, tool: name, parameters, expect: 'success' })
     } else if (event.type === 'tool/result') {
       const { message, turn, step, error } = event.data
       const call = pending.get(message.toolCallId)

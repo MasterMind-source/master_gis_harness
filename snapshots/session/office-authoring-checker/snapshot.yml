@@ -7,5 +7,3 @@ header:
   class: office-authoring-checker
   pin: true
   toolSchemasSource: office-progressive-native
-workspace:
-  setup: office-skills

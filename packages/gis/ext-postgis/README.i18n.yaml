@@ -3,32 +3,59 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/gis/ext-postgis/README.md
 /:
-  en: 05f2a4aac3bd874e
-  zh: 3488cf7f93bef352
+  en: ab55fa8e6279d8f2
+  zh: 557a4f9c206c0141
 /deepseek-ai-dsh-gis-ext-postgis:
-  en: 0a3877f59472449c
-  zh: d6be17d28bdf5ea0
+  en: 2fb3165ad20fc901
+  zh: 761757f39a39de6f
+/deepseek-ai-dsh-gis-ext-postgis/summary:
+  en: b648f7e48cac31d2
+  zh: 5152636d4556f95b
+/deepseek-ai-dsh-gis-ext-postgis/table-of-contents:
+  en: c562288839e4cf37
+  zh: 8e0f46d43182fcd0
+/deepseek-ai-dsh-gis-ext-postgis/usage:
+  en: 177eb70b64bd8041
+  zh: 0049e2bc4bd851d8
 /deepseek-ai-dsh-gis-ext-postgis/deploy-and-call:
   en: 4c5995069882603e
-  zh: c5a3720a510710ff
+  zh: b0f48770102227d3
 /deepseek-ai-dsh-gis-ext-postgis/read-results:
   en: 86414614f2368baa
-  zh: f075cf2693a04008
+  zh: cdb741638f3c019d
+/deepseek-ai-dsh-gis-ext-postgis/interaction-details:
+  en: cdd6ccb090ed7793
+  zh: 3a7eea196637c5e9
+/deepseek-ai-dsh-gis-ext-postgis/interaction-details/points-within-a-radius:
+  en: 7af512ea01f96fca
+  zh: f393850ca77e4de0
+/deepseek-ai-dsh-gis-ext-postgis/interaction-details/points-within-a-radius/model-visible-content:
+  en: 943746f01f7c485f
+  zh: 87a7a75faa2e322a
+/deepseek-ai-dsh-gis-ext-postgis/interaction-details/points-within-a-radius/token-impact:
+  en: 4d0843b70c668d4e
+  zh: f23f94861226cd6b
+/deepseek-ai-dsh-gis-ext-postgis/interaction-details/points-within-a-radius/kv-cache-impact:
+  en: ff5e634b21862c0b
+  zh: fe09ff55e329e156
+/deepseek-ai-dsh-gis-ext-postgis/dev-note:
+  en: b75c8458928b72b9
+  zh: eaac63c14c20b932
 /deepseek-ai-dsh-gis-ext-postgis/model-experience:
   en: 215e7ba838619b7b
   zh: a311da3843709f90
-/deepseek-ai-dsh-gis-ext-postgis/model-experience/points-within-a-radius:
-  en: 7af512ea01f96fca
-  zh: f393850ca77e4de0
-/deepseek-ai-dsh-gis-ext-postgis/model-experience/points-within-a-radius/model-visible-content:
-  en: 943746f01f7c485f
-  zh: 87a7a75faa2e322a
-/deepseek-ai-dsh-gis-ext-postgis/model-experience/points-within-a-radius/token-impact:
-  en: 4d0843b70c668d4e
-  zh: f23f94861226cd6b
-/deepseek-ai-dsh-gis-ext-postgis/model-experience/points-within-a-radius/kv-cache-impact:
-  en: ff5e634b21862c0b
-  zh: b9d9ae1370024c12
-/deepseek-ai-dsh-gis-ext-postgis/limitations:
-  en: cb9d1216b6350f7b
-  zh: c5324040aa0a3b50
+/deepseek-ai-dsh-gis-ext-postgis/model-experience/session-context:
+  en: b25f1b45c3311735
+  zh: 402a86ccfb308b77
+/deepseek-ai-dsh-gis-ext-postgis/model-experience/session-context/what-the-model-sees:
+  en: e1e1a153b58bfd78
+  zh: 08372091e78a4aaa
+/deepseek-ai-dsh-gis-ext-postgis/model-experience/session-context/token-effect:
+  en: 1d07ddcc9a2667eb
+  zh: ed47dac75f584da3
+/deepseek-ai-dsh-gis-ext-postgis/model-experience/session-context/kv-cache-effect:
+  en: 2b0a25982b5494ea
+  zh: 09fb09edd2c084e8
+/deepseek-ai-dsh-gis-ext-postgis/known-limitations-and-deferred-work:
+  en: 862956aaffcf1bcd
+  zh: 0e77d089a38973cc

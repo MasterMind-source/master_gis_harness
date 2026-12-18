@@ -2,14 +2,27 @@
 description: "按会话权限和额度交付可复核的本地 ZIP。"
 kind: package-bundle
 ---
+
 # GIS delivery export
 
 [English](README.md) | 中文
 
-## 概要
+## 概述
 
 启用默认禁用的 Cordis 补丁，装配原生 Tools、本地子进程、工作区文件、fs、Session 持久化与沙箱策略。python 指向受信任解释器绝对路径，workspaceRoot 绑定当前会话独占、无嵌套的目录。Linux 需要 procfs 和可链接的匿名临时文件。maxSourceBytes 控制合计来源，timeoutMs 控制调用总时限。原有 16 MiB 和 30 秒配置有效。单件、单次、活动会话及总时限上限分别为 256 MiB、512 MiB、1 GiB 和 120 秒。部署可以收紧额度。
 
+## 目录
+
+- [开发备注](#dev-note)
+- [模型体验](#model-experience)
+- [已知限制与后续工作](#known-limitations-and-deferred-work)
+
+<a id="dev-note"></a>
+## 开发备注
+
+无。
+
+<a id="model-experience"></a>
 ## 模型体验
 
 ### 归档回执
@@ -26,7 +39,8 @@ kind: package-bundle
 
 回执追加到会话末尾，保留已有前缀。启用或停用工具会改变请求中的工具列表。
 
-## 已知限制与延后工作
+<a id="known-limitations-and-deferred-work"></a>
+## 已知限制与后续工作
 
 - 新版直接读取原生事件对，独立于其他 GIS 工具。启用前装配 Session 持久化并绑定准确根目录。拒绝未知生产者版本。布局收据采用 PyQGIS 3.44.12-Solothurn 格式。不支持 TIFF 导出。仅验证文件头和字节。逻辑日志限 16 MiB、20000 条事件，使用本地未压缩日志。
 

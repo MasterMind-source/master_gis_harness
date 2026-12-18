@@ -1,6 +1,25 @@
+---
+description: "工作台组件 @deepseek-ai/dsh-gis-hydro-terrainflow 的部署与使用说明。"
+kind: package-bundle
+---
+
 # GIS 水文流向与汇流
 
 [English](README.md) | 中文
+
+## 概述
+
+工作台组件 @deepseek-ai/dsh-gis-hydro-terrainflow 的部署与使用说明。
+
+## 目录
+
+- [用法](#usage)
+- [开发备注](#dev-note)
+- [模型体验](#model-experience)
+- [已知限制与后续工作](#known-limitations-and-deferred-work)
+
+<a id="usage"></a>
+## 用法
 
 调用 `hydro.terrainflow` 时传入工作区内的米制单波段 DEM GeoTIFF、`vertical_unit_to_metre: 1` 和新输出目录 `output_dir`。输入网格采用米制投影、正北朝向和方形像元。GeoTIFF 坐标系键须声明 EPSG 定义，或与唯一的 EPSG 定义完全匹配。Linux 环境使用 GDAL、PySheds 0.5、NumPy 2.3.5 和 libseccomp，上限为 262,144 个像元。
 
@@ -15,6 +34,12 @@
 
 filled.tif 为填洼结果，conditioned.tif 为疏导平地后的流向依据，均为双精度米制高程，缺测标为 NaN。整域一次计算，建议输出预算 64 MiB，单独配置输入字节数。PySheds 缺失或版本不符时拒绝运行。
 
+<a id="dev-note"></a>
+## 开发备注
+
+无。
+
+<a id="model-experience"></a>
 ## 模型体验
 
 ### `hydro.terrainflow` 回执
@@ -30,3 +55,8 @@ filled.tif 为填洼结果，conditioned.tif 为疏导平地后的流向依据�
 #### KV Cache 影响
 
 工具列表不变时可复用请求前缀。路径、哈希和检查结果只影响追加内容，停用工具会改变前缀。
+
+<a id="known-limitations-and-deferred-work"></a>
+## 已知限制与后续工作
+
+- 可用性取决于当前配置及其工作区权限。

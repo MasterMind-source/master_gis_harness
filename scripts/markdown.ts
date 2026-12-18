@@ -5,6 +5,22 @@ import { gfmFromMarkdown } from 'mdast-util-gfm'
 import { gfm } from 'micromark-extension-gfm'
 import type { Nodes } from 'mdast'
 
+/**
+ * Released guides preserve these locale-specific URLs after their workspaces were removed.
+ * @param sourcePath - Repository-relative path to the guide.
+ * @param url - Relative destination including the fragment.
+ * @returns Whether the source and destination match a published link exactly.
+ */
+export function isRetiredGuideLink(sourcePath: string, url: string): boolean {
+  const guide = sourcePath.replaceAll('\\', '/')
+  const suffix = guide.endsWith('.zh.md') ? '.zh.md' : '.md'
+  if (guide === 'docs/upgrade-guide/v0.2.1-alpha.1/ssh-helper-launch/guide' + suffix) {
+    return url === '../../../../packages/ssh/ssh/README' + suffix + '#use-this-package'
+  }
+  return guide === 'docs/upgrade-guide/v0.2.1-rc.3/computer-use-helper-permissions/guide' + suffix
+    && url === '../../../../packages/experimental/cua-macos/native/README' + suffix + '#build-and-service'
+}
+
 /** One authored Markdown line outside fenced code and rendered-away HTML comments. */
 export interface MarkdownProseLine {
   /** 1-based source line number. */

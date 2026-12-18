@@ -34,7 +34,7 @@ function descendants(parent) {
   return children.flatMap(pid => [pid, ...descendants(pid)])
 }
 
-test('packed GEDI waveform reader registers and publishes samples and provenance in an isolated native host', async t => {
+test('packed GEDI waveform reader registers and publishes samples and source records in an isolated native host', async t => {
   const inputHashes = () => Object.fromEntries(inputs.flatMap(entry => Object.values(entry)).map(asset => asset.path)
     .map(path => [path, sha(readFileSync(join(workspace, path)))]))
   const before = inputHashes()

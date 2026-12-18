@@ -1,0 +1,49 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/gis/data-workspace/README.md
+/:
+  en: f3f8fcaf4c859723
+  zh: cf2b9b02d0e6c1ea
+/gis-data-workspace:
+  en: 94c750b356a60337
+  zh: b629889fea2af643
+/gis-data-workspace/summary:
+  en: 06ea42f0c3fb7f2d
+  zh: 07144877bcdd46ea
+/gis-data-workspace/table-of-contents:
+  en: 353ba1cf8a3020ac
+  zh: 17ee28aed9af0e99
+/gis-data-workspace/usage:
+  en: 7c66938b31383fa1
+  zh: 07a075b710546dce
+/gis-data-workspace/native-tools:
+  en: 56b19b9eaf5ed235
+  zh: 81bafd560f53ce6b
+/gis-data-workspace/authority-and-lifecycle:
+  en: d7ebd1e8ece9894f
+  zh: feaf4e8a1cf5ecb8
+/gis-data-workspace/verification-and-limits:
+  en: 7e9a0e341f91cb14
+  zh: 54dd809a36a191b1
+/gis-data-workspace/dev-note:
+  en: b75c8458928b72b9
+  zh: eaac63c14c20b932
+/gis-data-workspace/model-experience:
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/gis-data-workspace/model-experience/session-context:
+  en: b25f1b45c3311735
+  zh: 402a86ccfb308b77
+/gis-data-workspace/model-experience/session-context/what-the-model-sees:
+  en: 6ca7935e55dd9025
+  zh: b4f6252b15ced204
+/gis-data-workspace/model-experience/session-context/token-effect:
+  en: 1d07ddcc9a2667eb
+  zh: ed47dac75f584da3
+/gis-data-workspace/model-experience/session-context/kv-cache-effect:
+  en: 2b0a25982b5494ea
+  zh: 09fb09edd2c084e8
+/gis-data-workspace/known-limitations-and-deferred-work:
+  en: 574d661376027e56
+  zh: 5e3be2dd1b63a503

@@ -3,17 +3,29 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/gis/ext-whitebox/README.md
 /:
-  en: 11abbefabe2e564d
-  zh: 5e66c85eaa266042
+  en: 12ac164227bdecec
+  zh: fafd90a2871e5210
 /deepseek-ai-dsh-gis-ext-whitebox:
-  en: 6d107c2863e4f144
-  zh: 0b02b4b18d2996ea
+  en: 0aa41f0d1e0445a4
+  zh: 9574f7f1eebe8aff
+/deepseek-ai-dsh-gis-ext-whitebox/summary:
+  en: 50eb4207370539aa
+  zh: fa44d33698907422
+/deepseek-ai-dsh-gis-ext-whitebox/table-of-contents:
+  en: e2e00fdf00487045
+  zh: f9851a170beee64f
+/deepseek-ai-dsh-gis-ext-whitebox/usage:
+  en: 6b005dfe05bf6e99
+  zh: e7eb26aa28be70d0
 /deepseek-ai-dsh-gis-ext-whitebox/configure-and-run:
   en: 40f5fa4f4ca89494
-  zh: 36df2abd9b83c576
+  zh: b16557297074fd70
 /deepseek-ai-dsh-gis-ext-whitebox/read-the-output:
   en: 6093d26a31cdf559
-  zh: f340385c609fd89b
+  zh: 4cf3367f01c7bca2
+/deepseek-ai-dsh-gis-ext-whitebox/dev-note:
+  en: b75c8458928b72b9
+  zh: eaac63c14c20b932
 /deepseek-ai-dsh-gis-ext-whitebox/model-experience:
   en: 215e7ba838619b7b
   zh: a311da3843709f90
@@ -21,14 +33,14 @@
   en: a244fa4b6837a0bc
   zh: 17449089c291b8e5
 /deepseek-ai-dsh-gis-ext-whitebox/model-experience/rectangular-range/what-the-model-sees:
-  en: ff9a3bdcde24b16c
+  en: a3ac2f5e583063a8
   zh: 2fc8a686e5d67a41
 /deepseek-ai-dsh-gis-ext-whitebox/model-experience/rectangular-range/token-effect:
   en: 8a07c48a6e7b56c8
   zh: 6f03b8156248e152
 /deepseek-ai-dsh-gis-ext-whitebox/model-experience/rectangular-range/kv-cache-effect:
   en: 0ea0e07293a09942
-  zh: b33fea8242f32d55
+  zh: 70ca81ed434be99e
 /deepseek-ai-dsh-gis-ext-whitebox/known-limitations-and-deferred-work:
-  en: 99c9c907fdefe699
-  zh: 8a41bf39ba4a054f
+  en: 18ea268c32d6c5c9
+  zh: e25d230ae84f4b7f

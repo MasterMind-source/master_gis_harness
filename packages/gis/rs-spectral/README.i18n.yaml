@@ -1,0 +1,40 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/gis/rs-spectral/README.md
+/:
+  en: fc53410caf2de304
+  zh: 435863db8ed44e80
+/deepseek-ai-dsh-gis-rs-spectral:
+  en: f20cf542d025fecd
+  zh: a4e9906ac962bd43
+/deepseek-ai-dsh-gis-rs-spectral/summary:
+  en: 639f097e81b921e6
+  zh: 4a2e748ad9f49506
+/deepseek-ai-dsh-gis-rs-spectral/table-of-contents:
+  en: 77e9635c36fedf25
+  zh: 41f6c2abc7f30bf7
+/deepseek-ai-dsh-gis-rs-spectral/usage:
+  en: 17e67ad7db0ebf80
+  zh: 825d4882085bcac4
+/deepseek-ai-dsh-gis-rs-spectral/dev-note:
+  en: b75c8458928b72b9
+  zh: eaac63c14c20b932
+/deepseek-ai-dsh-gis-rs-spectral/model-experience:
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/deepseek-ai-dsh-gis-rs-spectral/model-experience/mcfeeters-ndwi:
+  en: c30e977fdfab69cc
+  zh: c30e977fdfab69cc
+/deepseek-ai-dsh-gis-rs-spectral/model-experience/mcfeeters-ndwi/what-the-model-sees:
+  en: 1769222b33bd7ee4
+  zh: 9432acc7f13a1d24
+/deepseek-ai-dsh-gis-rs-spectral/model-experience/mcfeeters-ndwi/token-effect:
+  en: 881c40df3f4926fa
+  zh: e00d9aac837b8b85
+/deepseek-ai-dsh-gis-rs-spectral/model-experience/mcfeeters-ndwi/kv-cache-effect:
+  en: 20df9fb5f9071668
+  zh: cf142536b5784a8c
+/deepseek-ai-dsh-gis-rs-spectral/known-limitations-and-deferred-work:
+  en: 5fa8e629ddbd14df
+  zh: e9a73fda5b3666b0

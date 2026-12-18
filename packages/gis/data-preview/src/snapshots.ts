@@ -26,6 +26,15 @@ export class SnapshotCache {
 
   constructor(private readonly budget = 1024 * 1024 * 1024, private readonly ttl = 30_000) {}
 
+  /**
+   * Lease an existing snapshot or copy the open input within the cache budget.
+   * @param key - Revision-specific cache key.
+   * @param fd - Pinned input handle.
+   * @param bytes - Expected input size in bytes.
+   * @param suffix - File extension for the snapshot.
+   * @param signal - Cancels the wait for the snapshot.
+   * @returns A snapshot lease the caller must release after reading.
+   */
   async acquire(key: string, fd: FileHandle, bytes: number, suffix: string,
     signal: AbortSignal): Promise<Snapshot & { release(): void }> {
     signal.throwIfAborted()
@@ -70,7 +79,7 @@ export class SnapshotCache {
       if (creator) await entry.ready.catch(() => this.remove(key, leased))
       // A superseded creator may have cancelled the shared copy. A still-live
       // reader can make a new copy from its own authorized descriptor.
-      if (!creator && !signal.aborted && (error as NodeJS.ErrnoException)?.code === 'ABORT_ERR') {
+      if (!creator && !signal.aborted && error instanceof Error && 'code' in error && error.code === 'ABORT_ERR') {
         await this.remove(key, leased)
         return this.acquire(key, fd, bytes, suffix, signal)
       }
@@ -81,7 +90,7 @@ export class SnapshotCache {
   private async wait(ready: Promise<Snapshot>, signal: AbortSignal): Promise<Snapshot> {
     let abort: (() => void) | undefined
     const stopped = new Promise<never>((_resolve, reject) => {
-      abort = () => reject(signal.reason)
+      abort = () => { reject(signal.reason instanceof Error ? signal.reason : new Error('Preview cancelled', { cause: signal.reason })) }
       if (signal.aborted) abort()
       else signal.addEventListener('abort', abort, { once: true })
     })

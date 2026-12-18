@@ -8,23 +8,7 @@ Python subprocess SDK for driving DeepSeek Harness over newline-delimited JSON-R
 python -m pip install deepseek-harness-sdk
 ```
 
-## Optional Office operations
-
-Download the Office runtime explicitly, then call the local API without an agent, Session, model request, API key, or Harness home:
-
-```py
-from deepseek_harness_runtime import download_office
-from deepseek_harness.office import convert, recalculate, render_images
-
-download_office()
-pdf = convert("report.docx", "report.pdf")
-workbook = recalculate("forecast.xlsx", "calculated.xlsx")
-preview = render_images("report.docx", "report-preview", pages=[1])
-```
-
-The output file or image directory must not exist. Successful outputs belong to the caller; Kit removes failed outputs. `OfficeOptions` supplies operation limits and font preferences. Results expose typed paths, missing fonts, and image metadata. `OfficeError` retains CLI failure codes; malformed results raise `SdkProtocolError`. Recalculation does not verify business logic or Excel fidelity. Ctrl+C waits for CLI cleanup; a second interrupt forces termination and may leave partial output. Windows requires an absolute `SystemRoot` and a shared console for Ctrl+C delivery.
-
-The authoring environment is independently optional through `deepseek_harness_runtime.download_primary_runtime()`. See the [runtime reference](../sdk-runtime/README.md) for cache selection, resource activation, and download behavior. SDK startup and Office operations never acquire missing resources automatically.
+The optional [runtime](../sdk-runtime/README.md) provides Python and package management through `deepseek_harness_runtime.download_primary_runtime()`.
 
 ## Start a runtime
 

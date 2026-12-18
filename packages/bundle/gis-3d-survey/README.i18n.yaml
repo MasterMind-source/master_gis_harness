@@ -3,8 +3,38 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/bundle/gis-3d-survey/README.md
 /:
-  en: 5c91e0b16d0a44e4
-  zh: 69d3dbb6672d8fd9
+  en: 1fded4f46ff27d37
+  zh: 43c0067db74bf990
 /gis-3d-survey:
-  en: 53fceca3375e7415
-  zh: 31d1948988e990af
+  en: 87281047b372ac9b
+  zh: 9b6460cfd83b71e9
+/gis-3d-survey/summary:
+  en: 3d2e1c94089b9ef4
+  zh: f305cb773b2370e7
+/gis-3d-survey/table-of-contents:
+  en: 77e9635c36fedf25
+  zh: 41f6c2abc7f30bf7
+/gis-3d-survey/usage:
+  en: 3afb6932d86049c9
+  zh: d530b250baf7bdbb
+/gis-3d-survey/dev-note:
+  en: b75c8458928b72b9
+  zh: eaac63c14c20b932
+/gis-3d-survey/model-experience:
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/gis-3d-survey/model-experience/session-context:
+  en: b25f1b45c3311735
+  zh: 402a86ccfb308b77
+/gis-3d-survey/model-experience/session-context/what-the-model-sees:
+  en: 417227194d904aa3
+  zh: 2c847b1f7af7b45c
+/gis-3d-survey/model-experience/session-context/token-effect:
+  en: 87dce41a1bd59e35
+  zh: 08dbe686bd7c12e0
+/gis-3d-survey/model-experience/session-context/kv-cache-effect:
+  en: 97ed6374d70eee16
+  zh: 94d4511c2dde6a17
+/gis-3d-survey/known-limitations-and-deferred-work:
+  en: 79ee3100ad5d4796
+  zh: a4e4c512dc155b0b

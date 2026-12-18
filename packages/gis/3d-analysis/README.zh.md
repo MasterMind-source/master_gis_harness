@@ -1,14 +1,30 @@
 ---
 description: "使用 SFCGAL 测量已批准的 WKT Point Z 对象之间的三维距离。"
-kind: "package-reference"
+kind: package-bundle
 ---
 
 # @deepseek-ai/dsh-gis-3d-analysis
 
 [English](README.md) | 中文
 
+## 概述
+
+使用 SFCGAL 测量已批准的 WKT Point Z 对象之间的三维距离。
+
+## 目录
+
+- [用法](#usage)
+- [部署与合同](#deployment-and-contract)
+- [开发备注](#dev-note)
+- [模型体验](#model-experience)
+- [已知限制与后续工作](#known-limitations-and-deferred-work)
+
+<a id="usage"></a>
+## 用法
+
 `three_d.analyze` 0.1.0 提供 `distance_3d`，接收两个已登记的 `POINT Z (x y z)` WKT 文件。每个文件含一个有限点，两个点使用同一个已登记的局部 XYZ 米制框架和具名高程参考。结果是模型坐标中的欧氏距离，测绘精度及现实准确性留待验证。
 
+<a id="deployment-and-contract"></a>
 ## 部署与合同
 
 在受信任的 DSH profile 启用默认关闭的组合包条目。配置绝对路径 `workspaceRoot`、独立的绝对路径 `runtimeRoot`、`frames` 和 `datasets`，可选设置 `timeoutMs`（500–10,000，默认 5,000）。框架登记 `id`、`verticalReference` 和 `source`。数据登记 `id`、工作区内相对 `.wkt` 路径、SHA-256 `revision`、`objectId`、`frameRef` 和 `source`。Session 需要对该工作区有写权限，且工作区含已有的 `runs` 目录。
@@ -21,6 +37,12 @@ kind: "package-reference"
 
 拒绝未知高程参考。QC 记录有符号高差 `delta_z_m`（B 减 A）、绝对残差与实际限差。限差取请求值与四倍机器精度相对检查值（下限 1e-15 米）中的较小值。重合点要求零距离。不做高程转换、剖面提取或网格生成。
 
+<a id="dev-note"></a>
+## 开发备注
+
+无。
+
+<a id="model-experience"></a>
 ## 模型体验
 
 ### 三维点距离
@@ -37,6 +59,7 @@ kind: "package-reference"
 
 保持相邻轮次的工具集合稳定可复用工具 schema 前缀。
 
+<a id="known-limitations-and-deferred-work"></a>
 ## 已知限制与后续工作
 
-网格和模型包距离、投影及混合框架、闭合体积、实体相交和有限线段遮挡需分别验证。WKT 首版无 GIS 插件依赖。
+- 网格和模型包距离、投影及混合框架、闭合体积、实体相交和有限线段遮挡需分别验证。WKT 首版无 GIS 插件依赖。

@@ -1,11 +1,26 @@
 ---
 description: "Smooth an approved GeoTIFF with a bounded SAGA circular mean."
-kind: "package-reference"
+kind: package-bundle
 ---
 
 # @deepseek-ai/dsh-gis-ext-saga-gis
 
 English | [中文](README.zh.md)
+
+## Summary
+
+Smooth an approved GeoTIFF with a bounded SAGA circular mean.
+
+## Table of Contents
+
+- [Usage](#usage)
+- [Configure the runtime](#configure-the-runtime)
+- [Smooth and read a GeoTIFF](#smooth-and-read-a-geotiff)
+- [Dev Note](#dev-note)
+- [Model Experience](#model-experience)
+- [Known Limitations and Deferred Work](#known-limitations-and-deferred-work)
+
+## Usage
 
 This optional Host plugin exposes `gis_ext_saga_gis.run` for SAGA Simple Filter, library `grid_filter`, tool 0. The tested runtime uses Debian SAGA `9.8.0+dfsg-1` amd64 artifacts on Fedora 43 x86-64 with GDAL 3.11.5. The plugin uses native DSH Session, sandbox policy and local subprocess services. It has zero GIS plugin dependencies.
 
@@ -23,13 +38,17 @@ SAGA computes the unweighted circular arithmetic mean. The adapter keeps a cell 
 
 One network-disabled call runs at a time. Defaults allow 8 MiB, 262,144 cells and a 25-second deadline. The sandbox provides 128 MiB of temporary storage, a 1 GiB address-space limit and a single host-visible output file capped at 8 MiB.
 
+## Dev Note
+
+None.
+
 ## Model Experience
 
 ### Circular mean
 
 #### What the model sees
 
-The source grid, radius, policy, valid cell counts, QC status and artifact references.
+`gis_ext_saga_gis.run` — The source grid, radius, policy, valid cell counts, QC status and artifact references.
 
 #### Token effect
 
@@ -41,4 +60,4 @@ The schema joins the enabled request tool set. Summaries enter normal tool histo
 
 ## Known Limitations and Deferred Work
 
-Other algorithms, CRS profiles, remote data and platforms require separate acceptance. The adapter requires the approved local CLI runtime. Scientific and business validation are `UNVERIFIED`. The keyless SDK replay uses `DSH_GIS_SAGA_BACKEND_READY=1` and passes the verified deployment directory as `GIS_SAGA_RUNTIME`. [SDK replay](../../../snapshots/sdk/gis-ext-saga-gis/snapshot.yml)
+- Other algorithms, CRS profiles, remote data and platforms require separate acceptance. The adapter requires the approved local CLI runtime. Scientific and business validation are `UNVERIFIED`. The keyless SDK replay uses `DSH_GIS_SAGA_BACKEND_READY=1` and passes the verified deployment directory as `GIS_SAGA_RUNTIME`. [SDK replay](../../../snapshots/sdk/gis-ext-saga-gis/snapshot.yml)

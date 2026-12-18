@@ -24,14 +24,31 @@ import { LocalFileSystem } from '@deepseek-ai/dsh-fs-local'
 
 /** Trusted deployment grants; identifiers alone never authorize access. */
 export interface Config {
+  /** Filesystem roots covered by the grant. */
   roots: Record<string, string>
-  grants: { initiator: string; sessions: string[]; workspaces: string[]; roots: string[] }[]
+  /** Access grants evaluated for the requesting Session. */
+  grants: {
+    /** Caller identity covered by the grant. */
+    initiator: string
+    /** Session IDs covered by the grant. */
+    sessions: string[]
+    /** Workspaces covered by the grant. */
+    workspaces: string[]
+    /** Filesystem roots covered by the grant. */
+    roots: string[] }[]
+  /** Maximum result bytes allowed by the deployment. */
   maxResultBytes: number
+  /** Maximum session bytes allowed by the deployment. */
   maxSessionBytes: number
+  /** Maximum events allowed by the deployment. */
   maxEvents: number
+  /** Maximum file bytes allowed by the deployment. */
   maxFileBytes: number
+  /** Maximum associations allowed by the deployment. */
   maxAssociations: number
+  /** Maximum projects allowed by the deployment. */
   maxProjects: number
+  /** Number of entries returned per page. */
   pageSize: number
 }
 /** Explicit bounded local deployment configuration. */
@@ -131,6 +148,8 @@ async function preflightZstd(path: string, physical: BigIntStats, limit: number,
     await pipeline(zstdChunks(bytes, signal), decoder, async (output) => {
       let decodedBytes = 0
       for await (const chunk of output) {
+        if (!Buffer.isBuffer(chunk)) throw new TypeError('Expected a binary stream')
+
         check(signal)
         decodedBytes += chunk.byteLength
         if (decodedBytes > limit) fail('SESSION_LIMIT')

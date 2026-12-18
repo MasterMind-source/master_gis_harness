@@ -21,7 +21,7 @@ const recipe = 'colmap_mvs_preparation_v1'
 const app = dirname(fileURLToPath(import.meta.url))
 const limits = profile.limits
 const safeId = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/u
-const jpegRef = /^assets\/(?:[a-zA-Z0-9][a-zA-Z0-9_.-]{0,79}\/){0,5}[a-zA-Z0-9][a-zA-Z0-9_.-]{0,74}\.jpe?g$/iu
+const jpegRef = /^assets\/(?:[a-z0-9][a-z0-9_.-]{0,79}\/){0,5}[a-z0-9][a-z0-9_.-]{0,74}\.jpe?g$/iu
 const digest = /^[a-f0-9]{64}$/u
 const sha = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex')
 const jsonBytes = (value: object) => Buffer.from(JSON.stringify(value, null, 2) + '\n')
@@ -36,7 +36,7 @@ const sameInput = (a: BigIntStats, b: BigIntStats) => sameIdentity(a, b)
   && a.nlink === b.nlink && a.size === b.size && a.mtimeNs === b.mtimeNs && a.ctimeNs === b.ctimeNs
 const modelFiles = { cameras: 'cameras.txt', images: 'images.txt', points3D: 'points3D.txt' } as const
 const sparseFiles = ['cameras.txt', 'frames.txt', 'images.txt', 'points3D.txt', 'rigs.txt']
-const jpegName = /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,74}\.jpe?g$/iu
+const jpegName = /^[a-z0-9][a-z0-9_.-]{0,74}\.jpe?g$/iu
 const modelRef = /^assets\/(?:[a-zA-Z0-9][a-zA-Z0-9_.-]{0,79}\/){1,5}(?:cameras|images|points3D)\.txt$/u
 const errorText = {
   BACKEND_UNAVAILABLE: 'Provision the pinned Linux CPU wheels and CPython 3.14.',
@@ -133,7 +133,7 @@ async function snapshot(root: string, approved: z.infer<typeof image>, budget: n
   const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
     .catch(() => fail('PATH_DENIED'))
   try {
-    if (await real('/proc/self/fd/' + file.fd) !== path || !sameInput(entry, await file.stat({ bigint: true }))) {
+    if (await real('/proc/self/fd/' + String(file.fd)) !== path || !sameInput(entry, await file.stat({ bigint: true }))) {
       return fail('INPUT_CHANGED')
     }
     const buffer = Buffer.alloc(Number(entry.size) + 1)
@@ -219,7 +219,7 @@ class Runner {
   }
 
   private async remove(path: string) {
-    await rm(path, { recursive: true, force: true }).catch(() => this.ctx.logger.warn('Could not clear private COLMAP staging'))
+    await rm(path, { recursive: true, force: true }).catch(() => { this.ctx.logger.warn('Could not clear private COLMAP staging') })
   }
 
   async preflight() {
@@ -252,7 +252,7 @@ class Runner {
   private async inspect(datasetRef: string, outputName: string, exec: ToolRunContext, backend: { build: string }) {
     const root = this.config.workspaceRoot
     const session = exec.agent?.session
-    if (!session || exec.agent?.id !== session.id || session.header.cwd !== root) return fail('PATH_DENIED')
+    if (!session || exec.agent.id !== session.id || session.header.cwd !== root) return fail('PATH_DENIED')
     const authorize = () => {
       const policy = this.ctx.sandboxPolicy.resolve({ session })
       if (this.ctx.sessions.get(session.id) !== session || policy.workspaceRoot !== root || policy.mode === 'read-only') fail('PATH_DENIED')
@@ -274,7 +274,7 @@ class Runner {
         ...dataset.images.map(input => ({ input, destination: 'images/' + basename(input.path), limit: limits.maxImageBytes })),
         ...Object.values(dataset.model).map(input => ({ input, destination: 'model/' + basename(input.path), limit: limits.maxModelFileBytes })),
       ]
-      const snapshots: { path: string, entry: BigIntStats, ref: string, sha256: string, name: string, bytes: number }[] = []
+      const snapshots: { path: string; entry: BigIntStats; ref: string; sha256: string; name: string; bytes: number }[] = []
       const names = dataset.images.map(input => basename(input.path)).sort()
       let budget = limits.maxInputBytes
       for (const { input, destination, limit } of specifications) {
@@ -348,7 +348,7 @@ class Runner {
     products: Record<string, Buffer>, signal: AbortSignal, verify: () => Promise<void>) {
     const root = await open(parent, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW)
       .catch(() => fail('PATH_DENIED'))
-    const held = '/proc/' + process.pid + '/fd/' + root.fd
+    const held = '/proc/' + String(process.pid) + '/fd/' + String(root.fd)
     let stage: string | undefined
     try {
       if (!sameIdentity(await root.stat({ bigint: true }), approved) || await real(held) !== parent) return fail('PATH_DENIED')

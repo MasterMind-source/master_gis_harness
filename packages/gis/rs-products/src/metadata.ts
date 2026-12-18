@@ -2,7 +2,7 @@
 import { z } from 'zod'
 
 export const profile = 'usgs-landsat8-c2-level2-mtl-json@1'
-const group = z.record(z.string().regex(/^[A-Z][A-Z0-9_]{0,94}$/u), z.union([z.string().max(2048), z.number().finite()]))
+const group = z.record(z.string().regex(/^[A-Z][A-Z0-9_]{0,94}$/u), z.union([z.string().max(2048), z.number()]))
 const envelope = z.strictObject({ LANDSAT_METADATA_FILE: z.record(z.string().regex(/^[A-Z][A-Z0-9_]{0,94}$/u), group) })
 type Group = z.infer<typeof group>
 const scalePattern = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/u
@@ -37,7 +37,7 @@ export class MetadataError extends Error {
 const fail = (code: keyof typeof errors, field?: string): never => { throw new MetadataError(code, field) }
 const coordinate = (value: number, limit: number) => Math.abs(value) <= limit
 const close = (a: number, b: number) => Math.abs(a - b) <= 0.002
-const key = (prefix: string, band: string | number) => prefix + band
+const key = (prefix: string, band: string | number) => prefix + String(band)
 
 function parse(input: Uint8Array) {
   let text: string
@@ -57,8 +57,8 @@ function parse(input: Uint8Array) {
     else if (token === '}') keys.pop()
     else if (token === ':') {
       const seen = keys.at(-1)
-      const name: string = JSON.parse(last)
-      if (!seen || seen.has(name)) return fail('INVALID_METADATA')
+      const name: unknown = JSON.parse(last)
+      if (typeof name !== 'string' || !seen || seen.has(name)) return fail('INVALID_METADATA')
       seen.add(name)
     }
     last = token

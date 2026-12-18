@@ -459,7 +459,7 @@ export function resolveProfiles(
     if (source.displayName !== undefined && source.displayName.length === 0) {
       throw new Error(`llm-pi-ai: provider "${provider}" has an empty displayName`)
     }
-    if (source.toolNameEncoding !== undefined && source.toolNameEncoding !== 'ascii') {
+    if (!Object.is(source.toolNameEncoding, undefined) && !Object.is(source.toolNameEncoding, 'ascii')) {
       throw new Error(`llm-pi-ai: provider "${provider}" toolNameEncoding must be ascii when configured`)
     }
     assertValidHeaders(provider, source.headers)

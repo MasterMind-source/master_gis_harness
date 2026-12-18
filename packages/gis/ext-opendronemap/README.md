@@ -1,11 +1,25 @@
 ---
 description: "Inspect approved JPEG datasets with an isolated OpenDroneMap CLI stage."
-kind: "package-reference"
+kind: package-bundle
 ---
 
 # @deepseek-ai/dsh-gis-ext-opendronemap
 
 English | [中文](README.zh.md)
+
+## Summary
+
+Inspect approved JPEG datasets with an isolated OpenDroneMap CLI stage.
+
+## Table of Contents
+
+- [Usage](#usage)
+- [Deployment and contract](#deployment-and-contract)
+- [Dev Note](#dev-note)
+- [Model Experience](#model-experience)
+- [Known Limitations and Deferred Work](#known-limitations-and-deferred-work)
+
+## Usage
 
 `ext.opendronemap.inspect_dataset` executes the fixed ODM 3.6.2 `dataset` stage. It reports exactly the approved JPEGs accepted by ODM, their raster dimensions and a receipt. The bundle entry starts disabled.
 
@@ -21,22 +35,26 @@ The `dataset.json` inventory and `receipt.json` publish together below `runs/<ou
 
 Supply optional `expected_inputs` with the complete set of Session-relative JPEG paths and lowercase SHA-256 digests from screening. The order is immaterial. A mismatch returns `INPUT_SELECTION_MISMATCH` before reading images or creating outputs. The tool still reads only the approved files and records their verified hashes in the receipt.
 
+## Dev Note
+
+None.
+
 ## Model Experience
 
 ### ODM dataset inspection
 
 #### What the model sees
 
-The result contains the dataset ID, accepted image count, total pixels and references to the inventory and receipt.
+`ext.opendronemap.inspect_dataset` — The result contains the dataset ID, accepted image count, total pixels and references to the inventory and receipt.
 
 #### Token effect
 
 The tool response has constant size apart from the lengths of numeric values and references.
 
-#### KV-cache effect
+#### KV Cache effect
 
 The inspection uses ordinary Session history and introduces no cache settings.
 
 ## Known Limitations and Deferred Work
 
-The current recipe stops at dataset ingestion. Georeferencing, GCP handling, overlap assessment, reconstruction, orthophotos, DSMs, point clouds and asynchronous job persistence are deferred. A readable image set establishes dataset ingestion only. Scientific validation remains unverified. OpenDroneMap runs from a separate AGPL-3.0-only image.
+- The current recipe stops at dataset ingestion. Georeferencing, GCP handling, overlap assessment, reconstruction, orthophotos, DSMs, point clouds and asynchronous job persistence are deferred. A readable image set establishes dataset ingestion only. Scientific validation remains unverified. OpenDroneMap runs from a separate AGPL-3.0-only image.

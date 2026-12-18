@@ -27,6 +27,7 @@ export class CoordinateService extends Service {
   /** @param ctx - Host services. @param engine - instance owned by the mounting plugin. */
   constructor(ctx: Context, private readonly engine: CoordinateEngine) { super(ctx, 'gisCoordinate') }
   /**
+   * Transform the requested point coordinates in the authorized workspace.
    * @param request - strict bounded 2D point request.
    * @param exec - trusted Host Session execution context; never JSON tool input.
    * @returns complete point result or typed failure without partial points.
@@ -54,7 +55,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       output: { type: 'string', required: true, description: 'New Session-relative .gpkg in an existing directory.' },
       targetCrs: { type: 'string', required: true, description: 'EPSG:4326 ↔ EPSG:32654, or EPSG:4326 → EPSG:26918.' },
     },
-    output: { schema: { type: 'object', additionalProperties: true }, render: (_args, value) => [{ type: 'text', text: JSON.stringify(value, (key, field) =>
+    output: { schema: { type: 'object', additionalProperties: true }, render: (_args, value) => [{ type: 'text', text: JSON.stringify(value, (key, field: unknown) =>
       key === 'databaseMetadata' ? undefined : field) }] },
     async execute(args, exec) {
       const root = exec.agent?.session.header.cwd

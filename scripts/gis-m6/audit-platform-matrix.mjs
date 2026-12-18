@@ -6,23 +6,28 @@ import { cloud, output, read, root, save, sha } from './evidence.mjs'
 
 const gis = join(root, 'packages/gis')
 const catalogFile = join(gis, 'plugin-catalog/src/catalog.generated.ts')
-const catalog = (await import(catalogFile)).default
+const { default: catalog, internalLibraries, directoryAliases } = await import(catalogFile)
 const packagePrefix = '@deepseek-ai/dsh-'
-assert.equal(catalog.entries.length, 108)
-assert.equal(new Set(catalog.entries.map(entry => entry.id)).size, 108)
+const ids = new Set(catalog.entries.map(entry => entry.id))
+assert(ids.size > 0)
+assert.equal(ids.size, catalog.entries.length)
 const native = 'NATIVE_SUPPORTED'
 const isolated = 'LINUX_CONTAINER_OR_REMOTE_ONLY'
 const reject = 'EXPLICIT_REJECT'
 const packagesByName = new Map()
-const packageDirectories = new Set()
+const manifestIds = new Set()
 for (const directory of readdirSync(gis).sort()) {
   const manifest = join(gis, directory, 'package.json')
   if (!existsSync(manifest)) continue
   const { name } = read(manifest)
   assert(!packagesByName.has(name), `Duplicate GIS package name: ${name}`)
   packagesByName.set(name, directory)
-  packageDirectories.add(directory)
+  if (internalLibraries.includes(directory)) continue
+  const id = directoryAliases[directory] ?? 'gis-' + directory
+  assert.equal(name, packagePrefix + id)
+  manifestIds.add(id)
 }
+assert.deepEqual(manifestIds, ids)
 const cache = new Map()
 
 function inspect(name, visited = new Set()) {
@@ -51,9 +56,8 @@ function inspect(name, visited = new Set()) {
 const rows = catalog.entries.map(entry => {
   assert(entry.id.startsWith('gis-'), `Invalid GIS catalog ID: ${entry.id}`)
   const canonicalName = packagePrefix + entry.id
-  if (entry.packageName !== null) assert.equal(entry.packageName, canonicalName, `GIS catalog package mismatch for ${entry.id}`)
-  const directory = packagesByName.get(canonicalName) ?? entry.id.slice(4)
-  const evidence = packageDirectories.has(directory) ? inspect(directory) : []
+  assert.equal(entry.packageName, canonicalName, `GIS catalog package mismatch for ${entry.id}`)
+  const evidence = inspect(packagesByName.get(canonicalName))
   const findings = evidence.flatMap(item => item.findings)
   const linuxWorker = findings.some(item => /bwrap|--unshare|\/usr\/(?:bin|lib|share)|linux-x64|manylinux|platform.*linux/i.test(item.excerpt))
     || evidence.some(item => item.files.some(file => file.endsWith('.py')))

@@ -3,17 +3,17 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/gis/coordinate/README.md
 /:
-  en: da918d00dbe164eb
-  zh: 593c713874d1de0b
+  en: b60cea5c57bd8cc6
+  zh: 7d7cac5d50cec00d
 /deepseek-ai-dsh-gis-coordinate:
   en: 11340cf4d8fa026a
   zh: afe952820bc1f8b6
 /deepseek-ai-dsh-gis-coordinate/summary:
   en: c65c1c5331fa81fc
-  zh: 9a1edb02d6b8fa03
+  zh: 4aec49700fe6169a
 /deepseek-ai-dsh-gis-coordinate/table-of-contents:
-  en: 6b5b04f185b76f0f
-  zh: 0950679ca1cb21d0
+  en: 2700401347d1d9c1
+  zh: 5a07cf1f8e3329b8
 /deepseek-ai-dsh-gis-coordinate/use-this-package:
   en: 69e7b59477419059
   zh: 27e8003f3cfdab12
@@ -31,7 +31,10 @@
   zh: 346d19622506882d
 /deepseek-ai-dsh-gis-coordinate/validation-and-samples:
   en: 2469e72c8ceba4db
-  zh: 7abd2bcec1812044
+  zh: bc197affa78a0b1c
+/deepseek-ai-dsh-gis-coordinate/dev-note:
+  en: 5de1d6304e00c58f
+  zh: 6609d864cd4d9463
 /deepseek-ai-dsh-gis-coordinate/model-experience:
   en: 215e7ba838619b7b
   zh: a311da3843709f90
@@ -49,7 +52,4 @@
   zh: 9c370a3ddbf686b4
 /deepseek-ai-dsh-gis-coordinate/known-limitations-and-deferred-work:
   en: a97c1ac1c3621b19
-  zh: b9fe8210f77b6f71
-/deepseek-ai-dsh-gis-coordinate/known-limitations-and-deferred-work/dev-note:
-  en: e67f633dc6fe7773
-  zh: f413e9268b3b99f6
+  zh: 2ccf19a1ed02f0db

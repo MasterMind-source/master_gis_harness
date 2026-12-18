@@ -1,4 +1,27 @@
+---
+description: "Import a verified Mapbox Maki SVG collection into a Session workspace."
+kind: package-bundle
+---
+
 # Mapbox Maki map assets
+
+English | [中文](README.zh.md)
+
+## Summary
+
+Import a verified Mapbox Maki SVG collection into a Session workspace.
+
+## Table of Contents
+
+- [Usage](#usage)
+- [Deploy and invoke](#deploy-and-invoke)
+- [Dev Note](#dev-note)
+- [Model Experience](#model-experience)
+- [Known Limitations and Deferred Work](#known-limitations-and-deferred-work)
+
+## Usage
+
+The following reference includes deployment and verification details.
 
 `gis-map-assets@0.1.0` registers `map.assets.import_maki`. It imports authentic, static SVG point-of-interest symbols from a pinned Maki release. GIS plugin package, tool and service dependencies are zero.
 
@@ -13,6 +36,10 @@ Install the bundle in DSH 0.2.2-rc.1 with the native Session, sandbox policy, to
 Omit `symbols` to import all 215 icons. Use exact symbol identifiers without the `.svg` suffix. Output includes the original SVG bytes, the upstream `LICENSE.txt`, `manifest.json` and a versioned `receipt.json`. The manifest records per-symbol source, release, revision, author, license, redistribution and dimensions. Maki uses CC0-1.0. [Maki project](https://github.com/mapbox/maki) · [CC0 legal code](https://creativecommons.org/publicdomain/zero/1.0/legalcode)
 
 The tested Linux x86-64 variant uses Node 24, CPython 3.14.5 with standard-library tar and XML readers, Bubblewrap and GNU coreutils. The isolated offline worker verifies source identity and accepts 15×15 static SVG paths. Input is limited to 1 MB and 300 archive entries, with a 30-second deadline. The tool publishes to a new directory and waits for worker exit when cancelled.
+
+## Dev Note
+
+None.
 
 ## Model Experience
 
@@ -32,4 +59,4 @@ Each invocation appends a tool result to Session history. Enabling the bundle ch
 
 ## Known Limitations and Deferred Work
 
-This release imports the verified release and static SVG profile described above. QML, SLD, fonts, custom symbols and final map rendering require separate validation. Use the returned `UNASSESSED` standards status when checking requirements for a particular map or jurisdiction.
+- This release imports the verified release and static SVG profile described above. QML, SLD, fonts, custom symbols and final map rendering require separate validation. Use the returned `UNASSESSED` standards status when checking requirements for a particular map or jurisdiction.

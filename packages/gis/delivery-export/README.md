@@ -2,6 +2,7 @@
 description: "Deliver Session artifacts as a bounded, verified local ZIP."
 kind: package-bundle
 ---
+
 # GIS delivery export
 
 English | [中文](README.zh.md)
@@ -9,6 +10,16 @@ English | [中文](README.zh.md)
 ## Summary
 
 Enable the disabled Cordis patch with native Tools, local subprocess, workspace files, fs, Session persistence and sandbox policy. Set python to an absolute trusted Python executable and workspaceRoot to the exact private, non-nested Session directory. Linux requires procfs and linkable anonymous temporary files. Set maxSourceBytes for combined input and timeoutMs for the entire call. Existing 16 MiB and 30 s settings remain valid. Hard ceilings are 256 MiB per file, 512 MiB per call, 1 GiB per live Session and 120 s. A deployment may lower the limits.
+
+## Table of Contents
+
+- [Dev Note](#dev-note)
+- [Model Experience](#model-experience)
+- [Known Limitations and Deferred Work](#known-limitations-and-deferred-work)
+
+## Dev Note
+
+None.
 
 ## Model Experience
 

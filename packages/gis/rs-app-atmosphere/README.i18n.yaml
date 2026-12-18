@@ -1,0 +1,43 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/gis/rs-app-atmosphere/README.md
+/:
+  en: d815acb13994e2d4
+  zh: 38595b9f76a6d1fb
+/aeronet-daily-500-nm-aerosol-optical-depth:
+  en: da4d969156a7fea4
+  zh: 8fd7a280c559bf6e
+/aeronet-daily-500-nm-aerosol-optical-depth/summary:
+  en: 99fe5ec8b55a022c
+  zh: 27f10f3b7873471e
+/aeronet-daily-500-nm-aerosol-optical-depth/table-of-contents:
+  en: 4a5a959906267e65
+  zh: e2051821ff9ebfdd
+/aeronet-daily-500-nm-aerosol-optical-depth/usage:
+  en: 2ec3d52a6d741ae2
+  zh: 0de62a9d02e4a139
+/aeronet-daily-500-nm-aerosol-optical-depth/deploy-and-invoke:
+  en: 2d98b5ad9fe40527
+  zh: dcc2e49fd6adfd7e
+/aeronet-daily-500-nm-aerosol-optical-depth/dev-note:
+  en: b75c8458928b72b9
+  zh: eaac63c14c20b932
+/aeronet-daily-500-nm-aerosol-optical-depth/model-experience:
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/aeronet-daily-500-nm-aerosol-optical-depth/model-experience/daily-500-nm-aerosol-optical-depth:
+  en: 42d158fa1110b960
+  zh: 42d158fa1110b960
+/aeronet-daily-500-nm-aerosol-optical-depth/model-experience/daily-500-nm-aerosol-optical-depth/what-the-model-sees:
+  en: 1fd6c07f0f38f410
+  zh: 0a7b8a2b4131526a
+/aeronet-daily-500-nm-aerosol-optical-depth/model-experience/daily-500-nm-aerosol-optical-depth/token-effect:
+  en: 93e1c9bded5f6f7a
+  zh: e6fe3c5440b5fd7d
+/aeronet-daily-500-nm-aerosol-optical-depth/model-experience/daily-500-nm-aerosol-optical-depth/kv-cache-effect:
+  en: 94a5d1985ec1c282
+  zh: 78384c148f1917f3
+/aeronet-daily-500-nm-aerosol-optical-depth/known-limitations-and-deferred-work:
+  en: b69472af4b3c2c4f
+  zh: c655565a03cc4c38

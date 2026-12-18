@@ -4,7 +4,13 @@ import z from '@deepseek-ai/schemastery'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { WorkspaceAdapter } from './workspace.ts'
 /** Deployment page and path budgets. */
-export interface Config { maxEntries: number; maxPathLength: number; timeoutMs: number }
+export interface Config {
+  /** Maximum entries allowed by the deployment. */
+  maxEntries: number
+  /** Maximum path length allowed by the deployment. */
+  maxPathLength: number
+  /** Execution deadline in milliseconds. */
+  timeoutMs: number }
 /** Maximum page size, path length and cooperative timeout. */
 export const Config: z<Config> = z.object({
   maxEntries: z.number().step(1).min(1).max(200).default(50),

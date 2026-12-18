@@ -1,0 +1,447 @@
+# GIS workbench
+
+English | [中文](gis.zh.md)
+
+A profile selects one GIS preset. The catalog records static declarations. Tool discovery checks the active step, and execution still requires Session authorization. The preview service reads files under the configured workspace root. See the [GIS packages](../../packages/gis/README.md) for deployment details.
+
+<!-- BEGIN GENERATED cordis-surface (gen-cordis-catalog.ts) — do not edit between markers -->
+
+<a id="cordis-surface"></a>
+
+## Cordis API
+
+Generated from source by `scripts/gen-cordis-catalog.ts` (verified fresh by `pnpm run verify-cordis-catalog` in doc-sync; regenerate with `pnpm run gen-cordis-catalog`) — the language sides differ only in locale-specific paired document paths. Signature blocks use a `ts cordis-catalog` fence and keep the original source JSDoc; dispatch modes are defined in the [primer](../cordis-primer.md#dispatch-modes), and the framework-inherited `ctx` API lives in [cordis-api/inherited.md](../cordis-api/inherited.md).
+
+<a id="ctxgisagentcontext--gisagentcontext"></a>
+
+### `ctx.gisAgentContext` — `GisAgentContext`
+
+Read-only contextual projection over native Session and filesystem services.
+
+```ts cordis-catalog
+/**
+ * Rank and project a bounded, authorized snapshot without opening file contents.
+ * @param session - the actual live Session whose header supplies the workspace.
+ * @param input - candidates and observations supplied by a trusted Host owner.
+ * @param authorize - checks the Session, reference and observations against the current grant.
+ * It is called again before publication and must honor cancellation.
+ * @param signal - caller cancellation; an abort rejects without a partial snapshot.
+ * @returns the snapshot, including aggregate gaps and counts for omitted references.
+ * Rejects if the Session is unavailable, the grant/backend throws, or the JSON envelope exceeds the budget.
+ */
+async select( session: Session, input: ContextRequest, authorize: ContextAuthorize, signal: AbortSignal, ): Promise<ContextSnapshot>
+```
+
+Types: [Session](session.md)
+
+Source: [`packages/gis/agent-context/src/index.ts`](../../packages/gis/agent-context/src/index.ts)
+
+<a id="ctxgisagentplanning--gisagentplanning"></a>
+
+### `ctx.gisAgentPlanning` — `GisAgentPlanning`
+
+Project plan shape and revision impact from caller-owned drafts.
+
+```ts cordis-catalog
+/**
+ * Validate a graph and its proposed tool arguments against live step declarations.
+ * @param agent - private reference to the live Agent.
+ * @param toolSet - the native step admission, or undefined to return a blocked proposal.
+ * @param input - a version 1 PlanDraft, validated at this boundary.
+ * @param signal - caller cancellation.
+ * @returns Topology and blockers. READY_FOR_AGENT indicates structural checks passed.
+ */
+prepare(agent: Agent, toolSet: ResolvedToolSet | undefined, input: unknown, signal: AbortSignal): PlanProposal
+
+/**
+ * Record a settled native result supplied by the Host that dispatched the call.
+ * @param agent - Owner of the execution and plan revision.
+ * @param input - Exact draft used for dispatch.
+ * @param revision - Digest from plan preparation.
+ * @param stepId - Step the host dispatched.
+ * @param call - Dispatched tool identity.
+ * @param settled - Corresponding result from native execution.
+ * @param signal - Cancellation of the observation request itself.
+ * @returns An agent-scoped observation with a detached success receipt or classified failure.
+ */
+observe(agent: Agent, input: unknown, revision: string, stepId: string, call: { id: ToolCallResult['callId']; name: string }, settled: ToolCallResult, signal: AbortSignal): PlanExecutionObservation
+
+/**
+ * Review a correction to the failed step's inputs or arguments without dispatching it.
+ * @param agent - Agent that owns the failure observation.
+ * @param previous - Exact draft that produced the observation.
+ * @param next - Proposed draft with a local correction.
+ * @param observation - Settled result recorded by observe.
+ * @param signal - Caller cancellation.
+ * @returns The corrected step and transitively invalidated steps from compare.
+ */
+replan(agent: Agent, previous: unknown, next: unknown, observation: PlanExecutionObservation, signal: AbortSignal): PlanImpact
+
+/**
+ * Review a proposed revision against the exact earlier draft and propagate structural impact.
+ * @param agent - private reference to the live Agent.
+ * @param previous - caller-retained version 1 PlanDraft.
+ * @param next - revised version 1 PlanDraft with the same planId.
+ * @param expectedPreviousRevision - matching fingerprint from prepare or compare.
+ * @param signal - caller cancellation.
+ * @returns A deterministic change set. Run prepare again to check the new step's admission.
+ */
+compare(agent: Agent, previous: unknown, next: unknown, expectedPreviousRevision: string, signal: AbortSignal): PlanImpact
+
+/**
+ * Bind a separately versioned, host-verified evidence set to one structural revision.
+ * @param agent - owning live Agent.
+ * @param input - version one plan.
+ * @param records - host receipts and readback digests.
+ * @param signal - caller cancellation.
+ * @returns The immutable evidence fingerprint to retain outside the manifest.
+ */
+evidenceRevision(agent: Agent, input: unknown, records: unknown, signal: AbortSignal): string
+
+/**
+ * Propagate version, integrity and permission changes through the dependency graph.
+ * @param agent - owning live Agent.
+ * @param previous - earlier plan draft.
+ * @param next - revised plan draft.
+ * @param proof - prior and current host observations plus independently held revision pins.
+ * @param signal - caller cancellation.
+ * @returns Structural impact, evidence reasons and affected steps in topological order.
+ */
+compareEvidence(agent: Agent, previous: unknown, next: unknown, proof: { previous: unknown current: unknown revision: string evidenceRevision: string branch: string }, signal: AbortSignal): EvidenceImpact
+```
+
+Types: [Agent](core.md) · [ResolvedToolSet](tools.md) · [ToolCallResult](tools.md)
+
+Source: [`packages/gis/agent-planning/src/index.ts`](../../packages/gis/agent-planning/src/index.ts)
+
+<a id="ctxgisagentplugincreation--gisagentplugincreation"></a>
+
+### `ctx.gisAgentPluginCreation` — `GisAgentPluginCreation`
+
+Assess reuse and produce a review-only handoff using current native admission.
+
+```ts cordis-catalog
+/**
+ * Build a bounded proposal using trusted, scoped findings supplied by the Host.
+ * @param agent - exact live Agent.
+ * @param toolSet - admission for the current step.
+ * @param request - a structured CreationBrief.
+ * @param findings - versioned CreationReview facts for the same Agent and capability.
+ * @param signal - caller cancellation.
+ * @returns A reuse recommendation, blockers, or a review-only specification, with no side effects.
+ */
+propose(agent: Agent, toolSet: ResolvedToolSet | undefined, request: unknown, findings: unknown, signal: AbortSignal): CreationProposal
+```
+
+Types: [Agent](core.md) · [ResolvedToolSet](tools.md)
+
+Source: [`packages/gis/agent-plugin-creation/src/index.ts`](../../packages/gis/agent-plugin-creation/src/index.ts)
+
+<a id="ctxgisagenttooldiscovery--gisagenttooldiscovery"></a>
+
+### `ctx.gisAgentToolDiscovery` — `GisAgentToolDiscovery`
+
+Select approved declarations without running tools or resolving their activation conditions.
+
+```ts cordis-catalog
+/**
+ * Compare only the live, admitted definitions in a genuine Agent's step.
+ * @param agent - exact live Agent, held by the trusted Host caller.
+ * @param toolSet - native admission captured for this step. Omission rejects before reading names.
+ * @param request - exact filters, bounds and optional revalidation reference.
+ * @param signal - caller cancellation, propagated without publishing a result.
+ * @returns candidates or a gap in the authorized, labelled view. This view grants no dispatch permission.
+ */
+discover(agent: Agent, toolSet: ResolvedToolSet | undefined, request: DiscoveryRequest, signal: AbortSignal): DiscoveryResult
+
+/**
+ * Recheck a signed binding in a newly admitted step without dispatching.
+ * @param agent - original live Agent.
+ * @param toolSet - new native step selection.
+ * @param prior - earlier candidate whose registration must still be active.
+ * @param signal - cancellation supplied by the caller.
+ * @returns The refreshed candidate, with runtime executability still unknown.
+ */
+reverify(agent: Agent, toolSet: ResolvedToolSet, prior: DiscoveryCandidate, signal: AbortSignal): DiscoveryCandidate
+
+/**
+ * Model discovery revalidates the directory across steps and reports step-local admission separately.
+ * @param agent - Initiating agent.
+ * @param toolSet - Resolved tools for this step.
+ * @param request - Search text and candidate limit.
+ * @param catalog - Installed GIS catalog service.
+ * @param presetId - Selected agent preset.
+ * @param readRuntime - Reads current host capabilities.
+ * @param signal - Cancels discovery.
+ * @returns Matching capabilities and current admission status.
+ */
+async discoverCapabilities(agent: Agent, toolSet: ResolvedToolSet, request: DiscoveryRequest, catalog: GisPluginCatalog, presetId: string, readRuntime: RuntimeReader, signal: AbortSignal): Promise<RuntimeDiscoveryResult>
+```
+
+Types: [Agent](core.md) · [ResolvedToolSet](tools.md)
+
+Source: [`packages/gis/agent-tool-discovery/src/index.ts`](../../packages/gis/agent-tool-discovery/src/index.ts)
+
+<a id="ctxgisbundlemanifest--gisbundlemanifest"></a>
+
+### `ctx.gisBundleManifest` — `GisBundleManifest`
+
+Read-only resolution of GIS combination declarations against a scoped Host inventory.
+
+```ts cordis-catalog
+/**
+ * Check a bundle against a fixed inventory without changing the profile.
+ * @param document - Untrusted bundle declaration.
+ * @param snapshot - Available packages and deployment settings.
+ * @param signal - Cancels preflight.
+ * @returns Compatibility results and any blockers.
+ */
+async validateBundle(document: unknown, snapshot: BundleInventory, signal: AbortSignal): Promise<BundlePreflight>
+```
+
+Source: [`packages/gis/bundle-manifest/src/index.ts`](../../packages/gis/bundle-manifest/src/index.ts)
+
+<a id="ctxgiscoordinate--coordinateservice"></a>
+
+### `ctx.gisCoordinate` — `CoordinateService`
+
+Host-owned point entry; never registered as an extra model Tool.
+
+```ts cordis-catalog
+/**
+ * Transform the requested point coordinates in the authorized workspace.
+ * @param request - strict bounded 2D point request.
+ * @param exec - trusted Host Session execution context; never JSON tool input.
+ * @returns complete point result or typed failure without partial points.
+ */
+coordinateTransformPoints(request: PointRequest, exec: ExecutionContext): Promise<ObjectValue>
+```
+
+Source: [`packages/gis/coordinate/src/index.ts`](../../packages/gis/coordinate/src/index.ts)
+
+<a id="ctxgisdatapreview--gisdatapreview"></a>
+
+### `ctx.gisDataPreview` — `GisDataPreview`
+
+Read-only preview service; all paths are checked against deployment and Session roots.
+
+```ts cordis-catalog
+/**
+ * Render a workspace thumbnail within the configured resource limits.
+ * @param workspaceFileScope - authenticated Session workspace.
+ * @param path - supported workspace file.
+ * @param signal - caller cancellation.
+ * @returns safe preview metadata or refusal.
+ */
+@Remote async preview(workspaceFileScope: WorkspaceFileScope, path: string, signal: AbortSignal): Promise<PreviewResult>
+
+/**
+ * Read a bounded dataset view and cancel superseded requests in the same lane.
+ * @param workspaceFileScope - authenticated Session workspace.
+ * @param path - supported workspace dataset.
+ * @param request - bounded metadata, vector, or raster view.
+ * @param signal - caller cancellation.
+ * @returns A read-only dataset view or a refusal.
+ */
+@Remote async inspect(workspaceFileScope: WorkspaceFileScope, path: string, request: DatasetPreviewRequest, signal: AbortSignal): Promise<DatasetPreviewResult>
+
+/** Issue an attachment against the authenticated Session and the current disk revision.
+ * @param workspaceFileScope - Authenticated Session and authorized root.
+ * @param intent - Requested preview selection.
+ * @param signal - Cancellation of the issuance request.
+ * @returns A short-lived receipt or a refusal.
+ */
+@Remote async mintSelection(workspaceFileScope: WorkspaceFileScope, intent: SelectionIntent, signal: AbortSignal): Promise<SelectionResult>
+
+/**
+ * Read the exact HTML granted by 3D preparation to this authenticated Session.
+ * @param workspaceFileScope - Authenticated Session workspace.
+ * @param artifactRef - Relative viewer artifact path.
+ * @param expectedSha256 - Digest recorded when the viewer was prepared.
+ * @param signal - Cancels delivery.
+ * @returns Verified viewer content or a refusal.
+ */
+@Remote async viewer3d(workspaceFileScope: WorkspaceFileScope, artifactRef: string, expectedSha256: string, signal: AbortSignal): Promise<ViewerDeliveryResult>
+```
+
+Source: [`packages/gis/data-preview/src/index.ts`](../../packages/gis/data-preview/src/index.ts)
+
+<a id="ctxgismetadataindex--metadataindex"></a>
+
+### `ctx.gisMetadataIndex` — `MetadataIndex`
+
+In-memory index owned by one Cordis fiber. Disposal cancels and joins its sole operation.
+
+```ts cordis-catalog
+/**
+ * Explicit host-only preview acquisition. No caller-provided metadata or source history is accepted.
+ * @param path - Safe relative source.
+ * @param exec - Native authorized Session.
+ * @returns Indexed identity.
+ */
+refreshPreview(path: string, exec: Execution): Promise<IndexedIdentity>
+
+/**
+ * Explicit bounded schema validation through the existing professional owner.
+ * @param path - Safe relative GeoPackage.
+ * @param layer - Exact layer.
+ * @param exec - Native authorized Session.
+ * @returns Indexed identity.
+ */
+refreshValidation(path: string, layer: string, exec: Execution): Promise<IndexedIdentity>
+
+/**
+ * Query metadata only. Every page checks live authorization and rehashes scoped sources within budgets.
+ * @param input - Bounded filters and opaque cursor.
+ * @param exec - Native Session.
+ * @returns A stable sorted page; changed/revoked sources are hidden and old cursors fail.
+ */
+query(input: Query, exec: Execution): Promise<MetadataPage>
+
+/** Abort and await owned operations, then discard all volatile records and signing material. */
+async close(): Promise<void>
+```
+
+Source: [`packages/gis/metadata-index/src/index.ts`](../../packages/gis/metadata-index/src/index.ts)
+
+<a id="ctxgispluginactivation--gispluginactivation"></a>
+
+### `ctx.gisPluginActivation` — `GisPluginActivation`
+
+Projects native bundle and Loader facts and plans approved single-row bundle selections.
+
+```ts cordis-catalog
+/**
+ * Read the profile selection and reject concurrent changes.
+ * @param scope - the calling Host's current profile.
+ * @param signal - optional cancellation signal.
+ * @returns Observed saved bundle selection, optional Loader state and a fresh snapshot ID.
+ */
+async readActivationStatus(scope: ProfileScope, signal?: AbortSignal): Promise<ActivationSnapshot>
+
+/**
+ * Compute the effect of a selection without applying it.
+ * @param intent - logical selects and deselects tied to a current snapshot.
+ * @param signal - optional cancellation signal.
+ * @returns Read-only plan with required closure, blockers and profile-wide impact.
+ */
+async previewActivation(intent: ActivationIntent, signal?: AbortSignal): Promise<ActivationPreview>
+
+/**
+ * Restrict a registered tool to explicit session admission.
+ * @param agent - Agent in the current Profile.
+ * @param name - an already registered global tool.
+ * @returns Agent-local control with admission initially revoked.
+ */
+gateSessionTool(agent: AdmissionAgent, name: string): SessionToolAdmission
+
+/**
+ * Apply a confirmed change after checking the current snapshot.
+ * @param intent - confirmed single-operation intent tied to a current preview.
+ * @param signal - cancellation before dispatch. A native operation already dispatched is read back.
+ * @returns Native outcome and the Profile digests for compensation.
+ */
+async applyProfileSelection(intent: ActivationIntent, signal: AbortSignal): Promise<ProfileMutationReceipt>
+
+/**
+ * Restore a previous selection only while its receipt still matches.
+ * @param receipt - original receipt from this service instance.
+ * @param signal - cancellation before dispatch.
+ * @returns Verified restoration, drift, or the reason the operator must recover manually.
+ */
+async compensateProfileSelection(receipt: ProfileMutationReceipt, signal: AbortSignal): Promise<ProfileCompensation>
+
+/**
+ * Collect the settings needed for manual recovery.
+ * @returns Identity, location, ordered selection and digest for an operator's manual Profile recovery.
+ */
+readProfileRecoveryState(): { name: string; dir: string; patchPath: string; bundles: string[]; digest: string }
+```
+
+Source: [`packages/gis/plugin-activation/src/index.ts`](../../packages/gis/plugin-activation/src/index.ts)
+
+<a id="ctxgisplugincatalog--gisplugincatalog"></a>
+
+### `ctx.gisPluginCatalog` — `GisPluginCatalog`
+
+Native Host-only catalog provider. Every query observes current registrations and package resolution.
+
+```ts cordis-catalog
+/**
+ * Filter catalog entries against the current host inventory.
+ * @param query - Bounded filters, page size and optional cursor from this provider.
+ * @param view - Native scope, tool admission and cancellation for this read.
+ * @returns One stable page of matching designs and live Host observations.
+ */
+async listCatalog(query: CatalogQuery = {}, view: CatalogView = {}): Promise<CatalogPage>
+
+/**
+ * Resolve one canonical ID against the current host inventory.
+ * @param id - Canonical GIS plugin ID.
+ * @param view - Native scope, tool admission and cancellation for this read.
+ * @returns The design and current native observations for that ID.
+ */
+async getCatalogEntry(id: string, view: CatalogView = {}): Promise<CatalogEntry>
+
+/**
+ * Read all packaged designs with independent live source observations.
+ * @param view - Agent scope, active preset and tool set.
+ * @param inputs - Runtime observations for the selected scope.
+ * @returns Combined catalog, installation and admission status.
+ */
+async runtimeAggregate(view: CatalogView, inputs: RuntimeSources): Promise<RuntimeAggregate>
+```
+
+Source: [`packages/gis/plugin-catalog/src/index.ts`](../../packages/gis/plugin-catalog/src/index.ts)
+
+<a id="ctxgisschemaclean--schemacleanservice"></a>
+
+### `ctx.gisSchemaClean` — `SchemaCleanService`
+
+Host entry points share the same authorization, budgets and cleanup as the Tools.
+
+```ts cordis-catalog
+/**
+ * Check a dataset against the requested schema without writing it.
+ * @param args - Strict validation JSON.
+ * @param exec - Host Session identity.
+ * @returns Read-only findings or refusal.
+ */
+schemaValidate(args: Record<string,unknown>,exec:ExecutionContext): Promise<Record<string, JsonValue>>
+
+/**
+ * Publish cleaned attributes after verifying the output.
+ * @param args - Explicit mapping and ordered rules.
+ * @param exec - Host Session identity.
+ * @returns Readback-verified output receipt or refusal.
+ */
+attributesClean(args: Record<string,unknown>,exec:ExecutionContext): Promise<Record<string, JsonValue>>
+```
+
+Source: [`packages/gis/schema-clean/src/index.ts`](../../packages/gis/schema-clean/src/index.ts)
+
+<a id="gis-events"></a>
+
+### `gis/*` events
+
+<a id="gisauthorize-receipt-v1--serial"></a>
+
+#### `gis/authorize-receipt-v1` — serial
+
+Ask the project owner to revalidate a linked output against the current grants and file bytes.
+
+```ts cordis-catalog
+/**
+ * Ask the project owner to revalidate a linked output against the current grants and file bytes.
+ * @mode serial
+ * @param exec - Tool invocation and cancellation signal.
+ * @param request - Project revision, source Session and linked call to verify.
+ * @returns The authorized path and digest, or undefined when no handler grants access.
+ */
+'gis/authorize-receipt-v1'(exec: ToolRunContext, request: ProjectReceiptRequest): Promise<{ path: string; sha256: string } | undefined>
+```
+
+Types: [ToolRunContext](tools.md)
+
+Source: [`packages/preset/gis-workbench-policy/src/receipt.ts`](../../packages/preset/gis-workbench-policy/src/receipt.ts)
+<!-- END GENERATED cordis-surface -->

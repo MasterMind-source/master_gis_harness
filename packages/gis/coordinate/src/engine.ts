@@ -19,9 +19,13 @@ export class CoordinateError extends GisHarnessError {
 function fail(code: string, message: string): never { throw new CoordinateError(code, message) }
 /** Explicit deployment paths, all owned by the Host rather than tool JSON. */
 export interface EngineConfig {
+  /** Python executable for the configured worker. */
   python: string
+  /** Authorized root for Session files. */
   workspaceRoot: string
+  /** Location of the approved PROJ database. */
   projDatabase: string
+  /** Execution deadline in milliseconds. */
   timeoutMs: number
   /** Maximum bytes per input or delivered GeoPackage. */
   maxFileBytes?: number
@@ -91,7 +95,7 @@ export class CoordinateEngine {
       return await action(root, signal)
     } catch (error) {
       if (error instanceof CoordinateError && ['CLEANUP_OWNERSHIP', 'CLEANUP_FAILED', 'PUBLICATION_UNKNOWN'].includes(error.code)) throw error
-      if (signal.aborted) fail(deadline.aborted && !exec.signal.aborted && !controller.signal.aborted ? 'TIMEOUT' : 'CANCELLED', 'GIS operation stopped; managed process and cleanup joined')
+      if (isAborted(signal)) fail(deadline.aborted && !exec.signal.aborted && !controller.signal.aborted ? 'TIMEOUT' : 'CANCELLED', 'GIS operation stopped; managed process and cleanup joined')
       throw error
     } finally { this.operation = undefined; settle() }
   }
@@ -143,6 +147,8 @@ export class CoordinateEngine {
       const data = held.createReadStream({ autoClose: false, end: before.size - 1, signal })
       let remaining = before.size
       for await (const chunk of data) {
+        if (!Buffer.isBuffer(chunk)) throw new TypeError('Expected a binary stream')
+
         signal.throwIfAborted()
         digest.update(chunk)
         if (destination) await destination.writeFile(chunk)
@@ -328,7 +334,7 @@ export class CoordinateEngine {
   async coordinateTransformPoints(request: PointRequest, exec: ExecutionContext): Promise<ObjectValue> {
     try {
       return await this.execute(exec, async (root, signal) => {
-        if (!request || Object.keys(request).sort().join(',') !== 'axisOrder,points,sourceCrs,targetCrs' || request.axisOrder !== 'traditional_xy' || !Array.isArray(request.points) || request.points.length < 1 || request.points.length > 1000 || request.points.some(p => !Array.isArray(p) || p.length !== 2 || p.some(x => typeof x !== 'number' || !Number.isFinite(x)))) fail('INVALID_ARGUMENT', 'Require exactly sourceCrs,targetCrs,traditional_xy axisOrder and 1..1000 finite 2D points')
+        if (!isRequestObject(request) || Object.keys(request).sort().join(',') !== 'axisOrder,points,sourceCrs,targetCrs' || request.axisOrder !== 'traditional_xy' || !Array.isArray(request.points) || request.points.length < 1 || request.points.length > 1000 || request.points.some(p => !Array.isArray(p) || p.length !== 2 || p.some(x => typeof x !== 'number' || !Number.isFinite(x)))) fail('INVALID_ARGUMENT', 'Require exactly sourceCrs,targetCrs,traditional_xy axisOrder and 1..1000 finite 2D points')
         const started = new Date().toISOString()
         const result = await this.run({ ...request, mode: 'points' }, root, signal)
         if (result.ok !== true || !Array.isArray(result.points) || result.points.length !== request.points.length) fail('QC_FAILED', 'Point backend result was incomplete')
@@ -341,4 +347,10 @@ export class CoordinateEngine {
       return { ok: false, error: { code, message: errorText(error), retryable: code === 'BUSY' } }
     }
   }
+}
+
+function isAborted(signal: AbortSignal): boolean { return signal.aborted }
+
+function isRequestObject(value: unknown): value is object {
+  return typeof value === 'object' && value !== null
 }

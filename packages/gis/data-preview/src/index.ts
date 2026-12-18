@@ -29,7 +29,11 @@ interface ViewerDelivery {
 }
 
 /** Explicit deployment choices; no engine selection or analysis ownership. */
-export interface Config { python: string; workspaceRoot: string }
+export interface Config {
+  /** Python executable for the configured worker. */
+  python: string
+  /** Authorized root for Session files. */
+  workspaceRoot: string }
 declare module '@deepseek-ai/cordis' {
   interface Context { /** Authenticated static preview service. */ gisDataPreview: GisDataPreview }
 }
@@ -106,6 +110,7 @@ export class GisDataPreview extends TypertRemoteService {
     if (!(ctx.subprocess instanceof LocalSubprocessRuntime)) throw new Error('GIS preview requires the existing local subprocess provider')
   }
   /**
+   * Render a workspace thumbnail within the configured resource limits.
    * @param workspaceFileScope - authenticated Session workspace.
    * @param path - supported workspace file.
    * @param signal - caller cancellation.
@@ -126,6 +131,7 @@ export class GisDataPreview extends TypertRemoteService {
   }
 
   /**
+   * Read a bounded dataset view and cancel superseded requests in the same lane.
    * @param workspaceFileScope - authenticated Session workspace.
    * @param path - supported workspace dataset.
    * @param request - bounded metadata, vector, or raster view.
@@ -135,7 +141,7 @@ export class GisDataPreview extends TypertRemoteService {
   @Remote
   async inspect(workspaceFileScope: WorkspaceFileScope, path: string, request: DatasetPreviewRequest,
     signal: AbortSignal): Promise<DatasetPreviewResult> {
-    const lane = request && typeof request === 'object' && 'requestId' in request && typeof request.requestId === 'string'
+    const lane = isRequestObject(request) && 'requestId' in request && typeof request.requestId === 'string'
       && typeof path === 'string' && path.length <= 4096
       ? JSON.stringify([workspaceFileScope.sessionId, resolve(workspaceFileScope.workspaceRoot, path), request.kind,
         'layer' in request ? request.layer : null])
@@ -173,7 +179,14 @@ export class GisDataPreview extends TypertRemoteService {
     } catch { return { ok: false } }
   }
 
-  /** Read the exact HTML granted by 3D preparation to this authenticated Session. */
+  /**
+   * Read the exact HTML granted by 3D preparation to this authenticated Session.
+   * @param workspaceFileScope - Authenticated Session workspace.
+   * @param artifactRef - Relative viewer artifact path.
+   * @param expectedSha256 - Digest recorded when the viewer was prepared.
+   * @param signal - Cancels delivery.
+   * @returns Verified viewer content or a refusal.
+   */
   @Remote
   async viewer3d(workspaceFileScope: WorkspaceFileScope, artifactRef: string, expectedSha256: string,
     signal: AbortSignal): Promise<ViewerDeliveryResult> {
@@ -201,3 +214,7 @@ export class GisDataPreview extends TypertRemoteService {
   }
 }
 export default GisDataPreview
+
+function isRequestObject(value: unknown): value is object {
+  return typeof value === 'object' && value !== null
+}

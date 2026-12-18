@@ -1,0 +1,49 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/gis/bundle-manifest/README.md
+/:
+  en: a0970b7465ca6ac7
+  zh: 832b1594536aac24
+/deepseek-ai-dsh-gis-bundle-manifest:
+  en: 735ca8c296216a79
+  zh: 407e9b4071d4c3bb
+/deepseek-ai-dsh-gis-bundle-manifest/summary:
+  en: f877d48d8cc95239
+  zh: c0bbd93d2a5ac214
+/deepseek-ai-dsh-gis-bundle-manifest/table-of-contents:
+  en: 253fa19be096a259
+  zh: 31a30d1d18a7dc16
+/deepseek-ai-dsh-gis-bundle-manifest/usage:
+  en: 2931b8d83c6df17c
+  zh: e225fff7dc1d48e2
+/deepseek-ai-dsh-gis-bundle-manifest/manifest-version-1-0:
+  en: 0234ebe44d7a6b3a
+  zh: 17f65b0f767cc988
+/deepseek-ai-dsh-gis-bundle-manifest/business-profile-compiler:
+  en: f08b87da1c347c7b
+  zh: 680f3d71af3aa145
+/deepseek-ai-dsh-gis-bundle-manifest/interaction-details:
+  en: 2f5e4f54f01f290a
+  zh: 30599300ca86a870
+/deepseek-ai-dsh-gis-bundle-manifest/dev-note:
+  en: b75c8458928b72b9
+  zh: eaac63c14c20b932
+/deepseek-ai-dsh-gis-bundle-manifest/model-experience:
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/deepseek-ai-dsh-gis-bundle-manifest/model-experience/session-context:
+  en: b25f1b45c3311735
+  zh: 402a86ccfb308b77
+/deepseek-ai-dsh-gis-bundle-manifest/model-experience/session-context/what-the-model-sees:
+  en: 345141eef12c78b5
+  zh: 1142a3be85ec6a8d
+/deepseek-ai-dsh-gis-bundle-manifest/model-experience/session-context/token-effect:
+  en: e1d6c7e79112d0bc
+  zh: 8f9cfd6a65e5af51
+/deepseek-ai-dsh-gis-bundle-manifest/model-experience/session-context/kv-cache-effect:
+  en: f163b5c3f42f654e
+  zh: 32b56be1b30b54ae
+/deepseek-ai-dsh-gis-bundle-manifest/known-limitations-and-deferred-work:
+  en: 24cf59353437bdc6
+  zh: 8a52eb1224c8afc6

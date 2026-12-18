@@ -37,7 +37,7 @@ async function exactFile(path: string, hash: string, maxBytes: number, signal: A
   try {
     const before = await fd.stat({ bigint: true })
     if (!before.isFile() || before.nlink !== 1n || before.size <= 0 || before.size > maxBytes ||
-      await realpath('/proc/self/fd/' + fd.fd) !== path) fail('ASSET_CHANGED')
+      await realpath('/proc/self/fd/' + String(fd.fd)) !== path) fail('ASSET_CHANGED')
     const bytes = Buffer.alloc(Number(before.size))
     for (let offset = 0; offset < bytes.length;) {
       signal.throwIfAborted()
@@ -129,13 +129,13 @@ export class OgcRunner {
   private async run(args: Args, exec: ToolRunContext) {
     if (Object.keys(args).some(key => !Object.hasOwn(parameters,key)) ||
       Object.keys(args.inputs).some(key => !Object.hasOwn(parameters.inputs.properties,key)) ||
-      args.profileRef !== profileRef || args.mode !== 'sync' || args.inputs.bboxCrs !== bboxCrs ||
+      !Object.is(args.profileRef, profileRef) || !Object.is(args.mode, 'sync') || !Object.is(args.inputs.bboxCrs, bboxCrs) ||
       !validBbox(args.inputs.bbox) || !ref.test(args.approvalRef) || !outputName.test(args.outputDir)) fail('INVALID_ARGUMENT')
     if (args.endpointRef !== this.config.endpointRef) fail('ENDPOINT_NOT_APPROVED')
     if (args.schemaRevision !== this.config.schemaRevision || args.inputs.assetRef !== this.config.assetRef) fail('SCHEMA_DRIFT')
     const workspace = this.config.workspaceRoot
     const session = exec.agent?.session
-    if (!session || session.id !== exec.agent?.id || session.header.cwd !== workspace) fail('PATH_DENIED')
+    if (!session || session.id !== exec.agent.id || session.header.cwd !== workspace) fail('PATH_DENIED')
     const checkAccess = () => {
       const policy = this.ctx.sandboxPolicy.resolve({ session })
       if (this.ctx.sessions.get(session.id) !== session || policy.workspaceRoot !== workspace || policy.mode === 'read-only') fail('PATH_DENIED')
@@ -200,7 +200,7 @@ export class OgcRunner {
         execution:{ startedAt,verifiedAt:new Date().toISOString(),httpStatus:200,delivery:'synchronous-inline' },
         artifact:{ path:'subset.tif',sha256:outputSha256,bytes:subset.length,mediaType:'image/tiff' },
       }, null, 2) + '\n'
-      await this.publish(parent,parentInfo,args.outputDir,subset,receipt,signal,async () => { checkAccess() })
+      await this.publish(parent,parentInfo,args.outputDir,subset,receipt,signal,() => { checkAccess(); return Promise.resolve() })
       const directory = 'runs/' + args.outputDir
       return { ...summary, output:directory + '/subset.tif', receipt:directory + '/receipt.json', receiptSha256:digest(receipt) }
     } catch (error) {
@@ -213,7 +213,7 @@ export class OgcRunner {
       if (isRecipeError(error)) throw error
       fail('QC_FAILED')
     } finally {
-      if (scratch && !this.retainScratch) await rm(scratch,{ recursive:true,force:true }).catch((error) => {
+      if (scratch && !this.retainScratch) await rm(scratch,{ recursive:true,force:true }).catch((error: unknown) => {
         this.ctx.logger.warn('Could not remove private OGC readback workspace',error)
       })
     }
@@ -222,7 +222,7 @@ export class OgcRunner {
   private async claimApproval(parent: string, expected: BigIntStats, hash: string, receipt: string) {
     const dir = await open(parent,constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW)
     try {
-      const held = '/proc/' + process.pid + '/fd/' + dir.fd
+      const held = '/proc/' + String(process.pid) + '/fd/' + String(dir.fd)
       if (!sameInode(await dir.stat({ bigint:true }),expected) || await realpath(held) !== parent) fail('PATH_DENIED')
       let claim
       try { claim = await open(join(held,'.ogc-submission-' + hash + '.json'),constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW,0o600) }
@@ -293,7 +293,7 @@ export class OgcRunner {
       this.recoveryRequired = true
       fail('RECOVERY_REQUIRED')
     } finally {
-      if (staged && !this.recoveryRequired) await rm(staged, { recursive: true, force: true }).catch((error) => {
+      if (staged && !this.recoveryRequired) await rm(staged, { recursive: true, force: true }).catch((error: unknown) => {
         this.ctx.logger.warn('Could not remove private OGC publication staging', error)
       })
       await root.close()

@@ -1,4 +1,25 @@
+---
+description: "工作台组件 @deepseek-ai/dsh-gis-terrain-surface-model 的部署与使用说明。"
+kind: package-bundle
+---
+
 # GIS 地形表面量测
+
+[English](README.md) | 中文
+
+## 概述
+
+工作台组件 @deepseek-ai/dsh-gis-terrain-surface-model 的部署与使用说明。
+
+## 目录
+
+- [用法](#usage)
+- [开发备注](#dev-note)
+- [模型体验](#model-experience)
+- [已知限制与后续工作](#known-limitations-and-deferred-work)
+
+<a id="usage"></a>
+## 用法
 
 `terrain.surface_model` 是面向投影米制 DEM 的受管 GDAL 适配器，提供四个显式操作：
 
@@ -10,3 +31,30 @@
 输入只接受受管 workspace 相对路径和无侧车文件的 GeoTIFF/GeoJSON。插件拒绝路径穿越、符号链接、地理坐标系、未知高程单位、旋转网格、表面网格不一致、有效域为空、隐式重采样和覆盖写出。输出在哈希及独立回读检查后原子发布。成功收据始终声明 `scientific_validation: "UNVERIFIED"`，不对数值精度或现场真值作认证。
 
 Bundle 默认禁用；宿主必须提供绝对 Python 解释器、实测 GDAL 版本、可信 workspace 根和有界资源上限。
+
+<a id="dev-note"></a>
+## 开发备注
+
+无。
+
+<a id="model-experience"></a>
+## 模型体验
+
+### 会话上下文
+
+#### 模型可见内容
+
+获准后，当前步骤可见 `terrain.surface_model` 的工具定义。
+
+#### 令牌影响
+
+工具定义和返回结果占用请求令牌。
+
+#### KV 缓存影响
+
+工具集合变化可能使前缀缓存失效。
+
+<a id="known-limitations-and-deferred-work"></a>
+## 已知限制与后续工作
+
+- 可用性取决于当前配置及其工作区权限。

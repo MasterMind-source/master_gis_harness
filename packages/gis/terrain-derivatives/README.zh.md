@@ -1,6 +1,25 @@
+---
+description: "工作台组件 @deepseek-ai/dsh-gis-terrain-derivatives 的部署与使用说明。"
+kind: package-bundle
+---
+
 # GIS 地形派生
 
 [English](README.md) | 中文
+
+## 概述
+
+工作台组件 @deepseek-ai/dsh-gis-terrain-derivatives 的部署与使用说明。
+
+## 目录
+
+- [用法](#usage)
+- [开发备注](#dev-note)
+- [模型体验](#model-experience)
+- [已知限制与后续工作](#known-limitations-and-deferred-work)
+
+<a id="usage"></a>
+## 用法
 
 `terrain.derive` 调用 GDAL Horn 生成一份 Float32 GeoTIFF。传入工作区内的 `dem`、派生类型 `operation`（`slope` 或 `aspect`）、新文件 `output` 和高程米制声明 `vertical_unit_to_metre: 1`。
 
@@ -10,6 +29,12 @@
 
 确认水平和高程单位均为米。掩膜分块归一，读回时带一圈相邻像元。为中间双精度栅格预留磁盘空间，部署分别设置字节和像元预算。
 
+<a id="dev-note"></a>
+## 开发备注
+
+无。
+
+<a id="model-experience"></a>
 ## 模型体验
 
 ### `terrain.derive` 回执
@@ -25,3 +50,8 @@
 #### KV Cache 影响
 
 工具列表不变时可复用请求前缀。路径、哈希和检查结果只影响追加内容，停用工具会改变前缀。
+
+<a id="known-limitations-and-deferred-work"></a>
+## 已知限制与后续工作
+
+- 可用性取决于当前配置及其工作区权限。

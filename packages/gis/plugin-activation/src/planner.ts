@@ -2,7 +2,8 @@ import type { ActivationDiagnostic, ActivationIntent, ActivationOperation, Activ
 
 /** @param rows - normalized operator mapping. @param snapshot - current native facts. @param intent - validated selection request.
  * @returns Review-only bundle operations when every required selection is safe to propose. */
-export function previewSelection(rows: ReadonlyMap<string, Row>, snapshot: ActivationSnapshot, intent: ActivationIntent): ActivationPreview {
+export function previewSelection(rows: ReadonlyMap<string, Row>, snapshot: ActivationSnapshot,
+  intent: ActivationIntent): ActivationPreview {
   const observed = new Map(snapshot.entries.map(entry => [entry.id, entry]))
   const excluded = new Set(intent.disable)
   const include = [...intent.enable].sort()
@@ -47,12 +48,12 @@ export function previewSelection(rows: ReadonlyMap<string, Row>, snapshot: Activ
   }
   function plan(id: string, selection: 'enable' | 'disable') {
     const state = observed.get(id)
-    if (!state) return note('UNKNOWN_PLUGIN', id)
-    if (!state.binding) return note('UNMAPPED_PLUGIN', id)
+    if (!state) {  note('UNKNOWN_PLUGIN', id); return }
+    if (!state.binding) {  note('UNMAPPED_PLUGIN', id); return }
     const bundle = state.bundle
-    if (!bundle || bundle.availability === 'missing') return note('BUNDLE_UNAVAILABLE', id)
-    if (bundle.error) return note('BUNDLE_ERROR', id)
-    if (bundle.declaredRow !== 'matched') return note('BUNDLE_MAPPING_CONFLICT', id)
+    if (!bundle || bundle.availability === 'missing') {  note('BUNDLE_UNAVAILABLE', id); return }
+    if (bundle.error) {  note('BUNDLE_ERROR', id); return }
+    if (bundle.declaredRow !== 'matched') {  note('BUNDLE_MAPPING_CONFLICT', id); return }
     if (selection === 'enable' && state.readiness !== 'ready' && state.readiness !== 'not-required') {
       note('BACKEND_NOT_READY', id)
     }
@@ -60,8 +61,8 @@ export function previewSelection(rows: ReadonlyMap<string, Row>, snapshot: Activ
       if (selection === 'enable' && state.loader?.phase !== 'active') note('LOADER_INACTIVE', id, null, 'warning')
       return
     }
-    if (!bundle.separateRow) return note('BUNDLE_HAS_OTHER_ROWS', id)
-    if (bundle.protected) return note('BUNDLE_PROTECTED', id)
+    if (!bundle.separateRow) {  note('BUNDLE_HAS_OTHER_ROWS', id); return }
+    if (bundle.protected) {  note('BUNDLE_PROTECTED', id); return }
     operations.push({ id, bundle: state.binding.bundle, selection })
   }
   for (const id of requiredClosure) {

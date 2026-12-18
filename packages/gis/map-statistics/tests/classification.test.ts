@@ -8,7 +8,7 @@ function inputs(values: number[]): AreaRecord[] {
   }))
 }
 
-test('exact boundaries, ties, zero and maximum assignment conserve counts and sums', () => {
+void test('exact boundaries, ties, zero and maximum assignment conserve counts and sums', () => {
   const { assignments, classes, areaSumM2 } = classifyAreas(inputs([0, 1000000, 2000000, 2000000, 4000000]), 'ALAND', 2)
   assert.deepEqual(assignments.map(row => row.classIndex), [1, 1, 2, 2, 2])
   assert.deepEqual(classes.map(row => [row.labelKm2, row.count, row.areaSumM2]),
@@ -16,7 +16,7 @@ test('exact boundaries, ties, zero and maximum assignment conserve counts and su
   assert.equal(areaSumM2, 9000000)
 })
 
-test('fractional thresholds stay exact and empty classes are retained', () => {
+void test('fractional thresholds stay exact and empty classes are retained', () => {
   const { assignments, classes } = classifyAreas(inputs([1, 2]), 'ALAND', 3)
   assert.deepEqual(assignments.map(row => row.classIndex), [1, 3])
   assert.deepEqual(classes.map(row => row.count), [1, 0, 1])
@@ -25,7 +25,7 @@ test('fractional thresholds stay exact and empty classes are retained', () => {
   assert.equal(classes[2]?.upperInclusive, true)
 })
 
-test('a constant field yields a single closed interval', () => {
+void test('a constant field yields a single closed interval', () => {
   const { assignments, classes, areaSumM2 } = classifyAreas(inputs([4, 7, 9]), 'AWATER', 5)
   assert.deepEqual(assignments.map(row => row.classIndex), [1, 1, 1])
   assert.deepEqual(classes, [{

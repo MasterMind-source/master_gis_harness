@@ -21,17 +21,39 @@ export const resultSchema = { type: 'object', additionalProperties: false, prope
 } } as const
 /** Validated public response. */
 export type QueryResult = InferValue<typeof resultSchema>
-/** @param value - Untrusted worker value plus host artifact. @param expected - Host identity and approved types. @returns Validated response; throws before publication on any mismatch. */
-export function validateResult(value: unknown, expected: { sessionId: string; callId: string; request: Record<string, unknown>; entry: Record<string, unknown>; types: Record<string, unknown>; backendHash: string; filterDigest: string; artifactHash: string; artifactBytes: number }): QueryResult {
+/**
+ * @param value - Untrusted worker value plus host artifact.
+ * @param expected - Host identity and approved types.
+ * @returns Validated response; throws before publication on any mismatch.
+ */
+export function validateResult(value: unknown, expected: {
+  sessionId: string
+  callId: string
+  request: Record<string, unknown>
+  entry: Record<string, unknown>
+  types: Record<string, unknown>
+  backendHash: string
+  filterDigest: string
+  artifactHash: string
+  artifactBytes: number
+}): QueryResult {
   const fail = (): never => { throw new Error('OUTPUT_QC_FAILED: invalid worker result') }
   if (validateJsonSchemaValue(valueSchemaSpecToJsonSchema(resultSchema), value).length) fail()
   const v = value as QueryResult, q = expected.request
-  if (v.sessionId !== expected.sessionId || v.callId !== expected.callId || v.source.datasetRef !== q.datasetRef || v.source.layerRef !== q.layerRef || v.source.datasetRevision !== expected.entry.revision || v.source.sourceHash !== expected.entry.sha256 || !hash.test(v.source.sourceHash) || v.source.sizeBytes < 1 || v.source.sizeBytes > 16777216) fail()
-  if (v.backend.backendSha256 !== expected.backendHash || !hash.test(v.backend.backendSha256) || ![v.backend.gdalVersion,v.backend.sqliteVersion,v.backend.pythonVersion].every(x => /^\d+\.\d+(?:\.\d+)?$/.test(x))) fail()
-  if (JSON.stringify(v.query.columns) !== JSON.stringify(q.columns) || v.query.filterDigest !== expected.filterDigest || !hash.test(v.query.filterDigest)) fail()
+  if (v.sessionId !== expected.sessionId || v.callId !== expected.callId || v.source.datasetRef !== q.datasetRef
+    || v.source.layerRef !== q.layerRef || v.source.datasetRevision !== expected.entry.revision
+    || v.source.sourceHash !== expected.entry.sha256 || !hash.test(v.source.sourceHash) || v.source.sizeBytes < 1
+    || v.source.sizeBytes > 16777216) fail()
+  const versions = [v.backend.gdalVersion, v.backend.sqliteVersion, v.backend.pythonVersion]
+  if (v.backend.backendSha256 !== expected.backendHash || !hash.test(v.backend.backendSha256)
+    || !versions.every(x => /^\d+\.\d+(?:\.\d+)?$/.test(x))) fail()
+  if (JSON.stringify(v.query.columns) !== JSON.stringify(q.columns) || v.query.filterDigest !== expected.filterDigest
+    || !hash.test(v.query.filterDigest)) fail()
   const columns = v.query.columns
-  if (Object.keys(v.query.columnTypes).length !== columns.length || !columns.every(c => Object.hasOwn(v.query.columnTypes,c) && v.query.columnTypes[c] === expected.types[c])) fail()
-  if (v.rows.length !== v.returnedCount || v.returnedCount < 0 || v.returnedCount > Number(q.limit) || (v.truncated && v.returnedCount !== q.limit)) fail()
+  if (Object.keys(v.query.columnTypes).length !== columns.length || !columns.every(c => Object.hasOwn(v.query.columnTypes,c)
+    && v.query.columnTypes[c] === expected.types[c])) fail()
+  if (v.rows.length !== v.returnedCount || v.returnedCount < 0 || v.returnedCount > Number(q.limit) || (v.truncated
+    && v.returnedCount !== q.limit)) fail()
   for (const row of v.rows) {
     if (Object.keys(row).length !== columns.length || !columns.every(c => Object.hasOwn(row,c))) fail()
     for (const c of columns) {
@@ -42,7 +64,8 @@ export function validateResult(value: unknown, expected: { sessionId: string; ca
   }
   if (JSON.stringify(v.qc.checks) !== JSON.stringify(['gdal_admission','schema','types','stable_integer_primary_key','limit','source_identity','query_only','authorizer']) || v.cleanupWarnings.length || v.execution.taskId !== null || v.execution.runId !== null) fail()
   if (v.source.crs.unit.length > 256 || (v.source.crs.wkt?.length ?? 0) > 65536 || (v.source.crs.authority?.length ?? 0) > 256) fail()
-  if (v.artifact.path !== q.output || v.artifact.sha256 !== expected.artifactHash || !hash.test(v.artifact.sha256) || v.artifact.sizeBytes !== expected.artifactBytes || v.artifact.sizeBytes < 1 || Buffer.byteLength(JSON.stringify(v)) > 1048576) fail()
+  if (v.artifact.path !== q.output || v.artifact.sha256 !== expected.artifactHash || !hash.test(v.artifact.sha256)
+    || v.artifact.sizeBytes !== expected.artifactBytes || v.artifact.sizeBytes < 1 || Buffer.byteLength(JSON.stringify(v)) > 1048576) fail()
   return v
 }
 /** @param value - JSON filters. @returns Python canonical JSON digest with sorted object keys. */

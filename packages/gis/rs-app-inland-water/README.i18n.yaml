@@ -1,0 +1,40 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/gis/rs-app-inland-water/README.md
+/:
+  en: b7b83a12e325b35e
+  zh: 22ccc9968cabbcd0
+/deepseek-ai-dsh-gis-rs-app-inland-water:
+  en: 98bb893f77561d6e
+  zh: d69d9a4c30009da0
+/deepseek-ai-dsh-gis-rs-app-inland-water/summary:
+  en: c5e8e2b964141333
+  zh: c653c9ca1300d23a
+/deepseek-ai-dsh-gis-rs-app-inland-water/table-of-contents:
+  en: 77e9635c36fedf25
+  zh: 41f6c2abc7f30bf7
+/deepseek-ai-dsh-gis-rs-app-inland-water/usage:
+  en: be5e2f4cf984a5e7
+  zh: e1e849b4577d8085
+/deepseek-ai-dsh-gis-rs-app-inland-water/dev-note:
+  en: b75c8458928b72b9
+  zh: eaac63c14c20b932
+/deepseek-ai-dsh-gis-rs-app-inland-water/model-experience:
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/deepseek-ai-dsh-gis-rs-app-inland-water/model-experience/two-band-chlorophyll-a-estimate:
+  en: 87b38354da8d544f
+  zh: 87b38354da8d544f
+/deepseek-ai-dsh-gis-rs-app-inland-water/model-experience/two-band-chlorophyll-a-estimate/what-the-model-sees:
+  en: 737d7c71bd8705e9
+  zh: 831e3a2d4606a18d
+/deepseek-ai-dsh-gis-rs-app-inland-water/model-experience/two-band-chlorophyll-a-estimate/token-effect:
+  en: 7d2eb9c483f11467
+  zh: ae2489f92215132b
+/deepseek-ai-dsh-gis-rs-app-inland-water/model-experience/two-band-chlorophyll-a-estimate/kv-cache-effect:
+  en: 8ff4679ac98fff78
+  zh: 5fca96e365e9f8cc
+/deepseek-ai-dsh-gis-rs-app-inland-water/known-limitations-and-deferred-work:
+  en: 71a9d3749d954916
+  zh: 46d83f5183ae3855

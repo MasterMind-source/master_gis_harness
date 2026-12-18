@@ -207,7 +207,8 @@ async function collectHelp(): Promise<HelpPage[]> {
       DSH_TELEMETRY_DISABLED: '1',
       NO_COLOR: '1',
     }
-    for (const name of ['NODE_OPTIONS', 'FORCE_COLOR']) Reflect.deleteProperty(environment, name)
+    // Offline help must not depend on the invoking shell's SOCKS proxy settings.
+    for (const name of ['NODE_OPTIONS', 'FORCE_COLOR', 'ALL_PROXY', 'all_proxy']) Reflect.deleteProperty(environment, name)
     const help = execFileAsync(process.execPath, [
       '--import', 'tsx/esm', 'apps/cli/src/bin.ts', ...args, '--help',
     ], {

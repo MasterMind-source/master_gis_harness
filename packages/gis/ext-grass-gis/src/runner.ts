@@ -71,7 +71,7 @@ export class GrassRunner {
     if (process.platform !== 'linux' || process.arch !== 'x64' || !(ctx.subprocess instanceof LocalSubprocessRuntime)) fail('BACKEND_UNAVAILABLE')
     if (!isAbsolute(workspaceRoot) || resolve(workspaceRoot) !== workspaceRoot || workspaceRoot === '/' ||
       !datasets.length || datasets.length > 128 || Object.keys(backendHashes).length !== keys.length ||
-      !keys.every(key => Object.hasOwn(backendHashes, key) && hashSyntax.test(backendHashes[key]!)) ||
+      !keys.every(key => Object.hasOwn(backendHashes, key) && hashSyntax.test(backendHashes[key] ?? '')) ||
       ![maxInputBytes, maxCells, timeoutMs].every(n => Number.isSafeInteger(n) && n > 0) ||
       maxInputBytes > 16_777_216 || maxCells > 262_144 || timeoutMs > 30_000) fail('INVALID_ARGUMENT')
     for (const dataset of datasets) {
@@ -125,15 +125,15 @@ export class GrassRunner {
   }
 
   private async filter(args: Args, exec: ToolRunContext) {
-    if (Object.keys(args).some(key => !Object.hasOwn(parameters, key)) || args.moduleId !== moduleId ||
+    if (Object.keys(args).some(key => !Object.hasOwn(parameters, key)) || !Object.is(args.moduleId, moduleId) ||
       args.input.length > 512 || !rasterPath.test(args.input) || !reportName.test(args.outputDir)) fail('INVALID_ARGUMENT')
     const { west, east, south, north, rows, cols } = args.region
-    if (args.region.crs !== crs || ![west, east, south, north].every(n => Number.isFinite(n) && Math.abs(n) <= 1e7) ||
+    if (!Object.is(args.region.crs, crs) || ![west, east, south, north].every(n => Number.isFinite(n) && Math.abs(n) <= 1e7) ||
       west >= east || south >= north || ![rows, cols].every(n => Number.isSafeInteger(n) && n > 0 && n <= 4096)) fail('REGION_INVALID')
     if (rows * cols > this.config.maxCells) fail('BUDGET_EXCEEDED')
     const workspace = this.config.workspaceRoot
     const session = exec.agent?.session
-    if (!session || session.id !== exec.agent?.id || session.header.cwd !== workspace) fail('PATH_DENIED')
+    if (!session || session.id !== exec.agent.id || session.header.cwd !== workspace) fail('PATH_DENIED')
     const checkAccess = () => {
       const policy = this.ctx.sandboxPolicy.resolve({ session })
       if (this.ctx.sessions.get(session.id) !== session || policy.workspaceRoot !== workspace || policy.mode === 'read-only') fail('PATH_DENIED')
@@ -210,7 +210,7 @@ export class GrassRunner {
       if (isRecipeError(error)) throw error
       fail('OUTPUT_QC_FAILED')
     } finally {
-      if (scratch && !this.recoveryRequired) await rm(scratch, { recursive: true, force: true }).catch(error => {
+      if (scratch && !this.recoveryRequired) await rm(scratch, { recursive: true, force: true }).catch((error: unknown) => {
         this.ctx.logger.warn('Could not remove private GRASS scratch', error)
       })
     }
@@ -255,7 +255,7 @@ export class GrassRunner {
       this.recoveryRequired = true
       fail('RECOVERY_REQUIRED')
     } finally {
-      if (staged && !this.recoveryRequired) await rm(staged, { recursive: true, force: true }).catch(error => {
+      if (staged && !this.recoveryRequired) await rm(staged, { recursive: true, force: true }).catch((error: unknown) => {
         this.ctx.logger.warn('Could not remove private GRASS publication staging', error)
       })
       await root.close()

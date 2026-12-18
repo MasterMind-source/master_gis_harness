@@ -10,8 +10,11 @@ import { parse } from 'yaml'
 
 /** Profile-scoped registration of installed GIS skills. */
 export interface Config {
+  /** Root directory of the available skills. */
   skillsRoot?: string
+  /** Directory holding the selected profile. */
   profileDirectory?: string
+  /** Entries explicitly permitted for this deployment. */
   allowlist: string[]
 }
 

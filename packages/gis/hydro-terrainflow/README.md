@@ -1,6 +1,24 @@
+---
+description: "Audited PySheds D8 flow directions and accumulation from local metre DEMs."
+kind: package-bundle
+---
+
 # GIS Hydro Terrainflow
 
 English | [中文](README.zh.md)
+
+## Summary
+
+Audited PySheds D8 flow directions and accumulation from local metre DEMs.
+
+## Table of Contents
+
+- [Usage](#usage)
+- [Dev Note](#dev-note)
+- [Model Experience](#model-experience)
+- [Known Limitations and Deferred Work](#known-limitations-and-deferred-work)
+
+## Usage
 
 `hydro.terrainflow` accepts a workspace-relative single-band DEM GeoTIFF, `vertical_unit_to_metre: 1`, and a new workspace-root `output_dir`. Use a north-up, square-cell projected metre grid. GeoTIFF CRS keys must declare an EPSG definition or match one EPSG definition exactly. Configure a Linux Python environment with GDAL bindings, PySheds 0.5, NumPy 2.3.5, and libseccomp. The bounded deployment supports up to 262,144 cells and runs PySheds without JIT compilation.
 
@@ -17,6 +35,10 @@ The bundle is published exclusively as a complete directory. Native receipts bin
 
 Use filled.tif to audit filling and conditioned.tif to reproduce routing after flat resolution. Both store Float64 metres with NaN for excluded cells. Run the whole domain under a single budget. Allow 64 MiB for output and set maxFileBytes independently. A missing or mismatched PySheds runtime is refused.
 
+## Dev Note
+
+None.
+
 ## Model Experience
 
 ### `hydro.terrainflow` receipt
@@ -32,3 +54,7 @@ Enabling the tool adds a fixed schema. Each call adds a JSON receipt or an error
 #### KV Cache effect
 
 The request prefix can be reused while the tool list stays fixed. Paths, hashes and checks vary in the appended result. Disabling the tool changes the prefix.
+
+## Known Limitations and Deferred Work
+
+- Availability depends on the active profile and its workspace permissions.

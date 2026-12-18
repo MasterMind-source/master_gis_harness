@@ -1,4 +1,27 @@
+---
+description: "Summarize quality-assured AERONET 500 nm aerosol optical depth observations on one UTC day."
+kind: package-bundle
+---
+
 # AERONET daily 500 nm aerosol optical depth
+
+English | [中文](README.zh.md)
+
+## Summary
+
+Summarize quality-assured AERONET 500 nm aerosol optical depth observations on one UTC day.
+
+## Table of Contents
+
+- [Usage](#usage)
+- [Deploy and invoke](#deploy-and-invoke)
+- [Dev Note](#dev-note)
+- [Model Experience](#model-experience)
+- [Known Limitations and Deferred Work](#known-limitations-and-deferred-work)
+
+## Usage
+
+The following reference includes deployment and verification details.
 
 `gis-rs-app-atmosphere@0.1.0` registers `atmosphere.aeronet.daily_aod500`. The tool summarizes AERONET Version 3 solar direct-sun Level 2.0 observations in one UTC day at one site. GIS plugin package, tool and service dependencies are zero.
 
@@ -11,6 +34,10 @@ Supply the approved `input`, one UTC `day` in `YYYY-MM-DD` form, and an unused `
 The output directory contains the selected `aod500-observations.json`, `summary.json`, and versioned `receipt.json` with the approved source identity, algorithm, counts and artifact hashes. Operations allow up to 2 MB of CSV, 10,000 file rows, and 2,048 rows for one UTC day, under a 15-second deadline. The isolated worker reads a private snapshot offline. Cancellation waits for the worker to exit. If publication wins a racing cancellation, the error identifies the committed receipt.
 
 The tested variant uses Fedora 43 x86-64, Node 24.18.0, CPython 3.14.5 standard library, bubblewrap and GNU coreutils. AERONET public-domain data are credited to AERONET and the participating site teams. [Data use and attribution](https://aeronet.gsfc.nasa.gov/data_usage.html) · [Python license](https://docs.python.org/3/license.html)
+
+## Dev Note
+
+None.
 
 ## Model Experience
 
@@ -30,4 +57,4 @@ The result appends to Session history. Enabling or disabling the tool changes th
 
 ## Known Limitations and Deferred Work
 
-The scope covers site-based solar column optical depth and an equally weighted sample mean. Satellite matchup, uniform time weighting, aerosol retrieval, cloud products, trace gases and scientific accuracy require separate validation.
+- The scope covers site-based solar column optical depth and an equally weighted sample mean. Satellite matchup, uniform time weighting, aerosol retrieval, cloud products, trace gases and scientific accuracy require separate validation.

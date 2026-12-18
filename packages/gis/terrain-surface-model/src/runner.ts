@@ -35,7 +35,7 @@ export class SurfaceModelRunner {
     if (!isAbsolute(config.python) || resolve(config.python) !== config.python || !/^[0-9]+\.[0-9]+\.[0-9]+$/.test(config.gdalVersion) || !config.trustedRoots.length || config.trustedRoots.some(root => !isAbsolute(root) || root === sep || resolve(root) !== root)) throw failure('CONTRACT', 'Configure an absolute interpreter and canonical trusted roots')
     for (const key of Object.keys(ceilings) as (keyof typeof ceilings)[]) { const value = config[key]; if (!Number.isSafeInteger(value) || value <= 0 || value > ceilings[key]) throw failure('CONTRACT', `Invalid host budget ${key}`) }
     if (config.memoryBytes < 1073741824) throw failure('CONTRACT', 'memoryBytes must be at least 1 GiB')
-    this.options = { ...config, trustedRoots: [...config.trustedRoots] }
+    this.options = Object.assign({}, config, { trustedRoots: [...config.trustedRoots] })
   }
   async execute(request: Request, root: string, caller: AbortSignal, identity: CallIdentity): Promise<Receipt> {
     if (this.lifetime.signal.aborted || this.exitUnknown) throw failure('BACKEND_UNAVAILABLE', 'Worker is not available')

@@ -1,0 +1,52 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/gis/project-session/README.md
+/:
+  en: 76632908ed1bf845
+  zh: 78e8488a108e903a
+/gis-project-session:
+  en: 8cdcb34f64b1e52c
+  zh: 8ae0ec9ba843fbd9
+/gis-project-session/summary:
+  en: 7baccb9e0241fc1a
+  zh: 5ec0097a6a8cd0fd
+/gis-project-session/table-of-contents:
+  en: de3a7a5f09ea73da
+  zh: e6b1c67e69f26531
+/gis-project-session/usage:
+  en: 130e078397b1b731
+  zh: 45a044bfe268d85d
+/gis-project-session/deployment:
+  en: 2ffdb70e576c6387
+  zh: 96e1675c8bbafe48
+/gis-project-session/tools:
+  en: aad5a07c07333f2b
+  zh: 4b10189f41cf785b
+/gis-project-session/durability-and-lifecycle:
+  en: 7ca08626b32df527
+  zh: db3f665d5717be19
+/gis-project-session/verification:
+  en: 0d550f4db8ec63e8
+  zh: 60b85c8ef978ccf2
+/gis-project-session/dev-note:
+  en: b75c8458928b72b9
+  zh: eaac63c14c20b932
+/gis-project-session/model-experience:
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/gis-project-session/model-experience/explicit-project-tools:
+  en: 3f8dc9b6c47073b9
+  zh: 3f8dc9b6c47073b9
+/gis-project-session/model-experience/explicit-project-tools/what-the-model-sees:
+  en: 75ffb4f3a01f5c1a
+  zh: 07c5b18772aad2de
+/gis-project-session/model-experience/explicit-project-tools/token-effect:
+  en: 1c9f973084c9ed92
+  zh: 944e67152b815317
+/gis-project-session/model-experience/explicit-project-tools/kv-cache-effect:
+  en: c4cd7c3f10983ae6
+  zh: ee87811dd9a318e1
+/gis-project-session/known-limitations-and-deferred-work:
+  en: 239c006b370a995c
+  zh: f54aff395013cd56

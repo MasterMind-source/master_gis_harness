@@ -12,11 +12,17 @@ export const name = 'gis-context-bridge'
 export const inject = ['agents', 'tools', 'sessions', 'skills', 'systemPrompt', 'sessionProjections',
   'sandboxPolicy', 'workspaceFiles', 'gisAgentContext', 'gisPluginCatalog', 'gisAgentToolDiscovery']
 
+/** Host deployment settings for this plugin. */
 export interface Config extends ContextConfig {
+  /** Runtime profile selected by the operator. */
   profile: string
+  /** Skills that may be advertised to the model. */
   modelSkillAllowlist: readonly string[]
+  /** MCP tools eligible for admission. */
   mcpToolAllowlist?: readonly string[]
+  /** Recorded runtime readiness check. */
   doctorSnapshot?: string
+  /** Lifetime of the environment check in milliseconds. */
   doctorTtlMs?: number
 }
 

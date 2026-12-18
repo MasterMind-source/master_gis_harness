@@ -1,9 +1,26 @@
 ---
 description: "Bracket snow-cover retreat from approved daily IMS classifications."
-kind: "package-reference"
+kind: package-bundle
 ---
 
 # @deepseek-ai/dsh-gis-rs-app-cryosphere
+
+English | [中文](README.zh.md)
+
+## Summary
+
+Bracket snow-cover retreat from approved daily IMS classifications.
+
+## Table of Contents
+
+- [Usage](#usage)
+- [Dev Note](#dev-note)
+- [Model Experience](#model-experience)
+- [Known Limitations and Deferred Work](#known-limitations-and-deferred-work)
+
+## Usage
+
+The following reference includes deployment and verification details.
 
 Deploy the Linux x86-64 bundle with `workspaceRoot` and one or more approved `inputs`. Each approval binds a `declaration` and an ordered `rasters` list to exact `assets/` paths and SHA-256 values. The native DSH plugin runs GDAL 3.11.5, PROJ 9.6.2 and CPython 3.14.5 locally with the pinned PROJ database and the network disabled.
 
@@ -12,6 +29,10 @@ Declare `gis-harness/ims-snow-retreat-input@1.0`, dataset `G02156`, `productVers
 Call `cryosphere.ims.snow_retreat` with the approved `input`, zero-based `row` and `column` from the upper-left corner, `minClearDays` from 2 to 7, and a new `runs/<name>` `output` directory. The earliest sequence of consecutive snow-free land days confirms the first in-window retreat. `BRACKETED` means the sequence immediately follows a known snow day. `GAP_BOUNDED` retains an earlier snow date with intervening unconfirmed days. The interval starts after the last observed snow day and includes the first confirmed run's start. `LEFT_CENSORED` denotes a clear run with no preceding snow observation. `UNCONFIRMED` denotes land observations without the required run, and `UNAVAILABLE` denotes no land observations. Water, sea or lake ice, outside-coverage codes and days without a source retain separate states and interrupt a clear run.
 
 The tool publishes per-day raw codes and classifications, a fixed-size summary and a versioned receipt. The summary counts any later snow-covered days after confirmation. Dates are IMS product-date labels. The receipt includes the full grid CRS and content hashes. Coordinates are the selected grid cell's center in projected metres.
+
+## Dev Note
+
+None.
 
 ## Model Experience
 
@@ -31,4 +52,4 @@ The request and summary enter Session history. Raw rasters and per-day evidence 
 
 ## Known Limitations and Deferred Work
 
-Classifications describe one published IMS cell at nominal 4 km resolution. Snow-depth accuracy, fractional cover, snowline geometry, seasonal permanence, glacier retreat and freeze-thaw interpretation require separate validation.
+- Classifications describe one published IMS cell at nominal 4 km resolution. Snow-depth accuracy, fractional cover, snowline geometry, seasonal permanence, glacier retreat and freeze-thaw interpretation require separate validation.

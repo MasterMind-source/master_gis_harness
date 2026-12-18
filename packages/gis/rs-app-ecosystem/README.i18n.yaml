@@ -1,0 +1,40 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/gis/rs-app-ecosystem/README.md
+/:
+  en: 616c2e1278182601
+  zh: 7c020a97f036d328
+/deepseek-ai-dsh-gis-rs-app-ecosystem:
+  en: b330a6a48d468371
+  zh: 7f31da05783f5da0
+/deepseek-ai-dsh-gis-rs-app-ecosystem/summary:
+  en: 9c9d09ccd67e467a
+  zh: 5f1e60e6c7ab69dc
+/deepseek-ai-dsh-gis-rs-app-ecosystem/table-of-contents:
+  en: 77e9635c36fedf25
+  zh: 41f6c2abc7f30bf7
+/deepseek-ai-dsh-gis-rs-app-ecosystem/usage:
+  en: 92ad89b0db44dadd
+  zh: 2fb9f407fb828045
+/deepseek-ai-dsh-gis-rs-app-ecosystem/dev-note:
+  en: b75c8458928b72b9
+  zh: eaac63c14c20b932
+/deepseek-ai-dsh-gis-rs-app-ecosystem/model-experience:
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/deepseek-ai-dsh-gis-rs-app-ecosystem/model-experience/daily-net-ecosystem-carbon-exchange:
+  en: 908964527f480b54
+  zh: 908964527f480b54
+/deepseek-ai-dsh-gis-rs-app-ecosystem/model-experience/daily-net-ecosystem-carbon-exchange/what-the-model-sees:
+  en: 833f0d00c7a94375
+  zh: cc291276d90e8b09
+/deepseek-ai-dsh-gis-rs-app-ecosystem/model-experience/daily-net-ecosystem-carbon-exchange/token-effect:
+  en: 7748aadb370f166a
+  zh: ba7c3a7f328de3cf
+/deepseek-ai-dsh-gis-rs-app-ecosystem/model-experience/daily-net-ecosystem-carbon-exchange/kv-cache-effect:
+  en: 14159f95ac36b10c
+  zh: e721a1446f8d0119
+/deepseek-ai-dsh-gis-rs-app-ecosystem/known-limitations-and-deferred-work:
+  en: 36a70e36232eb061
+  zh: 809c9e3a57c2f673

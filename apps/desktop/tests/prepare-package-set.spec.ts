@@ -69,21 +69,6 @@ describe('desktop package-set selection', () => {
     ]), { platform: 'win32', arch: 'x64' })).toThrow(/omit @deepseek-ai\/dsh-desktop-host/u)
   })
 
-  it('leaves independently published Office packages to npm resolution', () => {
-    const available = new Map<string, PackedDesktopPackage>([
-      ['@deepseek-ai/dsh', packed('@deepseek-ai/dsh', {
-        dependencies: {
-          '@deepseek-ai/libreoffice-kit': '0.0.1',
-          '@deepseek-ai/libreoffice-kit-wasm': '0.0.1',
-        },
-      })],
-      ['@deepseek-ai/dsh-desktop-host', packed('@deepseek-ai/dsh-desktop-host')],
-    ])
-    expect(selectDesktopPackageClosure(available, { platform: 'win32', arch: 'x64' }).map(entry => entry.manifest.name)).toEqual([
-      '@deepseek-ai/dsh', '@deepseek-ai/dsh-desktop-host',
-    ])
-  })
-
   it('requires both Desktop Host and public CLI entries', () => {
     const files = [
       'package/lib/index.js',
@@ -99,25 +84,25 @@ describe('desktop package-set selection', () => {
   })
 })
 
-const macProvider = '@deepseek-ai/dsh-experimental-cua-macos'
-const cuaBundle = '@deepseek-ai/dsh-cua-bundle'
+const macProvider = '@deepseek-ai/dsh-fixture-darwin'
+const fixtureBundle = '@deepseek-ai/dsh-fixture-bundle'
 const targetManifests = () => new Map<string, PackedDesktopPackage>([
-  ['@deepseek-ai/dsh', packed('@deepseek-ai/dsh', { dependencies: { [cuaBundle]: '1.0.0' } })],
+  ['@deepseek-ai/dsh', packed('@deepseek-ai/dsh', { dependencies: { [fixtureBundle]: '1.0.0' } })],
   ['@deepseek-ai/dsh-desktop-host', packed('@deepseek-ai/dsh-desktop-host')],
-  [cuaBundle, packed(cuaBundle, {
-    optionalDependencies: { [macProvider]: '1.0.0' }, dependencies: { '@deepseek-ai/dsh-cua': '1.0.0' },
+  [fixtureBundle, packed(fixtureBundle, {
+    optionalDependencies: { [macProvider]: '1.0.0' }, dependencies: { '@deepseek-ai/dsh-fixture': '1.0.0' },
   })],
-  ['@deepseek-ai/dsh-cua', packed('@deepseek-ai/dsh-cua')],
+  ['@deepseek-ai/dsh-fixture', packed('@deepseek-ai/dsh-fixture')],
   [macProvider, packed(macProvider, { os: ['darwin'] })],
 ])
 
 it.each([
   ['darwin', 'arm64', true], ['darwin', 'x64', true], ['win32', 'x64', false],
-] as const)('selects the CUA native tarball for target %s/%s independently of the host', (platform, arch, included) => {
+] as const)('selects the optional native tarball for target %s/%s independently of the host', (platform, arch, included) => {
   const selected = selectDesktopPackageClosure(targetManifests(), { platform, arch }).map(entry => entry.manifest.name)
   expect(selected.includes(macProvider)).toBe(included)
-  expect(selected).toContain('@deepseek-ai/dsh-cua')
-  expect(selected).toContain(cuaBundle)
+  expect(selected).toContain('@deepseek-ai/dsh-fixture')
+  expect(selected).toContain(fixtureBundle)
 })
 
 it.each([
@@ -157,8 +142,8 @@ it('copies no macOS tarball into the Windows package set', () => {
   }
   const output = join(root, 'output')
   prepareDesktopPackageSet([inputs], output, { platform: 'win32', arch: 'x64' })
-  expect(readdirSync(join(output, DESKTOP_PACKAGES_DIR))).not.toContain('dsh-experimental-cua-macos.tgz')
+  expect(readdirSync(join(output, DESKTOP_PACKAGES_DIR))).not.toContain('dsh-fixture-darwin.tgz')
   prepareDesktopPackageSet([inputs], output, { platform: 'darwin', arch: 'arm64' })
-  expect(readFileSync(join(output, DESKTOP_PACKAGES_DIR, 'dsh-experimental-cua-macos.tgz')))
-    .toEqual(readFileSync(join(inputs, 'dsh-experimental-cua-macos.tgz')))
+  expect(readFileSync(join(output, DESKTOP_PACKAGES_DIR, 'dsh-fixture-darwin.tgz')))
+    .toEqual(readFileSync(join(inputs, 'dsh-fixture-darwin.tgz')))
 })

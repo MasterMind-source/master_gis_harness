@@ -1,0 +1,40 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/gis/job-management/README.md
+/:
+  en: bcadd4980473b479
+  zh: 5fadec43b680e266
+/gis-job-management:
+  en: 42d790e8fa2b4bc6
+  zh: 4d89441bbaa68f9d
+/gis-job-management/summary:
+  en: 847db16a856dc3c6
+  zh: f0b635dec571b7fb
+/gis-job-management/table-of-contents:
+  en: 77e9635c36fedf25
+  zh: 41f6c2abc7f30bf7
+/gis-job-management/usage:
+  en: b245da252d40604b
+  zh: bc14e1ce48fa2244
+/gis-job-management/dev-note:
+  en: b75c8458928b72b9
+  zh: eaac63c14c20b932
+/gis-job-management/model-experience:
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/gis-job-management/model-experience/session-context:
+  en: b25f1b45c3311735
+  zh: 402a86ccfb308b77
+/gis-job-management/model-experience/session-context/what-the-model-sees:
+  en: fa7974a31f24a9dc
+  zh: f3cead74c57b21e4
+/gis-job-management/model-experience/session-context/token-effect:
+  en: e1d6c7e79112d0bc
+  zh: 8f9cfd6a65e5af51
+/gis-job-management/model-experience/session-context/kv-cache-effect:
+  en: f163b5c3f42f654e
+  zh: 32b56be1b30b54ae
+/gis-job-management/known-limitations-and-deferred-work:
+  en: 574d661376027e56
+  zh: 87c751907bece897

@@ -11,8 +11,22 @@ import { QueryRunner } from './runner.ts'
 export const name = 'dsh-gis-spatial-db'
 export const inject = ['tools', 'subprocess']
 /** Host-controlled paths and execution deadline; never model arguments. */
-export interface Config { python: string; bubblewrap: string; catalog: string; workspaceRoot: string; runtimeRoot: string; timeoutMs: number }
-export const Config: z<Config> = z.object({ python: z.string().required(), bubblewrap: z.string().required(), catalog: z.string().required(), workspaceRoot: z.string().required(), runtimeRoot: z.string().required(), timeoutMs: z.number().required() })
+export interface Config {
+  /** Python executable for the configured worker. */
+  python: string
+  /** Bubblewrap executable used for process isolation. */
+  bubblewrap: string
+  /** Operator-supplied catalog for this deployment. */
+  catalog: string
+  /** Authorized root for Session files. */
+  workspaceRoot: string
+  /** Directory containing the approved worker runtime. */
+  runtimeRoot: string
+  /** Execution deadline in milliseconds. */
+  timeoutMs: number }
+export const Config: z<Config> = z.object({ python: z.string().required(), bubblewrap: z.string().required(),
+  catalog: z.string().required(), workspaceRoot: z.string().required(), runtimeRoot: z.string().required(),
+  timeoutMs: z.number().required() })
 
 /** @param ctx - Native registry and managed subprocess provider. @param config - Trusted deployment configuration. */
 export async function apply(ctx: Context, config: Config): Promise<void> {
@@ -36,7 +50,8 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     output: { schema: resultSchema, render: (_args, result) => [{ type: 'text', text: JSON.stringify(result) }] },
     async execute(args, exec) {
       if (!exec.agent) throw new Error('WORKSPACE_REQUIRED: Native Session required')
-      return runner.query(args, { sessionId: exec.agent.id, callId: exec.callId, cwd: exec.agent.session.header.cwd, signal: exec.signal }) as Promise<QueryResult>
+      return runner.query(args, { sessionId: exec.agent.id, callId: exec.callId, cwd: exec.agent.session.header.cwd,
+        signal: exec.signal }) as Promise<QueryResult>
     },
   })
   ctx.effect(() => { const unregister = ctx.tools.register(tool); return async () => { unregister(); await runner.dispose() } })

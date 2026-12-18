@@ -1,11 +1,26 @@
 ---
 description: "Aggregate aligned GeoTIFF observations into audited NetCDF time cubes."
-kind: "package-reference"
+kind: package-bundle
 ---
 
 # @deepseek-ai/dsh-gis-time-cube
 
 English | [中文](README.zh.md)
+
+## Summary
+
+Aggregate aligned GeoTIFF observations into audited NetCDF time cubes.
+
+## Table of Contents
+
+- [Usage](#usage)
+- [Register observations and choose time bins](#register-observations-and-choose-time-bins)
+- [Read the result](#read-the-result)
+- [Dev Note](#dev-note)
+- [Model Experience](#model-experience)
+- [Known Limitations and Deferred Work](#known-limitations-and-deferred-work)
+
+## Usage
 
 This optional Host plugin uses the published CPython 3.14 Linux x86-64 wheel lock. From the extracted package, run `python3.14 -m pip install --only-binary=:all: --require-hashes --target <backend-dir> -r lib/requirements.cp314-linux-x86_64.lock`. Set `backendRoot` to that canonical directory outside the Session workspace. The Host runs the locked backend through its native local subprocess service and bubblewrap with networking disabled and inputs mounted read-only. The plugin has zero dependencies on GIS plugins.
 
@@ -19,13 +34,17 @@ Under `assets`, approve the workspace-relative GeoTIFF, band, UTC acquisition in
 
 Create a real `runs` directory in the writable Session workspace, then give an unused directory name as `output_dir`. The Host checks the NetCDF axes, values and support counts by reading them back, then publishes `cube.nc`, `qc.json` and `manifest.json` together. The manifest records source and mask hashes, QA rules, grid, time bounds and backend identity. Limits apply to observations, cells, buckets, bytes and elapsed time. Cancellation before publication drains the worker and discards staging. [SDK replay scenario](../../../snapshots/sdk/gis-time-cube/snapshot.yml)
 
+## Dev Note
+
+None.
+
 ## Model Experience
 
 ### Aligned raster aggregation
 
 #### What the model sees
 
-The active tool schema and a result with variable, unit, time axis, support totals and cube and manifest paths.
+`cube.aggregate_rasters` — The active tool schema and a result with variable, unit, time axis, support totals and cube and manifest paths.
 
 #### Token effect
 
@@ -37,4 +56,4 @@ The enabled schema joins the request's tool set. Results enter normal tool histo
 
 ## Known Limitations and Deferred Work
 
-The first release ingests aligned GeoTIFF assets and computes count and equal-weight mean. Alignment, unit conversion, interval-weighted sums, point-event coverage and bin comparison are deferred. An analysis needs study-specific review of sampling coverage and the supplied QA rule. The scientific status is `UNVERIFIED`. Set `DSH_GIS_CUBE_BACKEND_DIR` to the installed backend directory to enable the keyless replay scenario.
+- The first release ingests aligned GeoTIFF assets and computes count and equal-weight mean. Alignment, unit conversion, interval-weighted sums, point-event coverage and bin comparison are deferred. An analysis needs study-specific review of sampling coverage and the supplied QA rule. The scientific status is `UNVERIFIED`. Set `DSH_GIS_CUBE_BACKEND_DIR` to the installed backend directory to enable the keyless replay scenario.

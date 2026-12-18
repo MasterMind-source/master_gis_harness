@@ -78,10 +78,22 @@ const configSpec = z.strictObject({
   workspaceRoot: z.string().refine(canonical), assets: z.array(asset).min(1).max(64),
 }).refine(config => new Set(config.assets.map(item => item.path)).size === config.assets.length)
 
-/** Deployment inputs identify authorized files and bind the provenance label of each declared QA asset. */
+/** Deployment inputs identify authorized files and bind the source label of each declared QA asset. */
 export interface Config {
+  /** Authorized root for Session files. */
   workspaceRoot: string
-  assets: Array<{ path: string; sha256: string; source: string; license: string; qaSource?: string | null }>
+  /** Input assets available to this deployment. */
+  assets: Array<{
+    /** Path of the registered input. */
+    path: string
+    /** Expected SHA-256 digest of the input bytes. */
+    sha256: string
+    /** Origin recorded for this registration. */
+    source: string
+    /** Terms governing use of the asset. */
+    license: string
+    /** Qa source specified by the data provider. */
+    qaSource?: string | null }>
 }
 
 export const Config: schema<Config> = schema.object({
@@ -95,7 +107,7 @@ const workerErrors = ['BACKEND_UNAVAILABLE', 'BACKEND_FAILED', 'INVALID_RASTER',
   'QA_VALUE_INVALID', 'UNSUPPORTED_GRID', 'CRS_MISMATCH', 'GRID_MISMATCH', 'BUDGET_EXCEEDED', 'OUTPUT_QC_FAILED'] as const
 const count = z.number().int().min(0).max(limits.maxPixels)
 const dimension = z.number().int().min(1).max(limits.maxDimension)
-const finite = z.number().finite()
+const finite = z.number()
 const states = z.strictObject({ included: count, excluded: count, unknown: count })
 const bandCounts = z.strictObject({
   band: bandIndex, datatype: z.enum(['Byte', 'UInt16', 'Int16', 'UInt32', 'Int32', 'Float32', 'Float64']),
@@ -123,7 +135,8 @@ async function stat(path: string) {
   }
 }
 
-async function snapshot(root: string, approved: { path: string, sha256: string }, budget: number, destination: string, signal: AbortSignal) {
+async function snapshot(root: string, approved: { path: string; sha256: string }, budget: number, destination: string,
+  signal: AbortSignal) {
   signal.throwIfAborted()
   const path = join(root, approved.path)
   const entry = await stat(path)
@@ -132,7 +145,7 @@ async function snapshot(root: string, approved: { path: string, sha256: string }
   const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
     .catch(() => fail('PATH_DENIED'))
   try {
-    if (await real('/proc/self/fd/' + file.fd) !== path || !sameInput(entry, await file.stat({ bigint: true }))) {
+    if (await real('/proc/self/fd/' + String(file.fd)) !== path || !sameInput(entry, await file.stat({ bigint: true }))) {
       return fail('INPUT_CHANGED')
     }
     const output = await open(destination, 'wx', 0o400)
@@ -222,7 +235,7 @@ class Runner {
   }
 
   private async remove(path: string) {
-    await rm(path, { recursive: true, force: true }).catch(() => this.ctx.logger.warn('Could not clear private quality mask staging'))
+    await rm(path, { recursive: true, force: true }).catch(() => { this.ctx.logger.warn('Could not clear private quality mask staging') })
   }
 
   async preflight() {
@@ -255,7 +268,7 @@ class Runner {
   private async inspect(request: Request, exec: ToolRunContext, backend: { build: string }) {
     const root = this.config.workspaceRoot
     const session = exec.agent?.session
-    if (!session || exec.agent?.id !== session.id || session.header.cwd !== root) return fail('PATH_DENIED')
+    if (!session || exec.agent.id !== session.id || session.header.cwd !== root) return fail('PATH_DENIED')
     const authorize = () => {
       const policy = this.ctx.sandboxPolicy.resolve({ session })
       if (this.ctx.sessions.get(session.id) !== session || policy.workspaceRoot !== root || policy.mode === 'read-only') fail('PATH_DENIED')
@@ -295,7 +308,7 @@ class Runner {
       if (pixels !== result.pixelCount || pixels * request.bands.length > limits.maxBandPixels
         || sumStates(result.qualityCounts) !== pixels || (!qa && result.qualityCounts.unknown !== pixels)
         || result.bandCounts.length !== request.bands.length || result.bandCounts.some((band, index) =>
-          band.band !== request.bands[index] || band.valid + band.noData + band.nonfinite + band.masked !== pixels
+        band.band !== request.bands[index] || band.valid + band.noData + band.nonfinite + band.masked !== pixels
           || sumStates(band.qaAmongNumericValid) !== band.valid
           || band.qaAmongNumericValid.included > result.qualityCounts.included
           || band.qaAmongNumericValid.excluded > result.qualityCounts.excluded
@@ -327,7 +340,8 @@ class Runner {
         backend: { ...backend, variant: profile.variant, proj_database_sha256: profile.projDatabaseSha256 },
         execution: { state: 'completed', exitCode: 0, started_at: started, verified_at: new Date().toISOString(), limits, threads: 1 },
         qc: { structural: 'PASS', gdalReadback: 'PASS', counts: 'PASS', science: 'UNVERIFIED' },
-        outputs: Object.fromEntries(Object.entries(outputFiles).map(([name, bytes]) => [name, { sha256: sha(bytes), bytes: bytes.length }])),
+        outputs: Object.fromEntries(Object.entries(outputFiles).map(([name, bytes]) => [name, { sha256: sha(bytes),
+          bytes: bytes.length }])),
       })
       await this.publish(parent, approved, output, { ...outputFiles, 'receipt.json': receipt }, signal, async () => {
         authorize()
@@ -361,7 +375,7 @@ class Runner {
     products: Record<string, Buffer>, signal: AbortSignal, verify: () => Promise<void>) {
     const root = await open(parent, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW)
       .catch(() => fail('PATH_DENIED'))
-    const held = '/proc/' + process.pid + '/fd/' + root.fd
+    const held = '/proc/' + String(process.pid) + '/fd/' + String(root.fd)
     let stage: string | undefined
     try {
       if (!sameIdentity(await root.stat({ bigint: true }), approved) || await real(held) !== parent) return fail('PATH_DENIED')

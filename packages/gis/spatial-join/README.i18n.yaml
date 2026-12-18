@@ -2,18 +2,27 @@
 # section, a hash of its English and Chinese blocks outside code blocks and generated regions.
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/gis/spatial-join/README.md
+/:
+  en: 5e2e49ed8bddd5a6
+  zh: 1b464cf376a48056
 /gis-vector-spatial-join:
   en: 01c7aaaecd7cc6a0
   zh: db1a14cf8693b0b0
 /gis-vector-spatial-join/summary:
   en: 9b063419ba9d9743
-  zh: 9ecbdb127c25b128
+  zh: 815e3fab47dc9100
+/gis-vector-spatial-join/table-of-contents:
+  en: 7e170635f8d043be
+  zh: ef72dd9815a655cc
 /gis-vector-spatial-join/configuration-and-deployment:
   en: af295635cacc837c
-  zh: 0b9818aa1374b965
+  zh: 55ca500562591511
 /gis-vector-spatial-join/verification:
   en: 7f9e2427c302a514
-  zh: 674faf2e145e568b
+  zh: 55f5af58be60871b
+/gis-vector-spatial-join/dev-note:
+  en: b75c8458928b72b9
+  zh: eaac63c14c20b932
 /gis-vector-spatial-join/model-experience:
   en: 215e7ba838619b7b
   zh: a311da3843709f90
@@ -28,7 +37,7 @@
   zh: 01493cf573cac184
 /gis-vector-spatial-join/model-experience/spatial-relation-results/kv-cache-effect:
   en: 1bba934055a54ab5
-  zh: 5a80a823b610bc14
+  zh: ce86f349a15410f6
 /gis-vector-spatial-join/known-limitations-and-deferred-work:
   en: 92861c226d5b9f8d
-  zh: 573a97e7033bb340
+  zh: 891d2c6ea173e137

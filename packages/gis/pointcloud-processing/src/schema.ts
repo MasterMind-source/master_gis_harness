@@ -66,12 +66,12 @@ export function parseReceipt(value: unknown, request: Request, identity: Identit
     throw new FilterError('RECOVERY_REQUIRED', 'Invalid filter receipt. Check the destination before retrying.')
   }
   const receipt = value as Receipt
-  const { provenance } = receipt
+  const { provenance: evidence } = receipt
   if (receipt.input.path !== request.input || receipt.output.path !== request.output
-    || provenance.sessionId !== identity.sessionId || provenance.callId !== identity.callId
-    || provenance.parameters.dimension !== request.dimension || provenance.parameters.minimum !== request.minimum
-    || provenance.parameters.maximum !== request.maximum
-    || ![receipt.input.sha256, receipt.output.sha256, provenance.binarySha256].every(hash => /^[a-f0-9]{64}$/.test(hash))
+    || evidence.sessionId !== identity.sessionId || evidence.callId !== identity.callId
+    || evidence.parameters.dimension !== request.dimension || evidence.parameters.minimum !== request.minimum
+    || evidence.parameters.maximum !== request.maximum
+    || ![receipt.input.sha256, receipt.output.sha256, evidence.binarySha256].every(hash => /^[a-f0-9]{64}$/.test(hash))
     || receipt.output.pointCount + receipt.removed !== receipt.input.pointCount) {
     throw new FilterError('RECOVERY_REQUIRED', 'Filter receipt conflicts with the invocation. Check the destination before retrying.')
   }

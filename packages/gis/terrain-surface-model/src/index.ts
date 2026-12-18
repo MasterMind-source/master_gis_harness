@@ -10,14 +10,23 @@ import { failure, outputSchema, parameters, surfaceModelTool } from './schema.ts
 
 export const name = 'dsh-gis-terrain-surface-model'
 export const inject = ['tools', 'subprocess', 'sandboxPolicy']
+/** Host deployment settings for this plugin. */
 export interface Config {
+  /** Python executable for the configured worker. */
   python: string
+  /** Filesystem roots approved for local access. */
   trustedRoots: string[]
+  /** GDAL version required by the deployment. */
   gdalVersion: string
+  /** Maximum file bytes allowed by the deployment. */
   maxFileBytes: number
+  /** Maximum cells allowed by the deployment. */
   maxCells: number
+  /** Maximum output bytes allowed by the deployment. */
   maxOutputBytes: number
+  /** Memory budget in bytes. */
   memoryBytes: number
+  /** Execution deadline in milliseconds. */
   timeoutMs: number
 }
 export const Config: z<Config> = z.object({
@@ -31,13 +40,13 @@ export function apply(ctx: Context, config: Config): void {
   ctx.effect(() => {
     const stop = ctx.tools.register(defineTool({
       name: surfaceModelTool,
-      description: 'Measure DEM surfaces with strict grid, unit, CRS, NoData and provenance checks. Scientific validation remains explicitly unverified.',
+      description: 'Measure DEM surfaces with strict grid, unit, CRS, NoData and source history checks. Scientific validation remains explicitly unverified.',
       parameters,
       output: { schema: outputSchema, render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }] },
       async execute(args, exec) {
         const session = exec.agent?.session
         const cwd = session?.header.cwd
-        if (!session || !cwd || session.id !== exec.agent?.id) throw failure('WORKSPACE', 'An authenticated Session workspace is required')
+        if (!session || !cwd || session.id !== exec.agent.id) throw failure('WORKSPACE', 'An authenticated Session workspace is required')
         const policy = ctx.sandboxPolicy.resolve({ session })
         if (policy.mode === 'read-only' || policy.workspaceRoot !== cwd) throw failure('PERMISSION', 'The Session needs write access to publish terrain output')
         return runner.execute({ tool: surfaceModelTool, args }, cwd, exec.signal, { sessionId: session.id, callId: exec.callId })

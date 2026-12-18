@@ -54,7 +54,7 @@ function parseQuery(raw: unknown, config: Config): Query {
   if (a.kind === 'artifact' && typeof a.path !== 'string') throw new EvidenceError('QUERY', 'Exact recorded artifact path required')
   if (a.kind === 'evidence' && typeof a.field !== 'string') throw new EvidenceError('QUERY', 'Exact recorded evidence field required')
   if (a.path !== undefined && a.kind !== 'artifact' || a.field !== undefined && a.kind !== 'evidence' || a.sha256 !== undefined && !['artifact','evidence'].includes(String(a.kind))) throw new EvidenceError('QUERY', 'Selector field does not apply to this query kind')
-  if (a.sha256 !== undefined && !/^[a-f0-9]{64}$/.test(String(a.sha256))) throw new EvidenceError('QUERY', 'Malformed SHA-256 selector')
+  if (a.sha256 !== undefined && (typeof a.sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(a.sha256))) throw new EvidenceError('QUERY', 'Malformed SHA-256 selector')
   const offset = a.offset ?? 0, limit = a.limit ?? Math.min(10, config.maxPageSize)
   if (!Number.isSafeInteger(offset) || Number(offset) < 0 || Number(offset) > config.maxNodes || !Number.isSafeInteger(limit) || Number(limit) < 1 || Number(limit) > config.maxPageSize) throw new EvidenceError('LIMIT', 'Page is outside deployment budget')
   return { ...a, offset, limit } as Query
@@ -154,7 +154,7 @@ async function checkLink(
  */
 export function apply(ctx: Context, config: Config): void {
   if (Object.values(config).some(v => !Number.isSafeInteger(v) || v <= 0) || config.maxPageSize > config.maxNodes || config.hashChunkBytes > config.maxHashBytes || config.maxDepth > 16 || config.hashChunkBytes > 65536 || config.maxHashBytes > 512 * 2 ** 20 || (config.timeoutMs ?? 120000) > 120000) throw new EvidenceError('CONFIG', 'Positive integer limits and maxDepth <= 16 required')
-  config = Object.freeze({ ...config })
+  config = Object.freeze(Object.assign({}, config))
   const shutdown = new AbortController(), active = new Set<Promise<unknown>>()
   ctx.effect(() => async () => { shutdown.abort(new EvidenceError('DISPOSED', 'Plugin unloaded')); await Promise.allSettled([...active]) })
   ctx.effect(() => ctx.tools.register(defineTool({
@@ -165,7 +165,7 @@ export function apply(ctx: Context, config: Config): void {
     async execute(raw, exec) {
       const query = parseQuery(raw, config), session = exec.agent?.session
       const workspaceRoot = session?.header.cwd
-      if (!session || session.id !== exec.agent?.id || !workspaceRoot) throw new EvidenceError('WORKSPACE', 'Native invoking Session cwd required')
+      if (!session || session.id !== exec.agent.id || !workspaceRoot) throw new EvidenceError('WORKSPACE', 'Native invoking Session cwd required')
       const cross = query.sessionId !== undefined && query.sessionId !== session.id
       const id = (query.sessionId ?? session.id) as typeof session.id
       const deny = (): never => { throw new EvidenceError('SCOPE', 'An authorized exact project output is required') }

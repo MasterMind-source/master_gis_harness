@@ -3,14 +3,26 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/gis/trajectory/README.md
 /:
-  en: 44cc55d710af15d6
-  zh: 8d71c3283349d7e1
+  en: f3ad8e58f3abaa4e
+  zh: 3eed388767655d5e
 /deepseek-ai-dsh-gis-trajectory:
-  en: 4d8bf6a4cf8a3d46
-  zh: 136cb2f43aced33a
+  en: 4eaf43e9e6e5fcf5
+  zh: a43a99f8a3140421
+/deepseek-ai-dsh-gis-trajectory/summary:
+  en: 779e871ad64d30ef
+  zh: 4cb9f4fc4613d645
+/deepseek-ai-dsh-gis-trajectory/table-of-contents:
+  en: eff54d791ae526f0
+  zh: ac83f95bac3f9127
+/deepseek-ai-dsh-gis-trajectory/usage:
+  en: 98f54428e2bd0888
+  zh: 60bd577910bd445b
 /deepseek-ai-dsh-gis-trajectory/prepare-observations:
   en: 514b69f3faf4f826
-  zh: 46c8bacf7f9ac673
+  zh: e3b147c16cc1cca2
+/deepseek-ai-dsh-gis-trajectory/dev-note:
+  en: b75c8458928b72b9
+  zh: eaac63c14c20b932
 /deepseek-ai-dsh-gis-trajectory/model-experience:
   en: 215e7ba838619b7b
   zh: a311da3843709f90
@@ -18,14 +30,14 @@
   en: cb6f8963efd426bc
   zh: dd9d16ef7d0d1ba5
 /deepseek-ai-dsh-gis-trajectory/model-experience/trajectory-preparation/what-the-model-sees:
-  en: 8675cca4be99ae3c
+  en: df4bad1c2a1eb0ff
   zh: e810e956e3da0f79
 /deepseek-ai-dsh-gis-trajectory/model-experience/trajectory-preparation/token-effect:
   en: 1ed7ba37b07e30f3
   zh: 0884c4043f770454
 /deepseek-ai-dsh-gis-trajectory/model-experience/trajectory-preparation/kv-cache-effect:
   en: 0f0a7a25ce8c6384
-  zh: 4d99adb860475736
+  zh: 487b5784540ec60e
 /deepseek-ai-dsh-gis-trajectory/known-limitations-and-deferred-work:
-  en: 71623161bc75974d
-  zh: 293528e148d59f80
+  en: ab3296586da4558e
+  zh: c0aa07a8fb05c72a

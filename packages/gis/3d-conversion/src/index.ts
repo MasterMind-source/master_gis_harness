@@ -9,37 +9,69 @@ import { ModelRunner } from './runner.ts'
 
 /** Trusted input, its revision and source frame. Package paths identify model.json. */
 export interface Dataset {
+  /** Stable identifier used to reference this registration. */
   id: string
+  /** Path of the registered input. */
   path: string
+  /** File format expected by the reader. */
   format: typeof formats[number]
+  /** Expected revision of the registered input. */
   revision: string
+  /** Identifier of the coordinate frame for this object. */
   frameRef: string
+  /** Identifier of the registered object. */
   objectId: string
+  /** Notes about how this dataset was obtained. */
   sourceNote: string
 }
 
 /** Source model axes, units and optional placement in a projected CRS and a declared local height reference. */
 export interface Frame {
+  /** Stable identifier used to reference this registration. */
   id: string
+  /** Coordinate frame convention. */
   kind: 'LOCAL_UNREFERENCED' | 'PROJECTED_ANCHORED'
+  /** Axis representing increasing height. */
   upAxis: 'Y' | 'Z'
+  /** Unit used for distances in this frame. */
   lengthUnit: 'm' | 'mm'
+  /** Origin recorded for this registration. */
   source: string
+  /** Horizontal epsg specified by the data provider. */
   horizontalEpsg?: number
+  /** Local frame origin in metres. */
   originM?: number[] | null
+  /** Height reference specified by the data provider. */
   heightReference?: string
 }
 
 /** Limits apply to the source snapshot, codec and published package. */
 export interface Config {
+  /** Authorized root for Session files. */
   workspaceRoot: string
-  surfaces?: { id: string; path: string; revision: string; heightReference: string }[]
+  /** Registered surfaces available to the worker. */
+  surfaces?: {
+    /** Stable identifier used to reference this registration. */
+    id: string
+    /** Path of the registered input. */
+    path: string
+    /** Expected revision of the registered input. */
+    revision: string
+    /** Height reference specified by the data provider. */
+    heightReference: string }[]
+  /** Dataset registrations available to this deployment. */
   datasets: Dataset[]
+  /** Coordinate frames accepted by this deployment. */
   frames: Frame[]
+  /** Maximum input bytes allowed by the deployment. */
   maxInputBytes: number
+  /** Maximum output bytes allowed by the deployment. */
   maxOutputBytes: number
+  /** Maximum vertices allowed by the deployment. */
   maxVertices: number
+  /** Maximum triangles allowed by the deployment. */
   maxTriangles: number
+  /** Execution deadline in milliseconds. */
   timeoutMs: number
 }
 

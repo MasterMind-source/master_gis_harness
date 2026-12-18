@@ -1,4 +1,4 @@
-/** Validate the assembled application, including native Office conversion outside ASAR. */
+/** Validate the assembled application. */
 import { join } from 'node:path'
 import { parseArgs } from 'node:util'
 import { desktopArtifactOutput, resolveDesktopBuildTarget, resolveDesktopTargetBuildPaths } from './desktop-build-paths.mjs'

@@ -1,7 +1,7 @@
 {
   "name": "@deepseek-ai/dsh-gis-provenance-evidence",
   "version": "0.1.0",
-  "description": "Read-only provenance and evidence projection for native GIS Session records",
+  "description": "Read-only source history and evidence projection for native GIS Session records",
   "type": "module",
   "main": "lib/index.js",
   "types": "lib/types/index.d.ts",

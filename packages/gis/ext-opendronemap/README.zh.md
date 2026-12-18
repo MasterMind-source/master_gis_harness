@@ -1,14 +1,30 @@
 ---
 description: "以隔离的 OpenDroneMap CLI 阶段检查已授权 JPEG 数据集。"
-kind: "package-reference"
+kind: package-bundle
 ---
 
 # @deepseek-ai/dsh-gis-ext-opendronemap
 
 [English](README.md) | 中文
 
+## 概述
+
+以隔离的 OpenDroneMap CLI 阶段检查已授权 JPEG 数据集。
+
+## 目录
+
+- [用法](#usage)
+- [部署与合同](#deployment-and-contract)
+- [开发备注](#dev-note)
+- [模型体验](#model-experience)
+- [已知限制与后续工作](#known-limitations-and-deferred-work)
+
+<a id="usage"></a>
+## 用法
+
 `ext.opendronemap.inspect_dataset` 执行固定的 ODM 3.6.2 `dataset` 阶段，返回 ODM 接纳的授权 JPEG、栅格尺寸和收据。组合包条目默认停用。
 
+<a id="deployment-and-contract"></a>
 ## 部署与合同
 
 配置 `lib/backend-profile.json` 锁定的 linux/amd64 OpenDroneMap OCI 镜像。按摘要获取、核验 OCI 布局，并用 umoci 等 OCI 解包器以非特权身份展开。在受信任的 DSH profile 中，令 `runtimeRoot` 指向工作区外的 rootfs，`workspaceRoot` 指向可写 Session 工作区。执行前核对版本和核准的上游运行文件。Native subprocess 和 bubblewrap 提供只读根文件系统、独立网络命名空间及限额临时挂载。
@@ -21,6 +37,12 @@ kind: "package-reference"
 
 可用 `expected_inputs` 提交筛选得到的完整 JPEG 集合，逐项提供 Session 相对路径和小写 SHA-256。顺序不限。集合不匹配时，工具在读取影像或创建输出前返回 `INPUT_SELECTION_MISMATCH`。工具只读取已批准的文件，并在收据中记录核实后的哈希。
 
+<a id="dev-note"></a>
+## 开发备注
+
+无。
+
+<a id="model-experience"></a>
 ## 模型体验
 
 ### ODM 数据集检查
@@ -37,6 +59,7 @@ kind: "package-reference"
 
 检查使用常规 Session 历史，无需新增缓存设置。
 
+<a id="known-limitations-and-deferred-work"></a>
 ## 已知限制与后续工作
 
-本版流程截止数据集加载。地理配准、控制点、重叠评估、重建、正射、DSM、点云和异步作业持久化留待后续。可读影像集仅确认加载成功，科学适用性仍未验证。OpenDroneMap 从独立的 AGPL-3.0-only 镜像运行。
+- 本版流程截止数据集加载。地理配准、控制点、重叠评估、重建、正射、DSM、点云和异步作业持久化留待后续。可读影像集仅确认加载成功，科学适用性仍未验证。OpenDroneMap 从独立的 AGPL-3.0-only 镜像运行。

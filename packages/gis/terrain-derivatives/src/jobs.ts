@@ -18,7 +18,7 @@ export function runTerrainJob<T>(jobs: JobRegistry, session: Session, exec: Tool
   let result!: Promise<T>
   const jobId = jobs.start({
     kind: 'terrain', label: 'Terrain derivatives', owner: session.id,
-    toolCall: { callId: exec.callId, rootCallId: exec.rootCallId ?? exec.callId },
+    toolCall: { callId: exec.callId, rootCallId: exec.rootCallId },
     run(job) {
       const controller = new AbortController()
       let cancelling = false
@@ -46,7 +46,7 @@ export function runTerrainJob<T>(jobs: JobRegistry, session: Session, exec: Tool
           }
           return { status: 'failed', detail: cancelling ? 'Cancellation outcome requires reconciliation' : 'Terrain processing failed' }
         },
-      ).finally(() => exec.signal.removeEventListener('abort', forward))
+      ).finally(() => { exec.signal.removeEventListener('abort', forward) })
       return { cancel, done }
     },
   })

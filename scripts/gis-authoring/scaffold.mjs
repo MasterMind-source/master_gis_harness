@@ -7,6 +7,8 @@ import { checkSkill } from '../gis-skills/check-skills.mjs'
 import { validateTask } from '../gis-pack/tasks.mjs'
 
 const base = new URL('../../', import.meta.url)
+const ids = new Set(catalog.entries.map(row => row.id))
+if (!ids.size || ids.size !== catalog.entries.length) throw new Error('INVALID_GIS_CATALOG')
 const reserved = new Set(catalog.entries.flatMap(row => [row.id, row.packageName, ...row.tools]))
 for (const file of globSync('packages/*/*/package.json', { cwd: base })) {
   const { name } = JSON.parse(readFileSync(new URL(file, base)))
@@ -149,7 +151,7 @@ export function scaffold(raw) {
   const parsed = request.safeParse(raw)
   if (!parsed.success) throw new Error('INVALID_OR_UNAPPROVED_REQUEST')
   const { id, requirement, kind, profile, capabilities } = parsed.data
-  if (catalog.entries.length !== 108 || reserved.has(id) || !/^user-[a-z0-9]+(?:-[a-z0-9]+)*$/u.test(id)) {
+  if (reserved.has(id) || !/^user-[a-z0-9]+(?:-[a-z0-9]+)*$/u.test(id)) {
     throw new Error('RESERVED_ID')
   }
   if (/earth[-_ ]?engine|mcp|gama|defer|写入|pnpm|install/iu.test(requirement)) throw new Error('UNAPPROVED_CAPABILITY')

@@ -1,11 +1,26 @@
 ---
 description: "Convert ASCII PLY triangle meshes and versioned 3D model packages."
-kind: "package-reference"
+kind: package-bundle
 ---
 
 # @deepseek-ai/dsh-gis-3d-conversion
 
 English | [中文](README.zh.md)
+
+## Summary
+
+Convert ASCII PLY triangle meshes and versioned 3D model packages.
+
+## Table of Contents
+
+- [Usage](#usage)
+- [Register a mesh and frame](#register-a-mesh-and-frame)
+- [Convert and read the package](#convert-and-read-the-package)
+- [Dev Note](#dev-note)
+- [Model Experience](#model-experience)
+- [Known Limitations and Deferred Work](#known-limitations-and-deferred-work)
+
+## Usage
 
 This optional Host plugin uses the Assimp, CPython, GDAL and PROJ builds in the release's `lib/backend-profile.json`. The pinned Fedora 43 x86-64 Assimp RPM is `6.0.4-1.fc43`. The Host verifies the executable and library hashes. It runs the codec through the native local subprocess service with a read-only input snapshot and no network access. GIS plugin dependencies are zero.
 
@@ -21,13 +36,17 @@ Use an explicitly right-handed XYZ frame with Y or Z up and units of metres or m
 
 The complete delivery includes `model.json`, `geometry.bin`, `mapping.json`, `losses.json`, `qc.json` and `receipt.json`. Little-endian Float64 XYZ values precede Uint32 zero-based triangle triples. The model identifies object and byte spans, geometry and mapping hashes, and frame. PLY export adds `mesh.ply` and keeps the coordinate and object sidecars. Use the complete delivery for geographic placement. The Host reads all coordinates and triangles back, verifies file hashes and publishes the directory atomically. The release exports the descriptor as `@deepseek-ai/dsh-gis-3d-conversion/model-contract.json`.
 
+## Dev Note
+
+None.
+
 ## Model Experience
 
 ### Static 3D model conversion
 
 #### What the model sees
 
-The tool schema, output package path, object and geometry counts, revision, coordinate discrepancy and limitations.
+`three_d.convert` — The tool schema, output package path, object and geometry counts, revision, coordinate discrepancy and limitations.
 
 #### Token effect
 
@@ -39,6 +58,6 @@ The enabled tool schema joins the request's tool set. Results enter normal tool 
 
 ## Known Limitations and Deferred Work
 
-The first release supports format conversion for this PLY profile. OBJ, GLB, CityJSON, frame changes, CRS and vertical datum transformations, repair and declared losses require separate acceptance. Successful geometry readback leaves scientific and solid validity `UNVERIFIED`. Set `DSH_GIS_MODEL_BACKEND_READY=1` on the pinned runtime to enable the keyless replay. [SDK replay](../../../snapshots/sdk/gis-3d-conversion/snapshot.yml)
+- The first release supports format conversion for this PLY profile. OBJ, GLB, CityJSON, frame changes, CRS and vertical datum transformations, repair and declared losses require separate acceptance. Successful geometry readback leaves scientific and solid validity `UNVERIFIED`. Set `DSH_GIS_MODEL_BACKEND_READY=1` on the pinned runtime to enable the keyless replay. [SDK replay](../../../snapshots/sdk/gis-3d-conversion/snapshot.yml)
 
 Register a surface under `surfaces` with its ID, relative GeoTIFF path, SHA-256 and metre height reference to enable `three_d.convert_surface`. The tool accepts a single-band north-up projected metre DEM or DSM, including a gridded point-cloud surface. It subsamples the grid to stay within the geometry budgets and 4 MiB GLB limit, preserving holes by omitting cells that span missing samples. The standalone untextured GLB stores coordinates in a local Z-up metre frame. The tool publishes under `assets/<output_dir>/`. Its receipt binds the file hash and counts to the source CRS, height reference and origin. The viewer uses these fields in its deployment approval.

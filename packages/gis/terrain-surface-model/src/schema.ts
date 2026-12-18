@@ -57,7 +57,7 @@ export function parseReceipt(value: unknown, request: Request, identity: CallIde
   const receipt = value as Receipt
   const output = receipt.output as { path?: unknown; sha256?: unknown; sizeBytes?: unknown; mediaType?: unknown }
   if (receipt.sessionId !== identity.sessionId || receipt.callId !== identity.callId
-    || receipt.operation !== request.args.operation || receipt.backend?.gdalVersion !== config.gdalVersion
+    || !Object.is(receipt.operation, request.args.operation) || receipt.backend.gdalVersion !== config.gdalVersion
     || typeof output.path !== 'string' || output.path !== request.args.output
     || typeof output.sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(output.sha256)
     || typeof output.sizeBytes !== 'number' || !Number.isSafeInteger(output.sizeBytes)
@@ -67,7 +67,7 @@ export function parseReceipt(value: unknown, request: Request, identity: CallIde
     || typeof source.sizeBytes !== 'number' || !Number.isSafeInteger(source.sizeBytes)
     || source.sizeBytes <= 0 || source.sizeBytes > config.maxFileBytes) invalid()
   if (receipt.operation === 'compare_surfaces' && output.mediaType !== 'image/tiff') invalid()
-  if (receipt.operation !== 'compare_surfaces' && output.mediaType !== 'application/json' && receipt.operation !== 'interpolate') invalid()
-  if (receipt.qc?.status !== 'PASSED' || receipt.execution?.state !== 'completed') invalid()
+  if (!Object.is(receipt.operation, 'compare_surfaces') && output.mediaType !== 'application/json' && !Object.is(receipt.operation, 'interpolate')) invalid()
+  if (!Object.is(receipt.qc.status, 'PASSED') || !Object.is(receipt.execution.state, 'completed')) invalid()
   return receipt
 }

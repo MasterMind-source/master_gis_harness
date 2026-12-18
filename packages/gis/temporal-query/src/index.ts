@@ -8,26 +8,43 @@ import { QueryRunner } from './runner.ts'
 
 /** One workspace-local schema and its authorized result projection. */
 export interface Dataset {
+  /** Stable identifier used to reference this registration. */
   id: string
+  /** Path of the registered input. */
   path: string
+  /** Registered relation used by this dataset. */
   table: string
+  /** Column identifying each stored row. */
   primaryKey: string
+  /** Column containing time values. */
   timeField?: string
+  /** Valid from specified by the data provider. */
   validFrom?: string
+  /** Valid to specified by the data provider. */
   validTo?: string
+  /** Whether a missing end timestamp denotes an ongoing interval. */
   allowOpenEnd: boolean
+  /** Fields permitted in query results. */
   returnFields: string[]
 }
 
 /** Host-controlled input, output and execution limits. */
 export interface Config {
+  /** Authorized root for Session files. */
   workspaceRoot: string
+  /** Dataset registrations available to this deployment. */
   datasets: Dataset[]
+  /** Python executable for the configured worker. */
   python: string
+  /** Bubblewrap executable used for process isolation. */
   bubblewrap: string
+  /** Maximum source bytes allowed by the deployment. */
   maxSourceBytes: number
+  /** Maximum rows allowed by the deployment. */
   maxRows: number
+  /** Maximum result bytes allowed by the deployment. */
   maxResultBytes: number
+  /** Execution deadline in milliseconds. */
   timeoutMs: number
 }
 

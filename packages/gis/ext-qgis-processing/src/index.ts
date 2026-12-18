@@ -13,12 +13,19 @@ export const name = 'gis-ext-qgis-processing'
 export const inject = ['tools', 'subprocess', 'sandboxPolicy']
 const tool = 'gis_ext_qgis_processing.run'
 
+/** Host deployment settings for this plugin. */
 export interface Config {
+  /** Authorized root for Session files. */
   workspaceRoot: string
+  /** Python executable for the configured worker. */
   python: string
+  /** Bubblewrap executable used for process isolation. */
   bubblewrap: string
+  /** Path to the approved executable. */
   executable: string
+  /** Expected SHA-256 digest of the executable. */
   executableSha256: string
+  /** Required backend version. */
   backendVersion: string
 }
 
@@ -35,6 +42,8 @@ interface RoutePolicy {
   revision(sessionId: string, name: string): number | null | undefined
   execute<T>(sessionId: string, name: string, revision: number, args: unknown, token: string, call: () => Promise<T>): Promise<T>
 }
+
+type JsonField = string | number | boolean | null | JsonField[] | { [key: string]: JsonField }
 
 function failure(code: string, message: string): Error {
   return Object.assign(new Error(`${code}: ${message}`), { code })
@@ -68,10 +77,10 @@ export function apply(ctx: Context, config: Config): void {
       async execute(args, exec) {
         const session = exec.agent?.session
         const root = session?.header.cwd
-        if (!session || exec.agent?.id !== session.id || root !== config.workspaceRoot) {
+        if (!session || exec.agent.id !== session.id || root !== config.workspaceRoot) {
           throw failure('PATH_DENIED', 'An authenticated Session in the configured workspace is required')
         }
-        const route: RoutePolicy | undefined = ctx.get('gisRoutePolicy')
+        const route = ctx.get('gisRoutePolicy') as RoutePolicy | undefined
         const revision = route?.revision(session.id, tool)
         if (revision === null) throw failure('ROUTE_DENIED', 'QGIS task route denied native execution')
         const policy = ctx.sandboxPolicy.resolve({ session })
@@ -87,12 +96,12 @@ export function apply(ctx: Context, config: Config): void {
           const privateDir = await mkdtemp(join(tmpdir(), 'gis-ext-qgis-processing-'))
           let clear = true
           try {
-            if (signal.aborted) throw failure(deadline.aborted ? 'TIMEOUT' : 'CANCELLED', 'Processing stopped before launch')
+            if (isAborted(signal)) throw failure(deadline.aborted ? 'TIMEOUT' : 'CANCELLED', 'Processing stopped before launch')
             const job = join(privateDir, 'job.json')
             await writeFile(job, JSON.stringify({ root, args, bubblewrap: config.bubblewrap, executable: config.executable,
               executableSha256: config.executableSha256, version: config.backendVersion,
               sessionId: session.id, callId: exec.callId }), { flag: 'wx', mode: 0o600 })
-            if (signal.aborted) throw failure(deadline.aborted ? 'TIMEOUT' : 'CANCELLED', 'Processing stopped before launch')
+            if (isAborted(signal)) throw failure(deadline.aborted ? 'TIMEOUT' : 'CANCELLED', 'Processing stopped before launch')
             const handle = ctx.subprocess.spawn({
               argv: [config.bubblewrap, '--die-with-parent', '--unshare-net', '--ro-bind', '/', '/',
                 '--proc', '/proc', '--dev', '/dev', '--bind', privateDir, privateDir,
@@ -111,20 +120,21 @@ export function apply(ctx: Context, config: Config): void {
               throw failure('OUTCOME_UNKNOWN', 'Worker exit could not be confirmed')
             }
             clear = true
-            if (signal.aborted) throw failure(deadline.aborted ? 'TIMEOUT' : 'CANCELLED', 'Worker stopped. Check the output name before retrying')
+            if (isAborted(signal)) throw failure(deadline.aborted ? 'TIMEOUT' : 'CANCELLED', 'Worker stopped. Check the output name before retrying')
             const collected = handle.collected.stdout?.readFrom(0)
             if (done.status !== 'fulfilled' || done.value.exitCode !== 0 || !collected || collected.lossy) {
               throw failure('BACKEND_ERROR', 'The approved worker did not return a complete receipt')
             }
-            const result = JSON.parse(collected.text)
-            if (result && result.status === 'error' && typeof result.code === 'string'
+            const result: unknown = JSON.parse(collected.text)
+            if (result && typeof result === 'object' && 'status' in result && result.status === 'error'
+              && 'code' in result && typeof result.code === 'string' && 'message' in result
               && /^[A-Z_]{1,40}$/.test(result.code) && typeof result.message === 'string') {
               throw failure(result.code, result.message.slice(0, 256))
             }
             if (!result || Array.isArray(result) || typeof result !== 'object') {
               throw failure('BACKEND_ERROR', 'Worker returned an invalid receipt')
             }
-            return result
+            return result as Record<string, JsonField>
           } finally {
             if (clear) await rm(privateDir, { recursive: true, force: true })
           }
@@ -143,3 +153,5 @@ export function apply(ctx: Context, config: Config): void {
     }
   })
 }
+
+function isAborted(signal: AbortSignal): boolean { return signal.aborted }

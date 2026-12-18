@@ -1,25 +1,25 @@
 ---
 description: "在 GIS Harness Host 部署中验证有界 GeoPackage 结构，并将显式、可审计的属性映射写入新成果。"
-kind: package-reference
+kind: package-bundle
 ---
+
 # @deepseek-ai/dsh-gis-schema-clean
 
 [English](README.md) | 中文
 
-## Summary
+## 概述
 
 检查 GeoPackage 矢量字段、声明的 CRS、坐标单位和二维几何，并核对显式字段和值规则，不修改源文件。属性清洗只能通过显式映射和有序操作列表执行；完整重开及回读核验通过后才发布新 GeoPackage。既有 `dataset.inspect` 仍由 QGIS 实现独占。本包不安装 profile，也不认证拓扑、位置或业务含义。
 
-## Table of Contents
+## 目录
 
 - [使用本包](#use-this-package)
 - [实现说明](#understand-the-implementation)
 - [延伸阅读](#further-exploration)
+- [交互说明](#interaction-details)
+- [开发备注](#dev-note)
 - [模型体验](#model-experience)
-- [已知限制与暂缓工作](#known-limitations-and-deferred-work)
-- [开发说明](#dev-note)
-
------
+- [已知限制与后续工作](#known-limitations-and-deferred-work)
 
 <a id="use-this-package"></a>
 ## 使用本包
@@ -53,6 +53,7 @@ Host 部署使用显式 patch 项，而不是包安装命令：
 
 -----
 
+
 <a id="understand-the-implementation"></a>
 ## 实现说明
 
@@ -65,26 +66,22 @@ Host 部署使用显式 patch 项，而不是包安装命令：
 
 -----
 
+
 <a id="further-exploration"></a>
 ## 延伸阅读
 
-参见 [GDAL/OGR 矢量 API](https://gdal.org/en/stable/api/vector_layers.html)、[GIS 包组说明](../README.md)和[仓库防御规则](../../../docs/defensive-patterns/general.zh.md)。
+参见 [GDAL/OGR 矢量 API](https://gdal.org/en/stable/api/vector_layers.html)、[GIS 包组说明](../README.zh.md)和[仓库防御规则](../../../docs/defensive-patterns/general.zh.md)。
 
 -----
 
-<a id="model-experience"></a>
-## 模型体验
+
+<a id="interaction-details"></a>
+## 交互说明
 
 模型可使用两个已注册工具，并须提供明确字段和验证参数。输出为有界检查结果或清洗收据；不支持的规则、不安全路径和无效映射会失败关闭。工具不对拓扑、位置精度或领域规则真实性作出结论。
 
-## 已知限制与暂缓工作
-
-<a id="known-limitations-and-deferred-work"></a>
-
-仅在 Linux 路径固定机制和上述本地 GDAL 3.11.5 运行时完成验证。部署必须使用受控的本地文件系统：inode 核验能检测测试覆盖的替换，但不能充当抵御恶意并发写入进程的操作系统沙箱。输出字节限额在发布前检查，不是 OGR 写入期间的文件系统配额。清理严格核对设备号和 inode；未知或被替换的临时对象保留给操作人员恢复。PATH 错误不暴露绝对文件路径；发布不确定时报告 Session 相对输出路径和预期 SHA-256，并保留成果。发布前检测到源变化则拒绝交付；独占发布后检测到变化则返回 PUBLICATION_UNKNOWN 并保留已发布文件。禁止自动重试或删除不确定成果。其他操作系统、Fedora 软件包、本机 ABI 兼容性、传递许可证和完整 profile 安装仍需独立验证。OGR 驱动语义可能随构建而异。本 helper 不使用 QGIS，也不认证科学或业务正确性。
-
 <a id="dev-note"></a>
-### 开发说明
+## 开发备注
 
 <details>
 <summary>维护者验证证据</summary>
@@ -92,3 +89,25 @@ Host 部署使用显式 patch 项，而不是包安装命令：
 独立构建通过只读 Host 构建产物和任务临时文件打包并测试本包；不会把插件安装到已发布 profile。测试使用 OGR 创建小型本地 GeoPackage。研究证据（A）来自已提供的 GDAL/OGR 选型和有界算法设计；候选构建证据（B）包括本包严格 TypeScript 编译、打包及 tarball 检查；Host 执行证据（C）通过实际已构建的 Cordis peers、ToolsService、native executor 和本地受管子进程执行打包产物。测试使用最小 Host 签发的 Session 上下文，不代表持久 Session 日志或完整 profile 启动。独立报告记录精确命令、peer 修订及版本、运行时身份、源文件哈希、打包产物哈希、原生测试输出和临时实例移除状态。本包编译不能证明仓库整体构建或 hygiene 验收。
 
 </details>
+
+<a id="model-experience"></a>
+## 模型体验
+
+### 会话上下文
+
+#### 模型可见内容
+
+获准后，当前步骤可见 `dataset.attributes.clean`、`dataset.schema_validate` 的工具定义。
+
+#### 令牌影响
+
+工具定义和返回结果占用请求令牌。
+
+#### KV 缓存影响
+
+工具集合变化可能使前缀缓存失效。
+
+<a id="known-limitations-and-deferred-work"></a>
+## 已知限制与后续工作
+
+- 仅在 Linux 路径固定机制和上述本地 GDAL 3.11.5 运行时完成验证。部署必须使用受控的本地文件系统：inode 核验能检测测试覆盖的替换，但不能充当抵御恶意并发写入进程的操作系统沙箱。输出字节限额在发布前检查，不是 OGR 写入期间的文件系统配额。清理严格核对设备号和 inode；未知或被替换的临时对象保留给操作人员恢复。PATH 错误不暴露绝对文件路径；发布不确定时报告 Session 相对输出路径和预期 SHA-256，并保留成果。发布前检测到源变化则拒绝交付；独占发布后检测到变化则返回 PUBLICATION_UNKNOWN 并保留已发布文件。禁止自动重试或删除不确定成果。其他操作系统、Fedora 软件包、本机 ABI 兼容性、传递许可证和完整 profile 安装仍需独立验证。OGR 驱动语义可能随构建而异。本 helper 不使用 QGIS，也不认证科学或业务正确性。

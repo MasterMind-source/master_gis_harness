@@ -16,7 +16,7 @@ export function apply(ctx, config) {
     }
     return next()
   })
-  if (config.preset === undefined) return
+  if (!config.desktop) return
   const receive = message => {
     if (message === 'stop-tool-parity') {
       // Run the CLI shutdown handler: Windows OS signals terminate before its cleanup.
@@ -37,10 +37,11 @@ export function apply(ctx, config) {
     await ctx.loader.await()
     const presets = ctx.get('agentPresets')
     if (presets === undefined) throw new Error('Web tool parity requires the shipped presets')
+    if (presets.defaultId !== 'gis-core') throw new Error('Web requires gis-core by default')
     const handle = await ctx.agents.create({
-      sessionId: 'tool-parity', cwd: config.cwd,
+      sessionId: 'tool-parity', meta: { cwd: config.cwd },
       agentOptions: { provider: 'deepseek-official', model: 'deepseek-v4-pro' },
-      setup: scope => presets.mount(scope, config.preset).then(() => undefined),
+      setup: scope => presets.mount(scope).then(() => undefined),
     })
     try {
       handle.agent.followup(createUserMessage({ content: [{ type: 'text', text: 'Inspect tools' }], source: { kind: 'user' } }))

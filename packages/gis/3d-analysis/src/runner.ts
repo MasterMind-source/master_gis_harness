@@ -82,7 +82,7 @@ async function snapshot(path: string, revision: string, signal: AbortSignal) {
   if (!entry?.isFile() || entry.nlink !== 1n || await safeRealpath(path) !== path) fail('PATH_DENIED')
   const fd = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK).catch(() => fail('PATH_DENIED'))
   try {
-    if (await safeRealpath('/proc/self/fd/' + fd.fd) !== path || !sameBytes(entry, await fd.stat({ bigint: true }))) fail('INPUT_CHANGED')
+    if (await safeRealpath('/proc/self/fd/' + String(fd.fd)) !== path || !sameBytes(entry, await fd.stat({ bigint: true }))) fail('INPUT_CHANGED')
     if (entry.size > maxInputBytes) fail('BUDGET_EXCEEDED')
     const bytes = Buffer.alloc(maxInputBytes + 1)
     let size = 0
@@ -182,7 +182,7 @@ export class DistanceRunner {
   private async measure(args: AnalyzeArgs, exec: ToolRunContext) {
     const { workspaceRoot, timeoutMs } = this.config
     const session = exec.agent?.session
-    if (!session || exec.agent?.id !== session.id || session.header.cwd !== workspaceRoot) fail('PATH_DENIED')
+    if (!session || exec.agent.id !== session.id || session.header.cwd !== workspaceRoot) fail('PATH_DENIED')
     const verifyAccess = () => {
       const policy = this.ctx.sandboxPolicy.resolve({ session })
       if (this.ctx.sessions.get(session.id) !== session || policy.workspaceRoot !== workspaceRoot

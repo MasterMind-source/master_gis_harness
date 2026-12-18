@@ -10,16 +10,23 @@ export const name = 'dsh-gis-raster-classification'
 export const inject = ['subprocess', 'tools']
 /** Explicit deployment authorization, interpreter and finite execution budgets. */
 export interface Config {
+  /** Python executable for the configured worker. */
   python: string
+  /** Filesystem roots approved for local access. */
   trustedRoots: string[]
+  /** Maximum file bytes allowed by the deployment. */
   maxFileBytes: number
   /** Cell limit for connected regions and for intervals without an explicit override. */
   maxCells: number
   /** Optional interval-only cell limit, at most 8,000,000. */
   maxIntervalCells?: number
+  /** Maximum regions allowed by the deployment. */
   maxRegions: number
+  /** Maximum temp bytes allowed by the deployment. */
   maxTempBytes: number
+  /** Memory budget in bytes. */
   memoryBytes: number
+  /** Execution deadline in milliseconds. */
   timeoutMs: number
 }
 export const Config: z<Config> = z.object({

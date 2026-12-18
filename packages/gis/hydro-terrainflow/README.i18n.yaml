@@ -2,9 +2,24 @@
 # section, a hash of its English and Chinese blocks outside code blocks and generated regions.
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/gis/hydro-terrainflow/README.md
+/:
+  en: d21bf18c277f0c09
+  zh: ef099b3143809c55
 /gis-hydro-terrainflow:
-  en: cae3fe91da0ab599
-  zh: 62b5b9de7fab8620
+  en: 89e7193ba87197ab
+  zh: d9520c010c5226b0
+/gis-hydro-terrainflow/summary:
+  en: 791ac307bf4c330c
+  zh: 4acfe1ce43fe0b54
+/gis-hydro-terrainflow/table-of-contents:
+  en: 77e9635c36fedf25
+  zh: 41f6c2abc7f30bf7
+/gis-hydro-terrainflow/usage:
+  en: b4c123c2af379c30
+  zh: a6530ccfc3ee00e6
+/gis-hydro-terrainflow/dev-note:
+  en: b75c8458928b72b9
+  zh: eaac63c14c20b932
 /gis-hydro-terrainflow/model-experience:
   en: 215e7ba838619b7b
   zh: a311da3843709f90
@@ -19,4 +34,7 @@
   zh: 52a60fbb73bd1109
 /gis-hydro-terrainflow/model-experience/hydro-terrainflow-receipt/kv-cache-effect:
   en: 02dad019e6da0172
-  zh: 0082cda51f7b4290
+  zh: 617421c1b8265823
+/gis-hydro-terrainflow/known-limitations-and-deferred-work:
+  en: 574d661376027e56
+  zh: 87c751907bece897

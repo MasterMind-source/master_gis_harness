@@ -1,11 +1,27 @@
 ---
 description: "Read-only GIS bundle selection previews for the current DSH profile."
-kind: "package-reference"
+kind: package-bundle
 ---
 
 # @deepseek-ai/dsh-gis-plugin-activation
 
 English | [中文](README.zh.md)
+
+## Summary
+
+Read-only GIS bundle selection previews for the current DSH profile.
+
+## Table of Contents
+
+- [Usage](#usage)
+- [Profile preview](#profile-preview)
+- [Session tool admission](#session-tool-admission)
+- [Profile mutation and recovery](#profile-mutation-and-recovery)
+- [Dev Note](#dev-note)
+- [Model Experience](#model-experience)
+- [Known Limitations and Deferred Work](#known-limitations-and-deferred-work)
+
+## Usage
 
 Enable the default-disabled `gis-plugin-activation` entry in a trusted DSH Host profile to expose `ctx.gisPluginActivation`. The service reads native PluginManager bundle inventory, Loader state and the current profile. It has no GIS plugin dependencies.
 
@@ -27,24 +43,28 @@ Call `gateSessionTool(agent, name)` for each Agent that needs confirmation-based
 
 Pass a freshly confirmed single-operation intent to `applyProfileSelection`. The receipt records the PluginManager outcome and configuration digests before and after dispatch. Pass the original receipt to `compensateProfileSelection` to request the inverse through PluginManager. It rejects observed drift and requires the original ordered selection to be reproducible. For drift, unknown outcomes or a failed inverse, call `readProfileRecoveryState` and reconcile the profile manifest and patch against the recorded intent before restarting the Profile.
 
+## Dev Note
+
+None.
+
 ## Model Experience
 
 ### Host preview
 
 #### What the model sees
 
-None. Trusted Host callers access the service directly.
+`@deepseek-ai/dsh-gis-plugin-activation` serves trusted host callers directly. It adds no model messages.
 
 #### Token effect
 
-None.
+The service adds no tokens on its own.
 
 #### KV Cache effect
 
-None.
+Host reads leave the model request prefix unchanged.
 
 ## Known Limitations and Deferred Work
 
-Profile writes use the native manager. Serialize external Profile edits and GIS activation requests because the native manager provides no compare-and-swap. Multi-operation plans remain advisory. The operator owns mapping completeness and readiness.
+- Profile writes use the native manager. Serialize external Profile edits and GIS activation requests because the native manager provides no compare-and-swap. Multi-operation plans remain advisory. The operator owns mapping completeness and readiness.
 
 Path A captures the active host route revision at confirmation for a mapped tool. A route change invalidates that admission and its prepared calls.

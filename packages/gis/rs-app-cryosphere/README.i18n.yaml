@@ -1,0 +1,40 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/gis/rs-app-cryosphere/README.md
+/:
+  en: 87c014272097eba0
+  zh: 69fa8c48c2a91af0
+/deepseek-ai-dsh-gis-rs-app-cryosphere:
+  en: a8a5e7637586e545
+  zh: 7f16a9ffb55f0f9b
+/deepseek-ai-dsh-gis-rs-app-cryosphere/summary:
+  en: 22deeaf125af0b63
+  zh: 7bb8a8a20f6b608b
+/deepseek-ai-dsh-gis-rs-app-cryosphere/table-of-contents:
+  en: 77e9635c36fedf25
+  zh: 41f6c2abc7f30bf7
+/deepseek-ai-dsh-gis-rs-app-cryosphere/usage:
+  en: 749a79671374c8bf
+  zh: 65008f1afb337667
+/deepseek-ai-dsh-gis-rs-app-cryosphere/dev-note:
+  en: b75c8458928b72b9
+  zh: eaac63c14c20b932
+/deepseek-ai-dsh-gis-rs-app-cryosphere/model-experience:
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/deepseek-ai-dsh-gis-rs-app-cryosphere/model-experience/ims-snow-cover-retreat:
+  en: 858e9b72e11be9aa
+  zh: 858e9b72e11be9aa
+/deepseek-ai-dsh-gis-rs-app-cryosphere/model-experience/ims-snow-cover-retreat/what-the-model-sees:
+  en: e3f87af5bac91a87
+  zh: 767cd227821a0605
+/deepseek-ai-dsh-gis-rs-app-cryosphere/model-experience/ims-snow-cover-retreat/token-effect:
+  en: 8a60d08bb41cc1bd
+  zh: 7eafa7436957eabc
+/deepseek-ai-dsh-gis-rs-app-cryosphere/model-experience/ims-snow-cover-retreat/kv-cache-effect:
+  en: 335fe5f0150b3e31
+  zh: f75cbc3026943b22
+/deepseek-ai-dsh-gis-rs-app-cryosphere/known-limitations-and-deferred-work:
+  en: fa1cbf80ffe3a732
+  zh: 3ae97afdf4d94d16

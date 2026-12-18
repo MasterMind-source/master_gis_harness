@@ -30,14 +30,14 @@ const messages = {
 type FailureCode = keyof typeof messages
 
 function fail(code: FailureCode): never {
-  throw Object.assign(new Error(`${code}: ${messages[code]}`),{code})
+  throw Object.assign(new Error(`${code}: ${messages[code]}`),{ code })
 }
 
 const identifier = /^[A-Za-z_][A-Za-z0-9_]{0,62}$/u
 const datasetId = /^[a-z][a-z0-9_-]{0,63}$/u
 const safePath = /^[^\x00-\x1f\\:]+\.(?:sqlite|gpkg)$/u
 const sha = (data: string | Uint8Array) => createHash('sha256').update(data).digest('hex')
-const cursorShape = z.strictObject({query:z.string(),key:sortKey})
+const cursorShape = z.strictObject({ query:z.string(),key:sortKey })
 type SortKey = z.infer<typeof sortKey>
 const backendPath = fileURLToPath(new URL('./backend.py', import.meta.url))
 
@@ -59,7 +59,7 @@ function sameFile(a: BigIntStats, b: BigIntStats): boolean {
 
 async function maybeStat(file: string): Promise<BigIntStats | undefined> {
   try {
-    return await lstat(file,{bigint:true})
+    return await lstat(file,{ bigint:true })
   } catch (error) {
     if (error instanceof Error && 'code' in error && error.code==='ENOENT') return undefined
     fail('DATASET_UNAUTHORIZED')
@@ -81,7 +81,7 @@ async function snapshotFile(file: string, maxBytes: number, signal: AbortSignal)
   const handle = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
   try {
     if (await realpath(`/proc/self/fd/${handle.fd}`) !== file) fail('DATASET_UNAUTHORIZED')
-    const expected = await handle.stat({bigint:true})
+    const expected = await handle.stat({ bigint:true })
     if (!expected.isFile() || !sameFile(status,expected)) fail('INPUT_CHANGED')
     if (expected.size < 512n || expected.size > maxBytes) fail('QUERY_LIMIT_EXCEEDED')
     const data = Buffer.allocUnsafe(Number(expected.size))
@@ -93,7 +93,7 @@ async function snapshotFile(file: string, maxBytes: number, signal: AbortSignal)
       offset += bytesRead
     }
     const current = await maybeStat(file)
-    if (current === undefined || !sameFile(expected,current) || !sameFile(expected,await handle.stat({bigint:true}))) fail('INPUT_CHANGED')
+    if (current === undefined || !sameFile(expected,current) || !sameFile(expected,await handle.stat({ bigint:true }))) fail('INPUT_CHANGED')
     await refuseSidecars(file)
     if (data.subarray(0,16).toString('latin1') !== 'SQLite format 3\0') fail('INVALID_SCHEMA')
     if (data[18] !== 1 || data[19] !== 1) fail('INPUT_CHANGED')
@@ -129,7 +129,7 @@ export class QueryRunner {
    */
   constructor(private readonly ctx: Context, private readonly config: Config) {
     if (process.platform !== 'linux' || !(ctx.subprocess instanceof LocalSubprocessRuntime)) fail('BACKEND_UNAVAILABLE')
-    const {workspaceRoot,python,bubblewrap} = config
+    const { workspaceRoot,python,bubblewrap } = config
     if (!isAbsolute(workspaceRoot) || workspaceRoot==='/' || resolve(workspaceRoot)!==workspaceRoot
       || ![python,bubblewrap].every(value=>value.startsWith('/usr/bin/') && resolve(value)===value)) fail('INVALID_SCHEMA')
     if (config.datasets.length<1 || config.datasets.length>64) fail('INVALID_SCHEMA')
@@ -192,7 +192,7 @@ export class QueryRunner {
     const signal = AbortSignal.any([exec.signal,this.lifetime.signal,deadline])
     const session = exec.agent?.session
     const dataset = this.datasets.get(args.dataset_ref)
-    if (!dataset || !session || session.id!==exec.agent?.id || this.ctx.sessions.get(session.id)!==session
+    if (!dataset || !session || session.id!==exec.agent.id || this.ctx.sessions.get(session.id)!==session
       || session.header.cwd!==this.config.workspaceRoot) fail('DATASET_UNAUTHORIZED')
     validateArgs(args,dataset)
     const source = join(this.config.workspaceRoot,dataset.path)
@@ -217,20 +217,20 @@ export class QueryRunner {
         || result.matched_count>result.scanned_rows || result.scanned_rows>this.config.maxRows
         || (result.more && (result.last===null || result.features.length!==args.limit))
         || (after!==null && result.features.length===0)) fail('BACKEND_UNAVAILABLE')
-      const body = result.more ? Buffer.from(JSON.stringify({query:cursorScope,key:result.last})).toString('base64url') : null
+      const body = result.more ? Buffer.from(JSON.stringify({ query:cursorScope,key:result.last })).toString('base64url') : null
       const response = {
         status:'ok' as const,query_id:sha(JSON.stringify([spec,after,args.limit])),
-        dataset_identity:{id:dataset.id,sha256:hash},
+        dataset_identity:{ id:dataset.id,sha256:hash },
         matched_count:result.matched_count,returned:result.features.length,truncated:result.more,
         next_cursor:body===null ? null : `${body}.${this.sign(body)}`,
         features:result.features,
-        temporal_semantics:{predicate:args.temporal_predicate,window_utc:result.window_utc,
-          interval:'[start,end)' as const,open_end_allowed:args.time_field===null && dataset.allowOpenEnd},
+        temporal_semantics:{ predicate:args.temporal_predicate,window_utc:result.window_utc,
+          interval:'[start,end)' as const,open_end_allowed:args.time_field===null && dataset.allowOpenEnd },
         spatial_semantics:'none' as const,
-        qc:{status:'PASS' as const,scanned_rows:result.scanned_rows,stable_sort:'utc_microseconds, integer_primary_key',
-          features_sha256:sha(JSON.stringify(result.features))},
-        provenance:{backend:'sqlite' as const,backend_version:result.backend_version,tool_version:'0.1.0',template_version:'1',
-          input_window:args.window},
+        qc:{ status:'PASS' as const,scanned_rows:result.scanned_rows,stable_sort:'utc_microseconds, integer_primary_key',
+          features_sha256:sha(JSON.stringify(result.features)) },
+        provenance:{ backend:'sqlite' as const,backend_version:result.backend_version,tool_version:'0.1.0',template_version:'1',
+          input_window:args.window },
         limitations:['Attribute-only temporal query. Matches reflect the registered source timestamps.'],
       }
       if (Buffer.byteLength(JSON.stringify(response))>this.config.maxResultBytes) fail('QUERY_LIMIT_EXCEEDED')
@@ -246,18 +246,18 @@ export class QueryRunner {
     const stage = await mkdtemp(join(tmpdir(),'gis-temporal-'))
     try {
       signal.throwIfAborted()
-      await writeFile(join(stage,'source.sqlite'),snapshot,{flag:'wx',mode:0o400,signal})
-      const {maxRows,maxResultBytes,python,bubblewrap} = this.config
+      await writeFile(join(stage,'source.sqlite'),snapshot,{ flag:'wx',mode:0o400,signal })
+      const { maxRows,maxResultBytes,python,bubblewrap } = this.config
       await writeFile(join(stage,'job.json'),JSON.stringify({
-        dataset,request:{time_field:request.time_field,validity_fields:request.validity_fields,
-          temporal_predicate:request.temporal_predicate,window:request.window,limit:request.limit},after,maxRows,maxResultBytes,
-      }),{flag:'wx',mode:0o400,signal})
+        dataset,request:{ time_field:request.time_field,validity_fields:request.validity_fields,
+          temporal_predicate:request.temporal_predicate,window:request.window,limit:request.limit },after,maxRows,maxResultBytes,
+      }),{ flag:'wx',mode:0o400,signal })
       const argv = [bubblewrap,'--unshare-all','--die-with-parent','--new-session','--cap-drop','ALL',
         '--ro-bind','/usr','/usr','--symlink','usr/lib','/lib','--symlink','usr/lib64','/lib64',
         '--proc','/proc','--dev','/dev','--tmpfs','/tmp','--dir','/app','--ro-bind',backendPath,'/app/backend.py',
         '--ro-bind',stage,'/job','--chdir','/job','--clearenv',python,'-I','-B','/app/backend.py']
-      const child = this.ctx.subprocess.spawn({argv,cwd:stage,signal,graceMs:100,env:{},
-        stdio:{stdin:'ignore',stdout:{maxBytes:maxResultBytes+512},stderr:{maxBytes:4096}}})
+      const child = this.ctx.subprocess.spawn({ argv,cwd:stage,signal,graceMs:100,env:{},
+        stdio:{ stdin:'ignore',stdout:{ maxBytes:maxResultBytes+512 },stderr:{ maxBytes:4096 } } })
       const [done,exit] = await Promise.allSettled([child.done,child.waitForExit()])
       if (exit.status!=='fulfilled' || !exit.value) {
         this.unknownExit = true
@@ -272,7 +272,7 @@ export class QueryRunner {
       if (!parsed.success) fail('BACKEND_UNAVAILABLE')
       return parsed.data
     } finally {
-      if (!this.unknownExit) await rm(stage,{recursive:true,force:true})
+      if (!this.unknownExit) await rm(stage,{ recursive:true,force:true })
     }
   }
 }

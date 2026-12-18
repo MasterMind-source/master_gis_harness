@@ -3,8 +3,38 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/bundle/gis-core/README.md
 /:
-  en: 8de773fa01289b69
-  zh: 89cc782d938ed5f2
+  en: 3d508da712351092
+  zh: 3ceb080c0d86cac8
 /gis-core:
-  en: d726cede477849c6
-  zh: 2a0b9e0f6beab2e2
+  en: 3c84051e4c9a95e2
+  zh: cd11e728592a6d25
+/gis-core/summary:
+  en: ea1a5d9a11a82c35
+  zh: 4b02e82317cb570a
+/gis-core/table-of-contents:
+  en: 77e9635c36fedf25
+  zh: 41f6c2abc7f30bf7
+/gis-core/usage:
+  en: da60c01c54476507
+  zh: 97ac9a2d0f49c90b
+/gis-core/dev-note:
+  en: b75c8458928b72b9
+  zh: eaac63c14c20b932
+/gis-core/model-experience:
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/gis-core/model-experience/session-context:
+  en: b25f1b45c3311735
+  zh: 402a86ccfb308b77
+/gis-core/model-experience/session-context/what-the-model-sees:
+  en: 7f308aab2a4f7e8b
+  zh: 8cd21c21e767d100
+/gis-core/model-experience/session-context/token-effect:
+  en: 87dce41a1bd59e35
+  zh: 08dbe686bd7c12e0
+/gis-core/model-experience/session-context/kv-cache-effect:
+  en: 97ed6374d70eee16
+  zh: 94d4511c2dde6a17
+/gis-core/known-limitations-and-deferred-work:
+  en: 79ee3100ad5d4796
+  zh: a4e4c512dc155b0b

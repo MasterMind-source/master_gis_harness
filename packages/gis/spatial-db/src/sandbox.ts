@@ -1,7 +1,13 @@
 /** Linux namespace launch policy; no ambient host root or environment reaches GDAL. @module */
 import type { Config } from './index.ts'
 
-/** @param config - Explicit host executables. @param backend - Read-only backend file. @param input - Pinned approved directory. @param job - Private writable staging. @returns Fail-closed bubblewrap argv. */
+/**
+ * @param config - Explicit host executables.
+ * @param backend - Read-only backend file.
+ * @param input - Pinned approved directory.
+ * @param job - Private writable staging.
+ * @returns Fail-closed bubblewrap argv.
+ */
 export function sandboxArgv(config: Config, backend: string, input: string, job: string): string[] {
   if (process.platform !== 'linux' || !config.bubblewrap.startsWith('/usr/') || !config.python.startsWith('/usr/')) throw new Error('BACKEND_UNAVAILABLE: Linux system Python and bubblewrap required')
   return [config.bubblewrap, '--unshare-all', '--die-with-parent', '--new-session', '--cap-drop', 'ALL',

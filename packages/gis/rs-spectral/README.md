@@ -1,9 +1,26 @@
 ---
 description: "Compute McFeeters NDWI from approved physical green and near-infrared reflectance."
-kind: "package-reference"
+kind: package-bundle
 ---
 
 # @deepseek-ai/dsh-gis-rs-spectral
+
+English | [中文](README.zh.md)
+
+## Summary
+
+Compute McFeeters NDWI from approved physical green and near-infrared reflectance.
+
+## Table of Contents
+
+- [Usage](#usage)
+- [Dev Note](#dev-note)
+- [Model Experience](#model-experience)
+- [Known Limitations and Deferred Work](#known-limitations-and-deferred-work)
+
+## Usage
+
+The following reference includes deployment and verification details.
 
 Enable the optional Linux x64 bundle in a writable Session workspace with an approved asset list. Each asset binds a GeoTIFF and a separate JSON declaration by `assets/` path and SHA-256. The `gis-harness/surface-reflectance-input@1.0` declaration binds the same raster path and digest, quantity `SURFACE_REFLECTANCE`, unit `1`, encoding `PHYSICAL_VALUES`, pixel QA `UNVERIFIED`, source, license, sensor, and green/NIR band indices and wavelength ranges in nanometres.
 
@@ -13,7 +30,11 @@ Use an internally georeferenced classic GeoTIFF on a north-up projected metre gr
 
 The worker computes `(green - nir) / (green + nir)` in bounded row blocks, then writes Float32 `ndwi.tif` on the source grid. An invalid input in either band or an absolute denominator at most 0.000001 produces NaN. Finite signed reflectance participates in the formula. Values outside the nominal input and output intervals are retained and counted. An all-invalid window has null extrema. The host publishes the raster with `summary.json` and a versioned `receipt.json` after readback.
 
-The bundle uses the pinned Fedora 43 GDAL 3.11.5, PROJ 9.6.2, CPython 3.14, and NumPy 2.3.5 runtime. `DECLARATION_INVALID` identifies incomplete or mismatched provenance. `UNIT_INVALID` identifies encoded or undeclared values. `CANCELLED` confirms the operation stopped before publication. `OUTCOME_UNKNOWN` requires workspace inspection before retry.
+The bundle uses the pinned Fedora 43 GDAL 3.11.5, PROJ 9.6.2, CPython 3.14, and NumPy 2.3.5 runtime. `DECLARATION_INVALID` identifies incomplete or mismatched source history. `UNIT_INVALID` identifies encoded or undeclared values. `CANCELLED` confirms the operation stopped before publication. `OUTCOME_UNKNOWN` requires workspace inspection before retry.
+
+## Dev Note
+
+None.
 
 ## Model Experience
 
@@ -33,6 +54,6 @@ Tool results append to Session history. The isolated worker uses local files.
 
 ## Known Limitations and Deferred Work
 
-This release covers McFeeters NDWI on declared physical reflectance. Other indices, spectral profiles, RGB composites, encoded DN, reprojection, external QA and independent water classification validation are outside the supported scope.
+- This release covers McFeeters NDWI on declared physical reflectance. Other indices, spectral profiles, RGB composites, encoded DN, reprojection, external QA and independent water classification validation are outside the supported scope.
 
 For NDVI, request `index: "ndvi"` with physical Float32 `red` and `nir` bands and matching declaration roles. The optional formula version is `ndvi-v1`. The output `ndvi.tif` preserves the input grid and masks invalid pairs and denominators with magnitude below 1e-6. Decode and mask the source before approving its reflectance declaration.

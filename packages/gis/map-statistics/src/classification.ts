@@ -1,6 +1,6 @@
 /** Display-only equal-width intervals for exact nonnegative area integers. */
 export type AreaField = 'ALAND' | 'AWATER'
-export type AreaRecord = { geoid: string, usps: string, name: string, ALAND: number, AWATER: number }
+export type AreaRecord = { geoid: string; usps: string; name: string; ALAND: number; AWATER: number }
 
 function formatKm2(numerator: bigint, denominator: bigint) {
   // One thousandth of a square kilometre is 1,000 square metres.
@@ -28,10 +28,11 @@ export function classifyAreas(records: AreaRecord[], field: AreaField, requested
       labelKm2: `[${formatKm2(lower, denominator)}, ${formatKm2(upper, denominator)}${upperInclusive ? ']' : ')'}`,
     }
   })
-  const assignments = records.map(row => {
+  const assignments = records.map((row) => {
     const scaled = (BigInt(row[field]) - BigInt(minimumM2)) * denominator
     const index = extent === 0n ? 0 : Math.min(Number(scaled / extent), count - 1)
-    const bin = classes[index]!
+    const bin = classes[index]
+    if (!bin) throw new RangeError('Area outside computed interval range')
     bin.count += 1
     bin.areaSumM2 += row[field]
     return { ...row, classIndex: bin.index }

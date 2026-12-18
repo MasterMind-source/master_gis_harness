@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
 import { act, render } from '@testing-library/react'
 import { expect, it, vi } from 'vitest'
-import type { ComponentProps } from 'react'
 import { Pane, type ReadPreview } from '../src/client/Pane.tsx'
 import { en } from '../src/client/locales.ts'
 
@@ -21,9 +20,9 @@ it('settles a PNG once, refreshes by revision and cancels obsolete navigation', 
   const tab = new AbortController()
   const view = (path: string, revision = 1) => {
     const navigation = { address: 'dsh-resource://file/session/s1/' + path, revision }
-    const useTabInfo = () => ({ tab: { navigation, signal: tab.signal } })
+    const useTabInfo = () => ({ tab: { navigation, signal: tab.signal, actions: { close: vi.fn() } } })
     // The Host augments global slot props. This pane only consumes the tab hook.
-    const slot = { useTabInfo } as unknown as ComponentProps<typeof Pane>
+    const slot = { useTabInfo, inspect: vi.fn(), attach: vi.fn(), viewer3d: vi.fn() }
     return <Pane {...slot} read={read} t={key => en[key]} />
   }
   const ui = render(view('one.png'))

@@ -3,17 +3,17 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/gis/schema-clean/README.md
 /:
-  en: 9ef76d9a289a9c0d
-  zh: c8e55c67518abb91
+  en: 636a143cc82e38a2
+  zh: 029ec20619a340ae
 /deepseek-ai-dsh-gis-schema-clean:
   en: 410a517ac7a719b8
   zh: 8149d6de6383f40b
 /deepseek-ai-dsh-gis-schema-clean/summary:
   en: 08a0c9a930be928b
-  zh: bfb22d3aefef75a7
+  zh: 4af966989d57c5a2
 /deepseek-ai-dsh-gis-schema-clean/table-of-contents:
-  en: d152484eb41ac6b4
-  zh: ca4d6f142c862bc2
+  en: f3a09df3a93b8e9f
+  zh: 8f5c5aab6a68d367
 /deepseek-ai-dsh-gis-schema-clean/use-this-package:
   en: 0a9e8d1d14010e6d
   zh: dad17da4b04af816
@@ -21,14 +21,29 @@
   en: 6e1eb9bb7ac56c42
   zh: 295e2d841dcb8a9b
 /deepseek-ai-dsh-gis-schema-clean/further-exploration:
-  en: e6ae6c86bbee96ea
-  zh: b854a5cc7e6cd9e6
+  en: 11fdadbc4dca295d
+  zh: 3f7a08e1fd979646
+/deepseek-ai-dsh-gis-schema-clean/interaction-details:
+  en: ae9c3686a4d180d4
+  zh: ae93656d854bc52c
+/deepseek-ai-dsh-gis-schema-clean/dev-note:
+  en: f52ab5406b9a42b4
+  zh: 5daea31de26fa883
 /deepseek-ai-dsh-gis-schema-clean/model-experience:
-  en: 7fe94dc57046f3a1
-  zh: 601565b4ac8f987f
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/deepseek-ai-dsh-gis-schema-clean/model-experience/session-context:
+  en: b25f1b45c3311735
+  zh: 402a86ccfb308b77
+/deepseek-ai-dsh-gis-schema-clean/model-experience/session-context/what-the-model-sees:
+  en: 4e8f317ac9e20648
+  zh: d59ac99900683464
+/deepseek-ai-dsh-gis-schema-clean/model-experience/session-context/token-effect:
+  en: 1d07ddcc9a2667eb
+  zh: ed47dac75f584da3
+/deepseek-ai-dsh-gis-schema-clean/model-experience/session-context/kv-cache-effect:
+  en: 2b0a25982b5494ea
+  zh: 09fb09edd2c084e8
 /deepseek-ai-dsh-gis-schema-clean/known-limitations-and-deferred-work:
-  en: e17196bc981574be
-  zh: 2bcf71fb0364a449
-/deepseek-ai-dsh-gis-schema-clean/known-limitations-and-deferred-work/dev-note:
-  en: a09fe42684c77b6d
-  zh: 4b2be65d690ae196
+  en: bd075f84d79d132e
+  zh: 58700ee0984b9919

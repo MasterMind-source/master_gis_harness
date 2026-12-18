@@ -1,0 +1,21 @@
+---
+kind: upgrade-guide
+description: Web 默认使用 gis-core，并拒绝恢复选择了已移除通用预设的会话。
+---
+
+# 将工作迁移到 GIS 配置
+
+[English](guide.md) | 中文
+
+## 变更
+
+Web 默认使用 `gis-core`。GIS 配置遇到 `standard`、`minimal`、`ptc` 和 `cordis` 时会报 `agent-preset/not-found`，会话历史保留原选择。浏览器和计算机自动化、SSH、LSP、通用预设技能、Office 转换及 Python Office 辅助接口已移除。文档、表格和 PDF 仍可只读预览。
+
+GIS 目录查询现在用包清单摘要集合的 SHA-256 标识包版本。旧值为 Git 提交号。
+
+## 迁移
+
+1. 从配置的 `cordis.patch.yml` 移除对已删除插件和预设的引用。清除指向旧预设的 `agent-preset-registry.config.selectedDefault`，并移除 SDK 集成对 `download_office()` 和 `deepseek_harness.office` 的调用。
+2. 选择 `gis-core` 或适用的 GIS 配置并新建会话。从旧会话复制必要输入，保留原日志。
+3. 确认新会话使用所选 GIS 预设。恢复旧会话时应显示旧预设 ID 并提示迁移。
+4. 目录读取方应允许 `source.packageBaseline` 为 64 位十六进制值，核对 `source.toolSource` 为 `static`。运行 `python3 -B packages/gis/plugin-catalog/scripts/generate-catalog.py` 重新生成目录，追加 `--check` 再次运行以确认一致。

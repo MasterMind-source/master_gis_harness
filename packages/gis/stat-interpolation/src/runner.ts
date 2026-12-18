@@ -21,8 +21,7 @@ const ceiling = {
   maxOutputBytes: 8 * 2 ** 20,
   timeoutMs: 180_000,
 }
-type FailureCode = 'CONTRACT' | 'PATH' | 'SYMLINK' | 'INPUT_CHANGED' | 'OUTPUT_EXISTS' | 'CANCELLED' | 'TIMEOUT'
-function failure(code: FailureCode | string, message: string): Error {
+function failure(code: string, message: string): Error {
   return Object.assign(new Error(`INTERPOLATION_${code}: ${message}`), { code })
 }
 function object(value: unknown): value is Record<string, unknown> {
@@ -100,7 +99,7 @@ export class InterpolationRunner {
     }
     if (config.maxFileBytes < 72 || config.maxSamples < 3 || config.memoryBytes < 1_073_741_824)
       throw failure('CONTRACT', 'Input, sample and memory budgets are outside supported limits')
-    this.options = { ...config, trustedRoots: [...config.trustedRoots] }
+    this.options = Object.assign({}, config, { trustedRoots: [...config.trustedRoots] })
   }
 
   /** @param args - the single registered spatial.interpolate request. @param exec - native call context and cancellation. */
@@ -120,7 +119,7 @@ export class InterpolationRunner {
   private async run(args: Record<string, unknown>, exec: ToolRunContext): Promise<Receipt> {
     const session = exec.agent?.session,
       root = session?.header.cwd
-    if (!session || session.id !== exec.agent?.id || !root || !isAbsolute(root) || resolve(root) !== root)
+    if (!session || session.id !== exec.agent.id || !root || !isAbsolute(root) || resolve(root) !== root)
       throw failure('PATH', 'An authenticated Session workspace is required')
     const policy = this.ctx.sandboxPolicy.resolve({ session })
     if (policy.mode === 'read-only' || policy.workspaceRoot !== root)
@@ -268,7 +267,7 @@ export class InterpolationRunner {
         if (
           typeof value[key] !== 'string' ||
           !value[key].startsWith(`${request.outputDir}/`) ||
-          (value[key] as string).split('/').includes('..')
+          (value[key]).split('/').includes('..')
         )
           throw failure('CONTRACT', 'Worker returned an invalid output path')
       }

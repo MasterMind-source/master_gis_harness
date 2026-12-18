@@ -11,6 +11,7 @@ import Include from '@deepseek-ai/cordis-plugin-include'
 import { PluginPackages } from '@deepseek-ai/dsh-app-boot'
 import { createScope } from '@deepseek-ai/dsh-scope'
 import { defineTool } from '@deepseek-ai/dsh-tools'
+import catalog from '../src/catalog.generated.ts'
 
 const root = process.cwd()
 const catalogName = '@deepseek-ai/dsh-gis-plugin-catalog'
@@ -50,12 +51,21 @@ test('packaged catalog is independent, paginated, current and scoped', async t =
   assert.deepEqual(ctx.tools.schemas(),[])
   const first = await service.listCatalog({limit:100})
   assert.equal(first.sourceStatus.runtime, 'fresh')
-  const last = await service.listCatalog({limit:100,cursor:first.nextCursor})
-  const rows = [...first.items,...last.items]
+  assert.equal(first.source.registrySha256, catalog.registrySha256)
+  const rows = [...first.items]
+  let page = first
+  while (page.nextCursor) {
+    page = await service.listCatalog({limit:100,cursor:page.nextCursor})
+    assert.equal(first.snapshotId,page.snapshotId)
+    assert(page.items.length && rows.length < catalog.entries.length)
+    rows.push(...page.items)
+  }
   const ids = rows.map(row=>row.id)
-  assert.equal(rows.length,108)
-  assert.equal(new Set(ids).size,108)
-  assert.deepEqual(ids,[...ids].sort())
+  assert(ids.length > 0)
+  assert.equal(new Set(ids).size,ids.length)
+  assert.deepEqual(ids,catalog.entries.map(row=>row.id).sort())
+  assert.deepEqual(rows.map(row=>[row.id,row.packageName,row.tools.map(tool=>tool.name)]),
+    catalog.entries.map(row=>[row.id,row.packageName,row.tools]))
   for (const [id, tool] of [
     ['gis-vector-geometry', 'vector.buffer'],
     ['gis-rs-spectral', 'raster.spectral_index'],
@@ -65,11 +75,9 @@ test('packaged catalog is independent, paginated, current and scoped', async t =
     const row = rows.find(row => row.id === id)
     assert.ok(row?.tools.some(entry => entry.name === tool), tool)
   }
-  assert.equal(last.nextCursor,null)
-  assert.equal(first.snapshotId,last.snapshotId)
   assert.equal((await service.getCatalogEntry('gis-plugin-catalog')).runtime.loader,'active')
   assert.equal((await service.getCatalogEntry('gis-plugin-catalog')).runtime.packageResolution,'resolvable')
-  assert.deepEqual((await service.getCatalogEntry('gis-agent-planning')).runtime,{packageResolution:'unknown',loader:'unknown'})
+  assert.equal((await service.getCatalogEntry('gis-agent-planning')).runtime.loader,'unconfigured')
   assert.equal((await service.listCatalog({text:'插件目录'})).items[0]?.id,'gis-plugin-catalog')
   assert((await service.listCatalog({primaryClass:'II'})).items.every(row=>row.primaryClass==='II'))
   assert((await service.listCatalog({designStatus:'RESERVED'})).items.every(row=>row.designStatus==='RESERVED'))
@@ -84,7 +92,7 @@ test('packaged catalog is independent, paginated, current and scoped', async t =
   await assert.rejects(service.listCatalog({}, {signal:AbortSignal.abort()}),{message:'CANCELLED'})
   assert.deepEqual(ctx.tools.schemas(),[])
   assert.deepEqual(session.snapshotEvents(),initialEvents)
-  checks.push('standalone native profile', '108 stable canonical IDs', 'query filters and exact lookup',
+  checks.push('standalone native profile', `${ids.length} stable canonical IDs`, 'query filters and exact lookup',
     'cursor and invalid-input refusal', 'cancellation', 'no tool or Session changes')
 
   if (process.env.GIS_CATALOG_PHOTO_FIXTURE === '1') {

@@ -64,7 +64,7 @@ const approval = z.strictObject({
   path: z.string().regex(sourcePattern), sha256s: z.strictObject({
     'cameras.txt': hashSpec, 'images.txt': hashSpec, 'images.csv': hashSpec,
   }),
-}).refine(value => {
+}).refine((value) => {
   const scene = sceneName.safeParse(basename(value.path))
   return scene.success && files.every(file => value.sha256s[file] === profile.scenes[scene.data].files[file].sha256)
 })
@@ -123,7 +123,7 @@ async function snapshot(path: string, expectedHash: string, target: string, sign
   const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
     .catch(() => fail('PATH_DENIED'))
   try {
-    if (await real('/proc/self/fd/' + file.fd) !== path || !sameFile(entry, await file.stat({ bigint: true }))) {
+    if (await real('/proc/self/fd/' + String(file.fd)) !== path || !sameFile(entry, await file.stat({ bigint: true }))) {
       return fail('INPUT_CHANGED')
     }
     const bytes = Buffer.alloc(Number(entry.size))
@@ -203,7 +203,7 @@ class Runner {
   }
 
   private async remove(path: string) {
-    await rm(path, { recursive: true, force: true }).catch(() => this.ctx.logger.warn('Could not clear pose audit staging'))
+    await rm(path, { recursive: true, force: true }).catch(() => { this.ctx.logger.warn('Could not clear pose audit staging') })
   }
 
   async preflight() {
@@ -236,7 +236,7 @@ class Runner {
   private async summarize(request: Request, exec: ToolRunContext, backend: Backend) {
     const root = this.config.workspaceRoot
     const session = exec.agent?.session
-    if (!session || exec.agent?.id !== session.id || session.header.cwd !== root) return fail('PATH_DENIED')
+    if (!session || exec.agent.id !== session.id || session.header.cwd !== root) return fail('PATH_DENIED')
     const authorize = () => {
       const policy = this.ctx.sandboxPolicy.resolve({ session })
       if (this.ctx.sessions.get(session.id) !== session || policy.workspaceRoot !== root || policy.mode === 'read-only') fail('PATH_DENIED')
@@ -256,7 +256,7 @@ class Runner {
     const stage = await this.stage()
     try {
       const startedAt = new Date().toISOString()
-      const entries: { path: string, entry: BigIntStats }[] = []
+      const entries: { path: string; entry: BigIntStats }[] = []
       for (const file of files) {
         const path = join(root, approval.path, file)
         const entry = await snapshot(path, approval.sha256s[file], join(stage, 'input', file), signal)
@@ -334,7 +334,7 @@ class Runner {
     signal: AbortSignal, verify: () => Promise<void>) {
     const root = await open(parent, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW)
       .catch(() => fail('PATH_DENIED'))
-    const held = '/proc/' + process.pid + '/fd/' + root.fd
+    const held = '/proc/' + String(process.pid) + '/fd/' + String(root.fd)
     let stage: string | undefined
     try {
       if (!sameInode(await root.stat({ bigint: true }), approved) || await real(held) !== parent) return fail('PATH_DENIED')

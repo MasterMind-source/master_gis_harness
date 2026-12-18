@@ -1,4 +1,27 @@
+---
+description: "Inspect authorized GPS RINEX 2.11 observations and preserve QC evidence."
+kind: package-bundle
+---
+
 # GPS RINEX observation inspection
+
+English | [中文](README.zh.md)
+
+## Summary
+
+Inspect authorized GPS RINEX 2.11 observations and preserve QC evidence.
+
+## Table of Contents
+
+- [Usage](#usage)
+- [Deploy and invoke](#deploy-and-invoke)
+- [Dev Note](#dev-note)
+- [Model Experience](#model-experience)
+- [Known Limitations and Deferred Work](#known-limitations-and-deferred-work)
+
+## Usage
+
+The following reference includes deployment and verification details.
 
 `gis-gnss-processing@0.1.0` registers `gnss.inspect_observation`. It reports coverage, timing, observation availability and loss-of-lock indicators for a bounded GPS RINEX 2.11 observation scan. GIS plugin package, tool and service dependencies are zero.
 
@@ -18,6 +41,10 @@ Observation opportunities comprise each declared code for each tracked satellite
 
 The host publishes `inspection.json`, `summary.json` and `receipt.json` together in a run directory derived from the Session and call identity. The receipt records source and output hashes, the verified runtime, scan scope and check statuses. The deadline is 25 seconds before publication. Cancellation waits for worker exit. `OUTPUT_COMMITTED` identifies a published receipt if cancellation races publication. `OUTCOME_UNKNOWN` blocks further calls in that instance pending inspection.
 
+## Dev Note
+
+None.
+
 ## Model Experience
 
 ### RINEX observation inspection
@@ -36,4 +63,4 @@ Enabling the bundle adds one tool declaration. Each invocation appends one bound
 
 ## Known Limitations and Deferred Work
 
-Compressed, mixed-system, RINEX 3 and RINEX 4 inputs are outside the verified profile. Navigation data, time-system conversion, cleaned observation exports, independent cycle-slip detection, position solving and field accuracy have separate validation requirements.
+- Compressed, mixed-system, RINEX 3 and RINEX 4 inputs are outside the verified profile. Navigation data, time-system conversion, cleaned observation exports, independent cycle-slip detection, position solving and field accuracy have separate validation requirements.

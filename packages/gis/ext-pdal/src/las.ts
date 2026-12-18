@@ -104,8 +104,8 @@ export async function inspectLas(data: Buffer, maxPoints: number, signal: AbortS
     }
   }
   const expected = raw.map((stat, i) => {
-    const scale = scales[i]!
-    const offset = offsets[i]!
+    const scale = (scales[i] ?? fail('OUTPUT_QC_FAILED'))
+    const offset = (offsets[i] ?? fail('OUTPUT_QC_FAILED'))
     const decode = (value: number) => value * scale + offset
     const [min, max, mean] = [decode(stat.min), decode(stat.max), decode(stat.sum / count)]
     if (![min, max, mean].every(value => Number.isFinite(value) && Math.abs(value) <= 1e9)) fail('FORMAT_UNSUPPORTED')
@@ -113,7 +113,7 @@ export async function inspectLas(data: Buffer, maxPoints: number, signal: AbortS
     if (Math.abs(max - data.readDoubleLE(179 + i * 16)) > floating ||
       Math.abs(min - data.readDoubleLE(187 + i * 16)) > floating ||
       !Number.isFinite(data.readDoubleLE(179 + i * 16)) || !Number.isFinite(data.readDoubleLE(187 + i * 16))) fail('FORMAT_UNSUPPORTED')
-    return { count, min: min!, max: max!, mean: mean!, scale }
+    return { count, min: min, max: max, mean: mean, scale }
   })
   const header = Buffer.from(data.subarray(0, headerBytes))
   header.writeUInt32LE(headerBytes, 96)
@@ -142,14 +142,14 @@ export function verifyStats(reply: unknown, las: Awaited<ReturnType<typeof inspe
   if (!parsed.success || parsed.data.stages['readers.las'].count !== las.count) fail('OUTPUT_QC_FAILED')
   const stats = parsed.data.stages['filters.stats'].statistic
   const checked = (i: number) => {
-    const want = las.expected[i]!
-    const { name, count, minimum: min, maximum: max, average: mean } = stats[i]!
+    const want = (las.expected[i] ?? fail('OUTPUT_QC_FAILED'))
+    const { name, count, minimum: min, maximum: max, average: mean } = (stats[i] ?? fail('OUTPUT_QC_FAILED'))
     if (name !== axes[i] || count !== want.count || min > mean || mean > max) fail('OUTPUT_QC_FAILED')
     const near = (observed: number, expected: number) => {
       // PDAL 2.9.3 metadata prints ten significant digits. Include that rounding and arithmetic error.
       const magnitude = Math.max(Math.abs(observed), Math.abs(expected))
       const decimal = magnitude === 0 ? 0 : 0.51 * 10 ** (Math.floor(Math.log10(magnitude)) - 9)
-      const floating = 8 * Number.EPSILON * Math.max(magnitude, Math.abs(las.offsets[i]!)) * count
+      const floating = 8 * Number.EPSILON * Math.max(magnitude, Math.abs((las.offsets[i] ?? fail('OUTPUT_QC_FAILED')))) * count
       return Math.abs(observed - expected) <= decimal + floating + want.scale * 1e-6
     }
     if (!near(min, want.min) || !near(max, want.max) || !near(mean, want.mean)) fail('OUTPUT_QC_FAILED')

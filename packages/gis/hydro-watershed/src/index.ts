@@ -13,14 +13,23 @@ export const inject = ['tools', 'subprocess', 'sandboxPolicy']
 
 /** Required runtime, authorized workspace roots and resource ceilings. */
 export interface Config {
+  /** Python executable for the configured worker. */
   python: string
+  /** Filesystem roots approved for local access. */
   trustedRoots: string[]
+  /** GDAL version required by the deployment. */
   gdalVersion: string
+  /** Required pysheds version. */
   pyshedsVersion: string
+  /** Maximum file bytes allowed by the deployment. */
   maxFileBytes: number
+  /** Maximum cells allowed by the deployment. */
   maxCells: number
+  /** Maximum output bytes allowed by the deployment. */
   maxOutputBytes: number
+  /** Memory budget in bytes. */
   memoryBytes: number
+  /** Execution deadline in milliseconds. */
   timeoutMs: number
 }
 
@@ -43,7 +52,7 @@ export function apply(ctx: Context, config: Config): void {
       async execute(args, exec) {
         const session = exec.agent?.session
         const cwd = session?.header.cwd
-        if (!session || !cwd || session.id !== exec.agent?.id) throw failure('WORKSPACE', 'An authenticated Session workspace is required')
+        if (!session || !cwd || session.id !== exec.agent.id) throw failure('WORKSPACE', 'An authenticated Session workspace is required')
         const policy = ctx.sandboxPolicy.resolve({ session })
         if (policy.mode === 'read-only' || policy.workspaceRoot !== cwd) {
           throw failure('PERMISSION', 'The Session needs write access to publish the watershed bundle')

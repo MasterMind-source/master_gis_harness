@@ -74,7 +74,7 @@ export class SagaRunner {
       !isAbsolute(backendRoot) || resolve(backendRoot) !== backendRoot || backendRoot === '/' ||
       backendRoot === workspaceRoot || backendRoot.startsWith(workspaceRoot + '/') ||
       !datasets.length || datasets.length > 128 || Object.keys(backendHashes).length !== keys.length ||
-      !keys.every(key => Object.hasOwn(backendHashes, key) && hashSyntax.test(backendHashes[key]!)) ||
+      !keys.every(key => Object.hasOwn(backendHashes, key) && hashSyntax.test(backendHashes[key] ?? '')) ||
       ![maxInputBytes, maxCells, timeoutMs].every(n => Number.isSafeInteger(n) && n > 0) ||
       maxInputBytes > 16_777_216 || maxCells > 262_144 || timeoutMs > 30_000) fail('INVALID_ARGUMENT')
     for (const dataset of datasets) {
@@ -135,13 +135,13 @@ export class SagaRunner {
   }
 
   private async filter(args: Args, exec: ToolRunContext) {
-    if (Object.keys(args).some(key => !Object.hasOwn(parameters, key)) || args.algorithmId !== algorithmId ||
-      args.nodataPolicy !== nodataPolicy || !Number.isSafeInteger(args.radiusCells) ||
+    if (Object.keys(args).some(key => !Object.hasOwn(parameters, key)) || !Object.is(args.algorithmId, algorithmId) ||
+      !Object.is(args.nodataPolicy, nodataPolicy) || !Number.isSafeInteger(args.radiusCells) ||
       args.radiusCells < 1 || args.radiusCells > 5 || args.input.length > 512 ||
       !rasterPath.test(args.input) || !reportName.test(args.outputDir)) fail('INVALID_ARGUMENT')
     const workspace = this.config.workspaceRoot
     const session = exec.agent?.session
-    if (!session || session.id !== exec.agent?.id || session.header.cwd !== workspace) fail('PATH_DENIED')
+    if (!session || session.id !== exec.agent.id || session.header.cwd !== workspace) fail('PATH_DENIED')
     const checkAccess = () => {
       const policy = this.ctx.sandboxPolicy.resolve({ session })
       if (this.ctx.sessions.get(session.id) !== session || policy.workspaceRoot !== workspace || policy.mode === 'read-only') fail('PATH_DENIED')
@@ -181,14 +181,16 @@ export class SagaRunner {
       if (reply.status === 'error') fail(reply.code)
       const resultStat = await lstat(result, { bigint: true })
       if (resultBefore.dev !== resultStat.dev || resultBefore.ino !== resultStat.ino ||
-        (await readdir(scratch)).length !== 3 || reply.validCells > reply.sourceValidCells || reply.sourceValidCells > reply.grid.rows * reply.grid.cols ||
+        (await readdir(scratch)).length !== 3 || reply.validCells > reply.sourceValidCells
+          || reply.sourceValidCells > reply.grid.rows * reply.grid.cols ||
         reply.grid.rows * reply.grid.cols > this.config.maxCells) fail('OUTPUT_QC_FAILED')
       const raster = await readPinned(result, maxOutputBytes, signal, resultStat)
       if (reply.size !== raster.length || digest(raster) !== reply.hash) fail('OUTPUT_QC_FAILED')
       await rm(scratch, { recursive: true })
       scratch = undefined
       const summary = {
-        success: true, tool, algorithmId, nodataPolicy, radiusCells: args.radiusCells, sessionId: String(session.id), callId: String(exec.callId),
+        success: true, tool, algorithmId, nodataPolicy, radiusCells: args.radiusCells, sessionId: String(session.id),
+        callId: String(exec.callId),
         grid: reply.grid, validCells: reply.validCells, sourceValidCells: reply.sourceValidCells,
         valueUnit: reply.valueUnit, noData, qc: 'PASS', scientificValidation: 'UNVERIFIED',
       } as const
@@ -219,7 +221,7 @@ export class SagaRunner {
       if (isRecipeError(error)) throw error
       fail('OUTPUT_QC_FAILED')
     } finally {
-      if (scratch && !this.recoveryRequired) await rm(scratch, { recursive: true, force: true }).catch(error => {
+      if (scratch && !this.recoveryRequired) await rm(scratch, { recursive: true, force: true }).catch((error: unknown) => {
         this.ctx.logger.warn('Could not remove private SAGA scratch', error)
       })
     }
@@ -264,7 +266,7 @@ export class SagaRunner {
       this.recoveryRequired = true
       fail('RECOVERY_REQUIRED')
     } finally {
-      if (staged && !this.recoveryRequired) await rm(staged, { recursive: true, force: true }).catch(error => {
+      if (staged && !this.recoveryRequired) await rm(staged, { recursive: true, force: true }).catch((error: unknown) => {
         this.ctx.logger.warn('Could not remove private SAGA publication staging', error)
       })
       await root.close()

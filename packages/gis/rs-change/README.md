@@ -1,17 +1,38 @@
 ---
 description: "Compute signed two-date NDVI differences on a declared grid and comparison mask."
-kind: "package-reference"
+kind: package-bundle
 ---
 
 # @deepseek-ai/dsh-gis-rs-change
 
-Enable the optional Linux x64 bundle with a writable Session workspace. Each configured pair approves two single-band NDVI GeoTIFFs, a Byte comparison mask, and a `gis-harness/two-date-ndvi-input@1.0` JSON declaration by relative `assets/` path and SHA-256. The declaration binds both dates, asset hashes, the NDVI definition and source, and mask provenance.
+English | [中文](README.zh.md)
+
+## Summary
+
+Compute signed two-date NDVI differences on a declared grid and comparison mask.
+
+## Table of Contents
+
+- [Usage](#usage)
+- [Dev Note](#dev-note)
+- [Model Experience](#model-experience)
+- [Known Limitations and Deferred Work](#known-limitations-and-deferred-work)
+
+## Usage
+
+The following reference includes deployment and verification details.
+
+Enable the optional Linux x64 bundle with a writable Session workspace. Each configured pair approves two single-band NDVI GeoTIFFs, a Byte comparison mask, and a `gis-harness/two-date-ndvi-input@1.0` JSON declaration by relative `assets/` path and SHA-256. The declaration binds both dates, asset hashes, the NDVI definition and source, and mask source history.
 
 Call `raster.change_detect` with `before`, `after`, `mask`, `negative_threshold`, `positive_threshold`, and a new `output` directory under `runs/`. Supply a negative and positive threshold within [-2, 2]. Use physical NDVI Float32 with unit `1` and identity scaling, and mask values 1 for include, 0 for exclude, and 255 for unknown. The three classic GeoTIFFs must share a north-up projected metre grid, dimensions and pixel registration. Limits are 2048 pixels per axis and 24 MiB per input raster.
 
 `delta.tif` stores after minus before as Float32. Only mask state 1 with two valid NDVI observations contributes. Other cells contain NaN. `change-class.tif` uses code 1 below the lower threshold, 2 from the lower threshold inclusive to the upper threshold exclusive, and 3 at or above the upper threshold. Thresholds compare against the stored Float32 difference. Code 0 is excluded or invalid, and code 255 preserves unknown mask state. Counts distinguish the reasons for exclusion. The receipt records projected grid area, exact inputs, results, threshold rules and their verification status.
 
 Use the pinned Fedora 43 GDAL 3.11.5, PROJ 9.6.2, CPython 3.14 and NumPy 2.3.5 runtime. A grid mismatch, unknown mask code, or empty comparison domain fails before publication. `CANCELLED` confirms the operation stopped before publication. `OUTCOME_UNKNOWN` requires workspace inspection before retry.
+
+## Dev Note
+
+None.
 
 ## Model Experience
 
@@ -31,4 +52,4 @@ Tool results append to Session history. The isolated worker processes local file
 
 ## Known Limitations and Deferred Work
 
-The release covers signed differences and three caller-threshold classes. Six-level classification, patch extraction, reprojection, categorical transitions and independent land-cover truth require separate work. Grid consistency and declared mask provenance support exploratory comparisons. Content alignment and science remain unverified.
+- The release covers signed differences and three caller-threshold classes. Six-level classification, patch extraction, reprojection, categorical transitions and independent land-cover truth require separate work. Grid consistency and declared mask source history support exploratory comparisons. Content alignment and science remain unverified.

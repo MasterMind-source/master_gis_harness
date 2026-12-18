@@ -1,0 +1,40 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/gis/photo-reconstruction/README.md
+/:
+  en: 9a9efe6d47597f93
+  zh: be00bbc384bdc82d
+/deepseek-ai-dsh-gis-photo-reconstruction:
+  en: 43acf6ce985cb779
+  zh: fb57e66d0b745ce4
+/deepseek-ai-dsh-gis-photo-reconstruction/summary:
+  en: 44a17a92a7db1440
+  zh: dd96260c659fa9b7
+/deepseek-ai-dsh-gis-photo-reconstruction/table-of-contents:
+  en: 77e9635c36fedf25
+  zh: 41f6c2abc7f30bf7
+/deepseek-ai-dsh-gis-photo-reconstruction/usage:
+  en: 01545bf7954520dc
+  zh: 1533981cfdfa6004
+/deepseek-ai-dsh-gis-photo-reconstruction/dev-note:
+  en: b75c8458928b72b9
+  zh: eaac63c14c20b932
+/deepseek-ai-dsh-gis-photo-reconstruction/model-experience:
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/deepseek-ai-dsh-gis-photo-reconstruction/model-experience/preparation-results:
+  en: 1100fe0e0a80e7a0
+  zh: 1100fe0e0a80e7a0
+/deepseek-ai-dsh-gis-photo-reconstruction/model-experience/preparation-results/what-the-model-sees:
+  en: d261d05c9238ee37
+  zh: c651239682127e87
+/deepseek-ai-dsh-gis-photo-reconstruction/model-experience/preparation-results/token-effect:
+  en: 7b90c3f82b2f5fce
+  zh: 92e54e2dd310287b
+/deepseek-ai-dsh-gis-photo-reconstruction/model-experience/preparation-results/kv-cache-effect:
+  en: 1585c49fa6d4ef0e
+  zh: 45eb25862c1eb988
+/deepseek-ai-dsh-gis-photo-reconstruction/known-limitations-and-deferred-work:
+  en: fa73ad313732ca31
+  zh: b550d1d7db84c7d8

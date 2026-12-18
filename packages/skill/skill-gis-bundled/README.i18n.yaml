@@ -2,6 +2,39 @@
 # section, a hash of its English and Chinese blocks outside code blocks and generated regions.
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/skill/skill-gis-bundled/README.md
+/:
+  en: 1c1032f427ac1bc4
+  zh: c15e33314dd82f8a
 /gis-bundled-skills:
-  en: 9e6295379907520a
-  zh: cef869eb2428a474
+  en: 385094c0f8bd316b
+  zh: 12268335ef15de10
+/gis-bundled-skills/summary:
+  en: 3eeb632266259999
+  zh: 209f683cc15f5952
+/gis-bundled-skills/table-of-contents:
+  en: 77e9635c36fedf25
+  zh: 41f6c2abc7f30bf7
+/gis-bundled-skills/usage:
+  en: ca36757cf9d320a3
+  zh: 1bcff7d152839c65
+/gis-bundled-skills/dev-note:
+  en: b75c8458928b72b9
+  zh: eaac63c14c20b932
+/gis-bundled-skills/model-experience:
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/gis-bundled-skills/model-experience/session-context:
+  en: b25f1b45c3311735
+  zh: 402a86ccfb308b77
+/gis-bundled-skills/model-experience/session-context/what-the-model-sees:
+  en: 5de40ef30758dc40
+  zh: a3bc5f5a27f5e4d1
+/gis-bundled-skills/model-experience/session-context/token-effect:
+  en: e1d6c7e79112d0bc
+  zh: 8f9cfd6a65e5af51
+/gis-bundled-skills/model-experience/session-context/kv-cache-effect:
+  en: f163b5c3f42f654e
+  zh: 32b56be1b30b54ae
+/gis-bundled-skills/known-limitations-and-deferred-work:
+  en: 574d661376027e56
+  zh: 87c751907bece897

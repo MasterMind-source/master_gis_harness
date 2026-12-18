@@ -1,0 +1,43 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/gis/rs-classification/README.md
+/:
+  en: 5dbe306fc85e039e
+  zh: d42787cbad6554b3
+/deepseek-ai-dsh-gis-rs-classification:
+  en: 0b2dc9a7fc6925a2
+  zh: 877350368d6751fa
+/deepseek-ai-dsh-gis-rs-classification/summary:
+  en: 7bb51e04461ceeaf
+  zh: 7282585d4af2c014
+/deepseek-ai-dsh-gis-rs-classification/table-of-contents:
+  en: 2a0cb0609e80f5b5
+  zh: ec06d980b633501f
+/deepseek-ai-dsh-gis-rs-classification/usage:
+  en: 7d4d48ef3cf1de08
+  zh: 657de66e6787949f
+/deepseek-ai-dsh-gis-rs-classification/label-agreement-by-region:
+  en: 50e2e58616f19aa1
+  zh: 6c2705a0088efaa6
+/deepseek-ai-dsh-gis-rs-classification/dev-note:
+  en: b75c8458928b72b9
+  zh: eaac63c14c20b932
+/deepseek-ai-dsh-gis-rs-classification/model-experience:
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/deepseek-ai-dsh-gis-rs-classification/model-experience/declared-reference-labels:
+  en: 0a0118146b9791ea
+  zh: 0a0118146b9791ea
+/deepseek-ai-dsh-gis-rs-classification/model-experience/declared-reference-labels/what-the-model-sees:
+  en: 6a10003c38d2ddf6
+  zh: c16e2ba32e160d07
+/deepseek-ai-dsh-gis-rs-classification/model-experience/declared-reference-labels/token-effect:
+  en: 4c0529e58f751299
+  zh: 446f662ff62a26d9
+/deepseek-ai-dsh-gis-rs-classification/model-experience/declared-reference-labels/kv-cache-effect:
+  en: 2809757968c67853
+  zh: 9946f182b11101b7
+/deepseek-ai-dsh-gis-rs-classification/known-limitations-and-deferred-work:
+  en: 14666181d2463f25
+  zh: 9355c7d9df8cebf7

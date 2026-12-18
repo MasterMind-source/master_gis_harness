@@ -1,0 +1,40 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/gis/rs-app-landcover/README.md
+/:
+  en: c3148f3af210f26e
+  zh: 0353548337091a98
+/deepseek-ai-dsh-gis-rs-app-landcover:
+  en: 91ea635e1ff3fd21
+  zh: a0a4aa364eb6ba73
+/deepseek-ai-dsh-gis-rs-app-landcover/summary:
+  en: 83fb326acaa43c55
+  zh: 8076527fb4ef9de2
+/deepseek-ai-dsh-gis-rs-app-landcover/table-of-contents:
+  en: 77e9635c36fedf25
+  zh: 41f6c2abc7f30bf7
+/deepseek-ai-dsh-gis-rs-app-landcover/usage:
+  en: e003939a8345659a
+  zh: 678b7f7cc8c3153b
+/deepseek-ai-dsh-gis-rs-app-landcover/dev-note:
+  en: b75c8458928b72b9
+  zh: eaac63c14c20b932
+/deepseek-ai-dsh-gis-rs-app-landcover/model-experience:
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/deepseek-ai-dsh-gis-rs-app-landcover/model-experience/worldcover-class-harmonization:
+  en: 8bc66f5abec0d646
+  zh: 8bc66f5abec0d646
+/deepseek-ai-dsh-gis-rs-app-landcover/model-experience/worldcover-class-harmonization/what-the-model-sees:
+  en: 53e2da37d0fd5122
+  zh: e3e89e2566bad495
+/deepseek-ai-dsh-gis-rs-app-landcover/model-experience/worldcover-class-harmonization/token-effect:
+  en: 44ce71d5f23b6013
+  zh: aac6fa9443bf92cc
+/deepseek-ai-dsh-gis-rs-app-landcover/model-experience/worldcover-class-harmonization/kv-cache-effect:
+  en: ba78767e3128ffde
+  zh: b1c4030bb12e1644
+/deepseek-ai-dsh-gis-rs-app-landcover/known-limitations-and-deferred-work:
+  en: 52738e3050cc7584
+  zh: 7a6d13485b6c7e34

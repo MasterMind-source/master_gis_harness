@@ -3,20 +3,26 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/gis/map-styling/README.md
 /:
-  en: ba6996d549912c38
-  zh: 8f0ac9abe491738a
+  en: a1ce0d4eba5032bc
+  zh: 024c4e4c3fed6c28
 /deepseek-ai-dsh-gis-map-styling:
   en: 0fcb104a423eb1c4
   zh: 0eca822048e007d2
 /deepseek-ai-dsh-gis-map-styling/summary:
   en: 46c3ded37d09398b
-  zh: b168bab6df3ddc5f
+  zh: 7ca9c3094ebda04e
+/deepseek-ai-dsh-gis-map-styling/table-of-contents:
+  en: aaf977e89f66f824
+  zh: f83904a8cc53c961
 /deepseek-ai-dsh-gis-map-styling/use-this-package:
   en: 3b89cfcf1edd408a
-  zh: b8542cd5cdd32c95
+  zh: c49fd82e287aa508
 /deepseek-ai-dsh-gis-map-styling/publication:
   en: b4e1f41bd23e95f9
-  zh: 6dde451f0e76dfaf
+  zh: 15faa0bc53f3c5ef
+/deepseek-ai-dsh-gis-map-styling/dev-note:
+  en: b75c8458928b72b9
+  zh: eaac63c14c20b932
 /deepseek-ai-dsh-gis-map-styling/model-experience:
   en: 215e7ba838619b7b
   zh: a311da3843709f90
@@ -31,7 +37,7 @@
   zh: 6ed19447069f8221
 /deepseek-ai-dsh-gis-map-styling/model-experience/style-creation/kv-cache-effect:
   en: 5fffe96796c20a93
-  zh: f8021e85fa1e3842
+  zh: 099eb7dedd7d4a8a
 /deepseek-ai-dsh-gis-map-styling/known-limitations-and-deferred-work:
   en: 108c7ce383ef18e8
   zh: 7575687e7c96255d

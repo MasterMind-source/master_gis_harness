@@ -1,5 +1,7 @@
 # GIS runtime deployment
 
+English | [中文](README.zh.md)
+
 The Conda specifications and Pixi feature profiles declare local CPU environments for GIS workbench deployment. Conda and Pixi solvers must resolve these input specifications on the target platform. A separate lock is required before redistributing a resolved environment.
 
 The OCI layers use a local Fedora 43 image and a build context containing an approved RPM dependency closure, a compatible Node executable and the pinned DSH runtime. Supply the local image with `--build-arg CORE_BASE=...` if it carries a different local tag. The core layer expects Python, GDAL Python bindings, PROJ data, Bubblewrap, GNU runtime tools, QGIS and GRASS. RS and 3D CPU layers add their local Python numerical dependencies. Mount an installed Profile home under `/dsh-home` and the authorized workspace at `/workspace`. Use `--network=none` for offline builds and smoke tests.

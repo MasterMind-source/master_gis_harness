@@ -13,14 +13,23 @@ export const inject = ['tools', 'subprocess', 'sandboxPolicy']
 
 /** Required local runtime, authorized roots, and resource ceilings. */
 export interface Config {
+  /** Python executable for the configured worker. */
   python: string
+  /** Filesystem roots approved for local access. */
   trustedRoots: string[]
+  /** Prefix of the approved QGIS installation. */
   qgisPrefix: string
+  /** Required qgis version. */
   qgisVersion: string
+  /** Maximum file bytes allowed by the deployment. */
   maxFileBytes: number
+  /** Maximum zones allowed by the deployment. */
   maxZones: number
+  /** Maximum output bytes allowed by the deployment. */
   maxOutputBytes: number
+  /** Memory budget in bytes. */
   memoryBytes: number
+  /** Execution deadline in milliseconds. */
   timeoutMs: number
 }
 

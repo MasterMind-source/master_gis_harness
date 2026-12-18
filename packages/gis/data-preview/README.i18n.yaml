@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/gis/data-preview/README.md
 /:
-  en: ceaffa421830e852
-  zh: d4cd18cef4973562
+  en: d943fa2d57544005
+  zh: d7d49c6724444e26
 /deepseek-ai-dsh-gis-data-preview:
   en: f407d0f6029499a9
   zh: b3d980064f403ea9
@@ -12,17 +12,20 @@
   en: 9265135046a9a8b1
   zh: db349c0b311867bd
 /deepseek-ai-dsh-gis-data-preview/table-of-contents:
-  en: 841ecd24cdd14246
-  zh: c6a7a865cbbe2171
+  en: 8085301fabcc6539
+  zh: 18497749b7c1d225
 /deepseek-ai-dsh-gis-data-preview/configuration:
   en: b849740b40752cfa
   zh: b6ded6691fb64290
 /deepseek-ai-dsh-gis-data-preview/implementation:
   en: 9b10cc171dc223ab
-  zh: 4ec88173e8a2316f
+  zh: 853a7327db06e983
+/deepseek-ai-dsh-gis-data-preview/dev-note:
+  en: 3538a5449bc1a22e
+  zh: bcc9cb56e93c8beb
 /deepseek-ai-dsh-gis-data-preview/model-experience:
   en: 215e7ba838619b7b
-  zh: 215e7ba838619b7b
+  zh: a311da3843709f90
 /deepseek-ai-dsh-gis-data-preview/model-experience/read-only-preview:
   en: 06cec77296aaa2de
   zh: 06cec77296aaa2de
@@ -34,10 +37,7 @@
   zh: 6ebea790789fe4cd
 /deepseek-ai-dsh-gis-data-preview/model-experience/read-only-preview/kv-cache-effect:
   en: 35743768b24b3ed8
-  zh: bdacd161fc0e5e5a
+  zh: 6ce023bee51a02fe
 /deepseek-ai-dsh-gis-data-preview/known-limitations-and-deferred-work:
   en: 3dba009b80d7a437
-  zh: f65f6db77e0469fb
-/deepseek-ai-dsh-gis-data-preview/known-limitations-and-deferred-work/dev-note:
-  en: fbe1f197dbdf7d70
-  zh: 073adb62017a427d
+  zh: b3864a4410536b53

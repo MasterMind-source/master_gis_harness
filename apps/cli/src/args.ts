@@ -15,6 +15,7 @@
  * @module @deepseek-ai/dsh/args
  */
 
+import { PROFILE_TEMPLATES } from '@deepseek-ai/dsh-official-bundles'
 import { Command, CommanderError, InvalidArgumentError } from 'commander'
 
 /** Boot a named profile and hand it the invocation's inner arguments. */
@@ -207,8 +208,8 @@ export function parseDshArgs(argv: readonly string[], version: string, manageDes
   }
 
   try {
-    // The two GIS workbenches also accept the surface-first spelling.
-    const gisWorkbench = argv[2] === 'gis-core' || argv[2] === 'gis-terrain-hydro'
+    // The GIS workbenches also accept the surface-first spelling.
+    const gisWorkbench = argv[2]?.startsWith('gis-') && Object.hasOwn(PROFILE_TEMPLATES, argv[2])
     const input = first === 'web' && argv[1] === '--profile' && gisWorkbench ? argv.slice(1) : argv
     const firstInput = input[0]
     const expanded = firstInput !== undefined && !firstInput.startsWith('-') && firstInput !== 'plugin'

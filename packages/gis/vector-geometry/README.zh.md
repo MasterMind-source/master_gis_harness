@@ -1,26 +1,25 @@
 ---
-kind: package-bundle
 description: "测量、简化与修复 GeoPackage 要素；说明源文件保护、明确的 CRS/单位规则及独立读回验证。"
+kind: package-bundle
 ---
 
 # @deepseek-ai/dsh-gis-vector-geometry
 
 [English](README.md) | 中文
 
-## Summary
+## 概述
 
 测量多边形面积/周长或线长度，简化单要素几何，并将自相交修复结果写入新的 GeoPackage。每份结果包含输入/输出哈希、逐要素证据和独立 OGR 读回 QC。源文件保持不变。
 
-## Table of Contents
+## 目录
 
 - [Use this package](#use-this-package)
 - [Understand the implementation](#understand-the-implementation)
 - [Further Exploration](#further-exploration)
-- [Model Experience](#model-experience)
-- [Known Limitations and Deferred Work](#known-limitations-and-deferred-work)
-- [Dev Note](#dev-note)
-
------
+- [交互说明](#interaction-details)
+- [开发备注](#dev-note)
+- [模型体验](#model-experience)
+- [已知限制与后续工作](#known-limitations-and-deferred-work)
 
 ## Use this package
 
@@ -73,17 +72,15 @@ Host 不跟随链接，以只读方式打开源文件，检查身份/大小/时�
 
 -----
 
-## Model Experience
+<a id="interaction-details"></a>
+## 交互说明
 
 执行器从其 Node 进程环境读取收据的 task/run 身份，并仅将已定义的 `GIS_TASK_ID` 和 `GIS_TASK_RUN_ID` 身份标记显式转发给后端。缺失的收据身份仍为 `null`。
 
 三个 Tool 使用固定结构化参数及输出 schema。成功渲染为有界 JSON 收据，包含 call/Session/task/run 身份、版本、参数、哈希、QC 和最多 1,000 条逐要素行。`includePerFeature: false` 减少测量响应体积，同时保留输出字段。失败走原生错误结果，不返回成功形状的空值。不修改 system prompt、模型 provider、token 计量或 KV-cache 行为。Tool schema/结果 token 取决于启用 Tool 和返回行数。
 
-## Known Limitations and Deferred Work
-
-仅支持 Linux/Fedora x86_64；Windows 因描述符固定与资源限制尚未移植/验证而被明确拒绝。原生依赖再分发及完整传递许可/ABI 审核尚未验证；配置获准运行时时须保留系统 RPM 声明及源码义务。这是记录了外置运行时例外的有界模式 B 适配器，不是自包含可移植二进制发行。进程超时与预算不是抵御恶意代码的 OS 沙箱。最终检查后的任意同用户恶意改动仍要求可信工作区所有权。包不冻结源数据库触发器，也不执行任意 SQL。不依赖 Shapely。现有 `vector.buffer`、overlay、topology 和 spatial-join owner 不变。正式集成、完整 profile/PluginManager/HMR、测绘/科学及业务认证不在包测试的验证范围内。
-
-## Dev Note
+<a id="dev-note"></a>
+## 开发备注
 
 <details>
 <summary>验证与发行证据</summary>
@@ -102,3 +99,25 @@ Host 不跟随链接，以只读方式打开源文件，检查身份/大小/时�
 `vector.buffer` 在投影单位为米的坐标参考系中对二维点、线和面建立缓冲区。指定正数 `distance_m`，可选每象限 1 至 64 个 `segments`（别名 `quad_segs`，默认 16）。GeoPackage 保留源属性和要素 ID，设置 `dissolve` 为真时输出一个合并要素。收据提供输入和输出哈希，以及经独立 OGR 读回核验的面积与扩展范围。
 
 原生工具失败时，DSH 工具结果保留原始拒绝码。GIS 工作台据此引导修正输入，或暂停后续工作并等待复核。
+
+<a id="model-experience"></a>
+## 模型体验
+
+### 会话上下文
+
+#### 模型可见内容
+
+获准后，当前步骤可见 `vector.buffer`、`vector.geometry.measure`、`vector.geometry.repair`、`vector.geometry.simplify` 的工具定义。
+
+#### 令牌影响
+
+工具定义和返回结果占用请求令牌。
+
+#### KV 缓存影响
+
+工具集合变化可能使前缀缓存失效。
+
+<a id="known-limitations-and-deferred-work"></a>
+## 已知限制与后续工作
+
+- 仅支持 Linux/Fedora x86_64；Windows 因描述符固定与资源限制尚未移植/验证而被明确拒绝。原生依赖再分发及完整传递许可/ABI 审核尚未验证；配置获准运行时时须保留系统 RPM 声明及源码义务。这是记录了外置运行时例外的有界模式 B 适配器，不是自包含可移植二进制发行。进程超时与预算不是抵御恶意代码的 OS 沙箱。最终检查后的任意同用户恶意改动仍要求可信工作区所有权。包不冻结源数据库触发器，也不执行任意 SQL。不依赖 Shapely。现有 `vector.buffer`、overlay、topology 和 spatial-join owner 不变。正式集成、完整 profile/PluginManager/HMR、测绘/科学及业务认证不在包测试的验证范围内。

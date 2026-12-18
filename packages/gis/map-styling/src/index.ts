@@ -59,7 +59,7 @@ function fail(code: string, message: string): never {
 
 function canonicalStyle({ schemaVersion = 1, classCodes, upperBounds, classes, noData }: InferArgs<typeof parameters>) {
   const thematic = schemaVersion === 2
-  if (!thematic && (schemaVersion !== 1 || classCodes !== undefined)) fail('VERSION', 'Use v2 for class codes')
+  if (!thematic && (!Object.is(schemaVersion, 1) || classCodes !== undefined)) fail('VERSION', 'Use v2 for class codes')
   let previous = -Infinity
   if (upperBounds.length < 1 || upperBounds.length > (thematic ? 7 : 3) || classes.length !== upperBounds.length + 1) {
     fail('BOUNDS', 'Use 2–4 classes in v1 or 2–8 in v2 with one fewer threshold')
@@ -145,7 +145,7 @@ export function apply(ctx: Context, config: Config): void {
       async execute(args, exec) {
         const session = exec.agent?.session
         const cwd = session?.header.cwd
-        if (!session || !cwd || session.id !== exec.agent?.id) fail('WORKSPACE', 'An authenticated Session workspace is required')
+        if (!session || !cwd || session.id !== exec.agent.id) fail('WORKSPACE', 'An authenticated Session workspace is required')
         const policy = ctx.sandboxPolicy.resolve({ session })
         if (policy.mode === 'read-only' || policy.workspaceRoot !== cwd
           || !isAbsolute(cwd) || resolve(cwd) !== cwd || !roots.some(root => cwd === root || cwd.startsWith(root + sep))) {

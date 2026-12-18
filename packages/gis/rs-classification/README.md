@@ -1,9 +1,27 @@
 ---
 description: "Prepare reference-label GeoTIFFs from approved categorical rasters and declared class mappings."
-kind: "package-reference"
+kind: package-bundle
 ---
 
 # @deepseek-ai/dsh-gis-rs-classification
+
+English | [中文](README.zh.md)
+
+## Summary
+
+Prepare reference-label GeoTIFFs from approved categorical rasters and declared class mappings.
+
+## Table of Contents
+
+- [Usage](#usage)
+- [Label agreement by region](#label-agreement-by-region)
+- [Dev Note](#dev-note)
+- [Model Experience](#model-experience)
+- [Known Limitations and Deferred Work](#known-limitations-and-deferred-work)
+
+## Usage
+
+The following reference includes deployment and verification details.
 
 Enable the optional Linux x64 bundle in a writable Session workspace. Each operator-approved asset binds a categorical GeoTIFF and a matching JSON declaration by relative `assets/` path and SHA-256.
 
@@ -23,6 +41,9 @@ Call `raster.classification.agreement` with `caseRef` and a new `outputDir` unde
 
 The matrices use reference rows and candidate columns. A pair containing NoData or an internal-mask exclusion contributes to `excludedNoData`. Among remaining pairs a 255 value contributes to `excludedUnknown`. Ratios use only paired classified pixels, with null for a zero denominator. `agreement.json` contains overall and per-window matrices and row and column class agreement. `receipt.json` binds the approved declarations and outputs. The evidence describes pixel label agreement within the specified windows. Training independence and scientific validity remain unverified.
 
+## Dev Note
+
+None.
 
 ## Model Experience
 
@@ -42,4 +63,4 @@ Tool summaries append to Session history. The worker processes local files witho
 
 ## Known Limitations and Deferred Work
 
-Reference preparation supports `DECLARED_GEOTIFF_REFERENCE`. Historical ENVI and legacy source modes require separate compatibility work. Agreement reports describe the declared raster pairs and windows. Model training, independent spatial validation, accuracy estimates, and change attribution require separate evidence.
+- Reference preparation supports `DECLARED_GEOTIFF_REFERENCE`. Historical ENVI and legacy source modes require separate compatibility work. Agreement reports describe the declared raster pairs and windows. Model training, independent spatial validation, accuracy estimates, and change attribution require separate evidence.

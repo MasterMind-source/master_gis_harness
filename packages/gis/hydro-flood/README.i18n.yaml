@@ -1,0 +1,40 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/gis/hydro-flood/README.md
+/:
+  en: f0da708111433163
+  zh: fb73b835a27c3820
+/gis-hydro-flood:
+  en: 2fbb2e8236092537
+  zh: 1a377516b77269cf
+/gis-hydro-flood/summary:
+  en: 68cb9d3f0724e1d1
+  zh: 311388a0b8ddc772
+/gis-hydro-flood/table-of-contents:
+  en: 77e9635c36fedf25
+  zh: 41f6c2abc7f30bf7
+/gis-hydro-flood/usage:
+  en: a69bbd1aa10f3ba7
+  zh: bf793d71df5248d4
+/gis-hydro-flood/dev-note:
+  en: b75c8458928b72b9
+  zh: eaac63c14c20b932
+/gis-hydro-flood/model-experience:
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/gis-hydro-flood/model-experience/session-context:
+  en: b25f1b45c3311735
+  zh: 402a86ccfb308b77
+/gis-hydro-flood/model-experience/session-context/what-the-model-sees:
+  en: c1d5bf6c8dda3276
+  zh: 98db844bcb4520b1
+/gis-hydro-flood/model-experience/session-context/token-effect:
+  en: 1d07ddcc9a2667eb
+  zh: ed47dac75f584da3
+/gis-hydro-flood/model-experience/session-context/kv-cache-effect:
+  en: 2b0a25982b5494ea
+  zh: 09fb09edd2c084e8
+/gis-hydro-flood/known-limitations-and-deferred-work:
+  en: 574d661376027e56
+  zh: 87c751907bece897

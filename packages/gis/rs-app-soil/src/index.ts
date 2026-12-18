@@ -100,7 +100,7 @@ const declarationSpec = z.strictObject({
   layers: z.array(raster.extend({
     depth: z.enum(['0-5', '5-15', '15-30']), source: z.url().max(400).refine(value => /^(https:\/\/|urn:)/u.test(value)),
   })).length(profile.layers.length).refine(distinct),
-}).refine(value => value.layers.every((layer, index) => layer.depth === profile.layers[index]!.depth
+}).refine(value => value.layers.every((layer, index) => layer.depth === (profile.layers[index] ?? fail('OUTPUT_QC_FAILED')).depth
   && layer.path.endsWith('/soc_' + layer.depth + 'cm_mean/' + value.tile + '.tif')))
 
 const workerErrors = ['BACKEND_UNAVAILABLE', 'BACKEND_FAILED', 'INVALID_RASTER', 'GRID_INVALID', 'GRID_MISMATCH',
@@ -129,7 +129,8 @@ async function stat(path: string) {
   }
 }
 
-async function snapshot(root: string, approved: { path: string, sha256: string }, budget: number, destination: string, signal: AbortSignal) {
+async function snapshot(root: string, approved: { path: string; sha256: string }, budget: number, destination: string,
+  signal: AbortSignal) {
   signal.throwIfAborted()
   const path = join(root, approved.path)
   const entry = await stat(path)
@@ -138,7 +139,7 @@ async function snapshot(root: string, approved: { path: string, sha256: string }
   const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
     .catch(() => fail('PATH_DENIED'))
   try {
-    if (await real('/proc/self/fd/' + file.fd) !== path || !sameInput(entry, await file.stat({ bigint: true }))) {
+    if (await real('/proc/self/fd/' + String(file.fd)) !== path || !sameInput(entry, await file.stat({ bigint: true }))) {
       return fail('INPUT_CHANGED')
     }
     const output = await open(destination, 'wx', 0o400)
@@ -229,7 +230,7 @@ class Runner {
   }
 
   private async remove(path: string) {
-    await rm(path, { recursive: true, force: true }).catch(() => this.ctx.logger.warn('Could not clear private soil staging'))
+    await rm(path, { recursive: true, force: true }).catch(() => { this.ctx.logger.warn('Could not clear private soil staging') })
   }
 
   async preflight() {
@@ -262,7 +263,7 @@ class Runner {
   private async extract(request: Request, exec: ToolRunContext, backend: { build: string }) {
     const root = this.config.workspaceRoot
     const session = exec.agent?.session
-    if (!session || exec.agent?.id !== session.id || session.header.cwd !== root) return fail('PATH_DENIED')
+    if (!session || exec.agent.id !== session.id || session.header.cwd !== root) return fail('PATH_DENIED')
     const authorize = () => {
       const policy = this.ctx.sandboxPolicy.resolve({ session })
       if (this.ctx.sessions.get(session.id) !== session || policy.workspaceRoot !== root || policy.mode === 'read-only') fail('PATH_DENIED')
@@ -287,9 +288,9 @@ class Runner {
       const { layers, property, product, tile, grid, attribution, inputUnit, statistic } = declaration
       const sources = [{ ...declarationInput, role: 'declaration' }]
       for (const [index, layer] of layers.entries()) {
-        const approved = approvedInput.layers[index]!
+        const approved = (approvedInput.layers[index] ?? fail('OUTPUT_QC_FAILED'))
         if (layer.path !== approved.path || layer.sha256 !== approved.sha256) return fail('DECLARATION_INVALID')
-        const source = await snapshot(root, approved, limits.maxInputBytes, join(inputDir, 'layer-' + index + '.tif'), signal)
+        const source = await snapshot(root, approved, limits.maxInputBytes, join(inputDir, 'layer-' + String(index) + '.tif'), signal)
         sources.push({ ...source, role: 'soc-' + layer.depth + 'cm' })
       }
       const { column, row, width, height } = request
@@ -385,7 +386,7 @@ class Runner {
     products: Record<string, Buffer>, signal: AbortSignal, verify: () => Promise<void>) {
     const root = await open(parent, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW)
       .catch(() => fail('PATH_DENIED'))
-    const held = '/proc/' + process.pid + '/fd/' + root.fd
+    const held = '/proc/' + String(process.pid) + '/fd/' + String(root.fd)
     let stage: string | undefined
     try {
       if (!sameIdentity(await root.stat({ bigint: true }), approved) || await real(held) !== parent) return fail('PATH_DENIED')

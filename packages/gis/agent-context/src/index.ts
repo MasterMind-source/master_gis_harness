@@ -18,8 +18,11 @@ declare module '@deepseek-ai/cordis' {
 
 /** Deployment ceilings for the scoped filesystem projection. */
 export interface Config {
+  /** Maximum references allowed by the deployment. */
   readonly maxReferences: number
+  /** Maximum bytes allowed by the deployment. */
   readonly maxBytes: number
+  /** Execution deadline in milliseconds. */
   readonly timeoutMs: number
 }
 
@@ -131,7 +134,7 @@ export default class GisAgentContext extends Service {
    */
   constructor(ctx: Context, private readonly config: Config) {
     super(ctx, 'gisAgentContext')
-    ctx.effect(() => () => this.ended.abort(), 'cancel GIS context selection on disposal')
+    ctx.effect(() => () => { this.ended.abort() }, 'cancel GIS context selection on disposal')
   }
 
   /**

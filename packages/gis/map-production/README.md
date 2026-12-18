@@ -1,6 +1,6 @@
 ---
 description: "Render local GeoTIFFs as fixed maps or multilingual thematic PNGs with an optional QA mask."
-kind: "package-bundle"
+kind: package-bundle
 ---
 
 # @deepseek-ai/dsh-gis-map-production
@@ -10,6 +10,14 @@ English | [中文](README.zh.md)
 ## Summary
 
 Enable the bundled entry to export a single-band GeoTIFF and a local JSON style as a PNG. Choose the fixed layout for v1 styles or a metric paper size for v2. The tool verifies the image and records SHA-256 hashes of each input and the published file.
+
+## Table of Contents
+
+- [Use this package](#use-this-package)
+- [Publication and recovery](#publication-and-recovery)
+- [Dev Note](#dev-note)
+- [Model Experience](#model-experience)
+- [Known Limitations and Deferred Work](#known-limitations-and-deferred-work)
 
 ## Use this package
 
@@ -34,6 +42,10 @@ Use a north-up, unrotated raster with at most eight million pixels. NoData is tr
 ## Publication and recovery
 
 The worker snapshots inputs, checks the decoded PNG dimensions and rechecks source identities. Both PNG and serialized receipt must separately fit `maxOutputBytes` (up to 16 MiB) before exclusive publication. `OUTPUT_SIZE`, `MISSING_GLYPH` and `LAYOUT` leave the destination untouched. Reduce dpi, install a covering font such as Noto Sans CJK SC, or shorten labels. After cancellation or a worker failure inspect the destination before retrying with a new name.
+
+## Dev Note
+
+None.
 
 ## Model Experience
 

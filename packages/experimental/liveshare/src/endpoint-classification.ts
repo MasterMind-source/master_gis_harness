@@ -162,8 +162,6 @@ export const VIEWER_ENDPOINT_CLASSES = {
   'productAnalytics/watchPolicy': 'owner-only', // owner product analytics
   'pluginRegistryProbe/fastest': 'owner-only', // owner plugin registry probe
   'sessionReferenceResolver/candidates': 'owner-only', // owner composer reference resolution
-  'officeToPdf/generation': 'owner-only', // owner document export
-  'officeToPdf/render': 'owner-only', // owner document export
   'speech/cancelPreparation': 'owner-only', // owner voice input
   'speech/catalog': 'owner-only', // owner voice input
   'speech/configure': 'owner-only', // owner voice input
@@ -174,15 +172,6 @@ export const VIEWER_ENDPOINT_CLASSES = {
   'claudeCodeMods/watchBand': 'owner-only', // owner Claude Code mods UI
   'cotTranslation/limits': 'owner-only', // owner chain-of-thought translation UI
   'cotTranslation/translate': 'owner-only', // owner chain-of-thought translation UI
-  'cuaAccess/applicationIcons': 'owner-only', // owner computer-use permissions
-  'cuaAccess/applications': 'owner-only', // owner computer-use permissions
-  'cuaAccess/enablePersistentPtc': 'owner-only', // owner computer-use permissions
-  'cuaAccess/openSettings': 'owner-only', // owner computer-use permissions
-  'cuaAccess/ptcConfiguration': 'owner-only', // owner computer-use permissions
-  'cuaAccess/requestPermission': 'owner-only', // owner computer-use permissions
-  'cuaAccess/retryApproval': 'owner-only', // owner computer-use permissions
-  'cuaAccess/revoke': 'owner-only', // owner computer-use permissions
-  'cuaAccess/systemStatus': 'owner-only', // owner computer-use permissions
   'dynamicCordisRunner/getClientCode': 'owner-only', // owner dynamic plugin runner
   'dynamicCordisRunner/inventory': 'owner-only', // owner dynamic plugin runner
   'dynamicCordisRunner/invoke': 'owner-only', // owner dynamic plugin runner

@@ -91,7 +91,7 @@ async function snapshot(root: string, approved: z.infer<typeof approval>, signal
   const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
     .catch(() => fail('PATH_DENIED'))
   try {
-    if (await real('/proc/self/fd/' + handle.fd) !== path || !sameInput(await handle.stat({ bigint: true }), before)) {
+    if (await real('/proc/self/fd/' + String(handle.fd)) !== path || !sameInput(await handle.stat({ bigint: true }), before)) {
       return fail('INPUT_CHANGED')
     }
     const bytes = Buffer.alloc(Number(before.size) + 1)
@@ -116,7 +116,7 @@ async function publish(ctx: Context, parent: string, filename: string, bytes: Bu
   if (!before?.isDirectory() || await real(parent) !== parent) return fail('PATH_DENIED')
   const directory = await open(parent, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW)
     .catch(() => fail('PATH_DENIED'))
-  const held = '/proc/self/fd/' + directory.fd
+  const held = '/proc/self/fd/' + String(directory.fd)
   let staging: string | undefined
   try {
     if (!sameIdentity(before, await directory.stat({ bigint: true })) || await real(held) !== parent) return fail('PATH_DENIED')
@@ -136,15 +136,15 @@ async function publish(ctx: Context, parent: string, filename: string, bytes: Bu
     }
     if (await real(held) !== parent) return fail('OUTCOME_UNKNOWN')
   } finally {
-    if (staging) await rm(staging, { recursive: true, force: true }).catch(() => ctx.logger.warn('Could not clear private Landsat receipt staging'))
-    await directory.close().catch(() => ctx.logger.warn('Could not close the Landsat receipt directory descriptor'))
+    if (staging) await rm(staging, { recursive: true, force: true }).catch(() => { ctx.logger.warn('Could not clear private Landsat receipt staging') })
+    await directory.close().catch(() => { ctx.logger.warn('Could not close the Landsat receipt directory descriptor') })
   }
 }
 
 async function inspect(ctx: Context, config: Config, datasetRef: string, outputName: string, exec: ToolRunContext, lifetime: AbortSignal) {
   const root = config.workspaceRoot
   const session = exec.agent?.session
-  if (!session || exec.agent?.id !== session.id || session.header.cwd !== root) return fail('PATH_DENIED')
+  if (!session || exec.agent.id !== session.id || session.header.cwd !== root) return fail('PATH_DENIED')
   const authorize = () => {
     const policy = ctx.sandboxPolicy.resolve({ session })
     if (ctx.sessions.get(session.id) !== session || policy.workspaceRoot !== root || policy.mode === 'read-only') fail('PATH_DENIED')
@@ -184,7 +184,8 @@ async function inspect(ctx: Context, config: Config, datasetRef: string, outputN
       input_sha256: approved.sha256,
       product_id: metadata.product_id, level: metadata.level, platform: metadata.platform, sensor: metadata.sensor,
       acquired_utc: metadata.acquired_utc, processing_software: metadata.processing_software,
-      grid: { epsg: metadata.grid.epsg, width: metadata.grid.width, height: metadata.grid.height, pixel_size_m: metadata.grid.pixel_size_m },
+      grid: { epsg: metadata.grid.epsg, width: metadata.grid.width, height: metadata.grid.height,
+        pixel_size_m: metadata.grid.pixel_size_m },
       reflectance_bands: metadata.reflectance.map(({ band, role, scale, offset }) => ({ band, role, scale, offset })),
       surface_temperature: metadata.temperature === null ? 'ABSENT_IN_PRODUCT' : 'DECLARED_IN_METADATA',
       cloud_cover_percent: metadata.quality.cloud_cover_percent,

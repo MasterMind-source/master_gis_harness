@@ -1,23 +1,5 @@
 {
   "version": "1.0.0",
-  "overrides": [
-    {
-      "id": "preset-standard",
-      "disabled": true
-    },
-    {
-      "id": "preset-minimal",
-      "disabled": true
-    },
-    {
-      "id": "preset-ptc",
-      "disabled": true
-    },
-    {
-      "id": "preset-cordis",
-      "disabled": true
-    }
-  ],
   "rows": {
     "gis-workbench-policy": {
       "id": "gis-workbench-policy",

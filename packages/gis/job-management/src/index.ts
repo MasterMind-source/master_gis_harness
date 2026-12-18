@@ -9,13 +9,24 @@ import type { JobId, JobStatus, JobView } from '@deepseek-ai/dsh-jobs'
 /** Optional producer-owned facts explicitly linked to a native JobId. */
 export interface JobViewMetadata {
   /** Resource limits and whether the producer enforces them. */
-  budget?: { cpuSeconds?: number; memoryBytes?: number; diskBytes?: number; wallTimeMs?: number; source: 'enforced' | 'advisory' }
+  budget?: {
+    /** CPU time budget in seconds. */
+    cpuSeconds?: number
+    /** Memory budget in bytes. */
+    memoryBytes?: number
+    /** Disk space budget in bytes. */
+    diskBytes?: number
+    /** Elapsed time budget in milliseconds. */
+    wallTimeMs?: number
+    /** Origin recorded for this registration. */
+    source: 'enforced' | 'advisory' }
   /** Producer-linked result references, never inferred from output text. */
   resultRefs?: readonly string[]
 }
 
 /** Deployment adapter for explicitly linked producer metadata. */
 export interface Config {
+  /** Execution budget and engine details shown for jobs. */
   jobViewMetadata?: (session: SessionId, jobId: JobId) => JobViewMetadata | undefined
 }
 /** Optional metadata adapter; no default linkage is inferred. */
@@ -80,7 +91,7 @@ export class GisJobView extends Service implements GisJobViewService {
   constructor(ctx: Context, config: Config) {
     super(ctx, 'gis.job_view')
     this.metadata = config.jobViewMetadata
-    ctx.jobs.events.subscribe({ owners: 'all' }, event => {
+    ctx.jobs.events.subscribe({ owners: 'all' }, (event) => {
       this.revision += 1
       if (event.type === 'stopping' && !this.stoppingObservedAt.has(event.job.id)) {
         this.stoppingObservedAt.set(event.job.id, Date.now())
@@ -134,7 +145,8 @@ export class GisJobView extends Service implements GisJobViewService {
       ...(job.detail !== undefined
         ? { detail: job.detail.slice(0, MAX_DETAIL) }
         : job.progress !== undefined ? { detail: job.progress.slice(0, MAX_DETAIL) } : {}),
-      cancel: { allowed: live, ...(requestedAt !== undefined ? { requestedAt } : {}), ...(confirmedAt !== undefined ? { confirmedAt } : {}) },
+      cancel: { allowed: live, ...(requestedAt !== undefined ? { requestedAt } : {}), ...(confirmedAt !== undefined
+        ? { confirmedAt } : {}) },
       settlement: 'known',
       ...(meta?.budget !== undefined ? { budget: { ...meta.budget } } : {}),
       ...(meta?.resultRefs !== undefined ? { resultRefs: meta.resultRefs.slice(0, 32).map(ref => ref.slice(0, 1024)) } : {}),

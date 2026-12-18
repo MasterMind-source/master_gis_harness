@@ -1,14 +1,30 @@
 ---
 description: "校验本地三维瓦片引用与笛卡尔坐标包围盒。"
-kind: "package-reference"
+kind: package-bundle
 ---
 
 # 本地三维瓦片资源闭包与包围盒
 
 [English](README.md) | 中文
 
+## 概述
+
+校验本地三维瓦片引用与笛卡尔坐标包围盒。
+
+## 目录
+
+- [用法](#usage)
+- [部署与调用](#deploy-and-invoke)
+- [开发备注](#dev-note)
+- [模型体验](#model-experience)
+- [已知限制与后续工作](#known-limitations-and-deferred-work)
+
+<a id="usage"></a>
+## 用法
+
 `gis-3d-tiles@0.1.0` 注册 `three_d.tiles.validate`。仅校验显式 3D Tiles 1.1 树的已批 GLB 引用、解码后的三角形位置与子盒包含关系。无其他 GIS 插件依赖。
 
+<a id="deploy-and-invoke"></a>
 ## 部署与调用
 
 使用 DSH 0.2.2-rc.1 的 Session、工具、沙箱策略及本地子进程服务。在 Fedora 43 x86-64 上用 CPython 3.14、Bubblewrap 和 GNU coreutils 离线运行。
@@ -27,6 +43,12 @@ kind: "package-reference"
 
 清单与各 GLB 的 JSON 分别限 256 KiB。单个 GLB 限 8 MiB。位置记录与三角形累计各限 20 万。POSITION 极值须与变换前解码的单精度值相符。几何误差逐级不增且叶节点为零。闭包仅限批准清单，不枚举工作区其他文件。
 
+<a id="dev-note"></a>
+## 开发备注
+
+无。
+
+<a id="model-experience"></a>
 ## 模型体验
 
 ### 本地瓦片校验
@@ -43,6 +65,7 @@ kind: "package-reference"
 
 启用后增加一项工具声明，每次调用写入一份有限摘要。
 
+<a id="known-limitations-and-deferred-work"></a>
 ## 已知限制与后续工作
 
-不覆盖完整规范一致性、源模型等价性、测量精度、有向盒、大地坐标、归档、外部或隐式瓦片树、纹理及元数据扩展、生成、LOD 构建、渲染或网络发布。
+- 不覆盖完整规范一致性、源模型等价性、测量精度、有向盒、大地坐标、归档、外部或隐式瓦片树、纹理及元数据扩展、生成、LOD 构建、渲染或网络发布。

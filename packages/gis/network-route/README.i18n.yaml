@@ -3,14 +3,26 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/gis/network-route/README.md
 /:
-  en: 97aab3f7bf9b190b
-  zh: 0e2cbf3e159edde6
+  en: 5031d17fe1e500f1
+  zh: 2f031470826c434a
 /deepseek-ai-dsh-gis-network-route:
-  en: 4bb0d4028a1b47b1
-  zh: f23660060ec23434
+  en: 7c4ca93e9e12b843
+  zh: 62f4e13a0e02a7e2
+/deepseek-ai-dsh-gis-network-route/summary:
+  en: a9c10e0cd4f7af44
+  zh: 13c7e48a1ca2b612
+/deepseek-ai-dsh-gis-network-route/table-of-contents:
+  en: 9a05f7d386de118f
+  zh: e7ef0bc28997cd62
+/deepseek-ai-dsh-gis-network-route/usage:
+  en: 01c5ab29793b490a
+  zh: 53429d2e8862ae86
 /deepseek-ai-dsh-gis-network-route/deployment-and-contract:
   en: de99425b1558c813
-  zh: 053618e3192c47e3
+  zh: 1d74efa2bd466a75
+/deepseek-ai-dsh-gis-network-route/dev-note:
+  en: b75c8458928b72b9
+  zh: eaac63c14c20b932
 /deepseek-ai-dsh-gis-network-route/model-experience:
   en: 215e7ba838619b7b
   zh: a311da3843709f90
@@ -18,14 +30,14 @@
   en: 2c64dcee1fe86115
   zh: 944c6e8b3a793ea8
 /deepseek-ai-dsh-gis-network-route/model-experience/route-summary/what-the-model-sees:
-  en: 8d3a40efebce53f0
+  en: 35b8f9335add1d92
   zh: cce16749509c51fa
 /deepseek-ai-dsh-gis-network-route/model-experience/route-summary/token-effect:
   en: 69571d13dad2d956
   zh: 89fc10535916ad4c
 /deepseek-ai-dsh-gis-network-route/model-experience/route-summary/kv-cache-effect:
-  en: accd0089bef72f25
-  zh: 5547ad11ea231579
+  en: bb0a04b37b39deb7
+  zh: d8e22d58a8d268e0
 /deepseek-ai-dsh-gis-network-route/known-limitations-and-deferred-work:
-  en: 5f0f60432b227c00
-  zh: 058d5bf62def00b1
+  en: b8a794d23f505f71
+  zh: 67a1538c32d5429d

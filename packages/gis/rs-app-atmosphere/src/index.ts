@@ -99,9 +99,9 @@ function sourceUrl(site: string, start: string, end: string) {
   const [year, month, day] = start.split('-')
   const [year2, month2, day2] = end.split('-')
   return 'https://aeronet.gsfc.nasa.gov/cgi-bin/print_web_data_v3?' + new URLSearchParams({
-    site, year: year!, month: String(Number(month)), day: String(Number(day)),
-    year2: year2!, month2: String(Number(month2)), day2: String(Number(day2)), AOD20: '1', AVG: '10', if_no_html: '1',
-  })
+    site, year: (year ?? fail('OUTPUT_QC_FAILED')), month: String(Number(month)), day: String(Number(day)),
+    year2: (year2 ?? fail('OUTPUT_QC_FAILED')), month2: String(Number(month2)), day2: String(Number(day2)), AOD20: '1', AVG: '10', if_no_html: '1',
+  }).toString()
 }
 
 async function stat(path: string) {
@@ -120,7 +120,7 @@ async function snapshot(path: string, expectedHash: string, target: string, sign
   const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
     .catch(() => fail('PATH_DENIED'))
   try {
-    if (await real('/proc/self/fd/' + file.fd) !== path || !sameFile(entry, await file.stat({ bigint: true }))) {
+    if (await real('/proc/self/fd/' + String(file.fd)) !== path || !sameFile(entry, await file.stat({ bigint: true }))) {
       return fail('INPUT_CHANGED')
     }
     const bytes = Buffer.alloc(Number(entry.size))
@@ -190,7 +190,7 @@ class Runner {
   }
 
   private async remove(path: string) {
-    await rm(path, { recursive: true, force: true }).catch(() => this.ctx.logger.warn('Could not clear AERONET staging'))
+    await rm(path, { recursive: true, force: true }).catch(() => { this.ctx.logger.warn('Could not clear AERONET staging') })
   }
 
   async preflight() {
@@ -223,7 +223,7 @@ class Runner {
   private async summarize(request: Request, exec: ToolRunContext, backend: Backend) {
     const root = this.config.workspaceRoot
     const session = exec.agent?.session
-    if (!session || exec.agent?.id !== session.id || session.header.cwd !== root) return fail('PATH_DENIED')
+    if (!session || exec.agent.id !== session.id || session.header.cwd !== root) return fail('PATH_DENIED')
     const authorize = () => {
       const policy = this.ctx.sandboxPolicy.resolve({ session })
       if (this.ctx.sessions.get(session.id) !== session || policy.workspaceRoot !== root || policy.mode === 'read-only') fail('PATH_DENIED')
@@ -308,7 +308,7 @@ class Runner {
     signal: AbortSignal, verify: () => Promise<void>) {
     const root = await open(parent, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW)
       .catch(() => fail('PATH_DENIED'))
-    const held = '/proc/' + process.pid + '/fd/' + root.fd
+    const held = '/proc/' + String(process.pid) + '/fd/' + String(root.fd)
     let stage: string | undefined
     try {
       if (!sameInode(await root.stat({ bigint: true }), approved) || await real(held) !== parent) return fail('PATH_DENIED')

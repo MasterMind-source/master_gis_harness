@@ -1,0 +1,46 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/gis/raster-io/README.md
+/:
+  en: ea47a96b110bcae3
+  zh: cfa699e6a4a53365
+/deepseek-ai-dsh-gis-raster-io:
+  en: 8a095ad37628812f
+  zh: 2f453dbd3c0f7421
+/deepseek-ai-dsh-gis-raster-io/summary:
+  en: f31faa423b8d1fa3
+  zh: 2629b05d3cdd65d4
+/deepseek-ai-dsh-gis-raster-io/table-of-contents:
+  en: 0606880c347606ed
+  zh: 3408777a36e6f3d0
+/deepseek-ai-dsh-gis-raster-io/use-this-package:
+  en: ca73bf41e87b3e02
+  zh: 8e42fdec7ffb428a
+/deepseek-ai-dsh-gis-raster-io/understand-the-implementation:
+  en: 7648981783acd549
+  zh: 553b156774b1f496
+/deepseek-ai-dsh-gis-raster-io/interaction-details:
+  en: a34c7f90cf58d07a
+  zh: 018540c4ac6eb87d
+/deepseek-ai-dsh-gis-raster-io/dev-note:
+  en: b75c8458928b72b9
+  zh: eaac63c14c20b932
+/deepseek-ai-dsh-gis-raster-io/model-experience:
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/deepseek-ai-dsh-gis-raster-io/model-experience/session-context:
+  en: b25f1b45c3311735
+  zh: 402a86ccfb308b77
+/deepseek-ai-dsh-gis-raster-io/model-experience/session-context/what-the-model-sees:
+  en: 097a822e335a7bec
+  zh: a2f3d6c40fbef2dc
+/deepseek-ai-dsh-gis-raster-io/model-experience/session-context/token-effect:
+  en: 1d07ddcc9a2667eb
+  zh: ed47dac75f584da3
+/deepseek-ai-dsh-gis-raster-io/model-experience/session-context/kv-cache-effect:
+  en: 2b0a25982b5494ea
+  zh: 09fb09edd2c084e8
+/deepseek-ai-dsh-gis-raster-io/known-limitations-and-deferred-work:
+  en: 7878a0f441f99226
+  zh: d724c22a96d60e65

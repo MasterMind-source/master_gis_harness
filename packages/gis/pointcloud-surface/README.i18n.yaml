@@ -1,0 +1,40 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/gis/pointcloud-surface/README.md
+/:
+  en: 9f022925dd710be2
+  zh: 411ad2e8c18ad856
+/deepseek-ai-dsh-gis-pointcloud-surface:
+  en: 50e669b48efd22c1
+  zh: 43ff1234ff570c1a
+/deepseek-ai-dsh-gis-pointcloud-surface/summary:
+  en: 03b5502bfee459f8
+  zh: 892271fc554a6692
+/deepseek-ai-dsh-gis-pointcloud-surface/table-of-contents:
+  en: 77e9635c36fedf25
+  zh: 41f6c2abc7f30bf7
+/deepseek-ai-dsh-gis-pointcloud-surface/usage:
+  en: 151a479db148a399
+  zh: f18039ae0bebd8cb
+/deepseek-ai-dsh-gis-pointcloud-surface/dev-note:
+  en: b75c8458928b72b9
+  zh: eaac63c14c20b932
+/deepseek-ai-dsh-gis-pointcloud-surface/model-experience:
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/deepseek-ai-dsh-gis-pointcloud-surface/model-experience/session-context:
+  en: b25f1b45c3311735
+  zh: 402a86ccfb308b77
+/deepseek-ai-dsh-gis-pointcloud-surface/model-experience/session-context/what-the-model-sees:
+  en: 2ef091806729c0f6
+  zh: 25ffb510c4e72829
+/deepseek-ai-dsh-gis-pointcloud-surface/model-experience/session-context/token-effect:
+  en: 1d07ddcc9a2667eb
+  zh: ed47dac75f584da3
+/deepseek-ai-dsh-gis-pointcloud-surface/model-experience/session-context/kv-cache-effect:
+  en: 2b0a25982b5494ea
+  zh: 09fb09edd2c084e8
+/deepseek-ai-dsh-gis-pointcloud-surface/known-limitations-and-deferred-work:
+  en: 574d661376027e56
+  zh: 87c751907bece897

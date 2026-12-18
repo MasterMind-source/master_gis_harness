@@ -38,8 +38,8 @@ const messages={
   BUSY:'Wait for the active cube operation to finish.',
 } as const
 type Code=keyof typeof messages
-function fail(code:Code):never { throw Object.assign(new Error(`${code}: ${messages[code]}`),{code}) }
-const probeReply=z.strictObject({status:z.literal('ready'),lock_sha256:z.string().regex(/^[a-f0-9]{64}$/u)})
+function fail(code:Code):never { throw Object.assign(new Error(`${code}: ${messages[code]}`),{ code }) }
+const probeReply=z.strictObject({ status:z.literal('ready'),lock_sha256:z.string().regex(/^[a-f0-9]{64}$/u) })
 
 function inside(parent:string,path:string):boolean {
   const suffix=relative(parent,path)
@@ -49,7 +49,7 @@ function sameFile(a:BigIntStats,b:BigIntStats):boolean {
   return a.dev===b.dev && a.ino===b.ino && a.size===b.size && a.mtimeNs===b.mtimeNs && a.ctimeNs===b.ctimeNs
 }
 async function maybeStat(path:string):Promise<BigIntStats|undefined> {
-  try { return await lstat(path,{bigint:true}) }
+  try { return await lstat(path,{ bigint:true }) }
   catch(error) {
     if (error instanceof Error && 'code' in error && error.code==='ENOENT') return undefined
     throw error
@@ -68,7 +68,7 @@ async function readPinned(path:string,cap:number,signal:AbortSignal,identity?:Bi
   const handle=await open(path,constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_NONBLOCK)
   try {
     if (await realpath(`/proc/self/fd/${handle.fd}`)!==path) fail('UNAUTHORIZED_DATASET')
-    const before=await handle.stat({bigint:true})
+    const before=await handle.stat({ bigint:true })
     if (!before.isFile() || before.size<1n) fail('INVALID_SCHEMA')
     if (identity && !sameFile(identity,before)) fail('INPUT_CHANGED')
     if (before.size>cap) fail('BUDGET_EXCEEDED')
@@ -76,11 +76,11 @@ async function readPinned(path:string,cap:number,signal:AbortSignal,identity?:Bi
     let offset=0
     while (offset<data.length) {
       signal.throwIfAborted()
-      const {bytesRead}=await handle.read(data,offset,Math.min(262_144,data.length-offset),offset)
+      const { bytesRead }=await handle.read(data,offset,Math.min(262_144,data.length-offset),offset)
       if (!bytesRead) fail('INPUT_CHANGED')
       offset+=bytesRead
     }
-    if (!sameFile(before,await handle.stat({bigint:true}))) fail('INPUT_CHANGED')
+    if (!sameFile(before,await handle.stat({ bigint:true }))) fail('INPUT_CHANGED')
     return data
   } finally { await handle.close() }
 }
@@ -109,7 +109,7 @@ export class CubeRunner {
 
   /** @param ctx - actual native Host services. @param config - approved asset set, backend and budgets. */
   constructor(private readonly ctx:Context,private readonly config:Config) {
-    const {workspaceRoot,backendRoot,python,bubblewrap}=config
+    const { workspaceRoot,backendRoot,python,bubblewrap }=config
     if (process.platform!=='linux' || process.arch!=='x64' || !(ctx.subprocess instanceof LocalSubprocessRuntime)) fail('BACKEND_UNAVAILABLE')
     if (![workspaceRoot,backendRoot].every(path=>isAbsolute(path) && path!=='/' && resolve(path)===path)
       || inside(workspaceRoot,backendRoot) || ![python,bubblewrap].every(path=>path.startsWith('/usr/bin/') && resolve(path)===path)
@@ -117,14 +117,14 @@ export class CubeRunner {
     for (const mask of config.masks) {
       validFile(mask.id,mask.path)
       if (this.masks.has(mask.id) || !shortLabel(mask.rule,256)) fail('INVALID_SCHEMA')
-      this.masks.set(mask.id,{...mask})
+      this.masks.set(mask.id,{ ...mask })
     }
     for (const asset of config.assets) {
       validFile(asset.id,asset.path)
       const mask=this.masks.get(asset.qaId)
       if (this.assets.has(asset.id) || !mask || mask.path===asset.path || !shortLabel(asset.acquiredAt,40)
         || !shortLabel(asset.unit,64) || !/^[A-Za-z][A-Za-z0-9_-]{0,79}$/u.test(asset.variable)) fail('INVALID_SCHEMA')
-      this.assets.set(asset.id,{...asset})
+      this.assets.set(asset.id,{ ...asset })
     }
   }
 
@@ -140,7 +140,7 @@ export class CubeRunner {
       const probe=probeReply.safeParse(await this.worker(stage,AbortSignal.timeout(this.config.timeoutMs),true))
       if (!probe.success || probe.data.lock_sha256!==this.lockHash) fail('BACKEND_UNAVAILABLE')
     } finally {
-      if (!this.unknownExit) await rm(stage,{recursive:true,force:true})
+      if (!this.unknownExit) await rm(stage,{ recursive:true,force:true })
     }
   }
 
@@ -166,9 +166,9 @@ export class CubeRunner {
     const signal=AbortSignal.any([exec.signal,this.lifetime.signal,deadline])
     const session=exec.agent?.session
     const workspace=this.config.workspaceRoot
-    if (!session || session.id!==exec.agent?.id || session.header.cwd!==workspace) fail('UNAUTHORIZED_DATASET')
+    if (!session || session.id!==exec.agent.id || session.header.cwd!==workspace) fail('UNAUTHORIZED_DATASET')
     const verifyAccess=()=>{
-      const policy=this.ctx.sandboxPolicy.resolve({session})
+      const policy=this.ctx.sandboxPolicy.resolve({ session })
       if (this.ctx.sessions.get(session.id)!==session || policy.workspaceRoot!==workspace || policy.mode==='read-only') fail('UNAUTHORIZED_DATASET')
     }
     verifyAccess()
@@ -185,7 +185,7 @@ export class CubeRunner {
       if (asset.band!==request.band) fail('FIELD_NOT_ALLOWED')
       if (!shortLabel(request.acquired_at,40)) fail('INVALID_TIME')
       if (asset.unit!==args.unit || asset.measurementKind!==args.measurement_kind) fail('UNIT_INCOMPATIBLE')
-      return {request,asset,mask}
+      return { request,asset,mask }
     })
     const variable=pairs[0]?.asset.variable
     if (!variable || pairs.some(pair=>pair.asset.variable!==variable)) fail('UNIT_INCOMPATIBLE')
@@ -210,33 +210,33 @@ export class CubeRunner {
         if (!['49492a00','4d4d002a','49492b00','4d4d002b'].includes(data.subarray(0,4).toString('hex'))) fail('INVALID_SCHEMA')
         inputBytes+=data.length
         await unchanged(full,version)
-        await writeFile(join(runtime,filename),data,{flag:'wx',mode:0o400,signal})
+        await writeFile(join(runtime,filename),data,{ flag:'wx',mode:0o400,signal })
         liveInputs.set(full,version)
-        return {sha256:digest(data),bytes:data.length}
+        return { sha256:digest(data),bytes:data.length }
       }
       const frozen=[]
-      for (const [index,{request,asset,mask}] of pairs.entries()) {
+      for (const [index,{ request,asset,mask }] of pairs.entries()) {
         const input=await take(asset.path,`data-${index}.tif`)
         const qa=await take(mask.path,`qa-${index}.tif`)
-        frozen.push({...request,registered_at:asset.acquiredAt,variable:asset.variable,unit:asset.unit,
+        frozen.push({ ...request,registered_at:asset.acquiredAt,variable:asset.variable,unit:asset.unit,
           measurement_kind:asset.measurementKind,input_sha256:input.sha256,input_bytes:input.bytes,
-          qa_sha256:qa.sha256,qa_bytes:qa.bytes,qa_rule:mask.rule})
+          qa_sha256:qa.sha256,qa_bytes:qa.bytes,qa_rule:mask.rule })
       }
       const runId=randomUUID()
-      await mkdir(join(runtime,'out'),{mode:0o700})
+      await mkdir(join(runtime,'out'),{ mode:0o700 })
       await writeFile(join(runtime,'job.json'),JSON.stringify({
-        observations:frozen,request:{window:args.window,operation:args.operation,measurement_kind:args.measurement_kind,
-          unit:args.unit,min_valid:args.min_valid},
-        limits:{max_cells:this.config.maxCellsPerGrid,max_cell_observations:this.config.maxCellObservations,
-          max_output_cells:this.config.maxOutputCells,max_bins:this.config.maxBins,max_output_bytes:this.config.maxOutputBytes},
-        execution:{run_id:runId,session_id:session.id,call_id:exec.callId,started_at:start},
-      }),{flag:'wx',mode:0o400,signal})
+        observations:frozen,request:{ window:args.window,operation:args.operation,measurement_kind:args.measurement_kind,
+          unit:args.unit,min_valid:args.min_valid },
+        limits:{ max_cells:this.config.maxCellsPerGrid,max_cell_observations:this.config.maxCellObservations,
+          max_output_cells:this.config.maxOutputCells,max_bins:this.config.maxBins,max_output_bytes:this.config.maxOutputBytes },
+        execution:{ run_id:runId,session_id:session.id,call_id:exec.callId,started_at:start },
+      }),{ flag:'wx',mode:0o400,signal })
       const raw=await this.worker(runtime,signal,false)
       const parsed=workerReply.safeParse(raw)
       if (!parsed.success) fail('QC_FAILED')
       const value=parsed.data
       if (value.status==='error') fail(value.code)
-      const {summary,grid,axis,backend}=value
+      const { summary,grid,axis,backend }=value
       if (backend.lock_sha256!==this.lockHash || value.variable!==variable
         || value.unit!==(args.operation==='count'?'1':args.unit)
         || summary.observations!==pairs.length || axis.step_seconds!==args.window.step_seconds
@@ -255,8 +255,8 @@ export class CubeRunner {
         run_id:runId,session_id:String(session.id),call_id:String(exec.callId),output_dir:outputDir,
         operation:args.operation,unit:value.unit,variable,grid_identity:grid,time_axis:axis,summary,backend,
         source_evidence:outputDir+'/manifest.json',
-        artifacts:value.artifacts.map(item=>({path:outputDir+'/'+item.name,sha256:item.sha256,bytes:item.bytes})),
-        qc:{status:'PASS' as const,readback:true},scientific_status:'UNVERIFIED' as const,limitations:[...limitations],
+        artifacts:value.artifacts.map(item=>({ path:outputDir+'/'+item.name,sha256:item.sha256,bytes:item.bytes })),
+        qc:{ status:'PASS' as const,readback:true },scientific_status:'UNVERIFIED' as const,limitations:[...limitations],
       }
     } catch(error) {
       if (this.unknownExit) fail('RESULT_STATE_UNKNOWN')
@@ -264,13 +264,13 @@ export class CubeRunner {
       if (error instanceof Error && 'code' in error && typeof error.code==='string' && Object.hasOwn(messages,error.code)) throw error
       fail('QC_FAILED')
     } finally {
-      if (!this.unknownExit) await rm(runtime,{recursive:true,force:true}).catch(error=>{
+      if (!this.unknownExit) await rm(runtime,{ recursive:true,force:true }).catch((error: unknown)=>{
         this.ctx.logger.warn('time cube could not remove its private staging directory',error)
       })
     }
   }
 
-  private async readOutputs(out:string,index:ReadonlyArray<{name:string;sha256:string;bytes:number}>,signal:AbortSignal) {
+  private async readOutputs(out:string,index:ReadonlyArray<{ name:string;sha256:string;bytes:number }>,signal:AbortSignal) {
     const names=await readdir(out)
     if (names.length!==artifacts.length || new Set(index.map(file=>file.name)).size!==artifacts.length
       || !artifacts.every(name=>names.includes(name))) fail('QC_FAILED')
@@ -285,17 +285,18 @@ export class CubeRunner {
     return files
   }
 
-  private async publish(parent:string,approved:BigIntStats,output:string,data:ReadonlyMap<string,Buffer>,signal:AbortSignal,verify:()=>Promise<void>) {
+  private async publish(parent:string,approved:BigIntStats,output:string,data:ReadonlyMap<string,Buffer>,signal:AbortSignal,
+    verify:()=>Promise<void>) {
     const root=await open(parent,constants.O_RDONLY|constants.O_DIRECTORY|constants.O_NOFOLLOW)
     const held=`/proc/${process.pid}/fd/${root.fd}`
     let staged:string|undefined
     try {
-      const opened=await root.stat({bigint:true})
+      const opened=await root.stat({ bigint:true })
       if (opened.dev!==approved.dev || opened.ino!==approved.ino || await realpath(held)!==parent) fail('UNAUTHORIZED_DATASET')
       staged=await mkdtemp(join(held,'.gis-time-cube-'))
-      for (const [name,bytes] of data) await writeFile(join(staged,name),bytes,{flag:'wx',mode:0o600,signal})
+      for (const [name,bytes] of data) await writeFile(join(staged,name),bytes,{ flag:'wx',mode:0o600,signal })
       const target=join(held,output)
-      const directory=await lstat(staged,{bigint:true})
+      const directory=await lstat(staged,{ bigint:true })
       if (!directory.isDirectory() || await realpath(held)!==parent) fail('UNAUTHORIZED_DATASET')
       if (await maybeStat(target)) fail('OUTPUT_EXISTS')
       await verify()
@@ -317,10 +318,10 @@ export class CubeRunner {
       this.unknownExit=true
       fail('RESULT_STATE_UNKNOWN')
     } finally {
-      if (staged && !this.unknownExit) await rm(staged,{recursive:true,force:true}).catch(error=>{
+      if (staged && !this.unknownExit) await rm(staged,{ recursive:true,force:true }).catch((error: unknown)=>{
         this.ctx.logger.warn('time cube could not remove workspace staging',error)
       })
-      await root.close().catch(error=>this.ctx.logger.warn('time cube could not close its workspace descriptor',error))
+      await root.close().catch((error: unknown)=>{ this.ctx.logger.warn('time cube could not close its workspace descriptor',error) })
     }
   }
 
@@ -335,15 +336,15 @@ export class CubeRunner {
       '--setenv','PROJ_NETWORK','OFF','--setenv','GDAL_PAM_ENABLED','NO','--setenv','GDAL_DRIVER_PATH','disable',
       '--setenv','GDAL_DISABLE_READDIR_ON_OPEN','EMPTY_DIR','--setenv','OPENBLAS_NUM_THREADS','1','--setenv','OMP_NUM_THREADS','1',
       this.config.python,'-I','-S','-B','/app/backend.py',...(probe?['--probe']:[])]
-    const {exitCode,stdout}=await this.runLocal(argv,stage,signal)
+    const { exitCode,stdout }=await this.runLocal(argv,stage,signal)
     signal.throwIfAborted()
     if (exitCode!==0) fail('BACKEND_UNAVAILABLE')
     return JSON.parse(stdout)
   }
 
   private async runLocal(argv:string[],cwd:string,signal:AbortSignal) {
-    const handle=this.ctx.subprocess.spawn({argv,cwd,signal,graceMs:100,env:{},
-      stdio:{stdin:'ignore',stdout:{maxBytes:32_768},stderr:{maxBytes:8192}}})
+    const handle=this.ctx.subprocess.spawn({ argv,cwd,signal,graceMs:100,env:{},
+      stdio:{ stdin:'ignore',stdout:{ maxBytes:32_768 },stderr:{ maxBytes:8192 } } })
     const [done,exit]=await Promise.allSettled([handle.done,handle.waitForExit()])
     if (exit.status!=='fulfilled' || !exit.value) {
       handle.terminate()
@@ -355,6 +356,6 @@ export class CubeRunner {
       signal.throwIfAborted()
       fail('BACKEND_UNAVAILABLE')
     }
-    return {exitCode:done.value.exitCode,stdout:stream.text}
+    return { exitCode:done.value.exitCode,stdout:stream.text }
   }
 }

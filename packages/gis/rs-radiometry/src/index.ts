@@ -105,7 +105,7 @@ const workerErrors = ['BACKEND_UNAVAILABLE', 'BACKEND_FAILED', 'INVALID_METADATA
   'INVALID_CALIBRATION', 'BAND_MISMATCH', 'UNSUPPORTED_GRID', 'GRID_MISMATCH', 'INVALID_RASTER',
   'WINDOW_OUTSIDE', 'UNSUPPORTED_VALIDITY', 'BUDGET_EXCEEDED', 'OUTPUT_QC_FAILED'] as const
 const pixelCount = z.number().int().min(0).max(limits.maxOutputPixels)
-const transform = z.tuple([z.number().finite(), z.literal(30), z.literal(0), z.number().finite(), z.literal(0), z.literal(-30)])
+const transform = z.tuple([z.number(), z.literal(30), z.literal(0), z.number(), z.literal(0), z.literal(-30)])
 const sourceDim = z.number().int().min(2).max(limits.maxSourceDimension)
 const workerReply = z.discriminatedUnion('status', [
   z.strictObject({ status: z.literal('ready'), build: z.literal('GDAL 3.11.5 / PROJ 9.6.2 / NumPy 2.3.5') }),
@@ -117,11 +117,12 @@ const workerReply = z.discriminatedUnion('status', [
     source_dimensions: z.tuple([sourceDim,sourceDim]), source_geotransform: transform,
     dimensions: z.tuple([dimension,dimension]), geotransform: transform, pixel_registration: z.enum(['Area','Point']),
     valid_pixels: pixelCount, fill_pixels: pixelCount, negative_pixels: pixelCount, above_one_pixels: pixelCount,
-    minimum: z.number().finite().nullable(), maximum: z.number().finite().nullable(),
+    minimum: z.number().nullable(), maximum: z.number().nullable(),
   }),
 ])
 
-async function snapshot(root: string, approved: { path: string, sha256: string }, budget: number, destination: string, signal: AbortSignal) {
+async function snapshot(root: string, approved: { path: string; sha256: string }, budget: number, destination: string,
+  signal: AbortSignal) {
   signal.throwIfAborted()
   const path = join(root, approved.path)
   const entry = await stat(path)
@@ -130,7 +131,7 @@ async function snapshot(root: string, approved: { path: string, sha256: string }
   const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
     .catch(() => fail('PATH_DENIED'))
   try {
-    if (await real('/proc/self/fd/' + file.fd) !== path || !sameInput(entry, await file.stat({ bigint: true }))) {
+    if (await real('/proc/self/fd/' + String(file.fd)) !== path || !sameInput(entry, await file.stat({ bigint: true }))) {
       return fail('INPUT_CHANGED')
     }
     const output = await open(destination, 'wx', 0o400)
@@ -219,7 +220,7 @@ class Runner {
   }
 
   private async remove(path: string) {
-    await rm(path, { recursive: true, force: true }).catch(() => this.ctx.logger.warn('Could not clear private reflectance staging'))
+    await rm(path, { recursive: true, force: true }).catch(() => { this.ctx.logger.warn('Could not clear private reflectance staging') })
   }
 
   async preflight() {
@@ -252,7 +253,7 @@ class Runner {
   private async inspect(datasetRef: string, outputName: string, exec: ToolRunContext, backend: { build: string }) {
     const root = this.config.workspaceRoot
     const session = exec.agent?.session
-    if (!session || exec.agent?.id !== session.id || session.header.cwd !== root) return fail('PATH_DENIED')
+    if (!session || exec.agent.id !== session.id || session.header.cwd !== root) return fail('PATH_DENIED')
     const authorize = () => {
       const policy = this.ctx.sandboxPolicy.resolve({ session })
       if (this.ctx.sessions.get(session.id) !== session || policy.workspaceRoot !== root || policy.mode === 'read-only') fail('PATH_DENIED')
@@ -343,7 +344,7 @@ class Runner {
     products: Record<string, Buffer>, signal: AbortSignal, verify: () => Promise<void>) {
     const root = await open(parent, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW)
       .catch(() => fail('PATH_DENIED'))
-    const held = '/proc/' + process.pid + '/fd/' + root.fd
+    const held = '/proc/' + String(process.pid) + '/fd/' + String(root.fd)
     let stage: string | undefined
     try {
       if (!sameIdentity(await root.stat({ bigint: true }), approved) || await real(held) !== parent) return fail('PATH_DENIED')

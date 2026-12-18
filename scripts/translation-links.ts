@@ -5,6 +5,7 @@ import { posix, resolve } from 'node:path'
 import type { Nodes } from 'mdast'
 import {
   isExternalOrAbsoluteMarkdownUrl,
+  isRetiredGuideLink,
   markdownDestination,
   parseMarkdown,
   splitMarkdownUrlTarget,
@@ -126,13 +127,15 @@ function repositoryRelativePath(path: string): string | undefined {
 }
 
 function resolveRepositoryTarget(
-  rawPath: string,
+  url: string,
   context: TranslationLinkContext,
 ): string | undefined {
-  const decoded = decodePath(rawPath)
+  const { path } = splitMarkdownUrlTarget(url)
+  if (path === '') return undefined
+  const decoded = decodePath(path)
   const exact = repositoryRelativePath(posix.join(posix.dirname(context.sourcePath), decoded))
   if (exact === undefined) return undefined
-  return repositoryFileExists(context, exact) ? exact : undefined
+  return repositoryFileExists(context, exact) || isRetiredGuideLink(context.sourcePath, url) ? exact : undefined
 }
 
 function translationPairTarget(targetPath: string, context: TranslationLinkContext): TranslationPairTarget | undefined {
@@ -179,10 +182,8 @@ function resolveTranslationLink(
   authoredUrl: string,
 ): ResolvedTranslationLink | undefined {
   if (isExternalOrAbsoluteMarkdownUrl(url)) return undefined
-  const { path } = splitMarkdownUrlTarget(url)
   const authored = splitMarkdownUrlTarget(authoredUrl)
-  if (path === '') return undefined
-  const targetPath = resolveRepositoryTarget(path, context)
+  const targetPath = resolveRepositoryTarget(url, context)
   if (targetPath === undefined) return undefined
   const pair = translationPairTarget(targetPath, context)
   if (pair === undefined) return undefined

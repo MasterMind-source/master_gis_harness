@@ -1,9 +1,26 @@
 ---
 description: "Summarize declared NDVI observations and fit a per-pixel linear slope on elapsed UTC time."
-kind: "package-reference"
+kind: package-bundle
 ---
 
 # @deepseek-ai/dsh-gis-rs-time-series
+
+English | [中文](README.zh.md)
+
+## Summary
+
+Summarize declared NDVI observations and fit a per-pixel linear slope on elapsed UTC time.
+
+## Table of Contents
+
+- [Usage](#usage)
+- [Dev Note](#dev-note)
+- [Model Experience](#model-experience)
+- [Known Limitations and Deferred Work](#known-limitations-and-deferred-work)
+
+## Usage
+
+The following reference includes deployment and verification details.
 
 The optional Linux x64 bundle registers one tool, `raster.time_series.summarize`. Configure a writable Session workspace and approve each `series` entry with a `declaration` and its exact `rasters` set. Every file reference has an `assets/`-relative path and SHA-256.
 
@@ -14,6 +31,10 @@ Supply the approved `series_ref`, a `min_observations` from 3 through the number
 The result includes Byte `count.tif` with valid zero, Float32 `median.tif` and Float32 `slope.tif` in NDVI/year. Median and slope use NaN below the requested observation minimum. Ordinary least squares fits an intercept using UTC seconds scaled by 31,556,952 seconds per year. `receipt.json` uses `gis-harness/ndvi-series-receipt@1.0` and records input and output hashes, observation accounting and readback status.
 
 Use the pinned Fedora 43 GDAL 3.11.5, PROJ 9.6.2, CPython 3.14 and NumPy 2.3.5 runtime with Bubblewrap. Invalid approvals, grids or masks fail before publication. `CANCELLED` confirms the operation stopped before publication. `OUTCOME_UNKNOWN` requires workspace inspection before retry. `OUTPUT_COMMITTED` identifies the receipt when cancellation follows publication.
+
+## Dev Note
+
+None.
 
 ## Model Experience
 
@@ -33,4 +54,4 @@ The tool result appends to Session history. Raster values stay in the isolated l
 
 ## Known Limitations and Deferred Work
 
-Alignment and scientific interpretation remain unverified. Phenology, seasonal trends, significance tests, gap filling and sensor harmonization require separate work.
+- Alignment and scientific interpretation remain unverified. Phenology, seasonal trends, significance tests, gap filling and sensor harmonization require separate work.

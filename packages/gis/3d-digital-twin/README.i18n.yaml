@@ -1,0 +1,43 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/gis/3d-digital-twin/README.md
+/:
+  en: 77f84efcc58fc858
+  zh: 78f8eb66590e07ac
+/offline-object-state-projection:
+  en: c183ddfea0e92642
+  zh: bb0145c0e7da496d
+/offline-object-state-projection/summary:
+  en: aad91ff18711a5eb
+  zh: 28f85d880981024a
+/offline-object-state-projection/table-of-contents:
+  en: 4a5a959906267e65
+  zh: e2051821ff9ebfdd
+/offline-object-state-projection/usage:
+  en: 121d4acc97de6d0c
+  zh: 1dc1b6365a3eef89
+/offline-object-state-projection/deploy-and-invoke:
+  en: f1f951188d214ca5
+  zh: 534c6bb827e12fc4
+/offline-object-state-projection/dev-note:
+  en: b75c8458928b72b9
+  zh: eaac63c14c20b932
+/offline-object-state-projection/model-experience:
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/offline-object-state-projection/model-experience/as-of-state-projection:
+  en: 9eb28eb242b63def
+  zh: 9eb28eb242b63def
+/offline-object-state-projection/model-experience/as-of-state-projection/what-the-model-sees:
+  en: 839a06a948a281ac
+  zh: 2f4e194c8c81a54f
+/offline-object-state-projection/model-experience/as-of-state-projection/token-effect:
+  en: 0a9255446e3dd951
+  zh: acead8c36178d0d8
+/offline-object-state-projection/model-experience/as-of-state-projection/kv-cache-effect:
+  en: b48ddf0dc0f65270
+  zh: d374463738f1416f
+/offline-object-state-projection/known-limitations-and-deferred-work:
+  en: fbc021374cd1657f
+  zh: 063a576b5bb6d674

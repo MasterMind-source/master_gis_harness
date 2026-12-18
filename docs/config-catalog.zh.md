@@ -650,19 +650,8 @@ export interface Config {
 - `source`: [`packages/client/ui-sidebar-documentpreview/src/config.ts:5`](../packages/client/ui-sidebar-documentpreview/src/config.ts)
 
 ```ts config-catalog
-/** Transient Office conversion reuse within one Client connection. */
+/** Browser preview limits. */
 export interface Config {
-  /** Retained PDF limits; pending conversions share cancellation by reader lifetime. */
-  office: {
-    /** Maximum retained completed PDFs. */
-    maxCachedEntries: number
-    /** Maximum retained PDF bytes, counted by each binary buffer's byteLength. */
-    maxCachedBytes: number
-    /** Maximum unsettled Host conversion RPCs, including cancellation teardown. */
-    maxPending: number
-    /** Maximum readers including source and renderer metadata lookups. */
-    maxReaders: number
-  }
   /** Browser spreadsheet parser and dense cell allocation limits. */
   excel: {
     /** Maximum source file bytes. */
@@ -919,78 +908,6 @@ export interface Config {
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-experimental-api-speech-to-text -->
 
-<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-experimental-browser-use-chrome-devtools-mcp -->
-<a id="deepseek-aidsh-experimental-browser-use-chrome-devtools-mcp"></a>
-
-## `@deepseek-ai/dsh-experimental-browser-use-chrome-devtools-mcp`
-
-- `inject`: `browserUse` · `agents` · `tools` · `systemPrompt` · `workingDirectory`
-- `refs`: `BrowserMcpConfig` (`@deepseek-ai/dsh-experimental-browser-use-runtime/mcp`)
-- `source`: [`packages/experimental/browser-use-chrome-devtools-mcp/src/index.ts:15`](../packages/experimental/browser-use-chrome-devtools-mcp/src/index.ts)
-
-```ts config-catalog
-/** Fixed Chromium launch or existing-browser attachment settings. */
-export type Config = BrowserMcpConfig
-```
-<!-- END GENERATED config-catalog:@deepseek-ai/dsh-experimental-browser-use-chrome-devtools-mcp -->
-
-<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-experimental-browser-use-playwright-mcp -->
-<a id="deepseek-aidsh-experimental-browser-use-playwright-mcp"></a>
-
-## `@deepseek-ai/dsh-experimental-browser-use-playwright-mcp`
-
-- `inject`: `browserUse` · `agents` · `tools` · `systemPrompt` · `workingDirectory`
-- `refs`: `BrowserMcpConfig` (`@deepseek-ai/dsh-experimental-browser-use-runtime/mcp`)
-- `source`: [`packages/experimental/browser-use-playwright-mcp/src/index.ts:16`](../packages/experimental/browser-use-playwright-mcp/src/index.ts)
-
-```ts config-catalog
-/** Fixed Chromium launch or existing-browser attachment settings. */
-export type Config = BrowserMcpConfig
-```
-<!-- END GENERATED config-catalog:@deepseek-ai/dsh-experimental-browser-use-playwright-mcp -->
-
-<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-experimental-browser-use-stagehand-native -->
-<a id="deepseek-aidsh-experimental-browser-use-stagehand-native"></a>
-
-## `@deepseek-ai/dsh-experimental-browser-use-stagehand-native`
-
-- `inject`: `browserUse` · `agents` · `tools` · `systemPrompt`
-- `refs`: `ModelConfig` (`@browserbasehq/stagehand`)
-- `source`: [`packages/experimental/browser-use-stagehand-native/src/index.ts:28`](../packages/experimental/browser-use-stagehand-native/src/index.ts)
-
-```ts config-catalog
-/** Profile-owned browser connection and independent Stagehand model credentials. */
-export interface Config {
-  /** Native Stagehand model and credentials; independent of the Session model. */
-  model: StagehandModelConfig
-  /** Launch a fresh browser or attach to the configured existing endpoint. */
-  mode: 'launch' | 'attach'
-  /** CDP HTTP or WebSocket endpoint, required only for attach mode. */
-  cdpEndpoint?: string
-  /** Optional Stagehand extension id for an existing browser. */
-  extensionId?: string
-  /** Installed Chrome/Chromium executable used in launch mode. */
-  executablePath?: string
-  /** Hide an owned browser's window. */
-  headless?: boolean
-  /** Deadline for Chromium startup and Stagehand navigation/action operations. */
-  operationTimeoutMs?: number
-  /** Grace for native SDK cleanup before its connection Worker is terminated. */
-  shutdownGraceMs?: number
-}
-
-/** Profile-owned model settings accepted by the pinned Stagehand SDK. */
-export interface StagehandModelConfig {
-  /** Provider-prefixed model name from Stagehand's supported model catalog. */
-  modelName: ModelConfig['modelName']
-  /** Explicit API key sent to Stagehand's browser extension. */
-  apiKey: string
-  /** Additional headers sent with the extension's model requests. */
-  headers?: Record<string, string>
-}
-```
-<!-- END GENERATED config-catalog:@deepseek-ai/dsh-experimental-browser-use-stagehand-native -->
-
 <!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-experimental-claude-code-mods -->
 <a id="deepseek-aidsh-experimental-claude-code-mods"></a>
 
@@ -1083,48 +1000,6 @@ export interface Config {
 }
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-experimental-client-ui-forge -->
-
-<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-experimental-computer-use-cua-driver-mcp -->
-<a id="deepseek-aidsh-experimental-computer-use-cua-driver-mcp"></a>
-
-## `@deepseek-ai/dsh-experimental-computer-use-cua-driver-mcp`
-
-- `inject`: `computerUse` · `tools`
-- `refs`: [`McpClient`](../packages/mcp/mcp-client/src/index.ts)
-- `source`: [`packages/experimental/computer-use-cua-driver-mcp/src/index.ts:20`](../packages/experimental/computer-use-cua-driver-mcp/src/index.ts)
-
-```ts config-catalog
-/** Installed executable and MCP connection overrides. */
-export interface Config {
-  /** Executable path or PATH command; defaults to `cua-driver`. */
-  command: string
-  /** Arguments passed without a shell; defaults to `['mcp']`. */
-  args: string[]
-  /** Per-call timeout in milliseconds; omission uses the MCP client's default. */
-  toolCallTimeoutMs?: number
-  /** Reconnection overrides; defaults to the MCP client's policy. */
-  reconnect: McpClient.ReconnectConfig
-}
-```
-<!-- END GENERATED config-catalog:@deepseek-ai/dsh-experimental-computer-use-cua-driver-mcp -->
-
-<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-experimental-cua-macos -->
-<a id="deepseek-aidsh-experimental-cua-macos"></a>
-
-## `@deepseek-ai/dsh-experimental-cua-macos`
-
-- `inject`: `computerUse` · `tools` · `systemPrompt` · `subprocess` · `agents`
-- `refs`: [`CuaConfig`](../packages/experimental/cua/src/index.ts)
-- `source`: [`packages/experimental/cua-macos/src/index.ts:18`](../packages/experimental/cua-macos/src/index.ts)
-
-```ts config-catalog
-/** Native preparation, operation bounds, and profile-local application grants. */
-export interface Config extends CuaConfig {
-  /** Interval in milliseconds between permission and position checks while the native guide is open. */
-  permissionPollIntervalMs: number
-}
-```
-<!-- END GENERATED config-catalog:@deepseek-ai/dsh-experimental-cua-macos -->
 
 <!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-experimental-forge -->
 <a id="deepseek-aidsh-experimental-forge"></a>
@@ -1592,7 +1467,7 @@ export interface Config {
 
 - `inject`: `sandboxPolicy`
 - `refs`: [`LocalConfig`](#deepseek-aidsh-fs-local)
-- `source`: [`packages/fs/fs-sandbox/src/index.ts:45`](../packages/fs/fs-sandbox/src/index.ts)
+- `source`: [`packages/fs/fs-sandbox/src/index.ts:46`](../packages/fs/fs-sandbox/src/index.ts)
 
 ```ts config-catalog
 /**
@@ -1604,6 +1479,2886 @@ export interface Config {
 export type Config = LocalConfig
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-fs-sandbox -->
+
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-gis-3d-analysis -->
+<a id="deepseek-aidsh-gis-3d-analysis"></a>
+
+## `@deepseek-ai/dsh-gis-3d-analysis`
+
+- `inject`: `tools` · `sessions` · `subprocess` · `sandboxPolicy`
+- `source`: [`packages/gis/3d-analysis/src/index.ts:37`](../packages/gis/3d-analysis/src/index.ts)
+
+```ts config-catalog
+/** Deployment configuration for the currently authorized workspace and fixed worker. */
+export interface Config {
+  /** Authorized root for Session files. */
+  workspaceRoot: string
+  /** Directory containing the approved worker runtime. */
+  runtimeRoot: string
+  /** Selects the approved SFCGAL and CGAL library versions for the local worker. */
+  runtimeProfile?: string
+  /** Dataset registrations available to this deployment. */
+  datasets: Dataset[]
+  /** Coordinate frames accepted by this deployment. */
+  frames: Frame[]
+  /** Execution deadline in milliseconds. */
+  timeoutMs: number
+}
+
+/** Trusted document identity and point registration. */
+export interface Dataset {
+  /** Stable identifier used to reference this registration. */
+  id: string
+  /** Path of the registered input. */
+  path: string
+  /** Expected revision of the registered input. */
+  revision: string
+  /** Identifier of the registered object. */
+  objectId: string
+  /** Identifier of the coordinate frame for this object. */
+  frameRef: string
+  /** Origin recorded for this registration. */
+  source: string
+}
+
+/** An operator-approved local XYZ frame. Its horizontal and vertical units are metres. */
+export interface Frame {
+  /** Stable identifier used to reference this registration. */
+  id: string
+  /** Datum or local reference for vertical coordinates. */
+  verticalReference: string
+  /** Origin recorded for this registration. */
+  source: string
+}
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-gis-3d-analysis -->
+
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-gis-3d-conversion -->
+<a id="deepseek-aidsh-gis-3d-conversion"></a>
+
+## `@deepseek-ai/dsh-gis-3d-conversion`
+
+- `inject`: `sessions` · `tools` · `subprocess` · `sandboxPolicy`
+- `source`: [`packages/gis/3d-conversion/src/index.ts:49`](../packages/gis/3d-conversion/src/index.ts)
+
+```ts config-catalog
+/** Limits apply to the source snapshot, codec and published package. */
+export interface Config {
+  /** Authorized root for Session files. */
+  workspaceRoot: string
+  /** Registered surfaces available to the worker. */
+  surfaces?: {
+    /** Stable identifier used to reference this registration. */
+    id: string
+    /** Path of the registered input. */
+    path: string
+    /** Expected revision of the registered input. */
+    revision: string
+    /** Height reference specified by the data provider. */
+    heightReference: string }[]
+  /** Dataset registrations available to this deployment. */
+  datasets: Dataset[]
+  /** Coordinate frames accepted by this deployment. */
+  frames: Frame[]
+  /** Maximum input bytes allowed by the deployment. */
+  maxInputBytes: number
+  /** Maximum output bytes allowed by the deployment. */
+  maxOutputBytes: number
+  /** Maximum vertices allowed by the deployment. */
+  maxVertices: number
+  /** Maximum triangles allowed by the deployment. */
+  maxTriangles: number
+  /** Execution deadline in milliseconds. */
+  timeoutMs: number
+}
+
+/** Trusted input, its revision and source frame. Package paths identify model.json. */
+export interface Dataset {
+  /** Stable identifier used to reference this registration. */
+  id: string
+  /** Path of the registered input. */
+  path: string
+  /** File format expected by the reader. */
+  format: typeof formats[number]
+  /** Expected revision of the registered input. */
+  revision: string
+  /** Identifier of the coordinate frame for this object. */
+  frameRef: string
+  /** Identifier of the registered object. */
+  objectId: string
+  /** Notes about how this dataset was obtained. */
+  sourceNote: string
+}
+
+/** Source model axes, units and optional placement in a projected CRS and a declared local height reference. */
+export interface Frame {
+  /** Stable identifier used to reference this registration. */
+  id: string
+  /** Coordinate frame convention. */
+  kind: 'LOCAL_UNREFERENCED' | 'PROJECTED_ANCHORED'
+  /** Axis representing increasing height. */
+  upAxis: 'Y' | 'Z'
+  /** Unit used for distances in this frame. */
+  lengthUnit: 'm' | 'mm'
+  /** Origin recorded for this registration. */
+  source: string
+  /** Horizontal epsg specified by the data provider. */
+  horizontalEpsg?: number
+  /** Local frame origin in metres. */
+  originM?: number[] | null
+  /** Height reference specified by the data provider. */
+  heightReference?: string
+}
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-gis-3d-conversion -->
+
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-gis-3d-digital-twin -->
+<a id="deepseek-aidsh-gis-3d-digital-twin"></a>
+
+## `@deepseek-ai/dsh-gis-3d-digital-twin`
+
+- `inject`: `tools` · `sessions` · `sandboxPolicy` · `subprocess`
+- `refs`: `z` (`zod`)
+- `source`: [`packages/gis/3d-digital-twin/src/index.ts:85`](../packages/gis/3d-digital-twin/src/index.ts)
+
+```ts config-catalog
+/** Deployment approval for mapping and observations with exact source history and version. */
+export type Config = z.infer<typeof configSpec>
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-gis-3d-digital-twin -->
+
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-gis-3d-modeling -->
+<a id="deepseek-aidsh-gis-3d-modeling"></a>
+
+## `@deepseek-ai/dsh-gis-3d-modeling`
+
+- `inject`: `tools` · `sessions` · `sandboxPolicy` · `subprocess`
+- `refs`: `z` (`zod`)
+- `source`: [`packages/gis/3d-modeling/src/index.ts:72`](../packages/gis/3d-modeling/src/index.ts)
+
+```ts config-catalog
+/** Deployment approvals for exact file bytes, use terms and coordinate source history. */
+export type Config = z.infer<typeof configSpec>
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-gis-3d-modeling -->
+
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-gis-3d-scene -->
+<a id="deepseek-aidsh-gis-3d-scene"></a>
+
+## `@deepseek-ai/dsh-gis-3d-scene`
+
+- `inject`: `tools` · `sessions` · `sandboxPolicy` · `subprocess`
+- `refs`: `z` (`zod`)
+- `source`: [`packages/gis/3d-scene/src/index.ts:87`](../packages/gis/3d-scene/src/index.ts)
+
+```ts config-catalog
+/** Deployment approvals for the scene plan, complete resource closure and local copy rights. */
+export type Config = z.infer<typeof configSpec>
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-gis-3d-scene -->
+
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-gis-3d-tiles -->
+<a id="deepseek-aidsh-gis-3d-tiles"></a>
+
+## `@deepseek-ai/dsh-gis-3d-tiles`
+
+- `inject`: `tools` · `sessions` · `sandboxPolicy` · `subprocess`
+- `refs`: `z` (`zod`)
+- `source`: [`packages/gis/3d-tiles/src/index.ts:83`](../packages/gis/3d-tiles/src/index.ts)
+
+```ts config-catalog
+/** Deployment approvals for the complete local URI and hash closure. */
+export type Config = z.infer<typeof configSpec>
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-gis-3d-tiles -->
+
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-gis-3d-web -->
+<a id="deepseek-aidsh-gis-3d-web"></a>
+
+## `@deepseek-ai/dsh-gis-3d-web`
+
+- `inject`: `tools` · `sessions` · `sandboxPolicy` · `subprocess`
+- `refs`: `z` (`zod`)
+- `source`: [`packages/gis/3d-web/src/index.ts:82`](../packages/gis/3d-web/src/index.ts)
+
+```ts config-catalog
+/** Deployment approval for model bytes, local object placement and permission to embed a copy. */
+export type Config = Pick<z.infer<typeof configSpec>, 'workspaceRoot' | 'inputs'> & {
+  /** Absolute Bubblewrap executable. */
+  bwrapPath?: string
+  /** Absolute CPython 3.14 executable with libraries available inside the sandbox. */
+  pythonPath?: string
+  /** Absolute GNU mv executable for exclusive publication. */
+  mvPath?: string
+}
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-gis-3d-web -->
+
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-gis-agent-context -->
+<a id="deepseek-aidsh-gis-agent-context"></a>
+
+## `@deepseek-ai/dsh-gis-agent-context`
+
+- `inject`: `sessions` · `fs`
+- `source`: [`packages/gis/agent-context/src/index.ts:20`](../packages/gis/agent-context/src/index.ts)
+
+```ts config-catalog
+/** Deployment ceilings for the scoped filesystem projection. */
+export interface Config {
+  /** Maximum references allowed by the deployment. */
+  readonly maxReferences: number
+  /** Maximum bytes allowed by the deployment. */
+  readonly maxBytes: number
+  /** Execution deadline in milliseconds. */
+  readonly timeoutMs: number
+}
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-gis-agent-context -->
+
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-gis-agent-tool-discovery -->
+<a id="deepseek-aidsh-gis-agent-tool-discovery"></a>
+
+## `@deepseek-ai/dsh-gis-agent-tool-discovery`
+
+- `inject`: `agents` · `tools`
+- `source`: [`packages/gis/agent-tool-discovery/src/index.ts:35`](../packages/gis/agent-tool-discovery/src/index.ts)
+
+```ts config-catalog
+/** Host deployment settings for this plugin. */
+export interface Config {
+  /** Capability labels keyed by tool identity. */
+  labels: ToolLabel[]
+}
+
+/** Operator-supplied labels pinned to an exact native declaration. */
+export interface ToolLabel {
+  /** Registered tool name. */
+  name: string
+  /** Expected SHA-256 digest of the tool schema. */
+  schemaSha256: string
+  /** GIS domain used to filter discovery results. */
+  domain: string
+  /** Capability used to match discovery queries. */
+  capability: string
+  /** Input category used to filter discovery results. */
+  inputKind: string
+  /** Output category used to filter discovery results. */
+  outputKind: string
+}
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-gis-agent-tool-discovery -->
+
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-gis-context-bridge -->
+<a id="deepseek-aidsh-gis-context-bridge"></a>
+
+## `@deepseek-ai/dsh-gis-context-bridge`
+
+- `inject`: `agents` · `tools` · `sessions` · `skills` · `systemPrompt` · `sessionProjections` · `sandboxPolicy` · `workspaceFiles` · `gisAgentContext` · `gisPluginCatalog` · `gisAgentToolDiscovery`
+- `refs`: [`ContextCandidate`](../packages/gis/agent-context/src/index.ts) · [`Session`](subsystems/session.zh.md)
+- `source`: [`packages/preset/gis-context-bridge/src/index.ts:16`](../packages/preset/gis-context-bridge/src/index.ts)
+
+```ts config-catalog
+/** Host deployment settings for this plugin. */
+export interface Config extends ContextConfig {
+  /** Runtime profile selected by the operator. */
+  profile: string
+  /** Skills that may be advertised to the model. */
+  modelSkillAllowlist: readonly string[]
+  /** MCP tools eligible for admission. */
+  mcpToolAllowlist?: readonly string[]
+  /** Recorded runtime readiness check. */
+  doctorSnapshot?: string
+  /** Lifetime of the environment check in milliseconds. */
+  doctorTtlMs?: number
+}
+
+/** Session authorization and candidate sources for GIS context. */
+export interface ContextConfig {
+  /** Authorized root for Session files. */
+  workspaceRoot: string
+  /** Supplies candidate items for the current Session. */
+  candidates?: (session: Session, signal: AbortSignal) => Promise<readonly ContextCandidate[]>
+  /** Checks access before exposing a context item. */
+  authorize?: (session: Session, candidate: ContextCandidate | null, signal: AbortSignal) => boolean | Promise<boolean>
+}
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-gis-context-bridge -->
+
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-gis-coordinate -->
+<a id="deepseek-aidsh-gis-coordinate"></a>
+
+## `@deepseek-ai/dsh-gis-coordinate`
+
+- `inject`: `tools` · `subprocess`
+- `source`: [`packages/gis/coordinate/src/index.ts:12`](../packages/gis/coordinate/src/index.ts)
+
+```ts config-catalog
+/** Required Host deployment choices; a shorter timeout can tighten the 120-second ceiling. */
+export interface Config extends EngineConfig {}
+
+/** Explicit deployment paths, all owned by the Host rather than tool JSON. */
+export interface EngineConfig {
+  /** Python executable for the configured worker. */
+  python: string
+  /** Authorized root for Session files. */
+  workspaceRoot: string
+  /** Location of the approved PROJ database. */
+  projDatabase: string
+  /** Execution deadline in milliseconds. */
+  timeoutMs: number
+  /** Maximum bytes per input or delivered GeoPackage. */
+  maxFileBytes?: number
+  /** Maximum feature count accepted for reprojection. */
+  maxFeatures?: number
+  /** Maximum combined geometry size in well-known binary bytes. */
+  maxWkbBytes?: number
+}
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-gis-coordinate -->
+
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-gis-data-preview -->
+<a id="deepseek-aidsh-gis-data-preview"></a>
+
+## `@deepseek-ai/dsh-gis-data-preview`
+
+- `inject`: `subprocess` · `workspaceFiles` · `typert`
+- `source`: [`packages/gis/data-preview/src/index.ts:32`](../packages/gis/data-preview/src/index.ts)
+
+```ts config-catalog
+/** Explicit deployment choices; no engine selection or analysis ownership. */
+export interface Config {
+  /** Python executable for the configured worker. */
+  python: string
+  /** Authorized root for Session files. */
+  workspaceRoot: string }
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-gis-data-preview -->
+
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-gis-data-workspace -->
+<a id="deepseek-aidsh-gis-data-workspace"></a>
+
+## `@deepseek-ai/dsh-gis-data-workspace`
+
+- `inject`: `tools` · `fs` · `sessions` · `sandboxPolicy`
+- `source`: [`packages/gis/data-workspace/src/index.ts:7`](../packages/gis/data-workspace/src/index.ts)
+
+```ts config-catalog
+/** Deployment page and path budgets. */
+export interface Config {
+  /** Maximum entries allowed by the deployment. */
+  maxEntries: number
+  /** Maximum path length allowed by the deployment. */
+  maxPathLength: number
+  /** Execution deadline in milliseconds. */
+  timeoutMs: number }
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-gis-data-workspace -->
+
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-gis-delivery-export -->
+<a id="deepseek-aidsh-gis-delivery-export"></a>
+
+## `@deepseek-ai/dsh-gis-delivery-export`
+
+- `inject`: `tools` · `subprocess` · `workspaceFiles` · `fs` · `sandboxPolicy` · `sessionPersistence`
+- `source`: [`packages/gis/delivery-export/src/index.ts:17`](../packages/gis/delivery-export/src/index.ts)
+
+```ts config-catalog
+/** Local Linux delivery policy. */
+export interface Config {
+  /** Python executable for the configured worker. */
+  python: string
+  /** Authorized root for Session files. */
+  workspaceRoot: string
+  /** Maximum source bytes allowed by the deployment. */
+  maxSourceBytes: number
+  /** Execution deadline in milliseconds. */
+  timeoutMs: number
+}
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-gis-delivery-export -->
+
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-gis-ext-colmap -->
+<a id="deepseek-aidsh-gis-ext-colmap"></a>
+
+## `@deepseek-ai/dsh-gis-ext-colmap`
+
+- `inject`: `tools` · `sessions` · `sandboxPolicy` · `subprocess`
+- `refs`: `z` (`zod`)
+- `source`: [`packages/gis/ext-colmap/src/index.ts:85`](../packages/gis/ext-colmap/src/index.ts)
+
+```ts config-catalog
+/** Deployment roots and operator-approved sets with explicit pixel intrinsics. */
+export type Config = z.infer<typeof configSpec>
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-gis-ext-colmap -->
+
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-gis-ext-gdal-ogr -->
+<a id="deepseek-aidsh-gis-ext-gdal-ogr"></a>
+
+## `@deepseek-ai/dsh-gis-ext-gdal-ogr`
+
+- `inject`: `tools` · `subprocess`
+- `source`: [`packages/gis/ext-gdal-ogr/src/index.ts:14`](../packages/gis/ext-gdal-ogr/src/index.ts)
+
+```ts config-catalog
+/** Host deployment settings for this plugin. */
+export interface Config {
+  /** Python executable for the configured worker. */
+  python: string
+  /** Authorized root for Session files. */
+  workspaceRoot: string
+  /** GDAL version required by the deployment. */
+  gdalVersion: string
+  /** Maximum file bytes allowed by the deployment. */
+  maxFileBytes: number
+  /** Maximum features allowed by the deployment. */
+  maxFeatures: number
+  /** Maximum cells allowed by the deployment. */
+  maxCells: number
+  /** Maximum output bytes allowed by the deployment. */
+  maxOutputBytes: number
+  /** Memory budget in bytes. */
+  memoryBytes: number
+  /** Execution deadline in milliseconds. */
+  timeoutMs: number
+}
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-gis-ext-gdal-ogr -->
+
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-gis-ext-grass-gis -->
+<a id="deepseek-aidsh-gis-ext-grass-gis"></a>
+
+## `@deepseek-ai/dsh-gis-ext-grass-gis`
+
+- `inject`: `sessions` · `tools` · `subprocess` · `sandboxPolicy`
+- `source`: [`packages/gis/ext-grass-gis/src/index.ts:22`](../packages/gis/ext-grass-gis/src/index.ts)
+
+```ts config-catalog
+/** Approved deployment inputs and resource limits. */
+export interface Config {
+  /** Authorized root for Session files. */
+  workspaceRoot: string
+  /** Dataset registrations available to this deployment. */
+  datasets: Dataset[]
+  /** Expected digests of backend files. */
+  backendHashes: Record<string, string>
+  /** Maximum input bytes allowed by the deployment. */
+  maxInputBytes: number
+  /** Maximum cells allowed by the deployment. */
+  maxCells: number
+  /** Execution deadline in milliseconds. */
+  timeoutMs: number
+}
+
+/** A Session-relative raster approved by the operator at a specific SHA-256. */
+export interface Dataset {
+  /** Path of the registered input. */
+  path: string
+  /** Expected SHA-256 digest of the input bytes. */
+  sha256: string
+  /** Origin recorded for this registration. */
+  source: string
+}
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-gis-ext-grass-gis -->
+
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-gis-ext-ogc-processes -->
+<a id="deepseek-aidsh-gis-ext-ogc-processes"></a>
+
+## `@deepseek-ai/dsh-gis-ext-ogc-processes`
+
+- `inject`: `sessions` · `tools` · `subprocess` · `sandboxPolicy`
+- `source`: [`packages/gis/ext-ogc-processes/src/index.ts:26`](../packages/gis/ext-ogc-processes/src/index.ts)
+
+```ts config-catalog
+/** Operator-approved server identity, source dataset, and permitted requests. */
+export interface Config {
+  /** Authorized root for Session files. */
+  workspaceRoot: string
+  /** Reference to the approved service endpoint. */
+  endpointRef: string
+  /** Approved origin for service requests. */
+  origin: string
+  /** Ca path specified by the data provider. */
+  caPath: string
+  /** Expected SHA-256 digest of the ca. */
+  caSha256: string
+  /** Expected SHA-256 digest of the conformance. */
+  conformanceSha256: string
+  /** Expected SHA-256 digest of the openapi. */
+  openapiSha256: string
+  /** Expected SHA-256 digest of the description. */
+  descriptionSha256: string
+  /** Expected revision of the schema. */
+  schemaRevision: string
+  /** Identifier of the approved asset. */
+  assetRef: string
+  /** Expected revision of the source. */
+  sourceRevision: string
+  /** Path to the approved source file. */
+  sourcePath: string
+  /** Expected SHA-256 digest of the source. */
+  sourceSha256: string
+  /** Root directory for operator approvals. */
+  approvalRoot: string
+  /** Operator approvals for the requested resources. */
+  approvals: Approval[]
+  /** Execution deadline in milliseconds. */
+  timeoutMs: number
+}
+
+/** One-use authorization bound to a Session and an exact raster request. */
+export interface Approval {
+  /** Reference used to select the approval. */
+  ref: string
+  /** Session authorized for this operation. */
+  sessionId: string
+  /** Geographic extent covered by the approval. */
+  bbox: number[]
+  /** Directory approved for published results. */
+  outputDir: string
+  /** Time after which this approval is invalid. */
+  expiresAt: string
+}
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-gis-ext-ogc-processes -->
+
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-gis-ext-opendronemap -->
+<a id="deepseek-aidsh-gis-ext-opendronemap"></a>
+
+## `@deepseek-ai/dsh-gis-ext-opendronemap`
+
+- `inject`: `tools` · `sessions` · `subprocess` · `sandboxPolicy`
+- `source`: [`packages/gis/ext-opendronemap/src/index.ts:27`](../packages/gis/ext-opendronemap/src/index.ts)
+
+```ts config-catalog
+/** Deployment roots, approved datasets and wall-clock limit for the fixed recipe. */
+export interface Config {
+  /** Authorized root for Session files. */
+  workspaceRoot: string
+  /** Directory containing the approved worker runtime. */
+  runtimeRoot: string
+  /** Dataset registrations available to this deployment. */
+  datasets: Dataset[]
+  /** Execution deadline in milliseconds. */
+  timeoutMs: number
+}
+
+/** Operator-approved source files and attribution for one dataset. */
+export interface Dataset {
+  /** Stable identifier used to reference this registration. */
+  id: string
+  /** Origin recorded for this registration. */
+  source: string
+  /** Terms governing use of the asset. */
+  license: string
+  /** Images associated with the approved dataset. */
+  images: {
+    /** Path of the registered input. */
+    path: string
+    /** Expected SHA-256 digest of the input bytes. */
+    sha256: string }[]
+}
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-gis-ext-opendronemap -->
+
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-gis-ext-otb -->
+<a id="deepseek-aidsh-gis-ext-otb"></a>
+
+## `@deepseek-ai/dsh-gis-ext-otb`
+
+- `inject`: `sessions` · `tools` · `subprocess` · `sandboxPolicy`
+- `source`: [`packages/gis/ext-otb/src/index.ts:22`](../packages/gis/ext-otb/src/index.ts)
+
+```ts config-catalog
+/** Trust configuration and upper bounds for one local Orfeo ToolBox deployment. */
+export interface Config {
+  /** Authorized root for Session files. */
+  workspaceRoot: string
+  /** Dataset registrations available to this deployment. */
+  datasets: Dataset[]
+  /** Root directory of the approved backend files. */
+  backendRoot: string
+  /** Maximum input bytes allowed by the deployment. */
+  maxInputBytes: number
+  /** Maximum cells allowed by the deployment. */
+  maxCells: number
+  /** Execution deadline in milliseconds. */
+  timeoutMs: number
+}
+
+/** Immutable dataset revision and attribution approved by the deployment. */
+export interface Dataset {
+  /** Path of the registered input. */
+  path: string
+  /** Expected SHA-256 digest of the input bytes. */
+  sha256: string
+  /** Origin recorded for this registration. */
+  source: string
+}
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-gis-ext-otb -->
+
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-gis-ext-pdal -->
+<a id="deepseek-aidsh-gis-ext-pdal"></a>
+
+## `@deepseek-ai/dsh-gis-ext-pdal`
+
+- `inject`: `sessions` · `tools` · `subprocess` · `sandboxPolicy`
+- `source`: [`packages/gis/ext-pdal/src/index.ts:22`](../packages/gis/ext-pdal/src/index.ts)
+
+```ts config-catalog
+/** Local deployment approval and bounds for the only enabled recipe. */
+export interface Config {
+  /** Authorized root for Session files. */
+  workspaceRoot: string
+  /** Dataset registrations available to this deployment. */
+  datasets: Dataset[]
+  /** Expected SHA-256 digest of the binary. */
+  binarySha256: string
+  /** Expected SHA-256 digest of the native library. */
+  librarySha256: string
+  /** Maximum input bytes allowed by the deployment. */
+  maxInputBytes: number
+  /** Maximum points allowed by the deployment. */
+  maxPoints: number
+  /** Execution deadline in milliseconds. */
+  timeoutMs: number
+}
+
+/** An operator-approved immutable LAS revision and source attribution. */
+export interface Dataset {
+  /** Path of the registered input. */
+  path: string
+  /** Expected SHA-256 digest of the input bytes. */
+  sha256: string
+  /** Origin recorded for this registration. */
+  source: string
+}
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-gis-ext-pdal -->
+
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-gis-ext-postgis -->
+<a id="deepseek-aidsh-gis-ext-postgis"></a>
+
+## `@deepseek-ai/dsh-gis-ext-postgis`
+
+- `inject`: `sessions` · `tools` · `subprocess` · `sandboxPolicy`
+- `source`: [`packages/gis/ext-postgis/src/index.ts:12`](../packages/gis/ext-postgis/src/index.ts)
+
+```ts config-catalog
+/** Trusted deployment identity and the sole dataset admitted to the query. */
+export interface Config {
+  /** Authorized root for Session files. */
+  workspaceRoot: string
+  /** Local socket used for the approved connection. */
+  socketPath: string
+  /** Reference to the authorized database connection. */
+  connectionRef: string
+  /** Identifier of the approved dataset. */
+  datasetRef: string
+  /** Expected revision of the dataset. */
+  datasetRevision: string
+  /** Expected SHA-256 digest of the dataset. */
+  datasetSha256: string
+  /** PostgreSQL object ID of the authorized relation. */
+  relationOid: number
+  /** Execution deadline in milliseconds. */
+  timeoutMs: number
+}
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-gis-ext-postgis -->
+
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-gis-ext-qgis-processing -->
+<a id="deepseek-aidsh-gis-ext-qgis-processing"></a>
+
+## `@deepseek-ai/dsh-gis-ext-qgis-processing`
+
+- `inject`: `tools` · `subprocess` · `sandboxPolicy`
+- `source`: [`packages/gis/ext-qgis-processing/src/index.ts:17`](../packages/gis/ext-qgis-processing/src/index.ts)
+
+```ts config-catalog
+/** Host deployment settings for this plugin. */
+export interface Config {
+  /** Authorized root for Session files. */
+  workspaceRoot: string
+  /** Python executable for the configured worker. */
+  python: string
+  /** Bubblewrap executable used for process isolation. */
+  bubblewrap: string
+  /** Path to the approved executable. */
+  executable: string
+  /** Expected SHA-256 digest of the executable. */
+  executableSha256: string
+  /** Required backend version. */
+  backendVersion: string
+}
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-gis-ext-qgis-processing -->
+
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-gis-ext-rtklib -->
+<a id="deepseek-aidsh-gis-ext-rtklib"></a>
+
+## `@deepseek-ai/dsh-gis-ext-rtklib`
+
+- `inject`: `tools` · `sessions` · `sandboxPolicy` · `subprocess`
+- `refs`: `z` (`zod`)
+- `source`: [`packages/gis/ext-rtklib/src/index.ts:80`](../packages/gis/ext-rtklib/src/index.ts)
+
+```ts config-catalog
+/** Deployment-approved local RINEX pairs and path to the fixed RTKLIB build. */
+export type Config = z.infer<typeof configSpec>
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-gis-ext-rtklib -->
+
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-gis-ext-saga-gis -->
+<a id="deepseek-aidsh-gis-ext-saga-gis"></a>
+
+## `@deepseek-ai/dsh-gis-ext-saga-gis`
+
+- `inject`: `sessions` · `tools` · `subprocess` · `sandboxPolicy`
+- `source`: [`packages/gis/ext-saga-gis/src/index.ts:22`](../packages/gis/ext-saga-gis/src/index.ts)
+
+```ts config-catalog
+/** Trust configuration and upper bounds for one local SAGA deployment. */
+export interface Config {
+  /** Authorized root for Session files. */
+  workspaceRoot: string
+  /** Dataset registrations available to this deployment. */
+  datasets: Dataset[]
+  /** Root directory of the approved backend files. */
+  backendRoot: string
+  /** Expected digests of backend files. */
+  backendHashes: Record<string, string>
+  /** Maximum input bytes allowed by the deployment. */
+  maxInputBytes: number
+  /** Maximum cells allowed by the deployment. */
+  maxCells: number
+  /** Execution deadline in milliseconds. */
+  timeoutMs: number
+}
+
+/** Immutable dataset revision and attribution approved by the deployment. */
+export interface Dataset {
+  /** Path of the registered input. */
+  path: string
+  /** Expected SHA-256 digest of the input bytes. */
+  sha256: string
+  /** Origin recorded for this registration. */
+  source: string
+}
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-gis-ext-saga-gis -->
+
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-gis-ext-whitebox -->
+<a id="deepseek-aidsh-gis-ext-whitebox"></a>
+
+## `@deepseek-ai/dsh-gis-ext-whitebox`
+
+- `inject`: `sessions` · `tools` · `subprocess` · `sandboxPolicy`
+- `source`: [`packages/gis/ext-whitebox/src/index.ts:22`](../packages/gis/ext-whitebox/src/index.ts)
+
+```ts config-catalog
+/** Trust configuration and upper bounds for one local WhiteboxTools deployment. */
+export interface Config {
+  /** Authorized root for Session files. */
+  workspaceRoot: string
+  /** Dataset registrations available to this deployment. */
+  datasets: Dataset[]
+  /** Path to the approved backend executable. */
+  backendBinary: string
+  /** Expected SHA-256 digest of the backend. */
+  backendSha256: string
+  /** Maximum input bytes allowed by the deployment. */
+  maxInputBytes: number
+  /** Maximum cells allowed by the deployment. */
+  maxCells: number
+  /** Execution deadline in milliseconds. */
+  timeoutMs: number
+}
+
+/** Immutable dataset revision and attribution approved by the deployment. */
+export interface Dataset {
+  /** Path of the registered input. */
+  path: string
+  /** Expected SHA-256 digest of the input bytes. */
+  sha256: string
+  /** Origin recorded for this registration. */
+  source: string
+}
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-gis-ext-whitebox -->
+
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-gis-geodesy-reference -->
+<a id="deepseek-aidsh-gis-geodesy-reference"></a>
+
+## `@deepseek-ai/dsh-gis-geodesy-reference`
+
+- `inject`: `tools` · `sessions` · `sandboxPolicy` · `subprocess`
+- `refs`: `z` (`zod`)
+- `source`: [`packages/gis/geodesy-reference/src/index.ts:66`](../packages/gis/geodesy-reference/src/index.ts)
+
+```ts config-catalog
+/** Approves read-only references to the corrected NOAA GEOID18 CONUS grid 4. */
+export type Config = z.infer<typeof configSpec>
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-gis-geodesy-reference -->
+
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-gis-gnss-processing -->
+<a id="deepseek-aidsh-gis-gnss-processing"></a>
+
+## `@deepseek-ai/dsh-gis-gnss-processing`
+
+- `inject`: `tools` · `sessions` · `sandboxPolicy` · `subprocess`
+- `refs`: `z` (`zod`)
+- `source`: [`packages/gis/gnss-processing/src/index.ts:74`](../packages/gis/gnss-processing/src/index.ts)
+
+```ts config-catalog
+/** Deployment-controlled workspace, approved local files, and installed runtime directory. */
+export type Config = z.infer<typeof configSpec>
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-gis-gnss-processing -->
+
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-gis-hydro-flood -->
+<a id="deepseek-aidsh-gis-hydro-flood"></a>
+
+## `@deepseek-ai/dsh-gis-hydro-flood`
+
+- `inject`: `tools` · `subprocess` · `sandboxPolicy`
+- `source`: [`packages/gis/hydro-flood/src/index.ts:15`](../packages/gis/hydro-flood/src/index.ts)
+
+```ts config-catalog
+/** Host deployment settings for this plugin. */
+export interface Config {
+  /** Python executable for the configured worker. */
+  python: string
+  /** Filesystem roots approved for local access. */
+  trustedRoots: string[]
+  /** Path to the approved grass executable. */
+  grassBinary: string
+  /** Required grass version. */
+  grassVersion: string
+  /** GDAL version required by the deployment. */
+  gdalVersion: string
+  /** Maximum file bytes allowed by the deployment. */
+  maxFileBytes: number
+  /** Maximum cells allowed by the deployment. */
+  maxCells: number
+  /** Maximum output bytes allowed by the deployment. */
+  maxOutputBytes: number
+  /** Memory budget in bytes. */
+  memoryBytes: number
+  /** Execution deadline in milliseconds. */
+  timeoutMs: number
+}
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-gis-hydro-flood -->
+
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-gis-hydro-terrainflow -->
+<a id="deepseek-aidsh-gis-hydro-terrainflow"></a>
+
+## `@deepseek-ai/dsh-gis-hydro-terrainflow`
+
+- `inject`: `tools` · `subprocess` · `sandboxPolicy`
+- `source`: [`packages/gis/hydro-terrainflow/src/index.ts:15`](../packages/gis/hydro-terrainflow/src/index.ts)
+
+```ts config-catalog
+/** Required runtime, authorized workspace roots and resource ceilings. */
+export interface Config {
+  /** Python executable for the configured worker. */
+  python: string
+  /** Filesystem roots approved for local access. */
+  trustedRoots: string[]
+  /** GDAL version required by the deployment. */
+  gdalVersion: string
+  /** Required pysheds version. */
+  pyshedsVersion: string
+  /** Elevation tolerance for flat terrain in metres. */
+  flatEpsilonMetres: number
+  /** Maximum file bytes allowed by the deployment. */
+  maxFileBytes: number
+  /** Maximum cells allowed by the deployment. */
+  maxCells: number
+  /** Maximum output bytes allowed by the deployment. */
+  maxOutputBytes: number
+  /** Memory budget in bytes. */
+  memoryBytes: number
+  /** Execution deadline in milliseconds. */
+  timeoutMs: number
+}
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-gis-hydro-terrainflow -->
+
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-gis-hydro-watershed -->
+<a id="deepseek-aidsh-gis-hydro-watershed"></a>
+
+## `@deepseek-ai/dsh-gis-hydro-watershed`
+
+- `inject`: `tools` · `subprocess` · `sandboxPolicy`
+- `source`: [`packages/gis/hydro-watershed/src/index.ts:15`](../packages/gis/hydro-watershed/src/index.ts)
+
+```ts config-catalog
+/** Required runtime, authorized workspace roots and resource ceilings. */
+export interface Config {
+  /** Python executable for the configured worker. */
+  python: string
+  /** Filesystem roots approved for local access. */
+  trustedRoots: string[]
+  /** GDAL version required by the deployment. */
+  gdalVersion: string
+  /** Required pysheds version. */
+  pyshedsVersion: string
+  /** Maximum file bytes allowed by the deployment. */
+  maxFileBytes: number
+  /** Maximum cells allowed by the deployment. */
+  maxCells: number
+  /** Maximum output bytes allowed by the deployment. */
+  maxOutputBytes: number
+  /** Memory budget in bytes. */
+  memoryBytes: number
+  /** Execution deadline in milliseconds. */
+  timeoutMs: number
+}
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-gis-hydro-watershed -->
+
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-gis-io-convert -->
+<a id="deepseek-aidsh-gis-io-convert"></a>
+
+## `@deepseek-ai/dsh-gis-io-convert`
+
+- `inject`: `subprocess` · `tools`
+- `source`: [`packages/gis/io-convert/src/index.ts:13`](../packages/gis/io-convert/src/index.ts)
+
+```ts config-catalog
+/** Explicit worker paths, workspace authorization and per-call budgets. */
+export interface Config {
+  /** Python executable for the configured worker. */
+  python: string
+  /** Authorized root for Session files. */
+  workspaceRoot: string
+  /** Manifest identifying the approved runtime files. */
+  runtimeManifest: string
+  /** Maximum file bytes allowed by the deployment. */
+  maxFileBytes: number
+  /** Maximum batch bytes allowed by the deployment. */
+  maxBatchBytes: number
+  /** Maximum features allowed by the deployment. */
+  maxFeatures: number
+  /** Maximum cells allowed by the deployment. */
+  maxCells: number
+  /** Maximum output bytes allowed by the deployment. */
+  maxOutputBytes: number
+  /** Execution deadline in milliseconds. */
+  timeoutMs: number
+}
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-gis-io-convert -->
+
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-gis-job-management -->
+<a id="deepseek-aidsh-gis-job-management"></a>
+
+## `@deepseek-ai/dsh-gis-job-management`
+
+- `inject`: `jobs` · `agents`
+- `refs`: [`JobId`](subsystems/jobs.zh.md) · [`SessionId`](subsystems/core.zh.md)
+- `source`: [`packages/gis/job-management/src/index.ts:28`](../packages/gis/job-management/src/index.ts)
+
+```ts config-catalog
+/** Deployment adapter for explicitly linked producer metadata. */
+export interface Config {
+  /** Execution budget and engine details shown for jobs. */
+  jobViewMetadata?: (session: SessionId, jobId: JobId) => JobViewMetadata | undefined
+}
+
+/** Optional producer-owned facts explicitly linked to a native JobId. */
+export interface JobViewMetadata {
+  /** Resource limits and whether the producer enforces them. */
+  budget?: {
+    /** CPU time budget in seconds. */
+    cpuSeconds?: number
+    /** Memory budget in bytes. */
+    memoryBytes?: number
+    /** Disk space budget in bytes. */
+    diskBytes?: number
+    /** Elapsed time budget in milliseconds. */
+    wallTimeMs?: number
+    /** Origin recorded for this registration. */
+    source: 'enforced' | 'advisory' }
+  /** Producer-linked result references, never inferred from output text. */
+  resultRefs?: readonly string[]
+}
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-gis-job-management -->
+
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-gis-map-assets -->
+<a id="deepseek-aidsh-gis-map-assets"></a>
+
+## `@deepseek-ai/dsh-gis-map-assets`
+
+- `inject`: `tools` · `sessions` · `sandboxPolicy` · `subprocess`
+- `refs`: `z` (`zod`)
+- `source`: [`packages/gis/map-assets/src/index.ts:67`](../packages/gis/map-assets/src/index.ts)
+
+```ts config-catalog
+/** Approves local copies of the pinned Maki release archive. */
+export type Config = z.infer<typeof configSpec>
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-gis-map-assets -->
+
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-gis-map-compliance -->
+<a id="deepseek-aidsh-gis-map-compliance"></a>
+
+## `@deepseek-ai/dsh-gis-map-compliance`
+
+- `inject`: `tools` · `subprocess` · `sandboxPolicy`
+- `source`: [`packages/gis/map-compliance/src/index.ts:15`](../packages/gis/map-compliance/src/index.ts)
+
+```ts config-catalog
+/** Required local runtime, authorized roots, and resource ceilings. */
+export interface Config {
+  /** Python executable for the configured worker. */
+  python: string
+  /** Filesystem roots approved for local access. */
+  trustedRoots: string[]
+  /** Prefix of the approved QGIS installation. */
+  qgisPrefix: string
+  /** Required qgis version. */
+  qgisVersion: string
+  /** Maximum file bytes allowed by the deployment. */
+  maxFileBytes: number
+  /** Maximum zones allowed by the deployment. */
+  maxZones: number
+  /** Maximum output bytes allowed by the deployment. */
+  maxOutputBytes: number
+  /** Memory budget in bytes. */
+  memoryBytes: number
+  /** Execution deadline in milliseconds. */
+  timeoutMs: number
+}
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-gis-map-compliance -->
+
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-gis-map-layout -->
+<a id="deepseek-aidsh-gis-map-layout"></a>
+
+## `@deepseek-ai/dsh-gis-map-layout`
+
+- `inject`: `tools` · `subprocess` · `sandboxPolicy`
+- `source`: [`packages/gis/map-layout/src/index.ts:15`](../packages/gis/map-layout/src/index.ts)
+
+```ts config-catalog
+/** Required local runtime, authorized roots, and resource ceilings. */
+export interface Config {
+  /** Python executable for the configured worker. */
+  python: string
+  /** Filesystem roots approved for local access. */
+  trustedRoots: string[]
+  /** Prefix of the approved QGIS installation. */
+  qgisPrefix: string
+  /** Required qgis version. */
+  qgisVersion: string
+  /** Maximum file bytes allowed by the deployment. */
+  maxFileBytes: number
+  /** Maximum zones allowed by the deployment. */
+  maxZones: number
+  /** Maximum output bytes allowed by the deployment. */
+  maxOutputBytes: number
+  /** Memory budget in bytes. */
+  memoryBytes: number
+  /** Execution deadline in milliseconds. */
+  timeoutMs: number
+}
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-gis-map-layout -->
+
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-gis-map-production -->
+<a id="deepseek-aidsh-gis-map-production"></a>
+
+## `@deepseek-ai/dsh-gis-map-production`
+
+- `inject`: `tools` · `subprocess` · `sandboxPolicy`
+- `source`: [`packages/gis/map-production/src/index.ts:15`](../packages/gis/map-production/src/index.ts)
+
+```ts config-catalog
+/** Required local runtime, authorized roots, and resource ceilings. */
+export interface Config {
+  /** Absolute system Python with the PyQGIS bindings. */
+  python: string
+  /** Canonical Linux directories allowed to contain Session workspaces. */
+  trustedRoots: string[]
+  /** Absolute QGIS installation prefix. */
+  qgisPrefix: string
+  /** Exact QGIS version reported by the worker. */
+  qgisVersion: string
+  /** Per-input byte limit, at most 512 MiB. */
+  maxFileBytes: number
+  /** Reserved overlay configuration key, from 1 through 1000. */
+  maxZones: number
+  /** Separate byte limit for each PNG and serialized receipt, at most 16 MiB. */
+  maxOutputBytes: number
+  /** Additional worker address space in bytes, from 1 to 4 GiB. */
+  memoryBytes: number
+  /** Wall-clock limit in milliseconds, up to 180000. */
+  timeoutMs: number
+}
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-gis-map-production -->
+
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-gis-map-statistics -->
+<a id="deepseek-aidsh-gis-map-statistics"></a>
+
+## `@deepseek-ai/dsh-gis-map-statistics`
+
+- `inject`: `tools` · `sessions` · `sandboxPolicy` · `subprocess`
+- `refs`: `z` (`zod`)
+- `source`: [`packages/gis/map-statistics/src/index.ts:64`](../packages/gis/map-statistics/src/index.ts)
+
+```ts config-catalog
+/** Approves local copies of the pinned Census State Gazetteer. */
+export type Config = z.infer<typeof configSpec>
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-gis-map-statistics -->
+
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-gis-map-styling -->
+<a id="deepseek-aidsh-gis-map-styling"></a>
+
+## `@deepseek-ai/dsh-gis-map-styling`
+
+- `inject`: `tools` · `sandboxPolicy`
+- `source`: [`packages/gis/map-styling/src/index.ts:14`](../packages/gis/map-styling/src/index.ts)
+
+```ts config-catalog
+/** Canonical writable workspace roots on Linux. */
+export interface Config {
+  /** Session workspaces must be inside these absolute directories. */
+  trustedRoots: string[]
+}
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-gis-map-styling -->
+
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-gis-metadata-index -->
+<a id="deepseek-aidsh-gis-metadata-index"></a>
+
+## `@deepseek-ai/dsh-gis-metadata-index`
+
+- `inject`: `tools`
+- `source`: [`packages/gis/metadata-index/src/index.ts:20`](../packages/gis/metadata-index/src/index.ts)
+
+```ts config-catalog
+/** Trusted deployment adapters; these are not Tool parameters or receipt constructors. */
+export interface Config {
+  /** Authorized root for Session files. */
+  workspaceRoot: string
+  /** Recheck live Session/workspace access for every operation and source. Null path checks the Session. */
+  authorize(scope: Execution, path: string | null): Promise<boolean>
+  /** Bind the existing gisDataPreview.preview method; omitted means acquisition unavailable. */
+  preview?: { preview(scope: { workspaceRoot: string; sessionId: string }, path: string, signal: AbortSignal): Promise<unknown> }
+  /** Trusted host binding: deployment must be the frozen configuration used to mount this exact service.
+   * Missing/unproven or incompatible limits refuse acquisition before invoking schemaValidate. */
+  validator?: {
+    /** Host service used to validate registered datasets. */
+    service: { schemaValidate(args: Record<string, unknown>, exec: Execution & { callId: string }): Promise<unknown> }
+    /** Limits applied by the schema validation service. */
+    deployment: Readonly<{
+      /** Authorized root for Session files. */
+      workspaceRoot: string
+      /** Maximum features allowed by the deployment. */
+      maxFeatures: number
+      /** Maximum fields allowed by the deployment. */
+      maxFields: number
+      /** Maximum file bytes allowed by the deployment. */
+      maxFileBytes: number }>
+  }
+  /** Maximum records allowed by the deployment. */
+  maxRecords: number
+  /** Maximum index bytes allowed by the deployment. */
+  maxIndexBytes: number
+  /** Maximum record bytes allowed by the deployment. */
+  maxRecordBytes: number
+  /** Maximum sessions allowed by the deployment. */
+  maxSessions: number
+  /** Maximum session operations allowed by the deployment. */
+  maxSessionOperations: number
+  /** Maximum session hash bytes allowed by the deployment. */
+  maxSessionHashBytes: number
+  /** Maximum source bytes allowed by the deployment. */
+  maxSourceBytes: number
+  /** Maximum query hash bytes allowed by the deployment. */
+  maxQueryHashBytes: number
+  /** Execution deadline in milliseconds. */
+  timeoutMs: number
+}
+
+/** Explicit native host scope. Paths and Session ids alone never grant access. */
+export interface Execution {
+  /** Session authorized for this operation. */
+  sessionId: string
+  /** Authorized root for Session files. */
+  workspaceRoot: string
+  /** Cancellation signal for the active operation. */
+  signal: AbortSignal }
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-gis-metadata-index -->
+
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-gis-network-access -->
+<a id="deepseek-aidsh-gis-network-access"></a>
+
+## `@deepseek-ai/dsh-gis-network-access`
+
+- `inject`: `tools` · `sessions` · `subprocess` · `sandboxPolicy`
+- `source`: [`packages/gis/network-access/src/index.ts:11`](../packages/gis/network-access/src/index.ts)
+
+```ts config-catalog
+/** Operator-controlled roots and wall-clock limit for the fixed worker. */
+export interface Config {
+  /** Authorized root for Session files. */
+  workspaceRoot: string
+  /** Directory containing the approved worker runtime. */
+  runtimeRoot: string
+  /** Execution deadline in milliseconds. */
+  timeoutMs: number
+}
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-gis-network-access -->
+
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-gis-network-build -->
+<a id="deepseek-aidsh-gis-network-build"></a>
+
+## `@deepseek-ai/dsh-gis-network-build`
+
+- `inject`: `sessions` · `tools` · `subprocess` · `sandboxPolicy`
+- `source`: [`packages/gis/network-build/src/index.ts:43`](../packages/gis/network-build/src/index.ts)
+
+```ts config-catalog
+/** Deployment workspace, isolated backend and ceilings. */
+export interface Config {
+  /** Authorized root for Session files. */
+  workspaceRoot: string
+  /** Root directory of the approved backend files. */
+  backendRoot: string
+  /** Dataset registrations available to this deployment. */
+  datasets: Dataset[]
+  /** Maximum input bytes allowed by the deployment. */
+  maxInputBytes: number
+  /** Maximum output bytes allowed by the deployment. */
+  maxOutputBytes: number
+  /** Maximum features allowed by the deployment. */
+  maxFeatures: number
+  /** Maximum nodes allowed by the deployment. */
+  maxNodes: number
+  /** Maximum arcs allowed by the deployment. */
+  maxArcs: number
+  /** Maximum vertices allowed by the deployment. */
+  maxVertices: number
+  /** Maximum intersection checks allowed by the deployment. */
+  maxIntersectionChecks: number
+  /** Execution deadline in milliseconds. */
+  timeoutMs: number
+}
+
+/** Approved input path, field roles and source history. */
+export interface Dataset {
+  /** Path of the registered input. */
+  path: string
+  /** Layer selected from the registered dataset. */
+  layer: string
+  /** Column containing id values. */
+  idField: string
+  /** Column containing level values. */
+  levelField: string
+  /** Column containing direction values. */
+  directionField: string
+  /** Column containing bridge values. */
+  bridgeField?: string
+  /** Column containing tunnel values. */
+  tunnelField?: string
+  /** Column containing speed values. */
+  speedField?: string
+  /** Speed unit specified by the data provider. */
+  speedUnit?: 'km/h' | 'm/s'
+  /** Reference to the license governing the dataset. */
+  licenseRef: string
+  /** Acquisition timestamp of this observation. */
+  acquiredAt: string
+  /** Location from which the dataset was obtained. */
+  sourceUrl: string
+  /** Expected SHA-256 digest of the source. */
+  sourceSha256?: string
+  /** Turns status specified by the data provider. */
+  turnsStatus: 'EXPLICIT_NONE_DECLARED' | 'UNKNOWN'
+}
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-gis-network-build -->
+
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-gis-network-route -->
+<a id="deepseek-aidsh-gis-network-route"></a>
+
+## `@deepseek-ai/dsh-gis-network-route`
+
+- `inject`: `tools` · `sessions` · `subprocess` · `sandboxPolicy`
+- `source`: [`packages/gis/network-route/src/index.ts:11`](../packages/gis/network-route/src/index.ts)
+
+```ts config-catalog
+/** Operator-controlled roots and wall-clock limit for the fixed worker. */
+export interface Config {
+  /** Authorized root for Session files. */
+  workspaceRoot: string
+  /** Directory containing the approved worker runtime. */
+  runtimeRoot: string
+  /** Execution deadline in milliseconds. */
+  timeoutMs: number
+}
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-gis-network-route -->
+
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-gis-photo-camera -->
+<a id="deepseek-aidsh-gis-photo-camera"></a>
+
+## `@deepseek-ai/dsh-gis-photo-camera`
+
+- `inject`: `tools` · `subprocess` · `sandboxPolicy`
+- `source`: [`packages/gis/photo-camera/src/index.ts:17`](../packages/gis/photo-camera/src/index.ts)
+
+```ts config-catalog
+/** Host deployment settings for this plugin. */
+export interface Config {
+  /** Authorized root for Session files. */
+  workspaceRoot: string
+  /** Python executable for the configured worker. */
+  python: string
+  /** Bubblewrap executable used for process isolation. */
+  bubblewrap: string
+  /** Path to the approved executable. */
+  executable: string
+  /** Expected SHA-256 digest of the executable. */
+  executableSha256: string
+  /** Required backend version. */
+  backendVersion: string
+}
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-gis-photo-camera -->
+
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-gis-photo-ortho -->
+<a id="deepseek-aidsh-gis-photo-ortho"></a>
+
+## `@deepseek-ai/dsh-gis-photo-ortho`
+
+- `inject`: `tools` · `sessions` · `sandboxPolicy` · `subprocess`
+- `refs`: `z` (`zod`)
+- `source`: [`packages/gis/photo-ortho/src/index.ts:81`](../packages/gis/photo-ortho/src/index.ts)
+
+```ts config-catalog
+/** Each approved set binds an output grid and the order of its input rasters. */
+export type Config = z.input<typeof configSpec>
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-gis-photo-ortho -->
+
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-gis-photo-quality -->
+<a id="deepseek-aidsh-gis-photo-quality"></a>
+
+## `@deepseek-ai/dsh-gis-photo-quality`
+
+- `inject`: `tools` · `sessions` · `sandboxPolicy` · `subprocess`
+- `refs`: `z` (`zod`)
+- `source`: [`packages/gis/photo-quality/src/index.ts:77`](../packages/gis/photo-quality/src/index.ts)
+
+```ts config-catalog
+/** Approves directories of three original files from the pinned publisher revision. */
+export type Config = z.infer<typeof configSpec>
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-gis-photo-quality -->
+
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-gis-photo-reconstruction -->
+<a id="deepseek-aidsh-gis-photo-reconstruction"></a>
+
+## `@deepseek-ai/dsh-gis-photo-reconstruction`
+
+- `inject`: `tools` · `sessions` · `sandboxPolicy` · `subprocess`
+- `refs`: `z` (`zod`)
+- `source`: [`packages/gis/photo-reconstruction/src/index.ts:87`](../packages/gis/photo-reconstruction/src/index.ts)
+
+```ts config-catalog
+/** Deployment roots and operator-approved posed datasets. */
+export type Config = z.infer<typeof configSpec>
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-gis-photo-reconstruction -->
+
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-gis-photo-solver -->
+<a id="deepseek-aidsh-gis-photo-solver"></a>
+
+## `@deepseek-ai/dsh-gis-photo-solver`
+
+- `inject`: `tools` · `sessions` · `sandboxPolicy` · `subprocess`
+- `refs`: `z` (`zod`)
+- `source`: [`packages/gis/photo-solver/src/index.ts:76`](../packages/gis/photo-solver/src/index.ts)
+
+```ts config-catalog
+/** Each approved data reference binds a reference JPEG and a target JPEG in that order. */
+export type Config = z.input<typeof configSpec>
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-gis-photo-solver -->
+
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-gis-plugin-activation -->
+<a id="deepseek-aidsh-gis-plugin-activation"></a>
+
+## `@deepseek-ai/dsh-gis-plugin-activation`
+
+- `inject`: `profileContext` · `loader` · `pluginManager` · `sessions` · `tools`
+- `refs`: `z` (`zod`)
+- `source`: [`packages/gis/plugin-activation/src/contract.ts:24`](../packages/gis/plugin-activation/src/contract.ts)
+
+```ts config-catalog
+/** Operator-owned version 1 mapping and logical dependency facts. */
+export type Config = z.infer<typeof configSchema>
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-gis-plugin-activation -->
+
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-gis-pointcloud-io -->
+<a id="deepseek-aidsh-gis-pointcloud-io"></a>
+
+## `@deepseek-ai/dsh-gis-pointcloud-io`
+
+- `inject`: `subprocess` · `tools`
+- `source`: [`packages/gis/pointcloud-io/src/index.ts:13`](../packages/gis/pointcloud-io/src/index.ts)
+
+```ts config-catalog
+/** Host deployment settings for this plugin. */
+export interface Config {
+  /** Python executable for the configured worker. */
+  python: string
+  /** Path to the approved pdal executable. */
+  pdalBinary: string
+  /** Authorized root for Session files. */
+  workspaceRoot: string
+  /** Maximum file bytes allowed by the deployment. */
+  maxFileBytes: number
+  /** Maximum points allowed by the deployment. */
+  maxPoints: number
+  /** Maximum output bytes allowed by the deployment. */
+  maxOutputBytes: number
+  /** Execution deadline in milliseconds. */
+  timeoutMs: number
+}
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-gis-pointcloud-io -->
+
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-gis-pointcloud-processing -->
+<a id="deepseek-aidsh-gis-pointcloud-processing"></a>
+
+## `@deepseek-ai/dsh-gis-pointcloud-processing`
+
+- `inject`: `subprocess` · `tools`
+- `source`: [`packages/gis/pointcloud-processing/src/index.ts:16`](../packages/gis/pointcloud-processing/src/index.ts)
+
+```ts config-catalog
+/** Host-selected executable, workspace authorization and per-call budgets. */
+export interface Config {
+  /** Python executable for the configured worker. */
+  python: string
+  /** Authorized root for Session files. */
+  workspaceRoot: string
+  /** Maximum file bytes allowed by the deployment. */
+  maxFileBytes: number
+  /** Maximum points allowed by the deployment. */
+  maxPoints: number
+  /** Execution deadline in milliseconds. */
+  timeoutMs: number
+}
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-gis-pointcloud-processing -->
+
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-gis-pointcloud-surface -->
+<a id="deepseek-aidsh-gis-pointcloud-surface"></a>
+
+## `@deepseek-ai/dsh-gis-pointcloud-surface`
+
+- `inject`: `subprocess` · `tools`
+- `source`: [`packages/gis/pointcloud-surface/src/index.ts:14`](../packages/gis/pointcloud-surface/src/index.ts)
+
+```ts config-catalog
+/** Host deployment settings for this plugin. */
+export interface Config {
+  /** Python executable for the configured worker. */
+  python: string
+  /** Path to the approved pdal executable. */
+  pdalBinary: string
+  /** Required pdal version. */
+  pdalVersion: string
+  /** Authorized root for Session files. */
+  workspaceRoot: string
+  /** Maximum file bytes allowed by the deployment. */
+  maxFileBytes: number
+  /** Maximum cells allowed by the deployment. */
+  maxCells: number
+  /** Maximum output bytes allowed by the deployment. */
+  maxOutputBytes: number
+  /** Execution deadline in milliseconds. */
+  timeoutMs: number
+}
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-gis-pointcloud-surface -->
+
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-gis-project-session -->
+<a id="deepseek-aidsh-gis-project-session"></a>
+
+## `@deepseek-ai/dsh-gis-project-session`
+
+- `inject`: `tools` · `sessions` · `sessionPersistence` · `workspaceRegistry` · `storageDomain` · `workspaceFiles` · `sandboxPolicy` · `fs`
+- `source`: [`packages/gis/project-session/src/index.ts:26`](../packages/gis/project-session/src/index.ts)
+
+```ts config-catalog
+/** Trusted deployment grants; identifiers alone never authorize access. */
+export interface Config {
+  /** Filesystem roots covered by the grant. */
+  roots: Record<string, string>
+  /** Access grants evaluated for the requesting Session. */
+  grants: {
+    /** Caller identity covered by the grant. */
+    initiator: string
+    /** Session IDs covered by the grant. */
+    sessions: string[]
+    /** Workspaces covered by the grant. */
+    workspaces: string[]
+    /** Filesystem roots covered by the grant. */
+    roots: string[] }[]
+  /** Maximum result bytes allowed by the deployment. */
+  maxResultBytes: number
+  /** Maximum session bytes allowed by the deployment. */
+  maxSessionBytes: number
+  /** Maximum events allowed by the deployment. */
+  maxEvents: number
+  /** Maximum file bytes allowed by the deployment. */
+  maxFileBytes: number
+  /** Maximum associations allowed by the deployment. */
+  maxAssociations: number
+  /** Maximum projects allowed by the deployment. */
+  maxProjects: number
+  /** Number of entries returned per page. */
+  pageSize: number
+}
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-gis-project-session -->
+
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-gis-provenance-evidence -->
+<a id="deepseek-aidsh-gis-provenance-evidence"></a>
+
+## `@deepseek-ai/dsh-gis-provenance-evidence`
+
+- `inject`: `tools` · `workspaceFiles` · `sessionPersistence` · `fs`
+- `source`: [`packages/gis/provenance-evidence/src/index.ts:16`](../packages/gis/provenance-evidence/src/index.ts)
+
+```ts config-catalog
+/** Explicit deployment budgets. No caller-provided authorization root. */
+export interface Config extends Limits {
+  /** Per-query deadline in milliseconds. Defaults to the ceiling of 120000. */
+  timeoutMs?: number
+}
+
+/** Deployment-selected projection and read budgets. */
+export interface Limits {
+  /** Maximum session bytes allowed by the deployment. */
+  maxSessionBytes: number
+  /** Maximum events allowed by the deployment. */
+  maxEvents: number
+  /** Maximum nodes allowed by the deployment. */
+  maxNodes: number
+  /** Maximum page size allowed by the deployment. */
+  maxPageSize: number
+  /** Maximum result bytes allowed by the deployment. */
+  maxResultBytes: number
+  /** Maximum parameter bytes allowed by the deployment. */
+  maxParameterBytes: number
+  /** Maximum string bytes allowed by the deployment. */
+  maxStringBytes: number
+  /** Maximum hash bytes allowed by the deployment. */
+  maxHashBytes: number
+  /** Bytes read per digest update. */
+  hashChunkBytes: number
+  /** Maximum depth allowed by the deployment. */
+  maxDepth: number
+}
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-gis-provenance-evidence -->
+
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-gis-raster-algebra -->
+<a id="deepseek-aidsh-gis-raster-algebra"></a>
+
+## `@deepseek-ai/dsh-gis-raster-algebra`
+
+- `inject`: `subprocess` · `tools`
+- `source`: [`packages/gis/raster-algebra/src/index.ts:14`](../packages/gis/raster-algebra/src/index.ts)
+
+```ts config-catalog
+/** Explicit host authorization and finite process, input and staging budgets. */
+export interface Config {
+  /** Absolute Python interpreter used by the isolated GDAL worker. */
+  python: string
+  /** Canonical workspace roots that the worker may read and write. */
+  trustedRoots: string[]
+  /** Maximum size of each input raster in bytes. */
+  maxFileBytes: number
+  /** Maximum number of raster cells processed by one call. */
+  maxCells: number
+  /** Virtual address-space budget for the cold GDAL worker. */
+  memoryBytes: number
+  /** Maximum private staging bytes used before atomic publication. */
+  maxTempBytes: number
+  /** Maximum wall-clock time for one worker call in milliseconds. */
+  timeoutMs: number
+}
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-gis-raster-algebra -->
+
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-gis-raster-classification -->
+<a id="deepseek-aidsh-gis-raster-classification"></a>
+
+## `@deepseek-ai/dsh-gis-raster-classification`
+
+- `inject`: `subprocess` · `tools`
+- `source`: [`packages/gis/raster-classification/src/index.ts:12`](../packages/gis/raster-classification/src/index.ts)
+
+```ts config-catalog
+/** Explicit deployment authorization, interpreter and finite execution budgets. */
+export interface Config {
+  /** Python executable for the configured worker. */
+  python: string
+  /** Filesystem roots approved for local access. */
+  trustedRoots: string[]
+  /** Maximum file bytes allowed by the deployment. */
+  maxFileBytes: number
+  /** Cell limit for connected regions and for intervals without an explicit override. */
+  maxCells: number
+  /** Optional interval-only cell limit, at most 8,000,000. */
+  maxIntervalCells?: number
+  /** Maximum regions allowed by the deployment. */
+  maxRegions: number
+  /** Maximum temp bytes allowed by the deployment. */
+  maxTempBytes: number
+  /** Memory budget in bytes. */
+  memoryBytes: number
+  /** Execution deadline in milliseconds. */
+  timeoutMs: number
+}
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-gis-raster-classification -->
+
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-gis-raster-grid -->
+<a id="deepseek-aidsh-gis-raster-grid"></a>
+
+## `@deepseek-ai/dsh-gis-raster-grid`
+
+- `inject`: `subprocess` · `tools`
+- `source`: [`packages/gis/raster-grid/src/index.ts:12`](../packages/gis/raster-grid/src/index.ts)
+
+```ts config-catalog
+/** Explicit host runtime, authorization, budgets and comparison tolerance. */
+export interface Config {
+  /** Absolute path to the GDAL interpreter. */
+  python: string
+  /** Canonical authorized directories within which Session files may be accessed. */
+  trustedRoots: string[]
+  /** Byte limit per raster or vector file. */
+  maxFileBytes: number
+  /** Maximum width times height times band count. */
+  maxCells: number
+  /** Maximum source band count. */
+  maxBands: number
+  /** Combined snapshot and output staging budget in bytes. */
+  maxTempBytes: number
+  /** Worker address space limit in bytes. */
+  memoryBytes: number
+  /** GDAL warp buffer budget in bytes. */
+  warpMemoryBytes: number
+  /** Worker deadline in milliseconds. */
+  timeoutMs: number
+  /** Maximum grid comparison error in pixels. */
+  gridTolerancePixels: number
+}
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-gis-raster-grid -->
+
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-gis-raster-io -->
+<a id="deepseek-aidsh-gis-raster-io"></a>
+
+## `@deepseek-ai/dsh-gis-raster-io`
+
+- `inject`: `subprocess` · `tools`
+- `source`: [`packages/gis/raster-io/src/index.ts:12`](../packages/gis/raster-io/src/index.ts)
+
+```ts config-catalog
+/** Host-owned interpreter, roots and finite budgets. */
+export interface Config {
+  /** Python executable for the configured worker. */
+  python: string
+  /** Filesystem roots approved for local access. */
+  trustedRoots: string[]
+  /** Maximum file bytes allowed by the deployment. */
+  maxFileBytes: number
+  /** Maximum cells allowed by the deployment. */
+  maxCells: number
+  /** Memory budget in bytes. */
+  memoryBytes: number
+  /** Execution deadline in milliseconds. */
+  timeoutMs: number
+}
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-gis-raster-io -->
+
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-gis-raster-statistics -->
+<a id="deepseek-aidsh-gis-raster-statistics"></a>
+
+## `@deepseek-ai/dsh-gis-raster-statistics`
+
+- `inject`: `tools` · `subprocess` · `sandboxPolicy`
+- `source`: [`packages/gis/raster-statistics/src/index.ts:19`](../packages/gis/raster-statistics/src/index.ts)
+
+```ts config-catalog
+/** Explicit deployment authorization and budgets; all settings are required. */
+export interface Config {
+  /** Absolute Linux interpreter path with GDAL and NumPy. */
+  python: string
+  /** Canonical directories containing authorized Session workspaces. */
+  trustedRoots: string[]
+  /** Maximum bytes per source file. */
+  maxFileBytes: number
+  /** Maximum raster pixels times selected bands. */
+  maxCells: number
+  /** Maximum polygon features per zonal request. */
+  maxZones: number
+  /** Maximum zone candidate or point comparisons across selected bands. */
+  maxComparisons: number
+  /** Maximum bytes each for the JSON artifact and receipt. */
+  maxOutputBytes: number
+  /** Additional virtual memory permitted after native imports, in bytes. */
+  memoryBytes: number
+  /** Worker deadline in milliseconds. */
+  timeoutMs: number
+}
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-gis-raster-statistics -->
+
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-gis-rs-app-agriculture -->
+<a id="deepseek-aidsh-gis-rs-app-agriculture"></a>
+
+## `@deepseek-ai/dsh-gis-rs-app-agriculture`
+
+- `inject`: `tools` · `sessions` · `sandboxPolicy` · `subprocess`
+- `refs`: `z` (`zod`)
+- `source`: [`packages/gis/rs-app-agriculture/src/index.ts:85`](../packages/gis/rs-app-agriculture/src/index.ts)
+
+```ts config-catalog
+/** Approved declarations and reports are bound to exact paths and digests in one Session workspace. */
+export type Config = z.infer<typeof configSpec>
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-gis-rs-app-agriculture -->
+
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-gis-rs-app-atmosphere -->
+<a id="deepseek-aidsh-gis-rs-app-atmosphere"></a>
+
+## `@deepseek-ai/dsh-gis-rs-app-atmosphere`
+
+- `inject`: `tools` · `sessions` · `sandboxPolicy` · `subprocess`
+- `refs`: `z` (`zod`)
+- `source`: [`packages/gis/rs-app-atmosphere/src/index.ts:72`](../packages/gis/rs-app-atmosphere/src/index.ts)
+
+```ts config-catalog
+/** Approves an original AERONET file, SHA-256, site and UTC period in the Session workspace. */
+export type Config = z.infer<typeof configSpec>
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-gis-rs-app-atmosphere -->
+
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-gis-rs-app-coastal-ocean -->
+<a id="deepseek-aidsh-gis-rs-app-coastal-ocean"></a>
+
+## `@deepseek-ai/dsh-gis-rs-app-coastal-ocean`
+
+- `inject`: `tools` · `sessions` · `sandboxPolicy` · `subprocess`
+- `refs`: `z` (`zod`)
+- `source`: [`packages/gis/rs-app-coastal-ocean/src/index.ts:78`](../packages/gis/rs-app-coastal-ocean/src/index.ts)
+
+```ts config-catalog
+/** Each approval binds a gauge declaration and original water-level response to exact paths and digests. */
+export type Config = z.infer<typeof configSpec>
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-gis-rs-app-coastal-ocean -->
+
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-gis-rs-app-cryosphere -->
+<a id="deepseek-aidsh-gis-rs-app-cryosphere"></a>
+
+## `@deepseek-ai/dsh-gis-rs-app-cryosphere`
+
+- `inject`: `tools` · `sessions` · `sandboxPolicy` · `subprocess`
+- `refs`: `z` (`zod`)
+- `source`: [`packages/gis/rs-app-cryosphere/src/index.ts:86`](../packages/gis/rs-app-cryosphere/src/index.ts)
+
+```ts config-catalog
+/** Each approval binds a declaration and ordered original GeoTIFFs to exact paths and digests. */
+export type Config = z.infer<typeof configSpec>
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-gis-rs-app-cryosphere -->
+
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-gis-rs-app-ecosystem -->
+<a id="deepseek-aidsh-gis-rs-app-ecosystem"></a>
+
+## `@deepseek-ai/dsh-gis-rs-app-ecosystem`
+
+- `inject`: `tools` · `sessions` · `sandboxPolicy` · `subprocess`
+- `refs`: `z` (`zod`)
+- `source`: [`packages/gis/rs-app-ecosystem/src/index.ts:82`](../packages/gis/rs-app-ecosystem/src/index.ts)
+
+```ts config-catalog
+/** Each deployment approval binds a declaration and its source to exact workspace paths and hashes. */
+export type Config = z.infer<typeof configSpec>
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-gis-rs-app-ecosystem -->
+
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-gis-rs-app-flood -->
+<a id="deepseek-aidsh-gis-rs-app-flood"></a>
+
+## `@deepseek-ai/dsh-gis-rs-app-flood`
+
+- `inject`: `tools` · `sessions` · `sandboxPolicy` · `subprocess`
+- `refs`: `z` (`zod`)
+- `source`: [`packages/gis/rs-app-flood/src/index.ts:76`](../packages/gis/rs-app-flood/src/index.ts)
+
+```ts config-catalog
+/** Approves a CEMS source digest and its documented observation times for the Session workspace. */
+export type Config = z.infer<typeof configSpec>
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-gis-rs-app-flood -->
+
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-gis-rs-app-forestry -->
+<a id="deepseek-aidsh-gis-rs-app-forestry"></a>
+
+## `@deepseek-ai/dsh-gis-rs-app-forestry`
+
+- `inject`: `tools` · `sessions` · `sandboxPolicy` · `subprocess`
+- `refs`: `z` (`zod`)
+- `source`: [`packages/gis/rs-app-forestry/src/index.ts:83`](../packages/gis/rs-app-forestry/src/index.ts)
+
+```ts config-catalog
+/** Each approval binds an exact declaration and canopy-height raster in one native Session workspace. */
+export type Config = z.infer<typeof configSpec>
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-gis-rs-app-forestry -->
+
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-gis-rs-app-geohazard -->
+<a id="deepseek-aidsh-gis-rs-app-geohazard"></a>
+
+## `@deepseek-ai/dsh-gis-rs-app-geohazard`
+
+- `inject`: `tools` · `sessions` · `sandboxPolicy` · `subprocess`
+- `refs`: `z` (`zod`)
+- `source`: [`packages/gis/rs-app-geohazard/src/index.ts:62`](../packages/gis/rs-app-geohazard/src/index.ts)
+
+```ts config-catalog
+/** Approves local copies of the pinned NASA public catalog export. */
+export type Config = z.infer<typeof configSpec>
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-gis-rs-app-geohazard -->
+
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-gis-rs-app-geology -->
+<a id="deepseek-aidsh-gis-rs-app-geology"></a>
+
+## `@deepseek-ai/dsh-gis-rs-app-geology`
+
+- `inject`: `tools` · `sessions` · `sandboxPolicy` · `subprocess`
+- `refs`: `z` (`zod`)
+- `source`: [`packages/gis/rs-app-geology/src/index.ts:65`](../packages/gis/rs-app-geology/src/index.ts)
+
+```ts config-catalog
+/** Approves exact published text spectra for the specified Session workspace. */
+export type Config = z.infer<typeof configSpec>
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-gis-rs-app-geology -->
+
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-gis-rs-app-inland-water -->
+<a id="deepseek-aidsh-gis-rs-app-inland-water"></a>
+
+## `@deepseek-ai/dsh-gis-rs-app-inland-water`
+
+- `inject`: `tools` · `sessions` · `sandboxPolicy` · `subprocess`
+- `refs`: `z` (`zod`)
+- `source`: [`packages/gis/rs-app-inland-water/src/index.ts:76`](../packages/gis/rs-app-inland-water/src/index.ts)
+
+```ts config-catalog
+/** Each approval binds a point spectral declaration and CSV to an exact workspace path and digest. */
+export type Config = z.infer<typeof configSpec>
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-gis-rs-app-inland-water -->
+
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-gis-rs-app-landcover -->
+<a id="deepseek-aidsh-gis-rs-app-landcover"></a>
+
+## `@deepseek-ai/dsh-gis-rs-app-landcover`
+
+- `inject`: `tools` · `sessions` · `sandboxPolicy` · `subprocess`
+- `refs`: `z` (`zod`)
+- `source`: [`packages/gis/rs-app-landcover/src/index.ts:82`](../packages/gis/rs-app-landcover/src/index.ts)
+
+```ts config-catalog
+/** Each approval binds an exact declaration and raster in one native Session workspace. */
+export type Config = z.infer<typeof configSpec>
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-gis-rs-app-landcover -->
+
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-gis-rs-app-soil -->
+<a id="deepseek-aidsh-gis-rs-app-soil"></a>
+
+## `@deepseek-ai/dsh-gis-rs-app-soil`
+
+- `inject`: `tools` · `sessions` · `sandboxPolicy` · `subprocess`
+- `refs`: `z` (`zod`)
+- `source`: [`packages/gis/rs-app-soil/src/index.ts:85`](../packages/gis/rs-app-soil/src/index.ts)
+
+```ts config-catalog
+/** Layer files and the declaration are bound to exact paths and digests in one Session workspace. */
+export type Config = z.infer<typeof configSpec>
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-gis-rs-app-soil -->
+
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-gis-rs-app-urban -->
+<a id="deepseek-aidsh-gis-rs-app-urban"></a>
+
+## `@deepseek-ai/dsh-gis-rs-app-urban`
+
+- `inject`: `tools` · `sessions` · `sandboxPolicy` · `subprocess`
+- `refs`: `z` (`zod`)
+- `source`: [`packages/gis/rs-app-urban/src/index.ts:78`](../packages/gis/rs-app-urban/src/index.ts)
+
+```ts config-catalog
+/** Each approved tile binds a published file name, SHA-256 and original grid to a Session workspace. */
+export type Config = z.infer<typeof configSpec>
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-gis-rs-app-urban -->
+
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-gis-rs-app-vegetation -->
+<a id="deepseek-aidsh-gis-rs-app-vegetation"></a>
+
+## `@deepseek-ai/dsh-gis-rs-app-vegetation`
+
+- `inject`: `tools` · `sessions` · `sandboxPolicy` · `subprocess`
+- `refs`: `z` (`zod`)
+- `source`: [`packages/gis/rs-app-vegetation/src/index.ts:82`](../packages/gis/rs-app-vegetation/src/index.ts)
+
+```ts config-catalog
+/** Each approval binds the source declaration, NDVI and QA to exact hashes in one Session workspace. */
+export type Config = z.infer<typeof configSpec>
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-gis-rs-app-vegetation -->
+
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-gis-rs-app-wildfire -->
+<a id="deepseek-aidsh-gis-rs-app-wildfire"></a>
+
+## `@deepseek-ai/dsh-gis-rs-app-wildfire`
+
+- `inject`: `tools` · `sessions` · `sandboxPolicy` · `subprocess`
+- `refs`: `z` (`zod`)
+- `source`: [`packages/gis/rs-app-wildfire/src/index.ts:65`](../packages/gis/rs-app-wildfire/src/index.ts)
+
+```ts config-catalog
+/** Approves local copies of the pinned public USGS training archive. */
+export type Config = z.infer<typeof configSpec>
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-gis-rs-app-wildfire -->
+
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-gis-rs-change -->
+<a id="deepseek-aidsh-gis-rs-change"></a>
+
+## `@deepseek-ai/dsh-gis-rs-change`
+
+- `inject`: `tools` · `sessions` · `sandboxPolicy` · `subprocess`
+- `refs`: `z` (`zod`)
+- `source`: [`packages/gis/rs-change/src/index.ts:84`](../packages/gis/rs-change/src/index.ts)
+
+```ts config-catalog
+/** Each approved pair binds both epochs, the shared mask and its versioned declaration. */
+export type Config = z.infer<typeof configSpec>
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-gis-rs-change -->
+
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-gis-rs-classification -->
+<a id="deepseek-aidsh-gis-rs-classification"></a>
+
+## `@deepseek-ai/dsh-gis-rs-classification`
+
+- `inject`: `tools` · `sessions` · `sandboxPolicy` · `subprocess`
+- `refs`: `z` (`zod`)
+- `source`: [`packages/gis/rs-classification/src/index.ts:94`](../packages/gis/rs-classification/src/index.ts)
+
+```ts config-catalog
+/** Approve reference preparation inputs and optional pixel agreement cases. */
+export interface Config {
+  /** Authorized root for Session files. */
+  workspaceRoot: string
+  /** Input assets available to this deployment. */
+  assets: Array<z.infer<typeof assetSpec>>
+  /** Registered cases for checking agreement between engines. */
+  agreementCases?: Array<z.infer<typeof agreementCase>> | null
+}
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-gis-rs-classification -->
+
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-gis-rs-detection -->
+<a id="deepseek-aidsh-gis-rs-detection"></a>
+
+## `@deepseek-ai/dsh-gis-rs-detection`
+
+- `inject`: `tools` · `sessions` · `sandboxPolicy` · `subprocess`
+- `refs`: `z` (`zod`)
+- `source`: [`packages/gis/rs-detection/src/index.ts:83`](../packages/gis/rs-detection/src/index.ts)
+
+```ts config-catalog
+/** Each approval binds a declaration, search scene and template to exact hashes in one Session workspace. */
+export type Config = z.infer<typeof configSpec>
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-gis-rs-detection -->
+
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-gis-rs-geometric -->
+<a id="deepseek-aidsh-gis-rs-geometric"></a>
+
+## `@deepseek-ai/dsh-gis-rs-geometric`
+
+- `inject`: `tools` · `sessions` · `sandboxPolicy` · `subprocess`
+- `refs`: `z` (`zod`)
+- `source`: [`packages/gis/rs-geometric/src/index.ts:78`](../packages/gis/rs-geometric/src/index.ts)
+
+```ts config-catalog
+/** The deployment binds input paths and exact bytes to their approved bands. */
+export type Config = z.infer<typeof configSpec>
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-gis-rs-geometric -->
+
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-gis-rs-hyperspectral -->
+<a id="deepseek-aidsh-gis-rs-hyperspectral"></a>
+
+## `@deepseek-ai/dsh-gis-rs-hyperspectral`
+
+- `inject`: `tools` · `sessions` · `sandboxPolicy`
+- `refs`: `z` (`zod`)
+- `source`: [`packages/gis/rs-hyperspectral/src/index.ts:65`](../packages/gis/rs-hyperspectral/src/index.ts)
+
+```ts config-catalog
+/** Approve exact bytes for each spectrum file in a single DSH workspace. */
+export type Config = z.infer<typeof configSpec>
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-gis-rs-hyperspectral -->
+
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-gis-rs-lidar -->
+<a id="deepseek-aidsh-gis-rs-lidar"></a>
+
+## `@deepseek-ai/dsh-gis-rs-lidar`
+
+- `inject`: `tools` · `sessions` · `sandboxPolicy` · `subprocess`
+- `refs`: `z` (`zod`)
+- `source`: [`packages/gis/rs-lidar/src/index.ts:87`](../packages/gis/rs-lidar/src/index.ts)
+
+```ts config-catalog
+/** Each approval binds a declaration and its exact HDF5 file in one Session workspace. */
+export type Config = z.infer<typeof configSpec>
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-gis-rs-lidar -->
+
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-gis-rs-products -->
+<a id="deepseek-aidsh-gis-rs-products"></a>
+
+## `@deepseek-ai/dsh-gis-rs-products`
+
+- `inject`: `tools` · `sessions` · `sandboxPolicy`
+- `refs`: `z` (`zod`)
+- `source`: [`packages/gis/rs-products/src/index.ts:66`](../packages/gis/rs-products/src/index.ts)
+
+```ts config-catalog
+/** Deployment workspace and operator-approved original MTL paths and hashes. */
+export type Config = z.infer<typeof configSpec>
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-gis-rs-products -->
+
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-gis-rs-quality -->
+<a id="deepseek-aidsh-gis-rs-quality"></a>
+
+## `@deepseek-ai/dsh-gis-rs-quality`
+
+- `inject`: `tools` · `sessions` · `sandboxPolicy` · `subprocess`
+- `source`: [`packages/gis/rs-quality/src/index.ts:82`](../packages/gis/rs-quality/src/index.ts)
+
+```ts config-catalog
+/** Deployment inputs identify authorized files and bind the source label of each declared QA asset. */
+export interface Config {
+  /** Authorized root for Session files. */
+  workspaceRoot: string
+  /** Input assets available to this deployment. */
+  assets: Array<{
+    /** Path of the registered input. */
+    path: string
+    /** Expected SHA-256 digest of the input bytes. */
+    sha256: string
+    /** Origin recorded for this registration. */
+    source: string
+    /** Terms governing use of the asset. */
+    license: string
+    /** Qa source specified by the data provider. */
+    qaSource?: string | null }>
+}
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-gis-rs-quality -->
+
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-gis-rs-radiometry -->
+<a id="deepseek-aidsh-gis-rs-radiometry"></a>
+
+## `@deepseek-ai/dsh-gis-rs-radiometry`
+
+- `inject`: `tools` · `sessions` · `sandboxPolicy` · `subprocess`
+- `refs`: `z` (`zod`)
+- `source`: [`packages/gis/rs-radiometry/src/index.ts:91`](../packages/gis/rs-radiometry/src/index.ts)
+
+```ts config-catalog
+/** Each authorized dataset binds the original band, raw MTL and exact pixel window. */
+export type Config = z.infer<typeof configSpec>
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-gis-rs-radiometry -->
+
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-gis-rs-sar -->
+<a id="deepseek-aidsh-gis-rs-sar"></a>
+
+## `@deepseek-ai/dsh-gis-rs-sar`
+
+- `inject`: `tools` · `sessions` · `sandboxPolicy` · `subprocess`
+- `refs`: `z` (`zod`)
+- `source`: [`packages/gis/rs-sar/src/index.ts:82`](../packages/gis/rs-sar/src/index.ts)
+
+```ts config-catalog
+/** Each approval binds a declaration, power band and quality mask to exact hashes in one Session workspace. */
+export type Config = z.infer<typeof configSpec>
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-gis-rs-sar -->
+
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-gis-rs-segmentation -->
+<a id="deepseek-aidsh-gis-rs-segmentation"></a>
+
+## `@deepseek-ai/dsh-gis-rs-segmentation`
+
+- `inject`: `tools` · `sessions` · `sandboxPolicy` · `subprocess`
+- `refs`: `z` (`zod`)
+- `source`: [`packages/gis/rs-segmentation/src/index.ts:82`](../packages/gis/rs-segmentation/src/index.ts)
+
+```ts config-catalog
+/** Each approval binds the source declaration, NDVI and QA to exact hashes in one Session workspace. */
+export type Config = z.infer<typeof configSpec>
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-gis-rs-segmentation -->
+
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-gis-rs-spatial-features -->
+<a id="deepseek-aidsh-gis-rs-spatial-features"></a>
+
+## `@deepseek-ai/dsh-gis-rs-spatial-features`
+
+- `inject`: `tools` · `sessions` · `sandboxPolicy` · `subprocess`
+- `refs`: `z` (`zod`)
+- `source`: [`packages/gis/rs-spatial-features/src/index.ts:82`](../packages/gis/rs-spatial-features/src/index.ts)
+
+```ts config-catalog
+/** Each approval binds the source declaration, NDVI and QA to exact hashes in one Session workspace. */
+export type Config = z.infer<typeof configSpec>
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-gis-rs-spatial-features -->
+
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-gis-rs-spectral -->
+<a id="deepseek-aidsh-gis-rs-spectral"></a>
+
+## `@deepseek-ai/dsh-gis-rs-spectral`
+
+- `inject`: `tools` · `sessions` · `sandboxPolicy` · `subprocess`
+- `refs`: `z` (`zod`)
+- `source`: [`packages/gis/rs-spectral/src/index.ts:83`](../packages/gis/rs-spectral/src/index.ts)
+
+```ts config-catalog
+/** Deployment approval binds the bytes of a GeoTIFF and its matching reflectance declaration. */
+export type Config = z.infer<typeof configSpec>
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-gis-rs-spectral -->
+
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-gis-rs-thermal -->
+<a id="deepseek-aidsh-gis-rs-thermal"></a>
+
+## `@deepseek-ai/dsh-gis-rs-thermal`
+
+- `inject`: `tools` · `sessions` · `sandboxPolicy` · `subprocess`
+- `refs`: `z` (`zod`)
+- `source`: [`packages/gis/rs-thermal/src/index.ts:86`](../packages/gis/rs-thermal/src/index.ts)
+
+```ts config-catalog
+/** Approve exact declaration, MTL and encoded raster bytes in a single DSH workspace. */
+export type Config = z.infer<typeof configSpec>
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-gis-rs-thermal -->
+
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-gis-rs-time-series -->
+<a id="deepseek-aidsh-gis-rs-time-series"></a>
+
+## `@deepseek-ai/dsh-gis-rs-time-series`
+
+- `inject`: `tools` · `sessions` · `sandboxPolicy` · `subprocess`
+- `refs`: `z` (`zod`)
+- `source`: [`packages/gis/rs-time-series/src/index.ts:83`](../packages/gis/rs-time-series/src/index.ts)
+
+```ts config-catalog
+/** Each authorization binds a manifest and its exact per-epoch rasters in one Session workspace. */
+export type Config = z.infer<typeof configSpec>
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-gis-rs-time-series -->
+
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-gis-schema-clean -->
+<a id="deepseek-aidsh-gis-schema-clean"></a>
+
+## `@deepseek-ai/dsh-gis-schema-clean`
+
+- `inject`: `tools` · `subprocess`
+- `source`: [`packages/gis/schema-clean/src/index.ts:11`](../packages/gis/schema-clean/src/index.ts)
+
+```ts config-catalog
+/** Deployment-selected runtime, authorization root and positive budgets; no backend discovery. */
+export interface Config extends EngineConfig {}
+
+/** Explicit deployment paths, all owned by the Host rather than tool JSON. */
+export interface EngineConfig {
+  /** Python executable for the configured worker. */
+  python: string
+  /** Authorized root for Session files. */
+  workspaceRoot: string
+  /** Maximum file bytes allowed by the deployment. */
+  maxFileBytes: number
+  /** Maximum output bytes allowed by the deployment. */
+  maxOutputBytes: number
+  /** Maximum features allowed by the deployment. */
+  maxFeatures: number
+  /** Maximum fields allowed by the deployment. */
+  maxFields: number
+  /** Execution deadline in milliseconds. */
+  timeoutMs: number
+}
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-gis-schema-clean -->
+
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-gis-spatial-db -->
+<a id="deepseek-aidsh-gis-spatial-db"></a>
+
+## `@deepseek-ai/dsh-gis-spatial-db`
+
+- `inject`: `tools` · `subprocess`
+- `source`: [`packages/gis/spatial-db/src/index.ts:14`](../packages/gis/spatial-db/src/index.ts)
+
+```ts config-catalog
+/** Host-controlled paths and execution deadline; never model arguments. */
+export interface Config {
+  /** Python executable for the configured worker. */
+  python: string
+  /** Bubblewrap executable used for process isolation. */
+  bubblewrap: string
+  /** Operator-supplied catalog for this deployment. */
+  catalog: string
+  /** Authorized root for Session files. */
+  workspaceRoot: string
+  /** Directory containing the approved worker runtime. */
+  runtimeRoot: string
+  /** Execution deadline in milliseconds. */
+  timeoutMs: number }
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-gis-spatial-db -->
+
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-gis-stat-interpolation -->
+<a id="deepseek-aidsh-gis-stat-interpolation"></a>
+
+## `@deepseek-ai/dsh-gis-stat-interpolation`
+
+- `inject`: `tools` · `subprocess` · `workspaceFiles` · `sandboxPolicy`
+- `source`: [`packages/gis/stat-interpolation/src/index.ts:14`](../packages/gis/stat-interpolation/src/index.ts)
+
+```ts config-catalog
+/** Host deployment settings for this plugin. */
+export interface Config {
+  /** Python executable for the configured worker. */
+  python: string
+  /** Filesystem roots approved for local access. */
+  trustedRoots: string[]
+  /** Maximum file bytes allowed by the deployment. */
+  maxFileBytes: number
+  /** Maximum samples allowed by the deployment. */
+  maxSamples: number
+  /** Maximum cells allowed by the deployment. */
+  maxCells: number
+  /** Maximum hull checks allowed by the deployment. */
+  maxHullChecks: number
+  /** Maximum output bytes allowed by the deployment. */
+  maxOutputBytes: number
+  /** Memory budget in bytes. */
+  memoryBytes: number
+  /** Execution deadline in milliseconds. */
+  timeoutMs: number
+}
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-gis-stat-interpolation -->
+
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-gis-stat-pattern -->
+<a id="deepseek-aidsh-gis-stat-pattern"></a>
+
+## `@deepseek-ai/dsh-gis-stat-pattern`
+
+- `inject`: `sessions` · `tools` · `subprocess` · `sandboxPolicy`
+- `source`: [`packages/gis/stat-pattern/src/index.ts:25`](../packages/gis/stat-pattern/src/index.ts)
+
+```ts config-catalog
+/** Opt-in backend directory and resource ceilings for both tools. */
+export interface Config {
+  /** Authorized root for Session files. */
+  workspaceRoot:string
+  /** Root directory of the approved backend files. */
+  backendRoot:string
+  /** Dataset registrations available to this deployment. */
+  datasets:Dataset[]
+  /** Python executable for the configured worker. */
+  python:string
+  /** Bubblewrap executable used for process isolation. */
+  bubblewrap:string
+  /** Maximum source bytes allowed by the deployment. */
+  maxSourceBytes:number
+  /** Maximum features allowed by the deployment. */
+  maxFeatures:number
+  /** Maximum vertices allowed by the deployment. */
+  maxVertices:number
+  /** Maximum directed edges allowed by the deployment. */
+  maxDirectedEdges:number
+  /** Maximum permutations allowed by the deployment. */
+  maxPermutations:number
+  /** Permutation count used when a request omits it. */
+  defaultPermutations:number
+  /** Maximum edge traversals allowed by the deployment. */
+  maxEdgeTraversals:number
+  /** Maximum output bytes allowed by the deployment. */
+  maxOutputBytes:number
+  /** Execution deadline in milliseconds. */
+  timeoutMs:number
+}
+
+/** Registered polygon snapshot and the scalar fields exposed to analysis. */
+export interface Dataset {
+  /** Stable identifier used to reference this registration. */
+  id:string
+  /** Path of the registered input. */
+  path:string
+  /** Layer selected from the registered dataset. */
+  layer:string
+  /** Column containing id values. */
+  idField:string
+  /** Value fields specified by the data provider. */
+  valueFields:string[]
+}
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-gis-stat-pattern -->
+
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-gis-stat-regression -->
+<a id="deepseek-aidsh-gis-stat-regression"></a>
+
+## `@deepseek-ai/dsh-gis-stat-regression`
+
+- `inject`: `tools` · `sessions` · `subprocess` · `sandboxPolicy`
+- `source`: [`packages/gis/stat-regression/src/index.ts:15`](../packages/gis/stat-regression/src/index.ts)
+
+```ts config-catalog
+/** Operator-controlled roots and wall-clock limit for the fixed worker. */
+export interface Config {
+  /** Canonical directory shared by the Session and its write policy. */
+  workspaceRoot: string
+  /** Separate Python wheel directory. Provision osgeo here for raster tools. */
+  runtimeRoot: string
+  /** Worker wall-clock budget in milliseconds, including snapshot preparation on calls. */
+  timeoutMs: number
+}
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-gis-stat-regression -->
+
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-gis-survey-adjustment -->
+<a id="deepseek-aidsh-gis-survey-adjustment"></a>
+
+## `@deepseek-ai/dsh-gis-survey-adjustment`
+
+- `inject`: `tools` · `sessions` · `sandboxPolicy` · `subprocess`
+- `refs`: `z` (`zod`)
+- `source`: [`packages/gis/survey-adjustment/src/index.ts:79`](../packages/gis/survey-adjustment/src/index.ts)
+
+```ts config-catalog
+/** Deployment-owned executable, file approvals and declared vertical reference. */
+export type Config = z.infer<typeof configSpec>
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-gis-survey-adjustment -->
+
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-gis-survey-engineering -->
+<a id="deepseek-aidsh-gis-survey-engineering"></a>
+
+## `@deepseek-ai/dsh-gis-survey-engineering`
+
+- `inject`: `tools` · `sessions` · `sandboxPolicy` · `subprocess`
+- `refs`: `z` (`zod`)
+- `source`: [`packages/gis/survey-engineering/src/index.ts:80`](../packages/gis/survey-engineering/src/index.ts)
+
+```ts config-catalog
+/** Deployment approvals for exact input files, control coordinates and orientation. */
+export type Config = z.infer<typeof configSpec>
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-gis-survey-engineering -->
+
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-gis-temporal-query -->
+<a id="deepseek-aidsh-gis-temporal-query"></a>
+
+## `@deepseek-ai/dsh-gis-temporal-query`
+
+- `inject`: `sessions` · `tools` · `subprocess`
+- `source`: [`packages/gis/temporal-query/src/index.ts:32`](../packages/gis/temporal-query/src/index.ts)
+
+```ts config-catalog
+/** Host-controlled input, output and execution limits. */
+export interface Config {
+  /** Authorized root for Session files. */
+  workspaceRoot: string
+  /** Dataset registrations available to this deployment. */
+  datasets: Dataset[]
+  /** Python executable for the configured worker. */
+  python: string
+  /** Bubblewrap executable used for process isolation. */
+  bubblewrap: string
+  /** Maximum source bytes allowed by the deployment. */
+  maxSourceBytes: number
+  /** Maximum rows allowed by the deployment. */
+  maxRows: number
+  /** Maximum result bytes allowed by the deployment. */
+  maxResultBytes: number
+  /** Execution deadline in milliseconds. */
+  timeoutMs: number
+}
+
+/** One workspace-local schema and its authorized result projection. */
+export interface Dataset {
+  /** Stable identifier used to reference this registration. */
+  id: string
+  /** Path of the registered input. */
+  path: string
+  /** Registered relation used by this dataset. */
+  table: string
+  /** Column identifying each stored row. */
+  primaryKey: string
+  /** Column containing time values. */
+  timeField?: string
+  /** Valid from specified by the data provider. */
+  validFrom?: string
+  /** Valid to specified by the data provider. */
+  validTo?: string
+  /** Whether a missing end timestamp denotes an ongoing interval. */
+  allowOpenEnd: boolean
+  /** Fields permitted in query results. */
+  returnFields: string[]
+}
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-gis-temporal-query -->
+
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-gis-terrain-derivatives -->
+<a id="deepseek-aidsh-gis-terrain-derivatives"></a>
+
+## `@deepseek-ai/dsh-gis-terrain-derivatives`
+
+- `inject`: `tools` · `subprocess` · `sandboxPolicy`
+- `source`: [`packages/gis/terrain-derivatives/src/index.ts:18`](../packages/gis/terrain-derivatives/src/index.ts)
+
+```ts config-catalog
+/** Required runtime, authorized workspace roots and resource ceilings. */
+export interface Config {
+  /** Python executable for the configured worker. */
+  python: string
+  /** Filesystem roots approved for local access. */
+  trustedRoots: string[]
+  /** GDAL version required by the deployment. */
+  gdalVersion: string
+  /** Maximum file bytes allowed by the deployment. */
+  maxFileBytes: number
+  /** Maximum cells allowed by the deployment. */
+  maxCells: number
+  /** Maximum output bytes allowed by the deployment. */
+  maxOutputBytes: number
+  /** Memory budget in bytes. */
+  memoryBytes: number
+  /** Execution deadline in milliseconds. */
+  timeoutMs: number
+}
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-gis-terrain-derivatives -->
+
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-gis-terrain-surface-model -->
+<a id="deepseek-aidsh-gis-terrain-surface-model"></a>
+
+## `@deepseek-ai/dsh-gis-terrain-surface-model`
+
+- `inject`: `tools` · `subprocess` · `sandboxPolicy`
+- `source`: [`packages/gis/terrain-surface-model/src/index.ts:14`](../packages/gis/terrain-surface-model/src/index.ts)
+
+```ts config-catalog
+/** Host deployment settings for this plugin. */
+export interface Config {
+  /** Python executable for the configured worker. */
+  python: string
+  /** Filesystem roots approved for local access. */
+  trustedRoots: string[]
+  /** GDAL version required by the deployment. */
+  gdalVersion: string
+  /** Maximum file bytes allowed by the deployment. */
+  maxFileBytes: number
+  /** Maximum cells allowed by the deployment. */
+  maxCells: number
+  /** Maximum output bytes allowed by the deployment. */
+  maxOutputBytes: number
+  /** Memory budget in bytes. */
+  memoryBytes: number
+  /** Execution deadline in milliseconds. */
+  timeoutMs: number
+}
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-gis-terrain-surface-model -->
+
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-gis-terrain-visibility -->
+<a id="deepseek-aidsh-gis-terrain-visibility"></a>
+
+## `@deepseek-ai/dsh-gis-terrain-visibility`
+
+- `inject`: `tools` · `subprocess` · `sandboxPolicy`
+- `source`: [`packages/gis/terrain-visibility/src/index.ts:15`](../packages/gis/terrain-visibility/src/index.ts)
+
+```ts config-catalog
+/** Host deployment settings for this plugin. */
+export interface Config {
+  /** Python executable for the configured worker. */
+  python: string
+  /** Filesystem roots approved for local access. */
+  trustedRoots: string[]
+  /** GDAL version required by the deployment. */
+  gdalVersion: string
+  /** Maximum file bytes allowed by the deployment. */
+  maxFileBytes: number
+  /** Maximum cells allowed by the deployment. */
+  maxCells: number
+  /** Maximum output bytes allowed by the deployment. */
+  maxOutputBytes: number
+  /** Memory budget in bytes. */
+  memoryBytes: number
+  /** Execution deadline in milliseconds. */
+  timeoutMs: number
+}
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-gis-terrain-visibility -->
+
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-gis-time-cube -->
+<a id="deepseek-aidsh-gis-time-cube"></a>
+
+## `@deepseek-ai/dsh-gis-time-cube`
+
+- `inject`: `sessions` · `tools` · `subprocess` · `sandboxPolicy`
+- `source`: [`packages/gis/time-cube/src/index.ts:40`](../packages/gis/time-cube/src/index.ts)
+
+```ts config-catalog
+/** Deployment roots, registrations and ceilings for one isolated cube operation. */
+export interface Config {
+  /** Authorized root for Session files. */
+  workspaceRoot:string
+  /** Root directory of the approved backend files. */
+  backendRoot:string
+  /** Input assets available to this deployment. */
+  assets:Asset[]
+  /** Registered validity masks. */
+  masks:Mask[]
+  /** Python executable for the configured worker. */
+  python:string
+  /** Bubblewrap executable used for process isolation. */
+  bubblewrap:string
+  /** Maximum observations allowed by the deployment. */
+  maxObservations:number
+  /** Maximum input bytes allowed by the deployment. */
+  maxInputBytes:number
+  /** Maximum cells per grid allowed by the deployment. */
+  maxCellsPerGrid:number
+  /** Maximum cell observations allowed by the deployment. */
+  maxCellObservations:number
+  /** Maximum output cells allowed by the deployment. */
+  maxOutputCells:number
+  /** Maximum bins allowed by the deployment. */
+  maxBins:number
+  /** Maximum output bytes allowed by the deployment. */
+  maxOutputBytes:number
+  /** Execution deadline in milliseconds. */
+  timeoutMs:number
+}
+
+/** Approved observation, acquired instant, variable and paired QA mask. */
+export interface Asset {
+  /** Stable identifier used to reference this registration. */
+  id:string
+  /** Path of the registered input. */
+  path:string
+  /** Band selected from the registered raster. */
+  band:number
+  /** Acquisition timestamp of this observation. */
+  acquiredAt:string
+  /** Quality mask associated with this asset. */
+  qaId:string
+  /** Variable represented by the selected band. */
+  variable:string
+  /** Measurement unit of the registered values. */
+  unit:string
+  /** Measurement kind specified by the data provider. */
+  measurementKind:'intensive'|'extensive'
+}
+
+/** Approved 0/1 QA raster and source rule. */
+export interface Mask {
+  /** Stable identifier used to reference this registration. */
+  id:string
+  /** Path of the registered input. */
+  path:string
+  /** Mask interpretation applied to input cells. */
+  rule:string }
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-gis-time-cube -->
+
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-gis-trajectory -->
+<a id="deepseek-aidsh-gis-trajectory"></a>
+
+## `@deepseek-ai/dsh-gis-trajectory`
+
+- `inject`: `sessions` · `tools` · `subprocess` · `sandboxPolicy`
+- `source`: [`packages/gis/trajectory/src/index.ts:31`](../packages/gis/trajectory/src/index.ts)
+
+```ts config-catalog
+/** Host registration and finite preparation budgets. */
+export interface Config {
+  /** Authorized root for Session files. */
+  workspaceRoot:string
+  /** Dataset registrations available to this deployment. */
+  datasets:Dataset[]
+  /** GDAL version required by the deployment. */
+  gdalVersion:string
+  /** Python executable for the configured worker. */
+  python:string
+  /** Bubblewrap executable used for process isolation. */
+  bubblewrap:string
+  /** Maximum source bytes allowed by the deployment. */
+  maxSourceBytes:number
+  /** Maximum output bytes allowed by the deployment. */
+  maxOutputBytes:number
+  /** Maximum rows allowed by the deployment. */
+  maxRows:number
+  /** Maximum objects allowed by the deployment. */
+  maxObjects:number
+  /** Maximum segments allowed by the deployment. */
+  maxSegments:number
+  /** Execution deadline in milliseconds. */
+  timeoutMs:number
+}
+
+/** Approved source mapping and projected processing bounds. */
+export interface Dataset {
+  /** Stable identifier used to reference this registration. */
+  id:string
+  /** Path of the registered input. */
+  path:string
+  /** Layer selected from the registered dataset. */
+  layer:string
+  /** Row id specified by the data provider. */
+  row_id:string
+  /** Object id specified by the data provider. */
+  object_id:string
+  /** Observed at specified by the data provider. */
+  observed_at:string
+  /** EPSG identifier of the dataset coordinate system. */
+  epsg:number
+  /** Bounds of the registered dataset. */
+  bounds:number[]
+}
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-gis-trajectory -->
+
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-gis-vector-geometry -->
+<a id="deepseek-aidsh-gis-vector-geometry"></a>
+
+## `@deepseek-ai/dsh-gis-vector-geometry`
+
+- `inject`: `tools` · `subprocess`
+- `source`: [`packages/gis/vector-geometry/src/index.ts:9`](../packages/gis/vector-geometry/src/index.ts)
+
+```ts config-catalog
+/** Deployment-selected Python, approved workspace and explicit resource budgets. */
+export interface Config extends EngineConfig {}
+
+/** Explicit deployment paths, all owned by the Host rather than tool JSON. */
+export interface EngineConfig {
+  /** Python executable for the configured worker. */
+  python: string
+  /** Authorized root for Session files. */
+  workspaceRoot: string
+  /** Maximum file bytes allowed by the deployment. */
+  maxFileBytes: number
+  /** Maximum output bytes allowed by the deployment. */
+  maxOutputBytes: number
+  /** Maximum features allowed by the deployment. */
+  maxFeatures: number
+  /** Maximum fields allowed by the deployment. */
+  maxFields: number
+  /** Maximum vertices allowed by the deployment. */
+  maxVertices: number
+  /** Maximum total vertices allowed by the deployment. */
+  maxTotalVertices: number
+  /** Maximum memory bytes allowed by the deployment. */
+  maxMemoryBytes: number
+  /** Execution deadline in milliseconds. */
+  timeoutMs: number
+}
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-gis-vector-geometry -->
+
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-gis-vector-overlay -->
+<a id="deepseek-aidsh-gis-vector-overlay"></a>
+
+## `@deepseek-ai/dsh-gis-vector-overlay`
+
+- `inject`: `tools` · `subprocess`
+- `source`: [`packages/gis/vector-overlay/src/index.ts:9`](../packages/gis/vector-overlay/src/index.ts)
+
+```ts config-catalog
+/** Explicit approved runtime, authorization and positive resource budgets. */
+export interface Config extends EngineConfig {}
+
+/** Explicit deployment paths, all owned by the Host rather than tool JSON. */
+export interface EngineConfig {
+  /** Python executable for the configured worker. */
+  python: string
+  /** Authorized root for Session files. */
+  workspaceRoot: string
+  /** Maximum file bytes allowed by the deployment. */
+  maxFileBytes: number
+  /** Maximum output bytes allowed by the deployment. */
+  maxOutputBytes: number
+  /** Maximum features allowed by the deployment. */
+  maxFeatures: number
+  /** Maximum fields allowed by the deployment. */
+  maxFields: number
+  /** Execution deadline in milliseconds. */
+  timeoutMs: number
+  /** Prefix of the approved QGIS installation. */
+  qgisPrefix: string
+  /** Required qgis version. */
+  qgisVersion: string
+  /** GDAL version required by the deployment. */
+  gdalVersion: string
+  /** Required geos version. */
+  geosVersion: string
+  /** Maximum comparisons allowed by the deployment. */
+  maxComparisons: number
+  /** Absolute area difference allowed by quality checks. */
+  qcAbsoluteAreaTolerance: number
+  /** Relative area difference allowed by quality checks. */
+  qcRelativeAreaTolerance: number
+}
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-gis-vector-overlay -->
+
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-gis-vector-spatial-join -->
+<a id="deepseek-aidsh-gis-vector-spatial-join"></a>
+
+## `@deepseek-ai/dsh-gis-vector-spatial-join`
+
+- `inject`: `tools` · `subprocess`
+- `source`: [`packages/gis/spatial-join/src/index.ts:9`](../packages/gis/spatial-join/src/index.ts)
+
+```ts config-catalog
+/** Required deployment runtime, authorization and finite work budgets. */
+export interface Config extends EngineConfig {}
+
+/** Explicit deployment paths, all owned by the Host rather than tool JSON. */
+export interface EngineConfig {
+  /** Python executable for the configured worker. */
+  python: string
+  /** Authorized root for Session files. */
+  workspaceRoot: string
+  /** Maximum file bytes allowed by the deployment. */
+  maxFileBytes: number
+  /** Maximum output bytes allowed by the deployment. */
+  maxOutputBytes: number
+  /** Maximum features allowed by the deployment. */
+  maxFeatures: number
+  /** Maximum fields allowed by the deployment. */
+  maxFields: number
+  /** Maximum pairs allowed by the deployment. */
+  maxPairs: number
+  /** Maximum candidates allowed by the deployment. */
+  maxCandidates: number
+  /** Maximum output rows allowed by the deployment. */
+  maxOutputRows: number
+  /** Execution deadline in milliseconds. */
+  timeoutMs: number
+}
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-gis-vector-spatial-join -->
+
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-gis-vector-topology -->
+<a id="deepseek-aidsh-gis-vector-topology"></a>
+
+## `@deepseek-ai/dsh-gis-vector-topology`
+
+- `inject`: `tools` · `subprocess`
+- `source`: [`packages/gis/vector-topology/src/index.ts:9`](../packages/gis/vector-topology/src/index.ts)
+
+```ts config-catalog
+/** Explicit runtime, authorization root and bounded deployment resources. */
+export interface Config extends EngineConfig {}
+
+/** Explicit deployment paths, all owned by the Host rather than tool JSON. */
+export interface EngineConfig {
+  /** Python executable for the configured worker. */
+  python: string
+  /** Authorized root for Session files. */
+  workspaceRoot: string
+  /** Maximum file bytes allowed by the deployment. */
+  maxFileBytes: number
+  /** Maximum output bytes allowed by the deployment. */
+  maxOutputBytes: number
+  /** Maximum features allowed by the deployment. */
+  maxFeatures: number
+  /** Maximum pairs allowed by the deployment. */
+  maxPairs: number
+  /** Maximum vertices allowed by the deployment. */
+  maxVertices: number
+  /** Maximum issues allowed by the deployment. */
+  maxIssues: number
+  /** Execution deadline in milliseconds. */
+  timeoutMs: number
+}
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-gis-vector-topology -->
+
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-gis-workbench-policy -->
+<a id="deepseek-aidsh-gis-workbench-policy"></a>
+
+## `@deepseek-ai/dsh-gis-workbench-policy`
+
+- `inject`: `tools` · `sandboxPolicy`
+- `source`: [`packages/preset/gis-workbench-policy/src/index.ts:26`](../packages/preset/gis-workbench-policy/src/index.ts)
+
+```ts config-catalog
+/** Deployment root for Session workspaces. */
+export interface Config {
+  /** Absolute, canonical root for authorized Session workspaces. */
+  workspaceRoot: string
+  /** Enable isolated source trials in the developer preset only. */
+  authoring?: boolean
+}
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-gis-workbench-policy -->
 
 <!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-goal -->
 <a id="deepseek-aidsh-goal"></a>
@@ -1965,7 +4720,7 @@ export interface Config extends ProtocolConfig, ModelListingConfig {
 
 - `inject`: `llm`
 - `refs`: `Api` (`@earendil-works/pi-ai`) · `CacheRetention` (`@earendil-works/pi-ai`) · `Model` (`@earendil-works/pi-ai`) · `ModelThinkingLevel` (`@earendil-works/pi-ai`) · `OpenAICompletionsCompat` (`@earendil-works/pi-ai`) · [`RetryPolicyConfig`](../packages/llm/llm/src/index.ts) · `ThinkingBudgets` (`@earendil-works/pi-ai`) · `Transport` (`@earendil-works/pi-ai`) · `Volatile` (`@deepseek-ai/cordis`)
-- `source`: [`packages/llm/llm-pi-ai/src/config.ts:251`](../packages/llm/llm-pi-ai/src/config.ts)
+- `source`: [`packages/llm/llm-pi-ai/src/config.ts:253`](../packages/llm/llm-pi-ai/src/config.ts)
 
 ```ts config-catalog
 /** Plugin configuration: the provider routes this instance owns. */
@@ -2046,6 +4801,8 @@ export interface PiAiProviderProfile {
   thinkingBudgets?: ThinkingBudgets
   /** Prompt-cache retention preference. */
   cacheRetention?: CacheRetention
+  /** Opt in when this route requires ASCII tool names of at most 64 characters. */
+  toolNameEncoding?: 'ascii'
   /** Streaming transport preference. */
   transport?: Transport
   /** HTTP/provider SDK timeout in milliseconds. */
@@ -2342,56 +5099,13 @@ export type Config = Readonly<Record<string, never>>
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-llm-retry -->
 
-<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-lsp-stdio -->
-<a id="deepseek-aidsh-lsp-stdio"></a>
-
-## `@deepseek-ai/dsh-lsp-stdio`
-
-- `inject`: `fs` · `lsp` · `subprocess`
-- `source`: [`packages/lsp/lsp-stdio/src/index.ts:82`](../packages/lsp/lsp-stdio/src/index.ts)
-
-```ts config-catalog
-/** Plugin configuration: provider id → local language-server configuration. */
-export interface Config {
-  /** Non-empty table of stable provider ids to independent local server configurations. */
-  servers: Record<string, LspLocalServerConfig>
-}
-
-/** One configured local language server and its host bounds. */
-export interface LspLocalServerConfig {
-  /** Executable to spawn (absolute, or resolved on PATH at load). */
-  command: string
-  /** Lowercase leading-dot extension → LSP language id (e.g. `{ '.ts': 'typescript' }`). */
-  extensionToLanguage: Record<string, string>
-  /** Arguments passed to the executable (no shell). Default `[]`. */
-  args?: string[]
-  /** Extra env vars merged on top of the scrubbed ambient env. Default `{}`. */
-  env?: Record<string, string>
-  /** Static `initialize` options forwarded to the server. Default `null`. */
-  initializationOptions?: unknown
-  /** Static answer to every `workspace/configuration` item. Default `null`. */
-  configuration?: unknown
-  /** Largest single framed message accepted from the server (bytes). Default 16000000. */
-  maxMessageBytes?: number
-  /** Largest stderr tail retained for diagnostics (bytes). Default 1000000. */
-  maxStderrBytes?: number
-  /** Largest source file this host will open (bytes). Default 4000000. */
-  maxDocumentBytes?: number
-  /** Graceful `shutdown`/`exit` budget before escalation (ms). Default 5000. */
-  shutdownTimeoutMs?: number
-  /** Request-cancel and SIGTERM→SIGKILL grace (ms). Default 2000. */
-  killGraceMs?: number
-}
-```
-<!-- END GENERATED config-catalog:@deepseek-ai/dsh-lsp-stdio -->
-
 <!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-mcp-client -->
 <a id="deepseek-aidsh-mcp-client"></a>
 
 ## `@deepseek-ai/dsh-mcp-client`
 
 - `inject`: `tools`
-- `source`: [`packages/mcp/mcp-client/src/index.ts:104`](../packages/mcp/mcp-client/src/index.ts)
+- `source`: [`packages/mcp/mcp-client/src/index.ts:106`](../packages/mcp/mcp-client/src/index.ts)
 
 ```ts config-catalog
 /** Configuration for one stdio or Streamable HTTP MCP server. */
@@ -2463,6 +5177,54 @@ export interface ReconnectConfig {
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-mcp-client -->
 
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-mcp-qgis-desktop -->
+<a id="deepseek-aidsh-mcp-qgis-desktop"></a>
+
+## `@deepseek-ai/dsh-mcp-qgis-desktop`
+
+- `inject`: `tools`
+- `refs`: [`Config`](#deepseek-aidsh-mcp-client) · [`McpPreRegistration`](../packages/mcp/mcp-client/src/index.ts)
+- `source`: [`packages/mcp/mcp-qgis-desktop/src/index.ts:36`](../packages/mcp/mcp-qgis-desktop/src/index.ts)
+
+```ts config-catalog
+/** Programmatic connector configuration. */
+export interface ConnectorConfig {
+  /** MCP client transport settings. */
+  server: Config
+  /** Admission rules applied before tool registration. */
+  policy: ConnectorPolicy
+  /** Optional routed tool revisions issued during task admission and keyed by raw tool name. */
+  routeRevisions?: Readonly<Record<string, number>>
+  /** Execution-time authorization for the approved tools. */
+  execute: McpPreRegistration['execute']
+}
+
+/** Pins and model-facing descriptions keyed by raw MCP tool name. */
+export interface ConnectorPolicy {
+  /** Every entry must appear in a validated inventory. */
+  tools: Readonly<Record<string, {
+    /** Expected SHA-256 digest of the tool schema. */
+    schemaSha256: string
+    /** Description exposed for this tool. */
+    description: string }>>
+  /** Literal server instructions require explicit permission and an exact digest. */
+  instructions: {
+    /** Allow the pinned instructions in the system prompt. */
+    allowSystemPrompt: true
+    /** Maximum bytes allowed by the deployment. */
+    maxBytes: number
+    /** Expected SHA-256 digest of the pinned instructions. */
+    pinnedInstructionsSha256: string
+  } | {
+    /** Keep connector instructions out of the system prompt. */
+    allowSystemPrompt: false
+  }
+  /** Exact resource URIs that may be listed or read. */
+  resources: readonly string[]
+}
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-mcp-qgis-desktop -->
+
 <!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-message-feedback -->
 <a id="deepseek-aidsh-message-feedback"></a>
 
@@ -2479,58 +5241,6 @@ export interface Config {
 }
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-message-feedback -->
-
-<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-office-to-pdf -->
-<a id="deepseek-aidsh-office-to-pdf"></a>
-
-## `@deepseek-ai/dsh-office-to-pdf`
-
-- `source`: [`packages/document/office-to-pdf/src/index.ts:31`](../packages/document/office-to-pdf/src/index.ts)
-
-```ts config-catalog
-/** Provider concurrency and kit rendering/font configuration. */
-export interface Config {
-  /** Maximum simultaneous conversions; queued callers remain cancellable. */
-  maxConcurrentConversions: number
-  /** Maximum metadata-only jobs awaiting source admission. */
-  maxQueuedJobs: number
-  /** Maximum outstanding conversion readers. */
-  maxReaders: number
-  /** Maximum reserved bytes across admitted source reads and conversions. */
-  maxSourceBytes: number
-  /** Maximum concurrent background jobs; zero refuses speculative work. */
-  maxBackgroundConversions: number
-  /** Maximum retained content-addressed PDFs. */
-  maxCachedEntries: number
-  /** Maximum retained PDF bytes. */
-  maxCachedBytes: number
-  /** Maximum retained source-version aliases to cached content. */
-  maxSourceEntries: number
-  /** Conversion deadline in milliseconds; excludes the DSH queue. */
-  timeoutMs: number
-  /** Maximum authorized source bytes. */
-  maxInputBytes: number
-  /** Maximum complete PDF bytes. */
-  maxOutputBytes: number
-  /** Exported raster-image DPI. */
-  maxImageResolution: number
-  /** Maximum OOXML ZIP entries. */
-  maxArchiveEntries: number
-  /** Maximum total declared uncompressed OOXML bytes. */
-  maxUncompressedBytes: number
-  /** Absolute font roots; omission uses the kit's platform defaults. */
-  fontDirectories?: string[]
-  /** Ordered font-family preference groups; omission retains the kit defaults. */
-  fontFallbacks?: string[][]
-  /** Maximum physical font files indexed by each converter. */
-  maxFontFiles: number
-  /** Maximum individual font-file bytes. */
-  maxFontFileBytes: number
-  /** Maximum original font bytes loaded for a conversion. */
-  maxLoadedFontBytes: number
-}
-```
-<!-- END GENERATED config-catalog:@deepseek-ai/dsh-office-to-pdf -->
 
 <!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-permission-presets -->
 <a id="deepseek-aidsh-permission-presets"></a>
@@ -2947,7 +5657,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-schedule`
 
 - `inject`: `agents` · `sessions` · `storageDomain` · `sessionPersistence`
-- `source`: [`packages/schedule/schedule/src/index.ts:80`](../packages/schedule/schedule/src/index.ts)
+- `source`: [`packages/schedule/schedule/src/index.ts:82`](../packages/schedule/schedule/src/index.ts)
 
 ```ts config-catalog
 /** Configuration for the Host Schedule domain. */
@@ -3344,6 +6054,8 @@ export interface Config {
   dshHome?: string
   /** Shared agent config root. Defaults to `$DSH_AGENTS_HOME` or `~/.agents`. */
   agentsHome?: string
+  /** Deployment root under which a Session workspace may contribute its skills/ directory. */
+  workspaceSkillRoot?: string
   /** Additional skill roots scanned after project roots and before user roots. */
   customSkillDirs?: string[]
   /** Whether host-local skill roots are watched for catalog changes. */
@@ -3364,26 +6076,26 @@ export interface Config {
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-skill-filesystem -->
 
-<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-skill-office -->
-<a id="deepseek-aidsh-skill-office"></a>
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-skill-gis-bundled -->
+<a id="deepseek-aidsh-skill-gis-bundled"></a>
 
-## `@deepseek-ai/dsh-skill-office`
+## `@deepseek-ai/dsh-skill-gis-bundled`
 
 - `inject`: `skills`
-- `source`: [`packages/skill/skill-office/src/index.ts:16`](../packages/skill/skill-office/src/index.ts)
+- `source`: [`packages/skill/skill-gis-bundled/src/index.ts:12`](../packages/skill/skill-gis-bundled/src/index.ts)
 
 ```ts config-catalog
-/** Office skill resource location. */
+/** Profile-scoped registration of installed GIS skills. */
 export interface Config {
-  /** Absolute assets directory containing skill folders; defaults to packaged assets. */
-  assetRoot?: string
-  /** Standalone Node executable; defaults to the current executable outside Electron and SEA. */
-  node?: string
-  /** Absolute LibreOffice Kit CLI entry; false explicitly disables CLI access. */
-  cli?: string | false
+  /** Root directory of the available skills. */
+  skillsRoot?: string
+  /** Directory holding the selected profile. */
+  profileDirectory?: string
+  /** Entries explicitly permitted for this deployment. */
+  allowlist: string[]
 }
 ```
-<!-- END GENERATED config-catalog:@deepseek-ai/dsh-skill-office -->
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-skill-gis-bundled -->
 
 <!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-spill-local -->
 <a id="deepseek-aidsh-spill-local"></a>
@@ -3432,53 +6144,6 @@ export interface Config {
 }
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-spill-policy -->
-
-<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-ssh -->
-<a id="deepseek-aidsh-ssh"></a>
-
-## `@deepseek-ai/dsh-ssh`
-
-- `source`: [`packages/ssh/ssh/src/index.ts:33`](../packages/ssh/ssh/src/index.ts)
-
-```ts config-catalog
-/** Deployment-owned SSH identity and installed helper; no model argument selects these values. */
-export interface Config {
-  /** OpenSSH host alias, including its existing user, key and known-host configuration. */
-  host: string
-  /** Explicit script or self-contained executable invocation. */
-  launch: HelperLaunch
-  /** Absolute path to the installed, bundled helper entry. */
-  helper: string
-  /** SHA-256 of that bundled helper; mismatches refuse the connection. */
-  helperHash: string
-  /** Absolute remote default workspace. */
-  workspace: string
-  /** Connection and administrative-request deadline, at most 2,147,483,647 milliseconds. */
-  requestTimeoutMs?: number
-  /** Maximum JSON payload bytes per helper request or response. */
-  maxFrameBytes?: number
-  /** Maximum ordinary requests; heartbeat and bounded resource cleanup have reserved capacity. */
-  maxPending?: number
-  /** Remote helper lease; loss of heartbeats starts remote managed cleanup. */
-  leaseMs?: number
-}
-
-/** Installed helper invocation; script deployments may also install a PTC bootstrap. */
-export type HelperLaunch = {
-  /** Run the installed script with a separately installed Node executable. */
-  kind: 'node-script'
-  /** Absolute remote Node executable. */
-  node: string
-  /** Absolute remote PTC bootstrap; requires bootstrapHash. */
-  bootstrapPath?: string
-  /** Lowercase SHA-256 of bootstrapPath; requires that path. */
-  bootstrapHash?: string
-} | {
-  /** Run the helper executable with its embedded Node and PTC worker. */
-  kind: 'executable'
-}
-```
-<!-- END GENERATED config-catalog:@deepseek-ai/dsh-ssh -->
 
 <!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-storage-domain -->
 <a id="deepseek-aidsh-storage-domain"></a>
@@ -4148,27 +6813,6 @@ export type CompletionDelivery = 'quiet' | 'wakeup'
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-tool-jobs -->
 
-<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-tool-lsp -->
-<a id="deepseek-aidsh-tool-lsp"></a>
-
-## `@deepseek-ai/dsh-tool-lsp`
-
-- `inject`: `tools` · `lsp` · `systemPrompt` · `workingDirectory`
-- `source`: [`packages/lsp/tool-lsp/src/index.ts:56`](../packages/lsp/tool-lsp/src/index.ts)
-
-```ts config-catalog
-/** Plugin configuration: result caps and the timeout budget. */
-export interface Config {
-  /** Largest number of rendered locations before an omission marker (default 100). */
-  maxLocations?: number
-  /** Largest complete rendered result in characters, including truncation metadata (default 16000). */
-  maxResultChars?: number
-  /** Tool-call timeout budget in ms (default 60000). */
-  timeoutMs?: number
-}
-```
-<!-- END GENERATED config-catalog:@deepseek-ai/dsh-tool-lsp -->
-
 <!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-tool-present -->
 <a id="deepseek-aidsh-tool-present"></a>
 
@@ -4294,6 +6938,12 @@ export interface Config {
 export interface Config {
   /** Maximum normalized description length rendered in the session catalog; minimum 3. */
   catalogDescriptionMaxLength?: number
+  /** Names eligible for the model catalog and loader. Omit to honor frontmatter alone. */
+  modelSkillAllowlist?: string[] | undefined
+  /** Names eligible for explicit user invocation. Omit to honor frontmatter alone. */
+  userSkillAllowlist?: string[] | undefined
+  /** Discover skills relative to the Session workspace even after a directory change. */
+  sessionWorkspaceOnly?: boolean
 }
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-tool-skill -->
@@ -4844,7 +7494,6 @@ export interface Config {
 | `@deepseek-ai/dsh-api-remote-access` | — | [`packages/api/remote-access/src/index.ts`](../packages/api/remote-access/src/index.ts) |
 | `@deepseek-ai/dsh-api-remotes` | `typertGateway` | [`packages/api/remotes/src/index.ts`](../packages/api/remotes/src/index.ts) |
 | `@deepseek-ai/dsh-authorization` | `credentials` | [`packages/credentials/authorization/src/index.ts`](../packages/credentials/authorization/src/index.ts) |
-| `@deepseek-ai/dsh-browser-use` | — | [`packages/browser-use/browser-use/src/index.ts`](../packages/browser-use/browser-use/src/index.ts) |
 | `@deepseek-ai/dsh-client-file-upload` | `agents` · `attachments` · `commands` · `connection` | [`packages/client/file-upload/src/index.ts`](../packages/client/file-upload/src/index.ts) |
 | `@deepseek-ai/dsh-client-locale` | — | [`packages/client/locale/src/index.ts`](../packages/client/locale/src/index.ts) |
 | `@deepseek-ai/dsh-client-modules` | `loader` | [`packages/client/modules/src/index.ts`](../packages/client/modules/src/index.ts) |
@@ -4908,11 +7557,9 @@ export interface Config {
 | `@deepseek-ai/dsh-command-goal` | `commands` · `goals` | [`packages/goal/command-goal/src/index.ts`](../packages/goal/command-goal/src/index.ts) |
 | `@deepseek-ai/dsh-commands` | — | [`packages/interaction/commands/src/index.ts`](../packages/interaction/commands/src/index.ts) |
 | `@deepseek-ai/dsh-compaction-image-offload` | `agents` · `sessions` | [`packages/compaction/compaction-image-offload/src/index.ts`](../packages/compaction/compaction-image-offload/src/index.ts) |
-| `@deepseek-ai/dsh-computer-use` | — | [`packages/computer-use/computer-use/src/index.ts`](../packages/computer-use/computer-use/src/index.ts) |
 | `@deepseek-ai/dsh-config-editor` | `loader` · `profileContext` | [`packages/boot/config-editor/src/index.ts`](../packages/boot/config-editor/src/index.ts) |
 | `@deepseek-ai/dsh-cordis-client-runner` | — | [`packages/extensions/cordis-client-runner/src/index.ts`](../packages/extensions/cordis-client-runner/src/index.ts) |
 | `@deepseek-ai/dsh-creation-recommendations` | `tools` · `pluginManager` · `agents` · `subagents` · `profileContext` · `skills` · `actionCards` | [`packages/experimental/creation-recommendations/src/index.ts`](../packages/experimental/creation-recommendations/src/index.ts) |
-| `@deepseek-ai/dsh-cua` | — | [`packages/experimental/cua/src/index.ts`](../packages/experimental/cua/src/index.ts) |
 | `@deepseek-ai/dsh-deepseek-llm-api-extensions` | — | [`packages/llm/deepseek-llm-api-extensions/src/index.ts`](../packages/llm/deepseek-llm-api-extensions/src/index.ts) |
 | `@deepseek-ai/dsh-deliverable-file-references` | `systemPrompt` | [`packages/deliverables/deliverable-file-references/src/index.ts`](../packages/deliverables/deliverable-file-references/src/index.ts) |
 | `@deepseek-ai/dsh-experimental-auto-review` | `approval` · `llm` · `permissionPresets` · `sessions` · `tools` · `workingDirectory` | [`packages/experimental/auto-review/src/index.ts`](../packages/experimental/auto-review/src/index.ts) |
@@ -4920,23 +7567,23 @@ export interface Config {
 | `@deepseek-ai/dsh-experimental-client-ui-claude-code-mods` | — | [`packages/experimental/client-ui-claude-code-mods/src/index.ts`](../packages/experimental/client-ui-claude-code-mods/src/index.ts) |
 | `@deepseek-ai/dsh-experimental-client-ui-stats` | — | [`packages/experimental/client-ui-stats/src/index.ts`](../packages/experimental/client-ui-stats/src/index.ts) |
 | `@deepseek-ai/dsh-experimental-client-ui-voice-input` | — | [`packages/experimental/client-ui-voice-input/src/index.ts`](../packages/experimental/client-ui-voice-input/src/index.ts) |
-| `@deepseek-ai/dsh-experimental-computer-use-cua-driver-native` | `computerUse` · `tools` · `systemPrompt` | [`packages/experimental/computer-use-cua-driver-native/src/index.ts`](../packages/experimental/computer-use-cua-driver-native/src/index.ts) |
 | `@deepseek-ai/dsh-experimental-session-inspector` | — | [`packages/experimental/session-inspector/src/index.ts`](../packages/experimental/session-inspector/src/index.ts) |
 | `@deepseek-ai/dsh-experimental-tool-worktree` | `tools` · `worktrees` | [`packages/experimental/tool-worktree/src/index.ts`](../packages/experimental/tool-worktree/src/index.ts) |
 | `@deepseek-ai/dsh-fs-observation-policy` | — | [`packages/fs/fs-observation-policy/src/index.ts`](../packages/fs/fs-observation-policy/src/index.ts) |
-| `@deepseek-ai/dsh-fs-ssh` | `ssh` · `sandboxPolicy` | [`packages/ssh/fs-ssh/src/index.ts`](../packages/ssh/fs-ssh/src/index.ts) |
+| `@deepseek-ai/dsh-gis-agent-planning` | `agents` · `tools` | [`packages/gis/agent-planning/src/index.ts`](../packages/gis/agent-planning/src/index.ts) |
+| `@deepseek-ai/dsh-gis-agent-plugin-creation` | `agents` · `tools` | [`packages/gis/agent-plugin-creation/src/index.ts`](../packages/gis/agent-plugin-creation/src/index.ts) |
+| `@deepseek-ai/dsh-gis-bundle-manifest` | — | [`packages/gis/bundle-manifest/src/index.ts`](../packages/gis/bundle-manifest/src/index.ts) |
+| `@deepseek-ai/dsh-gis-plugin-catalog` | `loader` | [`packages/gis/plugin-catalog/src/index.ts`](../packages/gis/plugin-catalog/src/index.ts) |
 | `@deepseek-ai/dsh-goal-round-driver` | `agents` · `goals` · `sessions` | [`packages/goal/goal-round-driver/src/index.ts`](../packages/goal/goal-round-driver/src/index.ts) |
 | `@deepseek-ai/dsh-harness-dev-context` | `systemPrompt` · `sessionProjections` · `webApp` | [`packages/context/harness-dev-context/src/index.ts`](../packages/context/harness-dev-context/src/index.ts) |
 | `@deepseek-ai/dsh-host-directory-picker-auto` | `webServer` · `connection` · `loader` | [`packages/host/directory-picker-auto/src/index.ts`](../packages/host/directory-picker-auto/src/index.ts) |
 | `@deepseek-ai/dsh-host-directory-picker-native` | — | [`packages/host/directory-picker-native/src/index.ts`](../packages/host/directory-picker-native/src/index.ts) |
 | `@deepseek-ai/dsh-host-plugin-inventory` | `loader` | [`packages/host/plugin-inventory/src/index.ts`](../packages/host/plugin-inventory/src/index.ts) |
 | `@deepseek-ai/dsh-llm` | — | [`packages/llm/llm/src/index.ts`](../packages/llm/llm/src/index.ts) |
-| `@deepseek-ai/dsh-lsp` | — | [`packages/lsp/lsp/src/index.ts`](../packages/lsp/lsp/src/index.ts) |
 | `@deepseek-ai/dsh-mcp-resources` | `tools` | [`packages/mcp/mcp-resources/src/index.ts`](../packages/mcp/mcp-resources/src/index.ts) |
 | `@deepseek-ai/dsh-message-quotes` | — | [`packages/session/message-quotes/src/index.ts`](../packages/session/message-quotes/src/index.ts) |
 | `@deepseek-ai/dsh-otel` | — | [`packages/telemetry/otel/src/index.ts`](../packages/telemetry/otel/src/index.ts) |
 | `@deepseek-ai/dsh-plugin-recommendations` | `pluginManager` · `agents` · `skills` · `actionCards` | [`packages/experimental/plugin-recommendations/src/index.ts`](../packages/experimental/plugin-recommendations/src/index.ts) |
-| `@deepseek-ai/dsh-sandbox-ssh` | `ssh` | [`packages/ssh/sandbox-ssh/src/index.ts`](../packages/ssh/sandbox-ssh/src/index.ts) |
 | `@deepseek-ai/dsh-session` | — | [`packages/core/session/src/index.ts`](../packages/core/session/src/index.ts) |
 | `@deepseek-ai/dsh-session-checkpoint-policy` | `llm` · `sessionPersistence` · `sessions` · `tools` | [`packages/session/session-checkpoint-policy/src/index.ts`](../packages/session/session-checkpoint-policy/src/index.ts) |
 | `@deepseek-ai/dsh-session-projection` | — | [`packages/session/session-projection/src/index.ts`](../packages/session/session-projection/src/index.ts) |
@@ -4946,7 +7593,6 @@ export interface Config {
 | `@deepseek-ai/dsh-skill-badge` | `skills` | [`packages/experimental/skill-badge/src/index.ts`](../packages/experimental/skill-badge/src/index.ts) |
 | `@deepseek-ai/dsh-storage` | — | [`packages/storage/storage/src/index.ts`](../packages/storage/storage/src/index.ts) |
 | `@deepseek-ai/dsh-subprocess-local` | — | [`packages/subprocess/subprocess-local/src/index.ts`](../packages/subprocess/subprocess-local/src/index.ts) |
-| `@deepseek-ai/dsh-subprocess-ssh` | `ssh` | [`packages/ssh/subprocess-ssh/src/index.ts`](../packages/ssh/subprocess-ssh/src/index.ts) |
 | `@deepseek-ai/dsh-terminal` | — | [`packages/terminal/terminal/src/index.ts`](../packages/terminal/terminal/src/index.ts) |
 | `@deepseek-ai/dsh-tool-call-timeout-policy` | `tools` | [`packages/guard/timeout-policy/src/index.ts`](../packages/guard/timeout-policy/src/index.ts) |
 | `@deepseek-ai/dsh-tool-cordis` | `tools` · `cordisInspect` | [`packages/extensions/tool-cordis/src/index.ts`](../packages/extensions/tool-cordis/src/index.ts) |
@@ -5006,11 +7652,9 @@ export interface Config {
 | `@deepseek-ai/dsh-client-ui-slots` | — | [`packages/client/ui-slots/src/index.ts`](../packages/client/ui-slots/src/index.ts) |
 | `@deepseek-ai/dsh-client-web` | — | [`packages/client/web/src/index.ts`](../packages/client/web/src/index.ts) |
 | `@deepseek-ai/dsh-cmdline` | — | [`packages/boot/cmdline/src/index.ts`](../packages/boot/cmdline/src/index.ts) |
-| `@deepseek-ai/dsh-cua-bundle` | — | [`packages/experimental/cua-bundle/src/index.ts`](../packages/experimental/cua-bundle/src/index.ts) |
 | `@deepseek-ai/dsh-deque` | — | [`packages/util/deque/src/index.ts`](../packages/util/deque/src/index.ts) |
 | `@deepseek-ai/dsh-experimental-agent-team-profile` | — | [`packages/experimental/agent-team-profile/src/index.ts`](../packages/experimental/agent-team-profile/src/index.ts) |
 | `@deepseek-ai/dsh-experimental-badge-skill-bundle` | — | [`packages/experimental/badge-skill-bundle/src/index.ts`](../packages/experimental/badge-skill-bundle/src/index.ts) |
-| `@deepseek-ai/dsh-experimental-browser-use-runtime` | — | [`packages/experimental/browser-use-runtime/src/index.ts`](../packages/experimental/browser-use-runtime/src/index.ts) |
 | `@deepseek-ai/dsh-experimental-cot-translation-bundle` | — | [`packages/experimental/cot-translation-bundle/src/index.ts`](../packages/experimental/cot-translation-bundle/src/index.ts) |
 | `@deepseek-ai/dsh-experimental-forge-bundle` | — | [`packages/experimental/forge-bundle/src/index.ts`](../packages/experimental/forge-bundle/src/index.ts) |
 | `@deepseek-ai/dsh-experimental-inspector-profile` | — | [`packages/experimental/inspector-profile/src/index.ts`](../packages/experimental/inspector-profile/src/index.ts) |
@@ -5025,6 +7669,12 @@ export interface Config {
 | `@deepseek-ai/dsh-experimental-webworker-packer` | — | [`packages/experimental/webworker-packer/src/index.ts`](../packages/experimental/webworker-packer/src/index.ts) |
 | `@deepseek-ai/dsh-experimental-webworker-runtime` | — | [`packages/experimental/webworker-runtime/src/index.ts`](../packages/experimental/webworker-runtime/src/index.ts) |
 | `@deepseek-ai/dsh-fs-patch` | — | [`packages/fs/fs-patch/src/index.ts`](../packages/fs/fs-patch/src/index.ts) |
+| `@deepseek-ai/dsh-gis-3d-survey` | — | [`packages/bundle/gis-3d-survey/package.json`](../packages/bundle/gis-3d-survey/package.json) |
+| `@deepseek-ai/dsh-gis-core` | — | [`packages/bundle/gis-core/package.json`](../packages/bundle/gis-core/package.json) |
+| `@deepseek-ai/dsh-gis-dev-authoring` | — | [`packages/bundle/gis-dev-authoring/package.json`](../packages/bundle/gis-dev-authoring/package.json) |
+| `@deepseek-ai/dsh-gis-ext-earth-engine` | — | [`packages/gis/ext-earth-engine/src/index.ts`](../packages/gis/ext-earth-engine/src/index.ts) |
+| `@deepseek-ai/dsh-gis-remote-sensing` | — | [`packages/bundle/gis-remote-sensing/package.json`](../packages/bundle/gis-remote-sensing/package.json) |
+| `@deepseek-ai/dsh-gis-terrain-hydro` | — | [`packages/bundle/gis-terrain-hydro/package.json`](../packages/bundle/gis-terrain-hydro/package.json) |
 | `@deepseek-ai/dsh-home-paths` | — | [`packages/util/home-paths/src/index.ts`](../packages/util/home-paths/src/index.ts) |
 | `@deepseek-ai/dsh-hook-protocol` | — | [`packages/experimental/hook-protocol/src/index.ts`](../packages/experimental/hook-protocol/src/index.ts) |
 | `@deepseek-ai/dsh-http-proxy` | — | [`packages/util/http-proxy/src/index.ts`](../packages/util/http-proxy/src/index.ts) |
@@ -5040,6 +7690,7 @@ export interface Config {
 | `@deepseek-ai/dsh-personalized-recommendations` | — | [`packages/experimental/personalized-recommendations/src/index.ts`](../packages/experimental/personalized-recommendations/src/index.ts) |
 | `@deepseek-ai/dsh-plugin-detail` | — | [`packages/util/plugin-detail/src/index.ts`](../packages/util/plugin-detail/src/index.ts) |
 | `@deepseek-ai/dsh-plugin-market-index` | — | [`packages/util/plugin-market-index/src/index.ts`](../packages/util/plugin-market-index/src/index.ts) |
+| `@deepseek-ai/dsh-raster-runtime` | — | [`packages/gis/raster-runtime/package.json`](../packages/gis/raster-runtime/package.json) |
 | `@deepseek-ai/dsh-remote-mock` | — | [`packages/test-support/remote-mock/src/index.ts`](../packages/test-support/remote-mock/src/index.ts) |
 | `@deepseek-ai/dsh-sandbox-windows-acl` | — | [`packages/sandbox/sandbox-windows-acl/src/index.ts`](../packages/sandbox/sandbox-windows-acl/src/index.ts) |
 | `@deepseek-ai/dsh-scope` | — | [`packages/core/scope/src/index.ts`](../packages/core/scope/src/index.ts) |
@@ -5055,7 +7706,6 @@ export interface Config {
 | `@deepseek-ai/dsh-session-snapshot` | — | [`packages/test-support/session-snapshot/src/index.ts`](../packages/test-support/session-snapshot/src/index.ts) |
 | `@deepseek-ai/dsh-session-telemetry` | — | [`packages/session/session-telemetry/src/index.ts`](../packages/session/session-telemetry/src/index.ts) |
 | `@deepseek-ai/dsh-session-title-llm` | — | [`packages/session/session-title-llm/src/index.ts`](../packages/session/session-title-llm/src/index.ts) |
-| `@deepseek-ai/dsh-ssh-helper-runtime` | — | [`packages/ssh/ssh-helper-runtime/src/index.ts`](../packages/ssh/ssh-helper-runtime/src/index.ts) |
 | `@deepseek-ai/dsh-timeout` | — | [`packages/util/timeout/src/index.ts`](../packages/util/timeout/src/index.ts) |
 | `@deepseek-ai/dsh-tool-testkit` | — | [`packages/test-support/tool-testkit/src/index.ts`](../packages/test-support/tool-testkit/src/index.ts) |
 | `@deepseek-ai/dsh-typert-generator` | — | [`packages/typert/generator/src/index.ts`](../packages/typert/generator/src/index.ts) |

@@ -40,7 +40,8 @@ export function apply(ctx: Context, config: Config): void {
       output: { schema: { type: 'object', additionalProperties: true }, render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }] },
       async execute(args, exec) {
         if (!exec.agent?.session.header.cwd) throw new OverlayError('WORKSPACE', 'Native Session required')
-        return engine.overlay(operation, args, { workspaceRoot: exec.agent.session.header.cwd, sessionId: exec.agent.session.id, callId: exec.callId, signal: exec.signal })
+        return engine.overlay(operation, args, { workspaceRoot: exec.agent.session.header.cwd, sessionId: exec.agent.session.id,
+          callId: exec.callId, signal: exec.signal })
       },
     })))
   }

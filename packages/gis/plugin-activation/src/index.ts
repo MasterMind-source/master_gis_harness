@@ -117,7 +117,7 @@ export default class GisPluginActivation extends Service {
     this.mappingSha256 = createHash('sha256').update(JSON.stringify({
       schemaVersion: 1, revision: this.mapping.revision, entries: [...this.mapping.rows.values()],
     })).digest('hex')
-    ctx.effect(() => () => this.lifetime.abort(), 'cancel GIS activation preview reads on disposal')
+    ctx.effect(() => () => { this.lifetime.abort() }, 'cancel GIS activation preview reads on disposal')
   }
 
   private check(signal?: AbortSignal) {
@@ -142,8 +142,12 @@ export default class GisPluginActivation extends Service {
     ])
   }
 
-  /** @param scope - the calling Host's current profile. @param signal - optional cancellation signal.
-   * @returns Observed saved bundle selection, optional Loader state and a fresh snapshot ID. */
+  /**
+   * Read the profile selection and reject concurrent changes.
+   * @param scope - the calling Host's current profile.
+   * @param signal - optional cancellation signal.
+   * @returns Observed saved bundle selection, optional Loader state and a fresh snapshot ID.
+   */
   async readActivationStatus(scope: ProfileScope, signal?: AbortSignal): Promise<ActivationSnapshot> {
     this.check(signal)
     const parsed = scopeSchema.safeParse(scope)
@@ -189,8 +193,12 @@ export default class GisPluginActivation extends Service {
     }
   }
 
-  /** @param intent - logical selects and deselects tied to a current snapshot. @param signal - optional cancellation signal.
-   * @returns Read-only plan with required closure, blockers and profile-wide impact. */
+  /**
+   * Compute the effect of a selection without applying it.
+   * @param intent - logical selects and deselects tied to a current snapshot.
+   * @param signal - optional cancellation signal.
+   * @returns Read-only plan with required closure, blockers and profile-wide impact.
+   */
   async previewActivation(intent: ActivationIntent, signal?: AbortSignal): Promise<ActivationPreview> {
     this.check(signal)
     const parsed = intentSchema.safeParse(intent)
@@ -200,16 +208,23 @@ export default class GisPluginActivation extends Service {
     return previewSelection(this.mapping.rows, snapshot, parsed.data)
   }
 
-  /** @param agent - Agent in the current Profile. @param name - an already registered global tool.
-   * @returns Agent-local control with admission initially revoked. */
+  /**
+   * Restrict a registered tool to explicit session admission.
+   * @param agent - Agent in the current Profile.
+   * @param name - an already registered global tool.
+   * @returns Agent-local control with admission initially revoked.
+   */
   gateSessionTool(agent: AdmissionAgent, name: string): SessionToolAdmission {
     this.check()
     return gateTool(this.ctx, agent, name)
   }
 
-  /** @param intent - confirmed single-operation intent tied to a current preview.
+  /**
+   * Apply a confirmed change after checking the current snapshot.
+   * @param intent - confirmed single-operation intent tied to a current preview.
    * @param signal - cancellation before dispatch. A native operation already dispatched is read back.
-   * @returns Native outcome and the Profile digests for compensation. */
+   * @returns Native outcome and the Profile digests for compensation.
+   */
   async applyProfileSelection(intent: ActivationIntent, signal: AbortSignal): Promise<ProfileMutationReceipt> {
     if (this.mutating) throw new ActivationError('PROFILE_BUSY')
     this.mutating = true
@@ -228,9 +243,12 @@ export default class GisPluginActivation extends Service {
     }
   }
 
-  /** @param receipt - original receipt from this service instance.
+  /**
+   * Restore a previous selection only while its receipt still matches.
+   * @param receipt - original receipt from this service instance.
    * @param signal - cancellation before dispatch.
-   * @returns Verified restoration, drift, or the reason the operator must recover manually. */
+   * @returns Verified restoration, drift, or the reason the operator must recover manually.
+   */
   async compensateProfileSelection(receipt: ProfileMutationReceipt, signal: AbortSignal): Promise<ProfileCompensation> {
     if (this.mutating) throw new ActivationError('PROFILE_BUSY')
     this.mutating = true
@@ -257,7 +275,10 @@ export default class GisPluginActivation extends Service {
     }
   }
 
-  /** @returns Identity, location, ordered selection and digest for an operator's manual Profile recovery. */
+  /**
+   * Collect the settings needed for manual recovery.
+   * @returns Identity, location, ordered selection and digest for an operator's manual Profile recovery.
+   */
   readProfileRecoveryState(): { name: string; dir: string; patchPath: string; bundles: string[]; digest: string } {
     const { name, dir, patchPath } = this.ctx.profileContext
     const { bundles, digest } = profileState(this.ctx)

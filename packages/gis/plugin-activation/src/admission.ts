@@ -56,7 +56,7 @@ export function gateTool(ctx: Context, agent: AdmissionAgent, name: string): Ses
   let dispose: (() => void) | undefined
   let retired = false
   function routeRevision(): number | null | undefined {
-    const policy: RouteAdmission | undefined = ctx.get('gisRoutePolicy')
+    const policy = ctx.get('gisRoutePolicy') as RouteAdmission | undefined
     return policy?.revision(agent.session.id, name)
   }
   function install(admitted: boolean): void {
@@ -93,7 +93,7 @@ export function gateTool(ctx: Context, agent: AdmissionAgent, name: string): Ses
       if (!retired) install(false)
     },
     restore() {
-      release()
+      void release()
     },
   }
 }

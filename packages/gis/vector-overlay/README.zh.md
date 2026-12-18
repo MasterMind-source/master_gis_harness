@@ -2,26 +2,24 @@
 description: "配置并验证受管 QGIS Processing 的有界多边形交集、联合、差异与擦除，以及独立 OGR 读回检查。"
 kind: package-reference
 ---
+
 # @deepseek-ai/dsh-gis-vector-overlay
 
 [English](README.md) | 中文
 
-## Summary
+## 概述
 
 将多边形交集、联合片段或 A 减 B 的剩余部分写入新 GeoPackage。保留来源属性、空值和要素沿袭，并在成功结果中返回哈希与独立几何检查。适用于显式相同 CRS 数据集的有界平面叠加。不修复或重投影输入，也不认证科学或业务有效性。
 
-## Table of Contents
+## 目录
 
 - [Use this package](#use-this-package)
 - [Understand the implementation](#understand-the-implementation)
 - [Further Exploration](#further-exploration)
-- [Model Experience](#model-experience)
-- [Known Limitations and Deferred Work](#known-limitations-and-deferred-work)
-- [Dev Note](#dev-note)
+- [开发备注](#dev-note)
+- [模型体验](#model-experience)
+- [已知限制与后续工作](#known-limitations-and-deferred-work)
 
------
-
-<a id="use-this-package"></a>
 ## Use this package
 
 在已提供原生 Tools、原生工具执行器与本地子进程 Provider 的 Host 组合中挂载此具名导出插件。显式配置获准 Python/QGIS 运行时、工作区授权、版本、预算和比较容差。不进行后端发现、Provider 安装、包下载或降级。[cordis.patch.yml](cordis.patch.yml) 中禁用的条目是部署模板；本包不声明或自动激活 profile bundle。
@@ -62,6 +60,7 @@ A 字段保留名称；B 字段使用 `overlay_` 前缀。前缀、大小写不�
 -----
 
 <a id="understand-the-implementation"></a>
+
 ## Understand the implementation
 
 <details>
@@ -88,14 +87,26 @@ A 字段保留名称；B 字段使用 `overlay_` 前缀。前缀、大小写不�
 -----
 
 <a id="further-exploration"></a>
+
 ## Further Exploration
 
 执行所有权与可复现示例参见 [原生 Tools](../../../docs/subsystems/tools.zh.md)、[架构](../../../docs/architecture.zh.md) 和 [包测试](tests/native.test.mjs)。
 
 -----
 
+
+<a id="dev-note"></a>
+## 开发备注
+
+<details>
+<summary>维护者验证范围</summary>
+
+D0 夹具是专门编写的精确多边形与属性，以 CC0 供测试使用。隔离报告记录命令、运行时/peer 版本、源码哈希、tarball 身份与实例清理。它验证打包产物的原生执行和真实 cordis.yml 加载，不代表正式集成或宿主 Acceptance。Main 负责这些独立决定。
+
+</details>
+
 <a id="model-experience"></a>
-## Model Experience
+## 模型体验
 
 ### Polygon overlay Tools
 
@@ -111,21 +122,11 @@ Tool schema 上下文由 [schema.ts](src/schema.ts) 与四个描述固定。结�
 
 Tool schema 在调用间保持稳定。参数、路径、哈希与执行身份在工具结果中变化，可能改变缓存对话后缀；插件不新增独立缓存。
 
-## Known Limitations and Deferred Work
-
 <a id="known-limitations-and-deferred-work"></a>
+## 已知限制与后续工作
+
 
 - 要求 Linux 文件描述符与硬链接语义；Windows 和 macOS 为 UNVERIFIED。获准 QGIS 系统运行时是明确部署前提。
 - D0 精确夹具验证有界工程行为。真实 D2/D3 数据、科学/业务有效性、完整依赖/许可证闭包、PluginManager 安装/移除及 HMR 仍为 UNVERIFIED。
 - 不提供修复、重投影、任意 Processing、其他 CRS、Z/M/曲线、点/线、日期/二进制/列表字段、测量或拓扑规则验证。跨日期变更线和球面拓扑不在此平面 API 范围。
 - 成对 QC 与内存 Processing 限制实际数据规模。资源配置不构成内核内存/CPU/磁盘配额。全仓集成检查与包测试分开执行。
-
-<a id="dev-note"></a>
-### Dev Note
-
-<details>
-<summary>维护者验证范围</summary>
-
-D0 夹具是专门编写的精确多边形与属性，以 CC0 供测试使用。隔离报告记录命令、运行时/peer 版本、源码哈希、tarball 身份与实例清理。它验证打包产物的原生执行和真实 cordis.yml 加载，不代表正式集成或宿主 Acceptance。Main 负责这些独立决定。
-
-</details>

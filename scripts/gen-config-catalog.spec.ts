@@ -62,6 +62,15 @@ afterEach(() => {
 })
 
 describe('shared config schema catalog', () => {
+  it('lists asset bundles but still rejects unresolved JavaScript entries', () => {
+    const { root, write } = fixture()
+    const path = 'packages/test/assets/package.json'
+    write(path, JSON.stringify({ name: '@test/assets', exports: { './bundle.json': './bundle.json' } }))
+    expect(collectConfigCatalog(root)).toContainEqual(expect.objectContaining({ pkg: '@test/assets', kind: 'library', entry: path }))
+    write(path, JSON.stringify({ name: '@test/assets', exports: { '.': './lib/index.js' } }))
+    expect(() => collectConfigCatalog(root)).toThrow('missing or unreadable')
+  })
+
   it('collects every branch through a renamed named import from a public source subpath', () => {
     const { root } = fixture()
     const provider = collectConfigCatalog(root).find(entry => entry.pkg === '@test/provider')

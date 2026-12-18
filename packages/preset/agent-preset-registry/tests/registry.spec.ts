@@ -55,6 +55,25 @@ describe('declarative preset revisions', () => {
     expect(ctx.tools.schemas(fresh).map(row => row.name)).toEqual(['replacement'])
   })
 
+  const migrationMessage: unknown = expect.stringContaining('migrate')
+
+  it.each(['standard', 'minimal', 'ptc', 'cordis'])('blocks a saved %s on GIS even if a plugin reuses its ID', async (id) => {
+    const ctx = await harness({ live: true })
+    contexts.push(ctx)
+    const live = liveRegistries.get(ctx)!
+    await live.replace({ default: 'gis-core', selectedDefault: id })
+    await declare(ctx, contribution(id))
+    await declare(ctx, contribution('gis-core'))
+    const error = { code: 'agent-preset/not-found', details: { agentPreset: id }, message: migrationMessage }
+    await expect(ctx.agentPresets.resolve()).rejects.toMatchObject(error)
+    const scope = createScope(ctx, {})
+    await expect(ctx.agentPresets.mount(scope.ctx)).rejects.toMatchObject(error)
+    await live.update({ selectedDefault: 'gis-core' })
+    await expect(ctx.agentPresets.resolve(id)).rejects.toMatchObject(error)
+    expect(await ctx.agentPresets.mount(scope.ctx)).toEqual({ id: 'gis-core' })
+    await scope.dispose()
+  })
+
   it('removes definitions without revoking live bindings', async () => {
     const ctx = await setup()
     const definition = await declare(ctx, contribution('standard'))

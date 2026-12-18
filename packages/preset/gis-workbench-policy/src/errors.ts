@@ -44,6 +44,7 @@ export function gisRetryPolicyFor(code: string | undefined): GisRetryPolicy {
 
 /** GIS failure with a machine-readable code preserved by the native tool pipeline. */
 export class GisHarnessError extends HarnessError {
+  /** Conditions under which the caller may repeat the operation. */
   readonly retryPolicy: GisRetryPolicy
 
   constructor(message: string, code: string, options?: ErrorOptions) {

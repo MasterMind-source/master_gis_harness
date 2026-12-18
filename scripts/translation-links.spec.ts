@@ -57,6 +57,28 @@ function expectUnchangedLinkInput(root: string, input: string): void {
 }
 
 describe('translation link locale validation', () => {
+  it.each([
+    ['v0.2.1-alpha.1/ssh-helper-launch', 'ssh/ssh', 'use-this-package'],
+    ['v0.2.1-rc.3/computer-use-helper-permissions', 'experimental/cua-macos/native', 'build-and-service'],
+  ])('preserves the historical target only for matching guide links in %s', (guide, pkg, anchor) => {
+    const root = fixture()
+    for (const suffix of ['.md', '.zh.md']) {
+      const context = {
+        ...linkContext(root, 'docs/upgrade-guide/' + guide + '/guide' + suffix),
+        isTranslationPairSource: (path: string) => path === 'packages/' + pkg + '/README.md',
+      }
+      const link = '[ref](../../../../packages/' + pkg + '/README' + suffix + '#' + anchor + ')'
+      const expected = '[ref](dsh-translation-target:packages/' + pkg + '/README.md#' + anchor + ')'
+      expect(normalizeTranslationMarkdownLinks(link, context)).toBe(expected)
+      const wrongAnchor = link.replace('#' + anchor, '#other')
+      expect(normalizeTranslationMarkdownLinks(wrongAnchor, context)).toBe(wrongAnchor)
+      const wrongLocale = link.replace(suffix + '#', (suffix === '.md' ? '.zh.md' : '.md') + '#')
+      expect(normalizeTranslationMarkdownLinks(wrongLocale, context)).toBe(wrongLocale)
+      const current = { ...context, sourcePath: 'docs/upgrade-guide/current/other/guide' + suffix }
+      expect(normalizeTranslationMarkdownLinks(link, current)).toBe(link)
+    }
+  })
+
   it('rejects a Chinese link to the English sibling with an exact diagnostic', () => {
     const root = fixture()
     expect(translationLinkLocaleViolations(

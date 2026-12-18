@@ -1,16 +1,24 @@
 ---
 description: "使用 HC3 协方差拟合普通最小二乘模型，读回 GeoTIFF 验证叶绿素 a 预测值。"
-kind: "package-reference"
+kind: package-bundle
 ---
 
 # @deepseek-ai/dsh-gis-stat-regression
 
 [English](README.md) | 中文
 
-## 摘要
+## 概述
 
 对横截面数据拟合带截距的普通最小二乘模型，使用 HC3 协方差。配置 GDAL 后，可准备叶绿素 a 训练数据，并用独立样本核验交付的预测栅格。拟合本身只报告样本内关联。
 
+## 目录
+
+- [部署与合同](#deployment-and-contract)
+- [开发备注](#dev-note)
+- [模型体验](#model-experience)
+- [已知限制与后续工作](#known-limitations-and-deferred-work)
+
+<a id="deployment-and-contract"></a>
 ## 部署与合同
 
 在配有 Bubblewrap 和本地子进程服务的 Linux x86-64 主机上启用默认停用的组合包条目。将 `workspaceRoot` 指向包含 `assets/` 和 `runs/` 的可写 Session 规范目录。Session 的 cwd 和沙箱工作区必须均与该目录相同。`timeoutMs` 取 500 至 15000 的整数，默认 8000。
@@ -37,6 +45,12 @@ kind: "package-reference"
 
 每个有效像元的存储值须等于截距加斜率乘以 B4/B3 后按栅格精度舍入一次的结果。遇到 NoData、错位或 `PREDICTION_MISMATCH` 时不发布结果。重试前先核对交付文件与系数。指标使用实际像元值。`R2_corr` 为皮尔逊相关系数的平方，`R2_1to1` 为 1 减去误差平方和与实测总离差平方和之比。RMSE 和 MAE 使用实测单位。`runs/<output_name>/` 下的收据和 `residuals.json` 保留角色、原始 ID、源行号、实测减预测的残差及方程预测值。
 
+<a id="dev-note"></a>
+## 开发备注
+
+无。
+
+<a id="model-experience"></a>
 ## 模型体验
 
 ### 样本准备、OLS 拟合与验证
@@ -53,6 +67,7 @@ kind: "package-reference"
 
 工具无需额外缓存设置。摘要和文件引用进入常规 Session 历史。
 
+<a id="known-limitations-and-deferred-work"></a>
 ## 已知限制与后续工作
 
 - HC3 推断要求误差相互独立。拟合保留 `out_of_sample_validation: NOT_RUN`。只有独立验证工具评估留出点的像元。上述检查无法证明因果关系或科学有效性。

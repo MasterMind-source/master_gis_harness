@@ -1,11 +1,27 @@
 ---
 description: "Query a vetted PostGIS point dataset within a fixed projected radius."
-kind: "package-reference"
+kind: package-bundle
 ---
 
 # @deepseek-ai/dsh-gis-ext-postgis
 
 English | [中文](README.zh.md)
+
+## Summary
+
+Query a vetted PostGIS point dataset within a fixed projected radius.
+
+## Table of Contents
+
+- [Usage](#usage)
+- [Deploy and call](#deploy-and-call)
+- [Read results](#read-results)
+- [Interaction details](#interaction-details)
+- [Dev Note](#dev-note)
+- [Model Experience](#model-experience)
+- [Known Limitations and Deferred Work](#known-limitations-and-deferred-work)
+
+## Usage
 
 This optional Host plugin registers `gis_ext_postgis.query` for the fixed `points_within_radius_v1` query. It uses a local Unix socket, peer role `gis_points_reader`, and one approved `gis_approved.points_v1` relation in database `gis_harness`. The verified runtime is Fedora 43 x86-64, PostgreSQL 18.6, PostGIS 3.6.4, Psycopg 3.2.13, and libpq 18.0. GIS plugin dependencies are zero.
 
@@ -21,7 +37,7 @@ The worker uses one `REPEATABLE READ READ ONLY` transaction for the bound query 
 
 One request runs at a time. The server applies 3 seconds per statement and 1.8 seconds per lock. The Host gives the request 9 seconds by default. Client address space is limited to 512 MiB and the worker has no network interface beyond loopback. Aborting issues a protocol cancel, verifies settlement and rolls back. An unknown outcome blocks further calls until the deployment is reviewed.
 
-## Model Experience
+## Interaction details
 
 ### Points within a radius
 
@@ -37,6 +53,26 @@ Returned IDs are bounded. The receipt is stored as a file.
 
 The enabled tool schema enters the request header and the result enters ordinary tool-call history.
 
-## Limitations
+## Dev Note
 
-TCP/TLS and remotely managed credentials require separate verification. Scientific and business applicability are unverified. The keyless SDK replay uses the opt-in socket deployment. [SDK replay](../../../snapshots/sdk/gis-ext-postgis/snapshot.yml)
+None.
+
+## Model Experience
+
+### Session context
+
+#### What the model sees
+
+When admitted, the step receives the schema for `gis_ext_postgis.query`.
+
+#### Token effect
+
+Tool definitions and returned results occupy request tokens.
+
+#### KV Cache effect
+
+Changes to the active tool set can invalidate the cached prefix.
+
+## Known Limitations and Deferred Work
+
+- TCP/TLS and remotely managed credentials require separate verification. Scientific and business applicability are unverified. The keyless SDK replay uses the opt-in socket deployment. [SDK replay](../../../snapshots/sdk/gis-ext-postgis/snapshot.yml)

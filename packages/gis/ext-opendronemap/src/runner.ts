@@ -46,7 +46,7 @@ function fail(code: Code): never { throw new DatasetError(code) }
 
 const digest = /^[0-9a-f]{64}$/u
 const datasetId = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/u
-const photoPath = /^assets\/(?:[A-Za-z0-9][A-Za-z0-9_.-]{0,79}\/){0,5}[A-Za-z0-9][A-Za-z0-9_.-]{0,74}\.jpe?g$/iu
+const photoPath = /^assets\/(?:[a-z0-9][a-z0-9_.-]{0,79}\/){0,5}[a-z0-9][a-z0-9_.-]{0,74}\.jpe?g$/iu
 const safeText = (value: string) => value.trim().length > 0 && value.length <= 512 && !/[\x00-\x1f\x7f]/u.test(value)
 const results = z.discriminatedUnion('status', [
   z.strictObject({ status: z.literal('ready'), version: z.literal(profile.version) }),
@@ -73,7 +73,7 @@ async function statEntry(path: string) {
   }
 }
 
-async function snapshot(workspace: string, ref: { ref: string, sha256: string }, limit: number, signal: AbortSignal) {
+async function snapshot(workspace: string, ref: { ref: string; sha256: string }, limit: number, signal: AbortSignal) {
   signal.throwIfAborted()
   const path = join(workspace, ref.ref)
   const entry = await statEntry(path)
@@ -81,7 +81,7 @@ async function snapshot(workspace: string, ref: { ref: string, sha256: string },
   if (entry.size > limit) fail('LIMIT_EXCEEDED')
   const fd = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK).catch(() => fail('PATH_DENIED'))
   try {
-    if (await safeRealpath('/proc/self/fd/' + fd.fd) !== path || !sameBytes(entry, await fd.stat({ bigint: true }))) fail('INPUT_CHANGED')
+    if (await safeRealpath('/proc/self/fd/' + String(fd.fd)) !== path || !sameBytes(entry, await fd.stat({ bigint: true }))) fail('INPUT_CHANGED')
     const bytes = Buffer.alloc(Number(entry.size) + 1)
     let size = 0
     while (size < bytes.length) {
@@ -159,7 +159,7 @@ export class DatasetRunner {
   private async inspect(args: InspectRequest, exec: ToolRunContext) {
     const { workspaceRoot, timeoutMs } = this.config
     const session = exec.agent?.session
-    if (!session || exec.agent?.id !== session.id || session.header.cwd !== workspaceRoot) fail('PATH_DENIED')
+    if (!session || exec.agent.id !== session.id || session.header.cwd !== workspaceRoot) fail('PATH_DENIED')
     const verifyAccess = () => {
       const policy = this.ctx.sandboxPolicy.resolve({ session })
       if (this.ctx.sessions.get(session.id) !== session || policy.workspaceRoot !== workspaceRoot
@@ -187,7 +187,7 @@ export class DatasetRunner {
     const stage = await mkdtemp(join(tmpdir(), 'gis-ext-opendronemap-'))
     try {
       await mkdir(join(stage, 'images'), { mode: 0o700 })
-      const inputs: { path: string, entry: BigIntStats, ref: string, sha256: string, bytes: number, name: string }[] = []
+      const inputs: { path: string; entry: BigIntStats; ref: string; sha256: string; bytes: number; name: string }[] = []
       let remaining = limits.maxInputBytes
       for (const [i, image] of dataset.images.entries()) {
         const input = await snapshot(workspaceRoot, { ref: image.path, sha256: image.sha256 },
@@ -219,7 +219,8 @@ export class DatasetRunner {
       const receipt = json({
         schema_id: 'gis-harness/odm-dataset-receipt@1.0', plugin: pluginId, plugin_version: '0.2.0', tool: toolName,
         operation: 'dataset', call_id: summary.call_id, session_id: summary.session_id, dataset_ref: dataset.id,
-        source: dataset.source, license: dataset.license, inputs: inputs.map(({ ref, sha256, bytes, name }) => ({ ref, sha256, bytes, name })),
+        source: dataset.source, license: dataset.license, inputs: inputs.map(({ ref, sha256, bytes, name }) => ({ ref, sha256,
+          bytes, name })),
         backend, returned: inputs.length, truncated: false,
         execution: { state: 'completed', exit_code: 0, started_at: started, verified_at: new Date().toISOString(),
           timeout_ms: timeoutMs, limits, argv: ['--project-path', '/tmp/datasets', 'survey', '--end-with', 'dataset', '--max-concurrency', '1'] },
@@ -258,7 +259,7 @@ export class DatasetRunner {
     try {
       if (!sameIdentity(await root.stat({ bigint: true }), approved) || await safeRealpath(held) !== parent) fail('PATH_DENIED')
       staged = await mkdtemp(join(held, '.gis-ext-opendronemap-'))
-      const directory = (await statEntry(staged))!
+      const directory = await statEntry(staged) ?? fail('BACKEND_RESULT_MISMATCH')
       for (const [name, bytes] of Object.entries(products)) {
         remaining -= bytes.length
         if (remaining < 0) fail('LIMIT_EXCEEDED')

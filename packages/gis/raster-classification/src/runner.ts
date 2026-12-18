@@ -24,7 +24,7 @@ export class ClassificationRunner {
     if (!(ctx.subprocess instanceof LocalSubprocessRuntime)) throw failure('CONTRACT', 'Requires native local subprocess provider')
     if (!isAbsolute(config.python) || !isAbsolute(modulePath) || !config.trustedRoots.length || config.trustedRoots.some(root => !isAbsolute(root) || resolve(root) !== root)) throw failure('CONTRACT', 'Configure absolute interpreter and canonical trusted roots')
     const { maxIntervalCells = config.maxCells } = config
-    const budgets = { ...config, maxIntervalCells, trustedRoots: [...config.trustedRoots] }
+    const budgets = Object.assign({}, config, { maxIntervalCells, trustedRoots: [...config.trustedRoots] })
     for (const key of Object.keys(ceilings) as (keyof typeof ceilings)[]) if (!Number.isSafeInteger(budgets[key]) || budgets[key] <= 0 || budgets[key] > ceilings[key]) throw failure('CONTRACT', `Invalid host budget ${key}`)
     if (config.memoryBytes < 536870912) throw failure('CONTRACT', 'memoryBytes must be at least 512 MiB')
     this.options = budgets
@@ -51,13 +51,13 @@ export class ClassificationRunner {
     const timeout = AbortSignal.timeout(this.options.timeoutMs)
     const combined = AbortSignal.any([signal, this.lifetime.signal, timeout])
     const interrupted = () => failure(signal.aborted || this.lifetime.signal.aborted ? 'CANCELLED' : 'TIMEOUT', 'Operation interrupted; inspect output manifest before retrying')
-    if (combined.aborted) throw interrupted()
+    if (isAborted(combined)) throw interrupted()
     const temp = await mkdtemp(join(tmpdir(), 'gis-raster-classification-'))
     let quiescent = true
     try {
       const job = join(temp, 'job.json')
       await writeFile(job, JSON.stringify({ request, root: cwd, trustedRoots: this.options.trustedRoots, limits: this.options, tempRoot: temp, context }), { flag: 'wx', mode: 0o600 })
-      if (combined.aborted) throw interrupted()
+      if (isAborted(combined)) throw interrupted()
       const handle = this.ctx.subprocess.spawn({ argv: [this.options.python, '-I', '-B', this.modulePath, '--job', job], cwd: temp,
         stdio: { stdin: 'ignore', stdout: { maxBytes: 1048576 }, stderr: { maxBytes: 16384 } }, graceMs: 100, signal: combined,
         env: { HOME: temp, TMPDIR: temp, XDG_CACHE_HOME: temp, GDAL_CONFIG_FILE: '/dev/null', GDAL_DRIVER_PATH: 'disable', GDAL_PYTHON_DRIVER_PATH: 'disable', GDAL_PAM_ENABLED: 'NO', PROJ_NETWORK: 'OFF', OPENBLAS_NUM_THREADS: '1', OMP_NUM_THREADS: '1', PYTHONPATH: '', PYTHONNOUSERSITE: '1' },
@@ -71,11 +71,11 @@ export class ClassificationRunner {
       }
       combined.addEventListener('abort', stop, { once: true })
       try {
-        if (combined.aborted) stop()
+        if (isAborted(combined)) stop()
         const [done, exit] = await Promise.allSettled([handle.done, handle.waitForExit()])
         if (exit.status !== 'fulfilled' || !exit.value) { this.disposed = true; throw failure('TERMINATION_UNKNOWN', 'Worker exit unknown; retain private directory for host review') }
         quiescent = true
-        if (combined.aborted) throw interrupted()
+        if (isAborted(combined)) throw interrupted()
         const stdout = handle.collected.stdout?.readFrom(0)
         if (done.status !== 'fulfilled' || done.value.exitCode !== 0 || !stdout || stdout.lossy) throw failure('BACKEND_ERROR', 'GDAL worker failed or exceeded output budget')
         const value: unknown = JSON.parse(stdout.text)
@@ -94,3 +94,5 @@ export class ClassificationRunner {
     await Promise.allSettled([this.pending])
   }
 }
+
+function isAborted(signal: AbortSignal): boolean { return signal.aborted }

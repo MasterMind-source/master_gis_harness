@@ -1,6 +1,6 @@
 ---
 description: "Fit ordinary least squares with HC3 covariance and validate Chl-a predictions against a GeoTIFF."
-kind: "package-reference"
+kind: package-bundle
 ---
 
 # @deepseek-ai/dsh-gis-stat-regression
@@ -10,6 +10,13 @@ English | [中文](README.zh.md)
 ## Summary
 
 Fit a cross-sectional ordinary least squares model with an intercept and HC3 covariance. With GDAL, prepare Chl-a training observations and check a delivered prediction raster against independent samples. Fitting alone reports in-sample association.
+
+## Table of Contents
+
+- [Deployment and contract](#deployment-and-contract)
+- [Dev Note](#dev-note)
+- [Model Experience](#model-experience)
+- [Known Limitations and Deferred Work](#known-limitations-and-deferred-work)
 
 ## Deployment and contract
 
@@ -36,6 +43,10 @@ Pass `samples` and an unused `output_name` to `spatial.regression.prepare_from_s
 For `spatial.regression.validate`, keep the training table and encoding available. Pass `manifest` with the fit receipt path `runs/<fit>/manifest.json` and its SHA-256, `samples` for distinct validation points on the same scene, `prediction` for the final single-band Float32 or Float64 GeoTIFF (.tif or .tiff, up to 128 MiB), and a fresh `output_name`. Both validation inputs use hash-pinned files in `assets/`. The measured units, CRS and grid must agree.
 
 Each valid stored pixel must equal the intercept plus slope times B4/B3 rounded once to the raster precision. NoData, misalignment or `PREDICTION_MISMATCH` prevents publication. Check the delivered file and coefficients before retrying. Metrics use stored pixels. `R2_corr` squares Pearson correlation and `R2_1to1` subtracts the ratio of squared error to total measured variation from one. RMSE and MAE use the measured unit. The receipt and `residuals.json` under `runs/<output_name>/` preserve role, original ID, source row, measured minus predicted values and direct predictions.
+
+## Dev Note
+
+None.
 
 ## Model Experience
 

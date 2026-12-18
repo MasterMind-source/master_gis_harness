@@ -1,5 +1,5 @@
 ---
-description: Read-only ENVI and GeoTIFF descriptors with bounded probes and stable input hashes.
+description: "Read-only ENVI and GeoTIFF descriptors with bounded probes and stable input hashes."
 kind: package-bundle
 ---
 
@@ -15,6 +15,8 @@ Inspect ENVI and GeoTIFF metadata within a Session workspace and host-authorized
 
 - [Use this package](#use-this-package)
 - [Understand the implementation](#understand-the-implementation)
+- [Interaction details](#interaction-details)
+- [Dev Note](#dev-note)
 - [Model Experience](#model-experience)
 - [Known Limitations and Deferred Work](#known-limitations-and-deferred-work)
 
@@ -46,14 +48,30 @@ Package-owned Python tests measure an independently packed ENVI fixture matrix a
 
 </details>
 
-## Model Experience
+## Interaction details
 
 The Tool returns bounded metadata and warns that only one pixel per band was probed. It never converts, warps, computes statistics or validates radiometry, dates, registration, clouds or forest truth. `science.radiometry` remains `UNKNOWN`; all other science states remain `UNVERIFIED`.
 
-## Known Limitations and Deferred Work
-
-Linux is the supported execution target; Windows is UNTESTED. Full-raster decoding, every ENVI variant, every GeoTIFF codec, concurrent hostile same-UID modification and network-filesystem atomicity are not certified. One inspector instance accepts one active call. System GDAL/libseccomp and dependency licensing/CVE review are deployment responsibilities. No scientific or business certification is inferred from readable metadata.
-
-### Dev Note
+## Dev Note
 
 None.
+
+## Model Experience
+
+### Session context
+
+#### What the model sees
+
+When admitted, the step receives the schema for `raster.inspect`.
+
+#### Token effect
+
+Tool definitions and returned results occupy request tokens.
+
+#### KV Cache effect
+
+Changes to the active tool set can invalidate the cached prefix.
+
+## Known Limitations and Deferred Work
+
+- Linux is the supported execution target; Windows is UNTESTED. Full-raster decoding, every ENVI variant, every GeoTIFF codec, concurrent hostile same-UID modification and network-filesystem atomicity are not certified. One inspector instance accepts one active call. System GDAL/libseccomp and dependency licensing/CVE review are deployment responsibilities. No scientific or business certification is inferred from readable metadata.

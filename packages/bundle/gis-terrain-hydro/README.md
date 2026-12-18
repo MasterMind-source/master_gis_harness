@@ -1,11 +1,24 @@
 ---
 description: "GIS terrain and hydrology workbench composition."
-kind: "package-reference"
+kind: package-bundle
 ---
 
 # GIS terrain and hydrology
 
 English | [中文](README.zh.md)
+
+## Summary
+
+GIS terrain and hydrology workbench composition.
+
+## Table of Contents
+
+- [Usage](#usage)
+- [Dev Note](#dev-note)
+- [Model Experience](#model-experience)
+- [Known Limitations and Deferred Work](#known-limitations-and-deferred-work)
+
+## Usage
 
 Run `dsh --profile gis-terrain-hydro --no-open` from the authorized workspace. The launch directory is the default deployment root. Set `GIS_WORKSPACE_ROOT` to an absolute, canonical directory to select another root.
 
@@ -16,3 +29,27 @@ The workbench targets Linux. Read-only Sessions can use the read tools. Publishi
 Place skills in `skills/<name>/SKILL.md` under the Session workspace. Mark user-only skills with `disable-model-invocation: true` and `user-invocable: true`. [Bundle membership](bundle.json) lists the scoped GIS plugins and eligible skills.
 
 The bundled flood tool uses GRASS GIS 8.4.1. PySheds terrain flow and watershed plugins are optional and disabled in this assembly.
+
+## Dev Note
+
+None.
+
+## Model Experience
+
+### Session context
+
+#### What the model sees
+
+The `gis-terrain-hydro` preset selects the available tools and skills.
+
+#### Token effect
+
+Selected schemas and skill descriptions contribute to the prompt.
+
+#### KV Cache effect
+
+Changing the preset can change the reusable prefix.
+
+## Known Limitations and Deferred Work
+
+- The workbench targets Linux. Publishing requires a writable Session.

@@ -8,5 +8,3 @@ sessionFormat:
   coverage: [retired-tools]
 header:
   class: office-render-tools
-workspace:
-  setup: office-skills

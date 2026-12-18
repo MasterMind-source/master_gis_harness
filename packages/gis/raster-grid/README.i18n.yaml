@@ -3,23 +3,26 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/gis/raster-grid/README.md
 /:
-  en: 6031a52d99efa7bb
-  zh: 13aa27b73c39e022
+  en: f117b117b476ff33
+  zh: 322da7debd44d9f7
 /deepseek-ai-dsh-gis-raster-grid:
   en: d704a420c0a50de6
   zh: cf13453beb1ef998
 /deepseek-ai-dsh-gis-raster-grid/summary:
   en: 1f7fa4220d8b7b5e
-  zh: 9f559750c4e06ff8
+  zh: 6091021776dce614
 /deepseek-ai-dsh-gis-raster-grid/table-of-contents:
-  en: 2fee9973f19f9401
-  zh: 8ab4b55413cb8408
+  en: 3a04aa72d8dd534e
+  zh: 3bbcbfa77258a8dc
 /deepseek-ai-dsh-gis-raster-grid/use-this-package:
   en: 6600f697daa0af10
   zh: 74c93877b8cd524a
 /deepseek-ai-dsh-gis-raster-grid/understand-the-implementation:
   en: 8a8cecd5dee69382
-  zh: 678c20b82e668eba
+  zh: f75ecb59b00ea4b4
+/deepseek-ai-dsh-gis-raster-grid/dev-note:
+  en: b75c8458928b72b9
+  zh: eaac63c14c20b932
 /deepseek-ai-dsh-gis-raster-grid/model-experience:
   en: 215e7ba838619b7b
   zh: a311da3843709f90
@@ -34,7 +37,7 @@
   zh: eb4db618409c5e09
 /deepseek-ai-dsh-gis-raster-grid/model-experience/grid-preparation-and-polygon-clipping/kv-cache-effect:
   en: 8b6c3a52c6279522
-  zh: 922b96a428e7caf4
+  zh: d216ba08a92cd530
 /deepseek-ai-dsh-gis-raster-grid/known-limitations-and-deferred-work:
   en: 0e384aa61893219f
-  zh: d5f67986c4084cc0
+  zh: d8af178274846a9b

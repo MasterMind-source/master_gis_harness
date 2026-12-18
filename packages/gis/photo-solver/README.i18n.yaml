@@ -1,0 +1,43 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/gis/photo-solver/README.md
+/:
+  en: 046a0f8cea9b2a7c
+  zh: 3535ba8544c0798e
+/deepseek-ai-dsh-gis-photo-solver:
+  en: d2c977c4fecc27af
+  zh: 61ecc2970c5fe5ed
+/deepseek-ai-dsh-gis-photo-solver/summary:
+  en: 600882f8a46e1f48
+  zh: e42fb12a92ca1d2e
+/deepseek-ai-dsh-gis-photo-solver/table-of-contents:
+  en: 557ae5331961ff7d
+  zh: 6854c8fc53ad821b
+/deepseek-ai-dsh-gis-photo-solver/usage:
+  en: aa8635a09431fe07
+  zh: 7b3152810c0a2813
+/deepseek-ai-dsh-gis-photo-solver/interaction-details:
+  en: 42577f0a0480a394
+  zh: 074b1369d322bb90
+/deepseek-ai-dsh-gis-photo-solver/dev-note:
+  en: b75c8458928b72b9
+  zh: eaac63c14c20b932
+/deepseek-ai-dsh-gis-photo-solver/model-experience:
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/deepseek-ai-dsh-gis-photo-solver/model-experience/session-context:
+  en: b25f1b45c3311735
+  zh: 402a86ccfb308b77
+/deepseek-ai-dsh-gis-photo-solver/model-experience/session-context/what-the-model-sees:
+  en: f4494e1afe62bfaa
+  zh: 4c935bcd445fb052
+/deepseek-ai-dsh-gis-photo-solver/model-experience/session-context/token-effect:
+  en: 1d07ddcc9a2667eb
+  zh: ed47dac75f584da3
+/deepseek-ai-dsh-gis-photo-solver/model-experience/session-context/kv-cache-effect:
+  en: 2b0a25982b5494ea
+  zh: 09fb09edd2c084e8
+/deepseek-ai-dsh-gis-photo-solver/known-limitations-and-deferred-work:
+  en: d52471af1cb9bf71
+  zh: 9afdaace085ae07e

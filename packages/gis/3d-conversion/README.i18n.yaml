@@ -3,17 +3,29 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/gis/3d-conversion/README.md
 /:
-  en: d34031ce753747d0
-  zh: 4b6b2dcc9c4846bd
+  en: 0345a4754c9137df
+  zh: 2ac99b8239e0bc33
 /deepseek-ai-dsh-gis-3d-conversion:
-  en: 6dce0ae92acb0ff3
-  zh: 0a3fbf5e1ebc4142
+  en: 13d5e6e902aa8ef3
+  zh: d4f4610966e7e734
+/deepseek-ai-dsh-gis-3d-conversion/summary:
+  en: 46d54185f1cc976e
+  zh: 26897a165d3e449a
+/deepseek-ai-dsh-gis-3d-conversion/table-of-contents:
+  en: 81ba6fbf2ef0512b
+  zh: f35292cf7369e052
+/deepseek-ai-dsh-gis-3d-conversion/usage:
+  en: 6167383d23cfcf7f
+  zh: ee5d58c5f8d6a200
 /deepseek-ai-dsh-gis-3d-conversion/register-a-mesh-and-frame:
   en: 613c375ffd06dc8d
-  zh: b6edcc8b36159e96
+  zh: bb281da2c9754f1f
 /deepseek-ai-dsh-gis-3d-conversion/convert-and-read-the-package:
   en: ac25888c862c3c15
-  zh: 5cf4fd54e15dbb55
+  zh: 39ed4f17e86ea6ec
+/deepseek-ai-dsh-gis-3d-conversion/dev-note:
+  en: b75c8458928b72b9
+  zh: eaac63c14c20b932
 /deepseek-ai-dsh-gis-3d-conversion/model-experience:
   en: 215e7ba838619b7b
   zh: a311da3843709f90
@@ -21,14 +33,14 @@
   en: ae37190e67fdaa88
   zh: 06af7d38c64073e2
 /deepseek-ai-dsh-gis-3d-conversion/model-experience/static-3d-model-conversion/what-the-model-sees:
-  en: 5354f19c33ec4d94
+  en: 8604bfd3514754d9
   zh: 18c176d896878d2d
 /deepseek-ai-dsh-gis-3d-conversion/model-experience/static-3d-model-conversion/token-effect:
   en: 73173f5b58d07104
   zh: ff4df3a78cd8f97f
 /deepseek-ai-dsh-gis-3d-conversion/model-experience/static-3d-model-conversion/kv-cache-effect:
   en: 74f789f9a3d1bbb3
-  zh: 5e3b346791a1e1c7
+  zh: 59c7554bec94c365
 /deepseek-ai-dsh-gis-3d-conversion/known-limitations-and-deferred-work:
-  en: 6f684baeecc99168
-  zh: f3d0c57d859b69c8
+  en: a505cbe3bdc76131
+  zh: 2b65e832fddee7db

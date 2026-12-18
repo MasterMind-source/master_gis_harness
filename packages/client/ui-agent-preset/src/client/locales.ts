@@ -25,7 +25,7 @@ export type AgentPresetSettingsKey =
   | 'noDescription'
   | 'brokenBadge'
   | 'switchRefused'
-  | 'standardUnavailable'
+  | 'gisCoreUnavailable'
   | 'close'
   | 'creatorDraft'
   | 'createPlugin'
@@ -66,7 +66,7 @@ export const en: Record<AgentPresetSettingsKey, string> = {
   brokenBadge: 'Failed to load',
 
   switchRefused: 'Could not switch to {name}: {reason}',
-  standardUnavailable: 'Standard mode is unavailable. Restore it or choose another available mode.',
+  gisCoreUnavailable: 'GIS core is unavailable. Restore it or choose another available mode.',
 
   close: 'Close',
 
@@ -107,7 +107,7 @@ export const zh: Record<AgentPresetSettingsKey, string> = {
   brokenBadge: '加载失败',
 
   switchRefused: '无法切换到「{name}」：{reason}',
-  standardUnavailable: '标准模式不可用，请恢复该模式或选择其他可用模式。',
+  gisCoreUnavailable: 'GIS core 不可用，请恢复该模式或选择其他可用模式。',
 
   close: '关闭',
 
@@ -149,7 +149,7 @@ export const ja = {
   'noDescription': '説明はありません。',
   'brokenBadge': '読み込みに失敗',
   'switchRefused': '{name} に切り替えられませんでした: {reason}',
-  'standardUnavailable': '標準モードは利用できません。復元するか、利用可能な別のモードを選択してください。',
+  'gisCoreUnavailable': 'GIS coreは利用できません。復元するか、利用可能な別のモードを選択してください。',
   'close': '閉じる',
   'creatorDraft': 'エージェントにプリセット作成を手伝ってもらう',
   'createPlugin': 'エージェントにプラグインを作成してもらう',
@@ -191,7 +191,7 @@ export const es = {
   brokenBadge: 'No se pudo cargar',
 
   switchRefused: 'No se pudo cambiar a {name}: {reason}',
-  standardUnavailable: 'El modo estándar no está disponible. Restáuralo o elige otro modo disponible.',
+  gisCoreUnavailable: 'GIS core no está disponible. Restáuralo o elige otro modo disponible.',
 
   close: 'Cerrar',
 
@@ -236,7 +236,7 @@ export const fr = {
   brokenBadge: 'Échec du chargement',
 
   switchRefused: 'Impossible de passer à {name} : {reason}',
-  standardUnavailable: "Le mode standard n'est pas disponible. Restaurez-le ou choisissez un autre mode disponible.",
+  gisCoreUnavailable: "GIS core n'est pas disponible. Restaurez-le ou choisissez un autre mode disponible.",
 
   close: 'Fermer',
 
@@ -281,7 +281,7 @@ export const de = {
   brokenBadge: 'Laden fehlgeschlagen',
 
   switchRefused: 'Konnte nicht zu {name} wechseln: {reason}',
-  standardUnavailable: 'Der Standardmodus ist nicht verfügbar. Stellen Sie es wieder her oder wählen Sie einen anderen verfügbaren Modus.',
+  gisCoreUnavailable: 'GIS core ist nicht verfügbar. Stellen Sie es wieder her oder wählen Sie einen anderen verfügbaren Modus.',
 
   close: 'Schließen',
 
@@ -326,7 +326,7 @@ export const ru = {
   brokenBadge: 'Не удалось загрузить',
 
   switchRefused: 'Не удалось переключиться на {name}: {reason}',
-  standardUnavailable: 'Стандартный режим недоступен. Восстановите его или выберите другой доступный режим.',
+  gisCoreUnavailable: 'GIS core недоступен. Восстановите его или выберите другой доступный режим.',
 
   close: 'Закрыть',
 
@@ -371,7 +371,7 @@ export const pt = {
   brokenBadge: 'Falha ao carregar',
 
   switchRefused: 'Não foi possível mudar para {name}: {reason}',
-  standardUnavailable: 'O modo padrão não está disponível. Restaure-o ou escolha outro modo disponível.',
+  gisCoreUnavailable: 'GIS core não está disponível. Restaure-o ou escolha outro modo disponível.',
 
   close: 'Fechar',
 

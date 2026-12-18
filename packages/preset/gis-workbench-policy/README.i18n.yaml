@@ -1,0 +1,40 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/preset/gis-workbench-policy/README.md
+/:
+  en: 7b585b3a61cc169b
+  zh: f52b07daecd574a0
+/gis-workbench-policy:
+  en: 6030bbf121bad92d
+  zh: b329c72a715fc3b1
+/gis-workbench-policy/summary:
+  en: d1305b58c4821e01
+  zh: f84a7247c3732398
+/gis-workbench-policy/table-of-contents:
+  en: 77e9635c36fedf25
+  zh: 41f6c2abc7f30bf7
+/gis-workbench-policy/usage:
+  en: 53fbe0ca0dd88092
+  zh: fd078c8297929f2f
+/gis-workbench-policy/dev-note:
+  en: b75c8458928b72b9
+  zh: eaac63c14c20b932
+/gis-workbench-policy/model-experience:
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/gis-workbench-policy/model-experience/session-context:
+  en: b25f1b45c3311735
+  zh: 402a86ccfb308b77
+/gis-workbench-policy/model-experience/session-context/what-the-model-sees:
+  en: ac6a975e1da8912a
+  zh: 83bc1274de9dd8da
+/gis-workbench-policy/model-experience/session-context/token-effect:
+  en: e1d6c7e79112d0bc
+  zh: 8f9cfd6a65e5af51
+/gis-workbench-policy/model-experience/session-context/kv-cache-effect:
+  en: f163b5c3f42f654e
+  zh: 32b56be1b30b54ae
+/gis-workbench-policy/known-limitations-and-deferred-work:
+  en: 574d661376027e56
+  zh: 87c751907bece897

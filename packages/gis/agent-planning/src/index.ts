@@ -25,7 +25,7 @@ const source = z.discriminatedUnion('type', [
 const binding = z.strictObject({ parameter: field, kind: id, from: source })
 const literal = z.strictObject({
   parameter: field,
-  value: z.union([z.string().max(256), z.number().finite(), z.boolean(), z.null()]),
+  value: z.union([z.string().max(256), z.number(), z.boolean(), z.null()]),
   unit: id.optional(),
 }).refine(item => (typeof item.value === 'number') === (item.unit !== undefined))
 const step = z.strictObject({
@@ -91,6 +91,7 @@ export class PlanningError extends Error {
 type BlockCode = 'NATIVE_ADMISSION_REQUIRED' | 'TOOL_NOT_ADMITTED' | 'SCHEMA_CHANGED'
   | 'SCHEMA_UNSUPPORTED' | 'MISSING_PARAMETER' | 'PARAMETER_MISMATCH' | 'DEPENDENCY_BLOCKED'
 
+/** Condition preventing the proposed GIS steps from running. */
 export interface PlanBlocker {
   code: BlockCode
   parameter?: string
@@ -152,14 +153,18 @@ type Graph = {
 const compare = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0
 
 function canonicalHash(value: unknown): string {
-  const text = JSON.stringify(value, (_key, item) => {
+  const text = JSON.stringify(value, (_key, item: unknown): unknown => {
     if (item === null || typeof item !== 'object' || Array.isArray(item)) return item
     return Object.fromEntries(Object.entries(item).sort(([a], [b]) => compare(a, b)))
   })
   return createHash('sha256').update(text).digest('hex')
 }
 
-/** Hash the native model-facing declaration for use as a versioned tool reference. */
+/**
+ * Hash the native model-facing declaration for use as a versioned tool reference.
+ * @param declaration - Tool declaration whose schema is hashed.
+ * @returns SHA-256 digest of the declared tool schema.
+ */
 export function planningToolSchemaSha256(declaration: ReturnType<typeof projectToolSchema>): string {
   return canonicalHash(declaration)
 }

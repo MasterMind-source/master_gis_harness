@@ -1,7 +1,55 @@
+---
+description: "工作台组件 @deepseek-ai/dsh-gis-hydro-flood 的部署与使用说明。"
+kind: package-bundle
+---
+
 # GIS 静态水位连通情景
+
+[English](README.md) | 中文
+
+## 概述
+
+工作台组件 @deepseek-ai/dsh-gis-hydro-flood 的部署与使用说明。
+
+## 目录
+
+- [用法](#usage)
+- [开发备注](#dev-note)
+- [模型体验](#model-experience)
+- [已知限制与后续工作](#known-limitations-and-deferred-work)
+
+<a id="usage"></a>
+## 用法
 
 `hydro.flood_scenario` 调用固定版本的 GRASS GIS `r.lake`，在米制 DEM 上执行静态水位连通情景。种子必须是有效像元中心，采用八邻接，保留 DEM 有效掩膜，输出湿区掩膜、相对地形水深、清单和 QC。
 
 成果描述的是给定静态水位下的地形连通区，显式记录垂直基准、NoData、边界截断和数值限制。它不模拟降雨径流、流量、流速、历时、洪水概率或水动力过程。
 
 原生工具失败时，DSH 工具结果保留原始拒绝码。GIS 工作台据此引导修正输入，或暂停后续工作并等待复核。
+
+<a id="dev-note"></a>
+## 开发备注
+
+无。
+
+<a id="model-experience"></a>
+## 模型体验
+
+### 会话上下文
+
+#### 模型可见内容
+
+获准后，当前步骤可见 `hydro.flood_scenario` 的工具定义。
+
+#### 令牌影响
+
+工具定义和返回结果占用请求令牌。
+
+#### KV 缓存影响
+
+工具集合变化可能使前缀缓存失效。
+
+<a id="known-limitations-and-deferred-work"></a>
+## 已知限制与后续工作
+
+- 可用性取决于当前配置及其工作区权限。

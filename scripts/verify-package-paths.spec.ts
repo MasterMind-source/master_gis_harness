@@ -19,13 +19,23 @@ function scan(file: string, source: string) {
     const path = join(root, file)
     mkdirSync(dirname(path), { recursive: true })
     writeFileSync(path, source)
-    return findPackagePathViolations(root, path, new Set(['tool-present']))
+    return findPackagePathViolations(root, path, new Set(['tool-present', 'web-app']))
   } finally {
     rmSync(root, { recursive: true, force: true })
   }
 }
 
 describe('historical package references', () => {
+  it.each([
+    'docs/upgrade-guide/v0.2.2-alpha.2/fs-observation-policy-default-off/guide.md',
+    '.agents/notes/implemented/architecture/2026-09-24-preset-scoped-time-context.zh.md',
+  ])('limits the retired Web preset to its historical reference in %s', (file) => {
+    const path = 'packages/bundle/web-app/presets/standard.patch.yml'
+    expect(scan(file, path)).toEqual([])
+    expect(scan('docs/current.md', path)).toHaveLength(1)
+    expect(scan(file, path + '.bak')).toHaveLength(1)
+  })
+
   it.each(['v0.md', 'v3.md', 'v10.zh.md'])('preserves checked historical source paths in %s', (name) => {
     const file = `docs/persistence-changes/historical-formats/${name}`
     for (const newline of ['\n', '\r\n']) {

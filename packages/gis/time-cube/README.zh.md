@@ -1,24 +1,48 @@
 ---
 description: "将对齐的 GeoTIFF 观测聚合为可审计的 NetCDF 时间立方体。"
-kind: "package-reference"
+kind: package-bundle
 ---
 
 # @deepseek-ai/dsh-gis-time-cube
 
 [English](README.md) | 中文
 
+## 概述
+
+将对齐的 GeoTIFF 观测聚合为可审计的 NetCDF 时间立方体。
+
+## 目录
+
+- [用法](#usage)
+- [登记观测并选择时间桶](#register-observations-and-choose-time-bins)
+- [读回结果](#read-the-result)
+- [开发备注](#dev-note)
+- [模型体验](#model-experience)
+- [已知限制与后续工作](#known-limitations-and-deferred-work)
+
+<a id="usage"></a>
+## 用法
+
 此可选 Host 插件使用发布的 CPython 3.14 Linux x86-64 wheel 锁。在解压后的包内运行 `python3.14 -m pip install --only-binary=:all: --require-hashes --target <backend-dir> -r lib/requirements.cp314-linux-x86_64.lock`。将 Session 工作区外的该规范目录配置为 `backendRoot`。Host 使用原生本地子进程和 bubblewrap 运行锁定后端，环境禁网并只读挂载输入。插件的 GIS 插件依赖为零。
 
+<a id="register-observations-and-choose-time-bins"></a>
 ## 登记观测并选择时间桶
 
 在 `assets` 中批准工作区相对的 GeoTIFF 路径、波段、UTC 采集时刻、变量、单位、测量类型和配对掩膜 ID。在 `masks` 中批准对应的单波段 UInt8 GeoTIFF，像元取值为 0 或 1，并记录质量规则。统一使用北向上的面积像元，所有输入的尺寸、仿射变换、受支持的显式坐标系、比例和偏移保持一致。部署方负责配对和数据准备。
 
 `cube.aggregate_rasters` 接收每期观测的资产和 QA ID、波段和匹配的 RFC3339 采集时刻。固定 UTC 窗口采用 `[start,end)`，窗口长度须被整数秒步长整除。选择有效样本计数 `count` 或等权均值 `mean`，并设置 `min_valid`。先统计源 NoData 和无效像元，再按 QA 排除。只有达到最小样本数的像元才有聚合值。四个观测量变量分别记录每像元的总样本数、有效数、QA 排除数和 NoData 数，空时间桶的样本数为零。
 
+<a id="read-the-result"></a>
 ## 读回结果
 
 在可写 Session 工作区准备实际的 `runs` 目录，用 `output_dir` 指定一个未使用的目录名。Host 回读核验 NetCDF 的坐标轴、数值和观测量，再同时发布 `cube.nc`、`qc.json` 和 `manifest.json`。清单记录源文件和掩膜哈希、QA 规则、网格、时间上下界和后端身份。部署限制观测数、像元数、桶数、字节数和时限。发布前取消时确认子进程退出并清理暂存。 [SDK 重放场景](../../../snapshots/sdk/gis-time-cube/snapshot.yml)
 
+<a id="dev-note"></a>
+## 开发备注
+
+无。
+
+<a id="model-experience"></a>
 ## 模型体验
 
 ### 对齐栅格聚合
@@ -35,6 +59,7 @@ kind: "package-reference"
 
 启用的 schema 加入模型请求的工具集合。结果进入正常的工具历史。
 
-## 已知限制和后续工作
+<a id="known-limitations-and-deferred-work"></a>
+## 已知限制与后续工作
 
-首版接收已对齐的 GeoTIFF，提供有效样本计数和等权均值。对齐、单位换算、带时长权重的求和、点事件覆盖和时间桶比较留待后续。每个研究仍需审查其采样覆盖与 QA 规则。科学状态为 `UNVERIFIED`。将 `DSH_GIS_CUBE_BACKEND_DIR` 指向已安装的后端目录可启用无密钥重放。
+- 首版接收已对齐的 GeoTIFF，提供有效样本计数和等权均值。对齐、单位换算、带时长权重的求和、点事件覆盖和时间桶比较留待后续。每个研究仍需审查其采样覆盖与 QA 规则。科学状态为 `UNVERIFIED`。将 `DSH_GIS_CUBE_BACKEND_DIR` 指向已安装的后端目录可启用无密钥重放。

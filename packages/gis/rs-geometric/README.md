@@ -1,9 +1,29 @@
 ---
 description: "Diagnose content translation between approved same-grid GeoTIFF bands."
-kind: "package-reference"
+kind: package-bundle
 ---
 
 # @deepseek-ai/dsh-gis-rs-geometric
+
+English | [中文](README.zh.md)
+
+## Summary
+
+Diagnose content translation between approved same-grid GeoTIFF bands.
+
+## Table of Contents
+
+- [Usage](#usage)
+- [When to use](#when-to-use)
+- [Inputs, outputs, and errors](#inputs-outputs-and-errors)
+- [Runtime and scope](#runtime-and-scope)
+- [Dev Note](#dev-note)
+- [Model Experience](#model-experience)
+- [Known Limitations and Deferred Work](#known-limitations-and-deferred-work)
+
+## Usage
+
+The following reference includes deployment and verification details.
 
 Evaluate translation candidates from two approved, same-grid continuous GeoTIFF bands. The plugin publishes five local diagnostics, a common candidate when the local estimates support one, and a versioned receipt.
 
@@ -25,6 +45,10 @@ The result reports five 32×32 gradient windows, a ±8 pixel search, normalized 
 
 Linux x64, Fedora 43, CPython 3.14, GDAL 3.11.5, PROJ 9.6.2 (pinned proj.db), NumPy 2.3.5, Bubblewrap, and GNU coreutils. The package ships its worker and profile, and uses the operator-provisioned runtime. Native DSH tools, sessions, sandbox policy, and local subprocess are the host services. Inputs are standard files. GIS plugin dependencies are zero.
 
+## Dev Note
+
+None.
+
 ## Model Experience
 
 ### Same-grid registration diagnostics
@@ -43,4 +67,4 @@ Results append to Session history. The local worker runs independently of model 
 
 ## Known Limitations and Deferred Work
 
-The fixed five-window diagnostic covers translation candidates. ENVI, masks beyond embedded NoData, rotation/scale fitting, resampling, RPC/DEM orthorectification, and external checkpoint accuracy remain outside this release.
+- The fixed five-window diagnostic covers translation candidates. ENVI, masks beyond embedded NoData, rotation/scale fitting, resampling, RPC/DEM orthorectification, and external checkpoint accuracy remain outside this release.

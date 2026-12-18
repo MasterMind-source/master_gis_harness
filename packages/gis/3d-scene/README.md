@@ -1,4 +1,27 @@
+---
+description: "Compose portable local scenes from approved embedded glTF models."
+kind: package-bundle
+---
+
 # Portable local scenes
+
+English | [中文](README.zh.md)
+
+## Summary
+
+Compose portable local scenes from approved embedded glTF models.
+
+## Table of Contents
+
+- [Usage](#usage)
+- [Deploy and invoke](#deploy-and-invoke)
+- [Dev Note](#dev-note)
+- [Model Experience](#model-experience)
+- [Known Limitations and Deferred Work](#known-limitations-and-deferred-work)
+
+## Usage
+
+The following reference includes deployment and verification details.
 
 `gis-3d-scene@0.1.0` registers `three_d.scene.compose`. It packages approved self-contained GLBs as ordered layers with local metre translations, visibility, and an initial camera. GIS plugin package, tool and service dependencies are zero.
 
@@ -18,6 +41,10 @@ Use `schema_id` of `gis-harness/local-scene-plan@1.0` and a `frame` with `id` ma
 
 The closed profile accepts up to 128 layers and 64 GLB references in a 32 MiB input snapshot. The tool writes the versioned `scene.json`, a bounded `summary.json`, `receipt.json` and approved GLBs under `resources/`. Equal bytes use one SHA-256 filename, with all source attributions recorded in the scene manifest. The portable folder retains relative references after moving. Cancellation waits for worker exit. `OUTPUT_COMMITTED` identifies a receipt if publication completed before cancellation settled. `OUTCOME_UNKNOWN` blocks the instance pending review.
 
+## Dev Note
+
+None.
+
 ## Model Experience
 
 ### Local scene composition
@@ -36,4 +63,4 @@ Enabling the bundle adds one tool declaration. Each invocation appends one bound
 
 ## Known Limitations and Deferred Work
 
-This release accepts static geometry-only GLBs with one scene, an embedded binary buffer and a tree of nodes. Textures, extensions, terrain, tilesets, animations, mixed or geodetic frames, complete GLB conformance, viewer compatibility and surveying accuracy are outside this profile.
+- This release accepts static geometry-only GLBs with one scene, an embedded binary buffer and a tree of nodes. Textures, extensions, terrain, tilesets, animations, mixed or geodetic frames, complete GLB conformance, viewer compatibility and surveying accuracy are outside this profile.

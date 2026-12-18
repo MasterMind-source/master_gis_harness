@@ -1,6 +1,6 @@
 ---
 description: "Authenticated, bounded read-only GIS thumbnails in the native Sidebar."
-kind: "package-reference"
+kind: package-bundle
 ---
 
 # @deepseek-ai/dsh-gis-data-preview
@@ -17,9 +17,9 @@ Attach a feature, a raster view with optional comparison, or a local 3D surface 
 
 - [Configuration](#configuration)
 - [Implementation](#implementation)
+- [Dev Note](#dev-note)
 - [Model Experience](#model-experience)
 - [Known Limitations and Deferred Work](#known-limitations-and-deferred-work)
-- [Dev Note](#dev-note)
 
 ## Configuration
 
@@ -34,6 +34,12 @@ Static thumbnail input is limited to 16 MiB, images to 16 million pixels, GeoTIF
 The dataset view streams a private snapshot of up to 32 MiB for GeoJSON and 256 MiB for GeoPackage, FlatGeobuf and GeoTIFF. It lists up to 64 layers and shows the selected layer’s CRS and available total feature count. The map displays the last completed sample and its extent while a newer request loads. Attributes follow source order across the whole layer, in pages of 25 records with up to 24 fields and a last page offset of 20,000. GeoTIFF band selection shows a nearest-neighbor grayscale sample and its valid range. Changing a layer, extent, page or band cancels the superseded request.
 
 Static thumbnails show the actual byte hash and Session identity. A call identity and recorded QC are displayed only when persisted successful Tool call/result pairs match the Session, call, tool, absolute path and current hash. Missing, oversized, failed or mismatched records remain unverified. QC is displayed as recorded data, never recomputed or endorsed by preview.
+
+## Dev Note
+
+Generate descriptors with `node_modules/.bin/tsx scripts/generate-typert.ts`, compile both package face projects using `tsc -b`, and run the package `tsdown` configuration. Focused Python tests invoke real Pillow/GDAL fixtures and TypeScript checks; use the deployment Python executable with `-m pytest packages/gis/data-preview/tests/test_preview.py`. Native-provider checks exercise process completion, cancellation, deadline and output loss. Browser verification uses the shipped `apps/web/tests/scaffold.ts` against built Host and Web artifacts.
+
+An ingestion receipt can verify a preview when the saved call and result match its Session, path, call ID, and file SHA-256. This status verifies artifact identity.
 
 ## Model Experience
 
@@ -58,8 +64,3 @@ None. Preview does not modify model request prefixes.
 - The descriptor check requires Linux `/proc`; Windows is unverified. Decoder isolation, private snapshots and deadlines limit exposure but do not constitute an operating-system sandbox for hostile native decoder vulnerabilities. Large Session logs above 4 MiB or 10000 events do not supply source identity. The interactive map uses source geometry and supports viewport sampling. Basemaps, export, editing and analysis are outside the plugin’s scope.
 
 <a id="dev-note"></a>
-### Dev Note
-
-Generate descriptors with `node_modules/.bin/tsx scripts/generate-typert.ts`, compile both package face projects using `tsc -b`, and run the package `tsdown` configuration. Focused Python tests invoke real Pillow/GDAL fixtures and TypeScript checks; use the deployment Python executable with `-m pytest packages/gis/data-preview/tests/test_preview.py`. Native-provider checks exercise process completion, cancellation, deadline and output loss. Browser verification uses the shipped `apps/web/tests/scaffold.ts` against built Host and Web artifacts.
-
-An ingestion receipt can verify a preview when the saved call and result match its Session, path, call ID, and file SHA-256. This status verifies artifact identity.

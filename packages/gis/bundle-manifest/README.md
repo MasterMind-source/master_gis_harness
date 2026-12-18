@@ -1,9 +1,29 @@
 ---
 description: "Validate GIS bundle declarations against an authorized, read-only Host inventory."
-kind: "package-reference"
+kind: package-bundle
 ---
 
 # @deepseek-ai/dsh-gis-bundle-manifest
+
+English | [中文](README.zh.md)
+
+## Summary
+
+Validate GIS bundle declarations against an authorized, read-only Host inventory.
+
+## Table of Contents
+
+- [Usage](#usage)
+- [Manifest version 1.0](#manifest-version-10)
+- [Business Profile compiler](#business-profile-compiler)
+- [Interaction details](#interaction-details)
+- [Dev Note](#dev-note)
+- [Model Experience](#model-experience)
+- [Known Limitations and Deferred Work](#known-limitations-and-deferred-work)
+
+## Usage
+
+The following reference includes deployment and verification details.
 
 This optional Cordis bundle exposes `ctx.gisBundleManifest.validateBundle(document, inventory, signal)`. The Host enables it explicitly. The service returns a preview of typed composition references, version conflicts, and dependency readiness within the supplied inventory.
 
@@ -34,14 +54,34 @@ Each optional `version_constraints` entry pins one declared member to an exact S
 
 The service reports `ready`, `partial`, `blocked` or `unknown`, with member JSON Pointers, source attribution and a versioned SHA-256 receipt for normalized inputs and the result. A known blocker on a required branch takes precedence over unknown required references. Optional branch issues are warnings. Recheck the scoped inventory before using a preflight to make an activation decision.
 
-## Model Experience
-
-The package contributes a Host service. A Host may present selected diagnostics or a receipt as text. It changes no model prompt, native Tool declaration, or KV-cache behavior by itself.
-
-## Known Limitations and Deferred Work
-
-Inventory assembly and parser integration belong to the Host. Version ranges, persistent indexing, and transitive optional edges are outside the v1 contract. Profile mutation, installing packages, and enabling an MCP connector belong to their existing DSH owners. Readiness concerns references in the supplied inventory. Scientific and alignment limitations carried by direct members appear as declared.
-
 ## Business Profile compiler
 
 Edit [profiles.json](profiles.json) to change the four business Profile declarations. Run `node packages/gis/bundle-manifest/compile.mjs --write` to update the bundle descriptors and Cordis patches. Run the same command without arguments to check the generated files and dependencies. The pack builder consumes the compiler’s `--pack-profiles` output.
+
+## Interaction details
+
+The package contributes a Host service. A Host may present selected diagnostics or a receipt as text. It changes no model prompt, native Tool declaration, or KV-cache behavior by itself.
+
+## Dev Note
+
+None.
+
+## Model Experience
+
+### Session context
+
+#### What the model sees
+
+`@deepseek-ai/dsh-gis-bundle-manifest` supplies host functionality. Its caller controls what reaches the model.
+
+#### Token effect
+
+Only material included by the caller contributes tokens.
+
+#### KV Cache effect
+
+Cache reuse depends on the caller’s request prefix.
+
+## Known Limitations and Deferred Work
+
+- Inventory assembly and parser integration belong to the Host. Version ranges, persistent indexing, and transitive optional edges are outside the v1 contract. Profile mutation, installing packages, and enabling an MCP connector belong to their existing DSH owners. Readiness concerns references in the supplied inventory. Scientific and alignment limitations carried by direct members appear as declared.

@@ -97,12 +97,12 @@ const declarationSpec = z.strictObject({
   sourceKind: z.enum(['NOAA_NSIDC_IMS', 'CONTROL']), dateBasis: z.literal('IMS_PRODUCT_DATE'),
   windowStart: day, windowEnd: day, license: z.enum(['US_PUBLIC_DOMAIN', 'CC0-1.0']), attribution: label,
   rasters: z.array(declaredRaster).min(1).max(limits.maxDays).refine(distinctPaths),
-}).refine(value => {
+}).refine((value) => {
   const { windowStart, windowEnd, sourceKind, license, rasters } = value
   const days = dayCount(windowStart, windowEnd)
   if (days < 1 || days > limits.maxDays || license !== (sourceKind === 'NOAA_NSIDC_IMS' ? 'US_PUBLIC_DOMAIN' : 'CC0-1.0')) return false
   return rasters.every((item, index) => {
-    if (item.date < windowStart || item.date > windowEnd || (index > 0 && item.date <= rasters[index - 1]!.date)) return false
+    if (item.date < windowStart || item.date > windowEnd || (index > 0 && item.date <= (rasters[index - 1] ?? fail('OUTPUT_QC_FAILED')).date)) return false
     if (sourceKind === 'CONTROL') return item.source.startsWith('urn:gis-harness:ims-control:')
     const year = item.date.slice(0, 4)
     const ordinal = String(dayCount(year + '-01-01', item.date)).padStart(3, '0')
@@ -140,7 +140,8 @@ async function stat(path: string) {
   }
 }
 
-async function snapshot(root: string, approved: { path: string, sha256: string }, budget: number, destination: string, signal: AbortSignal) {
+async function snapshot(root: string, approved: { path: string; sha256: string }, budget: number, destination: string,
+  signal: AbortSignal) {
   signal.throwIfAborted()
   const path = join(root, approved.path)
   const entry = await stat(path)
@@ -149,7 +150,7 @@ async function snapshot(root: string, approved: { path: string, sha256: string }
   const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
     .catch(() => fail('PATH_DENIED'))
   try {
-    if (await real('/proc/self/fd/' + file.fd) !== path || !sameInput(entry, await file.stat({ bigint: true }))) {
+    if (await real('/proc/self/fd/' + String(file.fd)) !== path || !sameInput(entry, await file.stat({ bigint: true }))) {
       return fail('INPUT_CHANGED')
     }
     const output = await open(destination, 'wx', 0o400)
@@ -240,7 +241,7 @@ class Runner {
   }
 
   private async remove(path: string) {
-    await rm(path, { recursive: true, force: true }).catch(() => this.ctx.logger.warn('Could not clear private IMS snow staging'))
+    await rm(path, { recursive: true, force: true }).catch(() => { this.ctx.logger.warn('Could not clear private IMS snow staging') })
   }
 
   async preflight() {
@@ -273,7 +274,7 @@ class Runner {
   private async summarize(request: Request, exec: ToolRunContext, backend: { build: string }) {
     const root = this.config.workspaceRoot
     const session = exec.agent?.session
-    if (!session || exec.agent?.id !== session.id || session.header.cwd !== root) return fail('PATH_DENIED')
+    if (!session || exec.agent.id !== session.id || session.header.cwd !== root) return fail('PATH_DENIED')
     const authorize = () => {
       const policy = this.ctx.sandboxPolicy.resolve({ session })
       if (this.ctx.sessions.get(session.id) !== session || policy.workspaceRoot !== root || policy.mode === 'read-only') fail('PATH_DENIED')
@@ -299,9 +300,9 @@ class Runner {
       if (rasters.length !== approvedInput.rasters.length) return fail('DECLARATION_INVALID')
       const sources = [{ ...declarationInput, role: 'declaration' }]
       for (const [index, item] of rasters.entries()) {
-        const approved = approvedInput.rasters[index]!
+        const approved = (approvedInput.rasters[index] ?? fail('OUTPUT_QC_FAILED'))
         if (item.path !== approved.path || item.sha256 !== approved.sha256) return fail('DECLARATION_INVALID')
-        const source = await snapshot(root, approved, limits.maxInputBytes, join(inputDir, 'day-' + index + '.tif.gz'), signal)
+        const source = await snapshot(root, approved, limits.maxInputBytes, join(inputDir, 'day-' + String(index) + '.tif.gz'), signal)
         sources.push({ ...source, role: item.date })
       }
       const { row, column, minClearDays } = request
@@ -312,8 +313,8 @@ class Runner {
       if (result.status !== 'ok') return fail('OUTPUT_QC_FAILED')
       const { bytes, payload } = await this.product(join(stage, 'output'), result, windowStart, windowEnd, days, minClearDays, signal)
       const { width, height, affine, crsWkt, crsWktSha256 } = profile.grid
-      const center = { eastingM: affine[0]! + (column + 0.5) * affine[1]!,
-        northingM: affine[3]! + (row + 0.5) * affine[5]! }
+      const center = { eastingM: (affine[0] ?? fail('OUTPUT_QC_FAILED')) + (column + 0.5) * (affine[1] ?? fail('OUTPUT_QC_FAILED')),
+        northingM: (affine[3] ?? fail('OUTPUT_QC_FAILED')) + (row + 0.5) * (affine[5] ?? fail('OUTPUT_QC_FAILED')) }
       const summary = {
         schema_id: 'gis-harness/ims-snow-retreat-result@1.0', status: 'SUCCEEDED', recipe_id: recipe,
         call_id: String(exec.callId), session_id: String(session.id), dataset, productVersion, dateBasis,
@@ -368,13 +369,13 @@ class Runner {
     const previous = rows.slice(0, start).findLastIndex(item => item.class === 'SNOW_COVERED_LAND')
     return {
       status: previous < 0 ? 'LEFT_CENSORED' : previous === start - 1 ? 'BRACKETED' : 'GAP_BOUNDED',
-      afterSnowDate: rows[previous]?.date ?? null, firstClearDate: rows[start]!.date,
-      confirmedOnDate: rows[start + minimum - 1]!.date,
+      afterSnowDate: rows[previous]?.date ?? null, firstClearDate: (rows[start] ?? fail('OUTPUT_QC_FAILED')).date,
+      confirmedOnDate: (rows[start + minimum - 1] ?? fail('OUTPUT_QC_FAILED')).date,
       laterSnowDays: rows.slice(start + minimum).filter(item => item.class === 'SNOW_COVERED_LAND').length,
     }
   }
 
-  private async product(directory: string, identity: { bytes: number, sha256: string }, windowStart: string, windowEnd: string,
+  private async product(directory: string, identity: { bytes: number; sha256: string }, windowStart: string, windowEnd: string,
     days: string[], minimum: number, signal: AbortSignal) {
     const files = await readdir(directory)
     if (files.length !== 1 || files[0] !== 'snow-observations.json') return fail('OUTPUT_QC_FAILED')
@@ -417,7 +418,7 @@ class Runner {
     products: Record<string, Buffer>, signal: AbortSignal, verify: () => Promise<void>) {
     const root = await open(parent, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW)
       .catch(() => fail('PATH_DENIED'))
-    const held = '/proc/' + process.pid + '/fd/' + root.fd
+    const held = '/proc/' + String(process.pid) + '/fd/' + String(root.fd)
     let stage: string | undefined
     try {
       if (!sameIdentity(await root.stat({ bigint: true }), approved) || await real(held) !== parent) return fail('PATH_DENIED')

@@ -2,11 +2,11 @@
 
 当前验证命令见 [README](README.zh.md)。
 
-日期：2026-11-07。任务：`gis-6cf21e4fb89d41119d8f67a51a1f6455`；run：`provenance-development-04-semantic`。修复前候选 revision 为 `2d8bd2b73fac137e6ee396d756219b87b1aa282e`，本 Worker 不提交；当前修改待 Main 审阅。所有源码、配置、测试与本文位于 `packages/gis/provenance-evidence/`；未修改其他 Plugin、root manifest/lockfile、公开 Ref 契约或冻结登记表。未重复 P0 调研。
+日期：2026-11-07。任务：`gis-6cf21e4fb89d41119d8f67a51a1f6455`；run：`provenance-development-04-semantic`。本 Worker 不提交；当前修改待 Main 审阅。所有源码、配置、测试与本文位于 `packages/gis/provenance-evidence/`；未修改其他 Plugin、root manifest/lockfile、公开 Ref 契约或冻结登记表。未重复 P0 调研。
 
 ## A. 原生入口可行性
 
-已读取真实全模块设计索引、该插件 README/前置详细设计、公共引用契约及 D11 工程合同，复用已有研究中的原生集成结论。实现前核对 native Tools、Session persistence、workspace-files/fs、profile 与 PluginManager 实现，并核对 schema-clean 和现有 provenance 适配器。设计中的 ArtifactRef、EvidenceRef、ToolRunRef、QCRef、LineageRef 作为已有记录的语义视图，不创建独立公共类型、长期 ID、数据库、日志或权威存储。
+已读取真实全模块设计索引、该插件 README/前置详细设计、公共引用契约及 D11 工程合同，复用已有研究中的原生集成结论。实现前核对 native Tools、Session persistence、workspace-files/fs、profile 与 PluginManager 实现，并核对 schema-clean 和现有来源证据适配器。设计中的 ArtifactRef、EvidenceRef、ToolRunRef、QCRef、LineageRef 作为已有记录的语义视图，不创建独立公共类型、长期 ID、数据库、日志或权威存储。
 
 实际使用 `defineTool`、`ctx.effect(() => ctx.tools.register(...))`、原生 Session 持久化只读 handle、workspace-files stat/readBytes 及 native fs 路径能力。插件按仓库 function-plugin 约定 named-export `name`、`inject`、`Config`、`apply`。只有一个模型入口 `gis.provenance.query`。未增加私有 backend、GIS provider、模型上下文注入或生产写入。
 

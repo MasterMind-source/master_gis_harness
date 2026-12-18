@@ -3,17 +3,29 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/gis/time-cube/README.md
 /:
-  en: 98114709e9638cea
-  zh: cc3f3dbf214832d9
+  en: 98a1f2669d4c52f5
+  zh: 0294b212cdd7fe17
 /deepseek-ai-dsh-gis-time-cube:
-  en: 23f3242ee8b2a83a
-  zh: 084894d09b41e72b
+  en: bc6c1409eee3c787
+  zh: 80673aad6e9aadc0
+/deepseek-ai-dsh-gis-time-cube/summary:
+  en: b79f1207b7e894d7
+  zh: 962c7d544015d392
+/deepseek-ai-dsh-gis-time-cube/table-of-contents:
+  en: 7428fc434fd54d5f
+  zh: 3d720c11284be201
+/deepseek-ai-dsh-gis-time-cube/usage:
+  en: 68d5aae7771d41d6
+  zh: ea511fd6ce43157a
 /deepseek-ai-dsh-gis-time-cube/register-observations-and-choose-time-bins:
   en: 51a3f922bdf518dd
-  zh: 030bc5f0febeb01f
+  zh: 0960cc5854514980
 /deepseek-ai-dsh-gis-time-cube/read-the-result:
   en: d876001f66d18a9d
-  zh: 4d375cf5437c942e
+  zh: 3ad605a3bcc11b1c
+/deepseek-ai-dsh-gis-time-cube/dev-note:
+  en: b75c8458928b72b9
+  zh: eaac63c14c20b932
 /deepseek-ai-dsh-gis-time-cube/model-experience:
   en: 215e7ba838619b7b
   zh: a311da3843709f90
@@ -21,14 +33,14 @@
   en: bf75557080726c47
   zh: 44621b9a48120c65
 /deepseek-ai-dsh-gis-time-cube/model-experience/aligned-raster-aggregation/what-the-model-sees:
-  en: df520fa398d8cf55
+  en: 4f6f1faedad523ac
   zh: 67d06003447b95fa
 /deepseek-ai-dsh-gis-time-cube/model-experience/aligned-raster-aggregation/token-effect:
   en: 48aea2f94ab974ba
   zh: 33615bdbc4b0ff58
 /deepseek-ai-dsh-gis-time-cube/model-experience/aligned-raster-aggregation/kv-cache-effect:
   en: 476c2fd2d01642f5
-  zh: 2791040264ef7c4c
+  zh: a6f1da659757f9bc
 /deepseek-ai-dsh-gis-time-cube/known-limitations-and-deferred-work:
-  en: c25dbb50cf747a5c
-  zh: d61543cd4f1067ff
+  en: 72d8d54c4ee805db
+  zh: 065af30d7e61be2f

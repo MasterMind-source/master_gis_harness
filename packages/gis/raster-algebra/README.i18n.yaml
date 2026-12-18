@@ -3,26 +3,29 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/gis/raster-algebra/README.md
 /:
-  en: b051305715bc84f3
-  zh: 31641d6135cd931d
+  en: 9f82cd58913e8c6e
+  zh: bd4971de2975c7c1
 /deepseek-ai-dsh-gis-raster-algebra:
   en: 60585e2ede33da01
   zh: e514243ded2a1ee3
 /deepseek-ai-dsh-gis-raster-algebra/summary:
   en: 72f956c4974db5f2
-  zh: 5530552f381859bb
+  zh: 62e2f55cfa06c501
 /deepseek-ai-dsh-gis-raster-algebra/table-of-contents:
-  en: 2fee9973f19f9401
-  zh: 0781faac530fa529
+  en: 3a04aa72d8dd534e
+  zh: 9d049b2601ef88ed
 /deepseek-ai-dsh-gis-raster-algebra/use-this-package:
   en: abded26a27104ae8
   zh: d6bbf43268e8468c
 /deepseek-ai-dsh-gis-raster-algebra/understand-the-implementation:
   en: 6780e612b8b48df9
-  zh: ff379d3cd1157ab1
+  zh: 70f31389611f2c1a
+/deepseek-ai-dsh-gis-raster-algebra/dev-note:
+  en: b75c8458928b72b9
+  zh: eaac63c14c20b932
 /deepseek-ai-dsh-gis-raster-algebra/model-experience:
   en: 215e7ba838619b7b
-  zh: 215e7ba838619b7b
+  zh: a311da3843709f90
 /deepseek-ai-dsh-gis-raster-algebra/model-experience/raster-calculations-and-classification:
   en: ad67e76fb98b1715
   zh: 676bd6dca8f812ea
@@ -34,7 +37,7 @@
   zh: fdef73a77dcd90ea
 /deepseek-ai-dsh-gis-raster-algebra/model-experience/raster-calculations-and-classification/kv-cache-effect:
   en: 87c1d93ccba5ab65
-  zh: e2b09c24a5e6006c
+  zh: d9e1a4e21ff1de38
 /deepseek-ai-dsh-gis-raster-algebra/known-limitations-and-deferred-work:
   en: c054244a77a08e26
-  zh: e03a7e8218cea19e
+  zh: 919c13835640dcc1

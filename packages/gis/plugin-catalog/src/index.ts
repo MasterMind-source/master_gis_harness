@@ -25,7 +25,7 @@ const rowSchema = z.object({
   && (row.packageName !== null || row.tools.length === 0))
 const catalogSchema = z.object({
   schema: z.literal(1), registryGeneration: z.number().int().positive(), registrySha256: sha256,
-  packageBaseline: z.string().regex(/^[a-f0-9]{40}$/), registrationSha256: z.array(sha256).min(1).max(16),
+  toolSource: z.literal('static'), packageBaseline: sha256, registrationSha256: z.array(sha256).min(1).max(16),
   entries: z.array(rowSchema).min(1).max(512),
 }).strict()
 const querySchema = z.object({
@@ -132,7 +132,7 @@ export default class GisPluginCatalog extends Service {
   /** @param ctx - The Loader-owned Host context that holds package and tool services. */
   constructor(ctx: Context) {
     super(ctx, 'gisPluginCatalog')
-    ctx.effect(() => () => this.ended.abort(), 'cancel GIS catalog reads on disposal')
+    ctx.effect(() => () => { this.ended.abort() }, 'cancel GIS catalog reads on disposal')
   }
 
   private check(view: CatalogView): void {
@@ -193,6 +193,7 @@ export default class GisPluginCatalog extends Service {
   }
 
   /**
+   * Filter catalog entries against the current host inventory.
    * @param query - Bounded filters, page size and optional cursor from this provider.
    * @param view - Native scope, tool admission and cancellation for this read.
    * @returns One stable page of matching designs and live Host observations.
@@ -221,6 +222,7 @@ export default class GisPluginCatalog extends Service {
   }
 
   /**
+   * Resolve one canonical ID against the current host inventory.
    * @param id - Canonical GIS plugin ID.
    * @param view - Native scope, tool admission and cancellation for this read.
    * @returns The design and current native observations for that ID.
@@ -231,7 +233,12 @@ export default class GisPluginCatalog extends Service {
     if (!row) throw new CatalogError('NOT_FOUND')
     return this.entry(row, (await this.inventory(view))?.entries ?? null, view)
   }
-  /** Read all packaged designs with independent live source observations. */
+  /**
+   * Read all packaged designs with independent live source observations.
+   * @param view - Agent scope, active preset and tool set.
+   * @param inputs - Runtime observations for the selected scope.
+   * @returns Combined catalog, installation and admission status.
+   */
   async runtimeAggregate(view: CatalogView, inputs: RuntimeSources): Promise<RuntimeAggregate> {
     const snapshot = await this.inventory(view)
     const preset = snapshot?.agentPresets?.find(group => group.id === view.presetId)

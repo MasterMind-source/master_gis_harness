@@ -1,0 +1,40 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/gis/terrain-surface-model/README.md
+/:
+  en: 1bd15c2bbed849a1
+  zh: 1c36449f39e1c512
+/gis-terrain-surface-model:
+  en: 5485f6f9babcb252
+  zh: f50534a4aaa834f3
+/gis-terrain-surface-model/summary:
+  en: f4ee265f7349c82a
+  zh: fafff0d71c6e0a45
+/gis-terrain-surface-model/table-of-contents:
+  en: 77e9635c36fedf25
+  zh: 41f6c2abc7f30bf7
+/gis-terrain-surface-model/usage:
+  en: ac35ab4e05a0a30d
+  zh: 6da193915e2abc63
+/gis-terrain-surface-model/dev-note:
+  en: b75c8458928b72b9
+  zh: eaac63c14c20b932
+/gis-terrain-surface-model/model-experience:
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/gis-terrain-surface-model/model-experience/session-context:
+  en: b25f1b45c3311735
+  zh: 402a86ccfb308b77
+/gis-terrain-surface-model/model-experience/session-context/what-the-model-sees:
+  en: 5a65294c5a8c39b4
+  zh: 7e8c324769ed0189
+/gis-terrain-surface-model/model-experience/session-context/token-effect:
+  en: 1d07ddcc9a2667eb
+  zh: ed47dac75f584da3
+/gis-terrain-surface-model/model-experience/session-context/kv-cache-effect:
+  en: 2b0a25982b5494ea
+  zh: 09fb09edd2c084e8
+/gis-terrain-surface-model/known-limitations-and-deferred-work:
+  en: 574d661376027e56
+  zh: 87c751907bece897

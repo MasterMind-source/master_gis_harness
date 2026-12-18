@@ -3,32 +3,59 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/gis/ext-ogc-processes/README.md
 /:
-  en: 1092a9ce398c81b2
-  zh: 194725486c8edd17
+  en: 4b7d87d707f3e963
+  zh: 2380fa07eeb1029d
 /deepseek-ai-dsh-gis-ext-ogc-processes:
-  en: dab578d9db0008ca
-  zh: dd2c0f108f7a4cb4
+  en: efbddb7b37186ff3
+  zh: b8c6722485825487
+/deepseek-ai-dsh-gis-ext-ogc-processes/summary:
+  en: a03fbc572ba51b1e
+  zh: e79377b48c1870c1
+/deepseek-ai-dsh-gis-ext-ogc-processes/table-of-contents:
+  en: 11544f71dba9b4f0
+  zh: c97ad114f9b99c56
+/deepseek-ai-dsh-gis-ext-ogc-processes/usage:
+  en: 9b1751268c7d2f15
+  zh: b74cc674a5fb5d7c
 /deepseek-ai-dsh-gis-ext-ogc-processes/configure-and-call:
   en: 4a31fe92d6e2287b
-  zh: 9a6057871751e7a7
+  zh: fd6644f5af620b23
 /deepseek-ai-dsh-gis-ext-ogc-processes/read-results:
   en: 890c25ac1ed9caa2
-  zh: 9ff976577712f5bd
+  zh: 2b2af66d78c2da0b
+/deepseek-ai-dsh-gis-ext-ogc-processes/interaction-details:
+  en: cdd6ccb090ed7793
+  zh: 3a7eea196637c5e9
+/deepseek-ai-dsh-gis-ext-ogc-processes/interaction-details/approved-raster-subset:
+  en: 73e1cbe371ed2d0c
+  zh: eff96da156da9068
+/deepseek-ai-dsh-gis-ext-ogc-processes/interaction-details/approved-raster-subset/model-visible-content:
+  en: 7a5f45defbe121fe
+  zh: 176e3b8962a2a59a
+/deepseek-ai-dsh-gis-ext-ogc-processes/interaction-details/approved-raster-subset/token-impact:
+  en: 87e995da077e892f
+  zh: 9c5f67ac888a91f2
+/deepseek-ai-dsh-gis-ext-ogc-processes/interaction-details/approved-raster-subset/kv-cache-impact:
+  en: 9c60291d81d3fcb6
+  zh: fe09ff55e329e156
+/deepseek-ai-dsh-gis-ext-ogc-processes/dev-note:
+  en: b75c8458928b72b9
+  zh: eaac63c14c20b932
 /deepseek-ai-dsh-gis-ext-ogc-processes/model-experience:
   en: 215e7ba838619b7b
   zh: a311da3843709f90
-/deepseek-ai-dsh-gis-ext-ogc-processes/model-experience/approved-raster-subset:
-  en: 73e1cbe371ed2d0c
-  zh: eff96da156da9068
-/deepseek-ai-dsh-gis-ext-ogc-processes/model-experience/approved-raster-subset/model-visible-content:
-  en: 7a5f45defbe121fe
-  zh: 176e3b8962a2a59a
-/deepseek-ai-dsh-gis-ext-ogc-processes/model-experience/approved-raster-subset/token-impact:
-  en: 87e995da077e892f
-  zh: 9c5f67ac888a91f2
-/deepseek-ai-dsh-gis-ext-ogc-processes/model-experience/approved-raster-subset/kv-cache-impact:
-  en: 9c60291d81d3fcb6
-  zh: b9d9ae1370024c12
-/deepseek-ai-dsh-gis-ext-ogc-processes/limitations:
-  en: 37fab7761658134c
-  zh: e0ea0cd8923c5306
+/deepseek-ai-dsh-gis-ext-ogc-processes/model-experience/session-context:
+  en: b25f1b45c3311735
+  zh: 402a86ccfb308b77
+/deepseek-ai-dsh-gis-ext-ogc-processes/model-experience/session-context/what-the-model-sees:
+  en: 8218e881fcd66979
+  zh: 9b1f9014bafb03c1
+/deepseek-ai-dsh-gis-ext-ogc-processes/model-experience/session-context/token-effect:
+  en: 1d07ddcc9a2667eb
+  zh: ed47dac75f584da3
+/deepseek-ai-dsh-gis-ext-ogc-processes/model-experience/session-context/kv-cache-effect:
+  en: 2b0a25982b5494ea
+  zh: 09fb09edd2c084e8
+/deepseek-ai-dsh-gis-ext-ogc-processes/known-limitations-and-deferred-work:
+  en: d47299b686830919
+  zh: 82af95e70d786792

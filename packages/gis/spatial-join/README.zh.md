@@ -1,13 +1,27 @@
+---
+description: "工作台组件 @deepseek-ai/dsh-gis-vector-spatial-join 的部署与使用说明。"
+kind: package-bundle
+---
+
 # GIS 矢量空间连接
 
 [English](README.md) | 中文
 
-## 概要
+## 概述
 
 可选插件 `gis-vector-spatial-join` 的 QGIS 变体版本为 1.0.0，通过宿主本地子进程提供 `spatial.relate`。历史工具保持原状。
 
 会话收据保留生产工具与插件标识、版本、模式版本、成功标记、会话与调用 ID 和输出摘要。交付时使用原调用 ID 和输出路径。两个 ID 均限 128 个字符，禁止控制字符。
 
+## 目录
+
+- [配置与部署](#configuration-and-deployment)
+- [验证](#verification)
+- [开发备注](#dev-note)
+- [模型体验](#model-experience)
+- [已知限制与后续工作](#known-limitations-and-deferred-work)
+
+<a id="configuration-and-deployment"></a>
 ## 配置与部署
 
 在 Cordis Loader 中先挂载工具、原生执行器和本地子进程，再显式配置解释器和工作区根目录。每份文件上限为 128 MiB，每轮候选和匹配对各一百万，输入每侧及输出最多十万行，字段最多 128 个，超时最多 300 秒。调用方只能收紧配额。
@@ -18,6 +32,7 @@
 
 完整回执含元数据限 192 KiB，发布前核对请求和两轮质检。成功返回哈希、版本、字段、计数和 OGR 回读信息。若收到 OUTCOME_UNKNOWN，先停止后续操作，复核保留的路径、所有权和哈希后再重试。
 
+<a id="verification"></a>
 ## 验证
 
 使用部署方批准且提供 QGIS、osgeo 和 pytest 的解释器。
@@ -29,6 +44,12 @@ QT_QPA_PLATFORM=offscreen "$PYTHON" packages/gis/spatial-join/test-isolated.py -
 
 隔离脚本复制源码，以只读链接使用宿主依赖，检查声明、打包并比较后端哈希。从解压产物执行原生工具，覆盖取消、时限、卸载、来源变化与发布冲突。证据写在源码目录之外。
 
+<a id="dev-note"></a>
+## 开发备注
+
+无。
+
+<a id="model-experience"></a>
 ## 模型体验
 
 ### 空间关系结果
@@ -45,6 +66,7 @@ QT_QPA_PLATFORM=offscreen "$PYTHON" packages/gis/spatial-join/test-isolated.py -
 
 追加回执保留请求前缀。路径、哈希和计数改变后缀，启停工具会改变参数说明列表。
 
-## 已知限制与延后工作
+<a id="known-limitations-and-deferred-work"></a>
+## 已知限制与后续工作
 
 - 仅核验了 Linux QGIS 环境。OGR 从包围盒重建内存索引，但与 QGIS 共用 GEOS。完整配置回放、插件管理、Windows、依赖许可及科学适用性仍待验证。

@@ -1,6 +1,25 @@
+---
+description: "工作台组件 @deepseek-ai/dsh-gis-hydro-watershed 的部署与使用说明。"
+kind: package-bundle
+---
+
 # GIS 流域提取
 
 [English](README.md) | 中文
+
+## 概述
+
+工作台组件 @deepseek-ai/dsh-gis-hydro-watershed 的部署与使用说明。
+
+## 目录
+
+- [用法](#usage)
+- [开发备注](#dev-note)
+- [模型体验](#model-experience)
+- [已知限制与后续工作](#known-limitations-and-deferred-work)
+
+<a id="usage"></a>
+## 用法
 
 `hydro.watershed` 只消费 `gis-hydro-terrainflow` 生成的 `hydro-flow-bundle/1`，读取其中的 D8 流向和汇流 GeoTIFF，不重新处理 DEM 或重算流向。出口坐标必须是流向清单中的米制投影坐标，CRS 必须等价，工具不自动重投影。
 
@@ -12,6 +31,12 @@
 
 使用与网格同投影的出口。NumPy 与 GDAL 校验生产者版本 1.0.0 或 1.1.0、PySheds 0.5 来源及全图递推关系，无需加载生产插件。上限为 262,144 像元，输出预算最高 128 MiB，单文件输入预算单独配置。全连接线转成河网前须明确汇水面积阈值。
 
+<a id="dev-note"></a>
+## 开发备注
+
+无。
+
+<a id="model-experience"></a>
 ## 模型体验
 
 ### `hydro.watershed` 回执
@@ -27,3 +52,8 @@
 #### KV Cache 影响
 
 工具列表不变时可复用请求前缀。路径、哈希和检查结果只影响追加内容，停用工具会改变前缀。
+
+<a id="known-limitations-and-deferred-work"></a>
+## 已知限制与后续工作
+
+- 可用性取决于当前配置及其工作区权限。

@@ -9,7 +9,7 @@ const byteLimit = 256 * 1024
 const freshnessMs = 24 * 60 * 60 * 1000
 const id = z.string().max(96).regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/u)
 const hash = z.string().regex(/^[a-f0-9]{64}$/u)
-const version = z.string().max(128).refine(value => {
+const version = z.string().max(128).refine((value) => {
   const parsed = parse(value)
   return parsed !== null && value === parsed.version + (parsed.build.length ? '+' + parsed.build.join('.') : '')
 })
@@ -79,24 +79,42 @@ type FindingCode = 'REQUIRED_MEMBER_UNAVAILABLE' | 'OPTIONAL_MEMBER_UNAVAILABLE'
   | 'DANGLING_REQUIRED_REFERENCE' | 'DEPENDENCY_CYCLE'
 type Finding = { availability: Exclude<Availability, 'available'>; code: FindingCode }
 type Member = {
-  path: string; entityType: EntityType; entityId: string; required: boolean; availability: Availability
-  expectedVersion?: string; observedVersion?: string; limitations?: z.infer<typeof limitations>
+  path: string
+  entityType: EntityType
+  entityId: string
+  required: boolean
+  availability: Availability
+  expectedVersion?: string
+  observedVersion?: string
+  limitations?: z.infer<typeof limitations>
 }
 type Diagnostic = Pick<Member, 'path' | 'entityId' | 'entityType'> & {
-  severity: 'error' | 'warning'; code: FindingCode
+  severity: 'error' | 'warning'
+  code: FindingCode
 }
 type PreflightResult = {
-  schemaVersion: 1; bundleId: string; manifestVersion: string
+  schemaVersion: 1
+  bundleId: string
+  manifestVersion: string
   status: 'ready' | 'blocked' | 'partial' | 'unknown'
-  members: Member[]; diagnostics: Diagnostic[]; sources: Source[]; checkedAt: string
+  members: Member[]
+  diagnostics: Diagnostic[]
+  sources: Source[]
+  checkedAt: string
 }
+/** Read-only compatibility assessment of a bundle against an inventory. */
 export type BundlePreflight = PreflightResult & {
   receipt: {
-    schemaVersion: 1; plugin: 'gis-bundle-manifest'; pluginVersion: '0.1.0'
-    manifestSha256: string; inventorySha256: string; resultSha256: string
+    schemaVersion: 1
+    plugin: 'gis-bundle-manifest'
+    pluginVersion: '0.1.0'
+    manifestSha256: string
+    inventorySha256: string
+    resultSha256: string
   }
 }
 
+/** Manifest or inventory error with bounded field pointers. */
 export class BundleInputError extends Error {
   constructor(readonly code: IssueCode, readonly paths: readonly string[] = []) {
     super(code)
@@ -130,7 +148,7 @@ function bounded(value: unknown): void {
 
 function roots(input: z.infer<typeof manifest>) {
   const refs = (Object.keys(fields) as (keyof typeof fields)[]).flatMap(field =>
-    input[field].map((entityId, index) => ({ ...fields[field], id: entityId, path: '/' + field + '/' + index })))
+    input[field].map((entityId, index) => ({ ...fields[field], id: entityId, path: '/' + field + '/' + String(index) })))
   if (refs.length === 0) throw new BundleInputError('INVALID_MANIFEST')
   if (refs.length > memberLimit) throw new BundleInputError('MEMBER_LIMIT')
   const names = new Set<string>()
@@ -140,7 +158,7 @@ function roots(input: z.infer<typeof manifest>) {
   }
   const versions = new Map<string, string>()
   for (const [index, ref] of input.version_constraints.entries()) {
-    const path = '/version_constraints/' + index
+    const path = '/version_constraints/' + String(index)
     if (!names.has(key(ref))) throw new BundleInputError('DANGLING_CONSTRAINT', [path])
     if (versions.has(key(ref))) throw new BundleInputError('DUPLICATE_CONSTRAINT', [path])
     versions.set(key(ref), ref.version)
@@ -168,6 +186,13 @@ export default class GisBundleManifest extends Service {
     if (this.closed) throw new BundleInputError('SERVICE_UNAVAILABLE')
   }
 
+  /**
+   * Check a bundle against a fixed inventory without changing the profile.
+   * @param document - Untrusted bundle declaration.
+   * @param snapshot - Available packages and deployment settings.
+   * @param signal - Cancels preflight.
+   * @returns Compatibility results and any blockers.
+   */
   async validateBundle(document: unknown, snapshot: BundleInventory, signal: AbortSignal): Promise<BundlePreflight> {
     this.assertOpen(signal)
     if (document && typeof document === 'object' && 'schema_version' in document && document.schema_version !== '1.0') {
@@ -184,7 +209,7 @@ export default class GisBundleManifest extends Service {
     const entries = new Map(scope.data.members.map(item => [key(item), item]))
     if (sources.size !== scope.data.sources.length || entries.size !== scope.data.members.length
       || scope.data.members.some(entry => !sources.has(entry.type)
-        || ['denied', 'unavailable'].includes(sources.get(entry.type)!.coverage)
+        || ['denied', 'unavailable'].includes(sources.get(entry.type)?.coverage ?? 'unavailable')
         || new Set(entry.requires.map(key)).size !== entry.requires.length)) throw new BundleInputError('INVALID_INVENTORY')
     const checkedAt = new Date().toISOString()
     const now = Date.parse(checkedAt)
@@ -195,7 +220,7 @@ export default class GisBundleManifest extends Service {
     let blocked = false
     let unknown = false
 
-    function lookup(ref: Reference): { entry?: Entry; finding?: Finding } {
+    function lookup(ref: Reference): { entry: Entry; finding?: undefined } | { finding: Finding; entry?: Entry } {
       consulted.add(ref.type)
       const from = sources.get(ref.type)
       if (from?.coverage === 'denied') return { finding: { availability: 'unknown', code: 'PERMISSION_DENIED' } }
@@ -223,7 +248,7 @@ export default class GisBundleManifest extends Service {
         let uncertainty: Finding | undefined
         for (const ref of current.requires) {
           const next = lookup(ref)
-          const finding = next.finding ?? walk(next.entry!)
+          const finding = next.finding ?? walk(next.entry)
           if (!finding) continue
           if (!isBlocking(finding)) {
             uncertainty ??= finding
@@ -244,7 +269,7 @@ export default class GisBundleManifest extends Service {
     for (const [index, ref] of refs.entries()) {
       if (index > 0 && index % 32 === 0) await setImmediate(undefined, { signal })
       const { entry, finding: direct } = lookup(ref)
-      const finding = direct ?? dependencies(entry!)
+      const finding = direct ?? dependencies(entry)
       const identity = { path: ref.path, entityType: ref.type, entityId: ref.id }
       const member: Member = { ...identity, required: ref.required, availability: finding?.availability ?? 'available' }
       if (ref.version !== undefined) member.expectedVersion = ref.version
@@ -265,7 +290,7 @@ export default class GisBundleManifest extends Service {
       schemaVersion: 1, bundleId: parsed.data.id, manifestVersion: parsed.data.version, checkedAt,
       status: blocked ? 'blocked' : unknown ? 'unknown' : diagnostics.length ? 'partial' : 'ready',
       members, diagnostics,
-      sources: [...consulted].flatMap(type => {
+      sources: [...consulted].flatMap((type) => {
         const row = sources.get(type)
         return row ? [{ ...row, revision: row.coverage === 'denied' ? null : row.revision }] : []
       }),

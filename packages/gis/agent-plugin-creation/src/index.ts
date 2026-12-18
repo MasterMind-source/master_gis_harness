@@ -101,24 +101,34 @@ interface ReviewBasis {
   evidence: Evidence[]
 }
 
+/** Proposed plugin definition awaiting host review. */
 export type CreationProposal = ReviewBasis & (
   | { status: 'REUSE_RECOMMENDED'; candidates: { name: string; schemaSha256: string; evidenceId: string }[] }
   | { status: 'BLOCKED'; blockers: Blocker[] }
-  | { status: 'REVIEW_REQUIRED'; specification: Specification; handoff: {
-    owner: 'MAIN'; authorization: 'REQUIRED';
-    validation: ['A_TECHNICAL_FEASIBILITY','B_ISOLATED_BUILD','C_PACKAGED_HOST'];
-  } }
+  | {
+    status: 'REVIEW_REQUIRED'
+    specification: Specification
+    handoff: {
+      owner: 'MAIN'
+      authorization: 'REQUIRED'
+      validation: ['A_TECHNICAL_FEASIBILITY', 'B_ISOLATED_BUILD', 'C_PACKAGED_HOST']
+    }
+  }
 )
 
 const compare = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0
 function digest(value: unknown): string {
-  return createHash('sha256').update(JSON.stringify(value, (_key, item) => {
+  return createHash('sha256').update(JSON.stringify(value, (_key, item: unknown): unknown => {
     if (item === null || typeof item !== 'object' || Array.isArray(item)) return item
     return Object.fromEntries(Object.entries(item).sort(([a], [b]) => compare(a, b)))
   })).digest('hex')
 }
 
-/** Match a finding to the native model-facing declaration without evaluating the tool. */
+/**
+ * Match a finding to the native model-facing declaration without evaluating the tool.
+ * @param declaration - Tool declaration whose schema is hashed.
+ * @returns SHA-256 digest of the declared tool schema.
+ */
 export function creationToolSchemaSha256(declaration: ReturnType<typeof projectToolSchema>): string {
   return digest(declaration)
 }
@@ -131,11 +141,11 @@ function parseContract(input: string): ObjectJsonSchema | undefined {
   if (Buffer.byteLength(input) > 8192) return undefined
   try {
     const value: unknown = JSON.parse(input)
-    const pending: { value: unknown; depth: number }[] = [{value,depth:0}]
+    const pending: { value: unknown; depth: number }[] = [{ value,depth:0 }]
     for (let entry = pending.pop(); entry !== undefined; entry = pending.pop()) {
       if (entry.depth > 24) return undefined
       if (entry.value !== null && typeof entry.value === 'object') {
-        for (const child of Object.values(entry.value)) pending.push({value:child,depth:entry.depth+1})
+        for (const child of Object.values(entry.value)) pending.push({ value:child,depth:entry.depth+1 })
       }
     }
     assertObjectJsonSchema(value)
@@ -201,31 +211,31 @@ export default class GisAgentPluginCreation extends Service {
   private evaluate(agent: Agent, toolSet: ResolvedToolSet | undefined, input: z.output<typeof brief>,
     facts: z.output<typeof review>, proofs: Map<string,Evidence>,
   ): ExtractState {
-    if (!toolSet) return {status:'BLOCKED',blockers:['NATIVE_STEP_REQUIRED']}
+    if (!toolSet) return { status:'BLOCKED',blockers:['NATIVE_STEP_REQUIRED'] }
     if (facts.observations.some(item => proofs.get(item.evidenceId)?.kind !== 'capability-review')) {
-      return {status:'BLOCKED',blockers:['REVIEW_EVIDENCE_REQUIRED']}
+      return { status:'BLOCKED',blockers:['REVIEW_EVIDENCE_REQUIRED'] }
     }
     const current = new Map(this.ctx.tools.definitions(agent).map(definition => [definition.name,definition]))
     const admitted = new Map(this.ctx.tools.definitions(agent,toolSet)
       .filter(definition => current.get(definition.name) === definition)
       .map(definition => [definition.name,definition]))
     const fits = facts.observations.filter(item => item.fit === 'fits')
-    const candidates = fits.flatMap(item => {
+    const candidates = fits.flatMap((item) => {
       const definition = admitted.get(item.name)
       if (!definition || item.availability !== 'observed' || item.schemaSha256 === undefined
         || creationToolSchemaSha256(projectToolSchema(definition,false)) !== item.schemaSha256) return []
-      return [{name:item.name,schemaSha256:item.schemaSha256,evidenceId:item.evidenceId}]
+      return [{ name:item.name,schemaSha256:item.schemaSha256,evidenceId:item.evidenceId }]
     }).sort((a,b) => compare(a.name,b.name))
-    if (candidates.length) return {status:'REUSE_RECOMMENDED',candidates}
-    if (fits.length) return {status:'BLOCKED',blockers:['EXISTING_CAPABILITY_UNAVAILABLE']}
-    if (facts.observations.some(item => item.fit === 'unknown')) return {status:'BLOCKED',blockers:['CAPABILITY_FIT_UNKNOWN']}
-    if (facts.coverage !== 'reviewed') return {status:'BLOCKED',blockers:['SEARCH_INCOMPLETE']}
+    if (candidates.length) return { status:'REUSE_RECOMMENDED',candidates }
+    if (fits.length) return { status:'BLOCKED',blockers:['EXISTING_CAPABILITY_UNAVAILABLE'] }
+    if (facts.observations.some(item => item.fit === 'unknown')) return { status:'BLOCKED',blockers:['CAPABILITY_FIT_UNKNOWN'] }
+    if (facts.coverage !== 'reviewed') return { status:'BLOCKED',blockers:['SEARCH_INCOMPLETE'] }
     if (!facts.searchEvidenceId || proofs.get(facts.searchEvidenceId)?.kind !== 'scoped-search') {
-      return {status:'BLOCKED',blockers:['REVIEW_EVIDENCE_REQUIRED']}
+      return { status:'BLOCKED',blockers:['REVIEW_EVIDENCE_REQUIRED'] }
     }
 
     const spec = input.candidate
-    if (!spec) return {status:'BLOCKED',blockers:['SPECIFICATION_REQUIRED']}
+    if (!spec) return { status:'BLOCKED',blockers:['SPECIFICATION_REQUIRED'] }
     const blockers: Blocker[] = []
     if (facts.occupiedPluginIds.includes(spec.canonicalId)) blockers.push('CANDIDATE_ID_COLLISION')
     if (facts.occupiedToolNames.includes(spec.tool.name) || current.has(spec.tool.name)) blockers.push('TOOL_NAME_COLLISION')
@@ -241,24 +251,24 @@ export default class GisAgentPluginCreation extends Service {
     if (spec.dependencies.some(dep => dep.kind === 'gis-plugin'
       || dep.identifier.startsWith('@deepseek-ai/dsh-gis-') || dep.identifier.startsWith('gis-'))) blockers.push('GIS_PLUGIN_DEPENDENCY')
     if (new Set(spec.dependencies.map(dep => dep.identifier)).size !== spec.dependencies.length) blockers.push('DEPENDENCY_CONFLICT')
-    if (!inputSchema || !outputSchema || blockers.length) return {status:'BLOCKED',blockers}
+    if (!inputSchema || !outputSchema || blockers.length) return { status:'BLOCKED',blockers }
 
     return {
       status:'REVIEW_REQUIRED',
       specification:{
         canonicalId:spec.canonicalId,
-        tool:{name:spec.tool.name,inputSchema,outputSchema},
+        tool:{ name:spec.tool.name,inputSchema,outputSchema },
         data:spec.data,resources:spec.resources,qc:[...new Set(spec.qc)].sort(compare),
         dependencies:[...spec.dependencies].sort((a,b) => compare(a.identifier,b.identifier)),
         sourceAccess:'READ_ONLY',outputPolicy:'NO_OVERWRITE',receipt:'REQUIRED',
       },
-      handoff:{owner:'MAIN',authorization:'REQUIRED',
-        validation:['A_TECHNICAL_FEASIBILITY','B_ISOLATED_BUILD','C_PACKAGED_HOST']},
+      handoff:{ owner:'MAIN',authorization:'REQUIRED',
+        validation:['A_TECHNICAL_FEASIBILITY','B_ISOLATED_BUILD','C_PACKAGED_HOST'] },
     }
   }
 }
 
 type ExtractState =
-  | Pick<Extract<CreationProposal,{status:'REUSE_RECOMMENDED'}>,'status'|'candidates'>
-  | Pick<Extract<CreationProposal,{status:'BLOCKED'}>,'status'|'blockers'>
-  | Pick<Extract<CreationProposal,{status:'REVIEW_REQUIRED'}>,'status'|'specification'|'handoff'>
+  | Pick<Extract<CreationProposal,{ status:'REUSE_RECOMMENDED' }>,'status'|'candidates'>
+  | Pick<Extract<CreationProposal,{ status:'BLOCKED' }>,'status'|'blockers'>
+  | Pick<Extract<CreationProposal,{ status:'REVIEW_REQUIRED' }>,'status'|'specification'|'handoff'>

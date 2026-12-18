@@ -71,13 +71,13 @@ export function parseReceipt(value: unknown, request: Request, identity: CallIde
   if (validateJsonSchemaValue(receiptSchema, value, '').length) throw failure('CONTRACT', 'Invalid surface receipt; inspect the destination before retrying')
   const receipt = value as Receipt
   if (receipt.sessionId !== identity.sessionId || receipt.callId !== identity.callId
-    || receipt.operation !== request.args.operation || receipt.input.path !== request.args.input
+    || !Object.is(receipt.operation, request.args.operation) || receipt.input.path !== request.args.input
     || receipt.output.path !== request.args.output || receipt.backend.version !== config.pdalVersion
     || receipt.grid.crs !== request.args.crs || receipt.grid.resolution !== request.args.resolution
     || JSON.stringify(receipt.grid.bounds) !== JSON.stringify(request.args.bounds)
     || !/^[a-f0-9]{64}$/.test(receipt.input.sha256) || !/^[a-f0-9]{64}$/.test(receipt.output.sha256)
-    || receipt.qc.status !== 'PASSED' || receipt.qc.readbackPassed !== true
-    || receipt.execution.state !== 'completed' || receipt.execution.exitCode !== 0) {
+    || !Object.is(receipt.qc.status, 'PASSED') || !Object.is(receipt.qc.readbackPassed, true)
+    || !Object.is(receipt.execution.state, 'completed') || !Object.is(receipt.execution.exitCode, 0)) {
     throw failure('CONTRACT', 'Surface receipt conflicts with the invocation; inspect the destination before retrying')
   }
   if (receipt.output.sizeBytes <= 0 || receipt.output.sizeBytes > config.maxOutputBytes) throw failure('OUTPUT_LIMIT', 'Published output exceeds the configured byte limit')

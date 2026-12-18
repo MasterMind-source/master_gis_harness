@@ -14,7 +14,7 @@ const experimental = '@deepseek-ai/dsh-experimental-prototype'
 const core = '@deepseek-ai/dsh-core'
 const base = '@deepseek-ai/dsh-base'
 const profile = 'packages/util/official-bundles/src/bundles.ts'
-const preset = 'packages/bundle/web-app/presets/standard.patch.yml'
+const preset = 'packages/bundle/gis-core/cordis.patch.yml'
 const patch = 'packages/bundle/base/cordis.patch.yml'
 
 function manifest(root: string, path: string, fields: Record<string, unknown>): void {
@@ -74,22 +74,10 @@ describe('default product isolation', () => {
     })
   })
 
-  it.each(['@deepseek-ai/libreoffice-kit'])(
-    'accepts independently published %s but rejects unknown workspace packages', (name) => {
-      const root = fixture()
-      const file = 'packages/core/core/package.json'
-      write(root, 'packages/core/core/src/index.ts', `import '${name}'\n`)
-      manifest(root, file, { dependencies: { [name]: '0.0.1' } })
-      expect(verifyDefaultProductIsolation(root).failures).toEqual([])
-      manifest(root, file, { dependencies: { [`${name}-unknown`]: '0.0.1' } })
-      expect(verifyDefaultProductIsolation(root).failures.join('\n')).toContain('unknown workspace package')
-    },
-  )
-
   it.each(['wasm', 'darwin-arm64', 'darwin-x64', 'win32-arm64', 'win32-x64'])(
     'rejects a direct dependency on the %s engine', (engine) => {
       const root = fixture()
-      const name = `@deepseek-ai/libreoffice-kit-${engine}`
+      const name = `@deepseek-ai/unknown-engine-${engine}`
       manifest(root, 'packages/core/core/package.json', { dependencies: { [name]: '0.0.1' } })
       expect(verifyDefaultProductIsolation(root).failures.join('\n')).toContain(`unknown workspace package ${name}`)
     },
@@ -157,7 +145,7 @@ describe('default product isolation', () => {
       } else if (kind === 'source') {
         write(root, 'packages/bundle/optional-layer/src/index.ts', `import '${experimental}'`)
       } else {
-        write(root, 'packages/bundle/optional-layer/cordis.patch.yml', [{ preset: 'preset-standard', insert: [{ name: experimental }] }])
+        write(root, 'packages/bundle/optional-layer/cordis.patch.yml', [{ preset: 'preset-fixture', insert: [{ name: experimental }] }])
       }
       expect(verifyDefaultProductIsolation(root).failures.join('\n')).toContain('must not include experimental packages')
     },

@@ -1,9 +1,26 @@
 ---
 description: "Compute local directional GLCM contrast on quality-filtered NDVI."
-kind: "package-reference"
+kind: package-bundle
 ---
 
 # @deepseek-ai/dsh-gis-rs-spatial-features
+
+English | [中文](README.zh.md)
+
+## Summary
+
+Compute local directional GLCM contrast on quality-filtered NDVI.
+
+## Table of Contents
+
+- [Usage](#usage)
+- [Dev Note](#dev-note)
+- [Model Experience](#model-experience)
+- [Known Limitations and Deferred Work](#known-limitations-and-deferred-work)
+
+## Usage
+
+The following reference includes deployment and verification details.
 
 Enable the optional Linux x64 bundle and configure a writable Session workspace. Each `inputs` entry approves a `declaration`, `ndvi` and `quality` file by `assets/` path and SHA-256. Use a `gis-harness/ndvi-texture-input@1.0` declaration with `quantity: NDVI`, `unit: "1"`, `encoding: PHYSICAL_VALUES`, a whole-second UTC `acquired`, sensor, product, source, license, `ndvi_method`, and `alignmentStatus: UNVERIFIED`. Bind raster references in `ndvi` and `quality.raster` and report `quality.source` and `quality.encoding: 1_INCLUDE_0_EXCLUDE_255_UNKNOWN`.
 
@@ -12,6 +29,10 @@ Call `raster.texture.glcm_contrast` with the approved declaration path as `input
 Each complete 3×3 window contributes six one-pixel pairs. East advances a column and south advances a row. Eight fixed bins of width 0.25 span [-1, 1]. Exact interior edges enter the upper bin and +1 enters the final bin. Contrast is the mean squared difference of the pair's bin indices. `contrast.tif` is Float32 with unit `1`, range [0, 49], and NaN on the one-pixel border or when any of the nine observations is unavailable. The `gis-harness/ndvi-texture-receipt@1.0` receipt records the recipe, coverage, input and output hashes, and readback.
 
 Use the pinned Fedora 43 GDAL 3.11.5, PROJ 9.6.2, CPython 3.14 and NumPy 2.3.5 runtime with Bubblewrap. Invalid approval, mismatched grids and absence of a complete eligible window fail before publication. `CANCELLED` confirms the operation stopped before publication. `OUTPUT_COMMITTED` identifies the receipt when cancellation follows publication. `OUTCOME_UNKNOWN` requires workspace inspection before retry.
+
+## Dev Note
+
+None.
 
 ## Model Experience
 
@@ -31,4 +52,4 @@ Only the tool summary appends to Session history. Raster pixels stay in the isol
 
 ## Known Limitations and Deferred Work
 
-The release uses one window size, two axis directions, fixed quantization, and edge-aligned input grids. Other textures, rotation-invariant features, adaptive scales, classification and independent scientific validation remain open.
+- The release uses one window size, two axis directions, fixed quantization, and edge-aligned input grids. Other textures, rotation-invariant features, adaptive scales, classification and independent scientific validation remain open.

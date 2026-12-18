@@ -1,4 +1,28 @@
+---
+description: "Summarize published GHSL built-up surface within one native grid window."
+kind: package-bundle
+---
+
 # GHSL built-up surface
+
+English | [中文](README.zh.md)
+
+## Summary
+
+Summarize published GHSL built-up surface within one native grid window.
+
+## Table of Contents
+
+- [Usage](#usage)
+- [Deploy](#deploy)
+- [Invoke](#invoke)
+- [Dev Note](#dev-note)
+- [Model Experience](#model-experience)
+- [Known Limitations and Deferred Work](#known-limitations-and-deferred-work)
+
+## Usage
+
+The following reference includes deployment and verification details.
 
 `gis-rs-app-urban@0.1.0` registers `urban.ghsl.built_surface` for 2020 total built-up surface from the European Commission Joint Research Centre's GHS-BUILT-S R2023A V1.0 1 km World Mollweide GeoTIFF tiles. The package uses DSH Session, sandbox policy, tools and local subprocess services. GIS plugin package, tool and service dependencies are zero.
 
@@ -27,6 +51,10 @@ The tool writes `built-surface.json` with the window transform and top-left row-
 
 The source epoch is a published model estimate. Attribution is to Pesaresi and Politis, European Commission Joint Research Centre. Outputs subset and summarize the original cells. [Product documentation](https://human-settlement.emergency.copernicus.eu/ghs_buS2023.php) · [Dataset DOI](https://doi.org/10.2905/9F06F36F-4B11-47EC-ABB0-4F8B7B1D72EA) · [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)
 
+## Dev Note
+
+None.
+
 ## Model Experience
 
 ### GHSL built-up surface
@@ -45,4 +73,4 @@ The request and summary enter Session history. Enabling or disabling the tool ch
 
 ## Known Limitations and Deferred Work
 
-The initial variant covers 2020 total built-up surface on one native tile at a time. Geographic clipping, cross-tile aggregation, other epochs, impervious-surface estimation, urban morphology, heat-island analysis and scientific accuracy assessment are outside the tested scope.
+- The initial variant covers 2020 total built-up surface on one native tile at a time. Geographic clipping, cross-tile aggregation, other epochs, impervious-surface estimation, urban morphology, heat-island analysis and scientific accuracy assessment are outside the tested scope.

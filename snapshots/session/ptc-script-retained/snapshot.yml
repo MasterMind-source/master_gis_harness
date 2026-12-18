@@ -7,5 +7,3 @@ header:
   class: ptc-script-retained
   pin: true
 permission: workspace-write
-workspace:
-  setup: cua-script-guidance

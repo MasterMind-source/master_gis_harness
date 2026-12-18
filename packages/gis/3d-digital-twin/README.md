@@ -1,4 +1,27 @@
+---
+description: "Project approved offline observations onto stable digital twin object states."
+kind: package-bundle
+---
+
 # Offline object state projection
+
+English | [中文](README.zh.md)
+
+## Summary
+
+Project approved offline observations onto stable digital twin object states.
+
+## Table of Contents
+
+- [Usage](#usage)
+- [Deploy and invoke](#deploy-and-invoke)
+- [Dev Note](#dev-note)
+- [Model Experience](#model-experience)
+- [Known Limitations and Deferred Work](#known-limitations-and-deferred-work)
+
+## Usage
+
+The following reference includes deployment and verification details.
 
 `gis-3d-digital-twin@0.1.0` registers `three_d.twin.project_state`. It maps approved, numeric SensorThings-shaped observations onto stable object/state keys at an explicit event-time cutoff. GIS plugin package, tool and service dependencies are zero.
 
@@ -20,6 +43,10 @@ For each state, the tool uses the latest VERIFIED reading at or before `as_of`. 
 
 Read `projection.json`, `summary.json` and `receipt.json` in the new result directory. Cancellation waits for worker exit. `OUTPUT_COMMITTED` identifies the receipt if the atomic publication completed before cancellation settled.
 
+## Dev Note
+
+None.
+
 ## Model Experience
 
 ### As-of state projection
@@ -38,4 +65,4 @@ Enabling the bundle adds one tool declaration. Each invocation appends one bound
 
 ## Known Limitations and Deferred Work
 
-The profile covers offline numeric batches and an explicit cutoff. Streaming, reconnect, scene synchronization, georeferencing, datum conversion, complete SensorThings conformance, predictions, physical accuracy and remote control remain outside this profile.
+- The profile covers offline numeric batches and an explicit cutoff. Streaming, reconnect, scene synchronization, georeferencing, datum conversion, complete SensorThings conformance, predictions, physical accuracy and remote control remain outside this profile.

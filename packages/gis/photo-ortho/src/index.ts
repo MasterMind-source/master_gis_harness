@@ -21,7 +21,7 @@ const recipe = 'gdal_rgb_mosaic_v1'
 const app = dirname(fileURLToPath(import.meta.url))
 const limits = profile.limits
 const safeId = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/u
-const rasterRef = /^assets\/(?:[a-zA-Z0-9][a-zA-Z0-9_.-]{0,79}\/){0,5}[a-zA-Z0-9][a-zA-Z0-9_.-]{0,74}\.tiff?$/iu
+const rasterRef = /^assets\/(?:[a-z0-9][a-z0-9_.-]{0,79}\/){0,5}[a-z0-9][a-z0-9_.-]{0,74}\.tiff?$/iu
 const digest = /^[a-f0-9]{64}$/u
 const sha = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex')
 const jsonBytes = (value: object) => Buffer.from(JSON.stringify(value, null, 2) + '\n')
@@ -60,10 +60,10 @@ const fail = (code: keyof typeof errorText): never => { throw new OrthoError(cod
 
 const image = z.strictObject({ path: z.string().regex(rasterRef), sha256: z.string().regex(digest) })
 const dimension = z.number().int().min(1).max(limits.maxDimension)
-const origin = z.number().finite().min(-30_000_000).max(30_000_000)
+const origin = z.number().min(-30_000_000).max(30_000_000)
 const grid = z.strictObject({
   epsg: z.number().int().positive().max(999999), origin: z.tuple([origin, origin]),
-  pixelSize: z.number().finite().min(0.01).max(1000), width: dimension, height: dimension,
+  pixelSize: z.number().min(0.01).max(1000), width: dimension, height: dimension,
 }).refine(value => value.width * value.height <= limits.maxOutputPixels)
 const dataset = z.strictObject({
   id: z.string().regex(safeId),
@@ -94,11 +94,11 @@ const workerErrors = ['BACKEND_UNAVAILABLE', 'BACKEND_FAILED', 'INVALID_RASTER',
   'CRS_UNSUPPORTED', 'CRS_MISMATCH', 'NO_COVERAGE', 'BUDGET_EXCEEDED', 'OUTPUT_QC_FAILED'] as const
 const pixelCount = z.number().int().min(0).max(limits.maxOutputPixels)
 const dimensions = z.tuple([dimension,dimension])
-const transform = z.array(z.number().finite()).length(6)
+const transform = z.array(z.number()).length(6)
 const workerReply = z.discriminatedUnion('status', [
   z.strictObject({ status: z.literal('ready'), build: z.literal('GDAL 3.11.5 / PROJ 9.6.2 / NumPy 2.3.5') }),
   z.strictObject({ status: z.literal('error'), code: z.enum(workerErrors) }),
-  z.strictObject({ status: z.literal('ok'), dimensions, bounds: z.array(z.number().finite()).length(4),
+  z.strictObject({ status: z.literal('ok'), dimensions, bounds: z.array(z.number()).length(4),
     geotransform: transform, valid_pixels: pixelCount.positive(), uncovered_pixels: pixelCount, overlap_pixels: pixelCount,
     coverage_window: z.strictObject({
       column_offset: z.number().int().min(0).max(limits.maxDimension),
@@ -129,7 +129,7 @@ async function snapshot(root: string, approved: z.infer<typeof image>, budget: n
   const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
     .catch(() => fail('PATH_DENIED'))
   try {
-    if (await real('/proc/self/fd/' + file.fd) !== path || !sameInput(entry, await file.stat({ bigint: true }))) {
+    if (await real('/proc/self/fd/' + String(file.fd)) !== path || !sameInput(entry, await file.stat({ bigint: true }))) {
       return fail('INPUT_CHANGED')
     }
     const buffer = Buffer.alloc(Number(entry.size) + 1)
@@ -207,7 +207,7 @@ class Runner {
   }
 
   private async remove(path: string) {
-    await rm(path, { recursive: true, force: true }).catch(() => this.ctx.logger.warn('Could not clear private ortho mosaic staging'))
+    await rm(path, { recursive: true, force: true }).catch(() => { this.ctx.logger.warn('Could not clear private ortho mosaic staging') })
   }
 
   async preflight() {
@@ -240,7 +240,7 @@ class Runner {
   private async inspect(datasetRef: string, outputName: string, exec: ToolRunContext, backend: { build: string }) {
     const root = this.config.workspaceRoot
     const session = exec.agent?.session
-    if (!session || exec.agent?.id !== session.id || session.header.cwd !== root) return fail('PATH_DENIED')
+    if (!session || exec.agent.id !== session.id || session.header.cwd !== root) return fail('PATH_DENIED')
     const authorize = () => {
       const policy = this.ctx.sandboxPolicy.resolve({ session })
       if (this.ctx.sessions.get(session.id) !== session || policy.workspaceRoot !== root || policy.mode === 'read-only') fail('PATH_DENIED')
@@ -257,7 +257,7 @@ class Runner {
     const signal = AbortSignal.any([exec.signal, this.lifetime.signal, timeout])
     const stage = await this.stage()
     try {
-      const snapshots: { path: string, entry: BigIntStats, ref: string, sha256: string, name: string, bytes: number }[] = []
+      const snapshots: { path: string; entry: BigIntStats; ref: string; sha256: string; name: string; bytes: number }[] = []
       let budget = limits.maxInputBytes
       for (const [i, image] of dataset.images.entries()) {
         const { path, entry, body } = await snapshot(root, image, Math.min(budget, limits.maxRasterBytes), signal)
@@ -335,7 +335,7 @@ class Runner {
     products: Record<string, Buffer>, signal: AbortSignal, verify: () => Promise<void>) {
     const root = await open(parent, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW)
       .catch(() => fail('PATH_DENIED'))
-    const held = '/proc/' + process.pid + '/fd/' + root.fd
+    const held = '/proc/' + String(process.pid) + '/fd/' + String(root.fd)
     let stage: string | undefined
     try {
       if (!sameIdentity(await root.stat({ bigint: true }), approved) || await real(held) !== parent) return fail('PATH_DENIED')
@@ -392,7 +392,7 @@ export async function apply(ctx: Context, config: Config) {
       render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }] },
     execute(args, exec) {
       if (Object.keys(args).length !== 3) return fail('INVALID_REQUEST')
-      if (args.mode !== 'MOSAIC_GEOREFERENCED') return fail('UNSUPPORTED_MODE')
+      if (!Object.is(args.mode, 'MOSAIC_GEOREFERENCED')) return fail('UNSUPPORTED_MODE')
       return runner.execute(args.dataset_ref, args.output_name, exec, backend)
     },
   })

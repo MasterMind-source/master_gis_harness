@@ -1,0 +1,46 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/gis/rs-app-urban/README.md
+/:
+  en: d5e90aff2692db42
+  zh: 4a375b65cc77904f
+/ghsl-built-up-surface:
+  en: 6318463ddb9b7500
+  zh: 9ce5dbda41165f47
+/ghsl-built-up-surface/summary:
+  en: 42c69845a778493b
+  zh: 251ac1b289c04f1a
+/ghsl-built-up-surface/table-of-contents:
+  en: c5bc6a237cdc2e13
+  zh: 33235694f8fd8329
+/ghsl-built-up-surface/usage:
+  en: e6edd23b43776f30
+  zh: dd59eea1ed51e66c
+/ghsl-built-up-surface/deploy:
+  en: bab7eaef2ee96873
+  zh: 74a577d356bf78a6
+/ghsl-built-up-surface/invoke:
+  en: 5b8769b2759ec854
+  zh: 0a331e35403e4a8d
+/ghsl-built-up-surface/dev-note:
+  en: b75c8458928b72b9
+  zh: eaac63c14c20b932
+/ghsl-built-up-surface/model-experience:
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/ghsl-built-up-surface/model-experience/ghsl-built-up-surface:
+  en: b3568cb74948ca7c
+  zh: b3568cb74948ca7c
+/ghsl-built-up-surface/model-experience/ghsl-built-up-surface/what-the-model-sees:
+  en: 564b68cc94221427
+  zh: 4542d893486bee10
+/ghsl-built-up-surface/model-experience/ghsl-built-up-surface/token-effect:
+  en: dce4e560ca6d342d
+  zh: d04d15d9740899c9
+/ghsl-built-up-surface/model-experience/ghsl-built-up-surface/kv-cache-effect:
+  en: dc43cc72d2afcc57
+  zh: 8aa6623c537f0e5d
+/ghsl-built-up-surface/known-limitations-and-deferred-work:
+  en: 674ab19cd0786606
+  zh: 5131263f319dbd61

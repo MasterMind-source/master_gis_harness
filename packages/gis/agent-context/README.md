@@ -1,11 +1,25 @@
 ---
 description: "Read-only GIS context selection over a live Session's authorized file references."
-kind: "package-reference"
+kind: package-bundle
 ---
 
 # @deepseek-ai/dsh-gis-agent-context
 
 English | [中文](README.zh.md)
+
+## Summary
+
+Read-only GIS context selection over a live Session's authorized file references.
+
+## Table of Contents
+
+- [Usage](#usage)
+- [Select context](#select-context)
+- [Dev Note](#dev-note)
+- [Model Experience](#model-experience)
+- [Known Limitations and Deferred Work](#known-limitations-and-deferred-work)
+
+## Usage
 
 Enable the optional `gis-agent-context` bundle entry when a trusted Host consumer needs to select GIS metadata for one live Session. The service uses the native Session and filesystem providers. Its defaults allow 32 references, 32,768 UTF-8 output bytes and 5 seconds per call. Set `maxReferences`, `maxBytes` and `timeoutMs` in the bundle entry to change those ceilings.
 
@@ -17,22 +31,26 @@ The native filesystem resolves each file within the Session's workspace and comp
 
 Required-field gaps count unresolved values across authorized references, including references dropped by the budget. The service keeps each retained reference, its source attribution and its supplied limitations together. If the complete JSON exceeds the byte budget, it removes the lowest-ranked references. A budget too small for the envelope and gaps rejects with `GIS_CONTEXT_INPUT`. Invalid request bounds also reject with that code. An unavailable Session or workspace rejects with `GIS_CONTEXT_SCOPE`. Cancellation, timeout and provider errors reject the whole request. Discard the result if the grant or source changes after selection and call `select` again before using it for another operation.
 
+## Dev Note
+
+None.
+
 ## Model Experience
 
 ### Host selection
 
 #### What the model sees
 
-None. The service returns a typed snapshot to the trusted Host caller.
+`@deepseek-ai/dsh-gis-agent-context` is a host service. It returns a typed snapshot to the trusted Host caller.
 
 #### Token effect
 
-None. The snapshot budget measures UTF-8 JSON bytes.
+The service adds no tokens on its own. The snapshot budget measures UTF-8 JSON bytes.
 
 #### KV Cache effect
 
-None.
+Host reads leave the model request prefix unchanged.
 
 ## Known Limitations and Deferred Work
 
-This release covers explicitly supplied selection and observations. It holds each snapshot in the caller's memory and checks native file revisions for the current call. Automatic retrieval from project metadata, managed snapshot persistence and replay, tokenizer budgeting, and admission-time integration with [native prompt context](../../../docs/subsystems/system-prompt.md) are deferred. Professional metadata extraction and scientific validation remain with the observation owner.
+- This release covers explicitly supplied selection and observations. It holds each snapshot in the caller's memory and checks native file revisions for the current call. Automatic retrieval from project metadata, managed snapshot persistence and replay, tokenizer budgeting, and admission-time integration with [native prompt context](../../../docs/subsystems/system-prompt.md) are deferred. Professional metadata extraction and scientific validation remain with the observation owner.

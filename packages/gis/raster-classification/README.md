@@ -1,6 +1,6 @@
 ---
 description: "Bounded GeoTIFF interval classification and connected-region labels for exploratory raster analysis."
-kind: "package-reference"
+kind: package-bundle
 ---
 
 # @deepseek-ai/dsh-gis-raster-classification
@@ -16,13 +16,10 @@ This package adds `raster.classify_regions` for one authorized GeoTIFF band. Int
 - [Use this package](#use-this-package)
 - [Understand the implementation](#understand-the-implementation)
 - [Further Exploration](#further-exploration)
+- [Dev Note](#dev-note)
 - [Model Experience](#model-experience)
 - [Known Limitations and Deferred Work](#known-limitations-and-deferred-work)
-- [Dev Note](#dev-note)
 
------
-
-<a id="use-this-package"></a>
 ## Use this package
 
 Mount the function plugin through a Cordis row with an absolute Python interpreter and explicitly authorized canonical roots. The supplied interpreter must import GDAL 3.11-compatible `osgeo` bindings and NumPy. The package does not install or redistribute those components.
@@ -34,6 +31,7 @@ Interval mode uses `[breaks[i], breaks[i+1])`, with the final interval closed on
 The output path must be a new workspace-relative `.tif` or `.tiff` file whose parent already exists. Absolute paths, URI-like values, dot components, symlinks, hard links, external sidecars, source/output aliasing, and existing outputs are rejected. The worker uses fixed GDAL operations, bounded windows, a scrubbed environment, worker-process network syscall denial, cancellation, and an atomic no-replace publication.
 
 <a id="understand-the-implementation"></a>
+
 ## Understand the implementation
 
 <details>
@@ -46,6 +44,7 @@ The TypeScript plugin owns the sole tool registration and lifecycle. A private P
 -----
 
 <a id="further-exploration"></a>
+
 ## Further Exploration
 
 - `packages/gis/raster-classification/src/index.ts` defines the Tool contract and host configuration.
@@ -53,6 +52,16 @@ The TypeScript plugin owns the sole tool registration and lifecycle. A private P
 - `packages/gis/raster-classification/tests/test_backend.py` provides independent scalar and connectivity oracles.
 
 <a id="model-experience"></a>
+
+## Dev Note
+
+<details>
+<summary>Working context for maintainers — click to expand</summary>
+
+The package is disabled by default in `cordis.patch.yml`; activating it requires an explicit profile composition and host configuration.
+
+</details>
+
 ## Model Experience
 
 ### Raster classification
@@ -71,16 +80,8 @@ Both modes share the same tool definition. Arguments and receipts change the con
 
 ## Known Limitations and Deferred Work
 
-<a id="known-limitations-and-deferred-work"></a>
+- <a id="known-limitations-and-deferred-work"></a>
 
 Only north-up, non-rotated GeoTIFF grids with a declared CRS are supported. External masks and sidecars require explicit ingestion. Scale and offset metadata are rejected because thresholds apply to stored pixel values. The package does not implement Jenks, arbitrary reclassification expressions, warping, semantic region merging, scientific validation, or Windows runtime support. Complete third-party license closure and deployment compatibility remain administrator responsibilities.
 
 <a id="dev-note"></a>
-### Dev Note
-
-<details>
-<summary>Working context for maintainers — click to expand</summary>
-
-The package is disabled by default in `cordis.patch.yml`; activating it requires an explicit profile composition and host configuration.
-
-</details>

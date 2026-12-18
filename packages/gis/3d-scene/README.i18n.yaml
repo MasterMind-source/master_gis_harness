@@ -1,0 +1,43 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/gis/3d-scene/README.md
+/:
+  en: 486303a797bfd539
+  zh: 3271cc88be94255e
+/portable-local-scenes:
+  en: 2d8bd4d563ab387c
+  zh: 0d9de1596bdd21ae
+/portable-local-scenes/summary:
+  en: 58f96d8856c0aaff
+  zh: 595fd08d1e862c42
+/portable-local-scenes/table-of-contents:
+  en: 4a5a959906267e65
+  zh: e2051821ff9ebfdd
+/portable-local-scenes/usage:
+  en: ad42b1708681db45
+  zh: cfe3c438c1acb3ac
+/portable-local-scenes/deploy-and-invoke:
+  en: bc378006aab14015
+  zh: dec9c394facc1e8f
+/portable-local-scenes/dev-note:
+  en: b75c8458928b72b9
+  zh: eaac63c14c20b932
+/portable-local-scenes/model-experience:
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/portable-local-scenes/model-experience/local-scene-composition:
+  en: ee85688745a5070a
+  zh: ee85688745a5070a
+/portable-local-scenes/model-experience/local-scene-composition/what-the-model-sees:
+  en: 82278a97eddae7b5
+  zh: a71d6f763e5aabe1
+/portable-local-scenes/model-experience/local-scene-composition/token-effect:
+  en: c077d0de539d2cf8
+  zh: c104f19939744a3a
+/portable-local-scenes/model-experience/local-scene-composition/kv-cache-effect:
+  en: b48ddf0dc0f65270
+  zh: d374463738f1416f
+/portable-local-scenes/known-limitations-and-deferred-work:
+  en: d6d3c0a5dcf806bd
+  zh: 64334fe48f32de4b

@@ -863,6 +863,13 @@ Generated from source by `scripts/gen-cordis-catalog.ts` (verified fresh by `pnp
 Host service backing the generated `ctx.remote.session` namespace.
 
 ```ts cordis-catalog
+/** Host-only issuer for authenticated preview providers.
+ * @param sessionId - Session that owns the draft.
+ * @param read - Reopens the authorized selection and returns its serialized snapshot.
+ * @returns The opaque receipt and its expiry in milliseconds since the epoch.
+ */
+issueSelection(sessionId: SessionId, read: () => Promise<string>): Promise<{ nonce: string; expiresAt: number }>
+
 /**
  * Resolve or resume one ordinary Session for another Host API domain.
  * @param sessionId - Session identity whose Agent owns the operation.

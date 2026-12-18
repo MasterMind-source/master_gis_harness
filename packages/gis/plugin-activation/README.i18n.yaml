@@ -3,20 +3,32 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/gis/plugin-activation/README.md
 /:
-  en: cb5d2664a80bb5b8
-  zh: fe64d86b39ab1479
+  en: 9d9d855a021bc38e
+  zh: a5077bb1482815a3
 /deepseek-ai-dsh-gis-plugin-activation:
-  en: c438d0feac5b7eaa
-  zh: 65379292f448944e
+  en: 1fdb906a2ac68f0a
+  zh: a02167f4c21d6485
+/deepseek-ai-dsh-gis-plugin-activation/summary:
+  en: 6c4dfe3d913d0131
+  zh: b995236a0ebf1800
+/deepseek-ai-dsh-gis-plugin-activation/table-of-contents:
+  en: 1b200dc46d943fc7
+  zh: 582f4eab787fe58f
+/deepseek-ai-dsh-gis-plugin-activation/usage:
+  en: 76b1cf531372322b
+  zh: 076bb4e7b32dff7d
 /deepseek-ai-dsh-gis-plugin-activation/profile-preview:
   en: 2c102b6a99939b17
-  zh: 47ca150ef85e93af
+  zh: 8ee7cff1ff24990f
 /deepseek-ai-dsh-gis-plugin-activation/session-tool-admission:
   en: cbc3462c0b61c271
-  zh: f90a306ead66845d
+  zh: e56a95a2dddafd30
 /deepseek-ai-dsh-gis-plugin-activation/profile-mutation-and-recovery:
   en: af1fded02824e6f5
-  zh: 7ed2578aee93f316
+  zh: 1e983df87d06fc65
+/deepseek-ai-dsh-gis-plugin-activation/dev-note:
+  en: b75c8458928b72b9
+  zh: eaac63c14c20b932
 /deepseek-ai-dsh-gis-plugin-activation/model-experience:
   en: 215e7ba838619b7b
   zh: a311da3843709f90
@@ -24,14 +36,14 @@
   en: de73f90cab2dc961
   zh: a613b2f9d1b67336
 /deepseek-ai-dsh-gis-plugin-activation/model-experience/host-preview/what-the-model-sees:
-  en: 1efd1fe953ea479b
+  en: b4778ec2f6e647e9
   zh: 7b60868e7e9a04e5
 /deepseek-ai-dsh-gis-plugin-activation/model-experience/host-preview/token-effect:
-  en: f43a20e53842726b
+  en: b27249798560c698
   zh: fe2931812c2adc76
 /deepseek-ai-dsh-gis-plugin-activation/model-experience/host-preview/kv-cache-effect:
-  en: 4f0eadf94828e66e
-  zh: 4f8a6ec170ebbfb6
+  en: c667b8ac7bc1a5d0
+  zh: 549ab4bd42766195
 /deepseek-ai-dsh-gis-plugin-activation/known-limitations-and-deferred-work:
-  en: 42b3b48f66cd5d9d
-  zh: b8248b71c1d09189
+  en: ee7e989d1b4267aa
+  zh: 3161a2215acdac1e

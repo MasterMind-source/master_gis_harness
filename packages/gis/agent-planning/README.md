@@ -1,9 +1,29 @@
 ---
 description: "Validate a GIS plan and identify the downstream steps affected by a revision."
-kind: "package-reference"
+kind: package-bundle
 ---
 
 # @deepseek-ai/dsh-gis-agent-planning
+
+English | [中文](README.zh.md)
+
+## Summary
+
+Validate a GIS plan and identify the downstream steps affected by a revision.
+
+## Table of Contents
+
+- [Usage](#usage)
+- [Prepare a plan](#prepare-a-plan)
+- [Compare revisions](#compare-revisions)
+- [Observe and correct execution](#observe-and-correct-execution)
+- [Dev Note](#dev-note)
+- [Model Experience](#model-experience)
+- [Known Limitations and Deferred Work](#known-limitations-and-deferred-work)
+
+## Usage
+
+The following reference includes deployment and verification details.
 
 A trusted Host consumer can validate a versioned GIS plan and compute which steps need reconsideration after a change. The optional bundle starts disabled. It uses the native Agent and Tool services.
 
@@ -25,22 +45,26 @@ Call `observe` with the dispatched tool identity, settled native result, step ID
 
 Call `replan` with a recorded `correct-input` failure and a corrected draft. The correction must change the failed step or its input revision without changing other roots or adding or removing steps. The comparison returns the exact downstream invalidation set. The Host must recheck admission with `prepare` and independently review preserved evidence before dispatching corrected work.
 
+## Dev Note
+
+None.
+
 ## Model Experience
 
 ### Host planning
 
 #### What the model sees
 
-The package exposes a Host service. A trusted consumer may choose how to present the plan.
+`@deepseek-ai/dsh-gis-agent-planning` — The package exposes a Host service. A trusted consumer may choose how to present the plan.
 
 #### Token effect
 
 The validation and revision comparison run locally.
 
-#### KV-cache effect
+#### KV Cache effect
 
 The service makes no prompt or tool declaration changes.
 
 ## Known Limitations and Deferred Work
 
-Typed artifact bindings are symbolic and caller-owned. Checking declarations does not validate file contents, runtime state, authorization or scientific suitability. Receipt Schemas and QC requirements are declared expectations. Structural preservation makes a step a reuse candidate whose evidence still needs review. Persisted plans, unit conversion and scheduling are outside this release.
+- Typed artifact bindings are symbolic and caller-owned. Checking declarations does not validate file contents, runtime state, authorization or scientific suitability. Receipt Schemas and QC requirements are declared expectations. Structural preservation makes a step a reuse candidate whose evidence still needs review. Persisted plans, unit conversion and scheduling are outside this release.

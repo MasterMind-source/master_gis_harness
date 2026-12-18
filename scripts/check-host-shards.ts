@@ -11,7 +11,7 @@ function check(diagnostics: readonly ts.Diagnostic[]): void {
   if (diagnostics.length === 0) return
   console.error(ts.formatDiagnostics(diagnostics, {
     getCanonicalFileName: name => name,
-    getCurrentDirectory: process.cwd,
+    getCurrentDirectory: () => process.cwd(),
     getNewLine: () => ts.sys.newLine,
   }))
   process.exit(1)
@@ -20,7 +20,7 @@ function check(diagnostics: readonly ts.Diagnostic[]): void {
 function diagnose(index: number) {
   const config = ts.getParsedCommandLineOfConfigFile(resolve('tsconfig.host.json'), {}, {
     ...ts.sys,
-    onUnRecoverableConfigFileDiagnostic: diagnostic => check([diagnostic]),
+    onUnRecoverableConfigFileDiagnostic: (diagnostic) => { check([diagnostic]) },
   })
   assert(config)
   check(config.errors)

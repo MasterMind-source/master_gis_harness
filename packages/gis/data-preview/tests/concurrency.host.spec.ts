@@ -31,9 +31,10 @@ it('obsoletes a running lane while unrelated requests complete with real GDAL wo
     let delayed: ReturnType<typeof ctx.subprocess.spawn> | undefined
     const spawn = ctx.subprocess.spawn.bind(ctx.subprocess)
     const hook = vi.spyOn(ctx.subprocess, 'spawn').mockImplementation((spec) => {
-      const request = JSON.parse(spec.argv.at(-1)!)
+      const request = JSON.parse(spec.argv.at(-1)!) as { requestId?: string }
       if (request.requestId !== 'old') return spawn(spec)
       const argv = [...spec.argv]
+      if (argv[3] === undefined) throw new Error('Expected the Python program in argv')
       argv[3] = 'import time; time.sleep(30)\n' + argv[3]
       delayed = spawn({ ...spec, argv })
       entered.resolve(undefined)

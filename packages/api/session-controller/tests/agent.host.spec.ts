@@ -240,6 +240,7 @@ describe('ApiSession creation', () => {
       inspect: () => Promise.resolve({ meta: childMeta, events: [] }),
     })
     child.ctx.provide('agentPresets', {
+      config: { default: 'standard' },
       resolve: () => {
         child.ctx.sessions.create(childMeta.id, {
           meta: { ...childMeta, parentSession: SessionId('parent'), origin: 'subagent' },

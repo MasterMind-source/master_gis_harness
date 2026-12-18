@@ -1,0 +1,43 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/gis/agent-plugin-creation/README.md
+/:
+  en: fb405d55437e19b4
+  zh: 115db9c69ae1839c
+/deepseek-ai-dsh-gis-agent-plugin-creation:
+  en: 3fe46574eac4cd6e
+  zh: 9e15b2a5a2c399b5
+/deepseek-ai-dsh-gis-agent-plugin-creation/summary:
+  en: 060424995c034b24
+  zh: bc86d99fb8dfe307
+/deepseek-ai-dsh-gis-agent-plugin-creation/table-of-contents:
+  en: f56cd968596b5d79
+  zh: 38d579479838df7a
+/deepseek-ai-dsh-gis-agent-plugin-creation/usage:
+  en: caa35cc4a7d1b1e1
+  zh: 0388d91d812ad0c8
+/deepseek-ai-dsh-gis-agent-plugin-creation/review-a-capability:
+  en: 57dba51a4f9a7dee
+  zh: dad74c785cb8fa39
+/deepseek-ai-dsh-gis-agent-plugin-creation/dev-note:
+  en: b75c8458928b72b9
+  zh: eaac63c14c20b932
+/deepseek-ai-dsh-gis-agent-plugin-creation/model-experience:
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/deepseek-ai-dsh-gis-agent-plugin-creation/model-experience/host-review:
+  en: a526b3150c610ecc
+  zh: a526b3150c610ecc
+/deepseek-ai-dsh-gis-agent-plugin-creation/model-experience/host-review/what-the-model-sees:
+  en: 8e540340fb45db57
+  zh: 31ecbcd2999f76bd
+/deepseek-ai-dsh-gis-agent-plugin-creation/model-experience/host-review/token-effect:
+  en: be74ae5853ca373d
+  zh: decf0485bcd1e561
+/deepseek-ai-dsh-gis-agent-plugin-creation/model-experience/host-review/kv-cache-effect:
+  en: d7d97912ee8a5e7d
+  zh: 3b514776ffc53312
+/deepseek-ai-dsh-gis-agent-plugin-creation/known-limitations-and-deferred-work:
+  en: b61c769435c682cd
+  zh: 274603b9056e0586

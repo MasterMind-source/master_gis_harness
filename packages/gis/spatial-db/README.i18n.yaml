@@ -1,0 +1,49 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/gis/spatial-db/README.md
+/:
+  en: 3dc46c7bf870c47c
+  zh: bd5538c11dab30d0
+/gis-spatial-database:
+  en: 43e3e42f4a72284d
+  zh: 75b7cb9610d74127
+/gis-spatial-database/summary:
+  en: 5dec55c892590397
+  zh: def8f88aff58ec9c
+/gis-spatial-database/table-of-contents:
+  en: 43fdb2e7a87d6273
+  zh: 73bdc551b9c59a7c
+/gis-spatial-database/deployment:
+  en: 4233b06d68b96a50
+  zh: 8e0411ea06ee24ca
+/gis-spatial-database/behavior:
+  en: aea28d6533aa3402
+  zh: ec329e0b1cfe33f8
+/gis-spatial-database/deployment-exception:
+  en: 31cfcd0bf04f171e
+  zh: dc46571ac18a9207
+/gis-spatial-database/interaction-details:
+  en: 60cd5a137cdeccae
+  zh: 192c0528a39e5939
+/gis-spatial-database/dev-note:
+  en: b75c8458928b72b9
+  zh: eaac63c14c20b932
+/gis-spatial-database/model-experience:
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/gis-spatial-database/model-experience/session-context:
+  en: b25f1b45c3311735
+  zh: 402a86ccfb308b77
+/gis-spatial-database/model-experience/session-context/what-the-model-sees:
+  en: ef182bcd7c52772b
+  zh: 41d44942942ddb96
+/gis-spatial-database/model-experience/session-context/token-effect:
+  en: 1d07ddcc9a2667eb
+  zh: ed47dac75f584da3
+/gis-spatial-database/model-experience/session-context/kv-cache-effect:
+  en: 2b0a25982b5494ea
+  zh: 09fb09edd2c084e8
+/gis-spatial-database/known-limitations-and-deferred-work:
+  en: 9bf7212226de5bc8
+  zh: a7dde20a94eb3b68

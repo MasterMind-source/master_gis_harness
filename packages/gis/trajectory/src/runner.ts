@@ -35,10 +35,10 @@ const messages={
   BUSY:'Wait until the active preparation finishes.',
 } as const
 type Code=keyof typeof messages
-function fail(code:Code):never { throw Object.assign(new Error(`${code}: ${messages[code]}`),{code}) }
+function fail(code:Code):never { throw Object.assign(new Error(`${code}: ${messages[code]}`),{ code }) }
 
 async function maybeStat(path:string):Promise<BigIntStats|undefined> {
-  try { return await lstat(path,{bigint:true}) }
+  try { return await lstat(path,{ bigint:true }) }
   catch(error) {
     if (error instanceof Error && 'code' in error && error.code==='ENOENT') return undefined
     throw error
@@ -58,7 +58,7 @@ async function readPinned(path:string,cap:number,signal:AbortSignal,source?:BigI
   const held=await open(path,constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_NONBLOCK)
   try {
     if (await realpath(`/proc/self/fd/${held.fd}`)!==path) fail('UNAUTHORIZED_DATASET')
-    const before=await held.stat({bigint:true})
+    const before=await held.stat({ bigint:true })
     if (!before.isFile() || before.size<1n) fail('INVALID_SCHEMA')
     if (before.size>cap) fail('BUDGET_EXCEEDED')
     if (source && !sameFile(before,source)) fail('INPUT_CHANGED')
@@ -66,11 +66,11 @@ async function readPinned(path:string,cap:number,signal:AbortSignal,source?:BigI
     let offset=0
     while(offset<bytes.length) {
       signal.throwIfAborted()
-      const {bytesRead}=await held.read(bytes,offset,Math.min(262_144,bytes.length-offset),offset)
+      const { bytesRead }=await held.read(bytes,offset,Math.min(262_144,bytes.length-offset),offset)
       if (!bytesRead) fail('INPUT_CHANGED')
       offset+=bytesRead
     }
-    if (!sameFile(before,await held.stat({bigint:true}))) fail('INPUT_CHANGED')
+    if (!sameFile(before,await held.stat({ bigint:true }))) fail('INPUT_CHANGED')
     return bytes
   } finally { await held.close() }
 }
@@ -105,7 +105,7 @@ export class TrajectoryRunner {
 
   /** @param ctx - real native Host services. @param config - approved registrations and finite budgets. */
   constructor(private readonly ctx:Context,private readonly config:Config) {
-    const {workspaceRoot,python,bubblewrap,gdalVersion}=config
+    const { workspaceRoot,python,bubblewrap,gdalVersion }=config
     if (process.platform!=='linux' || !(ctx.subprocess instanceof LocalSubprocessRuntime)) fail('BACKEND_UNAVAILABLE')
     if (!isAbsolute(workspaceRoot) || workspaceRoot==='/' || resolve(workspaceRoot)!==workspaceRoot
       || ![python,bubblewrap].every(path=>path.startsWith('/usr/bin/') && resolve(path)===path)
@@ -125,7 +125,11 @@ export class TrajectoryRunner {
     await Promise.all([this.config.python,this.config.bubblewrap,'/usr/bin/mv'].map(path=>this.ctx.subprocess.resolveExecutable(path)))
   }
 
-  /** @param args - validated preparation request. @param exec - current tool execution identity and signal. @returns a verified published receipt. */
+  /**
+   * @param args - validated preparation request.
+   * @param exec - current tool execution identity and signal.
+   * @returns a verified published receipt.
+   */
   async execute(args:PrepareArgs,exec:ToolRunContext) {
     if (this.unknownExit) fail('RESULT_STATE_UNKNOWN')
     if (this.pending) fail('BUSY')
@@ -147,7 +151,7 @@ export class TrajectoryRunner {
     const session=exec.agent?.session
     const workspace=this.config.workspaceRoot
     const asset=this.datasets.get(args.input_ref)
-    if (!asset || !session || session.id!==exec.agent?.id || this.ctx.sessions.get(session.id)!==session
+    if (!asset || !session || session.id!==exec.agent.id || this.ctx.sessions.get(session.id)!==session
       || session.header.cwd!==workspace) fail('UNAUTHORIZED_DATASET')
     this.assertWritable(session,workspace)
     const gapMicros=validateArgs(args,asset)
@@ -166,19 +170,19 @@ export class TrajectoryRunner {
       if (snapshot[18]!==1 || snapshot[19]!==1) fail('INPUT_CHANGED')
       await unchanged(sourcePath,before)
       const runId=randomUUID()
-      const source={id:asset.id,sha256:fastFingerprint(snapshot),bytes:snapshot.length}
-      await mkdir(join(runtime,'out'),{mode:0o700})
-      await writeFile(join(runtime,'source.gpkg'),snapshot,{flag:'wx',mode:0o400,signal})
+      const source={ id:asset.id,sha256:fastFingerprint(snapshot),bytes:snapshot.length }
+      await mkdir(join(runtime,'out'),{ mode:0o700 })
+      await writeFile(join(runtime,'source.gpkg'),snapshot,{ flag:'wx',mode:0o400,signal })
       await writeFile(join(runtime,'job.json'),JSON.stringify({
-        dataset:asset,request:{fields:args.fields,duplicate_policy:args.duplicate_policy,outlier_policy:args.outlier_policy},
+        dataset:asset,request:{ fields:args.fields,duplicate_policy:args.duplicate_policy,outlier_policy:args.outlier_policy },
         source,gap_micros:gapMicros,gdal_version:this.config.gdalVersion,
         max_rows:this.config.maxRows,max_objects:this.config.maxObjects,max_segments:this.config.maxSegments,
         max_output_bytes:this.config.maxOutputBytes,
-        execution:{run_id:runId,session_id:session.id,call_id:exec.callId},
-      }),{flag:'wx',mode:0o400,signal})
+        execution:{ run_id:runId,session_id:session.id,call_id:exec.callId },
+      }),{ flag:'wx',mode:0o400,signal })
       const response=await this.runGdal(runtime,signal)
       if (response.status==='error') fail(response.code)
-      const {summary}=response
+      const { summary }=response
       if (summary.input_rows!==summary.points+summary.collapsed || summary.segments>summary.points
         || summary.objects>summary.segments || summary.singletons>summary.segments
         || summary.input_rows>this.config.maxRows || response.gdal!==this.config.gdalVersion) fail('QC_FAILED')
@@ -192,11 +196,11 @@ export class TrajectoryRunner {
         schema_version:'1' as const,status:'SUCCEEDED' as const,tool_id:'trajectory.prepare' as const,
         run_id:runId,call_id:String(exec.callId),session_id:String(session.id),output_dir:args.output_dir,
         scientific_status:'UNVERIFIED' as const,input_identities:[source],
-        algorithm_identity:{id:'utc-gap-v1',gdal:response.gdal,proj:response.proj},
+        algorithm_identity:{ id:'utc-gap-v1',gdal:response.gdal,proj:response.proj },
         artifacts:response.artifacts.map(item=>({
           path:`${args.output_dir}/${item.name}`,bytes:item.bytes,sha256:item.sha256,
         })),
-        summary,qc:{status:'PASS' as const,readback:true},
+        summary,qc:{ status:'PASS' as const,readback:true },
         source_evidence:args.output_dir+'/audit.csv',
         limitations:['Positions and sampling support come from the source. Gaps and single-point segments are retained.'],
       }
@@ -206,14 +210,14 @@ export class TrajectoryRunner {
       if (error instanceof Error && 'code' in error && typeof error.code==='string' && Object.hasOwn(messages,error.code)) throw error
       fail('QC_FAILED')
     } finally {
-      if (!this.unknownExit) await rm(runtime,{recursive:true,force:true}).catch(error=>{
+      if (!this.unknownExit) await rm(runtime,{ recursive:true,force:true }).catch((error: unknown)=>{
         this.ctx.logger.warn('trajectory.prepare could not remove its private staging directory',error)
       })
     }
   }
 
   private assertWritable(session:NonNullable<ToolRunContext['agent']>['session'],workspace:string):void {
-    const approval=this.ctx.sandboxPolicy.resolve({session})
+    const approval=this.ctx.sandboxPolicy.resolve({ session })
     if (approval.mode==='read-only' || approval.workspaceRoot!==workspace) fail('UNAUTHORIZED_DATASET')
   }
 
@@ -226,7 +230,7 @@ export class TrajectoryRunner {
       '--setenv','OGR_CURRENT_DATE','2000-01-01T00:00:00.000Z',
       '--setenv','OPENBLAS_NUM_THREADS','1','--setenv','GDAL_NUM_THREADS','1',
       this.config.python,'-I','-B','/app/backend.py']
-    const {exitCode,stdout}=await this.runLocal(argv,runtime,signal)
+    const { exitCode,stdout }=await this.runLocal(argv,runtime,signal)
     signal.throwIfAborted()
     if (exitCode!==0) fail('BACKEND_UNAVAILABLE')
     const parsed=workerReply.safeParse(JSON.parse(stdout))
@@ -234,7 +238,7 @@ export class TrajectoryRunner {
     return parsed.data
   }
 
-  private async readOutputs(out:string,artifacts:ReadonlyArray<{name:string;sha256:string;bytes:number}>,signal:AbortSignal) {
+  private async readOutputs(out:string,artifacts:ReadonlyArray<{ name:string;sha256:string;bytes:number }>,signal:AbortSignal) {
     const names=await readdir(out)
     if (names.length!==artifactNames.length || new Set(artifacts.map(item=>item.name)).size!==artifactNames.length
       || !artifactNames.every(name=>names.includes(name))) fail('QC_FAILED')
@@ -249,15 +253,16 @@ export class TrajectoryRunner {
     return output
   }
 
-  private async publish(workspace:string,output:string,data:ReadonlyMap<string,Buffer>,signal:AbortSignal,checkPermission:()=>Promise<void>) {
+  private async publish(workspace:string,output:string,data:ReadonlyMap<string,Buffer>,signal:AbortSignal,
+    checkPermission:()=>Promise<void>) {
     const root=await open(workspace,constants.O_RDONLY|constants.O_DIRECTORY|constants.O_NOFOLLOW)
     const held=`/proc/${process.pid}/fd/${root.fd}`
     let staged:string|undefined
     try {
       if (await realpath(held)!==workspace) fail('UNAUTHORIZED_DATASET')
       staged=await mkdtemp(join(held,'.gis-trajectory-'))
-      for (const [name,bytes] of data) await writeFile(join(staged,name),bytes,{flag:'wx',mode:0o600,signal})
-      const directory=await lstat(staged,{bigint:true})
+      for (const [name,bytes] of data) await writeFile(join(staged,name),bytes,{ flag:'wx',mode:0o600,signal })
+      const directory=await lstat(staged,{ bigint:true })
       if (!directory.isDirectory() || await realpath(held)!==workspace) fail('UNAUTHORIZED_DATASET')
       const resultPath=join(held,output)
       if (await maybeStat(resultPath)) fail('OUTPUT_EXISTS')
@@ -279,18 +284,18 @@ export class TrajectoryRunner {
       this.unknownExit=true
       fail('RESULT_STATE_UNKNOWN')
     } finally {
-      if (staged && !this.unknownExit) await rm(staged,{recursive:true,force:true}).catch(error=>{
+      if (staged && !this.unknownExit) await rm(staged,{ recursive:true,force:true }).catch((error: unknown)=>{
         this.ctx.logger.warn('trajectory.prepare could not remove its workspace staging directory',error)
       })
-      await root.close().catch(error=>{
+      await root.close().catch((error: unknown)=>{
         this.ctx.logger.warn('trajectory.prepare could not close its workspace descriptor',error)
       })
     }
   }
 
   private async runLocal(argv:string[],cwd:string,signal:AbortSignal) {
-    const child=this.ctx.subprocess.spawn({argv,cwd,signal,graceMs:100,env:{},
-      stdio:{stdin:'ignore',stdout:{maxBytes:16_384},stderr:{maxBytes:4096}}})
+    const child=this.ctx.subprocess.spawn({ argv,cwd,signal,graceMs:100,env:{},
+      stdio:{ stdin:'ignore',stdout:{ maxBytes:16_384 },stderr:{ maxBytes:4096 } } })
     const [done,exit]=await Promise.allSettled([child.done,child.waitForExit()])
     if (exit.status!=='fulfilled' || !exit.value) {
       child.terminate()
@@ -302,6 +307,6 @@ export class TrajectoryRunner {
       signal.throwIfAborted()
       fail('BACKEND_UNAVAILABLE')
     }
-    return {exitCode:done.value.exitCode,stdout:stdout.text}
+    return { exitCode:done.value.exitCode,stdout:stdout.text }
   }
 }

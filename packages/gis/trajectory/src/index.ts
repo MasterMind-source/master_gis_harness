@@ -9,28 +9,47 @@ import { TrajectoryRunner } from './runner.ts'
 
 /** Approved source mapping and projected processing bounds. */
 export interface Dataset {
+  /** Stable identifier used to reference this registration. */
   id:string
+  /** Path of the registered input. */
   path:string
+  /** Layer selected from the registered dataset. */
   layer:string
+  /** Row id specified by the data provider. */
   row_id:string
+  /** Object id specified by the data provider. */
   object_id:string
+  /** Observed at specified by the data provider. */
   observed_at:string
+  /** EPSG identifier of the dataset coordinate system. */
   epsg:number
+  /** Bounds of the registered dataset. */
   bounds:number[]
 }
 
 /** Host registration and finite preparation budgets. */
 export interface Config {
+  /** Authorized root for Session files. */
   workspaceRoot:string
+  /** Dataset registrations available to this deployment. */
   datasets:Dataset[]
+  /** GDAL version required by the deployment. */
   gdalVersion:string
+  /** Python executable for the configured worker. */
   python:string
+  /** Bubblewrap executable used for process isolation. */
   bubblewrap:string
+  /** Maximum source bytes allowed by the deployment. */
   maxSourceBytes:number
+  /** Maximum output bytes allowed by the deployment. */
   maxOutputBytes:number
+  /** Maximum rows allowed by the deployment. */
   maxRows:number
+  /** Maximum objects allowed by the deployment. */
   maxObjects:number
+  /** Maximum segments allowed by the deployment. */
   maxSegments:number
+  /** Execution deadline in milliseconds. */
   timeoutMs:number
 }
 
@@ -64,10 +83,10 @@ export async function apply(ctx:Context,config:Config):Promise<void> {
     parameters:prepareArgs,
     output:{
       schema:prepareResult,
-      render:(_args,value)=>[{type:'text',text:JSON.stringify({
+      render:(_args,value)=>[{ type:'text',text:JSON.stringify({
         status:value.status,output_dir:value.output_dir,summary:value.summary,manifest:value.output_dir+'/manifest.json',
         scientific_status:value.scientific_status,
-      })}],
+      }) }],
     },
     execute:(args,exec)=>runner.execute(args,exec),
   })

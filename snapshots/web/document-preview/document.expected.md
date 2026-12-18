@@ -80,16 +80,9 @@
 - Prefix retained: true
 - Tail: const tail = "CODE_TAIL";
 
-## Office unavailable
-
-- DOC, DOCX, PPT, PPTX viewer menus: 0 | 0 | 0 | 0
-- Guidance: Read failed: Office previews are unavailable. Enable the document preview service on the computer running DeepSeek Harness.
-- Binary text shown: false
-- Plain-text option and viewer picker: hidden
-
 ## Browser Excel preview
 
-- Opens without the Office conversion service
+- Opens in the browser
 - Sheets: 季度预算 | 公式与格式; hidden worksheet omitted
 - Formula workbooks use a compact warning beside fx; notice rows absent
 - Unsupported XLSX content: This preview does not support charts, conditional formatting in this workbook. Open it in a system application for the full experience.

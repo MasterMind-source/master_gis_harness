@@ -3,29 +3,41 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/gis/plugin-catalog/README.md
 /:
-  en: b6552af627e0cf2d
-  zh: 0d2baa7f4427e90d
+  en: 370ba5fb4f0699e9
+  zh: 44ebef38025f210c
 /deepseek-ai-dsh-gis-plugin-catalog:
-  en: 223e2e679812cab9
-  zh: b57c3a8ac171b0e9
+  en: 8112daa28aaf9225
+  zh: 3abecede917f2e98
+/deepseek-ai-dsh-gis-plugin-catalog/summary:
+  en: 79c666eefabf51ee
+  zh: 0c0fc5f0ee860541
+/deepseek-ai-dsh-gis-plugin-catalog/table-of-contents:
+  en: 57f8b58135756887
+  zh: 8566f07e08642671
+/deepseek-ai-dsh-gis-plugin-catalog/usage:
+  en: 01160f9258243a6b
+  zh: a388bbafd68ee302
 /deepseek-ai-dsh-gis-plugin-catalog/query:
-  en: 1de11f4ce0d849fc
-  zh: b7bfa283bef8e2f0
+  en: 2352e11278d731f8
+  zh: 73b03a0d066ded8f
+/deepseek-ai-dsh-gis-plugin-catalog/dev-note:
+  en: b75c8458928b72b9
+  zh: eaac63c14c20b932
 /deepseek-ai-dsh-gis-plugin-catalog/model-experience:
   en: 215e7ba838619b7b
-  zh: 215e7ba838619b7b
+  zh: a311da3843709f90
 /deepseek-ai-dsh-gis-plugin-catalog/model-experience/host-catalog:
   en: 04915a9dace554d4
   zh: 04915a9dace554d4
 /deepseek-ai-dsh-gis-plugin-catalog/model-experience/host-catalog/what-the-model-sees:
-  en: 8632443526392c37
+  en: 453c74610b7405aa
   zh: cbbe057e6841ff66
 /deepseek-ai-dsh-gis-plugin-catalog/model-experience/host-catalog/token-effect:
-  en: f43a20e53842726b
+  en: b27249798560c698
   zh: e697758db38a03c5
 /deepseek-ai-dsh-gis-plugin-catalog/model-experience/host-catalog/kv-cache-effect:
-  en: 4f0eadf94828e66e
-  zh: 97d3eb3e79199354
+  en: c667b8ac7bc1a5d0
+  zh: 9ab358160cac8d5e
 /deepseek-ai-dsh-gis-plugin-catalog/known-limitations-and-deferred-work:
-  en: e537ef568a11a32a
-  zh: bc639b4960efd687
+  en: c10c98f2114a8c6b
+  zh: 1e1057f95e3a49dc

@@ -1637,56 +1637,6 @@
       "source": "packages/workflow/workflow/src/runtime-types.ts"
     },
     {
-      "doc": "docs/subsystems/lsp.md",
-      "symbol": "LspOperation",
-      "source": "packages/lsp/lsp/src/types.ts"
-    },
-    {
-      "doc": "docs/subsystems/lsp.md",
-      "symbol": "LspPosition",
-      "source": "packages/lsp/lsp/src/types.ts"
-    },
-    {
-      "doc": "docs/subsystems/lsp.md",
-      "symbol": "LspRange",
-      "source": "packages/lsp/lsp/src/types.ts"
-    },
-    {
-      "doc": "docs/subsystems/lsp.md",
-      "symbol": "LspQueryRequest",
-      "source": "packages/lsp/lsp/src/types.ts"
-    },
-    {
-      "doc": "docs/subsystems/lsp.md",
-      "symbol": "LspProviderQuery",
-      "source": "packages/lsp/lsp/src/types.ts"
-    },
-    {
-      "doc": "docs/subsystems/lsp.md",
-      "symbol": "LspLocation",
-      "source": "packages/lsp/lsp/src/types.ts"
-    },
-    {
-      "doc": "docs/subsystems/lsp.md",
-      "symbol": "LspHover",
-      "source": "packages/lsp/lsp/src/types.ts"
-    },
-    {
-      "doc": "docs/subsystems/lsp.md",
-      "symbol": "LspQueryResult",
-      "source": "packages/lsp/lsp/src/types.ts"
-    },
-    {
-      "doc": "docs/subsystems/lsp.md",
-      "symbol": "LspProvider",
-      "source": "packages/lsp/lsp/src/types.ts"
-    },
-    {
-      "doc": "docs/subsystems/lsp.md",
-      "symbol": "LspService",
-      "source": "packages/lsp/lsp/src/types.ts"
-    },
-    {
       "doc": "docs/subsystems/persistence.md",
       "symbol": "SessionPersistenceRevision",
       "source": "packages/session/session-persistence/src/revision.ts"
@@ -2320,22 +2270,6 @@
       "doc": "docs/subsystems/ptc-runtime.md",
       "symbol": "PtcRunSandbox",
       "source": "packages/ptc-runtime/ptc-runtime/src/types.ts"
-    },
-    {
-      "doc": "docs/subsystems/ssh.md",
-      "symbol": "HelperLaunch",
-      "source": "packages/ssh/ssh/src/index.ts"
-    },
-    {
-      "doc": "docs/subsystems/ssh.md",
-      "symbol": "Config",
-      "source": "packages/ssh/ssh/src/index.ts"
-    },
-    {
-      "doc": "docs/subsystems/ssh.md",
-      "symbol": "SshConnection",
-      "source": "packages/ssh/ssh/src/index.ts",
-      "projection": "public-api"
     },
     {
       "doc": "docs/subsystems/mcp.md",

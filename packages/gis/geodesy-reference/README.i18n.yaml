@@ -1,0 +1,43 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/gis/geodesy-reference/README.md
+/:
+  en: 47754ac19705e014
+  zh: 516268fcc0718685
+/noaa-geoid18-reference-heights:
+  en: 06f9eca0e2b716eb
+  zh: f2863456dcdabfd0
+/noaa-geoid18-reference-heights/summary:
+  en: f6432337da332e51
+  zh: 9ddbc01024851e19
+/noaa-geoid18-reference-heights/table-of-contents:
+  en: 4a5a959906267e65
+  zh: e2051821ff9ebfdd
+/noaa-geoid18-reference-heights/usage:
+  en: 88d1b5aceae894a8
+  zh: 965a2d8917eb4453
+/noaa-geoid18-reference-heights/deploy-and-invoke:
+  en: a0e25108e3f613e1
+  zh: fb0d22aa8e20574b
+/noaa-geoid18-reference-heights/dev-note:
+  en: b75c8458928b72b9
+  zh: eaac63c14c20b932
+/noaa-geoid18-reference-heights/model-experience:
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/noaa-geoid18-reference-heights/model-experience/geoid18-height-evaluation:
+  en: d2fb34f7b70688b5
+  zh: d2fb34f7b70688b5
+/noaa-geoid18-reference-heights/model-experience/geoid18-height-evaluation/what-the-model-sees:
+  en: b6baea1aa1c8ef09
+  zh: c6f128c7d7084301
+/noaa-geoid18-reference-heights/model-experience/geoid18-height-evaluation/token-effect:
+  en: f57792cee8af2543
+  zh: 53568fea9b0dc41d
+/noaa-geoid18-reference-heights/model-experience/geoid18-height-evaluation/kv-cache-effect:
+  en: 4e1a5980594e69f2
+  zh: 1de54dfef0c93f4c
+/noaa-geoid18-reference-heights/known-limitations-and-deferred-work:
+  en: 61c29f549d435bd7
+  zh: 3f78a64e54ed3254

@@ -1,0 +1,49 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/gis/agent-planning/README.md
+/:
+  en: a7acc229336c9b78
+  zh: 697859630f4269d2
+/deepseek-ai-dsh-gis-agent-planning:
+  en: 8d0134d260197e4f
+  zh: eb06406a1b071556
+/deepseek-ai-dsh-gis-agent-planning/summary:
+  en: c6f081386f84f45d
+  zh: 664a97206c162cd6
+/deepseek-ai-dsh-gis-agent-planning/table-of-contents:
+  en: 1e77cca89f13685b
+  zh: e997304fd2be6ace
+/deepseek-ai-dsh-gis-agent-planning/usage:
+  en: 8357c50b7b258a45
+  zh: 8e3bcf9ae9deddf3
+/deepseek-ai-dsh-gis-agent-planning/prepare-a-plan:
+  en: 8cc3d95995e618c8
+  zh: c2ab50fd60aaf21b
+/deepseek-ai-dsh-gis-agent-planning/compare-revisions:
+  en: e95208c32e903313
+  zh: 035255c0a95a72ba
+/deepseek-ai-dsh-gis-agent-planning/observe-and-correct-execution:
+  en: 991948f29f16e9bf
+  zh: 1b572f8f5fb55a1a
+/deepseek-ai-dsh-gis-agent-planning/dev-note:
+  en: b75c8458928b72b9
+  zh: eaac63c14c20b932
+/deepseek-ai-dsh-gis-agent-planning/model-experience:
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/deepseek-ai-dsh-gis-agent-planning/model-experience/host-planning:
+  en: 931f1f32e6fa1fd8
+  zh: 931f1f32e6fa1fd8
+/deepseek-ai-dsh-gis-agent-planning/model-experience/host-planning/what-the-model-sees:
+  en: 8aab1b78b459ed32
+  zh: 528a09b3d4dd567e
+/deepseek-ai-dsh-gis-agent-planning/model-experience/host-planning/token-effect:
+  en: 583a01ab3af7100e
+  zh: 92db8b7aad67dee6
+/deepseek-ai-dsh-gis-agent-planning/model-experience/host-planning/kv-cache-effect:
+  en: 709ce8efe2f67c9e
+  zh: f1b914421bea4bdd
+/deepseek-ai-dsh-gis-agent-planning/known-limitations-and-deferred-work:
+  en: 7fe95c38bee236f4
+  zh: 69ca52048df851e1

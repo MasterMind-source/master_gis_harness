@@ -23,7 +23,6 @@ import * as vm from '../../src/node/builtin_modules/mock/vm.ts'
 import * as repl from '../../src/node/builtin_modules/mock/repl.ts'
 import * as workerThreads from '../../src/node/builtin_modules/mock/worker_threads.ts'
 import * as nodePty from '../../src/node/external_packages/node-pty.ts'
-import * as libreofficeKit from '../../src/node/external_packages/libreoffice-kit.ts'
 import * as execa from '../../src/node/external_packages/execa.ts'
 import * as got from '../../src/node/external_packages/got.ts'
 import * as piAi from '../../src/node/external_packages/pi-ai.ts'
@@ -157,14 +156,6 @@ describe('replaced external packages', () => {
       code: PLATFORM_UNAVAILABLE,
       message: 'web-preview: @earendil-works/pi-coding-agent.createAgentSessionServices is not available in the worker host',
     }))
-  })
-
-  it('reports Office conversion as unavailable without creating a Node worker', async () => {
-    quiet()
-    await expect(libreofficeKit.createConverter()).rejects.toMatchObject({
-      code: 'unavailable',
-      message: 'web-preview: @deepseek-ai/libreoffice-kit.createConverter is not available in the worker host',
-    })
   })
 
   it('lists the packages the loader serves from the bundle', () => {

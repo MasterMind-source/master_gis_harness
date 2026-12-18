@@ -1,13 +1,13 @@
 ---
 description: "通过 GDAL 转换有界矢量和栅格数据，导入 Shapefile 和多光谱 ENVI 影像，原子发布成果。"
-kind: "package-reference"
+kind: package-reference
 ---
 
 # @deepseek-ai/dsh-gis-io-convert
 
 [English](README.md) | 中文
 
-## 摘要
+## 概述
 
 使用六个固定 GDAL profile 转换受支持的矢量和栅格数据集。完整读回检查通过后才排他发布新目录与收据。不支持或无法保真的内容将被拒绝。运行时清单与公开数据测试支撑开发审查；生产分发与科学有效性仍未验证。
 
@@ -16,11 +16,9 @@ kind: "package-reference"
 - [使用本包](#use-this-package)
 - [理解实现](#understand-the-implementation)
 - [进一步阅读](#further-exploration)
-- [Model Experience](#model-experience)
+- [开发备注](#dev-note)
+- [模型体验](#model-experience)
 - [已知限制与后续工作](#known-limitations-and-deferred-work)
-- [开发说明](#dev-note)
-
------
 
 <a id="use-this-package"></a>
 ## 使用本包
@@ -92,6 +90,7 @@ Shapefile 导入要求 `layer` 与 ASCII 文件主名完全一致，CRS 必须�
 
 -----
 
+
 <a id="understand-the-implementation"></a>
 ## 理解实现
 
@@ -117,6 +116,7 @@ Shapefile 导入要求 `layer` 与 ASCII 文件主名完全一致，CRS 必须�
 
 -----
 
+
 <a id="further-exploration"></a>
 ## 进一步阅读
 
@@ -127,8 +127,19 @@ Shapefile 导入要求 `layer` 与 ASCII 文件主名完全一致，CRS 必须�
 
 -----
 
+
+<a id="dev-note"></a>
+## 开发备注
+
+<details>
+<summary>维护者工作上下文 — 点击展开</summary>
+
+隔离验证器将真实原生 peer 装配到指定私有宿主，执行本包的生产 tsdown 配置，保留独立的 `lib/types` 声明，再使用原始包清单打包。验证器检查声明的 `lib/index.js` 载荷和字节相同的 Python 模块，然后通过解包入口与真实原生服务调用四个严格转换配置。将 `GIS_TEST_SCENES` 指向干净样本目录，`GIS_TEST_READBACK` 指向单独的空目录，可执行两种导入并保留输出供[独立核验](tests/readback.py)。用 `--offline-modules` 复用预装外部依赖。验证 schema 助手不进入包载荷。`--production-tooling /absolute/private/tooling` 可复用私有 tsdown 0.22.2 安装；否则验证器在私有宿主安装该版本。验证器记录依赖版本、载荷哈希和每条构建/测试命令。Python 测试与宿主验证器使用同一批准的 GDAL 解释器。生成产物、运行时清单、依赖安装与缓存留在源树外。此源码包不启动应用。
+
+</details>
+
 <a id="model-experience"></a>
-## Model Experience
+## 模型体验
 
 ### 固定 profile 批次转换
 
@@ -144,9 +155,9 @@ Schema 增加固定工具定义 token。收据大小随项数、字段和波段�
 
 挂载组合的工具定义保持稳定。每份不同收据改变后续转录 token。未实现 KV-cache 优化。
 
+<a id="known-limitations-and-deferred-work"></a>
 ## 已知限制与后续工作
 
-<a id="known-limitations-and-deferred-work"></a>
 
 当前开发候选具有以下限制。
 
@@ -158,13 +169,3 @@ Schema 增加固定工具定义 token。收据大小随项数、字段和波段�
 - 运行时分发/许可批准未闭合；本包没有生产就绪的运行时 bundle。
 - 原生 C 覆盖真实注册/调用/卸载，使用真实 Session 和执行载体，不是 LLM 对话回放或公共 profile 启动。
 - 共享根 manifest、锁文件、配置目录和全库快照/gate 不属本包候选修改域；Main 负责集成与验收。
-
-<a id="dev-note"></a>
-### 开发说明
-
-<details>
-<summary>维护者工作上下文 — 点击展开</summary>
-
-隔离验证器将真实原生 peer 装配到指定私有宿主，执行本包的生产 tsdown 配置，保留独立的 `lib/types` 声明，再使用原始包清单打包。验证器检查声明的 `lib/index.js` 载荷和字节相同的 Python 模块，然后通过解包入口与真实原生服务调用四个严格转换配置。将 `GIS_TEST_SCENES` 指向干净样本目录，`GIS_TEST_READBACK` 指向单独的空目录，可执行两种导入并保留输出供[独立核验](tests/readback.py)。用 `--offline-modules` 复用预装外部依赖。验证 schema 助手不进入包载荷。`--production-tooling /absolute/private/tooling` 可复用私有 tsdown 0.22.2 安装；否则验证器在私有宿主安装该版本。验证器记录依赖版本、载荷哈希和每条构建/测试命令。Python 测试与宿主验证器使用同一批准的 GDAL 解释器。生成产物、运行时清单、依赖安装与缓存留在源树外。此源码包不启动应用。
-
-</details>

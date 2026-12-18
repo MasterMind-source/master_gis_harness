@@ -160,13 +160,13 @@ export function parseReceipt(value: unknown, expected?: ReceiptExpectation): Rec
             || (band.nodata !== null && !Number.isFinite(band.nodata)))) fail()
         }
         if (a.width !== b.width || a.height !== b.height || !equal(a.transform, b.transform) || a.bands.length !== b.bands.length) fail()
-        a.bands.forEach((band, i) => {
+        for (const [i, band] of a.bands.entries()) {
           const out = b.bands[i]
           if (!out) return fail()
           const { colorInterpretation: ac, ...av } = band, { colorInterpretation: bc, ...bv } = out
           if (!equal(av, bv)) fail()
           if (ac !== bc) normalized = true
-        })
+        }
       }
     }
     const allowed = ['container', 'driver', 'physical_layout', ...(normalized ? ['grayscale_interpretation_normalization'] : [])]

@@ -10,30 +10,51 @@ import { OgcRunner } from './runner.ts'
 
 /** One-use authorization bound to a Session and an exact raster request. */
 export interface Approval {
+  /** Reference used to select the approval. */
   ref: string
+  /** Session authorized for this operation. */
   sessionId: string
+  /** Geographic extent covered by the approval. */
   bbox: number[]
+  /** Directory approved for published results. */
   outputDir: string
+  /** Time after which this approval is invalid. */
   expiresAt: string
 }
 
 /** Operator-approved server identity, source dataset, and permitted requests. */
 export interface Config {
+  /** Authorized root for Session files. */
   workspaceRoot: string
+  /** Reference to the approved service endpoint. */
   endpointRef: string
+  /** Approved origin for service requests. */
   origin: string
+  /** Ca path specified by the data provider. */
   caPath: string
+  /** Expected SHA-256 digest of the ca. */
   caSha256: string
+  /** Expected SHA-256 digest of the conformance. */
   conformanceSha256: string
+  /** Expected SHA-256 digest of the openapi. */
   openapiSha256: string
+  /** Expected SHA-256 digest of the description. */
   descriptionSha256: string
+  /** Expected revision of the schema. */
   schemaRevision: string
+  /** Identifier of the approved asset. */
   assetRef: string
+  /** Expected revision of the source. */
   sourceRevision: string
+  /** Path to the approved source file. */
   sourcePath: string
+  /** Expected SHA-256 digest of the source. */
   sourceSha256: string
+  /** Root directory for operator approvals. */
   approvalRoot: string
+  /** Operator approvals for the requested resources. */
   approvals: Approval[]
+  /** Execution deadline in milliseconds. */
   timeoutMs: number
 }
 
@@ -56,7 +77,7 @@ export const Config: z<Config> = z.object({
 
 /** @param ctx - native DSH services. @param config - approved endpoint, data and calls. */
 export async function apply(ctx: Context, config: Config) {
-  const runner = new OgcRunner(ctx, { ...config })
+  const runner = new OgcRunner(ctx, Object.assign({}, config))
   await runner.preflight()
   ctx.effect(() => {
     const unregister = ctx.tools.register(defineTool({

@@ -58,7 +58,7 @@ async function fixture(test: TestContext) {
     await writeFile(patch, JSON.stringify([
       { id: 'session-title-llm', disabled: true },
       { insert: [{ id: 'tool-parity-observer', name: observer,
-        config: { output, cwd, ...(side === 'desktop' ? { preset: mode } : {}) } }] },
+        config: { output, cwd, desktop: side === 'desktop' } }] },
       ...mutations,
     ]))
     const before = requests.length
@@ -82,7 +82,7 @@ async function fixture(test: TestContext) {
     } else {
       const child = execa(process.execPath, [join(repo, 'apps/cli/lib/bin.js'), '--profile', 'web',
         '--patch', patch, '--host', '127.0.0.1', '--port', '0', '--no-open'], {
-        cwd, env: { ...env, DSH_HOME: join(cwd, 'home') }, extendEnv: false,
+        cwd, env: { ...env, GIS_WORKSPACE_ROOT: cwd, GIS_SKILLS_ROOT: join(repo, 'skills'), DSH_HOME: join(cwd, 'home') }, extendEnv: false,
         ipc: true, stdin: 'ignore', reject: false, cancelSignal: test.signal, forceKillAfterDelay: 10_000,
       })
       let stdout = ''
@@ -121,7 +121,7 @@ async function fixture(test: TestContext) {
     }
     expect(requests.length).toBeGreaterThan(before)
     const presented = requests[before]!.tools.map(tool => tool.name).sort()
-    if (mode === 'ptc') expect(presented).toEqual(['run_code'])
+    if (side === 'sdk' && mode === 'ptc') expect(presented).toEqual(['run_code'])
     else expect(presented).toEqual(inventory.names)
     return inventory
   }
@@ -137,15 +137,15 @@ it.for(['standard', 'ptc'] as const)('compares the shipped %s tool sets and perm
   const optOut = await collect('sdk', mode, [{ id: 'tool-plugin-manager', disabled: true }])
   expect(optOut.names).not.toContain('plugin_manager')
   expect(() => { assertToolParity(mode, optOut.names, desktop.names) }).toThrow(
-    mode === 'ptc' ? 'Stale exceptions: sdk:plugin_manager' : 'Missing from SDK: plugin_manager')
+    'Stale exceptions: sdk:plugin_manager')
 })
 
-it.for(['standard', 'ptc'] as const)('detects missing shared tools in %s', async (mode, test) => {
+it.for(['standard', 'ptc'] as const)('detects missing SDK tools in %s', async (mode, test) => {
   const collect = await fixture(test)
   const desktop = await collect('desktop', mode)
   for (const [id, tool] of [['present', 'present'], ['tool-ask-user', 'ask_user_question'], ['tool-schedule', 'schedule_create']]) {
     const missing = await collect('sdk', mode, [{ id, disabled: true }])
-    expect(() => { assertToolParity(mode, missing.names, desktop.names) }).toThrow(new RegExp(`Missing from SDK:.*${tool}`))
+    expect(() => { assertToolParity(mode, missing.names, desktop.names) }).toThrow(new RegExp(`Stale exceptions:.*sdk:${tool}`))
   }
 })
 

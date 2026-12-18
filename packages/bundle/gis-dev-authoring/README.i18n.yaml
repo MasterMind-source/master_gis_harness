@@ -2,6 +2,39 @@
 # section, a hash of its English and Chinese blocks outside code blocks and generated regions.
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/bundle/gis-dev-authoring/README.md
+/:
+  en: 7d6107565864a65f
+  zh: fcec60f35e2f7ccf
 /gis-developer-authoring:
-  en: 4a91f5a97134e834
-  zh: 6f670d7bc2e81ee9
+  en: 8d73b0b81286bc5c
+  zh: d893388b250c83ce
+/gis-developer-authoring/summary:
+  en: 18234c3f379b8bf9
+  zh: 24ef509051773ca2
+/gis-developer-authoring/table-of-contents:
+  en: 77e9635c36fedf25
+  zh: 41f6c2abc7f30bf7
+/gis-developer-authoring/usage:
+  en: 52cec8e9479efc6f
+  zh: c97f196594de9ab0
+/gis-developer-authoring/dev-note:
+  en: b75c8458928b72b9
+  zh: eaac63c14c20b932
+/gis-developer-authoring/model-experience:
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/gis-developer-authoring/model-experience/session-context:
+  en: b25f1b45c3311735
+  zh: 402a86ccfb308b77
+/gis-developer-authoring/model-experience/session-context/what-the-model-sees:
+  en: 83e53b2c3c677c03
+  zh: 06b78dd00a3e9545
+/gis-developer-authoring/model-experience/session-context/token-effect:
+  en: 87dce41a1bd59e35
+  zh: 08dbe686bd7c12e0
+/gis-developer-authoring/model-experience/session-context/kv-cache-effect:
+  en: 97ed6374d70eee16
+  zh: 94d4511c2dde6a17
+/gis-developer-authoring/known-limitations-and-deferred-work:
+  en: 79ee3100ad5d4796
+  zh: a4e4c512dc155b0b

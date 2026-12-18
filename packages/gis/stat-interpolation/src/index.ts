@@ -10,15 +10,25 @@ import { outputSpec, parameters } from './schema.ts'
 import { InterpolationRunner } from './runner.ts'
 export const name = 'dsh-gis-stat-interpolation'
 export const inject = ['tools','subprocess','workspaceFiles','sandboxPolicy']
+/** Host deployment settings for this plugin. */
 export interface Config {
+  /** Python executable for the configured worker. */
   python: string
+  /** Filesystem roots approved for local access. */
   trustedRoots: string[]
+  /** Maximum file bytes allowed by the deployment. */
   maxFileBytes: number
+  /** Maximum samples allowed by the deployment. */
   maxSamples: number
+  /** Maximum cells allowed by the deployment. */
   maxCells: number
+  /** Maximum hull checks allowed by the deployment. */
   maxHullChecks: number
+  /** Maximum output bytes allowed by the deployment. */
   maxOutputBytes: number
+  /** Memory budget in bytes. */
   memoryBytes: number
+  /** Execution deadline in milliseconds. */
   timeoutMs: number
 }
 export const Config: z<Config> = z.object({ python: z.string().required(), trustedRoots: z.array(z.string()).required(),

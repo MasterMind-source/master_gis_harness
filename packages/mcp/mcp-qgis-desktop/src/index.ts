@@ -11,9 +11,23 @@ export { ExclusiveRoutes, type RouteKey, type RouteProvider } from './routes.ts'
 /** Pins and model-facing descriptions keyed by raw MCP tool name. */
 export interface ConnectorPolicy {
   /** Every entry must appear in a validated inventory. */
-  tools: Readonly<Record<string, { schemaSha256: string; description: string }>>
+  tools: Readonly<Record<string, {
+    /** Expected SHA-256 digest of the tool schema. */
+    schemaSha256: string
+    /** Description exposed for this tool. */
+    description: string }>>
   /** Literal server instructions require explicit permission and an exact digest. */
-  instructions: { allowSystemPrompt: true; maxBytes: number; pinnedInstructionsSha256: string } | { allowSystemPrompt: false }
+  instructions: {
+    /** Allow the pinned instructions in the system prompt. */
+    allowSystemPrompt: true
+    /** Maximum bytes allowed by the deployment. */
+    maxBytes: number
+    /** Expected SHA-256 digest of the pinned instructions. */
+    pinnedInstructionsSha256: string
+  } | {
+    /** Keep connector instructions out of the system prompt. */
+    allowSystemPrompt: false
+  }
   /** Exact resource URIs that may be listed or read. */
   resources: readonly string[]
 }
@@ -107,7 +121,7 @@ export async function apply(ctx: Context, config: ConnectorConfig): Promise<void
     const dispatch = () => config.execute(name, args, execution, call)
     if (!revisions) return dispatch()
     const policy = ctx.get('gisRoutePolicy')
-    const sessionId = execution.agent?.session?.id
+    const sessionId = execution.agent?.session.id
     const revision = revisions.get(name)
     if (!policy || sessionId === undefined || revision === undefined) throw new Error('GIS execution route denied')
     return policy.execute(sessionId, execution.name, revision, args, execution.callId, dispatch)

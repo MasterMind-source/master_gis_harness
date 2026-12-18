@@ -3,14 +3,17 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/gis/stat-regression/README.md
 /:
-  en: d209563de5a485f5
-  zh: 056d5dc8e87ff969
+  en: 039d69a5621d3e93
+  zh: 3be89bc3916da3c2
 /deepseek-ai-dsh-gis-stat-regression:
   en: 6f21d3f616cae5d7
   zh: 108458cd803abc2c
 /deepseek-ai-dsh-gis-stat-regression/summary:
   en: 1c6edd5d65fceb5b
-  zh: 2ce70599ae978ff9
+  zh: 5269cceac9d4ae4a
+/deepseek-ai-dsh-gis-stat-regression/table-of-contents:
+  en: 424ff1aef0bd7219
+  zh: d2aa26f647ee1992
 /deepseek-ai-dsh-gis-stat-regression/deployment-and-contract:
   en: ad9d6b820c3ba24a
   zh: 43eec8dbe755c9a5
@@ -19,7 +22,10 @@
   zh: 2ecbaa758913bc7f
 /deepseek-ai-dsh-gis-stat-regression/deployment-and-contract/prepare-and-validate-chl-a:
   en: e951e82aa7e771f3
-  zh: f0d8c070b4c61b1a
+  zh: 9cde158ad13ffd09
+/deepseek-ai-dsh-gis-stat-regression/dev-note:
+  en: b75c8458928b72b9
+  zh: eaac63c14c20b932
 /deepseek-ai-dsh-gis-stat-regression/model-experience:
   en: 215e7ba838619b7b
   zh: a311da3843709f90
@@ -34,7 +40,7 @@
   zh: 52030b29180a10bd
 /deepseek-ai-dsh-gis-stat-regression/model-experience/sample-preparation-ols-fit-and-validation/kv-cache-effect:
   en: fdea2afab1e8b5bd
-  zh: b5c2ef7c4d28f5c9
+  zh: 9783d90574eeb3a0
 /deepseek-ai-dsh-gis-stat-regression/known-limitations-and-deferred-work:
   en: 4de32960f0befb67
   zh: 88fed3f124a86d02

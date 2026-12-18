@@ -1,0 +1,40 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/gis/rs-app-soil/README.md
+/:
+  en: 2959870ee26babc3
+  zh: 4a6379c616208410
+/deepseek-ai-dsh-gis-rs-app-soil:
+  en: e34a5045362fb4d4
+  zh: bbd4051b4b625bb3
+/deepseek-ai-dsh-gis-rs-app-soil/summary:
+  en: 9da755bf229b553d
+  zh: 14a558f300562137
+/deepseek-ai-dsh-gis-rs-app-soil/table-of-contents:
+  en: 77e9635c36fedf25
+  zh: 41f6c2abc7f30bf7
+/deepseek-ai-dsh-gis-rs-app-soil/usage:
+  en: 71bc5aa293b8bf54
+  zh: 07a56de12443856d
+/deepseek-ai-dsh-gis-rs-app-soil/dev-note:
+  en: b75c8458928b72b9
+  zh: eaac63c14c20b932
+/deepseek-ai-dsh-gis-rs-app-soil/model-experience:
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/deepseek-ai-dsh-gis-rs-app-soil/model-experience/depth-weighted-soil-organic-carbon:
+  en: 611bcc834f7fd569
+  zh: 611bcc834f7fd569
+/deepseek-ai-dsh-gis-rs-app-soil/model-experience/depth-weighted-soil-organic-carbon/what-the-model-sees:
+  en: 91f5cafc21151219
+  zh: 68ce921b558f5dc2
+/deepseek-ai-dsh-gis-rs-app-soil/model-experience/depth-weighted-soil-organic-carbon/token-effect:
+  en: eda1b1079290ed40
+  zh: a5127d0da2bb536a
+/deepseek-ai-dsh-gis-rs-app-soil/model-experience/depth-weighted-soil-organic-carbon/kv-cache-effect:
+  en: 740bde8c0fe533ea
+  zh: ab8af9f5d8dbec70
+/deepseek-ai-dsh-gis-rs-app-soil/known-limitations-and-deferred-work:
+  en: d217ed1223bd8009
+  zh: 54ed55a48a140612

@@ -7,8 +7,8 @@ const common = {
   bbox: z.array(z.number()).length(4).optional(), dimensions: z.array(z.number().int().positive()).length(2).optional(),
   renderedFeatures: z.number().int().min(0).max(2000).optional(), vertices: z.number().int().min(0).max(40000).optional(),
 }
-const primitive = z.union([z.string().max(256), z.number().finite(), z.boolean(), z.null()])
-const point = z.array(z.number().finite()).length(2)
+const primitive = z.union([z.string().max(256), z.number(), z.boolean(), z.null()])
+const point = z.array(z.number()).length(2)
 const shape = z.object({ kind: z.enum(['point', 'line', 'polygon']), paths: z.array(z.array(point).max(40000)).max(40000) }).strict()
 const feature = z.object({ id: z.string().max(128), shapes: z.array(shape).max(40000),
   properties: z.record(z.string().max(128), primitive) }).strict()
@@ -27,8 +27,12 @@ const render = z.discriminatedUnion('format', [
     maskType: z.enum(['all-valid', 'nodata', 'alpha', 'per-dataset', 'per-band']),
   }),
 ])
-/** @param text - capped renderer stdout. @returns validated thumbnail fields. */
-export function decodeRender(text: string) {
+/**
+ * Decode the renderer response and throw on refusal or invalid output.
+ * @param text - capped renderer stdout.
+ * @returns validated thumbnail fields.
+ */
+export function decodeRender(text: string): z.infer<typeof render> {
   const raw: unknown = JSON.parse(text)
   if (typeof raw === 'object' && raw !== null && 'error' in raw && typeof raw.error === 'string') {
     throw Object.assign(new Error('Renderer refused input'), { code: raw.error })

@@ -1,11 +1,26 @@
 ---
 description: "Build auditable directed road graphs from pre-noded GeoPackages."
-kind: "package-reference"
+kind: package-bundle
 ---
 
 # @deepseek-ai/dsh-gis-network-build
 
 English | [中文](README.zh.md)
+
+## Summary
+
+Build auditable directed road graphs from pre-noded GeoPackages.
+
+## Table of Contents
+
+- [Usage](#usage)
+- [Register roads and choose costs](#register-roads-and-choose-costs)
+- [Read the versioned graph](#read-the-versioned-graph)
+- [Dev Note](#dev-note)
+- [Model Experience](#model-experience)
+- [Known Limitations and Deferred Work](#known-limitations-and-deferred-work)
+
+## Usage
 
 This optional Host plugin requires the pinned Linux x86-64 backend in [the release profile](src/backend-profile.json), including CPython 3.14, PyQGIS, GDAL, GEOS and PROJ. From the extracted package, install NetworkX into a dedicated directory with `python3.14 -m pip install --only-binary=:all: --require-hashes --target <backend-dir> -r lib/requirements.lock`. Configure its canonical absolute path as `backendRoot` outside the Session workspace. The Host uses its native local subprocess and bubblewrap with networking disabled. GIS plugin dependencies are zero.
 
@@ -25,13 +40,17 @@ Create a real `runs` directory in the writable Session workspace and supply an u
 
 The `graph_id` is the SHA-256 of the fields listed in the [graph descriptor](src/graph-contract.json). The source is represented by its GeoPackage hash. File entries contribute hashes and sizes. Canonical UTF-8 JSON uses Python 3.14 JSON number serialization, sorted object keys and compact separators. Directory paths and call receipts are excluded. Changing costs, rules, inputs, backend or file bytes may create a different identity. Node and arc IDs are scoped to their graph version.
 
+## Dev Note
+
+None.
+
 ## Model Experience
 
 ### Road graph construction
 
 #### What the model sees
 
-The tool schema, graph version, manifest reference, component summaries and limitations.
+`network.build` — The tool schema, graph version, manifest reference, component summaries and limitations.
 
 #### Token effect
 
@@ -43,4 +62,4 @@ The enabled schema joins the request's tool set. Results enter normal tool histo
 
 ## Known Limitations and Deferred Work
 
-The first release validates pre-noded lines at zero snap tolerance. Automatic noding, snapping, explicit cross-level connector arcs, static turn-table import, U-turn prohibitions and routing are deferred. The turns table is empty. Cost uses source speeds and planar distance. Scientific validation remains `UNVERIFIED`. Set `DSH_GIS_NETWORK_BACKEND_DIR` to the installed NetworkX directory to enable the keyless replay scenario. [SDK replay](../../../snapshots/sdk/gis-network-build/snapshot.yml)
+- The first release validates pre-noded lines at zero snap tolerance. Automatic noding, snapping, explicit cross-level connector arcs, static turn-table import, U-turn prohibitions and routing are deferred. The turns table is empty. Cost uses source speeds and planar distance. Scientific validation remains `UNVERIFIED`. Set `DSH_GIS_NETWORK_BACKEND_DIR` to the installed NetworkX directory to enable the keyless replay scenario. [SDK replay](../../../snapshots/sdk/gis-network-build/snapshot.yml)

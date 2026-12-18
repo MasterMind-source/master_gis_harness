@@ -1,15 +1,27 @@
+---
+description: "工作台组件 @deepseek-ai/dsh-gis-spatial-db 的部署与使用说明。"
+kind: package-bundle
+---
+
 # GIS 空间数据库
 
-## 摘要
+[English](README.md) | 中文
+
+## 概述
 
 通过一个固定的只读属性查询工具查询主机批准的本地 GeoPackage。工具返回类型化记录、来源身份及新建 JSON 成果，不接受模型提供的路径、SQL 或数据库连接。
 
 ## 目录
 
-- [部署](#部署)
-- [行为](#行为)
-- [已知限制与待办工作](#已知限制与待办工作)
+- [部署](#deployment)
+- [行为](#behavior)
+- [部署例外](#deployment-exception)
+- [交互说明](#interaction-details)
+- [开发备注](#dev-note)
+- [模型体验](#model-experience)
+- [已知限制与后续工作](#known-limitations-and-deferred-work)
 
+<a id="deployment"></a>
 ## 部署
 
 主机提供系统 Python/GDAL/OGR、bubblewrap、不可变部署目录、授权工作区根目录、数据源根目录及不超过 30 秒的超时配置。bubblewrap 无法启动隔离 Python 或 GPKG 驱动无法导入时，插件拒绝注册。仅支持 Linux。目录文件和数据集是受信任的部署输入；管理员修改目录会改变授权能力，不代表用户权限确认。
@@ -28,6 +40,7 @@
 
 目录将数据集和图层引用映射到相对 `.gpkg` 路径、SHA-256、版本、获准的 Native Session ID、整数主键和列类型白名单。目录由管理员拥有，仅服务账户可读。主机必须安装兼容的 GDAL/OGR Python bindings、SQLite、PROJ 资源及 bubblewrap。Fedora 验证使用 Python 3.14.5、GDAL 3.11.5、bubblewrap 0.11.0；动态依赖使用系统 RPM 授权且不随包再分发。Python 和 GDAL RPM 分别报告 Python-2.0.1 与 MIT 许可；包元数据并非法律审查结论。
 
+<a id="behavior"></a>
 ## 行为
 
 公开工具为 `gis_spatial_db.query`；`gis-schema-clean` 仍是唯一 `dataset.inspect` 所有者，本插件不注册 PostGIS 或任意 SQL 工具。目录批准属于主机信任，不冒充 `dataset.inspect`，也不是模型授予的权限。一个受管 worker 在隔离的用户、挂载、网络、IPC 和 PID 命名空间内运行，不绑定主机根目录。worker 只能读取 `/usr`、获准数据源快照及 backend 文件，并写入私有暂存区。平台不受支持、沙箱缺失或 GDAL 不可用时，插件在工具注册前失败。
@@ -38,18 +51,43 @@
 
 查询接受符合资源上限、未建立空间索引或使用 GDAL 3.11.5 默认 `gpkg_rtree_index` 结构的要素 GeoPackage。扩展声明、RTree 表、三个影子表和七个触发器必须与所声明几何列及整数主键对应的默认定义一致。查询不使用空间索引。其他扩展、其他虚拟表、视图，以及未声明、不完整或已修改的 RTree 对象都会在 GDAL 打开文件前被拒绝。
 
-## 已知限制与待办工作
+<a id="deployment-exception"></a>
+## 部署例外
+
+此次 Linux 验证使用外部 Fedora RPM，而非模式 B 的完整随包依赖：Python 3.14.5-1.fc43（Python-2.0.1）、gdal-libs/python3-gdal 3.11.5-1.fc43（MIT）及 bubblewrap 0.11.0-2.fc43（LGPL-2.0-or-later）。此例外需明确部署批准，不代表可移植独立发行。`pnpm pack` 会规范化压缩包中的 workspace 版本，但未发布的 DSH 依赖版本阻止离线 npm 安装；gate 将精确压缩包生产文件解压至隔离 node_modules 投影并单独报告，不作为包管理器安装验收通过。
+
+<a id="interaction-details"></a>
+## 交互说明
+
+模型只能使用一个查询工具，接收有上限的结果及收据。DSH author-schema DSL 不支持 min/max/pattern 关键字，因此参数说明记录范围，运行时边界强制验证。不增加系统提示或隐蔽模型调用；返回记录使用正常工具结果上下文。
+
+<a id="dev-note"></a>
+## 开发备注
+
+无。
+
+<a id="model-experience"></a>
+## 模型体验
+
+### 会话上下文
+
+#### 模型可见内容
+
+获准后，当前步骤可见 `gis_spatial_db.query` 的工具定义。
+
+#### 令牌影响
+
+工具定义和返回结果占用请求令牌。
+
+#### KV 缓存影响
+
+工具集合变化可能使前缀缓存失效。
+
+<a id="known-limitations-and-deferred-work"></a>
+## 已知限制与后续工作
 
 - 当前实测 Fedora GDAL 进程需要 768 MiB 虚拟地址空间上限；256 MiB `RLIMIT_AS` 会阻止 `libgdal.so.37` 映射。真实隔离预检会导入 GDAL 并验证该上限。此值高于设计提议的 256 MiB，需部署审核；预检 worker 会报告 RSS。
 - 当前仅支持 Linux/bubblewrap。SELinux 策略集成、Fedora 版本支持策略、SBOM/许可证闭包、Windows 及科学/数值适用性尚未验证。
 - 沙箱只暴露只读 `/usr`，不暴露工作区、目录文件或其他 home 目录。执行暂存区和发布成果由主机分开管理。
 - PostGIS 仍归内部 `gis-ext-postgis` provider；此处不新增远端连接。`mcp-geopackage-sql` 仍延期。科学有效性为 `UNVERIFIED`。
 - 打包内容声明 DSH workspace 依赖，依赖解析需要 DSH workspace；未验证直接从公共 registry 安装。
-
-## 模型体验
-
-模型只能使用一个查询工具，接收有上限的结果及收据。DSH author-schema DSL 不支持 min/max/pattern 关键字，因此参数说明记录范围，运行时边界强制验证。不增加系统提示或隐蔽模型调用；返回记录使用正常工具结果上下文。
-
-## 部署例外
-
-此次 Linux 验证使用外部 Fedora RPM，而非模式 B 的完整随包依赖：Python 3.14.5-1.fc43（Python-2.0.1）、gdal-libs/python3-gdal 3.11.5-1.fc43（MIT）及 bubblewrap 0.11.0-2.fc43（LGPL-2.0-or-later）。此例外需明确部署批准，不代表可移植独立发行。`pnpm pack` 会规范化压缩包中的 workspace 版本，但未发布的 DSH 依赖版本阻止离线 npm 安装；gate 将精确压缩包生产文件解压至隔离 node_modules 投影并单独报告，不作为包管理器安装验收通过。

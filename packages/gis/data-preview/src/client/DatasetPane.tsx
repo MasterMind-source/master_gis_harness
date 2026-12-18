@@ -87,7 +87,7 @@ export function DatasetPane({ sessionId, path, signal, inspect, attach, t }: Dat
     void readWithBusyRetry(() => inspect(sessionId, path, { kind: 'metadata' }, owned), owned).then((result) => {
       if (!owned.aborted) setMetadata(result)
     })
-    return () => controller.abort()
+    return () => { controller.abort() }
   }, [sessionId, path, signal, inspect, refreshNonce])
 
   return (
@@ -236,7 +236,7 @@ function DatasetWorkbench({
       }, owned),
       owned,
     ).then((result) => {
-      if (owned.aborted) return
+      if (isAborted(owned)) return
       setViewportLoading(false)
       if (!result.ok) {
         if (result.code === 'STALE' || result.code === 'CANCELLED') return
@@ -246,7 +246,7 @@ function DatasetWorkbench({
       }
       if (result.value.kind === 'vector-viewport') setViewport(result.value)
     })
-    return () => controller.abort()
+    return () => { controller.abort() }
   }, [isVector, sessionId, path, metadata.revision, layer, windowBounds, signal, inspect, refresh])
 
   // 2. Decoupled Vector Attributes request (independent lane from viewport!)
@@ -268,7 +268,7 @@ function DatasetWorkbench({
       }, owned),
       owned,
     ).then((result) => {
-      if (owned.aborted) return
+      if (isAborted(owned)) return
       setAttributesLoading(false)
       if (!result.ok) {
         if (result.code === 'STALE' || result.code === 'CANCELLED') return
@@ -278,7 +278,7 @@ function DatasetWorkbench({
       }
       if (result.value.kind === 'vector-attributes') setAttributes(result.value)
     })
-    return () => controller.abort()
+    return () => { controller.abort() }
   }, [isVector, sessionId, path, metadata.revision, layer, offset, signal, inspect, refresh])
 
   // 3. Enhanced Raster request (window, bands, stretch, NoData mask)
@@ -304,7 +304,7 @@ function DatasetWorkbench({
       requestId,
     }
     void readWithBusyRetry(() => inspect(sessionId, path, request, owned), owned).then((result) => {
-      if (owned.aborted) return
+      if (isAborted(owned)) return
       setRasterLoading(false)
       if (!result.ok) {
         if (result.code === 'STALE' || result.code === 'CANCELLED') return
@@ -314,7 +314,7 @@ function DatasetWorkbench({
       }
       if (result.value.kind === 'raster') setRaster(result.value)
     })
-    return () => controller.abort()
+    return () => { controller.abort() }
   }, [
     isRaster, sessionId, path, metadata.revision, bands, windowBounds,
     stretchMode, stretchLow, stretchHigh, noDataMask, signal, inspect, refresh,
@@ -342,7 +342,7 @@ function DatasetWorkbench({
       }, owned),
       owned,
     )
-    if (owned.aborted) return
+    if (isAborted(owned)) return
     if (!result.ok) {
       if (result.code !== 'STALE' && result.code !== 'CANCELLED') {
         setFidNotice(`${errorMessage(result.code, t)} (${result.code})`)
@@ -374,7 +374,7 @@ function DatasetWorkbench({
     const owned = AbortSignal.any([controller.signal, signal])
     try {
       const metaRes = await readWithBusyRetry(() => inspect(sessionId, targetPath, { kind: 'metadata' }, owned), owned)
-      if (owned.aborted) return
+      if (isAborted(owned)) return
       if (!metaRes.ok || metaRes.value.kind !== 'metadata') {
         setOverlayError(metaRes.ok ? 'READ_FAILED' : metaRes.code)
         return
@@ -395,7 +395,7 @@ function DatasetWorkbench({
           targetCrs: primaryCrs,
           requestId: nextReqId(reqSeq, 'ovp'),
         }, owned), owned)
-        if (owned.aborted) return
+        if (isAborted(owned)) return
         if (!vpRes.ok || vpRes.value.kind !== 'vector-viewport') {
           setOverlayError(vpRes.ok ? 'READ_FAILED' : vpRes.code)
           return
@@ -436,7 +436,7 @@ function DatasetWorkbench({
           noDataMask,
           requestId: nextReqId(reqSeq, 'orst'),
         }, owned), owned)
-        if (owned.aborted) return
+        if (isAborted(owned)) return
         if (!rstRes.ok || rstRes.value.kind !== 'raster') {
           setOverlayError(rstRes.ok ? 'READ_FAILED' : rstRes.code)
           return
@@ -589,9 +589,9 @@ function DatasetWorkbench({
             <div className={css.notice} data-testid="gis-view-restored">{t('viewRestored')}</div>
           )}
 
-          <details className={css.provenanceDetails} data-testid="gis-provenance-drawer">
-            <summary className={css.provenanceSummary}>{t('provenanceDrawer')}</summary>
-            <dl className={css.provenanceGrid}>
+          <details className={css.evidenceDetails} data-testid="gis-provenance-drawer">
+            <summary className={css.evidenceSummary}>{t('evidenceDrawer')}</summary>
+            <dl className={css.evidenceGrid}>
               <div><dt>{t('session')}</dt><dd>{metadata.source.sessionId}</dd></div>
               <div><dt>{t('call')}</dt><dd>{metadata.source.callId ?? t('unknown')}</dd></div>
               <div><dt>{t('qc')}</dt><dd>{metadata.source.qc ?? t('unknown')}</dd></div>
@@ -646,7 +646,7 @@ function DatasetWorkbench({
                       type="button"
                       data-testid={`gis-compare-mode-${mode}`}
                       className={`${css.btn} ${compareMode === mode ? css.btnActive : ''}`}
-                      onClick={() => setCompareMode(mode)}
+                      onClick={() => { setCompareMode(mode) }}
                     >
                       {mode === 'overlay' ? t('modeOverlay') : mode === 'swipe' ? t('modeSwipe') : t('modeSideBySide')}
                     </button>
@@ -681,8 +681,8 @@ function DatasetWorkbench({
                 setHighlightedFeature(feature)
                 setHighlightedBounds(null)
               }}
-              onLoadWindow={next => setWindowBounds(next)}
-              onResetExtent={() => setWindowBounds(null)}
+              onLoadWindow={(next) => { setWindowBounds(next) }}
+              onResetExtent={() => { setWindowBounds(null) }}
               t={t}
             />
 
@@ -695,7 +695,7 @@ function DatasetWorkbench({
                   style={{ flex: '1 1 200px' }}
                   placeholder={t('addOverlayPlaceholder')}
                   value={overlayInput}
-                  onChange={e => setOverlayInput(e.target.value)}
+                  onChange={(e) => { setOverlayInput(e.target.value) }}
                   onKeyDown={(e) => { if (e.key === 'Enter') void addOverlay() }}
                 />
                 <button
@@ -719,7 +719,7 @@ function DatasetWorkbench({
                     type="checkbox"
                     data-testid="gis-map-layer-toggle"
                     checked={spec.visible}
-                    onChange={e => updateLayerProp(spec.id, { visible: e.target.checked })}
+                    onChange={(e) => { updateLayerProp(spec.id, { visible: e.target.checked }) }}
                   />
                   <span className={css.swatch} style={{ background: paletteSwatch(spec.palette) }} />
                   <span className={css.layerName}>{spec.label}</span>
@@ -733,7 +733,7 @@ function DatasetWorkbench({
                       value={spec.opacity}
                       data-testid={`gis-layer-opacity-${idx}`}
                       style={{ width: 64 }}
-                      onChange={e => updateLayerProp(spec.id, { opacity: Number(e.target.value) })}
+                      onChange={(e) => { updateLayerProp(spec.id, { opacity: Number(e.target.value) }) }}
                     />
                   </label>
                   <select
@@ -741,7 +741,7 @@ function DatasetWorkbench({
                     aria-label={t('palette')}
                     data-testid={`gis-layer-palette-${idx}`}
                     value={spec.palette}
-                    onChange={e => updateLayerProp(spec.id, { palette: e.target.value as LayerPalette })}
+                    onChange={(e) => { updateLayerProp(spec.id, { palette: e.target.value as LayerPalette }) }}
                   >
                     <option value="teal">{t('paletteTeal')}</option>
                     <option value="coral">{t('paletteCoral')}</option>
@@ -749,11 +749,11 @@ function DatasetWorkbench({
                     <option value="categorical">{t('paletteCategorical')}</option>
                   </select>
                   <button type="button" className={`${css.btn} ${css.btnIcon}`} title={t('moveUp')} disabled={idx === 0}
-                    onClick={() => moveLayer(spec.id, -1)}>↑</button>
+                    onClick={() => { moveLayer(spec.id, -1) }}>↑</button>
                   <button type="button" className={`${css.btn} ${css.btnIcon}`} title={t('moveDown')} disabled={idx === orderedMapLayers.length - 1}
-                    onClick={() => moveLayer(spec.id, 1)}>↓</button>
+                    onClick={() => { moveLayer(spec.id, 1) }}>↓</button>
                   {spec.id !== 'primary' && (
-                    <button type="button" className={css.btn} onClick={() => removeOverlay(spec.id)}>{t('removeLayer')}</button>
+                    <button type="button" className={css.btn} onClick={() => { removeOverlay(spec.id) }}>{t('removeLayer')}</button>
                   )}
                 </div>
               ))}
@@ -785,7 +785,7 @@ function DatasetWorkbench({
                   className={css.btn}
                   data-testid="gis-attr-prev"
                   disabled={!offset}
-                  onClick={() => setOffset(o => Math.max(0, o - pageSize))}
+                  onClick={() => { setOffset(o => Math.max(0, o - pageSize)) }}
                 >
                   {t('previous')}
                 </button>
@@ -794,7 +794,7 @@ function DatasetWorkbench({
                   className={css.btn}
                   data-testid="gis-attr-next"
                   disabled={!hasMorePages}
-                  onClick={() => setOffset(o => Math.min(maxOffset, lastOffset, o + pageSize))}
+                  onClick={() => { setOffset(o => Math.min(maxOffset, lastOffset, o + pageSize)) }}
                 >
                   {t('next')}
                 </button>
@@ -862,7 +862,7 @@ function DatasetWorkbench({
                   className={css.select}
                   data-testid="gis-raster-band-mode"
                   value={bands.length === 3 ? 'rgb' : 'single'}
-                  onChange={e => setBands(e.target.value === 'rgb' ? [1, 2, 3] : [bands[0] ?? 1])}
+                  onChange={(e) => { setBands(e.target.value === 'rgb' ? [1, 2, 3] : [bands[0] ?? 1]) }}
                 >
                   <option value="single">{t('bandSingle')}</option>
                   <option value="rgb">{t('bandRgb')}</option>
@@ -877,7 +877,7 @@ function DatasetWorkbench({
                   className={css.select}
                   data-testid="gis-raster-band-1"
                   value={bands[0] ?? 1}
-                  onChange={e => setBands([Number(e.target.value)])}
+                  onChange={(e) => { setBands([Number(e.target.value)]) }}
                 >
                   {Array.from({ length: Math.min(256, maxBands) }, (_, i) => (
                     <option key={i} value={i + 1}>{i + 1}</option>
@@ -893,11 +893,11 @@ function DatasetWorkbench({
                       className={css.select}
                       data-testid={`gis-raster-rgb-${ch}`}
                       value={bands[ch] ?? ch + 1}
-                      onChange={e => setBands((prev) => {
+                      onChange={(e) => { setBands((prev) => {
                         const copy = [...prev]
                         copy[ch] = Number(e.target.value)
                         return copy
-                      })}
+                      }) }}
                     >
                       {Array.from({ length: Math.min(256, maxBands) }, (_, i) => (
                         <option key={i} value={i + 1}>{i + 1}</option>
@@ -914,7 +914,7 @@ function DatasetWorkbench({
                 className={css.select}
                 data-testid="gis-raster-stretch-mode"
                 value={stretchMode}
-                onChange={e => setStretchMode(e.target.value as StretchMode)}
+                onChange={(e) => { setStretchMode(e.target.value as StretchMode) }}
               >
                 <option value="percentile">{t('stretchPercentile')}</option>
                 <option value="minmax">{t('stretchMinmax')}</option>
@@ -935,7 +935,7 @@ function DatasetWorkbench({
                     data-testid="gis-raster-stretch-low"
                     className={`${css.input} ${css.inputMono}`}
                     style={{ width: 54 }}
-                    onChange={e => setStretchLow(Math.max(0, Math.min(49, Number(e.target.value) || 0)))}
+                    onChange={(e) => { setStretchLow(Math.max(0, Math.min(49, Number(e.target.value) || 0))) }}
                   />
                 </label>
                 <label className={css.fieldLabel}>
@@ -949,7 +949,7 @@ function DatasetWorkbench({
                     data-testid="gis-raster-stretch-high"
                     className={`${css.input} ${css.inputMono}`}
                     style={{ width: 54 }}
-                    onChange={e => setStretchHigh(Math.max(51, Math.min(100, Number(e.target.value) || 98)))}
+                    onChange={(e) => { setStretchHigh(Math.max(51, Math.min(100, Number(e.target.value) || 98))) }}
                   />
                 </label>
               </>
@@ -961,7 +961,7 @@ function DatasetWorkbench({
                 className={css.select}
                 data-testid="gis-raster-nodata-mask"
                 value={noDataMask}
-                onChange={e => setNoDataMask(e.target.value as NoDataMaskMode)}
+                onChange={(e) => { setNoDataMask(e.target.value as NoDataMaskMode) }}
               >
                 <option value="transparent">{t('maskTransparent')}</option>
                 <option value="highlight">{t('maskHighlight')}</option>
@@ -976,7 +976,7 @@ function DatasetWorkbench({
               style={{ flex: '1 1 200px' }}
               placeholder={t('addOverlayPlaceholder')}
               value={overlayInput}
-              onChange={e => setOverlayInput(e.target.value)}
+              onChange={(e) => { setOverlayInput(e.target.value) }}
               onKeyDown={(e) => { if (e.key === 'Enter') void addOverlay() }}
             />
             <button
@@ -996,12 +996,12 @@ function DatasetWorkbench({
                     type="button"
                     data-testid={`gis-compare-mode-${mode}`}
                     className={`${css.btn} ${compareMode === mode ? css.btnActive : ''}`}
-                    onClick={() => setCompareMode(mode)}
+                    onClick={() => { setCompareMode(mode) }}
                   >
                     {mode === 'swipe' ? t('modeSwipe') : t('modeSideBySide')}
                   </button>
                 ))}
-                <button type="button" className={css.btn} onClick={() => setCompareRaster(null)}>{t('removeLayer')}</button>
+                <button type="button" className={css.btn} onClick={() => { setCompareRaster(null) }}>{t('removeLayer')}</button>
               </>
             )}
           </div>
@@ -1112,3 +1112,5 @@ function DatasetWorkbench({
     </>
   )
 }
+
+function isAborted(signal: AbortSignal): boolean { return signal.aborted }

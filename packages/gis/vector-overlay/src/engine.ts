@@ -18,19 +18,33 @@ export class OverlayError extends Error {
 function fail(code: string, message: string): never { throw new OverlayError(code, message) }
 /** Explicit deployment paths, all owned by the Host rather than tool JSON. */
 export interface EngineConfig {
+  /** Python executable for the configured worker. */
   python: string
+  /** Authorized root for Session files. */
   workspaceRoot: string
+  /** Maximum file bytes allowed by the deployment. */
   maxFileBytes: number
+  /** Maximum output bytes allowed by the deployment. */
   maxOutputBytes: number
+  /** Maximum features allowed by the deployment. */
   maxFeatures: number
+  /** Maximum fields allowed by the deployment. */
   maxFields: number
+  /** Execution deadline in milliseconds. */
   timeoutMs: number
+  /** Prefix of the approved QGIS installation. */
   qgisPrefix: string
+  /** Required qgis version. */
   qgisVersion: string
+  /** GDAL version required by the deployment. */
   gdalVersion: string
+  /** Required geos version. */
   geosVersion: string
+  /** Maximum comparisons allowed by the deployment. */
   maxComparisons: number
+  /** Absolute area difference allowed by quality checks. */
   qcAbsoluteAreaTolerance: number
+  /** Relative area difference allowed by quality checks. */
   qcRelativeAreaTolerance: number
 }
 /** Host-issued Session authorization and execution identity. */
@@ -149,8 +163,11 @@ export class OverlayEngine {
     let child: ReturnType<SubprocessRuntime['spawn']>
     try {
       child = this.subprocess.spawn({ argv: [this.config.python, '-I', '-B', helper], cwd,
-        stdio: { stdin: { data: JSON.stringify({ ...request, maxFields: this.config.maxFields, maxFeatures: this.config.maxFeatures, maxComparisons: this.config.maxComparisons, qgisPrefix: this.config.qgisPrefix, qgisVersion: this.config.qgisVersion, gdalVersion: this.config.gdalVersion, geosVersion: this.config.geosVersion, qcAbsoluteAreaTolerance: this.config.qcAbsoluteAreaTolerance, qcRelativeAreaTolerance: this.config.qcRelativeAreaTolerance }) },
-          stdout: { maxBytes: 1048576 }, stderr: { maxBytes: 16384 } },
+        stdio: { stdin: { data: JSON.stringify({ ...request, maxFields: this.config.maxFields,
+          maxFeatures: this.config.maxFeatures, maxComparisons: this.config.maxComparisons, qgisPrefix: this.config.qgisPrefix,
+          qgisVersion: this.config.qgisVersion, gdalVersion: this.config.gdalVersion, geosVersion: this.config.geosVersion,
+          qcAbsoluteAreaTolerance: this.config.qcAbsoluteAreaTolerance, qcRelativeAreaTolerance: this.config.qcRelativeAreaTolerance }) },
+        stdout: { maxBytes: 1048576 }, stderr: { maxBytes: 16384 } },
         graceMs: 200, signal, env: { QT_QPA_PLATFORM: 'offscreen', HOME: join(cwd, 'profile'), XDG_CONFIG_HOME: join(cwd, 'profile'), XDG_CACHE_HOME: join(cwd, 'profile'), XDG_DATA_HOME: join(cwd, 'profile'), XDG_RUNTIME_DIR: join(cwd, 'profile'), QGIS_CUSTOM_CONFIG_PATH: join(cwd, 'profile'), QGIS_AUTH_DB_DIR_PATH: join(cwd, 'profile'), QGIS_PLUGINPATH: '', TMPDIR: join(cwd, 'profile'), CPL_TMPDIR: join(cwd, 'profile'), GDAL_CONFIG_FILE: '/dev/null', GDAL_DRIVER_PATH: 'disable', GDAL_PYTHON_DRIVER_PATH: 'disable', QGIS_OPTIONS_PATH: join(cwd, 'profile'), QGIS_AUTH_DB_URI: undefined, QT_PLUGIN_PATH: undefined, PROJ_NETWORK: 'OFF', GDAL_PAM_ENABLED: 'NO', GDAL_DISABLE_READDIR_ON_OPEN: 'EMPTY_DIR', PYTHONNOUSERSITE: '1', PROJ_DATA: undefined, PROJ_LIB: undefined, PROJ_AUX_DB: undefined, OGR_SQLITE_LOAD_EXTENSIONS: undefined },
       })
     } catch (error) { fail('NOT_READY', `Configured local backend cannot start: ${errorText(error)}`) }
@@ -263,7 +280,8 @@ export class OverlayEngine {
         const backend = childObject(facts, 'engine'), qcBackend = childObject(qcFacts, 'engine')
         if (facts.success !== true || qcFacts.success !== true || facts.tool !== `vector.overlay.${operation}` || qcFacts.tool !== facts.tool || factsOutput.layer !== 'overlay' || factsOutput.count !== qcOutput.count || qc.featureCount !== factsOutput.count || backend.qgisVersion !== this.config.qgisVersion || backend.gdalVersion !== this.config.gdalVersion || backend.geosVersion !== this.config.geosVersion || JSON.stringify(backend) !== JSON.stringify(qcBackend) || JSON.stringify(facts.inputA) !== JSON.stringify(qcFacts.inputA) || JSON.stringify(facts.inputB) !== JSON.stringify(qcFacts.inputB)) fail('QC_FAILED', 'Backend receipt does not match independent readback')
         if (qc.readbackPassed !== true || qc.attributesPreserved !== true || qc.geometryValid !== true || qc.operationCheck !== true) fail('QC_FAILED', 'Independent OGR overlay readback failed')
-        const current = await this.snapshot(root, inputValue, this.config.maxFileBytes), currentOther = await this.snapshot(root, overlayValue, this.config.maxFileBytes)
+        const current = await this.snapshot(root, inputValue, this.config.maxFileBytes), currentOther = await this.snapshot(root,
+          overlayValue, this.config.maxFileBytes)
         if (hash(current.bytes) !== hash(source.bytes) || hash(currentOther.bytes) !== hash(other.bytes)) fail('INPUT_CHANGED', 'Source changed during execution; no output delivered')
         const heldDelivery = await open(copy, constants.O_RDONLY | constants.O_NOFOLLOW)
         delivery = heldDelivery
@@ -285,7 +303,8 @@ export class OverlayEngine {
         if (await realpath(pinned) !== dirname(output)) fail('PUBLICATION_UNKNOWN', 'Output directory moved during publication; verify destination before retry')
         await assertDelivery(output)
         signal.throwIfAborted()
-        const afterPublish = await this.snapshot(root, inputValue, this.config.maxFileBytes), otherAfter = await this.snapshot(root, overlayValue, this.config.maxFileBytes)
+        const afterPublish = await this.snapshot(root, inputValue, this.config.maxFileBytes),
+          otherAfter = await this.snapshot(root, overlayValue, this.config.maxFileBytes)
         if (hash(afterPublish.bytes) !== hash(source.bytes) || hash(otherAfter.bytes) !== hash(other.bytes)) fail('INPUT_CHANGED', 'Source changed during publication')
         const { inputA: _a, inputB: _b, ...receipt } = facts
         return { ...receipt, plugin: 'gis-vector-overlay', variant: 'qgis', callId: exec.callId, sessionId: exec.sessionId, cleanupWarnings,
@@ -322,7 +341,8 @@ export class OverlayEngine {
           const walk = async (path: string, prefix = ''): Promise<string[]> => {
             const found: string[] = []
             for (const name of await readdir(path)) {
-              const relativeName = prefix + name, full = join(path, name), info = await lstat(full), expected = runtimeOwned.get(relativeName)
+              const relativeName = prefix + name, full = join(path, name), info = await lstat(full),
+                expected = runtimeOwned.get(relativeName)
               if (!expected || info.isSymbolicLink() || info.dev !== expected.dev || info.ino !== expected.ino || info.isDirectory() !== expected.directory || !info.isFile() && !info.isDirectory()) fail('CLEANUP_OWNERSHIP', `Unknown or replaced runtime entry ${relativeName}; preserve for inspection`)
               if (info.isDirectory()) found.push(...await walk(full, relativeName + '/'))
               found.push(relativeName)
@@ -354,7 +374,12 @@ export class OverlayEngine {
         } catch (error) {
           throw new OverlayError(error instanceof OverlayError ? error.code : 'CLEANUP_FAILED', `${operationError ? errorText(operationError) + '; ' : ''}cleanup refused or failed: ${errorText(error)}; resources require operator recovery`)
         } finally {
-          await directory?.close(); await delivery?.close(); await identityChannel?.close(); await runtimeChannel?.close(); await profileHandle.close(); await privateDirectory.close()
+          await directory?.close()
+          await delivery?.close()
+          await identityChannel?.close()
+          await runtimeChannel?.close()
+          await profileHandle.close()
+          await privateDirectory.close()
         }
       }
     })

@@ -180,7 +180,7 @@ export class ModelRunner {
   private async convert(args: ConvertArgs, exec: ToolRunContext) {
     const workspace = this.config.workspaceRoot
     const session = exec.agent?.session
-    if (!session || session.id !== exec.agent?.id || session.header.cwd !== workspace) fail('PATH_DENIED')
+    if (!session || session.id !== exec.agent.id || session.header.cwd !== workspace) fail('PATH_DENIED')
     const verifyAccess = () => {
       const policy = this.ctx.sandboxPolicy.resolve({ session })
       if (this.ctx.sessions.get(session.id) !== session || policy.workspaceRoot !== workspace || policy.mode === 'read-only') fail('PATH_DENIED')
@@ -259,7 +259,7 @@ export class ModelRunner {
       if (error instanceof Error && 'code' in error && typeof error.code === 'string' && Object.hasOwn(messages, error.code)) throw error
       fail('QC_FAILED')
     } finally {
-      if (!this.unknownExit) await rm(stage, { recursive: true, force: true }).catch((error) => {
+      if (!this.unknownExit) await rm(stage, { recursive: true, force: true }).catch((error: unknown) => {
         this.ctx.logger.warn('3D conversion could not remove its private staging directory', error)
       })
     }
@@ -268,7 +268,7 @@ export class ModelRunner {
   private async convertSurface(args: SurfaceArgs, exec: ToolRunContext) {
     const workspace = this.config.workspaceRoot
     const session = exec.agent?.session
-    if (!session || session.id !== exec.agent?.id || session.header.cwd !== workspace) fail('PATH_DENIED')
+    if (!session || session.id !== exec.agent.id || session.header.cwd !== workspace) fail('PATH_DENIED')
     const verifyAccess = () => {
       const policy = this.ctx.sandboxPolicy.resolve({ session })
       if (this.ctx.sessions.get(session.id) !== session || policy.workspaceRoot !== workspace || policy.mode === 'read-only') fail('PATH_DENIED')
@@ -322,7 +322,7 @@ export class ModelRunner {
       if (error instanceof Error && 'code' in error && typeof error.code === 'string' && Object.hasOwn(messages, error.code)) throw error
       fail('QC_FAILED')
     } finally {
-      if (!this.unknownExit) await rm(stage, { recursive: true, force: true }).catch((error) => {
+      if (!this.unknownExit) await rm(stage, { recursive: true, force: true }).catch((error: unknown) => {
         this.ctx.logger.warn('3D conversion could not remove its private staging directory', error)
       })
     }
@@ -377,10 +377,10 @@ export class ModelRunner {
       this.unknownExit=true
       fail('RECOVERY_REQUIRED')
     } finally {
-      if (staged && !this.unknownExit) await rm(staged,{ recursive:true,force:true }).catch((error)=>{
+      if (staged && !this.unknownExit) await rm(staged,{ recursive:true,force:true }).catch((error: unknown)=>{
         this.ctx.logger.warn('time cube could not remove workspace staging',error)
       })
-      await root.close().catch(error=>this.ctx.logger.warn('time cube could not close its workspace descriptor',error))
+      await root.close().catch((error: unknown)=>{ this.ctx.logger.warn('time cube could not close its workspace descriptor',error) })
     }
   }
 

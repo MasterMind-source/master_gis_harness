@@ -31,6 +31,8 @@ async function verifyOutput(root: string, output: Receipt['source'], signal: Abo
     const data = held.createReadStream({ autoClose: false, end: output.sizeBytes - 1, signal })
     let remaining = output.sizeBytes
     for await (const bytes of data) {
+      if (!Buffer.isBuffer(bytes)) throw new TypeError('Expected a binary stream')
+
       hash.update(bytes)
       remaining -= bytes.length
     }
@@ -69,7 +71,7 @@ export class HydroRunner {
       if (!Number.isSafeInteger(value) || value <= 0 || value > ceilings[key]) throw failure('CONTRACT', `Invalid host budget ${key}`)
     }
     if (config.memoryBytes < 1_073_741_824) throw failure('CONTRACT', 'The hydro worker requires at least 1 GiB memoryBytes')
-    this.options = { ...config, trustedRoots: [...config.trustedRoots] }
+    this.options = Object.assign({}, config, { trustedRoots: [...config.trustedRoots] })
   }
 
   /**

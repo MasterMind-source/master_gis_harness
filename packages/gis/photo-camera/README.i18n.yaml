@@ -1,0 +1,43 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/gis/photo-camera/README.md
+/:
+  en: 3962cc8f88513f28
+  zh: 8a5e9872c7cf76b3
+/photo-camera-metadata:
+  en: f2c371f5bbdf263c
+  zh: 82e5b1062e6b9c18
+/photo-camera-metadata/summary:
+  en: b64a8cf05209e0c9
+  zh: 3120cb5b79524168
+/photo-camera-metadata/table-of-contents:
+  en: 557ae5331961ff7d
+  zh: 6854c8fc53ad821b
+/photo-camera-metadata/usage:
+  en: d739d1104c124bc7
+  zh: 3b2966685b3e7826
+/photo-camera-metadata/interaction-details:
+  en: 22ffd87b0a3cf471
+  zh: 50772b200af08026
+/photo-camera-metadata/dev-note:
+  en: b75c8458928b72b9
+  zh: eaac63c14c20b932
+/photo-camera-metadata/model-experience:
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/photo-camera-metadata/model-experience/session-context:
+  en: b25f1b45c3311735
+  zh: 402a86ccfb308b77
+/photo-camera-metadata/model-experience/session-context/what-the-model-sees:
+  en: b8238ec7255074bc
+  zh: 5a4e5b395562e7de
+/photo-camera-metadata/model-experience/session-context/token-effect:
+  en: 1d07ddcc9a2667eb
+  zh: ed47dac75f584da3
+/photo-camera-metadata/model-experience/session-context/kv-cache-effect:
+  en: 2b0a25982b5494ea
+  zh: 09fb09edd2c084e8
+/photo-camera-metadata/known-limitations-and-deferred-work:
+  en: b880fec3a3535082
+  zh: 1681e5d46f222ca0

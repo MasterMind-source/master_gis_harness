@@ -53,7 +53,7 @@ import {
   type SnapshotManifest,
   type WorkspaceSnapshotEntry,
 } from '@deepseek-ai/dsh-session-snapshot'
-import { LOADER_SMOKE_TEST_TIMEOUT_MS, resolveExampleMode, runLoaderSmoke } from '@deepseek-ai/dsh-loader-smoke'
+import { LOADER_SMOKE_TEST_TIMEOUT_MS, runLoaderSmoke } from '@deepseek-ai/dsh-loader-smoke'
 import { resolvePwshPath } from '@deepseek-ai/dsh-pwsh-local'
 import { parseSessionLog, prepareSessionSnapshotFixtureForComparison } from '@deepseek-ai/dsh-llm-replay'
 
@@ -61,10 +61,6 @@ const repoRoot = fileURLToPath(new URL('../../', import.meta.url))
 const snapshotsRoot = fileURLToPath(new URL('./', import.meta.url))
 const dshBin = join(repoRoot, 'apps/cli/src/bin.ts')
 const tsconfigPath = join(repoRoot, 'tsconfig.json')
-const editingCordisSkill = join(
-  repoRoot,
-  'packages/preset/agent-preset/skills/editing-cordis-compositions/SKILL.md',
-)
 
 type SnapshotMode = 'replay' | 'record' | 'refresh'
 
@@ -510,34 +506,10 @@ const workspaceSetups: Record<string, (cwd: string) => Promise<void>> = {
     await mkdir(directory)
     await chmod(directory, 0o555)
   },
-  async 'cua-script-guidance'(cwd) {
-    // Keep the real prompt's bridge URL under the fixture workspace on every host.
-    const source = join(repoRoot, 'packages/experimental/cua')
-    const target = join(cwd, 'cua-runtime')
-    const face = resolveExampleMode() === 'lib' ? 'lib' : 'src'
-    const extension = face === 'lib' ? 'js' : 'ts'
-    const guidanceDirectory = face === 'lib' ? 'lib/types' : 'src'
-    await cp(join(source, face), join(target, face), { recursive: true })
-    await copyFile(join(source, 'package.json'), join(target, 'package.json'))
-    await symlink(join(source, 'node_modules'), join(target, 'node_modules'), 'dir')
-    await copyFile(join(repoRoot, `packages/experimental/cua-macos/${guidanceDirectory}/guidance.${extension}`), join(target, `guidance.${extension}`))
-  },
   async 'windows-acl-skill'(cwd) {
     const target = join(cwd, '.dsh', 'skills', 'diagnose-windows-sandbox-acl', 'SKILL.md')
     await mkdir(dirname(target), { recursive: true })
     await copyFile(join(repoRoot, 'packages/sandbox/sandbox-windows-acl/assets/diagnose-windows-sandbox-acl/SKILL.md'), target)
-  },
-  async 'office-skills'(cwd) {
-    await cp(join(repoRoot, 'packages/skill/skill-office/assets'), join(cwd, 'office-skills'), { recursive: true })
-    // A copied macOS Node binary cannot find its adjacent libnode.dylib.
-    const nodePath = process.execPath.replaceAll("'", "'\\''")
-    await writeFile(join(cwd, 'office-node'), `#!/bin/sh\nexec '${nodePath}' "$@"\n`, { mode: 0o755 })
-    await copyFile(join(repoRoot, 'packages/skill/skill-office/node_modules/@deepseek-ai/libreoffice-kit/lib/cli.js'), join(cwd, 'office-cli.js'))
-  },
-  async 'office-retired-ptc'(cwd) {
-    await workspaceSetups['office-skills']!(cwd)
-    // Keep the removed-tool error without process-specific stack locations.
-    await writeFile(join(cwd, 'office-ptc-node'), '#!/bin/sh\nexec "$(dirname "$0")/office-node" --stack-trace-limit=0 "$@"\n', { mode: 0o755 })
   },
   async 'git-worktree'(cwd) {
     snapshotGit(cwd, ['init', '--initial-branch=main', '--object-format=sha1'])
@@ -554,7 +526,7 @@ const workspaceSetups: Record<string, (cwd: string) => Promise<void>> = {
   async 'editing-cordis-skill'(cwd) {
     const target = join(cwd, '.dsh', 'skills', 'editing-cordis-compositions', 'SKILL.md')
     await mkdir(dirname(target), { recursive: true })
-    await copyFile(editingCordisSkill, target)
+    await copyFile(join(snapshotsRoot, 'skill-load', 'skill.txt'), target)
   },
   async 'skill-root-isolation'(cwd) {
     await workspaceSetups['editing-cordis-skill']!(cwd)
@@ -612,7 +584,16 @@ async function collectScenarios(): Promise<HeadlessScenario[]> {
   return scenarios.sort((left, right) => left.name.localeCompare(right.name))
 }
 
-const scenarios = await collectScenarios()
+// Removed providers retain read-only Session coverage without loading their plugins.
+const corpus = await collectScenarios()
+const retiredCompositions = new Set([
+  'browser-use-chrome-devtools-mcp', 'browser-use-playwright-mcp', 'browser-use-stagehand-native',
+  'computer-use-cua-driver-mcp', 'computer-use-cua-driver-native', 'cua-native', 'cua-ptc', 'lsp',
+  'office-authoring-checker', 'office-render-tools', 'office-render-tools-ptc',
+  'office-sidecar-instructions', 'office-skills', 'office-skills-no-renderer',
+])
+const retired = corpus.filter(({ manifest }) => retiredCompositions.has(manifest.composition))
+const scenarios = corpus.filter(({ manifest }) => !retiredCompositions.has(manifest.composition))
 const hasPwsh = spawnSync(
   resolvePwshPath(),
   ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', '$true'],
@@ -987,6 +968,12 @@ async function verifyHeaders(scenario: HeadlessScenario, actualLogs: readonly Se
 }
 
 describe('headless recorded-session snapshots', () => {
+  it.each(retired)('reads historical $name without a provider', async scenario => {
+    const fixtures = await fixtureSessions(scenario)
+    expect(fixtures.length).toBeGreaterThan(0)
+    for (const fixture of fixtures) expect(parseSessionLog(fixture).length).toBeGreaterThan(0)
+  })
+
   it('bootstraps only live recordings with no Session files', () => {
     expect(recordingFixtureNames(['snapshot.yml'], 'record')).toEqual([])
     expect(() => recordingFixtureNames(['snapshot.yml'], 'replay')).toThrow('missing parent')
@@ -1032,7 +1019,7 @@ describe('headless recorded-session snapshots', () => {
   })
 
   it('stores session-owned inputs with typed redaction and no ACP transcript', async () => {
-    for (const scenario of scenarios) {
+    for (const scenario of corpus) {
       const fixtures = await fixtureSessions(scenario)
       expect(redactSessionSnapshotIds(fixtures), `${scenario.name}: identity redaction fixed point`).toEqual(fixtures)
       for (const fixture of fixtures) {
@@ -1427,13 +1414,6 @@ describe('headless recorded-session snapshots', () => {
               const original = changes[0]!.goal as JsonObject
               expect(original).toMatchObject({ objective: 'Find marker in both seed files.', maxGoalRounds: 4 })
               expect(changes[1]!.goal).toEqual({ ...original, revision: 2, phase: 'complete' })
-            }
-            if (scenario.name.startsWith('office-progressive-')) {
-              const log = actualLogs[0]!.content
-              const results = parseSessionLog(log).flatMap(event => event.type === 'tool/result' ? [event.data.message] : [])
-              expect(results).toHaveLength(4)
-              expect(results.every(result => result.isError === false)).toBe(true)
-              expect(log).toContain('# Office task routing')
             }
             if (scenario.name === 'advanced-toolchain') verifyAdvancedToolchain(actualLogs)
             if (scenario.name === 'session-query-spill') {

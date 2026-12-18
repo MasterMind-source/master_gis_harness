@@ -3,17 +3,17 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/gis/vector-geometry/README.md
 /:
-  en: 86e5919f49231d57
-  zh: 3a3911129b96ab9c
+  en: 07d02419832e0690
+  zh: 43e379d171d3901b
 /deepseek-ai-dsh-gis-vector-geometry:
   en: 3350a93e48a7f967
   zh: 2ad00d74a4d643ee
 /deepseek-ai-dsh-gis-vector-geometry/summary:
   en: 068ada7182e44731
-  zh: 0b7c7bfd806238a7
+  zh: be583252b028dda2
 /deepseek-ai-dsh-gis-vector-geometry/table-of-contents:
-  en: 4d5ec89f7a524c33
-  zh: 4d5ec89f7a524c33
+  en: f3a09df3a93b8e9f
+  zh: f397979ffa8aeb65
 /deepseek-ai-dsh-gis-vector-geometry/use-this-package:
   en: bbff250eba0f1b89
   zh: bbff250eba0f1b89
@@ -28,13 +28,28 @@
   zh: d3253737672a1537
 /deepseek-ai-dsh-gis-vector-geometry/further-exploration:
   en: ea0c502e988507ab
-  zh: 33693fa7941055da
-/deepseek-ai-dsh-gis-vector-geometry/model-experience:
-  en: 6860e997f0bfdeb2
-  zh: af3ba207b8feba35
-/deepseek-ai-dsh-gis-vector-geometry/known-limitations-and-deferred-work:
-  en: b6fd3d044b8a1f0d
-  zh: 4a8fe7591e95cf82
+  zh: 4b0a71afad5b4138
+/deepseek-ai-dsh-gis-vector-geometry/interaction-details:
+  en: 9e75cd22bfde57db
+  zh: 2083dad313f29352
 /deepseek-ai-dsh-gis-vector-geometry/dev-note:
   en: a8d938b4c7e52399
-  zh: 7e00c57410c708b4
+  zh: 3b0cdace5e75c52f
+/deepseek-ai-dsh-gis-vector-geometry/model-experience:
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/deepseek-ai-dsh-gis-vector-geometry/model-experience/session-context:
+  en: b25f1b45c3311735
+  zh: 402a86ccfb308b77
+/deepseek-ai-dsh-gis-vector-geometry/model-experience/session-context/what-the-model-sees:
+  en: 7ee59d1396b6196e
+  zh: d5a191816909a659
+/deepseek-ai-dsh-gis-vector-geometry/model-experience/session-context/token-effect:
+  en: 1d07ddcc9a2667eb
+  zh: ed47dac75f584da3
+/deepseek-ai-dsh-gis-vector-geometry/model-experience/session-context/kv-cache-effect:
+  en: 2b0a25982b5494ea
+  zh: 09fb09edd2c084e8
+/deepseek-ai-dsh-gis-vector-geometry/known-limitations-and-deferred-work:
+  en: 649f65e6464cc797
+  zh: 2548a5753c9cb74d

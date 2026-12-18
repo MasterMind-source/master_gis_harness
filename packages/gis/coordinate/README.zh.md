@@ -1,13 +1,13 @@
 ---
 description: "用明确配置的本地 GDAL 和 PROJ 重投影二维 GeoPackage，并为宿主提供点坐标转换。"
-kind: "package-bundle"
+kind: package-bundle
 ---
 
 # @deepseek-ai/dsh-gis-coordinate
 
 [English](README.md) | 中文
 
-## 概要
+## 概述
 
 支持传统横纵轴序下的 EPSG:4326 与 EPSG:32654 双向变换，矢量图层还支持从 EPSG:4326 转为 EPSG:26918。有效二维图层保留属性和几何结构。回执含新路径、输入输出哈希、会话和调用标识以及完整回读检查。小批量点转换仅供宿主内部使用。坐标范围检查不能代表实测精度。
 
@@ -16,12 +16,11 @@ kind: "package-bundle"
 - [使用本包](#use-this-package)
 - [实现说明](#understand-the-implementation)
 - [验证与样本](#validation-and-samples)
-- [模型体验](#model-experience)
-- [已知限制与延后工作](#known-limitations-and-deferred-work)
 - [开发备注](#dev-note)
+- [模型体验](#model-experience)
+- [已知限制与后续工作](#known-limitations-and-deferred-work)
 
 <a id="use-this-package"></a>
-
 ## 使用本包
 
 启用组合补丁中的 `gis-coordinate` 前，先配置 ToolsService、原生工具执行器和本地子进程。隔离测试从压缩包运行插件，未覆盖注册表安装或完整配置激活。本包没有独立启动器。
@@ -69,8 +68,8 @@ kind: "package-bundle"
 
 插件不向网络发送坐标。工具结果进入原生会话，点服务不自行记录坐标数组。公开证据中应避免敏感坐标和部署路径。
 
-<a id="understand-the-implementation"></a>
 
+<a id="understand-the-implementation"></a>
 ## 实现说明
 
 <details>
@@ -84,8 +83,8 @@ kind: "package-bundle"
 
 </details>
 
-<a id="validation-and-samples"></a>
 
+<a id="validation-and-samples"></a>
 ## 验证与样本
 
 在宿主工作树中使用验收解释器，GIS 后端仍采用单独配置的系统 Python。
@@ -101,8 +100,18 @@ kind: "package-bundle"
 
 [样本清单](tests/data/sources.json)记录来源与 SHA-256。D1 将 PROJ 的 UTM 样本平移到 54 带，附带[许可声明](tests/data/PROJ-COPYING)。D2 是 Natural Earth 的东京概化点，D0 为合成数据。这些样本不能代表任意工程工作负载。
 
-<a id="model-experience"></a>
 
+<a id="dev-note"></a>
+## 开发备注
+
+<details>
+<summary>维护信息</summary>
+
+暂无。
+
+</details>
+
+<a id="model-experience"></a>
 ## 模型体验
 
 ### 有界重投影
@@ -119,22 +128,11 @@ kind: "package-bundle"
 
 固定的工具说明可复用前缀，参数、哈希、路径和时间戳会改变追加内容。
 
-<a id="known-limitations-and-deferred-work"></a>
 
-## 已知限制与延后工作
+<a id="known-limitations-and-deferred-work"></a>
+## 已知限制与后续工作
 
 - 需要 Linux 描述符与硬链接。Windows 和科学认证尚未验证。
 - 仅支持上述坐标变换及二维 GeoPackage，未覆盖格网、历元、垂直变换和栅格。
 - 同引擎检查无法发现共同的数学缺陷，独立算例范围有限。
 - 依赖与许可、完整配置安装和交互会话生命周期仍需另行验证。
-
-<a id="dev-note"></a>
-
-### 开发备注
-
-<details>
-<summary>维护信息</summary>
-
-暂无。
-
-</details>

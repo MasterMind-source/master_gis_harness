@@ -1,4 +1,27 @@
+---
+description: "Measure the 2.2 µm Al–OH absorption feature of an approved USGS reference spectrum."
+kind: package-bundle
+---
+
 # USGS Al–OH absorption depth
+
+English | [中文](README.zh.md)
+
+## Summary
+
+Measure the 2.2 µm Al–OH absorption feature of an approved USGS reference spectrum.
+
+## Table of Contents
+
+- [Usage](#usage)
+- [Deploy and invoke](#deploy-and-invoke)
+- [Dev Note](#dev-note)
+- [Model Experience](#model-experience)
+- [Known Limitations and Deferred Work](#known-limitations-and-deferred-work)
+
+## Usage
+
+The following reference includes deployment and verification details.
 
 `gis-rs-app-geology@0.1.0` registers `geology.swir.aloh_depth`. It measures a local signed 2.2 µm absorption depth on approved USGS Spectral Library v7 mineral reference spectra convolved to the published AVIRIS-Classic 2014 sampling. GIS plugin package, tool and service dependencies are zero.
 
@@ -11,6 +34,10 @@ Supply the approved `input` path and an unused `output` of the form `runs/name`.
 The tool publishes `absorption.json` with the shoulders, continuum and depths, `summary.json` and a versioned `receipt.json` with input and output digests. The 16 KiB per-file bound and 15-second deadline limit the operation. Cancellation waits for worker exit. If publication wins a racing cancellation, the result supplies the committed receipt reference. A worker with uncertain exit or publication blocks subsequent calls.
 
 The tested runtime is Fedora 43 x86-64 with Node 24.18.0, CPython 3.14.5 standard library, bubblewrap and GNU coreutils. Host tools come from system packages. The worker runs offline with private read-only input snapshots. [Python license](https://docs.python.org/3/license.html)
+
+## Dev Note
+
+None.
 
 ## Model Experience
 
@@ -30,4 +57,4 @@ The summary appends to Session history. Enabling or disabling the tool changes t
 
 ## Known Limitations and Deferred Work
 
-This measurement covers laboratory reference spectra on a specific published grid. Mineral classification, abundance estimates, scene processing and geological mapping accuracy require separate evaluation. The numeric guard is a stability rule and supplies no scientific detection threshold.
+- This measurement covers laboratory reference spectra on a specific published grid. Mineral classification, abundance estimates, scene processing and geological mapping accuracy require separate evaluation. The numeric guard is a stability rule and supplies no scientific detection threshold.

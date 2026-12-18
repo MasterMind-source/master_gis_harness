@@ -1,0 +1,40 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/gis/rs-time-series/README.md
+/:
+  en: 6d9d5454e8f64847
+  zh: 7b274989a277de0f
+/deepseek-ai-dsh-gis-rs-time-series:
+  en: c6da97a4e617ba0c
+  zh: ac84afe25d214efb
+/deepseek-ai-dsh-gis-rs-time-series/summary:
+  en: 2d7b78e4bf4202a9
+  zh: 2fd46ea20b36b2fb
+/deepseek-ai-dsh-gis-rs-time-series/table-of-contents:
+  en: 77e9635c36fedf25
+  zh: 41f6c2abc7f30bf7
+/deepseek-ai-dsh-gis-rs-time-series/usage:
+  en: dc7171521a64806c
+  zh: 8a8b0171937a54e0
+/deepseek-ai-dsh-gis-rs-time-series/dev-note:
+  en: b75c8458928b72b9
+  zh: eaac63c14c20b932
+/deepseek-ai-dsh-gis-rs-time-series/model-experience:
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/deepseek-ai-dsh-gis-rs-time-series/model-experience/masked-ndvi-series:
+  en: d112b4807423f5e1
+  zh: d112b4807423f5e1
+/deepseek-ai-dsh-gis-rs-time-series/model-experience/masked-ndvi-series/what-the-model-sees:
+  en: 127dd5cc54ceea1f
+  zh: fbf911aa19c4df55
+/deepseek-ai-dsh-gis-rs-time-series/model-experience/masked-ndvi-series/token-effect:
+  en: 2d849e6bae1b4758
+  zh: 956239aedf0b3a0f
+/deepseek-ai-dsh-gis-rs-time-series/model-experience/masked-ndvi-series/kv-cache-effect:
+  en: ba1437c18b9156d0
+  zh: 3a2390e0499fc7b9
+/deepseek-ai-dsh-gis-rs-time-series/known-limitations-and-deferred-work:
+  en: 11c491b3c30a4fef
+  zh: 0444f6aa17d77ab2

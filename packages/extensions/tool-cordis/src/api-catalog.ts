@@ -593,19 +593,6 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     ],
   },
   {
-    key: 'browserUse',
-    summary: 'Owns one optional provider registration in the shared browser-use service.',
-    description: 'Owns one optional provider registration in the shared browser-use service.',
-    methods: [
-      {
-        signature: 'register(name: BrowserUseProviderName): () => Promise<void>',
-        description: 'Reserve the sole provider slot until the contribution is disposed. A second registration fails even when it repeats the current name. Providers must stop their tools and await owned work before releasing this registration.',
-        parameters: [{ name: 'name', description: 'provider-owned name used in registration diagnostics.' }],
-        returns: 'the effect disposer for this exact registration.',
-      },
-    ],
-  },
-  {
     key: 'claudeCodeMods',
     summary: 'The bridge service: loaded mods, their hooks, and the harness listeners that raise their events.',
     description: 'The bridge service: loaded mods, their hooks, and the harness listeners that raise their events. Mods join through ClaudeCodeMods.add, which defineMod calls when a mod plugin mounts. The Remote methods let a Client draw each session\'s band above the prompt and press its buttons.',
@@ -741,19 +728,6 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         parameters: [{ name: 'start', description: 'first surface seq, inclusive.' }, { name: 'end', description: 'last surface seq, inclusive.' }, { name: 'agent', description: 'context whose session is mutated and whose routing options guide summarization.' }, { name: 'signal', description: 'optional cancellation; model-backed implementations must forward it.' }],
         returns: 'the appended event seqs, summary, replaced range, and token accounting.',
         throws: ['when compaction is active or the range is missing, reversed, or unbalanced.'],
-      },
-    ],
-  },
-  {
-    key: 'computerUse',
-    summary: 'Owns one optional provider registration in the shared computer-use service.',
-    description: 'Owns one optional provider registration in the shared computer-use service.',
-    methods: [
-      {
-        signature: 'register(name: ComputerUseProviderName): () => Promise<void>',
-        description: 'Reserve the sole provider slot until the contribution is disposed. A second registration fails even when it repeats the current name. Providers must stop their tools and await owned work before releasing this registration.',
-        parameters: [{ name: 'name', description: 'provider-owned name used in registration diagnostics.' }],
-        returns: 'the effect disposer for this exact registration.',
       },
     ],
   },
@@ -951,67 +925,6 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         description: 'Remove one reference from a configuration surface.',
         parameters: [{ name: 'ref', description: 'reference name to remove.' }],
         throws: ['RemoteError when the request is invalid, no provider is mounted, or the provider refuses the write.'],
-      },
-    ],
-  },
-  {
-    key: 'cuaAccess',
-    summary: 'Browser controls for provider-owned native permission and application decisions.',
-    description: 'Browser controls for provider-owned native permission and application decisions.',
-    methods: [
-      {
-        signature: '@Remote ptcConfiguration(): { persistent: boolean; writable: boolean }',
-        description: 'Read PTC execution state separately from native permission checks.',
-        parameters: [],
-        returns: 'Whether the shared runtime retains memory and has an editable profile entry.',
-      },
-      {
-        signature: '@Remote async enablePersistentPtc(): Promise<void>',
-        description: 'Persist in-memory PTC execution through the existing profile editor and Loader lifecycle.',
-        parameters: [],
-        returns: 'Completion after the shared runtime reload; already-persistent runtimes are left intact.',
-      },
-      {
-        signature: '@Remote applications(): Promise<CuaApplicationState>',
-        description: 'Read fresh stored application decisions without issuing a native request.',
-        parameters: [],
-        returns: 'Saved grants, refused applications and durable-storage availability.',
-      },
-      {
-        signature: '@Remote async systemStatus(): Promise<CuaSystemPermissionState>',
-        description: 'Inspect system privileges independently of application decisions and icons.',
-        parameters: [],
-        returns: 'Fresh native preflight and launch metadata.',
-      },
-      {
-        signature: '@Remote async applicationIcons(): Promise<Record<string, string>>',
-        description: 'Load presentation icons separately from application decisions.',
-        parameters: [],
-        returns: 'Optional native PNG icons keyed by executable path; applications without paths are skipped.',
-      },
-      {
-        signature: '@Remote async requestPermission(permission: CuaSystemPermission, locale: string): Promise<CuaSystemPermissionState>',
-        description: 'Request the selected system privilege through the native provider.',
-        parameters: [{ name: 'permission', description: 'macOS privilege to request.' }, { name: 'locale', description: 'Current Client language for provider-owned permission UI.' }],
-        returns: 'Current permission observations; requesting does not establish consent.',
-      },
-      {
-        signature: '@Remote async openSettings(permission: CuaSystemPermission, locale: string): Promise<void>',
-        description: 'Open the macOS privacy pane selected by the user.',
-        parameters: [{ name: 'permission', description: 'Corresponding system privilege.' }, { name: 'locale', description: 'Current Client language for provider-owned recovery instructions.' }],
-        returns: 'Completion after macOS accepted the open request.',
-      },
-      {
-        signature: '@Remote revoke(id: CuaApplicationId): Promise<void>',
-        description: 'Remove saved and session access and join affected operations.',
-        parameters: [{ name: 'id', description: 'Application identity displayed on the permission page.' }],
-        returns: 'Completion after persistence and cancellation; dispatched input cannot be undone.',
-      },
-      {
-        signature: '@Remote async retryApproval(id: CuaApplicationId): Promise<void>',
-        description: 'Clear this application\'s refusals across sessions so each session may ask for access again.',
-        parameters: [{ name: 'id', description: 'Refused or revoked application displayed on the permission page.' }],
-        returns: 'Completion after clearing refusals; no permission is granted and no action is replayed.',
       },
     ],
   },
@@ -1615,6 +1528,274 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     ],
   },
   {
+    key: 'gisAgentContext',
+    summary: 'Read-only contextual projection over native Session and filesystem services.',
+    description: 'Read-only contextual projection over native Session and filesystem services.',
+    methods: [
+      {
+        signature: 'async select( session: Session, input: ContextRequest, authorize: ContextAuthorize, signal: AbortSignal, ): Promise<ContextSnapshot>',
+        description: 'Rank and project a bounded, authorized snapshot without opening file contents.',
+        parameters: [{ name: 'session', description: 'the actual live Session whose header supplies the workspace.' }, { name: 'input', description: 'candidates and observations supplied by a trusted Host owner.' }, { name: 'authorize', description: 'checks the Session, reference and observations against the current grant. It is called again before publication and must honor cancellation.' }, { name: 'signal', description: 'caller cancellation; an abort rejects without a partial snapshot.' }],
+        returns: 'the snapshot, including aggregate gaps and counts for omitted references. Rejects if the Session is unavailable, the grant/backend throws, or the JSON envelope exceeds the budget.',
+      },
+    ],
+  },
+  {
+    key: 'gisAgentPlanning',
+    summary: 'Project plan shape and revision impact from caller-owned drafts.',
+    description: 'Project plan shape and revision impact from caller-owned drafts.',
+    methods: [
+      {
+        signature: 'prepare(agent: Agent, toolSet: ResolvedToolSet | undefined, input: unknown, signal: AbortSignal): PlanProposal',
+        description: 'Validate a graph and its proposed tool arguments against live step declarations.',
+        parameters: [{ name: 'agent', description: 'private reference to the live Agent.' }, { name: 'toolSet', description: 'the native step admission, or undefined to return a blocked proposal.' }, { name: 'input', description: 'a version 1 PlanDraft, validated at this boundary.' }, { name: 'signal', description: 'caller cancellation.' }],
+        returns: 'Topology and blockers. READY_FOR_AGENT indicates structural checks passed.',
+      },
+      {
+        signature: 'observe(agent: Agent, input: unknown, revision: string, stepId: string, call: { id: ToolCallResult[\'callId\']; name: string }, settled: ToolCallResult, signal: AbortSignal): PlanExecutionObservation',
+        description: 'Record a settled native result supplied by the Host that dispatched the call.',
+        parameters: [{ name: 'agent', description: 'Owner of the execution and plan revision.' }, { name: 'input', description: 'Exact draft used for dispatch.' }, { name: 'revision', description: 'Digest from plan preparation.' }, { name: 'stepId', description: 'Step the host dispatched.' }, { name: 'call', description: 'Dispatched tool identity.' }, { name: 'settled', description: 'Corresponding result from native execution.' }, { name: 'signal', description: 'Cancellation of the observation request itself.' }],
+        returns: 'An agent-scoped observation with a detached success receipt or classified failure.',
+      },
+      {
+        signature: 'replan(agent: Agent, previous: unknown, next: unknown, observation: PlanExecutionObservation, signal: AbortSignal): PlanImpact',
+        description: 'Review a correction to the failed step\'s inputs or arguments without dispatching it.',
+        parameters: [{ name: 'agent', description: 'Agent that owns the failure observation.' }, { name: 'previous', description: 'Exact draft that produced the observation.' }, { name: 'next', description: 'Proposed draft with a local correction.' }, { name: 'observation', description: 'Settled result recorded by observe.' }, { name: 'signal', description: 'Caller cancellation.' }],
+        returns: 'The corrected step and transitively invalidated steps from compare.',
+      },
+      {
+        signature: 'compare(agent: Agent, previous: unknown, next: unknown, expectedPreviousRevision: string, signal: AbortSignal): PlanImpact',
+        description: 'Review a proposed revision against the exact earlier draft and propagate structural impact.',
+        parameters: [{ name: 'agent', description: 'private reference to the live Agent.' }, { name: 'previous', description: 'caller-retained version 1 PlanDraft.' }, { name: 'next', description: 'revised version 1 PlanDraft with the same planId.' }, { name: 'expectedPreviousRevision', description: 'matching fingerprint from prepare or compare.' }, { name: 'signal', description: 'caller cancellation.' }],
+        returns: 'A deterministic change set. Run prepare again to check the new step\'s admission.',
+      },
+      {
+        signature: 'evidenceRevision(agent: Agent, input: unknown, records: unknown, signal: AbortSignal): string',
+        description: 'Bind a separately versioned, host-verified evidence set to one structural revision.',
+        parameters: [{ name: 'agent', description: 'owning live Agent.' }, { name: 'input', description: 'version one plan.' }, { name: 'records', description: 'host receipts and readback digests.' }, { name: 'signal', description: 'caller cancellation.' }],
+        returns: 'The immutable evidence fingerprint to retain outside the manifest.',
+      },
+      {
+        signature: 'compareEvidence(agent: Agent, previous: unknown, next: unknown, proof: { previous: unknown current: unknown revision: string evidenceRevision: string branch: string }, signal: AbortSignal): EvidenceImpact',
+        description: 'Propagate version, integrity and permission changes through the dependency graph.',
+        parameters: [{ name: 'agent', description: 'owning live Agent.' }, { name: 'previous', description: 'earlier plan draft.' }, { name: 'next', description: 'revised plan draft.' }, { name: 'proof', description: 'prior and current host observations plus independently held revision pins.' }, { name: 'signal', description: 'caller cancellation.' }],
+        returns: 'Structural impact, evidence reasons and affected steps in topological order.',
+      },
+    ],
+  },
+  {
+    key: 'gisAgentPluginCreation',
+    summary: 'Assess reuse and produce a review-only handoff using current native admission.',
+    description: 'Assess reuse and produce a review-only handoff using current native admission.',
+    methods: [
+      {
+        signature: 'propose(agent: Agent, toolSet: ResolvedToolSet | undefined, request: unknown, findings: unknown, signal: AbortSignal): CreationProposal',
+        description: 'Build a bounded proposal using trusted, scoped findings supplied by the Host.',
+        parameters: [{ name: 'agent', description: 'exact live Agent.' }, { name: 'toolSet', description: 'admission for the current step.' }, { name: 'request', description: 'a structured CreationBrief.' }, { name: 'findings', description: 'versioned CreationReview facts for the same Agent and capability.' }, { name: 'signal', description: 'caller cancellation.' }],
+        returns: 'A reuse recommendation, blockers, or a review-only specification, with no side effects.',
+      },
+    ],
+  },
+  {
+    key: 'gisAgentToolDiscovery',
+    summary: 'Select approved declarations without running tools or resolving their activation conditions.',
+    description: 'Select approved declarations without running tools or resolving their activation conditions.',
+    methods: [
+      {
+        signature: 'discover(agent: Agent, toolSet: ResolvedToolSet | undefined, request: DiscoveryRequest, signal: AbortSignal): DiscoveryResult',
+        description: 'Compare only the live, admitted definitions in a genuine Agent\'s step.',
+        parameters: [{ name: 'agent', description: 'exact live Agent, held by the trusted Host caller.' }, { name: 'toolSet', description: 'native admission captured for this step. Omission rejects before reading names.' }, { name: 'request', description: 'exact filters, bounds and optional revalidation reference.' }, { name: 'signal', description: 'caller cancellation, propagated without publishing a result.' }],
+        returns: 'candidates or a gap in the authorized, labelled view. This view grants no dispatch permission.',
+      },
+      {
+        signature: 'reverify(agent: Agent, toolSet: ResolvedToolSet, prior: DiscoveryCandidate, signal: AbortSignal): DiscoveryCandidate',
+        description: 'Recheck a signed binding in a newly admitted step without dispatching.',
+        parameters: [{ name: 'agent', description: 'original live Agent.' }, { name: 'toolSet', description: 'new native step selection.' }, { name: 'prior', description: 'earlier candidate whose registration must still be active.' }, { name: 'signal', description: 'cancellation supplied by the caller.' }],
+        returns: 'The refreshed candidate, with runtime executability still unknown.',
+      },
+      {
+        signature: 'async discoverCapabilities(agent: Agent, toolSet: ResolvedToolSet, request: DiscoveryRequest, catalog: GisPluginCatalog, presetId: string, readRuntime: RuntimeReader, signal: AbortSignal): Promise<RuntimeDiscoveryResult>',
+        description: 'Model discovery revalidates the directory across steps and reports step-local admission separately.',
+        parameters: [{ name: 'agent', description: 'Initiating agent.' }, { name: 'toolSet', description: 'Resolved tools for this step.' }, { name: 'request', description: 'Search text and candidate limit.' }, { name: 'catalog', description: 'Installed GIS catalog service.' }, { name: 'presetId', description: 'Selected agent preset.' }, { name: 'readRuntime', description: 'Reads current host capabilities.' }, { name: 'signal', description: 'Cancels discovery.' }],
+        returns: 'Matching capabilities and current admission status.',
+      },
+    ],
+  },
+  {
+    key: 'gisBundleManifest',
+    summary: 'Read-only resolution of GIS combination declarations against a scoped Host inventory.',
+    description: 'Read-only resolution of GIS combination declarations against a scoped Host inventory.',
+    methods: [
+      {
+        signature: 'async validateBundle(document: unknown, snapshot: BundleInventory, signal: AbortSignal): Promise<BundlePreflight>',
+        description: 'Check a bundle against a fixed inventory without changing the profile.',
+        parameters: [{ name: 'document', description: 'Untrusted bundle declaration.' }, { name: 'snapshot', description: 'Available packages and deployment settings.' }, { name: 'signal', description: 'Cancels preflight.' }],
+        returns: 'Compatibility results and any blockers.',
+      },
+    ],
+  },
+  {
+    key: 'gisCoordinate',
+    summary: 'Host-owned point entry; never registered as an extra model Tool.',
+    description: 'Host-owned point entry; never registered as an extra model Tool.',
+    methods: [
+      {
+        signature: 'coordinateTransformPoints(request: PointRequest, exec: ExecutionContext): Promise<ObjectValue>',
+        description: 'Transform the requested point coordinates in the authorized workspace.',
+        parameters: [{ name: 'request', description: 'strict bounded 2D point request.' }, { name: 'exec', description: 'trusted Host Session execution context; never JSON tool input.' }],
+        returns: 'complete point result or typed failure without partial points.',
+      },
+    ],
+  },
+  {
+    key: 'gisDataPreview',
+    summary: 'Read-only preview service; all paths are checked against deployment and Session roots.',
+    description: 'Read-only preview service; all paths are checked against deployment and Session roots.',
+    methods: [
+      {
+        signature: '@Remote async preview(workspaceFileScope: WorkspaceFileScope, path: string, signal: AbortSignal): Promise<PreviewResult>',
+        description: 'Render a workspace thumbnail within the configured resource limits.',
+        parameters: [{ name: 'workspaceFileScope', description: 'authenticated Session workspace.' }, { name: 'path', description: 'supported workspace file.' }, { name: 'signal', description: 'caller cancellation.' }],
+        returns: 'safe preview metadata or refusal.',
+      },
+      {
+        signature: '@Remote async inspect(workspaceFileScope: WorkspaceFileScope, path: string, request: DatasetPreviewRequest, signal: AbortSignal): Promise<DatasetPreviewResult>',
+        description: 'Read a bounded dataset view and cancel superseded requests in the same lane.',
+        parameters: [{ name: 'workspaceFileScope', description: 'authenticated Session workspace.' }, { name: 'path', description: 'supported workspace dataset.' }, { name: 'request', description: 'bounded metadata, vector, or raster view.' }, { name: 'signal', description: 'caller cancellation.' }],
+        returns: 'A read-only dataset view or a refusal.',
+      },
+      {
+        signature: '@Remote async mintSelection(workspaceFileScope: WorkspaceFileScope, intent: SelectionIntent, signal: AbortSignal): Promise<SelectionResult>',
+        description: 'Issue an attachment against the authenticated Session and the current disk revision.',
+        parameters: [{ name: 'workspaceFileScope', description: 'Authenticated Session and authorized root.' }, { name: 'intent', description: 'Requested preview selection.' }, { name: 'signal', description: 'Cancellation of the issuance request.' }],
+        returns: 'A short-lived receipt or a refusal.',
+      },
+      {
+        signature: '@Remote async viewer3d(workspaceFileScope: WorkspaceFileScope, artifactRef: string, expectedSha256: string, signal: AbortSignal): Promise<ViewerDeliveryResult>',
+        description: 'Read the exact HTML granted by 3D preparation to this authenticated Session.',
+        parameters: [{ name: 'workspaceFileScope', description: 'Authenticated Session workspace.' }, { name: 'artifactRef', description: 'Relative viewer artifact path.' }, { name: 'expectedSha256', description: 'Digest recorded when the viewer was prepared.' }, { name: 'signal', description: 'Cancels delivery.' }],
+        returns: 'Verified viewer content or a refusal.',
+      },
+    ],
+  },
+  {
+    key: 'gisMetadataIndex',
+    summary: 'In-memory index owned by one Cordis fiber.',
+    description: 'In-memory index owned by one Cordis fiber. Disposal cancels and joins its sole operation.',
+    methods: [
+      {
+        signature: 'refreshPreview(path: string, exec: Execution): Promise<IndexedIdentity>',
+        description: 'Explicit host-only preview acquisition. No caller-provided metadata or source history is accepted.',
+        parameters: [{ name: 'path', description: 'Safe relative source.' }, { name: 'exec', description: 'Native authorized Session.' }],
+        returns: 'Indexed identity.',
+      },
+      {
+        signature: 'refreshValidation(path: string, layer: string, exec: Execution): Promise<IndexedIdentity>',
+        description: 'Explicit bounded schema validation through the existing professional owner.',
+        parameters: [{ name: 'path', description: 'Safe relative GeoPackage.' }, { name: 'layer', description: 'Exact layer.' }, { name: 'exec', description: 'Native authorized Session.' }],
+        returns: 'Indexed identity.',
+      },
+      {
+        signature: 'query(input: Query, exec: Execution): Promise<MetadataPage>',
+        description: 'Query metadata only. Every page checks live authorization and rehashes scoped sources within budgets.',
+        parameters: [{ name: 'input', description: 'Bounded filters and opaque cursor.' }, { name: 'exec', description: 'Native Session.' }],
+        returns: 'A stable sorted page; changed/revoked sources are hidden and old cursors fail.',
+      },
+      {
+        signature: 'async close(): Promise<void>',
+        description: 'Abort and await owned operations, then discard all volatile records and signing material.',
+        parameters: [],
+      },
+    ],
+  },
+  {
+    key: 'gisPluginActivation',
+    summary: 'Projects native bundle and Loader facts and plans approved single-row bundle selections.',
+    description: 'Projects native bundle and Loader facts and plans approved single-row bundle selections.',
+    methods: [
+      {
+        signature: 'async readActivationStatus(scope: ProfileScope, signal?: AbortSignal): Promise<ActivationSnapshot>',
+        description: 'Read the profile selection and reject concurrent changes.',
+        parameters: [{ name: 'scope', description: 'the calling Host\'s current profile.' }, { name: 'signal', description: 'optional cancellation signal.' }],
+        returns: 'Observed saved bundle selection, optional Loader state and a fresh snapshot ID.',
+      },
+      {
+        signature: 'async previewActivation(intent: ActivationIntent, signal?: AbortSignal): Promise<ActivationPreview>',
+        description: 'Compute the effect of a selection without applying it.',
+        parameters: [{ name: 'intent', description: 'logical selects and deselects tied to a current snapshot.' }, { name: 'signal', description: 'optional cancellation signal.' }],
+        returns: 'Read-only plan with required closure, blockers and profile-wide impact.',
+      },
+      {
+        signature: 'gateSessionTool(agent: AdmissionAgent, name: string): SessionToolAdmission',
+        description: 'Restrict a registered tool to explicit session admission.',
+        parameters: [{ name: 'agent', description: 'Agent in the current Profile.' }, { name: 'name', description: 'an already registered global tool.' }],
+        returns: 'Agent-local control with admission initially revoked.',
+      },
+      {
+        signature: 'async applyProfileSelection(intent: ActivationIntent, signal: AbortSignal): Promise<ProfileMutationReceipt>',
+        description: 'Apply a confirmed change after checking the current snapshot.',
+        parameters: [{ name: 'intent', description: 'confirmed single-operation intent tied to a current preview.' }, { name: 'signal', description: 'cancellation before dispatch. A native operation already dispatched is read back.' }],
+        returns: 'Native outcome and the Profile digests for compensation.',
+      },
+      {
+        signature: 'async compensateProfileSelection(receipt: ProfileMutationReceipt, signal: AbortSignal): Promise<ProfileCompensation>',
+        description: 'Restore a previous selection only while its receipt still matches.',
+        parameters: [{ name: 'receipt', description: 'original receipt from this service instance.' }, { name: 'signal', description: 'cancellation before dispatch.' }],
+        returns: 'Verified restoration, drift, or the reason the operator must recover manually.',
+      },
+      {
+        signature: 'readProfileRecoveryState(): { name: string; dir: string; patchPath: string; bundles: string[]; digest: string }',
+        description: 'Collect the settings needed for manual recovery.',
+        parameters: [],
+        returns: 'Identity, location, ordered selection and digest for an operator\'s manual Profile recovery.',
+      },
+    ],
+  },
+  {
+    key: 'gisPluginCatalog',
+    summary: 'Native Host-only catalog provider.',
+    description: 'Native Host-only catalog provider. Every query observes current registrations and package resolution.',
+    methods: [
+      {
+        signature: 'async listCatalog(query: CatalogQuery = {}, view: CatalogView = {}): Promise<CatalogPage>',
+        description: 'Filter catalog entries against the current host inventory.',
+        parameters: [{ name: 'query', description: 'Bounded filters, page size and optional cursor from this provider.' }, { name: 'view', description: 'Native scope, tool admission and cancellation for this read.' }],
+        returns: 'One stable page of matching designs and live Host observations.',
+      },
+      {
+        signature: 'async getCatalogEntry(id: string, view: CatalogView = {}): Promise<CatalogEntry>',
+        description: 'Resolve one canonical ID against the current host inventory.',
+        parameters: [{ name: 'id', description: 'Canonical GIS plugin ID.' }, { name: 'view', description: 'Native scope, tool admission and cancellation for this read.' }],
+        returns: 'The design and current native observations for that ID.',
+      },
+      {
+        signature: 'async runtimeAggregate(view: CatalogView, inputs: RuntimeSources): Promise<RuntimeAggregate>',
+        description: 'Read all packaged designs with independent live source observations.',
+        parameters: [{ name: 'view', description: 'Agent scope, active preset and tool set.' }, { name: 'inputs', description: 'Runtime observations for the selected scope.' }],
+        returns: 'Combined catalog, installation and admission status.',
+      },
+    ],
+  },
+  {
+    key: 'gisSchemaClean',
+    summary: 'Host entry points share the same authorization, budgets and cleanup as the Tools.',
+    description: 'Host entry points share the same authorization, budgets and cleanup as the Tools.',
+    methods: [
+      {
+        signature: 'schemaValidate(args: Record<string,unknown>,exec:ExecutionContext): Promise<Record<string, JsonValue>>',
+        description: 'Check a dataset against the requested schema without writing it.',
+        parameters: [{ name: 'args', description: 'Strict validation JSON.' }, { name: 'exec', description: 'Host Session identity.' }],
+        returns: 'Read-only findings or refusal.',
+      },
+      {
+        signature: 'attributesClean(args: Record<string,unknown>,exec:ExecutionContext): Promise<Record<string, JsonValue>>',
+        description: 'Publish cleaned attributes after verifying the output.',
+        parameters: [{ name: 'args', description: 'Explicit mapping and ordered rules.' }, { name: 'exec', description: 'Host Session identity.' }],
+        returns: 'Readback-verified output receipt or refusal.',
+      },
+    ],
+  },
+  {
     key: 'goals',
     summary: 'Goal service (`ctx.goals`) backed exclusively by the owning session log.',
     description: 'Goal service (`ctx.goals`) backed exclusively by the owning session log.',
@@ -2053,25 +2234,6 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     ],
   },
   {
-    key: 'lsp',
-    summary: 'The LSP capability seam (`ctx.lsp`).',
-    description: 'The LSP capability seam (`ctx.lsp`). Owns provider registration/selection and normalized query execution; exposes exactly the four operations and no protocol escape hatch.',
-    methods: [
-      {
-        signature: 'registerProvider(provider: LspProvider): () => void',
-        description: 'Register a provider, atomically reserving its id and every normalized extension. Any conflict or invalid input publishes nothing and throws `LspError`; the returned disposer releases all reservations. Disposed with the calling fiber.',
-        parameters: [{ name: 'provider', description: 'the backend to register.' }],
-        returns: 'a synchronous disposer releasing the id and all extension reservations.',
-      },
-      {
-        signature: 'query(request: LspQueryRequest, signal?: AbortSignal): Promise<LspQueryResult>',
-        description: 'Select a provider by the file\'s extension and run one query. Selection is per-query and order-independent; no match throws `LspError` `LSP_UNAVAILABLE`.',
-        parameters: [{ name: 'request', description: 'the normalized query.' }, { name: 'signal', description: 'optional cancellation forwarded to the selected provider.' }],
-        returns: 'the normalized, closed-union result.',
-      },
-    ],
-  },
-  {
     key: 'mcpResources',
     summary: 'Scoped resource access plus three tools shared by configured MCP servers.',
     description: 'Scoped resource access plus three tools shared by configured MCP servers.',
@@ -2106,37 +2268,6 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         description: 'Delete one item after checking its version; absence succeeds without an event.',
         parameters: [{ name: 'request', description: 'Session, message, and observed item version.' }],
         returns: 'the stable absent postcondition or an explicit failure.',
-      },
-    ],
-  },
-  {
-    key: 'officeToPdf',
-    summary: 'A provider lifetime owns all converters, queued calls, and temporary files.',
-    description: 'A provider lifetime owns all converters, queued calls, and temporary files.',
-    methods: [
-      {
-        signature: 'readonly generation: OfficeToPdfGeneration = OfficeToPdfGeneration(randomUUID())',
-        description: 'Changes whenever engine, font, or conversion configuration is replaced.',
-        parameters: [],
-      },
-      {
-        signature: 'convert(request: OfficeToPdfRequest, signal?: AbortSignal): Promise<OfficeToPdfResult>',
-        description: 'Convert Office bytes without modifying the source or writing Session events.',
-        parameters: [{ name: 'request', description: 'authorized metadata and deferred bounded source read.' }, { name: 'signal', description: 'caller cancellation; provider disposal also stops active work.' }],
-        returns: 'caller-owned PDF bytes after conversion and scratch cleanup settle; canceled readers reject independently.',
-        throws: ['{OfficeToPdfError} Invalid input, unusable output, or engine failure; cancellation rejects with its reason.'],
-      },
-      {
-        signature: '@Remote async render( workspaceFileScope: WorkspaceFileScope, path: string, priority: OfficeToPdfPriority, signal: AbortSignal, ): Promise<RenderedDocumentBytes>',
-        description: 'Read and convert one Office file using the Session\'s ordinary filesystem authorization.',
-        parameters: [{ name: 'workspaceFileScope', description: 'Session header lookup shared with workspaceFiles.' }, { name: 'path', description: 'absolute or workspace-relative Office path.' }, { name: 'priority', description: 'foreground preview or speculative background work.' }, { name: 'signal', description: 'Remote cancellation; disposal also cancels outstanding reads and conversions.' }],
-        returns: 'complete PDF bytes with original source identity and missing font families.',
-      },
-      {
-        signature: '@Remote(\'generation\') getGeneration(signal: AbortSignal): OfficeToPdfGeneration',
-        description: 'Read the current rendering generation before reusing a Client PDF.',
-        parameters: [{ name: 'signal', description: 'Remote caller cancellation.' }],
-        returns: 'provider lifetime, replaced with rendering, font, or engine configuration.',
       },
     ],
   },
@@ -2584,6 +2715,11 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     description: 'Shared management service; reads and management writes never activate a Session, and only delivery creates or resumes one.\n\n`sessionPersistence` supplies header-only target validation and the `session/flush` listener that acknowledges durable inbox delivery through `ctx.sessions.flush()`.',
     methods: [
       {
+        signature: 'batches: BatchHost | undefined',
+        description: 'Local Web Host operator capability, absent without a Session activation provider.',
+        parameters: [],
+      },
+      {
         signature: '@Remote(\'deliveryLimits\') deliveryLimits(): { readonly newSessionIntervalSeconds: number }',
         description: 'Read effective delivery limits without loading or activating a task.',
         parameters: [],
@@ -2668,6 +2804,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     summary: 'Host service backing the generated `ctx.remote.session` namespace.',
     description: 'Host service backing the generated `ctx.remote.session` namespace.',
     methods: [
+      {
+        signature: 'issueSelection(sessionId: SessionId, read: () => Promise<string>): Promise<{ nonce: string; expiresAt: number }>',
+        description: 'Host-only issuer for authenticated preview providers.',
+        parameters: [{ name: 'sessionId', description: 'Session that owns the draft.' }, { name: 'read', description: 'Reopens the authorized selection and returns its serialized snapshot.' }],
+        returns: 'The opaque receipt and its expiry in milliseconds since the epoch.',
+      },
       {
         signature: 'resolveAgent(sessionId: SessionId): Promise<ApiSessionAgentResult>',
         description: 'Resolve or resume one ordinary Session for another Host API domain.',
@@ -3569,35 +3711,6 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     ],
   },
   {
-    key: 'ssh',
-    summary: 'One non-reconnecting SSH session; loss invalidates all active operations.',
-    description: 'One non-reconnecting SSH session; loss invalidates all active operations.',
-    methods: [
-      {
-        signature: 'readonly ready: Promise<Hello>',
-        description: 'Verified remote helper coordinates; callers must await this before launch.',
-        parameters: [],
-      },
-      {
-        signature: 'async request<T>(method: string, params: unknown, result: z.ZodType<T>, signal?: AbortSignal, wait: boolean = false): Promise<T>',
-        description: 'Send a helper operation; cancellation never replays an ambiguous mutation.',
-        parameters: [{ name: 'method', description: 'the private helper operation.' }, { name: 'params', description: 'JSON request fields validated by the helper.' }, { name: 'result', description: 'response validation before returning provider-visible data.' }, { name: 'signal', description: 'cancellation, which does not undo completed remote effects.' }, { name: 'wait', description: 'allow a process observation to outlast the administrative deadline.' }],
-        returns: 'the validated remote result.',
-      },
-      {
-        signature: 'async connectStream(endpoint: SshStreamEndpoint, signal?: AbortSignal): Promise<Socket>',
-        description: 'Forward one authenticated stream through an independent SSH channel.',
-        parameters: [{ name: 'endpoint', description: 'private coordinates issued by this connection\'s helper.' }, { name: 'signal', description: 'cancellation of allocation and the resulting socket.' }],
-        returns: 'a paused socket; attach a consumer before resuming it.',
-      },
-      {
-        signature: 'dispose(): Promise<void>',
-        description: 'Tear down the helper\'s remote managed ranges before releasing the SSH master when reachable.',
-        parameters: [],
-      },
-    ],
-  },
-  {
     key: 'storage',
     summary: 'The storage hub service.',
     description: 'The storage hub service. Backends register under `backend`; data forms mount under their `StorageForms` key and are reached as `ctx.storage.<form>`.',
@@ -4062,6 +4175,11 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     summary: 'Concrete tool registry and scoped executor dispatcher.',
     description: 'Concrete tool registry and scoped executor dispatcher.',
     methods: [
+      {
+        signature: 'stage(agent: ScopeKey, deferred: readonly string[], active: readonly string[]): void',
+        description: 'Replace the next native step\'s deferred pool and requested activations. Requests are pinned to registration identity and still require fresh admission.',
+        parameters: [{ name: 'agent', description: 'live Agent owning this policy.' }, { name: 'deferred', description: 'names withheld from immediate execution, including future registrations.' }, { name: 'active', description: 'subset to offer on subsequent admitted steps.' }],
+      },
       {
         signature: 'register(definition: ToolDefinition, options: ToolRegistrationOptions = {}): () => void',
         description: 'Register globally or in the calling agent scope. Scoped tools shadow globals; duplicates within one layer and the reserved `run_code` name fail.',
@@ -5028,6 +5146,14 @@ export const EVENT_API: readonly EventApiEntry[] = [
     parameters: [{ name: 'target', description: 'the resolved target about to be written.' }, { name: 'actor', description: 'the opaque tool-execution context the decider keys off.' }],
   },
   {
+    name: 'gis/authorize-receipt-v1',
+    mode: 'serial',
+    signature: '\'gis/authorize-receipt-v1\'(exec: ToolRunContext, request: ProjectReceiptRequest): Promise<{ path: string; sha256: string } | undefined>',
+    summary: 'Ask the project owner to revalidate a linked output against the current grants and file bytes.',
+    description: 'Ask the project owner to revalidate a linked output against the current grants and file bytes.',
+    parameters: [{ name: 'exec', description: 'Tool invocation and cancellation signal.' }, { name: 'request', description: 'Project revision, source Session and linked call to verify.' }],
+  },
+  {
     name: 'goal/activation-changed',
     mode: 'emit',
     signature: '\'goal/activation-changed\'(payload: GoalActivationChanged): void',
@@ -5472,8 +5598,36 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface ActionCardView {\n    readonly proposals: Readonly<Record<string, ActionCardProposal>>;\n    readonly decisions: Readonly<Record<string, ActionCardDecision>>;\n}',
   },
   {
+    name: 'ActivationDiagnostic',
+    declaration: 'export interface ActivationDiagnostic {\n    code: DiagnosticCode;\n    id: string;\n    related: string | null;\n    level: \'blocker\' | \'warning\';\n}',
+  },
+  {
+    name: 'ActivationIntent',
+    declaration: 'export type ActivationIntent = z.infer<typeof intentSchema>;',
+  },
+  {
+    name: 'ActivationOperation',
+    declaration: 'export interface ActivationOperation {\n    id: string;\n    bundle: string;\n    selection: \'enable\' | \'disable\';\n}',
+  },
+  {
+    name: 'ActivationPreview',
+    declaration: 'export interface ActivationPreview {\n    schemaVersion: 1;\n    snapshotId: string;\n    scope: ProfileScope;\n    disposition: \'review-only\';\n    ready: boolean;\n    requested: {\n        enable: string[];\n        disable: string[];\n    };\n    requiredClosure: string[];\n    operations: ActivationOperation[];\n    diagnostics: ActivationDiagnostic[];\n    application: \'none\' | \'restart-required\' | \'unknown\';\n    impact: ActivationSnapshot[\'impact\'];\n    liveSessionCount: number;\n}',
+  },
+  {
+    name: 'ActivationSnapshot',
+    declaration: 'export interface ActivationSnapshot {\n    schemaVersion: 1;\n    scope: ProfileScope;\n    mappingRevision: string;\n    mappingSha256: string;\n    snapshotId: string;\n    entries: ActivationState[];\n    nativeHmrObserved: boolean;\n    liveSessionCount: number;\n    impact: \'all-sessions-using-profile\';\n}',
+  },
+  {
+    name: 'ActivationState',
+    declaration: 'export interface ActivationState {\n    id: string;\n    binding: Row[\'binding\'];\n    readiness: Row[\'readiness\'];\n    bundle: {\n        availability: \'installation\' | \'profile\' | \'missing\';\n        profileDeclared: boolean;\n        selected: boolean;\n        started: boolean;\n        declaredRow: \'matched\' | \'ambiguous\' | \'missing\';\n        separateRow: boolean;\n        protected: boolean;\n        error: string | null;\n        version: string | null;\n    } | null;\n    loader: {\n        enabled: boolean;\n        phase: \'pending\' | \'loading\' | \'active\' | \'failed\' | \'unloading\' | null;\n    } | null;\n}',
+  },
+  {
     name: 'AdapterRegistrationHandle',
     declaration: 'export interface AdapterRegistrationHandle {\n    (): void;\n    replace(providers: string[]): void;\n}',
+  },
+  {
+    name: 'AdmissionAgent',
+    declaration: 'export interface AdmissionAgent {\n    readonly ctx: Context;\n    readonly session: Session;\n}',
   },
   {
     name: 'AdmittedPromptContentPart',
@@ -5565,7 +5719,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'ApiSessionAgentError',
-    declaration: 'export type ApiSessionAgentError = RemoteError<\'session/not-found\' | \'session/agent-busy\' | \'session/writer-held\' | \'gateway/internal\'>;',
+    declaration: 'export type ApiSessionAgentError = RemoteError<\'session/not-found\' | \'session/agent-busy\' | \'session/writer-held\' | \'gateway/internal\' | \'agent-preset/not-found\'>;',
   },
   {
     name: 'ApiSessionAgentResult',
@@ -5740,6 +5894,14 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface BashEnvVariableInfo extends BashEnvVariable {\n    contributor: string;\n    key: DshEnvironmentKey;\n}',
   },
   {
+    name: 'BatchHost',
+    declaration: 'export class BatchHost {\n    constructor(private readonly ctx: Context, private readonly resolve: (id: SessionId) => Promise<Agent>);\n    async submit(input: unknown, samples: string | readonly string[]): Promise<ReturnType<BatchQueue[\'enqueue\']>>;\n    audit(batch: string): ReturnType<BatchQueue[\'audit\']>;\n    async close(): Promise<void>;\n}',
+  },
+  {
+    name: 'BatchQueue',
+    declaration: 'export class BatchQueue {\n    constructor(private readonly root: string, private readonly execute: ExecuteStep, private readonly watchdog?: Watchdog);\n    enqueue(workflow: FrozenWorkflow, cwd: string, samples: string | readonly string[]): ReturnType<typeof randomUUID>;\n    audit(batch: string): BatchAudit;\n    drain(): Promise<void>;\n    async close(): Promise<void>;\n}',
+  },
+  {
     name: 'BindingOrigin',
     declaration: 'export type BindingOrigin = \'created\' | \'referenced\' | \'discovered\' | \'tracked\';',
   },
@@ -5756,10 +5918,6 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type BrandedNumber<B extends string> = number & {\n    readonly [BRAND]: B;\n};',
   },
   {
-    name: 'BrowserUseProviderName',
-    declaration: 'export type BrowserUseProviderName = Branded<\'BrowserUseProviderName\'>;',
-  },
-  {
     name: 'BundleDetail',
     declaration: 'export type BundleDetail = {\n    readonly status: \'found\';\n    readonly origin: \'locale\' | \'readme\';\n    readonly path: string;\n    readonly markdown: string;\n} | {\n    readonly status: \'none\';\n};',
   },
@@ -5768,12 +5926,40 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface BundleInfo {\n    name: string;\n    official: boolean;\n    availability: \'installation\' | \'profile\' | \'missing\';\n    installTarget?: {\n        spec: string;\n        version: string;\n    };\n    version?: string;\n    meta?: PluginLocalizedMeta;\n    description?: string;\n    listedByDefault?: boolean;\n    enabled: boolean;\n    installed: boolean;\n    source?: string;\n    optional: boolean;\n    removable: boolean;\n    updatable: boolean;\n    readOnlyReason?: ReadOnlyReason;\n    error?: ManagementError;\n    rows: BundleRowInfo[];\n    overrides: string[];\n}',
   },
   {
+    name: 'BundleInventory',
+    declaration: 'export type BundleInventory = z.input<typeof inventory>;',
+  },
+  {
+    name: 'BundlePreflight',
+    declaration: 'export type BundlePreflight = PreflightResult & {\n    receipt: {\n        schemaVersion: 1;\n        plugin: \'gis-bundle-manifest\';\n        pluginVersion: \'0.1.0\';\n        manifestSha256: string;\n        inventorySha256: string;\n        resultSha256: string;\n    };\n};',
+  },
+  {
     name: 'BundleRowInfo',
     declaration: 'export interface BundleRowInfo {\n    rowId: string;\n    moduleName: string;\n    meta?: PluginLocalizedMeta;\n    entryId?: PluginEntryId;\n}',
   },
   {
     name: 'ButtonProps',
     declaration: 'export interface ButtonProps {\n    readonly label: string;\n    readonly hotkey?: string | undefined;\n    readonly disabled?: boolean | undefined;\n    readonly onPress?: (() => unknown) | undefined;\n}',
+  },
+  {
+    name: 'CapabilitySourceMetadata',
+    declaration: 'export type CapabilitySourceMetadata = {\n    source: string;\n    freshness: \'fresh\' | \'expired\' | \'unknown\';\n    observedAt: number | null;\n    ttlMs: number | null;\n};',
+  },
+  {
+    name: 'CatalogEntry',
+    declaration: 'export interface CatalogEntry extends Omit<Row, \'tools\'> {\n    tools: {\n        name: string;\n        visibility: Visibility;\n    }[];\n    runtime: {\n        packageResolution: PackageResolution;\n        loader: LoaderState;\n    };\n}',
+  },
+  {
+    name: 'CatalogPage',
+    declaration: 'export interface CatalogPage {\n    items: CatalogEntry[];\n    nextCursor: string | null;\n    snapshotId: string;\n    generatedAt: string;\n    source: Source;\n    sourceStatus: {\n        catalog: \'fresh\';\n        runtime: \'fresh\' | \'unknown\';\n    };\n}',
+  },
+  {
+    name: 'CatalogQuery',
+    declaration: 'export type CatalogQuery = z.input<typeof querySchema>;',
+  },
+  {
+    name: 'CatalogView',
+    declaration: 'export interface CatalogView {\n    scope?: object;\n    toolSet?: ResolvedToolSet;\n    presetId?: string;\n    signal?: AbortSignal;\n}',
   },
   {
     name: 'ChangeRequestCheck',
@@ -5904,10 +6090,6 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type CompositionRowEnablement = boolean | \'conditional\';',
   },
   {
-    name: 'ComputerUseProviderName',
-    declaration: 'export type ComputerUseProviderName = Branded<\'ComputerUseProviderName\'>;',
-  },
-  {
     name: 'ConfigureCall',
     declaration: 'export type ConfigureCall = (controls: Readonly<LlmCallControls>, model: Readonly<LlmResolvedModelInfo>) => LlmCallControls;',
   },
@@ -5988,8 +6170,48 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type ContentBlockType = keyof ContentBlockMap;',
   },
   {
+    name: 'ContextAuthorize',
+    declaration: 'export type ContextAuthorize = (session: Session, candidate: ContextCandidate, signal: AbortSignal) => boolean | Promise<boolean>;',
+  },
+  {
+    name: 'ContextCandidate',
+    declaration: 'export interface ContextCandidate {\n    readonly id: string;\n    readonly relativePath: string;\n    readonly kind: \'metadata\' | \'vector\' | \'raster\' | \'artifact\' | \'evidence\';\n    readonly selection: ContextSelection;\n    readonly facets?: readonly string[];\n    readonly expectedVersion?: FsVersion;\n    readonly observations?: readonly ContextObservation[];\n}',
+  },
+  {
+    name: 'ContextField',
+    declaration: 'export type ContextField = \'crs\' | \'axisOrder\' | \'horizontalUnit\' | \'verticalDatum\' | \'dimensions\' | \'extent\' | \'fields\' | \'bands\' | \'noData\' | \'qc\' | \'limitations\';',
+  },
+  {
+    name: 'ContextFieldResult',
+    declaration: 'export interface ContextFieldResult {\n    readonly field: ContextField;\n    readonly state: \'KNOWN\' | \'UNKNOWN\' | \'STALE\' | \'CONFLICT\';\n    readonly observations: readonly ContextObservation[];\n}',
+  },
+  {
+    name: 'ContextGap',
+    declaration: 'export interface ContextGap {\n    readonly field: ContextField;\n    readonly unknown: number;\n    readonly stale: number;\n    readonly conflict: number;\n}',
+  },
+  {
+    name: 'ContextItem',
+    declaration: 'export interface ContextItem {\n    readonly id: string;\n    readonly relativePath: string;\n    readonly kind: ContextCandidate[\'kind\'];\n    readonly selection: ContextSelection;\n    readonly matchedFacets: readonly string[];\n    readonly file: {\n        readonly expectedVersion?: FsVersion;\n        readonly version?: FsVersion;\n        readonly bytes?: number;\n        readonly freshness: \'CURRENT\' | \'STALE\' | \'UNKNOWN\';\n    };\n    readonly fields: readonly ContextFieldResult[];\n}',
+  },
+  {
+    name: 'ContextObservation',
+    declaration: 'export interface ContextObservation {\n    readonly field: ContextField;\n    readonly value: string;\n    readonly source: {\n        readonly kind: \'inspection\' | \'user\';\n        readonly ref: string;\n        readonly observedAt: number;\n    };\n}',
+  },
+  {
     name: 'ContextPressureProjection',
     declaration: 'export interface ContextPressureProjection {\n    pressureTokens?: number;\n    projectedTokens?: number;\n    contextWindow?: number;\n}',
+  },
+  {
+    name: 'ContextRequest',
+    declaration: 'export interface ContextRequest {\n    readonly candidates: readonly ContextCandidate[];\n    readonly taskFacets: readonly string[];\n    readonly requiredFields: readonly ContextField[];\n    readonly optionalFields?: readonly ContextField[];\n    readonly maxItems: number;\n    readonly maxBytes: number;\n}',
+  },
+  {
+    name: 'ContextSelection',
+    declaration: 'export type ContextSelection = \'selected\' | \'dependency\' | \'project-result\' | \'related-metadata\';',
+  },
+  {
+    name: 'ContextSnapshot',
+    declaration: 'export interface ContextSnapshot {\n    readonly schemaVersion: 1;\n    readonly snapshotId: string;\n    readonly scope: {\n        readonly sessionId: SessionId;\n        readonly workspaceRef: string;\n    };\n    readonly status: \'READY\' | \'PARTIAL\' | \'NEEDS_INPUT\' | \'STALE\' | \'BLOCKED\';\n    readonly freshness: \'CURRENT\' | \'STALE\' | \'UNKNOWN\';\n    readonly items: readonly ContextItem[];\n    readonly gaps: readonly ContextGap[];\n    readonly omitted: {\n        readonly unauthorized: number;\n        readonly itemLimit: number;\n        readonly byteBudget: number;\n    };\n}',
   },
   {
     name: 'ContinuableCreateRequest',
@@ -6116,6 +6338,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface CreateWorktreeRequest {\n    name?: string;\n    from?: string;\n}',
   },
   {
+    name: 'CreationProposal',
+    declaration: 'export type CreationProposal = ReviewBasis & ({\n    status: \'REUSE_RECOMMENDED\';\n    candidates: {\n        name: string;\n        schemaSha256: string;\n        evidenceId: string;\n    }[];\n} | {\n    status: \'BLOCKED\';\n    blockers: Blocker[];\n} | {\n    status: \'REVIEW_REQUIRED\';\n    specification: Specification;\n    handoff: {\n        owner: \'MAIN\';\n        authorization: \'REQUIRED\';\n        validation: [\n            \'A_TECHNICAL_FEASIBILITY\',\n            \'B_ISOLATED_BUILD\',\n            \'C_PACKAGED_HOST\'\n        ];\n    };\n});',
+  },
+  {
     name: 'CredentialInfo',
     declaration: 'export interface CredentialInfo {\n    configured: boolean;\n    source?: string;\n    writable: boolean;\n}',
   },
@@ -6148,36 +6374,36 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface CronScheduleRecord {\n    readonly id: ScheduleId;\n    readonly kind: \'cron\';\n    readonly title: string;\n    readonly prompt: string;\n    readonly expression: string;\n    readonly timeZone: string;\n    readonly scheduledAt: string;\n}',
   },
   {
-    name: 'CuaApplicationGrant',
-    declaration: 'export interface CuaApplicationGrant {\n    id: CuaApplicationId;\n    name: string;\n    executablePath?: string | undefined;\n}',
-  },
-  {
-    name: 'CuaApplicationId',
-    declaration: 'export type CuaApplicationId = Branded<\'CuaApplicationId\'>;',
-  },
-  {
-    name: 'CuaApplicationState',
-    declaration: 'export interface CuaApplicationState {\n    allowedApps: readonly CuaApplicationGrant[];\n    blockedApps: readonly CuaApplicationGrant[];\n    persistentAvailable: boolean;\n}',
-  },
-  {
-    name: 'CuaPermissionProcess',
-    declaration: 'export interface CuaPermissionProcess {\n    pid: number;\n    path?: string | undefined;\n    name?: string | undefined;\n}',
-  },
-  {
-    name: 'CuaSystemPermission',
-    declaration: 'export type CuaSystemPermission = \'accessibility\' | \'screenRecording\';',
-  },
-  {
-    name: 'CuaSystemPermissionState',
-    declaration: 'export interface CuaSystemPermissionState {\n    accessibility: boolean;\n    screenRecording: boolean;\n    helper: CuaPermissionProcess;\n    parent: CuaPermissionProcess;\n    launchApplication?: {\n        name: string;\n        path: string;\n        icon?: string | undefined;\n    } | undefined;\n}',
-  },
-  {
     name: 'DailyInput',
     declaration: 'export interface DailyInput {\n    readonly time: string;\n    readonly time_zone: string;\n}',
   },
   {
     name: 'DailyScheduleRecord',
     declaration: 'export interface DailyScheduleRecord {\n    readonly id: ScheduleId;\n    readonly kind: \'daily\';\n    readonly title: string;\n    readonly prompt: string;\n    readonly time: string;\n    readonly timeZone: string;\n    readonly scheduledAt: string;\n}',
+  },
+  {
+    name: 'DatasetField',
+    declaration: 'export interface DatasetField {\n    name: string;\n    type: string;\n}',
+  },
+  {
+    name: 'DatasetLayer',
+    declaration: 'export interface DatasetLayer {\n    name: string;\n    crs: string;\n    crsKnown: boolean;\n    geometry: string;\n    featureCount: number | null;\n    indexed: boolean;\n    bounds: PreviewWindow | null;\n}',
+  },
+  {
+    name: 'DatasetPreview',
+    declaration: 'export type DatasetPreview = {\n    kind: \'metadata\';\n    schemaVersion: 2;\n    sha256: string;\n    scienceStatus: string;\n    source: PreviewSource;\n    name: string;\n    bytes: number;\n    revision: string;\n    format: string;\n    layers: DatasetLayer[];\n    totalLayers: number;\n    raster: {\n        width: number;\n        height: number;\n        bands: number;\n        crs: string;\n        resolution: number[] | null;\n        crsKnown: boolean;\n        noData: string | null;\n        dataType: string;\n    } | null;\n} | {\n    kind: \'vector\';\n    layer: number;\n    offset: number;\n    more: boolean;\n    fields: DatasetField[];\n    totalFields: number;\n    rows: DatasetRow[];\n    bounds: PreviewWindow | null;\n    features: MapFeature[];\n    sampleLimited: boolean;\n} | {\n    kind: \'vector-viewport\';\n    features: MapFeature[];\n    crs: string;\n    bounds: PreviewWindow | null;\n    renderedFeatures: number;\n    vertices: number;\n    sampleLimited: boolean;\n    requestId?: string | undefined;\n} | {\n    kind: \'vector-attributes\';\n    fields: DatasetField[];\n    totalFields: number;\n    rows: DatasetRow[];\n    more: boolean;\n    totalRows: number | null;\n    requestId?: string | undefined;\n} | {\n    kind: \'vector-feature\';\n    feature: MapFeature | null;\n    bounds: PreviewWindow | null;\n    crs: string;\n    requestId?: string | undefined;\n} | {\n    kind: \'raster\';\n    crs: string;\n    bounds: PreviewWindow | null;\n    bands: number[];\n    histogram: number[][];\n    scienceStatus: st /* …truncated — full shape in source */',
+  },
+  {
+    name: 'DatasetPreviewRequest',
+    declaration: 'export type DatasetPreviewRequest = {\n    kind: \'metadata\';\n} | {\n    kind: \'vector\';\n    revision: string;\n    layer: number;\n    offset: number;\n    window: PreviewWindow | null;\n} | (VectorRequest & {\n    kind: \'vector-viewport\';\n    window: PreviewWindow | null;\n    targetCrs?: string;\n}) | (VectorRequest & {\n    kind: \'vector-attributes\';\n    offset: number;\n    limit?: number;\n}) | (VectorRequest & {\n    kind: \'vector-feature\';\n    fid: string | number;\n    targetCrs?: string;\n}) | RasterRequest;',
+  },
+  {
+    name: 'DatasetPreviewResult',
+    declaration: 'export type DatasetPreviewResult = {\n    ok: true;\n    value: DatasetPreview;\n} | {\n    ok: false;\n    code: string;\n};',
+  },
+  {
+    name: 'DatasetRow',
+    declaration: 'export interface DatasetRow {\n    id: string;\n    values: (string | number | boolean | null)[];\n}',
   },
   {
     name: 'DeepSeekLlmApiExtensionMap',
@@ -6202,6 +6428,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'DeveloperMessage',
     declaration: 'export interface DeveloperMessage extends MessageBase {\n    readonly role: \'developer\';\n}',
+  },
+  {
+    name: 'DiagnosticCode',
+    declaration: 'export type DiagnosticCode = \'UNKNOWN_PLUGIN\' | \'DEPENDENCY_MISSING\' | \'DEPENDENCY_CYCLE\' | \'DEPENDENCY_IN_USE\' | \'OPTIONAL_UNAVAILABLE\' | \'UNMAPPED_PLUGIN\' | \'BUNDLE_UNAVAILABLE\' | \'BUNDLE_ERROR\' | \'BUNDLE_MAPPING_CONFLICT\' | \'BUNDLE_PROTECTED\' | \'BUNDLE_HAS_OTHER_ROWS\' | \'BACKEND_NOT_READY\' | \'LOADER_INACTIVE\';',
   },
   {
     name: 'DiffCallView',
@@ -6238,6 +6468,18 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'DirectoryRegistrationHandle',
     declaration: 'export interface DirectoryRegistrationHandle {\n    (): void;\n    replace(entries: readonly LlmConfigurableProvider[]): void;\n}',
+  },
+  {
+    name: 'DiscoveryCandidate',
+    declaration: 'export interface DiscoveryCandidate extends ToolLabel {\n    capabilities: ToolLabel[];\n    bindingRef: string;\n    stepAdmission: \'ADMITTED\';\n    owner: null;\n    executable: \'UNKNOWN\';\n}',
+  },
+  {
+    name: 'DiscoveryRequest',
+    declaration: 'export interface DiscoveryRequest {\n    text?: string;\n    domain?: string;\n    capability?: string;\n    inputKind?: string;\n    outputKind?: string;\n    inputFields?: readonly string[];\n    offset?: number;\n    limit?: number;\n    expectedSnapshotRef?: string;\n    expectedCatalogVersion?: string;\n}',
+  },
+  {
+    name: 'DiscoveryResult',
+    declaration: 'export interface DiscoveryResult {\n    schemaVersion: 1;\n    snapshotRef: string;\n    status: \'MATCHES\' | \'NO_ADMITTED_MATCH\';\n    candidates: DiscoveryCandidate[];\n    truncated: boolean;\n}',
   },
   {
     name: 'Domain',
@@ -6338,6 +6580,18 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'EveryScheduleRecord',
     declaration: 'export interface EveryScheduleRecord {\n    readonly id: ScheduleId;\n    readonly kind: \'every\';\n    readonly title: string;\n    readonly prompt: string;\n    readonly everySeconds: number;\n    readonly scheduledAt: string;\n}',
+  },
+  {
+    name: 'EvidenceImpact',
+    declaration: 'export interface EvidenceImpact extends PlanImpact {\n    evidenceRevision: string;\n    reasons: Record<string, string[]>;\n    verifiedReplacements: string[];\n}',
+  },
+  {
+    name: 'ExecuteStep',
+    declaration: 'export type ExecuteStep = (sessionId: string, step: {\n    tool: string;\n    arguments: string;\n}) => Promise<{\n    ok: true;\n    value: unknown;\n} | {\n    ok: false;\n    code: string;\n    width?: number;\n    height?: number;\n    cellCount?: number;\n    maxCells?: number;\n}>;',
+  },
+  {
+    name: 'Execution',
+    declaration: 'export interface Execution {\n    sessionId: string;\n    workspaceRoot: string;\n    signal: AbortSignal;\n}',
   },
   {
     name: 'FeedbackCategory',
@@ -6512,6 +6766,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type ForgeWorktreeWaiting = \'creation\' | \'restoration\';',
   },
   {
+    name: 'FrozenWorkflow',
+    declaration: 'export type FrozenWorkflow = z.infer<typeof schema>;',
+  },
+  {
     name: 'FsDeleteOutcome',
     declaration: 'export interface FsDeleteOutcome {\n    before: string | null;\n}',
   },
@@ -6582,6 +6840,18 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'GenericResultView',
     declaration: 'export interface GenericResultView {\n    card: \'generic\';\n    title?: string;\n    content?: ContentBlock[];\n}',
+  },
+  {
+    name: 'GisPluginCatalog',
+    declaration: 'export default class GisPluginCatalog extends Service {\n    static inject;\n    constructor(ctx: Context);\n    async listCatalog(query: CatalogQuery = {}, view: CatalogView = {}): Promise<CatalogPage>;\n    async getCatalogEntry(id: string, view: CatalogView = {}): Promise<CatalogEntry>;\n    async runtimeAggregate(view: CatalogView, inputs: RuntimeSources): Promise<RuntimeAggregate>;\n}',
+  },
+  {
+    name: 'GisPreview',
+    declaration: 'export interface GisPreview {\n    name: string;\n    path: string;\n    sha256: string;\n    format: string;\n    image: string;\n    layers: {\n        name: string;\n        crs: string;\n        featureCount: number | null;\n    }[];\n    bbox?: number[];\n    dimensions?: number[];\n    renderedFeatures?: number;\n    vertices?: number;\n    map?: {\n        crs: string;\n        layers: {\n            name: string;\n            features: MapFeature[];\n        }[];\n    };\n    bandCount?: number;\n    crs?: string | null;\n    resolution?: number[] | null;\n    noData?: number | string | null;\n    range?: number[] | null;\n    scienceStatus?: string;\n    display?: string;\n    maskType?: string;\n    source: PreviewSource;\n}',
+  },
+  {
+    name: 'GisRetryPolicy',
+    declaration: 'export type GisRetryPolicy = \'no-auto-retry\' | \'correct-input\';',
   },
   {
     name: 'GoalActivation',
@@ -6690,6 +6960,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'IncompatiblePlugin',
     declaration: 'export interface IncompatiblePlugin {\n    name: string;\n    version: string;\n    runtimeVersion: string;\n    requirements: Record<string, string>;\n}',
+  },
+  {
+    name: 'IndexedIdentity',
+    declaration: 'export interface IndexedIdentity {\n    recordId: string;\n    snapshotId: UUID;\n}',
   },
   {
     name: 'IndexInjection',
@@ -6892,6 +7166,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface ListVersionsOptions {\n    readonly registry?: Registry;\n}',
   },
   {
+    name: 'LiveSource',
+    declaration: 'export interface LiveSource<T> {\n    readonly observedAt: number;\n    readonly ttlMs: number;\n    readonly value: T;\n}',
+  },
+  {
     name: 'LlmAdapter',
     declaration: 'export abstract class LlmAdapter {\n    providerInfo(provider: string): LlmProviderInfo;\n    providerRetryPolicy(_provider: string): ResolvedRetryPolicy | undefined;\n    imageRequestPricing(_provider: string, _model: string): LlmImageRequestPricing | undefined;\n    imageRequestTarget(_provider: string, _model: string, image: ImageAttachmentRef): ImageRequestTarget;\n    listModels(_provider: string): Promise<readonly LlmModelInfo[]>;\n    resolveModel(provider: string, model: string, _signal?: AbortSignal): Promise<LlmResolvedModelInfo>;\n    async prepareCall(provider: string, model: string, signal?: AbortSignal): Promise<PreparedAdapterCall>;\n    abstract stream(options: GenerateOptions): AsyncIterable<StreamChunk>;\n}',
   },
@@ -6996,52 +7274,16 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type LogExporterOptions = Omit<OTLPExporterNodeConfigBase, \'selfObsMeterProvider\'> & {\n    url: string;\n};',
   },
   {
-    name: 'LspHover',
-    declaration: 'export interface LspHover {\n    readonly contents: string;\n    readonly range?: LspRange;\n}',
-  },
-  {
-    name: 'LspLocation',
-    declaration: 'export interface LspLocation {\n    readonly uri: string;\n    readonly range: LspRange;\n}',
-  },
-  {
-    name: 'LspOperation',
-    declaration: 'export type LspOperation = \'goToDefinition\' | \'findReferences\' | \'goToImplementation\' | \'hover\';',
-  },
-  {
-    name: 'LspPosition',
-    declaration: 'export interface LspPosition {\n    readonly line: number;\n    readonly character: number;\n}',
-  },
-  {
-    name: 'LspProvider',
-    declaration: 'export interface LspProvider {\n    readonly id: LspProviderId;\n    readonly extensionToLanguage: Readonly<Record<string, string>>;\n    query(request: LspProviderQuery, signal?: AbortSignal): Promise<LspQueryResult>;\n}',
-  },
-  {
-    name: 'LspProviderId',
-    declaration: 'export type LspProviderId = Branded<\'LspProviderId\'>;',
-  },
-  {
-    name: 'LspProviderQuery',
-    declaration: 'export interface LspProviderQuery extends LspQueryRequest {\n    readonly languageId: string;\n}',
-  },
-  {
-    name: 'LspQueryRequest',
-    declaration: 'export interface LspQueryRequest {\n    readonly operation: LspOperation;\n    readonly filePath: string;\n    readonly position: LspPosition;\n    readonly workspaceRoot: string;\n}',
-  },
-  {
-    name: 'LspQueryResult',
-    declaration: 'export type LspQueryResult = {\n    readonly kind: \'locations\';\n    readonly locations: readonly LspLocation[];\n    readonly resolvedWorkspaceUri: string;\n} | {\n    readonly kind: \'hover\';\n    readonly hover: LspHover | null;\n};',
-  },
-  {
-    name: 'LspRange',
-    declaration: 'export interface LspRange {\n    readonly start: LspPosition;\n    readonly end: LspPosition;\n}',
-  },
-  {
     name: 'ManagementError',
     declaration: 'export interface ManagementError {\n    code: ReadOnlyReason | \'unknown-plugin\' | \'invalid-spec\' | \'already-installed\' | \'ambiguous-install\' | \'not-bundle\' | \'not-removable\' | \'stop-profile\' | \'bundle-in-use\' | \'stale-approval\' | \'incompatible-version\' | \'unsupported-platform\' | \'operation-error\';\n    diagnostic?: string;\n    incompatible?: IncompatiblePlugin[];\n}',
   },
   {
     name: 'ManualCompactAgentContext',
     declaration: 'export interface ManualCompactAgentContext extends CompactionAgentContext {\n    runMaintenance<T>(task: (signal: AbortSignal) => Promise<T>): Promise<T>;\n}',
+  },
+  {
+    name: 'MapFeature',
+    declaration: 'export interface MapFeature {\n    id: string;\n    shapes: {\n        kind: \'point\' | \'line\' | \'polygon\';\n        paths: number[][][];\n    }[];\n    properties: Record<string, string | number | boolean | null>;\n}',
   },
   {
     name: 'MarketCompatibility',
@@ -7236,6 +7478,14 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface MessageSourceMap {\n    user: {\n        kind: \'user\';\n        recoverTurn?: number;\n    };\n    model: ModelMessageSource;\n    tool: ToolMessageSource;\n    \'system-prompt\': SystemPromptMessageSource;\n}',
   },
   {
+    name: 'Metadata',
+    declaration: 'export interface Metadata extends Omit<Projection, \'producer\' | \'validation\'> {\n    projections: Projection[];\n}',
+  },
+  {
+    name: 'MetadataPage',
+    declaration: 'export interface MetadataPage {\n    items: (Metadata & {\n        recordId: string;\n        indexedAt: string;\n    })[];\n    nextCursor: string | null;\n    snapshotId: UUID;\n    returned: number;\n    total: number;\n    featureCursor: \'NOT_IMPLEMENTED\';\n}',
+  },
+  {
     name: 'ModDefinition',
     declaration: 'export interface ModDefinition {\n    readonly name: string;\n    readonly version?: string;\n    readonly root?: string;\n    readonly options?: PluginOptions;\n    readonly register: ModRegister;\n}',
   },
@@ -7312,32 +7562,8 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type ObjectJsonSchema = JsonSchemaNode & {\n    type: \'object\';\n};',
   },
   {
-    name: 'OfficeExtension',
-    declaration: 'export type OfficeExtension = \'doc\' | \'docx\' | \'xls\' | \'xlsx\' | \'ppt\' | \'pptx\';',
-  },
-  {
-    name: 'OfficeSourceKey',
-    declaration: 'export type OfficeSourceKey = Branded<\'OfficeSourceKey\'>;',
-  },
-  {
-    name: 'OfficeToPdfGeneration',
-    declaration: 'export type OfficeToPdfGeneration = Branded<\'OfficeToPdfGeneration\'>;',
-  },
-  {
-    name: 'OfficeToPdfKey',
-    declaration: 'export type OfficeToPdfKey = Branded<\'OfficeToPdfKey\'>;',
-  },
-  {
-    name: 'OfficeToPdfPriority',
-    declaration: 'export type OfficeToPdfPriority = \'foreground\' | \'background\';',
-  },
-  {
-    name: 'OfficeToPdfRequest',
-    declaration: 'export interface OfficeToPdfRequest {\n    readonly extension: OfficeExtension;\n    readonly priority: OfficeToPdfPriority;\n    readonly source: {\n        readonly key: OfficeSourceKey;\n        readonly version: string;\n        readonly bytes?: number;\n        read(signal: AbortSignal, maxBytes: number): Promise<{\n            readonly bytes: Uint8Array;\n            readonly version: string;\n        }>;\n    };\n}',
-  },
-  {
-    name: 'OfficeToPdfResult',
-    declaration: 'export interface OfficeToPdfResult {\n    readonly pdf: Uint8Array;\n    readonly missingFonts: string[];\n    readonly cacheKey: OfficeToPdfKey;\n    readonly generation: OfficeToPdfGeneration;\n}',
+    name: 'ObjectValue',
+    declaration: 'export type ObjectValue = {\n    [key: string]: import(\'@deepseek-ai/dsh-util-values\').JsonValue;\n};',
   },
   {
     name: 'OnboardingPage',
@@ -7434,6 +7660,22 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'PiAiRequestHeaderContext',
     declaration: 'export interface PiAiRequestHeaderContext extends Readonly<Pick<GenerateOptions<string>, \'provider\' | \'model\' | \'sessionId\' | \'purpose\'>> {\n    readonly baseURL: string;\n}',
+  },
+  {
+    name: 'PlanBlocker',
+    declaration: 'export interface PlanBlocker {\n    code: BlockCode;\n    parameter?: string;\n    upstreamStepId?: string;\n}',
+  },
+  {
+    name: 'PlanExecutionObservation',
+    declaration: 'export type PlanExecutionObservation = Readonly<{\n    stepId: string;\n    revision: string;\n    callId: ToolCallResult[\'callId\'];\n} & ({\n    status: \'completed\';\n    receipt: ToolExecutionSuccess[\'value\'];\n} | {\n    status: \'failed\' | \'cancelled\';\n    error: Readonly<{\n        message: string;\n        name?: string;\n        code?: string;\n    }>;\n    retryPolicy: GisRetryPolicy;\n})>;',
+  },
+  {
+    name: 'PlanImpact',
+    declaration: 'export interface PlanImpact {\n    schemaVersion: 1;\n    planId: string;\n    previousRevision: string;\n    revision: string;\n    added: string[];\n    removed: string[];\n    changed: {\n        id: string;\n        reason: \'GOAL_CHANGED\' | \'STEP_CHANGED\' | \'INPUT_REVISION_CHANGED\';\n    }[];\n    invalidated: string[];\n    structurallyPreserved: string[];\n}',
+  },
+  {
+    name: 'PlanProposal',
+    declaration: 'export interface PlanProposal {\n    schemaVersion: 1;\n    planId: string;\n    revision: string;\n    status: \'READY_FOR_AGENT\' | \'BLOCKED\';\n    order: string[];\n    steps: {\n        id: string;\n        dependsOn: string[];\n        status: \'READY_FOR_AGENT\' | \'BLOCKED\';\n        blockers: PlanBlocker[];\n    }[];\n}',
   },
   {
     name: 'PlatformSession',
@@ -7544,6 +7786,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type PluginVersionList = {\n    readonly status: \'listed\';\n    readonly installed: string;\n    readonly registry: Registry;\n    readonly attempts: readonly RegistryAttempt[];\n    readonly versions: readonly PluginVersion[];\n    readonly omitted: number;\n} | {\n    readonly status: \'refused\';\n    readonly problem: \'not-updatable\' | \'not-found\' | \'network\' | \'unknown\';\n    readonly reason: string;\n    readonly attempts: readonly RegistryAttempt[];\n};',
   },
   {
+    name: 'PointRequest',
+    declaration: 'export interface PointRequest {\n    sourceCrs: string;\n    targetCrs: string;\n    axisOrder: string;\n    points: number[][];\n}',
+  },
+  {
     name: 'PostToolDecision',
     declaration: 'export type PostToolDecision = {\n    kind: \'accept\';\n    content?: ContentBlock[];\n    value?: never;\n    additionalContexts?: UserMessage[];\n} | {\n    kind: \'accept\';\n    value: JsonValue;\n    content?: never;\n    additionalContexts?: UserMessage[];\n} | {\n    kind: \'block\';\n    feedback: ContentBlock[];\n    additionalContexts?: UserMessage[];\n};',
   },
@@ -7592,6 +7838,18 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type PreToolDecision = {\n    kind: \'allow\';\n} | {\n    kind: \'deny\';\n    reason: string;\n    info?: ToolErrorInfo;\n} | {\n    kind: \'cancel\';\n} | {\n    kind: \'ask\';\n    reason?: string;\n    displayReason?: {\n        readonly en: string;\n        readonly [locale: string]: string;\n    };\n};',
   },
   {
+    name: 'PreviewResult',
+    declaration: 'export type PreviewResult = {\n    ok: true;\n    value: GisPreview;\n} | {\n    ok: false;\n    code: string;\n};',
+  },
+  {
+    name: 'PreviewSource',
+    declaration: 'export interface PreviewSource {\n    sessionId: string;\n    callId: string | null;\n    qc: string | null;\n    recordedHash: string | null;\n    verified: boolean;\n}',
+  },
+  {
+    name: 'PreviewWindow',
+    declaration: 'export interface PreviewWindow {\n    west: number;\n    south: number;\n    east: number;\n    north: number;\n}',
+  },
+  {
     name: 'Principal',
     declaration: 'export type Principal = PrincipalMap[keyof PrincipalMap];',
   },
@@ -7612,12 +7870,28 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type ProductTelemetryRecord = OTelEventRecord;',
   },
   {
+    name: 'ProfileCompensation',
+    declaration: 'export type ProfileCompensation = {\n    status: \'restored\';\n    receipt: ProfileMutationReceipt;\n} | {\n    status: \'concurrent-drift\' | \'manual-recovery-required\' | \'cancelled\';\n    observedDigest: string;\n} | {\n    status: \'rollback-failed\';\n    receipt: ProfileMutationReceipt;\n};',
+  },
+  {
+    name: 'ProfileMutationReceipt',
+    declaration: 'export interface ProfileMutationReceipt {\n    bundle: string;\n    enabled: boolean;\n    application: Application;\n    beforeDigest: string;\n    afterDigest: string | null;\n    expectedDigest: string;\n    native?: ChangeResult;\n}',
+  },
+  {
     name: 'ProfilePnpmInvocation',
     declaration: 'export interface ProfilePnpmInvocation {\n    readonly command: string;\n    readonly args: readonly string[];\n    readonly env: Readonly<Record<string, string>>;\n}',
   },
   {
     name: 'ProfileReconciliation',
     declaration: 'export interface ProfileReconciliation {\n    warnings: string[];\n    pending: PendingModule[];\n    restartReason?: \'module-comparison\' | \'package-moved\';\n}',
+  },
+  {
+    name: 'ProfileScope',
+    declaration: 'export type ProfileScope = z.infer<typeof scopeSchema>;',
+  },
+  {
+    name: 'Projection',
+    declaration: 'export interface Projection {\n    path: string;\n    sourceHash: string;\n    format: string;\n    layers: {\n        name: string;\n        crs: string | null;\n        featureCount: {\n            value: number | null;\n            scope: \'exact\' | \'unknown\';\n        };\n        fields: z.infer<typeof field>[] | null;\n        geometryType: string | null;\n    }[];\n    extent: {\n        value: number[] | null;\n        scope: \'reported\' | \'unknown\';\n    };\n    raster: {\n        dimensions: number[];\n        bandCount: number;\n        crs: string | null;\n        resolution: number[] | null;\n        noData: number | string | null;\n        range: {\n            value: number[] | null;\n            scope: \'sampled\' | \'unknown\';\n            description: string;\n        };\n    } | null;\n    missing: string[];\n    producer: {\n        plugin: string;\n        version: string | null;\n        backendVersion: string | null;\n        method: string;\n        acquisition: \'direct-host-service\';\n        sessionId: string;\n        callId: string | null;\n        qc: string | null;\n    };\n    validation: {\n        validationStatus: \'passed\' | \'failed\';\n        fieldFindings: number;\n        geometryFindings: number;\n        failedRules: number;\n        kinds: string[];\n    } | null;\n    scienceStatus: string;\n}',
   },
   {
     name: 'ProjectionChangeListener',
@@ -7650,6 +7924,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'ProjectionSnapshot',
     declaration: 'export interface ProjectionSnapshot {\n    asOfSeq: SessionSeqCursor;\n    values: Partial<SessionProjectionMap>;\n}',
+  },
+  {
+    name: 'ProjectReceiptRequest',
+    declaration: 'export interface ProjectReceiptRequest {\n    project: string;\n    projectRevision: number;\n    sessionId: string;\n    sourceRevision: string;\n    callId: string;\n}',
   },
   {
     name: 'PromptAssembly',
@@ -7750,6 +8028,14 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'QueueAction',
     declaration: 'export type QueueAction = {\n    readonly kind: \'edit\';\n    readonly content: readonly TextBlock[];\n} | {\n    readonly kind: \'remove\';\n} | {\n    readonly kind: \'steer\';\n};',
+  },
+  {
+    name: 'RasterRequest',
+    declaration: 'export interface RasterRequest {\n    kind: \'raster\';\n    revision: string;\n    band?: number;\n    window?: PreviewWindow | null;\n    targetCrs?: string | null;\n    maxWidth?: number;\n    maxHeight?: number;\n    bands?: number[];\n    stretch?: {\n        mode: \'minmax\' | \'percentile\' | \'histogram\';\n        low?: number;\n        high?: number;\n    };\n    noDataMask?: \'transparent\' | \'highlight\';\n    requestId?: string;\n}',
+  },
+  {
+    name: 'RasterSelection',
+    declaration: 'export interface RasterSelection {\n    path: string;\n    sha256: string;\n    bands: number[];\n    window: PreviewWindow | null;\n    stretch: {\n        mode: \'minmax\' | \'percentile\' | \'histogram\';\n        low?: number;\n        high?: number;\n    };\n    noDataMask: \'transparent\' | \'highlight\';\n}',
   },
   {
     name: 'ReadFileLine',
@@ -7888,10 +8174,6 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface RemoteUplinkWindow {\n    readonly maxBytes: number;\n    readonly frameOverheadBytes: number;\n}',
   },
   {
-    name: 'RenderedDocumentBytes',
-    declaration: 'export interface RenderedDocumentBytes extends WorkspaceFileBytes {\n    readonly missingFonts: string[];\n    readonly generation: OfficeToPdfGeneration;\n}',
-  },
-  {
     name: 'ReplayEnvelope',
     declaration: 'export interface ReplayEnvelope {\n    response: unknown;\n    blocks?: readonly unknown[];\n}',
   },
@@ -7902,10 +8184,6 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'RequestErrorAction',
     declaration: 'export type RequestErrorAction = {\n    kind: \'retry\';\n} | undefined;',
-  },
-  {
-    name: 'RequestHeaderReason',
-    declaration: 'export type RequestHeaderReason = \'initial\' | \'resume\' | \'change\' | \'series\';',
   },
   {
     name: 'RequestImageAttachment',
@@ -7949,7 +8227,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'ResolvedToolSet',
-    declaration: 'export interface ResolvedToolSet {\n    dispose(): void;\n    view(scope: ScopeKey | undefined): ReadonlyMap<string, ToolDefinition>;\n}',
+    declaration: 'export interface ResolvedToolSet {\n    readonly exposure?: (name: string) => \'immediate\' | \'deferred\' | \'activated\' | undefined;\n    readonly registration?: (name: string) => object | undefined;\n    dispose(): void;\n    view(scope: ScopeKey | undefined): ReadonlyMap<string, ToolDefinition>;\n}',
   },
   {
     name: 'RestartReason',
@@ -7976,6 +8254,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type ReviewDecision = \'approved\' | \'changes-requested\' | \'review-required\' | \'none\';',
   },
   {
+    name: 'Row',
+    declaration: 'export type Row = z.infer<typeof row>;',
+  },
+  {
     name: 'RpcId',
     declaration: 'export type RpcId = Branded<\'rpc-id\'>;',
   },
@@ -7986,6 +8268,22 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'RunnerFailureRule',
     declaration: 'export interface RunnerFailureRule {\n    allowedExitCodes?: readonly number[];\n    fatalSignatures: readonly string[];\n    informationalLines?: readonly string[];\n}',
+  },
+  {
+    name: 'RuntimeAggregate',
+    declaration: 'export interface RuntimeAggregate {\n    catalogVersion: string;\n    sources: {\n        catalog: CapabilitySource<readonly (Omit<CatalogEntry, \'runtime\' | \'tools\'> & {\n            tools: string[];\n        })[]>;\n        installation: CapabilitySource<readonly (Pick<CatalogEntry, \'id\'> & CatalogEntry[\'runtime\'])[]>;\n        skills: CapabilitySource<readonly string[]>;\n        mcp: CapabilitySource<readonly string[]>;\n        doctor: CapabilitySource<{\n            readonly profile: string;\n            readonly ready: boolean;\n        }>;\n        tools: CapabilitySource<readonly string[]>;\n    };\n}',
+  },
+  {
+    name: 'RuntimeDiscoveryResult',
+    declaration: 'export type RuntimeDiscoveryResult = {\n    status: \'STALE_SNAPSHOT\';\n    catalogVersion: string;\n} | {\n    status: \'OK\';\n    catalogVersion: string;\n    snapshotRef: string;\n    admittedTools: string[];\n    candidateCapabilities: CapabilityCard[];\n    candidateSkills: string[];\n    truncated: boolean;\n    sources: CapabilitySourceMetadata[];\n    backendReady: boolean | null;\n};',
+  },
+  {
+    name: 'RuntimeReader',
+    declaration: 'export type RuntimeReader = (agent: Agent, signal: AbortSignal) => Promise<RuntimeSources>;',
+  },
+  {
+    name: 'RuntimeSources',
+    declaration: 'export interface RuntimeSources {\n    readonly skills?: LiveSource<readonly string[]>;\n    readonly mcp?: LiveSource<readonly string[]>;\n    readonly doctor?: LiveSource<{\n        readonly profile: string;\n        readonly ready: boolean;\n    }>;\n}',
   },
   {
     name: 'SandboxEnforcement',
@@ -8162,6 +8460,14 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'SearchResultView',
     declaration: 'export type SearchResultView = SearchMatchesResultView | SearchPathsResultView;',
+  },
+  {
+    name: 'SelectionIntent',
+    declaration: 'export type SelectionIntent = {\n    kind: \'vector\';\n    path: string;\n    sha256: string;\n    layer: number;\n    fids: string[];\n} | {\n    kind: \'raster\';\n    left: RasterSelection;\n    right?: RasterSelection;\n    mode: \'single\' | \'swipe\' | \'side-by-side\';\n    position: number;\n} | {\n    kind: \'pick\';\n    path: string;\n    sha256: string;\n    objectId: string;\n    pickXyz: number[];\n};',
+  },
+  {
+    name: 'SelectionResult',
+    declaration: 'export type SelectionResult = {\n    ok: true;\n    nonce: string;\n    expiresAt: number;\n} | {\n    ok: false;\n};',
   },
   {
     name: 'SendTeamMessageRequest',
@@ -8792,6 +9098,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface SessionTitleUserMessage {\n    readonly seq: SessionSeq;\n    readonly text: string;\n}',
   },
   {
+    name: 'SessionToolAdmission',
+    declaration: 'export interface SessionToolAdmission {\n    confirm(signal: AbortSignal): boolean;\n    revoke(): void;\n    restore(): void;\n}',
+  },
+  {
     name: 'SessionUpdateQueueRequest',
     declaration: 'export interface SessionUpdateQueueRequest {\n    readonly sessionId: SessionId;\n    readonly itemId: MessageId;\n    readonly action: QueueAction;\n}',
   },
@@ -9110,10 +9420,6 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'SpillSource',
     declaration: 'export type SpillSource = {\n    kind: \'tool\';\n    toolName: string;\n    callId: ToolCallId;\n    label: string;\n} | {\n    kind: \'session-reference\';\n    sessionId: SessionId;\n    label: string;\n};',
-  },
-  {
-    name: 'SshStreamEndpoint',
-    declaration: 'export type SshStreamEndpoint = z.infer<typeof streamEndpointSchema>;',
   },
   {
     name: 'StagedAttachment',
@@ -9557,7 +9863,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'ToolErrorInfo',
-    declaration: 'export interface ToolErrorInfo {\n    publicationOutcome?: \'unknown\';\n    name: string;\n    code: string;\n    reason?: string;\n}',
+    declaration: 'export interface ToolErrorInfo {\n    metrics?: Readonly<Record<string, number>>;\n    publicationOutcome?: \'unknown\';\n    name: string;\n    code: string;\n    reason?: string;\n}',
   },
   {
     name: 'ToolExecution',
@@ -9602,6 +9908,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'ToolInfo',
     declaration: 'export interface ToolInfo {\n    name: string;\n    description: string;\n}',
+  },
+  {
+    name: 'ToolLabel',
+    declaration: 'export interface ToolLabel {\n    name: string;\n    schemaSha256: string;\n    domain: string;\n    capability: string;\n    inputKind: string;\n    outputKind: string;\n}',
   },
   {
     name: 'ToolMessageSource',
@@ -9661,7 +9971,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'ToolsService',
-    declaration: 'export class ToolsService extends Service {\n    static inject;\n    static Config;\n    constructor(ctx: Context);\n    register(definition: ToolDefinition, options: ToolRegistrationOptions = {}): () => void;\n    restrict(filter: ToolRestriction): () => void;\n    get(name: string, scope?: ScopeKey, toolSet?: ResolvedToolSet): ToolDefinition | undefined;\n    executable(name: string, scope?: ScopeKey, toolSet?: ResolvedToolSet): ToolDefinition | undefined;\n    async resolve(context: ToolActivationContext): Promise<ResolvedToolSet>;\n    definitions(scope?: ScopeKey, toolSet?: ResolvedToolSet): readonly ToolDefinition[];\n    schemas(scope?: ScopeKey, toolSet?: ResolvedToolSet): ToolSchema[];\n    setExecutor(executor: ToolExecutor): () => void;\n    async execute(input: ToolBatchInput): Promise<ToolBatchResult>;\n    guard(guard: ToolGuard): () => void;\n    checkGuards(exec: ToolExecution): string | undefined;\n}',
+    declaration: 'export class ToolsService extends Service {\n    static inject;\n    static Config;\n    stage(agent: ScopeKey, deferred: readonly string[], active: readonly string[]): void;\n    constructor(ctx: Context);\n    register(definition: ToolDefinition, options: ToolRegistrationOptions = {}): () => void;\n    restrict(filter: ToolRestriction): () => void;\n    get(name: string, scope?: ScopeKey, toolSet?: ResolvedToolSet): ToolDefinition | undefined;\n    executable(name: string, scope?: ScopeKey, toolSet?: ResolvedToolSet): ToolDefinition | undefined;\n    async resolve(context: ToolActivationContext): Promise<ResolvedToolSet>;\n    definitions(scope?: ScopeKey, toolSet?: ResolvedToolSet): readonly ToolDefinition[];\n    schemas(scope?: ScopeKey, toolSet?: ResolvedToolSet): ToolSchema[];\n    setExecutor(executor: ToolExecutor): () => void;\n    async execute(input: ToolBatchInput): Promise<ToolBatchResult>;\n    guard(guard: ToolGuard): () => void;\n    checkGuards(exec: ToolExecution): string | undefined;\n}',
   },
   {
     name: 'ToolUpdate',
@@ -9898,6 +10208,14 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'VerifiedWebhookDelivery',
     declaration: 'export interface VerifiedWebhookDelivery<K extends string = string> {\n    readonly kind: K;\n    readonly source: WebhookSourceId;\n    readonly deliveryId: WebhookDeliveryId;\n    readonly event: WebhookEventOf<K>;\n    readonly receivedAt: number;\n}',
+  },
+  {
+    name: 'Watchdog',
+    declaration: 'export type Watchdog = (input: WatchdogInput, ids: {\n    batchId: string;\n    taskId: string;\n    requestId: string;\n}, signal: AbortSignal) => Promise<unknown>;',
+  },
+  {
+    name: 'WatchdogInput',
+    declaration: 'export type WatchdogInput = z.infer<typeof payload>;',
   },
   {
     name: 'WebBootBatch',

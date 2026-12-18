@@ -592,17 +592,18 @@ function withBundles(manifest: ProfileManifest, bundles: readonly string[]): Pro
 /**
  * Normalize an exact installation-owned bundle tuple to its shipped template,
  * preserving all other manifest fields. Other bundle lists remain untouched.
+ * @param binName - Diagnostic prefix for manifest errors.
+ * @param name - Shipped template name, including web for the Desktop host.
+ * @param dir - Initialized profile directory.
  */
-function normalizeShippedProfile(name: string, dir: string, manifest: ProfileManifest): ProfileManifest {
+export function normalizeShippedProfile(binName: string, name: string, dir: string): void {
+  const manifest = readProfileManifest(binName, dir)
   const installationOwned = INSTALLATION_OWNED_PROFILE_TUPLES[name]
   const template = PROFILE_TEMPLATES[name]
   const bundles = manifest.dsh?.profile?.bundles
-  if (template === undefined || bundles === undefined) return manifest
+  if (template === undefined || bundles === undefined) return
   const isRetiredTuple = installationOwned !== undefined && sameBundles(bundles, installationOwned)
-  if (!isRetiredTuple) return manifest
-  const normalized = withBundles(manifest, template.bundles)
-  writeProfileManifest(dir, normalized)
-  return normalized
+  if (isRetiredTuple) writeProfileManifest(dir, withBundles(manifest, template.bundles))
 }
 
 /**
@@ -740,7 +741,7 @@ export function loadProfile(
     initProfile(dir, template.bundles)
   }
   removeLinkProjections(dir)
-  normalizeShippedProfile(name, dir, readProfileManifest(binName, dir))
+  normalizeShippedProfile(binName, name, dir)
   return loadProfileDirectory(binName, dir, installAnchor, options)
 }
 

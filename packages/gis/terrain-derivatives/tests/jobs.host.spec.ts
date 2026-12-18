@@ -50,10 +50,14 @@ it('streams cancellation and reconciles interrupted native terrain history in a 
   try {
     const rows = ctx.jobController.list({ sessionId: session.id }, AbortSignal.timeout(5000))[Symbol.asyncIterator]()
     try {
-      const running = (await rows.next()).value.jobs[0]
+      const first = await rows.next()
+      if (first.done || !first.value.jobs[0]) throw new Error('Missing running job')
+      const running = first.value.jobs[0]
       expect(running).toMatchObject({ kind: 'terrain', status: 'running', progress: 'Running GDAL terrain derivatives' })
       expect(ctx.jobController.kill({ sessionId: session.id, jobId: running.id })).toEqual({ outcome: 'requested' })
-      expect((await rows.next()).value.jobs[0]).toMatchObject({ status: 'stopping' })
+      const stopping = await rows.next()
+      if (stopping.done) throw new Error('Missing cancellation')
+      expect(stopping.value.jobs[0]).toMatchObject({ status: 'stopping' })
       const restart = await host()
       const projection = await restart.sessionProjections.register(terrainRecovery)
       const resumed = restart.sessions.prepare(session.id, {
@@ -68,7 +72,9 @@ it('streams cancellation and reconciles interrupted native terrain history in a 
       await restart.jobs.wait(recovery.id, 1000, resumed.id)
       const recovered = restart.jobController.list({ sessionId: resumed.id }, AbortSignal.timeout(5000))[Symbol.asyncIterator]()
       try {
-        expect((await recovered.next()).value.jobs[0]).toMatchObject({ kind: 'terrain-reconcile', status: 'failed',
+        const resumedRow = await recovered.next()
+        if (resumedRow.done) throw new Error('Missing recovery')
+        expect(resumedRow.value.jobs[0]).toMatchObject({ kind: 'terrain-reconcile', status: 'failed',
           detail: 'reconcile-on-restart', label: 'Interrupted terrain job ' + running.id })
       } finally { await recovered.return?.() }
       finishCleanup(undefined)
@@ -78,8 +84,9 @@ it('streams cancellation and reconciles interrupted native terrain history in a 
       for await (const frame of observation) frames.push(frame)
       expect(frames.flatMap(frame => frame.type === 'output' ? frame.chunks.map(chunk => chunk.text) : []))
         .toEqual(['accepted\n', 'stopping\n', 'terminated\n'])
+      const terminated: unknown = expect.stringContaining('terminated')
       expect(frames.at(-1)).toMatchObject({
-        type: 'status', job: { status: 'killed', detail: expect.stringContaining('terminated') },
+        type: 'status', job: { status: 'killed', detail: terminated },
       })
     } finally { await rows.return?.() }
   } finally {

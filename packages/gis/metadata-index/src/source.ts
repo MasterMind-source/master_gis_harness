@@ -12,7 +12,7 @@ export class IndexError extends Error {
 /** @param path - Session-relative source. @returns Validated path without normalization. */
 export function safePath(path: string): string {
   if (typeof path !== 'string' || path.length < 1 || path.length > 512 || isAbsolute(path)
-    || [...path].some(c => c.charCodeAt(0) < 32 || c === ':' || c.charCodeAt(0) === 92)
+    || Array.from(path).some(c => c.charCodeAt(0) < 32 || c === ':' || c.charCodeAt(0) === 92)
     || path.split('/').some(p => !p || p === '.' || p === '..' || p.startsWith('.'))) throw new IndexError('PATH')
   return path
 }

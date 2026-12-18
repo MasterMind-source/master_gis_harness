@@ -1,4 +1,6 @@
 /** Exact, directional exceptions to the shipped SDK/Desktop capability comparison. */
+import { createRequire } from 'node:module'
+
 export type ToolMode = 'standard' | 'ptc'
 
 interface Exception {
@@ -7,23 +9,38 @@ interface Exception {
   reason: string
 }
 
-/** Intentional product differences; obsolete entries fail alongside undeclared differences. */
+const sdkOnly = [
+  'ask_user_question', process.platform === 'win32' ? 'pwsh' : 'bash', 'create_goal',
+  'edit', 'get_goal', 'glob', 'grep', 'interrupt_agent', 'job_kill', 'job_list', 'job_output',
+  'list_agents', 'plugin_manager', 'present', 'read', 'read_image', 'schedule_create',
+  'schedule_edit', 'schedule_list', 'schedule_view', 'send_message', 'subagent', 'subagent_fork',
+  'todo_write', 'update_goal', 'web_fetch', 'web_search', 'workflow', 'write',
+]
+const core = createRequire(import.meta.url)('@deepseek-ai/dsh-gis-core/bundle.json') as { includes_plugins: string[] }
+const evidence = core.includes_plugins.find(id => id.endsWith('-evidence'))
+if (evidence === undefined) throw new Error('GIS core is missing evidence queries')
+const gisOnly = [
+  'gis_discover_capabilities', 'gis.delivery.export', evidence.replace(/-evidence$/u, '-query').replaceAll('-', '.'), 'gis_metadata_index.query',
+  'project.associate', 'project.create', 'project.query', 'project.session', 'project.update',
+  'vector.reproject', 'workspace.discover', 'workspace.initializeDirectory', 'workspace.reference', 'workspace.resolve',
+  'map.compliance_check', 'map.produce', 'dataset.attributes.clean', 'dataset.schema_validate', 'spatial.relate',
+  'vector.buffer', 'vector.geometry.measure', 'vector.geometry.repair', 'vector.geometry.simplify',
+  'vector.overlay.difference', 'vector.overlay.erase', 'vector.overlay.intersection', 'vector.overlay.union', 'vector.topology.validate',
+]
+const differences: Exception[] = [
+  ...sdkOnly.map((tool): Exception => ({ tool, side: 'sdk', reason: 'General SDK tools are outside the GIS workbench.' })),
+  ...gisOnly.map((tool): Exception => ({ tool, side: 'desktop', reason: 'The GIS workbench supplies domain tools.' })),
+]
+
+/** Both SDK executors compare against the same Web default. */
 export const toolParityExceptions: Record<ToolMode, readonly Exception[]> = {
-  standard: [{ tool: 'list_subagent_models', side: 'desktop',
-    reason: 'Desktop enables subagent model discovery; SDK delegation inherits the caller model by default.' }],
-  ptc: [
-    { tool: 'list_subagent_models', side: 'desktop',
-      reason: 'Desktop enables subagent model discovery; SDK delegation inherits the caller model by default.' },
-    { tool: 'plugin_manager', side: 'sdk',
-      reason: 'SDK PTC changes are persisted for restart without replacing active bindings because HMR is disabled; Desktop PTC excludes management in its HMR-enabled preset.' },
-    { tool: 'workflow', side: 'sdk',
-      reason: 'The SDK PTC overlay changes only the executor so existing base workflow callers keep working; Desktop PTC uses run_code orchestration and omits the separate workflow surface.' },
-  ],
+  standard: differences,
+  ptc: differences,
 }
 
 /**
  * Compare actual step-admitted sets, rejecting both drift and unused exceptions.
- * @param mode - matching SDK executor and Desktop preset.
+ * @param mode - SDK executor compared with gis-core.
  * @param sdk - SDK capability names.
  * @param desktop - Desktop capability names.
  * @param exceptions - exact one-sided product differences with their rationale.

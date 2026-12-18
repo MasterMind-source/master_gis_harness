@@ -43,8 +43,8 @@ export function parseDescriptor(value: unknown, input: string): Descriptor {
   for (const [field, length] of [[result.transform, 6], [result.resolution, 2], [result.bounds, 4]] as const) {
     if (field !== null && (field.length !== length || !field.every(Number.isFinite))) fail()
   }
-  if (result.files.length !== (result.driver === 'ENVI' ? 2 : 1) || result.files[0]?.path !== input || result.files[0]?.role !== 'raster') fail()
-  if (result.driver === 'ENVI' && (result.files[1]?.path !== input.slice(0, -4) + '.hdr' || result.files[1]?.role !== 'header' || !result.layout)) fail()
+  if (result.files.length !== (result.driver === 'ENVI' ? 2 : 1) || result.files[0]?.path !== input || result.files[0].role !== 'raster') fail()
+  if (result.driver === 'ENVI' && (result.files[1]?.path !== input.slice(0, -4) + '.hdr' || result.files[1].role !== 'header' || !result.layout)) fail()
   if (result.driver === 'GTiff' && result.layout !== null) fail()
   if (result.files.some(f => !/^[a-f0-9]{64}$/.test(f.sha256)
     || !Number.isSafeInteger(f.size) || f.size <= 0 || !Number.isFinite(Date.parse(f.modifiedAt)))) fail()

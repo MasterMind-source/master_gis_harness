@@ -153,7 +153,7 @@ for (const mode of ['minmax', 'percentile', 'histogram'] as const) {
   assert.equal(crop.value.sampledWidth, 4)
   assert.equal(crop.value.histogram.length, crop.value.bands.length)
   assert.equal(crop.value.requestId, mode)
-  const pixel = JSON.parse((await exec(python, ['-I', '-c',
+  const pixel: unknown = JSON.parse((await exec(python, ['-I', '-c',
     'from PIL import Image; import io,base64,json,sys; im=Image.open(io.BytesIO(base64.b64decode(sys.argv[1]))); print(json.dumps(im.getpixel((0,0))))',
     crop.value.image.split(',')[1]!,
   ])).stdout)

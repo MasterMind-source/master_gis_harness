@@ -142,10 +142,7 @@
     - id: workspace-files
       name: '@deepseek-ai/dsh-api-workspace-files'
 
-    # The Schedule service owns the task store and delivers each due occurrence
-    # as a follow-up to the task's target Session. The clock reading and the four
-    # reminder tools belong to the `standard`, `cordis`, and `ptc` presets,
-    # which declare them in their own scope.
+    # Schedule delivers due follow-ups independently of preset tools.
     - id: schedule
       name: '@deepseek-ai/dsh-schedule'
 
@@ -168,9 +165,6 @@
       disabled: *gisWorkbench
       name: '@deepseek-ai/dsh-cordis-host-runner'
 
-    # The Host inspect providers are process-global: the registry rejects a
-    # duplicate id, so they register here once and every preset's `tool-cordis`
-    # row reads them.
     - id: cordis-inspect-providers
       disabled: *gisWorkbench
       name: '@deepseek-ai/dsh-tool-cordis/host'
@@ -299,12 +293,8 @@
     - id: ui-sidebar-right
       name: '@deepseek-ai/dsh-client-ui-sidebar-right'
 
-
-    - id: office-to-pdf
-      name: '@deepseek-ai/dsh-office-to-pdf'
-
     # The right Sidebar's document tab: bounded file reads with selectable
-    # Markdown, code, HTML, PDF, Office, and plain-text renderers.
+    # Markdown, code, HTML, PDF, spreadsheet, and plain-text renderers.
     - id: ui-sidebar-documentpreview
       name: '@deepseek-ai/dsh-client-ui-sidebar-documentpreview'
 
@@ -620,11 +610,8 @@
 - id: tool-web
   disabled: true
 
-# The preset selection registry. The shipped preset declarations follow as
-# separate patch files under `presets/`, listed after this file in
-# `package.json` `dsh.bundle.patch`.
 - insert:
     - id: agent-preset-registry
       name: '@deepseek-ai/dsh-agent-preset-registry'
       config:
-        default: standard
+        default: gis-core

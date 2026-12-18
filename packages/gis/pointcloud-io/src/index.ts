@@ -9,13 +9,21 @@ import { parameters, outputSpec } from './schema.ts'
 
 export const name = 'dsh-gis-pointcloud-io'
 export const inject = ['subprocess', 'tools']
+/** Host deployment settings for this plugin. */
 export interface Config {
+  /** Python executable for the configured worker. */
   python: string
+  /** Path to the approved pdal executable. */
   pdalBinary: string
+  /** Authorized root for Session files. */
   workspaceRoot: string
+  /** Maximum file bytes allowed by the deployment. */
   maxFileBytes: number
+  /** Maximum points allowed by the deployment. */
   maxPoints: number
+  /** Maximum output bytes allowed by the deployment. */
   maxOutputBytes: number
+  /** Execution deadline in milliseconds. */
   timeoutMs: number
 }
 export const Config: z<Config> = z.object({

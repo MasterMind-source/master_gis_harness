@@ -1,5 +1,5 @@
 ---
-description: 通过显式输入有效性和掩膜，对已对齐的 GeoTIFF 波段求值和分类。
+description: "通过显式输入有效性和掩膜，对已对齐的 GeoTIFF 波段求值和分类。"
 kind: package-bundle
 ---
 
@@ -7,7 +7,7 @@ kind: package-bundle
 
 [English](README.md) | 中文
 
-## 摘要
+## 概述
 
 在已对齐的 GeoTIFF 波段上计算像元表达式并分类。每次调用发布一个新目录，包含 `image.tif` 和核验过的 `manifest.json`。调用方提供网格、缺测值、计算范围和科学判据。
 
@@ -15,7 +15,8 @@ kind: package-bundle
 
 - [使用本包](#use-this-package)
 - [理解实现](#understand-the-implementation)
-- [Model Experience](#model-experience)
+- [开发备注](#dev-note)
+- [模型体验](#model-experience)
 - [已知限制与后续工作](#known-limitations-and-deferred-work)
 
 <a id="use-this-package"></a>
@@ -33,6 +34,7 @@ kind: package-bundle
 
 使用授权根目录下相对 Session 工作目录的路径。拒绝绝对路径、URI/VSI、点路径分量、反斜杠、链接、非常规文件、有歧义的侧车文件和已存在的目标。发布时在已有父目录下原子创建目录。中断或发布状态不明时，重试前先检查目标和清单。
 
+
 <a id="understand-the-implementation"></a>
 ## 理解实现
 
@@ -40,8 +42,14 @@ kind: package-bundle
 
 运行 `/usr/bin/python3.14 -B -m unittest discover -s packages/gis/raster-algebra/tests -p test_backend.py` 执行 GDAL 测试，其中包含附许可证的公开样例。在包目录执行 `pnpm pack` 会构建工作进程所需文件和类型声明。[隔离宿主测试](tests/host.mjs)在安装宿主服务并解包插件后运行。测试读取 `GIS_OVERLAYS` 和 `GIS_SCENES` 两个目录，可将核验后的结果复制到 `GIS_RESULTS`。
 
+
+<a id="dev-note"></a>
+## 开发备注
+
+无。
+
 <a id="model-experience"></a>
-## Model Experience
+## 模型体验
 
 ### 栅格计算与分类
 
@@ -57,8 +65,9 @@ kind: package-bundle
 
 回执追加到历史末尾。改变工具可见性或参数定义可能使可复用前缀从首个受影响的 token 起失效。
 
-## 已知限制与后续工作
 <a id="known-limitations-and-deferred-work"></a>
+## 已知限制与后续工作
+
 
 - 需要 Linux 下的 GDAL 和 NumPy。Windows 支持尚未验证。
 - 输入须为自包含、北向上的标量 GeoTIFF，数据单位一致，且没有非默认缩放或偏移。不支持重投影、重采样、调色板及 RGB 解释、外部侧车和单位转换。

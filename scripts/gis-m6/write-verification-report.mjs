@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict'
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import catalog from '../../packages/gis/plugin-catalog/src/catalog.generated.ts'
 import { cloud, command, output, read, root, save, sha } from './evidence.mjs'
 
 const git = (...args) => {
@@ -14,7 +15,11 @@ const matrix = read(join(output, 'platform-matrix.json'))
 const r05 = read(join(output, 'r05-benchmarks.json'))
 const build = readFileSync(join(output, 'build.log'), 'utf8')
 const buildPass = [...build.matchAll(/^run-gates: PASS (.+) \(/gm)].map(match => match[1])
-assert.equal(matrix.rows.length, 108)
+assert.equal(matrix.catalogSha256, sha(join(root, 'packages/gis/plugin-catalog/src/catalog.generated.ts')))
+const ids = catalog.entries.map(entry => entry.id)
+assert(ids.length > 0)
+assert.equal(new Set(ids).size, ids.length)
+assert.deepEqual(matrix.rows.map(row => row.id).sort(), [...ids].sort())
 assert.equal(Object.keys(r05.domains).length, 5)
 for (const [id, status] of Object.entries(cloud)) {
   assert.deepEqual(gpu.cloud[id], status)
@@ -31,7 +36,7 @@ const engineering = [buildStatus, boundaryStatus, r05.engineering].every(status 
 const worktree = git('status', '--porcelain')
 save(join(output, 'verification-report.json'), {
   generatedAt: new Date().toISOString(),
-  startRevision: 'c253d326db',
+  startRevision: process.env.GIS_START_REVISION || null,
   revision: git('rev-parse', 'HEAD'), branch: git('branch', '--show-current'), gitClean: worktree === '',
   build: { command: 'pnpm run build', status: buildStatus, gates: buildPass, log: 'build.log' },
   gpu: { boundaryStatus, releaseGates: gpu.releaseGates, report: 'gpu-verification.json' },

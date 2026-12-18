@@ -1,14 +1,32 @@
 ---
 description: "当前 DSH profile 的 GIS 组合包选择只读预演。"
-kind: "package-reference"
+kind: package-bundle
 ---
 
 # @deepseek-ai/dsh-gis-plugin-activation
 
 [English](README.md) | 中文
 
+## 概述
+
+当前 DSH profile 的 GIS 组合包选择只读预演。
+
+## 目录
+
+- [用法](#usage)
+- [Profile 预演](#profile-preview)
+- [会话工具准入](#session-tool-admission)
+- [配置变更与恢复](#profile-mutation-and-recovery)
+- [开发备注](#dev-note)
+- [模型体验](#model-experience)
+- [已知限制与后续工作](#known-limitations-and-deferred-work)
+
+<a id="usage"></a>
+## 用法
+
 在受信任的 DSH 宿主 profile 启用默认关闭的 `gis-plugin-activation` 条目后，可调用 `ctx.gisPluginActivation`。服务读取原生 PluginManager 的组合包库存、Loader 状态及当前 profile。服务没有 GIS 插件依赖。
 
+<a id="profile-preview"></a>
 ## Profile 预演
 
 宿主运营方提供版本为 1 的映射和映射修订号，最多包含 128 个逻辑 GIS ID。每项包含 `id`、`binding`、`requires`、`optional` 和 `readiness`。绑定使用为该 profile 核准的精确 `{ bundle, rowId, moduleName }`，待实现的条目使用 `null`。就绪状态取 `not-required`、`ready`、`unavailable` 或 `unknown`，随映射数据一起提供。
@@ -19,14 +37,22 @@ kind: "package-reference"
 
 结果给出供审阅的 profile 级组合包选择及该 profile 的活动 Session 数量。列表不会改变原生组合包的装配顺序。宿主未提供 HMR 时，结果标记需重启。宿主存在 HMR 时，预演中的生效方式保持未知。
 
+<a id="session-tool-admission"></a>
 ## 会话工具准入
 
 对每个需要确认后才能访问现有无条件全局工具的 Agent 调用 `gateSessionTool(agent, name)`。句柄初始拒绝访问。`confirm(signal)` 允许后续步骤访问，`revoke()` 使尚未执行的调用失效，`restore()` 恢复继承访问。再次确认会使上一次注册失效。原生作用域将准入绑定到当前 Agent。
 
+<a id="profile-mutation-and-recovery"></a>
 ## 配置变更与恢复
 
 将刚确认的单项意图传给 `applyProfileSelection`。收据记录 PluginManager 的执行结果及调用前后的配置摘要。将原始收据传给 `compensateProfileSelection`，通过 PluginManager 请求逆向变更。补偿会拒绝已检测到的配置漂移，并要求原有组合顺序可恢复。遇到漂移、结果未知或逆向变更失败时，调用 `readProfileRecoveryState`，依据已记录的意图核对配置清单与补丁，再重启配置。
 
+<a id="dev-note"></a>
+## 开发备注
+
+无。
+
+<a id="model-experience"></a>
 ## 模型体验
 
 ### 宿主预演
@@ -43,8 +69,9 @@ kind: "package-reference"
 
 无。
 
+<a id="known-limitations-and-deferred-work"></a>
 ## 已知限制与后续工作
 
-配置写入由原生管理器负责。原生管理器没有比较并交换接口，外部配置编辑需与 GIS 激活请求串行执行。多项计划仅供审阅。运维人员负责映射完整性与就绪证据。
+- 配置写入由原生管理器负责。原生管理器没有比较并交换接口，外部配置编辑需与 GIS 激活请求串行执行。多项计划仅供审阅。运维人员负责映射完整性与就绪证据。
 
 路径 A 确认已映射工具时记录宿主的当前路由修订。路由改变后，准入及已准备的调用失效。

@@ -6,5 +6,3 @@ recording: authored
 header:
   class: office-render-tools
   pin: true
-workspace:
-  setup: office-skills

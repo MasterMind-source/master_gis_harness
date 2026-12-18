@@ -49,7 +49,7 @@ PROFILE_PLUGIN_PROMPT = "Verify the Python-installed dsh profile plugin."
 PROFILE_PLUGIN_TEXT = "profile plugin smoke ok"
 PROFILE_PLUGIN_MARKER = "PYTHON_INSTALLED_DSH_PROFILE_PLUGIN"
 PLUGIN_INSTALL_PROMPT = "Install SDK bundle: "
-AUTHORING_PROMPT = "Query the packaged Python environment for Office authoring."
+AUTHORING_PROMPT = "Query the packaged Python environment for workspace dependencies."
 IS_WINDOWS = sys.platform == "win32"
 MINIMAL_SHELL_TOOL = "pwsh" if IS_WINDOWS else "bash"
 MINIMAL_SHELL_COMMAND = (
@@ -86,7 +86,6 @@ LEGACY_CUSTOM_DISABLED_ROWS = (
     "present",
     "skill",
     "skill-filesystem",
-    "skill-office",
     "workspace-dependencies",
     "time-context",
     "tool-ask-user",
@@ -852,7 +851,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--scenario",
-        choices=("all", "sdk-default", "sdk-custom", "sdk-minimal", "sdk-minimal-in-history", "sdk-dynamic-tools", "sdk-fs-search", "sdk-spawn-node", "sdk-mcp", "sdk-snapshot", "sdk-recovery", "sdk-restart", "sdk-profile-plugin", "sdk-plugin-manager", "sdk-office", "sdk-authoring", "sdk-live", "runner", "direct"),
+        choices=("all", "sdk-default", "sdk-custom", "sdk-minimal", "sdk-minimal-in-history", "sdk-dynamic-tools", "sdk-fs-search", "sdk-spawn-node", "sdk-mcp", "sdk-snapshot", "sdk-recovery", "sdk-restart", "sdk-profile-plugin", "sdk-plugin-manager", "sdk-authoring", "sdk-live", "runner", "direct"),
         default="all",
     )
     parser.add_argument("--exe", type=Path)
@@ -871,19 +870,13 @@ def main() -> None:
         parser.error("--scenario sdk-profile-plugin requires --installed-wheel")
     if args.installed_wheel:
         args.exe = assert_installed_wheel_environment()
-    if args.scenario in {"all", "sdk-custom", "sdk-minimal", "sdk-minimal-in-history", "sdk-dynamic-tools", "sdk-fs-search", "sdk-spawn-node", "sdk-snapshot", "sdk-recovery", "sdk-restart", "sdk-office", "sdk-authoring", "sdk-plugin-manager", "runner", "direct"} and args.exe is None:
-        parser.error("--exe is required for custom, minimal, dynamic-tools, fs-search, spawn-node, snapshot, recovery, restart, office, runner, and direct scenarios")
+    if args.scenario in {"all", "sdk-custom", "sdk-minimal", "sdk-minimal-in-history", "sdk-dynamic-tools", "sdk-fs-search", "sdk-spawn-node", "sdk-snapshot", "sdk-recovery", "sdk-restart", "sdk-authoring", "sdk-plugin-manager", "runner", "direct"} and args.exe is None:
+        parser.error("--exe is required for custom, minimal, dynamic-tools, fs-search, spawn-node, snapshot, recovery, restart, runner, and direct scenarios")
     if args.update_snapshots and args.scenario not in {"all", "sdk-minimal", "sdk-minimal-in-history", "sdk-dynamic-tools", "sdk-snapshot", "sdk-recovery", "sdk-restart", "sdk-authoring"}:
         parser.error("--update-snapshots requires --scenario sdk-minimal, sdk-minimal-in-history, sdk-dynamic-tools, sdk-snapshot, sdk-recovery, sdk-restart, sdk-authoring, or all")
     if args.exe is not None and not args.exe.is_file():
         parser.error(f"runtime executable does not exist: {args.exe}")
 
-    if args.scenario in {"all", "sdk-office"}:
-        assert args.exe is not None
-        smoke_sdk_office(args.exe.resolve())
-    if args.scenario == "sdk-office":
-        print("smoke-python-runtime: sdk-office passed")
-        return
 
     if args.scenario in {"all", "runner"}:
         assert args.exe is not None
@@ -962,75 +955,61 @@ def _smoke_sdk_authoring_cached(base_url: str, executable: Path, update_snapshot
     primary = Path(json.loads(subprocess.check_output([str(executable)], encoding="utf-8", env=cache_environment)))
     resources = primary.parent
     manifest = json.loads((primary / "runtime.json").read_text())
-    for mode in ("default", "replacement", "disabled"):
-        with tempfile.TemporaryDirectory(prefix="dsh-sdk-authoring-") as temporary:
-            root = Path(temporary).resolve()
-            home = root / "home"
-            if mode == "replacement":
-                skill = home / "skills/office-docx/SKILL.md"
-                skill.parent.mkdir(parents=True)
-                skill.write_text("---\nname: office-docx\ndescription: CUSTOM_OFFICE_DOCX\n---\nUse the bundled Python for custom document work.\n")
-            patch = root / "skills.patch.yml"
-            # Fix the model-visible clock in this child only; native timers stay live.
-            patch_rows = [
-                {"insert": [{"id": "authoring-clock", "name": (
-                    Path(__file__).resolve().parent / "fixtures/python-sdk-authoring-clock.mjs"
-                ).as_uri()}]},
-                {"id": "time-context", "config": {"timeZone": "UTC"}},
-            ]
-            if mode == "disabled":
-                patch_rows.append({"id": "skill-office", "disabled": True})
-            patch.write_text(json.dumps(patch_rows))
-            first = len(MockModelHandler.requests)
-            with DeepSeekHarness(
-                provider="deepseek-official", model="smoke-model", cwd=str(root),
-                dsh_bin=str(executable), dsh_home=str(home), patches=(str(patch),),
-                api_key="sk-keyless-smoke", base_url=base_url,
-                env={"DSH_PERMISSION_MODE": "danger-full-access", "DSH_TELEMETRY_DISABLED": "1", "DSH_RESOURCE_CACHE": str(cache)},
-                request_timeout_seconds=60,
-            ) as harness:
-                result = harness.run(AUTHORING_PROMPT, session_id="authoring")
-            assert result.final_response == EXPECTED_TEXT, result.final_response
-            requests = MockModelHandler.requests[first:]
-            assert len(requests) == 2, requests
-            prompt = json.dumps(requests[0], ensure_ascii=False)
-            assert ("- `office`:" in prompt) == (mode != "disabled"), mode
-            for name in ("office-docx", "office-pptx", "office-xlsx", "office-render", "office-recalculate", "office-export-pdf"):
-                assert (name in prompt) == (mode != "disabled"), (mode, name)
-            assert "render --input" not in prompt and "libreofficeKit" not in prompt, mode
-            assert ("CUSTOM_OFFICE_DOCX" in prompt) == (mode == "replacement"), mode
-            tool_result = next(block for message in requests[1]["messages"]
-                               for block in message.get("content", [])
-                               if isinstance(block, dict) and block.get("tool_use_id") == "authoring-runtime")
-            dependencies = json.loads(message_text(tool_result["content"]))
-            python = Path(dependencies["python"])
-            assert python.is_relative_to(resources), dependencies
-            assert Path(dependencies["node"]).is_relative_to(resources), dependencies
-            assert Path(dependencies["pnpm"]).is_relative_to(resources), dependencies
-            assert dependencies["pythonDistributions"] == manifest["pythonPackages"], dependencies
-            assert not (home / "dsh-runtimes").exists()
-            if mode == "default":
-                subprocess.run([
-                    str(python), "-I", "-B", str(Path(__file__).parent / "primary-runtime/smoke.py"),
-                    json.dumps(manifest["pythonPackages"]), manifest["python"],
-                ], check=True, timeout=120,
-                    env={name: value for name, value in os.environ.items()
-                         if not re.search(r"KEY|SECRET|TOKEN|PASSWORD", name, re.I)})
-                schema = next(tool for tool in requests[0]["tools"] if tool.get("name") == "load_workspace_dependencies")
-                catalogs = [message_text(message.get("content", [])) for message in requests[0]["messages"]
-                            if "<available_skills>" in message_text(message.get("content", []))]
-                assert len(catalogs) == 1, catalogs
-                for actual, token in snapshot_directory_replacements(root, "{{cwd}}"):
-                    catalogs = [catalog.replace(actual, token) for catalog in catalogs]
-                visible = {"tool": schema, "catalogs": catalogs, "result": {**dependencies, "python": "{{python}}", "pythonPackages": "{{site-packages}}",
-                           **{name: "{{" + name + "}}" for name in ("node", "nodePackages", "pnpm")}}}
-                compare_snapshot_files(
-                    {"model-visible.json": json.dumps(visible, indent=2, ensure_ascii=False) + "\n"},
-                    update_snapshots, AUTHORING_SNAPSHOT_DIRECTORY,
-                    ("model-visible.json",),
-                )
+    with tempfile.TemporaryDirectory(prefix="dsh-sdk-authoring-") as temporary:
+        root = Path(temporary).resolve()
+        home = root / "home"
+        patch = root / "clock.patch.yml"
+        # Fix the model-visible clock in this child only; native timers stay live.
+        patch_rows = [
+            {"insert": [{"id": "authoring-clock", "name": (
+                Path(__file__).resolve().parent / "fixtures/python-sdk-authoring-clock.mjs"
+            ).as_uri()}]},
+            {"id": "time-context", "config": {"timeZone": "UTC"}},
+        ]
+        patch.write_text(json.dumps(patch_rows))
+        first = len(MockModelHandler.requests)
+        with DeepSeekHarness(
+            provider="deepseek-official", model="smoke-model", cwd=str(root),
+            dsh_bin=str(executable), dsh_home=str(home), patches=(str(patch),),
+            api_key="sk-keyless-smoke", base_url=base_url,
+            env={"DSH_PERMISSION_MODE": "danger-full-access", "DSH_TELEMETRY_DISABLED": "1", "DSH_RESOURCE_CACHE": str(cache)},
+            request_timeout_seconds=60,
+        ) as harness:
+            result = harness.run(AUTHORING_PROMPT, session_id="authoring")
+        assert result.final_response == EXPECTED_TEXT, result.final_response
+        requests = MockModelHandler.requests[first:]
+        assert len(requests) == 2, requests
+        tool_result = next(block for message in requests[1]["messages"]
+                           for block in message.get("content", [])
+                           if isinstance(block, dict) and block.get("tool_use_id") == "authoring-runtime")
+        dependencies = json.loads(message_text(tool_result["content"]))
+        python = Path(dependencies["python"])
+        assert python.is_relative_to(resources), dependencies
+        assert Path(dependencies["node"]).is_relative_to(resources), dependencies
+        assert Path(dependencies["pnpm"]).is_relative_to(resources), dependencies
+        assert dependencies["pythonDistributions"] == manifest["pythonPackages"], dependencies
+        assert not (home / "dsh-runtimes").exists()
+        subprocess.run([
+            str(python), "-I", "-B", str(Path(__file__).parent / "primary-runtime/smoke.py"),
+            json.dumps(manifest["pythonPackages"]), manifest["python"],
+        ], check=True, timeout=120,
+            env={name: value for name, value in os.environ.items()
+                 if not re.search(r"KEY|SECRET|TOKEN|PASSWORD", name, re.I)})
+        schema = next(tool for tool in requests[0]["tools"] if tool.get("name") == "load_workspace_dependencies")
+        catalogs = [message_text(message.get("content", [])) for message in requests[0]["messages"]
+                    if "<available_skills>" in message_text(message.get("content", []))]
+        assert all("`office" not in catalog for catalog in catalogs), catalogs
+        for actual, token in snapshot_directory_replacements(root, "{{cwd}}"):
+            catalogs = [catalog.replace(actual, token) for catalog in catalogs]
+        visible = {"tool": schema, "catalogs": catalogs, "result": {**dependencies, "python": "{{python}}", "pythonPackages": "{{site-packages}}",
+                   **{name: "{{" + name + "}}" for name in ("node", "nodePackages", "pnpm")}}}
+        compare_snapshot_files(
+            {"model-visible.json": json.dumps(visible, indent=2, ensure_ascii=False) + "\n"},
+            update_snapshots, AUTHORING_SNAPSHOT_DIRECTORY,
+            ("model-visible.json",),
+        )
     smoke_sdk_plugin_manager(base_url, executable, cache)
-    print("smoke-python-runtime: bundled Python, default skills, replacement and disabled skills passed")
+    print("smoke-python-runtime: bundled Python and workspace dependencies passed")
 
 
 def smoke_sdk_plugin_manager(base_url: str, executable: Path, cache: Path) -> None:
@@ -1101,112 +1080,6 @@ def smoke_sdk_plugin_manager(base_url: str, executable: Path, cache: Path) -> No
             assert run.returncode == 0, run.stderr
             assert expected in run.stdout, run.stdout
         assert "dsh-sdk-managed-fixture" in json.loads((example_home / "profiles/sdk/package.json").read_text())["dependencies"]
-
-
-def smoke_sdk_office(executable: Path) -> None:
-    """Exercise the relocated profile's bundled Office API and shell commands."""
-    from deepseek_harness import DeepSeekHarness
-
-    checks_path = Path(__file__).resolve().parent / "fixtures/office-render.py"
-    checks = runpy.run_path(checks_path)
-    artifacts = os.environ.get("DSH_OFFICE_TEST_ARTIFACTS")
-    with checks["workspace"](None if artifacts is None else Path(artifacts), prefix="dsh-sdk-office-") as root:
-        relocated = root / executable.name
-        stem = executable.name.removesuffix(".exe")
-        resources = executable.with_name(stem.removeprefix("deepseek-harness-sdk-runtime-"))
-        for source in [*executable.parent.glob(f"{stem}*"), resources]:
-            destination = root / source.name
-            if source.is_dir():
-                shutil.copytree(source, destination)
-            else:
-                shutil.copy2(source, destination)
-        cache_environment = {**os.environ, "DSH_RESOURCE_CACHE": str(root / "cache")}
-        office = Path(json.loads(subprocess.check_output([str(relocated)], encoding="utf-8", env={**cache_environment, "DSH_RUNTIME_DOWNLOAD": "office"})))
-        assert not (office.parent / "primary").exists(), "Office download unexpectedly prepared the authoring environment"
-        adapter = office / "node_modules/@deepseek-ai/libreoffice-kit/package.json"
-        native = stem.removeprefix("deepseek-harness-sdk-runtime-").replace("win-", "win32-").replace("macos-", "darwin-")
-        declared = json.loads(adapter.read_text(encoding="utf-8")).get("optionalDependencies", {})
-        selected = native if f"@deepseek-ai/libreoffice-kit-{native}" in declared else "wasm"
-        expected_backend = "wasm" if selected == "wasm" else "native"
-        engines = [
-            json.loads(manifest.read_text())["engine"]["kind"]
-            for manifest in (office / "node_modules/@deepseek-ai").glob("libreoffice-kit-*/prebuilds.json")
-        ]
-        if engines != [expected_backend]:
-            raise AssertionError(f"Office sidecar must contain only {expected_backend}: {engines}")
-        plugin = root / "office.mjs"
-        shutil.copy2(Path(__file__).resolve().parent / "fixtures/python-sdk-office.mjs", plugin)
-        documents = checks["copy_documents"](root)
-        document = documents["docx"]
-
-        environment = {key: value for key, value in os.environ.items()
-                       if not key.startswith("DSH_") and not any(part in key.upper() for part in ("KEY", "SECRET", "TOKEN", "PASSWORD"))}
-        environment.update(PATH="")
-        node = office / "node/bin" / ("node.exe" if native.startswith("win32-") else "node")
-        cli = adapter.parent / "lib/cli.js"
-        checks["render_cli"](
-            [str(node), str(cli)], documents, root, expected_backend, environment,
-            check_content=False,
-        )
-
-        mode = expected_backend
-        output = root / f"{mode}.pdf"
-        result_path = root / f"{mode}.json"
-        patch = root / f"{mode}.patch.yml"
-        patch.write_text(json.dumps([{"insert": [{
-            "id": "python-sdk-office-smoke",
-            "inject": ["skills"],
-            "name": plugin.as_uri(),
-            "config": {"input": str(document), "output": str(output), "result": str(result_path),
-                       "imageInput": str(documents["pptx"]), "imageOutput": str(root / "node-pptx")},
-        }]}]))
-        with DeepSeekHarness(
-            provider="deepseek-official",
-            model="smoke-model",
-            cwd=str(root),
-            dsh_bin=str(relocated),
-            dsh_home=str(root / f"home-{mode}"),
-            patches=(str(patch),),
-            api_key="sk-keyless-smoke",
-            base_url="http://127.0.0.1:9",
-            env={"DSH_PERMISSION_MODE": "danger-full-access", "DSH_TELEMETRY_DISABLED": "1", "DSH_RESOURCE_CACHE": str(root / "cache")},
-            # Startup performs three serial Office operations with 120-second engine deadlines.
-            initialize_timeout_seconds=480,
-            request_timeout_seconds=480,
-        ):
-            pass
-        result = json.loads(result_path.read_text())
-        if result["backend"] != expected_backend:
-            raise AssertionError(f"Office conversion did not use {expected_backend}: {result}")
-        if not result["moduleUrl"].startswith(office.as_uri() + "/"):
-            raise AssertionError(f"Office module was not loaded from the downloaded sidecar: {result}")
-        checks["check_render_manifest"](result["images"], expected_backend)
-        pdf = output.read_bytes()
-        if len(pdf) < 100 or not pdf.startswith(b"%PDF-"):
-            raise AssertionError(f"Office conversion produced an invalid PDF at {output}")
-        workbook = root / "input.xlsx"
-        with zipfile.ZipFile(workbook, "w", compression=zipfile.ZIP_DEFLATED) as archive:
-            archive.writestr("[Content_Types].xml", '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>')
-            archive.writestr("_rels/.rels", '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>')
-            archive.writestr("xl/workbook.xml", '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Sheet1" sheetId="1" r:id="rId1"/></sheets></workbook>')
-            archive.writestr("xl/_rels/workbook.xml.rels", '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>')
-            archive.writestr("xl/worksheets/sheet1.xml", '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="1"><c r="A1"><f>1+2</f><v>0</v></c></row></sheetData></worksheet>')
-        subprocess.run([sys.executable, "-c", """
-import sys, zipfile
-from pathlib import Path
-from xml.etree import ElementTree
-from deepseek_harness.office import convert, render_images, recalculate
-root = Path(sys.argv[1])
-assert convert(root / 'color-blocks.docx', root / 'python.pdf').backend == sys.argv[2]
-rendered = render_images(root / 'python.pdf', root / 'images', pages=[1])
-assert rendered.images and rendered.images[0].path.read_bytes().startswith(b'\\x89PNG')
-recalculate(root / 'input.xlsx', root / 'calculated.xlsx')
-with zipfile.ZipFile(root / 'calculated.xlsx') as archive:
-    sheet = ElementTree.fromstring(archive.read('xl/worksheets/sheet1.xml'))
-    assert sheet.find('.//{*}c[@r="A1"]/{*}v').text == '3'
-""", str(root), expected_backend], env={name: value for name, value in cache_environment.items() if name != "DSH_OFFICE_SIDECAR"}, check=True, timeout=180)
-        assert not (office.parent / "primary").exists(), "Python Office API unexpectedly downloaded authoring resources"
-        print(f"smoke-python-runtime: relocated Office {result['backend']} DOCX produced {len(pdf)} PDF bytes")
 
 
 def assert_installed_wheel_environment() -> Path:

@@ -1,0 +1,43 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/gis/survey-engineering/README.md
+/:
+  en: 214432ec13401ead
+  zh: 0e56d4d2912938f5
+/known-station-local-grid-setout:
+  en: ff4322960b1d424b
+  zh: 84289fcaa07cd3d2
+/known-station-local-grid-setout/summary:
+  en: 4ad0cc5b42de4fb5
+  zh: fe7e7859811d76b0
+/known-station-local-grid-setout/table-of-contents:
+  en: 4a5a959906267e65
+  zh: e2051821ff9ebfdd
+/known-station-local-grid-setout/usage:
+  en: f87d50fcac49eb99
+  zh: 7dedabde897a0ece
+/known-station-local-grid-setout/deploy-and-invoke:
+  en: 9aaa7e7f6b8fa883
+  zh: bc3c01b9c9e86493
+/known-station-local-grid-setout/dev-note:
+  en: b75c8458928b72b9
+  zh: eaac63c14c20b932
+/known-station-local-grid-setout/model-experience:
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/known-station-local-grid-setout/model-experience/local-grid-setout:
+  en: fb2dd468ee9d1d9c
+  zh: fb2dd468ee9d1d9c
+/known-station-local-grid-setout/model-experience/local-grid-setout/what-the-model-sees:
+  en: 1ba7009d05e6ca12
+  zh: 3ad9bbcd7544686c
+/known-station-local-grid-setout/model-experience/local-grid-setout/token-effect:
+  en: 080d460e6f2e0322
+  zh: a210400105814059
+/known-station-local-grid-setout/model-experience/local-grid-setout/kv-cache-effect:
+  en: da6cb00388d039a2
+  zh: 691fd88d2b2767c2
+/known-station-local-grid-setout/known-limitations-and-deferred-work:
+  en: 2c7421c4e4b5cbc1
+  zh: 07b6f395d4e78bd1

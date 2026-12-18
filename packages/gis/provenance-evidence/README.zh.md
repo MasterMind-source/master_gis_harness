@@ -2,11 +2,12 @@
 description: "在当前 Session 中有界查询原生 GIS 来源链及生产者证据。"
 kind: package-bundle
 ---
+
 # @deepseek-ai/dsh-gis-provenance-evidence
 
 [English](README.md) | 中文
 
-## 概要
+## 概述
 
 通过 `gis.provenance.query` 查看已记录的 GIS 输入、输出、参数、版本和生产者 QC。可选 profile 层只读已有 Session 事件和授权文件，不写生产文件或替代 Session 存储。哈希匹配只核验字节；独立 QC 与科学认证保持未验证。
 
@@ -16,10 +17,11 @@ kind: package-bundle
 
 - [使用本包](#use-this-package)
 - [理解实现](#understand-the-implementation)
-- [模型体验](#model-experience)
-- [已知限制与延后工作](#known-limitations-and-deferred-work)
 - [开发备注](#dev-note)
+- [模型体验](#model-experience)
+- [已知限制与后续工作](#known-limitations-and-deferred-work)
 
+<a id="use-this-package"></a>
 ## 使用本包
 
 可选组合补丁为 [cordis.patch.yml](cordis.patch.yml)。宿主必须已有 Tools、Session persistence、fs、workspace-files provider，资源上限由补丁显式配置。跨 Session 查询在持久化查找前拒绝，调用者不能提交授权根目录。本包不进入默认 profile。隔离测试验证打包包发现、原生 profile 组合与 PluginManager 库存；registry 安装和 live HMR 未验证。
@@ -28,6 +30,7 @@ kind: package-bundle
 
 选择器为 `session`、`tool`（精确 callId）、`artifact`（callId 与精确记录输出路径，可附 hash）、`evidence`（callId 与返回的精确结果字段，可附 hash）。分页用 `offset`、`limit`，后续页携带返回的 `revision`；生产者证据改变时拒绝并返回 `STALE_PAGE`。查询自身持久化事件不使该生产者 revision 失效。每页重新鉴权。重复 callId 为歧义，证据缺失或格式错误保持未知。
 
+<a id="understand-the-implementation"></a>
 ## 理解实现
 
 <details>
@@ -39,6 +42,14 @@ kind: package-bundle
 
 </details>
 
+<a id="dev-note"></a>
+## 开发备注
+
+在仓库根目录运行 `python3 -B -m pytest -p no:cacheprovider -q packages/gis/provenance-evidence/tests/test_gate.py`。将 `GIS_PROVENANCE_EVIDENCE` 设为任务输出目录。宿主默认为当前检出目录，可用 `GIS_PROVENANCE_HOST` 覆盖。如果 pytest 解释器缺少 GDAL/OGR，请设置 `GIS_BACKEND_PYTHON`。Gate 使用已安装原生 TypeScript/tsdown，打包插件、启动隔离原生 profile，并记录新的 schema-clean 真实结果。历史执行范围、哈希与清理见 [DEVELOPMENT_REPORT.md](DEVELOPMENT_REPORT.md)。
+
+已记录的 `map.produce` 调用提供以哈希绑定的制图样式和栅格输入，以及 PNG 输出。查询继续支持现有布局与样式收据。
+
+<a id="model-experience"></a>
 ## 模型体验
 
 ### 证据查询
@@ -55,15 +66,9 @@ kind: package-bundle
 
 启用可选 bundle 时增加 Tool 声明；查询不修改已有请求前缀。
 
-## 已知限制与延后工作
+<a id="known-limitations-and-deferred-work"></a>
+## 已知限制与后续工作
 
 - 识别当前 schema-clean、topology、geometry、overlay、`spatial.relate`、`vector.reproject`、`map.export_layout`、`map.create_style` 和 `raster.zonal_statistics` 收据，并兼容已有 preview 适配器中的历史 buffer/clip/count/inspection 名称。Topology before/after hash 与多输入数组保留真实来源字段。分区统计还按精确工具名将 `zones` GeoPackage 及其记录 hash 投影为输入，不解释报告或改变样本值。样式收据仅用于视觉表达，遵循共享 schemaVersion 1 契约（有限递增边界、有序分类、互异可打印标签及小写唯一颜色）。其他收据不识别；生产者未记录算法版本时为 UNKNOWN。哈希匹配只确认生产声明中的字节一致性，不证明作者真实性或算法正确。外部 URL 和跨 Session 不支持。
 
 - Session persistence 在 open 前提供物理体积，之后提供有界逻辑读取。后端可能在 open 时解码完整压缩日志；原生 API 没有有界解码预检。插件拒绝缺失体积元数据或超限逻辑结果，但不声称解码前硬内存上限。不保留投影缓存。缺失或未授权路径被隐藏；参数键名和字符串保守脱敏不能识别无害键名下的所有密钥。授权探测与版本 token 不保证抵御同用户恶意进程竞争替换目录。Windows、live HMR、registry 安装、全仓构建和科学有效性均未验证。
-
-<a id="dev-note"></a>
-### 开发备注
-
-在仓库根目录运行 `python3 -B -m pytest -p no:cacheprovider -q packages/gis/provenance-evidence/tests/test_gate.py`。将 `GIS_PROVENANCE_EVIDENCE` 设为任务输出目录。宿主默认为当前检出目录，可用 `GIS_PROVENANCE_HOST` 覆盖。如果 pytest 解释器缺少 GDAL/OGR，请设置 `GIS_BACKEND_PYTHON`。Gate 使用已安装原生 TypeScript/tsdown，打包插件、启动隔离原生 profile，并记录新的 schema-clean 真实结果。历史执行范围、哈希与清理见 [DEVELOPMENT_REPORT.md](DEVELOPMENT_REPORT.md)。
-
-已记录的 `map.produce` 调用提供以哈希绑定的制图样式和栅格输入，以及 PNG 输出。查询继续支持现有布局与样式收据。

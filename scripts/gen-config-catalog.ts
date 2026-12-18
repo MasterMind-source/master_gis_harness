@@ -708,6 +708,13 @@ export function collectConfigCatalog(scanRoot: string = root): CatalogEntry[] {
     }
     pkgDirByName.set(pkg, dir)
     pkgExportsByName.set(pkg, manifest.exports)
+    // Asset-only exports have no Loader entry. Keep them in the library table.
+    const assets = Object.entries(manifest.exports ?? {})
+    if (assets.length && assets.every(([key, value]) => key.startsWith('./')
+      && typeof value === 'string' && /\.(?:json|yml|py)$/u.test(value))) {
+      entries.push({ pkg, dir, entry: manifestRel, kind: 'library', inject: [] })
+      continue
+    }
     manifests.push({ dir, pkg })
   }
   const world: World = { scanRoot, cache, pkgDirByName, pkgExportsByName }

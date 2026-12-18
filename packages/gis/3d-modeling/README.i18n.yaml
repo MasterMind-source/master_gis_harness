@@ -1,0 +1,43 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/gis/3d-modeling/README.md
+/:
+  en: 9a4d4ef67990f3db
+  zh: 0808b14fb1ce0388
+/exact-triangle-mesh-cleanup:
+  en: 88df96bdfb9686f5
+  zh: 0546f2c075a58ab2
+/exact-triangle-mesh-cleanup/summary:
+  en: 2c5458d36ed5e824
+  zh: 2f8d7ace3fa57ab7
+/exact-triangle-mesh-cleanup/table-of-contents:
+  en: 4a5a959906267e65
+  zh: e2051821ff9ebfdd
+/exact-triangle-mesh-cleanup/usage:
+  en: 9017d405013e298c
+  zh: ca25ca0d25cdf3e2
+/exact-triangle-mesh-cleanup/deploy-and-invoke:
+  en: a32e0e148930350e
+  zh: eb2e3a89464fa690
+/exact-triangle-mesh-cleanup/dev-note:
+  en: b75c8458928b72b9
+  zh: eaac63c14c20b932
+/exact-triangle-mesh-cleanup/model-experience:
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/exact-triangle-mesh-cleanup/model-experience/triangle-cleanup:
+  en: 9d399ec5998020c3
+  zh: 9d399ec5998020c3
+/exact-triangle-mesh-cleanup/model-experience/triangle-cleanup/what-the-model-sees:
+  en: 68c097c461b13f4e
+  zh: 8da9ee16e8f80341
+/exact-triangle-mesh-cleanup/model-experience/triangle-cleanup/token-effect:
+  en: 26e76134ea7a14f4
+  zh: 96c2eadf88644ee0
+/exact-triangle-mesh-cleanup/model-experience/triangle-cleanup/kv-cache-effect:
+  en: b48ddf0dc0f65270
+  zh: d374463738f1416f
+/exact-triangle-mesh-cleanup/known-limitations-and-deferred-work:
+  en: 08163a2ccab450a7
+  zh: 8de49adcaaf22b41

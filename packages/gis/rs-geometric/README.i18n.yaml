@@ -1,0 +1,49 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/gis/rs-geometric/README.md
+/:
+  en: c53885eaa0b721dc
+  zh: 3f81eca33bf0a998
+/deepseek-ai-dsh-gis-rs-geometric:
+  en: 8f946fe43aec94ce
+  zh: 054feff64a5e836a
+/deepseek-ai-dsh-gis-rs-geometric/summary:
+  en: 3a1181eca71e10e6
+  zh: 145a561f00bb0604
+/deepseek-ai-dsh-gis-rs-geometric/table-of-contents:
+  en: cabb07ccc68e2957
+  zh: 119c6207c48b740f
+/deepseek-ai-dsh-gis-rs-geometric/usage:
+  en: ebb8270e62c9a08e
+  zh: 152b916ac82d4849
+/deepseek-ai-dsh-gis-rs-geometric/when-to-use:
+  en: 959d8bf1bfc67d20
+  zh: 829f3ac2e2f806c2
+/deepseek-ai-dsh-gis-rs-geometric/inputs-outputs-and-errors:
+  en: b2c371a788ae5ef7
+  zh: 51fb0b99c5fc60f9
+/deepseek-ai-dsh-gis-rs-geometric/runtime-and-scope:
+  en: ef2e8f931b0d8417
+  zh: 414643b103014ea8
+/deepseek-ai-dsh-gis-rs-geometric/dev-note:
+  en: b75c8458928b72b9
+  zh: eaac63c14c20b932
+/deepseek-ai-dsh-gis-rs-geometric/model-experience:
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/deepseek-ai-dsh-gis-rs-geometric/model-experience/same-grid-registration-diagnostics:
+  en: 50bfa6f3421600ee
+  zh: 50bfa6f3421600ee
+/deepseek-ai-dsh-gis-rs-geometric/model-experience/same-grid-registration-diagnostics/what-the-model-sees:
+  en: 9138ff65d0b02a64
+  zh: 09b64425949f4f88
+/deepseek-ai-dsh-gis-rs-geometric/model-experience/same-grid-registration-diagnostics/token-effect:
+  en: dcc2fd5b4c4f6c3f
+  zh: 292bb7699623d4dd
+/deepseek-ai-dsh-gis-rs-geometric/model-experience/same-grid-registration-diagnostics/kv-cache-effect:
+  en: 9ddc747716e3edbb
+  zh: 1f07347fa33d6ef4
+/deepseek-ai-dsh-gis-rs-geometric/known-limitations-and-deferred-work:
+  en: 049d26dad42a70a6
+  zh: 928ce31f8151b1fd

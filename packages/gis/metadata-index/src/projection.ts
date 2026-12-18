@@ -4,8 +4,8 @@ import { IndexError } from './source.ts'
 const text = z.string().max(16384)
 const hash = z.string().regex(/^[a-f0-9]{64}$/)
 const count = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER)
-const bbox = z.array(z.number().finite()).length(4)
-const pair = z.array(z.number().finite()).length(2)
+const bbox = z.array(z.number()).length(4)
+const pair = z.array(z.number()).length(2)
 const field = z.object({ name: z.string().min(1).max(128), type: z.string().min(1).max(64), nullable: z.boolean() }).strict()
 const knownCrs = (value: string | null | undefined): string | null => !value || value.toLowerCase() === 'unknown' ? null : value
 const preview = z.object({
@@ -13,7 +13,7 @@ const preview = z.object({
   layers: z.array(z.object({ name: z.string().min(1).max(1024), crs: text, featureCount: count.nullable() })).max(8),
   bbox: bbox.optional(), dimensions: z.array(count).length(2).optional(), bandCount: count.optional(),
   crs: text.nullable().optional(), range: pair.nullable().optional(), resolution: pair.nullable().optional(),
-  noData: z.union([z.number().finite(), z.enum(['nan', 'inf', '-inf'])]).nullable().optional(),
+  noData: z.union([z.number(), z.enum(['nan', 'inf', '-inf'])]).nullable().optional(),
   scienceStatus: z.string().max(128).optional(),
   source: z.object({ sessionId: z.string().max(256), callId: z.string().max(256).nullable(), qc: z.string().max(8192).nullable() }),
 })

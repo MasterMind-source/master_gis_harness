@@ -1,0 +1,40 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/gis/rs-radiometry/README.md
+/:
+  en: a0ca2fdd74fa9d6d
+  zh: 3402d457cd21c840
+/deepseek-ai-dsh-gis-rs-radiometry:
+  en: fb46cee02f94b33f
+  zh: 55f6f763b66ff7dd
+/deepseek-ai-dsh-gis-rs-radiometry/summary:
+  en: 172f6710abd97d14
+  zh: 2647ebd7af106e26
+/deepseek-ai-dsh-gis-rs-radiometry/table-of-contents:
+  en: 77e9635c36fedf25
+  zh: 41f6c2abc7f30bf7
+/deepseek-ai-dsh-gis-rs-radiometry/usage:
+  en: d8be3303874e2d96
+  zh: 7d15b0d7d5ebee8e
+/deepseek-ai-dsh-gis-rs-radiometry/dev-note:
+  en: b75c8458928b72b9
+  zh: eaac63c14c20b932
+/deepseek-ai-dsh-gis-rs-radiometry/model-experience:
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/deepseek-ai-dsh-gis-rs-radiometry/model-experience/landsat-surface-reflectance-decoding:
+  en: 707d4af1a06df81a
+  zh: 707d4af1a06df81a
+/deepseek-ai-dsh-gis-rs-radiometry/model-experience/landsat-surface-reflectance-decoding/what-the-model-sees:
+  en: 727a170a573eef13
+  zh: 3684f1757323e502
+/deepseek-ai-dsh-gis-rs-radiometry/model-experience/landsat-surface-reflectance-decoding/token-effect:
+  en: b35db968270700c9
+  zh: 9fc229dc88f188f7
+/deepseek-ai-dsh-gis-rs-radiometry/model-experience/landsat-surface-reflectance-decoding/kv-cache-effect:
+  en: fdd79cf01d1afa3b
+  zh: 987b7314e5a15ecd
+/deepseek-ai-dsh-gis-rs-radiometry/known-limitations-and-deferred-work:
+  en: d6de2cb690e4a018
+  zh: ad36f3e83f1d0523

@@ -1,15 +1,36 @@
 ---
 description: "Bracket observed USDA weekly corn planting and emergence milestones."
-kind: "package-reference"
+kind: package-bundle
 ---
 
 # @deepseek-ai/dsh-gis-rs-app-agriculture
+
+English | [中文](README.zh.md)
+
+## Summary
+
+Bracket observed USDA weekly corn planting and emergence milestones.
+
+## Table of Contents
+
+- [Usage](#usage)
+- [Dev Note](#dev-note)
+- [Model Experience](#model-experience)
+- [Known Limitations and Deferred Work](#known-limitations-and-deferred-work)
+
+## Usage
+
+The following reference includes deployment and verification details.
 
 Deploy the optional Linux x86-64 bundle with an absolute `workspaceRoot` and one or more `inputs` entries. Each grants a declaration and an ordered list of 2–16 source release text files by `assets/` path and exact SHA-256. The declaration uses `gis-harness/nass-corn-progress-input@1.0`. Record publisher `USDA_NASS`, product `CROP_PROGRESS`, seasonYear, license, attribution and each report's releasedOn, source, path and sha256.
 
 Call `agriculture.nass.corn_calendar` with `input`, the two-letter `state`, inclusive `thresholdPercent` from 1 to 100, and a new `runs/<name>` output. The worker consumes the USDA national Crop Progress plain-text layout with both corn tables and the current and previous week columns. It checks publication dates, Sunday periods, stage ordering and comparable adjacent release revisions. Documented zero and unavailable values are kept distinct. Input files are bounded to 256 KiB each.
 
 Both stages report the last supplied valid week below the threshold and the first later supplied valid week at or above it. A seven-day interval is `BRACKETED`. A wider interval is `GAP_BOUNDED`. Missing endpoints produce `LEFT_CENSORED`, `RIGHT_CENSORED`, or `UNAVAILABLE` as appropriate. Dates are week-ending, with the lower endpoint exclusive and the upper endpoint inclusive. An omitted report widens the interval and an unavailable percentage stays blank in `observations.csv`. The result includes an immutable input identity, an observation table, a summary, and a receipt. The worker uses the CPython 3.14.5 standard library without network access.
+
+## Dev Note
+
+None.
 
 ## Model Experience
 
@@ -29,4 +50,4 @@ Tool arguments and the summary enter Session history. Original report text and t
 
 ## Known Limitations and Deferred Work
 
-The output describes state-level proportions reported by USDA NASS for the supplied weeks. Field-level operations, exact event dates, crop condition, stress, yield and field validation remain outside the evaluated scope.
+- The output describes state-level proportions reported by USDA NASS for the supplied weeks. Field-level operations, exact event dates, crop condition, stress, yield and field validation remain outside the evaluated scope.

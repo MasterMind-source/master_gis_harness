@@ -10,19 +10,29 @@ import { PdalRunner } from './runner.ts'
 
 /** An operator-approved immutable LAS revision and source attribution. */
 export interface Dataset {
+  /** Path of the registered input. */
   path: string
+  /** Expected SHA-256 digest of the input bytes. */
   sha256: string
+  /** Origin recorded for this registration. */
   source: string
 }
 
 /** Local deployment approval and bounds for the only enabled recipe. */
 export interface Config {
+  /** Authorized root for Session files. */
   workspaceRoot: string
+  /** Dataset registrations available to this deployment. */
   datasets: Dataset[]
+  /** Expected SHA-256 digest of the binary. */
   binarySha256: string
+  /** Expected SHA-256 digest of the native library. */
   librarySha256: string
+  /** Maximum input bytes allowed by the deployment. */
   maxInputBytes: number
+  /** Maximum points allowed by the deployment. */
   maxPoints: number
+  /** Execution deadline in milliseconds. */
   timeoutMs: number
 }
 

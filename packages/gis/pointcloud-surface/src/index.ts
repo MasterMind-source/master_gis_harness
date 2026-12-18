@@ -10,14 +10,23 @@ import { failure, outputSchema, parameters, surfaceTool } from './schema.ts'
 export const name = 'dsh-gis-pointcloud-surface'
 export const inject = ['subprocess', 'tools']
 
+/** Host deployment settings for this plugin. */
 export interface Config {
+  /** Python executable for the configured worker. */
   python: string
+  /** Path to the approved pdal executable. */
   pdalBinary: string
+  /** Required pdal version. */
   pdalVersion: string
+  /** Authorized root for Session files. */
   workspaceRoot: string
+  /** Maximum file bytes allowed by the deployment. */
   maxFileBytes: number
+  /** Maximum cells allowed by the deployment. */
   maxCells: number
+  /** Maximum output bytes allowed by the deployment. */
   maxOutputBytes: number
+  /** Execution deadline in milliseconds. */
   timeoutMs: number
 }
 
@@ -38,7 +47,7 @@ export function apply(ctx: Context, config: Config): void {
       output: { schema: outputSchema, render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }] },
       async execute(args, exec) {
         const session = exec.agent?.session; const cwd = session?.header.cwd
-        if (!session || !cwd || session.id !== exec.agent?.id) throw failure('WORKSPACE', 'An authenticated Session workspace is required')
+        if (!session || !cwd || session.id !== exec.agent.id) throw failure('WORKSPACE', 'An authenticated Session workspace is required')
         return runner.execute({ tool: surfaceTool, args }, cwd, exec.signal, { sessionId: session.id, callId: exec.callId })
       },
     }))

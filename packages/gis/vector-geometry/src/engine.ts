@@ -20,15 +20,25 @@ export class GeometryError extends GisHarnessError {
 function fail(code: string, message: string): never { throw new GeometryError(code, message) }
 /** Explicit deployment paths, all owned by the Host rather than tool JSON. */
 export interface EngineConfig {
+  /** Python executable for the configured worker. */
   python: string
+  /** Authorized root for Session files. */
   workspaceRoot: string
+  /** Maximum file bytes allowed by the deployment. */
   maxFileBytes: number
+  /** Maximum output bytes allowed by the deployment. */
   maxOutputBytes: number
+  /** Maximum features allowed by the deployment. */
   maxFeatures: number
+  /** Maximum fields allowed by the deployment. */
   maxFields: number
+  /** Maximum vertices allowed by the deployment. */
   maxVertices: number
+  /** Maximum total vertices allowed by the deployment. */
   maxTotalVertices: number
+  /** Maximum memory bytes allowed by the deployment. */
   maxMemoryBytes: number
+  /** Execution deadline in milliseconds. */
   timeoutMs: number
 }
 /** Host-issued Session authorization and execution identity. */

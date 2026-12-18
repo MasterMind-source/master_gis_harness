@@ -7,6 +7,16 @@ import { findConcreteTermViolations, readTrackedSource } from './verify-concrete
 const blockedTerm = 'prove' + 'nance'
 
 describe('concrete terminology policy', () => {
+  it('preserves GIS wire identifiers while checking adjacent prose and other packages', () => {
+    const owner = 'packages/gis/pointcloud-io/src/schema.ts'
+    const query = `gis.${blockedTerm}.query`
+    const field = `${blockedTerm}: {}`
+    expect(findConcreteTermViolations(owner, [field, query, query + ' ' + blockedTerm].join('\n')))
+      .toEqual([{ file: owner, line: 3 }])
+    expect(findConcreteTermViolations('packages/core/example.ts', field)).toHaveLength(1)
+    expect(findConcreteTermViolations(`packages/gis/${blockedTerm}-evidence/index.ts`, blockedTerm)).toHaveLength(1)
+  })
+
   it('rejects case variants in paths, prose, and identifiers', () => {
     expect(findConcreteTermViolations(`docs/${blockedTerm}-notes.md`, [
       'origin metadata',

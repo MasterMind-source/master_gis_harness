@@ -1,0 +1,40 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/gis/rs-quality/README.md
+/:
+  en: c8a99407ee37e5cc
+  zh: 09e9df97ef697453
+/deepseek-ai-dsh-gis-rs-quality:
+  en: a3d587530be17cbc
+  zh: 33f335992717098e
+/deepseek-ai-dsh-gis-rs-quality/summary:
+  en: 9227f184d8e23f4d
+  zh: d11fef1dcebbbfc3
+/deepseek-ai-dsh-gis-rs-quality/table-of-contents:
+  en: 77e9635c36fedf25
+  zh: 41f6c2abc7f30bf7
+/deepseek-ai-dsh-gis-rs-quality/usage:
+  en: 7791fdda148b08fe
+  zh: 707a145e35bf9b7f
+/deepseek-ai-dsh-gis-rs-quality/dev-note:
+  en: b75c8458928b72b9
+  zh: eaac63c14c20b932
+/deepseek-ai-dsh-gis-rs-quality/model-experience:
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/deepseek-ai-dsh-gis-rs-quality/model-experience/numeric-validity-and-declared-quality:
+  en: a62ecd783df08e0f
+  zh: a62ecd783df08e0f
+/deepseek-ai-dsh-gis-rs-quality/model-experience/numeric-validity-and-declared-quality/what-the-model-sees:
+  en: d8df41217fa890e0
+  zh: b87ffe340b838cb7
+/deepseek-ai-dsh-gis-rs-quality/model-experience/numeric-validity-and-declared-quality/token-effect:
+  en: 65d0f6e58e96a37c
+  zh: 9278088b6c1cc7df
+/deepseek-ai-dsh-gis-rs-quality/model-experience/numeric-validity-and-declared-quality/kv-cache-effect:
+  en: 144f6b54485d78dd
+  zh: fd7763a75525a5de
+/deepseek-ai-dsh-gis-rs-quality/known-limitations-and-deferred-work:
+  en: 58fa11b05f34c64b
+  zh: 50c45f3cec8f21ff

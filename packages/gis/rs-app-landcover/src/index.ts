@@ -124,7 +124,8 @@ async function stat(path: string) {
   }
 }
 
-async function snapshot(root: string, approved: { path: string, sha256: string }, budget: number, destination: string, signal: AbortSignal) {
+async function snapshot(root: string, approved: { path: string; sha256: string }, budget: number, destination: string,
+  signal: AbortSignal) {
   signal.throwIfAborted()
   const path = join(root, approved.path)
   const entry = await stat(path)
@@ -133,7 +134,7 @@ async function snapshot(root: string, approved: { path: string, sha256: string }
   const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
     .catch(() => fail('PATH_DENIED'))
   try {
-    if (await real('/proc/self/fd/' + file.fd) !== path || !sameInput(entry, await file.stat({ bigint: true }))) {
+    if (await real('/proc/self/fd/' + String(file.fd)) !== path || !sameInput(entry, await file.stat({ bigint: true }))) {
       return fail('INPUT_CHANGED')
     }
     const output = await open(destination, 'wx', 0o400)
@@ -224,7 +225,7 @@ class Runner {
   }
 
   private async remove(path: string) {
-    await rm(path, { recursive: true, force: true }).catch(() => this.ctx.logger.warn('Could not clear private land-cover staging'))
+    await rm(path, { recursive: true, force: true }).catch(() => { this.ctx.logger.warn('Could not clear private land-cover staging') })
   }
 
   async preflight() {
@@ -257,7 +258,7 @@ class Runner {
   private async extract(request: Request, exec: ToolRunContext, backend: { build: string }) {
     const root = this.config.workspaceRoot
     const session = exec.agent?.session
-    if (!session || exec.agent?.id !== session.id || session.header.cwd !== root) return fail('PATH_DENIED')
+    if (!session || exec.agent.id !== session.id || session.header.cwd !== root) return fail('PATH_DENIED')
     const authorize = () => {
       const policy = this.ctx.sandboxPolicy.resolve({ session })
       if (this.ctx.sessions.get(session.id) !== session || policy.workspaceRoot !== root || policy.mode === 'read-only') fail('PATH_DENIED')
@@ -339,7 +340,7 @@ class Runner {
     const { sourceStats, classStats, windowAreaSquareMetres } = result
     if (sourceStats.map(item => item.code).join(',') !== [0, ...sourceCodes].join(',')) return fail('OUTPUT_QC_FAILED')
     const source = new Map(sourceStats.map(item => [item.code, item]))
-    const noData = source.get(0)!
+    const noData = (source.get(0) ?? fail('OUTPUT_QC_FAILED'))
     const classifiedPixels = pixels - noData.pixels
     const totalArea = sourceStats.reduce((sum, item) => sum + item.areaSquareMetres, 0)
     const near = (a: number, b: number) => Math.abs(a - b) <= Math.max(1e-9, Math.abs(b) * 1e-10)
@@ -348,8 +349,8 @@ class Runner {
       || !near(windowAreaSquareMetres, totalArea)) return fail('OUTPUT_QC_FAILED')
     let mergedPixels = 0
     for (const [index, actual] of classStats.entries()) {
-      const expected = profile.legend[index]!
-      const members = expected.sourceCodes.map(code => source.get(code)!)
+      const expected = (profile.legend[index] ?? fail('OUTPUT_QC_FAILED'))
+      const members = expected.sourceCodes.map(code => (source.get(code) ?? fail('OUTPUT_QC_FAILED')))
       if (actual.id !== expected.id || actual.label !== expected.label
         || actual.sourceCodes.join(',') !== expected.sourceCodes.join(',')
         || actual.pixels !== members.reduce((sum, item) => sum + item.pixels, 0)
@@ -385,7 +386,7 @@ class Runner {
     products: Record<string, Buffer>, signal: AbortSignal, verify: () => Promise<void>) {
     const root = await open(parent, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW)
       .catch(() => fail('PATH_DENIED'))
-    const held = '/proc/' + process.pid + '/fd/' + root.fd
+    const held = '/proc/' + String(process.pid) + '/fd/' + String(root.fd)
     let stage: string | undefined
     try {
       if (!sameIdentity(await root.stat({ bigint: true }), approved) || await real(held) !== parent) return fail('PATH_DENIED')

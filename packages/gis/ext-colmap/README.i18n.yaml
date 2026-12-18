@@ -1,0 +1,46 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/gis/ext-colmap/README.md
+/:
+  en: 3de7e58ce17a460f
+  zh: 18c6a4787c702e9f
+/deepseek-ai-dsh-gis-ext-colmap:
+  en: 4001704ce2df1133
+  zh: 746d37a387b2f3cb
+/deepseek-ai-dsh-gis-ext-colmap/summary:
+  en: 5b3b9c0810b95c4f
+  zh: 2f1be7bce5a50408
+/deepseek-ai-dsh-gis-ext-colmap/table-of-contents:
+  en: c001747f2cb51cd6
+  zh: 9f0aab7d33a4338a
+/deepseek-ai-dsh-gis-ext-colmap/usage:
+  en: c3786fc5f85556e6
+  zh: f192f7a3eb68359a
+/deepseek-ai-dsh-gis-ext-colmap/deployment:
+  en: 86cec61906edcb8e
+  zh: 783e3d4522477020
+/deepseek-ai-dsh-gis-ext-colmap/interaction-details:
+  en: 130d92171c00218d
+  zh: f3590a843b1d6bed
+/deepseek-ai-dsh-gis-ext-colmap/dev-note:
+  en: b75c8458928b72b9
+  zh: eaac63c14c20b932
+/deepseek-ai-dsh-gis-ext-colmap/model-experience:
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/deepseek-ai-dsh-gis-ext-colmap/model-experience/session-context:
+  en: b25f1b45c3311735
+  zh: 402a86ccfb308b77
+/deepseek-ai-dsh-gis-ext-colmap/model-experience/session-context/what-the-model-sees:
+  en: 9121030d75825542
+  zh: ecff64c8ef791479
+/deepseek-ai-dsh-gis-ext-colmap/model-experience/session-context/token-effect:
+  en: 1d07ddcc9a2667eb
+  zh: ed47dac75f584da3
+/deepseek-ai-dsh-gis-ext-colmap/model-experience/session-context/kv-cache-effect:
+  en: 2b0a25982b5494ea
+  zh: 09fb09edd2c084e8
+/deepseek-ai-dsh-gis-ext-colmap/known-limitations-and-deferred-work:
+  en: 064a4653ce543057
+  zh: dcfe9b793ecefff7

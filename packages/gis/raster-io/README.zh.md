@@ -1,5 +1,5 @@
 ---
-description: 只读检查 ENVI 和 GeoTIFF，通过有界探测与稳定输入哈希生成描述信息。
+description: "只读检查 ENVI 和 GeoTIFF，通过有界探测与稳定输入哈希生成描述信息。"
 kind: package-bundle
 ---
 
@@ -7,17 +7,20 @@ kind: package-bundle
 
 [English](README.md) | 中文
 
-## 概要
+## 概述
 
 在 Session 工作目录与宿主授权根目录的交集内检查 ENVI、GeoTIFF 元数据。结果包含逐波段 NoData、CRS、旋转仿射边界及输入文件哈希。每个波段只探测一个像元，整景完整性和科学适用性仍未验证。本可选 bundle 默认禁用，管理员配置受控系统运行时和资源预算后才可启用。
 
 ## 目录
 
-- [使用本包](#使用本包)
-- [了解实现](#了解实现)
-- [模型体验](#模型体验)
-- [已知限制与后续工作](#已知限制与后续工作)
+- [使用本包](#use-this-package)
+- [了解实现](#understand-the-implementation)
+- [交互说明](#interaction-details)
+- [开发备注](#dev-note)
+- [模型体验](#model-experience)
+- [已知限制与后续工作](#known-limitations-and-deferred-work)
 
+<a id="use-this-package"></a>
 ## 使用本包
 
 原生 bundle patch 提供一个禁用的 `gis-raster-io` 条目。[profile 示例](examples/profile.json) 声明 bundle 选择，不会直接激活工具。为条目配置绝对路径 `python`、规范化绝对路径数组 `trustedRoots`，以及正的有限整数 `maxFileBytes`、`maxCells`、`memoryBytes`、`timeoutMs`，再启用条目。现有默认 profile 不会自动选择本 bundle。包测试未验证 PluginManager 安装、profile 重启或 HMR。
@@ -35,6 +38,7 @@ kind: package-bundle
 
 失败使用稳定的设计错误前缀，包括 `PATH`、`SYMLINK`、`OUTSIDE_WORKSPACE`、`INVALID_HEADER`、`SIZE_MISMATCH`、`INPUT_SIZE`、`INVALID_RASTER`、`INVALID_GEOREFERENCE`、`CHANGED`、`CANCELLED`、`TIMEOUT`、`CONTRACT`。像元超限时，`INPUT_SIZE` 通过 `error.info.metrics` 提供宽、高、包含全部波段的像元总数和上限。失败不发布 descriptor 或 GIS 文件。原生 Tool 调用与结果服务负责 Session 收据。取消和销毁会先等待 Worker 退出，再清理私有目录；无法确认退出时停用实例并保留现场，供宿主检查。
 
+<a id="understand-the-implementation"></a>
 ## 了解实现
 
 <details>
@@ -46,14 +50,34 @@ kind: package-bundle
 
 </details>
 
-## 模型体验
+<a id="interaction-details"></a>
+## 交互说明
 
 Tool 返回有界元数据，并提示每个波段只探测一个像元。它不转换、不重投影、不计算统计量，也不认证辐射量、日期、配准、云或森林真值。`science.radiometry` 始终为 `UNKNOWN`，其他科学状态均为 `UNVERIFIED`。
 
-## 已知限制与后续工作
-
-执行目标为 Linux；Windows 为 UNTESTED。未认证整景解码、所有 ENVI 变种、所有 GeoTIFF codec、同 UID 恶意并发修改或网络文件系统原子性。每个 inspector 实例同一时刻只接收一个活动调用。系统 GDAL/libseccomp 及依赖的许可证、CVE 审核由部署方负责。元数据可读不代表科学或业务认证。
-
-### 开发备注
+<a id="dev-note"></a>
+## 开发备注
 
 无。
+
+<a id="model-experience"></a>
+## 模型体验
+
+### 会话上下文
+
+#### 模型可见内容
+
+获准后，当前步骤可见 `raster.inspect` 的工具定义。
+
+#### 令牌影响
+
+工具定义和返回结果占用请求令牌。
+
+#### KV 缓存影响
+
+工具集合变化可能使前缀缓存失效。
+
+<a id="known-limitations-and-deferred-work"></a>
+## 已知限制与后续工作
+
+- 执行目标为 Linux；Windows 为 UNTESTED。未认证整景解码、所有 ENVI 变种、所有 GeoTIFF codec、同 UID 恶意并发修改或网络文件系统原子性。每个 inspector 实例同一时刻只接收一个活动调用。系统 GDAL/libseccomp 及依赖的许可证、CVE 审核由部署方负责。元数据可读不代表科学或业务认证。

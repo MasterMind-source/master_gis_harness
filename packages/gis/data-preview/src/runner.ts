@@ -6,6 +6,7 @@ export interface PreviewRunner {
   run(args: string[], options: { signal: AbortSignal; timeoutMs: number; maxBytes?: number }): Promise<string>
 }
 /**
+ * Launch isolated preview jobs with a bounded output buffer.
  * @param subprocess - existing Host provider.
  * @param python - configured absolute Python path.
  * @param cwd - deployment workspace.
@@ -17,7 +18,7 @@ export function previewRunner(subprocess: SubprocessRuntime, python: string, cwd
       signal.throwIfAborted()
       const deadline = AbortSignal.timeout(timeoutMs)
       const combined = AbortSignal.any([signal, deadline])
-      const argv = args[0] === '-I' && args[1] === '-c'
+      const argv = args[0] === '-I' && args[1] === '-c' && args[2] !== undefined
         ? [python, '-I', '-c', 'import os, resource; resource.setrlimit(resource.RLIMIT_AS, (1024**3, 1024**3)); os.set_blocking(1, True); os.set_blocking(2, True)\n' + args[2], ...args.slice(3)]
         : [python, ...args]
       const handle = subprocess.spawn({ argv, cwd,

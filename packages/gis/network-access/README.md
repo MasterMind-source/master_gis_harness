@@ -1,11 +1,25 @@
 ---
 description: "Find graph nodes within static network cost thresholds from a facility."
-kind: "package-reference"
+kind: package-bundle
 ---
 
 # @deepseek-ai/dsh-gis-network-access
 
 English | [中文](README.zh.md)
+
+## Summary
+
+Find graph nodes within static network cost thresholds from a facility.
+
+## Table of Contents
+
+- [Usage](#usage)
+- [Deployment and contract](#deployment-and-contract)
+- [Dev Note](#dev-note)
+- [Model Experience](#model-experience)
+- [Known Limitations and Deferred Work](#known-limitations-and-deferred-work)
+
+## Usage
 
 `network.access` calculates the minimum static costs for nodes within requested thresholds from or to one known facility node. The default-disabled bundle runs independently of other GIS plugins.
 
@@ -21,22 +35,26 @@ The worker caps the GeoPackage at 67,108,864 bytes, and the manifest and QC file
 
 The tool publishes `access.json`, `qc.json` and `receipt.json` together under `runs/<outputName>/`. The node list covers the widest threshold and is ordered by cost and then node ID. A node belongs to each threshold at or above its cost. The receipt binds the graph, request, backend and output hashes. An existing result is protected by exclusive publication. A cancellation received during successful publication returns `OUTPUT_COMMITTED` with the receipt reference.
 
+## Dev Note
+
+None.
+
 ## Model Experience
 
 ### Network access summary
 
 #### What the model sees
 
-The structured result contains the facility node, direction, counts for each threshold, and references to the result and receipt. The node list and costs stay in the result artifact.
+`network.access` — The structured result contains the facility node, direction, counts for each threshold, and references to the result and receipt. The node list and costs stay in the result artifact.
 
 #### Token effect
 
 Tool output grows with the threshold count, which is capped at 32. Node rows stay outside the tool response.
 
-#### KV-cache effect
+#### KV Cache effect
 
 The tool uses ordinary Session history and introduces no cache settings.
 
 ## Known Limitations and Deferred Work
 
-This release accepts a pre-resolved facility node. Coordinate snapping, multiple facilities, complete or partial arc exports, coverage polygons, restricted turns and live traffic costs are deferred. Engineering checks cover graph reachability and artifact integrity. Real travel rules and coverage remain unverified.
+- This release accepts a pre-resolved facility node. Coordinate snapping, multiple facilities, complete or partial arc exports, coverage polygons, restricted turns and live traffic costs are deferred. Engineering checks cover graph reachability and artifact integrity. Real travel rules and coverage remain unverified.

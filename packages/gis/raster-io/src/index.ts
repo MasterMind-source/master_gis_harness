@@ -10,11 +10,17 @@ export const name = 'dsh-gis-raster-io'
 export const inject = ['subprocess', 'tools']
 /** Host-owned interpreter, roots and finite budgets. */
 export interface Config {
+  /** Python executable for the configured worker. */
   python: string
+  /** Filesystem roots approved for local access. */
   trustedRoots: string[]
+  /** Maximum file bytes allowed by the deployment. */
   maxFileBytes: number
+  /** Maximum cells allowed by the deployment. */
   maxCells: number
+  /** Memory budget in bytes. */
   memoryBytes: number
+  /** Execution deadline in milliseconds. */
   timeoutMs: number
 }
 export const Config: z<Config> = z.object({

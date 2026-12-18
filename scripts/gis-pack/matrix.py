@@ -60,7 +60,7 @@ def stock(output, host):
         else:
             excluded[name] = "STOCK_MOUNT_FAILED"
     (output / "matrix-1.json").write_bytes(document({
-        "stockRevision": "66491b05e3", "verifiedAtomicWhitelist": sorted(verified), "excluded": excluded,
+        "stockRevision": os.getenv("GIS_STOCK_REVISION"), "verifiedAtomicWhitelist": sorted(verified), "excluded": excluded,
         "inspectedTarballs": len(inventory),
     }))
 

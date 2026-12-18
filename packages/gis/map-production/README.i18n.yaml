@@ -3,14 +3,17 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/gis/map-production/README.md
 /:
-  en: 1d6e2477e026ce1b
-  zh: e5321f478ea1b504
+  en: d26a5f70f1388a5e
+  zh: a34e947ad62f8ea1
 /deepseek-ai-dsh-gis-map-production:
   en: ae6ad11570985286
   zh: 21454111505edde6
 /deepseek-ai-dsh-gis-map-production/summary:
   en: 03c0f266dd6daa49
-  zh: 75c6dd33486bb99a
+  zh: be6f0b39ea1b0c7c
+/deepseek-ai-dsh-gis-map-production/table-of-contents:
+  en: 5d5be78f96f0ef8c
+  zh: f33cd6f29bab09e5
 /deepseek-ai-dsh-gis-map-production/use-this-package:
   en: 320ed003c4ded425
   zh: 66df740f5520218a
@@ -19,10 +22,13 @@
   zh: 98af73b1fe9d3e48
 /deepseek-ai-dsh-gis-map-production/use-this-package/thematic-layout:
   en: cfe8c94b3f82c23c
-  zh: d5cc6b26ba1a52ba
+  zh: 36c30432766c92da
 /deepseek-ai-dsh-gis-map-production/publication-and-recovery:
   en: 87530942fd27b5ca
-  zh: 8fcca543b38eb41c
+  zh: 8fac776bf75accae
+/deepseek-ai-dsh-gis-map-production/dev-note:
+  en: b75c8458928b72b9
+  zh: eaac63c14c20b932
 /deepseek-ai-dsh-gis-map-production/model-experience:
   en: 215e7ba838619b7b
   zh: a311da3843709f90
@@ -37,7 +43,7 @@
   zh: 940a312faf498b1d
 /deepseek-ai-dsh-gis-map-production/model-experience/map-export/kv-cache-effect:
   en: fb04d5b3fe4cfb94
-  zh: ca4c7c7f5b257a40
+  zh: 74b0e295e3487555
 /deepseek-ai-dsh-gis-map-production/known-limitations-and-deferred-work:
   en: 1d8910310341e033
   zh: cde8742b220115ce

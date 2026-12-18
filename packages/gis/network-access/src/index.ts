@@ -9,8 +9,11 @@ import { AccessRunner } from './runner.ts'
 
 /** Operator-controlled roots and wall-clock limit for the fixed worker. */
 export interface Config {
+  /** Authorized root for Session files. */
   workspaceRoot: string
+  /** Directory containing the approved worker runtime. */
   runtimeRoot: string
+  /** Execution deadline in milliseconds. */
   timeoutMs: number
 }
 

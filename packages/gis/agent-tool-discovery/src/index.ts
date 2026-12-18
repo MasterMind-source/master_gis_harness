@@ -17,15 +17,23 @@ const compare = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0
 
 /** Operator-supplied labels pinned to an exact native declaration. */
 export interface ToolLabel {
+  /** Registered tool name. */
   name: string
+  /** Expected SHA-256 digest of the tool schema. */
   schemaSha256: string
+  /** GIS domain used to filter discovery results. */
   domain: string
+  /** Capability used to match discovery queries. */
   capability: string
+  /** Input category used to filter discovery results. */
   inputKind: string
+  /** Output category used to filter discovery results. */
   outputKind: string
 }
 
+/** Host deployment settings for this plugin. */
 export interface Config {
+  /** Capability labels keyed by tool identity. */
   labels: ToolLabel[]
 }
 
@@ -43,6 +51,7 @@ export interface DiscoveryRequest {
   expectedCatalogVersion?: string
 }
 
+/** Tool matching the discovery filters at the observed revision. */
 export interface DiscoveryCandidate extends ToolLabel {
   capabilities: ToolLabel[]
   bindingRef: string
@@ -62,6 +71,7 @@ export interface DiscoveryResult {
 
 type CapabilityCard = { id: string; source: string; tools: string[]; status: string }
 
+/** Matching tools and skills with their current admission status. */
 export type RuntimeDiscoveryResult =
   | { status: 'STALE_SNAPSHOT'; catalogVersion: string }
   | {
@@ -88,13 +98,17 @@ export class DiscoveryError extends Error {
 }
 
 function stableJson(value: unknown): string {
-  return JSON.stringify(value, (_key, item) => {
+  return JSON.stringify(value, (_key, item: unknown): unknown => {
     if (item === null || typeof item !== 'object' || Array.isArray(item)) return item
     return Object.fromEntries(Object.entries(item).sort(([a], [b]) => compare(a, b)))
   })
 }
 
-/** Hash a native ToolSchema declaration with sorted object keys and original array order. */
+/**
+ * Hash a native ToolSchema declaration with sorted object keys and original array order.
+ * @param declaration - Tool declaration whose schema is hashed.
+ * @returns SHA-256 digest of the declared tool schema.
+ */
 export function toolSchemaSha256(declaration: ReturnType<typeof projectToolSchema>): string {
   return createHash('sha256').update(stableJson(declaration)).digest('hex')
 }
@@ -172,7 +186,7 @@ export default class GisAgentToolDiscovery extends Service {
   }
 
   private routeRevision(agent: Agent, name: string): number | null | undefined {
-    const policy: { revision(sessionId: string, name: string): number | null | undefined } | undefined = this.ctx.get('gisRoutePolicy')
+    const policy = this.ctx.get('gisRoutePolicy') as { revision(sessionId: string, name: string): number | null | undefined } | undefined
     return policy?.revision(agent.session.id, name)
   }
 
@@ -245,7 +259,17 @@ export default class GisAgentToolDiscovery extends Service {
       || !this.ctx.tools.executable(fresh.name, agent, toolSet)) throw new DiscoveryError('STALE_SNAPSHOT')
     return fresh
   }
-  /** Model discovery revalidates the directory across steps and reports step-local admission separately. */
+  /**
+   * Model discovery revalidates the directory across steps and reports step-local admission separately.
+   * @param agent - Initiating agent.
+   * @param toolSet - Resolved tools for this step.
+   * @param request - Search text and candidate limit.
+   * @param catalog - Installed GIS catalog service.
+   * @param presetId - Selected agent preset.
+   * @param readRuntime - Reads current host capabilities.
+   * @param signal - Cancels discovery.
+   * @returns Matching capabilities and current admission status.
+   */
   async discoverCapabilities(agent: Agent, toolSet: ResolvedToolSet, request: DiscoveryRequest,
     catalog: GisPluginCatalog, presetId: string, readRuntime: RuntimeReader, signal: AbortSignal): Promise<RuntimeDiscoveryResult> {
     this.assertScope(agent, toolSet, signal)
@@ -253,7 +277,7 @@ export default class GisAgentToolDiscovery extends Service {
     const source = await readRuntime(agent, signal)
     const aggregate = await catalog.runtimeAggregate({ scope: agent, toolSet, presetId, signal }, source)
     this.assertScope(agent, toolSet, signal)
-    const inventoryPolicy: { revision(name: string): number | null | undefined } | undefined = this.ctx.get('gisMcpInventory')
+    const inventoryPolicy = this.ctx.get('gisMcpInventory') as { revision(name: string): number | null | undefined } | undefined
     const routeAllowed = (name: string) => this.routeRevision(agent, name) !== null && inventoryPolicy?.revision(name) !== null
     const inventory = this.ctx.tools.definitions(agent)
     const directory = inventory.filter(tool => routeAllowed(tool.name)).map(tool => projectToolSchema(tool, false))

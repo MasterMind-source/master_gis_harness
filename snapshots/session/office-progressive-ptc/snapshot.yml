@@ -7,5 +7,3 @@ recording: authored
 header:
   class: office-render-tools-ptc
   pin: true
-workspace:
-  setup: office-retired-ptc

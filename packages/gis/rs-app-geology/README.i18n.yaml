@@ -1,0 +1,43 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/gis/rs-app-geology/README.md
+/:
+  en: ca87e037cf33013c
+  zh: c43d232869a2178d
+/usgs-al-oh-absorption-depth:
+  en: c47f67741091e133
+  zh: 95c1e53d78146390
+/usgs-al-oh-absorption-depth/summary:
+  en: 67322a02adcbc79e
+  zh: b3e48068335e35d1
+/usgs-al-oh-absorption-depth/table-of-contents:
+  en: 4a5a959906267e65
+  zh: e2051821ff9ebfdd
+/usgs-al-oh-absorption-depth/usage:
+  en: c8a28e36d4ddaa07
+  zh: 81bdc0c4ad4e6af2
+/usgs-al-oh-absorption-depth/deploy-and-invoke:
+  en: e85df0305d82cd1e
+  zh: 43b7c6f6ea499f10
+/usgs-al-oh-absorption-depth/dev-note:
+  en: b75c8458928b72b9
+  zh: eaac63c14c20b932
+/usgs-al-oh-absorption-depth/model-experience:
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/usgs-al-oh-absorption-depth/model-experience/al-oh-absorption-depth:
+  en: a2975ca1ae05c2ae
+  zh: a2975ca1ae05c2ae
+/usgs-al-oh-absorption-depth/model-experience/al-oh-absorption-depth/what-the-model-sees:
+  en: f23f00fed7a40e38
+  zh: 17bbc7cb60db9f71
+/usgs-al-oh-absorption-depth/model-experience/al-oh-absorption-depth/token-effect:
+  en: d09729be9dd2fac8
+  zh: 2b70b367cdb2649a
+/usgs-al-oh-absorption-depth/model-experience/al-oh-absorption-depth/kv-cache-effect:
+  en: 41f9b57918260eb0
+  zh: 42bd31d7f0c6b959
+/usgs-al-oh-absorption-depth/known-limitations-and-deferred-work:
+  en: 5e61bf2cbde6c6f8
+  zh: dd47c15feeac29a8

@@ -1,0 +1,40 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/gis/rs-app-coastal-ocean/README.md
+/:
+  en: a9d63bd9756b4d6f
+  zh: 14efd574fda614b2
+/deepseek-ai-dsh-gis-rs-app-coastal-ocean:
+  en: 1da4491bb207f729
+  zh: 8f2d903ba9d7d053
+/deepseek-ai-dsh-gis-rs-app-coastal-ocean/summary:
+  en: f1f5c254fb8f6fc0
+  zh: 9245b98d4d3642e8
+/deepseek-ai-dsh-gis-rs-app-coastal-ocean/table-of-contents:
+  en: 77e9635c36fedf25
+  zh: 41f6c2abc7f30bf7
+/deepseek-ai-dsh-gis-rs-app-coastal-ocean/usage:
+  en: beaf283e2e298882
+  zh: 0f81c0a1d5e75567
+/deepseek-ai-dsh-gis-rs-app-coastal-ocean/dev-note:
+  en: b75c8458928b72b9
+  zh: eaac63c14c20b932
+/deepseek-ai-dsh-gis-rs-app-coastal-ocean/model-experience:
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/deepseek-ai-dsh-gis-rs-app-coastal-ocean/model-experience/gauge-tide-comparison:
+  en: 9cbf426118ee6ce6
+  zh: 9cbf426118ee6ce6
+/deepseek-ai-dsh-gis-rs-app-coastal-ocean/model-experience/gauge-tide-comparison/what-the-model-sees:
+  en: f1eb46279fad3422
+  zh: 117a90f698bc8d54
+/deepseek-ai-dsh-gis-rs-app-coastal-ocean/model-experience/gauge-tide-comparison/token-effect:
+  en: 6856799462c29059
+  zh: 686031d679026f55
+/deepseek-ai-dsh-gis-rs-app-coastal-ocean/model-experience/gauge-tide-comparison/kv-cache-effect:
+  en: a8780212df385031
+  zh: b7d5736c28311d28
+/deepseek-ai-dsh-gis-rs-app-coastal-ocean/known-limitations-and-deferred-work:
+  en: 00ec0e8e08f2c1aa
+  zh: 47d7b270a8efa925

@@ -2,9 +2,24 @@
 # section, a hash of its English and Chinese blocks outside code blocks and generated regions.
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/gis/stat-interpolation/README.md
+/:
+  en: 67e9038aad94f571
+  zh: 3b71e105c73dabaa
 /gis-point-observation-interpolation:
-  en: 37a911031bb2e58e
-  zh: e5336c0fc8f99008
+  en: 917f1ff304b1239d
+  zh: ab2dac5045460e23
+/gis-point-observation-interpolation/summary:
+  en: 5138b1ca7aab3ed8
+  zh: 10c405be09862d61
+/gis-point-observation-interpolation/table-of-contents:
+  en: 77e9635c36fedf25
+  zh: 41f6c2abc7f30bf7
+/gis-point-observation-interpolation/usage:
+  en: 32940451b82c7d48
+  zh: 35075fb8c618e96c
+/gis-point-observation-interpolation/dev-note:
+  en: b75c8458928b72b9
+  zh: eaac63c14c20b932
 /gis-point-observation-interpolation/model-experience:
   en: 215e7ba838619b7b
   zh: a311da3843709f90
@@ -12,14 +27,14 @@
   en: cd8530c72534ee6b
   zh: 16dbf6046e7e51fd
 /gis-point-observation-interpolation/model-experience/request-context-and-condition/what-the-model-sees:
-  en: 619072f9b72c27ce
+  en: df434f63f3a6aa3b
   zh: c9320fb290966d8c
 /gis-point-observation-interpolation/model-experience/request-context-and-condition/token-effect:
   en: 6734d9087b880a60
   zh: 39755bd831ae01f0
 /gis-point-observation-interpolation/model-experience/request-context-and-condition/kv-cache-effect:
   en: 9f873be43a41a9da
-  zh: b05519b08994ed32
+  zh: 3a3768dbee759634
 /gis-point-observation-interpolation/known-limitations-and-deferred-work:
   en: baa3db868f3201d5
-  zh: 82eb97178f0a0108
+  zh: 5dd925473cfea1ff

@@ -325,7 +325,7 @@ test('version binding, cumulative pages, timeout and reload', async () => {
  } finally {await s.close()}
 })
 
-test('recorded map.produce PNG passes provenance and delivery with standalone style inputs', async () => {
+test('recorded map.produce PNG passes source and delivery checks with standalone style inputs', async () => {
   const s = await setup()
   try {
     const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jDt0AAAAASUVORK5CYII=', 'base64')

@@ -1,0 +1,43 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/gis/photo-quality/README.md
+/:
+  en: 982dae0a9f0ca727
+  zh: 3624da3a3a46bdbf
+/colmap-pose-quality:
+  en: bfed1e43f6f6b254
+  zh: ced971f578dce06f
+/colmap-pose-quality/summary:
+  en: 2d401d20e3fd0464
+  zh: 2da4b8e7a32ca77c
+/colmap-pose-quality/table-of-contents:
+  en: 4a5a959906267e65
+  zh: e2051821ff9ebfdd
+/colmap-pose-quality/usage:
+  en: b44c1e18fa33826c
+  zh: 1dc76e1db1df3889
+/colmap-pose-quality/deploy-and-invoke:
+  en: 682d15206d6c1e59
+  zh: bd74033b514be9e1
+/colmap-pose-quality/dev-note:
+  en: b75c8458928b72b9
+  zh: eaac63c14c20b932
+/colmap-pose-quality/model-experience:
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/colmap-pose-quality/model-experience/pose-audit:
+  en: 5b1fed5956b24569
+  zh: 5b1fed5956b24569
+/colmap-pose-quality/model-experience/pose-audit/what-the-model-sees:
+  en: d98a7ba8a2552e5a
+  zh: 1c22abe1c0951a67
+/colmap-pose-quality/model-experience/pose-audit/token-effect:
+  en: 6a3473de2f5c86a9
+  zh: dec321fcf154f651
+/colmap-pose-quality/model-experience/pose-audit/kv-cache-effect:
+  en: 7bfc23eeb31e6909
+  zh: 41e8190cda783c3c
+/colmap-pose-quality/known-limitations-and-deferred-work:
+  en: 5ba361d36dc2965d
+  zh: b73d45ee302e9e5c

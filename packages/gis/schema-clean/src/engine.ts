@@ -17,12 +17,19 @@ export class SchemaCleanError extends Error {
 function fail(code: string, message: string): never { throw new SchemaCleanError(code, message) }
 /** Explicit deployment paths, all owned by the Host rather than tool JSON. */
 export interface EngineConfig {
+  /** Python executable for the configured worker. */
   python: string
+  /** Authorized root for Session files. */
   workspaceRoot: string
+  /** Maximum file bytes allowed by the deployment. */
   maxFileBytes: number
+  /** Maximum output bytes allowed by the deployment. */
   maxOutputBytes: number
+  /** Maximum features allowed by the deployment. */
   maxFeatures: number
+  /** Maximum fields allowed by the deployment. */
   maxFields: number
+  /** Execution deadline in milliseconds. */
   timeoutMs: number
 }
 /** Host-issued Session authorization and execution identity. */
@@ -231,7 +238,7 @@ export class SchemaCleanEngine {
           }
         }
         if (!cleaning) {
-          if (facts.success !== true || facts.tool !== 'dataset.schema_validate' || !['passed','failed'].includes(String(facts.validationStatus))) fail('QC', 'Invalid validation result')
+          if (facts.success !== true || facts.tool !== 'dataset.schema_validate' || (facts.validationStatus !== 'passed' && facts.validationStatus !== 'failed')) fail('QC', 'Invalid validation result')
           const current = await this.snapshot(root, args.input, this.config.maxFileBytes)
           if (hash(current.bytes) !== hash(source.bytes)) fail('INPUT_CHANGED', 'Source changed during validation')
           signal.throwIfAborted()

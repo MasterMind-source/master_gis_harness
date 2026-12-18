@@ -8,6 +8,7 @@ import type { PreviewRunner } from './runner.ts'
 import type { GisPreview, PreviewResult } from './types.ts'
 import { decodeRender } from './decode.ts'
 
+/** Largest input accepted for a static thumbnail, in bytes. */
 export const PREVIEW_MAX_BYTES = 16 * 1024 * 1024
 class PreviewError extends Error { constructor(readonly code: string) { super(code) } }
 const reject = (code: string): never => { throw new PreviewError(code) }
@@ -15,7 +16,15 @@ function within(root: string, full: string): boolean {
   const part = relative(root, full)
   return part !== '' && part !== '..' && !part.startsWith(`..${sep}`) && !isAbsolute(part)
 }
-/** Read a pinned regular file within both authorized roots. */
+/**
+ * Read a pinned regular file within both authorized roots.
+ * @param workspace - Root authorized by the deployment.
+ * @param sessionRoot - Working directory authorized by the Session.
+ * @param path - Workspace file to preview.
+ * @param maxBytes - Maximum permitted input size in bytes.
+ * @param consume - Reads the open file before the handle is released.
+ * @returns Result of consuming the pinned file.
+ */
 export async function withPreviewFile<T>(
   workspace: string, sessionRoot: string, path: string, maxBytes: number,
   consume: (file: FileHandle, size: number, path: string, modifiedAt: string) => Promise<T>,
@@ -72,8 +81,16 @@ export async function withPreviewFile<T>(
   } finally { await fd.close() }
 }
 
-/** Snapshot the legacy, bounded thumbnail input. */
-export async function snapshotBytes(workspace: string, sessionRoot: string, path: string) {
+/**
+ * Snapshot the legacy, bounded thumbnail input.
+ * @param workspace - Root authorized by the deployment.
+ * @param sessionRoot - Working directory authorized by the Session.
+ * @param path - Workspace file to preview.
+ * @returns Input bytes, resolved path and modification time.
+ */
+export async function snapshotBytes(
+  workspace: string, sessionRoot: string, path: string,
+): Promise<{ bytes: Buffer; path: string; modifiedAt: string }> {
   return withPreviewFile(workspace, sessionRoot, path, PREVIEW_MAX_BYTES, async (fd, size, full, modifiedAt) => {
     const bytes = Buffer.alloc(size)
     let position = 0
@@ -88,6 +105,7 @@ export async function snapshotBytes(workspace: string, sessionRoot: string, path
 
 // Fixed program, isolated Python, no interpolation of path/SQL/HTML. Output is a metadata-free PNG.
 // Point/line/polygon geometry comes exclusively from OGR; coordinates are projected to the actual bbox.
+/** Isolated renderer program for the pinned input snapshot. */
 export const RENDER = String.raw`
 import sys,json,io,base64,math,warnings
 from PIL import Image,ImageDraw
@@ -235,7 +253,15 @@ try:
 except (Image.DecompressionBombError,Image.DecompressionBombWarning): fail('PIXEL_LIMIT')
 except Exception: fail('FORMAT')
 `
-/** Snapshot and render only files accepted by both configured and Session workspace boundaries. */
+/**
+ * Snapshot and render only files accepted by both configured and Session workspace boundaries.
+ * @param engine - Isolated thumbnail runner.
+ * @param workspace - Root authorized by the deployment.
+ * @param sessionRoot - Working directory authorized by the Session.
+ * @param path - Workspace file to preview.
+ * @param signal - Cancels the operation.
+ * @returns Static preview or a safe refusal code.
+ */
 export async function readPreview(
   engine: PreviewRunner, workspace: string, sessionRoot: string, path: string, signal: AbortSignal,
 ): Promise<PreviewResult> {

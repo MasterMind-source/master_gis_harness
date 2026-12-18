@@ -21,7 +21,7 @@ const recipe = 'match_database_cpu_v1'
 const app = dirname(fileURLToPath(import.meta.url))
 const limits = profile.limits
 const safeId = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/u
-const jpegRef = /^assets\/(?:[a-zA-Z0-9][a-zA-Z0-9_.-]{0,79}\/){0,5}[a-zA-Z0-9][a-zA-Z0-9_.-]{0,74}\.jpe?g$/iu
+const jpegRef = /^assets\/(?:[a-z0-9][a-z0-9_.-]{0,79}\/){0,5}[a-z0-9][a-z0-9_.-]{0,74}\.jpe?g$/iu
 const digest = /^[a-f0-9]{64}$/u
 const sha = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex')
 const jsonBytes = (value: object) => Buffer.from(JSON.stringify(value, null, 2) + '\n')
@@ -63,8 +63,8 @@ const fail = (code: keyof typeof errorText): never => { throw new ColmapError(co
 
 const camera = z.strictObject({
   width: z.number().int().positive().max(8192), height: z.number().int().positive().max(8192),
-  fx: z.number().finite().positive().max(100_000), fy: z.number().finite().positive().max(100_000),
-  cx: z.number().finite().nonnegative(), cy: z.number().finite().nonnegative(),
+  fx: z.number().positive().max(100_000), fy: z.number().positive().max(100_000),
+  cx: z.number().nonnegative(), cy: z.number().nonnegative(),
 }).refine(c => c.width * c.height <= limits.maxImagePixels && c.cx < c.width && c.cy < c.height)
 const image = z.strictObject({ path: z.string().regex(jpegRef), sha256: z.string().regex(digest) })
 const dataset = z.strictObject({
@@ -121,7 +121,7 @@ async function snapshot(root: string, approved: z.infer<typeof image>, budget: n
   const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
     .catch(() => fail('PATH_DENIED'))
   try {
-    if (await real('/proc/self/fd/' + file.fd) !== path || !sameInput(entry, await file.stat({ bigint: true }))) {
+    if (await real('/proc/self/fd/' + String(file.fd)) !== path || !sameInput(entry, await file.stat({ bigint: true }))) {
       return fail('INPUT_CHANGED')
     }
     const buffer = Buffer.alloc(Number(entry.size) + 1)
@@ -205,7 +205,7 @@ class Runner {
   }
 
   private async remove(path: string) {
-    await rm(path, { recursive: true, force: true }).catch(() => this.ctx.logger.warn('Could not clear private COLMAP staging'))
+    await rm(path, { recursive: true, force: true }).catch(() => { this.ctx.logger.warn('Could not clear private COLMAP staging') })
   }
 
   async preflight() {
@@ -227,7 +227,7 @@ class Runner {
     await this.pending?.catch(() => undefined)
   }
 
-  async execute(datasetRef: string, outputName: string, exec: ToolRunContext, backend: { build: string, sqlite: string }) {
+  async execute(datasetRef: string, outputName: string, exec: ToolRunContext, backend: { build: string; sqlite: string }) {
     if (this.uncertain) return fail('OUTCOME_UNKNOWN')
     if (this.pending) return fail('BUSY')
     const call = this.inspect(datasetRef, outputName, exec, backend)
@@ -235,10 +235,10 @@ class Runner {
     try { return await call } finally { delete this.pending }
   }
 
-  private async inspect(datasetRef: string, outputName: string, exec: ToolRunContext, backend: { build: string, sqlite: string }) {
+  private async inspect(datasetRef: string, outputName: string, exec: ToolRunContext, backend: { build: string; sqlite: string }) {
     const root = this.config.workspaceRoot
     const session = exec.agent?.session
-    if (!session || exec.agent?.id !== session.id || session.header.cwd !== root) return fail('PATH_DENIED')
+    if (!session || exec.agent.id !== session.id || session.header.cwd !== root) return fail('PATH_DENIED')
     const authorize = () => {
       const policy = this.ctx.sandboxPolicy.resolve({ session })
       if (this.ctx.sessions.get(session.id) !== session || policy.workspaceRoot !== root || policy.mode === 'read-only') fail('PATH_DENIED')
@@ -255,7 +255,7 @@ class Runner {
     const signal = AbortSignal.any([exec.signal, this.lifetime.signal, timeout])
     const stage = await this.stage()
     try {
-      const snapshots: { path: string, entry: BigIntStats, ref: string, sha256: string, name: string, bytes: number }[] = []
+      const snapshots: { path: string; entry: BigIntStats; ref: string; sha256: string; name: string; bytes: number }[] = []
       let budget = limits.maxInputBytes
       for (const [i, image] of dataset.images.entries()) {
         const { path, entry, body } = await snapshot(root, image, Math.min(budget, limits.maxImageBytes), signal)
@@ -321,7 +321,7 @@ class Runner {
     products: Record<string, Buffer>, signal: AbortSignal, verify: () => Promise<void>) {
     const root = await open(parent, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW)
       .catch(() => fail('PATH_DENIED'))
-    const held = '/proc/' + process.pid + '/fd/' + root.fd
+    const held = '/proc/' + String(process.pid) + '/fd/' + String(root.fd)
     let stage: string | undefined
     try {
       if (!sameIdentity(await root.stat({ bigint: true }), approved) || await real(held) !== parent) return fail('PATH_DENIED')

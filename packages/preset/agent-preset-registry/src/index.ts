@@ -24,6 +24,18 @@ export { auditRows, leakedServices, type PresetMount, type RowAudit } from './mo
 export type { AgentPresetInspection } from './composition-inventory.ts'
 export type { AgentPreset, Config } from './preset.ts'
 
+/** Reject removed Web identities before a GIS session can inherit different tools.
+ * @param id Recorded or requested preset.
+ * @param defaultId Deployment default, independent of the recorded selection.
+ */
+export function assertCompatiblePreset(id: string | undefined, defaultId: string): void {
+  if (defaultId.startsWith('gis-') && id !== undefined && ['standard', 'minimal', 'ptc', 'cordis'].includes(id)) {
+    throw new RemoteError('agent-preset/not-found',
+      `Legacy preset "${id}" was removed. Start a new session with an explicit GIS profile and migrate your work manually.`,
+      { agentPreset: id, available: [defaultId] })
+  }
+}
+
 declare module '@deepseek-ai/cordis' {
   interface Context {
     agentPresets: AgentPresetRegistry
@@ -219,6 +231,7 @@ export class AgentPresetRegistry extends TypertRemoteService {
    */
   async resolve(id?: string): Promise<AgentPreset> {
     const wanted = id ?? this.defaultId
+    assertCompatiblePreset(wanted, this.config.default)
     const record = this.definitions.get(wanted)
     if (record === undefined) throw new RemoteError('agent-preset/not-found', `Unknown agent preset: ${wanted}`,
       { agentPreset: wanted, available: [...this.definitions.keys()] })
@@ -247,6 +260,7 @@ export class AgentPresetRegistry extends TypertRemoteService {
 
   private async retain(id?: string): Promise<Generation> {
     const wanted = id ?? this.defaultId
+    assertCompatiblePreset(wanted, this.config.default)
     while (true) {
       const record = this.definitions.get(wanted)
       if (record === undefined) throw new RemoteError('agent-preset/not-found', `Unknown agent preset: ${wanted}`,

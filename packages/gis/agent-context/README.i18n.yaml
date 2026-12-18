@@ -3,14 +3,26 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/gis/agent-context/README.md
 /:
-  en: 2b04481dacc31fab
-  zh: 2bf0d0f20efc327a
+  en: 54cb2da338915b41
+  zh: c31369889ecf1310
 /deepseek-ai-dsh-gis-agent-context:
-  en: 00e0075da50d4215
-  zh: b0245a8fdd9dfa34
+  en: 1a6831e16242ac62
+  zh: 015a20fcfe82f62f
+/deepseek-ai-dsh-gis-agent-context/summary:
+  en: 2945093fbde107e6
+  zh: 4f6dd9c5861c0119
+/deepseek-ai-dsh-gis-agent-context/table-of-contents:
+  en: 7ebe46b4b113b169
+  zh: f5c7143a6aae391d
+/deepseek-ai-dsh-gis-agent-context/usage:
+  en: ef7e60bbad55e0f8
+  zh: e124d50467f9090a
 /deepseek-ai-dsh-gis-agent-context/select-context:
   en: c51b227f695dbc21
-  zh: 69b6b5a3145564ba
+  zh: f0ebd96dab1669fd
+/deepseek-ai-dsh-gis-agent-context/dev-note:
+  en: b75c8458928b72b9
+  zh: eaac63c14c20b932
 /deepseek-ai-dsh-gis-agent-context/model-experience:
   en: 215e7ba838619b7b
   zh: a311da3843709f90
@@ -18,14 +30,14 @@
   en: 8c9ecfa8676a6004
   zh: 8ee05be60f96f362
 /deepseek-ai-dsh-gis-agent-context/model-experience/host-selection/what-the-model-sees:
-  en: 2276f4cdb798ef34
+  en: 475f8e39652f6e31
   zh: d9ef3320247758e2
 /deepseek-ai-dsh-gis-agent-context/model-experience/host-selection/token-effect:
-  en: 907d6361a4b9501a
+  en: 1d33088a8ee9ae0b
   zh: 60c45777d43d9e8c
 /deepseek-ai-dsh-gis-agent-context/model-experience/host-selection/kv-cache-effect:
-  en: 4f0eadf94828e66e
-  zh: 173d6d7020e6aae1
+  en: c667b8ac7bc1a5d0
+  zh: 10f90cfdb4c8fd00
 /deepseek-ai-dsh-gis-agent-context/known-limitations-and-deferred-work:
-  en: cd875f4b540c8bc8
-  zh: 7f0d88a8ff4893fd
+  en: 3a3de37ce5ecdaa1
+  zh: e9a825ab2714cdb1

@@ -1,9 +1,26 @@
 ---
 description: "Harmonize ESA WorldCover codes and report mapped ellipsoidal area."
-kind: "package-reference"
+kind: package-bundle
 ---
 
 # @deepseek-ai/dsh-gis-rs-app-landcover
+
+English | [中文](README.zh.md)
+
+## Summary
+
+Harmonize ESA WorldCover codes and report mapped ellipsoidal area.
+
+## Table of Contents
+
+- [Usage](#usage)
+- [Dev Note](#dev-note)
+- [Model Experience](#model-experience)
+- [Known Limitations and Deferred Work](#known-limitations-and-deferred-work)
+
+## Usage
+
+The following reference includes deployment and verification details.
 
 Enable the optional Linux x86-64 bundle in a writable DSH Session. Deploy with its absolute `workspaceRoot` and one or more `inputs` entries binding a `declaration` and `raster` to exact `assets/` paths and SHA-256 hashes. The declaration uses `gis-harness/worldcover-input@1.0` with `product` set to `ESA_WORLDCOVER_2021_V200`, the `tile` identifier, `source`, `license` of `CC-BY-4.0`, `attribution`, and a matching `raster` path and SHA-256. Use the published `ESA_WorldCover_10m_2021_v200_<tile>_Map.tif` naming and product metadata.
 
@@ -12,6 +29,10 @@ Call `landcover.worldcover.harmonize` with `input`, zero-based `column` and `row
 The versioned legend groups tree cover, shrubland, and mangroves as woody cover (1), and grassland with moss and lichen as grass, moss, and lichen (2). Target codes 3–8 retain cropland, built-up, bare or sparse vegetation, snow and ice, permanent water, and herbaceous wetland respectively. The summary and receipt keep the original code counts and mapped areas, including NoData. `mergedPixels` counts input pixels entering classes with multiple source codes. The output GeoTIFF includes the legend and source attribution.
 
 Areas are in square metres on the WGS84 ellipsoid between source pixel meridians and parallels. The worker uses the row latitude and exact source longitude spacing. The receipt records area and count conservation, the native grid, input and output hashes, and the actual backend. The pinned Fedora runtime uses Bubblewrap, GDAL 3.11.5, PROJ 9.6.2, CPython 3.14 and NumPy 2.3.5. Files up to 128 MiB are processed locally without network access.
+
+## Dev Note
+
+None.
 
 ## Model Experience
 
@@ -31,4 +52,4 @@ The native tool arguments and class summary enter Session history. Full-resoluti
 
 ## Known Limitations and Deferred Work
 
-The output measures the mapped labels in the chosen window. Reference-sample area correction, independent classification accuracy, minimum mapping units, other legend versions, and temporal change remain outside this validated scope.
+- The output measures the mapped labels in the chosen window. Reference-sample area correction, independent classification accuracy, minimum mapping units, other legend versions, and temporal change remain outside this validated scope.

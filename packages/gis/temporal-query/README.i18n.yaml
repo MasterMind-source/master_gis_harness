@@ -3,14 +3,26 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/gis/temporal-query/README.md
 /:
-  en: 304f6e64fd519b83
-  zh: 8b7991d98dd25bac
+  en: 3357e281592ee36f
+  zh: 9ff000209b4dc359
 /deepseek-ai-dsh-gis-temporal-query:
-  en: 5352fe8767629f5a
-  zh: 22dd8376a8a890c3
+  en: f7d105727e1a103c
+  zh: 4dda7e639710e933
+/deepseek-ai-dsh-gis-temporal-query/summary:
+  en: 11465a7df425b24b
+  zh: e6b1d1c0b1b7324a
+/deepseek-ai-dsh-gis-temporal-query/table-of-contents:
+  en: 4cdcdf014a1fd32a
+  zh: 6de7ee01721a1b80
+/deepseek-ai-dsh-gis-temporal-query/usage:
+  en: b85fb0c4d08dbbd3
+  zh: ef4ffde2eec74bfc
 /deepseek-ai-dsh-gis-temporal-query/query-contract:
   en: 05175fd78d426f5a
-  zh: 35dc3323b282fa86
+  zh: 48ed6df8624683f4
+/deepseek-ai-dsh-gis-temporal-query/dev-note:
+  en: b75c8458928b72b9
+  zh: eaac63c14c20b932
 /deepseek-ai-dsh-gis-temporal-query/model-experience:
   en: 215e7ba838619b7b
   zh: a311da3843709f90
@@ -18,14 +30,14 @@
   en: 00ee238688373be1
   zh: 2eb6738a4987928d
 /deepseek-ai-dsh-gis-temporal-query/model-experience/temporal-query/what-the-model-sees:
-  en: 9af92694080cb49e
+  en: 5ac12e5469c81bee
   zh: 1321d9db38f6a035
 /deepseek-ai-dsh-gis-temporal-query/model-experience/temporal-query/token-effect:
   en: c96ffb015eb91fcf
   zh: 17d22815b40d1686
 /deepseek-ai-dsh-gis-temporal-query/model-experience/temporal-query/kv-cache-effect:
   en: d482fa648e1ec774
-  zh: cc2e3af2609dcea7
+  zh: e0954c243be88baa
 /deepseek-ai-dsh-gis-temporal-query/known-limitations-and-deferred-work:
-  en: 01714f681d7651e6
-  zh: d2548138396a9506
+  en: 8a2f3dee820be660
+  zh: 79d4143461e045a6

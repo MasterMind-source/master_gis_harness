@@ -1,16 +1,25 @@
 ---
 description: "将本地 GeoTIFF 导出为固定版式或多语言专题 PNG，可叠加独立 QA 掩膜。"
-kind: "package-bundle"
+kind: package-bundle
 ---
 
 # @deepseek-ai/dsh-gis-map-production
 
 [English](README.md) | 中文
 
-## 摘要
+## 概述
 
 启用包内插件后，可将单波段 GeoTIFF 和本地 JSON 样式导出为 PNG。v1 使用固定版式，v2 可按毫米指定纸张。工具验证图像，并记录所有输入和已发布文件的 SHA-256。
 
+## 目录
+
+- [使用本包](#use-this-package)
+- [发布与恢复](#publication-and-recovery)
+- [开发备注](#dev-note)
+- [模型体验](#model-experience)
+- [已知限制与后续工作](#known-limitations-and-deferred-work)
+
+<a id="use-this-package"></a>
 ## 使用本包
 
 在 Linux 配置中启用 `gis-map-production`，提供本地子进程服务和 `trustedRoots` 下可写的会话工作区。配置 `python` 和 `qgisPrefix` 绝对路径、精确的 `qgisVersion`、`maxFileBytes`、`maxOutputBytes`、`memoryBytes`、`timeoutMs` 和保留字段 `maxZones`。后端需要 PyQGIS、GDAL、libseccomp 和支持 `O_TMPFILE` 的文件系统。v2 还需要 NumPy、Pillow、fontTools 及 `/usr/share/fonts` 下覆盖全部文字的字体。
@@ -31,10 +40,17 @@ kind: "package-bundle"
 
 输入栅格须北向上、无旋转且不超过 800 万像元。NoData 透明，图例中以白色表示。同网格的 `qaRaster` 将值为 1 的像元标为灰色（保留 `#888888` 和标签 `质量异常`），包括底图为 NoData 的位置。零值和掩膜外的像元保留底图。分类计数对应叠加前的源栅格。
 
+<a id="publication-and-recovery"></a>
 ## 发布与恢复
 
 后端复制输入快照、解码核对 PNG 尺寸并复核源文件身份。PNG 和序列化回执各自满足 `maxOutputBytes`（上限 16 MiB）后才独占发布。`OUTPUT_SIZE`、`MISSING_GLYPH` 和 `LAYOUT` 均不会改动目标文件。可降低分辨率、安装覆盖所需字符的字体（如 Noto Sans CJK SC）或缩短标签。取消或进程故障后，先检查目标文件，再换名重试。
 
+<a id="dev-note"></a>
+## 开发备注
+
+无。
+
+<a id="model-experience"></a>
 ## 模型体验
 
 ### 地图导出
@@ -51,6 +67,7 @@ kind: "package-bundle"
 
 工具调用和回执进入常规会话历史。插件不改变缓存设置。
 
+<a id="known-limitations-and-deferred-work"></a>
 ## 已知限制与后续工作
 
 - 仅固定版式支持矢量叠加。专题版式拒绝极端宽高比和五磅字号仍无法容纳的文字。调用方提供面积和占比标注。地图不提供法定审图或科学有效性认证。

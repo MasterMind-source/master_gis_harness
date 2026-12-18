@@ -22,11 +22,22 @@ export const inject = ['tools','subprocess']
 export class SchemaCleanService extends Service {
   /** @param ctx - Host services. @param engine - Plugin-owned executor. */
   constructor(ctx: Context,private readonly engine: SchemaCleanEngine) { super(ctx,'gisSchemaClean') }
-  /** @param args - Strict validation JSON. @param exec - Host Session identity. @returns Read-only findings or refusal. */
-  schemaValidate(args: Record<string,unknown>,exec:ExecutionContext): Promise<Record<string, JsonValue>> { return this.engine.schemaValidate(args,exec) }
-  /** @param args - Explicit mapping and ordered rules. @param exec - Host Session identity.
-   * @returns Readback-verified output receipt or refusal. */
-  attributesClean(args: Record<string,unknown>,exec:ExecutionContext): Promise<Record<string, JsonValue>> { return this.engine.attributesClean(args,exec) }
+  /**
+   * Check a dataset against the requested schema without writing it.
+   * @param args - Strict validation JSON.
+   * @param exec - Host Session identity.
+   * @returns Read-only findings or refusal.
+   */
+  schemaValidate(args: Record<string,unknown>,exec:ExecutionContext): Promise<Record<string,
+    JsonValue>> { return this.engine.schemaValidate(args,exec) }
+  /**
+   * Publish cleaned attributes after verifying the output.
+   * @param args - Explicit mapping and ordered rules.
+   * @param exec - Host Session identity.
+   * @returns Readback-verified output receipt or refusal.
+   */
+  attributesClean(args: Record<string,unknown>,exec:ExecutionContext): Promise<Record<string,
+    JsonValue>> { return this.engine.attributesClean(args,exec) }
 }
 /** @param ctx - Native Tools and local subprocess services. @param config - Explicit approved runtime and authorization. */
 export async function apply(ctx:Context,config:Config):Promise<void> {

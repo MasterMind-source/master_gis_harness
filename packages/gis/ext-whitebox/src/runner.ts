@@ -130,12 +130,12 @@ export class WhiteboxRunner {
   }
 
   private async filter(args: Args, exec: ToolRunContext) {
-    if (Object.keys(args).some(key => !Object.hasOwn(parameters, key)) || args.toolName !== toolName ||
-      args.nodataPolicy !== nodataPolicy || !windows.includes(args.filterX) || !windows.includes(args.filterY) ||
+    if (Object.keys(args).some(key => !Object.hasOwn(parameters, key)) || !Object.is(args.toolName, toolName) ||
+      !Object.is(args.nodataPolicy, nodataPolicy) || !windows.includes(args.filterX) || !windows.includes(args.filterY) ||
       args.input.length > 512 || !rasterPath.test(args.input) || !reportName.test(args.outputDir)) fail('INVALID_ARGUMENT')
     const workspace = this.config.workspaceRoot
     const session = exec.agent?.session
-    if (!session || session.id !== exec.agent?.id || session.header.cwd !== workspace) fail('PATH_DENIED')
+    if (!session || session.id !== exec.agent.id || session.header.cwd !== workspace) fail('PATH_DENIED')
     const checkAccess = () => {
       const policy = this.ctx.sandboxPolicy.resolve({ session })
       if (this.ctx.sessions.get(session.id) !== session || policy.workspaceRoot !== workspace || policy.mode === 'read-only') fail('PATH_DENIED')
@@ -175,14 +175,16 @@ export class WhiteboxRunner {
       if (reply.status === 'error') fail(reply.code)
       const resultStat = await lstat(result, { bigint: true })
       if (resultBefore.dev !== resultStat.dev || resultBefore.ino !== resultStat.ino ||
-        (await readdir(scratch)).length !== 3 || reply.validCells > reply.sourceValidCells || reply.sourceValidCells > reply.grid.rows * reply.grid.cols ||
+        (await readdir(scratch)).length !== 3 || reply.validCells > reply.sourceValidCells
+          || reply.sourceValidCells > reply.grid.rows * reply.grid.cols ||
         reply.grid.rows * reply.grid.cols > this.config.maxCells) fail('OUTPUT_QC_FAILED')
       const raster = await readPinned(result, maxOutputBytes, signal, resultStat)
       if (reply.size !== raster.length || digest(raster) !== reply.hash) fail('OUTPUT_QC_FAILED')
       await rm(scratch, { recursive: true })
       scratch = undefined
       const summary = {
-        success: true, tool, toolName, nodataPolicy, filterX: args.filterX, filterY: args.filterY, sessionId: String(session.id), callId: String(exec.callId),
+        success: true, tool, toolName, nodataPolicy, filterX: args.filterX, filterY: args.filterY, sessionId: String(session.id),
+        callId: String(exec.callId),
         grid: reply.grid, validCells: reply.validCells, sourceValidCells: reply.sourceValidCells,
         valueUnit: reply.valueUnit, noData, qc: 'PASS', scientificValidation: 'UNVERIFIED',
       } as const
@@ -214,7 +216,7 @@ export class WhiteboxRunner {
       if (isRecipeError(error)) throw error
       fail('OUTPUT_QC_FAILED')
     } finally {
-      if (scratch && !this.recoveryRequired) await rm(scratch, { recursive: true, force: true }).catch(error => {
+      if (scratch && !this.recoveryRequired) await rm(scratch, { recursive: true, force: true }).catch((error: unknown) => {
         this.ctx.logger.warn('Could not remove private WhiteboxTools scratch', error)
       })
     }
@@ -259,7 +261,7 @@ export class WhiteboxRunner {
       this.recoveryRequired = true
       fail('RECOVERY_REQUIRED')
     } finally {
-      if (staged && !this.recoveryRequired) await rm(staged, { recursive: true, force: true }).catch(error => {
+      if (staged && !this.recoveryRequired) await rm(staged, { recursive: true, force: true }).catch((error: unknown) => {
         this.ctx.logger.warn('Could not remove private WhiteboxTools publication staging', error)
       })
       await root.close()

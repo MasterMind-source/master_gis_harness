@@ -1,6 +1,6 @@
 ---
 description: "原生侧栏中经鉴权、有限界的只读 GIS 缩略图。"
-kind: "package-reference"
+kind: package-bundle
 ---
 
 # @deepseek-ai/dsh-gis-data-preview
@@ -17,9 +17,9 @@ kind: "package-reference"
 
 - [Configuration](#configuration)
 - [Implementation](#implementation)
-- [Model Experience](#model-experience)
-- [Known Limitations and Deferred Work](#known-limitations-and-deferred-work)
 - [开发备注](#dev-note)
+- [模型体验](#model-experience)
+- [已知限制与后续工作](#known-limitations-and-deferred-work)
 
 ## Configuration
 
@@ -35,7 +35,15 @@ kind: "package-reference"
 
 数据集视图以流式方式读取私有快照，GeoJSON 上限为 32 MiB，GeoPackage、FlatGeobuf 和 GeoTIFF 上限为 256 MiB。最多列出 64 层，并显示当前层的坐标系与可得要素总数。地图在下一次请求加载期间保留最近完成的采样及其范围。属性独立于地图范围，按整层源顺序每页读取 25 条，最多显示 24 个字段，末页偏移上限为 20,000。GeoTIFF 支持切换波段，按所选波段显示最近邻灰度采样范围。切换图层、范围、页码或波段时取消前一次请求。
 
-## Model Experience
+<a id="dev-note"></a>
+## 开发备注
+
+使用 `node_modules/.bin/tsx scripts/generate-typert.ts` 生成描述符，以 `tsc -b` 编译包的两个编译面项目，并运行包 `tsdown` 配置。定向 Python 测试生成真实 Pillow/GDAL 数据并调用 TypeScript 检查；使用部署 Python 执行 `-m pytest packages/gis/data-preview/tests/test_preview.py`。原生提供者检查覆盖进程完成、取消、限时和输出丢失。浏览器验证基于已构建 Host/Web 产物及既有 `apps/web/tests/scaffold.ts`。
+
+已保存的调用和结果与会话、路径、调用 ID 及文件 SHA-256 一致时，导入收据可验证预览数据的来源。
+
+<a id="model-experience"></a>
+## 模型体验
 
 ### Read-only preview
 
@@ -51,15 +59,9 @@ kind: "package-reference"
 
 无。预览不修改模型请求前缀。
 
-## Known Limitations and Deferred Work
+<a id="known-limitations-and-deferred-work"></a>
+## 已知限制与后续工作
 
 - 缩略图用于探索性查看，不构成科学验证。几何按原坐标系绘制，不进行重投影或宣称对齐。栅格对首波段实数作最近邻采样，排除非有限值、NoData 与 GDAL 掩码无效值。采样有限有效值范围映射为灰度，无效像素透明，常量有效值显示中灰。DTO 和界面报告波段数、CRS、分辨率、NoData、掩码类型、采样范围及 EXPLORATORY_ONLY 状态。该范围不是全数据集统计，缩略图不是真彩色或已认证分类图。不支持或过大的数据会被拒绝。来源匹配识别归档中的矢量缓冲、重投影、裁剪和空间相交计数结果格式；其他格式保持未核实。
 
 - 描述符检查依赖 Linux `/proc`，Windows 尚未验证。解码隔离、私有快照和限时可限制暴露，但不是针对恶意原生解码漏洞的操作系统沙箱。超过 4 MiB 或 10000 事件的 Session 日志不提供来源身份。交互地图使用源坐标并支持读取当前视域。底图、导出、编辑和分析不在插件范围内。
-
-<a id="dev-note"></a>
-### 开发备注
-
-使用 `node_modules/.bin/tsx scripts/generate-typert.ts` 生成描述符，以 `tsc -b` 编译包的两个编译面项目，并运行包 `tsdown` 配置。定向 Python 测试生成真实 Pillow/GDAL 数据并调用 TypeScript 检查；使用部署 Python 执行 `-m pytest packages/gis/data-preview/tests/test_preview.py`。原生提供者检查覆盖进程完成、取消、限时和输出丢失。浏览器验证基于已构建 Host/Web 产物及既有 `apps/web/tests/scaffold.ts`。
-
-已保存的调用和结果与会话、路径、调用 ID 及文件 SHA-256 一致时，导入收据可验证预览数据的来源。

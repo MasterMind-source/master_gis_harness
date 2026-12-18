@@ -1,6 +1,24 @@
+---
+description: "Strict GDAL slope and aspect derivatives for projected metre DEM GeoTIFFs."
+kind: package-bundle
+---
+
 # GIS Terrain Derivatives
 
 English | [中文](README.zh.md)
+
+## Summary
+
+Strict GDAL slope and aspect derivatives for projected metre DEM GeoTIFFs.
+
+## Table of Contents
+
+- [Usage](#usage)
+- [Dev Note](#dev-note)
+- [Model Experience](#model-experience)
+- [Known Limitations and Deferred Work](#known-limitations-and-deferred-work)
+
+## Usage
 
 `terrain.derive` creates one Float32 slope or aspect GeoTIFF with GDAL Horn. Pass the workspace-relative `dem`, `operation` (`slope` or `aspect`), a new `output` path, and `vertical_unit_to_metre: 1`.
 
@@ -9,6 +27,10 @@ Use a self-contained, single-band DEM with stored metre elevations and a north-u
 Enable the disabled-by-default bundle with system GDAL/NumPy Python, a measured GDAL version, authorized workspace roots and resource limits. The worker uses Linux and libseccomp. The native receipt links the input and output SHA-256 and reports the grid, angular units and readback checks.
 
 Confirm metre units before deriving angles. Mask normalization and readback use tiles with a one-cell QC halo. Allow temporary disk for the Float64 grid. The deployment sets byte and cell limits independently.
+
+## Dev Note
+
+None.
 
 ## Model Experience
 
@@ -25,3 +47,7 @@ Enabling the tool adds a fixed schema. Each call adds a JSON receipt or an error
 #### KV Cache effect
 
 The request prefix can be reused while the tool list stays fixed. Paths, hashes and checks vary in the appended result. Disabling the tool changes the prefix.
+
+## Known Limitations and Deferred Work
+
+- Availability depends on the active profile and its workspace permissions.

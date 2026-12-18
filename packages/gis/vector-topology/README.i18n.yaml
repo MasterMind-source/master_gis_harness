@@ -3,17 +3,17 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/gis/vector-topology/README.md
 /:
-  en: ada0fb0cc6783f1e
-  zh: 9729bfa6c0131021
+  en: e63555a69d25f700
+  zh: a97c8a318a6cc7e9
 /deepseek-ai-dsh-gis-vector-topology:
   en: 288dca32fb1137f1
   zh: d7fad31beb2f6999
 /deepseek-ai-dsh-gis-vector-topology/summary:
   en: 6b034ef34864c58b
-  zh: 48c41f810f928254
+  zh: a26d0cea6d557b56
 /deepseek-ai-dsh-gis-vector-topology/table-of-contents:
-  en: f81e2fecd6733967
-  zh: 2e12f16edbae545e
+  en: 268e091f00d00233
+  zh: 18c4ca477277204d
 /deepseek-ai-dsh-gis-vector-topology/use-this-package:
   en: 21fef49d2b2d38e7
   zh: 1dc4fa8a9fe43311
@@ -28,7 +28,10 @@
   zh: 15ca57bfc4858cac
 /deepseek-ai-dsh-gis-vector-topology/understand-the-implementation:
   en: 5258a32209dd7a25
-  zh: a5a43f3c68e4ceea
+  zh: f5424f7d08511ce9
+/deepseek-ai-dsh-gis-vector-topology/dev-note:
+  en: b75c8458928b72b9
+  zh: eaac63c14c20b932
 /deepseek-ai-dsh-gis-vector-topology/model-experience:
   en: 215e7ba838619b7b
   zh: a311da3843709f90
@@ -46,4 +49,4 @@
   zh: 66aea4d3e86e11ae
 /deepseek-ai-dsh-gis-vector-topology/known-limitations-and-deferred-work:
   en: 44e04d8b5c121d7f
-  zh: cd1e9840620e9a35
+  zh: 216dc16b3ad49663

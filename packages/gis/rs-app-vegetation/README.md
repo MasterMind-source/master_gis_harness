@@ -1,9 +1,26 @@
 ---
 description: "Apply a declared NDVI threshold to produce an exploratory vegetation proxy."
-kind: "package-reference"
+kind: package-bundle
 ---
 
 # @deepseek-ai/dsh-gis-rs-app-vegetation
+
+English | [中文](README.zh.md)
+
+## Summary
+
+Apply a declared NDVI threshold to produce an exploratory vegetation proxy.
+
+## Table of Contents
+
+- [Usage](#usage)
+- [Dev Note](#dev-note)
+- [Model Experience](#model-experience)
+- [Known Limitations and Deferred Work](#known-limitations-and-deferred-work)
+
+## Usage
+
+The following reference includes deployment and verification details.
 
 Enable the optional Linux x64 bundle and configure a writable Session workspace. Each `inputs` item approves a `declaration`, `ndvi` and `quality` file by `assets/` path and SHA-256. Use a `gis-harness/vegetation-proxy-input@1.0` declaration with physical NDVI (`quantity: NDVI`, `unit: "1"`, `encoding: PHYSICAL_VALUES`), a whole-second UTC `acquired` timestamp, sensor, product, source, license, `ndvi_method`, and `alignmentStatus: UNVERIFIED`. Bind the NDVI file in `ndvi` and the QA file in `quality.raster` with `quality.source` and `quality.encoding: 1_INCLUDE_0_EXCLUDE_255_UNKNOWN`.
 
@@ -12,6 +29,10 @@ Call `raster.forest_mask` with the approved declaration path in `input`, an expl
 Only QA 1 with finite, unmasked, non-NoData NDVI contributes. `forest-mask.tif` stores Byte 1 when the stored Float32 value is at or above the threshold, 0 when below it, and 255 NoData for unassessed cells. The summary accounts separately for excluded QA, unknown QA and invalid NDVI. `fractionOfEvaluated` divides threshold hits by eligible pixels. `receipt.json` uses `gis-harness/vegetation-proxy-receipt@1.0` and records the declaration, parameters, hashes, and readback.
 
 Use the pinned Fedora 43 GDAL 3.11.5, PROJ 9.6.2, CPython 3.14 and NumPy 2.3.5 runtime with Bubblewrap. Invalid approvals, grid or mask mismatches, and an empty eligible domain fail before publication. `CANCELLED` confirms the operation stopped before publication. `OUTPUT_COMMITTED` identifies the receipt when cancellation follows publication. `OUTCOME_UNKNOWN` requires workspace inspection before retry.
+
+## Dev Note
+
+None.
 
 ## Model Experience
 
@@ -31,4 +52,4 @@ The summary appends to Session history. Raster data stays in the isolated operat
 
 ## Known Limitations and Deferred Work
 
-The mask is an exploratory vegetation proxy. Field validation, forest classification, vegetation cover estimation, LAI, biomass, seasonal monitoring, and measured alignment are outside this release.
+- The mask is an exploratory vegetation proxy. Field validation, forest classification, vegetation cover estimation, LAI, biomass, seasonal monitoring, and measured alignment are outside this release.

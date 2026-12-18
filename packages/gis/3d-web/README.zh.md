@@ -1,9 +1,30 @@
+---
+description: "工作台组件 @deepseek-ai/dsh-gis-3d-web 的部署与使用说明。"
+kind: package-bundle
+---
+
 # 离线 3D 查看器
 
 [English](README.md) | 中文
 
+## 概述
+
+工作台组件 @deepseek-ai/dsh-gis-3d-web 的部署与使用说明。
+
+## 目录
+
+- [用法](#usage)
+- [部署和调用](#deploy-and-invoke)
+- [开发备注](#dev-note)
+- [模型体验](#model-experience)
+- [已知限制与后续工作](#known-limitations-and-deferred-work)
+
+<a id="usage"></a>
+## 用法
+
 `gis-3d-web@0.1.0` 注册 `three_d.web.prepare_viewer`。它将已获批准的静态 GLB 打包为独立的 WebGL2 HTML 文件。在浏览器中可旋转、缩放或重置视图，拾取模型表面并下载拾取事件。该插件无需其他 GIS 插件包、工具或服务。
 
+<a id="deploy-and-invoke"></a>
 ## 部署和调用
 
 使用 DSH 0.2.2-rc.1 的原生 Session、工具、沙箱策略和本地子进程服务。测试宿主使用 Fedora x86-64、CPython 3.14、Bubblewrap 和 GNU coreutils。浏览器运行时内嵌 Three.js r180 及其 MIT 许可声明。生成的 HTML 可直接从磁盘打开。
@@ -20,6 +41,12 @@
 
 该 Profile 支持一个静态网格，输入上限为 4 MiB、100,000 个顶点和 100,000 个三角形。源文件使用内嵌二进制缓冲区，且无远程引用。读取 `summary.json` 和 `receipt.json` 可核验生成的包。取消准备会等待工作进程退出。若取消生效前已完成发布，`OUTPUT_COMMITTED` 会指向回执。
 
+<a id="dev-note"></a>
+## 开发备注
+
+无。
+
+<a id="model-experience"></a>
 ## 模型体验
 
 ### 离线 WebGL 查看器
@@ -36,6 +63,7 @@
 
 启用 Bundle 会添加一条工具声明。每次准备调用会向 Session 历史追加一条有大小上限的摘要。
 
-## 已知限制与延后事项
+<a id="known-limitations-and-deferred-work"></a>
+## 已知限制与后续工作
 
-此版本支持局部坐标系中的单个无纹理静态独立 GLB。此 Profile 的范围之外包括地形、3D Tiles 流式加载、地理坐标转换、模型编辑、纹理和压缩扩展、测量精度和外部事件传送。
+- 此版本支持局部坐标系中的单个无纹理静态独立 GLB。此 Profile 的范围之外包括地形、3D Tiles 流式加载、地理坐标转换、模型编辑、纹理和压缩扩展、测量精度和外部事件传送。

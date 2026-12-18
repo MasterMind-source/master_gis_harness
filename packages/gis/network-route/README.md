@@ -1,11 +1,25 @@
 ---
 description: "Find static directed shortest paths in authorized GeoPackage network graphs."
-kind: "package-reference"
+kind: package-bundle
 ---
 
 # @deepseek-ai/dsh-gis-network-route
 
 English | [中文](README.zh.md)
+
+## Summary
+
+Find static directed shortest paths in authorized GeoPackage network graphs.
+
+## Table of Contents
+
+- [Usage](#usage)
+- [Deployment and contract](#deployment-and-contract)
+- [Dev Note](#dev-note)
+- [Model Experience](#model-experience)
+- [Known Limitations and Deferred Work](#known-limitations-and-deferred-work)
+
+## Usage
 
 `network.route` returns the shortest directed route between two graph node IDs. It uses NetworkX 3.6.1 with static length in metres or a registered static travel cost in seconds. The default-disabled bundle loads independently of other GIS plugins.
 
@@ -21,22 +35,26 @@ The workspace input is limited to a 67,108,864-byte GeoPackage and 64 KiB per ma
 
 The tool publishes `route.json`, `qc.json` and `receipt.json` together under `runs/<outputName>/`. The route records the original ordered arc IDs, parallel keys, source mappings, direction and cost. The receipt binds the source, graph, backend and output hashes. An existing result cannot be overwritten. Cancellation during successful publication returns `OUTPUT_COMMITTED` with the receipt reference.
 
+## Dev Note
+
+None.
+
 ## Model Experience
 
 ### Route summary
 
 #### What the model sees
 
-The structured result provides route length or static time, node and arc counts, and references to the route and receipt. Ordered arcs and their provenance are available in the route artifact.
+`network.route` — The structured result provides route length or static time, node and arc counts, and references to the route and receipt. Ordered arcs and their source history are available in the route artifact.
 
 #### Token effect
 
 Tool output size is independent of route length apart from the numeric summary and reference lengths.
 
-#### KV-cache effect
+#### KV Cache effect
 
 The route tool does not change cache settings. Its summary and references appear in ordinary Session history.
 
 ## Known Limitations and Deferred Work
 
-This release covers single origin-to-destination routes on a prenoded directed graph. Coordinate snapping, waypoints, graph construction, turn restrictions, time-dependent traffic, routing access rules and route geometry export are deferred. Engineering checks confirm traversal of the supplied topology and costs. Road legality, scientific suitability and travel accuracy remain unverified.
+- This release covers single origin-to-destination routes on a prenoded directed graph. Coordinate snapping, waypoints, graph construction, turn restrictions, time-dependent traffic, routing access rules and route geometry export are deferred. Engineering checks confirm traversal of the supplied topology and costs. Road legality, scientific suitability and travel accuracy remain unverified.

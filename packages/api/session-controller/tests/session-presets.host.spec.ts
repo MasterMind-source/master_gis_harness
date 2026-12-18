@@ -13,6 +13,7 @@ import type { Session, SessionEvent, SessionHeader } from '@deepseek-ai/dsh-sess
 import { RemoteError } from '@deepseek-ai/dsh-typert-protocol'
 import type { WorkspaceId } from '@deepseek-ai/dsh-workspace'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { ApiSessionAgentController } from '../src/agent.ts'
 import { createSessionTestRemote, testSessionPersistence } from './test-remote.ts'
 
 /** Booted contexts and their temp roots, torn down after each test. */
@@ -88,6 +89,7 @@ async function harness(options: HarnessOptions = {}) {
       return wanted
     }
     ctx.provide('agentPresets', {
+      config: { default: presets[0] },
       defaultId: presets[0],
       presetForSession: (session: Session) => preset.stateOf(session),
       resolve: (id?: string) => Promise.resolve(id === undefined ? undefined : options.resolving?.get(id))
@@ -446,6 +448,46 @@ describe('session.create reuse of a live blank Session', () => {
     if (response.ok) throw new Error('unreachable')
     expect('existingPreset' in response.error.details).toBe(false)
     expect(response.error.message).toBe('the deployment composes no agent preset roster, so session "s7" cannot run preset "standard"')
+  })
+})
+
+const migrationMessage: unknown = expect.stringContaining('migrate')
+
+describe('legacy Web preset migration', () => {
+  it.each(['standard', 'minimal', 'ptc', 'cordis'])('refuses %s in the header or latest selection before resume or blank reuse', async (id) => {
+    const cwd = realpathSync(mkdtempSync(join(tmpdir(), 'dsh-legacy-preset-')))
+    tempDirs.push(cwd)
+    const header = SessionId('from-header')
+    const selected = SessionId('from-selection')
+    const { ctx, remote, resumed, selections } = await harness({
+      presets: ['gis-core'],
+      stored: new Map([
+        [header, { header: storedHeader(header, cwd, { agentPreset: id }), events: [] }],
+        [selected, { header: storedHeader(selected, cwd, { agentPreset: 'gis-core' }), events: [presetSelection(0, id)] }],
+      ]),
+    })
+    const controller = new ApiSessionAgentController(ctx)
+    for (const sessionId of [header, selected]) {
+      const error = { code: 'agent-preset/not-found', message: migrationMessage, details: { agentPreset: id } }
+      expect(await controller.resolveAgent(sessionId)).toMatchObject({ error })
+      expect(await remote.create({ sessionId, cwd })).toMatchObject({ ok: false, error })
+    }
+    expect(resumed).toEqual([])
+    expect(selections).toEqual([])
+    expect(ctx.agents.list()).toEqual([])
+  })
+
+  it('rejects a legacy selection committed between observation and writer acquisition', async () => {
+    const cwd = realpathSync(mkdtempSync(join(tmpdir(), 'dsh-legacy-race-')))
+    tempDirs.push(cwd)
+    const sessionId = SessionId('preset-race')
+    const { ctx, remote } = await harness({
+      presets: ['gis-core'],
+      stored: new Map([[sessionId, { header: storedHeader(sessionId, cwd, { agentPreset: 'gis-core' }), events: [] }]]),
+      writtenSinceObservation: new Map([[sessionId, [presetSelection(0, 'minimal')]]]),
+    })
+    expect(await remote.create({ sessionId, cwd })).toMatchObject({ ok: false, error: { code: 'agent-preset/not-found' } })
+    expect(ctx.agents.list()).toEqual([])
   })
 })
 

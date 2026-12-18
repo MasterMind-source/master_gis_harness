@@ -1,0 +1,40 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/gis/rs-hyperspectral/README.md
+/:
+  en: 02c63824dceaeae7
+  zh: 4547d4c6b90080b9
+/deepseek-ai-dsh-gis-rs-hyperspectral:
+  en: c37e6fa7ec2ac36b
+  zh: 06b2fb4ebd011759
+/deepseek-ai-dsh-gis-rs-hyperspectral/summary:
+  en: 8020f0ca1b2a5978
+  zh: 8b117a6f1575041e
+/deepseek-ai-dsh-gis-rs-hyperspectral/table-of-contents:
+  en: 77e9635c36fedf25
+  zh: 41f6c2abc7f30bf7
+/deepseek-ai-dsh-gis-rs-hyperspectral/usage:
+  en: f6a89f764c950fb4
+  zh: c6ee453993695da3
+/deepseek-ai-dsh-gis-rs-hyperspectral/dev-note:
+  en: b75c8458928b72b9
+  zh: eaac63c14c20b932
+/deepseek-ai-dsh-gis-rs-hyperspectral/model-experience:
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/deepseek-ai-dsh-gis-rs-hyperspectral/model-experience/reflectance-spectral-angles:
+  en: 8c0fc3b68d81c8b3
+  zh: 8c0fc3b68d81c8b3
+/deepseek-ai-dsh-gis-rs-hyperspectral/model-experience/reflectance-spectral-angles/what-the-model-sees:
+  en: 503c92082df75ad5
+  zh: 420e1c78be9e10a3
+/deepseek-ai-dsh-gis-rs-hyperspectral/model-experience/reflectance-spectral-angles/token-effect:
+  en: a12a3502d8c7816d
+  zh: 01c178b68e64b479
+/deepseek-ai-dsh-gis-rs-hyperspectral/model-experience/reflectance-spectral-angles/kv-cache-effect:
+  en: 055049c0244c688f
+  zh: 027f6480ac452c3d
+/deepseek-ai-dsh-gis-rs-hyperspectral/known-limitations-and-deferred-work:
+  en: af339ad0c20c62e9
+  zh: 1e1c1435afb6b3fb

@@ -15,9 +15,13 @@ import { lstatSync, realpathSync } from 'node:fs'
 
 /** Local Linux delivery policy. */
 export interface Config {
+  /** Python executable for the configured worker. */
   python: string
+  /** Authorized root for Session files. */
   workspaceRoot: string
+  /** Maximum source bytes allowed by the deployment. */
   maxSourceBytes: number
+  /** Execution deadline in milliseconds. */
   timeoutMs: number
 }
 /** Explicit host settings. */
@@ -95,7 +99,8 @@ function members(record: Receipt, kind: ArtifactKind, stats?: Receipt, style?: R
     record.inputs.length !== 3
   )
     fail('MAP_INPUTS')
-  const [zones, report, styling] = record.inputs
+  const inputs: readonly unknown[] = record.inputs
+  const [zones, report, styling] = inputs
   match(zones, stats.zones)
   match(report, stats.output)
   match(styling, style.output)
@@ -146,7 +151,7 @@ export function apply(ctx: Context, config: Config): void {
     fail('CONFIG')
   const deployment = lstatSync(cwd, { bigint: true })
   if (!deployment.isDirectory()) fail('CONFIG')
-  config = Object.freeze({ ...config })
+  config = Object.freeze(Object.assign({}, config))
   const lifetime = new AbortController(),
     active = new Set<Promise<unknown>>()
   ctx.effect(() => async () => {
@@ -193,7 +198,7 @@ export function apply(ctx: Context, config: Config): void {
         },
         async execute(args, exec) {
           const session = exec.agent?.session
-          if (!session || session.id !== exec.agent?.id || !session.header.cwd) fail('SESSION')
+          if (!session || session.id !== exec.agent.id || !session.header.cwd) fail('SESSION')
 
           const deadline = performance.now() + config.timeoutMs
           const timer = AbortSignal.timeout(config.timeoutMs)
@@ -233,7 +238,7 @@ export function apply(ctx: Context, config: Config): void {
               const inferred = args.statisticsCallId === undefined ? 'single-v1' : 'png-multi-v1'
               if ((mixed && (kind !== 'gpkg' || !args.mapCallId || args.validationCallId !== undefined)) ||
                 (!mixed && (args.mapCallId !== undefined || args.mapSessionId !== undefined ||
-                  (args.mode !== undefined && args.mode !== inferred)))) fail('COMPANION')
+                  (!Object.is(args.mode, undefined) && !Object.is(args.mode, inferred))))) fail('COMPANION')
 
               const primary = args.sourceSessionId ?? session.id
               const mapSession = args.mapSessionId ?? session.id

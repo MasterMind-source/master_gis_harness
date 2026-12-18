@@ -40,7 +40,6 @@ export function compileProfiles() {
     const { 'gis-plugin-catalog': catalog, ...otherHosts } = hosts
     const patch = [
       { id: 'agent-preset-registry', config: { default: id } },
-      ...source.overrides,
       { insert: [catalog, { id: `preset-${id}`, name: prefix + 'agent-preset', config: preset }, ...Object.values(otherHosts)] },
     ]
     const plugins = [...tools.filter(key => key.startsWith('gis-') && !optional.includes(key)), 'gis-data-preview', catalog.id,

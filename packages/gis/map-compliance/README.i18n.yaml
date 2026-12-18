@@ -1,0 +1,40 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/gis/map-compliance/README.md
+/:
+  en: c0dde52be61ff2b2
+  zh: 01d367f9fa8f363a
+/gis-map-compliance:
+  en: ba7688bd906c74f8
+  zh: 541d8d57a1308842
+/gis-map-compliance/summary:
+  en: f0a1a55082fc77c1
+  zh: c0d98c2a630c4e09
+/gis-map-compliance/table-of-contents:
+  en: 77e9635c36fedf25
+  zh: 41f6c2abc7f30bf7
+/gis-map-compliance/usage:
+  en: 6125ac02df8bc3d8
+  zh: e728b4fca9b85f54
+/gis-map-compliance/dev-note:
+  en: b75c8458928b72b9
+  zh: eaac63c14c20b932
+/gis-map-compliance/model-experience:
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/gis-map-compliance/model-experience/session-context:
+  en: b25f1b45c3311735
+  zh: 402a86ccfb308b77
+/gis-map-compliance/model-experience/session-context/what-the-model-sees:
+  en: 5bf20a2121190070
+  zh: 612c921504d9d297
+/gis-map-compliance/model-experience/session-context/token-effect:
+  en: 1d07ddcc9a2667eb
+  zh: ed47dac75f584da3
+/gis-map-compliance/model-experience/session-context/kv-cache-effect:
+  en: 2b0a25982b5494ea
+  zh: 09fb09edd2c084e8
+/gis-map-compliance/known-limitations-and-deferred-work:
+  en: 574d661376027e56
+  zh: 87c751907bece897

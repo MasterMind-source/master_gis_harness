@@ -1,0 +1,43 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/gis/rs-app-geohazard/README.md
+/:
+  en: cf27c6f58071e7d8
+  zh: ec2e0f8f0238a755
+/nasa-global-landslide-catalog-screening:
+  en: 94217f0d8103a217
+  zh: c24c7a30b35a3a30
+/nasa-global-landslide-catalog-screening/summary:
+  en: 592bac39e878f376
+  zh: 12457b43a63d40ab
+/nasa-global-landslide-catalog-screening/table-of-contents:
+  en: 4a5a959906267e65
+  zh: e2051821ff9ebfdd
+/nasa-global-landslide-catalog-screening/usage:
+  en: 86c104d4f5253b0b
+  zh: 808d9aa7efee56be
+/nasa-global-landslide-catalog-screening/deploy-and-invoke:
+  en: a922ce5f6024519b
+  zh: 1f429bb2a293e89e
+/nasa-global-landslide-catalog-screening/dev-note:
+  en: b75c8458928b72b9
+  zh: eaac63c14c20b932
+/nasa-global-landslide-catalog-screening/model-experience:
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/nasa-global-landslide-catalog-screening/model-experience/reported-landslide-inventory:
+  en: 6b702800656a0ac5
+  zh: 6b702800656a0ac5
+/nasa-global-landslide-catalog-screening/model-experience/reported-landslide-inventory/what-the-model-sees:
+  en: f2c38babc199af96
+  zh: 55042d5197195712
+/nasa-global-landslide-catalog-screening/model-experience/reported-landslide-inventory/token-effect:
+  en: 1be35563a0ec55f7
+  zh: ad76f590e5ef426e
+/nasa-global-landslide-catalog-screening/model-experience/reported-landslide-inventory/kv-cache-effect:
+  en: 3df1fd6ab8b577cf
+  zh: d5353d39c2f12528
+/nasa-global-landslide-catalog-screening/known-limitations-and-deferred-work:
+  en: b963b7351d267f62
+  zh: d84712d107bcd5b1

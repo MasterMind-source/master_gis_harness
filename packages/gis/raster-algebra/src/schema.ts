@@ -106,7 +106,7 @@ export function parseReceipt(value: unknown, request: Request): Receipt {
     : [request.input, request.mask]
   if (result.inputs.length !== expected.length) fail()
   for (const [i, input] of result.inputs.entries()) {
-    if (input.path !== expected[i]?.path || input.band !== expected[i]?.band
+    if (input.path !== expected[i]?.path || input.band !== expected[i].band
       || !/^[a-f0-9]{64}$/.test(input.sha256)
       || !input.grid.transform.every(Number.isFinite)) fail()
   }

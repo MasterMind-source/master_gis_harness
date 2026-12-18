@@ -1,11 +1,26 @@
 ---
 description: "Filter an approved GeoTIFF grid with the GRASS 3-by-3 focal median."
-kind: "package-reference"
+kind: package-bundle
 ---
 
 # @deepseek-ai/dsh-gis-ext-grass-gis
 
 English | [中文](README.zh.md)
+
+## Summary
+
+Filter an approved GeoTIFF grid with the GRASS 3-by-3 focal median.
+
+## Table of Contents
+
+- [Usage](#usage)
+- [Set up a deployment](#set-up-a-deployment)
+- [Run and read back a grid](#run-and-read-back-a-grid)
+- [Dev Note](#dev-note)
+- [Model Experience](#model-experience)
+- [Known Limitations and Deferred Work](#known-limitations-and-deferred-work)
+
+## Usage
 
 This optional Host plugin exposes `gis_ext_grass_gis.run` for the fixed `r.neighbors` median recipe. The tested deployment uses Fedora 43 x86-64, GRASS 8.4.1 and GDAL 3.11.5. It uses native DSH Session, sandbox policy and subprocess services. It has zero GIS plugin dependencies.
 
@@ -21,13 +36,17 @@ The recipe calculates the median in an unweighted 3-by-3 square. It uses valid i
 
 Each call uses one isolated temporary GRASS project and no network. Default input and cell limits are 8 MiB and 262,144 cells. The wall-time limit defaults to 25 seconds. The per-call workspace uses 128 MiB of tmpfs and the process address-space limit is 1 GiB. A new output directory is published atomically after readback.
 
+## Dev Note
+
+None.
+
 ## Model Experience
 
 ### Fixed focal median
 
 #### What the model sees
 
-The module, source grid, valid cell counts, QC status and references to the raster and receipt.
+`gis_ext_grass_gis.run` — The module, source grid, valid cell counts, QC status and references to the raster and receipt.
 
 #### Token effect
 
@@ -39,4 +58,4 @@ The schema joins the enabled request tool set. Result summaries enter normal too
 
 ## Known Limitations and Deferred Work
 
-The approved GeoTIFF and CRS profile covers this one window shape and method. Other modules, CRS profiles, remote execution and platforms need separate validation. The package uses system-installed GRASS and GDAL. Scientific and business validation remain `UNVERIFIED`. Set `DSH_GIS_GRASS_BACKEND_READY=1` on the pinned deployment to run the keyless SDK snapshot. [SDK replay](../../../snapshots/sdk/gis-ext-grass-gis/snapshot.yml)
+- The approved GeoTIFF and CRS profile covers this one window shape and method. Other modules, CRS profiles, remote execution and platforms need separate validation. The package uses system-installed GRASS and GDAL. Scientific and business validation remain `UNVERIFIED`. Set `DSH_GIS_GRASS_BACKEND_READY=1` on the pinned deployment to run the keyless SDK snapshot. [SDK replay](../../../snapshots/sdk/gis-ext-grass-gis/snapshot.yml)

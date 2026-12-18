@@ -3,14 +3,26 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/gis/ext-opendronemap/README.md
 /:
-  en: 3317652e112431c4
-  zh: 0e36e72c3bc94c12
+  en: 01c101396cbc8f32
+  zh: 5c9729098fd2d448
 /deepseek-ai-dsh-gis-ext-opendronemap:
-  en: 0cfb3fd9c238dd49
-  zh: 59f6071173b23d77
+  en: 0fb99ce2bd868180
+  zh: 52d9c478b2add38c
+/deepseek-ai-dsh-gis-ext-opendronemap/summary:
+  en: 1e06878b39cf46e1
+  zh: 58b472fedae97914
+/deepseek-ai-dsh-gis-ext-opendronemap/table-of-contents:
+  en: 9a05f7d386de118f
+  zh: e7ef0bc28997cd62
+/deepseek-ai-dsh-gis-ext-opendronemap/usage:
+  en: bbfadb2be0d3214e
+  zh: a85d9edebf158c6e
 /deepseek-ai-dsh-gis-ext-opendronemap/deployment-and-contract:
   en: ea4e01f44f4f3f86
-  zh: 863d84b29aae2254
+  zh: 8028fa86e0f268ae
+/deepseek-ai-dsh-gis-ext-opendronemap/dev-note:
+  en: b75c8458928b72b9
+  zh: eaac63c14c20b932
 /deepseek-ai-dsh-gis-ext-opendronemap/model-experience:
   en: 215e7ba838619b7b
   zh: a311da3843709f90
@@ -18,14 +30,14 @@
   en: bb1e307c8cda7543
   zh: 5e8aff37a6409bed
 /deepseek-ai-dsh-gis-ext-opendronemap/model-experience/odm-dataset-inspection/what-the-model-sees:
-  en: dc90b13faf1a06d2
+  en: 60ec14fdfeb244ce
   zh: ff1901813eae1351
 /deepseek-ai-dsh-gis-ext-opendronemap/model-experience/odm-dataset-inspection/token-effect:
   en: 04b66769fa7f1f72
   zh: 0a462ccf0eea4d68
 /deepseek-ai-dsh-gis-ext-opendronemap/model-experience/odm-dataset-inspection/kv-cache-effect:
-  en: dbc61d10be033274
-  zh: 7fc987150a1d6e8d
+  en: e54495891e633022
+  zh: be3db6d7073580ef
 /deepseek-ai-dsh-gis-ext-opendronemap/known-limitations-and-deferred-work:
-  en: e203346bdb36bca8
-  zh: 7b4534db683206b5
+  en: e07c2eadcb7f85c9
+  zh: 0dcf4fe9a3087dfc

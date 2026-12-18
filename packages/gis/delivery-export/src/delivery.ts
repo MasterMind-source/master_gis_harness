@@ -126,12 +126,12 @@ export async function deliver(ctx: Context, config: Config, job: Job) {
   const { root, scope, output, items, signal } = job
   const account = ledger.get(job.session) ?? { used: 0, reserved: 0, unknown: false }
   ledger.set(job.session, account)
-  if (account.unknown) fail('OUTCOME_UNKNOWN')
+  if (Object.is(account.unknown, true)) fail('OUTCOME_UNKNOWN')
   if (new Set(items.map(x => x.path)).size !== items.length) fail('DUPLICATE')
   const destination = ref(root) + '/' + output
   if (
-    await lstat(destination).catch((error) => {
-      if (error.code !== 'ENOENT') throw error
+    await lstat(destination).catch((error: unknown) => {
+      if (!(error instanceof Error) || !('code' in error) || error.code !== 'ENOENT') throw error
       return null
     })
   )
@@ -256,7 +256,7 @@ export async function deliver(ctx: Context, config: Config, job: Job) {
     job.policy()
     await job.current()
     job.policy()
-    if (account.unknown) fail('OUTCOME_UNKNOWN')
+    if (Object.is(account.unknown, true)) fail('OUTCOME_UNKNOWN')
     publishing = true
     const receipt = await invoke(ctx, config, job, {
       action: 'publish',
@@ -280,7 +280,7 @@ export async function deliver(ctx: Context, config: Config, job: Job) {
     job.tick()
     account.used += total
     return {
-      output: { path: output, sha256: String(result.sha256), sizeBytes: size, mediaType: 'application/zip' },
+      output: { path: output, sha256: result.sha256, sizeBytes: size, mediaType: 'application/zip' },
       version,
       manifestSha256: createHash('sha256').update(manifest).digest('hex'),
       usage: {

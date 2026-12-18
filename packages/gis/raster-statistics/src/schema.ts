@@ -122,7 +122,7 @@ export function parseReceipt(value: unknown, request: Request, identity: CallIde
     file.path === path && /^[a-f0-9]{64}$/.test(file.sha256) && Number.isSafeInteger(file.sizeBytes)
       && file.sizeBytes > 0 && file.sizeBytes <= limit
   const count = (n: number) => Number.isSafeInteger(n) && n >= 0 && n <= limits.maxCells
-  if (receipt.sessionId !== identity.sessionId || receipt.callId !== identity.callId || receipt.success !== true
+  if (receipt.sessionId !== identity.sessionId || receipt.callId !== identity.callId || !Object.is(receipt.success, true)
     || !fileMatches(receipt.output, request.args.output, limits.maxOutputBytes)) fail()
   if (receipt.tool === sampleTool) {
     if (request.tool !== sampleTool) return fail()

@@ -3,17 +3,17 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/gis/raster-statistics/README.md
 /:
-  en: b2e5d3cbefd92fe9
-  zh: 057b76e3c5f817a9
+  en: 1849d9c4b8ae741f
+  zh: 406d0e9e01cac998
 /deepseek-ai-dsh-gis-raster-statistics:
   en: 372cb1ae29ca3198
-  zh: 372cb1ae29ca3198
+  zh: dab9264f7489e5a4
 /deepseek-ai-dsh-gis-raster-statistics/summary:
   en: b7b47c6f0a2b772b
-  zh: 2d1276f4e4bcd0eb
+  zh: cb9e5a2b1151156d
 /deepseek-ai-dsh-gis-raster-statistics/table-of-contents:
-  en: 4d5ec89f7a524c33
-  zh: 4d5ec89f7a524c33
+  en: 054c6d2af439db12
+  zh: 5c78e940a48c324c
 /deepseek-ai-dsh-gis-raster-statistics/use-this-package:
   en: 56aebc13e5858847
   zh: 18b523dc9a18781d
@@ -22,10 +22,13 @@
   zh: aa2f47b1866f7248
 /deepseek-ai-dsh-gis-raster-statistics/further-exploration:
   en: ff253555cb61eb50
-  zh: 436497d6b8086998
+  zh: 32ea12a4f6502596
+/deepseek-ai-dsh-gis-raster-statistics/dev-note:
+  en: a1f1a83a7568c540
+  zh: dd8f6fa313d16ada
 /deepseek-ai-dsh-gis-raster-statistics/model-experience:
   en: 215e7ba838619b7b
-  zh: 215e7ba838619b7b
+  zh: a311da3843709f90
 /deepseek-ai-dsh-gis-raster-statistics/model-experience/raster-statistics-and-sampling:
   en: 1ade7f27f68779b0
   zh: 1ade7f27f68779b0
@@ -37,10 +40,7 @@
   zh: bcc5f42be2394df2
 /deepseek-ai-dsh-gis-raster-statistics/model-experience/raster-statistics-and-sampling/kv-cache-effect:
   en: 1fddff3bcaaead52
-  zh: 02ee7f72b07ebb5a
+  zh: 91eff293d6a318d9
 /deepseek-ai-dsh-gis-raster-statistics/known-limitations-and-deferred-work:
   en: 5e2cba7a383960f7
-  zh: 49d9e37fb4c8f6d5
-/deepseek-ai-dsh-gis-raster-statistics/known-limitations-and-deferred-work/dev-note:
-  en: 90ee6823a86064a6
-  zh: 335fd5785d8bc4c8
+  zh: 31dee461b823da36

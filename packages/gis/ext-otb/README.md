@@ -1,11 +1,27 @@
 ---
 description: "Extract raster Sobel edge magnitude with a pinned Orfeo ToolBox deployment."
-kind: "package-reference"
+kind: package-bundle
 ---
 
 # @deepseek-ai/dsh-gis-ext-otb
 
 English | [中文](README.zh.md)
+
+## Summary
+
+Extract raster Sobel edge magnitude with a pinned Orfeo ToolBox deployment.
+
+## Table of Contents
+
+- [Usage](#usage)
+- [Configure and call](#configure-and-call)
+- [Read the output](#read-the-output)
+- [Interaction details](#interaction-details)
+- [Dev Note](#dev-note)
+- [Model Experience](#model-experience)
+- [Known Limitations and Deferred Work](#known-limitations-and-deferred-work)
+
+## Usage
 
 This optional Host plugin registers `gis_ext_otb.run` for `EdgeExtraction` with the Sobel filter and channel 1. The verified deployment uses the upstream OTB 10.0.0 Linux RedHat build on Fedora 43 x86-64 with GDAL 3.11.5 for input checks and output readback. The plugin uses native DSH Session, subprocess, and sandbox services. It has zero GIS plugin dependencies.
 
@@ -23,7 +39,7 @@ The plugin publishes `filtered.tif` and a version 1 receipt in the new directory
 
 Each call runs offline with one pipeline thread. Defaults are 8 MiB input, 262,144 pixels, 25 seconds wall time and one active operation. OS limits include 1 GiB of address space, 20 CPU seconds, 128 MiB of temporary storage, and 8 MiB per file. The OTB streaming RAM parameter is passed separately.
 
-## Model Experience
+## Interaction details
 
 ### Sobel edges
 
@@ -39,6 +55,26 @@ The tool returns a bounded summary. Raster data and the receipt are files.
 
 The tool schema joins the enabled request tools, and the result summary joins ordinary tool-call history.
 
-## Limitations
+## Dev Note
 
-Additional applications, platforms, input CRS and raster formats require their own validation. Scientific and business applicability are unverified. The keyless SDK replay uses `DSH_GIS_OTB_BACKEND_READY=1` and `GIS_OTB_RUNTIME` for the verified runtime. [SDK replay](../../../snapshots/sdk/gis-ext-otb/snapshot.yml)
+None.
+
+## Model Experience
+
+### Session context
+
+#### What the model sees
+
+When admitted, the step receives the schema for `gis_ext_otb.run`.
+
+#### Token effect
+
+Tool definitions and returned results occupy request tokens.
+
+#### KV Cache effect
+
+Changes to the active tool set can invalidate the cached prefix.
+
+## Known Limitations and Deferred Work
+
+- Additional applications, platforms, input CRS and raster formats require their own validation. Scientific and business applicability are unverified. The keyless SDK replay uses `DSH_GIS_OTB_BACKEND_READY=1` and `GIS_OTB_RUNTIME` for the verified runtime. [SDK replay](../../../snapshots/sdk/gis-ext-otb/snapshot.yml)

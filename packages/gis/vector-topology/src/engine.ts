@@ -26,14 +26,23 @@ export const caps = Object.freeze({
 
 /** Explicit deployment paths, all owned by the Host rather than tool JSON. */
 export interface EngineConfig {
+  /** Python executable for the configured worker. */
   python: string
+  /** Authorized root for Session files. */
   workspaceRoot: string
+  /** Maximum file bytes allowed by the deployment. */
   maxFileBytes: number
+  /** Maximum output bytes allowed by the deployment. */
   maxOutputBytes: number
+  /** Maximum features allowed by the deployment. */
   maxFeatures: number
+  /** Maximum pairs allowed by the deployment. */
   maxPairs: number
+  /** Maximum vertices allowed by the deployment. */
   maxVertices: number
+  /** Maximum issues allowed by the deployment. */
   maxIssues: number
+  /** Execution deadline in milliseconds. */
   timeoutMs: number
 }
 /** Host-issued Session authorization and execution identity. */

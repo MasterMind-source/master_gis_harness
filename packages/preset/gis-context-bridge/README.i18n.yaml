@@ -3,8 +3,38 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/preset/gis-context-bridge/README.md
 /:
-  en: 51a4b02be7c58d1f
-  zh: 2fee50e5ecf2498f
+  en: d4bc0fcfbc26878b
+  zh: 459167a5795fb391
 /deepseek-ai-dsh-gis-context-bridge:
-  en: 96320e8ca733f8f4
-  zh: f1e311e521ccbe75
+  en: 58c983e66627f889
+  zh: 9bcecb5c5547256c
+/deepseek-ai-dsh-gis-context-bridge/summary:
+  en: 76378a8c19f17bee
+  zh: 23be1e67876fb6bb
+/deepseek-ai-dsh-gis-context-bridge/table-of-contents:
+  en: 77e9635c36fedf25
+  zh: 41f6c2abc7f30bf7
+/deepseek-ai-dsh-gis-context-bridge/usage:
+  en: ace665f55533ec8b
+  zh: 4147354e37372837
+/deepseek-ai-dsh-gis-context-bridge/dev-note:
+  en: b75c8458928b72b9
+  zh: eaac63c14c20b932
+/deepseek-ai-dsh-gis-context-bridge/model-experience:
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/deepseek-ai-dsh-gis-context-bridge/model-experience/session-context:
+  en: b25f1b45c3311735
+  zh: 402a86ccfb308b77
+/deepseek-ai-dsh-gis-context-bridge/model-experience/session-context/what-the-model-sees:
+  en: d0329b199ebe3202
+  zh: ef68d4459b771dec
+/deepseek-ai-dsh-gis-context-bridge/model-experience/session-context/token-effect:
+  en: e1d6c7e79112d0bc
+  zh: 8f9cfd6a65e5af51
+/deepseek-ai-dsh-gis-context-bridge/model-experience/session-context/kv-cache-effect:
+  en: f163b5c3f42f654e
+  zh: 32b56be1b30b54ae
+/deepseek-ai-dsh-gis-context-bridge/known-limitations-and-deferred-work:
+  en: 574d661376027e56
+  zh: 87c751907bece897

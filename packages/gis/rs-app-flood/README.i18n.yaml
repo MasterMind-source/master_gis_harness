@@ -1,0 +1,43 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/gis/rs-app-flood/README.md
+/:
+  en: 911bc89b9e596ccf
+  zh: bfcde378050278dd
+/copernicus-ems-flood-delineation-area:
+  en: 09f606d567f67cfd
+  zh: 04bcfc89ac297b45
+/copernicus-ems-flood-delineation-area/summary:
+  en: 331eb10beaf5de95
+  zh: 6b2fda4f2842a05a
+/copernicus-ems-flood-delineation-area/table-of-contents:
+  en: 4a5a959906267e65
+  zh: e2051821ff9ebfdd
+/copernicus-ems-flood-delineation-area/usage:
+  en: 869b7a98090b6b60
+  zh: 5a05e619cace060a
+/copernicus-ems-flood-delineation-area/deploy-and-invoke:
+  en: c4db2d3d759c1269
+  zh: a60477e6df3a4492
+/copernicus-ems-flood-delineation-area/dev-note:
+  en: b75c8458928b72b9
+  zh: eaac63c14c20b932
+/copernicus-ems-flood-delineation-area/model-experience:
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/copernicus-ems-flood-delineation-area/model-experience/flood-and-flood-trace-areas:
+  en: 6cad396d3d43d27f
+  zh: 6cad396d3d43d27f
+/copernicus-ems-flood-delineation-area/model-experience/flood-and-flood-trace-areas/what-the-model-sees:
+  en: 3e06fba05dfe75a7
+  zh: 4da88af738db4894
+/copernicus-ems-flood-delineation-area/model-experience/flood-and-flood-trace-areas/token-effect:
+  en: 5c99d69ae8f9489f
+  zh: 6a2cd7488b6274d1
+/copernicus-ems-flood-delineation-area/model-experience/flood-and-flood-trace-areas/kv-cache-effect:
+  en: f6a1c3d34ff6475f
+  zh: 2528b053d61ffffa
+/copernicus-ems-flood-delineation-area/known-limitations-and-deferred-work:
+  en: 31722e504283ae09
+  zh: 199a423f07a7224f

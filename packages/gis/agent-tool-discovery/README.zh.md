@@ -1,18 +1,59 @@
 ---
 description: "在当前 Agent 步骤中发现 GIS 能力。"
-kind: "package-reference"
+kind: package-bundle
 ---
 
 # @deepseek-ai/dsh-gis-agent-tool-discovery
 
 [English](README.md) | 中文
 
+## 概述
+
+在当前 Agent 步骤中发现 GIS 能力。
+
+## 目录
+
+- [模型发现](#model-discovery)
+- [宿主发现](#host-discovery)
+- [开发备注](#dev-note)
+- [模型体验](#model-experience)
+- [已知限制与后续工作](#known-limitations-and-deferred-work)
+
+<a id="model-discovery"></a>
 ## 模型发现
 
 GIS 工作台组合包挂载 `gis_discover_capabilities`，逻辑 ID 为 `gis.discover_capabilities`。受限的卡片列出已准入工具、候选能力与候选技能，以及来源新鲜度和后端就绪状态。每次调用使用原生 Agent 和当前步骤解析出的工具集。跨步骤查询时将 `catalogVersion` 作为 `expectedCatalogVersion` 传入。`snapshotRef` 标识当前步骤的视图。
 
+<a id="host-discovery"></a>
 ## 宿主发现
 
 可选的服务补丁默认禁用。宿主 API `discover(agent, toolSet, request, signal)` 将步骤准入声明和最多 128 个已标注的工具取交集。每个标签提供 `name`、`schemaSha256`、`domain`、`capability`、`inputKind` 与 `outputKind`。用 `toolSchemaSha256` 对原生声明计算摘要。可按名称、精确分类和输入字段查询。每个工具在同一声明摘要下最多有 16 个不同的能力元组，匹配时保留元组内各字段的对应关系。按工具偏移量分页，每页 1 至 20 项。在新步骤中用 `reverify` 检查签名绑定和激活状态。候选项保留 `executable: UNKNOWN`。宿主参数 `expectedSnapshotRef` 仅验证同一步骤。发现能力不会授予调用权限。
 
 宿主路由策略会在两个发现视图中筛选已映射的工具。更改路由选择后，之前的发现引用失效。
+
+<a id="dev-note"></a>
+## 开发备注
+
+无。
+
+<a id="model-experience"></a>
+## 模型体验
+
+### 会话上下文
+
+#### 模型可见内容
+
+获准后，当前步骤可见 `gis_discover_capabilities` 的工具定义。
+
+#### 令牌影响
+
+工具定义和返回结果占用请求令牌。
+
+#### KV 缓存影响
+
+工具集合变化可能使前缀缓存失效。
+
+<a id="known-limitations-and-deferred-work"></a>
+## 已知限制与后续工作
+
+- 可用性取决于当前配置及其工作区权限。

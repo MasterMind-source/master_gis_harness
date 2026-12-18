@@ -3,14 +3,26 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/gis/3d-tiles/README.md
 /:
-  en: f3a2a8c77518132d
-  zh: 77ff9abf21834f32
+  en: b6bc5ecbae010dcb
+  zh: 4de851daec3e16d0
 /local-3d-tiles-closure-and-bounds:
-  en: 1934113e396d0b6a
-  zh: 8cf0a62066ba2605
+  en: 374ce3ba6436126b
+  zh: ceb3a2b25ad67cae
+/local-3d-tiles-closure-and-bounds/summary:
+  en: 7ace6ad9064c31ce
+  zh: a0efd5dc3a76d4ec
+/local-3d-tiles-closure-and-bounds/table-of-contents:
+  en: 4a5a959906267e65
+  zh: e2051821ff9ebfdd
+/local-3d-tiles-closure-and-bounds/usage:
+  en: ba9188c9b839f339
+  zh: 223e385ad2e1ad9a
 /local-3d-tiles-closure-and-bounds/deploy-and-invoke:
   en: 9f6028643abaddee
-  zh: 021d5904623f8f80
+  zh: 3362f61689087181
+/local-3d-tiles-closure-and-bounds/dev-note:
+  en: b75c8458928b72b9
+  zh: eaac63c14c20b932
 /local-3d-tiles-closure-and-bounds/model-experience:
   en: 215e7ba838619b7b
   zh: a311da3843709f90
@@ -25,7 +37,7 @@
   zh: 370ef4009a5b5a5e
 /local-3d-tiles-closure-and-bounds/model-experience/local-tileset-validation/kv-cache-effect:
   en: b48ddf0dc0f65270
-  zh: 35010d8ac1c0ceba
+  zh: 4d02792cc95a4d9e
 /local-3d-tiles-closure-and-bounds/known-limitations-and-deferred-work:
-  en: 1cf0f5e97192c59d
-  zh: ac80c7c14a551657
+  en: 4ce4e0ce8a084774
+  zh: 77cc926c63994d87

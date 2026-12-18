@@ -105,7 +105,7 @@ async function snapshot(workspace: string, ref: { ref: string; sha256: string },
   if (entry.size > limit) fail('LIMIT_EXCEEDED')
   const fd = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK).catch(() => fail('PATH_DENIED'))
   try {
-    if (await safeRealpath('/proc/self/fd/' + fd.fd) !== path || !sameBytes(entry, await fd.stat({ bigint: true }))) fail('GRAPH_HASH_MISMATCH')
+    if (await safeRealpath('/proc/self/fd/' + String(fd.fd)) !== path || !sameBytes(entry, await fd.stat({ bigint: true }))) fail('GRAPH_HASH_MISMATCH')
     // Stream the graph into private staging. Only small JSON inputs stay in memory.
     const target = destination ? await open(destination, 'wx', 0o400) : undefined
     try {
@@ -192,7 +192,7 @@ export class RouteRunner {
   private async route(args: RouteRequest, exec: ToolRunContext) {
     const { workspaceRoot, timeoutMs } = this.config
     const session = exec.agent?.session
-    if (!session || exec.agent?.id !== session.id || session.header.cwd !== workspaceRoot) fail('PATH_DENIED')
+    if (!session || exec.agent.id !== session.id || session.header.cwd !== workspaceRoot) fail('PATH_DENIED')
     const verifyAccess = () => {
       const policy = this.ctx.sandboxPolicy.resolve({ session })
       if (this.ctx.sessions.get(session.id) !== session || policy.workspaceRoot !== workspaceRoot

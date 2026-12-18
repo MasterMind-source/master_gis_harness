@@ -1,0 +1,43 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/gis/map-assets/README.md
+/:
+  en: 0b375fc826b47905
+  zh: c22d0b8a362384c3
+/mapbox-maki-map-assets:
+  en: 80a9c0f75160fd95
+  zh: 5f90a7661b1d9a1a
+/mapbox-maki-map-assets/summary:
+  en: bf32b5e837e2b567
+  zh: 3143153fb819ccb5
+/mapbox-maki-map-assets/table-of-contents:
+  en: 4a5a959906267e65
+  zh: e2051821ff9ebfdd
+/mapbox-maki-map-assets/usage:
+  en: 9f68aebe5b69f5a6
+  zh: d0d4a5a1725a5ac7
+/mapbox-maki-map-assets/deploy-and-invoke:
+  en: fe14d227a362ff83
+  zh: 65e4a27f645225d8
+/mapbox-maki-map-assets/dev-note:
+  en: b75c8458928b72b9
+  zh: eaac63c14c20b932
+/mapbox-maki-map-assets/model-experience:
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/mapbox-maki-map-assets/model-experience/maki-asset-import:
+  en: 2ed577f299b1ccd8
+  zh: 2ed577f299b1ccd8
+/mapbox-maki-map-assets/model-experience/maki-asset-import/what-the-model-sees:
+  en: c1b240baa350693d
+  zh: 576219ab8a311822
+/mapbox-maki-map-assets/model-experience/maki-asset-import/token-effect:
+  en: a0ce84094de6b69f
+  zh: 3680d107d012db51
+/mapbox-maki-map-assets/model-experience/maki-asset-import/kv-cache-effect:
+  en: 3df1fd6ab8b577cf
+  zh: d5353d39c2f12528
+/mapbox-maki-map-assets/known-limitations-and-deferred-work:
+  en: 4b568fc8af80afa1
+  zh: 956399b833181f70

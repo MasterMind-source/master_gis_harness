@@ -16,14 +16,20 @@ const viewer3dPattern = /^runs\/[A-Za-z0-9][A-Za-z0-9_-]{0,63}\/viewer\.html$/u
 
 export type ReadPreview = (sessionId: SessionId, path: string, signal: AbortSignal) => Promise<PreviewResult>
 
-type PaneProps = PropsRuntime<'sidebar.right.pane.tab'> & {
+type HostTab = ReturnType<PropsRuntime<'sidebar.right.pane.tab'>['useTabInfo']>['tab']
+type PreviewTab = Pick<HostTab, 'signal'> & {
+  navigation: Pick<HostTab['navigation'], 'address' | 'revision'>
+  actions: Pick<HostTab['actions'], 'close'>
+}
+
+type PaneProps = {
+  useTabInfo: () => { tab: PreviewTab }
   t: (key: GisKey) => string
   read: ReadPreview
   inspect: InspectDataset
   attach: AttachSelection
   viewer3d: FetchViewer3D
 }
-type PreviewTab = ReturnType<PaneProps['useTabInfo']>['tab']
 
 function stripAddressQuery(address: string): string {
   return address.split(/[?#]/u)[0] ?? address
@@ -57,7 +63,7 @@ function PreviewPane({
     const signal = AbortSignal.any([controller.signal, tab.signal])
     let active = true
     setResult(null)
-    if (!isSession || !current) {
+    if (!isSession) {
       setResult({ ok: false, code: 'FORMAT' })
       return () => { active = false; controller.abort() }
     }
@@ -77,7 +83,7 @@ function PreviewPane({
         <button type="button" className={css.btn} onClick={() => { tab.actions.close() }}>{t('close')}</button>
       </header>
 
-      {isViewer3d && current ? (
+      {isViewer3d ? (
         <Viewer3DPane
           key={tab.navigation.address}
           sessionId={current.sessionId as SessionId}
@@ -88,7 +94,7 @@ function PreviewPane({
           fetchViewer3d={viewer3d}
           t={t}
         />
-      ) : isDataset && current ? (
+      ) : isDataset ? (
         <DatasetPane
           key={tab.navigation.address}
           sessionId={current.sessionId as SessionId}
@@ -104,7 +110,7 @@ function PreviewPane({
           {result && !result.ok && (
             <div className={css.alert} role="alert">
               <span>{t('failed')}: {t(Object.hasOwn(zh, result.code) ? result.code as GisKey : 'READ_FAILED')} ({result.code})</span>
-              <button type="button" className={css.btn} onClick={() => setRevision(x => x + 1)}>{t('retry')}</button>
+              <button type="button" className={css.btn} onClick={() => { setRevision(x => x + 1) }}>{t('retry')}</button>
             </div>
           )}
           {value && (
@@ -119,9 +125,9 @@ function PreviewPane({
                     </span>
                   </div>
                 </div>
-                <details className={css.provenanceDetails}>
-                  <summary className={css.provenanceSummary}>{t('provenanceDrawer')}</summary>
-                  <dl className={css.provenanceGrid}>
+                <details className={css.evidenceDetails}>
+                  <summary className={css.evidenceSummary}>{t('evidenceDrawer')}</summary>
+                  <dl className={css.evidenceGrid}>
                     <div><dt>{t('session')}</dt><dd>{value.source.sessionId}</dd></div>
                     <div><dt>{t('call')}</dt><dd>{value.source.callId ?? t('unknown')}</dd></div>
                     <div><dt>{t('path')}</dt><dd>{value.path}</dd></div>
@@ -135,7 +141,7 @@ function PreviewPane({
                   data-testid="gis-thumbnail"
                   src={value.image}
                   alt={t('alt')}
-                  onError={() => setResult({ ok: false, code: 'FORMAT' })}
+                  onError={() => { setResult({ ok: false, code: 'FORMAT' }) }}
                   className={css.rasterImg}
                 />
               </div>
