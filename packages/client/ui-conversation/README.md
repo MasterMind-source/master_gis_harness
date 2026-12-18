@@ -11,8 +11,6 @@ Desktop product events use the optional [product analytics service](../product-a
 
 ## Summary
 
-A preview selection belongs to one ordinary Session draft. The composer submits its nonce with the prompt and keeps the draft on refusal. Switching workspaces leaves the draft in the original Session.
-
 `ui-conversation` owns target-neutral Conversation assembly and the shared browser shell. It consumes Session Controller `SessionEventLikeEntry` feeds, exposes React-free registries and per-Session bindings through `ctx.uiConversation`, and contributes the `useConversation`, `useInput`, and `inputActions` standard props through `ctx.uiSession`. It also owns the per-session durable image URL cache: `ctx.uiConversation.imageUrl(sessionId, attachment)` resolves one Gateway-authorized browser URL per attachment and revokes it with the Session binding, so every Conversation target shares one `session.attachment` read. Concrete targets such as Chat are separate packages that register their own Definitions, snapshot builders, Views, and renderers.
 
 ## Table of Contents
@@ -69,6 +67,8 @@ The existing semantic `DraftSnapshot` retains quote text and clipboard-coordinat
 
 <a id="shell-and-standard-props"></a>
 ## Shell and standard props
+
+A preview selection belongs to one ordinary Session draft. The composer submits its nonce with the prompt and keeps the draft on refusal. Switching workspaces leaves the draft in the original Session.
 
 Below 768px, Web view tabs align with the header's 20px left inset. Desktop and wider Web windows retain the additional 8px tab inset.
 

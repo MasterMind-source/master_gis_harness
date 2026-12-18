@@ -51,7 +51,13 @@ export interface IConversation {
    * @returns completion; business failures reject (and land in promptError).
    */
   send(text: string): Promise<void>
-  /** Attach a host-issued preview receipt to a retained ordinary Session. */
+  /**
+   * Attach a host-issued preview receipt to a retained ordinary Session.
+   * @param sessionId - Session whose composer will receive the draft.
+   * @param label - Display text for the attachment.
+   * @param nonce - Opaque receipt issued for this Session.
+   * @returns True if the input accepted the attachment.
+   */
   attachSelection?(sessionId: SessionId, label: string, nonce: string): boolean
   /**
    * Apply one edit, remove, or Steer operation to a pending queue occurrence.

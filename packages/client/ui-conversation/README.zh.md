@@ -11,8 +11,6 @@ kind: "package-reference"
 
 ## 概述
 
-预览选择属于一个普通会话的草稿。输入框随提示提交凭证，被拒后保留草稿。切换工作区时，带选择的草稿留在原会话。
-
 `ui-conversation` 拥有与 target 无关的 Conversation 组装和共享浏览器 shell。它消费 Session Controller 的 `SessionEventLikeEntry` feed，通过 `ctx.uiConversation` 暴露不依赖 React 的注册表与逐 Session binding，并通过 `ctx.uiSession` 提供 `useConversation`、`useInput` 和 `inputActions` 标准 props。它还拥有按会话的持久化图片 URL 缓存：`ctx.uiConversation.imageUrl(sessionId, attachment)` 为每个附件解析一个经 Gateway 授权的浏览器 URL，并随 Session binding 释放而撤销，因此所有 Conversation target 共享一次 `session.attachment` 读取。Chat 等具体 target 位于独立包，由各自包注册 Definition、快照 builder、View 和 renderer。
 
 ## 目录
@@ -69,6 +67,8 @@ Queue 预览启用空白折叠和文档边缘 trim，保留 emoji，并使用 CS
 
 <a id="shell-and-standard-props"></a>
 ## Shell 与标准 props
+
+预览选择属于一个普通会话的草稿。输入框随提示提交凭证，被拒后保留草稿。切换工作区时，带选择的草稿留在原会话。
 
 宽度小于 768px 时，Web 的 View 标签与页头的 20px 左内边距对齐。桌面客户端和较宽的 Web 窗口保留标签额外的 8px 左内边距。
 

@@ -12,6 +12,13 @@ export interface ProjectReceiptRequest {
 }
 declare module '@deepseek-ai/cordis' {
   interface Events {
+    /**
+     * Ask the project owner to revalidate a linked output against the current grants and file bytes.
+     * @mode serial
+     * @param exec - Tool invocation and cancellation signal.
+     * @param request - Project revision, source Session and linked call to verify.
+     * @returns The authorized path and digest, or undefined when no handler grants access.
+     */
     'gis/authorize-receipt-v1'(exec: ToolRunContext, request: ProjectReceiptRequest): Promise<{ path: string; sha256: string } | undefined>
   }
 }
