@@ -9,11 +9,9 @@ kind: "package-reference"
 
 ## 概述
 
-可将选中的要素、栅格视图及其对比参数或三维表面拾取点添加到当前对话。发送时宿主重新核对文件哈希与工作区版本。沙箱按界面显示精度回传以米为单位、保留三位小数的局部坐标。选择过期后需移除并重新添加。
+可通过原生 Gateway 在会话文件侧栏查看 PNG、JPEG、GeoPackage、GeoJSON、FlatGeobuf 和 GeoTIFF 文件，无需新增模型工具或执行引擎。对于已声明 CRS 的小型 GeoPackage，可平移、缩放、切换图层显隐、查看属性，并与工作区中另一个 CRS 相同的 GeoPackage 对比。
 
-`gis-data-preview` 插件通过原生 Gateway 和 Session 文件侧栏显示 PNG、JPEG、GeoPackage 和 GeoTIFF 静态缩略图。它不增加模型 Tool 或执行引擎。
-
-带有明确 CRS 且数据量受限的 GeoPackage 还支持只读地图平移、缩放、图层显隐、要素属性查询，以及与同 CRS 的一个工作区 GeoPackage 对比。
+可将要素、栅格视图及可选的对比参数或三维表面拾取点添加到当前对话。发送时宿主重新核对文件哈希与工作区版本。沙箱以米为单位回传局部坐标，保留三位小数。选择过期后需移除并重新添加。
 
 ## 目录
 
