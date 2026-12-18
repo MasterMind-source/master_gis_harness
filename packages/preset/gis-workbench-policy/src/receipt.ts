@@ -2,6 +2,7 @@
 import type { ToolRunContext } from '@deepseek-ai/dsh-tools'
 import type {} from '@deepseek-ai/cordis'
 
+/** Identifies a linked result and the revisions pinned when the project authorized it. */
 export interface ProjectReceiptRequest {
   project: string
   projectRevision: number
@@ -99,7 +100,9 @@ function approved(r: Record<string, unknown>): boolean {
  * @param fail - consumer refusal
  * @returns normalized identity with original receipt fields
  */
-export function producerReceiptV1(events: readonly unknown[], id: string, session: string, fail: (code: string) => never) {
+export function producerReceiptV1(
+  events: readonly unknown[], id: string, session: string, fail: (code: string) => never,
+): Record<string, unknown> {
   if (!id || id.length > 128 || /[\x00-\x1f]/.test(id)) fail('RECEIPT_ID')
   let call: string | undefined
   let seq = -1
@@ -157,7 +160,7 @@ export function producerReceiptV1(events: readonly unknown[], id: string, sessio
     (result.execution === null || typeof result.execution !== 'object' || Array.isArray(result.execution))
   )
     fail('EXECUTION')
-  return { ...result, sessionId: session, callId: id } as Record<string, unknown>
+  return { ...result, sessionId: session, callId: id }
 }
 
 function matchesIdentity(value: Record<string, unknown>, session: string, id: string) {

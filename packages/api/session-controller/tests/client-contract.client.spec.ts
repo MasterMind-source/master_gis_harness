@@ -89,8 +89,10 @@ describe('Client Session contracts', () => {
   })
 
   it('keeps its text and image prompt parts identical to attachment intake', () => {
-    expectTypeOf<Exclude<SessionPromptContentPart, { type: 'file' }>>()
+    expectTypeOf<Exclude<SessionPromptContentPart, { type: 'file' | 'selection' }>>()
       .toEqualTypeOf<AttachmentPromptContentPart>()
+    expectTypeOf<Extract<SessionPromptContentPart, { type: 'selection' }>>()
+      .toEqualTypeOf<{ readonly type: 'selection'; readonly nonce: string }>()
   })
 
   it('publishes exact replace, prepend, and append event-window changes', () => {

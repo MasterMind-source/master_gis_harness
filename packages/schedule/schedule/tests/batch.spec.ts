@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { createServer, get } from 'node:http'
 import { once } from 'node:events'
+import { z } from 'zod'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { SessionId, SessionSeq, SessionLogOffset, type SessionEvent } from '@deepseek-ai/dsh-session'
 import { createToolResultMessage } from '@deepseek-ai/dsh-llm'
@@ -32,7 +33,7 @@ function inspect(names = ['raster.inspect']) {
   const events: SessionEvent[] = []
   for (const name of names) {
     const step = events.length / 2
-    const callId = ToolCallId('call' + step)
+    const callId = ToolCallId('call' + String(step))
     const seq = SessionSeq(events.length)
     events.push({ seq, type: 'tool/call', time: 0, data: {
       name, callId, turn: 1, step, arguments: JSON.stringify({ input: 'old.tif' }),
@@ -56,7 +57,7 @@ function queue(execute: ExecuteStep = async () => ok, watchdog?: Watchdog) {
 }
 function database() {
   const db = new DatabaseSync(join(root, 'batch.sqlite'))
-  cleanup.push(() => db.close())
+  cleanup.push(() => { db.close() })
   return db
 }
 async function web() {
@@ -76,7 +77,7 @@ it('exports verified workflow.v1.json, rejects edited artifacts and binds direct
   const host = await web()
   const source = { ...review, sessionId: 'verified' }
   const { workflow: frozen } = await readWorkflow(host.ctx.sessionPersistence, source, root)
-  const disk = JSON.parse(readFileSync(join(root, 'workflow.v1.json'), 'utf8'))
+  const disk = parseWorkflow(JSON.parse(readFileSync(join(root, 'workflow.v1.json'), 'utf8')))
   expect(disk).toEqual(frozen)
   expect((await readWorkflow(host.ctx.sessionPersistence, source)).workflow).toEqual(disk)
   expect(bindWorkflow(disk, root, 'in')).toEqual(bindWorkflow(disk, root, ['in/z', 'in/a']))
@@ -88,7 +89,7 @@ it('exports verified workflow.v1.json, rejects edited artifacts and binds direct
   const incomplete = inspect()
   incomplete.events.pop()
   expect(() => freezeWorkflow(incomplete, { ...review, eventCount: 1 })).toThrow()
-  disk.steps[0].tool = 'shell'
+  disk.steps[0]!.tool = 'shell'
   await expect(host.service.batches!.submit(disk, 'in')).rejects.toThrow('Edited')
 })
 
@@ -112,7 +113,7 @@ it('continues native execution after browser connection closes without a model t
   const submitted = Promise.withResolvers<string>()
   const disconnected = Promise.withResolvers<undefined>()
   const server = createServer((_, res) => {
-    res.on('close', () => disconnected.resolve(undefined))
+    res.on('close', () => { disconnected.resolve(undefined) })
     void batches.submit(frozen, 'in').then(submitted.resolve, submitted.reject)
   })
   server.listen(0, '127.0.0.1')
@@ -120,7 +121,7 @@ it('continues native execution after browser connection closes without a model t
   const address = server.address()
   if (!address || typeof address === 'string') throw new Error('Missing loopback port')
   const client = get({ host: '127.0.0.1', port: address.port })
-  client.on('error', error => expect(error.message).toContain('socket hang up'))
+  client.on('error', (error) => { expect(error.message).toContain('socket hang up') })
   const id = await submitted.promise
   try {
     await entered.promise
@@ -131,7 +132,7 @@ it('continues native execution after browser connection closes without a model t
     release.resolve(undefined)
     server.close()
   }
-  await vi.waitFor(() => expect(batches.audit(id).succeeded).toBe(2))
+  await vi.waitFor(() => { expect(batches.audit(id).succeeded).toBe(2) })
   expect(calls).toEqual(['in/a', 'in/z'])
   expect(host.agent.followup).not.toHaveBeenCalled()
   expect(host.agent.inject).not.toHaveBeenCalled()
@@ -174,10 +175,11 @@ it('Web Host restart pauses published but unrecorded output and never republishe
   db.prepare('UPDATE items SET publicationIntent=?').run(file)
   writeFileSync(file, 'published')
   const host = await web()
-  await vi.waitFor(() => expect(host.service.batches!.audit(id).paused).toBe(1))
+  await vi.waitFor(() => { expect(host.service.batches!.audit(id).paused).toBe(1) })
   expect(host.resolve).not.toHaveBeenCalled()
   expect(readFileSync(file, 'utf8')).toBe('published')
-  expect(JSON.parse(String(db.prepare('SELECT summary FROM batches').get()?.summary)).items[0].reason).toBe('UNKNOWN_PUBLICATION')
+  const summary: unknown = JSON.parse(String(db.prepare('SELECT summary FROM batches').get()?.summary))
+  expect(summary).toMatchObject({ items: [{ reason: 'UNKNOWN_PUBLICATION' }] })
 })
 
 it('rolls back a deferred SQLite COMMIT failure and pauses the ambiguous publication', async () => {
@@ -263,21 +265,24 @@ it('routes only the closed payload over UDS and stops on proxy budget denial', a
   const received: string[] = []
   const server = createServer((req, res) => {
     let raw = ''
-    req.on('data', (chunk) => { raw += chunk })
+    req.setEncoding('utf8')
+    req.on('data', (chunk: string) => { raw += chunk })
     req.on('end', () => {
-      received.push(JSON.parse(raw).messages[0].content)
+      const body = z.object({ messages: z.tuple([z.object({ content: z.string() })]) }).parse(JSON.parse(raw))
+      received.push(body.messages[0].content)
       res.writeHead(402).end('{"error":{"code":"BATCH_BUDGET_EXCEEDED"}}')
     })
   })
   server.listen(socket)
   await once(server, 'listening')
-  cleanup.push(() => new Promise<void>(resolve => server.close(() => resolve())))
+  cleanup.push(() => new Promise<void>((resolve) => { server.close(() => { resolve() }) }))
   const q = queue(async () => transient, proxyWatchdog(socket, 'mock'))
   const id = q.enqueue(workflow(), root, 'in')
   await q.drain()
   expect(q.audit(id)).toMatchObject({ status: 'PAUSED', budgetStatus: 'EXCEEDED', wakeupsUsed: 1 })
   expect(received).toHaveLength(1)
-  expect(JSON.parse(received[0]!)).toEqual({ ...input, elapsedMs: expect.any(Number) })
+  const actual = z.looseObject({ elapsedMs: z.number() }).parse(JSON.parse(received[0]!))
+  expect(actual).toEqual({ ...input, elapsedMs: actual.elapsedMs })
 })
 
 it('pauses a timed-out publisher without offering a duplicate write to the watchdog', async () => {

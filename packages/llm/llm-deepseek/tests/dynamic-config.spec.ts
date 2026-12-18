@@ -326,7 +326,7 @@ it('keeps the configured inline-only mode through real API-key plugin compositio
     await assemble(ctx, { model: 'deepseek-flash', messages: [createUserMessage({
       content: [{ type: 'image', attachment: IMAGE_REF }], source: { kind: 'test' },
     })] })
-    expect(send.mock.calls.some(([url]) => String(url).includes('/files'))).toBe(false)
+    expect(send.mock.calls.some(([url]) => (url instanceof Request ? url.url : String(url)).includes('/files'))).toBe(false)
     expect(JSON.stringify(server.requests)).toContain('"type":"base64"')
   } finally {
     send.mockRestore()

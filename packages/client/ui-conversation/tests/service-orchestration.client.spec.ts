@@ -203,7 +203,8 @@ describe('ConversationController', () => {
     ], UPLOAD_IMAGES)
     expect(drafts.map(draft => draft.kind)).toEqual(['image', 'file'])
     expect(created).toHaveBeenCalledTimes(1)
-    const [imageDraft, fileDraft] = [drafts[0]!, drafts[1]!]
+    const [imageDraft, fileDraft] = drafts
+    if (imageDraft?.kind !== 'image' || fileDraft?.kind !== 'file') throw new Error('Expected image and file drafts')
     expect(b.root.fileUploads.getSnapshot()[fileDraft.id]?.status).toBe('uploading')
     expect(b.root.fileUploads.getSnapshot()[imageDraft.id]?.status).toBe('uploading')
     await vi.waitFor(() => {

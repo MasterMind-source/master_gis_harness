@@ -31,8 +31,8 @@ function hasBinding(value: unknown): boolean {
   return value === '$sample' || (typeof value === 'object' && value !== null && Object.values(value).some(hasBinding))
 }
 
-function replace(parameters: object, from: string, to: string): string {
-  return JSON.stringify(parameters, (_key, value) => value === from ? to : value)
+function replace(parameters: unknown, from: string, to: string): string {
+  return JSON.stringify(parameters, (_key, value: unknown) => value === from ? to : value)
 }
 
 /**
@@ -47,17 +47,19 @@ export function freezeWorkflow(inspection: SessionInspection, review: {
   eventCount: number
 }): FrozenWorkflow {
   const { events, meta } = inspection
-  if (review.verified !== true || review.eventCount !== events.length || review.original === '$sample') throw new Error('Unverified Session')
+  if (!Object.is(review.verified, true) || review.eventCount !== events.length || review.original === '$sample') {
+    throw new Error('Unverified Session')
+  }
   const pending = new Map<string, { turn: number; step: number }>()
   const steps = []
   for (const [i, event] of events.entries()) {
     if (event.seq !== i) throw new Error('Noncontiguous Session')
     if (event.type === 'tool/call') {
       const { name, callId, arguments: raw } = event.data
-      const args = JSON.parse(raw)
+      const args: unknown = JSON.parse(raw)
       if (hasBinding(args)) throw new Error('Reserved sample placeholder')
       pending.set(callId, event.data)
-      steps.push({ callId, tool: name, parameters: JSON.parse(replace(args, review.original, '$sample')), expect: 'success' })
+      steps.push({ callId, tool: name, parameters: JSON.parse(replace(args, review.original, '$sample')) as unknown, expect: 'success' })
     } else if (event.type === 'tool/result') {
       const { message, turn, step, error } = event.data
       const call = pending.get(message.toolCallId)
@@ -86,7 +88,7 @@ export async function readWorkflow(storage: SessionPersistence, source: {
   eventCount: number
   verified: boolean
   original: string
-}, directory?: string) {
+}, directory?: string): Promise<{ workflow: FrozenWorkflow; cwd: string }> {
   await storage.flush()
   const handle = await storage.open(SessionId(source.sessionId), 'read')
   try {
@@ -117,7 +119,11 @@ export function parseWorkflow(input: unknown): FrozenWorkflow {
  * @param samples - Directory or explicit list, relative to cwd.
  * @returns Stable IDs, local sample paths and exact native tool arguments.
  */
-export function bindWorkflow(input: unknown, cwd: string, samples: string | readonly string[]) {
+export function bindWorkflow(input: unknown, cwd: string, samples: string | readonly string[]): {
+  id: string
+  sample: string
+  steps: { tool: string; arguments: string; expect: 'success' }[]
+}[] {
   const workflow = parseWorkflow(input)
   function checked(value: string) {
     const full = resolve(cwd, path.parse(value))

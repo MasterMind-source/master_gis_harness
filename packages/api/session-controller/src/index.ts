@@ -161,7 +161,11 @@ export class SessionController extends TypertRemoteService {
   private agents!: ApiSessionAgentController
   private commands!: SessionCommandController
 
-  /** Host-only issuer for authenticated preview providers. */
+  /** Host-only issuer for authenticated preview providers.
+   * @param sessionId - Session that owns the draft.
+   * @param read - Reopens the authorized selection and returns its serialized snapshot.
+   * @returns The opaque receipt and its expiry in milliseconds since the epoch.
+   */
   issueSelection(sessionId: SessionId, read: () => Promise<string>): Promise<{ nonce: string; expiresAt: number }> {
     return this.commands.selections.issue(sessionId, principalOf(this.ctx.invocation), read)
   }

@@ -677,7 +677,7 @@ describe('selection admission', () => {
       await expect(response).resolves.toEqual({ accepted: true })
     }
     expect(followup).toHaveBeenCalledOnce()
-    expect(followup.mock.calls[0]?.[0].source.verifiedSelections).toEqual([snapshot])
+    expect(followup.mock.calls[0]?.[0]).toMatchObject({ source: { verifiedSelections: [snapshot] } })
     expect(JSON.stringify(followup.mock.calls)).not.toContain(nonce)
     await expect(resend()).rejects.toMatchObject({ code: 'session/attachment-invalid' })
   })

@@ -69,8 +69,12 @@ export class BatchHost {
     })
   }
 
-  /** Recheck the operator artifact against the committed prefix before admitting any native call. */
-  async submit(input: unknown, samples: string | readonly string[]) {
+  /** Recheck the operator artifact against the committed prefix before admitting any native call.
+   * @param input - Exported workflow to revalidate.
+   * @param samples - Workspace directory or list of sample paths.
+   * @returns The new batch identifier.
+   */
+  async submit(input: unknown, samples: string | readonly string[]): Promise<ReturnType<BatchQueue['enqueue']>> {
     const workflow = parseWorkflow(input)
     const stored = await readWorkflow(this.ctx.sessionPersistence, { ...workflow.source, original: workflow.binding.original })
     if (!isDeepStrictEqual(stored.workflow, workflow)) throw new Error('Edited workflow')
@@ -79,13 +83,16 @@ export class BatchHost {
     return batch
   }
 
-  /** Read the local audit, including quarantine and reconciliation reasons. */
-  audit(batch: string) {
+  /** Read the local audit, including quarantine and reconciliation reasons.
+   * @param batch - Identifier returned on admission.
+   * @returns The local batch summary and individual item states.
+   */
+  audit(batch: string): ReturnType<BatchQueue['audit']> {
     return this.open().audit(batch)
   }
 
   /** Drain the in-flight call before disposing the Session activation provider. */
-  async close() {
+  async close(): Promise<void> {
     this.stopped = true
     await this.queue?.close()
   }

@@ -84,6 +84,7 @@ function latestCompletedPrefixBoundary(events: readonly SessionEvent[]): Session
 
 /** Implements Session business commands delegated by the Session Controller Remote service. */
 export class SessionCommandController {
+  /** Process-local preview receipts for prompt admission. */
   readonly selections = new SelectionReceipts()
 
   /**

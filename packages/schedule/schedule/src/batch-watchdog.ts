@@ -26,7 +26,7 @@ export type Watchdog = (
  * @param code - Tool failure identity.
  * @returns A permitted watchdog code or undefined.
  */
-export function errorCode(code: unknown) {
+export function errorCode(code: unknown): WatchdogInput['errorCode'] | undefined {
   if (code === 'CRS_MISSING') return 'MISSING_CRS'
   if (code === 'TIMEOUT') return 'IO_TIMEOUT'
   if (code === 'OUTCOME_UNKNOWN' || code === 'RECOVERY_REQUIRED') return 'UNKNOWN_PUBLICATION'
@@ -41,16 +41,18 @@ export function errorCode(code: unknown) {
  * @param signal - Host-owned deadline.
  * @returns Effective action or the proxy's hard stop.
  */
-export async function decide(input: WatchdogInput, ids: Parameters<Watchdog>[1], adapter: Watchdog, signal: AbortSignal) {
+export async function decide(
+  input: WatchdogInput, ids: Parameters<Watchdog>[1], adapter: Watchdog, signal: AbortSignal,
+): Promise<z.infer<typeof actions> | 'BUDGET_EXCEEDED'> {
   const safe = payload.parse(input)
   const pause = 'PAUSE_FOR_MANUAL_REVIEW'
   if (safe.errorCode === 'UNKNOWN_PUBLICATION' || safe.errorCode === 'BUDGET_EXCEEDED') return pause
   let action: z.infer<typeof actions> = pause
-  let expired!: () => void
+  let expired: (() => void) | undefined
   try {
     signal.throwIfAborted()
     const timeout = new Promise<never>((_, reject) => {
-      expired = () => reject(signal.reason)
+      expired = () => { reject(signal.reason instanceof Error ? signal.reason : new Error('Watchdog aborted')) }
       signal.addEventListener('abort', expired, { once: true })
     })
     const answer = await Promise.race([adapter(safe, ids, signal), timeout])
@@ -94,7 +96,7 @@ export function proxyWatchdog(socketPath: string, token: string): Watchdog {
       let raw = ''
       res.setEncoding('utf8')
       res.on('error', reject)
-      res.on('data', (chunk) => {
+      res.on('data', (chunk: string) => {
         raw += chunk
         if (raw.length > 65536) res.destroy(new Error('Oversized watchdog response'))
       })
@@ -106,7 +108,7 @@ export function proxyWatchdog(socketPath: string, token: string): Watchdog {
             type: z.literal('tool_use'), name: z.literal('decide'), input: decision,
           })]) }).parse(JSON.parse(raw))
           resolve(answer.content[0].input)
-        } catch (error) { reject(error) }
+        } catch (error) { reject(error instanceof Error ? error : new Error('Invalid watchdog response')) }
       })
     })
     req.on('error', reject)

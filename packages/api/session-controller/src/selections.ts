@@ -24,8 +24,15 @@ const owner = (sessionId: SessionId, principal?: Principal) => JSON.stringify([s
 export class SelectionReceipts {
   private readonly receipts = new Map<string, Receipt>()
 
-  /** Issue only from a trusted preview provider that reopens the authorized files on every read. */
-  async issue(sessionId: SessionId, principal: Principal | undefined, read: () => Promise<string>) {
+  /** Issue only from a trusted preview provider that reopens the authorized files on every read.
+   * @param sessionId - Session that owns the draft.
+   * @param principal - Authenticated caller, or the local owner when omitted.
+   * @param read - Reopens the authorized selection and returns its serialized snapshot.
+   * @returns The opaque receipt and its expiry in milliseconds since the epoch.
+   */
+  async issue(
+    sessionId: SessionId, principal: Principal | undefined, read: () => Promise<string>,
+  ): Promise<{ nonce: string; expiresAt: number }> {
     const snapshot = await read()
     const now = Date.now()
     for (const [id, item] of this.receipts) {
@@ -38,7 +45,14 @@ export class SelectionReceipts {
     return { nonce, expiresAt }
   }
 
-  /** Reserve the whole batch before yielding. Concurrent identical retries share the actual admission result. */
+  /** Reserve the whole batch before yielding. Concurrent identical retries share the actual admission result.
+   * @param sessionId - Session that owns the draft.
+   * @param principal - Caller claiming the receipts.
+   * @param requestId - Idempotency key for this submission.
+   * @param nonces - Ordered selection receipts.
+   * @param admit - Enqueues the prompt after verifying the reserved snapshots.
+   * @returns The shared prompt admission result.
+   */
   async submit(sessionId: SessionId, principal: Principal | undefined, requestId: SessionRequestId,
     nonces: string[], admit: (verify: () => Promise<string[]>) => Promise<SessionPromptValue>): Promise<SessionPromptValue> {
     if (!requestId || !nonces.length || nonces.length > 4 || new Set(nonces).size !== nonces.length) invalid()

@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto'
 import { closeSync, constants, mkdirSync, openSync, readFileSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { isAbsolute, join } from 'node:path'
-import { DatabaseSync } from 'node:sqlite'
+import { DatabaseSync, type SQLOutputValue } from 'node:sqlite'
 import { z } from 'zod'
 import { bindWorkflow, type FrozenWorkflow } from './frozen-workflow.ts'
 import { decide, errorCode, type Watchdog, type WatchdogInput } from './batch-watchdog.ts'
@@ -21,11 +21,25 @@ const current = z.object({
   steps: z.string(), checkpoint: z.int(), retries: z.int(), wakeups: z.int(), used: z.int(),
   publicationIntent: z.string().nullable(), pendingDecision: z.string().nullable(),
 })
+interface BatchAudit {
+  batch: string
+  status: SQLOutputValue | undefined
+  wakeupsUsed: SQLOutputValue | undefined
+  budgetStatus: SQLOutputValue | undefined
+  succeeded: number
+  quarantined: number
+  skipped: number
+  failed: number
+  paused: number
+  items: Record<string, SQLOutputValue>[]
+}
 type Item = z.infer<typeof current>
 const stepsSchema = z.array(z.strictObject({ tool: z.string(), arguments: z.string(), expect: z.literal('success') }))
 type Status = 'SUCCEEDED' | 'PAUSED' | 'QUARANTINED' | 'SKIPPED' | 'FAILED'
 
-/** Global location shared by Web profiles, independent of Session and browser lifetime. */
+/** Global location shared by Web profiles, independent of Session and browser lifetime.
+ * @returns Absolute directory of the supervisor lock and database.
+ */
 export function batchRoot(): string {
   const root = process.env.GIS_STATE_ROOT || join(homedir(), '.local/state/master-gis')
   if (!isAbsolute(root)) throw new Error('GIS_STATE_ROOT must be absolute')
@@ -104,8 +118,13 @@ export class BatchQueue {
     }
   }
 
-  /** Admit only a workflow already matched against its verified Session by the Host. */
-  enqueue(workflow: FrozenWorkflow, cwd: string, samples: string | readonly string[]) {
+  /** Admit only a workflow already matched against its verified Session by the Host.
+   * @param workflow - Verified native tool sequence.
+   * @param cwd - Absolute Session workspace.
+   * @param samples - Workspace directory or list of sample paths.
+   * @returns The new batch identifier.
+   */
+  enqueue(workflow: FrozenWorkflow, cwd: string, samples: string | readonly string[]): ReturnType<typeof randomUUID> {
     if (this.stopping) throw new Error('Batch supervisor stopping')
     const items = bindWorkflow(workflow, cwd, samples)
     const id = randomUUID()
@@ -118,8 +137,11 @@ export class BatchQueue {
     return id
   }
 
-  /** Local-only summary including the sample mapping. */
-  audit(batch: string) {
+  /** Local-only summary including the sample mapping.
+   * @param batch - Identifier returned on admission.
+   * @returns The local batch summary and individual item states.
+   */
+  audit(batch: string): BatchAudit {
     const row = this.db.prepare('SELECT status,used,budget FROM batches WHERE batch=?').get(batch)
     if (!row) throw new Error('Unknown batch')
     const rows = this.db.prepare(`SELECT id,sample,status,reason,retries,wakeups,checkpoint,publicationIntent,requestId,output
@@ -149,9 +171,18 @@ export class BatchQueue {
 
   private async failure(item: Item, failure: Extract<Awaited<ReturnType<ExecuteStep>>, { ok: false }>, elapsedMs: number) {
     const code = errorCode(failure.code)
-    if (code === 'MISSING_CRS') return this.finish(item, 'QUARANTINED', code)
-    if (!code || code === 'UNKNOWN_PUBLICATION' || code === 'BUDGET_EXCEEDED') return this.finish(item, 'PAUSED', code ?? 'UNCLASSIFIED')
-    if (!this.watchdog || item.wakeups || item.used >= 5) return this.finish(item, 'FAILED', code)
+    if (code === 'MISSING_CRS') {
+      this.finish(item, 'QUARANTINED', code)
+      return
+    }
+    if (!code || code === 'UNKNOWN_PUBLICATION' || code === 'BUDGET_EXCEEDED') {
+      this.finish(item, 'PAUSED', code ?? 'UNCLASSIFIED')
+      return
+    }
+    if (!this.watchdog || item.wakeups || item.used >= 5) {
+      this.finish(item, 'FAILED', code)
+      return
+    }
     const ids = { batchId: item.batch, taskId: item.id, requestId: randomUUID() }
     const input: WatchdogInput = {
       errorCode: code, sampleId: item.id, stepId: 'step_' + String(item.checkpoint + 1).padStart(2, '0'),
@@ -166,11 +197,21 @@ export class BatchQueue {
     })
     const action = await decide(input, ids, this.watchdog, AbortSignal.timeout(15000))
     switch (action) {
-      case 'QUARANTINE_AND_CONTINUE': return this.finish(item, 'QUARANTINED', code)
-      case 'SKIP_SAMPLE': return this.finish(item, 'SKIPPED', code)
-      case 'ABORT_BATCH': return this.finish(item, 'FAILED', code, true)
-      case 'PAUSE_FOR_MANUAL_REVIEW': return this.finish(item, 'PAUSED', code)
-      case 'BUDGET_EXCEEDED': return this.finish(item, 'PAUSED', action)
+      case 'QUARANTINE_AND_CONTINUE':
+        this.finish(item, 'QUARANTINED', code)
+        return
+      case 'SKIP_SAMPLE':
+        this.finish(item, 'SKIPPED', code)
+        return
+      case 'ABORT_BATCH':
+        this.finish(item, 'FAILED', code, true)
+        return
+      case 'PAUSE_FOR_MANUAL_REVIEW':
+        this.finish(item, 'PAUSED', code)
+        return
+      case 'BUDGET_EXCEEDED':
+        this.finish(item, 'PAUSED', action)
+        return
       case 'RETRY_ONCE':
         this.write(() => {
           this.db.prepare('UPDATE items SET retries=retries+1,pendingDecision=NULL WHERE batch=? AND id=?').run(item.batch, item.id)
@@ -180,7 +221,8 @@ export class BatchQueue {
 
   private async advance(item: Item) {
     if (item.publicationIntent || item.pendingDecision) {
-      return this.finish(item, 'PAUSED', item.publicationIntent ? 'UNKNOWN_PUBLICATION' : 'UNKNOWN_DECISION')
+      this.finish(item, 'PAUSED', item.publicationIntent ? 'UNKNOWN_PUBLICATION' : 'UNKNOWN_DECISION')
+      return
     }
     const { batch, id, checkpoint } = item
     const steps = stepsSchema.parse(JSON.parse(item.steps))
@@ -195,7 +237,8 @@ export class BatchQueue {
     const result = await this.execute(item.session, step)
     if (!result.ok) {
       if (publishes && ['IO_TIMEOUT', 'TOOL_TRANSIENT_FAILURE'].includes(errorCode(result.code) ?? '')) {
-        return this.finish(item, 'PAUSED', 'UNKNOWN_PUBLICATION')
+        this.finish(item, 'PAUSED', 'UNKNOWN_PUBLICATION')
+        return
       }
       return this.failure(item, result, Math.round(performance.now() - start))
     }
@@ -249,7 +292,7 @@ export class BatchQueue {
   }
 
   /** Stop before the next step and keep the OS lock until the active step settles. */
-  async close() {
+  async close(): Promise<void> {
     this.stopping = true
     try { await this.running } finally {
       try { this.db.close() } finally { closeSync(this.fd) }
