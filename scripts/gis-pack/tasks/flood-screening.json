@@ -1,0 +1,27 @@
+{
+  "kind": "task-manifest",
+  "installablePack": false,
+  "id": "flood-screening",
+  "title": "洪泛初筛",
+  "profile": "gis-terrain-hydro",
+  "pack": "gis-pack-terrain-hydro",
+  "formatVersion": 3,
+  "manifestVersion": 5,
+  "skills": ["skill-watershed-exploration", "skill-raster-nodata-masks"],
+  "steps": [
+    {
+      "plugin": "gis-raster-io",
+      "tool": "raster.inspect",
+      "action": "核对 DEM 投影、米制单位、垂直基准、有效区和 NoData。基准不明时停止并请求确认。"
+    },
+    {
+      "plugin": "gis-hydro-flood",
+      "tool": "hydro.flood_scenario",
+      "action": "按用户给定的水位和有效像元中心种子运行静态连通淹没情景，检查边界截断和 NoData 阻隔。"
+    }
+  ],
+  "artifacts": [
+    { "format": "GeoTIFF", "content": "与 DEM 同网格的淹没掩膜及相对地形水深，保留无效区。" },
+    { "format": "JSON", "content": "情景清单与质检报告，列出输入摘要、水位、种子和局限。结果仅供静态初筛，不能推断洪水概率或流速。" }
+  ]
+}

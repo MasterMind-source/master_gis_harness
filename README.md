@@ -87,6 +87,8 @@ Exposing all 108 plugins at once fills the model context with similar tool descr
 
 [`business.py`](scripts/gis-pack/business.py) builds four standalone **`.dspack` v3** archives and one combined pack, `gis-pack-workbench-all`. All five passed offline reinstallation with `bwrap --unshare-net`, an empty cache and an empty `DSH_HOME`. The combined pack installs all four business profiles. Select one at launch.
 
+**Task manifests** describe work on installed profiles without adding standalone `.dspack` archives. [Flood preliminary screening](scripts/gis-pack/tasks/flood-screening.json) uses `gis-terrain-hydro`. [Bi-temporal water body monitoring](scripts/gis-pack/tasks/bi-temporal-water.json) uses `gis-remote-sensing`. Run `node scripts/gis-pack/tasks.mjs` to validate and list steps, skills and expected artifacts.
+
 Provision native engines separately using the Conda, Pixi or OCI specifications in [`deploy/`](deploy/). [`gis-doctor`](scripts/gis-doctor/) checks the host against each profile. Live cloud operations still require network access and authorization.
 
 ### 2.5 · Security isolation, guardrails and verifiable delivery
@@ -145,10 +147,13 @@ Use Linux x86_64 and run these commands from the repository root. Check the [env
    ```sh
    mkdir -p "$HOME/gis-work"
    export GIS_WORKSPACE_ROOT="$(realpath "$HOME/gis-work")"
+   export DSH_FS_READ_ROOTS="$GIS_WORKSPACE_ROOT"
    pnpm dsh --profile gis-core
    ```
 
 4. **Open the local URL printed by `dsh`.** Select the same directory in the [Web UI](docs/user/guide/index.md), configure a provider in **Settings → Models**, then describe the result you want. Keep credentials out of Git.
+
+To switch profiles, follow the [GIS restart procedure](scripts/gis-doctor/README.md#run-diagnostics). Stop the old process, verify the port is free and run `dsh --profile <profile>`. Authenticate at the new URL and start a fresh session.
 
 ### Example prompts
 

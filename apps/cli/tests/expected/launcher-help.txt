@@ -30,3 +30,7 @@ Examples:
   dsh tui --resume <session>                arguments after the launcher flags reach the app
   dsh web --help                            the web app's own flags and help
   dsh plugin --profile tui add <package>    install a plugin into the tui profile
+
+Switch profiles with a restart. Finish active work and send SIGTERM to dsh.
+  Wait for shutdown to drain and verify the port is free. Run dsh --profile <profile>.
+  For Web, authenticate again using the new URL and start a fresh session.

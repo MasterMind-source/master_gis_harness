@@ -37,7 +37,12 @@ test('real host report has stable profile and executable identities', { skip: !l
     assert.equal(entry.ready, entry.checks.every(check => !check.required || check.status === 'ok'))
     for (const check of entry.checks.filter(check => check.status !== 'ok')) assert(check.reason && check.hint)
   }
-  assert.match(formatHuman(report), /gis-core — (ready|blocked)/u)
+  const output = formatHuman(report)
+  assert.match(output, /gis-core — (ready|blocked)/u)
+  assert.match(output, /Sandbox — bwrap ok .*userns ok/u)
+  assert.match(output, /Local engines — python ok .*gdal .*proj .*qgis /u)
+  assert.match(report.restart, /SIGTERM.*drain.*port is free.*dsh --profile <profile>.*Authenticate.*fresh session/u)
+  assert.ok(output.endsWith(report.restart))
 })
 
 test('plugin config wins over environment and records both paths', { skip: !linux }, async t => {
@@ -62,9 +67,11 @@ test('missing and invalid overrides fail closed and leave files untouched', { sk
   const missing = join(dir, 'missing')
   const file = join(dir, 'non-executable')
   await writeFile(file, 'untouched', { mode: 0o600 })
-  const result = checks(await diagnose({
+  const report = await diagnose({
     profile, env: { GIS_BACKEND_PYTHON: file, GIS_3D_WEB_PYTHON: './python', GIS_3D_WEB_BWRAP: missing },
-  }))
+  })
+  assert.match(formatHuman(report), /blocked.*webBwrap fail.*webUserns skip.*python fail/su)
+  const result = checks(report)
   assert.equal(result.python.status, 'fail')
   assert.match(result.python.reason, /EACCES/u)
   assert.match(result.webPython.reason, /normalized absolute/u)

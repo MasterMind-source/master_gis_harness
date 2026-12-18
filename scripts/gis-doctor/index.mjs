@@ -254,15 +254,23 @@ export async function diagnose({ profile = 'all', config = {}, env = process.env
     const checks = [...previous.values()]
     profiles.push({ name, ready: checks.every(check => !check.required || check.status === 'ok'), checks })
   }
-  return { schemaVersion: 1, profiles }
+  const restart = 'Finish active work. Send SIGTERM to dsh, wait for shutdown to drain and verify the port is free. '
+    + 'Run dsh --profile <profile> for a ready target. Authenticate in the browser with the new URL and start a fresh session.'
+  return { schemaVersion: 1, profiles, restart }
 }
 
 /** Format profile readiness and diagnostics for a terminal. */
 export function formatHuman(report) {
-  return report.profiles.map(({ name, ready, checks }) => {
+  const lines = report.profiles.map(({ name, ready, checks }) => {
     const issues = checks.filter(check => check.status !== 'ok')
       .map(check => `  ${check.status} ${check.id} — ${check.reason}. ${check.hint}`)
     const ok = checks.filter(check => check.status === 'ok').length
-    return [`${name} — ${ready ? 'ready' : 'blocked'} (${ok}/${checks.length} checks OK)`, ...issues].join('\n')
-  }).join('\n')
+    const status = ids => checks.filter(check => ids.includes(check.id))
+      .map(check => [check.id, check.status, check.version].filter(Boolean).join(' ')).join(', ')
+    const sandbox = status(['bwrap', 'userns', 'webBwrap', 'webUserns'])
+    const engines = status(['python', 'gdal', 'proj', 'qgis', 'grass', 'pysheds'])
+    return [`${name} — ${ready ? 'ready' : 'blocked'} (${ok}/${checks.length} checks OK)`,
+      sandbox && '  Sandbox — ' + sandbox, engines && '  Local engines — ' + engines, ...issues].filter(Boolean).join('\n')
+  })
+  return [...lines, report.restart].join('\n')
 }

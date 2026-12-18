@@ -87,6 +87,8 @@ flowchart TD
 
 [`business.py`](scripts/gis-pack/business.py) 生成四个独立的 **`.dspack` v3** 业务包和一个 `gis-pack-workbench-all` 合集。五个包均在 `bwrap --unshare-net` 断网、缓存与 `DSH_HOME` 为空的条件下通过复装验证。合集安装四套配置，运行时仍按任务选择其中一套。
 
+**任务清单，非独立 `.dspack` 安装包。** [洪泛初筛](scripts/gis-pack/tasks/flood-screening.json)复用 `gis-terrain-hydro`，[双期水体监测](scripts/gis-pack/tasks/bi-temporal-water.json)复用 `gis-remote-sensing`。运行 `node scripts/gis-pack/tasks.mjs` 校验并列出步骤、技能和预期成果。
+
 本地引擎按 [`deploy/`](deploy/) 中的 Conda、Pixi 或 OCI 规格单独部署，再用 [`gis-doctor`](scripts/gis-doctor/) 逐套检查宿主环境。调用云服务仍需联网并取得授权。
 
 ### 2.5 · 安全隔离、执行护栏与可核验交付
@@ -145,10 +147,13 @@ flowchart TD
    ```sh
    mkdir -p "$HOME/gis-work"
    export GIS_WORKSPACE_ROOT="$(realpath "$HOME/gis-work")"
+   export DSH_FS_READ_ROOTS="$GIS_WORKSPACE_ROOT"
    pnpm dsh --profile gis-core
    ```
 
 4. **打开 `dsh` 输出的本地地址。** 在 [Web 界面](docs/user/guide/index.zh.md)选择同一目录，在**设置 → 模型**配置服务提供方，再描述所需结果。请勿将凭据提交到 Git。
+
+切换配置时，请按 [GIS 环境诊断指南](scripts/gis-doctor/README.zh.md#run-diagnostics)停止旧进程，确认端口释放后执行 `dsh --profile <profile>`。用新地址重新认证并新建会话。
 
 ### 提示词示例
 

@@ -1,5 +1,7 @@
 # GIS business pack verification
 
+Run `node scripts/gis-pack/tasks.mjs` to validate and list the [task manifests](tasks/). Each JSON file names a v3 business pack (manifest version 5), its profile, model skills, plugin and tool per step, and expected artifacts. The registry requires `kind: "task-manifest"` and `installablePack: false`. These files carry no packages. A matching profile installed from `gis-pack-workbench-all` also works.
+
 Build DSH before packing its release files. Pass an external M4 output directory to the pack commands.
 
 ```sh

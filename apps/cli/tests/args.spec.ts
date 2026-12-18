@@ -250,7 +250,9 @@ describe('parseDshArgs', () => {
   it('keeps its own help for an invocation with no app to hand it to', () => {
     const stdout = vi.spyOn(process.stdout, 'write').mockReturnValue(true)
     expect(exitCode(['--help'])).toBe(0)
-    expect(stdout.mock.calls.map(([chunk]) => String(chunk)).join('')).not.toContain('help [command]')
+    const help = stdout.mock.calls.map(([chunk]) => String(chunk)).join('')
+    expect(help).not.toContain('help [command]')
+    expect(help).toMatch(/SIGTERM.*drain.*port is free.*dsh --profile <profile>.*authenticate again.*fresh session/su)
     expect(exitCode(['-h'])).toBe(0)
     expect(exitCode(['--version'])).toBe(0)
   })

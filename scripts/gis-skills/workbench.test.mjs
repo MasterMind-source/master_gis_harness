@@ -9,6 +9,7 @@ import { runProfile } from '../../apps/cli/lib/profile-boot.js'
 import { loadLayeredEnv } from '../../packages/boot/app-boot/lib/index.js'
 import { SessionId } from '../../packages/core/session/lib/index.js'
 import { LlmAdapter, createUserMessage } from '../../packages/llm/llm/lib/index.js'
+import { loadTasks } from '../gis-pack/tasks.mjs'
 import { compileProfiles } from '../../packages/gis/bundle-manifest/compile.mjs'
 
 const prefix = '@deepseek-ai/dsh-'
@@ -155,6 +156,12 @@ for (const profile of ['web', ...Object.keys(profiles)]) {
         try {
           const { agent } = handle
           assert.ok(ctx.permissionPresets.current(agent.session))
+          for (const task of loadTasks().filter(item => item.profile === profile)) {
+            const { skills } = await ctx.skills.snapshot({ cwd: root, scope: agent })
+            for (const name of task.skills) assert.ok(skills.some(skill => skill.name === name), name)
+            for (const { tool } of task.steps) assert.ok(ctx.tools.executable(tool, agent), tool)
+            t.diagnostic(task.title + ' resolved on ' + profile)
+          }
           agent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: 'List datasets.' }] }))
           await agent.whenIdle()
           assert.deepEqual(adapter.requests, [[...tools[profile]].sort()])

@@ -22,6 +22,10 @@ node scripts/gis-doctor/cli.mjs --profile all --human
 
 The JSON report uses schema version 1. Required checks must return `ok` for a profile to be ready. An optional failure returns `warn`. A check with an unavailable prerequisite returns `skip`. The CLI exits with 0 when all selected profiles are ready, 1 when a required capability is unavailable, and 2 for invalid arguments or input.
 
+The terminal report lists `bwrap`, user namespaces and local engines for each profile. JSON includes the same restart guidance under `restart`. Check that the target is ready, finish active work and send one `SIGTERM` to the old `dsh` process. Wait for cleanup and exit. Check `ss -H -lntp` for the old port and investigate any remaining listener before proceeding. Run `dsh --profile <profile>` with the target name. Authenticate in the browser using the new URL and start a fresh session. A running process cannot switch profiles in place.
+
+Set `DSH_FS_READ_ROOTS` to `GIS_WORKSPACE_ROOT` as in the repository launch example to restrict native reads. GIS workbenches disable general shell dispatch. After building, run `node --test scripts/gis-doctor/isolation.test.mjs` to check local `bwrap` write restrictions for Bash and Python, native file access and GIS raster reads. The default `workspace-write` policy allows processes to read host files outside the workspace.
+
 ## Path resolution
 
 The [environment specification](env-spec.json) records profile requirements, version ranges and ordered absolute fallbacks. Use `--env-spec <path>` to supply an alternate specification. Use `--config <json>` with a JSON file or inline JSON object to pass deployment values. For example, set `profiles.gis-3d-survey.plugins.gis-3d-web.pythonPath` to the Python executable from that plugin's Cordis config. Each probe checks the profile's settings first, then top-level settings, then the environment variables in the specification. Use normalized absolute paths for all overrides. Failed explicit overrides require correction before retrying.

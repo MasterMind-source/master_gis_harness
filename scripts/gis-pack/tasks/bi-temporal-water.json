@@ -1,0 +1,27 @@
+{
+  "kind": "task-manifest",
+  "installablePack": false,
+  "id": "bi-temporal-water",
+  "title": "双期水体监测",
+  "profile": "gis-remote-sensing",
+  "pack": "gis-pack-remote-sensing",
+  "formatVersion": 3,
+  "manifestVersion": 5,
+  "skills": ["skill-raster-nodata-masks", "skill-raster-fullscene-qc"],
+  "steps": [
+    {
+      "plugin": "gis-raster-io",
+      "tool": "raster.inspect",
+      "action": "检查两期二值水体栅格（1 为水体，0 为非水体）及共同有效区掩膜。核对日期、分类口径、北向米制投影、网格和 NoData，不一致时停止。"
+    },
+    {
+      "plugin": "gis-raster-statistics",
+      "tool": "raster.band_statistics",
+      "action": "两期分别使用同一掩膜，按 0.5 分箱。核对有效像元数和覆盖范围一致后，报告两期水体面积及后期减前期的净变化。"
+    }
+  ],
+  "artifacts": [
+    { "format": "JSON", "content": "每期一份统计文件，含源数据摘要、有效像元数、分箱直方图和类别面积（平方米）。" },
+    { "format": "text", "content": "汇总两期日期、共同有效范围、水体面积与净变化（平方米），注明分类误差及排除区。面积差不能定位新增或消退像元。" }
+  ]
+}
