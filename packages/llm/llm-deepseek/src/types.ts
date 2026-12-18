@@ -75,8 +75,9 @@ export interface DeepSeekConnectionOptions {
   imageOffloadCountQuantum: number
   /** Maximum duration of one request-image Files API resolution. */
   filesApiTimeoutMs: number
-  /** Upload expiry, refresh, and quota-recovery policy. */
+  /** Select bounded inline images without attempting Files uploads. */
   visionMode?: 'inline-only' | 'files-first'
+  /** Upload expiry, refresh, and quota-recovery policy. */
   filePolicy: DeepSeekFilePolicy
   /** Provider-owned model-request retry policy, already resolved. */
   retryPolicy: ResolvedRetryPolicy
