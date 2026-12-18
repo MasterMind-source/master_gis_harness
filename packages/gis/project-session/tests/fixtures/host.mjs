@@ -43,9 +43,9 @@ try {
   await writeFile(join(data,'input.gpkg'),'existing dataset');await writeFile(join(data,'map.qgz'),artifact);await writeFile(join(data,'unverified.txt'),'no hash')
   for(const [session,name] of [[one,'source.call'],[two,'other.call']]) {
    session.append('turn/start',{turn:1});session.append('step/start',{turn:1,step:1})
-   session.append('assistant/message',{turn:1,step:1,stream:[],message:createMessage({role:'assistant',source:{kind:'model',provider:'fixture',model:'fixture'},content:[{type:'tool-call',id:name,name:'fixture.producer',arguments:'{}'}]})},{surfaceOp:'append'})
-   session.append('tool/call',{turn:1,step:1,callId:name,name:'fixture.producer',arguments:'{}'})
-   const value={success:true,tool:'fixture.producer',sessionId:session.id,callId:name,input:{path:'input.gpkg',sha256:digest('existing dataset')},output:{path:'map.qgz',sha256:digest(artifact)},unverified:{path:'unverified.txt'},escape:{path:'../private'},link:{path:'alias/map.qgz'},versioned:{path:'map.qgz',sha256:digest(artifact),version:'old-version'}}
+   session.append('assistant/message',{turn:1,step:1,stream:[],message:createMessage({role:'assistant',source:{kind:'model',provider:'fixture',model:'fixture'},content:[{type:'tool-call',id:name,name:'vector.reproject',arguments:'{}'}]})},{surfaceOp:'append'})
+   session.append('tool/call',{turn:1,step:1,callId:name,name:'vector.reproject',arguments:'{}'})
+   const value={success:true,plugin:'gis-coordinate',pluginVersion:'0.2.2-rc.1',tool:'vector.reproject',sessionId:session.id,callId:name,input:{path:'input.gpkg',sha256:digest('existing dataset')},output:{path:'map.qgz',sha256:digest(artifact)},unverified:{path:'unverified.txt'},escape:{path:'../private'},link:{path:'alias/map.qgz'},versioned:{path:'map.qgz',sha256:digest(artifact),version:'old-version'}}
    session.append('tool/result',{turn:1,step:1,message:createToolResultMessage({callId:name,content:[{type:'text',text:JSON.stringify(value)}],isError:false})},{surfaceOp:'append'})
    session.append('step/end',{turn:1,step:1});session.append('turn/end',{turn:1,reason:{kind:'completed'}})
    await ctx.sessions.flush(session)
@@ -75,6 +75,14 @@ try {
   for(const [i,[kind,pointer,session,callId]] of requests.entries()) {
    assert.equal((await ok('project.associate',{...base,session,call:callId,kind,pointer})).state,expectedOutputs.recover[i])
   }
+  const continuation=await ok('project.associate',{...base,session:second,call:'other.call',kind:'artifact',pointer:'/output'})
+  const authorize=(patch={})=>ctx.serial('gis/authorize-receipt-v1',{agent,signal:new AbortController().signal},
+    {...base,sessionId:second,callId:'other.call',sourceRevision:continuation.sourceRevision,projectRevision:continuation.projectRevision,...patch})
+  assert.equal((await authorize()).sha256,digest(artifact))
+  for(const patch of [{projectRevision:0},{project:'unauthorized'},{sourceRevision:'wrong'},{callId:'forged'}])await assert.rejects(authorize(patch))
+  await writeFile(join(data,'map.qgz'),'tampered')
+  await assert.rejects(authorize())
+  await writeFile(join(data,'map.qgz'),artifact)
   const readBytes=ctx.workspaceFiles.readBytes
   const cancelRead=new AbortController()
   let ranges=0

@@ -1,3 +1,4 @@
+import { producerReceiptV1 } from '@deepseek-ai/dsh-gis-workbench-policy'
 /** Authorized Workspace project views over native Session records and workspace files. */
 import type { Context } from '@deepseek-ai/cordis'
 import schema from '@deepseek-ai/schemastery'
@@ -239,7 +240,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       const page = await handle.read(SessionLogOffset(0), config.maxEvents + 1, { signal })
       if (page.events.length > config.maxEvents || Buffer.byteLength(JSON.stringify(page.events)) > config.maxSessionBytes) fail('SESSION_LIMIT')
       await assertSource()
-      return { root, events: page.events }
+      return { root, events: page.events, revision: createHash('sha256').update(info.revision).digest('hex') }
     } finally { await handle.close() }
   }
   async function recorded(grant: Grant, link: Pick<Link, 'sessionId' | 'callId' | 'kind' | 'pointer'>, signal: AbortSignal): Promise<Link> {
@@ -317,6 +318,42 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     if (stat.version !== after.version || size !== after.bytes) return 'stale'
     return hash.digest('hex') === link.hash ? 'available' : 'stale'
   }
+  async function verifiedOutput(grant: Grant, link: Link, root: string, signal: AbortSignal) {
+    if (link.pointer !== '/output' || !link.hash || !link.path ||
+      link.path.split('/').some(part => !part || part === '.' || part === '..') ||
+      /[\\:%\x00-\x1f]/.test(link.path)) fail('INVALID_LINK')
+    const raw = await source(grant, link.sessionId, signal)
+    const value = producerReceiptV1(raw.events, link.callId, link.sessionId, () => fail('INVALID_LINK'))
+    const output = value.output
+    if (raw.root !== root || !object(output) || output.path !== link.path || output.sha256 !== link.hash ||
+      await status(grant, link, signal) !== 'available') fail('INVALID_LINK')
+    const stat = await ctx.sessionPersistence.stat(SessionId(link.sessionId), { signal })
+    if (!stat || createHash('sha256').update(stat.revision).digest('hex') !== raw.revision) fail('SOURCE_CHANGED')
+    return { path: link.path, sha256: link.hash, sourceRevision: raw.revision }
+  }
+
+  // A project reference alone grants nothing. Serialize checks with mutation and unload.
+  ctx.on('gis/authorize-receipt-v1', (exec, request) => {
+    const operation = tail.then(async () => {
+      if (closed) fail('CLOSED')
+      const grant = grantFor(exec)
+      const project = await workspace(grant, request.project, exec.signal)
+      const current = table.get(project.id)
+      const link = current?.links.find(item => item.sessionId === request.sessionId && item.callId === request.callId &&
+        item.pointer === '/output' && item.kind !== 'result')
+      const attached = () => project.sessionIds.includes(SessionId(request.sessionId)) &&
+        project.sessionIds.includes(SessionId(grant.initiator))
+      if (!link || !attached() || current?.revision !== request.projectRevision ||
+        exec.agent?.session.header.cwd !== project.path) fail('UNAUTHORIZED')
+      const verified = await verifiedOutput(grant, link, project.path, exec.signal)
+      if (verified.sourceRevision !== request.sourceRevision || !attached() || closed ||
+        grantFor(exec) !== grant || !grant.workspaces.includes(project.id) ||
+        !grant.sessions.includes(request.sessionId)) fail('UNAUTHORIZED')
+      return verified
+    })
+    tail = operation.then(() => {}, () => {})
+    return operation
+  })
   function bounded<T>(value: T): T {
     const text = JSON.stringify(value)
     if (Buffer.byteLength(JSON.stringify({ isError: false, value, content: [{ type: 'text', text }] })) > config.maxResultBytes) fail('RESULT_LIMIT')
@@ -410,7 +447,14 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     const kind = args.kind; if (kind !== 'dataset' && kind !== 'artifact' && kind !== 'result') fail('INPUT')
     const callId = str(args, 'call'), jsonPointer = str(args, 'pointer')
     const link = await recorded(grant, { sessionId: sid, callId, kind, pointer: jsonPointer }, exec.signal)
+    let sourceRevision: string | undefined
+    if (sid !== grant.initiator) {
+      if (!project.sessionIds.includes(SessionId(grant.initiator)) || exec.agent?.session.header.cwd !== project.path) fail('UNAUTHORIZED')
+      const output = kind === 'result' ? await recorded(grant, { sessionId: sid, callId, kind: 'artifact', pointer: '/output' }, exec.signal) : link
+      sourceRevision = (await verifiedOutput(grant, output, project.path, exec.signal)).sourceRevision
+    }
     const state = await status(grant, link, exec.signal)
+    if (sourceRevision && state !== 'available') fail('INVALID_LINK')
     const current = table.get(project.id) ?? { description: '', revision: 0, links: [] }
     if (!table.get(project.id) && table.size >= config.maxProjects) fail('PROJECT_LIMIT')
     const identity = (item: Link) => JSON.stringify([item.sessionId, item.callId, item.kind, item.pointer])
@@ -424,7 +468,8 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       if (existingIndex < 0) links.push(link); else links[existingIndex] = link
       await table.put(project.id, { ...current, revision: current.revision + 1, links })
     }
-    return { association: link, state }
+    return { association: link, state, projectRevision: table.get(project.id)?.revision ?? 0,
+      ...(sourceRevision ? { sourceRevision } : {}) }
   })
 }
 /** Native Loader-compatible named Plugin export; namespace exports are also supported. */
