@@ -1,6 +1,7 @@
 """Pinned admission and fixed OCI invocation, independent of installed images."""
 from contextlib import ExitStack, closing
 import fcntl
+import json
 import os
 from pathlib import Path
 import socket
@@ -14,7 +15,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'host'))
 from files import Refusal, Snapshot, regular
-from runner import command
+from runner import command, peer_volume, worker_python
 
 
 class Protocol(unittest.TestCase):
@@ -179,6 +180,44 @@ class Protocol(unittest.TestCase):
         for name in ('a', 'b', 'c', 'd'):
             self.assertFalse((self.target / name).samefile(self.root / name))
 
+    def test_postgis_anonymous_volume_and_separate_peer_uid(self):
+        cid, name = 'c' * 64, 'a' * 64
+        socket_ref = 'container:' + cid + '/.s.PGSQL.5432'
+        role = dict(Id=cid, Config=dict(User='26:26', Image='gis-oci-cpu:v7'), State=dict(Running=True),
+                    Mounts=[dict(Destination='/pg', Type='volume', RW=True, Name=name)])
+        volume = dict(Driver='local', Options=None, Name=name)
+        def inspect(engine, kind, action, key):
+            self.assertEqual((engine, action), ('docker', 'inspect'))
+            self.assertEqual(key, cid if kind == 'container' else name)
+            return json.dumps([role if kind == 'container' else volume])
+        spec = dict(mode='L1_OCI', engine='docker', python='/usr/bin/python3', memoryBytes=2**30,
+                    image='gis-oci-cpu', postgis=dict(socket=socket_ref, port=5432))
+        with patch('runner.control', side_effect=inspect), patch('runner.os.getuid', return_value=1000):
+            args = command(spec, self.target, 'job', False, [], 'digest')
+            self.assertIn('--mount=type=volume,src=' + name + ',dst=/pg,readonly,volume-nocopy', args)
+            for ref, uid in [(socket_ref, '26'), (socket_ref, '0'), ('C:/shared/.s.PGSQL.5432', '1000'),
+                             ('//host/share/.s.PGSQL.5432', '1000'), ('/tmp/.s.PGSQL.5432', '1000')]:
+                with self.assertRaises(Refusal):
+                    peer_volume('docker', ref, 5432, uid)
+            volume['Options'] = {'type': 'cifs', 'device': '//host/share'}
+            with self.assertRaises(Refusal):
+                command(spec, self.target, 'job', False, [], 'digest')
+            role['Mounts'][0]['Type'] = 'bind'
+            with self.assertRaises(Refusal):
+                command(spec, self.target, 'job', False, [], 'digest')
+
+    def test_cpu_venvs_are_scoped_to_deployments(self):
+        spec = dict(mode='L1_OCI', image='gis-oci-cpu', python='/usr/bin/python3')
+        for name, kind in [('time-cube', 'deps'), ('stat-pattern', 'deps'), ('stat-regression', 'runtime')]:
+            cfg = spec | dict(deployment=dict(kind=kind, venv=name))
+            self.assertEqual(worker_python(cfg), '/opt/venvs/' + name + '/bin/python3')
+            self.assertEqual(worker_python(cfg | dict(mode='L1_BWRAP')), spec['python'])
+            with self.assertRaises(Refusal):
+                worker_python(cfg | dict(image='gis-oci-saga'))
+        for name in ('../bin', 'stat-regression'):
+            with self.assertRaises(Refusal):
+                worker_python(spec | dict(deployment=dict(kind='deps', venv=name)))
+
     def test_both_oci_argv_profiles_are_closed(self):
         for engine in ('docker', 'podman'):
             spec = dict(mode='L1_OCI', engine=engine, python='/usr/bin/python3', memoryBytes=2**30, image='gis-oci-cpu')
@@ -186,6 +225,8 @@ class Protocol(unittest.TestCase):
             self.assertTrue({'--network=none', '--read-only', '--cap-drop=ALL', '--security-opt=no-new-privileges',
                              '--pids-limit=128', '--memory=1073741824', '--memory-swap=1073741824',
                              '--pull=never', '--entrypoint=/usr/bin/python3'} <= set(args))
+            self.assertIn('gis-oci-cpu:v7', args)
+            self.assertIn('gis-oci-saga:v7', command(spec | dict(image='gis-oci-saga'), self.target, 'job', False, [], 'digest'))
             binds = [arg for arg in args if arg.startswith(('--mount=', '--volume='))]
             self.assertEqual(len(binds), 3)
             self.assertEqual(len([b for b in binds if b.endswith((',readonly', ':ro,Z'))]), 2)

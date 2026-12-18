@@ -9,7 +9,7 @@ import subprocess
 import sys
 import warnings
 
-PROFILE = Path("/tmp/adapter/backend-profile.json")
+PROFILE = Path('/app/backend-profile.json')
 CLI = ["/code/venv/bin/python3", "-B", "/code/run.py"]
 PROJECT = Path("/tmp/datasets/survey")
 
@@ -41,7 +41,7 @@ def probe(profile):
 def inspect(limits):
     from PIL import Image
 
-    entries = sorted(Path("/tmp/inputs/images").iterdir())
+    entries = sorted(Path('/input/images').iterdir())
     check(limits["minImages"] <= len(entries) <= limits["maxImages"], "INVALID_DATASET")
     declared = {}
     total_pixels = 0
@@ -71,7 +71,7 @@ def inspect(limits):
                 raise
             raise Rejected("UNSUPPORTED_IMAGE") from error
     PROJECT.mkdir()
-    (PROJECT / "images").symlink_to("/tmp/inputs/images", target_is_directory=True)
+    (PROJECT / "images").symlink_to('/input/images', target_is_directory=True)
     code = run(["--project-path", "/tmp/datasets", "survey", "--end-with", "dataset", "--max-concurrency", "1"])
     check(code == 0, "BACKEND_FAILED")
     results = PROJECT / "images.json"

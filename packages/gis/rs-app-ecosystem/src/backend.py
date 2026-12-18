@@ -12,7 +12,7 @@ import resource
 import sys
 
 
-PROFILE = json.loads(Path('/backend-profile.json').read_text())
+PROFILE = json.loads(Path('/app/backend-profile.json').read_text())
 LIMITS = PROFILE['limits']
 COLUMNS = ('TIMESTAMP', 'NEE_VUT_REF', 'NEE_VUT_REF_QC')
 HEADER = ('date', 'neeGCarbonPerM2PerDay', 'qualityFraction', 'status')

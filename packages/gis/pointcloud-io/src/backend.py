@@ -104,5 +104,5 @@ def main(job):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(); parser.add_argument("--job", required=True); args = parser.parse_args()
     try: print(json.dumps(main(json.loads(Path(args.job).read_text())), ensure_ascii=False, separators=(",", ":")))
-    except Refusal as e: print(json.dumps({"success": False, "code": e.code, "message": e.message})); raise SystemExit(2)
-    except Exception as e: print(json.dumps({"success": False, "code": "PROCESS_FAILED", "message": str(e)})); raise SystemExit(2)
+    except Refusal as e: print(json.dumps({"success": False, "code": e.code, "message": e.message}))
+    except Exception as e: print(json.dumps({"success": False, "code": "PROCESS_FAILED", "message": type(e).__name__}))

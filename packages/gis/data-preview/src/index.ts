@@ -1,8 +1,6 @@
 /** Authenticated native Gateway namespace for bounded Host-local file thumbnails. */
 import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
-import type {} from '@deepseek-ai/dsh-subprocess'
-import { LocalSubprocessRuntime } from '@deepseek-ai/dsh-subprocess-local'
 import type {} from '@deepseek-ai/dsh-session-persistence'
 import type { WorkspaceFileScope } from '@deepseek-ai/dsh-api-workspace-files'
 import { Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
@@ -39,7 +37,7 @@ declare module '@deepseek-ai/cordis' {
 }
 /** Read-only preview service; all paths are checked against deployment and Session roots. */
 export class GisDataPreview extends TypertRemoteService {
-  static inject = ['subprocess', 'workspaceFiles', 'typert']
+  static inject = ['workspaceFiles', 'typert']
   static Config: z<Config> = z.object({ python: z.string().required(), workspaceRoot: z.string().required() })
   private readonly cache = new SnapshotCache()
   private readonly lanes = new Map<string, AbortController>()
@@ -107,7 +105,6 @@ export class GisDataPreview extends TypertRemoteService {
   constructor(ctx: Context, private readonly options: Config) {
     super(ctx, 'gisDataPreview')
     if (!isAbsolute(options.python) || !isAbsolute(options.workspaceRoot)) throw new Error('GIS preview requires absolute python and workspaceRoot paths')
-    if (!(ctx.subprocess instanceof LocalSubprocessRuntime)) throw new Error('GIS preview requires the existing local subprocess provider')
   }
   /**
    * Render a workspace thumbnail within the configured resource limits.
@@ -120,7 +117,7 @@ export class GisDataPreview extends TypertRemoteService {
   async preview(workspaceFileScope: WorkspaceFileScope, path: string, signal: AbortSignal): Promise<PreviewResult> {
     return this.bounded(signal, async (lifetime) => {
       const result = await readPreview(
-        previewRunner(this.ctx.subprocess, this.options.python, this.options.workspaceRoot),
+        previewRunner(),
         this.options.workspaceRoot, workspaceFileScope.workspaceRoot, path, lifetime,
       )
       if (result.ok) {
@@ -147,7 +144,7 @@ export class GisDataPreview extends TypertRemoteService {
         'layer' in request ? request.layer : null])
       : undefined
     return this.bounded(signal, lifetime => readDataset(
-      previewRunner(this.ctx.subprocess, this.options.python, this.options.workspaceRoot),
+      previewRunner(),
       this.options.workspaceRoot, workspaceFileScope.workspaceRoot, path, request, lifetime, this.cache,
       (full, sha256) => this.source(workspaceFileScope.sessionId, full, sha256, lifetime),
     ), lane)

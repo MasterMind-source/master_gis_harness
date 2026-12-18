@@ -1,6 +1,6 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-session'
-import type {} from '@deepseek-ai/dsh-subprocess'
+
 import type {} from '@deepseek-ai/dsh-sandbox-policy'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import z from '@deepseek-ai/schemastery'
@@ -76,7 +76,7 @@ export interface Config {
 }
 
 export const name = 'gis-3d-conversion'
-export const inject = ['sessions', 'tools', 'subprocess', 'sandboxPolicy']
+export const inject = ['sessions', 'tools', 'sandboxPolicy']
 export const Config: z<Config> = z.object({
   workspaceRoot: z.string().required(),
   surfaces: z.array(z.object({ id: z.string().required(), path: z.string().required(),
@@ -99,7 +99,7 @@ export const Config: z<Config> = z.object({
   timeoutMs: z.number().step(1).min(1).max(180_000).default(30_000),
 })
 
-/** @param ctx - native Session, tool, sandbox and subprocess services. @param config - trusted model registration. */
+/** @param ctx - Native DSH services required by the adapter. @param config - trusted model registration. */
 export async function apply(ctx: Context, config: Config): Promise<void> {
   const runner = new ModelRunner(ctx, config)
   await runner.preflight()

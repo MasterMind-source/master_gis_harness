@@ -9,7 +9,6 @@ import json
 import os
 from pathlib import Path
 import platform
-import subprocess
 import sys
 from osgeo import gdal, ogr, osr, gdal_array
 import numpy
@@ -61,16 +60,19 @@ def inventory(include_licenses=False):
     result = {"schemaVersion": "1", "platform": {"system": platform.system(), "machine": platform.machine(), "python": platform.python_version(), "osRelease": Path("/etc/os-release").read_text()}, "gdalVersion": gdal.VersionInfo("RELEASE_NAME"), "projVersion": ".".join(str(f()) for f in (osr.GetPROJVersionMajor, osr.GetPROJVersionMinor, osr.GetPROJVersionMicro)), "geosVersion": ".".join(str(f()) for f in (ogr.GetGEOSVersionMajor, ogr.GetGEOSVersionMinor, ogr.GetGEOSVersionMicro)), "files": components(), "drivers": driver_records(), "projData": "/usr/share/proj", "licenseReview": "UNVERIFIED", "distributionReady": False}
     if include_licenses:
         packages = {}
-        for record in result["files"]:
-            query = subprocess.run(["/usr/bin/rpm", "-qf", "--qf", "%{NEVRA}\t%{LICENSE}\t%{URL}\n", record["path"]], capture_output=True, text=True)
-            if query.returncode:
-                packages[record["path"]] = {"status": "UNOWNED", "files": []}
+        import rpm
+        database = rpm.TransactionSet()
+        for record in result['files']:
+            owners = list(database.dbMatch('basenames', record['path']))
+            if not owners:
+                packages[record['path']] = {'status': 'UNOWNED', 'files': []}
                 continue
-            for row in query.stdout.strip().splitlines():
-                nevra, license_id, url = row.split("\t", 2)
-                if nevra in packages: continue
-                license_paths = subprocess.check_output(["/usr/bin/rpm", "-q", "--licensefiles", nevra], text=True).splitlines()
-                packages[nevra] = {"declaredLicense": license_id, "upstream": url, "licenseFiles": [file_record(path) for path in license_paths if Path(path).is_file()], "sourceRpm": subprocess.check_output(["/usr/bin/rpm", "-q", "--qf", "%{SOURCERPM}", nevra], text=True)}
+            for header in owners:
+                nevra, license_id, url = (header.sprintf('%{NEVRA}'), header['license'], header['url'] or '')
+                if nevra in packages:
+                    continue
+                license_paths = [f.name for f in rpm.files(header) if f.fflags & rpm.RPMFILE_LICENSE]
+                packages[nevra] = {'declaredLicense': license_id, 'upstream': url, 'licenseFiles': [file_record(path) for path in license_paths if Path(path).is_file()], 'sourceRpm': header['sourcerpm']}
         result["systemPackages"] = packages
     return result
 

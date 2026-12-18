@@ -5,7 +5,8 @@
     "outDir": "lib/types"
   },
   "include": [
-    "src", "src/backend-profile.json"
+    "src",
+    "src/backend-profile.json"
   ],
   "references": [
     {
@@ -21,13 +22,10 @@
       "path": "../../core/tools"
     },
     {
-      "path": "../../subprocess/subprocess"
-    },
-    {
-      "path": "../../subprocess/subprocess-local"
-    },
-    {
       "path": "../../sandbox/sandbox-policy"
+    },
+    {
+      "path": "../sandbox-runner"
     }
   ]
 }

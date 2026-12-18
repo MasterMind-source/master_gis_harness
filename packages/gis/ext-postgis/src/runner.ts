@@ -1,20 +1,18 @@
+import { SandboxError, withSandbox } from '@deepseek-ai/dsh-gis-sandbox-runner'
+import { publishArtifacts } from '@deepseek-ai/dsh-gis-sandbox-runner'
 import type { Context } from '@deepseek-ai/cordis'
-import { LocalSubprocessRuntime } from '@deepseek-ai/dsh-subprocess-local'
+
 import type { ToolRunContext } from '@deepseek-ai/dsh-tools'
-import { constants, type BigIntStats } from 'node:fs'
-import { lstat, mkdtemp, open, readFile, realpath, rm, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { type BigIntStats } from 'node:fs'
+import { lstat, realpath, writeFile } from 'node:fs/promises'
+
 import { basename, isAbsolute, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { digest, fail, hashSyntax, isRecipeError, parameters, queryId, reference, schemaHash, srid, tool, workerReply, type Args } from './contract.ts'
 import type { Config } from './index.ts'
 
-const bwrap = '/usr/bin/bwrap'
-const python = '/usr/bin/python3'
-const prlimit = '/usr/bin/prlimit'
-const mv = '/usr/bin/mv'
 const worker = fileURLToPath(new URL('./backend.py', import.meta.url))
-const prefix = 'gis-ext-postgis-'
+
 const outputName = /^[A-Za-z][A-Za-z0-9_-]{0,79}$/u
 const socketName = /^\.s\.PGSQL\.([0-9]{1,5})$/u
 const timeoutCode = 'TIMEOUT'
@@ -37,7 +35,7 @@ function sameInode(a: BigIntStats, b: BigIntStats) {
 export class PostgisRunner {
   private readonly lifetime = new AbortController()
   private readonly port: number
-  private socket?: BigIntStats
+  private socket: BigIntStats | undefined
   private identity?: { backend: { postgres: number; postgis: string; driver: string; libpq: number }; templateHash: string }
   private pending?: Promise<unknown>
   private recoveryRequired = false
@@ -46,9 +44,10 @@ export class PostgisRunner {
   constructor(private readonly ctx: Context, private readonly config: Config) {
     const { workspaceRoot, socketPath, connectionRef, datasetRef, datasetRevision, datasetSha256, relationOid, timeoutMs } = config
     const port = Number(socketName.exec(basename(socketPath))?.[1])
-    if (process.platform !== 'linux' || process.arch !== 'x64' || !(ctx.subprocess instanceof LocalSubprocessRuntime)) fail('BACKEND_UNAVAILABLE')
+
+    const peer = /^container:[0-9a-f]{64}\/\.s\.PGSQL\.\d+$/u.test(socketPath)
     if (!isAbsolute(workspaceRoot) || resolve(workspaceRoot) !== workspaceRoot || workspaceRoot === '/' ||
-      !isAbsolute(socketPath) || resolve(socketPath) !== socketPath || socketPath.startsWith(workspaceRoot + '/') ||
+      (!peer && (!isAbsolute(socketPath) || resolve(socketPath) !== socketPath || socketPath.startsWith(workspaceRoot + '/'))) ||
       !Number.isSafeInteger(port) || port < 1 || port > 65_535 ||
       ![connectionRef, datasetRef, datasetRevision].every(value => reference.test(value)) ||
       !hashSyntax.test(datasetSha256) || !Number.isSafeInteger(relationOid) || relationOid < 1 || relationOid > 4_294_967_295 ||
@@ -61,12 +60,16 @@ export class PostgisRunner {
     const root = this.config.workspaceRoot
     if (await realpath(root).catch(() => undefined) !== root || !(await lstat(root)).isDirectory()) fail('PATH_DENIED')
     try {
-      await Promise.all([bwrap, prlimit, mv, python].map(binary => this.ctx.subprocess.resolveExecutable(binary)))
+
       this.socket = await this.verifySocket()
       const probe = await this.runJob({ mode: 'probe' }, AbortSignal.timeout(7000))
       if (probe.status !== 'ready') fail('BACKEND_UNAVAILABLE')
       this.identity = { backend: probe.backend, templateHash: probe.templateHash }
     } catch (error) {
+      if (SandboxError.requiresInspection(error)) {
+        this.recoveryRequired = true
+        throw error
+      }
       if (isRecipeError(error)) throw error
       fail('BACKEND_UNAVAILABLE')
     }
@@ -91,6 +94,7 @@ export class PostgisRunner {
 
   private async verifySocket() {
     const path = this.config.socketPath
+    if (path.startsWith('container:')) return undefined
     const current = await maybeStat(path)
     if (!current?.isSocket() || await realpath(path).catch(() => undefined) !== path ||
       (this.socket && !sameInode(current, this.socket))) fail('BACKEND_UNAVAILABLE')
@@ -160,6 +164,10 @@ export class PostgisRunner {
     try {
       await this.publish(parent, parentInfo, args.output, matches, receipt, signal, checkAccess)
     } catch (error) {
+      if (SandboxError.requiresInspection(error)) {
+        this.recoveryRequired = true
+        throw error
+      }
       if (isRecipeError(error)) throw error
       if (isAborted(signal)) fail(interrupted())
       fail('OUTPUT_QC_FAILED')
@@ -171,127 +179,42 @@ export class PostgisRunner {
 
   private async runJob(job: object, signal: AbortSignal) {
     await this.verifySocket()
-    const scratch = await mkdtemp(join(tmpdir(), prefix))
-    const cancelPath = join(scratch, 'cancel')
-    let cancelWrite: Promise<void> | undefined
-    const onAbort = () => { cancelWrite = writeFile(cancelPath, '1', { flag: 'r+' }).catch(() => undefined) }
+    signal.throwIfAborted()
     try {
-      await writeFile(cancelPath, '0', { flag: 'wx', mode: 0o600 })
-      await writeFile(join(scratch, 'request.json'), JSON.stringify({
-        ...job, port: this.port, relationOid: this.config.relationOid,
-        datasetRevision: this.config.datasetRevision, datasetSha256: this.config.datasetSha256,
-      }), { flag: 'wx', mode: 0o400 })
-      signal.addEventListener('abort', onAbort, { once: true })
-      if (isAborted(signal)) onAbort()
-      const handle = this.ctx.subprocess.spawn({
-        argv: [bwrap, '--unshare-all', '--unshare-user', '--disable-userns', '--die-with-parent', '--new-session', '--cap-drop', 'ALL',
-          '--ro-bind', '/usr', '/usr', '--symlink', 'usr/lib', '/lib', '--symlink', 'usr/lib64', '/lib64',
-          '--symlink', 'usr/sbin', '/sbin', '--ro-bind', '/etc/ld.so.cache', '/etc/ld.so.cache',
-          '--dev-bind', '/dev/null', '/dev/null', '--proc', '/proc', '--remount-ro', '/proc',
-          '--size', '16777216', '--tmpfs', '/tmp', '--ro-bind', worker, '/app/backend.py',
-          '--ro-bind', scratch, '/job', '--ro-bind', this.config.socketPath, '/pg/.s.PGSQL.' + String(this.port),
-          '--chdir', '/tmp', '--remount-ro', '/', '--clearenv', '--setenv', 'PATH', '/usr/bin',
-          '--setenv', 'HOME', '/tmp', '--setenv', 'TMPDIR', '/tmp', '--setenv', 'LC_ALL', 'C.UTF-8',
-          prlimit, '--as=536870912', '--cpu=10', '--fsize=1048576', '--core=0', '--nofile=64',
-          '--', python, '-I', '-B', '/app/backend.py'],
-        cwd: scratch, graceMs: 100, env: Object.fromEntries(Object.keys(process.env).map(key => [key, undefined])),
-        stdio: { stdin: 'ignore', stdout: { maxBytes: 65_536 }, stderr: { maxBytes: 16_384 } },
+      return await withSandbox({
+        root: this.config.workspaceRoot, worker, inputs: [], inputBytes: 65536, outputBytes: 1048576,
+        stdoutBytes: 65536, memoryBytes: 536870912, postgis: { socket: this.config.socketPath, port: this.port },
+      }, AbortSignal.timeout(17000), async (task) => {
+        await task.prepare('request.json', JSON.stringify({
+          ...job, port: this.port, relationOid: this.config.relationOid,
+          datasetRevision: this.config.datasetRevision, datasetSha256: this.config.datasetSha256,
+        }))
+        const path = join(task.input, '..', 'app', 'cancel')
+        await writeFile(path, '0', { flag: 'wx', mode: 0o600 })
+        let pending: Promise<boolean> | undefined
+        const cancel = () => { pending = writeFile(path, '1', { flag: 'r+' }).then(() => true, () => false) }
+        signal.addEventListener('abort', cancel, { once: true })
+        try {
+          if (signal.aborted) cancel()
+          const reply = workerReply.parse(JSON.parse((await task.run({})).stdout))
+          await this.verifySocket()
+          return reply
+        } finally {
+          signal.removeEventListener('abort', cancel)
+          if (pending && !await pending) fail('REMOTE_STATE_UNKNOWN')
+        }
       })
-      const done = handle.done.catch(() => undefined)
-      const exited = await handle.waitForExit(AbortSignal.timeout(17_000)).catch(() => false)
-      if (!exited) {
-        handle.terminate()
-        const stopped = await handle.waitForExit(AbortSignal.timeout(2000)).catch(() => false)
-        this.recoveryRequired = true
-        fail(stopped ? 'REMOTE_STATE_UNKNOWN' : 'RECOVERY_REQUIRED')
-      }
-      const result = await done
-      const out = handle.collected.stdout?.readFrom(0)
-      let raw: unknown
-      try { raw = out && !out.lossy && JSON.parse(out.text) }
-      catch { raw = undefined }
-      const reply = workerReply.safeParse(raw)
-      if (!result || result.exitCode !== 0 || !reply.success) {
-        this.recoveryRequired = true
-        fail('REMOTE_STATE_UNKNOWN')
-      }
-      await this.verifySocket()
-      return reply.data
-    } finally {
-      signal.removeEventListener('abort', onAbort)
-      await cancelWrite
-      if (!this.recoveryRequired) await rm(scratch, { recursive: true, force: true }).catch((error: unknown) => {
-        this.ctx.logger.warn('Could not remove private PostGIS scratch', error)
-      })
+    } catch {
+      this.recoveryRequired = true
+      return fail('REMOTE_STATE_UNKNOWN')
     }
   }
 
   private async publish(parent: string, expected: BigIntStats, name: string, matches: string, receipt: string,
     signal: AbortSignal, verify: () => void) {
-    const root = await open(parent, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW)
-    const held = `/proc/${process.pid}/fd/${root.fd}`
-    let staged: string | undefined
-    try {
-      const current = await root.stat({ bigint: true })
-      if (current.dev !== expected.dev || current.ino !== expected.ino || await realpath(held) !== parent) fail('PATH_DENIED')
-      staged = await mkdtemp(join(held, '.' + prefix))
-      for (const [file, content] of [['matches.json', Buffer.from(matches)], ['receipt.json', Buffer.from(receipt)]] as const) {
-        const path = join(staged, file)
-        await writeFile(path, content, { flag: 'wx', mode: 0o600, signal })
-        if (!(await readFile(path, { signal })).equals(content)) fail('OUTPUT_QC_FAILED')
-      }
-      const identity = await lstat(staged, { bigint: true })
-      const target = join(held, name)
-      if (await maybeStat(target)) fail('OUTPUT_EXISTS')
-      verify()
-      if (await realpath(held) !== parent) fail('PATH_DENIED')
-      signal.throwIfAborted()
-      // Finish and verify the atomic no-replace rename even if the caller cancels during the commit.
-      try {
-        const done = await this.runLocal([mv, '--no-copy', '--update=none-fail', '-T', '--', staged, target],
-          parent, AbortSignal.timeout(5000))
-        const placed = await maybeStat(target)
-        if (done.code === 0 && placed?.isDirectory() && placed.dev === identity.dev && placed.ino === identity.ino &&
-          await realpath(held) === parent) {
-          staged = undefined
-          return
-        }
-        if (done.code !== 0 && placed && (placed.dev !== identity.dev || placed.ino !== identity.ino)) fail('OUTPUT_EXISTS')
-      } catch (error) {
-        if (isRecipeError(error) && 'code' in error && error.code === 'OUTPUT_EXISTS') throw error
-        this.recoveryRequired = true
-        fail('RECOVERY_REQUIRED')
-      }
-      this.recoveryRequired = true
-      fail('RECOVERY_REQUIRED')
-    } finally {
-      if (staged && !this.recoveryRequired) await rm(staged, { recursive: true, force: true }).catch((error: unknown) => {
-        this.ctx.logger.warn('Could not remove private PostGIS publication staging', error)
-      })
-      await root.close()
-    }
+    await publishArtifacts(parent, name, { 'matches.json': matches, 'receipt.json': receipt }, signal, verify, expected)
   }
 
-  private async runLocal(argv: string[], cwd: string, signal: AbortSignal) {
-    signal.throwIfAborted()
-    const env = Object.fromEntries(Object.keys(process.env).map(key => [key, undefined]))
-    const handle = this.ctx.subprocess.spawn({ argv, cwd, signal, graceMs: 100, env,
-      stdio: { stdin: 'ignore', stdout: { maxBytes: 8192 }, stderr: { maxBytes: 16_384 } },
-    })
-    const done = handle.done.catch(() => undefined)
-    const exited = await handle.waitForExit(AbortSignal.timeout(this.config.timeoutMs + 8000)).catch(() => false)
-    if (!exited) {
-      handle.terminate()
-      this.recoveryRequired = true
-      fail('RECOVERY_REQUIRED')
-    }
-    signal.throwIfAborted()
-    const result = await done
-    const out = handle.collected.stdout?.readFrom(0)
-    const err = handle.collected.stderr?.readFrom(0)
-    if (!result || !out || !err || out.lossy || err.lossy) fail('OUTPUT_QC_FAILED')
-    return { code: result.exitCode, stdout: out.text }
-  }
 }
 
 function isAborted(signal: AbortSignal): boolean { return signal.aborted }

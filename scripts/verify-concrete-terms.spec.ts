@@ -17,6 +17,18 @@ describe('concrete terminology policy', () => {
     expect(findConcreteTermViolations(`packages/gis/${blockedTerm}-evidence/index.ts`, blockedTerm)).toHaveLength(1)
   })
 
+  it('accepts only the published basin field and file in the validator and recorded receipt', () => {
+    const validator = 'packages/gis/plugin-catalog/src/facts.ts'
+    const fixture = 'packages/preset/gis-workbench-policy/tests/v63-receipts.json'
+    const schema = `{ qc: artifact, ${blockedTerm}: artifact }`
+    const field = `"${blockedTerm}": {`
+    const path = `"path": "basin/${blockedTerm}.json"`
+    expect(findConcreteTermViolations(validator, [schema, schema + ' // ' + blockedTerm, field].join('\n')))
+      .toEqual([{ file: validator, line: 2 }, { file: validator, line: 3 }])
+    expect(findConcreteTermViolations(fixture, [field, path, path.replace('basin', 'other'), schema].join('\n')))
+      .toEqual([{ file: fixture, line: 3 }, { file: fixture, line: 4 }])
+  })
+
   it('rejects case variants in paths, prose, and identifiers', () => {
     expect(findConcreteTermViolations(`docs/${blockedTerm}-notes.md`, [
       'origin metadata',

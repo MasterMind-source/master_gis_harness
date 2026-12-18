@@ -6,8 +6,8 @@ import sys
 import numpy as np
 from osgeo import gdal, osr
 
-SOURCE = '/job/source.tif'
-RESULT = '/job/subset.tif'
+SOURCE = '/input/source.tif'
+RESULT = '/input/subset.tif'
 
 
 def require(condition):
@@ -81,7 +81,7 @@ def main():
     verify = sys.argv[1:] == ['verify']
     try:
         require(gdal.VersionInfo('RELEASE_NAME') == '3.11.5')
-        bbox = json.loads(Path('/job/bbox.json').read_bytes())
+        bbox = json.loads(Path('/input/bbox.json').read_bytes())
         output = validate(bbox, verify)
     except (ValueError, RuntimeError, OSError, TypeError, ZeroDivisionError):
         output = {'status':'QC_FAILED' if verify else 'GRID_UNSUPPORTED'}

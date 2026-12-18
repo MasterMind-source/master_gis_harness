@@ -2,7 +2,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-sandbox-policy'
 import type {} from '@deepseek-ai/dsh-session'
-import type {} from '@deepseek-ai/dsh-subprocess'
+
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import z from '@deepseek-ai/schemastery'
 import { output, parameters, tool } from './contract.ts'
@@ -12,7 +12,7 @@ import { PostgisRunner } from './runner.ts'
 export interface Config {
   /** Authorized root for Session files. */
   workspaceRoot: string
-  /** Local socket used for the approved connection. */
+  /** Canonical Linux socket or container:<full-id>/.s.PGSQL.<port> for the OCI database role. */
   socketPath: string
   /** Reference to the authorized database connection. */
   connectionRef: string
@@ -29,7 +29,7 @@ export interface Config {
 }
 
 export const name = 'gis-ext-postgis'
-export const inject = ['sessions', 'tools', 'subprocess', 'sandboxPolicy']
+export const inject = ['sessions', 'tools', 'sandboxPolicy']
 export const Config: z<Config> = z.object({
   workspaceRoot: z.string().required(),
   socketPath: z.string().required(),

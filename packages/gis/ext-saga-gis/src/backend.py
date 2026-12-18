@@ -11,10 +11,10 @@ import sys
 import numpy as np
 from osgeo import gdal, osr
 
-SAGA = '/saga/bin/saga_cmd'
-SOURCE = Path('/job/source.tif')
-OUTPUT = Path('/job/filtered.tif')
-SCRATCH = Path('/scratch')
+SAGA = '/saga/launch' if Path('/saga/launch').is_file() else '/saga/bin/saga_cmd'
+SOURCE = Path('/input/source.tif')
+OUTPUT = Path('/output/filtered.tif')
+SCRATCH = Path('/tmp')
 GRID_IN = SCRATCH / 'source.sdat'
 GRID_OUT = SCRATCH / 'filtered.sdat'
 NODATA = -16777216
@@ -127,8 +127,8 @@ def execute(job):
         assert_native_grid(native, shape, transform)
         check(np.array_equal(native.ReadAsArray(), native_source), 'OUTPUT_QC_FAILED')
 
-    fixed = [SAGA, '-f=q', '-c=1', 'grid_filter', '0', '-INPUT', '/scratch/source.sgrd',
-             '-RESULT', '/scratch/filtered.sgrd', '-METHOD', '0', '-KERNEL_TYPE', '1', '-KERNEL_RADIUS', str(radius)]
+    fixed = [SAGA, '-f=q', '-c=1', 'grid_filter', '0', '-INPUT', '/tmp/source.sgrd',
+             '-RESULT', '/tmp/filtered.sgrd', '-METHOD', '0', '-KERNEL_TYPE', '1', '-KERNEL_RADIUS', str(radius)]
     done = subprocess.run(fixed, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, check=False)
     check(done.returncode == 0, 'PROCESS_FAILED')
     expected_files = {'source.sgrd', 'source.sdat', 'filtered.sgrd', 'filtered.sdat', 'filtered.mgrd'}
@@ -184,7 +184,7 @@ def main():
     gdal.SetCacheMax(32 << 20)
     try:
         result = (inspect_backend() if sys.argv[1:] == ['--probe']
-                  else execute(json.loads(Path('/job/request.json').read_bytes())))
+                  else execute(json.loads(Path('/input/request.json').read_bytes())))
     except Refusal as err:
         result = {'status': 'error', 'code': str(err)}
     except (RuntimeError, ValueError, OSError, KeyError):

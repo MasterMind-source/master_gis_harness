@@ -1,0 +1,67 @@
+---
+description: "Verify signed GIS packs, launch isolated DSH instances and account for DeepSeek Messages locally."
+kind: package-reference
+---
+
+# @deepseek-ai/dsh-gis-launcher-core
+
+English | [中文](README.zh.md)
+
+## Summary
+
+Run multiple workbenches under one local budget. Each instance keeps a separate DSH home and workspace. The launcher checks signed W2 packs before starting the GIS profile and keeps the provider key on the trusted host.
+
+## Table of Contents
+
+- [Usage](#usage)
+- [Host policy](#host-policy)
+- [Dev Note](#dev-note)
+- [Model Experience](#model-experience)
+- [Known Limitations and Deferred Work](#known-limitations-and-deferred-work)
+
+## Usage
+
+Run from this package with Node 24.9+ and a dedicated absolute local directory in `root`. On Windows use a private NTFS directory such as `D:\GIS\Launcher`. Use lowercase ASCII letters, digits, underscores and hyphens for IDs. Start with a letter or digit and avoid device names. After the workspace build, use `node lib/cli.js` in place of `node src/cli.ts`. Keep `lib/bridge.js` alongside the launcher.
+
+```sh
+node src/cli.ts "$root" create '{"id":"map","mode":"native","packs":["gis-pack-vector-data","gis-pack-cartography"]}'
+node src/cli.ts "$root" select '{"id":"map"}'
+node src/cli.ts "$root" list
+```
+
+Use `gis-doctor` with `{"mode":"oci"}` or `{"mode":"native"}`. Native mode checks the GDAL Python bindings with an in-memory raster. Use OCI on Windows and macOS. Set `engine` to `docker` or `podman`. The `update` action replaces settings. The `delete` action requires the explicit ID and removes the stopped instance including its data and logs.
+
+Run `serve` with private stdin/stdout pipes. Send one JSON object per line, such as `{"action":"start","id":"map"}`. Responses contain `result` or `error`. Keep the returned Web URL and token in memory. Use `verify` to preview the overlay, `usage` to check charges and `stop` to revoke one session. EOF or `shutdown` stops all hosts. A foreground CLI `start` owns the root until interrupted. Only a pipe receives the Web token.
+
+## Host policy
+
+Place `policy.json` in the root before starting the owner. Supply absolute paths for `checkout` (trusted built GIS tree with W2 tools and Python 3.13+), `directory` (balanced archives) and `publicKey` (independently pinned Ed25519 PEM). The [validator](../../../scripts/gis-pack/business.py) checks the v3/v5 manifest inventory, nested packages and payload hashes. The [compiler](../bundle-manifest/compile.mjs) loads installed modules from the trusted checkout. Developer selection requires `--authorize-geoai-dev` or IPC `authorizeGeoaiDev: true` on each invocation. Flagship excludes it.
+
+Set `rates` by model with positive integer `context` (provider upper bound on combined tokens), `input` and `output` (billionths of the chosen currency per token). Count cached tokens at the input rate. Set `budgetCap` in the same integer currency units or omit it for uncapped accounting. The ledger reserves the full context at the higher rate. Configure conservative bounds. The default `concurrency` is four and `minBytes` is 1 GiB.
+
+Use service `gis-launcher-core`, account `deepseek` with libsecret or macOS Keychain. Windows expects a current-user DPAPI-protected PowerShell PSCredential at `%LOCALAPPDATA%\gis-launcher-core\deepseek.xml`. Linux `--authorize-memory` explicitly selects `DEEPSEEK_API_KEY` from `/home/master/data/api/ds.env` for this process. Never mount the launcher root or its `host` directory in compute containers.
+
+## Dev Note
+
+Run `node --test --test-concurrency=1 tests/*.test.mjs` from this package. For [offline integration](tests/w2.integration.mjs), set `GIS_TEST_CHECKOUT` to the built repository and `GIS_TEST_PACKS` to the signed W2 test directory.
+
+## Model Experience
+
+### Pack selection
+
+#### What the model sees
+
+The selected GIS overlay determines the tools and context. The proxy accepts DSH `/v1/messages` requests with one request ID and a session Bearer token.
+
+#### Token effect
+
+The launcher adds no prompt. The ledger counts provider input, cache reads and writes, and output.
+
+#### KV Cache effect
+
+Changing pack composition can change the request prefix.
+
+## Known Limitations and Deferred Work
+
+- Only the fixed DeepSeek Messages endpoint over public IPv4 is enabled. The launcher has no Files API or automatic reconciliation. Inspect pending requests against provider records before manual settlement. Preserve the database and WAL together after a fault.
+- Check the instance log under `instances/<id>/logs` for cleanup failures. It stores lifecycle metadata only. OCI recovery recognizes W2 task mounts inside that workspace. Verify native keyrings, engines and process teardown on each target OS before deployment.

@@ -1,7 +1,7 @@
 /** Native fixed-template export of local zonal statistics. @module */
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-sandbox-policy'
-import type {} from '@deepseek-ai/dsh-subprocess'
+
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import z from '@deepseek-ai/schemastery'
 import { fileURLToPath } from 'node:url'
@@ -9,7 +9,7 @@ import { LayoutRunner } from './runner.ts'
 import { failure, layoutOutput, layoutParameters, layoutTool } from './schema.ts'
 
 export const name = 'dsh-gis-map-layout'
-export const inject = ['tools', 'subprocess', 'sandboxPolicy']
+export const inject = ['tools', 'sandboxPolicy']
 
 /** Required local runtime, authorized roots, and resource ceilings. */
 export interface Config {

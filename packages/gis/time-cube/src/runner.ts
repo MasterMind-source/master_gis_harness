@@ -1,5 +1,6 @@
+import { SandboxError, pinnedPath, usesOci, runStaged, publishArtifacts } from '@deepseek-ai/dsh-gis-sandbox-runner'
 import type { Context } from '@deepseek-ai/cordis'
-import { LocalSubprocessRuntime } from '@deepseek-ai/dsh-subprocess-local'
+
 import type { ToolRunContext } from '@deepseek-ai/dsh-tools'
 import { createHash,randomUUID } from 'node:crypto'
 import { constants,type BigIntStats } from 'node:fs'
@@ -67,7 +68,7 @@ async function readPinned(path:string,cap:number,signal:AbortSignal,identity?:Bi
   signal.throwIfAborted()
   const handle=await open(path,constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_NONBLOCK)
   try {
-    if (await realpath(`/proc/self/fd/${handle.fd}`)!==path) fail('UNAUTHORIZED_DATASET')
+    if (await pinnedPath(handle, path)!==path) fail('UNAUTHORIZED_DATASET')
     const before=await handle.stat({ bigint:true })
     if (!before.isFile() || before.size<1n) fail('INVALID_SCHEMA')
     if (identity && !sameFile(identity,before)) fail('INPUT_CHANGED')
@@ -109,10 +110,10 @@ export class CubeRunner {
 
   /** @param ctx - actual native Host services. @param config - approved asset set, backend and budgets. */
   constructor(private readonly ctx:Context,private readonly config:Config) {
-    const { workspaceRoot,backendRoot,python,bubblewrap }=config
-    if (process.platform!=='linux' || process.arch!=='x64' || !(ctx.subprocess instanceof LocalSubprocessRuntime)) fail('BACKEND_UNAVAILABLE')
+    const { workspaceRoot, backendRoot, python }=config
+
     if (![workspaceRoot,backendRoot].every(path=>isAbsolute(path) && path!=='/' && resolve(path)===path)
-      || inside(workspaceRoot,backendRoot) || ![python,bubblewrap].every(path=>path.startsWith('/usr/bin/') && resolve(path)===path)
+      || inside(workspaceRoot,backendRoot) || ![python].every(path=>path.startsWith('/usr/bin/') && resolve(path)===path)
       || config.assets.length<1 || config.assets.length>1000 || config.masks.length<1 || config.masks.length>1000) fail('INVALID_SCHEMA')
     for (const mask of config.masks) {
       validFile(mask.id,mask.path)
@@ -130,10 +131,10 @@ export class CubeRunner {
 
   /** Verify the pinned environment before making the tool visible. */
   async preflight():Promise<void> {
-    for (const path of [this.config.workspaceRoot,this.config.backendRoot]) {
+    for (const path of usesOci() ? [this.config.workspaceRoot] : [this.config.workspaceRoot,this.config.backendRoot]) {
       if (await realpath(path)!==path || !(await stat(path)).isDirectory()) fail('BACKEND_UNAVAILABLE')
     }
-    await Promise.all([this.config.python,this.config.bubblewrap,'/usr/bin/mv'].map(path=>this.ctx.subprocess.resolveExecutable(path)))
+
     this.lockHash=digest(await readFile(join(app,lockName)))
     const stage=await mkdtemp(join(tmpdir(),'gis-time-cube-'))
     try {
@@ -259,6 +260,10 @@ export class CubeRunner {
         qc:{ status:'PASS' as const,readback:true },scientific_status:'UNVERIFIED' as const,limitations:[...limitations],
       }
     } catch(error) {
+      if (SandboxError.requiresInspection(error)) {
+        this.unknownExit = true
+        throw error
+      }
       if (this.unknownExit) fail('RESULT_STATE_UNKNOWN')
       if (signal.aborted) fail(exec.signal.aborted || this.lifetime.signal.aborted?'CANCELLED':'TIMEOUT')
       if (error instanceof Error && 'code' in error && typeof error.code==='string' && Object.hasOwn(messages,error.code)) throw error
@@ -287,75 +292,15 @@ export class CubeRunner {
 
   private async publish(parent:string,approved:BigIntStats,output:string,data:ReadonlyMap<string,Buffer>,signal:AbortSignal,
     verify:()=>Promise<void>) {
-    const root=await open(parent,constants.O_RDONLY|constants.O_DIRECTORY|constants.O_NOFOLLOW)
-    const held=`/proc/${process.pid}/fd/${root.fd}`
-    let staged:string|undefined
-    try {
-      const opened=await root.stat({ bigint:true })
-      if (opened.dev!==approved.dev || opened.ino!==approved.ino || await realpath(held)!==parent) fail('UNAUTHORIZED_DATASET')
-      staged=await mkdtemp(join(held,'.gis-time-cube-'))
-      for (const [name,bytes] of data) await writeFile(join(staged,name),bytes,{ flag:'wx',mode:0o600,signal })
-      const target=join(held,output)
-      const directory=await lstat(staged,{ bigint:true })
-      if (!directory.isDirectory() || await realpath(held)!==parent) fail('UNAUTHORIZED_DATASET')
-      if (await maybeStat(target)) fail('OUTPUT_EXISTS')
-      await verify()
-      if (await realpath(held)!==parent) fail('UNAUTHORIZED_DATASET')
-      signal.throwIfAborted()
-      // Settle the atomic rename before honoring any further cancellation.
-      const done=await this.runLocal(['/usr/bin/mv','--no-copy','--update=none-fail','-T','--',staged,target],
-        parent,AbortSignal.timeout(this.config.timeoutMs)).catch(()=>{
-        this.unknownExit=true
-        fail('RESULT_STATE_UNKNOWN')
-      })
-      const placed=await maybeStat(target).catch(()=>{
-        this.unknownExit=true
-        fail('RESULT_STATE_UNKNOWN')
-      })
-      if (done.exitCode===0 && placed?.isDirectory() && placed.dev===directory.dev && placed.ino===directory.ino
-        && await realpath(held).catch(()=>undefined)===parent) return
-      if (done.exitCode!==0 && placed && (placed.dev!==directory.dev || placed.ino!==directory.ino)) fail('OUTPUT_EXISTS')
-      this.unknownExit=true
-      fail('RESULT_STATE_UNKNOWN')
-    } finally {
-      if (staged && !this.unknownExit) await rm(staged,{ recursive:true,force:true }).catch((error: unknown)=>{
-        this.ctx.logger.warn('time cube could not remove workspace staging',error)
-      })
-      await root.close().catch((error: unknown)=>{ this.ctx.logger.warn('time cube could not close its workspace descriptor',error) })
-    }
+    await publishArtifacts(parent, output, Object.fromEntries(data), signal, verify, approved)
   }
 
   private async worker(stage:string,signal:AbortSignal,probe:boolean):Promise<unknown> {
-    const argv=[this.config.bubblewrap,'--unshare-all','--die-with-parent','--new-session','--cap-drop','ALL',
-      '--ro-bind','/usr','/usr','--symlink','usr/lib','/lib','--symlink','usr/lib64','/lib64',
-      '--dev','/dev','--proc','/proc','--tmpfs','/tmp','--dir','/app',
-      '--ro-bind',join(app,'backend.py'),'/app/backend.py','--ro-bind',join(app,'backend-profile.json'),'/app/backend-profile.json',
-      '--ro-bind',join(app,lockName),'/app/'+lockName,'--ro-bind',this.config.backendRoot,'/deps',
-      '--ro-bind',stage,'/job',...(probe?[]:['--bind',join(stage,'out'),'/job/out']),
-      '--chdir','/job','--clearenv','--setenv','HOME','/tmp','--setenv','XDG_CACHE_HOME','/tmp',
-      '--setenv','PROJ_NETWORK','OFF','--setenv','GDAL_PAM_ENABLED','NO','--setenv','GDAL_DRIVER_PATH','disable',
-      '--setenv','GDAL_DISABLE_READDIR_ON_OPEN','EMPTY_DIR','--setenv','OPENBLAS_NUM_THREADS','1','--setenv','OMP_NUM_THREADS','1',
-      this.config.python,'-I','-S','-B','/app/backend.py',...(probe?['--probe']:[])]
-    const { exitCode,stdout }=await this.runLocal(argv,stage,signal)
+    const stdout = await runStaged({ deployment: { kind: 'deps', venv: 'time-cube', root: this.config.backendRoot },
+      worker: join(app, 'backend.py'), root: stage,
+      output: join(stage, 'out'), probe, stdoutBytes: 32_768, cwd: 'scratch' }, signal)
     signal.throwIfAborted()
-    if (exitCode!==0) fail('BACKEND_UNAVAILABLE')
     return JSON.parse(stdout)
   }
 
-  private async runLocal(argv:string[],cwd:string,signal:AbortSignal) {
-    const handle=this.ctx.subprocess.spawn({ argv,cwd,signal,graceMs:100,env:{},
-      stdio:{ stdin:'ignore',stdout:{ maxBytes:32_768 },stderr:{ maxBytes:8192 } } })
-    const [done,exit]=await Promise.allSettled([handle.done,handle.waitForExit()])
-    if (exit.status!=='fulfilled' || !exit.value) {
-      handle.terminate()
-      this.unknownExit=true
-      fail('RESULT_STATE_UNKNOWN')
-    }
-    const stream=handle.collected.stdout?.readFrom(0)
-    if (done.status!=='fulfilled' || !stream || stream.lossy) {
-      signal.throwIfAborted()
-      fail('BACKEND_UNAVAILABLE')
-    }
-    return { exitCode:done.value.exitCode,stdout:stream.text }
-  }
 }

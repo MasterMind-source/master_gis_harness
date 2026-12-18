@@ -27,12 +27,12 @@
     "README.zh.md"
   ],
   "dependencies": {
+    "@deepseek-ai/dsh-gis-sandbox-runner": "workspace:*",
     "zod": "4.4.3"
   },
   "peerDependencies": {
     "@deepseek-ai/dsh-session": "workspace:*",
-    "@deepseek-ai/dsh-session-persistence": "workspace:*",
-    "@deepseek-ai/dsh-subprocess": "workspace:*"
+    "@deepseek-ai/dsh-session-persistence": "workspace:*"
   },
   "engines": {
     "node": ">=24.9",
@@ -58,5 +58,8 @@
     "artifactKinds": [],
     "runtimeLayer": "remote",
     "permissions": {}
+  },
+  "devDependencies": {
+    "@deepseek-ai/dsh-subprocess-local": "workspace:*"
   }
 }

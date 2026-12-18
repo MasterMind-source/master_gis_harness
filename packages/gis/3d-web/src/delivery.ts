@@ -44,7 +44,7 @@ export class ViewerDelivery {
       try {
         const before = await file.stat({ bigint: true })
         if (!before.isFile() || before.nlink !== 1n || before.size > profile.limits.maxViewerBytes
-          || !unchanged(grant.identity, before) || await realpath('/proc/self/fd/' + String(file.fd)) !== path) {
+          || !unchanged(grant.identity, before) || await realpath(path) !== path) {
           return { ok: false, code: 'INPUT_CHANGED' }
         }
         const bytes = Buffer.alloc(Number(before.size))

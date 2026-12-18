@@ -1,13 +1,13 @@
 /** Native reference-grid preparation and GDAL warp and polygon clipping. @module */
 import type { Context } from '@deepseek-ai/cordis'
-import type {} from '@deepseek-ai/dsh-subprocess'
+
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import z from '@deepseek-ai/schemastery'
 import { fileURLToPath } from 'node:url'
 import { GridRunner } from './runner.ts'
 import { clipOutput, clipParameters, pairParameters, warpParameters, outputSpec } from './schema.ts'
 export const name = 'dsh-gis-raster-grid'
-export const inject = ['subprocess', 'tools']
+export const inject = ['tools']
 /** Explicit host runtime, authorization, budgets and comparison tolerance. */
 export interface Config {
   /** Absolute path to the GDAL interpreter. */
@@ -37,7 +37,7 @@ export const Config: z<Config> = z.object({
   maxTempBytes: z.number().required(), memoryBytes: z.number().required(), warpMemoryBytes: z.number().required(),
   timeoutMs: z.number().required(), gridTolerancePixels: z.number().required(),
 })
-/** @param ctx - native tools and local subprocess provider. @param config - explicit deployment settings. */
+/** @param ctx - Native DSH services required by the adapter. @param config - explicit deployment settings. */
 export function apply(ctx: Context, config: Config): void {
   const runner = new GridRunner(ctx, config, fileURLToPath(new URL('./backend.py', import.meta.url)), fileURLToPath(import.meta.resolve('@deepseek-ai/dsh-raster-runtime/runtime.py')))
   ctx.effect(() => () => runner.dispose())

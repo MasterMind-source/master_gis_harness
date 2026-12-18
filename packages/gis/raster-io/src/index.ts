@@ -1,13 +1,13 @@
 /** Native bounded read-only raster inspection through managed system GDAL. @module */
 import type { Context } from '@deepseek-ai/cordis'
-import type {} from '@deepseek-ai/dsh-subprocess'
+
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import z from '@deepseek-ai/schemastery'
 import { fileURLToPath } from 'node:url'
 import { Inspector } from './runner.ts'
 import { parameters, outputSpec } from './schema.ts'
 export const name = 'dsh-gis-raster-io'
-export const inject = ['subprocess', 'tools']
+export const inject = ['tools']
 /** Host-owned interpreter, roots and finite budgets. */
 export interface Config {
   /** Python executable for the configured worker. */
@@ -28,7 +28,7 @@ export const Config: z<Config> = z.object({
   maxFileBytes: z.number().required(), maxCells: z.number().required(),
   memoryBytes: z.number().required(), timeoutMs: z.number().required(),
 })
-/** @param ctx - native tools and local subprocess services. @param config - explicit host authorization and budgets. */
+/** @param ctx - Native DSH services required by the adapter. @param config - explicit host authorization and budgets. */
 export function apply(ctx: Context, config: Config): void {
   const inspector = new Inspector(ctx, config, fileURLToPath(new URL('./backend.py', import.meta.url)), fileURLToPath(import.meta.resolve('@deepseek-ai/dsh-raster-runtime/runtime.py')))
   ctx.effect(() => {

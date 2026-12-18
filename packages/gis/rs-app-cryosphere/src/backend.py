@@ -12,7 +12,7 @@ import sys
 import zlib
 
 
-PROFILE = json.loads(Path('/backend-profile.json').read_text())
+PROFILE = json.loads(Path('/app/backend-profile.json').read_text())
 LIMITS = PROFILE['limits']
 GRID = PROFILE['grid']
 CODES = {0: 'OUTSIDE_COVERAGE', 1: 'OPEN_WATER', 2: 'SNOW_FREE_LAND', 3: 'SEA_OR_LAKE_ICE', 4: 'SNOW_COVERED_LAND'}

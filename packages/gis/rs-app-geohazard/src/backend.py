@@ -10,7 +10,7 @@ import resource
 import sys
 
 
-PROFILE = json.loads(Path('/backend-profile.json').read_text())
+PROFILE = json.loads(Path('/app/backend-profile.json').read_text())
 LIMITS = PROFILE['limits']
 SOURCE = PROFILE['source']
 EVENT_DATE = re.compile(r'(\d{2})/(\d{2})/(\d{4}) (?:0[1-9]|1[0-2]):[0-5]\d:[0-5]\d [AP]M', re.ASCII)
@@ -82,7 +82,7 @@ def read_catalog(source, bounds):
         raise Rejected('INPUT_FORMAT')
     records.sort(key=lambda entry: entry['id'])
 
-    with Path('/result/records.json').open('x', encoding='utf-8') as output:
+    with Path('/output/records.json').open('x', encoding='utf-8') as output:
         json.dump(dict(sourceRows=len(ids), rows=records), output, separators=(',', ':'), allow_nan=False)
     return dict(status='ok', matched=len(records))
 

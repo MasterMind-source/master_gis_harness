@@ -1,7 +1,7 @@
 {
   "name": "@deepseek-ai/dsh-gis-rs-app-geology",
   "version": "0.1.0",
-  "description": "Measure the 2.2 \u00b5m Al\u2013OH absorption feature of an approved USGS reference spectrum",
+  "description": "Measure the 2.2 µm Al–OH absorption feature of an approved USGS reference spectrum",
   "type": "module",
   "main": "lib/index.js",
   "types": "lib/types/index.d.ts",
@@ -27,23 +27,22 @@
     "lib/backend-profile.json"
   ],
   "dependencies": {
+    "@deepseek-ai/dsh-gis-sandbox-runner": "workspace:*",
     "@deepseek-ai/schemastery": "workspace:~",
-    "@deepseek-ai/dsh-subprocess-local": "workspace:*",
     "zod": "4.4.3"
   },
   "peerDependencies": {
     "@deepseek-ai/cordis": "workspace:~",
     "@deepseek-ai/dsh-session": "workspace:*",
-    "@deepseek-ai/dsh-subprocess": "workspace:*",
     "@deepseek-ai/dsh-tools": "workspace:*",
     "@deepseek-ai/dsh-sandbox-policy": "workspace:*"
   },
   "devDependencies": {
     "@deepseek-ai/cordis": "workspace:~",
+    "@deepseek-ai/dsh-sandbox-policy": "workspace:*",
     "@deepseek-ai/dsh-session": "workspace:*",
-    "@deepseek-ai/dsh-subprocess": "workspace:*",
-    "@deepseek-ai/dsh-tools": "workspace:*",
-    "@deepseek-ai/dsh-sandbox-policy": "workspace:*"
+    "@deepseek-ai/dsh-subprocess-local": "workspace:*",
+    "@deepseek-ai/dsh-tools": "workspace:*"
   },
   "engines": {
     "node": ">=24.9",

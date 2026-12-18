@@ -26,7 +26,7 @@ This optional Host plugin exposes `gis_ext_saga_gis.run` for SAGA Simple Filter,
 
 ## Configure the runtime
 
-Set `backendRoot` to a canonical operator-managed directory outside the Session workspace. Supply the SHA-256 values in `backendHashes` for `binary` at `bin/saga_cmd`, `api` at `lib/libsaga_api.so.9` and `module` at `tools/libgrid_filter.so` under that directory. All three must be regular files. The host checks the version, the installed module's command usage and the GeoTIFF and SAGA drivers before registration. The standalone runtime comes from the platform deployment and the plugin archive carries the adapter.
+Set `backendRoot` to a canonical operator-managed directory outside the Session workspace. Supply the SHA-256 values in `backendHashes` for `binary` at `bin/saga_cmd`, `api` at `lib/libsaga_api.so.9` and `module` at `tools/libgrid_filter.so` under that directory. All three must be regular files. The host checks the version, the installed module's command usage and the GeoTIFF and SAGA drivers before registration. The standalone runtime comes from the platform deployment and the plugin archive carries the adapter. In `L1_OCI`, `gis-oci-saga:v7` runs the three files through a private loader after verifying the same hashes in the image.
 
 Set `workspaceRoot` to the writable Session workspace and create its real `runs` directory. Register each approved input in `datasets` with its Session-relative `path`, SHA-256 and `source` attribution.
 

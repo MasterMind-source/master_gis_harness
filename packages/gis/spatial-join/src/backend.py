@@ -90,7 +90,7 @@ class Work:
         require(r.get('mode') in ('relation_join', 'relation_count', 'relation_aggregate'), 'SCHEMA', 'Select a relation mode')
         require(r.get('predicate') in ('intersects','within','contains','touches','overlaps','crosses','equals'), 'SCHEMA', 'Select a supported directed predicate')
         keys = set(r)
-        common = {'a','b','mode','predicate','output','limits','action','budgets','maxFields','identityChannel','maxFileBytes'}
+        common = {'a', 'b', 'mode', 'predicate', 'output', 'limits', 'action', 'budgets', 'maxFields', 'maxFileBytes'}
         mode_keys = {'relation_join': {'join_type','b_fields','b_prefix'}, 'relation_count': set(), 'relation_aggregate': {'group_by','aggregates'}}[r['mode']]
         require(not keys-common-mode_keys, 'SCHEMA', 'Arguments do not apply to selected mode')
         if r['mode'] == 'relation_join':
@@ -312,8 +312,8 @@ class Work:
             soft,hard=resource.getrlimit(resource.RLIMIT_FSIZE)
             resource.setrlimit(resource.RLIMIT_FSIZE,(min(self.budgets['max_bytes'],soft) if soft!=-1 else self.budgets['max_bytes'],hard))
             ds=ogr.GetDriverByName('GPKG').CreateDataSource(self.r['output'])
-            st=os.stat(self.r['output'])
-            Path(self.r['identityChannel']).write_text(json.dumps({'dev':st.st_dev,'ino':st.st_ino}))
+
+
             ds.ExecuteSQL('PRAGMA journal_mode=OFF')
             layer=ds.CreateLayer('relations',srs=None if 'group_by' in self.r else a['srs'],geom_type=ogr.wkbNone if 'group_by' in self.r else a['type'],options=['SPATIAL_INDEX=NO'])
             for d in fields:require(layer.CreateField(d)==0,'WRITE','Cannot create exact output field')

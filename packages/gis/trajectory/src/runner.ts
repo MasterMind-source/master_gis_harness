@@ -1,5 +1,6 @@
+import { SandboxError, pinnedPath, runStaged, publishArtifacts } from '@deepseek-ai/dsh-gis-sandbox-runner'
 import type { Context } from '@deepseek-ai/cordis'
-import { LocalSubprocessRuntime } from '@deepseek-ai/dsh-subprocess-local'
+
 import type { ToolRunContext } from '@deepseek-ai/dsh-tools'
 import { createHash, randomUUID } from 'node:crypto'
 import { constants, type BigIntStats } from 'node:fs'
@@ -57,7 +58,7 @@ async function readPinned(path:string,cap:number,signal:AbortSignal,source?:BigI
   signal.throwIfAborted()
   const held=await open(path,constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_NONBLOCK)
   try {
-    if (await realpath(`/proc/self/fd/${held.fd}`)!==path) fail('UNAUTHORIZED_DATASET')
+    if (await pinnedPath(held, path)!==path) fail('UNAUTHORIZED_DATASET')
     const before=await held.stat({ bigint:true })
     if (!before.isFile() || before.size<1n) fail('INVALID_SCHEMA')
     if (before.size>cap) fail('BUDGET_EXCEEDED')
@@ -105,10 +106,10 @@ export class TrajectoryRunner {
 
   /** @param ctx - real native Host services. @param config - approved registrations and finite budgets. */
   constructor(private readonly ctx:Context,private readonly config:Config) {
-    const { workspaceRoot,python,bubblewrap,gdalVersion }=config
-    if (process.platform!=='linux' || !(ctx.subprocess instanceof LocalSubprocessRuntime)) fail('BACKEND_UNAVAILABLE')
+    const { workspaceRoot, python, gdalVersion }=config
+
     if (!isAbsolute(workspaceRoot) || workspaceRoot==='/' || resolve(workspaceRoot)!==workspaceRoot
-      || ![python,bubblewrap].every(path=>path.startsWith('/usr/bin/') && resolve(path)===path)
+      || ![python].every(path=>path.startsWith('/usr/bin/') && resolve(path)===path)
       || !/^\d+\.\d+\.\d+$/u.test(gdalVersion)) fail('INVALID_SCHEMA')
     if (config.datasets.length<1 || config.datasets.length>64) fail('INVALID_SCHEMA')
     for (const asset of config.datasets) {
@@ -122,7 +123,7 @@ export class TrajectoryRunner {
   async preflight():Promise<void> {
     if (await realpath(this.config.workspaceRoot)!==this.config.workspaceRoot
       || !(await stat(this.config.workspaceRoot)).isDirectory() || !(await stat(backend)).isFile()) fail('BACKEND_UNAVAILABLE')
-    await Promise.all([this.config.python,this.config.bubblewrap,'/usr/bin/mv'].map(path=>this.ctx.subprocess.resolveExecutable(path)))
+
   }
 
   /**
@@ -205,6 +206,10 @@ export class TrajectoryRunner {
         limitations:['Positions and sampling support come from the source. Gaps and single-point segments are retained.'],
       }
     } catch(error) {
+      if (SandboxError.requiresInspection(error)) {
+        this.unknownExit = true
+        throw error
+      }
       if (this.unknownExit) fail('RESULT_STATE_UNKNOWN')
       if (signal.aborted) fail(exec.signal.aborted || this.lifetime.signal.aborted ? 'CANCELLED':'TIMEOUT')
       if (error instanceof Error && 'code' in error && typeof error.code==='string' && Object.hasOwn(messages,error.code)) throw error
@@ -222,17 +227,9 @@ export class TrajectoryRunner {
   }
 
   private async runGdal(runtime:string,signal:AbortSignal) {
-    const argv=[this.config.bubblewrap,'--unshare-all','--die-with-parent','--new-session','--cap-drop','ALL',
-      '--ro-bind','/usr','/usr','--symlink','usr/lib','/lib','--symlink','usr/lib64','/lib64',
-      '--proc','/proc','--dev','/dev','--tmpfs','/tmp','--dir','/app','--ro-bind',backend,'/app/backend.py',
-      '--ro-bind',runtime,'/job','--bind',join(runtime,'out'),'/job/out','--chdir','/job','--clearenv',
-      '--setenv','GDAL_DRIVER_PATH','disable','--setenv','GDAL_PAM_ENABLED','NO','--setenv','PROJ_NETWORK','OFF',
-      '--setenv','OGR_CURRENT_DATE','2000-01-01T00:00:00.000Z',
-      '--setenv','OPENBLAS_NUM_THREADS','1','--setenv','GDAL_NUM_THREADS','1',
-      this.config.python,'-I','-B','/app/backend.py']
-    const { exitCode,stdout }=await this.runLocal(argv,runtime,signal)
+    const stdout = await runStaged({ worker: backend, root: runtime,
+      output: join(runtime, 'out'), probe: false, stdoutBytes: 16_384, cwd: 'scratch' }, signal)
     signal.throwIfAborted()
-    if (exitCode!==0) fail('BACKEND_UNAVAILABLE')
     const parsed=workerReply.safeParse(JSON.parse(stdout))
     if (!parsed.success) fail('QC_FAILED')
     return parsed.data
@@ -255,58 +252,7 @@ export class TrajectoryRunner {
 
   private async publish(workspace:string,output:string,data:ReadonlyMap<string,Buffer>,signal:AbortSignal,
     checkPermission:()=>Promise<void>) {
-    const root=await open(workspace,constants.O_RDONLY|constants.O_DIRECTORY|constants.O_NOFOLLOW)
-    const held=`/proc/${process.pid}/fd/${root.fd}`
-    let staged:string|undefined
-    try {
-      if (await realpath(held)!==workspace) fail('UNAUTHORIZED_DATASET')
-      staged=await mkdtemp(join(held,'.gis-trajectory-'))
-      for (const [name,bytes] of data) await writeFile(join(staged,name),bytes,{ flag:'wx',mode:0o600,signal })
-      const directory=await lstat(staged,{ bigint:true })
-      if (!directory.isDirectory() || await realpath(held)!==workspace) fail('UNAUTHORIZED_DATASET')
-      const resultPath=join(held,output)
-      if (await maybeStat(resultPath)) fail('OUTPUT_EXISTS')
-      await checkPermission()
-      signal.throwIfAborted()
-      // After starting the atomic rename, settle its outcome before honoring further cancellation.
-      const state=await this.runLocal(['/usr/bin/mv','--no-copy','--update=none-fail','-T','--',staged,resultPath],
-        workspace,AbortSignal.timeout(this.config.timeoutMs)).catch(()=>{
-        this.unknownExit=true
-        fail('RESULT_STATE_UNKNOWN')
-      })
-      const result=await maybeStat(resultPath).catch(()=>{
-        this.unknownExit=true
-        fail('RESULT_STATE_UNKNOWN')
-      })
-      if (state.exitCode===0 && result?.isDirectory() && result.dev===directory.dev && result.ino===directory.ino
-        && await realpath(held).catch(()=>undefined)===workspace) return
-      if (state.exitCode!==0 && result && (result.dev!==directory.dev || result.ino!==directory.ino)) fail('OUTPUT_EXISTS')
-      this.unknownExit=true
-      fail('RESULT_STATE_UNKNOWN')
-    } finally {
-      if (staged && !this.unknownExit) await rm(staged,{ recursive:true,force:true }).catch((error: unknown)=>{
-        this.ctx.logger.warn('trajectory.prepare could not remove its workspace staging directory',error)
-      })
-      await root.close().catch((error: unknown)=>{
-        this.ctx.logger.warn('trajectory.prepare could not close its workspace descriptor',error)
-      })
-    }
+    await publishArtifacts(workspace, output, Object.fromEntries(data), signal, checkPermission)
   }
 
-  private async runLocal(argv:string[],cwd:string,signal:AbortSignal) {
-    const child=this.ctx.subprocess.spawn({ argv,cwd,signal,graceMs:100,env:{},
-      stdio:{ stdin:'ignore',stdout:{ maxBytes:16_384 },stderr:{ maxBytes:4096 } } })
-    const [done,exit]=await Promise.allSettled([child.done,child.waitForExit()])
-    if (exit.status!=='fulfilled' || !exit.value) {
-      child.terminate()
-      this.unknownExit=true
-      fail('RESULT_STATE_UNKNOWN')
-    }
-    const stdout=child.collected.stdout?.readFrom(0)
-    if (done.status!=='fulfilled' || !stdout || stdout.lossy) {
-      signal.throwIfAborted()
-      fail('BACKEND_UNAVAILABLE')
-    }
-    return { exitCode:done.value.exitCode,stdout:stdout.text }
-  }
 }

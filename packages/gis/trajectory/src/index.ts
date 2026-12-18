@@ -1,6 +1,6 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-session'
-import type {} from '@deepseek-ai/dsh-subprocess'
+
 import type {} from '@deepseek-ai/dsh-sandbox-policy'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import z from '@deepseek-ai/schemastery'
@@ -37,8 +37,8 @@ export interface Config {
   gdalVersion:string
   /** Python executable for the configured worker. */
   python:string
-  /** Bubblewrap executable used for process isolation. */
-  bubblewrap:string
+  /** Legacy configuration field. The shared runner selects isolation. */
+  bubblewrap?:string
   /** Maximum source bytes allowed by the deployment. */
   maxSourceBytes:number
   /** Maximum output bytes allowed by the deployment. */
@@ -54,12 +54,12 @@ export interface Config {
 }
 
 export const name='gis-trajectory'
-export const inject=['sessions','tools','subprocess','sandboxPolicy']
+export const inject=['sessions', 'tools', 'sandboxPolicy']
 export const Config:z<Config>=z.object({
   workspaceRoot:z.string().required(),
   gdalVersion:z.string().required(),
   python:z.string().default('/usr/bin/python3'),
-  bubblewrap:z.string().default('/usr/bin/bwrap'),
+  bubblewrap:z.string(),
   datasets:z.array(z.object({
     id:z.string().required(),path:z.string().required(),layer:z.string().required(),
     row_id:z.string().required(),object_id:z.string().required(),observed_at:z.string().required(),
@@ -73,7 +73,7 @@ export const Config:z<Config>=z.object({
   timeoutMs:z.number().step(1).min(1).max(180_000).default(30_000),
 })
 
-/** @param ctx - native Session, Tool, sandbox policy and local subprocess services. @param config - trusted deployment registration. */
+/** @param ctx - Native DSH services required by the adapter. @param config - trusted deployment registration. */
 export async function apply(ctx:Context,config:Config):Promise<void> {
   const runner=new TrajectoryRunner(ctx,config)
   await runner.preflight()

@@ -7,6 +7,7 @@ from pathlib import Path
 import queue
 import shutil
 import subprocess
+import stat
 import sys
 import threading
 import uuid
@@ -22,12 +23,47 @@ ENV = dict(PATH='/usr/bin:/bin', LANG='C.UTF-8', LC_ALL='C.UTF-8', HOME='/tmp', 
            OMP_NUM_THREADS='1', OPENBLAS_NUM_THREADS='1')
 
 
+OCI_IMAGES = {'gis-oci-cpu': 'gis-oci-cpu:v7', 'gis-oci-saga': 'gis-oci-saga:v7', 'gis-oci-gpu': 'gis-oci-gpu'}
+
+
+def worker_python(config):
+    """Only a trusted CPU deployment can select an image-owned interpreter."""
+    deployment = config.get('deployment', {})
+    venv = deployment.get('venv')
+    if config['mode'] != 'L1_OCI' or venv is None:
+        return config['python']
+    require(config['image'] == 'gis-oci-cpu' and
+            ((venv in ('time-cube', 'stat-pattern') and deployment['kind'] == 'deps') or
+             (venv == 'stat-regression' and deployment['kind'] == 'runtime')), 'CONFIG')
+    return f'/opt/venvs/{venv}/bin/python3'
+
+
+def peer_volume(engine, socket, port, uid):
+    """Only the database role's engine-local anonymous volume may supply a peer socket."""
+    match = re.fullmatch(r'container:([0-9a-f]{64})/\.s\.PGSQL\.' + str(port), socket)
+    require(match and 1 <= port <= 65535, 'CONFIG')
+    provider, = json.loads(control(engine, 'container', 'inspect', match[1]))
+    role = provider['Config']
+    admin = role['User'].split(':')[0]
+    require(provider['Id'] == match[1] and provider['State']['Running'] is True and
+            role['Image'] in ('gis-oci-cpu', 'gis-oci-cpu:latest', OCI_IMAGES['gis-oci-cpu']) and
+            admin.isdecimal() and int(admin) > 0 and int(uid) > 0 and int(admin) != int(uid), 'CONFIG')
+    sockets = [m for m in provider['Mounts'] if m['Destination'] == '/pg']
+    require(len(sockets) == 1 and sockets[0]['Type'] == 'volume' and sockets[0]['RW'] is True, 'CONFIG')
+    volume = sockets[0]['Name']
+    require(re.fullmatch('[0-9a-f]{64}', volume), 'CONFIG')
+    info, = json.loads(control(engine, 'volume', 'inspect', volume))
+    require(info['Name'] == volume and info['Driver'] == 'local' and not info.get('Options'), 'CONFIG')
+    return volume
+
+
 def command(config, folder, name, qc, args, digest):
     mounts = [(folder / 'app', '/app', True), (folder / 'input', '/input', True),
               (folder / 'output', '/output', qc)]
     python = '/usr/bin/python3'
     require(re.fullmatch(r'/usr/bin/python3(?:\.\d+)?', config['python']), 'CONFIG')
-    require(all(re.fullmatch(r'--[a-z][a-z0-9-]*', arg) and arg != '--privileged' for arg in args), 'CONFIG')
+    require(all(re.fullmatch(r'--[a-z][a-z0-9-]*|[0-9]{1,10}|plan|verify', arg) and arg != '--privileged' for arg in args), 'CONFIG')
+    peer = config.get('postgis')
     worker = ['-I', '-B', '/app/consumer.py', digest, *args]
     if config['mode'] == 'L1_BWRAP':
         require(sys.platform == 'linux', 'BACKEND_UNAVAILABLE')
@@ -36,13 +72,35 @@ def command(config, folder, name, qc, args, digest):
                 '--symlink', 'usr/bin', '/bin', '--symlink', 'usr/sbin', '/sbin', '--symlink', 'usr/lib', '/lib', '--symlink', 'usr/lib64', '/lib64',
                 '--ro-bind-try', '/etc/ld.so.cache', '/etc/ld.so.cache', '--ro-bind-try', '/etc/fonts', '/etc/fonts',
                 '--dev', '/dev', '--proc', '/proc', '--size', '67108864', '--tmpfs', '/tmp', '--clearenv']
+        deployment = config.get('deployment')
+        if deployment:
+            kind = deployment['kind']
+            root = Path(deployment['root'])
+            require(root.is_absolute() and root.resolve(strict=True) == root and root != Path('/'), 'CONFIG')
+            if kind == 'whitebox':
+                require(root.is_file(), 'CONFIG')
+                mounts.extend([(root, '/wbt/bin/whitebox_tools', True),
+                               (folder / 'app/settings.json', '/wbt/bin/settings.json', True)])
+            elif kind in ('approved', 'saga'):
+                for relative in deployment['files']:
+                    path = root.joinpath(*parts(relative))
+                    require(path.resolve(strict=True) == path and path.is_file(), 'CONFIG')
+                    mounts.append((path, '/' + kind + '/' + relative, True))
+            else:
+                require(kind in ('deps', 'wheels', 'runtime', 'otb', 'code') and root.is_dir(), 'CONFIG')
+                mounts.append((root, '/' + kind, True))
+        if peer:
+            socket = Path(peer['socket'])
+            require(socket.is_absolute() and socket.resolve() == socket and stat.S_ISSOCK(socket.lstat().st_mode)
+                    and socket.name == '.s.PGSQL.' + str(peer['port']), 'CONFIG')
+            mounts.append((socket, '/pg/' + socket.name, True))
         for path, target, readonly in mounts:
             argv.extend(['--ro-bind' if readonly else '--bind', str(path), target])
         for key, value in ENV.items():
             argv.extend(['--setenv', key, value])
         return [*argv, '--remount-ro', '/', '--chdir', '/tmp', '--', python, *worker]
     require(config['mode'] == 'L1_OCI' and config['engine'] in ('docker', 'podman'), 'CONFIG')
-    require(config['image'] in ('gis-oci-cpu', 'gis-oci-saga', 'gis-oci-gpu'), 'CONFIG')
+    require(config['image'] in OCI_IMAGES, 'CONFIG')
     memory = config['memoryBytes']
     require(type(memory) is int and memory > 0, 'CONFIG')
     uid = f'{os.getuid()}:{os.getgid()}' if hasattr(os, 'getuid') else '1000:1000'
@@ -52,6 +110,10 @@ def command(config, folder, name, qc, args, digest):
             '--tmpfs=/tmp:rw,nosuid,nodev,noexec,size=67108864', '--entrypoint=' + python]
     if config['engine'] == 'podman':
         argv.append('--userns=keep-id')
+    if peer:
+        require(config['image'] == 'gis-oci-cpu', 'CONFIG')
+        volume = peer_volume(config['engine'], peer['socket'], peer['port'], uid.split(':')[0])
+        argv.append(f'--mount=type=volume,src={volume},dst=/pg,readonly,volume-nocopy')
     for path, target, readonly in mounts:
         require(not any(c in str(path) for c in ',"\r\n') and 'docker.sock' not in str(path))
         if sys.platform == 'linux':
@@ -61,7 +123,7 @@ def command(config, folder, name, qc, args, digest):
         else:
             argv.append(f'--mount=type=bind,src={path},dst={target}' + (',readonly' if readonly else ''))
     argv.extend(f'--env={key}={value}' for key, value in ENV.items())
-    return [*argv, config['image'], *worker]
+    return [*argv, OCI_IMAGES[config['image']], *worker]
 
 
 def control(engine, *args):
@@ -160,7 +222,7 @@ class Transaction:
         if self.dest:
             *parents, self.name = parts(self.dest['path'])
             files = self.dest['files']
-            require(files and (self.dest['directory'] or len(files) == 1)
+            require((files or config.get('workspace') and self.dest['directory']) and (self.dest['directory'] or len(files) == 1)
                     and len({leaf(name).casefold() for name in files}) == len(files), 'CONFIG')
         self.parent = Directory(stack, root.joinpath(*parents))
         if self.dest:
@@ -178,13 +240,22 @@ class Transaction:
         for path in (self.input, self.output, self.app):
             path.mkdir(mode=0o700)
         self.mounts = {path: path.lstat() for path in (self.input, self.output, self.app)}
-        self.snapshot = Snapshot(stack, root, self.input, config['inputs'], config['inputBytes'], self.reserve, check)
-        for name, source in [('backend.py', Path(config['worker'])), ('consumer.py', Path(__file__).with_name('consumer.py'))]:
+        self.snapshot = Snapshot(stack, Path(config.get('sourceRoot', root)), self.input, config['inputs'],
+                                 config['inputBytes'], self.reserve, check)
+        assets = [('backend.py', Path(config['worker'])), ('consumer.py', Path(__file__).with_name('consumer.py'))]
+        for resource in config.get('resources', []):
+            path = Path(resource)
+            require(path.suffix in ('.py', '.json', '.conf', '.lock') and path.is_absolute(), 'CONFIG')
+            aliases = {'backend.py': 'operation.py', 'backend-cgal60.json': 'backend-profile.json'}
+            assets.append((aliases.get(path.name, leaf(path.name)), path))
+        self.assets = {}
+        for name, source in assets:
+            require(name not in self.assets and name != 'manifest.json', 'CONFIG')
             require(source.is_file() and not source.is_symlink())
+            self.assets[name] = hashlib.sha256(source.read_bytes()).hexdigest()
             shutil.copyfile(source, self.app / name)
-        self.backend = hashlib.sha256(Path(config['worker']).read_bytes()).hexdigest()
         self.sealed = None
-        self.outputs = None
+        self.outputs = {} if config.get('artifactsOnly') else None
 
     def cleanup(self):
         try:
@@ -210,9 +281,10 @@ class Transaction:
             for name, digest in message['generated'].items():
                 require(name not in self.sealed)
                 self.sealed[leaf(name)] = digest
-            require(set(os.listdir(self.input)) == self.sealed.keys(), 'INPUT_CHANGED')
+            paths = [p for p in self.input.rglob('*') if not p.is_dir() or p.is_symlink()]
+            require({p.relative_to(self.input).as_posix() for p in paths} == self.sealed.keys(), 'INPUT_CHANGED')
             total = 0
-            for path in self.input.iterdir():
+            for path in paths:
                 info = path.lstat()
                 require(path.is_file() and not path.is_symlink() and info.st_size > 0)
                 total += info.st_size
@@ -221,8 +293,11 @@ class Transaction:
         if qc:
             manifest['/output'] = hashes(self.outputs)
         oci = cfg['mode'] == 'L1_OCI'
-        frozen = json.dumps(dict(files=manifest, reserve=self.reserve, oci=oci, backend=self.backend,
-            outputBytes=cfg['outputBytes'], python=cfg['python'])).encode()
+        require(not message.get('readback') or qc, 'INVALID_PHASE')
+        frozen = json.dumps(dict(files=manifest, reserve=self.reserve, oci=oci, assets=self.assets,
+            workspace=cfg.get('workspace'), cwd=cfg.get('cwd'), grassCrs=cfg.get('grassCrs'), readback=message.get('readback'),
+            checks=cfg.get('checks', {}), deployment=cfg.get('deployment', {}).get('kind'),
+            outputBytes=cfg['outputBytes'], python=worker_python(cfg))).encode()
         (self.app / 'manifest.json').write_bytes(frozen)
         name = self.folder.name[1:]
         argv = command(cfg, self.folder, name, qc, message['args'], hashlib.sha256(frozen).hexdigest())
@@ -333,7 +408,13 @@ def main():
             message = receive()
             if message['op'] == 'run':
                 reply(**job.run(message))
+            elif message['op'] == 'sourceHashes':
+                reply(**job.snapshot.source_hashes())
             elif message['op'] == 'validate':
+                if job.dest and not job.dest['files']:
+                    files = message['files']
+                    require(files and len({leaf(n).casefold() for n in files}) == len(files), 'OUTPUT_QC_FAILED')
+                    job.dest['files'] = files
                 job.validate(message['expected'])
                 reply(ready=True)
                 require(receive()['op'] == 'commit', 'INVALID_PHASE')
@@ -341,6 +422,7 @@ def main():
                 break
             else:
                 require(message['op'] == 'close' and not job.dest, 'INVALID_PHASE')
+                job.verify()
                 break
     reply(done=True)
 

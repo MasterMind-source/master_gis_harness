@@ -1,9 +1,10 @@
 /** Decode approved Landsat surface temperature and uncertainty windows. */
+import { SandboxError, pinnedPath, runStaged, publishArtifacts } from '@deepseek-ai/dsh-gis-sandbox-runner'
 import type { Context } from '@deepseek-ai/cordis'
 import schema from '@deepseek-ai/schemastery'
 import type {} from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-sandbox-policy'
-import { LocalSubprocessRuntime } from '@deepseek-ai/dsh-subprocess-local'
+
 import { defineTool, type ToolRunContext } from '@deepseek-ai/dsh-tools'
 import { createHash } from 'node:crypto'
 import { constants, type BigIntStats } from 'node:fs'
@@ -15,7 +16,7 @@ import { z } from 'zod'
 import profile from './backend-profile.json' with { type: 'json' }
 
 export const name = 'gis-rs-thermal'
-export const inject = ['tools', 'sessions', 'sandboxPolicy', 'subprocess']
+export const inject = ['tools', 'sessions', 'sandboxPolicy']
 const tool = 'raster.thermal.decode_surface_temperature'
 const recipe = profile.algorithm
 const app = dirname(fileURLToPath(import.meta.url))
@@ -142,7 +143,7 @@ async function snapshot(root: string, approved: { path: string; sha256: string }
   const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
     .catch(() => fail('PATH_DENIED'))
   try {
-    if (await real('/proc/self/fd/' + String(file.fd)) !== path || !sameInput(entry, await file.stat({ bigint: true }))) {
+    if (await pinnedPath(file, path) !== path || !sameInput(entry, await file.stat({ bigint: true }))) {
       return fail('INPUT_CHANGED')
     }
     const output = await open(destination, 'wx', 0o400)
@@ -179,40 +180,10 @@ class Runner {
 
   constructor(private readonly ctx: Context, private readonly config: Config) {}
 
-  private async local(argv: string[], cwd: string, signal: AbortSignal) {
-    signal.throwIfAborted()
-    const handle = this.ctx.subprocess.spawn({ argv, cwd, signal, graceMs: 100, env: {},
-      stdio: { stdin: 'ignore', stdout: { maxBytes: 8192 }, stderr: { maxBytes: 8192 } } })
-    const [done, exited] = await Promise.allSettled([handle.done, handle.waitForExit()])
-    if (exited.status !== 'fulfilled' || !exited.value) {
-      handle.terminate()
-      this.uncertain = true
-      return fail('OUTCOME_UNKNOWN')
-    }
-    signal.throwIfAborted()
-    const out = handle.collected.stdout?.readFrom(0)
-    if (done.status !== 'fulfilled' || !out || out.lossy) return fail('BACKEND_FAILED')
-    return { code: done.value.exitCode, text: out.text }
-  }
-
   private async worker(stage: string, signal: AbortSignal, probe = false) {
-    const reply = await this.local([
-      '/usr/bin/bwrap', '--unshare-all', '--unshare-user', '--disable-userns', '--die-with-parent', '--new-session', '--cap-drop', 'ALL',
-      '--ro-bind', '/usr', '/usr', '--symlink', 'usr/lib64', '/lib64', '--symlink', 'usr/lib', '/lib',
-      '--dev', '/dev', '--proc', '/proc', '--size', String(32_000_000), '--tmpfs', '/tmp',
-      '--ro-bind', join(stage, 'input'), '/input',
-      '--bind', join(stage, 'output'), '/output',
-      '--ro-bind', join(app, 'backend.py'), '/backend.py',
-      '--ro-bind', join(app, 'backend-profile.json'), '/backend-profile.json',
-      '--clearenv', '--setenv', 'HOME', '/tmp', '--setenv', 'LC_ALL', 'C.UTF-8',
-      '--setenv', 'PROJ_NETWORK', 'OFF', '--setenv', 'PROJ_DATA', '/usr/share/proj',
-      '--setenv', 'GDAL_PAM_ENABLED', 'NO', '--setenv', 'GDAL_DISABLE_READDIR_ON_OPEN', 'EMPTY_DIR',
-      '--setenv', 'GDAL_CONFIG_FILE', '/dev/null', '--setenv', 'GDAL_DRIVER_PATH', 'disable',
-      '--setenv', 'OMP_NUM_THREADS', '1', '--setenv', 'OPENBLAS_NUM_THREADS', '1',
-      '--chdir', '/tmp', '/usr/bin/python3', '-I', '-S', '-B', '/backend.py', ...(probe ? ['--probe'] : []),
-    ], stage, signal)
-    if (reply.code !== 0) return fail('BACKEND_FAILED')
-    const value: unknown = JSON.parse(reply.text)
+    const stdout = await runStaged({ worker: join(app, 'backend.py'), root: join(stage, 'input'),
+      output: join(stage, 'output'), probe, stdoutBytes: 8192 }, signal)
+    const value: unknown = JSON.parse(stdout)
     const validated = workerReply.safeParse(value)
     if (!validated.success) return fail('OUTPUT_QC_FAILED')
     if (validated.data.status === 'error') return fail(validated.data.code)
@@ -238,7 +209,7 @@ class Runner {
   async preflight() {
     if (await real(this.config.workspaceRoot) !== this.config.workspaceRoot
       || !(await stat(this.config.workspaceRoot))?.isDirectory()) return fail('PATH_DENIED')
-    await Promise.all(['/usr/bin/bwrap', '/usr/bin/mv'].map(path => this.ctx.subprocess.resolveExecutable(path)))
+
     const stage = await this.stage()
     try {
       const reply = await this.worker(stage, AbortSignal.timeout(limits.timeoutMs), true)
@@ -355,6 +326,10 @@ class Runner {
       if (signal.aborted) throw new ThermalError('OUTPUT_COMMITTED', summary.receiptRef)
       return summary
     } catch (error) {
+      if (SandboxError.requiresInspection(error)) {
+        this.uncertain = true
+        throw error
+      }
       if (error instanceof ThermalError) throw error
       if (signal.aborted) return fail(timeout.aborted && !exec.signal.aborted && !this.lifetime.signal.aborted ? 'TIMEOUT' : 'CANCELLED')
       return fail('OUTPUT_QC_FAILED')
@@ -386,54 +361,18 @@ class Runner {
 
   private async publish(parent: string, approved: BigIntStats, output: string,
     products: Record<string, Buffer>, signal: AbortSignal, verify: () => Promise<void>) {
-    const root = await open(parent, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW)
-      .catch(() => fail('PATH_DENIED'))
-    const held = '/proc/' + String(process.pid) + '/fd/' + String(root.fd)
-    let stage: string | undefined
-    try {
-      if (!sameIdentity(await root.stat({ bigint: true }), approved) || await real(held) !== parent) return fail('PATH_DENIED')
-      stage = await mkdtemp(join(held, '.gis-rs-thermal-'))
-      const staged = await stat(stage)
-      if (!staged) return fail('OUTPUT_QC_FAILED')
-      for (const [name, bytes] of Object.entries(products)) {
-        const file = join(stage, name)
-        await writeFile(file, bytes, { flag: 'wx', mode: 0o600, signal })
-        if (!(await readFile(file, { signal })).equals(bytes)) return fail('OUTPUT_QC_FAILED')
-      }
-      const target = join(held, output)
-      await verify()
-      if (await real(held) !== parent) return fail('PATH_DENIED')
-      if (await stat(target)) return fail('OUTPUT_CONFLICT')
-      signal.throwIfAborted()
-      // Once exclusive rename starts, wait for its result before settling cancellation.
-      try {
-        const result = await this.local(['/usr/bin/mv', '--no-copy', '--update=none-fail', '-T', '--', stage, target],
-          parent, AbortSignal.timeout(limits.timeoutMs))
-        const atTarget = await stat(target)
-        if (result.code === 0 && atTarget?.isDirectory() && sameIdentity(staged, atTarget) && await real(held) === parent) return
-        if (result.code !== 0 && atTarget && !sameIdentity(staged, atTarget)) return fail('OUTPUT_CONFLICT')
-      } catch (error) {
-        if (error instanceof ThermalError && error.code === 'OUTPUT_CONFLICT') throw error
-      }
-      this.uncertain = true
-      return fail('OUTCOME_UNKNOWN')
-    } finally {
-      if (stage && !this.uncertain) await this.remove(stage)
-      await root.close()
-    }
+    await publishArtifacts(parent, output, products, signal, verify, approved)
   }
 }
 
 /**
  * Probe the pinned local backend before registration. Disposal awaits pending worker exit.
- * @param ctx Native DSH context with Session, policy, tools and subprocess services.
+ * @param ctx - Native DSH services required by the adapter.
  * @param config Deployment workspace and file approvals.
  * @returns A promise that resolves after registration or rejects invalid deployment or backend readiness.
  */
 export async function apply(ctx: Context, config: Config) {
-  if (process.platform !== 'linux' || process.arch !== 'x64' || !(ctx.subprocess instanceof LocalSubprocessRuntime)) {
-    return fail('BACKEND_UNAVAILABLE')
-  }
+
   const verified = configSpec.safeParse(config)
   if (!verified.success) return fail('INVALID_REQUEST')
   const runner = new Runner(ctx, verified.data)

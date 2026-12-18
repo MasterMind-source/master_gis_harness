@@ -22,7 +22,7 @@ Fit a cross-sectional ordinary least squares model with an intercept and HC3 cov
 
 Enable the disabled bundle entry on Linux x86-64 with Bubblewrap and a local subprocess provider. Set `workspaceRoot` to the canonical writable Session directory with `assets/` and `runs/`. The Session cwd and sandbox workspace must both equal this directory. Set `timeoutMs` to an integer from 500 through 15000 (default 8000).
 
-Set `runtimeRoot` to a separate canonical directory outside the workspace. Install the CPython 3.14.5 wheels in `lib/backend-requirements.txt` there with pip using `--require-hashes --only-binary=:all: --target /absolute/runtime`. Startup verifies distribution versions including statsmodels 0.14.5 and NumPy 2.3.5, both OpenBLAS hashes and an HC3 control. The worker reads this directory through a read-only mount.
+Set `runtimeRoot` to a separate canonical directory outside the workspace. Install the CPython 3.14.5 wheels in `lib/backend-requirements.txt` there with pip using `--require-hashes --only-binary=:all: --target /absolute/runtime`. Startup verifies distribution versions including statsmodels 0.14.5 and NumPy 2.3.5, both OpenBLAS hashes and an HC3 control. The worker searches this read-only mount before system packages. In `L1_OCI`, the worker loads and verifies dependencies in `/opt/venvs/stat-regression` inside `gis-oci-cpu:v7`.
 
 The wheel-only runtime enables `spatial.regression.fit`. To enable both raster tools, also provision compatible GDAL Python bindings at `runtimeRoot/osgeo` and system GDAL libraries under `/usr` (tested with 3.11.5). Startup then requires the GTiff driver and both workspace directories. A failed probe prevents registration.
 

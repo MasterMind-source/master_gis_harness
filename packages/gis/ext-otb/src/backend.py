@@ -23,9 +23,9 @@ ENVIRONMENT = {
     'OTB_APPLICATION_PATH': APPLICATIONS,
     'ITK_GLOBAL_DEFAULT_NUMBER_OF_THREADS': '1',
 }
-SOURCE = Path('/job/source.tif')
-OUTPUT = Path('/job/filtered.tif')
-SCRATCH = Path('/scratch')
+SOURCE = Path('/input/source.tif')
+OUTPUT = Path('/output/filtered.tif')
+SCRATCH = Path('/tmp')
 NORMALIZED = SCRATCH / 'input.tif'
 RAW = SCRATCH / 'edge.tif'
 NODATA = -16777216
@@ -197,7 +197,7 @@ def main():
     gdal.SetCacheMax(32 << 20)
     try:
         result = (inspect_backend() if sys.argv[1:] == ['--probe']
-                  else execute(json.loads(Path('/job/request.json').read_bytes())))
+                  else execute(json.loads(Path('/input/request.json').read_bytes())))
     except Refusal as err:
         result = {'status': 'error', 'code': str(err)}
     except (RuntimeError, ValueError, OSError, KeyError):

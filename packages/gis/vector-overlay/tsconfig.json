@@ -15,12 +15,6 @@
       "path": "../../../vendor/cordis"
     },
     {
-      "path": "../../subprocess/subprocess"
-    },
-    {
-      "path": "../../subprocess/subprocess-local"
-    },
-    {
       "path": "../../core/tools"
     },
     {
@@ -34,6 +28,9 @@
     },
     {
       "path": "../../core/tool-executor-native"
+    },
+    {
+      "path": "../sandbox-runner"
     }
   ]
 }

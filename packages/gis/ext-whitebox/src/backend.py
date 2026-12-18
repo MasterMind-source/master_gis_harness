@@ -11,9 +11,9 @@ import numpy as np
 from osgeo import gdal, osr
 
 WHITEBOX = '/wbt/bin/whitebox_tools'
-SOURCE = Path('/job/source.tif')
-OUTPUT = Path('/job/filtered.tif')
-SCRATCH = Path('/scratch')
+SOURCE = Path('/input/source.tif')
+OUTPUT = Path('/output/filtered.tif')
+SCRATCH = Path('/tmp')
 NORMALIZED = SCRATCH / 'input.tif'
 RAW = SCRATCH / 'range.tif'
 NODATA = -16777216
@@ -117,7 +117,7 @@ def execute(job):
     with open_tiff(NORMALIZED, 'OUTPUT_QC_FAILED') as staged:
         assert_grid(staged, shape, transform, srs)
         check(np.array_equal(staged.ReadAsArray(), normalized), 'OUTPUT_QC_FAILED')
-    command = [WHITEBOX, '-r=RangeFilter', '--wd=/scratch/', f'--input={NORMALIZED}', f'--output={RAW}',
+    command = [WHITEBOX, '-r=RangeFilter', '--wd=/tmp/', f'--input={NORMALIZED}', f'--output={RAW}',
                f'--filterx={width}', f'--filtery={height}']
     done = subprocess.run(command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, check=False)
     check(done.returncode == 0, 'PROCESS_FAILED')
@@ -163,7 +163,7 @@ def main():
     gdal.SetCacheMax(32 << 20)
     try:
         result = (inspect_backend() if sys.argv[1:] == ['--probe']
-                  else execute(json.loads(Path('/job/request.json').read_bytes())))
+                  else execute(json.loads(Path('/input/request.json').read_bytes())))
     except Refusal as err:
         result = {'status': 'error', 'code': str(err)}
     except (RuntimeError, ValueError, OSError, KeyError):

@@ -32,7 +32,8 @@ async function register(ctx: Context, session: Session) {
 }
 
 const exec = (): ToolRunContext => ({ signal: new AbortController().signal,
-  callId: 'terrain-fixture' as ToolRunContext['callId'] } as ToolRunContext)
+  callId: 'terrain-fixture' as ToolRunContext['callId'],
+  rootCallId: 'terrain-fixture' as ToolRunContext['rootCallId'] } as ToolRunContext)
 
 it('streams cancellation and reconciles interrupted native terrain history in a fresh host', async () => {
   const ctx = await host()

@@ -25,10 +25,7 @@
       "path": "../../../vendor/schemastery"
     },
     {
-      "path": "../../subprocess/subprocess"
-    },
-    {
-      "path": "../../subprocess/subprocess-local"
+      "path": "../sandbox-runner"
     },
     {
       "path": "../../session/session-persistence"

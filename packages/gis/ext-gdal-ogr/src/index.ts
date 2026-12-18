@@ -1,6 +1,6 @@
 /** Bounded external GDAL/OGR provider adapter. @module */
 import type { Context } from '@deepseek-ai/cordis'
-import type {} from '@deepseek-ai/dsh-subprocess'
+
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import z from '@deepseek-ai/schemastery'
 import { fileURLToPath } from 'node:url'
@@ -8,7 +8,7 @@ import { GdalOgrRunner } from './runner.ts'
 import { outputSpec, parameters, providerTool } from './schema.ts'
 
 export const name = 'dsh-gis-ext-gdal-ogr'
-export const inject = ['tools', 'subprocess']
+export const inject = ['tools']
 
 /** Host deployment settings for this plugin. */
 export interface Config {

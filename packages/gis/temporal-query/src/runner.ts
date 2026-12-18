@@ -1,5 +1,6 @@
+import { pinnedPath, runStaged } from '@deepseek-ai/dsh-gis-sandbox-runner'
 import type { Context } from '@deepseek-ai/cordis'
-import { LocalSubprocessRuntime } from '@deepseek-ai/dsh-subprocess-local'
+
 import type { ToolRunContext } from '@deepseek-ai/dsh-tools'
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
 import { constants, type BigIntStats } from 'node:fs'
@@ -80,7 +81,7 @@ async function snapshotFile(file: string, maxBytes: number, signal: AbortSignal)
   await refuseSidecars(file)
   const handle = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
   try {
-    if (await realpath(`/proc/self/fd/${handle.fd}`) !== file) fail('DATASET_UNAUTHORIZED')
+    if (await pinnedPath(handle, file) !== file) fail('DATASET_UNAUTHORIZED')
     const expected = await handle.stat({ bigint:true })
     if (!expected.isFile() || !sameFile(status,expected)) fail('INPUT_CHANGED')
     if (expected.size < 512n || expected.size > maxBytes) fail('QUERY_LIMIT_EXCEEDED')
@@ -124,14 +125,14 @@ export class QueryRunner {
   private unknownExit = false
 
   /**
-   * @param ctx - native Session, tool and local subprocess services.
+   * @param ctx - Native DSH services required by the adapter.
    * @param config - validated workspace and resource registration.
    */
   constructor(private readonly ctx: Context, private readonly config: Config) {
-    if (process.platform !== 'linux' || !(ctx.subprocess instanceof LocalSubprocessRuntime)) fail('BACKEND_UNAVAILABLE')
-    const { workspaceRoot,python,bubblewrap } = config
+
+    const { workspaceRoot, python } = config
     if (!isAbsolute(workspaceRoot) || workspaceRoot==='/' || resolve(workspaceRoot)!==workspaceRoot
-      || ![python,bubblewrap].every(value=>value.startsWith('/usr/bin/') && resolve(value)===value)) fail('INVALID_SCHEMA')
+      || ![python].every(value=>value.startsWith('/usr/bin/') && resolve(value)===value)) fail('INVALID_SCHEMA')
     if (config.datasets.length<1 || config.datasets.length>64) fail('INVALID_SCHEMA')
     for (const dataset of config.datasets) {
       validateDataset(dataset)
@@ -145,8 +146,7 @@ export class QueryRunner {
     if (await realpath(this.config.workspaceRoot)!==this.config.workspaceRoot
       || !(await stat(this.config.workspaceRoot)).isDirectory()
       || !(await stat(backendPath)).isFile()) fail('BACKEND_UNAVAILABLE')
-    await this.ctx.subprocess.resolveExecutable(this.config.bubblewrap)
-    await this.ctx.subprocess.resolveExecutable(this.config.python)
+
   }
 
   /**
@@ -247,27 +247,13 @@ export class QueryRunner {
     try {
       signal.throwIfAborted()
       await writeFile(join(stage,'source.sqlite'),snapshot,{ flag:'wx',mode:0o400,signal })
-      const { maxRows,maxResultBytes,python,bubblewrap } = this.config
+      const { maxRows, maxResultBytes } = this.config
       await writeFile(join(stage,'job.json'),JSON.stringify({
         dataset,request:{ time_field:request.time_field,validity_fields:request.validity_fields,
           temporal_predicate:request.temporal_predicate,window:request.window,limit:request.limit },after,maxRows,maxResultBytes,
       }),{ flag:'wx',mode:0o400,signal })
-      const argv = [bubblewrap,'--unshare-all','--die-with-parent','--new-session','--cap-drop','ALL',
-        '--ro-bind','/usr','/usr','--symlink','usr/lib','/lib','--symlink','usr/lib64','/lib64',
-        '--proc','/proc','--dev','/dev','--tmpfs','/tmp','--dir','/app','--ro-bind',backendPath,'/app/backend.py',
-        '--ro-bind',stage,'/job','--chdir','/job','--clearenv',python,'-I','-B','/app/backend.py']
-      const child = this.ctx.subprocess.spawn({ argv,cwd:stage,signal,graceMs:100,env:{},
-        stdio:{ stdin:'ignore',stdout:{ maxBytes:maxResultBytes+512 },stderr:{ maxBytes:4096 } } })
-      const [done,exit] = await Promise.allSettled([child.done,child.waitForExit()])
-      if (exit.status!=='fulfilled' || !exit.value) {
-        this.unknownExit = true
-        child.terminate()
-        fail('RESULT_STATE_UNKNOWN')
-      }
-      signal.throwIfAborted()
-      const stdout = child.collected.stdout?.readFrom(0)
-      if (done.status!=='fulfilled' || done.value.exitCode!==0 || !stdout || stdout.lossy
-        || Buffer.byteLength(stdout.text)>maxResultBytes+1) fail('BACKEND_UNAVAILABLE')
+      const stdout = { text: await runStaged({ root: stage, worker: backendPath,
+        cwd: 'input', stdoutBytes: maxResultBytes + 1 }, signal) }
       const parsed = workerResult.safeParse(JSON.parse(stdout.text))
       if (!parsed.success) fail('BACKEND_UNAVAILABLE')
       return parsed.data

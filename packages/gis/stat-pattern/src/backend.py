@@ -10,11 +10,12 @@ import re
 import resource
 import sqlite3
 import sys
+import sysconfig
 import warnings
 
 PROFILE = Path(__file__).with_name("backend-profile.json")
 LOCK = Path(__file__).with_name("requirements.cp314-linux-x86_64.lock")
-DEPS = "/deps"
+DEPS = sysconfig.get_path("purelib") if sys.prefix != sys.base_prefix else "/deps"
 SOURCE = "source.gpkg"
 
 class Refusal(Exception):

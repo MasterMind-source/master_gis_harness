@@ -1,11 +1,12 @@
+import { withSandbox, SandboxError } from '@deepseek-ai/dsh-gis-sandbox-runner'
 import type { Context } from '@deepseek-ai/cordis'
 import type { WorkspaceFileScope } from '@deepseek-ai/dsh-api-workspace-files'
 import type { Config } from './index.ts'
 import { ExportError, fail, object } from './receipt.ts'
-import { pin, ref, snapshot } from './pinned.ts'
 import { createHash, randomUUID } from 'node:crypto'
-import { constants } from 'node:fs'
-import { lstat, open, realpath, type FileHandle } from 'node:fs/promises'
+
+import { lstat, open, type FileHandle } from 'node:fs/promises'
+import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { crc32 } from 'node:zlib'
 
@@ -23,7 +24,6 @@ type Item = {
 }
 type Job = {
   session: object
-  root: FileHandle
   scope: WorkspaceFileScope
   signal: AbortSignal
   policy(): void
@@ -98,37 +98,16 @@ async function digest(fd: FileHandle, size: number, job: Job, path = '') {
   return hash.digest('hex')
 }
 
-async function invoke(ctx: Context, config: Config, job: Job, request: object) {
-  job.tick()
-  const end = Number(process.hrtime.bigint()) / 1e9 + (job.deadline - performance.now()) / 1000
-  const data = JSON.stringify({ ...request, end })
-  if (Buffer.byteLength(data) > chunk * 4) fail('MANIFEST_LIMIT')
-  const child = ctx.subprocess.spawn({
-    argv: [config.python, '-I', '-B', worker],
-    cwd: job.scope.workspaceRoot,
-    signal: job.signal,
-    graceMs: 100,
-    stdio: { stdin: { data }, stdout: { maxBytes: 4096 }, stderr: { maxBytes: 4096 } },
-    env: { PYTHONNOUSERSITE: '1', PYTHONDONTWRITEBYTECODE: '1' },
-  })
-  const [done, exited] = await Promise.allSettled([child.done, child.waitForExit()])
-  if (exited.status !== 'fulfilled' || !exited.value) fail('OUTCOME_UNKNOWN')
-  job.tick()
-  const stdout = child.collected.stdout?.readFrom(0)
-  if (done.status !== 'fulfilled' || done.value.exitCode !== 0 || !stdout || stdout.lossy) fail('ZIP_FAILED')
-  return object(JSON.parse(stdout.text))
-}
-
 /** @param ctx - local providers. @param config - validated policy. @param job - one authorized Session request.
- * @returns Verified archive locator. Anonymous staging vanishes on close. An uncertain commit blocks further exports.
+ * @returns Verified archive locator after exclusive publication. An uncertain commit blocks further exports.
  */
 export async function deliver(ctx: Context, config: Config, job: Job) {
-  const { root, scope, output, items, signal } = job
+  const { scope, output, items, signal } = job
   const account = ledger.get(job.session) ?? { used: 0, reserved: 0, unknown: false }
   ledger.set(job.session, account)
   if (Object.is(account.unknown, true)) fail('OUTCOME_UNKNOWN')
   if (new Set(items.map(x => x.path)).size !== items.length) fail('DUPLICATE')
-  const destination = ref(root) + '/' + output
+  const destination = join(scope.workspaceRoot, output)
   if (
     await lstat(destination).catch((error: unknown) => {
       if (!(error instanceof Error) || !('code' in error) || error.code !== 'ENOENT') throw error
@@ -136,27 +115,27 @@ export async function deliver(ctx: Context, config: Config, job: Job) {
     })
   )
     fail('OUTPUT_EXISTS')
-  const files: FileHandle[] = []
-  const entries = []
+  const entries: (Item & { sizeBytes: number; version: string })[] = []
   let total = 0,
-    reserved = 0,
-    publishing = false
-  let archive: FileHandle | undefined
+    reserved = 0
+  const publication = { started: false }
+
   try {
     for (const item of items) {
       job.tick()
-      const fd = await pin(root, item.path).catch(() => fail('PATH'))
-      files.push(fd)
-      const full = scope.workspaceRoot + '/' + item.path
+      const parts = item.path.split('/')
+      if (item.path.length > 1024 || /[\\:%|\x00-\x1f]/.test(item.path) || parts.length > 64 ||
+        parts.some(part => !part || part.endsWith('.'))) fail('PATH')
+      const full = join(scope.workspaceRoot, item.path)
       const stat = await ctx.workspaceFiles.stat(scope, full, signal)
-      const { size, identity } = await snapshot(fd)
-      if (stat.absolutePath !== full || stat.bytes !== size || (item.size !== undefined && item.size !== size))
+      const size = stat.bytes
+      if (size === undefined || stat.absolutePath !== full || (item.size !== undefined && item.size !== size))
         fail('SOURCE_CHANGED')
       if (size < 1 || size > 256 * 2 ** 20) fail('FILE_LIMIT')
       total += size
       if (total > config.maxSourceBytes) fail('OPERATION_LIMIT')
-      if (/\.gpkg$/i.test(item.path)) await refuseSidecars(ref(root) + '/' + item.path)
-      entries.push({ ...item, fd, sizeBytes: size, identity, version: stat.version })
+      if (/\.gpkg$/i.test(item.path)) await refuseSidecars(full)
+      entries.push({ ...item, sizeBytes: size, version: stat.version })
     }
     const used = account.used + account.reserved
     if (used + total > 2 ** 30) fail('SESSION_LIMIT')
@@ -188,114 +167,63 @@ export async function deliver(ctx: Context, config: Config, job: Job) {
         limitations: ['PACKAGING_INTEGRITY_ONLY', 'SCIENTIFIC_VALIDITY_NOT_CERTIFIED'],
       }) + '\n'
     if (Buffer.byteLength(manifest) > chunk) fail('MANIFEST_LIMIT')
-    for (const e of entries) {
-      if ((await digest(e.fd, e.sizeBytes, job, e.path)) !== e.sha256 || (await snapshot(e.fd)).identity !== e.identity)
-        fail('SOURCE_CHANGED')
-    }
-    if ((await realpath(ref(root))) !== scope.workspaceRoot) fail('ROOT_CHANGED')
     job.policy()
-    // Linux O_TMPFILE without O_EXCL permits exactly one linkat publication from the host FD.
-    archive = await open(ref(root), 0o20200000 | constants.O_RDWR, 0o600)
-    const result = await invoke(ctx, config, job, {
-      action: 'build',
-      archive: archive.fd,
-      version,
-      used,
-      limit: config.maxSourceBytes,
-      manifest,
-      report,
-      entries: entries.map(e => ({
-        fd: e.fd.fd,
-        sizeBytes: e.sizeBytes,
-        identity: e.identity,
-        sha256: e.sha256,
-        packagePath: e.packagePath,
-      })),
-    })
-    const { size, identity: archiveIdentity } = await snapshot(archive)
-    const chunks = entries.reduce((sum, e) => sum + Math.ceil(e.sizeBytes / chunk), 0)
-    const { rssKiB, maxRead } = result
-    if (
-      typeof rssKiB !== 'number' ||
-      !Number.isSafeInteger(rssKiB) ||
-      rssKiB < 0 ||
-      result.chunks !== chunks ||
-      maxRead !== Math.min(chunk, Math.max(...entries.map(e => e.sizeBytes)))
-    )
-      fail('ZIP_INVALID')
-    if (
-      size !== result.size ||
-      size < 22 ||
-      size > total + 2 * chunk ||
-      result.chunk !== chunk ||
-      (await digest(archive, size, job)) !== result.sha256 ||
-      (await snapshot(archive)).identity !== archiveIdentity ||
-      archiveIdentity !== result.identity
-    )
-      fail('ZIP_INVALID')
-    for (const e of entries) {
-      if ((await digest(e.fd, e.sizeBytes, job, e.path)) !== e.sha256) fail('SOURCE_CHANGED')
-      const full = scope.workspaceRoot + '/' + e.path
-      const stat = await ctx.workspaceFiles.stat(scope, full, signal)
-      const now = await pin(root, e.path)
-      try {
-        if (
-          stat.absolutePath !== full ||
-          stat.version !== e.version ||
-          stat.bytes !== e.sizeBytes ||
-          (await snapshot(e.fd)).identity !== e.identity ||
-          (await snapshot(now)).identity !== e.identity
-        )
-          fail('SOURCE_CHANGED')
-      } finally {
-        await now.close()
+    const outcome = await withSandbox({
+      root: scope.workspaceRoot, worker, inputs: entries.map((e, i) => ({
+        path: e.path, name: `member-${i}`, maxBytes: 256 * 2 ** 20, sha256: e.sha256, exactBytes: true, sameMount: true,
+      })), inputBytes: config.maxSourceBytes, outputBytes: total + 2 * chunk, stdoutBytes: 4096,
+      destination: { path: output, directory: false, files: ['archive.zip'] },
+    }, signal, async (task) => {
+      job.policy()
+      for (const [i, entry] of entries.entries()) {
+        if (task.inputs[`member-${i}`]?.bytes !== entry.sizeBytes) fail('SOURCE_CHANGED')
+        const fd = await open(join(task.input, `member-${i}`), 'r')
+        try {
+          if (await digest(fd, entry.sizeBytes, job, entry.path) !== entry.sha256) fail('SOURCE_CHANGED')
+        } finally { await fd.close() }
       }
-      if (/\.gpkg$/i.test(e.path)) await refuseSidecars(ref(root) + '/' + e.path)
-    }
-    if ((await realpath(ref(root))) !== scope.workspaceRoot) fail('ROOT_CHANGED')
-    job.policy()
-    await job.current()
-    job.policy()
-    if (Object.is(account.unknown, true)) fail('OUTCOME_UNKNOWN')
-    publishing = true
-    const receipt = await invoke(ctx, config, job, {
-      action: 'publish',
-      archive: archive.fd,
-      identity: result.identity,
-      root: root.fd,
-      cwd: scope.workspaceRoot,
-      output,
-      sources: entries.map(e => ({ fd: e.fd.fd, path: e.path, identity: e.identity })),
+      const request = { version, used, limit: config.maxSourceBytes, manifest, report,
+        seconds: (job.deadline - performance.now()) / 1000,
+        entries: entries.map(e => ({ sizeBytes: e.sizeBytes, sha256: e.sha256, packagePath: e.packagePath })),
+      }
+      if (Buffer.byteLength(JSON.stringify(request)) > chunk * 4) fail('MANIFEST_LIMIT')
+      const first = await task.run(request)
+      const result = object(JSON.parse(first.stdout))
+      const archive = first.outputs['archive.zip']
+      if (!archive || archive.sha256 !== result.sha256 || archive.bytes !== result.size || archive.bytes < 22 || result.chunk !== chunk) fail('ZIP_INVALID')
+      const size = archive.bytes
+      const chunks = entries.reduce((sum, e) => sum + Math.ceil(e.sizeBytes / chunk), 0)
+      const { rssKiB, maxRead } = result
+      if (typeof rssKiB !== 'number' || !Number.isSafeInteger(rssKiB) || rssKiB < 0 ||
+        result.chunks !== chunks || maxRead !== Math.min(chunk, Math.max(...entries.map(e => e.sizeBytes)))) fail('ZIP_INVALID')
+      await task.readback()
+      await task.sourceHashes()
+      for (const e of entries) {
+        const full = join(scope.workspaceRoot, e.path)
+        const stat = await ctx.workspaceFiles.stat(scope, full, signal)
+        if (stat.absolutePath !== full || stat.version !== e.version || stat.bytes !== e.sizeBytes)
+          fail('SOURCE_CHANGED')
+      }
+      job.policy()
+      await job.current()
+      job.policy()
+      if (Object.is(account.unknown, true)) fail('OUTCOME_UNKNOWN')
+      job.tick()
+      publication.started = true
+      return {
+        output: { path: output, sha256: result.sha256, sizeBytes: size, mediaType: 'application/zip' },
+        version,
+        manifestSha256: createHash('sha256').update(manifest).digest('hex'),
+        usage: { sourceBytes: total, sessionBytes: account.used + total, chunkBytes: chunk,
+          workerRssKiB: rssKiB, chunks, maxRead },
+      }
     })
-    const published = await lstat(destination, { bigint: true })
-    const pinned = await archive.stat({ bigint: true })
-    if (
-      receipt.published !== true ||
-      published.ino !== pinned.ino ||
-      published.dev !== pinned.dev ||
-      pinned.nlink !== 1n ||
-      (await realpath(ref(root))) !== scope.workspaceRoot
-    )
-      fail('PUBLICATION_UNKNOWN')
-    job.tick()
     account.used += total
-    return {
-      output: { path: output, sha256: result.sha256, sizeBytes: size, mediaType: 'application/zip' },
-      version,
-      manifestSha256: createHash('sha256').update(manifest).digest('hex'),
-      usage: {
-        sourceBytes: total,
-        sessionBytes: account.used,
-        chunkBytes: chunk,
-        workerRssKiB: rssKiB,
-        chunks,
-        maxRead,
-      },
-    }
+    return outcome
   } catch (error) {
     if (
       (error instanceof ExportError && error.code === 'GIS_DELIVERY_OUTCOME_UNKNOWN') ||
-      (publishing && archive && (await archive.stat()).nlink !== 0)
+      (publication.started && error instanceof SandboxError && ['PUBLICATION_UNKNOWN', 'OUTCOME_UNKNOWN', 'CLEANUP_FAILED'].includes(error.code))
     ) {
       account.unknown = true
       account.used += reserved
@@ -304,7 +232,5 @@ export async function deliver(ctx: Context, config: Config, job: Job) {
     throw error
   } finally {
     account.reserved -= reserved
-    if (archive) files.push(archive)
-    await Promise.all(files.map(f => f.close()))
   }
 }

@@ -1,6 +1,6 @@
 /** Native GDAL terrain derivative tool. @module */
 import type { Context } from '@deepseek-ai/cordis'
-import type {} from '@deepseek-ai/dsh-subprocess'
+
 import type {} from '@deepseek-ai/dsh-agent'
 import type {} from '@deepseek-ai/dsh-api-job-controller'
 import type {} from '@deepseek-ai/dsh-sandbox-policy'
@@ -12,7 +12,7 @@ import { TerrainRunner } from './runner.ts'
 import { failure, outputSchema, parameters, terrainTool, type Request } from './schema.ts'
 
 export const name = 'dsh-gis-terrain-derivatives'
-export const inject = ['tools', 'subprocess', 'sandboxPolicy']
+export const inject = ['tools', 'sandboxPolicy']
 
 /** Required runtime, authorized workspace roots and resource ceilings. */
 export interface Config {

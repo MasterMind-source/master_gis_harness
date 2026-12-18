@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-Enable the disabled Cordis patch with native Tools, local subprocess, workspace files, fs, Session persistence and sandbox policy. Set python to an absolute trusted Python executable and workspaceRoot to the exact private, non-nested Session directory. Linux requires procfs and linkable anonymous temporary files. Set maxSourceBytes for combined input and timeoutMs for the entire call. Existing 16 MiB and 30 s settings remain valid. Hard ceilings are 256 MiB per file, 512 MiB per call, 1 GiB per live Session and 120 s. A deployment may lower the limits.
+Enable the disabled Cordis patch with native Tools, workspace files, fs, Session persistence and sandbox policy. Bind `workspaceRoot` to the exact private, non-nested Session directory. Configure the [sandbox runner](../sandbox-runner/README.md) for isolated ZIP creation. Set `maxSourceBytes` for combined input and `timeoutMs` for the entire call. Hard ceilings are 256 MiB per file, 512 MiB per call, 1 GiB per live Session and 120 s. A deployment may lower the limits.
 
 ## Table of Contents
 
@@ -41,4 +41,4 @@ Appending the receipt preserves the existing prefix. Enabling or disabling the t
 
 - Version 0.2 reads native event pairs directly. No other GIS tool is required. Deploy Session persistence and bind the exact root before enabling. Unknown producer versions fail closed. Layout receipts require the PyQGIS 3.44.12-Solothurn schema. TIFF export is unavailable. Validation covers headers and bytes, not GIS semantics. Logical logs are limited to 16 MiB and 20000 events. Use uncompressed local logs.
 
-- Sources and ZIP_STORED members stream in 64 KiB chunks. At most four sources, one 64 KiB manifest and 128 KiB total overhead are allowed. Publication uses an anonymous file and an atomic exclusive link. A publication with unknown outcome blocks further exports pending reconciliation. Reservations are local to the active Session in one process. Use a single owner. Cross-process coordination, restart accounting and forced interruption of blocked kernel I/O are outside this contract.
+- ZIP_STORED members stream in 64 KiB chunks. At most four sources, one 64 KiB manifest and 128 KiB total overhead are allowed. The runner reopens the archive read-only and commits by exclusive rename after Session version checks. An unknown outcome blocks further exports pending reconciliation. Reservations belong to the active Session in one process. Use a single owner. Cross-process coordination, restart accounting and forced interruption of blocked kernel I/O remain unsupported.

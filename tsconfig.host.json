@@ -276,6 +276,7 @@
     { "path": "./packages/gis/hydro-terrainflow" },
     { "path": "./packages/gis/hydro-watershed" },
     { "path": "./packages/gis/io-convert" },
+    { "path": "./packages/gis/launcher-core" },
     { "path": "./packages/gis/job-management" },
     { "path": "./packages/gis/map-compliance" },
     { "path": "./packages/gis/map-layout" },

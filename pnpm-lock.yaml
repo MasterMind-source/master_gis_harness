@@ -11867,9 +11867,9 @@ importers:
 
   packages/gis/3d-analysis:
     dependencies:
-      '@deepseek-ai/dsh-subprocess-local':
+      '@deepseek-ai/dsh-gis-sandbox-runner':
         specifier: workspace:*
-        version: link:../../subprocess/subprocess-local
+        version: link:../sandbox-runner
       '@deepseek-ai/schemastery':
         specifier: link:../../../vendor/schemastery
         version: link:../../../vendor/schemastery
@@ -11886,18 +11886,18 @@ importers:
       '@deepseek-ai/dsh-session':
         specifier: workspace:*
         version: link:../../core/session
-      '@deepseek-ai/dsh-subprocess':
+      '@deepseek-ai/dsh-subprocess-local':
         specifier: workspace:*
-        version: link:../../subprocess/subprocess
+        version: link:../../subprocess/subprocess-local
       '@deepseek-ai/dsh-tools':
         specifier: workspace:*
         version: link:../../core/tools
 
   packages/gis/3d-conversion:
     dependencies:
-      '@deepseek-ai/dsh-subprocess-local':
+      '@deepseek-ai/dsh-gis-sandbox-runner':
         specifier: workspace:*
-        version: link:../../subprocess/subprocess-local
+        version: link:../sandbox-runner
       '@deepseek-ai/schemastery':
         specifier: link:../../../vendor/schemastery
         version: link:../../../vendor/schemastery
@@ -11914,18 +11914,18 @@ importers:
       '@deepseek-ai/dsh-session':
         specifier: workspace:*
         version: link:../../core/session
-      '@deepseek-ai/dsh-subprocess':
+      '@deepseek-ai/dsh-subprocess-local':
         specifier: workspace:*
-        version: link:../../subprocess/subprocess
+        version: link:../../subprocess/subprocess-local
       '@deepseek-ai/dsh-tools':
         specifier: workspace:*
         version: link:../../core/tools
 
   packages/gis/3d-digital-twin:
     dependencies:
-      '@deepseek-ai/dsh-subprocess-local':
+      '@deepseek-ai/dsh-gis-sandbox-runner':
         specifier: workspace:*
-        version: link:../../subprocess/subprocess-local
+        version: link:../sandbox-runner
       '@deepseek-ai/schemastery':
         specifier: link:../../../vendor/schemastery
         version: link:../../../vendor/schemastery
@@ -11942,18 +11942,18 @@ importers:
       '@deepseek-ai/dsh-session':
         specifier: workspace:*
         version: link:../../core/session
-      '@deepseek-ai/dsh-subprocess':
+      '@deepseek-ai/dsh-subprocess-local':
         specifier: workspace:*
-        version: link:../../subprocess/subprocess
+        version: link:../../subprocess/subprocess-local
       '@deepseek-ai/dsh-tools':
         specifier: workspace:*
         version: link:../../core/tools
 
   packages/gis/3d-modeling:
     dependencies:
-      '@deepseek-ai/dsh-subprocess-local':
+      '@deepseek-ai/dsh-gis-sandbox-runner':
         specifier: workspace:*
-        version: link:../../subprocess/subprocess-local
+        version: link:../sandbox-runner
       '@deepseek-ai/schemastery':
         specifier: link:../../../vendor/schemastery
         version: link:../../../vendor/schemastery
@@ -11970,18 +11970,18 @@ importers:
       '@deepseek-ai/dsh-session':
         specifier: workspace:*
         version: link:../../core/session
-      '@deepseek-ai/dsh-subprocess':
+      '@deepseek-ai/dsh-subprocess-local':
         specifier: workspace:*
-        version: link:../../subprocess/subprocess
+        version: link:../../subprocess/subprocess-local
       '@deepseek-ai/dsh-tools':
         specifier: workspace:*
         version: link:../../core/tools
 
   packages/gis/3d-scene:
     dependencies:
-      '@deepseek-ai/dsh-subprocess-local':
+      '@deepseek-ai/dsh-gis-sandbox-runner':
         specifier: workspace:*
-        version: link:../../subprocess/subprocess-local
+        version: link:../sandbox-runner
       '@deepseek-ai/schemastery':
         specifier: link:../../../vendor/schemastery
         version: link:../../../vendor/schemastery
@@ -11998,18 +11998,18 @@ importers:
       '@deepseek-ai/dsh-session':
         specifier: workspace:*
         version: link:../../core/session
-      '@deepseek-ai/dsh-subprocess':
+      '@deepseek-ai/dsh-subprocess-local':
         specifier: workspace:*
-        version: link:../../subprocess/subprocess
+        version: link:../../subprocess/subprocess-local
       '@deepseek-ai/dsh-tools':
         specifier: workspace:*
         version: link:../../core/tools
 
   packages/gis/3d-tiles:
     dependencies:
-      '@deepseek-ai/dsh-subprocess-local':
+      '@deepseek-ai/dsh-gis-sandbox-runner':
         specifier: workspace:*
-        version: link:../../subprocess/subprocess-local
+        version: link:../sandbox-runner
       '@deepseek-ai/schemastery':
         specifier: link:../../../vendor/schemastery
         version: link:../../../vendor/schemastery
@@ -12026,18 +12026,18 @@ importers:
       '@deepseek-ai/dsh-session':
         specifier: workspace:*
         version: link:../../core/session
-      '@deepseek-ai/dsh-subprocess':
+      '@deepseek-ai/dsh-subprocess-local':
         specifier: workspace:*
-        version: link:../../subprocess/subprocess
+        version: link:../../subprocess/subprocess-local
       '@deepseek-ai/dsh-tools':
         specifier: workspace:*
         version: link:../../core/tools
 
   packages/gis/3d-web:
     dependencies:
-      '@deepseek-ai/dsh-subprocess-local':
+      '@deepseek-ai/dsh-gis-sandbox-runner':
         specifier: workspace:*
-        version: link:../../subprocess/subprocess-local
+        version: link:../sandbox-runner
       '@deepseek-ai/schemastery':
         specifier: link:../../../vendor/schemastery
         version: link:../../../vendor/schemastery
@@ -12054,9 +12054,9 @@ importers:
       '@deepseek-ai/dsh-session':
         specifier: workspace:*
         version: link:../../core/session
-      '@deepseek-ai/dsh-subprocess':
+      '@deepseek-ai/dsh-subprocess-local':
         specifier: workspace:*
-        version: link:../../subprocess/subprocess
+        version: link:../../subprocess/subprocess-local
       '@deepseek-ai/dsh-tools':
         specifier: workspace:*
         version: link:../../core/tools
@@ -12186,6 +12186,9 @@ importers:
 
   packages/gis/data-preview:
     dependencies:
+      '@deepseek-ai/dsh-gis-sandbox-runner':
+        specifier: workspace:*
+        version: link:../sandbox-runner
       '@deepseek-ai/dsh-gis-workbench-policy':
         specifier: workspace:*
         version: link:../../preset/gis-workbench-policy
@@ -12226,9 +12229,6 @@ importers:
       '@deepseek-ai/dsh-session-persistence':
         specifier: workspace:*
         version: link:../../session/session-persistence
-      '@deepseek-ai/dsh-subprocess':
-        specifier: workspace:*
-        version: link:../../subprocess/subprocess
       '@deepseek-ai/dsh-subprocess-local':
         specifier: workspace:*
         version: link:../../subprocess/subprocess-local
@@ -12284,12 +12284,12 @@ importers:
 
   packages/gis/delivery-export:
     dependencies:
+      '@deepseek-ai/dsh-gis-sandbox-runner':
+        specifier: workspace:*
+        version: link:../sandbox-runner
       '@deepseek-ai/dsh-gis-workbench-policy':
         specifier: workspace:~
         version: link:../../preset/gis-workbench-policy
-      '@deepseek-ai/dsh-subprocess-local':
-        specifier: workspace:*
-        version: link:../../subprocess/subprocess-local
       '@deepseek-ai/schemastery':
         specifier: link:../../../vendor/schemastery
         version: link:../../../vendor/schemastery
@@ -12312,9 +12312,9 @@ importers:
       '@deepseek-ai/dsh-session-persistence':
         specifier: workspace:*
         version: link:../../session/session-persistence
-      '@deepseek-ai/dsh-subprocess':
+      '@deepseek-ai/dsh-subprocess-local':
         specifier: workspace:*
-        version: link:../../subprocess/subprocess
+        version: link:../../subprocess/subprocess-local
       '@deepseek-ai/dsh-system-prompt':
         specifier: workspace:*
         version: link:../../core/system-prompt
@@ -12327,9 +12327,9 @@ importers:
 
   packages/gis/ext-colmap:
     dependencies:
-      '@deepseek-ai/dsh-subprocess-local':
+      '@deepseek-ai/dsh-gis-sandbox-runner':
         specifier: workspace:*
-        version: link:../../subprocess/subprocess-local
+        version: link:../sandbox-runner
       '@deepseek-ai/schemastery':
         specifier: link:../../../vendor/schemastery
         version: link:../../../vendor/schemastery
@@ -12346,33 +12346,37 @@ importers:
       '@deepseek-ai/dsh-session':
         specifier: workspace:*
         version: link:../../core/session
-      '@deepseek-ai/dsh-subprocess':
+      '@deepseek-ai/dsh-subprocess-local':
         specifier: workspace:*
-        version: link:../../subprocess/subprocess
+        version: link:../../subprocess/subprocess-local
       '@deepseek-ai/dsh-tools':
         specifier: workspace:*
         version: link:../../core/tools
 
   packages/gis/ext-earth-engine:
     dependencies:
+      '@deepseek-ai/dsh-gis-sandbox-runner':
+        specifier: workspace:*
+        version: link:../sandbox-runner
       '@deepseek-ai/dsh-session':
         specifier: workspace:*
         version: link:../../core/session
       '@deepseek-ai/dsh-session-persistence':
         specifier: workspace:*
         version: link:../../session/session-persistence
-      '@deepseek-ai/dsh-subprocess':
-        specifier: workspace:*
-        version: link:../../subprocess/subprocess
       zod:
         specifier: 4.4.3
         version: 4.4.3
-
-  packages/gis/ext-gdal-ogr:
-    dependencies:
+    devDependencies:
       '@deepseek-ai/dsh-subprocess-local':
         specifier: workspace:*
         version: link:../../subprocess/subprocess-local
+
+  packages/gis/ext-gdal-ogr:
+    dependencies:
+      '@deepseek-ai/dsh-gis-sandbox-runner':
+        specifier: workspace:*
+        version: link:../sandbox-runner
       '@deepseek-ai/schemastery':
         specifier: link:../../../vendor/schemastery
         version: link:../../../vendor/schemastery
@@ -12380,18 +12384,15 @@ importers:
       '@deepseek-ai/cordis':
         specifier: workspace:~
         version: link:../../../vendor/cordis
-      '@deepseek-ai/dsh-subprocess':
-        specifier: workspace:*
-        version: link:../../subprocess/subprocess
       '@deepseek-ai/dsh-tools':
         specifier: workspace:*
         version: link:../../core/tools
 
   packages/gis/ext-grass-gis:
     dependencies:
-      '@deepseek-ai/dsh-subprocess-local':
+      '@deepseek-ai/dsh-gis-sandbox-runner':
         specifier: workspace:*
-        version: link:../../subprocess/subprocess-local
+        version: link:../sandbox-runner
       '@deepseek-ai/schemastery':
         specifier: link:../../../vendor/schemastery
         version: link:../../../vendor/schemastery
@@ -12408,18 +12409,18 @@ importers:
       '@deepseek-ai/dsh-session':
         specifier: workspace:*
         version: link:../../core/session
-      '@deepseek-ai/dsh-subprocess':
+      '@deepseek-ai/dsh-subprocess-local':
         specifier: workspace:*
-        version: link:../../subprocess/subprocess
+        version: link:../../subprocess/subprocess-local
       '@deepseek-ai/dsh-tools':
         specifier: workspace:*
         version: link:../../core/tools
 
   packages/gis/ext-ogc-processes:
     dependencies:
-      '@deepseek-ai/dsh-subprocess-local':
+      '@deepseek-ai/dsh-gis-sandbox-runner':
         specifier: workspace:*
-        version: link:../../subprocess/subprocess-local
+        version: link:../sandbox-runner
       '@deepseek-ai/schemastery':
         specifier: link:../../../vendor/schemastery
         version: link:../../../vendor/schemastery
@@ -12436,18 +12437,18 @@ importers:
       '@deepseek-ai/dsh-session':
         specifier: workspace:*
         version: link:../../core/session
-      '@deepseek-ai/dsh-subprocess':
+      '@deepseek-ai/dsh-subprocess-local':
         specifier: workspace:*
-        version: link:../../subprocess/subprocess
+        version: link:../../subprocess/subprocess-local
       '@deepseek-ai/dsh-tools':
         specifier: workspace:*
         version: link:../../core/tools
 
   packages/gis/ext-opendronemap:
     dependencies:
-      '@deepseek-ai/dsh-subprocess-local':
+      '@deepseek-ai/dsh-gis-sandbox-runner':
         specifier: workspace:*
-        version: link:../../subprocess/subprocess-local
+        version: link:../sandbox-runner
       '@deepseek-ai/schemastery':
         specifier: link:../../../vendor/schemastery
         version: link:../../../vendor/schemastery
@@ -12464,18 +12465,18 @@ importers:
       '@deepseek-ai/dsh-session':
         specifier: workspace:*
         version: link:../../core/session
-      '@deepseek-ai/dsh-subprocess':
+      '@deepseek-ai/dsh-subprocess-local':
         specifier: workspace:*
-        version: link:../../subprocess/subprocess
+        version: link:../../subprocess/subprocess-local
       '@deepseek-ai/dsh-tools':
         specifier: workspace:*
         version: link:../../core/tools
 
   packages/gis/ext-otb:
     dependencies:
-      '@deepseek-ai/dsh-subprocess-local':
+      '@deepseek-ai/dsh-gis-sandbox-runner':
         specifier: workspace:*
-        version: link:../../subprocess/subprocess-local
+        version: link:../sandbox-runner
       '@deepseek-ai/schemastery':
         specifier: link:../../../vendor/schemastery
         version: link:../../../vendor/schemastery
@@ -12492,9 +12493,9 @@ importers:
       '@deepseek-ai/dsh-session':
         specifier: workspace:*
         version: link:../../core/session
-      '@deepseek-ai/dsh-subprocess':
+      '@deepseek-ai/dsh-subprocess-local':
         specifier: workspace:*
-        version: link:../../subprocess/subprocess
+        version: link:../../subprocess/subprocess-local
       '@deepseek-ai/dsh-tools':
         specifier: workspace:*
         version: link:../../core/tools
@@ -12526,9 +12527,9 @@ importers:
 
   packages/gis/ext-postgis:
     dependencies:
-      '@deepseek-ai/dsh-subprocess-local':
+      '@deepseek-ai/dsh-gis-sandbox-runner':
         specifier: workspace:*
-        version: link:../../subprocess/subprocess-local
+        version: link:../sandbox-runner
       '@deepseek-ai/schemastery':
         specifier: link:../../../vendor/schemastery
         version: link:../../../vendor/schemastery
@@ -12545,9 +12546,9 @@ importers:
       '@deepseek-ai/dsh-session':
         specifier: workspace:*
         version: link:../../core/session
-      '@deepseek-ai/dsh-subprocess':
+      '@deepseek-ai/dsh-subprocess-local':
         specifier: workspace:*
-        version: link:../../subprocess/subprocess
+        version: link:../../subprocess/subprocess-local
       '@deepseek-ai/dsh-tools':
         specifier: workspace:*
         version: link:../../core/tools
@@ -12573,9 +12574,9 @@ importers:
 
   packages/gis/ext-rtklib:
     dependencies:
-      '@deepseek-ai/dsh-subprocess-local':
+      '@deepseek-ai/dsh-gis-sandbox-runner':
         specifier: workspace:*
-        version: link:../../subprocess/subprocess-local
+        version: link:../sandbox-runner
       '@deepseek-ai/schemastery':
         specifier: link:../../../vendor/schemastery
         version: link:../../../vendor/schemastery
@@ -12592,18 +12593,18 @@ importers:
       '@deepseek-ai/dsh-session':
         specifier: workspace:*
         version: link:../../core/session
-      '@deepseek-ai/dsh-subprocess':
+      '@deepseek-ai/dsh-subprocess-local':
         specifier: workspace:*
-        version: link:../../subprocess/subprocess
+        version: link:../../subprocess/subprocess-local
       '@deepseek-ai/dsh-tools':
         specifier: workspace:*
         version: link:../../core/tools
 
   packages/gis/ext-saga-gis:
     dependencies:
-      '@deepseek-ai/dsh-subprocess-local':
+      '@deepseek-ai/dsh-gis-sandbox-runner':
         specifier: workspace:*
-        version: link:../../subprocess/subprocess-local
+        version: link:../sandbox-runner
       '@deepseek-ai/schemastery':
         specifier: link:../../../vendor/schemastery
         version: link:../../../vendor/schemastery
@@ -12620,18 +12621,18 @@ importers:
       '@deepseek-ai/dsh-session':
         specifier: workspace:*
         version: link:../../core/session
-      '@deepseek-ai/dsh-subprocess':
+      '@deepseek-ai/dsh-subprocess-local':
         specifier: workspace:*
-        version: link:../../subprocess/subprocess
+        version: link:../../subprocess/subprocess-local
       '@deepseek-ai/dsh-tools':
         specifier: workspace:*
         version: link:../../core/tools
 
   packages/gis/ext-whitebox:
     dependencies:
-      '@deepseek-ai/dsh-subprocess-local':
+      '@deepseek-ai/dsh-gis-sandbox-runner':
         specifier: workspace:*
-        version: link:../../subprocess/subprocess-local
+        version: link:../sandbox-runner
       '@deepseek-ai/schemastery':
         specifier: link:../../../vendor/schemastery
         version: link:../../../vendor/schemastery
@@ -12648,18 +12649,18 @@ importers:
       '@deepseek-ai/dsh-session':
         specifier: workspace:*
         version: link:../../core/session
-      '@deepseek-ai/dsh-subprocess':
+      '@deepseek-ai/dsh-subprocess-local':
         specifier: workspace:*
-        version: link:../../subprocess/subprocess
+        version: link:../../subprocess/subprocess-local
       '@deepseek-ai/dsh-tools':
         specifier: workspace:*
         version: link:../../core/tools
 
   packages/gis/geodesy-reference:
     dependencies:
-      '@deepseek-ai/dsh-subprocess-local':
+      '@deepseek-ai/dsh-gis-sandbox-runner':
         specifier: workspace:*
-        version: link:../../subprocess/subprocess-local
+        version: link:../sandbox-runner
       '@deepseek-ai/schemastery':
         specifier: link:../../../vendor/schemastery
         version: link:../../../vendor/schemastery
@@ -12676,18 +12677,18 @@ importers:
       '@deepseek-ai/dsh-session':
         specifier: workspace:*
         version: link:../../core/session
-      '@deepseek-ai/dsh-subprocess':
+      '@deepseek-ai/dsh-subprocess-local':
         specifier: workspace:*
-        version: link:../../subprocess/subprocess
+        version: link:../../subprocess/subprocess-local
       '@deepseek-ai/dsh-tools':
         specifier: workspace:*
         version: link:../../core/tools
 
   packages/gis/gnss-processing:
     dependencies:
-      '@deepseek-ai/dsh-subprocess-local':
+      '@deepseek-ai/dsh-gis-sandbox-runner':
         specifier: workspace:*
-        version: link:../../subprocess/subprocess-local
+        version: link:../sandbox-runner
       '@deepseek-ai/schemastery':
         specifier: link:../../../vendor/schemastery
         version: link:../../../vendor/schemastery
@@ -12704,21 +12705,21 @@ importers:
       '@deepseek-ai/dsh-session':
         specifier: workspace:*
         version: link:../../core/session
-      '@deepseek-ai/dsh-subprocess':
+      '@deepseek-ai/dsh-subprocess-local':
         specifier: workspace:*
-        version: link:../../subprocess/subprocess
+        version: link:../../subprocess/subprocess-local
       '@deepseek-ai/dsh-tools':
         specifier: workspace:*
         version: link:../../core/tools
 
   packages/gis/hydro-flood:
     dependencies:
+      '@deepseek-ai/dsh-gis-sandbox-runner':
+        specifier: workspace:*
+        version: link:../sandbox-runner
       '@deepseek-ai/dsh-gis-workbench-policy':
         specifier: workspace:~
         version: link:../../preset/gis-workbench-policy
-      '@deepseek-ai/dsh-subprocess-local':
-        specifier: workspace:*
-        version: link:../../subprocess/subprocess-local
       '@deepseek-ai/schemastery':
         specifier: link:../../../vendor/schemastery
         version: link:../../../vendor/schemastery
@@ -12729,9 +12730,6 @@ importers:
       '@deepseek-ai/dsh-sandbox-policy':
         specifier: workspace:*
         version: link:../../sandbox/sandbox-policy
-      '@deepseek-ai/dsh-subprocess':
-        specifier: workspace:*
-        version: link:../../subprocess/subprocess
       '@deepseek-ai/dsh-tools':
         specifier: workspace:*
         version: link:../../core/tools
@@ -12741,9 +12739,9 @@ importers:
       '@deepseek-ai/dsh-gis-plugin-catalog':
         specifier: workspace:*
         version: link:../plugin-catalog
-      '@deepseek-ai/dsh-subprocess-local':
+      '@deepseek-ai/dsh-gis-sandbox-runner':
         specifier: workspace:*
-        version: link:../../subprocess/subprocess-local
+        version: link:../sandbox-runner
       '@deepseek-ai/schemastery':
         specifier: link:../../../vendor/schemastery
         version: link:../../../vendor/schemastery
@@ -12754,9 +12752,6 @@ importers:
       '@deepseek-ai/dsh-sandbox-policy':
         specifier: workspace:*
         version: link:../../sandbox/sandbox-policy
-      '@deepseek-ai/dsh-subprocess':
-        specifier: workspace:*
-        version: link:../../subprocess/subprocess
       '@deepseek-ai/dsh-tools':
         specifier: workspace:*
         version: link:../../core/tools
@@ -12766,9 +12761,9 @@ importers:
       '@deepseek-ai/dsh-gis-plugin-catalog':
         specifier: workspace:*
         version: link:../plugin-catalog
-      '@deepseek-ai/dsh-subprocess-local':
+      '@deepseek-ai/dsh-gis-sandbox-runner':
         specifier: workspace:*
-        version: link:../../subprocess/subprocess-local
+        version: link:../sandbox-runner
       '@deepseek-ai/schemastery':
         specifier: link:../../../vendor/schemastery
         version: link:../../../vendor/schemastery
@@ -12779,18 +12774,15 @@ importers:
       '@deepseek-ai/dsh-sandbox-policy':
         specifier: workspace:*
         version: link:../../sandbox/sandbox-policy
-      '@deepseek-ai/dsh-subprocess':
-        specifier: workspace:*
-        version: link:../../subprocess/subprocess
       '@deepseek-ai/dsh-tools':
         specifier: workspace:*
         version: link:../../core/tools
 
   packages/gis/io-convert:
     dependencies:
-      '@deepseek-ai/dsh-subprocess-local':
+      '@deepseek-ai/dsh-gis-sandbox-runner':
         specifier: workspace:*
-        version: link:../../subprocess/subprocess-local
+        version: link:../sandbox-runner
       '@deepseek-ai/schemastery':
         specifier: link:../../../vendor/schemastery
         version: link:../../../vendor/schemastery
@@ -12798,9 +12790,9 @@ importers:
       '@deepseek-ai/cordis':
         specifier: workspace:~
         version: link:../../../vendor/cordis
-      '@deepseek-ai/dsh-subprocess':
+      '@deepseek-ai/dsh-subprocess-local':
         specifier: workspace:*
-        version: link:../../subprocess/subprocess
+        version: link:../../subprocess/subprocess-local
       '@deepseek-ai/dsh-tools':
         specifier: workspace:*
         version: link:../../core/tools
@@ -12836,11 +12828,13 @@ importers:
         specifier: ^4.1.11
         version: 4.1.11(@opentelemetry/api@1.9.1)(@types/node@22.20.1)(@vitest/coverage-v8@4.1.11)(happy-dom@20.11.6)(jsdom@29.1.1(@noble/hashes@2.4.0))(vite@8.2.2(@types/node@22.20.1)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.13)(yaml@2.9.0))
 
+  packages/gis/launcher-core: {}
+
   packages/gis/map-assets:
     dependencies:
-      '@deepseek-ai/dsh-subprocess-local':
+      '@deepseek-ai/dsh-gis-sandbox-runner':
         specifier: workspace:*
-        version: link:../../subprocess/subprocess-local
+        version: link:../sandbox-runner
       '@deepseek-ai/schemastery':
         specifier: link:../../../vendor/schemastery
         version: link:../../../vendor/schemastery
@@ -12857,18 +12851,18 @@ importers:
       '@deepseek-ai/dsh-session':
         specifier: workspace:*
         version: link:../../core/session
-      '@deepseek-ai/dsh-subprocess':
+      '@deepseek-ai/dsh-subprocess-local':
         specifier: workspace:*
-        version: link:../../subprocess/subprocess
+        version: link:../../subprocess/subprocess-local
       '@deepseek-ai/dsh-tools':
         specifier: workspace:*
         version: link:../../core/tools
 
   packages/gis/map-compliance:
     dependencies:
-      '@deepseek-ai/dsh-subprocess-local':
+      '@deepseek-ai/dsh-gis-sandbox-runner':
         specifier: workspace:*
-        version: link:../../subprocess/subprocess-local
+        version: link:../sandbox-runner
       '@deepseek-ai/schemastery':
         specifier: link:../../../vendor/schemastery
         version: link:../../../vendor/schemastery
@@ -12879,18 +12873,15 @@ importers:
       '@deepseek-ai/dsh-sandbox-policy':
         specifier: workspace:*
         version: link:../../sandbox/sandbox-policy
-      '@deepseek-ai/dsh-subprocess':
-        specifier: workspace:*
-        version: link:../../subprocess/subprocess
       '@deepseek-ai/dsh-tools':
         specifier: workspace:*
         version: link:../../core/tools
 
   packages/gis/map-layout:
     dependencies:
-      '@deepseek-ai/dsh-subprocess-local':
+      '@deepseek-ai/dsh-gis-sandbox-runner':
         specifier: workspace:*
-        version: link:../../subprocess/subprocess-local
+        version: link:../sandbox-runner
       '@deepseek-ai/schemastery':
         specifier: link:../../../vendor/schemastery
         version: link:../../../vendor/schemastery
@@ -12901,18 +12892,15 @@ importers:
       '@deepseek-ai/dsh-sandbox-policy':
         specifier: workspace:*
         version: link:../../sandbox/sandbox-policy
-      '@deepseek-ai/dsh-subprocess':
-        specifier: workspace:*
-        version: link:../../subprocess/subprocess
       '@deepseek-ai/dsh-tools':
         specifier: workspace:*
         version: link:../../core/tools
 
   packages/gis/map-production:
     dependencies:
-      '@deepseek-ai/dsh-subprocess-local':
+      '@deepseek-ai/dsh-gis-sandbox-runner':
         specifier: workspace:*
-        version: link:../../subprocess/subprocess-local
+        version: link:../sandbox-runner
       '@deepseek-ai/schemastery':
         specifier: link:../../../vendor/schemastery
         version: link:../../../vendor/schemastery
@@ -12923,18 +12911,15 @@ importers:
       '@deepseek-ai/dsh-sandbox-policy':
         specifier: workspace:*
         version: link:../../sandbox/sandbox-policy
-      '@deepseek-ai/dsh-subprocess':
-        specifier: workspace:*
-        version: link:../../subprocess/subprocess
       '@deepseek-ai/dsh-tools':
         specifier: workspace:*
         version: link:../../core/tools
 
   packages/gis/map-statistics:
     dependencies:
-      '@deepseek-ai/dsh-subprocess-local':
+      '@deepseek-ai/dsh-gis-sandbox-runner':
         specifier: workspace:*
-        version: link:../../subprocess/subprocess-local
+        version: link:../sandbox-runner
       '@deepseek-ai/schemastery':
         specifier: link:../../../vendor/schemastery
         version: link:../../../vendor/schemastery
@@ -12951,9 +12936,9 @@ importers:
       '@deepseek-ai/dsh-session':
         specifier: workspace:*
         version: link:../../core/session
-      '@deepseek-ai/dsh-subprocess':
+      '@deepseek-ai/dsh-subprocess-local':
         specifier: workspace:*
-        version: link:../../subprocess/subprocess
+        version: link:../../subprocess/subprocess-local
       '@deepseek-ai/dsh-tools':
         specifier: workspace:*
         version: link:../../core/tools
@@ -12995,9 +12980,9 @@ importers:
 
   packages/gis/network-access:
     dependencies:
-      '@deepseek-ai/dsh-subprocess-local':
+      '@deepseek-ai/dsh-gis-sandbox-runner':
         specifier: workspace:*
-        version: link:../../subprocess/subprocess-local
+        version: link:../sandbox-runner
       '@deepseek-ai/schemastery':
         specifier: link:../../../vendor/schemastery
         version: link:../../../vendor/schemastery
@@ -13014,18 +12999,18 @@ importers:
       '@deepseek-ai/dsh-session':
         specifier: workspace:*
         version: link:../../core/session
-      '@deepseek-ai/dsh-subprocess':
+      '@deepseek-ai/dsh-subprocess-local':
         specifier: workspace:*
-        version: link:../../subprocess/subprocess
+        version: link:../../subprocess/subprocess-local
       '@deepseek-ai/dsh-tools':
         specifier: workspace:*
         version: link:../../core/tools
 
   packages/gis/network-build:
     dependencies:
-      '@deepseek-ai/dsh-subprocess-local':
+      '@deepseek-ai/dsh-gis-sandbox-runner':
         specifier: workspace:*
-        version: link:../../subprocess/subprocess-local
+        version: link:../sandbox-runner
       '@deepseek-ai/schemastery':
         specifier: link:../../../vendor/schemastery
         version: link:../../../vendor/schemastery
@@ -13042,18 +13027,18 @@ importers:
       '@deepseek-ai/dsh-session':
         specifier: workspace:*
         version: link:../../core/session
-      '@deepseek-ai/dsh-subprocess':
+      '@deepseek-ai/dsh-subprocess-local':
         specifier: workspace:*
-        version: link:../../subprocess/subprocess
+        version: link:../../subprocess/subprocess-local
       '@deepseek-ai/dsh-tools':
         specifier: workspace:*
         version: link:../../core/tools
 
   packages/gis/network-route:
     dependencies:
-      '@deepseek-ai/dsh-subprocess-local':
+      '@deepseek-ai/dsh-gis-sandbox-runner':
         specifier: workspace:*
-        version: link:../../subprocess/subprocess-local
+        version: link:../sandbox-runner
       '@deepseek-ai/schemastery':
         specifier: link:../../../vendor/schemastery
         version: link:../../../vendor/schemastery
@@ -13070,15 +13055,18 @@ importers:
       '@deepseek-ai/dsh-session':
         specifier: workspace:*
         version: link:../../core/session
-      '@deepseek-ai/dsh-subprocess':
+      '@deepseek-ai/dsh-subprocess-local':
         specifier: workspace:*
-        version: link:../../subprocess/subprocess
+        version: link:../../subprocess/subprocess-local
       '@deepseek-ai/dsh-tools':
         specifier: workspace:*
         version: link:../../core/tools
 
   packages/gis/photo-camera:
     dependencies:
+      '@deepseek-ai/dsh-gis-sandbox-runner':
+        specifier: workspace:*
+        version: link:../sandbox-runner
       '@deepseek-ai/schemastery':
         specifier: link:../../../vendor/schemastery
         version: link:../../../vendor/schemastery
@@ -13089,18 +13077,15 @@ importers:
       '@deepseek-ai/dsh-sandbox-policy':
         specifier: workspace:*
         version: link:../../sandbox/sandbox-policy
-      '@deepseek-ai/dsh-subprocess':
-        specifier: workspace:*
-        version: link:../../subprocess/subprocess
       '@deepseek-ai/dsh-tools':
         specifier: workspace:*
         version: link:../../core/tools
 
   packages/gis/photo-ortho:
     dependencies:
-      '@deepseek-ai/dsh-subprocess-local':
+      '@deepseek-ai/dsh-gis-sandbox-runner':
         specifier: workspace:*
-        version: link:../../subprocess/subprocess-local
+        version: link:../sandbox-runner
       '@deepseek-ai/schemastery':
         specifier: link:../../../vendor/schemastery
         version: link:../../../vendor/schemastery
@@ -13117,18 +13102,18 @@ importers:
       '@deepseek-ai/dsh-session':
         specifier: workspace:*
         version: link:../../core/session
-      '@deepseek-ai/dsh-subprocess':
+      '@deepseek-ai/dsh-subprocess-local':
         specifier: workspace:*
-        version: link:../../subprocess/subprocess
+        version: link:../../subprocess/subprocess-local
       '@deepseek-ai/dsh-tools':
         specifier: workspace:*
         version: link:../../core/tools
 
   packages/gis/photo-quality:
     dependencies:
-      '@deepseek-ai/dsh-subprocess-local':
+      '@deepseek-ai/dsh-gis-sandbox-runner':
         specifier: workspace:*
-        version: link:../../subprocess/subprocess-local
+        version: link:../sandbox-runner
       '@deepseek-ai/schemastery':
         specifier: link:../../../vendor/schemastery
         version: link:../../../vendor/schemastery
@@ -13145,18 +13130,18 @@ importers:
       '@deepseek-ai/dsh-session':
         specifier: workspace:*
         version: link:../../core/session
-      '@deepseek-ai/dsh-subprocess':
+      '@deepseek-ai/dsh-subprocess-local':
         specifier: workspace:*
-        version: link:../../subprocess/subprocess
+        version: link:../../subprocess/subprocess-local
       '@deepseek-ai/dsh-tools':
         specifier: workspace:*
         version: link:../../core/tools
 
   packages/gis/photo-reconstruction:
     dependencies:
-      '@deepseek-ai/dsh-subprocess-local':
+      '@deepseek-ai/dsh-gis-sandbox-runner':
         specifier: workspace:*
-        version: link:../../subprocess/subprocess-local
+        version: link:../sandbox-runner
       '@deepseek-ai/schemastery':
         specifier: link:../../../vendor/schemastery
         version: link:../../../vendor/schemastery
@@ -13173,18 +13158,18 @@ importers:
       '@deepseek-ai/dsh-session':
         specifier: workspace:*
         version: link:../../core/session
-      '@deepseek-ai/dsh-subprocess':
+      '@deepseek-ai/dsh-subprocess-local':
         specifier: workspace:*
-        version: link:../../subprocess/subprocess
+        version: link:../../subprocess/subprocess-local
       '@deepseek-ai/dsh-tools':
         specifier: workspace:*
         version: link:../../core/tools
 
   packages/gis/photo-solver:
     dependencies:
-      '@deepseek-ai/dsh-subprocess-local':
+      '@deepseek-ai/dsh-gis-sandbox-runner':
         specifier: workspace:*
-        version: link:../../subprocess/subprocess-local
+        version: link:../sandbox-runner
       '@deepseek-ai/schemastery':
         specifier: link:../../../vendor/schemastery
         version: link:../../../vendor/schemastery
@@ -13201,9 +13186,9 @@ importers:
       '@deepseek-ai/dsh-session':
         specifier: workspace:*
         version: link:../../core/session
-      '@deepseek-ai/dsh-subprocess':
+      '@deepseek-ai/dsh-subprocess-local':
         specifier: workspace:*
-        version: link:../../subprocess/subprocess
+        version: link:../../subprocess/subprocess-local
       '@deepseek-ai/dsh-tools':
         specifier: workspace:*
         version: link:../../core/tools
@@ -13260,9 +13245,9 @@ importers:
 
   packages/gis/pointcloud-io:
     dependencies:
-      '@deepseek-ai/dsh-subprocess-local':
+      '@deepseek-ai/dsh-gis-sandbox-runner':
         specifier: workspace:*
-        version: link:../../subprocess/subprocess-local
+        version: link:../sandbox-runner
       '@deepseek-ai/schemastery':
         specifier: link:../../../vendor/schemastery
         version: link:../../../vendor/schemastery
@@ -13270,18 +13255,18 @@ importers:
       '@deepseek-ai/cordis':
         specifier: workspace:~
         version: link:../../../vendor/cordis
-      '@deepseek-ai/dsh-subprocess':
+      '@deepseek-ai/dsh-subprocess-local':
         specifier: workspace:*
-        version: link:../../subprocess/subprocess
+        version: link:../../subprocess/subprocess-local
       '@deepseek-ai/dsh-tools':
         specifier: workspace:*
         version: link:../../core/tools
 
   packages/gis/pointcloud-processing:
     dependencies:
-      '@deepseek-ai/dsh-subprocess-local':
+      '@deepseek-ai/dsh-gis-sandbox-runner':
         specifier: workspace:*
-        version: link:../../subprocess/subprocess-local
+        version: link:../sandbox-runner
       '@deepseek-ai/schemastery':
         specifier: link:../../../vendor/schemastery
         version: link:../../../vendor/schemastery
@@ -13289,9 +13274,9 @@ importers:
       '@deepseek-ai/cordis':
         specifier: workspace:~
         version: link:../../../vendor/cordis
-      '@deepseek-ai/dsh-subprocess':
+      '@deepseek-ai/dsh-subprocess-local':
         specifier: workspace:*
-        version: link:../../subprocess/subprocess
+        version: link:../../subprocess/subprocess-local
       '@deepseek-ai/dsh-tools':
         specifier: workspace:*
         version: link:../../core/tools
@@ -13301,9 +13286,9 @@ importers:
       '@deepseek-ai/dsh-gis-plugin-catalog':
         specifier: workspace:*
         version: link:../plugin-catalog
-      '@deepseek-ai/dsh-subprocess-local':
+      '@deepseek-ai/dsh-gis-sandbox-runner':
         specifier: workspace:*
-        version: link:../../subprocess/subprocess-local
+        version: link:../sandbox-runner
       '@deepseek-ai/schemastery':
         specifier: link:../../../vendor/schemastery
         version: link:../../../vendor/schemastery
@@ -13311,9 +13296,9 @@ importers:
       '@deepseek-ai/cordis':
         specifier: workspace:~
         version: link:../../../vendor/cordis
-      '@deepseek-ai/dsh-subprocess':
+      '@deepseek-ai/dsh-subprocess-local':
         specifier: workspace:*
-        version: link:../../subprocess/subprocess
+        version: link:../../subprocess/subprocess-local
       '@deepseek-ai/dsh-system-prompt':
         specifier: workspace:*
         version: link:../../core/system-prompt
@@ -13400,12 +13385,12 @@ importers:
 
   packages/gis/raster-algebra:
     dependencies:
+      '@deepseek-ai/dsh-gis-sandbox-runner':
+        specifier: workspace:*
+        version: link:../sandbox-runner
       '@deepseek-ai/dsh-raster-runtime':
         specifier: workspace:*
         version: link:../raster-runtime
-      '@deepseek-ai/dsh-subprocess-local':
-        specifier: workspace:*
-        version: link:../../subprocess/subprocess-local
       '@deepseek-ai/schemastery':
         specifier: link:../../../vendor/schemastery
         version: link:../../../vendor/schemastery
@@ -13413,18 +13398,18 @@ importers:
       '@deepseek-ai/cordis':
         specifier: workspace:~
         version: link:../../../vendor/cordis
-      '@deepseek-ai/dsh-subprocess':
+      '@deepseek-ai/dsh-subprocess-local':
         specifier: workspace:*
-        version: link:../../subprocess/subprocess
+        version: link:../../subprocess/subprocess-local
       '@deepseek-ai/dsh-tools':
         specifier: workspace:*
         version: link:../../core/tools
 
   packages/gis/raster-classification:
     dependencies:
-      '@deepseek-ai/dsh-subprocess-local':
+      '@deepseek-ai/dsh-gis-sandbox-runner':
         specifier: workspace:*
-        version: link:../../subprocess/subprocess-local
+        version: link:../sandbox-runner
       '@deepseek-ai/schemastery':
         specifier: link:../../../vendor/schemastery
         version: link:../../../vendor/schemastery
@@ -13432,21 +13417,21 @@ importers:
       '@deepseek-ai/cordis':
         specifier: workspace:~
         version: link:../../../vendor/cordis
-      '@deepseek-ai/dsh-subprocess':
+      '@deepseek-ai/dsh-subprocess-local':
         specifier: workspace:*
-        version: link:../../subprocess/subprocess
+        version: link:../../subprocess/subprocess-local
       '@deepseek-ai/dsh-tools':
         specifier: workspace:*
         version: link:../../core/tools
 
   packages/gis/raster-grid:
     dependencies:
+      '@deepseek-ai/dsh-gis-sandbox-runner':
+        specifier: workspace:*
+        version: link:../sandbox-runner
       '@deepseek-ai/dsh-raster-runtime':
         specifier: workspace:*
         version: link:../raster-runtime
-      '@deepseek-ai/dsh-subprocess-local':
-        specifier: workspace:*
-        version: link:../../subprocess/subprocess-local
       '@deepseek-ai/schemastery':
         specifier: link:../../../vendor/schemastery
         version: link:../../../vendor/schemastery
@@ -13454,21 +13439,21 @@ importers:
       '@deepseek-ai/cordis':
         specifier: workspace:~
         version: link:../../../vendor/cordis
-      '@deepseek-ai/dsh-subprocess':
+      '@deepseek-ai/dsh-subprocess-local':
         specifier: workspace:*
-        version: link:../../subprocess/subprocess
+        version: link:../../subprocess/subprocess-local
       '@deepseek-ai/dsh-tools':
         specifier: workspace:*
         version: link:../../core/tools
 
   packages/gis/raster-io:
     dependencies:
+      '@deepseek-ai/dsh-gis-sandbox-runner':
+        specifier: workspace:*
+        version: link:../sandbox-runner
       '@deepseek-ai/dsh-raster-runtime':
         specifier: workspace:*
         version: link:../raster-runtime
-      '@deepseek-ai/dsh-subprocess-local':
-        specifier: workspace:*
-        version: link:../../subprocess/subprocess-local
       '@deepseek-ai/schemastery':
         specifier: link:../../../vendor/schemastery
         version: link:../../../vendor/schemastery
@@ -13476,9 +13461,9 @@ importers:
       '@deepseek-ai/cordis':
         specifier: workspace:~
         version: link:../../../vendor/cordis
-      '@deepseek-ai/dsh-subprocess':
+      '@deepseek-ai/dsh-subprocess-local':
         specifier: workspace:*
-        version: link:../../subprocess/subprocess
+        version: link:../../subprocess/subprocess-local
       '@deepseek-ai/dsh-tools':
         specifier: workspace:*
         version: link:../../core/tools
@@ -13487,9 +13472,9 @@ importers:
 
   packages/gis/raster-statistics:
     dependencies:
-      '@deepseek-ai/dsh-subprocess-local':
+      '@deepseek-ai/dsh-gis-sandbox-runner':
         specifier: workspace:*
-        version: link:../../subprocess/subprocess-local
+        version: link:../sandbox-runner
       '@deepseek-ai/schemastery':
         specifier: link:../../../vendor/schemastery
         version: link:../../../vendor/schemastery
@@ -13500,18 +13485,18 @@ importers:
       '@deepseek-ai/dsh-sandbox-policy':
         specifier: workspace:*
         version: link:../../sandbox/sandbox-policy
-      '@deepseek-ai/dsh-subprocess':
+      '@deepseek-ai/dsh-subprocess-local':
         specifier: workspace:*
-        version: link:../../subprocess/subprocess
+        version: link:../../subprocess/subprocess-local
       '@deepseek-ai/dsh-tools':
         specifier: workspace:*
         version: link:../../core/tools
 
   packages/gis/rs-app-agriculture:
     dependencies:
-      '@deepseek-ai/dsh-subprocess-local':
+      '@deepseek-ai/dsh-gis-sandbox-runner':
         specifier: workspace:*
-        version: link:../../subprocess/subprocess-local
+        version: link:../sandbox-runner
       '@deepseek-ai/schemastery':
         specifier: link:../../../vendor/schemastery
         version: link:../../../vendor/schemastery
@@ -13528,18 +13513,18 @@ importers:
       '@deepseek-ai/dsh-session':
         specifier: workspace:*
         version: link:../../core/session
-      '@deepseek-ai/dsh-subprocess':
+      '@deepseek-ai/dsh-subprocess-local':
         specifier: workspace:*
-        version: link:../../subprocess/subprocess
+        version: link:../../subprocess/subprocess-local
       '@deepseek-ai/dsh-tools':
         specifier: workspace:*
         version: link:../../core/tools
 
   packages/gis/rs-app-atmosphere:
     dependencies:
-      '@deepseek-ai/dsh-subprocess-local':
+      '@deepseek-ai/dsh-gis-sandbox-runner':
         specifier: workspace:*
-        version: link:../../subprocess/subprocess-local
+        version: link:../sandbox-runner
       '@deepseek-ai/schemastery':
         specifier: link:../../../vendor/schemastery
         version: link:../../../vendor/schemastery
@@ -13556,18 +13541,18 @@ importers:
       '@deepseek-ai/dsh-session':
         specifier: workspace:*
         version: link:../../core/session
-      '@deepseek-ai/dsh-subprocess':
+      '@deepseek-ai/dsh-subprocess-local':
         specifier: workspace:*
-        version: link:../../subprocess/subprocess
+        version: link:../../subprocess/subprocess-local
       '@deepseek-ai/dsh-tools':
         specifier: workspace:*
         version: link:../../core/tools
 
   packages/gis/rs-app-coastal-ocean:
     dependencies:
-      '@deepseek-ai/dsh-subprocess-local':
+      '@deepseek-ai/dsh-gis-sandbox-runner':
         specifier: workspace:*
-        version: link:../../subprocess/subprocess-local
+        version: link:../sandbox-runner
       '@deepseek-ai/schemastery':
         specifier: link:../../../vendor/schemastery
         version: link:../../../vendor/schemastery
@@ -13584,18 +13569,18 @@ importers:
       '@deepseek-ai/dsh-session':
         specifier: workspace:*
         version: link:../../core/session
-      '@deepseek-ai/dsh-subprocess':
+      '@deepseek-ai/dsh-subprocess-local':
         specifier: workspace:*
-        version: link:../../subprocess/subprocess
+        version: link:../../subprocess/subprocess-local
       '@deepseek-ai/dsh-tools':
         specifier: workspace:*
         version: link:../../core/tools
 
   packages/gis/rs-app-cryosphere:
     dependencies:
-      '@deepseek-ai/dsh-subprocess-local':
+      '@deepseek-ai/dsh-gis-sandbox-runner':
         specifier: workspace:*
-        version: link:../../subprocess/subprocess-local
+        version: link:../sandbox-runner
       '@deepseek-ai/schemastery':
         specifier: link:../../../vendor/schemastery
         version: link:../../../vendor/schemastery
@@ -13612,18 +13597,18 @@ importers:
       '@deepseek-ai/dsh-session':
         specifier: workspace:*
         version: link:../../core/session
-      '@deepseek-ai/dsh-subprocess':
+      '@deepseek-ai/dsh-subprocess-local':
         specifier: workspace:*
-        version: link:../../subprocess/subprocess
+        version: link:../../subprocess/subprocess-local
       '@deepseek-ai/dsh-tools':
         specifier: workspace:*
         version: link:../../core/tools
 
   packages/gis/rs-app-ecosystem:
     dependencies:
-      '@deepseek-ai/dsh-subprocess-local':
+      '@deepseek-ai/dsh-gis-sandbox-runner':
         specifier: workspace:*
-        version: link:../../subprocess/subprocess-local
+        version: link:../sandbox-runner
       '@deepseek-ai/schemastery':
         specifier: link:../../../vendor/schemastery
         version: link:../../../vendor/schemastery
@@ -13640,18 +13625,18 @@ importers:
       '@deepseek-ai/dsh-session':
         specifier: workspace:*
         version: link:../../core/session
-      '@deepseek-ai/dsh-subprocess':
+      '@deepseek-ai/dsh-subprocess-local':
         specifier: workspace:*
-        version: link:../../subprocess/subprocess
+        version: link:../../subprocess/subprocess-local
       '@deepseek-ai/dsh-tools':
         specifier: workspace:*
         version: link:../../core/tools
 
   packages/gis/rs-app-flood:
     dependencies:
-      '@deepseek-ai/dsh-subprocess-local':
+      '@deepseek-ai/dsh-gis-sandbox-runner':
         specifier: workspace:*
-        version: link:../../subprocess/subprocess-local
+        version: link:../sandbox-runner
       '@deepseek-ai/schemastery':
         specifier: link:../../../vendor/schemastery
         version: link:../../../vendor/schemastery
@@ -13668,18 +13653,18 @@ importers:
       '@deepseek-ai/dsh-session':
         specifier: workspace:*
         version: link:../../core/session
-      '@deepseek-ai/dsh-subprocess':
+      '@deepseek-ai/dsh-subprocess-local':
         specifier: workspace:*
-        version: link:../../subprocess/subprocess
+        version: link:../../subprocess/subprocess-local
       '@deepseek-ai/dsh-tools':
         specifier: workspace:*
         version: link:../../core/tools
 
   packages/gis/rs-app-forestry:
     dependencies:
-      '@deepseek-ai/dsh-subprocess-local':
+      '@deepseek-ai/dsh-gis-sandbox-runner':
         specifier: workspace:*
-        version: link:../../subprocess/subprocess-local
+        version: link:../sandbox-runner
       '@deepseek-ai/schemastery':
         specifier: link:../../../vendor/schemastery
         version: link:../../../vendor/schemastery
@@ -13696,18 +13681,18 @@ importers:
       '@deepseek-ai/dsh-session':
         specifier: workspace:*
         version: link:../../core/session
-      '@deepseek-ai/dsh-subprocess':
+      '@deepseek-ai/dsh-subprocess-local':
         specifier: workspace:*
-        version: link:../../subprocess/subprocess
+        version: link:../../subprocess/subprocess-local
       '@deepseek-ai/dsh-tools':
         specifier: workspace:*
         version: link:../../core/tools
 
   packages/gis/rs-app-geohazard:
     dependencies:
-      '@deepseek-ai/dsh-subprocess-local':
+      '@deepseek-ai/dsh-gis-sandbox-runner':
         specifier: workspace:*
-        version: link:../../subprocess/subprocess-local
+        version: link:../sandbox-runner
       '@deepseek-ai/schemastery':
         specifier: link:../../../vendor/schemastery
         version: link:../../../vendor/schemastery
@@ -13724,18 +13709,18 @@ importers:
       '@deepseek-ai/dsh-session':
         specifier: workspace:*
         version: link:../../core/session
-      '@deepseek-ai/dsh-subprocess':
+      '@deepseek-ai/dsh-subprocess-local':
         specifier: workspace:*
-        version: link:../../subprocess/subprocess
+        version: link:../../subprocess/subprocess-local
       '@deepseek-ai/dsh-tools':
         specifier: workspace:*
         version: link:../../core/tools
 
   packages/gis/rs-app-geology:
     dependencies:
-      '@deepseek-ai/dsh-subprocess-local':
+      '@deepseek-ai/dsh-gis-sandbox-runner':
         specifier: workspace:*
-        version: link:../../subprocess/subprocess-local
+        version: link:../sandbox-runner
       '@deepseek-ai/schemastery':
         specifier: link:../../../vendor/schemastery
         version: link:../../../vendor/schemastery
@@ -13752,18 +13737,18 @@ importers:
       '@deepseek-ai/dsh-session':
         specifier: workspace:*
         version: link:../../core/session
-      '@deepseek-ai/dsh-subprocess':
+      '@deepseek-ai/dsh-subprocess-local':
         specifier: workspace:*
-        version: link:../../subprocess/subprocess
+        version: link:../../subprocess/subprocess-local
       '@deepseek-ai/dsh-tools':
         specifier: workspace:*
         version: link:../../core/tools
 
   packages/gis/rs-app-inland-water:
     dependencies:
-      '@deepseek-ai/dsh-subprocess-local':
+      '@deepseek-ai/dsh-gis-sandbox-runner':
         specifier: workspace:*
-        version: link:../../subprocess/subprocess-local
+        version: link:../sandbox-runner
       '@deepseek-ai/schemastery':
         specifier: link:../../../vendor/schemastery
         version: link:../../../vendor/schemastery
@@ -13780,18 +13765,18 @@ importers:
       '@deepseek-ai/dsh-session':
         specifier: workspace:*
         version: link:../../core/session
-      '@deepseek-ai/dsh-subprocess':
+      '@deepseek-ai/dsh-subprocess-local':
         specifier: workspace:*
-        version: link:../../subprocess/subprocess
+        version: link:../../subprocess/subprocess-local
       '@deepseek-ai/dsh-tools':
         specifier: workspace:*
         version: link:../../core/tools
 
   packages/gis/rs-app-landcover:
     dependencies:
-      '@deepseek-ai/dsh-subprocess-local':
+      '@deepseek-ai/dsh-gis-sandbox-runner':
         specifier: workspace:*
-        version: link:../../subprocess/subprocess-local
+        version: link:../sandbox-runner
       '@deepseek-ai/schemastery':
         specifier: link:../../../vendor/schemastery
         version: link:../../../vendor/schemastery
@@ -13808,18 +13793,18 @@ importers:
       '@deepseek-ai/dsh-session':
         specifier: workspace:*
         version: link:../../core/session
-      '@deepseek-ai/dsh-subprocess':
+      '@deepseek-ai/dsh-subprocess-local':
         specifier: workspace:*
-        version: link:../../subprocess/subprocess
+        version: link:../../subprocess/subprocess-local
       '@deepseek-ai/dsh-tools':
         specifier: workspace:*
         version: link:../../core/tools
 
   packages/gis/rs-app-soil:
     dependencies:
-      '@deepseek-ai/dsh-subprocess-local':
+      '@deepseek-ai/dsh-gis-sandbox-runner':
         specifier: workspace:*
-        version: link:../../subprocess/subprocess-local
+        version: link:../sandbox-runner
       '@deepseek-ai/schemastery':
         specifier: link:../../../vendor/schemastery
         version: link:../../../vendor/schemastery
@@ -13836,18 +13821,18 @@ importers:
       '@deepseek-ai/dsh-session':
         specifier: workspace:*
         version: link:../../core/session
-      '@deepseek-ai/dsh-subprocess':
+      '@deepseek-ai/dsh-subprocess-local':
         specifier: workspace:*
-        version: link:../../subprocess/subprocess
+        version: link:../../subprocess/subprocess-local
       '@deepseek-ai/dsh-tools':
         specifier: workspace:*
         version: link:../../core/tools
 
   packages/gis/rs-app-urban:
     dependencies:
-      '@deepseek-ai/dsh-subprocess-local':
+      '@deepseek-ai/dsh-gis-sandbox-runner':
         specifier: workspace:*
-        version: link:../../subprocess/subprocess-local
+        version: link:../sandbox-runner
       '@deepseek-ai/schemastery':
         specifier: link:../../../vendor/schemastery
         version: link:../../../vendor/schemastery
@@ -13864,18 +13849,18 @@ importers:
       '@deepseek-ai/dsh-session':
         specifier: workspace:*
         version: link:../../core/session
-      '@deepseek-ai/dsh-subprocess':
+      '@deepseek-ai/dsh-subprocess-local':
         specifier: workspace:*
-        version: link:../../subprocess/subprocess
+        version: link:../../subprocess/subprocess-local
       '@deepseek-ai/dsh-tools':
         specifier: workspace:*
         version: link:../../core/tools
 
   packages/gis/rs-app-vegetation:
     dependencies:
-      '@deepseek-ai/dsh-subprocess-local':
+      '@deepseek-ai/dsh-gis-sandbox-runner':
         specifier: workspace:*
-        version: link:../../subprocess/subprocess-local
+        version: link:../sandbox-runner
       '@deepseek-ai/schemastery':
         specifier: link:../../../vendor/schemastery
         version: link:../../../vendor/schemastery
@@ -13892,18 +13877,18 @@ importers:
       '@deepseek-ai/dsh-session':
         specifier: workspace:*
         version: link:../../core/session
-      '@deepseek-ai/dsh-subprocess':
+      '@deepseek-ai/dsh-subprocess-local':
         specifier: workspace:*
-        version: link:../../subprocess/subprocess
+        version: link:../../subprocess/subprocess-local
       '@deepseek-ai/dsh-tools':
         specifier: workspace:*
         version: link:../../core/tools
 
   packages/gis/rs-app-wildfire:
     dependencies:
-      '@deepseek-ai/dsh-subprocess-local':
+      '@deepseek-ai/dsh-gis-sandbox-runner':
         specifier: workspace:*
-        version: link:../../subprocess/subprocess-local
+        version: link:../sandbox-runner
       '@deepseek-ai/schemastery':
         specifier: link:../../../vendor/schemastery
         version: link:../../../vendor/schemastery
@@ -13920,18 +13905,18 @@ importers:
       '@deepseek-ai/dsh-session':
         specifier: workspace:*
         version: link:../../core/session
-      '@deepseek-ai/dsh-subprocess':
+      '@deepseek-ai/dsh-subprocess-local':
         specifier: workspace:*
-        version: link:../../subprocess/subprocess
+        version: link:../../subprocess/subprocess-local
       '@deepseek-ai/dsh-tools':
         specifier: workspace:*
         version: link:../../core/tools
 
   packages/gis/rs-change:
     dependencies:
-      '@deepseek-ai/dsh-subprocess-local':
+      '@deepseek-ai/dsh-gis-sandbox-runner':
         specifier: workspace:*
-        version: link:../../subprocess/subprocess-local
+        version: link:../sandbox-runner
       '@deepseek-ai/schemastery':
         specifier: link:../../../vendor/schemastery
         version: link:../../../vendor/schemastery
@@ -13948,18 +13933,18 @@ importers:
       '@deepseek-ai/dsh-session':
         specifier: workspace:*
         version: link:../../core/session
-      '@deepseek-ai/dsh-subprocess':
+      '@deepseek-ai/dsh-subprocess-local':
         specifier: workspace:*
-        version: link:../../subprocess/subprocess
+        version: link:../../subprocess/subprocess-local
       '@deepseek-ai/dsh-tools':
         specifier: workspace:*
         version: link:../../core/tools
 
   packages/gis/rs-classification:
     dependencies:
-      '@deepseek-ai/dsh-subprocess-local':
+      '@deepseek-ai/dsh-gis-sandbox-runner':
         specifier: workspace:*
-        version: link:../../subprocess/subprocess-local
+        version: link:../sandbox-runner
       '@deepseek-ai/schemastery':
         specifier: link:../../../vendor/schemastery
         version: link:../../../vendor/schemastery
@@ -13976,18 +13961,18 @@ importers:
       '@deepseek-ai/dsh-session':
         specifier: workspace:*
         version: link:../../core/session
-      '@deepseek-ai/dsh-subprocess':
+      '@deepseek-ai/dsh-subprocess-local':
         specifier: workspace:*
-        version: link:../../subprocess/subprocess
+        version: link:../../subprocess/subprocess-local
       '@deepseek-ai/dsh-tools':
         specifier: workspace:*
         version: link:../../core/tools
 
   packages/gis/rs-detection:
     dependencies:
-      '@deepseek-ai/dsh-subprocess-local':
+      '@deepseek-ai/dsh-gis-sandbox-runner':
         specifier: workspace:*
-        version: link:../../subprocess/subprocess-local
+        version: link:../sandbox-runner
       '@deepseek-ai/schemastery':
         specifier: link:../../../vendor/schemastery
         version: link:../../../vendor/schemastery
@@ -14004,18 +13989,18 @@ importers:
       '@deepseek-ai/dsh-session':
         specifier: workspace:*
         version: link:../../core/session
-      '@deepseek-ai/dsh-subprocess':
+      '@deepseek-ai/dsh-subprocess-local':
         specifier: workspace:*
-        version: link:../../subprocess/subprocess
+        version: link:../../subprocess/subprocess-local
       '@deepseek-ai/dsh-tools':
         specifier: workspace:*
         version: link:../../core/tools
 
   packages/gis/rs-geometric:
     dependencies:
-      '@deepseek-ai/dsh-subprocess-local':
+      '@deepseek-ai/dsh-gis-sandbox-runner':
         specifier: workspace:*
-        version: link:../../subprocess/subprocess-local
+        version: link:../sandbox-runner
       '@deepseek-ai/schemastery':
         specifier: link:../../../vendor/schemastery
         version: link:../../../vendor/schemastery
@@ -14032,9 +14017,9 @@ importers:
       '@deepseek-ai/dsh-session':
         specifier: workspace:*
         version: link:../../core/session
-      '@deepseek-ai/dsh-subprocess':
+      '@deepseek-ai/dsh-subprocess-local':
         specifier: workspace:*
-        version: link:../../subprocess/subprocess
+        version: link:../../subprocess/subprocess-local
       '@deepseek-ai/dsh-tools':
         specifier: workspace:*
         version: link:../../core/tools
@@ -14063,9 +14048,9 @@ importers:
 
   packages/gis/rs-lidar:
     dependencies:
-      '@deepseek-ai/dsh-subprocess-local':
+      '@deepseek-ai/dsh-gis-sandbox-runner':
         specifier: workspace:*
-        version: link:../../subprocess/subprocess-local
+        version: link:../sandbox-runner
       '@deepseek-ai/schemastery':
         specifier: link:../../../vendor/schemastery
         version: link:../../../vendor/schemastery
@@ -14082,9 +14067,9 @@ importers:
       '@deepseek-ai/dsh-session':
         specifier: workspace:*
         version: link:../../core/session
-      '@deepseek-ai/dsh-subprocess':
+      '@deepseek-ai/dsh-subprocess-local':
         specifier: workspace:*
-        version: link:../../subprocess/subprocess
+        version: link:../../subprocess/subprocess-local
       '@deepseek-ai/dsh-tools':
         specifier: workspace:*
         version: link:../../core/tools
@@ -14113,9 +14098,9 @@ importers:
 
   packages/gis/rs-quality:
     dependencies:
-      '@deepseek-ai/dsh-subprocess-local':
+      '@deepseek-ai/dsh-gis-sandbox-runner':
         specifier: workspace:*
-        version: link:../../subprocess/subprocess-local
+        version: link:../sandbox-runner
       '@deepseek-ai/schemastery':
         specifier: link:../../../vendor/schemastery
         version: link:../../../vendor/schemastery
@@ -14132,18 +14117,18 @@ importers:
       '@deepseek-ai/dsh-session':
         specifier: workspace:*
         version: link:../../core/session
-      '@deepseek-ai/dsh-subprocess':
+      '@deepseek-ai/dsh-subprocess-local':
         specifier: workspace:*
-        version: link:../../subprocess/subprocess
+        version: link:../../subprocess/subprocess-local
       '@deepseek-ai/dsh-tools':
         specifier: workspace:*
         version: link:../../core/tools
 
   packages/gis/rs-radiometry:
     dependencies:
-      '@deepseek-ai/dsh-subprocess-local':
+      '@deepseek-ai/dsh-gis-sandbox-runner':
         specifier: workspace:*
-        version: link:../../subprocess/subprocess-local
+        version: link:../sandbox-runner
       '@deepseek-ai/schemastery':
         specifier: link:../../../vendor/schemastery
         version: link:../../../vendor/schemastery
@@ -14160,18 +14145,18 @@ importers:
       '@deepseek-ai/dsh-session':
         specifier: workspace:*
         version: link:../../core/session
-      '@deepseek-ai/dsh-subprocess':
+      '@deepseek-ai/dsh-subprocess-local':
         specifier: workspace:*
-        version: link:../../subprocess/subprocess
+        version: link:../../subprocess/subprocess-local
       '@deepseek-ai/dsh-tools':
         specifier: workspace:*
         version: link:../../core/tools
 
   packages/gis/rs-sar:
     dependencies:
-      '@deepseek-ai/dsh-subprocess-local':
+      '@deepseek-ai/dsh-gis-sandbox-runner':
         specifier: workspace:*
-        version: link:../../subprocess/subprocess-local
+        version: link:../sandbox-runner
       '@deepseek-ai/schemastery':
         specifier: link:../../../vendor/schemastery
         version: link:../../../vendor/schemastery
@@ -14188,18 +14173,18 @@ importers:
       '@deepseek-ai/dsh-session':
         specifier: workspace:*
         version: link:../../core/session
-      '@deepseek-ai/dsh-subprocess':
+      '@deepseek-ai/dsh-subprocess-local':
         specifier: workspace:*
-        version: link:../../subprocess/subprocess
+        version: link:../../subprocess/subprocess-local
       '@deepseek-ai/dsh-tools':
         specifier: workspace:*
         version: link:../../core/tools
 
   packages/gis/rs-segmentation:
     dependencies:
-      '@deepseek-ai/dsh-subprocess-local':
+      '@deepseek-ai/dsh-gis-sandbox-runner':
         specifier: workspace:*
-        version: link:../../subprocess/subprocess-local
+        version: link:../sandbox-runner
       '@deepseek-ai/schemastery':
         specifier: link:../../../vendor/schemastery
         version: link:../../../vendor/schemastery
@@ -14216,18 +14201,18 @@ importers:
       '@deepseek-ai/dsh-session':
         specifier: workspace:*
         version: link:../../core/session
-      '@deepseek-ai/dsh-subprocess':
+      '@deepseek-ai/dsh-subprocess-local':
         specifier: workspace:*
-        version: link:../../subprocess/subprocess
+        version: link:../../subprocess/subprocess-local
       '@deepseek-ai/dsh-tools':
         specifier: workspace:*
         version: link:../../core/tools
 
   packages/gis/rs-spatial-features:
     dependencies:
-      '@deepseek-ai/dsh-subprocess-local':
+      '@deepseek-ai/dsh-gis-sandbox-runner':
         specifier: workspace:*
-        version: link:../../subprocess/subprocess-local
+        version: link:../sandbox-runner
       '@deepseek-ai/schemastery':
         specifier: link:../../../vendor/schemastery
         version: link:../../../vendor/schemastery
@@ -14244,9 +14229,9 @@ importers:
       '@deepseek-ai/dsh-session':
         specifier: workspace:*
         version: link:../../core/session
-      '@deepseek-ai/dsh-subprocess':
+      '@deepseek-ai/dsh-subprocess-local':
         specifier: workspace:*
-        version: link:../../subprocess/subprocess
+        version: link:../../subprocess/subprocess-local
       '@deepseek-ai/dsh-tools':
         specifier: workspace:*
         version: link:../../core/tools
@@ -14278,9 +14263,9 @@ importers:
 
   packages/gis/rs-thermal:
     dependencies:
-      '@deepseek-ai/dsh-subprocess-local':
+      '@deepseek-ai/dsh-gis-sandbox-runner':
         specifier: workspace:*
-        version: link:../../subprocess/subprocess-local
+        version: link:../sandbox-runner
       '@deepseek-ai/schemastery':
         specifier: link:../../../vendor/schemastery
         version: link:../../../vendor/schemastery
@@ -14297,18 +14282,18 @@ importers:
       '@deepseek-ai/dsh-session':
         specifier: workspace:*
         version: link:../../core/session
-      '@deepseek-ai/dsh-subprocess':
+      '@deepseek-ai/dsh-subprocess-local':
         specifier: workspace:*
-        version: link:../../subprocess/subprocess
+        version: link:../../subprocess/subprocess-local
       '@deepseek-ai/dsh-tools':
         specifier: workspace:*
         version: link:../../core/tools
 
   packages/gis/rs-time-series:
     dependencies:
-      '@deepseek-ai/dsh-subprocess-local':
+      '@deepseek-ai/dsh-gis-sandbox-runner':
         specifier: workspace:*
-        version: link:../../subprocess/subprocess-local
+        version: link:../sandbox-runner
       '@deepseek-ai/schemastery':
         specifier: link:../../../vendor/schemastery
         version: link:../../../vendor/schemastery
@@ -14325,9 +14310,9 @@ importers:
       '@deepseek-ai/dsh-session':
         specifier: workspace:*
         version: link:../../core/session
-      '@deepseek-ai/dsh-subprocess':
+      '@deepseek-ai/dsh-subprocess-local':
         specifier: workspace:*
-        version: link:../../subprocess/subprocess
+        version: link:../../subprocess/subprocess-local
       '@deepseek-ai/dsh-tools':
         specifier: workspace:*
         version: link:../../core/tools
@@ -14336,9 +14321,9 @@ importers:
 
   packages/gis/schema-clean:
     dependencies:
-      '@deepseek-ai/dsh-subprocess-local':
+      '@deepseek-ai/dsh-gis-sandbox-runner':
         specifier: workspace:*
-        version: link:../../subprocess/subprocess-local
+        version: link:../sandbox-runner
       '@deepseek-ai/dsh-util-values':
         specifier: workspace:*
         version: link:../../util/values
@@ -14349,9 +14334,9 @@ importers:
       '@deepseek-ai/cordis':
         specifier: workspace:~
         version: link:../../../vendor/cordis
-      '@deepseek-ai/dsh-subprocess':
+      '@deepseek-ai/dsh-subprocess-local':
         specifier: workspace:*
-        version: link:../../subprocess/subprocess
+        version: link:../../subprocess/subprocess-local
       '@deepseek-ai/dsh-system-prompt':
         specifier: workspace:*
         version: link:../../core/system-prompt
@@ -14364,9 +14349,9 @@ importers:
 
   packages/gis/spatial-db:
     dependencies:
-      '@deepseek-ai/dsh-subprocess-local':
+      '@deepseek-ai/dsh-gis-sandbox-runner':
         specifier: workspace:*
-        version: link:../../subprocess/subprocess-local
+        version: link:../sandbox-runner
       '@deepseek-ai/dsh-util-values':
         specifier: workspace:*
         version: link:../../util/values
@@ -14374,9 +14359,9 @@ importers:
       '@deepseek-ai/cordis':
         specifier: workspace:~
         version: link:../../../vendor/cordis
-      '@deepseek-ai/dsh-subprocess':
+      '@deepseek-ai/dsh-subprocess-local':
         specifier: workspace:*
-        version: link:../../subprocess/subprocess
+        version: link:../../subprocess/subprocess-local
       '@deepseek-ai/dsh-system-prompt':
         specifier: workspace:*
         version: link:../../core/system-prompt
@@ -14389,9 +14374,9 @@ importers:
 
   packages/gis/spatial-join:
     dependencies:
-      '@deepseek-ai/dsh-subprocess-local':
+      '@deepseek-ai/dsh-gis-sandbox-runner':
         specifier: workspace:*
-        version: link:../../subprocess/subprocess-local
+        version: link:../sandbox-runner
       '@deepseek-ai/dsh-util-values':
         specifier: workspace:*
         version: link:../../util/values
@@ -14408,9 +14393,9 @@ importers:
       '@deepseek-ai/cordis-plugin-loader':
         specifier: workspace:~
         version: link:../../../vendor/loader
-      '@deepseek-ai/dsh-subprocess':
+      '@deepseek-ai/dsh-subprocess-local':
         specifier: workspace:*
-        version: link:../../subprocess/subprocess
+        version: link:../../subprocess/subprocess-local
       '@deepseek-ai/dsh-system-prompt':
         specifier: workspace:*
         version: link:../../core/system-prompt
@@ -14426,9 +14411,9 @@ importers:
       '@deepseek-ai/dsh-api-workspace-files':
         specifier: workspace:*
         version: link:../../api/workspace-files
-      '@deepseek-ai/dsh-subprocess-local':
+      '@deepseek-ai/dsh-gis-sandbox-runner':
         specifier: workspace:*
-        version: link:../../subprocess/subprocess-local
+        version: link:../sandbox-runner
       '@deepseek-ai/schemastery':
         specifier: link:../../../vendor/schemastery
         version: link:../../../vendor/schemastery
@@ -14439,18 +14424,15 @@ importers:
       '@deepseek-ai/dsh-sandbox-policy':
         specifier: workspace:*
         version: link:../../sandbox/sandbox-policy
-      '@deepseek-ai/dsh-subprocess':
-        specifier: workspace:*
-        version: link:../../subprocess/subprocess
       '@deepseek-ai/dsh-tools':
         specifier: workspace:*
         version: link:../../core/tools
 
   packages/gis/stat-pattern:
     dependencies:
-      '@deepseek-ai/dsh-subprocess-local':
+      '@deepseek-ai/dsh-gis-sandbox-runner':
         specifier: workspace:*
-        version: link:../../subprocess/subprocess-local
+        version: link:../sandbox-runner
       '@deepseek-ai/schemastery':
         specifier: link:../../../vendor/schemastery
         version: link:../../../vendor/schemastery
@@ -14467,18 +14449,18 @@ importers:
       '@deepseek-ai/dsh-session':
         specifier: workspace:*
         version: link:../../core/session
-      '@deepseek-ai/dsh-subprocess':
+      '@deepseek-ai/dsh-subprocess-local':
         specifier: workspace:*
-        version: link:../../subprocess/subprocess
+        version: link:../../subprocess/subprocess-local
       '@deepseek-ai/dsh-tools':
         specifier: workspace:*
         version: link:../../core/tools
 
   packages/gis/stat-regression:
     dependencies:
-      '@deepseek-ai/dsh-subprocess-local':
+      '@deepseek-ai/dsh-gis-sandbox-runner':
         specifier: workspace:*
-        version: link:../../subprocess/subprocess-local
+        version: link:../sandbox-runner
       '@deepseek-ai/schemastery':
         specifier: link:../../../vendor/schemastery
         version: link:../../../vendor/schemastery
@@ -14495,18 +14477,18 @@ importers:
       '@deepseek-ai/dsh-session':
         specifier: workspace:*
         version: link:../../core/session
-      '@deepseek-ai/dsh-subprocess':
+      '@deepseek-ai/dsh-subprocess-local':
         specifier: workspace:*
-        version: link:../../subprocess/subprocess
+        version: link:../../subprocess/subprocess-local
       '@deepseek-ai/dsh-tools':
         specifier: workspace:*
         version: link:../../core/tools
 
   packages/gis/survey-adjustment:
     dependencies:
-      '@deepseek-ai/dsh-subprocess-local':
+      '@deepseek-ai/dsh-gis-sandbox-runner':
         specifier: workspace:*
-        version: link:../../subprocess/subprocess-local
+        version: link:../sandbox-runner
       '@deepseek-ai/schemastery':
         specifier: link:../../../vendor/schemastery
         version: link:../../../vendor/schemastery
@@ -14523,18 +14505,18 @@ importers:
       '@deepseek-ai/dsh-session':
         specifier: workspace:*
         version: link:../../core/session
-      '@deepseek-ai/dsh-subprocess':
+      '@deepseek-ai/dsh-subprocess-local':
         specifier: workspace:*
-        version: link:../../subprocess/subprocess
+        version: link:../../subprocess/subprocess-local
       '@deepseek-ai/dsh-tools':
         specifier: workspace:*
         version: link:../../core/tools
 
   packages/gis/survey-engineering:
     dependencies:
-      '@deepseek-ai/dsh-subprocess-local':
+      '@deepseek-ai/dsh-gis-sandbox-runner':
         specifier: workspace:*
-        version: link:../../subprocess/subprocess-local
+        version: link:../sandbox-runner
       '@deepseek-ai/schemastery':
         specifier: link:../../../vendor/schemastery
         version: link:../../../vendor/schemastery
@@ -14551,18 +14533,18 @@ importers:
       '@deepseek-ai/dsh-session':
         specifier: workspace:*
         version: link:../../core/session
-      '@deepseek-ai/dsh-subprocess':
+      '@deepseek-ai/dsh-subprocess-local':
         specifier: workspace:*
-        version: link:../../subprocess/subprocess
+        version: link:../../subprocess/subprocess-local
       '@deepseek-ai/dsh-tools':
         specifier: workspace:*
         version: link:../../core/tools
 
   packages/gis/temporal-query:
     dependencies:
-      '@deepseek-ai/dsh-subprocess-local':
+      '@deepseek-ai/dsh-gis-sandbox-runner':
         specifier: workspace:*
-        version: link:../../subprocess/subprocess-local
+        version: link:../sandbox-runner
       '@deepseek-ai/schemastery':
         specifier: link:../../../vendor/schemastery
         version: link:../../../vendor/schemastery
@@ -14576,21 +14558,21 @@ importers:
       '@deepseek-ai/dsh-session':
         specifier: workspace:*
         version: link:../../core/session
-      '@deepseek-ai/dsh-subprocess':
+      '@deepseek-ai/dsh-subprocess-local':
         specifier: workspace:*
-        version: link:../../subprocess/subprocess
+        version: link:../../subprocess/subprocess-local
       '@deepseek-ai/dsh-tools':
         specifier: workspace:*
         version: link:../../core/tools
 
   packages/gis/terrain-derivatives:
     dependencies:
+      '@deepseek-ai/dsh-gis-sandbox-runner':
+        specifier: workspace:*
+        version: link:../sandbox-runner
       '@deepseek-ai/dsh-gis-workbench-policy':
         specifier: workspace:~
         version: link:../../preset/gis-workbench-policy
-      '@deepseek-ai/dsh-subprocess-local':
-        specifier: workspace:*
-        version: link:../../subprocess/subprocess-local
       '@deepseek-ai/schemastery':
         specifier: link:../../../vendor/schemastery
         version: link:../../../vendor/schemastery
@@ -14622,9 +14604,6 @@ importers:
       '@deepseek-ai/dsh-session-projection':
         specifier: workspace:*
         version: link:../../session/session-projection
-      '@deepseek-ai/dsh-subprocess':
-        specifier: workspace:*
-        version: link:../../subprocess/subprocess
       '@deepseek-ai/dsh-tools':
         specifier: workspace:*
         version: link:../../core/tools
@@ -14634,9 +14613,9 @@ importers:
 
   packages/gis/terrain-surface-model:
     dependencies:
-      '@deepseek-ai/dsh-subprocess-local':
+      '@deepseek-ai/dsh-gis-sandbox-runner':
         specifier: workspace:*
-        version: link:../../subprocess/subprocess-local
+        version: link:../sandbox-runner
       '@deepseek-ai/schemastery':
         specifier: link:../../../vendor/schemastery
         version: link:../../../vendor/schemastery
@@ -14647,18 +14626,15 @@ importers:
       '@deepseek-ai/dsh-sandbox-policy':
         specifier: workspace:*
         version: link:../../sandbox/sandbox-policy
-      '@deepseek-ai/dsh-subprocess':
-        specifier: workspace:*
-        version: link:../../subprocess/subprocess
       '@deepseek-ai/dsh-tools':
         specifier: workspace:*
         version: link:../../core/tools
 
   packages/gis/terrain-visibility:
     dependencies:
-      '@deepseek-ai/dsh-subprocess-local':
+      '@deepseek-ai/dsh-gis-sandbox-runner':
         specifier: workspace:*
-        version: link:../../subprocess/subprocess-local
+        version: link:../sandbox-runner
       '@deepseek-ai/schemastery':
         specifier: link:../../../vendor/schemastery
         version: link:../../../vendor/schemastery
@@ -14669,18 +14645,15 @@ importers:
       '@deepseek-ai/dsh-sandbox-policy':
         specifier: workspace:*
         version: link:../../sandbox/sandbox-policy
-      '@deepseek-ai/dsh-subprocess':
-        specifier: workspace:*
-        version: link:../../subprocess/subprocess
       '@deepseek-ai/dsh-tools':
         specifier: workspace:*
         version: link:../../core/tools
 
   packages/gis/time-cube:
     dependencies:
-      '@deepseek-ai/dsh-subprocess-local':
+      '@deepseek-ai/dsh-gis-sandbox-runner':
         specifier: workspace:*
-        version: link:../../subprocess/subprocess-local
+        version: link:../sandbox-runner
       '@deepseek-ai/schemastery':
         specifier: link:../../../vendor/schemastery
         version: link:../../../vendor/schemastery
@@ -14697,18 +14670,18 @@ importers:
       '@deepseek-ai/dsh-session':
         specifier: workspace:*
         version: link:../../core/session
-      '@deepseek-ai/dsh-subprocess':
+      '@deepseek-ai/dsh-subprocess-local':
         specifier: workspace:*
-        version: link:../../subprocess/subprocess
+        version: link:../../subprocess/subprocess-local
       '@deepseek-ai/dsh-tools':
         specifier: workspace:*
         version: link:../../core/tools
 
   packages/gis/trajectory:
     dependencies:
-      '@deepseek-ai/dsh-subprocess-local':
+      '@deepseek-ai/dsh-gis-sandbox-runner':
         specifier: workspace:*
-        version: link:../../subprocess/subprocess-local
+        version: link:../sandbox-runner
       '@deepseek-ai/schemastery':
         specifier: link:../../../vendor/schemastery
         version: link:../../../vendor/schemastery
@@ -14725,9 +14698,9 @@ importers:
       '@deepseek-ai/dsh-session':
         specifier: workspace:*
         version: link:../../core/session
-      '@deepseek-ai/dsh-subprocess':
+      '@deepseek-ai/dsh-subprocess-local':
         specifier: workspace:*
-        version: link:../../subprocess/subprocess
+        version: link:../../subprocess/subprocess-local
       '@deepseek-ai/dsh-tools':
         specifier: workspace:*
         version: link:../../core/tools
@@ -14774,9 +14747,9 @@ importers:
 
   packages/gis/vector-overlay:
     dependencies:
-      '@deepseek-ai/dsh-subprocess-local':
+      '@deepseek-ai/dsh-gis-sandbox-runner':
         specifier: workspace:*
-        version: link:../../subprocess/subprocess-local
+        version: link:../sandbox-runner
       '@deepseek-ai/dsh-util-values':
         specifier: workspace:*
         version: link:../../util/values
@@ -14793,9 +14766,9 @@ importers:
       '@deepseek-ai/cordis-plugin-loader':
         specifier: workspace:~
         version: link:../../../vendor/loader
-      '@deepseek-ai/dsh-subprocess':
+      '@deepseek-ai/dsh-subprocess-local':
         specifier: workspace:*
-        version: link:../../subprocess/subprocess
+        version: link:../../subprocess/subprocess-local
       '@deepseek-ai/dsh-system-prompt':
         specifier: workspace:*
         version: link:../../core/system-prompt
@@ -14811,9 +14784,9 @@ importers:
 
   packages/gis/vector-topology:
     dependencies:
-      '@deepseek-ai/dsh-subprocess-local':
+      '@deepseek-ai/dsh-gis-sandbox-runner':
         specifier: workspace:*
-        version: link:../../subprocess/subprocess-local
+        version: link:../sandbox-runner
       '@deepseek-ai/dsh-util-values':
         specifier: workspace:*
         version: link:../../util/values
@@ -14827,9 +14800,9 @@ importers:
       '@deepseek-ai/cordis-plugin-loader':
         specifier: workspace:~
         version: link:../../../vendor/loader
-      '@deepseek-ai/dsh-subprocess':
+      '@deepseek-ai/dsh-subprocess-local':
         specifier: workspace:*
-        version: link:../../subprocess/subprocess
+        version: link:../../subprocess/subprocess-local
       '@deepseek-ai/dsh-system-prompt':
         specifier: workspace:*
         version: link:../../core/system-prompt

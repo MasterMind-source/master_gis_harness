@@ -71,11 +71,21 @@ def win_handle(stack, path, directory):
     return msvcrt.open_osfhandle(handle, os.O_RDONLY | os.O_BINARY)
 
 
+def mount_id(fd):
+    if sys.platform != 'linux':
+        return os.fstat(fd).st_dev
+    for line in Path('/proc/self/fdinfo', str(fd)).read_text().splitlines():
+        if line.startswith('mnt_id:'):
+            return int(line.split()[1])
+    raise Refusal('PATH_DENIED')
+
+
 class Directory:
-    def __init__(self, stack, path):
+    def __init__(self, stack, path, mount_root=None):
         require(path.is_absolute() and '..' not in path.parts)
         self.path = path
         self.stack = stack
+        self.mount = None
         if WINDOWS:
             require(path.drive and len(path.drive) == 2)
             cursor = Path(path.anchor)
@@ -86,9 +96,13 @@ class Directory:
             self.fd = None
         else:
             fd = None
-            for component in path.parts:
+            for i, component in enumerate(path.parts, 1):
                 fd = os.open(component, os.O_DIRECTORY | os.O_NOFOLLOW | os.O_RDONLY, dir_fd=fd)
                 stack.callback(os.close, fd)
+                if self.mount is not None:
+                    require(mount_id(fd) == self.mount)
+                elif mount_root is not None and i == len(mount_root.parts):
+                    self.mount = mount_id(fd)
             self.fd = fd
             self.held = Path('/proc/self/fd') / str(fd) if sys.platform == 'linux' else path
             require(os.path.samestat(os.fstat(fd), self.held.stat()), 'PATH_CHANGED')
@@ -116,6 +130,8 @@ class Directory:
                 os.close(fd)
                 raise Refusal('INPUT_BUSY') from error
         file = self.stack.enter_context(os.fdopen(fd, 'rb'))
+        if self.mount is not None:
+            require(mount_id(fd) == self.mount)
         require(version(os.fstat(fd)) == version(before), 'INPUT_CHANGED')
         return file, before
 
@@ -209,8 +225,8 @@ class Snapshot:
         self.check = check
         for spec in specs:
             *parents, name = parts(spec['path'])
-            directory = Directory(stack, root.joinpath(*parents))
-            alias = leaf(spec['name'])
+            directory = Directory(stack, root.joinpath(*parents), root if spec.get('sameMount') else None)
+            alias = '/'.join(parts(spec['name']))
             self.admit(directory, name, alias, spec)
             if name.lower().endswith('.shp'):
                 require(alias.lower().endswith('.shp'))
@@ -226,6 +242,7 @@ class Snapshot:
                 shm = os.path.lexists(directory.held / (name + '-shm'))
                 require(wal == shm, 'INPUT_BUSY')
                 if wal:
+                    require(not spec.get('exactBytes'), 'INPUT_BUSY')
                     for suffix in ('-wal', '-shm'):
                         self.admit(directory, name + suffix, None, spec)
                     wal_file = self.sources[-2][2]
@@ -240,6 +257,7 @@ class Snapshot:
             if alias is None:
                 continue
             dest = target / alias
+            dest.parent.mkdir(parents=True, exist_ok=True)
             require(not os.path.lexists(dest))
             limit = min(remaining, spec['maxBytes'])
             require(shutil.disk_usage(target).free >= info.st_size + reserve, 'DISK_FULL')
@@ -248,13 +266,20 @@ class Snapshot:
                 raw = stream(file, limit, check)
                 directory.check()
                 result = backup(file, directory.path / name, dest, limit, reserve, check)
+                if spec.get('exactBytes'):
+                    # Archives and signed catalogs identify the original, checkpointed bytes.
+                    dest.unlink()
+                    file.seek(0)
+                    with dest.open('xb') as output:
+                        result = stream(file, limit, check, output)
+                    require(result == raw, 'INPUT_CHANGED')
             else:
                 with dest.open('xb') as output:
                     result = raw = stream(file, limit, check, output)
             require(raw['bytes'] == info.st_size and spec.get('sha256', raw['sha256']) == raw['sha256'], 'INPUT_CHANGED')
             remaining -= result['bytes']
             if not WINDOWS:
-                dest.chmod(0o400)
+                dest.chmod(0o500 if spec.get('executable') else 0o400)
             if result['bytes'] >= LARGE:
                 key = result['sha256']
                 if key in cached:
@@ -284,6 +309,19 @@ class Snapshot:
         require(info.st_size <= spec['maxBytes'], 'BUDGET_EXCEEDED')
         self.sources.append((directory, name, file, info, alias, spec))
 
+    def source_hashes(self):
+        self.verify()
+        result = {}
+        for _, _, file, info, alias, _ in self.sources:
+            if alias is None:
+                continue
+            file.seek(0)
+            digest = stream(file, info.st_size, self.check)['sha256']
+            require(digest == self.entries[alias]['sourceSha256'], 'INPUT_CHANGED')
+            result[alias] = digest
+        self.verify()
+        return result
+
     def verify(self):
         self.check()
         for directory, name, group in self.groups:
@@ -296,3 +334,6 @@ class Snapshot:
                 for suffix in ('-wal', '-shm', '-journal'):
                     present = any(d is directory and n == name + suffix for d, n, *_ in self.sources)
                     require(os.path.lexists(directory.held / (name + suffix)) == present, 'INPUT_CHANGED')
+            if name.lower().endswith(('.tif', '.tiff')):
+                for suffix in ('.msk', '.aux.xml', '.ovr'):
+                    require(not os.path.lexists(directory.held / (name + suffix)), 'UNSUPPORTED_SIDECAR')

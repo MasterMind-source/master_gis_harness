@@ -1,6 +1,6 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-session'
-import type {} from '@deepseek-ai/dsh-subprocess'
+
 import type {} from '@deepseek-ai/dsh-sandbox-policy'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import schema from '@deepseek-ai/schemastery'
@@ -18,7 +18,7 @@ export interface Config {
 }
 
 export const name = pluginId
-export const inject = ['tools', 'sessions', 'subprocess', 'sandboxPolicy']
+export const inject = ['tools', 'sessions', 'sandboxPolicy']
 export const Config: schema<Config> = schema.object({
   workspaceRoot: schema.string().required(),
   runtimeRoot: schema.string().required(),

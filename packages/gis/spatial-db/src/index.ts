@@ -1,6 +1,6 @@
 /** Host-approved, fixed GeoPackage attribute query plugin. @module */
 import type { Context } from '@deepseek-ai/cordis'
-import type {} from '@deepseek-ai/dsh-subprocess'
+
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import z from '@deepseek-ai/schemastery'
 import { fileURLToPath } from 'node:url'
@@ -9,13 +9,13 @@ import type { QueryResult } from './result.ts'
 import { QueryRunner } from './runner.ts'
 
 export const name = 'dsh-gis-spatial-db'
-export const inject = ['tools', 'subprocess']
+export const inject = ['tools']
 /** Host-controlled paths and execution deadline; never model arguments. */
 export interface Config {
   /** Python executable for the configured worker. */
   python: string
-  /** Bubblewrap executable used for process isolation. */
-  bubblewrap: string
+  /** Legacy configuration field. The shared runner selects isolation. */
+  bubblewrap?: string
   /** Operator-supplied catalog for this deployment. */
   catalog: string
   /** Authorized root for Session files. */
@@ -24,11 +24,11 @@ export interface Config {
   runtimeRoot: string
   /** Execution deadline in milliseconds. */
   timeoutMs: number }
-export const Config: z<Config> = z.object({ python: z.string().required(), bubblewrap: z.string().required(),
+export const Config: z<Config> = z.object({ python: z.string().required(), bubblewrap: z.string(),
   catalog: z.string().required(), workspaceRoot: z.string().required(), runtimeRoot: z.string().required(),
   timeoutMs: z.number().required() })
 
-/** @param ctx - Native registry and managed subprocess provider. @param config - Trusted deployment configuration. */
+/** @param ctx - Native DSH services required by the adapter. @param config - Trusted deployment configuration. */
 export async function apply(ctx: Context, config: Config): Promise<void> {
   const runner = new QueryRunner(ctx, config, fileURLToPath(new URL('./backend.py', import.meta.url)))
   await runner.preflight()

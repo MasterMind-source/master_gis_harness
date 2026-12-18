@@ -23,7 +23,7 @@ kind: package-bundle
 <a id="usage"></a>
 ## 用法
 
-此可选 Host 插件使用发布的 CPython 3.14 Linux x86-64 wheel 锁。在解压后的包内运行 `python3.14 -m pip install --only-binary=:all: --require-hashes --target <backend-dir> -r lib/requirements.cp314-linux-x86_64.lock`。将 Session 工作区外的该规范目录配置为 `backendRoot`。Host 使用原生本地子进程和 bubblewrap 运行锁定后端，环境禁网并只读挂载输入。插件的 GIS 插件依赖为零。
+此可选 Host 插件使用发布的 CPython 3.14 Linux x86-64 wheel 锁。在解压后的包内运行 `python3.14 -m pip install --only-binary=:all: --require-hashes --target <backend-dir> -r lib/requirements.cp314-linux-x86_64.lock`。将 Session 工作区外的该规范目录配置为 `backendRoot`。Host 使用原生本地子进程和 bubblewrap 运行锁定后端，环境禁网并只读挂载输入。插件的 GIS 插件依赖为零。在 `L1_OCI` 下，工作进程从 `gis-oci-cpu:v7` 内的 `/opt/venvs/time-cube` 加载并核验依赖。
 
 <a id="register-observations-and-choose-time-bins"></a>
 ## 登记观测并选择时间桶

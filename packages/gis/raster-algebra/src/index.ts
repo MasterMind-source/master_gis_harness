@@ -1,6 +1,6 @@
 /** Finite block algebra on inspected, already aligned raster bands. @module */
 import type { Context } from '@deepseek-ai/cordis'
-import type {} from '@deepseek-ai/dsh-subprocess'
+
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import type { InferArgs } from '@deepseek-ai/dsh-tools'
 import type { ToolRunContext } from '@deepseek-ai/dsh-tools'
@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url'
 import { AlgebraRunner } from './runner.ts'
 import { algebraParameters, reclassParameters, outputSpec } from './schema.ts'
 export const name = 'dsh-gis-raster-algebra'
-export const inject = ['subprocess', 'tools']
+export const inject = ['tools']
 /** Explicit host authorization and finite process, input and staging budgets. */
 export interface Config {
   /** Absolute Python interpreter used by the isolated GDAL worker. */

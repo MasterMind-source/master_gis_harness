@@ -1,6 +1,6 @@
 /** Controlled LAS/LAZ IO with a single stable business Tool contract. */
 import type { Context } from '@deepseek-ai/cordis'
-import type {} from '@deepseek-ai/dsh-subprocess'
+
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import z from '@deepseek-ai/schemastery'
 import { fileURLToPath } from 'node:url'
@@ -8,7 +8,7 @@ import { PointCloudRunner } from './runner.ts'
 import { parameters, outputSpec } from './schema.ts'
 
 export const name = 'dsh-gis-pointcloud-io'
-export const inject = ['subprocess', 'tools']
+export const inject = ['tools']
 /** Host deployment settings for this plugin. */
 export interface Config {
   /** Python executable for the configured worker. */

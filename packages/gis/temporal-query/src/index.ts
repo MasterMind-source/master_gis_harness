@@ -1,6 +1,6 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-session'
-import type {} from '@deepseek-ai/dsh-subprocess'
+
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import z from '@deepseek-ai/schemastery'
 import { parameters, resultSchema } from './contract.ts'
@@ -36,8 +36,8 @@ export interface Config {
   datasets: Dataset[]
   /** Python executable for the configured worker. */
   python: string
-  /** Bubblewrap executable used for process isolation. */
-  bubblewrap: string
+  /** Legacy configuration field. The shared runner selects isolation. */
+  bubblewrap?: string
   /** Maximum source bytes allowed by the deployment. */
   maxSourceBytes: number
   /** Maximum rows allowed by the deployment. */
@@ -49,11 +49,11 @@ export interface Config {
 }
 
 export const name = 'gis-temporal-query'
-export const inject = ['sessions','tools','subprocess']
+export const inject = ['sessions', 'tools']
 export const Config: z<Config> = z.object({
   workspaceRoot:z.string().required(),
   python:z.string().default('/usr/bin/python3'),
-  bubblewrap:z.string().default('/usr/bin/bwrap'),
+  bubblewrap:z.string(),
   datasets:z.array(z.object({
     id:z.string().required(),path:z.string().required(),table:z.string().required(),primaryKey:z.string().required(),
     timeField:z.string(),validFrom:z.string(),validTo:z.string(),allowOpenEnd:z.boolean().default(false),
@@ -65,7 +65,7 @@ export const Config: z<Config> = z.object({
   timeoutMs:z.number().step(1).min(1).max(60_000).default(10_000),
 })
 
-/** @param ctx - native Session store, tool registry, and local subprocess owner. @param config - trusted deployment registration. */
+/** @param ctx - Native DSH services required by the adapter. @param config - trusted deployment registration. */
 export async function apply(ctx: Context, config: Config): Promise<void> {
   const runner = new QueryRunner(ctx, config)
   await runner.preflight()

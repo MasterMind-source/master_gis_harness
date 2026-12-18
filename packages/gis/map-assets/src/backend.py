@@ -9,7 +9,7 @@ import tarfile
 from xml.etree import ElementTree
 
 
-PROFILE = json.loads(Path('/backend-profile.json').read_text())
+PROFILE = json.loads(Path('/app/backend-profile.json').read_text())
 LIMITS = PROFILE['limits']
 SOURCE = PROFILE['source']
 SVG_NAMESPACE = '{http://www.w3.org/2000/svg}'
@@ -61,7 +61,7 @@ def read_member(bundle, members, name, maximum):
 
 
 def prepare_catalog(archive, selection):
-    result = Path('/result')
+    result = Path('/output')
     with tarfile.open(archive, 'r:gz') as bundle:
         members = {}
         expanded = 0

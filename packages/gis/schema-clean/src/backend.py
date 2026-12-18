@@ -214,8 +214,8 @@ def clean(q):
         # The Host owns the private parent; final publication uses exclusive link creation.
         if os.path.lexists(q['output']):fail('OUTPUT_EXISTS','Private output already exists')
         out=ogr.GetDriverByName('GPKG').CreateDataSource(q['output'])
-        identity=os.stat(q['output'],follow_symlinks=False)
-        with open(q['identityChannel'],'w') as channel:json.dump({'dev':identity.st_dev,'ino':identity.st_ino},channel);channel.flush()
+
+
         dest=out.CreateLayer(layername,l.GetSpatialRef(),l.GetGeomType(),options=['FID=fid','GEOMETRY_NAME=geom'])
         for m in maps:
             fld=ogr.FieldDefn(m['target'],TYPES[m['type']]);fld.SetNullable(m['nullable'])

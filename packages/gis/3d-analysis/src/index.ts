@@ -1,6 +1,6 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-session'
-import type {} from '@deepseek-ai/dsh-subprocess'
+
 import type {} from '@deepseek-ai/dsh-sandbox-policy'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import schema from '@deepseek-ai/schemastery'
@@ -52,7 +52,7 @@ export interface Config {
 /** Canonical plugin identity. */
 export const name = pluginId
 /** Required host services. */
-export const inject = ['tools', 'sessions', 'subprocess', 'sandboxPolicy']
+export const inject = ['tools', 'sessions', 'sandboxPolicy']
 
 /** Deployment fields only. The model cannot select the native build. */
 export const Config: schema<Config> = schema.object({

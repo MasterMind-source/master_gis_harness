@@ -1,4 +1,4 @@
-"""Bounded ZIP_STORED archive over host-pinned descriptors. No caller paths for payloads."""
+"""Build and reopen a ZIP_STORED archive from numbered, sealed inputs."""
 import hashlib
 import json
 import os
@@ -8,6 +8,7 @@ import stat
 import sys
 import time
 import zipfile
+from pathlib import Path
 
 CHUNK, FILE, OP, SESSION = 65536, 256 << 20, 512 << 20, 1 << 30
 ORDER = {
@@ -20,11 +21,6 @@ ORDER = {
 def require(ok, message):
     if not ok:
         raise ValueError(message)
-
-
-def proc(number):
-    require(type(number) is int and number > 2, 'descriptor')
-    return f'/proc/{os.getppid()}/fd/{number}'
 
 
 def signature(s):
@@ -78,27 +74,25 @@ def validate(job):
     return names, sum(sizes), manifest
 
 
-def build(job, tick):
+def build(job, tick, source_dir, output_path):
     names, total, manifest = validate(job)
     mixed = job['version'] == 'bundle-mixed-v1'
     extras = ([('report.json', job['report'].encode('utf8')), ('MANIFEST_SHA256.json', manifest)]
               if mixed else [('manifest.json', manifest)])
     counters = dict(chunks=0, maxRead=0)
     cap = total + 2 * CHUNK
-    resource.setrlimit(resource.RLIMIT_FSIZE, (cap, cap))
-    with open(proc(job['archive']), 'r+b', buffering=0) as file:
+    with output_path.open('x+b', buffering=0) as file:
         dest = os.fstat(file.fileno())
-        require(stat.S_ISREG(dest.st_mode) and dest.st_nlink == dest.st_size == 0, 'stage')
+        require(stat.S_ISREG(dest.st_mode) and dest.st_nlink == 1 and dest.st_size == 0, 'stage')
         with zipfile.ZipFile(file, 'w', compression=zipfile.ZIP_STORED, allowZip64=False) as archive:
-            for item in job['entries']:
-                with open(proc(item['fd']), 'rb', buffering=0) as source:
+            for index, item in enumerate(job['entries']):
+                with (source_dir / f'member-{index}').open('rb', buffering=0) as source:
                     info = os.fstat(source.fileno())
-                    require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and info.st_dev == dest.st_dev
-                            and signature(info) == item['identity'] and info.st_size == item['sizeBytes'], 'source')
+                    require(stat.S_ISREG(info.st_mode) and info.st_size == item['sizeBytes'], 'source')
                     with archive.open(zipfile.ZipInfo(item['packagePath']) if mixed else item['packagePath'], 'w') as member:
                         digest = transfer(source, info.st_size, tick, member, counters)
                     require(digest == item['sha256'], 'source SHA-256 mismatch')
-                    require(signature(os.fstat(source.fileno())) == item['identity'], 'changed')
+                    require(signature(os.fstat(source.fileno())) == signature(info), 'changed')
             for name, payload in extras:
                 archive.writestr(zipfile.ZipInfo(name) if mixed else name, payload)
         os.fsync(file.fileno())
@@ -126,47 +120,21 @@ def build(job, tick):
                     rssKiB=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss)
 
 
-def publish(job, tick):
-    # linkat follows only the private /proc descriptor. The new leaf cannot replace an existing entry.
-    root = proc(job['root'])
-    archive = proc(job['archive'])
-    require(re.fullmatch(r'[A-Za-z][A-Za-z0-9_-]{0,80}\.zip', job['output']), 'output')
-    directory = os.open(root, os.O_RDONLY | os.O_DIRECTORY)
-    try:
-        require(os.readlink(root) == job['cwd'] and os.path.samestat(os.fstat(directory),
-                os.stat(job['cwd'], follow_symlinks=False)), 'root')
-        for source in job['sources']:
-            require(signature(os.stat(proc(source['fd']))) == source['identity']
-                    and os.readlink(proc(source['fd'])) == job['cwd'] + '/' + source['path'], 'source changed')
-            if source['path'].lower().endswith('.gpkg'):
-                for suffix in ('-wal', '-shm', '-journal'):
-                    try:
-                        os.stat(source['path'] + suffix, dir_fd=directory, follow_symlinks=False)
-                    except FileNotFoundError:
-                        continue
-                    raise ValueError('sidecar')
-        info = os.stat(archive)
-        require(stat.S_ISREG(info.st_mode) and info.st_nlink == 0 and signature(info) == job['identity'], 'stage')
-        tick()
-        os.link(archive, job['output'], dst_dir_fd=directory, follow_symlinks=True)
-    finally:
-        os.close(directory)
-    return dict(published=True)
-
 
 def main():
     raw = sys.stdin.buffer.read(4 * CHUNK + 1)
     require(len(raw) <= 4 * CHUNK, 'request')
     job = json.loads(raw)
-    end = job['end']
-    require(isinstance(end, (int, float)) and end <= time.monotonic() + 120, 'deadline')
+    require(0 < job['seconds'] <= 120, 'deadline')
+    end = time.monotonic() + job['seconds']
 
     def tick():
         require(time.monotonic() < end, 'timeout')
 
     tick()
-    require(job['action'] in ('build', 'publish'), 'action')
-    print(json.dumps((build if job['action'] == 'build' else publish)(job, tick)))
+    cap = sum(item['sizeBytes'] for item in job['entries']) + 2 * CHUNK
+    resource.setrlimit(resource.RLIMIT_FSIZE, (cap, cap))
+    print(json.dumps(build(job, tick, Path('/input'), Path('/output/archive.zip'))))
 
 
 if __name__ == '__main__':

@@ -227,7 +227,7 @@ def main():
         resource.setrlimit(kind, (limit, limit))
     root = Path('/input')
     report = project(root, read_json(root/'request.json'))
-    with Path('/result/projection.json').open('x', encoding='utf-8') as output:
+    with Path('/output/projection.json').open('x', encoding='utf-8') as output:
         json.dump(report, output, ensure_ascii=True, allow_nan=False, separators=(',', ':'))
     return dict(status='ok', asOf=report['asOf'], counts=report['counts'], **identity)
 

@@ -2,7 +2,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import { defineTool } from '@deepseek-ai/dsh-tools'
-import { LocalSubprocessRuntime } from '@deepseek-ai/dsh-subprocess-local'
+
 import { SpatialJoinEngine, SpatialJoinError, type EngineConfig } from './engine.ts'
 import { parameters, outputSchema } from './schema.ts'
 /** Required deployment runtime, authorization and finite work budgets. */
@@ -22,15 +22,15 @@ export const Config = z.object({
 /** Logical Plugin identity; qgis variant version is recorded in each receipt. */
 export const name = 'gis-vector-spatial-join'
 /** Existing Host services; no parallel execution service. */
-export const inject = ['tools','subprocess']
+export const inject = ['tools']
 /**
  * Register the unique Tool and abort/join active work on unload.
  * @param ctx - Native Tools and local managed process services.
  * @param config - Explicit approved deployment configuration.
  */
 export function apply(ctx:Context,config:Config):void {
-  if (!(ctx.subprocess instanceof LocalSubprocessRuntime)) throw new SpatialJoinError('NOT_READY','Host local subprocess provider required')
-  const engine = new SpatialJoinEngine(ctx.subprocess,config)
+
+  const engine = new SpatialJoinEngine(config)
   ctx.effect(()=>()=>engine.dispose())
   ctx.effect(()=>ctx.tools.register(defineTool({
     name:'spatial.relate',description:'Join attributes, count matching B features per A, or aggregate numeric B values over spatial pairs. Preserves A geometry except grouped tables. Returns a new GeoPackage and bounded QC receipt; no scientific certification.',parameters,

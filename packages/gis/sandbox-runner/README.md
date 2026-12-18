@@ -23,7 +23,9 @@ GIS adapters use `withSandbox` to compute from private snapshots. The host verif
 
 `withSandbox(spec, signal, inspect)` holds a transaction for one trusted GIS adapter. The adapter authorizes a canonical workspace, supplies the packaged Python worker, relative source names, byte budgets, a combined cancellation and deadline signal, and the complete expected output set. A missing destination permits probes and in-memory results only. The host needs Python 3.13+ with SQLite. Set `GIS_HOST_PYTHON` to override the system interpreter.
 
-`GIS_SANDBOX_MODE` selects `L1_BWRAP` on Linux by default and `L1_OCI` elsewhere. OCI uses `GIS_OCI_ENGINE=docker` or `podman` and a locally provisioned `gis-oci-cpu` image for the five adapters. The host helper invokes a fixed network-isolated command, verifies exit and removes the named container before returning worker output. It forwards no model credentials or host workspace.
+`GIS_SANDBOX_MODE` selects `L1_BWRAP` on Linux by default and `L1_OCI` elsewhere. OCI uses `GIS_OCI_ENGINE=docker` or `podman` with locally provisioned images. The default image is `gis-oci-cpu:v7`. SAGA uses `gis-oci-saga:v7`. Keep approved runtime trees separate from workspaces. Linux binds them read-only at adapter-specific paths. OCI requires those resources inside the image. The helper verifies exit and removes the network-isolated container before returning worker output. OCI workers for `time-cube`, `stat-pattern` and `stat-regression` use separate interpreters at `/opt/venvs/<package>/bin/python3`. A missing environment fails the task.
+
+Use `runStaged` for an adapter's private dataset directory and `publishArtifacts` for its verified final group. Use `withWorkspace` for workers that expect a JSON job file. Declare the input fields and destination. The consumer reconstructs relative paths in disposable storage and exports only the designated result. A second read-only run verifies the staged files before publication.
 
 Read frozen inputs through `job.input`, add generated data with `job.prepare`, then call `job.run(request)`. Workers receive JSON on stdin and see read-only `/app` and `/input`, private `/tmp` and empty `/output`. A later run sees the original output read-only for independent checks. Verify the response and use `job.artifact` for host-generated reports. Returning from the callback authorizes the final checks and exclusive same-volume rename. Throw to veto publication.
 
@@ -31,9 +33,13 @@ Read frozen inputs through `job.input`, add generated data with `job.prepare`, t
 
 The helper pins directory components, rejects links and special files, checks source identity and timestamps, streams SHA-256 and binds Shapefile sidecars. A GeoPackage always goes through SQLite online backup. `sourceSha256` identifies the original file and `sha256` identifies the consumed snapshot, which includes committed WAL data. Only private copies of at least 16 MiB can share storage by digest within the transaction. The consumer verifies the frozen manifest and hashes before invoking the worker.
 
+For archives and signed file references, `exactBytes` rejects a live journal or WAL and verifies the original bytes again after SQLite validation. An authorized catalog can set `sourceRoot` separately from the publication root.
+
 Cancellation, deadlines, worker failure, OCI OOM and rejected QC discard staging before the commit decision. Once the exclusive rename begins the caller waits for settlement. On `CLEANUP_FAILED`, `PUBLICATION_UNKNOWN` or `OUTCOME_UNKNOWN`, inspect the destination, staging ownership and container state before retrying.
 
 ## Dev Note
+
+Run `node scripts/verify-gis-sandbox-adoption.ts` at the repository root to check production entry points, worker commands, dependencies and project references. The checker needs Node 24, TypeScript and Python 3.
 
 The [pilot tests](tests/pilots.test.mjs) use the same approved QGIS and PDAL binaries in both modes. Keep their hashes and the spectral runtime versions aligned with the deployed image.
 

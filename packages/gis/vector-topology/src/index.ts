@@ -2,7 +2,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import { defineTool } from '@deepseek-ai/dsh-tools'
-import { LocalSubprocessRuntime } from '@deepseek-ai/dsh-subprocess-local'
+
 import { caps, TopologyEngine, TopologyError, type EngineConfig } from './engine.ts'
 
 /** Explicit runtime, authorization root and bounded deployment resources. */
@@ -25,15 +25,15 @@ export const Config = z.object({
 /** Sole logical topology plugin identity. */
 export const name = 'gis-vector-topology'
 /** Existing Host local process provider and native Tools registry. */
-export const inject = ['tools', 'subprocess']
+export const inject = ['tools']
 /**
  * Register diagnostics and await active process exit on scope disposal.
- * @param ctx - Native tool and subprocess services.
+ * @param ctx - Native DSH services required by the adapter.
  * @param config - Approved Linux runtime, Session root and caps.
  */
 export function apply(ctx: Context, config: Config): void {
-  if (!(ctx.subprocess instanceof LocalSubprocessRuntime)) throw new TopologyError('BACKEND_UNAVAILABLE', 'Existing Host local subprocess provider required')
-  const engine = new TopologyEngine(ctx.subprocess, config)
+
+  const engine = new TopologyEngine(config)
   ctx.effect(() => () => engine.dispose())
   ctx.effect(() => ctx.tools.register(defineTool({
     name: 'vector.topology.validate',

@@ -184,7 +184,7 @@ def main():
         resource.setrlimit(kind, (limit,limit))
     root = Path('/input')
     report = prepare(root, read_json((root/'approved.json').read_bytes()))
-    with Path('/result/report.json').open('x', encoding='utf-8') as output:
+    with Path('/output/report.json').open('x', encoding='utf-8') as output:
         json.dump(report, output, allow_nan=False, separators=(',',':'))
     return dict(status='ok', counts=report['counts'], **identity)
 

@@ -1,6 +1,6 @@
 /** Native GeoTIFF point samples, band distributions and exact zonal statistics. @module */
 import type { Context } from '@deepseek-ai/cordis'
-import type {} from '@deepseek-ai/dsh-subprocess'
+
 import type {} from '@deepseek-ai/dsh-sandbox-policy'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import type { InferArgs, ToolRunContext } from '@deepseek-ai/dsh-tools'
@@ -12,8 +12,8 @@ import type { Request } from './schema.ts'
 
 /** Cordis plugin name. */
 export const name = 'dsh-gis-raster-statistics'
-/** Native registration and local subprocess services. */
-export const inject = ['tools', 'subprocess', 'sandboxPolicy']
+/** Native services required for registration. */
+export const inject = ['tools', 'sandboxPolicy']
 
 /** Explicit deployment authorization and budgets; all settings are required. */
 export interface Config {

@@ -41,6 +41,11 @@ function containsBlockedTerm(file: string, value: string): boolean {
   if (/^docs\/module-graph(?:\.zh)?\.md$/u.test(file)) value = value.replaceAll('pkg_gis_' + blockedTerm + '_evidence', '')
   if (/^docs\/event-producer-consumer(?:\.zh)?\.md$/u.test(file)) value = value.replaceAll('`' + blockedTerm + '-evidence`', '')
   if (file === 'packages/gis/hydro-watershed/src/schema.ts') value = value.replaceAll('entries.' + blockedTerm, '')
+  // The basin validator and its recorded v6.3 receipt consume the published hydro-watershed field.
+  if (file === 'packages/gis/plugin-catalog/src/facts.ts') value = value.replace(`, ${blockedTerm}: artifact }`, '')
+  if (file === 'packages/preset/gis-workbench-policy/tests/v63-receipts.json') {
+    value = value.replace(`"${blockedTerm}": {`, '').replace(`"path": "basin/${blockedTerm}.json"`, '')
+  }
   const owner = /^packages\/gis\/([^/]+)\//u.exec(file)?.[1]
   if (owner && receiptOwners.has(owner)) value = value.replace(receiptField, '')
   if (owner === 'hydro-watershed') value = value.replaceAll('hydro-watershed-' + blockedTerm, '')

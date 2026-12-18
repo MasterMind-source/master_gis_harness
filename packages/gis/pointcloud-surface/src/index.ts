@@ -1,7 +1,7 @@
 /** Native point-cloud surface product plugin. @module */
 import { emitReceiptV2, receiptV2Fields } from '@deepseek-ai/dsh-gis-plugin-catalog/contracts'
 import type { Context } from '@deepseek-ai/cordis'
-import type {} from '@deepseek-ai/dsh-subprocess'
+
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import Schema from '@deepseek-ai/schemastery'
 import { fileURLToPath } from 'node:url'
@@ -9,7 +9,7 @@ import { SurfaceRunner } from './runner.ts'
 import { failure, outputSchema, parameters, surfaceTool } from './schema.ts'
 
 export const name = 'dsh-gis-pointcloud-surface'
-export const inject = ['subprocess', 'tools']
+export const inject = ['tools']
 
 /** Host deployment settings for this plugin. */
 export interface Config {

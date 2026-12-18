@@ -7,7 +7,7 @@ from pathlib import Path
 import resource
 import sys
 
-PROFILE = json.loads(Path('/backend-profile.json').read_text())
+PROFILE = json.loads(Path('/app/backend-profile.json').read_text())
 LIMITS = PROFILE['limits']
 HEADER = ('detection_id', 'x_min', 'y_min', 'x_max_exclusive', 'y_max_exclusive', 'sum_abs_dn')
 

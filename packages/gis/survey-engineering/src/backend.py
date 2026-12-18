@@ -7,7 +7,7 @@ import re
 import resource
 import sys
 
-PROFILE = json.loads(Path('/backend-profile.json').read_text())
+PROFILE = json.loads(Path('/app/backend-profile.json').read_text())
 LIMITS = PROFILE['limits']
 WORD = re.compile(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,47}',re.ASCII)
 GRID = re.compile(r'LOCAL:[A-Za-z0-9][A-Za-z0-9_.-]{0,47}',re.ASCII)
@@ -134,7 +134,7 @@ def calculate(point_type):
               'angleConvention':'clockwise_from_grid_north','distanceType':'grid_horizontal',
               'station':input_data['station'],'backsight':input_data['backsight'],
               'statistics':statistics,'results':output}
-    Path('/result/setout.json').write_text(json.dumps(detail,allow_nan=False,separators=(',',':'))+'\n')
+    Path('/output/setout.json').write_text(json.dumps(detail,allow_nan=False,separators=(',',':'))+'\n')
     return statistics
 
 

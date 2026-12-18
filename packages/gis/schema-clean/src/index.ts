@@ -2,7 +2,7 @@
 import { Service, type Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import { defineTool } from '@deepseek-ai/dsh-tools'
-import { LocalSubprocessRuntime } from '@deepseek-ai/dsh-subprocess-local'
+
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 import { SchemaCleanEngine, SchemaCleanError, type EngineConfig, type ExecutionContext } from './engine.ts'
 import { validationParameters, cleaningParameters } from './schema.ts'
@@ -16,8 +16,8 @@ export const Config = z.object({
 })
 /** Stable Plugin identity. */
 export const name = 'gis-schema-clean'
-/** Native Tools and existing local subprocess provider. */
-export const inject = ['tools','subprocess']
+/** Native services required for registration. */
+export const inject = ['tools']
 /** Host entry points share the same authorization, budgets and cleanup as the Tools. */
 export class SchemaCleanService extends Service {
   /** @param ctx - Host services. @param engine - Plugin-owned executor. */
@@ -39,10 +39,10 @@ export class SchemaCleanService extends Service {
   attributesClean(args: Record<string,unknown>,exec:ExecutionContext): Promise<Record<string,
     JsonValue>> { return this.engine.attributesClean(args,exec) }
 }
-/** @param ctx - Native Tools and local subprocess services. @param config - Explicit approved runtime and authorization. */
+/** @param ctx - Native DSH services required by the adapter. @param config - Explicit approved runtime and authorization. */
 export async function apply(ctx:Context,config:Config):Promise<void> {
-  if (!(ctx.subprocess instanceof LocalSubprocessRuntime)) throw new SchemaCleanError('NOT_READY','Existing Host local subprocess provider required')
-  const engine=new SchemaCleanEngine(ctx.subprocess,config)
+
+  const engine=new SchemaCleanEngine(config)
   ctx.effect(()=>()=>engine.dispose())
   await ctx.plugin(SchemaCleanService,engine)
   ctx.effect(()=>ctx.tools.register(defineTool({

@@ -63,6 +63,7 @@
       "@deepseek-ai/dsh-gis-hydro-terrainflow": ["./packages/gis/hydro-terrainflow/src/index.ts"],
       "@deepseek-ai/dsh-gis-hydro-watershed": ["./packages/gis/hydro-watershed/src/index.ts"],
       "@deepseek-ai/dsh-gis-io-convert": ["./packages/gis/io-convert/src/index.ts"],
+      "@deepseek-ai/dsh-gis-launcher-core": ["./packages/gis/launcher-core/src/index.ts"],
       "@deepseek-ai/dsh-gis-job-management": ["./packages/gis/job-management/src/index.ts"],
       "@deepseek-ai/dsh-gis-map-assets": ["./packages/gis/map-assets/src/index.ts"],
       "@deepseek-ai/dsh-gis-map-compliance": ["./packages/gis/map-compliance/src/index.ts"],

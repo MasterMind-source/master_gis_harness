@@ -9,8 +9,8 @@ from struct import pack
 import psycopg
 from psycopg.pq import TransactionStatus, version as libpq_version
 
-REQUEST = Path('/job/request.json')
-CANCEL = Path('/job/cancel')
+REQUEST = Path('/input/request.json')
+CANCEL = Path('/app/cancel')
 BACKEND = {'postgres': 180006, 'postgis': '3.6.4', 'driver': '3.2.13', 'libpq': 180000}
 MAX_POINTS = 10000
 

@@ -1,6 +1,7 @@
 /** Isolate regression inputs, verify worker replies and publish exclusively. @module */
+import { SandboxError, pinnedPath, usesOci, runStaged, publishArtifacts } from '@deepseek-ai/dsh-gis-sandbox-runner'
 import type { Context } from '@deepseek-ai/cordis'
-import { LocalSubprocessRuntime } from '@deepseek-ai/dsh-subprocess-local'
+
 import type { ToolRunContext } from '@deepseek-ai/dsh-tools'
 import { createHash } from 'node:crypto'
 import { constants, type BigIntStats } from 'node:fs'
@@ -18,7 +19,7 @@ import type { Config } from './index.ts'
 
 const app = dirname(fileURLToPath(import.meta.url))
 const limits = profile.limits
-const appFiles = ['backend.py', 'backend-profile.json'] as const
+
 const sha = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex')
 const json = (value: unknown) => Buffer.from(JSON.stringify(value, null, 2) + '\n')
 const codeText = {
@@ -161,7 +162,7 @@ async function snapshot(workspace: string, value: unknown, limit: number, signal
   if (entry.size > limit) fail('RESOURCE_LIMIT')
   const fd = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK).catch(() => fail('PATH_DENIED'))
   try {
-    if (await safeRealpath('/proc/self/fd/' + String(fd.fd)) !== path || !sameBytes(entry, await fd.stat({ bigint: true }))) fail('FILE_HASH_CHANGED')
+    if (await pinnedPath(fd, path) !== path || !sameBytes(entry, await fd.stat({ bigint: true }))) fail('FILE_HASH_CHANGED')
     const bytes = Buffer.alloc(Number(entry.size) + 1)
     let size = 0
     while (size < bytes.length) {
@@ -203,8 +204,7 @@ export class RegressionRunner {
 
   constructor(private readonly ctx: Context, private readonly config: Config) {
     const { workspaceRoot, runtimeRoot, timeoutMs } = config
-    if (process.platform !== 'linux' || process.arch !== 'x64'
-      || !(ctx.subprocess instanceof LocalSubprocessRuntime)) fail('BACKEND_UNVERIFIED')
+
     if (!canonicalRoot(workspaceRoot) || !canonicalRoot(runtimeRoot)
       || contains(workspaceRoot, runtimeRoot) || contains(runtimeRoot, workspaceRoot)) fail('PATH_DENIED')
     if (!Number.isInteger(timeoutMs) || timeoutMs < 500 || timeoutMs > 15_000) fail('INVALID_SCHEMA')
@@ -215,11 +215,10 @@ export class RegressionRunner {
    * @returns Whether this deployment also supplies GDAL.
    */
   async preflight() {
-    for (const root of [this.config.workspaceRoot, this.config.runtimeRoot]) {
+    for (const root of usesOci() ? [this.config.workspaceRoot] : [this.config.workspaceRoot, this.config.runtimeRoot]) {
       if (await safeRealpath(root) !== root || !(await statEntry(root))?.isDirectory()) fail('PATH_DENIED')
     }
-    await Promise.all(['/usr/bin/bwrap', '/usr/bin/python3', '/usr/bin/mv']
-      .map(binary => this.ctx.subprocess.resolveExecutable(binary)))
+
     this.workerSha256 = sha(await readFile(join(app, 'backend.py')))
     const stage = await mkdtemp(join(tmpdir(), 'gis-stat-regression-'))
     try {
@@ -299,6 +298,10 @@ export class RegressionRunner {
         }),
       })
     } catch (error) {
+      if (SandboxError.requiresInspection(error)) {
+        this.unknownExit = true
+        throw error
+      }
       if (this.unknownExit) fail('OUTCOME_UNKNOWN')
       if (signal.aborted) fail(exec.signal.aborted || this.shutdown.signal.aborted ? 'CANCELLED' : 'TIMEOUT')
       if (error instanceof RegressionError) throw error
@@ -453,81 +456,19 @@ export class RegressionRunner {
 
   private async publish(parent: string, approved: BigIntStats, output: string,
     products: Record<string, Buffer>, signal: AbortSignal, verify: () => Promise<void>) {
-    let remaining = limits.outputBytes
-    const root = await open(parent, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW)
-    const held = `/proc/${process.pid}/fd/${root.fd}`
-    let staged: string | undefined
-    try {
-      if (!sameIdentity(await root.stat({ bigint: true }), approved) || await safeRealpath(held) !== parent) fail('PATH_DENIED')
-      staged = await mkdtemp(join(held, '.gis-stat-regression-'))
-      const directory = await statEntry(staged)
-      if (!directory?.isDirectory()) fail('PATH_DENIED')
-      for (const [name, bytes] of Object.entries(products)) {
-        remaining -= bytes.length
-        if (remaining < 0) fail('RESOURCE_LIMIT')
-        const path = join(staged, name)
-        await writeFile(path, bytes, { flag: 'wx', mode: 0o600, signal })
-        if (!(await readFile(path, { signal })).equals(bytes)) fail('QC_FAILED')
-      }
-      const target = join(held, output)
-      await verify()
-      if (await safeRealpath(held) !== parent) fail('PATH_DENIED')
-      if (await statEntry(target)) fail('OUTPUT_CONFLICT')
-      signal.throwIfAborted()
-      // Wait for the exclusive rename once it has started, even if the call is cancelled.
-      try {
-        const done = await this.runLocal(['/usr/bin/mv', '--no-copy', '--update=none-fail', '-T', '--', staged, target],
-          parent, AbortSignal.timeout(this.config.timeoutMs))
-        const placed = await statEntry(target)
-        if (done.exitCode === 0 && placed?.isDirectory() && sameIdentity(directory, placed)
-          && await safeRealpath(held) === parent) return
-        if (done.exitCode !== 0 && placed && !sameIdentity(directory, placed)) fail('OUTPUT_CONFLICT')
-      } catch (error) {
-        if (error instanceof RegressionError && error.code === 'OUTPUT_CONFLICT') throw error
-      }
-      this.unknownExit = true
-      fail('OUTCOME_UNKNOWN')
-    } finally {
-      if (staged && !this.unknownExit) await this.remove(staged)
-      await root.close()
-    }
+    if (Object.values(products).reduce((n, file) => n + file.length, 0) > limits.outputBytes) throw new Error('BUDGET_EXCEEDED')
+    await publishArtifacts(parent, output, products, signal, verify, approved)
   }
 
   private async worker(stage: string, signal: AbortSignal, probe = false) {
-    const runtime = this.config.runtimeRoot
-    if (await safeRealpath(runtime) !== runtime || !(await statEntry(runtime))?.isDirectory()) fail('BACKEND_UNVERIFIED')
-    const argv = [
-      '/usr/bin/bwrap', '--unshare-all', '--die-with-parent', '--new-session', '--cap-drop', 'ALL',
-      '--ro-bind', '/usr', '/usr', '--symlink', 'usr/lib', '/lib', '--symlink', 'usr/lib64', '/lib64',
-      '--dev', '/dev', '--proc', '/proc', '--dir', '/app', '--ro-bind', stage, '/input', '--ro-bind', runtime, '/runtime',
-      ...appFiles.flatMap(name => ['--ro-bind', join(app, name), '/app/' + name]),
-      '--clearenv', '--setenv', 'LC_ALL', 'C', '--setenv', 'OPENBLAS_NUM_THREADS', '1', '--setenv', 'OMP_NUM_THREADS', '1',
-      '--chdir', '/input', '/usr/bin/python3', '-I', '-S', '-B', '/app/backend.py', ...(probe ? ['--probe'] : []),
-    ]
-    const { exitCode, stdout } = await this.runLocal(argv, stage, signal)
+    const stdout = await runStaged({ deployment: { kind: 'runtime', venv: 'stat-regression', root: this.config.runtimeRoot },
+      worker: join(app, 'backend.py'), root: stage,
+      probe, stdoutBytes: limits.stdoutBytes, cwd: 'input' }, signal)
     signal.throwIfAborted()
-    if (exitCode !== 0) fail('BACKEND_FAILED')
     const reply = results.safeParse(JSON.parse(stdout))
     if (!reply.success) fail('QC_FAILED')
     if (reply.data.status === 'error') fail(reply.data.code)
     return reply.data
   }
 
-  private async runLocal(argv: string[], cwd: string, signal: AbortSignal) {
-    signal.throwIfAborted()
-    const handle = this.ctx.subprocess.spawn({ argv, cwd, signal, graceMs: 100, env: {},
-      stdio: { stdin: 'ignore', stdout: { maxBytes: limits.stdoutBytes }, stderr: { maxBytes: 4096 } } })
-    const [done, exited] = await Promise.allSettled([handle.done, handle.waitForExit()])
-    if (exited.status !== 'fulfilled' || !exited.value) {
-      handle.terminate()
-      this.unknownExit = true
-      fail('OUTCOME_UNKNOWN')
-    }
-    const stream = handle.collected.stdout?.readFrom(0)
-    if (done.status !== 'fulfilled' || !stream || stream.lossy) {
-      signal.throwIfAborted()
-      fail('BACKEND_FAILED')
-    }
-    return { exitCode: done.value.exitCode, stdout: stream.text }
-  }
 }

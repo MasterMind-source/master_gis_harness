@@ -1,7 +1,7 @@
 /** Native D8 watershed extraction tool. @module */
 import { emitReceiptV2, receiptV2Fields } from '@deepseek-ai/dsh-gis-plugin-catalog/contracts'
 import type { Context } from '@deepseek-ai/cordis'
-import type {} from '@deepseek-ai/dsh-subprocess'
+
 import type {} from '@deepseek-ai/dsh-sandbox-policy'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import z from '@deepseek-ai/schemastery'
@@ -10,7 +10,7 @@ import { WatershedRunner } from './runner.ts'
 import { failure, outputSchema, parameters, watershedTool } from './schema.ts'
 
 export const name = 'dsh-gis-hydro-watershed'
-export const inject = ['tools', 'subprocess', 'sandboxPolicy']
+export const inject = ['tools', 'sandboxPolicy']
 
 /** Required runtime, authorized workspace roots and resource ceilings. */
 export interface Config {

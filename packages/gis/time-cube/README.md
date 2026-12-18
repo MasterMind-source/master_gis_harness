@@ -22,7 +22,7 @@ Aggregate aligned GeoTIFF observations into audited NetCDF time cubes.
 
 ## Usage
 
-This optional Host plugin uses the published CPython 3.14 Linux x86-64 wheel lock. From the extracted package, run `python3.14 -m pip install --only-binary=:all: --require-hashes --target <backend-dir> -r lib/requirements.cp314-linux-x86_64.lock`. Set `backendRoot` to that canonical directory outside the Session workspace. The Host runs the locked backend through its native local subprocess service and bubblewrap with networking disabled and inputs mounted read-only. The plugin has zero dependencies on GIS plugins.
+This optional Host plugin uses the published CPython 3.14 Linux x86-64 wheel lock. From the extracted package, run `python3.14 -m pip install --only-binary=:all: --require-hashes --target <backend-dir> -r lib/requirements.cp314-linux-x86_64.lock`. Set `backendRoot` to that canonical directory outside the Session workspace. The Host runs the locked backend through its native local subprocess service and bubblewrap with networking disabled and inputs mounted read-only. The plugin has zero dependencies on GIS plugins. In `L1_OCI`, the worker loads and verifies dependencies in `/opt/venvs/time-cube` inside `gis-oci-cpu:v7`.
 
 ## Register observations and choose time bins
 

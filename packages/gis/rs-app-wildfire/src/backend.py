@@ -11,7 +11,7 @@ import sys
 from zipfile import BadZipFile, ZipFile
 
 
-PROFILE = json.loads(Path('/backend-profile.json').read_text())
+PROFILE = json.loads(Path('/app/backend-profile.json').read_text())
 LIMITS = PROFILE['limits']
 CLASSES = ('Unburned', 'Low', 'Moderate/Low', 'Moderate/High', 'High')
 SIDECAR = re.compile(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,95}')

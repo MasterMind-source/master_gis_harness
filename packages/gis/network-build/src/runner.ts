@@ -1,5 +1,6 @@
+import { SandboxError, pinnedPath, usesOci, runStaged, publishArtifacts } from '@deepseek-ai/dsh-gis-sandbox-runner'
 import type { Context } from '@deepseek-ai/cordis'
-import { LocalSubprocessRuntime } from '@deepseek-ai/dsh-subprocess-local'
+
 import type { ToolRunContext } from '@deepseek-ai/dsh-tools'
 import { createHash } from 'node:crypto'
 import { constants,type BigIntStats } from 'node:fs'
@@ -82,7 +83,7 @@ async function readPinned(path:string,cap:number,signal:AbortSignal,identity?:Bi
   signal.throwIfAborted()
   const handle=await open(path,constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_NONBLOCK)
   try {
-    if (await realpath(`/proc/self/fd/${handle.fd}`)!==path) fail('PATH_DENIED')
+    if (await pinnedPath(handle, path)!==path) fail('PATH_DENIED')
     const before=await handle.stat({ bigint:true })
     if (!before.isFile() || before.size<1n) fail('SCHEMA_UNSUPPORTED')
     if (identity && !sameFile(identity,before)) fail('INPUT_CHANGED')
@@ -100,7 +101,6 @@ async function readPinned(path:string,cap:number,signal:AbortSignal,identity?:Bi
   } finally { await handle.close() }
 }
 
-
 /** Owns authorized snapshots, the isolated worker and publication. */
 export class NetworkRunner {
   private readonly lifetime = new AbortController()
@@ -111,8 +111,7 @@ export class NetworkRunner {
   /** @param ctx - native Host services. @param config - approved datasets and budgets. */
   constructor(private readonly ctx: Context, private readonly config: Config) {
     const { workspaceRoot, backendRoot, datasets } = config
-    if (process.platform !== 'linux' || process.arch !== 'x64'
-      || !(ctx.subprocess instanceof LocalSubprocessRuntime)) fail('BACKEND_UNAVAILABLE')
+
     if (![workspaceRoot, backendRoot].every(path => isAbsolute(path) && path !== '/' && resolve(path) === path)
       || inside(workspaceRoot, backendRoot) || inside(backendRoot, workspaceRoot)
       || datasets.length < 1 || datasets.length > 128) fail('SCHEMA_UNSUPPORTED')
@@ -133,10 +132,10 @@ export class NetworkRunner {
 
   /** Verify native execution and the backend version before registering the tool. */
   async preflight(): Promise<void> {
-    for (const path of [this.config.workspaceRoot, this.config.backendRoot]) {
+    for (const path of usesOci() ? [this.config.workspaceRoot] : [this.config.workspaceRoot, this.config.backendRoot]) {
       if (await realpath(path) !== path || !(await stat(path)).isDirectory()) fail('BACKEND_UNAVAILABLE')
     }
-    await Promise.all(['/usr/bin/python3', '/usr/bin/bwrap', '/usr/bin/mv'].map(path => this.ctx.subprocess.resolveExecutable(path)))
+
     const stage = await mkdtemp(join(tmpdir(), 'gis-network-build-'))
     try {
       const probe = await this.worker(stage, AbortSignal.timeout(this.config.timeoutMs), true)
@@ -254,6 +253,10 @@ export class NetworkRunner {
         artifacts: published, qc: result.qc, receipt,
       }
     } catch (error) {
+      if (SandboxError.requiresInspection(error)) {
+        this.unknownExit = true
+        throw error
+      }
       if (this.unknownExit) fail('PUBLISH_UNKNOWN')
       if (signal.aborted) fail(exec.signal.aborted || this.lifetime.signal.aborted ? 'CANCELLED' : 'TIMEOUT')
       if (error instanceof Error && 'code' in error && typeof error.code === 'string' && Object.hasOwn(messages, error.code)) throw error
@@ -282,79 +285,15 @@ export class NetworkRunner {
 
   private async publish(parent:string,approved:BigIntStats,output:string,data:ReadonlyMap<string,Buffer>,signal:AbortSignal,
     verify:()=>Promise<void>) {
-    const root=await open(parent,constants.O_RDONLY|constants.O_DIRECTORY|constants.O_NOFOLLOW)
-    const held=`/proc/${process.pid}/fd/${root.fd}`
-    let staged:string|undefined
-    try {
-      const opened=await root.stat({ bigint:true })
-      if (opened.dev!==approved.dev || opened.ino!==approved.ino || await realpath(held)!==parent) fail('PATH_DENIED')
-      staged=await mkdtemp(join(held,'.gis-network-build-'))
-      for (const [name,bytes] of data) await writeFile(join(staged,name),bytes,{ flag:'wx',mode:0o600,signal })
-      const target=join(held,output)
-      const directory=await lstat(staged,{ bigint:true })
-      if (!directory.isDirectory() || await realpath(held)!==parent) fail('PATH_DENIED')
-      if (await maybeStat(target)) fail('OUTPUT_EXISTS')
-      await verify()
-      if (await realpath(held)!==parent) fail('PATH_DENIED')
-      signal.throwIfAborted()
-      // Settle the atomic rename before honoring any further cancellation.
-      const done=await this.runLocal(['/usr/bin/mv','--no-copy','--update=none-fail','-T','--',staged,target],
-        parent,AbortSignal.timeout(this.config.timeoutMs)).catch(()=>{
-        this.unknownExit=true
-        fail('PUBLISH_UNKNOWN')
-      })
-      const placed=await maybeStat(target).catch(()=>{
-        this.unknownExit=true
-        fail('PUBLISH_UNKNOWN')
-      })
-      if (done.exitCode===0 && placed?.isDirectory() && placed.dev===directory.dev && placed.ino===directory.ino
-        && await realpath(held).catch(()=>undefined)===parent) return
-      if (done.exitCode!==0 && placed && (placed.dev!==directory.dev || placed.ino!==directory.ino)) fail('OUTPUT_EXISTS')
-      this.unknownExit=true
-      fail('PUBLISH_UNKNOWN')
-    } finally {
-      if (staged && !this.unknownExit) await rm(staged,{ recursive:true,force:true }).catch((error: unknown)=>{
-        this.ctx.logger.warn('time cube could not remove workspace staging',error)
-      })
-      await root.close().catch((error: unknown)=>{ this.ctx.logger.warn('time cube could not close its workspace descriptor',error) })
-    }
+    await publishArtifacts(parent, output, Object.fromEntries(data), signal, verify, approved)
   }
 
   private async worker(stage: string, signal: AbortSignal, probe: boolean): Promise<unknown> {
-    const argv = [
-      '/usr/bin/bwrap', '--unshare-all', '--die-with-parent', '--new-session', '--cap-drop', 'ALL',
-      '--ro-bind', '/usr', '/usr', '--symlink', 'usr/lib', '/lib', '--symlink', 'usr/lib64', '/lib64',
-      '--dev', '/dev', '--proc', '/proc', '--tmpfs', '/tmp', '--dir', '/app',
-      '--ro-bind', this.config.backendRoot, '/deps', '--ro-bind', stage, '/job',
-      ...['backend.py', 'backend-profile.json', 'requirements.lock', 'graph-contract.json']
-        .flatMap(name => ['--ro-bind', join(app, name), '/app/' + name]),
-      ...(probe ? [] : ['--bind', join(stage, 'out'), '/job/out']),
-      '--chdir', '/job', '--clearenv', '--setenv', 'HOME', '/tmp', '--setenv', 'XDG_CACHE_HOME', '/tmp',
-      '--setenv', 'QT_QPA_PLATFORM', 'offscreen', '--setenv', 'PROJ_NETWORK', 'OFF',
-      '--setenv', 'GDAL_DRIVER_PATH', 'disable', '--setenv', 'OGR_SQLITE_LOAD_EXTENSIONS', '',
-      '--setenv', 'GDAL_PAM_ENABLED', 'NO', '--setenv', 'OGR_CURRENT_DATE', '2000-01-01T00:00:00.000Z',
-      '/usr/bin/python3', '-I', '-S', '-B', '/app/backend.py', ...(probe ? ['--probe'] : []),
-    ]
-    const { exitCode, stdout } = await this.runLocal(argv, stage, signal)
+    const stdout = await runStaged({ deployment: { kind: 'deps', root: this.config.backendRoot },
+      worker: join(app, 'backend.py'), root: stage,
+      output: join(stage, 'out'), probe, stdoutBytes: 32_768, cwd: 'scratch' }, signal)
     signal.throwIfAborted()
-    if (exitCode !== 0) fail('BACKEND_UNAVAILABLE')
     return JSON.parse(stdout)
   }
 
-  private async runLocal(argv:string[],cwd:string,signal:AbortSignal) {
-    const handle=this.ctx.subprocess.spawn({ argv,cwd,signal,graceMs:100,env:{},
-      stdio:{ stdin:'ignore',stdout:{ maxBytes:32_768 },stderr:{ maxBytes:8192 } } })
-    const [done,exit]=await Promise.allSettled([handle.done,handle.waitForExit()])
-    if (exit.status!=='fulfilled' || !exit.value) {
-      handle.terminate()
-      this.unknownExit=true
-      fail('PUBLISH_UNKNOWN')
-    }
-    const stream=handle.collected.stdout?.readFrom(0)
-    if (done.status!=='fulfilled' || !stream || stream.lossy) {
-      signal.throwIfAborted()
-      fail('BACKEND_UNAVAILABLE')
-    }
-    return { exitCode:done.value.exitCode,stdout:stream.text }
-  }
 }

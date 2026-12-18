@@ -7,7 +7,7 @@ from pathlib import Path
 import resource
 import sys
 
-PROFILE = json.loads(Path("/backend-profile.json").read_text())
+PROFILE = json.loads(Path('/app/backend-profile.json').read_text())
 LIMITS = PROFILE["limits"]
 TILE_SIZE = 1000
 SOURCE_NODATA = -9999.0

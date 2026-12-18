@@ -10,7 +10,7 @@ import resource
 import sys
 import warnings
 
-PROFILE = json.loads(Path('/backend-profile.json').read_text())
+PROFILE = json.loads(Path('/app/backend-profile.json').read_text())
 LIMITS = PROFILE['limits']
 RUNTIME = Path('/runtime')
 INPUT = Path('/input/source.21o')
@@ -274,7 +274,7 @@ def project(backend,codes,station,interval,samples,flags4,complete):
         'maximumIntervalSeconds':max(deltas)/TICKS if deltas else None,
         'satellites':sorted(sat_union),
     }
-    Path('/result/inspection.json').write_text(json.dumps(details,allow_nan=False,separators=(',',':'))+'\n')
+    Path('/output/inspection.json').write_text(json.dumps(details,allow_nan=False,separators=(',',':'))+'\n')
     return stats,checks
 
 

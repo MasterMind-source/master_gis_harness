@@ -1,0 +1,43 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/gis/launcher-core/README.md
+/:
+  en: 02a20d09c2e79ed3
+  zh: 8c25fcf9afc2b4c3
+/deepseek-ai-dsh-gis-launcher-core:
+  en: 811c08aa8d2e37bb
+  zh: db3b0eb7f47f3e8f
+/deepseek-ai-dsh-gis-launcher-core/summary:
+  en: 11f845b78d407edd
+  zh: fd5e65339d60eaaf
+/deepseek-ai-dsh-gis-launcher-core/table-of-contents:
+  en: 96a62a62bc29f77b
+  zh: 6d7111d9de6560e8
+/deepseek-ai-dsh-gis-launcher-core/usage:
+  en: 85225b6912074912
+  zh: 037453b366dff154
+/deepseek-ai-dsh-gis-launcher-core/host-policy:
+  en: d997bf443729b233
+  zh: 76bd1f0ae4b11b58
+/deepseek-ai-dsh-gis-launcher-core/dev-note:
+  en: 17eaea6acba5a8e1
+  zh: a98ebfa4a45b3697
+/deepseek-ai-dsh-gis-launcher-core/model-experience:
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/deepseek-ai-dsh-gis-launcher-core/model-experience/pack-selection:
+  en: 89f5a27fe6d3d6f3
+  zh: 3cadb3aafd739f67
+/deepseek-ai-dsh-gis-launcher-core/model-experience/pack-selection/what-the-model-sees:
+  en: 5199281883a2cf8a
+  zh: 5bf7308a8607a4e6
+/deepseek-ai-dsh-gis-launcher-core/model-experience/pack-selection/token-effect:
+  en: 9d4aa6dd4b63213c
+  zh: a83f7b9d194aa071
+/deepseek-ai-dsh-gis-launcher-core/model-experience/pack-selection/kv-cache-effect:
+  en: c12396f0801c4f28
+  zh: 2e688fc85d691c77
+/deepseek-ai-dsh-gis-launcher-core/known-limitations-and-deferred-work:
+  en: 2452347ef0ca3fa0
+  zh: 370e668a29aaa43d

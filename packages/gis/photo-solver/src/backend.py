@@ -9,7 +9,7 @@ import struct
 import sys
 from zipfile import ZipFile
 
-PROFILE = json.loads(Path('/backend-profile.json').read_text())
+PROFILE = json.loads(Path('/app/backend-profile.json').read_text())
 LIMITS = PROFILE['limits']
 THRESHOLD = 3.0
 FIELDS = ('reference_index', 'target_index', 'reference_x', 'reference_y', 'target_x', 'target_y',

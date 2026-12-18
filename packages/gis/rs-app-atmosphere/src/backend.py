@@ -9,7 +9,7 @@ import resource
 import sys
 
 
-PROFILE = json.loads(Path('/backend-profile.json').read_text())
+PROFILE = json.loads(Path('/app/backend-profile.json').read_text())
 LIMITS = PROFILE['limits']
 COLUMNS = ('AERONET_Site', 'Date(dd:mm:yyyy)', 'Time(hh:mm:ss)', 'Day_of_Year',
            'AOD_500nm', 'Data_Quality_Level', 'AERONET_Instrument_Number', 'AERONET_Site_Name',

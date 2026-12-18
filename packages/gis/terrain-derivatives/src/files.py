@@ -119,7 +119,7 @@ class Snapshot:
 
 def publish(directory, leaf, path, size, expected_sha):
     # An unnamed inode leaves no staging file after a timeout or SIGKILL.
-    fd = os.open('.', os.O_TMPFILE | os.O_RDWR, 0o600, dir_fd=directory)
+    fd = os.open(leaf, os.O_CREAT | os.O_EXCL | os.O_RDWR | os.O_NOFOLLOW, 0o600, dir_fd=directory)
     with os.fdopen(fd, 'w+b') as stream:
         with path.open('rb') as source:
             require(hash_stream(source, size, stream) == (expected_sha, size),
@@ -130,10 +130,7 @@ def publish(directory, leaf, path, size, expected_sha):
         require(hash_stream(stream, size) == (expected_sha, size),
                 'OUTPUT_CHANGED', 'Output failed verification before publication')
         require(os.path.isfile('job.json'), 'CANCELLED', 'Publication cancelled')
-        try:
-            os.link(f'/proc/self/fd/{fd}', leaf, dst_dir_fd=directory, follow_symlinks=True)
-        except FileExistsError as error:
-            raise Refusal('OUTPUT_EXISTS', 'Choose a new output file name') from error
+
         published = os.fstat(fd)
         with os.fdopen(os.open(leaf, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK,
                               dir_fd=directory), 'rb') as reader:

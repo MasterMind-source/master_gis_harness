@@ -22,7 +22,7 @@ Audited Queen and Rook contiguity and seeded global Moran inference.
 
 ## Usage
 
-This optional Host plugin uses the published CPython 3.14 Linux x86-64 wheel lock. Install its dependencies into a dedicated directory outside the Session workspace with `python3.14 -m pip install --only-binary=:all: --require-hashes --target <backend-dir> -r lib/requirements.cp314-linux-x86_64.lock`. Configure that canonical directory as `backendRoot` before enabling the plugin. The backend verifies all package versions and the lock identity. The Host uses its native local subprocess runtime and bubblewrap, with the source snapshot and Python environment mounted read-only and networking disabled.
+This optional Host plugin uses the published CPython 3.14 Linux x86-64 wheel lock. Install its dependencies into a dedicated directory outside the Session workspace with `python3.14 -m pip install --only-binary=:all: --require-hashes --target <backend-dir> -r lib/requirements.cp314-linux-x86_64.lock`. Configure that canonical directory as `backendRoot` before enabling the plugin. The backend verifies all package versions and the lock identity. The Host uses its native local subprocess runtime and bubblewrap, with the source snapshot and Python environment mounted read-only and networking disabled. In `L1_OCI`, the worker loads and verifies dependencies in `/opt/venvs/stat-pattern` inside `gis-oci-cpu:v7`.
 
 ## Approve observations and choose weights
 

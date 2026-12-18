@@ -24,12 +24,14 @@ kind: package-bundle
 <a id="usage"></a>
 ## 用法
 
-此可选 Host 插件注册 `gis_ext_postgis.query`，只启用 `points_within_radius_v1`。部署使用本地 Unix 套接字、peer 角色 `gis_points_reader` 和 `gis_harness` 库中的核准关系 `gis_approved.points_v1`。已验环境为 Fedora 43 x86-64、PostgreSQL 18.6、PostGIS 3.6.4、Psycopg 3.2.13 和 libpq 18.0。GIS 插件依赖为零。
+此可选 Host 插件注册 `gis_ext_postgis.query`，只启用 `points_within_radius_v1`。[沙箱执行器](../sandbox-runner/README.zh.md)通过 Unix 套接字连接数据库。peer 角色 `gis_points_reader` 读取 `gis_harness` 库中的核准关系 `gis_approved.points_v1`。已验 Linux 环境为 Fedora 43 x86-64、PostgreSQL 18.6、PostGIS 3.6.4、Psycopg 3.2.13 和 libpq 18.0。
 
 <a id="deploy-and-call"></a>
 ## 部署与调用
 
-单独预配数据库及角色。将 `socketPath` 配置为可写 Session 工作区外的规范套接字路径，登记数据集引用、关系 OID、版本注释及排序后的坐标摘要。摘要对按 ID 升序的小端 int64 ID、Float64 X、Float64 Y 记录计算 SHA-256。关系最多 10,000 行，包含 bigint 主键与非空 EPSG:26918 二维 Point。按验收 SQL 核对专用角色、数据库 schema 和扩展的精确函数授权。
+单独预配数据库及角色。Linux bubblewrap 使用可写 Session 工作区外的规范套接字路径。OCI 将 `socketPath` 设为 `container:<64 位十六进制容器 ID>/.s.PGSQL.<端口>`。运行中的 `gis-oci-cpu` 数据库角色在 `/pg` 挂载私有匿名本地卷。管理员和查询用户须使用不同的非零数字 UID，查询 UID 映射至只读 peer 角色。执行器仅将此套接字卷只读挂入查询容器，拒绝 Windows 共享目录及绑定挂载的套接字路径。
+
+登记数据集引用、关系 OID、版本注释及排序后的坐标摘要。摘要对按 ID 升序的小端 int64 ID、Float64 X、Float64 Y 记录计算 SHA-256。关系最多 10,000 行，包含 bigint 主键与非空 EPSG:26918 二维 Point。按验收 SQL 核对专用角色、数据库 schema 和扩展的精确函数授权。
 
 调用传入数据集引用、查询 ID、SRID 26918、以米为单位的有限东向和北向中心坐标、最大 10,000 米的正半径、1 至 1,000 的 ID 上限及新输出名。Host 必须授权写入 Session 工作区及 `runs` 目录。距离恰等于半径的点计入结果，ID 按升序输出为十进制字符串，显式报告截断。
 

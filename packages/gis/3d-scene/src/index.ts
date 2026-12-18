@@ -1,8 +1,9 @@
 /** Register portable local scene composition in native DSH. */
+import { SandboxError, pinnedPath, runStaged, publishArtifacts } from '@deepseek-ai/dsh-gis-sandbox-runner'
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-sandbox-policy'
 import type {} from '@deepseek-ai/dsh-session'
-import { LocalSubprocessRuntime } from '@deepseek-ai/dsh-subprocess-local'
+
 import { defineTool, type ToolRunContext } from '@deepseek-ai/dsh-tools'
 import schema from '@deepseek-ai/schemastery'
 import { createHash } from 'node:crypto'
@@ -17,7 +18,7 @@ import profile from './backend-profile.json' with { type: 'json' }
 /** Canonical plugin identity and native loader name. */
 export const name = 'gis-3d-scene'
 /** Native services required for authorized scene composition and managed execution. */
-export const inject = ['tools', 'sessions', 'sandboxPolicy', 'subprocess']
+export const inject = ['tools', 'sessions', 'sandboxPolicy']
 const tool = 'three_d.scene.compose'
 const app = dirname(fileURLToPath(import.meta.url))
 const { limits } = profile
@@ -161,7 +162,7 @@ async function snapshot(path: string, expectedHash: string, target: string, maxB
   const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
     .catch(() => fail('PATH_DENIED'))
   try {
-    if (await real('/proc/self/fd/' + String(file.fd)) !== path || !sameFile(entry, await file.stat({ bigint: true }))) return fail('INPUT_CHANGED')
+    if (await pinnedPath(file, path) !== path || !sameFile(entry, await file.stat({ bigint: true }))) return fail('INPUT_CHANGED')
     const bytes = Buffer.alloc(Number(entry.size))
     for (let cursor = 0; cursor < bytes.length;) {
       signal.throwIfAborted()
@@ -182,35 +183,10 @@ class Runner {
 
   constructor(private readonly ctx: Context, private readonly config: Config) {}
 
-  private async local(argv: string[], cwd: string, signal: AbortSignal) {
-    signal.throwIfAborted()
-    const handle = this.ctx.subprocess.spawn({ argv, cwd, signal, graceMs: 100, env: {},
-      stdio: { stdin: 'ignore', stdout: { maxBytes: limits.maxReplyBytes }, stderr: { maxBytes: 8192 } } })
-    const [done, exited] = await Promise.allSettled([handle.done, handle.waitForExit()])
-    if (exited.status !== 'fulfilled' || !exited.value) {
-      handle.terminate()
-      this.uncertain = true
-      return fail('OUTCOME_UNKNOWN')
-    }
-    signal.throwIfAborted()
-    const out = handle.collected.stdout?.readFrom(0)
-    if (done.status !== 'fulfilled' || !out || out.lossy) return fail('BACKEND_FAILED')
-    return { code: done.value.exitCode, text: out.text }
-  }
-
   private async worker(stage: string, signal: AbortSignal, probe = false) {
-    const reply = await this.local([
-      '/usr/bin/bwrap', '--unshare-all', '--unshare-user', '--disable-userns', '--die-with-parent', '--new-session', '--cap-drop', 'ALL',
-      '--ro-bind', '/usr', '/usr', '--symlink', 'usr/lib64', '/lib64', '--symlink', 'usr/lib', '/lib',
-      '--dev', '/dev', '--proc', '/proc', '--size', '16000000', '--tmpfs', '/tmp',
-      '--ro-bind', join(stage, 'input'), '/input', '--bind', join(stage, 'result'), '/result',
-      '--ro-bind', join(app, 'backend.py'), '/backend.py', '--ro-bind', join(app, 'backend-profile.json'), '/backend-profile.json',
-      '--clearenv', '--setenv', 'HOME', '/tmp', '--setenv', 'LC_ALL', 'C.UTF-8',
-      '--chdir', '/tmp',
-      '/usr/bin/python3', '-I', '-B', '/backend.py', ...(probe ? ['--probe'] : []),
-    ], stage, signal)
-    if (reply.code !== 0) return fail(probe ? 'BACKEND_UNAVAILABLE' : 'BACKEND_FAILED')
-    const checked = workerReply.safeParse(JSON.parse(reply.text))
+    const stdout = await runStaged({ worker: join(app, 'backend.py'), root: join(stage, 'input'),
+      output: join(stage, 'result'), probe, stdoutBytes: limits.maxReplyBytes }, signal)
+    const checked = workerReply.safeParse(JSON.parse(stdout))
     if (!checked.success) return fail('OUTPUT_QC_FAILED')
     if (checked.data.status === 'error') return fail(checked.data.code)
     return checked.data
@@ -239,7 +215,7 @@ class Runner {
   async preflight() {
     const root = this.config.workspaceRoot
     if (await real(root) !== root || !(await stat(root))?.isDirectory()) return fail('PATH_DENIED')
-    await Promise.all(['/usr/bin/bwrap', '/usr/bin/mv', '/usr/bin/python3'].map(path => this.ctx.subprocess.resolveExecutable(path)))
+
     const stage = await this.stage()
     try {
       const reply = await this.worker(stage, AbortSignal.timeout(limits.timeoutMs), true)
@@ -373,6 +349,10 @@ class Runner {
       if (signal.aborted) throw new SceneError('OUTPUT_COMMITTED', summary.receipt_ref)
       return summary
     } catch (error) {
+      if (SandboxError.requiresInspection(error)) {
+        this.uncertain = true
+        throw error
+      }
       if (error instanceof SceneError) throw error
       if (signal.aborted) return fail(timeout.aborted && !exec.signal.aborted && !this.lifetime.signal.aborted ? 'TIMEOUT' : 'CANCELLED')
       return fail('OUTPUT_QC_FAILED')
@@ -383,53 +363,18 @@ class Runner {
 
   private async publish(parent: string, approved: BigIntStats, output: string, products: Record<string, Buffer>,
     signal: AbortSignal, verify: () => Promise<void>) {
-    const root = await open(parent, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW)
-      .catch(() => fail('PATH_DENIED'))
-    const held = '/proc/' + String(process.pid) + '/fd/' + String(root.fd)
-    let stage: string | undefined
-    try {
-      if (!sameInode(await root.stat({ bigint: true }), approved) || await real(held) !== parent) return fail('PATH_DENIED')
-      stage = await mkdtemp(join(held, '.' + name + '-'))
-      const staged = await stat(stage)
-      if (!staged) return fail('OUTPUT_QC_FAILED')
-      for (const [file, bytes] of Object.entries(products)) {
-        const path = join(stage, file)
-        await mkdir(dirname(path), { recursive: true, mode: 0o700 })
-        await writeFile(path, bytes, { flag: 'wx', mode: 0o600, signal })
-        if (!(await readFile(path, { signal })).equals(bytes)) return fail('OUTPUT_QC_FAILED')
-      }
-      const target = join(held, output)
-      await verify()
-      if (await real(held) !== parent) return fail('PATH_DENIED')
-      if (await stat(target)) return fail('OUTPUT_CONFLICT')
-      signal.throwIfAborted()
-      // Settle exclusive publication before reporting the outcome of a racing cancellation.
-      try {
-        const result = await this.local(['/usr/bin/mv', '--no-copy', '--update=none-fail', '-T', '--', stage, target],
-          parent, AbortSignal.timeout(limits.timeoutMs))
-        const atTarget = await stat(target)
-        if (result.code === 0 && atTarget?.isDirectory() && sameInode(staged, atTarget) && await real(held) === parent) return
-        if (result.code !== 0 && atTarget && !sameInode(staged, atTarget)) return fail('OUTPUT_CONFLICT')
-      } catch (error) {
-        if (error instanceof SceneError && error.code === 'OUTPUT_CONFLICT') throw error
-      }
-      this.uncertain = true
-      return fail('OUTCOME_UNKNOWN')
-    } finally {
-      if (stage && !this.uncertain) await this.remove(stage)
-      await root.close()
-    }
+    await publishArtifacts(parent, output, products, signal, verify, approved)
   }
 }
 
 /**
  * Verify the isolated backend and register portable local scene composition.
- * @param ctx Native DSH context with Session, sandbox policy, tools and subprocess services.
+ * @param ctx - Native DSH services required by the adapter.
  * @param config Deployment-owned workspace and approved GLB resource source history.
  * @returns A promise that resolves after registration or rejects an invalid deployment.
  */
 export async function apply(ctx: Context, config: Config) {
-  if (process.platform !== 'linux' || process.arch !== 'x64' || !(ctx.subprocess instanceof LocalSubprocessRuntime)) return fail('BACKEND_UNAVAILABLE')
+
   const verified = configSpec.safeParse(config)
   if (!verified.success) return fail('INVALID_REQUEST')
   const runner = new Runner(ctx, verified.data)

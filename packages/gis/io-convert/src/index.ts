@@ -1,6 +1,6 @@
 /** Native fixed-profile GDAL conversion tool. @module */
 import type { Context } from '@deepseek-ai/cordis'
-import type {} from '@deepseek-ai/dsh-subprocess'
+
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import z from '@deepseek-ai/schemastery'
 import { fileURLToPath } from 'node:url'
@@ -8,7 +8,7 @@ import { Converter } from './runner.ts'
 import { parameterSchema, outputSpec } from './schema.ts'
 
 export const name = 'dsh-gis-io-convert'
-export const inject = ['subprocess', 'tools']
+export const inject = ['tools']
 /** Explicit worker paths, workspace authorization and per-call budgets. */
 export interface Config {
   /** Python executable for the configured worker. */
@@ -31,7 +31,6 @@ export interface Config {
   timeoutMs: number
 }
 
-
 export const Config: z<Config> = z.object({
   python: z.string().required(), workspaceRoot: z.string().required(), runtimeManifest: z.string().required(),
   maxFileBytes: z.number().required(), maxBatchBytes: z.number().required(),
@@ -39,7 +38,7 @@ export const Config: z<Config> = z.object({
   maxOutputBytes: z.number().required(), timeoutMs: z.number().required(),
 })
 
-/** @param ctx - native tool and subprocess services. @param config - explicit runtime, workspace and budgets. */
+/** @param ctx - Native DSH services required by the adapter. @param config - explicit runtime, workspace and budgets. */
 export function apply(ctx: Context, config: Config): void {
   const converter = new Converter(ctx, config, fileURLToPath(new URL('./backend.py', import.meta.url)))
   const tool = defineTool({

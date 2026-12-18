@@ -10,7 +10,7 @@ import sys
 from zipfile import BadZipFile, ZipFile
 
 
-PROFILE = json.loads(Path('/backend-profile.json').read_text())
+PROFILE = json.loads(Path('/app/backend-profile.json').read_text())
 LIMITS = PROFILE['limits']
 SOURCE = PROFILE['source']
 HEADER = ['USPS', 'GEOID', 'NAME', 'ALAND', 'AWATER', 'ALAND_SQMI', 'AWATER_SQMI', 'INTPTLAT', 'INTPTLONG']
@@ -86,7 +86,7 @@ def main():
         if source.stat().st_size != SOURCE['bytes'] or file_digest(file, 'sha256').hexdigest() != SOURCE['sha256']:
             raise Rejected('INPUT_FORMAT')
     rows = read_table(source)
-    with Path('/result/records.json').open('x', encoding='utf-8') as file:
+    with Path('/output/records.json').open('x', encoding='utf-8') as file:
         json.dump(dict(rows=rows), file, separators=(',', ':'))
     return dict(status='ok', matched=len(rows))
 

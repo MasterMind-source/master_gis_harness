@@ -1,6 +1,6 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-session'
-import type {} from '@deepseek-ai/dsh-subprocess'
+
 import type {} from '@deepseek-ai/dsh-sandbox-policy'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import z from '@deepseek-ai/schemastery'
@@ -31,8 +31,8 @@ export interface Config {
   datasets:Dataset[]
   /** Python executable for the configured worker. */
   python:string
-  /** Bubblewrap executable used for process isolation. */
-  bubblewrap:string
+  /** Legacy configuration field. The shared runner selects isolation. */
+  bubblewrap?:string
   /** Maximum source bytes allowed by the deployment. */
   maxSourceBytes:number
   /** Maximum features allowed by the deployment. */
@@ -54,14 +54,14 @@ export interface Config {
 }
 
 export const name='gis-stat-pattern'
-export const inject=['sessions','tools','subprocess','sandboxPolicy']
+export const inject=['sessions', 'tools', 'sandboxPolicy']
 export const Config:z<Config>=z.object({
   workspaceRoot:z.string().required(),backendRoot:z.string().required(),
   datasets:z.array(z.object({
     id:z.string().required(),path:z.string().required(),layer:z.string().required(),
     idField:z.string().required(),valueFields:z.array(z.string()).required(),
   })).required(),
-  python:z.string().default('/usr/bin/python3'),bubblewrap:z.string().default('/usr/bin/bwrap'),
+  python:z.string().default('/usr/bin/python3'),bubblewrap:z.string(),
   maxSourceBytes:z.number().step(1).min(512).max(134_217_728).default(16_777_216),
   maxFeatures:z.number().step(1).min(4).max(25_000).default(2000),
   maxVertices:z.number().step(1).min(20).max(8_000_000).default(500_000),

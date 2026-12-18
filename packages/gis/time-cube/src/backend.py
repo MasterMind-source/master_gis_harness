@@ -11,7 +11,9 @@ import re
 import resource
 import signal
 import sys
+import sysconfig
 
+DEPS = sysconfig.get_path("purelib") if sys.prefix != sys.base_prefix else "/deps"
 PROFILE=Path(__file__).with_name("backend-profile.json")
 LOCK=Path(__file__).with_name("requirements.cp314-linux-x86_64.lock")
 EPOCH=datetime(1970,1,1,tzinfo=timezone.utc)
@@ -30,13 +32,13 @@ class Refusal(Exception):
 def verify_backend():
     profile=json.loads(PROFILE.read_text(encoding="utf-8"))
     installed={re.sub(r"[-_.]+","-",item.metadata["Name"]).lower():item.version
-               for item in distributions(path=["/deps"])}
+               for item in distributions(path=[DEPS])}
     abi=f"{sys.version_info.major}.{sys.version_info.minor}"
     if (installed!=profile["packages"] or abi!=profile["python"]
         or sha256(LOCK.read_bytes()).hexdigest()!=profile["lock_sha256"]
         or f"{sys.platform}-{platform.machine()}"!=profile["platform"]):
         raise Refusal("BACKEND_UNAVAILABLE")
-    sys.path.insert(0,"/deps")
+    sys.path.insert(0,DEPS)
     return profile
 
 def micros(value):

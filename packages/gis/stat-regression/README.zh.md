@@ -23,7 +23,7 @@ kind: package-bundle
 
 在配有 Bubblewrap 和本地子进程服务的 Linux x86-64 主机上启用默认停用的组合包条目。将 `workspaceRoot` 指向包含 `assets/` 和 `runs/` 的可写 Session 规范目录。Session 的 cwd 和沙箱工作区必须均与该目录相同。`timeoutMs` 取 500 至 15000 的整数，默认 8000。
 
-将 `runtimeRoot` 指向工作区外的独立规范目录。使用 CPython 3.14.5，按 `lib/backend-requirements.txt` 用 pip 的 `--require-hashes --only-binary=:all: --target /absolute/runtime` 参数安装轮子。启动时核验发行包版本（包括 statsmodels 0.14.5、NumPy 2.3.5）、两份 OpenBLAS 哈希及 HC3 控制样例。工作进程以只读方式挂载该目录。
+将 `runtimeRoot` 指向工作区外的独立规范目录。使用 CPython 3.14.5，按 `lib/backend-requirements.txt` 用 pip 的 `--require-hashes --only-binary=:all: --target /absolute/runtime` 参数安装轮子。启动时核验发行包版本（包括 statsmodels 0.14.5、NumPy 2.3.5）、两份 OpenBLAS 哈希及 HC3 控制样例。工作进程以只读方式挂载该目录，查找依赖时优先于系统包。在 `L1_OCI` 下，工作进程从 `gis-oci-cpu:v7` 内的 `/opt/venvs/stat-regression` 加载并核验依赖。
 
 仅安装轮子时启用 `spatial.regression.fit`。要启用两项栅格工具，还需在 `runtimeRoot/osgeo` 提供兼容的 GDAL Python 绑定，在 `/usr` 提供系统 GDAL 库（已测试 3.11.5）。此时启动还需通过 GTiff 驱动与两个工作目录的检查。探针失败时不注册工具。
 

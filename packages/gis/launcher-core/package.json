@@ -1,0 +1,14 @@
+{
+  "name": "@deepseek-ai/dsh-gis-launcher-core",
+  "version": "0.2.2-rc.1",
+  "private": true,
+  "description": "Local GIS profile supervisor and trusted usage ledger",
+  "type": "module",
+  "scripts": {
+    "launcher": "node src/cli.ts",
+    "test": "node --test tests/*.test.mjs",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "engines": { "node": ">=24.9" },
+  "license": "MIT"
+}

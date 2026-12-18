@@ -1,11 +1,9 @@
 /** Bounded read-only diagnostics, private snapshots and joined process cleanup. */
-import { createHash } from 'node:crypto'
-import { constants } from 'node:fs'
-import type { FileHandle } from 'node:fs/promises'
-import { lstat, mkdtemp, open, realpath, unlink, rmdir, readdir } from 'node:fs/promises'
+import { withSandbox, SandboxError } from '@deepseek-ai/dsh-gis-sandbox-runner'
+
+import { lstat, realpath } from 'node:fs/promises'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import type { SubprocessRuntime } from '@deepseek-ai/dsh-subprocess'
 
 const helper = fileURLToPath(new URL('./backend.py', import.meta.url))
 /** Structured local refusal; tool execution preserves native throwing semantics. */
@@ -56,18 +54,17 @@ function object(value: unknown): ObjectValue {
 }
 /** @param root - Authorized directory. @param path - Candidate absolute path. @returns Whether path remains below root. */
 function inside(root: string, path: string): boolean { return path === root || path.startsWith(root + sep) }
-/** @param error - Local operation failure. @returns A path-free diagnostic. */
-function errorText(error: unknown): string { return error instanceof TopologyError ? error.message : 'Local operation failed; inspect approved runtime and filesystem permissions' }
+
 
 /** One active operation per instance; teardown aborts and joins the complete operation. */
 export class TopologyEngine {
   private operation: { controller: AbortController; done: Promise<void> } | undefined
   private disposed = false
-  /** @param subprocess - Host local native provider. @param config - validated deployment choices. */
-  constructor(private readonly subprocess: SubprocessRuntime, private readonly config: EngineConfig) {
+  /** @param config - Validated deployment choices. */
+  constructor(private readonly config: EngineConfig) {
     for (const path of [config.python, config.workspaceRoot]) if (!isAbsolute(path)) fail('CONFIG', 'Runtime and workspace paths must be absolute')
     if (!Number.isInteger(config.timeoutMs) || config.timeoutMs < 1 || config.timeoutMs > 300000) fail('CONFIG', 'timeoutMs must be 1..300000')
-    if (process.platform !== 'linux') fail('NOT_READY', 'Only Linux pinned directory semantics are verified')
+
     for (const key of Object.keys(caps) as (keyof typeof caps)[]) {
       if (!Number.isSafeInteger(config[key]) || config[key] < 1 || config[key] > caps[key]) {
         fail('CONFIG', 'Positive budgets within package ceilings required')
@@ -97,6 +94,7 @@ export class TopologyEngine {
       if (!inside(workspace, root)) fail('WORKSPACE', 'Session workspace is outside GIS authorization')
       return await action(root, signal)
     } catch (error) {
+      if (error instanceof SandboxError) throw error
       if (error instanceof TopologyError && ['CLEANUP_OWNERSHIP', 'PROCESS_ALIVE'].includes(error.code)) throw error
       if (signal.aborted) fail(deadline.aborted && !exec.signal.aborted && !controller.signal.aborted ? 'TIMEOUT' : 'CANCELLED', 'GIS operation stopped; managed process and cleanup joined')
       if (error instanceof TopologyError) throw error
@@ -129,68 +127,6 @@ export class TopologyEngine {
     await this.directory(dirname(full))
     return full
   }
-  private async snapshot(root: string, value: string, maxBytes: number, signal: AbortSignal, file?: FileHandle) {
-    const path = await this.path(root, value)
-    for (const suffix of ['-wal', '-shm', '-journal']) {
-      try { await lstat(path + suffix); fail('INPUT_BUSY', 'Close GeoPackage writers before execution') }
-      catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error }
-    }
-    const held = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
-    try {
-      const before = await held.stat()
-      if (!before.isFile() || before.size < 1 || before.size > maxBytes) fail('LIMIT', 'Snapshot must be a nonempty regular file within its configured byte budget')
-      if (await realpath(`/proc/self/fd/${held.fd}`) !== path) fail('PATH_CHANGED', 'Input directory changed')
-      const bytes = Buffer.alloc(65536), digest = createHash('sha256')
-      let offset = 0
-      while (offset < before.size) {
-        signal.throwIfAborted()
-        const { bytesRead } = await held.read(bytes, 0, Math.min(bytes.length, before.size - offset), offset)
-        if (!bytesRead) fail('INPUT_CHANGED', 'Input shortened during snapshot')
-        const chunk = bytes.subarray(0, bytesRead)
-        digest.update(chunk)
-        if (file) await file.writeFile(chunk)
-        offset += bytesRead
-      }
-      const after = await held.stat(), named = await lstat(path)
-      if (after.size !== before.size || after.mtimeMs !== before.mtimeMs || after.ctimeMs !== before.ctimeMs || named.dev !== before.dev || named.ino !== before.ino || await realpath(`/proc/self/fd/${held.fd}`) !== path) fail('INPUT_CHANGED', 'Input changed during snapshot')
-      return { size: offset, sha256: digest.digest('hex') }
-    } finally { await held.close() }
-  }
-  private async run(request: ObjectValue, cwd: string, signal: AbortSignal): Promise<ObjectValue> {
-    signal.throwIfAborted()
-    let child: ReturnType<SubprocessRuntime['spawn']>
-    try {
-      child = this.subprocess.spawn({ argv: [this.config.python, '-I', '-B', helper], cwd,
-        stdio: { stdin: { data: JSON.stringify({ ...request,
-          maxFileBytes: this.config.maxFileBytes, maxOutputBytes: this.config.maxOutputBytes,
-          maxPairs: this.config.maxPairs, maxFeatures: this.config.maxFeatures, maxVertices: this.config.maxVertices }) },
-        stdout: { maxBytes: this.config.maxOutputBytes }, stderr: { maxBytes: 16384 } },
-        graceMs: 200, signal, env: { ...Object.fromEntries(Object.keys(process.env).filter(k => /KEY|SECRET|TOKEN|PASSWORD/i.test(k)).map(k => [k, undefined])), QT_QPA_PLATFORM: 'offscreen', PROJ_NETWORK: 'OFF', GDAL_PAM_ENABLED: 'NO', GDAL_DISABLE_READDIR_ON_OPEN: 'EMPTY_DIR', PYTHONNOUSERSITE: '1', PROJ_DATA: undefined, PROJ_LIB: undefined, PROJ_AUX_DB: undefined, OGR_SQLITE_LOAD_EXTENSIONS: undefined },
-      })
-    } catch { fail('BACKEND_UNAVAILABLE', 'Configured local Python backend cannot start') }
-    try {
-      let exit: Awaited<typeof child.done>
-      try { exit = await child.done } catch { fail('BACKEND_UNAVAILABLE', 'Configured Python/QGIS/GDAL backend failed to start or complete') }
-
-      signal.throwIfAborted()
-      const out = child.collected.stdout?.readFrom(0), err = child.collected.stderr?.readFrom(0)
-      if (!out || out.lossy || err?.lossy) fail('OUTPUT_LIMIT', 'Backend output exceeded its limit')
-      let result: ObjectValue
-      try { result = object(JSON.parse(out.text)) } catch (_error) {
-        fail('BACKEND_UNAVAILABLE', 'Backend returned no JSON; verify Python/QGIS/GDAL runtime')
-      }
-      if (exit.exitCode !== 0 || result.error) {
-        const error = result.error ? object(result.error) : {}
-        fail(typeof error.code === 'string' ? error.code : 'BACKEND_UNAVAILABLE', typeof error.message === 'string' ? error.message : 'Configured QGIS/GDAL backend failed')
-      }
-      return result
-    } finally {
-      try {
-        child.terminate()
-        if (!await child.waitForExit()) fail('PROCESS_ALIVE', 'Backend exit unconfirmed; recovery required')
-      } catch { fail('PROCESS_ALIVE', 'Backend exit unconfirmed; private snapshots retained for operator recovery') }
-    }
-  }
   /**
    * Diagnose complete private snapshots under fixed topology-v1 rules.
    * @param args - Closed model JSON; domain is required for coverage rules.
@@ -214,62 +150,42 @@ export class TopologyEngine {
       }
       const started = new Date().toISOString()
       signal.throwIfAborted()
-      const temporary = await mkdtemp(join(root, '.gis-vector-topology-'))
-      const held = await open(temporary, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW)
-      const identity = await held.stat(), pinned = `/proc/self/fd/${held.fd}`
-      const owned = new Map<string, { dev: number; ino: number }>()
-      const assertOwned = async () => {
-        const named = await lstat(temporary)
-        if (!named.isDirectory() || named.isSymbolicLink() || named.dev !== identity.dev || named.ino !== identity.ino || await realpath(pinned) !== temporary) fail('CLEANUP_OWNERSHIP', 'Private directory changed; operator recovery required')
-      }
-      const copy = async (name: string, path: string, maxBytes: number) => {
-        await assertOwned()
-        const file = await open(join(pinned, name), 'wx', 0o600)
-        try { owned.set(name, await file.stat())
-          return await this.snapshot(root, path, maxBytes, signal, file) } finally { await file.close() }
-      }
-      let processUncertain = false
-      try {
-        const source = await copy('source.gpkg', args.input, this.config.maxFileBytes)
-        const coverage = domain ? await copy('domain.gpkg', domain.input, this.config.maxFileBytes - source.size) : undefined
-        const facts = await this.run(object({ ...args, input: join(temporary, 'source.gpkg'), ...(domain ? { domain: { input: join(temporary, 'domain.gpkg'), layer: domain.layer } } : {}) }), temporary, signal)
+      const { input, layer } = args
+      const paths = [input, ...(domain ? [domain.input] : [])]
+      for (const path of paths) await this.path(root, path)
+
+      const { maxFileBytes, maxOutputBytes } = this.config
+      return withSandbox({
+        root, worker: helper, inputs: paths.map((path, i) => ({ path, name: i ? 'other.gpkg' : 'source.gpkg', maxBytes: maxFileBytes })),
+        inputBytes: maxFileBytes, outputBytes: maxOutputBytes, stdoutBytes: maxOutputBytes,
+      }, signal, async (job) => {
+        const source = job.inputs['source.gpkg'] ?? fail('QC_FAILED', 'Missing staged source GeoPackage')
+        const coverage = job.inputs['other.gpkg']
+        const request = { ...args, input: '/input/source.gpkg', ...(domain ? { domain: { ...domain, input: '/input/other.gpkg' } } : {}) }
+        const payload = { ...request,
+          maxFileBytes: this.config.maxFileBytes, maxOutputBytes: this.config.maxOutputBytes,
+          maxPairs: this.config.maxPairs, maxFeatures: this.config.maxFeatures, maxVertices: this.config.maxVertices }
+        const first = await job.run(payload)
+        const facts = object(JSON.parse(first.stdout))
         if (facts.success !== true || facts.tool !== 'vector.topology.validate' || typeof facts.validationStatus !== 'string' || !['passed','failed','incomplete'].includes(facts.validationStatus)) fail('QC_FAILED', 'Malformed backend report')
-        const current = await this.snapshot(root, args.input, this.config.maxFileBytes, signal)
-        const domainAfter = domain ? await this.snapshot(root, domain.input, this.config.maxFileBytes - current.size, signal) : undefined
-        if (current.sha256 !== source.sha256 || coverage && domainAfter && coverage.sha256 !== domainAfter.sha256) fail('INPUT_CHANGED', 'Input bytes changed during diagnostics')
+        const current = await job.sourceHashes()
+        const after = current['source.gpkg'], domainAfter = current['other.gpkg']
+        if (!after || (domain && !domainAfter)) fail('QC_FAILED', 'Source recheck was incomplete')
         const report = { ...facts, callId: exec.callId, sessionId: exec.sessionId, plugin: 'gis-vector-topology', pluginVersion: '0.2.2-rc.1', variant: 'qgis',
           origins: { taskId: process.env.GIS_TASK_ID ?? null, runId: process.env.GIS_TASK_RUN_ID ?? null },
           timing: { started, completed: new Date().toISOString() }, parameters: object(args),
           sources: {
-            input: { path: args.input, layer: args.layer, beforeSha256: source.sha256, afterSha256: current.sha256 },
+            input: { path: input, layer, beforeSha256: source.sourceSha256, afterSha256: after },
             domain: coverage && domainAfter && domain
               ? { path: domain.input, layer: domain.layer,
-                beforeSha256: coverage.sha256, afterSha256: domainAfter.sha256 }
+                beforeSha256: coverage.sourceSha256, afterSha256: domainAfter }
               : null,
           },
           inputUnchanged: true }
         if (Buffer.byteLength(JSON.stringify(report)) > this.config.maxOutputBytes) fail('OUTPUT_LIMIT', 'Complete report including evidence exceeds byte cap')
         signal.throwIfAborted()
         return report
-      } catch (error) {
-        processUncertain = error instanceof TopologyError && error.code === 'PROCESS_ALIVE'
-        throw error
-      } finally {
-        try {
-          if (processUncertain) fail('PROCESS_ALIVE', 'Backend exit unconfirmed; private snapshots retained for operator recovery')
-          await assertOwned()
-          const names = await readdir(pinned)
-          for (const name of names) {
-            const stat = await lstat(join(pinned, name)), expected = owned.get(name)
-            if (!expected || !stat.isFile() || stat.isSymbolicLink() || stat.dev !== expected.dev || stat.ino !== expected.ino) fail('CLEANUP_OWNERSHIP', 'Unknown or replaced private entry; resources preserved for recovery')
-          }
-          for (const name of names) { await assertOwned(); await unlink(join(pinned, name)) }
-          await assertOwned(); await rmdir(temporary)
-        } catch (error) {
-          if (error instanceof TopologyError && error.code === 'PROCESS_ALIVE') throw error
-          fail('CLEANUP_OWNERSHIP', `Cleanup failed or refused: ${errorText(error)}; operator recovery required`) }
-        finally { await held.close() }
-      }
+      })
     })
   }
 }

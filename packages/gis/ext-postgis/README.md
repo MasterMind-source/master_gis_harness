@@ -23,11 +23,13 @@ Query a vetted PostGIS point dataset within a fixed projected radius.
 
 ## Usage
 
-This optional Host plugin registers `gis_ext_postgis.query` for the fixed `points_within_radius_v1` query. It uses a local Unix socket, peer role `gis_points_reader`, and one approved `gis_approved.points_v1` relation in database `gis_harness`. The verified runtime is Fedora 43 x86-64, PostgreSQL 18.6, PostGIS 3.6.4, Psycopg 3.2.13, and libpq 18.0. GIS plugin dependencies are zero.
+This optional Host plugin registers `gis_ext_postgis.query` for the fixed `points_within_radius_v1` query. The [sandbox runner](../sandbox-runner/README.md) connects the worker to a Unix socket. The peer role `gis_points_reader` reads one approved relation, `gis_harness` database table `gis_approved.points_v1`. The verified Linux runtime is Fedora 43 x86-64, PostgreSQL 18.6, PostGIS 3.6.4, Psycopg 3.2.13 and libpq 18.0.
 
 ## Deploy and call
 
-Provision the database and role separately. Bind `socketPath` to a canonical socket outside the writable Session workspace, and configure the dataset reference, relation OID, revision comment, and ordered point digest. The digest is SHA-256 over ascending records of little-endian int64 ID, Float64 X, and Float64 Y. The relation must have a bigint primary key and non-null 2D Point geometry in EPSG:26918, with up to 10,000 rows. Review the dedicated role, schemas, and extension using the fixture SQL and its exact function grants.
+Provision the database and role separately. For Linux bubblewrap, set `socketPath` to the canonical socket outside the writable Session workspace. For OCI, use `container:<64-hex-id>/.s.PGSQL.<port>`. The running `gis-oci-cpu` database role owns a private anonymous local volume at `/pg`. Assign distinct nonzero numeric administrator and query UIDs and map the query UID to the read-only peer. The runner mounts only that volume read-only for the socket. Windows shares and bind-mounted socket paths are rejected.
+
+Configure the dataset reference, relation OID, revision comment, and ordered point digest. The digest is SHA-256 over ascending records of little-endian int64 ID, Float64 X, and Float64 Y. The relation must have a bigint primary key and non-null 2D Point geometry in EPSG:26918, with up to 10,000 rows. Review the dedicated role, schemas, and extension using the fixture SQL and its exact function grants.
 
 Pass the dataset reference, query ID, SRID 26918, a finite center in easting/northing metres, a positive radius of at most 10,000 metres, a limit of 1–1,000 IDs, and a new output name. The Host must authorize writes to the Session workspace and its `runs` directory. Points exactly on the radius qualify. The result uses ascending decimal int64 strings and reports truncation explicitly.
 

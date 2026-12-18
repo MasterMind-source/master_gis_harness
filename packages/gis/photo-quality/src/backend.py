@@ -9,7 +9,7 @@ import resource
 import sys
 
 
-PROFILE = json.loads(Path('/backend-profile.json').read_text())
+PROFILE = json.loads(Path('/app/backend-profile.json').read_text())
 LIMITS = PROFILE['limits']
 MANIFEST_FIELDS = ['filename', 'group', 'bytes', 'sha256', 'width', 'height', 'datetime', 'lat', 'lon', 'alt_m', 'gps_valid']
 FILENAME = re.compile(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,119}\.JPG')
@@ -151,7 +151,7 @@ def main():
     rows, missing = read_poses(input_dir/'images.txt',manifest,cameras)
     if len(manifest) != scene['inventory'] or len(rows) != scene['registered']:
         raise Rejected('INPUT_FORMAT')
-    with Path('/result/records.json').open('x',encoding='utf-8') as out:
+    with Path('/output/records.json').open('x',encoding='utf-8') as out:
         json.dump(dict(rows=rows,cameraCount=len(cameras),inventoryCount=len(manifest),missing=missing),
                   out,separators=(',',':'),allow_nan=False)
     return dict(status='ok',matched=len(rows))

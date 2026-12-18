@@ -1,6 +1,5 @@
 import { Context } from '@deepseek-ai/cordis'
 import { SessionId } from '@deepseek-ai/dsh-session/types'
-import LocalSubprocessRuntime from '@deepseek-ai/dsh-subprocess-local'
 import { access, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
@@ -9,6 +8,7 @@ import GisDataPreview from '../src/index.ts'
 import { SnapshotCache } from '../src/snapshots.ts'
 import { readDataset } from '../src/progressive.ts'
 import { previewRunner } from '../src/runner.ts'
+import * as renderers from '../src/runner.ts'
 
 const python = process.env.GIS_BACKEND_PYTHON ?? '/usr/bin/python3'
 const fixture = JSON.stringify({ type: 'FeatureCollection', features: [
@@ -19,7 +19,6 @@ it('obsoletes a running lane while unrelated requests complete with real GDAL wo
   const root = await mkdtemp(join(tmpdir(), 'preview-concurrency-'))
   const ctx = new Context()
   try {
-    await ctx.plugin(LocalSubprocessRuntime)
     await writeFile(join(root, 'fixture.geojson'), fixture)
     const service = new GisDataPreview(ctx, { workspaceRoot: root, python })
     const scope = { workspaceRoot: root, sessionId: SessionId('preview-test') }
@@ -28,17 +27,20 @@ it('obsoletes a running lane while unrelated requests complete with real GDAL wo
     if (!metadata.ok || metadata.value.kind !== 'metadata') throw new Error(JSON.stringify(metadata))
     const revision = metadata.value.revision
     const entered = Promise.withResolvers<undefined>()
-    let delayed: ReturnType<typeof ctx.subprocess.spawn> | undefined
-    const spawn = ctx.subprocess.spawn.bind(ctx.subprocess)
-    const hook = vi.spyOn(ctx.subprocess, 'spawn').mockImplementation((spec) => {
-      const request = JSON.parse(spec.argv.at(-1)!) as { requestId?: string }
-      if (request.requestId !== 'old') return spawn(spec)
-      const argv = [...spec.argv]
-      if (argv[3] === undefined) throw new Error('Expected the Python program in argv')
-      argv[3] = 'import time; time.sleep(30)\n' + argv[3]
-      delayed = spawn({ ...spec, argv })
-      entered.resolve(undefined)
-      return delayed
+    const worker = previewRunner()
+    let cancelled = false
+    const hook = vi.spyOn(renderers, 'previewRunner').mockReturnValue({
+      async run(args, options) {
+        const request = JSON.parse(args.at(-1)!) as { requestId?: string }
+        if (request.requestId !== 'old') return worker.run(args, options)
+        entered.resolve(undefined)
+        return new Promise((_, reject) => {
+          options.signal.addEventListener('abort', () => {
+            cancelled = true
+            reject(Object.assign(new Error('Cancelled'), { code: 'CANCELLED' }))
+          }, { once: true })
+        })
+      },
     })
     try {
       const old = service.inspect(scope, 'fixture.geojson', {
@@ -52,7 +54,7 @@ it('obsoletes a running lane while unrelated requests complete with real GDAL wo
         kind: 'vector-attributes', revision, layer: 0, offset: 0, requestId: 'table',
       }, signal)
       expect(await old).toEqual({ ok: false, code: 'STALE' })
-      expect(await delayed?.waitForExit()).toBe(true)
+      expect(cancelled).toBe(true)
       expect(await latest).toMatchObject({ ok: true, value: { requestId: 'new', renderedFeatures: 1 } })
       expect(await table).toMatchObject({ ok: true, value: { requestId: 'table', totalRows: 1 } })
     } finally { hook.mockRestore() }
@@ -66,15 +68,14 @@ it('releases an aborted worker snapshot and removes it after the lease TTL', asy
   const root = await mkdtemp(join(tmpdir(), 'preview-ttl-'))
   const ctx = new Context()
   try {
-    await ctx.plugin(LocalSubprocessRuntime)
     await writeFile(join(root, 'fixture.geojson'), fixture)
     const cache = new SnapshotCache(1024, 20)
     const controller = new AbortController()
-    const worker = previewRunner(ctx.subprocess, python, root)
+    const worker = previewRunner()
     let snapshot: string | undefined
     const result = await readDataset({ async run(args, options) {
-      snapshot = args[3]!
-      const pending = worker.run(['-I', '-c', 'import time; time.sleep(30)'], options)
+      snapshot = args[1]!
+      const pending = worker.run(args, options)
       controller.abort()
       return pending
     } }, root, root, 'fixture.geojson', { kind: 'metadata' }, controller.signal, cache)

@@ -2,7 +2,7 @@
 import { type Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import { defineTool } from '@deepseek-ai/dsh-tools'
-import { LocalSubprocessRuntime } from '@deepseek-ai/dsh-subprocess-local'
+
 import { OverlayEngine, OverlayError, type EngineConfig } from './engine.ts'
 import { parameters } from './schema.ts'
 /** Explicit approved runtime, authorization and positive resource budgets. */
@@ -17,16 +17,16 @@ export const Config = z.object({
 })
 /** Canonical logical Plugin identity. */
 export const name = 'gis-vector-overlay'
-/** Existing native Tools and local subprocess provider are required. */
-export const inject = ['tools', 'subprocess']
+/** Native services required for registration. */
+export const inject = ['tools']
 /**
  * Register only this plugin's four fixed overlay Tools. Disposal aborts and joins active work.
- * @param ctx - Native Tools and subprocess services.
+ * @param ctx - Native DSH services required by the adapter.
  * @param config - Explicit deployment authorization, runtime and budgets.
  */
 export function apply(ctx: Context, config: Config): void {
-  if (!(ctx.subprocess instanceof LocalSubprocessRuntime)) throw new OverlayError('NOT_READY', 'Existing Host local subprocess provider required')
-  const engine = new OverlayEngine(ctx.subprocess, config)
+
+  const engine = new OverlayEngine(config)
   ctx.effect(() => () => engine.dispose())
   const descriptions = {
     intersection: 'Intersect polygons A and B into a new GeoPackage, retaining A fields and overlay_-prefixed B fields with source lineage. Returns independent geometry/attribute QC and hashes.',

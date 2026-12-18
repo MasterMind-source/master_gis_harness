@@ -1,6 +1,6 @@
 /** Native GRASS r.lake static connected water-level scenario. @module */
 import type { Context } from '@deepseek-ai/cordis'
-import type {} from '@deepseek-ai/dsh-subprocess'
+
 import type {} from '@deepseek-ai/dsh-sandbox-policy'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import z from '@deepseek-ai/schemastery'
@@ -9,7 +9,7 @@ import { FloodRunner } from './runner.ts'
 import { failure, outputSchema, parameters, floodTool } from './schema.ts'
 
 export const name = 'dsh-gis-hydro-flood'
-export const inject = ['tools', 'subprocess', 'sandboxPolicy']
+export const inject = ['tools', 'sandboxPolicy']
 
 /** Host deployment settings for this plugin. */
 export interface Config {

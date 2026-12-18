@@ -1,6 +1,6 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-session'
-import type {} from '@deepseek-ai/dsh-subprocess'
+
 import type {} from '@deepseek-ai/dsh-sandbox-policy'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import z from '@deepseek-ai/schemastery'
@@ -48,8 +48,8 @@ export interface Config {
   masks:Mask[]
   /** Python executable for the configured worker. */
   python:string
-  /** Bubblewrap executable used for process isolation. */
-  bubblewrap:string
+  /** Legacy configuration field. The shared runner selects isolation. */
+  bubblewrap?:string
   /** Maximum observations allowed by the deployment. */
   maxObservations:number
   /** Maximum input bytes allowed by the deployment. */
@@ -69,7 +69,7 @@ export interface Config {
 }
 
 export const name='gis-time-cube'
-export const inject=['sessions','tools','subprocess','sandboxPolicy']
+export const inject=['sessions', 'tools', 'sandboxPolicy']
 export const Config:z<Config>=z.object({
   workspaceRoot:z.string().required(),backendRoot:z.string().required(),
   assets:z.array(z.object({
@@ -78,7 +78,7 @@ export const Config:z<Config>=z.object({
     measurementKind:z.union(['intensive','extensive'] as const).required(),
   })).required(),
   masks:z.array(z.object({ id:z.string().required(),path:z.string().required(),rule:z.string().required() })).required(),
-  python:z.string().default('/usr/bin/python3'),bubblewrap:z.string().default('/usr/bin/bwrap'),
+  python:z.string().default('/usr/bin/python3'),bubblewrap:z.string(),
   maxObservations:z.number().step(1).min(1).max(1000).default(32),
   maxInputBytes:z.number().step(1).min(1024).max(268_435_456).default(64_000_000),
   maxCellsPerGrid:z.number().step(1).min(1).max(4_000_000).default(300_000),

@@ -10,7 +10,8 @@ import subprocess
 import sys
 import xml.etree.ElementTree as ET
 
-PROFILE = json.loads(Path('/backend-profile.json').read_text())
+PROFILE = json.loads(Path('/app/backend-profile.json').read_text())
+SOLVER = '/input/gama-local' if Path('/input/gama-local').is_file() else '/usr/bin/gama-local'
 LIMITS = PROFILE['limits']
 INPUT_NS = 'http://www.gnu.org/software/gama/gama-local'
 RESULT_NS = 'http://www.gnu.org/software/gama/gama-local-adjustment'
@@ -137,13 +138,13 @@ def normalize():
         queue.extend(neighbors)
     require(reached == nodes and len(observed) > len(unknown), 'INSUFFICIENT_NETWORK')
     ET.indent(out)
-    ET.ElementTree(out).write('/result/normalized.gkf', encoding='utf-8', xml_declaration=True)
+    ET.ElementTree(out).write('/output/normalized.gkf', encoding='utf-8', xml_declaration=True)
     return fixed, unknown, observed, sigma
 
 
 def read_solution(fixed, unknown, observed, sigma):
     code = 'OUTPUT_QC_FAILED'
-    root = parse(Path('/result/gama.xml'), RESULT_NS, LIMITS['maxResultBytes'], code)
+    root = parse(Path('/output/gama.xml'), RESULT_NS, LIMITS['maxResultBytes'], code)
 
     def value(element, key, low=-1e15, high=1e15):
         return number(element.findtext(key), low, high, code)
@@ -225,17 +226,17 @@ def worker():
                          (resource.RLIMIT_FSIZE, LIMITS['maxResultBytes']), (resource.RLIMIT_CORE, 0)):
         resource.setrlimit(which, (limit, limit))
     python = '.'.join(str(part) for part in sys.version_info[:3])
-    probe = subprocess.run(['/input/gama-local', '--dumpversion'], stdout=subprocess.PIPE,
+    probe = subprocess.run([SOLVER, '--dumpversion'], stdout=subprocess.PIPE,
                            stderr=subprocess.DEVNULL, check=False)
     require(probe.returncode == 0 and probe.stdout.strip() == PROFILE['version'].encode(), 'BACKEND_UNAVAILABLE')
     if sys.argv[1:] == ['--probe']:
         return {'status': 'ready', 'python': python, 'version': PROFILE['version']}
     inputs = normalize()
-    execution = subprocess.run(['/input/gama-local', '/result/normalized.gkf', '--algorithm', PROFILE['algorithm'],
-                                '--xml', '/result/gama.xml'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+    execution = subprocess.run([SOLVER, '/output/normalized.gkf', '--algorithm', PROFILE['algorithm'],
+                                '--xml', '/output/gama.xml'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
     require(execution.returncode == 0, 'BACKEND_FAILED')
     result = read_solution(*inputs)
-    Path('/result/adjustment.json').write_text(json.dumps(result, allow_nan=False, separators=(',', ':')) + '\n')
+    Path('/output/adjustment.json').write_text(json.dumps(result, allow_nan=False, separators=(',', ':')) + '\n')
     return {'status': 'ok', 'python': python, 'version': PROFILE['version'], 'statistics': result['statistics']}
 
 

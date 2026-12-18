@@ -1,19 +1,17 @@
+import { SandboxError, pinnedPath, usesOci, publishArtifacts, runStaged } from '@deepseek-ai/dsh-gis-sandbox-runner'
 import type { Context } from '@deepseek-ai/cordis'
-import { LocalSubprocessRuntime } from '@deepseek-ai/dsh-subprocess-local'
+
 import type { ToolRunContext } from '@deepseek-ai/dsh-tools'
 import { constants, type BigIntStats } from 'node:fs'
-import { lstat, mkdtemp, open, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises'
+import { lstat, mkdtemp, open, readdir, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { isAbsolute, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { digest, fail, hashSyntax, isRecipeError, noData, nodataPolicy, parameters, schemaHash, tool, applicationId, memoryOptions, workerReply, type Args } from './contract.ts'
 import type { Config, Dataset } from './index.ts'
-const bwrap = '/usr/bin/bwrap'
-const python = '/usr/bin/python3'
-const prlimit = '/usr/bin/prlimit'
-const mv = '/usr/bin/mv'
+
 const worker = fileURLToPath(new URL('./backend.py', import.meta.url))
-const backendFiles = fileURLToPath(new URL('./backend-files.json', import.meta.url))
+
 const otbVersion = '10.0.0'
 const maxOutputBytes = 8_388_608
 const maxMemoryBytes = 1_073_741_824
@@ -41,7 +39,7 @@ async function readPinned(path: string, maxBytes: number, signal: AbortSignal, e
   const fd = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
   try {
     const current = await fd.stat({ bigint: true })
-    if (!current.isFile() || current.nlink !== 1n || await realpath(`/proc/self/fd/${fd.fd}`) !== path) fail('PATH_DENIED')
+    if (!current.isFile() || current.nlink !== 1n || await pinnedPath(fd, path) !== path) fail('PATH_DENIED')
     if (!sameFile(expected, current)) fail('INPUT_CHANGED')
     if (current.size > maxBytes) fail('BUDGET_EXCEEDED')
     const data = Buffer.alloc(Number(current.size))
@@ -69,7 +67,7 @@ export class OtbRunner {
   /** @param ctx - native DSH services. @param config - approved raster registry and deployment limits. */
   constructor(private readonly ctx: Context, private readonly config: Config) {
     const { workspaceRoot, datasets, backendRoot, maxInputBytes, maxCells, timeoutMs } = config
-    if (process.platform !== 'linux' || process.arch !== 'x64' || !(ctx.subprocess instanceof LocalSubprocessRuntime)) fail('BACKEND_UNAVAILABLE')
+
     if (!isAbsolute(workspaceRoot) || resolve(workspaceRoot) !== workspaceRoot || workspaceRoot === '/' ||
       !isAbsolute(backendRoot) || resolve(backendRoot) !== backendRoot || backendRoot === '/' ||
       backendRoot === workspaceRoot || backendRoot.startsWith(workspaceRoot + '/') || workspaceRoot.startsWith(backendRoot + '/') ||
@@ -90,7 +88,7 @@ export class OtbRunner {
     if (await realpath(root).catch(() => undefined) !== root || !(await lstat(root)).isDirectory()) fail('PATH_DENIED')
     const signal = AbortSignal.timeout(8000)
     try {
-      await Promise.all([bwrap, prlimit, mv, python].map(binary => this.ctx.subprocess.resolveExecutable(binary)))
+
       await this.verifyRuntimeRoot()
       const probe = await this.isolate(root, signal, true)
       if (probe.code !== 0) fail('BACKEND_UNAVAILABLE')
@@ -101,6 +99,10 @@ export class OtbRunner {
         !('runtimeFilesSha256' in raw) || typeof raw.runtimeFilesSha256 !== 'string' || !hashSyntax.test(raw.runtimeFilesSha256)) fail('BACKEND_UNAVAILABLE')
       this.backendIdentity = { usageSha256: raw.usageSha256, runtimeFilesSha256: raw.runtimeFilesSha256 }
     } catch (error) {
+      if (SandboxError.requiresInspection(error)) {
+        this.recoveryRequired = true
+        throw error
+      }
       if (isRecipeError(error)) throw error
       fail('BACKEND_UNAVAILABLE')
     }
@@ -124,6 +126,7 @@ export class OtbRunner {
   }
 
   private async verifyRuntimeRoot() {
+    if (usesOci()) return
     const path = this.config.backendRoot
     if (!(await maybeStat(path))?.isDirectory() || await realpath(path).catch(() => undefined) !== path) fail('BACKEND_UNAVAILABLE')
   }
@@ -213,6 +216,10 @@ export class OtbRunner {
       return { ...summary, output: folder + '/filtered.tif', outputSha256: reply.hash,
         receipt: folder + '/receipt.json', receiptSha256: digest(receipt) }
     } catch (error) {
+      if (SandboxError.requiresInspection(error)) {
+        this.recoveryRequired = true
+        throw error
+      }
       if (this.recoveryRequired) fail('RECOVERY_REQUIRED')
       if (signal.aborted) fail(exec.signal.aborted || this.lifetime.signal.aborted ? 'CANCELLED' : 'TIMEOUT')
       if (isRecipeError(error)) throw error
@@ -226,86 +233,14 @@ export class OtbRunner {
 
   private async publish(parent: string, expected: BigIntStats, name: string, raster: Buffer, receipt: string,
     signal: AbortSignal, verify: () => Promise<void>) {
-    const root = await open(parent, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW)
-    const held = `/proc/${process.pid}/fd/${root.fd}`
-    let staged: string | undefined
-    try {
-      const current = await root.stat({ bigint: true })
-      if (current.dev !== expected.dev || current.ino !== expected.ino || await realpath(held) !== parent) fail('PATH_DENIED')
-      staged = await mkdtemp(join(held, '.' + prefix))
-      for (const [file, content] of [['filtered.tif', raster], ['receipt.json', Buffer.from(receipt)]] as const) {
-        const path = join(staged, file)
-        await writeFile(path, content, { flag: 'wx', mode: 0o600, signal })
-        if (!(await readFile(path, { signal })).equals(content)) fail('OUTPUT_QC_FAILED')
-      }
-      const identity = await lstat(staged, { bigint: true })
-      const target = join(held, name)
-      if (await maybeStat(target)) fail('OUTPUT_EXISTS')
-      await verify()
-      if (await realpath(held) !== parent) fail('PATH_DENIED')
-      signal.throwIfAborted()
-      // Finish and verify the atomic no-replace rename even if the caller cancels during the commit.
-      try {
-        const done = await this.runLocal([mv, '--no-copy', '--update=none-fail', '-T', '--', staged, target],
-          parent, AbortSignal.timeout(5000))
-        const placed = await maybeStat(target)
-        if (done.code === 0 && placed?.isDirectory() && placed.dev === identity.dev && placed.ino === identity.ino &&
-          await realpath(held) === parent) {
-          staged = undefined
-          return
-        }
-        if (done.code !== 0 && placed && (placed.dev !== identity.dev || placed.ino !== identity.ino)) fail('OUTPUT_EXISTS')
-      } catch (error) {
-        if (isRecipeError(error) && 'code' in error && error.code === 'OUTPUT_EXISTS') throw error
-        this.recoveryRequired = true
-        fail('RECOVERY_REQUIRED')
-      }
-      this.recoveryRequired = true
-      fail('RECOVERY_REQUIRED')
-    } finally {
-      if (staged && !this.recoveryRequired) await rm(staged, { recursive: true, force: true }).catch((error: unknown) => {
-        this.ctx.logger.warn('Could not remove private OTB publication staging', error)
-      })
-      await root.close()
-    }
+    await publishArtifacts(parent, name, { 'filtered.tif': raster, 'receipt.json': receipt }, signal, verify, expected)
   }
 
   private async isolate(cwd: string, signal: AbortSignal, probe: boolean, result?: string) {
-    return this.runLocal([
-      bwrap, '--unshare-all', '--unshare-user', '--disable-userns', '--die-with-parent', '--new-session', '--cap-drop', 'ALL',
-      '--ro-bind', '/usr', '/usr', '--symlink', 'usr/lib', '/lib', '--symlink', 'usr/lib64', '/lib64',
-      '--dev-bind', '/dev/null', '/dev/null', '--size', String(scratchBytes), '--tmpfs', '/scratch', '--symlink', 'scratch', '/tmp',
-      '--proc', '/proc', '--remount-ro', '/proc', '--dir', '/app', '--ro-bind', worker, '/app/backend.py',
-      '--ro-bind', this.config.backendRoot, '/otb', '--ro-bind', backendFiles, '/app/backend-files.json',
-      ...(result ? ['--ro-bind', cwd, '/job', '--bind', result, '/job/filtered.tif'] : []),
-      '--chdir', '/scratch', '--remount-ro', '/', '--clearenv', '--setenv', 'HOME', '/scratch', '--setenv', 'TMPDIR', '/scratch',
-      '--setenv', 'PATH', '/usr/bin',
-      '--setenv', 'LC_ALL', 'C', '--setenv', 'PROJ_NETWORK', 'OFF', '--setenv', 'GDAL_DRIVER_PATH', 'disable',
-      '--setenv', 'GDAL_PAM_ENABLED', 'NO', '--setenv', 'GDAL_DISABLE_READDIR_ON_OPEN', 'EMPTY_DIR',
-      '--setenv', 'OPENBLAS_NUM_THREADS', '1', '--setenv', 'OMP_NUM_THREADS', '1',
-      prlimit, `--as=${maxMemoryBytes}`, `--cpu=${cpuSeconds}`, `--fsize=${maxOutputBytes}`, '--core=0', '--nofile=64',
-      '--', python, '-I', '-B', '/app/backend.py', ...(probe ? ['--probe'] : []),
-    ], cwd, signal)
+    const stdout = await runStaged({ deployment: { kind: 'otb', root: this.config.backendRoot },
+      root: cwd, worker, stdoutBytes: 8192, output: cwd, outputBytes: maxOutputBytes,
+      ...(result && { reserved: result }), probe }, signal)
+    return { code: 0, stdout }
   }
 
-  private async runLocal(argv: string[], cwd: string, signal: AbortSignal) {
-    signal.throwIfAborted()
-    const env = Object.fromEntries(Object.keys(process.env).map(key => [key, undefined]))
-    const handle = this.ctx.subprocess.spawn({ argv, cwd, signal, graceMs: 100, env,
-      stdio: { stdin: 'ignore', stdout: { maxBytes: 8192 }, stderr: { maxBytes: 16_384 } },
-    })
-    const done = handle.done.catch(() => undefined)
-    const exited = await handle.waitForExit(AbortSignal.timeout(this.config.timeoutMs + 8000)).catch(() => false)
-    if (!exited) {
-      handle.terminate()
-      this.recoveryRequired = true
-      fail('RECOVERY_REQUIRED')
-    }
-    signal.throwIfAborted()
-    const result = await done
-    const out = handle.collected.stdout?.readFrom(0)
-    const err = handle.collected.stderr?.readFrom(0)
-    if (!result || !out || !err || out.lossy || err.lossy) fail('PROCESS_FAILED')
-    return { code: result.exitCode, stdout: out.text }
-  }
 }

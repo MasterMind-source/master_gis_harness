@@ -1,9 +1,10 @@
+import { SandboxError, pinnedPath, usesOci, runStaged, publishArtifacts } from '@deepseek-ai/dsh-gis-sandbox-runner'
 import type { Context } from '@deepseek-ai/cordis'
-import { LocalSubprocessRuntime } from '@deepseek-ai/dsh-subprocess-local'
+
 import type { ToolRunContext } from '@deepseek-ai/dsh-tools'
 import { createHash } from 'node:crypto'
 import { constants, type BigIntStats } from 'node:fs'
-import { lstat, mkdtemp, open, readFile, realpath, rm, writeFile } from 'node:fs/promises'
+import { lstat, mkdtemp, open, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -14,7 +15,7 @@ import { capability, limitations, parameters, pluginId, toolName, type AnalyzeAr
 import type { Config, Dataset, Frame } from './index.ts'
 
 const app = dirname(fileURLToPath(import.meta.url))
-const files = ['libSFCGAL.so.2.0.0', 'libgmpxx.so.4'] as const
+
 const id = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/u
 const sha256 = /^[a-f0-9]{64}$/u
 const maxInputBytes = 512
@@ -82,7 +83,7 @@ async function snapshot(path: string, revision: string, signal: AbortSignal) {
   if (!entry?.isFile() || entry.nlink !== 1n || await safeRealpath(path) !== path) fail('PATH_DENIED')
   const fd = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK).catch(() => fail('PATH_DENIED'))
   try {
-    if (await safeRealpath('/proc/self/fd/' + String(fd.fd)) !== path || !sameBytes(entry, await fd.stat({ bigint: true }))) fail('INPUT_CHANGED')
+    if (await pinnedPath(fd, path) !== path || !sameBytes(entry, await fd.stat({ bigint: true }))) fail('INPUT_CHANGED')
     if (entry.size > maxInputBytes) fail('BUDGET_EXCEEDED')
     const bytes = Buffer.alloc(maxInputBytes + 1)
     let size = 0
@@ -117,8 +118,7 @@ export class DistanceRunner {
 
   constructor(private readonly ctx: Context, private readonly config: Config) {
     const { workspaceRoot, runtimeRoot, frames, datasets, timeoutMs } = config
-    if (process.platform !== 'linux' || process.arch !== 'x64'
-      || !(ctx.subprocess instanceof LocalSubprocessRuntime)) fail('BACKEND_CHANGED')
+
     if (!canonicalRoot(workspaceRoot) || !canonicalRoot(runtimeRoot) || !Number.isInteger(timeoutMs)
       || timeoutMs < 500 || timeoutMs > 10_000 || frames.length < 1 || frames.length > 64
       || datasets.length < 1 || datasets.length > 128) fail('INVALID_ARGUMENT')
@@ -143,11 +143,10 @@ export class DistanceRunner {
   }
 
   async preflight() {
-    for (const root of [this.config.workspaceRoot, this.config.runtimeRoot]) {
+    for (const root of usesOci() ? [this.config.workspaceRoot] : [this.config.workspaceRoot, this.config.runtimeRoot]) {
       if (await safeRealpath(root) !== root || !(await statEntry(root))?.isDirectory()) fail('PATH_DENIED')
     }
-    await Promise.all(['/usr/bin/bwrap', '/usr/bin/python3', '/usr/bin/mv']
-      .map(binary => this.ctx.subprocess.resolveExecutable(binary)))
+
     const stage = await mkdtemp(join(tmpdir(), 'gis-3d-analysis-'))
     try {
       const reply = await this.worker(stage, AbortSignal.timeout(this.config.timeoutMs), true)
@@ -247,6 +246,10 @@ export class DistanceRunner {
       })
       return { ...identity, ok: true as const, output_artifact_ref: dir, result, qc, limitations: [...limitations], receipt_ref: dir + '/receipt.json' }
     } catch (error) {
+      if (SandboxError.requiresInspection(error)) {
+        this.unknownExit = true
+        throw error
+      }
       if (this.unknownExit) fail('RECOVERY_REQUIRED')
       if (signal.aborted) fail(exec.signal.aborted || this.shutdown.signal.aborted ? 'CANCELLED' : 'TIMEOUT')
       if (error instanceof AnalysisError) throw error
@@ -264,83 +267,19 @@ export class DistanceRunner {
 
   private async publish(parent: string, approved: BigIntStats, output: string,
     data: Record<string, Buffer>, signal: AbortSignal, verify: () => Promise<void>) {
-    let remaining = maxOutputBytes
-    const root = await open(parent, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW)
-    const held = `/proc/${process.pid}/fd/${root.fd}`
-    let staged: string | undefined
-    try {
-      if (!sameIdentity(await root.stat({ bigint: true }), approved) || await safeRealpath(held) !== parent) fail('PATH_DENIED')
-      staged = await mkdtemp(join(held, '.gis-3d-analysis-'))
-      const directory = await statEntry(staged) ?? fail('QC_FAILED')
-      for (const [name, bytes] of Object.entries(data)) {
-        remaining -= bytes.length
-        if (remaining < 0) fail('BUDGET_EXCEEDED')
-        const path = join(staged, name)
-        await writeFile(path, bytes, { flag: 'wx', mode: 0o600, signal })
-        if (!(await readFile(path, { signal })).equals(bytes)) fail('QC_FAILED')
-      }
-      const target = join(held, output)
-      await verify()
-      if (await safeRealpath(held) !== parent) fail('PATH_DENIED')
-      if (await statEntry(target)) fail('OUTPUT_EXISTS')
-      signal.throwIfAborted()
-      // Once publication starts, settle its effect before reporting cancellation.
-      try {
-        const done = await this.runLocal(['/usr/bin/mv', '--no-copy', '--update=none-fail', '-T', '--', staged, target],
-          parent, AbortSignal.timeout(this.config.timeoutMs))
-        const placed = await statEntry(target)
-        if (done.exitCode === 0 && placed?.isDirectory() && sameIdentity(directory, placed)
-          && await safeRealpath(held) === parent) return
-        if (done.exitCode !== 0 && placed && !sameIdentity(directory, placed)) fail('OUTPUT_EXISTS')
-      } catch (error) {
-        if (error instanceof AnalysisError && error.code === 'OUTPUT_EXISTS') throw error
-      }
-      this.unknownExit = true
-      fail('RECOVERY_REQUIRED')
-    } finally {
-      if (staged && !this.unknownExit) await this.remove(staged)
-      await root.close()
-    }
+    if (Object.values(data).reduce((n, file) => n + file.length, 0) > maxOutputBytes) throw new Error('BUDGET_EXCEEDED')
+    await publishArtifacts(parent, output, data, signal, verify, approved)
   }
 
   private async worker(stage: string, signal: AbortSignal, probe: boolean) {
-    for (const name of files) {
-      const path = join(this.config.runtimeRoot, name)
-      if (await safeRealpath(path) !== path || !(await statEntry(path))?.isFile()) fail('BACKEND_CHANGED')
-    }
-    const argv = [
-      '/usr/bin/bwrap', '--unshare-all', '--die-with-parent', '--new-session', '--cap-drop', 'ALL',
-      '--ro-bind', '/usr', '/usr', '--symlink', 'usr/lib', '/lib', '--symlink', 'usr/lib64', '/lib64',
-      '--dev', '/dev', '--proc', '/proc', '--dir', '/app', '--dir', '/approved', '--ro-bind', stage, '/input',
-      '--ro-bind', join(app, 'backend.py'), '/app/backend.py',
-      '--ro-bind', join(app, this.profile === cgal60 ? 'backend-cgal60.json' : 'backend-profile.json'), '/app/backend-profile.json',
-      ...files.flatMap(name => ['--ro-bind', join(this.config.runtimeRoot, name), '/approved/' + name]),
-      '--clearenv', '--setenv', 'LC_ALL', 'C', '--setenv', 'OMP_NUM_THREADS', '1', '--chdir', '/input',
-      '/usr/bin/python3', '-I', '-S', '-B', '/app/backend.py', ...(probe ? ['--probe'] : []),
-    ]
-    const { exitCode, stdout } = await this.runLocal(argv, stage, signal)
+    const stdout = await runStaged({ deployment: { kind: 'approved', root: this.config.runtimeRoot, files: ['libSFCGAL.so.2.0.0', 'libgmpxx.so.4'] }, cgal60: this.profile === cgal60,
+      worker: join(app, 'backend.py'), root: stage,
+      probe, stdoutBytes: 2048, cwd: 'input' }, signal)
     signal.throwIfAborted()
-    if (exitCode !== 0) fail('BACKEND_FAILED')
     const parsed = replySchema.safeParse(JSON.parse(stdout))
     if (!parsed.success) fail('QC_FAILED')
     if (parsed.data.status === 'error') fail(parsed.data.code)
     return parsed.data
   }
 
-  private async runLocal(argv: string[], cwd: string, signal: AbortSignal) {
-    const handle = this.ctx.subprocess.spawn({ argv, cwd, signal, graceMs: 100, env: {},
-      stdio: { stdin: 'ignore', stdout: { maxBytes: 2048 }, stderr: { maxBytes: 4096 } } })
-    const [done, exited] = await Promise.allSettled([handle.done, handle.waitForExit()])
-    if (exited.status !== 'fulfilled' || !exited.value) {
-      handle.terminate()
-      this.unknownExit = true
-      fail('RECOVERY_REQUIRED')
-    }
-    const stream = handle.collected.stdout?.readFrom(0)
-    if (done.status !== 'fulfilled' || !stream || stream.lossy) {
-      signal.throwIfAborted()
-      fail('BACKEND_FAILED')
-    }
-    return { exitCode: done.value.exitCode, stdout: stream.text }
-  }
 }

@@ -9,7 +9,7 @@ from pathlib import Path
 import resource
 import sys
 
-PROFILE = json.loads(Path("/backend-profile.json").read_text())
+PROFILE = json.loads(Path('/app/backend-profile.json').read_text())
 LIMITS = PROFILE["limits"]
 HDF5_SIGNATURE = b"\x89HDF\r\n\x1a\n"
 GPS_EPOCH_SECONDS = 1198800018

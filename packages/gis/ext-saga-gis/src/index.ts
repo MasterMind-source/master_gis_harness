@@ -2,7 +2,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-sandbox-policy'
 import type {} from '@deepseek-ai/dsh-session'
-import type {} from '@deepseek-ai/dsh-subprocess'
+
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import z from '@deepseek-ai/schemastery'
 import { output, parameters, tool } from './contract.ts'
@@ -37,7 +37,7 @@ export interface Config {
 }
 
 export const name = 'gis-ext-saga-gis'
-export const inject = ['sessions', 'tools', 'subprocess', 'sandboxPolicy']
+export const inject = ['sessions', 'tools', 'sandboxPolicy']
 export const Config: z<Config> = z.object({
   workspaceRoot: z.string().required(),
   datasets: z.array(z.object({ path: z.string().required(), sha256: z.string().required(), source: z.string().required() })).required(),
@@ -48,7 +48,7 @@ export const Config: z<Config> = z.object({
   timeoutMs: z.number().step(1).min(1).max(30_000).default(25_000),
 })
 
-/** @param ctx - native tool, Session, sandbox policy and subprocess services.
+/** @param ctx - Native DSH services required by the adapter.
  * @param config - exact local runtime and data approved by the deployment operator. */
 export async function apply(ctx: Context, config: Config): Promise<void> {
   const runner = new SagaRunner(ctx, config)

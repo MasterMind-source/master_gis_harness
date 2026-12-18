@@ -1,7 +1,7 @@
 /** Native bounded map technical-quality and legal-review precheck. @module */
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-sandbox-policy'
-import type {} from '@deepseek-ai/dsh-subprocess'
+
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import z from '@deepseek-ai/schemastery'
 import { fileURLToPath } from 'node:url'
@@ -9,7 +9,7 @@ import { ComplianceRunner } from './runner.ts'
 import { failure, complianceOutput, complianceParameters, complianceTool } from './schema.ts'
 
 export const name = 'dsh-gis-map-compliance'
-export const inject = ['tools', 'subprocess', 'sandboxPolicy']
+export const inject = ['tools', 'sandboxPolicy']
 
 /** Required local runtime, authorized roots, and resource ceilings. */
 export interface Config {

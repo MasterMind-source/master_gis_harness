@@ -8,7 +8,7 @@ import re
 import resource
 import sys
 
-PROFILE = json.loads(Path("/backend-profile.json").read_text())
+PROFILE = json.loads(Path('/app/backend-profile.json').read_text())
 LIMITS = PROFILE["limits"]
 WEEK = timedelta(days=7)
 STAGES = ("planted", "emerged")

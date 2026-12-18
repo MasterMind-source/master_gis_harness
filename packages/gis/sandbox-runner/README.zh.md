@@ -24,7 +24,9 @@ GIS 适配器通过 `withSandbox` 在私有快照上执行计算。宿主在提�
 
 `withSandbox(spec, signal, inspect)` 为可信 GIS 适配器管理一次事务。适配器授权规范化工作区，指定包内 Python 程序、相对输入路径、字节配额、合并取消与超时的信号及完整产物集。省略目标时只支持探测或内存结果。宿主须提供带 SQLite 的 Python 3.13 以上版本，可通过 `GIS_HOST_PYTHON` 覆盖系统解释器。
 
-`GIS_SANDBOX_MODE` 在 Linux 默认使用 `L1_BWRAP`，其他系统默认使用 `L1_OCI`。容器引擎通过 `GIS_OCI_ENGINE=docker` 或 `podman` 指定，五个适配器使用本地预置的 `gis-oci-cpu` 镜像。宿主助手执行固定的无网命令，确认退出并移除具名容器后才返回工作结果。模型凭据与宿主工作区均留在宿主。
+`GIS_SANDBOX_MODE` 在 Linux 默认使用 `L1_BWRAP`，其他系统默认使用 `L1_OCI`。容器引擎通过 `GIS_OCI_ENGINE=docker` 或 `podman` 指定。默认使用本地预置的 `gis-oci-cpu:v7` 镜像，SAGA 使用 `gis-oci-saga:v7`。核准的运行库目录须与工作区分开。Linux 按适配器指定的路径只读挂载，OCI 要求镜像内预置相应资源。宿主助手确认退出并移除无网容器后才返回工作结果。OCI 仅允许 `time-cube`、`stat-pattern` 和 `stat-regression` 选择各自的 `/opt/venvs/<包名>/bin/python3`。缺少相应环境时任务失败。
+
+适配器用 `runStaged` 处理私有数据目录，用 `publishArtifacts` 发布核验后的整组结果。需要 JSON 任务文件的工作程序使用 `withWorkspace`，由适配器声明输入字段和目标。消费端在临时目录重建相对路径，只导出指定结果。发布前另起一次只读运行，核验暂存文件。
 
 通过 `job.input` 读取冻结输入，用 `job.prepare` 添加派生数据，再调用 `job.run(request)`。工作进程从标准输入接收 JSON，只读访问 `/app` 和 `/input`，拥有私有 `/tmp` 和初始为空的 `/output`。后续调用只读打开首轮结果以独立检查。核验响应后，用 `job.artifact` 添加宿主生成的报告。回调返回后执行最终检查和同卷独占重命名，抛出异常可阻止发布。
 
@@ -33,10 +35,14 @@ GIS 适配器通过 `withSandbox` 在私有快照上执行计算。宿主在提�
 
 助手逐级固定目录句柄，拒绝链接及特殊文件，校验来源身份与时间戳，流式计算 SHA-256，并绑定 Shapefile 伴生文件。GeoPackage 始终通过 SQLite 在线备份。原件摘要为 `sourceSha256`，含已提交 WAL 数据的消费快照摘要为 `sha256`。仅在同一事务内按摘要复用至少 16 MiB 的私有副本。消费端在运行工作程序前复核清单及哈希。
 
+归档或按签名引用文件时，`exactBytes` 会拒绝存在活动日志或 WAL 的数据库，并在 SQLite 校验后再次核对原件字节。已授权的数据目录可以通过 `sourceRoot` 与发布目录分开指定。
+
 提交决策前取消、超时、工作失败、容器 OOM 或质检拒绝均清理暂存。开始独占重命名后等待结果。若返回 `CLEANUP_FAILED`、`PUBLICATION_UNKNOWN` 或 `OUTCOME_UNKNOWN`，重试前须检查目标、暂存所有权与容器状态。
 
 <a id="dev-note"></a>
 ## 开发备注
+
+在仓库根目录运行 `node scripts/verify-gis-sandbox-adoption.ts`，检查生产入口、工作程序命令、依赖和工程引用。检查需要 Node 24、TypeScript 和 Python 3。
 
 [试点测试](tests/pilots.test.mjs)在两种模式下使用相同的已批准 QGIS 和 PDAL 二进制文件。请确保这些文件的摘要和光谱运行时版本与部署镜像一致。
 

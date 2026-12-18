@@ -75,10 +75,8 @@ def run(job, private):
         root = workspace(job['root'], job['trustedRoots'], stack)
         out, leaf = parent(root, req['outputDir'], stack)
         require(not exists(out, leaf), 'OUTPUT_EXISTS', 'Choose a new output directory')
-        snapshot_name = job.get('sourceSnapshot')
-        require(isinstance(snapshot_name, str) and snapshot_name == 'source-reference.bin', 'CONTRACT', 'Invalid Host-provided source snapshot')
-        snapshot = private / snapshot_name
-        require(snapshot.is_file() and snapshot.parent == private, 'CONTRACT', 'Host source snapshot is missing')
+        snapshot = Path(job['root']) / req['input']
+        require(snapshot.is_file(), 'CONTRACT', 'Host source snapshot is missing')
         private_input = private / 'source.gpkg'
         with snapshot.open('rb') as source_file, private_input.open('xb') as stream:
             digest, size = hash_stream(source_file, limits['maxFileBytes'], stream)

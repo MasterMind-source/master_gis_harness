@@ -28,7 +28,7 @@ kind: package-bundle
 <a id="configure-the-runtime"></a>
 ## 配置运行环境
 
-将 `backendRoot` 设为 Session 工作区之外由部署方管理的规范目录。通过 `backendHashes` 固定其中三个普通文件的 SHA-256。键 `binary` 对应 `bin/saga_cmd`，`api` 对应 `lib/libsaga_api.so.9`，`module` 对应 `tools/libgrid_filter.so`。注册前检查实际版本、滤波模块参数，以及 GeoTIFF 和 SAGA 驱动。部署提供独立后端，插件发行包提供适配器。
+将 `backendRoot` 设为 Session 工作区之外由部署方管理的规范目录。通过 `backendHashes` 固定其中三个普通文件的 SHA-256。键 `binary` 对应 `bin/saga_cmd`，`api` 对应 `lib/libsaga_api.so.9`，`module` 对应 `tools/libgrid_filter.so`。注册前检查实际版本、滤波模块参数，以及 GeoTIFF 和 SAGA 驱动。部署提供独立后端，插件发行包提供适配器。在 `L1_OCI` 下，`gis-oci-saga:v7` 通过私有加载器运行镜像内经过相同哈希校验的三个文件。
 
 将 `workspaceRoot` 设为可写 Session 工作区并创建实际的 `runs` 目录。通过 `datasets` 登记授权栅格的 Session 相对 `path`、SHA-256 与来源 `source`。
 

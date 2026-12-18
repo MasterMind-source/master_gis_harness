@@ -153,7 +153,7 @@ def memory_layer(data, side):
 def produce(q, a, b, fields):
     from qgis.core import QgsApplication, QgsProcessingContext, QgsProcessingFeedback, QgsProcessingUtils, QgsVariantUtils
     from qgis.analysis import QgsNativeAlgorithms
-    app = QgsApplication([], False, str(Path(q['output']).parent / 'profile'), 'qgis_process')
+    app = QgsApplication([], False, str(Path('/tmp/profile')), 'qgis_process')
     QgsApplication.setPrefixPath(q['qgisPrefix'], True)
     app.initQgis()
     app.processingRegistry().addProvider(QgsNativeAlgorithms())
@@ -180,11 +180,8 @@ def produce(q, a, b, fields):
     if os.path.lexists(q['output']):
         fail('OUTPUT_EXISTS', 'Private output exists')
     dest = ogr.GetDriverByName('GPKG').CreateDataSource(q['output'])
-    identity = os.stat(q['output'], follow_symlinks=False)
-    with open(q['identityChannel'], 'w') as channel:
-        json.dump(dict(dev=identity.st_dev, ino=identity.st_ino), channel)
-        channel.flush()
-        os.fsync(channel.fileno())
+
+
     layer = dest.CreateLayer('overlay', a['srs'], ogr.wkbMultiPolygon, options=['FID=fid', 'GEOMETRY_NAME=geom', 'SPATIAL_INDEX=NO'])
     for key, kind, subtype, width, precision in fields:
         field = ogr.FieldDefn(key, kind)
@@ -369,28 +366,7 @@ def main(q):
                 warnings=['EPSG:4326 uses planar longitude/latitude topology; no ground area, length or accuracy claim.'] if a['epsg'] == 4326 else [], cleanupWarnings=[])
 
 
-def record_runtime(q):
-    """Record only this worker's private runtime entries for identity-checked Host cleanup."""
-    if 'runtimeChannel' not in q:
-        return
-    root = Path(q['output']).parent / 'profile'
-    identities = []
-    if root.exists():
-        for path in sorted(root.rglob('*')):
-            rel = str(path.relative_to(root))
-            allowed = rel in ('profiles', 'profiles/default', 'profiles/default/Unknown Organization.ini', 'profiles/default/symbology-style.db', 'profiles/default/bookmarks.xml', 'profiles/default/qgis.db', 'profiles/default/palettes', 'profiles/default/fonts', 'Unknown Organization.conf', 'data8', 'prepared', 'http-ranges', 'runtime-master') or re.fullmatch(r'data8/[0-9a-f]', rel) or re.fullmatch(r'qt_temp[-.][A-Za-z0-9]+(/[A-Za-z0-9]+_styles[.]db)?', rel)
-            if not allowed:
-                fail('CLEANUP_OWNERSHIP', 'Unknown QGIS runtime path; preserve for inspection')
-            st = path.lstat()
-            if path.is_symlink() or not (path.is_file() or path.is_dir()):
-                fail('CLEANUP_OWNERSHIP', 'Unexpected QGIS runtime entry')
-            identities.append(dict(path=str(path.relative_to(root)), dev=st.st_dev, ino=st.st_ino, directory=path.is_dir()))
-            if len(identities) > 128:
-                fail('CLEANUP_OWNERSHIP', 'QGIS runtime entry budget exceeded')
-    with open(q['runtimeChannel'], 'w') as channel:
-        json.dump(identities, channel)
-        channel.flush()
-        os.fsync(channel.fileno())
+
 
 
 if __name__ == '__main__':
@@ -405,11 +381,7 @@ if __name__ == '__main__':
     except Exception:
         response = dict(error=dict(code='NOT_READY', message='Approved QGIS/OGR backend could not complete; inspect deployment and input format'))
         status = 2
-    try:
-        record_runtime(request)
-    except Exception:
-        response = dict(error=dict(code='CLEANUP_OWNERSHIP', message='QGIS runtime identity unavailable; preserve private staging for inspection'))
-        status = 2
+
     sys.stdout.write(json.dumps(response, allow_nan=False) + '\n')
     sys.stdout.flush()
     os._exit(status)

@@ -2,7 +2,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-sandbox-policy'
 import type {} from '@deepseek-ai/dsh-session'
-import type {} from '@deepseek-ai/dsh-subprocess'
+
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import z from '@deepseek-ai/schemastery'
 import { output, parameters, tool } from './contract.ts'
@@ -61,7 +61,7 @@ export interface Config {
 /** Canonical plugin identity. */
 export const name = 'gis-ext-ogc-processes'
 /** Native dependencies used by this client. */
-export const inject = ['sessions', 'tools', 'subprocess', 'sandboxPolicy']
+export const inject = ['sessions', 'tools', 'sandboxPolicy']
 /** One approved source per deployment. */
 export const Config: z<Config> = z.object({
   workspaceRoot: z.string().required(), endpointRef: z.string().required(), origin: z.string().required(),

@@ -153,7 +153,7 @@ def main():
     resource.setrlimit(resource.RLIMIT_FSIZE, (result_limit, result_limit))
     resource.setrlimit(resource.RLIMIT_AS, (LIMITS['maxMemoryBytes'], LIMITS['maxMemoryBytes']))
     resource.setrlimit(resource.RLIMIT_CPU, (LIMITS['cpuSeconds'], LIMITS['cpuSeconds']))
-    statistics, mesh_hash = clean(Path('/input/source.obj'), Path('/result/mesh.obj'))
+    statistics, mesh_hash = clean(Path('/input/source.obj'), Path('/output/mesh.obj'))
     return {'status': 'ok', **identity, 'statistics': statistics, 'meshSha256': mesh_hash}
 
 

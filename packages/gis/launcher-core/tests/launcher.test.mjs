@@ -1,0 +1,190 @@
+/** Local instance, IPC, platform adapter, shutdown and redaction checks. */
+import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
+import { once } from 'node:events'
+import { mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { createServer } from 'node:http'
+import { tmpdir } from 'node:os'
+import { join, win32 } from 'node:path'
+import { test } from 'node:test'
+import { reap } from '../src/containers.ts'
+import { doctor } from '../src/doctor.ts'
+import { instances, instanceId } from '../src/instances.ts'
+import { launcher } from '../src/index.ts'
+import { supervise } from '../src/supervisor.ts'
+
+function temp(t) {
+  const path = mkdtempSync(join(tmpdir(), 'gis launcher 空间-'))
+  t.after(() => rmSync(path, { recursive: true, force: true }))
+  return path
+}
+const config = { mode: 'native', packs: ['gis-pack-vector-data'] }
+
+test('portable IDs, independent homes, selected config replacement and deletion', async t => {
+  const root = temp(t)
+  for (const bad of ['aux', 'com1', 'lpt0', 'NUL', 'name:ads', 'A', '..', 'a.', 'a ', 'a/b', 'a\\b', 'D:\\gis']) {
+    assert.throws(() => instanceId(bad))
+  }
+  assert.equal(win32.join('D:\\项目 数据', 'instances', instanceId('geo-2')), 'D:\\项目 数据\\instances\\geo-2')
+  const app = await launcher(root)
+  try {
+    for (const id of ['one', 'two']) await app.dispatch({ action: 'create', id, ...config })
+    await assert.rejects(app.dispatch({ action: 'create', id: 'one', ...config }))
+    await app.dispatch({ action: 'select', id: 'two' })
+    await app.dispatch({ action: 'update', ...config, mode: 'oci', engine: 'podman', authorizeGeoaiDev: true })
+    const state = await app.dispatch({ action: 'list' })
+    assert.deepEqual(state.instances.map(row => row.mode), ['native', 'oci'])
+    assert.equal(state.instances[1].authorizeGeoaiDev, undefined)
+    assert.equal(state.selected, 'two')
+    await assert.rejects(app.dispatch({ action: 'delete' }))
+    await app.dispatch({ action: 'delete', id: 'two' })
+    const store = instances(root)
+    assert.equal(store.selected(), null)
+    assert.deepEqual(readdirSync(store.path('one')).sort(), ['config.json', 'home', 'workspace'])
+    symlinkSync(store.path('one'), join(root, 'instances', 'evil'), 'junction')
+    assert.throws(() => store.delete('evil'))
+  } finally { await app.close() }
+})
+
+test('stdio JSON IPC handles malformed records and persists selection across CLI processes', t => {
+  const dir = temp(t)
+  const input = ['{', JSON.stringify({ action: 'create', id: 'x', ...config }),
+    '{"action":"select","id":"x"}', '{"action":"list"}'].join('\n')
+  const run = action => spawnSync(process.execPath, [join(import.meta.dirname, '../src/cli.ts'), dir, action],
+    { input, timeout: 5000, encoding: 'utf8' })
+  const proc = run('serve')
+  assert.equal(proc.status, 0)
+  const rows = proc.stdout.trim().split('\n').map(line => JSON.parse(line))
+  assert.ok(rows[0].error)
+  assert.equal(rows[3].result.selected, 'x')
+  assert.equal(JSON.parse(run('list').stdout).selected, 'x')
+  assert.deepEqual(readdirSync(join(dir, 'host')), ['usage.sqlite'])
+})
+
+function probes(os, answers = {}) {
+  const calls = []
+  return {
+    calls, os, node: '24.18.0', arch: os === 'darwin' ? 'arm64' : 'x64', free: () => 2048,
+    run(cmd, ...args) {
+      if (args.at(-1)?.includes('from osgeo import gdal')) {
+        calls.push('osgeo.gdal')
+        if (Object.hasOwn(answers, 'osgeo.gdal')) return answers['osgeo.gdal']
+      }
+      calls.push(cmd)
+      if (Object.hasOwn(answers, cmd)) return answers[cmd]
+      return args[0] === 'info' ? 'linux' : 'ok'
+    },
+  }
+}
+
+test('Windows OCI lists missing engine and WSL2 remediation, with a working VM alternative', () => {
+  const host = probes('win32', { docker: null, podman: null, 'wsl.exe': 'Ubuntu Stopped 1', 'powershell.exe': null })
+  const result = doctor('oci', 'D:\\GIS', 1000, host)
+  assert.equal(result.ready, false)
+  for (const text of ['Docker Desktop', 'Podman', 'wsl --install', 'DPAPI']) {
+    assert.ok(result.checks.some(row => !row.ok && row.action.includes(text)))
+  }
+  assert.ok(!host.calls.includes('osgeo.gdal'))
+  const healthy = doctor('oci', 'D:\\GIS', 1, probes('win32', { 'wsl.exe': 'Ubuntu Running 2', docker: null }))
+  assert.equal(healthy.wsl2, true)
+  assert.ok(healthy.ready)
+  assert.equal(doctor('native', 'D:\\GIS', 1, probes('win32')).ready, false)
+})
+
+test('macOS checks Apple Keychain and rejects a stopped Linux VM', () => {
+  const ok = probes('darwin')
+  assert.ok(doctor('oci', '/', 20, ok).ready)
+  assert.ok(ok.calls.includes('security') && !ok.calls.includes('wsl.exe'))
+  const bad = doctor('oci', '/', 20, probes('darwin', { security: null, docker: 'windows', podman: null }))
+  assert.deepEqual(bad.checks.filter(row => !row.ok).map(row => row.name), ['keyring', 'vm'])
+  assert.equal(doctor('native', '/', 20, ok).ready, false)
+})
+
+test('Linux native probes Python, GDAL, bwrap, keyring, version and disk independently of OCI', () => {
+  assert.ok(doctor('native', '/', 10, probes('linux', { docker: null, podman: null })).ready)
+  const bindings = probes('linux', { 'osgeo.gdal': null })
+  assert.deepEqual(doctor('native', '/', 10, bindings).checks.filter(row => !row.ok).map(row => row.name), ['gdal'])
+  const broken = probes('linux', { '/usr/bin/bwrap': null, '/usr/bin/python3': null, 'osgeo.gdal': null, gdbus: null })
+  broken.node = '24.8.0'
+  assert.deepEqual(doctor('native', '/', 4096, broken).checks.filter(row => !row.ok).map(row => row.name),
+    ['node', 'disk', 'keyring', 'python', 'bwrap', 'gdal'])
+  assert.equal(doctor('oci', '/', 10, probes('linux', { 'osgeo.gdal': null, '/usr/bin/bwrap': null })).ready, true)
+})
+
+test('only containers with matching W2 names and instance /app mounts are removed', () => {
+  const ours = 'gis-task-' + 'a'.repeat(32)
+  const other = 'gis-task-' + 'b'.repeat(32)
+  const names = new Set([ours, other, 'database'])
+  reap('docker', 'D:\\GIS', (...args) => {
+    const name = args.at(-1)
+    if (args[0] === 'ps') return [...names].join('\n')
+    if (args[0] === 'inspect') return JSON.stringify([{ Destination: '/app',
+      Source: '/run/desktop/mnt/host/d/' + (name === ours ? 'GIS' : 'GIS2') + '/.' + name + '/app' }])
+    assert.deepEqual(args, ['rm', '-f', '-v', ours])
+    names.delete(name)
+  })
+  assert.deepEqual([...names], [other, 'database'])
+  assert.throws(() => reap('podman', '/data', () => { throw new Error('unavailable') }))
+})
+
+test('supervisor filters environment, converts DSH auth, archives safe events and forces an unresponsive host down', async t => {
+  const dir = temp(t)
+  let called = false
+  const token = 'local-session-only'
+  const server = createServer((req, res) => {
+    called = req.headers.authorization === 'Bearer ' + token && !req.headers['x-api-key'] && req.url === '/v1/messages'
+    res.end('ok')
+  })
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  const bin = join(dir, 'fixture.mjs')
+  writeFileSync(bin, `
+    import assert from 'node:assert/strict'
+    import { createServer } from 'node:http'
+    assert.deepEqual(process.argv.slice(2,5), ['--profile','gis-core','--patch'])
+    assert.deepEqual(process.argv.slice(-5), ['--host','127.0.0.1','--port','0','--no-open'])
+    assert.ok(!process.env.DEEPSEEK_API_KEY && !process.env.OTHER_SECRET)
+    const headers = { 'x-api-key': process.env.GIS_SESSION_TOKEN }
+    await assert.rejects(fetch(process.env.DEEPSEEK_BASE_URL + '/wrong', { headers }))
+    await fetch(process.env.DEEPSEEK_BASE_URL + '/v1/messages', { headers, method:'POST' })
+    console.error(process.env.GIS_SESSION_TOKEN)
+    console.log('dsh web: http://127.0.0.1.evil:123/?token=invalid')
+    process.on('SIGTERM', () => {})
+    const web = createServer()
+    web.listen(0,'127.0.0.1', () => console.log('dsh web: http://127.0.0.1:' + web.address().port + '/?token=web-auth'))
+  `)
+  const before = process.env.OTHER_SECRET
+  process.env.OTHER_SECRET = 'hidden'
+  let revoked = 0
+  let host, ready
+  try {
+    host = supervise({ dir, bin, config, overlay: { patch: '', digest: 'digest' },
+      session: { token, revoke: async () => { revoked++ } }, url: 'http://127.0.0.1:' + server.address().port,
+      graceMs: 75, readyMs: 3000 })
+    ready = await host.ready
+    assert.equal(ready.token, 'web-auth')
+    assert.ok(called)
+  } finally {
+    if (before === undefined) delete process.env.OTHER_SECRET
+    else process.env.OTHER_SECRET = before
+    server.closeAllConnections()
+    await new Promise(resolve => server.close(resolve))
+    await host?.stop()
+    await host?.stop()
+  }
+  assert.equal(revoked, 1)
+  await assert.rejects(fetch(ready.url, { signal: AbortSignal.timeout(1000) }))
+  const log = readFileSync(join(dir, 'logs', readdirSync(join(dir, 'logs'))[0]), 'utf8')
+  for (const secret of [token, 'web-auth', 'hidden']) assert.ok(!log.includes(secret))
+  if (process.platform !== 'win32') assert.equal(JSON.parse(log).signal, 'SIGKILL')
+  assert.ok(!readdirSync(dir).some(name => name.endsWith('.yml')))
+})
+
+test('missing DSH entry never reports ready and discards the overlay', async t => {
+  const dir = temp(t)
+  const child = supervise({ dir, bin: join(dir, 'absent.mjs'), config, overlay: { patch: '', digest: '' },
+    session: { token: 'mock', revoke: async () => {} }, url: 'http://127.0.0.1:1', graceMs: 100, readyMs: 3000 })
+  try { await assert.rejects(child.ready, /DSH_EXITED/) }
+  finally { await child.stop() }
+  assert.equal(readdirSync(dir).filter(name => name.endsWith('.yml')).length, 0)
+})

@@ -1,13 +1,9 @@
-"""Exercise the actual private descriptor worker without an application host."""
+"""Exercise numbered immutable ZIP inputs without an application host."""
 import hashlib
 import importlib.util
 import json
-import os
 from pathlib import Path
-import subprocess
-import sys
 import tempfile
-import time
 import unittest
 import zipfile
 
@@ -63,25 +59,22 @@ class ZipTest(unittest.TestCase):
     def test_bytes(self):
         for name in ['map/map.png', 'data/source.gpkg']:
             for changed in [True, False]:
-                with tempfile.NamedTemporaryFile() as f, tempfile.TemporaryFile() as dest:
+                with tempfile.TemporaryDirectory() as tmp:
+                    sources = Path(tmp)
+                    dest = sources / 'archive.zip'
                     data = bytes(range(256)) * 257
-                    f.write(data)
-                    f.flush()
+                    (sources / 'member-0').write_bytes(data)
                     job = request([(name, len(data))])
                     m = json.loads(job['manifest'])
                     if not changed:
                         job['entries'][0]['sha256'] = m['entries'][0]['sha256'] = hashlib.sha256(data).hexdigest()
-                    job['entries'][0].update(fd=f.fileno(), identity=worker.signature(os.fstat(f.fileno())))
-                    job.update(action='build', manifest=json.dumps(m), archive=dest.fileno(), end=time.monotonic() + 10)
-                    run = subprocess.run([sys.executable, '-I', '-B', str(path)], input=json.dumps(job),
-                                         capture_output=True, text=True, timeout=10)
+                    job.update(manifest=json.dumps(m))
                     if changed:
-                        self.assertNotEqual(run.returncode, 0)
-                        self.assertIn('source SHA-256 mismatch', run.stderr)
-                        self.assertFalse(run.stdout)
+                        with self.assertRaisesRegex(ValueError, 'source SHA-256 mismatch'):
+                            worker.build(job, lambda: None, sources, dest)
                         continue
-                    self.assertEqual(run.returncode, 0, run.stderr)
-                    self.assertEqual(json.loads(run.stdout)['sha256'], hashlib.file_digest(dest, 'sha256').hexdigest())
+                    result = worker.build(job, lambda: None, sources, dest)
+                    self.assertEqual(result['sha256'], hashlib.sha256(dest.read_bytes()).hexdigest())
                     with zipfile.ZipFile(dest) as z:
                         self.assertEqual(z.namelist(), [name, 'manifest.json'])
                         self.assertEqual(z.read(name), data)

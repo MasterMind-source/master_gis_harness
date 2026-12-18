@@ -9,7 +9,9 @@
     "src/**/*.ts"
   ],
   "references": [
-    { "path": "../../preset/gis-workbench-policy" },
+    {
+      "path": "../../preset/gis-workbench-policy"
+    },
     {
       "path": "../../../vendor/cordis"
     },
@@ -35,16 +37,13 @@
       "path": "../../session/session-persistence"
     },
     {
-      "path": "../../subprocess/subprocess"
-    },
-    {
-      "path": "../../subprocess/subprocess-local"
-    },
-    {
       "path": "../../llm/llm"
     },
     {
       "path": "../../sandbox/sandbox-policy"
+    },
+    {
+      "path": "../sandbox-runner"
     }
   ]
 }

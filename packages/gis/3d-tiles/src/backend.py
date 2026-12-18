@@ -322,7 +322,7 @@ def main():
     require(len(declared) == len(approved), 'CLOSURE_MISMATCH')
     counts, items = validate(root, declared)
     report = dict(counts=counts, contents=items)
-    with Path('/result/report.json').open('x') as stream:
+    with Path('/output/report.json').open('x') as stream:
         json.dump(report, stream, allow_nan=False, separators=(',', ':'))
     return dict(status='ok', counts=counts, **identity)
 

@@ -23,7 +23,7 @@ kind: package-bundle
 <a id="usage"></a>
 ## 用法
 
-此可选 Host 插件使用发布的 CPython 3.14 Linux x86-64 wheel 锁。用 `python3.14 -m pip install --only-binary=:all: --require-hashes --target <backend-dir> -r lib/requirements.cp314-linux-x86_64.lock` 将依赖装入 Session 工作区外的独立目录。启用前把该规范绝对路径配置为 `backendRoot`。后端核验全部包版本和锁定文件身份。Host 使用原生本地子进程和 bubblewrap，隔离环境禁网，并只读挂载数据快照与 Python 依赖。
+此可选 Host 插件使用发布的 CPython 3.14 Linux x86-64 wheel 锁。用 `python3.14 -m pip install --only-binary=:all: --require-hashes --target <backend-dir> -r lib/requirements.cp314-linux-x86_64.lock` 将依赖装入 Session 工作区外的独立目录。启用前把该规范绝对路径配置为 `backendRoot`。后端核验全部包版本和锁定文件身份。Host 使用原生本地子进程和 bubblewrap，隔离环境禁网，并只读挂载数据快照与 Python 依赖。在 `L1_OCI` 下，工作进程从 `gis-oci-cpu:v7` 内的 `/opt/venvs/stat-pattern` 加载并核验依赖。
 
 <a id="approve-observations-and-choose-weights"></a>
 ## 登记观测与权重

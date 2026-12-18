@@ -10,13 +10,13 @@ import resource
 import subprocess
 import sys
 
-PROFILE = json.loads(Path('/backend-profile.json').read_text())
+PROFILE = json.loads(Path('/app/backend-profile.json').read_text())
 LIMITS = PROFILE['limits']
-CONFIG = Path('/gps-single.conf')
-SOLVER = '/input/rnx2rtkp'
+CONFIG = Path('/app/gps-single.conf')
+SOLVER = '/input/rnx2rtkp' if Path('/input/rnx2rtkp').is_file() else '/usr/bin/rnx2rtkp'
 OBS = Path('/input/rover.05o')
 NAV = Path('/input/broadcast.05n')
-RESULT = Path('/result/solution.pos')
+RESULT = Path('/output/solution.pos')
 NUMBER = re.compile(r'[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[EeDd][+-]?[0-9]+)?', re.ASCII)
 STATION = re.compile(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,31}', re.ASCII)
 REQUIRED_OPTIONS = {
@@ -245,7 +245,7 @@ def read_positions(station, epochs, nav_count):
              'firstEcefM':positions[0]['ecefM'],'maximumEpochShiftSeconds':max(shifts)}
     result = {'statistics':stats,'positions':positions,'unsolvedGpst':[timestamp(item) for item in unsolved],
               'covarianceOrder':['xx','yy','zz','xy','yz','zx']}
-    Path('/result/positions.json').write_text(json.dumps(result,allow_nan=False,separators=(',',':'))+'\n')
+    Path('/output/positions.json').write_text(json.dumps(result,allow_nan=False,separators=(',',':'))+'\n')
     return stats
 
 

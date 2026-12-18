@@ -181,11 +181,11 @@ def cli():
         if not job_path.is_absolute() or job_path.stat().st_size > 65536: refuse('CONTRACT', 'Invalid private job file')
         print(json.dumps(main(json.loads(job_path.read_bytes())), ensure_ascii=True, allow_nan=False, separators=(',', ':')))
     except Refusal as error:
-        print(json.dumps({'success': False, 'code': error.code, 'message': error.message}, ensure_ascii=True, separators=(',', ':'))); raise SystemExit(2)
+        print(json.dumps({'success': False, 'code': error.code, 'message': error.message}, ensure_ascii=True, separators=(',', ':')))
     except (FileNotFoundError, PermissionError) as error:
-        print(json.dumps({'success': False, 'code': 'NOT_FOUND', 'message': type(error).__name__}, separators=(',', ':'))); raise SystemExit(2)
+        print(json.dumps({'success': False, 'code': 'NOT_FOUND', 'message': type(error).__name__}, separators=(',', ':')))
     except Exception as error:
-        print(json.dumps({'success': False, 'code': 'BACKEND_FAILED', 'message': type(error).__name__}, separators=(',', ':'))); raise SystemExit(2)
+        print(json.dumps({'success': False, 'code': 'BACKEND_FAILED', 'message': type(error).__name__}, separators=(',', ':')))
 
 
 if __name__ == '__main__': cli()

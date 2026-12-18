@@ -1,0 +1,147 @@
+/** One listener and one global concurrency limit for every live DSH session. */
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
+import { once } from 'node:events'
+import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
+import { record, Refusal, units } from './common.ts'
+import { Ledger, type Rate } from './ledger.ts'
+import { relay } from './messages.ts'
+import { upstream } from './transport.ts'
+
+type Session = { instance: string; digest: Buffer; lifetime: AbortController; calls: Set<Promise<void>> }
+type Options = {
+  rates: Record<string, Rate>
+  concurrency: number
+  credential: () => Promise<string | undefined>
+  transport?: typeof upstream
+}
+
+function digest(value: string) { return createHash('sha256').update(value).digest() }
+
+async function parse(req: IncomingMessage, rates: Options['rates']) {
+  if (req.method !== 'POST' || req.url !== '/v1/messages') throw new Refusal('ROUTE', 404)
+  const ids = [...req.headersDistinct['x-deepseek-harness-request-id'] ?? [], ...req.headersDistinct['x-request-id'] ?? []]
+  const id = ids[0]
+  if (ids.length !== 1 || !id || !/^[a-zA-Z0-9_-]{1,128}$/u.test(id)) throw new Refusal('REQUEST_ID_REQUIRED')
+  let size = 0
+  const chunks: Buffer[] = []
+  for await (const chunk of req) {
+    if (!Buffer.isBuffer(chunk)) throw new Refusal('INVALID_MESSAGE')
+    size += chunk.length
+    if (size > 32 * 1024 * 1024) throw new Refusal('REQUEST_SIZE', 413)
+    chunks.push(chunk)
+  }
+  const payload = record(JSON.parse(Buffer.concat(chunks).toString('utf8')))
+  const model = payload.model
+  if (typeof model !== 'string' || !Object.hasOwn(rates, model) || !Array.isArray(payload.messages)
+    || (payload.stream !== undefined && typeof payload.stream !== 'boolean')) throw new Refusal('INVALID_MESSAGE')
+  const rate = rates[model]
+  if (!rate) throw new Refusal('INVALID_MESSAGE')
+  if (units(payload.max_tokens, 1) > rate.context) throw new Refusal('CONTEXT_EXCEEDED')
+  const beta = req.headers['anthropic-beta'] === 'mid-conversation-tool-changes-2026-07-01'
+  return { id, model, rate, stream: payload.stream === true, body: JSON.stringify(payload), beta }
+}
+
+/** Start on an OS-assigned local port. Revoke per-session credentials before disposing the ledger.
+ * @param ledger - Exclusive host writer shared by all sessions.
+ * @param options - Trusted operator policy. Transport injection is for isolated host tests only.
+ * @returns Session issuer and async shutdown handle.
+ */
+export async function listen(ledger: Ledger, options: Options): Promise<{
+  url: string
+  issue: (instance: string) => { token: string; revoke: () => Promise<void> }
+  close: () => Promise<void>
+}> {
+  const sessions = new Set<Session>()
+  const limit = units(options.concurrency, 1)
+  let active = 0
+  async function handle(session: Session, req: IncomingMessage, res: ServerResponse) {
+    const call = await parse(req, options.rates)
+    if (res.destroyed || session.lifetime.signal.aborted) return
+    const { id, rate, model } = call
+    const abort = new AbortController()
+    res.once('close', () => { abort.abort() })
+    const signal = AbortSignal.any([session.lifetime.signal, abort.signal, AbortSignal.timeout(600_000)])
+    let secret: string | undefined
+    try {
+      secret = await options.credential()
+    } catch {
+      throw new Refusal('CREDENTIAL_UNAVAILABLE', 503)
+    }
+    if (!secret || !/^[!-~]{1,4096}$/u.test(secret)) throw new Refusal('CREDENTIAL_UNAVAILABLE', 503)
+    signal.throwIfAborted()
+    ledger.reserve(id, session.instance, model, rate)
+    let source: IncomingMessage | undefined
+    let reply
+    try {
+      source = await (options.transport ?? upstream)(call.body, secret, signal, call.beta)
+      reply = await relay(source, res, secret, call.stream, signal)
+    } catch {
+      ledger.finish(id, rate)
+      throw new Refusal('UPSTREAM_UNKNOWN', 502)
+    } finally {
+      source?.destroy()
+    }
+    ledger.finish(id, rate, reply.usage)
+    res.end(reply.tail)
+  }
+
+  const server = createServer({ requestTimeout: 30_000, headersTimeout: 10_000 }, (req, res) => {
+    res.setHeader('Cache-Control', 'no-store')
+    res.setHeader('Connection', 'close')
+    res.setHeader('Content-Type', 'application/json')
+    function refuse(error: unknown) {
+      if (res.headersSent || res.destroyed) {
+        res.destroy()
+        return
+      }
+      const failure = error instanceof Refusal ? error : error instanceof SyntaxError
+        ? new Refusal('INVALID_JSON') : new Refusal('SERVICE_UNAVAILABLE', 503)
+      res.writeHead(failure.status, { 'Content-Type': 'application/json' }).end(JSON.stringify({ error: failure.code }))
+    }
+    const auth = digest(req.headers.authorization ?? '')
+    const session = [...sessions].find(item => timingSafeEqual(item.digest, auth))
+    if (!session || req.headersDistinct.authorization?.length !== 1) {
+      refuse(new Refusal('UNAUTHORIZED', 401))
+      return
+    }
+    if (active >= limit) {
+      refuse(new Refusal('CONCURRENCY', 429))
+      return
+    }
+    active++
+    const cancel = () => { if (!req.complete) req.destroy() }
+    session.lifetime.signal.addEventListener('abort', cancel, { once: true })
+    const task = handle(session, req, res).catch(refuse).finally(() => {
+      session.lifetime.signal.removeEventListener('abort', cancel)
+      active--
+      session.calls.delete(task)
+    })
+    session.calls.add(task)
+  })
+  server.maxConnections = Math.max(limit * 4, 64)
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  const address = server.address()
+  if (!address || typeof address === 'string') throw new Refusal('LISTEN_FAILED')
+  async function revoke(session: Session) {
+    sessions.delete(session)
+    session.lifetime.abort()
+    await Promise.all(session.calls)
+  }
+  return {
+    url: `http://127.0.0.1:${address.port}`,
+    issue(instance: string) {
+      if (!server.listening) throw new Refusal('PROXY_CLOSED')
+      const token = randomBytes(32).toString('base64url')
+      const session: Session = { instance, digest: digest('Bearer ' + token), lifetime: new AbortController(), calls: new Set() }
+      sessions.add(session)
+      return { token, revoke: () => revoke(session) }
+    },
+    async close() {
+      const closed = new Promise<void>((resolve) => { server.close(() => { resolve() }) })
+      server.closeAllConnections()
+      await Promise.all([...sessions].map(revoke))
+      await closed
+    },
+  }
+}

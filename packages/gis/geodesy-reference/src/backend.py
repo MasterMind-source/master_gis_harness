@@ -8,7 +8,7 @@ import struct
 import sys
 
 
-PROFILE = json.loads(Path('/backend-profile.json').read_text())
+PROFILE = json.loads(Path('/app/backend-profile.json').read_text())
 SOURCE = PROFILE['source']
 LIMITS = PROFILE['limits']
 LAYOUT = SOURCE['layout']
@@ -81,7 +81,7 @@ def main():
             raise Rejected('GRID_FORMAT')
         grid.seek(0)
         separation = evaluate(grid,latitude,longitude)
-    with Path('/result/records.json').open('x',encoding='utf-8') as out:
+    with Path('/output/records.json').open('x',encoding='utf-8') as out:
         json.dump(dict(rows=[dict(geoidHeightM=separation)]),out,separators=(',',':'),allow_nan=False)
     return dict(status='ok',matched=1)
 

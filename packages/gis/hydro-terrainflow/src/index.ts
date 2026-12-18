@@ -1,7 +1,7 @@
 /** Native PySheds D8 terrainflow tool. @module */
 import { emitReceiptV2, receiptV2Fields } from '@deepseek-ai/dsh-gis-plugin-catalog/contracts'
 import type { Context } from '@deepseek-ai/cordis'
-import type {} from '@deepseek-ai/dsh-subprocess'
+
 import type {} from '@deepseek-ai/dsh-sandbox-policy'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import z from '@deepseek-ai/schemastery'
@@ -10,7 +10,7 @@ import { HydroRunner } from './runner.ts'
 import { failure, outputSchema, parameters, hydroTool } from './schema.ts'
 
 export const name = 'dsh-gis-hydro-terrainflow'
-export const inject = ['tools', 'subprocess', 'sandboxPolicy']
+export const inject = ['tools', 'sandboxPolicy']
 
 /** Required runtime, authorized workspace roots and resource ceilings. */
 export interface Config {

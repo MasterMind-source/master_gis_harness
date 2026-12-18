@@ -78,25 +78,15 @@ def approved_executable(job):
     return str(executable)
 
 
-def command(argv, data=None, *, bubblewrap):
-    # Only the adapter supplies argv and environment, never the tool caller.
-    env = {'PATH': '/usr/bin:/bin', 'LANG': 'C.UTF-8', 'LC_ALL': 'C.UTF-8', 'HOME': str(Path.cwd()), 'TMPDIR': str(Path.cwd()),
-           'XDG_CACHE_HOME': str(Path.cwd()/'cache'), 'XDG_CONFIG_HOME': str(Path.cwd()/'config'),
-           'XDG_DATA_HOME': str(Path.cwd()/'data'), 'QT_QPA_PLATFORM': 'offscreen',
-           'GDAL_PAM_ENABLED': 'NO', 'PROJ_NETWORK': 'OFF', 'OPENBLAS_NUM_THREADS': '1'}
-    limit = 16 * 2**20
+def command(argv, data=None):
+    env = {'PATH': '/usr/bin:/bin', 'LANG': 'C.UTF-8', 'LC_ALL': 'C.UTF-8', 'HOME': str(Path.cwd()), 'TMPDIR': str(Path.cwd()), 'XDG_CACHE_HOME': str(Path.cwd() / 'cache'), 'XDG_CONFIG_HOME': str(Path.cwd() / 'config'), 'XDG_DATA_HOME': str(Path.cwd() / 'data'), 'QT_QPA_PLATFORM': 'offscreen', 'GDAL_PAM_ENABLED': 'NO', 'PROJ_NETWORK': 'OFF', 'OPENBLAS_NUM_THREADS': '1'}
+    limit = 16 * 2 ** 20
     resource.setrlimit(resource.RLIMIT_FSIZE, (limit, limit))
-    sandbox = [bubblewrap, '--die-with-parent', '--unshare-net',
-               '--ro-bind', '/usr', '/usr', '--symlink', 'usr/bin', '/bin', '--symlink', 'usr/lib64', '/lib64',
-               '--symlink', 'usr/lib', '/lib', '--proc', '/proc', '--dev', '/dev', '--dir', '/etc',
-               '--ro-bind-try', '/etc/ld.so.cache', '/etc/ld.so.cache', '--ro-bind-try', '/etc/fonts', '/etc/fonts',
-               '--bind', str(Path.cwd()), str(Path.cwd()), '--chdir', str(Path.cwd()), '--']
     with tempfile.TemporaryFile() as stdout:
-        result = subprocess.run([*sandbox, *argv], input=data, stdin=subprocess.DEVNULL if data is None else None,
-                                stdout=stdout, stderr=subprocess.DEVNULL, env=env, check=False)
+        result = subprocess.run(argv, input=data, stdin=subprocess.DEVNULL if data is None else None, stdout=stdout, stderr=subprocess.DEVNULL, env=env, check=False)
         stdout.seek(0)
-        payload = stdout.read(1_048_577)
-    require(result.returncode == 0 and 0 < len(payload) <= 1_048_576, 'BACKEND_ERROR', 'Approved backend failed or exceeded its response budget')
+        payload = stdout.read(1048577)
+    require(result.returncode == 0 and 0 < len(payload) <= 1048576, 'BACKEND_ERROR', 'Approved backend failed or exceeded its response budget')
     return payload
 
 
@@ -112,62 +102,45 @@ def number(row, key, lower, upper):
     return value if type(value) in (float, int) and lower <= value <= upper else None
 
 
-def metadata(exiftool, image, bubblewrap):
-    selectors = ['FileType', 'ImageWidth', 'ImageHeight', 'Make', 'Model', 'LensModel', 'DateTimeOriginal',
-                 'FocalLength', 'GPSLatitude', 'GPSLatitudeRef', 'GPSLongitude', 'GPSLongitudeRef',
-                 'GPSAltitude', 'GPSAltitudeRef', 'GPSMapDatum', 'GPSDateStamp', 'GPSTimeStamp', 'Error']
-    result = json.loads(command([exiftool, '-config', '', '-j', '-n', '-fast2', *('-'+key for key in selectors), '--', str(image)], bubblewrap=bubblewrap))
+def metadata(exiftool, image):
+    selectors = ['FileType', 'ImageWidth', 'ImageHeight', 'Make', 'Model', 'LensModel', 'DateTimeOriginal', 'FocalLength', 'GPSLatitude', 'GPSLatitudeRef', 'GPSLongitude', 'GPSLongitudeRef', 'GPSAltitude', 'GPSAltitudeRef', 'GPSMapDatum', 'GPSDateStamp', 'GPSTimeStamp', 'Error']
+    result = json.loads(command([exiftool, '-config', '', '-j', '-n', '-fast2', *('-' + key for key in selectors), '--', str(image)]))
     require(isinstance(result, list) and len(result) == 1 and isinstance(result[0], dict), 'METADATA_PARSE_FAILED', 'Invalid ExifTool response')
     row = result[0]
     require(row.get('FileType') == 'JPEG' and 'Error' not in row, 'FILE_CORRUPT', 'ExifTool could not parse a JPEG image')
-    width = number(row, 'ImageWidth', 1, 65_535)
-    height = number(row, 'ImageHeight', 1, 65_535)
+    width = number(row, 'ImageWidth', 1, 65535)
+    height = number(row, 'ImageHeight', 1, 65535)
     require(type(width) is int and type(height) is int, 'FILE_CORRUPT', 'JPEG dimensions are missing')
-    return {'width_px': width, 'height_px': height, 'make': short_text(row, 'Make'), 'model': short_text(row, 'Model'),
-            'lens_model': short_text(row, 'LensModel'), 'capture_time_raw': short_text(row, 'DateTimeOriginal'),
-            'capture_time_basis': 'unknown', 'focal_length_mm': number(row, 'FocalLength', 0.0001, 10_000),
-            'gps_raw': {'latitude': number(row, 'GPSLatitude', -90, 90), 'latitude_ref': short_text(row, 'GPSLatitudeRef'),
-                        'longitude': number(row, 'GPSLongitude', -180, 180), 'longitude_ref': short_text(row, 'GPSLongitudeRef'),
-                        'altitude': number(row, 'GPSAltitude', -100_000, 100_000), 'altitude_ref': number(row, 'GPSAltitudeRef', 0, 1),
-                        'map_datum': short_text(row, 'GPSMapDatum'), 'date': short_text(row, 'GPSDateStamp'),
-                        'time': short_text(row, 'GPSTimeStamp')}}
+    return {'width_px': width, 'height_px': height, 'make': short_text(row, 'Make'), 'model': short_text(row, 'Model'), 'lens_model': short_text(row, 'LensModel'), 'capture_time_raw': short_text(row, 'DateTimeOriginal'), 'capture_time_basis': 'unknown', 'focal_length_mm': number(row, 'FocalLength', 0.0001, 10000), 'gps_raw': {'latitude': number(row, 'GPSLatitude', -90, 90), 'latitude_ref': short_text(row, 'GPSLatitudeRef'), 'longitude': number(row, 'GPSLongitude', -180, 180), 'longitude_ref': short_text(row, 'GPSLongitudeRef'), 'altitude': number(row, 'GPSAltitude', -100000, 100000), 'altitude_ref': number(row, 'GPSAltitudeRef', 0, 1), 'map_datum': short_text(row, 'GPSMapDatum'), 'date': short_text(row, 'GPSDateStamp'), 'time': short_text(row, 'GPSTimeStamp')}}
 
 
 def run(job, exiftool):
-    require(command([exiftool, '-config', '', '-ver'], bubblewrap=job['bubblewrap']).decode().strip() == job['version'],
-            'BACKEND_UNAVAILABLE', 'Configured ExifTool version did not match')
+    require(command([exiftool, '-config', '', '-ver']).decode().strip() == job['version'], 'BACKEND_UNAVAILABLE', 'Configured ExifTool version did not match')
     args = job['args']
-    require(args['cameraModelRef'] is None and args['controlDatasetRef'] is None,
-            'MODEL_UNSUPPORTED', 'The JPEG inspection slice does not import external calibration or control points')
+    require(args['cameraModelRef'] is None and args['controlDatasetRef'] is None, 'MODEL_UNSUPPORTED', 'The JPEG inspection slice does not import external calibration or control points')
     image_ids = set()
     output = []
     intake = args.get('detail', 'full') == 'intake'
     total = 0
     for i, item in enumerate(args['images']):
         image_id = item['imageId']
-        require(re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,63}', image_id) and image_id not in image_ids,
-                'INVALID_ARGUMENT', 'Use a distinct bounded image ID for each image')
+        require(re.fullmatch('[A-Za-z0-9][A-Za-z0-9_.-]{0,63}', image_id) and image_id not in image_ids, 'INVALID_ARGUMENT', 'Use a distinct bounded image ID for each image')
         image_ids.add(image_id)
         path = parts(item['path'], {'.jpg', '.jpeg'})
         data = snapshot(job['root'], path, args['limits']['maxBytes'] - total)
         require(data.startswith(b'\xff\xd8\xff') and data.endswith(b'\xff\xd9'), 'FILE_CORRUPT', 'JPEG start or end marker is invalid')
         total += len(data)
-        copy = (Path.cwd()/f'image-{i}.jpg')
+        copy = Path.cwd() / f'image-{i}.jpg'
         copy.write_bytes(data)
-        row = metadata(exiftool, copy, job['bubblewrap'])
+        row = metadata(exiftool, copy)
         image_sha = digest(data)
         require(digest(snapshot(job['root'], path, len(data))) == image_sha, 'INPUT_CHANGED', 'JPEG changed while being inspected')
         identity = {'image_id': image_id, 'source': {'path': item['path'], 'sha256': image_sha, 'bytes': len(data)}}
         if intake:
             gps = row['gps_raw']
-            output.append({**identity, **{key: row[key] for key in ('make', 'model', 'width_px', 'height_px')},
-                           'gps_latitude': gps['latitude'], 'gps_longitude': gps['longitude'], 'gps_map_datum': gps['map_datum']})
+            output.append({**identity, **{key: row[key] for key in ('make', 'model', 'width_px', 'height_px')}, 'gps_latitude': gps['latitude'], 'gps_longitude': gps['longitude'], 'gps_map_datum': gps['map_datum']})
         else:
-            output.append({**identity, 'metadata': row,
-                           'camera_model': {'model_id': None, 'parameters': None, 'source_ref': None, 'completeness': 'unknown'},
-                           'qc': {'structural': 'PASS', 'scientific': 'UNVERIFIED',
-                                  'missing': [key for key, value in row.items() if value is None],
-                                  'limitations': ['CALIBRATION_NOT_VERIFIED', 'EXIF_TIME_AND_POSITION_ARE_OBSERVATIONS']}})
+            output.append({**identity, 'metadata': row, 'camera_model': {'model_id': None, 'parameters': None, 'source_ref': None, 'completeness': 'unknown'}, 'qc': {'structural': 'PASS', 'scientific': 'UNVERIFIED', 'missing': [key for key, value in row.items() if value is None], 'limitations': ['CALIBRATION_NOT_VERIFIED', 'EXIF_TIME_AND_POSITION_ARE_OBSERVATIONS']}})
     result = {'status': 'SUCCEEDED', 'images': output}
     if intake:
         result.update(detail='intake', gps_units='signed_decimal_degrees', scientific_validation='UNVERIFIED')

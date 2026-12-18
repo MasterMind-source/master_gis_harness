@@ -1,7 +1,7 @@
 /** Host transactions own admission, sandbox exit, readback and one exclusive commit. */
 import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { statfs, writeFile } from 'node:fs/promises'
+import { lstat, realpath, statfs, writeFile, type FileHandle } from 'node:fs/promises'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { fileURLToPath } from 'node:url'
@@ -9,9 +9,30 @@ import { fileURLToPath } from 'node:url'
 /** All paths and program choices originate in the trusted adapter. */
 export interface SandboxSpec {
   root: string
+  sourceRoot?: string
   worker: string
+  resources?: string[]
+  deployment?: {
+    kind: 'runtime' | 'approved' | 'deps' | 'wheels' | 'otb' | 'saga' | 'whitebox' | 'code'
+    root: string
+    files?: readonly string[]
+    venv?: 'time-cube' | 'stat-pattern' | 'stat-regression'
+  }
+  checks?: Record<string, string>
+  postgis?: { socket: string; port: number }
+  workspace?: { paths: Record<string, string>; target?: string; invocation: 'job' | 'positional' | 'raster' }
+  cwd?: 'input' | 'scratch'
+  grassCrs?: string
   python?: string
-  inputs: { path: string; name: string; maxBytes: number; sha256?: string }[]
+  inputs: {
+    path: string
+    name: string
+    maxBytes: number
+    sha256?: string
+    executable?: boolean
+    exactBytes?: boolean
+    sameMount?: boolean
+  }[]
   inputBytes: number
   outputBytes: number
   stdoutBytes: number
@@ -50,6 +71,10 @@ export interface Sandbox {
    * @returns Captured stdout and verified output identities after worker exit.
    */
   run(request: object, args?: string[]): Promise<Reply>
+  /** @returns Resolves after a separate read-only consumer verifies every staged byte. */
+  readback(): Promise<void>
+  /** @returns Recomputed SHA-256 values for the pinned originals, keyed by sandbox name. */
+  sourceHashes(): Promise<Record<string, string>>
   /**
    * @param name - Unused filename from the declared output set.
    * @param content - Adapter-generated report or receipt after computation.
@@ -64,9 +89,39 @@ export class SandboxError extends Error {
   constructor(readonly code: string) {
     super(code + ' — GIS sandbox transaction failed. Check the dataset, destination and runtime before retrying.')
   }
+
+  /**
+   * Identify uncertain cleanup or publication outcomes.
+   * @param error - Failure escaping an adapter operation.
+   * @returns Whether an operator must inspect publication or cleanup before reuse.
+   */
+  static requiresInspection(error: unknown): boolean {
+    return error instanceof SandboxError && ['PUBLICATION_UNKNOWN', 'OUTCOME_UNKNOWN', 'CLEANUP_FAILED'].includes(error.code)
+  }
 }
 
 const helper = fileURLToPath(new URL('../host/runner.py', import.meta.url))
+
+/**
+ * Reject paths replaced since authorization.
+ * @param handle - Open source or parent held by the authorizing adapter.
+ * @param path - Canonical path expected to name the held object.
+ * @returns The path only while the named and held file identities agree.
+ */
+export async function pinnedPath(handle: FileHandle, path: string): Promise<string | undefined> {
+  const held = await handle.stat({ bigint: true })
+  const named = await lstat(path, { bigint: true })
+  if (named.isSymbolicLink() || named.dev !== held.dev || named.ino !== held.ino) return undefined
+  return realpath(path)
+}
+
+/**
+ * Resolve the platform default when no mode is configured.
+ * @returns Whether the selected worker will use the image's runtime files.
+ */
+export function usesOci(): boolean {
+  return (process.env.GIS_SANDBOX_MODE ?? (process.platform === 'linux' ? 'L1_BWRAP' : 'L1_OCI')) === 'L1_OCI'
+}
 
 /**
  * Keep pinned handles until the adapter has verified the complete result. A rejected
@@ -77,6 +132,12 @@ const helper = fileURLToPath(new URL('../host/runner.py', import.meta.url))
  * @returns The verified result after publication and cleanup.
  */
 export async function withSandbox<T>(spec: SandboxSpec, signal: AbortSignal, inspect: (job: Sandbox) => Promise<T>): Promise<T> {
+  return transaction(spec, signal, inspect, false)
+}
+
+async function transaction<T>(
+  spec: SandboxSpec, signal: AbortSignal, inspect: (job: Sandbox) => Promise<T>, artifactsOnly: boolean,
+): Promise<T> {
   signal.throwIfAborted()
   const mode = process.env.GIS_SANDBOX_MODE ?? (process.platform === 'linux' ? 'L1_BWRAP' : 'L1_OCI')
   const engine = process.env.GIS_OCI_ENGINE ?? 'docker'
@@ -119,7 +180,7 @@ export async function withSandbox<T>(spec: SandboxSpec, signal: AbortSignal, ins
   }
   try {
     const admitted = await send<{ claim: NonNullable<typeof claim> }>({
-      image: 'gis-oci-cpu', memoryBytes: 2 ** 31, ...spec, mode, engine, python,
+      image: 'gis-oci-cpu', memoryBytes: 2 ** 31, ...spec, mode, engine, python, artifactsOnly,
     })
     claim = admitted.claim
     const { folder, inputs } = await receive<{ folder: string; inputs: Sandbox['inputs'] }>()
@@ -129,7 +190,7 @@ export async function withSandbox<T>(spec: SandboxSpec, signal: AbortSignal, ins
     const expected = Object.create(null) as Record<string, string>
     let inputBytes = Object.values(inputs).reduce((sum, file) => sum + file.bytes, 0)
     let outputBytes = 0
-    let started = false
+    let started = artifactsOnly
     async function add(dir: string, name: string, content: string | Buffer, hashes: Record<string, string>) {
       if (!/^[\w-][\w.-]*$/.test(name)) throw new SandboxError('PATH_DENIED')
       if (started === (dir === input)) throw new SandboxError('INVALID_PHASE')
@@ -146,6 +207,12 @@ export async function withSandbox<T>(spec: SandboxSpec, signal: AbortSignal, ins
       input, output, inputs,
       prepare: (name, data) => add(input, name, data, generated),
       artifact: (name, data) => add(output, name, data, expected),
+      async readback() {
+        await send({ op: 'run', request: {}, args: [], generated, readback: true })
+      },
+      async sourceHashes() {
+        return send<Record<string, string>>({ op: 'sourceHashes' })
+      },
       async run(request, args = []) {
         started = true
         const result = await send<Reply>({ op: 'run', request, args, generated })
@@ -154,7 +221,7 @@ export async function withSandbox<T>(spec: SandboxSpec, signal: AbortSignal, ins
         return result
       },
     })
-    if (spec.destination) await send({ op: 'validate', expected })
+    if (spec.destination) await send({ op: 'validate', expected, files: spec.destination.files })
     signal.throwIfAborted()
     signal.removeEventListener('abort', stop)
     const final = await send<{ done: unknown }>({ op: spec.destination ? 'commit' : 'close' })
@@ -185,3 +252,32 @@ export async function withSandbox<T>(spec: SandboxSpec, signal: AbortSignal, ins
     }
   }
 }
+
+/**
+ * Publish verified adapter-generated artifacts with the same exclusive commit as worker output.
+ * @param root - Authorized parent.
+ * @param path - Relative destination.
+ * @param products - Complete directory contents or a single file.
+ * @param signal - Deadline and cancellation.
+ * @param verify - Recheck access and input identities immediately before validation.
+ * @param parent - Parent identity observed during authorization.
+ * @returns Resolves after exclusive publication and cleanup.
+ */
+export async function publishArtifacts(root: string, path: string, products: Record<string, Buffer | string> | Buffer,
+  signal: AbortSignal, verify: () => void | Promise<void>, parent?: { dev: bigint; ino: bigint }): Promise<void> {
+  const files = Buffer.isBuffer(products) ? { result: products } : products
+  await transaction({
+    root, worker: helper, inputs: [], inputBytes: 1, stdoutBytes: 1,
+    outputBytes: Object.values(files).reduce((sum, value) => sum + Buffer.byteLength(value), 0),
+    destination: { path, directory: !Buffer.isBuffer(products), files: Object.keys(files) },
+  }, signal, async (job) => {
+    for (const [name, value] of Object.entries(files)) await job.artifact(name, value)
+    if (parent) {
+      const info = await lstat(root, { bigint: true })
+      if (info.dev !== parent.dev || info.ino !== parent.ino) throw new SandboxError('PATH_CHANGED')
+    }
+    await verify()
+  }, true)
+}
+
+export { runStaged, withWorkspace } from './adapters.ts'

@@ -1,7 +1,7 @@
 /** Native export of fixed and Unicode thematic maps. @module */
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-sandbox-policy'
-import type {} from '@deepseek-ai/dsh-subprocess'
+
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import z from '@deepseek-ai/schemastery'
 import { fileURLToPath } from 'node:url'
@@ -9,7 +9,7 @@ import { ProductionRunner } from './runner.ts'
 import { failure, productionOutput, productionParameters, productionTool } from './schema.ts'
 
 export const name = 'dsh-gis-map-production'
-export const inject = ['tools', 'subprocess', 'sandboxPolicy']
+export const inject = ['tools', 'sandboxPolicy']
 
 /** Required local runtime, authorized roots, and resource ceilings. */
 export interface Config {

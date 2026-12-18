@@ -1,11 +1,12 @@
 /** Serialized lifecycle ownership for the native local GDAL worker. */
+import { withWorkspace } from '@deepseek-ai/dsh-gis-sandbox-runner'
 import type { Context } from '@deepseek-ai/cordis'
 import type { ToolRunContext } from '@deepseek-ai/dsh-tools'
-import { LocalSubprocessRuntime } from '@deepseek-ai/dsh-subprocess-local'
+
 import { createHash, randomUUID } from 'node:crypto'
 import { constants } from 'node:fs'
-import { lstat, mkdtemp, open, readFile, realpath, readdir, rm, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { lstat, open, readFile, realpath, readdir } from 'node:fs/promises'
+
 import { isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { isDeepStrictEqual } from 'node:util'
@@ -82,8 +83,7 @@ export class InterpolationRunner {
     private readonly ctx: Context,
     config: import('./index.ts').Config,
   ) {
-    if (process.platform !== 'linux' || !(ctx.subprocess instanceof LocalSubprocessRuntime))
-      throw failure('CONTRACT', 'Requires Linux managed subprocess runtime')
+
     if (
       !isAbsolute(config.python) ||
       resolve(config.python) !== config.python ||
@@ -140,122 +140,61 @@ export class InterpolationRunner {
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
     }
-    const directory = await mkdtemp(join(tmpdir(), 'gis-stat-interpolation-'))
-    let quiescent = true
-    try {
-      const jobPath = join(directory, 'job.json'),
-        runId = randomUUID()
-      const limits = {
-        maxFileBytes: this.options.maxFileBytes,
-        maxSamples: this.options.maxSamples,
-        maxCells: this.options.maxCells,
-        maxHullChecks: this.options.maxHullChecks,
-        memoryBytes: this.options.memoryBytes,
-      }
-      const context = {
-        sessionId: session.id,
-        callId: exec.callId,
-        tool: 'spatial.interpolate',
-        plugin: 'gis-stat-interpolation',
-      }
-      const timeout = AbortSignal.timeout(this.options.timeoutMs),
-        signal = AbortSignal.any([exec.signal, this.lifetime.signal, timeout])
-      const check = () => {
-        if (signal.aborted)
-          throw failure(
-            exec.signal.aborted || this.lifetime.signal.aborted ? 'CANCELLED' : 'TIMEOUT',
-            'Operation stopped. Inspect the output directory before retrying.',
-          )
-      }
-      const sourceStat = await this.ctx.workspaceFiles.stat(
+    const runId = randomUUID()
+    const limits = {
+      maxFileBytes: this.options.maxFileBytes,
+      maxSamples: this.options.maxSamples,
+      maxCells: this.options.maxCells,
+      maxHullChecks: this.options.maxHullChecks,
+      memoryBytes: this.options.memoryBytes,
+    }
+    const context = {
+      sessionId: session.id,
+      callId: exec.callId,
+      tool: 'spatial.interpolate',
+      plugin: 'gis-stat-interpolation',
+    }
+    const timeout = AbortSignal.timeout(this.options.timeoutMs),
+      signal = AbortSignal.any([exec.signal, this.lifetime.signal, timeout])
+    const check = () => {
+      if (signal.aborted)
+        throw failure(
+          exec.signal.aborted || this.lifetime.signal.aborted ? 'CANCELLED' : 'TIMEOUT',
+          'Operation stopped. Inspect the output directory before retrying.',
+        )
+    }
+    const sourceStat = await this.ctx.workspaceFiles.stat(
+      { sessionId: session.id, workspaceRoot: root },
+      source,
+      signal,
+    )
+    if (sourceStat.absolutePath !== source || sourceStat.bytes !== before.size)
+      throw failure('INPUT_CHANGED', 'Session file service reported a different source')
+    const inputHash = createHash('sha256')
+    for (let offset = 0; offset < before.size; offset += 65_536) {
+      check()
+      const length = Math.min(before.size - offset, 65_536)
+      const chunk = await this.ctx.workspaceFiles.readBytes(
         { sessionId: session.id, workspaceRoot: root },
         source,
+        { range: { offset, length } },
         signal,
       )
-      if (sourceStat.absolutePath !== source || sourceStat.bytes !== before.size)
-        throw failure('INPUT_CHANGED', 'Session file service reported a different source')
-      const inputHash = createHash('sha256')
-      const snapshot = await open(join(directory, 'source-reference.bin'), 'wx', 0o400)
-      try {
-        for (let offset = 0; offset < before.size; offset += 65_536) {
-          check()
-          const length = Math.min(before.size - offset, 65_536)
-          const chunk = await this.ctx.workspaceFiles.readBytes(
-            { sessionId: session.id, workspaceRoot: root },
-            source,
-            { range: { offset, length } },
-            signal,
-          )
-          if (
-            chunk.absolutePath !== source ||
+      if (
+        chunk.absolutePath !== source ||
             chunk.offset !== offset ||
             chunk.data.length !== length ||
             chunk.version !== sourceStat.version
-          )
-            throw failure('INPUT_CHANGED', 'Cannot obtain a versioned bounded Session source snapshot')
-          inputHash.update(chunk.data)
-          await snapshot.writeFile(chunk.data, { signal })
-        }
-      } finally {
-        await snapshot.close()
-      }
-      await writeFile(
-        jobPath,
-        JSON.stringify({
-          request,
-          root,
-          trustedRoots: this.options.trustedRoots,
-          limits,
-          runId,
-          context,
-          sourceSnapshot: 'source-reference.bin',
-          sourceVersion: sourceStat.version,
-        }),
-        { flag: 'wx', mode: 0o600 },
       )
+        throw failure('INPUT_CHANGED', 'Cannot obtain a versioned bounded Session source snapshot')
+      inputHash.update(chunk.data)
+    }
+    check()
+    return await withWorkspace({ exactBytes: true, worker: this.worker, fields: ['input'], target: 'outputDir', directory: true,
+      stdoutBytes: this.options.maxOutputBytes }, { request, root, trustedRoots: this.options.trustedRoots, limits, runId, context,
+      sourceVersion: sourceStat.version }, signal, async (text, staged) => {
       check()
-      const handle = this.ctx.subprocess.spawn({
-        argv: [this.options.python, '-I', '-B', this.worker, '--job', jobPath],
-        cwd: directory,
-        signal,
-        graceMs: 100,
-        stdio: { stdin: 'ignore', stdout: { maxBytes: this.options.maxOutputBytes }, stderr: { maxBytes: 4096 } },
-        env: {
-          HOME: directory,
-          TMPDIR: directory,
-          XDG_CACHE_HOME: directory,
-          LANG: 'C',
-          LC_ALL: 'C',
-          GDAL_CONFIG_FILE: '/dev/null',
-          GDAL_DRIVER_PATH: 'disable',
-          GDAL_PYTHON_DRIVER_PATH: 'disable',
-          GDAL_PAM_ENABLED: 'NO',
-          PROJ_NETWORK: 'OFF',
-          OPENBLAS_NUM_THREADS: '1',
-          OMP_NUM_THREADS: '1',
-          PYTHONPATH: '',
-          PYTHONNOUSERSITE: '1',
-        },
-      })
-      quiescent = false
-      const [done, exit] = await Promise.allSettled([handle.done, handle.waitForExit()])
-      if (exit.status !== 'fulfilled' || !exit.value) {
-        this.unavailable = true
-        handle.terminate()
-        throw failure('PROCESS', 'Worker exit is unknown; retain host evidence and inspect outputs')
-      }
-      quiescent = true
-      check()
-      const stdout = handle.collected.stdout?.readFrom(0)
-      if (
-        done.status !== 'fulfilled' ||
-        done.value.exitCode !== 0 ||
-        !stdout ||
-        stdout.lossy ||
-        Buffer.byteLength(stdout.text) > this.options.maxOutputBytes
-      )
-        throw failure('PROCESS', 'Managed worker did not return a bounded complete receipt')
-      const value: unknown = JSON.parse(stdout.text)
+      const value: unknown = JSON.parse(text)
       if (object(value) && value.status === 'error') {
         if (typeof value.code !== 'string' || !/^[A-Z_]{1,40}$/.test(value.code) || typeof value.message !== 'string')
           throw failure('CONTRACT', 'Worker refusal is malformed')
@@ -281,16 +220,14 @@ export class InterpolationRunner {
         throw failure('CONTRACT', 'Worker returned an invalid hash')
       }
       check()
-      await this.verifyOutputs(root, request.outputDir, value, inputHash.digest('hex'))
+      await this.verifyOutputs(await realpath(staged), request.outputDir, value, inputHash.digest('hex'))
       const after = await this.ctx.workspaceFiles.stat({ sessionId: session.id, workspaceRoot: root }, source, exec.signal)
       if (after.version !== sourceStat.version || after.bytes !== sourceStat.bytes || after.absolutePath !== source) {
-        await this.removePublishedOutput(root, request.outputDir, runId)
+
         throw failure('INPUT_CHANGED', 'Source changed during interpolation')
       }
       return value
-    } finally {
-      if (quiescent) await rm(directory, { recursive: true, force: true })
-    }
+    })
   }
 
   private async checkedParent(root: string, rel: string): Promise<void> {
@@ -322,28 +259,13 @@ export class InterpolationRunner {
     return cursor
   }
 
-  private async removePublishedOutput(root: string, name: string, runId: string): Promise<void> {
-    const directory = resolve(root, name)
-    try {
-      const stat = await lstat(directory)
-      if (!stat.isDirectory() || stat.isSymbolicLink() || (await realpath(directory)) !== directory) return
-      const manifestPath = join(directory, 'run-manifest.json')
-      const manifest = JSON.parse(await readFile(manifestPath, 'utf8')) as { run_id?: unknown }
-      if (manifest.run_id !== runId) return
-      await rm(directory, { recursive: true, force: false })
-    } catch {
-      // Preserve the output if ownership cannot be proven. The caller reports the input change.
-    }
-  }
-
   private async verifyOutputs(
     root: string,
     name: string,
     receipt: Receipt,
     snapshotHash: string,
   ): Promise<void> {
-    const directory = resolve(root, name),
-      names = ['prediction.tif', 'summary.json', 'validation.json', 'run-manifest.json']
+    const directory = root, names = ['prediction.tif', 'summary.json', 'validation.json', 'run-manifest.json']
     if ((await realpath(directory)) !== directory) throw failure('OUTPUT_QC', 'Output directory moved through a symlink')
     const children = await readdir(directory)
     if (children.length !== names.length || names.some(n => !children.includes(n)))
@@ -379,7 +301,7 @@ export class InterpolationRunner {
         entry.sizeBytes < 1
       )
         throw failure('OUTPUT_QC', 'Invalid manifest output record')
-      const path = resolve(root, entry.path)
+      const path = resolve(directory, entry.path.slice(name.length + 1))
       const rel = relative(directory, path)
       if (!rel || rel.startsWith(`..${sep}`) || isAbsolute(rel))
         throw failure('OUTPUT_QC', 'Output path escaped its published directory')

@@ -3,15 +3,14 @@ import { auditedProducer } from '@deepseek-ai/dsh-gis-workbench-policy'
 import type { Context } from '@deepseek-ai/cordis'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { ExportError, fail, object, receipts } from './receipt.ts'
-import { pinRoot } from './pinned.ts'
 import { deliver } from './delivery.ts'
-import { LocalSubprocessRuntime } from '@deepseek-ai/dsh-subprocess-local'
+
 import type { WorkspaceFileScope } from '@deepseek-ai/dsh-api-workspace-files'
 import type {} from '@deepseek-ai/dsh-fs'
 import type {} from '@deepseek-ai/dsh-sandbox-policy'
 import type {} from '@deepseek-ai/dsh-session-persistence'
 import z from '@deepseek-ai/schemastery'
-import { isAbsolute } from 'node:path'
+import { isAbsolute, sep } from 'node:path'
 import { lstatSync, realpathSync } from 'node:fs'
 
 /** Local Linux delivery policy. */
@@ -35,7 +34,7 @@ export const Config = z.object({
 /** Logical plugin identity. */
 export const name = 'gis-delivery-export'
 /** Native providers only. */
-export const inject = ['tools', 'subprocess', 'workspaceFiles', 'fs', 'sandboxPolicy', 'sessionPersistence']
+export const inject = ['tools', 'workspaceFiles', 'fs', 'sandboxPolicy', 'sessionPersistence']
 const artifacts = {
   gpkg: { packagePath: 'data/source.gpkg', mediaType: 'application/geopackage+sqlite3' },
   png: { packagePath: 'map/map.png', mediaType: 'image/png' },
@@ -123,17 +122,7 @@ function members(record: Receipt, kind: ArtifactKind, stats?: Receipt, style?: R
 export function apply(ctx: Context, config: Config): void {
   const cwd = config.workspaceRoot
   if (
-    !(ctx.subprocess instanceof LocalSubprocessRuntime) ||
-    !isAbsolute(config.python) ||
-    !Number.isSafeInteger(config.maxSourceBytes) ||
-    config.maxSourceBytes < 1 ||
-    config.maxSourceBytes > 512 * 2 ** 20 ||
-    !Number.isSafeInteger(config.timeoutMs) ||
-    config.timeoutMs < 1 ||
-    config.timeoutMs > 120000 ||
-    process.platform !== 'linux' ||
-    cwd === '/' ||
-    realpathSync(cwd) !== cwd
+    !isAbsolute(config.python) || !Number.isSafeInteger(config.maxSourceBytes) || config.maxSourceBytes < 1 || config.maxSourceBytes > 512 * 2 ** 20 || !Number.isSafeInteger(config.timeoutMs) || config.timeoutMs < 1 || config.timeoutMs > 120000 || cwd === '/' || realpathSync(cwd) !== cwd
   )
     fail('CONFIG')
   const deployment = lstatSync(cwd, { bigint: true })
@@ -196,13 +185,15 @@ export function apply(ctx: Context, config: Config): void {
           }
           const policy = () => {
             tick()
+            const info = lstatSync(cwd, { bigint: true })
+            if (info.dev !== deployment.dev || info.ino !== deployment.ino || realpathSync(cwd) !== cwd) fail('ROOT_CHANGED')
             const p = ctx.sandboxPolicy.resolve({ session })
             if (
               session.header.cwd !== cwd ||
               p.workspaceRoot !== cwd ||
               (p.mode !== 'workspace-write' && p.mode !== 'danger-full-access') ||
               (p.sessionId !== undefined && p.sessionId !== session.id) ||
-              p.additionalWritableRoots?.some((root: string) => root.startsWith(cwd + '/'))
+              p.additionalWritableRoots?.some((root: string) => root.startsWith(cwd + sep))
             )
               fail('WRITE_PERMISSION')
           }
@@ -217,10 +208,7 @@ export function apply(ctx: Context, config: Config): void {
               (kind !== 'png' && args.statisticsCallId !== undefined)
             )
               fail('COMPANION')
-            const root = await pinRoot(cwd)
-            try {
-              const info = await root.stat({ bigint: true })
-              if (info.dev !== deployment.dev || info.ino !== deployment.ino) fail('ROOT_CHANGED')
+            {
               const mixed = args.mode === 'bundle-mixed-v1'
               const inferred = args.statisticsCallId === undefined ? 'single-v1' : 'png-multi-v1'
               if ((mixed && (kind !== 'gpkg' || !args.mapCallId || args.validationCallId !== undefined)) ||
@@ -295,7 +283,6 @@ export function apply(ctx: Context, config: Config): void {
               }
               const result = await deliver(ctx, config, {
                 session,
-                root,
                 scope,
                 signal,
                 policy,
@@ -322,8 +309,6 @@ export function apply(ctx: Context, config: Config): void {
                   scientificCertification: 'NOT_VERIFIED',
                 },
               }
-            } finally {
-              await root.close()
             }
           })()
           active.add(pending)

@@ -1,6 +1,6 @@
 /** Native GDAL terrain surface model Tool. @module */
 import type { Context } from '@deepseek-ai/cordis'
-import type {} from '@deepseek-ai/dsh-subprocess'
+
 import type {} from '@deepseek-ai/dsh-sandbox-policy'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import z from '@deepseek-ai/schemastery'
@@ -9,7 +9,7 @@ import { SurfaceModelRunner } from './runner.ts'
 import { failure, outputSchema, parameters, surfaceModelTool } from './schema.ts'
 
 export const name = 'dsh-gis-terrain-surface-model'
-export const inject = ['tools', 'subprocess', 'sandboxPolicy']
+export const inject = ['tools', 'sandboxPolicy']
 /** Host deployment settings for this plugin. */
 export interface Config {
   /** Python executable for the configured worker. */

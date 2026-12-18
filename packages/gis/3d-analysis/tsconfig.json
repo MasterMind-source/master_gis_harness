@@ -5,7 +5,9 @@
     "outDir": "lib/types"
   },
   "include": [
-    "src", "src/backend-profile.json", "src/backend-cgal60.json"
+    "src",
+    "src/backend-profile.json",
+    "src/backend-cgal60.json"
   ],
   "references": [
     {
@@ -21,13 +23,10 @@
       "path": "../../core/tools"
     },
     {
-      "path": "../../subprocess/subprocess"
-    },
-    {
-      "path": "../../subprocess/subprocess-local"
-    },
-    {
       "path": "../../sandbox/sandbox-policy"
+    },
+    {
+      "path": "../sandbox-runner"
     }
   ]
 }

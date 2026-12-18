@@ -1,9 +1,10 @@
+import { SandboxError, pinnedPath, usesOci, publishArtifacts, runStaged } from '@deepseek-ai/dsh-gis-sandbox-runner'
 import type { Context } from '@deepseek-ai/cordis'
-import { LocalSubprocessRuntime } from '@deepseek-ai/dsh-subprocess-local'
+
 import type { ToolRunContext } from '@deepseek-ai/dsh-tools'
 import { createHash,randomUUID } from 'node:crypto'
 import { constants,type BigIntStats } from 'node:fs'
-import { link,lstat,mkdtemp,open,readFile,realpath,rm,stat,writeFile } from 'node:fs/promises'
+import { lstat, mkdtemp, open, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname,isAbsolute,join,relative,resolve,sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -13,7 +14,7 @@ import type { Config,Dataset } from './index.ts'
 
 const app=dirname(fileURLToPath(import.meta.url))
 const worker=join(app,'backend.py')
-const profile=join(app,'backend-profile.json')
+
 const lockName='requirements.cp314-linux-x86_64.lock'
 const digest=(bytes:Uint8Array)=>createHash('sha256').update(bytes).digest('hex')
 const identifier=/^[A-Za-z_][A-Za-z0-9_]{0,62}$/u
@@ -82,7 +83,7 @@ async function snapshot(path:string,limit:number,signal:AbortSignal) {
   await checkSource(path,before)
   const handle=await open(path,constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_NONBLOCK)
   try {
-    if (await realpath(`/proc/self/fd/${handle.fd}`)!==path) fail('UNAUTHORIZED_DATASET')
+    if (await pinnedPath(handle, path)!==path) fail('UNAUTHORIZED_DATASET')
     if (!fileVersion(await handle.stat({ bigint:true }),before)) fail('INPUT_CHANGED')
     if (before.size<512n || before.size>limit) fail('RESOURCE_LIMIT')
     const bytes=Buffer.allocUnsafe(Number(before.size))
@@ -125,10 +126,10 @@ export class StatRunner {
 
   /** @param ctx - native Host services. @param config - workspace, backend and deployment ceilings. */
   constructor(private readonly ctx:Context,private readonly config:Config) {
-    const { workspaceRoot,backendRoot,python,bubblewrap }=config
-    if (process.platform!=='linux' || process.arch!=='x64' || !(ctx.subprocess instanceof LocalSubprocessRuntime)) fail('DEPENDENCY_UNAVAILABLE')
+    const { workspaceRoot, backendRoot, python }=config
+
     if (![workspaceRoot,backendRoot].every(path=>isAbsolute(path) && path!=='/' && resolve(path)===path)
-      || inside(workspaceRoot,backendRoot) || ![python,bubblewrap].every(path=>path.startsWith('/usr/bin/') && resolve(path)===path)
+      || inside(workspaceRoot,backendRoot) || ![python].every(path=>path.startsWith('/usr/bin/') && resolve(path)===path)
       || config.defaultPermutations>config.maxPermutations || config.datasets.length<1 || config.datasets.length>64) fail('INVALID_INPUT')
     for (const data of config.datasets) {
       validateDataset(data)
@@ -139,10 +140,10 @@ export class StatRunner {
 
   /** Verify the configured fixed runtime before registering either tool. */
   async preflight():Promise<void> {
-    for (const path of [this.config.workspaceRoot,this.config.backendRoot]) {
+    for (const path of usesOci() ? [this.config.workspaceRoot] : [this.config.workspaceRoot,this.config.backendRoot]) {
       if (await realpath(path)!==path || !(await stat(path)).isDirectory()) fail('DEPENDENCY_UNAVAILABLE')
     }
-    await Promise.all([this.config.python,this.config.bubblewrap].map(path=>this.ctx.subprocess.resolveExecutable(path)))
+
     this.lockHash=digest(await readFile(join(app,lockName)))
     const stage=await mkdtemp(join(tmpdir(),'gis-stat-pattern-'))
     try {
@@ -260,6 +261,10 @@ export class StatRunner {
       }
       return { ...common,receipt_path:output ?? null,receipt_sha256:receiptHash }
     } catch(error) {
+      if (SandboxError.requiresInspection(error)) {
+        this.unknownExit = true
+        throw error
+      }
       if (this.unknownExit) fail('RESULT_STATE_UNKNOWN','qc')
       if (signal.aborted) fail(exec.signal.aborted || this.lifetime.signal.aborted?'CANCELLED':'TIMEOUT','analyzing')
       if (error instanceof Error && 'code' in error && typeof error.code==='string' && Object.hasOwn(messages,error.code)) throw error
@@ -272,76 +277,12 @@ export class StatRunner {
   }
 
   private async publish(workspace:string,output:string,bytes:Buffer,signal:AbortSignal,verifyAccess:()=>Promise<void>) {
-    const held=await open(workspace,constants.O_RDONLY|constants.O_DIRECTORY|constants.O_NOFOLLOW)
-    const root=`/proc/self/fd/${held.fd}`
-    let stage:string|undefined
-    let linked=false
-    try {
-      if (await realpath(root)!==workspace) fail('UNAUTHORIZED_DATASET','writing')
-      stage=await mkdtemp(join(root,'.gis-stat-pattern-'))
-      const staged=join(stage,'receipt.json')
-      const file=await open(staged,constants.O_RDWR|constants.O_CREAT|constants.O_EXCL|constants.O_NOFOLLOW,0o600)
-      try {
-        await file.writeFile(bytes,{ signal })
-        await file.sync()
-        const before=await file.stat({ bigint:true })
-        const verified=Buffer.alloc(bytes.length)
-        const readback=async()=>{
-          const { bytesRead }=await file.read(verified,0,verified.length,0)
-          return bytesRead===verified.length && verified.equals(bytes)
-        }
-        if (!await readback()) fail('QC_FAILED','qc')
-        await verifyAccess()
-        if (await realpath(root)!==workspace || !fileVersion(await lstat(staged,{ bigint:true }),before)) fail('UNAUTHORIZED_DATASET','writing')
-        signal.throwIfAborted()
-        const target=join(root,output)
-        try { await link(staged,target); linked=true }
-        catch(error) {
-          if (error instanceof Error && 'code' in error && error.code==='EEXIST') fail('OUTPUT_CONFLICT','writing')
-          throw error
-        }
-        const published=await lstat(target,{ bigint:true })
-        if (published.dev!==before.dev || published.ino!==before.ino || published.size!==before.size
-          || !await readback() || await realpath(root)!==workspace) fail('RESULT_STATE_UNKNOWN','writing')
-      } finally { await file.close() }
-    } catch(error) {
-      if (linked) {
-        this.unknownExit=true
-        fail('RESULT_STATE_UNKNOWN','writing')
-      }
-      throw error
-    } finally {
-      if (stage && !this.unknownExit) await rm(stage,{ recursive:true,force:true }).catch((error: unknown)=>{
-        this.ctx.logger.warn('spatial pattern could not remove receipt staging',error)
-      })
-      await held.close().catch((error: unknown)=>{
-        this.ctx.logger.warn('spatial pattern could not close workspace descriptor',error)
-      })
-    }
+    await publishArtifacts(workspace, output, bytes, signal, verifyAccess)
   }
 
   private async worker(stage:string,signal:AbortSignal,probe:boolean):Promise<unknown> {
-    const argv=[this.config.bubblewrap,'--unshare-all','--die-with-parent','--new-session','--cap-drop','ALL',
-      '--ro-bind','/usr','/usr','--symlink','usr/lib','/lib','--symlink','usr/lib64','/lib64',
-      '--dev','/dev','--proc','/proc','--tmpfs','/tmp','--dir','/app',
-      '--ro-bind',worker,'/app/backend.py','--ro-bind',profile,'/app/backend-profile.json',
-      '--ro-bind',join(app,lockName),'/app/'+lockName,'--ro-bind',this.config.backendRoot,'/deps',
-      '--ro-bind',stage,'/job','--chdir','/job','--clearenv','--setenv','HOME','/tmp','--setenv','XDG_CACHE_HOME','/tmp',
-      '--setenv','PROJ_NETWORK','OFF','--setenv','GDAL_PAM_ENABLED','NO','--setenv','GDAL_DRIVER_PATH','disable',
-      '--setenv','OPENBLAS_NUM_THREADS','1','--setenv','OMP_NUM_THREADS','1','--setenv','NUMBA_DISABLE_JIT','1',
-      this.config.python,'-I','-S','-B','/app/backend.py',...(probe?['--probe']:[])]
-    const handle=this.ctx.subprocess.spawn({ argv,cwd:stage,signal,graceMs:100,env:{},
-      stdio:{ stdin:'ignore',stdout:{ maxBytes:this.config.maxOutputBytes+512 },stderr:{ maxBytes:4096 } } })
-    const [done,exit]=await Promise.allSettled([handle.done,handle.waitForExit()])
-    if (exit.status!=='fulfilled' || !exit.value) {
-      handle.terminate()
-      this.unknownExit=true
-      fail('RESULT_STATE_UNKNOWN','qc')
-    }
-    signal.throwIfAborted()
-    const stream=handle.collected.stdout?.readFrom(0)
-    if (done.status!=='fulfilled' || done.value.exitCode!==0 || !stream || stream.lossy) fail('DEPENDENCY_UNAVAILABLE')
-    if (Buffer.byteLength(stream.text)>this.config.maxOutputBytes) fail('RESOURCE_LIMIT','qc')
-    return JSON.parse(stream.text)
+    const text = await runStaged({ deployment: { kind: 'deps', venv: 'stat-pattern', root: this.config.backendRoot },
+      root: stage, worker, probe, cwd: 'input', stdoutBytes: this.config.maxOutputBytes }, signal)
+    return JSON.parse(text)
   }
 }

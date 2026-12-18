@@ -7,7 +7,7 @@ import resource
 import sys
 
 
-PROFILE = json.loads(Path('/backend-profile.json').read_text())
+PROFILE = json.loads(Path('/app/backend-profile.json').read_text())
 LIMITS = PROFILE['limits']
 NUMBER = re.compile(r'[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[Ee][+-]?[0-9]{1,3})?')
 HEADER = re.compile(r's07_AV14\s+Record=([1-9][0-9]{0,8}):\s*(.+)\s+([A-Za-z0-9]+)\s+AREF')

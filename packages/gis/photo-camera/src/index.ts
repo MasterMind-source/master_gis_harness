@@ -1,16 +1,17 @@
 /** Optional GIS plugin with a managed local backend. @module */
+import { SandboxError, withWorkspace } from '@deepseek-ai/dsh-gis-sandbox-runner'
 import type { Context } from '@deepseek-ai/cordis'
-import type {} from '@deepseek-ai/dsh-subprocess'
+
 import type {} from '@deepseek-ai/dsh-sandbox-policy'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import z from '@deepseek-ai/schemastery'
-import { realpath, mkdtemp, rm, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
-import { isAbsolute, join, resolve } from 'node:path'
+import { realpath } from 'node:fs/promises'
+
+import { isAbsolute, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 export const name = 'gis-photo-camera'
-export const inject = ['tools', 'subprocess', 'sandboxPolicy']
+export const inject = ['tools', 'sandboxPolicy']
 const tool = 'photo.camera.inspect'
 
 /** Host deployment settings for this plugin. */
@@ -19,8 +20,8 @@ export interface Config {
   workspaceRoot: string
   /** Python executable for the configured worker. */
   python: string
-  /** Bubblewrap executable used for process isolation. */
-  bubblewrap: string
+  /** Legacy configuration field. The shared runner selects isolation. */
+  bubblewrap?: string
   /** Path to the approved executable. */
   executable: string
   /** Expected SHA-256 digest of the executable. */
@@ -32,7 +33,7 @@ export interface Config {
 export const Config: z<Config> = z.object({
   workspaceRoot: z.string().required(),
   python: z.string().required(),
-  bubblewrap: z.string().required(),
+  bubblewrap: z.string(),
   executable: z.string().required(),
   executableSha256: z.string().required(),
   backendVersion: z.string().required(),
@@ -46,10 +47,8 @@ function failure(code: string, message: string): Error {
 
 /** Register the scoped tool and wait for its managed process to exit on disposal. */
 export function apply(ctx: Context, config: Config): void {
-  if (process.platform !== 'linux' || [config.workspaceRoot, config.python, config.bubblewrap, config.executable]
-    .some(path => !isAbsolute(path) || resolve(path) !== path || path.includes('\0'))
-    || config.workspaceRoot === '/' || !/^[0-9a-f]{64}$/.test(config.executableSha256)
-    || !/^[A-Za-z0-9.-]{1,80}$/.test(config.backendVersion)) {
+  if ([config.workspaceRoot, config.python, config.executable]
+    .some(path => !isAbsolute(path) || resolve(path) !== path || path.includes('\0')) || config.workspaceRoot === '/' || !/^[0-9a-f]{64}$/.test(config.executableSha256) || !/^[A-Za-z0-9.-]{1,80}$/.test(config.backendVersion)) {
     throw failure('BACKEND_UNAVAILABLE', 'Configure canonical Linux paths and an approved backend version and SHA-256')
   }
   const worker = fileURLToPath(new URL('./backend.py', import.meta.url))
@@ -96,39 +95,10 @@ export function apply(ctx: Context, config: Config): void {
         if (current || exitUnknown || lifetime.signal.aborted) throw failure('BACKEND_UNAVAILABLE', 'Wait for the worker or inspect an unconfirmed exit')
         const deadline = AbortSignal.timeout(timeoutMs)
         const signal = AbortSignal.any([exec.signal, lifetime.signal, deadline])
-        const pending = (async () => {
-          const privateDir = await mkdtemp(join(tmpdir(), 'gis-photo-camera-'))
-          let clear = true
-          try {
-            if (isAborted(signal)) throw failure(deadline.aborted ? 'TIMEOUT' : 'CANCELLED', 'Processing stopped before launch')
-            const job = join(privateDir, 'job.json')
-            await writeFile(job, JSON.stringify({ root, args, bubblewrap: config.bubblewrap, executable: config.executable,
-              executableSha256: config.executableSha256, version: config.backendVersion,
-              sessionId: session.id, callId: exec.callId }), { flag: 'wx', mode: 0o600 })
-            if (isAborted(signal)) throw failure(deadline.aborted ? 'TIMEOUT' : 'CANCELLED', 'Processing stopped before launch')
-            const handle = ctx.subprocess.spawn({
-              argv: [config.bubblewrap, '--die-with-parent', '--unshare-net', '--ro-bind', '/', '/',
-                '--proc', '/proc', '--dev', '/dev', '--bind', privateDir, privateDir,
-                '--clearenv', '--setenv', 'PATH', '/usr/bin:/bin',
-                '--setenv', 'HOME', privateDir, '--setenv', 'TMPDIR', privateDir,
-                '--setenv', 'LC_ALL', 'C.UTF-8', '--', config.python, '-I', '-B', worker, job],
-              cwd: privateDir, signal, graceMs: 150,
-              stdio: { stdin: 'ignore', stdout: { maxBytes: 65_536 }, stderr: { maxBytes: 4096 } },
-            })
-            clear = false
-            const [done, exit] = await Promise.allSettled([handle.done, handle.waitForExit()])
-            if (exit.status !== 'fulfilled' || !exit.value) {
-              exitUnknown = true
-              handle.terminate()
-              throw failure('OUTCOME_UNKNOWN', 'Worker exit could not be confirmed')
-            }
-            clear = true
-            if (isAborted(signal)) throw failure(deadline.aborted ? 'TIMEOUT' : 'CANCELLED', 'JPEG inspection stopped before returning a receipt')
-            const collected = handle.collected.stdout?.readFrom(0)
-            if (done.status !== 'fulfilled' || done.value.exitCode !== 0 || !collected || collected.lossy) {
-              throw failure('BACKEND_ERROR', 'The approved worker did not return a complete receipt')
-            }
-            const result: unknown = JSON.parse(collected.text)
+        const pending = withWorkspace({ worker, positional: true, fields: ['images'], target: '', maxBytes: args.limits.maxBytes, stdoutBytes: 65536 },
+          { root, args, executable: config.executable, executableSha256: config.executableSha256, version: config.backendVersion,
+            sessionId: session.id, callId: exec.callId }, signal, (text) => {
+            const result: unknown = JSON.parse(text)
             if (result && typeof result === 'object' && 'status' in result && result.status === 'error'
               && 'code' in result && typeof result.code === 'string' && 'message' in result
               && /^[A-Z_]{1,40}$/.test(result.code) && typeof result.message === 'string') {
@@ -138,12 +108,12 @@ export function apply(ctx: Context, config: Config): void {
               throw failure('BACKEND_ERROR', 'Worker returned an invalid receipt')
             }
             return result as Record<string, JsonField>
-          } finally {
-            if (clear) await rm(privateDir, { recursive: true, force: true })
-          }
-        })()
+          })
         current = pending
-        try { return await pending } finally { current = undefined }
+        try { return await pending } catch (error) {
+          if (SandboxError.requiresInspection(error)) exitUnknown = true
+          throw error
+        } finally { current = undefined }
       },
     }))
     return async () => {
@@ -153,5 +123,3 @@ export function apply(ctx: Context, config: Config): void {
     }
   })
 }
-
-function isAborted(signal: AbortSignal): boolean { return signal.aborted }

@@ -11,9 +11,9 @@ import numpy as np
 from osgeo import gdal, osr
 
 BIN = Path('/usr/lib64/grass84/bin')
-ROOT = Path('/scratch')
-SOURCE = Path('/job/source.tif')
-RESULT = Path('/job/filtered.tif')
+ROOT = Path('/tmp')
+SOURCE = Path('/input/source.tif')
+RESULT = Path('/output/filtered.tif')
 EXPORT = ROOT / 'filtered.tif'
 NODATA = -1e30
 GDAL_VERSION = '3.11.5'
@@ -148,7 +148,7 @@ def main():
         if sys.argv[1:] == ['--probe']:
             result = {'status': 'ready', 'gdal': GDAL_VERSION}
         else:
-            result = filter_raster(json.loads(Path('/job/request.json').read_bytes()))
+            result = filter_raster(json.loads(Path('/input/request.json').read_bytes()))
     except Refusal as err:
         result = {'status': 'error', 'code': str(err)}
     except (RuntimeError, ValueError, KeyError, OSError):

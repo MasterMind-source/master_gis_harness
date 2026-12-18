@@ -1485,7 +1485,7 @@ export type Config = LocalConfig
 
 ## `@deepseek-ai/dsh-gis-3d-analysis`
 
-- `inject`: `tools` · `sessions` · `subprocess` · `sandboxPolicy`
+- `inject`: `tools` · `sessions` · `sandboxPolicy`
 - `source`: [`packages/gis/3d-analysis/src/index.ts:37`](../packages/gis/3d-analysis/src/index.ts)
 
 ```ts config-catalog
@@ -1538,7 +1538,7 @@ export interface Frame {
 
 ## `@deepseek-ai/dsh-gis-3d-conversion`
 
-- `inject`: `sessions` · `tools` · `subprocess` · `sandboxPolicy`
+- `inject`: `sessions` · `tools` · `sandboxPolicy`
 - `source`: [`packages/gis/3d-conversion/src/index.ts:49`](../packages/gis/3d-conversion/src/index.ts)
 
 ```ts config-catalog
@@ -1617,9 +1617,9 @@ export interface Frame {
 
 ## `@deepseek-ai/dsh-gis-3d-digital-twin`
 
-- `inject`: `tools` · `sessions` · `sandboxPolicy` · `subprocess`
+- `inject`: `tools` · `sessions` · `sandboxPolicy`
 - `refs`: `z` (`zod`)
-- `source`: [`packages/gis/3d-digital-twin/src/index.ts:85`](../packages/gis/3d-digital-twin/src/index.ts)
+- `source`: [`packages/gis/3d-digital-twin/src/index.ts:86`](../packages/gis/3d-digital-twin/src/index.ts)
 
 ```ts config-catalog
 /** Deployment approval for mapping and observations with exact source history and version. */
@@ -1632,9 +1632,9 @@ export type Config = z.infer<typeof configSpec>
 
 ## `@deepseek-ai/dsh-gis-3d-modeling`
 
-- `inject`: `tools` · `sessions` · `sandboxPolicy` · `subprocess`
+- `inject`: `tools` · `sessions` · `sandboxPolicy`
 - `refs`: `z` (`zod`)
-- `source`: [`packages/gis/3d-modeling/src/index.ts:72`](../packages/gis/3d-modeling/src/index.ts)
+- `source`: [`packages/gis/3d-modeling/src/index.ts:73`](../packages/gis/3d-modeling/src/index.ts)
 
 ```ts config-catalog
 /** Deployment approvals for exact file bytes, use terms and coordinate source history. */
@@ -1647,9 +1647,9 @@ export type Config = z.infer<typeof configSpec>
 
 ## `@deepseek-ai/dsh-gis-3d-scene`
 
-- `inject`: `tools` · `sessions` · `sandboxPolicy` · `subprocess`
+- `inject`: `tools` · `sessions` · `sandboxPolicy`
 - `refs`: `z` (`zod`)
-- `source`: [`packages/gis/3d-scene/src/index.ts:87`](../packages/gis/3d-scene/src/index.ts)
+- `source`: [`packages/gis/3d-scene/src/index.ts:88`](../packages/gis/3d-scene/src/index.ts)
 
 ```ts config-catalog
 /** Deployment approvals for the scene plan, complete resource closure and local copy rights. */
@@ -1662,9 +1662,9 @@ export type Config = z.infer<typeof configSpec>
 
 ## `@deepseek-ai/dsh-gis-3d-tiles`
 
-- `inject`: `tools` · `sessions` · `sandboxPolicy` · `subprocess`
+- `inject`: `tools` · `sessions` · `sandboxPolicy`
 - `refs`: `z` (`zod`)
-- `source`: [`packages/gis/3d-tiles/src/index.ts:83`](../packages/gis/3d-tiles/src/index.ts)
+- `source`: [`packages/gis/3d-tiles/src/index.ts:84`](../packages/gis/3d-tiles/src/index.ts)
 
 ```ts config-catalog
 /** Deployment approvals for the complete local URI and hash closure. */
@@ -1677,14 +1677,14 @@ export type Config = z.infer<typeof configSpec>
 
 ## `@deepseek-ai/dsh-gis-3d-web`
 
-- `inject`: `tools` · `sessions` · `sandboxPolicy` · `subprocess`
+- `inject`: `tools` · `sessions` · `sandboxPolicy`
 - `refs`: `z` (`zod`)
-- `source`: [`packages/gis/3d-web/src/index.ts:82`](../packages/gis/3d-web/src/index.ts)
+- `source`: [`packages/gis/3d-web/src/index.ts:83`](../packages/gis/3d-web/src/index.ts)
 
 ```ts config-catalog
 /** Deployment approval for model bytes, local object placement and permission to embed a copy. */
 export type Config = Pick<z.infer<typeof configSpec>, 'workspaceRoot' | 'inputs'> & {
-  /** Absolute Bubblewrap executable. */
+  /** Legacy configuration field. The shared runner selects isolation. */
   bwrapPath?: string
   /** Absolute CPython 3.14 executable with libraries available inside the sandbox. */
   pythonPath?: string
@@ -1827,8 +1827,8 @@ export interface EngineConfig {
 
 ## `@deepseek-ai/dsh-gis-data-preview`
 
-- `inject`: `subprocess` · `workspaceFiles` · `typert`
-- `source`: [`packages/gis/data-preview/src/index.ts:32`](../packages/gis/data-preview/src/index.ts)
+- `inject`: `workspaceFiles` · `typert`
+- `source`: [`packages/gis/data-preview/src/index.ts:30`](../packages/gis/data-preview/src/index.ts)
 
 ```ts config-catalog
 /** Explicit deployment choices; no engine selection or analysis ownership. */
@@ -1865,8 +1865,8 @@ export interface Config {
 
 ## `@deepseek-ai/dsh-gis-delivery-export`
 
-- `inject`: `tools` · `subprocess` · `workspaceFiles` · `fs` · `sandboxPolicy` · `sessionPersistence`
-- `source`: [`packages/gis/delivery-export/src/index.ts:18`](../packages/gis/delivery-export/src/index.ts)
+- `inject`: `tools` · `workspaceFiles` · `fs` · `sandboxPolicy` · `sessionPersistence`
+- `source`: [`packages/gis/delivery-export/src/index.ts:17`](../packages/gis/delivery-export/src/index.ts)
 
 ```ts config-catalog
 /** Local Linux delivery policy. */
@@ -1888,9 +1888,9 @@ export interface Config {
 
 ## `@deepseek-ai/dsh-gis-ext-colmap`
 
-- `inject`: `tools` · `sessions` · `sandboxPolicy` · `subprocess`
+- `inject`: `tools` · `sessions` · `sandboxPolicy`
 - `refs`: `z` (`zod`)
-- `source`: [`packages/gis/ext-colmap/src/index.ts:85`](../packages/gis/ext-colmap/src/index.ts)
+- `source`: [`packages/gis/ext-colmap/src/index.ts:86`](../packages/gis/ext-colmap/src/index.ts)
 
 ```ts config-catalog
 /** Deployment roots and operator-approved sets with explicit pixel intrinsics. */
@@ -1903,7 +1903,7 @@ export type Config = z.infer<typeof configSpec>
 
 ## `@deepseek-ai/dsh-gis-ext-gdal-ogr`
 
-- `inject`: `tools` · `subprocess`
+- `inject`: `tools`
 - `source`: [`packages/gis/ext-gdal-ogr/src/index.ts:14`](../packages/gis/ext-gdal-ogr/src/index.ts)
 
 ```ts config-catalog
@@ -1936,7 +1936,7 @@ export interface Config {
 
 ## `@deepseek-ai/dsh-gis-ext-grass-gis`
 
-- `inject`: `sessions` · `tools` · `subprocess` · `sandboxPolicy`
+- `inject`: `sessions` · `tools` · `sandboxPolicy`
 - `source`: [`packages/gis/ext-grass-gis/src/index.ts:22`](../packages/gis/ext-grass-gis/src/index.ts)
 
 ```ts config-catalog
@@ -1973,7 +1973,7 @@ export interface Dataset {
 
 ## `@deepseek-ai/dsh-gis-ext-ogc-processes`
 
-- `inject`: `sessions` · `tools` · `subprocess` · `sandboxPolicy`
+- `inject`: `sessions` · `tools` · `sandboxPolicy`
 - `source`: [`packages/gis/ext-ogc-processes/src/index.ts:26`](../packages/gis/ext-ogc-processes/src/index.ts)
 
 ```ts config-catalog
@@ -2034,7 +2034,7 @@ export interface Approval {
 
 ## `@deepseek-ai/dsh-gis-ext-opendronemap`
 
-- `inject`: `tools` · `sessions` · `subprocess` · `sandboxPolicy`
+- `inject`: `tools` · `sessions` · `sandboxPolicy`
 - `source`: [`packages/gis/ext-opendronemap/src/index.ts:27`](../packages/gis/ext-opendronemap/src/index.ts)
 
 ```ts config-catalog
@@ -2073,7 +2073,7 @@ export interface Dataset {
 
 ## `@deepseek-ai/dsh-gis-ext-otb`
 
-- `inject`: `sessions` · `tools` · `subprocess` · `sandboxPolicy`
+- `inject`: `sessions` · `tools` · `sandboxPolicy`
 - `source`: [`packages/gis/ext-otb/src/index.ts:22`](../packages/gis/ext-otb/src/index.ts)
 
 ```ts config-catalog
@@ -2149,7 +2149,7 @@ export interface Dataset {
 
 ## `@deepseek-ai/dsh-gis-ext-postgis`
 
-- `inject`: `sessions` · `tools` · `subprocess` · `sandboxPolicy`
+- `inject`: `sessions` · `tools` · `sandboxPolicy`
 - `source`: [`packages/gis/ext-postgis/src/index.ts:12`](../packages/gis/ext-postgis/src/index.ts)
 
 ```ts config-catalog
@@ -2157,7 +2157,7 @@ export interface Dataset {
 export interface Config {
   /** Authorized root for Session files. */
   workspaceRoot: string
-  /** Local socket used for the approved connection. */
+  /** Canonical Linux socket or container:<full-id>/.s.PGSQL.<port> for the OCI database role. */
   socketPath: string
   /** Reference to the authorized database connection. */
   connectionRef: string
@@ -2207,9 +2207,9 @@ export interface Config {
 
 ## `@deepseek-ai/dsh-gis-ext-rtklib`
 
-- `inject`: `tools` · `sessions` · `sandboxPolicy` · `subprocess`
+- `inject`: `tools` · `sessions` · `sandboxPolicy`
 - `refs`: `z` (`zod`)
-- `source`: [`packages/gis/ext-rtklib/src/index.ts:80`](../packages/gis/ext-rtklib/src/index.ts)
+- `source`: [`packages/gis/ext-rtklib/src/index.ts:81`](../packages/gis/ext-rtklib/src/index.ts)
 
 ```ts config-catalog
 /** Deployment-approved local RINEX pairs and path to the fixed RTKLIB build. */
@@ -2222,7 +2222,7 @@ export type Config = z.infer<typeof configSpec>
 
 ## `@deepseek-ai/dsh-gis-ext-saga-gis`
 
-- `inject`: `sessions` · `tools` · `subprocess` · `sandboxPolicy`
+- `inject`: `sessions` · `tools` · `sandboxPolicy`
 - `source`: [`packages/gis/ext-saga-gis/src/index.ts:22`](../packages/gis/ext-saga-gis/src/index.ts)
 
 ```ts config-catalog
@@ -2261,7 +2261,7 @@ export interface Dataset {
 
 ## `@deepseek-ai/dsh-gis-ext-whitebox`
 
-- `inject`: `sessions` · `tools` · `subprocess` · `sandboxPolicy`
+- `inject`: `sessions` · `tools` · `sandboxPolicy`
 - `source`: [`packages/gis/ext-whitebox/src/index.ts:22`](../packages/gis/ext-whitebox/src/index.ts)
 
 ```ts config-catalog
@@ -2300,7 +2300,7 @@ export interface Dataset {
 
 ## `@deepseek-ai/dsh-gis-geodesy-reference`
 
-- `inject`: `tools` · `sessions` · `sandboxPolicy` · `subprocess`
+- `inject`: `tools` · `sessions` · `sandboxPolicy`
 - `refs`: `z` (`zod`)
 - `source`: [`packages/gis/geodesy-reference/src/index.ts:66`](../packages/gis/geodesy-reference/src/index.ts)
 
@@ -2315,9 +2315,9 @@ export type Config = z.infer<typeof configSpec>
 
 ## `@deepseek-ai/dsh-gis-gnss-processing`
 
-- `inject`: `tools` · `sessions` · `sandboxPolicy` · `subprocess`
+- `inject`: `tools` · `sessions` · `sandboxPolicy`
 - `refs`: `z` (`zod`)
-- `source`: [`packages/gis/gnss-processing/src/index.ts:74`](../packages/gis/gnss-processing/src/index.ts)
+- `source`: [`packages/gis/gnss-processing/src/index.ts:75`](../packages/gis/gnss-processing/src/index.ts)
 
 ```ts config-catalog
 /** Deployment-controlled workspace, approved local files, and installed runtime directory. */
@@ -2330,7 +2330,7 @@ export type Config = z.infer<typeof configSpec>
 
 ## `@deepseek-ai/dsh-gis-hydro-flood`
 
-- `inject`: `tools` · `subprocess` · `sandboxPolicy`
+- `inject`: `tools` · `sandboxPolicy`
 - `source`: [`packages/gis/hydro-flood/src/index.ts:15`](../packages/gis/hydro-flood/src/index.ts)
 
 ```ts config-catalog
@@ -2365,7 +2365,7 @@ export interface Config {
 
 ## `@deepseek-ai/dsh-gis-hydro-terrainflow`
 
-- `inject`: `tools` · `subprocess` · `sandboxPolicy`
+- `inject`: `tools` · `sandboxPolicy`
 - `source`: [`packages/gis/hydro-terrainflow/src/index.ts:16`](../packages/gis/hydro-terrainflow/src/index.ts)
 
 ```ts config-catalog
@@ -2400,7 +2400,7 @@ export interface Config {
 
 ## `@deepseek-ai/dsh-gis-hydro-watershed`
 
-- `inject`: `tools` · `subprocess` · `sandboxPolicy`
+- `inject`: `tools` · `sandboxPolicy`
 - `source`: [`packages/gis/hydro-watershed/src/index.ts:16`](../packages/gis/hydro-watershed/src/index.ts)
 
 ```ts config-catalog
@@ -2433,7 +2433,7 @@ export interface Config {
 
 ## `@deepseek-ai/dsh-gis-io-convert`
 
-- `inject`: `subprocess` · `tools`
+- `inject`: `tools`
 - `source`: [`packages/gis/io-convert/src/index.ts:13`](../packages/gis/io-convert/src/index.ts)
 
 ```ts config-catalog
@@ -2504,9 +2504,9 @@ export interface JobViewMetadata {
 
 ## `@deepseek-ai/dsh-gis-map-assets`
 
-- `inject`: `tools` · `sessions` · `sandboxPolicy` · `subprocess`
+- `inject`: `tools` · `sessions` · `sandboxPolicy`
 - `refs`: `z` (`zod`)
-- `source`: [`packages/gis/map-assets/src/index.ts:67`](../packages/gis/map-assets/src/index.ts)
+- `source`: [`packages/gis/map-assets/src/index.ts:68`](../packages/gis/map-assets/src/index.ts)
 
 ```ts config-catalog
 /** Approves local copies of the pinned Maki release archive. */
@@ -2519,7 +2519,7 @@ export type Config = z.infer<typeof configSpec>
 
 ## `@deepseek-ai/dsh-gis-map-compliance`
 
-- `inject`: `tools` · `subprocess` · `sandboxPolicy`
+- `inject`: `tools` · `sandboxPolicy`
 - `source`: [`packages/gis/map-compliance/src/index.ts:15`](../packages/gis/map-compliance/src/index.ts)
 
 ```ts config-catalog
@@ -2552,7 +2552,7 @@ export interface Config {
 
 ## `@deepseek-ai/dsh-gis-map-layout`
 
-- `inject`: `tools` · `subprocess` · `sandboxPolicy`
+- `inject`: `tools` · `sandboxPolicy`
 - `source`: [`packages/gis/map-layout/src/index.ts:15`](../packages/gis/map-layout/src/index.ts)
 
 ```ts config-catalog
@@ -2585,7 +2585,7 @@ export interface Config {
 
 ## `@deepseek-ai/dsh-gis-map-production`
 
-- `inject`: `tools` · `subprocess` · `sandboxPolicy`
+- `inject`: `tools` · `sandboxPolicy`
 - `source`: [`packages/gis/map-production/src/index.ts:15`](../packages/gis/map-production/src/index.ts)
 
 ```ts config-catalog
@@ -2618,9 +2618,9 @@ export interface Config {
 
 ## `@deepseek-ai/dsh-gis-map-statistics`
 
-- `inject`: `tools` · `sessions` · `sandboxPolicy` · `subprocess`
+- `inject`: `tools` · `sessions` · `sandboxPolicy`
 - `refs`: `z` (`zod`)
-- `source`: [`packages/gis/map-statistics/src/index.ts:64`](../packages/gis/map-statistics/src/index.ts)
+- `source`: [`packages/gis/map-statistics/src/index.ts:65`](../packages/gis/map-statistics/src/index.ts)
 
 ```ts config-catalog
 /** Approves local copies of the pinned Census State Gazetteer. */
@@ -2714,7 +2714,7 @@ export interface Execution {
 
 ## `@deepseek-ai/dsh-gis-network-access`
 
-- `inject`: `tools` · `sessions` · `subprocess` · `sandboxPolicy`
+- `inject`: `tools` · `sessions` · `sandboxPolicy`
 - `source`: [`packages/gis/network-access/src/index.ts:11`](../packages/gis/network-access/src/index.ts)
 
 ```ts config-catalog
@@ -2735,7 +2735,7 @@ export interface Config {
 
 ## `@deepseek-ai/dsh-gis-network-build`
 
-- `inject`: `sessions` · `tools` · `subprocess` · `sandboxPolicy`
+- `inject`: `sessions` · `tools` · `sandboxPolicy`
 - `source`: [`packages/gis/network-build/src/index.ts:43`](../packages/gis/network-build/src/index.ts)
 
 ```ts config-catalog
@@ -2804,7 +2804,7 @@ export interface Dataset {
 
 ## `@deepseek-ai/dsh-gis-network-route`
 
-- `inject`: `tools` · `sessions` · `subprocess` · `sandboxPolicy`
+- `inject`: `tools` · `sessions` · `sandboxPolicy`
 - `source`: [`packages/gis/network-route/src/index.ts:11`](../packages/gis/network-route/src/index.ts)
 
 ```ts config-catalog
@@ -2825,8 +2825,8 @@ export interface Config {
 
 ## `@deepseek-ai/dsh-gis-photo-camera`
 
-- `inject`: `tools` · `subprocess` · `sandboxPolicy`
-- `source`: [`packages/gis/photo-camera/src/index.ts:17`](../packages/gis/photo-camera/src/index.ts)
+- `inject`: `tools` · `sandboxPolicy`
+- `source`: [`packages/gis/photo-camera/src/index.ts:18`](../packages/gis/photo-camera/src/index.ts)
 
 ```ts config-catalog
 /** Host deployment settings for this plugin. */
@@ -2835,8 +2835,8 @@ export interface Config {
   workspaceRoot: string
   /** Python executable for the configured worker. */
   python: string
-  /** Bubblewrap executable used for process isolation. */
-  bubblewrap: string
+  /** Legacy configuration field. The shared runner selects isolation. */
+  bubblewrap?: string
   /** Path to the approved executable. */
   executable: string
   /** Expected SHA-256 digest of the executable. */
@@ -2852,9 +2852,9 @@ export interface Config {
 
 ## `@deepseek-ai/dsh-gis-photo-ortho`
 
-- `inject`: `tools` · `sessions` · `sandboxPolicy` · `subprocess`
+- `inject`: `tools` · `sessions` · `sandboxPolicy`
 - `refs`: `z` (`zod`)
-- `source`: [`packages/gis/photo-ortho/src/index.ts:81`](../packages/gis/photo-ortho/src/index.ts)
+- `source`: [`packages/gis/photo-ortho/src/index.ts:82`](../packages/gis/photo-ortho/src/index.ts)
 
 ```ts config-catalog
 /** Each approved set binds an output grid and the order of its input rasters. */
@@ -2867,7 +2867,7 @@ export type Config = z.input<typeof configSpec>
 
 ## `@deepseek-ai/dsh-gis-photo-quality`
 
-- `inject`: `tools` · `sessions` · `sandboxPolicy` · `subprocess`
+- `inject`: `tools` · `sessions` · `sandboxPolicy`
 - `refs`: `z` (`zod`)
 - `source`: [`packages/gis/photo-quality/src/index.ts:77`](../packages/gis/photo-quality/src/index.ts)
 
@@ -2882,9 +2882,9 @@ export type Config = z.infer<typeof configSpec>
 
 ## `@deepseek-ai/dsh-gis-photo-reconstruction`
 
-- `inject`: `tools` · `sessions` · `sandboxPolicy` · `subprocess`
+- `inject`: `tools` · `sessions` · `sandboxPolicy`
 - `refs`: `z` (`zod`)
-- `source`: [`packages/gis/photo-reconstruction/src/index.ts:87`](../packages/gis/photo-reconstruction/src/index.ts)
+- `source`: [`packages/gis/photo-reconstruction/src/index.ts:88`](../packages/gis/photo-reconstruction/src/index.ts)
 
 ```ts config-catalog
 /** Deployment roots and operator-approved posed datasets. */
@@ -2897,9 +2897,9 @@ export type Config = z.infer<typeof configSpec>
 
 ## `@deepseek-ai/dsh-gis-photo-solver`
 
-- `inject`: `tools` · `sessions` · `sandboxPolicy` · `subprocess`
+- `inject`: `tools` · `sessions` · `sandboxPolicy`
 - `refs`: `z` (`zod`)
-- `source`: [`packages/gis/photo-solver/src/index.ts:76`](../packages/gis/photo-solver/src/index.ts)
+- `source`: [`packages/gis/photo-solver/src/index.ts:77`](../packages/gis/photo-solver/src/index.ts)
 
 ```ts config-catalog
 /** Each approved data reference binds a reference JPEG and a target JPEG in that order. */
@@ -2927,7 +2927,7 @@ export type Config = z.infer<typeof configSchema>
 
 ## `@deepseek-ai/dsh-gis-pointcloud-io`
 
-- `inject`: `subprocess` · `tools`
+- `inject`: `tools`
 - `source`: [`packages/gis/pointcloud-io/src/index.ts:13`](../packages/gis/pointcloud-io/src/index.ts)
 
 ```ts config-catalog
@@ -2956,7 +2956,7 @@ export interface Config {
 
 ## `@deepseek-ai/dsh-gis-pointcloud-processing`
 
-- `inject`: `subprocess` · `tools`
+- `inject`: `tools`
 - `source`: [`packages/gis/pointcloud-processing/src/index.ts:16`](../packages/gis/pointcloud-processing/src/index.ts)
 
 ```ts config-catalog
@@ -2981,7 +2981,7 @@ export interface Config {
 
 ## `@deepseek-ai/dsh-gis-pointcloud-surface`
 
-- `inject`: `subprocess` · `tools`
+- `inject`: `tools`
 - `source`: [`packages/gis/pointcloud-surface/src/index.ts:15`](../packages/gis/pointcloud-surface/src/index.ts)
 
 ```ts config-catalog
@@ -3094,7 +3094,7 @@ export interface Limits {
 
 ## `@deepseek-ai/dsh-gis-raster-algebra`
 
-- `inject`: `subprocess` · `tools`
+- `inject`: `tools`
 - `source`: [`packages/gis/raster-algebra/src/index.ts:14`](../packages/gis/raster-algebra/src/index.ts)
 
 ```ts config-catalog
@@ -3123,7 +3123,7 @@ export interface Config {
 
 ## `@deepseek-ai/dsh-gis-raster-classification`
 
-- `inject`: `subprocess` · `tools`
+- `inject`: `tools`
 - `source`: [`packages/gis/raster-classification/src/index.ts:12`](../packages/gis/raster-classification/src/index.ts)
 
 ```ts config-catalog
@@ -3156,7 +3156,7 @@ export interface Config {
 
 ## `@deepseek-ai/dsh-gis-raster-grid`
 
-- `inject`: `subprocess` · `tools`
+- `inject`: `tools`
 - `source`: [`packages/gis/raster-grid/src/index.ts:12`](../packages/gis/raster-grid/src/index.ts)
 
 ```ts config-catalog
@@ -3191,7 +3191,7 @@ export interface Config {
 
 ## `@deepseek-ai/dsh-gis-raster-io`
 
-- `inject`: `subprocess` · `tools`
+- `inject`: `tools`
 - `source`: [`packages/gis/raster-io/src/index.ts:12`](../packages/gis/raster-io/src/index.ts)
 
 ```ts config-catalog
@@ -3218,7 +3218,7 @@ export interface Config {
 
 ## `@deepseek-ai/dsh-gis-raster-statistics`
 
-- `inject`: `tools` · `subprocess` · `sandboxPolicy`
+- `inject`: `tools` · `sandboxPolicy`
 - `source`: [`packages/gis/raster-statistics/src/index.ts:19`](../packages/gis/raster-statistics/src/index.ts)
 
 ```ts config-catalog
@@ -3251,9 +3251,9 @@ export interface Config {
 
 ## `@deepseek-ai/dsh-gis-rs-app-agriculture`
 
-- `inject`: `tools` · `sessions` · `sandboxPolicy` · `subprocess`
+- `inject`: `tools` · `sessions` · `sandboxPolicy`
 - `refs`: `z` (`zod`)
-- `source`: [`packages/gis/rs-app-agriculture/src/index.ts:85`](../packages/gis/rs-app-agriculture/src/index.ts)
+- `source`: [`packages/gis/rs-app-agriculture/src/index.ts:86`](../packages/gis/rs-app-agriculture/src/index.ts)
 
 ```ts config-catalog
 /** Approved declarations and reports are bound to exact paths and digests in one Session workspace. */
@@ -3266,9 +3266,9 @@ export type Config = z.infer<typeof configSpec>
 
 ## `@deepseek-ai/dsh-gis-rs-app-atmosphere`
 
-- `inject`: `tools` · `sessions` · `sandboxPolicy` · `subprocess`
+- `inject`: `tools` · `sessions` · `sandboxPolicy`
 - `refs`: `z` (`zod`)
-- `source`: [`packages/gis/rs-app-atmosphere/src/index.ts:72`](../packages/gis/rs-app-atmosphere/src/index.ts)
+- `source`: [`packages/gis/rs-app-atmosphere/src/index.ts:73`](../packages/gis/rs-app-atmosphere/src/index.ts)
 
 ```ts config-catalog
 /** Approves an original AERONET file, SHA-256, site and UTC period in the Session workspace. */
@@ -3281,9 +3281,9 @@ export type Config = z.infer<typeof configSpec>
 
 ## `@deepseek-ai/dsh-gis-rs-app-coastal-ocean`
 
-- `inject`: `tools` · `sessions` · `sandboxPolicy` · `subprocess`
+- `inject`: `tools` · `sessions` · `sandboxPolicy`
 - `refs`: `z` (`zod`)
-- `source`: [`packages/gis/rs-app-coastal-ocean/src/index.ts:78`](../packages/gis/rs-app-coastal-ocean/src/index.ts)
+- `source`: [`packages/gis/rs-app-coastal-ocean/src/index.ts:79`](../packages/gis/rs-app-coastal-ocean/src/index.ts)
 
 ```ts config-catalog
 /** Each approval binds a gauge declaration and original water-level response to exact paths and digests. */
@@ -3296,9 +3296,9 @@ export type Config = z.infer<typeof configSpec>
 
 ## `@deepseek-ai/dsh-gis-rs-app-cryosphere`
 
-- `inject`: `tools` · `sessions` · `sandboxPolicy` · `subprocess`
+- `inject`: `tools` · `sessions` · `sandboxPolicy`
 - `refs`: `z` (`zod`)
-- `source`: [`packages/gis/rs-app-cryosphere/src/index.ts:86`](../packages/gis/rs-app-cryosphere/src/index.ts)
+- `source`: [`packages/gis/rs-app-cryosphere/src/index.ts:87`](../packages/gis/rs-app-cryosphere/src/index.ts)
 
 ```ts config-catalog
 /** Each approval binds a declaration and ordered original GeoTIFFs to exact paths and digests. */
@@ -3311,9 +3311,9 @@ export type Config = z.infer<typeof configSpec>
 
 ## `@deepseek-ai/dsh-gis-rs-app-ecosystem`
 
-- `inject`: `tools` · `sessions` · `sandboxPolicy` · `subprocess`
+- `inject`: `tools` · `sessions` · `sandboxPolicy`
 - `refs`: `z` (`zod`)
-- `source`: [`packages/gis/rs-app-ecosystem/src/index.ts:82`](../packages/gis/rs-app-ecosystem/src/index.ts)
+- `source`: [`packages/gis/rs-app-ecosystem/src/index.ts:83`](../packages/gis/rs-app-ecosystem/src/index.ts)
 
 ```ts config-catalog
 /** Each deployment approval binds a declaration and its source to exact workspace paths and hashes. */
@@ -3326,9 +3326,9 @@ export type Config = z.infer<typeof configSpec>
 
 ## `@deepseek-ai/dsh-gis-rs-app-flood`
 
-- `inject`: `tools` · `sessions` · `sandboxPolicy` · `subprocess`
+- `inject`: `tools` · `sessions` · `sandboxPolicy`
 - `refs`: `z` (`zod`)
-- `source`: [`packages/gis/rs-app-flood/src/index.ts:76`](../packages/gis/rs-app-flood/src/index.ts)
+- `source`: [`packages/gis/rs-app-flood/src/index.ts:77`](../packages/gis/rs-app-flood/src/index.ts)
 
 ```ts config-catalog
 /** Approves a CEMS source digest and its documented observation times for the Session workspace. */
@@ -3341,9 +3341,9 @@ export type Config = z.infer<typeof configSpec>
 
 ## `@deepseek-ai/dsh-gis-rs-app-forestry`
 
-- `inject`: `tools` · `sessions` · `sandboxPolicy` · `subprocess`
+- `inject`: `tools` · `sessions` · `sandboxPolicy`
 - `refs`: `z` (`zod`)
-- `source`: [`packages/gis/rs-app-forestry/src/index.ts:83`](../packages/gis/rs-app-forestry/src/index.ts)
+- `source`: [`packages/gis/rs-app-forestry/src/index.ts:84`](../packages/gis/rs-app-forestry/src/index.ts)
 
 ```ts config-catalog
 /** Each approval binds an exact declaration and canopy-height raster in one native Session workspace. */
@@ -3356,9 +3356,9 @@ export type Config = z.infer<typeof configSpec>
 
 ## `@deepseek-ai/dsh-gis-rs-app-geohazard`
 
-- `inject`: `tools` · `sessions` · `sandboxPolicy` · `subprocess`
+- `inject`: `tools` · `sessions` · `sandboxPolicy`
 - `refs`: `z` (`zod`)
-- `source`: [`packages/gis/rs-app-geohazard/src/index.ts:62`](../packages/gis/rs-app-geohazard/src/index.ts)
+- `source`: [`packages/gis/rs-app-geohazard/src/index.ts:63`](../packages/gis/rs-app-geohazard/src/index.ts)
 
 ```ts config-catalog
 /** Approves local copies of the pinned NASA public catalog export. */
@@ -3371,9 +3371,9 @@ export type Config = z.infer<typeof configSpec>
 
 ## `@deepseek-ai/dsh-gis-rs-app-geology`
 
-- `inject`: `tools` · `sessions` · `sandboxPolicy` · `subprocess`
+- `inject`: `tools` · `sessions` · `sandboxPolicy`
 - `refs`: `z` (`zod`)
-- `source`: [`packages/gis/rs-app-geology/src/index.ts:65`](../packages/gis/rs-app-geology/src/index.ts)
+- `source`: [`packages/gis/rs-app-geology/src/index.ts:66`](../packages/gis/rs-app-geology/src/index.ts)
 
 ```ts config-catalog
 /** Approves exact published text spectra for the specified Session workspace. */
@@ -3386,9 +3386,9 @@ export type Config = z.infer<typeof configSpec>
 
 ## `@deepseek-ai/dsh-gis-rs-app-inland-water`
 
-- `inject`: `tools` · `sessions` · `sandboxPolicy` · `subprocess`
+- `inject`: `tools` · `sessions` · `sandboxPolicy`
 - `refs`: `z` (`zod`)
-- `source`: [`packages/gis/rs-app-inland-water/src/index.ts:76`](../packages/gis/rs-app-inland-water/src/index.ts)
+- `source`: [`packages/gis/rs-app-inland-water/src/index.ts:77`](../packages/gis/rs-app-inland-water/src/index.ts)
 
 ```ts config-catalog
 /** Each approval binds a point spectral declaration and CSV to an exact workspace path and digest. */
@@ -3401,9 +3401,9 @@ export type Config = z.infer<typeof configSpec>
 
 ## `@deepseek-ai/dsh-gis-rs-app-landcover`
 
-- `inject`: `tools` · `sessions` · `sandboxPolicy` · `subprocess`
+- `inject`: `tools` · `sessions` · `sandboxPolicy`
 - `refs`: `z` (`zod`)
-- `source`: [`packages/gis/rs-app-landcover/src/index.ts:82`](../packages/gis/rs-app-landcover/src/index.ts)
+- `source`: [`packages/gis/rs-app-landcover/src/index.ts:83`](../packages/gis/rs-app-landcover/src/index.ts)
 
 ```ts config-catalog
 /** Each approval binds an exact declaration and raster in one native Session workspace. */
@@ -3416,9 +3416,9 @@ export type Config = z.infer<typeof configSpec>
 
 ## `@deepseek-ai/dsh-gis-rs-app-soil`
 
-- `inject`: `tools` · `sessions` · `sandboxPolicy` · `subprocess`
+- `inject`: `tools` · `sessions` · `sandboxPolicy`
 - `refs`: `z` (`zod`)
-- `source`: [`packages/gis/rs-app-soil/src/index.ts:85`](../packages/gis/rs-app-soil/src/index.ts)
+- `source`: [`packages/gis/rs-app-soil/src/index.ts:86`](../packages/gis/rs-app-soil/src/index.ts)
 
 ```ts config-catalog
 /** Layer files and the declaration are bound to exact paths and digests in one Session workspace. */
@@ -3431,9 +3431,9 @@ export type Config = z.infer<typeof configSpec>
 
 ## `@deepseek-ai/dsh-gis-rs-app-urban`
 
-- `inject`: `tools` · `sessions` · `sandboxPolicy` · `subprocess`
+- `inject`: `tools` · `sessions` · `sandboxPolicy`
 - `refs`: `z` (`zod`)
-- `source`: [`packages/gis/rs-app-urban/src/index.ts:78`](../packages/gis/rs-app-urban/src/index.ts)
+- `source`: [`packages/gis/rs-app-urban/src/index.ts:79`](../packages/gis/rs-app-urban/src/index.ts)
 
 ```ts config-catalog
 /** Each approved tile binds a published file name, SHA-256 and original grid to a Session workspace. */
@@ -3446,9 +3446,9 @@ export type Config = z.infer<typeof configSpec>
 
 ## `@deepseek-ai/dsh-gis-rs-app-vegetation`
 
-- `inject`: `tools` · `sessions` · `sandboxPolicy` · `subprocess`
+- `inject`: `tools` · `sessions` · `sandboxPolicy`
 - `refs`: `z` (`zod`)
-- `source`: [`packages/gis/rs-app-vegetation/src/index.ts:82`](../packages/gis/rs-app-vegetation/src/index.ts)
+- `source`: [`packages/gis/rs-app-vegetation/src/index.ts:83`](../packages/gis/rs-app-vegetation/src/index.ts)
 
 ```ts config-catalog
 /** Each approval binds the source declaration, NDVI and QA to exact hashes in one Session workspace. */
@@ -3461,9 +3461,9 @@ export type Config = z.infer<typeof configSpec>
 
 ## `@deepseek-ai/dsh-gis-rs-app-wildfire`
 
-- `inject`: `tools` · `sessions` · `sandboxPolicy` · `subprocess`
+- `inject`: `tools` · `sessions` · `sandboxPolicy`
 - `refs`: `z` (`zod`)
-- `source`: [`packages/gis/rs-app-wildfire/src/index.ts:65`](../packages/gis/rs-app-wildfire/src/index.ts)
+- `source`: [`packages/gis/rs-app-wildfire/src/index.ts:66`](../packages/gis/rs-app-wildfire/src/index.ts)
 
 ```ts config-catalog
 /** Approves local copies of the pinned public USGS training archive. */
@@ -3476,9 +3476,9 @@ export type Config = z.infer<typeof configSpec>
 
 ## `@deepseek-ai/dsh-gis-rs-change`
 
-- `inject`: `tools` · `sessions` · `sandboxPolicy` · `subprocess`
+- `inject`: `tools` · `sessions` · `sandboxPolicy`
 - `refs`: `z` (`zod`)
-- `source`: [`packages/gis/rs-change/src/index.ts:84`](../packages/gis/rs-change/src/index.ts)
+- `source`: [`packages/gis/rs-change/src/index.ts:85`](../packages/gis/rs-change/src/index.ts)
 
 ```ts config-catalog
 /** Each approved pair binds both epochs, the shared mask and its versioned declaration. */
@@ -3491,9 +3491,9 @@ export type Config = z.infer<typeof configSpec>
 
 ## `@deepseek-ai/dsh-gis-rs-classification`
 
-- `inject`: `tools` · `sessions` · `sandboxPolicy` · `subprocess`
+- `inject`: `tools` · `sessions` · `sandboxPolicy`
 - `refs`: `z` (`zod`)
-- `source`: [`packages/gis/rs-classification/src/index.ts:94`](../packages/gis/rs-classification/src/index.ts)
+- `source`: [`packages/gis/rs-classification/src/index.ts:95`](../packages/gis/rs-classification/src/index.ts)
 
 ```ts config-catalog
 /** Approve reference preparation inputs and optional pixel agreement cases. */
@@ -3513,9 +3513,9 @@ export interface Config {
 
 ## `@deepseek-ai/dsh-gis-rs-detection`
 
-- `inject`: `tools` · `sessions` · `sandboxPolicy` · `subprocess`
+- `inject`: `tools` · `sessions` · `sandboxPolicy`
 - `refs`: `z` (`zod`)
-- `source`: [`packages/gis/rs-detection/src/index.ts:83`](../packages/gis/rs-detection/src/index.ts)
+- `source`: [`packages/gis/rs-detection/src/index.ts:84`](../packages/gis/rs-detection/src/index.ts)
 
 ```ts config-catalog
 /** Each approval binds a declaration, search scene and template to exact hashes in one Session workspace. */
@@ -3528,9 +3528,9 @@ export type Config = z.infer<typeof configSpec>
 
 ## `@deepseek-ai/dsh-gis-rs-geometric`
 
-- `inject`: `tools` · `sessions` · `sandboxPolicy` · `subprocess`
+- `inject`: `tools` · `sessions` · `sandboxPolicy`
 - `refs`: `z` (`zod`)
-- `source`: [`packages/gis/rs-geometric/src/index.ts:78`](../packages/gis/rs-geometric/src/index.ts)
+- `source`: [`packages/gis/rs-geometric/src/index.ts:79`](../packages/gis/rs-geometric/src/index.ts)
 
 ```ts config-catalog
 /** The deployment binds input paths and exact bytes to their approved bands. */
@@ -3558,9 +3558,9 @@ export type Config = z.infer<typeof configSpec>
 
 ## `@deepseek-ai/dsh-gis-rs-lidar`
 
-- `inject`: `tools` · `sessions` · `sandboxPolicy` · `subprocess`
+- `inject`: `tools` · `sessions` · `sandboxPolicy`
 - `refs`: `z` (`zod`)
-- `source`: [`packages/gis/rs-lidar/src/index.ts:87`](../packages/gis/rs-lidar/src/index.ts)
+- `source`: [`packages/gis/rs-lidar/src/index.ts:88`](../packages/gis/rs-lidar/src/index.ts)
 
 ```ts config-catalog
 /** Each approval binds a declaration and its exact HDF5 file in one Session workspace. */
@@ -3588,8 +3588,8 @@ export type Config = z.infer<typeof configSpec>
 
 ## `@deepseek-ai/dsh-gis-rs-quality`
 
-- `inject`: `tools` · `sessions` · `sandboxPolicy` · `subprocess`
-- `source`: [`packages/gis/rs-quality/src/index.ts:82`](../packages/gis/rs-quality/src/index.ts)
+- `inject`: `tools` · `sessions` · `sandboxPolicy`
+- `source`: [`packages/gis/rs-quality/src/index.ts:83`](../packages/gis/rs-quality/src/index.ts)
 
 ```ts config-catalog
 /** Deployment inputs identify authorized files and bind the source label of each declared QA asset. */
@@ -3617,9 +3617,9 @@ export interface Config {
 
 ## `@deepseek-ai/dsh-gis-rs-radiometry`
 
-- `inject`: `tools` · `sessions` · `sandboxPolicy` · `subprocess`
+- `inject`: `tools` · `sessions` · `sandboxPolicy`
 - `refs`: `z` (`zod`)
-- `source`: [`packages/gis/rs-radiometry/src/index.ts:91`](../packages/gis/rs-radiometry/src/index.ts)
+- `source`: [`packages/gis/rs-radiometry/src/index.ts:92`](../packages/gis/rs-radiometry/src/index.ts)
 
 ```ts config-catalog
 /** Each authorized dataset binds the original band, raw MTL and exact pixel window. */
@@ -3632,9 +3632,9 @@ export type Config = z.infer<typeof configSpec>
 
 ## `@deepseek-ai/dsh-gis-rs-sar`
 
-- `inject`: `tools` · `sessions` · `sandboxPolicy` · `subprocess`
+- `inject`: `tools` · `sessions` · `sandboxPolicy`
 - `refs`: `z` (`zod`)
-- `source`: [`packages/gis/rs-sar/src/index.ts:82`](../packages/gis/rs-sar/src/index.ts)
+- `source`: [`packages/gis/rs-sar/src/index.ts:83`](../packages/gis/rs-sar/src/index.ts)
 
 ```ts config-catalog
 /** Each approval binds a declaration, power band and quality mask to exact hashes in one Session workspace. */
@@ -3647,9 +3647,9 @@ export type Config = z.infer<typeof configSpec>
 
 ## `@deepseek-ai/dsh-gis-rs-segmentation`
 
-- `inject`: `tools` · `sessions` · `sandboxPolicy` · `subprocess`
+- `inject`: `tools` · `sessions` · `sandboxPolicy`
 - `refs`: `z` (`zod`)
-- `source`: [`packages/gis/rs-segmentation/src/index.ts:82`](../packages/gis/rs-segmentation/src/index.ts)
+- `source`: [`packages/gis/rs-segmentation/src/index.ts:83`](../packages/gis/rs-segmentation/src/index.ts)
 
 ```ts config-catalog
 /** Each approval binds the source declaration, NDVI and QA to exact hashes in one Session workspace. */
@@ -3662,9 +3662,9 @@ export type Config = z.infer<typeof configSpec>
 
 ## `@deepseek-ai/dsh-gis-rs-spatial-features`
 
-- `inject`: `tools` · `sessions` · `sandboxPolicy` · `subprocess`
+- `inject`: `tools` · `sessions` · `sandboxPolicy`
 - `refs`: `z` (`zod`)
-- `source`: [`packages/gis/rs-spatial-features/src/index.ts:82`](../packages/gis/rs-spatial-features/src/index.ts)
+- `source`: [`packages/gis/rs-spatial-features/src/index.ts:83`](../packages/gis/rs-spatial-features/src/index.ts)
 
 ```ts config-catalog
 /** Each approval binds the source declaration, NDVI and QA to exact hashes in one Session workspace. */
@@ -3692,9 +3692,9 @@ export type Config = z.infer<typeof configSpec>
 
 ## `@deepseek-ai/dsh-gis-rs-thermal`
 
-- `inject`: `tools` · `sessions` · `sandboxPolicy` · `subprocess`
+- `inject`: `tools` · `sessions` · `sandboxPolicy`
 - `refs`: `z` (`zod`)
-- `source`: [`packages/gis/rs-thermal/src/index.ts:86`](../packages/gis/rs-thermal/src/index.ts)
+- `source`: [`packages/gis/rs-thermal/src/index.ts:87`](../packages/gis/rs-thermal/src/index.ts)
 
 ```ts config-catalog
 /** Approve exact declaration, MTL and encoded raster bytes in a single DSH workspace. */
@@ -3707,9 +3707,9 @@ export type Config = z.infer<typeof configSpec>
 
 ## `@deepseek-ai/dsh-gis-rs-time-series`
 
-- `inject`: `tools` · `sessions` · `sandboxPolicy` · `subprocess`
+- `inject`: `tools` · `sessions` · `sandboxPolicy`
 - `refs`: `z` (`zod`)
-- `source`: [`packages/gis/rs-time-series/src/index.ts:83`](../packages/gis/rs-time-series/src/index.ts)
+- `source`: [`packages/gis/rs-time-series/src/index.ts:84`](../packages/gis/rs-time-series/src/index.ts)
 
 ```ts config-catalog
 /** Each authorization binds a manifest and its exact per-epoch rasters in one Session workspace. */
@@ -3722,7 +3722,7 @@ export type Config = z.infer<typeof configSpec>
 
 ## `@deepseek-ai/dsh-gis-schema-clean`
 
-- `inject`: `tools` · `subprocess`
+- `inject`: `tools`
 - `source`: [`packages/gis/schema-clean/src/index.ts:11`](../packages/gis/schema-clean/src/index.ts)
 
 ```ts config-catalog
@@ -3754,7 +3754,7 @@ export interface EngineConfig {
 
 ## `@deepseek-ai/dsh-gis-spatial-db`
 
-- `inject`: `tools` · `subprocess`
+- `inject`: `tools`
 - `source`: [`packages/gis/spatial-db/src/index.ts:14`](../packages/gis/spatial-db/src/index.ts)
 
 ```ts config-catalog
@@ -3762,8 +3762,8 @@ export interface EngineConfig {
 export interface Config {
   /** Python executable for the configured worker. */
   python: string
-  /** Bubblewrap executable used for process isolation. */
-  bubblewrap: string
+  /** Legacy configuration field. The shared runner selects isolation. */
+  bubblewrap?: string
   /** Operator-supplied catalog for this deployment. */
   catalog: string
   /** Authorized root for Session files. */
@@ -3780,7 +3780,7 @@ export interface Config {
 
 ## `@deepseek-ai/dsh-gis-stat-interpolation`
 
-- `inject`: `tools` · `subprocess` · `workspaceFiles` · `sandboxPolicy`
+- `inject`: `tools` · `workspaceFiles` · `sandboxPolicy`
 - `source`: [`packages/gis/stat-interpolation/src/index.ts:14`](../packages/gis/stat-interpolation/src/index.ts)
 
 ```ts config-catalog
@@ -3813,7 +3813,7 @@ export interface Config {
 
 ## `@deepseek-ai/dsh-gis-stat-pattern`
 
-- `inject`: `sessions` · `tools` · `subprocess` · `sandboxPolicy`
+- `inject`: `sessions` · `tools` · `sandboxPolicy`
 - `source`: [`packages/gis/stat-pattern/src/index.ts:25`](../packages/gis/stat-pattern/src/index.ts)
 
 ```ts config-catalog
@@ -3827,8 +3827,8 @@ export interface Config {
   datasets:Dataset[]
   /** Python executable for the configured worker. */
   python:string
-  /** Bubblewrap executable used for process isolation. */
-  bubblewrap:string
+  /** Legacy configuration field. The shared runner selects isolation. */
+  bubblewrap?:string
   /** Maximum source bytes allowed by the deployment. */
   maxSourceBytes:number
   /** Maximum features allowed by the deployment. */
@@ -3870,7 +3870,7 @@ export interface Dataset {
 
 ## `@deepseek-ai/dsh-gis-stat-regression`
 
-- `inject`: `tools` · `sessions` · `subprocess` · `sandboxPolicy`
+- `inject`: `tools` · `sessions` · `sandboxPolicy`
 - `source`: [`packages/gis/stat-regression/src/index.ts:15`](../packages/gis/stat-regression/src/index.ts)
 
 ```ts config-catalog
@@ -3891,9 +3891,9 @@ export interface Config {
 
 ## `@deepseek-ai/dsh-gis-survey-adjustment`
 
-- `inject`: `tools` · `sessions` · `sandboxPolicy` · `subprocess`
+- `inject`: `tools` · `sessions` · `sandboxPolicy`
 - `refs`: `z` (`zod`)
-- `source`: [`packages/gis/survey-adjustment/src/index.ts:79`](../packages/gis/survey-adjustment/src/index.ts)
+- `source`: [`packages/gis/survey-adjustment/src/index.ts:80`](../packages/gis/survey-adjustment/src/index.ts)
 
 ```ts config-catalog
 /** Deployment-owned executable, file approvals and declared vertical reference. */
@@ -3906,9 +3906,9 @@ export type Config = z.infer<typeof configSpec>
 
 ## `@deepseek-ai/dsh-gis-survey-engineering`
 
-- `inject`: `tools` · `sessions` · `sandboxPolicy` · `subprocess`
+- `inject`: `tools` · `sessions` · `sandboxPolicy`
 - `refs`: `z` (`zod`)
-- `source`: [`packages/gis/survey-engineering/src/index.ts:80`](../packages/gis/survey-engineering/src/index.ts)
+- `source`: [`packages/gis/survey-engineering/src/index.ts:81`](../packages/gis/survey-engineering/src/index.ts)
 
 ```ts config-catalog
 /** Deployment approvals for exact input files, control coordinates and orientation. */
@@ -3921,7 +3921,7 @@ export type Config = z.infer<typeof configSpec>
 
 ## `@deepseek-ai/dsh-gis-temporal-query`
 
-- `inject`: `sessions` · `tools` · `subprocess`
+- `inject`: `sessions` · `tools`
 - `source`: [`packages/gis/temporal-query/src/index.ts:32`](../packages/gis/temporal-query/src/index.ts)
 
 ```ts config-catalog
@@ -3933,8 +3933,8 @@ export interface Config {
   datasets: Dataset[]
   /** Python executable for the configured worker. */
   python: string
-  /** Bubblewrap executable used for process isolation. */
-  bubblewrap: string
+  /** Legacy configuration field. The shared runner selects isolation. */
+  bubblewrap?: string
   /** Maximum source bytes allowed by the deployment. */
   maxSourceBytes: number
   /** Maximum rows allowed by the deployment. */
@@ -3974,7 +3974,7 @@ export interface Dataset {
 
 ## `@deepseek-ai/dsh-gis-terrain-derivatives`
 
-- `inject`: `tools` · `subprocess` · `sandboxPolicy`
+- `inject`: `tools` · `sandboxPolicy`
 - `source`: [`packages/gis/terrain-derivatives/src/index.ts:18`](../packages/gis/terrain-derivatives/src/index.ts)
 
 ```ts config-catalog
@@ -4005,7 +4005,7 @@ export interface Config {
 
 ## `@deepseek-ai/dsh-gis-terrain-surface-model`
 
-- `inject`: `tools` · `subprocess` · `sandboxPolicy`
+- `inject`: `tools` · `sandboxPolicy`
 - `source`: [`packages/gis/terrain-surface-model/src/index.ts:14`](../packages/gis/terrain-surface-model/src/index.ts)
 
 ```ts config-catalog
@@ -4036,7 +4036,7 @@ export interface Config {
 
 ## `@deepseek-ai/dsh-gis-terrain-visibility`
 
-- `inject`: `tools` · `subprocess` · `sandboxPolicy`
+- `inject`: `tools` · `sandboxPolicy`
 - `source`: [`packages/gis/terrain-visibility/src/index.ts:15`](../packages/gis/terrain-visibility/src/index.ts)
 
 ```ts config-catalog
@@ -4067,7 +4067,7 @@ export interface Config {
 
 ## `@deepseek-ai/dsh-gis-time-cube`
 
-- `inject`: `sessions` · `tools` · `subprocess` · `sandboxPolicy`
+- `inject`: `sessions` · `tools` · `sandboxPolicy`
 - `source`: [`packages/gis/time-cube/src/index.ts:40`](../packages/gis/time-cube/src/index.ts)
 
 ```ts config-catalog
@@ -4083,8 +4083,8 @@ export interface Config {
   masks:Mask[]
   /** Python executable for the configured worker. */
   python:string
-  /** Bubblewrap executable used for process isolation. */
-  bubblewrap:string
+  /** Legacy configuration field. The shared runner selects isolation. */
+  bubblewrap?:string
   /** Maximum observations allowed by the deployment. */
   maxObservations:number
   /** Maximum input bytes allowed by the deployment. */
@@ -4139,7 +4139,7 @@ export interface Mask {
 
 ## `@deepseek-ai/dsh-gis-trajectory`
 
-- `inject`: `sessions` · `tools` · `subprocess` · `sandboxPolicy`
+- `inject`: `sessions` · `tools` · `sandboxPolicy`
 - `source`: [`packages/gis/trajectory/src/index.ts:31`](../packages/gis/trajectory/src/index.ts)
 
 ```ts config-catalog
@@ -4153,8 +4153,8 @@ export interface Config {
   gdalVersion:string
   /** Python executable for the configured worker. */
   python:string
-  /** Bubblewrap executable used for process isolation. */
-  bubblewrap:string
+  /** Legacy configuration field. The shared runner selects isolation. */
+  bubblewrap?:string
   /** Maximum source bytes allowed by the deployment. */
   maxSourceBytes:number
   /** Maximum output bytes allowed by the deployment. */
@@ -4234,7 +4234,7 @@ export interface EngineConfig {
 
 ## `@deepseek-ai/dsh-gis-vector-overlay`
 
-- `inject`: `tools` · `subprocess`
+- `inject`: `tools`
 - `source`: [`packages/gis/vector-overlay/src/index.ts:9`](../packages/gis/vector-overlay/src/index.ts)
 
 ```ts config-catalog
@@ -4280,7 +4280,7 @@ export interface EngineConfig {
 
 ## `@deepseek-ai/dsh-gis-vector-spatial-join`
 
-- `inject`: `tools` · `subprocess`
+- `inject`: `tools`
 - `source`: [`packages/gis/spatial-join/src/index.ts:9`](../packages/gis/spatial-join/src/index.ts)
 
 ```ts config-catalog
@@ -4318,7 +4318,7 @@ export interface EngineConfig {
 
 ## `@deepseek-ai/dsh-gis-vector-topology`
 
-- `inject`: `tools` · `subprocess`
+- `inject`: `tools`
 - `source`: [`packages/gis/vector-topology/src/index.ts:9`](../packages/gis/vector-topology/src/index.ts)
 
 ```ts config-catalog
@@ -7681,6 +7681,7 @@ export interface Config {
 | `@deepseek-ai/dsh-gis-core` | — | [`packages/bundle/gis-core/package.json`](../packages/bundle/gis-core/package.json) |
 | `@deepseek-ai/dsh-gis-dev-authoring` | — | [`packages/bundle/gis-dev-authoring/package.json`](../packages/bundle/gis-dev-authoring/package.json) |
 | `@deepseek-ai/dsh-gis-ext-earth-engine` | — | [`packages/gis/ext-earth-engine/src/index.ts`](../packages/gis/ext-earth-engine/src/index.ts) |
+| `@deepseek-ai/dsh-gis-launcher-core` | — | [`packages/gis/launcher-core/src/index.ts`](../packages/gis/launcher-core/src/index.ts) |
 | `@deepseek-ai/dsh-gis-remote-sensing` | — | [`packages/bundle/gis-remote-sensing/package.json`](../packages/bundle/gis-remote-sensing/package.json) |
 | `@deepseek-ai/dsh-gis-sandbox-runner` | — | [`packages/gis/sandbox-runner/src/index.ts`](../packages/gis/sandbox-runner/src/index.ts) |
 | `@deepseek-ai/dsh-gis-terrain-hydro` | — | [`packages/bundle/gis-terrain-hydro/package.json`](../packages/bundle/gis-terrain-hydro/package.json) |

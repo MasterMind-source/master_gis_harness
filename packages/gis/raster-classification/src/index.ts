@@ -1,13 +1,13 @@
 /** Native file-based interval classification and GDAL connected-region labels. @module */
 import type { Context } from '@deepseek-ai/cordis'
-import type {} from '@deepseek-ai/dsh-subprocess'
+
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import z from '@deepseek-ai/schemastery'
 import { fileURLToPath } from 'node:url'
 import { ClassificationRunner } from './runner.ts'
 import { parameters, outputSpec } from './schema.ts'
 export const name = 'dsh-gis-raster-classification'
-export const inject = ['subprocess', 'tools']
+export const inject = ['tools']
 /** Explicit deployment authorization, interpreter and finite execution budgets. */
 export interface Config {
   /** Python executable for the configured worker. */
@@ -35,7 +35,7 @@ export const Config: z<Config> = z.object({
   maxIntervalCells: z.number(), maxRegions: z.number().required(),
   maxTempBytes: z.number().required(), memoryBytes: z.number().required(), timeoutMs: z.number().required(),
 })
-/** @param ctx - native tools and local subprocess provider. @param config - explicit trusted roots and budgets. */
+/** @param ctx - Native DSH services required by the adapter. @param config - explicit trusted roots and budgets. */
 export function apply(ctx: Context, config: Config): void {
   const runner = new ClassificationRunner(ctx, config, fileURLToPath(new URL('./backend.py', import.meta.url)))
   ctx.effect(() => {

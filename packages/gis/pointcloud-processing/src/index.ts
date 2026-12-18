@@ -1,6 +1,6 @@
 /** Registration for the bounded LAS filter. @module */
 import type { Context } from '@deepseek-ai/cordis'
-import type {} from '@deepseek-ai/dsh-subprocess'
+
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import Schema from '@deepseek-ai/schemastery'
 import { fileURLToPath } from 'node:url'
@@ -10,7 +10,7 @@ import { FilterError, outputSpec, parameters, tool } from './schema.ts'
 /** Cordis plugin name. */
 export const name = 'gis-pointcloud-processing'
 /** Native services required at activation. */
-export const inject = ['subprocess', 'tools']
+export const inject = ['tools']
 
 /** Host-selected executable, workspace authorization and per-call budgets. */
 export interface Config {

@@ -10,7 +10,11 @@ import platform
 import re
 import resource
 import sys
+import sysconfig
 import warnings
+
+
+RUNTIME = Path(sysconfig.get_path("purelib") if sys.prefix != sys.base_prefix else "/runtime")
 
 
 class Rejected(ValueError):
@@ -122,7 +126,7 @@ def backend_identity(profile):
     require(installed == profile["distributions"], "BACKEND_UNVERIFIED")
     libraries = {}
     for distribution in ("numpy", "scipy"):
-        binaries = list(Path("/runtime", distribution + ".libs").glob("*openblas*.so*"))
+        binaries = list((RUNTIME / (distribution + ".libs")).glob("*openblas*.so*"))
         require(len(binaries) == 1, "BACKEND_UNVERIFIED")
         with binaries[0].open("rb") as library:
             libraries[binaries[0].name] = hashlib.file_digest(library, "sha256").hexdigest()
@@ -384,7 +388,7 @@ def main():
     for key, val in [(resource.RLIMIT_AS, limits["addressSpaceBytes"]), (resource.RLIMIT_CPU, limits["cpuSeconds"]),
                      (resource.RLIMIT_CORE, 0), (resource.RLIMIT_FSIZE, 0)]:
         resource.setrlimit(key, (val, val))
-    sys.path.append("/runtime")
+    sys.path.insert(0, str(RUNTIME))
     try:
         identity = backend_identity(profile)
         if sys.argv[1:] == ["--probe"]:
@@ -393,7 +397,7 @@ def main():
             controls = OLS([1., 2., 2., 4.], [[1., 0.], [1., 1.], [1., 2.], [1., 3.]], hasconst=True)
             result = controls.fit(method="qr", cov_type="HC3", use_t=False)
             require(abs(result.params[1] - 0.9) < 1e-12 and 0 < result.bse[1] < 1, "BACKEND_UNVERIFIED")
-            gdal = raster_driver().VersionInfo("RELEASE_NAME") if Path("/runtime/osgeo").exists() else None
+            gdal = raster_driver().VersionInfo("RELEASE_NAME") if (RUNTIME / "osgeo").exists() else None
             reply = dict(status="ready", backend=identity, probe_slope=float(result.params[1]), gdal=gdal)
         else:
             req = load("/input/request.json")

@@ -21,11 +21,9 @@ kind: package-reference
 <a id="usage"></a>
 ## 用法
 
-以下保留英文技术说明中的参数、示例和核验条件，便于与原始实现逐项核对。
+这个内部资源包提供 Python/GDAL 栅格描述、快照、网格比较和独占写入功能，不注册 Cordis 入口、工具或服务。
 
-This internal package contains bounded Python/GDAL descriptor, snapshot, grid-comparison and no-replace publication primitives shared by the raster Plugin packages. It is not a logical GIS Plugin, registers no Cordis entry and exposes no Tools or Services.
-
-`gis-raster-io`, `gis-raster-grid` and `gis-raster-algebra` consume this runtime independently. They do not depend on one another and retain their own Tool contracts, validation policy and package lifecycle.
+`gis-raster-io`、`gis-raster-grid` 和 `gis-raster-algebra` 通过[沙箱执行器](../sandbox-runner/README.zh.md)加载此 Python 资源。执行器核验操作模块和输入，只读检查整组结果并负责发布。可选的 Fedora 许可证清单通过 Python 绑定读取 RPM 数据库。
 
 <a id="dev-note"></a>
 ## 开发备注

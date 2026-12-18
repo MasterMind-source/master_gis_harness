@@ -229,20 +229,12 @@ def validate(request):
 
 
 def publish(path, parent, name):
-    # An unnamed inode allows atomic no-overwrite publication on the destination filesystem.
-    fd = os.open('.', os.O_TMPFILE | os.O_RDWR, 0o600, dir_fd=parent)
+    fd = os.open(name, os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW, 0o600, dir_fd=parent)
     with os.fdopen(fd, 'wb') as output, path.open('rb') as source:
         while block := source.read(1024 * 1024):
             output.write(block)
         output.flush()
         os.fsync(fd)
-        Path('publishing').touch(exist_ok=False)
-        try:
-            os.link(f'/proc/self/fd/{fd}', name, dst_dir_fd=parent, follow_symlinks=True)
-        except FileExistsError as error:
-            raise Refusal('OUTPUT_EXISTS', 'Destination was created by another operation.') from error
-        except OSError as error:
-            raise Refusal('PATH_DENIED', 'The destination filesystem must support exclusive LAS publication.') from error
 
 
 def run(job):

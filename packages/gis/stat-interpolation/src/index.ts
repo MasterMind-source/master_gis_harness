@@ -2,14 +2,14 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-api-workspace-files'
 import type {} from '@deepseek-ai/dsh-sandbox-policy'
-import type {} from '@deepseek-ai/dsh-subprocess'
+
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import type { InferArgs, ToolRunContext } from '@deepseek-ai/dsh-tools'
 import z from '@deepseek-ai/schemastery'
 import { outputSpec, parameters } from './schema.ts'
 import { InterpolationRunner } from './runner.ts'
 export const name = 'dsh-gis-stat-interpolation'
-export const inject = ['tools','subprocess','workspaceFiles','sandboxPolicy']
+export const inject = ['tools', 'workspaceFiles', 'sandboxPolicy']
 /** Host deployment settings for this plugin. */
 export interface Config {
   /** Python executable for the configured worker. */

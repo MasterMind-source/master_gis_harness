@@ -1,6 +1,6 @@
 """GDAL runtime resources for raster descriptors, snapshots and safe publication."""
 from __future__ import annotations
-import argparse, ctypes, ctypes.util, errno, hashlib, importlib.util, json, math, os, platform, re, resource, shutil, signal, stat, subprocess, sys, tempfile, time, uuid
+import argparse, ctypes, ctypes.util, errno, hashlib, importlib.util, json, math, os, platform, re, resource, shutil, signal, stat, sys, tempfile, time, uuid
 from contextlib import ExitStack
 from datetime import datetime, timezone
 from pathlib import Path
@@ -452,15 +452,17 @@ def inventory():
             paths.add(Path(path))
     records = [record(p) for p in sorted(paths)]
     packages = {}
+    import rpm
+    database = rpm.TransactionSet()
     for item in records:
-        result = subprocess.run(['rpm', '-qf', '--qf', '%{NEVRA}\t%{LICENSE}\t%{URL}\n', item['path']], capture_output=True, text=True)
-        if result.returncode:
+        owners = list(database.dbMatch('basenames', item['path']))
+        if not owners:
             continue
-        for row in result.stdout.splitlines():
-            nevra, license_id, url = row.split('\t', 2)
+        for header in owners:
+            nevra, license_id, url = (header.sprintf('%{NEVRA}'), header['license'], header['url'] or '')
             if nevra in packages:
                 continue
-            licenses = subprocess.check_output(['rpm', '-q', '--licensefiles', nevra], text=True).splitlines()
+            licenses = [f.name for f in rpm.files(header) if f.fflags & rpm.RPMFILE_LICENSE]
             packages[nevra] = {'declaredLicense': license_id, 'upstream': url, 'licenseFiles': [record(p) for p in licenses if Path(p).is_file()]}
     return {'platform': platform.platform(), 'python': sys.version, 'gdalVersion': gdal.VersionInfo('RELEASE_NAME'), 'projVersion': '.'.join(str(f()) for f in (osr.GetPROJVersionMajor, osr.GetPROJVersionMinor, osr.GetPROJVersionMicro)), 'drivers': {name: dict(gdal.GetDriverByName(name).GetMetadata()) for name in ('ENVI', 'GTiff')}, 'files': records, 'systemPackages': packages, 'licenseReview': 'UNVERIFIED', 'distributionReady': False}
 

@@ -1,9 +1,10 @@
+import { withSandbox, publishArtifacts } from '@deepseek-ai/dsh-gis-sandbox-runner'
 import { createHash } from 'node:crypto'
 import { constants, type BigIntStats } from 'node:fs'
-import { lstat, mkdtemp, open, realpath, rm, type FileHandle } from 'node:fs/promises'
+import { readFile, lstat, mkdtemp, open, realpath, rm, type FileHandle } from 'node:fs/promises'
 import { basename, isAbsolute, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import type { SubprocessRuntime } from '@deepseek-ai/dsh-subprocess'
+
 import { z } from 'zod'
 import type { planImageExport } from './contract.ts'
 import { useSuccessfulExport, type ArtifactCheckpoint, type ImageExportRecoveryHost } from './recovery.ts'
@@ -91,7 +92,7 @@ export interface PrivateObjectStorage {
 export interface ImageExportArtifactHost extends ImageExportRecoveryHost {
   readonly workspaceRoot: string
   readonly storage: PrivateObjectStorage
-  readonly subprocess: Pick<SubprocessRuntime, 'spawn'>
+
   readonly backend: z.infer<typeof backendSpec>
   readonly limits: z.infer<typeof limitsSpec>
 }
@@ -217,65 +218,15 @@ async function pathExists(path: string) {
   }
 }
 
-async function localWorker(host: ImageExportArtifactHost, mount: string, mode: 'qc' | 'publish',
-  job: object, signal: AbortSignal,
-): Promise<unknown> {
+async function localWorker(host: ImageExportArtifactHost, root: string, sha256: string,
+  request: object, signal: AbortSignal): Promise<unknown> {
   checkSignal(host, signal)
-  const handle = host.subprocess.spawn({
-    argv: [host.backend.sandbox, '--unshare-all', '--unshare-user', '--disable-userns', '--die-with-parent',
-      '--new-session', '--cap-drop', 'ALL', '--ro-bind', '/usr', '/usr',
-      '--symlink', 'usr/lib64', '/lib64', '--symlink', 'usr/lib', '/lib',
-      '--dev', '/dev', '--proc', '/proc', '--size', '16777216', '--tmpfs', '/tmp',
-      mode === 'qc' ? '--ro-bind' : '--bind', mount, '/work', '--ro-bind', worker, '/worker.py',
-      '--clearenv', '--setenv', 'HOME', '/tmp', '--setenv', 'PROJ_NETWORK', 'OFF',
-      '--setenv', 'GDAL_CONFIG_FILE', '/dev/null', '--setenv', 'GDAL_DRIVER_PATH', 'disable',
-      '--setenv', 'GDAL_PYTHON_DRIVER_PATH', 'disable', '--setenv', 'GDAL_PAM_ENABLED', 'NO',
-      '--setenv', 'GDAL_DISABLE_READDIR_ON_OPEN', 'EMPTY_DIR', '--setenv', 'OPENBLAS_NUM_THREADS', '1',
-      '--chdir', '/tmp', host.backend.python, '-IB', '/worker.py', mode],
-    cwd: host.workspaceRoot, env: {}, signal, graceMs: 150,
-    stdio: { stdin: { data: JSON.stringify(job) }, stdout: { maxBytes: 32 * 1024 }, stderr: { maxBytes: 4096 } },
+  const maxBytes = host.limits.maxObjectBytes
+  return withSandbox({ root, worker, inputs: [{ path: image, name: image, maxBytes, sha256 }],
+    inputBytes: maxBytes, outputBytes: 1048576, stdoutBytes: 32768 }, signal, async (task) => {
+    const result: unknown = JSON.parse((await task.run(request)).stdout)
+    return result
   })
-  const exitGraceMs = 2000
-  const exitDeadline = new AbortController()
-  const { promise: deadline, reject } = Promise.withResolvers<never>()
-  const expire = () => {
-    exitDeadline.abort()
-    reject(new ImageExportArtifactError('RECOVERY_REQUIRED'))
-  }
-  let timer = setTimeout(expire, host.limits.timeoutMs + exitGraceMs)
-  const allowExit = () => {
-    clearTimeout(timer)
-    timer = setTimeout(expire, exitGraceMs)
-  }
-  signal.addEventListener('abort', allowExit, { once: true })
-  if (signal.aborted) allowExit()
-  const outcomes = Promise.all([
-    handle.done.catch(() => undefined),
-    Promise.resolve().then(() => handle.waitForExit(exitDeadline.signal)).then((exited) => {
-      if (!exited) fail('RECOVERY_REQUIRED')
-    }),
-  ])
-  const [outcome] = await Promise.race([outcomes, deadline]).catch(() => {
-    try {
-      handle.terminate()
-    } catch {
-      return fail('RECOVERY_REQUIRED')
-    }
-    return fail('RECOVERY_REQUIRED')
-  }).finally(() => {
-    clearTimeout(timer)
-    signal.removeEventListener('abort', allowExit)
-  })
-  const response = handle.collected.stdout?.readFrom(0)
-  if (!outcome || outcome.exitCode !== 0 || !response || response.lossy) {
-    checkSignal(host, signal)
-    fail(mode === 'qc' ? 'QC_FAILED' : 'RECOVERY_REQUIRED')
-  }
-  try {
-    return JSON.parse(response.text)
-  } catch {
-    return fail(mode === 'qc' ? 'QC_FAILED' : 'RECOVERY_REQUIRED')
-  }
 }
 
 async function writeReceipt(stage: string, value: object) {
@@ -413,7 +364,7 @@ async function stageExport(host: ImageExportArtifactHost, plan: Plan, checkpoint
       await verifyPath(runs, parentIdentity)
       await verifyPath(stagePath, stageIdentity)
       const grid = plan.grid
-      const qc = qcReply.safeParse(await localWorker(host, stagePath, 'qc', { stage: stageIdentity, size: object.size,
+      const qc = qcReply.safeParse(await localWorker(host, stagePath, sha256, { stage: stageIdentity, size: object.size,
         version: host.backend.gdalVersion, width: grid.width, height: grid.height, bands,
         affine: [grid.translateX, grid.scaleX, 0, grid.translateY, 0, grid.scaleY] }, signal))
       checkSignal(host, signal)
@@ -433,17 +384,16 @@ async function stageExport(host: ImageExportArtifactHost, plan: Plan, checkpoint
       if (!await checkpoint.prepareReceipt(receiptSha256)) fail('RECOVERY_REQUIRED')
       await verifyPath(runs, parentIdentity)
       await verifyPath(stagePath, stageIdentity)
-      const reply = await localWorker(host, runs, 'publish', {
-        parent: parentIdentity, stage: stageIdentity, stageName, output, size: object.size, sha256,
-        receiptSha256, receiptSize: contents.length,
-      }, signal)
-      if (reply === 'OUTPUT_EXISTS') fail('OUTPUT_EXISTS')
-      if (reply === 'PATH_DENIED') fail('PATH_DENIED')
-      if (reply === 'IO_FAILED') fail('IO_FAILED')
-      if (reply !== 'PUBLISHED') fail('RECOVERY_REQUIRED')
+      const raster = await readFile(join(anchored(stageFd), image), { signal })
+      if (createHash('sha256').update(raster).digest('hex') !== sha256) fail('QC_FAILED')
+      await publishArtifacts(runs, output, { [image]: raster, [receiptName]: contents }, signal, async () => {
+        checkSignal(host, signal)
+        await verifyPath(runs, parentIdentity)
+        await verifyPath(stagePath, stageIdentity)
+      }, { dev: BigInt(parentIdentity.dev), ino: BigInt(parentIdentity.ino) })
       published = true
       try {
-        await readPublished(host, plan, checkpoint, destination, receiptSha256, stageIdentity)
+        await readPublished(host, plan, checkpoint, destination, receiptSha256)
         await verifyPath(runs, parentIdentity)
       } catch {
         fail('RECOVERY_REQUIRED')
@@ -462,7 +412,7 @@ async function stageExport(host: ImageExportArtifactHost, plan: Plan, checkpoint
     }
     throw error
   } finally {
-    if (!published && !preserve) {
+    if (!preserve) {
       try {
         await rm(stage, { recursive: true })
       } catch {
@@ -486,8 +436,7 @@ export function collectImageExport(
 ): Promise<Awaited<ReturnType<typeof stageExport>> | 'IN_PROGRESS' | 'RECOVERY_REQUIRED' | 'REMOTE_NOT_COLLECTIBLE'> {
   return useSuccessfulExport(host, input, async (plan, checkpoint) => {
     const root = host.workspaceRoot
-    if (process.platform !== 'linux' || !backendSpec.safeParse(host.backend).success ||
-      !limitsSpec.safeParse(host.limits).success) fail('PROJECT_NOT_READY')
+    if (!backendSpec.safeParse(host.backend).success || !limitsSpec.safeParse(host.limits).success) fail('PROJECT_NOT_READY')
     if (!isAbsolute(root) || resolve(root) !== root || root === '/' || host.session.header.cwd !== root) fail('PATH_DENIED')
     checkSignal(host, host.signal)
     const runs = join(root, 'runs')

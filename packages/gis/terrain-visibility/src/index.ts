@@ -1,6 +1,6 @@
 /** Native GDAL terrain visibility tool. @module */
 import type { Context } from '@deepseek-ai/cordis'
-import type {} from '@deepseek-ai/dsh-subprocess'
+
 import type {} from '@deepseek-ai/dsh-sandbox-policy'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import z from '@deepseek-ai/schemastery'
@@ -9,7 +9,7 @@ import { VisibilityRunner } from './runner.ts'
 import { failure, outputSchema, parameters, visibilityTool } from './schema.ts'
 
 export const name = 'dsh-gis-terrain-visibility'
-export const inject = ['tools', 'subprocess', 'sandboxPolicy']
+export const inject = ['tools', 'sandboxPolicy']
 
 /** Host deployment settings for this plugin. */
 export interface Config {

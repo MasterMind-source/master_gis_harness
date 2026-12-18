@@ -1,8 +1,10 @@
+import { SandboxError, pinnedPath, runStaged } from '@deepseek-ai/dsh-gis-sandbox-runner'
+import { publishArtifacts } from '@deepseek-ai/dsh-gis-sandbox-runner'
 import type { Context } from '@deepseek-ai/cordis'
-import { LocalSubprocessRuntime } from '@deepseek-ai/dsh-subprocess-local'
+
 import type { ToolRunContext } from '@deepseek-ai/dsh-tools'
 import { constants, type BigIntStats } from 'node:fs'
-import { lstat, mkdtemp, open, readFile, realpath, rm, writeFile } from 'node:fs/promises'
+import { lstat, mkdtemp, open, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { isAbsolute, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -13,10 +15,6 @@ import {
 import type { Approval, Config } from './index.ts'
 import { maxTiffBytes, submitSubset, validatedPort, verifyEndpoint } from './transport.ts'
 
-const bwrap = '/usr/bin/bwrap'
-const python = '/usr/bin/python3'
-const prlimit = '/usr/bin/prlimit'
-const mv = '/usr/bin/mv'
 const prefix = 'gis-ext-ogc-processes-'
 const worker = fileURLToPath(new URL('./backend.py', import.meta.url))
 
@@ -37,7 +35,7 @@ async function exactFile(path: string, hash: string, maxBytes: number, signal: A
   try {
     const before = await fd.stat({ bigint: true })
     if (!before.isFile() || before.nlink !== 1n || before.size <= 0 || before.size > maxBytes ||
-      await realpath('/proc/self/fd/' + String(fd.fd)) !== path) fail('ASSET_CHANGED')
+      await pinnedPath(fd, path) !== path) fail('ASSET_CHANGED')
     const bytes = Buffer.alloc(Number(before.size))
     for (let offset = 0; offset < bytes.length;) {
       signal.throwIfAborted()
@@ -63,7 +61,7 @@ export class OgcRunner {
 
   /** @param ctx - native DSH services. @param config - fixed service, asset, and approval identities. */
   constructor(private readonly ctx: Context, private readonly config: Config) {
-    if (process.platform !== 'linux' || process.arch !== 'x64' || !(ctx.subprocess instanceof LocalSubprocessRuntime)) fail('BACKEND_UNAVAILABLE')
+
     validatedPort(config.origin)
     const { workspaceRoot, sourcePath, caPath, approvalRoot } = config
     if (![workspaceRoot, sourcePath, caPath, approvalRoot].every(path => isAbsolute(path) && resolve(path) === path && path !== '/') ||
@@ -89,7 +87,7 @@ export class OgcRunner {
     this.approvalRoot = approvalRoot
     const signal = AbortSignal.timeout(7000)
     try {
-      await Promise.all([bwrap, python, prlimit, mv].map(binary => this.ctx.subprocess.resolveExecutable(binary)))
+
       await exactFile(this.config.sourcePath, this.config.sourceSha256, 8_388_608, signal)
       await this.identity(signal)
     } catch (error) {
@@ -204,6 +202,10 @@ export class OgcRunner {
       const directory = 'runs/' + args.outputDir
       return { ...summary, output:directory + '/subset.tif', receipt:directory + '/receipt.json', receiptSha256:digest(receipt) }
     } catch (error) {
+      if (SandboxError.requiresInspection(error)) {
+        this.recoveryRequired = true
+        throw error
+      }
       if (isRecipeError(error) && error.code === 'SUBMISSION_UNKNOWN') {
         this.recoveryRequired = true
         throw error
@@ -236,19 +238,8 @@ export class OgcRunner {
   }
 
   private async rasterCheck(scratch: string, phase: 'plan' | 'verify',signal: AbortSignal) {
-    const checked = await this.runLocal([
-      bwrap,'--unshare-all','--unshare-user','--disable-userns','--die-with-parent','--new-session','--cap-drop','ALL',
-      '--ro-bind','/usr','/usr','--symlink','usr/lib','/lib','--symlink','usr/lib64','/lib64',
-      '--dev-bind','/dev/null','/dev/null','--tmpfs','/tmp','--size','16777216','--tmpfs','/scratch',
-      '--ro-bind',worker,'/app/backend.py','--ro-bind',scratch,'/job',
-      '--chdir','/scratch','--remount-ro','/','--clearenv','--setenv','HOME','/scratch','--setenv','TMPDIR','/scratch',
-      '--setenv','PROJ_NETWORK','OFF','--setenv','GDAL_DRIVER_PATH','disable','--setenv','GDAL_PAM_ENABLED','NO',
-      '--setenv','GDAL_DISABLE_READDIR_ON_OPEN','EMPTY_DIR','--setenv','OPENBLAS_NUM_THREADS','1','--setenv','OMP_NUM_THREADS','1',
-      prlimit,'--as=1073741824','--cpu=10','--fsize=2097152','--core=0','--nofile=64','--',
-      python,'-I','-B','/app/backend.py',phase,
-    ],scratch,signal)
-    if (checked.code !== 0) fail('QC_FAILED')
-    const result = workerReply.safeParse(JSON.parse(checked.stdout))
+    const stdout = await runStaged({ root: scratch, worker, args: [phase], stdoutBytes: 8192 }, signal)
+    const result = workerReply.safeParse(JSON.parse(stdout))
     if (!result.success) fail('QC_FAILED')
     if (result.data.status !== 'PASS') fail(result.data.status)
     return result.data
@@ -256,69 +247,7 @@ export class OgcRunner {
 
   private async publish(parent: string, expected: BigIntStats, name: string, raster: Buffer, receipt: string,
     signal: AbortSignal, verify: () => Promise<void>) {
-    const root = await open(parent, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW)
-    const held = `/proc/${process.pid}/fd/${root.fd}`
-    let staged: string | undefined
-    try {
-      const current = await root.stat({ bigint: true })
-      if (current.dev !== expected.dev || current.ino !== expected.ino || await realpath(held) !== parent) fail('PATH_DENIED')
-      staged = await mkdtemp(join(held, '.' + prefix))
-      for (const [file, content] of [['subset.tif', raster], ['receipt.json', Buffer.from(receipt)]] as const) {
-        const path = join(staged, file)
-        await writeFile(path, content, { flag: 'wx', mode: 0o600, signal })
-        if (!(await readFile(path, { signal })).equals(content)) fail('QC_FAILED')
-      }
-      const identity = await lstat(staged, { bigint: true })
-      const target = join(held, name)
-      if (await maybeStat(target)) fail('OUTPUT_EXISTS')
-      await verify()
-      if (await realpath(held) !== parent) fail('PATH_DENIED')
-      signal.throwIfAborted()
-      // Finish and verify the atomic no-replace rename even if the caller cancels during the commit.
-      try {
-        const done = await this.runLocal([mv, '--no-copy', '--update=none-fail', '-T', '--', staged, target],
-          parent, AbortSignal.timeout(5000))
-        const placed = await maybeStat(target)
-        if (done.code === 0 && placed?.isDirectory() && placed.dev === identity.dev && placed.ino === identity.ino &&
-          await realpath(held) === parent) {
-          staged = undefined
-          return
-        }
-        if (done.code !== 0 && placed && (placed.dev !== identity.dev || placed.ino !== identity.ino)) fail('OUTPUT_EXISTS')
-      } catch (error) {
-        if (isRecipeError(error) && 'code' in error && error.code === 'OUTPUT_EXISTS') throw error
-        this.recoveryRequired = true
-        fail('RECOVERY_REQUIRED')
-      }
-      this.recoveryRequired = true
-      fail('RECOVERY_REQUIRED')
-    } finally {
-      if (staged && !this.recoveryRequired) await rm(staged, { recursive: true, force: true }).catch((error: unknown) => {
-        this.ctx.logger.warn('Could not remove private OGC publication staging', error)
-      })
-      await root.close()
-    }
+    await publishArtifacts(parent, name, { 'subset.tif': raster, 'receipt.json': receipt }, signal, verify, expected)
   }
 
-  private async runLocal(argv: string[], cwd: string, signal: AbortSignal) {
-    signal.throwIfAborted()
-    const env = Object.fromEntries(Object.keys(process.env).map(key => [key, undefined]))
-    const handle = this.ctx.subprocess.spawn({ argv, cwd, signal, graceMs: 100, env,
-      stdio: { stdin: 'ignore', stdout: { maxBytes: 8192 }, stderr: { maxBytes: 16_384 } },
-    })
-    const done = handle.done.catch(() => undefined)
-    const exited = await handle.waitForExit(AbortSignal.timeout(this.config.timeoutMs + 8000)).catch(() => false)
-    if (!exited) {
-      handle.terminate()
-      this.retainScratch = !await handle.waitForExit(AbortSignal.timeout(2000)).catch(() => false)
-      this.recoveryRequired = true
-      fail('RECOVERY_REQUIRED')
-    }
-    signal.throwIfAborted()
-    const result = await done
-    const out = handle.collected.stdout?.readFrom(0)
-    const err = handle.collected.stderr?.readFrom(0)
-    if (!result || !out || !err || out.lossy || err.lossy) fail('QC_FAILED')
-    return { code: result.exitCode, stdout: out.text }
-  }
 }

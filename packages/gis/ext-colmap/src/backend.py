@@ -10,7 +10,7 @@ import struct
 import sys
 from zipfile import ZipFile
 
-PROFILE = json.loads(Path('/backend-profile.json').read_text())
+PROFILE = json.loads(Path('/app/backend-profile.json').read_text())
 LIMITS = PROFILE['limits']
 DATABASE = Path('/output/matches.db')
 PAIR_STRIDE = 2147483647
