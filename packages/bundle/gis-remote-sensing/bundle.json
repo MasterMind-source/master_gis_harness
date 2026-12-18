@@ -13,6 +13,7 @@
     "gis-raster-statistics",
     "gis-ext-gdal-ogr",
     "gis-delivery-export",
+    "gis-project-session",
     "gis-provenance-evidence",
     "gis-data-preview",
     "gis-plugin-catalog",

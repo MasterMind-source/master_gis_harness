@@ -21,6 +21,9 @@ export function compileProfiles() {
     if (id === 'gis-dev-authoring' && modelSkills.length !== 6) {
       throw new Error('GIS developer authoring requires six model Skills')
     }
+    if (profile.pack !== false && tools.filter(key => key === 'gis-project-session').length !== 1) {
+      throw new Error(`Business Profile requires one project-session mount: ${id}`)
+    }
     const skills = [...modelSkills, ...userOnly]
     if (modelSkills.length > 10 || new Set(skills).size !== skills.length) throw new Error(`Invalid Skill admission in ${id}`)
     const agentRows = tools.map(key => {

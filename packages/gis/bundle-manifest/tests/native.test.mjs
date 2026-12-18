@@ -75,6 +75,12 @@ test('packed bundle preflight in the native DSH host',async t=>{
     const checkedIn = JSON.parse(readFileSync(new URL(`../../../bundle/${id}/bundle.json`, import.meta.url)))
     assert.deepEqual(checkedIn, compiled.bundle)
     const { includes_plugins, optional_plugins, includes_skills } = checkedIn
+    if (id !== 'gis-dev-authoring') {
+      const rows = compiled.preset.plugins.filter(row => row.id === 'gis-project-session')
+      assert.equal(rows.length, 1)
+      assert.deepEqual(rows[0].config.grants, [])
+      assert.ok(includes_plugins.includes('gis-project-session'))
+    }
     const readAt = new Date().toISOString()
     const result = await check(checkedIn, {
       schemaVersion: 1,

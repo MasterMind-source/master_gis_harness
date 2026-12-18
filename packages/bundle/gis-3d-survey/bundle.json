@@ -10,6 +10,7 @@
     "gis-metadata-index",
     "gis-coordinate",
     "gis-delivery-export",
+    "gis-project-session",
     "gis-provenance-evidence",
     "gis-data-preview",
     "gis-plugin-catalog",
