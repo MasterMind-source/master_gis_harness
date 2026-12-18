@@ -30,6 +30,7 @@ type Job = {
   tick(): void
   deadline: number
   current(): Promise<void>
+  mixed: boolean
   items: Item[]
   validation: object | undefined
   output: string
@@ -161,24 +162,27 @@ export async function deliver(ctx: Context, config: Config, job: Job) {
     if (used + total > 2 ** 30) fail('SESSION_LIMIT')
     reserved = total
     account.reserved += total
-    const version = entries.length === 1 ? 'single-v1' : 'png-multi-v1'
+    const version = job.mixed ? 'bundle-mixed-v1' : entries.length === 1 ? 'single-v1' : 'png-multi-v1'
+    const report = job.mixed ? JSON.stringify({
+      schema: 'gis-delivery-report-v1', independentQc: 'NOT_VERIFIED',
+      artifacts: entries.map(e => ({ member: e.packagePath, sha256: e.sha256, producer: e.source })),
+    }) + '\n' : undefined
+    const publishedEntries = entries.map(e => ({
+      packagePath: e.packagePath, sha256: e.sha256, role: e.role, mediaType: e.mediaType, sizeBytes: e.sizeBytes,
+      source: { ...e.source, recordedPath: e.path, state: 'VERIFIED' },
+    }))
     const manifest =
       JSON.stringify({
         schemaId: 'gis-harness/delivery-manifest',
         schemaVersion: 1,
         version,
         qc: 'unverified',
-        createdAt: new Date().toISOString(),
-        deliveryId: randomUUID(),
+        ...(job.mixed ? {} : { createdAt: new Date().toISOString(), deliveryId: randomUUID() }),
         completeness: 'COMPLETE',
-        entries: entries.map(e => ({
-          packagePath: e.packagePath,
-          sha256: e.sha256,
-          role: e.role,
-          mediaType: e.mediaType,
-          sizeBytes: e.sizeBytes,
-          source: { ...e.source, recordedPath: e.path, state: 'VERIFIED' },
-        })),
+        entries: report ? [...publishedEntries, {
+          packagePath: 'report.json', mediaType: 'application/json', role: 'generated-report',
+          sizeBytes: Buffer.byteLength(report), sha256: createHash('sha256').update(report).digest('hex'),
+        }] : publishedEntries,
         validation: job.validation,
         provenance: { independentQc: 'NOT_VERIFIED', scientificCertification: 'NOT_VERIFIED' },
         limitations: ['PACKAGING_INTEGRITY_ONLY', 'SCIENTIFIC_VALIDITY_NOT_CERTIFIED'],
@@ -199,6 +203,7 @@ export async function deliver(ctx: Context, config: Config, job: Job) {
       used,
       limit: config.maxSourceBytes,
       manifest,
+      report,
       entries: entries.map(e => ({
         fd: e.fd.fd,
         sizeBytes: e.sizeBytes,
@@ -229,6 +234,7 @@ export async function deliver(ctx: Context, config: Config, job: Job) {
     )
       fail('ZIP_INVALID')
     for (const e of entries) {
+      if ((await digest(e.fd, e.sizeBytes, job, e.path)) !== e.sha256) fail('SOURCE_CHANGED')
       const full = scope.workspaceRoot + '/' + e.path
       const stat = await ctx.workspaceFiles.stat(scope, full, signal)
       const now = await pin(root, e.path)
@@ -246,8 +252,9 @@ export async function deliver(ctx: Context, config: Config, job: Job) {
       }
       if (/\.gpkg$/i.test(e.path)) await refuseSidecars(ref(root) + '/' + e.path)
     }
-    await job.current()
     if ((await realpath(ref(root))) !== scope.workspaceRoot) fail('ROOT_CHANGED')
+    job.policy()
+    await job.current()
     job.policy()
     if (account.unknown) fail('OUTCOME_UNKNOWN')
     publishing = true
@@ -274,6 +281,7 @@ export async function deliver(ctx: Context, config: Config, job: Job) {
     account.used += total
     return {
       output: { path: output, sha256: String(result.sha256), sizeBytes: size, mediaType: 'application/zip' },
+      version,
       manifestSha256: createHash('sha256').update(manifest).digest('hex'),
       usage: {
         sourceBytes: total,
