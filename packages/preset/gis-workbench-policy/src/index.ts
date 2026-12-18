@@ -62,3 +62,4 @@ export function apply(ctx: Context, { workspaceRoot }: Config): void {
 }
 
 export { GisHarnessError, gisRetryPolicies, gisRetryPolicyFor, type GisErrorCode, type GisRetryPolicy } from './errors.ts'
+export { producerReceiptV1, type ProjectReceiptRequest } from './receipt.ts'

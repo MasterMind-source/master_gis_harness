@@ -1,0 +1,169 @@
+/** Shared host contract. Each consumer checks native events independently. */
+import type { ToolRunContext } from '@deepseek-ai/dsh-tools'
+import type {} from '@deepseek-ai/cordis'
+
+export interface ProjectReceiptRequest {
+  project: string
+  projectRevision: number
+  sessionId: string
+  sourceRevision: string
+  callId: string
+}
+declare module '@deepseek-ai/cordis' {
+  interface Events {
+    'gis/authorize-receipt-v1'(exec: ToolRunContext, request: ProjectReceiptRequest): Promise<{ path: string; sha256: string } | undefined>
+  }
+}
+
+/** @param value - durable JSON. @returns Fields of a non-array object. */
+function object(value: unknown): Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : {}
+}
+/** Match only reviewed native receipt formats, including producers whose version
+ * lives in a backend or nested style field. Never infer a version from a suffix.
+ * @param r - parsed tool result from the invoking Session.
+ * @returns Whether the producer and schema match a known pair.
+ */
+function approved(r: Record<string, unknown>): boolean {
+  const rc = '0.2.2-rc.1'
+  if (typeof r.tool !== 'string') return false
+  if (r.schemaVersion === 1 && r.pluginVersion === r.toolVersion) {
+    if (r.tool === 'spatial.relate') return r.plugin === 'gis-vector-spatial-join' && r.pluginVersion === '1.0.0'
+    if (r.pluginVersion !== rc) return false
+    switch (r.plugin) {
+      case undefined:
+        return r.tool === 'dataset.attributes.clean' || r.tool === 'dataset.schema_validate'
+      case 'gis-vector-overlay':
+        return ['vector.overlay.difference', 'vector.overlay.erase', 'vector.overlay.union', 'vector.overlay.intersection'].includes(r.tool)
+      case 'gis-vector-geometry':
+        return ['vector.geometry.repair', 'vector.geometry.measure', 'vector.geometry.simplify'].includes(r.tool)
+      default:
+        return false
+    }
+  }
+  if (r.schemaVersion !== undefined || r.toolVersion !== undefined) return false
+  switch (r.tool) {
+    case 'raster.algebra':
+    case 'raster.mask_reclass':
+      // Algebra v1 has no explicit version field. Pin its nested identity and readback contract.
+      return r.plugin === 'gis-raster-algebra' && r.pluginVersion === undefined &&
+        typeof object(r.context).sessionId === 'string' && object(r.qc).readbackVerified === true &&
+        object(r.qc).inputHashesVerified === true && object(r.backend).network === 'disabled' &&
+        typeof r.executionId === 'string' && r.executionId.length > 0 &&
+        typeof object(r.output).path === 'string' && /^[a-f0-9]{64}$/.test(String(object(r.output).sha256))
+    case 'vector.reproject':
+      return r.plugin === 'gis-coordinate' && r.pluginVersion === rc
+    case 'vector.topology.validate':
+      return r.plugin === 'gis-vector-topology' && r.pluginVersion === rc && r.ruleSetVersion === 'topology-v1'
+    case 'raster.zonal_statistics':
+      return r.plugin === 'gis-raster-statistics' && r.pluginVersion === '1.0.0'
+    case 'map.create_style':
+      return (
+        r.plugin === undefined &&
+        r.pluginVersion === '1.0.0' &&
+        (r.style === undefined || object(r.style).schemaVersion === 1) &&
+        object(r.qc).readbackPassed === true
+      )
+    case 'map.produce':
+    case 'map.export_layout': {
+      if (r.plugin !== undefined || r.pluginVersion !== undefined) return false
+      const backend = object(r.backend)
+      if (backend.name !== 'PyQGIS' || backend.version !== '3.44.12-Solothurn') return false
+      const layout = object(r.tool === 'map.produce' ? r.map : r.layout)
+      const qc = object(r.qc)
+      const { width, height } = layout
+      const validLayout = r.tool === 'map.produce' && layout.thematic !== undefined
+        ? object(layout.thematic).layoutVersion === 2
+          && typeof width === 'number' && Number.isInteger(width) && width > 0 && width <= 4800
+          && typeof height === 'number' && Number.isInteger(height) && height > 0 && height <= 4800
+          && width * height <= 16_000_000
+        : width === 1260 && height === 840
+      return (
+        validLayout && Array.isArray(r.inputs) && [2, 3].includes(r.inputs.length) &&
+        object(r.output).mediaType === 'image/png' &&
+        object(r.execution).state === 'completed' &&
+        qc.status === 'PASSED' &&
+        qc.readbackPassed === true &&
+        qc.sourceMatch === true
+      )
+    }
+    default:
+      return false
+  }
+}
+
+/** Validate a unique ordered raw event pair against the v1 producer registry.
+ * @param events - native Session events
+ * @param id - expected call
+ * @param session - source Session
+ * @param fail - consumer refusal
+ * @returns normalized identity with original receipt fields
+ */
+export function producerReceiptV1(events: readonly unknown[], id: string, session: string, fail: (code: string) => never) {
+  if (!id || id.length > 128 || /[\x00-\x1f]/.test(id)) fail('RECEIPT_ID')
+  let call: string | undefined
+  let seq = -1
+  let result: Record<string, unknown> | undefined
+  for (const raw of events) {
+    const event = object(raw),
+      data = object(event.data),
+      message = object(data.message)
+    if (event.type === 'tool/call' && data.callId === id) {
+      if (call !== undefined || typeof data.name !== 'string' || typeof event.seq !== 'number' || !Number.isSafeInteger(event.seq)) fail('AMBIGUOUS')
+      call = data.name
+      seq = event.seq
+    }
+    if (event.type !== 'tool/result' || message.toolCallId !== id) continue
+    if (
+      !call ||
+      result ||
+      typeof event.seq !== 'number' || !Number.isSafeInteger(event.seq) ||
+      event.seq <= seq ||
+      message.isError !== false ||
+      data.error !== undefined ||
+      !Array.isArray(message.content) ||
+      message.content.length !== 1
+    )
+      fail('RECEIPT')
+    const part = object(message.content[0])
+    if (part.type !== 'text' || typeof part.text !== 'string' || Buffer.byteLength(part.text) > 1048576) fail('RECEIPT')
+    try {
+      result = object(JSON.parse(part.text))
+    } catch {
+      fail('RECEIPT')
+    }
+  }
+  if (
+    !result ||
+    result.tool !== call ||
+    !matchesIdentity(result, session, id) ||
+    result.success !== true ||
+    !approved(result)
+  )
+    fail('PRODUCER')
+  for (const state of [result, object(result.execution)]) {
+    if (
+      state.error !== undefined ||
+      (state.success !== undefined && state.success !== true) ||
+      (state.exitCode !== undefined && state.exitCode !== 0)
+    )
+      fail('EXECUTION')
+    for (const v of [state.state, state.status]) {
+      if (v !== undefined && (typeof v !== 'string' || !/^(completed|succeeded|success)$/i.test(v))) fail('EXECUTION')
+    }
+  }
+  if (
+    result.execution !== undefined &&
+    (result.execution === null || typeof result.execution !== 'object' || Array.isArray(result.execution))
+  )
+    fail('EXECUTION')
+  return { ...result, sessionId: session, callId: id } as Record<string, unknown>
+}
+
+function matchesIdentity(value: Record<string, unknown>, session: string, id: string) {
+  const nested = object(value.context)
+  const identities = [value, nested].filter(row => row.sessionId !== undefined || row.callId !== undefined)
+  if (!identities.length || identities.some(row => row.sessionId !== session || row.callId !== id)) return false
+  const output = object(value.output)
+  return (output.sessionId === undefined || output.sessionId === session) && (output.callId === undefined || output.callId === id)
+}
