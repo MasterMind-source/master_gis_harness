@@ -33,7 +33,7 @@ kind: package-bundle
 
 成功结果包含合同规定的 descriptor 字段、显式可空元数据、文件 SHA-256 和时间戳。只有波段明确声明 NoData 为零时，零才表示 NoData。非有限 NoData 使用字符串 `NaN`、`Infinity` 或 `-Infinity`。边界由仿射变换后的四个外角计算；分辨率为两个像元轴向量的长度。ENVI 波长及单位属于 header 声明。忽略外部 PAM、world、overview、mask 旁车。缺少 CRS 或 transform 时保留 null，并列入 `missing`。
 
-失败使用稳定的设计错误前缀，包括 `PATH`、`SYMLINK`、`OUTSIDE_WORKSPACE`、`INVALID_HEADER`、`SIZE_MISMATCH`、`INPUT_SIZE`、`INVALID_RASTER`、`INVALID_GEOREFERENCE`、`CHANGED`、`CANCELLED`、`TIMEOUT`、`CONTRACT`。失败不发布 descriptor 或 GIS 文件。原生 Tool 调用与结果服务负责 Session 收据。取消和销毁会先等待 Worker 退出，再清理私有目录；无法确认退出时停用实例并保留现场，供宿主检查。
+失败使用稳定的设计错误前缀，包括 `PATH`、`SYMLINK`、`OUTSIDE_WORKSPACE`、`INVALID_HEADER`、`SIZE_MISMATCH`、`INPUT_SIZE`、`INVALID_RASTER`、`INVALID_GEOREFERENCE`、`CHANGED`、`CANCELLED`、`TIMEOUT`、`CONTRACT`。像元超限时，`INPUT_SIZE` 通过 `error.info.metrics` 提供宽、高、包含全部波段的像元总数和上限。失败不发布 descriptor 或 GIS 文件。原生 Tool 调用与结果服务负责 Session 收据。取消和销毁会先等待 Worker 退出，再清理私有目录；无法确认退出时停用实例并保留现场，供宿主检查。
 
 ## 了解实现
 

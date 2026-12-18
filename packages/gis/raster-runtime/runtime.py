@@ -24,6 +24,14 @@ class Refusal(Exception):
         super().__init__(message)
 
 
+def check_cells(width, height, bands, maximum, message):
+    count = width * height * bands
+    if count > maximum:
+        error = Refusal('INPUT_SIZE', message)
+        error.metrics = dict(width=width, height=height, cellCount=count, maxCells=maximum)
+        raise error
+
+
 def require(condition, code, message):
     if not condition:
         raise Refusal(code, message)
@@ -120,7 +128,7 @@ def header_layout(raw, size, limits):
     require(w > 0 and h > 0 and 1 <= bands <= 32, 'INVALID_HEADER', 'Invalid dimensions/band count')
     require(dtype in TYPES and order in (0, 1) and interleave in ('bsq', 'bil', 'bip'), 'UNSUPPORTED_LAYOUT', 'Unsupported ENVI datatype/byte order/interleave')
     require(fields.get('file type', 'ENVI Standard').strip() == 'ENVI Standard', 'UNSUPPORTED_LAYOUT', 'Only ENVI Standard is supported')
-    require(w * h * bands <= limits['maxCells'], 'INPUT_SIZE', 'ENVI cell budget exceeded')
+    check_cells(w, h, bands, limits['maxCells'], 'ENVI cell budget exceeded')
     expected = offset + w * h * bands * TYPES[dtype]
     require(expected <= limits['maxFileBytes'], 'INPUT_SIZE', 'ENVI byte budget exceeded')
     require(size == expected, 'SIZE_MISMATCH', 'ENVI data size differs from declared layout')
@@ -214,7 +222,7 @@ def describe(path, limits, layout, shape, fields):
     try:
         w, h, n = dataset.RasterXSize, dataset.RasterYSize, dataset.RasterCount
         require(w > 0 and h > 0 and 1 <= n <= 32, 'INVALID_RASTER', 'Invalid shape/band count')
-        require(w * h * n <= limits['maxCells'], 'INPUT_SIZE', 'Raster cell budget exceeded')
+        check_cells(w, h, n, limits['maxCells'], 'Raster cell budget exceeded')
         if shape:
             require((w, h, n) == shape[:3], 'INVALID_RASTER', 'GDAL dimensions disagree with ENVI header')
         transform = dataset.GetGeoTransform(can_return_null=True)

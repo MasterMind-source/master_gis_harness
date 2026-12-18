@@ -17,6 +17,8 @@ def main(job_path, runtime):
         result = runtime.inspect(job)
     except runtime.Refusal as error:
         result = {'success': False, 'code': error.code, 'message': str(error)}
+        if hasattr(error, 'metrics'):
+            result['metrics'] = error.metrics
     except OSError as error:
         code = {errno.ENOENT: 'NOT_FOUND', errno.EACCES: 'PERMISSION', errno.EPERM: 'PERMISSION', errno.ELOOP: 'SYMLINK', errno.ENOTDIR: 'NOT_FILE'}.get(error.errno, 'RASTER_READ_FAILED')
         result = {'success': False, 'code': code, 'message': 'Input could not be safely read'}

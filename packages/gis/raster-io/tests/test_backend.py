@@ -209,6 +209,20 @@ def test_public_oracle_and_cli(job):
     assert not list(root.glob('snapshot-*'))
 
 
+@pytest.mark.parametrize('kind', ['tif', 'envi'])
+def test_cell_limit_reports_dimensions_and_band_inclusive_count(job, kind):
+    root = Path(job['root'])
+    if kind == 'envi':
+        envi(root)
+        job['request']['input'] = 'input.dat'
+    else:
+        tif(root)
+    job['limits']['maxCells'] = 23
+    with pytest.raises(runtime.Refusal) as error:
+        runtime.inspect(job)
+    assert error.value.metrics == dict(width=4, height=3, cellCount=24, maxCells=23)
+
+
 def test_network_denial_subprocess():
     runtime_path = Path(runtime.__file__)
     code = "import runpy,socket; r=runpy.run_path(" + repr(str(runtime_path)) + "); r['deny_network'](); socket.socket()"
