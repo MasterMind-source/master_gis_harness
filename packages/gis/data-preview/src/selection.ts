@@ -44,6 +44,7 @@ async function revision(scope: Scope, file: { path: string; sha256: string }) {
       const hash = createHash('sha256')
       let size = 0
       for await (const block of fd.createReadStream({ autoClose: false, end: bytes - 1 })) {
+        if (!Buffer.isBuffer(block)) denied()
         size += block.length
         hash.update(block)
       }
@@ -54,7 +55,11 @@ async function revision(scope: Scope, file: { path: string; sha256: string }) {
     })
 }
 
-/** Derive the preview facts once and return a reader that revalidates the live grant and pinned files on enqueue. */
+/** Derive the preview facts once and return a reader that revalidates the live grant and pinned files on enqueue.
+ * @param scope - Session accessors and authorized workspace roots.
+ * @param input - Untrusted preview selection.
+ * @returns A reader for the verified selection and its current workspace version.
+ */
 export async function selectionReader(scope: Scope, input: unknown): Promise<() => Promise<string>> {
   const intent = schema.parse(input)
   if (!scope.live()) denied()
@@ -103,8 +108,9 @@ export async function selectionReader(scope: Scope, input: unknown): Promise<() 
     if (!viewer.ok || viewer.sha256 !== intent.sha256) denied()
     const raw = /<script id="viewer-data" type="application\/json">([^<]+)<\/script>/u.exec(viewer.html)?.[1]
     if (!raw) denied()
-    const data = JSON.parse(raw)
-    if (data.sessionId !== scope.sessionId || data.objectId !== intent.objectId || typeof data.frame?.id !== 'string') denied()
+    const data = z.object({
+      sessionId: z.literal(scope.sessionId), objectId: z.literal(intent.objectId), frame: z.object({ id: z.string() }),
+    }).parse(JSON.parse(raw))
     return { kind: intent.kind, objectId: data.objectId, pickXyz: intent.pickXyz, crs: data.frame.id, units: 'm' }
   }
   const facts = await describe()

@@ -146,7 +146,12 @@ export class GisDataPreview extends TypertRemoteService {
       (full, sha256) => this.source(workspaceFileScope.sessionId, full, sha256, lifetime),
     ), lane)
   }
-  /** Issue an attachment against the authenticated Session and the current disk revision. */
+  /** Issue an attachment against the authenticated Session and the current disk revision.
+   * @param workspaceFileScope - Authenticated Session and authorized root.
+   * @param intent - Requested preview selection.
+   * @param signal - Cancellation of the issuance request.
+   * @returns A short-lived receipt or a refusal.
+   */
   @Remote
   async mintSelection(workspaceFileScope: WorkspaceFileScope, intent: SelectionIntent, signal: AbortSignal): Promise<SelectionResult> {
     const { sessionId, workspaceRoot } = workspaceFileScope

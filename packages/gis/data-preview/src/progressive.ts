@@ -64,7 +64,11 @@ const replySchema = z.discriminatedUnion('kind', [
     overviews: z.number().int().nonnegative() }),
 ])
 
-/** File identity shared by rendered snapshots and live selection checks. */
+/** File identity shared by rendered snapshots and live selection checks.
+ * @param full - Resolved dataset path.
+ * @param info - Metadata from the open file descriptor.
+ * @returns Digest of the path and file revision.
+ */
 export function datasetRevision(full: string, info: import('node:fs').BigIntStats): string {
   return createHash('sha256').update(JSON.stringify([full, ...[
     info.dev, info.ino, info.size, info.mtimeNs, info.ctimeNs,
