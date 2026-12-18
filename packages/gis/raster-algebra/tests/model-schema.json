@@ -1,7 +1,7 @@
 [
   {
     "name": "raster.algebra",
-    "description": "Calculate a finite pixel expression on already aligned GeoTIFF bands and publish a new image directory with verified counts and hashes. Use per_input_validity to classify missing samples within an optional domain mask. Scientific suitability remains unverified.",
+    "description": "Calculate a finite pixel expression on already aligned GeoTIFF bands and publish a new image directory with verified counts and hashes. Use per_input_validity to classify missing samples within an optional domain mask. Scientific suitability remains unverified. Alternatively supply only composite. Aligned GeoTIFF criteria to .tif. options {weights:[...], costs:[boolean,...]} for min-max normalized weighted MCDA.",
     "parameters": {
       "type": "object",
       "properties": {
@@ -142,18 +142,33 @@
             256,
             512
           ]
+        },
+        "composite": {
+          "type": "object",
+          "description": "Aligned GeoTIFF criteria to .tif. options {weights:[...], costs:[boolean,...]} for min-max normalized weighted MCDA.",
+          "required": [
+            "inputs",
+            "output",
+            "options"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "inputs": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "output": {
+              "type": "string"
+            },
+            "options": {
+              "type": "object",
+              "additionalProperties": true
+            }
+          }
         }
-      },
-      "required": [
-        "inputs",
-        "expression",
-        "output",
-        "outputType",
-        "outputNoData",
-        "maskMode",
-        "explicitMask",
-        "blockSize"
-      ]
+      }
     }
   },
   {

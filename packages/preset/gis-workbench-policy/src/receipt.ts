@@ -36,7 +36,8 @@ function object(value: unknown): Record<string, unknown> {
 function approved(r: Record<string, unknown>): boolean {
   const producer = auditedProducer(r.tool)
   if (!producer) return false
-  if (producer.receiptVersion === 2) return matchesReceiptV2(r)
+  if (r.receiptVersion === 'gis.receipt.v2') return matchesReceiptV2(r)
+  if (r.composite !== undefined || (producer.receiptVersion === 2 && !['algebra', 'map'].includes(producer.profile ?? ''))) return false
   if (r.receiptVersion !== undefined && r.receiptVersion !== 1 && r.receiptVersion !== 'gis.receipt.v1') return false
   if (r.verifiedFacts !== undefined || r.deliveryCard !== undefined) return false
   const { profile, id, version } = producer
@@ -181,6 +182,6 @@ export function producerReceiptV1(
   events: readonly unknown[], id: string, session: string, fail: (code: string) => never,
 ): Record<string, unknown> {
   const value = producerReceipt(events, id, session, fail)
-  if (auditedProducer(value.tool)?.receiptVersion !== 1) fail('PRODUCER')
+  if (value.receiptVersion === 'gis.receipt.v2') fail('PRODUCER')
   return value
 }

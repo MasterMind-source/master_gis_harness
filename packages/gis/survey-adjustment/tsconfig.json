@@ -9,6 +9,7 @@
     "src/backend-profile.json"
   ],
   "references": [
+    { "path": "../plugin-catalog" },
     {
       "path": "../../../vendor/cordis"
     },

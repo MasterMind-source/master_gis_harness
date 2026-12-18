@@ -25,11 +25,13 @@
     "README.md",
     "README.zh.md",
     "README.i18n.yaml",
+    "lib/composite.py",
     "lib/backend.py",
     "lib/backend-profile.json",
     "lib/backend-requirements.txt"
   ],
   "dependencies": {
+    "@deepseek-ai/dsh-gis-plugin-catalog": "workspace:*",
     "@deepseek-ai/dsh-gis-sandbox-runner": "workspace:*",
     "@deepseek-ai/schemastery": "workspace:~",
     "zod": "4.4.3"
@@ -68,7 +70,11 @@
     "domain": "stat",
     "capabilities": [
       {
-        "tool": "spatial.regression.fit"
+        "tool": "spatial.regression.fit",
+        "profile": "residual",
+        "version": "0.1.0",
+        "artifactKind": "json",
+        "composite": "residual"
       },
       {
         "tool": "spatial.regression.prepare_from_samples"
@@ -77,8 +83,10 @@
         "tool": "spatial.regression.validate"
       }
     ],
-    "receiptVersion": 0,
-    "artifactKinds": [],
+    "receiptVersion": 2,
+    "artifactKinds": [
+      "json"
+    ],
     "runtimeLayer": "local",
     "permissions": {}
   }

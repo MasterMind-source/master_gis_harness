@@ -1,4 +1,5 @@
 /** Native D8 watershed extraction tool. @module */
+import { withComposite } from '@deepseek-ai/dsh-gis-plugin-catalog/contracts'
 import { emitReceiptV2, receiptV2Fields } from '@deepseek-ai/dsh-gis-plugin-catalog/contracts'
 import type { Context } from '@deepseek-ai/cordis'
 
@@ -45,7 +46,7 @@ export const Config: z<Config> = z.object({
 export function apply(ctx: Context, config: Config): void {
   const runner = new WatershedRunner(ctx, config, fileURLToPath(new URL('./backend.py', import.meta.url)))
   ctx.effect(() => {
-    const stop = ctx.tools.register(defineTool({
+    const stop = ctx.tools.register(withComposite(ctx, defineTool({
       name: watershedTool,
       description: 'Extract an upstream D8 watershed from a verified hydro-flow bundle, snap the outlet within a bounded distance, and publish a GeoPackage with basin, outlet and network layers.',
       parameters,
@@ -65,7 +66,8 @@ export function apply(ctx: Context, config: Config): void {
           sessionId: session.id, callId: exec.callId,
         }))
       },
-    }))
+    }), import.meta.url,
+    'One metre DEM to .tif D8 direction, accumulation, basin and connected static depth. options {row,column,waterLevelM}, zero-based outlet.', config))
     return async () => { stop(); await runner.dispose() }
   })
 }

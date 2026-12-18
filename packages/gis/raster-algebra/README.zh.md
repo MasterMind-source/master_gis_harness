@@ -9,7 +9,7 @@ kind: package-bundle
 
 ## 概述
 
-在已对齐的 GeoTIFF 波段上计算像元表达式并分类。每次调用发布一个新目录，包含 `image.tif` 和核验过的 `manifest.json`。调用方提供网格、缺测值、计算范围和科学判据。
+在已对齐的 GeoTIFF 波段上计算像元表达式并分类。每次表达式计算或分类发布一个新目录，包含 `image.tif` 和核验过的 `manifest.json`。调用方提供网格、缺测值、计算范围和科学判据。
 
 ## 目录
 
@@ -21,6 +21,8 @@ kind: package-bundle
 
 <a id="use-this-package"></a>
 ## 使用本包
+
+多准则适宜性评价向 `raster.algebra` 只传 `composite`。在 `inputs` 中提供对齐的单波段米制 GeoTIFF，在 `output` 中指定新 `.tif`，在 `options` 中按输入顺序提供正权重 `weights` 和布尔数组 `costs`。至少两项非常量指标。执行器在共同有效像元上做极差归一化，对成本指标反向计分，再按权重和求加权均值。卡片显示得分范围与均值。
 
 [配置补丁](cordis.patch.yml)默认禁用。启用时需要原生工具、本地子进程和共享栅格运行时。配置解释器绝对路径 `python`、规范化的 `trustedRoots` 以及 `maxFileBytes`、`maxCells`、`memoryBytes`、`maxTempBytes`、`timeoutMs`。GDAL 冷启动至少需要 1 GiB 虚拟地址空间。每个源文件的全部波段都计入该文件的像元限制，选中波段和掩膜的合计像元数也须满足限制。临时空间按每次引用各预留一份快照，重复路径分别计入。
 

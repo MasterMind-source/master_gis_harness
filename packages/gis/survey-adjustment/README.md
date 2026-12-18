@@ -21,6 +21,8 @@ Adjust an authorized one-dimensional leveling network with GNU Gama.
 
 ## Usage
 
+For a closed traverse, pass only `composite` with one approved JSON path in `inputs` and a new `runs/*.json` in `output`. Each ordered entry in `legs` gives `eastM`, `northM`, `riseM` and `interiorDeg`. Set `linearToleranceM`, `angularToleranceArcsec` and `elevationToleranceM` in `options`. The card compares absolute misclosures with inclusive tolerances before any adjustment.
+
 The following reference includes deployment and verification details.
 
 `gis-survey-adjustment@0.1.0` registers `survey.adjust_network` for a one-dimensional, redundant leveling network with one hard fixed height. GIS plugin package, tool and service dependencies are zero.

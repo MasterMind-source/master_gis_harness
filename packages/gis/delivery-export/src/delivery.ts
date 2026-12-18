@@ -211,6 +211,7 @@ export async function deliver(ctx: Context, config: Config, job: Job) {
       job.tick()
       publication.started = true
       return {
+        inputs: entries.map(({ path, sha256, sizeBytes }) => ({ path, sha256, sizeBytes })),
         output: { path: output, sha256: result.sha256, sizeBytes: size, mediaType: 'application/zip' },
         version,
         manifestSha256: createHash('sha256').update(manifest).digest('hex'),

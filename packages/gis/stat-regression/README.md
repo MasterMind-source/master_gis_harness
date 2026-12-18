@@ -20,6 +20,8 @@ Fit a cross-sectional ordinary least squares model with an intercept and HC3 cov
 
 ## Deployment and contract
 
+For residual diagnostics pass only `composite` with one `assets/` JSON path in `inputs`, its `options.sha256` and a new `runs/*.json` in `output`. Supply a predictor matrix `x`, responses `y` and distinct planar `coordinates` in row order. The card gives R², RMSE, directed nearest-neighbour Moran’s I (first row wins ties), studentized Breusch–Pagan LM and HC3 standard errors with intercept first, rounded to 12 decimal places. Undefined diagnostics fail the call.
+
 Enable the disabled bundle entry on Linux x86-64 with Bubblewrap and a local subprocess provider. Set `workspaceRoot` to the canonical writable Session directory with `assets/` and `runs/`. The Session cwd and sandbox workspace must both equal this directory. Set `timeoutMs` to an integer from 500 through 15000 (default 8000).
 
 Set `runtimeRoot` to a separate canonical directory outside the workspace. Install the CPython 3.14.5 wheels in `lib/backend-requirements.txt` there with pip using `--require-hashes --only-binary=:all: --target /absolute/runtime`. Startup verifies distribution versions including statsmodels 0.14.5 and NumPy 2.3.5, both OpenBLAS hashes and an HC3 control. The worker searches this read-only mount before system packages. In `L1_OCI`, the worker loads and verifies dependencies in `/opt/venvs/stat-regression` inside `gis-oci-cpu:v7`.

@@ -21,6 +21,8 @@ kind: package-reference
 <a id="usage"></a>
 ## 用法
 
+v1 读取器继续接受原制图和栅格代数结果。复合调用必须具备匹配的 v2 卡片。
+
 预设在调用前检查工作区根目录与只读工具权限。只有开发配置可以用 `authoring` 启用源码试运行。
 
 <a id="dev-note"></a>

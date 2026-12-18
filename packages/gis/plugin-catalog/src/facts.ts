@@ -2,6 +2,7 @@
 import { createHash } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import { z } from 'zod'
+import { measurements } from './measurements.ts'
 import { auditedProducer } from './capabilities.ts'
 
 const text = { type: 'string', required: true } as const
@@ -18,7 +19,7 @@ export const receiptV2Fields = {
 } as const
 
 /** A named, reproducible measurement from a verified publication. */
-export interface VerifiedFact {
+export type VerifiedFact = {
   name: string
   value: number | boolean
   unit: string
@@ -77,8 +78,7 @@ function compute(raw: unknown) {
   if (!parsed.success) return
   const identity = parsed.data
   const producer = auditedProducer(identity.tool)
-  if (producer?.receiptVersion !== 2 || producer.id !== identity.plugin || producer.version !== identity.pluginVersion ||
-    identity.output.mediaType !== (producer.artifactKind === 'tiff' ? 'image/tiff' : 'application/json')) return
+  if (producer?.receiptVersion !== 2 || producer.id !== identity.plugin || producer.version !== identity.pluginVersion) return
   // Zod projects a fixed key order for every hashed object, including bundle members.
   function facts(readback: object, measurements: [string, number | boolean, string, string, string][]) {
     const readbackHash = createHash('sha256').update(JSON.stringify([identity, readback])).digest('hex')
@@ -86,6 +86,31 @@ function compute(raw: unknown) {
       name, value, unit, definition, formulaVersion: '1', sourceField, readbackHash,
     }))
   }
+  const record = raw as Record<string, unknown>
+  if (record.composite !== undefined || producer.profile === 'archive') {
+    const operation = producer.profile === 'archive' ? 'archive' : producer.composite
+    if (!operation || record.composite !== operation) return
+    const types = {
+      ingest: { gpkg: 'application/geopackage+sqlite3', geojson: 'application/geo+json' },
+      atlas: { html: 'text/html' }, mcda: { tif: 'image/tiff' }, inundation: { tif: 'image/tiff' },
+      transition: { tif: 'image/tiff' }, residual: { json: 'application/json' }, closure: { json: 'application/json' },
+      archive: { zip: 'application/zip' },
+    }
+    if (!Object.entries(types[operation]).some(([ext, mime]) =>
+      identity.output.path.endsWith('.' + ext) && identity.output.mediaType === mime)) return
+    const inputs = z.array(artifact).min(1).max(32).safeParse(record.inputs)
+    const checked = measurements(operation, record.readback)
+    if (!inputs.success || !checked) return
+    const n = inputs.data.length
+    if ((operation === 'atlas' && n !== 2) || (operation === 'transition' && n !== 4)
+      || (['closure', 'residual', 'ingest', 'inundation'].includes(operation) && n !== 1)
+      || ('criteria' in checked.data && checked.data.criteria !== n)
+      || ('crsEpsg' in checked.data && checked.data.crsEpsg !== 4326)) return
+    if ('archiveBytes' in checked.data && (checked.data.archiveBytes !== identity.output.sizeBytes
+      || checked.data.sourceBytes !== inputs.data.reduce((sum, item) => sum + item.sizeBytes, 0))) return
+    return facts({ operation, inputs: inputs.data, readback: checked.data }, checked.values)
+  }
+  if (identity.output.mediaType !== (producer.artifactKind === 'tiff' ? 'image/tiff' : 'application/json')) return
   switch (producer.profile) {
     case 'extent': {
       const result = extent.safeParse(raw)

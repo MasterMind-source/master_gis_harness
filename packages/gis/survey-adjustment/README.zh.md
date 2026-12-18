@@ -22,6 +22,8 @@ kind: package-bundle
 <a id="usage"></a>
 ## 用法
 
+闭合导线诊断只传 `composite`。在 `inputs` 中提供单个获批 JSON，在 `output` 中指定新 `runs/*.json`。按顺序为 `legs` 中各段提供 `eastM`、`northM`、`riseM` 和 `interiorDeg`。在 `options` 中填写 `linearToleranceM`、`angularToleranceArcsec` 和 `elevationToleranceM`。卡片按平差前闭合差绝对值判定，等于限差视为通过。
+
 以下保留英文技术说明中的参数、示例和核验条件，便于与原始实现逐项核对。
 
 `gis-survey-adjustment@0.1.0` registers `survey.adjust_network` for a one-dimensional, redundant leveling network with one hard fixed height. GIS plugin package, tool and service dependencies are zero.

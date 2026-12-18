@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { once } from 'node:events'
-import { mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, closeSync, openSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join, win32 } from 'node:path'
@@ -35,6 +35,9 @@ test('portable IDs, independent homes, selected config replacement and deletion'
     const state = await app.dispatch({ action: 'list' })
     assert.deepEqual(state.instances.map(row => row.mode), ['native', 'oci'])
     assert.equal(state.instances[1].authorizeGeoaiDev, undefined)
+    assert.deepEqual(state.usage, await app.dispatch({ action: 'usage' }))
+    assert.equal(state.usage.totalTokens, 0)
+    await assert.rejects(app.messages('one', 'r', '{}', AbortSignal.timeout(1000)), /NOT_RUNNING/)
     assert.equal(state.selected, 'two')
     await assert.rejects(app.dispatch({ action: 'delete' }))
     await app.dispatch({ action: 'delete', id: 'two' })
@@ -61,6 +64,19 @@ test('stdio JSON IPC handles malformed records and persists selection across CLI
   assert.deepEqual(readdirSync(join(dir, 'host')), ['usage.sqlite'])
 })
 
+test('a file cannot receive a private IPC response', t => {
+  const dir = temp(t)
+  const file = join(dir, 'capture')
+  const fd = openSync(file, 'wx')
+  try {
+    const proc = spawnSync(process.execPath, [join(import.meta.dirname, '../src/cli.ts'), dir, 'serve'],
+      { input: '{"action":"list"}\n', stdio: ['pipe', fd, 'pipe'], encoding: 'utf8', timeout: 5000 })
+    assert.equal(proc.status, 1)
+    assert.equal(JSON.parse(proc.stderr).error, 'PRIVATE_PIPES_REQUIRED')
+  } finally { closeSync(fd) }
+  assert.equal(readFileSync(file).length, 0)
+})
+
 function probes(os, answers = {}) {
   const calls = []
   return {
@@ -78,27 +94,55 @@ function probes(os, answers = {}) {
 }
 
 test('Windows OCI lists missing engine and WSL2 remediation, with a working VM alternative', () => {
-  const host = probes('win32', { docker: null, podman: null, 'wsl.exe': 'Ubuntu Stopped 1', 'powershell.exe': null })
+  const host = probes('win32', { docker: null, podman: null, 'wsl.exe': 'Ubuntu Stopped 1', 'powershell.exe': null,
+    'cmdkey.exe': 'Currently stored credentials for gis-launcher-core/deepseek:\n* NONE *' })
   const result = doctor('oci', 'D:\\GIS', 1000, host)
   assert.equal(result.ready, false)
-  for (const text of ['Docker Desktop', 'Podman', 'wsl --install', 'DPAPI']) {
+  for (const text of ['Docker Desktop', 'Podman', 'wsl --install', 'DPAPI', 'Credential Manager']) {
     assert.ok(result.checks.some(row => !row.ok && row.action.includes(text)))
   }
   assert.ok(!host.calls.includes('osgeo.gdal'))
   const healthy = doctor('oci', 'D:\\GIS', 1, probes('win32', { 'wsl.exe': 'Ubuntu Running 2', docker: null }))
   assert.equal(healthy.wsl2, true)
   assert.ok(healthy.ready)
+  const generic = probes('win32', { 'powershell.exe': null, 'cmdkey.exe': 'LegacyGeneric:target=gis-launcher-core/deepseek' })
+  assert.ok(doctor('oci', 'D:\\GIS', 1, generic).ready)
   assert.equal(doctor('native', 'D:\\GIS', 1, probes('win32')).ready, false)
 })
 
 test('macOS checks Apple Keychain and rejects a stopped Linux VM', () => {
   const ok = probes('darwin')
-  assert.ok(doctor('oci', '/', 20, ok).ready)
+  const volume = '/Users/test/Library/Application Support/地理 项目'
+  ok.free = path => {
+    assert.equal(path, volume)
+    return 2048
+  }
+  const probe = ok.run
+  ok.run = (command, ...args) => {
+    if (command === 'security') assert.deepEqual(args, ['default-keychain'])
+    return probe(command, ...args)
+  }
+  assert.ok(doctor('oci', volume, 20, ok).ready)
   assert.ok(ok.calls.includes('security') && !ok.calls.includes('wsl.exe'))
   const bad = doctor('oci', '/', 20, probes('darwin', { security: null, docker: 'windows', podman: null }))
   assert.deepEqual(bad.checks.filter(row => !row.ok).map(row => row.name), ['keyring', 'vm'])
-  assert.equal(doctor('native', '/', 20, ok).ready, false)
+  assert.equal(doctor('native', volume, 20, ok).ready, false)
 })
+
+test('macOS credential lookup uses the GIS service and account with a space-containing Keychain helper path',
+  { skip: process.platform === 'win32' }, t => {
+    const root = temp(t)
+    const helper = join(root, 'security')
+    writeFileSync(helper, '#!/bin/sh\n[ "$*" = "find-generic-password -s gis-launcher-core -a deepseek -w" ] || exit 1\necho fixture\n')
+    chmodSync(helper, 0o700)
+    const child = spawnSync(process.execPath, ['--input-type=module', '-e', `
+      import { credentials } from '${new URL('../src/credentials.ts', import.meta.url).href}'
+      Object.defineProperty(process, 'platform', {value:'darwin'})
+      if (await credentials(false)('flash') !== 'fixture') process.exit(1)
+    `], { env: { PATH: root }, timeout: 10000 })
+    assert.equal(child.status, 0)
+    assert.equal(child.stdout.length, 0)
+  })
 
 test('Linux native probes Python, GDAL, bwrap, keyring, version and disk independently of OCI', () => {
   assert.ok(doctor('native', '/', 10, probes('linux', { docker: null, podman: null })).ready)

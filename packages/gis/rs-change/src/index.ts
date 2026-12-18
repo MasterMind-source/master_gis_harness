@@ -1,4 +1,5 @@
 /** Measure signed NDVI differences for an authorized two-date pair. */
+import { withComposite } from '@deepseek-ai/dsh-gis-plugin-catalog/contracts'
 import { SandboxError, pinnedPath, runStaged, publishArtifacts } from '@deepseek-ai/dsh-gis-sandbox-runner'
 import type { Context } from '@deepseek-ai/cordis'
 import schema from '@deepseek-ai/schemastery'
@@ -364,7 +365,7 @@ export async function apply(ctx: Context, config: Config) {
   if (!verified.success) return fail('INVALID_REQUEST')
   const runner = new Runner(ctx, verified.data)
   const backend = await runner.preflight()
-  const registration = defineTool({
+  const registration = withComposite(ctx, defineTool({
     name: tool,
     description: 'Subtract before from after for an approved pair of same-grid NDVI rasters. Applies the declared mask and two signed thresholds.',
     parameters: {
@@ -381,6 +382,18 @@ export async function apply(ctx: Context, config: Config) {
       const request = requestSpec.safeParse(args)
       if (!request.success) return fail('INVALID_REQUEST')
       return runner.execute(request.data, exec, backend)
+    },
+  }), import.meta.url,
+  'Approved red/NIR two-band GeoTIFF pair, before-grid inclusion mask and pinned band declaration to .tif. options {threshold} for low/high NDVI transitions.', {
+    workspaceRoot: config.workspaceRoot, maxFileBytes: limits.maxRasterBytes, maxCells: limits.maxPixels,
+    maxOutputBytes: limits.maxRasterOutputBytes, timeoutMs: limits.timeoutMs,
+    outputRoot: 'runs',
+    authorize: (exec, inputs) => {
+      const pair = verified.data.pairs.find(p => p.before.path === inputs[0] && p.after.path === inputs[1]
+        && p.mask.path === inputs[2] && p.declaration.path === inputs[3])
+      if (pair && exec.agent && ctx.sessions.get(exec.agent.id) === exec.agent.session) {
+        return [pair.before.sha256, pair.after.sha256, pair.mask.sha256, pair.declaration.sha256]
+      }
     },
   })
   ctx.effect(() => {

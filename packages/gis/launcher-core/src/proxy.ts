@@ -7,11 +7,11 @@ import { Ledger, type Rate } from './ledger.ts'
 import { relay } from './messages.ts'
 import { upstream } from './transport.ts'
 
-type Session = { instance: string; digest: Buffer; lifetime: AbortController; calls: Set<Promise<void>> }
+type Session = { deadline?: number; instance: string; digest: Buffer; lifetime: AbortController; calls: Set<Promise<void>> }
 type Options = {
   rates: Record<string, Rate>
   concurrency: number
-  credential: () => Promise<string | undefined>
+  credential: (model: string) => Promise<string | undefined>
   transport?: typeof upstream
 }
 
@@ -44,11 +44,11 @@ async function parse(req: IncomingMessage, rates: Options['rates']) {
 /** Start on an OS-assigned local port. Revoke per-session credentials before disposing the ledger.
  * @param ledger - Exclusive host writer shared by all sessions.
  * @param options - Trusted operator policy. Transport injection is for isolated host tests only.
- * @returns Session issuer and async shutdown handle.
+ * @returns Issuer and shutdown handle. A positive lifetime in milliseconds selects a single-use grant instead of a DSH session.
  */
 export async function listen(ledger: Ledger, options: Options): Promise<{
   url: string
-  issue: (instance: string) => { token: string; revoke: () => Promise<void> }
+  issue: (instance: string, onceForMs?: number) => { token: string; revoke: () => Promise<void> }
   close: () => Promise<void>
 }> {
   const sessions = new Set<Session>()
@@ -63,7 +63,7 @@ export async function listen(ledger: Ledger, options: Options): Promise<{
     const signal = AbortSignal.any([session.lifetime.signal, abort.signal, AbortSignal.timeout(600_000)])
     let secret: string | undefined
     try {
-      secret = await options.credential()
+      secret = await options.credential(model)
     } catch {
       throw new Refusal('CREDENTIAL_UNAVAILABLE', 503)
     }
@@ -100,7 +100,8 @@ export async function listen(ledger: Ledger, options: Options): Promise<{
     }
     const auth = digest(req.headers.authorization ?? '')
     const session = [...sessions].find(item => timingSafeEqual(item.digest, auth))
-    if (!session || req.headersDistinct.authorization?.length !== 1) {
+    if (!session || req.headersDistinct.authorization?.length !== 1
+      || (session.deadline !== undefined && performance.now() >= session.deadline)) {
       refuse(new Refusal('UNAUTHORIZED', 401))
       return
     }
@@ -108,6 +109,8 @@ export async function listen(ledger: Ledger, options: Options): Promise<{
       refuse(new Refusal('CONCURRENCY', 429))
       return
     }
+    // Consume the grant before any asynchronous parsing. Keep it revocable during transport.
+    if (session.deadline !== undefined) session.deadline = 0
     active++
     const cancel = () => { if (!req.complete) req.destroy() }
     session.lifetime.signal.addEventListener('abort', cancel, { once: true })
@@ -115,6 +118,7 @@ export async function listen(ledger: Ledger, options: Options): Promise<{
       session.lifetime.signal.removeEventListener('abort', cancel)
       active--
       session.calls.delete(task)
+      if (session.deadline === 0) sessions.delete(session)
     })
     session.calls.add(task)
   })
@@ -130,10 +134,11 @@ export async function listen(ledger: Ledger, options: Options): Promise<{
   }
   return {
     url: `http://127.0.0.1:${address.port}`,
-    issue(instance: string) {
+    issue(instance: string, onceForMs?: number) {
       if (!server.listening) throw new Refusal('PROXY_CLOSED')
       const token = randomBytes(32).toString('base64url')
       const session: Session = { instance, digest: digest('Bearer ' + token), lifetime: new AbortController(), calls: new Set() }
+      if (onceForMs !== undefined) session.deadline = performance.now() + units(onceForMs, 1)
       sessions.add(session)
       return { token, revoke: () => revoke(session) }
     },

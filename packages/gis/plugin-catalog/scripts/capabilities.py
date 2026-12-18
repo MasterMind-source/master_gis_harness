@@ -3,9 +3,19 @@
 PROFILES = {
     'native': {'gpkg', None}, 'schema': {'gpkg', None}, 'versioned': {'gpkg', 'json'},
     'topology': {None}, 'algebra': {'tiff'}, 'style': {'json'}, 'map': {'png'}, 'layout': {'png'},
+    'ingest': {'gpkg'}, 'transition': {'tiff'}, 'residual': {'json'}, 'closure': {'json'}, 'archive': {'zip'},
     'extent': {'tiff'}, 'flow': {'manifest'}, 'basin': {'manifest'},
 }
-V2 = {'extent', 'flow', 'basin'}
+V2 = {'extent', 'flow', 'basin', 'ingest', 'transition', 'residual', 'closure', 'archive'}
+COMPOSITES = {
+    'gis_io_convert.batch': ('ingest', {'gpkg', 'geojson'}),
+    'map.produce': ('atlas', {'html'}),
+    'raster.algebra': ('mcda', {'tiff'}),
+    'hydro.watershed': ('inundation', {'tiff'}),
+    'raster.change_detect': ('transition', {'tiff'}),
+    'spatial.regression.fit': ('residual', {'json'}),
+    'survey.adjust_network': ('closure', {'json'}),
+}
 
 
 def audit(package, tools, rows):
@@ -28,7 +38,7 @@ def audit(package, tools, rows):
     kinds, versions = set(), set()
     for cap in caps:
         tool = cap['tool']
-        if tool in rows or set(cap) - {'tool', 'profile', 'version', 'artifactKind', 'batch'}:
+        if tool in rows or set(cap) - {'tool', 'profile', 'version', 'artifactKind', 'batch', 'composite'}:
             raise ValueError(f'duplicate or invalid tool: {tool}')
         profile, kind = cap.get('profile'), cap.get('artifactKind')
         grants = sorted(name for name, names in permissions.items() if tool in names)
@@ -42,19 +52,23 @@ def audit(package, tools, rows):
                 or not all(isinstance(key, str) and key for key in batch['requiredFields'])
             ):
                 raise ValueError(f'invalid batch policy: {tool}')
+        operation, extra = COMPOSITES.get(tool, (None, set()))
+        if cap.get('composite') != operation or (operation and not profile):
+            raise ValueError(f'invalid composite: {tool}')
+        kinds.update(extra)
+        version = 0
         if profile is not None:
             if kind not in PROFILES.get(profile, set()) or cap.get('version') != package['version']:
                 raise ValueError(f'unreviewed receipt format or version: {tool}')
-            versions.add(2 if profile in V2 else 1)
+            version = 2 if profile in V2 or operation else 1
+            versions.add(version)
         elif set(cap) & {'profile', 'artifactKind', 'version'}:
             raise ValueError(f'missing receipt profile: {tool}')
         if ('delivery' in grants and kind not in ('png', 'gpkg')) or ('preview' in grants and not kind):
             raise ValueError(f'unsupported artifact grant: {tool}')
         if kind:
             kinds.add(kind)
-        rows[tool] = dict(id=owner, receiptVersion=data['receiptVersion'] if profile else 0,
+        rows[tool] = dict(id=owner, receiptVersion=version,
                           permissions=grants, **{k: v for k, v in cap.items() if k != 'tool'})
-    if sorted(kinds) != data['artifactKinds'] or type(data['receiptVersion']) is not int or (
-        versions or {0}
-    ) != {data['receiptVersion']}:
+    if sorted(kinds) != data['artifactKinds'] or type(data['receiptVersion']) is not int or max(versions, default=0) != data['receiptVersion']:
         raise ValueError(f'inconsistent GIS receipt metadata: {owner}')

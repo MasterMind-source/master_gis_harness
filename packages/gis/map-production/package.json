@@ -22,6 +22,7 @@
     "@deepseek-ai/dsh-sandbox-policy": "workspace:*"
   },
   "dependencies": {
+    "@deepseek-ai/dsh-gis-plugin-catalog": "workspace:*",
     "@deepseek-ai/dsh-gis-sandbox-runner": "workspace:*",
     "@deepseek-ai/schemastery": "workspace:~"
   },
@@ -54,11 +55,13 @@
         "tool": "map.produce",
         "profile": "map",
         "version": "1.0.0",
-        "artifactKind": "png"
+        "artifactKind": "png",
+        "composite": "atlas"
       }
     ],
-    "receiptVersion": 1,
+    "receiptVersion": 2,
     "artifactKinds": [
+      "html",
       "png"
     ],
     "runtimeLayer": "local",

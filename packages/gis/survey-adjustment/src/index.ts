@@ -1,4 +1,5 @@
 /** Register the fixed-datum leveling adapter in a local DSH Session. */
+import { withComposite } from '@deepseek-ai/dsh-gis-plugin-catalog/contracts'
 import { SandboxError, pinnedPath, usesOci, runStaged, publishArtifacts } from '@deepseek-ai/dsh-gis-sandbox-runner'
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-sandbox-policy'
@@ -61,7 +62,7 @@ function fail(code: ErrorCode): never { throw new AdjustmentError(code) }
 const absolutePath = z.string().refine(path => isAbsolute(path) && path === resolve(path) && path !== '/')
 const metadata = z.string().trim().min(1).max(240)
 const approval = z.strictObject({
-  path: z.string().regex(sourcePattern),
+  path: z.string().refine(path => sourcePattern.test(path.replace(/\.json$/, '.gkf'))),
   sha256: z.string().regex(hashPattern),
   source: metadata,
   sourceVersion: metadata,
@@ -321,7 +322,7 @@ export async function apply(ctx: Context, config: Config) {
   if (!verified.success) return fail('INVALID_REQUEST')
   const runner = new Runner(ctx, verified.data)
   await runner.preflight()
-  const registration = defineTool({
+  const registration = withComposite(ctx, defineTool({
     name: tool,
     description: 'Adjust one authorized fixed-datum leveling network with GNU Gama. Returns counts, residual statistics and receipts, with detailed heights and covariance in the adjustment file.',
     parameters: {
@@ -334,6 +335,15 @@ export async function apply(ctx: Context, config: Config) {
       const request = requestSpec.safeParse(args)
       if (!request.success) return fail('INVALID_REQUEST')
       return runner.execute(request.data, exec)
+    },
+  }), import.meta.url,
+  'One approved .json closed traverse with legs {eastM,northM,interiorDeg,riseM} to .json closure diagnostics. options {linearToleranceM,angularToleranceArcsec,elevationToleranceM}.', {
+    workspaceRoot: config.workspaceRoot, maxFileBytes: limits.maxInputBytes,
+    maxOutputBytes: limits.maxResultBytes, timeoutMs: limits.timeoutMs,
+    outputRoot: 'runs',
+    authorize: (exec, inputs) => {
+      const approved = verified.data.inputs.find(a => a.path === inputs[0] && a.path.endsWith('.json'))
+      if (approved && exec.agent && ctx.sessions.get(exec.agent.id) === exec.agent.session) return [approved.sha256]
     },
   })
   ctx.effect(() => {

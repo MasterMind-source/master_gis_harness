@@ -32,7 +32,7 @@ node src/cli.ts "$root" list
 
 向 `gis-doctor` 传入 `{"mode":"oci"}` 或 `{"mode":"native"}`。原生模式通过内存栅格检查 GDAL Python 绑定。Windows 和 macOS 使用 OCI。将 `engine` 设为 `docker` 或 `podman`。`update` 整体替换配置。`delete` 必须指定 ID，会删除已停止实例及其数据和日志。
 
-通过私有标准输入输出管道运行 `serve`，每行发送一个 JSON 对象，如 `{"action":"start","id":"map"}`。响应包含 `result` 或 `error`。仅在内存保留返回的 Web 地址和令牌。用 `verify` 预览覆盖配置，`usage` 查看费用，`stop` 撤销单个会话。输入结束或 `shutdown` 会停止全部宿主。前台 CLI 的 `start` 独占根目录直到收到中断信号。只有管道能收到 Web 令牌。
+通过私有标准输入输出管道运行 `serve`，每行发送一个 JSON 对象，如 `{"action":"start","id":"map"}`。响应包含 `result` 或 `error`。仅在内存保留返回的 Web 地址和令牌。用 `verify` 预览覆盖配置，`usage` 查看费用，`stop` 撤销单个会话。输入结束或 `shutdown` 会停止全部宿主。前台 CLI 的 `start` 独占根目录直到收到中断信号。只有管道能收到 Web 令牌。`usage` 与 `list.usage` 均返回账本中的共享汇总 `promptTokens`、`completionTokens` 和 `totalTokens`。待结算请求在提供方上报用量前不计入 Token 总数。
 
 <a id="host-policy"></a>
 ## 宿主策略
@@ -41,12 +41,12 @@ node src/cli.ts "$root" list
 
 按模型配置 `rates`，正整数 `context` 表示提供商的输入输出令牌总上限，`input` 和 `output` 表示每个令牌的费用，单位为所选货币的十亿分之一。缓存令牌按输入费率估算。`budgetCap` 使用相同整数货币单位，省略时只记账、不限额。账本按较高费率预留整个上下文的费用，请保守设置上限。`concurrency` 默认为四，`minBytes` 默认为 1 GiB。
 
-libsecret 或 macOS 钥匙串使用服务 `gis-launcher-core` 和账号 `deepseek`。Windows 从 `%LOCALAPPDATA%\gis-launcher-core\deepseek.xml` 读取当前用户 DPAPI 保护的 PowerShell PSCredential。Linux 用 `--authorize-memory` 显式授权本进程从 `/home/master/data/api/ds.env` 读取 `DEEPSEEK_API_KEY`。禁止将启动器根目录或其 `host` 目录挂载到计算容器。
+libsecret 或 macOS 钥匙串使用服务 `gis-launcher-core` 和账号 `deepseek`。Windows 从 `%LOCALAPPDATA%\gis-launcher-core\deepseek.xml` 读取当前用户 DPAPI 保护的 PowerShell PSCredential。文件不存在时，启动器通过 Python 读取 Windows 凭据管理器的普通凭据 `gis-launcher-core/deepseek`。请使用交互式登录。读取失败时代理拒绝转发。Linux 用 `--authorize-memory` 显式授权本进程从 `/home/master/data/api/ds.env` 读取 `DEEPSEEK_API_KEY`。使用共享配置的 `API_KEY` 时，`API_MODEL` 须与请求模型一致，`API_BASE_URL` 规范化后须为 `https://api.deepseek.com/`。禁止将启动器根目录或其 `host` 目录挂载到计算容器。
 
 <a id="dev-note"></a>
 ## 开发备注
 
-在本包目录运行 `node --test --test-concurrency=1 tests/*.test.mjs`。运行[离线集成测试](tests/w2.integration.mjs)时，将 `GIS_TEST_CHECKOUT` 指向已构建的仓库，将 `GIS_TEST_PACKS` 指向签名的 W2 测试目录。
+在本包目录运行 `node --test --test-concurrency=1 tests/*.test.mjs`。运行[离线集成测试](tests/w2.integration.mjs)时，将 `GIS_TEST_CHECKOUT` 指向已构建的仓库，将 `GIS_TEST_PACKS` 指向签名的 W2 测试目录。在 Windows 交互式桌面运行 `node --test tests/windows-credential.mjs`，核验临时普通凭据的读取和删除。
 
 <a id="model-experience"></a>
 ## 模型体验
@@ -55,7 +55,7 @@ libsecret 或 macOS 钥匙串使用服务 `gis-launcher-core` 和账号 `deepsee
 
 #### 模型可见内容
 
-所选 GIS 覆盖配置决定工具和上下文。代理接收带单个请求 ID 和会话 Bearer 令牌的 DSH `/v1/messages` 请求。
+所选 GIS 覆盖配置决定工具和上下文。代理接收带单个请求 ID 和会话 Bearer 令牌的 DSH `/v1/messages` 请求。宿主可为单次请求签发以毫秒计时的一次性令牌。代理在准入时即消耗令牌，包括格式错误的请求。
 
 #### 令牌影响
 

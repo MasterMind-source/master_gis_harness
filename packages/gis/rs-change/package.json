@@ -23,10 +23,12 @@
     "lib/types/**/*.js",
     "cordis.patch.yml",
     "README.md",
+    "lib/composite.py",
     "lib/backend.py",
     "lib/backend-profile.json"
   ],
   "dependencies": {
+    "@deepseek-ai/dsh-gis-plugin-catalog": "workspace:*",
     "@deepseek-ai/dsh-gis-sandbox-runner": "workspace:*",
     "@deepseek-ai/schemastery": "workspace:~",
     "zod": "4.4.3"
@@ -65,11 +67,17 @@
     "domain": "remote-sensing",
     "capabilities": [
       {
-        "tool": "raster.change_detect"
+        "tool": "raster.change_detect",
+        "profile": "transition",
+        "version": "0.1.0",
+        "artifactKind": "tiff",
+        "composite": "transition"
       }
     ],
-    "receiptVersion": 0,
-    "artifactKinds": [],
+    "receiptVersion": 2,
+    "artifactKinds": [
+      "tiff"
+    ],
     "runtimeLayer": "local",
     "permissions": {}
   }

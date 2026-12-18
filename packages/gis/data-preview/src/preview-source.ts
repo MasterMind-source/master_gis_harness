@@ -33,10 +33,12 @@ export function recordedArtifacts(events: readonly unknown[], sessionId: string)
   for (const [callId, pair] of pairs) {
     try {
       const receipt = producerReceipt(pair, callId, sessionId, (code) => { throw new InvalidReceipt(code) })
-      if (!auditedProducer(receipt.tool)?.permissions.includes('preview')) continue
+      const producer = auditedProducer(receipt.tool)
+      if (!producer?.permissions.includes('preview')) continue
       const parsed = outputRecord.safeParse(receipt)
       if (!parsed.success) continue
       const { tool, output, qc } = parsed.data
+      if (receipt.composite && !/\.(gpkg|tif)$/i.test(output.path)) continue
       const summary = qc ? JSON.stringify(qc) : null
       artifacts.push({ sessionId, callId, tool, path: output.path, recordedHash: output.sha256, trusted: true,
         qc: summary && summary.length <= 8192 ? summary : null })

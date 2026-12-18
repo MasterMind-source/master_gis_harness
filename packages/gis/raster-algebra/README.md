@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-Evaluate pixel expressions and classify values on aligned GeoTIFF bands. Each call publishes a new directory with `image.tif` and a verified `manifest.json`. You supply the grid, missing values, domain and scientific criteria.
+Evaluate pixel expressions and classify values on aligned GeoTIFF bands. Each expression or classification publishes a new directory with `image.tif` and a verified `manifest.json`. You supply the grid, missing values, domain and scientific criteria.
 
 ## Table of Contents
 
@@ -20,6 +20,8 @@ Evaluate pixel expressions and classify values on aligned GeoTIFF bands. Each ca
 - [Known Limitations and Deferred Work](#known-limitations-and-deferred-work)
 
 ## Use this package
+
+For MCDA, pass only `composite` to `raster.algebra`. Supply aligned single-band metre GeoTIFFs in `inputs`, a new `.tif` in `output` and parallel positive `weights` and boolean `costs` in `options`. At least two nonconstant criteria are required. The worker normalizes each range on jointly valid cells, reverses costs and divides by total weight. The card reports the score range and mean.
 
 The [bundle patch](cordis.patch.yml) is disabled by default. Enable it with native tools, local subprocesses and the shared raster runtime. Set absolute `python`, canonical `trustedRoots`, `maxFileBytes`, `maxCells`, `memoryBytes`, `maxTempBytes` and `timeoutMs`. Cold GDAL workers require at least 1 GiB of virtual address space. Each source counts all its bands against the cell limit. The combined selected bands and mask must also fit. Reserve temporary space for a snapshot per reference, even for repeated paths.
 

@@ -77,6 +77,8 @@ test('real DSH gis-core boots on a random loopback port and stops with no live l
     const ready = await app.dispatch({ action: 'start', id })
     assert.ok(/^http:\/\/127\.0\.0\.1:\d+$/u.test(ready.url) && ready.token.length > 16)
     await assert.rejects(app.dispatch({ action: 'delete', id }), /INSTANCE_BUSY/)
+    const rejected = await app.messages(id, 'bad', '{}', AbortSignal.timeout(3000))
+    assert.deepEqual(await rejected.json(), { error: 'INVALID_MESSAGE' })
     assert.equal((await app.dispatch({ action: 'usage' })).requests, 0)
     await app.dispatch({ action: 'stop', id })
     await assert.rejects(fetch(ready.url, { signal: AbortSignal.timeout(1000) }))

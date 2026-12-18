@@ -12284,6 +12284,9 @@ importers:
 
   packages/gis/delivery-export:
     dependencies:
+      '@deepseek-ai/dsh-gis-plugin-catalog':
+        specifier: workspace:*
+        version: link:../plugin-catalog
       '@deepseek-ai/dsh-gis-sandbox-runner':
         specifier: workspace:*
         version: link:../sandbox-runner
@@ -12780,6 +12783,9 @@ importers:
 
   packages/gis/io-convert:
     dependencies:
+      '@deepseek-ai/dsh-gis-plugin-catalog':
+        specifier: workspace:*
+        version: link:../plugin-catalog
       '@deepseek-ai/dsh-gis-sandbox-runner':
         specifier: workspace:*
         version: link:../sandbox-runner
@@ -12898,6 +12904,9 @@ importers:
 
   packages/gis/map-production:
     dependencies:
+      '@deepseek-ai/dsh-gis-plugin-catalog':
+        specifier: workspace:*
+        version: link:../plugin-catalog
       '@deepseek-ai/dsh-gis-sandbox-runner':
         specifier: workspace:*
         version: link:../sandbox-runner
@@ -13223,6 +13232,9 @@ importers:
 
   packages/gis/plugin-catalog:
     dependencies:
+      '@deepseek-ai/dsh-gis-sandbox-runner':
+        specifier: workspace:*
+        version: link:../sandbox-runner
       zod:
         specifier: 4.4.3
         version: 4.4.3
@@ -13239,6 +13251,9 @@ importers:
       '@deepseek-ai/dsh-host-plugin-inventory':
         specifier: workspace:*
         version: link:../../host/plugin-inventory
+      '@deepseek-ai/dsh-sandbox-policy':
+        specifier: workspace:*
+        version: link:../../sandbox/sandbox-policy
       '@deepseek-ai/dsh-tools':
         specifier: workspace:*
         version: link:../../core/tools
@@ -13385,6 +13400,9 @@ importers:
 
   packages/gis/raster-algebra:
     dependencies:
+      '@deepseek-ai/dsh-gis-plugin-catalog':
+        specifier: workspace:*
+        version: link:../plugin-catalog
       '@deepseek-ai/dsh-gis-sandbox-runner':
         specifier: workspace:*
         version: link:../sandbox-runner
@@ -13914,6 +13932,9 @@ importers:
 
   packages/gis/rs-change:
     dependencies:
+      '@deepseek-ai/dsh-gis-plugin-catalog':
+        specifier: workspace:*
+        version: link:../plugin-catalog
       '@deepseek-ai/dsh-gis-sandbox-runner':
         specifier: workspace:*
         version: link:../sandbox-runner
@@ -14458,6 +14479,9 @@ importers:
 
   packages/gis/stat-regression:
     dependencies:
+      '@deepseek-ai/dsh-gis-plugin-catalog':
+        specifier: workspace:*
+        version: link:../plugin-catalog
       '@deepseek-ai/dsh-gis-sandbox-runner':
         specifier: workspace:*
         version: link:../sandbox-runner
@@ -14486,6 +14510,9 @@ importers:
 
   packages/gis/survey-adjustment:
     dependencies:
+      '@deepseek-ai/dsh-gis-plugin-catalog':
+        specifier: workspace:*
+        version: link:../plugin-catalog
       '@deepseek-ai/dsh-gis-sandbox-runner':
         specifier: workspace:*
         version: link:../sandbox-runner

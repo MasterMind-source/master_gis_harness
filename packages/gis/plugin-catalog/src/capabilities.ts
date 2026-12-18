@@ -18,6 +18,7 @@ export interface GisCapability {
   readonly permissions: readonly ('preview' | 'delivery' | 'readOnly' | 'batchRead')[]
   readonly receiptVersion: 0 | 1 | 2
   readonly profile?: Extract<Row, { profile: string }>['profile']
+  readonly composite?: Extract<Row, { composite: string }>['composite']
   readonly version?: string
   readonly artifactKind?: string
   readonly batch?: {

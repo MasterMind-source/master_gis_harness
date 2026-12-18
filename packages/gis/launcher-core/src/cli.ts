@@ -1,5 +1,6 @@
 /** JSON command CLI and private newline-delimited IPC over inherited pipes. */
 import { fstatSync } from 'node:fs'
+import { Socket } from 'node:net'
 import { createInterface } from 'node:readline'
 import { record, Refusal } from './common.ts'
 import { launcher } from './index.ts'
@@ -12,7 +13,9 @@ async function main() {
   const [root, action, ...args] = process.argv.slice(2)
   if (!root || !action) throw new Refusal('EXPECTED_ROOT_AND_ACTION')
   const output = fstatSync(1)
+  // libuv reports S_IFIFO on Windows, where Node's Stats.isFIFO() always returns false.
   const pipe = output.isFIFO() || output.isSocket()
+    || (process.platform === 'win32' && (output.mode & 0o170000) === 0o010000 && process.stdout instanceof Socket)
   if (action === 'serve' && (process.stdin.isTTY || !pipe)) throw new Refusal('PRIVATE_PIPES_REQUIRED')
   const app = await launcher(root, args.includes('--authorize-memory'))
   const lines = action === 'serve' ? createInterface({ input: process.stdin, crlfDelay: Infinity }) : undefined

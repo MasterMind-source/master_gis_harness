@@ -1,7 +1,7 @@
 [
   {
     "name": "map.produce",
-    "description": "Render a projected metre GeoTIFF and local JSON style to PNG. v2 adds a Unicode legend, coordinate grid, north arrow, scale bar and optional gray QA mask.",
+    "description": "Render a projected metre GeoTIFF and local JSON style to PNG. v2 adds a Unicode legend, coordinate grid, north arrow, scale bar and optional gray QA mask. Alternatively supply only composite. Two WGS84 .gpkg or .geojson epochs to .html interactive printable atlas. options {columns, rows, titles:[before,after]}.",
     "parameters": {
       "type": "object",
       "properties": {
@@ -68,14 +68,33 @@
         "output": {
           "type": "string",
           "description": "New .png file. v1 requires an ASCII filename at workspace root. v2 accepts existing workspace subdirectories and Unicode."
+        },
+        "composite": {
+          "type": "object",
+          "description": "Two WGS84 .gpkg or .geojson epochs to .html interactive printable atlas. options {columns, rows, titles:[before,after]}.",
+          "required": [
+            "inputs",
+            "output",
+            "options"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "inputs": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "output": {
+              "type": "string"
+            },
+            "options": {
+              "type": "object",
+              "additionalProperties": true
+            }
+          }
         }
-      },
-      "required": [
-        "raster",
-        "style",
-        "title",
-        "output"
-      ]
+      }
     }
   }
 ]

@@ -1,0 +1,76 @@
+"""Independent reader for published files in the E2E tool table."""
+from hashlib import sha256
+from html.parser import HTMLParser
+import json
+from pathlib import Path
+import sys
+import zipfile
+
+job = json.load(sys.stdin)
+path = Path('/input') / job['name']
+suffix = path.suffix.lower()
+result = {}
+if suffix in ('.tif', '.tiff', '.png', '.geojson', '.gpkg'):
+    from osgeo import gdal
+    gdal.UseExceptions()
+    driver = {'.gpkg': 'GPKG', '.geojson': 'GeoJSON', '.png': 'PNG'}.get(suffix, 'GTiff')
+    ds = gdal.OpenEx(str(path), allowed_drivers=[driver])
+    if ds.RasterCount:
+        import numpy as np
+        sums = []
+        for i in range(ds.RasterCount):
+            band = ds.GetRasterBand(i+1)
+            pixels = band.ReadAsArray()[band.GetMaskBand().ReadAsArray() != 0]
+            sums.append(float(np.sum(pixels, dtype=float)))
+        result.update(bands=ds.RasterCount, cells=pixels.size, sums=sums, lastSum=sums[-1],
+                      width=ds.RasterXSize, height=ds.RasterYSize)
+        if pixels.size <= 64:
+            result['classes'] = pixels.tolist()
+    else:
+        layer = ds.GetLayer(0)
+        feature = layer.GetNextFeature()
+        result.update(features=layer.GetFeatureCount(), epsg=int(layer.GetSpatialRef().GetAuthorityCode(None)),
+                      first=feature.GetFieldAsString(0))
+elif suffix == '.html':
+    class Page(HTMLParser):
+        def handle_starttag(self, tag, attrs):
+            if tag in ('link', 'iframe', 'img', 'object', 'embed', 'base') or any(
+                    key in ('src', 'href', 'srcset') or key.startswith('on') for key, _ in attrs):
+                raise ValueError('External resource')
+            if tag in ('section', 'svg', 'g'):
+                key = {'section': 'sheets', 'svg': 'maps', 'g': 'symbols'}[tag]
+                result[key] = result.get(key, 0) + 1
+    html = path.read_text('utf-8')
+    if "default-src 'none'" not in html or 'viewBox' not in html or '.onclick' not in html:
+        raise ValueError('Missing offline interaction')
+    page = Page()
+    page.feed(html)
+    page.close()
+elif suffix == '.zip':
+    with zipfile.ZipFile(path, metadata_encoding='ascii') as archive:
+        if archive.testzip() is not None:
+            raise ValueError('Invalid archive')
+        result['members'] = archive.namelist()
+        if 'MANIFEST_SHA256.json' in result['members']:
+            manifest = json.loads(archive.read('MANIFEST_SHA256.json'))
+            if manifest['version'] != 'bundle-mixed-v1':
+                raise ValueError('Archive version')
+            result['digests'] = []
+            for name, entry in zip(result['members'][:-1], manifest['entries'], strict=True):
+                data = archive.read(name)
+                digest = sha256(data).hexdigest()
+                if (entry['packagePath'], entry['sizeBytes'], entry['sha256']) != (name, len(data), digest):
+                    raise ValueError('Member mismatch')
+                result['digests'].append(digest)
+            report = json.loads(archive.read('report.json'))
+            if [a['sha256'] for a in report['artifacts']] != result['digests'][:2]:
+                raise ValueError('Report mismatch')
+        item = archive.infolist()[0]
+        result.update(payload=item.filename, bytes=item.file_size, digest=sha256(archive.read(item)).hexdigest())
+elif suffix == '.json':
+    data = json.loads(path.read_bytes())
+    result = data.get('diagnostics', data)
+else:
+    data = path.read_bytes()
+    result = dict(bytes=len(data), prefix=data[:16].hex())
+print(json.dumps(result, allow_nan=False))

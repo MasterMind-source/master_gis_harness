@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { test } from 'node:test'
+import { memoryKey } from '../src/credentials.ts'
 import { Ledger } from '../src/ledger.ts'
 import { listen } from '../src/proxy.ts'
 import { pin } from '../src/transport.ts'
@@ -75,6 +76,36 @@ async function rig(t, options = {}) {
   }
   return { path, db, hits, a, b, send, close, proxy }
 }
+
+test('generic memory credentials require the fixed provider origin and requested model', () => {
+  const config = 'API_BASE_URL=https://api.deepseek.com\nAPI_MODEL=flash\nAPI_KEY=fixture'
+  assert.equal(memoryKey(config, 'flash'), 'fixture')
+  assert.equal(memoryKey('DEEPSEEK_API_KEY=fixture', 'flash'), 'fixture')
+  assert.throws(() => memoryKey(config, 'other'), /CREDENTIAL_UNAVAILABLE/)
+  for (const origin of ['', 'http://api.deepseek.com', 'https://api.deepseek.com.evil', 'https://api.deepseek.com/other']) {
+    assert.throws(() => memoryKey(config.replace('https://api.deepseek.com', origin), 'flash'))
+  }
+})
+
+test('shared usage sums reported tokens across instances and restarts without estimating pending requests', async t => {
+  const location = directory(t)
+  const { db, send, b, close } = await rig(t, { location })
+  const totals = ledger => {
+    const { promptTokens, completionTokens, totalTokens } = ledger.summary()
+    return [promptTokens, completionTokens, totalTokens]
+  }
+  assert.deepEqual(totals(db), [0, 0, 0])
+  await send('first')
+  await send('second', b.token)
+  db.reserve('lost', 'first', 'flash', rate)
+  db.finish('lost', rate)
+  db.reserve('active', 'second', 'flash', rate)
+  assert.deepEqual(totals(db), [8, 4, 12])
+  await close()
+  const restarted = await rig(t, { location })
+  assert.equal(restarted.db.summary().pending, 2)
+  assert.deepEqual(totals(restarted.db), [8, 4, 12])
+})
 
 test('1 | simultaneous reservations across instances cannot oversubscribe the cap', async t => {
   const gate = Promise.withResolvers()
@@ -222,6 +253,19 @@ test('missing, wrong and revoked Bearer tokens plus competing uncapped calls', a
   assert.equal((await send('busy', b.token)).status, 429)
   response.end(JSON.stringify(reply))
   assert.equal((await pending).status, 200)
+  assert.equal(hits.length, 1)
+})
+
+test('one-time Bearer admits one racing call and rejects both replay and expired grants', async t => {
+  const { proxy, send, hits } = await rig(t)
+  assert.match(proxy.url, /^http:\/\/127\.0\.0\.1:\d+$/u)
+  const grant = proxy.issue('single', 30_000)
+  const pair = await Promise.all(['left', 'right'].map(id => send(id, grant.token)))
+  assert.deepEqual(pair.map(row => row.status).sort(), [200, 401])
+  assert.equal((await send('replay', grant.token)).status, 401)
+  const expired = proxy.issue('expired', 1)
+  await new Promise(resolve => setTimeout(resolve, 10))
+  assert.equal((await send('late', expired.token)).status, 401)
   assert.equal(hits.length, 1)
 })
 

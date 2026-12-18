@@ -21,6 +21,8 @@ kind: package-bundle
 <a id="usage"></a>
 ## 用法
 
+光谱转移分析只传 `composite`。在 `inputs` 中依次提供已批准的前后期红光与近红外双波段 GeoTIFF、前期网格掩膜和声明 `{"red":1,"nir":2,"resampling":"nearest"}`。设置 `options.threshold` 和新 `runs/*.tif` 输出路径 `output`。四个波段依次保存前期网格上的两期 NDVI、有符号差值与转移编码（前期高值标志的两倍加后期高值标志）。等于阈值归高值。卡片按矩阵单元及行列合计显示投影面积，单位为平方米和公顷。
+
 以下保留英文技术说明中的参数、示例和核验条件，便于与原始实现逐项核对。
 
 Enable the optional Linux x64 bundle with a writable Session workspace. Each configured pair approves two single-band NDVI GeoTIFFs, a Byte comparison mask, and a `gis-harness/two-date-ndvi-input@1.0` JSON declaration by relative `assets/` path and SHA-256. The declaration binds both dates, asset hashes, the NDVI definition and source, and mask source history.

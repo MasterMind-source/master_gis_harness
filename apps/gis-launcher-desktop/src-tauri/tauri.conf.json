@@ -1,0 +1,30 @@
+{
+  "productName": "GIS Launcher",
+  "version": "0.1.0",
+  "identifier": "org.mastergis.launcher",
+  "build": {
+    "frontendDist": "../dist",
+    "beforeBuildCommand": "node build.mjs"
+  },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [
+      {
+        "label": "main",
+        "title": "GIS Launcher",
+        "width": 1120, "height": 810,
+        "minWidth": 390, "minHeight": 520
+      }
+    ],
+    "security": {
+      "capabilities": [
+        { "identifier": "launcher", "windows": ["main"], "permissions": [] }
+      ],
+      "csp": "default-src 'self'; connect-src ipc: http://ipc.localhost; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'"
+    }
+  },
+  "bundle": {
+    "active": false,
+    "icon": ["../../desktop/resources/icon.png", "../../desktop/resources/tray-windows.ico"]
+  }
+}

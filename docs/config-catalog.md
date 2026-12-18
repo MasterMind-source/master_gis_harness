@@ -1864,7 +1864,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-gis-delivery-export`
 
 - `inject`: `tools` · `workspaceFiles` · `fs` · `sandboxPolicy` · `sessionPersistence`
-- `source`: [`packages/gis/delivery-export/src/index.ts:17`](../packages/gis/delivery-export/src/index.ts)
+- `source`: [`packages/gis/delivery-export/src/index.ts:18`](../packages/gis/delivery-export/src/index.ts)
 
 ```ts config-catalog
 /** Local Linux delivery policy. */
@@ -2399,7 +2399,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-gis-hydro-watershed`
 
 - `inject`: `tools` · `sandboxPolicy`
-- `source`: [`packages/gis/hydro-watershed/src/index.ts:16`](../packages/gis/hydro-watershed/src/index.ts)
+- `source`: [`packages/gis/hydro-watershed/src/index.ts:17`](../packages/gis/hydro-watershed/src/index.ts)
 
 ```ts config-catalog
 /** Required runtime, authorized workspace roots and resource ceilings. */
@@ -2432,7 +2432,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-gis-io-convert`
 
 - `inject`: `tools`
-- `source`: [`packages/gis/io-convert/src/index.ts:13`](../packages/gis/io-convert/src/index.ts)
+- `source`: [`packages/gis/io-convert/src/index.ts:14`](../packages/gis/io-convert/src/index.ts)
 
 ```ts config-catalog
 /** Explicit worker paths, workspace authorization and per-call budgets. */
@@ -2584,7 +2584,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-gis-map-production`
 
 - `inject`: `tools` · `sandboxPolicy`
-- `source`: [`packages/gis/map-production/src/index.ts:15`](../packages/gis/map-production/src/index.ts)
+- `source`: [`packages/gis/map-production/src/index.ts:16`](../packages/gis/map-production/src/index.ts)
 
 ```ts config-catalog
 /** Required local runtime, authorized roots, and resource ceilings. */
@@ -3093,7 +3093,7 @@ export interface Limits {
 ## `@deepseek-ai/dsh-gis-raster-algebra`
 
 - `inject`: `tools`
-- `source`: [`packages/gis/raster-algebra/src/index.ts:14`](../packages/gis/raster-algebra/src/index.ts)
+- `source`: [`packages/gis/raster-algebra/src/index.ts:15`](../packages/gis/raster-algebra/src/index.ts)
 
 ```ts config-catalog
 /** Explicit host authorization and finite process, input and staging budgets. */
@@ -3476,7 +3476,7 @@ export type Config = z.infer<typeof configSpec>
 
 - `inject`: `tools` · `sessions` · `sandboxPolicy`
 - `refs`: `z` (`zod`)
-- `source`: [`packages/gis/rs-change/src/index.ts:85`](../packages/gis/rs-change/src/index.ts)
+- `source`: [`packages/gis/rs-change/src/index.ts:86`](../packages/gis/rs-change/src/index.ts)
 
 ```ts config-catalog
 /** Each approved pair binds both epochs, the shared mask and its versioned declaration. */
@@ -3869,7 +3869,7 @@ export interface Dataset {
 ## `@deepseek-ai/dsh-gis-stat-regression`
 
 - `inject`: `tools` · `sessions` · `sandboxPolicy`
-- `source`: [`packages/gis/stat-regression/src/index.ts:15`](../packages/gis/stat-regression/src/index.ts)
+- `source`: [`packages/gis/stat-regression/src/index.ts:17`](../packages/gis/stat-regression/src/index.ts)
 
 ```ts config-catalog
 /** Operator-controlled roots and wall-clock limit for the fixed worker. */
@@ -3891,7 +3891,7 @@ export interface Config {
 
 - `inject`: `tools` · `sessions` · `sandboxPolicy`
 - `refs`: `z` (`zod`)
-- `source`: [`packages/gis/survey-adjustment/src/index.ts:80`](../packages/gis/survey-adjustment/src/index.ts)
+- `source`: [`packages/gis/survey-adjustment/src/index.ts:81`](../packages/gis/survey-adjustment/src/index.ts)
 
 ```ts config-catalog
 /** Deployment-owned executable, file approvals and declared vertical reference. */

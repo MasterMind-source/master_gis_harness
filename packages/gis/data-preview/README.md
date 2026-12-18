@@ -23,6 +23,8 @@ Attach a feature, a raster view with optional comparison, or a local 3D surface 
 
 ## Configuration
 
+Composite receipt attribution covers GeoPackage and TIFF output. Open the standalone atlas directly in an offline browser.
+
 Add `@deepseek-ai/dsh-gis-data-preview` to a Web profile’s bundle list. Its patch mounts the existing Typert provider and the native right-sidebar client. Both shipped GIS profiles include this bundle. Set `GIS_BACKEND_PYTHON` to an absolute Python executable with Pillow, NumPy and GDAL/OGR available in isolated mode (`-I`). Set `GIS_WORKSPACE_ROOT` to an absolute, canonical root for permitted Session workspaces. The defaults are `/usr/bin/python3` and the launch directory.
 
 ## Implementation

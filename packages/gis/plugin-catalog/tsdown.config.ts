@@ -8,4 +8,5 @@ export default defineConfig({
   fixedExtension: false,
   dts: false,
   clean: false,
+  copy: [{ from: 'src/grid.py', to: 'lib' }],
 })

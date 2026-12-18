@@ -23,6 +23,7 @@
   "files": [
     "lib/index.js",
     "lib/contracts.js",
+    "lib/grid.py",
     "lib/types/**/*.d.ts",
     "lib/types/**/*.js",
     "cordis.patch.yml",
@@ -31,12 +32,14 @@
     "README.i18n.yaml"
   ],
   "dependencies": {
+    "@deepseek-ai/dsh-gis-sandbox-runner": "workspace:*",
     "zod": "4.4.3"
   },
   "peerDependencies": {
     "@deepseek-ai/cordis": "workspace:~",
     "@deepseek-ai/dsh-host-plugin-inventory": "workspace:*",
     "@deepseek-ai/dsh-app-boot": "workspace:*",
+    "@deepseek-ai/dsh-sandbox-policy": "workspace:*",
     "@deepseek-ai/dsh-tools": "workspace:*",
     "@deepseek-ai/cordis-plugin-loader": "workspace:~"
   },
@@ -44,6 +47,7 @@
     "@deepseek-ai/cordis": "workspace:~",
     "@deepseek-ai/dsh-host-plugin-inventory": "workspace:*",
     "@deepseek-ai/dsh-app-boot": "workspace:*",
+    "@deepseek-ai/dsh-sandbox-policy": "workspace:*",
     "@deepseek-ai/dsh-tools": "workspace:*",
     "@deepseek-ai/cordis-plugin-loader": "workspace:~"
   },
@@ -63,6 +67,7 @@
     "directory": "packages/gis/plugin-catalog"
   },
   "peerDependenciesMeta": {
+    "@deepseek-ai/dsh-sandbox-policy": { "optional": true },
     "@deepseek-ai/dsh-app-boot": {
       "optional": true
     },

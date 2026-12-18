@@ -37,10 +37,11 @@ function policy(root: string) {
 /** Serve serialized local IPC. Call close on signals, EOF and application exit.
  * @param root - Trusted private data root, outside every workspace.
  * @param memory - Process-level headless Linux credential opt-in.
- * @returns Command handler and shutdown method.
+ * @returns Command handler, host-only Messages transport for running instances and shutdown method.
  */
 export async function launcher(root: string, memory = false): Promise<{
   dispatch: (input: unknown) => Promise<unknown>
+  messages: (id: string, requestId: string, body: string, signal: AbortSignal) => Promise<Response>
   exited: (id: string) => Promise<void> | undefined
   close: () => Promise<void>
 }> {
@@ -52,7 +53,7 @@ export async function launcher(root: string, memory = false): Promise<{
     ledger.close()
     throw error
   })
-  const running = new Map<string, ReturnType<typeof supervise>>()
+  const running = new Map<string, ReturnType<typeof supervise> & { token: string }>()
   const failed = new Set<string>()
   const stopping = new Set<string>()
   async function stop(id: string) {
@@ -101,10 +102,11 @@ export async function launcher(root: string, memory = false): Promise<{
             dir: store.path(id), bin: join(release.checkout, 'apps/cli/lib/bin.js'), config: settings,
             overlay, url: proxy.url, session, graceMs: 5000, readyMs: 60_000,
           })
-          running.set(id, host)
+          const live = { ...host, token: session.token }
+          running.set(id, live)
           const ready = await host.ready
           void host.exit.then(async () => {
-            if (running.get(id) !== host || stopping.has(id)) return
+            if (running.get(id) !== live || stopping.has(id)) return
             try { await stop(id) }
             catch { process.stderr.write('DSH cleanup failed. Check the instance log.\n') }
           })
@@ -120,6 +122,15 @@ export async function launcher(root: string, memory = false): Promise<{
   }
   return {
     dispatch,
+    async messages(id, requestId, body, signal) {
+      const host = running.get(id)
+      if (!host || stopping.has(id)) throw new Refusal('NOT_RUNNING')
+      await host.ready
+      return fetch(proxy.url + '/v1/messages', {
+        method: 'POST', redirect: 'error', signal, body,
+        headers: { authorization: 'Bearer ' + host.token, 'x-deepseek-harness-request-id': requestId },
+      })
+    },
     exited: (id: string) => running.get(id)?.exit,
     async close() {
       const stops = await Promise.allSettled([...running.keys()].map(stop))

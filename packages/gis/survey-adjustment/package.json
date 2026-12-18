@@ -23,10 +23,12 @@
     "lib/types/**/*.js",
     "cordis.patch.yml",
     "README.md",
+    "lib/composite.py",
     "lib/backend.py",
     "lib/backend-profile.json"
   ],
   "dependencies": {
+    "@deepseek-ai/dsh-gis-plugin-catalog": "workspace:*",
     "@deepseek-ai/dsh-gis-sandbox-runner": "workspace:*",
     "@deepseek-ai/schemastery": "workspace:~",
     "zod": "4.4.3"
@@ -65,11 +67,17 @@
     "domain": "survey",
     "capabilities": [
       {
-        "tool": "survey.adjust_network"
+        "tool": "survey.adjust_network",
+        "profile": "closure",
+        "version": "0.1.0",
+        "artifactKind": "json",
+        "composite": "closure"
       }
     ],
-    "receiptVersion": 0,
-    "artifactKinds": [],
+    "receiptVersion": 2,
+    "artifactKinds": [
+      "json"
+    ],
     "runtimeLayer": "local",
     "permissions": {}
   }

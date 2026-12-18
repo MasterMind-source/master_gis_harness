@@ -23,6 +23,8 @@ kind: package-bundle
 
 ## Configuration
 
+复合收据可为 GeoPackage 和 TIFF 预览关联来源。独立图册可直接用离线浏览器打开。
+
 在 Web 配置档的 Bundle 列表中加入 `@deepseek-ai/dsh-gis-data-preview`。其补丁会挂载 Typert 提供者和原生右侧边栏客户端。两个内置 GIS 配置档均包含此 Bundle。可用 `GIS_BACKEND_PYTHON` 指定在隔离模式（`-I`）下可导入 Pillow、NumPy 和 GDAL/OGR 的绝对 Python 路径，可用 `GIS_WORKSPACE_ROOT` 指定允许 Session 使用的规范化绝对工作区根目录。默认使用 `/usr/bin/python3` 和启动目录。
 
 ## Implementation

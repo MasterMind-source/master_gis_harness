@@ -20,6 +20,8 @@ Native tool execution boundary for GIS workbench presets.
 
 ## Usage
 
+The v1 reader continues to accept original map and raster algebra results. Composite calls require a matching v2 card.
+
 The preset checks workspace roots and read-only tool access before dispatch. Only developer profiles can enable source trials with `authoring`.
 
 ## Dev Note

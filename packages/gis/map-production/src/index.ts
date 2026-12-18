@@ -1,4 +1,5 @@
 /** Native export of fixed and Unicode thematic maps. @module */
+import { withComposite } from '@deepseek-ai/dsh-gis-plugin-catalog/contracts'
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-sandbox-policy'
 
@@ -49,7 +50,7 @@ export const Config: z<Config> = z.object({
 export function apply(ctx: Context, config: Config): void {
   const runner = new ProductionRunner(ctx, config, fileURLToPath(new URL('./backend.py', import.meta.url)))
   ctx.effect(() => {
-    const stop = ctx.tools.register(defineTool({
+    const stop = ctx.tools.register(withComposite(ctx, defineTool({
       name: productionTool,
       description: 'Render a projected metre GeoTIFF and local JSON style to PNG. v2 adds a Unicode legend, coordinate grid, north arrow, scale bar and optional gray QA mask.',
       parameters: productionParameters,
@@ -67,6 +68,11 @@ export function apply(ctx: Context, config: Config): void {
         }
         return runner.execute(args, cwd, exec.signal, { sessionId: session.id, callId: exec.callId })
       },
+    }), import.meta.url,
+    'Two WGS84 .gpkg or .geojson epochs to .html interactive printable atlas. options {columns, rows, titles:[before,after]}.', {
+      python: config.python, trustedRoots: config.trustedRoots, maxFileBytes: config.maxFileBytes,
+      maxOutputBytes: config.maxOutputBytes, memoryBytes: config.memoryBytes, timeoutMs: config.timeoutMs,
+      maxFeatures: config.maxZones,
     }))
     return async () => { stop(); await runner.dispose() }
   })

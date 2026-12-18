@@ -23,6 +23,8 @@ kind: package-reference
 <a id="use-this-package"></a>
 ## 使用本包
 
+快速入图时只传 `composite`。在 `inputs` 中给出单个 CSV、XLS 或 XLSX 路径，在 `output` 中指定新的 `.gpkg` 或 `.geojson`，在 `options` 中用 `longitude` 和 `latitude` 或 `wkt` 指定列名。仅支持单表和 WGS84 坐标。执行器去除字段两端空白、删除重复行，拒绝混合几何类型及非法坐标。卡片显示读回的 EPSG 编号及计数。
+
 在 `dsh` 组合中将插件挂载到既有原生 tools 和本地 subprocess 服务旁。
 
 ### 何时选择

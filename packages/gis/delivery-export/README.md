@@ -19,6 +19,8 @@ Enable the disabled Cordis patch with native Tools, workspace files, fs, Session
 
 ## Dev Note
 
+The ZIP receipt includes a `gis.receipt.v2` card for source and archive byte counts. The reader checks the approved ASCII member names, sizes, CRC and digests. Packaging verifies byte integrity only.
+
 The audited producer entry must grant `delivery` for the primary artifact kind. A valid preview receipt alone cannot authorize a ZIP member.
 
 ## Model Experience

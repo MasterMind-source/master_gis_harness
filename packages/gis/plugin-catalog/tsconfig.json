@@ -8,6 +8,8 @@
     "src"
   ],
   "references": [
+    { "path": "../../sandbox/sandbox-policy" },
+    { "path": "../sandbox-runner" },
     {
       "path": "../../../vendor/cordis"
     },

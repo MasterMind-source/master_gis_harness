@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>GIS Launcher</title>
+  <link rel="stylesheet" href="style.css">
+  <script type="module" src="main.js"></script>
+</head>
+<body>
+  <aside>
+    <div class="brand">GIS <span>Launcher</span></div>
+    <div class="row"><h2>本地实例</h2><button id="new">＋ 新建</button></div>
+    <nav aria-label="本地实例" id="instances"></nav>
+    <p>每个实例使用独立的工作区和主目录。退出启动器会停止全部实例。</p>
+  </aside>
+  <main>
+    <header class="row">
+      <div><small>GIS 工作台</small><h1 id="name">新建实例</h1></div>
+      <div class="row">
+        <button id="delete" class="danger" hidden>删除</button>
+        <button id="save">创建实例</button>
+        <button id="start" class="primary" hidden>启动工作台</button>
+        <button id="stop" class="danger" hidden>停止工作台</button>
+      </div>
+    </header>
+    <div role="alert" id="error"></div>
+    <div role="status" id="progress"></div>
+    <fieldset id="settings" disabled>
+      <label id="idField">实例 ID<input id="id" maxlength="63" placeholder="例如 city-map" autocomplete="off" spellcheck="false"></label>
+      <label>运行模式<select id="mode"><option value="native">Native · Linux</option><option value="oci">OCI</option></select></label>
+      <label id="engineField" hidden>容器引擎<select id="engine"><option value="docker">Docker</option><option value="podman">Podman</option></select></label>
+    </fieldset>
+    <div class="cards">
+      <section>
+        <div class="row"><h2>环境体检</h2><button id="doctor">重新检查</button></div>
+        <div id="health" aria-live="polite"></div>
+      </section>
+      <section>
+        <div class="row"><h2>代理用量</h2><small>全部实例 · WAL</small></div>
+        <div id="usage"></div>
+      </section>
+    </div>
+    <section>
+      <div class="row">
+        <h2>均衡整合包 <small id="count"></small></h2>
+        <button id="verify">保存并验签</button>
+      </div>
+      <p id="verification" role="status"></p>
+      <fieldset id="packs" disabled></fieldset>
+    </section>
+  </main>
+  <dialog aria-labelledby="question">
+    <form method="dialog">
+      <h2 id="question"></h2>
+      <p id="warning"></p>
+      <div class="row"><button value="cancel" autofocus>取消</button><button id="confirm" value="yes" class="danger">确认</button></div>
+    </form>
+  </dialog>
+</body>
+</html>

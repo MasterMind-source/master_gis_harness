@@ -1,0 +1,16 @@
+[package]
+name = "gis-launcher-desktop"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[build-dependencies]
+tauri-build = "2.5.6"
+
+[dependencies]
+tauri = { version = "2.10.3", features = ["custom-protocol"] }
+gis-launcher-ipc = { path = "ipc" }
+serde_json = "1"
+
+[profile.dev]
+debug = 0

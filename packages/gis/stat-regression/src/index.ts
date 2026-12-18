@@ -1,4 +1,5 @@
 /** Register Session-authorized regression tools for the installed worker. @module */
+import { withComposite } from '@deepseek-ai/dsh-gis-plugin-catalog/contracts'
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-session'
 
@@ -9,6 +10,7 @@ import {
   output, parameters, pluginId, toolName, prepareName, prepareParameters, preparedOutput,
   validateName, validateParameters, validationOutput,
 } from './contract.ts'
+import profile from './backend-profile.json' with { type: 'json' }
 import { RegressionRunner } from './runner.ts'
 
 /** Operator-controlled roots and wall-clock limit for the fixed worker. */
@@ -40,7 +42,7 @@ export const Config: schema<Config> = schema.object({
 export async function apply(ctx: Context, config: Config): Promise<void> {
   const runner = new RegressionRunner(ctx, config)
   const raster = await runner.preflight()
-  const tool = defineTool({
+  const tool = withComposite(ctx, defineTool({
     name: toolName,
     description: 'Fit a predeclared cross-sectional ordinary least squares model with HC3 covariance. '
       + 'Uses a registered numeric table and hash-pinned evidence. Returns in-sample fit and artifact references.',
@@ -50,6 +52,15 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }],
     },
     execute: (args, execution) => runner.fit(args, execution),
+  }), import.meta.url,
+  'One assets JSON {x:number[][],y:number[],coordinates:[east,north][]} to .json residual diagnostics. options {sha256} pins input.', {
+    workspaceRoot: config.workspaceRoot, timeoutMs: config.timeoutMs,
+    maxFileBytes: profile.limits.inputBytes, maxOutputBytes: profile.limits.outputBytes,
+    outputRoot: 'runs',
+    authorize: (exec, inputs, options) => {
+      if (exec.agent && ctx.sessions.get(exec.agent.id) === exec.agent.session && inputs[0]?.startsWith('assets/')
+        && typeof options.sha256 === 'string' && /^[a-f0-9]{64}$/.test(options.sha256)) return [options.sha256]
+    },
   })
   const tools = [tool]
   if (raster) {

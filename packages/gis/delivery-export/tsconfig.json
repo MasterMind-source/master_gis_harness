@@ -9,6 +9,7 @@
     "src/**/*.ts"
   ],
   "references": [
+    { "path": "../plugin-catalog" },
     {
       "path": "../../preset/gis-workbench-policy"
     },

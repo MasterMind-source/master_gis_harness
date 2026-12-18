@@ -20,6 +20,8 @@ Compute signed two-date NDVI differences on a declared grid and comparison mask.
 
 ## Usage
 
+For spectral transitions pass only `composite`. Supply the approved earlier and later red/NIR GeoTIFFs, first-grid mask and declaration `{"red":1,"nir":2,"resampling":"nearest"}` in `inputs`. Set `options.threshold` and a new `runs/*.tif` as `output`. The four bands store both NDVIs on the earlier grid, their signed difference and transition code (twice the earlier high flag plus the later flag). High includes equality. The card gives projected square metres and hectares by cell, row and column of the matrix.
+
 The following reference includes deployment and verification details.
 
 Enable the optional Linux x64 bundle with a writable Session workspace. Each configured pair approves two single-band NDVI GeoTIFFs, a Byte comparison mask, and a `gis-harness/two-date-ndvi-input@1.0` JSON declaration by relative `assets/` path and SHA-256. The declaration binds both dates, asset hashes, the NDVI definition and source, and mask source history.

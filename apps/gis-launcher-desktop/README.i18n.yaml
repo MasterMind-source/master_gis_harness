@@ -1,0 +1,25 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write apps/gis-launcher-desktop/README.md
+/:
+  en: afb2b6501b7c4eff
+  zh: 51f6e08234f36bd4
+/gis-launcher:
+  en: aae4f02a4d61c041
+  zh: 616379d8a6c1d0dd
+/gis-launcher/summary:
+  en: f3098a31f09143d9
+  zh: 597b76806a83f50f
+/gis-launcher/table-of-contents:
+  en: be6906da3a6d7840
+  zh: 3d6fa10724b52cd8
+/gis-launcher/host-setup:
+  en: dbe5e2184c62156d
+  zh: 06f537d326e0031a
+/gis-launcher/build:
+  en: 1fc0ab79a11c9af9
+  zh: ad6072f11d1d5957
+/gis-launcher/dev-note:
+  en: 8d411b83a414211a
+  zh: b93e7c49b3e042cf

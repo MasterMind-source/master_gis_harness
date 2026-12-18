@@ -122,21 +122,27 @@ export class Ledger {
   }
 
   /** Include unsettled reservations from prior processes.
-   * @returns Budget, committed amount, request counts and write failure state.
+   * @returns Budget, committed amount, request counts, provider-reported token totals and write failure state.
    */
   summary(): {
     budgetCap: number | null
     committed: number
     pending: number
+    promptTokens: number
+    completionTokens: number
+    totalTokens: number
     requests: number
     overruns: number
     failed: boolean
   } {
     const row = this.#db.prepare(`SELECT coalesce(sum(coalesce(estimatedCost,reserved)),0) AS committed,
+      coalesce(sum(promptTokens),0) AS promptTokens, coalesce(sum(completionTokens),0) AS completionTokens,
+      coalesce(sum(totalTokens),0) AS totalTokens,
       count(*) FILTER (WHERE estimatedCost IS NULL) AS pending, count(*) AS requests,
       count(*) FILTER (WHERE status='overrun') AS overruns FROM requests`).get()
     if (!row) throw new Refusal('LEDGER_UNAVAILABLE', 503)
     return { budgetCap: this.#cap, committed: units(row.committed), pending: units(row.pending),
+      promptTokens: units(row.promptTokens), completionTokens: units(row.completionTokens), totalTokens: units(row.totalTokens),
       requests: units(row.requests), overruns: units(row.overruns), failed: this.#failed }
   }
 

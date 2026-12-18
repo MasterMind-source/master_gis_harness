@@ -1,4 +1,5 @@
 /** Finite block algebra on inspected, already aligned raster bands. @module */
+import { withComposite } from '@deepseek-ai/dsh-gis-plugin-catalog/contracts'
 import type { Context } from '@deepseek-ai/cordis'
 
 import { defineTool } from '@deepseek-ai/dsh-tools'
@@ -36,7 +37,7 @@ export const Config: z<Config> = z.object({
 export function apply(ctx: Context, config: Config): void {
   const runner = new AlgebraRunner(ctx, config, fileURLToPath(new URL('./backend.py', import.meta.url)), fileURLToPath(import.meta.resolve('@deepseek-ai/dsh-raster-runtime/runtime.py')))
   ctx.effect(() => () => runner.dispose())
-  ctx.effect(() => ctx.tools.register(defineTool({
+  ctx.effect(() => ctx.tools.register(withComposite(ctx, defineTool({
     name: 'raster.algebra',
     description: 'Calculate a finite pixel expression on already aligned GeoTIFF bands and publish a new image directory with verified counts and hashes. Use per_input_validity to classify missing samples within an optional domain mask. Scientific suitability remains unverified.',
     parameters: algebraParameters,
@@ -45,6 +46,10 @@ export function apply(ctx: Context, config: Config): void {
       if (!exec.agent?.session.header.cwd) throw Object.assign(new Error('WORKSPACE: Session cwd is required'), { code: 'WORKSPACE' })
       return runner.execute({ ...args, tool: 'raster.algebra' }, exec.agent.session.header.cwd, exec.signal, { sessionId: exec.agent.session.id, callId: exec.callId })
     },
+  }), import.meta.url,
+  'Aligned GeoTIFF criteria to .tif. options {weights:[...], costs:[boolean,...]} for min-max normalized weighted MCDA.', {
+    python: config.python, trustedRoots: config.trustedRoots, maxFileBytes: config.maxFileBytes,
+    maxCells: config.maxCells, memoryBytes: config.memoryBytes, timeoutMs: config.timeoutMs, maxOutputBytes: config.maxTempBytes,
   })))
   ctx.effect(() => ctx.tools.register(defineTool({
     name: 'raster.mask_reclass',

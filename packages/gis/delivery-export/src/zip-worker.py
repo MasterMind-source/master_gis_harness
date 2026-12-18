@@ -105,7 +105,8 @@ def build(job, tick, source_dir, output_path):
         require(end[:4] == b'PK\x05\x06' and end[20:] == bytes(2)
                 and int.from_bytes(end[12:16], 'little') <= CHUNK
                 and int.from_bytes(end[10:12], 'little') == len(names) + len(extras), 'directory')
-        with zipfile.ZipFile(file) as archive:
+        # The allowed member names are ASCII in every delivery mode.
+        with zipfile.ZipFile(file, metadata_encoding='ascii') as archive:
             require(archive.namelist() == names + [name for name, _ in extras], 'order')
             for item in job['entries'] + [dict(packagePath=name, sizeBytes=len(data),
                                                 sha256=hashlib.sha256(data).hexdigest()) for name, data in extras]:

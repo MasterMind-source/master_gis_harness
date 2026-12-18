@@ -9,6 +9,7 @@ export default defineConfig({
   dts: false,
   clean: false,
   copy: [
+    { from: 'src/composite.py', to: 'lib' },
     { from: 'src/backend.py', to: 'lib' },
     { from: 'src/runtime.py', to: 'lib' },
   ],

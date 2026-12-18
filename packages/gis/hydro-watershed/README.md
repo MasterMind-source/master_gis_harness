@@ -20,6 +20,8 @@ Audited D8 watershed extraction and outlet snapping from hydro flow bundles.
 
 ## Usage
 
+For one-step screening, pass only `composite` with one metre DEM in `inputs`, a new `.tif` in `output` and zero-based outlet `row`, `column` and static `waterLevelM` in `options`. Bands store D8 codes clockwise from east, contributing cell counts including the cell, basin mask and outlet-connected depth in metres. Flats and pits terminate flow. The card reports boundary contact and inundated area. Dynamic flood routing is outside this model.
+
 `hydro.watershed` consumes a verified `hydro-flow-bundle/1` produced by `gis-hydro-terrainflow`. It reads the bundle's D8 direction and accumulation GeoTIFFs without conditioning the DEM or recomputing flow. The input outlet is a projected metre coordinate in the exact bundle CRS. No reprojection is performed.
 
 The nearest valid cell centre within `snap_max_distance_m` is selected. Ties use row then column order. The receipt records the requested coordinate, snapped coordinate, row, column, Euclidean distance and search limit. A point outside the valid grid, a CRS mismatch, a missing candidate, a changed bundle member or an unsupported D8 encoding is refused.

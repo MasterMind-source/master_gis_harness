@@ -1,0 +1,34 @@
+[
+  {
+    "id":"cartography","group":"G2","prompt":"Clean the station CSV, create an offline comparison atlas against the later observations and deliver the verified station package.",
+    "tools":[
+      {"name":"gis_io_convert.batch","args":{"composite":{"inputs":["assets/points.csv"],"output":"sites.gpkg","options":{"longitude":"lon","latitude":"lat"}}},"facts":{"featureCount":2,"crsEpsg":4326,"duplicatesRemoved":1},"read":{"features":2,"epsg":4326,"first":"A"},"preview":true},
+      {"name":"map.produce","args":{"composite":{"inputs":["sites.gpkg","assets/later.geojson"],"output":"atlas.html","options":{"columns":2,"rows":1,"titles":["2020","2025"]}}},"facts":{"sheets":2,"periods":2,"featureCount":3,"offline":true},"read":{"maps":4,"sheets":2,"symbols":6}},
+      {"name":"gis.delivery.export","args":{"path":"sites.gpkg","callId":"$call0","output":"delivery.zip"},"facts":{"sourceBytes":98304},"read":{"payload":"data/source.gpkg","bytes":98304}}
+    ]
+  },
+  {
+    "id":"terrain","group":"G3","prompt":"Estimate suitability, map connected flooding, then check land-cover transitions from red and NIR imagery at the study site.",
+    "tools":[
+      {"name":"raster.algebra","args":{"composite":{"inputs":["assets/dem.tif","assets/cost.tif"],"output":"score.tif","options":{"weights":[3,1],"costs":[false,true]}}},"facts":{"criteria":2,"validCells":9,"minScore":0,"maxScore":1,"meanScore":0.5416666666666666},"read":{"bands":1,"cells":9,"sums":[4.875]}},
+      {"name":"hydro.watershed","args":{"composite":{"inputs":["assets/dem.tif"],"output":"flood.tif","options":{"row":2,"column":1,"waterLevelM":4}}},"facts":{"basinCells":9,"floodedCells":4,"maxDepthM":2,"pixelAreaM2":100,"floodedAreaM2":400,"selectedBasinTruncated":true},"read":{"bands":4,"cells":9,"lastSum":5}},
+      {"name":"raster.change_detect","args":{"composite":{"inputs":["assets/before.tif","assets/after.tif","assets/mask.tif","assets/pair.json"],"output":"runs/transition.tif","options":{"threshold":0}}},"facts":{"lowLowM2":100,"lowHighM2":100,"highLowM2":100,"highHighM2":100,"rowLowM2":200,"rowHighM2":200,"columnLowM2":200,"columnHighM2":200,"totalM2":400,"totalHa":0.04},"read":{"bands":4,"cells":4,"sums":[0,0,0,6],"classes":[0,1,2,3]}}
+    ]
+  },
+  {
+    "id":"survey","group":"G7","prompt":"Import WKT control locations and report residual and closed-traverse diagnostics.",
+    "tools":[
+      {"name":"gis_io_convert.batch","args":{"composite":{"inputs":["assets/wkt.csv"],"output":"control.geojson","options":{"wkt":"geom_wkt"}}},"facts":{"featureCount":1,"crsEpsg":4326,"duplicatesRemoved":0},"read":{"features":1,"epsg":4326,"first":"C"}},
+      {"name":"spatial.regression.fit","args":{"composite":{"inputs":["assets/observations.json"],"output":"runs/residuals.json","options":{"sha256":"$observationHash"}}},"facts":{"observations":6,"rSquared":0.942857142857,"rmse":0.792824967172,"moranI":-0.577922077922,"breuschPaganLM":0.544212608712,"hc3SE0":0.694081582189,"hc3SE1":0.291688588643},"read":{"observations":6}},
+      {"name":"survey.adjust_network","args":{"composite":{"inputs":["assets/network.json"],"output":"runs/closure.json","options":{"linearToleranceM":0.25,"angularToleranceArcsec":400,"elevationToleranceM":0.1}}},"facts":{"legs":4,"linearM":0.25,"angularArcsec":450,"elevationM":0.125,"linearPass":true,"angularPass":false,"elevationPass":false},"read":{"linearM":0.25,"angularArcsec":450,"elevationM":0.125}}
+    ]
+  },
+  {
+    "id":"mixed","group":"G2","prompt":"Import the station table, render the elevation map and package both verified files together.",
+    "tools":[
+      {"name":"gis_io_convert.batch","args":{"composite":{"inputs":["assets/points.csv"],"output":"stations.gpkg","options":{"longitude":"lon","latitude":"lat"}}},"facts":{"featureCount":2,"crsEpsg":4326,"duplicatesRemoved":1},"read":{"features":2,"epsg":4326,"first":"A"},"preview":true},
+      {"name":"map.produce","receipt":"v1","args":{"title":"Elevation","raster":"assets/dem.tif","style":"assets/style.json","output":"elevation.png"},"facts":{"status":"PASSED","readbackPassed":true,"sourceMatch":true},"read":{"width":1260,"height":840}},
+      {"name":"gis.delivery.export","args":{"mode":"bundle-mixed-v1","path":"stations.gpkg","callId":"$call0","mapCallId":"$call1","output":"mixed.zip"},"facts":{"sourceBytes":"$sourceBytes"},"read":{"members":["data/source.gpkg","map/map.png","report.json","MANIFEST_SHA256.json"]}}
+    ]
+  }
+]

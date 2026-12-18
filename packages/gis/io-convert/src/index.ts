@@ -1,4 +1,5 @@
 /** Native fixed-profile GDAL conversion tool. @module */
+import { withComposite } from '@deepseek-ai/dsh-gis-plugin-catalog/contracts'
 import type { Context } from '@deepseek-ai/cordis'
 
 import { defineTool } from '@deepseek-ai/dsh-tools'
@@ -41,7 +42,7 @@ export const Config: z<Config> = z.object({
 /** @param ctx - Native DSH services required by the adapter. @param config - explicit runtime, workspace and budgets. */
 export function apply(ctx: Context, config: Config): void {
   const converter = new Converter(ctx, config, fileURLToPath(new URL('./backend.py', import.meta.url)))
-  const tool = defineTool({
+  const tool = withComposite(ctx, defineTool({
     name: 'gis_io_convert.batch',
     description: 'Convert GeoJSON ↔ GeoPackage or ENVI ↔ GeoTIFF in strict mode. Use raster_envi_remote_to_gtiff for multispectral .dat + .hdr to keep raw DN with default scale/offset and a hashed .envi.json companion (reflectance scale factor, wavelength, fwhm, bbl, description and band names). Use vector_shp_to_gpkg for .shp + .shx + .dbf + .prj and optional .cpg, including projected CRS. Rejects extra sidecars. Publishes a new workspace directory after full readback QC. Scientific validity remains unverified.',
     parameters: parameterSchema,
@@ -52,7 +53,8 @@ export function apply(ctx: Context, config: Config): void {
         sessionId: exec.agent.id, cwd: exec.agent.session.header.cwd, callId: exec.callId, signal: exec.signal,
       })
     },
-  })
+  }), import.meta.url,
+  'One CSV/XLS/XLSX to .gpkg or .geojson. options {longitude, latitude} or {wkt} names WGS84 columns. Trim values and remove duplicate rows.', config)
   ctx.effect(() => {
     const unregister = ctx.tools.register(tool)
     return async () => { unregister(); await converter.dispose() }

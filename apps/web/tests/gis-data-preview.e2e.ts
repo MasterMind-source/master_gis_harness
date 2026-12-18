@@ -1,7 +1,8 @@
 /** Native Files → GIS Sidebar → authenticated Host renderer, without a model call. */
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
-import { mkdir, mkdtemp, writeFile, rm } from 'node:fs/promises'
+import { createHash } from 'node:crypto'
+import { copyFile, readFile, mkdir, mkdtemp, writeFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { chromium, type Browser, type Page } from 'playwright'
@@ -25,6 +26,7 @@ it('opens bounded thumbnails and refusals through the native Session file Sideba
     browser = await chromium.launch()
     page = await newEnglishPage(browser)
     const consoleState = watchConsole(page)
+    page.setDefaultTimeout(10000)
     await page.goto(scaffold.authenticatedUrl, { waitUntil: 'load' })
     await connectFreshWorkspace(page, scaffold.workspaceCwd)
     const agent = scaffold.ctx.agents.list()[0]
@@ -43,6 +45,12 @@ s=osr.SpatialReference(); s.ImportFromEPSG(4326)
 l=ds.CreateLayer('points',s,ogr.wkbPoint)
 f=ogr.Feature(l.GetLayerDefn()); g=ogr.Geometry(ogr.wkbPoint); g.AddPoint_2D(1,2); f.SetGeometry(g); l.CreateFeature(f); ds=None
 open(os.path.join(p,'refused.png'),'w').write('not png')`, cwd])
+    const live = process.env.GIS_E2E_EVIDENCE
+    if (live) {
+      for (const [source, target] of [['sites.gpkg', 'preview.gpkg'], ['score.tif', 'preview.tif'], ['elevation.png', 'preview.png']] as const) {
+        await copyFile(join(live, 'instances/table/workspace', source), join(cwd, target))
+      }
+    }
     agent.session.append('turn/start', { turn: 1 })
     agent.session.append('user/message', createUserMessage({ content: [{ type: 'text', text: 'Inspect the workspace files.' }], source: { kind: 'user' } }), { surfaceOp: 'append' })
     agent.session.append('step/start', { turn: 1, step: 1 })
@@ -53,24 +61,30 @@ open(os.path.join(p,'refused.png'),'w').write('not png')`, cwd])
     await page.getByText('Preview files are ready.', { exact: true }).waitFor()
     await page.locator('[data-sidebar-right-expand]').click()
     const column = page.locator('[data-rightbar-col]')
-    await column.locator('[data-sidebar-right-guide-entry="files"]').click()
     await column.locator('[data-files-state="tree"]').waitFor({ state: 'visible' })
     for (const [name, format] of [['preview.png', 'PNG'], ['preview.jpg', 'JPEG'], ['preview.tif', 'GeoTIFF'], ['preview.gpkg', 'GPKG']] as const) {
       await column.locator('[data-files-entry="file"]').getByRole('button', { name, exact: true }).click()
       const pane = column.getByTestId('gis-preview')
-      await pane.getByTestId('gis-thumbnail').waitFor({ state: 'visible' })
-      await expect.poll(() => pane.innerText()).toContain(format)
-      await expect.poll(() => pane.getByTestId('gis-thumbnail').evaluate((node: HTMLImageElement) => node.complete && node.naturalWidth > 0)).toBe(true)
-      expect(await pane.innerText()).toContain('scientific')
       if (format === 'GeoTIFF') {
-        expect(await pane.getByTestId('gis-raster-metadata').innerText()).toContain('EXPLORATORY_ONLY')
-        expect(await pane.getByTestId('gis-raster-metadata').innerText()).toContain('first-band-nearest-sampled-finite-range-grayscale')
+        await pane.getByTestId('gis-raster-stats').waitFor()
+        expect(await pane.getByTestId('gis-spatial-summary').innerText()).toContain(live ? '3 × 3' : '64 × 32')
+      } else if (format === 'GPKG') {
+        await pane.getByTestId('gis-map-stage').waitFor()
+        await pane.getByTestId('gis-attribute-table').waitFor()
+      } else {
+        await pane.getByTestId('gis-thumbnail').waitFor()
+        await expect.poll(() => pane.getByTestId('gis-thumbnail').evaluate((node: HTMLImageElement) => node.complete && node.naturalWidth > 0)).toBe(true)
       }
-      expect(await pane.innerText()).toContain(String(agent.session.id))
-      expect(await pane.innerText()).toContain('Unverified')
+      expect(await pane.innerText()).toContain(format === 'GeoTIFF' ? 'GTiff' : format)
+      expect(await pane.getByTestId('gis-science-badge').innerText()).toContain('Science UNKNOWN')
+      await pane.locator('details > summary').first().click()
+      const evidence = await pane.locator('details[open]').first().innerText()
+      expect(evidence).toContain(String(agent.session.id))
+      expect(evidence).toContain('Unverified')
+      expect(evidence).toContain(createHash('sha256').update(await readFile(join(cwd, name))).digest('hex'))
       await mkdir(shots, { recursive: true })
       await page.screenshot({ path: join(shots, `sidebar-${format}.png`), fullPage: true })
-      await pane.getByRole('button', { name: 'Close preview', exact: true }).click()
+      await pane.getByRole('button', { name: 'Close', exact: true }).click()
       await column.locator('[data-files-state=tree]').waitFor({ state: 'visible' })
     }
     await column.locator('[data-files-entry="file"]').getByRole('button', { name: 'refused.png', exact: true }).click()

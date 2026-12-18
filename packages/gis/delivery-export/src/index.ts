@@ -1,4 +1,5 @@
 /** Export one authorized recorded GIS artifact with bounded lineage and QC. */
+import { emitReceiptV2 } from '@deepseek-ai/dsh-gis-plugin-catalog/contracts'
 import { auditedProducer } from '@deepseek-ai/dsh-gis-workbench-policy'
 import type { Context } from '@deepseek-ai/cordis'
 import { defineTool } from '@deepseek-ai/dsh-tools'
@@ -294,7 +295,10 @@ export function apply(ctx: Context, config: Config): void {
                 validation,
                 output: args.output,
               })
-              return {
+              return emitReceiptV2({
+                plugin: 'gis-delivery-export', pluginVersion: '0.2.0', composite: 'archive',
+                readback: { sourceBytes: result.usage.sourceBytes, archiveBytes: result.output.sizeBytes },
+                execution: { state: 'completed' },
                 success: true,
                 sessionId: session.id,
                 callId: exec.callId,
@@ -302,13 +306,13 @@ export function apply(ctx: Context, config: Config): void {
                 ...result,
                 source: { path: args.path, sha256: link(record.output).sha256 },
                 qc: {
-                  packaging: 'PASS',
+                  status: 'PASSED', readbackPassed: true, packaging: 'PASS',
                   byteIntegrity: 'PASS',
                   producerQc: record.qc ? 'RECORDED' : 'UNKNOWN',
                   independentQc: 'NOT_VERIFIED',
                   scientificCertification: 'NOT_VERIFIED',
                 },
-              }
+              })
             }
           })()
           active.add(pending)

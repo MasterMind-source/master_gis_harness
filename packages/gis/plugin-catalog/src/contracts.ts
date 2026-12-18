@@ -2,3 +2,4 @@
 export * from './capabilities.ts'
 export * from './outcomes.ts'
 export * from './facts.ts'
+export * from './composite.ts'

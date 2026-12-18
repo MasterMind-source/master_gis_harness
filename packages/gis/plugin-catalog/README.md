@@ -21,6 +21,8 @@ Read-only projection of GIS designs and native Host inventory.
 
 ## Usage
 
+A tool’s receipt version is the highest audited version for that tool. The package declares the maximum across its tools. A `composite` entry selects an additional single-file worker. It requires a writable Session and sandbox policy, verifies a second read-only run and publishes exclusively. Its `gis.receipt.v2` card binds source and output digests, call identity and reopened measurements.
+
 The GIS plugin catalog is an optional Host-side service. It lists the canonical designs bundled with the package and separately reports package resolution, Loader state and tool visibility. Enable the disabled `gis-plugin-catalog` entry through the DSH profile when a trusted Host consumer needs it.
 
 ## Query

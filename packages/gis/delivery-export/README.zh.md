@@ -20,6 +20,8 @@ kind: package-bundle
 <a id="dev-note"></a>
 ## 开发备注
 
+ZIP 收据的 `gis.receipt.v2` 卡片显示源文件和归档字节数。读回检查获准的 ASCII 成员名、大小、CRC 和摘要。打包仅证明字节完整性。
+
 主产物类型必须获得生产者能力表中的 `delivery` 授权。仅通过预览收据校验无法将文件加入 ZIP。
 
 <a id="model-experience"></a>

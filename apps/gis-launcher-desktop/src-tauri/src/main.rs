@@ -1,0 +1,114 @@
+//! Local launcher window and unprivileged workbench windows. Only the main window can call core.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+use gis_launcher_ipc::{Core, Reply, Request};
+use serde_json::{json, Value};
+use std::{env, path::PathBuf, sync::Mutex};
+use tauri::{
+    AppHandle, Manager, RunEvent, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent,
+};
+
+struct Host(Mutex<Result<Core, String>>);
+
+impl Host {
+    fn call(&self, request: Request) -> Result<Reply, String> {
+        let mut guard = self.0.lock().map_err(|_| "IPC_UNAVAILABLE")?;
+        guard.as_mut().map_err(|code| code.clone())?.call(request)
+    }
+
+    fn shutdown(&self) {
+        let mut guard = self.0.lock().unwrap_or_else(|error| error.into_inner());
+        if let Ok(core) = guard.as_mut() {
+            if core.shutdown().is_err() {
+                eprintln!("GIS cleanup uncertain. Check instance logs before restarting.");
+            }
+        }
+    }
+}
+
+fn connect(app: &AppHandle) -> Result<Core, String> {
+    let cli = env::var_os("GIS_LAUNCHER_CORE")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("../../../packages/gis/launcher-core/lib/cli.js")
+        });
+    let root = match env::var_os("GIS_LAUNCHER_ROOT") {
+        Some(path) => PathBuf::from(path),
+        None => app
+            .path()
+            .app_local_data_dir()
+            .map_err(|_| "CHECK_LAUNCHER_PATHS")?
+            .join("core"),
+    };
+    Core::spawn(&cli, &root)
+}
+
+fn open_workbench(app: &AppHandle, id: &str, url: String) -> Result<(), ()> {
+    let url = tauri::Url::parse(&url).map_err(|_| ())?;
+    let origin = url.origin();
+    let label = format!("workbench-{id}");
+    if let Some(old) = app.get_webview_window(&label) {
+        old.destroy().map_err(|_| ())?;
+    }
+    WebviewWindowBuilder::new(app, label, WebviewUrl::External(url))
+        .title(format!("GIS · {id}"))
+        .inner_size(1200.0, 850.0)
+        .incognito(true)
+        .on_navigation(move |next| next.origin() == origin)
+        .build()
+        .map(|_| ())
+        .map_err(|_| ())
+}
+
+#[tauri::command]
+async fn launcher(window: WebviewWindow, request: Request) -> Result<Value, String> {
+    if window.label() != "main" {
+        return Err("ACCESS_DENIED".into());
+    }
+    let app = window.app_handle().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let host = app.state::<Host>();
+        let closing = match &request {
+            Request::Stop { id } => Some(format!("workbench-{id}")),
+            _ => None,
+        };
+        match host.call(request)? {
+            Reply::Open { id, url } => {
+                if open_workbench(&app, &id, url).is_err() {
+                    host.call(Request::Stop { id })?;
+                    return Err("WORKBENCH_FAILED".to_owned());
+                }
+                Ok(json!({"id": id}))
+            }
+            Reply::Data(result) => {
+                if let Some(view) = closing.and_then(|label| app.get_webview_window(&label)) {
+                    view.destroy().map_err(|_| "CLOSE_VIEW")?;
+                }
+                Ok(result)
+            }
+        }
+    })
+    .await
+    .map_err(|_| "IPC_UNAVAILABLE")?
+}
+
+fn main() {
+    let app = tauri::Builder::default()
+        .setup(|app| {
+            app.manage(Host(Mutex::new(connect(app.handle()))));
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![launcher])
+        .build(tauri::generate_context!())
+        .expect("Cannot initialize GIS Launcher");
+    app.run(|app, event| match event {
+        RunEvent::WindowEvent {
+            label,
+            event: WindowEvent::Destroyed,
+            ..
+        } if label == "main" => app.exit(0),
+        RunEvent::ExitRequested { .. } | RunEvent::Exit => app.state::<Host>().shutdown(),
+        _ => {}
+    });
+}

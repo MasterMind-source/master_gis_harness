@@ -25,6 +25,7 @@
     "bundle": "tsdown"
   },
   "dependencies": {
+    "@deepseek-ai/dsh-gis-plugin-catalog": "workspace:*",
     "@deepseek-ai/dsh-gis-sandbox-runner": "workspace:*",
     "@deepseek-ai/dsh-gis-workbench-policy": "workspace:~",
     "@deepseek-ai/schemastery": "workspace:~"
@@ -65,11 +66,16 @@
     "domain": "delivery",
     "capabilities": [
       {
-        "tool": "gis.delivery.export"
+        "tool": "gis.delivery.export",
+        "profile": "archive",
+        "version": "0.2.0",
+        "artifactKind": "zip"
       }
     ],
-    "receiptVersion": 0,
-    "artifactKinds": [],
+    "receiptVersion": 2,
+    "artifactKinds": [
+      "zip"
+    ],
     "runtimeLayer": "local",
     "permissions": {}
   }

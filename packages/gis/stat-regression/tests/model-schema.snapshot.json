@@ -1,7 +1,7 @@
 [
   {
     "name": "spatial.regression.fit",
-    "description": "Fit a predeclared cross-sectional ordinary least squares model with HC3 covariance. Uses a registered numeric table and hash-pinned evidence. Returns in-sample fit and artifact references.",
+    "description": "Fit a predeclared cross-sectional ordinary least squares model with HC3 covariance. Uses a registered numeric table and hash-pinned evidence. Returns in-sample fit and artifact references. Alternatively supply only composite. One assets JSON {x:number[][],y:number[],coordinates:[east,north][]} to .json residual diagnostics. options {sha256} pins input.",
     "parameters": {
       "type": "object",
       "properties": {
@@ -100,16 +100,33 @@
         "output_name": {
           "type": "string",
           "description": "Unused name in the authorized Session runs directory."
+        },
+        "composite": {
+          "type": "object",
+          "description": "One assets JSON {x:number[][],y:number[],coordinates:[east,north][]} to .json residual diagnostics. options {sha256} pins input.",
+          "required": [
+            "inputs",
+            "output",
+            "options"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "inputs": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "output": {
+              "type": "string"
+            },
+            "options": {
+              "type": "object",
+              "additionalProperties": true
+            }
+          }
         }
-      },
-      "required": [
-        "model",
-        "data",
-        "assumptions",
-        "alpha",
-        "multiple_testing",
-        "output_name"
-      ]
+      }
     }
   },
   {

@@ -1,0 +1,133 @@
+/** Each required tool must independently pass event, native receipt, file and request checks. */
+import { isDeepStrictEqual } from 'node:util'
+import { join, extname } from 'node:path'
+import { z } from 'zod'
+import { withSandbox } from '@deepseek-ai/dsh-gis-sandbox-runner'
+import { producerReceipt, producerReceiptV1 } from '@deepseek-ai/dsh-gis-workbench-policy'
+import { gisCapability } from '@deepseek-ai/dsh-gis-plugin-catalog/contracts'
+
+const fields = z.record(z.string().min(1), z.json()).refine(obj => Object.keys(obj).length > 0)
+const entry = z.strictObject({
+  name: z.string().min(1), args: z.record(z.string(), z.json()), facts: fields, read: fields,
+  preview: z.boolean().optional(), receipt: z.enum(['v1','v2']).default('v2'),
+})
+const unique = list => new Set(list).size === list.length
+export const tableSchema = z.array(z.strictObject({
+  id: z.string().regex(/^[a-zA-Z0-9_-]+$/), group: z.string().regex(/^G[1-8]$/), prompt: z.string().min(1),
+  tools: z.array(entry).min(3).max(5).refine(tools => unique(tools.map(tool => tool.name))),
+})).min(1).refine(rows => unique(rows.map(row => row.id)))
+export const usageSchema = z.strictObject({
+  inputTokens: z.int().nonnegative(), outputTokens: z.int().positive(),
+  cacheReadTokens: z.int().nonnegative(), cacheWriteTokens: z.int().nonnegative(),
+})
+export function clean(text, secrets) {
+  return !secrets.some(value => value && text.includes(value))
+    && !/(?:\bsk-[\w-]{12,}|bearer\s+[\w.~-]{12,}|(?:api[_-]?key|session_token)["' ]*[:=]["' ]*[\w.-]{10,})/i.test(text)
+}
+
+function check(condition, code) {
+  if (!condition) throw new Error(code)
+}
+function expectFields(actual, expected, code) {
+  for (const [key, value] of Object.entries(expected)) {
+    check(Object.hasOwn(actual,key) && isDeepStrictEqual(actual[key], value), code)
+  }
+}
+export function substitute(data, variables) {
+  return JSON.parse(JSON.stringify(data), (_, value) => {
+    if (typeof value !== 'string' || !value.startsWith('$')) return value
+    check(Object.hasOwn(variables, value.slice(1)), 'REFERENCE')
+    return variables[value.slice(1)]
+  })
+}
+
+async function reopen(root, output, signal) {
+  const {path, sha256, sizeBytes} = output
+  check(/^[a-f0-9]{64}$/.test(sha256) && Number.isSafeInteger(sizeBytes) && sizeBytes > 0, 'ARTIFACT')
+  const name = 'artifact' + extname(path)
+  return withSandbox({root, worker: join(import.meta.dirname, 'readback.py'),
+    inputs: [{path, name, sha256, maxBytes:sizeBytes, exactBytes:true}], inputBytes:sizeBytes,
+    outputBytes:1048576, stdoutBytes:1048576}, signal, async job => {
+    check(job.inputs[name].bytes === sizeBytes && job.inputs[name].sourceSha256 === sha256, 'HASH')
+    return JSON.parse((await job.run({name})).stdout)
+  })
+}
+
+/** Read persisted events. An omitted call still gets its own failed record. */
+export async function verifyRow(row, {ctx, root, sessionId, events, requests, leakFree, variables, signal}) {
+  const records = []
+  const calls = events.filter(e => e.type === 'tool/call')
+  const seen = {...variables}
+  for (const [index, spec] of row.tools.entries()) {
+    const record = {name:spec.name, plugin:gisCapability(spec.name)?.id, invoked:false, leakFree, passed:false}
+    records.push(record)
+    let stage = 'SECRET'
+    try {
+      check(leakFree, stage)
+      stage = 'CALL'
+      const matches = calls.filter(e => e.data.name === spec.name)
+      check(matches.length === 1, stage)
+      const {data, seq} = matches[0]
+      const {callId, step} = data
+      const args = JSON.parse(data.arguments)
+      const results = events.filter(e => e.type === 'tool/result' && e.data.message.toolCallId === callId)
+      const status = results.length === 1 && results[0].data.message.isError === false ? 'success' : 'failed'
+      Object.assign(record,{invoked:true, args, callId, status})
+      if (status === 'failed') record.errorCode = results[0]?.data.message.content[0]?.text?.match(/GIS_[A-Z_]+/)?.[0] ?? 'TOOL_FAILED'
+      check(isDeepStrictEqual(args, substitute(spec.args, seen)), 'ARGUMENTS')
+      seen['call'+index] = callId
+      stage = 'USAGE'
+      const attempts = events.filter(e => e.type === 'assistant/message' && e.data.step === step && e.seq < seq)
+      check(attempts.length === 1, stage)
+      const {message,requestId,usage} = attempts[0].data
+      const account = requests.filter(r => r.requestId === requestId)
+      check(account.length === 1 && requestId && isDeepStrictEqual(account[0].usage, usage)
+        && account[0].callIds.includes(callId) && message.content.some(c => c.type === 'tool-call'
+          && c.id === callId && c.name === spec.name && c.arguments === data.arguments), stage)
+      Object.assign(record,{requestId, usage:usageSchema.parse(usage)})
+      stage = 'RECEIPT'
+      check(status === 'success' && results[0].data.step === step, stage)
+      const reader = spec.receipt === 'v1' ? producerReceiptV1 : producerReceipt
+      const receipt = reader(events, callId, sessionId, code => { throw new Error(code) })
+      if (spec.receipt === 'v2') check(receipt.receiptVersion === 'gis.receipt.v2', stage)
+      record.receipt = spec.receipt
+      if (spec.receipt === 'v2') {
+        record.verifiedFacts = receipt.verifiedFacts
+        record.deliveryCard = receipt.deliveryCard
+      }
+      stage = 'FACTS'
+      record.facts = spec.receipt === 'v2' ? Object.fromEntries(receipt.verifiedFacts.map(f => [f.name,f.value])) : receipt.qc
+      const mixed = args.mode === 'bundle-mixed-v1'
+      const sources = mixed ? [args.callId, args.mapCallId].map(id => records.find(r => r.passed && r.callId === id).output) : []
+      if (mixed) check(isDeepStrictEqual(sources.map(s=>s.sha256), receipt.inputs.map(s=>s.sha256)), stage)
+      expectFields(record.facts, mixed ? substitute(spec.facts, {sourceBytes:sources.reduce((n,s)=>n+s.sizeBytes,0)}) : spec.facts, stage)
+      stage = 'ARTIFACT'
+      record.output = receipt.output
+      if (args.composite) {
+        check(receipt.output.path === args.composite.output &&
+          isDeepStrictEqual(receipt.inputs.map(item=>item.path),args.composite.inputs),stage)
+      }
+      record.readback = await reopen(root, receipt.output, signal)
+      expectFields(record.readback, spec.read, stage)
+      if (receipt.artifacts) {
+        record.members = []
+        for (const member of Object.values(receipt.artifacts)) {
+          record.members.push({output:member,readback:await reopen(root,member,signal)})
+        }
+      }
+      if (receipt.composite === 'archive') check(record.readback.digest === receipt.inputs[0].sha256, stage)
+      if (mixed) check(isDeepStrictEqual(record.readback.digests.slice(0,2), sources.map(s=>s.sha256)), stage)
+      if (spec.preview) {
+        stage = 'PREVIEW'
+        const view = await ctx.gisDataPreview.preview({sessionId, workspaceRoot:root},receipt.output.path,signal)
+        check(view.ok && view.value.sha256 === receipt.output.sha256 && view.value.source.verified
+          && view.value.source.callId === callId,stage)
+        record.preview = {format:view.value.format, sha256:view.value.sha256}
+      }
+      record.passed = true
+    } catch {
+      record.failure = stage
+    }
+  }
+  return records
+}

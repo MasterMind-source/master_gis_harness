@@ -22,6 +22,8 @@ Convert supported vector and raster datasets with six fixed GDAL profiles. Compl
 
 ## Use this package
 
+For a quick import, pass only `composite` with one CSV, XLS or XLSX path in `inputs`, a new `.gpkg` or `.geojson` in `output` and column names in `options` using `longitude` and `latitude` or `wkt`. Use one sheet and WGS84 coordinates. The worker trims fields, removes duplicate rows and rejects mixed geometry types or invalid coordinates. The card gives the reopened EPSG code and counts.
+
 Mount the plugin beside the existing native tools and local subprocess services in a `dsh` composition.
 
 ### When to choose it

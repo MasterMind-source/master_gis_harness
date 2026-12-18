@@ -32,3 +32,14 @@ class CapabilityTests(unittest.TestCase):
         package['version'] = 'future'
         with self.assertRaises(ValueError):
             audit(package, ['pointcloud.surface'], {})
+
+    def test_composite_grants_and_legacy_sibling(self):
+        package = json.loads((root.parent / 'raster-algebra/package.json').read_text())
+        tools = ['raster.algebra', 'raster.mask_reclass']
+        rows = {}
+        audit(package, tools, rows)
+        self.assertEqual([rows[name]['receiptVersion'] for name in tools], [2, 1])
+        for invalid in ['atlas', None]:
+            package['dshGis']['capabilities'][0]['composite'] = invalid
+            with self.assertRaises(ValueError):
+                audit(package, tools, {})
