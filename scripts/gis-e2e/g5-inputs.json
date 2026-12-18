@@ -1,0 +1,269 @@
+{
+  "3d-analysis": {
+    "datasets": [
+      {
+        "id": "zero",
+        "path": "assets/zero.wkt",
+        "revision": "56f177728092006dbfe4bf6ed88f9e7235e8ae2e032bb58767462b05e864e5cc",
+        "objectId": "zero",
+        "frameRef": "control",
+        "source": "Project-authored analytic control origin"
+      },
+      {
+        "id": "thirteen",
+        "path": "assets/thirteen.wkt",
+        "revision": "446f5c308075a9f3ece3f5296b6ea18b9c16d9d13c735d1c43e09e9c5ed8146f",
+        "objectId": "thirteen",
+        "frameRef": "control",
+        "source": "Project-authored analytic control endpoint"
+      }
+    ],
+    "frames": [
+      {
+        "id": "bunny",
+        "verticalReference": "Bunny scanner local Z coordinate",
+        "source": "Research geometry, prior archive metre registration. Original XYZ axes retained."
+      },
+      {
+        "id": "control",
+        "verticalReference": "Analytic local origin",
+        "source": "Project-authored controls"
+      },
+      {
+        "id": "other",
+        "verticalReference": "Different local origin",
+        "source": "Project-authored foreign frame"
+      }
+    ],
+    "runtimeProfile": "fedora43"
+  },
+  "3d-conversion": {
+    "datasets": [
+      {
+        "id": "bunny",
+        "path": "bunny.ply",
+        "format": "ply_triangle",
+        "revision": "d628625d14fbe5deecb123536b515405c522984d43488cc24f91980eb75edadc",
+        "objectId": "bunny",
+        "frameRef": "bunny-local",
+        "sourceNote": "Stanford University Computer Graphics Laboratory, bun_zipper_res3.ply. https://graphics.stanford.edu/pub/3Dscanrep/bunny.tar.gz"
+      }
+    ],
+    "frames": [
+      {
+        "id": "bunny-local",
+        "kind": "LOCAL_UNREFERENCED",
+        "lengthUnit": "m",
+        "upAxis": "Y",
+        "source": "Stanford zipper reconstruction. Metres and Y-up are acceptance fixture declarations."
+      },
+      {
+        "id": "sample-grid",
+        "kind": "PROJECTED_ANCHORED",
+        "lengthUnit": "mm",
+        "upAxis": "Y",
+        "horizontalEpsg": 32618,
+        "originM": [
+          500000.125,
+          4500000.25,
+          12.75
+        ],
+        "heightReference": "Fixture benchmark Z0",
+        "source": "Project-authored anchor and local height reference."
+      },
+      {
+        "id": "unsupported-geographic",
+        "kind": "PROJECTED_ANCHORED",
+        "lengthUnit": "mm",
+        "upAxis": "Y",
+        "horizontalEpsg": 4326,
+        "originM": [
+          500000.125,
+          4500000.25,
+          12.75
+        ],
+        "heightReference": "Fixture benchmark Z0",
+        "source": "Geographic refusal fixture."
+      }
+    ],
+    "surfaces": [
+      {
+        "id": "grid",
+        "revision": "d2c9ca34adbe2bd2ab3a1ec3a464e4fdd3b6d560c1f8c527664293d559c38cfd",
+        "path": "assets/grid.tif",
+        "heightReference": "local metres"
+      }
+    ]
+  },
+  "3d-digital-twin": {
+    "inputs": [
+      {
+        "mappingPath": "assets/public/mapping.json",
+        "mappingSha256": "cf2317a8c760af321673edeafb26596346dff227acdc3dab308eb36c53b59c18",
+        "observationsSha256": "b6d9323d7b7622432cc9c1952fab2ecbc4d5d3943c1288264f9fc07d192cd365",
+        "mappingVersion": "coops-2-gauges-v1",
+        "source": "https://api.tidesandcurrents.noaa.gov/api/prod/",
+        "sourceVersion": "NOAA water_level, 2024-01-15T00:00:00Z to 01:00:00Z, 9414290 and 9414750; local fixture public v1",
+        "terms": "US Government public-domain NOAA observations; derived acceptance fixture, local projection use"
+      }
+    ]
+  },
+  "3d-modeling": {
+    "inputs": [
+      {
+        "path": "assets/repair.obj",
+        "sha256": "ed09f87b7353fbad82d1a27d7c6ffe2116ee3243c4be66b26945e912bdc0695d",
+        "source": "https://formatodyssey.com/sample/obj",
+        "sourceVersion": "Derived fixture v1 repair from 036c9c1f083396535adc25ec29acc9727d89dda22f05cf3b22d878ea252168ce",
+        "terms": "CC0-1.0; local validation use",
+        "coordinateFrame": "UNSPECIFIED",
+        "coordinateUnit": "UNSPECIFIED"
+      }
+    ]
+  },
+  "3d-scene": {
+    "inputs": [
+      {
+        "path": "assets/sample/scene.json",
+        "sha256": "dbe5796d0cab7811f5772091c10da0e7ba5a3ffcd092d55b8bc6883f3b6163ac",
+        "frameId": "LOCAL:SceneFixture",
+        "resources": [
+          {
+            "uri": "models/alias.glb",
+            "sha256": "ed52f7192b8311d700ac0ce80644e3852cd01537e4d62241b9acba023da3d54e",
+            "frameId": "LOCAL:SceneFixture",
+            "allowPackageCopy": true,
+            "source": "https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Assets/main/Models/Box/README.md",
+            "sourceVersion": "Box original SHA-256 ed52f7192b8311d700ac0ce80644e3852cd01537e4d62241b9acba023da3d54e",
+            "terms": "CC-BY-4.0; approved local validation copy",
+            "attribution": "Cesium (2017), Khronos glTF Sample Assets"
+          },
+          {
+            "uri": "models/box.glb",
+            "sha256": "ed52f7192b8311d700ac0ce80644e3852cd01537e4d62241b9acba023da3d54e",
+            "frameId": "LOCAL:SceneFixture",
+            "allowPackageCopy": true,
+            "source": "https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Assets/main/Models/Box/README.md",
+            "sourceVersion": "Box original SHA-256 ed52f7192b8311d700ac0ce80644e3852cd01537e4d62241b9acba023da3d54e",
+            "terms": "CC-BY-4.0; approved local validation copy",
+            "attribution": "Cesium (2017), Khronos glTF Sample Assets"
+          },
+          {
+            "uri": "models/interleaved.glb",
+            "sha256": "b2ae631f118f1d13f829cdf9d9dc0fe7cb582de20b8c51d17f81f77a1cbf290c",
+            "frameId": "LOCAL:SceneFixture",
+            "allowPackageCopy": true,
+            "source": "https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Assets/main/Models/BoxInterleaved/README.md",
+            "sourceVersion": "BoxInterleaved original SHA-256 b2ae631f118f1d13f829cdf9d9dc0fe7cb582de20b8c51d17f81f77a1cbf290c",
+            "terms": "CC-BY-4.0; approved local validation copy",
+            "attribution": "Cesium (2017), Khronos glTF Sample Assets"
+          }
+        ],
+        "source": "Local independent control plan for two Khronos glTF assets",
+        "sourceVersion": "Local portable scene validation plan v1 sample",
+        "terms": "Approved for local DSH acceptance"
+      }
+    ]
+  },
+  "3d-tiles": {
+    "inputs": [
+      {
+        "path": "assets/sample/tileset.json",
+        "sha256": "9bdf57a75e649abbe9eed10af45a9170dc64848c2616fabaec4d139ad610429c",
+        "contents": [
+          {
+            "uri": "content/original.glb",
+            "sha256": "ed52f7192b8311d700ac0ce80644e3852cd01537e4d62241b9acba023da3d54e"
+          },
+          {
+            "uri": "content/translated.glb",
+            "sha256": "97dfdbead00ee998649b357a25112a14e91d66870f817c40d2438cf8248bafed"
+          }
+        ],
+        "source": "https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Assets/main/Models/Box/README.md",
+        "sourceVersion": "Khronos Box SHA-256 ed52f7192b8311d700ac0ce80644e3852cd01537e4d62241b9acba023da3d54e; local derived tileset fixture v1 sample",
+        "terms": "CC-BY-4.0, Cesium (2017); generated fixture for verification",
+        "frameId": "LOCAL:KhronosBoxFixture"
+      }
+    ]
+  },
+  "ext-pdal": {
+    "datasets": [
+      {
+        "path": "usgs.las",
+        "sha256": "b136085d7eb64a409eba03eb40458420bd9ef1bc2ddf9381b9ef0209331f5444",
+        "source": "USGS and NPS post-Hurricane Sandy survey, tile 18SVE452948"
+      }
+    ],
+    "maxInputBytes": 600000,
+    "maxPoints": 25000,
+    "binarySha256": "f27b7af5f8a4c528b201fc13b0ed225787318f18c2eed91297bedabd00b9c1b0",
+    "librarySha256": "5b46eafc69e280f97b4a557e2c650891e012db1e4230c8cefc032687c2462095"
+  },
+  "geodesy-reference": {
+    "inputs": [
+      {
+        "path": "assets/g2018u4.bin",
+        "sha256": "17f11f6b1f3d0078fbf89ed2bf462ceed2916fcab3d8f4e464a7c6a57afff018"
+      }
+    ]
+  },
+  "gnss-processing": {
+    "inputs": [
+      {
+        "path": "assets/ab020270.21o",
+        "sha256": "70cf28f4d6a624f99bc8b96a9a2d2e09cd2623de8eef54831a31ff8133efdb2d",
+        "source": "https://noaa-cors-pds.s3.amazonaws.com/rinex/2021/027/ab02/ab020270.21o.gz",
+        "sourceVersion": "NOAA NCN AB02 2021-027 publication via NODD",
+        "terms": "NOAA NODD open use; NOAA NGS CORS and UNAVCO attribution"
+      }
+    ]
+  },
+  "survey-adjustment": {
+    "inputs": [
+      {
+        "path": "assets/stroner-levelling-a.gkf",
+        "sha256": "fda3330b313719227113cb5a92d5d45e5f2465c993c5da4a55a80be92bbb4ab8",
+        "source": "https://ftp.gnu.org/gnu/gama/gama-2.33.tar.gz",
+        "sourceVersion": "GNU Gama 2.33, tests/gama-local/input/stroner-levelling-a.gkf",
+        "license": "GPL-3.0-or-later",
+        "verticalDatum": "LOCAL:STRONER-DEMO-A",
+        "heightType": "LOCAL"
+      }
+    ],
+    "backendSha256": "1e1a8cf304216a24b56feaf8302a024a8ddf6f4d53c2ff2cf2b2f29c5de7a3a9"
+  },
+  "survey-engineering": {
+    "inputs": [
+      {
+        "path": "assets/usace.setout.json",
+        "sha256": "c3856ce048b5a6463ca3043ec9a6bfec1fa12da757300ff5e85de921b47c0833",
+        "crs": "LOCAL:USACE-TRAINING",
+        "orientationRef": "usace-sec36-example-320deg",
+        "source": "https://www.publications.usace.army.mil/portals/76/publications/engineermanuals/em_1110-1-1005.pdf#page=70",
+        "sourceVersion": "USACE EM 1110-1-1005 2007, section 3-6 and generated local validation cases",
+        "controlApproval": "TRAINING-FIXTURE-20261213",
+        "terms": "Published USACE training example, verification use"
+      }
+    ]
+  },
+  "ext-rtklib": {
+    "datasets": [
+      {
+        "id": "gsi-0759",
+        "station": "0759",
+        "observation": {
+          "path": "assets/07590920.05o",
+          "sha256": "8474af556633e9c03293a8fb1e2c1f55180b42336b17574a84fda06eb6a02f9e"
+        },
+        "navigation": {
+          "path": "assets/07590920.05n",
+          "sha256": "eb26dce205b59269147035be49db481d38dc51bb8601dac6e84c0c868bb8094a"
+        },
+        "source": "https://github.com/tomojitakasu/RTKLIB/tree/v2.4.3-b34/test/data/rinex",
+        "sourceVersion": "RTKLIB v2.4.3-b34 commit 180043ee24b6",
+        "terms": "GSI Japan sample distributed in RTKLIB; preserve attribution"
+      }
+    ]
+  }
+}

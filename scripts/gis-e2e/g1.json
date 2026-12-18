@@ -1,0 +1,52 @@
+[
+  {
+    "id":"overlay","group":"G1","prompt":"Transform the control point and compare the overlapping survey polygons in UTM 54N.",
+    "tools":[
+      {"name":"vector.reproject","args":{"input":"assets/east.gpkg","layer":"features","targetCrs":"EPSG:32654","output":"east.gpkg"},"facts":{"featureCount":1},"read":{"features":1,"epsg":32654,"first":"east"}},
+      {"name":"vector.overlay.intersection","args":{"input":"assets/a.gpkg","layer":"features","overlay":"assets/b.gpkg","overlayLayer":"features","output":"intersection.gpkg"},"facts":{"featureCount":1},"read":{"features":1,"epsg":32654,"area":4}},
+      {"name":"vector.overlay.difference","args":{"input":"assets/a.gpkg","layer":"features","overlay":"assets/b.gpkg","overlayLayer":"features","output":"difference.gpkg"},"facts":{"featureCount":1},"read":{"features":1,"epsg":32654,"area":12}},
+      {"name":"vector.overlay.erase","args":{"input":"assets/a.gpkg","layer":"features","overlay":"assets/b.gpkg","overlayLayer":"features","output":"erase.gpkg"},"facts":{"featureCount":1},"read":{"features":1,"epsg":32654,"area":12}},
+      {"name":"vector.overlay.union","args":{"input":"assets/a.gpkg","layer":"features","overlay":"assets/b.gpkg","overlayLayer":"features","output":"union.gpkg"},"facts":{"featureCount":3},"read":{"features":3,"epsg":32654,"area":22}}
+    ]
+  },
+  {
+    "id":"grid","group":"G1","prompt":"Align two elevation grids, warp the cost surface and clip the DEM to the site.",
+    "tools":[
+      {"name":"raster.prepare_pair","args":{"reference":"assets/dem.tif","resampling":"nearest","dataKind":"continuous","target":"assets/fine.tif","mode":"align","output":"prepared"},"facts":{"coveredPixelCenters":9},"read":{"cells":9,"sums":[33]}},
+      {"name":"raster.warp_to_grid","args":{"reference":"assets/dem.tif","resampling":"nearest","dataKind":"continuous","input":"assets/cost.tif","coverage":"require-full","output":"warped"},"facts":{"coveredPixelCenters":9},"read":{"cells":9,"sums":[18]}},
+      {"name":"raster.clip_by_polygon","args":{"input":"assets/dem.tif","polygon":"assets/cut.gpkg","output":"clipped","cropToBounds":true},"facts":{"coveredPixelCenters":4},"read":{"cells":4,"sums":[16]}}
+    ]
+  },
+  {
+    "id":"classify","group":"G1","prompt":"Score site suitability, reclassify the elevations under a cost mask and compare interval classes.",
+    "tools":[
+      {"name":"raster.algebra","args":{"composite":{"inputs":["assets/dem.tif","assets/cost.tif"],"output":"score.tif","options":{"weights":[3,1],"costs":[false,true]}}},"facts":{"criteria":2,"validCells":9,"minScore":0,"maxScore":1,"meanScore":0.5416666666666666},"read":{"bands":1,"cells":9,"sums":[4.875]}},
+      {"name":"raster.mask_reclass","args":{"input":{"path":"assets/dem.tif","band":1},"mask":{"path":"assets/cost.tif","band":1,"trueValues":[1,2],"falseValues":[3],"unknownValues":[0]},"mapping":[{"when":"true","minInclusive":2,"maxExclusive":4,"class":1},{"when":"true","minInclusive":4,"maxExclusive":6,"class":2}],"unmapped":"NoData","output":"reclass","outputType":"Byte","outputNoData":255},"facts":{"validCells":6},"read":{"cells":6,"sums":[11]}},
+      {"name":"raster.classify_regions","args":{"input":"assets/dem.tif","output":"regions.tif","band":1,"mode":"INTERVAL_CLASSIFY","breaks":[0,4,6],"classes":[7,9],"connectivity":null,"minimumRegionPixels":1,"intervalRule":"LEFT_CLOSED_RIGHT_OPEN_LAST_CLOSED","outOfRange":"NODATA","nodataPolicy":"PRESERVE_AS_NODATA"},"facts":{"validCells":9},"read":{"cells":9,"sums":[73]}}
+    ]
+  },
+  {
+    "id":"surface","group":"G1","prompt":"Compare surveyed elevations, inspect a flat viewshed and simulate a connected water level on the same flat site.",
+    "tools":[
+      {"name":"terrain.surface_model","args":{"operation":"compare_surfaces","surface_a":"assets/dem.tif","surface_b":"assets/cost.tif","output":"delta.tif","nodata_policy":"common_valid_only"},"facts":{"validCells":9},"read":{"cells":9}},
+      {"name":"terrain.visibility","args":{"operation":"viewshed","dem":"assets/level.tif","observer":{"x":500015,"y":3999985,"height_m":2},"output":"view.tif","backend":"gdal_viewshed","max_distance_m":1000,"earth_curvature":"disabled"},"facts":{"visibleCells":49},"read":{"cells":49}},
+      {"name":"hydro.flood_scenario","args":{"model":"connected_static_water_level","dem":"assets/level.tif","target_water_level":10,"seed":{"x":500015,"y":3999985,"crs":"EPSG:32650","source_ref":"survey"},"vertical_reference":{"vertical_unit":"m","vertical_datum":"local","horizontal_crs":"EPSG:32650","source_ref":"fixture"},"neighbourhood":"eight_connected","mask_policy":"preserve_dem_valid_mask","resource_profile":"deployment_default","output_dir":"water"},"facts":{"floodedCells":49},"read":{"cells":49,"sums":[196]}}
+    ]
+  },
+  {
+    "id":"resources","group":"G1","prompt":"Prepare stations, licensed transport symbols and a land-area legend for an offline atlas.",
+    "tools":[
+      {"name":"gis_io_convert.batch","args":{"composite":{"inputs":["assets/points.csv"],"output":"resource_sites.gpkg","options":{"longitude":"lon","latitude":"lat"}}},"facts":{"featureCount":2,"crsEpsg":4326,"duplicatesRemoved":1},"read":{"features":2,"epsg":4326,"first":"A"},"preview":true},
+      {"name":"map.assets.import_maki","args":{"input":"assets/maki-8.2.0.tgz","symbols":["hospital","airport","harbor"],"output":"runs/transport"},"facts":{"importedSymbols":3},"read":{"importedSymbols":3}},
+      {"name":"map.statistics.area_legend","args":{"input":"assets/2024_Gaz_state_national.zip","field":"ALAND","classCount":5,"output":"runs/legend"},"facts":{"recordCount":52},"read":{"recordCount":52}}
+    ]
+  },
+  {
+    "id":"stations","group":"G1","prompt":"Clean the station CSV, create an offline comparison atlas against the later observations and deliver the verified station package.",
+    "tools":[
+      {"name":"gis_io_convert.batch","args":{"composite":{"inputs":["assets/points.csv"],"output":"sites.gpkg","options":{"longitude":"lon","latitude":"lat"}}},"facts":{"featureCount":2,"crsEpsg":4326,"duplicatesRemoved":1},"read":{"features":2,"epsg":4326,"first":"A"},"preview":true},
+      {"name":"map.produce","args":{"composite":{"inputs":["sites.gpkg","assets/later.geojson"],"output":"atlas.html","options":{"columns":2,"rows":1,"titles":["2020","2025"]}}},"facts":{"sheets":2,"periods":2,"featureCount":3,"offline":true},"read":{"maps":4,"sheets":2,"symbols":6}},
+      {"name":"gis.delivery.export","args":{"path":"sites.gpkg","callId":"$call0","output":"delivery.zip"},"facts":{"sourceBytes":98304},"read":{"payload":"data/source.gpkg","bytes":98304}}
+    ]
+  }
+]

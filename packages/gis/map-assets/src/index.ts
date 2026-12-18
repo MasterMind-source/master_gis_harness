@@ -275,7 +275,8 @@ class Runner {
         if (!current || !sameFile(current, entry) || await real(sourcePath) !== sourcePath) fail('INPUT_CHANGED')
       })
       if (signal.aborted) throw new MapAssetsError('OUTPUT_COMMITTED', summary.receiptRef)
-      return summary
+      const bytes = products['manifest.json']
+      return { ...summary, output: { path: summary.manifestRef, sha256: sha(bytes), sizeBytes: bytes.length } }
     } catch (error) {
       if (SandboxError.requiresInspection(error)) {
         this.uncertain = true

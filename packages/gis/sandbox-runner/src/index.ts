@@ -183,7 +183,7 @@ async function transaction<T>(
       image: 'gis-oci-cpu', memoryBytes: 2 ** 31, ...spec, mode, engine, python, artifactsOnly,
     })
     claim = admitted.claim
-    const { folder, inputs } = await receive<{ folder: string; inputs: Sandbox['inputs'] }>()
+    const { folder, inputs, groups } = await receive<{ folder: string; groups: Record<string, string>; inputs: Sandbox['inputs'] }>()
     const input = join(folder, 'input')
     const output = join(folder, 'output')
     const generated = Object.create(null) as Record<string, string>
@@ -192,7 +192,15 @@ async function transaction<T>(
     let outputBytes = 0
     let started = artifactsOnly
     async function add(dir: string, name: string, content: string | Buffer, hashes: Record<string, string>) {
-      if (!/^[\w-][\w.-]*$/.test(name)) throw new SandboxError('PATH_DENIED')
+      const components = name.split('/')
+      const filename = components.at(-1)
+      if (!filename || !components.every(part => /^[\w-][\w.-]*$/.test(part))) throw new SandboxError('PATH_DENIED')
+      let target = dir
+      if (components.length > 1) {
+        const group = components[0]
+        if (!artifactsOnly || components.length !== 2 || !group || !Object.hasOwn(groups, group) || !groups[group]) throw new SandboxError('PATH_DENIED')
+        target = groups[group]
+      }
       if (started === (dir === input)) throw new SandboxError('INVALID_PHASE')
       const size = Buffer.byteLength(content)
       if (dir === input) inputBytes += size
@@ -200,7 +208,7 @@ async function transaction<T>(
       if (inputBytes > spec.inputBytes || outputBytes > spec.outputBytes) throw new SandboxError('BUDGET_EXCEEDED')
       const disk = await statfs(dir)
       if (disk.bavail * disk.bsize < size + (dir === input ? spec.outputBytes : 0)) throw new SandboxError('DISK_FULL')
-      await writeFile(join(dir, name), content, { flag: 'wx', mode: dir === input && process.platform !== 'win32' ? 0o400 : 0o600, signal })
+      await writeFile(join(target, filename), content, { flag: 'wx', mode: dir === input && process.platform !== 'win32' ? 0o400 : 0o600, signal })
       hashes[name] = createHash('sha256').update(content).digest('hex')
     }
     const value = await inspect({
@@ -257,7 +265,7 @@ async function transaction<T>(
  * Publish verified adapter-generated artifacts with the same exclusive commit as worker output.
  * @param root - Authorized parent.
  * @param path - Relative destination.
- * @param products - Complete directory contents or a single file.
+ * @param products - Complete directory contents with at most one subdirectory level, or a single file.
  * @param signal - Deadline and cancellation.
  * @param verify - Recheck access and input identities immediately before validation.
  * @param parent - Parent identity observed during authorization.

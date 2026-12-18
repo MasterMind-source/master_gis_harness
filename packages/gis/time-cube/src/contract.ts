@@ -33,7 +33,7 @@ const totals={
   n_valid:integer,n_excluded_qa:integer,n_nodata:integer,unsupported_cells:integer,
 } as const
 const versions={ xarray:text,rasterio:text,netcdf4:text,numpy:text,gdal:text,proj:text,lock_sha256:text } as const
-export const artifacts=['cube.nc','qc.json','manifest.json'] as const
+export const artifacts=['cube.nc','qa.tif','qc.json','manifest.json'] as const
 
 export const resultSchema={
   type:'object',additionalProperties:false,properties:{

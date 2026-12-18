@@ -21,6 +21,12 @@ Read-only projection of GIS designs and native Host inventory.
 
 ## Usage
 
+The `nativeFacts` export binds supported native measurements to the rendered result and workbench invocation. `matchesReceiptV2` checks that binding and the formatted card. A card grants no preview or delivery permission.
+
+Native analytical cards report IDW coverage, adjacency counts, global Moran’s I and its permutation p-value, regression metrics, temporal support, track segments and network summaries. Workbench identity binds each card to a single call. The source’s scientific verification status stays unchanged.
+
+The workbench uses native measurements for 3D distance, mesh counts, scene layers, tile bounds, time-specific states, LAS elevations, GEOID18 heights, observation counts, leveling residuals, setout distances and GPS solutions. Heights retain their sign. A native leveling card remains distinct from the composite closure receipt.
+
 A tool’s receipt version is the highest audited version for that tool. The package declares the maximum across its tools. A `composite` entry selects an additional single-file worker. It requires a writable Session and sandbox policy, verifies a second read-only run and publishes exclusively. Its `gis.receipt.v2` card binds source and output digests, call identity and reopened measurements.
 
 The GIS plugin catalog is an optional Host-side service. It lists the canonical designs bundled with the package and separately reports package resolution, Loader state and tool visibility. Enable the disabled `gis-plugin-catalog` entry through the DSH profile when a trusted Host consumer needs it.

@@ -27,6 +27,8 @@ The following reference includes deployment and verification details.
 
 ## Deploy and invoke
 
+The result includes `output.path`, `output.sha256` and `output.sizeBytes` for `manifest.json`. Check every other published file against `receipt.json`.
+
 Install the bundle in DSH 0.2.2-rc.1 with the native Session, sandbox policy, tools and local subprocess services. Enable the bundle with a canonical absolute `workspaceRoot` and a list of `inputs` containing the approved relative `path` and `sha256`. Place the [original Maki 8.2.0 archive](https://registry.npmjs.org/@mapbox/maki/-/maki-8.2.0.tgz) in `assets/`, create `runs/` and enable workspace writes. The supported archive digest is `f6e59156521117c311c0e73a6aeef8d5039daea9c7fbe1ff9264e18a3ebec87f`.
 
 ```json

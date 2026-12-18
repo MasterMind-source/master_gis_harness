@@ -117,40 +117,30 @@ test('packed Maki asset tool imports selected and complete collections and clean
   assert.deepEqual(readdirSync(runs), [])
 
   const abort = new AbortController()
-  const original = ctx.subprocess.spawn.bind(ctx.subprocess)
-  let exit, watch, worker
-  ctx.subprocess.spawn = spec => {
-    const handle = original(spec)
-    if (spec.argv[0] === '/usr/bin/bwrap') {
-      exit = handle.waitForExit()
-      watch = (async () => {
-        const deadline = Date.now() + 2000
-        while (Date.now() < deadline) {
-          for (const pid of descendants(process.pid)) {
-            const exe = basename(proc(pid, 'exe', readlinkSync))
-            const state = proc(pid, 'status').match(/^State:\s+(\S)/mu)?.[1]
-            if (exe === 'python3.14' && state && state !== 'Z') {
-              worker = { pid: Number(pid), exe, state }
-              abort.abort()
-              return
-            }
-          }
-          await delay(1)
-        }
-      })()
+  const pending = call(request('cancelled'), current, abort.signal)
+  const deadline = Date.now() + 5000
+  let worker
+  while (!worker && Date.now() < deadline) {
+    for (const pid of descendants(process.pid)) {
+      if (!proc(pid, 'cmdline').split('\0').includes('/app/backend.py')) continue
+      const exe = basename(proc(pid, 'exe', readlinkSync))
+      const state = proc(pid, 'status').match(/^State:\s+(\S)/mu)?.[1]
+      if (exe === 'python3.14' && state && state !== 'Z') {
+        worker = { pid: Number(pid), exe, state }
+        abort.abort()
+        break
+      }
     }
-    return handle
+    if (!worker) await delay(1)
   }
-  try {
-    await refuse('running worker cancellation', 'CANCELLED|aborted', request('cancelled'), current, abort.signal)
-    await watch
-    assert(worker && abort.signal.aborted && exit && await exit)
-    assert.equal(proc(worker.pid, 'status'), '')
-    report.checks.cancelledWorkerExited = true
-    report.checks.activeWorker = worker
-  } finally {
-    ctx.subprocess.spawn = original
-  }
+  const { result: cancelled } = await pending
+  assert(worker && abort.signal.aborted)
+  assert.equal(cancelled.isError, true)
+  assert.match(JSON.stringify(cancelled.content), /CANCELLED|aborted/i)
+  assert.equal(cancelled.value, undefined)
+  assert.equal(proc(worker.pid, 'status'), '')
+  report.checks.cancelledWorkerExited = true
+  report.checks.activeWorker = worker
   assert.deepEqual(readdirSync(runs), [])
   assert(!readdirSync(tmpdir()).some(name => name.startsWith('gis-map-assets-')))
 
@@ -167,6 +157,8 @@ test('packed Maki asset tool imports selected and complete collections and clean
     assert.equal(value.availableSymbols, 215)
     assert.equal(value.importedSymbols, identifiers.length)
     assert.deepEqual(value.symbols, identifiers)
+    const bytes = readFileSync(join(workspace, value.manifestRef))
+    assert.deepEqual(value.output, { path: value.manifestRef, sha256: sha(bytes), sizeBytes: bytes.length })
     const manifest = read(join(workspace, value.manifestRef))
     assert.equal(manifest.schema_id, 'gis-harness/maki-asset-manifest@1.0')
     assert.deepEqual(manifest.assets.map(row => row.id), identifiers)

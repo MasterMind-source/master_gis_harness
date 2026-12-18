@@ -1,8 +1,9 @@
 /** Native dispatch guard for the fixed GIS workbench presets. */
-import { gisCapability } from '@deepseek-ai/dsh-gis-plugin-catalog/contracts'
+import { gisCapability, nativeFacts, renderVerifiedFacts } from '@deepseek-ai/dsh-gis-plugin-catalog/contracts'
 import { realpathSync } from 'node:fs'
 import { isAbsolute, relative, resolve, sep } from 'node:path'
 import { authoringTool } from './authoring.ts'
+import { object as receiptFields } from './receipt.ts'
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-sandbox-policy'
 import type {} from '@deepseek-ai/dsh-tools'
@@ -25,6 +26,24 @@ export function apply(ctx: Context, { workspaceRoot, authoring }: Config): void 
     throw new Error('GIS workbench requires a canonical deployment workspace directory.')
   }
   if (authoring === true) ctx.effect(() => ctx.tools.register(authoringTool))
+  ctx.on('tools/post-execute', async (exec, result, next) => {
+    const decision = await next()
+    const sessionId = exec.agent?.session.id
+    const plugin = gisCapability(exec.name)?.id
+    if (!plugin || !sessionId || result.isError || decision.kind !== 'accept' || 'content' in decision
+      || 'value' in decision || result.content.length !== 1) return decision
+    const part = result.content[0]
+    if (part?.type !== 'text' || !part.text.startsWith('{')) return decision
+    let native: Record<string, unknown>
+    try { native = receiptFields(JSON.parse(part.text)) }
+    catch (_nonJson) { return decision }
+    const workbench = { tool: exec.name, plugin, sessionId, callId: exec.callId }
+    const verifiedFacts = nativeFacts(native, workbench)
+    if (!verifiedFacts) return decision
+    const text = JSON.stringify({ ...native, workbench, receiptVersion: 'gis.receipt.v2',
+      verifiedFacts, deliveryCard: renderVerifiedFacts(verifiedFacts) })
+    return { ...decision, content: [{ type: 'text', text }] }
+  })
   ctx.effect(() => ctx.tools.guard((execution) => {
     const session = execution.agent?.session
     if (session?.header.cwd === undefined) return 'GIS tools require a Session workspace.'

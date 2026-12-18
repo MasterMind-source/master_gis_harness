@@ -1,10 +1,13 @@
 /** Each required tool must independently pass event, native receipt, file and request checks. */
+import { readAnalytical } from './analytics.mjs'
 import { isDeepStrictEqual } from 'node:util'
-import { join, extname } from 'node:path'
+import { readFile, realpath, stat } from 'node:fs/promises'
+import { createHash } from 'node:crypto'
+import { join, extname, relative, isAbsolute } from 'node:path'
 import { z } from 'zod'
 import { withSandbox } from '@deepseek-ai/dsh-gis-sandbox-runner'
 import { producerReceipt, producerReceiptV1 } from '@deepseek-ai/dsh-gis-workbench-policy'
-import { gisCapability } from '@deepseek-ai/dsh-gis-plugin-catalog/contracts'
+import { gisCapability, matchesReceiptV2 } from '@deepseek-ai/dsh-gis-plugin-catalog/contracts'
 
 const fields = z.record(z.string().min(1), z.json()).refine(obj => Object.keys(obj).length > 0)
 const entry = z.strictObject({
@@ -14,8 +17,9 @@ const entry = z.strictObject({
 const unique = list => new Set(list).size === list.length
 export const tableSchema = z.array(z.strictObject({
   id: z.string().regex(/^[a-zA-Z0-9_-]+$/), group: z.string().regex(/^G[1-8]$/), prompt: z.string().min(1),
-  tools: z.array(entry).min(3).max(5).refine(tools => unique(tools.map(tool => tool.name))),
-})).min(1).refine(rows => unique(rows.map(row => row.id)))
+  isolated: z.literal(true).optional(),
+  tools: z.array(entry).min(1).max(5).refine(tools => unique(tools.map(tool => tool.name))),
+}).refine(row=>row.isolated ? ['G2','G5'].includes(row.group) && row.tools.length===1 && row.tools[0].receipt==='v2' : row.group!=='G5' && row.tools.length>=3)).min(1).refine(rows => unique(rows.map(row => row.id)))
 export const usageSchema = z.strictObject({
   inputTokens: z.int().nonnegative(), outputTokens: z.int().positive(),
   cacheReadTokens: z.int().nonnegative(), cacheWriteTokens: z.int().nonnegative(),
@@ -46,6 +50,7 @@ async function reopen(root, output, signal) {
   check(/^[a-f0-9]{64}$/.test(sha256) && Number.isSafeInteger(sizeBytes) && sizeBytes > 0, 'ARTIFACT')
   const name = 'artifact' + extname(path)
   return withSandbox({root, worker: join(import.meta.dirname, 'readback.py'),
+    ...(name.endsWith('.nc') ? {deployment:{kind:'deps',venv:'time-cube',root:'/opt/venvs/time-cube'}} : {}),
     inputs: [{path, name, sha256, maxBytes:sizeBytes, exactBytes:true}], inputBytes:sizeBytes,
     outputBytes:1048576, stdoutBytes:1048576}, signal, async job => {
     check(job.inputs[name].bytes === sizeBytes && job.inputs[name].sourceSha256 === sha256, 'HASH')
@@ -54,7 +59,7 @@ async function reopen(root, output, signal) {
 }
 
 /** Read persisted events. An omitted call still gets its own failed record. */
-export async function verifyRow(row, {ctx, root, sessionId, events, requests, leakFree, variables, signal}) {
+export async function verifyRow(row, {ctx, root, state, sessionId, events, requests, leakFree, variables, signal}) {
   const records = []
   const calls = events.filter(e => e.type === 'tool/call')
   const seen = {...variables}
@@ -88,7 +93,15 @@ export async function verifyRow(row, {ctx, root, sessionId, events, requests, le
       stage = 'RECEIPT'
       check(status === 'success' && results[0].data.step === step, stage)
       const reader = spec.receipt === 'v1' ? producerReceiptV1 : producerReceipt
-      const receipt = reader(events, callId, sessionId, code => { throw new Error(code) })
+      const parts = results[0].data.message.content
+      check(parts.length === 1 && parts[0].type === 'text', stage)
+      const raw = JSON.parse(parts[0].text)
+      const identity = {tool:spec.name,plugin:record.plugin,sessionId,callId}
+      if (raw.workbench) check(isDeepStrictEqual(raw.workbench,identity) && matchesReceiptV2(raw),stage)
+      const receipt = raw.workbench && (!gisCapability(spec.name).receiptVersion || (row.isolated && ['spatial.regression.fit','survey.adjust_network'].includes(spec.name) && !args.composite))
+        ? raw : reader(events, callId, sessionId, code => { throw new Error(code) })
+      record.receiptVersion = receipt.receiptVersion
+      if (spec.name === 'workspace.reference') seen.ref = raw.ref
       if (spec.receipt === 'v2') check(receipt.receiptVersion === 'gis.receipt.v2', stage)
       record.receipt = spec.receipt
       if (spec.receipt === 'v2') {
@@ -102,16 +115,58 @@ export async function verifyRow(row, {ctx, root, sessionId, events, requests, le
       if (mixed) check(isDeepStrictEqual(sources.map(s=>s.sha256), receipt.inputs.map(s=>s.sha256)), stage)
       expectFields(record.facts, mixed ? substitute(spec.facts, {sourceBytes:sources.reduce((n,s)=>n+s.sizeBytes,0)}) : spec.facts, stage)
       stage = 'ARTIFACT'
-      record.output = receipt.output
+      if (row.isolated && !args.composite) {
+        check(!!raw.workbench,stage)
+        Object.assign(record,await readAnalytical(root,record,raw,parts[0].text,output=>reopen(root,output,signal),row.group))
+        if (row.group==='G5') {
+          check(isDeepStrictEqual(record.facts,spec.facts),'FACTS')
+          for (const [key,value] of Object.entries(spec.read)) {
+            check(isDeepStrictEqual(key.split('.').reduce((obj,k)=>obj?.[k],record.readback),value),stage)
+          }
+        } else expectFields(record.readback,spec.read,stage)
+        record.passed = true
+        continue
+      }
+      let output = receipt.output
+      if (spec.name.startsWith('project.')) {
+        const bytes = await readFile(state)
+        const project = JSON.parse(bytes).tables.workspaces[raw.workspaceId]
+        if (args.root === 'newSite') {
+          check(project.path === join(root,'survey') && raw.workspaceId !== variables.project && raw.access === 'unauthorized',stage)
+        } else check(project.path === root && raw.workspaceId === variables.project,stage)
+        if (spec.name === 'project.session') check(project.sessionIds.includes(sessionId) && raw.sessionId === sessionId,stage)
+        record.output = {path:state,sizeBytes:bytes.length,sha256:createHash('sha256').update(bytes).digest('hex')}
+        record.readback = project
+        expectFields(project,spec.read,stage)
+        record.passed = true
+        continue
+      }
+      if (spec.name.startsWith('workspace.')) {
+        const path = raw.readme ?? raw.ref.path
+        check(path === (raw.readme ? args.path+'/README.md' : args.path ?? args.ref.path),stage)
+        if (spec.name === 'workspace.resolve') check(raw.freshness==='current' && isDeepStrictEqual(raw.ref,args.ref),stage)
+        check(!isAbsolute(path) && !path.split('/').includes('..') && await realpath(join(root,path)) === join(root,path),stage)
+        const bytes = await readFile(join(root,path))
+        output = {path,sha256:createHash('sha256').update(bytes).digest('hex'),sizeBytes:bytes.length}
+      }
+      if (receipt.workbench) {
+        const primary = receipt.files?.find(item=>item.path===output?.image) ?? receipt.outputs?.relativeDepth ?? output
+        const path = isAbsolute(primary.path) ? relative(root,primary.path) : primary.path
+        check(!path.split('/').includes('..') && !isAbsolute(path),stage)
+        const sizeBytes = primary.sizeBytes ?? primary.size ?? primary.bytes ?? (await stat(join(root,path))).size
+        output = {path,sha256:primary.sha256,sizeBytes}
+      }
+      record.output = output
       if (args.composite) {
         check(receipt.output.path === args.composite.output &&
           isDeepStrictEqual(receipt.inputs.map(item=>item.path),args.composite.inputs),stage)
       }
-      record.readback = await reopen(root, receipt.output, signal)
+      record.readback = await reopen(root, output, signal)
       expectFields(record.readback, spec.read, stage)
-      if (receipt.artifacts) {
+      const members = receipt.artifacts ?? receipt.outputs
+      if (members) {
         record.members = []
-        for (const member of Object.values(receipt.artifacts)) {
+        for (const member of Object.values(members).filter(m=>m.path !== output.path)) {
           record.members.push({output:member,readback:await reopen(root,member,signal)})
         }
       }

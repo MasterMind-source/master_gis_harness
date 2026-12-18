@@ -20,6 +20,8 @@ Native tool execution boundary for GIS workbench presets.
 
 ## Usage
 
+For [supported native results](../../gis/plugin-catalog/src/native-facts.ts), the workbench appends `workbench`, `receiptVersion`, `verifiedFacts` and `deliveryCard` to the rendered tool message. These fields consume context tokens. The original tool value and catalog grants stay unchanged. Delivery still requires a recognized producer and a matching native receipt.
+
 The v1 reader continues to accept original map and raster algebra results. Composite calls require a matching v2 card.
 
 The preset checks workspace roots and read-only tool access before dispatch. Only developer profiles can enable source trials with `authoring`.

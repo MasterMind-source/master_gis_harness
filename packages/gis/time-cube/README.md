@@ -32,7 +32,9 @@ Under `assets`, approve the workspace-relative GeoTIFF, band, UTC acquisition in
 
 ## Read the result
 
-Create a real `runs` directory in the writable Session workspace, then give an unused directory name as `output_dir`. The Host checks the NetCDF axes, values and support counts by reading them back, then publishes `cube.nc`, `qc.json` and `manifest.json` together. The manifest records source and mask hashes, QA rules, grid, time bounds and backend identity. Limits apply to observations, cells, buckets, bytes and elapsed time. Cancellation before publication drains the worker and discards staging. [SDK replay scenario](../../../snapshots/sdk/gis-time-cube/snapshot.yml)
+Create a real `runs` directory in the writable Session workspace, then give an unused directory name as `output_dir`. The Host checks the NetCDF axes, values and support counts by reading them back, then publishes `cube.nc`, `qa.tif`, `qc.json` and `manifest.json` together. The manifest records source and mask hashes, QA rules, grid, time bounds and backend identity. Limits apply to observations, cells, buckets, bytes and elapsed time. Cancellation before publication drains the worker and discards staging. [SDK replay scenario](../../../snapshots/sdk/gis-time-cube/snapshot.yml)
+
+The UInt16 QA GeoTIFF preserves the source grid. Each UTC bin contributes four bands in order (`n_total`, `n_valid`, `n_excluded_qa`, `n_nodata`). Band descriptions append the zero-based bin index. Zero is a count. The worker uses the projection databases bundled with the pinned wheels and checks the CRS, transform and every count before publication.
 
 ## Dev Note
 
@@ -44,7 +46,7 @@ None.
 
 #### What the model sees
 
-`cube.aggregate_rasters` — The active tool schema and a result with variable, unit, time axis, support totals and cube and manifest paths.
+`cube.aggregate_rasters` — The active tool schema and a result with variable, unit, time axis, support totals and paths to the cube, QA raster and manifest.
 
 #### Token effect
 

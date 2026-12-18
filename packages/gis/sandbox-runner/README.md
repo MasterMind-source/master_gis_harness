@@ -27,6 +27,10 @@ GIS adapters use `withSandbox` to compute from private snapshots. The host verif
 
 Use `runStaged` for an adapter's private dataset directory and `publishArtifacts` for its verified final group. Use `withWorkspace` for workers that expect a JSON job file. Declare the input fields and destination. The consumer reconstructs relative paths in disposable storage and exports only the designated result. A second read-only run verifies the staged files before publication.
 
+For network construction, `runStaged` includes the packaged `graph-contract.json` in the hashed worker files. Both the startup probe and the computation require this file.
+
+The 3D conversion probe and worker require the packaged and hash-checked `model-contract.json`. For host-generated directory publications, `publishArtifacts` accepts one subdirectory level for files such as scene resources. The helper pins each directory and verifies the complete file list, bytes and identities before exclusive publication. Worker outputs still require single filenames.
+
 Read frozen inputs through `job.input`, add generated data with `job.prepare`, then call `job.run(request)`. Workers receive JSON on stdin and see read-only `/app` and `/input`, private `/tmp` and empty `/output`. A later run sees the original output read-only for independent checks. Verify the response and use `job.artifact` for host-generated reports. Returning from the callback authorizes the final checks and exclusive same-volume rename. Throw to veto publication.
 
 ## Data integrity

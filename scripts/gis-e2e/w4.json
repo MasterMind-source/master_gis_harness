@@ -27,7 +27,7 @@
     "id":"mixed","group":"G2","prompt":"Import the station table, render the elevation map and package both verified files together.",
     "tools":[
       {"name":"gis_io_convert.batch","args":{"composite":{"inputs":["assets/points.csv"],"output":"stations.gpkg","options":{"longitude":"lon","latitude":"lat"}}},"facts":{"featureCount":2,"crsEpsg":4326,"duplicatesRemoved":1},"read":{"features":2,"epsg":4326,"first":"A"},"preview":true},
-      {"name":"map.produce","receipt":"v1","args":{"title":"Elevation","raster":"assets/dem.tif","style":"assets/style.json","output":"elevation.png"},"facts":{"status":"PASSED","readbackPassed":true,"sourceMatch":true},"read":{"width":1260,"height":840}},
+      {"name":"map.produce","args":{"title":"Elevation","raster":"assets/dem.tif","style":"assets/style.json","output":"elevation.png"},"facts":{"width":1260,"height":840},"read":{"width":1260,"height":840}},
       {"name":"gis.delivery.export","args":{"mode":"bundle-mixed-v1","path":"stations.gpkg","callId":"$call0","mapCallId":"$call1","output":"mixed.zip"},"facts":{"sourceBytes":"$sourceBytes"},"read":{"members":["data/source.gpkg","map/map.png","report.json","MANIFEST_SHA256.json"]}}
     ]
   }

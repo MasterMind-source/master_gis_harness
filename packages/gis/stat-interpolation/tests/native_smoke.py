@@ -5,6 +5,7 @@ Run with the deployed GDAL Python interpreter, for example
 """
 
 import json
+import resource
 import subprocess
 import tempfile
 import unittest
@@ -18,7 +19,7 @@ class NativeSmokeTest(unittest.TestCase):
         package = Path(__file__).resolve().parents[1]
         worker = package / "src" / "backend.py"
         with tempfile.TemporaryDirectory(prefix="gis-stat-interpolation-") as temp:
-            root = Path(temp)
+            root = Path(temp).resolve()
             workspace = root / "workspace"
             workspace.mkdir()
             (workspace / "outputs").mkdir()
@@ -67,16 +68,20 @@ class NativeSmokeTest(unittest.TestCase):
             }
             job_path = root / "job.json"
             job_path.write_text(json.dumps(job), encoding="utf-8")
+            def limit_output():
+                resource.setrlimit(resource.RLIMIT_FSIZE, (2**24, 2**24))
+
             completed = subprocess.run(
                 ["/usr/bin/python3.14", "-I", "-B", str(worker), "--job", str(job_path)],
                 cwd=package,
+                preexec_fn=limit_output,
                 check=True,
                 capture_output=True,
                 text=True,
                 timeout=120,
             )
             receipt = json.loads(completed.stdout)
-            self.assertEqual(receipt["status"], "exploratory")
+            self.assertEqual(receipt["status"], "exploratory", receipt)
             self.assertEqual(receipt["backend"], "gdal_grid:invdistnn")
             output = workspace / "outputs" / "idw-01"
             self.assertEqual(

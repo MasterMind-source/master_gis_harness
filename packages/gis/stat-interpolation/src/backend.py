@@ -166,7 +166,9 @@ def main():
             del os.environ[key]
         memory = job['limits']['memoryBytes']
         resource.setrlimit(resource.RLIMIT_AS, (memory, memory))
-        resource.setrlimit(resource.RLIMIT_FSIZE, (128 * 2**20, 128 * 2**20))
+        _, hard = resource.getrlimit(resource.RLIMIT_FSIZE)
+        cap = 128 * 2**20 if hard == resource.RLIM_INFINITY else min(hard, 128 * 2**20)
+        resource.setrlimit(resource.RLIMIT_FSIZE, (cap, cap))
         try:
             deny_network()
         except (OSError, RuntimeError) as error:

@@ -1,0 +1,338 @@
+[
+  {
+    "id": "distance",
+    "prompt": "Measure the 3D distance between the two control points.",
+    "group": "G5",
+    "isolated": true,
+    "tools": [
+      {
+        "name": "three_d.analyze",
+        "args": {
+          "schema_version": "1",
+          "operation": "distance_3d",
+          "model_a": {
+            "dataset_ref": "zero",
+            "revision": "56f177728092006dbfe4bf6ed88f9e7235e8ae2e032bb58767462b05e864e5cc",
+            "object_ids": [
+              "zero"
+            ]
+          },
+          "model_b": {
+            "dataset_ref": "thirteen",
+            "revision": "446f5c308075a9f3ece3f5296b6ea18b9c16d9d13c735d1c43e09e9c5ed8146f",
+            "object_ids": [
+              "thirteen"
+            ]
+          },
+          "tolerance_m": 1e-09,
+          "output_dir": "distance"
+        },
+        "facts": {
+          "distanceM": 13
+        },
+        "read": {
+          "distance_m": 13
+        }
+      }
+    ]
+  },
+  {
+    "id": "convert",
+    "prompt": "Convert the registered Stanford Bunny triangle mesh to a model package.",
+    "group": "G5",
+    "isolated": true,
+    "tools": [
+      {
+        "name": "three_d.convert",
+        "args": {
+          "schema_version": "1",
+          "operation": "format",
+          "input": {
+            "dataset_ref": "bunny",
+            "revision": "d628625d14fbe5deecb123536b515405c522984d43488cc24f91980eb75edadc",
+            "source_format": "ply_triangle",
+            "frame_ref": "bunny-local"
+          },
+          "target_format": "three_d_model_1",
+          "loss_policy": "reject_loss",
+          "max_coordinate_error_m": 1e-06,
+          "output_dir": "model"
+        },
+        "facts": {
+          "vertices": 1889,
+          "triangles": 3851
+        },
+        "read": {
+          "byte_order": "little"
+        }
+      }
+    ]
+  },
+  {
+    "id": "surface",
+    "prompt": "Build a georeferenced GLB from the elevation grid.",
+    "group": "G5",
+    "isolated": true,
+    "tools": [
+      {
+        "name": "three_d.convert_surface",
+        "args": {
+          "dataset_ref": "grid",
+          "revision": "d2c9ca34adbe2bd2ab3a1ec3a464e4fdd3b6d560c1f8c527664293d559c38cfd",
+          "output_dir": "surface"
+        },
+        "facts": {
+          "vertices": 20,
+          "triangles": 24
+        },
+        "read": {
+          "version": "2.0",
+          "meshes": 1
+        }
+      }
+    ]
+  },
+  {
+    "id": "twin",
+    "prompt": "Project water levels at the requested instant.",
+    "group": "G5",
+    "isolated": true,
+    "tools": [
+      {
+        "name": "three_d.twin.project_state",
+        "args": {
+          "schema_version": "1",
+          "mapping_ref": "assets/public/mapping.json",
+          "bundle_revision": "a9f7ff24d9cb8cfd49e5b29d6f4925ae9e96033d9963177151f0154a37c115a1",
+          "as_of": "2024-01-15T00:37:00Z",
+          "output_dir": "runs/twin"
+        },
+        "facts": {
+          "current": 1,
+          "missing": 1
+        },
+        "read": {
+          "mappingVersion": "coops-2-gauges-v1"
+        }
+      }
+    ]
+  },
+  {
+    "id": "mesh",
+    "prompt": "Clean duplicate and degenerate OBJ triangles.",
+    "group": "G5",
+    "isolated": true,
+    "tools": [
+      {
+        "name": "mesh.clean_triangles",
+        "args": {
+          "input": "assets/repair.obj",
+          "output": "runs/mesh"
+        },
+        "facts": {
+          "vertices": 5,
+          "triangles": 4,
+          "boundaryEdges": 0
+        },
+        "read": {
+          "vertices": 5,
+          "faces": 4
+        }
+      }
+    ]
+  },
+  {
+    "id": "scene",
+    "prompt": "Compose the registered local GLB scene.",
+    "group": "G5",
+    "isolated": true,
+    "tools": [
+      {
+        "name": "three_d.scene.compose",
+        "args": {
+          "schema_version": "1",
+          "scene_ref": "assets/sample/scene.json",
+          "scene_revision": "9d363c4e8943d84bf76cf26f8e463ad3b26dab55a0bab1c7891a92ac3bb13207",
+          "output_dir": "runs/scene"
+        },
+        "facts": {
+          "layers": 3,
+          "visibleLayers": 2,
+          "resources": 2
+        },
+        "read": {
+          "modelPlacement": "GLTF_Y_UP_TO_SCENE_Z_UP_THEN_TRANSLATE"
+        }
+      }
+    ]
+  },
+  {
+    "id": "tiles",
+    "prompt": "Validate tile transforms and bounding boxes.",
+    "group": "G5",
+    "isolated": true,
+    "tools": [
+      {
+        "name": "three_d.tiles.validate",
+        "args": {
+          "schema_version": "1",
+          "tileset_ref": "assets/sample/tileset.json",
+          "tileset_revision": "11b4b6000f80868f99951cb4650da1886c6dd011f1e03e7b3c475e1c8df7659e",
+          "profile": "explicit_local_glb_bounds_v1",
+          "output_dir": "runs/tiles"
+        },
+        "facts": {
+          "tiles": 3,
+          "vertices": 48,
+          "triangles": 24,
+          "maxBoundsOverrunM": 0
+        },
+        "read": {
+          "schema_id": "gis-harness/3d-tiles-local-bounds-report@1.0"
+        }
+      }
+    ]
+  },
+  {
+    "id": "pdal",
+    "prompt": "Measure XYZ statistics for the registered USGS laser scan.",
+    "group": "G5",
+    "isolated": true,
+    "tools": [
+      {
+        "name": "gis_ext_pdal.run",
+        "args": {
+          "recipeId": "las_xyz_stats_v1",
+          "input": "usgs.las",
+          "output": "cloud"
+        },
+        "facts": {
+          "points": 20828,
+          "minZM": -1.03,
+          "maxZM": 1.64
+        },
+        "read": {
+          "pointCount": 20828,
+          "crs": "EPSG:26918"
+        }
+      }
+    ]
+  },
+  {
+    "id": "geoid",
+    "prompt": "Convert the Boston ellipsoid height using GEOID18.",
+    "group": "G5",
+    "isolated": true,
+    "tools": [
+      {
+        "name": "geodesy.reference.geoid18_height",
+        "args": {
+          "input": "assets/g2018u4.bin",
+          "latitude": 42.3601,
+          "longitude": -71.0589,
+          "ellipsoidHeightM": 67.25,
+          "frame": "NAD83(2011)",
+          "coordinateEpoch": 2010,
+          "verticalDatum": "NAVD88",
+          "output": "runs/geoid"
+        },
+        "facts": {
+          "geoidHeightM": -27.74158370664702,
+          "orthometricHeightM": 94.99158370664702
+        },
+        "read": {
+          "verticalDatum": "NAVD88",
+          "model": "GEOID18"
+        }
+      }
+    ]
+  },
+  {
+    "id": "gnss",
+    "prompt": "Inspect the NOAA RINEX observation file.",
+    "group": "G5",
+    "isolated": true,
+    "tools": [
+      {
+        "name": "gnss.inspect_observation",
+        "args": {
+          "input_path": "assets/ab020270.21o"
+        },
+        "facts": {
+          "epochs": 2880,
+          "satellites": 31,
+          "observations": 180744
+        },
+        "read": {
+          "statistics.station": "AB02"
+        }
+      }
+    ]
+  },
+  {
+    "id": "adjust",
+    "prompt": "Adjust the registered leveling network and report residual statistics.",
+    "group": "G5",
+    "isolated": true,
+    "tools": [
+      {
+        "name": "survey.adjust_network",
+        "args": {
+          "input": "assets/stroner-levelling-a.gkf",
+          "output": "runs/level"
+        },
+        "facts": {
+          "points": 8,
+          "maxAbsResidualM": 0.0038377763539862997
+        },
+        "read": {
+          "statistics.observationCount": 15
+        }
+      }
+    ]
+  },
+  {
+    "id": "setout",
+    "prompt": "Compute polar setout measurements for the USACE training points.",
+    "group": "G5",
+    "isolated": true,
+    "tools": [
+      {
+        "name": "survey.setout_points",
+        "args": {
+          "input": "assets/usace.setout.json",
+          "output": "runs/setout"
+        },
+        "facts": {
+          "targets": 9,
+          "maxDistanceM": 783.74
+        },
+        "read": {
+          "crs": "LOCAL:USACE-TRAINING"
+        }
+      }
+    ]
+  },
+  {
+    "id": "rtk",
+    "prompt": "Solve the GSI station GPS single point positions.",
+    "group": "G5",
+    "isolated": true,
+    "tools": [
+      {
+        "name": "ext.rtklib.submit",
+        "args": {
+          "dataset": "gsi-0759",
+          "output": "runs/gps"
+        },
+        "facts": {
+          "solved": 115,
+          "unsolved": 5
+        },
+        "read": {
+          "statistics.station": "0759"
+        }
+      }
+    ]
+  }
+]

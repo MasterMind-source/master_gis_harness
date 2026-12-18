@@ -2,6 +2,7 @@
 import { createHash } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import { z } from 'zod'
+import { nativeFacts } from './native-facts.ts'
 import { measurements } from './measurements.ts'
 import { auditedProducer } from './capabilities.ts'
 
@@ -172,6 +173,7 @@ export function emitReceiptV2<T extends object>(readback: T): T & {
  */
 export function matchesReceiptV2(value: Record<string, unknown>): boolean {
   if (value.receiptVersion !== 'gis.receipt.v2') return false
-  const expected = compute(value)
-  return !!expected && isDeepStrictEqual(expected, value.verifiedFacts) && value.deliveryCard === renderVerifiedFacts(expected)
+  const { workbench, verifiedFacts, deliveryCard, receiptVersion: _version, ...native } = value
+  const expected = workbench === undefined ? compute(value) : nativeFacts(native, workbench)
+  return !!expected && isDeepStrictEqual(expected, verifiedFacts) && deliveryCard === renderVerifiedFacts(expected)
 }

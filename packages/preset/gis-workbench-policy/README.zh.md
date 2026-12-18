@@ -21,6 +21,8 @@ kind: package-reference
 <a id="usage"></a>
 ## 用法
 
+对于[支持的原生结果](../../gis/plugin-catalog/src/native-facts.ts)，工作台在工具消息中追加 `workbench`、`receiptVersion`、`verifiedFacts` 和 `deliveryCard`。这些字段占用上下文令牌。原始工具返回值和目录权限保持不变。交付仍需符合已有生产者授权和原生回执检查。
+
 v1 读取器继续接受原制图和栅格代数结果。复合调用必须具备匹配的 v2 卡片。
 
 预设在调用前检查工作区根目录与只读工具权限。只有开发配置可以用 `authoring` 启用源码试运行。

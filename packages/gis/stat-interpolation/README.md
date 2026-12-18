@@ -30,6 +30,8 @@ Predictions are restricted to pixel centres inside the point convex hull. The ou
 
 The worker snapshots inputs through `workspaceFiles`, uses a fixed-argument managed subprocess with network denial and time/resource limits, validates GDAL output by readback, and publishes the complete output directory atomically without replacement. Cancellation and timeout wait for child exit. A failed or unknown process outcome is not permission to overwrite an output; inspect the Session directory and manifest before retrying.
 
+The worker limits each output file to the smaller of 128 MiB and the inherited hard file size limit. A sandbox may impose a lower limit.
+
 A package-local `pnpm pack` builds the runtime and its TypeScript declarations before creating the archive.
 
 The deployment admits at most 8,192 observations. The tool still rejects repeated XY. For a separately authorized preprocessing step, call `prepare_sites` from `scripts/prepare_sites.py` on records carrying XY, value, CRS, unit, time and support. Verify the source declarations first. Explicit `duplicate_policy="mean"` groups exact XY only after the missing policy is applied. Preserve the group counts, population deviations and hashes of the source and derived layer. Submit only the unique sites to IDW and recheck training geometry and coverage.

@@ -117,40 +117,30 @@ test('packed Census legend tool classifies both published area fields and cleans
   assert.deepEqual(readdirSync(runs), [])
 
   const abort = new AbortController()
-  const original = ctx.subprocess.spawn.bind(ctx.subprocess)
-  let exit, watch, worker
-  ctx.subprocess.spawn = spec => {
-    const handle = original(spec)
-    if (spec.argv[0] === '/usr/bin/bwrap') {
-      exit = handle.waitForExit()
-      watch = (async () => {
-        const deadline = Date.now() + 2000
-        while (Date.now() < deadline) {
-          for (const pid of descendants(process.pid)) {
-            const exe = basename(proc(pid, 'exe', readlinkSync))
-            const state = proc(pid, 'status').match(/^State:\s+(\S)/mu)?.[1]
-            if (exe === 'python3.14' && state && state !== 'Z') {
-              worker = { pid: Number(pid), exe, state }
-              abort.abort()
-              return
-            }
-          }
-          await delay(1)
-        }
-      })()
+  const pending = call(request('cancelled'), current, abort.signal)
+  const deadline = Date.now() + 5000
+  let worker
+  while (!worker && Date.now() < deadline) {
+    for (const pid of descendants(process.pid)) {
+      if (!proc(pid, 'cmdline').split('\0').includes('/app/backend.py')) continue
+      const exe = basename(proc(pid, 'exe', readlinkSync))
+      const state = proc(pid, 'status').match(/^State:\s+(\S)/mu)?.[1]
+      if (exe === 'python3.14' && state && state !== 'Z') {
+        worker = { pid: Number(pid), exe, state }
+        abort.abort()
+        break
+      }
     }
-    return handle
+    if (!worker) await delay(1)
   }
-  try {
-    await refuse('running worker cancellation', 'CANCELLED|aborted', request('cancelled'), current, abort.signal)
-    await watch
-    assert(worker && abort.signal.aborted && exit && await exit)
-    assert.equal(proc(worker.pid, 'status'), '')
-    report.checks.cancelledWorkerExited = true
-    report.checks.activeWorker = worker
-  } finally {
-    ctx.subprocess.spawn = original
-  }
+  const { result: cancelled } = await pending
+  assert(worker && abort.signal.aborted)
+  assert.equal(cancelled.isError, true)
+  assert.match(JSON.stringify(cancelled.content), /CANCELLED|aborted/i)
+  assert.equal(cancelled.value, undefined)
+  assert.equal(proc(worker.pid, 'status'), '')
+  report.checks.cancelledWorkerExited = true
+  report.checks.activeWorker = worker
   assert.deepEqual(readdirSync(runs), [])
   assert(!readdirSync(tmpdir()).some(name => name.startsWith('gis-map-statistics-')))
 
@@ -171,7 +161,10 @@ test('packed Census legend tool classifies both published area fields and cleans
     assert.equal(value.actualClasses, args.classCount)
     assert.deepEqual(value.classes.map(bin => bin.count), control.counts)
     assert.deepEqual(value.classes.map(bin => bin.areaSumM2), control.sums)
-    assert.deepEqual(read(join(workspace, value.legendRef)), value)
+    const { output, ...summary } = value
+    assert.deepEqual(read(join(workspace, value.legendRef)), summary)
+    const bytes = readFileSync(join(workspace, value.legendRef))
+    assert.deepEqual(output, { path: value.legendRef, sha256: sha(bytes), sizeBytes: bytes.length })
     const records = readFileSync(join(workspace, value.tableRef), 'utf8').trimEnd().split('\n')
     assert.equal(records.length, 53)
     assert.deepEqual(records.slice(1).map(line => Number(line.split('\t').at(-1))), control.assignments)

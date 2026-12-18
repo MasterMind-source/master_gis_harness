@@ -24,8 +24,12 @@ declare module '@deepseek-ai/cordis' {
   }
 }
 
-/** @param value - durable JSON. @returns Fields of a non-array object. */
-function object(value: unknown): Record<string, unknown> {
+/**
+ * Read fields from a tool result or a stored Session event.
+ * @param value - Parsed JSON.
+ * @returns Object fields or an empty record for arrays and primitives.
+ */
+export function object(value: unknown): Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : {}
 }
 /** Match only reviewed native receipt formats, including producers whose version
@@ -36,7 +40,12 @@ function object(value: unknown): Record<string, unknown> {
 function approved(r: Record<string, unknown>): boolean {
   const producer = auditedProducer(r.tool)
   if (!producer) return false
-  if (r.receiptVersion === 'gis.receipt.v2') return matchesReceiptV2(r)
+  if (r.receiptVersion === 'gis.receipt.v2') {
+    if (!matchesReceiptV2(r)) return false
+    if (r.workbench === undefined) return true
+    const { workbench: _id, verifiedFacts: _facts, deliveryCard: _card, receiptVersion: _version, ...native } = r
+    return approved(native)
+  }
   if (r.composite !== undefined || (producer.receiptVersion === 2 && !['algebra', 'map'].includes(producer.profile ?? ''))) return false
   if (r.receiptVersion !== undefined && r.receiptVersion !== 1 && r.receiptVersion !== 'gis.receipt.v1') return false
   if (r.verifiedFacts !== undefined || r.deliveryCard !== undefined) return false

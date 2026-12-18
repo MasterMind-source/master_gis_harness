@@ -35,7 +35,9 @@ kind: package-bundle
 <a id="read-the-result"></a>
 ## 读回结果
 
-在可写 Session 工作区准备实际的 `runs` 目录，用 `output_dir` 指定一个未使用的目录名。Host 回读核验 NetCDF 的坐标轴、数值和观测量，再同时发布 `cube.nc`、`qc.json` 和 `manifest.json`。清单记录源文件和掩膜哈希、QA 规则、网格、时间上下界和后端身份。部署限制观测数、像元数、桶数、字节数和时限。发布前取消时确认子进程退出并清理暂存。 [SDK 重放场景](../../../snapshots/sdk/gis-time-cube/snapshot.yml)
+在可写 Session 工作区准备实际的 `runs` 目录，用 `output_dir` 指定一个未使用的目录名。Host 回读核验 NetCDF 的坐标轴、数值和观测量，再同时发布 `cube.nc`、`qa.tif`、`qc.json` 和 `manifest.json`。清单记录源文件和掩膜哈希、QA 规则、网格、时间上下界和后端身份。部署限制观测数、像元数、桶数、字节数和时限。发布前取消时确认子进程退出并清理暂存。 [SDK 重放场景](../../../snapshots/sdk/gis-time-cube/snapshot.yml)
+
+UInt16 QA GeoTIFF 保留源网格。每个 UTC 时间桶依次提供四个波段（`n_total`、`n_valid`、`n_excluded_qa`、`n_nodata`）。波段说明以从零开始的桶序号结尾。零表示计数。工作进程使用锁定 wheel 自带的投影数据库，在发布前核对坐标系、仿射变换和每个像元的计数。
 
 <a id="dev-note"></a>
 ## 开发备注
@@ -49,7 +51,7 @@ kind: package-bundle
 
 #### 模型看到的内容
 
-启用的工具 schema，以及包含变量、单位、时间轴、观测量汇总和立方体与清单路径的结果。
+启用的工具 schema，以及包含变量、单位、时间轴、观测量汇总和立方体、QA 栅格与清单路径的结果。
 
 #### Token 影响
 

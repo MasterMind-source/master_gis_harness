@@ -186,10 +186,23 @@ def execute(argv, payload, maximum, check):
         return chunks[0].decode()
 
 
-def scan(directory, budget, check, sync=False):
-    records = {}
+def output_files(directory, groups):
     for path in directory.iterdir():
         name = leaf(path.name)
+        if name in groups:
+            group = groups[name]
+            group.check()
+            for item in group.held.iterdir():
+                yield name + '/' + leaf(item.name), item
+        else:
+            yield name, path
+    for group in groups.values():
+        group.check()
+
+
+def scan(directory, budget, check, sync=False, groups=None):
+    records = {}
+    for name, path in output_files(directory, groups or {}):
         info = path.lstat()
         regular(info)
         require(0 < info.st_size <= budget, 'BUDGET_EXCEEDED')
@@ -218,12 +231,23 @@ class Transaction:
         self.config, self.check = config, check
         root = Path(config['root'])
         self.dest = config.get('destination')
+        self.groups = {}
+        folders = set()
         parents = []
         if self.dest:
             *parents, self.name = parts(self.dest['path'])
             files = self.dest['files']
+            if config.get('artifactsOnly') and self.dest['directory']:
+                for name in files:
+                    components = parts(name)
+                    require(len(components) <= 2, 'CONFIG')
+                    if len(components) == 2:
+                        folders.add(components[0])
+            else:
+                for name in files:
+                    leaf(name)
             require((files or config.get('workspace') and self.dest['directory']) and (self.dest['directory'] or len(files) == 1)
-                    and len({leaf(name).casefold() for name in files}) == len(files), 'CONFIG')
+                    and len({name.casefold() for name in [*files, *folders]}) == len(files) + len(folders), 'CONFIG')
         self.parent = Directory(stack, root.joinpath(*parents))
         if self.dest:
             require(not os.path.lexists(self.parent.held / self.name), 'OUTPUT_EXISTS')
@@ -240,6 +264,10 @@ class Transaction:
         for path in (self.input, self.output, self.app):
             path.mkdir(mode=0o700)
         self.mounts = {path: path.lstat() for path in (self.input, self.output, self.app)}
+        self.group_handles = stack.enter_context(ExitStack())
+        for folder in folders:
+            (self.output / folder).mkdir(mode=0o700)
+            self.groups[folder] = Directory(self.group_handles, self.folder / 'output' / folder)
         self.snapshot = Snapshot(stack, Path(config.get('sourceRoot', root)), self.input, config['inputs'],
                                  config['inputBytes'], self.reserve, check)
         assets = [('backend.py', Path(config['worker'])), ('consumer.py', Path(__file__).with_name('consumer.py'))]
@@ -329,12 +357,14 @@ class Transaction:
     def validate(self, expected):
         require(self.dest and self.outputs is not None and set(self.dest['files']) == expected.keys(), 'OUTPUT_QC_FAILED')
         self.verify()
-        current = scan(self.output, self.config['outputBytes'], self.check, True)
+        current = scan(self.output, self.config['outputBytes'], self.check, True, self.groups)
         require(hashes(current) == expected, 'OUTPUT_CHANGED')
         self.validated = {name: entry.pop('version') for name, entry in current.items()}
         for name in current.keys() & self.outputs.keys():
             require(current[name] == self.outputs[name], 'OUTPUT_CHANGED')
         if self.dest['directory'] and not WINDOWS:
+            for group in self.groups.values():
+                os.fsync(group.fd)
             fd = os.open(self.output, os.O_DIRECTORY | os.O_RDONLY)
             try:
                 os.fsync(fd)
@@ -343,12 +373,14 @@ class Transaction:
 
     def commit(self):
         self.verify()
-        require({path.name: version(path.lstat()) for path in self.output.iterdir()} == self.validated, 'OUTPUT_CHANGED')
+        require({name: version(path.lstat()) for name, path in output_files(self.output, self.groups)} == self.validated, 'OUTPUT_CHANGED')
         source = self.output if sys.platform == 'linux' else self.folder / 'output'
         if not self.dest['directory']:
             source /= leaf(self.dest['files'][0])
         self.check()
         identity = source.lstat()
+        if WINDOWS:
+            self.group_handles.close()
         self.parent.commit(source, self.name)
         try:
             require(os.path.samestat(identity, (self.parent.held / self.name).lstat()), 'PUBLICATION_UNKNOWN')
@@ -403,7 +435,9 @@ def main():
     with ExitStack() as stack:
         job = Transaction(receive(), stack, check)
         folder = Path(f'/proc/{os.getpid()}/fd/{job.stage.fd}') if sys.platform == 'linux' else job.folder
-        reply(folder=str(folder), inputs=job.snapshot.entries)
+        groups = {name: str(Path(f'/proc/{os.getpid()}/fd/{group.fd}') if sys.platform == 'linux' else group.path)
+                  for name, group in job.groups.items()}
+        reply(folder=str(folder), inputs=job.snapshot.entries, groups=groups)
         while True:
             message = receive()
             if message['op'] == 'run':

@@ -28,6 +28,10 @@ GIS 适配器通过 `withSandbox` 在私有快照上执行计算。宿主在提�
 
 适配器用 `runStaged` 处理私有数据目录，用 `publishArtifacts` 发布核验后的整组结果。需要 JSON 任务文件的工作程序使用 `withWorkspace`，由适配器声明输入字段和目标。消费端在临时目录重建相对路径，只导出指定结果。发布前另起一次只读运行，核验暂存文件。
 
+构建路网时，`runStaged` 将包内的 `graph-contract.json` 纳入工作进程文件哈希核验。启动探测和计算均需要该文件。
+
+三维转换探测与计算需要包内经过哈希核验的 `model-contract.json`。宿主通过 `publishArtifacts` 整组发布时，场景资源等文件可位于一级子目录内。辅助进程固定各级目录，在独占发布前核对完整文件清单、字节和身份。工作进程输出仍限单层文件名。
+
 通过 `job.input` 读取冻结输入，用 `job.prepare` 添加派生数据，再调用 `job.run(request)`。工作进程从标准输入接收 JSON，只读访问 `/app` 和 `/input`，拥有私有 `/tmp` 和初始为空的 `/output`。后续调用只读打开首轮结果以独立检查。核验响应后，用 `job.artifact` 添加宿主生成的报告。回调返回后执行最终检查和同卷独占重命名，抛出异常可阻止发布。
 
 <a id="data-integrity"></a>

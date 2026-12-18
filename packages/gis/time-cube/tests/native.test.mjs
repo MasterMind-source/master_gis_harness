@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto'
 import { mkdirSync, readFileSync, readdirSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
+import { setTimeout as delay } from 'node:timers/promises'
 import { test } from 'node:test'
 import { pathToFileURL } from 'node:url'
 import { Context } from '@deepseek-ai/cordis'
@@ -85,7 +86,7 @@ test('published plugin builds and verifies a native NOAA OISST cube',async t=>{
     assert.equal(data.scientific_status,'UNVERIFIED')
     assert.deepEqual(data.qc,{status:'PASS',readback:true})
     assert.deepEqual(data.artifacts.map(entry=>entry.path).sort(),
-      ['cube.nc','manifest.json','qc.json'].map(file=>'runs/'+args.output_dir+'/'+file))
+      ['cube.nc','manifest.json','qa.tif','qc.json'].map(file=>'runs/'+args.output_dir+'/'+file))
     for (const artifact of data.artifacts) {
       const bytes=readFileSync(join(workspace,artifact.path))
       assert.equal(bytes.length,artifact.bytes)
@@ -176,29 +177,34 @@ test('published plugin builds and verifies a native NOAA OISST cube',async t=>{
     'exact raster and mask grid, QA values, band, variable, scale and unit validation',
     'approved writable Session, stable single-file inputs and output collision protection')
 
-  const spawn=ctx.subprocess.spawn.bind(ctx.subprocess)
-  const controller=new AbortController()
-  let exited
-  ctx.subprocess.spawn=spec=>{
-    const handle=spawn(spec)
-    if (spec.argv[0].endsWith('/bwrap')) {
-      exited=handle.waitForExit()
-      controller.abort()
+  async function duringCompute(action) {
+    const deadline=Date.now()+5000
+    while (Date.now()<deadline) {
+      const children=readFileSync('/proc/self/task/'+process.pid+'/children','utf8').trim().split(/\s+/)
+      for (const pid of children.filter(Boolean)) {
+        let cmd
+        try { cmd=readFileSync('/proc/'+pid+'/cmdline','utf8') }
+        catch (error) { if (error.code==='ENOENT') continue; throw error }
+        if (cmd.includes('/host/runner.py')) {
+          action()
+          return pid
+        }
+      }
+      await delay(5)
     }
-    return handle
+    throw Error('Missing sandbox process')
   }
-  try {
-    const result=await call({...control,output_dir:'cancelled'},current,controller.signal)
-    assert.equal(result.isError,true)
-    assert(exited && await exited)
-    assert(!readdirSync(outputRoot).includes('cancelled'))
-  } finally { ctx.subprocess.spawn=spawn }
-  ctx.subprocess.spawn=spec=>{
-    if (spec.argv[0]==='/usr/bin/mv') mkdirSync(join(outputRoot,'raced'))
-    return spawn(spec)
-  }
-  try { await refuse('OUTPUT_EXISTS',{...control,output_dir:'raced'}) }
-  finally { ctx.subprocess.spawn=spawn }
+  const controller=new AbortController()
+  const cancelled=call({...control,output_dir:'cancelled'},current,controller.signal)
+  const pid=await duringCompute(()=>controller.abort())
+  const result=await cancelled
+  assert.equal(result.isError,true)
+  assert.match(JSON.stringify(result.content),/CANCELLED|aborted/i)
+  assert.throws(()=>readFileSync('/proc/'+pid+'/status'),{code:'ENOENT'})
+  assert(!readdirSync(outputRoot).includes('cancelled'))
+  const raced=refuse('OUTPUT_EXISTS',{...control,output_dir:'raced'})
+  await duringCompute(()=>mkdirSync(join(outputRoot,'raced')))
+  await raced
   assert.deepEqual(readdirSync(join(outputRoot,'raced')),[])
   assert.deepEqual((await value({...control,output_dir:'control-retry'})).data.summary,synthetic.data.summary)
   assert(!readdirSync(outputRoot).includes('refused'))

@@ -8,6 +8,7 @@ import { z } from 'zod'
 import { createAssistantMessage, createToolResultMessage, createUserMessage } from '@deepseek-ai/dsh-llm'
 import { fork } from 'node:child_process'
 import { once } from 'node:events'
+import { bindArtifacts } from './analytics.mjs'
 import { smokeHost } from './smoke-host.mjs'
 import { clean, substitute, tableSchema, usageSchema, verifyRow } from './verify.mjs'
 
@@ -39,7 +40,7 @@ async function liveTable(rows, model, maxTokens) {
   try {
     const auth = await receive()
     await writeFile(join(root,'auth.json'),JSON.stringify(auth)+'\n')
-    const adapter = {provider:'deepseek',model,secrets:[],idSource:'ledger',
+    const adapter = {provider:'deepseek',model:auth.model,secrets:[],idSource:'ledger',
       async next(payload) {
         const response = receive()
         host.send({body:{...payload,max_tokens:maxTokens,temperature:0,thinking:{type:'disabled'}}})
@@ -48,7 +49,7 @@ async function liveTable(rows, model, maxTokens) {
     const results = await runTable(rows,adapter,async (_,after)=>{
       const lane = join(root,'table')
       await mkdir(lane)
-      return smokeHost(lane,after,join(root,'instances/table/workspace'))
+      return smokeHost(lane,after,join(root,'instances/table/workspace'),rows)
     })
     await writeFile(join(root,'trace.json'),JSON.stringify(results,null,2)+'\n')
     return results
@@ -71,8 +72,9 @@ async function scan(dir, secrets) {
 }
 
 async function sessionRun(row, host, adapter, lane, signal) {
-  const {ctx, root, variables} = host
-  const session = ctx.sessions.create(undefined,{meta:{cwd:root}})
+  const {ctx, root} = host
+  const session = ctx.sessions.create(host.sessionIds?.get(row.id) ?? randomUUID(),{meta:{cwd:root}})
+  const variables = {...host.variables,session:session.id}
   const agent = {ctx, session, id:session.id}
   const writer = await ctx.sessionPersistence.create(session.header)
   const requests = []
@@ -95,8 +97,8 @@ async function sessionRun(row, host, adapter, lane, signal) {
       return {name:'gis_'+i,description:name+' — '+schema.description,input_schema}
     })
     const plan = row.tools.map((t,i) => ({name:tools[i].name,arguments:substitute(t.args,
-      {...variables,...Object.fromEntries(row.tools.map((_,j)=>['call'+j,'$call'+j]))})}))
-    const prompt = row.prompt + '\nInvoke each listed tool exactly once in order, ONE tool per response. Copy arguments exactly as listed, omit all unspecified fields and wait for the result before calling the next tool. Replace $callN by the actual ID of tool use N (zero based). Return a short summary after the last result.\n' + JSON.stringify(plan)
+      {...variables,ref:'$ref',...Object.fromEntries(row.tools.map((_,j)=>['call'+j,'$call'+j]))})}))
+    const prompt = row.prompt + '\nInvoke each listed tool exactly once in order, ONE tool per response. Copy arguments exactly as listed, omit all unspecified fields and wait for the result before calling the next tool. Replace $callN by the actual ID of tool use N (zero based). Replace $ref by the exact ref object from workspace.reference. After the final tool, respond ONLY with a JSON array, one plain object per tool in order. Copy ALL verifiedFacts using each name as key and its exact numeric or boolean value as value. No units, markdown, commentary, extra fields or rounding.\n' + JSON.stringify(plan)
     const messages = [{role:'user',content:prompt}]
     guard(messages)
     session.append('turn/start',{turn:1})
@@ -152,6 +154,7 @@ async function sessionRun(row, host, adapter, lane, signal) {
         const batch = await ctx.tools.execute({agent,signal,calls:[item]})
         const {result} = batch.results[0]
         guard(result.content)
+        if (name === 'workspace.reference' && !result.isError) bindings.ref = result.value.ref
         session.append('tool/result',{...turn,message:createToolResultMessage({callId,content:result.content,
           isError:result.isError})},{surfaceOp:'append'})
         await ctx.sessions.flush(session)
@@ -173,10 +176,15 @@ async function sessionRun(row, host, adapter, lane, signal) {
     const {events} = await reader.read(0,20001,{signal})
     const filesClean = await scan(lane,secrets)
     const leakFree = failure !== 'SECRET' && clean(JSON.stringify([events,requests]),secrets) && filesClean
-    const records = await verifyRow(row,{...host, sessionId:session.id, events, requests, leakFree, signal})
-    const report = {id:row.id, group:row.group, sessionId:session.id, model:adapter.model, provider:adapter.provider,
+    const records = await verifyRow(row,{...host, variables, sessionId:session.id, events, requests, leakFree, signal})
+    const last = events.filter(e=>e.type==='assistant/message').at(-1)?.data.message.content
+    const finalText = leakFree && last?.length === 1 && last[0].type === 'text' ? last[0].text : undefined
+    let finalFacts
+    try { finalFacts = JSON.parse(finalText) } catch (_invalidSummary) { finalFacts = null }
+    const zeroDeviation = checkFinalFacts(records,finalFacts)
+    const report = {id:row.id, finalText, zeroDeviation, group:row.group, sessionId:session.id, model:adapter.model, provider:adapter.provider,
       requests:leakFree ? requests : [], leakFree, records, failure,
-      passed:finished && !failure && leakFree && records.every(r => r.passed)}
+      passed:zeroDeviation && finished && !failure && leakFree && records.every(r => r.passed)}
     if (!clean(JSON.stringify(report),secrets)) throw new Error('SECRET')
     return report
   } finally { await reader.close() }
@@ -207,6 +215,7 @@ export async function runTable(table, adapter, deploy=smokeHost, signal=new Abor
         messageIds.add(request.messageId)
       }
       results.push(report)
+      if (row.isolated && report.passed) await bindArtifacts(host,report.records[0])
       if (!report.leakFree || report.failure === 'HOST') break
     }
     return results
@@ -216,6 +225,24 @@ export async function runTable(table, adapter, deploy=smokeHost, signal=new Abor
   }
 }
 
+/**
+ * Require a complete model reply in tool order without extra claims or rounding.
+ * @param records - Verified per-call records from the durable session.
+ * @param finalFacts - Parsed JSON from the final assistant message.
+ * @returns Whether every measurement agrees with its original receipt.
+ */
+export function checkFinalFacts(records, finalFacts) {
+  const complete = Array.isArray(finalFacts) && finalFacts.length === records.length
+  for (const [i, record] of records.entries()) {
+    record.zeroDeviation = complete && !!record.verifiedFacts?.length && isDeepStrictEqual(finalFacts[i], record.facts)
+    if (record.passed && !record.zeroDeviation) {
+      record.passed = false
+      record.failure = 'SUMMARY'
+    }
+  }
+  return complete && records.every(r => r.zeroDeviation)
+}
+
 /** Deterministic tool-use responses for keyless replay. No credential provider is loaded by the mock. */
 export const mockModel = {
   model:'mock', provider:'offline', secrets:['fixture-secret-canary'],
@@ -223,10 +250,15 @@ export const mockModel = {
     const plan = JSON.parse(messages[0].content.split('\n').at(-1))
     const n = messages.filter(m=>m.role==='assistant').length
     const call = plan[n]
+    const results = messages.filter(m=>m.role==='user' && Array.isArray(m.content))
+      .flatMap(m=>m.content.map(c=>c.is_error ? null : JSON.parse(c.content[0].text)))
+    const bindings = Object.fromEntries(plan.map((_,i)=>['call'+i,'mock-'+i]))
+    bindings.ref = results.find(r=>r?.ref)?.ref
+    const summary = results.map(r=>Object.fromEntries((r?.verifiedFacts ?? []).map(f=>[f.name,f.value])))
     return {id:randomUUID(),type:'message',usage:{input_tokens:100+n,output_tokens:20},
       stop_reason:call?'tool_use':'end_turn',content:call ?
-        [{type:'tool_use',id:'mock-'+n,name:call.name,input:substitute(call.arguments,
-          Object.fromEntries(plan.map((_,i)=>['call'+i,'mock-'+i])))}] : [{type:'text',text:'Done'}]}
+        [{type:'tool_use',id:'mock-'+n,name:call.name,input:substitute(call.arguments,bindings)}] :
+        [{type:'text',text:JSON.stringify(summary)}]}
   },
 }
 
@@ -235,7 +267,7 @@ if (import.meta.main) {
     const [mode, table, model, tokens] = process.argv.slice(2)
     if (!['--mock','--live'].includes(mode)) throw new Error('MODE')
     const rows = JSON.parse(await readFile(resolve(table),'utf8'))
-    const results = mode === '--mock' ? await runTable(rows,mockModel) : await liveTable(rows,model,Number(tokens))
+    const results = mode === '--mock' ? await runTable(rows,mockModel,(lane,after)=>smokeHost(lane,after,undefined,rows)) : await liveTable(rows,model,Number(tokens))
     console.log(JSON.stringify(results,null,2))
     if (results.some(r=>!r.passed)) process.exitCode = 1
   } catch {

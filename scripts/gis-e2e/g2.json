@@ -1,0 +1,511 @@
+[
+  {
+    "id": "idw",
+    "group": "G2",
+    "isolated": true,
+    "prompt": "Run spatial.interpolate on the registered synthetic dataset.",
+    "tools": [
+      {
+        "name": "spatial.interpolate",
+        "args": {
+          "input": "assets/sites.gpkg",
+          "outputDir": "runs/idw",
+          "layer": "samples",
+          "valueField": "value",
+          "method": "idw",
+          "crs": "EPSG:32650",
+          "extent": [
+            499990,
+            3999890,
+            500030,
+            3999930
+          ],
+          "cellSize": 2,
+          "valueUnit": "mg/L",
+          "observationSupport": "Synthetic point survey",
+          "duplicatePolicy": "reject",
+          "missingPolicy": "reject",
+          "missingSentinels": [],
+          "extrapolation": "inside_hull_only",
+          "idw": {
+            "power": 2,
+            "neighbors": 3,
+            "maxPoints": 9,
+            "radius": 50
+          },
+          "validation": {
+            "scheme": "spatial_block",
+            "folds": 3,
+            "blockSize": 10,
+            "seed": 0
+          }
+        },
+        "facts": {
+          "validCells": 100
+        },
+        "read": {
+          "cells": 100,
+          "width": 20,
+          "height": 20
+        }
+      }
+    ]
+  },
+  {
+    "id": "weights",
+    "group": "G2",
+    "isolated": true,
+    "prompt": "Run spatial.weights.inspect on the registered synthetic dataset.",
+    "tools": [
+      {
+        "name": "spatial.weights.inspect",
+        "args": {
+          "input_ref": "areas",
+          "layer": "areas",
+          "id_field": "code",
+          "method": "rook",
+          "row_standardize": true
+        },
+        "facts": {
+          "observations": 9,
+          "directedEdges": 24
+        },
+        "read": {
+          "directed_edges": 24
+        }
+      }
+    ]
+  },
+  {
+    "id": "moran",
+    "group": "G2",
+    "isolated": true,
+    "prompt": "Run spatial.pattern.analyze on the registered synthetic dataset.",
+    "tools": [
+      {
+        "name": "spatial.pattern.analyze",
+        "args": {
+          "input_ref": "areas",
+          "layer": "areas",
+          "id_field": "code",
+          "weights": {
+            "method": "rook",
+            "row_standardize": true
+          },
+          "value_field": "score",
+          "statistic": "moran_global",
+          "seed": 71,
+          "permutations": 199,
+          "multiple_testing": "none",
+          "output_name": "moran.json"
+        },
+        "facts": {
+          "observations": 9
+        },
+        "read": {
+          "qc": "PASS"
+        }
+      }
+    ]
+  },
+  {
+    "id": "prepare",
+    "group": "G2",
+    "isolated": true,
+    "prompt": "Run spatial.regression.prepare_from_samples on the registered synthetic dataset.",
+    "tools": [
+      {
+        "name": "spatial.regression.prepare_from_samples",
+        "args": {
+          "samples": "$training",
+          "output_name": "prepared"
+        },
+        "facts": {
+          "samples": 5
+        },
+        "read": {
+          "n": 5
+        }
+      }
+    ]
+  },
+  {
+    "id": "infer",
+    "group": "G2",
+    "isolated": true,
+    "prompt": "Run spatial.regression.fit on the registered synthetic dataset.",
+    "tools": [
+      {
+        "name": "spatial.regression.fit",
+        "args": {
+          "model": "ols_hc3",
+          "data": "$prepared",
+          "assumptions": "$declared",
+          "alpha": 0.05,
+          "multiple_testing": "holm_all_parameters",
+          "output_name": "infer"
+        },
+        "facts": {
+          "samples": 5
+        },
+        "read": {
+          "n": 5,
+          "inference_eligible": true
+        }
+      }
+    ]
+  },
+  {
+    "id": "model",
+    "group": "G2",
+    "isolated": true,
+    "prompt": "Run spatial.regression.fit on the registered synthetic dataset.",
+    "tools": [
+      {
+        "name": "spatial.regression.fit",
+        "args": {
+          "model": "ols_hc3",
+          "data": "$prepared",
+          "assumptions": "$unknown",
+          "alpha": 0.05,
+          "multiple_testing": "holm_all_parameters",
+          "output_name": "model"
+        },
+        "facts": {
+          "samples": 5
+        },
+        "read": {
+          "n": 5,
+          "inference_eligible": false
+        }
+      }
+    ]
+  },
+  {
+    "id": "validate",
+    "group": "G2",
+    "isolated": true,
+    "prompt": "Run spatial.regression.validate on the registered synthetic dataset.",
+    "tools": [
+      {
+        "name": "spatial.regression.validate",
+        "args": {
+          "manifest": "$model",
+          "samples": "$validation",
+          "prediction": "$prediction",
+          "output_name": "score"
+        },
+        "facts": {
+          "samples": 4
+        },
+        "read": {
+          "n": 4
+        }
+      }
+    ]
+  },
+  {
+    "id": "residual",
+    "group": "G2",
+    "isolated": true,
+    "prompt": "Run spatial.regression.fit on the registered synthetic dataset.",
+    "tools": [
+      {
+        "name": "spatial.regression.fit",
+        "args": {
+          "composite": {
+            "inputs": [
+              "assets/observations.json"
+            ],
+            "options": {
+              "sha256": "$observationHash"
+            },
+            "output": "runs/residual.json"
+          }
+        },
+        "facts": {
+          "observations": 6
+        },
+        "read": {
+          "observations": 6
+        }
+      }
+    ]
+  },
+  {
+    "id": "events",
+    "group": "G2",
+    "isolated": true,
+    "prompt": "Run temporal.query_features on the registered synthetic dataset.",
+    "tools": [
+      {
+        "name": "temporal.query_features",
+        "args": {
+          "schema_version": "1",
+          "dataset_ref": "events",
+          "time_field": "observed_at",
+          "validity_fields": null,
+          "temporal_predicate": "timestamp_in_window",
+          "window": {
+            "start": "2024-01-02T00:00:00Z",
+            "end": "2024-01-05T00:00:00Z"
+          },
+          "spatial_filter": null,
+          "target_crs": null,
+          "output_ref": null,
+          "limit": 10,
+          "cursor": null
+        },
+        "facts": {
+          "matched": 3
+        },
+        "read": {
+          "returned": 3
+        }
+      }
+    ]
+  },
+  {
+    "id": "cube",
+    "group": "G2",
+    "isolated": true,
+    "prompt": "Run cube.aggregate_rasters on the registered synthetic dataset.",
+    "tools": [
+      {
+        "name": "cube.aggregate_rasters",
+        "args": {
+          "schema_version": "1",
+          "observations": [
+            {
+              "asset_ref": "epoch0",
+              "band": 1,
+              "acquired_at": "2024-01-01T00:00:00Z",
+              "qa_ref": "qa0"
+            },
+            {
+              "asset_ref": "epoch1",
+              "band": 1,
+              "acquired_at": "2024-01-02T00:00:00Z",
+              "qa_ref": "qa1"
+            },
+            {
+              "asset_ref": "epoch2",
+              "band": 1,
+              "acquired_at": "2024-01-03T00:00:00Z",
+              "qa_ref": "qa2"
+            },
+            {
+              "asset_ref": "epoch3",
+              "band": 1,
+              "acquired_at": "2024-01-04T00:00:00Z",
+              "qa_ref": "qa3"
+            }
+          ],
+          "window": {
+            "start": "2024-01-01T00:00:00Z",
+            "end": "2024-01-05T00:00:00Z",
+            "step_seconds": 172800
+          },
+          "operation": "mean",
+          "measurement_kind": "intensive",
+          "unit": "K",
+          "min_valid": 1,
+          "output_dir": "cube"
+        },
+        "facts": {
+          "valid": 40,
+          "excludedQA": 4,
+          "noData": 4
+        },
+        "read": {
+          "bins": 2
+        }
+      }
+    ]
+  },
+  {
+    "id": "tracks",
+    "group": "G2",
+    "isolated": true,
+    "prompt": "Run trajectory.prepare on the registered synthetic dataset.",
+    "tools": [
+      {
+        "name": "trajectory.prepare",
+        "args": {
+          "schema_version": "1",
+          "input_ref": "tracks",
+          "layer": "samples",
+          "fields": {
+            "row_id": "row_id",
+            "object_id": "object_id",
+            "observed_at": "observed_at"
+          },
+          "duplicate_policy": "reject",
+          "max_gap_seconds": 3600,
+          "outlier_policy": {
+            "mode": "flag_only"
+          },
+          "output_dir": "tracks"
+        },
+        "facts": {
+          "points": 5,
+          "segments": 3
+        },
+        "read": {
+          "features": 5
+        }
+      }
+    ]
+  },
+  {
+    "id": "build",
+    "group": "G2",
+    "isolated": true,
+    "prompt": "Run network.build on the registered synthetic dataset.",
+    "tools": [
+      {
+        "name": "network.build",
+        "args": {
+          "input": "assets/roads.gpkg",
+          "layer": "roads",
+          "sourceIdField": "source_id",
+          "outputDir": "graph",
+          "topology": {
+            "mode": "PRENODED",
+            "snapToleranceM": 0,
+            "coordinatePrecisionM": 0.001
+          },
+          "levels": {
+            "levelField": "road_level",
+            "bridgeField": null,
+            "tunnelField": null,
+            "valueMap": {
+              "0": "0"
+            }
+          },
+          "direction": {
+            "field": "travel_dir",
+            "valueMap": {
+              "forward": "FWD",
+              "both": "BOTH"
+            }
+          },
+          "cost": {
+            "metric": "length",
+            "unit": "m",
+            "speedField": null,
+            "speedUnit": null,
+            "interpolation": "uniform_per_arc"
+          },
+          "turns": {
+            "status": "EXPLICIT_NONE_DECLARED",
+            "input": null,
+            "layer": null,
+            "uTurn": "ALLOW"
+          },
+          "limits": {
+            "maxInputBytes": 20000000,
+            "maxFeatures": 5000,
+            "maxNodes": 10000,
+            "maxArcs": 10000,
+            "timeoutMs": 20000
+          }
+        },
+        "facts": {
+          "weakComponents": 1
+        },
+        "read": {
+          "schema_id": "gis-harness/network-graph"
+        }
+      }
+    ]
+  },
+  {
+    "id": "route",
+    "group": "G2",
+    "isolated": true,
+    "prompt": "Run network.route on the registered synthetic dataset.",
+    "tools": [
+      {
+        "name": "network.route",
+        "args": {
+          "graphManifest": "assets/graph/manifest.json",
+          "graphManifestSha256": "$graphHash",
+          "origin": {
+            "nodeId": "n0712332949213304b296b04d8bb9cb0012f3ad3d6191cad39269048baaa9d6f7"
+          },
+          "destination": {
+            "nodeId": "nfd1cd5f51c81d8d538ea81400f73834e3ff1d9f951dd5116c301a198f50bd616"
+          },
+          "objective": {
+            "metric": "length",
+            "unit": "m",
+            "weightField": "length_m",
+            "turnPolicy": "REJECT_IF_PRESENT"
+          },
+          "limits": {
+            "maxVisitedNodes": 10000,
+            "timeoutMs": 8000
+          },
+          "outputName": "route"
+        },
+        "facts": {
+          "totalCost": 60
+        },
+        "read": {
+          "total_cost": 60
+        }
+      }
+    ]
+  },
+  {
+    "id": "access",
+    "group": "G2",
+    "isolated": true,
+    "prompt": "Run network.access on the registered synthetic dataset.",
+    "tools": [
+      {
+        "name": "network.access",
+        "args": {
+          "graphManifest": "assets/graph/manifest.json",
+          "graphManifestSha256": "$graphHash",
+          "facility": {
+            "nodeId": "n0712332949213304b296b04d8bb9cb0012f3ad3d6191cad39269048baaa9d6f7"
+          },
+          "direction": "OUTBOUND",
+          "thresholds": [
+            {
+              "value": 30,
+              "unit": "m"
+            },
+            {
+              "value": 70,
+              "unit": "m"
+            },
+            {
+              "value": 100,
+              "unit": "m"
+            }
+          ],
+          "outputMode": {
+            "edges": "NONE",
+            "coverage": "NONE",
+            "mergeFacilities": false
+          },
+          "limits": {
+            "maxVisitedNodes": 10000,
+            "timeoutMs": 8000,
+            "maxOutputNodes": 10000
+          },
+          "outputName": "access"
+        },
+        "facts": {
+          "nodes": 5
+        },
+        "read": {
+          "direction": "OUTBOUND"
+        }
+      }
+    ]
+  }
+]

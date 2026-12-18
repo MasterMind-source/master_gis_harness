@@ -28,7 +28,7 @@ interface Stage {
 async function assets(worker: string) {
   const dir = dirname(worker)
   return (await readdir(dir)).filter(name => name !== basename(worker) &&
-    (name.endsWith('.py') || name.endsWith('.lock') || ['gps-single.conf', 'backend-profile.json', 'backend-files.json'].includes(name)))
+    (name.endsWith('.py') || name.endsWith('.lock') || ['gps-single.conf', 'backend-profile.json', 'backend-files.json', 'graph-contract.json', 'model-contract.json'].includes(name)))
     .map(name => join(dir, name))
 }
 

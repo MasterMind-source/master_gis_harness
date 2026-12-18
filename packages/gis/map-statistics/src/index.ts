@@ -251,7 +251,8 @@ class Runner {
         if (!current || !sameFile(current, entry) || await real(sourcePath) !== sourcePath) fail('INPUT_CHANGED')
       })
       if (signal.aborted) throw new MapStatisticsError('OUTPUT_COMMITTED', summary.receiptRef)
-      return summary
+      const bytes = products['legend.json']
+      return { ...summary, output: { path: summary.legendRef, sha256: sha(bytes), sizeBytes: bytes.length } }
     } catch (error) {
       if (SandboxError.requiresInspection(error)) {
         this.uncertain = true

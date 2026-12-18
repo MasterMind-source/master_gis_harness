@@ -24,7 +24,7 @@ async function start() {
   const auth = await fetch(ready.url+'/?token='+encodeURIComponent(ready.token),{redirect:'manual',signal:AbortSignal.timeout(10000)})
   await auth.body?.cancel()
   if (auth.status !== 303 || !auth.headers.has('set-cookie')) throw new Error('AUTH')
-  return {port:Number(new URL(ready.url).port),auth:auth.status,cookie:true}
+  return {model,port:Number(new URL(ready.url).port),auth:auth.status,cookie:true}
 }
 
 async function request(body) {
@@ -91,7 +91,7 @@ process.on('message', input=>{
   }).catch(()=>{ if (process.connected) process.send({error:'PROXY'}) })
 })
 task = task.then(data=>process.send({data})).catch(async error=>{
-  await save('startup.json',{stage:error.message === 'CREDENTIAL' ? 'credential' : ready ? 'auth' : 'launcher'})
+  await save('startup.json',{stage:error.code === 'CREDENTIAL_UNAVAILABLE' || error.message === 'CREDENTIAL' ? 'credential' : ready ? 'auth' : 'launcher'})
   process.exitCode = 1
   if (process.connected) process.send({error:'LAUNCH'})
   return shutdown()

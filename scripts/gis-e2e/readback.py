@@ -18,19 +18,52 @@ if suffix in ('.tif', '.tiff', '.png', '.geojson', '.gpkg'):
     if ds.RasterCount:
         import numpy as np
         sums = []
+        stats = []
         for i in range(ds.RasterCount):
             band = ds.GetRasterBand(i+1)
             pixels = band.ReadAsArray()[band.GetMaskBand().ReadAsArray() != 0]
+            stats.append(dict(valid=pixels.size, minimum=float(pixels.min()), maximum=float(pixels.max()),
+                              mean=float(pixels.mean(dtype=float)), values=pixels.tolist() if pixels.size <= 64 else None))
             sums.append(float(np.sum(pixels, dtype=float)))
-        result.update(bands=ds.RasterCount, cells=pixels.size, sums=sums, lastSum=sums[-1],
+        if suffix == '.png':
+            if not any(s['maximum'] > s['minimum'] for s in stats[:3]):
+                raise ValueError('Blank image')
+            result['nonempty'] = True
+        else:
+            result.update(epsg=int(ds.GetSpatialRef().GetAuthorityCode(None)), transform=ds.GetGeoTransform())
+        result.update(stats=stats, bands=ds.RasterCount, cells=pixels.size, sums=sums, lastSum=sums[-1],
                       width=ds.RasterXSize, height=ds.RasterYSize)
         if pixels.size <= 64:
             result['classes'] = pixels.tolist()
     else:
         layer = ds.GetLayer(0)
+        rows = []
+        area = 0
+        for f in layer:
+            geom = f.GetGeometryRef()
+            if geom.IsEmpty() or not geom.IsValid():
+                raise ValueError('Invalid feature')
+            rows.append(dict(geometry=geom.ExportToWkt(), attributes=f.items()))
+            if geom.GetDimension() == 2:
+                area += geom.GetArea()
+        result.update(rows=rows, area=area)
+        layer.ResetReading()
         feature = layer.GetNextFeature()
         result.update(features=layer.GetFeatureCount(), epsg=int(layer.GetSpatialRef().GetAuthorityCode(None)),
                       first=feature.GetFieldAsString(0))
+elif suffix == '.nc':
+    import netCDF4
+    import numpy as np
+    with netCDF4.Dataset(path, 'r') as ds:
+        bins = len(ds.dimensions['time'])
+        data = np.ma.masked_invalid(ds['value'][:])
+        support = [ds[key][i].ravel().tolist() for i in range(bins)
+                   for key in ('n_total', 'n_valid', 'n_excluded_qa', 'n_nodata')]
+        result.update(bins=bins, support=support, values=data.tolist(), valid=int(data.count()))
+elif suffix == '.csv':
+    import csv
+    with path.open(encoding='utf-8') as stream:
+        result.update(rows=list(csv.DictReader(stream)))
 elif suffix == '.html':
     class Page(HTMLParser):
         def handle_starttag(self, tag, attrs):
@@ -67,9 +100,22 @@ elif suffix == '.zip':
                 raise ValueError('Report mismatch')
         item = archive.infolist()[0]
         result.update(payload=item.filename, bytes=item.file_size, digest=sha256(archive.read(item)).hexdigest())
+elif suffix == '.obj':
+    lines = path.read_text('ascii').splitlines()
+    result = dict(vertices=sum(s.startswith('v ') for s in lines), faces=sum(s.startswith('f ') for s in lines))
+elif suffix == '.glb':
+    import struct
+    raw = path.read_bytes()
+    magic, version, size, length, kind = struct.unpack_from('<4sIII4s', raw)
+    if (magic, version, size, kind) != (b'glTF', 2, len(raw), b'JSON'):
+        raise ValueError('GLB header')
+    gltf = json.loads(raw[20:20+length])
+    result = dict(version=gltf['asset']['version'], meshes=len(gltf['meshes']), nodes=len(gltf['nodes']))
 elif suffix == '.json':
     data = json.loads(path.read_bytes())
     result = data.get('diagnostics', data)
+    if 'records' in data and data.get('schema') == 'raster-samples/1':
+        result['samples'] = [r['bands'][0]['value'] for r in data['records']]
 else:
     data = path.read_bytes()
     result = dict(bytes=len(data), prefix=data[:16].hex())

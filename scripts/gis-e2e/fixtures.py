@@ -51,3 +51,38 @@ with ogr.GetDriverByName('XLSX').CreateDataSource(str(root/'sites.xlsx')) as ds:
 (root/'style.json').write_text(json.dumps(dict(schemaVersion=1, upperBounds=[3.5],
     classes=[dict(color='#176635', label='Low'), dict(color='#422617', label='High')],
     noData=dict(label='Missing', color='#555555'))))
+
+
+def features(name, wkt, epsg=32654):
+    ref = osr.SpatialReference()
+    ref.ImportFromEPSG(epsg)
+    shape = ogr.CreateGeometryFromWkt(wkt)
+    with ogr.GetDriverByName('GPKG').CreateDataSource(str(root/name)) as ds:
+        layer = ds.CreateLayer('features', ref, shape.GetGeometryType())
+        layer.CreateField(ogr.FieldDefn('label', ogr.OFTString))
+        feature = ogr.Feature(layer.GetLayerDefn())
+        feature.SetGeometry(shape)
+        feature.SetField('label', name.split('.')[0])
+        layer.CreateFeature(feature)
+
+
+features('east.gpkg', 'POINT (141 35)', 4326)
+features('a.gpkg', 'POLYGON ((0 0,4 0,4 4,0 4,0 0))')
+features('b.gpkg', 'POLYGON ((2 1,7 1,7 3,2 3,2 1))')
+features('cut.gpkg', 'POLYGON ((500000 4000000,500020 4000000,500020 3999980,500000 3999980,500000 4000000))', 32650)
+features('line.gpkg', 'LINESTRING (0 0,1 0.1,2 0)')
+features('bow.gpkg', 'POLYGON ((0 0,4 4,0 4,4 0,0 0))')
+grid('fine.tif', [np.repeat(np.repeat([[5, 4, 5], [4, 3, 4], [3, 2, 3]], 2, axis=0), 2, axis=1)], 5)
+grid('level.tif', [np.full((7, 7), 6)])
+for name in ('dem', 'cost', 'level', 'fine'):
+    with gdal.Open(str(root/(name+'.tif')), gdal.GA_Update) as ds:
+        band = ds.GetRasterBand(1)
+        band.SetUnitType('m')
+        band.SetNoDataValue(-9999)
+geo = osr.SpatialReference()
+geo.ImportFromEPSG(4326)
+geo.SetAxisMappingStrategy(osr.OAMS_TRADITIONAL_GIS_ORDER)
+transform = osr.CoordinateTransformation(crs, geo)
+(root/'sample.csv').write_text('id,x,y\n'+''.join(
+    f'{i},{x},{y}\n' for i, (x, y, _) in enumerate(
+        transform.TransformPoints([(500005, 3999995), (500015, 3999975)]), 1)))

@@ -1,0 +1,29 @@
+[
+  {
+    "id":"geometry","group":"G1","prompt":"Measure the parcel, simplify its survey line, repair a crossed polygon and sample the elevation at the two observation points.",
+    "tools":[
+      {"name":"vector.geometry.measure","args":{"input":"assets/a.gpkg","layer":"features","output":"measured.gpkg","measures":["area","length"],"measurementMode":"planar_projected","unit":"metre","includePerFeature":true},"facts":{"featureCount":1,"areaM2":16,"perimeterM":16},"read":{"features":1,"area":16,"epsg":32654}},
+      {"name":"vector.geometry.simplify","args":{"input":"assets/line.gpkg","layer":"features","output":"simple.gpkg","tolerance":0.2,"unit":"metre","preserveTopology":true},"facts":{"featureCount":1},"read":{"features":1,"epsg":32654,"first":"line"}},
+      {"name":"vector.geometry.repair","args":{"input":"assets/bow.gpkg","layer":"features","output":"repaired.gpkg","method":"make_valid","onTypeChange":"preserve_multi"},"facts":{"featureCount":1,"repaired":1},"read":{"features":1,"area":8,"epsg":32654}},
+      {"name":"raster.sample_points","args":{"raster":"assets/dem.tif","output":"samples.json","bands":[1],"table":"assets/sample.csv","datasetRole":"training","encoding":"UTF-8","tableEpsg":4326,"axisOrder":"lon_lat","columns":{"id":"id","longitude":"x","latitude":"y"}},"facts":{"rows":2},"read":{"samples":[5,2]}}
+    ]
+  },
+  {
+    "id":"workspace","group":"G1","prompt":"Initialize field notes, check the current station reference, open the granted project and attach this survey session.",
+    "tools":[
+      {"name":"workspace.initializeDirectory","args":{"path":"field"},"facts":{"created":true},"read":{"prefix":"232047495320776f726b737061636520"}},
+      {"name":"workspace.reference","args":{"path":"assets/points.csv"},"facts":{"fileBytes":42},"read":{"bytes":42}},
+      {"name":"workspace.resolve","args":{"ref":"$ref"},"facts":{"fileBytes":42},"read":{"bytes":42}},
+      {"name":"project.create","args":{"root":"site","title":"Field survey"},"facts":{"available":true},"read":{"title":"Field survey"}},
+      {"name":"project.session","args":{"project":"$project","session":"$session","action":"attach"},"facts":{"attached":true},"read":{"title":"Field survey"}}
+    ]
+  },
+  {
+    "id":"fresh","group":"G1","prompt":"Create a new survey project on disk and check the station table. The new Workspace ID must await a separate deployment grant.",
+    "tools":[
+      {"name":"workspace.initializeDirectory","args":{"path":"survey"},"facts":{"created":true},"read":{"prefix":"232047495320776f726b737061636520"}},
+      {"name":"project.create","args":{"root":"newSite","title":"New survey"},"facts":{"available":false},"read":{"title":"New survey","sessionIds":[]}},
+      {"name":"workspace.reference","args":{"path":"assets/points.csv"},"facts":{"fileBytes":42},"read":{"bytes":42}}
+    ]
+  }
+]

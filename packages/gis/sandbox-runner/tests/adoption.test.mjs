@@ -61,7 +61,7 @@ test('independent readback vetoes invalid receipts and late cancellation', async
 })
 
 test('staged CPU probes consume verified package profiles', async () => {
-  for (const pkg of ['3d-modeling', 'rs-app-flood', 'rs-change', 'map-statistics']) {
+  for (const pkg of ['3d-conversion', '3d-modeling', 'rs-app-flood', 'rs-change', 'map-statistics']) {
     const text = await runStaged({ root, worker: join(gis, pkg, 'src/backend.py'), stdoutBytes: 65536, probe: true }, signal)
     assert.equal(JSON.parse(text).status, 'ready', pkg + ' ' + text)
   }
@@ -215,4 +215,29 @@ test('delivery checks Session file versions again before publication', async () 
   await assert.rejects(deliver(ctx, config, { ...job, output: 'changed.zip',
     policy() { if (++checks === 2) ++version } }), { code: 'GIS_DELIVERY_SOURCE_CHANGED' })
   assert.ok(!(await readdir(root)).includes('changed.zip'))
+})
+
+test('host scene publication pins resource directories and rejects extra files, links and traversal', async () => {
+  const files = {'scene.json':'{}','resources/box.glb':'box'}
+  await publishArtifacts(root,'scene',files,signal,()=>{})
+  assert.equal(await readFile(join(root,'scene/resources/box.glb'),'utf8'),'box')
+  for (const key of ['../escape','resources/../escape','resources/a/b','resources\\box']) {
+    await assert.rejects(publishArtifacts(root,'invalid',{[key]:'data'},signal,()=>{}))
+  }
+  const {rename,symlink} = await import('node:fs/promises')
+  for (const mode of ['extra','link']) {
+    await assert.rejects(publishArtifacts(root,mode,files,signal,async()=>{
+      const stage = (await readdir(root)).find(name=>name.startsWith('.gis-task-'))
+      const dir = join(root,stage,'output/resources')
+      if (mode==='extra') {
+        await writeFile(join(dir,'box.glb'),'b')
+        await writeFile(join(dir,'extra.glb'),'ox')
+      }
+      else {
+        await rename(dir,dir+'-old')
+        await symlink(join(root,'scene/resources'),dir)
+      }
+    }),error=>['OUTPUT_CHANGED','PATH_CHANGED'].includes(error.code))
+  }
+  assert.deepEqual((await readdir(root)).filter(name=>['escape','invalid','extra','link'].includes(name)),[])
 })

@@ -99,7 +99,7 @@ export async function apply(ctx:Context,config:Config):Promise<void> {
     parameters,
     output:{ schema:resultSchema,render:(_args,value)=>[{ type:'text',text:JSON.stringify({
       status:value.status,variable:value.variable,operation:value.operation,unit:value.unit,time_axis:value.time_axis,
-      summary:value.summary,cube:value.output_dir+'/cube.nc',manifest:value.output_dir+'/manifest.json',
+      summary:value.summary,cube:value.output_dir+'/cube.nc',qa:value.output_dir+'/qa.tif',manifest:value.output_dir+'/manifest.json',
       scientific_status:value.scientific_status,
     }) }] },
     execute:(args,exec)=>runner.execute(args,exec),

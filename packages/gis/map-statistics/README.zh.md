@@ -29,6 +29,8 @@ kind: package-bundle
 <a id="deploy-and-invoke"></a>
 ## 部署与调用
 
+工具结果的 `output.path`、`output.sha256` 和 `output.sizeBytes` 描述 `legend.json`。其他发布文件须逐项对照 `receipt.json` 核验。
+
 Install the bundle in DSH 0.2.2-rc.1 with the native Session, sandbox policy, tools and local subprocess services. Set a canonical absolute `workspaceRoot` and approve one or more `inputs` entries with a relative `path` and `sha256`. Place the [original 2024 State Gazetteer ZIP](https://www2.census.gov/geo/docs/maps-data/data/gazetteer/2024_Gazetteer/2024_Gaz_state_national.zip) in `assets/`, create `runs/` and enable workspace writes. The supported digest is `608678c4b1aee5bd7577d7ee8754763af5b9c662d44cef23f30fead56d9284ae`. Credit the U.S. Census Bureau when reusing the data. [Source and units](https://www.census.gov/programs-surveys/geography/technical-documentation/records-layout/gaz-record-layouts/gaz24-record-layouts.html)
 
 ```json

@@ -6,6 +6,7 @@ from pathlib import Path
 import errno
 import json
 import math
+import os
 import platform
 import re
 import resource
@@ -38,6 +39,8 @@ def verify_backend():
         or sha256(LOCK.read_bytes()).hexdigest()!=profile["lock_sha256"]
         or f"{sys.platform}-{platform.machine()}"!=profile["platform"]):
         raise Refusal("BACKEND_UNAVAILABLE")
+    # Rasterio and pyproj ship databases matching their own PROJ versions.
+    os.environ.pop("PROJ_DATA",None)
     sys.path.insert(0,DEPS)
     return profile
 
@@ -257,6 +260,26 @@ def check_cube(path,grid,coords,values,counts,minimum):
         ):
             raise Refusal("QC_FAILED")
 
+def write_qa(path,grid,counts):
+    """Store each bin's support counts in NetCDF order, including zero support."""
+    import numpy as np
+    import rasterio
+
+    transform=rasterio.Affine.from_gdal(*grid["affine"])
+    crs=rasterio.crs.CRS.from_wkt(grid["wkt"])
+    bands=[(f"{name}_{i}",counts[name][i]) for i in range(len(counts["n_valid"])) for name in COUNTS]
+    with rasterio.open(path,"w",driver="GTiff",width=grid["width"],height=grid["height"],
+                       count=len(bands),dtype="uint16",transform=transform,crs=crs,compress="deflate") as dst:
+        for index,(name,data) in enumerate(bands,1):
+            dst.write(data,index)
+            dst.set_band_description(index,name)
+    with open_tiff(path) as src:
+        if src.crs!=crs or src.transform!=transform or src.count!=len(bands) or src.nodata is not None:
+            raise Refusal("QC_FAILED")
+        for index,(name,data) in enumerate(bands,1):
+            if src.descriptions[index-1]!=name or not np.array_equal(src.read(index),data):
+                raise Refusal("QC_FAILED")
+
 def encode(value):
     return json.dumps(value,separators=(",",":"),allow_nan=False,ensure_ascii=False)
 
@@ -277,6 +300,7 @@ def execute(job,profile):
     with rasterio.Env(GDAL_DISABLE_READDIR_ON_OPEN="EMPTY_DIR",GDAL_PAM_ENABLED="NO",PROJ_NETWORK="OFF"):
         grid,scaling=metadata(job,bins)
         values,counts=reduce_bins(job,bins,grid,scaling)
+        write_qa(Path("out/qa.tif"),grid,counts)
     axis=dict(start_utc=utc(start),end_utc=utc(end),step_seconds=step//1_000_000,bins=len(bins))
     outfile=Path("out/cube.nc")
     variable=job["observations"][0]["variable"]
@@ -294,7 +318,7 @@ def execute(job,profile):
     qc=dict(status="PASS",readback=True,shape_axes_verified=True,sample_counts_conserved=True,
             insufficient_as_nodata=True,summary=summary)
     write_json(Path("out/qc.json"),qc)
-    artifacts=[identity(outfile),identity(Path("out/qc.json"))]
+    artifacts=[identity(outfile),identity(Path("out/qa.tif")),identity(Path("out/qc.json"))]
     lineage=[dict(obs,acquired_at_utc=utc(time),bin_index=b) for b,group in enumerate(bins) for time,_,obs in group]
     manifest=Path("out/manifest.json")
     write_json(manifest,dict(
