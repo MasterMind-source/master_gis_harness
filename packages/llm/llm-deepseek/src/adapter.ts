@@ -103,7 +103,7 @@ export class DeepSeekAdapter<C extends Connection = Connection> extends LlmAdapt
         baseURL: connection.baseURL, headers: auth.headers,
       },
       connection.filePolicy, connection.filesApiTimeoutMs, signal, activity)
-      let inline = false
+      let inline = connection.visionMode === 'inline-only'
       let requestId = options.requestId ?? LlmAttemptId()
       while (true) {
         signal.throwIfAborted()
@@ -163,7 +163,7 @@ export class DeepSeekAdapter<C extends Connection = Connection> extends LlmAdapt
             // HTTP status is authoritative when a gateway does not return JSON.
           }
           const detail = providerErrorDetail(raw)
-          if (await files.retry(detail)) {
+          if (!inline && await files.retry(detail)) {
             requestId = LlmAttemptId()
             continue
           }

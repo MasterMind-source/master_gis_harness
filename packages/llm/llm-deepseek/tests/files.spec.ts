@@ -246,3 +246,21 @@ describe('Messages Files requests', () => {
     expect(providerErrorDetail(null)).toBe('')
   })
 })
+
+it.each(['image/png', 'image/jpeg'] as const)('inline-only sends %s without Files access', async (mediaType) => {
+  const send = vi.fn<typeof fetch>(async () => success())
+  vi.stubGlobal('fetch', send)
+  const h = harness({ visionMode: 'inline-only' })
+  const image = { ...ref, mediaType }
+  h.readImageRequest.mockResolvedValue({ ...version(image), mediaType })
+  await chunks(h.adapter.stream(request([image])))
+  expect(h.ensureUploaded).not.toHaveBeenCalled()
+  expect(h.invalidate).not.toHaveBeenCalled()
+  expect(send).toHaveBeenCalledOnce()
+  const [url, init] = send.mock.calls[0]!
+  expect(url).toBe('https://gateway.example/custom/v1/messages')
+  expect(new Headers(init?.headers).has('anthropic-beta')).toBe(false)
+  expect(JSON.parse(body(init))).toMatchObject({ messages: [{ content: expect.arrayContaining([
+    { type: 'image', source: { type: 'base64', media_type: mediaType, data: 'AQID' } },
+  ]) as unknown }] })
+})
