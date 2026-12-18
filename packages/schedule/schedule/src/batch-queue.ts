@@ -8,6 +8,7 @@ import { isAbsolute, join } from 'node:path'
 import { DatabaseSync, type SQLOutputValue } from 'node:sqlite'
 import { z } from 'zod'
 import { bindWorkflow, type FrozenWorkflow } from './frozen-workflow.ts'
+import { TrainingMonitor, type Advisor } from './training-monitor.ts'
 import { decide, errorCode, type Watchdog, type WatchdogInput } from './batch-watchdog.ts'
 
 /** One guarded native call. Throws leave any outstanding publication ambiguous. */
@@ -69,7 +70,11 @@ export class BatchQueue {
   private running: Promise<void> | undefined
   private stopping = false
 
-  constructor(private readonly root: string, private readonly execute: ExecuteStep, private readonly watchdog?: Watchdog) {
+  /** Training reservations share this queue's transaction and OS lease. */
+  readonly training: TrainingMonitor
+
+  constructor(private readonly root: string, private readonly execute: ExecuteStep,
+    private readonly watchdog?: Watchdog, advisor?: Advisor) {
     this.fd = acquire(root)
     let db: DatabaseSync | undefined
     try {
@@ -91,6 +96,7 @@ export class BatchQueue {
         CREATE INDEX IF NOT EXISTS pending ON items(status);
       `)
       if (db.prepare('PRAGMA journal_mode').get()?.journal_mode !== 'wal') throw new Error('Batch WAL unavailable')
+      this.training = new TrainingMonitor(db, (operation) => { this.write(operation) }, advisor)
       const stat = readFileSync('/proc/self/stat', 'utf8')
       const start = z.string().regex(/^[0-9]+$/).parse(stat.slice(stat.lastIndexOf(')') + 2).split(' ')[19])
       const boot = readFileSync('/proc/sys/kernel/random/boot_id', 'utf8').trim()
@@ -172,6 +178,10 @@ export class BatchQueue {
   }
 
   private async failure(item: Item, failure: Extract<Awaited<ReturnType<ExecuteStep>>, { ok: false }>, elapsedMs: number) {
+    if (failure.code === 'OOM') {
+      this.finish(item, 'FAILED', 'OOM', true)
+      return
+    }
     const code = errorCode(failure.code)
     if (code && watchdogPolicies[code] === 'quarantine') {
       this.finish(item, 'QUARANTINED', code)
@@ -297,6 +307,7 @@ export class BatchQueue {
   /** Stop before the next step and keep the OS lock until the active step settles. */
   async close(): Promise<void> {
     this.stopping = true
+    this.training.close()
     try { await this.running } finally {
       try { this.db.close() } finally { closeSync(this.fd) }
     }

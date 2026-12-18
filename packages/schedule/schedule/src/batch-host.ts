@@ -11,7 +11,8 @@ import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-tools'
 import { z } from 'zod'
 import { batchRoot, BatchQueue, type ExecuteStep } from './batch-queue.ts'
-import { proxyWatchdog } from './batch-watchdog.ts'
+import type { TrainingOptions, TrainingSource, TrainingWatch } from './training-monitor.ts'
+import { proxyAdvice, proxyWatchdog } from './batch-watchdog.ts'
 import { parseWorkflow, readWorkflow } from './frozen-workflow.ts'
 
 function dispatch(resolve: (id: SessionId) => Promise<Agent>): ExecuteStep {
@@ -55,7 +56,8 @@ export class BatchHost {
       const config = existsSync(file) ? z.strictObject({
         socket: z.string().startsWith('/'), token: z.string().regex(/^[a-f0-9]{64}$/),
       }).parse(JSON.parse(readFileSync(file, 'utf8'))) : undefined
-      this.queue = new BatchQueue(this.root, dispatch(this.resolve), config && proxyWatchdog(config.socket, config.token))
+      this.queue = new BatchQueue(this.root, dispatch(this.resolve), config && proxyWatchdog(config.socket, config.token),
+        config && proxyAdvice(config.socket, config.token))
     }
     return this.queue
   }
@@ -86,6 +88,16 @@ export class BatchHost {
    */
   audit(batch: string): ReturnType<BatchQueue['audit']> {
     return this.open().audit(batch)
+  }
+
+  /**
+   * Start host-side sampling for a registered trainer.
+   * @param options - Stable task identity, trusted experiment directory and limits.
+   * @param source - Native job guard, trusted resource readings and local report sink.
+   * @returns Handle for immediate resource events and teardown.
+   */
+  watchTraining(options: TrainingOptions, source: TrainingSource): TrainingWatch {
+    return this.open().training.watch(options, source)
   }
 
   /** Drain the in-flight call before disposing the Session activation provider. */

@@ -44,6 +44,10 @@ Schedule 在指定时间或按重复计划发送指令。可以请 Agent 创建�
 
 该私有目录下的可选文件 `watchdog.json` 提供代理套接字绝对路径 `socket` 和会话令牌 `token`。费用仅由代理预留和结算。未配置时不调用模型。值守模型只接收不透明 ID、数值计数和已知错误码。栅格像元超限时附带宽、高、像元总数与上限。每次输出限 2048 个 token，含思考内容。只接受一个最终 JSON 动作或一次 `decide` 调用。失败调用也计入每件一次、整批五次的额度。缺少坐标参考系的样本一律隔离。
 
+训练执行方调用 `ctx.schedule.batches.watchTraining(options, source)`，重连时沿用任务 UUID `taskId`。在可信绝对目录 `directory` 预建 `metrics.jsonl`，按轮次递增原子发布完整记录。每行仅含非负整数 `epoch`、非负有限 `loss` 和 0 至 1 的 `mAP`，每行最多 512 个字符，文件最多 1 MiB。传入 `gis.job_view.trainingGuard` 返回的 `job`、宿主 `probe` 和本地 `report`。探针提供毫秒时间戳 `heartbeatAt`、`vramMiB`、`oom` 和可选 `exitCode`。收到 OOM 事件立即调用返回句柄的 `check()`，结束监控用 `close()`。
+
+设置 `pollMs < heartbeatMs`、`vramStopMiB` 和 `minFreeBytes`。触及保护阈值、OOM、退出码 137、无效记录或监控失效会直接请求停机，禁止重试。若 `persisted` 为假，先核对作业与存储。仅在 `trendEpochs` 轮内增益低于 `minGain`、出现过拟合或达到长采样间隔 `intervalMs` 时请求只读 `advice_only` 建议。通过 `cooldownMs` 和 `timeoutMs` 限制调用。代理与宿主须约定相同货币单位的单次费用上界 `perCallMicros` 和总额 `budgetMicros`。队列先预扣单次上界，失败也计费，跨重启最多五次。实际结算由代理负责。 冷却期与第六次请求分别上报 `advice_blocked` 的 `COOLDOWN` 与 `TASK_LIMIT`，均不调用代理。
+
 -----
 
 <a id="understand-the-implementation"></a>

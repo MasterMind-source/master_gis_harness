@@ -12,7 +12,7 @@ const ids = z.array(z.string().regex(/^gis-[a-z0-9-]+$/u)).min(1)
 const declaration = z.union([
   z.strictObject({ id: z.string(), kind: z.enum(['foundation', 'core', 'extension']), plugins: ids,
     supportPackages: z.tuple([z.literal('gis-context-bridge'), z.literal('gis-sandbox-runner'), z.literal('gis-workbench-policy')]).optional(),
-    deferred: ids.optional(), requiresSeparateAuthorization: z.literal(true).optional(), reserved: ids.optional() }),
+    deferred: ids.optional(), requiresSeparateAuthorization: z.literal(true).optional() }),
   z.strictObject({ id: z.string(), kind: z.enum(['flagship', 'scenario']), packs: ids, freeCodeExecution: z.literal(false).optional() }),
 ])
 const hash = value => createHash('sha256').update(JSON.stringify(value)).digest('hex')
@@ -41,12 +41,12 @@ export function compilePacks(remote) {
     if (!pack.plugins) continue
     if ((id === foundation) !== Boolean(pack.supportPackages)) throw new Error('Invalid shared runtime ownership')
     if (id === developer ? kind !== 'extension' || !pack.requiresSeparateAuthorization
-      || pack.reserved?.length !== 1 || pack.reserved[0] !== 'gis-geoai-lab' : pack.requiresSeparateAuthorization || pack.reserved) {
+      || pack.plugins.length !== 2 : pack.requiresSeparateAuthorization) {
       throw new Error('Invalid developer authorization policy')
     }
     for (const plugin of [...pack.plugins, ...pack.deferred ?? []]) {
       if (!entries.has(plugin) || excluded.has(plugin) || owners.has(plugin)
-        || (plugin === 'gis-agent-plugin-creation') !== (id === developer)) throw new Error('Invalid local owner for ' + plugin)
+        || ['gis-agent-plugin-creation', 'gis-geoai-lab'].includes(plugin) !== (id === developer)) throw new Error('Invalid local owner for ' + plugin)
       owners.add(plugin)
     }
   }

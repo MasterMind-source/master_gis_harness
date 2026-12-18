@@ -13,6 +13,7 @@ export default {
   'ext.rtklib.submit': { id: 'gis-ext-rtklib', receiptVersion: 0, permissions: [] },
   'flood.cems.delineation_area': { id: 'gis-rs-app-flood', receiptVersion: 0, permissions: [] },
   'forestry.neon.canopy_structure': { id: 'gis-rs-app-forestry', receiptVersion: 0, permissions: [] },
+  'geoai.run_python': { id: 'gis-geoai-lab', receiptVersion: 2, permissions: [], profile: 'geoai', version: '0.1.0', artifactKind: 'manifest' },
   'geodesy.reference.geoid18_height': { id: 'gis-geodesy-reference', receiptVersion: 0, permissions: [] },
   'geohazard.landslide.inventory': { id: 'gis-rs-app-geohazard', receiptVersion: 0, permissions: [] },
   'geology.swir.aloh_depth': { id: 'gis-rs-app-geology', receiptVersion: 0, permissions: [] },

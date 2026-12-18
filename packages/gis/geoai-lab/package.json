@@ -1,0 +1,94 @@
+{
+  "name": "@deepseek-ai/dsh-gis-geoai-lab",
+  "version": "0.1.0",
+  "description": "Run individually reviewed Python experiments in an offline GIS CPU sandbox",
+  "type": "module",
+  "main": "lib/index.js",
+  "types": "lib/types/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./lib/types/index.d.ts",
+      "default": "./lib/index.js"
+    },
+    "./package.json": "./package.json",
+    "./trainer": {
+      "types": "./lib/types/trainer.d.ts",
+      "default": "./lib/trainer.js"
+    }
+  },
+  "scripts": {
+    "bundle": "tsc -p tsconfig.json && tsdown --config-loader native",
+    "prepack": "pnpm run bundle",
+    "test": "node --test tests/*.test.mjs",
+    "test:python": "PYTHONPATH=python python3 -B -m unittest discover -s tests -v"
+  },
+  "files": [
+    "lib/*.js",
+    "lib/types/**/*.d.ts",
+    "cordis.patch.yml",
+    "README.md",
+    "README.zh.md",
+    "skills/*.md",
+    "python/*.py",
+    "python/requirements.txt",
+    "python/gis_geoai_kit/*.py"
+  ],
+  "dependencies": {
+    "@deepseek-ai/dsh-schedule": "workspace:*",
+    "@deepseek-ai/dsh-gis-plugin-catalog": "workspace:*",
+    "@deepseek-ai/dsh-gis-sandbox-runner": "workspace:*",
+    "@deepseek-ai/schemastery": "workspace:~",
+    "zod": "4.4.3"
+  },
+  "peerDependencies": {
+    "@deepseek-ai/cordis": "workspace:~",
+    "@deepseek-ai/dsh-session": "workspace:*",
+    "@deepseek-ai/dsh-tools": "workspace:*",
+    "@deepseek-ai/dsh-sandbox-policy": "workspace:*"
+  },
+  "devDependencies": {
+    "@deepseek-ai/cordis": "workspace:~",
+    "@deepseek-ai/dsh-sandbox-policy": "workspace:*",
+    "@deepseek-ai/dsh-session": "workspace:*",
+    "@deepseek-ai/dsh-tools": "workspace:*",
+    "@deepseek-ai/dsh-app-boot": "workspace:*",
+    "@deepseek-ai/dsh-tool-executor-native": "workspace:*",
+    "@deepseek-ai/dsh-session-projection": "workspace:*",
+    "@deepseek-ai/dsh-system-prompt": "workspace:*"
+  },
+  "engines": {
+    "node": ">=24.9",
+    "dsh": "0.2.2-rc.1"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "cordis.patch.yml"
+    }
+  },
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/deepseek-ai/deepseek-harness.git",
+    "directory": "packages/gis/geoai-lab"
+  },
+  "dshGis": {
+    "id": "gis-geoai-lab",
+    "kind": "tool",
+    "domain": "geoai",
+    "capabilities": [
+      {
+        "tool": "geoai.run_python",
+        "profile": "geoai",
+        "version": "0.1.0",
+        "artifactKind": "manifest"
+      }
+    ],
+    "receiptVersion": 2,
+    "artifactKinds": [
+      "manifest"
+    ],
+    "runtimeLayer": "local",
+    "permissions": {}
+  },
+  "requiresExplicitFreeCodeApproval": true
+}

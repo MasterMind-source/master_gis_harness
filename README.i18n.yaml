@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write README.md
 /master-gis-harness:
-  en: 3ad385a7202aa1e8
-  zh: d9b7bce2ba660054
+  en: a6a557952b4037be
+  zh: a10114d1b16b5819
 /master-gis-harness/1-project-overview-and-goals:
   en: 48363fc2cc3e6b28
   zh: cf50f81eb4f8d1fa
@@ -15,14 +15,14 @@
   en: 20382c5aa4bc3eb2
   zh: e252ef107df1369f
 /master-gis-harness/2-overall-architecture-and-core-design/2-2-layered-plugin-system:
-  en: 205e7d038be86a14
-  zh: 9c9c8b8ba921f0d8
+  en: 427132952be2fbef
+  zh: ade10b658dea0173
 /master-gis-harness/2-overall-architecture-and-core-design/2-2-layered-plugin-system/capability-and-engine-matrix-by-domain:
   en: 90cb3ccaf807adb8
   zh: e353d3af060501a4
 /master-gis-harness/2-overall-architecture-and-core-design/2-3-skill-driven-agent-orchestration:
-  en: 37f6b082f71b26aa
-  zh: 676e5fc35109fdb3
+  en: 74f951540faa2019
+  zh: f5db79c7bdecb2d4
 /master-gis-harness/2-overall-architecture-and-core-design/2-4-compiling-task-profiles-and-packaging-by-domain:
   en: 119e9079794aad2a
   zh: 13f9ead1e1861037
@@ -72,8 +72,8 @@
   en: cd7a2a991072227e
   zh: b9d283d88e61f93d
 /master-gis-harness/5-engineering-verification-and-real-api-benchmarks/earlier-benchmarks:
-  en: 3b9f906645394a7a
-  zh: 3118dc891919f206
+  en: 0f5245b07f8bb9f2
+  zh: ea6e3015ca8a1a9f
 /master-gis-harness/6-repository-and-development:
   en: 910f3b72b0795f1e
   zh: 8d294f0855d73c3a

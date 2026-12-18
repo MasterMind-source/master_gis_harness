@@ -1,6 +1,7 @@
 /** Browser entry for the Web client. */
 import '@deepseek-ai/dsh-client-ui-theme/brand-font.css'
 import { AppWebEntry, applyIndexInjections } from '@deepseek-ai/dsh-client-web'
+import { attachTraining } from './training-panel.tsx'
 
 interface DesktopBootGlobal {
   dshDesktopBoot?: {
@@ -18,6 +19,8 @@ try {
   const el = document.getElementById('root')
   if (el === null) throw new Error('web app: missing #root')
   const entry = new AppWebEntry(el)
+  const disposeTraining = attachTraining(el)
+  import.meta.hot?.dispose(disposeTraining)
   if (desktop !== undefined) {
     const gate = (globalThis as { __DSH_BOOT_READY__?: PromiseWithResolvers<void> }).__DSH_BOOT_READY__
     if (gate === undefined) throw new Error('desktop web: boot readiness is missing')

@@ -1,0 +1,64 @@
+---
+description: "Run independently reviewed Python experiments offline and verify their files."
+kind: package-bundle
+---
+
+# @deepseek-ai/dsh-gis-geoai-lab
+
+English | [中文](README.zh.md)
+
+## Summary
+
+Run one reviewed Python script on CPU in an isolated GIS workspace. The plugin publishes a file manifest and a receipt after checking all output bytes.
+
+## Table of Contents
+
+- [Usage](#usage)
+- [Spatial workflows](#spatial-workflows)
+- [Dev Note](#dev-note)
+- [Model Experience](#model-experience)
+- [Known Limitations and Deferred Work](#known-limitations-and-deferred-work)
+
+## Usage
+
+The bundle starts disabled. Configure an absolute canonical `workspaceRoot` with existing `assets/` and `runs/` directories, positive integer `inputBytes`, `outputBytes`, `stdoutBytes`, `memoryBytes` and `timeoutMs`. Include source and metadata in the budgets. Use a trusted private workspace and the [sandbox runner](../sandbox-runner/README.md). Install the [Python dependencies](python/requirements.txt) in the CPU image or supply a dedicated, trusted, read-only `depsRoot` outside the workspace for Linux. Never mount secrets or general project trees there.
+
+After a person reviews the exact script, destination and data, the trusted host calls `ctx.get('gisGeoaiReview').approveOnce(session, { expId, script, inputs })`. Each input supplies a relative `assets/` path and lowercase SHA-256 in `sha256`. Use self-contained TIFF, PNG, JPG, CSV, JSON, GeoJSON, NPY or NPZ files. An empty array allows computation without assets. Each review replaces this live Session's pending nonce and credential. Installing a pack, including `gis-pack-workbench-all`, grants no approval.
+
+Call `geoai.run_python` with the same fields, `device` set to `cpu`, and the returned `nonce` and `approval`. A matching credential is consumed before launch, including failed runs. Use a new review for retries. The script sees read-only `/input/assets/`, private `/tmp` and writable `/output`. Network access is disabled. Use only trusted scripts and avoid secrets in tool arguments.
+
+Write flat files such as `/output/eval-predictions.json` and `/output/checkpoints-weights.safetensors`. The host removes the prefixes and publishes under `runs/<expId>/{scripts,config,metrics.jsonl,checkpoints,eval}` with `manifest.json` and `receipt.json`. Each optional metrics line contains exactly a nonnegative integer `step`, identifier `name` and finite numeric `value`. An absent stream gets a completion record. The host verifies hashes and structure. All script-generated values and checkpoints remain untrusted.
+
+## Spatial workflows
+
+Use `gis_geoai_kit` from the package's `python/` directory or directly in the sandbox. Supply full sample footprints in a common projected metre CRS to `spatial_block_split`. Freeze the plan including quarantine before fitting. Keep the GDAL transform, source window and left, top, right, bottom padding. Project pixel corners by default and select `center=True` consistently for pixel centers.
+
+Edit the guides for [object detection](skills/yolo-object-detection.md), [segmentation](skills/semantic-segmentation.md), [change detection](skills/change-detection.md) and [spatial learning](skills/spatial-machine-learning.md).
+
+## Dev Note
+
+Use the pinned local Fedora CPU image, uv CPython 3.12.13 and cached distributions in `docker/gis-oci-gpu/wheels.txt`. Point `GIS_GPU_SPATIAL` to the CPython 3.12 spatial site-packages and `GIS_GPU_WHEELHOUSE` to a directory containing `SHA256SUMS` and the reviewed Ultralytics wheel and missing dependencies. The offline ABI probe fails when Ultralytics is absent. From the repository root, run `docker/gis-oci-gpu/build.sh OUTPUT_DIRECTORY` and review and pin the image ID and worker digest. Supply the schedule service’s `batches`, monitoring settings and a private root to `approvedTrainer` from `./trainer`. Each task uses a private 0700 UUID v4 directory with `train.json`, a JSON array of rows containing four numeric features and one binary label. The fixed FP32 linear classifier runs 20 epochs and publishes `published/` only after context release and memory recovery. The soft VRAM limit is the minimum of the configured cap, 7680 MiB and free memory minus 512 MiB. For independent scoring, the [supervisor](../sandbox-runner/host/gpu.py) function `evaluate` gives a separate CPU container only held-out rows and one safetensors tensor.
+
+Run the package's `bundle` before `node --test tests/native.test.mjs`. Set `GEOAI_TEST_DEPS` to the isolated CPU dependency tree when needed. Run `PYTHONPATH=python python3 -B -m unittest discover -s tests -v` with the Python dependencies and GDAL bindings for independent controls.
+
+## Model Experience
+
+### Offline Python experiments
+
+#### What the model sees
+
+The tool returns a `gis.receipt.v2` manifest reference, verified file count and delivery card. Script stdout stays out of the result.
+
+#### Token effect
+
+Each call includes source and input hashes. Keep the script focused on one experiment.
+
+#### KV Cache effect
+
+The tool definition joins the enabled tool set. Each review uses a fresh nonce.
+
+## Known Limitations and Deferred Work
+
+- Inspect the workspace and runtime after uncertain publication or cleanup before reloading. Existing destinations are never replaced. Linux process address limits do not enforce aggregate tree memory or disk quotas.
+- The separate `./trainer` interface describes `APPROVED_TRAINER_SOFT_BUDGET`. Free GPU code returns `BLOCKED_NO_HW_VRAM_ISOLATION`. The CPU tool does not train on GPU or load model weights.
+- Stitch one source grid at a time. Inspect shared-edge joins between touching objects. The evaluator accepts JSON detections only and uses 101 recall levels per ground-truth class. Score each source separately and disclose the aggregation method.

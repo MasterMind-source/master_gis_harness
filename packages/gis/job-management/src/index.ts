@@ -85,8 +85,14 @@ export interface GisJobViewItem {
 export interface GisJobViewPage { items: readonly GisJobViewItem[]; nextCursor?: string }
 /** The native cancellation outcome and current job projection. */
 export interface GisJobCancelResult { outcome: 'requested' | 'already-finished'; job: GisJobViewItem }
+/** Host-only control bound to one authorized native job. */
+export interface TrainingGuard {
+  running(): boolean
+  stop(reason: string): GisJobCancelResult
+}
 /** UI projection service contract. */
 export interface GisJobViewService {
+  trainingGuard(session: SessionId, jobId: JobId): TrainingGuard
   list(session: SessionId, filter?: JobViewFilter, pageSize?: number, cursor?: string): GisJobViewPage
   cancel(session: SessionId, jobId: JobId, reason?: string): GisJobCancelResult
 }
@@ -145,9 +151,29 @@ export class GisJobView extends Service implements GisJobViewService {
   cancel(session: SessionId, jobId: JobId, reason?: string): GisJobCancelResult {
     const agent = this.authorize(session)
     if (reason !== undefined && (reason.length > 512 || reason.includes('\0'))) throw new Error('reason must be at most 512 characters')
-    const outcome = this.ctx.jobs.kill(jobId, agent.id, reason)
-    const job = this.ctx.jobs.get(jobId, agent.id)
+    return this.stopOwned(session, jobId, agent.id, reason)
+  }
+
+  private stopOwned(session: SessionId, jobId: JobId, owner: Agent['id'], reason?: string): GisJobCancelResult {
+    const outcome = this.ctx.jobs.kill(jobId, owner, reason)
+    const job = this.ctx.jobs.get(jobId, owner)
     return { outcome, job: this.project(session, job) }
+  }
+
+  /**
+   * Pin cancellation authority to the registered owner before monitoring begins.
+   * @param session - Live caller Session.
+   * @param jobId - Native trainer registration.
+   * @returns A status probe and protective stop, with no start or retry operation.
+   */
+  trainingGuard(session: SessionId, jobId: JobId): TrainingGuard {
+    const owner = this.authorize(session).id
+    const running = () => this.ctx.jobs.get(jobId, owner).status === 'running'
+    if (!running()) throw new Error('Trainer must be running')
+    return {
+      running,
+      stop: reason => this.stopOwned(session, jobId, owner, reason),
+    }
   }
 
   private authorize(session: SessionId): Agent {

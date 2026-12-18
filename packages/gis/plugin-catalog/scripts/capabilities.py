@@ -4,9 +4,9 @@ PROFILES = {
     'native': {'gpkg', None}, 'schema': {'gpkg', None}, 'versioned': {'gpkg', 'json'},
     'topology': {None}, 'algebra': {'tiff'}, 'style': {'json'}, 'map': {'png'}, 'layout': {'png'},
     'ingest': {'gpkg'}, 'transition': {'tiff'}, 'residual': {'json'}, 'closure': {'json'}, 'archive': {'zip'},
-    'extent': {'tiff'}, 'flow': {'manifest'}, 'basin': {'manifest'},
+    'geoai': {'manifest'}, 'extent': {'tiff'}, 'flow': {'manifest'}, 'basin': {'manifest'},
 }
-V2 = {'extent', 'flow', 'basin', 'ingest', 'transition', 'residual', 'closure', 'archive'}
+V2 = {'geoai', 'extent', 'flow', 'basin', 'ingest', 'transition', 'residual', 'closure', 'archive'}
 COMPOSITES = {
     'gis_io_convert.batch': ('ingest', {'gpkg', 'geojson'}),
     'map.produce': ('atlas', {'html'}),
@@ -41,6 +41,11 @@ def audit(package, tools, rows):
         if tool in rows or set(cap) - {'tool', 'profile', 'version', 'artifactKind', 'batch', 'composite'}:
             raise ValueError(f'duplicate or invalid tool: {tool}')
         profile, kind = cap.get('profile'), cap.get('artifactKind')
+        if (profile == 'geoai' or owner == 'gis-geoai-lab' or tool == 'geoai.run_python') and not (
+            profile == 'geoai' and owner == 'gis-geoai-lab' and tool == 'geoai.run_python'
+            and package.get('requiresExplicitFreeCodeApproval') is True and not permissions
+        ):
+            raise ValueError('GeoAI requires separate approval without static grants')
         grants = sorted(name for name, names in permissions.items() if tool in names)
         if 'batchRead' in grants and 'readOnly' not in grants:
             raise ValueError(f'batch read requires read-only operation: {tool}')

@@ -354,6 +354,7 @@
     { "path": "./packages/gis/network-build" },
     { "path": "./packages/gis/network-access" },
     { "path": "./packages/gis/photo-ortho" },
+    { "path": "./packages/gis/geoai-lab" },
     { "path": "./packages/gis/geodesy-reference" },
     { "path": "./packages/gis/survey-adjustment" },
     { "path": "./packages/gis/ext-rtklib" },

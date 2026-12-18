@@ -2,6 +2,7 @@
 import { watchdogCode, watchdogCodes, watchdogMetrics, watchdogPolicies } from '@deepseek-ai/dsh-gis-plugin-catalog/contracts'
 import { request } from 'node:http'
 import { z } from 'zod'
+import { advice, trainingPayload, type Advisor } from './training-monitor.ts'
 
 const metric = z.int().nonnegative()
 const payload = z.strictObject({
@@ -74,16 +75,37 @@ class BudgetExceeded extends Error {}
  * @returns A single-request adapter with a bounded JSON response.
  */
 export function proxyWatchdog(socketPath: string, token: string): Watchdog {
-  return (input, ids, signal) => new Promise((resolve, reject) => {
-    const body = JSON.stringify({
+  return (input, ids, signal) => send(socketPath, token, ids, signal, 'decide', decision, {
+    model: 'deepseek-flash', max_tokens: 2048,
+    messages: [{ role: 'user', content: JSON.stringify(payload.parse(input)) }],
+    tools: [{ name: 'decide', description: 'Select one action.', input_schema: {
+      type: 'object', additionalProperties: false, required: ['action'],
+      properties: { action: { type: 'string', enum: actions.options } },
+    } }],
+    tool_choice: { type: 'tool', name: 'decide' },
+  })
+}
+
+/** Single-attempt diagnostic channel. No batch action is available to the training advisor.
+ * @param socketPath - Trusted proxy.
+ * @param token - Local proxy credential.
+ * @returns A structured response transport.
+ */
+export function proxyAdvice(socketPath: string, token: string): Advisor {
+  return (input, ids, signal) =>
+    send(socketPath, token, ids, signal, 'advice_only', advice, {
       model: 'deepseek-flash', max_tokens: 2048,
-      messages: [{ role: 'user', content: JSON.stringify(payload.parse(input)) }],
-      tools: [{ name: 'decide', description: 'Select one action.', input_schema: {
-        type: 'object', additionalProperties: false, required: ['action'],
-        properties: { action: { type: 'string', enum: actions.options } },
-      } }],
-      tool_choice: { type: 'tool', name: 'decide' },
+      messages: [{ role: 'user', content: JSON.stringify(trainingPayload.parse(input)) }],
+      tools: [{ name: 'advice_only', description: 'Diagnose training and suggest one adjustment. Read only.',
+        input_schema: z.toJSONSchema(advice, { target: 'draft-7' }) }],
+      tool_choice: { type: 'tool', name: 'advice_only' },
     })
+}
+
+function send(socketPath: string, token: string, ids: Parameters<Watchdog>[1], signal: AbortSignal,
+  name: string, output: z.ZodObject, message: object): Promise<unknown> {
+  return new Promise((resolve, reject) => {
+    const body = JSON.stringify(message)
     const req = request({ socketPath, path: '/anthropic/v1/messages', method: 'POST', signal, agent: false,
       headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json', 'content-length': Buffer.byteLength(body),
         'x-deepseek-harness-batch-id': ids.batchId, 'x-deepseek-harness-task-id': ids.taskId,
@@ -105,14 +127,14 @@ export function proxyWatchdog(socketPath: string, token: string): Watchdog {
             content: z.array(z.discriminatedUnion('type', [
               z.object({ type: z.literal('thinking') }),
               z.object({ type: z.literal('text'), text: z.string() }),
-              z.object({ type: z.literal('tool_use'), name: z.literal('decide'), input: decision }),
+              z.object({ type: z.literal('tool_use'), name: z.literal(name), input: output }),
             ])),
           }).parse(JSON.parse(raw))
           const final = answer.content.pop()
           if (!final || final.type === 'thinking' || answer.content.some(b => b.type !== 'thinking')) {
             throw new Error('Expected one final watchdog action')
           }
-          resolve(final.type === 'text' ? decision.parse(JSON.parse(final.text)) : final.input)
+          resolve(final.type === 'text' ? output.parse(JSON.parse(final.text)) : final.input)
         } catch (error) { reject(error instanceof Error ? error : new Error('Invalid watchdog response')) }
       })
     })

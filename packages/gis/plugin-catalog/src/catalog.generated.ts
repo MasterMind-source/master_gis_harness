@@ -5,10 +5,10 @@ export const directoryAliases = { 'spatial-join': 'gis-vector-spatial-join' }
 export default {
   schema: 1,
   registryGeneration: 3,
-  registrySha256: '182debc20066d3a34e3ff770e7fc9e58c97805c6639e359a3aad328517e928b3',
-  packageBaseline: '3a6c81ae79fb36b09b72aa078e6eb255899f604de797e394cbd0ded80bcab734',
+  registrySha256: '9e644504089dbdabab84cc0abdd10c39e16c544eff0501ed03a1396800ade86b',
+  packageBaseline: '5fa9859d152b5e2ce5363c20c6e784508218c81d771a6263fa9ef69860dfc946',
   toolSource: 'static',
-  registrationSha256: ['7935e345559a0dd943910d46ecdd8877b893619e8fdd31cb850e422030ddfec3'],
+  registrationSha256: ['1ae8530975c843b52134e93608eae1a60e3f03a29d52dad3f6c7080c06603d50'],
   entries: [
     { id: 'gis-3d-analysis', name: '三维测量与空间分析', category: 'III-A-08 · 三维地理信息与点云 / D2_三维建模与空间分析', primaryClass: 'III', professionalSubclass: 'III-A', designStatus: 'REVIEWED', packageName: '@deepseek-ai/dsh-gis-3d-analysis', tools: ['three_d.analyze'] },
     { id: 'gis-3d-conversion', name: '三维格式与地理定位', category: 'III-A-08 · 三维地理信息与点云 / D2_三维建模与空间分析', primaryClass: 'III', professionalSubclass: 'III-A', designStatus: 'REVIEWED', packageName: '@deepseek-ai/dsh-gis-3d-conversion', tools: ['three_d.convert', 'three_d.convert_surface'] },
@@ -39,6 +39,7 @@ export default {
     { id: 'gis-ext-rtklib', name: 'RTKLIB', category: 'III-B-03｜测量、空间数据库与远端计算 Provider', primaryClass: 'III', professionalSubclass: 'III-B', designStatus: 'REVIEWED', packageName: '@deepseek-ai/dsh-gis-ext-rtklib', tools: ['ext.rtklib.submit'] },
     { id: 'gis-ext-saga-gis', name: 'SAGA GIS 算法模块', category: 'III-B-01｜通用 GIS 与空间分析 Provider', primaryClass: 'III', professionalSubclass: 'III-B', designStatus: 'REVIEWED', packageName: '@deepseek-ai/dsh-gis-ext-saga-gis', tools: ['gis_ext_saga_gis.run'] },
     { id: 'gis-ext-whitebox', name: 'WhiteboxTools', category: 'III-B-01｜通用 GIS 与空间分析 Provider', primaryClass: 'III', professionalSubclass: 'III-B', designStatus: 'REVIEWED', packageName: '@deepseek-ai/dsh-gis-ext-whitebox', tools: ['gis_ext_whitebox.run'] },
+    { id: 'gis-geoai-lab', name: 'GeoAI 空间实验室', category: 'I · 适配与增强', primaryClass: 'I', professionalSubclass: null, designStatus: 'DESIGNED', packageName: '@deepseek-ai/dsh-gis-geoai-lab', tools: ['geoai.run_python'] },
     { id: 'gis-geodesy-reference', name: '大地参考框架与测量基准', category: 'III-A-07 · 大地测量与工程测量', primaryClass: 'III', professionalSubclass: 'III-A', designStatus: 'RESERVED', packageName: '@deepseek-ai/dsh-gis-geodesy-reference', tools: ['geodesy.reference.geoid18_height'] },
     { id: 'gis-gnss-processing', name: 'GNSS观测与定位处理', category: 'III-A-07 · 大地测量与工程测量', primaryClass: 'III', professionalSubclass: 'III-A', designStatus: 'DESIGNED', packageName: '@deepseek-ai/dsh-gis-gnss-processing', tools: ['gnss.inspect_observation'] },
     { id: 'gis-hydro-flood', name: '地形淹没情景', category: 'III-A-09 · 空间分析与专业专题 / E5_水文与流域专题', primaryClass: 'III', professionalSubclass: 'III-A', designStatus: 'REVIEWED', packageName: '@deepseek-ai/dsh-gis-hydro-flood', tools: ['hydro.flood_scenario'] },

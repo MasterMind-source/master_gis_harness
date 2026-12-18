@@ -58,7 +58,7 @@ The service reports `ready`, `partial`, `blocked` or `unknown`, with member JSON
 
 ## Business Profile compiler
 
-[包声明](packs/)按归属划分本地目录。每次选择都带上共享底层，七个核心包和三个扩展包拥有其余插件。旗舰与六个场景预设引用已有包。开发扩展必须直接选中并另传 `--authorize-geoai-dev`。旗舰拒绝此组合。预留的实验室 ID 没有实现或执行权限。
+[包声明](packs/)按归属划分本地目录。每次选择都带上共享底层，七个核心包和三个扩展包拥有其余插件。旗舰与六个场景预设引用已有包。开发扩展必须直接选中并另传 `--authorize-geoai-dev`。旗舰拒绝此组合。实验室插件默认停用，须显式配置，CPU 脚本还须逐次独立审查。
 
 运行 `node packages/gis/bundle-manifest/compile.mjs --compose gis-pack-vector-data gis-pack-remote-sensing` 查看排序后的分层清单和修订号。将 `--compose` 改为 `--patch`，生成供 `dsh --profile gis-core --patch <file>` 使用的本机补丁。补丁引用本工作树的构建文件，应私有保存。将 `GIS_PACK_CONFIG` 指向受信任的 JSON 文件，以已选插件 ID 为键提供完整部署配置。缺少已批准配置的插件保持禁用。选包本身不授予文件访问权。
 

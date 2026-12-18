@@ -1,0 +1,4 @@
+- id: gis-geoai-lab
+  name: '@deepseek-ai/dsh-gis-geoai-lab'
+  entry: '@deepseek-ai/dsh-gis-geoai-lab'
+  disabled: true

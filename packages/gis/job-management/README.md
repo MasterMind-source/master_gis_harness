@@ -26,6 +26,8 @@ The service requires an `Agent` context for each call. The supplied session must
 
 `cancel(session, jobId, reason)` reports the native `requested` or `already-finished` result. A requested cancellation remains `stopping` until producer settlement. The first stopping event observed by the service supplies `cancel.requestedAt`. A native `killed` outcome supplies `cancel.confirmedAt` from the registry's finish time. The process-local registry omits jobs missing after restart and rejects cancellation for unknown IDs.
 
+The Host calls `trainingGuard(session, jobId)` for a running trainer and supplies the result as `source.job` to `ctx.schedule.batches.watchTraining`. The guard pins the verified owner and exposes only a status probe and native cancellation. The producer must terminate its process tree and confirm resource release. On `unknown`, reconcile the native job and device before any further work. Never restart automatically.
+
 Native JobView currently has no budget or result-reference linkage. An optional `jobViewMetadata` resolver may supply explicit values; budgets must identify `enforced` or `advisory`. Without explicit linkage, these fields are omitted. Foreground GIS tool calls without a native JobId are not jobs and cannot be cancelled through this service.
 
 ## Dev Note

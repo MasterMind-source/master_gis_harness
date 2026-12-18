@@ -289,3 +289,46 @@ export async function publishArtifacts(root: string, path: string, products: Rec
 }
 
 export { runStaged, withWorkspace } from './adapters.ts'
+
+/**
+ * Run the local fixed-image supervisor. Closing the control pipe without cancellation quarantines the GPU.
+ * @param request - Operator-selected image, limits and private experiment directory.
+ * @param signal - Cancellation requests immediate container termination.
+ * @param observe - Synchronous lease, telemetry and settlement handler. Failure prevents publication.
+ * @returns Resolves after the supervisor confirms publication and releases the lease.
+ */
+export async function superviseGpu(request: object, signal: AbortSignal, observe: (event: unknown) => void): Promise<void> {
+  signal.throwIfAborted()
+  const child = spawn('/usr/bin/python3', ['-IBu', join(import.meta.dirname, '../host/gpu.py')], {
+    env: { PATH: '/usr/bin:/bin', HOME: process.env.HOME }, stdio: ['pipe', 'pipe', 'ignore'],
+  })
+  const exit = new Promise<number | null>(resolve => child.once('close', resolve))
+  let failure: SandboxError | undefined
+  const lost = () => { failure ??= new SandboxError('OUTCOME_UNKNOWN') }
+  child.on('error', lost)
+  child.stdin.on('error', lost)
+  const lines = createInterface({ input: child.stdout })
+  const cancel = () => { child.stdin.end(signal.reason === 'MONITOR_LOST' ? 'lost\n' : 'cancel\n') }
+  signal.addEventListener('abort', cancel, { once: true })
+  try {
+    child.stdin.write(JSON.stringify(request) + '\n')
+    for await (const line of lines) {
+      const event: unknown = JSON.parse(line)
+      if (event && typeof event === 'object' && 'error' in event) {
+        failure = new SandboxError(typeof event.error === 'string' && /^[A-Z_]+$/.test(event.error)
+          ? event.error : 'OUTCOME_UNKNOWN')
+      } else {
+        observe(event)
+        if (!child.stdin.writableEnded && event && typeof event === 'object' && 'event' in event &&
+          (event.event === 'lease' || event.event === 'settled')) child.stdin.write('ack\n')
+      }
+    }
+    const code = await exit
+    if (failure) throw failure
+    if (code !== 0) throw new SandboxError('OUTCOME_UNKNOWN')
+  } finally {
+    signal.removeEventListener('abort', cancel)
+    child.stdin.end()
+    await exit
+  }
+}

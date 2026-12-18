@@ -2,7 +2,7 @@
 
 **智能体编排 GIS 分析，用户离线复核，交付成果可追溯。**
 
-[![MIT License](https://img.shields.io/badge/license-MIT-17695c)](LICENSE) [![Node.js ≥ 24.9](https://img.shields.io/badge/Node.js-%E2%89%A524.9-17695c)](package.json) [![108 GIS plugins](https://img.shields.io/badge/GIS_plugins-108-21618c)](#why-this-architecture) [![5 task profiles](https://img.shields.io/badge/task_profiles-5-21618c)](#choose-a-profile) [![Offline packs](https://img.shields.io/badge/.dspack-v3_offline-21618c)](#packs) [![Real API verified](https://img.shields.io/badge/real_API-verified_runs-17695c)](#validation)
+[![MIT License](https://img.shields.io/badge/license-MIT-17695c)](LICENSE) [![Node.js ≥ 24.9](https://img.shields.io/badge/Node.js-%E2%89%A524.9-17695c)](package.json) [![109 GIS plugins](https://img.shields.io/badge/GIS_plugins-109-21618c)](#why-this-architecture) [![5 task profiles](https://img.shields.io/badge/task_profiles-5-21618c)](#choose-a-profile) [![Offline packs](https://img.shields.io/badge/.dspack-v3_offline-21618c)](#packs) [![Real API verified](https://img.shields.io/badge/real_API-verified_runs-17695c)](#validation)
 
 [English](README.md) | 中文
 
@@ -47,7 +47,7 @@ GIS 配置从四层精简 DSH。共享依赖仍可包含开发工具。运行时
 
 ### 2.2 · 分层插件体系
 
-按职责可以把 **108 项规范 GIS 插件**归为以下四层。分层说明 [GIS 模块](packages/gis/)之间如何协作，一套任务配置可以跨层选用插件。
+按职责可以把 **109 项规范 GIS 插件**归为以下四层。分层说明 [GIS 模块](packages/gis/)之间如何协作，一套任务配置可以跨层选用插件。
 
 | 层级 | 能力与分工 |
 |---|---|
@@ -69,7 +69,7 @@ GIS 配置从四层精简 DSH。共享依赖仍可包含开发工具。运行时
 
 ### 2.3 · 技能驱动的智能体编排
 
-一次挂载全部 108 项插件，会让大量相似的工具说明挤占模型上下文。模型可能在任务中途选错工具，或混用不同接口的参数，生成不存在的字段。项目内置 22 份 `SKILL.md` 作业指南，每套配置向模型开放 **至多 10 份**。
+一次挂载全部 109 项插件，会让大量相似的工具说明挤占模型上下文。模型可能在任务中途选错工具，或混用不同接口的参数，生成不存在的字段。项目内置 22 份 `SKILL.md` 作业指南，每套配置向模型开放 **至多 10 份**。
 
 1. **发现能力。** 只读工具 [`gis_discover_capabilities`](packages/gis/agent-tool-discovery/) 区分当前可调用的工具与候选能力，报告后端就绪状态。查询不会增加权限。
 2. **规划步骤。** 技能给出操作与复核顺序。[上下文桥接插件](packages/preset/gis-context-bridge/)在 `agent/pre-step` 阶段按容量限制注入已授权数据的摘要，包括 CRS 和空间范围。
@@ -301,7 +301,7 @@ Oracle 核对文件、数值、规定步骤或预期拒绝。端到端通过还�
 | 维度 | 已有证据 | 适用限制 |
 |---|---|---|
 | 1. 安装与构建 | Fedora 43 x86_64 在预装依赖、已有包缓存和空家目录下完成 Web 冒烟测试 | V4 冒烟测试限定了冻结安装范围，跳过 Desktop。该修订的全工作区安装遇到锁文件冲突。 |
-| 2. 插件与工作流 | E1–E5 覆盖洪泛筛查、地形、NDVI、GLB、QGIS 3.44.12 和 Playwright | 实测样本未覆盖全部 108 项插件。V5 抽测了插值和离线三维，未覆盖完整路网或服务流程。 |
+| 2. 插件与工作流 | E1–E5 覆盖洪泛筛查、地形、NDVI、GLB、QGIS 3.44.12 和 Playwright | 实测样本未覆盖全部 109 项插件。V5 抽测了插值和离线三维，未覆盖完整路网或服务流程。 |
 | 3. 技能与整合包 | 静态检查 22/22，技能离线加载通过，5 个包在空缓存、空 `DSH_HOME` 和 `bwrap --unshare-net` 下完成复装 | 成对技能盲评需要模型服务。 |
 | 4. 跨插件数据 | D01–D07 独立检查通过 51/51，D01、D04、D05、D06 通过本地运行验证 | D03 需要调用方执行连接。D02、D07 因缺少离线 wheel 仅部分验证。 |
 | 5. R05 精度 | 配准、Sentinel-2 解码与 NDVI、D8、RINEX 文件头与时间、合成 LAS 滤波为 `PARTIAL_SCOPE_PASS` | 未覆盖大气反演和完整 GNSS 解算。 |

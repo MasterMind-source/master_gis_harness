@@ -75,7 +75,7 @@ async function switchPacks(root,directory) {
     const one = await catalog.listCatalog({limit:100})
     const two = await catalog.listCatalog({limit:100,cursor:one.nextCursor})
     const all = [...one.items,...two.items]
-    assert.equal(all.length,108)
+    assert.equal(all.length,109)
     const aggregate = await catalog.runtimeAggregate({},{})
     assert.equal(aggregate.sources.catalog.value.length,all.length)
     save(join(root,'catalog.json'),aggregate)
@@ -123,7 +123,7 @@ async function switchPacks(root,directory) {
     for (const fn of after.reverse()) await fn()
     await app.close()
   }
-  const facts = {catalog:108,vectorPlugins:stages[0].selected.plugins.length,mapPlugins:stages[1].selected.plugins.length}
+  const facts = {catalog:109,vectorPlugins:stages[0].selected.plugins.length,mapPlugins:stages[1].selected.plugins.length}
   await conversation(root,async send=>save(join(root,'facts.json'),await repeatFacts(send,facts)))
 }
 

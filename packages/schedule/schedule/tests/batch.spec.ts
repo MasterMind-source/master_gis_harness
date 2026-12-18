@@ -369,3 +369,14 @@ it('wakes once for a native raster cell limit and sends only measured counts and
   })
   expect(requests[0]).not.toMatch(/IGNORE|private|layer|extra|in\/a/)
 })
+
+it('aborts a batch on OOM without consulting the retry watchdog', async () => {
+  const watchdog = vi.fn<Watchdog>(async () => ({ action: 'RETRY_ONCE' }))
+  const execute = vi.fn<ExecuteStep>(async () => ({ ok: false, code: 'OOM' }))
+  const q = queue(execute, watchdog)
+  const batch = q.enqueue(workflow(), root, 'in')
+  await q.drain()
+  expect(q.audit(batch)).toMatchObject({ status: 'ABORTED', wakeupsUsed: 0, failed: 1 })
+  expect(execute).toHaveBeenCalledTimes(1)
+  expect(watchdog).not.toHaveBeenCalled()
+})

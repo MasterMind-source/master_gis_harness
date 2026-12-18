@@ -117,3 +117,17 @@ describe('gis.job_view', () => {
     expect(() => f.service.cancel(f.id, JobId('missing'))).toThrow('unknown job')
   })
 })
+
+it('binds protective stop to a live native trainer and exposes no restart operation', () => {
+  const f = fixture()
+  const trainer = f.add('trainer')
+  expect(() => f.service.trainingGuard(SessionId('other'), trainer.id)).toThrow()
+  const guard = f.service.trainingGuard(f.id, trainer.id)
+  expect(Object.keys(guard).sort()).toEqual(['running', 'stop'])
+  expect(guard.running()).toBe(true)
+  expect(guard.stop('OOM').outcome).toBe('requested')
+  expect(f.registry.kill).toHaveBeenCalledWith(trainer.id, f.id, 'OOM')
+  f.jobs[0] = { ...trainer, status: 'killed' }
+  expect(guard.running()).toBe(false)
+  expect(() => f.service.trainingGuard(f.id, trainer.id)).toThrow()
+})

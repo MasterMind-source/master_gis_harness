@@ -12,14 +12,14 @@ const all = 'gis-pack-workbench-all'
 const dev = 'gis-pack-geoai-dev'
 const rs = 'gis-pack-remote-sensing'
 
-test('local ownership is 106/106 with no repeated or remote ID', () => {
+test('local ownership is 107/107 with no repeated or remote ID', () => {
   const owned = rows.flatMap(row => [...row.plugins ?? [], ...row.deferred ?? []])
-  assert.equal(owned.length, 106)
-  assert.equal(new Set(owned).size, 106)
+  assert.equal(owned.length, 107)
+  assert.equal(new Set(owned).size, 107)
   assert.deepEqual([...owned, ...source.deferredRemote].sort(), catalog.entries.map(row => row.id).sort())
   assert.deepEqual(rows.filter(row => row.plugins).map(row => [row.id, row.plugins.length + (row.deferred?.length ?? 0)]), [
     ['gis-pack-3d-pointcloud', 11], ['gis-pack-cartography', 4], ['gis-pack-ext-engines', 5],
-    ['gis-pack-foundation', 17], [dev, 1], ['gis-pack-geodesy-survey', 5], ['gis-pack-photogrammetry', 7],
+    ['gis-pack-foundation', 17], [dev, 2], ['gis-pack-geodesy-survey', 5], ['gis-pack-photogrammetry', 7],
     [rs, 30], ['gis-pack-spatial-analytics', 9], ['gis-pack-terrain-hydro', 11], ['gis-pack-vector-data', 6],
   ])
   assert.equal(Object.keys(compileProfiles()).length, 5)
@@ -41,7 +41,14 @@ test('flagship and every micro-preset exclude free execution and development gra
   assert.throws(() => compose(packs, [dev]), /authorization/u)
   assert.throws(() => launcherPatch(selection, { 'gis-agent-plugin-creation': {} }), /Unselected/u)
   assert.throws(() => compose(packs, source.deferredRemote), /Unknown/u)
-  assert.deepEqual(packs[dev].reserved, ['gis-geoai-lab'])
+  const freeCodeExecutionFlagship = selection.freeCodeExecution
+  assert.equal(freeCodeExecutionFlagship, false)
+  assert.equal(selection.tools.includes('geoai.run_python'), false)
+  assert.throws(() => launcherPatch(selection, { 'gis-geoai-lab': {} }), /Unselected/u)
+  const explicit = compose(packs, [dev], true)
+  assert.ok(explicit.tools.includes('geoai.run_python'))
+  const preset = launcherPatch(explicit).find(row => row.id === 'preset-gis-core')
+  assert.equal(preset.config.plugins.find(row => row.id === 'gis-geoai-lab').disabled, true)
   assert.match(JSON.stringify(launcherPatch(compose(packs, [dev], true))), /agent-plugin-creation/u)
 })
 

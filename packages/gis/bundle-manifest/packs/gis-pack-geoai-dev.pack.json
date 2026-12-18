@@ -2,10 +2,8 @@
   "id": "gis-pack-geoai-dev",
   "kind": "extension",
   "plugins": [
-    "gis-agent-plugin-creation"
-  ],
-  "requiresSeparateAuthorization": true,
-  "reserved": [
+    "gis-agent-plugin-creation",
     "gis-geoai-lab"
-  ]
+  ],
+  "requiresSeparateAuthorization": true
 }

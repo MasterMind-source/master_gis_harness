@@ -2293,6 +2293,35 @@ export interface Dataset {
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-gis-ext-whitebox -->
 
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-gis-geoai-lab -->
+<a id="deepseek-aidsh-gis-geoai-lab"></a>
+
+## `@deepseek-ai/dsh-gis-geoai-lab`
+
+- `inject`: `tools` · `sessions` · `sandboxPolicy`
+- `source`: [`packages/gis/geoai-lab/src/index.ts:20`](../packages/gis/geoai-lab/src/index.ts)
+
+```ts config-catalog
+/** Trusted deployment settings. No configuration grants execution. */
+export interface Config {
+  /** Absolute private workspace containing assets and runs, matching the writable Session root. */
+  workspaceRoot: string
+  /** Optional read-only Python dependencies outside the workspace. Omit to use the image environment. */
+  depsRoot?: string
+  /** Maximum combined size in bytes of the experiment inputs. */
+  inputBytes: number
+  /** Maximum publication size in bytes, including the script, manifest and receipt. */
+  outputBytes: number
+  /** Maximum worker standard output in bytes. The tool returns only the receipt. */
+  stdoutBytes: number
+  /** CPU worker address-space limit in bytes. */
+  memoryBytes: number
+  /** Experiment deadline in milliseconds, including preparation and publication. */
+  timeoutMs: number
+}
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-gis-geoai-lab -->
+
 <!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-gis-geodesy-reference -->
 <a id="deepseek-aidsh-gis-geodesy-reference"></a>
 

@@ -2,7 +2,7 @@
 
 **One workbench for agent-led GIS analysis, offline review and verifiable delivery.**
 
-[![MIT License](https://img.shields.io/badge/license-MIT-17695c)](LICENSE) [![Node.js ≥ 24.9](https://img.shields.io/badge/Node.js-%E2%89%A524.9-17695c)](package.json) [![108 GIS plugins](https://img.shields.io/badge/GIS_plugins-108-21618c)](#why-this-architecture) [![5 task profiles](https://img.shields.io/badge/task_profiles-5-21618c)](#choose-a-profile) [![Offline packs](https://img.shields.io/badge/.dspack-v3_offline-21618c)](#packs) [![Real API verified](https://img.shields.io/badge/real_API-verified_runs-17695c)](#validation)
+[![MIT License](https://img.shields.io/badge/license-MIT-17695c)](LICENSE) [![Node.js ≥ 24.9](https://img.shields.io/badge/Node.js-%E2%89%A524.9-17695c)](package.json) [![109 GIS plugins](https://img.shields.io/badge/GIS_plugins-109-21618c)](#why-this-architecture) [![5 task profiles](https://img.shields.io/badge/task_profiles-5-21618c)](#choose-a-profile) [![Offline packs](https://img.shields.io/badge/.dspack-v3_offline-21618c)](#packs) [![Real API verified](https://img.shields.io/badge/real_API-verified_runs-17695c)](#validation)
 
 English | [中文](README.zh.md)
 
@@ -47,7 +47,7 @@ GIS profiles limit DSH at four levels. Shared dependencies can still include dev
 
 ### 2.2 · Layered plugin system
 
-The [GIS catalog](packages/gis/) covers **108 canonical plugins**. The four tiers below group them by responsibility. A profile can draw from several tiers.
+The [GIS catalog](packages/gis/) covers **109 canonical plugins**. The four tiers below group them by responsibility. A profile can draw from several tiers.
 
 | Tier | What it provides |
 |---|---|
@@ -69,7 +69,7 @@ The [GIS catalog](packages/gis/) covers **108 canonical plugins**. The four tier
 
 ### 2.3 · Skill-driven agent orchestration
 
-Exposing all 108 plugins at once fills the model context with similar tool descriptions. The model can drift to a different operation mid-task or invent parameters by mixing schemas. Each profile exposes **at most 10** of the 22 bundled `SKILL.md` playbooks to the model.
+Exposing all 109 plugins at once fills the model context with similar tool descriptions. The model can drift to a different operation mid-task or invent parameters by mixing schemas. Each profile exposes **at most 10** of the 22 bundled `SKILL.md` playbooks to the model.
 
 1. **Discover.** The read-only [`gis_discover_capabilities`](packages/gis/agent-tool-discovery/) distinguishes callable tools from candidates and reports backend readiness. Discovery grants no new permissions.
 2. **Plan.** A skill orders the operations and checks. At `agent/pre-step`, the [context bridge](packages/preset/gis-context-bridge/) can inject a bounded summary of authorized datasets, including CRS and extent.
@@ -301,7 +301,7 @@ Balances cover the whole account and round to cents. Estimates cover settled req
 | Area | Evidence | Limit |
 |---|---|---|
 | 1. Installation and builds | Fedora 43 x86_64 clean-home Web smoke test with preinstalled dependencies and a warm package cache | The V4 smoke test used a scoped frozen install and skipped Desktop. Full-workspace installation hit lockfile conflicts on that revision. |
-| 2. Plugins and workflows | E1–E5 included flood screening, terrain, NDVI, GLB, QGIS 3.44.12 and Playwright | The 108-plugin inventory exceeds the live sample. V5 samples interpolation and offline 3D. It does not cover the full network or service workflows. |
+| 2. Plugins and workflows | E1–E5 included flood screening, terrain, NDVI, GLB, QGIS 3.44.12 and Playwright | The 109-plugin inventory exceeds the live sample. V5 samples interpolation and offline 3D. It does not cover the full network or service workflows. |
 | 3. Skills and packs | 22/22 static checks, offline skill loading and five pack reinstalls under `bwrap --unshare-net` with empty cache and `DSH_HOME` | Paired blind skill evaluation requires a model provider. |
 | 4. Cross-plugin data | D01–D07 passed 51/51 standalone checks. D01, D04, D05 and D06 passed locally. | D03 requires a caller-side join. D02 and D07 had partial coverage due to missing offline wheels. |
 | 5. R05 accuracy | `PARTIAL_SCOPE_PASS` for registration, Sentinel-2 decoding and NDVI, D8, RINEX headers and timing, and synthetic LAS filtering | Atmospheric retrieval and full GNSS processing remain outside this scope. |

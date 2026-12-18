@@ -21,6 +21,8 @@ GIS adapters use `withSandbox` to compute from private snapshots. The host verif
 
 ## Usage
 
+On a single-GPU Linux host, `superviseGpu` starts the [fixed trainer supervisor](host/gpu.py) with an operator-pinned local image ID and trainer SHA-256. Only GPU 0 is exposed. The read-only offline container has equal memory and memory-plus-swap limits and a 64-process limit. Monitor loss leaves a quarantine marker under `/var/tmp/gis-oci-gpu-0`. After inspecting and cleaning the associated container and confirming NVML context release, an operator can run `python3 -IB host/gpu.py --operator-unlock` to recheck the device and containers before reuse.
+
 `withSandbox(spec, signal, inspect)` holds a transaction for one trusted GIS adapter. The adapter authorizes a canonical workspace, supplies the packaged Python worker, relative source names, byte budgets, a combined cancellation and deadline signal, and the complete expected output set. A missing destination permits probes and in-memory results only. The host needs Python 3.13+ with SQLite. Set `GIS_HOST_PYTHON` to override the system interpreter.
 
 `GIS_SANDBOX_MODE` selects `L1_BWRAP` on Linux by default and `L1_OCI` elsewhere. OCI uses `GIS_OCI_ENGINE=docker` or `podman` with locally provisioned images. The default image is `gis-oci-cpu:v7`. SAGA uses `gis-oci-saga:v7`. Keep approved runtime trees separate from workspaces. Linux binds them read-only at adapter-specific paths. OCI requires those resources inside the image. The helper verifies exit and removes the network-isolated container before returning worker output. OCI workers for `time-cube`, `stat-pattern` and `stat-regression` use separate interpreters at `/opt/venvs/<package>/bin/python3`. A missing environment fails the task.

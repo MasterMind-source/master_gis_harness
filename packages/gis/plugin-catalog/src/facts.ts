@@ -113,6 +113,14 @@ function compute(raw: unknown) {
   }
   if (identity.output.mediaType !== (producer.artifactKind === 'tiff' ? 'image/tiff' : 'application/json')) return
   switch (producer.profile) {
+    case 'geoai': {
+      if (!/^runs\/[A-Za-z0-9][\w-]{0,63}\/manifest\.json$/.test(identity.output.path)) return
+      const parsed = z.strictObject({ fileCount: count.min(5), scriptMetricRows: count }).safeParse(record.readback)
+      if (!parsed.success) return
+      return facts(parsed.data, [
+        ['experimentFiles', parsed.data.fileCount, 'files', 'Hashed experiment files', 'readback.fileCount'],
+      ])
+    }
     case 'extent': {
       const result = extent.safeParse(raw)
       if (!result.success) return

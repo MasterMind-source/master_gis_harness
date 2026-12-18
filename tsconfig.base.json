@@ -57,6 +57,8 @@
       "@deepseek-ai/dsh-gis-ext-rtklib": ["./packages/gis/ext-rtklib/src/index.ts"],
       "@deepseek-ai/dsh-gis-ext-saga-gis": ["./packages/gis/ext-saga-gis/src/index.ts"],
       "@deepseek-ai/dsh-gis-ext-whitebox": ["./packages/gis/ext-whitebox/src/index.ts"],
+      "@deepseek-ai/dsh-gis-geoai-lab": ["./packages/gis/geoai-lab/src/index.ts"],
+      "@deepseek-ai/dsh-gis-geoai-lab/trainer": ["./packages/gis/geoai-lab/src/trainer.ts"],
       "@deepseek-ai/dsh-gis-geodesy-reference": ["./packages/gis/geodesy-reference/src/index.ts"],
       "@deepseek-ai/dsh-gis-gnss-processing": ["./packages/gis/gnss-processing/src/index.ts"],
       "@deepseek-ai/dsh-gis-hydro-flood": ["./packages/gis/hydro-flood/src/index.ts"],

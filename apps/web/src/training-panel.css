@@ -1,0 +1,52 @@
+.gis-training {
+  --line: var(--dsw-alias-border-l2, #8997a633);
+  --card: var(--dsw-alias-bg-layer-2, #fff);
+  display: grid;
+  gap: 10px;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--card);
+  font-variant-numeric: tabular-nums;
+}
+.gis-training strong { font-weight: 500; }
+.gis-training button {
+  color: inherit;
+  background: transparent;
+  font: inherit;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  padding: 5px 9px;
+  cursor: pointer;
+}
+.gis-training button:hover { background: var(--dsw-alias-bg-layer-1, #8596a622); }
+.gis-training .gis-training-heading,
+.gis-training-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.gis-training .gis-training-heading { border: 0; padding: 0; font-weight: 500; }
+.gis-training-heading span:last-child { font-size: 18px; }
+.gis-read-mode { padding: 2px 8px; border-radius: 8px; background: #16ae891c; }
+.gis-chart { border-top: 1px solid var(--line); padding-top: 6px; }
+.gis-chart svg { display: block; width: 100%; height: 80px; }
+.gis-loss svg { color: #5584e9; }
+.gis-mAP svg { color: #0eac89; }
+.gis-axis { opacity: .8; font-size: 12px; }
+.gis-overlay { border-top: 1px solid var(--line); padding-top: 10px; }
+.gis-overlay button::before {
+  content: '';
+  display: inline-block;
+  width: 14px;
+  border-top: 3px solid #0eac89;
+  margin-inline-end: 5px;
+  vertical-align: middle;
+}
+.gis-overlay .gis-predicted::before { border-top: 3px dashed #e89713; }
+.gis-overlay button[aria-pressed=false] { text-decoration: line-through; opacity: .7; }
+.gis-sample { position: relative; margin-top: 8px; }
+.gis-sample img { display: block; width: 100%; border-radius: 7px; }
+.gis-sample svg { position: absolute; inset: 0; width: 100%; height: 100%; }

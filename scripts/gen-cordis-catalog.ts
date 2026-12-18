@@ -185,6 +185,7 @@ export const SERVICE_PAGE: Record<string, string> = {
  */
 export const SERVICE_WALK_EXEMPTIONS: Record<string, string> = {
   gis: 'Nested job_view namespace. See packages/gis/job-management/README.md for the read-only job view.',
+  gisGeoaiReview: 'Host-only approval interface. See packages/gis/geoai-lab/README.md for single-use Session grants.',
   gisRoutePolicy: 'Interface for host-selected routes. See packages/mcp/mcp-qgis-desktop/README.md for admission and routing.',
   contextMenus: 'client-side interface-typed menu registry — packages/client/ui-context-menu/README.md owns the API',
   fileActions: 'client-side interface-typed file actions — packages/client/ui-file-actions/README.md owns the API',

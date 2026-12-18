@@ -5634,6 +5634,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type AdmittedPromptContentPart = {\n    readonly type: \'text\';\n    readonly text: string;\n} | {\n    readonly type: \'image\';\n    readonly attachment: ImageAttachmentRef;\n} | {\n    readonly type: \'file\';\n    readonly attachment: FileAttachmentRef;\n};',
   },
   {
+    name: 'Advisor',
+    declaration: 'export type Advisor = (input: z.infer<typeof trainingPayload>, ids: Parameters<Watchdog>[1], signal: AbortSignal) => Promise<unknown>;',
+  },
+  {
     name: 'AfterScheduleRecord',
     declaration: 'export interface AfterScheduleRecord {\n    readonly id: ScheduleId;\n    readonly kind: \'after\';\n    readonly title: string;\n    readonly prompt: string;\n    readonly afterSeconds: number;\n    readonly scheduledAt: string;\n}',
   },
@@ -5895,11 +5899,11 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'BatchHost',
-    declaration: 'export class BatchHost {\n    constructor(private readonly ctx: Context, private readonly resolve: (id: SessionId) => Promise<Agent>);\n    async submit(input: unknown, samples: string | readonly string[]): Promise<ReturnType<BatchQueue[\'enqueue\']>>;\n    audit(batch: string): ReturnType<BatchQueue[\'audit\']>;\n    async close(): Promise<void>;\n}',
+    declaration: 'export class BatchHost {\n    constructor(private readonly ctx: Context, private readonly resolve: (id: SessionId) => Promise<Agent>);\n    async submit(input: unknown, samples: string | readonly string[]): Promise<ReturnType<BatchQueue[\'enqueue\']>>;\n    audit(batch: string): ReturnType<BatchQueue[\'audit\']>;\n    watchTraining(options: TrainingOptions, source: TrainingSource): TrainingWatch;\n    async close(): Promise<void>;\n}',
   },
   {
     name: 'BatchQueue',
-    declaration: 'export class BatchQueue {\n    constructor(private readonly root: string, private readonly execute: ExecuteStep, private readonly watchdog?: Watchdog);\n    enqueue(workflow: FrozenWorkflow, cwd: string, samples: string | readonly string[]): ReturnType<typeof randomUUID>;\n    audit(batch: string): BatchAudit;\n    drain(): Promise<void>;\n    async close(): Promise<void>;\n}',
+    declaration: 'export class BatchQueue {\n    readonly training: TrainingMonitor;\n    constructor(private readonly root: string, private readonly execute: ExecuteStep, private readonly watchdog?: Watchdog, advisor?: Advisor);\n    enqueue(workflow: FrozenWorkflow, cwd: string, samples: string | readonly string[]): ReturnType<typeof randomUUID>;\n    audit(batch: string): BatchAudit;\n    drain(): Promise<void>;\n    async close(): Promise<void>;\n}',
   },
   {
     name: 'BindingOrigin',
@@ -9980,6 +9984,22 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'ToolUseSummary',
     declaration: 'export interface ToolUseSummary {\n    tool_use_id: string;\n    tool: string;\n    input: Record<string, unknown>;\n}',
+  },
+  {
+    name: 'TrainingMonitor',
+    declaration: 'export class TrainingMonitor {\n    constructor(private readonly db: DatabaseSync, private readonly write: (op: () => void) => void, private readonly advisor?: Advisor);\n    watch(input: TrainingOptions, source: TrainingSource): TrainingWatch;\n    close(): void;\n}',
+  },
+  {
+    name: 'TrainingOptions',
+    declaration: 'export type TrainingOptions = z.infer<typeof optionsSchema>;',
+  },
+  {
+    name: 'TrainingSource',
+    declaration: 'export interface TrainingSource {\n    job: {\n        running(): boolean;\n        stop(reason: string): {\n            outcome: \'requested\' | \'already-finished\';\n        };\n    };\n    probe(): {\n        heartbeatAt: number;\n        vramMiB: number;\n        oom: boolean;\n        exitCode?: number;\n    };\n    report(event: Report): void;\n}',
+  },
+  {
+    name: 'TrainingWatch',
+    declaration: 'export interface TrainingWatch {\n    readonly active: boolean;\n    check(): void;\n    close(): void;\n}',
   },
   {
     name: 'Transcript',

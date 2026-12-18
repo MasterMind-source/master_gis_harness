@@ -21,7 +21,7 @@ Read-only projection of GIS designs and native Host inventory.
 
 ## Usage
 
-The `nativeFacts` export binds supported native measurements to the rendered result and workbench invocation. `matchesReceiptV2` checks that binding and the formatted card. A card grants no preview or delivery permission.
+The `nativeFacts` export binds supported native measurements to the rendered result and workbench invocation. `matchesReceiptV2` checks that binding and the formatted card. A card grants no preview or delivery permission. The GeoAI card binds the manifest file count to its readback and invocation. Script metrics remain untrusted.
 
 Native analytical cards report IDW coverage, adjacency counts, global Moran’s I and its permutation p-value, regression metrics, temporal support, track segments and network summaries. Workbench identity binds each card to a single call. The source’s scientific verification status stays unchanged.
 
