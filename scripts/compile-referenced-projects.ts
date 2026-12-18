@@ -48,7 +48,7 @@ export function runPnpmCommand(root: string, args: readonly string[]): void {
  * @param root - Repository root containing the aggregate tsconfig.
  * @param face - Independent compiler face whose package projects are emitted.
  * @param mode - Check package types by default; benchmark emission defers diagnostics to required full builds.
- * @returns Arguments for `process.execPath`, including an 8 GiB old-space heap limit for the Host face.
+ * @returns Arguments for `process.execPath`, defaulting to 8 GiB old space for the Host face.
  * @throws If the aggregate configuration is invalid, has no references, or can emit files.
  */
 export function referencedProjectsCompilerArgs(
@@ -77,7 +77,7 @@ export function referencedProjectsCompilerArgs(
     throw new Error(`compile-referenced-projects: ${configPath} requires noEmit: true to exclude its aggregate program`)
   }
   return [
-    ...hostHeapArgs(face),
+    ...face === 'host' ? compilerHeapArgs() : [],
     fileURLToPath(import.meta.resolve('typescript/bin/tsc')),
     '-b',
     ...mode === 'benchmark-emit' ? ['--noCheck'] : [],
@@ -94,7 +94,7 @@ export function referencedProjectsCompilerArgs(
  * @returns Arguments for `process.execPath`, run from the repository root.
  */
 export function aggregateCheckArgs(face: 'host' | 'client'): string[] {
-  return ['--max-old-space-size=8192', fileURLToPath(import.meta.resolve('typescript/bin/tsc')), '-p', `tsconfig.${face}.json`]
+  return [...compilerHeapArgs(), fileURLToPath(import.meta.resolve('typescript/bin/tsc')), '-p', `tsconfig.${face}.json`]
 }
 
 /**
@@ -105,11 +105,21 @@ export function aggregateCheckArgs(face: 'host' | 'client'): string[] {
  * @returns Arguments for `process.execPath`, run from the repository root.
  */
 export function aggregateBuildArgs(face: 'host' | 'client'): string[] {
-  return ['--max-old-space-size=8192', fileURLToPath(import.meta.resolve('typescript/bin/tsc')), '-b', `tsconfig.${face}.json`]
+  return [...compilerHeapArgs(), fileURLToPath(import.meta.resolve('typescript/bin/tsc')), '-b', `tsconfig.${face}.json`]
 }
 
-function hostHeapArgs(face: 'host' | 'client'): string[] {
-  return face === 'host' ? ['--max-old-space-size=8192'] : []
+/**
+ * Read the explicit Node heap budget so build gates can select bounded diagnostics.
+ * @returns The old-space limit in MiB, or undefined for the compiler default.
+ */
+export function configuredHeapMiB(): number | undefined {
+  const match = /(?:^|\s)--max[-_]old[-_]space[-_]size(?:=|\s+)(\d+)(?=\s|$)/.exec(process.env.NODE_OPTIONS ?? '')
+  return match ? Number(match[1]) : undefined
+}
+
+// A command-line heap flag overrides the caller's NODE_OPTIONS, even in serial builds.
+function compilerHeapArgs(): string[] {
+  return configuredHeapMiB() === undefined ? ['--max-old-space-size=8192'] : []
 }
 
 /**

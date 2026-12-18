@@ -351,6 +351,20 @@ describe('package project compilation', () => {
     expect(artifacts(leaf)).not.toEqual({})
   })
 
+  it('checks the full Host program across shards and propagates semantic errors', () => {
+    const { root } = fixture()
+    compileReferencedProjects(root, 'host')
+    const check = () => spawnSync(process.execPath, [resolve(import.meta.dirname, 'check-host-shards.ts')], { cwd: root, encoding: 'utf8' })
+    const clean = check()
+    expect(clean.status, clean.stderr).toBe(0)
+    expect(clean.stdout.trim().split('\n')).toHaveLength(3)
+
+    writeFileSync(join(root, 'aggregate.ts'), 'export const aggregate: number = "invalid"\n')
+    const invalid = check()
+    expect(invalid.status).not.toBe(0)
+    expect(invalid.stderr).toContain('aggregate.ts(1,14): error TS2322')
+  })
+
   it('reports missing package declarations without compiling references', () => {
     const { root, leaf } = fixture()
 

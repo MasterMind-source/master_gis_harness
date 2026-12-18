@@ -1,6 +1,6 @@
 import { spawnSync } from 'node:child_process'
 import { resolve } from 'node:path'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import { buildGates, parseBuildArguments } from './build.ts'
 
 const root = resolve(import.meta.dirname, '..')
@@ -75,7 +75,18 @@ describe('repository build steps', () => {
     }
   })
 
+  it.each(['check', 'typecheck'] as const)('respects a 4 GiB limit and shards only Host diagnostics in %s', (scope) => {
+    vi.stubEnv('NODE_OPTIONS', '--max-old-space-size=4096')
+    onTestFinished(() => { vi.unstubAllEnvs() })
+    const gates = buildGates(root, scope)
+    expect(gates.flatMap(gate => gate.args).some(arg => arg.startsWith('--max-old-space-size'))).toBe(false)
+    expect(gates.find(gate => gate.id === 'host-check')?.args).toEqual([resolve(root, 'scripts/check-host-shards.ts')])
+    expect(gates.find(gate => gate.id === 'client-check')?.args.slice(-2)).toEqual([scope === 'check' ? '-p' : '-b', 'tsconfig.client.json'])
+  })
+
   it.each(['complete', 'check', 'typecheck'] as const)('gives Host compilers and both aggregate checks an 8 GiB heap in %s scope', (scope) => {
+    vi.stubEnv('NODE_OPTIONS', undefined)
+    onTestFinished(() => { vi.unstubAllEnvs() })
     const gates = buildGates(root, scope)
     for (const gate of gates.filter(gate => gate.id === 'host-src' || gate.id === 'host-check' || gate.id === 'client-check')) {
       expect(gate.args[0]).toBe('--max-old-space-size=8192')
@@ -90,6 +101,8 @@ describe('repository build steps', () => {
   })
 
   it('checks both aggregate programs without artifact predecessors', () => {
+    vi.stubEnv('NODE_OPTIONS', undefined)
+    onTestFinished(() => { vi.unstubAllEnvs() })
     const gates = buildGates(root, 'check')
     expect(graph(gates)).toEqual({ 'host-check': [], 'client-check': [] })
     expect(gates.map(gate => gate.args.slice(-2))).toEqual([
@@ -107,6 +120,8 @@ describe('repository build steps', () => {
   })
 
   it('type-checks every program after source-only Typert generation', () => {
+    vi.stubEnv('NODE_OPTIONS', undefined)
+    onTestFinished(() => { vi.unstubAllEnvs() })
     const gates = buildGates(root, 'typecheck')
     expect(graph(gates)).toEqual({
       'host-typert': [],

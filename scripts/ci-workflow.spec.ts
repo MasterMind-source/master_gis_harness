@@ -1109,6 +1109,23 @@ describe('bubblewrap preparation script', () => {
 })
 
 describe('DeepSeek e2e workflow', () => {
+  it('requires manual dispatch outside upstream and excludes untrusted PRs', () => {
+    const job = workflowJob(loadWorkflow('.github/workflows/e2e.yml'), 'e2e')
+    const upstream = 'deepseek-harness/deepseek-harness'
+    const downstream = 'MasterMind-source/master_gis_harness'
+    const runs = (repository: string, event: string, fork = false, login = 'author') =>
+      runInNewContext(String(job.if), {
+        github: { repository, event_name: event, event: { pull_request: { head: { repo: { fork } }, user: { login } } } },
+      }, { timeout: 1000 })
+    for (const event of ['push', 'schedule', 'pull_request']) {
+      expect(runs(downstream, event)).toBe(false)
+      expect(runs(upstream, event)).toBe(true)
+    }
+    expect(runs(downstream, 'workflow_dispatch')).toBe(true)
+    expect(runs(upstream, 'pull_request', true)).toBe(false)
+    expect(runs(upstream, 'pull_request', false, 'dependabot[bot]')).toBe(false)
+  })
+
   it('prepares bubblewrap from the pinned payload without a package transaction', () => {
     const workflow = loadWorkflow('.github/workflows/e2e.yml')
     const e2e = workflowJob(workflow, 'e2e')

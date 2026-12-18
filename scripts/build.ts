@@ -20,7 +20,7 @@ import {
   resolveClientBuildEnvironment,
   writeClientBuildRecord,
 } from './client-build-environment.ts'
-import { aggregateBuildArgs, aggregateCheckArgs, contractSteps, libraryBuildSteps } from './compile-referenced-projects.ts'
+import { aggregateBuildArgs, aggregateCheckArgs, configuredHeapMiB, contractSteps, libraryBuildSteps } from './compile-referenced-projects.ts'
 import type { LibraryStep } from './compile-referenced-projects.ts'
 import { pnpmCommand } from './release/process.ts'
 import { defaultParallelism, describeDefaultParallelism } from './parallelism.ts'
@@ -106,12 +106,16 @@ export function buildGates(
   }
   if (scope !== 'artifacts') {
     for (const face of ['host', 'client'] as const) {
+      // References are already compiled. At 4 GiB the single Host diagnostic pass exhausts V8.
+      const shard = face === 'host' && (configuredHeapMiB() ?? Infinity) <= 4096
       gates.push({
         id: `${face}-check`,
         label: `${face} aggregate check`,
-        displayCommand: `tsc ${scope === 'typecheck' ? '-b' : '-p'} tsconfig.${face}.json`,
+        displayCommand: shard ? 'node scripts/check-host-shards.ts' : `tsc ${scope === 'typecheck' ? '-b' : '-p'} tsconfig.${face}.json`,
         command: process.execPath,
-        args: scope === 'typecheck' ? aggregateBuildArgs(face) : aggregateCheckArgs(face),
+        args: shard
+          ? [resolve(import.meta.dirname, 'check-host-shards.ts')]
+          : scope === 'typecheck' ? aggregateBuildArgs(face) : aggregateCheckArgs(face),
         needs: scope === 'check' ? [] : [`${face}-src`],
         env,
       })
