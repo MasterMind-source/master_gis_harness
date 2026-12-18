@@ -519,6 +519,8 @@ type ToolExecutionResult = ToolExecutionSuccess | ToolExecutionFailure
 ```ts type-equiv
 /** Structured error metadata for a failed tool call (alongside the model-facing text). */
 interface ToolErrorInfo {
+  /** Measurements supplied by a tool limit error, separate from the display message. */
+  metrics?: Readonly<Record<string, number>>
   /** Cancellation after dispatch leaves external publication unverified. */
   publicationOutcome?: 'unknown'
   name: string
