@@ -1,6 +1,7 @@
 /** Native dispatch guard for the fixed GIS workbench presets. */
 import { realpathSync } from 'node:fs'
 import { isAbsolute, relative, resolve, sep } from 'node:path'
+import { authoringTool } from './authoring.ts'
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-sandbox-policy'
 import type {} from '@deepseek-ai/dsh-tools'
@@ -23,15 +24,19 @@ const readOnlyTools = new Set([
 
 /** Deployment root for Session workspaces. */
 export interface Config {
+  /** Absolute, canonical root for authorized Session workspaces. */
   workspaceRoot: string
+  /** Enable isolated source trials in the developer preset only. */
+  authoring?: boolean
 }
 
 /** @param ctx - Preset scope. @param config - Canonical workbench deployment root. */
-export function apply(ctx: Context, { workspaceRoot }: Config): void {
+export function apply(ctx: Context, { workspaceRoot, authoring }: Config): void {
   if (!isAbsolute(workspaceRoot) || resolve(workspaceRoot) !== workspaceRoot
     || realpathSync(workspaceRoot) !== workspaceRoot || workspaceRoot === sep) {
     throw new Error('GIS workbench requires a canonical deployment workspace directory.')
   }
+  if (authoring === true) ctx.effect(() => ctx.tools.register(authoringTool))
   ctx.effect(() => ctx.tools.guard((execution) => {
     const session = execution.agent?.session
     if (session?.header.cwd === undefined) return 'GIS tools require a Session workspace.'

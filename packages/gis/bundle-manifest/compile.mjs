@@ -28,6 +28,7 @@ export function compileProfiles() {
     if (modelSkills.length > 10 || new Set(skills).size !== skills.length) throw new Error(`Invalid Skill admission in ${id}`)
     const agentRows = tools.map(key => {
       const row = structuredClone(source.rows[key])
+      if (key === 'gis-workbench-policy' && id === 'gis-dev-authoring') row.config.authoring = true
       if (key === 'tool-skill') Object.assign(row.config, { modelSkillAllowlist: modelSkills, userSkillAllowlist: skills })
       if (key === 'skill-gis-bundled') row.config.allowlist = skills
       return row
