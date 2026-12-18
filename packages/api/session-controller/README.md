@@ -10,6 +10,8 @@ Desktop analytics follows the [product collection policy](../../client/product-a
 
 ## Summary
 
+Selection parts carry an opaque nonce. Admission reserves up to four per request, checks the caller, Session and current preview snapshots, and commits only after the inbox accepts the message. Retries share the same receipt until its five-minute expiry. Restarting the Host invalidates outstanding receipts.
+
 `@deepseek-ai/dsh-api-session-controller` owns the Host `ctx.sessionController` service and the generated Client `session`, `skills`, and `fileReferences` Remote namespaces. It serves Session lifecycle and history, the Host-generation model catalog, human background-job kill, workspace-path opening, user-invocable skill discovery, and Agent-scoped file references. Use it through API Gateway when a Client needs operations addressed by a Session.
 
 ## Table of Contents

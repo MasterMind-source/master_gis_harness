@@ -9,6 +9,8 @@ English | [中文](README.zh.md)
 
 ## Summary
 
+Preview selections display a removable label without uploading a file or exposing the credential.
+
 This package renders everything the conversation UI shows about attachments: one ordered draft rail under the composer, a full-viewport drop invitation, durable images in Chat, Trajectory, and Tool results, and a lightbox for the original image. Attachment data, upload state, image loading, and callbacks come from the declared slot owners. Choose it for the DeepSeek Chat-style attachment experience.
 
 ## Table of Contents

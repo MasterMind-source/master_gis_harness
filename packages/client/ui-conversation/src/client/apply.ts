@@ -369,6 +369,7 @@ export function apply(ctx: Context, config: Config = Config({})): void {
           if (from.snapshot.phase !== 'plain' && from.snapshot.phase !== 'claimed') return
           const draft = from.draftSnapshot
           const attachmentIds = from.snapshot.attachmentIds
+          if (concreteConversation(ctx).resolveDraftAttachments(attachmentIds).some(item => item.kind === 'selection')) return
           const next = inputHub.shell(nextId)
           if (attachmentIds.length === 0 || next.addAttachments(attachmentIds)) {
             const binding = sessions.binding(nextId)

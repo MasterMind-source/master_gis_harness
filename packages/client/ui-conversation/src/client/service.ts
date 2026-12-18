@@ -51,6 +51,8 @@ export interface IConversation {
    * @returns completion; business failures reject (and land in promptError).
    */
   send(text: string): Promise<void>
+  /** Attach a host-issued preview receipt to a retained ordinary Session. */
+  attachSelection?(sessionId: SessionId, label: string, nonce: string): boolean
   /**
    * Apply one edit, remove, or Steer operation to a pending queue occurrence.
    * @param itemId - agent-owned inbox occurrence identity.
@@ -212,6 +214,18 @@ export class ConversationController extends Service implements IConversation {
     if (!result.ok) throw new Error(`conversation.send failed: ${result.error.code}: ${result.error.message}`)
   }
 
+  /** Add an opaque selection without starting an upload or copying it to a different Session. */
+  attachSelection(sessionId: SessionId, label: string, nonce: string): boolean {
+    const binding = this.requireSessions().binding(sessionId)
+    if (!binding || binding.session.getSnapshot().subagent !== null) return false
+    const input = this.input.for(binding.ctx)
+    const id = randomUUID() as DraftAttachmentId
+    this.draftAttachments.set(id, { kind: 'selection', id, label, nonce, sessionId })
+    if (input.addAttachments([id])) return true
+    this.draftAttachments.delete(id)
+    return false
+  }
+
   /**
    * Submit ordered draft attachments with text through one host admission. A
    * local submission echo is registered first and enters the session snapshot
@@ -257,7 +271,7 @@ export class ConversationController extends Service implements IConversation {
     // An image draft without an upload, such as a subagent continuation's, sends its bytes inline.
     const imageReceipts = new Map(attachments.flatMap(attachment => attachment.kind === 'image'
       && uploads[attachment.id] !== undefined ? [[attachment.id, uploadFor(attachment).receiptId] as const] : []))
-    const pendingAttachments = attachments.map(attachment => attachment.kind === 'image'
+    const pendingAttachments = attachments.filter(item => item.kind !== 'selection').map(attachment => attachment.kind === 'image'
       ? {
         type: 'image' as const,
         value: {
@@ -270,6 +284,10 @@ export class ConversationController extends Service implements IConversation {
       : { type: 'file' as const, value: storedFileOf(attachment) })
     const serializeAttachments = (): Promise<Parameters<SessionFace['prompt']>[0]> => Promise.all(
       attachments.map(async (attachment) => {
+        if (attachment.kind === 'selection') {
+          if (attachment.sessionId !== session.sessionId) throw new Error('Selection belongs to a different Session')
+          return { type: 'selection' as const, nonce: attachment.nonce }
+        }
         if (attachment.kind === 'file') return { type: 'file' as const, receiptId: uploadFor(attachment).receiptId }
         const receiptId = imageReceipts.get(attachment.id)
         return receiptId === undefined
@@ -375,6 +393,7 @@ export class ConversationController extends Service implements IConversation {
   }
 
   private beginFileUpload(sessionId: SessionId, attachment: ComposerAttachment): void {
+    if (attachment.kind === 'selection') return
     this.fileUploadOperations.get(attachment.id)?.controller.abort()
     const controller = new AbortController()
     this.fileUploads.update((draft) => {
@@ -486,6 +505,7 @@ export class ConversationController extends Service implements IConversation {
     const uploads = this.fileUploads.getSnapshot()
     return {
       attachments: await Promise.all(attachments.map(async (attachment) => {
+        if (attachment.kind === 'selection') throw new Error('Selections require a Session prompt')
         if (attachment.kind === 'image') return { type: 'image' as const, ...await this.encodeImage(attachment.file) }
         const upload = uploads[attachment.id]
         if (upload === undefined || upload.status !== 'ready') {
@@ -598,6 +618,10 @@ export class ConversationController extends Service implements IConversation {
     let observedIndex = 0
     for (const attachment of attachments) {
       const live = this.draftAttachments.get(attachment.id)
+      if (attachment.kind === 'selection') {
+        this.releaseDraftAttachment(attachment.id)
+        continue
+      }
       const ref = retirement.attachments[observedIndex++]
       if (live === undefined) continue
       if (attachment.kind === 'file') {

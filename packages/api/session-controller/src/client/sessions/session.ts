@@ -279,7 +279,7 @@ export class Session implements SessionFace {
         content,
         clientTimeZone,
       }, signal)
-    } else if (content.some(part => part.type === 'file')) {
+    } else if (content.some(part => part.type === 'file' || part.type === 'selection')) {
       result = {
         ok: false,
         error: new RemoteError(
@@ -291,7 +291,7 @@ export class Session implements SessionFace {
     } else {
       // The preceding branch rejects file parts before the narrower subagent
       // wire type is used; this array is not filtered or reordered.
-      const routedContent = content as Exclude<PromptContentPart, { readonly type: 'file' }>[]
+      const routedContent = content as Exclude<PromptContentPart, { readonly type: 'file' | 'selection' }>[]
       const routed = await this.remote.subagents.prompt({
         requestId: requestId ?? randomUUID() as SessionRequestId,
         parentSessionId: this.address.parentSessionId,

@@ -27,6 +27,7 @@ import type { UserTextDocumentInput, UserTextEvaluator, UserTextId, UserTextNode
 
 /** Browser-owned draft attachment that has not crossed the durable Host boundary. */
 export type ComposerAttachment = ComposerImageAttachment | ComposerFileAttachment
+  | { kind: 'selection'; id: DraftAttachmentId; sessionId: SessionId; label: string; nonce: string }
 
 /**
  * Browser-owned image. An ordinary Session's draft uploads it to the Host as

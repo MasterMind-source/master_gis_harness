@@ -159,7 +159,7 @@ function describe(message: string, args: readonly unknown[]): string {
   return message.replace(/%C/g, () => JSON.stringify(args[index++]))
 }
 
-const webProfileServices: Readonly<Record<string, object | undefined>> = { profileContext: { name: 'web' } }
+const webProfileServices: Readonly<Record<string, object | undefined>> = { profileContext: { name: 'web', startedBundles: WEB_PROFILE_BUNDLES } }
 
 /** The `web` profile's browser roster, composed with its profile name and no business Host services. */
 export const webApp: ClientRoster = bundleRoster(WEB_PROFILE_BUNDLES, undefined, {

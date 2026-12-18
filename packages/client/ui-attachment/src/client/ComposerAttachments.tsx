@@ -66,6 +66,14 @@ export function ComposerAttachments({
             labels={attachmentRailLabels(t)}
             renderItem={(item) => {
               const attachment = item.attachment
+              if (attachment.kind === 'selection') {
+                return (
+                  <button type="button" title={attachment.label} aria-label={fileCardLabels(t, attachment.label).remove}
+                    onClick={() => { onRemoveAttachment(attachment.id) }}>
+                    {attachment.label} <IconCloseFillRegular />
+                  </button>
+                )
+              }
               if (attachment.kind === 'file') {
                 const upload = uploads[attachment.id]
                 return (

@@ -10,6 +10,8 @@ kind: "package-reference"
 
 ## 概述
 
+选择附件仅携带一次性凭证。每次请求最多预占四个凭证，核验调用者、会话与当前预览快照，收件箱接受消息后才消费。五分钟有效期内同一请求可幂等重试。宿主重启会使凭证失效。
+
 `@deepseek-ai/dsh-api-session-controller` 拥有 Host 的 `ctx.sessionController` 服务，以及生成的 Client `session`、`skills` 和 `fileReferences` Remote namespace。它提供 Session 生命周期与历史、Host generation 模型目录、人工后台任务终止、工作区路径打开、用户可调用 skill（技能）发现和 Agent（智能体）范围的文件引用。当 Client 需要按 Session 寻址的操作时，请通过 API Gateway 使用它。
 
 ## 目录

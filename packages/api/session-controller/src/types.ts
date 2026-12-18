@@ -76,6 +76,7 @@ export type SessionProjectionValues = Partial<SessionProjectionMap>
  * message as that image.
  */
 export type PromptContentPart =
+  | { readonly type: 'selection'; readonly nonce: string }
   | { readonly type: 'text'; readonly text: string }
   | {
     readonly type: 'image'
@@ -395,7 +396,7 @@ declare module '@deepseek-ai/dsh-llm' {
      * caller that submitted the prompt. `principal` is written only for a
      * caller other than the owner, so an absent `principal` means the owner.
      */
-    'user-rpc': { kind: 'user'; rpcId: SessionRequestId; clientTimeZone?: string; principal?: Principal }
+    'user-rpc': { kind: 'user'; rpcId: SessionRequestId; clientTimeZone?: string; principal?: Principal; verifiedSelections?: readonly string[] }
   }
 }
 

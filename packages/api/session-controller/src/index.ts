@@ -160,6 +160,12 @@ export class SessionController extends TypertRemoteService {
 
   private agents!: ApiSessionAgentController
   private commands!: SessionCommandController
+
+  /** Host-only issuer for authenticated preview providers. */
+  issueSelection(sessionId: SessionId, read: () => Promise<string>): Promise<{ nonce: string; expiresAt: number }> {
+    return this.commands.selections.issue(sessionId, principalOf(this.ctx.invocation), read)
+  }
+
   private controlState!: SessionControlController
   private listState!: ApiSessionList
   private readonly openPath: (path: string, signal: AbortSignal) => Promise<void>

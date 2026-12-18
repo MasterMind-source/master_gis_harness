@@ -661,3 +661,50 @@ describe('Session file uploads', () => {
       })
   })
 })
+
+describe('selection admission', () => {
+  it('joins concurrent retries and rejects replay, even when another RPC already exists', async () => {
+    const { controller, followup } = await uploadHarness()
+    const snapshot = JSON.stringify({ featureSet: ['12'], crs: 'EPSG:4326' })
+    const { nonce } = await controller.selections.issue(SESSION, undefined, async () => snapshot)
+    const request = promptRequest([{ type: 'selection', nonce }])
+    const replay = { ...request, requestId: 'another' as SessionRequestId }
+    const resend = () => controller.prompt(replay, { kind: 'user', rpcId: replay.requestId })
+    const first = controller.prompt(request, USER_SOURCE)
+    const second = controller.prompt(request, USER_SOURCE)
+    await expect(resend()).rejects.toMatchObject({ code: 'session/attachment-invalid' })
+    for (const response of [first, second, controller.prompt(request, USER_SOURCE)]) {
+      await expect(response).resolves.toEqual({ accepted: true })
+    }
+    expect(followup).toHaveBeenCalledOnce()
+    expect(followup.mock.calls[0]?.[0].source.verifiedSelections).toEqual([snapshot])
+    expect(JSON.stringify(followup.mock.calls)).not.toContain(nonce)
+    await expect(resend()).rejects.toMatchObject({ code: 'session/attachment-invalid' })
+  })
+
+  it('rejects foreign principals, sessions, invented receipts and expiry', async () => {
+    const { controller } = await uploadHarness()
+    const ledger = controller.selections
+    const { nonce, expiresAt } = await ledger.issue(SESSION, undefined, async () => '{}')
+    const admit = vi.fn()
+    const id = 'r' as SessionRequestId
+    const denied = { code: 'session/attachment-invalid' }
+    await expect(ledger.submit(SESSION, { kind: 'foreign' } as never, id, [nonce], admit)).rejects.toMatchObject(denied)
+    await expect(ledger.submit(SessionId('other'), undefined, id, [nonce], admit)).rejects.toMatchObject(denied)
+    await expect(ledger.submit(SESSION, undefined, id, ['forged'], admit)).rejects.toMatchObject(denied)
+    const now = vi.spyOn(Date, 'now').mockReturnValue(expiresAt)
+    try {
+      await expect(ledger.submit(SESSION, undefined, id, [nonce], admit)).rejects.toMatchObject(denied)
+    } finally { now.mockRestore() }
+    expect(admit).not.toHaveBeenCalled()
+  })
+
+  it('frees reservations when admission fails before enqueue', async () => {
+    const { controller, followup } = await uploadHarness()
+    const { nonce } = await controller.selections.issue(SESSION, undefined, async () => '{}')
+    const request = promptRequest([{ type: 'selection', nonce }])
+    followup.mockImplementationOnce(() => { throw new Error('refused') })
+    await expect(controller.prompt(request, USER_SOURCE)).rejects.toMatchObject({ code: 'session/agent-busy' })
+    await expect(controller.prompt(request, USER_SOURCE)).resolves.toEqual({ accepted: true })
+  })
+})

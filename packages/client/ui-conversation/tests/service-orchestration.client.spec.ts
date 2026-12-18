@@ -634,6 +634,21 @@ describe('sendSession submission echo', () => {
     return { ...b, beginSubmission, begun: begun.promise, abandon, retire, revoked, restore }
   }
 
+  it('sends preview receipts through the ordinary composer without uploading or echoing credentials', async () => {
+    const b = await echoBench()
+    try {
+      const session = b.runtime.sessions.binding('s1')!.session
+      expect(b.root.attachSelection(session.sessionId, 'map / 12', 'receipt')).toBe(true)
+      const ids = b.shell.snapshot.attachmentIds
+      expect(b.root.resolveDraftAttachments(ids)).toMatchObject([{ kind: 'selection', label: 'map / 12' }])
+      await b.root.sendSession(session, 'inspect', ids, 'queue')
+      expect((await b.begun).attachments).toEqual([])
+      expect(b.prompt).toHaveBeenCalledWith([
+        { type: 'selection', nonce: 'receipt' }, { type: 'text', text: 'inspect' },
+      ], 'queue', undefined, 'req-echo')
+    } finally { b.restore(); await b.runtime.dispose() }
+  })
+
   it('registers the echo before serialization and prompts with its identity', async () => {
     const b = await echoBench()
     try {

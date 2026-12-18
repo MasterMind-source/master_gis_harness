@@ -1,5 +1,6 @@
 /** Session commands whose activation policy is explicit at each Remote method. */
 
+import { SelectionReceipts } from './selections.ts'
 import { modelAvailable } from './catalog.ts'
 import { randomUUID } from 'node:crypto'
 import type { Context } from '@deepseek-ai/cordis'
@@ -83,6 +84,8 @@ function latestCompletedPrefixBoundary(events: readonly SessionEvent[]): Session
 
 /** Implements Session business commands delegated by the Session Controller Remote service. */
 export class SessionCommandController {
+  readonly selections = new SelectionReceipts()
+
   /**
    * @param ctx - Host context carrying Agent, model, attachment, title, and Workspace services.
    * @param agents - sole owner of create, resume, and Agent composition.
@@ -303,9 +306,22 @@ export class SessionCommandController {
    */
   async prompt(request: SessionPromptRequest, source: MessageSource): Promise<SessionPromptValue> {
     const agent = await this.resolveAgent(request.sessionId)
+    const selections = request.content.filter(part => part.type === 'selection')
+    if (selections.length) {
+      if (agent.id !== request.sessionId || source.kind !== 'user' || !('rpcId' in source) || source.rpcId !== request.requestId) {
+        throw new RemoteError('gateway/bad-request', 'Missing prompt identity', {})
+      }
+      return this.selections.submit(request.sessionId, source.principal, request.requestId, selections.map(part => part.nonce),
+        verify => this.admitPrompt(agent, request, source, verify))
+    }
     if (hasPromptRequest(agent, request.requestId)) return { accepted: true }
+    return this.admitPrompt(agent, request, source)
+  }
+
+  private async admitPrompt(agent: Agent, request: SessionPromptRequest, source: MessageSource,
+    verify?: () => Promise<string[]>): Promise<SessionPromptValue> {
     const admission = resolvePromptFileReceipts(
-      request.content,
+      request.content.filter(part => part.type !== 'selection'),
       receiptId => this.ctx.fileUploads.resolve(agent, receiptId),
     )
     // Encoded images and image upload receipts both make an image prompt.
@@ -326,7 +342,15 @@ export class SessionCommandController {
           }
         }
         const content = await this.ctx.attachments.admitPromptContent(admission.content)
-        const message: UserMessage = createUserMessage({ content, source })
+        const verifiedSelections = await verify?.()
+        if (verifiedSelections && hasPromptRequest(agent, request.requestId)) {
+          throw new RemoteError('gateway/bad-request', 'Prompt identity already used', {})
+        }
+        const message: UserMessage = createUserMessage({
+          content: content.length ? content : [{ type: 'text', text: '[GIS selection]' }],
+          source: verifiedSelections && source.kind === 'user' && 'rpcId' in source
+            ? { ...source, verifiedSelections } : source,
+        })
         if (this.ctx.agents.get(agent.id) !== agent) {
           throw new RemoteError(
             'session/not-found',
@@ -519,7 +543,7 @@ export class SessionCommandController {
 
 /** Replace each file part with the file or image its staged receipt names. */
 function resolvePromptFileReceipts(
-  content: SessionPromptRequest['content'],
+  content: readonly Exclude<SessionPromptRequest['content'][number], { type: 'selection' }>[],
   staged: (receiptId: FileUploadReceiptId) => StagedAttachment | undefined,
 ): { readonly content: AttachmentAdmissionPart[]; readonly receiptIds: readonly FileUploadReceiptId[] } {
   const receiptIds = new Set<FileUploadReceiptId>()
