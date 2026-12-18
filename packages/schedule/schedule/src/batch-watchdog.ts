@@ -7,7 +7,7 @@ const codes = z.enum(['MISSING_CRS', 'RASTER_DIMENSION_EXCEEDED', 'IO_TIMEOUT', 
   'INVALID_GEOMETRY', 'UNKNOWN_PUBLICATION', 'BUDGET_EXCEEDED'])
 const payload = z.strictObject({
   errorCode: codes, sampleId: z.string().regex(/^sample_[0-9]{3,12}$/), stepId: z.string().regex(/^step_[0-9]{2,12}$/),
-  width: metric.optional(), height: metric.optional(), cellCount: metric.optional(), fileSizeBytes: metric.optional(),
+  width: metric.optional(), height: metric.optional(), cellCount: metric.optional(), maxCells: metric.optional(),
   elapsedMs: metric, attemptCount: metric, itemWakeupsUsed: metric.max(1), batchWakeupsUsed: metric.max(5),
   batchWakeupsRemaining: metric.max(5),
 })
@@ -80,7 +80,7 @@ class BudgetExceeded extends Error {}
 export function proxyWatchdog(socketPath: string, token: string): Watchdog {
   return (input, ids, signal) => new Promise((resolve, reject) => {
     const body = JSON.stringify({
-      model: 'deepseek-flash', max_tokens: 128,
+      model: 'deepseek-flash', max_tokens: 2048,
       messages: [{ role: 'user', content: JSON.stringify(payload.parse(input)) }],
       tools: [{ name: 'decide', description: 'Select one action.', input_schema: {
         type: 'object', additionalProperties: false, required: ['action'],
@@ -104,10 +104,19 @@ export function proxyWatchdog(socketPath: string, token: string): Watchdog {
         try {
           if (res.statusCode === 402) throw new BudgetExceeded()
           if (res.statusCode !== 200) throw new Error('Proxy refused watchdog')
-          const answer = z.object({ content: z.tuple([z.object({
-            type: z.literal('tool_use'), name: z.literal('decide'), input: decision,
-          })]) }).parse(JSON.parse(raw))
-          resolve(answer.content[0].input)
+          const answer = z.object({
+            stop_reason: z.enum(['end_turn', 'tool_use']).optional(),
+            content: z.array(z.discriminatedUnion('type', [
+              z.object({ type: z.literal('thinking') }),
+              z.object({ type: z.literal('text'), text: z.string() }),
+              z.object({ type: z.literal('tool_use'), name: z.literal('decide'), input: decision }),
+            ])),
+          }).parse(JSON.parse(raw))
+          const final = answer.content.pop()
+          if (!final || final.type === 'thinking' || answer.content.some(b => b.type !== 'thinking')) {
+            throw new Error('Expected one final watchdog action')
+          }
+          resolve(final.type === 'text' ? decision.parse(JSON.parse(final.text)) : final.input)
         } catch (error) { reject(error instanceof Error ? error : new Error('Invalid watchdog response')) }
       })
     })

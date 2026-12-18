@@ -13,6 +13,10 @@ import { batchRoot, BatchQueue, type ExecuteStep } from './batch-queue.ts'
 import { proxyWatchdog } from './batch-watchdog.ts'
 import { parseWorkflow, readWorkflow } from './frozen-workflow.ts'
 
+const count = z.int().positive()
+const rasterCounts = z.object({ width: count, height: count, cellCount: count, maxCells: count })
+  .refine(m => m.cellCount > m.maxCells && m.cellCount % (m.width * m.height) === 0)
+
 function dispatch(resolve: (id: SessionId) => Promise<Agent>): ExecuteStep {
   return async (id, step) => {
     const agent = await resolve(SessionId(id))
@@ -26,7 +30,12 @@ function dispatch(resolve: (id: SessionId) => Promise<Agent>): ExecuteStep {
       const { result } = reply
       if (result.isError) {
         const info = result.error.info
-        return { ok: false, code: info?.publicationOutcome === 'unknown' ? 'UNKNOWN_PUBLICATION' : info?.code ?? 'UNKNOWN' }
+        if (info?.publicationOutcome === 'unknown') return { ok: false, code: 'UNKNOWN_PUBLICATION' }
+        if (step.tool === 'raster.inspect' && info?.code === 'INPUT_SIZE') {
+          const metrics = rasterCounts.safeParse(info.metrics)
+          if (metrics.success) return { ok: false, code: 'RASTER_DIMENSION_EXCEEDED', ...metrics.data }
+        }
+        return { ok: false, code: info?.code ?? 'UNKNOWN' }
       }
       const value = result.value
       if (value && typeof value === 'object' && !Array.isArray(value)) {

@@ -42,7 +42,7 @@ The [Automation tasks page](../../client/ui-schedule/README.md) also provides ma
 
 The Host keeps `batch-supervisor.lock` and `batch.sqlite` in `GIS_STATE_ROOT` (default `$HOME/.local/state/master-gis`). On restart it acquires the lock and resumes committed checkpoints. Use `ctx.schedule.batches.audit(id)` to inspect sample paths, reasons and wakeup counts. For `PAUSED`, reconcile publication intents with files and proxy request IDs before submitting any remaining work. The Host never retries an ambiguous publication.
 
-Optional `watchdog.json` in that private directory supplies the absolute proxy `socket` and session `token`. Only the proxy reserves and settles costs. Without configuration no model is contacted. The watchdog receives only opaque IDs, numeric counters and a known error code. Failed calls also consume the limit of one invocation per sample and five per batch. Missing CRS always quarantines the sample.
+Optional `watchdog.json` in that private directory supplies the absolute proxy `socket` and session `token`. Only the proxy reserves and settles costs. Without configuration no model is contacted. The watchdog receives only opaque IDs, numeric counters and a known error code. Raster cell limit failures include width, height, total cells and the limit. Each request allows 2048 output tokens including thinking. Only one final JSON action or `decide` call is accepted. Failed calls also consume the limit of one invocation per sample and five per batch. Missing CRS always quarantines the sample.
 
 -----
 

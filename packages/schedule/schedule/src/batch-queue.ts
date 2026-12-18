@@ -11,7 +11,7 @@ import { decide, errorCode, type Watchdog, type WatchdogInput } from './batch-wa
 
 /** One guarded native call. Throws leave any outstanding publication ambiguous. */
 export type ExecuteStep = (sessionId: string, step: { tool: string; arguments: string }) => Promise<
-  { ok: true; value: unknown } | { ok: false; code: string; width?: number; height?: number; fileSizeBytes?: number }
+  { ok: true; value: unknown } | { ok: false; code: string; width?: number; height?: number; cellCount?: number; maxCells?: number }
 >
 
 const readonlyTools = new Set(['raster.inspect', 'workspace.discover', 'workspace.resolve', 'workspace.reference',
@@ -186,7 +186,7 @@ export class BatchQueue {
     const ids = { batchId: item.batch, taskId: item.id, requestId: randomUUID() }
     const input: WatchdogInput = {
       errorCode: code, sampleId: item.id, stepId: 'step_' + String(item.checkpoint + 1).padStart(2, '0'),
-      width: failure.width, height: failure.height, fileSizeBytes: failure.fileSizeBytes,
+      width: failure.width, height: failure.height, cellCount: failure.cellCount, maxCells: failure.maxCells,
       elapsedMs, attemptCount: item.retries + 1, itemWakeupsUsed: 1, batchWakeupsUsed: item.used + 1,
       batchWakeupsRemaining: 4 - item.used,
     }
