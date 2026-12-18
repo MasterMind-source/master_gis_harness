@@ -38,6 +38,12 @@ The [tool reference](../tool-schedule/README.md) describes the inputs and result
 
 The [Automation tasks page](../../client/ui-schedule/README.md) also provides manual creation, editing, pause and resume, Run now, and deletion. Records confirm that an instruction reached a conversation inbox; check the receiving conversation for the execution result.
 
+**Frozen GIS batches on Linux.** A trusted Host caller passes the reviewed Session ID, event count, original workspace-relative file and explicit approval to `readWorkflow(storage, source, directory)`. Keep `workflow.v1.json` private. `ctx.schedule.batches.submit(workflow, samples)` checks the saved prefix and replaces exact sample values in call arguments. Pass one directory or a list of regular files relative to the Session workspace. Check any fixed output arguments before reuse. Native tools run serially without a planning turn. Closing the browser leaves the Web Host in charge.
+
+The Host keeps `batch-supervisor.lock` and `batch.sqlite` in `GIS_STATE_ROOT` (default `$HOME/.local/state/master-gis`). On restart it acquires the lock and resumes committed checkpoints. Use `ctx.schedule.batches.audit(id)` to inspect sample paths, reasons and wakeup counts. For `PAUSED`, reconcile publication intents with files and proxy request IDs before submitting any remaining work. The Host never retries an ambiguous publication.
+
+Optional `watchdog.json` in that private directory supplies the absolute proxy `socket` and session `token`. Only the proxy reserves and settles costs. Without configuration no model is contacted. The watchdog receives only opaque IDs, numeric counters and a known error code. Failed calls also consume the limit of one invocation per sample and five per batch. Missing CRS always quarantines the sample.
+
 -----
 
 <a id="understand-the-implementation"></a>

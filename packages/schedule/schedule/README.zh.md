@@ -38,6 +38,12 @@ Schedule 在指定时间或按重复计划发送指令。可以请 Agent 创建�
 
 [自动化任务页面](../../client/ui-schedule/README.zh.md)还提供手动创建、编辑、暂停与恢复、立即执行和删除。投递记录确认指令已进入对话收件箱；执行结果应在接收对话中查看。
 
+**Linux 上的 GIS 冻结批处理。** 受信任的宿主调用方将审查过的会话 ID、事件数、工作区内的原始相对文件路径和明确批准标记传给 `readWorkflow(storage, source, directory)`。请妥善保管 `workflow.v1.json`。`ctx.schedule.batches.submit(workflow, samples)` 核对持久化事件前缀并替换参数中与样本路径完全匹配的值。传入相对于会话工作区的一个目录或常规文件列表。复用前检查固定的输出参数。宿主直接串行执行原生工具，不唤起规划轮次。关闭浏览器后 Web 宿主继续执行。
+
+宿主将 `batch-supervisor.lock` 和 `batch.sqlite` 保存在 `GIS_STATE_ROOT`，默认目录为 `$HOME/.local/state/master-gis`。重启后宿主获取锁并从已提交的检查点恢复。用 `ctx.schedule.batches.audit(id)` 查看样本路径、原因和唤醒次数。遇到 `PAUSED` 时，先核对发布意图、文件与代理请求 ID，再提交剩余工作。宿主不会重试结果不明的发布。
+
+该私有目录下的可选文件 `watchdog.json` 提供代理套接字绝对路径 `socket` 和会话令牌 `token`。费用仅由代理预留和结算。未配置时不调用模型。值守模型只接收不透明 ID、数值计数和已知错误码。失败调用也计入每件一次、整批五次的额度。缺少坐标参考系的样本一律隔离。
+
 -----
 
 <a id="understand-the-implementation"></a>

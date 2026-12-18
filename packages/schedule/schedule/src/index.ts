@@ -11,6 +11,7 @@ import { delegationDepthOf } from '@deepseek-ai/dsh-subagent'
 import { SessionId as toSessionId, type SessionId } from '@deepseek-ai/dsh-session'
 import type { SessionActivity } from '@deepseek-ai/dsh-workspace'
 import type {} from '@deepseek-ai/dsh-api-session-controller'
+import { BatchHost } from './batch-host.ts'
 import { ScheduleRuntime, type ScheduleRuntimeLimits } from './runtime.ts'
 import { scheduleDomain, scheduleTaskSchema, type ScheduleTask } from './storage.ts'
 import { deliveryHistoryPage } from './delivery-history.ts'
@@ -24,6 +25,7 @@ import type {
   ScheduleListResult, SchedulePatch, ScheduleRecord, ScheduleRunRequest, ScheduleRunResult, ScheduleSessionCreateSpec,
   ScheduleTarget, ScheduleTargetRequest, ScheduleViewRequest, ScheduleViewResult,
 } from './types.ts'
+export { readWorkflow, freezeWorkflow, bindWorkflow, parseWorkflow, type FrozenWorkflow } from './frozen-workflow.ts'
 export type * from './client.ts'
 export { scheduleDomain } from './storage.ts'
 export type { ScheduleTask } from './storage.ts'
@@ -238,6 +240,8 @@ export class ScheduleService extends TypertRemoteService {
   private notifications: Promise<void> = Promise.resolve()
   private runtime: ScheduleRuntime | undefined
   private resolveWebAgent: ((sessionId: SessionId) => Promise<Agent>) | undefined
+  /** Local Web Host operator capability, absent without a Session activation provider. */
+  batches: BatchHost | undefined
   private stopping = false
 
   /**
@@ -255,7 +259,12 @@ export class ScheduleService extends TypertRemoteService {
         }
         // Resume overdue tasks when the Web activation provider becomes ready.
         this.runtime?.requestDrive()
-        return () => { this.resolveWebAgent = undefined }
+        const batches = this.batches = new BatchHost(webCtx, this.resolveWebAgent)
+        return async () => {
+          this.batches = undefined
+          this.resolveWebAgent = undefined
+          await batches.close()
+        }
       })
     })
     this.limits = {
