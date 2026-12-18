@@ -233,7 +233,7 @@ test('map layout artifact verification requires an exact recorded identity and m
     await writeFile(join(s.workspace, path), 'layout')
     const receipt = {
       success: true, tool, sessionId: s.session.id, callId,
-      inputs: [{ path: 'input.gpkg', sha256: hash('input') }],
+      inputs: [{ path: 'input.gpkg', sha256: hash('input') }, { path: 'style.json', sha256: hash('style') }],
       backend: { name: 'PyQGIS', version: '3.44.12-Solothurn' }, layout: { width: 1260, height: 840 },
       execution: { state: 'completed' }, output: { path, sha256, mediaType: 'image/png' }, qc: { status: 'PASSED', sourceMatch: true, readbackPassed: true },
     }
@@ -267,7 +267,7 @@ test('source adapters: exact style identity and zonal zones digest are projected
  const s=await setup();try{
   await writeFile(join(s.workspace,'raster.tif'),'raster');await writeFile(join(s.workspace,'zones.gpkg'),'zones');await writeFile(join(s.workspace,'report.json'),'report');await writeFile(join(s.workspace,'style.json'),'style')
   const style={schemaVersion:1,upperBounds:[10,20],classes:[{label:'Low',color:'#112233'},{label:'Mid',color:'#445566'},{label:'High',color:'#778899'}],noData:{label:'No data',color:'#000000'}}
-  const styleReceipt={pluginVersion:"1.0.0",success:true,tool:'map.create_style',sessionId:s.session.id,callId:'style',output:{path:'style.json',sha256:hash('style')},style, sampleValues:[-3,10,25]}
+  const styleReceipt={pluginVersion:"1.0.0",success:true,tool:'map.create_style',sessionId:s.session.id,callId:'style',output:{path:'style.json',sha256:hash('style')},qc:{readbackPassed:true},style, sampleValues:[-3,10,25]}
   await s.pair('style',{},styleReceipt,{name:'map.create_style'})
   const styleNode=value(await s.call({kind:'tool',callId:'style'})).records[0]
   assert.equal(styleNode.tool,'map.create_style');assert.equal(styleNode.receiptBinding,'RECORDED_IDENTITY_MATCH');assert.equal(styleNode.outputs[0].integrity,'HASH_MATCH')
@@ -406,5 +406,28 @@ test('only bound reproject input and output paths below the exact Session root m
   }
   await writeFile(output,'stale')
   assert.equal((await read('valid')).records[0].outputs[0].integrity,'STALE')
+ }finally{await s.close()}
+})
+
+test('context-bound raster.algebra needs an exact project output for foreign access',async()=>{
+ const s=await setup()
+ try{
+  const path='image.tif', callId='algebra', tool='raster.algebra', sha256=hash('pixels')
+  await writeFile(join(s.workspace,path),'pixels')
+  await s.pair(callId,{}, {tool,success:true,plugin:'gis-raster-algebra',context:{sessionId:s.session.id,callId},executionId:'run',
+    backend:{network:'disabled'},qc:{readbackVerified:true,inputHashesVerified:true},output:{path,sha256}}, {name:tool})
+  const query={kind:'artifact',callId,path,sessionId:s.session.id}
+  assert.equal(value(await s.call(query)).records[0].outputs[0].integrity,'HASH_MATCH')
+  const other=s.ctx.sessions.create(undefined,{meta:{cwd:s.workspace}})
+  const ask=patch=>s.call({...query,...patch},signal(),{session:other,id:other.id})
+  failed(await ask({}))
+  const sourceRevision=hash((await s.ctx.sessionPersistence.stat(s.session.id)).revision)
+  const auth={project:'one',projectRevision:1,sourceRevision}
+  failed(await ask(auth))
+  s.ctx.on('gis/authorize-receipt-v1',async()=>({path,sha256}))
+  assert.equal(value(await ask(auth)).records[0].outputs[0].integrity,'HASH_MATCH')
+  failed(await ask({...auth,sourceRevision:'stale'}))
+  await writeFile(join(s.workspace,path),'forged')
+  failed(await ask(auth))
  }finally{await s.close()}
 })

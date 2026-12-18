@@ -1,3 +1,4 @@
+import { producerReceiptV1 } from '@deepseek-ai/dsh-gis-workbench-policy'
 /** Bounded views of native call/result pairs; durable messages remain authoritative. */
 import { createHash } from 'node:crypto'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
@@ -60,6 +61,9 @@ export type Node = {
 /** Parsed caller selector; Session IDs never grant access. */
 export interface Query {
   kind: 'session' | 'tool' | 'artifact' | 'evidence'
+  project?: string
+  projectRevision?: number
+  sourceRevision?: string
   sessionId?: string
   revision?: string
   callId?: string
@@ -72,7 +76,7 @@ export interface Query {
 const secret = /secret|token|password|passwd|credential|api[_.-]?key|authorization|cookie|private[_.-]?key|connection[_.-]?string/i
 const pathKey = /input|output|path|file|source|report|evidence|destination|cwd|root|directory|workspace/i
 const hashPattern = /^[a-f0-9]{64}$/
-const tools = new Set(['dataset.inspect', 'dataset.schema_validate', 'dataset.attributes.clean', 'vector.buffer', 'vector.reproject', 'vector.clip', 'vector.topology.validate', 'spatial.count_intersections', 'spatial.relate', 'vector.geometry.measure', 'vector.geometry.simplify', 'vector.geometry.repair', 'vector.overlay.intersection', 'vector.overlay.union', 'vector.overlay.difference', 'vector.overlay.erase', 'map.export_layout', 'map.create_style', 'map.produce', 'raster.zonal_statistics'])
+const tools = new Set(['dataset.inspect', 'dataset.schema_validate', 'dataset.attributes.clean', 'vector.buffer', 'vector.reproject', 'vector.clip', 'vector.topology.validate', 'spatial.count_intersections', 'spatial.relate', 'vector.geometry.measure', 'vector.geometry.simplify', 'vector.geometry.repair', 'vector.overlay.intersection', 'vector.overlay.union', 'vector.overlay.difference', 'vector.overlay.erase', 'map.export_layout', 'map.create_style', 'map.produce', 'raster.zonal_statistics', 'raster.algebra', 'raster.mask_reclass'])
 /** @param value - untrusted stored JSON. @returns object fields or an empty record. */
 export function object(value: unknown): Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {}
@@ -151,12 +155,19 @@ function claims(value: Record<string, unknown>, base: Pointer, tool: string, lim
  * @returns invocation views with file locations requiring authorization before display.
  */
 export function projectEvents(events: readonly unknown[], sessionId: string, limits: Limits, signal: AbortSignal): Node[] {
+  const rawPairs = new Map<string, unknown[]>()
   const calls = new Map<string, Array<{ seq: number; name: string; arguments: unknown }>>()
   const results = new Map<string, Array<{ seq: number; message: Record<string, unknown>; error: unknown }>>()
   for (const raw of events) {
     signal.throwIfAborted()
     const event = object(raw), data = object(event.data)
     if (!Number.isSafeInteger(event.seq)) throw new EvidenceError('MALFORMED', 'Stored event has no native sequence')
+    const id = event.type === 'tool/call' ? data.callId : event.type === 'tool/result' ? object(data.message).toolCallId : null
+    if (typeof id === 'string') {
+      const pair = rawPairs.get(id) ?? []
+      pair.push(raw)
+      rawPairs.set(id, pair)
+    }
     if (event.type === 'tool/call' && typeof data.callId === 'string' && typeof data.name === 'string') {
       const entries = calls.get(data.callId) ?? []
       entries.push({ seq: event.seq as number, name: data.name, arguments: data.arguments }); calls.set(data.callId, entries)
@@ -190,8 +201,15 @@ export function projectEvents(events: readonly unknown[], sessionId: string, lim
     // Current success receipts may omit state; any explicit unfamiliar or nonterminal state blocks completion.
     const completed = paired && !failed && value.success === true
       && states.every(v => typeof v === 'string' && /^(completed|succeeded|success)$/i.test(v))
-    const bound = completed && approved(value) && value.tool === call.name
-      && value.sessionId === sessionId && value.callId === callId
+    let bound = false
+    if (completed) {
+      try {
+        producerReceiptV1(rawPairs.get(callId) ?? [], callId, sessionId, (code) => { throw new EvidenceError(code, 'Unverified producer') })
+        bound = true
+      } catch (error) {
+        if (!(error instanceof EvidenceError)) throw error
+      }
+    }
     const base = { sessionId, callId, seq: call.seq, field: 'data.arguments' }
     const resultSource = found && parsed ? { sessionId, callId, seq: found.seq, field: `data.message.content[${parsed.part}].text` } : null
     const params = parameters(call.arguments, limits), versions: Record<string, string> = {}
@@ -228,47 +246,3 @@ function sha256(bytes: Uint8Array | string): string { return createHash('sha256'
  * @returns SHA-256 of current producer facts, never a new durable identity.
  */
 export function projectionRevision(nodes: readonly Node[]): string { return sha256(JSON.stringify(nodes)) }
-
-/** Match only reviewed native receipt formats, including producers whose version
- * lives in a backend or nested style field. Never infer a version from a suffix.
- * @param r - parsed tool result from the invoking Session.
- * @returns Whether the producer and schema match a known pair.
- */
-function approved(r: Record<string, unknown>): boolean {
-  const rc = '0.2.2-rc.1'
-  const version = (plugin: string | undefined, v: string) =>
-    r.plugin === plugin && r.pluginVersion === v && r.toolVersion === v && r.schemaVersion === 1
-  const implicit = r.schemaVersion === undefined && r.toolVersion === undefined
-  switch (r.tool) {
-    case 'dataset.attributes.clean':
-    case 'dataset.schema_validate': return version(undefined, rc)
-    case 'vector.overlay.difference':
-    case 'vector.overlay.erase':
-    case 'vector.overlay.union':
-    case 'vector.overlay.intersection': return version('gis-vector-overlay', rc)
-    case 'vector.geometry.repair':
-    case 'vector.geometry.measure':
-    case 'vector.geometry.simplify': return version('gis-vector-geometry', rc)
-    case 'spatial.relate': return version('gis-vector-spatial-join', '1.0.0')
-    case 'vector.reproject': return implicit && r.plugin === 'gis-coordinate' && r.pluginVersion === rc
-    case 'vector.topology.validate': return implicit && r.plugin === 'gis-vector-topology'
-      && r.pluginVersion === rc && r.ruleSetVersion === 'topology-v1'
-    case 'raster.zonal_statistics': return implicit && r.plugin === 'gis-raster-statistics' && r.pluginVersion === '1.0.0'
-    case 'map.create_style': return implicit && r.plugin === undefined && r.pluginVersion === '1.0.0'
-      && object(r.style).schemaVersion === 1
-    case 'map.produce':
-    case 'map.export_layout': {
-      const backend = object(r.backend), layout = object(r.tool === 'map.produce' ? r.map : r.layout), qc = object(r.qc)
-      const validLayout = r.tool === 'map.produce' && layout.thematic !== undefined
-        ? object(layout.thematic).layoutVersion === 2
-        : layout.width === 1260 && layout.height === 840
-      if (r.tool === 'map.produce' && (!Array.isArray(r.inputs) || ![2, 3].includes(r.inputs.length))) return false
-      return implicit && r.plugin === undefined && r.pluginVersion === undefined
-        && backend.name === 'PyQGIS' && backend.version === '3.44.12-Solothurn'
-        && validLayout && object(r.output).mediaType === 'image/png'
-        && object(r.execution).state === 'completed' && qc.status === 'PASSED'
-        && qc.readbackPassed === true && qc.sourceMatch === true
-    }
-    default: return false
-  }
-}

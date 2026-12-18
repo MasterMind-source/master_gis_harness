@@ -1,6 +1,6 @@
 {
   "name": "gis.provenance.query",
-  "description": "Inspect recorded GIS input/output lineage, parameters, versions and producer QC in the current Session. Returns source pointers and bounded pages; hash matches establish byte integrity, while independent QC and scientific certification remain unverified.",
+  "description": "Inspect recorded GIS input/output lineage, parameters, versions and producer QC in this Session or for one authorized project artifact. Returns source pointers and bounded pages; hash matches establish byte integrity, while independent QC and scientific certification remain unverified.",
   "parameters": {
     "type": "object",
     "properties": {
@@ -16,7 +16,7 @@
       },
       "sessionId": {
         "type": "string",
-        "description": "Defaults to invoking Session. Cross-Session access is refused."
+        "description": "Source Session. Foreign access requires an authorized project artifact."
       },
       "revision": {
         "type": "string",
@@ -45,6 +45,18 @@
       "limit": {
         "type": "integer",
         "description": "Positive page size, default 10, no greater than deployment maxPageSize."
+      },
+      "project": {
+        "type": "string",
+        "description": "Workspace ID for an exact cross-session output."
+      },
+      "projectRevision": {
+        "type": "integer",
+        "description": "Current project association revision."
+      },
+      "sourceRevision": {
+        "type": "string",
+        "description": "Source digest from project.associate."
       }
     },
     "required": [

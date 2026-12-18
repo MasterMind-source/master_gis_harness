@@ -14154,6 +14154,9 @@ importers:
 
   packages/gis/provenance-evidence:
     dependencies:
+      '@deepseek-ai/dsh-gis-workbench-policy':
+        specifier: workspace:*
+        version: link:../../preset/gis-workbench-policy
       '@deepseek-ai/schemastery':
         specifier: link:../../../vendor/schemastery
         version: link:../../../vendor/schemastery
