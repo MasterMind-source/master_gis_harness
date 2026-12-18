@@ -315,3 +315,20 @@ describe('request-level dynamic configuration', () => {
   })
 
 })
+
+it('keeps the configured inline-only mode through real API-key plugin composition', async () => {
+  vi.stubEnv('DEEPSEEK_API_KEY', 'test-key')
+  const server = await mockServer([{ kind: 'sse', events: textEvents }])
+  const { ctx } = await boot(await home(), { baseURL: server.url, visionMode: 'inline-only' })
+  await ctx.plugin(MappedFileSystem)
+  const send = vi.spyOn(globalThis, 'fetch')
+  try {
+    await assemble(ctx, { model: 'deepseek-flash', messages: [createUserMessage({
+      content: [{ type: 'image', attachment: IMAGE_REF }], source: { kind: 'test' },
+    })] })
+    expect(send.mock.calls.some(([url]) => String(url).includes('/files'))).toBe(false)
+    expect(JSON.stringify(server.requests)).toContain('"type":"base64"')
+  } finally {
+    send.mockRestore()
+  }
+})
