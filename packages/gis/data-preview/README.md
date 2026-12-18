@@ -9,11 +9,9 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-Attach a selected feature, a raster view with optional comparison, or a local 3D surface pick to the current conversation. The Host checks file hashes and workspace revisions again on send. The sandbox reports the displayed coordinates in metres to three decimal places. Remove expired selections and attach them again.
+View PNG, JPEG, GeoPackage, GeoJSON, FlatGeobuf and GeoTIFF files in the Session Sidebar through the native Gateway without adding a model Tool or execution engine. For small GeoPackages with a declared CRS, pan, zoom, toggle layers, inspect attributes and compare with one workspace GeoPackage in the same CRS.
 
-The `gis-data-preview` plugin displays PNG, JPEG, GeoPackage, GeoJSON, FlatGeobuf and GeoTIFF through the native Gateway and Session file Sidebar. It adds no model Tool or execution engine.
-
-Small GeoPackages with a declared CRS also support read-only pan, zoom, layer visibility, feature attributes and comparison with one workspace GeoPackage in the same CRS.
+Attach a feature, a raster view with optional comparison, or a local 3D surface pick to the conversation. The Host rechecks file hashes and workspace revisions on send. The sandbox reports coordinates in metres to three decimal places. Remove expired selections and attach them again.
 
 ## Table of Contents
 
