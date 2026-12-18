@@ -6,14 +6,14 @@
   en: 3ad385a7202aa1e8
   zh: d9b7bce2ba660054
 /master-gis-harness/1-project-overview-and-goals:
-  en: fbc8d2f0d22e1d6d
-  zh: 8171e8b25cd1db5e
+  en: 48363fc2cc3e6b28
+  zh: cf50f81eb4f8d1fa
 /master-gis-harness/2-overall-architecture-and-core-design:
   en: 69e713037f907f15
   zh: 0c1de0a40d2a2e71
 /master-gis-harness/2-overall-architecture-and-core-design/2-1-five-layer-architecture:
-  en: 10b2661cd755cea2
-  zh: cf70440b9f979856
+  en: 20382c5aa4bc3eb2
+  zh: e252ef107df1369f
 /master-gis-harness/2-overall-architecture-and-core-design/2-2-layered-plugin-system:
   en: 205e7d038be86a14
   zh: 9c9c8b8ba921f0d8
@@ -21,14 +21,20 @@
   en: 90cb3ccaf807adb8
   zh: e353d3af060501a4
 /master-gis-harness/2-overall-architecture-and-core-design/2-3-skill-driven-agent-orchestration:
-  en: eb2eba97e9865347
-  zh: 36375e7130fc9840
+  en: 37f6b082f71b26aa
+  zh: 676e5fc35109fdb3
 /master-gis-harness/2-overall-architecture-and-core-design/2-4-compiling-task-profiles-and-packaging-by-domain:
   en: 119e9079794aad2a
   zh: 13f9ead1e1861037
 /master-gis-harness/2-overall-architecture-and-core-design/2-5-security-isolation-guardrails-and-verifiable-delivery:
-  en: a8d2c8db8ea5c8ff
-  zh: 795b5072ddd48df2
+  en: 9f08e40c85fd15a3
+  zh: f9339e5431054df1
+/master-gis-harness/2-overall-architecture-and-core-design/2-6-from-selection-to-delivery:
+  en: 5a3855df8e470f62
+  zh: 9c245eae9942b4ed
+/master-gis-harness/2-overall-architecture-and-core-design/2-7-batch-processing:
+  en: d7952032b379c3ef
+  zh: faf1df471e7fb099
 /master-gis-harness/3-task-profiles-and-quick-start:
   en: 2252b01c14df9226
   zh: cf1efdfa0f1fbf7c
@@ -39,8 +45,8 @@
   en: 2c295aa49c3480fb
   zh: 62b65d51d5a89001
 /master-gis-harness/3-task-profiles-and-quick-start/example-prompts:
-  en: 9fc447a65d41d638
-  zh: aeb69fe9993ab891
+  en: 67344de4408c7d73
+  zh: 97aeb162fb5f8507
 /master-gis-harness/4-live-workbench-showcase:
   en: 61f0fb781be5fdb8
   zh: 612bdff2f7bf1ce6
@@ -60,8 +66,14 @@
   en: 05aff99320a38e70
   zh: 351dad1d9a16b9af
 /master-gis-harness/5-engineering-verification-and-real-api-benchmarks:
-  en: e421d057d78269ce
-  zh: 9cd5a4a750e73c3b
+  en: 202d9b4f91e216bc
+  zh: 3e4d1059fd15f0e0
+/master-gis-harness/5-engineering-verification-and-real-api-benchmarks/v6-verification:
+  en: cd7a2a991072227e
+  zh: b9d283d88e61f93d
+/master-gis-harness/5-engineering-verification-and-real-api-benchmarks/earlier-benchmarks:
+  en: 3b9f906645394a7a
+  zh: 3118dc891919f206
 /master-gis-harness/6-repository-and-development:
   en: 910f3b72b0795f1e
   zh: 8d294f0855d73c3a

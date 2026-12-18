@@ -16,7 +16,7 @@ English | [中文](README.zh.md)
 
 Master GIS Harness is an open-source geospatial engineering workbench for AI agents, built on DeepSeek Harness (DSH) and Cordis. A task profile selects the tools and skills available in a session. The agent plans the work, GIS engines compute the results, and you can inspect the files and verify their origin offline.
 
-1. **Unify geospatial engines.** Typed local plugins and connectors let one workflow combine GDAL/OGR, PROJ, QGIS/PyQGIS, GRASS GIS, PDAL, GNU Gama, PySheds, NumPy/SciPy and WebGL2 with Google Earth Engine (GEE) and OGC Processes.
+1. **Combine GIS engines.** Local adapters connect GDAL/OGR, PROJ, QGIS, GRASS GIS, PDAL and PySheds. Desktop and cloud connectors require separate approval.
 2. **Automate multi-step analysis.** The model discovers operations, plans dependencies, calls different engines and uses structured errors to correct inputs. Adapters handle engine-specific commands so prompts can focus on the requested result.
 3. **Make execution safe, deterministic and verifiable.** Check coordinate reference systems (CRS), units and resource budgets before processing. Isolate execution with `bwrap` and `fs-sandbox`, then compare SHA-256 receipts and review outputs in the offline workbench.
 
@@ -42,6 +42,8 @@ flowchart TD
 | 3 · Plugins and adapters | A plugin defines inputs and outputs. Its adapter maps them to local engine arguments or an authorized remote request. |
 | 4 · Isolation and receipts | Policy checks constrain access and computation. Receipts connect a tool call to its output files. |
 | 5 · Workbench and distribution | Review and export results locally. Distribute reusable task profiles separately as offline packs. |
+
+GIS profiles limit DSH at four levels. Shared dependencies can still include development tools. Runtime mounts disable PTC and general shell dispatch. The model sees only the selected tools. In the Web file tree, you can group Shapefile companions, expand GeoPackage layers on demand or switch to the raw file list.
 
 ### 2.2 · Layered plugin system
 
@@ -73,6 +75,8 @@ Exposing all 108 plugins at once fills the model context with similar tool descr
 2. **Plan.** A skill orders the operations and checks. At `agent/pre-step`, the [context bridge](packages/preset/gis-context-bridge/) can inject a bounded summary of authorized datasets, including CRS and extent.
 3. **Execute and recover.** Typed schemas constrain arguments. Deterministic error codes distinguish a correctable request from a missing prerequisite. For example, reduce an invalid page size, but pause dependent calculations if the CRS is unknown.
 
+The `agent-loop` shares two retries between `MALFORMED_TOOL_ARGS_JSON` and `UNKNOWN_OR_INACTIVE_TOOL`. A `max-tokens` stop ends the turn. Start an explicit new user turn to regenerate the call. The original truncation stays on record and the agent never appends to partial JSON. Billing counts usage once per `requestId` across stream and message reports.
+
 <a id="packs"></a>
 
 ### 2.4 · Compiling task profiles and packaging by domain
@@ -93,10 +97,24 @@ Provision native engines separately using the Conda, Pixi or OCI specifications 
 
 ### 2.5 · Security isolation, guardrails and verifiable delivery
 
-- **Four execution channels.** The V5 sandbox used Bubblewrap (`bwrap`) to restrict Bash, Python and GIS backend processes. `fs-sandbox` constrained native filesystem access (Native FS). A standard launch does not enable the full benchmark setup.
+- **Local isolation.** On Linux, native `bwrap` restricts process writes. The default workspace policy still permits host reads. Use `DSH_FS_READ_ROOTS` to limit native file reads. Timeout or cancellation triggers backend process group cleanup.
 - **Fail-closed checks.** Operations that require a known CRS or unit stop if it cannot be established. Workers reject inputs that exceed the applicable file size, vertex or pixel budget.
 - **Offline 3D review.** The WebGL2 iframe uses `sandbox="allow-scripts"`. Its content security policy sets `connect-src 'none'` to block outbound connections from viewer scripts.
 - **Verify delivery.** Match the producing call ID, recompute the file’s SHA-256 digest and compare it with the receipt before accepting an export. A match establishes file identity. Scientific validity requires separate evidence.
+
+### 2.6 · From selection to delivery
+
+Select a feature in the right pane, attach it to the conversation and reopen the result in the pane. The server binds a single-use nonce to the caller, session, request, workspace version, file digest, selection and CRS. The 3D viewer checks the iframe window, load generation, session challenge and object authorization before accepting a pick.
+
+The optional visual probe sends an inline PNG only. A successful probe allows one separate map review after the `map.produce` receipt commits. A failed review leaves the receipt intact.
+
+The four business profiles load `project-session` by default. To reuse outputs from approved producers across sessions, renew access. Before delivering a mixed GPKG and PNG ZIP, the host rechecks grants, original events, revision, file identity and current SHA-256 digests.
+
+### 2.7 · Batch processing
+
+Freeze a verified session as `workflow.v1.json`. The Web Host runs a SQLite queue in WAL mode under one lease. Closing the browser leaves the queue running. An uncertain publication pauses work for manual reconciliation.
+
+The proxy enforces a hard spending limit including outstanding reservations. The exception supervisor sends the model only error codes, numbers and opaque IDs. Retries count toward the limit of one call per item and five per batch. Missing CRS sends the item directly to quarantine.
 
 <a id="choose-a-profile"></a>
 
@@ -161,6 +179,12 @@ To switch profiles, follow the [GIS restart procedure](scripts/gis-doctor/README
 
 **With `gis-terrain-hydro`** · “Inspect `dem.tif`. Ask me if the elevation unit is missing. Compute slope in degrees and report how many valid cells contributed to the histogram.”
 
+**With `gis-dev-authoring`** · “Create a TypeScript plugin that counts WGS84 points and returns their bounding box. Run the sample and show me the review files.”
+
+In a source checkout, `gis_author_trial` turns a short description into an ESM JavaScript starter, a TypeScript starter that compiles to `dist/index.js`, or a custom workbench manifest for read-only workspace inventory. Use a workspace outside the repository.
+
+The trial runs in a disposable `DSH_HOME` under `bwrap`. It checks private file access, repository writes, environment variables and outbound connections. Unloading leaves zero tool registrations. The review files remain for you to inspect. The production host never loads the generated code.
+
 <a id="live-showcase"></a>
 
 ## 4 · Live workbench showcase
@@ -210,6 +234,22 @@ PyQGIS rendered an A4 elevation map. The agent kept the rule report separate and
 ## 5 · Engineering verification and real-API benchmarks
 
 <a id="scorecard"></a>
+
+### V6 verification
+
+| Version | Live tasks | Verified scope |
+|---|---|---|
+| V6.1 | Vector, terrain and hydrology, remote sensing and 3D | Runs 1, 5, 7, 9 and 11 passed **4/5** on the first attempt and **5/5** after repeating Run 1. Full 18-run certification remains separate. Local isolation passed **28/28** checks. |
+| V6.2 | Selection, inline map review, mixed ZIP and batch supervision | **4/4** passed on the final revision. |
+| V6.3 | Authoring, PDAL 2.9.3 point filtering and metric DSM, M3 PySheds 0.5 D8 flow direction and watershed, QGIS 3.44.12 `native:centroids` | Independent readback **4/4** and requested metrics **4/4** with `deepseek-flash`. The M3 trial needed one mount retry. |
+
+Two additional model claims were wrong. The digital surface model spans **370 × 530 m**. Of 3,319 cells flagged for possible truncation, 892 lie on the grid edge and 2,427 lie inside. An upstream cell can touch the grid or a NoData boundary.
+
+**GeoAI training remains BLOCKED.** The frozen `Image → YOLO` interface covers image input, spatial splitting before tiling, dataset assembly, training and optimization, then geospatial suppression of duplicate detections and reprojection. Five schemas and 33 negative tests cover the interface. The host detected an RTX 4060 and `cuInit(0)` succeeded. Training still requires an authorized public detection dataset, an approved GPU worker and full D14 registry synchronization. No CPU run counts as GPU evidence.
+
+**Deferred in V6** · Custom plugin RPC, an installation marketplace, six new virtual environments, `gama-local`, PostGIS Server, STAC and OSM search, MCP writes, unapproved cloud connectors and GeoAI training.
+
+### Earlier benchmarks
 
 V5 used public data and `deepseek-flash` on 17 December 2026. Wave 2 compares the same nine tasks before and after fixes. V5.1 reports capture quality separately from the Oracle, which checks required steps as well as results.
 
