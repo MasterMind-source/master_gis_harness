@@ -15,6 +15,7 @@
     "@deepseek-ai/dsh-sandbox-policy": "workspace:*"
   },
   "dependencies": {
+    "@deepseek-ai/dsh-gis-plugin-catalog": "workspace:*",
     "@deepseek-ai/dsh-subprocess-local": "workspace:*",
     "@deepseek-ai/schemastery": "workspace:~"
   },
@@ -26,5 +27,24 @@
   },
   "files": ["lib/index.js", "lib/index.d.ts", "lib/*.py", "cordis.patch.yml", "README.md", "README.zh.md"],
   "dsh": { "bundle": { "patch": "cordis.patch.yml" } },
-  "engines": { "dsh": "0.2.2-rc.1" }
+  "engines": { "dsh": "0.2.2-rc.1" },
+  "dshGis": {
+    "id": "gis-hydro-watershed",
+    "kind": "tool",
+    "domain": "hydro",
+    "capabilities": [
+      {
+        "tool": "hydro.watershed",
+        "profile": "basin",
+        "version": "1.1.0",
+        "artifactKind": "manifest"
+      }
+    ],
+    "receiptVersion": 2,
+    "artifactKinds": [
+      "manifest"
+    ],
+    "runtimeLayer": "local",
+    "permissions": {}
+  }
 }

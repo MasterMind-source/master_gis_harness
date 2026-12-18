@@ -29,6 +29,8 @@ Call `ctx.gisAgentContext.select(session, request, authorize, signal)` with the 
 
 The native filesystem resolves each file within the Session's workspace and compares its current revision to the supplied revision. Snapshot fields distinguish checked facts, user statements, unknown values, contradictory checks and stale files. Denied references appear only as a count. The service reads file metadata and projects the supplied observations as literal data. It ranks explicit selections first, followed by direct dependencies, project results and related metadata. Facet overlap and stable reference IDs break ties.
 
+Checked observations can include geometry type, CRS, bands and extent.
+
 Required-field gaps count unresolved values across authorized references, including references dropped by the budget. The service keeps each retained reference, its source attribution and its supplied limitations together. If the complete JSON exceeds the byte budget, it removes the lowest-ranked references. A budget too small for the envelope and gaps rejects with `GIS_CONTEXT_INPUT`. Invalid request bounds also reject with that code. An unavailable Session or workspace rejects with `GIS_CONTEXT_SCOPE`. Cancellation, timeout and provider errors reject the whole request. Discard the result if the grant or source changes after selection and call `select` again before using it for another operation.
 
 ## Dev Note

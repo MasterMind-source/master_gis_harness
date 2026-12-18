@@ -59,5 +59,19 @@
     "type": "git",
     "url": "git+https://github.com/deepseek-ai/deepseek-harness.git",
     "directory": "packages/gis/map-assets"
+  },
+  "dshGis": {
+    "id": "gis-map-assets",
+    "kind": "tool",
+    "domain": "map",
+    "capabilities": [
+      {
+        "tool": "map.assets.import_maki"
+      }
+    ],
+    "receiptVersion": 0,
+    "artifactKinds": [],
+    "runtimeLayer": "local",
+    "permissions": {}
   }
 }

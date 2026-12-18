@@ -56,7 +56,11 @@ The service reports `ready`, `partial`, `blocked` or `unknown`, with member JSON
 
 ## Business Profile compiler
 
-Edit [profiles.json](profiles.json) to change the four business Profile declarations. Run `node packages/gis/bundle-manifest/compile.mjs --write` to update the bundle descriptors and Cordis patches. Run the same command without arguments to check the generated files and dependencies. The pack builder consumes the compiler’s `--pack-profiles` output.
+[Pack declarations](packs/) partition the local catalog. The foundation accompanies every selection. Seven core and three extension packs own the remaining plugins. The flagship and six scenarios reference packs. The developer extension requires both direct selection and `--authorize-geoai-dev`. The flagship rejects that combination. The reserved lab ID has no implementation or execution grant.
+
+Run `node packages/gis/bundle-manifest/compile.mjs --compose gis-pack-vector-data gis-pack-remote-sensing` to inspect the sorted tiers and revision. Replace `--compose` with `--patch` to generate a local `gis-core` overlay for `dsh --profile gis-core --patch <file>`. Keep the overlay private. It references built files in this checkout. Set `GIS_PACK_CONFIG` to a trusted JSON file mapping selected plugin IDs to their complete deployment settings. Plugins without approved settings remain disabled. Selection alone grants no file access.
+
+[profiles.json](profiles.json) projects the five legacy profiles. The compiler checks their files and dependencies by default. `--write` regenerates descriptors and patches. `--pack-profiles` emits the four legacy distribution targets. See [offline verification](../../../scripts/gis-pack/README.md).
 
 ## Interaction details
 

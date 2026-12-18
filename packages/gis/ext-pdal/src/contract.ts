@@ -5,7 +5,7 @@ export const toolName = 'gis_ext_pdal.run'
 export const recipeId = 'las_xyz_stats_v1'
 export const axes = ['X', 'Y', 'Z'] as const
 export const pipeline = { pipeline: [
-  { type: 'readers.las', filename: '/job/source.las', nosrs: true, threads: 1 },
+  { type: 'readers.las', filename: '/input/source.las', nosrs: true, threads: 1 },
   { type: 'filters.stats', dimensions: 'X,Y,Z' },
   { type: 'writers.null' },
 ] }
@@ -53,7 +53,7 @@ const messages = {
   INPUT_CHANGED: 'Check the source against the registered SHA-256.',
   FORMAT_UNSUPPORTED: 'Use uncompressed LAS 1.2 point format 0 or 1 with the approved record layout.',
   CRS_REQUIRED: 'Use the approved metre-based EPSG:26918 GeoTIFF key profile.',
-  BACKEND_UNAVAILABLE: 'Install and register the approved PDAL and Linux isolation tools.',
+  BACKEND_UNAVAILABLE: 'Install and register the approved PDAL and sandbox runtime.',
   BUDGET_EXCEEDED: 'Reduce the LAS size or point count to the deployed limits.',
   PROCESS_FAILED: 'The isolated PDAL recipe failed.',
   OUTPUT_QC_FAILED: 'PDAL statistics did not pass complete LAS readback.',

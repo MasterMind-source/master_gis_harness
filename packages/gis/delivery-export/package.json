@@ -60,5 +60,19 @@
       "patch": "cordis.patch.yml"
     }
   },
-  "license": "MIT"
+  "license": "MIT",
+  "dshGis": {
+    "id": "gis-delivery-export",
+    "kind": "tool",
+    "domain": "delivery",
+    "capabilities": [
+      {
+        "tool": "gis.delivery.export"
+      }
+    ],
+    "receiptVersion": 0,
+    "artifactKinds": [],
+    "runtimeLayer": "local",
+    "permissions": {}
+  }
 }

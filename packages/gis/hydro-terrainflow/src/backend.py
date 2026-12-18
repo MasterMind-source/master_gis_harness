@@ -200,10 +200,22 @@ def write_tiff(path, pixels, transform, srs, valid, nodata, dtype):
                 and data.GetGeoTransform() == transform and actual_srs is not None and actual_srs.IsSame(srs),
                 'QC', 'An output grid or CRS changed')
         band = data.GetRasterBand(1)
+        readback = band.ReadAsArray()
         require(band.DataType == dtype and np.array_equal(band.GetNoDataValue(), nodata, equal_nan=True)
-                and np.array_equal(band.ReadAsArray(), pixels, equal_nan=True)
+                and np.array_equal(readback, pixels, equal_nan=True)
                 and np.array_equal(band.GetMaskBand().ReadAsArray() != 0, valid),
                 'QC', 'Output values or mask changed during GeoTIFF readback')
+        return readback
+
+
+def boundary_counts(flags):
+    """Partition flagged cells by grid position, excluding NoData even when its flag bits are set."""
+    import numpy as np
+
+    affected = (flags != 255) & ((flags & 2) != 0)
+    total = int(np.count_nonzero(affected))
+    interior = int(np.count_nonzero(affected[1:-1, 1:-1]))
+    return {'potentiallyTruncatedCells': total, 'edgeCells': total - interior, 'interiorCells': interior}
 
 
 def file_entry(path, exposed_path, media_type, remaining):
@@ -246,7 +258,10 @@ def execute(job, temp, versions):
         remaining = limits['maxOutputBytes']
         for role, name, values, nodata, dtype in specs:
             path = temp / name
-            write_tiff(path, values, transform, srs, valid, nodata, dtype)
+            readback = write_tiff(path, values, transform, srs, valid, nodata, dtype)
+            if role == 'boundaryFlags':
+                qc.update(boundary_counts(readback))
+            del readback
             artifacts[role] = file_entry(path, f'{output}/{name}', 'image/tiff', remaining)
             remaining -= artifacts[role]['sizeBytes']
         manifest = {

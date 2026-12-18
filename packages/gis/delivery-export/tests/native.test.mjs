@@ -205,6 +205,7 @@ test('packed tool, native Session, streaming, hard limits, lifecycle and rollbac
   await refuse('missing', { ...base, callId: 'missing' }, /PRODUCER/)
   for (const [label, change] of Object.entries({
     tool: { tool: 'unknown' },
+    unregistered: { tool: 'dataset.attributes.clean.forged' },
     version: { pluginVersion: 'alien' },
     schema: { schemaVersion: 2 },
     unverified: { pluginVersion: undefined },

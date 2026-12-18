@@ -47,5 +47,19 @@
   },
   "engines": {
     "dsh": "0.2.2-rc.1"
+  },
+  "dshGis": {
+    "id": "gis-terrain-visibility",
+    "kind": "tool",
+    "domain": "terrain",
+    "capabilities": [
+      {
+        "tool": "terrain.visibility"
+      }
+    ],
+    "receiptVersion": 0,
+    "artifactKinds": [],
+    "runtimeLayer": "local",
+    "permissions": {}
   }
 }

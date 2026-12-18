@@ -1,0 +1,12 @@
+{
+  "id": "gis-pack-vector-data",
+  "kind": "core",
+  "plugins": [
+    "gis-vector-geometry",
+    "gis-vector-overlay",
+    "gis-vector-spatial-join",
+    "gis-vector-topology",
+    "gis-spatial-db",
+    "gis-ext-postgis"
+  ]
+}

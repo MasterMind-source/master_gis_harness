@@ -1,0 +1,8 @@
+{
+  "id": "gis-pack-scenario-aerial-reconstruction",
+  "kind": "scenario",
+  "packs": [
+    "gis-pack-photogrammetry",
+    "gis-pack-3d-pointcloud"
+  ]
+}

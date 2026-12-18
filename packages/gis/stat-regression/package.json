@@ -62,5 +62,25 @@
     "type": "git",
     "url": "git+https://github.com/deepseek-ai/deepseek-harness.git",
     "directory": "packages/gis/stat-regression"
+  },
+  "dshGis": {
+    "id": "gis-stat-regression",
+    "kind": "tool",
+    "domain": "stat",
+    "capabilities": [
+      {
+        "tool": "spatial.regression.fit"
+      },
+      {
+        "tool": "spatial.regression.prepare_from_samples"
+      },
+      {
+        "tool": "spatial.regression.validate"
+      }
+    ],
+    "receiptVersion": 0,
+    "artifactKinds": [],
+    "runtimeLayer": "local",
+    "permissions": {}
   }
 }

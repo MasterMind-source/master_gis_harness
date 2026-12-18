@@ -2,7 +2,6 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-sandbox-policy'
 import type {} from '@deepseek-ai/dsh-session'
-import type {} from '@deepseek-ai/dsh-subprocess'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import z from '@deepseek-ai/schemastery'
 import { output, parameters, toolName } from './contract.ts'
@@ -37,7 +36,7 @@ export interface Config {
 }
 
 export const name = 'gis-ext-pdal'
-export const inject = ['sessions', 'tools', 'subprocess', 'sandboxPolicy']
+export const inject = ['sessions', 'tools', 'sandboxPolicy']
 export const Config: z<Config> = z.object({
   workspaceRoot: z.string().required(),
   binarySha256: z.string().required(),
@@ -52,7 +51,7 @@ export const Config: z<Config> = z.object({
   timeoutMs: z.number().step(1).min(1).max(30_000).default(30_000),
 })
 
-/** @param ctx - native Session, tool, subprocess and authorization services.
+/** @param ctx - native Session, tool and authorization services.
  * @param config - operator-approved datasets and installed binary identities. */
 export async function apply(ctx: Context, config: Config): Promise<void> {
   const runner = new PdalRunner(ctx, config)

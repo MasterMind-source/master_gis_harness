@@ -59,5 +59,19 @@
     "type": "git",
     "url": "git+https://github.com/deepseek-ai/deepseek-harness.git",
     "directory": "packages/gis/rs-detection"
+  },
+  "dshGis": {
+    "id": "gis-rs-detection",
+    "kind": "tool",
+    "domain": "remote-sensing",
+    "capabilities": [
+      {
+        "tool": "raster.detect_template"
+      }
+    ],
+    "receiptVersion": 0,
+    "artifactKinds": [],
+    "runtimeLayer": "local",
+    "permissions": {}
   }
 }

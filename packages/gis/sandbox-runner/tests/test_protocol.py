@@ -1,0 +1,201 @@
+"""Pinned admission and fixed OCI invocation, independent of installed images."""
+from contextlib import ExitStack, closing
+import fcntl
+import os
+from pathlib import Path
+import socket
+import sqlite3
+import stat
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'host'))
+from files import Refusal, Snapshot, regular
+from runner import command
+
+
+class Protocol(unittest.TestCase):
+    def setUp(self):
+        self.stack = ExitStack()
+        self.addCleanup(self.stack.close)
+        self.root = Path(self.stack.enter_context(tempfile.TemporaryDirectory(prefix='gis-snapshot-')))
+        self.target = self.root / 'private'
+        self.target.mkdir()
+        self.source = self.root / 'source'
+
+    def freeze(self, *names, check=lambda: None, quota=2**24):
+        specs = [dict(path=name, name=Path(name).name, maxBytes=quota) for name in names]
+        return Snapshot(self.stack, self.root, self.target, specs, quota, 1, check)
+
+    def test_change_during_stream(self):
+        self.source.write_bytes(b'a' * 2**21)
+        def swap():
+            if (self.target / 'source').exists() and not (self.root / 'old').exists():
+                self.source.rename(self.root / 'old')
+                self.source.write_bytes(b'b' * 2**21)
+        with self.assertRaisesRegex(Refusal, 'INPUT_CHANGED'):
+            self.freeze('source', check=swap)
+        self.assertEqual((self.target / 'source').read_bytes(), b'a' * 2**21)
+
+    def test_in_place_mutation_with_restored_mtime(self):
+        self.source.write_bytes(b'abc')
+        before = self.source.stat()
+        snap = self.freeze('source')
+        self.source.write_bytes(b'def')
+        os.utime(self.source, ns=(before.st_atime_ns, before.st_mtime_ns))
+        self.assertEqual((self.target / 'source').read_bytes(), b'abc')
+        with self.assertRaisesRegex(Refusal, 'INPUT_CHANGED'):
+            snap.verify()
+
+    def test_parent_and_leaf_symlinks_and_non_regular_files(self):
+        self.source.write_bytes(b'ok')
+        (self.root / 'link').symlink_to(self.source)
+        (self.root / 'dir').symlink_to(self.root)
+        os.mkfifo(self.root / 'fifo')
+        os.link(self.source, self.root / 'alias')
+        sock = self.stack.enter_context(socket.socket(socket.AF_UNIX))
+        sock.bind(str(self.root / 'socket'))
+        for name in ('link', 'dir/source', 'fifo', 'socket', 'alias', '../source', '/dev/null', 'C:source'):
+            with self.subTest(name=name), self.assertRaises((Refusal, OSError)):
+                self.freeze(name)
+        with self.assertRaises(Refusal):
+            regular(Path('/dev/null').stat())
+
+    def test_windows_reparse_bit(self):
+        class Reparse:
+            st_mode = stat.S_IFREG
+            st_ino = st_nlink = 1
+            st_file_attributes = stat.FILE_ATTRIBUTE_REPARSE_POINT
+        with self.assertRaises(Refusal):
+            regular(Reparse())
+
+    def test_advisory_exclusive_lock(self):
+        with self.source.open('wb') as writer:
+            writer.write(b'locked')
+            writer.flush()
+            fcntl.flock(writer, fcntl.LOCK_EX)
+            with self.assertRaisesRegex(Refusal, 'INPUT_BUSY'):
+                self.freeze('source')
+
+    def test_posix_record_lock_from_another_process(self):
+        self.source.write_bytes(b'locked')
+        code = "import fcntl,sys; f=open(sys.argv[1],'r+'); fcntl.lockf(f,fcntl.LOCK_EX); print('ready',flush=True); input()"
+        with subprocess.Popen([sys.executable, '-I', '-B', '-c', code, self.source],
+                              stdin=subprocess.PIPE, stdout=subprocess.PIPE) as writer:
+            try:
+                self.assertEqual(writer.stdout.readline(), b'ready\n')
+                with self.assertRaisesRegex(Refusal, 'INPUT_BUSY'):
+                    self.freeze('source')
+            finally:
+                writer.communicate(b'\n', timeout=3)
+
+    def database(self):
+        db = self.stack.enter_context(closing(sqlite3.connect(self.root / 'source.gpkg')))
+        db.execute('CREATE TABLE items(x)')
+        db.commit()
+        return db
+
+    def test_sqlite_exclusive_lock_fails_closed(self):
+        db = self.database()
+        db.execute('BEGIN EXCLUSIVE')
+        with self.assertRaisesRegex(Refusal, 'INPUT_BUSY'):
+            self.freeze('source.gpkg')
+        self.assertFalse((self.target / 'source.gpkg').exists())
+
+    def test_online_backup_sees_only_committed_wal_frames(self):
+        db = self.database()
+        db.execute('PRAGMA journal_mode=WAL')
+        db.execute('INSERT INTO items VALUES(1)')
+        db.commit()
+        db.execute('INSERT INTO items VALUES(2)')
+        snap = self.freeze('source.gpkg')
+        self.assertEqual([p.name for p in self.target.iterdir()], ['source.gpkg'])
+        with closing(sqlite3.connect(self.target / 'source.gpkg')) as result:
+            self.assertEqual(result.execute('SELECT x FROM items').fetchall(), [(1,)])
+        db.commit()
+        with self.assertRaisesRegex(Refusal, 'INPUT_CHANGED'):
+            snap.verify()
+
+    def test_checkpointed_wal_database_creates_no_source_sidecars(self):
+        db = self.database()
+        db.execute('PRAGMA journal_mode=WAL')
+        db.close()
+        self.freeze('source.gpkg')
+        self.assertFalse(list(self.root.glob('source.gpkg-*')))
+
+    def test_incomplete_wal_is_rejected_without_changing_it(self):
+        self.database()
+        wal = self.root / 'source.gpkg-wal'
+        wal.write_bytes(b'busy')
+        with self.assertRaisesRegex(Refusal, 'INPUT_BUSY'):
+            self.freeze('source.gpkg')
+        self.assertEqual(wal.read_bytes(), b'busy')
+
+    def test_invalid_geopackage_never_falls_back_to_raw_copy(self):
+        (self.root / 'invalid.gpkg').write_text('invalid')
+        with self.assertRaisesRegex(Refusal, 'INVALID_DATABASE'):
+            self.freeze('invalid.gpkg')
+        self.assertFalse((self.target / 'invalid.gpkg').exists())
+
+    def test_shapefile_is_admitted_as_a_group(self):
+        for suffix in ['shp', 'dbf', 'SHX', 'prj', 'cpg', 'shp.xml']:
+            (self.root / ('map.' + suffix)).write_text(suffix)
+        snap = self.freeze('map.shp')
+        self.assertEqual(set(snap.entries), {'map.shp', 'map.dbf', 'map.shx', 'map.prj', 'map.cpg', 'map.shp.xml'})
+        (self.root / 'map.qix').write_text('index')
+        with self.assertRaisesRegex(Refusal, 'INPUT_CHANGED'):
+            snap.verify()
+
+    def test_missing_or_linked_sidecar(self):
+        (self.root / 'a.shp').write_text('test')
+        (self.root / 'a.dbf').write_text('test')
+        with self.assertRaisesRegex(Refusal, 'MISSING_SIDECAR'):
+            self.freeze('a.shp')
+        (self.root / 'a.shx').symlink_to(self.root / 'a.dbf')
+        with self.assertRaises(Refusal):
+            self.freeze('a.shp')
+
+    def test_aggregate_quota_and_disk_reserve(self):
+        self.source.write_bytes(b'abc')
+        (self.root / 'b').write_bytes(b'123')
+        with self.assertRaisesRegex(Refusal, 'BUDGET_EXCEEDED'):
+            self.freeze('source', 'b', quota=5)
+        with patch('files.shutil.disk_usage') as usage:
+            usage.return_value.free = 3
+            with self.assertRaisesRegex(Refusal, 'DISK_FULL'):
+                self.freeze('source')
+        self.assertFalse(list(self.target.iterdir()))
+
+    def test_digest_reuse_is_private_and_large_only(self):
+        for name in ('a', 'b', 'c', 'd'):
+            (self.root / name).write_text('same' if name in 'ab' else 'one')
+        with patch('files.LARGE', 4):
+            self.freeze('a', 'b', 'c', 'd')
+        self.assertTrue((self.target / 'a').samefile(self.target / 'b'))
+        self.assertFalse((self.target / 'c').samefile(self.target / 'd'))
+        for name in ('a', 'b', 'c', 'd'):
+            self.assertFalse((self.target / name).samefile(self.root / name))
+
+    def test_both_oci_argv_profiles_are_closed(self):
+        for engine in ('docker', 'podman'):
+            spec = dict(mode='L1_OCI', engine=engine, python='/usr/bin/python3', memoryBytes=2**30, image='gis-oci-cpu')
+            args = command(spec, self.target, 'job', False, [], 'digest')
+            self.assertTrue({'--network=none', '--read-only', '--cap-drop=ALL', '--security-opt=no-new-privileges',
+                             '--pids-limit=128', '--memory=1073741824', '--memory-swap=1073741824',
+                             '--pull=never', '--entrypoint=/usr/bin/python3'} <= set(args))
+            binds = [arg for arg in args if arg.startswith(('--mount=', '--volume='))]
+            self.assertEqual(len(binds), 3)
+            self.assertEqual(len([b for b in binds if b.endswith((',readonly', ':ro,Z'))]), 2)
+            self.assertFalse(any(flag in ' '.join(args) for flag in ('--privileged', 'docker.sock', 'bwrap')))
+            for invalid in [dict(image='--privileged'), dict(python='/usr/bin/bwrap'), dict(engine='bwrap'), dict(memoryBytes='1 --privileged')]:
+                with self.assertRaises(Refusal):
+                    command(spec | invalid, self.target, 'job', False, [], 'digest')
+            with self.assertRaises(Refusal):
+                command(spec, Path('/var/run/docker.sock'), 'job', False, [], 'digest')
+
+
+if __name__ == '__main__':
+    unittest.main()

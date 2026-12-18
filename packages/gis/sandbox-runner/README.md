@@ -1,0 +1,58 @@
+---
+description: "Run isolated GIS computations and publish verified files without overwriting an existing destination."
+kind: package-library
+---
+
+# @deepseek-ai/dsh-gis-sandbox-runner
+
+English | [中文](README.zh.md)
+
+## Summary
+
+GIS adapters use `withSandbox` to compute from private snapshots. The host verifies source identity, artifact hashes and adapter readback before publication. An existing destination remains intact.
+
+## Table of Contents
+
+- [Usage](#usage)
+- [Data integrity](#data-integrity)
+- [Dev Note](#dev-note)
+- [Model Experience](#model-experience)
+- [Known Limitations and Deferred Work](#known-limitations-and-deferred-work)
+
+## Usage
+
+`withSandbox(spec, signal, inspect)` holds a transaction for one trusted GIS adapter. The adapter authorizes a canonical workspace, supplies the packaged Python worker, relative source names, byte budgets, a combined cancellation and deadline signal, and the complete expected output set. A missing destination permits probes and in-memory results only. The host needs Python 3.13+ with SQLite. Set `GIS_HOST_PYTHON` to override the system interpreter.
+
+`GIS_SANDBOX_MODE` selects `L1_BWRAP` on Linux by default and `L1_OCI` elsewhere. OCI uses `GIS_OCI_ENGINE=docker` or `podman` and a locally provisioned `gis-oci-cpu` image for the five adapters. The host helper invokes a fixed network-isolated command, verifies exit and removes the named container before returning worker output. It forwards no model credentials or host workspace.
+
+Read frozen inputs through `job.input`, add generated data with `job.prepare`, then call `job.run(request)`. Workers receive JSON on stdin and see read-only `/app` and `/input`, private `/tmp` and empty `/output`. A later run sees the original output read-only for independent checks. Verify the response and use `job.artifact` for host-generated reports. Returning from the callback authorizes the final checks and exclusive same-volume rename. Throw to veto publication.
+
+## Data integrity
+
+The helper pins directory components, rejects links and special files, checks source identity and timestamps, streams SHA-256 and binds Shapefile sidecars. A GeoPackage always goes through SQLite online backup. `sourceSha256` identifies the original file and `sha256` identifies the consumed snapshot, which includes committed WAL data. Only private copies of at least 16 MiB can share storage by digest within the transaction. The consumer verifies the frozen manifest and hashes before invoking the worker.
+
+Cancellation, deadlines, worker failure, OCI OOM and rejected QC discard staging before the commit decision. Once the exclusive rename begins the caller waits for settlement. On `CLEANUP_FAILED`, `PUBLICATION_UNKNOWN` or `OUTCOME_UNKNOWN`, inspect the destination, staging ownership and container state before retrying.
+
+## Dev Note
+
+The [pilot tests](tests/pilots.test.mjs) use the same approved QGIS and PDAL binaries in both modes. Keep their hashes and the spectral runtime versions aligned with the deployed image.
+
+## Model Experience
+
+### Adapter execution
+
+#### What the model sees
+
+The model sees the adapter’s tool and receipt. For example, the coordinate adapter reports the verified output of `vector.reproject` after `withSandbox` publishes the GeoPackage.
+
+#### Token effect
+
+The runner adds no prompt or tool declaration.
+
+#### KV Cache effect
+
+The runner adds no model input.
+
+## Known Limitations and Deferred Work
+
+- Use a trusted host, local container engine and private workspace supporting reliable inode metadata and atomic no-replace rename. Protect the helper and its staging directories from same-user tampering. Either surviving host process can clean up after loss of its peer. A machine-wide outage requires inspection of abandoned task directories and containers before restart. Windows and macOS need separate platform verification.

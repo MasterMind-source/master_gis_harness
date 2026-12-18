@@ -22,7 +22,9 @@ GIS workbench context and capability discovery composition.
 
 For authorized Sessions, the pre-step hook adds verified RPC selection snapshots as data in a logged context message. User text and attachment names cannot supply these snapshots.
 
-The workbench registers fixed GIS rules in a system prompt section. The pre-step hook selects bounded facts for the authorized Session, then adds a user-role message when the facts change or disappear from the current history. Deployments can supply a trusted, Session-scoped candidate and authorization source for revision-bound CRS and extent observations. When no observations are available, these fields are unknown. Revocation replaces earlier bridge messages in the model-facing surface and retains their original committed events in the Session log.
+Before the first model request, the bridge logs a workspace manifest with the active profile, packs, tool tiers, invocable skills and authorized files. The default source checks the workspace root and direct files in `assets/` and `inputs/`. The preview service supplies available first-layer geometry, CRS, raster band count and bounds. Missing fields are unknown. Deployments can supply Session-specific candidates, observations and grants.
+
+The revision covers file versions, visible metadata, enabled packs, admitted schemas and skills. Changes replace earlier bridge messages on the model surface. The log retains the original events. Access failures produce a refusal without paths. When packs declare thematic tools, `gis_set_active_tools` takes the complete desired list of deferred names. Pass an empty list to revoke them.
 
 Set `GIS_DOCTOR_SNAPSHOT` to the absolute path of an atomically published `gis-doctor --json` report for the profile. The bridge uses its modification time and the configured TTL, which defaults to 60 seconds. Discovery exposes no expired readiness value. MCP tools require a profile allowlist and a live registration. Skill visibility follows the workbench model allowlist and native skill invocation policy.
 
@@ -38,15 +40,15 @@ None.
 
 #### What the model sees
 
-`@deepseek-ai/dsh-gis-context-bridge` supplies host functionality. Its caller controls what reaches the model.
+The logged `GIS workspace context` message lists current resources and capabilities.
 
 #### Token effect
 
-Only material included by the caller contributes tokens.
+The manifest covers up to eight of 24 candidate files within 4,096 UTF-8 bytes.
 
 #### KV Cache effect
 
-Cache reuse depends on the caller’s request prefix.
+Unchanged visible revisions add no message. Revocation starts a fresh tool series.
 
 ## Known Limitations and Deferred Work
 

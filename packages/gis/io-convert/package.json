@@ -39,5 +39,19 @@
     "README.md",
     "README.zh.md",
     "README.i18n.yaml"
-  ]
+  ],
+  "dshGis": {
+    "id": "gis-io-convert",
+    "kind": "tool",
+    "domain": "io",
+    "capabilities": [
+      {
+        "tool": "gis_io_convert.batch"
+      }
+    ],
+    "receiptVersion": 0,
+    "artifactKinds": [],
+    "runtimeLayer": "local",
+    "permissions": {}
+  }
 }

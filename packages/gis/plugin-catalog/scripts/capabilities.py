@@ -1,0 +1,60 @@
+"""Validate GIS manifest grants against static tool owners before generating Host policy."""
+
+PROFILES = {
+    'native': {'gpkg', None}, 'schema': {'gpkg', None}, 'versioned': {'gpkg', 'json'},
+    'topology': {None}, 'algebra': {'tiff'}, 'style': {'json'}, 'map': {'png'}, 'layout': {'png'},
+    'extent': {'tiff'}, 'flow': {'manifest'}, 'basin': {'manifest'},
+}
+V2 = {'extent', 'flow', 'basin'}
+
+
+def audit(package, tools, rows):
+    data = package.get('dshGis')
+    owner = package['name'].removeprefix('@deepseek-ai/dsh-')
+    if not isinstance(data, dict) or set(data) != {
+        'id', 'kind', 'domain', 'capabilities', 'receiptVersion', 'artifactKinds', 'runtimeLayer', 'permissions'
+    } or data['id'] != owner or data['kind'] not in ('library', 'provider', 'service', 'tool') or not (
+        isinstance(data['domain'], str) and data['domain'].strip()
+    ) or data['runtimeLayer'] not in ('remote', 'external', 'local', 'host'):
+        raise ValueError(f'invalid GIS declaration: {owner}')
+    caps, permissions = data['capabilities'], data['permissions']
+    if not isinstance(caps, list) or [c['tool'] for c in caps] != tools or not isinstance(permissions, dict):
+        raise ValueError(f'static tools disagree with manifest: {owner}')
+    for grant, names in permissions.items():
+        if grant not in ('readOnly', 'batchRead', 'preview', 'delivery') or not isinstance(names, list) or (
+            sorted(set(names)) != names or not set(names) <= set(tools)
+        ):
+            raise ValueError(f'invalid grant: {owner}/{grant}')
+    kinds, versions = set(), set()
+    for cap in caps:
+        tool = cap['tool']
+        if tool in rows or set(cap) - {'tool', 'profile', 'version', 'artifactKind', 'batch'}:
+            raise ValueError(f'duplicate or invalid tool: {tool}')
+        profile, kind = cap.get('profile'), cap.get('artifactKind')
+        grants = sorted(name for name, names in permissions.items() if tool in names)
+        if 'batchRead' in grants and 'readOnly' not in grants:
+            raise ValueError(f'batch read requires read-only operation: {tool}')
+        if 'batch' in cap:
+            batch = cap['batch']
+            if 'batchRead' not in grants or set(batch) != {'limitCode', 'exceeded', 'requiredFields', 'missing'} or (
+                not all(isinstance(batch[k], str) and batch[k] for k in ('limitCode', 'exceeded', 'missing'))
+                or not isinstance(batch['requiredFields'], list) or not batch['requiredFields']
+                or not all(isinstance(key, str) and key for key in batch['requiredFields'])
+            ):
+                raise ValueError(f'invalid batch policy: {tool}')
+        if profile is not None:
+            if kind not in PROFILES.get(profile, set()) or cap.get('version') != package['version']:
+                raise ValueError(f'unreviewed receipt format or version: {tool}')
+            versions.add(2 if profile in V2 else 1)
+        elif set(cap) & {'profile', 'artifactKind', 'version'}:
+            raise ValueError(f'missing receipt profile: {tool}')
+        if ('delivery' in grants and kind not in ('png', 'gpkg')) or ('preview' in grants and not kind):
+            raise ValueError(f'unsupported artifact grant: {tool}')
+        if kind:
+            kinds.add(kind)
+        rows[tool] = dict(id=owner, receiptVersion=data['receiptVersion'] if profile else 0,
+                          permissions=grants, **{k: v for k, v in cap.items() if k != 'tool'})
+    if sorted(kinds) != data['artifactKinds'] or type(data['receiptVersion']) is not int or (
+        versions or {0}
+    ) != {data['receiptVersion']}:
+        raise ValueError(f'inconsistent GIS receipt metadata: {owner}')

@@ -60,5 +60,19 @@
     "type": "git",
     "url": "git+https://github.com/deepseek-ai/deepseek-harness.git",
     "directory": "packages/gis/ext-rtklib"
+  },
+  "dshGis": {
+    "id": "gis-ext-rtklib",
+    "kind": "provider",
+    "domain": "ext",
+    "capabilities": [
+      {
+        "tool": "ext.rtklib.submit"
+      }
+    ],
+    "receiptVersion": 0,
+    "artifactKinds": [],
+    "runtimeLayer": "external",
+    "permissions": {}
   }
 }

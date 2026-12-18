@@ -174,6 +174,10 @@ await test('real DSH GIS profiles', async t => {
         assert.ok(first.tools.some(tool => tool.name === discoveryToolName))
         assert.ok(a.admittedTools.length)
         assert.ok(a.candidateSkills.includes(skillName))
+        const initial = JSON.parse(bridges(adapter.requests[0])[0].content[0].text.split('\n')[1])
+        assert.deepEqual(initial.skills, [skillName])
+        assert.ok(initial.tools.includes(discoveryToolName))
+        assert.match(initial.revision, /^[0-9a-f]{64}$/u)
         assert.ok(a.candidateCapabilities.length)
         assert.ok(a.admittedTools.every(name => !a.candidateCapabilities.flatMap(card => card.tools).includes(name)))
         assert.doesNotMatch(JSON.stringify(a), /"parameters":/u)
@@ -257,4 +261,184 @@ await test('real DSH GIS profiles', async t => {
     }
   }
   if (process.env.GIS_M2_EVIDENCE) await writeFile(process.env.GIS_M2_EVIDENCE, JSON.stringify(evidence, null, 2) + '\n')
+})
+
+test('launcher injects authorized metadata and stages thematic tools across real native requests', async t => {
+  const { execFileSync } = await import('node:child_process')
+  const { symlink } = await import('node:fs/promises')
+  const { fileURLToPath } = await import('node:url')
+  const { defineTool } = await load('packages/core/tools/lib/index.js')
+  const deployment = await mkdtemp(join(tmpdir(), 'gis-packs-'))
+  const cwd = join(deployment, 'session')
+  const previous = { ...process.env }
+  let ctx, handle
+  t.after(async () => {
+    await handle?.dispose()
+    await ctx?.fiber.dispose()
+    for (const key of ['GIS_WORKSPACE_ROOT', 'DSH_HOME']) {
+      if (previous[key] === undefined) delete process.env[key]
+      else process.env[key] = previous[key]
+    }
+    await rm(deployment, { recursive: true, force: true })
+  })
+  await mkdir(cwd)
+  process.env.GIS_WORKSPACE_ROOT = deployment
+  process.env.DSH_HOME = join(deployment, 'home')
+  await mkdir(join(cwd, 'assets'))
+  await writeFile(join(cwd, 'assets', 'survey.csv'), 'x,y\n1,2\n')
+  const file = join(cwd, 'point.geojson')
+  await writeFile(file, JSON.stringify({ type: 'FeatureCollection', features: [{
+    type: 'Feature', properties: { hidden: '/private/not-a-resource' }, geometry: { type: 'Point', coordinates: [7, 9] },
+  }] }))
+  await writeFile(join(deployment, 'outside.geojson'), '{}')
+  await symlink(join(deployment, 'outside.geojson'), join(cwd, 'untrusted.geojson'))
+  execFileSync('/usr/bin/python3', ['-I', '-c', `
+from osgeo import gdal,osr
+gdal.UseExceptions()
+import sys
+ds=gdal.GetDriverByName('GTiff').Create(sys.argv[1],3,2,2,gdal.GDT_Byte)
+ds.SetGeoTransform([0,1,0,5,0,-1])
+crs=osr.SpatialReference()
+crs.ImportFromEPSG(4326)
+ds.SetSpatialRef(crs)
+ds=None`, join(cwd, 'scene.tif')])
+  const compiler = fileURLToPath(new URL('packages/gis/bundle-manifest/compile.mjs', root))
+  const patch = join(deployment, 'selection.yml')
+  const choices = ['gis-pack-remote-sensing', 'gis-pack-vector-data']
+  const { deferredTools } = JSON.parse(execFileSync(process.execPath, [compiler, '--compose', ...choices]))
+  const grants = join(deployment, 'grants.json')
+  await writeFile(grants, JSON.stringify({ 'gis-rs-app-flood': { workspaceRoot: deployment, inputs: [{
+    path: 'assets/EMSR123_AOI01_DEL_PRODUCT_observedEventA_v1.json', sha256: 'a'.repeat(64),
+    acquisitions: [{ sensor: 'fixture', acquiredAt: '2026-01-01T00:00:00Z' }],
+  }] } }))
+  await writeFile(patch, execFileSync(process.execPath, [compiler, '--patch', ...choices], {
+    env: { ...process.env, GIS_PACK_CONFIG: grants },
+  }))
+  ;({ ctx } = await runProfile({ environment: loadLayeredEnv('dsh'), profile: 'gis-core', patchFiles: [patch], args: ['--port', '0', '--no-open'] }))
+  class StagedReplay extends Replay {
+    async resolveModel(provider, model) { return { ...await super.resolveModel(provider, model), toolUpdate: 'addition-only' } }
+    async *stream(options) {
+      if (options.purpose === undefined && this.call) {
+        this.requests.push(options)
+        const block = { type: 'tool-call', id: uid(), ...this.call }
+        this.call = undefined
+        yield { type: 'block-start', index: 0, blockType: 'tool-call' }
+        yield { type: 'block-end', index: 0, block }
+        yield { type: 'finish', reason: { kind: 'tool-calls' } }
+      } else yield * super.stream(options)
+    }
+  }
+  const adapter = new StagedReplay()
+  ctx.llm.registerAdapter(['gis-fixture'], adapter)
+  let bodies = 0
+  const register = name => ctx.tools.register(defineTool({
+    name, description: 'Fixture', parameters: {},
+    output: { schema: { type: 'string' }, render: () => [{ type: 'text', text: 'ok' }] },
+    async execute() { bodies++; return 'ok' },
+  }))
+  const flood = 'flood.cems.delineation_area'
+  for (const name of deferredTools.toReversed()) if (name !== flood) register(name)
+  handle = await ctx.agents.create({
+    sessionId: SessionId('gis-packs'), meta: { cwd },
+    agentOptions: { provider: 'gis-fixture', model: 'gis-fixture' },
+    setup: agentCtx => ctx.agentPresets.mount(agentCtx).then(() => undefined),
+  })
+  const { agent } = handle
+  const run = async (name, args = {}) => {
+    const start = adapter.requests.length
+    if (name) adapter.call = { name, arguments: JSON.stringify(args) }
+    agent.followup(newUser('Continue.'))
+    await agent.whenIdle()
+    assert.ok(adapter.requests.length > start)
+    return adapter.requests.at(-1)
+  }
+  const manifest = request => JSON.parse(bridges(request).at(-1).content[0].text.split('\n')[1])
+  const first = await run()
+  const initial = manifest(first)
+  assert.equal(initial.files.find(row => row.path === 'point.geojson').geometry, 'Point')
+  assert.deepEqual(initial.files.find(row => row.path === 'scene.tif'), {
+    path: 'scene.tif', kind: 'raster', crs: 'EPSG:4326', extent: [0, 3, 3, 5], bands: 2,
+  })
+  assert.doesNotMatch(JSON.stringify(initial), /outside|untrusted|private/u)
+  assert.ok(initial.files.some(row => row.path === 'assets/survey.csv'))
+  assert.ok(initial.tools.includes('vector.buffer'))
+  assert.deepEqual(initial.deferred, deferredTools)
+  assert.deepEqual(first.tools.filter(row => row.deferLoading).map(row => row.name), deferredTools)
+  assert.deepEqual(bridges(await run()), bridges(first))
+  const unregister = register('new_pack_tool')
+  const changed = manifest(await run())
+  assert.notEqual(changed.revision, initial.revision)
+  assert.ok(changed.tools.includes('new_pack_tool'))
+  unregister()
+  await rm(file)
+  const removed = await run()
+  assert.equal(bridges(removed).length, 1)
+  assert.doesNotMatch(JSON.stringify(removed.messages), /point\.geojson/u)
+  const thematic = deferredTools[0]
+  const control = 'gis_set_active_tools'
+  const activated = await run(control, { names: [flood, thematic] })
+  assert.deepEqual(activated.tools, first.tools)
+  const additions = request => request.messages.filter(message => message.role === 'developer')
+    .flatMap(message => message.content.filter(block => block.type === 'tool-addition').map(block => block.toolName))
+  assert.deepEqual(additions(activated), [thematic, flood].sort())
+  await run(thematic)
+  assert.equal(bodies, 1)
+  const revoked = await run(control, { names: [] })
+  assert.deepEqual(revoked.tools, first.tools)
+  assert.deepEqual(additions(revoked), [])
+  const denied = await run(thematic)
+  assert.equal(denied.messages.filter(message => message.role === 'tool').at(-1).isError, true)
+  assert.equal(bodies, 1)
+  for (let i = 0; i < 28; i++) await writeFile(join(cwd, '点'.repeat(75) + i + '.csv'), 'x,y')
+  const bounded = await run()
+  assert.ok(Buffer.byteLength(JSON.stringify(bridges(bounded).at(-1).content)) <= 4096)
+  assert.ok(manifest(bounded).omitted > 0)
+  assert.ok(manifest(bounded).tools.includes('vector.buffer'))
+  assert.ok(manifest(bounded).files.length > 0)
+})
+
+test('flagship mounts the workbench without granting code execution or developer tools', async t => {
+  const { execFileSync } = await import('node:child_process')
+  const { fileURLToPath } = await import('node:url')
+  const directory = await mkdtemp(join(tmpdir(), 'gis-flagship-'))
+  const previous = { ...process.env }
+  let ctx, handle
+  t.after(async () => {
+    await handle?.dispose()
+    await ctx?.fiber.dispose()
+    for (const key of ['GIS_WORKSPACE_ROOT', 'DSH_HOME']) {
+      if (previous[key] === undefined) delete process.env[key]
+      else process.env[key] = previous[key]
+    }
+    await rm(directory, { recursive: true, force: true })
+  })
+  process.env.GIS_WORKSPACE_ROOT = directory
+  process.env.DSH_HOME = join(directory, 'home')
+  const compiler = fileURLToPath(new URL('packages/gis/bundle-manifest/compile.mjs', root))
+  const patch = join(directory, 'flagship.yml')
+  await writeFile(patch, execFileSync(process.execPath, [compiler, '--patch', 'gis-pack-workbench-all'], {
+    env: { ...process.env, GIS_PACK_CONFIG: '' },
+  }))
+  ;({ ctx } = await runProfile({ environment: loadLayeredEnv('dsh'), profile: 'gis-core', patchFiles: [patch],
+    args: ['--port', '0', '--host', '127.0.0.1', '--no-open'] }))
+  const adapter = new Replay()
+  ctx.llm.registerAdapter(['gis-fixture'], adapter)
+  handle = await ctx.agents.create({
+    sessionId: SessionId('flagship'), meta: { cwd: directory },
+    agentOptions: { provider: 'gis-fixture', model: 'gis-fixture' },
+    setup: agentCtx => ctx.agentPresets.mount(agentCtx).then(() => undefined),
+  })
+  const { agent } = handle
+  agent.followup(newUser('Inspect this instance.'))
+  await agent.whenIdle()
+  const request = adapter.requests[0]
+  const names = request.tools.map(tool => tool.name)
+  assert.ok(names.includes('vector.buffer') && names.includes('map.produce') && names.includes('raster.inspect'))
+  assert.deepEqual(names, [...names].sort())
+  for (const name of ['gis_author_trial', 'run_code', 'bash', 'pwsh', 'shell', 'gis_geoai_lab']) {
+    assert.ok(!names.includes(name))
+    assert.equal(ctx.tools.executable(name, agent), undefined)
+  }
+  assert.equal(ctx.get('gisAgentPluginCreation'), undefined)
+  assert.doesNotMatch(JSON.stringify(bridges(request)), /geoai-dev|geoai-lab|agent-plugin-creation/u)
 })

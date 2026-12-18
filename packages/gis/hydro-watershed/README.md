@@ -32,7 +32,7 @@ Use a projected outlet in the same grid. The NumPy/GDAL reader validates produce
 
 ## Dev Note
 
-None.
+The `gis.receipt.v2` card reports `selectedBasinTruncated` from the selected basin’s `qc.boundaryTruncated` readback. A false value remains explicit even when the source flow grid contains flagged cells elsewhere.
 
 ## Model Experience
 

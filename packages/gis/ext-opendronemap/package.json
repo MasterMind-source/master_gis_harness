@@ -61,5 +61,19 @@
     "type": "git",
     "url": "git+https://github.com/deepseek-ai/deepseek-harness.git",
     "directory": "packages/gis/ext-opendronemap"
+  },
+  "dshGis": {
+    "id": "gis-ext-opendronemap",
+    "kind": "provider",
+    "domain": "ext",
+    "capabilities": [
+      {
+        "tool": "ext.opendronemap.inspect_dataset"
+      }
+    ],
+    "receiptVersion": 0,
+    "artifactKinds": [],
+    "runtimeLayer": "external",
+    "permissions": {}
   }
 }

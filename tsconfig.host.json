@@ -333,6 +333,7 @@
     { "path": "./packages/gis/rs-spectral" },
     { "path": "./packages/gis/rs-thermal" },
     { "path": "./packages/gis/rs-time-series" },
+    { "path": "./packages/gis/sandbox-runner" },
     { "path": "./packages/gis/schema-clean" },
     { "path": "./packages/gis/raster-grid" },
     { "path": "./packages/gis/project-session" },

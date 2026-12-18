@@ -82,3 +82,38 @@ class BusinessArchive(unittest.TestCase):
             archive.addfile(entry)
         with self.assertRaisesRegex(ValueError, "Unsafe archive entry"):
             inspect_package(stream.getvalue())
+
+class BalancedArchive(unittest.TestCase):
+    def test_flagship_cannot_grant_code_execution_even_with_recomputed_payload(self):
+        from business import directory
+        definition = directory()["packs"]["gis-pack-workbench-all"]
+        manifest = {
+            "formatVersion": 3, "manifestVersion": 5, "type": "gis-composition", "version": directory()["version"],
+            "id": definition["id"], "composition": definition, "profiles": [], "packages": [], "skills": [], "payload": {},
+        }
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / "flagship.dspack"
+            write_archive(path, {"manifest.json": document(manifest)})
+            self.assertEqual(validate(path)[0], manifest)
+            for grant in ({"freeCodeExecution": True}, {"packs": [*definition["packs"], "gis-pack-geoai-dev"]}):
+                manifest["composition"] = {**definition, **grant}
+                write_archive(path, {"manifest.json": document(manifest)})
+                with self.assertRaisesRegex(ValueError, "Invalid GIS composition"):
+                    validate(path)
+
+    def test_signature_rejects_changed_index_and_tampered_archive(self):
+        import subprocess
+        script = Path(__file__).with_name("sign.mjs")
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            index = root / "sha256.json"
+            archive = root / "example.dspack"
+            archive.write_bytes(b"example")
+            index.write_bytes(document({"example": digest(archive.read_bytes())}))
+            subprocess.run(["node", script, "test-sign", root], check=True)
+            command = ["node", script, "verify", root, root / "sha256.json.test.pub"]
+            subprocess.run(command, check=True, capture_output=True)
+            archive.write_bytes(b"modified")
+            self.assertIn(b"digest mismatch", subprocess.run(command, capture_output=True).stderr)
+            index.write_bytes(document({"example": digest(archive.read_bytes())}))
+            self.assertIn(b"Invalid pack signature", subprocess.run(command, capture_output=True).stderr)

@@ -59,5 +59,19 @@
     "type": "git",
     "url": "git+https://github.com/deepseek-ai/deepseek-harness.git",
     "directory": "packages/gis/ext-grass-gis"
+  },
+  "dshGis": {
+    "id": "gis-ext-grass-gis",
+    "kind": "provider",
+    "domain": "ext",
+    "capabilities": [
+      {
+        "tool": "gis_ext_grass_gis.run"
+      }
+    ],
+    "receiptVersion": 0,
+    "artifactKinds": [],
+    "runtimeLayer": "external",
+    "permissions": {}
   }
 }

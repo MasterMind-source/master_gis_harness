@@ -40,7 +40,7 @@ Schedule 在指定时间或按重复计划发送指令。可以请 Agent 创建�
 
 **Linux 上的 GIS 冻结批处理。** 受信任的宿主调用方将审查过的会话 ID、事件数、工作区内的原始相对文件路径和明确批准标记传给 `readWorkflow(storage, source, directory)`。请妥善保管 `workflow.v1.json`。`ctx.schedule.batches.submit(workflow, samples)` 核对持久化事件前缀并替换参数中与样本路径完全匹配的值。传入相对于会话工作区的一个目录或常规文件列表。复用前检查固定的输出参数。宿主直接串行执行原生工具，不唤起规划轮次。关闭浏览器后 Web 宿主继续执行。
 
-宿主将 `batch-supervisor.lock` 和 `batch.sqlite` 保存在 `GIS_STATE_ROOT`，默认目录为 `$HOME/.local/state/master-gis`。重启后宿主获取锁并从已提交的检查点恢复。用 `ctx.schedule.batches.audit(id)` 查看样本路径、原因和唤醒次数。遇到 `PAUSED` 时，先核对发布意图、文件与代理请求 ID，再提交剩余工作。宿主不会重试结果不明的发布。
+宿主将 `batch-supervisor.lock` 和 `batch.sqlite` 保存在 `GIS_STATE_ROOT`，默认目录为 `$HOME/.local/state/master-gis`。重启后宿主获取锁并从已提交的检查点恢复。用 `ctx.schedule.batches.audit(id)` 查看样本路径、原因和唤醒次数。遇到 `PAUSED` 时，先核对发布意图、文件与代理请求 ID，再提交剩余工作。宿主不会重试结果不明的发布。审计结果还提供公共状态和样本错误码。只有声明 `batchRead` 权限的工具才允许在瞬时故障后重试，避免重复发布。
 
 该私有目录下的可选文件 `watchdog.json` 提供代理套接字绝对路径 `socket` 和会话令牌 `token`。费用仅由代理预留和结算。未配置时不调用模型。值守模型只接收不透明 ID、数值计数和已知错误码。栅格像元超限时附带宽、高、像元总数与上限。每次输出限 2048 个 token，含思考内容。只接受一个最终 JSON 动作或一次 `decide` 调用。失败调用也计入每件一次、整批五次的额度。缺少坐标参考系的样本一律隔离。
 

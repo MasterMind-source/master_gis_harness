@@ -164,3 +164,37 @@ it('reports condition failures without treating them as disabled tools', async (
   })
   expect(h.calls()).toBe(0)
 })
+
+it('checks the grant again when an execution wrapper revokes an already prepared call', async () => {
+  const h = await setup()
+  h.ctx.tools.register(h.tool)
+  const immediate = await h.resolve()
+  h.ctx.tools.stage(h.agent, [h.tool.name], [])
+  expect((await h.execute({ toolSet: immediate })).error?.info?.code).toBe('UNKNOWN_TOOL')
+  h.ctx.tools.stage(h.agent, [h.tool.name], [h.tool.name])
+  const admitted = await h.resolve()
+  let wrapped = false
+  h.ctx.on('tools/execute', (_exec, next) => {
+    wrapped = true
+    h.ctx.tools.stage(h.agent, [h.tool.name], [])
+    return next()
+  })
+  expect((await h.execute({ toolSet: admitted })).error?.info?.code).toBe('UNKNOWN_TOOL')
+  expect(wrapped).toBe(true)
+  expect(h.calls()).toBe(0)
+  immediate.dispose()
+  admitted.dispose()
+})
+
+it('revalidates the condition on every staged dispatch without relying on the request header', async () => {
+  const h = await setup()
+  let allowed = true
+  h.ctx.tools.register(h.tool, { when: async () => allowed })
+  h.ctx.tools.stage(h.agent, [h.tool.name], [h.tool.name])
+  const toolSet = await h.resolve()
+  expect((await h.execute({ toolSet })).isError).toBe(false)
+  allowed = false
+  expect((await h.execute({ toolSet })).error?.info?.code).toBe('UNKNOWN_TOOL')
+  expect(h.calls()).toBe(1)
+  toolSet.dispose()
+})

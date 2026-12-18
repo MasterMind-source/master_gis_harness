@@ -1,4 +1,5 @@
 /** Web Session activation owns the batch consumer independently of client connections. */
+import { batchFailure, batchResultCode } from '@deepseek-ai/dsh-gis-plugin-catalog/contracts'
 import { randomUUID } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -13,10 +14,6 @@ import { batchRoot, BatchQueue, type ExecuteStep } from './batch-queue.ts'
 import { proxyWatchdog } from './batch-watchdog.ts'
 import { parseWorkflow, readWorkflow } from './frozen-workflow.ts'
 
-const count = z.int().positive()
-const rasterCounts = z.object({ width: count, height: count, cellCount: count, maxCells: count })
-  .refine(m => m.cellCount > m.maxCells && m.cellCount % (m.width * m.height) === 0)
-
 function dispatch(resolve: (id: SessionId) => Promise<Agent>): ExecuteStep {
   return async (id, step) => {
     const agent = await resolve(SessionId(id))
@@ -28,20 +25,11 @@ function dispatch(resolve: (id: SessionId) => Promise<Agent>): ExecuteStep {
       const [reply] = results
       if (results.length !== 1 || reply?.callId !== call.id) throw new Error('Missing native result')
       const { result } = reply
-      if (result.isError) {
-        const info = result.error.info
-        if (info?.publicationOutcome === 'unknown') return { ok: false, code: 'UNKNOWN_PUBLICATION' }
-        if (step.tool === 'raster.inspect' && info?.code === 'INPUT_SIZE') {
-          const metrics = rasterCounts.safeParse(info.metrics)
-          if (metrics.success) return { ok: false, code: 'RASTER_DIMENSION_EXCEEDED', ...metrics.data }
-        }
-        return { ok: false, code: info?.code ?? 'UNKNOWN' }
-      }
+      if (result.isError) return batchFailure(step.tool, result.error.info)
       const value = result.value
       if (value && typeof value === 'object' && !Array.isArray(value)) {
-        if (value.crsWkt === null || value.crsWkt === '' || value.crs === null || value.crs === ''
-          || value.code === 'CRS_MISSING' || value.code === 'MISSING_CRS') return { ok: false, code: 'MISSING_CRS' }
-        if (value.success === false) return { ok: false, code: typeof value.code === 'string' ? value.code : 'UNKNOWN' }
+        const code = batchResultCode(step.tool, value)
+        if (code) return { ok: false, code }
       }
       return { ok: true, value }
     })

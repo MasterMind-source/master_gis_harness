@@ -1,0 +1,16 @@
+# Bilingual-pair consistency record for guide.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write docs/upgrade-guide/v0.2.2-rc.1/gis-sandbox/guide.md
+/:
+  en: ef761debfd72edf1
+  zh: 16370e1c52a77f27
+/configure-the-gis-sandbox:
+  en: 20eb83b271d15a54
+  zh: 30fc418afa463a49
+/configure-the-gis-sandbox/change:
+  en: a043fa32a9f2357d
+  zh: 79506509021305da
+/configure-the-gis-sandbox/migration:
+  en: 3e406ba9e3374085
+  zh: 154af519b23997f5

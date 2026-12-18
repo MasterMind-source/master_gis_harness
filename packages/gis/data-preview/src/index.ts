@@ -96,7 +96,7 @@ export class GisDataPreview extends TypertRemoteService {
           const handle = await persistence.open(sessionId, 'read', { signal })
           try {
             const { events } = await handle.read(0, 10001, { signal })
-            if (events.length <= 10000) return recordedSource(events, sessionId, path, sha256)
+            if (events.length <= 10000) return recordedSource(events, sessionId, path, sha256, handle.header.cwd)
           } finally { await handle.close() }
         }
       } catch (_unavailableSource) { /* Source remains unknown. */ }

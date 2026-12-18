@@ -44,5 +44,28 @@
     "bundle": {
       "patch": "cordis.patch.yml"
     }
+  },
+  "dshGis": {
+    "id": "gis-map-styling",
+    "kind": "library",
+    "domain": "map",
+    "capabilities": [
+      {
+        "tool": "map.create_style",
+        "profile": "style",
+        "version": "1.0.0",
+        "artifactKind": "json"
+      }
+    ],
+    "receiptVersion": 1,
+    "artifactKinds": [
+      "json"
+    ],
+    "runtimeLayer": "host",
+    "permissions": {
+      "preview": [
+        "map.create_style"
+      ]
+    }
   }
 }

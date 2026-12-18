@@ -35,12 +35,14 @@ kind: package-bundle
 
 数据集视图以流式方式读取私有快照，GeoJSON 上限为 32 MiB，GeoPackage、FlatGeobuf 和 GeoTIFF 上限为 256 MiB。最多列出 64 层，并显示当前层的坐标系与可得要素总数。地图在下一次请求加载期间保留最近完成的采样及其范围。属性独立于地图范围，按整层源顺序每页读取 25 条，最多显示 24 个字段，末页偏移上限为 20,000。GeoTIFF 支持切换波段，按所选波段显示最近邻灰度采样范围。切换图层、范围、页码或波段时取消前一次请求。
 
+存在地理变换时，GeoTIFF 元数据包含由四个角点变换得到的源坐标范围。
+
 <a id="dev-note"></a>
 ## 开发备注
 
 使用 `node_modules/.bin/tsx scripts/generate-typert.ts` 生成描述符，以 `tsc -b` 编译包的两个编译面项目，并运行包 `tsdown` 配置。定向 Python 测试生成真实 Pillow/GDAL 数据并调用 TypeScript 检查；使用部署 Python 执行 `-m pytest packages/gis/data-preview/tests/test_preview.py`。原生提供者检查覆盖进程完成、取消、限时和输出丢失。浏览器验证基于已构建 Host/Web 产物及既有 `apps/web/tests/scaffold.ts`。
 
-已保存的调用和结果与会话、路径、调用 ID 及文件 SHA-256 一致时，导入收据可验证预览数据的来源。
+预览来源认证要求生产者取得预览授权、会话调用与结果唯一且顺序正确、文件 SHA-256 匹配。相对路径以原会话目录为准。
 
 <a id="model-experience"></a>
 ## 模型体验

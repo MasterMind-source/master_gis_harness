@@ -45,5 +45,19 @@
   },
   "engines": {
     "dsh": "0.2.2-rc.1"
+  },
+  "dshGis": {
+    "id": "gis-map-compliance",
+    "kind": "tool",
+    "domain": "map",
+    "capabilities": [
+      {
+        "tool": "map.compliance_check"
+      }
+    ],
+    "receiptVersion": 0,
+    "artifactKinds": [],
+    "runtimeLayer": "local",
+    "permissions": {}
   }
 }

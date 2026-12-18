@@ -38,7 +38,7 @@ def fail(code, message):
 
 
 def validate(q):
-    common = {'input', 'layer', 'output', 'mode', 'operation', 'outputLimit', 'identityChannel', 'maxFeatures', 'maxFields', 'maxVertices', 'maxTotalVertices', 'maxMemoryBytes', 'timeoutMs'}
+    common = {'input', 'layer', 'output', 'mode', 'operation', 'outputLimit', 'maxFeatures', 'maxFields', 'maxVertices', 'maxTotalVertices', 'maxMemoryBytes', 'timeoutMs'}
     specific = {'measure': {'measures', 'measurementMode', 'unit', 'includePerFeature'}, 'simplify': {'tolerance', 'unit', 'preserveTopology'}, 'repair': {'method', 'onTypeChange'}, 'buffer': {'distance_m'}}
     op = q.get('operation')
     required = common | specific.get(op, set())
@@ -287,9 +287,6 @@ def buffer(q):
             fail('OUTPUT_EXISTS', 'Private output already exists')
         records = buffers(True)
         with ogr.GetDriverByName('GPKG').CreateDataSource(q['output']) as output:
-            identity = os.stat(q['output'], follow_symlinks=False)
-            with open(q['identityChannel'], 'w') as channel:
-                json.dump({'dev': identity.st_dev, 'ino': identity.st_ino}, channel)
             dest = output.CreateLayer(q['layer'], srs, ogr.wkbMultiPolygon, options=[
                 'FID=' + layer.GetFIDColumn(), 'GEOMETRY_NAME=' + layer.GetGeometryColumn(), 'SPATIAL_INDEX=NO'])
             for field in fields:
@@ -374,10 +371,6 @@ def process(q):
         if os.path.lexists(q['output']):
             fail('OUTPUT_EXISTS', 'Private output already exists')
         output = ogr.GetDriverByName('GPKG').CreateDataSource(q['output'])
-        identity = os.stat(q['output'], follow_symlinks=False)
-        with open(q['identityChannel'], 'w') as channel:
-            json.dump({'dev': identity.st_dev, 'ino': identity.st_ino}, channel)
-            channel.flush()
         if os.stat(q['output']).st_size > q['outputLimit']:
             output = None
             fail('LIMIT', 'GeoPackage scaffold exceeds output byte budget')

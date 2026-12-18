@@ -34,7 +34,7 @@ kind: package-bundle
 <a id="dev-note"></a>
 ## 开发备注
 
-无。
+`gis.receipt.v2` 卡片根据所选流域的 `qc.boundaryTruncated` 读回值显示 `selectedBasinTruncated`。即使源流向网格的其他位置存在标记，所选流域的 false 值仍会明确显示。
 
 <a id="model-experience"></a>
 ## 模型体验

@@ -17,6 +17,7 @@
     "src/decode.ts"
   ],
   "references": [
+    { "path": "../../preset/gis-workbench-policy" },
     {
       "path": "../../../vendor/cordis"
     },

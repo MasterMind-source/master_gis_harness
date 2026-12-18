@@ -54,5 +54,19 @@
     "type": "git",
     "url": "git+https://github.com/deepseek-ai/deepseek-harness.git",
     "directory": "packages/gis/photo-camera"
+  },
+  "dshGis": {
+    "id": "gis-photo-camera",
+    "kind": "tool",
+    "domain": "photo",
+    "capabilities": [
+      {
+        "tool": "photo.camera.inspect"
+      }
+    ],
+    "receiptVersion": 0,
+    "artifactKinds": [],
+    "runtimeLayer": "local",
+    "permissions": {}
   }
 }

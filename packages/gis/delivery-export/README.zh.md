@@ -20,7 +20,7 @@ kind: package-bundle
 <a id="dev-note"></a>
 ## 开发备注
 
-无。
+主产物类型必须获得生产者能力表中的 `delivery` 授权。仅通过预览收据校验无法将文件加入 ZIP。
 
 <a id="model-experience"></a>
 ## 模型体验

@@ -1,4 +1,5 @@
 /** Native dispatch guard for the fixed GIS workbench presets. */
+import { gisCapability } from '@deepseek-ai/dsh-gis-plugin-catalog/contracts'
 import { realpathSync } from 'node:fs'
 import { isAbsolute, relative, resolve, sep } from 'node:path'
 import { authoringTool } from './authoring.ts'
@@ -8,19 +9,6 @@ import type {} from '@deepseek-ai/dsh-tools'
 
 export const name = 'gis-workbench-policy'
 export const inject = ['tools', 'sandboxPolicy']
-
-const readOnlyTools = new Set([
-  'skill',
-  'gis_discover_capabilities',
-  'workspace.discover',
-  'workspace.reference',
-  'workspace.resolve',
-  'gis_metadata_index.query',
-  'gis.provenance.query',
-  'dataset.schema_validate',
-  'vector.topology.validate',
-  'raster.inspect',
-])
 
 /** Deployment root for Session workspaces. */
 export interface Config {
@@ -59,12 +47,13 @@ export function apply(ctx: Context, { workspaceRoot, authoring }: Config): void 
       }
       return
     }
-    if (policy.mode !== 'read-only' || readOnlyTools.has(execution.name)) return
+    if (policy.mode !== 'read-only' || execution.name === 'skill' || gisCapability(execution.name)?.permissions.includes('readOnly')) return
     if (execution.name === 'gis_ext_gdal_ogr.run' && input !== null && typeof input === 'object'
       && 'algorithm_id' in input && input.algorithm_id === 'gdal.info.raster') return
     return 'This GIS tool requires a writable Session workspace.'
   }))
 }
 
-export { GisHarnessError, gisRetryPolicies, gisRetryPolicyFor, type GisErrorCode, type GisRetryPolicy } from './errors.ts'
-export { producerReceiptV1, type ProjectReceiptRequest } from './receipt.ts'
+export { GisErrorTaxonomy, GisStatus, GisHarnessError, gisRetryPolicies, gisRetryPolicyFor, type GisErrorCode, type GisRetryPolicy } from './errors.ts'
+export { auditedProducer, emitReceiptV2, renderVerifiedFacts, type VerifiedFact } from '@deepseek-ai/dsh-gis-plugin-catalog/contracts'
+export { producerReceipt, producerReceiptV1, type ProjectReceiptRequest } from './receipt.ts'

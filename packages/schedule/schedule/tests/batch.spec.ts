@@ -231,7 +231,8 @@ it('forces missing CRS into quarantine even against hostile model output and con
   const q = queue(async (_, step) => step.arguments.includes('in/a') ? { ok: false, code: 'CRS_MISSING' } : ok, hostile)
   const id = q.enqueue(workflow(), root, 'in')
   await q.drain()
-  expect(q.audit(id)).toMatchObject({ succeeded: 1, quarantined: 1, wakeupsUsed: 0 })
+  expect(q.audit(id)).toMatchObject({ commonStatus: 'COMPLETED', succeeded: 1, quarantined: 1, wakeupsUsed: 0 })
+  expect(q.audit(id).items[0]).toMatchObject({ commonStatus: 'QUARANTINED', errorCode: 'MISSING_CRS' })
   expect(hostile).toHaveBeenCalledTimes(1)
 })
 

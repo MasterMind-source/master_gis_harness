@@ -5,7 +5,9 @@ import { isAbsolute } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import { installDiscoveryTool } from '@deepseek-ai/dsh-gis-agent-tool-discovery'
 import { isModelInvocable } from '@deepseek-ai/dsh-skill'
+import type { Agent } from '@deepseek-ai/dsh-agent'
 import { z } from 'zod'
+import { installActivation } from './activation.ts'
 import { installContext, type ContextConfig } from './context.ts'
 
 export const name = 'gis-context-bridge'
@@ -59,23 +61,30 @@ async function readDoctor(config: Config, signal: AbortSignal) {
   }
 }
 
-/** Mount the profile's read-only tool and fixed/runtime context contributions. */
+/** Mount discovery, Session context and the optional thematic tool selector.
+ * @param ctx - Active profile.
+ * @param config - Trusted deployment policy.
+ * @returns Completion of projection registration and contribution setup. */
 export async function apply(ctx: Context, config: Config): Promise<void> {
   const skillNames = new Set(config.modelSkillAllowlist)
   const mcpNames = new Set(config.mcpToolAllowlist ?? [])
-  await installContext(ctx, config)
-  installDiscoveryTool(ctx, config.profile, async (agent, signal) => {
+  const readSkills = async (agent: Agent, signal: AbortSignal) => {
     const cwd = agent.session.header.cwd
-    const [catalog, doctor] = await Promise.all([
-      cwd === undefined ? undefined : ctx.skills.snapshot({ cwd, scope: agent, signal }),
+    if (!cwd) return undefined
+    const catalog = await ctx.skills.snapshot({ cwd, scope: agent, signal })
+    return catalog.complete ? catalog.skills.filter(skill => skillNames.has(skill.name) && isModelInvocable(skill))
+      .map(skill => skill.name).sort() : undefined
+  }
+  await installContext(ctx, config, readSkills)
+  installActivation(ctx, config.deferredTools ?? [])
+  installDiscoveryTool(ctx, config.profile, async (agent, signal) => {
+    const [skills, doctor] = await Promise.all([
+      readSkills(agent, signal),
       readDoctor(config, signal),
     ])
     const observedAt = Date.now()
     return {
-      ...(catalog?.complete ? {
-        skills: { observedAt, ttlMs: 1000, value: catalog.skills
-          .filter(skill => skillNames.has(skill.name) && isModelInvocable(skill)).map(skill => skill.name) },
-      } : {}),
+      ...(skills ? { skills: { observedAt, ttlMs: 1000, value: skills } } : {}),
       mcp: { observedAt, ttlMs: 1000, value: ctx.tools.definitions(agent).map(tool => tool.name)
         .filter(name => /^mcp__[A-Za-z0-9_-]{1,32}__[A-Za-z0-9_-]+$/u.test(name) && mcpNames.has(name)) },
       ...(doctor ? { doctor } : {}),

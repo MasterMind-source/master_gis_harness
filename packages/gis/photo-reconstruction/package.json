@@ -59,5 +59,19 @@
     "type": "git",
     "url": "git+https://github.com/deepseek-ai/deepseek-harness.git",
     "directory": "packages/gis/photo-reconstruction"
+  },
+  "dshGis": {
+    "id": "gis-photo-reconstruction",
+    "kind": "tool",
+    "domain": "photo",
+    "capabilities": [
+      {
+        "tool": "photo.prepare_mvs"
+      }
+    ],
+    "receiptVersion": 0,
+    "artifactKinds": [],
+    "runtimeLayer": "local",
+    "permissions": {}
   }
 }

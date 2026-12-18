@@ -1,4 +1,5 @@
 /** Native D8 watershed extraction tool. @module */
+import { emitReceiptV2, receiptV2Fields } from '@deepseek-ai/dsh-gis-plugin-catalog/contracts'
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-subprocess'
 import type {} from '@deepseek-ai/dsh-sandbox-policy'
@@ -48,7 +49,10 @@ export function apply(ctx: Context, config: Config): void {
       name: watershedTool,
       description: 'Extract an upstream D8 watershed from a verified hydro-flow bundle, snap the outlet within a bounded distance, and publish a GeoPackage with basin, outlet and network layers.',
       parameters,
-      output: { schema: outputSchema, render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }] },
+      output: {
+        schema: { ...outputSchema, properties: { ...outputSchema.properties, ...receiptV2Fields } },
+        render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }],
+      },
       async execute(args, exec) {
         const session = exec.agent?.session
         const cwd = session?.header.cwd
@@ -57,7 +61,9 @@ export function apply(ctx: Context, config: Config): void {
         if (policy.mode === 'read-only' || policy.workspaceRoot !== cwd) {
           throw failure('PERMISSION', 'The Session needs write access to publish the watershed bundle')
         }
-        return runner.execute({ tool: watershedTool, args }, cwd, exec.signal, { sessionId: session.id, callId: exec.callId })
+        return emitReceiptV2(await runner.execute({ tool: watershedTool, args }, cwd, exec.signal, {
+          sessionId: session.id, callId: exec.callId,
+        }))
       },
     }))
     return async () => { stop(); await runner.dispose() }

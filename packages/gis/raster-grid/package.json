@@ -47,5 +47,25 @@
     "bundle": {
       "patch": "cordis.patch.yml"
     }
+  },
+  "dshGis": {
+    "id": "gis-raster-grid",
+    "kind": "tool",
+    "domain": "raster",
+    "capabilities": [
+      {
+        "tool": "raster.clip_by_polygon"
+      },
+      {
+        "tool": "raster.prepare_pair"
+      },
+      {
+        "tool": "raster.warp_to_grid"
+      }
+    ],
+    "receiptVersion": 0,
+    "artifactKinds": [],
+    "runtimeLayer": "local",
+    "permissions": {}
   }
 }

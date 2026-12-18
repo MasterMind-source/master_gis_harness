@@ -1,0 +1,13 @@
+{
+  "id": "gis-pack-photogrammetry",
+  "kind": "extension",
+  "plugins": [
+    "gis-photo-camera",
+    "gis-photo-ortho",
+    "gis-photo-quality",
+    "gis-photo-reconstruction",
+    "gis-photo-solver",
+    "gis-ext-colmap",
+    "gis-ext-opendronemap"
+  ]
+}

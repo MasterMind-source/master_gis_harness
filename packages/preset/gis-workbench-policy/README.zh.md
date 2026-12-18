@@ -26,7 +26,7 @@ kind: package-reference
 <a id="dev-note"></a>
 ## 开发备注
 
-无。
+`producerReceiptV1` 读取历史原生格式。`producerReceipt` 还支持 `gis.receipt.v2`，根据记录的读回数据重算事实和交付卡片。每个读回 SHA-256 覆盖固定顺序的测量字段、调用、生产者和产物摘要。未知生产者、配对不唯一或卡片不一致时拒绝认证。消费者仍需核验当前文件字节。`GisErrorTaxonomy` 提供重试指引并限制监控动作。
 
 <a id="model-experience"></a>
 ## 模型体验

@@ -2,10 +2,13 @@
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { directoryAliases } from '../plugin-catalog/src/catalog.generated.ts'
+import { compilePacks, compose } from './packs.mjs'
 import { DEFAULT_SCHEMA, Type, dump } from 'js-yaml'
 
 const root = fileURLToPath(new URL('../../../', import.meta.url))
 const source = JSON.parse(readFileSync(new URL('./profiles.json', import.meta.url), 'utf8'))
+const packs = compilePacks(source.deferredRemote)
 const schema = DEFAULT_SCHEMA.extend([new Type('tag:yaml.org,2002:js', {
   kind: 'scalar',
   predicate: value => value !== null && typeof value === 'object' && typeof value.expression === 'string',
@@ -23,6 +26,12 @@ export function compileProfiles() {
     }
     if (profile.pack !== false && tools.filter(key => key === 'gis-project-session').length !== 1) {
       throw new Error(`Business Profile requires one project-session mount: ${id}`)
+    }
+    const selection = compose(packs, profile.packs, id === 'gis-dev-authoring')
+    for (const plugin of [...tools, ...optional]) {
+      if (plugin.startsWith('gis-') && plugin !== 'gis-workbench-policy' && !selection.plugins.includes(plugin)) {
+        throw new Error('Unowned compatibility projection ' + plugin)
+      }
     }
     const skills = [...modelSkills, ...userOnly]
     if (modelSkills.length > 10 || new Set(skills).size !== skills.length) throw new Error(`Invalid Skill admission in ${id}`)
@@ -60,9 +69,63 @@ export function compileProfiles() {
   }))
 }
 
+/**
+ * Create a gis-core overlay using reviewed rows and any operator-provided asset grants.
+ * @param selection - Compiled pack composition.
+ * @param configs - Trusted deployment configurations keyed by selected plugin ID.
+ * @returns Profile patch rows for the native launcher.
+ */
+export function launcherPatch(selection, configs = {}) {
+  const base = compileProfiles()['gis-core']
+  const preset = structuredClone(base.preset)
+  const selected = new Set([...selection.plugins, ...selection.deferred])
+  preset.plugins = preset.plugins.filter(row => !row.id.startsWith('gis-') || row.id === 'gis-workbench-policy')
+  const policy = preset.plugins.find(row => row.id === 'gis-workbench-policy')
+  if (selection.enabledPacks.includes('gis-pack-geoai-dev')) policy.config.authoring = true
+  const moduleURL = id => {
+    const directory = Object.keys(directoryAliases).find(key => directoryAliases[key] === id) ?? id.slice(4)
+    return pathToFileURL(join(root, 'packages/gis', directory, 'lib/index.js')).href
+  }
+  const hosts = ['gis-bundle-manifest', 'gis-job-management', 'gis-plugin-activation', 'gis-agent-plugin-creation']
+    .filter(id => selected.has(id)).map(id => ({ id, name: moduleURL(id) }))
+  const activation = hosts.find(row => row.id === 'gis-plugin-activation')
+  activation.config = { schemaVersion: 1, revision: selection.revision,
+    entries: [...selected].map(id => ({ id, binding: null, requires: [], optional: [], readiness: 'unknown' })) }
+  const inherited = new Set([...Object.keys(source.hosts), 'gis-data-preview', ...hosts.map(row => row.id)])
+  for (const id of Object.keys(configs)) {
+    if (!selected.has(id) || inherited.has(id)) throw new Error('Unselected plugin configuration ' + id)
+  }
+  for (const id of selected) {
+    if (inherited.has(id)) continue
+    const row = structuredClone(source.rows[id] ?? { id, disabled: true })
+    // Source overlays resolve optional modules from this checkout, independent of the legacy bundle's dependencies.
+    row.name = moduleURL(id)
+    if (Object.hasOwn(configs, id)) {
+      // Keep deployment data literal even when an object contains an expression field.
+      row.config = { expression: 'JSON.parse(' + JSON.stringify(JSON.stringify(configs[id])) + ')' }
+      delete row.disabled
+    }
+    preset.plugins.push(row)
+  }
+  const bridge = structuredClone(base.patch[1].insert.find(row => row.id === 'gis-context-bridge').config)
+  Object.assign(bridge, { enabledPacks: selection.enabledPacks, packRevision: selection.revision, deferredTools: selection.deferredTools })
+  return [{ insert: hosts }, { id: 'preset-gis-core', config: preset }, { id: 'gis-context-bridge', config: bridge }]
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const profiles = compileProfiles()
-  if (process.argv[2] === '--pack-profiles') {
+  const [action, ...args] = process.argv.slice(2)
+  if (action === '--packs') {
+    console.log(JSON.stringify({ version: source.version, packs, deferredRemote: source.deferredRemote }))
+  } else if (action === '--compose' || action === '--patch') {
+    const grant = '--authorize-geoai-dev'
+    const selected = compose(packs, args.filter(arg => arg !== grant), args.includes(grant))
+    if (action === '--compose') console.log(JSON.stringify(selected))
+    else {
+      const configs = process.env.GIS_PACK_CONFIG ? JSON.parse(readFileSync(process.env.GIS_PACK_CONFIG, 'utf8')) : {}
+      console.log(dump(launcherPatch(selected, configs), { schema, lineWidth: 100, noRefs: true }))
+    }
+  } else if (action === '--pack-profiles') {
     console.log(JSON.stringify(Object.entries(profiles)
       .filter(([id]) => source.profiles[id].pack !== false)
       .map(([, profile]) => profile.packProfile)))

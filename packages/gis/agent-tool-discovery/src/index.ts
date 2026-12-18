@@ -213,7 +213,7 @@ export default class GisAgentToolDiscovery extends Service {
     const labeled = this.ctx.tools.definitions(agent, toolSet).flatMap((definition) => {
       const rows = this.labels.get(definition.name)
       const registration = toolSet.registration?.(definition.name)
-      if (!registration || !rows?.length || this.ctx.tools.get(definition.name, agent) !== definition) return []
+      if (toolSet.exposure?.(definition.name) === 'deferred' || !registration || !rows?.length || this.ctx.tools.get(definition.name, agent) !== definition) return []
       const route = this.routeRevision(agent, definition.name)
       if (route === null) return []
       const declaration = projectToolSchema(definition, false)
@@ -288,7 +288,7 @@ export default class GisAgentToolDiscovery extends Service {
       return { status: 'STALE_SNAPSHOT', catalogVersion }
     }
     const { sources } = aggregate
-    const admitted = new Set((sources.tools.value ?? []).filter(routeAllowed))
+    const admitted = new Set((sources.tools.value ?? []).filter(name => routeAllowed(name) && toolSet.exposure?.(name) !== 'deferred'))
     const snapshotRef = createHmac('sha256', this.signingKey)
       .update(stableJson([this.identity(agent), this.identity(toolSet), catalogVersion, [...admitted].sort(compare)])).digest('hex')
     const matches = (...values: string[]) => !text || values.some(value => value.toLowerCase().includes(text))

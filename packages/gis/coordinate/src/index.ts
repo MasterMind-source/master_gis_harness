@@ -2,7 +2,6 @@
 import { Service, type Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import { defineTool } from '@deepseek-ai/dsh-tools'
-import { LocalSubprocessRuntime } from '@deepseek-ai/dsh-subprocess-local'
 import { CoordinateEngine, CoordinateError, type EngineConfig, type ExecutionContext, type ObjectValue, type PointRequest } from './engine.ts'
 
 declare module '@deepseek-ai/cordis' {
@@ -21,7 +20,7 @@ export const Config = z.object({
 /** Unique logical Plugin identity. */
 export const name = 'gis-coordinate'
 /** Native services; no parallel GIS process backend. */
-export const inject = ['tools', 'subprocess']
+export const inject = ['tools']
 /** Host-owned point entry; never registered as an extra model Tool. */
 export class CoordinateService extends Service {
   /** @param ctx - Host services. @param engine - instance owned by the mounting plugin. */
@@ -38,12 +37,11 @@ export class CoordinateService extends Service {
 }
 /**
  * Mount the unique Tool owner; registration and execution unwind with this scope.
- * @param ctx - Cordis scope with native Tools and local subprocess provider.
+ * @param ctx - Cordis scope with native Tools.
  * @param config - explicit deployment configuration.
  */
 export async function apply(ctx: Context, config: Config): Promise<void> {
-  if (!(ctx.subprocess instanceof LocalSubprocessRuntime)) throw new CoordinateError('LOCAL_ONLY', 'Coordinate operations require the existing Host local subprocess provider')
-  const engine = new CoordinateEngine(ctx.subprocess, config)
+  const engine = new CoordinateEngine(config)
   ctx.effect(() => () => engine.dispose())
   await ctx.plugin(CoordinateService, engine)
   ctx.effect(() => ctx.tools.register(defineTool({

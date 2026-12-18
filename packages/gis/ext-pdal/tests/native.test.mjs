@@ -53,7 +53,7 @@ function format0() {
 const sessionRoot = resolve('workspace')
 const outside = resolve('outside')
 const runs = join(sessionRoot, 'runs')
-const scratchEntries = () => readdirSync(tmpdir()).filter(name => name.startsWith('gis-ext-pdal-'))
+const scratchEntries = () => readdirSync(runs).filter(name => name.startsWith('.gis-task-'))
 const base = { recipeId: 'las_xyz_stats_v1', input: 'usgs.las', output: 'usgs-report' }
 
 function findWorker(cwd) {
@@ -61,7 +61,7 @@ function findWorker(cwd) {
   for (const pid of readdirSync('/proc').filter(entry => /^[0-9]+$/u.test(entry))) {
     try {
       if (readFileSync('/proc/' + pid + '/comm', 'utf8').trim() !== 'pdal') continue
-      const bound = statSync('/proc/' + pid + '/root/job')
+      const bound = statSync('/proc/' + pid + '/root/input')
       if (bound.dev === job.dev && bound.ino === job.ino) return pid
     } catch (error) {
       // Unrelated processes can exit or belong to another user while /proc is scanned.
@@ -136,7 +136,6 @@ test('published PDAL adapter uses native Session authorization and writes verifi
     { id: 'system-prompt', name: '@deepseek-ai/dsh-system-prompt' },
     { id: 'tools', name: '@deepseek-ai/dsh-tools' },
     { id: 'executor', name: '@deepseek-ai/dsh-tool-executor-native' },
-    { id: 'subprocess', name: '@deepseek-ai/dsh-subprocess-local' },
     { id: 'sandbox-policy', name: '@deepseek-ai/dsh-sandbox-policy', config: { workspaceRoot: sessionRoot, mode: 'workspace-write' } },
     { id: 'gis-ext-pdal', name, config },
   ]
@@ -234,46 +233,29 @@ test('published PDAL adapter uses native Session authorization and writes verifi
   await refuse('OUTPUT_EXISTS', base)
   report.checks.push('native errors for request, permission, source identity, format, CRS, resource limits and overwrite')
 
-  const spawn = ctx.subprocess.spawn.bind(ctx.subprocess)
   const controller = new AbortController()
-  let exited, watcher, cancelledPid
-  ctx.subprocess.spawn = spec => {
-    const handle = spawn(spec)
-    if (spec.argv.includes('--stream')) {
-      exited = handle.waitForExit()
-      watcher = (async () => {
-        for (let i = 0; i < 150; i++) {
-          cancelledPid = findWorker(spec.cwd)
-          if (cancelledPid) {
-            controller.abort()
-            return
-          }
-          await setTimeout(2)
-        }
-      })()
-    }
-    return handle
+  const pending = call({ ...base, output: 'cancelled' }, current, controller.signal)
+  let cancelledPid
+  const deadline = Date.now() + 10000
+  while (!cancelledPid && Date.now() < deadline) {
+    const job = scratchEntries()[0]
+    if (job && existsSync(join(runs, job, 'input/pipeline.json'))) cancelledPid = findWorker(join(runs, job, 'input'))
+    if (!cancelledPid) await setTimeout(2)
   }
-  try {
-    const result = await call({ ...base, output: 'cancelled' }, current, controller.signal)
-    await watcher
-    assert(cancelledPid, 'observed the actual PDAL process before cancellation')
-    assert(result.isError && exited && await exited)
-    assert(!existsSync('/proc/' + cancelledPid), 'PDAL process exited and was reaped')
-    assert(!existsSync(join(runs, 'cancelled')))
-  } finally {
-    ctx.subprocess.spawn = spawn
-  }
+  controller.abort()
+  const result = await pending
+  assert(cancelledPid, 'observed the actual PDAL process before cancellation')
+  assert(result.isError)
+  assert(!existsSync('/proc/' + cancelledPid), 'PDAL process exited and was reaped')
+  assert(!existsSync(join(runs, 'cancelled')))
+  assert.deepEqual(scratchEntries(), [])
   report.cancellation = { workerObserved: true, processExitConfirmed: true, outputAbsent: true }
-  ctx.subprocess.spawn = spec => {
-    if (spec.argv[0] === '/usr/bin/mv') mkdirSync(join(runs, 'raced'))
-    return spawn(spec)
-  }
-  try {
-    await refuse('OUTPUT_EXISTS', { ...base, output: 'raced' })
-  } finally {
-    ctx.subprocess.spawn = spawn
-  }
+  const race = refuse('OUTPUT_EXISTS', { ...base, output: 'raced' })
+  const limit = Date.now() + 10000
+  while (!scratchEntries().length && Date.now() < limit) await setTimeout(2)
+  assert.equal(scratchEntries().length, 1)
+  mkdirSync(join(runs, 'raced'))
+  await race
   assert.deepEqual(readdirSync(join(runs, 'raced')), [])
   const retry = await accept({ ...base, output: 'retry' })
   assert.deepEqual(retry.value.statistics, report.usgs.value.statistics)

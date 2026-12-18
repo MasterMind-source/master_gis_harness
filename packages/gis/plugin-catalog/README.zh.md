@@ -34,7 +34,7 @@ GIS 插件目录是可选的宿主服务。它读取与包一同发布的 canoni
 <a id="dev-note"></a>
 ## 开发备注
 
-无。
+使用选定的注册表执行 `python3 -B packages/gis/plugin-catalog/scripts/generate-catalog.py`，再追加 `--check` 复核。生成器核对 `dshGis` 声明与静态工具归属，生成目录及 `capabilities.generated.ts`。收据版本 0 不授予生产者权限。预览、交付、只读调用和批量读取均需显式授权。`./contracts` 入口无需激活目录服务。
 
 <a id="model-experience"></a>
 ## 模型体验

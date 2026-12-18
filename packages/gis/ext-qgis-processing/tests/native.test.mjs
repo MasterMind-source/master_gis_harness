@@ -27,7 +27,7 @@ test('packaged GIS tool through the real Loader, Session and native tool executo
   ctx.baseUrl = pathToFileURL(resolve(fixture.host) + '/').href
   await ctx.plugin(Loader)
   ctx.loader.builtins.include = Include
-  const basic = ['session','session-projection','system-prompt','tools','tool-executor-native','subprocess-local','sandbox-policy']
+  const basic = ['session','session-projection','system-prompt','tools','tool-executor-native',...(photo ? ['subprocess-local'] : []),'sandbox-policy']
   const entries = basic.map(name => ({
     id: name, name: '@deepseek-ai/dsh-' + name,
     ...(name === 'sandbox-policy' ? { config: { workspaceRoot:workspace, mode:'workspace-write' } } : {}),
@@ -40,7 +40,7 @@ test('packaged GIS tool through the real Loader, Session and native tool executo
   await ctx.loader.create({ name: 'cordis:include', config: { path: pathToFileURL(profile).href } })
   await ctx.loader.await()
   for (const entry of ctx.loader.entries()) if (entry.fiber) await entry.fiber.await()
-  assert(ctx.sessions && ctx.tools && ctx.subprocess)
+  assert(ctx.sessions && ctx.tools && (!photo || ctx.subprocess))
   const loaded = [...ctx.loader.entries()]
   const plugin = loaded.find(entry => entry.id===name || entry.id?.endsWith(':'+name))
   report.loaderEntries = loaded.map(entry => ({ id: entry.id, active: Boolean(entry.fiber),
@@ -85,6 +85,7 @@ test('packaged GIS tool through the real Loader, Session and native tool executo
     assert.equal(result.callId, 'centroids')
     assert.equal(result.output.featureCount, 2)
     const bytes = readFileSync(join(workspace,args.output))
+    assert.equal(result.output.sha256, digest(bytes))
     await call('overwrite',args,/OUTPUT_EXISTS/)
     assert.deepEqual(readFileSync(join(workspace,args.output)),bytes)
     await call('traversal',{...args,output:'../blocked.gpkg'},/PATH_DENIED/)

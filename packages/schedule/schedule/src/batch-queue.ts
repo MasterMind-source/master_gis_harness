@@ -1,4 +1,5 @@
 /** Linux Web Host ownership, durable step checkpoints and local publication. */
+import { batchStatus, gisCapability, gisErrorCode, type GisStatus, watchdogMetrics, watchdogPolicies } from '@deepseek-ai/dsh-gis-plugin-catalog/contracts'
 import { spawnSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { closeSync, constants, mkdirSync, openSync, readFileSync, writeFileSync } from 'node:fs'
@@ -11,11 +12,9 @@ import { decide, errorCode, type Watchdog, type WatchdogInput } from './batch-wa
 
 /** One guarded native call. Throws leave any outstanding publication ambiguous. */
 export type ExecuteStep = (sessionId: string, step: { tool: string; arguments: string }) => Promise<
-  { ok: true; value: unknown } | { ok: false; code: string; width?: number; height?: number; cellCount?: number; maxCells?: number }
+  { ok: true; value: unknown } | ({ ok: false; code: string } & z.infer<typeof watchdogMetrics>)
 >
 
-const readonlyTools = new Set(['raster.inspect', 'workspace.discover', 'workspace.resolve', 'workspace.reference',
-  'dataset.schema_validate', 'vector.topology.validate', 'gis_metadata_index.query'])
 const current = z.object({
   batch: z.uuidv4(), session: z.string(), id: z.string().regex(/^sample_[0-9]{3,12}$/), sample: z.string(),
   steps: z.string(), checkpoint: z.int(), retries: z.int(), wakeups: z.int(), used: z.int(),
@@ -23,6 +22,7 @@ const current = z.object({
 })
 interface BatchAudit {
   batch: string
+  commonStatus: GisStatus
   status: SQLOutputValue | undefined
   wakeupsUsed: SQLOutputValue | undefined
   budgetStatus: SQLOutputValue | undefined
@@ -35,7 +35,7 @@ interface BatchAudit {
 }
 type Item = z.infer<typeof current>
 const stepsSchema = z.array(z.strictObject({ tool: z.string(), arguments: z.string(), expect: z.literal('success') }))
-type Status = 'SUCCEEDED' | 'PAUSED' | 'QUARANTINED' | 'SKIPPED' | 'FAILED'
+type Status = Extract<GisStatus, 'SUCCEEDED' | 'PAUSED' | 'QUARANTINED' | 'SKIPPED' | 'FAILED'>
 
 /** Global location shared by Web profiles, independent of Session and browser lifetime.
  * @returns Absolute directory of the supervisor lock and database.
@@ -147,9 +147,11 @@ export class BatchQueue {
     const rows = this.db.prepare(`SELECT id,sample,status,reason,retries,wakeups,checkpoint,publicationIntent,requestId,output
       FROM items WHERE batch=? ORDER BY rowid`).all(batch)
     const count = (status: string) => rows.filter(r => r.status === status).length
-    return { batch, status: row.status, wakeupsUsed: row.used, budgetStatus: row.budget,
+    return { batch, status: row.status, commonStatus: batchStatus(row.status), wakeupsUsed: row.used, budgetStatus: row.budget,
       succeeded: count('SUCCEEDED'), quarantined: count('QUARANTINED'), skipped: count('SKIPPED'),
-      failed: count('FAILED'), paused: count('PAUSED'), items: rows }
+      failed: count('FAILED'), paused: count('PAUSED'), items: rows.map(item => ({
+        ...item, commonStatus: batchStatus(item.status), errorCode: gisErrorCode(item.reason) ?? null,
+      })) }
   }
 
   private finish(item: Item, status: Status, reason: string | null, abort = false) {
@@ -171,11 +173,11 @@ export class BatchQueue {
 
   private async failure(item: Item, failure: Extract<Awaited<ReturnType<ExecuteStep>>, { ok: false }>, elapsedMs: number) {
     const code = errorCode(failure.code)
-    if (code === 'MISSING_CRS') {
+    if (code && watchdogPolicies[code] === 'quarantine') {
       this.finish(item, 'QUARANTINED', code)
       return
     }
-    if (!code || code === 'UNKNOWN_PUBLICATION' || code === 'BUDGET_EXCEEDED') {
+    if (!code || watchdogPolicies[code] === 'pause') {
       this.finish(item, 'PAUSED', code ?? 'UNCLASSIFIED')
       return
     }
@@ -186,7 +188,7 @@ export class BatchQueue {
     const ids = { batchId: item.batch, taskId: item.id, requestId: randomUUID() }
     const input: WatchdogInput = {
       errorCode: code, sampleId: item.id, stepId: 'step_' + String(item.checkpoint + 1).padStart(2, '0'),
-      width: failure.width, height: failure.height, cellCount: failure.cellCount, maxCells: failure.maxCells,
+      ...watchdogMetrics.parse(failure),
       elapsedMs, attemptCount: item.retries + 1, itemWakeupsUsed: 1, batchWakeupsUsed: item.used + 1,
       batchWakeupsRemaining: 4 - item.used,
     }
@@ -228,7 +230,7 @@ export class BatchQueue {
     const steps = stepsSchema.parse(JSON.parse(item.steps))
     const step = steps[checkpoint]
     if (!step) throw new Error('Invalid checkpoint')
-    const publishes = !readonlyTools.has(step.tool)
+    const publishes = !gisCapability(step.tool)?.permissions.includes('batchRead')
     this.write(() => {
       this.db.prepare('UPDATE items SET publicationIntent=? WHERE batch=? AND id=?')
         .run(publishes ? step.tool : null, batch, id)
@@ -236,7 +238,8 @@ export class BatchQueue {
     const start = performance.now()
     const result = await this.execute(item.session, step)
     if (!result.ok) {
-      if (publishes && ['IO_TIMEOUT', 'TOOL_TRANSIENT_FAILURE'].includes(errorCode(result.code) ?? '')) {
+      const code = errorCode(result.code)
+      if (publishes && code && watchdogPolicies[code] === 'retry-read') {
         this.finish(item, 'PAUSED', 'UNKNOWN_PUBLICATION')
         return
       }

@@ -1,0 +1,15 @@
+{
+  "id": "gis-pack-spatial-analytics",
+  "kind": "core",
+  "plugins": [
+    "gis-network-access",
+    "gis-network-build",
+    "gis-network-route",
+    "gis-stat-interpolation",
+    "gis-stat-pattern",
+    "gis-stat-regression",
+    "gis-temporal-query",
+    "gis-time-cube",
+    "gis-trajectory"
+  ]
+}

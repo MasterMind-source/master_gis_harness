@@ -3,7 +3,7 @@ import type { Session, SessionId } from '@deepseek-ai/dsh-session'
 
 /** Metadata keys that can be projected without parsing a professional file. */
 export type ContextField =
-  | 'crs' | 'axisOrder' | 'horizontalUnit' | 'verticalDatum' | 'dimensions'
+  | 'geometry' | 'crs' | 'axisOrder' | 'horizontalUnit' | 'verticalDatum' | 'dimensions'
   | 'extent' | 'fields' | 'bands' | 'noData' | 'qc' | 'limitations'
 
 /** How the fact owner associated a reference with the current task. */

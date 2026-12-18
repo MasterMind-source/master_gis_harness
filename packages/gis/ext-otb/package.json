@@ -60,5 +60,19 @@
     "type": "git",
     "url": "git+https://github.com/deepseek-ai/deepseek-harness.git",
     "directory": "packages/gis/ext-otb"
+  },
+  "dshGis": {
+    "id": "gis-ext-otb",
+    "kind": "provider",
+    "domain": "ext",
+    "capabilities": [
+      {
+        "tool": "gis_ext_otb.run"
+      }
+    ],
+    "receiptVersion": 0,
+    "artifactKinds": [],
+    "runtimeLayer": "external",
+    "permissions": {}
   }
 }

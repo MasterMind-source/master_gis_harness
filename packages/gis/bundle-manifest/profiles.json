@@ -1,5 +1,9 @@
 {
   "version": "1.0.0",
+  "deferredRemote": [
+    "gis-ext-earth-engine",
+    "gis-ext-ogc-processes"
+  ],
   "rows": {
     "gis-workbench-policy": {
       "id": "gis-workbench-policy",
@@ -618,6 +622,10 @@
       ],
       "userOnly": [
         "skill-gis-environment-diagnosis"
+      ],
+      "packs": [
+        "gis-pack-vector-data",
+        "gis-pack-cartography"
       ]
     },
     "gis-terrain-hydro": {
@@ -661,6 +669,11 @@
       ],
       "userOnly": [
         "skill-gis-environment-diagnosis"
+      ],
+      "packs": [
+        "gis-pack-cartography",
+        "gis-pack-terrain-hydro",
+        "gis-pack-spatial-analytics"
       ]
     },
     "gis-remote-sensing": {
@@ -699,6 +712,10 @@
       ],
       "userOnly": [
         "skill-gis-environment-diagnosis"
+      ],
+      "packs": [
+        "gis-pack-terrain-hydro",
+        "gis-pack-remote-sensing"
       ]
     },
     "gis-3d-survey": {
@@ -733,6 +750,9 @@
       ],
       "userOnly": [
         "skill-gis-environment-diagnosis"
+      ],
+      "packs": [
+        "gis-pack-3d-pointcloud"
       ]
     },
     "gis-dev-authoring": {
@@ -756,6 +776,9 @@
       ],
       "userOnly": [
         "skill-gis-environment-diagnosis"
+      ],
+      "packs": [
+        "gis-pack-geoai-dev"
       ]
     }
   }

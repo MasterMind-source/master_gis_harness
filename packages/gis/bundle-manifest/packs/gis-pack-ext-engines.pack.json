@@ -1,0 +1,11 @@
+{
+  "id": "gis-pack-ext-engines",
+  "kind": "extension",
+  "plugins": [
+    "gis-ext-qgis-processing",
+    "gis-ext-grass-gis",
+    "gis-ext-saga-gis",
+    "gis-ext-whitebox",
+    "gis-ext-otb"
+  ]
+}

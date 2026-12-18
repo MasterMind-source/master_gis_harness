@@ -23,6 +23,7 @@
     "@deepseek-ai/dsh-sandbox-policy": "workspace:*"
   },
   "dependencies": {
+    "@deepseek-ai/dsh-gis-plugin-catalog": "workspace:*",
     "@deepseek-ai/dsh-subprocess-local": "workspace:*",
     "@deepseek-ai/schemastery": "workspace:~"
   },
@@ -47,5 +48,24 @@
   },
   "engines": {
     "dsh": "0.2.2-rc.1"
+  },
+  "dshGis": {
+    "id": "gis-hydro-terrainflow",
+    "kind": "tool",
+    "domain": "hydro",
+    "capabilities": [
+      {
+        "tool": "hydro.terrainflow",
+        "profile": "flow",
+        "version": "1.1.0",
+        "artifactKind": "manifest"
+      }
+    ],
+    "receiptVersion": 2,
+    "artifactKinds": [
+      "manifest"
+    ],
+    "runtimeLayer": "local",
+    "permissions": {}
   }
 }

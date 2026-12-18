@@ -1,4 +1,4 @@
-import { producerReceiptV1 } from '@deepseek-ai/dsh-gis-workbench-policy'
+import { producerReceipt } from '@deepseek-ai/dsh-gis-workbench-policy'
 /** Authorized Workspace project views over native Session records and workspace files. */
 import type { Context } from '@deepseek-ai/cordis'
 import schema from '@deepseek-ai/schemastery'
@@ -264,20 +264,11 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   }
   async function recorded(grant: Grant, link: Pick<Link, 'sessionId' | 'callId' | 'kind' | 'pointer'>, signal: AbortSignal): Promise<Link> {
     const { events } = await source(grant, link.sessionId, signal)
-    const calls = events.filter(e => e.type === 'tool/call' && e.data.callId === link.callId)
-    const results = events.filter(e => e.type === 'tool/result' && e.data.message.toolCallId === link.callId)
-    if (calls.length !== 1 || results.length !== 1) fail('INVALID_LINK')
-    const call = calls[0], result = results[0]
-    if (call?.type !== 'tool/call' || result?.type !== 'tool/result' || result.data.message.isError) fail('INVALID_LINK')
+    const value = producerReceipt(events, link.callId, link.sessionId, () => fail('INVALID_LINK'))
     if (link.kind === 'result') {
       if (link.pointer !== '') fail('INVALID_LINK')
       return { ...link, path: null, hash: null, version: null }
     }
-    const parts = result.data.message.content.filter(p => p.type === 'text')
-    if (parts.length !== 1 || parts[0]?.type !== 'text') fail('INVALID_LINK')
-    let value: unknown
-    try { value = JSON.parse(parts[0].text) } catch (_invalidJson) { fail('INVALID_LINK') }
-    if (!object(value) || value.success === false || (value.sessionId !== undefined && value.sessionId !== link.sessionId) || (value.callId !== undefined && value.callId !== link.callId) || (value.tool !== undefined && value.tool !== call.data.name)) fail('INVALID_LINK')
     const ref = pointer(value, link.pointer)
     if (object(ref) && ((ref.sessionId !== undefined && ref.sessionId !== link.sessionId) || (ref.callId !== undefined && ref.callId !== link.callId))) fail('INVALID_LINK')
     if (!object(ref) || typeof ref.path !== 'string' || !ref.path || ref.path.length > 1024) fail('INVALID_LINK')
@@ -342,7 +333,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       link.path.split('/').some(part => !part || part === '.' || part === '..') ||
       /[\\:%\x00-\x1f]/.test(link.path)) fail('INVALID_LINK')
     const raw = await source(grant, link.sessionId, signal)
-    const value = producerReceiptV1(raw.events, link.callId, link.sessionId, () => fail('INVALID_LINK'))
+    const value = producerReceipt(raw.events, link.callId, link.sessionId, () => fail('INVALID_LINK'))
     const output = value.output
     if (raw.root !== root || !object(output) || output.path !== link.path || output.sha256 !== link.hash ||
       await status(grant, link, signal) !== 'available') fail('INVALID_LINK')

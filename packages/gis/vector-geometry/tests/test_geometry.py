@@ -26,7 +26,7 @@ def workspace(tmp_path):
 
 def request(root, operation='measure', name='polygon', **params):
     q = dict(input=str(root / (name + '.gpkg')), layer='features', output=str(root / 'result.gpkg'), mode='process', operation=operation,
-             outputLimit=16777216, identityChannel=str(root / 'identity.json'), maxFeatures=1000, maxFields=128,
+             outputLimit=16777216, maxFeatures=1000, maxFields=128,
              maxVertices=100000, maxTotalVertices=200000, maxMemoryBytes=2147483648, timeoutMs=30000)
     if operation == 'measure':
         q.update(measures=['area', 'length'], measurementMode='planar_projected', unit='metre', includePerFeature=True)

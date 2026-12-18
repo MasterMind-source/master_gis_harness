@@ -48,5 +48,15 @@
     "type": "git",
     "url": "git+https://github.com/deepseek-ai/deepseek-harness.git",
     "directory": "packages/gis/ext-earth-engine"
+  },
+  "dshGis": {
+    "id": "gis-ext-earth-engine",
+    "kind": "provider",
+    "domain": "ext",
+    "capabilities": [],
+    "receiptVersion": 0,
+    "artifactKinds": [],
+    "runtimeLayer": "remote",
+    "permissions": {}
   }
 }

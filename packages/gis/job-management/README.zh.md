@@ -32,7 +32,7 @@ kind: package-bundle
 <a id="dev-note"></a>
 ## 开发备注
 
-无。
+任务视图同时保留原生 `status`、公共 `commonStatus` 和失败或取消时的 `errorCode`。`jobViewMetadata` 提供关联的 `workflowStopReason` 时，独立的 `workflow` 结果采用同一套状态和错误码。各模块分别决定自身的结束状态。
 
 <a id="model-experience"></a>
 ## 模型体验

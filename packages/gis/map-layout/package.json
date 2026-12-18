@@ -45,5 +45,31 @@
   },
   "engines": {
     "dsh": "0.2.2-rc.1"
+  },
+  "dshGis": {
+    "id": "gis-map-layout",
+    "kind": "library",
+    "domain": "map",
+    "capabilities": [
+      {
+        "tool": "map.export_layout",
+        "profile": "layout",
+        "version": "1.0.0",
+        "artifactKind": "png"
+      }
+    ],
+    "receiptVersion": 1,
+    "artifactKinds": [
+      "png"
+    ],
+    "runtimeLayer": "local",
+    "permissions": {
+      "delivery": [
+        "map.export_layout"
+      ],
+      "preview": [
+        "map.export_layout"
+      ]
+    }
   }
 }

@@ -19,7 +19,7 @@ Enable the disabled Cordis patch with native Tools, local subprocess, workspace 
 
 ## Dev Note
 
-None.
+The audited producer entry must grant `delivery` for the primary artifact kind. A valid preview receipt alone cannot authorize a ZIP member.
 
 ## Model Experience
 

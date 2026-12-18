@@ -30,7 +30,7 @@ Native JobView currently has no budget or result-reference linkage. An optional 
 
 ## Dev Note
 
-None.
+Job views keep native `status` alongside `commonStatus` and a failure or cancellation `errorCode`. When `jobViewMetadata` supplies a linked `workflowStopReason`, the separate `workflow` result uses the same status and error codes. Each owner retains its own settlement.
 
 ## Model Experience
 

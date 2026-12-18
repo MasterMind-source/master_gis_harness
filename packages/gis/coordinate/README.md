@@ -22,18 +22,18 @@ Convert valid two-dimensional GeoPackage layers between EPSG:4326 and EPSG:32654
 
 ## Use this package
 
-Use the existing Host ToolsService, native tool executor and local subprocess provider. The bundle patch declares the single `gis-coordinate` row; the deployment must supply its configuration before activation. This candidate is validated by a task-local build and packed-artifact native execution, using read-only Host peer projections. This is **not a package-manager installation** or proof that registry/profile installation works. The package contains no application launcher.
+Use the existing Host ToolsService, native tool executor and shared sandbox runner. The bundle patch declares the single `gis-coordinate` row; the deployment must supply its configuration before activation. This candidate is validated by a task-local build and packed-artifact native execution, using read-only Host peer projections. This is **not a package-manager installation** or proof that registry/profile installation works. The package contains no application launcher.
 
 ### Host configuration
 
-The normal deployment composes the package into a `dsh` profile overlay, using the Host's existing tools, native executor and local subprocess services. Resolve the package and its declared workspace dependencies through the Host build/package environment. Configure the row below with deployment-owned canonical absolute paths; do not copy task paths into shared configuration. Profile activation through `dsh plugin` is not exercised by this candidate.
+The normal deployment composes the package into a `dsh` profile overlay, using the Host's existing tools, native executor and shared sandbox runner. Resolve the package and its declared workspace dependencies through the Host build/package environment. Configure the row below with deployment-owned canonical absolute paths; do not copy task paths into shared configuration. Profile activation through `dsh plugin` is not exercised by this candidate.
 
 ```yaml
 - id: gis-coordinate
   name: '@deepseek-ai/dsh-gis-coordinate'
   config:
-    python: /absolute/path/to/python-with-osgeo
-    projDatabase: /absolute/path/to/proj.db
+    python: /usr/bin/python3
+    projDatabase: /usr/share/proj/proj.db
     workspaceRoot: /absolute/permitted/workspaces
     timeoutMs: 30000
 ```
@@ -57,7 +57,7 @@ The deployment owner must install ABI-compatible Python bindings, GDAL libraries
 
 ### Inputs, results and refusals
 
-`vector.reproject` retains exactly four required string parameters: `input`, `layer`, `output`, `targetCrs`. The JSON schema does not introduce a target enum. Execution accepts reciprocal EPSG:4326/32654 and forward EPSG:4326 to EPSG:26918 within UTM zone 18N. It reads the actual source layer CRS and uses the geographic extent to select the NAD83 operation. The rendered receipt retains the selected operation and PROJ database digest. The canonical execution value also carries the PROJ database metadata rows. Paths must be Session-relative `.gpkg` files without traversal, URLs, symlinks or transaction sidecars; the output parent must exist and the destination must be new. Layer names start with a letter and contain at most 63 letters, digits or underscores.
+`vector.reproject` retains exactly four required string parameters: `input`, `layer`, `output`, `targetCrs`. The JSON schema does not introduce a target enum. Execution accepts reciprocal EPSG:4326/32654 and forward EPSG:4326 to EPSG:26918 within UTM zone 18N. It reads the actual source layer CRS and uses the geographic extent to select the NAD83 operation. The rendered receipt retains the selected operation and PROJ database digest. The canonical execution value also carries the PROJ database metadata rows. Paths must be Session-relative `.gpkg` files without traversal, URLs, symlinks or unstable database revisions; the output parent must exist and the destination must be new. Layer names start with a letter and contain at most 63 letters, digits or underscores.
 
 Inputs and outputs are limited to 128 MiB. A layer must contain 1–100000 valid nonempty 2D unmeasured Point, LineString, Polygon, MultiPoint, MultiLineString or MultiPolygon features, with at most 4000000 bytes per geometry and 64 MiB of total geometry WKB. Unsupported/list-valued attributes fail rather than silently losing data. Longitude/latitude is traditional x/y in degrees, bounded to [-180,180]/[-90,90]; UTM eastings are [100000,900000] and northings [0,9400000] metres. These are safety bounds, not evidence that the data belongs in the intended zone.
 
@@ -72,9 +72,9 @@ The plugin does not create a separate coordinate database or send coordinates ov
 <details>
 <summary>Implementation internals — click to expand</summary>
 
-[The engine](src/engine.ts) snapshots a bounded input into a private directory, executes [the backend](src/backend.py) through the existing local managed subprocess service, copies the output, and runs complete QC on that copy. QC matches every row once, preserving field definitions, attributes, geometry structure and each vertex within 0.001 metre or 1e-8 degree. Source hashes are checked again before exclusive hard-link publication. File descriptors and Linux `/proc/self/fd` constrain path identity; a failed post-publication check retains the published output and reports `PUBLICATION_UNKNOWN` instead of attempting a path-based rollback. Cleanup pins the original temporary directory descriptor, validates its device/inode and location, and removes only registered regular files without recursive traversal. Moved/replaced directories, symlinks, unknown entries and changed file identities fail with `CLEANUP_OWNERSHIP`; resources are preserved for operator inspection. Source, delivery and identity-channel files are registered from their exclusive-create handles, never reacquired as newly owned from a later pathname observation. Immediately after OGR CreateDataSource succeeds, the backend stats its new output and writes its device/inode to a per-operation identity channel through `/proc/<Host-pid>/fd/<fd>`. The Host holds that channel descriptor until cleanup, reads it after backend exit even on failure/cancellation, and registers the result only when the current regular file matches that creation identity. It never reads a replaceable channel pathname or precreates an empty GeoPackage. Missing/invalid identity leaves backend files unowned; cleanup preserves unknown files and reports `CLEANUP_OWNERSHIP`. Direct Python backend callers may omit the channel. Cancellation does not suppress cleanup failures. Stop concurrent writers, inspect the reported directory and output hashes/ownership, and recover retained files manually before retrying. These checks do not provide atomic conditional unlink against arbitrary same-user concurrent file replacement; deployments must exclude hostile writers from the Session workspace during execution. No claim of universal race safety is made.
+[The engine](src/engine.ts) runs [the backend](src/backend.py) through the [shared runner](../sandbox-runner/README.md). SQLite online backup freezes the input. A fresh read-only worker checks every row, field definition, attribute, geometry structure and vertex within 0.001 metre or 1e-8 degree before exclusive publication.
 
-One active operation per plugin instance is allowed; overlap returns BUSY. Abort, timeout and plugin disposal terminate the managed process range and await exit before cleanup completes. Registration is a Cordis effect; disposal removes the Tool and stops the service. [The entry](src/index.ts) rejects a different subprocess provider and adds no other public Tool or generic GIS provider.
+One active operation per plugin instance is allowed; overlap returns BUSY. Abort, timeout and plugin disposal terminate the managed process range and await exit before cleanup completes. Registration is a Cordis effect; disposal removes the Tool and stops the service. [The entry](src/index.ts) adds no other public Tool or generic GIS provider.
 
 Point QC is **finite/range validation only**. Its compatibility fields `maxError=0` and `tolerance=0` are placeholders, not a measured independent error or zero uncertainty; `numericErrorEvaluated=false` makes this distinction explicit. Vector QC also shares the same PROJ algorithms with execution. Test controls provide additional limited numerical evidence, not per-call independent certification. `accuracyMetres` is backend operation metadata, never a guarantee of input measurement accuracy. All results retain `scientificStatus=UNVERIFIED`.
 
@@ -122,7 +122,7 @@ The fixed schema can share a request prefix; call parameters, hashes, paths and 
 
 ## Known Limitations and Deferred Work
 
-- Scientific certification and Windows execution are UNVERIFIED. Linux `/proc/self/fd` and hard-link publication are required by this candidate; no portable implementation is claimed.
+- Scientific certification and Windows execution are UNVERIFIED.
 - Only the stated EPSG transformations, 2D coordinates and GPKG are supported. No grid downloads, epochs, vertical transforms, rasters, generalized GIS backend or scientific error propagation are supplied.
 - Same-engine QC cannot detect a common PROJ mathematical defect. Independent arithmetic tests cover a small domain, and generalized D2 data does not establish field accuracy.
 - Full dependency/license closure, package-manager/profile installation, shipped-profile recorded Session snapshots, Fedora distribution matrix and repository-wide build/documentation gates require integration review. The included native test supplies a minimal Host-issued Session context, not a complete interactive Agent lifecycle.

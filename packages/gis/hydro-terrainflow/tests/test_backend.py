@@ -10,6 +10,17 @@ from files import Refusal
 
 
 class FlowTests(unittest.TestCase):
+    def test_flagged_perimeter_excludes_nodata_and_counts_interior(self):
+        import numpy as np
+        flags = np.zeros((224, 224), dtype='uint8')
+        flags[[0, -1], :] = 2
+        flags[:, [0, -1]] = 3
+        flags[1:-1, 1:-1].flat[:2427] = 2
+        flags[-2, -2] = 255
+        self.assertEqual(worker.boundary_counts(flags), {
+            'potentiallyTruncatedCells': 3319, 'edgeCells': 892, 'interiorCells': 2427,
+        })
+
     def test_over_budget(self):
         from osgeo import gdal
         gdal.UseExceptions()

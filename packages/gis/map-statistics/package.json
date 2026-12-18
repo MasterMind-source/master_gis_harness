@@ -59,5 +59,19 @@
     "type": "git",
     "url": "git+https://github.com/deepseek-ai/deepseek-harness.git",
     "directory": "packages/gis/map-statistics"
+  },
+  "dshGis": {
+    "id": "gis-map-statistics",
+    "kind": "tool",
+    "domain": "map",
+    "capabilities": [
+      {
+        "tool": "map.statistics.area_legend"
+      }
+    ],
+    "receiptVersion": 0,
+    "artifactKinds": [],
+    "runtimeLayer": "local",
+    "permissions": {}
   }
 }

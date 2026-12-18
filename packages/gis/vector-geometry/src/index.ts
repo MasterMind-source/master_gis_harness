@@ -2,7 +2,6 @@
 import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import { defineTool } from '@deepseek-ai/dsh-tools'
-import { LocalSubprocessRuntime } from '@deepseek-ai/dsh-subprocess-local'
 import { GeometryEngine, GeometryError, type EngineConfig } from './engine.ts'
 import { measureParameters, simplifyParameters, repairParameters, bufferParameters, outputSchema } from './schema.ts'
 /** Deployment-selected Python, approved workspace and explicit resource budgets. */
@@ -16,11 +15,10 @@ export const Config = z.object({
 /** Frozen logical plugin identity. */
 export const name = 'gis-vector-geometry'
 /** Existing Host services; provider ownership remains with the Host. */
-export const inject = ['tools','subprocess']
-/** @param ctx - Native tools and local subprocess provider. @param config - Host-approved authorization and runtime. */
+export const inject = ['tools']
+/** @param ctx - Native tools. @param config - Host-approved authorization and runtime. */
 export function apply(ctx:Context,config:Config):void {
-  if (!(ctx.subprocess instanceof LocalSubprocessRuntime)) throw new GeometryError('NOT_READY','Host local subprocess provider required')
-  const engine = new GeometryEngine(ctx.subprocess,config)
+  const engine = new GeometryEngine(config)
   ctx.effect(()=>()=>engine.dispose())
   function register(operation:'measure'|'simplify'|'repair'|'buffer', description:string, parameters:typeof measureParameters|typeof simplifyParameters|typeof repairParameters|typeof bufferParameters) {
     ctx.effect(()=>ctx.tools.register(defineTool({ name:operation === 'buffer' ? 'vector.buffer' : 'vector.geometry.' + operation,description,parameters,

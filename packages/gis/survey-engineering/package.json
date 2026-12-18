@@ -59,5 +59,19 @@
     "type": "git",
     "url": "git+https://github.com/deepseek-ai/deepseek-harness.git",
     "directory": "packages/gis/survey-engineering"
+  },
+  "dshGis": {
+    "id": "gis-survey-engineering",
+    "kind": "tool",
+    "domain": "survey",
+    "capabilities": [
+      {
+        "tool": "survey.setout_points"
+      }
+    ],
+    "receiptVersion": 0,
+    "artifactKinds": [],
+    "runtimeLayer": "local",
+    "permissions": {}
   }
 }

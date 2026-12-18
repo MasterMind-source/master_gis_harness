@@ -131,6 +131,7 @@ export type DatasetPreview =
       width: number
       height: number
       bands: number
+      bounds?: PreviewWindow | null
       crs: string
       resolution: number[] | null
       crsKnown: boolean

@@ -61,5 +61,19 @@
     "type": "git",
     "url": "git+https://github.com/deepseek-ai/deepseek-harness.git",
     "directory": "packages/gis/time-cube"
+  },
+  "dshGis": {
+    "id": "gis-time-cube",
+    "kind": "tool",
+    "domain": "time",
+    "capabilities": [
+      {
+        "tool": "cube.aggregate_rasters"
+      }
+    ],
+    "receiptVersion": 0,
+    "artifactKinds": [],
+    "runtimeLayer": "local",
+    "permissions": {}
   }
 }

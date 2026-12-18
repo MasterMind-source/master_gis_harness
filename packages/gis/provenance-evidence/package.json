@@ -49,5 +49,23 @@
   "dependencies": {
     "@deepseek-ai/dsh-gis-workbench-policy": "workspace:*",
     "@deepseek-ai/schemastery": "3.19.0"
+  },
+  "dshGis": {
+    "id": "gis-provenance-evidence",
+    "kind": "tool",
+    "domain": "evidence",
+    "capabilities": [
+      {
+        "tool": "gis.provenance.query"
+      }
+    ],
+    "receiptVersion": 0,
+    "artifactKinds": [],
+    "runtimeLayer": "host",
+    "permissions": {
+      "readOnly": [
+        "gis.provenance.query"
+      ]
+    }
   }
 }

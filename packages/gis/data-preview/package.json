@@ -60,6 +60,7 @@
   },
   "license": "MIT",
   "dependencies": {
+    "@deepseek-ai/dsh-gis-workbench-policy": "workspace:*",
     "@deepseek-ai/dsh-typert-protocol": "workspace:*",
     "@deepseek-ai/schemastery": "workspace:~",
     "zod": "4.4.3"
@@ -94,5 +95,15 @@
     "lib/typert.remote-client.js",
     "lib/typert.remote-client.d.ts",
     "cordis.patch.yml"
-  ]
+  ],
+  "dshGis": {
+    "id": "gis-data-preview",
+    "kind": "service",
+    "domain": "data",
+    "capabilities": [],
+    "receiptVersion": 0,
+    "artifactKinds": [],
+    "runtimeLayer": "local",
+    "permissions": {}
+  }
 }

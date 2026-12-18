@@ -61,5 +61,31 @@
   "scripts": {
     "bundle": "tsdown",
     "watch": "tsdown --watch"
+  },
+  "dshGis": {
+    "id": "gis-project-session",
+    "kind": "tool",
+    "domain": "project",
+    "capabilities": [
+      {
+        "tool": "project.associate"
+      },
+      {
+        "tool": "project.create"
+      },
+      {
+        "tool": "project.query"
+      },
+      {
+        "tool": "project.session"
+      },
+      {
+        "tool": "project.update"
+      }
+    ],
+    "receiptVersion": 0,
+    "artifactKinds": [],
+    "runtimeLayer": "host",
+    "permissions": {}
   }
 }

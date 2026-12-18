@@ -2,6 +2,7 @@
 """Build and verify business-profile DSPack archives from a built GIS checkout."""
 
 import argparse
+from functools import cache
 import io
 import json
 import os
@@ -16,10 +17,30 @@ from probe import digest, document, experiments_dir, write_archive
 
 ROOT = Path(__file__).resolve().parents[2]
 PREFIX = "@deepseek-ai/dsh-"
-PROFILES = {"gis-core", "gis-terrain-hydro", "gis-remote-sensing", "gis-3d-survey"}
+COMPILER = ROOT / "packages/gis/bundle-manifest/compile.mjs"
+SOURCE = json.loads(COMPILER.with_name("profiles.json").read_bytes())
+PROFILES = {key for key, row in SOURCE["profiles"].items() if row.get("pack", True)}
 PACKS = {"gis-pack-" + profile.removeprefix("gis-") for profile in PROFILES} | {"gis-pack-workbench-all"}
 HEX = re.compile(r"[0-9a-f]{64}")
 IDENTIFIER = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
+
+
+@cache
+def directory():
+    """Resolve the same reviewed definitions used by the launcher and profile compiler."""
+    return json.loads(subprocess.check_output(["node", COMPILER, "--packs"]))
+
+
+def balanced_members(row):
+    return sorted(row.get("plugins", []) + row.get("deferred", []) + row.get("supportPackages", []))
+
+
+def check_declaration(manifest, names):
+    pack = directory()["packs"].get(manifest["id"])
+    if (not pack or manifest.get("composition") != pack or manifest["profiles"] or manifest["skills"]
+            or manifest["version"] != directory()["version"]
+            or names != {PREFIX + plugin for plugin in balanced_members(pack)}):
+        raise ValueError("Invalid GIS composition or plugin ownership")
 
 
 def safe(name):
@@ -54,11 +75,12 @@ def validate(archive_path):
         payload = members(archive)
     raw = payload.pop("manifest.json")
     manifest = json.loads(raw)
-    if raw != document(manifest) or set(manifest) != {
+    balanced = manifest.get("type") == "gis-composition"
+    if raw != document(manifest) or set(manifest) != ({"composition"} if balanced else set()) | {
         "formatVersion", "manifestVersion", "id", "version", "type", "profiles", "packages", "skills", "payload",
     }:
         raise ValueError("Invalid manifest fields or encoding")
-    if (manifest["formatVersion"], manifest["manifestVersion"], manifest["id"] in PACKS) != (3, 5, True):
+    if (manifest["formatVersion"], manifest["manifestVersion"]) != (3, 5) or (not balanced and manifest["id"] not in PACKS):
         raise ValueError("Unsupported DSPack identity or version")
     if not re.fullmatch(r"\d+\.\d+\.\d+", manifest["version"]):
         raise ValueError("Invalid pack version")
@@ -74,6 +96,9 @@ def validate(archive_path):
         metadata, _ = inspect_package(payload[path])
         if (name, version) != (metadata["name"], metadata["version"]):
             raise ValueError("Package coordinate mismatch")
+        if (balanced and name.removeprefix(PREFIX) not in manifest["composition"].get("supportPackages", [])
+                and metadata.get("dshGis", {}).get("id") != name.removeprefix(PREFIX)):
+            raise ValueError("Plugin ownership mismatch")
         names.add(name)
         listed.add(path)
     profile_names = set()
@@ -104,7 +129,12 @@ def validate(archive_path):
             skill_names.add(skill)
     if manifest["skills"] != sorted(skill_names) or listed != set(payload):
         raise ValueError("Unclaimed DSPack payload")
-    if manifest["type"] == "profile":
+    if manifest["id"] == "gis-pack-workbench-all" and names.intersection({
+            PREFIX + item for item in ("gis-agent-plugin-creation", "gis-geoai-lab", "gis-dev-authoring")}):
+        raise ValueError("Developer package in flagship")
+    if balanced:
+        check_declaration(manifest, names)
+    elif manifest["type"] == "profile":
         if {"gis-" + manifest["id"].removeprefix("gis-pack-")} != profile_names:
             raise ValueError("Profile pack identity mismatch")
     elif (manifest["type"], manifest["id"], profile_names) != ("dshhome", "gis-pack-workbench-all", PROFILES):
@@ -140,6 +170,8 @@ def pack_packages(output):
             release, content = inspect_package(file.read_bytes())
             assets = {}
             for pattern in metadata.get("files", []):
+                if pattern.startswith("lib/") and "*" not in pattern and not (path.parent / pattern).is_file():
+                    raise ValueError(f"{name} missing built runtime file {pattern}")
                 for asset in path.parent.glob(pattern):
                     if asset.is_file():
                         relative = "package/" + asset.relative_to(path.parent).as_posix()
@@ -169,7 +201,7 @@ def business_closure(profile, packages):
 def build(output):
     packs = output / "packs"
     packs.mkdir()
-    profiles = json.loads(subprocess.check_output(["node", ROOT / "packages/gis/bundle-manifest/compile.mjs", "--pack-profiles"]))
+    profiles = json.loads(subprocess.check_output(["node", COMPILER, "--pack-profiles"]))
     packages = pack_packages(output)
     (output / "package-inventory.json").write_bytes(document({
         name: {**row, "path": str(row["path"])} for name, row in packages.items()
@@ -192,6 +224,44 @@ def build(output):
         archive = packs / (pack_id + ".dspack")
         write_archive(archive, payload)
         validate(archive)
+    build_balanced(output / "balanced", packages)
+
+
+def build_balanced(target, packages):
+    """Physical packs own disjoint plugin tarballs. Meta manifests carry references only."""
+    target.mkdir()
+    for pack_id, pack in directory()["packs"].items():
+        names = [PREFIX + plugin for plugin in balanced_members(pack)]
+        rows = [{"name": name, **{key: packages[name][key] for key in ("tarball", "sha256", "version")}}
+                for name in names]
+        payload = {packages[name]["tarball"]: packages[name]["path"].read_bytes() for name in names}
+        manifest = {"formatVersion": 3, "manifestVersion": 5, "type": "gis-composition", "id": pack_id,
+                    "version": directory()["version"], "composition": pack, "profiles": [], "skills": [],
+                    "packages": rows, "payload": {name: digest(data) for name, data in payload.items()}}
+        payload["manifest.json"] = document(manifest)
+        write_archive(target / (pack_id + ".dspack"), payload)
+    (target / "sha256.json").write_bytes(document(balanced_digests(target)))
+
+
+def balanced_digests(target):
+    """Check archive identity, complete composition and nested payloads before hashing."""
+    sums = {}
+    for path in sorted(target.glob("*.dspack")):
+        manifest, _ = validate(path)
+        if manifest["type"] != "gis-composition" or path.stem != manifest["id"]:
+            raise ValueError("Unexpected balanced pack")
+        sums[path.stem] = digest(path.read_bytes())
+    if sums.keys() != directory()["packs"].keys():
+        raise ValueError("Missing balanced pack")
+    return sums
+
+
+def verify_balanced(target):
+    """Check the complete archive set against its detached index."""
+    sums = balanced_digests(target)
+    if document(sums) != (target / "sha256.json").read_bytes():
+        raise ValueError("Balanced pack digest mismatch")
+    return sums
 
 
 def round_trip(packs, target):
@@ -217,7 +287,7 @@ def round_trip(packs, target):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("build", "round-trip"))
+    parser.add_argument("action", choices=("build", "round-trip", "verify-balanced"))
     parser.add_argument("output", type=Path, help="directory under GIS_EXPERIMENTS_DIR/m4 (default: sibling master_gis_experiments/m4)")
     options = parser.parse_args()
     location = options.output.resolve()
@@ -226,6 +296,11 @@ if __name__ == "__main__":
         parser.error(f"Output must be under {allowed}")
     if options.action == "build":
         build(location)
+    elif options.action == "verify-balanced":
+        index = location / "balanced" / "sha256.json"
+        if not index.is_file():
+            parser.error("Missing balanced pack digest index")
+        print(json.dumps(verify_balanced(index.parent), sort_keys=True))
     else:
         result = round_trip(location / "packs", location / "relocated")
         (location / "matrix-3.json").write_bytes(document(result))

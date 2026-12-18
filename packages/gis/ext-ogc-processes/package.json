@@ -59,5 +59,19 @@
     "type": "git",
     "url": "git+https://github.com/deepseek-ai/deepseek-harness.git",
     "directory": "packages/gis/ext-ogc-processes"
+  },
+  "dshGis": {
+    "id": "gis-ext-ogc-processes",
+    "kind": "provider",
+    "domain": "ext",
+    "capabilities": [
+      {
+        "tool": "gis_ext_ogc_processes.execute"
+      }
+    ],
+    "receiptVersion": 0,
+    "artifactKinds": [],
+    "runtimeLayer": "remote",
+    "permissions": {}
   }
 }

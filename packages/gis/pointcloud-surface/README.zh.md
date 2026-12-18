@@ -28,7 +28,7 @@ kind: package-bundle
 <a id="dev-note"></a>
 ## 开发备注
 
-无。
+`gis.receipt.v2` 结果包含 `verifiedFacts` 和确定性生成的 `deliveryCard`。读取 `extentWidthM` 和 `extentHeightM` 可获得已发布网格的宽高，单位为米。列数、行数和分辨率取自 GDAL 读回。
 
 <a id="model-experience"></a>
 ## 模型体验

@@ -1,0 +1,10 @@
+{
+  "id": "gis-pack-cartography",
+  "kind": "core",
+  "plugins": [
+    "gis-map-production",
+    "gis-map-assets",
+    "gis-map-compliance",
+    "gis-map-statistics"
+  ]
+}

@@ -3,19 +3,17 @@ import type { Context } from '@deepseek-ai/cordis'
 import schema from '@deepseek-ai/schemastery'
 import type {} from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-sandbox-policy'
-import { LocalSubprocessRuntime } from '@deepseek-ai/dsh-subprocess-local'
+import { withSandbox, SandboxError, type Sandbox } from '@deepseek-ai/dsh-gis-sandbox-runner'
 import { defineTool, type ToolRunContext } from '@deepseek-ai/dsh-tools'
 import { createHash } from 'node:crypto'
-import { constants, type BigIntStats } from 'node:fs'
-import { lstat, mkdir, mkdtemp, open, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { lstat, readdir, readFile } from 'node:fs/promises'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { z } from 'zod'
 import profile from './backend-profile.json' with { type: 'json' }
 
 export const name = 'gis-rs-spectral'
-export const inject = ['tools', 'sessions', 'sandboxPolicy', 'subprocess']
+export const inject = ['tools', 'sessions', 'sandboxPolicy']
 const tool = 'raster.spectral_index'
 const app = dirname(fileURLToPath(import.meta.url))
 const limits = profile.limits
@@ -23,11 +21,6 @@ const digest = /^[a-f0-9]{64}$/u
 const sha = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex')
 const jsonBytes = (value: object) => Buffer.from(JSON.stringify(value, null, 2) + '\n')
 const canonical = (path: string) => isAbsolute(path) && path === resolve(path) && path !== '/'
-const real = (path: string) => realpath(path).catch(() => undefined)
-const sameIdentity = (a: BigIntStats, b: BigIntStats) => a.dev === b.dev && a.ino === b.ino
-const sameInput = (a: BigIntStats, b: BigIntStats) => sameIdentity(a, b)
-  && a.nlink === b.nlink && a.size === b.size && a.mtimeNs === b.mtimeNs && a.ctimeNs === b.ctimeNs
-
 const errors = {
   BACKEND_UNAVAILABLE: 'Provide the pinned Fedora GDAL, NumPy, PROJ and CPython runtime.',
   BACKEND_FAILED: 'The isolated spectral index worker failed.',
@@ -130,52 +123,10 @@ const workerReply = z.discriminatedUnion('status', [
   }),
 ])
 
-async function stat(path: string) {
-  try { return await lstat(path, { bigint: true }) }
-  catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined
-    throw error
-  }
-}
-
-async function snapshot(root: string, approved: { path: string; sha256: string }, budget: number,
-  destination: string, signal: AbortSignal) {
-  signal.throwIfAborted()
-  const path = join(root, approved.path)
-  const entry = await stat(path)
-  if (!entry?.isFile() || entry.nlink !== 1n || await real(path) !== path) return fail('PATH_DENIED')
-  if (entry.size < 1n || entry.size > budget) return fail('BUDGET_EXCEEDED')
-  const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
-    .catch(() => fail('PATH_DENIED'))
-  try {
-    if (await real('/proc/self/fd/' + String(file.fd)) !== path || !sameInput(entry, await file.stat({ bigint: true }))) {
-      return fail('INPUT_CHANGED')
-    }
-    const output = await open(destination, 'wx', 0o400)
-    try {
-      const hash = createHash('sha256')
-      const expected = Number(entry.size)
-      const buffer = Buffer.alloc(Math.min(1024 * 1024, expected + 1))
-      let total = 0
-      while (total <= expected) {
-        signal.throwIfAborted()
-        const { bytesRead } = await file.read(buffer, 0, Math.min(buffer.length, expected + 1 - total), total)
-        if (!bytesRead) break
-        if (total + bytesRead > expected) return fail('INPUT_CHANGED')
-        hash.update(buffer.subarray(0, bytesRead))
-        for (let cursor = 0; cursor < bytesRead;) {
-          signal.throwIfAborted()
-          const { bytesWritten } = await output.write(buffer, cursor, bytesRead - cursor, total + cursor)
-          if (!bytesWritten) return fail('OUTPUT_QC_FAILED')
-          cursor += bytesWritten
-        }
-        total += bytesRead
-      }
-      if (total !== expected || hash.digest('hex') !== approved.sha256 ||
-          !sameInput(entry, await file.stat({ bigint: true }))) return fail('INPUT_CHANGED')
-      return { path, entry, ref: approved.path, sha256: approved.sha256, bytes: expected }
-    } finally { await output.close() }
-  } finally { await file.close() }
+const runtime = {
+  worker: join(app, 'backend.py'), stdoutBytes: 8192, memoryBytes: limits.addressSpaceBytes,
+  inputBytes: limits.maxRasterBytes + limits.maxDeclarationBytes + 8192,
+  outputBytes: limits.maxRasterOutputBytes + 65536,
 }
 
 class Runner {
@@ -185,74 +136,23 @@ class Runner {
 
   constructor(private readonly ctx: Context, private readonly config: Config) {}
 
-  private async local(argv: string[], cwd: string, signal: AbortSignal) {
-    signal.throwIfAborted()
-    const handle = this.ctx.subprocess.spawn({ argv, cwd, signal, graceMs: 100, env: {},
-      stdio: { stdin: 'ignore', stdout: { maxBytes: 8192 }, stderr: { maxBytes: 8192 } } })
-    const [done, exited] = await Promise.allSettled([handle.done, handle.waitForExit()])
-    if (exited.status !== 'fulfilled' || !exited.value) {
-      handle.terminate()
-      this.uncertain = true
-      return fail('OUTCOME_UNKNOWN')
-    }
-    signal.throwIfAborted()
-    const out = handle.collected.stdout?.readFrom(0)
-    if (done.status !== 'fulfilled' || !out || out.lossy) return fail('BACKEND_FAILED')
-    return { code: done.value.exitCode, text: out.text }
-  }
-
-  private async worker(stage: string, signal: AbortSignal, probe = false) {
-    const reply = await this.local([
-      '/usr/bin/bwrap', '--unshare-all', '--unshare-user', '--disable-userns', '--die-with-parent', '--new-session', '--cap-drop', 'ALL',
-      '--ro-bind', '/usr', '/usr', '--symlink', 'usr/lib64', '/lib64', '--symlink', 'usr/lib', '/lib',
-      '--dev', '/dev', '--proc', '/proc', '--size', String(32_000_000), '--tmpfs', '/tmp',
-      '--ro-bind', join(stage, 'input'), '/input',
-      '--bind', join(stage, 'output'), '/output',
-      '--ro-bind', join(app, 'backend.py'), '/backend.py',
-      '--ro-bind', join(app, 'backend-profile.json'), '/backend-profile.json',
-      '--clearenv', '--setenv', 'HOME', '/tmp', '--setenv', 'LC_ALL', 'C.UTF-8',
-      '--setenv', 'PROJ_NETWORK', 'OFF', '--setenv', 'PROJ_DATA', '/usr/share/proj',
-      '--setenv', 'GDAL_PAM_ENABLED', 'NO', '--setenv', 'GDAL_DISABLE_READDIR_ON_OPEN', 'EMPTY_DIR',
-      '--setenv', 'GDAL_CONFIG_FILE', '/dev/null', '--setenv', 'GDAL_DRIVER_PATH', 'disable',
-      '--setenv', 'OMP_NUM_THREADS', '1', '--setenv', 'OPENBLAS_NUM_THREADS', '1',
-      '--chdir', '/tmp', '/usr/bin/python3', '-I', '-S', '-B', '/backend.py', ...(probe ? ['--probe'] : []),
-    ], stage, signal)
-    if (reply.code !== 0) return fail('BACKEND_FAILED')
-    const value: unknown = JSON.parse(reply.text)
+  private async worker(job: Sandbox, probe = false) {
+    await job.prepare('backend-profile.json', JSON.stringify(profile))
+    const reply = await job.run({}, probe ? ['--probe'] : [])
+    const value: unknown = JSON.parse(reply.stdout)
     const validated = workerReply.safeParse(value)
     if (!validated.success) return fail('OUTPUT_QC_FAILED')
     if (validated.data.status === 'error') return fail(validated.data.code)
     return validated.data
   }
 
-  private async stage() {
-    const stage = await mkdtemp(join(tmpdir(), 'gis-rs-spectral-'))
-    try {
-      await mkdir(join(stage, 'input'), { mode: 0o700 })
-      await mkdir(join(stage, 'output'), { mode: 0o700 })
-      return stage
-    } catch (error) {
-      await this.remove(stage)
-      throw error
-    }
-  }
-
-  private async remove(path: string) {
-    await rm(path, { recursive: true, force: true }).catch(() => { this.ctx.logger.warn('Could not clear private spectral index staging') })
-  }
-
   async preflight() {
-    if (await real(this.config.workspaceRoot) !== this.config.workspaceRoot
-      || !(await stat(this.config.workspaceRoot))?.isDirectory()) return fail('PATH_DENIED')
-    await Promise.all(['/usr/bin/bwrap', '/usr/bin/mv'].map(path => this.ctx.subprocess.resolveExecutable(path)))
-    const stage = await this.stage()
-    try {
-      const reply = await this.worker(stage, AbortSignal.timeout(limits.timeoutMs), true)
-      if (reply.status !== 'ready') return fail('BACKEND_UNAVAILABLE')
-      return reply
-    } finally {
-      if (!this.uncertain) await this.remove(stage)
-    }
+    return withSandbox({ ...runtime, root: this.config.workspaceRoot, inputs: [] },
+      AbortSignal.timeout(limits.timeoutMs), async (job) => {
+        const reply = await this.worker(job, true)
+        if (reply.status !== 'ready') return fail('BACKEND_UNAVAILABLE')
+        return reply
+      })
   }
 
   async dispose() {
@@ -279,88 +179,91 @@ class Runner {
     authorize()
     const asset = this.config.assets.find(item => item.path === request.input)
     if (!asset) return fail('PATH_DENIED')
-    const output = request.output.slice('runs/'.length)
-    const parent = join(root, 'runs')
-    const approved = await stat(parent)
-    if (!approved?.isDirectory() || await real(parent) !== parent) return fail('PATH_DENIED')
-    if (await stat(join(parent, output))) return fail('OUTPUT_CONFLICT')
     const timeout = AbortSignal.timeout(limits.timeoutMs)
     const signal = AbortSignal.any([exec.signal, this.lifetime.signal, timeout])
-    const stage = await this.stage()
+    const filename = request.index === 'ndvi' ? 'ndvi.tif' : 'ndwi.tif'
     try {
-      const started = new Date().toISOString()
-      const inputDir = join(stage, 'input')
-      const declarationPath = join(inputDir, 'reflectance.json')
-      const declared = await snapshot(root, asset.declaration, limits.maxDeclarationBytes, declarationPath, signal)
-      const declaration = await this.declaration(declarationPath, signal)
-      if (declaration.raster_ref !== asset.path || declaration.raster_sha256 !== asset.sha256) return fail('DECLARATION_INVALID')
-      const ndvi = request.index === 'ndvi'
-      const visibleBand = request.index === 'ndvi'
-        ? ('red' in declaration.roles && declaration.roles.red.band === request.bandMap.red)
-        : ('green' in declaration.roles && declaration.roles.green.band === request.bandMap.green)
-      if (!visibleBand || declaration.roles.nir.band !== request.bandMap.nir) return fail('BAND_INVALID')
-      const numeric = await snapshot(root, asset, limits.maxRasterBytes, join(inputDir, 'reflectance.tif'), signal)
-      await writeFile(join(inputDir, 'request.json'), jsonBytes({ index: request.index, bandMap: request.bandMap }),
-        { flag: 'wx', mode: 0o400, signal })
-      const result = await this.worker(stage, signal)
-      if (result.status !== 'ok') return fail('OUTPUT_QC_FAILED')
-      const pixels = result.dimensions[0] * result.dimensions[1]
-      const { valid, invalidInput, nearZeroDenominator, outsideNominal } = result.counts
-      if (pixels !== result.pixelCount || valid + invalidInput + nearZeroDenominator !== pixels
-        || outsideNominal > valid || Object.values(result.inputCounts).some(band =>
-        band.valid + band.noData + band.nonfinite + band.masked !== pixels
-          || band.outsideNominal > band.valid || valid + nearZeroDenominator > band.valid)
-        || (valid ? result.minimum === null || result.maximum === null || result.minimum > result.maximum
-          : result.minimum !== null || result.maximum !== null)) return fail('OUTPUT_QC_FAILED')
-      const directory = join(stage, 'output')
-      const filename = ndvi ? 'ndvi.tif' : 'ndwi.tif'
-      const raster = join(directory, filename)
-      const entry = await stat(raster)
-      const products = await readdir(directory)
-      if (products.length !== 1 || products[0] !== filename
-        || !entry?.isFile() || entry.nlink !== 1n || entry.size < 4n || entry.size > limits.maxRasterOutputBytes) return fail('OUTPUT_QC_FAILED')
-      const bytes = await readFile(raster, { signal })
-      const magic = bytes.subarray(0, 4).toString('hex')
-      if (bytes.length !== Number(entry.size) || (magic !== '49492a00' && magic !== '4d4d002a')) return fail('OUTPUT_QC_FAILED')
-      const { status: _status, ...gridAndCounts } = result
-      const summary = {
-        schema_id: 'gis-harness/spectral-index-result@1.0', status: 'SUCCEEDED', recipe_id: ndvi ? 'gdal_ndvi_v1' : 'gdal_mcfeeters_ndwi_v1',
-        call_id: String(exec.callId), session_id: String(session.id),
-        index: request.index, formulaVersion: ndvi ? 'ndvi-v1' : formulaVersion,
-        formula: ndvi ? '(nir - red) / (nir + red)' : '(green - nir) / (green + nir)',
-        denominatorMinimum, axisOrder: 'easting,northing', coordinateUnit: 'metre',
-        unit: '1', outputDatatype: 'Float32', outputNoData: 'NaN',
-        roles: declaration.roles, ...gridAndCounts,
-        indexRaster: request.output + '/' + filename, receiptRef: request.output + '/receipt.json',
-        pixelQA: 'UNVERIFIED', scientificValidation: 'UNVERIFIED',
-      } as const
-      const report = jsonBytes(summary)
-      const receipt = jsonBytes({
-        ...summary, schema_id: 'gis-harness/spectral-index-receipt@1.0', plugin: name, plugin_version: '0.1.0', tool,
-        parameters: request, declaration, inputs: [numeric, declared].map(({ ref, sha256, bytes }, index) =>
-          ({ ref, sha256, bytes, role: index ? 'reflectance_declaration' : 'physical_reflectance' })),
-        backend: { ...backend, variant: profile.variant, proj_database_sha256: profile.projDatabaseSha256 },
-        execution: { state: 'completed', exitCode: 0, started_at: started, verified_at: new Date().toISOString(), limits, threads: 1 },
-        qc: { structural: 'PASS', gdalReadback: 'PASS', counts: 'PASS', science: 'UNVERIFIED' },
-        outputs: { [filename]: { sha256: sha(bytes), bytes: bytes.length },
-          'summary.json': { sha256: sha(report), bytes: report.length } },
-      })
-      await this.publish(parent, approved, output, { [filename]: bytes, 'summary.json': report, 'receipt.json': receipt },
-        signal, async () => {
-          authorize()
-          for (const input of [numeric, declared]) {
-            const current = await stat(input.path)
-            if (!current || !sameInput(current, input.entry) || await real(input.path) !== input.path) fail('INPUT_CHANGED')
-          }
+      const summary = await withSandbox({
+        ...runtime, root, inputs: [
+          { ...asset.declaration, name: 'reflectance.json', maxBytes: limits.maxDeclarationBytes },
+          { path: asset.path, sha256: asset.sha256, name: 'reflectance.tif', maxBytes: limits.maxRasterBytes },
+        ], destination: { path: request.output, directory: true, files: [filename, 'summary.json', 'receipt.json'] },
+      }, signal, async (job) => {
+        const started = new Date().toISOString()
+        const metadata = job.inputs['reflectance.json']
+        const rasterInput = job.inputs['reflectance.tif']
+        if (!metadata || !rasterInput) return fail('INPUT_CHANGED')
+        const declared = { ...metadata, ref: asset.declaration.path }
+        const declaration = await this.declaration(join(job.input, 'reflectance.json'), signal)
+        if (declaration.raster_ref !== asset.path || declaration.raster_sha256 !== asset.sha256) return fail('DECLARATION_INVALID')
+        const ndvi = request.index === 'ndvi'
+        const visibleBand = request.index === 'ndvi'
+          ? ('red' in declaration.roles && declaration.roles.red.band === request.bandMap.red)
+          : ('green' in declaration.roles && declaration.roles.green.band === request.bandMap.green)
+        if (!visibleBand || declaration.roles.nir.band !== request.bandMap.nir) return fail('BAND_INVALID')
+        const numeric = { ...rasterInput, ref: asset.path }
+        await job.prepare('request.json', jsonBytes({ index: request.index, bandMap: request.bandMap }))
+        const result = await this.worker(job)
+        if (result.status !== 'ok') return fail('OUTPUT_QC_FAILED')
+        const pixels = result.dimensions[0] * result.dimensions[1]
+        const { valid, invalidInput, nearZeroDenominator, outsideNominal } = result.counts
+        if (pixels !== result.pixelCount || valid + invalidInput + nearZeroDenominator !== pixels
+          || outsideNominal > valid || Object.values(result.inputCounts).some(band =>
+          band.valid + band.noData + band.nonfinite + band.masked !== pixels
+            || band.outsideNominal > band.valid || valid + nearZeroDenominator > band.valid)
+          || (valid ? result.minimum === null || result.maximum === null || result.minimum > result.maximum
+            : result.minimum !== null || result.maximum !== null)) return fail('OUTPUT_QC_FAILED')
+        const directory = job.output
+        const raster = join(directory, filename)
+        const entry = await lstat(raster, { bigint: true })
+        const products = await readdir(directory)
+        if (products.length !== 1 || products[0] !== filename
+          || !entry.isFile() || entry.nlink !== 1n || entry.size < 4n || entry.size > limits.maxRasterOutputBytes) return fail('OUTPUT_QC_FAILED')
+        const bytes = await readFile(raster, { signal })
+        const magic = bytes.subarray(0, 4).toString('hex')
+        if (bytes.length !== Number(entry.size) || (magic !== '49492a00' && magic !== '4d4d002a')) return fail('OUTPUT_QC_FAILED')
+        const { status: _status, ...gridAndCounts } = result
+        const summary = {
+          schema_id: 'gis-harness/spectral-index-result@1.0', status: 'SUCCEEDED', recipe_id: ndvi ? 'gdal_ndvi_v1' : 'gdal_mcfeeters_ndwi_v1',
+          call_id: String(exec.callId), session_id: String(session.id),
+          index: request.index, formulaVersion: ndvi ? 'ndvi-v1' : formulaVersion,
+          formula: ndvi ? '(nir - red) / (nir + red)' : '(green - nir) / (green + nir)',
+          denominatorMinimum, axisOrder: 'easting,northing', coordinateUnit: 'metre',
+          unit: '1', outputDatatype: 'Float32', outputNoData: 'NaN',
+          roles: declaration.roles, ...gridAndCounts,
+          indexRaster: request.output + '/' + filename, receiptRef: request.output + '/receipt.json',
+          pixelQA: 'UNVERIFIED', scientificValidation: 'UNVERIFIED',
+        } as const
+        const report = jsonBytes(summary)
+        const receipt = jsonBytes({
+          ...summary, schema_id: 'gis-harness/spectral-index-receipt@1.0', plugin: name, plugin_version: '0.1.0', tool,
+          parameters: request, declaration, inputs: [numeric, declared].map(({ ref, sha256, bytes }, index) =>
+            ({ ref, sha256, bytes, role: index ? 'reflectance_declaration' : 'physical_reflectance' })),
+          backend: { ...backend, variant: profile.variant, proj_database_sha256: profile.projDatabaseSha256 },
+          execution: { state: 'completed', exitCode: 0, started_at: started, verified_at: new Date().toISOString(), limits, threads: 1 },
+          qc: { structural: 'PASS', gdalReadback: 'PASS', counts: 'PASS', science: 'UNVERIFIED' },
+          outputs: { [filename]: { sha256: sha(bytes), bytes: bytes.length },
+            'summary.json': { sha256: sha(report), bytes: report.length } },
         })
+        await job.artifact('summary.json', report)
+        await job.artifact('receipt.json', receipt)
+        authorize()
+        return summary
+      })
       if (signal.aborted) throw new SpectralError('OUTPUT_COMMITTED', summary.receiptRef)
       return summary
     } catch (error) {
       if (error instanceof SpectralError) throw error
+      if (error instanceof SandboxError && ['CLEANUP_FAILED', 'PUBLICATION_UNKNOWN', 'OUTCOME_UNKNOWN'].includes(error.code)) {
+        this.uncertain = true
+        return fail('OUTCOME_UNKNOWN')
+      }
       if (signal.aborted) return fail(timeout.aborted && !exec.signal.aborted && !this.lifetime.signal.aborted ? 'TIMEOUT' : 'CANCELLED')
+      if (error instanceof SandboxError) {
+        if (error.code === 'OUTPUT_EXISTS') return fail('OUTPUT_CONFLICT')
+        if (Object.hasOwn(errors, error.code)) return fail(error.code as keyof typeof errors)
+      }
       return fail('OUTPUT_QC_FAILED')
-    } finally {
-      if (!this.uncertain) await this.remove(stage)
     }
   }
 
@@ -372,52 +275,10 @@ class Runner {
     if (!parsed.success) return fail('DECLARATION_INVALID')
     return parsed.data
   }
-
-  private async publish(parent: string, approved: BigIntStats, output: string,
-    products: Record<string, Buffer>, signal: AbortSignal, verify: () => Promise<void>) {
-    const root = await open(parent, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW)
-      .catch(() => fail('PATH_DENIED'))
-    const held = '/proc/' + String(process.pid) + '/fd/' + String(root.fd)
-    let stage: string | undefined
-    try {
-      if (!sameIdentity(await root.stat({ bigint: true }), approved) || await real(held) !== parent) return fail('PATH_DENIED')
-      stage = await mkdtemp(join(held, '.gis-rs-spectral-'))
-      const staged = await stat(stage)
-      if (!staged) return fail('OUTPUT_QC_FAILED')
-      for (const [name, bytes] of Object.entries(products)) {
-        const file = join(stage, name)
-        await writeFile(file, bytes, { flag: 'wx', mode: 0o600, signal })
-        if (!(await readFile(file, { signal })).equals(bytes)) return fail('OUTPUT_QC_FAILED')
-      }
-      const target = join(held, output)
-      await verify()
-      if (await real(held) !== parent) return fail('PATH_DENIED')
-      if (await stat(target)) return fail('OUTPUT_CONFLICT')
-      signal.throwIfAborted()
-      // Once exclusive rename starts, wait for its result before settling cancellation.
-      try {
-        const result = await this.local(['/usr/bin/mv', '--no-copy', '--update=none-fail', '-T', '--', stage, target],
-          parent, AbortSignal.timeout(limits.timeoutMs))
-        const atTarget = await stat(target)
-        if (result.code === 0 && atTarget?.isDirectory() && sameIdentity(staged, atTarget) && await real(held) === parent) return
-        if (result.code !== 0 && atTarget && !sameIdentity(staged, atTarget)) return fail('OUTPUT_CONFLICT')
-      } catch (error) {
-        if (error instanceof SpectralError && error.code === 'OUTPUT_CONFLICT') throw error
-      }
-      this.uncertain = true
-      return fail('OUTCOME_UNKNOWN')
-    } finally {
-      if (stage && !this.uncertain) await this.remove(stage)
-      await root.close()
-    }
-  }
 }
 
 /** Probe the local backend before registering the tool. Disposal awaits pending worker exit. */
 export async function apply(ctx: Context, config: Config) {
-  if (process.platform !== 'linux' || process.arch !== 'x64' || !(ctx.subprocess instanceof LocalSubprocessRuntime)) {
-    return fail('BACKEND_UNAVAILABLE')
-  }
   const verified = configSpec.safeParse(config)
   if (!verified.success) return fail('INVALID_REQUEST')
   const runner = new Runner(ctx, verified.data)

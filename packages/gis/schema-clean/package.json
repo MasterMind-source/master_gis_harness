@@ -50,5 +50,42 @@
       "patch": "cordis.patch.yml"
     }
   },
-  "license": "MIT"
+  "license": "MIT",
+  "dshGis": {
+    "id": "gis-schema-clean",
+    "kind": "tool",
+    "domain": "vector",
+    "capabilities": [
+      {
+        "tool": "dataset.attributes.clean",
+        "profile": "schema",
+        "version": "0.2.2-rc.1",
+        "artifactKind": "gpkg"
+      },
+      {
+        "tool": "dataset.schema_validate",
+        "profile": "schema",
+        "version": "0.2.2-rc.1"
+      }
+    ],
+    "receiptVersion": 1,
+    "artifactKinds": [
+      "gpkg"
+    ],
+    "runtimeLayer": "local",
+    "permissions": {
+      "delivery": [
+        "dataset.attributes.clean"
+      ],
+      "preview": [
+        "dataset.attributes.clean"
+      ],
+      "readOnly": [
+        "dataset.schema_validate"
+      ],
+      "batchRead": [
+        "dataset.schema_validate"
+      ]
+    }
+  }
 }

@@ -51,5 +51,31 @@
       "patch": "cordis.patch.yml"
     }
   },
-  "license": "MIT"
+  "license": "MIT",
+  "dshGis": {
+    "id": "gis-vector-spatial-join",
+    "kind": "tool",
+    "domain": "vector",
+    "capabilities": [
+      {
+        "tool": "spatial.relate",
+        "profile": "native",
+        "version": "1.0.0",
+        "artifactKind": "gpkg"
+      }
+    ],
+    "receiptVersion": 1,
+    "artifactKinds": [
+      "gpkg"
+    ],
+    "runtimeLayer": "local",
+    "permissions": {
+      "delivery": [
+        "spatial.relate"
+      ],
+      "preview": [
+        "spatial.relate"
+      ]
+    }
+  }
 }

@@ -65,7 +65,7 @@ function validate(request: ContextRequest, config: Config): void {
     throw inputError('reference, item or byte budget exceeds the configured range')
   }
   if (taskFacets.length > 32 || taskFacets.some(facet => facet.length > 128)
-    || request.requiredFields.length > 11 || (request.optionalFields?.length ?? 0) > 11) {
+    || request.requiredFields.length > 12 || (request.optionalFields?.length ?? 0) > 12) {
     throw inputError('task facets or fields exceed the metadata limit')
   }
   const ids = new Set<string>()

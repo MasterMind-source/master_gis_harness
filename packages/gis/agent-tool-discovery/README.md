@@ -29,6 +29,8 @@ The optional service patch starts disabled. The Host API `discover(agent, toolSe
 
 A host GIS route policy filters mapped tools in both discovery views. Route selection changes invalidate discovery references.
 
+Deferred tools remain candidates until activation. Revocation removes them from admitted results.
+
 ## Dev Note
 
 None.

@@ -243,12 +243,6 @@ def vector(q):
         out = ogr.GetDriverByName('GPKG').CreateDataSource(q['output'])
         if out is None:
             fail('OUTPUT', 'GeoPackage creation failed')
-        # The Host retains this descriptor; a renamed channel path cannot redirect it.
-        if 'identityChannel' in q:
-            identity = os.stat(q['output'], follow_symlinks=False)
-            with open(q['identityChannel'], 'w', encoding='utf-8') as channel:
-                json.dump({'dev': identity.st_dev, 'ino': identity.st_ino}, channel)
-                channel.flush()
         dest = out.CreateLayer('reproject', srs(target), original.GetGeomType())
         for i in range(original.GetLayerDefn().GetFieldCount()):
             if dest.CreateField(original.GetLayerDefn().GetFieldDefn(i)) != 0:

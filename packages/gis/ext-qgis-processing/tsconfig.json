@@ -8,6 +8,7 @@
     "src"
   ],
   "references": [
+    { "path": "../sandbox-runner" },
     {
       "path": "../../../vendor/cordis"
     },
@@ -16,9 +17,6 @@
     },
     {
       "path": "../../core/tools"
-    },
-    {
-      "path": "../../subprocess/subprocess"
     },
     {
       "path": "../../sandbox/sandbox-policy"

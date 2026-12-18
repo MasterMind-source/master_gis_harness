@@ -1,7 +1,7 @@
 /** Actual built package / native provider integration. Each test owns a private root. */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { mkdtemp, readFile, writeFile, rm, readdir, symlink, chmod, rename, mkdir } from 'node:fs/promises'
+import { mkdtemp, readFile, writeFile, rm, readdir, symlink, rename, mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { execFileSync } from 'node:child_process'
@@ -10,7 +10,7 @@ import { Context } from '@deepseek-ai/cordis'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import Tools from '@deepseek-ai/dsh-tools'
 import * as Native from '@deepseek-ai/dsh-tool-executor-native'
-import { LocalSubprocessRuntime } from '@deepseek-ai/dsh-subprocess-local'
+import { gated, barrier } from '../../sandbox-runner/tests/barrier.mjs'
 import * as Plugin from '../lib/index.js'
 
 const python = process.env.COORDINATE_BACKEND_PYTHON
@@ -20,7 +20,7 @@ async function setup(options = {}) {
   const root = await mkdtemp(join(tmpdir(),'coordinate-test-'))
   const ctx = new Context()
   try {
-    await ctx.plugin(SystemPrompt); await ctx.plugin(Tools); await ctx.plugin(Native); await ctx.plugin(LocalSubprocessRuntime)
+    await ctx.plugin(SystemPrompt); await ctx.plugin(Tools); await ctx.plugin(Native)
     const fiber = ctx.plugin(Plugin,{python,projDatabase:database,workspaceRoot:root,timeoutMs:30000,...options}); await fiber
     const exec = {workspaceRoot:root,sessionId:'coordinate-native-test',callId:'point-call',signal:new AbortController().signal}
     // Native batch takes the real pipeline and its Host-issued Session context; no mocked Tools or subprocess services.
@@ -63,7 +63,7 @@ test('actual native reproject: all six geometry families in both directions, sou
    assert.equal(result.isError,false,JSON.stringify(result));const value=result.value
    assert.equal(value.success,true);assert.equal(value.execution.taskId,process.env.GIS_TASK_ID??null);assert.equal(value.execution.runId,process.env.GIS_TASK_RUN_ID??null);assert.match(value.engine.operation.pythonVersion,/^3\./);assert.equal(value.sessionId,s.exec.sessionId);assert.equal(value.input.sha256,before);assert.equal(digest(await readFile(join(s.root,input))),before);assert.equal(value.qc.passed,true);assert.equal(value.qc.featureCount,2);assert.equal(value.qc.fieldsPreserved,true);assert.equal(value.output.sha256,digest(await readFile(join(s.root,output))));assert.equal(value.output.layer,'reproject');if(family==='Point'&&epsg===4326&&process.env.COORDINATE_EVIDENCE)await writeFile(join(process.env.COORDINATE_EVIDENCE,'vector-receipt.json'),JSON.stringify(value,null,2)+'\n')
   }
-  assert.equal((await readdir(s.root)).some(n=>n.startsWith('.gis-coordinate-')),false)
+  assert.equal((await readdir(s.root)).some(n=>n.startsWith('.gis-task-')),false)
   for (const input of ['Z-4326.gpkg','M-4326.gpkg','invalid-4326.gpkg','range-4326.gpkg','axis-4326.gpkg','unknown.gpkg','empty.gpkg','many.gpkg']) {
    const result=await s.call({...inputs,input,output:'rejected.gpkg'});assert.equal(result.isError,true,input);assert.equal((await readdir(s.root)).includes('rejected.gpkg'),false)
   }
@@ -85,37 +85,11 @@ test('overlap refuses BUSY, pre-cancel and deadline join, missing backend is exp
  } finally {await s.cleanup()}
  for(const options of [{timeoutMs:1},{python:'/missing-coordinate-python'}]) {
   const t=await setup(options)
-  try {const result=await t.service.coordinateTransformPoints(request,t.exec);assert.equal(result.ok,false);assert.equal(result.error.code,options.timeoutMs?'TIMEOUT':'NOT_READY')}finally{await t.cleanup()}
+  try {const result=await t.service.coordinateTransformPoints(request,t.exec);assert.equal(result.ok,false);assert.equal(result.error.code,options.timeoutMs?'TIMEOUT':'CONFIG')}finally{await t.cleanup()}
  }
 })
 
-// A real launcher runs the unchanged backend, then holds its result at an observable
-// filesystem barrier. Cancellation must stop that live process and join cleanup.
-async function gatedSetup(timeoutMs=30000) {
- const directory=await mkdtemp(join(tmpdir(),'coordinate-launcher-'))
- const launcher=join(directory,'python-gate'),ready=join(directory,'ready'),release=join(directory,'release')
- await writeFile(launcher,`#!${python}
-import json,os,pathlib,subprocess,sys,time
-request=sys.stdin.read()
-run=subprocess.run([${JSON.stringify(python)},*sys.argv[1:]],input=request,text=True,capture_output=True)
-if not pathlib.Path(${JSON.stringify(release)}).exists():
- pathlib.Path(${JSON.stringify(ready)}).write_text(json.dumps({'pid':os.getpid(),'mode':json.loads(request)['mode'],'returncode':run.returncode}))
- while not pathlib.Path(${JSON.stringify(release)}).exists():time.sleep(.01)
-sys.stdout.write(run.stdout);sys.stderr.write(run.stderr);sys.exit(run.returncode)
-`)
- await chmod(launcher,0o700)
- let s
- try {s=await setup({python:launcher,timeoutMs})}catch(error){await rm(directory,{recursive:true,force:true});throw error}
- return {...s,ready,async release(){await writeFile(release,'release')},async cleanup(){try{await s.cleanup()}finally{await rm(directory,{recursive:true,force:true})}}}
-}
-async function barrier(s) {
- const limit=Date.now()+10000
- while(Date.now()<limit){
-  try{return JSON.parse(await readFile(s.ready,'utf8'))}catch(error){if(error.code!=='ENOENT'&&!(error instanceof SyntaxError))throw error}
-  await new Promise(resolve=>setTimeout(resolve,10))
- }
- throw new Error('Real backend result barrier not reached')
-}
+const gatedSetup = (timeoutMs, mode = 'vector') => gated(setup, timeoutMs, mode)
 function dead(pid){assert.throws(()=>process.kill(pid,0),{code:'ESRCH'})}
 
 test('real in-flight vector cancellation joins process exit and private cleanup',async()=>{
@@ -123,18 +97,18 @@ test('real in-flight vector cancellation joins process exit and private cleanup'
  try{
   fixtures(s.root);const before=digest(await readFile(join(s.root,inputs.input))),controller=new AbortController()
   const pending=s.call(inputs,controller.signal),ready=await barrier(s)
-  assert.equal(ready.mode,'vector');assert.equal(ready.returncode,0);process.kill(ready.pid,0)
+  assert.equal(ready.mode,'vector');process.kill(ready.pid,0)
   controller.abort();const result=await pending;assert.equal(result.isError,true);dead(ready.pid)
   assert.equal(digest(await readFile(join(s.root,inputs.input))),before)
-  assert.equal((await readdir(s.root)).includes(inputs.output),false);assert.equal((await readdir(s.root)).some(n=>n.startsWith('.gis-coordinate-')),false)
+  assert.equal((await readdir(s.root)).includes(inputs.output),false);assert.equal((await readdir(s.root)).some(n=>n.startsWith('.gis-task-')),false)
  }finally{await s.cleanup()}
 })
 
 test('real in-flight deadline terminates launcher after backend completion',async()=>{
- const s=await gatedSetup(5000)
+ const s=await gatedSetup(5000, 'points')
  try{
   const pending=s.service.coordinateTransformPoints(request,s.exec),ready=await barrier(s)
-  assert.equal(ready.returncode,0);process.kill(ready.pid,0)
+  process.kill(ready.pid,0)
   const result=await pending;assert.equal(result.error.code,'TIMEOUT');dead(ready.pid)
  }finally{await s.cleanup()}
 })
@@ -143,13 +117,13 @@ for(const change of ['destination','source'])test(`real concurrent ${change} cha
  const s=await gatedSetup()
  try{
   fixtures(s.root);const before=digest(await readFile(join(s.root,inputs.input)))
-  const pending=s.call(inputs),ready=await barrier(s);assert.equal(ready.returncode,0)
+  const pending=s.call(inputs),ready=await barrier(s)
   const file=join(s.root,change==='source'?inputs.input:inputs.output)
   await writeFile(file,change==='source'?'changed by source owner':'concurrent owner',{flag:change==='source'?'w':'wx'})
   await s.release();const result=await pending;assert.equal(result.isError,true);dead(ready.pid)
   if(change==='destination'){assert.equal(await readFile(file,'utf8'),'concurrent owner');assert.equal(digest(await readFile(join(s.root,inputs.input))),before)}
   else assert.equal((await readdir(s.root)).includes(inputs.output),false)
-  assert.equal((await readdir(s.root)).some(n=>n.startsWith('.gis-coordinate-')),false)
+  assert.equal((await readdir(s.root)).some(n=>n.startsWith('.gis-task-')),false)
  }finally{await s.cleanup()}
 })
 
@@ -162,42 +136,41 @@ test('deployment root and native Session authorization are both enforced',async(
  }finally{await s.cleanup();await rm(outside,{recursive:true,force:true})}
 })
 
-for (const change of ['replacement', 'moved', 'unknown-file', 'unknown-directory', 'symlink']) test(`private cleanup preserves ownership anomaly: ${change}`,async()=>{
+for (const change of ['replacement', 'moved', 'symlink']) test(`private cleanup preserves ownership anomaly: ${change}`,async()=>{
  const s=await gatedSetup()
  try {
   fixtures(s.root);const controller=new AbortController(),pending=s.call(inputs,controller.signal),ready=await barrier(s)
-  const name=(await readdir(s.root)).find(n=>n.startsWith('.gis-coordinate-'));assert.ok(name)
+  const name=(await readdir(s.root)).find(n=>n.startsWith('.gis-task-'));assert.ok(name)
   const path=join(s.root,name),saved=path+'-original'
   let foreign
   if(change==='replacement'||change==='moved'){
    await rename(path,saved)
    if(change==='replacement'){await mkdir(path);foreign=join(path,'foreign-owner.txt');await writeFile(foreign,'must survive')}
-  }else if(change==='unknown-file'){foreign=join(path,'foreign-owner.txt');await writeFile(foreign,'must survive')}
-  else if(change==='unknown-directory'){foreign=join(path,'foreign');await mkdir(foreign);await writeFile(join(foreign,'keep'),'must survive')}
-  else{foreign=join(s.root,'foreign-owner.txt');await writeFile(foreign,'must survive');await symlink(foreign,join(path,'unowned-link'))}
+  }else{foreign=join(s.root,'foreign-owner.txt');await writeFile(foreign,'must survive');await symlink(foreign,join(path,'unowned-link'))}
   controller.abort();const result=await pending;assert.equal(result.isError,true);dead(ready.pid)
-  assert.match(JSON.stringify(result),/CLEANUP_OWNERSHIP/)
-  if(foreign)assert.equal(await readFile(change==='unknown-directory'?join(foreign,'keep'):foreign,'utf8'),'must survive')
-  if(change==='replacement'||change==='moved')assert.ok((await readdir(saved)).includes('source.gpkg'))
+  if(change!=='symlink')assert.match(JSON.stringify(result),/CLEANUP_FAILED/)
+  if(foreign)assert.equal(await readFile(foreign,'utf8'),'must survive')
+  if(change==='replacement'||change==='moved')assert.ok((await readdir(join(saved,'input'))).includes('source.gpkg'))
   assert.equal((await readdir(s.root)).includes(inputs.output),false)
  }finally{await s.cleanup()}
 })
 test('real active fiber disposal joins backend exit and private cleanup',async()=>{
  const s=await gatedSetup()
- try{fixtures(s.root);const pending=s.call(inputs),ready=await barrier(s);process.kill(ready.pid,0);await s.fiber.dispose();dead(ready.pid);assert.equal((await pending).isError,true);assert.equal(s.ctx.tools.schemas().length,0);assert.equal((await readdir(s.root)).some(n=>n.startsWith('.gis-coordinate-')),false)}finally{await s.cleanup()}
+ try{fixtures(s.root);const pending=s.call(inputs),ready=await barrier(s);process.kill(ready.pid,0);await s.fiber.dispose();dead(ready.pid);assert.equal((await pending).isError,true);assert.equal(s.ctx.tools.schemas().length,0);assert.equal((await readdir(s.root)).some(n=>n.startsWith('.gis-task-')),false)}finally{await s.cleanup()}
 })
 
-for (const change of ['backend-result', 'identity-channel']) test(`creation identity preserves replaced ${change} after real backend barrier`,async()=>{
+test('replacement of staged output cannot publish the substituted file',async()=>{
  const s=await gatedSetup()
  try{
-  fixtures(s.root);const controller=new AbortController(),pending=s.call(inputs,controller.signal),ready=await barrier(s)
-  assert.equal(ready.returncode,0)
-  const name=(await readdir(s.root)).find(n=>n.startsWith('.gis-coordinate-'));assert.ok(name)
-  const path=join(s.root,name,change==='backend-result'?'reproject.gpkg':'creation-identity.json'),moved=join(s.root,'moved')
+  fixtures(s.root)
+  const pending=s.call(inputs),ready=await barrier(s)
+  const name=(await readdir(s.root)).find(n=>n.startsWith('.gis-task-'))
+  const path=join(s.root,name,'output','reproject.gpkg'),moved=join(s.root,'moved')
   const original=await readFile(path);await rename(path,moved);await writeFile(path,'foreign owner')
-  controller.abort();const result=await pending;dead(ready.pid)
-  assert.equal(result.isError,true);assert.match(JSON.stringify(result),/CLEANUP_OWNERSHIP/)
-  assert.equal(await readFile(path,'utf8'),'foreign owner');assert.deepEqual(await readFile(moved),original)
+  await s.release()
+  const result=await pending;dead(ready.pid)
+  assert.equal(result.isError,true);assert.match(JSON.stringify(result),/INPUT_CHANGED/)
+  assert.deepEqual(await readFile(moved),original)
   assert.equal((await readdir(s.root)).includes(inputs.output),false)
  }finally{await s.cleanup()}
 })

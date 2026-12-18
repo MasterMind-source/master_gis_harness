@@ -59,5 +59,19 @@
     "type": "git",
     "url": "git+https://github.com/deepseek-ai/deepseek-harness.git",
     "directory": "packages/gis/survey-adjustment"
+  },
+  "dshGis": {
+    "id": "gis-survey-adjustment",
+    "kind": "tool",
+    "domain": "survey",
+    "capabilities": [
+      {
+        "tool": "survey.adjust_network"
+      }
+    ],
+    "receiptVersion": 0,
+    "artifactKinds": [],
+    "runtimeLayer": "local",
+    "permissions": {}
   }
 }

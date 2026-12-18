@@ -1,0 +1,17 @@
+{
+  "id": "gis-pack-terrain-hydro",
+  "kind": "core",
+  "plugins": [
+    "gis-hydro-flood",
+    "gis-hydro-terrainflow",
+    "gis-hydro-watershed",
+    "gis-raster-algebra",
+    "gis-raster-classification",
+    "gis-raster-grid",
+    "gis-raster-io",
+    "gis-raster-statistics",
+    "gis-terrain-derivatives",
+    "gis-terrain-surface-model",
+    "gis-terrain-visibility"
+  ]
+}

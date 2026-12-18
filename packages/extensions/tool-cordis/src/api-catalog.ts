@@ -4177,7 +4177,7 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     methods: [
       {
         signature: 'stage(agent: ScopeKey, deferred: readonly string[], active: readonly string[]): void',
-        description: 'Replace the next native step\'s deferred pool and requested activations. Requests are pinned to registration identity and still require fresh admission.',
+        description: 'Replace the next native step\'s deferred pool and requested activations. Requests are pinned to registration identity and still require fresh admission. Revocation immediately invalidates earlier grants, including calls waiting for approval.',
         parameters: [{ name: 'agent', description: 'live Agent owning this policy.' }, { name: 'deferred', description: 'names withheld from immediate execution, including future registrations.' }, { name: 'active', description: 'subset to offer on subsequent admitted steps.' }],
       },
       {
@@ -6179,7 +6179,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'ContextField',
-    declaration: 'export type ContextField = \'crs\' | \'axisOrder\' | \'horizontalUnit\' | \'verticalDatum\' | \'dimensions\' | \'extent\' | \'fields\' | \'bands\' | \'noData\' | \'qc\' | \'limitations\';',
+    declaration: 'export type ContextField = \'geometry\' | \'crs\' | \'axisOrder\' | \'horizontalUnit\' | \'verticalDatum\' | \'dimensions\' | \'extent\' | \'fields\' | \'bands\' | \'noData\' | \'qc\' | \'limitations\';',
   },
   {
     name: 'ContextFieldResult',
@@ -6391,7 +6391,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'DatasetPreview',
-    declaration: 'export type DatasetPreview = {\n    kind: \'metadata\';\n    schemaVersion: 2;\n    sha256: string;\n    scienceStatus: string;\n    source: PreviewSource;\n    name: string;\n    bytes: number;\n    revision: string;\n    format: string;\n    layers: DatasetLayer[];\n    totalLayers: number;\n    raster: {\n        width: number;\n        height: number;\n        bands: number;\n        crs: string;\n        resolution: number[] | null;\n        crsKnown: boolean;\n        noData: string | null;\n        dataType: string;\n    } | null;\n} | {\n    kind: \'vector\';\n    layer: number;\n    offset: number;\n    more: boolean;\n    fields: DatasetField[];\n    totalFields: number;\n    rows: DatasetRow[];\n    bounds: PreviewWindow | null;\n    features: MapFeature[];\n    sampleLimited: boolean;\n} | {\n    kind: \'vector-viewport\';\n    features: MapFeature[];\n    crs: string;\n    bounds: PreviewWindow | null;\n    renderedFeatures: number;\n    vertices: number;\n    sampleLimited: boolean;\n    requestId?: string | undefined;\n} | {\n    kind: \'vector-attributes\';\n    fields: DatasetField[];\n    totalFields: number;\n    rows: DatasetRow[];\n    more: boolean;\n    totalRows: number | null;\n    requestId?: string | undefined;\n} | {\n    kind: \'vector-feature\';\n    feature: MapFeature | null;\n    bounds: PreviewWindow | null;\n    crs: string;\n    requestId?: string | undefined;\n} | {\n    kind: \'raster\';\n    crs: string;\n    bounds: PreviewWindow | null;\n    bands: number[];\n    histogram: number[][];\n    scienceStatus: st /* …truncated — full shape in source */',
+    declaration: 'export type DatasetPreview = {\n    kind: \'metadata\';\n    schemaVersion: 2;\n    sha256: string;\n    scienceStatus: string;\n    source: PreviewSource;\n    name: string;\n    bytes: number;\n    revision: string;\n    format: string;\n    layers: DatasetLayer[];\n    totalLayers: number;\n    raster: {\n        width: number;\n        height: number;\n        bands: number;\n        bounds?: PreviewWindow | null;\n        crs: string;\n        resolution: number[] | null;\n        crsKnown: boolean;\n        noData: string | null;\n        dataType: string;\n    } | null;\n} | {\n    kind: \'vector\';\n    layer: number;\n    offset: number;\n    more: boolean;\n    fields: DatasetField[];\n    totalFields: number;\n    rows: DatasetRow[];\n    bounds: PreviewWindow | null;\n    features: MapFeature[];\n    sampleLimited: boolean;\n} | {\n    kind: \'vector-viewport\';\n    features: MapFeature[];\n    crs: string;\n    bounds: PreviewWindow | null;\n    renderedFeatures: number;\n    vertices: number;\n    sampleLimited: boolean;\n    requestId?: string | undefined;\n} | {\n    kind: \'vector-attributes\';\n    fields: DatasetField[];\n    totalFields: number;\n    rows: DatasetRow[];\n    more: boolean;\n    totalRows: number | null;\n    requestId?: string | undefined;\n} | {\n    kind: \'vector-feature\';\n    feature: MapFeature | null;\n    bounds: PreviewWindow | null;\n    crs: string;\n    requestId?: string | undefined;\n} | {\n    kind: \'raster\';\n    crs: string;\n    bounds: PreviewWindow | null;\n    bands: number[];\n    histo /* …truncated — full shape in source */',
   },
   {
     name: 'DatasetPreviewRequest',
@@ -6587,7 +6587,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'ExecuteStep',
-    declaration: 'export type ExecuteStep = (sessionId: string, step: {\n    tool: string;\n    arguments: string;\n}) => Promise<{\n    ok: true;\n    value: unknown;\n} | {\n    ok: false;\n    code: string;\n    width?: number;\n    height?: number;\n    cellCount?: number;\n    maxCells?: number;\n}>;',
+    declaration: 'export type ExecuteStep = (sessionId: string, step: {\n    tool: string;\n    arguments: string;\n}) => Promise<{\n    ok: true;\n    value: unknown;\n} | ({\n    ok: false;\n    code: string;\n} & z.infer<typeof watchdogMetrics>)>;',
   },
   {
     name: 'Execution',
@@ -8227,7 +8227,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'ResolvedToolSet',
-    declaration: 'export interface ResolvedToolSet {\n    readonly exposure?: (name: string) => \'immediate\' | \'deferred\' | \'activated\' | undefined;\n    readonly registration?: (name: string) => object | undefined;\n    dispose(): void;\n    view(scope: ScopeKey | undefined): ReadonlyMap<string, ToolDefinition>;\n}',
+    declaration: 'export interface ResolvedToolSet {\n    readonly exposure?: (name: string) => \'immediate\' | \'deferred\' | \'activated\' | undefined;\n    readonly recheck?: (name: string, signal: AbortSignal) => boolean | Promise<boolean>;\n    readonly registration?: (name: string) => object | undefined;\n    dispose(): void;\n    view(scope: ScopeKey | undefined): ReadonlyMap<string, ToolDefinition>;\n}',
   },
   {
     name: 'RestartReason',

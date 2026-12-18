@@ -1,0 +1,267 @@
+{
+  "surface": {
+    "success": true,
+    "tool": "pointcloud.surface",
+    "sessionId": "v63",
+    "callId": "pointcloud.surface-call",
+    "plugin": "gis-pointcloud-surface",
+    "pluginVersion": "0.1.0",
+    "scientificValidation": "UNVERIFIED",
+    "operation": "dsm",
+    "input": {
+      "path": "filtered.las",
+      "sha256": "c1cd9156757100d4c77920d4ef33f1e726e551341baab44f39755d91ea2d1055",
+      "sizeBytes": 410647,
+      "pointCount": 20521,
+      "bounds": [
+        453631.16,
+        3949474.81,
+        454000,
+        3949999.98
+      ],
+      "crs": "EPSG:26918"
+    },
+    "output": {
+      "path": "dsm.tif",
+      "sha256": "e3276b034c732d90057be74df57a252a87cf385d8bae6f571ad17a961e80c318",
+      "sizeBytes": 4318,
+      "mediaType": "image/tiff"
+    },
+    "grid": {
+      "width": 74,
+      "height": 106,
+      "crs": "EPSG:26918",
+      "resolution": 5,
+      "bounds": [
+        453630,
+        3949470,
+        454000,
+        3950000
+      ],
+      "nodata": -9999
+    },
+    "qc": {
+      "status": "PASSED",
+      "readbackPassed": true,
+      "validCells": 1348,
+      "nodataCells": 6496
+    },
+    "backend": {
+      "name": "PDAL",
+      "version": "2.9.3",
+      "algorithm": "writers.gdal:max"
+    },
+    "warnings": [
+      "DSM is the maximum Z observed within the fixed radius; it is not a scientific canopy or terrain certification.",
+      "DTM and CHM recipes are not enabled in this first slice."
+    ],
+    "execution": {
+      "state": "completed",
+      "exitCode": 0
+    },
+    "receiptVersion": "gis.receipt.v2",
+    "verifiedFacts": [
+      {
+        "name": "extentWidthM",
+        "value": 370,
+        "unit": "m",
+        "definition": "DSM grid width",
+        "formulaVersion": "1",
+        "sourceField": "grid.width * grid.resolution",
+        "readbackHash": "885c71cc35bf3711ac63a5f6882c24ffebaf7e4210088105e22977d6d461017a"
+      },
+      {
+        "name": "extentHeightM",
+        "value": 530,
+        "unit": "m",
+        "definition": "DSM grid height",
+        "formulaVersion": "1",
+        "sourceField": "grid.height * grid.resolution",
+        "readbackHash": "885c71cc35bf3711ac63a5f6882c24ffebaf7e4210088105e22977d6d461017a"
+      }
+    ],
+    "deliveryCard": "extentWidthM=370 m (DSM grid width)\nextentHeightM=530 m (DSM grid height)"
+  },
+  "flow": {
+    "success": true,
+    "tool": "hydro.terrainflow",
+    "sessionId": "v63",
+    "callId": "hydro.terrainflow-call",
+    "plugin": "gis-hydro-terrainflow",
+    "pluginVersion": "1.1.0",
+    "source": {
+      "path": "raleigh.tif",
+      "sha256": "c5c6a5147c66a76956b00e49e109819aa9e9ba5c023bdfffeecfc26f5c4d0bb0",
+      "sizeBytes": 263335
+    },
+    "output": {
+      "path": "flow/manifest.json",
+      "sha256": "768ed0d361590ee0ad85f177cf772d57b11d183d6c20230e724cbefdf9fbf42d",
+      "sizeBytes": 2717,
+      "mediaType": "application/json"
+    },
+    "artifacts": {
+      "filled": {
+        "path": "flow/filled.tif",
+        "sha256": "30b6cb23fb6a971518694a138993ac8e1090d409a6829acec20ae631702fdade",
+        "sizeBytes": 172715,
+        "mediaType": "image/tiff"
+      },
+      "conditioned": {
+        "path": "flow/conditioned.tif",
+        "sha256": "797a76e6fb2f4c1c6e4a94e98f49e26b2d858eff9b8a4c5268a6a24fc4504c25",
+        "sizeBytes": 183273,
+        "mediaType": "image/tiff"
+      },
+      "direction": {
+        "path": "flow/direction.tif",
+        "sha256": "ba8128b98e30b343519d000ebd3923c56578140cfab7546c730448f48cfb8e3b",
+        "sizeBytes": 16030,
+        "mediaType": "image/tiff"
+      },
+      "accumulation": {
+        "path": "flow/accumulation.tif",
+        "sha256": "478d4b43111aab547775b0549f6b54bcccd1826b3ad51b67c45e4d580c8cce37",
+        "sizeBytes": 43588,
+        "mediaType": "image/tiff"
+      },
+      "boundaryFlags": {
+        "path": "flow/boundary-flags.tif",
+        "sha256": "31e23ed9688cbb38cd52bbc1d23a2d653596171595a3c095409e09862f3170fc",
+        "sizeBytes": 3088,
+        "mediaType": "image/tiff"
+      }
+    },
+    "qc": {
+      "status": "PASSED",
+      "readbackPassed": true,
+      "validCells": 50176,
+      "filledCells": 4389,
+      "flatAdjustedCells": 5076,
+      "outletCells": 60,
+      "potentiallyTruncatedCells": 3319,
+      "edgeCells": 892,
+      "interiorCells": 2427
+    },
+    "execution": {
+      "state": "completed"
+    },
+    "receiptVersion": "gis.receipt.v2",
+    "verifiedFacts": [
+      {
+        "name": "potentiallyTruncatedCells",
+        "value": 3319,
+        "unit": "cells",
+        "definition": "Cell or upstream contributor touches grid or NoData boundary",
+        "formulaVersion": "1",
+        "sourceField": "qc.potentiallyTruncatedCells",
+        "readbackHash": "b1a4b6b52df68d18703d334170ca3912a522b546056c681394b5902acd5ffd5e"
+      },
+      {
+        "name": "edgeCells",
+        "value": 892,
+        "unit": "cells",
+        "definition": "Flagged cells on the outer DEM perimeter",
+        "formulaVersion": "1",
+        "sourceField": "qc.edgeCells",
+        "readbackHash": "b1a4b6b52df68d18703d334170ca3912a522b546056c681394b5902acd5ffd5e"
+      },
+      {
+        "name": "interiorCells",
+        "value": 2427,
+        "unit": "cells",
+        "definition": "Flagged cells inside the DEM perimeter",
+        "formulaVersion": "1",
+        "sourceField": "qc.interiorCells",
+        "readbackHash": "b1a4b6b52df68d18703d334170ca3912a522b546056c681394b5902acd5ffd5e"
+      }
+    ],
+    "deliveryCard": "potentiallyTruncatedCells=3319 cells (Cell or upstream contributor touches grid or NoData boundary)\nedgeCells=892 cells (Flagged cells on the outer DEM perimeter)\ninteriorCells=2427 cells (Flagged cells inside the DEM perimeter)"
+  },
+  "basin": {
+    "success": true,
+    "tool": "hydro.watershed",
+    "sessionId": "v63",
+    "callId": "hydro.watershed-call",
+    "plugin": "gis-hydro-watershed",
+    "pluginVersion": "1.1.0",
+    "source": {
+      "path": "flow/manifest.json",
+      "sha256": "768ed0d361590ee0ad85f177cf772d57b11d183d6c20230e724cbefdf9fbf42d",
+      "sizeBytes": 2717
+    },
+    "output": {
+      "path": "basin/manifest.json",
+      "sha256": "b653c3c03f7c41445f3872698de3461cd221bd013d8f860ce8c6e0a883320534",
+      "sizeBytes": 1946,
+      "mediaType": "application/json"
+    },
+    "artifacts": {
+      "basinMask": {
+        "path": "basin/basin-mask.tif",
+        "sha256": "623c99b2d0f0d211ed0a6695edc4e573c5345c638428b36bc14b291dbd6085d6",
+        "sizeBytes": 701,
+        "mediaType": "image/tiff"
+      },
+      "geopackage": {
+        "path": "basin/watershed.gpkg",
+        "sha256": "84f13bf52e46bf4140c3447018f90f6a95059de3d88d7aa1dd896790a454a768",
+        "sizeBytes": 684032,
+        "mediaType": "application/geopackage+sqlite3"
+      },
+      "qc": {
+        "path": "basin/qc.json",
+        "sha256": "0b3094726a224ac9b7c9798ad914ae072bbeed64c9292293c5b255f0c325266e",
+        "sizeBytes": 188,
+        "mediaType": "application/json"
+      },
+      "provenance": {
+        "path": "basin/provenance.json",
+        "sha256": "6014123765e404350be86bfe2ebc11e402c20443f7e2956631dede31fea2b01c",
+        "sizeBytes": 3968,
+        "mediaType": "application/json"
+      }
+    },
+    "snappedOutlet": {
+      "requestedX": 168225,
+      "requestedY": 3963725,
+      "snappedX": 168225,
+      "snappedY": 3963725,
+      "row": 107,
+      "column": 86,
+      "distanceM": 0,
+      "maxDistanceM": 1
+    },
+    "area": {
+      "basinCells": 3118,
+      "pixelAreaM2": 100,
+      "areaM2": 311800,
+      "polygonAreaM2": 311800
+    },
+    "qc": {
+      "status": "PASSED",
+      "readbackPassed": true,
+      "gridUnchanged": true,
+      "directionEncodingChecked": true,
+      "basinCells": 3118,
+      "boundaryTruncated": false,
+      "networkEdges": 3117
+    },
+    "execution": {
+      "state": "completed"
+    },
+    "receiptVersion": "gis.receipt.v2",
+    "verifiedFacts": [
+      {
+        "name": "selectedBasinTruncated",
+        "value": false,
+        "unit": "boolean",
+        "definition": "Selected basin contains a boundary-affected cell",
+        "formulaVersion": "1",
+        "sourceField": "qc.boundaryTruncated",
+        "readbackHash": "715122e0d086c220b2284f1b0c75d35d023fb0e43cd4f7dcddd24d537d1ca550"
+      }
+    ],
+    "deliveryCard": "selectedBasinTruncated=false (Selected basin contains a boundary-affected cell)"
+  }
+}

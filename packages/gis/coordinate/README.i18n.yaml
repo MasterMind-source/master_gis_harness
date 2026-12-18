@@ -15,20 +15,20 @@
   en: 2700401347d1d9c1
   zh: 5a07cf1f8e3329b8
 /deepseek-ai-dsh-gis-coordinate/use-this-package:
-  en: 69e7b59477419059
-  zh: 27e8003f3cfdab12
+  en: ecb8fd629c055315
+  zh: bde35fa038ccc25d
 /deepseek-ai-dsh-gis-coordinate/use-this-package/host-configuration:
-  en: 7dccb80abd0256d3
+  en: 384704832810f44a
   zh: c046d8f4537d9ade
 /deepseek-ai-dsh-gis-coordinate/use-this-package/external-dependency-exception-b:
   en: d6c60e74c28c386c
   zh: 613d81a151a38dba
 /deepseek-ai-dsh-gis-coordinate/use-this-package/inputs-results-and-refusals:
-  en: a083769d6026a5d4
-  zh: f7197ab7e52e86d8
+  en: 0f2cce42ccd54f56
+  zh: e54454b9d766a16d
 /deepseek-ai-dsh-gis-coordinate/understand-the-implementation:
-  en: f66b70ee53e533d1
-  zh: 346d19622506882d
+  en: 2a9b686725c7395d
+  zh: 2d8aa0a045948a15
 /deepseek-ai-dsh-gis-coordinate/validation-and-samples:
   en: 2469e72c8ceba4db
   zh: bc197affa78a0b1c
@@ -51,5 +51,5 @@
   en: 744f3df232bcbb32
   zh: 9c370a3ddbf686b4
 /deepseek-ai-dsh-gis-coordinate/known-limitations-and-deferred-work:
-  en: a97c1ac1c3621b19
-  zh: 2ccf19a1ed02f0db
+  en: 70348705917fad4a
+  zh: ebfc4ec5108601be

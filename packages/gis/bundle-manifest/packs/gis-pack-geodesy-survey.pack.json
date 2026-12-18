@@ -1,0 +1,11 @@
+{
+  "id": "gis-pack-geodesy-survey",
+  "kind": "core",
+  "plugins": [
+    "gis-geodesy-reference",
+    "gis-gnss-processing",
+    "gis-survey-adjustment",
+    "gis-survey-engineering",
+    "gis-ext-rtklib"
+  ]
+}

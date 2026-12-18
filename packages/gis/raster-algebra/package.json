@@ -46,5 +46,35 @@
   },
   "engines": {
     "dsh": "0.2.2-rc.1"
+  },
+  "dshGis": {
+    "id": "gis-raster-algebra",
+    "kind": "tool",
+    "domain": "raster",
+    "capabilities": [
+      {
+        "tool": "raster.algebra",
+        "profile": "algebra",
+        "version": "1.0.0",
+        "artifactKind": "tiff"
+      },
+      {
+        "tool": "raster.mask_reclass",
+        "profile": "algebra",
+        "version": "1.0.0",
+        "artifactKind": "tiff"
+      }
+    ],
+    "receiptVersion": 1,
+    "artifactKinds": [
+      "tiff"
+    ],
+    "runtimeLayer": "local",
+    "permissions": {
+      "preview": [
+        "raster.algebra",
+        "raster.mask_reclass"
+      ]
+    }
   }
 }

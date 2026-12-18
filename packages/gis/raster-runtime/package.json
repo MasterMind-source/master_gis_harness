@@ -10,5 +10,15 @@
   "files": [
     "runtime.py",
     "README.md"
-  ]
+  ],
+  "dshGis": {
+    "id": "raster-runtime",
+    "kind": "library",
+    "domain": "raster",
+    "capabilities": [],
+    "receiptVersion": 0,
+    "artifactKinds": [],
+    "runtimeLayer": "host",
+    "permissions": {}
+  }
 }

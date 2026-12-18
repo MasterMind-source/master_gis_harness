@@ -59,5 +59,19 @@
     "type": "git",
     "url": "git+https://github.com/deepseek-ai/deepseek-harness.git",
     "directory": "packages/gis/photo-ortho"
+  },
+  "dshGis": {
+    "id": "gis-photo-ortho",
+    "kind": "tool",
+    "domain": "photo",
+    "capabilities": [
+      {
+        "tool": "photo.ortho_process"
+      }
+    ],
+    "receiptVersion": 0,
+    "artifactKinds": [],
+    "runtimeLayer": "local",
+    "permissions": {}
   }
 }

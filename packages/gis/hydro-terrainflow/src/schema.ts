@@ -26,6 +26,7 @@ export const outputSchema = { type: 'object', additionalProperties: false, prope
   qc: { ...item, properties: {
     status: { ...text, const: 'PASSED' }, readbackPassed: yes, validCells: integer,
     filledCells: integer, flatAdjustedCells: integer, outletCells: integer, potentiallyTruncatedCells: integer,
+    edgeCells: integer, interiorCells: integer,
   } },
   execution: { ...item, properties: { state: { ...text, const: 'completed' } } },
 } } as const
@@ -66,7 +67,7 @@ export function parseReceipt(text: string, request: Request, identity: CallIdent
     && entry.sizeBytes > 0 && entry.sizeBytes <= budget
   const root = request.args.output_dir
   const { filled, conditioned, direction, accumulation, boundaryFlags } = receipt.artifacts
-  const { validCells, outletCells, filledCells, flatAdjustedCells, potentiallyTruncatedCells } = receipt.qc
+  const { validCells, outletCells, filledCells, flatAdjustedCells, potentiallyTruncatedCells, edgeCells, interiorCells } = receipt.qc
   const bytes = [receipt.output, ...Object.values(receipt.artifacts)].reduce((sum, entry) => sum + entry.sizeBytes, 0)
   if (receipt.sessionId !== identity.sessionId || receipt.callId !== identity.callId
     || !matches(receipt.source, request.args.dem, config.maxFileBytes) || bytes > config.maxOutputBytes
@@ -77,6 +78,8 @@ export function parseReceipt(text: string, request: Request, identity: CallIdent
     || !matches(accumulation, `${root}/accumulation.tif`, config.maxOutputBytes)
     || !matches(boundaryFlags, `${root}/boundary-flags.tif`, config.maxOutputBytes)
     || validCells < 1 || validCells > config.maxCells || outletCells < 1 || outletCells > potentiallyTruncatedCells
-    || [filledCells, flatAdjustedCells, potentiallyTruncatedCells].some(cells => cells < 0 || cells > validCells)) invalid()
+    || edgeCells + interiorCells !== potentiallyTruncatedCells
+    || [filledCells, flatAdjustedCells, potentiallyTruncatedCells, edgeCells, interiorCells]
+      .some(cells => cells < 0 || cells > validCells)) invalid()
   return receipt
 }

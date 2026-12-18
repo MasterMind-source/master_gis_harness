@@ -12,5 +12,26 @@
   "devDependencies": {"@deepseek-ai/cordis": "workspace:~", "@deepseek-ai/dsh-tools": "workspace:*", "@deepseek-ai/dsh-system-prompt": "workspace:*", "@deepseek-ai/dsh-tool-executor-native": "workspace:*"},
   "engines": {"node": ">=24.9"},
   "dsh": {"bundle": {"patch": "cordis.patch.yml"}},
-  "license": "MIT"
+  "license": "MIT",
+  "dshGis": {
+    "id": "gis-metadata-index",
+    "kind": "tool",
+    "domain": "metadata",
+    "capabilities": [
+      {
+        "tool": "gis_metadata_index.query"
+      }
+    ],
+    "receiptVersion": 0,
+    "artifactKinds": [],
+    "runtimeLayer": "host",
+    "permissions": {
+      "readOnly": [
+        "gis_metadata_index.query"
+      ],
+      "batchRead": [
+        "gis_metadata_index.query"
+      ]
+    }
+  }
 }

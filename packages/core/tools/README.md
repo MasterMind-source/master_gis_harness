@@ -29,7 +29,7 @@ Use `dsh-tools` to expose typed capabilities to models, validate calls, enforce 
 
 Mount `dsh-tools` wherever agents call tools: it provides `ctx.tools`, the registry every tool plugin registers into and the selected executor resolves. Registering a tool is enough to make it visible — the registry feeds its schemas into the system-prompt assembly automatically.
 
-Native Agents may call `ctx.tools.stage(agent, deferred, active)` before the next resolution. Each request is pinned to a live registration and must pass step admission. Deferred declarations retain native argument validation. Replacing a registration requires a fresh activation. PTC profiles do not use this policy.
+Native Agents use `ctx.tools.stage(agent, deferred, active)` to stage registrations for the next step. Revocation invalidates pending calls immediately. A later activation cannot revive an earlier grant. Staged steps recheck conditions, guards and live registrations before each tool body. PTC profiles do not use staging.
 
 ### Register a tool
 

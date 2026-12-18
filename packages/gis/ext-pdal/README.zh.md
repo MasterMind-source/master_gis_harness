@@ -23,7 +23,7 @@ kind: package-bundle
 <a id="usage"></a>
 ## 用法
 
-此可选 Host 插件注册 `gis_ext_pdal.run`，提供固定的 `las_xyz_stats_v1`。已验环境为 Fedora 43 x86-64，使用 PDAL `2.9.3-1.fc43`、Bubblewrap、util-linux 和 GNU coreutils。插件使用 DSH 原生 Session、沙箱策略和本地子进程服务，GIS 插件依赖为零。
+此可选 Host 插件通过[共享执行器](../sandbox-runner/README.zh.md)运行 `gis_ext_pdal.run` 的固定配方 `las_xyz_stats_v1`。隔离的 Python 工作进程核验 PDAL 2.9.3 与库文件后调用命令行。
 
 <a id="configure-and-run"></a>
 ## 配置并运行

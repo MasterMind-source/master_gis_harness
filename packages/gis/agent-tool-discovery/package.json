@@ -54,5 +54,23 @@
     "type": "git",
     "url": "git+https://github.com/deepseek-ai/deepseek-harness.git",
     "directory": "packages/gis/agent-tool-discovery"
+  },
+  "dshGis": {
+    "id": "gis-agent-tool-discovery",
+    "kind": "tool",
+    "domain": "agent",
+    "capabilities": [
+      {
+        "tool": "gis_discover_capabilities"
+      }
+    ],
+    "receiptVersion": 0,
+    "artifactKinds": [],
+    "runtimeLayer": "host",
+    "permissions": {
+      "readOnly": [
+        "gis_discover_capabilities"
+      ]
+    }
   }
 }

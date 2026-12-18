@@ -24,7 +24,7 @@ The preset checks workspace roots and read-only tool access before dispatch. Onl
 
 ## Dev Note
 
-None.
+`producerReceiptV1` reads historical native formats. `producerReceipt` also accepts `gis.receipt.v2` and recomputes the facts and delivery card from the recorded readback. Each SHA-256 covers the canonical measurement fields, invocation, producer and artifact digests. Unknown producers, ambiguous pairs and inconsistent cards fail verification. Consumers still verify current file bytes. `GisErrorTaxonomy` gives caller guidance and limits watchdog actions.
 
 ## Model Experience
 

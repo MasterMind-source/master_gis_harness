@@ -1,10 +1,12 @@
-"""Generate the GIS catalog from the selected registry and static tool declarations."""
+"""Generate the GIS catalog and audited capabilities from the registry, manifests and static tools."""
 import argparse
 import hashlib
 import json
 from pathlib import Path
 import re
 import subprocess
+
+from capabilities import audit
 
 
 def digest(path):
@@ -58,14 +60,19 @@ def generate(registry_file, worktree, matrix=None, release_hosts=()):
         raise ValueError('canonical ID count or uniqueness mismatch')
     static = json.loads(subprocess.check_output(['node', PACKAGE/'scripts/static-tools.mjs', worktree]))
     packages, observed = {}, {}
-    manifests = {}
+    manifests, capabilities = {}, {}
     for manifest in sorted((worktree/'packages/gis').glob('*/package.json')):
         directory = manifest.parent.name
+        package = json.loads(manifest.read_text())
+        plugin = ALIASES.get(directory, 'gis-' + directory)
+        # Unregistered runtime libraries without tools cannot contribute grants.
+        if plugin not in all_ids and directory not in INTERNAL and not static[directory] and 'dshGis' not in package:
+            continue
         manifests[directory] = digest(manifest)
+        audit(package, static[directory], capabilities)
         if directory in INTERNAL:
             continue
-        name = json.loads(manifest.read_text())['name']
-        plugin = ALIASES.get(directory, 'gis-' + directory)
+        name = package['name']
         if plugin in packages or name != '@deepseek-ai/dsh-' + plugin:
             raise ValueError(f'duplicate or mismatched canonical package: {manifest}')
         packages[plugin] = name
@@ -93,7 +100,7 @@ def generate(registry_file, worktree, matrix=None, release_hosts=()):
     static_digest = hashlib.sha256(json.dumps(observed, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
     return dict(schema=1, registryGeneration=registry['generation'], registrySha256=digest(registry_file),
                 packageBaseline=hashlib.sha256(json.dumps(manifests, sort_keys=True).encode()).hexdigest(),
-                toolSource='static', registrationSha256=[static_digest], entries=entries)
+                toolSource='static', registrationSha256=[static_digest], entries=entries), capabilities
 
 
 def literal(value):
@@ -127,13 +134,17 @@ if __name__ == '__main__':
     parser.add_argument('release_hosts', nargs='*', type=Path)
     parser.add_argument('--check', action='store_true')
     args = parser.parse_args()
-    catalog = generate(args.registry, args.worktree, args.registration_matrix, args.release_hosts)
-    target = PACKAGE/'src/catalog.generated.ts'
-    if args.check:
-        if target.read_text() != render(catalog):
-            raise SystemExit('stale GIS catalog')
-    else:
-        target.write_text(render(catalog))
+    catalog, capabilities = generate(args.registry, args.worktree, args.registration_matrix, args.release_hosts)
+    table = ("/** Generated from audited dshGis declarations by generate-catalog.py. */\n"
+             "export default {\n" + ''.join(f"  {literal(tool)}: {literal(row)},\n"
+                                              for tool, row in sorted(capabilities.items())) + "} as const\n")
+    for filename, content in [('catalog.generated.ts', render(catalog)), ('capabilities.generated.ts', table)]:
+        target = PACKAGE/'src'/filename
+        if args.check:
+            if not target.exists() or target.read_text() != content:
+                raise SystemExit(f'stale GIS {filename}')
+        else:
+            target.write_text(content)
     print(json.dumps(dict(status='PASS', generation=catalog['registryGeneration'],
                           canonical=len(catalog['entries']), tools=sum(len(row['tools']) for row in catalog['entries']),
                           registrySha256=catalog['registrySha256'])))

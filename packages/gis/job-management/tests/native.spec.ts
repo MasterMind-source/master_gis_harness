@@ -100,6 +100,18 @@ describe('gis.job_view', () => {
     expect(enforcedFixture.service.list(enforcedFixture.id).items[0]?.budget).toEqual({ cpuSeconds: 5, source: 'enforced' })
   })
 
+  it('keeps job and linked workflow settlements independent in the common status vocabulary', () => {
+    const f = fixture({ jobViewMetadata: () => ({ workflowStopReason: 'error' }) })
+    f.add('complete', 'completed')
+    f.add('failed', 'failed')
+    f.add('killed', 'killed')
+    const items = f.service.list(f.id).items
+    expect(items[0]).toMatchObject({ status: 'completed', commonStatus: 'SUCCEEDED',
+      workflow: { commonStatus: 'FAILED', errorCode: 'WORKFLOW_ERROR' } })
+    expect(items[1]).toMatchObject({ status: 'failed', commonStatus: 'FAILED', errorCode: 'JOB_FAILED' })
+    expect(items[2]).toMatchObject({ status: 'killed', commonStatus: 'CANCELLED', errorCode: 'CANCELLED' })
+  })
+
   it('rejects unknown jobs rather than claiming a missing settlement', () => {
     const f = fixture()
     expect(() => f.service.cancel(f.id, JobId('missing'))).toThrow('unknown job')

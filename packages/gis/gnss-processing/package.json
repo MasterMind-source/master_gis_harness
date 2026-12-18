@@ -59,5 +59,19 @@
     "type": "git",
     "url": "git+https://github.com/deepseek-ai/deepseek-harness.git",
     "directory": "packages/gis/gnss-processing"
+  },
+  "dshGis": {
+    "id": "gis-gnss-processing",
+    "kind": "tool",
+    "domain": "gnss",
+    "capabilities": [
+      {
+        "tool": "gnss.inspect_observation"
+      }
+    ],
+    "receiptVersion": 0,
+    "artifactKinds": [],
+    "runtimeLayer": "local",
+    "permissions": {}
   }
 }

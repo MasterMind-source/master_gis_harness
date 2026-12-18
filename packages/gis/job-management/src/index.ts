@@ -1,4 +1,6 @@
 /** Session-authorized host projection over the native background JobRegistry. @module */
+import { GisStatus, type GisErrorCode } from '@deepseek-ai/dsh-gis-plugin-catalog/contracts'
+import type { WorkflowStopReason } from '@deepseek-ai/dsh-workflow'
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
 import { Context, Service } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
@@ -8,6 +10,8 @@ import type { JobId, JobStatus, JobView } from '@deepseek-ai/dsh-jobs'
 
 /** Optional producer-owned facts explicitly linked to a native JobId. */
 export interface JobViewMetadata {
+  /** Settlement of an explicitly linked workflow, independent of the job's own outcome. */
+  workflowStopReason?: WorkflowStopReason
   /** Resource limits and whether the producer enforces them. */
   budget?: {
     /** CPU time budget in seconds. */
@@ -32,6 +36,24 @@ export interface Config {
 /** Optional metadata adapter; no default linkage is inferred. */
 export const Config: z<Config> = z.object({ jobViewMetadata: z.function() })
 
+const jobStates = {
+  running: GisStatus.running, stopping: GisStatus.stopping, completed: GisStatus.succeeded,
+  killed: GisStatus.cancelled, failed: GisStatus.failed,
+} satisfies Record<JobStatus, GisStatus>
+
+/**
+ * Project a workflow settlement into the GIS job view.
+ * @param reason - Native workflow settlement.
+ * @returns GIS status and machine identity without parsing diagnostics.
+ */
+export function workflowOutcome(reason: WorkflowStopReason): { commonStatus: GisStatus; errorCode?: GisErrorCode } {
+  return ({
+    completed: { commonStatus: GisStatus.succeeded },
+    cancelled: { commonStatus: GisStatus.cancelled, errorCode: 'CANCELLED' },
+    error: { commonStatus: GisStatus.failed, errorCode: 'WORKFLOW_ERROR' },
+  } as const)[reason]
+}
+
 /** Host-facing lifecycle vocabulary. */
 export type JobViewState = JobStatus | 'unknown'
 /** Filters supported by the bounded list endpoint. */
@@ -42,6 +64,9 @@ export interface GisJobViewItem {
   kind: string
   label: string
   status: JobViewState
+  commonStatus: GisStatus
+  errorCode?: GisErrorCode
+  workflow?: ReturnType<typeof workflowOutcome>
   startedAt: number
   finishedAt?: number
   detail?: string
@@ -140,7 +165,10 @@ export class GisJobView extends Service implements GisJobViewService {
     const confirmedAt = job.status === 'killed' ? job.finishedAt : undefined
     return {
       id: job.id, kind: job.kind, label: job.label,
-      status: job.status, startedAt: job.startedAt,
+      status: job.status, commonStatus: jobStates[job.status], startedAt: job.startedAt,
+      ...(job.status === 'failed' ? { errorCode: 'JOB_FAILED' as const } :
+        job.status === 'killed' ? { errorCode: 'CANCELLED' as const } : {}),
+      ...(meta?.workflowStopReason ? { workflow: workflowOutcome(meta.workflowStopReason) } : {}),
       ...(job.finishedAt !== undefined ? { finishedAt: job.finishedAt } : {}),
       ...(job.detail !== undefined
         ? { detail: job.detail.slice(0, MAX_DETAIL) }

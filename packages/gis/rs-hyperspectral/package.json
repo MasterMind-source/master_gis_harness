@@ -53,5 +53,19 @@
     "type": "git",
     "url": "git+https://github.com/deepseek-ai/deepseek-harness.git",
     "directory": "packages/gis/rs-hyperspectral"
+  },
+  "dshGis": {
+    "id": "gis-rs-hyperspectral",
+    "kind": "tool",
+    "domain": "remote-sensing",
+    "capabilities": [
+      {
+        "tool": "spectral.match_angle"
+      }
+    ],
+    "receiptVersion": 0,
+    "artifactKinds": [],
+    "runtimeLayer": "host",
+    "permissions": {}
   }
 }

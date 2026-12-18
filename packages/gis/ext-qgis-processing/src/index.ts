@@ -1,16 +1,15 @@
 /** Optional GIS plugin with a managed local backend. @module */
 import type { Context } from '@deepseek-ai/cordis'
-import type {} from '@deepseek-ai/dsh-subprocess'
+import { withSandbox, SandboxError } from '@deepseek-ai/dsh-gis-sandbox-runner'
 import type {} from '@deepseek-ai/dsh-sandbox-policy'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import z from '@deepseek-ai/schemastery'
-import { realpath, mkdtemp, rm, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
-import { isAbsolute, join, resolve } from 'node:path'
+import { realpath } from 'node:fs/promises'
+import { isAbsolute, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 export const name = 'gis-ext-qgis-processing'
-export const inject = ['tools', 'subprocess', 'sandboxPolicy']
+export const inject = ['tools', 'sandboxPolicy']
 const tool = 'gis_ext_qgis_processing.run'
 
 /** Host deployment settings for this plugin. */
@@ -19,8 +18,8 @@ export interface Config {
   workspaceRoot: string
   /** Python executable for the configured worker. */
   python: string
-  /** Bubblewrap executable used for process isolation. */
-  bubblewrap: string
+  /** Optional legacy spelling for the system bubblewrap path. */
+  bubblewrap?: string
   /** Path to the approved executable. */
   executable: string
   /** Expected SHA-256 digest of the executable. */
@@ -32,7 +31,7 @@ export interface Config {
 export const Config: z<Config> = z.object({
   workspaceRoot: z.string().required(),
   python: z.string().required(),
-  bubblewrap: z.string().required(),
+  bubblewrap: z.string(),
   executable: z.string().required(),
   executableSha256: z.string().required(),
   backendVersion: z.string().required(),
@@ -51,16 +50,16 @@ function failure(code: string, message: string): Error {
 
 /** Register the scoped tool and wait for its managed process to exit on disposal. */
 export function apply(ctx: Context, config: Config): void {
-  if (process.platform !== 'linux' || [config.workspaceRoot, config.python, config.bubblewrap, config.executable]
-    .some(path => !isAbsolute(path) || resolve(path) !== path || path.includes('\0'))
+  if (!isAbsolute(config.workspaceRoot) || resolve(config.workspaceRoot) !== config.workspaceRoot
+    || (config.bubblewrap !== undefined && config.bubblewrap !== '/usr/bin/bwrap')
+    || !/^\/usr\/bin\/qgis_process(?:-bin)?$/.test(config.executable)
     || config.workspaceRoot === '/' || !/^[0-9a-f]{64}$/.test(config.executableSha256)
     || !/^[A-Za-z0-9.-]{1,80}$/.test(config.backendVersion)) {
-    throw failure('BACKEND_UNAVAILABLE', 'Configure canonical Linux paths and an approved backend version and SHA-256')
+    throw failure('BACKEND_UNAVAILABLE', 'Configure a canonical workspace and image paths and an approved backend version and SHA-256')
   }
   const worker = fileURLToPath(new URL('./backend.py', import.meta.url))
   const lifetime = new AbortController()
   let current: Promise<unknown> | undefined
-  let exitUnknown = false
   ctx.effect(() => {
     const unregister = ctx.tools.register(defineTool({
       name: tool,
@@ -89,54 +88,47 @@ export function apply(ctx: Context, config: Config): void {
         }
         if (Object.keys(args).length !== 5) throw failure('INVALID_ARGUMENT', 'Only the five declared centroids parameters are allowed')
         const timeoutMs = 30_000
-        if (current || exitUnknown || lifetime.signal.aborted) throw failure('BACKEND_UNAVAILABLE', 'Wait for the worker or inspect an unconfirmed exit')
+        if (current || lifetime.signal.aborted) throw failure('BACKEND_UNAVAILABLE', 'Wait for the worker or inspect an unconfirmed exit')
         const deadline = AbortSignal.timeout(timeoutMs)
         const signal = AbortSignal.any([exec.signal, lifetime.signal, deadline])
         const run = async () => {
-          const privateDir = await mkdtemp(join(tmpdir(), 'gis-ext-qgis-processing-'))
-          let clear = true
+          if (![args.input, args.output].every(path => /\.gpkg$/i.test(path))) {
+            throw failure('FORMAT_UNSUPPORTED', 'Use GeoPackage paths')
+          }
+          const maxBytes = 16 * 2 ** 20
           try {
-            if (isAborted(signal)) throw failure(deadline.aborted ? 'TIMEOUT' : 'CANCELLED', 'Processing stopped before launch')
-            const job = join(privateDir, 'job.json')
-            await writeFile(job, JSON.stringify({ root, args, bubblewrap: config.bubblewrap, executable: config.executable,
-              executableSha256: config.executableSha256, version: config.backendVersion,
-              sessionId: session.id, callId: exec.callId }), { flag: 'wx', mode: 0o600 })
-            if (isAborted(signal)) throw failure(deadline.aborted ? 'TIMEOUT' : 'CANCELLED', 'Processing stopped before launch')
-            const handle = ctx.subprocess.spawn({
-              argv: [config.bubblewrap, '--die-with-parent', '--unshare-net', '--ro-bind', '/', '/',
-                '--proc', '/proc', '--dev', '/dev', '--bind', privateDir, privateDir,
-                '--bind', root, root,
-                '--clearenv', '--setenv', 'PATH', '/usr/bin:/bin',
-                '--setenv', 'HOME', privateDir, '--setenv', 'TMPDIR', privateDir,
-                '--setenv', 'LC_ALL', 'C.UTF-8', '--', config.python, '-I', '-B', worker, job],
-              cwd: privateDir, signal, graceMs: 150,
-              stdio: { stdin: 'ignore', stdout: { maxBytes: 65_536 }, stderr: { maxBytes: 4096 } },
+            return await withSandbox({
+              root, worker, python: config.python, inputs: [{ path: args.input, name: 'source.gpkg', maxBytes }],
+              inputBytes: 2 * maxBytes, outputBytes: maxBytes, stdoutBytes: 65536,
+              destination: { path: args.output, directory: false, files: ['result.gpkg'] },
+            }, signal, async (job) => {
+              const reply = await job.run({ args, executable: config.executable, executableSha256: config.executableSha256,
+                version: config.backendVersion, sessionId: session.id, callId: exec.callId })
+              const result: unknown = JSON.parse(reply.stdout)
+              if (result && typeof result === 'object' && 'status' in result && result.status === 'error'
+                && 'code' in result && typeof result.code === 'string' && 'message' in result
+                && /^[A-Z_]{1,40}$/.test(result.code) && typeof result.message === 'string') {
+                throw failure(result.code, result.message.slice(0, 256))
+              }
+              if (!result || Array.isArray(result) || typeof result !== 'object') {
+                throw failure('BACKEND_ERROR', 'Worker returned an invalid receipt')
+              }
+              const receipt = result as Record<string, JsonField>
+              const source = job.inputs['source.gpkg']
+              const artifact = reply.outputs['result.gpkg']
+              const { input, output, qc } = receipt
+              if (!source || !artifact || !input || typeof input !== 'object' || !('sha256' in input) || input.sha256 !== source.sha256
+                || !output || typeof output !== 'object' || !('sha256' in output) || output.sha256 !== artifact.sha256
+                || !qc || typeof qc !== 'object' || !('status' in qc) || qc.status !== 'PASS' || receipt.success !== true) {
+                throw failure('BACKEND_ERROR', 'Missing verified centroid output')
+              }
+              input.sha256 = source.sourceSha256
+              return receipt
             })
-            clear = false
-            const [done, exit] = await Promise.allSettled([handle.done, handle.waitForExit()])
-            if (exit.status !== 'fulfilled' || !exit.value) {
-              exitUnknown = true
-              handle.terminate()
-              throw failure('OUTCOME_UNKNOWN', 'Worker exit could not be confirmed')
-            }
-            clear = true
-            if (isAborted(signal)) throw failure(deadline.aborted ? 'TIMEOUT' : 'CANCELLED', 'Worker stopped. Check the output name before retrying')
-            const collected = handle.collected.stdout?.readFrom(0)
-            if (done.status !== 'fulfilled' || done.value.exitCode !== 0 || !collected || collected.lossy) {
-              throw failure('BACKEND_ERROR', 'The approved worker did not return a complete receipt')
-            }
-            const result: unknown = JSON.parse(collected.text)
-            if (result && typeof result === 'object' && 'status' in result && result.status === 'error'
-              && 'code' in result && typeof result.code === 'string' && 'message' in result
-              && /^[A-Z_]{1,40}$/.test(result.code) && typeof result.message === 'string') {
-              throw failure(result.code, result.message.slice(0, 256))
-            }
-            if (!result || Array.isArray(result) || typeof result !== 'object') {
-              throw failure('BACKEND_ERROR', 'Worker returned an invalid receipt')
-            }
-            return result as Record<string, JsonField>
-          } finally {
-            if (clear) await rm(privateDir, { recursive: true, force: true })
+          } catch (error) {
+            if (error instanceof SandboxError && ['CLEANUP_FAILED', 'OUTCOME_UNKNOWN', 'PUBLICATION_UNKNOWN'].includes(error.code)) throw error
+            if (signal.aborted) throw failure(deadline.aborted ? 'TIMEOUT' : 'CANCELLED', 'Processing stopped before publication')
+            throw error
           }
         }
         const pending = route && revision !== undefined
@@ -153,5 +145,3 @@ export function apply(ctx: Context, config: Config): void {
     }
   })
 }
-
-function isAborted(signal: AbortSignal): boolean { return signal.aborted }

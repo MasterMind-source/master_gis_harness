@@ -1,9 +1,10 @@
 /** Exercise the packed spectral index plugin in a real standalone DSH Loader. */
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { mkdirSync, readFileSync, readdirSync, renameSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
-import { networkInterfaces, tmpdir } from 'node:os'
+import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
+import { networkInterfaces } from 'node:os'
 import { join, resolve } from 'node:path'
+import { setTimeout as pause } from 'node:timers/promises'
 import { test } from 'node:test'
 import { pathToFileURL } from 'node:url'
 import { boot } from '@deepseek-ai/dsh-app-boot'
@@ -35,7 +36,6 @@ test('packed McFeeters NDWI has native authorization and verified cancellation',
     { id:'system-prompt', name:'@deepseek-ai/dsh-system-prompt' },
     { id:'tools', name:'@deepseek-ai/dsh-tools' },
     { id:'executor', name:'@deepseek-ai/dsh-tool-executor-native' },
-    { id:'subprocess', name:'@deepseek-ai/dsh-subprocess-local' },
     { id:'sandbox-policy', name:'@deepseek-ai/dsh-sandbox-policy',config:{mode:'workspace-write',workspaceRoot:workspace} },
     { id:'gis-rs-spectral',name:pkg,required:true,config },
   ])
@@ -110,24 +110,27 @@ test('packed McFeeters NDWI has native authorization and verified cancellation',
   ]) await refuse(input,code,request(input))
 
   const controller=new AbortController()
-  const original=ctx.subprocess.spawn.bind(ctx.subprocess)
-  let exit,timer
-  ctx.subprocess.spawn=spec => {
-    const handle=original(spec)
-    if (spec.argv[0]==='/usr/bin/bwrap') {
-      exit=handle.waitForExit()
-      timer=setTimeout(()=>controller.abort(),65)
+  const pending=refuse('running worker cancellation','CANCELLED|aborted',request('greenland-reflectance','cancelled'),current,controller.signal)
+  const deadline=Date.now()+10000
+  let worker
+  while (!worker && Date.now()<deadline) {
+    const task=readdirSync(runs).find(name=>name.startsWith('.gis-task-'))
+    if (task) {
+      for (const pid of readdirSync('/proc').filter(name=>/^\d+$/.test(name))) {
+        try {
+          const argv=readFileSync('/proc/'+pid+'/cmdline','utf8').split('\0')
+          if (argv[0]==='/usr/bin/bwrap' && argv.includes(join(runs,task,'input'))) { worker=pid; break }
+        } catch (error) {
+          if (!['ENOENT','ESRCH','EACCES','EPERM'].includes(error.code)) throw error
+        }
+      }
     }
-    return handle
+    if (!worker) await pause(5)
   }
-  try {
-    await refuse('running worker cancellation','CANCELLED|aborted',request('greenland-reflectance','cancelled'),current,controller.signal)
-    assert(controller.signal.aborted && exit && await exit)
-    report.checks.cancelledWorkerExited=true
-  } finally {
-    clearTimeout(timer)
-    ctx.subprocess.spawn=original
-  }
+  controller.abort()
+  await pending
+  assert(worker && !existsSync('/proc/'+worker))
+  report.checks.cancelledWorkerExited=true
   assert.deepEqual(readdirSync(runs),[])
 
   async function verify(args) {
@@ -168,7 +171,7 @@ test('packed McFeeters NDWI has native authorization and verified cancellation',
   await refuse('result preservation','OUTPUT_CONFLICT',request('control','control'))
   assert.deepEqual(inputHashes(),before)
   assert.deepEqual(readdirSync(runs).sort(),['control','greenland','zero'])
-  assert(!readdirSync(tmpdir()).some(name=>name.startsWith('gis-rs-spectral-')))
+  assert(!readdirSync(runs).some(name=>name.startsWith('.gis-task-')))
   report.checks.sourceHashes=before
   await gis[0].fiber.dispose()
   assert.deepEqual(ctx.tools.schemas(),[])

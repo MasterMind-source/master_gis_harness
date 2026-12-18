@@ -106,11 +106,12 @@ export class ToolsService extends Service {
   private readonly layers = new ScopedLayers(scope => new ToolLayer(scope), () => { this.ctx.emit('tools/change') })
   private readonly scoped = new WeakMap<ScopeKey, Registration>()
   private root: Registration | undefined
-  private readonly stages = new WeakMap<ScopeKey, Map<string, ToolRegistration | undefined>>()
+  private readonly stages = new WeakMap<ScopeKey, Map<string, { registration: ToolRegistration } | undefined>>()
 
   /**
    * Replace the next native step's deferred pool and requested activations.
    * Requests are pinned to registration identity and still require fresh admission.
+   * Revocation immediately invalidates earlier grants, including calls waiting for approval.
    * @param agent - live Agent owning this policy.
    * @param deferred - names withheld from immediate execution, including future registrations.
    * @param active - subset to offer on subsequent admitted steps.
@@ -118,7 +119,14 @@ export class ToolsService extends Service {
   stage(agent: ScopeKey, deferred: readonly string[], active: readonly string[]): void {
     const registrations = this.view(agent).registrations
     const requested = new Set(active)
-    this.stages.set(agent, new Map(deferred.map(name => [name, requested.has(name) ? registrations.get(name) : undefined])))
+    const previous = this.stages.get(agent)
+    this.stages.set(agent, new Map(deferred.map((name) => {
+      const registration = registrations.get(name)
+      if (!requested.has(name) || !registration) return [name, undefined]
+      // A revoked grant cannot become current again even if the same tool is later reactivated.
+      const prior = previous?.get(name)
+      return [name, prior?.registration === registration ? prior : { registration }]
+    })))
   }
   private readonly guards = new ScopedLayers(() => new GuardLayer(), () => {})
 
@@ -264,7 +272,8 @@ export class ToolsService extends Service {
    */
   executable(name: string, scope?: ScopeKey, toolSet?: ResolvedToolSet): ToolDefinition | undefined {
     if (toolSet !== undefined) {
-      if (toolSet.exposure?.(name) === 'deferred') return undefined
+      const status = toolSet.exposure?.(name)
+      if (status === 'deferred' || (scope && this.stages.get(scope)?.has(name) && status !== 'activated')) return undefined
       return toolSet.view(scope).get(name)
     }
     if (scope && this.stages.get(scope)?.has(name)) return undefined
@@ -312,11 +321,24 @@ export class ToolsService extends Service {
       const current = registration(name)
       if (!current) return undefined
       if (!stage?.has(name)) return 'immediate' as const
-      return stage.get(name) === current ? 'activated' as const : 'deferred' as const
+      const grant = stage.get(name)
+      return grant?.registration === current && this.stages.get(agent)?.get(name) === grant
+        ? 'activated' as const : 'deferred' as const
+    }
+    const recheck = async (name: string, control: AbortSignal) => {
+      const current = registration(name)
+      if (!current || exposure(name) === 'deferred') return false
+      if (!current.when) return true
+      try {
+        return await current.when({ ...context, signal: control })
+      } catch (cause: unknown) {
+        control.throwIfAborted()
+        throw new ToolActivationError(name, cause)
+      }
     }
     return Object.freeze({
       registration,
-      ...stage ? { exposure } : {},
+      ...stage ? { exposure, recheck } : {},
       dispose: () => { closed = true },
       view: (scope: ScopeKey | undefined): ReadonlyMap<string, ToolDefinition> => {
         const visible = new Map<string, ToolDefinition>()

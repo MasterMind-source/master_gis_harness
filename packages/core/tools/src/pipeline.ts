@@ -287,6 +287,11 @@ export class ToolExecutionPipeline {
     }
     exec.signal = signal
     try {
+      if (exec.toolSet?.recheck) {
+        const allowed = await exec.toolSet.recheck(exec.name, signal)
+        if (isAborted(signal)) return toolAbortedBeforeDispatchResult()
+        if (!allowed || this.tools.checkGuards(exec) !== undefined) throw new ToolNotFoundError(exec.name)
+      }
       const tool = this.resolveExecution(exec.name, exec.agent, exec.parent !== undefined, exec.toolSet)
       if (!tool) throw new ToolNotFoundError(exec.name)
       state.bodyInvoked = true

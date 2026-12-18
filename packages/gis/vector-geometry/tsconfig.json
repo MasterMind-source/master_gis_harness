@@ -16,10 +16,10 @@
       "path": "../../../vendor/cordis"
     },
     {
-      "path": "../../subprocess/subprocess"
+      "path": "../../subprocess/subprocess-local"
     },
     {
-      "path": "../../subprocess/subprocess-local"
+      "path": "../sandbox-runner"
     },
     {
       "path": "../../core/tools"

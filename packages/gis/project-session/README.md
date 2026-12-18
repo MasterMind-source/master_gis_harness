@@ -70,7 +70,7 @@ Run `/usr/bin/python3 packages/gis/project-session/scripts/verify.py --host /abs
 
 ## Dev Note
 
-None.
+Local and cross-session associations require a unique, audited producer receipt, including links to a whole result. Cross-session output grants also recheck workspace membership, revision and file bytes.
 
 ## Model Experience
 

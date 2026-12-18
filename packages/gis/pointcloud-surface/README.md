@@ -26,7 +26,7 @@ DTM and CHM are intentionally not enabled in version 0.1.0. Scientific validity,
 
 ## Dev Note
 
-None.
+The `gis.receipt.v2` result includes `verifiedFacts` and a deterministic `deliveryCard`. Read `extentWidthM` and `extentHeightM` for the published grid dimensions in metres. GDAL readback supplies the column count, row count and resolution.
 
 ## Model Experience
 

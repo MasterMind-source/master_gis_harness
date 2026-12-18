@@ -60,5 +60,15 @@
     "type": "git",
     "url": "git+https://github.com/deepseek-ai/deepseek-harness.git",
     "directory": "packages/gis/plugin-activation"
+  },
+  "dshGis": {
+    "id": "gis-plugin-activation",
+    "kind": "service",
+    "domain": "plugin",
+    "capabilities": [],
+    "receiptVersion": 0,
+    "artifactKinds": [],
+    "runtimeLayer": "host",
+    "permissions": {}
   }
 }

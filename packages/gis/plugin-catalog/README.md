@@ -31,7 +31,7 @@ A resolvable package is present in the Host resolution view. Loader activation a
 
 ## Dev Note
 
-None.
+Run `python3 -B packages/gis/plugin-catalog/scripts/generate-catalog.py` with the selected registry, then repeat with `--check`. The generator compares each `dshGis` declaration with static tool ownership and emits the catalog and `capabilities.generated.ts`. A receipt version of 0 grants no producer rights. Preview, delivery, read-only dispatch and batch reads require explicit grants. The `./contracts` entry works without activating the inventory service.
 
 ## Model Experience
 

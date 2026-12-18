@@ -49,5 +49,55 @@
   "scripts": {
     "bundle": "tsdown",
     "watch": "tsdown --watch"
+  },
+  "dshGis": {
+    "id": "gis-vector-overlay",
+    "kind": "tool",
+    "domain": "vector",
+    "capabilities": [
+      {
+        "tool": "vector.overlay.difference",
+        "profile": "native",
+        "version": "0.2.2-rc.1",
+        "artifactKind": "gpkg"
+      },
+      {
+        "tool": "vector.overlay.erase",
+        "profile": "native",
+        "version": "0.2.2-rc.1",
+        "artifactKind": "gpkg"
+      },
+      {
+        "tool": "vector.overlay.intersection",
+        "profile": "native",
+        "version": "0.2.2-rc.1",
+        "artifactKind": "gpkg"
+      },
+      {
+        "tool": "vector.overlay.union",
+        "profile": "native",
+        "version": "0.2.2-rc.1",
+        "artifactKind": "gpkg"
+      }
+    ],
+    "receiptVersion": 1,
+    "artifactKinds": [
+      "gpkg"
+    ],
+    "runtimeLayer": "local",
+    "permissions": {
+      "delivery": [
+        "vector.overlay.difference",
+        "vector.overlay.erase",
+        "vector.overlay.intersection",
+        "vector.overlay.union"
+      ],
+      "preview": [
+        "vector.overlay.difference",
+        "vector.overlay.erase",
+        "vector.overlay.intersection",
+        "vector.overlay.union"
+      ]
+    }
   }
 }

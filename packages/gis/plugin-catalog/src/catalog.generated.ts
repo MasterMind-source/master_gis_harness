@@ -6,7 +6,7 @@ export default {
   schema: 1,
   registryGeneration: 3,
   registrySha256: '182debc20066d3a34e3ff770e7fc9e58c97805c6639e359a3aad328517e928b3',
-  packageBaseline: '2bb1d79c8d7c13f86c54030868d895a597cb2e4ef92dee408b4fd99c2eff221a',
+  packageBaseline: '77e75d54610ace143d598cde318c8635d4988d7ec6e37f6e9c3bcd6c9fb7a34a',
   toolSource: 'static',
   registrationSha256: ['7935e345559a0dd943910d46ecdd8877b893619e8fdd31cb850e422030ddfec3'],
   entries: [

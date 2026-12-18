@@ -1,4 +1,5 @@
 /** Native PySheds D8 terrainflow tool. @module */
+import { emitReceiptV2, receiptV2Fields } from '@deepseek-ai/dsh-gis-plugin-catalog/contracts'
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-subprocess'
 import type {} from '@deepseek-ai/dsh-sandbox-policy'
@@ -57,7 +58,7 @@ export function apply(ctx: Context, config: Config): void {
       description: 'Create a complete D8 bundle from a metre DEM. Includes filled and conditioned elevations, flow directions, upstream counts including the current cell, boundary flags and manifest.',
       parameters,
       output: {
-        schema: outputSchema,
+        schema: { ...outputSchema, properties: { ...outputSchema.properties, ...receiptV2Fields } },
         render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }],
       },
       async execute(args, exec) {
@@ -68,7 +69,9 @@ export function apply(ctx: Context, config: Config): void {
         if (policy.mode === 'read-only' || policy.workspaceRoot !== cwd) {
           throw failure('PERMISSION', 'The Session needs write access to publish the D8 bundle')
         }
-        return runner.execute({ tool: hydroTool, args }, cwd, exec.signal, { sessionId: session.id, callId: exec.callId })
+        return emitReceiptV2(await runner.execute({ tool: hydroTool, args }, cwd, exec.signal, {
+          sessionId: session.id, callId: exec.callId,
+        }))
       },
     }))
     return async () => { stop(); await runner.dispose() }

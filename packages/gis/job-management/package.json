@@ -8,7 +8,11 @@
   "exports": { ".": { "types": "./lib/types/index.d.ts", "default": "./lib/index.js" }, "./package.json": "./package.json" },
   "files": ["lib/index.js", "lib/types/**/*.js", "lib/types/**/*.d.ts", "cordis.patch.yml", "README.md", "README.zh.md"],
   "scripts": { "bundle": "tsc -p tsconfig.json && tsdown", "prepack": "pnpm run bundle", "watch": "tsdown --watch" },
-  "dependencies": { "@deepseek-ai/schemastery": "workspace:~" },
+  "dependencies": {
+    "@deepseek-ai/dsh-workflow": "workspace:*",
+    "@deepseek-ai/dsh-gis-plugin-catalog": "workspace:*",
+    "@deepseek-ai/schemastery": "workspace:~"
+  },
   "peerDependencies": {
     "@deepseek-ai/cordis": "workspace:~",
     "@deepseek-ai/dsh-agent": "workspace:*",
@@ -27,5 +31,15 @@
   "dsh": { "bundle": { "patch": "cordis.patch.yml" } },
   "license": "MIT",
   "repository": { "type": "git", "url": "git+https://github.com/deepseek-ai/deepseek-harness.git", "directory": "packages/gis/job-management" },
-  "engines": { "dsh": "0.2.2-rc.1" }
+  "engines": { "dsh": "0.2.2-rc.1" },
+  "dshGis": {
+    "id": "gis-job-management",
+    "kind": "service",
+    "domain": "job",
+    "capabilities": [],
+    "receiptVersion": 0,
+    "artifactKinds": [],
+    "runtimeLayer": "host",
+    "permissions": {}
+  }
 }

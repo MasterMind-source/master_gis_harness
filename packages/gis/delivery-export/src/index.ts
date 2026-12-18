@@ -1,4 +1,5 @@
 /** Export one authorized recorded GIS artifact with bounded lineage and QC. */
+import { auditedProducer } from '@deepseek-ai/dsh-gis-workbench-policy'
 import type { Context } from '@deepseek-ai/cordis'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { ExportError, fail, object, receipts } from './receipt.ts'
@@ -74,22 +75,8 @@ function source(record: Receipt) {
 }
 function members(record: Receipt, kind: ArtifactKind, stats?: Receipt, style?: Receipt) {
   const primary = { ...link(record.output), ...artifacts[kind], source: source(record), role: 'recorded-artifact' }
-  if (
-    kind === 'png'
-      ? record.tool !== 'map.export_layout' && record.tool !== 'map.produce'
-      : ![
-        'dataset.attributes.clean',
-        'vector.geometry.repair',
-        'vector.geometry.simplify',
-        'vector.reproject',
-        'vector.overlay.intersection',
-        'vector.overlay.union',
-        'vector.overlay.difference',
-        'vector.overlay.erase',
-        'spatial.relate',
-      ].includes(primary.source.tool)
-  )
-    fail('PRODUCER')
+  const producer = auditedProducer(record.tool)
+  if (producer?.artifactKind !== kind || !producer.permissions.includes('delivery')) fail('PRODUCER')
   if (!stats || !style) return [primary]
   if (
     record.tool !== 'map.export_layout' ||
@@ -283,7 +270,7 @@ export function apply(ctx: Context, config: Config): void {
               const record = await read(primary, args.callId)
               if (link(record.output).path !== args.path) fail('SOURCE_NOT_RECORDED')
               if (
-                (record.tool === 'map.export_layout' || record.tool === 'map.produce') &&
+                auditedProducer(record.tool)?.artifactKind === 'png' &&
                 (!Array.isArray(record.inputs) || ![2, 3].includes(record.inputs.length))
               )
                 fail('MAP_INPUTS')

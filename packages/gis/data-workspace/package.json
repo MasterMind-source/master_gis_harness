@@ -59,5 +59,39 @@
     "type": "git",
     "url": "git+https://github.com/deepseek-ai/deepseek-harness.git",
     "directory": "packages/gis/data-workspace"
+  },
+  "dshGis": {
+    "id": "gis-data-workspace",
+    "kind": "tool",
+    "domain": "data",
+    "capabilities": [
+      {
+        "tool": "workspace.discover"
+      },
+      {
+        "tool": "workspace.initializeDirectory"
+      },
+      {
+        "tool": "workspace.reference"
+      },
+      {
+        "tool": "workspace.resolve"
+      }
+    ],
+    "receiptVersion": 0,
+    "artifactKinds": [],
+    "runtimeLayer": "host",
+    "permissions": {
+      "readOnly": [
+        "workspace.discover",
+        "workspace.reference",
+        "workspace.resolve"
+      ],
+      "batchRead": [
+        "workspace.discover",
+        "workspace.reference",
+        "workspace.resolve"
+      ]
+    }
   }
 }

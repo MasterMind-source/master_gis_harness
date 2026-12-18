@@ -27,20 +27,18 @@
     "README.i18n.yaml"
   ],
   "dependencies": {
+    "@deepseek-ai/dsh-gis-sandbox-runner": "workspace:*",
     "@deepseek-ai/dsh-gis-workbench-policy": "workspace:~",
-    "@deepseek-ai/dsh-subprocess-local": "workspace:*",
     "@deepseek-ai/schemastery": "workspace:~",
     "@deepseek-ai/dsh-util-values": "workspace:*"
   },
   "peerDependencies": {
     "@deepseek-ai/cordis": "workspace:~",
-    "@deepseek-ai/dsh-tools": "workspace:*",
-    "@deepseek-ai/dsh-subprocess": "workspace:*"
+    "@deepseek-ai/dsh-tools": "workspace:*"
   },
   "devDependencies": {
     "@deepseek-ai/cordis": "workspace:~",
     "@deepseek-ai/dsh-tools": "workspace:*",
-    "@deepseek-ai/dsh-subprocess": "workspace:*",
     "@deepseek-ai/dsh-subprocess-local": "workspace:*",
     "@deepseek-ai/dsh-system-prompt": "workspace:*",
     "@deepseek-ai/dsh-tool-executor-native": "workspace:*",
@@ -59,5 +57,52 @@
   "license": "MIT",
   "scripts": {
     "bundle": "tsdown"
+  },
+  "dshGis": {
+    "id": "gis-vector-geometry",
+    "kind": "tool",
+    "domain": "vector",
+    "capabilities": [
+      {
+        "tool": "vector.buffer",
+        "profile": "native",
+        "version": "0.2.2-rc.1",
+        "artifactKind": "gpkg"
+      },
+      {
+        "tool": "vector.geometry.measure",
+        "profile": "native",
+        "version": "0.2.2-rc.1"
+      },
+      {
+        "tool": "vector.geometry.repair",
+        "profile": "native",
+        "version": "0.2.2-rc.1",
+        "artifactKind": "gpkg"
+      },
+      {
+        "tool": "vector.geometry.simplify",
+        "profile": "native",
+        "version": "0.2.2-rc.1",
+        "artifactKind": "gpkg"
+      }
+    ],
+    "receiptVersion": 1,
+    "artifactKinds": [
+      "gpkg"
+    ],
+    "runtimeLayer": "local",
+    "permissions": {
+      "delivery": [
+        "vector.buffer",
+        "vector.geometry.repair",
+        "vector.geometry.simplify"
+      ],
+      "preview": [
+        "vector.buffer",
+        "vector.geometry.repair",
+        "vector.geometry.simplify"
+      ]
+    }
   }
 }

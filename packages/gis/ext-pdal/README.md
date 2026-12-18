@@ -22,7 +22,7 @@ Compute verified X, Y and Z statistics on approved LAS files with PDAL.
 
 ## Usage
 
-This optional Host plugin exposes `gis_ext_pdal.run` with the fixed `las_xyz_stats_v1` recipe. The tested runtime is Fedora 43 x86-64 with PDAL `2.9.3-1.fc43`, Bubblewrap, util-linux and GNU coreutils. The plugin uses native DSH Session, sandbox policy and local subprocess services. It has zero GIS plugin dependencies.
+The optional Host plugin runs `gis_ext_pdal.run` with the fixed `las_xyz_stats_v1` recipe through the [shared runner](../sandbox-runner/README.md). The isolated Python worker verifies PDAL 2.9.3 and its library before invoking the CLI.
 
 ## Configure and run
 

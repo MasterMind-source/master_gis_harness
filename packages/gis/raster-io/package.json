@@ -47,5 +47,35 @@
     "bundle": {
       "patch": "cordis.patch.yml"
     }
+  },
+  "dshGis": {
+    "id": "gis-raster-io",
+    "kind": "tool",
+    "domain": "raster",
+    "capabilities": [
+      {
+        "tool": "raster.inspect",
+        "batch": {
+          "limitCode": "INPUT_SIZE",
+          "exceeded": "RASTER_DIMENSION_EXCEEDED",
+          "requiredFields": [
+            "crsWkt",
+            "crs"
+          ],
+          "missing": "MISSING_CRS"
+        }
+      }
+    ],
+    "receiptVersion": 0,
+    "artifactKinds": [],
+    "runtimeLayer": "local",
+    "permissions": {
+      "readOnly": [
+        "raster.inspect"
+      ],
+      "batchRead": [
+        "raster.inspect"
+      ]
+    }
   }
 }

@@ -17,7 +17,6 @@ try {
   {id:'prompt',name:import.meta.resolve('@deepseek-ai/dsh-system-prompt')},
   {id:'tools',name:import.meta.resolve('@deepseek-ai/dsh-tools')},
   {id:'native',name:import.meta.resolve('@deepseek-ai/dsh-tool-executor-native')},
-  {id:'subprocess',name:import.meta.resolve('@deepseek-ai/dsh-subprocess-local')},
  ]
  const patch=loadOverlayPatches('geometry-bundle-test',fileURLToPath(new URL('../cordis.patch.yml',import.meta.url)))
  const inserted=applyEntryPatches(base,patch);assert.equal(inserted.find(row=>row.id==='gis-vector-geometry').disabled,true)
@@ -25,7 +24,7 @@ try {
  const plugin=entries.find(row=>row.id==='gis-vector-geometry');assert.equal(plugin.name,'@deepseek-ai/dsh-gis-vector-geometry');plugin.name=import.meta.resolve(plugin.name)
  const config=join(directory,'cordis.yml');await writeFile(config,JSON.stringify(entries,null,2)+'\n')
  ctx=await boot('geometry-composition-test',config)
- assert.deepEqual(ctx.tools.schemas().map(s=>s.name).sort(),['vector.geometry.measure','vector.geometry.repair','vector.geometry.simplify'])
+ assert.deepEqual(ctx.tools.schemas().map(s=>s.name).sort(),['vector.buffer','vector.geometry.measure','vector.geometry.repair','vector.geometry.simplify'])
  const agent={id:'composition-session',session:{id:'composition-session',header:{cwd:root}}}
  const parameters={
   measure:{input:'polygon.gpkg',layer:'features',output:'measure.gpkg',measures:['area','length'],measurementMode:'planar_projected',unit:'metre',includePerFeature:true},

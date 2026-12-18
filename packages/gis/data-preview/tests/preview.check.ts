@@ -73,7 +73,9 @@ const broken = await readPreview({ async run(args) { snapshot = args[3]!; throw 
 assert(!broken.ok)
 await assert.rejects(access(snapshot))
 const hash = 'a'.repeat(64)
-const events = [{ type: 'tool/call', data: { callId: 'call1', name: 'vector.buffer' } }, { type: 'tool/result', data: { message: { toolCallId: 'call1', content: [{ type: 'text', text: JSON.stringify({ success: true, tool: 'vector.buffer', sessionId: 'session', callId: 'call1', output: { path: '/output.gpkg', sha256: hash }, qc: { passed: true } }) }] } } }]
+const buffer = { success: true, tool: 'vector.buffer', plugin: 'gis-vector-geometry',
+  schemaVersion: 1, pluginVersion: '0.2.2-rc.1', toolVersion: '0.2.2-rc.1' }
+const events = [{ seq: 1, type: 'tool/call', data: { callId: 'call1', name: 'vector.buffer' } }, { seq: 2, type: 'tool/result', data: { message: { isError: false, toolCallId: 'call1', content: [{ type: 'text', text: JSON.stringify({ ...buffer, sessionId: 'session', callId: 'call1', output: { path: '/output.gpkg', sha256: hash }, qc: { passed: true } }) }] } } }]
 assert.equal(recordedSource(events, 'session', '/output.gpkg', hash).callId, 'call1')
 const failedEvents = structuredClone(events); Object.assign(failedEvents[1]!.data.message!, { isError: true })
 assert.equal(recordedSource(failedEvents, 'session', '/output.gpkg', hash).callId, null)
@@ -171,7 +173,7 @@ await assert.rejects(access(previous))
 const currentHash = projected.value.sha256
 for (const [receiptHash, expected] of [[currentHash, 'VERIFIED'], ['a'.repeat(64), 'UNKNOWN']] as const) {
   const history = structuredClone(events)
-  history[1]!.data.message!.content[0]!.text = JSON.stringify({ success: true, tool: 'vector.buffer',
+  history[1]!.data.message!.content[0]!.text = JSON.stringify({ ...buffer,
     sessionId: 'session', callId: 'call1', output: { path: join(root, 'projected.gpkg'), sha256: receiptHash }, qc: { passed: true } })
   const verified = await readDataset(runner, root, root, 'projected.gpkg', { kind: 'metadata' },
     new AbortController().signal, cache, (path, sha) => Promise.resolve(recordedSource(history, 'session', path, sha)))

@@ -47,7 +47,8 @@ const replySchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('metadata'), format: z.string(), totalLayers: z.number().int().nonnegative(),
     layers: z.array(layer).max(64), raster: z.object({ width: z.number().int().positive(),
       height: z.number().int().positive(), bands: z.number().int().positive(),
-      crs, crsKnown: z.boolean(), noData, dataType, resolution: z.array(z.number()).length(2).nullable() }).nullable() }),
+      bounds: window.nullable().default(null), crs, crsKnown: z.boolean(), noData, dataType,
+      resolution: z.array(z.number()).length(2).nullable() }).nullable() }),
   z.object({ kind: z.literal('vector'), layer: z.number().int(), offset: z.number().int(), more: z.boolean(),
     fields: z.array(field).max(24), totalFields: z.number().int(), bounds: window.nullable(),
     rows: z.array(z.object({ id: z.string().max(64), values: z.array(primitive).max(24) })).max(25),
@@ -147,6 +148,11 @@ def crs_name(srs):
 def box(x0,y0,x1,y1):
  if all(math.isfinite(x) for x in (x0,y0,x1,y1)) and x0<=x1 and y0<=y1:
   return dict(west=x0,south=y0,east=x1,north=y1)
+def raster_bounds(transform,width,height):
+ if not transform: return None
+ corners=[gdal.ApplyGeoTransform(transform,x,y) for x,y in ((0,0),(width,0),(0,height),(width,height))]
+ xs,ys=zip(*corners)
+ return box(min(xs),min(ys),max(xs),max(ys))
 def extent(layer):
  try:
   e=layer.GetExtent(0)
@@ -261,7 +267,7 @@ try:
   transform=ds.GetGeoTransform(can_return_null=True) if raster else None
   first=ds.GetRasterBand(1) if raster else None
   nd=first.GetNoDataValue() if first else None
-  meta=dict(width=ds.RasterXSize,height=ds.RasterYSize,bands=ds.RasterCount,crs=crs_name(ds.GetSpatialRef()),
+  meta=dict(bounds=raster_bounds(transform,ds.RasterXSize,ds.RasterYSize),width=ds.RasterXSize,height=ds.RasterYSize,bands=ds.RasterCount,crs=crs_name(ds.GetSpatialRef()),
    crsKnown=bool(crs_name(ds.GetSpatialRef())),noData=None if nd is None else str(nd),dataType=gdal.GetDataTypeName(first.DataType),
    resolution=[math.hypot(transform[1],transform[4]),math.hypot(transform[2],transform[5])] if transform else None) if raster else None
   out=dict(kind=mode,format=driver,totalLayers=ds.GetLayerCount(),layers=layers,raster=meta)
@@ -330,11 +336,7 @@ try:
   transform=ds.GetGeoTransform(can_return_null=True)
   requested=request.get('window')
   width=ds.RasterXSize; height=ds.RasterYSize
-  bounds=None
-  if transform:
-   corners=[gdal.ApplyGeoTransform(transform,x,y) for x,y in ((0,0),(width,0),(0,height),(width,height))]
-   xs,ys=zip(*corners)
-   bounds=box(min(xs),min(ys),max(xs),max(ys))
+  bounds=raster_bounds(transform,width,height)
   if requested or conversion:
    if not bounds: stop('VIEW_REQUEST')
    window=requested or rebox(bounds,conversion)

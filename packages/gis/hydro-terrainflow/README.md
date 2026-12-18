@@ -37,7 +37,7 @@ Use filled.tif to audit filling and conditioned.tif to reproduce routing after f
 
 ## Dev Note
 
-None.
+The `gis.receipt.v2` card partitions `potentiallyTruncatedCells` into `edgeCells` on the grid perimeter and `interiorCells` elsewhere. Both counts use bit 2 of the read-back boundary flags and exclude NoData. An interior cell can inherit upstream boundary contact.
 
 ## Model Experience
 

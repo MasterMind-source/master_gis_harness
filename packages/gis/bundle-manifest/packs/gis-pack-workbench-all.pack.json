@@ -1,0 +1,16 @@
+{
+  "id": "gis-pack-workbench-all",
+  "kind": "flagship",
+  "packs": [
+    "gis-pack-vector-data",
+    "gis-pack-cartography",
+    "gis-pack-terrain-hydro",
+    "gis-pack-spatial-analytics",
+    "gis-pack-remote-sensing",
+    "gis-pack-3d-pointcloud",
+    "gis-pack-geodesy-survey",
+    "gis-pack-ext-engines",
+    "gis-pack-photogrammetry"
+  ],
+  "freeCodeExecution": false
+}

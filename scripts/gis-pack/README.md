@@ -6,6 +6,10 @@ Run `node scripts/gis-pack/tasks.mjs` to validate and list the [task manifests](
 
 Build DSH before packing its release files. Pass an external M4 output directory to the pack commands.
 
+The builder writes legacy v3 archives under `packs/` and v3 `gis-composition` archives under `balanced/`. The latter contain the reviewed composition and disjoint plugin tarballs. The foundation also ships shared runtime packages. Scenario and flagship archives carry references only. Run `python3 -B scripts/gis-pack/business.py verify-balanced "$M4"` to check identities, ownership, payloads and the complete SHA-256 index.
+
+Sign that index with `node scripts/gis-pack/sign.mjs sign "$M4/balanced" "$PRIVATE_KEY_FILE"`. Verify with `node scripts/gis-pack/sign.mjs verify "$M4/balanced" "$TRUSTED_PUBLIC_KEY_FILE"` using an independently trusted Ed25519 public key. The offline `test-sign` mode creates a disposable key pair and publishes only the test public key. This mode checks integrity without authenticating a publisher.
+
 ```sh
 python3 -B scripts/gis-pack/business.py build "$M4"
 python3 -B scripts/gis-pack/business.py round-trip "$M4"

@@ -55,6 +55,12 @@ async function setup(config={}){
 function value(result){assert.equal(result.isError,false,JSON.stringify(result));return result.value}
 function failed(result,pattern){assert.equal(result.isError,true,JSON.stringify(result));if(pattern)assert.match(JSON.stringify(result),pattern)}
 
+test('unregistered producer names never enter evidence pages',async()=>{
+ const s=await setup();try{
+  await s.pair('unknown',{}, {...s.receipt('unknown'),tool:'unknown'},{name:'unknown'})
+  assert.equal(value(await s.call({kind:'session'})).total,0)
+ }finally{await s.close()}
+})
 test('unit fixtures: exact native call/result identity, stale/missing/path-only and QC separation',async()=>{
  const s=await setup();try{
  await writeFile(join(s.workspace,'input.gpkg'),'input');await writeFile(join(s.workspace,'output.gpkg'),'bytes')

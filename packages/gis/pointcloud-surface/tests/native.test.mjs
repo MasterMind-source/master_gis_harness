@@ -51,6 +51,9 @@ if (process.env.GIS_REGISTRATION_ONLY === '1') {
     const result = await call(request)
     assert.equal(result.isError, false, JSON.stringify(result))
     const receipt = result.value
+    assert.equal(receipt.receiptVersion, 'gis.receipt.v2')
+    assert.deepEqual(receipt.verifiedFacts.map(f => [f.name, f.value]), [['extentWidthM', 10], ['extentHeightM', 10]])
+    assert.equal(JSON.parse(result.content[0].text).deliveryCard, 'extentWidthM=10 m (DSM grid width)\nextentHeightM=10 m (DSM grid height)')
     assert.equal(receipt.tool, tool); assert.equal(receipt.operation, 'dsm')
     assert.equal(receipt.backend.version, '2.9.3'); assert.equal(receipt.qc.status, 'PASSED')
     assert.deepEqual(receipt.grid.bounds, [0, 0, 10, 10]); assert.equal(receipt.grid.width, 10); assert.equal(receipt.grid.height, 10)

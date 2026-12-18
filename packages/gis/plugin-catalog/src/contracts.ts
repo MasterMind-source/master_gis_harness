@@ -1,0 +1,4 @@
+/** Static Host policies usable without activating the inventory service. */
+export * from './capabilities.ts'
+export * from './outcomes.ts'
+export * from './facts.ts'

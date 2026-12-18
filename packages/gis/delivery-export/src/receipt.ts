@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { GisHarnessError, producerReceiptV1 } from '@deepseek-ai/dsh-gis-workbench-policy'
+import { GisHarnessError, producerReceipt } from '@deepseek-ai/dsh-gis-workbench-policy'
 import type { Context } from '@deepseek-ai/cordis'
 import type { WorkspaceFileScope } from '@deepseek-ai/dsh-api-workspace-files'
 import type {} from '@deepseek-ai/dsh-session-persistence'
@@ -48,7 +48,7 @@ export async function receipts(ctx: Context, scope: WorkspaceFileScope, signal: 
     }
     await current()
     return {
-      get: (id: string) => producerReceiptV1(events, id, sessionId, fail),
+      get: (id: string) => producerReceipt(events, id, sessionId, fail),
       revision: createHash('sha256').update(initial.revision).digest('hex'),
       current,
     }

@@ -6,6 +6,10 @@
 
 先构建 DSH，再打包发布文件。打包命令使用外部 M4 输出目录。
 
+构建器将旧版 v3 归档写入 `packs/`，将 v3 的 `gis-composition` 归档写入 `balanced/`。新版包含受审组合与归属互斥的插件包，共享底层另带共用运行包。场景和旗舰归档仅含引用。运行 `python3 -B scripts/gis-pack/business.py verify-balanced "$M4"` 检查身份、归属、载荷和完整 SHA-256 索引。
+
+使用 `node scripts/gis-pack/sign.mjs sign "$M4/balanced" "$PRIVATE_KEY_FILE"` 签署索引。使用独立可信的 Ed25519 公钥运行 `node scripts/gis-pack/sign.mjs verify "$M4/balanced" "$TRUSTED_PUBLIC_KEY_FILE"` 验签。离线 `test-sign` 模式生成一次性密钥对，仅输出测试公钥，用于验证完整性，无法证明发布者身份。
+
 ```sh
 python3 -B scripts/gis-pack/business.py build "$M4"
 python3 -B scripts/gis-pack/business.py round-trip "$M4"

@@ -8,6 +8,7 @@
     "src"
   ],
   "references": [
+    { "path": "../../gis/plugin-catalog" },
     {
       "path": "../../../vendor/cosmokit"
     },

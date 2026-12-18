@@ -55,5 +55,28 @@
     "bundle": "tsdown",
     "test:independence": "node --test tests/independence.test.mjs",
     "watch": "tsdown --watch"
+  },
+  "dshGis": {
+    "id": "gis-vector-topology",
+    "kind": "tool",
+    "domain": "vector",
+    "capabilities": [
+      {
+        "tool": "vector.topology.validate",
+        "profile": "topology",
+        "version": "0.2.2-rc.1"
+      }
+    ],
+    "receiptVersion": 1,
+    "artifactKinds": [],
+    "runtimeLayer": "local",
+    "permissions": {
+      "readOnly": [
+        "vector.topology.validate"
+      ],
+      "batchRead": [
+        "vector.topology.validate"
+      ]
+    }
   }
 }

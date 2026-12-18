@@ -41,7 +41,7 @@ kind: package-bundle
 
 ### Operation semantics
 
-每个 Tool 都要求 `input`、`layer` 和新的 `output` 路径。路径为 Session 相对 `.gpkg` 文件，禁止 URI、路径穿越、符号链接分量、硬链接源文件及活动 SQLite sidecar。父目录必须存在。输出保留精确源图层名、属性、字段定义、FID 和空值状态。FID 必须为 JSON 安全整数范围内的非负整数。源图层必须非空、同型、有限 XY 坐标，且具有明确的非复合 CRS。拒绝集合、曲线、Z/M、空/NULL 几何及混合类型。修复支持 Point/MultiPoint、LineString/MultiLineString、Polygon/MultiPolygon；测量和简化支持线与面。
+每个 Tool 都要求 `input`、`layer` 和新的 `output` 路径。路径为 Session 相对 `.gpkg` 文件，禁止 URI、路径穿越、符号链接分量、硬链接源文件及不稳定的数据库版本。父目录必须存在。输出保留精确源图层名、属性、字段定义、FID 和空值状态。FID 必须为 JSON 安全整数范围内的非负整数。源图层必须非空、同型、有限 XY 坐标，且具有明确的非复合 CRS。拒绝集合、曲线、Z/M、空/NULL 几何及混合类型。修复支持 Point/MultiPoint、LineString/MultiLineString、Polygon/MultiPolygon；测量和简化支持线与面。
 
 - `vector.geometry.measure`：明确提供唯一的 `measures: ["area", "length"]` 或支持的子集、`measurementMode: "planar_projected"`、`unit: "metre"` 和布尔 `includePerFeature`。面面积写入 `area_m2`；面的 `length` 是包含洞的全部环周长，写入 `perimeter_m`。线仅支持 `length`，写入 `length_m`。源字段同名即拒绝。始终写入逐要素测量字段；`includePerFeature` 仅控制收据行。汇总值及单位明确标注。无效几何被拒绝。
 - `vector.geometry.simplify`：提供有限正数米制 `tolerance`、`unit: "metre"` 和明确布尔 `preserveTopology`。true 调用 `QgsTopologyPreservingSimplifier`；false 调用 `QgsGeometry.simplify`。两者都要求结果有效、非空且保持类型，顶点数不增加，与独立 OGR 简化一致，双向线/边界的保守包含性验证满足容差。true 还核对单要素部件/洞结构。不承诺跨要素拓扑或共享边界保持。
@@ -56,11 +56,11 @@ kind: package-bundle
 <details>
 <summary>保护、发布与恢复</summary>
 
-Host 不跟随链接，以只读方式打开源文件，检查身份/大小/时间及 SHA-256，并创建私有只读字节副本。发布前后均核对源哈希。固定子进程 argv 接收有界 JSON；stdout 限 768 KiB，stderr 限 16 KiB，并施加墙钟/CPU/文件大小/虚拟内存限制。为建立 SQLite 初始结构，子进程文件大小上限至少 1 MiB；交付前另行核对请求的输出预算。新进程以只读 OGR 打开交付副本，逐要素核对 FID、类型化属性/空值、字段定义、CRS、类型、有限坐标和有效性。操作 QC 包含测量的精确几何 WKB 保持、独立原生算法对照，以及简化的完整线段容差包含性。内接容差缓冲是保守判据，可能拒绝临界但有效的结果。
+[共享执行器](../sandbox-runner/README.zh.md)使用 SQLite 在线备份，复核输入摘要，限制标准输出为 768 KiB。新进程以只读 OGR 打开暂存结果，逐要素核对 FID、类型化属性/空值、字段定义、CRS、类型、有限坐标和有效性。操作 QC 包含测量的精确几何 WKB 保持、独立原生算法对照，以及简化的完整线段容差包含性。内接容差缓冲是保守判据，可能拒绝临界但有效的结果。
 
-在同一文件系统，将私有交付 inode 独占硬链接到固定的输出父目录，实现原子且不覆盖的发布。此硬链接用于输出提交；源硬链接被禁止。跨文件系统目标在发布前失败。输出父目录变化即拒绝。子进程退出后，清理仅删除有记录的私有 inode；意外/移动/替换的私有对象留给操作者恢复。取消/截止时间及插件卸载会终止子进程，并等待实际退出和清理；每个 Tool 仅允许一个活动调用，同 Tool 并发请求返回 `BUSY`。不同 Tool 可在独立限制下并发。
+执行器通过同卷独占重命名发布。取消/截止时间及插件卸载会终止子进程，并等待实际退出和清理；每个 Tool 仅允许一个活动调用，同 Tool 并发请求返回 `BUSY`。不同 Tool 可在独立限制下并发。
 
-稳定错误类别包括 `PATH`、`WORKSPACE`、`INPUT_BUSY`、`INPUT_CHANGED`、`OUTPUT_EXISTS`、`PARAMETER`、`SCHEMA`、`GEOMETRY`、`CRS`、`UNIT`、`LIMIT`、`NOT_READY`、`BUSY`、`CANCELLED`、`TIMEOUT`、`QC`、`CLEANUP_OWNERSHIP` 及 `PUBLICATION_UNKNOWN`。发布前拒绝不产生最终文件。若已发布后验证/取消失败，则保留最终文件，错误给出相对路径及哈希；重试前应核查收据。包不会静默覆盖或删除其他写入者的输出。
+稳定错误类别包括 `PATH`、`WORKSPACE`、`INPUT_BUSY`、`INPUT_CHANGED`、`OUTPUT_EXISTS`、`PARAMETER`、`SCHEMA`、`GEOMETRY`、`CRS`、`UNIT`、`LIMIT`、`NOT_READY`、`BUSY`、`CANCELLED`、`TIMEOUT`、`QC`、`CLEANUP_FAILED` 及 `PUBLICATION_UNKNOWN`。发布前拒绝不产生最终文件。发布状态不明时应先核查目标再重试。包不会静默覆盖或删除其他写入者的输出。
 
 </details>
 
@@ -120,4 +120,4 @@ Host 不跟随链接，以只读方式打开源文件，检查身份/大小/时�
 <a id="known-limitations-and-deferred-work"></a>
 ## 已知限制与后续工作
 
-- 仅支持 Linux/Fedora x86_64；Windows 因描述符固定与资源限制尚未移植/验证而被明确拒绝。原生依赖再分发及完整传递许可/ABI 审核尚未验证；配置获准运行时时须保留系统 RPM 声明及源码义务。这是记录了外置运行时例外的有界模式 B 适配器，不是自包含可移植二进制发行。进程超时与预算不是抵御恶意代码的 OS 沙箱。最终检查后的任意同用户恶意改动仍要求可信工作区所有权。包不冻结源数据库触发器，也不执行任意 SQL。不依赖 Shapely。现有 `vector.buffer`、overlay、topology 和 spatial-join owner 不变。正式集成、完整 profile/PluginManager/HMR、测绘/科学及业务认证不在包测试的验证范围内。
+- 已验证 Fedora x86_64 原生模式，Windows OCI 待验证。原生依赖再分发及完整传递许可/ABI 审核尚未验证；配置获准运行时时须保留系统 RPM 声明及源码义务。这是记录了外置运行时例外的有界模式 B 适配器，不是自包含可移植二进制发行。进程超时与预算不是抵御恶意代码的 OS 沙箱。最终检查后的任意同用户恶意改动仍要求可信工作区所有权。包不冻结源数据库触发器，也不执行任意 SQL。不依赖 Shapely。现有 `vector.buffer`、overlay、topology 和 spatial-join owner 不变。正式集成、完整 profile/PluginManager/HMR、测绘/科学及业务认证不在包测试的验证范围内。

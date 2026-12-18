@@ -138,9 +138,11 @@ def qc_output(path, crs, bounds, resolution, width, height, max_bytes):
     if nodata is None or abs(float(nodata) - NO_DATA) > 1e-9: refuse('OUTPUT_QC_FAILED', 'DSM NoData value is not the fixed contract value')
     values = band.ReadAsArray(buf_type=gdal.GDT_Float64); valid = values != NO_DATA
     if values is None or not valid.any() or not all(math.isfinite(float(v)) for v in values[valid]): refuse('OUTPUT_QC_FAILED', 'DSM contains no valid finite cells')
+    width, height, resolution = ds.RasterXSize, ds.RasterYSize, float(gt[1])
+    extent = [gt[0], gt[3] + height * gt[5], gt[0] + width * gt[1], gt[3]]
     ds = None
     if path.stat().st_size > max_bytes: refuse('RESOURCE_LIMIT', 'DSM output exceeds maxOutputBytes')
-    return {'width': width, 'height': height, 'crs': crs, 'resolution': resolution, 'bounds': [bounds[0], bounds[1], bounds[0] + width * resolution, bounds[1] + height * resolution], 'nodata': NO_DATA}, int(valid.sum()), int((~valid).sum())
+    return {'width': width, 'height': height, 'crs': crs, 'resolution': resolution, 'bounds': extent, 'nodata': NO_DATA}, int(valid.sum()), int((~valid).sum())
 
 
 def publish(root, parts, staged):

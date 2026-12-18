@@ -27,7 +27,7 @@ def main():
             for name,location in packages.items():
                 link=modules/name; link.parent.mkdir(parents=True,exist_ok=True); link.symlink_to(location,target_is_directory=True)
             (modules/'@types').symlink_to(peerhost/'node_modules/@types',target_is_directory=True)
-            required=['@deepseek-ai/cordis','@deepseek-ai/dsh-tools','@deepseek-ai/dsh-subprocess','@deepseek-ai/dsh-subprocess-local','@deepseek-ai/dsh-system-prompt','@deepseek-ai/dsh-tool-executor-native']
+            required=['@deepseek-ai/cordis','@deepseek-ai/dsh-tools','@deepseek-ai/dsh-gis-sandbox-runner','@deepseek-ai/dsh-system-prompt','@deepseek-ai/dsh-tool-executor-native']
             report['peerVersions']={name:json.loads((packages[name]/'package.json').read_text())['version'] for name in required}
             report['pythonBackend']={'path':'/usr/bin/python3','version':subprocess.check_output(['/usr/bin/python3','--version'],text=True).strip(),'gdal':subprocess.check_output(['/usr/bin/python3','-c','from osgeo import gdal;print(gdal.VersionInfo("RELEASE_NAME"))'],text=True).strip(),'proj':subprocess.check_output(['/usr/bin/python3','-c','from osgeo import osr;print(str(osr.GetPROJVersionMajor())+"."+str(osr.GetPROJVersionMinor())+"."+str(osr.GetPROJVersionMicro()))'],text=True).strip(),'projDatabase':'/usr/share/proj/proj.db','projDatabaseSha256':hashlib.sha256(Path('/usr/share/proj/proj.db').read_bytes()).hexdigest()}
             (package/'lib').mkdir(); shutil.copy2(package/'src/backend.py',package/'lib/backend.py')
@@ -43,6 +43,9 @@ def main():
                         if any(name not in names for name in required_files):raise RuntimeError('Packed artifact is missing runtime files')
                         artifact=Path(directory)/'artifact';artifact.mkdir();packed.extractall(artifact,filter='data')
                     report['artifact']={'path':str(archive),'sha256':hashlib.sha256(archive.read_bytes()).hexdigest(),'files':names}
+                    barrier=artifact/'sandbox-runner/tests/barrier.mjs'
+                    barrier.parent.mkdir(parents=True)
+                    shutil.copy2(peerhost/'packages/gis/sandbox-runner/tests/barrier.mjs',barrier)
                     executable=artifact/'package';(executable/'node_modules').symlink_to(modules,target_is_directory=True);shutil.copytree(package/'tests',executable/'tests');package=executable
                 run=subprocess.run(cmd,cwd=package,env=env,text=True,capture_output=True,timeout=180); report['runs'].append({'command':cmd,'returncode':run.returncode,'stdout':run.stdout,'stderr':run.stderr});print(run.stdout,end='');print(run.stderr,end='',file=sys.stderr)
                 if run.returncode: return run.returncode

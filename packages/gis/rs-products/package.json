@@ -53,5 +53,19 @@
     "type": "git",
     "url": "git+https://github.com/deepseek-ai/deepseek-harness.git",
     "directory": "packages/gis/rs-products"
+  },
+  "dshGis": {
+    "id": "gis-rs-products",
+    "kind": "tool",
+    "domain": "remote-sensing",
+    "capabilities": [
+      {
+        "tool": "rs.inspect_landsat_product"
+      }
+    ],
+    "receiptVersion": 0,
+    "artifactKinds": [],
+    "runtimeLayer": "host",
+    "permissions": {}
   }
 }

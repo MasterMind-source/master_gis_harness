@@ -26,7 +26,7 @@ kind: package-bundle
 
 This optional package owns `gis_ext_qgis_processing.run`. It runs only `native:centroids` with one centroid per valid projected Polygon or MultiPolygon feature. The result is a new GeoPackage. Centroids can fall outside source polygons and output FIDs can change.
 
-Enable the bundled Cordis patch with canonical deployment paths for Python with GDAL, Bubblewrap, `qgis_process` and a Session workspace. Pin the QGIS version and binary SHA-256. The worker uses a private network namespace and passes a fixed argument vector to QGIS with third-party plugins and Python disabled. Inputs are snapshotted and outputs are independently reopened before exclusive publication.
+通过[共享执行器](../sandbox-runner/README.zh.md)选择计算环境，配置其中的 Python、GDAL 和 `qgis_process`，固定 QGIS 版本及程序 SHA-256。工作进程直接调用禁用第三方插件和 Python 的 QGIS。发布前独立重开输出并核验。
 
 <a id="interaction-details"></a>
 ## 交互说明

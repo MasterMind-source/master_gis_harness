@@ -1,13 +1,12 @@
 /** Isolated structured watchdog. Only the trusted proxy can admit a paid request. */
+import { watchdogCode, watchdogCodes, watchdogMetrics, watchdogPolicies } from '@deepseek-ai/dsh-gis-plugin-catalog/contracts'
 import { request } from 'node:http'
 import { z } from 'zod'
 
 const metric = z.int().nonnegative()
-const codes = z.enum(['MISSING_CRS', 'RASTER_DIMENSION_EXCEEDED', 'IO_TIMEOUT', 'TOOL_TRANSIENT_FAILURE',
-  'INVALID_GEOMETRY', 'UNKNOWN_PUBLICATION', 'BUDGET_EXCEEDED'])
 const payload = z.strictObject({
-  errorCode: codes, sampleId: z.string().regex(/^sample_[0-9]{3,12}$/), stepId: z.string().regex(/^step_[0-9]{2,12}$/),
-  width: metric.optional(), height: metric.optional(), cellCount: metric.optional(), maxCells: metric.optional(),
+  errorCode: watchdogCodes, sampleId: z.string().regex(/^sample_[0-9]{3,12}$/), stepId: z.string().regex(/^step_[0-9]{2,12}$/),
+  ...watchdogMetrics.shape,
   elapsedMs: metric, attemptCount: metric, itemWakeupsUsed: metric.max(1), batchWakeupsUsed: metric.max(5),
   batchWakeupsRemaining: metric.max(5),
 })
@@ -27,10 +26,7 @@ export type Watchdog = (
  * @returns A permitted watchdog code or undefined.
  */
 export function errorCode(code: unknown): WatchdogInput['errorCode'] | undefined {
-  if (code === 'CRS_MISSING') return 'MISSING_CRS'
-  if (code === 'TIMEOUT') return 'IO_TIMEOUT'
-  if (code === 'OUTCOME_UNKNOWN' || code === 'RECOVERY_REQUIRED') return 'UNKNOWN_PUBLICATION'
-  return codes.safeParse(code).data
+  return watchdogCode(code)
 }
 
 /**
@@ -46,7 +42,8 @@ export async function decide(
 ): Promise<z.infer<typeof actions> | 'BUDGET_EXCEEDED'> {
   const safe = payload.parse(input)
   const pause = 'PAUSE_FOR_MANUAL_REVIEW'
-  if (safe.errorCode === 'UNKNOWN_PUBLICATION' || safe.errorCode === 'BUDGET_EXCEEDED') return pause
+  const policy = watchdogPolicies[safe.errorCode]
+  if (policy === 'pause') return pause
   let action: z.infer<typeof actions> = pause
   let expired: (() => void) | undefined
   try {
@@ -58,14 +55,13 @@ export async function decide(
     const answer = await Promise.race([adapter(safe, ids, signal), timeout])
     action = decision.parse(answer).action
   } catch (error) {
-    if (error instanceof BudgetExceeded && input.errorCode !== 'MISSING_CRS') return 'BUDGET_EXCEEDED'
+    if (error instanceof BudgetExceeded && policy !== 'quarantine') return 'BUDGET_EXCEEDED'
     // Failed transport and malformed choices consume the reserved wakeup.
   } finally {
     if (expired) signal.removeEventListener('abort', expired)
   }
-  if (input.errorCode === 'MISSING_CRS') return 'QUARANTINE_AND_CONTINUE'
-  if (action === 'RETRY_ONCE' && (input.attemptCount !== 1 ||
-    !['IO_TIMEOUT', 'TOOL_TRANSIENT_FAILURE'].includes(input.errorCode))) return pause
+  if (policy === 'quarantine') return 'QUARANTINE_AND_CONTINUE'
+  if (action === 'RETRY_ONCE' && (safe.attemptCount !== 1 || policy !== 'retry-read')) return pause
   return action
 }
 

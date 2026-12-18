@@ -5418,7 +5418,7 @@ SHA-256: `43e311235aa537df1bacdd92d144df8a952337a76e9ac892cdf670f1a797bad8`
 
 SHA-256: `3cfc3a56502da1f8c6153c2c56657bab4b749056968634dd0991d325ec1c919f`
 
-来源：[`packages/core/tools/src/contracts.ts:391`](../packages/core/tools/src/contracts.ts)
+来源：[`packages/core/tools/src/contracts.ts:398`](../packages/core/tools/src/contracts.ts)
 
 | 属性 | 存在性 | 类型 |
 |---|---|---|
@@ -7012,7 +7012,7 @@ SHA-256: `ec8b5ff7c77ca6893ac7ba5a0c5b2aefeb52f12c64450b7359660c2a7e8a53d7`
 
 SHA-256: `2621af091daa4604707ee5916bbdf70788726ebe3dec6fbba21f7d9c18b48159`
 
-来源：[`packages/preset/gis-context-bridge/src/context.ts:25`](../packages/preset/gis-context-bridge/src/context.ts)
+来源：[`packages/preset/gis-context-bridge/src/context.ts:29`](../packages/preset/gis-context-bridge/src/context.ts)
 
 | 属性 | 存在性 | 类型 |
 |---|---|---|

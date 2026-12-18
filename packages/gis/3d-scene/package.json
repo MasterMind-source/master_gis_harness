@@ -59,5 +59,19 @@
     "type": "git",
     "url": "git+https://github.com/deepseek-ai/deepseek-harness.git",
     "directory": "packages/gis/3d-scene"
+  },
+  "dshGis": {
+    "id": "gis-3d-scene",
+    "kind": "tool",
+    "domain": "3d",
+    "capabilities": [
+      {
+        "tool": "three_d.scene.compose"
+      }
+    ],
+    "receiptVersion": 0,
+    "artifactKinds": [],
+    "runtimeLayer": "local",
+    "permissions": {}
   }
 }

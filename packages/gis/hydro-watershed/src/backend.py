@@ -348,6 +348,9 @@ def execute(job, temp, versions):
         boundary_truncated = bool(np.any((flags[basin] & 2) != 0))
         qc = {'status': 'PASSED', 'readbackPassed': True, 'gridUnchanged': True, 'directionEncodingChecked': True, 'basinCells': basin_cells, 'boundaryTruncated': boundary_truncated, 'networkEdges': network_edges}
         qc_path = temp / 'qc.json'; qc_path.write_text(json.dumps(qc, ensure_ascii=True, allow_nan=False, indent=2) + '\n', encoding='utf-8')
+        readback = json.loads(qc_path.read_text(encoding='utf-8'))
+        require(readback == qc, 'QC_FAILED', 'Basin quality report changed during readback')
+        qc = readback
         source_record = {'schema_id': 'hydro-watershed-provenance', 'schema_version': 1, 'producer': PLUGIN, 'pluginVersion': '1.1.0', 'sourceBundle': manifest_snapshot.receipt, 'sourceManifest': manifest, 'outlet': snapped, 'grid': manifest['grid'], 'networkThresholdCells': 1, 'warnings': ['BOUNDARY_TRUNCATED'] if boundary_truncated else [], 'method': 'D8_REVERSE_TRAVERSAL', 'backend': versions}
         source_path = temp / 'provenance.json'; source_path.write_text(json.dumps(source_record, ensure_ascii=True, allow_nan=False, indent=2) + '\n', encoding='utf-8')
         artifacts = {}

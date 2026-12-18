@@ -76,7 +76,7 @@ Run `/usr/bin/python3 packages/gis/project-session/scripts/verify.py --host /abs
 <a id="dev-note"></a>
 ## 开发备注
 
-无。
+本会话与跨会话关联均要求唯一且通过认证的生产者收据，整条结果的关联也适用。跨会话输出授权还会复核工作区成员、修订号和文件字节。
 
 <a id="model-experience"></a>
 ## 模型体验

@@ -59,5 +59,19 @@
     "type": "git",
     "url": "git+https://github.com/deepseek-ai/deepseek-harness.git",
     "directory": "packages/gis/geodesy-reference"
+  },
+  "dshGis": {
+    "id": "gis-geodesy-reference",
+    "kind": "tool",
+    "domain": "geodesy",
+    "capabilities": [
+      {
+        "tool": "geodesy.reference.geoid18_height"
+      }
+    ],
+    "receiptVersion": 0,
+    "artifactKinds": [],
+    "runtimeLayer": "local",
+    "permissions": {}
   }
 }

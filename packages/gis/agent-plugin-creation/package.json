@@ -50,5 +50,15 @@
     "type": "git",
     "url": "git+https://github.com/deepseek-ai/deepseek-harness.git",
     "directory": "packages/gis/agent-plugin-creation"
+  },
+  "dshGis": {
+    "id": "gis-agent-plugin-creation",
+    "kind": "service",
+    "domain": "agent",
+    "capabilities": [],
+    "receiptVersion": 0,
+    "artifactKinds": [],
+    "runtimeLayer": "host",
+    "permissions": {}
   }
 }

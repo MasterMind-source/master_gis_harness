@@ -52,5 +52,19 @@
   },
   "engines": {
     "dsh": "0.2.2-rc.1"
+  },
+  "dshGis": {
+    "id": "gis-stat-interpolation",
+    "kind": "tool",
+    "domain": "stat",
+    "capabilities": [
+      {
+        "tool": "spatial.interpolate"
+      }
+    ],
+    "receiptVersion": 0,
+    "artifactKinds": [],
+    "runtimeLayer": "local",
+    "permissions": {}
   }
 }

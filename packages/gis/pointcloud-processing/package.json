@@ -43,5 +43,19 @@
     "bundle": {
       "patch": "cordis.patch.yml"
     }
+  },
+  "dshGis": {
+    "id": "gis-pointcloud-processing",
+    "kind": "tool",
+    "domain": "pointcloud",
+    "capabilities": [
+      {
+        "tool": "pointcloud.filter"
+      }
+    ],
+    "receiptVersion": 0,
+    "artifactKinds": [],
+    "runtimeLayer": "local",
+    "permissions": {}
   }
 }

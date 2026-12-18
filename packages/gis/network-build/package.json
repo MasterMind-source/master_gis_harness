@@ -63,5 +63,19 @@
     "type": "git",
     "url": "git+https://github.com/deepseek-ai/deepseek-harness.git",
     "directory": "packages/gis/network-build"
+  },
+  "dshGis": {
+    "id": "gis-network-build",
+    "kind": "tool",
+    "domain": "network",
+    "capabilities": [
+      {
+        "tool": "network.build"
+      }
+    ],
+    "receiptVersion": 0,
+    "artifactKinds": [],
+    "runtimeLayer": "local",
+    "permissions": {}
   }
 }

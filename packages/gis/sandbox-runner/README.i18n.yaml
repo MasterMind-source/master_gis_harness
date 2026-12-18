@@ -1,0 +1,43 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/gis/sandbox-runner/README.md
+/:
+  en: 94be191137bb4d56
+  zh: c42a400834fa99f9
+/deepseek-ai-dsh-gis-sandbox-runner:
+  en: 2d3a198b293986ca
+  zh: 074bab84e0204d36
+/deepseek-ai-dsh-gis-sandbox-runner/summary:
+  en: a4c92a0e954bafb3
+  zh: 8bf625b04ea03c04
+/deepseek-ai-dsh-gis-sandbox-runner/table-of-contents:
+  en: 23b63e54e0726148
+  zh: 580fb9b6077ad806
+/deepseek-ai-dsh-gis-sandbox-runner/usage:
+  en: 6e897b59a6d68cb1
+  zh: fbb55f5776a420af
+/deepseek-ai-dsh-gis-sandbox-runner/data-integrity:
+  en: 073a0abcdc35f9da
+  zh: 06d70afe618617e4
+/deepseek-ai-dsh-gis-sandbox-runner/dev-note:
+  en: 56e9a41499d6624d
+  zh: 7d93aa6795f45040
+/deepseek-ai-dsh-gis-sandbox-runner/model-experience:
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/deepseek-ai-dsh-gis-sandbox-runner/model-experience/adapter-execution:
+  en: 40017d19221054e2
+  zh: e95f22aa304e68e7
+/deepseek-ai-dsh-gis-sandbox-runner/model-experience/adapter-execution/what-the-model-sees:
+  en: a9e2014c7e822830
+  zh: f7297fb304a7b127
+/deepseek-ai-dsh-gis-sandbox-runner/model-experience/adapter-execution/token-effect:
+  en: 48bbba0c16fa8e7c
+  zh: 7ce1191112b3ac9a
+/deepseek-ai-dsh-gis-sandbox-runner/model-experience/adapter-execution/kv-cache-effect:
+  en: 7e06105204391420
+  zh: 73831a1ab053cdb5
+/deepseek-ai-dsh-gis-sandbox-runner/known-limitations-and-deferred-work:
+  en: 9a55266ada3638d3
+  zh: 012e6453c9b3752f

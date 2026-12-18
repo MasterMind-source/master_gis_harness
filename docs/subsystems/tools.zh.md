@@ -199,7 +199,8 @@ interface ToolRegistrationOptions {
   /**
    * Decide whether the step's requests may call the tool. Omission enables
    * it. False excludes it from both declarations and dispatch; rejection fails
-   * step preparation. Conditions must not mutate registrations or start tool work.
+   * step preparation. Staged Agents also recheck the condition before dispatch.
+   * Conditions must not mutate registrations or start tool work.
    * @param context - preparing agent, captured model selection, and cancellation signal.
    * @returns whether the tool participates in this step.
    */
@@ -212,6 +213,12 @@ interface ToolRegistrationOptions {
 interface ResolvedToolSet {
   /** Native staged declaration status. Undefined outside an opt-in policy. */
   readonly exposure?: (name: string) => 'immediate' | 'deferred' | 'activated' | undefined
+  /** Recheck a staged step's activation condition before invoking the body.
+   * @param name - Requested tool.
+   * @param signal - Invocation cancellation.
+   * @returns Whether the original registration still permits dispatch.
+   */
+  readonly recheck?: (name: string, signal: AbortSignal) => boolean | Promise<boolean>
   /** Opaque registration identity for comparing live steps, never a dispatch grant. */
   readonly registration?: (name: string) => object | undefined
   /** Close admission after the step's tool batch settles. */
@@ -652,6 +659,7 @@ Concrete tool registry and scoped executor dispatcher.
 /**
  * Replace the next native step's deferred pool and requested activations.
  * Requests are pinned to registration identity and still require fresh admission.
+ * Revocation immediately invalidates earlier grants, including calls waiting for approval.
  * @param agent - live Agent owning this policy.
  * @param deferred - names withheld from immediate execution, including future registrations.
  * @param active - subset to offer on subsequent admitted steps.

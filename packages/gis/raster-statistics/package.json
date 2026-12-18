@@ -47,5 +47,30 @@
   },
   "engines": {
     "dsh": "0.2.2-rc.1"
+  },
+  "dshGis": {
+    "id": "gis-raster-statistics",
+    "kind": "tool",
+    "domain": "raster",
+    "capabilities": [
+      {
+        "tool": "raster.band_statistics"
+      },
+      {
+        "tool": "raster.sample_points"
+      },
+      {
+        "tool": "raster.zonal_statistics",
+        "profile": "versioned",
+        "version": "1.0.0",
+        "artifactKind": "json"
+      }
+    ],
+    "receiptVersion": 1,
+    "artifactKinds": [
+      "json"
+    ],
+    "runtimeLayer": "local",
+    "permissions": {}
   }
 }

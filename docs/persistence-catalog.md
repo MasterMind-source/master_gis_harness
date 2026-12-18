@@ -5416,7 +5416,7 @@ Sources: [`packages/llm/llm/src/types.ts:134`](../packages/llm/llm/src/types.ts)
 
 SHA-256: `3cfc3a56502da1f8c6153c2c56657bab4b749056968634dd0991d325ec1c919f`
 
-Sources: [`packages/core/tools/src/contracts.ts:391`](../packages/core/tools/src/contracts.ts)
+Sources: [`packages/core/tools/src/contracts.ts:398`](../packages/core/tools/src/contracts.ts)
 
 | Property | Presence | Type |
 |---|---|---|
@@ -7010,7 +7010,7 @@ Sources: [`packages/core/session/src/types.ts:235`](../packages/core/session/src
 
 SHA-256: `2621af091daa4604707ee5916bbdf70788726ebe3dec6fbba21f7d9c18b48159`
 
-Sources: [`packages/preset/gis-context-bridge/src/context.ts:25`](../packages/preset/gis-context-bridge/src/context.ts)
+Sources: [`packages/preset/gis-context-bridge/src/context.ts:29`](../packages/preset/gis-context-bridge/src/context.ts)
 
 | Property | Presence | Type |
 |---|---|---|

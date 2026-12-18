@@ -1755,7 +1755,7 @@ export interface ToolLabel {
 
 - `inject`: `agents` · `tools` · `sessions` · `skills` · `systemPrompt` · `sessionProjections` · `sandboxPolicy` · `workspaceFiles` · `gisAgentContext` · `gisPluginCatalog` · `gisAgentToolDiscovery`
 - `refs`: [`ContextCandidate`](../packages/gis/agent-context/src/index.ts) · [`Session`](subsystems/session.zh.md)
-- `source`: [`packages/preset/gis-context-bridge/src/index.ts:16`](../packages/preset/gis-context-bridge/src/index.ts)
+- `source`: [`packages/preset/gis-context-bridge/src/index.ts:18`](../packages/preset/gis-context-bridge/src/index.ts)
 
 ```ts config-catalog
 /** Host deployment settings for this plugin. */
@@ -1774,6 +1774,12 @@ export interface Config extends ContextConfig {
 
 /** Session authorization and candidate sources for GIS context. */
 export interface ContextConfig {
+  /** Explicit pack IDs selected by the launcher. */
+  enabledPacks?: readonly string[]
+  /** Compiled pack revision used to invalidate previously admitted context. */
+  packRevision?: string
+  /** Tool names for the second tier, including registrations that may arrive later. */
+  deferredTools?: readonly string[]
   /** Authorized root for Session files. */
   workspaceRoot: string
   /** Supplies candidate items for the current Session. */
@@ -1789,8 +1795,8 @@ export interface ContextConfig {
 
 ## `@deepseek-ai/dsh-gis-coordinate`
 
-- `inject`: `tools` · `subprocess`
-- `source`: [`packages/gis/coordinate/src/index.ts:12`](../packages/gis/coordinate/src/index.ts)
+- `inject`: `tools`
+- `source`: [`packages/gis/coordinate/src/index.ts:11`](../packages/gis/coordinate/src/index.ts)
 
 ```ts config-catalog
 /** Required Host deployment choices; a shorter timeout can tighten the 120-second ceiling. */
@@ -1860,7 +1866,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-gis-delivery-export`
 
 - `inject`: `tools` · `subprocess` · `workspaceFiles` · `fs` · `sandboxPolicy` · `sessionPersistence`
-- `source`: [`packages/gis/delivery-export/src/index.ts:17`](../packages/gis/delivery-export/src/index.ts)
+- `source`: [`packages/gis/delivery-export/src/index.ts:18`](../packages/gis/delivery-export/src/index.ts)
 
 ```ts config-catalog
 /** Local Linux delivery policy. */
@@ -2104,8 +2110,8 @@ export interface Dataset {
 
 ## `@deepseek-ai/dsh-gis-ext-pdal`
 
-- `inject`: `sessions` · `tools` · `subprocess` · `sandboxPolicy`
-- `source`: [`packages/gis/ext-pdal/src/index.ts:22`](../packages/gis/ext-pdal/src/index.ts)
+- `inject`: `sessions` · `tools` · `sandboxPolicy`
+- `source`: [`packages/gis/ext-pdal/src/index.ts:21`](../packages/gis/ext-pdal/src/index.ts)
 
 ```ts config-catalog
 /** Local deployment approval and bounds for the only enabled recipe. */
@@ -2174,8 +2180,8 @@ export interface Config {
 
 ## `@deepseek-ai/dsh-gis-ext-qgis-processing`
 
-- `inject`: `tools` · `subprocess` · `sandboxPolicy`
-- `source`: [`packages/gis/ext-qgis-processing/src/index.ts:17`](../packages/gis/ext-qgis-processing/src/index.ts)
+- `inject`: `tools` · `sandboxPolicy`
+- `source`: [`packages/gis/ext-qgis-processing/src/index.ts:16`](../packages/gis/ext-qgis-processing/src/index.ts)
 
 ```ts config-catalog
 /** Host deployment settings for this plugin. */
@@ -2184,8 +2190,8 @@ export interface Config {
   workspaceRoot: string
   /** Python executable for the configured worker. */
   python: string
-  /** Bubblewrap executable used for process isolation. */
-  bubblewrap: string
+  /** Optional legacy spelling for the system bubblewrap path. */
+  bubblewrap?: string
   /** Path to the approved executable. */
   executable: string
   /** Expected SHA-256 digest of the executable. */
@@ -2360,7 +2366,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-gis-hydro-terrainflow`
 
 - `inject`: `tools` · `subprocess` · `sandboxPolicy`
-- `source`: [`packages/gis/hydro-terrainflow/src/index.ts:15`](../packages/gis/hydro-terrainflow/src/index.ts)
+- `source`: [`packages/gis/hydro-terrainflow/src/index.ts:16`](../packages/gis/hydro-terrainflow/src/index.ts)
 
 ```ts config-catalog
 /** Required runtime, authorized workspace roots and resource ceilings. */
@@ -2395,7 +2401,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-gis-hydro-watershed`
 
 - `inject`: `tools` · `subprocess` · `sandboxPolicy`
-- `source`: [`packages/gis/hydro-watershed/src/index.ts:15`](../packages/gis/hydro-watershed/src/index.ts)
+- `source`: [`packages/gis/hydro-watershed/src/index.ts:16`](../packages/gis/hydro-watershed/src/index.ts)
 
 ```ts config-catalog
 /** Required runtime, authorized workspace roots and resource ceilings. */
@@ -2461,8 +2467,8 @@ export interface Config {
 ## `@deepseek-ai/dsh-gis-job-management`
 
 - `inject`: `jobs` · `agents`
-- `refs`: [`JobId`](subsystems/jobs.zh.md) · [`SessionId`](subsystems/core.zh.md)
-- `source`: [`packages/gis/job-management/src/index.ts:28`](../packages/gis/job-management/src/index.ts)
+- `refs`: [`JobId`](subsystems/jobs.zh.md) · [`SessionId`](subsystems/core.zh.md) · [`WorkflowStopReason`](../packages/workflow/workflow/src/index.ts)
+- `source`: [`packages/gis/job-management/src/index.ts:32`](../packages/gis/job-management/src/index.ts)
 
 ```ts config-catalog
 /** Deployment adapter for explicitly linked producer metadata. */
@@ -2473,6 +2479,8 @@ export interface Config {
 
 /** Optional producer-owned facts explicitly linked to a native JobId. */
 export interface JobViewMetadata {
+  /** Settlement of an explicitly linked workflow, independent of the job's own outcome. */
+  workflowStopReason?: WorkflowStopReason
   /** Resource limits and whether the producer enforces them. */
   budget?: {
     /** CPU time budget in seconds. */
@@ -2974,7 +2982,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-gis-pointcloud-surface`
 
 - `inject`: `subprocess` · `tools`
-- `source`: [`packages/gis/pointcloud-surface/src/index.ts:14`](../packages/gis/pointcloud-surface/src/index.ts)
+- `source`: [`packages/gis/pointcloud-surface/src/index.ts:15`](../packages/gis/pointcloud-surface/src/index.ts)
 
 ```ts config-catalog
 /** Host deployment settings for this plugin. */
@@ -3669,9 +3677,9 @@ export type Config = z.infer<typeof configSpec>
 
 ## `@deepseek-ai/dsh-gis-rs-spectral`
 
-- `inject`: `tools` · `sessions` · `sandboxPolicy` · `subprocess`
+- `inject`: `tools` · `sessions` · `sandboxPolicy`
 - `refs`: `z` (`zod`)
-- `source`: [`packages/gis/rs-spectral/src/index.ts:83`](../packages/gis/rs-spectral/src/index.ts)
+- `source`: [`packages/gis/rs-spectral/src/index.ts:76`](../packages/gis/rs-spectral/src/index.ts)
 
 ```ts config-catalog
 /** Deployment approval binds the bytes of a GeoTIFF and its matching reflectance declaration. */
@@ -4188,8 +4196,8 @@ export interface Dataset {
 
 ## `@deepseek-ai/dsh-gis-vector-geometry`
 
-- `inject`: `tools` · `subprocess`
-- `source`: [`packages/gis/vector-geometry/src/index.ts:9`](../packages/gis/vector-geometry/src/index.ts)
+- `inject`: `tools`
+- `source`: [`packages/gis/vector-geometry/src/index.ts:8`](../packages/gis/vector-geometry/src/index.ts)
 
 ```ts config-catalog
 /** Deployment-selected Python, approved workspace and explicit resource budgets. */
@@ -4347,7 +4355,7 @@ export interface EngineConfig {
 ## `@deepseek-ai/dsh-gis-workbench-policy`
 
 - `inject`: `tools` · `sandboxPolicy`
-- `source`: [`packages/preset/gis-workbench-policy/src/index.ts:26`](../packages/preset/gis-workbench-policy/src/index.ts)
+- `source`: [`packages/preset/gis-workbench-policy/src/index.ts:14`](../packages/preset/gis-workbench-policy/src/index.ts)
 
 ```ts config-catalog
 /** Deployment root for Session workspaces. */
@@ -7674,6 +7682,7 @@ export interface Config {
 | `@deepseek-ai/dsh-gis-dev-authoring` | — | [`packages/bundle/gis-dev-authoring/package.json`](../packages/bundle/gis-dev-authoring/package.json) |
 | `@deepseek-ai/dsh-gis-ext-earth-engine` | — | [`packages/gis/ext-earth-engine/src/index.ts`](../packages/gis/ext-earth-engine/src/index.ts) |
 | `@deepseek-ai/dsh-gis-remote-sensing` | — | [`packages/bundle/gis-remote-sensing/package.json`](../packages/bundle/gis-remote-sensing/package.json) |
+| `@deepseek-ai/dsh-gis-sandbox-runner` | — | [`packages/gis/sandbox-runner/src/index.ts`](../packages/gis/sandbox-runner/src/index.ts) |
 | `@deepseek-ai/dsh-gis-terrain-hydro` | — | [`packages/bundle/gis-terrain-hydro/package.json`](../packages/bundle/gis-terrain-hydro/package.json) |
 | `@deepseek-ai/dsh-home-paths` | — | [`packages/util/home-paths/src/index.ts`](../packages/util/home-paths/src/index.ts) |
 | `@deepseek-ai/dsh-hook-protocol` | — | [`packages/experimental/hook-protocol/src/index.ts`](../packages/experimental/hook-protocol/src/index.ts) |

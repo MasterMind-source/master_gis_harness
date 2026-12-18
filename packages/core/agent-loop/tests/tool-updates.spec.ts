@@ -339,6 +339,23 @@ describe('native staged exposure', () => {
     expect(references(agent)).toEqual(parent)
   })
 
+  it('denies retained steps after revocation, including after a new activation', async () => {
+    const { ctx, agent, stage, adapter } = await staged()
+    stage(true)
+    await send(agent, 'activate')
+    const hot = await ctx.tools.resolve({ agent, modelSelection: agent.model.current()!, signal: new AbortController().signal })
+    expect(ctx.tools.executable('measure', agent, hot)).toBeDefined()
+    stage(false)
+    expect(ctx.tools.executable('measure', agent, hot)).toBeUndefined()
+    await send(agent, 'revoke')
+    expect(adapter.requests[2]?.tools).toEqual(adapter.requests[0]?.tools)
+    expect(developerContent(adapter.requests[2]!)).toEqual([])
+    expect(headerEvents(agent).at(-1)?.data.reason).toBe('series')
+    stage(true)
+    expect(ctx.tools.executable('measure', agent, hot)).toBeUndefined()
+    hot.dispose()
+  })
+
   it('unload-reload rejects old sets and same-object registrations until staged again', async () => {
     const { ctx, agent, stage, definition, remove, adapter } = await staged()
     const resolve = () => ctx.tools.resolve({ agent, modelSelection: agent.model.current()!, signal: new AbortController().signal })

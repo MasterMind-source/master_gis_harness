@@ -25,7 +25,7 @@ kind: "package-reference"
 <a id="use-this-package"></a>
 ## 使用本包
 
-原生 Agent 可在下一次解析前调用 `ctx.tools.stage(agent, deferred, active)`。每次请求绑定当前注册实例，步骤开始时重新检查准入。延迟声明保留原生参数校验。替换注册后需要重新激活。PTC 配置不使用该策略。
+原生 Agent 通过 `ctx.tools.stage(agent, deferred, active)` 设置下一步的工具。撤销立即阻止待执行调用。重新激活无法恢复旧授权。启用分层的步骤在每次进入工具函数前复核条件、守卫和当前注册。PTC 配置不使用分层。
 
 `ctx.tools.execute()` 接受完整的原始调用批次。独立服务调用没有 `agent`；模型步骤之外的程序调用（包括初始化钩子）没有 `log`。没有 `log` 的 Agent 仍提供工具作用域，但不会产生根调用／结果事件。
 

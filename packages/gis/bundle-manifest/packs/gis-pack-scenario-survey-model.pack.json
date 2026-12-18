@@ -1,0 +1,8 @@
+{
+  "id": "gis-pack-scenario-survey-model",
+  "kind": "scenario",
+  "packs": [
+    "gis-pack-geodesy-survey",
+    "gis-pack-3d-pointcloud"
+  ]
+}

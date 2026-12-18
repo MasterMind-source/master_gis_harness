@@ -1,4 +1,4 @@
-import { producerReceiptV1 } from '@deepseek-ai/dsh-gis-workbench-policy'
+import { auditedProducer, producerReceipt } from '@deepseek-ai/dsh-gis-workbench-policy'
 /** Bounded views of native call/result pairs; durable messages remain authoritative. */
 import { createHash } from 'node:crypto'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
@@ -86,7 +86,6 @@ export interface Query {
 const secret = /secret|token|password|passwd|credential|api[_.-]?key|authorization|cookie|private[_.-]?key|connection[_.-]?string/i
 const pathKey = /input|output|path|file|source|report|evidence|destination|cwd|root|directory|workspace/i
 const hashPattern = /^[a-f0-9]{64}$/
-const tools = new Set(['dataset.inspect', 'dataset.schema_validate', 'dataset.attributes.clean', 'vector.buffer', 'vector.reproject', 'vector.clip', 'vector.topology.validate', 'spatial.count_intersections', 'spatial.relate', 'vector.geometry.measure', 'vector.geometry.simplify', 'vector.geometry.repair', 'vector.overlay.intersection', 'vector.overlay.union', 'vector.overlay.difference', 'vector.overlay.erase', 'map.export_layout', 'map.create_style', 'map.produce', 'raster.zonal_statistics', 'raster.algebra', 'raster.mask_reclass'])
 /** @param value - untrusted stored JSON. @returns object fields or an empty record. */
 export function object(value: unknown): Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {}
@@ -193,7 +192,7 @@ export function projectEvents(events: readonly unknown[], sessionId: string, lim
   for (const [callId, entries] of calls) {
     signal.throwIfAborted()
     const call = entries[0]
-    if (!call || !tools.has(call.name)) continue
+    if (!call || !auditedProducer(call.name)) continue
     if (nodes.length >= limits.maxNodes) throw new EvidenceError('LIMIT', 'Invocation count exceeds projection budget')
     if (callId.length > limits.maxStringBytes) throw new EvidenceError('LIMIT', 'Stored call identity exceeds display budget')
     const matches = results.get(callId) ?? [], found = matches[0]
@@ -214,7 +213,7 @@ export function projectEvents(events: readonly unknown[], sessionId: string, lim
     let bound = false
     if (completed) {
       try {
-        producerReceiptV1(rawPairs.get(callId) ?? [], callId, sessionId, (code) => { throw new EvidenceError(code, 'Unverified producer') })
+        producerReceipt(rawPairs.get(callId) ?? [], callId, sessionId, (code) => { throw new EvidenceError(code, 'Unverified producer') })
         bound = true
       } catch (error) {
         if (!(error instanceof EvidenceError)) throw error

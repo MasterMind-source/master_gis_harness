@@ -37,7 +37,7 @@ filled.tif 为填洼结果，conditioned.tif 为疏导平地后的流向依据�
 <a id="dev-note"></a>
 ## 开发备注
 
-无。
+`gis.receipt.v2` 卡片将 `potentiallyTruncatedCells` 分为网格最外圈的 `edgeCells` 和其余位置的 `interiorCells`。两项均按读回标志的掩码值 2 统计，排除 NoData。上游接触边界也会使内部像元被标记。
 
 <a id="model-experience"></a>
 ## 模型体验

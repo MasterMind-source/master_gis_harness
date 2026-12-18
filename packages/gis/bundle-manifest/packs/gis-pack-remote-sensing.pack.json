@@ -1,0 +1,38 @@
+{
+  "id": "gis-pack-remote-sensing",
+  "kind": "core",
+  "plugins": [
+    "gis-rs-change",
+    "gis-rs-classification",
+    "gis-rs-detection",
+    "gis-rs-geometric",
+    "gis-rs-hyperspectral",
+    "gis-rs-lidar",
+    "gis-rs-products",
+    "gis-rs-quality",
+    "gis-rs-radiometry",
+    "gis-rs-sar",
+    "gis-rs-segmentation",
+    "gis-rs-spatial-features",
+    "gis-rs-spectral",
+    "gis-rs-thermal",
+    "gis-rs-time-series"
+  ],
+  "deferred": [
+    "gis-rs-app-agriculture",
+    "gis-rs-app-atmosphere",
+    "gis-rs-app-coastal-ocean",
+    "gis-rs-app-cryosphere",
+    "gis-rs-app-ecosystem",
+    "gis-rs-app-flood",
+    "gis-rs-app-forestry",
+    "gis-rs-app-geohazard",
+    "gis-rs-app-geology",
+    "gis-rs-app-inland-water",
+    "gis-rs-app-landcover",
+    "gis-rs-app-soil",
+    "gis-rs-app-urban",
+    "gis-rs-app-vegetation",
+    "gis-rs-app-wildfire"
+  ]
+}

@@ -1,0 +1,17 @@
+{
+  "id": "gis-pack-3d-pointcloud",
+  "kind": "core",
+  "plugins": [
+    "gis-3d-analysis",
+    "gis-3d-conversion",
+    "gis-3d-digital-twin",
+    "gis-3d-modeling",
+    "gis-3d-scene",
+    "gis-3d-tiles",
+    "gis-3d-web",
+    "gis-pointcloud-io",
+    "gis-pointcloud-processing",
+    "gis-pointcloud-surface",
+    "gis-ext-pdal"
+  ]
+}

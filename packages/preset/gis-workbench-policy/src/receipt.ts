@@ -1,4 +1,5 @@
 /** Shared host contract. Each consumer checks native events independently. */
+import { auditedProducer, matchesReceiptV2 } from '@deepseek-ai/dsh-gis-plugin-catalog/contracts'
 import type { ToolRunContext } from '@deepseek-ai/dsh-tools'
 import type {} from '@deepseek-ai/cordis'
 
@@ -33,54 +34,45 @@ function object(value: unknown): Record<string, unknown> {
  * @returns Whether the producer and schema match a known pair.
  */
 function approved(r: Record<string, unknown>): boolean {
-  const rc = '0.2.2-rc.1'
-  if (typeof r.tool !== 'string') return false
-  if (r.schemaVersion === 1 && r.pluginVersion === r.toolVersion) {
-    if (r.tool === 'spatial.relate') return r.plugin === 'gis-vector-spatial-join' && r.pluginVersion === '1.0.0'
-    if (r.pluginVersion !== rc) return false
-    switch (r.plugin) {
-      case undefined:
-        return r.tool === 'dataset.attributes.clean' || r.tool === 'dataset.schema_validate'
-      case 'gis-vector-overlay':
-        return ['vector.overlay.difference', 'vector.overlay.erase', 'vector.overlay.union', 'vector.overlay.intersection'].includes(r.tool)
-      case 'gis-vector-geometry':
-        return ['vector.geometry.repair', 'vector.geometry.measure', 'vector.geometry.simplify'].includes(r.tool)
-      default:
-        return false
-    }
+  const producer = auditedProducer(r.tool)
+  if (!producer) return false
+  if (producer.receiptVersion === 2) return matchesReceiptV2(r)
+  if (r.receiptVersion !== undefined && r.receiptVersion !== 1 && r.receiptVersion !== 'gis.receipt.v1') return false
+  if (r.verifiedFacts !== undefined || r.deliveryCard !== undefined) return false
+  const { profile, id, version } = producer
+  if (profile === 'native' || profile === 'schema') {
+    return r.schemaVersion === 1 && r.pluginVersion === version && r.toolVersion === version &&
+      r.plugin === (profile === 'schema' ? undefined : id)
   }
   if (r.schemaVersion !== undefined || r.toolVersion !== undefined) return false
-  switch (r.tool) {
-    case 'raster.algebra':
-    case 'raster.mask_reclass':
+  switch (profile) {
+    case 'algebra':
       // Algebra v1 has no explicit version field. Pin its nested identity and readback contract.
-      return r.plugin === 'gis-raster-algebra' && r.pluginVersion === undefined &&
+      return r.plugin === id && r.pluginVersion === undefined &&
         typeof object(r.context).sessionId === 'string' && object(r.qc).readbackVerified === true &&
         object(r.qc).inputHashesVerified === true && object(r.backend).network === 'disabled' &&
         typeof r.executionId === 'string' && r.executionId.length > 0 &&
         typeof object(r.output).path === 'string' && /^[a-f0-9]{64}$/.test(String(object(r.output).sha256))
-    case 'vector.reproject':
-      return r.plugin === 'gis-coordinate' && r.pluginVersion === rc
-    case 'vector.topology.validate':
-      return r.plugin === 'gis-vector-topology' && r.pluginVersion === rc && r.ruleSetVersion === 'topology-v1'
-    case 'raster.zonal_statistics':
-      return r.plugin === 'gis-raster-statistics' && r.pluginVersion === '1.0.0'
-    case 'map.create_style':
+    case 'versioned':
+      return r.plugin === id && r.pluginVersion === version
+    case 'topology':
+      return r.plugin === id && r.pluginVersion === version && r.ruleSetVersion === 'topology-v1'
+    case 'style':
       return (
         r.plugin === undefined &&
-        r.pluginVersion === '1.0.0' &&
+        r.pluginVersion === version &&
         (r.style === undefined || object(r.style).schemaVersion === 1) &&
         object(r.qc).readbackPassed === true
       )
-    case 'map.produce':
-    case 'map.export_layout': {
+    case 'map':
+    case 'layout': {
       if (r.plugin !== undefined || r.pluginVersion !== undefined) return false
       const backend = object(r.backend)
       if (backend.name !== 'PyQGIS' || backend.version !== '3.44.12-Solothurn') return false
-      const layout = object(r.tool === 'map.produce' ? r.map : r.layout)
+      const layout = object(profile === 'map' ? r.map : r.layout)
       const qc = object(r.qc)
       const { width, height } = layout
-      const validLayout = r.tool === 'map.produce' && layout.thematic !== undefined
+      const validLayout = profile === 'map' && layout.thematic !== undefined
         ? object(layout.thematic).layoutVersion === 2
           && typeof width === 'number' && Number.isInteger(width) && width > 0 && width <= 4800
           && typeof height === 'number' && Number.isInteger(height) && height > 0 && height <= 4800
@@ -100,14 +92,14 @@ function approved(r: Record<string, unknown>): boolean {
   }
 }
 
-/** Validate a unique ordered raw event pair against the v1 producer registry.
+/** Validate a unique ordered raw event pair against the audited receipt formats.
  * @param events - native Session events
  * @param id - expected call
  * @param session - source Session
  * @param fail - consumer refusal
  * @returns normalized identity with original receipt fields
  */
-export function producerReceiptV1(
+export function producerReceipt(
   events: readonly unknown[], id: string, session: string, fail: (code: string) => never,
 ): Record<string, unknown> {
   if (!id || id.length > 128 || /[\x00-\x1f]/.test(id)) fail('RECEIPT_ID')
@@ -176,4 +168,19 @@ function matchesIdentity(value: Record<string, unknown>, session: string, id: st
   if (!identities.length || identities.some(row => row.sessionId !== session || row.callId !== id)) return false
   const output = object(value.output)
   return (output.sessionId === undefined || output.sessionId === session) && (output.callId === undefined || output.callId === id)
+}
+
+/** Preserve the historical v1-only reader for Track A.
+ * @param events - Native Session records.
+ * @param id - Expected call.
+ * @param session - Source Session.
+ * @param fail - Consumer refusal.
+ * @returns Original v1 receipt with normalized identity.
+ */
+export function producerReceiptV1(
+  events: readonly unknown[], id: string, session: string, fail: (code: string) => never,
+): Record<string, unknown> {
+  const value = producerReceipt(events, id, session, fail)
+  if (auditedProducer(value.tool)?.receiptVersion !== 1) fail('PRODUCER')
+  return value
 }

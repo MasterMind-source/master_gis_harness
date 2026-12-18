@@ -1,0 +1,28 @@
+{
+  "id": "gis-pack-foundation",
+  "kind": "foundation",
+  "plugins": [
+    "gis-agent-context",
+    "gis-agent-planning",
+    "gis-agent-tool-discovery",
+    "gis-bundle-manifest",
+    "gis-data-preview",
+    "gis-data-workspace",
+    "gis-delivery-export",
+    "gis-job-management",
+    "gis-metadata-index",
+    "gis-plugin-activation",
+    "gis-plugin-catalog",
+    "gis-project-session",
+    "gis-provenance-evidence",
+    "gis-coordinate",
+    "gis-io-convert",
+    "gis-schema-clean",
+    "gis-ext-gdal-ogr"
+  ],
+  "supportPackages": [
+    "gis-context-bridge",
+    "gis-sandbox-runner",
+    "gis-workbench-policy"
+  ]
+}

@@ -41,13 +41,13 @@ try {
   one=ctx.sessions.create(sid,{meta:{cwd:data}} );two=ctx.sessions.create(second,{meta:{cwd:data}} )
   for(const session of [one,two]) {await ctx.sessionPersistence.create(session.header)}
   await writeFile(join(data,'input.gpkg'),'existing dataset');await writeFile(join(data,'map.qgz'),artifact);await writeFile(join(data,'unverified.txt'),'no hash')
-  for(const [session,name] of [[one,'source.call'],[two,'other.call']]) {
-   session.append('turn/start',{turn:1});session.append('step/start',{turn:1,step:1})
-   session.append('assistant/message',{turn:1,step:1,stream:[],message:createMessage({role:'assistant',source:{kind:'model',provider:'fixture',model:'fixture'},content:[{type:'tool-call',id:name,name:'vector.reproject',arguments:'{}'}]})},{surfaceOp:'append'})
-   session.append('tool/call',{turn:1,step:1,callId:name,name:'vector.reproject',arguments:'{}'})
-   const value={success:true,plugin:'gis-coordinate',pluginVersion:'0.2.2-rc.1',tool:'vector.reproject',sessionId:session.id,callId:name,input:{path:'input.gpkg',sha256:digest('existing dataset')},output:{path:'map.qgz',sha256:digest(artifact)},unverified:{path:'unverified.txt'},escape:{path:'../private'},link:{path:'alias/map.qgz'},versioned:{path:'map.qgz',sha256:digest(artifact),version:'old-version'}}
-   session.append('tool/result',{turn:1,step:1,message:createToolResultMessage({callId:name,content:[{type:'text',text:JSON.stringify(value)}],isError:false})},{surfaceOp:'append'})
-   session.append('step/end',{turn:1,step:1});session.append('turn/end',{turn:1,reason:{kind:'completed'}})
+  for(const [session,name,tool,turn] of [[one,'source.call','vector.reproject',1],[two,'other.call','vector.reproject',1],[one,'forged.call','unknown',2]]) {
+   session.append('turn/start',{turn});session.append('step/start',{turn,step:1})
+   session.append('assistant/message',{turn,step:1,stream:[],message:createMessage({role:'assistant',source:{kind:'model',provider:'fixture',model:'fixture'},content:[{type:'tool-call',id:name,name:tool,arguments:'{}'}]})},{surfaceOp:'append'})
+   session.append('tool/call',{turn,step:1,callId:name,name:tool,arguments:'{}'})
+   const value={success:true,plugin:'gis-coordinate',pluginVersion:'0.2.2-rc.1',tool,sessionId:session.id,callId:name,input:{path:'input.gpkg',sha256:digest('existing dataset')},output:{path:'map.qgz',sha256:digest(artifact)},unverified:{path:'unverified.txt'},escape:{path:'../private'},link:{path:'alias/map.qgz'},versioned:{path:'map.qgz',sha256:digest(artifact),version:'old-version'}}
+   session.append('tool/result',{turn,step:1,message:createToolResultMessage({callId:name,content:[{type:'text',text:JSON.stringify(value)}],isError:false})},{surfaceOp:'append'})
+   session.append('step/end',{turn,step:1});session.append('turn/end',{turn,reason:{kind:'completed'}})
    await ctx.sessions.flush(session)
   }
  } else {
@@ -97,6 +97,9 @@ try {
   await denied('project.update',{...base,description:'你'.repeat(1024),revision:6},'INPUT')
   await denied('project.query',{...base,offset:-1},'INPUT')
   await denied('project.create',{root:'/etc',title:'no'},'UNAUTHORIZED')
+  for(const [kind,pointer] of [['artifact','/output'],['result','']]) {
+   await denied('project.associate',{...base,session:sid,call:'forged.call',kind,pointer},'INVALID_LINK')
+  }
   await denied('project.associate',{...base,session:sid,call:'absent',kind:'result',pointer:''},'INVALID_LINK')
   await denied('project.associate',{...base,session:sid,call:'source.call',kind:'artifact',pointer:'/escape'},'UNAUTHORIZED')
   await symlink(data,join(data,'alias'))

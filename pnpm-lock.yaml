@@ -12155,12 +12155,12 @@ importers:
 
   packages/gis/coordinate:
     dependencies:
+      '@deepseek-ai/dsh-gis-sandbox-runner':
+        specifier: workspace:*
+        version: link:../sandbox-runner
       '@deepseek-ai/dsh-gis-workbench-policy':
         specifier: workspace:~
         version: link:../../preset/gis-workbench-policy
-      '@deepseek-ai/dsh-subprocess-local':
-        specifier: workspace:*
-        version: link:../../subprocess/subprocess-local
       '@deepseek-ai/dsh-util-values':
         specifier: workspace:*
         version: link:../../util/values
@@ -12171,9 +12171,9 @@ importers:
       '@deepseek-ai/cordis':
         specifier: workspace:~
         version: link:../../../vendor/cordis
-      '@deepseek-ai/dsh-subprocess':
+      '@deepseek-ai/dsh-subprocess-local':
         specifier: workspace:*
-        version: link:../../subprocess/subprocess
+        version: link:../../subprocess/subprocess-local
       '@deepseek-ai/dsh-system-prompt':
         specifier: workspace:*
         version: link:../../core/system-prompt
@@ -12186,6 +12186,9 @@ importers:
 
   packages/gis/data-preview:
     dependencies:
+      '@deepseek-ai/dsh-gis-workbench-policy':
+        specifier: workspace:*
+        version: link:../../preset/gis-workbench-policy
       '@deepseek-ai/dsh-typert-protocol':
         specifier: workspace:*
         version: link:../../typert/protocol
@@ -12498,9 +12501,9 @@ importers:
 
   packages/gis/ext-pdal:
     dependencies:
-      '@deepseek-ai/dsh-subprocess-local':
+      '@deepseek-ai/dsh-gis-sandbox-runner':
         specifier: workspace:*
-        version: link:../../subprocess/subprocess-local
+        version: link:../sandbox-runner
       '@deepseek-ai/schemastery':
         specifier: link:../../../vendor/schemastery
         version: link:../../../vendor/schemastery
@@ -12517,9 +12520,6 @@ importers:
       '@deepseek-ai/dsh-session':
         specifier: workspace:*
         version: link:../../core/session
-      '@deepseek-ai/dsh-subprocess':
-        specifier: workspace:*
-        version: link:../../subprocess/subprocess
       '@deepseek-ai/dsh-tools':
         specifier: workspace:*
         version: link:../../core/tools
@@ -12554,6 +12554,9 @@ importers:
 
   packages/gis/ext-qgis-processing:
     dependencies:
+      '@deepseek-ai/dsh-gis-sandbox-runner':
+        specifier: workspace:*
+        version: link:../sandbox-runner
       '@deepseek-ai/schemastery':
         specifier: link:../../../vendor/schemastery
         version: link:../../../vendor/schemastery
@@ -12564,9 +12567,6 @@ importers:
       '@deepseek-ai/dsh-sandbox-policy':
         specifier: workspace:*
         version: link:../../sandbox/sandbox-policy
-      '@deepseek-ai/dsh-subprocess':
-        specifier: workspace:*
-        version: link:../../subprocess/subprocess
       '@deepseek-ai/dsh-tools':
         specifier: workspace:*
         version: link:../../core/tools
@@ -12738,6 +12738,9 @@ importers:
 
   packages/gis/hydro-terrainflow:
     dependencies:
+      '@deepseek-ai/dsh-gis-plugin-catalog':
+        specifier: workspace:*
+        version: link:../plugin-catalog
       '@deepseek-ai/dsh-subprocess-local':
         specifier: workspace:*
         version: link:../../subprocess/subprocess-local
@@ -12760,6 +12763,9 @@ importers:
 
   packages/gis/hydro-watershed:
     dependencies:
+      '@deepseek-ai/dsh-gis-plugin-catalog':
+        specifier: workspace:*
+        version: link:../plugin-catalog
       '@deepseek-ai/dsh-subprocess-local':
         specifier: workspace:*
         version: link:../../subprocess/subprocess-local
@@ -12801,6 +12807,12 @@ importers:
 
   packages/gis/job-management:
     dependencies:
+      '@deepseek-ai/dsh-gis-plugin-catalog':
+        specifier: workspace:*
+        version: link:../plugin-catalog
+      '@deepseek-ai/dsh-workflow':
+        specifier: workspace:*
+        version: link:../../workflow/workflow
       '@deepseek-ai/schemastery':
         specifier: link:../../../vendor/schemastery
         version: link:../../../vendor/schemastery
@@ -13286,6 +13298,9 @@ importers:
 
   packages/gis/pointcloud-surface:
     dependencies:
+      '@deepseek-ai/dsh-gis-plugin-catalog':
+        specifier: workspace:*
+        version: link:../plugin-catalog
       '@deepseek-ai/dsh-subprocess-local':
         specifier: workspace:*
         version: link:../../subprocess/subprocess-local
@@ -14238,9 +14253,9 @@ importers:
 
   packages/gis/rs-spectral:
     dependencies:
-      '@deepseek-ai/dsh-subprocess-local':
+      '@deepseek-ai/dsh-gis-sandbox-runner':
         specifier: workspace:*
-        version: link:../../subprocess/subprocess-local
+        version: link:../sandbox-runner
       '@deepseek-ai/schemastery':
         specifier: link:../../../vendor/schemastery
         version: link:../../../vendor/schemastery
@@ -14257,9 +14272,6 @@ importers:
       '@deepseek-ai/dsh-session':
         specifier: workspace:*
         version: link:../../core/session
-      '@deepseek-ai/dsh-subprocess':
-        specifier: workspace:*
-        version: link:../../subprocess/subprocess
       '@deepseek-ai/dsh-tools':
         specifier: workspace:*
         version: link:../../core/tools
@@ -14319,6 +14331,8 @@ importers:
       '@deepseek-ai/dsh-tools':
         specifier: workspace:*
         version: link:../../core/tools
+
+  packages/gis/sandbox-runner: {}
 
   packages/gis/schema-clean:
     dependencies:
@@ -14720,12 +14734,12 @@ importers:
 
   packages/gis/vector-geometry:
     dependencies:
+      '@deepseek-ai/dsh-gis-sandbox-runner':
+        specifier: workspace:*
+        version: link:../sandbox-runner
       '@deepseek-ai/dsh-gis-workbench-policy':
         specifier: workspace:~
         version: link:../../preset/gis-workbench-policy
-      '@deepseek-ai/dsh-subprocess-local':
-        specifier: workspace:*
-        version: link:../../subprocess/subprocess-local
       '@deepseek-ai/dsh-util-values':
         specifier: workspace:*
         version: link:../../util/values
@@ -14742,9 +14756,9 @@ importers:
       '@deepseek-ai/dsh-app-boot':
         specifier: workspace:*
         version: link:../../boot/app-boot
-      '@deepseek-ai/dsh-subprocess':
+      '@deepseek-ai/dsh-subprocess-local':
         specifier: workspace:*
-        version: link:../../subprocess/subprocess
+        version: link:../../subprocess/subprocess-local
       '@deepseek-ai/dsh-system-prompt':
         specifier: workspace:*
         version: link:../../core/system-prompt
@@ -16306,6 +16320,9 @@ importers:
       '@deepseek-ai/dsh-skill':
         specifier: workspace:*
         version: link:../../skill/skill
+      '@deepseek-ai/dsh-tools':
+        specifier: workspace:*
+        version: link:../../core/tools
       zod:
         specifier: 4.4.3
         version: 4.4.3
@@ -16322,6 +16339,9 @@ importers:
       '@deepseek-ai/dsh-gis-agent-context':
         specifier: workspace:*
         version: link:../../gis/agent-context
+      '@deepseek-ai/dsh-gis-data-preview':
+        specifier: workspace:*
+        version: link:../../gis/data-preview
       '@deepseek-ai/dsh-gis-plugin-catalog':
         specifier: workspace:*
         version: link:../../gis/plugin-catalog
@@ -16337,12 +16357,12 @@ importers:
       '@deepseek-ai/dsh-system-prompt':
         specifier: workspace:*
         version: link:../../core/system-prompt
-      '@deepseek-ai/dsh-tools':
-        specifier: workspace:*
-        version: link:../../core/tools
 
   packages/preset/gis-workbench-policy:
     dependencies:
+      '@deepseek-ai/dsh-gis-plugin-catalog':
+        specifier: workspace:*
+        version: link:../../gis/plugin-catalog
       '@deepseek-ai/dsh-llm':
         specifier: workspace:*
         version: link:../../llm/llm
@@ -16551,6 +16571,9 @@ importers:
 
   packages/schedule/schedule:
     dependencies:
+      '@deepseek-ai/dsh-gis-plugin-catalog':
+        specifier: workspace:*
+        version: link:../../gis/plugin-catalog
       '@deepseek-ai/schemastery':
         specifier: link:../../../vendor/schemastery
         version: link:../../../vendor/schemastery

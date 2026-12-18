@@ -61,5 +61,22 @@
     "type": "git",
     "url": "git+https://github.com/deepseek-ai/deepseek-harness.git",
     "directory": "packages/gis/stat-pattern"
+  },
+  "dshGis": {
+    "id": "gis-stat-pattern",
+    "kind": "tool",
+    "domain": "stat",
+    "capabilities": [
+      {
+        "tool": "spatial.pattern.analyze"
+      },
+      {
+        "tool": "spatial.weights.inspect"
+      }
+    ],
+    "receiptVersion": 0,
+    "artifactKinds": [],
+    "runtimeLayer": "local",
+    "permissions": {}
   }
 }

@@ -13,9 +13,12 @@ Web 默认使用 `gis-core`。GIS 配置遇到 `standard`、`minimal`、`ptc` �
 
 GIS 目录查询现在用包清单摘要集合的 SHA-256 标识包版本。旧值为 Git 提交号。
 
+预览来源认证和项目关联现在要求受审生产者的收据。此前部分本地关联仅需匹配路径或工具名。历史 v1 收据仍可读取。
+
 ## 迁移
 
 1. 从配置的 `cordis.patch.yml` 移除对已删除插件和预设的引用。清除指向旧预设的 `agent-preset-registry.config.selectedDefault`，并移除 SDK 集成对 `download_office()` 和 `deepseek_harness.office` 的调用。
 2. 选择 `gis-core` 或适用的 GIS 配置并新建会话。从旧会话复制必要输入，保留原日志。
 3. 确认新会话使用所选 GIS 预设。恢复旧会话时应显示旧预设 ID 并提示迁移。
 4. 目录读取方应允许 `source.packageBaseline` 为 64 位十六进制值，核对 `source.toolSource` 为 `static`。运行 `python3 -B packages/gis/plugin-catalog/scripts/generate-catalog.py` 重新生成目录，追加 `--check` 再次运行以确认一致。
+5. 核对生产者 `package.json` 中的 `dshGis` 收据格式和相应授权。证据不足时，用获准的工具向新路径输出，核实调用 ID 和哈希后再执行 `project.associate`。保留原会话不变。

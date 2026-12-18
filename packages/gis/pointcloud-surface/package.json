@@ -14,6 +14,7 @@
     "@deepseek-ai/dsh-subprocess": "workspace:*"
   },
   "dependencies": {
+    "@deepseek-ai/dsh-gis-plugin-catalog": "workspace:*",
     "@deepseek-ai/dsh-subprocess-local": "workspace:*",
     "@deepseek-ai/schemastery": "workspace:~"
   },
@@ -34,5 +35,28 @@
     "cordis.patch.yml"
   ],
   "dsh": { "bundle": { "patch": "cordis.patch.yml" } },
-  "engines": { "dsh": "0.2.2-rc.1" }
+  "engines": { "dsh": "0.2.2-rc.1" },
+  "dshGis": {
+    "id": "gis-pointcloud-surface",
+    "kind": "tool",
+    "domain": "pointcloud",
+    "capabilities": [
+      {
+        "tool": "pointcloud.surface",
+        "profile": "extent",
+        "version": "0.1.0",
+        "artifactKind": "tiff"
+      }
+    ],
+    "receiptVersion": 2,
+    "artifactKinds": [
+      "tiff"
+    ],
+    "runtimeLayer": "local",
+    "permissions": {
+      "preview": [
+        "pointcloud.surface"
+      ]
+    }
+  }
 }

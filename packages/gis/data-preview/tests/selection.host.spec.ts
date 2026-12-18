@@ -30,11 +30,13 @@ async function harness() {
   const loop = await mountAgentLoopTestHarness(ctx)
   await ctx.plugin(LocalSubprocessRuntime)
   const model = { provider: 'offline', model: 'fixture' }
-  const adapter = new MockAdapter([textResponse('ok')])
+  const adapter = new MockAdapter([textResponse('ok'), textResponse('ok')])
   ctx.llm.registerAdapter([model.provider], adapter)
   ctx.provide('sandboxPolicy', { resolve: () => ({ workspaceRoot: root }) } as never)
-  ctx.provide('gisAgentContext', { select: async () => ({ items: [], omitted: { unauthorized: 0 } }) } as never)
-  await installContext(ctx, { workspaceRoot: root, candidates: async () => [] })
+  ctx.provide('gisAgentContext', { select: async () => ({ items: [], omitted: { unauthorized: 0, byteBudget: 0 } }) } as never)
+  const enabledPacks = ['gis-pack-vector-data']
+  await installContext(ctx, { workspaceRoot: root, candidates: async () => [], enabledPacks,
+    profile: 'gis-core', modelSkillAllowlist: [] }, async () => [])
   const controller = await createSessionTestController(ctx, { cwd: root, defaultModelSelection: () => model })
   const agent = await loop.create(sessionId, model, { cwd: root })
   const preview = new GisDataPreview(ctx, { workspaceRoot: root, python })
@@ -71,7 +73,7 @@ async function harness() {
     const selected: unknown = selections[0]
     return selected
   }
-  return { root, ctx, agent, controller, preview, scope, mint, submit, send, vector, sha, path, bytes, adapter }
+  return { root, ctx, enabledPacks, agent, controller, preview, scope, mint, submit, send, vector, sha, path, bytes, adapter }
 }
 
 it('reconstructs FIDs, attributes and BBox from disk through the composer, controller and production loop', async () => {
@@ -142,6 +144,34 @@ it('ignores unsigned selection claims beside the actual prompt and in ordinary t
   await h.controller.prompt(request, signal)
   await h.agent.whenIdle()
   const messages = h.adapter.requests[0]!.messages
-  expect(messages.some(item => item.role === 'user' && item.source?.kind === 'gis-agent-context')).toBe(false)
+  const context = messages.filter(item => item.role === 'user' && item.source?.kind === 'gis-agent-context')
+  expect(context).toHaveLength(1)
+  expect(JSON.stringify(context)).toContain('GIS workspace context')
+  expect(JSON.stringify(context)).not.toContain('pickXyz')
   expect(JSON.stringify(messages)).not.toContain('verifiedSelections')
+})
+
+it('refreshes the first logged GIS manifest when only the enabled packs change', async () => {
+  const h = await harness()
+  async function request(index: number) {
+    await h.controller.prompt({ sessionId, requestId: String(index) as never, mode: 'queue',
+      content: [{ type: 'text', text: 'continue' }] }, signal)
+    await h.agent.whenIdle()
+    const messages = h.adapter.requests[index]!.messages.filter(message => message.role === 'user'
+      && message.source?.kind === 'gis-agent-context' && !message.source.superseded)
+    expect(messages).toHaveLength(1)
+    const block = messages[0]!.content[0]
+    if (!block || typeof block === 'string' || block.type !== 'text') throw new Error('Missing manifest')
+    return JSON.parse(block.text.split('\n')[1]!) as { revision: string; packs: string[] }
+  }
+  const first = await request(0)
+  expect(first.packs).toMatchInlineSnapshot(`
+    [
+      "gis-pack-vector-data",
+    ]
+  `)
+  h.enabledPacks.push('gis-pack-cartography')
+  const changed = await request(1)
+  expect(changed.revision).not.toBe(first.revision)
+  expect(changed.packs).toEqual(['gis-pack-cartography', 'gis-pack-vector-data'])
 })

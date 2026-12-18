@@ -1,0 +1,8 @@
+{
+  "id": "gis-pack-scenario-parcel-map",
+  "kind": "scenario",
+  "packs": [
+    "gis-pack-vector-data",
+    "gis-pack-cartography"
+  ]
+}
