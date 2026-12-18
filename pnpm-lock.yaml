@@ -2747,6 +2747,9 @@ importers:
       '@deepseek-ai/dsh-gis-plugin-catalog':
         specifier: workspace:*
         version: link:../../gis/plugin-catalog
+      '@deepseek-ai/dsh-gis-project-session':
+        specifier: workspace:*
+        version: link:../../gis/project-session
       '@deepseek-ai/dsh-gis-provenance-evidence':
         specifier: workspace:*
         version: link:../../gis/provenance-evidence
@@ -2805,6 +2808,9 @@ importers:
       '@deepseek-ai/dsh-gis-plugin-catalog':
         specifier: workspace:*
         version: link:../../gis/plugin-catalog
+      '@deepseek-ai/dsh-gis-project-session':
+        specifier: workspace:*
+        version: link:../../gis/project-session
       '@deepseek-ai/dsh-gis-provenance-evidence':
         specifier: workspace:*
         version: link:../../gis/provenance-evidence
@@ -2912,6 +2918,9 @@ importers:
       '@deepseek-ai/dsh-gis-plugin-catalog':
         specifier: workspace:*
         version: link:../../gis/plugin-catalog
+      '@deepseek-ai/dsh-gis-project-session':
+        specifier: workspace:*
+        version: link:../../gis/project-session
       '@deepseek-ai/dsh-gis-provenance-evidence':
         specifier: workspace:*
         version: link:../../gis/provenance-evidence
@@ -2985,6 +2994,9 @@ importers:
       '@deepseek-ai/dsh-gis-plugin-catalog':
         specifier: workspace:*
         version: link:../../gis/plugin-catalog
+      '@deepseek-ai/dsh-gis-project-session':
+        specifier: workspace:*
+        version: link:../../gis/project-session
       '@deepseek-ai/dsh-gis-provenance-evidence':
         specifier: workspace:*
         version: link:../../gis/provenance-evidence

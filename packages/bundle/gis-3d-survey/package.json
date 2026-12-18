@@ -39,6 +39,7 @@
     "@deepseek-ai/dsh-gis-delivery-export": "workspace:*",
     "@deepseek-ai/dsh-gis-metadata-index": "workspace:*",
     "@deepseek-ai/dsh-gis-plugin-catalog": "workspace:*",
+    "@deepseek-ai/dsh-gis-project-session": "workspace:*",
     "@deepseek-ai/dsh-gis-provenance-evidence": "workspace:*",
     "@deepseek-ai/dsh-gis-workbench-policy": "workspace:*",
     "@deepseek-ai/dsh-skill-filesystem": "workspace:*",

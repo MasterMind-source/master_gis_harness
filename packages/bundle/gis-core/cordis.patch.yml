@@ -195,6 +195,18 @@
               workspaceRoot: !!js process.env.GIS_WORKSPACE_ROOT ?? process.cwd()
               maxSourceBytes: 16777216
               timeoutMs: 30000
+          - id: gis-project-session
+            name: '@deepseek-ai/dsh-gis-project-session'
+            config:
+              roots: {}
+              grants: []
+              maxResultBytes: 65536
+              maxSessionBytes: 4194304
+              maxEvents: 10000
+              maxFileBytes: 16777216
+              maxAssociations: 128
+              maxProjects: 64
+              pageSize: 16
           - id: gis-provenance-evidence
             name: '@deepseek-ai/dsh-gis-provenance-evidence'
             config:
