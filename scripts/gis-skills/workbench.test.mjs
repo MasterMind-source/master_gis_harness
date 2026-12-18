@@ -19,6 +19,7 @@ const common = ['gis_discover_capabilities', 'skill', 'working_directory']
 const evidence = profiles['gis-core'].preset.plugins.find(row => row.id.endsWith('-evidence'))
 const evidenceQuery = evidence.id.replace(/-evidence$/u, '-query').replaceAll('-', '.')
 const workspace = [...common, 'gis.delivery.export', evidenceQuery, 'gis_metadata_index.query',
+  'project.associate', 'project.create', 'project.query', 'project.session', 'project.update',
   'vector.reproject', 'workspace.discover', 'workspace.initializeDirectory', 'workspace.reference', 'workspace.resolve']
 const raster = [...workspace, 'gis_ext_gdal_ogr.run', 'raster.band_statistics', 'raster.inspect', 'raster.sample_points', 'raster.zonal_statistics']
 const maps = ['map.compliance_check', 'map.produce']
