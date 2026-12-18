@@ -541,7 +541,8 @@ function DatasetWorkbench({
   return (
     <>
       {intent && <SelectionButton key={JSON.stringify(intent)} {...{ sessionId, intent, attach, signal, t }}
-        label={intent.kind === 'vector' ? (selectedOverlay?.label ?? metadata.name + ' / ' + selectedLayer?.name) + ' #' + selectedFid
+        label={intent.kind === 'vector'
+          ? (selectedOverlay?.label ?? metadata.name + ' / ' + (selectedLayer?.name ?? String(layer))) + ' #' + intent.fids.join(', ')
           : metadata.name + ' / ' + stretchMode + (compareRaster ? ' ↔ ' + compareRaster.path : '')} />}
       {/* Compact Professional Artifact Header */}
       <section className={css.card} data-testid="gis-artifact-header">

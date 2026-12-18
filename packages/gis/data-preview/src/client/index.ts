@@ -37,9 +37,10 @@ export async function apply(ctx: Context): Promise<void> {
       const conversation = ctx.get('conversation') as {
         attachSelection?(id: string, label: string, nonce: string): boolean
       } | undefined
-      if (!conversation?.attachSelection || signal.aborted) return false
+      const cancelled = () => signal.aborted
+      if (!conversation?.attachSelection || cancelled()) return false
       const reply = await ctx.remote.gisDataPreview.mintSelection(sessionId, intent, signal)
-      return !signal.aborted && reply.ok && reply.value.ok
+      return !cancelled() && reply.ok && reply.value.ok
         && conversation.attachSelection(sessionId, label, reply.value.nonce)
     }
     const viewer3d = async (...args: Parameters<typeof ctx.remote.gisDataPreview.viewer3d>) => {
