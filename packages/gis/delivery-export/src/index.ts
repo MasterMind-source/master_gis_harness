@@ -57,6 +57,7 @@ function match(a: unknown, b: unknown): void {
 function source(record: Receipt) {
   const qc = object(record.qc)
   return {
+    sessionId: String(record.sessionId),
     callId: String(record.callId),
     tool: String(record.tool),
     version: String(record.pluginVersion ?? object(record.backend).version),
@@ -165,12 +166,20 @@ export function apply(ctx: Context, config: Config): void {
             required: true,
             description: 'Exact recorded Session-relative .gpkg or .png output path.',
           },
-          callId: { type: 'string', required: true, description: 'Exact completed producer call ID in this Session.' },
+          callId: { type: 'string', required: true, description: 'Exact completed producer call ID in the primary source Session.' },
           output: {
             type: 'string',
             required: true,
             description: 'New Session-relative ZIP filename; existing files are never overwritten.',
           },
+          mode: { type: 'string', enum: ['single-v1', 'png-multi-v1', 'bundle-mixed-v1'],
+            description: 'Mixed mode requires a primary GeoPackage and mapCallId. Otherwise inferred from companions.' },
+          mapCallId: { type: 'string', description: 'Mixed mode PNG producer call, defaults to invoking Session.' },
+          mapSessionId: { type: 'string', description: 'Optional explicit PNG source Session for mixed mode.' },
+          sourceSessionId: { type: 'string', description: 'Primary source Session, defaults to invoking Session.' },
+          project: { type: 'string', description: 'Authorized project Workspace ID for foreign outputs.' },
+          projectRevision: { type: 'integer', description: 'Current project revision from project.query.' },
+          sourceRevision: { type: 'string', description: 'Foreign Session revision digest returned by project.associate.' },
           validationCallId: {
             type: 'string',
             description: 'GeoPackage only. Exact completed dataset.schema_validate call ID to include its recorded summary.',
@@ -220,8 +229,53 @@ export function apply(ctx: Context, config: Config): void {
             try {
               const info = await root.stat({ bigint: true })
               if (info.dev !== deployment.dev || info.ino !== deployment.ino) fail('ROOT_CHANGED')
-              const history = await receipts(ctx, scope, signal)
-              const record = history.get(args.callId)
+              const mixed = args.mode === 'bundle-mixed-v1'
+              const inferred = args.statisticsCallId === undefined ? 'single-v1' : 'png-multi-v1'
+              if ((mixed && (kind !== 'gpkg' || !args.mapCallId || args.validationCallId !== undefined)) ||
+                (!mixed && (args.mapCallId !== undefined || args.mapSessionId !== undefined ||
+                  (args.mode !== undefined && args.mode !== inferred)))) fail('COMPANION')
+
+              const primary = args.sourceSessionId ?? session.id
+              const mapSession = args.mapSessionId ?? session.id
+              const foreign = [primary, mapSession].some(id => id !== session.id)
+              if (!foreign && (args.project !== undefined || args.projectRevision !== undefined ||
+                args.sourceRevision !== undefined)) fail('SESSION')
+              if (foreign && (args.statisticsCallId !== undefined || args.validationCallId !== undefined ||
+                (primary !== session.id && mapSession !== session.id && primary !== mapSession))) fail('COMPANION')
+
+              // A reference cannot authorize itself. Reopen native history and recheck grants before publication.
+              const checks: (() => Promise<void>)[] = []
+              const read = async (sessionId: string, callId: string) => {
+                const { project, projectRevision, sourceRevision } = args
+                const cross = sessionId !== session.id
+                let revision: string | undefined
+                let original: string | undefined
+                const load = async () => {
+                  let grant
+                  if (cross) {
+                    if (!project || !sourceRevision || typeof projectRevision !== 'number' ||
+                      !Number.isSafeInteger(projectRevision)) fail('SESSION')
+                    grant = await ctx.serial('gis/authorize-receipt-v1', { ...exec, signal },
+                      { project, projectRevision, sourceRevision, sessionId, callId })
+                    if (!grant) fail('SESSION')
+                  }
+                  const history = await receipts(ctx, { ...scope, sessionId: sessionId as typeof session.id }, signal)
+                  if ((cross && history.revision !== sourceRevision) ||
+                    (revision !== undefined && revision !== history.revision)) fail('SESSION_CHANGED')
+                  revision = history.revision
+                  const value = history.get(callId)
+                  if (grant) match(value.output, grant)
+                  const raw = JSON.stringify(value)
+                  if (original !== undefined && original !== raw) fail('SESSION_CHANGED')
+                  original = raw
+                  await history.current()
+                  return value
+                }
+                const value = await load()
+                checks.push(async () => { await load() })
+                return value
+              }
+              const record = await read(primary, args.callId)
               if (link(record.output).path !== args.path) fail('SOURCE_NOT_RECORDED')
               if (
                 (record.tool === 'map.export_layout' || record.tool === 'map.produce') &&
@@ -231,12 +285,17 @@ export function apply(ctx: Context, config: Config): void {
               const items = members(
                 record,
                 kind,
-                args.statisticsCallId === undefined ? undefined : history.get(args.statisticsCallId),
-                args.styleCallId === undefined ? undefined : history.get(args.styleCallId),
+                args.statisticsCallId === undefined ? undefined : await read(primary, args.statisticsCallId),
+                args.styleCallId === undefined ? undefined : await read(primary, args.styleCallId),
               )
+              if (mixed && args.mapCallId) {
+                const map = await read(mapSession, args.mapCallId)
+                if (artifactKind(link(map.output).path) !== 'png') fail('PATH')
+                items.push(...members(map, 'png'))
+              }
               let validation
               if (args.validationCallId !== undefined) {
-                const qc = history.get(args.validationCallId)
+                const qc = await read(primary, args.validationCallId)
                 if (qc.tool !== 'dataset.schema_validate') fail('QC_NOT_TRUSTED')
                 match(qc.source, record.output)
                 if (qc.validationStatus !== 'passed' && qc.validationStatus !== 'failed') fail('QC_NOT_TRUSTED')
@@ -250,7 +309,8 @@ export function apply(ctx: Context, config: Config): void {
                 policy,
                 tick,
                 deadline,
-                current: history.current,
+                current: async () => { for (const check of checks) await check() },
+                mixed,
                 items,
                 validation,
                 output: args.output,

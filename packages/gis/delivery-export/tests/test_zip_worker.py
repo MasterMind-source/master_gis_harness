@@ -45,6 +45,21 @@ class ZipTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'member'):
                 worker.validate(request([(path, 1)]))
 
+    def test_mixed(self):
+        names = ['data/source.gpkg', 'map/map.png']
+        for bad in [names[::-1], names + ['extra'], ['../source.gpkg', names[1]], names[:1]]:
+            with self.assertRaisesRegex(ValueError, 'member'):
+                worker.validate(request([(x, 1) for x in bad], 'bundle-mixed-v1'))
+        with self.assertRaisesRegex(ValueError, 'single'):
+            worker.validate(request([(names[0], worker.FILE + 1), (names[1], 1)], 'bundle-mixed-v1'))
+        job = request([(name, 1) for name in names], 'bundle-mixed-v1')
+        job['report'] = json.dumps({'schema': 'gis-delivery-report-v1'})
+        meta = json.loads(job['manifest'])
+        meta['entries'].append(dict(packagePath='report.json', sizeBytes=len(job['report']), sha256='0'*64))
+        job['manifest'] = json.dumps(meta)
+        with self.assertRaisesRegex(ValueError, 'report binding'):
+            worker.validate(job)
+
     def test_bytes(self):
         for name in ['map/map.png', 'data/source.gpkg']:
             for changed in [True, False]:

@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { join } from 'node:path'
@@ -192,7 +193,7 @@ test('packed tool, native Session, streaming, hard limits, lifecycle and rollbac
       if (args.output === 'reject.zip') assert.equal(existsSync(path('reject.zip')), false)
       report.rejected[label] = JSON.stringify(result.content).slice(0, 280)
     }
-    return { record, call, refuse, success }
+    return { record, call, refuse, success, session }
   }
   const { record, success, refuse } = await client()
   const item = fixture('source.gpkg', data)
@@ -380,6 +381,51 @@ test('packed tool, native Session, streaming, hard limits, lifecycle and rollbac
   const multi = { path: map.path, callId: 'map', statisticsCallId: 'stats', styleCallId: 'style', output: 'reject.zip' }
   await large.refuse('wrong companion', { ...multi, styleCallId: 'foreign' }, /PRODUCER/)
   await large.refuse('missing companion', { ...multi, styleCallId: undefined }, /COMPANION/)
+  const producer = await client(), consumer = await client()
+  await producer.record('data', item)
+  const picture = { ...fixture('small.png', png), mediaType: 'image/png' }
+  await consumer.record('picture', picture, layout)
+  const sourceSessionId = producer.session.id
+  const sourceRevision = hash((await ctx.sessionPersistence.stat(sourceSessionId)).revision)
+  const mixed = { ...base, mode: 'bundle-mixed-v1', callId: 'data', mapCallId: 'picture',
+    sourceSessionId, sourceRevision, project: 'trusted', projectRevision: 3 }
+  await consumer.refuse('missing project authorization', mixed, /SESSION/)
+  let grants = 0, revoked = false
+  const off = ctx.on('gis/authorize-receipt-v1', async (exec, request) => {
+    assert.equal(exec.agent.session.id, consumer.session.id)
+    if (request.project !== mixed.project || request.projectRevision !== 3 || request.sessionId !== sourceSessionId) return
+    if (revoked && ++grants > 1) return
+    return item
+  })
+  try {
+    await consumer.refuse('unauthorized', { ...mixed, project: 'other' }, /SESSION/)
+    await consumer.refuse('stale project', { ...mixed, projectRevision: 2 }, /SESSION/)
+    await consumer.refuse('stale source', { ...mixed, sourceRevision: 'wrong' }, /SESSION_CHANGED/)
+    await consumer.refuse('traversal', { ...mixed, path: '../source.gpkg' }, /SOURCE_NOT_RECORDED/)
+    revoked = true
+    await consumer.refuse('revoked before publication', mixed, /SESSION/)
+    revoked = false
+    writeFileSync(path(item.path), Buffer.concat([data.subarray(0,99), Buffer.from([7])]))
+    await consumer.refuse('changed after receipt', mixed, /SOURCE_CHANGED/)
+    writeFileSync(path(item.path), data)
+    const one = await consumer.success({ ...mixed, output: 'mixed.zip' })
+    const two = await consumer.success({ ...mixed, output: 'again.zip' })
+    assert.equal(one.version, 'bundle-mixed-v1')
+    assert.equal(one.output.sha256, two.output.sha256)
+    execFileSync(config.python, ['-I', '-B', '-c', `
+import hashlib,json,sys,zipfile
+with zipfile.ZipFile(sys.argv[1]) as z:
+    assert z.namelist()==['data/source.gpkg','map/map.png','report.json','MANIFEST_SHA256.json']
+    assert z.testzip() is None
+    manifest=z.read('MANIFEST_SHA256.json')
+    assert hashlib.sha256(manifest).hexdigest()==sys.argv[2]
+    entries=json.loads(manifest)['entries']
+    assert [e['packagePath'] for e in entries]==z.namelist()[:-1]
+    for entry in entries:
+        assert hashlib.sha256(z.read(entry['packagePath'])).hexdigest()==entry['sha256']
+`, path('mixed.zip'), one.manifestSha256])
+    report.confirmed.push('mixed ZIP independent readback and deterministic bytes')
+  } finally { off() }
   const bigger = { ...fixture('bigger.png', png, size - 3), mediaType: 'image/png' }
   await large.record('extra', bigger, layout)
   if (!full) await reload({ maxSourceBytes: 2 * size })

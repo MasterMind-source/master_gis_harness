@@ -11,6 +11,7 @@ import zipfile
 
 CHUNK, FILE, OP, SESSION = 65536, 256 << 20, 512 << 20, 1 << 30
 ORDER = {
+    'bundle-mixed-v1': (['data/source.gpkg', 'map/map.png'],),
     'single-v1': (['data/source.gpkg'], ['map/map.png']),
     'png-multi-v1': (['map/map.png', 'data/zones.gpkg', 'data/zonal-statistics.json', 'map/style.json'],),
 }
@@ -62,7 +63,16 @@ def validate(job):
     meta = json.loads(manifest)
     require(meta['schemaId'] == 'gis-harness/delivery-manifest' and meta['schemaVersion'] == 1
             and meta['version'] == job['version'] and meta['qc'] == 'unverified', 'schema')
-    for entry, recorded in zip(entries, meta['entries'], strict=True):
+    recorded_entries = meta['entries']
+    if job['version'] == 'bundle-mixed-v1':
+        report = job['report'].encode('utf8')
+        require(0 < len(report) <= CHUNK and len(recorded_entries) == 3, 'report')
+        item = recorded_entries[-1]
+        require(item['packagePath'] == 'report.json' and item['sizeBytes'] == len(report)
+                and item['sha256'] == hashlib.sha256(report).hexdigest(), 'report binding')
+        require(json.loads(report)['schema'] == 'gis-delivery-report-v1', 'report schema')
+        recorded_entries = recorded_entries[:-1]
+    for entry, recorded in zip(entries, recorded_entries, strict=True):
         require(all(entry[k] == recorded[k] for k in ('packagePath', 'sizeBytes', 'sha256')), 'binding')
         require(re.fullmatch('[a-f0-9]{64}', entry['sha256']), 'digest')
     return names, sum(sizes), manifest
@@ -70,6 +80,9 @@ def validate(job):
 
 def build(job, tick):
     names, total, manifest = validate(job)
+    mixed = job['version'] == 'bundle-mixed-v1'
+    extras = ([('report.json', job['report'].encode('utf8')), ('MANIFEST_SHA256.json', manifest)]
+              if mixed else [('manifest.json', manifest)])
     counters = dict(chunks=0, maxRead=0)
     cap = total + 2 * CHUNK
     resource.setrlimit(resource.RLIMIT_FSIZE, (cap, cap))
@@ -82,11 +95,12 @@ def build(job, tick):
                     info = os.fstat(source.fileno())
                     require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and info.st_dev == dest.st_dev
                             and signature(info) == item['identity'] and info.st_size == item['sizeBytes'], 'source')
-                    with archive.open(item['packagePath'], 'w') as member:
+                    with archive.open(zipfile.ZipInfo(item['packagePath']) if mixed else item['packagePath'], 'w') as member:
                         digest = transfer(source, info.st_size, tick, member, counters)
                     require(digest == item['sha256'], 'source SHA-256 mismatch')
                     require(signature(os.fstat(source.fileno())) == item['identity'], 'changed')
-            archive.writestr('manifest.json', manifest)
+            for name, payload in extras:
+                archive.writestr(zipfile.ZipInfo(name) if mixed else name, payload)
         os.fsync(file.fileno())
         info = os.fstat(file.fileno())
         require(22 <= info.st_size <= cap, 'size')
@@ -96,11 +110,11 @@ def build(job, tick):
         end = file.read(22)
         require(end[:4] == b'PK\x05\x06' and end[20:] == bytes(2)
                 and int.from_bytes(end[12:16], 'little') <= CHUNK
-                and int.from_bytes(end[10:12], 'little') == len(names) + 1, 'directory')
+                and int.from_bytes(end[10:12], 'little') == len(names) + len(extras), 'directory')
         with zipfile.ZipFile(file) as archive:
-            require(archive.namelist() == names + ['manifest.json'], 'order')
-            for item in job['entries'] + [dict(packagePath='manifest.json', sizeBytes=len(manifest),
-                                                sha256=hashlib.sha256(manifest).hexdigest())]:
+            require(archive.namelist() == names + [name for name, _ in extras], 'order')
+            for item in job['entries'] + [dict(packagePath=name, sizeBytes=len(data),
+                                                sha256=hashlib.sha256(data).hexdigest()) for name, data in extras]:
                 meta = archive.getinfo(item['packagePath'])
                 require(meta.file_size == meta.compress_size == item['sizeBytes']
                         and meta.compress_type == zipfile.ZIP_STORED, 'metadata')
