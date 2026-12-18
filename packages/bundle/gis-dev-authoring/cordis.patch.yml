@@ -22,6 +22,7 @@
             name: '@deepseek-ai/dsh-gis-workbench-policy'
             config:
               workspaceRoot: !!js process.env.GIS_WORKSPACE_ROOT ?? process.cwd()
+              authoring: true
           - id: skill-filesystem
             name: '@deepseek-ai/dsh-skill-filesystem'
             config:

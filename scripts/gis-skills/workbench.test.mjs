@@ -19,6 +19,7 @@ const common = ['gis_discover_capabilities', 'skill', 'working_directory']
 const evidence = profiles['gis-core'].preset.plugins.find(row => row.id.endsWith('-evidence'))
 const evidenceQuery = evidence.id.replace(/-evidence$/u, '-query').replaceAll('-', '.')
 const workspace = [...common, 'gis.delivery.export', evidenceQuery, 'gis_metadata_index.query',
+  'project.associate', 'project.create', 'project.query', 'project.session', 'project.update',
   'vector.reproject', 'workspace.discover', 'workspace.initializeDirectory', 'workspace.reference', 'workspace.resolve']
 const raster = [...workspace, 'gis_ext_gdal_ogr.run', 'raster.band_statistics', 'raster.inspect', 'raster.sample_points', 'raster.zonal_statistics']
 const maps = ['map.compliance_check', 'map.produce']
@@ -30,7 +31,7 @@ const tools = {
     'terrain.surface_model', 'terrain.visibility'],
   'gis-remote-sensing': raster,
   'gis-3d-survey': workspace,
-  'gis-dev-authoring': common,
+  'gis-dev-authoring': [...common, 'gis_author_trial'],
 }
 
 function closure(bundles) {
@@ -161,6 +162,23 @@ for (const profile of ['web', ...Object.keys(profiles)]) {
             for (const name of task.skills) assert.ok(skills.some(skill => skill.name === name), name)
             for (const { tool } of task.steps) assert.ok(ctx.tools.executable(tool, agent), tool)
             t.diagnostic(task.title + ' resolved on ' + profile)
+          }
+          if (profile === 'gis-dev-authoring') {
+            const invoke = async id => {
+              const args = { id, kind: 'ts', requirement: '统计点数并计算包围盒' }
+              const batch = await ctx.tools.execute({ agent, signal: AbortSignal.timeout(60000), calls: [
+                { type: 'tool-call', name: 'gis_author_trial', id: crypto.randomUUID(), arguments: JSON.stringify(args) },
+              ] })
+              const result = batch.results[0].result
+              assert.equal(result.isError, false, JSON.stringify(result))
+              t.diagnostic(JSON.stringify(result.value))
+              return result.value
+            }
+            assert.equal((await invoke('gis-vector-analysis')).reason, 'RESERVED_ID')
+            const receipt = await invoke('user-box')
+            assert.equal(receipt.status, 'PASS')
+            assert.deepEqual(receipt.readback.results[0].value.bbox, [-2, 1, 4, 7])
+            assert.equal(receipt.uninstall.references, 0)
           }
           agent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: 'List datasets.' }] }))
           await agent.whenIdle()
