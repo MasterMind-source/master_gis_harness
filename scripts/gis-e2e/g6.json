@@ -1,0 +1,236 @@
+[
+  {
+    "id": "grass",
+    "group": "G6",
+    "isolated": true,
+    "prompt": "Compute the GRASS focal median on the approved elevation grid.",
+    "tools": [
+      {
+        "name": "gis_ext_grass_gis.run",
+        "args": {
+          "input": "usgs-3dep.tif",
+          "outputDir": "grass",
+          "moduleId": "r.neighbors",
+          "region": {
+            "crs": "EPSG:26918",
+            "west": 168000,
+            "south": 3963200,
+            "east": 168960,
+            "north": 3964160,
+            "rows": 96,
+            "cols": 96
+          }
+        },
+        "facts": {
+          "sourceValidCells": 9216,
+          "validCells": 9216
+        },
+        "read": {
+          "cells": 9216,
+          "epsg": 26918,
+          "bands": 1,
+          "width": 96,
+          "height": 96,
+          "transform": [
+            168000,
+            10,
+            0,
+            3964160,
+            0,
+            -10
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "id": "saga",
+    "group": "G6",
+    "isolated": true,
+    "prompt": "Smooth the elevation grid with a circular SAGA mean.",
+    "tools": [
+      {
+        "name": "gis_ext_saga_gis.run",
+        "args": {
+          "input": "usgs-3dep.tif",
+          "outputDir": "saga",
+          "algorithmId": "grid_filter:0:smooth_circle",
+          "radiusCells": 2,
+          "nodataPolicy": "STRICT_VALID_NEIGHBOURHOOD"
+        },
+        "facts": {
+          "sourceValidCells": 9216,
+          "validCells": 8464
+        },
+        "read": {
+          "cells": 8464,
+          "epsg": 26918,
+          "bands": 1,
+          "width": 96,
+          "height": 96,
+          "transform": [
+            168000,
+            10,
+            0,
+            3964160,
+            0,
+            -10
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "id": "whitebox",
+    "group": "G6",
+    "isolated": true,
+    "prompt": "Measure local elevation range in a 5 by 5 Whitebox window.",
+    "tools": [
+      {
+        "name": "gis_ext_whitebox.run",
+        "args": {
+          "input": "usgs-3dep.tif",
+          "outputDir": "whitebox",
+          "toolName": "RangeFilter",
+          "filterX": 5,
+          "filterY": 5,
+          "nodataPolicy": "STRICT_VALID_NEIGHBOURHOOD"
+        },
+        "facts": {
+          "sourceValidCells": 9216,
+          "validCells": 8464
+        },
+        "read": {
+          "cells": 8464,
+          "epsg": 26918,
+          "bands": 1,
+          "width": 96,
+          "height": 96,
+          "transform": [
+            168000,
+            10,
+            0,
+            3964160,
+            0,
+            -10
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "id": "otb",
+    "group": "G6",
+    "isolated": true,
+    "prompt": "Compute OTB Sobel edge magnitudes on the elevation grid.",
+    "tools": [
+      {
+        "name": "gis_ext_otb.run",
+        "args": {
+          "input": "usgs-3dep.tif",
+          "outputDir": "otb",
+          "applicationId": "EdgeExtraction",
+          "memoryMb": 32,
+          "nodataPolicy": "STRICT_VALID_NEIGHBOURHOOD"
+        },
+        "facts": {
+          "sourceValidCells": 9216,
+          "validCells": 8836
+        },
+        "read": {
+          "cells": 8836,
+          "epsg": 26918,
+          "bands": 1,
+          "width": 96,
+          "height": 96,
+          "transform": [
+            168000,
+            10,
+            0,
+            3964160,
+            0,
+            -10
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "id": "spatial",
+    "group": "G6",
+    "isolated": true,
+    "prompt": "Read the first two eligible area scores in approved key order.",
+    "tools": [
+      {
+        "name": "gis_spatial_db.query",
+        "args": {
+          "datasetRef": "approved",
+          "layerRef": "areas",
+          "columns": [
+            "code",
+            "score"
+          ],
+          "filters": [
+            {
+              "column": "score",
+              "op": "gte",
+              "value": 2
+            }
+          ],
+          "limit": 2,
+          "output": "rows.json"
+        },
+        "facts": {
+          "returnedCount": 2
+        },
+        "read": {
+          "rows": [
+            {
+              "code": "1",
+              "score": 2
+            },
+            {
+              "code": "2",
+              "score": 3
+            }
+          ],
+          "truncated": true
+        }
+      }
+    ]
+  },
+  {
+    "id": "postgis",
+    "group": "G6",
+    "isolated": true,
+    "prompt": "Find approved points within 10 metres of the survey centre.",
+    "tools": [
+      {
+        "name": "gis_ext_postgis.query",
+        "args": {
+          "queryId": "points_within_radius_v1",
+          "datasetRef": "points",
+          "center": [
+            500000,
+            4500000
+          ],
+          "srid": 26918,
+          "radiusM": 10,
+          "limit": 1,
+          "output": "nearby"
+        },
+        "facts": {
+          "returnedCount": 1,
+          "checkedPoints": 2
+        },
+        "read": {
+          "matchedIds": [
+            "1"
+          ],
+          "returnedCount": 1,
+          "truncated": false
+        }
+      }
+    ]
+  }
+]

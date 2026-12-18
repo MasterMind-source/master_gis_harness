@@ -272,7 +272,7 @@ export class DatasetRunner {
   }
 
   private async worker(stage: string, signal: AbortSignal, probe = false) {
-    const stdout = await runStaged({ deployment: { kind: 'code', root: join(this.config.runtimeRoot, 'code') },
+    const stdout = await runStaged({ deployment: { kind: 'code', root: this.config.runtimeRoot },
       checks: Object.fromEntries(Object.entries(profile.runtime_files).map(([p, hash]) => ['/' + p, hash])),
       worker: join(app, 'backend.py'), root: stage,
       probe, stdoutBytes: limits.stdoutBytes, cwd: 'input' }, signal)

@@ -2042,7 +2042,7 @@ export interface Approval {
 export interface Config {
   /** Authorized root for Session files. */
   workspaceRoot: string
-  /** Directory containing the approved worker runtime. */
+  /** Canonical rootfs of the pinned ODM image, including its usr and code directories. */
   runtimeRoot: string
   /** Dataset registrations available to this deployment. */
   datasets: Dataset[]

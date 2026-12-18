@@ -1,0 +1,306 @@
+{
+  "agriculture": {
+    "directory": "gis-rs-app-agriculture-ELGsRDlG",
+    "config": {
+      "inputs": [
+        {
+          "declaration": {
+            "path": "assets/site.json",
+            "sha256": "74b14447a5e98ae78e7f54c3e613e0100d7d46f9df24d7bf6c71bb2cf932ccbe"
+          },
+          "reports": [
+            {
+              "path": "assets/site/prog1824.txt",
+              "sha256": "cc79b19af0eff3448e60d0a6274ef4269e2a5f4ecdae1cfa3595808d5c3c7f22"
+            },
+            {
+              "path": "assets/site/prog1924.txt",
+              "sha256": "e977ff669d67c8107164e731e242d0279ec4ea19b127c919b87347eff37b474b"
+            },
+            {
+              "path": "assets/site/prog2024.txt",
+              "sha256": "040ce0b9d5cfc3fdc8c27e9642cd85db84d7848007f86dfbd883277ea6c830a5"
+            },
+            {
+              "path": "assets/site/prog2124.txt",
+              "sha256": "b4bfc7a6a519816e9e0a9a4ed8fd33dda406f6f346a8baa982d9fe8bff4589a3"
+            },
+            {
+              "path": "assets/site/prog2224.txt",
+              "sha256": "b39eb6c72b266cf18c25fd842bb40f52630c7bfac6921bcb4120e0ec95b6b6d8"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "atmosphere": {
+    "directory": "gis-rs-app-atmosphere-CBuNknKz",
+    "config": {
+      "inputs": [
+        {
+          "path": "assets/GSFC_20240712_20240716_lev20_all.csv",
+          "sha256": "bd69d1e5af063508f4fe3d561776ebe467069e4044420f204a95e15f3ef1965d",
+          "site": "GSFC",
+          "start": "2024-07-12",
+          "end": "2024-07-16"
+        }
+      ]
+    }
+  },
+  "coastal-ocean": {
+    "directory": "gis-rs-app-coastal-ocean-wrawGxS9",
+    "config": {
+      "inputs": [
+        {
+          "declaration": {
+            "path": "assets/site.json",
+            "sha256": "41e749941be3db0b262eb8b3e2c06af6234432d2d01465ca0e50e5f8ae872ea4"
+          },
+          "data": {
+            "path": "assets/site/water-level.json",
+            "sha256": "0864e5efdb93e40d5b03f7e2d527e1761a37d4f1b6820649c5ca08e74d2e40b5"
+          }
+        }
+      ]
+    }
+  },
+  "cryosphere": {
+    "directory": "gis-rs-app-cryosphere-esJmbprg",
+    "config": {
+      "inputs": [
+        {
+          "declaration": {
+            "path": "assets/site.json",
+            "sha256": "c1c105747025479dec43702ecc9b44a5037a8dbf46f1d043d37ab146cd30d613"
+          },
+          "rasters": [
+            {
+              "path": "assets/site/ims2024159_4km_GIS_v1.3.tif.gz",
+              "sha256": "333f37cd582694f29aecc57069d571dfad613275dbfba12cf01b0be51633b274"
+            },
+            {
+              "path": "assets/site/ims2024160_4km_GIS_v1.3.tif.gz",
+              "sha256": "2ae1cc2630a76b24f1aac91a79cd0830a18c29029c928754f491cfa59e588c12"
+            },
+            {
+              "path": "assets/site/ims2024161_4km_GIS_v1.3.tif.gz",
+              "sha256": "9940a91a0a59e3804dea2fe1e79429026cbba490812afe7900356b66813d438e"
+            },
+            {
+              "path": "assets/site/ims2024162_4km_GIS_v1.3.tif.gz",
+              "sha256": "c055994768fd4ba11f6567cecf99877d4fd55e156fe68510d9d15ec94ce92d31"
+            },
+            {
+              "path": "assets/site/ims2024163_4km_GIS_v1.3.tif.gz",
+              "sha256": "9e7d5758d956b598a8a7cd3a82ebea05128589e731a79aa57039da50d081aab4"
+            },
+            {
+              "path": "assets/site/ims2024164_4km_GIS_v1.3.tif.gz",
+              "sha256": "3e1ab838758a0da764a9c8e0e9910c44d967d581f1f66d112c2121f8fd78a44b"
+            },
+            {
+              "path": "assets/site/ims2024165_4km_GIS_v1.3.tif.gz",
+              "sha256": "141a5d58883ca4edc4d2bb0ebf47059de06ea72e48db30b34c928d0000f780ad"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "ecosystem": {
+    "directory": "gis-rs-app-ecosystem-yaWUHELS",
+    "config": {
+      "inputs": [
+        {
+          "declaration": {
+            "path": "assets/site.json",
+            "sha256": "a7b1d0cacd31e5b909a00d948ad1c7e7ca644668c7ee5482b51f8a2ef76ff89f"
+          },
+          "data": {
+            "path": "assets/site/FLX_US-KS1_FLUXNET2015_FULLSET_DD_2002-2002_1-4.csv",
+            "sha256": "95f758a2d08efa38d387015927192d19fd26063ce8dceb95031f921adda3e1ec"
+          }
+        }
+      ]
+    }
+  },
+  "flood": {
+    "directory": "gis-rs-app-flood-TaJAU2ZK",
+    "config": {
+      "inputs": [
+        {
+          "path": "assets/EMSR773_AOI01_DEL_PRODUCT_observedEventA_v1.json",
+          "sha256": "fe759aa0499432dc0d5e1c0d8f19fed8eeac85fc4c531bd7eb73cfe9fcf00f96",
+          "acquisitions": [
+            {
+              "sensor": "Sentinel-2",
+              "acquiredAt": "2024-10-31T10:51:00Z"
+            },
+            {
+              "sensor": "Landsat-8",
+              "acquiredAt": "2024-10-30T10:37:00Z"
+            },
+            {
+              "sensor": "Sentinel-1",
+              "acquiredAt": "2024-10-31T18:02:00Z"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "forestry": {
+    "directory": "gis-rs-app-forestry-NkI94BxF",
+    "config": {
+      "inputs": [
+        {
+          "declaration": {
+            "path": "assets/site.json",
+            "sha256": "28a079f898c6b0d70361b8bf5ceca900fad81201941fda326626e9268a6bb76b"
+          },
+          "raster": {
+            "path": "assets/site/NEON_D16_WREF_DP3_580000_5075000_CHM.tif",
+            "sha256": "bfa614cf6a654a0c088038bd366a68fe729a6d8aec8b29fe0a05c6a76794a566"
+          }
+        }
+      ]
+    }
+  },
+  "geohazard": {
+    "directory": "gis-rs-app-geohazard-hN0eiqez",
+    "config": {
+      "inputs": [
+        {
+          "path": "assets/Global_Landslide_Catalog_Export_rows.csv",
+          "sha256": "2c4898899dd4f373c4320e121c5b655ebb5394d431fa42e57ec4828d07d48b04"
+        }
+      ]
+    }
+  },
+  "geology": {
+    "directory": "gis-rs-app-geology-HdPS7Rem",
+    "config": {
+      "inputs": [
+        {
+          "path": "assets/s07_AV14_Kaolinite_CM3_BECKa_AREF.txt",
+          "sha256": "7f568797666b2503fd8df3cd301c7c0d1eb266d7e5cbb2e16f6e9f55ceb26ff0"
+        }
+      ]
+    },
+    "wavelength": {
+      "path": "assets/s07_AV14_Wavelengths_in_microns_224_ch_AVIRIS14a.txt",
+      "sha256": "5179442e0fe25bbdc2b2413270a8b1dbe51bc83c709b77a0138820ec5bbc705f"
+    }
+  },
+  "inland-water": {
+    "directory": "gis-rs-app-inland-water-UjZHEnp4",
+    "config": {
+      "inputs": [
+        {
+          "declaration": {
+            "path": "assets/site.json",
+            "sha256": "73a691897e1608eb3e529f13cfa53d255cb8d6cf6da434a330985e741af8ad41"
+          },
+          "data": {
+            "path": "assets/site/point-rrs.csv",
+            "sha256": "246e0a7b3cedaadf038a0f19b2a85f8a2bbd8eebb8076cc336a7f18bedcb9c5e"
+          }
+        }
+      ]
+    }
+  },
+  "landcover": {
+    "directory": "gis-rs-app-landcover-iIXMR9Oc",
+    "config": {
+      "inputs": [
+        {
+          "declaration": {
+            "path": "assets/site.json",
+            "sha256": "f54f5962516021e299325790a2fcb50986bcab370201d1be6cf85588523490ed"
+          },
+          "raster": {
+            "path": "assets/site/ESA_WorldCover_10m_2021_v200_N36W012_Map.tif",
+            "sha256": "5efee3a0b07d3366d0d929fe1f50cb9028f6afa74cf64aac27c33cd520dc352d"
+          }
+        }
+      ]
+    }
+  },
+  "soil": {
+    "directory": "gis-rs-app-soil-JAir1sgx",
+    "config": {
+      "inputs": [
+        {
+          "declaration": {
+            "path": "assets/site.json",
+            "sha256": "4f0a5aa21b5a797bc043c9b0c4fd837cb9c9f35452ae16538b20cd1bbb14b387"
+          },
+          "layers": [
+            {
+              "path": "assets/site/soc_0-5cm_mean/tileSG-006-046_3-1.tif",
+              "sha256": "6c592c09d8b8aa6374828a21a8f0920b82fca167965765aa1297609cca6e2f2b"
+            },
+            {
+              "path": "assets/site/soc_5-15cm_mean/tileSG-006-046_3-1.tif",
+              "sha256": "931e218c1cf4c358e6e938e037d617b3c5b24129eddb3564c637394d2994c2eb"
+            },
+            {
+              "path": "assets/site/soc_15-30cm_mean/tileSG-006-046_3-1.tif",
+              "sha256": "2888d569c519bb9761bb51fb7a9e2f46d61ba11865043f4be22c582a4fe5fc9a"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "urban": {
+    "directory": "gis-rs-app-urban-qfAoSizS",
+    "config": {
+      "inputs": [
+        {
+          "path": "assets/GHS_BUILT_S_E2020_GLOBE_R2023A_54009_1000_V1_0_R4_C19.tif",
+          "sha256": "5263b8bfa8cd4d8198c564059cc943342428746f8679066d26a623be9cb859db",
+          "grid": {
+            "width": 1000,
+            "height": 1000,
+            "originX": -41000,
+            "originY": 6000000
+          }
+        }
+      ]
+    }
+  },
+  "vegetation": {
+    "directory": "gis-rs-app-vegetation-Nv3jQ6Rm",
+    "config": {
+      "inputs": [
+        {
+          "declaration": {
+            "path": "assets/east-bay.json",
+            "sha256": "678496791a4b074c0e81a2310d608fd78fac8312c22210aeb62f49e3d5ed2011"
+          },
+          "ndvi": {
+            "path": "assets/east-bay-ndvi.tif",
+            "sha256": "ba6618291d1f3ebd8d9303e219e4c431f3c02a4c674ea8760f14662586fc8093"
+          },
+          "quality": {
+            "path": "assets/east-bay-quality.tif",
+            "sha256": "ebaecfb379463d367b9bbee76b42933b03d25d49ed73fada9bce4de3f04bc6da"
+          }
+        }
+      ]
+    }
+  },
+  "wildfire": {
+    "directory": "gis-rs-app-wildfire-UebvRjHI",
+    "config": {
+      "inputs": [
+        {
+          "path": "assets/Habitat_Management_2024.zip",
+          "sha256": "efcc253179b44c6dc0455cac67965618a781a6cd04bbed45fdfa5c8a7b066d2b"
+        }
+      ]
+    }
+  }
+}

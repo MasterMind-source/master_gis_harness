@@ -1,0 +1,360 @@
+[
+  {
+    "id": "geometric",
+    "group": "G3",
+    "isolated": true,
+    "prompt": "Evaluate Greenland red and NIR translation.",
+    "tools": [
+      {
+        "name": "raster.registration.evaluate",
+        "args": {
+          "reference": "assets/greenland-red.tif",
+          "target": "assets/greenland-nir.tif",
+          "referenceBand": 1,
+          "targetBand": 1,
+          "output": "runs/geometric"
+        },
+        "facts": {
+          "acceptedWindows": 5
+        },
+        "read": {
+          "accepted_windows": 5
+        }
+      }
+    ]
+  },
+  {
+    "id": "products",
+    "group": "G3",
+    "isolated": true,
+    "prompt": "Inspect the Landsat metadata.",
+    "tools": [
+      {
+        "name": "rs.inspect_landsat_product",
+        "args": {
+          "dataset_ref": "landsat-greenland",
+          "output_name": "products"
+        },
+        "facts": {
+          "width": 8791,
+          "height": 8821
+        },
+        "read": {
+          "metadata.grid.width": 8791
+        }
+      }
+    ]
+  },
+  {
+    "id": "quality",
+    "group": "G3",
+    "isolated": true,
+    "prompt": "Apply the approved Landsat QA mask.",
+    "tools": [
+      {
+        "name": "raster.quality_mask",
+        "args": {
+          "input": "assets/greenland-red.tif",
+          "bands": [
+            1
+          ],
+          "qaMask": "assets/greenland-qa.tif",
+          "qaEncoding": "1_INCLUDE_0_EXCLUDE_255_UNKNOWN",
+          "qaSource": "USGS Landsat 8 C2 B4, QA_PIXEL and QA_RADSAT declared policy v1",
+          "output": "runs/quality"
+        },
+        "facts": {
+          "included": 0,
+          "excluded": 33845,
+          "unknown": 31691
+        },
+        "read": {
+          "width": 256
+        }
+      }
+    ]
+  },
+  {
+    "id": "radiometry",
+    "group": "G3",
+    "isolated": true,
+    "prompt": "Decode red surface reflectance.",
+    "tools": [
+      {
+        "name": "raster.radiometry.decode_surface_reflectance",
+        "args": {
+          "dataset_ref": "greenland-red",
+          "output_name": "radiometry"
+        },
+        "facts": {
+          "validPixels": 6080,
+          "fillPixels": 6208
+        },
+        "read": {
+          "cells": 6080
+        }
+      }
+    ]
+  },
+  {
+    "id": "spatial-features",
+    "group": "G3",
+    "isolated": true,
+    "prompt": "Measure eastward NDVI texture.",
+    "tools": [
+      {
+        "name": "raster.texture.glcm_contrast",
+        "args": {
+          "input": "assets/east-bay.json",
+          "direction": "east",
+          "output": "runs/spatial-features"
+        },
+        "facts": {
+          "valid": 64498,
+          "nonzero": 48671
+        },
+        "read": {
+          "cells": 64498
+        }
+      }
+    ]
+  },
+  {
+    "id": "classification",
+    "group": "G3",
+    "isolated": true,
+    "prompt": "Prepare a WorldCover reference mask.",
+    "tools": [
+      {
+        "name": "raster.reference_mask.prepare",
+        "args": {
+          "inputRaster": "assets/worldcover-rotterdam.tif",
+          "sourceType": "DECLARED_GEOTIFF_REFERENCE",
+          "outputDir": "runs/classification"
+        },
+        "facts": {
+          "mapped": 261782,
+          "unknown": 362
+        },
+        "read": {
+          "width": 512
+        }
+      }
+    ]
+  },
+  {
+    "id": "agreement",
+    "group": "G3",
+    "isolated": true,
+    "prompt": "Compare the two WorldCover years.",
+    "tools": [
+      {
+        "name": "raster.classification.agreement",
+        "args": {
+          "caseRef": "rotterdam",
+          "outputDir": "runs/agreement"
+        },
+        "facts": {
+          "paired": 260112,
+          "matching": 236870,
+          "agreement": 0.910646183182629
+        },
+        "read": {
+          "overall.matching": 236870
+        }
+      }
+    ]
+  },
+  {
+    "id": "detection",
+    "group": "G3",
+    "isolated": true,
+    "prompt": "Find fixed-scale red DN template matches only. Scores are not class probabilities.",
+    "tools": [
+      {
+        "name": "raster.detect_template",
+        "args": {
+          "input": "assets/oakland.json",
+          "maxMeanDifferenceDn": 100,
+          "overlapPercent": 30,
+          "output": "runs/detection"
+        },
+        "facts": {
+          "eligibleWindows": 63756,
+          "candidates": 2,
+          "templateMatches": 2
+        },
+        "read": {
+          "rows.length": 2
+        }
+      }
+    ]
+  },
+  {
+    "id": "segmentation",
+    "group": "G3",
+    "isolated": true,
+    "prompt": "Segment East Bay NDVI.",
+    "tools": [
+      {
+        "name": "raster.segment_regions",
+        "args": {
+          "input": "assets/east-bay.json",
+          "levels": 8,
+          "output": "runs/segmentation"
+        },
+        "facts": {
+          "objects": 4064,
+          "assigned": 65534,
+          "adjacentPairs": 5971
+        },
+        "read": {
+          "cells": 65534
+        }
+      }
+    ]
+  },
+  {
+    "id": "change",
+    "group": "G3",
+    "isolated": true,
+    "prompt": "Compare two Greenland NDVI dates.",
+    "tools": [
+      {
+        "name": "raster.change_detect",
+        "args": {
+          "before": "assets/greenland-before.tif",
+          "after": "assets/greenland-after.tif",
+          "mask": "assets/greenland-mask.tif",
+          "negative_threshold": -0.005,
+          "positive_threshold": 0.01,
+          "output": "runs/change"
+        },
+        "facts": {
+          "negative": 118,
+          "between": 25934,
+          "positive": 7627
+        },
+        "read": {
+          "cells": 33679
+        }
+      }
+    ]
+  },
+  {
+    "id": "time-series",
+    "group": "G3",
+    "isolated": true,
+    "prompt": "Summarize the Greenland time series.",
+    "tools": [
+      {
+        "name": "raster.time_series.summarize",
+        "args": {
+          "series_ref": "assets/greenland.json",
+          "min_observations": 3,
+          "output": "runs/time-series"
+        },
+        "facts": {
+          "fitted": 33362,
+          "insufficient": 32174
+        },
+        "read": {
+          "cells": 33362
+        }
+      }
+    ]
+  },
+  {
+    "id": "hyperspectral",
+    "group": "G3",
+    "isolated": true,
+    "prompt": "Rank USGS library spectra by spectral angle.",
+    "tools": [
+      {
+        "name": "spectral.match_angle",
+        "args": {
+          "input": "assets/usgs.json",
+          "top": 3,
+          "output": "runs/hyperspectral.json"
+        },
+        "facts": {
+          "bandsUsed": 194,
+          "returned": 3
+        },
+        "read": {
+          "matches.0.id": "kaolinite-cm5"
+        }
+      }
+    ]
+  },
+  {
+    "id": "lidar",
+    "group": "G3",
+    "isolated": true,
+    "prompt": "Extract one GEDI receive waveform.",
+    "tools": [
+      {
+        "name": "lidar.gedi.rx_waveform",
+        "args": {
+          "input": "assets/site.json",
+          "beam": "BEAM0001",
+          "shotNumber": "19640119300108616",
+          "output": "runs/lidar"
+        },
+        "facts": {
+          "sampleCount": 755,
+          "peakBin": 322
+        },
+        "read": {
+          "rows.length": 755
+        }
+      }
+    ]
+  },
+  {
+    "id": "sar",
+    "group": "G3",
+    "isolated": true,
+    "prompt": "Convert OPERA gamma zero to decibels.",
+    "tools": [
+      {
+        "name": "raster.sar.gamma0_to_db",
+        "args": {
+          "input": "assets/opera.json",
+          "output": "runs/sar"
+        },
+        "facts": {
+          "valid": 157451,
+          "outside": 104693
+        },
+        "read": {
+          "cells": 157451
+        }
+      }
+    ]
+  },
+  {
+    "id": "thermal",
+    "group": "G3",
+    "isolated": true,
+    "prompt": "Decode Landsat surface temperature in Kelvin.",
+    "tools": [
+      {
+        "name": "raster.thermal.decode_surface_temperature",
+        "args": {
+          "input": "assets/site.json",
+          "unit": "K",
+          "maxUncertaintyCentiK": 230,
+          "output": "runs/thermal"
+        },
+        "facts": {
+          "valid": 51422,
+          "aboveLimit": 14114
+        },
+        "read": {
+          "cells": 51422
+        }
+      }
+    ]
+  }
+]

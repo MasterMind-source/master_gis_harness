@@ -67,16 +67,38 @@ def command(config, folder, name, qc, args, digest):
     worker = ['-I', '-B', '/app/consumer.py', digest, *args]
     if config['mode'] == 'L1_BWRAP':
         require(sys.platform == 'linux', 'BACKEND_UNAVAILABLE')
-        argv = ['/usr/bin/bwrap', '--unshare-all', '--unshare-user', '--disable-userns',
-                '--die-with-parent', '--new-session', '--cap-drop', 'ALL', '--ro-bind', '/usr', '/usr',
-                '--symlink', 'usr/bin', '/bin', '--symlink', 'usr/sbin', '/sbin', '--symlink', 'usr/lib', '/lib', '--symlink', 'usr/lib64', '/lib64',
-                '--ro-bind-try', '/etc/ld.so.cache', '/etc/ld.so.cache', '--ro-bind-try', '/etc/fonts', '/etc/fonts',
-                '--dev', '/dev', '--proc', '/proc', '--size', '67108864', '--tmpfs', '/tmp', '--clearenv']
         deployment = config.get('deployment')
+        kind = deployment['kind'] if deployment else None
+        system = Path('/usr')
+        temporary = 67108864
         if deployment:
-            kind = deployment['kind']
             root = Path(deployment['root'])
             require(root.is_absolute() and root.resolve(strict=True) == root and root != Path('/'), 'CONFIG')
+        if kind in ('wheels', 'code'):
+            profile = json.loads((folder / 'app/backend-profile.json').read_bytes())
+            limits = profile.get('limits') if isinstance(profile, dict) else None
+            require(isinstance(limits, dict), 'CONFIG')
+            temporary = limits.get('privateTmpBytes' if kind == 'wheels' else 'tmpBytes')
+            ceiling = 384000000 if kind == 'wheels' else 50331648
+            require(type(temporary) is int and 0 < temporary <= ceiling, 'CONFIG')
+        if kind == 'code':
+            system = root / 'usr'
+            require(system.is_dir() and system.resolve() == system, 'CONFIG')
+            for relative in ('code', 'etc/alternatives', 'etc/fonts'):
+                tree = root / relative
+                require(tree.is_dir() and tree.resolve() == tree, 'CONFIG')
+                mounts.append((tree, '/' + relative, True))
+            scratch = limits.get('scratchBytes')
+            require(type(scratch) is int and 0 < scratch <= 16777216, 'CONFIG')
+        argv = ['/usr/bin/bwrap', '--unshare-all', '--unshare-user', '--disable-userns',
+                '--die-with-parent', '--new-session', '--cap-drop', 'ALL', '--ro-bind', str(system), '/usr',
+                '--symlink', 'usr/bin', '/bin', '--symlink', 'usr/sbin', '/sbin', '--symlink', 'usr/lib', '/lib', '--symlink', 'usr/lib64', '/lib64',
+                '--dev', '/dev', '--proc', '/proc', '--size', str(temporary), '--tmpfs', '/tmp', '--clearenv']
+        if kind == 'code':
+            argv.extend(['--size', str(scratch), '--tmpfs', '/tmp/datasets'])
+        else:
+            argv.extend(['--ro-bind-try', '/etc/ld.so.cache', '/etc/ld.so.cache', '--ro-bind-try', '/etc/fonts', '/etc/fonts'])
+        if deployment and kind != 'code':
             if kind == 'whitebox':
                 require(root.is_file(), 'CONFIG')
                 mounts.extend([(root, '/wbt/bin/whitebox_tools', True),
@@ -87,7 +109,7 @@ def command(config, folder, name, qc, args, digest):
                     require(path.resolve(strict=True) == path and path.is_file(), 'CONFIG')
                     mounts.append((path, '/' + kind + '/' + relative, True))
             else:
-                require(kind in ('deps', 'wheels', 'runtime', 'otb', 'code') and root.is_dir(), 'CONFIG')
+                require(kind in ('deps', 'wheels', 'runtime', 'otb') and root.is_dir(), 'CONFIG')
                 mounts.append((root, '/' + kind, True))
         if peer:
             socket = Path(peer['socket'])

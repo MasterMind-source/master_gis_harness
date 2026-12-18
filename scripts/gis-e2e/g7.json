@@ -1,0 +1,194 @@
+[
+  {
+    "id": "camera",
+    "group": "G7",
+    "isolated": true,
+    "prompt": "Inspect the approved Brighton JPEGs. Treat EXIF values as observations only.",
+    "tools": [
+      {
+        "name": "photo.camera.inspect",
+        "args": {
+          "images": [
+            {
+              "path": "assets/brighton/DJI_0023.JPG",
+              "imageId": "photo-0"
+            },
+            {
+              "path": "assets/brighton/DJI_0024.JPG",
+              "imageId": "photo-1"
+            },
+            {
+              "path": "assets/brighton/DJI_0025.JPG",
+              "imageId": "photo-2"
+            }
+          ],
+          "cameraModelRef": null,
+          "controlDatasetRef": null,
+          "detail": "intake",
+          "limits": {
+            "maxBytes": 16777216,
+            "timeoutMs": 20000
+          }
+        },
+        "facts": {
+          "images": 3
+        },
+        "read": {
+          "images.0.width_px": 4000,
+          "images.0.height_px": 2250
+        }
+      }
+    ]
+  },
+  {
+    "id": "quality",
+    "group": "G7",
+    "isolated": true,
+    "prompt": "Audit the shingle roof registration in its unscaled frame. Preserve incomplete coverage.",
+    "tools": [
+      {
+        "name": "photo.quality.pose_audit",
+        "args": {
+          "input": "assets/shingle-roof",
+          "output": "runs/quality"
+        },
+        "facts": {
+          "registeredImages": 384,
+          "missingImages": 11
+        },
+        "read": {
+          "status": "PARTIAL_REGISTRATION",
+          "expectedImages": 395,
+          "registeredImages": 384,
+          "missingImages": 11,
+          "externalAccuracy": "NOT_EVALUATED"
+        }
+      }
+    ]
+  },
+  {
+    "id": "solver",
+    "group": "G7",
+    "isolated": true,
+    "prompt": "Match the Brighton pair using CPU SIFT and homography verification.",
+    "tools": [
+      {
+        "name": "photo.match_features",
+        "args": {
+          "dataset_ref": "brighton-pair",
+          "output_name": "solver",
+          "geometry_model": "HOMOGRAPHY"
+        },
+        "facts": {
+          "mutual": 297,
+          "inliers": 206
+        },
+        "read": {
+          "mutual": 297,
+          "inliers": 206
+        }
+      }
+    ]
+  },
+  {
+    "id": "reconstruction",
+    "group": "G7",
+    "isolated": true,
+    "prompt": "Prepare the five posed photographs for MVS in the arbitrary local frame.",
+    "tools": [
+      {
+        "name": "photo.prepare_mvs",
+        "args": {
+          "dataset_ref": "brighton-mvs",
+          "output_name": "prepared"
+        },
+        "facts": {
+          "image_count": 5,
+          "sparse_points": 1089,
+          "observations": 2501
+        },
+        "read": {
+          "image_count": 5,
+          "sparse_points": 1089,
+          "observations": 2501
+        }
+      }
+    ]
+  },
+  {
+    "id": "ortho",
+    "group": "G7",
+    "isolated": true,
+    "prompt": "Mosaic the approved orthoreferenced NAIP tiles on the Boulder grid.",
+    "tools": [
+      {
+        "name": "photo.ortho_process",
+        "args": {
+          "dataset_ref": "boulder-naip",
+          "output_name": "mosaic",
+          "mode": "MOSAIC_GEOREFERENCED"
+        },
+        "facts": {
+          "valid_pixels": 163840,
+          "uncovered_pixels": 13568,
+          "overlap_pixels": 20480
+        },
+        "read": {
+          "valid_pixels": 163840,
+          "uncovered_pixels": 13568,
+          "overlap_pixels": 20480
+        }
+      }
+    ]
+  },
+  {
+    "id": "colmap",
+    "group": "G7",
+    "isolated": true,
+    "prompt": "Create a CPU match database for three Brighton frames.",
+    "tools": [
+      {
+        "name": "ext.colmap.match_database",
+        "args": {
+          "dataset_ref": "brighton-cpu",
+          "output_name": "matches"
+        },
+        "facts": {
+          "image_count": 3,
+          "keypoints": 6910,
+          "verified_pairs": 2,
+          "inliers": 122
+        },
+        "read": {
+          "image_count": 3,
+          "keypoints": 6910,
+          "verified_pairs": 2,
+          "inliers": 122
+        }
+      }
+    ]
+  },
+  {
+    "id": "odm",
+    "group": "G7",
+    "isolated": true,
+    "prompt": "Inspect all Brighton images through the ODM dataset stage only.",
+    "tools": [
+      {
+        "name": "ext.opendronemap.inspect_dataset",
+        "args": {
+          "dataset_ref": "brighton",
+          "output_name": "dataset"
+        },
+        "facts": {
+          "image_count": 11,
+          "total_pixels": 99000000
+        },
+        "read": {
+          "image_count": 11,
+          "total_pixels": 99000000
+        }
+      }
+    ]
+  }
+]

@@ -26,6 +26,8 @@ GIS 适配器通过 `withSandbox` 在私有快照上执行计算。宿主在提�
 
 `GIS_SANDBOX_MODE` 在 Linux 默认使用 `L1_BWRAP`，其他系统默认使用 `L1_OCI`。容器引擎通过 `GIS_OCI_ENGINE=docker` 或 `podman` 指定。默认使用本地预置的 `gis-oci-cpu:v7` 镜像，SAGA 使用 `gis-oci-saga:v7`。核准的运行库目录须与工作区分开。Linux 按适配器指定的路径只读挂载，OCI 要求镜像内预置相应资源。宿主助手确认退出并移除无网容器后才返回工作结果。OCI 仅允许 `time-cube`、`stat-pattern` 和 `stat-regression` 选择各自的 `/opt/venvs/<包名>/bin/python3`。缺少相应环境时任务失败。
 
+在 Linux 上，wheel 解压空间受包内配置的 `privateTmpBytes` 限制。ODM 只读挂载获准镜像的 `usr`、`code`、`etc/alternatives` 和 `etc/fonts` 目录，分别限制 `/tmp` 和 `/tmp/datasets`。限额无效或运行时目录为符号链接时拒绝启动。
+
 适配器用 `runStaged` 处理私有数据目录，用 `publishArtifacts` 发布核验后的整组结果。需要 JSON 任务文件的工作程序使用 `withWorkspace`，由适配器声明输入字段和目标。消费端在临时目录重建相对路径，只导出指定结果。发布前另起一次只读运行，核验暂存文件。
 
 构建路网时，`runStaged` 将包内的 `graph-contract.json` 纳入工作进程文件哈希核验。启动探测和计算均需要该文件。

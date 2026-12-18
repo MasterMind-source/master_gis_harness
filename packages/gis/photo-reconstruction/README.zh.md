@@ -29,6 +29,8 @@ This recipe accepts single-sensor COLMAP text models in a local arbitrary-scale 
 
 Run with an approved `dataset_ref` and unused `output_name`. The CPU worker undistorts JPEGs to pinhole cameras with bilinear sampling, zero requested blank margin and a 1,600-pixel maximum side. It remaps sparse observations and preserves points, poses and tracks. The Host verifies the generated model and images, then publishes `images/`, `sparse/`, `summary.json` and `receipt.json` together in `runs/<output_name>/`. The output uses the five-file COLMAP text format. The receipt binds file identities, execution parameters and the source frame.
 
+工作进程以 `images-` 或 `sparse-` 为暂存文件名添加前缀。宿主核对影像和模型文件清单，确认无遗漏或多余文件后才恢复两级目录结构并发布。
+
 Provision the exact CPU PyCOLMAP 4.2.1 and NumPy 2.4.6 wheels listed in `backend-profile.json`, separately from this package. The Host uses Linux x86-64, CPython 3.14, bubblewrap and GNU mv with exclusive rename support. Keep the workspace and wheel directories separate. The backend runs with single-thread intent, a private writable staging area and no network.
 
 <a id="dev-note"></a>

@@ -8,7 +8,21 @@
 
 [G2 场景](g2.json)设置 `isolated: true`，每个独立会话只接受一次 v2 工具调用。统计与时空场景使用 `L1_OCI`。三条路网场景一起使用 `L1_BWRAP`，将 `GIS_NETWORK_RUNTIME` 指向通过哈希校验的 NetworkX 3.6.1 wheel 解压目录。每次部署保留表内顺序。样本准备提供训练引用，拟合提供验证清单，建网提供路径与可达性输入。前置步骤失败时不传递引用。权重检查和时间查询返回内存结果，Runner 导出已持久化的结果并核对字节。
 
+[G3 遥感场景](g3.json)使用 `L1_BWRAP`。将 `GIS_G3_INPUTS` 指向包含[固定样本目录](g3-inputs.json)的可信根目录。保留 `inputs/originals/` 下的原始数据及 `inputs/assets/` 下的窗口和声明。启动器逐行创建独立工作区，流式校验输入摘要，按会话核对磁盘收据并读回所有登记文件。整表真实运行时，各行证据保存在以场景 ID 命名的子目录。检测仅验证固定尺度模板匹配。
+
+[G4 行业专题](g4.json)使用 `L1_BWRAP`，将 `GIS_G4_INPUTS` 指向[样本目录](g4-inputs.json)的可信父目录。每个工作区只复制固定输入，包括地质光谱的波长表。滑坡 CSV 和 MTBS 压缩包保留在 `inputs/originals/` 下。读回时核对磁盘收据、调用、输入摘要、完整摘要和全部产物，保留部分几何质检告警。
+
+串行构建后，在获准进行真实路由测试时，使用 `L1_BWRAP` 和新的 `GIS_E2E_EVIDENCE` 目录运行 `node scripts/gis-e2e/lazy-activation.mjs deepseek-flash`。构建后的 GIS 配置逐个注册专题后端。基准将选择工具、延迟声明名称和登记说明发送给 Messages，只执行选择工具。权限周期为每次真实请求配对同一对话的全量声明基线。基线回复仅用于计量。联合核查 `trials.json`、`requests.json`、`attempts.json` 和 `ledger.json`。
+
 每个 [G5 场景](g5.json)在独立会话中调用一个原生工具。使用 `L1_BWRAP`，将 `GIS_G5_INPUTS` 指向可信目录。在 `workspace/` 下按相对路径放置[固定输入](g5-inputs.json)，将 SFCGAL 库放入 `approved/`，GeoRinex 运行环境放入 `georinex/`，将 `gama-local` 和 `rnx2rtkp` 放在顶层。Runner 核对磁盘收据与调用身份，重新读取全部登记产物。带点的读回键指向嵌套 JSON 字段。
+
+将 [G6 场景](g6.json)按顺序拆成每表一行，逐一运行。将 `GIS_G6_INPUTS` 指向含[固定样本](engines.mjs) `usgs-3dep.tif` 和 `areas.gpkg` 的目录。GRASS 与 GeoPackage 使用 `L1_BWRAP`，其余使用 `L1_OCI`，其中 SAGA 使用 `gis-oci-saga:v7`，Whitebox、OTB 与 PostGIS 使用 `gis-oci-cpu:v7`。在 Linux 上以 UID 1000 通过 `python3 -IB scripts/gis-e2e/g6-postgis.py <new-report.json> <command> ...` 运行 PostGIS 命令。脚本用 UID 26 启动数据库，通过匿名卷共享私有套接字，检查对端身份和越权写入拒绝，按距离核对点编号，最后清理容器和卷。
+
+在 `L1_BWRAP` 下逐行运行 [G7 场景](g7.json)。将 `GIS_G7_INPUTS` 指向[固定样本](g7-inputs.json)中 assets 目录的上级，将 `GIS_G7_WHEELS` 指向匹配器与 COLMAP 的 wheel 目录，将 `GIS_ODM_RUNTIME` 指向含 `code` 和 `usr` 的已批准 ODM 根目录。检查按调用记录核对原生产物与输入摘要。对 COLMAP 还会从 SQLite 数据库核对逐图关键点数、通过验证的影像对数和内点数。
+
+G8 将 `GIS_TEST_PACKS` 指向已签名测试包，每次运行将 `GIS_E2E_EVIDENCE` 指向新路径。用 `node --import tsx/esm scripts/gis-e2e/g8-host.mjs` 验证切包，再分别运行同目录的 `g8-web.mjs`、`g8-batch.mjs` 和 `g8-author.mjs` 验证 Chromium 点选、中断批次恢复和沙箱试运行。各项均调用真实模型。晋升只在测试会话内生效。
+
+先运行 `node --import tsx/esm scripts/gis-e2e/g6-negative.mjs grass saga whitebox otb spatial`，再通过上述脚本仅传入 `postgis` 运行同一命令。负测在栅格命令运行或读事务打开时暂存文件并保持现场，检查共用沙箱的超时与取消路径、子进程退出、OCI 退出码 137 与容器销毁、发布事件和清理结果。每行 JSON 记录一次通过的中断检查。数据库探针使用测试查询，范围不含插件级超时错误码。
 
 在已具备工作区依赖的仓库根目录使用 Node 24.9+，将 `GIS_SANDBOX_MODE` 设置为 `L1_BWRAP` 或 `L1_OCI`。原生夹具需要已批准的 `GIS_GAMA_BINARY` 和 `GIS_REGRESSION_RUNTIME`（锁定回归依赖的 site-packages 目录）。OCI 使用本地 CPU v7 镜像。
 

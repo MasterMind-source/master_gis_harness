@@ -25,6 +25,8 @@ GIS adapters use `withSandbox` to compute from private snapshots. The host verif
 
 `GIS_SANDBOX_MODE` selects `L1_BWRAP` on Linux by default and `L1_OCI` elsewhere. OCI uses `GIS_OCI_ENGINE=docker` or `podman` with locally provisioned images. The default image is `gis-oci-cpu:v7`. SAGA uses `gis-oci-saga:v7`. Keep approved runtime trees separate from workspaces. Linux binds them read-only at adapter-specific paths. OCI requires those resources inside the image. The helper verifies exit and removes the network-isolated container before returning worker output. OCI workers for `time-cube`, `stat-pattern` and `stat-regression` use separate interpreters at `/opt/venvs/<package>/bin/python3`. A missing environment fails the task.
 
+On Linux, wheel deployments use the packaged profile’s `privateTmpBytes` limit for extraction. The ODM deployment mounts the approved image’s `usr`, `code`, `etc/alternatives` and `etc/fonts` trees read-only and limits `/tmp` and `/tmp/datasets` separately. Invalid limits or linked runtime directories prevent startup.
+
 Use `runStaged` for an adapter's private dataset directory and `publishArtifacts` for its verified final group. Use `withWorkspace` for workers that expect a JSON job file. Declare the input fields and destination. The consumer reconstructs relative paths in disposable storage and exports only the designated result. A second read-only run verifies the staged files before publication.
 
 For network construction, `runStaged` includes the packaged `graph-contract.json` in the hashed worker files. Both the startup probe and the computation require this file.

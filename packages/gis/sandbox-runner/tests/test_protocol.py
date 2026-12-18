@@ -206,6 +206,42 @@ class Protocol(unittest.TestCase):
             with self.assertRaises(Refusal):
                 command(spec, self.target, 'job', False, [], 'digest')
 
+    @unittest.skipUnless(sys.platform == 'linux', 'bubblewrap deployment')
+    def test_photo_mounts_use_bounded_profile_limits_and_canonical_image_paths(self):
+        spec = dict(mode='L1_BWRAP', python='/usr/bin/python3')
+        (self.target / 'app').mkdir()
+
+        def args(kind, **limits):
+            (self.target / 'app/backend-profile.json').write_text(json.dumps(dict(limits=limits)))
+            cfg = spec | dict(deployment=dict(kind=kind, root=str(self.root)))
+            return command(cfg, self.target, 'job', False, [], 'digest')
+
+        for limit in (335544320, 384000000):
+            argv = args('wheels', privateTmpBytes=limit)
+            self.assertEqual(argv[argv.index('--size') + 1], str(limit))
+            self.assertEqual(argv[argv.index('/wheels') - 2], '--ro-bind')
+        for limit in (None, True, -1, 384000001):
+            with self.assertRaisesRegex(Refusal, 'CONFIG'):
+                args('wheels', privateTmpBytes=limit)
+        (self.root / 'code').mkdir()
+        (self.root / 'etc/alternatives').mkdir(parents=True)
+        (self.root / 'etc/fonts').mkdir()
+        system = self.root / 'usr'
+        system.symlink_to('/usr')
+        limits = dict(tmpBytes=50331648, scratchBytes=16777216)
+        with self.assertRaisesRegex(Refusal, 'CONFIG'):
+            args('code', **limits)
+        system.unlink()
+        system.mkdir()
+        argv = args('code', **limits)
+        for dest in ('/usr', '/code', '/etc/alternatives', '/etc/fonts'):
+            index = argv.index(dest)
+            self.assertEqual(argv[index - 2:index], ['--ro-bind', str(self.root / dest[1:])])
+        self.assertEqual([argv[i + 1] for i, v in enumerate(argv) if v == '--size'], ['50331648', '16777216'])
+        for key in limits:
+            with self.assertRaisesRegex(Refusal, 'CONFIG'):
+                args('code', **(limits | {key: limits[key] + 1}))
+
     def test_cpu_venvs_are_scoped_to_deployments(self):
         spec = dict(mode='L1_OCI', image='gis-oci-cpu', python='/usr/bin/python3')
         for name, kind in [('time-cube', 'deps'), ('stat-pattern', 'deps'), ('stat-regression', 'runtime')]:

@@ -232,7 +232,13 @@ def run(col):
             shutil.rmtree(item)
         else:
             item.unlink()
-    return inspect_models(original, col.Reconstruction(sparse))
+    result = inspect_models(original, col.Reconstruction(sparse))
+    # The sandbox accepts flat worker outputs. The Host owns the published directories.
+    for folder in (OUTPUT / 'images', sparse):
+        for item in folder.iterdir():
+            item.rename(OUTPUT / (folder.name + '-' + item.name))
+        folder.rmdir()
+    return result
 
 
 if __name__ == '__main__':

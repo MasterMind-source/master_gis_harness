@@ -255,13 +255,13 @@ class Runner {
       const contents = { images: names, sparse: sparseFiles }
       const products: Record<string, Buffer> = {}
       let remaining = limits.maxOutputBytes
-      if ((await readdir(directory)).sort().join() !== 'images,sparse') return fail('OUTPUT_QC_FAILED')
+      const expected = Object.entries(contents).flatMap(([folder, files]) => files.map(file => folder + '-' + file))
+      const actual = await readdir(directory)
+      if (actual.length !== expected.length || !expected.every(file => actual.includes(file))) return fail('OUTPUT_QC_FAILED')
       for (const [folder, files] of Object.entries(contents)) {
-        const path = join(directory, folder)
-        if (!(await stat(path))?.isDirectory() || (await readdir(path)).sort().join() !== files.join()) return fail('OUTPUT_QC_FAILED')
         for (const file of files) {
           const ref = folder + '/' + file
-          const item = join(directory, ref)
+          const item = join(directory, folder + '-' + file)
           const info = await stat(item)
           if (!info?.isFile() || info.nlink !== 1n || info.size <= 0n || info.size > remaining) return fail('OUTPUT_QC_FAILED')
           const bytes = await readFile(item, { signal })

@@ -1,0 +1,170 @@
+{
+  "photo-quality": {
+    "path": "assets/shingle-roof",
+    "sha256s": {
+      "cameras.txt": "7820790d048a8511ff18502bfe8818fe1b268620af31e941c61a9b11033bbc90",
+      "images.txt": "b446f9d8bd0553e266bd26089c20b39f0010f8d42bf60c1e460e173f78c1bcee",
+      "images.csv": "4b4730118328b4fca5efa34522c0354b7570f722dddd5534589d1b52151713e5"
+    }
+  },
+  "photo-solver": {
+    "id": "brighton-pair",
+    "source": "https://github.com/pierotofy/drone_dataset_brighton_beach/tree/9506a9bf09c9678b7d0b80b014af5b606c8a7255",
+    "license": "BSD-2-Clause",
+    "images": [
+      {
+        "path": "assets/brighton/DJI_0026.JPG",
+        "sha256": "d9cd9bf1bce4e0931f714f26769703e4fa45e21ddbfe59aaa55fdbbcce62e118"
+      },
+      {
+        "path": "assets/brighton/DJI_0027.JPG",
+        "sha256": "3157958dd4f2562c8681867dfd6ee5bf70b6e9595b3e3b4b76bbda28342569ed"
+      }
+    ]
+  },
+  "photo-reconstruction": {
+    "id": "brighton-mvs",
+    "source": "https://github.com/pierotofy/drone_dataset_brighton_beach/tree/9506a9bf09c9678b7d0b80b014af5b606c8a7255",
+    "license": "BSD-2-Clause (photographs); derived sparse model in this archive",
+    "modelSource": "Independent CPU COLMAP 4.2.1 SIFT, exhaustive matching and incremental mapping of these five consecutive frames; Brighton model generation evidence",
+    "images": [
+      {
+        "path": "assets/brighton/DJI_0018.JPG",
+        "sha256": "2ce07a031764b0c67da1226327c804c6100ef243ca88d01804a5fc2080394b17"
+      },
+      {
+        "path": "assets/brighton/DJI_0019.JPG",
+        "sha256": "037fa63260e54ed21f048359b454f32ef62cb08c864feecca0cb70d2a06e6902"
+      },
+      {
+        "path": "assets/brighton/DJI_0020.JPG",
+        "sha256": "0a6c59d68ea966f23cda127404d9f388cd2af4377f442cad302d84f0edf5ad0c"
+      },
+      {
+        "path": "assets/brighton/DJI_0021.JPG",
+        "sha256": "a31ef5dd2634c1c2a9a5b21632c01ddc0b6b2e74b8a2530dbcd5e5a930215500"
+      },
+      {
+        "path": "assets/brighton/DJI_0022.JPG",
+        "sha256": "e6e57187a33951a27f51e3a86cc66c6ce43d555f0d51ba3c715fc7b707ce1477"
+      }
+    ],
+    "model": {
+      "cameras": {
+        "path": "assets/brighton/model/cameras.txt",
+        "sha256": "f1b61dd03555606b8e1bf5bc6d1ecafc9229129e95d4eef58ade8eadfef99aad"
+      },
+      "images": {
+        "path": "assets/brighton/model/images.txt",
+        "sha256": "1863023cbae21d8fe480cf846548df0c19dd16b9718a3070c02df0ad80974eb0"
+      },
+      "points3D": {
+        "path": "assets/brighton/model/points3D.txt",
+        "sha256": "768dec558d4c9c6679047382c9812893e4bbc62321748315b870f9bd1e860e4e"
+      }
+    }
+  },
+  "photo-ortho": {
+    "id": "boulder-naip",
+    "source": "https://imagery.nationalmap.gov/arcgis/rest/services/USGSNAIPPlus/ImageServer",
+    "license": "Public domain",
+    "grid": {
+      "epsg": 26913,
+      "origin": [
+        475512,
+        4429928
+      ],
+      "pixelSize": 1,
+      "width": 528,
+      "height": 336
+    },
+    "images": [
+      {
+        "path": "assets/boulder-west.tif",
+        "sha256": "73584c531906a8f96e3049dcb5fa7d4795f4b2e0bf596b3c2024b097ba10e2e4"
+      },
+      {
+        "path": "assets/boulder-east.tif",
+        "sha256": "d92e01adc47894c00777607da46cc85cf4b62e41bb163c47736aef526035accb"
+      }
+    ]
+  },
+  "ext-colmap": {
+    "id": "brighton-cpu",
+    "source": "https://github.com/pierotofy/drone_dataset_brighton_beach/tree/9506a9bf09c9678b7d0b80b014af5b606c8a7255",
+    "license": "BSD-2-Clause",
+    "camera": {
+      "width": 4000,
+      "height": 2250,
+      "fx": 2600,
+      "fy": 2600,
+      "cx": 2000,
+      "cy": 1125
+    },
+    "images": [
+      {
+        "path": "assets/brighton/DJI_0021.JPG",
+        "sha256": "a31ef5dd2634c1c2a9a5b21632c01ddc0b6b2e74b8a2530dbcd5e5a930215500"
+      },
+      {
+        "path": "assets/brighton/DJI_0023.JPG",
+        "sha256": "246fed68dec31b17dc6d885cee10a2c08f2f1c68901a8efa132c60bdb770e5ff"
+      },
+      {
+        "path": "assets/brighton/DJI_0025.JPG",
+        "sha256": "cdc3fcb56ab4f39cb00030f4c46cf4cc31ef683c009a599066de11d395c5add7"
+      }
+    ]
+  },
+  "ext-opendronemap": {
+    "id": "brighton",
+    "source": "https://github.com/pierotofy/drone_dataset_brighton_beach/tree/9506a9bf09c9678b7d0b80b014af5b606c8a7255",
+    "license": "BSD-2-Clause; Piero Toffanin (2017)",
+    "images": [
+      {
+        "path": "assets/brighton/DJI_0018.JPG",
+        "sha256": "2ce07a031764b0c67da1226327c804c6100ef243ca88d01804a5fc2080394b17"
+      },
+      {
+        "path": "assets/brighton/DJI_0019.JPG",
+        "sha256": "037fa63260e54ed21f048359b454f32ef62cb08c864feecca0cb70d2a06e6902"
+      },
+      {
+        "path": "assets/brighton/DJI_0020.JPG",
+        "sha256": "0a6c59d68ea966f23cda127404d9f388cd2af4377f442cad302d84f0edf5ad0c"
+      },
+      {
+        "path": "assets/brighton/DJI_0021.JPG",
+        "sha256": "a31ef5dd2634c1c2a9a5b21632c01ddc0b6b2e74b8a2530dbcd5e5a930215500"
+      },
+      {
+        "path": "assets/brighton/DJI_0022.JPG",
+        "sha256": "e6e57187a33951a27f51e3a86cc66c6ce43d555f0d51ba3c715fc7b707ce1477"
+      },
+      {
+        "path": "assets/brighton/DJI_0023.JPG",
+        "sha256": "246fed68dec31b17dc6d885cee10a2c08f2f1c68901a8efa132c60bdb770e5ff"
+      },
+      {
+        "path": "assets/brighton/DJI_0024.JPG",
+        "sha256": "529db58c2f7b868c4b49fc0b94a9692be0786dbc8ecdab56497327efa08902e6"
+      },
+      {
+        "path": "assets/brighton/DJI_0025.JPG",
+        "sha256": "cdc3fcb56ab4f39cb00030f4c46cf4cc31ef683c009a599066de11d395c5add7"
+      },
+      {
+        "path": "assets/brighton/DJI_0026.JPG",
+        "sha256": "d9cd9bf1bce4e0931f714f26769703e4fa45e21ddbfe59aaa55fdbbcce62e118"
+      },
+      {
+        "path": "assets/brighton/DJI_0027.JPG",
+        "sha256": "3157958dd4f2562c8681867dfd6ee5bf70b6e9595b3e3b4b76bbda28342569ed"
+      },
+      {
+        "path": "assets/brighton/DJI_0028.JPG",
+        "sha256": "7cf58d0a06c56092aa5d6e108e385ad942225c75b462406cdf50d66f829572d3"
+      }
+    ]
+  }
+}

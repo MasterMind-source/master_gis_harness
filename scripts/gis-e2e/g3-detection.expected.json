@@ -1,0 +1,90 @@
+{
+  "receipt": {
+    "schema_id": "gis-harness/landsat-template-result@1.0",
+    "status": "SUCCEEDED",
+    "recipe_id": "landsat_sr_b4_template_sad_v1",
+    "call_id": "call_00_HPBRFZCVbe9puF5nnDLh4805",
+    "session_id": "121af191-000d-409f-bf66-66f59ef0e4d8",
+    "targetLabel": "oakland-b4-pattern",
+    "sensor": "LANDSAT_8_OLI",
+    "product": "LC08_L2SP_044034_20240703_20240711_02_T1",
+    "acquired": "2024-07-03T18:45:23Z",
+    "band": "SR_B4",
+    "sceneGrid": {
+      "dimensions": [
+        256,
+        256
+      ],
+      "geotransform": [
+        566535,
+        30,
+        0,
+        4192215,
+        0,
+        -30
+      ],
+      "crsWkt": "PROJCRS[\"WGS 84 / UTM zone 10N\",BASEGEOGCRS[\"WGS 84\",DATUM[\"World Geodetic System 1984\",ELLIPSOID[\"WGS 84\",6378137,298.257223563,LENGTHUNIT[\"metre\",1]]],PRIMEM[\"Greenwich\",0,ANGLEUNIT[\"degree\",0.0174532925199433]],ID[\"EPSG\",4326]],CONVERSION[\"UTM zone 10N\",METHOD[\"Transverse Mercator\",ID[\"EPSG\",9807]],PARAMETER[\"Latitude of natural origin\",0,ANGLEUNIT[\"degree\",0.0174532925199433],ID[\"EPSG\",8801]],PARAMETER[\"Longitude of natural origin\",-123,ANGLEUNIT[\"degree\",0.0174532925199433],ID[\"EPSG\",8802]],PARAMETER[\"Scale factor at natural origin\",0.9996,SCALEUNIT[\"unity\",1],ID[\"EPSG\",8805]],PARAMETER[\"False easting\",500000,LENGTHUNIT[\"metre\",1],ID[\"EPSG\",8806]],PARAMETER[\"False northing\",0,LENGTHUNIT[\"metre\",1],ID[\"EPSG\",8807]]],CS[Cartesian,2],AXIS[\"(E)\",east,ORDER[1],LENGTHUNIT[\"metre\",1]],AXIS[\"(N)\",north,ORDER[2],LENGTHUNIT[\"metre\",1]],USAGE[SCOPE[\"Navigation and medium accuracy spatial referencing.\"],AREA[\"Between 126°W and 120°W, northern hemisphere between equator and 84°N, onshore and offshore. Canada - British Columbia (BC); Northwest Territories (NWT); Nunavut; Yukon. United States (USA) - Alaska (AK).\"],BBOX[0,-126,84,-120]],ID[\"EPSG\",32610]]",
+      "pixelRegistration": "Point"
+    },
+    "templateDimensions": [
+      5,
+      4
+    ],
+    "boxConvention": "ZERO_BASED_XY_PIXEL_EDGES_MAX_EXCLUSIVE",
+    "coordinateAxisOrder": "easting,northing",
+    "coordinateUnit": "metre",
+    "score": "SUM_ABSOLUTE_DN_DIFFERENCE",
+    "templatePixels": 20,
+    "maxMeanDifferenceDn": 100,
+    "overlapPercent": 30,
+    "totalWindows": 63756,
+    "eligibleWindows": 63756,
+    "skippedWindows": 0,
+    "candidateCount": 2,
+    "suppressedCount": 0,
+    "detectionCount": 2,
+    "returned": 2,
+    "truncated": false,
+    "detectionsTable": "runs/detection/detections.csv",
+    "receiptRef": "runs/detection/receipt.json",
+    "scienceStatus": "UNVERIFIED",
+    "workbench": {
+      "tool": "raster.detect_template",
+      "plugin": "gis-rs-detection",
+      "sessionId": "121af191-000d-409f-bf66-66f59ef0e4d8",
+      "callId": "call_00_HPBRFZCVbe9puF5nnDLh4805"
+    },
+    "receiptVersion": "gis.receipt.v2",
+    "verifiedFacts": [
+      {
+        "name": "eligibleWindows",
+        "value": 63756,
+        "unit": "windows",
+        "definition": "Valid fixed-scale windows",
+        "formulaVersion": "1",
+        "sourceField": "eligibleWindows",
+        "readbackHash": "3a3a3dabfbbf90bc66a7b71ca78e58a89f67738fecf43fae9a8d8f9889dfc8ea"
+      },
+      {
+        "name": "candidates",
+        "value": 2,
+        "unit": "windows",
+        "definition": "Windows meeting the DN threshold",
+        "formulaVersion": "1",
+        "sourceField": "candidateCount",
+        "readbackHash": "3a3a3dabfbbf90bc66a7b71ca78e58a89f67738fecf43fae9a8d8f9889dfc8ea"
+      },
+      {
+        "name": "templateMatches",
+        "value": 2,
+        "unit": "boxes",
+        "definition": "Retained template matches",
+        "formulaVersion": "1",
+        "sourceField": "detectionCount",
+        "readbackHash": "3a3a3dabfbbf90bc66a7b71ca78e58a89f67738fecf43fae9a8d8f9889dfc8ea"
+      }
+    ],
+    "deliveryCard": "eligibleWindows=63756 windows (Valid fixed-scale windows)\ncandidates=2 windows (Windows meeting the DN threshold)\ntemplateMatches=2 boxes (Retained template matches)"
+  },
+  "finalText": "[{\"eligibleWindows\":63756,\"candidates\":2,\"templateMatches\":2}]"
+}

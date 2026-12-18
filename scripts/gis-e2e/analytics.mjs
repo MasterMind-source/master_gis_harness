@@ -1,6 +1,10 @@
 /** Trusted deployment for independent analytical sessions and their pinned inputs. */
+import { readPhoto } from './photography.mjs'
+import { readEngine } from './engines.mjs'
+import {readRemoteSensing} from './remote-sensing.mjs'
 import {readGeospatial} from './geospatial.mjs'
 import assert from 'node:assert/strict'
+import {createReadStream} from 'node:fs'
 import {createHash} from 'node:crypto'
 import {copyFile, mkdir, readFile, realpath, writeFile} from 'node:fs/promises'
 import {join, resolve} from 'node:path'
@@ -75,11 +79,16 @@ export async function readAnalytical(root, record, receipt, text, reopen, group)
     assert(!path.split('/').includes('..'))
     const full = join(root,path)
     assert.equal(await realpath(full),full)
-    const bytes = await readFile(full)
-    const actual = createHash('sha256').update(bytes).digest('hex')
+    const hash = createHash('sha256')
+    let length = 0
+    for await (const chunk of createReadStream(full)) {
+      hash.update(chunk)
+      length += chunk.length
+    }
+    const actual = hash.digest('hex')
     if (sha256 !== undefined) assert.equal(actual,sha256)
-    if (sizeBytes !== undefined) assert.equal(bytes.length,sizeBytes)
-    const output = {path,sha256:actual,sizeBytes:bytes.length}
+    if (sizeBytes !== undefined) assert.equal(length,sizeBytes)
+    const output = {path,sha256:actual,sizeBytes:length}
     const result = {output,readback:await reopen(output)}
     members.push(result)
     return result.readback
@@ -90,7 +99,10 @@ export async function readAnalytical(root, record, receipt, text, reopen, group)
   }
   const main = async (dir,manifest,hash)=>file(dir+'/'+manifest,hash)
   let primary
-  if (group === 'G5') primary = await readGeospatial(record,receipt,file)
+  if (group === 'G3' || group === 'G4') primary = await readRemoteSensing(record,receipt,file)
+  else if (group === 'G5') primary = await readGeospatial(record,receipt,file)
+  else if (group === 'G6') primary = await readEngine(record,receipt,file)
+  else if (group === 'G7') primary = await readPhoto(root,record,receipt,text,file)
   else switch (name) {
     case 'spatial.weights.inspect':
     case 'temporal.query_features': {

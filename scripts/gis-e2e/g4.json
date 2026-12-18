@@ -1,0 +1,383 @@
+[
+  {
+    "id": "agriculture",
+    "group": "G4",
+    "isolated": true,
+    "prompt": "根据 NASS 周报检查爱荷华州玉米播种和出苗进度。",
+    "tools": [
+      {
+        "name": "agriculture.nass.corn_calendar",
+        "args": {
+          "input": "assets/site.json",
+          "state": "IA",
+          "thresholdPercent": 50,
+          "output": "runs/site-live"
+        },
+        "facts": {
+          "reportCount": 5,
+          "missingReportWeeks": 0
+        },
+        "read": {
+          "rows.length": 5
+        }
+      }
+    ]
+  },
+  {
+    "id": "atmosphere",
+    "group": "G4",
+    "isolated": true,
+    "prompt": "汇总 GSFC 站 AERONET 日气溶胶光学厚度。",
+    "tools": [
+      {
+        "name": "atmosphere.aeronet.daily_aod500",
+        "args": {
+          "input": "assets/GSFC_20240712_20240716_lev20_all.csv",
+          "day": "2024-07-14",
+          "output": "runs/gsfc-live"
+        },
+        "facts": {
+          "validCount": 85,
+          "missingCount": 0
+        },
+        "read": {
+          "observations.length": 85
+        }
+      }
+    ]
+  },
+  {
+    "id": "coastal-ocean",
+    "group": "G4",
+    "isolated": true,
+    "prompt": "比较旧金山验潮站两次过境时刻的潮位。",
+    "tools": [
+      {
+        "name": "coastal_ocean.tide.compare",
+        "args": {
+          "input": "assets/site.json",
+          "firstUtc": "2023-10-21T18:46:14.299173Z",
+          "secondUtc": "2023-10-29T18:46:15.711591Z",
+          "maxDeltaMm": 700,
+          "output": "runs/site-live"
+        },
+        "facts": {
+          "sourceObservations": 7440,
+          "maxDeltaMm": 700
+        },
+        "read": {
+          "observations": 7440,
+          "first.levelM": "1.346651"
+        }
+      }
+    ]
+  },
+  {
+    "id": "cryosphere",
+    "group": "G4",
+    "isolated": true,
+    "prompt": "检查 IMS 指定格点连续无雪日与退雪时间。",
+    "tools": [
+      {
+        "name": "cryosphere.ims.snow_retreat",
+        "args": {
+          "input": "assets/site.json",
+          "row": 4336,
+          "column": 2426,
+          "minClearDays": 3,
+          "output": "runs/site-live"
+        },
+        "facts": {
+          "snowFreeLandCount": 4,
+          "snowCoveredLandCount": 3
+        },
+        "read": {
+          "observations.length": 7
+        }
+      }
+    ]
+  },
+  {
+    "id": "ecosystem",
+    "group": "G4",
+    "isolated": true,
+    "prompt": "检查 FLUXNET 日净生态系统交换量及质量筛选。",
+    "tools": [
+      {
+        "name": "ecosystem.fluxnet.daily_nee",
+        "args": {
+          "input": "assets/site.json",
+          "startDate": "2002-06-15",
+          "endDate": "2002-06-21",
+          "minQualityPercent": 60,
+          "output": "runs/site-live"
+        },
+        "facts": {
+          "includedCount": 4,
+          "lowQcCount": 3
+        },
+        "read": {
+          "rows.length": 7
+        }
+      }
+    ]
+  },
+  {
+    "id": "flood",
+    "group": "G4",
+    "isolated": true,
+    "prompt": "核对 CEMS 洪水范围要素并标记几何问题。",
+    "tools": [
+      {
+        "name": "flood.cems.delineation_area",
+        "args": {
+          "input": "assets/EMSR773_AOI01_DEL_PRODUCT_observedEventA_v1.json",
+          "output": "runs/valencia-live"
+        },
+        "facts": {
+          "featureCount": 1488,
+          "invalidGeometryCount": 14
+        },
+        "read": {
+          "features.length": 1488
+        }
+      }
+    ]
+  },
+  {
+    "id": "forestry",
+    "group": "G4",
+    "isolated": true,
+    "prompt": "统计 NEON 冠层高度窗口中达到阈值的像元。",
+    "tools": [
+      {
+        "name": "forestry.neon.canopy_structure",
+        "args": {
+          "input": "assets/site.json",
+          "column": 128,
+          "row": 192,
+          "width": 512,
+          "height": 512,
+          "thresholdCm": 1000,
+          "output": "runs/site-live"
+        },
+        "facts": {
+          "atOrAbovePixels": 223666,
+          "belowPixels": 38478
+        },
+        "read": {
+          "cells": 262144,
+          "lastSum": 223666
+        }
+      }
+    ]
+  },
+  {
+    "id": "geohazard",
+    "group": "G4",
+    "isolated": true,
+    "prompt": "筛选 NASA 滑坡目录中的区域年度事件。",
+    "tools": [
+      {
+        "name": "geohazard.landslide.inventory",
+        "args": {
+          "input": "assets/Global_Landslide_Catalog_Export_rows.csv",
+          "west": 80,
+          "south": 26,
+          "east": 89,
+          "north": 31,
+          "startDate": "2015-01-01",
+          "endDate": "2015-12-31",
+          "output": "runs/inventory-live"
+        },
+        "facts": {
+          "sourceRecords": 11033,
+          "matchedRecords": 77
+        },
+        "read": {
+          "features": 77
+        }
+      }
+    ]
+  },
+  {
+    "id": "geology",
+    "group": "G4",
+    "isolated": true,
+    "prompt": "测量 USGS 高岭石光谱的 Al-OH 吸收峰。",
+    "tools": [
+      {
+        "name": "geology.swir.aloh_depth",
+        "args": {
+          "input": "assets/s07_AV14_Kaolinite_CM3_BECKa_AREF.txt",
+          "output": "runs/kaolinite-live"
+        },
+        "facts": {
+          "validCenterChannels": 4,
+          "peakBand": 194
+        },
+        "read": {
+          "record": 1768
+        }
+      }
+    ]
+  },
+  {
+    "id": "inland-water",
+    "group": "G4",
+    "isolated": true,
+    "prompt": "对内陆水体光谱表执行双波段叶绿素估算。",
+    "tools": [
+      {
+        "name": "inland_water.chlorophyll.two_band",
+        "args": {
+          "input": "assets/site.json",
+          "output": "runs/site-live"
+        },
+        "facts": {
+          "sampleCount": 197,
+          "estimatedCount": 113
+        },
+        "read": {
+          "rows.length": 197
+        }
+      }
+    ]
+  },
+  {
+    "id": "landcover",
+    "group": "G4",
+    "isolated": true,
+    "prompt": "统一 WorldCover 样区的土地覆盖分类。",
+    "tools": [
+      {
+        "name": "landcover.worldcover.harmonize",
+        "args": {
+          "input": "assets/site.json",
+          "column": 33700,
+          "row": 3100,
+          "width": 1024,
+          "height": 1024,
+          "output": "runs/site-live"
+        },
+        "facts": {
+          "classifiedPixels": 1048576,
+          "mergedPixels": 223067
+        },
+        "read": {
+          "cells": 1048576
+        }
+      }
+    ]
+  },
+  {
+    "id": "soil",
+    "group": "G4",
+    "isolated": true,
+    "prompt": "按厚度合成 SoilGrids 表层有机碳均值。",
+    "tools": [
+      {
+        "name": "soil.soilgrids.soc_depth_mean",
+        "args": {
+          "input": "assets/site.json",
+          "column": 0,
+          "row": 0,
+          "width": 449,
+          "height": 394,
+          "output": "runs/site-live"
+        },
+        "facts": {
+          "completePixels": 67067,
+          "noDataPixels": 109839
+        },
+        "read": {
+          "cells": 67067,
+          "epsg": null,
+          "projection": "Interrupted_Goode_Homolosine",
+          "transform": [
+            662750,
+            250,
+            0,
+            5661750,
+            0,
+            -250
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "id": "urban",
+    "group": "G4",
+    "isolated": true,
+    "prompt": "汇总巴黎 GHSL 窗口内建成地表面积。",
+    "tools": [
+      {
+        "name": "urban.ghsl.built_surface",
+        "args": {
+          "input": "assets/GHS_BUILT_S_E2020_GLOBE_R2023A_54009_1000_V1_0_R4_C19.tif",
+          "row": 215,
+          "column": 192,
+          "width": 64,
+          "height": 64,
+          "output": "runs/paris-live"
+        },
+        "facts": {
+          "validCells": 4096,
+          "builtAreaM2": 509900856
+        },
+        "read": {
+          "cells.length": 4096
+        }
+      }
+    ]
+  },
+  {
+    "id": "vegetation",
+    "group": "G4",
+    "isolated": true,
+    "prompt": "按指定 NDVI 阈值生成植被代理掩膜。",
+    "tools": [
+      {
+        "name": "raster.forest_mask",
+        "args": {
+          "input": "assets/east-bay.json",
+          "threshold": 0.5,
+          "threshold_basis": "Demonstration cutoff 0.5 for the fixed Oakland hills window",
+          "output": "runs/east-bay-live"
+        },
+        "facts": {
+          "matched": 41956,
+          "unassessedPixels": 2
+        },
+        "read": {
+          "cells": 65534,
+          "lastSum": 41956
+        }
+      }
+    ]
+  },
+  {
+    "id": "wildfire",
+    "group": "G4",
+    "isolated": true,
+    "prompt": "统计 MTBS 教学档案 Vista 火场的烈度分级。",
+    "tools": [
+      {
+        "name": "wildfire.mtbs.severity_area",
+        "args": {
+          "input": "assets/Habitat_Management_2024.zip",
+          "fire": "Vista",
+          "output": "runs/severity-live"
+        },
+        "facts": {
+          "featureCount": 16292,
+          "year": 2001
+        },
+        "read": {
+          "featureCount": 16292
+        }
+      }
+    ]
+  }
+]

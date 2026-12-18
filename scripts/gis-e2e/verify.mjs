@@ -19,7 +19,7 @@ export const tableSchema = z.array(z.strictObject({
   id: z.string().regex(/^[a-zA-Z0-9_-]+$/), group: z.string().regex(/^G[1-8]$/), prompt: z.string().min(1),
   isolated: z.literal(true).optional(),
   tools: z.array(entry).min(1).max(5).refine(tools => unique(tools.map(tool => tool.name))),
-}).refine(row=>row.isolated ? ['G2','G5'].includes(row.group) && row.tools.length===1 && row.tools[0].receipt==='v2' : row.group!=='G5' && row.tools.length>=3)).min(1).refine(rows => unique(rows.map(row => row.id)))
+}).refine(row=>row.isolated ? ['G2','G3','G4','G5','G6','G7'].includes(row.group) && row.tools.length===1 && row.tools[0].receipt==='v2' : !['G4','G5','G6'].includes(row.group) && row.tools.length>=3 && !row.tools.some(tool=>/^(photo|ext\.(colmap|opendronemap))\./.test(tool.name)))).min(1).refine(rows => unique(rows.map(row => row.id)))
 export const usageSchema = z.strictObject({
   inputTokens: z.int().nonnegative(), outputTokens: z.int().positive(),
   cacheReadTokens: z.int().nonnegative(), cacheWriteTokens: z.int().nonnegative(),
@@ -98,7 +98,7 @@ export async function verifyRow(row, {ctx, root, state, sessionId, events, reque
       const raw = JSON.parse(parts[0].text)
       const identity = {tool:spec.name,plugin:record.plugin,sessionId,callId}
       if (raw.workbench) check(isDeepStrictEqual(raw.workbench,identity) && matchesReceiptV2(raw),stage)
-      const receipt = raw.workbench && (!gisCapability(spec.name).receiptVersion || (row.isolated && ['spatial.regression.fit','survey.adjust_network'].includes(spec.name) && !args.composite))
+      const receipt = raw.workbench && (!gisCapability(spec.name).receiptVersion || (row.isolated && ['spatial.regression.fit','survey.adjust_network','raster.change_detect'].includes(spec.name) && !args.composite))
         ? raw : reader(events, callId, sessionId, code => { throw new Error(code) })
       record.receiptVersion = receipt.receiptVersion
       if (spec.name === 'workspace.reference') seen.ref = raw.ref
@@ -118,7 +118,7 @@ export async function verifyRow(row, {ctx, root, state, sessionId, events, reque
       if (row.isolated && !args.composite) {
         check(!!raw.workbench,stage)
         Object.assign(record,await readAnalytical(root,record,raw,parts[0].text,output=>reopen(root,output,signal),row.group))
-        if (row.group==='G5') {
+        if (['G3','G4','G5','G6','G7'].includes(row.group)) {
           check(isDeepStrictEqual(record.facts,spec.facts),'FACTS')
           for (const [key,value] of Object.entries(spec.read)) {
             check(isDeepStrictEqual(key.split('.').reduce((obj,k)=>obj?.[k],record.readback),value),stage)

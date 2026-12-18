@@ -1,0 +1,66 @@
+{
+  "schema_id": "gis-harness/colmap-pose-quality@1.0",
+  "dataset": "Drone Building Scans",
+  "scene": "shingle-roof",
+  "revision": "19b3ce9cccf3e8fd414ff705f75d0f2105846fc1",
+  "expectedImages": 395,
+  "registeredImages": 384,
+  "missingImages": 11,
+  "registrationFraction": {
+    "numerator": 384,
+    "denominator": 395
+  },
+  "cameraModels": [
+    "PINHOLE"
+  ],
+  "referencedCameras": 384,
+  "status": "PARTIAL_REGISTRATION",
+  "maximumQuaternionNormError": 7.194985718328439e-10,
+  "cameraCenterBounds": {
+    "min": [
+      -25.689166461733304,
+      -16.77262150331099,
+      2.4042157239520674
+    ],
+    "max": [
+      23.060119707739826,
+      14.40257452307806,
+      16.32596099157104
+    ]
+  },
+  "scale": "UNSCALED",
+  "externalAccuracy": "NOT_EVALUATED",
+  "reprojection": "NO_OBSERVATIONS",
+  "imageBytes": "NOT_CHECKED",
+  "summaryRef": "runs/quality/summary.json",
+  "posesRef": "runs/quality/camera-centers.json",
+  "receiptRef": "runs/quality/receipt.json",
+  "workbench": {
+    "tool": "photo.quality.pose_audit",
+    "plugin": "gis-photo-quality",
+    "sessionId": "f32efc71-faa0-4a94-838e-b3bf518d04d6",
+    "callId": "call_00_Oz1kmWUhuKkbltzcqz8r2160"
+  },
+  "receiptVersion": "gis.receipt.v2",
+  "verifiedFacts": [
+    {
+      "name": "registeredImages",
+      "value": 384,
+      "unit": "images",
+      "definition": "Registered images",
+      "formulaVersion": "1",
+      "sourceField": "registeredImages",
+      "readbackHash": "f0ef5ee37ec024926ac0ca48b2c7bab970ff1eb180aa752877dcf309349431fd"
+    },
+    {
+      "name": "missingImages",
+      "value": 11,
+      "unit": "images",
+      "definition": "Missing registrations",
+      "formulaVersion": "1",
+      "sourceField": "missingImages",
+      "readbackHash": "f0ef5ee37ec024926ac0ca48b2c7bab970ff1eb180aa752877dcf309349431fd"
+    }
+  ],
+  "deliveryCard": "registeredImages=384 images (Registered images)\nmissingImages=11 images (Missing registrations)"
+}

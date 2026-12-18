@@ -1,0 +1,55 @@
+{
+  "success": true,
+  "tool": "gis_ext_grass_gis.run",
+  "moduleId": "r.neighbors",
+  "recipe": "focal_median_3x3_v1",
+  "sessionId": "cf3bf9c5-12e9-4666-9e8d-33a494553eab",
+  "callId": "call_00_3kfPZLROs50242EAmSCl4771",
+  "region": {
+    "crs": "EPSG:26918",
+    "west": 168000,
+    "south": 3963200,
+    "east": 168960,
+    "north": 3964160,
+    "rows": 96,
+    "cols": 96
+  },
+  "validCells": 9216,
+  "sourceValidCells": 9216,
+  "valueUnit": "UNKNOWN",
+  "noData": -1e+30,
+  "qc": "PASS",
+  "scientificValidation": "UNVERIFIED",
+  "output": "runs/grass/filtered.tif",
+  "outputSha256": "03110a957de425c92b84ab58024142a2b930099bbda5bc59dc187fc750b89726",
+  "receipt": "runs/grass/receipt.json",
+  "receiptSha256": "643bef866234600404a33791180821add34979a93fd52729f5b3a6b8d6b20070",
+  "workbench": {
+    "tool": "gis_ext_grass_gis.run",
+    "plugin": "gis-ext-grass-gis",
+    "sessionId": "cf3bf9c5-12e9-4666-9e8d-33a494553eab",
+    "callId": "call_00_3kfPZLROs50242EAmSCl4771"
+  },
+  "receiptVersion": "gis.receipt.v2",
+  "verifiedFacts": [
+    {
+      "name": "sourceValidCells",
+      "value": 9216,
+      "unit": "cells",
+      "definition": "Valid input cells",
+      "formulaVersion": "1",
+      "sourceField": "sourceValidCells",
+      "readbackHash": "6bec4f61592494c5e8356e7fd4002ccb445b9983eb3e865da8bd6a1c5f0f9cd3"
+    },
+    {
+      "name": "validCells",
+      "value": 9216,
+      "unit": "cells",
+      "definition": "Valid filtered cells",
+      "formulaVersion": "1",
+      "sourceField": "validCells",
+      "readbackHash": "6bec4f61592494c5e8356e7fd4002ccb445b9983eb3e865da8bd6a1c5f0f9cd3"
+    }
+  ],
+  "deliveryCard": "sourceValidCells=9216 cells (Valid input cells)\nvalidCells=9216 cells (Valid filtered cells)"
+}

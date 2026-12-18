@@ -1,0 +1,340 @@
+{
+  "geometric": {
+    "directory": "gis-rs-geometric-SGXFWHWj",
+    "config": {
+      "assets": [
+        {
+          "path": "assets/greenland-red.tif",
+          "sha256": "6ee375202a814e9723a48e73b567573b92411d60f93a40abae9e13a9f86853fc",
+          "band": 1,
+          "source": "https://landsateuwest.blob.core.windows.net/landsat-c2/level-2/standard/oli-tirs/2015/005/009/LC08_L2SP_005009_20150710_20200908_02_T2/LC08_L2SP_005009_20150710_20200908_02_T2_SR_B4.TIF",
+          "license": "USGS Landsat data in the public domain",
+          "quantity": "Collection 2 Level-2 surface reflectance DN, OLI red B4",
+          "unit": "DN"
+        },
+        {
+          "path": "assets/greenland-nir.tif",
+          "sha256": "7b116e0d5a8198849d951022e48f241658ed6335dae1520e256adabe8d470625",
+          "band": 1,
+          "source": "https://landsateuwest.blob.core.windows.net/landsat-c2/level-2/standard/oli-tirs/2015/005/009/LC08_L2SP_005009_20150710_20200908_02_T2/LC08_L2SP_005009_20150710_20200908_02_T2_SR_B5.TIF",
+          "license": "USGS Landsat data in the public domain",
+          "quantity": "Collection 2 Level-2 surface reflectance DN, OLI near-infrared B5",
+          "unit": "DN"
+        }
+      ]
+    }
+  },
+  "products": {
+    "directory": "gis-rs-products-ogvgwUNy",
+    "config": {
+      "datasets": [
+        {
+          "id": "landsat-greenland",
+          "path": "assets/LC08_L2SP_005009_20150710_20200908_02_T2_MTL.json",
+          "sha256": "f386a2a38f138c5b2ed7c569c9fd151a43d25ed45ba4244cdc018305d17464ef",
+          "source": "https://raw.githubusercontent.com/stactools-packages/landsat/bde55a5a35f9cf0968a9f8f91887ffda72dd1e32/tests/data-files/assets/LC08_L2SP_005009_20150710_20200908_02_T2_MTL.json",
+          "license": "USGS Landsat public domain"
+        }
+      ]
+    }
+  },
+  "quality": {
+    "directory": "gis-rs-quality-wCIzk8ae",
+    "config": {
+      "assets": [
+        {
+          "path": "assets/greenland-red.tif",
+          "sha256": "1c6ea4d1b092d421ff4fbac74b3776f35c60c0d0839bb3dd52f3472ab188b137",
+          "source": "https://landsateuwest.blob.core.windows.net/landsat-c2/level-2/standard/oli-tirs/2015/005/009/LC08_L2SP_005009_20150710_20200908_02_T2/LC08_L2SP_005009_20150710_20200908_02_T2_SR_B4.TIF",
+          "license": "USGS Landsat data in the public domain",
+          "qaSource": null
+        },
+        {
+          "path": "assets/greenland-qa.tif",
+          "sha256": "8c9402a0dcc8d0a92da2317aa6d949b046f78c96049b270ca19174886b24a5be",
+          "source": "USGS Landsat 8 LC08_L2SP_005009_20150710_20200908_02_T2 QA_PIXEL and QA_RADSAT",
+          "license": "USGS Landsat data in the public domain",
+          "qaSource": "USGS Landsat 8 C2 B4, QA_PIXEL and QA_RADSAT declared policy v1"
+        }
+      ]
+    }
+  },
+  "radiometry": {
+    "directory": "gis-rs-radiometry-uP47kzQj",
+    "config": {
+      "datasets": [
+        {
+          "id": "greenland-red",
+          "band": 4,
+          "raster": {
+            "path": "assets/LC08_L2SP_005009_20150710_20200908_02_T2_SR_B4.TIF",
+            "sha256": "3b7f35089d21a0230e44a2e3e40b33a5d30d5e9f8d35a1f152cb1e0fd60ec8b1"
+          },
+          "metadata": {
+            "path": "assets/LC08_L2SP_005009_20150710_20200908_02_T2_MTL.json",
+            "sha256": "f386a2a38f138c5b2ed7c569c9fd151a43d25ed45ba4244cdc018305d17464ef"
+          },
+          "window": {
+            "column": 712,
+            "row": 4362,
+            "width": 128,
+            "height": 96
+          },
+          "source": "https://landsateuwest.blob.core.windows.net/landsat-c2/level-2/standard/oli-tirs/2015/005/009/LC08_L2SP_005009_20150710_20200908_02_T2/LC08_L2SP_005009_20150710_20200908_02_T2_SR_B4.TIF",
+          "license": "USGS Landsat data in the public domain"
+        }
+      ]
+    }
+  },
+  "spatial-features": {
+    "directory": "gis-rs-spatial-features-u5tewCIw",
+    "config": {
+      "inputs": [
+        {
+          "declaration": {
+            "path": "assets/east-bay.json",
+            "sha256": "e0d14cd6580818779f31471c8394373c04c3453d904c820289fe60b28f4a7efc"
+          },
+          "ndvi": {
+            "path": "assets/east-bay-ndvi.tif",
+            "sha256": "ba6618291d1f3ebd8d9303e219e4c431f3c02a4c674ea8760f14662586fc8093"
+          },
+          "quality": {
+            "path": "assets/east-bay-quality.tif",
+            "sha256": "ebaecfb379463d367b9bbee76b42933b03d25d49ed73fada9bce4de3f04bc6da"
+          }
+        }
+      ]
+    }
+  },
+  "classification": {
+    "directory": "gis-rs-classification-KdTP8ttB",
+    "config": {
+      "assets": [
+        {
+          "path": "assets/worldcover-rotterdam.tif",
+          "sha256": "359a7a3b4f7770338733478fa58d8ccc32906fe8b358c9e4bbbfd6b414fbe62f",
+          "declaration": {
+            "path": "assets/worldcover-rotterdam.json",
+            "sha256": "7ac77e9305f2756d5b48dd19b765e7f48b41fee7ee5ac9336b87d479a6c2de91"
+          }
+        }
+      ]
+    }
+  },
+  "agreement": {
+    "directory": "gis-rs-classification-agreement-g4Dxhsim",
+    "config": {
+      "agreementCases": [
+        {
+          "id": "rotterdam",
+          "reference": {
+            "path": "assets/rotterdam-2021.tif",
+            "sha256": "b8d6fa8e02a7c12de86b97fae32557ebcc0d3d2d116460521f9e381ca5501892",
+            "declaration": {
+              "path": "assets/rotterdam-2021.json",
+              "sha256": "0434b68a7ccd358ba551da46330be21fdcf3d1749bacb0b288fcdeeb76c92dd9"
+            }
+          },
+          "candidate": {
+            "path": "assets/rotterdam-2020.tif",
+            "sha256": "3de68fd6fe7bee5f7dbdea13901ccdc6dd379dbc8a71b9531d0e978b2ef61faf",
+            "declaration": {
+              "path": "assets/rotterdam-2020.json",
+              "sha256": "2ec31d8afce8fe7cc04ed748771b89e4696f789a3e6804edd5aa09bf11e07975"
+            }
+          },
+          "regions": {
+            "path": "assets/rotterdam-regions.json",
+            "sha256": "1a804db2569d7c5e0f41bd497cf06b021038efcdad67d50f3dcb86ffe99611af"
+          }
+        }
+      ],
+      "assets": []
+    }
+  },
+  "detection": {
+    "directory": "gis-rs-detection-h36tA0hE",
+    "config": {
+      "inputs": [
+        {
+          "declaration": {
+            "path": "assets/oakland.json",
+            "sha256": "546a41918054600342a43663e33f1ec653bad61a86533c71286a7cbeb5aec740"
+          },
+          "scene": {
+            "path": "assets/oakland-scene.tif",
+            "sha256": "9ff482652458982cc89c060fa0401947bd3696bb73c4e034a30c9a6db6366a09"
+          },
+          "template": {
+            "path": "assets/oakland-template.tif",
+            "sha256": "4c6675521f6ee5459df025af6e065638c07c8f6ca42f28e5e0f04fb0e5cfbe91"
+          }
+        }
+      ]
+    }
+  },
+  "segmentation": {
+    "directory": "gis-rs-segmentation-gSIv7z2c",
+    "config": {
+      "inputs": [
+        {
+          "declaration": {
+            "path": "assets/east-bay.json",
+            "sha256": "ec6b89d2a782116e5b6fee0e104747f60ad32c5b8ac1242f43bd6e76e6d11e4d"
+          },
+          "ndvi": {
+            "path": "assets/east-bay-ndvi.tif",
+            "sha256": "ba6618291d1f3ebd8d9303e219e4c431f3c02a4c674ea8760f14662586fc8093"
+          },
+          "quality": {
+            "path": "assets/east-bay-quality.tif",
+            "sha256": "ebaecfb379463d367b9bbee76b42933b03d25d49ed73fada9bce4de3f04bc6da"
+          }
+        }
+      ]
+    }
+  },
+  "change": {
+    "directory": "gis-rs-change-qjo8oKYy",
+    "config": {
+      "pairs": [
+        {
+          "before": {
+            "path": "assets/greenland-before.tif",
+            "sha256": "df1583de369f81318886711cc0cda367662830766c7993e2d6e50a63833077d2"
+          },
+          "after": {
+            "path": "assets/greenland-after.tif",
+            "sha256": "7ac52611268448933cbef505beefe3aec67d92faac98745fe12fcc920cd89b56"
+          },
+          "mask": {
+            "path": "assets/greenland-mask.tif",
+            "sha256": "352a31dd904050c7159a47af1dbfa5899a0cb4e24c2f6366cc6099b08f103848"
+          },
+          "declaration": {
+            "path": "assets/greenland.json",
+            "sha256": "29e52e9cbe09e6ad066d8c0dc5a2b97b3a5bd5e30e0255c5ac03c469def4a71c"
+          }
+        }
+      ]
+    }
+  },
+  "time-series": {
+    "directory": "gis-rs-time-series-mhqLjRuI",
+    "config": {
+      "series": [
+        {
+          "declaration": {
+            "path": "assets/greenland.json",
+            "sha256": "16b2081249c7a421b16ac35245ef0da8077ad3b7f73bea5a37511145652b73fb"
+          },
+          "rasters": [
+            {
+              "path": "assets/greenland-20160712-ndvi.tif",
+              "sha256": "7ac52611268448933cbef505beefe3aec67d92faac98745fe12fcc920cd89b56"
+            },
+            {
+              "path": "assets/greenland-20160712-qa.tif",
+              "sha256": "a876bd2d10c718d88c89bbbd4ded2b14d1a1beb0fdadfb3f99107cbf49c4ced6"
+            },
+            {
+              "path": "assets/greenland-20150710-ndvi.tif",
+              "sha256": "df1583de369f81318886711cc0cda367662830766c7993e2d6e50a63833077d2"
+            },
+            {
+              "path": "assets/greenland-20150710-qa.tif",
+              "sha256": "352a31dd904050c7159a47af1dbfa5899a0cb4e24c2f6366cc6099b08f103848"
+            },
+            {
+              "path": "assets/greenland-20160626-ndvi.tif",
+              "sha256": "1baac3ca341d216911c019a89075e119ed554cc8f17944df99a2b43ec0048c41"
+            },
+            {
+              "path": "assets/greenland-20160626-qa.tif",
+              "sha256": "08566f85daa6fab8a7ca86e7b2ac2b3c8d912d5739ab05ce6da821a0f81e31cf"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "hyperspectral": {
+    "directory": "gis-rs-hyperspectral-BOViJ9kq",
+    "config": {
+      "inputs": [
+        {
+          "path": "assets/usgs.json",
+          "sha256": "ca56d1adc9523366f89afdbc88b0687c5433f9555578e5e8c0979c1e90fce100"
+        }
+      ]
+    }
+  },
+  "lidar": {
+    "directory": "gis-rs-lidar-zJOhspvv",
+    "config": {
+      "inputs": [
+        {
+          "declaration": {
+            "path": "assets/site.json",
+            "sha256": "f497cfd71e3bb3b90868292c0db9cdeea22e0d6d95bda3da2abbc9f5bf1ed269"
+          },
+          "waveform": {
+            "path": "assets/site/GEDI01_B_2019108080338_O01964_T05337_02_003_01_sub.h5",
+            "sha256": "71b21cd286e3223ba139c995f1970b5ae19682e2b4ec6b56a0133063586d5b6f"
+          }
+        }
+      ]
+    }
+  },
+  "sar": {
+    "directory": "gis-rs-sar-7A9Fki6k",
+    "config": {
+      "inputs": [
+        {
+          "declaration": {
+            "path": "assets/opera.json",
+            "sha256": "1a20d30d58746931a8c29e3e819d373446891e435bdf15756811dc43f5194713"
+          },
+          "power": {
+            "path": "assets/opera-power.tif",
+            "sha256": "1db2bd0eea1b0757db22ad4db6bd85f45a823f9d3d1182d4e505c3378972bed2"
+          },
+          "mask": {
+            "path": "assets/opera-mask.tif",
+            "sha256": "05c8a51c4c4a78854e35bcd00a44dc0fb8db0b38873a0db47e845063bd5c41ca"
+          }
+        }
+      ]
+    }
+  },
+  "thermal": {
+    "directory": "gis-rs-thermal-K5vTbkQf",
+    "config": {
+      "inputs": [
+        {
+          "declaration": {
+            "path": "assets/site.json",
+            "sha256": "736c69654b35514ccb1d972182109924239299e370d528245c0552915284b336"
+          },
+          "temperature": {
+            "path": "assets/site/LC08_L2SP_044034_20240703_20240711_02_T1_ST_B10.TIF",
+            "sha256": "92e88fc2bce7b559c3cce251526f022b93de07945ba5944c83729eb4db7bd781"
+          },
+          "uncertainty": {
+            "path": "assets/site/LC08_L2SP_044034_20240703_20240711_02_T1_ST_QA.TIF",
+            "sha256": "b5635271256b3d26ba9c8d33ece428a20af6e2bfc3930448e1eb041d5c5c6585"
+          },
+          "quality": {
+            "path": "assets/site/LC08_L2SP_044034_20240703_20240711_02_T1_QA_PIXEL.TIF",
+            "sha256": "08eb3c3c0ebfa6dcd723646738bb0e50fb7d8aaef936b8d66a9d28513e18a449"
+          },
+          "metadata": {
+            "path": "assets/site/LC08_L2SP_044034_20240703_20240711_02_T1_MTL.json",
+            "sha256": "f165f44be2e66d300f9d7665e9f6dd4bd8aed6c1d29354bab09c3309e11c8025"
+          }
+        }
+      ]
+    }
+  }
+}

@@ -42,7 +42,7 @@ elif manifest['deployment'] == 'code':
     os.environ.update(PATH='/code/venv/bin:/usr/local/bin:/usr/bin:/bin',
                       LD_LIBRARY_PATH='/code/SuperBuild/install/lib', PDAL_DRIVER_PATH='/code/SuperBuild/install/bin',
                       PYTHONPATH='/code/SuperBuild/install/local/lib/python3.12/dist-packages:/code/SuperBuild/install/lib/python3.12/dist-packages:/code/SuperBuild/install/bin/opensfm')
-    Path('/tmp/datasets').mkdir()
+    Path('/tmp/datasets').mkdir(exist_ok=True)
 limit = manifest['outputBytes']
 resource.setrlimit(resource.RLIMIT_FSIZE, (limit, limit))
 argv = [manifest['python'], '-I', '-B', '/app/backend.py', *sys.argv[2:]]

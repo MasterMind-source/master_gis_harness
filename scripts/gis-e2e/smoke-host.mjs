@@ -1,4 +1,7 @@
 /** Temporary native GIS deployment for table-driven validation. The table runner also accepts other trusted deployments. */
+import {remoteSensingHost} from './remote-sensing.mjs'
+import { photoHost } from './photography.mjs'
+import { engineHost } from './engines.mjs'
 import { geospatialHost } from './geospatial.mjs'
 import { analyticsHost } from './analytics.mjs'
 import { copyFile, mkdir, readFile, writeFile } from 'node:fs/promises'
@@ -22,6 +25,9 @@ export async function smokeHost(lane, after, root = join(lane, 'workspace'), row
   const files = ['style.json','points.csv','wkt.csv','sites.xlsx','later.geojson','observations.json','network.json',
     'before.tif','after.tif','mask.tif','pair.json','dem.tif','cost.tif','runtime.json','a.gpkg','b.gpkg','cut.gpkg','east.gpkg','line.gpkg','bow.gpkg','fine.tif','level.tif','sample.csv']
   const isolated = rows?.every(row=>row.isolated)
+  const remote = isolated && rows.every(row=>['G3','G4'].includes(row.group))
+  const photo = isolated && rows.every(row=>row.group==='G7')
+  const engines = isolated && rows.every(row=>row.group==='G6')
   const geospatial = isolated && rows.every(row=>row.group==='G5')
   if (!isolated) await withSandbox({ root, worker: join(import.meta.dirname, 'fixtures.py'), inputs: [],
     resources: [join(gis, 'io-convert/src/runtime.py')], inputBytes: 1024, outputBytes: 2**23, stdoutBytes: 4096,
@@ -44,7 +50,7 @@ export async function smokeHost(lane, after, root = join(lane, 'workspace'), row
   const terrain = {...raster, gdalVersion:'3.11.5'}
   const vector = {python, workspaceRoot:root, maxFileBytes:2**24, maxOutputBytes:2**24,
     maxFeatures:1000, maxFields:64, timeoutMs:30000}
-  const extra = geospatial ? await geospatialHost(root) : isolated ? await analyticsHost(root,raster,approved) : {}
+  const extra = photo ? await photoHost(root,rows) : engines ? await engineHost(root,lane,rows) : remote ? await remoteSensingHost(root,rows) : geospatial ? await geospatialHost(root) : isolated ? await analyticsHost(root,raster,approved) : {}
   const config = {
     coordinate:{python,workspaceRoot:root,projDatabase:'/usr/share/proj/proj.db'},
     'vector-overlay':{...vector,qgisPrefix:'/usr',qgisVersion:'3.44.12-Solothurn',gdalVersion:'3.11.5',
@@ -78,8 +84,8 @@ export async function smokeHost(lane, after, root = join(lane, 'workspace'), row
     if (process.env.GIS_MAP_INPUTS) await copyFile(join(process.env.GIS_MAP_INPUTS,file),join(root,'assets',file))
     config[id] = {workspaceRoot:root,inputs:[{path:'assets/'+file,sha256:source.sha256}]}
   }
-  const variables = {...extra.variables,...(geospatial ? {} : {observationHash:(await approved('observations.json')).sha256})}
-  const sessionIds = new Map()
+  const variables = {...extra.variables,...(photo || engines || geospatial || remote ? {} : {observationHash:(await approved('observations.json')).sha256})}
+  const sessionIds = extra.sessionIds ?? new Map()
   if (wanted.has('project.create')) {
     await mkdir(join(root,'survey'))
     const {default:Storage} = await import('@deepseek-ai/dsh-storage')

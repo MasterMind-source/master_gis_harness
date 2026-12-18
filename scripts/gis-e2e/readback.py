@@ -30,7 +30,11 @@ if suffix in ('.tif', '.tiff', '.png', '.geojson', '.gpkg'):
                 raise ValueError('Blank image')
             result['nonempty'] = True
         else:
-            result.update(epsg=int(ds.GetSpatialRef().GetAuthorityCode(None)), transform=ds.GetGeoTransform())
+            crs = ds.GetSpatialRef()
+            epsg = crs.GetAuthorityCode(None) if crs.GetAuthorityName(None) == 'EPSG' else None
+            result.update(epsg=int(epsg) if epsg else None, transform=ds.GetGeoTransform())
+            if not epsg:
+                result['projection'] = crs.GetAttrValue('PROJECTION')
         result.update(stats=stats, bands=ds.RasterCount, cells=pixels.size, sums=sums, lastSum=sums[-1],
                       width=ds.RasterXSize, height=ds.RasterYSize)
         if pixels.size <= 64:
@@ -60,6 +64,17 @@ elif suffix == '.nc':
         support = [ds[key][i].ravel().tolist() for i in range(bins)
                    for key in ('n_total', 'n_valid', 'n_excluded_qa', 'n_nodata')]
         result.update(bins=bins, support=support, values=data.tolist(), valid=int(data.count()))
+elif suffix == '.db':
+    from contextlib import closing
+    import sqlite3
+    with closing(sqlite3.connect(path.as_uri() + '?mode=ro&immutable=1', uri=True)) as db:
+        if db.execute('PRAGMA integrity_check').fetchall() != [('ok',)] or db.execute('PRAGMA foreign_key_check').fetchone():
+            raise ValueError('Invalid match database')
+        images = [dict(name=name, keypoints=count) for name, count in db.execute(
+            'SELECT name, rows FROM images LEFT JOIN keypoints USING(image_id) ORDER BY name')]
+        pairs, inliers = db.execute('SELECT count(*), sum(rows) FROM two_view_geometries '
+                                    'WHERE config BETWEEN 2 AND 6 AND rows >= 15').fetchone()
+        result.update(images=images, verified_pairs=pairs, inliers=inliers)
 elif suffix == '.csv':
     import csv
     with path.open(encoding='utf-8') as stream:

@@ -1,8 +1,12 @@
 /** Exclusive launcher process for an authorized Linux table. Only this process resolves the provider key. */
+import { createReadStream } from 'node:fs'
 import { randomUUID } from 'node:crypto'
-import { readFile, readdir, writeFile } from 'node:fs/promises'
+import { readdir, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
+import { Ledger } from '../../packages/gis/launcher-core/lib/types/ledger.js'
+import { listen } from '../../packages/gis/launcher-core/lib/types/proxy.js'
+import { MESSAGES_TOOL_CHANGES_BETA } from '../../packages/llm/llm-deepseek/lib/types/messages-api.js'
 import { launcher } from '../../packages/gis/launcher-core/lib/index.js'
 import { credentials } from '../../packages/gis/launcher-core/lib/types/credentials.js'
 
@@ -12,11 +16,44 @@ const save = (name, data) => writeFile(join(root, name), JSON.stringify(data,nul
 const abort = new AbortController()
 const attempts = []
 let app, ready, closing
+// The activation benchmark boots its own built profile and needs the Messages tool-change header.
+async function activationProxy(rates) {
+  const ledger = new Ledger(join(root,'host'))
+  let proxy
+  try {
+    proxy = await listen(ledger,{rates,concurrency:1,credential:credentials(true)})
+  } catch (error) {
+    ledger.close()
+    throw error
+  }
+  const session = proxy.issue(id)
+  app = {
+    messages(_id,requestId,body,signal) {
+      const headers = {authorization:'Bearer '+session.token,'x-deepseek-harness-request-id':requestId}
+      if (JSON.parse(body).messages.some(m=>Array.isArray(m.content) &&
+        m.content.some(block=>['tool_addition','tool_removal'].includes(block.type)))) {
+        headers['anthropic-beta']=MESSAGES_TOOL_CHANGES_BETA
+      }
+      return fetch(proxy.url+'/v1/messages',{method:'POST',redirect:'error',headers,body,signal})
+    },
+    async dispatch({action}) {
+      if (action==='usage') return ledger.summary()
+      if (action==='stop') return session.revoke()
+      throw new Error('ACTION')
+    },
+    async close() { try { await proxy.close() } finally { ledger.close() } },
+  }
+  ready = session
+  return {model,port:Number(new URL(proxy.url).port)}
+}
+
 async function start() {
-  if (!process.send || process.platform !== 'linux' || !['native','oci'].includes(mode)) throw new Error('HOST')
+  if (!process.send || process.platform !== 'linux' || !['native','oci','activation'].includes(mode)) throw new Error('HOST')
+  const rates = {[model]:{context:1048576,input:1,output:2}}
+  if (mode==='activation') return activationProxy(rates)
   await save('policy.json', {directory, publicKey:join(directory,'sha256.json.test.pub'),
     checkout:resolve(import.meta.dirname,'../..'), concurrency:1,
-    rates:{[model]:{context:1048576,input:1,output:2}}})
+    rates})
   app = await launcher(root,true)
   if (!await credentials(true)(model)) throw new Error('CREDENTIAL')
   await app.dispatch({action:'create', id, mode, engine:'docker', packs:['gis-pack-workbench-all']})
@@ -39,6 +76,8 @@ async function request(body) {
     if (!reply.ok) throw new Error('MODEL')
     entry.messageId = data.id
     entry.providerModel = data.model
+    entry.usage = Object.fromEntries(Object.entries(data.usage).filter(([key,value]) =>
+      key.endsWith('_tokens') && Number.isSafeInteger(value)))
     return {...data,requestId}
   } finally {
     entry.latencyMs = Math.round(performance.now()-start)
@@ -66,9 +105,17 @@ async function close() {
   for (const item of await readdir(root,{recursive:true,withFileTypes:true})) {
     if (item.isDirectory()) continue
     if (!item.isFile()) throw new Error('SCAN_SOURCE')
-    const bytes = await readFile(join(item.parentPath,item.name))
     files++
-    if (bytes.includes(key) || (ready && bytes.includes(ready.token))) hits++
+    const overlap = Math.max(Buffer.byteLength(key),Buffer.byteLength(ready.token)) - 1
+    let tail = Buffer.alloc(0)
+    for await (const chunk of createReadStream(join(item.parentPath,item.name))) {
+      const bytes = Buffer.concat([tail,chunk])
+      if (bytes.includes(key) || bytes.includes(ready.token)) {
+        hits++
+        break
+      }
+      tail = bytes.subarray(Math.max(0,bytes.length-overlap))
+    }
   }
   await save('scan.json',{files,hits})
   if (hits) throw new Error('LEAK')

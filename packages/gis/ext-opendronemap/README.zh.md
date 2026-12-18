@@ -27,7 +27,7 @@ kind: package-bundle
 <a id="deployment-and-contract"></a>
 ## 部署与合同
 
-配置 `lib/backend-profile.json` 锁定的 linux/amd64 OpenDroneMap OCI 镜像。按摘要获取、核验 OCI 布局，并用 umoci 等 OCI 解包器以非特权身份展开。在受信任的 DSH profile 中，令 `runtimeRoot` 指向工作区外的 rootfs，`workspaceRoot` 指向可写 Session 工作区。执行前核对版本和核准的上游运行文件。Native subprocess 和 bubblewrap 提供只读根文件系统、独立网络命名空间及限额临时挂载。
+配置 `lib/backend-profile.json` 锁定的 linux/amd64 OpenDroneMap OCI 镜像。按摘要获取、核验 OCI 布局，并用 umoci 等 OCI 解包器以非特权身份展开。在受信任的 DSH profile 中，令 `runtimeRoot` 指向工作区外的 rootfs，`workspaceRoot` 指向可写 Session 工作区。执行前核对版本和核准的上游运行文件。Native subprocess 和 bubblewrap 提供只读根文件系统、独立网络命名空间及限额临时挂载。保留同一已核验镜像中的 `usr` 和 `code` 目录，确保虚拟环境使用匹配的解释器。
 
 登记批准的 `datasets`，每组含唯一 `id`、`source`、`license` 和 3 至 12 项 `images`。每项影像含工作区 `assets/` 内的相对路径和 SHA-256。操作方通过配置授予访问。工具接收 `dataset_ref` 和未占用的 `output_name`，工作区须已有 `runs/`。worker 仅接触以生成名称标识的私有只读快照，检查 JPEG 解码和尺寸后与 ODM 数据集清单核对。
 

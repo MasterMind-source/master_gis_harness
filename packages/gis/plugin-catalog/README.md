@@ -25,6 +25,14 @@ The `nativeFacts` export binds supported native measurements to the rendered res
 
 Native analytical cards report IDW coverage, adjacency counts, global Moran’s I and its permutation p-value, regression metrics, temporal support, track segments and network summaries. Workbench identity binds each card to a single call. The source’s scientific verification status stays unchanged.
 
+Remote sensing cards check the native recipe and call identity. Landsat metadata cards check input and receipt digests and report declared grid dimensions. Label agreement cards report only counts when no pixels pair. Detection counts retained red-band template matches at a fixed scale. These counts convey no class or confidence estimate.
+
+Thematic cards check the result schema, native status where present and scientific scope. Recipes with embedded call IDs must match the dispatch. CEMS counts include invalid polygons and report them separately. The NDVI mask measures exploratory vegetation cover only.
+
+GRASS, SAGA, Whitebox and OTB cards report valid cells before and after filtering. GeoPackage and PostGIS cards count returned rows after the limit. PostGIS also counts the points checked against the approved dataset. Each card requires matching call identifiers, native QC and artifact digests. Scientific validation remains unverified.
+
+Photo cards report metadata intake, pose registration counts, pair matches and georeferenced mosaic coverage. MVS preparation, CPU COLMAP matching and ODM dataset inspection cover only those stages. These counts establish neither dense reconstruction nor survey accuracy.
+
 The workbench uses native measurements for 3D distance, mesh counts, scene layers, tile bounds, time-specific states, LAS elevations, GEOID18 heights, observation counts, leveling residuals, setout distances and GPS solutions. Heights retain their sign. A native leveling card remains distinct from the composite closure receipt.
 
 A tool’s receipt version is the highest audited version for that tool. The package declares the maximum across its tools. A `composite` entry selects an additional single-file worker. It requires a writable Session and sandbox policy, verifies a second read-only run and publishes exclusively. Its `gis.receipt.v2` card binds source and output digests, call identity and reopened measurements.

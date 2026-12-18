@@ -22,11 +22,11 @@ const response = z.object({
   ])),
 })
 
-async function liveTable(rows, model, maxTokens) {
+async function liveTable(rows, model, maxTokens, subdir) {
   const { GIS_TEST_PACKS, GIS_E2E_EVIDENCE, GIS_SANDBOX_MODE, PATH, HOME } = process.env
   const mode = {L1_BWRAP:'native',L1_OCI:'oci'}[GIS_SANDBOX_MODE]
   if (!mode || !model || !Number.isSafeInteger(maxTokens) || maxTokens < 1) throw new Error('MODEL_CONFIGURATION')
-  const root = resolve(GIS_E2E_EVIDENCE)
+  const root = resolve(GIS_E2E_EVIDENCE,subdir)
   await mkdir(root,{mode:0o700})
   const host = fork(new URL('./live-host.mjs',import.meta.url),[root,resolve(GIS_TEST_PACKS),mode,model],{
     env:{PATH,HOME},execArgv:[],stdio:['ignore','ignore','ignore','ipc'],
@@ -267,7 +267,15 @@ if (import.meta.main) {
     const [mode, table, model, tokens] = process.argv.slice(2)
     if (!['--mock','--live'].includes(mode)) throw new Error('MODE')
     const rows = JSON.parse(await readFile(resolve(table),'utf8'))
-    const results = mode === '--mock' ? await runTable(rows,mockModel,(lane,after)=>smokeHost(lane,after,undefined,rows)) : await liveTable(rows,model,Number(tokens))
+    const batches = rows.every(r=>['G3','G4','G7'].includes(r.group) && r.isolated) ? tableSchema.parse(rows).map(row=>[row]) : [rows]
+    if (mode==='--live' && batches.length>1) await mkdir(resolve(process.env.GIS_E2E_EVIDENCE),{mode:0o700})
+    const results = []
+    for (const batch of batches) {
+      const report = mode === '--mock' ? await runTable(batch,mockModel,(lane,after)=>smokeHost(lane,after,undefined,batch))
+        : await liveTable(batch,model,Number(tokens),batches.length>1 ? batch[0].id : '')
+      results.push(...report)
+      if (report.some(r=>!r.leakFree || r.failure==='HOST')) break
+    }
     console.log(JSON.stringify(results,null,2))
     if (results.some(r=>!r.passed)) process.exitCode = 1
   } catch {
