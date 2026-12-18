@@ -1,5 +1,7 @@
 /** Chinese copy for read-only GIS previews, workbench controls, 3D sandbox, and refusal states. */
 export const zh = {
+  attachSelection: '添加选择到对话', attached: '已添加到输入框', attachFailed: '无法添加，请刷新预览并检查当前对话。',
+
   datasetView: '图层与属性', datasetCap: '数据集超出当前预览大小上限（GeoJSON 32 MiB，其余启用格式 256 MiB）',
   geometry: '几何类型', band: '波段', rows: '属性记录', previous: '上一页', next: '下一页', loadWindow: '读取当前范围',
   fullExtent: '恢复全图', currentLayer: '当前图层', crs: '坐标系', featureTotal: '图层要素总数',
@@ -40,6 +42,8 @@ export type GisKey = keyof typeof zh
 
 /** English copy for the GIS workbench interface. */
 export const en: Record<GisKey, string> = {
+  attachSelection: 'Attach selection', attached: 'Added to draft', attachFailed: 'Refresh the preview and check the active conversation.',
+
   datasetView: 'Layers and attributes', datasetCap: 'Dataset exceeds preview size cap (32 MiB GeoJSON, 256 MiB other formats)',
   geometry: 'Geometry', band: 'Band', rows: 'Attributes', previous: 'Previous', next: 'Next', loadWindow: 'Load extent',
   fullExtent: 'Full extent', currentLayer: 'Layer', crs: 'CRS', featureTotal: 'Features',

@@ -1,8 +1,10 @@
 /** Opaque-origin sandboxed 3D viewer sidebar pane with Session + SHA-256 authorization and WebGL2 fallback. */
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { ViewerDeliveryResult } from '../types.ts'
 import { zh, type GisKey } from './locales.ts'
+import { SelectionButton, type AttachSelection } from './AttachSelection.tsx'
+import { nextLoad, prepareViewer, verifiedPick, type ViewerLoad } from './viewer-channel.ts'
 import css from './GisPreview.module.css'
 
 export type FetchViewer3D = (
@@ -36,6 +38,7 @@ export function Viewer3DPane({
   address,
   signal,
   fetchViewer3d,
+  attach,
   t,
 }: {
   sessionId: SessionId
@@ -43,6 +46,7 @@ export function Viewer3DPane({
   address: string
   signal: AbortSignal
   fetchViewer3d: FetchViewer3D
+  attach: AttachSelection
   t: (key: GisKey) => string
 }) {
   const initialSha = useMemo(() => extractInitialSha(address), [address])
@@ -52,6 +56,37 @@ export function Viewer3DPane({
   const [result, setResult] = useState<ViewerDeliveryResult | null>(null)
   const [loading, setLoading] = useState(false)
   const webgl2Available = useMemo(() => detectWebGL2(), [])
+
+  const frame = useRef<HTMLIFrameElement>(null)
+  const generation = useRef(0)
+  const load = useRef<ViewerLoad | null>(null)
+  const [pick, setPick] = useState<{ load: ViewerLoad; xyz: number[] } | null>(null)
+  const viewer = useMemo(() => result?.ok && result.sha256 === activeSha
+    ? prepareViewer(result.html, sessionId, artifactRef, activeSha) : null, [result, sessionId, artifactRef, activeSha])
+
+  useEffect(() => {
+    if (!viewer) return
+    const receive = (event: MessageEvent) => {
+      const current = load.current
+      if (signal.aborted || !current || current.proof !== viewer.grant.proof) return
+      const xyz = verifiedPick(event, frame.current?.contentWindow ?? null, current)
+      if (xyz) setPick({ load: current, xyz })
+    }
+    window.addEventListener('message', receive)
+    return () => { window.removeEventListener('message', receive) }
+  }, [viewer, signal])
+
+  const bootViewer = () => {
+    const target = frame.current?.contentWindow
+    setPick(null)
+    load.current = null
+    generation.current++
+    if (!viewer || !target || signal.aborted) return
+    const current = nextLoad(viewer.grant, generation.current)
+    load.current = current
+    target.postMessage({ type: 'gis-boot', challenge: current.challenge, loadGeneration: current.loadGeneration,
+      artifactRef, sha256: current.sha256 }, '*')
+  }
 
   useEffect(() => {
     setShaInput(initialSha)
@@ -160,14 +195,23 @@ export function Viewer3DPane({
             </dl>
           </div>
         ) : (
-          <iframe
-            key={result.sha256}
-            data-testid="gis-3d-sandbox-frame"
-            className={css.sandboxFrame}
-            sandbox="allow-scripts"
-            srcDoc={result.html}
-            title={t('viewer3dTitle')}
-          />
+          <>
+            {viewer && pick && pick.load.proof === viewer.grant.proof && (
+              <SelectionButton key={JSON.stringify(pick.xyz)} {...{ sessionId, attach, signal, t }}
+                label={pick.load.objectId + ' / ' + pick.xyz.join(', ')}
+                intent={{ kind: 'pick', path: artifactRef, objectId: pick.load.objectId, sha256: pick.load.sha256, pickXyz: pick.xyz }} />
+            )}
+            <iframe
+              ref={frame}
+              onLoad={bootViewer}
+              key={result.sha256}
+              data-testid="gis-3d-sandbox-frame"
+              className={css.sandboxFrame}
+              sandbox="allow-scripts"
+              srcDoc={viewer?.html ?? result.html}
+              title={t('viewer3dTitle')}
+            />
+          </>
         )
       )}
     </div>

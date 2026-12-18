@@ -6,6 +6,7 @@ import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { PreviewResult } from '../types.ts'
 import { zh, type GisKey } from './locales.ts'
 import { DatasetPane, type InspectDataset } from './DatasetPane.tsx'
+import type { AttachSelection } from './AttachSelection.tsx'
 import { Viewer3DPane, type FetchViewer3D } from './Viewer3DPane.tsx'
 import { readWithBusyRetry } from './read-preview.ts'
 import css from './GisPreview.module.css'
@@ -19,6 +20,7 @@ type PaneProps = PropsRuntime<'sidebar.right.pane.tab'> & {
   t: (key: GisKey) => string
   read: ReadPreview
   inspect: InspectDataset
+  attach: AttachSelection
   viewer3d: FetchViewer3D
 }
 type PreviewTab = ReturnType<PaneProps['useTabInfo']>['tab']
@@ -28,9 +30,9 @@ function stripAddressQuery(address: string): string {
 }
 
 /** @param props - native tab hooks, localized copy, and authenticated remote callbacks. @returns the selected GIS workbench pane. */
-export function Pane({ useTabInfo, t, read, inspect, viewer3d }: PaneProps) {
+export function Pane({ useTabInfo, t, read, inspect, viewer3d, attach }: PaneProps) {
   const { tab } = useTabInfo()
-  return <PreviewPane key={tab.navigation.address} tab={tab} t={t} read={read} inspect={inspect} viewer3d={viewer3d} />
+  return <PreviewPane key={tab.navigation.address} tab={tab} t={t} read={read} inspect={inspect} viewer3d={viewer3d} attach={attach} />
 }
 
 function PreviewPane({
@@ -39,7 +41,8 @@ function PreviewPane({
   read,
   inspect,
   viewer3d,
-}: Pick<PaneProps, 't' | 'read' | 'inspect' | 'viewer3d'> & { tab: PreviewTab }) {
+  attach,
+}: Pick<PaneProps, 't' | 'read' | 'inspect' | 'viewer3d' | 'attach'> & { tab: PreviewTab }) {
   const [result, setResult] = useState<PreviewResult | null>(null)
   const [revision, setRevision] = useState(0)
   const address = tab.navigation.address
@@ -80,6 +83,7 @@ function PreviewPane({
           sessionId={current.sessionId as SessionId}
           artifactRef={current.path}
           address={tab.navigation.address}
+          attach={attach}
           signal={tab.signal}
           fetchViewer3d={viewer3d}
           t={t}
@@ -89,6 +93,7 @@ function PreviewPane({
           key={tab.navigation.address}
           sessionId={current.sessionId as SessionId}
           path={current.path}
+          attach={attach}
           signal={tab.signal}
           inspect={inspect}
           t={t}

@@ -9,6 +9,8 @@ import type {
   PreviewWindow,
   RasterRequest,
 } from '../types.ts'
+import { SelectionButton, type AttachSelection } from './AttachSelection.tsx'
+import type { RasterSelection, SelectionIntent } from '../types.ts'
 import { MapView, paletteSwatch, paletteSwatches, type LayerPalette, type MapLayerSpec } from './MapView.tsx'
 import { readWithBusyRetry } from './read-preview.ts'
 import { zh, type GisKey } from './locales.ts'
@@ -34,6 +36,7 @@ type VectorAttributes = Extract<DatasetPreview, { kind: 'vector-attributes' }>
 type RasterView = Extract<DatasetPreview, { kind: 'raster' }>
 
 type DatasetProps = {
+  attach: AttachSelection
   sessionId: SessionId
   path: string
   signal: AbortSignal
@@ -46,6 +49,7 @@ interface OverlayLayerState {
   path: string
   label: string
   revision: string
+  sha256: string
   crs: string
   visible: boolean
   opacity: number
@@ -69,7 +73,7 @@ function nextReqId(counter: { current: number }, prefix: string): string {
   return `${prefix}-${counter.current}`
 }
 
-export function DatasetPane({ sessionId, path, signal, inspect, t }: DatasetProps) {
+export function DatasetPane({ sessionId, path, signal, inspect, attach, t }: DatasetProps) {
   const [metadata, setMetadata] = useState<DatasetPreviewResult | null>(null)
   const [refreshNonce, setRefreshNonce] = useState(0)
   const retry = useCallback(() => {
@@ -95,6 +99,7 @@ export function DatasetPane({ sessionId, path, signal, inspect, t }: DatasetProp
           sessionId={sessionId}
           path={path}
           signal={signal}
+          attach={attach}
           inspect={inspect}
           t={t}
           metadata={metadata.value}
@@ -118,6 +123,7 @@ function DatasetWorkbench({
   path,
   signal,
   inspect,
+  attach,
   t,
 }: DatasetProps & { metadata: Metadata; refresh: () => void }) {
   const restored = useMemo(
@@ -157,7 +163,7 @@ function DatasetWorkbench({
   const [stretchLow, setStretchLow] = useState(() => restored?.stretchLow ?? 2)
   const [stretchHigh, setStretchHigh] = useState(() => restored?.stretchHigh ?? 98)
   const [noDataMask, setNoDataMask] = useState<NoDataMaskMode>(() => restored?.noDataMask ?? 'transparent')
-  const [compareRaster, setCompareRaster] = useState<{ path: string; view: RasterView } | null>(null)
+  const [compareRaster, setCompareRaster] = useState<{ path: string; view: RasterView; params: RasterSelection } | null>(null)
   const rasterSwipeDragging = useRef(false)
   const rasterStageRef = useRef<HTMLDivElement>(null)
 
@@ -175,6 +181,7 @@ function DatasetWorkbench({
   const [rasterError, setRasterError] = useState('')
 
   // Exact FID selection & zoom state
+  const [selectedOverlay, setSelectedOverlay] = useState<OverlayLayerState | null>(null)
   const [selectedFid, setSelectedFid] = useState<string | null>(null)
   const [highlightedFeature, setHighlightedFeature] = useState<MapFeature | null>(null)
   const [highlightedBounds, setHighlightedBounds] = useState<PreviewWindow | null>(null)
@@ -320,6 +327,8 @@ function DatasetWorkbench({
     const controller = new AbortController()
     fidAbortRef.current = controller
     const owned = AbortSignal.any([controller.signal, signal])
+    setSelectedOverlay(null)
+    setHighlightedFeature(null)
     setSelectedFid(fid)
     setFidNotice('')
     const requestId = nextReqId(reqSeq, 'fid')
@@ -395,6 +404,7 @@ function DatasetWorkbench({
         const nextOverlay: OverlayLayerState = {
           id,
           path: targetPath,
+          sha256: otherMeta.sha256,
           label: `${otherMeta.name} / ${otherLayer.name}`,
           revision: otherMeta.revision,
           crs: vpRes.value.crs,
@@ -431,7 +441,10 @@ function DatasetWorkbench({
           setOverlayError(rstRes.ok ? 'READ_FAILED' : rstRes.code)
           return
         }
-        setCompareRaster({ path: targetPath, view: rstRes.value })
+        setCompareRaster({ path: targetPath, view: rstRes.value, params: {
+          path: targetPath, sha256: otherMeta.sha256, bands: [1], window: null, noDataMask,
+          stretch: stretchMode === 'percentile' ? { mode: stretchMode, low: stretchLow, high: stretchHigh } : { mode: stretchMode },
+        } })
         if (compareMode === 'overlay') setCompareMode('swipe')
       }
     } finally {
@@ -512,11 +525,24 @@ function DatasetWorkbench({
   const shownPage = Math.floor(offset / pageSize) + 1
   const shownRange = attributes?.rows.length ? `${fmtNum(offset + 1)}–${fmtNum(offset + attributes.rows.length)}` : attributes ? '0' : ''
 
+  const intent: SelectionIntent | undefined = isVector && selectedFid !== null && highlightedFeature?.id === selectedFid
+    && (!selectedOverlay || overlays.some(item => item.features === selectedOverlay.features))
+    ? { kind: 'vector', path: selectedOverlay?.path ?? path, sha256: selectedOverlay?.sha256 ?? metadata.sha256,
+      layer: selectedOverlay ? 0 : layer, fids: [selectedFid] }
+    : isRaster && raster && !rasterLoading && !rasterError
+      ? { kind: 'raster', left: { path, sha256: metadata.sha256, bands, window: windowBounds, noDataMask,
+        stretch: stretchMode === 'percentile' ? { mode: stretchMode, low: stretchLow, high: stretchHigh } : { mode: stretchMode } },
+      ...(compareRaster ? { right: compareRaster.params } : {}),
+      mode: compareRaster ? (compareMode === 'side-by-side' ? 'side-by-side' : 'swipe') : 'single', position: swipePos }
+      : undefined
   const activeHistogram = raster?.histogram[0] ?? []
   const maxHistBin = Math.max(1, ...activeHistogram)
 
   return (
     <>
+      {intent && <SelectionButton key={JSON.stringify(intent)} {...{ sessionId, intent, attach, signal, t }}
+        label={intent.kind === 'vector' ? (selectedOverlay?.label ?? metadata.name + ' / ' + selectedLayer?.name) + ' #' + selectedFid
+          : metadata.name + ' / ' + stretchMode + (compareRaster ? ' ↔ ' + compareRaster.path : '')} />}
       {/* Compact Professional Artifact Header */}
       <section className={css.card} data-testid="gis-artifact-header">
         <div className={css.headerBlock}>
@@ -589,9 +615,11 @@ function DatasetWorkbench({
                     data-testid="gis-layer-select"
                     value={layer}
                     onChange={(e) => {
+                      fidAbortRef.current?.abort()
                       setLayer(Number(e.target.value))
                       setOffset(0)
                       setWindowBounds(null)
+                      setSelectedOverlay(null)
                       setSelectedFid(null)
                       setHighlightedFeature(null)
                       setHighlightedBounds(null)
@@ -646,6 +674,8 @@ function DatasetWorkbench({
               swipePos={swipePos}
               onSwipePosChange={setSwipePos}
               onSelectFeature={(feature) => {
+                fidAbortRef.current?.abort()
+                setSelectedOverlay(feature ? overlays.find(item => item.features.includes(feature)) ?? null : null)
                 setSelectedFid(feature?.id ?? null)
                 setHighlightedFeature(feature)
                 setHighlightedBounds(null)

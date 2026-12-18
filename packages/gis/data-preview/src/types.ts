@@ -188,3 +188,22 @@ export type DatasetPreviewResult = { ok: true; value: DatasetPreview } | { ok: f
 export type ViewerDeliveryResult =
   | { ok: true; html: string; sha256: string }
   | { ok: false; code: 'PATH_DENIED' | 'SESSION_DENIED' | 'REVISION_MISMATCH' | 'INPUT_CHANGED' | 'CANCELLED' }
+
+/** Rendering controls for one raster in a preview comparison. */
+export interface RasterSelection {
+  path: string
+  sha256: string
+  bands: number[]
+  window: PreviewWindow | null
+  stretch: { mode: 'minmax' | 'percentile' | 'histogram'; low?: number; high?: number }
+  noDataMask: 'transparent' | 'highlight'
+}
+
+/** Client intent. The server derives layer names, attributes, extents and rendering ranges. */
+export type SelectionIntent =
+  | { kind: 'vector'; path: string; sha256: string; layer: number; fids: string[] }
+  | { kind: 'raster'; left: RasterSelection; right?: RasterSelection; mode: 'single' | 'swipe' | 'side-by-side'; position: number }
+  | { kind: 'pick'; path: string; sha256: string; objectId: string; pickXyz: number[] }
+
+/** Short-lived, opaque Session attachment. */
+export type SelectionResult = { ok: true; nonce: string; expiresAt: number } | { ok: false }

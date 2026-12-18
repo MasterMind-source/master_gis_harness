@@ -7,6 +7,8 @@ import type {} from '@deepseek-ai/dsh-session-persistence'
 import type { WorkspaceFileScope } from '@deepseek-ai/dsh-api-workspace-files'
 import { Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import { isAbsolute, resolve } from 'node:path'
+import { selectionReader } from './selection.ts'
+import type { SelectionIntent, SelectionResult } from './types.ts'
 import { readPreview } from './preview.ts'
 import { previewRunner } from './runner.ts'
 import { SnapshotCache } from './snapshots.ts'
@@ -144,6 +146,28 @@ export class GisDataPreview extends TypertRemoteService {
       (full, sha256) => this.source(workspaceFileScope.sessionId, full, sha256, lifetime),
     ), lane)
   }
+  /** Issue an attachment against the authenticated Session and the current disk revision. */
+  @Remote
+  async mintSelection(workspaceFileScope: WorkspaceFileScope, intent: SelectionIntent, signal: AbortSignal): Promise<SelectionResult> {
+    const { sessionId, workspaceRoot } = workspaceFileScope
+    const issuer = this.ctx.get('sessionController') as {
+      issueSelection(id: string, read: () => Promise<string>): Promise<{ nonce: string; expiresAt: number }>
+    } | undefined
+    const sessions = this.ctx.get('sessions') as { get(id: string): { header: { cwd?: string } } | undefined } | undefined
+    const session = sessions?.get(sessionId)
+    if (!issuer || !session || session.header.cwd !== workspaceRoot) return { ok: false }
+    try {
+      const read = await selectionReader({
+        sessionId, workspaceRoot, deployment: this.options.workspaceRoot,
+        live: () => sessions?.get(sessionId) === session && session.header.cwd === workspaceRoot,
+        inspect: (path, request) => this.inspect(workspaceFileScope, path, request, signal),
+        viewer: (path, sha) => this.viewer3d(workspaceFileScope, path, sha, AbortSignal.timeout(12000)),
+      }, intent)
+      signal.throwIfAborted()
+      return { ok: true, ...await issuer.issueSelection(sessionId, read) }
+    } catch { return { ok: false } }
+  }
+
   /** Read the exact HTML granted by 3D preparation to this authenticated Session. */
   @Remote
   async viewer3d(workspaceFileScope: WorkspaceFileScope, artifactRef: string, expectedSha256: string,

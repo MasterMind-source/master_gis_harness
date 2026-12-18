@@ -6,6 +6,7 @@ import type {} from '@deepseek-ai/dsh-client-locale/client'
 import type {} from '@deepseek-ai/dsh-api-gateway/client'
 import contribution from '@deepseek-ai/dsh-gis-data-preview/remote'
 import { createElement } from 'react'
+import type { AttachSelection } from './AttachSelection.tsx'
 import { Pane } from './Pane.tsx'
 import { GIS_ID, gisDefinition } from './definition.ts'
 import { en, zh, type GisKey } from './locales.ts'
@@ -32,6 +33,15 @@ export async function apply(ctx: Context): Promise<void> {
       const reply = await ctx.remote.gisDataPreview.inspect(...args)
       return reply.ok ? reply.value : { ok: false as const, code: 'READ_FAILED' }
     }
+    const attach: AttachSelection = async (sessionId, intent, label, signal) => {
+      const conversation = ctx.get('conversation') as {
+        attachSelection?(id: string, label: string, nonce: string): boolean
+      } | undefined
+      if (!conversation?.attachSelection || signal.aborted) return false
+      const reply = await ctx.remote.gisDataPreview.mintSelection(sessionId, intent, signal)
+      return !signal.aborted && reply.ok && reply.value.ok
+        && conversation.attachSelection(sessionId, label, reply.value.nonce)
+    }
     const viewer3d = async (...args: Parameters<typeof ctx.remote.gisDataPreview.viewer3d>) => {
       const reply = await ctx.remote.gisDataPreview.viewer3d(...args)
       return reply.ok ? reply.value : { ok: false as const, code: 'INPUT_CHANGED' as const }
@@ -40,7 +50,7 @@ export async function apply(ctx: Context): Promise<void> {
     ctx.effect(() => ctx.locale.register('gisPreview', { zh, en }))
     ctx.effect(() => ctx.slots.inject('sidebar.right.pane.tab', () => ctx.slots.register(
       { name: 'sidebar.right.pane.tab', key: GIS_ID, locale: 'gisPreview' },
-      props => createElement(Pane, { ...props, read, inspect, viewer3d }),
+      props => createElement(Pane, { ...props, read, inspect, viewer3d, attach }),
     )))
   })
 }
