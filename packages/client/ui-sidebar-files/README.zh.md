@@ -55,7 +55,9 @@ kind: "package-reference"
 <a id="the-tree"></a>
 ## 树
 
-根是会话的工作目录，读自 `useSessions().byId[sessionId].cwd`。`/` 和 Windows 盘根等文件系统根路径均可作为树的根。每一层以绝对路径为键；子路径是父路径以 `/` 拼上条目名。一层在首次展开时经 `@deepseek-ai/dsh-api-workspace-files` 命名空间的 `remote.workspaceFiles.list(sessionId, absolutePath)` 列出。各行由[目录树 Factory](#tree-factory) 绘制并排序；`workspace-tree.ts` 传入每个已列出的条目，名字取目录列表中的拼写，类型作为 `meta.kind`，根的键去掉末尾分隔符，并传入已本地化的失败行。Factory 自行从 files locale 读取文案。dotfiles 与其他条目一样显示。
+GIS 预览可用时，展开 Shapefile 的伴生文件计数即可查看同目录下匹配的 `.dbf`、`.shx`、`.prj` 和 `.cpg` 文件。未匹配的文件保留独立行。勾选**原始文件列表**可在当前分栏恢复所有文件行。展开 GeoPackage 的**图层**时，文件树先核对文件版本和大小，再复用该行的元数据。读取失败后可选择**重新读取**。
+
+根是会话的工作目录，读自 `useSessions().byId[sessionId].cwd`。`/` 和 Windows 盘根等文件系统根路径均可作为树的根。每一层以绝对路径为键；子路径是父路径以 `/` 拼上条目名。一层在首次展开时经 `@deepseek-ai/dsh-api-workspace-files` 命名空间的 `remote.workspaceFiles.list(sessionId, absolutePath)` 列出。各行由[目录树 Factory](#tree-factory) 绘制并排序；`workspace-tree.ts` 传入每个可见条目，名字取目录列表中的拼写，类型作为 `meta.kind`，根的键去掉末尾分隔符，并传入已本地化的失败行。Factory 自行从 files locale 读取文案。dotfiles 与其他条目一样显示。
 
 | 条目类型 | 行 |
 |---|---|
@@ -65,7 +67,7 @@ kind: "package-reference"
 
 被端点条目上限截断的层以一条标记收尾；空层如实说明；失败的层按错误码各显示一行（`workspace-file/not-found`、`outside-workspace`、`not-directory`），其他情况显示传输层自己的消息。重新读取就地刷新根与展开中的层，读取期间保留显示条目，不重置整棵树；折叠的层在下次打开时重新拉取。没有工作目录的会话只显示一行说明，而不是树。
 
-状态保存在绘制之外，以 `useTabInfo().panel` 报告的分栏 id 为键。类型自己的存储按分栏保存导航栏的 `open` 选择与 `width`，以及首次显示后的 `tree`：`root`、`levels`（每个绝对路径的 loading / ready / failed，ready 层重新列出期间标记 `refreshing`）、`expanded` 与 `autoRefresh`。分栏内的每个文件 tab 读取同一份记录，因此切换、打开或关闭 tab 时导航栏重新绘制，已加载的层、展开状态、宽度与滚动位置保持不变；切换 tab 不会重新列目录。隐藏目录树，或只显示不带目录树的 tab，会关闭其目录监听；再次显示时就地重新列出根目录与已展开的目录，期间保留的行照常显示。根目录不是 Session 当前工作目录的树会被替换，其滚动位置与已定位文件随之重置。分栏在显示导航栏、或仍有打开的 tab 最近一次在该分栏绘制导航栏时保留其目录树：移到另一分栏的文件 tab 显示那个分栏的目录树；原位替换的 tab（如选中的文件替换预览）保留它；浮动或停靠 tab 本身从不终结它。最后一个这样的 tab 关闭或在别处绘制导航栏后，分栏的目录树即被忘掉。文件页与每个预览的导航栏在同一 Session 中共用一个 face。
+状态保存在绘制之外，以 `useTabInfo().panel` 报告的分栏 id 为键。类型自己的存储按分栏保存导航栏的 `open` 选择与 `width`，以及首次显示后的 `tree`：`root`、`levels`（每个绝对路径的 loading / ready / failed，ready 层重新列出期间标记 `refreshing`）、`expanded`、`rawFiles` 与 `autoRefresh`。分栏内的每个文件 tab 读取同一份记录，因此切换、打开或关闭 tab 时导航栏重新绘制，已加载的层、展开状态、宽度与滚动位置保持不变；切换 tab 不会重新列目录。隐藏目录树，或只显示不带目录树的 tab，会关闭其目录监听；再次显示时就地重新列出根目录与已展开的目录，期间保留的行照常显示。根目录不是 Session 当前工作目录的树会被替换，其滚动位置与已定位文件随之重置。分栏在显示导航栏、或仍有打开的 tab 最近一次在该分栏绘制导航栏时保留其目录树：移到另一分栏的文件 tab 显示那个分栏的目录树；原位替换的 tab（如选中的文件替换预览）保留它；浮动或停靠 tab 本身从不终结它。最后一个这样的 tab 关闭或在别处绘制导航栏后，分栏的目录树即被忘掉。文件页与每个预览的导航栏在同一 Session 中共用一个 face。
 
 每个打开的 `DirectoryNode` 在目录树绘制期间持有自己的目标监听；折叠关闭该节点及其不可见后代。祖先恢复期间的展开状态变化会更新存储和待恢复节点，后代恢复时遵循最新展开偏好。自动刷新默认开启；独立开关暂时隐藏，状态、文案、样式与切换逻辑保留。目录读取期间或收尾时收到的变化仍会留待下一次刷新。
 

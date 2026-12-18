@@ -36,6 +36,12 @@
       "path": "../../util/launch-environment"
     },
     {
+      "path": "../../sandbox/sandbox-policy"
+    },
+    {
+      "path": "../../shell/shell"
+    },
+    {
       "path": "../../shell/shell-env"
     },
     {

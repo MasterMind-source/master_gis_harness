@@ -7,11 +7,11 @@ import type {} from '@deepseek-ai/dsh-client-ui-context-menu/client'
  */
 import type { ShortcutCommandId } from '@deepseek-ai/dsh-client-shortcuts/client'
 import type { Context as ClientContext } from '@deepseek-ai/cordis'
-import type {} from '@deepseek-ai/dsh-api-remotes/client'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type {} from '@deepseek-ai/dsh-client-ui-session/client'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar-right/client'
-import type { BoundActions } from '@deepseek-ai/dsh-client-store'
+import { datasetReader, type ReadLayers } from './dataset-reader.ts'
+import { createSnapshotStore, type BoundActions } from '@deepseek-ai/dsh-client-store'
 import type { TabId } from '@deepseek-ai/dsh-client-ui-dockkit'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import { FILES_ID, FILES_KIND, filesDefinition } from './definition.tsx'
@@ -65,6 +65,13 @@ export const inject = ['slots', 'locale', 'sidebarRightTabs', 'sidebarRight', 'r
 export function apply(ctx: ClientContext): void {
   const t = ctx.locale.bind(NS)
   const handle = createFilesStore()
+  const preview = createSnapshotStore<{ bind: (id: SessionId) => ReadLayers } | undefined>(undefined)
+  ctx.inject(['remote', 'remote.workspaceFiles', 'remote.gisDataPreview'], (scope) => {
+    scope.effect(() => {
+      preview.set({ bind: id => datasetReader(scope.remote, id) })
+      return () => { preview.set(undefined) }
+    })
+  })
   const face = filesFace(createList(ctx.remote), createWatch(ctx.remote), canOpenOf(ctx.sidebarRightTabs), (sessionId, tabId) => {
     const source = ctx.sidebarRight.tabDomain.occurrence(sessionId, { id: tabId }).navigation
     return {
@@ -77,6 +84,12 @@ export function apply(ctx: ClientContext): void {
         })
         return () => { active = false; unsubscribe() }
       }, 'ui-sidebar-files: tab navigation'),
+    }
+  }, (sessionId) => {
+    const read: ReadLayers = async (...args) => preview.getSnapshot()?.bind(sessionId)(...args)
+    return {
+      subscribe: listener => preview.subscribe(listener),
+      getSnapshot: () => preview.getSnapshot() ? read : undefined,
     }
   })
   // A Factory runs its inject per occurrence, so each store instance gets its

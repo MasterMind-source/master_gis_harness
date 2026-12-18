@@ -7,11 +7,33 @@
  * @module @deepseek-ai/dsh-web-app/startup
  */
 
+import ShellExecutor from '@deepseek-ai/dsh-shell'
+import type {} from '@deepseek-ai/dsh-sandbox-policy'
+import z from '@deepseek-ai/schemastery'
 import { Command } from 'commander'
 import type { Context } from '@deepseek-ai/cordis'
 import { parseCmdline } from '@deepseek-ai/dsh-cmdline'
 import { isWildcardHost, type TlsConfig } from '@deepseek-ai/dsh-host-webserver'
 import { parsePublicUrl } from './public-url.ts'
+
+// Permission presets read the deployment mode from the shell service even
+// when the profile has no command executor.
+class PolicyOnlyShell extends ShellExecutor {
+  static inject = ['sandboxPolicy']
+
+  override get sandboxMode() { return this.ctx.sandboxPolicy.defaultMode }
+
+  private refusal(): Error {
+    return Object.assign(new Error('Command execution is disabled in this profile'), { code: 'SHELL_DISABLED' })
+  }
+
+  resolve(): never { throw this.refusal() }
+
+  execute(): Promise<never> { return Promise.reject(this.refusal()) }
+}
+
+/** Keep permission selection available in profiles without an executable shell. */
+export const Config = z.object({ policyOnlyShell: z.boolean().default(false) })
 
 /** Stable Cordis plugin name. */
 export const name = 'web-startup'
@@ -87,8 +109,10 @@ Examples:
  * including an unpaired TLS certificate or key, are usage errors; rejection
  * and `--help` provide no service.
  * @param ctx - plugin context carrying the command line.
+ * @param config - whether this profile denies all shell commands.
  */
-export function apply(ctx: Context): void {
+export function apply(ctx: Context, config?: { policyOnlyShell: boolean }): void {
+  if (config?.policyOnlyShell) ctx.plugin(PolicyOnlyShell)
   const program = webCommand()
   program.action(() => {
     const options = program.opts<WebOptions>()

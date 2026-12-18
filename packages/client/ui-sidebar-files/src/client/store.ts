@@ -89,6 +89,8 @@ export type LevelState =
  * the Host reports it, and a child is the parent joined with the entry name.
  */
 export interface FilesTreeState {
+  /** Show every directory entry without dataset grouping. */
+  rawFiles?: boolean
   autoRefresh: boolean
   /** Absolute path of the workspace root this tree is rooted at. */
   root: string
@@ -235,6 +237,7 @@ function tree(state: FilesState, paneId: PaneId): FilesTreeState {
 
 /** The tree store's write set; every action names the pane it writes. */
 type FilesActions = {
+  rawFiles: (draft: FilesState, paneId: PaneId, raw: boolean) => void
   autoRefresh: (draft: FilesState, paneId: PaneId, enabled: boolean) => void
   start: (draft: FilesState, paneId: PaneId, root: string) => void
   loading: (draft: FilesState, paneId: PaneId, path: string) => void
@@ -257,6 +260,7 @@ export function createFilesStore(): EngineStoreHandle<FilesState, FilesActions> 
   return defineStore({
     init: (): FilesState => ({ byPane: {} }),
     actions: {
+      rawFiles: (d, paneId, raw) => { tree(d, paneId).rawFiles = raw },
       autoRefresh: (d, paneId: PaneId, enabled: boolean) => { tree(d, paneId).autoRefresh = enabled },
       /**
        * Seed one pane's tree at its workspace root, with the root expanded.

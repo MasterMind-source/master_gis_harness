@@ -21,6 +21,7 @@ import type { FileTreeInput } from '../src/client/FileTree.tsx'
 import type { FactoryComponentPropsOf } from '@deepseek-ai/dsh-client-ui-slots'
 import type { PaneId, TabId } from '@deepseek-ai/dsh-client-ui-dockkit'
 import { filesFace } from '../src/client/face.ts'
+import type { ReadLayers } from '../src/client/dataset-reader.ts'
 import type { FilesInjected } from '../src/client/face.ts'
 import { FileNavigator } from '../src/client/FileNavigator.tsx'
 import { FilesBody } from '../src/client/FilesBody.tsx'
@@ -54,6 +55,7 @@ interface MockedTabActions {
 
 /** What the tab and its pane look like to the components; a spec may change it and rerender. */
 export interface Placement {
+  readLayers?: ReadLayers
   contentId: string
   isFloating?: boolean
   /** The tab drawing; a spec changes it, with `signal`, to replace the tab in the same pane. */
@@ -162,6 +164,7 @@ function harness(placement: Placement, controller: AbortController) {
       const source = keyedHooks.rowWidth(paneId)
       return useSyncExternalStore(listener => source.subscribe(listener), () => source.getSnapshot())
     },
+    useDatasets: <S,>(sel: (read: ReadLayers | undefined) => S) => sel(placement.readLayers),
     useCanOpen: <S,>(sel: (check: (address: string) => boolean) => S) =>
       sel(useSyncExternalStore(listener => hooks.canOpen.subscribe(listener), () => hooks.canOpen.getSnapshot())),
     t,

@@ -254,3 +254,7 @@
 .titleIcon {
   flex: none;
 }
+
+.rawFiles {
+  margin: 6px 10px;
+}

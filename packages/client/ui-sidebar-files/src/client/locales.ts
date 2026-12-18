@@ -20,6 +20,14 @@ declare module '@deepseek-ai/dsh-client-ui-slots' {
 
 /** Simplified Chinese dictionary and key-set source of truth. */
 export const zh = {
+  'dataset.raw': '原始文件列表',
+  'dataset.companions': '{count} 个伴生文件',
+  'dataset.expand': '{name} 的图层',
+  'dataset.layers': '图层',
+  'dataset.failed': '无法读取图层',
+  'dataset.empty': '没有矢量图层',
+  'dataset.features': '{count} 个要素',
+  'dataset.extent': '范围 {extent}',
   'shortcut.noSession': '请先选择会话',
   'type.label': '文件',
   'guide.title': '工作区文件',
@@ -48,6 +56,14 @@ export type SidebarFilesKey = keyof typeof zh
 
 /** English dictionary, checked against the Chinese key set. */
 export const en = {
+  'dataset.raw': 'Raw file list',
+  'dataset.companions': 'Companion files ({count})',
+  'dataset.expand': 'Layers in {name}',
+  'dataset.layers': 'Layers',
+  'dataset.failed': 'Could not read layers',
+  'dataset.empty': 'No vector layers',
+  'dataset.features': 'Features: {count}',
+  'dataset.extent': 'Extent: {extent}',
   'shortcut.noSession': 'Select a session first',
   'type.label': 'Files',
   'guide.title': 'Workspace files',
@@ -73,6 +89,14 @@ export const en = {
 
 /** Japanese copy, checked against the English keys. */
 export const ja = {
+  'dataset.raw': '元のファイル一覧',
+  'dataset.companions': '関連ファイル ({count})',
+  'dataset.expand': '{name} のレイヤー',
+  'dataset.layers': 'レイヤー',
+  'dataset.failed': 'レイヤーを読み取れません',
+  'dataset.empty': 'ベクターレイヤーなし',
+  'dataset.features': '地物数 {count}',
+  'dataset.extent': '範囲 {extent}',
   'shortcut.noSession': '先にセッションを選択してください',
   'type.label': 'ファイル',
   'guide.title': 'ワークスペースのファイル',
@@ -98,6 +122,14 @@ export const ja = {
 
 /** Spanish dictionary, checked against the English keys. */
 export const es = {
+  'dataset.raw': 'Lista de archivos originales',
+  'dataset.companions': 'Archivos asociados ({count})',
+  'dataset.expand': 'Capas de {name}',
+  'dataset.layers': 'Capas',
+  'dataset.failed': 'No se pudieron leer las capas',
+  'dataset.empty': 'Sin capas vectoriales',
+  'dataset.features': 'Entidades: {count}',
+  'dataset.extent': 'Extensión: {extent}',
   'shortcut.noSession': 'Seleccione una sesión primero',
   'type.label': 'Archivos',
   'guide.title': 'Archivos de espacio de trabajo',
@@ -123,6 +155,14 @@ export const es = {
 
 /** French dictionary, checked against the English keys. */
 export const fr = {
+  'dataset.raw': 'Fichiers bruts',
+  'dataset.companions': 'Fichiers associés ({count})',
+  'dataset.expand': 'Couches de {name}',
+  'dataset.layers': 'Couches',
+  'dataset.failed': 'Lecture des couches impossible',
+  'dataset.empty': 'Aucune couche vectorielle',
+  'dataset.features': 'Entités : {count}',
+  'dataset.extent': 'Emprise : {extent}',
   'shortcut.noSession': "Sélectionnez d'abord une session",
   'type.label': 'Fichiers',
   'guide.title': "Fichiers de l'espace de travail",
@@ -148,6 +188,14 @@ export const fr = {
 
 /** German dictionary, checked against the English keys. */
 export const de = {
+  'dataset.raw': 'Rohdateiliste',
+  'dataset.companions': 'Begleitdateien ({count})',
+  'dataset.expand': 'Layer in {name}',
+  'dataset.layers': 'Layer',
+  'dataset.failed': 'Layer konnten nicht gelesen werden',
+  'dataset.empty': 'Keine Vektorlayer',
+  'dataset.features': 'Objekte: {count}',
+  'dataset.extent': 'Ausdehnung: {extent}',
   'shortcut.noSession': 'Wählen Sie zunächst eine Sitzung aus',
   'type.label': 'Dateien',
   'guide.title': 'Arbeitsbereichsdateien',
@@ -173,6 +221,14 @@ export const de = {
 
 /** Russian dictionary, checked against the English keys. */
 export const ru = {
+  'dataset.raw': 'Исходные файлы',
+  'dataset.companions': 'Связанные файлы ({count})',
+  'dataset.expand': 'Слои {name}',
+  'dataset.layers': 'Слои',
+  'dataset.failed': 'Не удалось прочитать слои',
+  'dataset.empty': 'Нет векторных слоёв',
+  'dataset.features': 'Объекты: {count}',
+  'dataset.extent': 'Границы: {extent}',
   'shortcut.noSession': 'Сначала выберите сеанс',
   'type.label': 'Файлы',
   'guide.title': 'Файлы рабочей области',
@@ -198,6 +254,14 @@ export const ru = {
 
 /** Portuguese dictionary, checked against the English keys. */
 export const pt = {
+  'dataset.raw': 'Lista de arquivos originais',
+  'dataset.companions': 'Arquivos associados ({count})',
+  'dataset.expand': 'Camadas de {name}',
+  'dataset.layers': 'Camadas',
+  'dataset.failed': 'Não foi possível ler as camadas',
+  'dataset.empty': 'Sem camadas vetoriais',
+  'dataset.features': 'Feições: {count}',
+  'dataset.extent': 'Extensão: {extent}',
   'shortcut.noSession': 'Selecione uma sessão primeiro',
   'type.label': 'Arquivos',
   'guide.title': 'Arquivos do espaço de trabalho',

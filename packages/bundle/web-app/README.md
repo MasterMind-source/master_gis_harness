@@ -88,6 +88,8 @@ When you launch `dsh --profile web` over SSH, the URL line still prints but the 
 
 ### Per-session agent setup
 
+GIS workbenches mount only their own preset. The shared bundles still ship coding packages. These profiles disable PTC, command executors, terminal access, developer panels and workflow cards. The permission selector reads the sandbox mode through a shell service that refuses every command. The [workspace tree](../../client/ui-sidebar-files/README.md#the-tree) uses the sandboxed filesystem.
+
 Each browser session selects a shipped preset (`standard` by default). The Agent presets settings page changes the default and edits preset child plugins; saves persist in `$DSH_HOME/profiles/web/cordis.patch.yml`. Standard and Creator enable the plugin-management tool only when the Host provides an editable profile.
 
 -----

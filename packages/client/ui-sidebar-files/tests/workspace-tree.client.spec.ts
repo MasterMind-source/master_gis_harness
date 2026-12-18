@@ -40,6 +40,20 @@ describe('workspace tree keys', () => {
   })
 })
 
+it('leaves ambiguous stems and companions from other directories accessible', () => {
+  const level = (...names: string[]): FilesTreeState['levels'][string] => ({
+    kind: 'ready', level: { entries: names.map(name => ({ name, type: 'file' })), truncated: false },
+  })
+  const levels = {
+    '/maps': level('town.shp', 'Town.SHP', 'town.dbf', 'roads.shp', 'ROADS.PRJ'),
+    '/maps/sub': level('roads.cpg'),
+  }
+  const grouped = workspaceEntries(levels, true)
+  expect(grouped.map(entry => entry.name)).toEqual(['town.shp', 'Town.SHP', 'town.dbf', 'roads.shp', 'roads.cpg'])
+  expect(grouped[3]?.meta?.companions?.map(file => file.path)).toEqual(['/maps/ROADS.PRJ'])
+  expect(workspaceEntries(levels)).toHaveLength(6)
+})
+
 describe('workspaceDirectories', () => {
   it('reports a directory loading until its first listing, then its failure and truncation', () => {
     const failure = new RemoteError('workspace-file/not-found', 'gone', { path: '/r' })

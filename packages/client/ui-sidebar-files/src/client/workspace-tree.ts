@@ -56,11 +56,37 @@ export function parentOf(tree: FilesTreeState, path: string): string {
  * Every listed entry of a pane's tree, collapsed levels included, each named
  * as its listing spells it.
  * @param levels - the pane's level states.
+ * @param grouped - combine companion files only within the same listing.
  * @returns the entries keyed as the tree draws them.
  */
-export function workspaceEntries(levels: FilesTreeState['levels']): TreeEntry[] {
-  return Object.entries(levels).flatMap(([path, level]) => level.kind !== 'ready' ? [] : level.level.entries
-    .map(entry => ({ path: childPath(path, entry.name), name: entry.name, meta: { kind: entry.type } })))
+export function workspaceEntries(levels: FilesTreeState['levels'], grouped = false): TreeEntry[] {
+  return Object.entries(levels).flatMap(([path, level]) => {
+    if (level.kind !== 'ready') return []
+    const entries: TreeEntry[] = level.level.entries.map(entry => ({
+      path: childPath(path, entry.name), name: entry.name, meta: { kind: entry.type },
+    }))
+    if (!grouped) return entries
+    const groups = new Map<string, TreeEntry[] | undefined>()
+    const stem = (entry: TreeEntry): string => entry.name.slice(0, -4).toLowerCase()
+    for (const entry of entries) {
+      if (entry.meta?.kind !== 'file' || !/^.+\.shp$/iu.test(entry.name)) continue
+      // Case-sensitive filesystems can hold two equally plausible owners.
+      const key = stem(entry)
+      groups.set(key, groups.has(key) ? undefined : [])
+    }
+    const visible = entries.filter((entry) => {
+      if (entry.meta?.kind !== 'file' || !/\.(dbf|shx|prj|cpg)$/iu.test(entry.name)) return true
+      const companions = groups.get(stem(entry))
+      if (!companions) return true
+      companions.push(entry)
+      return false
+    })
+    return visible.map((entry) => {
+      if (entry.meta?.kind !== 'file' || !/\.shp$/iu.test(entry.name)) return entry
+      const companions = groups.get(stem(entry))
+      return companions && companions.length ? { ...entry, meta: { ...entry.meta, companions } } : entry
+    })
+  })
 }
 
 /**

@@ -14,6 +14,8 @@ import type { FactoryComponentPropsOf } from '@deepseek-ai/dsh-client-ui-slots'
 import type { ContextMenuTriggerProps } from '@deepseek-ai/dsh-client-ui-context-menu/client'
 import { FileTypeIcon, classifyFileType, IconFolderCloseRegular, IconFolderOpenRegular } from '@deepseek-ai/dsh-client-ui-primitives'
 import type {} from './locales.ts'
+import type { ReadLayers } from './dataset-reader.ts'
+import { DatasetDetails } from './DatasetDetails.tsx'
 import css from './FileTree.module.css'
 
 /** What a row is: a directory toggles, a file opens, and anything else is listed without either. */
@@ -27,6 +29,8 @@ export interface TreeEntryMeta {
   readonly hidden?: boolean
   /** Size in bytes; absent means unknown. The tree does not draw it. */
   readonly size?: number
+  /** Same-directory files grouped under this Shapefile. */
+  readonly companions?: readonly TreeEntry[]
 }
 
 /**
@@ -55,6 +59,8 @@ export interface TreeDirectoryState {
 
 /** The `sidebar.files.tree` Factory's input: data and callbacks only. */
 export interface FileTreeInput {
+  /** Enable dataset details in a grouped workspace listing. */
+  readonly readLayers?: ReadLayers | undefined
   /** The root's key; the root itself has no row and its entries are always shown. */
   readonly root: string
   /**
@@ -212,6 +218,9 @@ function Entry({ node, tree }: { node: TreeNode; tree: TreeContext }): ReactNode
       </li>
     )
   }
+  const details = kind === 'file' && input.readLayers && (
+    <DatasetDetails entry={entry} input={input} readLayers={input.readLayers} t={tree.t} />
+  )
   if (kind === 'file' && input.canOpen?.(entry) !== false) {
     const current = entry.path === input.current
     return (
@@ -226,6 +235,7 @@ function Entry({ node, tree }: { node: TreeNode; tree: TreeContext }): ReactNode
           </button>
           <div className={css.accessory}><Accessory entry={entry} /></div>
         </div>
+        {details}
       </li>
     )
   }
@@ -240,6 +250,7 @@ function Entry({ node, tree }: { node: TreeNode; tree: TreeContext }): ReactNode
         </span>
         <div className={css.accessory}><Accessory entry={entry} /></div>
       </div>
+      {details}
     </li>
   )
 }

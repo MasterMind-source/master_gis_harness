@@ -67,7 +67,7 @@ async function boot() {
       return () => { dictionaries.delete(ns) }
     }),
   }
-  const workspaceFiles = { list: vi.fn() }
+  const workspaceFiles = { list: vi.fn(), stat: vi.fn() }
   const navigation = createSnapshotStore({ address: 'sidebar://files', params: undefined, revision: 0 })
   const source = {
     getSnapshot: () => navigation.getSnapshot(),
@@ -87,11 +87,12 @@ async function boot() {
   ctx.provide('sidebarRightTabs', tabs as never)
   ctx.provide('slots', slots as never)
   ctx.provide('locale', locale as never)
-  ctx.provide('remote', { workspaceFiles } as never)
+  const remote = { workspaceFiles, gisDataPreview: { inspect: vi.fn() } }
+  ctx.provide('remote', remote as never)
   ctx.provide('remote.workspaceFiles', workspaceFiles as never)
   const fiber = ctx.plugin({ inject: [...inject], apply })
   await fiber.await()
-  return { ctx, tabs, registered, dictionaries, fiber, sidebar, commands, slots, navigation, source }
+  return { ctx, remote, tabs, registered, dictionaries, fiber, sidebar, commands, slots, navigation, source }
 }
 
 /** Run the files command for one target. */
@@ -103,6 +104,28 @@ function run(h: Awaited<ReturnType<typeof boot>>, target: object): void {
 }
 
 describe('ui-sidebar-files apply', () => {
+  it('binds the optional preview reader to its service lifetime and the current Session', async () => {
+    const { ctx, fiber, remote, registered } = await boot()
+    onTestFinished(() => fiber.dispose())
+    const page = registered.find(entry => entry.name === 'sidebar.right.pane.tab')!
+    const face = page.inject!(SESSION, page.store!.create(SESSION).actions) as FilesInjected
+    const { datasets } = face.hooks
+    expect(datasets.getSnapshot()).toBeUndefined()
+    const provider = ctx.plugin((scope) => { scope.provide('remote.gisDataPreview', remote.gisDataPreview as never) })
+    await provider.await()
+    const read = datasets.getSnapshot()!
+    expect(read).toBeTypeOf('function')
+    remote.workspaceFiles.stat.mockResolvedValue({ ok: true, value: { version: 'v1', bytes: 90 } })
+    remote.gisDataPreview.inspect.mockResolvedValue({ ok: false })
+    const { signal } = new AbortController()
+    expect(await read('/city.gpkg', undefined, signal)).toBeUndefined()
+    expect(remote.gisDataPreview.inspect).toHaveBeenCalledWith(SESSION, '/city.gpkg', { kind: 'metadata' }, signal)
+    await provider.dispose()
+    expect(datasets.getSnapshot()).toBeUndefined()
+    expect(await read('/city.gpkg', undefined, signal)).toBeUndefined()
+    expect(remote.workspaceFiles.stat).toHaveBeenCalledTimes(1)
+  })
+
   it('opens files for the command target and refuses without a selected Session', async () => {
     const h = await boot()
     try {

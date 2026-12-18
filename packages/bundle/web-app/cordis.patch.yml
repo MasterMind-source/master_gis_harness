@@ -14,6 +14,19 @@
 
 # ── surface-specific values the base deliberately omits ─────────────────────
 
+# Match the actual bundle even when a user renames a workbench profile.
+- id: ptc-runtime
+  disabled: &gisWorkbench !!js >-
+    ctx.get('profileContext')?.startedBundles.some(id => /^@deepseek-ai\/dsh-gis-(core|terrain-hydro|remote-sensing|3d-survey|dev-authoring)$/.test(id)) ?? false
+
+- id: bash-sandbox
+  disabled: !!js >-
+    process.platform === 'win32' || (ctx.get('profileContext')?.startedBundles.some(id => /^@deepseek-ai\/dsh-gis-(core|terrain-hydro|remote-sensing|3d-survey|dev-authoring)$/.test(id)) ?? false)
+
+- id: pwsh-sandbox
+  disabled: !!js >-
+    process.platform !== 'win32' || (ctx.get('profileContext')?.startedBundles.some(id => /^@deepseek-ai\/dsh-gis-(core|terrain-hydro|remote-sensing|3d-survey|dev-authoring)$/.test(id)) ?? false)
+
 - id: system-prompt
   config:
     personaPrefix: >-
@@ -124,6 +137,7 @@
     # Workspace file service: bounded read, directory listing, and the
     # agent-write change feed inside the session workspace root.
     - id: terminal-controller
+      disabled: *gisWorkbench
       name: '@deepseek-ai/dsh-api-terminal-controller'
     - id: workspace-files
       name: '@deepseek-ai/dsh-api-workspace-files'
@@ -151,18 +165,22 @@
       name: '@deepseek-ai/dsh-api-workspace-controller'
 
     - id: cordis-host-runner
+      disabled: *gisWorkbench
       name: '@deepseek-ai/dsh-cordis-host-runner'
 
     # The Host inspect providers are process-global: the registry rejects a
     # duplicate id, so they register here once and every preset's `tool-cordis`
     # row reads them.
     - id: cordis-inspect-providers
+      disabled: *gisWorkbench
       name: '@deepseek-ai/dsh-tool-cordis/host'
 
     # Ordinary provider for the parsed Web flags. Its plugin-level injection
     # waits for cmdlineArgs; no launcher metadata or special row kind is needed.
     - id: web-startup
       name: '@deepseek-ai/dsh-web-app/startup'
+      config:
+        policyOnlyShell: *gisWorkbench
 
     # ── layer 2: transport/service ──────────────────────────────────────────────
 
@@ -205,6 +223,7 @@
     # the sections, and a persona that suppresses optional runtime context
     # also drops the two value lines.
     - id: harness-dev-context
+      disabled: *gisWorkbench
       name: '@deepseek-ai/dsh-harness-dev-context'
 
     # The client-plugin reload chain, always mounted: it is idle until a
@@ -245,6 +264,7 @@
       name: '@deepseek-ai/dsh-api-remotes'
 
     - id: cordis-client-runner
+      disabled: *gisWorkbench
       name: '@deepseek-ai/dsh-cordis-client-runner'
 
     - id: ui-theme
@@ -294,6 +314,7 @@
       disabled: !!js "ctx.get('profileContext')?.name !== 'desktop'"
 
     - id: ui-sidebar-terminal
+      disabled: *gisWorkbench
       name: '@deepseek-ai/dsh-client-ui-sidebar-terminal'
     # The right Sidebar's workspace file tree tab type.
     - id: ui-sidebar-files
@@ -312,11 +333,13 @@
     # and removes the profile's bundles through the `pluginManager` Remote.
     # Without a profile-backed Host it reports itself unavailable.
     - id: ui-plugin-manager
+      disabled: *gisWorkbench
       name: '@deepseek-ai/dsh-client-ui-plugin-manager'
 
     # Read-only Plugin list tab in the Settings Plugins section; the built-in
     # bundles the sidebar page leaves out are inspected here.
     - id: ui-settings-plugin-inventory
+      disabled: *gisWorkbench
       name: '@deepseek-ai/dsh-client-ui-settings-plugin-inventory'
 
     - id: ui-conversation
@@ -346,6 +369,7 @@
       name: '@deepseek-ai/dsh-client-ui-tool'
 
     - id: ui-cordis
+      disabled: *gisWorkbench
       name: '@deepseek-ai/dsh-client-ui-cordis'
 
     - id: deliverable-file-references
@@ -369,6 +393,7 @@
     # Durable workflow lifecycle as an independent Chat node after the
     # existing generic workflow tool row.
     - id: ui-workflow-run
+      disabled: *gisWorkbench
       name: '@deepseek-ai/dsh-client-ui-workflow-run'
 
     # Input triggers: the '/' | '@' pipeline (ui-input-trigger), the command surface over
@@ -383,6 +408,7 @@
       name: '@deepseek-ai/dsh-client-ui-skill'
 
     - id: ui-subagent
+      disabled: *gisWorkbench
       name: '@deepseek-ai/dsh-client-ui-subagent'
 
     - id: ui-reference
@@ -396,15 +422,18 @@
     # Background jobs: the session-header roster with on-demand streaming
     # record panels over the session job-output service.
     - id: ui-jobs
+      disabled: *gisWorkbench
       name: '@deepseek-ai/dsh-client-ui-jobs'
 
     # Task management and Session reminder catalog over the Host Schedule
     # service mounted above.
     - id: ui-schedule
+      disabled: *gisWorkbench
       name: '@deepseek-ai/dsh-client-ui-schedule'
 
     # Goal surface: GoalBar in the input dock over the goal session projection.
     - id: ui-goal
+      disabled: *gisWorkbench
       name: '@deepseek-ai/dsh-client-ui-goal'
 
     # The feedback surface: Like/Dislike in the assistant-message action
@@ -423,11 +452,13 @@
     # The agent-preset row in General settings: the default preset for
     # sessions created later. Absent a roster it renders nothing.
     - id: ui-agent-preset
+      disabled: *gisWorkbench
       name: '@deepseek-ai/dsh-client-ui-agent-preset'
 
     # Region-local More menus: pin or unpin plugin launchers and start a
     # plugin draft.
     - id: entry-customization
+      disabled: *gisWorkbench
       name: '@deepseek-ai/dsh-client-ui-entry-customization'
 
     - id: ui-settings-session-log
@@ -437,25 +468,31 @@
     # row the inventory tab registers into. The official configuration pages
     # are the companion rows below.
     - id: ui-settings-plugins
+      disabled: *gisWorkbench
       name: '@deepseek-ai/dsh-client-ui-settings-plugins'
 
     # The official settings pages: one companion package per host-plane
     # namespace, each registering its page into the Plugins page while the
     # Host serves the namespace.
     - id: ui-settings-shell
+      disabled: *gisWorkbench
       name: '@deepseek-ai/dsh-client-ui-settings-shell'
 
     - id: ui-settings-agent-loop
+      disabled: *gisWorkbench
       name: '@deepseek-ai/dsh-client-ui-settings-agent-loop'
 
     - id: ui-settings-subagent
+      disabled: *gisWorkbench
       name: '@deepseek-ai/dsh-client-ui-settings-subagent'
 
     - id: ui-settings-web-search
+      disabled: *gisWorkbench
       name: '@deepseek-ai/dsh-client-ui-settings-web-search'
 
     # Plan control: the composer plan seat over the plan projection + /plan channel.
     - id: ui-plan
+      disabled: *gisWorkbench
       name: '@deepseek-ai/dsh-client-ui-plan'
 
     - id: ui-user-questions

@@ -16,6 +16,7 @@ import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import { childPath, locateFile, relativeFileOf, type DirLevel, type FilesStoreInstance } from './store.ts'
 import type { WorkspaceFileWatchFrame } from '@deepseek-ai/dsh-api-workspace-files/types'
 import { RemoteError } from '@deepseek-ai/dsh-typert-protocol'
+import type { ReadLayers } from './dataset-reader.ts'
 import { DirectoryNode } from './directory-node.ts'
 import { FILL_BELOW, FULLSCREEN_QUERY } from './navigator-layout.ts'
 
@@ -210,6 +211,8 @@ export interface FilesInjected {
    */
   readonly toggleDrawn: (paneId: PaneId, toggle: HTMLElement | null) => void
   readonly hooks: {
+    /** Available while the GIS preview Remote is mounted. */
+    readonly datasets: HostObservable<ReadLayers | undefined>
     /** Whether some registered tab type can open an address; a new predicate whenever the tab types change. */
     readonly canOpen: HostObservable<(address: string) => boolean>
   }
@@ -317,6 +320,7 @@ export type PlaceFace = (tabId: TabId, face: FilesInjected) => () => void
  * @param watch - target-scoped directory observation.
  * @param canOpen - whether some tab type can open an address.
  * @param navigationOf - the attached tab's navigation; subscriptions end with this plugin or their disposer.
+ * @param datasets - optional session-bound GIS reader.
  * @returns the face factory: session, its store instance, and where to place the face beside tabs in, face out.
  */
 export function filesFace(
@@ -324,6 +328,7 @@ export function filesFace(
   watch: WatchWorkspaceDirectory,
   canOpen: HostObservable<(address: string) => boolean>,
   navigationOf: (sessionId: SessionId, tabId: TabId) => HostObservable<SidebarRightTabNavigation>,
+  datasets: (id: SessionId) => HostObservable<ReadLayers | undefined> = () => createSnapshotStore(undefined),
 ): (
   sessionId: SessionId,
   store: Pick<FilesStoreInstance, 'actions' | 'getSnapshot' | 'subscribe'>,
@@ -761,7 +766,7 @@ export function filesFace(
         if (pane !== undefined) pane.toggle = undefined
         drop(paneId)
       },
-      hooks: { canOpen },
+      hooks: { canOpen, datasets: datasets(sessionId) },
       keyedHooks: { rowWidth: paneId => record(paneId as PaneId).width },
     }
     return face

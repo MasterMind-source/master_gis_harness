@@ -13,6 +13,7 @@ import clsx from 'clsx'
 import type { UseSidebarRightTabInfo } from '@deepseek-ai/dsh-client-ui-sidebar-right/client'
 import type { TreeEntry } from './FileTree.tsx'
 import type { FactoryComponentPropsOf } from '@deepseek-ai/dsh-client-ui-slots'
+import { Checkbox } from '@deepseek-ai/dsh-client-ui-primitives'
 import { fileAddressFor } from '@deepseek-ai/dsh-util-workspace-path'
 import type { FilesInjected } from './face.ts'
 import { DEFAULT_NAVIGATOR_WIDTH, PUSH_FROM, locateFile, navigatorGeometry, relativeFileOf, type createFilesStore } from './store.ts'
@@ -69,7 +70,7 @@ function navigatorMode(rowWidth: number | undefined): NavigatorMode {
  * @returns the navigator, or nothing while hidden or without a workspace.
  */
 export function FileNavigator({
-  useTabInfo, page, onOpen, sessionId, useSessions, useStore, actions, useRowWidth, useCanOpen,
+  useTabInfo, page, onOpen, sessionId, useSessions, useStore, actions, useRowWidth, useCanOpen, useDatasets,
   attach, placeBeside, hold, toggle, scrolled, bodyDrawn, currentDrawn, navigatorDrawn, t, renderFactorySlot, useContextMenu,
 }: FactoryComponentPropsOf<'sidebar.files.navigator'>): ReactNode {
   const { tab, panel } = useTabInfo()
@@ -79,6 +80,7 @@ export function FileNavigator({
   const state = useStore(store => store.byPane[paneId])
   const rowWidth = useRowWidth(paneId)
   const canOpen = useCanOpen(check => check)
+  const readLayers = useDatasets(read => read)
   const open = page || state?.open === true
   // Measured by the face; the viewport rule is CSS's, read again when a file opens.
   const mode = navigatorMode(rowWidth)
@@ -109,7 +111,9 @@ export function FileNavigator({
   const root = tree?.root
   const levels = tree?.levels
   const expanded = tree?.expanded
-  const entries = useMemo(() => levels === undefined ? undefined : workspaceEntries(levels), [levels])
+  const raw = tree?.rawFiles === true
+  const grouped = readLayers !== undefined && !raw
+  const entries = useMemo(() => levels === undefined ? undefined : workspaceEntries(levels, grouped), [levels, grouped])
   const directories = useMemo(
     () => root === undefined || levels === undefined || expanded === undefined
       ? undefined
@@ -191,6 +195,10 @@ export function FileNavigator({
           }}
         />
       )}
+      {readLayers && tree && (
+        <Checkbox className={css.rawFiles} checked={raw} label={t('dataset.raw')}
+          onChange={(checked) => { actions.rawFiles(paneId, checked) }} />
+      )}
       <div
         ref={bodyRef}
         className={css.body}
@@ -200,7 +208,7 @@ export function FileNavigator({
       >
         {view === undefined || entries === undefined || directories === undefined
           ? <p className={css.note} data-files-row="loading">{t('loading')}</p>
-          : renderFactorySlot('sidebar.files.tree', { ...view, entries, directories, current: location?.current, currentRef })}
+          : renderFactorySlot('sidebar.files.tree', { ...view, entries, directories, readLayers: grouped ? readLayers : undefined, current: location?.current, currentRef })}
       </div>
     </aside>
   )

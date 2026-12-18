@@ -111,3 +111,54 @@
   color: var(--dsw-alias-label-tertiary);
   font-size: 12px;
 }
+
+.dataset {
+  margin: 0 10px 5px 32px;
+  color: var(--dsw-alias-label-secondary);
+  overflow-wrap: anywhere;
+}
+
+.dataset button,
+.dataset summary {
+  padding: 3px 0;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+}
+
+.dataset > button,
+.dataset > span {
+  display: block;
+}
+
+.dataset button:hover,
+.dataset summary:hover,
+.dataset [aria-current] {
+  color: var(--dsw-alias-label-primary);
+  text-decoration: underline;
+}
+
+.dataset [aria-expanded]::before {
+  display: inline-block;
+  margin-inline-end: 6px;
+  border-block: 4px solid transparent;
+  border-inline-start: 6px solid currentColor;
+  content: '';
+}
+
+.dataset [aria-expanded='true']::before {
+  transform: rotate(90deg);
+}
+
+.dataset p,
+.dataset li {
+  margin: 3px 0;
+}
+
+.dataset li > div {
+  color: var(--dsw-alias-label-primary);
+  font-weight: 500;
+}
