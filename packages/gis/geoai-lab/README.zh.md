@@ -40,7 +40,9 @@ kind: package-bundle
 <a id="dev-note"></a>
 ## 开发备注
 
-使用固定的本地 Fedora CPU 镜像、uv CPython 3.12.13 和 `docker/gis-oci-gpu/wheels.txt` 中的缓存包。`GIS_GPU_SPATIAL` 指向 CPython 3.12 空间依赖目录，`GIS_GPU_WHEELHOUSE` 指向含 `SHA256SUMS`、已审查的 Ultralytics 轮包及缺失依赖的目录。缺少 Ultralytics 会导致离线 ABI 校验失败。运维人员从仓库根目录运行 `docker/gis-oci-gpu/build.sh OUTPUT_DIRECTORY`，审查并固定镜像 ID 和训练器摘要。使用 `./trainer` 的 `approvedTrainer`，传入调度服务的 `batches`、监控参数和私有目录。每个 UUID v4 任务在独占的 0700 子目录提供 `train.json`，每行样本为四个数值特征与一个二元标签组成的数组，文件为 JSON 数组。固定 FP32 线性分类器训练 20 轮，仅在显存回落、上下文消失后发布 `published/`。显存软上限取配置值、7680 MiB 和空闲量减 512 MiB 的最小值。独立评测调用[监护器](../sandbox-runner/host/gpu.py)的 `evaluate`，只给 CPU 容器传入测试样本和单个 safetensors 张量。
+使用固定的本地 Fedora CPU 镜像、uv CPython 3.12.13 和 `docker/gis-oci-gpu/wheels.txt` 中的缓存包。`GIS_GPU_SPATIAL` 指向 CPython 3.12 空间依赖目录。将 PyPI 上的 Ultralytics 和 Ultralytics THOP 两个轮包缓存到 `~/.cache/gis-oci-gpu/v7`，或用 `GIS_GPU_WHEELHOUSE` 指定其目录。`wheels.txt` 中的 SHA-256 对应完整的 `.whl` 文件或 uv 已解包的 `RECORD` 文件。离线探针核对 CUDA 和依赖版本，用包内 YAML 初始化 YOLO11n，不下载权重。运维人员从仓库根目录运行 `docker/gis-oci-gpu/build.sh OUTPUT_DIRECTORY`，审查并固定镜像 ID 和训练器摘要。
+
+使用 `./trainer` 的 `approvedTrainer`，传入调度服务的 `batches`、监控参数和私有目录。每个 UUID v4 任务在独占的 0700 子目录提供 `train.json`，每行样本为四个数值特征与一个二元标签组成的数组，文件为 JSON 数组。固定 FP32 线性分类器训练 20 轮，仅在显存回落、上下文消失后发布 `published/`。显存软上限取配置值、7680 MiB 和空闲量减 512 MiB 的最小值。独立评测调用[监护器](../sandbox-runner/host/gpu.py)的 `evaluate`，只给 CPU 容器传入测试样本和单个 safetensors 张量。
 
 运行本包的 `bundle` 后执行 `node --test tests/native.test.mjs`。需要时用 `GEOAI_TEST_DEPS` 指定隔离 CPU 依赖目录。在具备 Python 依赖及 GDAL 绑定的环境中执行 `PYTHONPATH=python python3 -B -m unittest discover -s tests -v` 复核独立控制点。
 
