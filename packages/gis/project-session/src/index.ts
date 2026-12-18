@@ -341,12 +341,12 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       const current = table.get(project.id)
       const link = current?.links.find(item => item.sessionId === request.sessionId && item.callId === request.callId &&
         item.pointer === '/output' && item.kind !== 'result')
-      const attached = () => project.sessionIds.includes(SessionId(request.sessionId)) &&
+      const attached = () => !closed && project.sessionIds.includes(SessionId(request.sessionId)) &&
         project.sessionIds.includes(SessionId(grant.initiator))
       if (!link || !attached() || current?.revision !== request.projectRevision ||
         exec.agent?.session.header.cwd !== project.path) fail('UNAUTHORIZED')
       const verified = await verifiedOutput(grant, link, project.path, exec.signal)
-      if (verified.sourceRevision !== request.sourceRevision || !attached() || closed ||
+      if (verified.sourceRevision !== request.sourceRevision || !attached() ||
         grantFor(exec) !== grant || !grant.workspaces.includes(project.id) ||
         !grant.sessions.includes(request.sessionId)) fail('UNAUTHORIZED')
       return verified
