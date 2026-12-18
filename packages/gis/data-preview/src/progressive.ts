@@ -64,6 +64,13 @@ const replySchema = z.discriminatedUnion('kind', [
     overviews: z.number().int().nonnegative() }),
 ])
 
+/** File identity shared by rendered snapshots and live selection checks. */
+export function datasetRevision(full: string, info: import('node:fs').BigIntStats): string {
+  return createHash('sha256').update(JSON.stringify([full, ...[
+    info.dev, info.ino, info.size, info.mtimeNs, info.ctimeNs,
+  ].map(String)])).digest('hex')
+}
+
 const defaults = new SnapshotCache()
 
 /** @returns Metadata or a bounded view over a private snapshot. */
@@ -79,9 +86,7 @@ export async function readDataset(runner: PreviewRunner, workspace: string, sess
     const snapshot = await withPreviewFile(workspace, session, path, format[1] * 1024 * 1024, async (fd, bytes, full) => {
       signal.throwIfAborted()
       const info = await fd.stat({ bigint: true })
-      const key = createHash('sha256').update(JSON.stringify([full, ...[
-        info.dev, info.ino, info.size, info.mtimeNs, info.ctimeNs,
-      ].map(String)])).digest('hex')
+      const key = datasetRevision(full, info)
       if (request.kind !== 'metadata' && request.revision !== key) return null
       const lease = await cache.acquire(key, fd, bytes, suffix, signal)
       release = lease.release
