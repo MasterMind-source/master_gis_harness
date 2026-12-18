@@ -30,7 +30,10 @@ export const name = 'gis-provenance-evidence'
 export const inject = ['tools', 'workspaceFiles', 'sessionPersistence', 'fs']
 const parameters = {
   kind: { type: 'string', enum: ['artifact', 'session', 'tool', 'evidence'], required: true, description: 'session lists invocations; tool selects callId; artifact selects callId and path; evidence selects callId and exact recorded receipt field.' },
-  sessionId: { type: 'string', description: 'Defaults to invoking Session. Cross-Session access is refused.' },
+  sessionId: { type: 'string', description: 'Source Session. Foreign access requires an authorized project artifact.' },
+  project: { type: 'string', description: 'Workspace ID for an exact cross-session output.' },
+  projectRevision: { type: 'integer', description: 'Current project association revision.' },
+  sourceRevision: { type: 'string', description: 'Source digest from project.associate.' },
   revision: { type: 'string', description: 'Optional producer projection revision from the preceding page; changed evidence fails with STALE_PAGE.' },
   callId: { type: 'string', description: 'Exact native call ID; required except for session view.' },
   path: { type: 'string', description: 'Exact recorded output path for artifact view; never an authorization root.' },
@@ -43,7 +46,7 @@ function parseQuery(raw: unknown, config: Config): Query {
   const a = object(raw)
   if (Object.keys(a).some(key => !(key in parameters))) throw new EvidenceError('QUERY', 'Unsupported selector field')
   if (!['session','tool','artifact','evidence'].includes(String(a.kind))) throw new EvidenceError('QUERY', 'Unsupported query kind')
-  for (const key of ['sessionId','revision','callId','path','sha256','field']) {
+  for (const key of ['sessionId','project','sourceRevision','revision','callId','path','sha256','field']) {
     const v = a[key]
     if (v !== undefined && (typeof v !== 'string' || v.length === 0 || Buffer.byteLength(v) > config.maxStringBytes || /[\x00-\x1f]/.test(v))) throw new EvidenceError('QUERY', 'Selector string exceeds budget or is malformed')
   }
@@ -156,14 +159,30 @@ export function apply(ctx: Context, config: Config): void {
   ctx.effect(() => async () => { shutdown.abort(new EvidenceError('DISPOSED', 'Plugin unloaded')); await Promise.allSettled([...active]) })
   ctx.effect(() => ctx.tools.register(defineTool({
     name: 'gis.provenance.query',
-    description: 'Inspect recorded GIS input/output lineage, parameters, versions and producer QC in the current Session. Returns source pointers and bounded pages; hash matches establish byte integrity, while independent QC and scientific certification remain unverified.',
+    description: 'Inspect recorded GIS input/output lineage, parameters, versions and producer QC in this Session or for one authorized project artifact. Returns source pointers and bounded pages; hash matches establish byte integrity, while independent QC and scientific certification remain unverified.',
     parameters,
     output: { schema: { type: 'object', additionalProperties: true }, render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }] },
     async execute(raw, exec) {
       const query = parseQuery(raw, config), session = exec.agent?.session
       const workspaceRoot = session?.header.cwd
       if (!session || session.id !== exec.agent?.id || !workspaceRoot) throw new EvidenceError('WORKSPACE', 'Native invoking Session cwd required')
-      if (query.sessionId !== undefined && query.sessionId !== session.id) throw new EvidenceError('SCOPE', 'Cross-Session queries are not authorized')
+      const cross = query.sessionId !== undefined && query.sessionId !== session.id
+      const id = (query.sessionId ?? session.id) as typeof session.id
+      const deny = (): never => { throw new EvidenceError('SCOPE', 'An authorized exact project output is required') }
+      const authorizeOutput = async () => {
+        if (!cross) {
+          if (query.project !== undefined || query.sourceRevision !== undefined || query.projectRevision !== undefined) deny()
+          return
+        }
+        if (query.kind !== 'artifact' || query.offset || !query.callId || !query.project || !query.sourceRevision ||
+          typeof query.projectRevision !== 'number' || !Number.isSafeInteger(query.projectRevision)) return deny()
+        const grant = await ctx.serial('gis/authorize-receipt-v1', { ...exec, signal }, {
+          sessionId: id, project: query.project, projectRevision: query.projectRevision,
+          sourceRevision: query.sourceRevision, callId: query.callId,
+        })
+        if (!grant || grant.path !== query.path || (query.sha256 && grant.sha256 !== query.sha256)) return deny()
+        return grant
+      }
       const timeout = config.timeoutMs ?? 120000, deadline = performance.now() + timeout
       const signal = AbortSignal.any([exec.signal, shutdown.signal, AbortSignal.timeout(timeout)])
       signal.throwIfAborted()
@@ -177,20 +196,27 @@ export function apply(ctx: Context, config: Config): void {
           const budget = { ledger, root, deadline, charged: 0 }
           ledger.active = true
           try {
-            const stat = await ctx.sessionPersistence.stat(session.id, { signal })
+            const grant = await authorizeOutput()
+            const stat = await ctx.sessionPersistence.stat(id, { signal })
             if (!stat) throw new EvidenceError('MISSING_SESSION', 'Current Session has no durable event log')
-            if (stat.header.id !== session.id || stat.header.cwd !== session.header.cwd) throw new EvidenceError('SCOPE', 'Stored Session workspace does not match invocation')
+            if (stat.header.id !== id || stat.header.cwd !== session.header.cwd) throw new EvidenceError('SCOPE', 'Stored Session workspace does not match invocation')
             if (stat.sizeBytes === undefined || stat.sizeBytes > config.maxSessionBytes || (stat.eventCount !== undefined && stat.eventCount > config.maxEvents)) throw new EvidenceError('LIMIT', 'Session exceeds bounded projection or size metadata is unavailable')
-            const handle = await ctx.sessionPersistence.open(session.id, 'read', { signal })
+            if (cross && createHash('sha256').update(stat.revision).digest('hex') !== query.sourceRevision) deny()
+            const handle = await ctx.sessionPersistence.open(id, 'read', { signal })
             let nodes: Node[]
             try {
-              if (handle.header.id !== session.id || handle.header.cwd !== session.header.cwd) throw new EvidenceError('SCOPE', 'Opened Session changed identity')
+              if (handle.header.id !== id || handle.header.cwd !== session.header.cwd) throw new EvidenceError('SCOPE', 'Opened Session changed identity')
               const { events } = await handle.read(0, config.maxEvents + 1, { signal })
               if (events.length > config.maxEvents || Buffer.byteLength(JSON.stringify(events)) > config.maxSessionBytes) throw new EvidenceError('LIMIT', 'Logical Session projection exceeds budget')
-              nodes = projectEvents(events, session.id, config, signal)
+              nodes = projectEvents(events, id, config, signal)
             } finally { await handle.close() }
-            const latest = await ctx.sessionPersistence.stat(session.id, { signal })
+            const latest = await ctx.sessionPersistence.stat(id, { signal })
             if (!latest || latest.revision !== stat.revision) throw new EvidenceError('STALE_PAGE', 'Session changed while reading the projection; restart pagination')
+            if (grant) {
+              nodes = nodes.filter(node => node.source.callId === query.callId && node.receiptBinding === 'RECORDED_IDENTITY_MATCH')
+                .map(node => ({ ...node, inputs: [], evidence: [], claims: [], parameters: null,
+                  outputs: node.outputs.filter(o => o.path === grant.path && o.recordedHash === grant.sha256) }))
+            }
             const revision = projectionRevision(nodes)
             if (query.revision !== undefined && query.revision !== revision) throw new EvidenceError('STALE_PAGE', 'Producer evidence changed since the preceding page')
             const selected = nodes.filter(node => select(node, query)), total = selected.length
@@ -199,7 +225,7 @@ export function apply(ctx: Context, config: Config): void {
               ledger.revision = revision
               ledger.pageBytes = 0
             }
-            const scope: WorkspaceFileScope = { sessionId: session.id, workspaceRoot }
+            const scope: WorkspaceFileScope = { sessionId: id, workspaceRoot }
             const records: Node[] = []
             for (const node of page) {
               signal.throwIfAborted()
@@ -212,8 +238,10 @@ export function apply(ctx: Context, config: Config): void {
                 ...node, inputs: await checked(node.inputs), outputs: await checked(node.outputs), evidence: await checked(node.evidence),
               })
             }
+            if (grant && (records.length !== 1 || records[0]?.outputs[0]?.integrity !== 'HASH_MATCH' ||
+              (await authorizeOutput())?.sha256 !== grant.sha256)) deny()
             const result = {
-              sessionId: session.id, revision, hashBytes: budget.charged, operationHashBytes: ledger.pageBytes,
+              sessionId: id, revision, hashBytes: budget.charged, operationHashBytes: ledger.pageBytes,
               sessionHashBytes: ledger.total, kind: query.kind, records, total, returned: records.length,
               nextOffset: query.offset + records.length < total ? query.offset + records.length : null,
               truncated: total > records.length, status: records.length ? 'RECORDED_VIEW' : 'UNKNOWN', independentQc: 'NOT_VERIFIED', scientificCertification: 'NOT_VERIFIED' }
