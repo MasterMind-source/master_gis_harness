@@ -7,7 +7,7 @@ import { HarnessError } from '@deepseek-ai/dsh-llm'
 import type { UserMessage } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-user-approval'
 import { assertNever, deepFreeze, snapshotJsonValue, type JsonValue } from '@deepseek-ai/dsh-util-values'
-import { TOOL_ABORTED, TOOL_ABORTED_BEFORE_DISPATCH, ToolNotFoundError, ToolOutputError } from './contracts.ts'
+import { TOOL_ABORTED, TOOL_ABORTED_BEFORE_DISPATCH, ToolLimitError, ToolNotFoundError, ToolOutputError } from './contracts.ts'
 import { validateJsonSchemaValue } from './json-schema.ts'
 import type { ToolsService } from './index.ts'
 import type { ResolvedToolSet, ToolDefinition, ToolExecutionInput, ToolExecutionMode, ToolExecution, ToolRunContext, ToolExecutionResult, ToolExecutionSuccess, ToolErrorInfo, ToolExecutionToken, PreToolDecision, PostToolDecision } from './contracts.ts'
@@ -690,10 +690,15 @@ function materializePresentation<T>(candidate: T): T {
   return deepFreeze(detached)
 }
 
-/** Structured `{ name, code }` for a thrown HarnessError, else undefined. */
+/** Only typed failures can publish machine-readable diagnostics. */
 function errorInfo(error: unknown): ToolErrorInfo | undefined {
   try {
-    return error instanceof HarnessError ? { name: error.name, code: error.code } : undefined
+    if (!(error instanceof HarnessError)) return undefined
+    const info: ToolErrorInfo = { name: error.name, code: error.code }
+    if (error instanceof ToolLimitError) {
+      info.metrics = Object.fromEntries(Object.entries(error.metrics).filter(([, value]) => Number.isFinite(value)))
+    }
+    return info
   } catch {
     return undefined
   }

@@ -1,4 +1,5 @@
 /** Lifecycle-owned worker execution; completion includes process exit and private directory cleanup. @module */
+import { ToolLimitError } from '@deepseek-ai/dsh-tools'
 import type { Context } from '@deepseek-ai/cordis'
 import { LocalSubprocessRuntime } from '@deepseek-ai/dsh-subprocess-local'
 import { mkdtemp, writeFile, rm } from 'node:fs/promises'
@@ -9,6 +10,22 @@ import { parseDescriptor, type Descriptor } from './schema.ts'
 const ceilings = { maxFileBytes: 536870912, maxCells: 100000000, memoryBytes: 4294967296, timeoutMs: 180000 }
 const codes = new Set(['WORKSPACE', 'PATH', 'OUTSIDE_WORKSPACE', 'SYMLINK', 'NOT_FOUND', 'NOT_FILE', 'PERMISSION', 'MISSING_HEADER', 'HEADER_LIMIT', 'INVALID_HEADER', 'UNSUPPORTED_LAYOUT', 'SIZE_MISMATCH', 'INVALID_RASTER', 'INVALID_GEOREFERENCE', 'INPUT_SIZE', 'CHANGED', 'CANCELLED', 'TIMEOUT', 'RASTER_READ_FAILED', 'CONTRACT'])
 function failure(code: string, message: string): Error { return Object.assign(new Error(`${code}: ${message}`), { code }) }
+
+/**
+ * @param metrics - Worker cell budget refusal.
+ * @param limit - Host-configured cell ceiling.
+ * @returns A typed refusal only for consistent, positive counts.
+ */
+export function cellLimitError(metrics: unknown, limit: number): Error {
+  if (!metrics || typeof metrics !== 'object' || !('width' in metrics && 'height' in metrics &&
+    'cellCount' in metrics && 'maxCells' in metrics)) return failure('CONTRACT', 'Missing cell counts')
+  const { width, height, cellCount, maxCells } = metrics
+  if (typeof width !== 'number' || typeof height !== 'number' || typeof cellCount !== 'number' ||
+    maxCells !== limit || ![width, height, cellCount].every(n => Number.isSafeInteger(n) && n > 0) ||
+    cellCount <= maxCells || cellCount % (width * height) !== 0) return failure('CONTRACT', 'Invalid cell counts')
+  return new ToolLimitError('INPUT_SIZE: Raster cell budget exceeded', 'INPUT_SIZE', { width, height, cellCount, maxCells })
+}
+
 /** One serial inspector instance; disposal aborts and awaits all work it owns. */
 export class Inspector {
   private readonly lifetime = new AbortController()
@@ -74,6 +91,9 @@ export class Inspector {
         const value: unknown = JSON.parse(stdout.text)
         if (value !== null && typeof value === 'object' && 'success' in value && value.success === false) {
           if (!('code' in value) || typeof value.code !== 'string' || !codes.has(value.code) || !('message' in value) || typeof value.message !== 'string') throw failure('CONTRACT', 'Invalid worker refusal')
+          if (value.code === 'INPUT_SIZE' && 'metrics' in value) {
+            throw cellLimitError(value.metrics, this.options.maxCells)
+          }
           throw failure(value.code, value.message)
         }
         return parseDescriptor(value, input)

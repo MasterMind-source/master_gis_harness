@@ -270,8 +270,17 @@ export const TOOL_ABORTED = 'ABORTED'
 /** Canonical error code for cancellation before a tool body was invoked. */
 export const TOOL_ABORTED_BEFORE_DISPATCH = 'ABORTED_BEFORE_DISPATCH'
 
+/** A tool rejected work before exceeding a measured resource limit. */
+export class ToolLimitError extends HarnessError {
+  constructor(message: string, code: string, readonly metrics: Readonly<Record<string, number>>) {
+    super(message, code)
+  }
+}
+
 /** Structured error metadata for a failed tool call (alongside the model-facing text). */
 export interface ToolErrorInfo {
+  /** Measurements supplied by a tool limit error, separate from the display message. */
+  metrics?: Readonly<Record<string, number>>
   /** Cancellation after dispatch leaves external publication unverified. */
   publicationOutcome?: 'unknown'
   name: string
