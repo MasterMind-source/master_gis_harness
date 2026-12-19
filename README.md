@@ -141,68 +141,41 @@ Available source profiles: `gis-core` (vector & mapping), `gis-terrain-hydro` (D
 
 <a id="live-showcase"></a>
 
-## 4 · Live workbench showcase
+## 4 · Representative live showcase
 
-All screenshots below come from real sessions with `deepseek-flash` and local spatial datasets. Open any image at full resolution. A preview badge marked `UNKNOWN` indicates an asset without a bound scientific receipt.
+Below are five representative highlights from real local sessions with `deepseek-flash`. For all **11 tested domains** (22 screenshots covering spatial statistics/IDW, remote sensing lazy activation, GNU Gama geodesy, GRASS desktop engines, NAIP photogrammetry QC, GeoAI RTX 4060 monitoring/back-projection, and Windows 10 OCI end-to-end runs, with prompts and tool chains), see the **[Full 11-Domain Showcase Gallery](docs/showcase.md)**.
 
 ### Vector spatial join in Lower Manhattan
 
-Of 230 MTA subway entrances, 19 original points fall inside preliminary flood zones (compare with the 50 m buffered Windows example below). Screening example using NYC DOT / NYC Open Data and FEMA preliminary flood maps.
+Of 230 MTA subway entrances, 19 original points fall inside preliminary flood zones (NYC DOT / NYC Open Data and FEMA preliminary flood maps, screening only).
 
 ![Entrance points over flood polygons with linked attribute records](docs/assets/showcase/01-vector-join.png)
 
 ### Click-back selection and incremental map restyling
 
-Select the 90–100 m elevation band in the Raleigh workbench, attach it back to the conversation, and highlight its 12,195 cells in magenta while preserving the original map.
+Select the 90–100 m elevation band in the Raleigh workbench, attach it back to the conversation, and highlight its 12,195 cells in magenta while preserving the initial map.
 
 ![Raleigh elevation map with the selected elevation band recolored](docs/assets/showcase/02-map-selection.png)
 
 ### Bi-level flood swipe comparison
 
-Raising the static water level from 90 m to 95 m on USGS 3DEP terrain expands connected inundation by 62.18 ha. Both extents reach the grid boundary and vertical datum is unconfirmed (screening only).
+Raising the static water level from 90 m to 95 m on USGS 3DEP terrain expands connected inundation by 62.18 ha (boundary-truncated, vertical datum unconfirmed; screening only).
 
 ![Swipe divider comparing two water depth rasters with histogram](docs/assets/showcase/03-flood-swipe.png)
 
-<details>
-<summary>Expand remote sensing, 3D WebGL2, GeoAI monitoring, launcher and Windows 10 examples</summary>
-
-### Lazy activation for vegetation screening
-
-Activating the thematic vegetation tool on demand identifies 41,956 of 65,534 valid Landsat 8 pixels with NDVI ≥ 0.5 as vegetation candidates.
-
-![Vegetation mask compared with the source NDVI raster](docs/assets/showcase/04-vegetation-mask.png)
-
 ### Sandboxed offline WebGL2 3D terrain picking
 
-Rotate the offline WebGL2 viewer and pick surface coordinates on a USGS 3DEP GLB mesh (50,176 vertices, 99,458 triangles) under `connect-src 'none'`.
+Rotate and pick surface coordinates on a USGS 3DEP GLB mesh (50,176 vertices, 99,458 triangles) inside a `connect-src 'none'` offline WebGL2 iframe.
 
 ![Terrain mesh in sandboxed WebGL2 viewer with coordinate picking](docs/assets/showcase/05-terrain-webgl2.png)
 
-### Bounded training monitor on RTX 4060
+### Cross-platform desktop launcher and Windows 10 OCI workbench
 
-Tracks 40 training epochs with 4 read-only AI consultations; epoch 21 achieved the highest tile validation score.
-
-![Training loss, validation score curves and bounded AI advice](docs/assets/showcase/06-training-monitor.png)
-
-### Geographic back-projection of building detections
-
-Compare dashed yellow predictions against cyan reference footprints on the held-out Rigaud scene at native scale. Imagery and labels from [Geoalert Satellite Buildings Benchmark](https://huggingface.co/datasets/Geoalert/Geoalert_satellite_buildings) (2026, Apache-2.0).
-
-![Building detections projected back onto four satellite image regions](docs/assets/showcase/07-building-footprints.png)
-
-### Desktop launcher instance and pack management
-
-Inspect host health, compose balanced domain packs, and track shared usage before launching an isolated workbench instance.
+Inspect host health, compose signed balanced packs, and track shared usage in the Tauri v2 desktop launcher before launching isolated native or OCI instances.
 
 ![Desktop launcher showing host diagnostics, usage and pack selection](docs/assets/showcase/08-launcher.png)
 
-### Buffered flood overlay on Windows 10
-
-Running in an adapted Windows 10 OCI deployment, 50 m buffers around 43 of 230 entrances intersect flood zones across 56 matching pairs.
-
-![Windows 10 workbench showing buffered entrances, flood polygons and attribute table](docs/assets/showcase/09-windows-workbench.png)
-
-</details>
+> **Explore all 11 domains ([Full Showcase Gallery](docs/showcase.md)):** [01 Vector & DB](docs/showcase.md#domain-01) · [02 Cartography & Click-Back](docs/showcase.md#domain-02) · [03 Raster & Flood](docs/showcase.md#domain-03) · [04 Spatial Stats & IDW](docs/showcase.md#domain-04) · [05 Remote Sensing Lazy Activation](docs/showcase.md#domain-05) · [06 3D WebGL2](docs/showcase.md#domain-06) · [07 Geodesy & GNU Gama](docs/showcase.md#domain-07) · [08 OSS Desktop Engines](docs/showcase.md#domain-08) · [09 Photogrammetry QC](docs/showcase.md#domain-09) · [10 GeoAI Lab & RTX 4060](docs/showcase.md#domain-10) · [11 Linux & Windows 10 Launcher/OCI](docs/showcase.md#domain-11)
 
 <a id="validation"></a>
 
@@ -249,7 +222,7 @@ Across seven goal-based tasks (adding vector cleanup and static flood screening)
 | `packages/core/`, `packages/host/`, `packages/client/`, `apps/` | Agent runtime, Web/CLI host and workbench UI |
 | `deploy/`, `docker/` | Conda, Pixi and OCI CPU/SAGA/GPU runtime definitions |
 | `scripts/gis-*/` | Host diagnostics (`gis-doctor`), pack assembly/signing, table-driven E2E and regressions |
-| `docs/assets/showcase/` | Curated workbench, launcher and GeoAI showcase screenshots |
+| `docs/showcase.md`, `docs/assets/showcase/` | Complete 11-domain live showcase gallery and curated screenshots |
 
 ### Development and contributing
 

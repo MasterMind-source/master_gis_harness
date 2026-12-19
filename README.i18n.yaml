@@ -32,36 +32,24 @@
 /master-gis-harness/3-quick-start/3-2-run-from-source-linux-x86-64:
   en: 72411c64fa78d1ab
   zh: db461e9f1b68591c
-/master-gis-harness/4-live-workbench-showcase:
-  en: 89742f5f45687ae6
-  zh: 589b8fec119e2c4e
-/master-gis-harness/4-live-workbench-showcase/vector-spatial-join-in-lower-manhattan:
-  en: 17657f2623b8cfe5
-  zh: 3c2962a81bb3a2da
-/master-gis-harness/4-live-workbench-showcase/click-back-selection-and-incremental-map-restyling:
-  en: 1a7407067912ae9e
-  zh: b7a5defd06dacc36
-/master-gis-harness/4-live-workbench-showcase/bi-level-flood-swipe-comparison:
-  en: a2b07fe652b3d61e
-  zh: 2b8c606c83d9187c
-/master-gis-harness/4-live-workbench-showcase/lazy-activation-for-vegetation-screening:
-  en: 3f7978bb286b9848
-  zh: 937baf07a9aea19b
-/master-gis-harness/4-live-workbench-showcase/sandboxed-offline-webgl2-3d-terrain-picking:
-  en: b9cd99a5fd155fae
-  zh: 831496798f500ac9
-/master-gis-harness/4-live-workbench-showcase/bounded-training-monitor-on-rtx-4060:
-  en: 37ad8c1e1eb14b66
-  zh: 64ac6404b83542fc
-/master-gis-harness/4-live-workbench-showcase/geographic-back-projection-of-building-detections:
-  en: ff500bd1cc3c15a4
-  zh: 24d82ef3281fe4ee
-/master-gis-harness/4-live-workbench-showcase/desktop-launcher-instance-and-pack-management:
-  en: 36ca6a47aabf53cd
-  zh: 57f38a8e0ea6f39c
-/master-gis-harness/4-live-workbench-showcase/buffered-flood-overlay-on-windows-10:
-  en: 2b743dbe785a0b6f
-  zh: a617a84fcd28bd6e
+/master-gis-harness/4-representative-live-showcase:
+  en: fa9c996596e84275
+  zh: 07fb9678b8cba2c3
+/master-gis-harness/4-representative-live-showcase/vector-spatial-join-in-lower-manhattan:
+  en: e07dcd95545ee22e
+  zh: 44f9ae45c1985402
+/master-gis-harness/4-representative-live-showcase/click-back-selection-and-incremental-map-restyling:
+  en: a98f432bae3deab6
+  zh: 189310f23edee53a
+/master-gis-harness/4-representative-live-showcase/bi-level-flood-swipe-comparison:
+  en: 7805d813f284c97e
+  zh: e947ac3aa80d91d8
+/master-gis-harness/4-representative-live-showcase/sandboxed-offline-webgl2-3d-terrain-picking:
+  en: 0fbfb14fbffc4428
+  zh: 8a7295de8b668694
+/master-gis-harness/4-representative-live-showcase/cross-platform-desktop-launcher-and-windows-10-oci-workbench:
+  en: 4790b4d468d2114e
+  zh: d69f16f38e6da665
 /master-gis-harness/5-measured-performance-accuracy-and-boundaries:
   en: c01d459ba9b750e7
   zh: 8d545478d785ea7c
@@ -75,8 +63,8 @@
   en: 0c5747aa8d162440
   zh: 183fe8079a802746
 /master-gis-harness/6-repository-development-and-license/repository-layout:
-  en: 131344b1e2193454
-  zh: a72152199bc9f3dc
+  en: 329b0fda338ef9fc
+  zh: 368133bb0228f8ac
 /master-gis-harness/6-repository-development-and-license/development-and-contributing:
   en: 593e90ff96a6c6b2
   zh: ec2db953f75c83fc

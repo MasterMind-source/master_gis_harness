@@ -141,68 +141,41 @@ pnpm dsh --profile gis-core
 
 <a id="live-showcase"></a>
 
-## 4 · 离线工作台实战展示
+## 4 · 代表性实战展示
 
-以下截图均采集自真实 `deepseek-flash` 会话与本地空间数据，点击可查看原始分辨率。预览标记 `UNKNOWN` 表示该文件尚未绑定科学核验收据。
+以下精选五组来自真实 `deepseek-flash` 本地会话的代表画面。查看全部 **11 大业务领域**的完整实测图集（22 张高清实景图，涵盖空间统计与 IDW、遥感懒激活、GNU Gama 大地平差、GRASS 桌面引擎、NAIP 正射镶嵌质检、GeoAI RTX 4060 监控与回投及 Windows 10 OCI 实机，附完整提示词与工具调用链），请进入 **[全 11 大业务领域完整实测展示](docs/showcase.zh.md)**。
 
 ### 下曼哈顿矢量空间关联
 
-230 个 MTA 地铁入口中，19 个原始点位落入初步划定的洪泛面（可与下方 Windows 示例的 50 米缓冲区结果对照）。样例采用 NYC DOT / NYC Open Data 与 FEMA 初步洪泛图，仅作初筛演示。
+230 个 MTA 地铁入口中，19 个原始点位落入初步划定的洪泛面（采用 NYC DOT / NYC Open Data 与 FEMA 初步洪泛图，仅作初筛演示）。
 
 ![洪泛面上的入口点位与联动属性表](docs/assets/showcase/01-vector-join.png)
 
 ### 点选高程带回传增量改图
 
-在罗利样区地图中点选 90–100 米高程带并回传对话，智能体将对应 12,195 个像元突出为玫红色，同时保留初版地图不变。
+在罗利样区工作台点选 90–100 米高程带并回传对话，智能体将对应 12,195 个像元突出为玫红色，同时保留初版成图不变。
 
 ![改色后的罗利分层设色图](docs/assets/showcase/02-map-selection.png)
 
 ### 双水位静水淹没卷帘对比
 
-在 USGS 3DEP 高程栅格上，水位由 90 米升至 95 米使连通积水增加 62.18 公顷。两档湿区均触及边界且垂直基准未核实，仅作初筛对比。
+在 USGS 3DEP 高程栅格上，水位由 90 米升至 95 米使连通积水增加 62.18 公顷（两档湿区触及边界且垂直基准未核实，仅作初筛对比）。
 
 ![两幅水深栅格之间的卷帘分隔线与直方图](docs/assets/showcase/03-flood-swipe.png)
 
-<details>
-<summary>展开遥感懒激活、三维 WebGL2、GeoAI 监控、桌面启动器与 Windows 10 实机示例</summary>
-
-### 按需懒激活植被掩膜工具
-
-按需激活植被专题工具后，在 Landsat 8 影像的 65,534 个有效像元中识别出 41,956 个 NDVI ≥ 0.5 的植被候选像元。
-
-![植被掩膜与原始指数对照](docs/assets/showcase/04-vegetation-mask.png)
-
 ### 离线沙箱 WebGL2 三维地形拾取
 
-在 `connect-src 'none'` 的离线 WebGL2 沙箱视图中旋转罗利地形网格（50,176 顶点、99,458 三角面）并拾取地表三维坐标。
+在 `connect-src 'none'` 的离线 WebGL2 沙箱视图中旋转 USGS 3DEP 地形网格（50,176 顶点、99,458 三角面）并拾取地表三维坐标。
 
 ![地形网格与 WebGL2 拾取信息](docs/assets/showcase/05-terrain-webgl2.png)
 
-### RTX 4060 训练过程有界监控
+### 跨平台桌面启动器与 Windows 10 OCI 工作台
 
-监控面板记录 40 轮训练中的 4 次只读 AI 建议；第 21 轮获得最佳切片验证分，投产前仍需独立整景评测。
-
-![训练损失、验证得分与受限的 AI 建议](docs/assets/showcase/06-training-monitor.png)
-
-### 建筑检测框地理回投核对
-
-在留出的里戈场景上按原生比例尺对照黄色虚线预测框与青色参考轮廓。影像与标注来自 [Geoalert Satellite Buildings Benchmark](https://huggingface.co/datasets/Geoalert/Geoalert_satellite_buildings)（2026，Apache-2.0）。
-
-![建筑检测结果回投到卫星影像的四处局部视图](docs/assets/showcase/07-building-footprints.png)
-
-### 桌面启动器实例与业务包拼装
-
-启动前核查本机环境、勾选均衡业务包组合并查看跨实例共享用量。
+在 Tauri v2 桌面启动器中完成宿主体检、签名均衡业务包拼装与共享用量查看，随后一键拉起隔离的原生或 OCI 实例。
 
 ![桌面启动器中的宿主体检、用量与业务包选择](docs/assets/showcase/08-launcher.png)
 
-### Windows 10 缓冲区洪泛叠加复核
-
-在适配后的 Windows 10 OCI 部署中，230 个入口中有 43 个的 50 米缓冲区与洪泛面相交，共形成 56 对空间匹配。
-
-![Windows 10 工作台中的地铁入口缓冲区与洪泛面](docs/assets/showcase/09-windows-workbench.png)
-
-</details>
+> **浏览全 11 大业务领域（[完整实测图集](docs/showcase.zh.md)）：** [01 矢量与空间库](docs/showcase.zh.md#domain-01) · [02 专题制图与点选改图](docs/showcase.zh.md#domain-02) · [03 栅格与静水淹没](docs/showcase.zh.md#domain-03) · [04 空间统计与 IDW](docs/showcase.zh.md#domain-04) · [05 遥感懒激活](docs/showcase.zh.md#domain-05) · [06 三维 WebGL2](docs/showcase.zh.md#domain-06) · [07 大地测量与 GNU Gama](docs/showcase.zh.md#domain-07) · [08 开源桌面引擎](docs/showcase.zh.md#domain-08) · [09 摄影测量正射质检](docs/showcase.zh.md#domain-09) · [10 GeoAI 与 RTX 4060](docs/showcase.zh.md#domain-10) · [11 Linux 与 Windows 10 启动器/OCI](docs/showcase.zh.md#domain-11)
 
 <a id="validation"></a>
 
@@ -249,7 +222,7 @@ pnpm dsh --profile gis-core
 | `packages/core/`、`packages/host/`、`packages/client/`、`apps/` | 智能体运行时、Web/CLI 宿主与前端工作台 |
 | `deploy/`、`docker/` | Conda、Pixi 与 OCI CPU/SAGA/GPU 运行时定义 |
 | `scripts/gis-*/` | 宿主体检（`gis-doctor`）、业务包构建验签、表驱动 E2E 与工作流回归 |
-| `docs/assets/showcase/` | 精选工作台、启动器与 GeoAI 展示截图 |
+| `docs/showcase.zh.md`、`docs/assets/showcase/` | 全 11 大业务领域完整实测图集与精选展示截图 |
 
 ### 开发与贡献
 

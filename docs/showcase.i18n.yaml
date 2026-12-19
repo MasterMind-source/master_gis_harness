@@ -1,0 +1,43 @@
+# Bilingual-pair consistency record for showcase.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write docs/showcase.md
+/live-workbench-showcase-across-all-11-domains:
+  en: d6eb4a056beec05b
+  zh: de561707c55def9b
+/live-workbench-showcase-across-all-11-domains/coverage-matrix:
+  en: c0f64639c2f2bf7a
+  zh: 3b5f2e38f36ccad3
+/live-workbench-showcase-across-all-11-domains/01-vector-governance-spatial-join:
+  en: 2e72d4aff1fc5bed
+  zh: 710bbc7e154741e4
+/live-workbench-showcase-across-all-11-domains/02-thematic-mapping-click-back-restyling:
+  en: 5b66280baf564a6c
+  zh: f91a222b79b6758f
+/live-workbench-showcase-across-all-11-domains/03-raster-terrain-static-flood-screening:
+  en: 244cba09fce30311
+  zh: b0949b7798ec5f3f
+/live-workbench-showcase-across-all-11-domains/04-spatial-statistics-idw-cross-validation:
+  en: aa14c0bd37cc05f7
+  zh: 702d85b6fd5ac020
+/live-workbench-showcase-across-all-11-domains/05-remote-sensing-lazy-tool-activation:
+  en: 25921f94189ca9c8
+  zh: bf66a74df6220a5a
+/live-workbench-showcase-across-all-11-domains/06-3d-surfaces-sandboxed-webgl2-picking:
+  en: f1d0ebd59561bd2f
+  zh: 599dd457073d4282
+/live-workbench-showcase-across-all-11-domains/07-geodesy-gnss-network-adjustment:
+  en: 662177bef1a91688
+  zh: dd3fba78485ff510
+/live-workbench-showcase-across-all-11-domains/08-open-source-desktop-engines:
+  en: 9d7f652858b9d48e
+  zh: 6e980b2b8bfa2835
+/live-workbench-showcase-across-all-11-domains/09-photogrammetry-orthomosaic-qc:
+  en: a19f2d0a6328cea1
+  zh: 82e3ffeb7f4b7fe0
+/live-workbench-showcase-across-all-11-domains/10-free-geoai-lab-rtx-4060-monitoring:
+  en: 33efca8e52f113f8
+  zh: fa5f1fb0c08045c8
+/live-workbench-showcase-across-all-11-domains/11-cross-platform-launcher-windows-10:
+  en: 7c10347262982db0
+  zh: d44338f8e82bfcdc
