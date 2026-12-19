@@ -3,110 +3,86 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write README.md
 /master-gis-harness:
-  en: 78b6794835529ad0
-  zh: 194418ab2a990e2b
-/master-gis-harness/1-project-overview-and-goals:
-  en: 48363fc2cc3e6b28
-  zh: cf50f81eb4f8d1fa
-/master-gis-harness/2-overall-architecture-and-core-design:
-  en: 69e713037f907f15
-  zh: 0c1de0a40d2a2e71
-/master-gis-harness/2-overall-architecture-and-core-design/2-1-five-layer-architecture:
-  en: fafdd22e459c52ee
-  zh: a4f3efe750ed272e
-/master-gis-harness/2-overall-architecture-and-core-design/2-2-layered-plugin-system:
-  en: ede2e338d9e29274
-  zh: 36a3dad3019aea5f
-/master-gis-harness/2-overall-architecture-and-core-design/2-2-layered-plugin-system/capability-and-engine-matrix-by-domain:
-  en: 90cb3ccaf807adb8
-  zh: e353d3af060501a4
-/master-gis-harness/2-overall-architecture-and-core-design/2-3-skill-driven-agent-orchestration:
-  en: 3b6cd6542029ee9b
-  zh: 827f3d763f66ef8b
-/master-gis-harness/2-overall-architecture-and-core-design/2-4-compiling-task-profiles-and-packaging-by-domain:
-  en: 08b059372e9de0ad
-  zh: 357ce306d993964c
-/master-gis-harness/2-overall-architecture-and-core-design/2-5-security-isolation-guardrails-and-verifiable-delivery:
-  en: 9f08e40c85fd15a3
-  zh: f9339e5431054df1
-/master-gis-harness/2-overall-architecture-and-core-design/2-6-from-selection-to-delivery:
-  en: 5a3855df8e470f62
-  zh: 9c245eae9942b4ed
-/master-gis-harness/2-overall-architecture-and-core-design/2-7-batch-processing:
-  en: e2961ec2e003e1bf
-  zh: 2945e96ff0af50a7
-/master-gis-harness/2-overall-architecture-and-core-design/2-8-free-geoai-lab-and-bounded-training-monitor:
-  en: ecd0de56fc07fbb4
-  zh: 76c0ee093315ad7a
-/master-gis-harness/3-task-profiles-and-quick-start:
-  en: 01c040d80b0e11cb
-  zh: 3ba4581bbebe7b82
-/master-gis-harness/3-task-profiles-and-quick-start/route-c-desktop-and-cli-launcher:
-  en: 44a86619b9fc5154
-  zh: 3087be1f885b4e7b
-/master-gis-harness/3-task-profiles-and-quick-start/source-profiles:
-  en: b35803a663d3cf25
-  zh: c930b7783cc35813
-/master-gis-harness/3-task-profiles-and-quick-start/system-dependencies:
-  en: 88ce44be200ea29b
-  zh: 63d1c76c30d8f477
-/master-gis-harness/3-task-profiles-and-quick-start/run-from-source-in-four-steps:
-  en: 2c295aa49c3480fb
-  zh: 62b65d51d5a89001
-/master-gis-harness/3-task-profiles-and-quick-start/example-prompts:
-  en: 67344de4408c7d73
-  zh: 97aeb162fb5f8507
+  en: 323ef568a3a1f7df
+  zh: d6042dca8d236b8f
+/master-gis-harness/1-product-overview:
+  en: 7942f67a62cf00bc
+  zh: 1949b2065f54bdb5
+/master-gis-harness/2-architecture-and-core-capabilities:
+  en: b0584e96176ca064
+  zh: 71cb252c229a3e83
+/master-gis-harness/2-architecture-and-core-capabilities/2-1-five-layer-gis-first-architecture:
+  en: 9de4e6a98218284c
+  zh: 944b97135f085702
+/master-gis-harness/2-architecture-and-core-capabilities/2-2-plugin-catalog-and-domain-coverage:
+  en: 866f5cf36d84b2ef
+  zh: 4ea0a8c4de76e8b8
+/master-gis-harness/2-architecture-and-core-capabilities/2-3-orchestration-deterministic-facts-and-interactive-workflows:
+  en: 18ace7c7ceb8c056
+  zh: 1ad93683dbe2d602
+/master-gis-harness/2-architecture-and-core-capabilities/2-4-offline-packs-and-signed-distribution:
+  en: 123d462d2d97dc73
+  zh: ff279b74378fd52b
+/master-gis-harness/3-quick-start:
+  en: efcbd8a7dcc6d2a6
+  zh: b64e8e8e0fade859
+/master-gis-harness/3-quick-start/3-1-cross-platform-desktop-and-cli-launcher-gis-launcher:
+  en: 2c6e66c3dcccec71
+  zh: acc79bc39ed2869f
+/master-gis-harness/3-quick-start/3-2-run-from-source-linux-x86-64:
+  en: 72411c64fa78d1ab
+  zh: db461e9f1b68591c
 /master-gis-harness/4-live-workbench-showcase:
-  en: 0d16d2ebdddaf066
-  zh: 795e68017236763d
-/master-gis-harness/4-live-workbench-showcase/vector-joins-in-lower-manhattan:
-  en: 90c319d6548bc506
-  zh: 656ecb05ed722bd2
-/master-gis-harness/4-live-workbench-showcase/restyle-a-selected-elevation-band:
-  en: dc9cbf3444e2ddef
-  zh: 65f47a65cc8178c7
-/master-gis-harness/4-live-workbench-showcase/compare-two-water-levels:
-  en: 96c81debb3c0ace3
-  zh: 0e3b2c1d2af5eeb1
-/master-gis-harness/4-live-workbench-showcase/activate-a-vegetation-mask-on-demand:
-  en: 81b664045f4e8643
-  zh: 0e7f3e76747c1f09
-/master-gis-harness/4-live-workbench-showcase/pick-a-point-on-a-3d-surface:
-  en: 8c9bd365bccdbafe
-  zh: 1d74455fe5ba23d6
-/master-gis-harness/4-live-workbench-showcase/monitor-training-on-an-rtx-4060:
-  en: fc8f9aa3d6bc929d
-  zh: 051597e39703148f
-/master-gis-harness/4-live-workbench-showcase/inspect-detections-on-the-source-grid:
-  en: cce79cc99abc8ad3
-  zh: 9ef705b649b3178d
-/master-gis-harness/4-live-workbench-showcase/select-packs-in-the-linux-launcher:
-  en: 14d104d4a2689c9e
-  zh: 05b7582ff5726119
-/master-gis-harness/4-live-workbench-showcase/review-a-buffered-overlay-on-windows-10:
-  en: 0aa86a2e89fbac53
-  zh: ebd84ebd5f03460f
-/master-gis-harness/5-performance-and-accuracy:
-  en: 1c12a034b4d7dc12
-  zh: 41f0b13d7914f043
-/master-gis-harness/5-performance-and-accuracy/five-matched-tasks:
-  en: 6b78a6c8b86e9180
-  zh: 8c9092e323c70bc8
-/master-gis-harness/5-performance-and-accuracy/geometry-and-detection-accuracy:
-  en: 130447e849e040d6
-  zh: d7df9e35b55f1c1c
-/master-gis-harness/6-repository-and-development:
-  en: 910f3b72b0795f1e
-  zh: 8d294f0855d73c3a
-/master-gis-harness/6-repository-and-development/repository-layout:
-  en: 49a77bc7d69697b4
-  zh: ccfcc66b98003cf4
-/master-gis-harness/6-repository-and-development/development-and-contributing:
-  en: 64e9fed2870af2b0
-  zh: b3e0ea55156da6d1
-/master-gis-harness/6-repository-and-development/acknowledgements:
-  en: 90eadbd70e51bab9
-  zh: f7660520feafc945
-/master-gis-harness/6-repository-and-development/license:
+  en: 89742f5f45687ae6
+  zh: 589b8fec119e2c4e
+/master-gis-harness/4-live-workbench-showcase/vector-spatial-join-in-lower-manhattan:
+  en: 17657f2623b8cfe5
+  zh: 3c2962a81bb3a2da
+/master-gis-harness/4-live-workbench-showcase/click-back-selection-and-incremental-map-restyling:
+  en: 1a7407067912ae9e
+  zh: b7a5defd06dacc36
+/master-gis-harness/4-live-workbench-showcase/bi-level-flood-swipe-comparison:
+  en: a2b07fe652b3d61e
+  zh: 2b8c606c83d9187c
+/master-gis-harness/4-live-workbench-showcase/lazy-activation-for-vegetation-screening:
+  en: 3f7978bb286b9848
+  zh: 937baf07a9aea19b
+/master-gis-harness/4-live-workbench-showcase/sandboxed-offline-webgl2-3d-terrain-picking:
+  en: b9cd99a5fd155fae
+  zh: 831496798f500ac9
+/master-gis-harness/4-live-workbench-showcase/bounded-training-monitor-on-rtx-4060:
+  en: 37ad8c1e1eb14b66
+  zh: 64ac6404b83542fc
+/master-gis-harness/4-live-workbench-showcase/geographic-back-projection-of-building-detections:
+  en: ff500bd1cc3c15a4
+  zh: 24d82ef3281fe4ee
+/master-gis-harness/4-live-workbench-showcase/desktop-launcher-instance-and-pack-management:
+  en: 36ca6a47aabf53cd
+  zh: 57f38a8e0ea6f39c
+/master-gis-harness/4-live-workbench-showcase/buffered-flood-overlay-on-windows-10:
+  en: 2b743dbe785a0b6f
+  zh: a617a84fcd28bd6e
+/master-gis-harness/5-measured-performance-accuracy-and-boundaries:
+  en: c01d459ba9b750e7
+  zh: 8d545478d785ea7c
+/master-gis-harness/5-measured-performance-accuracy-and-boundaries/workflow-efficiency-comparison-5-matched-tasks:
+  en: 3162a0b19c152dc2
+  zh: a57746ef543aabab
+/master-gis-harness/5-measured-performance-accuracy-and-boundaries/geometric-precision-vs-cross-region-geoai-detection-limits:
+  en: 30b33201a425fb68
+  zh: cd910370fd51afa8
+/master-gis-harness/6-repository-development-and-license:
+  en: 0c5747aa8d162440
+  zh: 183fe8079a802746
+/master-gis-harness/6-repository-development-and-license/repository-layout:
+  en: 131344b1e2193454
+  zh: a72152199bc9f3dc
+/master-gis-harness/6-repository-development-and-license/development-and-contributing:
+  en: 593e90ff96a6c6b2
+  zh: ec2db953f75c83fc
+/master-gis-harness/6-repository-development-and-license/acknowledgements:
+  en: a68c385e863bfac4
+  zh: fe6fef35b3cd1af5
+/master-gis-harness/6-repository-development-and-license/license:
   en: c1f671963c606489
   zh: 446e1595ed6993c6

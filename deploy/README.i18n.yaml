@@ -3,8 +3,17 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write deploy/README.md
 /gis-runtime-deployment:
-  en: 47b9022c81f0297b
-  zh: 4b515792e7b32490
-/gis-runtime-deployment/gpu-release-gate:
-  en: 0dc796c9b66a39d3
-  zh: d38755edee2b0b4e
+  en: a373eb74d63080b4
+  zh: 0ab402acbfbc9fce
+/gis-runtime-deployment/linux-and-oci-images:
+  en: 8250c082104bd277
+  zh: 427936e1738fa3ce
+/gis-runtime-deployment/windows-oci-setup:
+  en: 9b4fe7bad99c1b38
+  zh: 2d61c7ff8978819b
+/gis-runtime-deployment/software-bill-of-materials:
+  en: eb1a5dc2334a6d60
+  zh: 57b9f8ec3de3a6a0
+/gis-runtime-deployment/gpu-isolation-and-budget-guardrails:
+  en: 356c42b34edb5a16
+  zh: d6c1925084d43675

@@ -2,7 +2,7 @@
 
 English | [中文](README.zh.md)
 
-## Run the W4 table
+## Run domain test tables
 
 [Core tools](g1.json) and [workspace, project and geometry checks](v6.json) use the same runner. For the resources row set `GIS_MAP_INPUTS` to a directory containing the original `maki-8.2.0.tgz` and `2024_Gaz_state_national.zip`. The plugins check their pinned digests. Missing inputs fail the row. Run each live row in a separate evidence directory to isolate sessions and cleanup.
 
@@ -31,10 +31,10 @@ node --import tsx/esm --test --test-concurrency=1 scripts/gis-e2e/*.test.mjs
 node --import tsx/esm scripts/gis-e2e/table-runner.mjs --mock scripts/gis-e2e/w4.json
 ```
 
-For an authorized Linux run, build the repository first. Set `GIS_TEST_PACKS` to the trusted W2 balanced test release and `GIS_E2E_EVIDENCE` to a new private directory outside the checkout. Replace `--mock` with `--live` and append the model and provider response size in tokens. The dedicated launcher process verifies the flagship pack, authenticates the local workbench and sends each Messages request through its host-only proxy. Only that process reads the Linux memory credential. The table Host executes the tools in the same workspace. It calls the preview service directly. The ledger has no spending cap. Runs retain the workspace, JSONL Sessions, request timings, trace, scan counts and SQLite database for independent checks. The test tariff records accounting units only. Mock runs use synthetic responses and remove their temporary files. Both modes run serially and return a nonzero exit code on failure.
+For an authorized Linux run, build the repository first. Set `GIS_TEST_PACKS` to the signed balanced pack directory and `GIS_E2E_EVIDENCE` to a new private directory outside the checkout. Replace `--mock` with `--live` and append the model and provider response size in tokens. The dedicated launcher process verifies the flagship pack, authenticates the local workbench and sends each Messages request through its host-only proxy. Only that process reads the Linux memory credential. The table Host executes the tools in the same workspace. It calls the preview service directly. The ledger has no spending cap. Runs retain the workspace, JSONL Sessions, request timings, trace, scan counts and SQLite database for independent checks. The test tariff records accounting units only. Mock runs use synthetic responses and remove their temporary files. Both modes run serially and return a nonzero exit code on failure.
 
 ## Add a domain workflow
 
 Follow [w4.json](w4.json) and [the executable schema](verify.mjs). Each multi-tool row needs a unique ID, prompt and three to five distinct tool names with exact arguments, expected facts and independent readback fields. Use `$call0` for the first actual call ID. Other variables come from the trusted deployment. Only arguments and tool descriptions reach the model. The final JSON array must reproduce every v2 fact in tool order with no rounding or extra claims. The historical v1 QC reader alone cannot pass this check. Use `$ref` for the preceding workspace reference. Use `preview: true` to require hash-matched Host preview. Sum usage once per request ID, even when multiple tools share a request.
 
-For other deployments call `runTable(rows, adapter, deploy, signal)`. The deployment receives a private directory and a cleanup registrar, then returns `{ctx, root, variables}` with a configured native Host and writable workspace. Keep transcripts and logs under that directory. The adapter returns Messages responses with unique IDs and measured usage. Register any additional file readers in [readback.py](readback.py). Missing producer grants, artifacts or checks fail the tool. The W4 fixture covers a subset of the local catalog.
+For other deployments call `runTable(rows, adapter, deploy, signal)`. The deployment receives a private directory and a cleanup registrar, then returns `{ctx, root, variables}` with a configured native Host and writable workspace. Keep transcripts and logs under that directory. The adapter returns Messages responses with unique IDs and measured usage. Register any additional file readers in [readback.py](readback.py). Missing producer grants, artifacts or checks fail the tool. Each table fixture covers its declared subset of the local catalog.

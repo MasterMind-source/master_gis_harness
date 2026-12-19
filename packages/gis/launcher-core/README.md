@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-Run multiple workbenches under one local budget. Each instance keeps a separate DSH home and workspace. The launcher checks signed W2 packs before starting the GIS profile and keeps the provider key on the trusted host.
+Run multiple workbenches under one local budget. Each instance keeps a separate DSH home and workspace. The launcher checks signed balanced packs before starting the GIS profile and keeps the provider key on the trusted host.
 
 ## Table of Contents
 
@@ -35,15 +35,15 @@ Run `serve` with private stdin/stdout pipes. Send one JSON object per line, such
 
 ## Host policy
 
-Place `policy.json` in the root before starting the owner. Supply absolute paths for `checkout` (trusted built GIS tree with W2 tools and Python 3.13+), `directory` (balanced archives) and `publicKey` (independently pinned Ed25519 PEM). The [validator](../../../scripts/gis-pack/business.py) checks the v3/v5 manifest inventory, nested packages and payload hashes. The [compiler](../bundle-manifest/compile.mjs) loads installed modules from the trusted checkout. Developer selection requires `--authorize-geoai-dev` or IPC `authorizeGeoaiDev: true` on each invocation. Flagship excludes it.
+Place `policy.json` in the root before starting the owner. Supply absolute paths for `checkout` (trusted built GIS tree with pack tooling and Python 3.13+), `directory` (balanced archives) and `publicKey` (independently pinned Ed25519 PEM). The [validator](../../../scripts/gis-pack/business.py) checks the v3/v5 manifest inventory, nested packages and payload hashes. The [compiler](../bundle-manifest/compile.mjs) loads installed modules from the trusted checkout. Developer selection requires `--authorize-geoai-dev` or IPC `authorizeGeoaiDev: true` on each invocation. Flagship excludes it.
 
 Set `rates` by model with positive integer `context` (provider upper bound on combined tokens), `input` and `output` (billionths of the chosen currency per token). Count cached tokens at the input rate. Set `budgetCap` in the same integer currency units or omit it for uncapped accounting. The ledger reserves the full context at the higher rate. Configure conservative bounds. The default `concurrency` is four and `minBytes` is 1 GiB.
 
-Use service `gis-launcher-core`, account `deepseek` with libsecret or macOS Keychain. Windows uses a current-user DPAPI-protected PowerShell PSCredential at `%LOCALAPPDATA%\gis-launcher-core\deepseek.xml`. If the file is absent, the launcher reads the generic Windows Credential Manager entry `gis-launcher-core/deepseek` through Python. Use an interactive login. A failed lookup blocks forwarding. Linux `--authorize-memory` explicitly selects `DEEPSEEK_API_KEY` from `/home/master/data/api/ds.env` for this process. For a shared configuration with `API_KEY`, the configured `API_MODEL` must match the request and `API_BASE_URL` must resolve to `https://api.deepseek.com/`. Never mount the launcher root or its `host` directory in compute containers.
+Use service `gis-launcher-core`, account `deepseek` with libsecret or macOS Keychain. Windows uses a current-user DPAPI-protected PowerShell PSCredential at `%LOCALAPPDATA%\gis-launcher-core\deepseek.xml`. If the file is absent, the launcher reads the generic Windows Credential Manager entry `gis-launcher-core/deepseek` through Python. Use an interactive login. A failed lookup blocks forwarding. On Linux, `--authorize-memory` explicitly allows this process to read `DEEPSEEK_API_KEY` from the host-configured local env file in memory without exposing it to child containers. For a shared configuration with `API_KEY`, the configured `API_MODEL` must match the request and `API_BASE_URL` must resolve to `https://api.deepseek.com/`. Never mount the launcher root or its `host` directory in compute containers.
 
 ## Dev Note
 
-Run `node --test --test-concurrency=1 tests/*.test.mjs` from this package. For [offline integration](tests/w2.integration.mjs), set `GIS_TEST_CHECKOUT` to the built repository and `GIS_TEST_PACKS` to the signed W2 test directory. On an interactive Windows desktop run `node --test tests/windows-credential.mjs` to check a temporary generic credential and its deletion.
+Run `node --test --test-concurrency=1 tests/*.test.mjs` from this package. For [offline integration](tests/w2.integration.mjs), set `GIS_TEST_CHECKOUT` to the built repository and `GIS_TEST_PACKS` to the signed balanced test pack directory. On an interactive Windows desktop run `node --test tests/windows-credential.mjs` to check a temporary generic credential and its deletion.
 
 ## Model Experience
 
@@ -64,4 +64,4 @@ Changing pack composition can change the request prefix.
 ## Known Limitations and Deferred Work
 
 - Only the fixed DeepSeek Messages endpoint over public IPv4 is enabled. The launcher has no Files API or automatic reconciliation. Inspect pending requests against provider records before manual settlement. Preserve the database and WAL together after a fault.
-- Check the instance log under `instances/<id>/logs` for cleanup failures. It stores lifecycle metadata only. OCI recovery recognizes W2 task mounts inside that workspace. Verify native keyrings, engines and process teardown on each target OS before deployment.
+- Check the instance log under `instances/<id>/logs` for cleanup failures. It stores lifecycle metadata only. OCI recovery recognizes task mounts inside that workspace. Verify native keyrings, engines and process teardown on each target OS before deployment.

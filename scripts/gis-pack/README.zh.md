@@ -4,20 +4,20 @@
 
 运行 `node scripts/gis-pack/tasks.mjs` 校验并列出[任务清单](tasks/)。每份 JSON 指定 v3 业务包（清单版本 5）、配置、模型技能、各步插件与工具和预期产物。注册表要求 `kind: "task-manifest"` 和 `installablePack: false`。清单不携带软件包，也可使用从 `gis-pack-workbench-all` 安装的匹配配置。
 
-先构建 DSH，再打包发布文件。打包命令使用外部 M4 输出目录。
+先构建 DSH，再打包发布文件。打包命令使用外部输出目录（`PACK_OUT`）。
 
-构建器将旧版 v3 归档写入 `packs/`，将 v3 的 `gis-composition` 归档写入 `balanced/`。新版包含受审组合与归属互斥的插件包，共享底层另带共用运行包。场景和旗舰归档仅含引用。运行 `python3 -B scripts/gis-pack/business.py verify-balanced "$M4"` 检查身份、归属、载荷和完整 SHA-256 索引。
+构建器将旧版 v3 归档写入 `packs/`，将 v3 的 `gis-composition` 归档写入 `balanced/`。新版包含受审组合与归属互斥的插件包，共享底层另带共用运行包。场景和旗舰归档仅含引用。运行 `python3 -B scripts/gis-pack/business.py verify-balanced "$PACK_OUT"` 检查身份、归属、载荷和完整 SHA-256 索引。
 
-使用 `node scripts/gis-pack/sign.mjs sign "$M4/balanced" "$PRIVATE_KEY_FILE"` 签署索引。使用独立可信的 Ed25519 公钥运行 `node scripts/gis-pack/sign.mjs verify "$M4/balanced" "$TRUSTED_PUBLIC_KEY_FILE"` 验签。离线 `test-sign` 模式生成一次性密钥对，仅输出测试公钥，用于验证完整性，无法证明发布者身份。
+使用 `node scripts/gis-pack/sign.mjs sign "$PACK_OUT/balanced" "$PRIVATE_KEY_FILE"` 签署索引。使用独立可信的 Ed25519 公钥运行 `node scripts/gis-pack/sign.mjs verify "$PACK_OUT/balanced" "$TRUSTED_PUBLIC_KEY_FILE"` 验签。离线 `test-sign` 模式生成一次性密钥对，仅输出测试公钥，用于验证完整性，无法证明发布者身份。
 
 ```sh
-python3 -B scripts/gis-pack/business.py build "$M4"
-python3 -B scripts/gis-pack/business.py round-trip "$M4"
-python3 -B scripts/gis-pack/matrix.py deploy "$M4/fork-host" "$PWD"
-python3 -B scripts/gis-pack/matrix.py fork "$M4" "$M4/fork-host" --browser-module "$PWD/apps/web/node_modules/playwright/index.mjs"
-python3 -B scripts/gis-pack/reinstall.py stage "$M4/offline-bundle" "$M4/fork-host"
-python3 -B scripts/gis-pack/reinstall.py run "$M4/offline-bundle" "$M4/offline-test"
-python3 -B scripts/gis-pack/sbom.py "$M4" --installation "$M4/fork-host"
+python3 -B scripts/gis-pack/business.py build "$PACK_OUT"
+python3 -B scripts/gis-pack/business.py round-trip "$PACK_OUT"
+python3 -B scripts/gis-pack/matrix.py deploy "$PACK_OUT/fork-host" "$PWD"
+python3 -B scripts/gis-pack/matrix.py fork "$PACK_OUT" "$PACK_OUT/fork-host" --browser-module "$PWD/apps/web/node_modules/playwright/index.mjs"
+python3 -B scripts/gis-pack/reinstall.py stage "$PACK_OUT/offline-bundle" "$PACK_OUT/fork-host"
+python3 -B scripts/gis-pack/reinstall.py run "$PACK_OUT/offline-bundle" "$PACK_OUT/offline-test"
+python3 -B scripts/gis-pack/sbom.py "$PACK_OUT" --installation "$PACK_OUT/fork-host"
 ```
 
 分支验证器为每个包新建主机部署和 DSH 主目录。每份配置在自己的主目录保存技能覆盖。浏览器冒烟测试使用已安装的数据预览客户端加载本地栅格。共存测试检查项目技能覆盖和移除后内置技能的恢复。

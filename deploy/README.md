@@ -2,26 +2,33 @@
 
 English | [中文](README.zh.md)
 
-The Conda specifications and Pixi feature profiles declare local CPU environments for GIS workbench deployment. Conda and Pixi solvers must resolve these input specifications on the target platform. A separate lock is required before redistributing a resolved environment.
+The Conda specifications and Pixi feature profiles declare local CPU environments for GIS workbench deployment. Resolve dependencies on the target platform and lock the solved environment separately before redistribution.
 
-The OCI layers use a local Fedora 43 image and a build context containing an approved RPM dependency closure, a compatible Node executable and the pinned DSH runtime. Supply the local image with `--build-arg CORE_BASE=...` if it carries a different local tag. The core layer expects Python, GDAL Python bindings, PROJ data, Bubblewrap, GNU runtime tools, QGIS and GRASS. RS and 3D CPU layers add their local Python numerical dependencies. Mount an installed Profile home under `/dsh-home` and the authorized workspace at `/workspace`. Use `--network=none` for offline builds and smoke tests.
+## Linux and OCI images
 
-Windows deployments need Python 3.13+ with SQLite and the target architecture’s native Koffi and `node-addon-require-builtin` binaries. Keep the native dependencies in offline packages.
+The OCI specifications build layered images on a pinned Fedora base with an approved offline RPM dependency set, a compatible Node.js runtime and the pinned DSH packages. Pass `--build-arg CORE_BASE=...` if your local base image uses a custom tag.
 
-For a dedicated WSL Docker engine, build the optional [Windows adapter](docker/wsl/main.go) as `docker.exe` with Go 1.21+ and put it first on the launcher's private PATH. Place `docker.json` beside it, for example `{"Distribution":"GIS-Local","Drive":"D:","OutputMount":"/mnt/gis-data"}`. Keep the workspace and temporary files on that drive. The distribution's default user must have Docker access. Mount the same drive at `/mnt/d` for read-only inputs and at the configured DrvFS mount with metadata and write access for UID/GID 1000 for outputs. The adapter preserves read-only verification mounts. Docker Desktop and Podman use their own Windows CLIs.
+- **CPU runtime**: Python, GDAL Python bindings, PROJ data, Bubblewrap, GNU runtime utilities, QGIS, GRASS, PDAL, PySheds, WhiteboxTools, Orfeo ToolBox, SFCGAL, isolated statistical/time-cube Python environments and local PostgreSQL/PostGIS support.
+- **SAGA runtime**: Dedicated Debian-slim image carrying SAGA GIS to keep ABI boundaries clean.
+- **GPU runtime**: Layers an offline CUDA userspace, PyTorch, Ultralytics, safetensors and ONNX Runtime for approved GeoAI training and independent CPU evaluation.
 
-Read execution coverage from the M4 report for the tested runtime. It records exact installed software and Profile results. OCI image contents require independent verification when the offline RPM closure and image are available.
+Mount the installed profile home under `/dsh-home` and the authorized workspace at `/workspace`. Use `--network=none` for offline builds and smoke tests.
 
-The R01 SBOM generator records package metadata and checksums under `software`, separate algorithm and engine licenses under `engines`, and terms for samples under `publicSampleDatasets`. A null software license requires inspection of that package's license files. Check the exact dataset item before redistribution. The sample entries are references.
+## Windows OCI setup
 
-The Fedora 43 host checks cover CPython 3.14.5, Python GDAL bindings 3.11.5, PROJ and its database 9.6.2, QGIS 3.44.12, GRASS 8.4.1 and Bubblewrap 0.11.0. The OCI build requires the corresponding offline RPM set for its layers. The workbench release verifier records runtime and image checks independently.
+Windows deployments require host Python 3.13+ with SQLite, and offline distributions must carry target-architecture native binaries for Koffi and `node-addon-require-builtin`.
 
-## GPU release gate
+When using a dedicated WSL Docker engine, build the optional [Windows adapter](docker/wsl/main.go) with Go 1.21+ as `docker.exe` and place it first on the launcher's private `PATH`. Put `docker.json` alongside it, for example `{"Distribution":"GIS-Local","Drive":"D:","OutputMount":"/mnt/gis-data"}`. Keep workspaces and temporary directories on that drive, ensure the default distribution user can access Docker, mount the drive at `/mnt/d` for read-only inputs and enable metadata with UID/GID 1000 write access on the DrvFS output mount. The adapter preserves read-only flags during readback verification. Docker Desktop and Podman use their own Windows CLIs.
 
-The 3D GPU OCI specification layers an offline CUDA userspace RPM closure over the 3D CPU image. The Conda specification declares the corresponding CUDA userspace for a separately locked Linux x86-64 environment. Supply the host NVIDIA driver and device runtime through the container launcher. Both specs default to an empty `CUDA_VISIBLE_DEVICES` and require a separately admitted GPU worker, exact dependency hashes, and a tested isolated launcher before enabling a device.
+## Software bill of materials
 
-On the RTX 4060 Laptop GPU with 8188 MiB, admit one isolated GPU worker at a time. Cap its budget at the lesser of 7680 MiB and current free VRAM minus 512 MiB. Enforce the bound at the allocator or backend before enabling a job and reject workers whose allocation cannot be bounded under that limit. Size tiles with overlap and scratch buffers included, and limit COLMAP/ODM image size and concurrency against observed peak allocation. Use FP16 only for compatible GeoAI inference after checking output against the FP32 CPU reference. Preserve reference precision for geometry and accumulation. A CUDA OOM must fail the call, reap the worker and descendants, clear private staging, and leave the final destination unmodified. Admission requires an actual OOM cleanup test and CPU/GPU accuracy comparison on the target device.
+The SBOM schema (`deploy/sbom.schema.json`) records package metadata and checksums under `software`, separate algorithm and engine licenses under `engines`, and reference dataset terms under `publicSampleDatasets`. Inspect upstream license files whenever a package license field is null, and verify dataset terms independently before redistribution.
 
-Step 13 records `gis-runtime-3d-gpu` and E4 GPU photogrammetry as `BLOCKED_BACKEND_ARTIFACT_ABSENT`. The host CUDA probe and CPU plugin boundary tests certify their respective paths. The GPU image, numerical comparison, allocator cap, and OOM path require the admitted backend artifacts and an RTX 4060 run.
+## GPU isolation and budget guardrails
 
-Run `node scripts/gis-m6/verify-gpu-backends.mjs`, `node scripts/gis-m6/audit-platform-matrix.mjs`, and `node scripts/gis-m6/run-r05-benchmarks.mjs` after building the workspace. The runners save evidence in the sibling experiments directory. The R05 runner reads the admitted E2/E3 datasets, the offline PySheds and GeoRinex runtimes, the previous AB02 fixture, and the RTKLIB preflight refusal from the GPU verifier. Cloud acceptance for Earth Engine and OGC Processes is `DEFERRED_BY_USER`.
+GPU runtime specifications default to an empty `CUDA_VISIBLE_DEVICES`. Admit only one isolated GPU worker at a time on an 8 GiB-class GPU (such as RTX 4060 Laptop). Cap its soft memory budget at the lesser of 7,680 MiB and current free VRAM minus 512 MiB, and pair allocator limits with external NVML monitoring and cgroup RAM/swap limits.
+
+- Size tiles with overlap and scratch buffers included, and bound photogrammetry image resolution and concurrency to observed peak allocation.
+- Keep FP32 by default for geometry, accumulation and reference training; enable FP16/AMP only with explicit approval and CPU FP32 numerical comparison.
+- On CUDA OOM or budget overshoot, terminate the worker process tree immediately without waiting for checkpoints, verify CUDA context teardown before releasing the lease, clear private staging and leave final destinations untouched.
+- Cloud backends (Earth Engine and OGC Processes) are deferred and disabled by default.

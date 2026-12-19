@@ -21,7 +21,7 @@ Choose an instance, select packs and start the workbench in a private window. St
 
 Use a trusted checkout with Node 24.9+, installed workspace TypeScript, the built DSH CLI and a built launcher-core. Set `GIS_LAUNCHER_ROOT` to a dedicated absolute directory or use the `core` subdirectory of the OS application data directory. Configure [policy.json and the OS keyring](../../packages/gis/launcher-core/README.md#host-policy) before launch. The default entry is the build checkout's `packages/gis/launcher-core/lib/cli.js`. On another host set `GIS_LAUNCHER_CORE` to the absolute path of that host's trusted entry, with its sibling files intact. Keep Node on PATH.
 
-The renderer lists 17 W2 choices. Verify saves the composition and displays the signed index digest returned by the core. Start saves and verifies again. Flagship excludes development. Selecting GeoAI development requires confirmation, and each verify or start requires a fresh grant. Run the host check again after fixing prerequisites. Use OCI on Windows and macOS.
+The renderer lists 17 composable pack and preset choices. Verify saves the composition and displays the signed index digest returned by the core. Start saves and verifies again. Flagship excludes development. Selecting GeoAI development requires confirmation, and each verify or start requires a fresh grant. Run the host check again after fixing prerequisites. Use OCI on Windows and macOS.
 
 The shell displays requests, prompt tokens, completion tokens and total tokens across all instances. Pending reservations count toward committed amounts. Only host policy sets a cap. Missing token totals display as unavailable. The shell reads only core replies. A failed cleanup requires inspection of instance logs and remaining processes or containers before relaunch.
 
@@ -36,7 +36,7 @@ node --test tests/model.test.mjs
 cargo test --locked --offline --manifest-path src-tauri/ipc/Cargo.toml
 ```
 
-Linux needs WebKitGTK 4.1 and GTK 3 development libraries. Use two jobs on a 16 GiB host. With W2 test packs, export `GIS_TEST_PACKS` pointing to the signed balanced directory with its test public key. The last command runs the local launch test without a model call.
+Linux needs WebKitGTK 4.1 and GTK 3 development libraries. Use two jobs on a 16 GiB host. For local launch tests, export `GIS_TEST_PACKS` pointing to the signed balanced pack directory with its test public key. The last command runs the local launch test without a model call.
 
 ```sh
 cargo check --offline -j 2 --manifest-path src-tauri/Cargo.toml
@@ -46,7 +46,7 @@ src-tauri/target/debug/gis-launcher-desktop
 cargo test --locked --offline --manifest-path src-tauri/ipc/Cargo.toml -- --include-ignored --test-threads=1
 ```
 
-Windows on `win-test` needs Edge WebView2, Rust 1.100.1 with the x64 MSVC target, Visual Studio C++ Build Tools and the Windows SDK. Use Developer PowerShell after the renderer build. Use a private NTFS root and Docker Desktop with a Linux backend.
+Windows requires Edge WebView2, Rust with the x64 MSVC target, Visual Studio C++ Build Tools and the Windows SDK. Use Developer PowerShell after the renderer build. Use a private NTFS root and Docker Desktop or Podman with a Linux backend.
 
 ```powershell
 $env:GIS_LAUNCHER_ROOT = Join-Path $env:LOCALAPPDATA 'GISLauncher\core'
@@ -65,7 +65,7 @@ cargo build --locked --offline --manifest-path src-tauri/ipc/Cargo.toml --lib --
 cargo build --offline --release --manifest-path src-tauri/Cargo.toml --target x86_64-pc-windows-gnu
 ```
 
-macOS classification is `CROSS_COMPILE_AND_UNIT_VERIFIED_ONLY`. On a Mac with Xcode command line tools, a macOS SDK and both Rust targets, build each architecture separately. Run tests only on an executable host architecture. No native macOS acceptance is implied.
+macOS support is currently limited to cross-compilation checks and unit tests; native macOS desktop execution has not yet been certified on hardware. On a Mac with Xcode command line tools, a macOS SDK and both Rust targets, build each architecture separately and run tests on the host architecture.
 
 ```sh
 export SDKROOT="$(xcrun --sdk macosx --show-sdk-path)"

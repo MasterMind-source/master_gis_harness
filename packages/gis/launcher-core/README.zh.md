@@ -9,7 +9,7 @@ kind: package-reference
 
 ## 概述
 
-多个工作台可共用一份本地预算。每个实例都有独立的 DSH 主目录和工作区。启动器在启动 GIS 配置前核验 W2 签名包，上游密钥留在可信宿主。
+多个工作台可共用一份本地预算。每个实例都有独立的 DSH 主目录和工作区。启动器在启动 GIS 配置前核验已签名的均衡整合包，上游密钥留在可信宿主。
 
 ## 目录
 
@@ -37,16 +37,16 @@ node src/cli.ts "$root" list
 <a id="host-policy"></a>
 ## 宿主策略
 
-启动前在根目录放置 `policy.json`。指定三个绝对路径，`checkout` 指向配备 W2 工具和 Python 3.13+ 的可信已构建 GIS 仓库，`directory` 指向均衡包目录，`publicKey` 指向独立固定的 Ed25519 PEM 公钥。[校验器](../../../scripts/gis-pack/business.py)核对 v3/v5 清单、内层包和载荷摘要。[编译器](../bundle-manifest/compile.mjs)从可信仓库加载已安装模块。每次选择开发包须传入 `--authorize-geoai-dev` 或 IPC 字段 `authorizeGeoaiDev: true`。旗舰包排除开发包。
+启动前在根目录放置 `policy.json`。指定三个绝对路径，`checkout` 指向配备打包工具和 Python 3.13+ 的可信已构建 GIS 仓库，`directory` 指向均衡包目录，`publicKey` 指向独立固定的 Ed25519 PEM 公钥。[校验器](../../../scripts/gis-pack/business.py)核对 v3/v5 清单、内层包和载荷摘要。[编译器](../bundle-manifest/compile.mjs)从可信仓库加载已安装模块。每次选择开发包须传入 `--authorize-geoai-dev` 或 IPC 字段 `authorizeGeoaiDev: true`。旗舰包排除开发包。
 
 按模型配置 `rates`，正整数 `context` 表示提供商的输入输出令牌总上限，`input` 和 `output` 表示每个令牌的费用，单位为所选货币的十亿分之一。缓存令牌按输入费率估算。`budgetCap` 使用相同整数货币单位，省略时只记账、不限额。账本按较高费率预留整个上下文的费用，请保守设置上限。`concurrency` 默认为四，`minBytes` 默认为 1 GiB。
 
-libsecret 或 macOS 钥匙串使用服务 `gis-launcher-core` 和账号 `deepseek`。Windows 从 `%LOCALAPPDATA%\gis-launcher-core\deepseek.xml` 读取当前用户 DPAPI 保护的 PowerShell PSCredential。文件不存在时，启动器通过 Python 读取 Windows 凭据管理器的普通凭据 `gis-launcher-core/deepseek`。请使用交互式登录。读取失败时代理拒绝转发。Linux 用 `--authorize-memory` 显式授权本进程从 `/home/master/data/api/ds.env` 读取 `DEEPSEEK_API_KEY`。使用共享配置的 `API_KEY` 时，`API_MODEL` 须与请求模型一致，`API_BASE_URL` 规范化后须为 `https://api.deepseek.com/`。禁止将启动器根目录或其 `host` 目录挂载到计算容器。
+libsecret 或 macOS 钥匙串使用服务 `gis-launcher-core` 和账号 `deepseek`。Windows 从 `%LOCALAPPDATA%\gis-launcher-core\deepseek.xml` 读取当前用户 DPAPI 保护的 PowerShell PSCredential。文件不存在时，启动器通过 Python 读取 Windows 凭据管理器的普通凭据 `gis-launcher-core/deepseek`。请使用交互式登录。读取失败时代理拒绝转发。Linux 用 `--authorize-memory` 显式授权本进程仅在内存中读取宿主配置的本地凭据文件中的 `DEEPSEEK_API_KEY`，不向计算容器暴露。使用共享配置的 `API_KEY` 时，`API_MODEL` 须与请求模型一致，`API_BASE_URL` 规范化后须为 `https://api.deepseek.com/`。禁止将启动器根目录或其 `host` 目录挂载到计算容器。
 
 <a id="dev-note"></a>
 ## 开发备注
 
-在本包目录运行 `node --test --test-concurrency=1 tests/*.test.mjs`。运行[离线集成测试](tests/w2.integration.mjs)时，将 `GIS_TEST_CHECKOUT` 指向已构建的仓库，将 `GIS_TEST_PACKS` 指向签名的 W2 测试目录。在 Windows 交互式桌面运行 `node --test tests/windows-credential.mjs`，核验临时普通凭据的读取和删除。
+在本包目录运行 `node --test --test-concurrency=1 tests/*.test.mjs`。运行[离线集成测试](tests/w2.integration.mjs)时，将 `GIS_TEST_CHECKOUT` 指向已构建的仓库，将 `GIS_TEST_PACKS` 指向签名的均衡包测试目录。在 Windows 交互式桌面运行 `node --test tests/windows-credential.mjs`，核验临时普通凭据的读取和删除。
 
 <a id="model-experience"></a>
 ## 模型体验
@@ -69,4 +69,4 @@ libsecret 或 macOS 钥匙串使用服务 `gis-launcher-core` 和账号 `deepsee
 ## 已知限制与待办工作
 
 - 仅开放经公网 IPv4 访问的固定 DeepSeek Messages 端点，暂不支持 Files API 或自动对账。手工结算前须用提供商记录核对待定请求。发生故障时一并保留数据库和 WAL。
-- 清理失败时查看 `instances/<id>/logs` 中的实例日志，其中只含生命周期元数据。OCI 回收按实例工作区内的 W2 任务挂载识别归属。部署前须在目标系统验证原生密钥库、引擎和进程回收。
+- 清理失败时查看 `instances/<id>/logs` 中的实例日志，其中只含生命周期元数据。OCI 回收按实例工作区内的任务挂载识别归属。部署前须在目标系统验证原生密钥库、引擎和进程回收。
