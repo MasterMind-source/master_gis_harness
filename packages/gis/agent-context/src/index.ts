@@ -1,7 +1,11 @@
 import { createHash } from 'node:crypto'
 import { Service, type Context } from '@deepseek-ai/cordis'
+import type {} from '@deepseek-ai/dsh-agent'
 import type { FsTarget } from '@deepseek-ai/dsh-fs'
+import type {} from '@deepseek-ai/dsh-gis-sandbox-runner/hardware-advisor'
+import type { HardwareAdvisor, HardwareGuidance } from '@deepseek-ai/dsh-gis-sandbox-runner/hardware'
 import type { Session } from '@deepseek-ai/dsh-session'
+import type {} from '@deepseek-ai/dsh-system-prompt'
 import z from '@deepseek-ai/schemastery'
 import type {
   ContextAuthorize, ContextCandidate, ContextFieldResult, ContextGap, ContextItem, ContextRequest, ContextSnapshot,
@@ -135,6 +139,15 @@ export default class GisAgentContext extends Service {
   constructor(ctx: Context, private readonly config: Config) {
     super(ctx, 'gisAgentContext')
     ctx.effect(() => () => { this.ended.abort() }, 'cancel GIS context selection on disposal')
+    ctx.on('system-prompt/assemble', async (_presentation, { agent, signal }, next) => {
+      const result = await next()
+      if (!agent || ctx.sessions.get(agent.session.id) !== agent.session) return result
+      const guidance = await this.readHardware(signal ?? this.ended.signal)
+      if (!guidance || ctx.sessions.get(agent.session.id) !== agent.session) return result
+      return { ...result, contexts: [...result.contexts, {
+        name: 'gis-hardware-guidance', text: JSON.stringify({ hardwareGuidance: guidance }), interpolate: false,
+      }] }
+    })
   }
 
   /**
@@ -144,8 +157,8 @@ export default class GisAgentContext extends Service {
    * @param authorize - checks the Session, reference and observations against the current grant.
    * It is called again before publication and must honor cancellation.
    * @param signal - caller cancellation; an abort rejects without a partial snapshot.
-   * @returns the snapshot, including aggregate gaps and counts for omitted references.
-   * Rejects if the Session is unavailable, the grant/backend throws, or the JSON envelope exceeds the budget.
+   * @returns the snapshot with aggregate gaps, omission counts and hardware guidance when it fits.
+   * Rejects if the Session is unavailable, a provider throws, or the JSON envelope exceeds the budget.
    */
   async select(
     session: Session, input: ContextRequest, authorize: ContextAuthorize, signal: AbortSignal,
@@ -167,6 +180,7 @@ export default class GisAgentContext extends Service {
   ): Promise<ContextSnapshot> {
     const cwd = session.header.cwd
     if (cwd === undefined) throw new GisContextError('GIS_CONTEXT_SCOPE', 'set a Session workspace before selecting context')
+    const hardwareGuidance = await this.readHardware(control)
     const root = await this.ctx.fs.resolve(cwd, { signal: control })
     const matches = new Set(request.taskFacets)
     const inspected: { candidate: ContextCandidate; item: ContextItem }[] = []
@@ -209,7 +223,12 @@ export default class GisAgentContext extends Service {
     ranked.sort((a, b) => selectionOrder[a.selection] - selectionOrder[b.selection]
       || b.matchedFacets.length - a.matchedFacets.length || compare(a.id, b.id))
     const scope = { sessionId: session.id, workspaceRef: digest(cwd) }
-    return this.pack(scope, ranked, unauthorized, request)
+    return this.pack(scope, ranked, unauthorized, request, hardwareGuidance)
+  }
+
+  private async readHardware(signal: AbortSignal): Promise<HardwareGuidance | undefined> {
+    const advisor: HardwareAdvisor | undefined = this.ctx.get('gisHardwareAdvisor')
+    return advisor?.guidance(AbortSignal.any([signal, this.ended.signal]))
   }
 
   private assertLive(session: Session): void {
@@ -243,6 +262,7 @@ export default class GisAgentContext extends Service {
 
   private pack(
     scope: ContextSnapshot['scope'], ranked: readonly ContextItem[], unauthorized: number, request: ContextRequest,
+    hardwareGuidance: HardwareGuidance | undefined,
   ): ContextSnapshot {
     const gaps: ContextGap[] = Array.from(new Set(request.requiredFields)).sort(compare).flatMap((field) => {
       let unknown = 0
@@ -284,6 +304,11 @@ export default class GisAgentContext extends Service {
       const next = build()
       if (Buffer.byteLength(JSON.stringify(next)) > request.maxBytes) break
       snapshot = next
+    }
+    if (hardwareGuidance) {
+      const { snapshotId: _snapshotId, ...base } = snapshot
+      const enriched = measure({ ...base, hardwareGuidance })
+      if (Buffer.byteLength(JSON.stringify(enriched)) <= request.maxBytes) return enriched
     }
     return snapshot
   }

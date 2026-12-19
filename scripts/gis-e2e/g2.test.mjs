@@ -1,5 +1,6 @@
 /** Offline replay of native analytical tools, including every declared output member. */
 import test from 'node:test'
+import '../../packages/gis/sandbox-runner/tests/isolated-broker.mjs'
 import assert from 'node:assert/strict'
 import table from './g2.json' with {type:'json'}
 import {mockModel,runTable} from './table-runner.mjs'

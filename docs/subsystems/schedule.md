@@ -145,6 +145,97 @@ Historical version-1 `schedule/change` events retain the frozen `LegacyScheduleR
 
 Generated from source by `scripts/gen-cordis-catalog.ts` (verified fresh by `pnpm run verify-cordis-catalog` in doc-sync; regenerate with `pnpm run gen-cordis-catalog`) — the language sides differ only in locale-specific paired document paths. Signature blocks use a `ts cordis-catalog` fence and keep the original source JSDoc; dispatch modes are defined in the [primer](../cordis-primer.md#dispatch-modes), and the framework-inherited `ctx` API lives in [cordis-api/inherited.md](../cordis-api/inherited.md).
 
+<a id="ctxgisworkflowdag--gisworkflowdaghost"></a>
+
+### `ctx.gisWorkflowDag` — `GisWorkflowDagHost`
+
+Scheduled execution is bound to the Session which owns each run.
+
+```ts cordis-catalog
+/**
+ * List runs owned by the authorized Session with their dispatch status.
+ * @param sessionId - Session authorized by the Remote gateway.
+ * @returns Run inventory restricted to the Session.
+ */
+@Remote({ resources: { session: sessionId => sessionId } }) listRuns(sessionId: SessionId): WorkflowRunSummary[]
+
+/**
+ * Read Host hardware readiness and aggregate reservations across runs.
+ * @param sessionId - Session authorized by the Remote gateway.
+ * @param signal - Cancellation of the Remote read.
+ * @returns Measured sandbox readiness and live shared reservations.
+ */
+@Remote({ resources: { session: sessionId => sessionId } }) async getHardwareStatus(sessionId: SessionId, signal: AbortSignal): Promise<WorkflowHardwareStatus>
+
+/**
+ * Preview changes against the observed run without saving the draft.
+ * @param sessionId - Session owning the previewed run.
+ * @param input - Draft and observed revision and lease generation.
+ * @returns Validated digests, ports and node reuse preview.
+ */
+@Remote({ resources: { session: sessionId => sessionId } }) validateDraft(sessionId: SessionId, input: WorkflowDraftRequest): WorkflowDraftPreview
+
+/**
+ * Commit a changed draft for fresh approval when the run is inactive.
+ * @param sessionId - Session owning the revised run.
+ * @param input - Reviewed successor and observed revision and lease generation.
+ * @returns Committed counters for the successor awaiting a new approval.
+ */
+@Remote({ resources: { session: sessionId => sessionId } }) saveRevision(sessionId: SessionId, input: WorkflowDraftRequest): WorkflowFence
+
+/**
+ * Read a run and its artifacts only within the owning Session.
+ * @param sessionId - Session authorized by the Remote gateway.
+ * @param runId - Run owned by the Session.
+ * @returns Persisted run and node/sample/artifact readback.
+ */
+@Remote({ resources: { session: sessionId => sessionId } }) getRunSnapshot(sessionId: SessionId, runId: string): WorkflowRemoteSnapshot
+
+/**
+ * Compile the workflow and persist an unapproved run in this Session.
+ * @param sessionId - Session owning the new run.
+ * @param input - Decoded GIS workflow document.
+ * @returns The run at the human approval gate.
+ */
+@Remote({ resources: { session: sessionId => sessionId } }) createRun(sessionId: SessionId, input: WorkflowCreateRequest): WorkflowRemoteSnapshot
+
+/**
+ * Record human approval only when all four digests and both counters match.
+ * @param sessionId - Reviewed run's owning Session.
+ * @param input - Human confirmation of the exact four digests and observed counters.
+ * @returns Approved run. Grant this Remote method only to human-approval callers.
+ */
+@Remote({ resources: { session: sessionId => sessionId } }) approveRun(sessionId: SessionId, input: WorkflowRunRequest & WorkflowApprovalDigests): WorkflowRemoteSnapshot
+
+/**
+ * Queue an approved run for dispatch when its Agent becomes idle.
+ * @param sessionId - Live Session owning the run.
+ * @param input - Approved run and observed counters.
+ * @returns Queued status. Poll getRunSnapshot for dispatch and completion.
+ */
+@Remote({ resources: { session: sessionId => sessionId } }) startRun(sessionId: SessionId, input: WorkflowRunRequest): { queued: true }
+
+/**
+ * Queue a single node after verifying approval and upstream completion.
+ * @param sessionId - Live Session owning the run.
+ * @param input - Current counters and selected node with completed dependencies.
+ * @returns Queued status.
+ */
+@Remote({ resources: { session: sessionId => sessionId } }) runSingleNode(sessionId: SessionId, input: WorkflowRunRequest & { nodeId: string }): { queued: true }
+
+/**
+ * Pause or cancel a run, or queue it to resume on the owning Agent.
+ * @param sessionId - Session owning the run.
+ * @param input - Pause, resume or cancel with both observed counters.
+ * @returns Committed or queued control status.
+ */
+@Remote({ resources: { session: sessionId => sessionId } }) controlRun(sessionId: SessionId, input: WorkflowRunRequest & { action: 'pause' | 'resume' | 'cancel' }): { queued?: true }
+```
+
+Types: [SessionId](core.md) · [WorkflowApprovalDigests](gis.md)
+
+Source: [`packages/schedule/schedule/src/workflow-dag-host.ts`](../../packages/schedule/schedule/src/workflow-dag-host.ts)
+
 <a id="ctxschedule--scheduleservice"></a>
 
 ### `ctx.schedule` — `ScheduleService`

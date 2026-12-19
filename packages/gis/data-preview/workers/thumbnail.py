@@ -2,7 +2,11 @@
 import json
 import resource
 import sys
-resource.setrlimit(resource.RLIMIT_AS, (1024**3, 1024**3))
+_, as_hard = resource.getrlimit(resource.RLIMIT_AS)
+as_limit = 1024**3
+if as_hard != resource.RLIM_INFINITY:
+    as_limit = min(as_limit, as_hard)
+resource.setrlimit(resource.RLIMIT_AS, (as_limit, as_limit))
 sys.argv = [__file__, *json.load(sys.stdin)['args']]
 import sys,json,io,base64,math,warnings
 from PIL import Image,ImageDraw

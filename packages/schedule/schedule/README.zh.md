@@ -38,6 +38,16 @@ Schedule 在指定时间或按重复计划发送指令。可以请 Agent 创建�
 
 [自动化任务页面](../../client/ui-schedule/README.zh.md)还提供手动创建、编辑、暂停与恢复、立即执行和删除。投递记录确认指令已进入对话收件箱；执行结果应在接收对话中查看。
 
+**本地 GIS 工作流。** 使用私有 SQLite 文件和已绑定的规划服务方法构建 `GisWorkflowRunner(path, agent, executeWorkflowNode)`。用 `createRun` 加载 v2 JSON，或用 `importV1Run` 导入已审核的冻结事件前缀，并按调用 ID 提供空间声明。调用 `approveRun` 前核对图、参数、资产快照和预算四项摘要。把 `getRunSnapshot` 返回的版本号和租约代次传给 `acquireLease`，再用获取租约后返回的值执行和编辑。仅在旧宿主停止后接管。宿主崩溃后，用最新计数调用 `controlRun` 的 `resume` 操作。接管执行中的工作前，宿主必须通过操作系统确认租约中的 PID 已不存在。仅含 UUID 的租约无法自动接管。宿主拒绝本地并发调度，递增租约代次并核对发布意图后重试幂等操作。非幂等调用中断后以 `UNVERIFIED_RESULT` 停止，须人工核查。
+
+`runToCompletion` 串行处理每个 `fan_out` 样本及其下游节点。在输入节点的 `params.items` 中提供集合。不支持嵌套分发或跨集合汇合。暂停时会等待当前调用结束，恢复时跳过已完成的样本。修订保留已验证且未受影响的节点。只有调用方明确允许、预算不变且编辑符合安全范围时才可沿用审批。
+
+**面向已认证客户端的工作流宿主。** GIS Web 挂载 `@deepseek-ai/dsh-schedule/workflow-dag-host`，并将绝对路径 `databasePath` 指向私有 Harness 主目录。`maxMonitorProposals` 接受 0 到 5 的整数，默认 5 次，`refreshIntervalMs` 默认 2,000 毫秒。`gisWorkflowDag` Remote 的清单、快照和命令均限制在所属会话。`getHardwareStatus` 读取硬件建议服务的沙箱就绪状态。它还读取工作器共享数据库中的当前租约汇总。`validateDraft` 预览摘要变化及待重算节点。`saveRevision` 核对修订与租约计数，提交后继修订并清除其审批。升级已保存的资产激活节点时，将 `params.selector` 中的版本号替换为资产包的小写 SHA-256 摘要，并重新核对四项摘要。启动、继续和单节点调度需要已激活的 Agent，且等待会话空闲。仅向获准记录人工确认的调用方开放 `approveRun`。
+
+`WorkflowRevMonitor.review(runId, fence, observation)` 优先处理可信硬故障，停止状态落盘后取消正在执行的本地调用。存储层在校验提议的工作流前核对已存审批。摘要不匹配时，运行以 `APPROVAL_DIGEST_MISMATCH` 失败，审批信息清空，本宿主取消排队中的调度。过期观测会报告并发检查失败。每个获准的 AI 提案提交一个后继修订及审计记录，包含理由、改动参数和前后摘要。执行预算仍有余量且图、资产和预算上限一致时，白名单编辑可沿用审批。其他通过校验的改动进入 `awaiting_approval` 并等待人工确认。提案额度用尽时返回 `MONITOR_BUDGET_EXHAUSTED`。宿主重启后需要重新发起仅在进程内排队的调度。
+
+宿主在每次沙箱重命名前记录发布意图。获取租约和恢复执行时会自动核对未决意图。恢复时按 SHA-256 核对全部沙箱文件，匹配则确认发布，否则记录回滚。即使文件匹配，缺少已验证的回执也需人工复核。宿主单独调用 `publishArtifact` 时可用完整暂存文件恢复缺失的目标。存储应保持私有，等待调度结束后关闭执行器。
+
 **Linux 上的 GIS 冻结批处理。** 受信任的宿主调用方将审查过的会话 ID、事件数、工作区内的原始相对文件路径和明确批准标记传给 `readWorkflow(storage, source, directory)`。请妥善保管 `workflow.v1.json`。`ctx.schedule.batches.submit(workflow, samples)` 核对持久化事件前缀并替换参数中与样本路径完全匹配的值。传入相对于会话工作区的一个目录或常规文件列表。复用前检查固定的输出参数。宿主直接串行执行原生工具，不唤起规划轮次。关闭浏览器后 Web 宿主继续执行。
 
 宿主将 `batch-supervisor.lock` 和 `batch.sqlite` 保存在 `GIS_STATE_ROOT`，默认目录为 `$HOME/.local/state/master-gis`。重启后宿主获取锁并从已提交的检查点恢复。用 `ctx.schedule.batches.audit(id)` 查看样本路径、原因和唤醒次数。遇到 `PAUSED` 时，先核对发布意图、文件与代理请求 ID，再提交剩余工作。宿主不会重试结果不明的发布。审计结果还提供公共状态和样本错误码。只有声明 `batchRead` 权限的工具才允许在瞬时故障后重试，避免重复发布。

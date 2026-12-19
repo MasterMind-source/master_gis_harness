@@ -21,11 +21,13 @@ GIS adapters use `withSandbox` to compute from private snapshots. The host verif
 
 ## Usage
 
-On a single-GPU Linux host, `superviseGpu` starts the [fixed trainer supervisor](host/gpu.py) with a local image ID and trainer SHA-256 pinned in both the supervisor and [GeoAI trainer](../geoai-lab/README.md#dev-note). The detection evaluator uses a separate pinned CPU image and returns JSON over stdout. Only GPU 0 is exposed. The read-only offline container has equal memory and memory-plus-swap limits and a 64-process limit. Monitor loss leaves a quarantine marker under `/var/tmp/gis-oci-gpu-0`. After inspecting and cleaning the associated container and confirming NVML context release, an operator can run `python3 -IB host/gpu.py --operator-unlock` to recheck the device and containers before reuse.
+On Linux, `superviseGpu` starts the [fixed trainer supervisor](host/gpu.py) with a local image ID and trainer SHA-256 pinned in both the supervisor and [GeoAI trainer](../geoai-lab/README.md#dev-note). The detection evaluator uses a separate pinned CPU image and returns JSON over stdout. Pass `gpuDeviceUuid` to select a physical GPU. Without it, the broker tries discovered UUIDs in driver order. NVML resolves the device node and the offline, read-only container receives the same UUID in `CUDA_VISIBLE_DEVICES`, equal memory and memory-plus-swap limits and a 64-process limit.
 
 `withSandbox(spec, signal, inspect)` holds a transaction for one trusted GIS adapter. The adapter authorizes a canonical workspace, supplies the packaged Python worker, relative source names, byte budgets, a combined cancellation and deadline signal, and the complete expected output set. A missing destination permits probes and in-memory results only. The host needs Python 3.13+ with SQLite. Set `GIS_HOST_PYTHON` to override the system interpreter.
 
 `GIS_SANDBOX_MODE` selects `L1_BWRAP` on Linux by default and `L1_OCI` elsewhere. OCI uses `GIS_OCI_ENGINE=docker` or `podman` with locally provisioned images. The default image is `gis-oci-cpu:v7`. SAGA uses `gis-oci-saga:v7`. Keep approved runtime trees separate from workspaces. Linux binds them read-only at adapter-specific paths. OCI requires those resources inside the image. The helper verifies exit and removes the network-isolated container before returning worker output. OCI workers for `time-cube`, `stat-pattern` and `stat-regression` use separate interpreters at `/opt/venvs/<package>/bin/python3`. A missing environment fails the task.
+
+Set `GIS_SANDBOX_PYCACHE` to share trusted CPython bytecode with Linux `L1_BWRAP` workers through a pinned read-only mount. This option needs bubblewrap with `--ro-bind-fd`. Run `host/prewarm.py` with the deployment interpreter to compile the standard library, selected system packages passed as `--module` and sibling modules passed as `--app`. Use a private cache directory owned by the host user outside the workspace and source roots. Python checks source hashes and compiles missing or stale modules in memory. OCI and the separate ODM runtime use their own bytecode.
 
 On Linux, wheel deployments use the packaged profile’s `privateTmpBytes` limit for extraction. The ODM deployment mounts the approved image’s `usr`, `code`, `etc/alternatives` and `etc/fonts` trees read-only and limits `/tmp` and `/tmp/datasets` separately. Invalid limits or linked runtime directories prevent startup.
 
@@ -37,9 +39,21 @@ The 3D conversion probe and worker require the packaged and hash-checked `model-
 
 Read frozen inputs through `job.input`, add generated data with `job.prepare`, then call `job.run(request)`. Workers receive JSON on stdin and see read-only `/app` and `/input`, private `/tmp` and empty `/output`. A later run sees the original output read-only for independent checks. Verify the response and use `job.artifact` for host-generated reports. Returning from the callback authorizes the final checks and exclusive same-volume rename. Throw to veto publication.
 
+The hardware probe reports host inventory, verified sandbox readiness and isolation tiers. The bwrap check starts a CPU worker with the production namespace restrictions. The OCI check uses local images, a networkless container and pull disabled. CUDA verification runs a fixed computation against a GPU or MIG UUID. A MIG-enabled parent does not establish hardware isolation. Full-device passthrough is shared until an exclusive lease is available. Linux GIS sandboxes currently have no ROCm or MPS worker. Inventory leaves devices without a stable driver UUID out of the device list.
+
+Mount `@deepseek-ai/dsh-gis-sandbox-runner/hardware-advisor` as `gis-hardware-advisor` to provide `ctx.gisHardwareAdvisor` and `gis_hardware_advise`. The tool samples live hardware and returns a `gis.receipt.v2` with checked profile facts and workload placement advice. Context may reuse a sample within `guidanceTtlMs`, which defaults to 60 seconds. Advice includes thread budgets and an estimated memory cap. Arbitrary GPU workloads require a verified MIG instance. Placement advice carries no reservation or execution permission.
+
+Every job reserves CPU and RAM in `~/.local/state/dsh-gis/resource-broker.sqlite`. The trainer also reserves one GPU by UUID. Set `GIS_RESOURCE_BROKER_DB` to override the shared private path or inject a caller-owned `governance.broker`. Adapter requests for `cpuThreads`, `gdalCacheMiB` and memory must fit the workflow budget. Workers cap the GDAL block cache at the smaller of the backend limit and the `GDAL_CACHEMAX` grant in MiB. BWRAP limits each worker’s address space, including native library mappings. Workers cap both `RLIMIT_AS` values at the inherited hard limit. OCI limits container memory. The scheduler records file hashes before the exclusive rename and confirms publication after it succeeds.
+
+`ResourceBroker.estimate` uses live CPU and RAM measurements. Supply a full hardware profile through the sampler for GPU placement advice. `reserve` samples capacity under the write lock and deducts all unsettled leases. It charges the complete grant or returns `RESOURCE_BUSY` with requested and available capacity. Keep the returned lease ID and generation for `start`, `heartbeat` and `settle`. Close caller-owned connections with `close()`. Closing the database leaves leases intact.
+
+GPU reservations measure the live baseline under the write lock. The third `ResourceBroker` constructor argument accepts a trusted `GpuDeviceTelemetryProbe` and defaults to UUID-scoped `nvidia-smi`. A conflicting `reserve` returns `GPU_BUSY` or `GPU_QUARANTINED` with the blocking lease. Inspect `getBrokerSnapshot().gpuLeases` and hardware advice for occupied, quarantined and verified ready UUIDs. Only verified, available physical devices with an initialized broker qualify for `exclusive_uuid`.
+
+After confirmed exit, `settle` requires zero compute PIDs and at most 16 MiB above baseline on the leased UUID. A failed check or unavailable probe quarantines the UUID and retains CPU and RAM. Neither heartbeat expiry nor owner loss frees capacity. Inspect the container and clean up any remaining processes. If a supervisor marker remains, `python3 -IB host/gpu.py --operator-unlock <UUID>` rechecks containers and NVML before removing it. Only `reconcile(leaseId, generation)` with a fresh passing probe releases a quarantined GPU lease. CPU-only quarantine requires a trusted verifier callback.
+
 ## Data integrity
 
-The helper pins directory components, rejects links and special files, checks source identity, modification time and either Windows creation time or POSIX status change time, streams SHA-256 and binds Shapefile sidecars. A GeoPackage always goes through SQLite online backup. `sourceSha256` identifies the original file and `sha256` identifies the consumed snapshot, which includes committed WAL data. Only private copies of at least 16 MiB can share storage by digest within the transaction. The consumer verifies the frozen manifest and hashes before invoking the worker.
+The helper pins directory components, rejects links and special files, checks source identity, modification time and either Windows creation time or POSIX status change time, streams SHA-256 and binds Shapefile sidecars. A GeoPackage always goes through SQLite online backup. `sourceSha256` identifies the original file and `sha256` identifies the consumed snapshot, which includes committed WAL data. A staged file has a different inode from its source. Private non-database copies of at least 16 MiB can share storage by digest within the transaction. Each GeoPackage is backed up independently. The consumer verifies the frozen manifest and hashes before invoking the worker.
 
 For archives and signed file references, `exactBytes` rejects a live journal or WAL and verifies the original bytes again after SQLite validation. An authorized catalog can set `sourceRoot` separately from the publication root.
 
@@ -48,6 +62,10 @@ Cancellation, deadlines, worker failure, OCI OOM and rejected QC discard staging
 ## Dev Note
 
 Run `node scripts/verify-gis-sandbox-adoption.ts` at the repository root to check production entry points, worker commands, dependencies and project references. The checker needs Node 24, TypeScript and Python 3.
+
+Subscribe to the Node.js diagnostic channel `dsh.gis.coldstart` for first-worker timings covering lease preparation, input snapshotting, sandbox launch, Python initialization, worker execution and readback through settlement. Python initialization ends at consumer dispatch or at the ready marker for an instrumented worker. Run `node scripts/benchmark-gis-coldstart.mjs after 9` to record P50/P95 for raster statistics in a real `L1_BWRAP` sandbox using a fresh Node process and workspace per sample.
+
+Use a private temporary `GIS_RESOURCE_BROKER_DB` for tests. Killing a test process can leave a durable reservation.
 
 The [pilot tests](tests/pilots.test.mjs) use the same approved QGIS and PDAL binaries in both modes. Keep their hashes and the spectral runtime versions aligned with the deployed image.
 
@@ -61,11 +79,11 @@ The model sees the adapter’s tool and receipt. For example, the coordinate ada
 
 #### Token effect
 
-The runner adds no prompt or tool declaration.
+Mounting the hardware advisor adds a tool declaration and returns a structured profile, placement advice and receipt facts when called.
 
 #### KV Cache effect
 
-The runner adds no model input.
+The tool result enters the session history. Context reuse is owned by the context provider.
 
 ## Known Limitations and Deferred Work
 

@@ -1,4 +1,9 @@
-/** Renderer state derived from launcher-core replies. Pack labels follow the W2 balanced set. */
+/** Renderer state derived from launcher-core replies. */
+export type PackOption = {
+  id: string
+  kind: 'core' | 'extension' | 'flagship' | 'scenario'
+  requiresSeparateAuthorization: boolean
+}
 export type Mode = 'native' | 'oci'
 export type Instance = { id: string; mode: Mode; engine: 'docker' | 'podman'; packs: string[] }
 export type Usage = {
@@ -18,6 +23,7 @@ export type Snapshot = {
   running: string[]
   cleanupFailed: string[]
   usage: Usage
+  packOptions: PackOption[]
 }
 export type Doctor = {
   mode: Mode
@@ -36,47 +42,55 @@ type Command =
   | { action: 'select' | 'delete' | 'stop'; id: string }
   | { action: 'verify' | 'start'; id: string; authorizeGeoaiDev: boolean }
 
-export const developer = 'gis-pack-geoai-dev'
-export const flagship = 'gis-pack-workbench-all'
-export const groups = [
-  ['核心领域', {
-    'gis-pack-vector-data': '矢量数据', 'gis-pack-cartography': '地图制图',
-    'gis-pack-terrain-hydro': '地形与水文', 'gis-pack-spatial-analytics': '空间分析',
-    'gis-pack-remote-sensing': '遥感', 'gis-pack-3d-pointcloud': '三维与点云',
-    'gis-pack-geodesy-survey': '大地测量',
-  }],
-  ['扩展', {
-    'gis-pack-ext-engines': '外部引擎', 'gis-pack-photogrammetry': '摄影测量', [developer]: 'GeoAI 开发 · 需授权',
-  }],
-  ['旗舰', { [flagship]: '全工作台 · 无自由代码执行权' }],
-  ['场景微预设', {
-    'gis-pack-scenario-accessibility': '可达性分析', 'gis-pack-scenario-aerial-reconstruction': '航测重建',
-    'gis-pack-scenario-change-detection': '变化检测', 'gis-pack-scenario-parcel-map': '地块制图',
-    'gis-pack-scenario-survey-model': '测量建模', 'gis-pack-scenario-watershed-map': '流域制图',
-  }],
-] as const
+const groupTitles = {
+  core: '核心领域', extension: '扩展', flagship: '旗舰', scenario: '场景微预设',
+} satisfies Record<PackOption['kind'], string>
 
-const known = new Set(groups.flatMap(([, items]) => Object.keys(items)))
-
-/** Refuse incompatible or unknown saved choices before replacing an instance.
- * @param packs - Explicit choices, excluding the implicit foundation.
- * @returns The refusal code, or null when core may validate the selection.
- */
-export function invalid(packs: string[]): string | null {
-  if (!packs.length || packs.some(id => !known.has(id))) return 'INVALID_SETTINGS'
-  return packs.includes(developer) && packs.includes(flagship) ? 'DEVELOPER_GRANT_REQUIRED' : null
+const labels: Readonly<Record<string, string>> = {
+  'gis-pack-vector-data': '矢量数据', 'gis-pack-cartography': '地图制图',
+  'gis-pack-terrain-hydro': '地形与水文', 'gis-pack-spatial-analytics': '空间分析',
+  'gis-pack-remote-sensing': '遥感', 'gis-pack-3d-pointcloud': '三维与点云',
+  'gis-pack-geodesy-survey': '大地测量', 'gis-pack-ext-engines': '外部引擎',
+  'gis-pack-photogrammetry': '摄影测量', 'gis-pack-geoai-dev': 'GeoAI 开发 · 需授权',
+  'gis-pack-workbench-all': '全工作台 · 无自由代码执行权',
+  'gis-pack-scenario-accessibility': '可达性分析', 'gis-pack-scenario-aerial-reconstruction': '航测重建',
+  'gis-pack-scenario-change-detection': '变化检测', 'gis-pack-scenario-parcel-map': '地块制图',
+  'gis-pack-scenario-survey-model': '测量建模', 'gis-pack-scenario-watershed-map': '流域制图',
 }
 
-/** Build a single-use grant. The persisted instance never includes authorization.
+/** @param options - Composable options returned by the core.
+ * @returns Nonempty display groups in launcher order.
+ */
+export function groups(options: readonly PackOption[]) {
+  return Object.entries(groupTitles).flatMap(([kind, title]) => {
+    const packs = options.filter(pack => pack.kind === kind)
+    return packs.length ? [{ title, packs: packs.map(pack => ({ ...pack, label: labels[pack.id] ?? pack.id })) }] : []
+  })
+}
+
+/** @param packs - Explicit choices, excluding the implicit foundation.
+ * @param options - Composable options returned by the core.
+ * @returns The refusal code, or null when core may validate the selection.
+ */
+export function invalid(packs: string[], options: readonly PackOption[]): string | null {
+  const selected = options.filter(pack => packs.includes(pack.id))
+  if (!packs.length || packs.some(id => !selected.some(pack => pack.id === id))) return 'INVALID_SETTINGS'
+  return selected.some(pack => pack.kind === 'flagship') && selected.some(pack => pack.requiresSeparateAuthorization)
+    ? 'DEVELOPER_GRANT_REQUIRED' : null
+}
+
+/** Build a single-use grant.
  * @param action - Operation being confirmed.
  * @param instance - Snapshot of the visible settings.
+ * @param options - Composable options returned by the core.
  * @param confirm - Explicit per-operation user decision.
  * @returns A request or null on cancellation.
  */
-export async function authorize(action: 'verify' | 'start', instance: Instance, confirm: () => Promise<boolean>) {
-  const reason = invalid(instance.packs)
+export async function authorize(action: 'verify' | 'start', instance: Instance, options: readonly PackOption[],
+  confirm: () => Promise<boolean>) {
+  const reason = invalid(instance.packs, options)
   if (reason) throw new Error(reason)
-  const dev = instance.packs.includes(developer)
+  const dev = options.some(pack => pack.requiresSeparateAuthorization && instance.packs.includes(pack.id))
   if (dev && !await confirm()) return null
   return { action, id: instance.id, authorizeGeoaiDev: dev }
 }

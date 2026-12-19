@@ -86,7 +86,9 @@ dsh --profile web --no-open --host "$(hostname -i | awk '{print $1}')" --public-
 
 ### 按会话的 agent 设置
 
-GIS 工作台仅挂载自身预设。共享包仍包含编程工具依赖。工作台禁用 PTC、命令执行器、终端、开发面板和工作流卡片。权限选择器通过拒绝所有命令的 Shell 服务读取沙箱模式。[工作区文件树](../../client/ui-sidebar-files/README.zh.md#the-tree) 使用沙箱文件系统。
+GIS 工作台仅挂载自身预设。共享包仍包含编程工具依赖。工作台禁用 PTC、命令执行器、终端、开发面板和通用工作流卡片。权限选择器通过拒绝所有命令的 Shell 服务读取沙箱模式。[工作区文件树](../../client/ui-sidebar-files/README.zh.md#the-tree) 使用沙箱文件系统。
+
+GIS 工作流由 Web 宿主中的单个调度器管理，侧边栏通过已认证的 Connection 发送限定在所属会话的 Remote 调用。
 
 Web 默认使用 `gis-core`。使用已移除预设的会话需要[手动迁移](../../../docs/upgrade-guide/v0.2.2-rc.1/gis-workbench/guide.zh.md)。
 

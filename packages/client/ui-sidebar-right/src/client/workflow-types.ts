@@ -1,0 +1,263 @@
+/** JSON view and command types for a Session's Workflow tab. */
+import type { GisWorkflowV2 } from '@deepseek-ai/dsh-gis-agent-planning/workflow-types'
+import type { Branded } from '@deepseek-ai/dsh-brand'
+import type { SessionId } from '@deepseek-ai/dsh-session/types'
+
+/** Stable identifier of a particular Workflow execution. */
+export type WorkflowRunId = Branded<'WorkflowRunId'>
+/** Stable identifier of the Workflow whose revision was bound to the run. */
+export type WorkflowId = Branded<'WorkflowId'>
+/** Node identity within a Workflow graph. */
+export type WorkflowNodeId = Branded<'WorkflowNodeId'>
+/** Artifact identity within a run. */
+export type WorkflowArtifactId = Branded<'WorkflowArtifactId'>
+/** Sample identity within a run. */
+export type WorkflowSampleId = Branded<'WorkflowSampleId'>
+
+/** Structured evidence received over Remote. */
+export type WorkflowJson = null | boolean | number | string | readonly WorkflowJson[] | {
+  readonly [key: string]: WorkflowJson
+}
+
+/** The Host's current run lifecycle state. */
+export type WorkflowRunState = 'draft' | 'awaiting_approval' | 'approved' | 'running' | 'paused' |
+  'completed' | 'failed' | 'cancelled' | 'quarantined'
+
+/** Full digests of the four inputs bound by approval. */
+export interface WorkflowApprovalDigests {
+  readonly graphDigest: string
+  readonly paramsDigest: string
+  readonly assetSnapshotDigest: string
+  readonly budgetDigest: string
+}
+
+/** Run identity, revision, lease generation, and approval status. */
+export interface WorkflowRunSummary extends WorkflowApprovalDigests {
+  readonly runId: WorkflowRunId
+  readonly workflowId: WorkflowId
+  readonly name: string
+  readonly revision: number
+  readonly leaseGeneration: number
+  readonly state: WorkflowRunState
+  readonly approvedBy?: string
+  readonly approvedAt?: string
+}
+
+/** Facts and evidence extracted from verified tool results. */
+export interface WorkflowVerifiedFactsView {
+  readonly facts: WorkflowJson
+  readonly sources: readonly ('content' | 'value')[]
+  readonly artifacts: readonly WorkflowJson[]
+  readonly receipts: readonly WorkflowJson[]
+}
+
+/** Node and latest attempt in the current run. The Host owns the kind and state codes. */
+export interface WorkflowNodeView {
+  readonly nodeId: WorkflowNodeId
+  readonly label?: string
+  readonly toolName: string
+  readonly kind: string
+  readonly state: string
+  readonly dirty: boolean
+  readonly invalidationReasons?: readonly string[]
+  readonly attempt: number
+  readonly verified: boolean
+  readonly diagnostic?: string
+  readonly verifiedFacts?: WorkflowVerifiedFactsView
+  readonly fanOutProgress?: {
+    readonly completed: number
+    readonly total: number
+  }
+}
+
+/** Intermediate artifact and its current publication state. */
+export interface WorkflowArtifactView {
+  readonly artifactId: WorkflowArtifactId
+  readonly nodeId: WorkflowNodeId
+  readonly sampleId?: WorkflowSampleId
+  readonly artifactPath: string
+  readonly sha256: string
+  readonly mimeType?: string
+  readonly publicationState: 'reported' | 'staged' | 'intent_recorded' | 'published' | 'rolled_back'
+  readonly metadata?: WorkflowJson
+}
+
+/** Current fan-out sample status as reported by the Host. */
+export interface WorkflowSampleView {
+  readonly sampleId: WorkflowSampleId
+  readonly nodeId: WorkflowNodeId
+  readonly state: string
+}
+
+/** Visible data and spatial declarations of a Workflow port. */
+export interface WorkflowCanvasPort {
+  readonly name: string
+  readonly dataType: string
+  readonly crs: string
+  readonly unit: string
+}
+
+/** Directed port groups for one node. */
+export interface WorkflowCanvasPorts {
+  readonly nodeId: string
+  readonly inputs: readonly WorkflowCanvasPort[]
+  readonly outputs: readonly WorkflowCanvasPort[]
+}
+
+/** A successful Host compile of the current draft. */
+export interface WorkflowDraftPreview extends WorkflowApprovalDigests {
+  readonly revision: number
+  readonly dirtyNodes: readonly { nodeId: string; status: 'dirty' | 'clean'; invalidationReasons: readonly string[] }[]
+  readonly ports: readonly WorkflowCanvasPorts[]
+}
+
+/** The revision and lease the operator actually reviewed before submitting a command. */
+export interface WorkflowObservedRun {
+  readonly revision: number
+  readonly leaseGeneration: number
+}
+
+/** One run's current view. Nodes arrive in topological order. */
+export interface WorkflowRunSnapshotView extends WorkflowRunSummary {
+  readonly workflow?: GisWorkflowV2
+  readonly ports?: readonly WorkflowCanvasPorts[]
+  readonly queued?: boolean
+  readonly nodes: readonly WorkflowNodeView[]
+  readonly samples: readonly WorkflowSampleView[]
+  readonly artifacts: readonly WorkflowArtifactView[]
+}
+
+/** Sandbox isolation tier reported by the hardware probe. */
+export type WorkflowIsolationTier = 'unavailable' | 'cpu_only' | 'shared_soft' | 'exclusive_uuid' | 'hw_mig'
+
+/** Detection and sandbox verification for one compute backend. */
+export interface WorkflowBackendStatusView {
+  readonly detected: boolean
+  readonly runnableInSandbox: boolean
+  readonly isolationTier: WorkflowIsolationTier
+}
+
+/** Hardware probe and ResourceBroker reservations, including leases held in quarantine. */
+export interface WorkflowHardwareStatusView {
+  readonly backends: Readonly<Record<'cuda' | 'rocm' | 'mps' | 'cpu', WorkflowBackendStatusView>>
+  readonly activeLeases: {
+    readonly count: number
+    readonly cpuThreads: number
+    readonly ramMiB: number
+  } | null
+  readonly quarantinedGpuUuids: readonly string[]
+}
+
+/** Host refusals with a dedicated explanation in the Workflow tab. */
+export type WorkflowActionErrorCode = 'STALE_REVISION_OR_LEASE' | 'APPROVAL_DIGEST_MISMATCH' |
+  'SESSION_BUSY' | 'POLICY_DENIED' | 'GPU_QUARANTINED'
+
+/** Stable code and optional detail from a refused operation or failed request. */
+export interface WorkflowFailure {
+  readonly ok: false
+  readonly code: string
+  /** Detail suitable for display to the operator. */
+  readonly message?: string | undefined
+  readonly diagnostic?: { nodeId?: string; edgeId?: string; port?: string; path?: string }
+}
+
+/** Business result carried by a Workflow Remote call. */
+export type WorkflowReply<T> = {
+  readonly ok: true
+  readonly value: T
+} | WorkflowFailure
+
+/** Structural Typert reply for a Workflow call, including transport failures. */
+export type WorkflowRemoteReply<T> = {
+  readonly ok: true
+  readonly value: WorkflowReply<T>
+} | {
+  readonly ok: false
+  readonly error: {
+    readonly code: string
+    readonly message?: string | undefined
+  }
+}
+
+/** Remote methods within an authorized Session. Commands settle when the Host accepts or refuses them. */
+export interface WorkflowRemote {
+  /** @returns Run summaries visible to this Session. */
+  listRuns(): Promise<WorkflowRemoteReply<readonly WorkflowRunSummary[]>>
+  /**
+   * @param runId - Selected run.
+   * @returns Its current snapshot or refusal.
+   */
+  getRunSnapshot(runId: WorkflowRunId): Promise<WorkflowRemoteReply<WorkflowRunSnapshotView>>
+  /** @returns Current hardware and broker status or refusal. */
+  getHardwareStatus(): Promise<WorkflowRemoteReply<WorkflowHardwareStatusView>>
+  /**
+   * @param runId - Selected run.
+   * @param digests - The four full digests displayed for approval.
+   * @param observed - Counters shown for review.
+   * @returns Approval outcome.
+   */
+  approveRun(runId: WorkflowRunId, digests: WorkflowApprovalDigests, observed: WorkflowObservedRun): Promise<WorkflowRemoteReply<unknown>>
+  /**
+   * @param runId - Approved run.
+   * @param observed - Counters shown for review.
+   * @returns Start outcome.
+   */
+  runWorkflow(runId: WorkflowRunId, observed: WorkflowObservedRun): Promise<WorkflowRemoteReply<unknown>>
+  /**
+   * @param runId - Running workflow.
+   * @param observed - Counters shown for review.
+   * @returns Pause outcome.
+   */
+  pauseWorkflow(runId: WorkflowRunId, observed: WorkflowObservedRun): Promise<WorkflowRemoteReply<unknown>>
+  /**
+   * @param runId - Paused run.
+   * @param observed - Counters shown for review.
+   * @returns Resume outcome.
+   */
+  resumeWorkflow(runId: WorkflowRunId, observed: WorkflowObservedRun): Promise<WorkflowRemoteReply<unknown>>
+  /**
+   * @param runId - Run selected for cancellation.
+   * @param observed - Counters shown for review.
+   * @returns Cancellation outcome.
+   */
+  cancelWorkflow(runId: WorkflowRunId, observed: WorkflowObservedRun): Promise<WorkflowRemoteReply<unknown>>
+  /**
+   * @param runId - Approved or paused run.
+   * @param nodeId - Exact node to execute.
+   * @param observed - Counters shown for review.
+   * @returns Execution outcome.
+   */
+  runSingleNode(runId: WorkflowRunId, nodeId: WorkflowNodeId, observed: WorkflowObservedRun): Promise<WorkflowRemoteReply<unknown>>
+}
+
+/** Session-local operations and optional navigation supplied by the Workflow integration. */
+export interface WorkflowPanelController extends WorkflowRemote {
+  /**
+   * @param run - Run whose graph was edited.
+   * @param workflow - Draft to compile without changing the run.
+   * @returns Current diagnostics or a checked dirty-node preview.
+   */
+  validateDraft?(run: WorkflowRunSnapshotView, workflow: GisWorkflowV2): Promise<WorkflowRemoteReply<WorkflowDraftPreview>>
+  /**
+   * @param run - Run whose graph was edited.
+   * @param workflow - Reviewed draft to save as a revision.
+   * @returns Committed successor revision.
+   */
+  saveDraft?(run: WorkflowRunSnapshotView, workflow: GisWorkflowV2): Promise<WorkflowRemoteReply<number>>
+  /** @param artifact - Exact intermediate artifact selected for workspace preview. */
+  onOpenArtifact?(artifact: WorkflowArtifactView): void | Promise<void>
+  /** @param runId - Selected run to open in the canvas. */
+  onOpenCanvas?(runId: WorkflowRunId): void | Promise<void>
+}
+
+/** The client service that contributes Workflow access to the sidebar. */
+export interface WorkflowPanelProvider {
+  /** Positive interval in milliseconds between completed reads while a pane is mounted. */
+  readonly refreshIntervalMs: number
+  /**
+   * Bind sidebar actions and reads to the selected Session.
+   * @param sessionId - Session owning the sidebar.
+   * @returns Session-scoped Workflow operations.
+   */
+  forSession(sessionId: SessionId): WorkflowPanelController
+}

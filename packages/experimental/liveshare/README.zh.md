@@ -92,6 +92,8 @@ Liveshare 服务端地址在首次使用时设置：在分享弹窗的地址输�
 
 任何档位都不授予会话配置、重命名、归档、工作区管理或所有者全局设置与凭据权限；附件上传跟随可见性，不是档位授予。Owner Gateway 以 Remote 失败 `remote-access/denied`（reason 为 `liveshare/read-only`）拒绝查看者的 `settings/describe`、`credentials/describe`、`agentPresets/list`、`agentPresets/read` 以及分享未授予的其它端点；配置值、凭据引用元信息及 preset 插件配置不属于查看者数据。查看者保留本地展示默认值。这些管理决定与向会话发送消息的权限保持独立。**临时机制**：拥有本页所需端点的插件通过 [`viewerDeclarationsOf(ctx)`](src/host/viewer-declarations.ts) 提供能力——不改动任何状态的端点用 `registerViewerReadable(actions)`，会写入的端点用 `registerViewerWritable(actions)`——直到 Typert 元数据中的端点级访问声明取代这一接口。**提供能力本身不授予任何权限**：owner 按分享逐个开放某插件的端点，只有该插件的当前能力与这份分享自己的选择都指明同一端点、且资源在读者可见范围内时，该分享才暴露它。可写的选择沿用分享自身的写入规则，因此**只在会话本身已允许写入、且源执行已 confine 的分享中生效，任何能力与选择都不会把只读分享变成可写**；两种选择都把这个 policy 已经判定的 action——`session/prompt`、`session/cancel`、`session/fork` 及其 role 列出的其余 action——留给档位自己的结论。所有者自己的页面以所有者访问基线打开，界面保持不变。
 
+即使插件提供相关接口且共享设置选中这些接口，也只有所有者可以调用 `gisWorkflowDag` 和 `gisAssetRegistry`。
+
 Owner Gateway 按调用指明的 Session 与工作区判定每次调用，并拒绝目标缺失或无效的调用。查看页的会话列表和工作区成员裁剪为源会话及该查看者自己的分叉会话。页面从读者的访问快照读取每个会话自己的答案，因此切换选择不会把前一会话的权限带过去。未知或无法读取的模式默认拒绝。Owner 为源会话与分叉会话调用重新检查准入；撤权会取消受影响的调用和流，分享准入收窄时还会停止共享会话正在运行的轮次。页面区分认证、访问、过期、停止分享、所有者离线和传输失败，仅重试明确分类为可重试的失败。
 
 -----

@@ -3,6 +3,7 @@
 from hashlib import sha256
 import json
 from pathlib import Path
+import os
 import shutil
 import subprocess
 import sys
@@ -142,7 +143,7 @@ def filter_raster(job):
 def main():
     gdal.UseExceptions()
     osr.UseExceptions()
-    gdal.SetCacheMax(32 << 20)
+    gdal.SetCacheMax(min(32, int(os.getenv('GDAL_CACHEMAX', '32'))) << 20)
     try:
         inspect_environment()
         if sys.argv[1:] == ['--probe']:

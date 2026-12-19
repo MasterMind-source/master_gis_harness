@@ -180,7 +180,11 @@ def encode(value):
     return json.dumps(value, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
 
 def main():
-    resource.setrlimit(resource.RLIMIT_AS, (512 * 1024**2, 512 * 1024**2))
+    _, as_hard = resource.getrlimit(resource.RLIMIT_AS)
+    as_limit = 512 * 1024**2
+    if as_hard != resource.RLIM_INFINITY:
+        as_limit = min(as_limit, as_hard)
+    resource.setrlimit(resource.RLIMIT_AS, (as_limit, as_limit))
     job = json.loads(Path("job.json").read_text(encoding="utf-8"))
     try:
         with closing(sqlite3.connect("file:source.sqlite?mode=ro&immutable=1", uri=True)) as db:

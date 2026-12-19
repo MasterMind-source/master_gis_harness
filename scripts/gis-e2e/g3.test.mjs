@@ -1,5 +1,6 @@
 /** Registration coverage, receipt integrity and optional real-sample replay for G3. */
 import test from 'node:test'
+import '../../packages/gis/sandbox-runner/tests/isolated-broker.mjs'
 import assert from 'node:assert/strict'
 import {readFile} from 'node:fs/promises'
 import {nativeFacts, matchesReceiptV2, renderVerifiedFacts} from '@deepseek-ai/dsh-gis-plugin-catalog/contracts'

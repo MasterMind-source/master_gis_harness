@@ -1,14 +1,16 @@
-/** Generated from the selected registry, GIS manifests and static defineTool declarations. */
+/** Generated from pinned GIS designs, manifests and static defineTool declarations. */
 export const internalLibraries = ['map-layout', 'map-styling', 'raster-runtime']
 export const directoryAliases = { 'spatial-join': 'gis-vector-spatial-join' }
+export const deferredRemote = ['gis-ext-earth-engine', 'gis-ext-ogc-processes']
+export const extensionModules = { 'gis-asset-registry': { specifier: '@deepseek-ai/dsh-gis-asset-registry', file: 'packages/gis/asset-registry/lib/index.js' }, 'gis-hardware-advisor': { specifier: '@deepseek-ai/dsh-gis-sandbox-runner/hardware-advisor', file: 'packages/gis/sandbox-runner/lib/hardware-advisor.js' }, 'gis-workflow-dag': { specifier: '@deepseek-ai/dsh-gis-agent-planning/workflow-dag', file: 'packages/gis/agent-planning/lib/workflow-dag.js' } }
 /** Static declarations by canonical owner. Runtime admission is evaluated separately. */
 export default {
   schema: 1,
   registryGeneration: 3,
-  registrySha256: '9e644504089dbdabab84cc0abdd10c39e16c544eff0501ed03a1396800ade86b',
-  packageBaseline: '5fa9859d152b5e2ce5363c20c6e784508218c81d771a6263fa9ef69860dfc946',
+  registrySha256: '023c65b47a2d465efe58b6d5bbd47961b961927821e9df8c5a9625610b6d9363',
+  packageBaseline: 'de9053d5ff5624f9d65eb1dd0c3c4e9cbccdfb4ed990b525cd7a5629bce7f8a3',
   toolSource: 'static',
-  registrationSha256: ['1ae8530975c843b52134e93608eae1a60e3f03a29d52dad3f6c7080c06603d50'],
+  registrationSha256: ['6a52d3885ba4cbd8bd5088ba6702b07361c5e78d089faaa81a905a6a49371918'],
   entries: [
     { id: 'gis-3d-analysis', name: '三维测量与空间分析', category: 'III-A-08 · 三维地理信息与点云 / D2_三维建模与空间分析', primaryClass: 'III', professionalSubclass: 'III-A', designStatus: 'REVIEWED', packageName: '@deepseek-ai/dsh-gis-3d-analysis', tools: ['three_d.analyze'] },
     { id: 'gis-3d-conversion', name: '三维格式与地理定位', category: 'III-A-08 · 三维地理信息与点云 / D2_三维建模与空间分析', primaryClass: 'III', professionalSubclass: 'III-A', designStatus: 'REVIEWED', packageName: '@deepseek-ai/dsh-gis-3d-conversion', tools: ['three_d.convert', 'three_d.convert_surface'] },
@@ -21,6 +23,7 @@ export default {
     { id: 'gis-agent-planning', name: 'GIS 专业任务规划与重规划', category: 'I · 适配与增强', primaryClass: 'I', professionalSubclass: null, designStatus: 'DESIGNED', packageName: '@deepseek-ai/dsh-gis-agent-planning', tools: [] },
     { id: 'gis-agent-plugin-creation', name: 'GIS Plugin 自主创造与受控开发', category: 'I · 适配与增强', primaryClass: 'I', professionalSubclass: null, designStatus: 'DESIGNED', packageName: '@deepseek-ai/dsh-gis-agent-plugin-creation', tools: [] },
     { id: 'gis-agent-tool-discovery', name: 'GIS 专业工具发现与适配', category: 'I · 适配与增强', primaryClass: 'I', professionalSubclass: null, designStatus: 'DESIGNED', packageName: '@deepseek-ai/dsh-gis-agent-tool-discovery', tools: ['gis_discover_capabilities'] },
+    { id: 'gis-asset-registry', name: 'GIS 资产注册表', category: 'II · 公共基础能力', primaryClass: 'II', professionalSubclass: null, designStatus: 'DESIGNED', packageName: '@deepseek-ai/dsh-gis-asset-registry', tools: ['gis.asset.activate', 'gis.asset.install', 'gis.asset.list', 'gis.asset.rollback', 'gis.asset.uninstall'] },
     { id: 'gis-bundle-manifest', name: '插件资源包与清单管理', category: 'II · 公共基础能力', primaryClass: 'II', professionalSubclass: null, designStatus: 'DESIGNED', packageName: '@deepseek-ai/dsh-gis-bundle-manifest', tools: [] },
     { id: 'gis-coordinate', name: 'CRS与坐标变换', category: 'III-A-01 · 地理数据与空间参考', primaryClass: 'III', professionalSubclass: 'III-A', designStatus: 'DESIGNED', packageName: '@deepseek-ai/dsh-gis-coordinate', tools: ['vector.reproject'] },
     { id: 'gis-data-preview', name: 'GIS成果只读预览', category: 'II · 公共基础能力', primaryClass: 'II', professionalSubclass: null, designStatus: 'DESIGNED', packageName: '@deepseek-ai/dsh-gis-data-preview', tools: [] },
@@ -42,6 +45,7 @@ export default {
     { id: 'gis-geoai-lab', name: 'GeoAI 空间实验室', category: 'I · 适配与增强', primaryClass: 'I', professionalSubclass: null, designStatus: 'DESIGNED', packageName: '@deepseek-ai/dsh-gis-geoai-lab', tools: ['geoai.run_python'] },
     { id: 'gis-geodesy-reference', name: '大地参考框架与测量基准', category: 'III-A-07 · 大地测量与工程测量', primaryClass: 'III', professionalSubclass: 'III-A', designStatus: 'RESERVED', packageName: '@deepseek-ai/dsh-gis-geodesy-reference', tools: ['geodesy.reference.geoid18_height'] },
     { id: 'gis-gnss-processing', name: 'GNSS观测与定位处理', category: 'III-A-07 · 大地测量与工程测量', primaryClass: 'III', professionalSubclass: 'III-A', designStatus: 'DESIGNED', packageName: '@deepseek-ai/dsh-gis-gnss-processing', tools: ['gnss.inspect_observation'] },
+    { id: 'gis-hardware-advisor', name: 'GIS 硬件建议', category: 'I · 适配与增强', primaryClass: 'I', professionalSubclass: null, designStatus: 'DESIGNED', packageName: '@deepseek-ai/dsh-gis-sandbox-runner', tools: ['gis_hardware_advise'] },
     { id: 'gis-hydro-flood', name: '地形淹没情景', category: 'III-A-09 · 空间分析与专业专题 / E5_水文与流域专题', primaryClass: 'III', professionalSubclass: 'III-A', designStatus: 'REVIEWED', packageName: '@deepseek-ai/dsh-gis-hydro-flood', tools: ['hydro.flood_scenario'] },
     { id: 'gis-hydro-terrainflow', name: '水文地形流向', category: 'III-A-09 · 空间分析与专业专题 / E5_水文与流域专题', primaryClass: 'III', professionalSubclass: 'III-A', designStatus: 'REVIEWED', packageName: '@deepseek-ai/dsh-gis-hydro-terrainflow', tools: ['hydro.terrainflow'] },
     { id: 'gis-hydro-watershed', name: '流域与河网', category: 'III-A-09 · 空间分析与专业专题 / E5_水文与流域专题', primaryClass: 'III', professionalSubclass: 'III-A', designStatus: 'REVIEWED', packageName: '@deepseek-ai/dsh-gis-hydro-watershed', tools: ['hydro.watershed'] },
@@ -119,5 +123,6 @@ export default {
     { id: 'gis-vector-overlay', name: '矢量叠加与裁切', category: 'III-A-02 · 矢量空间分析', primaryClass: 'III', professionalSubclass: 'III-A', designStatus: 'REVIEWED', packageName: '@deepseek-ai/dsh-gis-vector-overlay', tools: ['vector.overlay.difference', 'vector.overlay.erase', 'vector.overlay.intersection', 'vector.overlay.union'] },
     { id: 'gis-vector-spatial-join', name: '空间关系与要素统计', category: 'III-A-02 · 矢量空间分析', primaryClass: 'III', professionalSubclass: 'III-A', designStatus: 'REVIEWED', packageName: '@deepseek-ai/dsh-gis-vector-spatial-join', tools: ['spatial.relate'] },
     { id: 'gis-vector-topology', name: '拓扑与几何质量检查', category: 'III-A-02 · 矢量空间分析', primaryClass: 'III', professionalSubclass: 'III-A', designStatus: 'REVIEWED', packageName: '@deepseek-ai/dsh-gis-vector-topology', tools: ['vector.topology.validate'] },
+    { id: 'gis-workflow-dag', name: 'GIS 工作流 DAG', category: 'II · 公共基础能力', primaryClass: 'II', professionalSubclass: null, designStatus: 'DESIGNED', packageName: '@deepseek-ai/dsh-gis-agent-planning', tools: ['gis.workflow.approve', 'gis.workflow.control', 'gis.workflow.create', 'gis.workflow.import_v1', 'gis.workflow.propose_revision', 'gis.workflow.run', 'gis.workflow.run_node', 'gis.workflow.status', 'gis.workflow.validate'] },
   ],
 }

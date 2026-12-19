@@ -72,7 +72,11 @@ def read_table(archive):
 
 def main():
     resource.setrlimit(resource.RLIMIT_CPU, (LIMITS['cpuSeconds'], LIMITS['cpuSeconds'] + 1))
-    resource.setrlimit(resource.RLIMIT_AS, (LIMITS['addressSpaceBytes'], LIMITS['addressSpaceBytes']))
+    _, as_hard = resource.getrlimit(resource.RLIMIT_AS)
+    as_limit = LIMITS['addressSpaceBytes']
+    if as_hard != resource.RLIM_INFINITY:
+        as_limit = min(as_limit, as_hard)
+    resource.setrlimit(resource.RLIMIT_AS, (as_limit, as_limit))
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
     resource.setrlimit(resource.RLIMIT_FSIZE, (LIMITS['maxResultBytes'], LIMITS['maxResultBytes']))
     if sys.implementation.name != 'cpython' or '.'.join(map(str, sys.version_info[:3])) != PROFILE['python']:

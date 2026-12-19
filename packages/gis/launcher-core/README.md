@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-Run multiple workbenches under one local budget. Each instance keeps a separate DSH home and workspace. The launcher checks signed balanced packs before starting the GIS profile and keeps the provider key on the trusted host.
+Run multiple workbenches under one local budget. Each instance keeps a separate DSH home and workspace and shares the user’s `GIS_RESOURCE_BROKER_DB` path. The launcher checks signed balanced packs before starting the GIS profile and keeps the provider key on the trusted host.
 
 ## Table of Contents
 
@@ -29,9 +29,9 @@ node src/cli.ts "$root" select '{"id":"map"}'
 node src/cli.ts "$root" list
 ```
 
-Use `gis-doctor` with `{"mode":"oci"}` or `{"mode":"native"}`. Native mode checks the GDAL Python bindings with an in-memory raster. Use OCI on Windows and macOS. Set `engine` to `docker` or `podman`. The `update` action replaces settings. The `delete` action requires the explicit ID and removes the stopped instance including its data and logs.
+Use `gis-doctor` with `{"mode":"oci"}` or `{"mode":"native"}`. Native mode checks the GDAL Python bindings with an in-memory raster. The response includes `hardwareProfile` with host resources, driver detection and verified readiness for the selected sandbox mode. Launch prerequisites continue to use `checks` and `ready`. Use OCI on Windows and macOS. Set `engine` to `docker` or `podman`. The `update` action replaces settings. The `delete` action requires the explicit ID and removes the stopped instance including its data and logs.
 
-Run `serve` with private stdin/stdout pipes. Send one JSON object per line, such as `{"action":"start","id":"map"}`. Responses contain `result` or `error`. Keep the returned Web URL and token in memory. Use `verify` to preview the overlay, `usage` to check charges and `stop` to revoke one session. EOF or `shutdown` stops all hosts. A foreground CLI `start` owns the root until interrupted. Only a pipe receives the Web token. Both `usage` and `list.usage` return shared `promptTokens`, `completionTokens` and `totalTokens` from the ledger. Pending requests contribute no tokens until the provider reports usage.
+Run `serve` with private stdin/stdout pipes. Send one JSON object per line, such as `{"action":"start","id":"map"}`. Responses contain `result` or `error`. Keep the returned Web URL and token in memory. Use `verify` to preview the overlay, `usage` to check charges and `stop` to revoke one session. EOF or `shutdown` stops all hosts. A foreground CLI `start` owns the root until interrupted. Only a pipe receives the Web token. Both `usage` and `list.usage` return shared `promptTokens`, `completionTokens` and `totalTokens` from the ledger. Pending requests contribute no tokens until the provider reports usage. The first `list` also loads selectable `packOptions` from the pack compiler in the configured checkout. Without a `checkout` setting it uses the checkout containing the launcher.
 
 ## Host policy
 
@@ -40,6 +40,8 @@ Place `policy.json` in the root before starting the owner. Supply absolute paths
 Set `rates` by model with positive integer `context` (provider upper bound on combined tokens), `input` and `output` (billionths of the chosen currency per token). Count cached tokens at the input rate. Set `budgetCap` in the same integer currency units or omit it for uncapped accounting. The ledger reserves the full context at the higher rate. Configure conservative bounds. The default `concurrency` is four and `minBytes` is 1 GiB.
 
 Use service `gis-launcher-core`, account `deepseek` with libsecret or macOS Keychain. Windows uses a current-user DPAPI-protected PowerShell PSCredential at `%LOCALAPPDATA%\gis-launcher-core\deepseek.xml`. If the file is absent, the launcher reads the generic Windows Credential Manager entry `gis-launcher-core/deepseek` through Python. Use an interactive login. A failed lookup blocks forwarding. On Linux, `--authorize-memory` explicitly allows this process to read `DEEPSEEK_API_KEY` from the host-configured local env file in memory without exposing it to child containers. For a shared configuration with `API_KEY`, the configured `API_MODEL` must match the request and `API_BASE_URL` must resolve to `https://api.deepseek.com/`. Never mount the launcher root or its `host` directory in compute containers.
+
+Set `GIS_RESOURCE_BROKER_DB` to a shared private SQLite path on the Host to use the same reservations across launched GIS instances. The launcher forwards that configuration to the Web Host and its GIS workers.
 
 ## Dev Note
 

@@ -232,7 +232,11 @@ def execute(job):
 
 if __name__=="__main__":
     try:
-        resource.setrlimit(resource.RLIMIT_AS,(2*1024**3,2*1024**3))
+        _, as_hard = resource.getrlimit(resource.RLIMIT_AS)
+        as_limit = 2*1024**3
+        if as_hard != resource.RLIM_INFINITY:
+            as_limit = min(as_limit, as_hard)
+        resource.setrlimit(resource.RLIMIT_AS, (as_limit, as_limit))
         if sys.argv[1:]==["--probe"]:
             result=dict(status="ready",lock_sha256=verify_backend()["lock_sha256"])
         else:

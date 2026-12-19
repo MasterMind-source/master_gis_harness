@@ -93,11 +93,17 @@ def execute(job,temp,versions):
   return {'success':True,'tool':TOOL,**job['context'],'plugin':PLUGIN,'pluginVersion':'1.0.0','method':METHOD,'model':'connected_static_water_level','source':source.receipt,'scenario':scenario,'outputs':artifacts,'summary':summary,'qc':qc,'limitations':limitations,'execution':{'state':'completed'}}
 
 def run(job):
- limits=job['limits']; resource.setrlimit(resource.RLIMIT_AS,(limits['memoryBytes'],)*2); resource.setrlimit(resource.RLIMIT_FSIZE,(max(limits['maxOutputBytes'],limits['maxFileBytes']),)*2)
+ limits=job['limits']
+ _, as_hard = resource.getrlimit(resource.RLIMIT_AS)
+ as_limit = limits['memoryBytes']
+ if as_hard != resource.RLIM_INFINITY:
+     as_limit = min(as_limit, as_hard)
+ resource.setrlimit(resource.RLIMIT_AS, (as_limit, as_limit))
+ resource.setrlimit(resource.RLIMIT_FSIZE,(max(limits['maxOutputBytes'],limits['maxFileBytes']),)*2)
  try:
   deny_network(); from osgeo import gdal,osr; import numpy as np
  except (ImportError,RuntimeError,OSError) as e: raise Refusal('BACKEND_UNAVAILABLE','GDAL Python bindings are unavailable') from e
- require(gdal.VersionInfo('RELEASE_NAME')==job['gdalVersion'],'BACKEND_VERSION_MISMATCH','GDAL version differs from deployment'); gdal.UseExceptions(); osr.UseExceptions(); gdal.SetConfigOption('PROJ_NETWORK','OFF'); gdal.SetCacheMax(32<<20); return execute(job,Path.cwd(),{'name':'GRASS GIS','grassVersion':job['grassVersion'],'gdalVersion':gdal.VersionInfo('RELEASE_NAME'),'numpyVersion':np.__version__})
+ require(gdal.VersionInfo('RELEASE_NAME')==job['gdalVersion'],'BACKEND_VERSION_MISMATCH','GDAL version differs from deployment'); gdal.UseExceptions(); osr.UseExceptions(); gdal.SetConfigOption('PROJ_NETWORK','OFF'); gdal.SetCacheMax(min(32, int(os.getenv('GDAL_CACHEMAX', '32'))) << 20); return execute(job,Path.cwd(),{'name':'GRASS GIS','grassVersion':job['grassVersion'],'gdalVersion':gdal.VersionInfo('RELEASE_NAME'),'numpyVersion':np.__version__})
 def main():
  try:
   require(len(sys.argv)==3 and sys.argv[1]=='--job','CONTRACT','Expected a private host job'); data=open(sys.argv[2],'rb').read(65537); require(len(data)<=65536,'CONTRACT','Job too large'); result=run(json.loads(data))

@@ -1,0 +1,102 @@
+.pane {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  height: 100%;
+  padding: 12px;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  color: var(--dsw-alias-label-primary);
+  font-size: var(--dsh-content-font-size-secondary, 13px);
+  line-height: 1.45;
+}
+
+.pane :is(h2, h3, strong, summary) {
+  font-weight: 500;
+}
+
+.pane :is(h2, h3, p, ul, ol) {
+  margin: 0;
+  font-size: inherit;
+}
+
+.pane :is(ul, ol) {
+  list-style: none;
+  padding: 0;
+}
+
+.toolbar,
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.toolbar {
+  justify-content: space-between;
+}
+
+.card {
+  padding: 10px;
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: 8px;
+  background: var(--dsw-alias-bg-layer-2);
+}
+
+.card > * + *,
+.group > * + *,
+.group li + li,
+.history li + li {
+  margin-top: 8px;
+}
+
+.card code {
+  display: block;
+}
+
+.card > button {
+  max-width: 100%;
+}
+
+.card summary {
+  cursor: pointer;
+}
+
+.muted {
+  color: var(--dsw-alias-label-secondary);
+}
+
+.form {
+  display: grid;
+  gap: 10px;
+  justify-items: start;
+}
+
+.form label {
+  display: grid;
+  gap: 4px;
+  width: 100%;
+}
+
+.form :is(input:not([type='checkbox']), select, textarea) {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 6px 8px;
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: 6px;
+  background: var(--dsw-alias-bg-layer-1);
+  color: inherit;
+  font: inherit;
+}
+
+.form textarea {
+  resize: vertical;
+}
+
+.form .check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}

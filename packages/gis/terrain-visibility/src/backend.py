@@ -228,12 +228,16 @@ def run(job, private):
     # GDAL and NumPy load shared libraries with a large virtual address map.
     # Load those trusted runtime dependencies first, then constrain the actual
     # analysis and publication work performed by this worker.
-    resource.setrlimit(resource.RLIMIT_AS, (limits['memoryBytes'], limits['memoryBytes']))
+    _, as_hard = resource.getrlimit(resource.RLIMIT_AS)
+    as_limit = limits['memoryBytes']
+    if as_hard != resource.RLIM_INFINITY:
+        as_limit = min(as_limit, as_hard)
+    resource.setrlimit(resource.RLIMIT_AS, (as_limit, as_limit))
     resource.setrlimit(resource.RLIMIT_FSIZE, (max(limits['maxOutputBytes'], limits['maxFileBytes']),) * 2)
     version = gdal.VersionInfo('RELEASE_NAME')
     require(version == job['gdalVersion'], 'BACKEND_VERSION', 'Configured GDAL version differs from installed version')
     for key, value in {'GDAL_CONFIG_FILE': '/dev/null', 'GDAL_DRIVER_PATH': 'disable', 'GDAL_PYTHON_DRIVER_PATH': 'disable', 'GDAL_PAM_ENABLED': 'NO', 'PROJ_NETWORK': 'OFF', 'GDAL_NUM_THREADS': '1'}.items(): gdal.SetConfigOption(key, value)
-    gdal.SetCacheMax(16 << 20)
+    gdal.SetCacheMax(min(16, int(os.getenv('GDAL_CACHEMAX', '16'))) << 20)
     return execute(job, private, version)
 
 

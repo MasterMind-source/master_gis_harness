@@ -1,4 +1,5 @@
-/** Agent-owned admission of an unconditional tool already registered in the Profile. */
+/** Session-specific admission and route checks for registered GIS tools. */
+import { channel } from 'node:diagnostics_channel'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Session } from '@deepseek-ai/dsh-session'
 import { ActivationError } from './contract.ts'
@@ -8,6 +9,8 @@ export interface AdmissionAgent {
   readonly ctx: Context
   readonly session: Session
 }
+
+const phaseTiming = channel('dsh.gis.coldstart')
 
 interface RegisteredTool {
   name: string
@@ -19,11 +22,36 @@ interface RouteAdmission {
 }
 
 interface AdmissionTools {
-  executable(name: string): RegisteredTool | undefined
+  executable(name: string, agent?: AdmissionAgent, toolSet?: object): RegisteredTool | undefined
   get(name: string, scope: AdmissionAgent): RegisteredTool | undefined
   register(definition: RegisteredTool, options: {
     when(step: { agent: AdmissionAgent }): boolean
   }): () => void
+}
+
+function routeOf(ctx: Context, agent: AdmissionAgent, name: string) {
+  return () => (ctx.get('gisRoutePolicy') as RouteAdmission | undefined)?.revision(agent.session.id, name)
+}
+
+/** Bind workflow admission to the current registration, Session and route revision.
+ * @param ctx - Activation service context.
+ * @param agent - Live Agent.
+ * @param name - Exact tool name.
+ * @param toolSet - Current resolved step.
+ * @param shadows - Confirmed activation wrappers keyed by definition.
+ * @returns Live admission check or undefined if the route or registration is unavailable.
+ */
+export function admittedTool(ctx: Context, agent: AdmissionAgent, name: string, toolSet: object,
+  shadows: WeakMap<object, object>): (() => boolean) | undefined {
+  const tools: AdmissionTools | undefined = ctx.get('tools')
+  const definition = tools?.executable(name, agent, toolSet)
+  if (!tools || !definition) return
+  const route = routeOf(ctx, agent, name)
+  const revision = route()
+  const original = tools.executable(name)
+  if (revision === null || (original && original !== definition && shadows.get(definition) !== original)) return
+  return () => ctx.sessions.get(agent.session.id) === agent.session && route() === revision &&
+    tools.executable(name) === original && tools.executable(name, agent, toolSet) === definition
 }
 
 /** Controls a single Agent's admission without mutating the Profile. */
@@ -40,8 +68,10 @@ export interface SessionToolAdmission {
 /** @param ctx - active Profile context.
  * @param agent - Agent in the current Profile.
  * @param name - unconditional, inherited tool registered by a loaded plugin.
+ * @param shadows - Service-owned wrapper associations. Standalone callers get a private map for this admission.
  * @returns An initially revoked Agent-local control. */
-export function gateTool(ctx: Context, agent: AdmissionAgent, name: string): SessionToolAdmission {
+export function gateTool(ctx: Context, agent: AdmissionAgent, name: string,
+  shadows: WeakMap<object, object> = new WeakMap()): SessionToolAdmission {
   const global: AdmissionTools | undefined = ctx.get('tools')
   const original = global?.executable(name)
   if (!global || !original || global.get(name, agent) !== original || ctx.sessions.get(agent.session.id) !== agent.session) {
@@ -55,13 +85,19 @@ export function gateTool(ctx: Context, agent: AdmissionAgent, name: string): Ses
   const profileTools = global
   let dispose: (() => void) | undefined
   let retired = false
-  function routeRevision(): number | null | undefined {
-    const policy = ctx.get('gisRoutePolicy') as RouteAdmission | undefined
-    return policy?.revision(agent.session.id, name)
-  }
+  const routeRevision = routeOf(ctx, agent, name)
   function install(admitted: boolean): void {
     dispose?.()
     const revision = routeRevision()
+    async function timedFirstCall(...args: Parameters<typeof definition.execute>) {
+      const started = performance.now()
+      try {
+        return await definition.execute(...args)
+      } finally {
+        phaseTiming.publish({ phase: 'first_call', tool: name, durationMs: performance.now() - started })
+      }
+    }
+    let first = true
     const shadow = {
       ...definition,
       execute: (...args: Parameters<typeof definition.execute>) => {
@@ -69,9 +105,13 @@ export function gateTool(ctx: Context, agent: AdmissionAgent, name: string): Ses
           scopeTools.get(name, agent) !== shadow || profileTools.executable(name) !== original) {
           throw new ActivationError('STALE_ADMISSION')
         }
-        return definition.execute(...args)
+        const observe = first && phaseTiming.hasSubscribers
+        first = false
+        if (!observe) return definition.execute(...args)
+        return timedFirstCall(...args)
       },
     }
+    if (admitted) shadows.set(shadow, definition)
     dispose = scopeTools.register(shadow, { when: step =>
       admitted && !retired && revision !== null && routeRevision() === revision &&
       step.agent === agent && profileTools.executable(name) === original })
@@ -86,7 +126,9 @@ export function gateTool(ctx: Context, agent: AdmissionAgent, name: string): Ses
   return {
     confirm(signal) {
       if (signal.aborted || retired || routeRevision() === null || profileTools.executable(name) !== original) return false
+      const started = phaseTiming.hasSubscribers ? performance.now() : undefined
       install(true)
+      if (started !== undefined) phaseTiming.publish({ phase: 'activation', tool: name, durationMs: performance.now() - started })
       return true
     },
     revoke() {

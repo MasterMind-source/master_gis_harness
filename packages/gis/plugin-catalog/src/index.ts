@@ -6,7 +6,7 @@ import { readPluginInventory, type AgentPresetPluginRow, type PluginInventoryEnt
 import type { ResolvedToolSet } from '@deepseek-ai/dsh-tools'
 import { createHash, createHmac, randomBytes } from 'node:crypto'
 import { z } from 'zod'
-import generated from './catalog.generated.ts'
+import generated, { extensionModules } from './catalog.generated.ts'
 import { aggregateSources, type RuntimeAggregate, type RuntimeSources } from './runtime.ts'
 
 export type { CapabilitySourceMetadata, LiveSource, RuntimeAggregate, RuntimeSources } from './runtime.ts'
@@ -28,6 +28,9 @@ const catalogSchema = z.object({
   toolSource: z.literal('static'), packageBaseline: sha256, registrationSha256: z.array(sha256).min(1).max(16),
   entries: z.array(rowSchema).min(1).max(512),
 }).strict()
+const modulesById: Readonly<Record<string, { specifier: string }>> = extensionModules
+const moduleNames = new Map(Object.entries(modulesById).map(([id, entry]) => [id, entry.specifier]))
+const extensionSpecifiers = new Set(moduleNames.values())
 const querySchema = z.object({
   text: z.string().trim().min(1).max(128).optional(), primaryClass: classSchema.optional(),
   category: z.string().min(1).max(160).optional(), designStatus: designStatus.optional(),
@@ -97,12 +100,13 @@ function validatedCatalog() {
   const parsed = catalogSchema.safeParse(generated)
   if (!parsed.success) throw new CatalogError('SCHEMA_INVALID')
   const ids = new Set<string>()
-  const packages = new Set<string>()
+  const modules = new Set<string>()
   const owners = new Set<string>()
   for (const row of parsed.data.entries) {
-    if (ids.has(row.id) || (row.packageName && packages.has(row.packageName))) throw new CatalogError('SCHEMA_INVALID')
+    const module = moduleNames.get(row.id) ?? row.packageName
+    if (ids.has(row.id) || (module && modules.has(module))) throw new CatalogError('SCHEMA_INVALID')
     ids.add(row.id)
-    if (row.packageName) packages.add(row.packageName)
+    if (module) modules.add(module)
     for (const tool of row.tools) {
       if (owners.has(tool)) throw new CatalogError('OWNER_CONFLICT')
       owners.add(tool)
@@ -111,8 +115,11 @@ function validatedCatalog() {
   return parsed.data
 }
 
-function packageEntries(entries: readonly InventoryRow[], name: string) {
-  return entries.filter(entry => entry.moduleName === name || entry.moduleName.startsWith(name + '/'))
+function packageEntries(entries: readonly InventoryRow[], name: string, id: string) {
+  const module = moduleNames.get(id)
+  if (module) return entries.filter(entry => entry.moduleName === module)
+  return entries.filter(entry => entry.moduleName === name
+    || (entry.moduleName.startsWith(name + '/') && !extensionSpecifiers.has(entry.moduleName)))
 }
 
 function observedLoader(entries: readonly InventoryRow[]): LoaderState {
@@ -152,7 +159,7 @@ export default class GisPluginCatalog extends Service {
   }
 
   private entry(row: Row, inventory: readonly InventoryRow[] | null, view: CatalogView): CatalogEntry {
-    const loader = row.packageName && inventory ? observedLoader(packageEntries(inventory, row.packageName)) : 'unknown'
+    const loader = row.packageName && inventory ? observedLoader(packageEntries(inventory, row.packageName, row.id)) : 'unknown'
     const manager = this.ctx.get('pluginPackages')
     let packageResolution: PackageResolution = 'unknown'
     if (row.packageName && manager && this.ctx.baseUrl) {

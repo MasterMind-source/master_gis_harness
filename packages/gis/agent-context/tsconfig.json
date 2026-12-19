@@ -19,6 +19,15 @@
     },
     {
       "path": "../../fs/fs"
+    },
+    {
+      "path": "../../core/system-prompt"
+    },
+    {
+      "path": "../sandbox-runner"
+    },
+    {
+      "path": "../../core/agent"
     }
   ]
 }

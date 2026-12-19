@@ -319,7 +319,11 @@ def run(job):
 
 def main():
     '''Bound the isolated worker and emit only safe diagnostics on failure.'''
-    resource.setrlimit(resource.RLIMIT_AS, (768 * 1024**2, 768 * 1024**2))
+    _, as_hard = resource.getrlimit(resource.RLIMIT_AS)
+    as_limit = 768 * 1024**2
+    if as_hard != resource.RLIM_INFINITY:
+        as_limit = min(as_limit, as_hard)
+    resource.setrlimit(resource.RLIMIT_AS, (as_limit, as_limit))
     resource.setrlimit(resource.RLIMIT_NPROC, (0, 0))
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
     resource.setrlimit(resource.RLIMIT_CPU, (4, 4))

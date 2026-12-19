@@ -14,10 +14,13 @@ flowchart LR
   pkg_gis_context_bridge["gis-context-bridge"]
   pkg_gis_agent_planning["gis-agent-planning"]
   svc_gisAgentPlanning["ctx.gisAgentPlanning<br/>GIS agent planning"]
+  pkg_schedule["schedule"]
   pkg_gis_agent_plugin_creation["gis-agent-plugin-creation"]
   svc_gisAgentPluginCreation["ctx.gisAgentPluginCreation<br/>GIS agent plugin creation"]
   pkg_gis_agent_tool_discovery["gis-agent-tool-discovery"]
   svc_gisAgentToolDiscovery["ctx.gisAgentToolDiscovery<br/>GIS agent tool discovery"]
+  pkg_gis_asset_registry["gis-asset-registry"]
+  svc_gisAssetRegistry["ctx.gisAssetRegistry<br/>GIS asset registry"]
   pkg_gis_bundle_manifest["gis-bundle-manifest"]
   svc_gisBundleManifest["ctx.gisBundleManifest<br/>GIS bundle manifest"]
   pkg_gis_coordinate["gis-coordinate"]
@@ -220,7 +223,9 @@ flowchart LR
   svc_agentLoop["ctx.agentLoop<br/>Concrete loop driver"]
   pkg_base["base"]
   pkg_sdk_minimal["sdk-minimal"]
-  pkg_schedule["schedule"]
+  svc_gisWorkflowDagTools["ctx.gisWorkflowDagTools<br/>GIS workflow tool operations"]
+  svc_gisWorkflowDag["ctx.gisWorkflowDag<br/>GIS workflow runs"]
+  pkg_client_ui_sidebar_right["client-ui-sidebar-right"]
   svc_schedule["ctx.schedule<br/>Host scheduled messages"]
   pkg_goal["goal"]
   svc_goals["ctx.goals<br/>Same-session goal domain"]
@@ -378,8 +383,10 @@ flowchart LR
   pkg_fs_sandbox --> svc_fs
   pkg_gis_agent_context --> svc_gisAgentContext
   pkg_gis_agent_planning --> svc_gisAgentPlanning
+  pkg_gis_agent_planning --> svc_gisWorkflowDagTools
   pkg_gis_agent_plugin_creation --> svc_gisAgentPluginCreation
   pkg_gis_agent_tool_discovery --> svc_gisAgentToolDiscovery
+  pkg_gis_asset_registry --> svc_gisAssetRegistry
   pkg_gis_bundle_manifest --> svc_gisBundleManifest
   pkg_gis_coordinate --> svc_gisCoordinate
   pkg_gis_data_preview --> svc_gisDataPreview
@@ -419,6 +426,8 @@ flowchart LR
   pkg_sandbox_local --> svc_sandbox
   pkg_sandbox_policy --> svc_sandboxPolicy
   pkg_sandbox_windows_acl --> svc_skills
+  pkg_schedule --> svc_gisWorkflowDag
+  pkg_schedule --> svc_gisWorkflowDagTools
   pkg_schedule --> svc_schedule
   pkg_session --> svc_sessions
   pkg_session_log_deepseek --> svc_deepseekLlmApiExtensions
@@ -518,7 +527,10 @@ flowchart LR
   svc_forgeSession --> pkg_experimental_client_ui_forge
   svc_fs --> pkg_tool_fs
   svc_gisAgentContext --> pkg_gis_context_bridge
+  svc_gisAgentPlanning --> pkg_schedule
   svc_gisPluginCatalog --> pkg_gis_agent_tool_discovery
+  svc_gisWorkflowDag --> pkg_client_ui_sidebar_right
+  svc_gisWorkflowDagTools --> pkg_gis_agent_planning
   svc_headlessStartup --> pkg_headless
   svc_hmr --> pkg_app_boot
   svc_jobs --> pkg_api_job_controller
@@ -637,9 +649,10 @@ flowchart LR
 | ctx 键 | 角色 | 所属包 | 实现 | 直接消费方 | 配套插件 | 说明 |
 | --- | --- | --- | --- | --- | --- | --- |
 | `ctx.gisAgentContext` | `service` | [`gis-agent-context`](../packages/gis/agent-context) | - | [`gis-context-bridge`](../packages/preset/gis-context-bridge) | - | 为获得授权的宿主选择会话上下文。 |
-| `ctx.gisAgentPlanning` | `service` | [`gis-agent-planning`](../packages/gis/agent-planning) | - | - | - | 只读校验计划，分析修订对后续步骤的影响。 |
+| `ctx.gisAgentPlanning` | `service` | [`gis-agent-planning`](../packages/gis/agent-planning) | - | [`schedule`](../packages/schedule/schedule) | - | 校验 GIS 计划，通过所属 Agent 调度已获准执行的节点。 |
 | `ctx.gisAgentPluginCreation` | `service` | [`gis-agent-plugin-creation`](../packages/gis/agent-plugin-creation) | - | - | - | 评估能力复用并生成待审查的插件规格。 |
 | `ctx.gisAgentToolDiscovery` | `service` | [`gis-agent-tool-discovery`](../packages/gis/agent-tool-discovery) | - | - | - | 按当前步骤的可用工具查询能力。 |
+| `ctx.gisAssetRegistry` | `service` | [`gis-asset-registry`](../packages/gis/asset-registry) | - | - | - | 校验数据包并发布不可变快照，供调用方按指定快照读取资产。 |
 | `ctx.gisBundleManifest` | `service` | [`gis-bundle-manifest`](../packages/gis/bundle-manifest) | - | - | - | 预检 GIS 组合清单。 |
 | `ctx.gisCoordinate` | `service` | [`gis-coordinate`](../packages/gis/coordinate) | - | - | - | 在资源限制内执行坐标转换和重投影。 |
 | `ctx.gisDataPreview` | `service` | [`gis-data-preview`](../packages/gis/data-preview) | - | - | - | 在侧栏预览已授权的图像、栅格及矢量数据。 |
@@ -719,6 +732,8 @@ flowchart LR
 | `ctx.agents` | `core` | [`agent`](../packages/core/agent) | - | [`agent-loop`](../packages/core/agent-loop), [`acp`](../packages/acp/acp), [`subagent`](../packages/subagent/subagent) | - | 拥有实时 Agent 句柄、创建／恢复工厂 seam，以及进程本地的发起方传播。 |
 | `ctx.agentDefaultModel` | `core` | [`agent-default-model`](../packages/core/agent-default-model) | - | [`api-session-controller`](../packages/api/session-controller), [`headless`](../packages/bundle/headless) | - | Reads the default ModelSelection from volatile Config and saves selections through the profile editor. |
 | `ctx.agentLoop` | `bundle` | [`agent-loop`](../packages/core/agent-loop) | - | [`base`](../packages/bundle/base), [`sdk-minimal`](../packages/bundle/sdk-minimal) | - | 唯一的具体循环插件；扩展包依赖 dsh-agent 的事件和服务，而不依赖此包。 |
+| `ctx.gisWorkflowDagTools` | `service` | [`gis-agent-planning`](../packages/gis/agent-planning) | [`schedule`](../packages/schedule/schedule) | [`gis-agent-planning`](../packages/gis/agent-planning) | - | 将校验通过的工具请求交给调度器，由发起请求的 Agent 执行。 |
+| `ctx.gisWorkflowDag` | `service` | [`schedule`](../packages/schedule/schedule) | - | [`client-ui-sidebar-right`](../packages/client/ui-sidebar-right) | - | 将工作流的审阅、审批和执行限定在所属 Session 内。 |
 | `ctx.schedule` | `core` | [`schedule`](../packages/schedule/schedule) | - | - | - | 独立于 Session 的加载状态存储任务，并将到期消息排入每个任务的目标 Session。 |
 | `ctx.goals` | `core` | [`goal`](../packages/goal/goal) | - | - | - | 从会话日志折叠带修订版本的目标状态，并将实时延续激活保留在进程本地。 |
 | `ctx.subprocess` | `seam` | [`subprocess`](../packages/subprocess/subprocess) | [`subprocess-local`](../packages/subprocess/subprocess-local) | [`bash-local`](../packages/shell/bash-local), [`bash-sandbox`](../packages/shell/bash-sandbox), [`terminal-bash`](../packages/terminal/terminal-bash), [`subagent-acp`](../packages/subagent/subagent-acp), [`subagent-codex`](../packages/subagent/subagent-codex), [`subagent-claude-code`](../packages/subagent/subagent-claude-code) | - | Bash 执行器、PTY shell 后端，以及进程外 ACP、Codex 和 Claude Code subagent 后端都通过 ctx.subprocess 执行 spawn；该服务负责进程坐标、进程树／会话生命周期、stdio 处置、终端机制和 kill 升级。 |

@@ -241,6 +241,16 @@
               maxHashBytes: 16777216
               hashChunkBytes: 65536
               maxDepth: 16
+    - id: gis-asset-registry
+      name: '@deepseek-ai/dsh-gis-asset-registry'
+      disabled: !!js '!process.env.GIS_ASSET_ROOT && !process.env.GIS_ASSET_IMPORT_ROOT'
+      config:
+        root: !!js process.env.GIS_ASSET_ROOT
+        importRoot: !!js process.env.GIS_ASSET_IMPORT_ROOT
+    - id: gis-hardware-advisor
+      name: '@deepseek-ai/dsh-gis-sandbox-runner/hardware-advisor'
+    - id: gis-workflow-dag
+      name: '@deepseek-ai/dsh-gis-agent-planning/workflow-dag'
     - id: gis-agent-context
       name: '@deepseek-ai/dsh-gis-agent-context'
     - id: gis-agent-tool-discovery
@@ -254,3 +264,229 @@
         doctorSnapshot: !!js process.env.GIS_DOCTOR_SNAPSHOT
         profile: gis-terrain-hydro
         modelSkillAllowlist: *ref_1
+    - id: gis-plugin-activation
+      name: '@deepseek-ai/dsh-gis-plugin-activation'
+      config:
+        schemaVersion: 1
+        revision: 7138936857c9325d30d42af12ec03c5cd9b9240249eb0cac26ca4c2cabcf92c5
+        entries:
+          - id: gis-agent-context
+            binding: null
+            requires: []
+            optional: []
+            readiness: unknown
+          - id: gis-agent-planning
+            binding: null
+            requires: []
+            optional: []
+            readiness: unknown
+          - id: gis-agent-tool-discovery
+            binding: null
+            requires: []
+            optional: []
+            readiness: unknown
+          - id: gis-asset-registry
+            binding: null
+            requires: []
+            optional: []
+            readiness: unknown
+          - id: gis-bundle-manifest
+            binding: null
+            requires: []
+            optional: []
+            readiness: unknown
+          - id: gis-coordinate
+            binding: null
+            requires: []
+            optional: []
+            readiness: unknown
+          - id: gis-data-preview
+            binding: null
+            requires: []
+            optional: []
+            readiness: unknown
+          - id: gis-data-workspace
+            binding: null
+            requires: []
+            optional: []
+            readiness: unknown
+          - id: gis-delivery-export
+            binding: null
+            requires: []
+            optional: []
+            readiness: unknown
+          - id: gis-ext-gdal-ogr
+            binding: null
+            requires: []
+            optional: []
+            readiness: unknown
+          - id: gis-hardware-advisor
+            binding: null
+            requires: []
+            optional: []
+            readiness: unknown
+          - id: gis-hydro-flood
+            binding: null
+            requires: []
+            optional: []
+            readiness: unknown
+          - id: gis-hydro-terrainflow
+            binding: null
+            requires: []
+            optional: []
+            readiness: unknown
+          - id: gis-hydro-watershed
+            binding: null
+            requires: []
+            optional: []
+            readiness: unknown
+          - id: gis-io-convert
+            binding: null
+            requires: []
+            optional: []
+            readiness: unknown
+          - id: gis-job-management
+            binding: null
+            requires: []
+            optional: []
+            readiness: unknown
+          - id: gis-map-assets
+            binding: null
+            requires: []
+            optional: []
+            readiness: unknown
+          - id: gis-map-compliance
+            binding: null
+            requires: []
+            optional: []
+            readiness: unknown
+          - id: gis-map-production
+            binding: null
+            requires: []
+            optional: []
+            readiness: unknown
+          - id: gis-map-statistics
+            binding: null
+            requires: []
+            optional: []
+            readiness: unknown
+          - id: gis-metadata-index
+            binding: null
+            requires: []
+            optional: []
+            readiness: unknown
+          - id: gis-network-access
+            binding: null
+            requires: []
+            optional: []
+            readiness: unknown
+          - id: gis-network-build
+            binding: null
+            requires: []
+            optional: []
+            readiness: unknown
+          - id: gis-network-route
+            binding: null
+            requires: []
+            optional: []
+            readiness: unknown
+          - id: gis-plugin-activation
+            binding: null
+            requires: []
+            optional: []
+            readiness: unknown
+          - id: gis-plugin-catalog
+            binding: null
+            requires: []
+            optional: []
+            readiness: unknown
+          - id: gis-project-session
+            binding: null
+            requires: []
+            optional: []
+            readiness: unknown
+          - id: gis-provenance-evidence
+            binding: null
+            requires: []
+            optional: []
+            readiness: unknown
+          - id: gis-raster-algebra
+            binding: null
+            requires: []
+            optional: []
+            readiness: unknown
+          - id: gis-raster-classification
+            binding: null
+            requires: []
+            optional: []
+            readiness: unknown
+          - id: gis-raster-grid
+            binding: null
+            requires: []
+            optional: []
+            readiness: unknown
+          - id: gis-raster-io
+            binding: null
+            requires: []
+            optional: []
+            readiness: unknown
+          - id: gis-raster-statistics
+            binding: null
+            requires: []
+            optional: []
+            readiness: unknown
+          - id: gis-schema-clean
+            binding: null
+            requires: []
+            optional: []
+            readiness: unknown
+          - id: gis-stat-interpolation
+            binding: null
+            requires: []
+            optional: []
+            readiness: unknown
+          - id: gis-stat-pattern
+            binding: null
+            requires: []
+            optional: []
+            readiness: unknown
+          - id: gis-stat-regression
+            binding: null
+            requires: []
+            optional: []
+            readiness: unknown
+          - id: gis-temporal-query
+            binding: null
+            requires: []
+            optional: []
+            readiness: unknown
+          - id: gis-terrain-derivatives
+            binding: null
+            requires: []
+            optional: []
+            readiness: unknown
+          - id: gis-terrain-surface-model
+            binding: null
+            requires: []
+            optional: []
+            readiness: unknown
+          - id: gis-terrain-visibility
+            binding: null
+            requires: []
+            optional: []
+            readiness: unknown
+          - id: gis-time-cube
+            binding: null
+            requires: []
+            optional: []
+            readiness: unknown
+          - id: gis-trajectory
+            binding: null
+            requires: []
+            optional: []
+            readiness: unknown
+          - id: gis-workflow-dag
+            binding: null
+            requires: []
+            optional: []
+            readiness: unknown

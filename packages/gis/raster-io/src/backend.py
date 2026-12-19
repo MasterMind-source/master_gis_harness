@@ -12,7 +12,11 @@ def main(job_path, runtime):
         job = json.loads(job_path.read_text())
         memory = job['limits']['memoryBytes']
         runtime.require(type(memory) is int and 268435456 <= memory <= 4294967296, 'CONTRACT', 'Invalid memory budget')
-        resource.setrlimit(resource.RLIMIT_AS, (memory, memory))
+        _, as_hard = resource.getrlimit(resource.RLIMIT_AS)
+        as_limit = memory
+        if as_hard != resource.RLIM_INFINITY:
+            as_limit = min(as_limit, as_hard)
+        resource.setrlimit(resource.RLIMIT_AS, (as_limit, as_limit))
         runtime.deny_network()
         result = runtime.inspect(job)
     except runtime.Refusal as error:

@@ -52,8 +52,18 @@ import { createGuidePins } from './tabs/guide/guide-pins.ts'
 import { guideTabInfoFactory, tabInfoFactory } from './tab-info.ts'
 import type { TabId } from '@deepseek-ai/dsh-client-ui-dockkit'
 import { defaultSeed } from './contract/seed.ts'
+import { registerLiveWorkflowProvider } from './tabs/workflow/live.ts'
+import { registerWorkflowTab } from './tabs/workflow/register.ts'
+import type { WorkflowPanelProvider } from './workflow-types.ts'
 
 export type { SidebarRightTarget } from './focus.ts'
+export type {
+  WorkflowActionErrorCode, WorkflowApprovalDigests, WorkflowArtifactId, WorkflowArtifactView,
+  WorkflowBackendStatusView, WorkflowFailure, WorkflowHardwareStatusView, WorkflowId, WorkflowIsolationTier,
+  WorkflowJson, WorkflowNodeId, WorkflowNodeView, WorkflowPanelController, WorkflowPanelProvider, WorkflowRemote,
+  WorkflowRemoteReply, WorkflowReply, WorkflowRunId, WorkflowRunSnapshotView, WorkflowRunState, WorkflowRunSummary,
+  WorkflowSampleId, WorkflowSampleView, WorkflowVerifiedFactsView,
+} from './workflow-types.ts'
 export type { RightbarSeatProps, SidebarRightInjected, SidebarRightPresentation } from './shell/SidebarRight.tsx'
 export type { GuideBodyProps, GuideInjected } from './tabs/guide/GuideBody.tsx'
 export type { ExpandButtonProps } from './shell/ExpandButton.tsx'
@@ -73,8 +83,10 @@ export type {
 } from './contract/slots.ts'
 export type {
   SidebarRightNavigationParams, SidebarRightResourceParams, SidebarRightResourceParamsMap,
-  SidebarRightTabParams, SidebarRightTabParamsFor, SidebarRightTabParamsMap,
+  SidebarRightTabParams, SidebarRightTabParamsFor,
 } from './contract/params.ts'
+/** Tab kind → the parameters a page accepts. Page providers augment this module. */
+export interface SidebarRightTabParamsMap {}
 // The layout ids and rectangle the navigation face takes, so a caller needs no import from the kit.
 export type { FloatRect, PaneId, TabId, TabRecord } from '@deepseek-ai/dsh-client-ui-dockkit'
 export type { PinResource, SidebarRightNavigator, TabOccurrence, SidebarRightOccurrenceId } from './tab-domain.ts'
@@ -94,6 +106,8 @@ declare module '@deepseek-ai/cordis' {
     sidebarRight: SidebarRightController
     /** Right-Sidebar tab-type registry (stage one of a tab type's registration). */
     sidebarRightTabs: SidebarRightTabRegistry
+    /** Session-bound Workflow Remote access supplied by the Workflow integration. */
+    sidebarRightWorkflow: WorkflowPanelProvider
   }
 }
 
@@ -316,4 +330,6 @@ export function apply(ctx: ClientContext): void {
       adoptions.clear()
     }
   }, 'ui-sidebar-right: seats and shipped tab type')
+  registerLiveWorkflowProvider(ctx)
+  registerWorkflowTab(ctx)
 }

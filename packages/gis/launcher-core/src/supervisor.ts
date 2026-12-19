@@ -5,6 +5,7 @@ import { realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { setTimeout as delay } from 'node:timers/promises'
+import { resourceBrokerPath } from '@deepseek-ai/dsh-gis-sandbox-runner/hardware'
 import { hostEnv, privateDir, Refusal } from './common.ts'
 import { reap } from './containers.ts'
 import type { settings } from './instances.ts'
@@ -66,8 +67,10 @@ export function supervise(launch: Launch): {
   const patch = join(dir, id + '.yml')
   const started = new Date().toISOString()
   const events = ['starting']
+  const { GIS_ASSET_ROOT, GIS_ASSET_IMPORT_ROOT } = process.env
   const env = {
     ...hostEnv(), DSH_HOME: home, DSH_TELEMETRY_DISABLED: '1', GIS_WORKSPACE_ROOT: workspace,
+    GIS_ASSET_ROOT, GIS_ASSET_IMPORT_ROOT, GIS_RESOURCE_BROKER_DB: resourceBrokerPath(),
     GIS_SANDBOX_MODE: config.mode === 'oci' ? 'L1_OCI' : 'L1_BWRAP', GIS_OCI_ENGINE: config.engine,
     GIS_SESSION_TOKEN: session.token, DEEPSEEK_BASE_URL: launch.url,
     ...(process.platform === 'darwin' ? { GIS_HOST_PYTHON: 'python3' } : {}),

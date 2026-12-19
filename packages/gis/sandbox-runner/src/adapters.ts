@@ -5,6 +5,7 @@ import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } 
 import { SandboxError, withSandbox, type SandboxSpec } from './index.ts'
 
 interface Stage {
+  governance?: SandboxSpec['governance']
   worker: string
   root: string
   output?: string
@@ -65,6 +66,7 @@ export async function runStaged(stage: Stage, signal: AbortSignal): Promise<stri
   }
   if (stage.deployment?.kind === 'whitebox') resources.push(join(dirname(stage.worker), 'settings.json'))
   return withSandbox({
+    ...(stage.governance && { governance: stage.governance }),
     root: stage.root, worker: stage.worker, inputs, inputBytes: size, resources,
     ...(stage.deployment && { deployment: stage.deployment }), ...(stage.checks && { checks: stage.checks }),
     stdoutBytes: stage.stdoutBytes, outputBytes: stage.outputBytes ?? 512 * 2 ** 20,
@@ -98,6 +100,7 @@ export async function runStaged(stage: Stage, signal: AbortSignal): Promise<stri
 }
 
 interface Workspace {
+  governance?: SandboxSpec['governance']
   worker: string
   runtime?: string
   positional?: boolean
@@ -186,6 +189,7 @@ export async function withWorkspace<T>(spec: Workspace, payload: object, signal:
   }
   const jobBytes = JSON.stringify(adjusted)
   return withSandbox({
+    ...(spec.governance && { governance: spec.governance }),
     root, worker: spec.runtime ?? spec.worker, resources, inputs, workspace,
     inputBytes: budget(limits.maxBatchBytes, (names.size + 3) * maxBytes) + Buffer.byteLength(jobBytes),
     outputBytes: Math.max(2 ** 20, maxBytes, budget(limits.maxOutputBytes, maxBytes), budget(limits.maxTempBytes, maxBytes)),

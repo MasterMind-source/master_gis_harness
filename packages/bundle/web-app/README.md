@@ -86,7 +86,9 @@ When you launch `dsh --profile web` over SSH, the URL line still prints but the 
 
 ### Per-session agent setup
 
-GIS workbenches mount only their own preset. The shared bundles still ship coding packages. These profiles disable PTC, command executors, terminal access, developer panels and workflow cards. The permission selector reads the sandbox mode through a shell service that refuses every command. The [workspace tree](../../client/ui-sidebar-files/README.md#the-tree) uses the sandboxed filesystem.
+GIS workbenches mount only their own preset. The shared bundles still ship coding packages. These profiles disable PTC, command executors, terminal access, developer panels and generic workflow cards. The permission selector reads the sandbox mode through a shell service that refuses every command. The [workspace tree](../../client/ui-sidebar-files/README.md#the-tree) uses the sandboxed filesystem.
+
+GIS Workflow mounts a single scheduler in the Web Host. The sidebar uses Session-scoped Remote calls through the authenticated Connection.
 
 Web starts with `gis-core`. Sessions that selected a removed preset require [manual migration](../../../docs/upgrade-guide/v0.2.2-rc.1/gis-workbench/guide.md).
 

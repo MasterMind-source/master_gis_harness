@@ -1,0 +1,84 @@
+{
+  "extensions": [
+    {
+      "id": "gis-asset-registry",
+      "stage": 1,
+      "status": "active",
+      "packagePath": "packages/gis/asset-registry",
+      "name": "GIS 资产注册表",
+      "category": "II · 公共基础能力",
+      "subtype": "II",
+      "designStatus": "DESIGNED"
+    },
+    {
+      "id": "gis-hardware-advisor",
+      "stage": 1,
+      "status": "active",
+      "packagePath": "packages/gis/sandbox-runner",
+      "name": "GIS 硬件建议",
+      "category": "I · 适配与增强",
+      "subtype": "I",
+      "designStatus": "DESIGNED",
+      "entrypoint": "./hardware-advisor"
+    },
+    {
+      "id": "gis-workflow-dag",
+      "stage": 1,
+      "status": "active",
+      "packagePath": "packages/gis/agent-planning",
+      "name": "GIS 工作流 DAG",
+      "category": "II · 公共基础能力",
+      "subtype": "II",
+      "designStatus": "DESIGNED",
+      "entrypoint": "./workflow-dag"
+    },
+    {
+      "id": "gis-qgis-studio",
+      "stage": 2,
+      "status": "reserved",
+      "packagePath": "packages/gis/qgis-studio"
+    },
+    {
+      "id": "gis-qgis-layout-bridge",
+      "stage": 2,
+      "status": "reserved",
+      "packagePath": "packages/gis/qgis-studio"
+    },
+    {
+      "id": "gis-map-styling",
+      "stage": 2,
+      "status": "reserved",
+      "packagePath": "packages/gis/map-styling"
+    },
+    {
+      "id": "gis-map-layout",
+      "stage": 2,
+      "status": "reserved",
+      "packagePath": "packages/gis/map-layout"
+    },
+    {
+      "id": "gis-map-labeling",
+      "stage": 2,
+      "status": "reserved",
+      "packagePath": "packages/gis/map-labeling"
+    },
+    {
+      "id": "gis-map-atlas",
+      "stage": 2,
+      "status": "reserved",
+      "packagePath": "packages/gis/map-atlas"
+    },
+    {
+      "id": "gis-geoai-vision-guide",
+      "stage": 3,
+      "status": "reserved",
+      "packagePath": "packages/gis/geoai-lab"
+    },
+    {
+      "id": "gis-geoai-tabular-ml",
+      "stage": 3,
+      "status": "reserved",
+      "packagePath": "packages/gis/geoai-lab"
+    }
+  ]
+}

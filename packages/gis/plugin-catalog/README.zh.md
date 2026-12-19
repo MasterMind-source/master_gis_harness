@@ -50,7 +50,11 @@ GIS 插件目录是可选的宿主服务。它读取与包一同发布的 canoni
 <a id="dev-note"></a>
 ## 开发备注
 
-使用选定的注册表执行 `python3 -B packages/gis/plugin-catalog/scripts/generate-catalog.py`，再追加 `--check` 复核。生成器核对 `dshGis` 声明与静态工具归属，生成目录及 `capabilities.generated.ts`。收据版本 0 不授予生产者权限。预览、交付、只读调用和批量读取均需显式授权。`./contracts` 入口无需激活目录服务。
+执行 `python3 -B packages/gis/plugin-catalog/scripts/generate-catalog.py`，再追加 `--check` 复核。生成器核对 `dshGis` 声明与静态工具归属，生成目录及 `capabilities.generated.ts`。收据版本 0 不授予生产者权限。预览、交付、只读调用和批量读取均需显式授权。`./contracts` 入口无需激活目录服务。
+
+已启用的 `gis-workflow-dag` 插槽拥有九个 `gis.workflow.*` 操作。状态收据将操作受理或拒绝结果及报告的修订绑定到经审计的调度器回读。工作流资产变更回执将 `beforeSnapshotDigest` 和 `afterSnapshotDigest` 纳入读回哈希。
+
+生成器还会将[经审阅的工作流契约](scripts/workflow_contracts.py)与所属插件的完整静态工具清单比对，生成 [GIS 智能体规划](../agent-planning/README.zh.md#compile-a-workflow)使用的查询表。审查工具名称、端口、副作用和授权范围的变更时，一并核对受影响的契约版本。
 
 <a id="model-experience"></a>
 ## 模型体验
@@ -72,4 +76,4 @@ GIS 插件目录是可选的宿主服务。它读取与包一同发布的 canoni
 <a id="known-limitations-and-deferred-work"></a>
 ## 已知限制与后续工作
 
-- 在本包目录运行 `python3 -B scripts/generate-catalog.py` 重新生成快照，追加 `--check` 可校验快照。生成器读取外层协调器指针、GIS 包清单和静态 `defineTool` 声明。独立检出时可将选定的名录文件作为第一个参数传入。快照记录名录摘要、按目录排序的 GIS 包清单摘要的 SHA-256 基线及按归属分组的静态工具名摘要。内部库和目录别名单独列出。静态声明不能证明运行时可用性，也不授予执行权限或科学认证。
+- 生成器使用仓内固定的[目录基线](catalog-baseline.json)，并从 [V8 扩展登记表](v8-extensions.json)读取各阶段登记。激活保留项时填写设计名称、类别、子类和设计状态，再在所属包清单登记能力。包根入口使用 `dshGis`。共享包使用以规范 ID 为键的 `dshGisExtensions`，并用 `entrypoint` 指定构建产物的导出项。可选的 `skills` 列出已有的内置技能目录，技能准入由配置档控制。名录摘要覆盖固定基线，包与工具摘要覆盖已审计清单。

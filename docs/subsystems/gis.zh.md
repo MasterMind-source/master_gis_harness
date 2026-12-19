@@ -26,8 +26,8 @@ Read-only contextual projection over native Session and filesystem services.
  * @param authorize - checks the Session, reference and observations against the current grant.
  * It is called again before publication and must honor cancellation.
  * @param signal - caller cancellation; an abort rejects without a partial snapshot.
- * @returns the snapshot, including aggregate gaps and counts for omitted references.
- * Rejects if the Session is unavailable, the grant/backend throws, or the JSON envelope exceeds the budget.
+ * @returns the snapshot with aggregate gaps, omission counts and hardware guidance when it fits.
+ * Rejects if the Session is unavailable, a provider throws, or the JSON envelope exceeds the budget.
  */
 async select( session: Session, input: ContextRequest, authorize: ContextAuthorize, signal: AbortSignal, ): Promise<ContextSnapshot>
 ```
@@ -40,9 +40,19 @@ Source: [`packages/gis/agent-context/src/index.ts`](../../packages/gis/agent-con
 
 ### `ctx.gisAgentPlanning` — `GisAgentPlanning`
 
-Project plan shape and revision impact from caller-owned drafts.
+Validate plans, compare revisions and dispatch reviewed workflow nodes.
 
 ```ts cordis-catalog
+/**
+ * Execute one reviewed workflow node with the live Agent's scoped tools and workbench policy.
+ * @param agent - Session owner, idle at acquisition.
+ * @param request - Compiled graph, run and node identity, and incoming port values.
+ * @param signal - Caller cancellation. Started work drains before lease release.
+ * @returns Execution-local native value and evidence. Check verified before reuse.
+ * @throws WorkflowExecutionError on refusal or failure. Effects may remain after dispatch.
+ */
+async executeWorkflowNode(agent: Agent, request: WorkflowNodeRequest, signal: AbortSignal): Promise<WorkflowNodeResult>
+
 /**
  * Validate a graph and its proposed tool arguments against live step declarations.
  * @param agent - private reference to the live Agent.
@@ -181,6 +191,86 @@ async discoverCapabilities(agent: Agent, toolSet: ResolvedToolSet, request: Disc
 Types: [Agent](core.zh.md) · [ResolvedToolSet](tools.zh.md)
 
 Source: [`packages/gis/agent-tool-discovery/src/index.ts`](../../packages/gis/agent-tool-discovery/src/index.ts)
+
+<a id="ctxgisassetregistry--gisassetregistry"></a>
+
+### `ctx.gisAssetRegistry` — `GisAssetRegistry`
+
+Host service exposing the registry writer and snapshot-pinned reads.
+
+```ts cordis-catalog
+/** Import declared entries from a staged operator-owned local directory.
+ * @param input - Pack declaration with an import-root-relative directory.
+ * @returns The installed pack index.
+ */
+async install(input: AssetPackInput): Promise<AssetPack>
+
+/**
+ * Read installed versions and activation history under one registry lock.
+ * @returns The active snapshot, pack summaries and up to 50 prior committed generations.
+ */
+@Remote listInventory(): Promise<AssetOperation<AssetInventoryView>>
+
+/**
+ * Install an operator-staged data pack through the Host sanitizer.
+ * @param input - Manifest with a staging-root-relative directory and exact file list.
+ * @returns The installed pack summary or the admission refusal.
+ */
+@Remote installPack(input: AssetPackInput): Promise<AssetOperation<AssetPackSummary>>
+
+/**
+ * Publish a verified installed version in the active snapshot.
+ * @param packId - Pack ID.
+ * @param selector - Exact installed version or full pack digest.
+ * @returns The resulting generation and digest, or a refusal.
+ */
+@Remote activatePack(packId: string, selector: string): Promise<AssetOperation<AssetGeneration>>
+
+/**
+ * Remove the displayed version from the active set if its digest still matches.
+ * @param packId - Pack ID.
+ * @param expectedDigest - Full digest of the active version shown to the caller.
+ * @returns The resulting generation and digest, or a refusal if another version is active.
+ */
+@Remote deactivatePack(packId: string, expectedDigest: string): Promise<AssetOperation<AssetGeneration>>
+
+/**
+ * Restore a verified historical snapshot as a new generation.
+ * @param target - Prior committed generation or full snapshot digest.
+ * @returns The new generation and restored digest after content verification, or a refusal.
+ */
+@Remote rollbackSnapshot(target: number | string): Promise<AssetOperation<AssetGeneration>>
+
+/**
+ * Remove the confirmed version while retaining historical snapshot data.
+ * @param packId - Pack ID.
+ * @param packDigest - Exact pack digest confirmed by the caller.
+ * @param forceDeactivate - Consent to deactivate this exact version if it is active.
+ * @returns Confirmation that the selected version was removed, or a refusal.
+ */
+@Remote uninstallPack(packId: string, packDigest: string, forceDeactivate: boolean): Promise<AssetOperation<{ removed: true }>>
+
+/**
+ * Check the selected snapshot index and every file against their recorded digests.
+ * @param digest - Full digest of the snapshot to verify.
+ * @returns The digest and active-pack count after checking the complete tree, or a refusal.
+ */
+@Remote verifySnapshot(digest: string): Promise<AssetOperation<{ assetSnapshotDigest: string; activePackCount: number }>>
+
+/** Open an immutable snapshot for a query or worker invocation.
+ * @param digest - Pinned snapshot SHA-256.
+ * @returns The resolver with the deployment's builtin manifest.
+ */
+openSnapshot(digest: string): Promise<AssetSnapshotResolver>
+
+/** List packs and verified profile and recipe summaries at one generation.
+ * @param verify - Whether to verify the complete snapshot tree.
+ * @returns Registry inventory and resolved manifest summaries.
+ */
+async list(verify: boolean): Promise<ToolInventory>
+```
+
+Source: [`packages/gis/asset-registry/src/plugin.ts`](../../packages/gis/asset-registry/src/plugin.ts)
 
 <a id="ctxgisbundlemanifest--gisbundlemanifest"></a>
 
@@ -336,6 +426,17 @@ async previewActivation(intent: ActivationIntent, signal?: AbortSignal): Promise
 gateSessionTool(agent: AdmissionAgent, name: string): SessionToolAdmission
 
 /**
+ * Check a catalog owner without granting or replacing an Agent's existing tool admission.
+ * @param agent - Live Session owner.
+ * @param pluginId - Canonical owner from the Host catalog.
+ * @param name - Exact registered tool.
+ * @param toolSet - Agent's current native resolution.
+ * @param signal - Cancellation during profile observation.
+ * @returns A live recheck for this registration and route, or undefined when inactive.
+ */
+async workflowAdmission(agent: AdmissionAgent, pluginId: string, name: string, toolSet: object, signal: AbortSignal): Promise<(() => boolean) | undefined>
+
+/**
  * Apply a confirmed change after checking the current snapshot.
  * @param intent - confirmed single-operation intent tied to a current preview.
  * @param signal - cancellation before dispatch. A native operation already dispatched is read back.
@@ -419,6 +520,14 @@ attributesClean(args: Record<string,unknown>,exec:ExecutionContext): Promise<Rec
 ```
 
 Source: [`packages/gis/schema-clean/src/index.ts`](../../packages/gis/schema-clean/src/index.ts)
+
+<a id="ctxgisworkflowdagtools--workflowdagtools"></a>
+
+### `ctx.gisWorkflowDagTools` — `WorkflowDagTools`
+
+The scheduling provider invoked by workflow tools with their real Session and cancellation.
+
+Source: [`packages/gis/agent-planning/src/workflow-dag-contract.ts`](../../packages/gis/agent-planning/src/workflow-dag-contract.ts)
 
 <a id="gis-events"></a>
 

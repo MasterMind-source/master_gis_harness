@@ -8,6 +8,10 @@
     "src"
   ],
   "references": [
+    { "path": "../../api/gateway/tsconfig.client.json" },
+    { "path": "../../gis/agent-planning" },
+    { "path": "../../typert/protocol" },
+    { "path": "../../util/workspace-path" },
     {
       "path": "../../../vendor/cordis"
     },

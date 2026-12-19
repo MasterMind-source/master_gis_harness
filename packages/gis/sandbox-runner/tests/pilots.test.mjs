@@ -1,5 +1,6 @@
 /** Exercise the five adapters through their registered tools and real isolated workers. */
 import { test, before, after } from 'node:test'
+import './isolated-broker.mjs'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { execFileSync } from 'node:child_process'

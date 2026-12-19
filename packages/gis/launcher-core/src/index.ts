@@ -6,7 +6,7 @@ import { credentials } from './credentials.ts'
 import { doctor } from './doctor.ts'
 import { instanceId, instances, modeOf } from './instances.ts'
 import { Ledger, type Rate } from './ledger.ts'
-import { compose } from './packs.ts'
+import { compose, packOptions, type PackOption } from './packs.ts'
 import { listen } from './proxy.ts'
 import { supervise } from './supervisor.ts'
 
@@ -30,6 +30,7 @@ function policy(root: string) {
     rates, concurrency: units(input.concurrency ?? 4, 1),
     cap: input.budgetCap == null ? null : units(input.budgetCap),
     minBytes: units(input.minBytes ?? 2 ** 30),
+    checkout: () => input.checkout === undefined ? undefined : location(input.checkout),
     release: () => ({ checkout: location(input.checkout), directory: location(input.directory), publicKey: location(input.publicKey) }),
   }
 }
@@ -56,6 +57,7 @@ export async function launcher(root: string, memory = false): Promise<{
   const running = new Map<string, ReturnType<typeof supervise> & { token: string }>()
   const failed = new Set<string>()
   const stopping = new Set<string>()
+  let options: PackOption[] | undefined
   async function stop(id: string) {
     const host = running.get(id)
     if (!host) throw new Refusal('NOT_RUNNING')
@@ -75,7 +77,7 @@ export async function launcher(root: string, memory = false): Promise<{
     switch (msg.action) {
       case 'gis-doctor': return doctor(modeOf(msg.mode), root, config.minBytes)
       case 'list': return { selected: store.selected(), instances: store.list(), running: [...running.keys()],
-        cleanupFailed: [...failed], usage: ledger.summary() }
+        cleanupFailed: [...failed], usage: ledger.summary(), packOptions: options ??= packOptions(config.checkout()) }
       case 'usage': return ledger.summary()
     }
     const id = instanceId(msg.id ?? store.selected())

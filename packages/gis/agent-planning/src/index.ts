@@ -1,4 +1,4 @@
-/** Read-only GIS plan validation and revision impact for trusted Host consumers. */
+/** GIS plan validation, revision impact and workflow execution for trusted Host consumers. */
 import { Service, type Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { gisRetryPolicyFor, type GisRetryPolicy } from '@deepseek-ai/dsh-gis-workbench-policy'
@@ -7,8 +7,17 @@ import {
   TOOL_ABORTED, TOOL_ABORTED_BEFORE_DISPATCH,
   type ObjectJsonSchema, type ResolvedToolSet, type ToolCallResult, type ToolDefinition, type ToolExecutionSuccess,
 } from '@deepseek-ai/dsh-tools'
-import { createHash } from 'node:crypto'
 import { z } from 'zod'
+import { canonicalHash, compare } from './canonical.ts'
+import { runWorkflowNode, type WorkflowNodeRequest, type WorkflowNodeResult } from './workflow-execution.ts'
+
+export type { WorkflowInvocation, WorkflowNodeRequest, WorkflowNodeResult } from './workflow-execution.ts'
+export * from './workflow-error.ts'
+export * from './workflow-dag-contract.ts'
+export * from './verified-facts.ts'
+export * from './workflow-v2.ts'
+export { describeWorkflowPorts } from './workflow-ports.ts'
+export { lookupWorkflowToolContract, type WorkflowPortContract, type WorkflowToolContract } from './workflow-contracts.ts'
 
 const id = z.string().regex(/^[a-z][a-z0-9-]{0,63}$/u)
 const field = z.string().regex(/^[a-zA-Z_][a-zA-Z0-9_-]{0,63}$/u)
@@ -150,16 +159,6 @@ type Graph = {
   order: string[]
 }
 
-const compare = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0
-
-function canonicalHash(value: unknown): string {
-  const text = JSON.stringify(value, (_key, item: unknown): unknown => {
-    if (item === null || typeof item !== 'object' || Array.isArray(item)) return item
-    return Object.fromEntries(Object.entries(item).sort(([a], [b]) => compare(a, b)))
-  })
-  return createHash('sha256').update(text).digest('hex')
-}
-
 /**
  * Hash the native model-facing declaration for use as a versioned tool reference.
  * @param declaration - Tool declaration whose schema is hashed.
@@ -262,25 +261,47 @@ function inputHash(item: Step, graph: Graph): string {
 
 declare module '@deepseek-ai/cordis' {
   interface Context {
-    /** Host-only validation and structural replan impact. */
+    /** Host-only planning and guarded workflow execution. */
     gisAgentPlanning: GisAgentPlanning
   }
 }
 
-/** Project plan shape and revision impact from caller-owned drafts. */
+/** Validate plans, compare revisions and dispatch reviewed workflow nodes. */
 export default class GisAgentPlanning extends Service {
   static inject = ['agents', 'tools']
-  private closed = false
+  private readonly lifetime = new AbortController()
+  private readonly running = new Set<Promise<WorkflowNodeResult>>()
   private readonly observations = new WeakMap<PlanExecutionObservation, Agent>()
 
   constructor(ctx: Context) {
     super(ctx, 'gisAgentPlanning')
-    ctx.effect(() => () => { this.closed = true }, 'close GIS planning on unload')
+    ctx.effect(() => async () => {
+      this.lifetime.abort()
+      await Promise.allSettled(this.running)
+    }, 'drain GIS planning on unload')
+  }
+
+  /**
+   * Execute one reviewed workflow node with the live Agent's scoped tools and workbench policy.
+   * @param agent - Session owner, idle at acquisition.
+   * @param request - Compiled graph, run and node identity, and incoming port values.
+   * @param signal - Caller cancellation. Started work drains before lease release.
+   * @returns Execution-local native value and evidence. Check verified before reuse.
+   * @throws WorkflowExecutionError on refusal or failure. Effects may remain after dispatch.
+   */
+  async executeWorkflowNode(agent: Agent, request: WorkflowNodeRequest, signal: AbortSignal): Promise<WorkflowNodeResult> {
+    const execution = runWorkflowNode(this.ctx, agent, request, AbortSignal.any([signal, this.lifetime.signal]))
+    this.running.add(execution)
+    try {
+      return await execution
+    } finally {
+      this.running.delete(execution)
+    }
   }
 
   private verifyCaller(agent: Agent, signal: AbortSignal): void {
     signal.throwIfAborted()
-    if (this.closed) throw new PlanningError('PLANNING_UNAVAILABLE')
+    if (this.lifetime.signal.aborted) throw new PlanningError('PLANNING_UNAVAILABLE')
     if (this.ctx.agents.get(agent.id) !== agent) throw new PlanningError('SCOPE_REQUIRED')
   }
 

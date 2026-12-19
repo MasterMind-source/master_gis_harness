@@ -311,7 +311,11 @@ def main():
     identity = dict(version=PROFILE['version'], python=platform.python_version())
     if sys.argv[1:] == ['--probe']:
         return dict(status='ready', **identity)
-    for kind, limit in ((resource.RLIMIT_AS, LIMITS['maxMemoryBytes']),
+    _, as_hard = resource.getrlimit(resource.RLIMIT_AS)
+    as_limit = LIMITS['maxMemoryBytes']
+    if as_hard != resource.RLIM_INFINITY:
+        as_limit = min(as_limit, as_hard)
+    for kind, limit in ((resource.RLIMIT_AS, as_limit),
                         (resource.RLIMIT_CPU, LIMITS['cpuSeconds']),
                         (resource.RLIMIT_FSIZE, LIMITS['maxResultBytes'])):
         resource.setrlimit(kind, (limit,limit))

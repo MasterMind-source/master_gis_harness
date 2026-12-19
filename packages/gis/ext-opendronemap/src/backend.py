@@ -92,7 +92,11 @@ def inspect(limits):
 def main():
     profile = json.loads(PROFILE.read_text())
     limits = profile["limits"]
-    for kind, value in ((resource.RLIMIT_AS, limits["addressSpaceBytes"]), (resource.RLIMIT_CPU, limits["cpuSeconds"]),
+    _, as_hard = resource.getrlimit(resource.RLIMIT_AS)
+    as_limit = limits["addressSpaceBytes"]
+    if as_hard != resource.RLIM_INFINITY:
+        as_limit = min(as_limit, as_hard)
+    for kind, value in ((resource.RLIMIT_AS, as_limit), (resource.RLIMIT_CPU, limits["cpuSeconds"]),
                         (resource.RLIMIT_CORE, 0), (resource.RLIMIT_FSIZE, limits["maxFileBytes"])):
         resource.setrlimit(kind, (value, value))
     try:

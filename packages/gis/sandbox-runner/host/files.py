@@ -1,10 +1,8 @@
 """Host-only dataset admission, pinned traversal and exclusive publication."""
-import ctypes
 import hashlib
 import os
 import re
 import shutil
-import sqlite3
 import stat
 import sys
 from contextlib import ExitStack, closing
@@ -52,6 +50,7 @@ def version(info):
 
 def win_handle(stack, path, directory):
     # No FILE_SHARE_DELETE. A pinned component cannot be renamed while opening its child.
+    import ctypes
     import msvcrt
     from ctypes import wintypes as w
     kernel = ctypes.WinDLL('kernel32', use_last_error=True)
@@ -142,6 +141,7 @@ class Directory:
         if WINDOWS:
             os.rename(source, self.path / name)  # MoveFileEx without REPLACE_EXISTING
             return
+        import ctypes
         libc = ctypes.CDLL(None, use_errno=True)
         if sys.platform == 'darwin':
             result = libc.renameatx_np(self.fd, os.fsencode(source.relative_to(self.path)), self.fd, os.fsencode(name), 4)
@@ -171,6 +171,8 @@ def stream(source, limit, check, output=None):
 
 
 def backup(file, original, dest, limit, reserve, check):
+    import sqlite3
+
     # SQLite resolves /proc links. Check the descriptor SQLite actually opened before
     # reading pages. Windows pins the complete path against replacement instead.
     proc = Path('/proc/self/fd') if sys.platform == 'linux' else None
@@ -187,7 +189,8 @@ def backup(file, original, dest, limit, reserve, check):
         # Suppress SQLite sidecar creation only when both companions are absent.
         uri = original.as_uri() + '?mode=ro'
         file.seek(18)
-        if file.read(2) == b'\x02\x02' and not os.path.lexists(str(original) + '-wal'):
+        if file.read(2) == b'\x02\x02' and not any(
+                os.path.lexists(str(original) + suffix) for suffix in ('-wal', '-shm')):
             uri += '&immutable=1'
         with closing(sqlite3.connect(uri, uri=True, timeout=0)) as db:
             if proc:
@@ -280,9 +283,12 @@ class Snapshot:
                     result = raw = stream(file, limit, check, output)
             require(raw['bytes'] == info.st_size and spec.get('sha256', raw['sha256']) == raw['sha256'], 'INPUT_CHANGED')
             remaining -= result['bytes']
+            staged = dest.lstat()
+            regular(staged)
+            require(not os.path.samestat(info, staged), 'INPUT_CHANGED')
             if not WINDOWS:
                 dest.chmod(0o500 if spec.get('executable') else 0o400)
-            if result['bytes'] >= LARGE:
+            if not database and result['bytes'] >= LARGE:
                 key = result['sha256']
                 if key in cached:
                     # Reuse only sealed task-private bytes. Originals never share an inode.

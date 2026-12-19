@@ -1,5 +1,6 @@
 /** Keyless native session replay with real workers, authorized preview and ZIP publication. */
 import test from 'node:test'
+import '../../packages/gis/sandbox-runner/tests/isolated-broker.mjs'
 import assert from 'node:assert/strict'
 import { join } from 'node:path'
 import { readdir, readFile, writeFile } from 'node:fs/promises'

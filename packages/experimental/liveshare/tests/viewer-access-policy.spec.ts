@@ -13,6 +13,7 @@ import RemoteAccessService, {
 import { SessionId } from '@deepseek-ai/dsh-session'
 import TypertRegistry from '@deepseek-ai/dsh-typert-registry'
 import { WorkspaceId } from '@deepseek-ai/dsh-workspace'
+import { VIEWER_ENDPOINT_CLASSES } from '../src/endpoint-classification.ts'
 import type { ForkPromptDecision, ForkRecord } from '../src/host/fork-registry.ts'
 import type { ForkShareState, ViewerSessionMode } from '../src/host/fork-policy.ts'
 import {
@@ -493,6 +494,25 @@ describe('plugin capabilities a share exposes', () => {
       select([capabilityGroup([READABLE])])
       for (const resource of VISIBLE) expect(decide(READABLE, resource)).toEqual(ALLOW)
     })
+
+  it.each(['view', 'write'] as const)('keeps GIS endpoints private in the %s tier even if offered', async (mode) => {
+    const { decide, offer, select, grants } = await fixture({ mode })
+    const actions = [
+      'gisAssetRegistry/listInventory', 'gisAssetRegistry/installPack', 'gisAssetRegistry/activatePack',
+      'gisAssetRegistry/deactivatePack', 'gisAssetRegistry/rollbackSnapshot', 'gisAssetRegistry/uninstallPack',
+      'gisAssetRegistry/verifySnapshot',
+      'gisWorkflowDag/listRuns', 'gisWorkflowDag/getRunSnapshot', 'gisWorkflowDag/validateDraft',
+      'gisWorkflowDag/getHardwareStatus', 'gisWorkflowDag/createRun', 'gisWorkflowDag/saveRevision',
+      'gisWorkflowDag/approveRun', 'gisWorkflowDag/startRun', 'gisWorkflowDag/runSingleNode', 'gisWorkflowDag/controlRun',
+    ] as const
+    offer([capabilityGroup(actions, actions)])
+    select([capabilityGroup(actions, actions)])
+    for (const action of actions) {
+      expect(VIEWER_ENDPOINT_CLASSES[action]).toBe('owner-only')
+      expect(grants().flatMap(grant => [...grant.actions])).not.toContain(action)
+      for (const resource of VISIBLE) expect(decide(action, resource)).toEqual(deny('liveshare/read-only'))
+    }
+  })
 
   it('keeps an exposed capability off the resources the reader cannot see', async () => {
     const { decide, offer, select } = await fixture()

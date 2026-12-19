@@ -1,23 +1,32 @@
 /** Offline checks of the renderer and the typed Tauri invocation. */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { authorize, developer, doctorCard, flagship, groups, invalid, send, usageCard } from '../src/model.ts'
+import { authorize, doctorCard, groups, invalid, send, usageCard } from '../src/model.ts'
 
-test('balanced choices exclude foundation, permit multi-select and forbid flagship development', async () => {
-  assert.deepEqual(groups.map(([, items]) => Object.keys(items).length), [7, 3, 1, 6])
-  assert.equal(invalid(['gis-pack-vector-data', 'gis-pack-scenario-parcel-map']), null)
-  assert.equal(invalid(['gis-pack-rogue']), 'INVALID_SETTINGS')
-  assert.equal(invalid([]), 'INVALID_SETTINGS')
-  await assert.rejects(authorize('start', { packs: [flagship, developer] }, assert.fail), /DEVELOPER_GRANT_REQUIRED/)
-  assert.equal((await authorize('start', { id: 'a', packs: [flagship] }, assert.fail)).authorizeGeoaiDev, false)
+const developer = 'gis-pack-geoai-dev'
+const flagship = 'gis-pack-workbench-all'
+const options = [
+  { id: 'gis-pack-vector-data', kind: 'core', requiresSeparateAuthorization: false },
+  { id: 'gis-pack-future', kind: 'scenario', requiresSeparateAuthorization: false },
+  { id: developer, kind: 'extension', requiresSeparateAuthorization: true },
+  { id: flagship, kind: 'flagship', requiresSeparateAuthorization: false },
+]
+
+test('renderer admits new manifest choices and forbids flagship development', async () => {
+  assert.deepEqual(groups(options).flatMap(group => group.packs.map(pack => pack.id)).sort(), options.map(pack => pack.id).sort())
+  assert.equal(invalid(['gis-pack-vector-data', 'gis-pack-future'], options), null)
+  assert.equal(invalid(['gis-pack-rogue'], options), 'INVALID_SETTINGS')
+  assert.equal(invalid([], options), 'INVALID_SETTINGS')
+  await assert.rejects(authorize('start', { packs: [flagship, developer] }, options, assert.fail), /DEVELOPER_GRANT_REQUIRED/)
+  assert.equal((await authorize('start', { id: 'a', packs: [flagship] }, options, assert.fail)).authorizeGeoaiDev, false)
 })
 
 test('verify and start ask separately and cancellation issues no grant', async () => {
   const instance = { id: 'a', packs: [developer] }
   let prompts = 0
   const confirm = async () => ++prompts === 1
-  assert.deepEqual(await authorize('verify', instance, confirm), { action: 'verify', id: 'a', authorizeGeoaiDev: true })
-  assert.equal(await authorize('start', instance, confirm), null)
+  assert.deepEqual(await authorize('verify', instance, options, confirm), { action: 'verify', id: 'a', authorizeGeoaiDev: true })
+  assert.equal(await authorize('start', instance, options, confirm), null)
   assert.equal(prompts, 2)
   assert.ok(!('authorizeGeoaiDev' in instance))
 })

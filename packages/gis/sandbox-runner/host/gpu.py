@@ -1,4 +1,4 @@
-"""Single-device supervisor for the reviewed, digest-pinned CUDA worker on Linux."""
+"""UUID-scoped supervisor for the reviewed, digest-pinned CUDA worker on Linux."""
 from contextlib import ExitStack
 import ctypes as c
 import fcntl
@@ -15,6 +15,7 @@ import time
 import uuid
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from thread_env import thread_env
 from files import Directory, Refusal, version
 
 GPU_IMAGE = "sha256:e8ab97403b837b832909c288346683ab458e6dbfbc443724ade346129f28f2b8"
@@ -23,6 +24,7 @@ YOLO_SHA = "8307a6ceb880e0a633f060e230cb3193228f253f28dff7c76ce00955ec0d5508"
 EVAL_IMAGE = "sha256:3ee10cccd4e38f97aa7d2e931e436d7df59a7cb5eafcc1b333cc6b616ac601c3"
 EVAL_SHA = "deb724494212cae1f37b3aae5ae9f1816ff0b107fa0a2817f8205c2e22e037c2"
 MIB = 1 << 20
+# Keep the existing operator allowlist root. Locks and markers live under each UUID.
 STATE = Path("/var/tmp/gis-oci-gpu-0")
 POLICY = "APPROVED_TRAINER_SOFT_BUDGET"
 
@@ -32,28 +34,54 @@ class Stop(Exception):
 
 
 class Memory(c.Structure):
-    _fields_ = [(k, c.c_ulonglong) for k in ("total", "free", "used")]
+    _fields_ = [("version", c.c_uint)] + [(k, c.c_ulonglong) for k in ("total", "reserved", "free", "used")]
 
 
 class Process(c.Structure):
     _fields_ = [("pid", c.c_uint), ("used", c.c_ulonglong), ("gpu", c.c_uint), ("compute", c.c_uint)]
 
 
+def device_uuid(selected=None):
+    if selected is None:
+        selected = os.environ.get("CUDA_VISIBLE_DEVICES")
+    if selected is None:
+        # An unconfigured standalone supervisor can only infer an unambiguous UUID.
+        rows = subprocess.check_output(
+            ["nvidia-smi", "--query-gpu=uuid", "--format=csv,noheader"], text=True, timeout=5).splitlines()
+        if len(rows) != 1:
+            raise Stop("CONFIG")
+        selected = rows[0].strip()
+    if not re.fullmatch(r"GPU-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", selected):
+        raise Stop("CONFIG")
+    return selected
+
+
 class Nvidia:
-    def __init__(self):
+    def __init__(self, selected=None):
+        self.uuid = device_uuid(selected)
         self.lib = c.CDLL("libnvidia-ml.so.1")
         self.device = c.c_void_p()
-        if self.lib.nvmlInit_v2() or self.lib.nvmlDeviceGetHandleByIndex_v2(0, c.byref(self.device)):
+        identity = c.create_string_buffer(96)
+        minor = c.c_uint()
+        if (self.lib.nvmlInit_v2() or
+                self.lib.nvmlDeviceGetHandleByUUID(self.uuid.encode(), c.byref(self.device)) or
+                self.lib.nvmlDeviceGetUUID(self.device, identity, len(identity)) or
+                identity.value != self.uuid.encode() or
+                self.lib.nvmlDeviceGetMinorNumber(self.device, c.byref(minor))):
             raise Stop("MONITOR_LOST")
+        self.minor = minor.value
 
     def sample(self):
-        mem = Memory()
+        mem = Memory(version=c.sizeof(Memory) | (2 << 24))
         count = c.c_uint(64)
         processes = (Process * count.value)()
-        if (self.lib.nvmlDeviceGetMemoryInfo(self.device, c.byref(mem)) or
+        if (self.lib.nvmlDeviceGetMemoryInfo_v2(self.device, c.byref(mem)) or
                 self.lib.nvmlDeviceGetComputeRunningProcesses_v3(self.device, c.byref(count), processes)):
             raise Stop("MONITOR_LOST")
-        return dict(total=mem.total, free=mem.free, used=mem.used,
+        if not mem.total or mem.used > mem.total or mem.free > mem.total:
+            raise Stop("MONITOR_LOST")
+        # Like nvidia-smi, NVML v2 reports used memory separately from driver-reserved memory.
+        return dict(uuid=self.uuid, total=mem.total, free=mem.free, used=mem.used,
                     pids=[p.pid for p in processes[:count.value]])
 
 
@@ -61,9 +89,10 @@ def docker(*args):
     return subprocess.check_output(["docker", *args], text=True, timeout=15).strip()
 
 
-def devices():
-    # Fedora runc without CDI. Only device 0 and the driver's user-mode libraries are exposed.
-    args = ["--device=/dev/" + name for name in ("nvidia0", "nvidiactl", "nvidia-uvm")]
+def devices(nvml):
+    # Bind only the driver node resolved from the verified UUID on hosts without CDI.
+    args = ["--device=/dev/" + name for name in (f"nvidia{nvml.minor}", "nvidiactl", "nvidia-uvm")]
+    args.append("--env=CUDA_VISIBLE_DEVICES=" + nvml.uuid)
     for name in ("libcuda.so.1", "libnvidia-ml.so.1", "libnvidia-ptxjitcompiler.so.1", "libnvidia-nvvm.so.4"):
         args.append(f"--mount=type=bind,src=/usr/lib64/{name},dst=/opt/driver/{name},readonly")
     return args
@@ -72,6 +101,7 @@ def devices():
 def limits(ram):
     return ["--pull=never", "--network=none", "--read-only", "--cap-drop=ALL", "--security-opt=no-new-privileges",
             f"--user={os.getuid()}:{os.getgid()}", "--tmpfs=/tmp:rw,nosuid,nodev,size=128m",
+            *(f"--env={key}={value}" for key, value in thread_env(ram).items()),
             "--cpus=1", "--pids-limit=64", f"--memory={ram}", f"--memory-swap={ram}"]
 
 
@@ -82,22 +112,32 @@ def checked_file(path, size):
     return path
 
 
-def settled(nvml, baseline):
-    deadline = time.monotonic() + 10
-    while True:
-        sample = nvml.sample()
-        if not sample["pids"] and sample["used"] <= baseline + 16 * MIB:
-            return sample
-        if time.monotonic() > deadline:
-            raise Stop("CONTEXT_REMAINS")
-        time.sleep(.05)
+def used_mib(sample):
+    return sample["used"] / MIB
 
 
-def reserve():
-    STATE.mkdir(mode=0o700, exist_ok=True)
-    if STATE.is_symlink() or STATE.stat().st_uid != os.getuid() or STATE.stat().st_mode & 0o077:
-        raise Stop("UNSAFE_LEASE")
-    fd = os.open(STATE, os.O_DIRECTORY | os.O_NOFOLLOW)
+def settled(nvml, baseline_mib):
+    sample = nvml.sample()
+    if sample["uuid"] != nvml.uuid:
+        raise Stop("MONITOR_LOST")
+    if sample["pids"] or sample["used"] > (baseline_mib + 16) * MIB:
+        failure = Stop("CONTEXT_REMAINS")
+        failure.evidence = dict(uuid=nvml.uuid, computePids=sample["pids"], usedVramMiB=sample["used"] / MIB,
+                                totalVramMiB=sample["total"] / MIB, baselineVramMiB=baseline_mib)
+        raise failure
+    return sample
+
+
+def reserve(selected=None):
+    device = STATE / device_uuid(selected)
+    for directory in (STATE, device):
+        directory.mkdir(mode=0o700, exist_ok=True)
+        if directory.is_symlink() or directory.stat().st_uid != os.getuid() or directory.stat().st_mode & 0o077:
+            raise Stop("UNSAFE_LEASE")
+    if (STATE / "quarantine").exists():
+        # A legacy marker has no trustworthy device identity.
+        raise Stop("QUARANTINED")
+    fd = os.open(device, os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
         fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:
@@ -106,14 +146,15 @@ def reserve():
     return fd
 
 
-def unlock():
-    fd = reserve()
+def unlock(selected=None):
+    identity = device_uuid(selected)
+    fd = reserve(identity)
     try:
-        marker = STATE / "quarantine"
+        marker = STATE / identity / "quarantine"
         info = json.loads(marker.read_text())
-        if docker("ps", "-aq", "--filter", "label=gis.reviewed.gpu=0"):
+        if info["uuid"] != identity or docker("ps", "-aq", "--filter", f"label=gis.reviewed.gpu={identity}"):
             raise Stop("CONTAINER_REMAINS")
-        settled(Nvidia(), info["baseline"])
+        settled(Nvidia(identity), info["baselineMiB"])
         marker.unlink()
     finally:
         os.close(fd)
@@ -283,10 +324,6 @@ def supervise(job, notify, control, monitor=Nvidia):
     if os.path.lexists(dest):
         raise Stop("OUTPUT_EXISTS")
     with ExitStack() as lease:
-        lease.callback(os.close, reserve())
-        marker = STATE / "quarantine"
-        if marker.exists():
-            raise Stop("QUARANTINED")
         parent = Directory(lease, root)
         inputs = lease.enter_context(tempfile.TemporaryDirectory(dir=root, prefix=".gpu-input-"))
         try:
@@ -301,22 +338,29 @@ def supervise(job, notify, control, monitor=Nvidia):
         else:
             extra = []
         name = "gis-approved-" + uuid.uuid4().hex
+        identity = device_uuid()
+        lease.callback(os.close, reserve(identity))
+        marker = STATE / identity / "quarantine"
+        if marker.exists():
+            raise Stop("QUARANTINED")
+        nvml = monitor(identity)
+        baseline = nvml.sample()
+        broker_baseline = os.environ.get("GIS_GPU_BASELINE_MIB")
+        baseline_mib = int(broker_baseline) if broker_baseline is not None else used_mib(baseline)
+        if baseline["uuid"] != identity or baseline_mib < 0 or baseline_mib * MIB > baseline["total"]:
+            raise Stop("MONITOR_LOST")
+        budget = min(baseline["free"], job["nvmlLimitBytes"])
+        if baseline["pids"] or budget <= 0:
+            raise Stop("GPU_BUSY")
         with marker.open("x") as f:
-            json.dump(dict(container=name, baseline=0), f)
+            json.dump(dict(container=name, uuid=identity, baselineMiB=baseline_mib), f)
             f.flush()
             os.fsync(f.fileno())
-        nvml = monitor()
-        baseline = nvml.sample()
-        marker.write_text(json.dumps(dict(container=name, baseline=baseline["used"])))
-        budget = min(7680 * MIB, baseline["free"] - 512 * MIB, job["nvmlLimitBytes"])
-        if baseline["pids"] or budget <= 0:
-            marker.unlink()
-            raise Stop("GPU_BUSY")
         fraction = min(job["allocatorFraction"], budget / baseline["total"])
         with tempfile.TemporaryDirectory(dir=root, prefix=".gpu-") as stage:
             output = Path(stage)
             (output / "metrics.jsonl").touch()
-            args = [*limits(job["cgroupRamBytes"]), *devices(), "--label=gis.reviewed.gpu=0",
+            args = [*limits(job["cgroupRamBytes"]), *devices(nvml), f"--label=gis.reviewed.gpu={identity}",
                     "--name=" + name, *mounts,
                     f"--volume={output}:/output:rw,Z", job["image"],
                     *command, job["trainerSha256"], str(fraction), *extra]
@@ -370,7 +414,7 @@ def supervise(job, notify, control, monitor=Nvidia):
                     if wait and wait.poll() is None:
                         subprocess.run(["docker", "kill", "--signal=KILL", name], timeout=5, stdout=subprocess.DEVNULL)
                     state = json.loads(docker("inspect", "--format", "{{json .State}}", name))
-                    if state["OOMKilled"]:
+                    if state["OOMKilled"] and failure not in ("MONITOR_LOST", "WATCHDOG_LOST"):
                         failure = "OOM"
                     if state["Running"] or state["Pid"]:
                         raise Stop("CLEANUP_FAILED")
@@ -379,9 +423,12 @@ def supervise(job, notify, control, monitor=Nvidia):
                     docker("rm", "-fv", name)
                     if wait:
                         wait.communicate(timeout=5)
+            # After confirmed container removal the durable broker lease alone retains the UUID.
+            if broker_baseline is not None:
+                marker.unlink()
             if failure == "MONITOR_LOST":
                 raise Stop(failure)
-            after = settled(nvml, baseline["used"])
+            after = settled(nvml, baseline_mib)
             record = dict(event="settled", cgroup=cgroup, peak=peak, polls=polls, pids=sorted(pids), after=after,
                           exitCode=state["ExitCode"], terminationMs=elapsed, failure=failure)
             if failure == "OOM" and (output / "oom.json").exists():
@@ -392,7 +439,7 @@ def supervise(job, notify, control, monitor=Nvidia):
                 if str(exc) != "CANCELLED":
                     raise
                 failure = failure or "CANCELLED"
-            if failure != "WATCHDOG_LOST":
+            if broker_baseline is None and failure != "WATCHDOG_LOST":
                 marker.unlink()
             if failure:
                 raise Stop(failure)
@@ -436,9 +483,11 @@ def evaluate(image, digest, model, test, loader="safetensors"):
 
 
 def main():
-    if sys.argv[1:] == ["--operator-unlock"]:
-        unlock()
+    if sys.argv[1:2] == ["--operator-unlock"]:
+        unlock(*sys.argv[2:])
         return
+    if not os.environ.get("CUDA_VISIBLE_DEVICES") or not os.environ.get("GIS_GPU_BASELINE_MIB"):
+        raise Stop("GPU_LEASE_REQUIRED")
     job = json.loads(sys.stdin.readline())
     def check():
         if not select.select([sys.stdin], [], [], 0)[0]:
@@ -462,5 +511,5 @@ if __name__ == "__main__":
     try:
         main()
     except (Stop, Refusal) as exc:
-        print(json.dumps({"error": str(exc)}), flush=True)
+        print(json.dumps({"error": str(exc), "evidence": getattr(exc, "evidence", None)}), flush=True)
         sys.exit(1)

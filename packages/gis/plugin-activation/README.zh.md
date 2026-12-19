@@ -42,6 +42,10 @@ kind: package-bundle
 
 对每个需要确认后才能访问现有无条件全局工具的 Agent 调用 `gateSessionTool(agent, name)`。句柄初始拒绝访问。`confirm(signal)` 允许后续步骤访问，`revoke()` 使尚未执行的调用失效，`restore()` 恢复继承访问。再次确认会使上一次注册失效。原生作用域将准入绑定到当前 Agent。
 
+`workflowAdmission(agent, pluginId, name, toolSet, signal)` 检查已映射的规范插件及当前会话已有的准入。存在组合包绑定时，还要求组合包已选中并启动，且加载器条目处于活动状态。返回的函数在派发前复核会话、路由修订和注册身份。返回 `undefined` 或复核失败时停止执行。该检查不会确认已撤销的授权。 激活服务只认可自身确认的工具包装。独立调用方的私有映射不能授予工作流访问权限。
+
+订阅 Node.js 诊断频道 `dsh.gis.coldstart` 可接收 `activation` 和 `first_call` 计时，分别对应确认授权和该次确认后的首次工具执行。
+
 <a id="profile-mutation-and-recovery"></a>
 ## 配置变更与恢复
 

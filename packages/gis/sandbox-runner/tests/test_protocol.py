@@ -15,7 +15,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'host'))
 from files import Refusal, Snapshot, regular
-from runner import command, peer_volume, worker_python
+from runner import command, peer_volume, pin_bytecode_cache, worker_python
 
 
 class Protocol(unittest.TestCase):
@@ -126,6 +126,95 @@ class Protocol(unittest.TestCase):
         with self.assertRaisesRegex(Refusal, 'INPUT_CHANGED'):
             snap.verify()
 
+    def test_active_wal_is_fresh_for_each_alias_and_transaction(self):
+        source = self.root / 'source.gpkg'
+        self.database().close()
+        main_file = source.read_bytes()
+        code = """
+import sqlite3, sys
+with sqlite3.connect(sys.argv[1]) as db:
+    db.execute('PRAGMA journal_mode=WAL')
+    db.execute('PRAGMA wal_autocheckpoint=0')
+    for line in sys.stdin:
+        db.execute('INSERT INTO items VALUES (?)', (int(line),))
+        db.commit()
+        print('committed', flush=True)
+"""
+        with subprocess.Popen([sys.executable, '-I', '-B', '-c', code, source],
+                              stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as writer:
+            try:
+                for revision in (1, 2):
+                    writer.stdin.write(f'{revision}\n')
+                    writer.stdin.flush()
+                    self.assertEqual(writer.stdout.readline(), 'committed\n')
+                    self.assertEqual(source.read_bytes()[:18], main_file[:18])
+                    self.assertTrue(source.with_suffix('.gpkg-wal').exists())
+                    self.assertTrue(source.with_suffix('.gpkg-shm').exists())
+                    if revision == 1:
+                        wal_main = source.read_bytes()
+                    else:
+                        self.assertEqual(source.read_bytes(), wal_main)
+                    target = self.target / str(revision)
+                    target.mkdir()
+                    specs = [dict(path=source.name, name=name, maxBytes=2**24) for name in ('a.gpkg', 'b.gpkg')]
+                    with ExitStack() as stack, patch('files.LARGE', 1):
+                        Snapshot(stack, self.root, target, specs, 2**24, 1, lambda: None)
+                    expected = [(value,) for value in range(1, revision + 1)]
+                    for spec in specs:
+                        staged = target / spec['name']
+                        self.assertEqual(staged.stat().st_nlink, 1)
+                        self.assertFalse(staged.samefile(source))
+                        with closing(sqlite3.connect(staged)) as result:
+                            self.assertEqual(result.execute('SELECT x FROM items ORDER BY x').fetchall(), expected)
+            finally:
+                writer.communicate(timeout=3)
+        self.assertEqual(writer.returncode, 0)
+        with closing(sqlite3.connect(self.target / '1/a.gpkg')) as result:
+            self.assertEqual(result.execute('SELECT x FROM items').fetchall(), [(1,)])
+
+    def test_prewarms_checked_hash_bytecode(self):
+        from importlib.util import MAGIC_NUMBER
+        from prewarm import prewarm
+
+        cache = self.root / 'cache'
+        module = self.root / 'example.py'
+        module.write_text('VALUE = 7\n')
+        stdlib = self.root / 'stdlib'
+        stdlib.mkdir()
+        with patch('prewarm.sysconfig.get_path', return_value=str(stdlib)):
+            prewarm(cache, [], [module])
+        files = list(cache.rglob('*.pyc'))
+        self.assertEqual(len(files), 1)
+        self.assertEqual(files[0].read_bytes()[:8], MAGIC_NUMBER + b'\x03\0\0\0')
+        self.assertEqual(files[0].parent, cache / 'app')
+        self.assertEqual(cache.stat().st_mode & 0o077, 0)
+
+    @unittest.skipUnless(sys.platform == 'linux', 'bubblewrap deployment')
+    def test_bwrap_bytecode_mount_preserves_one_shot_isolation(self):
+        workspace = self.target / 'workspace'
+        workspace.mkdir()
+        cache = self.target / 'bytecode'
+        cache.mkdir(mode=0o700)
+        config = dict(mode='L1_BWRAP', python='/usr/bin/python3', root=str(workspace), pycache=str(cache))
+        pinned = pin_bytecode_cache(config, self.stack)
+        renamed = cache.with_name('original-bytecode')
+        cache.rename(renamed)
+        cache.mkdir(mode=0o700)
+        self.assertTrue(os.path.samestat(os.fstat(pinned), renamed.stat()))
+        self.assertFalse(os.path.samestat(os.fstat(pinned), cache.stat()))
+        argv = command(config, workspace, 'job', False, [], 'digest', cache_fd=pinned)
+        self.assertEqual(argv[0], '/usr/bin/bwrap')
+        self.assertTrue({'--unshare-all', '--disable-userns', '--die-with-parent', '--cap-drop',
+                         '--new-session', '--clearenv', '--remount-ro', '--tmpfs'} <= set(argv))
+        self.assertEqual(argv[argv.index('/pycache') - 2:argv.index('/pycache')], ['--ro-bind-fd', str(pinned)])
+        self.assertEqual(argv[argv.index('/input') - 2], '--ro-bind')
+        self.assertEqual(argv[argv.index('/app') - 2], '--ro-bind')
+        self.assertEqual(argv[argv.index('--') + 1:],
+                         ['/usr/bin/python3', '-I', '-B', '-X', 'pycache_prefix=/pycache', '/app/consumer.py', 'digest'])
+        for invalid in (workspace, self.target):
+            with self.assertRaisesRegex(Refusal, 'CONFIG'):
+                pin_bytecode_cache(config | {'pycache': str(invalid)}, self.stack)
+
     def test_checkpointed_wal_database_creates_no_source_sidecars(self):
         db = self.database()
         db.execute('PRAGMA journal_mode=WAL')
@@ -185,6 +274,8 @@ class Protocol(unittest.TestCase):
         self.assertFalse((self.target / 'c').samefile(self.target / 'd'))
         for name in ('a', 'b', 'c', 'd'):
             self.assertFalse((self.target / name).samefile(self.root / name))
+            self.assertEqual((self.root / name).stat().st_nlink, 1)
+        self.assertEqual((self.target / 'c').stat().st_nlink, 1)
 
     def test_postgis_anonymous_volume_and_separate_peer_uid(self):
         cid, name = 'c' * 64, 'a' * 64
@@ -267,6 +358,7 @@ class Protocol(unittest.TestCase):
             self.assertTrue({'--network=none', '--read-only', '--cap-drop=ALL', '--security-opt=no-new-privileges',
                              '--pids-limit=128', '--memory=1073741824', '--memory-swap=1073741824',
                              '--pull=never', '--entrypoint=/usr/bin/python3'} <= set(args))
+            self.assertEqual(args[:2], [engine, 'create'])
             self.assertIn('gis-oci-cpu:v7', args)
             self.assertIn('gis-oci-saga:v7', command(spec | dict(image='gis-oci-saga'), self.target, 'job', False, [], 'digest'))
             binds = [arg for arg in args if arg.startswith(('--mount=', '--volume='))]

@@ -9,7 +9,9 @@ import {pathToFileURL} from 'node:url'
 import Loader from '@deepseek-ai/cordis-plugin-loader'
 import Catalog from '@deepseek-ai/dsh-gis-plugin-catalog'
 import Manifest from '@deepseek-ai/dsh-gis-bundle-manifest'
+import {compileProfiles} from '../../packages/gis/bundle-manifest/compile.mjs'
 import {launcher} from '../../packages/gis/launcher-core/lib/index.js'
+import catalogDirectory from '../../packages/gis/plugin-catalog/src/catalog.generated.ts'
 import {nativeHost} from '../gis-data-contracts/native-host.mjs'
 import {clean} from './verify.mjs'
 
@@ -65,6 +67,8 @@ async function switchPacks(root,directory) {
   const id = 'switch'
   const after = []
   const stages = []
+  const inherited = new Set(['gis-data-preview', ...compileProfiles()['gis-core'].patch
+    .flatMap(row=>row.insert ?? []).map(row=>row.id)])
   try {
     const ctx = await nativeHost({after:fn=>after.push(fn)},root)
     ctx.baseUrl = pathToFileURL(process.cwd()+'/').href
@@ -75,7 +79,7 @@ async function switchPacks(root,directory) {
     const one = await catalog.listCatalog({limit:100})
     const two = await catalog.listCatalog({limit:100,cursor:one.nextCursor})
     const all = [...one.items,...two.items]
-    assert.equal(all.length,109)
+    assert.equal(all.length,catalogDirectory.entries.length)
     const aggregate = await catalog.runtimeAggregate({},{})
     assert.equal(aggregate.sources.catalog.value.length,all.length)
     save(join(root,'catalog.json'),aggregate)
@@ -101,7 +105,7 @@ async function switchPacks(root,directory) {
       const denied = await preflight({...manifest,includes_plugins:[...selected.plugins,'gis-no-such-plugin']})
       assert.equal(denied.status,'blocked')
       const overlay = await app.dispatch({action:'verify',id})
-      for (const plugin of selected.plugins.filter(p=>!['gis-agent-context','gis-plugin-catalog','gis-data-preview'].includes(p))) {
+      for (const plugin of selected.plugins.filter(p=>!inherited.has(p))) {
         assert(overlay.patch.includes(plugin),plugin)
       }
       const ready = await app.dispatch({action:'start',id})
@@ -123,7 +127,7 @@ async function switchPacks(root,directory) {
     for (const fn of after.reverse()) await fn()
     await app.close()
   }
-  const facts = {catalog:109,vectorPlugins:stages[0].selected.plugins.length,mapPlugins:stages[1].selected.plugins.length}
+  const facts = {catalog:catalogDirectory.entries.length,vectorPlugins:stages[0].selected.plugins.length,mapPlugins:stages[1].selected.plugins.length}
   await conversation(root,async send=>save(join(root,'facts.json'),await repeatFacts(send,facts)))
 }
 

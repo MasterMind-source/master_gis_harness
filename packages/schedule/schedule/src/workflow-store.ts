@@ -1,0 +1,573 @@
+/** Host-owned SQLite workflow state. Every existing-run write compares both counters under the writer lock. */
+import { randomUUID } from 'node:crypto'
+import { isAbsolute } from 'node:path'
+import { isDeepStrictEqual } from 'node:util'
+import type { SandboxPublication } from '@deepseek-ai/dsh-gis-sandbox-runner'
+import type { SessionId } from '@deepseek-ai/dsh-session'
+import type { DatabaseSync } from 'node:sqlite'
+import { z } from 'zod'
+import { brandString, type Branded } from '@deepseek-ai/dsh-brand'
+import {
+  compileGisWorkflowV2, computeApprovalDigests, computeDirtyNodes, gisWorkflowV2Schema, WorkflowValidationError,
+  type WorkflowHardFault, type CompiledGisWorkflowV2, type GisWorkflowV2, type WorkflowApprovalDigests,
+} from '@deepseek-ai/dsh-gis-agent-planning'
+import { decodeRow, openWorkflowDb, rows } from './workflow-db.ts'
+import { importFrozenWorkflowV1ToV2, safeRevision, type FrozenImportOptions } from './workflow-plan.ts'
+import { commitFile, fileDigest } from './workflow-publication.ts'
+
+import type { WorkflowFence } from './workflow-remote-types.ts'
+
+export type { WorkflowFence } from './workflow-remote-types.ts'
+
+/** Identifier of a single persisted workflow execution. */
+export type WorkflowRunId = Branded<'GisWorkflowRunId'>
+
+/** Lifetime limit for accepted AI revisions across owners and restarts. */
+export const MAX_AI_PROPOSALS = 5
+
+type Run = ReturnType<typeof rows.run.parse>
+type Failure = 'RUN_NOT_FOUND' | 'STALE_REVISION_OR_LEASE' | 'APPROVAL_DIGEST_MISMATCH' | 'APPROVAL_REQUIRED'
+  | 'INVALID_STATE' | 'INVALID_BINDINGS' | 'BUDGET_EXCEEDED' | 'UNSUPPORTED_FAN_OUT' | 'PUBLICATION_PENDING'
+  | WorkflowHardFault | 'MONITOR_BUDGET_EXHAUSTED' | 'MONITOR_NO_CHANGES'
+  | 'PUBLICATION_CONFLICT' | 'UNVERIFIED_RESULT' | 'NODE_NOT_READY'
+
+/** A refused workflow action. Reload the snapshot before deciding whether to continue. */
+export class WorkflowRunError extends Error {
+  /** @param code - Stable refusal reason. */
+  constructor(readonly code: Failure) {
+    super(code)
+    this.name = 'WorkflowRunError'
+  }
+}
+
+/** Digest review submitted by a trusted approval authority. */
+export type WorkflowApproval = WorkflowApprovalDigests & {
+  expectedRevision: number
+  expectedLeaseGeneration?: number
+  approvedBy: string
+}
+
+function matches(a: WorkflowApprovalDigests, b: WorkflowApprovalDigests) {
+  return a.graphDigest === b.graphDigest && a.paramsDigest === b.paramsDigest
+    && a.assetSnapshotDigest === b.assetSnapshotDigest && a.budgetDigest === b.budgetDigest
+}
+
+function digests(d: WorkflowApprovalDigests) {
+  return [d.graphDigest, d.paramsDigest, d.assetSnapshotDigest, d.budgetDigest]
+}
+
+/** A single consistent read of the current revision, including per-sample facts. */
+export interface WorkflowSnapshot {
+  run: Omit<Run, 'runId' | 'workflow'> & { runId: WorkflowRunId; workflow: GisWorkflowV2 }
+  nodes: (z.output<typeof rows.node> & { toolName: string | null; dirty: boolean })[]
+  samples: z.output<typeof rows.sample>[]
+  artifacts: z.output<typeof rows.artifact>[]
+  revisionAudit: z.output<typeof rows.revision>[]
+  verifiedFacts: z.output<typeof rows.node>['verifiedFacts']
+  activeLease: { ownerId: string; revision: number; leaseGeneration: number } | null
+  fence: WorkflowFence
+}
+
+const runListRow = rows.run.pick({
+  runId: true, workflowId: true, revision: true, leaseGeneration: true, state: true,
+  graphDigest: true, paramsDigest: true, assetSnapshotDigest: true, budgetDigest: true,
+  approvedBy: true, approvedAt: true, error: true,
+}).extend({ name: z.string() })
+
+/** Private local file shared by cooperating Hosts. Close after all outstanding dispatches settle. */
+export class GisWorkflowStore {
+  protected readonly db: DatabaseSync
+
+  /** @param path - Private database file in an existing Host-owned directory. */
+  constructor(path: string) {
+    this.db = openWorkflowDb(path)
+  }
+
+  /** Release the connection without relinquishing durable checkpoints. */
+  close(): void { this.db.close() }
+
+  private transaction<T>(begin: 'BEGIN' | 'BEGIN IMMEDIATE', operation: () => T): T {
+    this.db.exec(begin)
+    try {
+      const value = operation()
+      this.db.exec('COMMIT')
+      return value
+    } catch (error) {
+      if (this.db.isTransaction) this.db.exec('ROLLBACK')
+      throw error
+    }
+  }
+
+  private readRun(runId: WorkflowRunId) {
+    const row = this.db.prepare('SELECT * FROM workflow_runs WHERE run_id=?').get(runId)
+    if (!row) throw new WorkflowRunError('RUN_NOT_FOUND')
+    return rows.run.parse(decodeRow(row))
+  }
+
+  protected write<T>(runId: WorkflowRunId, fence: WorkflowFence, change: (run: Run) => T): T {
+    return this.transaction('BEGIN IMMEDIATE', () => {
+      const run = this.readRun(runId)
+      if (run.revision !== fence.expectedRevision || run.leaseGeneration !== fence.expectedLeaseGeneration) {
+        throw new WorkflowRunError('STALE_REVISION_OR_LEASE')
+      }
+      const value = change(run)
+      this.db.prepare('UPDATE workflow_runs SET updated_at=? WHERE run_id=?').run(Date.now(), runId)
+      return value
+    })
+  }
+
+  protected approved<T>(runId: WorkflowRunId, fence: WorkflowFence, change: (run: Run, compiled: CompiledGisWorkflowV2) => T): T {
+    const result = this.write(runId, fence, (run) => {
+      if (run.state === 'cancelled') throw new WorkflowRunError('INVALID_STATE')
+      if (run.error?.kind === 'hard_fault') throw new WorkflowRunError('INVALID_STATE')
+      if (!run.approvalId) return { refusal: 'APPROVAL_REQUIRED' as const }
+      let compiled: CompiledGisWorkflowV2
+      try {
+        compiled = compileGisWorkflowV2(run.workflow)
+      } catch (error) {
+        if (!(error instanceof WorkflowValidationError)) throw error
+        const refusal = error.code === 'UNDECLARED_WORKFLOW_CONTRACT' ? error.code : 'APPROVAL_DIGEST_MISMATCH'
+        this.recordFailure(runId, refusal, true)
+        return { refusal } as const
+      }
+      if (!matches(run, compiled.approvalDigests) ||
+        compiled.workflow.revision !== run.revision || compiled.workflow.workflowId !== run.workflowId) {
+        this.recordFailure(runId, 'APPROVAL_DIGEST_MISMATCH', true)
+        return { refusal: 'APPROVAL_DIGEST_MISMATCH' as const }
+      }
+      if (!run.ownerId) throw new WorkflowRunError('INVALID_STATE')
+      return { value: change(run, compiled) }
+    })
+    if (result.refusal) throw new WorkflowRunError(result.refusal)
+    return result.value
+  }
+
+  /**
+   * Read the run summaries for one Session in descending update order.
+   * @param sessionId - Session whose run inventory is requested.
+   * @returns Most recently changed runs with their persisted approval counters.
+   */
+  listRuns(sessionId: SessionId): z.output<typeof runListRow>[] {
+    return this.db.prepare(`SELECT run_id, workflow_id, json_extract(workflow_json, '$.name') AS name,
+      revision, lease_generation, state, graph_digest, params_digest, asset_snapshot_digest,
+      budget_digest, approved_by, approved_at, error_json
+      FROM workflow_runs WHERE session_id=? ORDER BY updated_at DESC, run_id`)
+      .all(sessionId).map(row => runListRow.parse(decodeRow(row)))
+  }
+
+  /**
+   * Capture a consistent view of a run and its execution history.
+   * @param runId - Run to inspect.
+   * @returns Current workflow, approval, lease, checkpoints, facts and artifact states.
+   */
+  getRunSnapshot(runId: WorkflowRunId): WorkflowSnapshot {
+    return this.transaction('BEGIN', () => {
+      const row = this.readRun(runId)
+      const run = { ...row, runId, workflow: gisWorkflowV2Schema.parse(row.workflow) }
+      const byId = new Map(run.workflow.nodes.map(node => [node.nodeId, node]))
+      const nodes = this.db.prepare('SELECT * FROM workflow_nodes WHERE run_id=? ORDER BY rowid')
+        .all(runId).map((item) => {
+          const node = rows.node.parse(decodeRow(item))
+          const authored = byId.get(node.nodeId)
+          return { ...node, toolName: authored?.kind === 'tool' ? authored.toolName : null,
+            dirty: node.state !== 'completed' && node.state !== 'skipped' }
+        })
+      const samples = this.db.prepare('SELECT * FROM workflow_samples WHERE run_id=? ORDER BY sample_index,rowid')
+        .all(runId).map(item => rows.sample.parse(decodeRow(item)))
+      const artifacts = this.db.prepare('SELECT * FROM workflow_artifacts WHERE run_id=? ORDER BY rowid')
+        .all(runId).map(item => rows.artifact.parse(decodeRow(item)))
+      const revisionAudit = this.db.prepare('SELECT audit_json FROM workflow_revisions WHERE run_id=? ORDER BY revision')
+        .all(runId).map(item => rows.revision.parse(decodeRow(item).audit))
+      const { revision, leaseGeneration, ownerId } = run
+      return {
+        run, nodes, samples, artifacts, revisionAudit, verifiedFacts: [...nodes, ...samples].flatMap(item => item.verifiedFacts),
+        activeLease: ownerId ? { ownerId, revision, leaseGeneration } : null,
+        fence: { expectedRevision: revision, expectedLeaseGeneration: leaseGeneration },
+      }
+    })
+  }
+
+  private insertNode(runId: WorkflowRunId, revision: number, nodeId: string, fingerprint: string, state: string) {
+    this.db.prepare(`INSERT INTO workflow_nodes(run_id,node_id,revision,node_fingerprint,state)
+      VALUES(?,?,?,?,?)`).run(runId, nodeId, revision, fingerprint, state)
+  }
+
+  /**
+   * Persist a compiled workflow and its pending nodes in one transaction.
+   * @param input - Decoded gis-workflow.v2.json.
+   * @param sessionId - Owning Session when created for a tool or Remote caller.
+   * @returns Fresh run ID at the approval gate, with generation zero.
+   */
+  createRun(input: unknown, sessionId?: SessionId): WorkflowRunId {
+    const { workflow, approvalDigests, nodePlans } = compileGisWorkflowV2(input)
+    const runId = brandString<WorkflowRunId>(randomUUID())
+    const now = Date.now()
+    this.transaction('BEGIN IMMEDIATE', () => {
+      this.db.prepare(`INSERT INTO workflow_runs(run_id,workflow_id,revision,state,graph_digest,params_digest,
+        asset_snapshot_digest,budget_digest,workflow_json,created_at,updated_at,session_id)
+        VALUES(?,?,?,'awaiting_approval',?,?,?,?,?,?,?,?)`)
+        .run(runId, workflow.workflowId, workflow.revision, ...digests(approvalDigests),
+          JSON.stringify(workflow), now, now, sessionId ?? null)
+      for (const plan of nodePlans) this.insertNode(runId, workflow.revision, plan.node.nodeId, plan.nodeFingerprint, 'pending')
+    })
+    return runId
+  }
+
+  /**
+   * Create an unapproved run from a reviewed frozen workflow.
+   * @param input - Reviewed frozen workflow.
+   * @param options - Missing v2 declarations.
+   * @param sessionId - Owning Session for remote or tool access.
+   * @returns New unapproved run ID.
+   */
+  importV1Run(input: unknown, options: FrozenImportOptions, sessionId?: SessionId): WorkflowRunId {
+    return this.createRun(importFrozenWorkflowV1ToV2(input, options).workflow, sessionId)
+  }
+
+  /**
+   * Record approval only for the matching revision and digests.
+   * @param runId - Run awaiting review.
+   * @param approval - Four reviewed identities and actor. Omitted generation is sampled before locking.
+   * @returns Durable approval ID for the exact revision.
+   */
+  approveRun(runId: WorkflowRunId, approval: WorkflowApproval): string {
+    const expectedLeaseGeneration = approval.expectedLeaseGeneration ?? this.readRun(runId).leaseGeneration
+    return this.write(runId, { ...approval, expectedLeaseGeneration }, (run) => {
+      const workflow = gisWorkflowV2Schema.parse(run.workflow)
+      const current = computeApprovalDigests(workflow)
+      if (!matches(approval, current) || !matches(run, current) || workflow.revision !== run.revision ||
+        workflow.workflowId !== run.workflowId) throw new WorkflowRunError('APPROVAL_DIGEST_MISMATCH')
+      if (run.state !== 'awaiting_approval' || !approval.approvedBy.trim()) throw new WorkflowRunError('INVALID_STATE')
+      const id = randomUUID()
+      this.db.prepare("UPDATE workflow_runs SET approval_id=?,approved_by=?,approved_at=?,state='ready',error_json=NULL WHERE run_id=?")
+        .run(id, approval.approvedBy, Date.now(), runId)
+      return id
+    })
+  }
+
+  private settleInterrupted(runId: WorkflowRunId, compiled: CompiledGisWorkflowV2) {
+    const interrupted = this.db.prepare("SELECT node_id FROM workflow_nodes WHERE run_id=? AND state='running'").all(runId)
+    if (!interrupted.length) return
+    for (const row of interrupted) {
+      const plan = compiled.nodePlans.find(p => p.node.nodeId === row.node_id)
+      if (!plan || (plan.node.kind === 'tool' && !plan.workflowContract?.idempotent)) {
+        // Published bytes cannot replace the missing tool receipt.
+        this.recordFailure(runId, 'UNVERIFIED_RESULT', false)
+        return
+      }
+    }
+    this.db.prepare("UPDATE workflow_nodes SET state='pending' WHERE run_id=? AND state='running'").run(runId)
+    this.db.prepare("UPDATE workflow_samples SET state='pending' WHERE run_id=? AND state='running'").run(runId)
+  }
+
+  /** Explicit takeover fences late commits. Interrupted non-idempotent work stops with UNVERIFIED_RESULT.
+   * @param runId - Durable run.
+   * @param ownerId - New Host identity.
+   * @param fence - Last observed counters.
+   * @param options - Require idle state for ordinary Host dispatch. Explicit recovery retains takeover.
+   * @returns Updated counters for subsequent writes.
+   */
+  acquireLease(runId: WorkflowRunId, ownerId: string, fence: WorkflowFence, options?: { requireIdle: boolean }): WorkflowFence {
+    const next = this.write(runId, fence, (run) => {
+      if (!ownerId.trim() || run.state === 'cancelled' || run.error?.kind === 'hard_fault') throw new WorkflowRunError('INVALID_STATE')
+      const active = this.db.prepare("SELECT node_id FROM workflow_nodes WHERE run_id=? AND state='running'").get(runId)
+      if (options?.requireIdle && (active || (run.state !== 'ready' && run.state !== 'paused'))) {
+        throw new WorkflowRunError('INVALID_STATE')
+      }
+      if (active && !run.publicationIntent) {
+        this.settleInterrupted(runId, compileGisWorkflowV2(run.workflow))
+      }
+      this.db.prepare(`UPDATE workflow_runs SET owner_id=?,lease_generation=lease_generation+1,
+        state=CASE WHEN state='running' THEN 'paused' ELSE state END WHERE run_id=?`).run(ownerId, runId)
+      return { expectedRevision: run.revision, expectedLeaseGeneration: run.leaseGeneration + 1 }
+    })
+    if (this.readRun(runId).publicationIntent) this.reconcilePublicationIntents(runId, next)
+    return next
+  }
+
+  /**
+   * Suspend further dispatch while allowing the current node to finish.
+   * @param runId - Running workflow. The current dispatch may still commit.
+   * @param fence - Current counters.
+   */
+  pauseRun(runId: WorkflowRunId, fence: WorkflowFence): void {
+    this.write(runId, fence, (run) => {
+      if (run.state !== 'running') throw new WorkflowRunError('INVALID_STATE')
+      this.db.prepare("UPDATE workflow_runs SET state='paused' WHERE run_id=?").run(runId)
+    })
+  }
+
+  /**
+   * Cancel unfinished work unless publication is pending.
+   * @param runId - Workflow to stop. Already dispatched tools may have side effects.
+   * @param fence - Current counters.
+   */
+  cancelRun(runId: WorkflowRunId, fence: WorkflowFence): void {
+    this.write(runId, fence, (run) => {
+      if (run.publicationIntent) throw new WorkflowRunError('PUBLICATION_PENDING')
+      if (run.state === 'completed' || run.state === 'cancelled') throw new WorkflowRunError('INVALID_STATE')
+      this.db.prepare("UPDATE workflow_runs SET state='cancelled',owner_id=NULL WHERE run_id=?").run(runId)
+      this.db.prepare(`UPDATE workflow_nodes SET state='cancelled',finished_at=? WHERE run_id=?
+        AND state IN ('running','pending','dirty')`).run(Date.now(), runId)
+      this.db.prepare(`UPDATE workflow_samples SET state='cancelled',finished_at=? WHERE run_id=?
+        AND state IN ('running','pending')`).run(Date.now(), runId)
+    })
+  }
+
+  /**
+   * Recompute affected nodes and retain approval only for authorized changes.
+   * Monitor revisions check stored approval before validating the proposal. A mismatch commits a hard fault.
+   * A manual revision can replace a legacy plan that no longer compiles but must obtain fresh approval.
+   * @param runId - Workflow to revise.
+   * @param nextWorkflowV2 - Replacement intent. The store assigns the successor revision.
+   * @param options - Both counters and explicit opt-in to bounded approval reuse.
+   * @returns Counters for the new revision.
+   */
+  updateWorkflowRevision(runId: WorkflowRunId, nextWorkflowV2: unknown,
+    options: WorkflowFence & {
+      preserveApprovalIfSafe?: boolean
+      requireInactive?: boolean
+      monitor?: { rationale: string; maxProposals: number }
+    }): WorkflowFence {
+    const result = this.write(runId, options, (run) => {
+      if (run.publicationIntent) throw new WorkflowRunError('PUBLICATION_PENDING')
+      if (run.state === 'cancelled' || (options.monitor && run.error?.kind === 'hard_fault')) {
+        throw new WorkflowRunError('INVALID_STATE')
+      }
+      if (options.requireInactive && (run.state === 'running' || run.error?.kind === 'hard_fault' ||
+        this.db.prepare("SELECT 1 FROM workflow_nodes WHERE run_id=? AND state='running'").get(runId))) {
+        throw new WorkflowRunError('INVALID_STATE')
+      }
+      if (options.monitor && this.db.prepare("SELECT 1 FROM workflow_nodes WHERE run_id=? AND state='running'").get(runId)) {
+        throw new WorkflowRunError('INVALID_STATE')
+      }
+      const previous = gisWorkflowV2Schema.parse(run.workflow)
+      let prior: CompiledGisWorkflowV2 | undefined
+      if (options.monitor || options.preserveApprovalIfSafe) {
+        try {
+          prior = compileGisWorkflowV2(previous)
+        } catch (error) {
+          if (!(error instanceof WorkflowValidationError)) throw error
+          if (options.monitor) {
+            if (error.code !== 'UNDECLARED_WORKFLOW_CONTRACT' && !run.approvalId) throw error
+            const fault = error.code === 'UNDECLARED_WORKFLOW_CONTRACT' ? error.code : 'APPROVAL_DIGEST_MISMATCH'
+            this.recordFailure(runId, fault, true)
+            return { fault } as const
+          }
+        }
+      }
+      if (options.monitor && prior && run.approvalId && (!matches(run, prior.approvalDigests) ||
+        previous.revision !== run.revision || previous.workflowId !== run.workflowId)) {
+        this.recordFailure(runId, 'APPROVAL_DIGEST_MISMATCH', true)
+        return { fault: 'APPROVAL_DIGEST_MISMATCH' as const }
+      }
+      if (options.monitor) {
+        const count = this.db.prepare('SELECT COUNT(*) AS used FROM workflow_revisions WHERE run_id=?').get(runId)
+        const cap = Math.min(MAX_AI_PROPOSALS, options.monitor.maxProposals)
+        if (!Number.isInteger(cap) || Number(count?.used) >= cap) {
+          throw new WorkflowRunError('MONITOR_BUDGET_EXHAUSTED')
+        }
+      }
+      const draft = gisWorkflowV2Schema.safeParse(nextWorkflowV2)
+      if (!draft.success) {
+        const path = ['workflow', ...(draft.error.issues[0]?.path ?? [])].join('.')
+        throw new WorkflowValidationError({ code: 'INVALID_WORKFLOW', path })
+      }
+      const revision = run.revision + 1
+      const next = compileGisWorkflowV2({ ...draft.data, revision })
+      const hasBudget = run.executionMs < previous.budget.maxWallClockSec * 1_000
+      const keep = !!(prior && options.preserveApprovalIfSafe && run.error?.kind !== 'hard_fault' && run.approvalId && matches(run, prior.approvalDigests)
+        && (!options.monitor || hasBudget) && safeRevision(prior, next))
+      const gateReason = keep ? null : hasBudget ? 'REVIEW_REQUIRED' : 'BUDGET_EXCEEDED'
+      if (options.monitor && prior) {
+        if (matches(prior.approvalDigests, next.approvalDigests)) throw new WorkflowRunError('MONITOR_NO_CHANGES')
+        const priorParams = new Map(prior.workflow.nodes.map(node => [node.nodeId, node.params]))
+        const nextParams = new Map(next.workflow.nodes.map(node => [node.nodeId, node.params]))
+        const changedParams = [...new Set([...priorParams.keys(), ...nextParams.keys()])].flatMap((nodeId) => {
+          const before = priorParams.get(nodeId) ?? {}
+          const after = nextParams.get(nodeId) ?? {}
+          const keys = [...new Set([...Object.keys(before), ...Object.keys(after)])]
+            .filter(key => !isDeepStrictEqual(before[key], after[key]))
+          const project = (params: typeof before) => Object.fromEntries(keys.filter(key => Object.hasOwn(params, key))
+            .map(key => [key, params[key]]))
+          return keys.length ? [{ nodeId, before: project(before), after: project(after) }] : []
+        })
+        const audit = { proposedBy: 'monitor', revision, leaseGeneration: run.leaseGeneration, changedAt: Date.now(),
+          rationale: options.monitor.rationale, changedParams, before: prior.approvalDigests, after: next.approvalDigests,
+          approvalPreserved: keep, gateReason }
+        this.db.prepare('INSERT INTO workflow_revisions(run_id,revision,audit_json) VALUES(?,?,?)')
+          .run(runId, revision, JSON.stringify(audit))
+      }
+      const completed = this.db.prepare(`SELECT node_id,node_fingerprint FROM workflow_nodes
+        WHERE run_id=? AND state='completed' AND verified=1`).all(runId)
+      const fingerprints = Object.fromEntries(completed.map(row => [String(row.node_id), String(row.node_fingerprint)]))
+      const changes = computeDirtyNodes(prior ?? previous, next, fingerprints)
+      this.db.prepare(`UPDATE workflow_runs SET revision=?,workflow_json=?,graph_digest=?,params_digest=?,asset_snapshot_digest=?,
+        budget_digest=?,approval_id=?,approved_by=?,approved_at=?,state=?,error_json=? WHERE run_id=?`)
+        .run(revision, JSON.stringify(next.workflow), ...digests(next.approvalDigests), keep ? run.approvalId : null,
+          keep ? run.approvedBy : null, keep ? run.approvedAt : null, keep ? 'ready' : 'awaiting_approval',
+          options.monitor && !keep ? JSON.stringify({ code: gateReason, kind: 'approval_gate' }) : null, runId)
+      for (const change of changes) {
+        if (change.status === 'clean') {
+          this.db.prepare('UPDATE workflow_nodes SET revision=? WHERE run_id=? AND node_id=?').run(revision, runId, change.nodeId)
+        }
+      }
+      this.db.prepare('DELETE FROM workflow_nodes WHERE run_id=? AND revision<>?').run(runId, revision)
+      for (const change of changes) {
+        if (change.status === 'dirty') this.insertNode(runId, revision, change.nodeId, change.nodeFingerprint, 'dirty')
+      }
+      return { fence: { expectedRevision: revision, expectedLeaseGeneration: run.leaseGeneration } }
+    })
+    if (result.fault) throw new WorkflowRunError(result.fault)
+    return result.fence
+  }
+
+  /**
+   * Stop the observed revision and require operator review.
+   * @param runId - Fenced run to stop.
+   * @param fence - Counters attached to the trusted fault.
+   * @param code - Non-retryable fault reported by the execution owner.
+   * @returns Whether this fault is recorded for the observed run.
+   */
+  haltForHardFault(runId: WorkflowRunId, fence: WorkflowFence, code: WorkflowHardFault): boolean {
+    return this.write(runId, fence, (run) => {
+      if (run.state === 'cancelled') return false
+      if (run.error?.kind === 'hard_fault') return run.error.code === code
+      this.recordFailure(runId, code, true)
+      return true
+    })
+  }
+
+  protected recordFailure(runId: WorkflowRunId, code: string, hard: boolean, diagnostic = code): void {
+    const active = this.db.prepare("SELECT node_id FROM workflow_nodes WHERE run_id=? AND state='running'").get(runId)
+    const error = JSON.stringify({ code, ...(hard ? { kind: 'hard_fault' } : {}),
+      ...(typeof active?.node_id === 'string' ? { nodeId: active.node_id } : {}) })
+    const now = Date.now()
+    const clearApproval = hard ? ',approval_id=NULL,approved_by=NULL,approved_at=NULL' : ''
+    this.db.prepare(`UPDATE workflow_runs SET state='failed',error_json=?${clearApproval} WHERE run_id=?`).run(error, runId)
+    this.db.prepare(`UPDATE workflow_nodes SET state='failed',error_json=?,diagnostic=?,finished_at=?
+        WHERE run_id=? AND state='running'`).run(error, diagnostic, now, runId)
+    this.db.prepare(`UPDATE workflow_samples SET state='failed',error_json=?,finished_at=?
+        WHERE run_id=? AND state='running'`).run(error, now, runId)
+  }
+
+  /** Commit intent before any target write. Only the trusted Host may supply these paths.
+   * @param runId - Approved workflow.
+   * @param request - Authorized paths, producing node and current counters.
+   * @returns Durable artifact identity.
+   */
+  recordPublicationIntent(runId: WorkflowRunId, request: WorkflowFence & {
+    nodeId: string
+    stagedPath: string
+    targetPath: string
+    sampleId?: string
+    mimeType?: string
+    sha256?: string
+    artifactPath?: string
+    sandboxSiblings?: readonly SandboxPublication[]
+  }): string {
+    const { nodeId, stagedPath, targetPath, sampleId } = request
+    return this.approved(runId, request, (run) => {
+      if (run.publicationIntent) throw new WorkflowRunError('PUBLICATION_PENDING')
+      const sha256 = fileDigest(stagedPath)
+      if (!sha256 || (request.sha256 !== undefined && request.sha256 !== sha256) || !isAbsolute(targetPath) || stagedPath === targetPath) {
+        throw new WorkflowRunError('PUBLICATION_CONFLICT')
+      }
+      const node = this.db.prepare('SELECT state FROM workflow_nodes WHERE run_id=? AND node_id=?').get(runId, nodeId)
+      if (!node || (request.sandboxSiblings && (node.state !== 'running' || !['running', 'paused'].includes(run.state)))) {
+        throw new WorkflowRunError('NODE_NOT_READY')
+      }
+      if (sampleId !== undefined && !this.db.prepare(`SELECT 1 FROM workflow_samples
+        WHERE run_id=? AND node_id=? AND sample_id=?`).get(runId, nodeId, sampleId)) throw new WorkflowRunError('INVALID_STATE')
+      const artifactId = randomUUID()
+      const { revision, leaseGeneration } = run
+      const sandboxSiblings = request.sandboxSiblings?.map((file) => {
+        if (!isAbsolute(file.targetPath) || file.stagedPath === file.targetPath || fileDigest(file.stagedPath) !== file.sha256) {
+          throw new WorkflowRunError('PUBLICATION_CONFLICT')
+        }
+        return { ...file, artifactId: randomUUID() }
+      })
+      const first = { artifactId, artifactPath: request.artifactPath ?? targetPath, stagedPath, targetPath, sha256 }
+      const intent = JSON.stringify({ ...first, nodeId, revision, leaseGeneration, sandboxSiblings })
+      const now = Date.now()
+      const insert = this.db.prepare(`INSERT INTO workflow_artifacts(artifact_id,run_id,node_id,sample_id,artifact_path,sha256,mime_type,
+        metadata_json,publication_state,staged_path,target_path,revision,lease_generation,created_at,updated_at)
+        VALUES(?,?,?,?,?,?,?,'{}','intent_recorded',?,?,?,?,?,?)`)
+      for (const file of [first, ...(sandboxSiblings ?? [])]) {
+        insert.run(file.artifactId, runId, nodeId, sampleId ?? null, file.artifactPath, file.sha256, request.mimeType ?? null,
+          file.stagedPath, file.targetPath, revision, leaseGeneration, now, now)
+      }
+      this.db.prepare('UPDATE workflow_runs SET publication_intent_json=? WHERE run_id=?').run(intent, runId)
+      this.db.prepare('UPDATE workflow_nodes SET publication_intent_json=? WHERE run_id=? AND node_id=?').run(intent, runId, nodeId)
+      return artifactId
+    })
+  }
+
+  /**
+   * Resolve a pending publication against its recorded paths and digest.
+   * @param runId - Approved workflow with at most one outstanding publication.
+   * @param fence - Recovery owner's counters. Omission captures the current counters before locking.
+   * @returns Durable outcome or null if already settled. I/O errors leave the intent for reconciliation.
+   */
+  reconcilePublicationIntents(runId: WorkflowRunId, fence?: WorkflowFence): 'published' | 'rolled_back' | null {
+    if (!fence) {
+      const observed = this.readRun(runId)
+      fence = { expectedRevision: observed.revision, expectedLeaseGeneration: observed.leaseGeneration }
+    }
+    return this.settlePublication(runId, fence)
+  }
+
+  /** Confirm a sandbox rename while the producing dispatch still owns the run.
+   * @param runId - Leased run.
+   * @param fence - Counters captured before tool execution.
+   * @param artifactId - First file in the durable intent.
+   */
+  protected confirmPublication(runId: WorkflowRunId, fence: WorkflowFence, artifactId: string): void {
+    if (this.settlePublication(runId, fence, artifactId) !== 'published') throw new WorkflowRunError('PUBLICATION_CONFLICT')
+  }
+
+  private settlePublication(runId: WorkflowRunId, fence: WorkflowFence, expectedId?: string) {
+    return this.approved(runId, fence, (run, compiled) => {
+      const intent = run.publicationIntent
+      if (expectedId !== undefined && intent?.artifactId !== expectedId) {
+        const row = this.db.prepare('SELECT publication_state FROM workflow_artifacts WHERE run_id=? AND artifact_id=?')
+          .get(runId, expectedId)
+        if (row?.publication_state === 'published') return 'published'
+        throw new WorkflowRunError('PUBLICATION_CONFLICT')
+      }
+      if (!intent) return null
+      const { nodeId, revision, leaseGeneration, sandboxSiblings } = intent
+      const files = [intent, ...(sandboxSiblings ?? [])]
+      const pending = this.db.prepare(`SELECT 1 FROM workflow_artifacts WHERE run_id=? AND artifact_id=? AND node_id=?
+        AND staged_path=? AND target_path=? AND sha256=? AND revision=? AND lease_generation=?
+        AND publication_state='intent_recorded'`)
+      if (run.revision !== revision || run.leaseGeneration < leaseGeneration ||
+        (expectedId !== undefined && run.leaseGeneration !== leaseGeneration) ||
+        files.some(file => !pending.get(runId, file.artifactId, nodeId, file.stagedPath, file.targetPath, file.sha256,
+          revision, leaseGeneration))) {
+        throw new WorkflowRunError('PUBLICATION_CONFLICT')
+      }
+      // The sandbox alone owns its exclusive rename and cleanup. Recovery never copies a partial directory.
+      const state = sandboxSiblings === undefined ? commitFile(intent)
+        : files.every(file => fileDigest(file.targetPath) === file.sha256) ? 'published' : 'rolled_back'
+      const update = this.db.prepare('UPDATE workflow_artifacts SET publication_state=?,updated_at=? WHERE artifact_id=?')
+      for (const file of files) update.run(state, Date.now(), file.artifactId)
+      if (expectedId === undefined) this.settleInterrupted(runId, compiled)
+      this.db.prepare('UPDATE workflow_runs SET publication_intent_json=NULL WHERE run_id=?').run(runId)
+      this.db.prepare('UPDATE workflow_nodes SET publication_intent_json=NULL WHERE run_id=? AND node_id=?').run(runId, nodeId)
+      return state
+    })
+  }
+
+  /**
+   * Record a durable intent before publishing the authorized file.
+   * @param runId - Approved workflow.
+   * @param request - Host-authorized publication and current counters.
+   * @returns Published artifact ID. Reconcile a pending intent after an interrupted write.
+   */
+  publishArtifact(runId: WorkflowRunId, request: Parameters<GisWorkflowStore['recordPublicationIntent']>[1]): string {
+    const id = this.recordPublicationIntent(runId, request)
+    if (this.settlePublication(runId, request, id) !== 'published') throw new WorkflowRunError('PUBLICATION_CONFLICT')
+    return id
+  }
+}

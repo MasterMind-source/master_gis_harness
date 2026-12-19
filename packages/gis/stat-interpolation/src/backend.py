@@ -66,7 +66,7 @@ def run(job, private):
     gdal.SetConfigOption('OGR_SQLITE_JOURNAL', 'DELETE')
     gdal.SetConfigOption('OGR_SQLITE_LOAD_EXTENSIONS', '')
     gdal.SetConfigOption('GDAL_NUM_THREADS', '1')
-    gdal.SetCacheMax(32 * 2**20)
+    gdal.SetCacheMax(min(32, int(os.getenv('GDAL_CACHEMAX', '32'))) << 20)
     started = timestamp()
     req, limits = job['request'], job['limits']
     dimensions = validate(req, limits)
@@ -165,7 +165,11 @@ def main():
                                       'PROJ_NETWORK', 'OPENBLAS_NUM_THREADS', 'OMP_NUM_THREADS', 'HOME', 'TMPDIR', 'LANG', 'LC_ALL'}:
             del os.environ[key]
         memory = job['limits']['memoryBytes']
-        resource.setrlimit(resource.RLIMIT_AS, (memory, memory))
+        _, as_hard = resource.getrlimit(resource.RLIMIT_AS)
+        as_limit = memory
+        if as_hard != resource.RLIM_INFINITY:
+            as_limit = min(as_limit, as_hard)
+        resource.setrlimit(resource.RLIMIT_AS, (as_limit, as_limit))
         _, hard = resource.getrlimit(resource.RLIMIT_FSIZE)
         cap = 128 * 2**20 if hard == resource.RLIM_INFINITY else min(hard, 128 * 2**20)
         resource.setrlimit(resource.RLIMIT_FSIZE, (cap, cap))

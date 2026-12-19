@@ -243,7 +243,11 @@ def run(job):
     max_bytes, max_points = job['maxFileBytes'], job['maxPoints']
     # Limits are inherited by every PDAL subprocess. Input and output share the LAS size ceiling.
     resource.setrlimit(resource.RLIMIT_FSIZE, (max(max_bytes, 64 * 1024),) * 2)
-    resource.setrlimit(resource.RLIMIT_AS, (1024 * 1024 * 1024,) * 2)
+    _, as_hard = resource.getrlimit(resource.RLIMIT_AS)
+    as_limit = 1024 * 1024 * 1024
+    if as_hard != resource.RLIM_INFINITY:
+        as_limit = min(as_limit, as_hard)
+    resource.setrlimit(resource.RLIMIT_AS, (as_limit, as_limit))
     resource.setrlimit(resource.RLIMIT_CPU, (max(1, int(job['timeoutMs'] / 1000)),) * 2)
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
     with contextlib.ExitStack() as stack:

@@ -1,5 +1,6 @@
 /** Receipt and event tampering must fail even after a successful workflow. */
 import test from 'node:test'
+import '../../packages/gis/sandbox-runner/tests/isolated-broker.mjs'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'

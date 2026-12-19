@@ -46,6 +46,16 @@
               skillsRoot: !!js process.env.GIS_SKILLS_ROOT
               profileDirectory: !!js ctx.get('profileContext')?.dir
               allowlist: *ref_0
+    - id: gis-asset-registry
+      name: '@deepseek-ai/dsh-gis-asset-registry'
+      disabled: !!js '!process.env.GIS_ASSET_ROOT && !process.env.GIS_ASSET_IMPORT_ROOT'
+      config:
+        root: !!js process.env.GIS_ASSET_ROOT
+        importRoot: !!js process.env.GIS_ASSET_IMPORT_ROOT
+    - id: gis-hardware-advisor
+      name: '@deepseek-ai/dsh-gis-sandbox-runner/hardware-advisor'
+    - id: gis-workflow-dag
+      name: '@deepseek-ai/dsh-gis-agent-planning/workflow-dag'
     - id: gis-agent-context
       name: '@deepseek-ai/dsh-gis-agent-context'
     - id: gis-agent-tool-discovery
@@ -59,3 +69,119 @@
         doctorSnapshot: !!js process.env.GIS_DOCTOR_SNAPSHOT
         profile: gis-dev-authoring
         modelSkillAllowlist: *ref_1
+    - id: gis-plugin-activation
+      name: '@deepseek-ai/dsh-gis-plugin-activation'
+      config:
+        schemaVersion: 1
+        revision: ac252c0fb2b7689935b64937ccc6b905e111512929972350cfa4de52051d3d2f
+        entries:
+          - id: gis-agent-context
+            binding: null
+            requires: []
+            optional: []
+            readiness: unknown
+          - id: gis-agent-planning
+            binding: null
+            requires: []
+            optional: []
+            readiness: unknown
+          - id: gis-agent-plugin-creation
+            binding: null
+            requires: []
+            optional: []
+            readiness: unknown
+          - id: gis-agent-tool-discovery
+            binding: null
+            requires: []
+            optional: []
+            readiness: unknown
+          - id: gis-asset-registry
+            binding: null
+            requires: []
+            optional: []
+            readiness: unknown
+          - id: gis-bundle-manifest
+            binding: null
+            requires: []
+            optional: []
+            readiness: unknown
+          - id: gis-coordinate
+            binding: null
+            requires: []
+            optional: []
+            readiness: unknown
+          - id: gis-data-preview
+            binding: null
+            requires: []
+            optional: []
+            readiness: unknown
+          - id: gis-data-workspace
+            binding: null
+            requires: []
+            optional: []
+            readiness: unknown
+          - id: gis-delivery-export
+            binding: null
+            requires: []
+            optional: []
+            readiness: unknown
+          - id: gis-ext-gdal-ogr
+            binding: null
+            requires: []
+            optional: []
+            readiness: unknown
+          - id: gis-geoai-lab
+            binding: null
+            requires: []
+            optional: []
+            readiness: unknown
+          - id: gis-hardware-advisor
+            binding: null
+            requires: []
+            optional: []
+            readiness: unknown
+          - id: gis-io-convert
+            binding: null
+            requires: []
+            optional: []
+            readiness: unknown
+          - id: gis-job-management
+            binding: null
+            requires: []
+            optional: []
+            readiness: unknown
+          - id: gis-metadata-index
+            binding: null
+            requires: []
+            optional: []
+            readiness: unknown
+          - id: gis-plugin-activation
+            binding: null
+            requires: []
+            optional: []
+            readiness: unknown
+          - id: gis-plugin-catalog
+            binding: null
+            requires: []
+            optional: []
+            readiness: unknown
+          - id: gis-project-session
+            binding: null
+            requires: []
+            optional: []
+            readiness: unknown
+          - id: gis-provenance-evidence
+            binding: null
+            requires: []
+            optional: []
+            readiness: unknown
+          - id: gis-schema-clean
+            binding: null
+            requires: []
+            optional: []
+            readiness: unknown
+          - id: gis-workflow-dag
+            binding: null
+            requires: []
+            optional: []
+            readiness: unknown

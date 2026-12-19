@@ -1,13 +1,74 @@
 /** Host transactions own admission, sandbox exit, readback and one exclusive commit. */
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { spawn } from 'node:child_process'
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
+import { channel } from 'node:diagnostics_channel'
 import { lstat, realpath, statfs, writeFile, type FileHandle } from 'node:fs/promises'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import { createInterface } from 'node:readline'
 import { fileURLToPath } from 'node:url'
+import {
+  ResourceBroker, type ResourceDenial, type ResourceEstimate, type WorkloadClass,
+} from './resource-broker.ts'
+import { resourceBrokerPath } from '@deepseek-ai/dsh-gis-sandbox-runner/hardware'
+import { nvidiaDeviceUuids } from './gpu-telemetry.ts'
+
+export * from './resource-broker.ts'
+export { resourceBrokerPath, adviseHardware, hardwareGuidance, probeHardwareProfile, probeHardwareProfileAsync } from '@deepseek-ai/dsh-gis-sandbox-runner/hardware'
+export type * from '@deepseek-ai/dsh-gis-sandbox-runner/hardware'
+
+/** Validated files in one exclusive file or directory rename. */
+export interface SandboxPublication {
+  artifactPath: string
+  stagedPath: string
+  targetPath: string
+  sha256: string
+}
+
+/** Host approval and lifetime shared by all adapter calls for one workflow node. */
+export interface WorkflowSandboxContext {
+  readonly budget: {
+    maxCpuThreads: number
+    maxRamMiB: number
+    maxWallClockSec: number
+    allowGpu: boolean
+  }
+  readonly runId: string
+  readonly signal: AbortSignal
+  /** Persist the entire rename before returning the synchronous confirmation callback. */
+  readonly beforeCommit?: (files: readonly SandboxPublication[]) => () => void
+}
+
+const execution = new AsyncLocalStorage<WorkflowSandboxContext>()
+
+/** Limit nested GIS invocations to one approved node lifetime.
+ * @param context - Trusted scheduler hooks and approved limits.
+ * @param invoke - Tool pipeline to run under these limits.
+ * @returns The pipeline result after all awaited work settles.
+ */
+export async function withWorkflowSandbox<T>(context: WorkflowSandboxContext, invoke: () => Promise<T>): Promise<T> {
+  const lifetime = new AbortController()
+  const timeout = Math.min(2_147_483_647, Math.floor(context.budget.maxWallClockSec * 1000))
+  const signals = [context.signal, lifetime.signal, AbortSignal.timeout(timeout)]
+  try {
+    return await execution.run({ ...context, signal: AbortSignal.any(signals) }, invoke)
+  } finally {
+    lifetime.abort()
+  }
+}
+
+/** Adapter sizing within the active workflow and host limits. */
+export interface SandboxGovernance {
+  broker?: ResourceBroker
+  workload?: WorkloadClass
+  runId?: string
+  cpuThreads?: number
+  gdalCacheMiB?: number
+}
 
 /** All paths and program choices originate in the trusted adapter. */
 export interface SandboxSpec {
+  governance?: SandboxGovernance
   root: string
   sourceRoot?: string
   worker: string
@@ -36,6 +97,7 @@ export interface SandboxSpec {
   inputBytes: number
   outputBytes: number
   stdoutBytes: number
+  /** Worker ceiling in bytes, capped by the workflow and any inherited BWRAP address-space limit. */
   memoryBytes?: number
   image?: 'gis-oci-cpu' | 'gis-oci-saga' | 'gis-oci-gpu'
   destination?: { path: string; directory: boolean; files: string[] }
@@ -85,9 +147,15 @@ export interface Sandbox {
 
 /** Host refusal. Unknown publication or failed cleanup requires operator inspection. */
 export class SandboxError extends Error {
-  /** @param code - Host refusal or settlement status. */
-  constructor(readonly code: string) {
-    super(code + ' — GIS sandbox transaction failed. Check the dataset, destination and runtime before retrying.')
+  /**
+   * @param code - Host refusal or settlement status.
+   * @param denial - Requested and remaining resources on admission failure.
+   * @param cause - Underlying host failure, if available.
+   */
+  constructor(readonly code: string, readonly denial?: ResourceDenial, cause?: unknown) {
+    super(denial?.code === 'RESOURCE_BUSY' ? 'RESOURCE_BUSY — Wait for capacity or reduce the GIS thread and memory request.'
+      : denial ? code + ' — Check the device lease and host telemetry before retrying.'
+        : code + ' — GIS sandbox transaction failed. Check the dataset, destination and runtime before retrying.', { cause })
   }
 
   /**
@@ -98,6 +166,15 @@ export class SandboxError extends Error {
   static requiresInspection(error: unknown): boolean {
     return error instanceof SandboxError && ['PUBLICATION_UNKNOWN', 'OUTCOME_UNKNOWN', 'CLEANUP_FAILED'].includes(error.code)
   }
+}
+
+const phaseTiming = channel('dsh.gis.coldstart')
+const workerPhases = ['sandbox_spawn', 'python_boot_import', 'worker_execute'] as const
+type WorkerPhase = typeof workerPhases[number]
+type Timing = { id: string; mode?: string; settleSince?: number; outputScanMs: number }
+
+function phase(timing: Timing, name: WorkerPhase | 'prepare_lease' | 'input_snapshot' | 'output_readback_settle', durationMs: number) {
+  phaseTiming.publish({ phase: name, durationMs, transactionId: timing.id, mode: timing.mode })
 }
 
 const helper = fileURLToPath(new URL('../host/runner.py', import.meta.url))
@@ -132,14 +209,118 @@ export function usesOci(): boolean {
  * @returns The verified result after publication and cleanup.
  */
 export async function withSandbox<T>(spec: SandboxSpec, signal: AbortSignal, inspect: (job: Sandbox) => Promise<T>): Promise<T> {
-  return transaction(spec, signal, inspect, false)
+  const { governance, ...worker } = spec
+  if (worker.image === 'gis-oci-gpu') {
+    if (execution.getStore()?.budget.allowGpu === false) throw new SandboxError('BUDGET_GPU_DISALLOWED')
+    throw new SandboxError('BLOCKED_NO_HW_VRAM_ISOLATION')
+  }
+  const timing: Timing | undefined = phaseTiming.hasSubscribers ? { id: randomUUID(), outputScanMs: 0 } : undefined
+  const started = timing && performance.now()
+  try {
+    return await governed(governance, worker.memoryBytes ?? 2 ** 31, signal,
+      (active, grant) => transaction(worker, active, inspect, false, grant, timing, started))
+  } finally {
+    if (timing?.settleSince !== undefined) {
+      phase(timing, 'output_readback_settle', timing.outputScanMs + performance.now() - timing.settleSince)
+    }
+  }
+}
+
+type WorkerGrant = Pick<ResourceEstimate, 'cpuThreads' | 'gdalCacheMiB' | 'gpu'> & { heartbeat: () => void; memoryBytes: number }
+type Trainer = { uuids: string[]; limitMiB: number; pending: boolean }
+
+async function governed<T>(policy: SandboxGovernance | undefined, memoryBytes: number, signal: AbortSignal,
+  execute: (active: AbortSignal, grant: WorkerGrant) => Promise<T>, trainer?: Trainer): Promise<T> {
+  signal.throwIfAborted()
+  const workflow = execution.getStore()
+  if (workflow) {
+    signal = AbortSignal.any([signal, workflow.signal])
+    signal.throwIfAborted()
+    memoryBytes = Math.min(memoryBytes, workflow.budget.maxRamMiB * 2 ** 20)
+  }
+  const broker = policy?.broker ?? new ResourceBroker(resourceBrokerPath())
+  try {
+    if (!Number.isSafeInteger(memoryBytes) || memoryBytes <= 0) throw new SandboxError('CONFIG')
+    const ramMiB = Math.ceil(memoryBytes / 2 ** 20)
+    const { workload = 'standard', cpuThreads, gdalCacheMiB } = policy ?? {}
+    const hints = { ramMiB, ...(cpuThreads !== undefined && { cpuThreads }), ...(gdalCacheMiB !== undefined && { gdalCacheMiB }) }
+    // The configured memory ceiling must fit in full, even if the estimate was clipped.
+    const grant: ResourceEstimate = { ...broker.estimate(workload, hints), ramMiB }
+    if (workflow) grant.cpuThreads = Math.min(grant.cpuThreads, workflow.budget.maxCpuThreads)
+    let reservation
+    if (trainer) {
+      for (const deviceUuid of trainer.uuids) {
+        grant.gpu = { backend: 'cuda', deviceUuid, reservedVramMiB: trainer.limitMiB }
+        reservation = broker.reserve(grant)
+        if (reservation.ok || reservation.code === 'RESOURCE_BUSY') break
+      }
+      if (!reservation) throw new SandboxError('GPU_TELEMETRY_FAILED')
+    } else reservation = broker.reserve(grant)
+    if (!reservation.ok) throw new SandboxError(reservation.code, reservation)
+    if (grant.gpu && reservation.gpuBaselineVramMiB !== undefined) {
+      grant.gpu.baselineVramMiB = reservation.gpuBaselineVramMiB
+    }
+    const { leaseId, leaseGeneration } = reservation
+    broker.start(leaseId, leaseGeneration, workflow?.runId ?? policy?.runId ?? randomUUID())
+    const lost = new AbortController()
+    const heartbeat = () => {
+      try {
+        broker.heartbeat(leaseId, leaseGeneration)
+      } catch (error) {
+        clearInterval(timer)
+        lost.abort(new SandboxError('OUTCOME_UNKNOWN', undefined, error))
+      }
+    }
+    const timer = setInterval(heartbeat, 10_000)
+    let outcome = 'failed'
+    let quarantine: string | undefined
+    let details: object | undefined
+    try {
+      const value = await execute(AbortSignal.any([signal, lost.signal]), { ...grant, heartbeat, memoryBytes })
+      lost.signal.throwIfAborted()
+      if (trainer?.pending) throw new SandboxError('OUTCOME_UNKNOWN')
+      outcome = 'completed'
+      return value
+    } catch (error) {
+      if (trainer && error instanceof SandboxError
+        && ['MONITOR_LOST', 'WATCHDOG_LOST', 'CONTEXT_REMAINS', 'QUARANTINED'].includes(error.code)) {
+        quarantine = error.code
+        if (error.cause && typeof error.cause === 'object') details = { supervisor: error.cause }
+      } else if (trainer?.pending) quarantine = 'GPU_EXIT_UNVERIFIED'
+      else if (error instanceof SandboxError && SandboxError.requiresInspection(error)) quarantine = error.code
+      if (signal.aborted) outcome = 'cancelled'
+      lost.signal.throwIfAborted()
+      throw error
+    } finally {
+      clearInterval(timer)
+      // The transaction has awaited helper exit and recovery before capacity can be returned.
+      try {
+        if (quarantine || lost.signal.aborted) {
+          broker.quarantine(leaseId, leaseGeneration, quarantine ?? 'HEARTBEAT_FAILED', details)
+        } else if (broker.settle(leaseId, leaseGeneration, outcome) === 'quarantined') {
+          quarantine = 'GPU_QUARANTINED'
+        }
+      } catch (error) {
+        throw new SandboxError('OUTCOME_UNKNOWN', undefined, error)
+      }
+      if (quarantine === 'GPU_QUARANTINED') throw new SandboxError(quarantine)
+    }
+  } finally {
+    if (!policy?.broker) broker.close()
+  }
 }
 
 async function transaction<T>(
-  spec: SandboxSpec, signal: AbortSignal, inspect: (job: Sandbox) => Promise<T>, artifactsOnly: boolean,
+  spec: SandboxSpec, signal: AbortSignal, inspect: (job: Sandbox) => Promise<T>, artifactsOnly: boolean, grant: WorkerGrant,
+  timing?: Timing, leaseStart?: number,
 ): Promise<T> {
   signal.throwIfAborted()
   const mode = process.env.GIS_SANDBOX_MODE ?? (process.platform === 'linux' ? 'L1_BWRAP' : 'L1_OCI')
+  const snapshotStart = timing && performance.now()
+  if (timing && snapshotStart !== undefined && leaseStart !== undefined) {
+    timing.mode = mode
+    phase(timing, 'prepare_lease', snapshotStart - leaseStart)
+  }
   const engine = process.env.GIS_OCI_ENGINE ?? 'docker'
   const python = spec.python ?? '/usr/bin/python3'
   if (!['L1_BWRAP', 'L1_OCI'].includes(mode) || !['docker', 'podman'].includes(engine)
@@ -174,13 +355,16 @@ async function transaction<T>(
     return data as R
   }
   function send<R>(message: object): Promise<R> {
+    if ('op' in message && message.op === 'run') grant.heartbeat()
     signal.throwIfAborted()
     child.stdin.write(JSON.stringify(message) + '\n')
     return receive<R>()
   }
   try {
     const admitted = await send<{ claim: NonNullable<typeof claim> }>({
-      image: 'gis-oci-cpu', memoryBytes: 2 ** 31, ...spec, mode, engine, python, artifactsOnly,
+      image: 'gis-oci-cpu', ...spec, memoryBytes: grant.memoryBytes, mode, engine, python, artifactsOnly,
+      cpuThreads: grant.cpuThreads, gdalCacheMiB: grant.gdalCacheMiB,
+      profile: !!timing, pycache: process.env.GIS_SANDBOX_PYCACHE,
     })
     claim = admitted.claim
     const { folder, inputs, groups } = await receive<{ folder: string; groups: Record<string, string>; inputs: Sandbox['inputs'] }>()
@@ -222,18 +406,47 @@ async function transaction<T>(
         return send<Record<string, string>>({ op: 'sourceHashes' })
       },
       async run(request, args = []) {
+        const profile = !started && timing !== undefined && snapshotStart !== undefined
+        if (profile) phase(timing, 'input_snapshot', performance.now() - snapshotStart)
         started = true
-        const result = await send<Reply>({ op: 'run', request, args, generated })
+        const { timings, ...result } = await send<Reply & { timings?: Partial<Record<WorkerPhase | 'output_scan', number>> }>({
+          op: 'run', request, args, generated, profile,
+        })
+        if (profile) {
+          timing.settleSince = performance.now()
+          for (const name of workerPhases) {
+            const ms = timings?.[name]
+            if (typeof ms === 'number' && Number.isFinite(ms) && ms >= 0) phase(timing, name, ms)
+          }
+          timing.outputScanMs = timings?.output_scan ?? 0
+        }
         outputBytes = Object.values(result.outputs).reduce((sum, file) => sum + file.bytes, 0)
         for (const [name, entry] of Object.entries(result.outputs)) expected[name] = entry.sha256
         return result
       },
     })
     if (spec.destination) await send({ op: 'validate', expected, files: spec.destination.files })
+    grant.heartbeat()
     signal.throwIfAborted()
+    let confirm: (() => void) | undefined
+    const beforeCommit = execution.getStore()?.beforeCommit
+    if (spec.destination && beforeCommit) {
+      const { path, directory } = spec.destination
+      const staged = join(claim.folder, 'output')
+      const target = resolve(spec.root, path)
+      confirm = beforeCommit(Object.entries(expected).map(([name, sha256]) => ({
+        artifactPath: directory ? path + '/' + name : path,
+        stagedPath: join(staged, name), targetPath: directory ? join(target, name) : target, sha256,
+      })))
+    }
     signal.removeEventListener('abort', stop)
     const final = await send<{ done: unknown }>({ op: spec.destination ? 'commit' : 'close' })
     if (final.done !== true) throw new SandboxError('OUTCOME_UNKNOWN')
+    try {
+      confirm?.()
+    } catch (error) {
+      throw new SandboxError('PUBLICATION_UNKNOWN', undefined, error)
+    }
     return value
   } finally {
     signal.removeEventListener('abort', stop)
@@ -274,33 +487,72 @@ async function transaction<T>(
 export async function publishArtifacts(root: string, path: string, products: Record<string, Buffer | string> | Buffer,
   signal: AbortSignal, verify: () => void | Promise<void>, parent?: { dev: bigint; ino: bigint }): Promise<void> {
   const files = Buffer.isBuffer(products) ? { result: products } : products
-  await transaction({
+  await governed(undefined, 2 ** 31, signal, (active, grant) => transaction({
     root, worker: helper, inputs: [], inputBytes: 1, stdoutBytes: 1,
     outputBytes: Object.values(files).reduce((sum, value) => sum + Buffer.byteLength(value), 0),
     destination: { path, directory: !Buffer.isBuffer(products), files: Object.keys(files) },
-  }, signal, async (job) => {
+  }, active, async (job) => {
     for (const [name, value] of Object.entries(files)) await job.artifact(name, value)
     if (parent) {
       const info = await lstat(root, { bigint: true })
       if (info.dev !== parent.dev || info.ino !== parent.ino) throw new SandboxError('PATH_CHANGED')
     }
     await verify()
-  }, true)
+  }, true, grant))
 }
 
 export { runStaged, withWorkspace } from './adapters.ts'
 
 /**
  * Run the local fixed-image supervisor. Closing the control pipe without cancellation quarantines the GPU.
- * @param request - Operator-selected image, limits and private experiment directory.
+ * @param request - Operator-selected image, limits, private experiment directory and optional exact gpuDeviceUuid.
  * @param signal - Cancellation requests immediate container termination.
  * @param observe - Synchronous lease, telemetry and settlement handler. Failure prevents publication.
  * @returns Resolves after the supervisor confirms publication and releases the lease.
  */
 export async function superviseGpu(request: object, signal: AbortSignal, observe: (event: unknown) => void): Promise<void> {
   signal.throwIfAborted()
+  const workflow = execution.getStore()
+  if (workflow?.budget.allowGpu === false) throw new SandboxError('BUDGET_GPU_DISALLOWED')
+  const uuid = 'gpuDeviceUuid' in request ? request.gpuDeviceUuid : undefined
+  if (uuid !== undefined && (typeof uuid !== 'string' || !uuid)) throw new SandboxError('CONFIG')
+  const job = { ...request }
+  if ('gpuDeviceUuid' in job) delete job.gpuDeviceUuid
+  const ram = 'cgroupRamBytes' in request ? request.cgroupRamBytes : undefined
+  const limit = 'nvmlLimitBytes' in request ? request.nvmlLimitBytes : undefined
+  if (typeof ram !== 'number') throw new SandboxError('CONFIG')
+  const policy = { workload: 'geoai_train', cpuThreads: 1 } as const
+  if (typeof limit !== 'number' || !Number.isSafeInteger(limit) || limit <= 0) {
+    // Retain the host admission record for malformed trainer jobs without granting a device.
+    return governed(policy, ram, signal, () => { throw new SandboxError('BLOCKED_NO_HW_VRAM_ISOLATION') })
+  }
+  let uuids: string[]
+  try {
+    uuids = uuid ? [uuid] : nvidiaDeviceUuids()
+  } catch (error) {
+    throw new SandboxError('GPU_TELEMETRY_FAILED', undefined, error)
+  }
+  const trainer = { uuids, limitMiB: Math.ceil(limit / 2 ** 20), pending: false }
+  return governed(policy, ram, signal,
+    (active, grant) => {
+      if (grant.gpu?.baselineVramMiB === undefined) throw new SandboxError('GPU_TELEMETRY_FAILED')
+      const timeout = 'timeoutMs' in job ? job.timeoutMs : undefined
+      const limits = workflow && typeof timeout === 'number'
+        ? { timeoutMs: Math.min(timeout, Math.floor(workflow.budget.maxWallClockSec * 1000)) } : {}
+      return runSupervisor({ ...job, ...limits, cgroupRamBytes: grant.memoryBytes }, active, (event) => {
+        const kind = event && typeof event === 'object' && 'event' in event ? event.event : undefined
+        if (kind === 'lease') trainer.pending = true
+        observe(event)
+        if (kind === 'settled') trainer.pending = false
+      }, grant.gpu.deviceUuid, grant.gpu.baselineVramMiB)
+    }, trainer)
+}
+
+async function runSupervisor(request: object, signal: AbortSignal, observe: (event: unknown) => void,
+  uuid: string, baselineMiB: number): Promise<void> {
   const child = spawn('/usr/bin/python3', ['-IBu', join(import.meta.dirname, '../host/gpu.py')], {
-    env: { PATH: '/usr/bin:/bin', HOME: process.env.HOME }, stdio: ['pipe', 'pipe', 'ignore'],
+    env: { PATH: '/usr/bin:/bin', HOME: process.env.HOME, CUDA_VISIBLE_DEVICES: uuid,
+      GIS_GPU_BASELINE_MIB: baselineMiB.toString() }, stdio: ['pipe', 'pipe', 'ignore'],
   })
   const exit = new Promise<number | null>(resolve => child.once('close', resolve))
   let failure: SandboxError | undefined
@@ -316,7 +568,7 @@ export async function superviseGpu(request: object, signal: AbortSignal, observe
       const event: unknown = JSON.parse(line)
       if (event && typeof event === 'object' && 'error' in event) {
         failure = new SandboxError(typeof event.error === 'string' && /^[A-Z_]+$/.test(event.error)
-          ? event.error : 'OUTCOME_UNKNOWN')
+          ? event.error : 'OUTCOME_UNKNOWN', undefined, 'evidence' in event ? event.evidence : undefined)
       } else {
         observe(event)
         if (!child.stdin.writableEnded && event && typeof event === 'object' && 'event' in event &&

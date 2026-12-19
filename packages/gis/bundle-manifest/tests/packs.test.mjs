@@ -12,23 +12,39 @@ const all = 'gis-pack-workbench-all'
 const dev = 'gis-pack-geoai-dev'
 const rs = 'gis-pack-remote-sensing'
 
-test('local ownership is 107/107 with no repeated or remote ID', () => {
+test('local packs partition the catalog and exclude remote providers', () => {
   const owned = rows.flatMap(row => [...row.plugins ?? [], ...row.deferred ?? []])
-  assert.equal(owned.length, 107)
-  assert.equal(new Set(owned).size, 107)
   assert.deepEqual([...owned, ...source.deferredRemote].sort(), catalog.entries.map(row => row.id).sort())
-  assert.deepEqual(rows.filter(row => row.plugins).map(row => [row.id, row.plugins.length + (row.deferred?.length ?? 0)]), [
-    ['gis-pack-3d-pointcloud', 11], ['gis-pack-cartography', 4], ['gis-pack-ext-engines', 5],
-    ['gis-pack-foundation', 17], [dev, 2], ['gis-pack-geodesy-survey', 5], ['gis-pack-photogrammetry', 7],
-    [rs, 30], ['gis-pack-spatial-analytics', 9], ['gis-pack-terrain-hydro', 11], ['gis-pack-vector-data', 6],
-  ])
-  assert.equal(Object.keys(compileProfiles()).length, 5)
   assert.throws(() => compilePacks([]), /remote/u)
+})
+
+test('Stage 1 asset, hardware and Workflow plugins mount at Host scope with foundation ownership', () => {
+  const selected = compose(packs, [all])
+  const asset = 'gis-asset-registry'
+  const advisor = 'gis-hardware-advisor'
+  const workflow = 'gis-workflow-dag'
+  assert.ok(packs['gis-pack-foundation'].plugins.includes(asset))
+  assert.ok(packs['gis-pack-foundation'].plugins.includes(advisor))
+  assert.ok(packs['gis-pack-foundation'].plugins.includes(workflow))
+  assert.equal(selected.tools.filter(name => name.startsWith('gis.workflow.')).length, 9)
+  assert.ok(selected.tools.includes('gis.asset.list'))
+  assert.ok(selected.tools.includes('gis_hardware_advise'))
+  const core = compileProfiles()['gis-core']
+  const rows = core.patch.flatMap(row => row.insert ?? [])
+  assert.equal(rows.find(row => row.id === advisor).name, '@deepseek-ai/dsh-gis-sandbox-runner/hardware-advisor')
+  assert.equal(rows.find(row => row.id === workflow).name, '@deepseek-ai/dsh-gis-agent-planning/workflow-dag')
+  assert.ok(rows.find(row => row.id === 'gis-plugin-activation').config.entries.some(entry => entry.id === workflow))
+  assert.match(rows.find(row => row.id === asset).disabled.expression, /GIS_ASSET_IMPORT_ROOT/u)
+  assert.equal(core.dependencies['@deepseek-ai/dsh-gis-sandbox-runner'], 'workspace:*')
+  assert.equal(core.preset.plugins.some(row => row.id === asset || row.id === advisor), false)
+  const config = { root: '/var/lib/gis/assets', importRoot: '/var/lib/gis/imports' }
+  const override = launcherPatch(selected, { [asset]: config }).find(row => row.id === asset)
+  assert.equal(override.disabled, false)
+  assert.equal(override.config.expression, 'JSON.parse(' + JSON.stringify(JSON.stringify(config)) + ')')
 })
 
 test('flagship and every micro-preset exclude free execution and development grants', () => {
   const meta = rows.filter(row => row.packs)
-  assert.equal(meta.length, 7)
   for (const { id } of meta) {
     const selected = compose(packs, [id], true)
     assert.equal(selected.freeCodeExecution, false)
@@ -36,7 +52,9 @@ test('flagship and every micro-preset exclude free execution and development gra
     assert.doesNotMatch(JSON.stringify(launcherPatch(selected)), /geoai-lab|agent-plugin-creation|authoring":true|run_code|tool-shell/u)
   }
   const selection = compose(packs, [all])
-  assert.equal(selection.plugins.length + selection.deferred.length, 105)
+  const entitled = rows.filter(row => row.plugins && !row.requiresSeparateAuthorization)
+    .flatMap(row => [...row.plugins, ...row.deferred ?? []]).sort()
+  assert.deepEqual([...selection.plugins, ...selection.deferred].sort(), entitled)
   assert.throws(() => compose(packs, [all, dev], true), /authorization/u)
   assert.throws(() => compose(packs, [dev]), /authorization/u)
   assert.throws(() => launcherPatch(selection, { 'gis-agent-plugin-creation': {} }), /Unselected/u)

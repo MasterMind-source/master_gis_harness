@@ -1,15 +1,48 @@
 /** Native dispatch guard for the fixed GIS workbench presets. */
 import { gisCapability, nativeFacts, renderVerifiedFacts } from '@deepseek-ai/dsh-gis-plugin-catalog/contracts'
-import { realpathSync } from 'node:fs'
+import { lstatSync, realpathSync } from 'node:fs'
 import { isAbsolute, relative, resolve, sep } from 'node:path'
 import { authoringTool } from './authoring.ts'
 import { object as receiptFields } from './receipt.ts'
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-sandbox-policy'
-import type {} from '@deepseek-ai/dsh-tools'
+import type { ResolvedToolSet } from '@deepseek-ai/dsh-tools'
 
 export const name = 'gis-workbench-policy'
 export const inject = ['tools', 'sandboxPolicy']
+
+interface WorkflowAdmission {
+  readonly pluginId: string
+  readonly toolName: string
+  readonly authScope: string
+  readonly sideEffects: string
+  readonly inputPorts: readonly string[]
+  confirmPolicy(lifetime: AbortSignal): void
+}
+
+function relativePath(path: string, root?: string): boolean {
+  if (!path || /[\\:\0]/u.test(path)) return false
+  let current = root
+  for (const segment of path.split('/')) {
+    if (!segment || segment === '.' || segment === '..') return false
+    if (current !== undefined) {
+      current = resolve(current, segment)
+      if (lstatSync(current, { throwIfNoEntry: false })?.isSymbolicLink()) return false
+    }
+  }
+  return true
+}
+
+function allowedPaths(value: unknown, root: string, ports: readonly string[], key = ''): boolean {
+  if (Array.isArray(value)) return value.every(item => allowedPaths(item, root, ports, key))
+  if (value && typeof value === 'object') {
+    return Object.entries(value).every(([field, item]) => allowedPaths(item, root, ports, field))
+  }
+  if (typeof value !== 'string') return true
+  if (key === 'sourceDirectory' || key === 'files') return relativePath(value)
+  return !(ports.includes(key) || ['path', 'input', 'output', 'outputDir', 'outputStem'].includes(key))
+    || relativePath(value, root)
+}
 
 /** Deployment root for Session workspaces. */
 export interface Config {
@@ -44,6 +77,8 @@ export function apply(ctx: Context, { workspaceRoot, authoring }: Config): void 
       verifiedFacts, deliveryCard: renderVerifiedFacts(verifiedFacts) })
     return { ...decision, content: [{ type: 'text', text }] }
   })
+  const lifetime = new AbortController()
+  ctx.effect(() => () => { lifetime.abort() }, 'invalidate workflow grants on workbench unload')
   ctx.effect(() => ctx.tools.guard((execution) => {
     const session = execution.agent?.session
     if (session?.header.cwd === undefined) return 'GIS tools require a Session workspace.'
@@ -60,6 +95,18 @@ export function apply(ctx: Context, { workspaceRoot, authoring }: Config): void 
     const policy = ctx.sandboxPolicy.resolve({ session })
     if (policy.workspaceRoot !== session.header.cwd) return 'GIS tools require access to the Session workspace.'
     const input = execution.arguments
+    const set: (ResolvedToolSet & { gisWorkflow?: WorkflowAdmission }) | undefined = execution.toolSet
+    const workflow = set?.gisWorkflow
+    if (workflow) {
+      const capability = gisCapability(execution.name)
+      if (!capability || capability.id !== workflow.pluginId || workflow.toolName !== execution.name ||
+        !['workspace', 'session_tool'].includes(workflow.authScope) ||
+        workflow.sideEffects !== (capability.permissions.includes('readOnly') ? 'read_only' : 'workspace_write') ||
+        (policy.mode === 'read-only' && workflow.sideEffects !== 'read_only') ||
+        !allowedPaths(input, cwd, workflow.inputPorts)) return 'GIS workflow authorization denied.'
+      workflow.confirmPolicy(lifetime.signal)
+      return
+    }
     if (execution.name === 'working_directory') {
       if (input !== null && typeof input === 'object' && 'cd' in input) {
         return 'GIS tools use the fixed Session workspace directory.'

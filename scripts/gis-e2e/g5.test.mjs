@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict'
 import {readFile} from 'node:fs/promises'
 import test from 'node:test'
+import '../../packages/gis/sandbox-runner/tests/isolated-broker.mjs'
 import {nativeFacts} from '@deepseek-ai/dsh-gis-plugin-catalog/contracts'
 import table from './g5.json' with {type:'json'}
 import inputs from './g5-inputs.json' with {type:'json'}

@@ -1310,6 +1310,7 @@ export const CLIENT_SLOT_API: readonly ClientSlotEntry[] = [
     ],
     ownerPropsReferences: [
       'InputState',
+      'Point',
       'SessionSnapshot',
     ],
     standardProps: [
@@ -4185,12 +4186,14 @@ export const CLIENT_SLOT_API: readonly ClientSlotEntry[] = [
       'client-ui-sidebar-documentpreview TextPreview',
       'client-ui-sidebar-files FilesBody',
       'client-ui-sidebar-right GuideBody',
+      'client-ui-sidebar-right WorkflowPane',
       'client-ui-sidebar-terminal LazyTerminalBody',
       'client-ui-subagent SidebarChatTab',
       'experimental-client-ui-forge ForgeTab',
       'experimental-client-ui-forge ChangesTab',
       'experimental-liveshare ViewerSharePathBody',
       'experimental-session-inspector SessionInspectorView',
+      'gis-asset-registry Pane',
       'gis-data-preview props => createElement(Pane, { ...props, read, inspect, v…',
     ],
     replaceRisk: 'none',

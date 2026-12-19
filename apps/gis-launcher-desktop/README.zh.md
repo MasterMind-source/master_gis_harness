@@ -21,7 +21,7 @@ description: "创建隔离的 GIS 实例，核验均衡整合包，查看宿主�
 
 使用可信仓库、Node 24.9+、工作区已有的 TypeScript、已构建的 DSH CLI 和启动器核心。将 `GIS_LAUNCHER_ROOT` 设为专用绝对目录，或使用系统应用数据目录下的 `core` 子目录。启动前配置 [policy.json 和系统密钥库](../../packages/gis/launcher-core/README.zh.md#host-policy)。默认入口是构建仓库的 `packages/gis/launcher-core/lib/cli.js`。在其他主机上将 `GIS_LAUNCHER_CORE` 设为当地可信入口的绝对路径，保留同目录文件。确保 PATH 包含 Node。
 
-界面列出 17 个可组合业务包与场景预设选项。验签会保存组合并显示核心返回的签名索引摘要。启动时再次保存和验签。旗舰包排除开发包。勾选 GeoAI 开发包时须确认，每次验签或启动都要重新授权。修复依赖后可重新体检。Windows 和 macOS 使用 OCI。
+界面列出核心返回的可组合业务包与场景预设。验签会保存组合并显示核心返回的签名索引摘要。启动时再次保存和验签。旗舰包排除开发包。勾选 GeoAI 开发包时须确认，每次验签或启动都要重新授权。修复依赖后可重新体检。Windows 和 macOS 使用 OCI。
 
 桌面端汇总显示全部实例的请求数、提示 Token、生成 Token 和总 Token。待结算预留计入占用。上限仅由宿主策略设置。核心缺少 Token 汇总时，界面显示未上报。桌面端仅读取核心响应。清理失败后请检查实例日志和残留进程或容器，再重新启动。
 

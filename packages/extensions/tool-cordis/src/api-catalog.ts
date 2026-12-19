@@ -1536,15 +1536,22 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         signature: 'async select( session: Session, input: ContextRequest, authorize: ContextAuthorize, signal: AbortSignal, ): Promise<ContextSnapshot>',
         description: 'Rank and project a bounded, authorized snapshot without opening file contents.',
         parameters: [{ name: 'session', description: 'the actual live Session whose header supplies the workspace.' }, { name: 'input', description: 'candidates and observations supplied by a trusted Host owner.' }, { name: 'authorize', description: 'checks the Session, reference and observations against the current grant. It is called again before publication and must honor cancellation.' }, { name: 'signal', description: 'caller cancellation; an abort rejects without a partial snapshot.' }],
-        returns: 'the snapshot, including aggregate gaps and counts for omitted references. Rejects if the Session is unavailable, the grant/backend throws, or the JSON envelope exceeds the budget.',
+        returns: 'the snapshot with aggregate gaps, omission counts and hardware guidance when it fits. Rejects if the Session is unavailable, a provider throws, or the JSON envelope exceeds the budget.',
       },
     ],
   },
   {
     key: 'gisAgentPlanning',
-    summary: 'Project plan shape and revision impact from caller-owned drafts.',
-    description: 'Project plan shape and revision impact from caller-owned drafts.',
+    summary: 'Validate plans, compare revisions and dispatch reviewed workflow nodes.',
+    description: 'Validate plans, compare revisions and dispatch reviewed workflow nodes.',
     methods: [
+      {
+        signature: 'async executeWorkflowNode(agent: Agent, request: WorkflowNodeRequest, signal: AbortSignal): Promise<WorkflowNodeResult>',
+        description: 'Execute one reviewed workflow node with the live Agent\'s scoped tools and workbench policy.',
+        parameters: [{ name: 'agent', description: 'Session owner, idle at acquisition.' }, { name: 'request', description: 'Compiled graph, run and node identity, and incoming port values.' }, { name: 'signal', description: 'Caller cancellation. Started work drains before lease release.' }],
+        returns: 'Execution-local native value and evidence. Check verified before reuse.',
+        throws: ['WorkflowExecutionError on refusal or failure. Effects may remain after dispatch.'],
+      },
       {
         signature: 'prepare(agent: Agent, toolSet: ResolvedToolSet | undefined, input: unknown, signal: AbortSignal): PlanProposal',
         description: 'Validate a graph and its proposed tool arguments against live step declarations.',
@@ -1618,6 +1625,78 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         description: 'Model discovery revalidates the directory across steps and reports step-local admission separately.',
         parameters: [{ name: 'agent', description: 'Initiating agent.' }, { name: 'toolSet', description: 'Resolved tools for this step.' }, { name: 'request', description: 'Search text and candidate limit.' }, { name: 'catalog', description: 'Installed GIS catalog service.' }, { name: 'presetId', description: 'Selected agent preset.' }, { name: 'readRuntime', description: 'Reads current host capabilities.' }, { name: 'signal', description: 'Cancels discovery.' }],
         returns: 'Matching capabilities and current admission status.',
+      },
+    ],
+  },
+  {
+    key: 'gisAssetRegistry',
+    summary: 'Host service exposing the registry writer and snapshot-pinned reads.',
+    description: 'Host service exposing the registry writer and snapshot-pinned reads.',
+    methods: [
+      {
+        signature: 'readonly registry: AssetRegistry',
+        description: 'Local writer API for trusted host consumers.',
+        parameters: [],
+      },
+      {
+        signature: 'async install(input: AssetPackInput): Promise<AssetPack>',
+        description: 'Import declared entries from a staged operator-owned local directory.',
+        parameters: [{ name: 'input', description: 'Pack declaration with an import-root-relative directory.' }],
+        returns: 'The installed pack index.',
+      },
+      {
+        signature: '@Remote listInventory(): Promise<AssetOperation<AssetInventoryView>>',
+        description: 'Read installed versions and activation history under one registry lock.',
+        parameters: [],
+        returns: 'The active snapshot, pack summaries and up to 50 prior committed generations.',
+      },
+      {
+        signature: '@Remote installPack(input: AssetPackInput): Promise<AssetOperation<AssetPackSummary>>',
+        description: 'Install an operator-staged data pack through the Host sanitizer.',
+        parameters: [{ name: 'input', description: 'Manifest with a staging-root-relative directory and exact file list.' }],
+        returns: 'The installed pack summary or the admission refusal.',
+      },
+      {
+        signature: '@Remote activatePack(packId: string, selector: string): Promise<AssetOperation<AssetGeneration>>',
+        description: 'Publish a verified installed version in the active snapshot.',
+        parameters: [{ name: 'packId', description: 'Pack ID.' }, { name: 'selector', description: 'Exact installed version or full pack digest.' }],
+        returns: 'The resulting generation and digest, or a refusal.',
+      },
+      {
+        signature: '@Remote deactivatePack(packId: string, expectedDigest: string): Promise<AssetOperation<AssetGeneration>>',
+        description: 'Remove the displayed version from the active set if its digest still matches.',
+        parameters: [{ name: 'packId', description: 'Pack ID.' }, { name: 'expectedDigest', description: 'Full digest of the active version shown to the caller.' }],
+        returns: 'The resulting generation and digest, or a refusal if another version is active.',
+      },
+      {
+        signature: '@Remote rollbackSnapshot(target: number | string): Promise<AssetOperation<AssetGeneration>>',
+        description: 'Restore a verified historical snapshot as a new generation.',
+        parameters: [{ name: 'target', description: 'Prior committed generation or full snapshot digest.' }],
+        returns: 'The new generation and restored digest after content verification, or a refusal.',
+      },
+      {
+        signature: '@Remote uninstallPack(packId: string, packDigest: string, forceDeactivate: boolean): Promise<AssetOperation<{ removed: true }>>',
+        description: 'Remove the confirmed version while retaining historical snapshot data.',
+        parameters: [{ name: 'packId', description: 'Pack ID.' }, { name: 'packDigest', description: 'Exact pack digest confirmed by the caller.' }, { name: 'forceDeactivate', description: 'Consent to deactivate this exact version if it is active.' }],
+        returns: 'Confirmation that the selected version was removed, or a refusal.',
+      },
+      {
+        signature: '@Remote verifySnapshot(digest: string): Promise<AssetOperation<{ assetSnapshotDigest: string; activePackCount: number }>>',
+        description: 'Check the selected snapshot index and every file against their recorded digests.',
+        parameters: [{ name: 'digest', description: 'Full digest of the snapshot to verify.' }],
+        returns: 'The digest and active-pack count after checking the complete tree, or a refusal.',
+      },
+      {
+        signature: 'openSnapshot(digest: string): Promise<AssetSnapshotResolver>',
+        description: 'Open an immutable snapshot for a query or worker invocation.',
+        parameters: [{ name: 'digest', description: 'Pinned snapshot SHA-256.' }],
+        returns: 'The resolver with the deployment\'s builtin manifest.',
+      },
+      {
+        signature: 'async list(verify: boolean): Promise<ToolInventory>',
+        description: 'List packs and verified profile and recipe summaries at one generation.',
+        parameters: [{ name: 'verify', description: 'Whether to verify the complete snapshot tree.' }],
+        returns: 'Registry inventory and resolved manifest summaries.',
       },
     ],
   },
@@ -1732,6 +1811,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'Agent-local control with admission initially revoked.',
       },
       {
+        signature: 'async workflowAdmission(agent: AdmissionAgent, pluginId: string, name: string, toolSet: object, signal: AbortSignal): Promise<(() => boolean) | undefined>',
+        description: 'Check a catalog owner without granting or replacing an Agent\'s existing tool admission.',
+        parameters: [{ name: 'agent', description: 'Live Session owner.' }, { name: 'pluginId', description: 'Canonical owner from the Host catalog.' }, { name: 'name', description: 'Exact registered tool.' }, { name: 'toolSet', description: 'Agent\'s current native resolution.' }, { name: 'signal', description: 'Cancellation during profile observation.' }],
+        returns: 'A live recheck for this registration and route, or undefined when inactive.',
+      },
+      {
         signature: 'async applyProfileSelection(intent: ActivationIntent, signal: AbortSignal): Promise<ProfileMutationReceipt>',
         description: 'Apply a confirmed change after checking the current snapshot.',
         parameters: [{ name: 'intent', description: 'confirmed single-operation intent tied to a current preview.' }, { name: 'signal', description: 'cancellation before dispatch. A native operation already dispatched is read back.' }],
@@ -1794,6 +1879,79 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'Readback-verified output receipt or refusal.',
       },
     ],
+  },
+  {
+    key: 'gisWorkflowDag',
+    summary: 'Scheduled execution is bound to the Session which owns each run.',
+    description: 'Scheduled execution is bound to the Session which owns each run.',
+    methods: [
+      {
+        signature: '@Remote({ resources: { session: sessionId => sessionId } }) listRuns(sessionId: SessionId): WorkflowRunSummary[]',
+        description: 'List runs owned by the authorized Session with their dispatch status.',
+        parameters: [{ name: 'sessionId', description: 'Session authorized by the Remote gateway.' }],
+        returns: 'Run inventory restricted to the Session.',
+      },
+      {
+        signature: '@Remote({ resources: { session: sessionId => sessionId } }) async getHardwareStatus(sessionId: SessionId, signal: AbortSignal): Promise<WorkflowHardwareStatus>',
+        description: 'Read Host hardware readiness and aggregate reservations across runs.',
+        parameters: [{ name: 'sessionId', description: 'Session authorized by the Remote gateway.' }, { name: 'signal', description: 'Cancellation of the Remote read.' }],
+        returns: 'Measured sandbox readiness and live shared reservations.',
+      },
+      {
+        signature: '@Remote({ resources: { session: sessionId => sessionId } }) validateDraft(sessionId: SessionId, input: WorkflowDraftRequest): WorkflowDraftPreview',
+        description: 'Preview changes against the observed run without saving the draft.',
+        parameters: [{ name: 'sessionId', description: 'Session owning the previewed run.' }, { name: 'input', description: 'Draft and observed revision and lease generation.' }],
+        returns: 'Validated digests, ports and node reuse preview.',
+      },
+      {
+        signature: '@Remote({ resources: { session: sessionId => sessionId } }) saveRevision(sessionId: SessionId, input: WorkflowDraftRequest): WorkflowFence',
+        description: 'Commit a changed draft for fresh approval when the run is inactive.',
+        parameters: [{ name: 'sessionId', description: 'Session owning the revised run.' }, { name: 'input', description: 'Reviewed successor and observed revision and lease generation.' }],
+        returns: 'Committed counters for the successor awaiting a new approval.',
+      },
+      {
+        signature: '@Remote({ resources: { session: sessionId => sessionId } }) getRunSnapshot(sessionId: SessionId, runId: string): WorkflowRemoteSnapshot',
+        description: 'Read a run and its artifacts only within the owning Session.',
+        parameters: [{ name: 'sessionId', description: 'Session authorized by the Remote gateway.' }, { name: 'runId', description: 'Run owned by the Session.' }],
+        returns: 'Persisted run and node/sample/artifact readback.',
+      },
+      {
+        signature: '@Remote({ resources: { session: sessionId => sessionId } }) createRun(sessionId: SessionId, input: WorkflowCreateRequest): WorkflowRemoteSnapshot',
+        description: 'Compile the workflow and persist an unapproved run in this Session.',
+        parameters: [{ name: 'sessionId', description: 'Session owning the new run.' }, { name: 'input', description: 'Decoded GIS workflow document.' }],
+        returns: 'The run at the human approval gate.',
+      },
+      {
+        signature: '@Remote({ resources: { session: sessionId => sessionId } }) approveRun(sessionId: SessionId, input: WorkflowRunRequest & WorkflowApprovalDigests): WorkflowRemoteSnapshot',
+        description: 'Record human approval only when all four digests and both counters match.',
+        parameters: [{ name: 'sessionId', description: 'Reviewed run\'s owning Session.' }, { name: 'input', description: 'Human confirmation of the exact four digests and observed counters.' }],
+        returns: 'Approved run. Grant this Remote method only to human-approval callers.',
+      },
+      {
+        signature: '@Remote({ resources: { session: sessionId => sessionId } }) startRun(sessionId: SessionId, input: WorkflowRunRequest): { queued: true }',
+        description: 'Queue an approved run for dispatch when its Agent becomes idle.',
+        parameters: [{ name: 'sessionId', description: 'Live Session owning the run.' }, { name: 'input', description: 'Approved run and observed counters.' }],
+        returns: 'Queued status. Poll getRunSnapshot for dispatch and completion.',
+      },
+      {
+        signature: '@Remote({ resources: { session: sessionId => sessionId } }) runSingleNode(sessionId: SessionId, input: WorkflowRunRequest & { nodeId: string }): { queued: true }',
+        description: 'Queue a single node after verifying approval and upstream completion.',
+        parameters: [{ name: 'sessionId', description: 'Live Session owning the run.' }, { name: 'input', description: 'Current counters and selected node with completed dependencies.' }],
+        returns: 'Queued status.',
+      },
+      {
+        signature: '@Remote({ resources: { session: sessionId => sessionId } }) controlRun(sessionId: SessionId, input: WorkflowRunRequest & { action: \'pause\' | \'resume\' | \'cancel\' }): { queued?: true }',
+        description: 'Pause or cancel a run, or queue it to resume on the owning Agent.',
+        parameters: [{ name: 'sessionId', description: 'Session owning the run.' }, { name: 'input', description: 'Pause, resume or cancel with both observed counters.' }],
+        returns: 'Committed or queued control status.',
+      },
+    ],
+  },
+  {
+    key: 'gisWorkflowDagTools',
+    summary: 'The scheduling provider invoked by workflow tools with their real Session and cancellation.',
+    description: 'The scheduling provider invoked by workflow tools with their real Session and cancellation.',
+    methods: [],
   },
   {
     key: 'goals',
@@ -5622,6 +5780,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface ActivationState {\n    id: string;\n    binding: Row[\'binding\'];\n    readiness: Row[\'readiness\'];\n    bundle: {\n        availability: \'installation\' | \'profile\' | \'missing\';\n        profileDeclared: boolean;\n        selected: boolean;\n        started: boolean;\n        declaredRow: \'matched\' | \'ambiguous\' | \'missing\';\n        separateRow: boolean;\n        protected: boolean;\n        error: string | null;\n        version: string | null;\n    } | null;\n    loader: {\n        enabled: boolean;\n        phase: \'pending\' | \'loading\' | \'active\' | \'failed\' | \'unloading\' | null;\n    } | null;\n}',
   },
   {
+    name: 'ActiveAssetSnapshot',
+    declaration: 'export interface ActiveAssetSnapshot extends AssetSnapshot {\n    readonly generation: number;\n    readonly previousSnapshotDigest: string | null;\n}',
+  },
+  {
     name: 'AdapterRegistrationHandle',
     declaration: 'export interface AdapterRegistrationHandle {\n    (): void;\n    replace(providers: string[]): void;\n}',
   },
@@ -5794,6 +5956,70 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface AssembledSection {\n    name: string;\n    text: string;\n    interpolate?: boolean;\n}',
   },
   {
+    name: 'AssetFile',
+    declaration: 'export interface AssetFile {\n    readonly path: string;\n    readonly sha256: string;\n    readonly size: number;\n}',
+  },
+  {
+    name: 'AssetGeneration',
+    declaration: 'export type AssetGeneration = {\n    readonly generation: number;\n    readonly assetSnapshotDigest: string;\n};',
+  },
+  {
+    name: 'AssetInventoryView',
+    declaration: 'export interface AssetInventoryView extends AssetGeneration {\n    readonly packs: readonly (AssetPackSummary & Pick<ListedAssetPack, \'installed\' | \'active\'>)[];\n    readonly history: readonly AssetGeneration[];\n}',
+  },
+  {
+    name: 'AssetJson',
+    declaration: 'export type AssetJson = null | boolean | number | string | readonly AssetJson[] | {\n    readonly [key: string]: AssetJson;\n};',
+  },
+  {
+    name: 'AssetManifestSummaries',
+    declaration: 'export type AssetManifestSummaries = {\n    profiles: Omit<ResolvedDatasetProfile, \'assetSnapshotDigest\' | \'profile\'>[];\n    recipes: Omit<ResolvedRecipe, \'assetSnapshotDigest\' | \'recipe\'>[];\n};',
+  },
+  {
+    name: 'AssetOperation',
+    declaration: 'export type AssetOperation<T> = {\n    ok: true;\n    value: T;\n} | {\n    ok: false;\n    code: AssetRegistryErrorCode;\n    message: string;\n    path?: string;\n};',
+  },
+  {
+    name: 'AssetPack',
+    declaration: 'export interface AssetPack {\n    readonly schemaVersion: 1;\n    readonly packDigest: string;\n    readonly packId: string;\n    readonly version: string;\n    readonly kind: AssetPackKind;\n    readonly files: readonly AssetFile[];\n}',
+  },
+  {
+    name: 'AssetPackInput',
+    declaration: 'export interface AssetPackInput {\n    readonly packId: string;\n    readonly version: string;\n    readonly kind: AssetPackKind;\n    readonly sourceDirectory: string;\n    readonly files: readonly string[];\n}',
+  },
+  {
+    name: 'AssetPackKind',
+    declaration: 'export type AssetPackKind = \'symbol-pack\' | \'rule-pack\' | \'dataset-profile\' | \'recipe\' | \'template\';',
+  },
+  {
+    name: 'AssetPackSummary',
+    declaration: 'export type AssetPackSummary = Pick<AssetPack, \'packId\' | \'version\' | \'kind\' | \'packDigest\'> & {\n    readonly fileCount: number;\n};',
+  },
+  {
+    name: 'AssetRegistry',
+    declaration: 'export class AssetRegistry {\n    constructor(root: string);\n    async installPack(input: AssetPackInput): Promise<AssetPack>;\n    async activatePack(packId: string, versionOrDigest: string, expectedSnapshot?: string): Promise<ActiveAssetSnapshot>;\n    async deactivatePack(packId: string, expectedDigest?: string): Promise<ActiveAssetSnapshot>;\n    async rollback(targetGenerationOrDigest?: number | string, expectedSnapshot?: string): Promise<ActiveAssetSnapshot>;\n    async uninstallPack(packId: string, versionOrDigest?: string, options?: UninstallOptions): Promise<void>;\n    async listPacks(): Promise<readonly ListedAssetPack[]>;\n    async inventory(historyLimit: number = 0): Promise<AssetRegistryInventory>;\n    async getActiveSnapshot(): Promise<ActiveAssetSnapshot>;\n    async verifySnapshot(digest?: string): Promise<AssetSnapshot>;\n}',
+  },
+  {
+    name: 'AssetRegistryErrorCode',
+    declaration: 'export type AssetRegistryErrorCode = \'ASSET_SNAPSHOT_DRIFT\' | \'INVALID_PACK\' | \'INVALID_PATH\' | \'INVALID_SCHEMA\' | \'INVALID_PARAMETERS\' | \'UNSUPPORTED_FILE\' | \'PACK_LIMIT\' | \'MALFORMED_XML\' | \'FORBIDDEN_XML\' | \'SANITIZER_UNAVAILABLE\' | \'NOT_FOUND\' | \'VERSION_CONFLICT\' | \'ACTIVE_PACK\' | \'STALE_PACK\' | \'INTEGRITY_ERROR\' | \'LOCK_UNAVAILABLE\' | \'PUBLICATION_UNKNOWN\' | \'CLEANUP_FAILED\' | \'IO_ERROR\';',
+  },
+  {
+    name: 'AssetRegistryInventory',
+    declaration: 'export interface AssetRegistryInventory {\n    readonly packs: readonly ListedAssetPack[];\n    readonly snapshot: ActiveAssetSnapshot;\n    readonly history: readonly AssetGeneration[];\n}',
+  },
+  {
+    name: 'AssetResolution',
+    declaration: 'export interface AssetResolution {\n    readonly assetSnapshotDigest: string;\n    readonly source: \'snapshot\' | \'builtin\';\n    readonly sha256: string;\n}',
+  },
+  {
+    name: 'AssetSnapshot',
+    declaration: 'export interface AssetSnapshot {\n    readonly schemaVersion: 1;\n    readonly assetSnapshotDigest: string;\n    readonly activePacks: readonly AssetPack[];\n}',
+  },
+  {
+    name: 'AssetSnapshotResolver',
+    declaration: 'export class AssetSnapshotResolver {\n    static async open(root: string, assetSnapshotDigest: string, builtins: BuiltinAssets = {}): Promise<AssetSnapshotResolver>;\n    async resolveDatasetProfile(profileId: string): Promise<ResolvedDatasetProfile>;\n    async resolveRecipe(recipeId: string): Promise<ResolvedRecipe>;\n    async summaries(): Promise<AssetManifestSummaries>;\n}',
+  },
+  {
     name: 'AssistantMessage',
     declaration: 'export interface AssistantMessage extends MessageBase {\n    readonly role: \'assistant\';\n    readonly source: ModelMessageSource;\n}',
   },
@@ -5920,6 +6146,14 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'BrandedNumber',
     declaration: 'export type BrandedNumber<B extends string> = number & {\n    readonly [BRAND]: B;\n};',
+  },
+  {
+    name: 'BuiltinAsset',
+    declaration: 'export interface BuiltinAsset {\n    readonly path: string;\n    readonly sha256: string;\n}',
+  },
+  {
+    name: 'BuiltinAssets',
+    declaration: 'export interface BuiltinAssets {\n    readonly profiles?: Readonly<Record<string, BuiltinAsset>>;\n    readonly recipes?: Readonly<Record<string, BuiltinAsset>>;\n}',
   },
   {
     name: 'BundleDetail',
@@ -6090,6 +6324,14 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type CompactionTrigger = \'pressure\' | \'context-overflow\';',
   },
   {
+    name: 'CompiledGisWorkflowV2',
+    declaration: 'export interface CompiledGisWorkflowV2 {\n    readonly workflow: GisWorkflowV2;\n    readonly order: readonly string[];\n    readonly nodePlans: readonly CompiledWorkflowNode[];\n    readonly approvalDigests: WorkflowApprovalDigests;\n}',
+  },
+  {
+    name: 'CompiledWorkflowNode',
+    declaration: 'export interface CompiledWorkflowNode {\n    readonly node: WorkflowNodeV2;\n    readonly workflowContract?: WorkflowToolContract;\n    readonly incoming: readonly WorkflowEdgeV2[];\n    readonly outputs: Readonly<Record<string, WorkflowPortValue>>;\n    readonly nodeFingerprint: string;\n}',
+  },
+  {
     name: 'CompositionRowEnablement',
     declaration: 'export type CompositionRowEnablement = boolean | \'conditional\';',
   },
@@ -6215,7 +6457,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'ContextSnapshot',
-    declaration: 'export interface ContextSnapshot {\n    readonly schemaVersion: 1;\n    readonly snapshotId: string;\n    readonly scope: {\n        readonly sessionId: SessionId;\n        readonly workspaceRef: string;\n    };\n    readonly status: \'READY\' | \'PARTIAL\' | \'NEEDS_INPUT\' | \'STALE\' | \'BLOCKED\';\n    readonly freshness: \'CURRENT\' | \'STALE\' | \'UNKNOWN\';\n    readonly items: readonly ContextItem[];\n    readonly gaps: readonly ContextGap[];\n    readonly omitted: {\n        readonly unauthorized: number;\n        readonly itemLimit: number;\n        readonly byteBudget: number;\n    };\n}',
+    declaration: 'export interface ContextSnapshot {\n    readonly schemaVersion: 1;\n    readonly snapshotId: string;\n    readonly scope: {\n        readonly sessionId: SessionId;\n        readonly workspaceRef: string;\n    };\n    readonly status: \'READY\' | \'PARTIAL\' | \'NEEDS_INPUT\' | \'STALE\' | \'BLOCKED\';\n    readonly freshness: \'CURRENT\' | \'STALE\' | \'UNKNOWN\';\n    readonly hardwareGuidance?: HardwareGuidance;\n    readonly items: readonly ContextItem[];\n    readonly gaps: readonly ContextGap[];\n    readonly omitted: {\n        readonly unauthorized: number;\n        readonly itemLimit: number;\n        readonly byteBudget: number;\n    };\n}',
   },
   {
     name: 'ContinuableCreateRequest',
@@ -6404,6 +6646,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'DatasetPreviewResult',
     declaration: 'export type DatasetPreviewResult = {\n    ok: true;\n    value: DatasetPreview;\n} | {\n    ok: false;\n    code: string;\n};',
+  },
+  {
+    name: 'DatasetProfile',
+    declaration: 'export interface DatasetProfile {\n    readonly variant: string;\n    readonly python: string;\n    readonly limits: Readonly<Record<string, number>>;\n    readonly [key: string]: AssetJson;\n}',
   },
   {
     name: 'DatasetRow',
@@ -6858,6 +7104,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type GisRetryPolicy = \'no-auto-retry\' | \'correct-input\';',
   },
   {
+    name: 'GisWorkflowV2',
+    declaration: 'export type GisWorkflowV2 = z.infer<typeof gisWorkflowV2Schema>;',
+  },
+  {
     name: 'GoalActivation',
     declaration: 'export type GoalActivation = \'armed\' | \'disarmed\';',
   },
@@ -7164,6 +7414,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'KvUnitDescriptor',
     declaration: 'export interface KvUnitDescriptor {\n    readonly name: string;\n    readonly version: number;\n    readonly tables: readonly string[];\n    readonly hasGlobal: boolean;\n    readonly layout?: \'single\' | \'per-record\';\n    readonly compatibleVersions?: readonly number[];\n}',
+  },
+  {
+    name: 'ListedAssetPack',
+    declaration: 'export interface ListedAssetPack extends AssetPack {\n    readonly installed: boolean;\n    readonly active: boolean;\n}',
   },
   {
     name: 'ListVersionsOptions',
@@ -8062,6 +8316,14 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type ReasoningEffortId = Branded<\'ReasoningEffortId\'>;',
   },
   {
+    name: 'Recipe',
+    declaration: 'export interface Recipe {\n    readonly schemaVersion: 1;\n    readonly engine: string;\n    readonly algorithm: string;\n    readonly parameters: Readonly<Record<string, RecipeParameter>>;\n}',
+  },
+  {
+    name: 'RecipeParameter',
+    declaration: 'export type RecipeParameter = {\n    readonly type: \'number\' | \'integer\';\n    readonly min: number;\n    readonly max: number;\n    readonly default?: number;\n    readonly required?: boolean;\n} | {\n    readonly type: \'string\';\n    readonly minLength: number;\n    readonly maxLength: number;\n    readonly default?: string;\n    readonly required?: boolean;\n} | {\n    readonly type: \'boolean\';\n    readonly default?: boolean;\n    readonly required?: boolean;\n};',
+  },
+  {
     name: 'RecommendationDetails',
     declaration: 'export type RecommendationDetails = {\n    readonly status: \'available\';\n    readonly title: LocalizedText;\n    readonly description: LocalizedText;\n    readonly enabled: boolean;\n} | {\n    readonly status: \'refused\';\n    readonly reason: \'unknown\' | \'unavailable\' | \'not-live-root\' | \'closing\';\n};',
   },
@@ -8214,8 +8476,16 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface ResolvedCredential {\n    value: string;\n    source: string;\n}',
   },
   {
+    name: 'ResolvedDatasetProfile',
+    declaration: 'export interface ResolvedDatasetProfile extends AssetResolution {\n    readonly profileId: string;\n    readonly profile: DatasetProfile;\n}',
+  },
+  {
     name: 'ResolvedNormalRetryPolicy',
     declaration: 'export interface ResolvedNormalRetryPolicy extends ResolvedRetryBackoff {\n    readonly mode: \'normal\';\n    readonly maxRetries: number;\n    readonly retryableCodes: readonly string[];\n}',
+  },
+  {
+    name: 'ResolvedRecipe',
+    declaration: 'export interface ResolvedRecipe extends AssetResolution {\n    readonly recipeId: string;\n    readonly recipe: Recipe;\n}',
   },
   {
     name: 'ResolvedRetryBackoff',
@@ -8308,6 +8578,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'SandboxPolicyRequest',
     declaration: 'export interface SandboxPolicyRequest {\n    session?: Session;\n    mode?: SandboxMode;\n}',
+  },
+  {
+    name: 'SandboxPublication',
+    declaration: 'export interface SandboxPublication {\n    artifactPath: string;\n    stagedPath: string;\n    targetPath: string;\n    sha256: string;\n}',
   },
   {
     name: 'SaveFileAttachment',
@@ -10210,6 +10484,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type UiRenderResult = UiNode;',
   },
   {
+    name: 'UninstallOptions',
+    declaration: 'export interface UninstallOptions {\n    readonly forceDeactivate?: boolean;\n}',
+  },
+  {
     name: 'UpdateBundleOptions',
     declaration: 'export interface UpdateBundleOptions {\n    readonly registry?: Registry;\n    readonly requestId?: PluginInstallRequestId;\n}',
   },
@@ -10224,6 +10502,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'UserMessage',
     declaration: 'export interface UserMessage extends MessageBase {\n    readonly role: \'user\';\n}',
+  },
+  {
+    name: 'VerifiedFact',
+    declaration: 'export type VerifiedFact = {\n    name: string;\n    value: number | boolean;\n    unit: string;\n    definition: string;\n    formulaVersion: string;\n    sourceField: string;\n    readbackHash: string;\n};',
   },
   {
     name: 'VerifiedWebhookDelivery',
@@ -10386,12 +10668,76 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type WorkflowAgentOutcome = \'completed\' | \'failed\' | \'cancelled\';',
   },
   {
+    name: 'WorkflowCreateRequest',
+    declaration: 'export interface WorkflowCreateRequest {\n    workflow: JsonValue;\n}',
+  },
+  {
+    name: 'WorkflowDraftRequest',
+    declaration: 'export interface WorkflowDraftRequest extends WorkflowRunRequest {\n    workflow: GisWorkflowV2;\n}',
+  },
+  {
+    name: 'WorkflowEdgeV2',
+    declaration: 'export type WorkflowEdgeV2 = GisWorkflowV2[\'edges\'][number];',
+  },
+  {
+    name: 'WorkflowEvidence',
+    declaration: 'export interface WorkflowEvidence {\n    verified: boolean;\n    diagnostic?: \'MISSING_VERIFIED_FACTS\' | \'INVALID_VERIFIED_FACTS\';\n    sources: Source[];\n    verifiedFacts: (VerifiedFact & {\n        sources: Source[];\n    })[];\n    artifacts: z.infer<typeof artifact>[];\n    receiptDigests: string[];\n}',
+  },
+  {
+    name: 'WorkflowFence',
+    declaration: 'export interface WorkflowFence {\n    readonly expectedRevision: number;\n    readonly expectedLeaseGeneration: number;\n}',
+  },
+  {
+    name: 'WorkflowHardwareStatus',
+    declaration: 'export interface WorkflowHardwareStatus {\n    backends: HardwareGuidance[\'backends\'];\n    activeLeases: {\n        count: number;\n        cpuThreads: number;\n        ramMiB: number;\n    } | null;\n    quarantinedGpuUuids: string[];\n}',
+  },
+  {
     name: 'WorkflowMeta',
     declaration: 'export interface WorkflowMeta {\n    name: string;\n    description: string;\n    whenToUse?: string;\n    phases?: WorkflowPhase[];\n}',
   },
   {
+    name: 'WorkflowNodePorts',
+    declaration: 'export interface WorkflowNodePorts {\n    nodeId: string;\n    inputs: WorkflowPortView[];\n    outputs: WorkflowPortView[];\n}',
+  },
+  {
+    name: 'WorkflowNodeRequest',
+    declaration: 'export interface WorkflowNodeRequest {\n    readonly compiled: CompiledGisWorkflowV2;\n    readonly nodeId: string;\n    readonly runId: string;\n    readonly beforeCommit?: WorkflowSandboxContext[\'beforeCommit\'];\n    readonly bindings?: Readonly<Record<string, ToolExecutionSuccess[\'value\']>>;\n}',
+  },
+  {
+    name: 'WorkflowNodeResult',
+    declaration: 'export interface WorkflowNodeResult extends WorkflowEvidence {\n    callId: ToolCallId;\n    nodeFingerprint: string;\n    value: ToolExecutionSuccess[\'value\'];\n}',
+  },
+  {
+    name: 'WorkflowNodeV2',
+    declaration: 'export type WorkflowNodeV2 = GisWorkflowV2[\'nodes\'][number];',
+  },
+  {
     name: 'WorkflowPhase',
     declaration: 'export interface WorkflowPhase {\n    title: string;\n    detail?: string;\n    provider?: string;\n    model?: string;\n}',
+  },
+  {
+    name: 'WorkflowPortValue',
+    declaration: 'export interface WorkflowPortValue {\n    readonly dataType: string;\n    readonly crs?: Crs;\n    readonly unit: Unit;\n}',
+  },
+  {
+    name: 'WorkflowPortView',
+    declaration: 'export interface WorkflowPortView {\n    name: string;\n    dataType: string;\n    crs: string;\n    unit: string;\n}',
+  },
+  {
+    name: 'WorkflowRemoteArtifact',
+    declaration: 'export interface WorkflowRemoteArtifact {\n    artifactId: string;\n    nodeId: string;\n    sampleId: string | null;\n    artifactPath: string;\n    sha256: string;\n    mimeType: string | null;\n    publicationState: \'reported\' | \'intent_recorded\' | \'published\' | \'rolled_back\';\n    metadata: JsonValue;\n}',
+  },
+  {
+    name: 'WorkflowRemoteFact',
+    declaration: 'export type WorkflowRemoteFact = {\n    name: string;\n    value: number | boolean;\n    unit: string;\n    definition: string;\n    formulaVersion: string;\n    sourceField: string;\n    readbackHash: string;\n    sources: (\'content\' | \'value\')[];\n};',
+  },
+  {
+    name: 'WorkflowRemoteNode',
+    declaration: 'export interface WorkflowRemoteNode {\n    nodeId: string;\n    toolName: string | null;\n    state: string;\n    attempt: number;\n    dirty: boolean;\n    verified: boolean;\n    diagnostic: string | null;\n    verifiedFacts: WorkflowRemoteFact[];\n}',
+  },
+  {
+    name: 'WorkflowRemoteSnapshot',
+    declaration: 'export interface WorkflowRemoteSnapshot {\n    run: WorkflowRunSummary & {\n        workflow: GisWorkflowV2;\n    };\n    fence: WorkflowFence;\n    queued: boolean;\n    nodes: WorkflowRemoteNode[];\n    samples: {\n        sampleId: string;\n        nodeId: string;\n        state: string;\n        verifiedFacts: WorkflowRemoteFact[];\n    }[];\n    artifacts: WorkflowRemoteArtifact[];\n    ports: WorkflowNodePorts[];\n}',
   },
   {
     name: 'WorkflowResult',
@@ -10406,12 +10752,16 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface WorkflowRun {\n    readonly id: WorkflowRunId;\n    readonly meta: WorkflowMeta;\n    readonly result: Promise<WorkflowResult>;\n    cancel(reason?: string): void;\n    dispose(): Promise<void>;\n}',
   },
   {
-    name: 'WorkflowRunId',
-    declaration: 'export type WorkflowRunId = Branded<\'WorkflowRunId\'>;',
-  },
-  {
     name: 'WorkflowRunInfo',
     declaration: 'export interface WorkflowRunInfo {\n    id: WorkflowRunId;\n    meta: WorkflowMeta;\n}',
+  },
+  {
+    name: 'WorkflowRunRequest',
+    declaration: 'export interface WorkflowRunRequest extends WorkflowFence {\n    runId: string;\n}',
+  },
+  {
+    name: 'WorkflowSandboxContext',
+    declaration: 'export interface WorkflowSandboxContext {\n    readonly budget: {\n        maxCpuThreads: number;\n        maxRamMiB: number;\n        maxWallClockSec: number;\n        allowGpu: boolean;\n    };\n    readonly runId: string;\n    readonly signal: AbortSignal;\n    readonly beforeCommit?: (files: readonly SandboxPublication[]) => () => void;\n}',
   },
   {
     name: 'WorkflowStartRequest',
@@ -10420,6 +10770,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'WorkflowStopReason',
     declaration: 'export type WorkflowStopReason = \'completed\' | \'cancelled\' | \'error\';',
+  },
+  {
+    name: 'WorkflowToolContract',
+    declaration: 'export type WorkflowToolContract = z.infer<typeof workflowToolContractSchema>;',
   },
   {
     name: 'Workspace',

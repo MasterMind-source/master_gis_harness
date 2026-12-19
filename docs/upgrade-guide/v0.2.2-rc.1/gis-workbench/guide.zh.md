@@ -15,6 +15,8 @@ GIS 目录查询现在用包清单摘要集合的 SHA-256 标识包版本。旧�
 
 预览来源认证和项目关联现在要求受审生产者的收据。此前部分本地关联仅需匹配路径或工具名。历史 v1 收据仍可读取。
 
+GIS 工作流拒绝空间声明不完整、资产变更未固定快照和监控提案上限超过五次的配置。GIS 工作流 Remote 返回图与证据视图。硬件和共享租约由 `getHardwareStatus` 返回。
+
 ## 迁移
 
 1. 从配置的 `cordis.patch.yml` 移除对已删除插件和预设的引用。清除指向旧预设的 `agent-preset-registry.config.selectedDefault`，并移除 SDK 集成对 `download_office()` 和 `deepseek_harness.office` 的调用。
@@ -22,3 +24,5 @@ GIS 目录查询现在用包清单摘要集合的 SHA-256 标识包版本。旧�
 3. 确认新会话使用所选 GIS 预设。恢复旧会话时应显示旧预设 ID 并提示迁移。
 4. 目录读取方应允许 `source.packageBaseline` 为 64 位十六进制值，核对 `source.toolSource` 为 `static`。运行 `python3 -B packages/gis/plugin-catalog/scripts/generate-catalog.py` 重新生成目录，追加 `--check` 再次运行以确认一致。
 5. 核对生产者 `package.json` 中的 `dshGis` 收据格式和相应授权。证据不足时，用获准的工具向新路径输出，核实调用 ID 和哈希后再执行 `project.associate`。保留原会话不变。
+6. 通过 `gisWorkflowDag.getRunSnapshot` 读取运行计数与证据，通过 `getHardwareStatus` 轮询沙箱就绪状态和共享租约。从配置中移除 `gisWorkflowResources` 提供方。使用每个用户的共享账本，或统一指定 `GIS_RESOURCE_BROKER_DB`。另一连接在该数据库中预留的资源应在下一次刷新时显示。
+7. 检查 `gis-workflow.v2.json`。为空间数据源填写 `declaredCrs` 和 `declaredUnit`，为激活和回滚固定 `assetSnapshotDigest`，回滚时指定 `params.targetGeneration` 或 `params.targetDigest`。对 `gis.asset.activate`，将 `params.selector` 中的版本号替换为 `gis.asset.list` 列出的已安装包的 `packDigest`（64 位小写十六进制 SHA-256 摘要）。将 `cordis.patch.yml` 中的 `maxMonitorProposals` 设为 0 到 5，验证草稿并审批新摘要。

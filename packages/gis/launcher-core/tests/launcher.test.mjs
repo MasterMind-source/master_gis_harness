@@ -9,7 +9,7 @@ import { join, win32 } from 'node:path'
 import { test } from 'node:test'
 import { reap } from '../src/containers.ts'
 import { doctor } from '../src/doctor.ts'
-import { instances, instanceId } from '../src/instances.ts'
+import { instances, instanceId, settings } from '../src/instances.ts'
 import { launcher } from '../src/index.ts'
 import { supervise } from '../src/supervisor.ts'
 
@@ -37,6 +37,9 @@ test('portable IDs, independent homes, selected config replacement and deletion'
     assert.equal(state.instances[1].authorizeGeoaiDev, undefined)
     assert.deepEqual(state.usage, await app.dispatch({ action: 'usage' }))
     assert.equal(state.usage.totalTokens, 0)
+    assert.ok(state.packOptions.some(row => row.id === config.packs[0] && row.kind === 'core'))
+    assert.ok(!state.packOptions.some(row => row.id === 'gis-pack-foundation'))
+    assert.ok(state.packOptions.some(row => row.id === 'gis-pack-geoai-dev' && row.requiresSeparateAuthorization))
     await assert.rejects(app.messages('one', 'r', '{}', AbortSignal.timeout(1000)), /NOT_RUNNING/)
     assert.equal(state.selected, 'two')
     await assert.rejects(app.dispatch({ action: 'delete' }))
@@ -47,6 +50,11 @@ test('portable IDs, independent homes, selected config replacement and deletion'
     symlinkSync(store.path('one'), join(root, 'instances', 'evil'), 'junction')
     assert.throws(() => store.delete('evil'))
   } finally { await app.close() }
+})
+
+test('saved choices can grow beyond the original pack directory', () => {
+  const packs = Array.from({ length: 24 }, (_, index) => 'gis-pack-example-' + index)
+  assert.deepEqual(settings({ mode: 'oci', packs: [...packs, packs[0]] }).packs, packs)
 })
 
 test('stdio JSON IPC handles malformed records and persists selection across CLI processes', t => {
@@ -108,6 +116,31 @@ test('Windows OCI lists missing engine and WSL2 remediation, with a working VM a
   const generic = probes('win32', { 'powershell.exe': null, 'cmdkey.exe': 'LegacyGeneric:target=gis-launcher-core/deepseek' })
   assert.ok(doctor('oci', 'D:\\GIS', 1, generic).ready)
   assert.equal(doctor('native', 'D:\\GIS', 1, probes('win32')).ready, false)
+})
+
+test('doctor includes hardware evidence without changing prerequisite readiness', () => {
+  const host = probes('linux')
+  const run = host.run
+  Object.assign(host, {
+    resources: () => ({
+      cpu: { logicalCores: 12, physicalCores: 6, availableCores: 5, platform: 'linux', arch: 'x64' },
+      ram: { totalMiB: 9000, availableMiB: 4800 },
+    }),
+    run(command, ...args) {
+      if (command === '/usr/bin/bwrap' && args.includes('--unshare-all')) return 'gis-hardware-ok'
+      if (command === 'nvidia-smi') return 'GPU-12345678-1234-1234-1234-123456789abc, sample, 2500, 2200, Disabled, 8.6'
+      return run(command, ...args)
+    },
+  })
+  const { hardwareProfile, ready, checks } = doctor('native', '/', 10, host)
+  assert.ok(ready)
+  assert.deepEqual(checks.filter(row => !row.ok), [])
+  assert.equal(hardwareProfile.cpu.logicalCores, 12)
+  assert.equal(hardwareProfile.ram.availableMiB, 4800)
+  assert.equal(hardwareProfile.backends.cpu.isolationTier, 'cpu_only')
+  assert.equal(hardwareProfile.backends.cuda.detected, true)
+  assert.equal(hardwareProfile.backends.cuda.runnableInSandbox, false)
+  assert.match(hardwareProfile.backends.cuda.reason, /bwrap/)
 })
 
 test('macOS checks Apple Keychain and rejects a stopped Linux VM', () => {

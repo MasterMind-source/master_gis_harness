@@ -139,7 +139,11 @@ def calculate(point_type):
 
 
 def worker():
-    for which,limit in ((resource.RLIMIT_AS,LIMITS['maxMemoryBytes']),(resource.RLIMIT_CPU,LIMITS['cpuSeconds']),
+    _, as_hard = resource.getrlimit(resource.RLIMIT_AS)
+    as_limit = LIMITS['maxMemoryBytes']
+    if as_hard != resource.RLIM_INFINITY:
+        as_limit = min(as_limit, as_hard)
+    for which,limit in ((resource.RLIMIT_AS,as_limit),(resource.RLIMIT_CPU,LIMITS['cpuSeconds']),
                         (resource.RLIMIT_FSIZE,LIMITS['maxResultBytes']),(resource.RLIMIT_CORE,0)):
         resource.setrlimit(which,(limit,limit))
     point_type,identity = backend()

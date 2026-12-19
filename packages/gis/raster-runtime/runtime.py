@@ -211,7 +211,7 @@ def describe(path, limits, layout, shape, fields):
     from osgeo import gdal, osr
     gdal.UseExceptions()
     osr.UseExceptions()
-    for key, val in {'GDAL_PAM_ENABLED': 'NO', 'GDAL_DISABLE_READDIR_ON_OPEN': 'EMPTY_DIR', 'GDAL_DRIVER_PATH': 'disable', 'GDAL_PYTHON_DRIVER_PATH': 'disable', 'PROJ_NETWORK': 'OFF', 'GDAL_ENABLE_WMS_CACHE': 'NO', 'CPL_VSIL_CURL_ALLOWED_EXTENSIONS': '', 'GDAL_CACHEMAX': '16'}.items():
+    for key, val in {'GDAL_PAM_ENABLED': 'NO', 'GDAL_DISABLE_READDIR_ON_OPEN': 'EMPTY_DIR', 'GDAL_DRIVER_PATH': 'disable', 'GDAL_PYTHON_DRIVER_PATH': 'disable', 'PROJ_NETWORK': 'OFF', 'GDAL_ENABLE_WMS_CACHE': 'NO', 'CPL_VSIL_CURL_ALLOWED_EXTENSIONS': '', 'GDAL_CACHEMAX': str(min(16, int(os.getenv('GDAL_CACHEMAX', '16'))))}.items():
         gdal.SetConfigOption(key, val)
     driver = 'ENVI' if layout else 'GTiff'
     try:

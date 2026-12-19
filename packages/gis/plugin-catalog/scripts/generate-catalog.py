@@ -1,4 +1,4 @@
-"""Generate the GIS catalog and audited capabilities from the registry, manifests and static tools."""
+"""Generate the GIS catalog and audited capabilities from pinned designs and static tools."""
 import argparse
 import hashlib
 import json
@@ -6,7 +6,8 @@ from pathlib import Path
 import re
 import subprocess
 
-from capabilities import audit
+from capabilities import audit, audit_extensions
+from workflow_contracts import workflow_contracts
 
 
 def digest(path):
@@ -39,46 +40,102 @@ ALIASES = {'spatial-join': 'gis-vector-spatial-join'}
 PACKAGE = Path(__file__).resolve().parents[1]
 
 
-def selected(path):
-    if path.name != 'plugin-registry.current':
-        return path
-    version = path.read_text().strip()
-    if not re.fullmatch(r'v[23]-[a-f0-9]{64}', version):
-        raise ValueError('invalid registry pointer')
-    registry = path.parent / 'registries' / version / 'registry.json'
-    if digest(registry) != version[3:] or json.loads(registry.read_text())['generation'] != int(version[1]):
-        raise ValueError('registry digest or generation mismatch')
-    return registry
+def active_extensions(path, worktree, baseline_ids):
+    active, seen, skill_ids = {}, set(baseline_ids), set()
+    for slot in json.loads(path.read_text())['extensions']:
+        plugin, stage, status, directory = (slot[key] for key in ('id', 'stage', 'status', 'packagePath'))
+        if (not re.fullmatch(r'gis-[a-z0-9]+(?:-[a-z0-9]+)*', plugin) or plugin in seen
+                or type(stage) is not int or stage < 1 or status not in ('reserved', 'active')
+                or not re.fullmatch(r'packages/gis/[a-z0-9]+(?:-[a-z0-9]+)*', directory)):
+            raise ValueError(f'invalid V8 slot: {plugin}')
+        seen.add(plugin)
+        if status == 'reserved':
+            if set(slot) != {'id', 'stage', 'status', 'packagePath'}:
+                raise ValueError(f'reserved slot carries registration metadata: {plugin}')
+            continue
+        if (not all(isinstance(slot.get(key), str) and slot[key].strip() for key in ('name', 'category'))
+                or slot.get('subtype') not in ('I', 'II', 'III-A', 'III-B')
+                or slot.get('designStatus') not in ('DESIGNED', 'REVIEWED')):
+            raise ValueError(f'incomplete active design: {plugin}')
+        skills = slot.get('skills', [])
+        if not isinstance(skills, list):
+            raise ValueError(f'invalid extension skills: {plugin}')
+        for skill in skills:
+            if (not isinstance(skill, str) or not re.fullmatch(r'[a-z0-9]+(?:-[a-z0-9]+)*', skill)
+                    or skill in skill_ids or not (worktree/'skills'/skill/'SKILL.md').is_file()):
+                raise ValueError(f'duplicate or missing extension skill: {plugin}/{skill}')
+            skill_ids.add(skill)
+        active[plugin] = slot
+    return active
+
+
+def extension_module(slot, package, primary):
+    entrypoint = slot.get('entrypoint', '.')
+    if entrypoint == '.' and slot['id'] != primary or (
+        entrypoint != '.' and not re.fullmatch(r'\./[a-z0-9]+(?:-[a-z0-9]+)*', entrypoint)
+    ):
+        raise ValueError(f'invalid extension entrypoint: {slot["id"]}')
+    target = package.get('exports', {}).get(entrypoint)
+    if isinstance(target, dict):
+        target = target.get('default', target.get('import'))
+    if not isinstance(target, str) or not re.fullmatch(r'\./lib/(?:[a-zA-Z0-9_-]+/)*[a-zA-Z0-9_-]+\.m?js', target):
+        raise ValueError(f'missing built extension export: {slot["id"]}/{entrypoint}')
+    return dict(specifier=package['name'] + entrypoint[1:], file=slot['packagePath'] + target[1:])
 
 
 def generate(registry_file, worktree, matrix=None, release_hosts=()):
-    registry_file = selected(registry_file)
     registry = json.loads(registry_file.read_text())
-    design = registry['canonicalPlugins']
-    all_ids = {row['id'] for row in design}
-    if not all_ids or registry['counts']['canonicalPlugins'] != len(design) or len(design) != len(all_ids):
-        raise ValueError('canonical ID count or uniqueness mismatch')
+    baseline = registry['canonicalPlugins']
+    baseline_ids = {row['id'] for row in baseline}
+    remote = registry['deferredRemote']
+    if not baseline_ids or len(baseline) != len(baseline_ids) or len(set(remote)) != len(remote) or not set(remote) <= baseline_ids:
+        raise ValueError('invalid canonical baseline or remote inventory')
+    active = active_extensions(registry_file.with_name('v8-extensions.json'), worktree, baseline_ids)
+    design = [*baseline, *active.values()]
+    all_ids = baseline_ids | active.keys()
+    by_path = {}
+    for slot in active.values():
+        by_path.setdefault(slot['packagePath'], {})[slot['id']] = slot
     static = json.loads(subprocess.check_output(['node', PACKAGE/'scripts/static-tools.mjs', worktree]))
-    packages, observed = {}, {}
+    packages, observed, modules = {}, {}, {}
     manifests, capabilities = {}, {}
+    internal = set(INTERNAL)
     for manifest in sorted((worktree/'packages/gis').glob('*/package.json')):
         directory = manifest.parent.name
         package = json.loads(manifest.read_text())
         plugin = ALIASES.get(directory, 'gis-' + directory)
+        slots = by_path.get(manifest.parent.relative_to(worktree).as_posix(), {})
+        primary = plugin if plugin in baseline_ids or plugin in slots else None
         # Unregistered runtime libraries without tools cannot contribute grants.
-        if plugin not in all_ids and directory not in INTERNAL and not static[directory] and 'dshGis' not in package:
+        if primary is None and directory not in INTERNAL and not slots and not static[directory] and not (
+            {'dshGis', 'dshGisExtensions'} & package.keys()
+        ):
             continue
         manifests[directory] = digest(manifest)
-        audit(package, static[directory], capabilities)
+        if (primary is not None or slots) and package['name'] != '@deepseek-ai/dsh-' + plugin:
+            raise ValueError(f'mismatched GIS package name: {manifest}')
+        if slots or 'dshGisExtensions' in package:
+            observed.update(audit_extensions(package, static[directory], capabilities, slots.keys(), primary))
+            for owner, slot in slots.items():
+                modules[owner] = extension_module(slot, package, primary)
+        else:
+            audit(package, static[directory], capabilities)
+            observed[plugin] = static[directory]
         if directory in INTERNAL:
-            continue
-        name = package['name']
-        if plugin in packages or name != '@deepseek-ai/dsh-' + plugin:
-            raise ValueError(f'duplicate or mismatched canonical package: {manifest}')
-        packages[plugin] = name
-        observed[plugin] = static[directory]
+            if primary is None:
+                observed.pop(plugin, None)
+                if not slots:
+                    continue
+            else:
+                internal.remove(directory)
+        for owner in slots.keys() | ({plugin} if primary or not slots else set()):
+            if owner in packages:
+                raise ValueError(f'duplicate canonical owner: {owner}')
+            packages[owner] = package['name']
     if packages.keys() != all_ids or not set(INTERNAL) <= static.keys():
         raise ValueError(f'manifest/registry mismatch: {all_ids ^ packages.keys()}')
+    if len({module['specifier'] for module in modules.values()}) != len(modules):
+        raise ValueError('duplicate V8 module export')
     if matrix:
         for plugin, names in registrations(matrix, release_hosts).items():
             if plugin not in observed or not names.issubset(observed[plugin]):
@@ -98,9 +155,10 @@ def generate(registry_file, worktree, matrix=None, release_hosts=()):
     if not seen:
         raise ValueError('empty static tool inventory')
     static_digest = hashlib.sha256(json.dumps(observed, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
-    return dict(schema=1, registryGeneration=registry['generation'], registrySha256=digest(registry_file),
-                packageBaseline=hashlib.sha256(json.dumps(manifests, sort_keys=True).encode()).hexdigest(),
-                toolSource='static', registrationSha256=[static_digest], entries=entries), capabilities
+    catalog = dict(schema=1, registryGeneration=registry['generation'], registrySha256=digest(registry_file),
+                   packageBaseline=hashlib.sha256(json.dumps(manifests, sort_keys=True).encode()).hexdigest(),
+                   toolSource='static', registrationSha256=[static_digest], entries=entries)
+    return catalog, capabilities, sorted(internal), remote, dict(sorted(modules.items()))
 
 
 def literal(value):
@@ -114,37 +172,54 @@ def literal(value):
     return json.dumps(value)
 
 
-def render(catalog):
+def render(catalog, internal, remote, modules):
     prefix = {key: value for key, value in catalog.items() if key != 'entries'}
     lines = [literal(row) for row in catalog['entries']]
-    return ('/** Generated from the selected registry, GIS manifests and static defineTool declarations. */\n'
-            f'export const internalLibraries = {literal(INTERNAL)}\n'
+    return ('/** Generated from pinned GIS designs, manifests and static defineTool declarations. */\n'
+            f'export const internalLibraries = {literal(internal)}\n'
             f'export const directoryAliases = {literal(ALIASES)}\n'
+            f'export const deferredRemote = {literal(remote)}\n'
+            f'export const extensionModules = {literal(modules)}\n'
             '/** Static declarations by canonical owner. Runtime admission is evaluated separately. */\n'
             'export default {\n' +
             ''.join(f'  {key}: {literal(value)},\n' for key, value in prefix.items()) +
             '  entries: [\n    ' + ',\n    '.join(lines) + ',\n  ],\n}\n')
 
 
+def render_workflows(capabilities):
+    rows = workflow_contracts(capabilities)
+    return ('/** Generated from reviewed workflow contracts and audited static GIS tool names. */\n'
+            "import type { WorkflowToolContract } from './workflow-contracts.ts'\n\n"
+            '/** Reviewed port, execution and approval policies keyed by tool name. */\n'
+            'export default {\n' +
+            ''.join(f'  {literal(tool)}: {literal(row)},\n' for tool, row in sorted(rows.items())) +
+            '} satisfies Record<string, WorkflowToolContract>\n')
+
+
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('registry', type=Path, nargs='?', default=PACKAGE.parents[3]/'.pi/coord/plugin-registry.current')
+    parser.add_argument('registry', type=Path, nargs='?', default=PACKAGE/'catalog-baseline.json')
     parser.add_argument('worktree', type=Path, nargs='?', default=PACKAGE.parents[2])
     parser.add_argument('registration_matrix', type=Path, nargs='?')
     parser.add_argument('release_hosts', nargs='*', type=Path)
     parser.add_argument('--check', action='store_true')
     args = parser.parse_args()
-    catalog, capabilities = generate(args.registry, args.worktree, args.registration_matrix, args.release_hosts)
+    catalog, capabilities, internal, remote, modules = generate(
+        args.registry, args.worktree, args.registration_matrix, args.release_hosts)
     table = ("/** Generated from audited dshGis declarations by generate-catalog.py. */\n"
              "export default {\n" + ''.join(f"  {literal(tool)}: {literal(row)},\n"
                                               for tool, row in sorted(capabilities.items())) + "} as const\n")
-    for filename, content in [('catalog.generated.ts', render(catalog)), ('capabilities.generated.ts', table)]:
-        target = PACKAGE/'src'/filename
+    for target, content in [
+        (PACKAGE/'src/catalog.generated.ts', render(catalog, internal, remote, modules)),
+        (PACKAGE/'src/capabilities.generated.ts', table),
+        (PACKAGE.parent/'agent-planning/src/workflow-contracts.generated.ts', render_workflows(capabilities)),
+    ]:
         if args.check:
             if not target.exists() or target.read_text() != content:
-                raise SystemExit(f'stale GIS {filename}')
+                raise SystemExit(f'stale GIS {target.name}')
         else:
             target.write_text(content)
     print(json.dumps(dict(status='PASS', generation=catalog['registryGeneration'],
-                          canonical=len(catalog['entries']), tools=sum(len(row['tools']) for row in catalog['entries']),
+                          canonical=len(catalog['entries']), local=len(catalog['entries']) - len(remote),
+                          tools=sum(len(row['tools']) for row in catalog['entries']),
                           registrySha256=catalog['registrySha256'])))

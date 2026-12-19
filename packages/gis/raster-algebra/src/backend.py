@@ -202,7 +202,7 @@ def operate(job, runtime):
     import numpy as np
     gdal.UseExceptions()
     osr.UseExceptions()
-    gdal.SetCacheMax(16 * 1024 * 1024)
+    gdal.SetCacheMax(min(16, int(os.getenv('GDAL_CACHEMAX', '16'))) << 20)
     budget = Budget(job)
     budget.check()
     algebra, specs, expr = validate(job['request'])
@@ -419,7 +419,11 @@ def main(job_path,runtime):
         # Cold GDAL native loading can stall below this address-space floor.
         # Reject before applying RLIMIT_AS; never silently raise the host budget.
         require(memory >= 1073741824, 'RESOURCE_LIMIT', 'Cold GDAL worker requires at least 1 GiB memoryBytes')
-        resource.setrlimit(resource.RLIMIT_AS, (memory, memory))
+        _, as_hard = resource.getrlimit(resource.RLIMIT_AS)
+        as_limit = memory
+        if as_hard != resource.RLIM_INFINITY:
+            as_limit = min(as_limit, as_hard)
+        resource.setrlimit(resource.RLIMIT_AS, (as_limit, as_limit))
         file_limit = min(job['limits']['maxFileBytes'], job['limits']['maxTempBytes'])
         resource.setrlimit(resource.RLIMIT_FSIZE, (file_limit, file_limit))
         job['_cancelled'] = [False]

@@ -6,7 +6,11 @@ import runpy
 import sys
 
 limits = json.load(sys.stdin)
-resource.setrlimit(resource.RLIMIT_AS, (limits["memoryBytes"],) * 2)
+_, as_hard = resource.getrlimit(resource.RLIMIT_AS)
+as_limit = limits["memoryBytes"]
+if as_hard != resource.RLIM_INFINITY:
+    as_limit = min(as_limit, as_hard)
+resource.setrlimit(resource.RLIMIT_AS, (as_limit, as_limit))
 sys.path.insert(0, "/deps")
 spec = spec_from_file_location("gis_geoai_kit", "/app/__init__.py", submodule_search_locations=["/app"])
 kit = module_from_spec(spec)

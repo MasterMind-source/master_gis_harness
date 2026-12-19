@@ -3,6 +3,7 @@ from hashlib import sha256
 import json
 import math
 from pathlib import Path
+import os
 import resource
 import sys
 
@@ -21,8 +22,12 @@ def require(condition, code):
 
 
 def backend():
+    _, as_hard = resource.getrlimit(resource.RLIMIT_AS)
+    as_limit = LIMITS['addressSpaceBytes']
+    if as_hard != resource.RLIM_INFINITY:
+        as_limit = min(as_limit, as_hard)
     for kind, value in (
-        (resource.RLIMIT_AS, LIMITS['addressSpaceBytes']),
+        (resource.RLIMIT_AS, as_limit),
         (resource.RLIMIT_CPU, LIMITS['cpuSeconds']),
         (resource.RLIMIT_FSIZE, LIMITS['maxRasterOutputBytes']),
         (resource.RLIMIT_CORE, 0),
@@ -34,7 +39,10 @@ def backend():
     import numpy as np
     gdal.UseExceptions()
     osr.UseExceptions()
-    gdal.SetCacheMax(LIMITS['gdalCacheBytes'])
+    cache_bytes = LIMITS['gdalCacheBytes']
+    if 'GDAL_CACHEMAX' in os.environ:
+        cache_bytes = min(cache_bytes, int(os.environ['GDAL_CACHEMAX']) << 20)
+    gdal.SetCacheMax(cache_bytes)
     version = gdal.VersionInfo('RELEASE_NAME')
     proj = '.'.join(map(str, (osr.GetPROJVersionMajor(), osr.GetPROJVersionMinor(), osr.GetPROJVersionMicro())))
     db = Path('/usr/share/proj/proj.db')

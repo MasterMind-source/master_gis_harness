@@ -470,7 +470,7 @@ def virtual_bytes():
 
 
 def execute(job):
-    from osgeo import gdal, ogr, osr
+    from osgeo import gdal, osr
 
     tool, args, limits = job['tool'], job['args'], job['limits']
     raster_path, extra_path, output = request_paths(tool, args)
@@ -502,6 +502,8 @@ def execute(job):
                 report['mask'] = extra.receipt
             report.update(zones=None, results=list(band_rows(ds, bands, args.get('distribution'), mask)))
         else:
+            from osgeo import ogr
+
             require(ogr.GetGEOSVersionMajor() > 0, 'BACKEND_UNAVAILABLE', 'GDAL must have GEOS support')
             backend['geosVersion'] = '.'.join(map(str, (ogr.GetGEOSVersionMajor(), ogr.GetGEOSVersionMinor(), ogr.GetGEOSVersionMicro())))
             geo, xsr, area = grid(ds)
@@ -550,12 +552,14 @@ def main():
         resource.setrlimit(resource.RLIMIT_FSIZE, (file_limit,) * 2)
         try:
             deny_network()
-            from osgeo import gdal, ogr, osr
+            from osgeo import gdal, osr
             import numpy
+            if job['tool'] == ZONAL:
+                from osgeo import ogr
+                ogr.UseExceptions()
         except (ImportError, OSError, RuntimeError) as error:
             raise Refusal('BACKEND_UNAVAILABLE', 'Configure system Python with GDAL, NumPy and libseccomp') from error
         gdal.UseExceptions()
-        ogr.UseExceptions()
         osr.UseExceptions()
         for key, value in {'GDAL_DRIVER_PATH': 'disable', 'GDAL_PYTHON_DRIVER_PATH': 'disable',
                            'GDAL_PAM_ENABLED': 'NO', 'GDAL_DISABLE_READDIR_ON_OPEN': 'EMPTY_DIR',
@@ -563,12 +567,16 @@ def main():
                            'PROJ_NETWORK': 'OFF', 'OGR_SQLITE_LOAD_EXTENSIONS': '',
                            'OGR_SQLITE_USE_OGR_VFS': 'NO', 'GDAL_NUM_THREADS': '1'}.items():
             gdal.SetConfigOption(key, value)
-        gdal.SetCacheMax(16 << 20)
-        # GDAL and NumPy map large shared libraries during cold start. Count
-        # that fixed native footprint separately, then cap allocations made by
-        # the analysis at the configured worker budget.
+        gdal.SetCacheMax(min(16, int(os.getenv('GDAL_CACHEMAX', '16'))) << 20)
+        # The inherited ceiling includes the GDAL and NumPy mappings.
         ceiling = virtual_bytes() + limits['memoryBytes']
+        _, as_hard = resource.getrlimit(resource.RLIMIT_AS)
+        if as_hard != resource.RLIM_INFINITY:
+            ceiling = min(ceiling, as_hard)
         resource.setrlimit(resource.RLIMIT_AS, (ceiling, ceiling))
+        if 'gis_phase_timing' in sys._xoptions:
+            from time import monotonic_ns
+            print(f'dsh-gis-phase ready {monotonic_ns()}', file=sys.stderr, flush=True)
         result = execute(job)
     except Refusal as error:
         result = encode({'success': False, 'code': error.code, 'message': str(error)})

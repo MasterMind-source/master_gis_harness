@@ -2,7 +2,7 @@
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { directoryAliases } from '../plugin-catalog/src/catalog.generated.ts'
+import directory, { directoryAliases, extensionModules, internalLibraries } from '../plugin-catalog/src/catalog.generated.ts'
 import { compilePacks, compose } from './packs.mjs'
 import { DEFAULT_SCHEMA, Type, dump } from 'js-yaml'
 
@@ -16,6 +16,14 @@ const schema = DEFAULT_SCHEMA.extend([new Type('tag:yaml.org,2002:js', {
 })])
 const prefix = '@deepseek-ai/dsh-'
 const shippingLayers = ['base', 'web-app', 'gis-data-preview'].map(id => prefix + id)
+const extensionPackages = Object.fromEntries(directory.entries.filter(({ id }) => Object.hasOwn(extensionModules, id))
+  .map(({ id, packageName }) => [id, packageName]))
+const extensionHosts = Object.keys(source.hosts).filter(id => Object.hasOwn(extensionPackages, id))
+const activationConfig = selection => ({
+  schemaVersion: 1, revision: selection.revision,
+  entries: [...selection.plugins, ...selection.deferred]
+    .map(id => ({ id, binding: null, requires: [], optional: [], readiness: 'unknown' })),
+})
 
 /** @returns Map of profile IDs to generated declarations, preset and distribution metadata. */
 export function compileProfiles() {
@@ -28,7 +36,7 @@ export function compileProfiles() {
       throw new Error(`Business Profile requires one project-session mount: ${id}`)
     }
     const selection = compose(packs, profile.packs, id === 'gis-dev-authoring')
-    for (const plugin of [...tools, ...optional]) {
+    for (const plugin of [...tools, ...optional, ...extensionHosts]) {
       if (plugin.startsWith('gis-') && plugin !== 'gis-workbench-policy' && !selection.plugins.includes(plugin)) {
         throw new Error('Unowned compatibility projection ' + plugin)
       }
@@ -44,6 +52,9 @@ export function compileProfiles() {
     })
     const preset = { id, name, plugins: agentRows }
     const hosts = structuredClone(source.hosts)
+    hosts['gis-plugin-activation'] = {
+      id: 'gis-plugin-activation', name: prefix + 'gis-plugin-activation', config: activationConfig(selection),
+    }
     if (discovery) hosts['gis-agent-tool-discovery'].config = discovery
     Object.assign(hosts['gis-context-bridge'].config, { profile: id, modelSkillAllowlist: modelSkills })
     const { 'gis-plugin-catalog': catalog, ...otherHosts } = hosts
@@ -52,8 +63,9 @@ export function compileProfiles() {
       { insert: [catalog, { id: `preset-${id}`, name: prefix + 'agent-preset', config: preset }, ...Object.values(otherHosts)] },
     ]
     const plugins = [...tools.filter(key => key.startsWith('gis-') && !optional.includes(key)), 'gis-data-preview', catalog.id,
-      'gis-agent-context', 'gis-agent-tool-discovery']
-    if ([...plugins, ...optional].some(key => /(?:map-layout|map-styling|earth-engine|gpu|mcp)/u.test(key))) {
+      'gis-agent-context', 'gis-agent-tool-discovery', 'gis-plugin-activation', ...extensionHosts]
+    if ([...plugins, ...optional].some(key => /(?:gpu|mcp)/u.test(key)
+      || internalLibraries.includes(key.slice(4)) || source.deferredRemote.includes(key))) {
       throw new Error(`Unapproved module in ${id}`)
     }
     const bundle = {
@@ -64,7 +76,7 @@ export function compileProfiles() {
     }
     const packProfile = { id, bundles: [...shippingLayers, prefix + id], skills, modelSkills }
     const dependencies = Object.fromEntries([prefix + 'agent-preset', ...agentRows.map(row => row.name),
-      ...Object.values(hosts).map(row => row.name)].sort().map(name => [name, 'workspace:*']))
+      ...Object.values(hosts).map(row => extensionPackages[row.id] ?? row.name)].sort().map(name => [name, 'workspace:*']))
     return [id, { patch, preset, bundle, packProfile, dependencies }]
   }))
 }
@@ -84,17 +96,21 @@ export function launcherPatch(selection, configs = {}, platform = process.platfo
   const policy = preset.plugins.find(row => row.id === 'gis-workbench-policy')
   if (selection.enabledPacks.includes('gis-pack-geoai-dev')) policy.config.authoring = true
   const moduleURL = id => {
+    if (Object.hasOwn(extensionModules, id)) return pathToFileURL(join(root, extensionModules[id].file)).href
     const directory = Object.keys(directoryAliases).find(key => directoryAliases[key] === id) ?? id.slice(4)
     return pathToFileURL(join(root, 'packages/gis', directory, 'lib/index.js')).href
   }
-  const hosts = ['gis-bundle-manifest', 'gis-job-management', 'gis-plugin-activation', 'gis-agent-plugin-creation']
+  const hosts = ['gis-bundle-manifest', 'gis-job-management', 'gis-agent-plugin-creation']
     .filter(id => selected.has(id)).map(id => ({ id, name: moduleURL(id) }))
-  const activation = hosts.find(row => row.id === 'gis-plugin-activation')
-  activation.config = { schemaVersion: 1, revision: selection.revision,
-    entries: [...selected].map(id => ({ id, binding: null, requires: [], optional: [], readiness: 'unknown' })) }
-  const inherited = new Set([...Object.keys(source.hosts), 'gis-data-preview', ...hosts.map(row => row.id)])
+  const activation = { id: 'gis-plugin-activation', config: activationConfig(selection) }
+  const inherited = new Set([...Object.keys(source.hosts), activation.id, 'gis-data-preview', ...hosts.map(row => row.id)])
+  const hostOverrides = []
+  const literalConfig = id => ({ expression: 'JSON.parse(' + JSON.stringify(JSON.stringify(configs[id])) + ')' })
   for (const id of Object.keys(configs)) {
-    if (!selected.has(id) || inherited.has(id)) throw new Error('Unselected plugin configuration ' + id)
+    if (!selected.has(id) || (inherited.has(id) && !extensionHosts.includes(id))) {
+      throw new Error('Unselected plugin configuration ' + id)
+    }
+    if (extensionHosts.includes(id)) hostOverrides.push({ id, config: literalConfig(id), disabled: false })
   }
   for (const id of selected) {
     if (inherited.has(id)) continue
@@ -103,7 +119,7 @@ export function launcherPatch(selection, configs = {}, platform = process.platfo
     row.name = moduleURL(id)
     if (Object.hasOwn(configs, id)) {
       // Keep deployment data literal even when an object contains an expression field.
-      row.config = { expression: 'JSON.parse(' + JSON.stringify(JSON.stringify(configs[id])) + ')' }
+      row.config = literalConfig(id)
       delete row.disabled
     } else if (platform === 'win32' && row.config) {
       for (const key of ['memoryBytes', 'maxMemoryBytes']) {
@@ -115,14 +131,17 @@ export function launcherPatch(selection, configs = {}, platform = process.platfo
   }
   const bridge = structuredClone(base.patch[1].insert.find(row => row.id === 'gis-context-bridge').config)
   Object.assign(bridge, { enabledPacks: selection.enabledPacks, packRevision: selection.revision, deferredTools: selection.deferredTools })
-  return [{ insert: hosts }, { id: 'preset-gis-core', config: preset }, { id: 'gis-context-bridge', config: bridge }]
+  return [{ insert: hosts }, activation, ...hostOverrides, { id: 'preset-gis-core', config: preset }, { id: 'gis-context-bridge', config: bridge }]
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const profiles = compileProfiles()
   const [action, ...args] = process.argv.slice(2)
   if (action === '--packs') {
-    console.log(JSON.stringify({ version: source.version, packs, deferredRemote: source.deferredRemote }))
+    console.log(JSON.stringify({ version: source.version, packs, deferredRemote: source.deferredRemote, extensionPackages }))
+  } else if (action === '--pack-options') {
+    console.log(JSON.stringify(Object.values(packs).filter(pack => pack.kind !== 'foundation')
+      .map(({ id, kind, requiresSeparateAuthorization = false }) => ({ id, kind, requiresSeparateAuthorization }))))
   } else if (action === '--compose' || action === '--patch') {
     const grant = '--authorize-geoai-dev'
     const selected = compose(packs, args.filter(arg => arg !== grant), args.includes(grant))

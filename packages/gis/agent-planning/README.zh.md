@@ -1,5 +1,5 @@
 ---
-description: "只读校验 GIS 执行计划，比较修订对后续步骤的影响。"
+description: "校验 GIS 计划、比较修订，并在空闲会话中执行经审阅的工作流节点。"
 kind: package-bundle
 ---
 
@@ -9,13 +9,14 @@ kind: package-bundle
 
 ## 概述
 
-只读校验 GIS 执行计划，比较修订对后续步骤的影响。
+校验 GIS 计划、比较修订，并在空闲会话中执行经审阅的工作流节点。
 
 ## 目录
 
 - [用法](#usage)
 - [准备计划](#prepare-a-plan)
 - [比较修订](#compare-revisions)
+- [编译工作流](#compile-a-workflow)
 - [观察与修正执行](#observe-and-correct-execution)
 - [开发备注](#dev-note)
 - [模型体验](#model-experience)
@@ -41,6 +42,23 @@ A binding names a declared string parameter and refers to either a versioned art
 Call `compare(agent, previous, next, expectedPreviousRevision, signal)` with both complete drafts and the earlier revision digest. The service rejects a stale digest or different plan ID. It returns added and removed steps, changed roots, transitively invalidated existing steps and structurally preserved steps. An input digest change reaches only its consumers and descendants. A goal change affects every surviving step. Re-run `prepare` against current native step admission before using a revised plan.
 
 The integration layer retains the digest returned by `evidenceRevision` separately from its artifact manifest. Pass both revisions, branch, session and verified step receipts to `compareEvidence`. Bind tool and runtime versions, schema, parameter and QC fingerprints and output hashes to each step. Missing or untrusted evidence invalidates producers and descendants. Verified replacements invalidate prior consumers. Always repeat admission and permission checks before reuse.
+
+<a id="compile-a-workflow"></a>
+## 编译工作流
+
+将解码后的 `gis-workflow.v2.json` 传入 `compileGisWorkflowV2`。编译结果包含拓扑顺序、已解析端口、节点指纹和四项审批摘要。编译失败时抛出 `WorkflowValidationError`，包含诊断代码及可用的节点、端口或连线标识。`gis.asset.activate` 节点须固定 `assetSnapshotDigest`，并将已安装资产包的 64 位小写十六进制 SHA-256 摘要 `packDigest` 填入 `params.selector`。使用版本号会触发 `PACK_DIGEST_REQUIRED`。宿主负责工具的实时准入，并核验实际输入和输出是否符合空间声明。
+
+结构节点通过 `params.dataType` 声明数据类型。输入节点开放 `output`，输出节点接收 `input`，扇出节点在 `input` 接收同类型集合，在 `output` 开放元素类型。每个空间输入都需声明受支持的 EPSG 标识及坐标单位，包括未连线的数据源。经审阅的工具契约定义输入参数、输出和必需绑定。`vector.reproject` 的工作流契约接收 EPSG:4326 输入，并从 `targetCrs` 解析投影输出的 CRS。具体字段和端口连线参见[工作流示例](tests/fixtures/gis-workflow.v2.json)。
+
+将同一工作流的两个修订传给 `computeDirtyNodes`。比较工具契约版本时，保留较早修订的编译结果。移动画布节点会保留审批摘要和节点指纹。资产快照变更会使绑定该快照的所有节点失效。较早修订无法编译时，比较两个修订需要宿主提供已验证的完成指纹。新修订必须通过编译。宿主提供完成指纹时，缺失或不匹配的指纹也会使节点及其所有后继节点失效。
+
+宿主调用 `ctx.gisAgentPlanning.executeWorkflowNode(agent, { compiled, nodeId, runId, bindings }, signal)` 执行一个已启用的工具节点。`bindings` 仅提供每条入边对应的目标端口值，无入边时可省略。执行前会重新核对内置声明和指纹。仅由补充声明编译的工具不能执行。
+
+交互轮次或维护任务占用会话时，调用以 `SESSION_BUSY` 拒绝。桥接层在 `runMaintenance` 中使用当前会话的工具集，要求插件准入和工作台授权。原生调用通过 `exec.toolSet.gisWorkflow` 接收快照摘要、资源类别和预算。取消后，已启动的调用结束才会释放会话。失败后需要核查可能已产生的副作用。
+
+`extractVerifiedFacts(result, context)` 按 `toolName`、`sessionId` 和 `callId` 核验两种结果表示。相同事实合并来源，矛盾时抛出 `CONFLICTING_VERIFIED_FACTS`。证据缺失或无效时返回 `verified: false` 和诊断。产物摘要来自生产者回执，复用前仍须核验文件。Cordis 宿主日志 `gis.workflow.node` 记录节点标识、耗时、状态、回执摘要和事实，不保存原始参数或返回值。日志保留期由宿主导出器决定。
+
+GIS Web 配置将 `@deepseek-ai/dsh-gis-agent-planning/workflow-dag` 与[工作流宿主](../../schedule/schedule/README.zh.md)一同挂载。九个 `gis.workflow.*` 工具以 `gis.receipt.v2` 返回状态和验证事实。审批会请会话操作者确认四项已审阅摘要。会话空闲后开始执行。
 
 <a id="observe-and-correct-execution"></a>
 ## 观察与修正执行
@@ -69,7 +87,7 @@ The validation and revision comparison run locally.
 
 #### KV 缓存影响
 
-The service makes no prompt or tool declaration changes.
+挂载可选工作流插件会将其工具声明加入模型请求。单独挂载规划服务不添加提示词。
 
 <a id="known-limitations-and-deferred-work"></a>
 ## 已知限制与后续工作

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -9,6 +9,15 @@ import { SessionId } from '../../../core/session/lib/index.js'
 import { projectToolSchema } from '../../../core/tools/lib/index.js'
 import { toolSchemaSha256 } from '../../agent-tool-discovery/lib/index.js'
 import { planningToolSchemaSha256 } from '../lib/index.js'
+import catalog from '../../plugin-catalog/lib/types/catalog.generated.js'
+import manifest from '../../bundle-manifest/profiles.json' with { type: 'json' }
+
+function expectedTools(profile, assets) {
+  const plugins = new Set([...manifest.profiles[profile].tools, ...Object.keys(manifest.hosts)])
+  if (!assets) plugins.delete('gis-asset-registry')
+  const gis = catalog.entries.filter(entry => plugins.has(entry.id)).flatMap(entry => entry.tools)
+  return [...gis, 'skill', 'working_directory'].sort()
+}
 
 const geoPackage = 'geo-package'
 const signal = new AbortController().signal
@@ -28,14 +37,26 @@ test('mounted profiles expose Host planning and validate the scalar reprojection
   const work = await mkdtemp(join(tmpdir(), 'gis-mounted-planning-'))
   t.after(() => rm(work, { recursive: true, force: true }))
   const matrix = {}
-  for (const [profile, count] of [['gis-core', 25], ['gis-terrain-hydro', 23]]) {
-    await t.test(profile, async () => {
-      const previous = [process.env.GIS_WORKSPACE_ROOT, process.env.DSH_HOME]
-      process.env.GIS_WORKSPACE_ROOT = work
-      process.env.DSH_HOME = join(work, profile)
+  const cases = ['gis-core', 'gis-terrain-hydro'].flatMap(profile => [{ profile, assets: false }, { profile, assets: true }])
+  for (const { profile, assets } of cases) {
+    const label = assets ? profile + '-with-assets' : profile
+    await t.test(label, async () => {
+      const keys = ['GIS_WORKSPACE_ROOT', 'DSH_HOME', 'GIS_ASSET_ROOT', 'GIS_ASSET_IMPORT_ROOT']
+      const previous = keys.map(key => process.env[key])
       let ctx
       let handle
       try {
+        process.env.GIS_WORKSPACE_ROOT = work
+        process.env.DSH_HOME = join(work, label)
+        if (assets) {
+          const imports = join(work, label + '-imports')
+          await mkdir(imports)
+          process.env.GIS_ASSET_ROOT = join(work, label + '-registry')
+          process.env.GIS_ASSET_IMPORT_ROOT = imports
+        } else {
+          delete process.env.GIS_ASSET_ROOT
+          delete process.env.GIS_ASSET_IMPORT_ROOT
+        }
         ;({ ctx } = await runProfile({ environment: loadLayeredEnv('dsh'), profile, patchFiles: [],
           args: ['--port', '0', '--no-open'] }))
         handle = await ctx.agents.create({
@@ -50,10 +71,12 @@ test('mounted profiles expose Host planning and validate the scalar reprojection
         try {
           const definitions = ctx.tools.definitions(agent, admission)
           const declarations = definitions.map(def => projectToolSchema(def, false))
-          assert.equal(declarations.length, count)
+          const names = declarations.map(item => item.name)
+          assert.deepEqual(names.sort(), expectedTools(profile, assets))
           if (profile === 'gis-terrain-hydro') assert.ok(declarations.some(item => item.name === 'raster.sample_points'))
           assert.equal(declarations.some(item => /planning/u.test(item.name)), false)
           assert.equal(typeof ctx.gisAgentPlanning.prepare, 'function')
+          if (assets) return
           matrix[profile] = declarations.map(compatibility).sort((a, b) => a.name.localeCompare(b.name))
           if (profile !== 'gis-core') return
           const project = name => declarations.find(item => item.name === name)
@@ -155,7 +178,7 @@ test('mounted profiles expose Host planning and validate the scalar reprojection
       } finally {
         await handle?.dispose()
         await ctx?.fiber.dispose()
-        for (const [i, key] of ['GIS_WORKSPACE_ROOT', 'DSH_HOME'].entries()) {
+        for (const [i, key] of keys.entries()) {
           if (previous[i] === undefined) delete process.env[key]
           else process.env[key] = previous[i]
         }

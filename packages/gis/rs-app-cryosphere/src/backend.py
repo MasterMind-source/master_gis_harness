@@ -38,7 +38,10 @@ def load_backend():
         raise Rejected('BACKEND_UNAVAILABLE')
     gdal.UseExceptions()
     osr.UseExceptions()
-    gdal.SetCacheMax(LIMITS['gdalCacheBytes'])
+    cache_bytes = LIMITS['gdalCacheBytes']
+    if 'GDAL_CACHEMAX' in os.environ:
+        cache_bytes = min(cache_bytes, int(os.environ['GDAL_CACHEMAX']) << 20)
+    gdal.SetCacheMax(cache_bytes)
     crs = osr.SpatialReference()
     crs.ImportFromWkt(GRID['crsWkt'])
     crs.SetAxisMappingStrategy(osr.OAMS_TRADITIONAL_GIS_ORDER)
@@ -141,7 +144,11 @@ def calculate(gdal, crs):
 
 def main():
     resource.setrlimit(resource.RLIMIT_CPU, (LIMITS['cpuSeconds'], LIMITS['cpuSeconds'] + 1))
-    resource.setrlimit(resource.RLIMIT_AS, (LIMITS['addressSpaceBytes'], LIMITS['addressSpaceBytes']))
+    _, as_hard = resource.getrlimit(resource.RLIMIT_AS)
+    as_limit = LIMITS['addressSpaceBytes']
+    if as_hard != resource.RLIM_INFINITY:
+        as_limit = min(as_limit, as_hard)
+    resource.setrlimit(resource.RLIMIT_AS, (as_limit, as_limit))
     resource.setrlimit(resource.RLIMIT_FSIZE, (LIMITS['maxProductBytes'], LIMITS['maxProductBytes']))
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
     os.umask(0o077)

@@ -202,7 +202,11 @@ def prepare(job):
     if version!=job["gdal_version"]:
         raise Refusal("BACKEND_UNAVAILABLE")
     proj=".".join(str(f()) for f in (osr.GetPROJVersionMajor,osr.GetPROJVersionMinor,osr.GetPROJVersionMicro))
-    resource.setrlimit(resource.RLIMIT_AS,(1024**3,1024**3))
+    _, as_hard = resource.getrlimit(resource.RLIMIT_AS)
+    as_limit = 1024**3
+    if as_hard != resource.RLIM_INFINITY:
+        as_limit = min(as_limit, as_hard)
+    resource.setrlimit(resource.RLIMIT_AS, (as_limit, as_limit))
     cap=job["max_output_bytes"]
     resource.setrlimit(resource.RLIMIT_FSIZE,(cap,cap))
     gdal.UseExceptions()

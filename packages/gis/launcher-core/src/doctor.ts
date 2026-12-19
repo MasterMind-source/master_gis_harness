@@ -1,10 +1,11 @@
 /** Host prerequisites with replaceable command and storage probes. */
 import { spawnSync } from 'node:child_process'
 import { statfsSync } from 'node:fs'
+import { probeHardwareProfile, type HardwareProbeHost, type HardwareProfile } from '@deepseek-ai/dsh-gis-sandbox-runner/hardware'
 import { hostEnv } from './common.ts'
 import { windowsTarget } from './credentials.ts'
 
-const local = {
+const local: HardwareProbeHost & { node: string; free(path: string): number } = {
   os: process.platform, arch: process.arch, node: process.versions.node,
   free(path: string) {
     const stat = statfsSync(path)
@@ -27,6 +28,7 @@ interface Diagnosis {
   wsl2: boolean | null
   checks: { name: string; ok: boolean; action: string }[]
   ready: boolean
+  hardwareProfile: HardwareProfile
 }
 
 /** Diagnose prerequisites without reading a key or starting a VM.
@@ -59,7 +61,7 @@ export function doctor(mode: 'native' | 'oci', root: string, minBytes: number, h
   check('python', available(windows ? 'python.exe' : os === 'linux' ? '/usr/bin/python3' : 'python3',
     '-I', '-B', '-c', 'import sqlite3,sys; sys.exit(sys.version_info < (3,13))'),
   'Install host Python 3.13+ with SQLite for W2 verification and sandbox control.')
-  const engines = ['docker', 'podman'].map((engine) => {
+  const engines = (['docker', 'podman'] as const).map((engine) => {
     const installed = available(engine, '--version')
     const format = engine === 'docker' ? '{{.OSType}}' : '{{.Host.Os}}'
     const ready = installed && host.run(engine, 'info', '--format', format) === 'linux'
@@ -79,5 +81,10 @@ export function doctor(mode: 'native' | 'oci', root: string, minBytes: number, h
     check('vm', ready, windows || mac ? 'Start Docker Desktop in Linux mode or run podman machine start.'
       : 'Start a local Docker or Podman engine and check user access.')
   }
-  return { os, arch, node, mode, freeBytes, minBytes, engines, wsl2, checks, ready: checks.every(row => row.ok) }
+  const configuredEngine = process.env.GIS_OCI_ENGINE
+  const engine = configuredEngine === 'docker' || configuredEngine === 'podman' ? configuredEngine
+    : engines.find(row => row.ready)?.engine ?? 'docker'
+  const hardwareProfile = probeHardwareProfile({ mode: mode === 'native' ? 'L1_BWRAP' : 'L1_OCI', engine },
+    host === local ? undefined : host)
+  return { os, arch, node, mode, freeBytes, minBytes, engines, wsl2, checks, ready: checks.every(row => row.ok), hardwareProfile }
 }

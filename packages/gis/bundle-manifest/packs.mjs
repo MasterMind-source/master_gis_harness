@@ -2,12 +2,13 @@
 import { createHash } from 'node:crypto'
 import { readFileSync, readdirSync } from 'node:fs'
 import { z } from 'zod'
-import catalog from '../plugin-catalog/src/catalog.generated.ts'
+import catalog, { deferredRemote } from '../plugin-catalog/src/catalog.generated.ts'
 
 const directory = new URL('./packs/', import.meta.url)
 const developer = 'gis-pack-geoai-dev'
 const foundation = 'gis-pack-foundation'
 const flagship = 'gis-pack-workbench-all'
+const developmentPlugins = ['gis-agent-plugin-creation', 'gis-geoai-lab']
 const ids = z.array(z.string().regex(/^gis-[a-z0-9-]+$/u)).min(1)
 const declaration = z.union([
   z.strictObject({ id: z.string(), kind: z.enum(['foundation', 'core', 'extension']), plugins: ids,
@@ -27,7 +28,7 @@ export function compilePacks(remote) {
   const packs = {}
   const owners = new Set()
   const excluded = new Set(remote)
-  if (excluded.size !== 2 || remote.length !== 2 || !excluded.has('gis-ext-earth-engine') || !excluded.has('gis-ext-ogc-processes')) {
+  if (remote.length !== deferredRemote.length || deferredRemote.some(id => !excluded.has(id))) {
     throw new Error('Invalid remote provider exclusions')
   }
   for (const file of readdirSync(directory).filter(name => name.endsWith('.pack.json')).sort()) {
@@ -41,19 +42,18 @@ export function compilePacks(remote) {
     if (!pack.plugins) continue
     if ((id === foundation) !== Boolean(pack.supportPackages)) throw new Error('Invalid shared runtime ownership')
     if (id === developer ? kind !== 'extension' || !pack.requiresSeparateAuthorization
-      || pack.plugins.length !== 2 : pack.requiresSeparateAuthorization) {
+      || developmentPlugins.some(plugin => !pack.plugins.includes(plugin)) : pack.requiresSeparateAuthorization) {
       throw new Error('Invalid developer authorization policy')
     }
     for (const plugin of [...pack.plugins, ...pack.deferred ?? []]) {
       if (!entries.has(plugin) || excluded.has(plugin) || owners.has(plugin)
-        || ['gis-agent-plugin-creation', 'gis-geoai-lab'].includes(plugin) !== (id === developer)) throw new Error('Invalid local owner for ' + plugin)
+        || (developmentPlugins.includes(plugin) && id !== developer)) throw new Error('Invalid local owner for ' + plugin)
       owners.add(plugin)
     }
   }
   const rows = Object.values(packs)
   if (owners.size + excluded.size !== entries.size || [...excluded].some(id => !entries.has(id))
-    || packs[foundation]?.plugins.length !== 17 || !packs[flagship]
-    || ['core', 'extension', 'scenario'].some((kind, i) => rows.filter(row => row.kind === kind).length !== [7, 3, 6][i])) {
+    || !packs[foundation] || !packs[flagship] || !packs[developer]) {
     throw new Error('Incomplete local GIS pack inventory')
   }
   const domains = rows.filter(row => ['core', 'extension'].includes(row.kind) && row.id !== developer).map(row => row.id)

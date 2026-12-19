@@ -93,6 +93,26 @@ export const VIEWER_ENDPOINT_CLASSES = {
   'account/startSignIn': 'owner-only', // owner account and sign-in; the served page never reads it
   'account/watch': 'owner-only', // owner account and sign-in; the served page never reads it
   'account/watchExpiry': 'owner-only', // owner account and sign-in; the served page never reads it
+  // Session visibility alone does not grant access to workflow parameters, paths or draft previews.
+  'gisAssetRegistry/listInventory': 'owner-only',
+  'gisAssetRegistry/installPack': 'owner-only',
+  'gisAssetRegistry/activatePack': 'owner-only',
+  'gisAssetRegistry/deactivatePack': 'owner-only',
+  'gisAssetRegistry/rollbackSnapshot': 'owner-only',
+  'gisAssetRegistry/uninstallPack': 'owner-only',
+  'gisAssetRegistry/verifySnapshot': 'owner-only',
+  'gisWorkflowDag/listRuns': 'owner-only',
+  'gisWorkflowDag/getRunSnapshot': 'owner-only',
+  'gisWorkflowDag/validateDraft': 'owner-only',
+  // Hardware probes report Host-wide reservations and device identities.
+  'gisWorkflowDag/getHardwareStatus': 'owner-only',
+  // Only the operator can change, approve or dispatch a workflow.
+  'gisWorkflowDag/createRun': 'owner-only',
+  'gisWorkflowDag/saveRevision': 'owner-only',
+  'gisWorkflowDag/approveRun': 'owner-only',
+  'gisWorkflowDag/startRun': 'owner-only',
+  'gisWorkflowDag/runSingleNode': 'owner-only',
+  'gisWorkflowDag/controlRun': 'owner-only',
   'job/follow': 'owner-only', // owner background jobs
   'job/kill': 'owner-only', // owner background jobs
   'job/list': 'owner-only', // owner background jobs

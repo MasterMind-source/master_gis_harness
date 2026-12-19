@@ -370,13 +370,17 @@ def run(job):
         deny_network(); from osgeo import gdal, osr, ogr; import numpy as np
     except (ImportError, RuntimeError, OSError) as error:
         raise Refusal('BACKEND_UNAVAILABLE', 'Configure Linux Python with GDAL, NumPy and libseccomp') from error
-    resource.setrlimit(resource.RLIMIT_AS, (limits['memoryBytes'],) * 2)
+    _, as_hard = resource.getrlimit(resource.RLIMIT_AS)
+    as_limit = limits['memoryBytes']
+    if as_hard != resource.RLIM_INFINITY:
+        as_limit = min(as_limit, as_hard)
+    resource.setrlimit(resource.RLIMIT_AS, (as_limit, as_limit))
     resource.setrlimit(resource.RLIMIT_FSIZE, (max(limits['maxOutputBytes'], limits['maxFileBytes']),) * 2)
     gdal_version = gdal.VersionInfo('RELEASE_NAME')
     require(job['pyshedsVersion'] == '0.5' and np.__version__ == '2.3.5' and gdal_version == job['gdalVersion'], 'BACKEND_VERSION', 'Installed NumPy or GDAL version differs from deployment')
     gdal.UseExceptions(); osr.UseExceptions()
     for key, value in {'GDAL_DISABLE_READDIR_ON_OPEN': 'EMPTY_DIR', 'GDAL_PAM_ENABLED': 'NO', 'GDAL_NUM_THREADS': '1', 'GEOREF_SOURCES': 'INTERNAL', 'GTIFF_SRS_SOURCE': 'GEOKEYS', 'PROJ_NETWORK': 'OFF'}.items(): gdal.SetConfigOption(key, value)
-    gdal.SetCacheMax(16 << 20)
+    gdal.SetCacheMax(min(16, int(os.getenv('GDAL_CACHEMAX', '16'))) << 20)
     return execute(job, Path.cwd(), {'name': 'GDAL/D8 bundle contract', 'pyshedsVersion': job['pyshedsVersion'], 'gdalVersion': gdal_version, 'numpyVersion': np.__version__, 'executionMode': 'python'})
 
 

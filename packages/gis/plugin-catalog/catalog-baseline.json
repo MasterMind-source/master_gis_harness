@@ -1,0 +1,772 @@
+{
+  "generation": 3,
+  "deferredRemote": [
+    "gis-ext-earth-engine",
+    "gis-ext-ogc-processes"
+  ],
+  "canonicalPlugins": [
+    {
+      "id": "gis-3d-analysis",
+      "name": "三维测量与空间分析",
+      "category": "III-A-08 · 三维地理信息与点云 / D2_三维建模与空间分析",
+      "subtype": "III-A",
+      "designStatus": "REVIEWED"
+    },
+    {
+      "id": "gis-3d-conversion",
+      "name": "三维格式与地理定位",
+      "category": "III-A-08 · 三维地理信息与点云 / D2_三维建模与空间分析",
+      "subtype": "III-A",
+      "designStatus": "REVIEWED"
+    },
+    {
+      "id": "gis-3d-digital-twin",
+      "name": "数字孪生对象与状态关联",
+      "category": "III-A-08 · 三维地理信息与点云 / D3_Web三维与数字孪生",
+      "subtype": "III-A",
+      "designStatus": "RESERVED"
+    },
+    {
+      "id": "gis-3d-modeling",
+      "name": "三维模型加工",
+      "category": "III-A-08 · 三维地理信息与点云 / D2_三维建模与空间分析",
+      "subtype": "III-A",
+      "designStatus": "RESERVED"
+    },
+    {
+      "id": "gis-3d-scene",
+      "name": "三维场景组织",
+      "category": "III-A-08 · 三维地理信息与点云 / D2_三维建模与空间分析",
+      "subtype": "III-A",
+      "designStatus": "RESERVED"
+    },
+    {
+      "id": "gis-3d-tiles",
+      "name": "三维瓦片与流式数据",
+      "category": "III-A-08 · 三维地理信息与点云 / D3_Web三维与数字孪生",
+      "subtype": "III-A",
+      "designStatus": "REVIEWED"
+    },
+    {
+      "id": "gis-3d-web",
+      "name": "Web三维展示与交互",
+      "category": "III-A-08 · 三维地理信息与点云 / D3_Web三维与数字孪生",
+      "subtype": "III-A",
+      "designStatus": "RESERVED"
+    },
+    {
+      "id": "gis-agent-context",
+      "name": "GIS 专业上下文适配与筛选",
+      "category": "I · 适配与增强",
+      "subtype": "I",
+      "designStatus": "DESIGNED"
+    },
+    {
+      "id": "gis-agent-planning",
+      "name": "GIS 专业任务规划与重规划",
+      "category": "I · 适配与增强",
+      "subtype": "I",
+      "designStatus": "DESIGNED"
+    },
+    {
+      "id": "gis-agent-plugin-creation",
+      "name": "GIS Plugin 自主创造与受控开发",
+      "category": "I · 适配与增强",
+      "subtype": "I",
+      "designStatus": "DESIGNED"
+    },
+    {
+      "id": "gis-agent-tool-discovery",
+      "name": "GIS 专业工具发现与适配",
+      "category": "I · 适配与增强",
+      "subtype": "I",
+      "designStatus": "DESIGNED"
+    },
+    {
+      "id": "gis-bundle-manifest",
+      "name": "插件资源包与清单管理",
+      "category": "II · 公共基础能力",
+      "subtype": "II",
+      "designStatus": "DESIGNED"
+    },
+    {
+      "id": "gis-coordinate",
+      "name": "CRS与坐标变换",
+      "category": "III-A-01 · 地理数据与空间参考",
+      "subtype": "III-A",
+      "designStatus": "DESIGNED"
+    },
+    {
+      "id": "gis-data-preview",
+      "name": "GIS成果只读预览",
+      "category": "II · 公共基础能力",
+      "subtype": "II",
+      "designStatus": "DESIGNED"
+    },
+    {
+      "id": "gis-data-workspace",
+      "name": "GIS工作区管理",
+      "category": "II · 公共基础能力",
+      "subtype": "II",
+      "designStatus": "DESIGNED"
+    },
+    {
+      "id": "gis-delivery-export",
+      "name": "成果打包与交付检查",
+      "category": "II · 公共基础能力",
+      "subtype": "II",
+      "designStatus": "REVIEWED"
+    },
+    {
+      "id": "gis-ext-colmap",
+      "name": "COLMAP",
+      "category": "III-B-02｜遥感、点云与摄影测量后端",
+      "subtype": "III-B",
+      "designStatus": "REVIEWED"
+    },
+    {
+      "id": "gis-ext-earth-engine",
+      "name": "Google Earth Engine",
+      "category": "III-B-03｜测量、空间数据库与远端计算 Provider",
+      "subtype": "III-B",
+      "designStatus": "REVIEWED"
+    },
+    {
+      "id": "gis-ext-gdal-ogr",
+      "name": "GDAL / OGR 工具体系",
+      "category": "III-B-01｜通用 GIS 与空间分析 Provider",
+      "subtype": "III-B",
+      "designStatus": "DESIGNED"
+    },
+    {
+      "id": "gis-ext-grass-gis",
+      "name": "GRASS GIS 模块体系",
+      "category": "III-B-01｜通用 GIS 与空间分析 Provider",
+      "subtype": "III-B",
+      "designStatus": "REVIEWED"
+    },
+    {
+      "id": "gis-ext-ogc-processes",
+      "name": "OGC API - Processes / WPS 类远端算法服务",
+      "category": "III-B-03｜测量、空间数据库与远端计算 Provider",
+      "subtype": "III-B",
+      "designStatus": "REVIEWED"
+    },
+    {
+      "id": "gis-ext-opendronemap",
+      "name": "OpenDroneMap",
+      "category": "III-B-02｜遥感、点云与摄影测量后端",
+      "subtype": "III-B",
+      "designStatus": "REVIEWED"
+    },
+    {
+      "id": "gis-ext-otb",
+      "name": "Orfeo ToolBox",
+      "category": "III-B-02｜遥感、点云与摄影测量后端",
+      "subtype": "III-B",
+      "designStatus": "REVIEWED"
+    },
+    {
+      "id": "gis-ext-pdal",
+      "name": "PDAL Pipeline",
+      "category": "III-B-02｜遥感、点云与摄影测量后端",
+      "subtype": "III-B",
+      "designStatus": "REVIEWED"
+    },
+    {
+      "id": "gis-ext-postgis",
+      "name": "PostGIS 专业空间处理",
+      "category": "III-B-03｜测量、空间数据库与远端计算 Provider",
+      "subtype": "III-B",
+      "designStatus": "REVIEWED"
+    },
+    {
+      "id": "gis-ext-qgis-processing",
+      "name": "QGIS Processing",
+      "category": "III-B-01｜通用 GIS 与空间分析 Provider",
+      "subtype": "III-B",
+      "designStatus": "REVIEWED"
+    },
+    {
+      "id": "gis-ext-rtklib",
+      "name": "RTKLIB",
+      "category": "III-B-03｜测量、空间数据库与远端计算 Provider",
+      "subtype": "III-B",
+      "designStatus": "REVIEWED"
+    },
+    {
+      "id": "gis-ext-saga-gis",
+      "name": "SAGA GIS 算法模块",
+      "category": "III-B-01｜通用 GIS 与空间分析 Provider",
+      "subtype": "III-B",
+      "designStatus": "REVIEWED"
+    },
+    {
+      "id": "gis-ext-whitebox",
+      "name": "WhiteboxTools",
+      "category": "III-B-01｜通用 GIS 与空间分析 Provider",
+      "subtype": "III-B",
+      "designStatus": "REVIEWED"
+    },
+    {
+      "id": "gis-geoai-lab",
+      "name": "GeoAI 空间实验室",
+      "category": "I · 适配与增强",
+      "subtype": "I",
+      "designStatus": "DESIGNED"
+    },
+    {
+      "id": "gis-geodesy-reference",
+      "name": "大地参考框架与测量基准",
+      "category": "III-A-07 · 大地测量与工程测量",
+      "subtype": "III-A",
+      "designStatus": "RESERVED"
+    },
+    {
+      "id": "gis-gnss-processing",
+      "name": "GNSS观测与定位处理",
+      "category": "III-A-07 · 大地测量与工程测量",
+      "subtype": "III-A",
+      "designStatus": "DESIGNED"
+    },
+    {
+      "id": "gis-hydro-flood",
+      "name": "地形淹没情景",
+      "category": "III-A-09 · 空间分析与专业专题 / E5_水文与流域专题",
+      "subtype": "III-A",
+      "designStatus": "REVIEWED"
+    },
+    {
+      "id": "gis-hydro-terrainflow",
+      "name": "水文地形流向",
+      "category": "III-A-09 · 空间分析与专业专题 / E5_水文与流域专题",
+      "subtype": "III-A",
+      "designStatus": "REVIEWED"
+    },
+    {
+      "id": "gis-hydro-watershed",
+      "name": "流域与河网",
+      "category": "III-A-09 · 空间分析与专业专题 / E5_水文与流域专题",
+      "subtype": "III-A",
+      "designStatus": "REVIEWED"
+    },
+    {
+      "id": "gis-io-convert",
+      "name": "GIS格式交换与批量转换",
+      "category": "III-A-01 · 地理数据与空间参考",
+      "subtype": "III-A",
+      "designStatus": "REVIEWED"
+    },
+    {
+      "id": "gis-job-management",
+      "name": "GIS作业状态与取消交互",
+      "category": "II · 公共基础能力",
+      "subtype": "II",
+      "designStatus": "REVIEWED"
+    },
+    {
+      "id": "gis-map-assets",
+      "name": "制图素材与标准符号",
+      "category": "III-A-05 · 地图学与规范制图",
+      "subtype": "III-A",
+      "designStatus": "RESERVED"
+    },
+    {
+      "id": "gis-map-compliance",
+      "name": "地图规范与合规预检查",
+      "category": "III-A-05 · 地图学与规范制图",
+      "subtype": "III-A",
+      "designStatus": "RESERVED"
+    },
+    {
+      "id": "gis-map-production",
+      "name": "核心地图制作",
+      "category": "III-A-05 · 地图学与规范制图",
+      "subtype": "III-A",
+      "designStatus": "DESIGNED"
+    },
+    {
+      "id": "gis-map-statistics",
+      "name": "制图辅助统计",
+      "category": "III-A-05 · 地图学与规范制图",
+      "subtype": "III-A",
+      "designStatus": "RESERVED"
+    },
+    {
+      "id": "gis-metadata-index",
+      "name": "GIS元信息索引与摘要展示",
+      "category": "II · 公共基础能力",
+      "subtype": "II",
+      "designStatus": "REVIEWED"
+    },
+    {
+      "id": "gis-network-access",
+      "name": "网络可达性",
+      "category": "III-A-09 · 空间分析与专业专题 / E3_通用空间网络分析",
+      "subtype": "III-A",
+      "designStatus": "REVIEWED"
+    },
+    {
+      "id": "gis-network-build",
+      "name": "空间网络构建",
+      "category": "III-A-09 · 空间分析与专业专题 / E3_通用空间网络分析",
+      "subtype": "III-A",
+      "designStatus": "REVIEWED"
+    },
+    {
+      "id": "gis-network-route",
+      "name": "网络路由与优化",
+      "category": "III-A-09 · 空间分析与专业专题 / E3_通用空间网络分析",
+      "subtype": "III-A",
+      "designStatus": "REVIEWED"
+    },
+    {
+      "id": "gis-photo-camera",
+      "name": "相机模型与摄影几何",
+      "category": "III-A-06 · 摄影测量与影像重建",
+      "subtype": "III-A",
+      "designStatus": "REVIEWED"
+    },
+    {
+      "id": "gis-photo-ortho",
+      "name": "正射影像与DOM生产",
+      "category": "III-A-06 · 摄影测量与影像重建",
+      "subtype": "III-A",
+      "designStatus": "REVIEWED"
+    },
+    {
+      "id": "gis-photo-quality",
+      "name": "摄影测量独立质量检查",
+      "category": "III-A-06 · 摄影测量与影像重建",
+      "subtype": "III-A",
+      "designStatus": "RESERVED"
+    },
+    {
+      "id": "gis-photo-reconstruction",
+      "name": "影像三维重建",
+      "category": "III-A-06 · 摄影测量与影像重建",
+      "subtype": "III-A",
+      "designStatus": "DESIGNED"
+    },
+    {
+      "id": "gis-photo-solver",
+      "name": "摄影测量解算",
+      "category": "III-A-06 · 摄影测量与影像重建",
+      "subtype": "III-A",
+      "designStatus": "DESIGNED"
+    },
+    {
+      "id": "gis-plugin-activation",
+      "name": "按需启用与依赖解析",
+      "category": "II · 公共基础能力",
+      "subtype": "II",
+      "designStatus": "REVIEWED"
+    },
+    {
+      "id": "gis-plugin-catalog",
+      "name": "插件目录与标签索引",
+      "category": "II · 公共基础能力",
+      "subtype": "II",
+      "designStatus": "DESIGNED"
+    },
+    {
+      "id": "gis-pointcloud-io",
+      "name": "点云格式与空间组织",
+      "category": "III-A-08 · 三维地理信息与点云 / D1_点云处理",
+      "subtype": "III-A",
+      "designStatus": "REVIEWED"
+    },
+    {
+      "id": "gis-pointcloud-processing",
+      "name": "通用点云处理",
+      "category": "III-A-08 · 三维地理信息与点云 / D1_点云处理",
+      "subtype": "III-A",
+      "designStatus": "DESIGNED"
+    },
+    {
+      "id": "gis-pointcloud-surface",
+      "name": "点云表面产品",
+      "category": "III-A-08 · 三维地理信息与点云 / D1_点云处理",
+      "subtype": "III-A",
+      "designStatus": "REVIEWED"
+    },
+    {
+      "id": "gis-project-session",
+      "name": "GIS项目与Session关联",
+      "category": "II · 公共基础能力",
+      "subtype": "II",
+      "designStatus": "REVIEWED"
+    },
+    {
+      "id": "gis-provenance-evidence",
+      "name": "来源链及QC收据管理",
+      "category": "II · 公共基础能力",
+      "subtype": "II",
+      "designStatus": "REVIEWED"
+    },
+    {
+      "id": "gis-raster-algebra",
+      "name": "栅格代数与掩膜运算",
+      "category": "III-A-03 · 通用栅格分析",
+      "subtype": "III-A",
+      "designStatus": "REVIEWED"
+    },
+    {
+      "id": "gis-raster-classification",
+      "name": "通用栅格分级与区域化",
+      "category": "III-A-03 · 通用栅格分析",
+      "subtype": "III-A",
+      "designStatus": "REVIEWED"
+    },
+    {
+      "id": "gis-raster-grid",
+      "name": "栅格网格与重采样",
+      "category": "III-A-03 · 通用栅格分析",
+      "subtype": "III-A",
+      "designStatus": "REVIEWED"
+    },
+    {
+      "id": "gis-raster-io",
+      "name": "栅格检查与受控读取",
+      "category": "III-A-03 · 通用栅格分析",
+      "subtype": "III-A",
+      "designStatus": "REVIEWED"
+    },
+    {
+      "id": "gis-raster-statistics",
+      "name": "栅格统计与分区汇总",
+      "category": "III-A-03 · 通用栅格分析",
+      "subtype": "III-A",
+      "designStatus": "REVIEWED"
+    },
+    {
+      "id": "gis-rs-app-agriculture",
+      "name": "农业专题",
+      "category": "III-A · 遥感 / RS-APP",
+      "subtype": "III-A",
+      "designStatus": "RESERVED"
+    },
+    {
+      "id": "gis-rs-app-atmosphere",
+      "name": "大气专题",
+      "category": "III-A · 遥感 / RS-APP",
+      "subtype": "III-A",
+      "designStatus": "RESERVED"
+    },
+    {
+      "id": "gis-rs-app-coastal-ocean",
+      "name": "海岸与海洋专题",
+      "category": "III-A · 遥感 / RS-APP",
+      "subtype": "III-A",
+      "designStatus": "RESERVED"
+    },
+    {
+      "id": "gis-rs-app-cryosphere",
+      "name": "冰雪冻土专题",
+      "category": "III-A · 遥感 / RS-APP",
+      "subtype": "III-A",
+      "designStatus": "RESERVED"
+    },
+    {
+      "id": "gis-rs-app-ecosystem",
+      "name": "生态系统专题",
+      "category": "III-A · 遥感 / RS-APP",
+      "subtype": "III-A",
+      "designStatus": "RESERVED"
+    },
+    {
+      "id": "gis-rs-app-flood",
+      "name": "洪涝专题",
+      "category": "III-A · 遥感 / RS-APP",
+      "subtype": "III-A",
+      "designStatus": "RESERVED"
+    },
+    {
+      "id": "gis-rs-app-forestry",
+      "name": "林业专题",
+      "category": "III-A · 遥感 / RS-APP",
+      "subtype": "III-A",
+      "designStatus": "RESERVED"
+    },
+    {
+      "id": "gis-rs-app-geohazard",
+      "name": "地质灾害专题",
+      "category": "III-A · 遥感 / RS-APP",
+      "subtype": "III-A",
+      "designStatus": "RESERVED"
+    },
+    {
+      "id": "gis-rs-app-geology",
+      "name": "地质专题",
+      "category": "III-A · 遥感 / RS-APP",
+      "subtype": "III-A",
+      "designStatus": "RESERVED"
+    },
+    {
+      "id": "gis-rs-app-inland-water",
+      "name": "内陆水体专题",
+      "category": "III-A · 遥感 / RS-APP",
+      "subtype": "III-A",
+      "designStatus": "RESERVED"
+    },
+    {
+      "id": "gis-rs-app-landcover",
+      "name": "土地覆盖专题",
+      "category": "III-A · 遥感 / RS-APP",
+      "subtype": "III-A",
+      "designStatus": "RESERVED"
+    },
+    {
+      "id": "gis-rs-app-soil",
+      "name": "土壤专题",
+      "category": "III-A · 遥感 / RS-APP",
+      "subtype": "III-A",
+      "designStatus": "RESERVED"
+    },
+    {
+      "id": "gis-rs-app-urban",
+      "name": "城市专题",
+      "category": "III-A · 遥感 / RS-APP",
+      "subtype": "III-A",
+      "designStatus": "RESERVED"
+    },
+    {
+      "id": "gis-rs-app-vegetation",
+      "name": "植被专题",
+      "category": "III-A · 遥感 / RS-APP",
+      "subtype": "III-A",
+      "designStatus": "DESIGNED"
+    },
+    {
+      "id": "gis-rs-app-wildfire",
+      "name": "野火专题",
+      "category": "III-A · 遥感 / RS-APP",
+      "subtype": "III-A",
+      "designStatus": "RESERVED"
+    },
+    {
+      "id": "gis-rs-change",
+      "name": "变化检测、变化类型及变化区域分析",
+      "category": "III-A · 遥感 / RS-04",
+      "subtype": "III-A",
+      "designStatus": "DESIGNED"
+    },
+    {
+      "id": "gis-rs-classification",
+      "name": "监督/非监督及对象/像元分类",
+      "category": "III-A · 遥感 / RS-03",
+      "subtype": "III-A",
+      "designStatus": "DESIGNED"
+    },
+    {
+      "id": "gis-rs-detection",
+      "name": "遥感目标检测及实例识别",
+      "category": "III-A · 遥感 / RS-03",
+      "subtype": "III-A",
+      "designStatus": "RESERVED"
+    },
+    {
+      "id": "gis-rs-geometric",
+      "name": "影像配准、几何校正、正射处理及精度评价",
+      "category": "III-A · 遥感 / RS-01",
+      "subtype": "III-A",
+      "designStatus": "DESIGNED"
+    },
+    {
+      "id": "gis-rs-hyperspectral",
+      "name": "高光谱成像机理专项",
+      "category": "III-A · 遥感 / RS-05",
+      "subtype": "III-A",
+      "designStatus": "RESERVED"
+    },
+    {
+      "id": "gis-rs-lidar",
+      "name": "激光雷达成像机理专项",
+      "category": "III-A · 遥感 / RS-05",
+      "subtype": "III-A",
+      "designStatus": "RESERVED"
+    },
+    {
+      "id": "gis-rs-products",
+      "name": "遥感产品、传感器和元数据",
+      "category": "III-A · 遥感 / RS-01",
+      "subtype": "III-A",
+      "designStatus": "RESERVED"
+    },
+    {
+      "id": "gis-rs-quality",
+      "name": "云、云影、有效像元、饱和及质量掩膜",
+      "category": "III-A · 遥感 / RS-01",
+      "subtype": "III-A",
+      "designStatus": "DESIGNED"
+    },
+    {
+      "id": "gis-rs-radiometry",
+      "name": "辐射定标、大气校正与反射率处理",
+      "category": "III-A · 遥感 / RS-01",
+      "subtype": "III-A",
+      "designStatus": "DESIGNED"
+    },
+    {
+      "id": "gis-rs-sar",
+      "name": "SAR成像机理专项",
+      "category": "III-A · 遥感 / RS-05",
+      "subtype": "III-A",
+      "designStatus": "RESERVED"
+    },
+    {
+      "id": "gis-rs-segmentation",
+      "name": "通用影像与对象分割",
+      "category": "III-A · 遥感 / RS-03",
+      "subtype": "III-A",
+      "designStatus": "DESIGNED"
+    },
+    {
+      "id": "gis-rs-spatial-features",
+      "name": "纹理、局部统计、边缘和空间特征",
+      "category": "III-A · 遥感 / RS-02",
+      "subtype": "III-A",
+      "designStatus": "RESERVED"
+    },
+    {
+      "id": "gis-rs-spectral",
+      "name": "光谱特征、波段运算与光谱指数",
+      "category": "III-A · 遥感 / RS-02",
+      "subtype": "III-A",
+      "designStatus": "DESIGNED"
+    },
+    {
+      "id": "gis-rs-thermal",
+      "name": "热红外成像机理专项",
+      "category": "III-A · 遥感 / RS-05",
+      "subtype": "III-A",
+      "designStatus": "RESERVED"
+    },
+    {
+      "id": "gis-rs-time-series",
+      "name": "多时相序列、趋势、周期与异常分析",
+      "category": "III-A · 遥感 / RS-04",
+      "subtype": "III-A",
+      "designStatus": "DESIGNED"
+    },
+    {
+      "id": "gis-schema-clean",
+      "name": "空间数据检查与清洗",
+      "category": "III-A-01 · 地理数据与空间参考",
+      "subtype": "III-A",
+      "designStatus": "REVIEWED"
+    },
+    {
+      "id": "gis-spatial-db",
+      "name": "空间数据库处理",
+      "category": "III-A-01 · 地理数据与空间参考",
+      "subtype": "III-A",
+      "designStatus": "REVIEWED"
+    },
+    {
+      "id": "gis-stat-interpolation",
+      "name": "空间插值与地统计",
+      "category": "III-A-09 · 空间分析与专业专题 / E1_通用空间统计",
+      "subtype": "III-A",
+      "designStatus": "REVIEWED"
+    },
+    {
+      "id": "gis-stat-pattern",
+      "name": "空间模式与热点",
+      "category": "III-A-09 · 空间分析与专业专题 / E1_通用空间统计",
+      "subtype": "III-A",
+      "designStatus": "REVIEWED"
+    },
+    {
+      "id": "gis-stat-regression",
+      "name": "空间回归与解释",
+      "category": "III-A-09 · 空间分析与专业专题 / E1_通用空间统计",
+      "subtype": "III-A",
+      "designStatus": "REVIEWED"
+    },
+    {
+      "id": "gis-survey-adjustment",
+      "name": "测量控制网平差",
+      "category": "III-A-07 · 大地测量与工程测量",
+      "subtype": "III-A",
+      "designStatus": "REVIEWED"
+    },
+    {
+      "id": "gis-survey-engineering",
+      "name": "工程测设与变形计算",
+      "category": "III-A-07 · 大地测量与工程测量",
+      "subtype": "III-A",
+      "designStatus": "DESIGNED"
+    },
+    {
+      "id": "gis-temporal-query",
+      "name": "时间与时空查询",
+      "category": "III-A-09 · 空间分析与专业专题 / E2_通用时空分析",
+      "subtype": "III-A",
+      "designStatus": "REVIEWED"
+    },
+    {
+      "id": "gis-terrain-derivatives",
+      "name": "地形因子",
+      "category": "III-A-09 · 空间分析与专业专题 / E4_地形地貌专题",
+      "subtype": "III-A",
+      "designStatus": "REVIEWED"
+    },
+    {
+      "id": "gis-terrain-surface-model",
+      "name": "地形表面量测",
+      "category": "III-A-09 · 空间分析与专业专题 / E4_地形地貌专题",
+      "subtype": "III-A",
+      "designStatus": "REVIEWED"
+    },
+    {
+      "id": "gis-terrain-visibility",
+      "name": "地形可视性",
+      "category": "III-A-09 · 空间分析与专业专题 / E4_地形地貌专题",
+      "subtype": "III-A",
+      "designStatus": "REVIEWED"
+    },
+    {
+      "id": "gis-time-cube",
+      "name": "时空数据立方体",
+      "category": "III-A-09 · 空间分析与专业专题 / E2_通用时空分析",
+      "subtype": "III-A",
+      "designStatus": "REVIEWED"
+    },
+    {
+      "id": "gis-trajectory",
+      "name": "轨迹分析",
+      "category": "III-A-09 · 空间分析与专业专题 / E2_通用时空分析",
+      "subtype": "III-A",
+      "designStatus": "REVIEWED"
+    },
+    {
+      "id": "gis-vector-geometry",
+      "name": "基础矢量几何运算",
+      "category": "III-A-02 · 矢量空间分析",
+      "subtype": "III-A",
+      "designStatus": "REVIEWED"
+    },
+    {
+      "id": "gis-vector-overlay",
+      "name": "矢量叠加与裁切",
+      "category": "III-A-02 · 矢量空间分析",
+      "subtype": "III-A",
+      "designStatus": "REVIEWED"
+    },
+    {
+      "id": "gis-vector-spatial-join",
+      "name": "空间关系与要素统计",
+      "category": "III-A-02 · 矢量空间分析",
+      "subtype": "III-A",
+      "designStatus": "REVIEWED"
+    },
+    {
+      "id": "gis-vector-topology",
+      "name": "拓扑与几何质量检查",
+      "category": "III-A-02 · 矢量空间分析",
+      "subtype": "III-A",
+      "designStatus": "REVIEWED"
+    }
+  ]
+}

@@ -5,8 +5,20 @@ PROFILES = {
     'topology': {None}, 'algebra': {'tiff'}, 'style': {'json'}, 'map': {'png'}, 'layout': {'png'},
     'ingest': {'gpkg'}, 'transition': {'tiff'}, 'residual': {'json'}, 'closure': {'json'}, 'archive': {'zip'},
     'geoai': {'manifest'}, 'extent': {'tiff'}, 'flow': {'manifest'}, 'basin': {'manifest'},
+    'asset-registry': {None}, 'hardware-advice': {None}, 'workflow-dag': {None},
 }
-V2 = {'geoai', 'extent', 'flow', 'basin', 'ingest', 'transition', 'residual', 'closure', 'archive'}
+STATE_RECEIPTS = {
+    'asset-registry': ('gis-asset-registry', {
+        'gis.asset.activate', 'gis.asset.install', 'gis.asset.list', 'gis.asset.rollback', 'gis.asset.uninstall',
+    }),
+    'hardware-advice': ('gis-hardware-advisor', {'gis_hardware_advise'}),
+    'workflow-dag': ('gis-workflow-dag', {
+        'gis.workflow.approve', 'gis.workflow.control', 'gis.workflow.create', 'gis.workflow.import_v1',
+        'gis.workflow.propose_revision', 'gis.workflow.run', 'gis.workflow.run_node',
+        'gis.workflow.status', 'gis.workflow.validate',
+    }),
+}
+V2 = {'geoai', 'extent', 'flow', 'basin', 'ingest', 'transition', 'residual', 'closure', 'archive', *STATE_RECEIPTS}
 COMPOSITES = {
     'gis_io_convert.batch': ('ingest', {'gpkg', 'geojson'}),
     'map.produce': ('atlas', {'html'}),
@@ -18,9 +30,10 @@ COMPOSITES = {
 }
 
 
-def audit(package, tools, rows):
-    data = package.get('dshGis')
-    owner = package['name'].removeprefix('@deepseek-ai/dsh-')
+def audit(package, tools, rows, *, extension=None):
+    owner, data = extension if extension is not None else (
+        package['name'].removeprefix('@deepseek-ai/dsh-'), package.get('dshGis')
+    )
     if not isinstance(data, dict) or set(data) != {
         'id', 'kind', 'domain', 'capabilities', 'receiptVersion', 'artifactKinds', 'runtimeLayer', 'permissions'
     } or data['id'] != owner or data['kind'] not in ('library', 'provider', 'service', 'tool') or not (
@@ -65,6 +78,10 @@ def audit(package, tools, rows):
         if profile is not None:
             if kind not in PROFILES.get(profile, set()) or cap.get('version') != package['version']:
                 raise ValueError(f'unreviewed receipt format or version: {tool}')
+            if profile in STATE_RECEIPTS:
+                producer, names = STATE_RECEIPTS[profile]
+                if owner != producer or tool not in names:
+                    raise ValueError(f'unreviewed state receipt producer: {tool}')
             version = 2 if profile in V2 or operation else 1
             versions.add(version)
         elif set(cap) & {'profile', 'artifactKind', 'version'}:
@@ -77,3 +94,23 @@ def audit(package, tools, rows):
                           permissions=grants, **{k: v for k, v in cap.items() if k != 'tool'})
     if sorted(kinds) != data['artifactKinds'] or type(data['receiptVersion']) is not int or max(versions, default=0) != data['receiptVersion']:
         raise ValueError(f'inconsistent GIS receipt metadata: {owner}')
+
+
+def audit_extensions(package, tools, rows, owners, primary):
+    """Partition a package's entire static tool inventory among its registered owners."""
+    declarations = package.get('dshGisExtensions', {})
+    if not isinstance(declarations, dict) or declarations.keys() != owners - {primary}:
+        raise ValueError(f'extension declarations disagree with active slots: {package["name"]}')
+    if primary is not None:
+        declarations = {primary: package.get('dshGis'), **declarations}
+    claimed = {}
+    for owner, data in declarations.items():
+        caps = data.get('capabilities') if isinstance(data, dict) else None
+        if not isinstance(caps, list) or not all(isinstance(cap, dict) and isinstance(cap.get('tool'), str) for cap in caps):
+            raise ValueError(f'invalid capability declaration: {owner}')
+        names = sorted(cap['tool'] for cap in caps)
+        audit(package, names, rows, extension=(owner, data))
+        claimed[owner] = names
+    if sorted(tool for names in claimed.values() for tool in names) != tools:
+        raise ValueError(f'extension ownership disagrees with static tools: {package["name"]}')
+    return claimed

@@ -17,12 +17,16 @@ def require(condition):
 
 
 def raster_qc(root, job):
-    resource.setrlimit(resource.RLIMIT_AS, (1024 ** 3, 1024 ** 3))
+    _, as_hard = resource.getrlimit(resource.RLIMIT_AS)
+    as_limit = 1024 ** 3
+    if as_hard != resource.RLIM_INFINITY:
+        as_limit = min(as_limit, as_hard)
+    resource.setrlimit(resource.RLIMIT_AS, (as_limit, as_limit))
     from osgeo import gdal, osr
     import numpy as np
 
     gdal.UseExceptions()
-    gdal.SetCacheMax(32 * 1024 ** 2)
+    gdal.SetCacheMax(min(32, int(os.getenv('GDAL_CACHEMAX', '32'))) << 20)
     src = os.stat("export.tif", dir_fd=root, follow_symlinks=False)
     require(stat.S_ISREG(src.st_mode) and src.st_nlink == 1 and src.st_size == job["size"])
     version = gdal.VersionInfo("RELEASE_NAME")

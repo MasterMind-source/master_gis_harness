@@ -1700,7 +1700,7 @@ export type Config = Pick<z.infer<typeof configSpec>, 'workspaceRoot' | 'inputs'
 ## `@deepseek-ai/dsh-gis-agent-context`
 
 - `inject`: `sessions` · `fs`
-- `source`: [`packages/gis/agent-context/src/index.ts:20`](../packages/gis/agent-context/src/index.ts)
+- `source`: [`packages/gis/agent-context/src/index.ts:24`](../packages/gis/agent-context/src/index.ts)
 
 ```ts config-catalog
 /** Deployment ceilings for the scoped filesystem projection. */
@@ -4384,7 +4384,7 @@ export interface EngineConfig {
 ## `@deepseek-ai/dsh-gis-workbench-policy`
 
 - `inject`: `tools` · `sandboxPolicy`
-- `source`: [`packages/preset/gis-workbench-policy/src/index.ts:15`](../packages/preset/gis-workbench-policy/src/index.ts)
+- `source`: [`packages/preset/gis-workbench-policy/src/index.ts:48`](../packages/preset/gis-workbench-policy/src/index.ts)
 
 ```ts config-catalog
 /** Deployment root for Session workspaces. */
@@ -5694,7 +5694,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-schedule`
 
 - `inject`: `agents` · `sessions` · `storageDomain` · `sessionPersistence`
-- `source`: [`packages/schedule/schedule/src/index.ts:82`](../packages/schedule/schedule/src/index.ts)
+- `source`: [`packages/schedule/schedule/src/index.ts:86`](../packages/schedule/schedule/src/index.ts)
 
 ```ts config-catalog
 /** Configuration for the Host Schedule domain. */
@@ -7707,6 +7707,7 @@ export interface Config {
 | `@deepseek-ai/dsh-experimental-webworker-runtime` | — | [`packages/experimental/webworker-runtime/src/index.ts`](../packages/experimental/webworker-runtime/src/index.ts) |
 | `@deepseek-ai/dsh-fs-patch` | — | [`packages/fs/fs-patch/src/index.ts`](../packages/fs/fs-patch/src/index.ts) |
 | `@deepseek-ai/dsh-gis-3d-survey` | — | [`packages/bundle/gis-3d-survey/package.json`](../packages/bundle/gis-3d-survey/package.json) |
+| `@deepseek-ai/dsh-gis-asset-registry` | — | [`packages/gis/asset-registry/src/index.ts`](../packages/gis/asset-registry/src/index.ts) |
 | `@deepseek-ai/dsh-gis-core` | — | [`packages/bundle/gis-core/package.json`](../packages/bundle/gis-core/package.json) |
 | `@deepseek-ai/dsh-gis-dev-authoring` | — | [`packages/bundle/gis-dev-authoring/package.json`](../packages/bundle/gis-dev-authoring/package.json) |
 | `@deepseek-ai/dsh-gis-ext-earth-engine` | — | [`packages/gis/ext-earth-engine/src/index.ts`](../packages/gis/ext-earth-engine/src/index.ts) |

@@ -8,6 +8,10 @@
     "src"
   ],
   "references": [
+    { "path": "../plugin-catalog" },
+    { "path": "../sandbox-runner" },
+    { "path": "../../llm/llm" },
+    { "path": "../../util/values" },
     { "path": "../../preset/gis-workbench-policy" },
     {
       "path": "../../../vendor/cordis"

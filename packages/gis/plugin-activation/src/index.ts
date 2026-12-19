@@ -12,7 +12,7 @@ import {
   ActivationError, configSchema, intentSchema, scopeSchema, type ActivationIntent, type ActivationPreview, type ActivationSnapshot,
   type ActivationState, type Config, type ProfileScope, type Row,
 } from './contract.ts'
-import { gateTool, type AdmissionAgent, type SessionToolAdmission } from './admission.ts'
+import { admittedTool, gateTool, type AdmissionAgent, type SessionToolAdmission } from './admission.ts'
 import { mutateProfile, profileState, type ProfileCompensation, type ProfileMutationReceipt } from './profile-mutation.ts'
 import { previewSelection } from './planner.ts'
 
@@ -107,6 +107,7 @@ export default class GisPluginActivation extends Service {
   private readonly key = randomBytes(32)
   private readonly mappingSha256: string
   private readonly receipts = new WeakSet<ProfileMutationReceipt>()
+  private readonly shadows = new WeakMap<object, object>()
   private mutating = false
   private readonly lifetime = new AbortController()
 
@@ -216,7 +217,33 @@ export default class GisPluginActivation extends Service {
    */
   gateSessionTool(agent: AdmissionAgent, name: string): SessionToolAdmission {
     this.check()
-    return gateTool(this.ctx, agent, name)
+    return gateTool(this.ctx, agent, name, this.shadows)
+  }
+
+  /**
+   * Check a catalog owner without granting or replacing an Agent's existing tool admission.
+   * @param agent - Live Session owner.
+   * @param pluginId - Canonical owner from the Host catalog.
+   * @param name - Exact registered tool.
+   * @param toolSet - Agent's current native resolution.
+   * @param signal - Cancellation during profile observation.
+   * @returns A live recheck for this registration and route, or undefined when inactive.
+   */
+  async workflowAdmission(agent: AdmissionAgent, pluginId: string, name: string, toolSet: object,
+    signal: AbortSignal): Promise<(() => boolean) | undefined> {
+    this.check(signal)
+    const row = this.mapping.rows.get(pluginId)
+    if (!row || row.readiness === 'unavailable' || this.mutating) return
+    // Pack overlays use logical rows without individual bundle bindings.
+    if (row.binding) {
+      const status = await this.readActivationStatus({ kind: 'profile', id: this.ctx.profileContext.name }, signal)
+      const entry = status.entries.find(item => item.id === pluginId)
+      if (!entry?.bundle?.selected || !entry.bundle.started || entry.bundle.error ||
+        entry.bundle.declaredRow !== 'matched' || !entry.loader?.enabled || entry.loader.phase !== 'active') return
+    }
+    const admitted = admittedTool(this.ctx, agent, name, toolSet, this.shadows)
+    if (!admitted?.()) return
+    return () => !this.lifetime.signal.aborted && !this.mutating && !signal.aborted && admitted()
   }
 
   /**

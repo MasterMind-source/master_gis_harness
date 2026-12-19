@@ -119,7 +119,13 @@ def execute(job, temp):
 
 
 def run(job):
-    limits = job['limits']; resource.setrlimit(resource.RLIMIT_AS, (limits['memoryBytes'],) * 2); resource.setrlimit(resource.RLIMIT_FSIZE, (max(limits['maxFileBytes'], limits['maxOutputBytes']),) * 2)
+    limits = job['limits']
+    _, as_hard = resource.getrlimit(resource.RLIMIT_AS)
+    as_limit = limits['memoryBytes']
+    if as_hard != resource.RLIM_INFINITY:
+        as_limit = min(as_limit, as_hard)
+    resource.setrlimit(resource.RLIMIT_AS, (as_limit, as_limit))
+    resource.setrlimit(resource.RLIMIT_FSIZE, (max(limits['maxFileBytes'], limits['maxOutputBytes']),) * 2)
     return execute(job, Path.cwd())
 
 

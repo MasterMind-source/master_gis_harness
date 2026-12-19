@@ -6,6 +6,7 @@ import { copyFile, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/pro
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { after, test } from 'node:test'
+import './isolated-broker.mjs'
 import { AlgebraRunner } from '../../raster-algebra/src/runner.ts'
 import { StatisticsRunner } from '../../raster-statistics/src/runner.ts'
 import { previewRunner } from '../../data-preview/src/runner.ts'

@@ -8,6 +8,10 @@
     "src"
   ],
   "references": [
+    { "path": "../../gis/sandbox-runner" },
+    { "path": "../../host/webserver" },
+    { "path": "../../util/values" },
+    { "path": "../../gis/agent-planning" },
     { "path": "../../gis/plugin-catalog" },
     {
       "path": "../../../vendor/cosmokit"

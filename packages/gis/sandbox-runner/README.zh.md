@@ -22,11 +22,13 @@ GIS 适配器通过 `withSandbox` 在私有快照上执行计算。宿主在提�
 <a id="usage"></a>
 ## 用法
 
-Linux 单卡宿主通过 `superviseGpu` 调用[固定训练监护器](host/gpu.py)。监护器和 [GeoAI 训练器](../geoai-lab/README.zh.md#dev-note)同时固定本地镜像 ID 和训练器 SHA-256。检测评测器使用独立固定的 CPU 镜像，经标准输出返回 JSON。仅开放 GPU 0，使用无网只读容器、相等的内存与内存加交换上限和 64 个进程上限。监护器占用 `/var/tmp/gis-oci-gpu-0`，监控失效时保留隔离标记。人工检查并清理关联容器、确认 NVML 上下文释放后，运维人员才能运行 `python3 -IB host/gpu.py --operator-unlock`。该命令复查设备与容器。
+Linux 宿主通过 `superviseGpu` 调用[固定训练监护器](host/gpu.py)。监护器和 [GeoAI 训练器](../geoai-lab/README.zh.md#dev-note)同时固定本地镜像 ID 和训练器 SHA-256。检测评测器使用独立固定的 CPU 镜像，经标准输出返回 JSON。可用 `gpuDeviceUuid` 指定物理 GPU。省略时，资源管理器按驱动枚举顺序尝试各 UUID。NVML 解析设备节点，无网只读容器通过 `CUDA_VISIBLE_DEVICES` 接收同一 UUID，内存与内存加交换上限相等，进程上限为 64。
 
 `withSandbox(spec, signal, inspect)` 为可信 GIS 适配器管理一次事务。适配器授权规范化工作区，指定包内 Python 程序、相对输入路径、字节配额、合并取消与超时的信号及完整产物集。省略目标时只支持探测或内存结果。宿主须提供带 SQLite 的 Python 3.13 以上版本，可通过 `GIS_HOST_PYTHON` 覆盖系统解释器。
 
 `GIS_SANDBOX_MODE` 在 Linux 默认使用 `L1_BWRAP`，其他系统默认使用 `L1_OCI`。容器引擎通过 `GIS_OCI_ENGINE=docker` 或 `podman` 指定。默认使用本地预置的 `gis-oci-cpu:v7` 镜像，SAGA 使用 `gis-oci-saga:v7`。核准的运行库目录须与工作区分开。Linux 按适配器指定的路径只读挂载，OCI 要求镜像内预置相应资源。宿主助手确认退出并移除无网容器后才返回工作结果。OCI 仅允许 `time-cube`、`stat-pattern` 和 `stat-regression` 选择各自的 `/opt/venvs/<包名>/bin/python3`。缺少相应环境时任务失败。
+
+设置 `GIS_SANDBOX_PYCACHE` 可让 Linux 的 `L1_BWRAP` 工作者通过固定目录句柄的只读挂载共享受信任的 CPython 字节码。此选项需要支持 `--ro-bind-fd` 的 bubblewrap。用部署所用的 Python 运行 `host/prewarm.py`，为标准库、指定的 `--module` 系统包和 `--app` 模块生成缓存。缓存必须是工作区和数据源之外、当前宿主用户拥有的私有目录。Python 校验源文件哈希，并在内存中编译缺失或过期的模块。OCI 和使用独立 Python 运行时的 ODM 继续使用各自的字节码。
 
 在 Linux 上，wheel 解压空间受包内配置的 `privateTmpBytes` 限制。ODM 只读挂载获准镜像的 `usr`、`code`、`etc/alternatives` 和 `etc/fonts` 目录，分别限制 `/tmp` 和 `/tmp/datasets`。限额无效或运行时目录为符号链接时拒绝启动。
 
@@ -38,10 +40,22 @@ Linux 单卡宿主通过 `superviseGpu` 调用[固定训练监护器](host/gpu.p
 
 通过 `job.input` 读取冻结输入，用 `job.prepare` 添加派生数据，再调用 `job.run(request)`。工作进程从标准输入接收 JSON，只读访问 `/app` 和 `/input`，拥有私有 `/tmp` 和初始为空的 `/output`。后续调用只读打开首轮结果以独立检查。核验响应后，用 `job.artifact` 添加宿主生成的报告。回调返回后执行最终检查和同卷独占重命名，抛出异常可阻止发布。
 
+硬件探测返回主机设备、经验证的沙箱就绪状态和隔离层级。bwrap 检查在生产命名空间限制下启动 CPU worker。OCI 检查使用本地镜像，在禁用拉取且无网络的容器中运行。CUDA 检查以 GPU 或 MIG UUID 运行固定计算。开启 MIG 的父设备本身不能确认硬件隔离。整卡透传在获得独占租约前按共享处理。Linux GIS 沙箱目前没有 ROCm 或 MPS worker。设备清单仅收录可从驱动取得稳定 UUID 的设备。
+
+将 `@deepseek-ai/dsh-gis-sandbox-runner/hardware-advisor` 挂载为 `gis-hardware-advisor`，即可使用 `ctx.gisHardwareAdvisor` 和 `gis_hardware_advise`。工具实时采样硬件，返回带已核验事实和工作负载放置建议的 `gis.receipt.v2`。上下文可复用 `guidanceTtlMs` 内的样本，默认 60 秒。建议包含线程预算和预计内存上限。任意 GPU 工作负载需要通过验证的 MIG 实例。放置建议本身不提供资源预留或执行授权。
+
+每项任务都在 `~/.local/state/dsh-gis/resource-broker.sqlite` 中预留 CPU 和内存。训练器还按 UUID 独占一块 GPU。可用 `GIS_RESOURCE_BROKER_DB` 指定共享的私有路径，也可注入调用方管理的 `governance.broker`。适配器请求的 `cpuThreads`、`gdalCacheMiB` 和内存受工作流预算限制。工作进程取后端上限与 `GDAL_CACHEMAX` 授权值（MiB）中的较小值作为 GDAL 块缓存上限。BWRAP 限制各工作进程的地址空间，包括原生库映射。工作进程设置的 `RLIMIT_AS` 软、硬上限均不超过继承的硬上限。OCI 限制容器内存。调度器在独占重命名前记录文件摘要，成功后确认发布。
+
+`ResourceBroker.estimate` 使用实时 CPU 和内存测量值。如需 GPU 放置建议，请通过采样函数提供完整硬件档案。`reserve` 在写锁内采样容量，扣除所有未结算租约后全额预留资源，容量不足时返回 `RESOURCE_BUSY` 及请求量与可用量。调用 `start`、`heartbeat` 和 `settle` 时使用预留返回的租约 ID 和代次。调用方管理的连接用 `close()` 关闭，已记录的租约继续生效。
+
+GPU 预留在写锁内测量实时显存基线。`ResourceBroker` 构造函数的第三个参数接受可信的 `GpuDeviceTelemetryProbe`，默认按 UUID 调用 `nvidia-smi`。`reserve` 冲突时返回 `GPU_BUSY` 或 `GPU_QUARANTINED` 和阻塞租约。通过 `getBrokerSnapshot().gpuLeases` 和硬件建议查看占用、隔离和已验证就绪的 UUID。资源管理器已初始化且物理设备通过验证并可用时，隔离层级为 `exclusive_uuid`。
+
+确认退出后，`settle` 要求租用的 UUID 上没有计算进程，显存占用最多超出基线 16 MiB。检查失败或无法探测时隔离该 UUID，并继续占用 CPU 和内存。心跳超时或所属进程消失均不会释放容量。请检查容器并清理残留进程。如仍有监护器标记，`python3 -IB host/gpu.py --operator-unlock <UUID>` 会复查容器和 NVML，核验通过后才移除标记。只有 `reconcile(leaseId, generation)` 重新探测并通过两项检查后，才会释放隔离的 GPU 租约。纯 CPU 租约解除隔离需要可信的核验回调。
+
 <a id="data-integrity"></a>
 ## 数据完整性
 
-助手逐级固定目录句柄，拒绝链接及特殊文件，校验来源身份、修改时间以及 Windows 创建时间或 POSIX 状态变更时间，流式计算 SHA-256，并绑定 Shapefile 伴生文件。GeoPackage 始终通过 SQLite 在线备份。原件摘要为 `sourceSha256`，含已提交 WAL 数据的消费快照摘要为 `sha256`。仅在同一事务内按摘要复用至少 16 MiB 的私有副本。消费端在运行工作程序前复核清单及哈希。
+助手逐级固定目录句柄，拒绝链接及特殊文件，校验来源身份、修改时间以及 Windows 创建时间或 POSIX 状态变更时间，流式计算 SHA-256，并绑定 Shapefile 伴生文件。GeoPackage 始终通过 SQLite 在线备份。原件摘要为 `sourceSha256`，含已提交 WAL 数据的消费快照摘要为 `sha256`。源文件和暂存副本使用不同的 inode。仅在同一事务内按摘要复用至少 16 MiB 的非数据库私有副本，每份 GeoPackage 都单独备份。消费端在运行工作程序前复核清单及哈希。
 
 归档或按签名引用文件时，`exactBytes` 会拒绝存在活动日志或 WAL 的数据库，并在 SQLite 校验后再次核对原件字节。已授权的数据目录可以通过 `sourceRoot` 与发布目录分开指定。
 
@@ -51,6 +65,10 @@ Linux 单卡宿主通过 `superviseGpu` 调用[固定训练监护器](host/gpu.p
 ## 开发备注
 
 在仓库根目录运行 `node scripts/verify-gis-sandbox-adoption.ts`，检查生产入口、工作程序命令、依赖和工程引用。检查需要 Node 24、TypeScript 和 Python 3。
+
+订阅 Node.js 诊断频道 `dsh.gis.coldstart` 可接收首个工作进程的阶段计时，包含资源租约准备、输入冻结、沙箱启动、Python 初始化、工作进程执行和产物复核结算。Python 初始化计至消费端交接，提供就绪标记的工作进程可将计时延伸至其初始化完成。运行 `node scripts/benchmark-gis-coldstart.mjs after 9` 可基于真实 `L1_BWRAP` 的栅格统计调用记录 P50/P95，每个样本使用独立 Node 进程和工作区。
+
+测试时请将 `GIS_RESOURCE_BROKER_DB` 指向私有临时数据库。强制终止测试进程可能留下持久租约。
 
 [试点测试](tests/pilots.test.mjs)在两种模式下使用相同的已批准 QGIS 和 PDAL 二进制文件。请确保这些文件的摘要和光谱运行时版本与部署镜像一致。
 
@@ -65,11 +83,11 @@ Linux 单卡宿主通过 `superviseGpu` 调用[固定训练监护器](host/gpu.p
 
 #### 令牌影响
 
-执行器不增加提示或工具声明。
+挂载硬件顾问会增加工具声明。调用后返回结构化硬件档案、放置建议和回执事实。
 
 #### KV 缓存影响
 
-执行器不增加模型输入。
+工具返回值写入 Session 历史。上下文复用由上下文提供方管理。
 
 <a id="known-limitations-and-deferred-work"></a>
 ## 已知限制与待办工作

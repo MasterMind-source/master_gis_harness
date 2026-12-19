@@ -1,0 +1,404 @@
+/** Offline probes of host inventory and the configured GIS sandbox. */
+import { spawnSync } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
+import { existsSync, lstatSync, mkdirSync, readFileSync } from 'node:fs'
+import { availableParallelism, cpus, freemem, homedir, totalmem } from 'node:os'
+import { isAbsolute, join } from 'node:path'
+import { isMainThread, parentPort, Worker, workerData } from 'node:worker_threads'
+
+const MiB = 2 ** 20
+const sandboxMemoryMiB = 2048
+const cpuImage = 'gis-oci-cpu:v7'
+const gpuImage = 'sha256:e8ab97403b837b832909c288346683ab458e6dbfbc443724ade346129f28f2b8'
+const smoke = 'gis-hardware-ok'
+const cpuCode = `import sys; sys.exit(sys.version_info < (3, 13)); print('${smoke}')`
+const cudaCode = `import json, torch
+assert torch.cuda.device_count() == 1
+assert torch.ones(1, device="cuda").add_(1).item() == 2
+free, total = torch.cuda.mem_get_info()
+print(json.dumps([free >> 20, total >> 20]))`
+const localEndpoint = /^(?:unix|npipe):\/\//u
+const nvidiaId = /^(?:GPU-|MIG-)[a-f0-9-]{36}$/iu
+const tierRank = { hw_mig: 3, exclusive_uuid: 2, shared_soft: 1 }
+
+/**
+ * @param {import('./index.d.mts').HardwareFactSource} profile - Measured fact fields.
+ * @param {string} readbackHash - SHA-256 of the serialized full profile.
+ * @returns Ordered hardware receipt facts.
+ */
+export function hardwareFacts(profile, readbackHash) {
+  const checked = (field, value, unit, definition) => ({
+    name: field, value, unit, definition, formulaVersion: '1', sourceField: 'profile.' + field, readbackHash,
+  })
+  return [
+    checked('cpu.logicalCores', profile.cpu.logicalCores, 'cores', 'Logical host CPU cores'),
+    checked('ram.availableMiB', profile.ram.availableMiB, 'MiB', 'Available host memory at sampling'),
+    checked('sandbox.bwrap', profile.sandbox.bwrap, 'boolean', 'Passed the bwrap CPU probe'),
+    checked('sandbox.oci', profile.sandbox.oci, 'boolean', 'Passed the local OCI CPU probe'),
+    checked('sandbox.gpuPassthrough', profile.sandbox.gpuPassthrough, 'boolean', 'Passed the isolated CUDA probe'),
+    ...['cuda', 'rocm', 'mps', 'cpu'].flatMap(backend => [
+      checked(`backends.${backend}.detected`, profile.backends[backend].detected, 'boolean', 'Detected on the host'),
+      checked(`backends.${backend}.runnableInSandbox`, profile.backends[backend].runnableInSandbox, 'boolean', 'Verified in the selected GIS sandbox'),
+    ]),
+  ]
+}
+
+const local = {
+  os: process.platform,
+  arch: process.arch,
+  run(command, ...args) {
+    const env = { LC_ALL: 'C' }
+    for (const key of ['PATH', 'HOME', 'USERPROFILE', 'SystemRoot', 'TEMP', 'TMP', 'XDG_RUNTIME_DIR', 'LOCALAPPDATA', 'APPDATA', 'PATHEXT']) {
+      if (process.env[key]) env[key] = process.env[key]
+    }
+    const result = spawnSync(command, args, {
+      env, encoding: 'utf8', timeout: 5000, killSignal: 'SIGKILL', maxBuffer: MiB,
+      windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'],
+    })
+    return result.status === 0 ? result.stdout.trim() : null
+  },
+}
+
+function sysText(path) {
+  try {
+    return readFileSync(path, 'utf8')
+  } catch (error) {
+    if (['ENOENT', 'EACCES', 'EPERM'].includes(error.code)) return ''
+    throw error
+  }
+}
+
+function integer(value) {
+  return /^\d+$/u.test(value ?? '') && Number.isSafeInteger(Number(value)) ? Number(value) : 0
+}
+
+function hostResources(host) {
+  if (host.resources) return host.resources()
+  const cpu = { logicalCores: Math.max(1, cpus().length), availableCores: availableParallelism(), arch: host.arch, platform: host.os }
+  const ram = { totalMiB: Math.floor(totalmem() / MiB), availableMiB: Math.floor(freemem() / MiB) }
+  if (host.os === 'darwin') {
+    const count = integer(host.run('/usr/sbin/sysctl', '-n', 'hw.physicalcpu'))
+    if (count > 0) cpu.physicalCores = count
+  }
+  if (host.os === 'linux' && host === local) {
+    const memory = sysText('/proc/meminfo').match(/^MemAvailable:\s+(\d+) kB$/mu)
+    if (memory) ram.availableMiB = Math.min(ram.totalMiB, Math.floor(integer(memory[1]) / 1024))
+    const records = sysText('/proc/cpuinfo').trim().split(/\n\s*\n/u)
+    const cores = records.map(record => {
+      const socket = record.match(/^physical id\s*:\s*(\d+)$/mu)?.[1]
+      const core = record.match(/^core id\s*:\s*(\d+)$/mu)?.[1]
+      return socket === undefined || core === undefined ? undefined : `${socket}:${core}`
+    })
+    if (cores.every(core => core !== undefined)) cpu.physicalCores = new Set(cores).size
+  }
+  return { cpu, ram }
+}
+
+/** @type {typeof import('./index.d.mts').probeHostResources} */
+export function probeHostResources() {
+  return hostResources(local)
+}
+
+function json(text) {
+  if (!text) return undefined
+  try {
+    return JSON.parse(text)
+  } catch (error) {
+    if (error instanceof SyntaxError) return undefined
+    throw error
+  }
+}
+
+function unique(devices) {
+  return [...new Map(devices.map(device => [device.uuid, device])).values()]
+}
+
+function cudaInventory(host) {
+  const rows = host.run('nvidia-smi',
+    '--query-gpu=uuid,name,memory.total,memory.free,mig.mode.current,compute_cap', '--format=csv,noheader,nounits')
+  const devices = (rows ?? '').split('\n').flatMap(row => {
+    const [uuid, ...fields] = row.split(',').map(field => field.trim())
+    const [total, free, mig, compute] = fields.splice(-4)
+    if (!nvidiaId.test(uuid) || !fields.length) return []
+    const totalVramMiB = integer(total)
+    return [{
+      uuid, name: fields.join(', ').slice(0, 128), backend: 'cuda', totalVramMiB,
+      freeVramMiB: Math.min(totalVramMiB, integer(free)),
+      ...['Enabled', 'Disabled'].includes(mig) ? { migEnabled: mig === 'Enabled' } : {},
+      .../^\d+\.\d+$/u.test(compute) ? { computeCapability: compute } : {},
+    }]
+  })
+  const listed = !devices.length || devices.some(device => device.migEnabled)
+    ? host.run('nvidia-smi', '-L') ?? '' : ''
+  let parent
+  for (const line of listed.split('\n')) {
+    const uuid = line.match(/\(UUID: ((?:GPU|MIG)-[a-f0-9-]{36})\)/iu)?.[1]
+    if (!uuid) continue
+    if (line.startsWith('GPU ')) {
+      parent = devices.find(row => row.uuid === uuid)
+      if (!parent) {
+        parent = { uuid, backend: 'cuda', name: line.slice(line.indexOf(':') + 1, line.indexOf('(UUID:')).trim().slice(0, 128),
+          totalVramMiB: 0, freeVramMiB: 0 }
+        devices.push(parent)
+      }
+    } else if (uuid.startsWith('MIG-') && parent) {
+      parent.migEnabled = true
+      devices.push({ ...parent, uuid, name: line.trim().split(' (UUID:')[0].slice(0, 128),
+        totalVramMiB: 0, freeVramMiB: 0 })
+    }
+  }
+  return { devices: unique(devices), detected: devices.length > 0 }
+}
+
+function rocmInventory(host) {
+  const data = json(host.run('rocm-smi', '--showuniqueid', '--showproductname', '--showmeminfo', 'vram', '--json'))
+  const cards = Object.entries(data ?? {}).filter(([key, row]) => /^card\d+$/u.test(key) && row && typeof row === 'object')
+  const devices = cards.flatMap(([, row]) => {
+    const uuid = row['Unique ID']
+    if (typeof uuid !== 'string' || !/^0x[\da-f]+$/iu.test(uuid) || /^0x0+$/iu.test(uuid)) return []
+    const total = integer(row['VRAM Total Memory (B)'])
+    const used = integer(row['VRAM Total Used Memory (B)'])
+    const name = String(row['Card Series'] ?? row['Card Model'] ?? 'AMD GPU').slice(0, 128)
+    return [{ uuid, name, backend: 'rocm', totalVramMiB: Math.floor(total / MiB),
+      freeVramMiB: row['VRAM Total Used Memory (B)'] === undefined ? 0 : Math.floor(Math.max(0, total - used) / MiB) }]
+  })
+  return { detected: cards.length > 0 || (host === local && host.os === 'linux' && existsSync('/dev/kfd')), devices: unique(devices) }
+}
+
+function mpsInventory(host) {
+  if (host.os !== 'darwin') return false
+  const displays = json(host.run('/usr/sbin/system_profiler', '-json', 'SPDisplaysDataType'))?.SPDisplaysDataType
+  return Array.isArray(displays) && displays.some(row => typeof row?.spdisplays_metal === 'string'
+    && /^(?:spdisplays_(?:supported|metal)|Metal(?:\s|$))/iu.test(row.spdisplays_metal))
+}
+
+function bwrapReady(host) {
+  return host.os === 'linux' && host.run('/usr/bin/bwrap', '--unshare-all', '--unshare-user', '--disable-userns',
+    '--die-with-parent', '--new-session', '--cap-drop', 'ALL', '--ro-bind', '/usr', '/usr',
+    '--symlink', 'usr/lib', '/lib', '--symlink', 'usr/lib64', '/lib64', '--dev', '/dev', '--proc', '/proc',
+    '--size', '67108864', '--tmpfs', '/tmp', '--clearenv', '--ro-bind-try', '/etc/ld.so.cache', '/etc/ld.so.cache',
+    '--remount-ro', '/', '--chdir', '/tmp', '--', '/usr/bin/python3', '-IB', '-c', cpuCode) === smoke
+}
+
+function localEngine(host, engine) {
+  if (engine === 'docker') {
+    return localEndpoint.test(host.run(engine, 'context', 'inspect', '--format', '{{.Endpoints.docker.Host}}') ?? '')
+  }
+  if (host.os === 'linux') return true
+  const connections = json(host.run(engine, 'system', 'connection', 'list', '--format', 'json'))
+  return Array.isArray(connections) && connections.some(row => row?.Default === true
+    && typeof row.URI === 'string' && (localEndpoint.test(row.URI) || /^ssh:\/\/[^@/]+@(?:localhost|127\.0\.0\.1):\d+\//u.test(row.URI)))
+}
+
+function ociCommand(engine, host) {
+  if (!localEngine(host, engine)) return undefined
+  const prefix = engine === 'podman' && host.os === 'linux' ? ['--remote=false'] : []
+  const run = (...args) => host.run(engine, ...prefix, ...args)
+  const format = engine === 'docker' ? '{{.OSType}}' : '{{.Host.Os}}'
+  if (run('info', '--format', format) !== 'linux') return undefined
+  return (image, python, code, device) => {
+    const name = 'gis-hardware-' + randomUUID()
+    const uid = process.getuid ? `${process.getuid()}:${process.getgid()}` : '1000:1000'
+    const gpu = device ? [engine === 'docker' ? `--gpus=device=${device}` : `--device=nvidia.com/gpu=${device}`] : []
+    const identity = engine === 'podman' ? ['--userns=keep-id'] : []
+    function remove() {
+      if (run('rm', '-f', name) !== null) return
+      if (run('ps', '-aq', '--filter', 'name=' + name) === '') return
+      throw Object.assign(new Error('GIS hardware probe cleanup failed. Inspect the local engine before retrying.'),
+        { code: 'HARDWARE_PROBE_CLEANUP' })
+    }
+    // Name the container before starting so a timeout can be followed by removal.
+    try {
+      const id = run('create', '--pull=never', '--name', name, '--network=none', '--read-only', '--cap-drop=ALL',
+        '--security-opt=no-new-privileges', '--pids-limit=128',
+        `--memory=${sandboxMemoryMiB * MiB}`, `--memory-swap=${sandboxMemoryMiB * MiB}`,
+        '--user', uid, '--workdir=/tmp', '--tmpfs=/tmp:rw,nosuid,nodev,noexec,size=67108864', ...identity,
+        ...gpu, '--entrypoint=' + python, image, '-IB', '-c', code)
+      return /^[a-f0-9]{64}$/u.test(id ?? '') ? run('start', '--attach', id) : null
+    } finally {
+      remove()
+    }
+  }
+}
+
+function gpuCapability(detected, devices, runnableDevices, reason, missing) {
+  const best = runnableDevices.reduce((best, row) =>
+    !best || tierRank[row.isolationTier] > tierRank[best.isolationTier] ? row : best, undefined)
+  return {
+    detected, devices, runnableDevices, runnableInSandbox: best !== undefined,
+    isolationTier: best?.isolationTier ?? 'unavailable', ...best ? {} : { reason: detected ? reason : missing },
+  }
+}
+
+/** @type {typeof import('./index.d.mts').gpuLeaseStatus} */
+export function gpuLeaseStatus(leases, devices = []) {
+  const busyGpuUuids = []
+  const quarantinedGpuUuids = []
+  for (const { gpuDeviceUuid, state } of leases) {
+    if (!gpuDeviceUuid) continue
+    if (state === 'quarantined') quarantinedGpuUuids.push(gpuDeviceUuid)
+    else busyGpuUuids.push(gpuDeviceUuid)
+  }
+  return { busyGpuUuids, quarantinedGpuUuids, exclusiveReadyGpuUuids: devices
+    .filter(({ uuid }) => uuid.startsWith('GPU-') && !busyGpuUuids.includes(uuid) && !quarantinedGpuUuids.includes(uuid))
+    .map(({ uuid }) => uuid) }
+}
+
+function defaultBrokerDirectory() {
+  return join(homedir(), '.local', 'state', 'dsh-gis')
+}
+
+/** Resolve the shared per-user ledger independently of the workspace and DSH profile.
+ * @returns An absolute operator override or a file in a private user-owned state directory.
+ */
+export function resourceBrokerPath() {
+  const override = process.env.GIS_RESOURCE_BROKER_DB
+  if (override !== undefined) {
+    if (!isAbsolute(override)) throw new RangeError('Use an absolute GIS resource database path.')
+    return override
+  }
+  const directory = defaultBrokerDirectory()
+  mkdirSync(directory, { recursive: true, mode: 0o700 })
+  const info = lstatSync(directory)
+  if (!info.isDirectory() || (process.getuid && (info.uid !== process.getuid() || (info.mode & 0o077) !== 0))) {
+    throw new Error('GIS resource state requires a private user-owned directory.')
+  }
+  return join(directory, 'resource-broker.sqlite')
+}
+
+/** @type {typeof import('./index.d.mts').readGpuLeases} */
+export function readGpuLeases() {
+  const path = process.env.GIS_RESOURCE_BROKER_DB ?? join(defaultBrokerDirectory(), 'resource-broker.sqlite')
+  if (!isAbsolute(path)) throw new RangeError('Use an absolute GIS resource database path.')
+  if (!existsSync(path)) return undefined
+  const { DatabaseSync } = process.getBuiltinModule('node:sqlite')
+  const db = new DatabaseSync(path, { readOnly: true })
+  try {
+    const rows = db.prepare(`SELECT gpu_device_uuid AS gpuDeviceUuid, state FROM resource_leases
+      WHERE gpu_device_uuid IS NOT NULL AND state <> 'settled' ORDER BY lease_generation`).all()
+    if (!db.prepare("SELECT 1 FROM sqlite_schema WHERE type='index' AND name='exclusive_gpu_uuid'").get()) {
+      throw new Error('Initialize the UUID resource broker before probing GPU availability.')
+    }
+    return gpuLeaseStatus(rows)
+  } finally {
+    db.close()
+  }
+}
+
+/** @type {typeof import('./index.d.mts').probeHardwareProfile} */
+export function probeHardwareProfile(options = {}, host = local) {
+  const mode = options.mode ?? process.env.GIS_SANDBOX_MODE ?? (host.os === 'linux' ? 'L1_BWRAP' : 'L1_OCI')
+  const engine = options.engine ?? process.env.GIS_OCI_ENGINE ?? 'docker'
+  if (!['L1_BWRAP', 'L1_OCI'].includes(mode) || !['docker', 'podman'].includes(engine)) {
+    throw Object.assign(new Error('Set GIS_SANDBOX_MODE and GIS_OCI_ENGINE to a supported deployment.'), { code: 'HARDWARE_PROBE_CONFIG' })
+  }
+  const resources = hostResources(host)
+  const bwrap = bwrapReady(host)
+  const runOci = ociCommand(engine, host)
+  const oci = runOci?.(cpuImage, '/usr/bin/python3', cpuCode) === smoke
+  const { detected, devices } = cudaInventory(host)
+  const gpuLeases = options.gpuLeases ?? readGpuLeases()
+  const optedGpu = mode === 'L1_OCI' && runOci
+  const runnableDevices = []
+  if (optedGpu) {
+    const deadline = performance.now() + 5000
+    for (const device of devices) {
+      if (performance.now() >= deadline) break
+      if (gpuLeases && (gpuLeases.busyGpuUuids.includes(device.uuid) || gpuLeases.quarantinedGpuUuids.includes(device.uuid))) continue
+      if (device.migEnabled && !device.uuid.startsWith('MIG-')) continue
+      const report = json(runOci(gpuImage, '/opt/python/bin/python3.12', cudaCode, device.uuid))
+      if (!Array.isArray(report) || report.length !== 2 || !report.every(Number.isSafeInteger)) continue
+      const [free, total] = report
+      if (free < 0 || total <= 0 || free > total) continue
+      device.totalVramMiB = total
+      device.freeVramMiB = free
+      const isolationTier = device.uuid.startsWith('MIG-') ? 'hw_mig' : gpuLeases ? 'exclusive_uuid' : 'shared_soft'
+      runnableDevices.push({ uuid: device.uuid, isolationTier })
+    }
+  }
+  const rocm = host.os === 'darwin' ? { detected: false, devices: [] } : rocmInventory(host)
+  const mps = mpsInventory(host)
+  const cpuReady = mode === 'L1_BWRAP' ? bwrap : oci
+  return {
+    ...gpuLeases ? { gpuLeases: { ...gpuLeases, exclusiveReadyGpuUuids: runnableDevices
+      .filter(row => row.isolationTier === 'exclusive_uuid').map(row => row.uuid) } } : {},
+    ...resources, sandbox: { mode, bwrap, oci, gpuPassthrough: runnableDevices.length > 0 },
+    backends: {
+      cuda: gpuCapability(detected, devices, runnableDevices, mode === 'L1_BWRAP'
+        ? 'The GIS bwrap worker exposes no GPU devices.'
+        : 'CUDA passthrough is unverified. Check the local engine, pinned GIS GPU image and UUID passthrough.',
+      'No NVIDIA CUDA device was reported by the host driver.'),
+      rocm: gpuCapability(rocm.detected, rocm.devices, [], 'The GIS sandbox has no ROCm worker.',
+        'No AMD ROCm device was reported by the host driver.'),
+      mps: gpuCapability(mps, [], [], 'Metal was detected on macOS. The Linux GIS sandbox cannot run MPS.',
+        'No Metal-capable macOS GPU was reported.'),
+      cpu: { detected: true, runnableInSandbox: cpuReady, isolationTier: cpuReady ? 'cpu_only' : 'unavailable',
+        devices: [], runnableDevices: [], ...cpuReady ? {} : { reason: `The ${mode} CPU smoke test did not pass.` } },
+    },
+  }
+}
+
+/** @type {typeof import('./index.d.mts').probeHardwareProfileAsync} */
+export async function probeHardwareProfileAsync(signal) {
+  signal.throwIfAborted()
+  const profile = await new Promise((resolve, reject) => {
+    const worker = new Worker(new URL(import.meta.url), { workerData: 'gis-hardware-profile', execArgv: [] })
+    let result
+    worker.on('message', value => { result = value })
+    worker.once('error', reject)
+    worker.once('exit', code => {
+      if (code === 0 && result) resolve(result)
+      else reject(new Error('GIS hardware probe exited without a profile.'))
+    })
+  })
+  signal.throwIfAborted()
+  return profile
+}
+
+if (!isMainThread && workerData === 'gis-hardware-profile') {
+  parentPort.postMessage(probeHardwareProfile())
+}
+
+/** @type {typeof import('./index.d.mts').adviseHardware} */
+export function adviseHardware(profile, { workload = 'cpu', minVramMiB = 0 } = {}) {
+  const { cpu, ram, backends } = profile
+  const requestedGpu = workload !== 'cpu'
+  const candidates = requestedGpu ? ['cuda', 'rocm', 'mps'].flatMap(backend => {
+    const capability = backends[backend]
+    if (!capability.runnableInSandbox) return []
+    return capability.runnableDevices.flatMap(({ uuid, isolationTier }) => {
+      const device = capability.devices.find(row => row.uuid === uuid)
+      if (!device || device.freeVramMiB < Math.max(1, minVramMiB) || (workload === 'arbitrary-gpu' && isolationTier !== 'hw_mig')) return []
+      return [{ backend, uuid, isolationTier, free: device.freeVramMiB }]
+    })
+  }) : []
+  const gpu = candidates.sort((a, b) => tierRank[b.isolationTier] - tierRank[a.isolationTier] || b.free - a.free)[0]
+  const cpuReady = backends.cpu.runnableInSandbox
+  const cores = Math.min(cpu.logicalCores, cpu.availableCores, cpu.physicalCores ?? cpu.logicalCores)
+  const recommendedBackend = gpu?.backend ?? (cpuReady ? 'cpu' : null)
+  return {
+    ...profile.gpuLeases ? { gpuLeases: profile.gpuLeases } : {},
+    recommendedBackend, isolationTier: gpu?.isolationTier ?? (cpuReady ? 'cpu_only' : 'unavailable'),
+    gpuEligible: gpu !== undefined,
+    ...gpu ? { gpuDeviceUuid: gpu.uuid } : requestedGpu ? {
+      fallbackReason: workload === 'arbitrary-gpu'
+        ? 'Arbitrary GPU workloads require a verified MIG instance with sufficient free VRAM.'
+        : 'No verified sandbox GPU meets the requested VRAM budget.',
+    } : !cpuReady ? { fallbackReason: backends.cpu.reason } : {},
+    threadBudgets: { OMP_NUM_THREADS: cores, OPENBLAS_NUM_THREADS: 1, GDAL_NUM_THREADS: 1 },
+    memoryCapMiB: Math.min(ram.availableMiB, sandboxMemoryMiB),
+  }
+}
+
+/** @type {typeof import('./index.d.mts').hardwareGuidance} */
+export function hardwareGuidance(profile) {
+  const state = ({ detected, runnableInSandbox, isolationTier, reason }) => ({
+    detected, runnableInSandbox, isolationTier, ...reason ? { reason: reason.slice(0, 160) } : {},
+  })
+  return {
+    backends: { cuda: state(profile.backends.cuda), rocm: state(profile.backends.rocm),
+      mps: state(profile.backends.mps), cpu: state(profile.backends.cpu) },
+    logicalCores: profile.cpu.logicalCores, availableRamMiB: profile.ram.availableMiB,
+    reviewedWorkload: adviseHardware(profile, { workload: 'reviewed-gpu' }),
+  }
+}

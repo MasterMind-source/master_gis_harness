@@ -10,17 +10,18 @@ import subprocess
 import stat
 import sys
 import threading
+import time
 import uuid
 from contextlib import ExitStack
 
 sys.path.insert(0, str(Path(__file__).parent))
+from thread_env import thread_env
 from files import Directory, Refusal, Snapshot, WINDOWS, leaf, parts, regular, require, stream, version
 
 ENV = dict(PATH='/usr/bin:/bin', LANG='C.UTF-8', LC_ALL='C.UTF-8', HOME='/tmp', TMPDIR='/tmp',
            PROJ_NETWORK='OFF', PROJ_DATA='/usr/share/proj', QT_QPA_PLATFORM='offscreen',
            GDAL_PAM_ENABLED='NO', GDAL_DISABLE_READDIR_ON_OPEN='EMPTY_DIR',
-           GDAL_CONFIG_FILE='/dev/null', GDAL_DRIVER_PATH='disable', PDAL_DRIVER_PATH='/nonexistent',
-           OMP_NUM_THREADS='1', OPENBLAS_NUM_THREADS='1')
+           GDAL_CONFIG_FILE='/dev/null', GDAL_DRIVER_PATH='disable', PDAL_DRIVER_PATH='/nonexistent')
 
 
 OCI_IMAGES = {'gis-oci-cpu': 'gis-oci-cpu:v7', 'gis-oci-saga': 'gis-oci-saga:v7', 'gis-oci-gpu': 'gis-oci-gpu'}
@@ -57,14 +58,32 @@ def peer_volume(engine, socket, port, uid):
     return volume
 
 
-def command(config, folder, name, qc, args, digest):
+def pin_bytecode_cache(config, stack):
+    value = config.get('pycache')
+    if not value or config['mode'] != 'L1_BWRAP' or config.get('deployment', {}).get('kind') == 'code':
+        return None
+    require(sys.platform == 'linux', 'BACKEND_UNAVAILABLE')
+    cache = Path(value)
+    require(cache.is_absolute() and cache.resolve() == cache and cache.is_dir(), 'CONFIG')
+    for path in (Path(config['root']), Path(config.get('sourceRoot', config['root']))):
+        require(not cache.is_relative_to(path) and not path.is_relative_to(cache), 'CONFIG')
+    directory = Directory(stack, cache)
+    require(directory.identity.st_uid == os.getuid() and directory.identity.st_mode & 0o077 == 0, 'CONFIG')
+    return directory.fd
+
+
+def command(config, folder, name, qc, args, digest, profile=False, cache_fd=None):
+    env = ENV | thread_env(config.get('memoryBytes', 2 ** 31), config.get('cpuThreads', 1), config.get('gdalCacheMiB'))
     mounts = [(folder / 'app', '/app', True), (folder / 'input', '/input', True),
               (folder / 'output', '/output', qc)]
     python = '/usr/bin/python3'
     require(re.fullmatch(r'/usr/bin/python3(?:\.\d+)?', config['python']), 'CONFIG')
     require(all(re.fullmatch(r'--[a-z][a-z0-9-]*|[0-9]{1,10}|plan|verify', arg) and arg != '--privileged' for arg in args), 'CONFIG')
     peer = config.get('postgis')
-    worker = ['-I', '-B', '/app/consumer.py', digest, *args]
+    options = ['-I', '-B']
+    if profile:
+        options.extend(['-X', 'gis_phase_timing'])
+    worker = ['/app/consumer.py', digest, *args]
     if config['mode'] == 'L1_BWRAP':
         require(sys.platform == 'linux', 'BACKEND_UNAVAILABLE')
         deployment = config.get('deployment')
@@ -116,11 +135,14 @@ def command(config, folder, name, qc, args, digest):
             require(socket.is_absolute() and socket.resolve() == socket and stat.S_ISSOCK(socket.lstat().st_mode)
                     and socket.name == '.s.PGSQL.' + str(peer['port']), 'CONFIG')
             mounts.append((socket, '/pg/' + socket.name, True))
+        if cache_fd is not None:
+            argv.extend(['--ro-bind-fd', str(cache_fd), '/pycache'])
+            options.extend(['-X', 'pycache_prefix=/pycache'])
         for path, target, readonly in mounts:
             argv.extend(['--ro-bind' if readonly else '--bind', str(path), target])
-        for key, value in ENV.items():
+        for key, value in env.items():
             argv.extend(['--setenv', key, value])
-        return [*argv, '--remount-ro', '/', '--chdir', '/tmp', '--', python, *worker]
+        return [*argv, '--remount-ro', '/', '--chdir', '/tmp', '--', python, *options, *worker]
     require(config['mode'] == 'L1_OCI' and config['engine'] in ('docker', 'podman'), 'CONFIG')
     require(config['image'] in OCI_IMAGES, 'CONFIG')
     memory = config['memoryBytes']
@@ -144,8 +166,8 @@ def command(config, folder, name, qc, args, digest):
             argv.append(f'--volume={path}:{target}:' + ('ro,Z' if readonly else 'rw,Z'))
         else:
             argv.append(f'--mount=type=bind,src={path},dst={target}' + (',readonly' if readonly else ''))
-    argv.extend(f'--env={key}={value}' for key, value in ENV.items())
-    return [*argv, OCI_IMAGES[config['image']], *worker]
+    argv.extend(f'--env={key}={value}' for key, value in env.items())
+    return [*argv, OCI_IMAGES[config['image']], *options, *worker]
 
 
 def control(engine, *args):
@@ -162,9 +184,18 @@ def remove_container(engine, name):
             raise Refusal('CLEANUP_FAILED')
 
 
-def execute(argv, payload, maximum, check):
-    with subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as child:
+def execute(argv, payload, maximum, check, timings=None, start=None, cache_fd=None):
+    stderr = subprocess.PIPE if timings is not None else subprocess.DEVNULL
+    fds = () if cache_fd is None else (cache_fd,)
+    with subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=stderr, pass_fds=fds) as child:
         chunks = []
+        marks = {}
+
+        def read_marks():
+            while line := child.stderr.readline(256):
+                match = re.fullmatch(rb'dsh-gis-phase (boot|dispatch|ready) ([0-9]{1,20})\n', line)
+                if match and match[1] not in marks:
+                    marks[match[1]] = (int(match[2]), time.monotonic_ns())
 
         def write():
             try:
@@ -180,6 +211,9 @@ def execute(argv, payload, maximum, check):
         writer = threading.Thread(target=write)
         reader.start()
         writer.start()
+        observer = threading.Thread(target=read_marks) if timings is not None else None
+        if observer:
+            observer.start()
         try:
             while child.poll() is None:
                 check()
@@ -192,8 +226,17 @@ def execute(argv, payload, maximum, check):
             if child.poll() is None:
                 child.kill()
             child.wait()
+            end = time.monotonic_ns() if observer else None
             reader.join()
             writer.join()
+            if observer:
+                observer.join()
+        if observer and b'boot' in marks and b'dispatch' in marks:
+            boot, observed_boot = marks[b'boot']
+            ready, observed_ready = marks.get(b'ready', marks[b'dispatch'])
+            timings['sandbox_spawn'] = (observed_boot - start) / 1e6
+            timings['python_boot_import'] = max(0, ready - boot) / 1e6
+            timings['worker_execute'] = max(0, end - observed_ready) / 1e6
         check()
         require(chunks and len(chunks[0]) <= maximum, 'OUTPUT_LIMIT')
         if child.returncode:
@@ -251,6 +294,7 @@ def hashes(entries):
 class Transaction:
     def __init__(self, config, stack, check):
         self.config, self.check = config, check
+        self.cache_fd = pin_bytecode_cache(config, stack)
         root = Path(config['root'])
         self.dest = config.get('destination')
         self.groups = {}
@@ -322,8 +366,11 @@ class Transaction:
         self.snapshot.verify()
 
     def run(self, message):
-        self.verify()
         cfg = self.config
+        profile = cfg.get('profile') and message.get('profile') and self.outputs is None
+        timings = {} if profile else None
+        start = time.monotonic_ns() if profile else None
+        self.verify()
         qc = self.outputs is not None
         if not qc:
             require(not any(self.output.iterdir()), 'OUTPUT_CHANGED')
@@ -347,10 +394,11 @@ class Transaction:
         frozen = json.dumps(dict(files=manifest, reserve=self.reserve, oci=oci, assets=self.assets,
             workspace=cfg.get('workspace'), cwd=cfg.get('cwd'), grassCrs=cfg.get('grassCrs'), readback=message.get('readback'),
             checks=cfg.get('checks', {}), deployment=cfg.get('deployment', {}).get('kind'),
-            outputBytes=cfg['outputBytes'], python=worker_python(cfg))).encode()
+            outputBytes=cfg['outputBytes'], memoryBytes=cfg['memoryBytes'], python=worker_python(cfg))).encode()
         (self.app / 'manifest.json').write_bytes(frozen)
         name = self.folder.name[1:]
-        argv = command(cfg, self.folder, name, qc, message['args'], hashlib.sha256(frozen).hexdigest())
+        argv = command(cfg, self.folder, name, qc, message['args'], hashlib.sha256(frozen).hexdigest(),
+                       profile, self.cache_fd)
         engine = cfg['engine']
         require(shutil.disk_usage(self.pinned).free >= self.reserve, 'DISK_FULL')
         try:
@@ -358,7 +406,8 @@ class Transaction:
                 control(*argv)
                 argv = [engine, 'start', '-a', '-i', name]
             self.check()
-            stdout = execute(argv, message['request'], cfg['stdoutBytes'], self.check)
+            stdout = execute(argv, message['request'], cfg['stdoutBytes'], self.check, timings, start, self.cache_fd)
+            settle = time.monotonic_ns() if profile else None
             if oci:
                 state = json.loads(control(engine, 'inspect', '--format={{json .State}}', name))
                 require(state.get('ExitCode') == 0 and state.get('OOMKilled') is False
@@ -374,6 +423,9 @@ class Transaction:
         if qc:
             require(records == self.outputs, 'OUTPUT_CHANGED')
         self.outputs = records
+        if profile:
+            timings['output_scan'] = (time.monotonic_ns() - settle) / 1e6
+            return dict(stdout=stdout, outputs=records, timings=timings)
         return dict(stdout=stdout, outputs=records)
 
     def validate(self, expected):

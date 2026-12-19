@@ -1,6 +1,7 @@
 """Validate the source grid and independently read the received subset."""
 import json
 from pathlib import Path
+import os
 import sys
 
 import numpy as np
@@ -77,7 +78,7 @@ def validate(bbox, verify):
 def main():
     gdal.UseExceptions()
     osr.UseExceptions()
-    gdal.SetCacheMax(16 << 20)
+    gdal.SetCacheMax(min(16, int(os.getenv('GDAL_CACHEMAX', '16'))) << 20)
     verify = sys.argv[1:] == ['verify']
     try:
         require(gdal.VersionInfo('RELEASE_NAME') == '3.11.5')

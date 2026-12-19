@@ -1,6 +1,6 @@
 /** Single-window instance editor. Live snapshots refresh runtime state without overwriting drafts. */
-import { authorize, developer, doctorCard, flagship, groups, invalid, send, usageCard,
-  type Doctor, type Instance, type Mode, type Snapshot } from './model.ts'
+import { authorize, doctorCard, groups, invalid, send, usageCard,
+  type Doctor, type Instance, type Mode, type PackOption, type Snapshot } from './model.ts'
 
 function el(id: string) {
   const element = document.getElementById(id)
@@ -74,7 +74,9 @@ function load(id: string | null) {
   input.value = ''
   mode.value = row?.mode ?? (/Linux/.test(navigator.platform) ? 'native' : 'oci')
   engine.value = row?.engine ?? 'docker'
-  const choices = row?.packs ?? ['gis-pack-vector-data']
+  const options = state?.packOptions ?? []
+  const first = options.find(pack => pack.id === 'gis-pack-vector-data') ?? options.find(pack => pack.kind === 'core') ?? options.at(0)
+  const choices = row?.packs ?? (first ? [first.id] : [])
   for (const [key, box] of boxes) box.checked = choices.includes(key)
   verified = ''
 }
@@ -95,10 +97,13 @@ function controls() {
   el('engineField').hidden = mode.value !== 'oci'
   settings.disabled = frozen
   editor.disabled = frozen
-  for (const [key, other] of [[flagship, developer], [developer, flagship]] as const) {
-    const box = boxes.get(key)
-    if (!box) throw new Error('Missing pack ' + key)
-    box.disabled = packs.includes(other) && !packs.includes(key)
+  const options = state?.packOptions ?? []
+  const selectedOptions = options.filter(pack => packs.includes(pack.id))
+  for (const pack of options) {
+    const box = boxes.get(pack.id)
+    if (!box) continue
+    box.disabled = !box.checked && selectedOptions.some(other => (pack.kind === 'flagship' && other.requiresSeparateAuthorization)
+      || (pack.requiresSeparateAuthorization && other.kind === 'flagship'))
   }
   el('count').textContent = '已选 ' + String(packs.length)
   el('verification').textContent = failed ? messages.CHECK_CLEANUP_LOG
@@ -114,7 +119,7 @@ function controls() {
   button('verify').hidden = !current || Boolean(running)
   button('start').hidden = !current || Boolean(running)
   button('start').textContent = dirty ? '保存并启动' : '启动工作台'
-  button('verify').disabled = button('start').disabled = frozen || Boolean(invalid(packs))
+  button('verify').disabled = button('start').disabled = frozen || Boolean(invalid(packs, options))
   button('stop').hidden = !running
   button('stop').disabled = locked
   for (const item of el('instances').querySelectorAll('button')) item.disabled = locked
@@ -142,7 +147,10 @@ function render(next: Snapshot) {
   stale = false
   const previous = state
   state = next
-  if (!previous) load(next.selected)
+  if (!previous) {
+    renderPackOptions(next.packOptions)
+    load(next.selected)
+  }
   if (current && !next.instances.some(row => row.id === current)) load(null)
   const nav = el('instances')
   const items = next.instances.map(({ id }) => {
@@ -206,7 +214,7 @@ async function run(action: string, task: () => Promise<void>) {
 }
 
 async function save(row: Instance) {
-  const reason = invalid(row.packs)
+  const reason = invalid(row.packs, state?.packOptions ?? [])
   if (reason) throw new Error(reason)
   if (!current && state?.instances.some(item => item.id === row.id)) throw new Error('DUPLICATE_ID')
   await send({ ...row, action: current ? 'update' : 'create' })
@@ -216,26 +224,28 @@ async function save(row: Instance) {
   }
 }
 
-for (const [title, items] of groups) {
-  const group = part('div', '', 'group')
-  group.append(part('h3', title))
-  for (const [id, label] of Object.entries(items)) {
-    const choice = document.createElement('label')
-    const box = document.createElement('input')
-    box.type = 'checkbox'
-    box.value = id
-    boxes.set(id, box)
-    box.onchange = async () => {
-      if (id === developer && box.checked) {
-        box.checked = await confirmOnce('选择 GeoAI 开发包？', '此包允许开发功能。验签和启动时需分别确认，勾选不会授予执行权。')
+function renderPackOptions(options: readonly PackOption[]) {
+  for (const { title, packs } of groups(options)) {
+    const group = part('div', '', 'group')
+    group.append(part('h3', title))
+    for (const { id, label, requiresSeparateAuthorization } of packs) {
+      const choice = document.createElement('label')
+      const box = document.createElement('input')
+      box.type = 'checkbox'
+      box.value = id
+      boxes.set(id, box)
+      box.onchange = async () => {
+        if (requiresSeparateAuthorization && box.checked) {
+          box.checked = await confirmOnce('选择 ' + label + '？', '此包允许开发功能。验签和启动时需分别确认，勾选不会授予执行权。')
+        }
+        verified = ''
+        controls()
       }
-      verified = ''
-      controls()
+      choice.append(box, label)
+      group.append(choice)
     }
-    choice.append(box, label)
-    group.append(choice)
+    editor.append(group)
   }
-  editor.append(group)
 }
 
 button('new').onclick = () => run('新建实例', async () => { load(null); await diagnose() })
@@ -251,7 +261,7 @@ for (const action of ['verify', 'start'] as const) {
   const verb = action === 'verify' ? '验签' : '启动'
   button(action).onclick = () => run(verb, async () => {
     const row = draft()
-    const request = await authorize(action, row, () => confirmOnce('授权本次' + verb + '？',
+    const request = await authorize(action, row, state?.packOptions ?? [], () => confirmOnce('授权本次' + verb + '？',
       row.id + ' 将使用 GeoAI 开发包。授权只对本次操作有效，不随实例保存。'))
     if (!request) return
     verified = ''

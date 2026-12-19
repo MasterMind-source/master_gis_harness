@@ -31,7 +31,7 @@ type Settings = { packs: string[]; mode: 'native' | 'oci'; engine: 'docker' | 'p
  */
 export function settings(value: unknown): Settings {
   const { packs, mode, engine = 'docker' } = record(value)
-  if (!Array.isArray(packs) || !packs.length || packs.length > 18
+  if (!Array.isArray(packs) || !packs.length
     || packs.some(id => typeof id !== 'string' || !/^gis-pack-[a-z0-9-]{1,80}$/u.test(id))
     || (engine !== 'docker' && engine !== 'podman')) throw new Refusal('INVALID_SETTINGS')
   return { packs: [...new Set<string>(packs)], mode: modeOf(mode), engine }

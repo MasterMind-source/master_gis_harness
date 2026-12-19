@@ -1,0 +1,99 @@
+.controls,
+.digests {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  align-items: center;
+}
+
+.controls button,
+.inspector textarea {
+  padding: 4px 8px;
+  color: inherit;
+  font: inherit;
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: var(--dsw-radius-md);
+  background: var(--dsw-alias-bg-layer-1);
+}
+
+.controls button:enabled { cursor: pointer; }
+
+.viewport {
+  position: relative;
+  min-height: clamp(18rem, 56vh, 44rem);
+  overflow: hidden;
+  isolation: isolate;
+  touch-action: none;
+  user-select: none;
+  cursor: grab;
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: var(--dsw-radius-md);
+  background: radial-gradient(var(--dsw-alias-border-l2) 1px, transparent 1px)
+    0 0 / 16px 16px var(--dsw-alias-bg-layer-1);
+}
+
+.viewport:active { cursor: grabbing; }
+.plane { position: absolute; inset: 0; transform-origin: top left; pointer-events: none; }
+.wires { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.wires path {
+  fill: none;
+  stroke: var(--dsw-alias-label-secondary);
+  stroke-width: 3;
+  pointer-events: stroke;
+  cursor: pointer;
+}
+.wires path[data-selected='true'] { stroke: var(--dsw-alias-label-primary); stroke-width: 5; }
+.wires path[data-invalid='true'] { stroke: var(--dsw-alias-state-error-primary); stroke-dasharray: 6 4; }
+.wires .preview { stroke-dasharray: 6 4; pointer-events: none; }
+
+.node {
+  position: absolute;
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: var(--dsw-radius-md);
+  background: var(--dsw-alias-bg-layer-2);
+  pointer-events: auto;
+}
+
+.node[data-selected='true'] { outline: 2px solid var(--dsw-alias-label-secondary); }
+.header,
+.port {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  width: 100%;
+  min-width: 0;
+  padding: 0 6px;
+  color: inherit;
+  border: 0;
+  background: transparent;
+  text-align: start;
+  font: inherit;
+}
+
+.header { height: 49px; cursor: grab; border-bottom: 1px solid var(--dsw-alias-border-l2); }
+.header span, .port span, .port small { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.header small, .port small { color: var(--dsw-alias-label-secondary); }
+.portGrid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.ports { min-width: 0; }
+.port { position: relative; height: 30px; cursor: crosshair; font-size: 0.9em; }
+.port::after {
+  content: '';
+  position: absolute;
+  top: calc(50% - 3px);
+  right: -4px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--dsw-alias-label-secondary);
+}
+.port[data-input]::after { right: auto; left: -4px; }
+.port:hover { background: var(--dsw-alias-interactive-bg-hover); }
+
+.inspector {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+
+.inspector textarea { width: 100%; min-height: 6rem; resize: vertical; }
+.digests code { overflow-wrap: anywhere; }

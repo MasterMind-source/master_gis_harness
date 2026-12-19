@@ -534,6 +534,25 @@
       "id": "gis-plugin-catalog",
       "name": "@deepseek-ai/dsh-gis-plugin-catalog"
     },
+    "gis-asset-registry": {
+      "id": "gis-asset-registry",
+      "name": "@deepseek-ai/dsh-gis-asset-registry",
+      "disabled": {
+        "expression": "!process.env.GIS_ASSET_ROOT && !process.env.GIS_ASSET_IMPORT_ROOT"
+      },
+      "config": {
+        "root": { "expression": "process.env.GIS_ASSET_ROOT" },
+        "importRoot": { "expression": "process.env.GIS_ASSET_IMPORT_ROOT" }
+      }
+    },
+    "gis-hardware-advisor": {
+      "id": "gis-hardware-advisor",
+      "name": "@deepseek-ai/dsh-gis-sandbox-runner/hardware-advisor"
+    },
+    "gis-workflow-dag": {
+      "id": "gis-workflow-dag",
+      "name": "@deepseek-ai/dsh-gis-agent-planning/workflow-dag"
+    },
     "gis-agent-context": {
       "id": "gis-agent-context",
       "name": "@deepseek-ai/dsh-gis-agent-context"

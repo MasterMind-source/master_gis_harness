@@ -9,7 +9,11 @@
     "gis-data-preview",
     "gis-plugin-catalog",
     "gis-agent-context",
-    "gis-agent-tool-discovery"
+    "gis-agent-tool-discovery",
+    "gis-plugin-activation",
+    "gis-asset-registry",
+    "gis-hardware-advisor",
+    "gis-workflow-dag"
   ],
   "optional_plugins": [],
   "includes_skills": [

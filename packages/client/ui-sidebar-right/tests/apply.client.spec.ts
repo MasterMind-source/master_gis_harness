@@ -30,6 +30,8 @@ import { ExpandButton } from '../src/client/shell/ExpandButton.tsx'
 import { GuideBody } from '../src/client/tabs/guide/GuideBody.tsx'
 import { GuideTitle } from '../src/client/tabs/guide/GuideTitle.tsx'
 import { GUIDE_ID } from '../src/client/tabs/guide/definition.ts'
+import { WorkflowPane } from '../src/client/tabs/workflow/WorkflowPane.tsx'
+import type { WorkflowPanelProvider } from '../src/client/workflow-types.ts'
 import { en, ja, zh, es, fr, de, ru, pt } from '../src/client/locales.ts'
 
 const SHORTCUT_CATALOG: readonly never[] = []
@@ -46,7 +48,7 @@ interface Recorded {
   component: unknown
 }
 
-async function boot(shortcuts: Partial<Shortcuts> = {}) {
+async function boot(shortcuts: Partial<Shortcuts> = {}, workflow?: WorkflowPanelProvider) {
   const ctx = new Context()
   const registered: Recorded[] = []
   const slots = {
@@ -85,6 +87,7 @@ async function boot(shortcuts: Partial<Shortcuts> = {}) {
   ctx.provide('resources', resources as never)
   ctx.provide('sessions', { retain: vi.fn(() => ({ ready: Promise.resolve(), release: vi.fn() })) } as never)
   ctx.provide('uiSession', { adapter: { current } } as never)
+  if (workflow) ctx.provide('sidebarRightWorkflow', workflow)
   const fiber = ctx.plugin({ inject: [...inject], apply })
   await fiber.await()
   const seat = (name: string): Recorded => {
@@ -153,6 +156,20 @@ describe('ui-sidebar-right apply', () => {
     // Both seats read one store: the button only needs to know whether the panel is expanded.
     expect(seat('rightbar.session').store).toBeDefined()
     expect(seat('conversation.session.header.corner').store).toBe(seat('rightbar.session').store)
+  })
+
+  it('registers the Workflow type and matching keyed body while the Session provider is mounted', async () => {
+    const forSession = vi.fn<WorkflowPanelProvider['forSession']>(() => { throw new Error('Test provider reached') })
+    const h = await boot({}, { forSession, refreshIntervalMs: 60_000 })
+    await vi.waitFor(() => { expect(h.ctx.sidebarRightTabs.get('workflow')).toBeDefined() })
+    const type = h.ctx.sidebarRightTabs.get('workflow')
+    const body = h.registered.find(entry => entry.name === 'sidebar.right.pane.tab' && entry.key === type?.id)
+    expect(body).toMatchObject({ component: WorkflowPane, locale: 'sidebarRightWorkflow' })
+    expect(type?.guide?.[0]?.id).toBe('workflow')
+    expect(() => { body?.inject?.(SESSION) }).toThrow('Test provider reached')
+    expect(forSession).toHaveBeenCalledExactlyOnceWith(SESSION)
+    await h.fiber.dispose()
+    expect(h.registered).not.toContain(body)
   })
 
   it('names the selected Session as on screen while the Conversation fills the main column', async () => {

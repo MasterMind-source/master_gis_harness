@@ -1,3 +1,4 @@
+import type { HardwareGuidance } from '@deepseek-ai/dsh-gis-sandbox-runner/hardware'
 import type { FsVersion } from '@deepseek-ai/dsh-fs'
 import type { Session, SessionId } from '@deepseek-ai/dsh-session'
 
@@ -97,6 +98,8 @@ export interface ContextSnapshot {
   }
   readonly status: 'READY' | 'PARTIAL' | 'NEEDS_INPUT' | 'STALE' | 'BLOCKED'
   readonly freshness: 'CURRENT' | 'STALE' | 'UNKNOWN'
+  /** Current placement guidance when the advisor is mounted and the envelope has room. */
+  readonly hardwareGuidance?: HardwareGuidance
   readonly items: readonly ContextItem[]
   readonly gaps: readonly ContextGap[]
   readonly omitted: {

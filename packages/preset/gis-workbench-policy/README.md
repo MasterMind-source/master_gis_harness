@@ -26,6 +26,8 @@ The v1 reader continues to accept original map and raster algebra results. Compo
 
 The preset checks workspace roots and read-only tool access before dispatch. Only developer profiles can enable source trials with `authoring`.
 
+For workflow calls the guard also checks catalog ownership, read or write permissions and the declared workspace or Session authority. Workspace paths must be relative and cannot traverse parent directories or symbolic links. Asset import tools enforce the separate operator-configured import root. Workflow tools require a grant from a live workbench guard.
+
 ## Dev Note
 
 `producerReceiptV1` reads historical native formats. `producerReceipt` also accepts `gis.receipt.v2` and recomputes the facts and delivery card from the recorded readback. Each SHA-256 covers the canonical measurement fields, invocation, producer and artifact digests. Unknown producers, ambiguous pairs and inconsistent cards fail verification. Consumers still verify current file bytes. `GisErrorTaxonomy` gives caller guidance and limits watchdog actions.

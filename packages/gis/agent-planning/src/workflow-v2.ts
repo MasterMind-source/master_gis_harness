@@ -1,0 +1,279 @@
+/** Compile GIS workflow intent and compare canonical node identities across revisions. */
+import { canonicalHash, compare } from './canonical.ts'
+import { lookupWorkflowToolContract, workflowToolContractSchema, type WorkflowToolContract } from './workflow-contracts.ts'
+import { failWorkflow, resolveWorkflowPorts, type WorkflowPortValue } from './workflow-ports.ts'
+import {
+  gisWorkflowV2Schema, WorkflowValidationError, type GisWorkflowV2,
+  type WorkflowEdgeV2, type WorkflowNodeV2,
+} from './workflow-schema.ts'
+
+export {
+  gisWorkflowV2Schema, WorkflowValidationError, type GisWorkflowV2, type WorkflowBudget,
+  type WorkflowDiagnostic, type WorkflowEdgeV2, type WorkflowNodeV2,
+} from './workflow-schema.ts'
+export type { WorkflowPortValue } from './workflow-ports.ts'
+
+/** Optional trusted declarations for tools beyond the reviewed catalog. */
+export interface WorkflowCompilerOptions {
+  /** Resolve a declaration by exact name. Built-in contracts take precedence. */
+  lookupToolContract?: (toolName: string) => unknown
+}
+
+/** The four identities required for approval of a compiled workflow. */
+export interface WorkflowApprovalDigests {
+  readonly graphDigest: string
+  readonly paramsDigest: string
+  readonly assetSnapshotDigest: string
+  readonly budgetDigest: string
+}
+
+/** A topologically ordered node with its validated bindings and reuse identity. */
+export interface CompiledWorkflowNode {
+  readonly node: WorkflowNodeV2
+  readonly workflowContract?: WorkflowToolContract
+  readonly incoming: readonly WorkflowEdgeV2[]
+  readonly outputs: Readonly<Record<string, WorkflowPortValue>>
+  readonly nodeFingerprint: string
+}
+
+/** Detached, immutable compilation result for a validated workflow. */
+export interface CompiledGisWorkflowV2 {
+  readonly workflow: GisWorkflowV2
+  readonly order: readonly string[]
+  readonly nodePlans: readonly CompiledWorkflowNode[]
+  readonly approvalDigests: WorkflowApprovalDigests
+}
+
+type GraphNode = {
+  node: WorkflowNodeV2
+  incoming: Map<string, WorkflowEdgeV2>
+  outgoing: WorkflowEdgeV2[]
+}
+
+function sortedBy<T>(values: readonly T[], key: (value: T) => string): T[] {
+  return [...values].sort((a, b) => compare(key(a), key(b)))
+}
+
+function executionFields(node: WorkflowNodeV2) {
+  return {
+    kind: node.kind, enabled: node.enabled ?? true,
+    declaredCrs: node.declaredCrs, declaredUnit: node.declaredUnit,
+  }
+}
+
+function freeze<T>(value: T): T {
+  if (value && typeof value === 'object' && !Object.isFrozen(value)) {
+    Object.freeze(value)
+    for (const child of Object.values(value)) freeze(child)
+  }
+  return value
+}
+
+function orderGraph(workflow: GisWorkflowV2): GraphNode[] {
+  const nodes = new Map<string, GraphNode>()
+  for (const node of sortedBy(workflow.nodes, node => node.nodeId)) {
+    if (nodes.has(node.nodeId)) failWorkflow(node, 'DUPLICATE_NODE_ID')
+    nodes.set(node.nodeId, { node, incoming: new Map(), outgoing: [] })
+  }
+  const edgeIds = new Set<string>()
+  for (const edge of sortedBy(workflow.edges, edge => edge.edgeId)) {
+    const { edgeId } = edge
+    if (edgeIds.has(edgeId)) throw new WorkflowValidationError({ code: 'DUPLICATE_EDGE_ID', edgeId })
+    edgeIds.add(edgeId)
+    const from = nodes.get(edge.fromNodeId)
+    const to = nodes.get(edge.toNodeId)
+    if (!from || !to) throw new WorkflowValidationError({ code: 'UNKNOWN_NODE', edgeId, nodeId: from ? edge.toNodeId : edge.fromNodeId })
+    if (to.incoming.has(edge.toPort)) failWorkflow(to.node, 'DUPLICATE_INPUT_BINDING', { edgeId, port: edge.toPort })
+    to.incoming.set(edge.toPort, edge)
+    from.outgoing.push(edge)
+  }
+  const ready = [...nodes.values()].filter(node => node.incoming.size === 0).map(({ node }) => node.nodeId)
+  const remaining = new Map([...nodes].map(([id, node]) => [id, node.incoming.size]))
+  const order: GraphNode[] = []
+  for (const id of ready) {
+    const node = nodes.get(id)
+    if (!node) throw new Error('Missing workflow node in topological ordering')
+    order.push(node)
+    for (const edge of node.outgoing) {
+      const count = remaining.get(edge.toNodeId)
+      if (count === undefined) throw new Error('Missing workflow edge destination in topological ordering')
+      remaining.set(edge.toNodeId, count - 1)
+      if (count === 1) ready.push(edge.toNodeId)
+    }
+  }
+  if (order.length !== nodes.size) throw new WorkflowValidationError({ code: 'CYCLE_DETECTED' })
+  return order
+}
+
+function resolveContract(node: WorkflowNodeV2, options: WorkflowCompilerOptions): WorkflowToolContract | undefined {
+  if (node.kind !== 'tool') return
+  const declared = lookupWorkflowToolContract(node.toolName) ?? options.lookupToolContract?.(node.toolName)
+  if (declared === undefined) failWorkflow(node, 'UNDECLARED_WORKFLOW_CONTRACT')
+  const parsed = workflowToolContractSchema.safeParse(declared)
+  if (!parsed.success) failWorkflow(node, 'INVALID_WORKFLOW_CONTRACT', { path: parsed.error.issues[0]?.path.join('.') ?? '' })
+  if (parsed.data.toolName !== node.toolName) failWorkflow(node, 'INVALID_WORKFLOW_CONTRACT', { path: 'toolName' })
+  return parsed.data
+}
+
+/**
+ * Compile a deterministic DAG with declared ports. Asset activation requires a lowercase SHA-256 pack digest.
+ * @param input - Decoded version 2 workflow JSON.
+ * @param options - Trusted supplemental tool contract lookup.
+ * @returns A validated plan and approval digests. Throws WorkflowValidationError on refusal.
+ */
+export function compileGisWorkflowV2(input: unknown, options: WorkflowCompilerOptions = {}): CompiledGisWorkflowV2 {
+  const parsed = gisWorkflowV2Schema.safeParse(input)
+  if (!parsed.success) {
+    throw new WorkflowValidationError({ code: 'INVALID_WORKFLOW', path: parsed.error.issues[0]?.path.join('.') ?? '' })
+  }
+  const workflow = parsed.data
+  if (workflow.nodes.length > workflow.budget.maxNodes) {
+    throw new WorkflowValidationError({ code: 'BUDGET_EXCEEDED', path: 'budget.maxNodes' })
+  }
+
+  const plans = new Map<string, CompiledWorkflowNode>()
+  for (const { node, incoming, outgoing } of orderGraph(workflow)) {
+    const contract = resolveContract(node, options)
+    if (node.kind === 'tool' && (node.toolName === 'gis.asset.rollback' || node.toolName === 'gis.asset.activate')) {
+      if (workflow.assetSnapshotDigest === 'none') failWorkflow(node, 'INVALID_WORKFLOW', { path: 'assetSnapshotDigest' })
+      if (node.toolName === 'gis.asset.rollback') {
+        const { targetGeneration, targetDigest } = node.params
+        const generation = typeof targetGeneration === 'number' && Number.isSafeInteger(targetGeneration) && targetGeneration >= 0
+        const digest = typeof targetDigest === 'string' && /^[a-f0-9]{64}$/u.test(targetDigest)
+        if (Object.keys(node.params).length !== 1 || (!generation && !digest)) {
+          failWorkflow(node, 'INVALID_WORKFLOW', { path: 'params.targetGeneration' })
+        }
+      } else if (typeof node.params.selector !== 'string' || !/^[a-f0-9]{64}$/u.test(node.params.selector)) {
+        failWorkflow(node, 'PACK_DIGEST_REQUIRED', { path: 'params.selector' })
+      }
+    }
+    const outputs = resolveWorkflowPorts(node, contract, incoming, outgoing,
+      edge => plans.get(edge.fromNodeId)?.outputs[edge.fromPort])
+    const bindings = [...incoming.values()]
+    const upstream = bindings.map((edge) => {
+      const plan = plans.get(edge.fromNodeId)
+      if (!plan) throw new Error('Missing upstream workflow fingerprint')
+      return [edge, plan.nodeFingerprint]
+    })
+    const nodeFingerprint = canonicalHash({
+      ...executionFields(node), contract, params: node.params, assetSnapshotDigest: workflow.assetSnapshotDigest, upstream,
+    })
+    plans.set(node.nodeId, {
+      node, ...(contract ? { workflowContract: contract } : {}), incoming: bindings,
+      outputs: Object.fromEntries(outputs), nodeFingerprint,
+    })
+  }
+  const nodePlans = [...plans.values()]
+  const nodes = sortedBy(nodePlans, plan => plan.node.nodeId).map(({ node, workflowContract }) => ({
+    nodeId: node.nodeId, ...executionFields(node), contract: workflowContract,
+  }))
+  return freeze({
+    workflow, order: [...plans.keys()], nodePlans,
+    approvalDigests: {
+      graphDigest: canonicalHash({ nodes, edges: sortedBy(workflow.edges, edge => edge.edgeId) }),
+      paramsDigest: computeParamsDigest(workflow),
+      assetSnapshotDigest: workflow.assetSnapshotDigest,
+      budgetDigest: computeBudgetDigest(workflow),
+    },
+  })
+}
+
+/**
+ * Hash graph wiring, execution declarations and reviewed tool contract versions.
+ * @param workflow - Workflow to compile.
+ * @param options - Trusted supplemental tool contract lookup.
+ * @returns Graph SHA-256. Canvas coordinates and display names are excluded.
+ */
+export function computeGraphDigest(workflow: GisWorkflowV2, options?: WorkflowCompilerOptions): string {
+  return compileGisWorkflowV2(workflow, options).approvalDigests.graphDigest
+}
+
+/**
+ * Hash the canonical parameters keyed by node ID.
+ * @param workflow - Typed workflow intent.
+ * @returns Parameters SHA-256.
+ */
+export function computeParamsDigest(workflow: GisWorkflowV2): string {
+  return canonicalHash(sortedBy(workflow.nodes, node => node.nodeId).map(({ nodeId, params }) => ({ nodeId, params })))
+}
+
+/**
+ * Hash the workflow's declared resource limits.
+ * @param workflow - Typed workflow intent.
+ * @returns Budget SHA-256.
+ */
+export function computeBudgetDigest(workflow: GisWorkflowV2): string {
+  return canonicalHash(workflow.budget)
+}
+
+/**
+ * Compile the workflow and derive its approval identity.
+ * @param workflow - Workflow to compile.
+ * @param options - Trusted supplemental tool contract lookup.
+ * @returns Canonical graph, parameters, pinned asset snapshot and budget identities.
+ */
+export function computeApprovalDigests(workflow: GisWorkflowV2, options?: WorkflowCompilerOptions): WorkflowApprovalDigests {
+  return compileGisWorkflowV2(workflow, options).approvalDigests
+}
+
+/** Changes or missing completion evidence that require recomputing a node. */
+export type WorkflowInvalidationReason = 'params_changed' | 'upstream_dirty' | 'asset_snapshot_changed'
+  | 'edge_changed' | 'contract_changed' | 'node_added' | 'node_changed' | 'completion_missing' | 'completion_mismatch'
+
+/** Reuse decision for one node in the next workflow revision. */
+export interface WorkflowNodeInvalidation {
+  nodeId: string
+  status: 'clean' | 'dirty'
+  nodeFingerprint: string
+  invalidationReasons: WorkflowInvalidationReason[]
+}
+
+/**
+ * Compare two revisions of the same workflow and propagate changes through the next DAG.
+ * @param previousWorkflow - Earlier intent or its compiled plan. Retain the compiled plan to detect contract version drift.
+ * @param nextWorkflow - Current intent or its compiled plan.
+ * @param completedFingerprints - Verified completions by node ID. Missing entries are dirty. Only with this evidence
+ * can a previous revision that fails current compilation be compared by fingerprint alone.
+ * @returns Reuse decisions in deterministic topological order.
+ */
+export function computeDirtyNodes(previousWorkflow: GisWorkflowV2 | CompiledGisWorkflowV2,
+  nextWorkflow: GisWorkflowV2 | CompiledGisWorkflowV2,
+  completedFingerprints?: Readonly<Record<string, string>>): WorkflowNodeInvalidation[] {
+  const next = 'nodePlans' in nextWorkflow ? nextWorkflow : compileGisWorkflowV2(nextWorkflow)
+  const previous = 'nodePlans' in previousWorkflow ? previousWorkflow.workflow : previousWorkflow
+  if (previous.workflowId !== next.workflow.workflowId) {
+    throw new WorkflowValidationError({ code: 'WORKFLOW_ID_MISMATCH' })
+  }
+  if (next.workflow.revision < previous.revision) throw new WorkflowValidationError({ code: 'STALE_REVISION' })
+  let previousPlans: readonly CompiledWorkflowNode[] | undefined
+  try {
+    previousPlans = 'nodePlans' in previousWorkflow ? previousWorkflow.nodePlans : compileGisWorkflowV2(previous).nodePlans
+  } catch (error) {
+    if (!(error instanceof WorkflowValidationError) || completedFingerprints === undefined) throw error
+  }
+  const previousNodes = previousPlans && new Map(previousPlans.map(plan => [plan.node.nodeId, plan]))
+  const assetsChanged = previous.assetSnapshotDigest !== next.workflow.assetSnapshotDigest
+  const dirty = new Set<string>()
+  return next.nodePlans.map((plan) => {
+    const { node, nodeFingerprint } = plan
+    const { nodeId } = node
+    const prior = previousNodes?.get(nodeId)
+    const reasons: WorkflowInvalidationReason[] = []
+    if (prior) {
+      if (canonicalHash(prior.node.params) !== canonicalHash(node.params)) reasons.push('params_changed')
+      if (canonicalHash([prior.workflowContract]) !== canonicalHash([plan.workflowContract])) reasons.push('contract_changed')
+      if (canonicalHash(executionFields(prior.node)) !== canonicalHash(executionFields(node))) reasons.push('node_changed')
+      if (canonicalHash(prior.incoming) !== canonicalHash(plan.incoming)) reasons.push('edge_changed')
+    } else if (previousNodes) {
+      reasons.push('node_added')
+    }
+    if (assetsChanged) reasons.push('asset_snapshot_changed')
+    if (plan.incoming.some(edge => dirty.has(edge.fromNodeId))) reasons.push('upstream_dirty')
+    if (completedFingerprints !== undefined) {
+      if (!Object.hasOwn(completedFingerprints, nodeId)) reasons.push('completion_missing')
+      else if (completedFingerprints[nodeId] !== nodeFingerprint) reasons.push('completion_mismatch')
+    }
+    if (reasons.length > 0) dirty.add(nodeId)
+    return { nodeId, status: dirty.has(nodeId) ? 'dirty' : 'clean', nodeFingerprint, invalidationReasons: reasons }
+  })
+}

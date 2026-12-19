@@ -9,6 +9,9 @@
     "test": "node --test tests/*.test.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
+  "dependencies": {
+    "@deepseek-ai/dsh-gis-sandbox-runner": "workspace:*"
+  },
   "engines": { "node": ">=24.9" },
   "license": "MIT"
 }

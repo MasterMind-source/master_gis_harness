@@ -287,7 +287,11 @@ def run(job):
     try:
         pages = int(Path('/proc/self/statm').read_text().split()[0])
         baseline = pages * os.sysconf('SC_PAGE_SIZE')
-        resource.setrlimit(resource.RLIMIT_AS, (baseline + limits['memoryBytes'],) * 2)
+        _, as_hard = resource.getrlimit(resource.RLIMIT_AS)
+        as_limit = baseline + limits['memoryBytes']
+        if as_hard != resource.RLIM_INFINITY:
+            as_limit = min(as_limit, as_hard)
+        resource.setrlimit(resource.RLIMIT_AS, (as_limit, as_limit))
         resource.setrlimit(resource.RLIMIT_FSIZE, (max(limits['maxFileBytes'], limits['maxOutputBytes']),) * 2)
         return worker_reply(execute, job, temp)
     finally:

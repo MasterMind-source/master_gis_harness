@@ -791,7 +791,7 @@ def run_batch(request, root, session_id, call_id, limits=None, runtime_hash="D0_
         refuse("VERSION_UNSUPPORTED", "This profile revision is validated only with GDAL 3.11.5")
     for key, value in {"GDAL_PAM_ENABLED": "NO", "PROJ_NETWORK": "OFF", "OGR_GPKG_FOREIGN_KEY_CHECK": "YES", "GDAL_DISABLE_READDIR_ON_OPEN": "FALSE"}.items():
         gdal.SetConfigOption(key, value)
-    gdal.SetCacheMax(32 * 1024 * 1024)
+    gdal.SetCacheMax(min(32, int(os.getenv('GDAL_CACHEMAX', '32'))) << 20)
     gdal.SetConfigOption("GDAL_NUM_THREADS", "1")
     driver_names = sorted(gdal.GetDriver(i).ShortName for i in range(gdal.GetDriverCount()))
     root_path = Path(root)

@@ -33,6 +33,8 @@ Checked observations can include geometry type, CRS, bands and extent.
 
 Required-field gaps count unresolved values across authorized references, including references dropped by the budget. The service keeps each retained reference, its source attribution and its supplied limitations together. If the complete JSON exceeds the byte budget, it removes the lowest-ranked references. A budget too small for the envelope and gaps rejects with `GIS_CONTEXT_INPUT`. Invalid request bounds also reject with that code. An unavailable Session or workspace rejects with `GIS_CONTEXT_SCOPE`. Cancellation, timeout and provider errors reject the whole request. Discard the result if the grant or source changes after selection and call `select` again before using it for another operation.
 
+When `gis-hardware-advisor` is mounted, the snapshot can include `hardwareGuidance` after the selected references fit. Guidance shows detection, verified sandbox execution and isolation for each backend. It gives a reviewed-workload placement preview, CPU thread budgets and a memory estimate.
+
 ## Dev Note
 
 None.
@@ -43,16 +45,16 @@ None.
 
 #### What the model sees
 
-`@deepseek-ai/dsh-gis-agent-context` is a host service. It returns a typed snapshot to the trusted Host caller.
+The host service returns a typed snapshot to the caller. With the advisor mounted, the model also receives a compact `hardwareGuidance` payload through native runtime context for its live Session.
 
 #### Token effect
 
-The service adds no tokens on its own. The snapshot budget measures UTF-8 JSON bytes.
+Optional hardware guidance adds a fixed set of backend states and one compact placement recommendation. The Host snapshot budget measures UTF-8 JSON bytes.
 
 #### KV Cache effect
 
-Host reads leave the model request prefix unchanged.
+Hardware guidance uses the runtime context snapshot. A change in guidance updates that snapshot.
 
 ## Known Limitations and Deferred Work
 
-- This release covers explicitly supplied selection and observations. It holds each snapshot in the caller's memory and checks native file revisions for the current call. Automatic retrieval from project metadata, managed snapshot persistence and replay, tokenizer budgeting, and admission-time integration with [native prompt context](../../../docs/subsystems/system-prompt.md) are deferred. Professional metadata extraction and scientific validation remain with the observation owner.
+- This release covers explicitly supplied selection and observations. It holds each snapshot in the caller's memory and checks native file revisions for the current call. Automatic retrieval from project metadata, managed snapshot persistence and replay, and tokenizer budgeting are deferred. Professional metadata extraction and scientific validation remain with the observation owner.

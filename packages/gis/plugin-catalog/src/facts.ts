@@ -1,6 +1,7 @@
 /** Deterministic GIS facts from the checked worker readback and the published artifact digests. */
 import { createHash } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
+import { hardwareFacts } from '@deepseek-ai/dsh-gis-sandbox-runner/hardware'
 import { z } from 'zod'
 import { nativeFacts } from './native-facts.ts'
 import { measurements } from './measurements.ts'
@@ -74,7 +75,115 @@ const basin = z.object({
   area: z.object({ basinCells: positive }),
 })
 
+const stateIdentity = z.object({
+  success: z.literal(true), plugin: z.string(), pluginVersion: z.string(), tool: z.string(),
+  callId: z.string().min(1), sessionId: z.string().min(1).nullable(),
+})
+const digest = z.string().regex(/^[a-f0-9]{64}$/u)
+const packSummary = z.strictObject({
+  packId: z.string().min(1), version: z.string().min(1), packDigest: digest,
+  kind: z.enum(['symbol-pack', 'rule-pack', 'dataset-profile', 'recipe', 'template']),
+})
+const generation = { generation: count, activePackCount: count, assetSnapshotDigest: digest }
+const mutation = { ...generation, beforeSnapshotDigest: digest.optional(), afterSnapshotDigest: digest.optional() }
+const resolved = { source: z.enum(['snapshot', 'builtin']), sha256: digest }
+const assets = {
+  'gis.asset.activate': z.strictObject({ ...mutation, packId: z.string().min(1) }),
+  'gis.asset.rollback': z.strictObject(mutation),
+  'gis.asset.install': z.strictObject({
+    pack: packSummary.extend({
+      schemaVersion: z.literal(1), files: z.array(z.strictObject({ path: z.string().min(1), sha256: digest, size: count })),
+    }), fileCount: count,
+  }).refine(value => value.fileCount === value.pack.files.length),
+  'gis.asset.uninstall': z.strictObject({ packId: z.string().min(1), selector: z.string().nullable(), uninstallConfirmed: z.literal(true) }),
+  'gis.asset.list': z.strictObject({
+    ...generation, installedPackCount: count, profileCount: count, recipeCount: count, integrityVerified: z.boolean(),
+    packs: z.array(packSummary.extend({ installed: z.boolean(), active: z.boolean(), fileCount: count })),
+    profiles: z.array(z.strictObject({ ...resolved, profileId: z.string().min(1) })),
+    recipes: z.array(z.strictObject({ ...resolved, recipeId: z.string().min(1) })),
+  }).refine(value => value.installedPackCount === value.packs.filter(pack => pack.installed).length
+    && value.activePackCount === value.packs.filter(pack => pack.active).length
+    && value.profileCount === value.profiles.length && value.recipeCount === value.recipes.length),
+}
+
+const assetMetrics = {
+  generation: ['generation', 'Committed activation generation'],
+  activePackCount: ['packs', 'Active pack versions in the selected snapshot'],
+  installedPackCount: ['packs', 'Installed pack versions'],
+  profileCount: ['profiles', 'Verified dataset profiles'],
+  recipeCount: ['recipes', 'Verified processing recipes'],
+  fileCount: ['files', 'Files in the installed pack index'],
+  integrityVerified: ['1', 'Complete snapshot tree checked'],
+  uninstallConfirmed: ['1', 'Selected versions absent from installed and active packs'],
+} as const
+
+const hardwareReadback = z.strictObject({
+  profile: z.object({
+    cpu: z.object({ logicalCores: positive }),
+    ram: z.object({ availableMiB: count }),
+    sandbox: z.object({ bwrap: z.boolean(), oci: z.boolean(), gpuPassthrough: z.boolean() }),
+    backends: z.record(z.enum(['cuda', 'rocm', 'mps', 'cpu']),
+      z.object({ detected: z.boolean(), runnableInSandbox: z.boolean() })),
+  }),
+  advice: z.looseObject({}),
+})
+
+function workflowFacts(raw: Record<string, unknown>) {
+  const identity = stateIdentity.extend({ success: z.boolean() }).safeParse(raw)
+  const readback = z.record(z.string(), z.json()).safeParse(raw.readback)
+  if (!identity.success || !readback.success) return
+  const { tool, plugin, pluginVersion, success } = identity.data
+  const producer = auditedProducer(tool)
+  if (producer?.profile !== 'workflow-dag' || producer.id !== plugin ||
+    producer.version !== pluginVersion || producer.receiptVersion !== 2) return
+  const revision = positive.safeParse(readback.data.revision)
+  if (!success && !z.object({ code: z.string().min(1) }).safeParse(readback.data.diagnostic).success) return
+  const text = JSON.stringify([identity.data, readback.data], (_key, value: unknown) =>
+    value !== null && typeof value === 'object' && !Array.isArray(value)
+      ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0))
+      : value)
+  const readbackHash = createHash('sha256').update(text).digest('hex')
+  return [
+    { name: 'operationAccepted', value: success, unit: '1', definition: 'Host accepted the workflow operation',
+      formulaVersion: '1', sourceField: 'success', readbackHash },
+    ...revision.success ? [{
+      name: 'workflowRevision', value: revision.data, unit: '1', definition: 'Workflow revision observed by the Host',
+      formulaVersion: '1', sourceField: 'readback.revision', readbackHash,
+    }] : [],
+  ]
+}
+
+function stateFacts(raw: Record<string, unknown>) {
+  const identity = stateIdentity.safeParse(raw)
+  if (!identity.success) return
+  const { tool, plugin, pluginVersion } = identity.data
+  const producer = auditedProducer(tool)
+  if (producer?.id !== plugin || producer.version !== pluginVersion || producer.receiptVersion !== 2) return
+  const { success, plugin: _plugin, pluginVersion: _version, tool: _tool, callId, sessionId,
+    receiptVersion: _format, verifiedFacts: _facts, deliveryCard: _card, ...readback } = raw
+  if (producer.profile === 'hardware-advice') {
+    const read = hardwareReadback.safeParse(readback)
+    if (!read.success) return
+    return hardwareFacts(read.data.profile, createHash('sha256').update(JSON.stringify(readback.profile)).digest('hex'))
+  }
+  if (producer.profile !== 'asset-registry' || !Object.hasOwn(assets, tool)) return
+  if (!assets[tool as keyof typeof assets].safeParse(readback).success) return
+  const readbackHash = createHash('sha256').update(JSON.stringify([
+    { success, plugin, pluginVersion, tool, callId, sessionId }, readback,
+  ])).digest('hex')
+  return Object.entries(assetMetrics).flatMap(([name, [unit, definition]]) => {
+    const value = readback[name]
+    if (typeof value !== 'number' && typeof value !== 'boolean') return []
+    return [{ name, value, unit, definition, formulaVersion: '1', sourceField: name, readbackHash }]
+  })
+}
+
 function compute(raw: unknown) {
+  if (raw !== null && typeof raw === 'object' && 'tool' in raw) {
+    const profile = auditedProducer(raw.tool)?.profile
+    if (profile === 'workflow-dag') return workflowFacts(raw)
+    if (profile === 'asset-registry' || profile === 'hardware-advice') return stateFacts(raw)
+  }
   const parsed = base.safeParse(raw)
   if (!parsed.success) return
   const identity = parsed.data

@@ -146,6 +146,14 @@
     - id: schedule
       name: '@deepseek-ai/dsh-schedule'
 
+    - id: gis-workflow-dag-host
+      name: '@deepseek-ai/dsh-schedule/workflow-dag-host'
+      disabled: !!js >-
+        !(ctx.get('profileContext')?.startedBundles.some(id => /^@deepseek-ai\/dsh-gis-(core|terrain-hydro|remote-sensing|3d-survey|dev-authoring)$/.test(id)) ?? false)
+      inject: [gisHardwareAdvisor]
+      config:
+        databasePath: !!js dshHomePath('gis-workflow.sqlite')
+
     # Configuration-surface reads and writes over Typert Remote. Each method
     # reports an actionable error when its settings-domain provider is absent.
     - id: ui-settings-account

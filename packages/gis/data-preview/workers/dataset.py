@@ -1,13 +1,18 @@
 """Read a private preview snapshot after runner admission."""
 import json
+import os
 import resource
 import sys
-resource.setrlimit(resource.RLIMIT_AS, (1024**3, 1024**3))
+_, as_hard = resource.getrlimit(resource.RLIMIT_AS)
+as_limit = 1024**3
+if as_hard != resource.RLIM_INFINITY:
+    as_limit = min(as_limit, as_hard)
+resource.setrlimit(resource.RLIMIT_AS, (as_limit, as_limit))
 sys.argv = [__file__, *json.load(sys.stdin)['args']]
 import base64,io,json,math,sys
 from osgeo import gdal,ogr,osr
 gdal.UseExceptions()
-gdal.SetCacheMax(48 * 1024 * 1024)
+gdal.SetCacheMax(min(48, int(os.getenv('GDAL_CACHEMAX', '48'))) << 20)
 gdal.SetConfigOption('OGR_SQLITE_LOAD_EXTENSIONS','NO')
 path,driver,raw=sys.argv[1:]
 request=json.loads(raw)

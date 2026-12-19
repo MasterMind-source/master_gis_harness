@@ -1,7 +1,7 @@
 {
   "name": "@deepseek-ai/dsh-gis-agent-planning",
   "version": "0.1.0",
-  "description": "Read-only GIS plan validation and structural revision impact",
+  "description": "GIS plan validation, revision impact and guarded workflow execution",
   "type": "module",
   "main": "lib/index.js",
   "types": "lib/types/index.d.ts",
@@ -10,6 +10,14 @@
       "types": "./lib/types/index.d.ts",
       "default": "./lib/index.js"
     },
+    "./workflow-types": {
+      "types": "./lib/types/workflow-types.d.ts",
+      "default": "./lib/types/workflow-types.js"
+    },
+    "./workflow-dag": {
+      "types": "./lib/types/workflow-dag.d.ts",
+      "default": "./lib/workflow-dag.js"
+    },
     "./package.json": "./package.json"
   },
   "scripts": {
@@ -17,14 +25,18 @@
     "prepack": "pnpm run bundle"
   },
   "files": [
-    "lib/index.js",
+    "lib/*.js",
     "lib/types/**/*.d.ts",
     "lib/types/**/*.js",
     "cordis.patch.yml",
     "README.md"
   ],
   "dependencies": {
+    "@deepseek-ai/dsh-gis-plugin-catalog": "workspace:*",
+    "@deepseek-ai/dsh-gis-sandbox-runner": "workspace:*",
     "@deepseek-ai/dsh-gis-workbench-policy": "workspace:~",
+    "@deepseek-ai/dsh-llm": "workspace:*",
+    "@deepseek-ai/dsh-util-values": "workspace:*",
     "zod": "4.4.3"
   },
   "peerDependencies": {
@@ -61,5 +73,32 @@
     "artifactKinds": [],
     "runtimeLayer": "host",
     "permissions": {}
+  },
+  "dshGisExtensions": {
+    "gis-workflow-dag": {
+      "id": "gis-workflow-dag",
+      "kind": "tool",
+      "domain": "agent",
+      "capabilities": [
+        { "tool": "gis.workflow.approve", "profile": "workflow-dag", "version": "0.1.0" },
+        { "tool": "gis.workflow.control", "profile": "workflow-dag", "version": "0.1.0" },
+        { "tool": "gis.workflow.create", "profile": "workflow-dag", "version": "0.1.0" },
+        { "tool": "gis.workflow.import_v1", "profile": "workflow-dag", "version": "0.1.0" },
+        { "tool": "gis.workflow.propose_revision", "profile": "workflow-dag", "version": "0.1.0" },
+        { "tool": "gis.workflow.run", "profile": "workflow-dag", "version": "0.1.0" },
+        { "tool": "gis.workflow.run_node", "profile": "workflow-dag", "version": "0.1.0" },
+        { "tool": "gis.workflow.status", "profile": "workflow-dag", "version": "0.1.0" },
+        { "tool": "gis.workflow.validate", "profile": "workflow-dag", "version": "0.1.0" }
+      ],
+      "receiptVersion": 2,
+      "artifactKinds": [],
+      "runtimeLayer": "host",
+      "permissions": {
+        "readOnly": [
+          "gis.workflow.status",
+          "gis.workflow.validate"
+        ]
+      }
+    }
   }
 }

@@ -1,6 +1,7 @@
 /** Keyless photo receipt replay, inventory and measurement rejection checks. */
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import '../../packages/gis/sandbox-runner/tests/isolated-broker.mjs'
 import {gisCapability,matchesReceiptV2,nativeFacts} from '@deepseek-ai/dsh-gis-plugin-catalog/contracts'
 import catalog from '../../packages/gis/plugin-catalog/src/catalog.generated.ts'
 import table from './g7.json' with {type:'json'}

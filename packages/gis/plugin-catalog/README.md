@@ -47,7 +47,11 @@ A resolvable package is present in the Host resolution view. Loader activation a
 
 ## Dev Note
 
-Run `python3 -B packages/gis/plugin-catalog/scripts/generate-catalog.py` with the selected registry, then repeat with `--check`. The generator compares each `dshGis` declaration with static tool ownership and emits the catalog and `capabilities.generated.ts`. A receipt version of 0 grants no producer rights. Preview, delivery, read-only dispatch and batch reads require explicit grants. The `./contracts` entry works without activating the inventory service.
+Run `python3 -B packages/gis/plugin-catalog/scripts/generate-catalog.py`, then repeat with `--check`. The generator compares each `dshGis` declaration with static tool ownership and emits the catalog and `capabilities.generated.ts`. A receipt version of 0 grants no producer rights. Preview, delivery, read-only dispatch and batch reads require explicit grants. The `./contracts` entry works without activating the inventory service.
+
+The active `gis-workflow-dag` slot owns nine `gis.workflow.*` operations. Its state receipts bind the accepted or refused operation and any reported revision to the audited scheduler readback. Workflow asset mutation receipts bind `beforeSnapshotDigest` and `afterSnapshotDigest` to the readback hash.
+
+The generator also checks the [reviewed workflow contracts](scripts/workflow_contracts.py) against the full static tool inventory of their owners and emits the lookup table consumed by [GIS agent planning](../agent-planning/README.md#compile-a-workflow). Review changes to tool names, ports, side effects and scope together with the affected contract version.
 
 ## Model Experience
 
@@ -67,4 +71,4 @@ Host reads leave the model request prefix unchanged.
 
 ## Known Limitations and Deferred Work
 
-- From this package, run `python3 -B scripts/generate-catalog.py` to regenerate the snapshot, or append `--check` to verify it. The generator reads the outer Coordinator pointer, GIS package manifests and static `defineTool` declarations. A standalone checkout can pass the selected registry file as the first argument. The snapshot records the registry digest, SHA-256 baseline of the sorted GIS manifest digests and a digest of static tool names grouped by owner. Internal libraries and directory aliases appear separately from canonical entries. Static declarations do not establish runtime availability, execution authorization or scientific validation.
+- The generator pins the baseline in [catalog-baseline.json](catalog-baseline.json) and reads staged registrations from [v8-extensions.json](v8-extensions.json). To activate a slot, add its design name, category, subtype and design status, then register its capabilities in the owning manifest. A package root declares `dshGis`. Shared packages declare `dshGisExtensions` keyed by canonical ID and name the built export with `entrypoint`. Optional `skills` list existing bundled Skill directories. Profiles control Skill admission. The registry digest covers the pinned baseline, and package and tool digests cover the audited inventory.

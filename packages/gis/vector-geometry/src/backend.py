@@ -446,7 +446,11 @@ def main():
     # GDAL must create its bounded SQLite scaffold before its inode can be receipted.
     file_ceiling = max(1048576, q['outputLimit'])
     resource.setrlimit(resource.RLIMIT_FSIZE, (file_ceiling, file_ceiling))
-    resource.setrlimit(resource.RLIMIT_AS, (q['maxMemoryBytes'], q['maxMemoryBytes']))
+    _, as_hard = resource.getrlimit(resource.RLIMIT_AS)
+    as_limit = q['maxMemoryBytes']
+    if as_hard != resource.RLIM_INFINITY:
+        as_limit = min(as_limit, as_hard)
+    resource.setrlimit(resource.RLIMIT_AS, (as_limit, as_limit))
     cpu = max(1, math.ceil(q['timeoutMs'] / 1000))
     resource.setrlimit(resource.RLIMIT_CPU, (cpu, cpu + 1))
     if Qgis.QGIS_VERSION != '3.44.12-Solothurn' or gdal.VersionInfo('RELEASE_NAME') != '3.11.5' or engine()['geos'] != '3.14.1' or Qgis.geosVersionInt() != 31401:

@@ -1,0 +1,476 @@
+/** Host-wide admission and fenced lease transitions for one private SQLite file. */
+import { randomUUID } from 'node:crypto'
+import { isAbsolute } from 'node:path'
+import { DatabaseSync, type SQLInputValue } from 'node:sqlite'
+import {
+  adviseHardware, gpuLeaseStatus, probeHostResources, type GpuBackend, type HardwareProfile,
+} from '@deepseek-ai/dsh-gis-sandbox-runner/hardware'
+import { probeGpuDeviceTelemetry, type GpuDeviceTelemetryProbe } from './gpu-telemetry.ts'
+
+export { probeGpuDeviceTelemetry, type GpuDeviceTelemetry, type GpuDeviceTelemetryProbe } from './gpu-telemetry.ts'
+
+const vramToleranceMiB = 16
+
+/** Default shares of the measured host. Standard jobs keep a single thread. */
+const shares = {
+  geoai_train: 2, geoai_eval: 4, raster_heavy: 2, vector_heavy: 4,
+  pointcloud_3d: 2, photogrammetry: 1, qgis_render: 4, standard: 8,
+}
+
+/** Adapter classification used for sizing, independent of execution permissions. */
+export type WorkloadClass = keyof typeof shares
+
+/** Optional sizing requests. GPU placement requires a full profile with verified devices. */
+export interface ResourceHints {
+  cpuThreads?: number
+  ramMiB?: number
+  gdalCacheMiB?: number
+  gpu?: 'reviewed-gpu' | 'arbitrary-gpu'
+  minVramMiB?: number
+}
+
+type Capacity = { cpuThreads: number; ramMiB: number }
+type Host = ReturnType<typeof probeHostResources> | HardwareProfile
+
+/** A placement estimate grants no device access. */
+export interface ResourceEstimate extends Capacity {
+  workload: WorkloadClass
+  gdalCacheMiB: number
+  gpu?: {
+    backend: GpuBackend
+    deviceUuid: string
+    baselineVramMiB?: number
+    reservedVramMiB: number
+  }
+}
+
+/** A failed admission leaves no lease behind. */
+export interface ResourceBusy {
+  ok: false
+  code: 'RESOURCE_BUSY'
+  requested: Capacity
+  available: Capacity
+}
+
+/** Device-specific denials take precedence over a simultaneous host capacity shortfall. */
+export type ResourceDenial = ResourceBusy | {
+  ok: false
+  code: 'GPU_BUSY' | 'GPU_QUARANTINED'
+  gpuDeviceUuid: string
+  lease: ActiveLease
+} | {
+  ok: false
+  code: 'GPU_TELEMETRY_FAILED' | 'GPU_IN_USE'
+  gpuDeviceUuid: string
+  reason: string
+}
+
+type LeaseKey = { leaseId: ReturnType<typeof randomUUID>; leaseGeneration: number }
+type Observation = Record<string, number>
+
+/** Live leases include all reservations that still count against host capacity. */
+export interface ActiveLease extends LeaseKey, Capacity {
+  state: 'reserved' | 'running' | 'quarantined'
+  workload: WorkloadClass
+  ownerPid: number
+  runId: string | null
+  heartbeatAt: number
+  observed: Observation
+  gdalCacheMiB: number
+  gpuDeviceUuid: string | null
+  gpuBackend: GpuBackend | null
+  gpuBaselineVramMiB: number | null
+  gpuReservedVramMiB: number | null
+  quarantineReason: string | null
+  quarantineDetails: object | null
+  reconcileState: 'pending' | null
+  reconcileEvidence: object | null
+  health: 'current' | 'stale' | 'orphaned' | 'quarantined'
+}
+
+/** The operation did not match a live lease or lacked verified release evidence. */
+export class LeaseError extends Error {
+  /** @param code - Stable refusal reason. */
+  constructor(readonly code: 'STALE_LEASE' | 'RECONCILIATION_REQUIRED') {
+    super(code + ' — Inspect the current resource lease and verify cleanup before release.')
+  }
+}
+
+function capacity({ cpu, ram }: Host): Capacity {
+  return {
+    cpuThreads: Math.min(cpu.availableCores, cpu.logicalCores, cpu.physicalCores ?? cpu.logicalCores),
+    ramMiB: Math.min(ram.availableMiB, ram.totalMiB),
+  }
+}
+
+function remaining(total: Capacity, used: Capacity): Capacity {
+  return {
+    cpuThreads: Math.max(0, total.cpuThreads - used.cpuThreads),
+    ramMiB: Math.max(0, total.ramMiB - used.ramMiB),
+  }
+}
+
+function positive(value: number) {
+  if (!Number.isSafeInteger(value) || value < 1) throw new RangeError('Expected a positive integer resource budget.')
+  return value
+}
+
+/**
+ * Size a workload against measured host capacity without reserving it.
+ * @param host - Live resources, including sandbox readiness for GPU placement.
+ * @param workload - Trusted adapter classification.
+ * @param hints - Preferred thread count, memory, cache and GPU placement.
+ * @returns Host-bounded estimate. Insufficient verified GPU capacity leaves the estimate CPU-only.
+ */
+export function estimateResources(host: Host, workload: WorkloadClass, hints: ResourceHints = {}): ResourceEstimate {
+  const total = capacity(host)
+  const share = shares[workload]
+  const threads = workload === 'standard' ? 1 : Math.ceil(total.cpuThreads / share)
+  const cpuThreads = Math.min(Math.max(1, total.cpuThreads), positive(hints.cpuThreads ?? Math.max(1, threads)))
+  const ramMiB = Math.min(Math.max(1, total.ramMiB), positive(hints.ramMiB ?? Math.max(1, Math.floor(total.ramMiB / share))))
+  // GDAL interprets larger bare numbers as bytes.
+  const cacheLimit = Math.min(99_999, Math.max(1, Math.floor(ramMiB / 8)))
+  const gdalCacheMiB = Math.min(cacheLimit, positive(hints.gdalCacheMiB ?? cacheLimit))
+  const result: ResourceEstimate = { workload, cpuThreads, ramMiB, gdalCacheMiB }
+  if (hints.gpu && 'backends' in host) {
+    const minVramMiB = positive(hints.minVramMiB ?? 1)
+    const advice = adviseHardware(host, { workload: hints.gpu, minVramMiB })
+    const backend = advice.recommendedBackend
+    if (backend && backend !== 'cpu') {
+      const device = host.backends[backend].devices.find(row => row.uuid === advice.gpuDeviceUuid)
+      if (device) result.gpu = {
+        backend, deviceUuid: device.uuid, baselineVramMiB: device.totalVramMiB - device.freeVramMiB,
+        reservedVramMiB: hints.minVramMiB ?? device.freeVramMiB,
+      }
+    }
+  }
+  return result
+}
+
+function leaseDetails(json: string): object {
+  const value: unknown = JSON.parse(json)
+  if (typeof value !== 'object' || !value) throw new Error('Invalid resource lease details')
+  return value
+}
+
+function measurements(json: string): Observation {
+  const value = leaseDetails(json)
+  if (Array.isArray(value)) throw new Error('Invalid resource measurements')
+  const entries: [string, unknown][] = Object.entries(value)
+  return Object.fromEntries(entries.map(([key, sample]) => {
+    if (typeof sample !== 'number' || !Number.isFinite(sample)) throw new Error('Invalid resource measurement')
+    return [key, sample]
+  }))
+}
+
+function health(row: Pick<ActiveLease, 'state' | 'heartbeatAt' | 'gpuBackend' | 'ownerPid'>, cutoff: number): ActiveLease['health'] {
+  if (row.state === 'quarantined') return 'quarantined'
+  if (row.heartbeatAt > cutoff) return 'current'
+  if (row.gpuBackend === null) {
+    try {
+      process.kill(row.ownerPid, 0)
+    } catch (error) {
+      // A missing owner cannot prove that its sandbox or container exited.
+      if (error instanceof Error && 'code' in error && error.code === 'ESRCH') return 'orphaned'
+    }
+  }
+  return 'stale'
+}
+
+/** Refuse partial measurements, including mismatched UUIDs from driver prefix matching. */
+function measure(probe: GpuDeviceTelemetryProbe, uuid: string) {
+  try {
+    const { uuid: identity, computePids, usedVramMiB, totalVramMiB, probedAt } = probe(uuid)
+    if (!uuid || identity !== uuid || !Array.isArray(computePids)
+      || !computePids.every(pid => Number.isSafeInteger(pid) && pid > 0)
+      || !Number.isSafeInteger(totalVramMiB) || totalVramMiB <= 0
+      || !Number.isSafeInteger(usedVramMiB) || usedVramMiB < 0 || usedVramMiB > totalVramMiB
+      || typeof probedAt !== 'string' || !Number.isFinite(Date.parse(probedAt))) {
+      return { error: 'INVALID_TELEMETRY' } as const
+    }
+    return { telemetry: { uuid, computePids, usedVramMiB, totalVramMiB, probedAt } }
+  } catch (error) {
+    const code = error instanceof Error && 'code' in error ? error.code : undefined
+    return { error: typeof code === 'string' ? code : 'PROBE_FAILED' } as const
+  }
+}
+
+function hasGpu(lease: ActiveLease) {
+  return lease.gpuDeviceUuid !== null || lease.gpuBackend !== null
+}
+
+function gpuEvidence(lease: ActiveLease, probe: GpuDeviceTelemetryProbe) {
+  const { gpuDeviceUuid, gpuBaselineVramMiB: baselineVramMiB } = lease
+  const result = gpuDeviceUuid ? measure(probe, gpuDeviceUuid) : { error: 'MISSING_UUID' }
+  const sample = result.telemetry
+  const pidsClear = sample !== undefined && sample.computePids.length === 0
+  const vramRecovered = sample !== undefined && baselineVramMiB !== null && Number.isSafeInteger(baselineVramMiB)
+    && baselineVramMiB >= 0 && baselineVramMiB <= sample.totalVramMiB
+    && sample.usedVramMiB <= baselineVramMiB + vramToleranceMiB
+  const reason = !sample ? 'GPU_TELEMETRY_FAILED' : !pidsClear ? 'GPU_COMPUTE_PIDS' : !vramRecovered ? 'GPU_VRAM_REMAINS' : null
+  return { gpuDeviceUuid, baselineVramMiB, vramToleranceMiB, ...result, checkedAt: new Date().toISOString(),
+    pidsClear, vramRecovered, verified: pidsClear && vramRecovered, reason }
+}
+
+/** One connection per owner. All sessions on the same host must use the same database path. */
+export class ResourceBroker {
+  private readonly db: DatabaseSync
+
+  /**
+   * @param path - Absolute file path in an existing private state directory.
+   * @param sample - Fresh host inventory. Defaults to CPU and RAM only.
+   * @param probe - Synchronous trusted device telemetry, defaulting to UUID-scoped nvidia-smi.
+   */
+  constructor(path: string, private readonly sample: () => Host = probeHostResources,
+    private readonly probe: GpuDeviceTelemetryProbe = probeGpuDeviceTelemetry) {
+    if (!isAbsolute(path)) throw new RangeError('Use an absolute GIS resource database path.')
+    const db = this.db = new DatabaseSync(path)
+    try {
+      db.exec(`
+        PRAGMA busy_timeout=250;
+        PRAGMA journal_mode=WAL;
+        PRAGMA synchronous=FULL;
+        PRAGMA foreign_keys=ON;
+        CREATE TABLE IF NOT EXISTS resource_leases (
+          lease_generation INTEGER PRIMARY KEY AUTOINCREMENT,
+          lease_id TEXT UNIQUE NOT NULL,
+          state TEXT NOT NULL CHECK(state IN ('reserved','running','settled','quarantined')),
+          workload TEXT NOT NULL CHECK(workload IN (${Object.keys(shares).map(name => `'${name}'`).join(',')})),
+          cpu_threads INTEGER NOT NULL CHECK(cpu_threads > 0),
+          ram_mib INTEGER NOT NULL CHECK(ram_mib > 0),
+          gdal_cache_mib INTEGER NOT NULL CHECK(gdal_cache_mib BETWEEN 1 AND ram_mib),
+          gpu_device_uuid TEXT, gpu_backend TEXT, gpu_baseline_vram_mib INTEGER, gpu_reserved_vram_mib INTEGER,
+          owner_pid INTEGER NOT NULL CHECK(owner_pid > 0), run_id TEXT,
+          reserved_at INTEGER NOT NULL, started_at INTEGER, heartbeat_at INTEGER NOT NULL,
+          observed_json TEXT NOT NULL DEFAULT '{}' CHECK(json_valid(observed_json)), settled_at INTEGER, outcome TEXT,
+          quarantine_reason TEXT, quarantine_details_json TEXT, reconcile_state TEXT, reconcile_evidence_json TEXT,
+          CHECK((state='quarantined') = (reconcile_state IS 'pending')),
+          CHECK(gpu_backend IS NOT NULL OR (gpu_device_uuid IS NULL AND gpu_reserved_vram_mib IS NULL))
+        ) STRICT;
+        CREATE UNIQUE INDEX IF NOT EXISTS exclusive_gpu_uuid ON resource_leases(gpu_device_uuid)
+          WHERE gpu_device_uuid IS NOT NULL AND state <> 'settled';
+        CREATE INDEX IF NOT EXISTS active_leases ON resource_leases(state) WHERE state <> 'settled';
+      `)
+      if (db.prepare('PRAGMA journal_mode').get()?.journal_mode !== 'wal') throw new Error('Resource WAL unavailable')
+    } catch (error) {
+      db.close()
+      throw error
+    }
+  }
+
+  /** Close this connection. Durable leases remain charged until settled. */
+  close(): void {
+    this.db.close()
+  }
+
+  private write<T>(operation: () => T): T {
+    this.db.exec('BEGIN IMMEDIATE')
+    try {
+      const result = operation()
+      this.db.exec('COMMIT')
+      return result
+    } catch (error) {
+      if (this.db.isTransaction) this.db.exec('ROLLBACK')
+      throw error
+    }
+  }
+
+  /**
+   * Sample host resources for a placement estimate.
+   * @param workload - Adapter classification.
+   * @param hints - Preferred resource sizes and placement.
+   * @returns Estimate using the broker's current host observations.
+   */
+  estimate(workload: WorkloadClass, hints?: ResourceHints): ResourceEstimate {
+    return estimateResources(this.sample(), workload, hints)
+  }
+
+  /**
+   * Reserve capacity only if the entire request and any selected device are available.
+   * @param estimate - Grant to admit in full against capacity sampled under the write lock.
+   * @returns Durable identity and measured baseline, or a device or capacity refusal.
+   */
+  reserve(estimate: ResourceEstimate): (LeaseKey & { ok: true; gpuBaselineVramMiB?: number }) | ResourceDenial {
+    const { workload, cpuThreads, ramMiB, gdalCacheMiB, gpu } = estimate
+    return this.write(() => {
+      if (gpu) {
+        const lease = this.active(0).find(row => row.gpuDeviceUuid === gpu.deviceUuid)
+        if (lease) return { ok: false, code: lease.state === 'quarantined' ? 'GPU_QUARANTINED' : 'GPU_BUSY',
+          gpuDeviceUuid: gpu.deviceUuid, lease }
+      }
+      const total = capacity(this.sample())
+      const used = this.db.prepare(`SELECT coalesce(sum(cpu_threads),0) AS threads, coalesce(sum(ram_mib),0) AS ram
+        FROM resource_leases WHERE state <> 'settled'`).get()
+      if (!used || typeof used.threads !== 'number' || typeof used.ram !== 'number') throw new Error('Invalid resource totals')
+      const available = remaining(total, { cpuThreads: used.threads, ramMiB: used.ram })
+      if (cpuThreads > available.cpuThreads || ramMiB > available.ramMiB) {
+        return { ok: false, code: 'RESOURCE_BUSY', requested: { cpuThreads, ramMiB }, available }
+      }
+      let baseline: number | undefined
+      if (gpu) {
+        const result = measure(this.probe, gpu.deviceUuid)
+        if (!result.telemetry) return { ok: false, code: 'GPU_TELEMETRY_FAILED', gpuDeviceUuid: gpu.deviceUuid, reason: result.error }
+        if (result.telemetry.computePids.length) return { ok: false, code: 'GPU_IN_USE',
+          gpuDeviceUuid: gpu.deviceUuid, reason: 'GPU_COMPUTE_PIDS' }
+        baseline = result.telemetry.usedVramMiB
+      }
+      const leaseId = randomUUID()
+      const now = Date.now()
+      const row = this.db.prepare(`INSERT INTO resource_leases
+        (lease_id,state,workload,cpu_threads,ram_mib,gdal_cache_mib,gpu_device_uuid,gpu_backend,
+         gpu_baseline_vram_mib,gpu_reserved_vram_mib,owner_pid,reserved_at,heartbeat_at)
+        VALUES (?,'reserved',?,?,?,?,?,?,?,?,?,?,?)`)
+        .run(leaseId, workload, cpuThreads, ramMiB, gdalCacheMiB, gpu?.deviceUuid ?? null, gpu?.backend ?? null,
+          baseline ?? null, gpu?.reservedVramMiB ?? null, process.pid, now, now)
+      return { ok: true, leaseId, leaseGeneration: positive(Number(row.lastInsertRowid)),
+        ...baseline !== undefined ? { gpuBaselineVramMiB: baseline } : {} }
+    })
+  }
+
+  private transition(id: string, generation: number, states: string, updates: string, ...values: SQLInputValue[]) {
+    this.write(() => {
+      const result = this.db.prepare(`UPDATE resource_leases SET ${updates}
+        WHERE ${states} AND lease_id=? AND lease_generation=?`).run(...values, id, generation)
+      if (result.changes !== 1) throw new LeaseError('STALE_LEASE')
+    })
+  }
+
+  /**
+   * Bind a reservation to its running supervisor.
+   * @param id - Reserved lease ID.
+   * @param generation - Generation returned by reserve.
+   * @param runId - Host execution identifier.
+   * @param ownerPid - Supervisor process, defaulting to the caller.
+   */
+  start(id: string, generation: number, runId: string, ownerPid = process.pid): void {
+    const now = Date.now()
+    this.transition(id, generation, "state='reserved'",
+      "state='running', owner_pid=?, run_id=?, started_at=?, heartbeat_at=?", positive(ownerPid), runId, now, now)
+  }
+
+  /**
+   * Refresh the running lease and optionally replace its measurements.
+   * @param id - Running lease ID.
+   * @param generation - Generation returned by reserve.
+   * @param observed - Latest measurements. Omission preserves the previous sample.
+   */
+  heartbeat(id: string, generation: number, observed?: Observation): void {
+    this.transition(id, generation, "state='running'", 'heartbeat_at=?, observed_json=coalesce(?,observed_json)',
+      Date.now(), observed ? JSON.stringify(observed) : null)
+  }
+
+  private lookup(id: string, generation: number) {
+    const lease = this.active(0).find(row => row.leaseId === id && row.leaseGeneration === generation)
+    if (!lease) throw new LeaseError('STALE_LEASE')
+    return lease
+  }
+
+  private retain(lease: ActiveLease, reason: string, details: object, evidence?: object) {
+    this.transition(lease.leaseId, lease.leaseGeneration, 'state=?',
+      `state='quarantined', quarantine_reason=?, quarantine_details_json=?, reconcile_state='pending',
+       reconcile_evidence_json=?`, reason, JSON.stringify(details), evidence ? JSON.stringify(evidence) : null, lease.state)
+  }
+
+  /**
+   * Release a finished lease only after any required GPU cleanup checks.
+   * @param id - Unstarted reservation or running lease after confirmed exit.
+   * @param generation - Generation returned by reserve.
+   * @param outcome - Final host disposition. Elapsed time alone never authorizes settlement.
+   * @returns Persisted disposition. A failed GPU check retains all capacity for explicit reconciliation.
+   */
+  settle(id: string, generation: number, outcome: string): 'settled' | 'quarantined' {
+    const lease = this.lookup(id, generation)
+    if (lease.state === 'quarantined') throw new LeaseError('STALE_LEASE')
+    const evidence = hasGpu(lease) ? gpuEvidence(lease, this.probe) : undefined
+    if (evidence?.reason) {
+      this.retain(lease, evidence.reason, { outcome, ...evidence }, evidence)
+      return 'quarantined'
+    }
+    if (evidence && outcome === 'timeout') throw new LeaseError('RECONCILIATION_REQUIRED')
+    this.transition(id, generation, 'state=?',
+      "state='settled', outcome=?, settled_at=?, reconcile_state=?, reconcile_evidence_json=?",
+      outcome, Date.now(), evidence ? 'verified' : null, evidence ? JSON.stringify(evidence) : null, lease.state)
+    return 'settled'
+  }
+
+  /**
+   * Retain the full reservation while cleanup remains unconfirmed.
+   * @param id - Reserved or running lease to retain.
+   * @param generation - Generation returned by reserve.
+   * @param reason - Stable reason for withholding capacity.
+   * @param details - Diagnostic facts for the reconciler.
+   */
+  quarantine(id: string, generation: number, reason: string, details: object = {}): void {
+    const lease = this.lookup(id, generation)
+    if (lease.state === 'quarantined') throw new LeaseError('STALE_LEASE')
+    const evidence = hasGpu(lease) ? { ...gpuEvidence(lease, this.probe), quarantineReason: reason, details } : undefined
+    this.retain(lease, reason, details, evidence)
+  }
+
+  /**
+   * Release quarantined resources after verifying cleanup.
+   * @param id - Quarantined lease ID after operator inspection.
+   * @param generation - Generation under inspection.
+   * @param verify - Required for CPU leases. GPU leases always use the broker's live device probe.
+   */
+  reconcile(id: string, generation: number,
+    verify?: (lease: Readonly<ActiveLease>) => { verified: true; evidence: object } | undefined): void {
+    const lease = this.lookup(id, generation)
+    if (lease.state !== 'quarantined') throw new LeaseError('STALE_LEASE')
+    let evidence: object
+    if (hasGpu(lease)) {
+      const result = gpuEvidence(lease, this.probe)
+      if (!result.verified) {
+        this.transition(id, generation, "state='quarantined'", 'reconcile_evidence_json=?', JSON.stringify(result))
+        throw new LeaseError('RECONCILIATION_REQUIRED')
+      }
+      evidence = result
+    } else {
+      const proof = verify?.(lease)
+      if (proof?.verified !== true || !Object.keys(proof.evidence).length) throw new LeaseError('RECONCILIATION_REQUIRED')
+      evidence = proof.evidence
+    }
+    this.transition(id, generation, "state='quarantined' AND reconcile_state='pending'",
+      "state='settled', outcome='reconciled', settled_at=?, reconcile_state='verified', reconcile_evidence_json=?",
+      Date.now(), JSON.stringify(evidence))
+  }
+
+  private active(cutoff: number): ActiveLease[] {
+    const rows = this.db.prepare(`SELECT lease_id AS leaseId, lease_generation AS leaseGeneration, state, workload,
+      cpu_threads AS cpuThreads, ram_mib AS ramMiB, gdal_cache_mib AS gdalCacheMiB,
+      owner_pid AS ownerPid, run_id AS runId, heartbeat_at AS heartbeatAt, observed_json AS observedJson,
+      gpu_backend AS gpuBackend, gpu_device_uuid AS gpuDeviceUuid, gpu_baseline_vram_mib AS gpuBaselineVramMiB,
+      gpu_reserved_vram_mib AS gpuReservedVramMiB, quarantine_reason AS quarantineReason,
+      quarantine_details_json AS detailsJson, reconcile_state AS reconcileState, reconcile_evidence_json AS evidenceJson
+      FROM resource_leases WHERE state <> 'settled' ORDER BY lease_generation`).all()
+    type Stored = Omit<ActiveLease, 'health' | 'observed' | 'quarantineDetails' | 'reconcileEvidence'>
+    return rows.map((record) => {
+      const { observedJson, detailsJson, evidenceJson, ...row } = { ...record } as Stored & {
+        observedJson: string
+        detailsJson: string | null
+        evidenceJson: string | null
+      }
+      return { ...row, health: health(row, cutoff), observed: measurements(observedJson),
+        reconcileEvidence: evidenceJson === null ? null : leaseDetails(evidenceJson),
+        quarantineDetails: detailsJson === null ? null : leaseDetails(detailsJson) }
+    })
+  }
+
+  /**
+   * Account for all unsettled leases, including stale and quarantined reservations.
+   * @param staleAfterMs - Age threshold for diagnostics only, defaulting to one minute.
+   * @returns Consistent live reservations, host capacity and remaining grants. No lease expires by age.
+   */
+  getBrokerSnapshot(staleAfterMs = 60_000): {
+    total: Capacity
+    available: Capacity
+    leases: ActiveLease[]
+    gpuLeases: ReturnType<typeof gpuLeaseStatus>
+  } {
+    const host = this.sample()
+    const total = capacity(host)
+    const leases = this.active(Date.now() - staleAfterMs)
+    const gpuLeases = gpuLeaseStatus(leases, 'backends' in host ? host.backends.cuda.runnableDevices : [])
+    return { total, available: leases.reduce<Capacity>(remaining, total), leases, gpuLeases }
+  }
+}

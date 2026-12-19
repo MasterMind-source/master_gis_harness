@@ -1,0 +1,108 @@
+.pane {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+  padding: 12px;
+  overflow-wrap: anywhere;
+  color: var(--dsw-alias-label-primary);
+  font-size: var(--dsh-content-font-size-secondary, 13px);
+  line-height: 1.45;
+}
+
+.pane :is(h2, h3, h4, strong) {
+  font-size: inherit;
+  font-weight: 500;
+}
+
+.pane :is(h2, h3, h4, p, ol, ul, dl, dd, pre) { margin: 0; }
+.pane :is(ol, ul) { padding: 0; list-style: none; }
+.pane summary { cursor: pointer; }
+
+.stack,
+.card,
+.digests,
+.backends {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+
+.row,
+.toolbar,
+.digest {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+}
+
+.toolbar { justify-content: space-between; }
+
+.toolbar select {
+  min-width: 0;
+  max-width: 100%;
+  padding: 4px 8px;
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: var(--dsw-radius-md);
+  background: var(--dsw-alias-bg-layer-1);
+  color: inherit;
+  font: inherit;
+}
+
+.card,
+.warning,
+.alert {
+  padding: 10px;
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: var(--dsw-radius-md);
+  background: var(--dsw-alias-bg-layer-2);
+}
+
+.card > button,
+.artifact > button { justify-self: start; }
+
+.warning,
+.approval { border-inline-start: 3px solid var(--dsw-alias-state-warn-primary); }
+.alert { border-inline-start: 3px solid var(--dsw-alias-state-error-primary); }
+.muted { color: var(--dsw-alias-label-secondary); }
+
+.badge {
+  padding: 1px 6px;
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: var(--dsw-radius-md);
+  background: var(--dsw-alias-bg-layer-1);
+}
+
+.badge.attention { border-inline-start: 3px solid var(--dsw-alias-state-warn-primary); }
+
+.node,
+.artifact {
+  display: grid;
+  gap: 6px;
+  padding-block: 6px;
+  border-top: 1px solid var(--dsw-alias-border-l3);
+}
+
+.nodeName {
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nodeName[aria-pressed='true'] { background: var(--dsw-alias-interactive-bg-hover); }
+
+.json {
+  max-height: 18rem;
+  padding: 8px;
+  overflow: auto;
+  border-radius: var(--dsw-radius-md);
+  background: var(--dsw-alias-bg-layer-1);
+  white-space: pre-wrap;
+}
+
+@media (pointer: coarse) {
+  .toolbar select { font-size: max(16px, 1em); }
+}

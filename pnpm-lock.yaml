@@ -2672,6 +2672,9 @@ importers:
       '@deepseek-ai/dsh-gis-agent-tool-discovery':
         specifier: workspace:*
         version: link:../../gis/agent-tool-discovery
+      '@deepseek-ai/dsh-gis-asset-registry':
+        specifier: workspace:*
+        version: link:../../gis/asset-registry
       '@deepseek-ai/dsh-gis-context-bridge':
         specifier: workspace:*
         version: link:../../preset/gis-context-bridge
@@ -2687,6 +2690,9 @@ importers:
       '@deepseek-ai/dsh-gis-metadata-index':
         specifier: workspace:*
         version: link:../../gis/metadata-index
+      '@deepseek-ai/dsh-gis-plugin-activation':
+        specifier: workspace:*
+        version: link:../../gis/plugin-activation
       '@deepseek-ai/dsh-gis-plugin-catalog':
         specifier: workspace:*
         version: link:../../gis/plugin-catalog
@@ -2696,6 +2702,9 @@ importers:
       '@deepseek-ai/dsh-gis-provenance-evidence':
         specifier: workspace:*
         version: link:../../gis/provenance-evidence
+      '@deepseek-ai/dsh-gis-sandbox-runner':
+        specifier: workspace:*
+        version: link:../../gis/sandbox-runner
       '@deepseek-ai/dsh-gis-workbench-policy':
         specifier: workspace:*
         version: link:../../preset/gis-workbench-policy
@@ -2727,6 +2736,9 @@ importers:
       '@deepseek-ai/dsh-gis-agent-tool-discovery':
         specifier: workspace:*
         version: link:../../gis/agent-tool-discovery
+      '@deepseek-ai/dsh-gis-asset-registry':
+        specifier: workspace:*
+        version: link:../../gis/asset-registry
       '@deepseek-ai/dsh-gis-context-bridge':
         specifier: workspace:*
         version: link:../../preset/gis-context-bridge
@@ -2748,6 +2760,9 @@ importers:
       '@deepseek-ai/dsh-gis-metadata-index':
         specifier: workspace:*
         version: link:../../gis/metadata-index
+      '@deepseek-ai/dsh-gis-plugin-activation':
+        specifier: workspace:*
+        version: link:../../gis/plugin-activation
       '@deepseek-ai/dsh-gis-plugin-catalog':
         specifier: workspace:*
         version: link:../../gis/plugin-catalog
@@ -2757,6 +2772,9 @@ importers:
       '@deepseek-ai/dsh-gis-provenance-evidence':
         specifier: workspace:*
         version: link:../../gis/provenance-evidence
+      '@deepseek-ai/dsh-gis-sandbox-runner':
+        specifier: workspace:*
+        version: link:../../gis/sandbox-runner
       '@deepseek-ai/dsh-gis-schema-clean':
         specifier: workspace:*
         version: link:../../gis/schema-clean
@@ -2803,12 +2821,21 @@ importers:
       '@deepseek-ai/dsh-gis-agent-tool-discovery':
         specifier: workspace:*
         version: link:../../gis/agent-tool-discovery
+      '@deepseek-ai/dsh-gis-asset-registry':
+        specifier: workspace:*
+        version: link:../../gis/asset-registry
       '@deepseek-ai/dsh-gis-context-bridge':
         specifier: workspace:*
         version: link:../../preset/gis-context-bridge
+      '@deepseek-ai/dsh-gis-plugin-activation':
+        specifier: workspace:*
+        version: link:../../gis/plugin-activation
       '@deepseek-ai/dsh-gis-plugin-catalog':
         specifier: workspace:*
         version: link:../../gis/plugin-catalog
+      '@deepseek-ai/dsh-gis-sandbox-runner':
+        specifier: workspace:*
+        version: link:../../gis/sandbox-runner
       '@deepseek-ai/dsh-gis-workbench-policy':
         specifier: workspace:*
         version: link:../../preset/gis-workbench-policy
@@ -2840,6 +2867,9 @@ importers:
       '@deepseek-ai/dsh-gis-agent-tool-discovery':
         specifier: workspace:*
         version: link:../../gis/agent-tool-discovery
+      '@deepseek-ai/dsh-gis-asset-registry':
+        specifier: workspace:*
+        version: link:../../gis/asset-registry
       '@deepseek-ai/dsh-gis-context-bridge':
         specifier: workspace:*
         version: link:../../preset/gis-context-bridge
@@ -2858,6 +2888,9 @@ importers:
       '@deepseek-ai/dsh-gis-metadata-index':
         specifier: workspace:*
         version: link:../../gis/metadata-index
+      '@deepseek-ai/dsh-gis-plugin-activation':
+        specifier: workspace:*
+        version: link:../../gis/plugin-activation
       '@deepseek-ai/dsh-gis-plugin-catalog':
         specifier: workspace:*
         version: link:../../gis/plugin-catalog
@@ -2876,6 +2909,9 @@ importers:
       '@deepseek-ai/dsh-gis-rs-spectral':
         specifier: workspace:*
         version: link:../../gis/rs-spectral
+      '@deepseek-ai/dsh-gis-sandbox-runner':
+        specifier: workspace:*
+        version: link:../../gis/sandbox-runner
       '@deepseek-ai/dsh-gis-workbench-policy':
         specifier: workspace:*
         version: link:../../preset/gis-workbench-policy
@@ -2907,6 +2943,9 @@ importers:
       '@deepseek-ai/dsh-gis-agent-tool-discovery':
         specifier: workspace:*
         version: link:../../gis/agent-tool-discovery
+      '@deepseek-ai/dsh-gis-asset-registry':
+        specifier: workspace:*
+        version: link:../../gis/asset-registry
       '@deepseek-ai/dsh-gis-context-bridge':
         specifier: workspace:*
         version: link:../../preset/gis-context-bridge
@@ -2934,6 +2973,9 @@ importers:
       '@deepseek-ai/dsh-gis-metadata-index':
         specifier: workspace:*
         version: link:../../gis/metadata-index
+      '@deepseek-ai/dsh-gis-plugin-activation':
+        specifier: workspace:*
+        version: link:../../gis/plugin-activation
       '@deepseek-ai/dsh-gis-plugin-catalog':
         specifier: workspace:*
         version: link:../../gis/plugin-catalog
@@ -2949,6 +2991,9 @@ importers:
       '@deepseek-ai/dsh-gis-raster-statistics':
         specifier: workspace:*
         version: link:../../gis/raster-statistics
+      '@deepseek-ai/dsh-gis-sandbox-runner':
+        specifier: workspace:*
+        version: link:../../gis/sandbox-runner
       '@deepseek-ai/dsh-gis-stat-interpolation':
         specifier: workspace:*
         version: link:../../gis/stat-interpolation
@@ -6629,6 +6674,9 @@ importers:
       '@deepseek-ai/cordis':
         specifier: workspace:~
         version: link:../../../vendor/cordis
+      '@deepseek-ai/dsh-api-gateway':
+        specifier: workspace:*
+        version: link:../../api/gateway
       '@deepseek-ai/dsh-api-session-controller':
         specifier: workspace:*
         version: link:../../api/session-controller
@@ -6674,12 +6722,24 @@ importers:
       '@deepseek-ai/dsh-client-ui-slots':
         specifier: workspace:*
         version: link:../ui-slots
+      '@deepseek-ai/dsh-gis-agent-planning':
+        specifier: workspace:*
+        version: link:../../gis/agent-planning
+      '@deepseek-ai/dsh-schedule':
+        specifier: workspace:*
+        version: link:../../schedule/schedule
       '@deepseek-ai/dsh-session':
         specifier: workspace:*
         version: link:../../core/session
+      '@deepseek-ai/dsh-typert-protocol':
+        specifier: workspace:*
+        version: link:../../typert/protocol
       '@deepseek-ai/dsh-util-crypto':
         specifier: workspace:*
         version: link:../../util/crypto
+      '@deepseek-ai/dsh-util-workspace-path':
+        specifier: workspace:*
+        version: link:../../util/workspace-path
       '@testing-library/react':
         specifier: ^16.3.3
         version: 16.3.3(@testing-library/dom@10.4.2)(@types/react-dom@18.3.7(@types/react@18.3.31))(@types/react@18.3.31)(react-dom@18.3.1(react@18.3.1))(react@18.3.1)
@@ -10108,6 +10168,9 @@ importers:
       '@deepseek-ai/dsh-experimental-client-ui-cot-translation':
         specifier: workspace:*
         version: link:../client-ui-cot-translation
+      '@deepseek-ai/dsh-gis-asset-registry':
+        specifier: workspace:*
+        version: link:../../gis/asset-registry
       '@deepseek-ai/dsh-fs':
         specifier: workspace:*
         version: link:../../fs/fs
@@ -12069,6 +12132,9 @@ importers:
 
   packages/gis/agent-context:
     dependencies:
+      '@deepseek-ai/dsh-gis-sandbox-runner':
+        specifier: workspace:*
+        version: link:../sandbox-runner
       '@deepseek-ai/schemastery':
         specifier: link:../../../vendor/schemastery
         version: link:../../../vendor/schemastery
@@ -12076,18 +12142,36 @@ importers:
       '@deepseek-ai/cordis':
         specifier: workspace:~
         version: link:../../../vendor/cordis
+      '@deepseek-ai/dsh-agent':
+        specifier: workspace:*
+        version: link:../../core/agent
       '@deepseek-ai/dsh-fs':
         specifier: workspace:*
         version: link:../../fs/fs
       '@deepseek-ai/dsh-session':
         specifier: workspace:*
         version: link:../../core/session
+      '@deepseek-ai/dsh-system-prompt':
+        specifier: workspace:*
+        version: link:../../core/system-prompt
 
   packages/gis/agent-planning:
     dependencies:
+      '@deepseek-ai/dsh-gis-plugin-catalog':
+        specifier: workspace:*
+        version: link:../plugin-catalog
+      '@deepseek-ai/dsh-gis-sandbox-runner':
+        specifier: workspace:*
+        version: link:../sandbox-runner
       '@deepseek-ai/dsh-gis-workbench-policy':
         specifier: workspace:~
         version: link:../../preset/gis-workbench-policy
+      '@deepseek-ai/dsh-llm':
+        specifier: workspace:*
+        version: link:../../llm/llm
+      '@deepseek-ai/dsh-util-values':
+        specifier: workspace:*
+        version: link:../../util/values
       zod:
         specifier: 4.4.3
         version: 4.4.3
@@ -12136,6 +12220,76 @@ importers:
       '@deepseek-ai/dsh-tools':
         specifier: workspace:*
         version: link:../../core/tools
+
+  packages/gis/asset-registry:
+    dependencies:
+      '@deepseek-ai/dsh-gis-plugin-catalog':
+        specifier: workspace:*
+        version: link:../plugin-catalog
+      '@deepseek-ai/dsh-llm':
+        specifier: workspace:*
+        version: link:../../llm/llm
+      '@deepseek-ai/dsh-typert-protocol':
+        specifier: workspace:*
+        version: link:../../typert/protocol
+      '@deepseek-ai/schemastery':
+        specifier: link:../../../vendor/schemastery
+        version: link:../../../vendor/schemastery
+      zod:
+        specifier: 4.4.3
+        version: 4.4.3
+    devDependencies:
+      '@deepseek-ai/cordis':
+        specifier: workspace:~
+        version: link:../../../vendor/cordis
+      '@deepseek-ai/cordis-plugin-include':
+        specifier: workspace:~
+        version: link:../../../vendor/include
+      '@deepseek-ai/cordis-plugin-loader':
+        specifier: workspace:~
+        version: link:../../../vendor/loader
+      '@deepseek-ai/dsh-api-gateway':
+        specifier: workspace:*
+        version: link:../../api/gateway
+      '@deepseek-ai/dsh-api-remote-access':
+        specifier: workspace:*
+        version: link:../../api/remote-access
+      '@deepseek-ai/dsh-client-connection':
+        specifier: workspace:*
+        version: link:../../client/connection
+      '@deepseek-ai/dsh-client-locale':
+        specifier: workspace:*
+        version: link:../../client/locale
+      '@deepseek-ai/dsh-client-ui-primitives':
+        specifier: workspace:*
+        version: link:../../client/ui-primitives
+      '@deepseek-ai/dsh-client-ui-renderer':
+        specifier: workspace:*
+        version: link:../../client/ui-renderer
+      '@deepseek-ai/dsh-client-ui-sidebar-right':
+        specifier: workspace:*
+        version: link:../../client/ui-sidebar-right
+      '@deepseek-ai/dsh-client-ui-slots':
+        specifier: workspace:*
+        version: link:../../client/ui-slots
+      '@deepseek-ai/dsh-system-prompt':
+        specifier: workspace:*
+        version: link:../../core/system-prompt
+      '@deepseek-ai/dsh-tool-executor-native':
+        specifier: workspace:*
+        version: link:../../core/tool-executor-native
+      '@deepseek-ai/dsh-tools':
+        specifier: workspace:*
+        version: link:../../core/tools
+      '@deepseek-ai/dsh-typert-loader':
+        specifier: workspace:*
+        version: link:../../typert/loader
+      '@deepseek-ai/dsh-typert-registry':
+        specifier: workspace:*
+        version: link:../../typert/registry
+      react:
+        specifier: ^18.2.0
+        version: 18.3.1
 
   packages/gis/bundle-manifest:
     dependencies:
@@ -12877,7 +13031,11 @@ importers:
         specifier: ^4.1.11
         version: 4.1.11(@opentelemetry/api@1.9.1)(@types/node@22.20.1)(@vitest/coverage-v8@4.1.11)(happy-dom@20.11.6)(jsdom@29.1.1(@noble/hashes@2.4.0))(vite@8.2.2(@types/node@22.20.1)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.13)(yaml@2.9.0))
 
-  packages/gis/launcher-core: {}
+  packages/gis/launcher-core:
+    dependencies:
+      '@deepseek-ai/dsh-gis-sandbox-runner':
+        specifier: workspace:*
+        version: link:../sandbox-runner
 
   packages/gis/map-assets:
     dependencies:
@@ -14381,7 +14539,18 @@ importers:
         specifier: workspace:*
         version: link:../../core/tools
 
-  packages/gis/sandbox-runner: {}
+  packages/gis/sandbox-runner:
+    dependencies:
+      '@deepseek-ai/schemastery':
+        specifier: link:../../../vendor/schemastery
+        version: link:../../../vendor/schemastery
+    devDependencies:
+      '@deepseek-ai/cordis':
+        specifier: workspace:~
+        version: link:../../../vendor/cordis
+      '@deepseek-ai/dsh-tools':
+        specifier: workspace:*
+        version: link:../../core/tools
 
   packages/gis/schema-clean:
     dependencies:
@@ -16614,9 +16783,21 @@ importers:
 
   packages/schedule/schedule:
     dependencies:
+      '@deepseek-ai/dsh-gis-agent-planning':
+        specifier: workspace:*
+        version: link:../../gis/agent-planning
       '@deepseek-ai/dsh-gis-plugin-catalog':
         specifier: workspace:*
         version: link:../../gis/plugin-catalog
+      '@deepseek-ai/dsh-gis-sandbox-runner':
+        specifier: workspace:*
+        version: link:../../gis/sandbox-runner
+      '@deepseek-ai/dsh-host-webserver':
+        specifier: workspace:*
+        version: link:../../host/webserver
+      '@deepseek-ai/dsh-util-values':
+        specifier: workspace:*
+        version: link:../../util/values
       '@deepseek-ai/schemastery':
         specifier: link:../../../vendor/schemastery
         version: link:../../../vendor/schemastery

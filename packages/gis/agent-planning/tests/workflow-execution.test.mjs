@@ -1,0 +1,357 @@
+/** Offline workflow execution through the actual Loader, Agent loop and native executor. */
+import assert from 'node:assert/strict'
+import { chmod, mkdir, mkdtemp, readdir, rm, symlink, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { test } from 'node:test'
+import { pathToFileURL } from 'node:url'
+import { Context } from '@deepseek-ai/cordis'
+import Include from '@deepseek-ai/cordis-plugin-include'
+import Loader from '@deepseek-ai/cordis-plugin-loader'
+import AgentRegistry from '@deepseek-ai/dsh-agent'
+import AgentLoop from '@deepseek-ai/dsh-agent-loop'
+import { initProfile } from '@deepseek-ai/dsh-app-boot'
+import { emitReceiptV2, nativeFacts, renderVerifiedFacts } from '@deepseek-ai/dsh-gis-plugin-catalog/contracts'
+import Llm, { createUserMessage } from '@deepseek-ai/dsh-llm'
+import PluginManager from '@deepseek-ai/dsh-plugin-manager'
+import SandboxPolicy from '@deepseek-ai/dsh-sandbox-policy'
+import Session from '@deepseek-ai/dsh-session'
+import Projections from '@deepseek-ai/dsh-session-projection'
+import Prompt from '@deepseek-ai/dsh-system-prompt'
+import * as Native from '@deepseek-ai/dsh-tool-executor-native'
+import Tools from '@deepseek-ai/dsh-tools'
+import Planning, { compileGisWorkflowV2, extractVerifiedFacts, lookupWorkflowToolContract } from '../src/index.ts'
+
+const toolName = 'gis.asset.list'
+const plugin = 'gis-asset-registry'
+const context = { toolName, sessionId: 'session', callId: 'call' }
+const digest = 'a'.repeat(64)
+const receipt = emitReceiptV2({
+  success: true, plugin, pluginVersion: '0.2.2-rc.1', tool: toolName, callId: context.callId, sessionId: context.sessionId,
+  generation: 1, activePackCount: 0, installedPackCount: 0, assetSnapshotDigest: digest,
+  profileCount: 0, recipeCount: 0, integrityVerified: true, packs: [], profiles: [], recipes: [],
+})
+const text = value => ({ type: 'text', text: JSON.stringify(value) })
+const fenced = { type: 'text', text: 'Result\n```json\n' + JSON.stringify(receipt) + '\n```' }
+
+test('content JSON, fenced text, structured parts and nested values retain distinct source attribution', () => {
+  for (const [result, sources] of [
+    [{ content: [text(receipt)] }, ['content']],
+    [{ content: [fenced] }, ['content']],
+    [{ content: [{ type: 'json', data: { receipt } }] }, ['content']],
+    [{ value: receipt }, ['value']],
+    [{ value: { ...receipt, receiptVersion: undefined, deliveryCard: undefined } }, ['value']],
+    [{ value: { result: { receipt } } }, ['value']],
+    [{ content: [fenced, text(receipt)], value: { receipt } }, ['content', 'value']],
+  ]) {
+    const evidence = extractVerifiedFacts(result, context)
+    assert.equal(evidence.verified, true)
+    assert.equal(evidence.receiptDigests.length, 1)
+    assert.equal(evidence.verifiedFacts.length, receipt.verifiedFacts.length)
+    assert.deepEqual(evidence.sources, sources)
+    for (const fact of evidence.verifiedFacts) assert.deepEqual(fact.sources, sources)
+  }
+})
+
+test('disagreeing status, snapshot digest or measurement cannot be discarded as invalid duplicates', () => {
+  for (const change of [r => { r.success = false }, r => { r.assetSnapshotDigest = 'b'.repeat(64) },
+    r => { r.status = 'FAILED' }, r => { r.generation++ }, r => { r.verifiedFacts[0].value++ }, r => { r.verifiedFacts[0].readbackHash = digest }]) {
+    const other = structuredClone(receipt)
+    change(other)
+    assert.throws(() => extractVerifiedFacts({ content: [text(receipt)], value: { receipt: other } }, context),
+      { code: 'CONFLICTING_VERIFIED_FACTS' })
+  }
+})
+
+test('unrecognized, cross-call, incomplete and forged evidence yields no facts', () => {
+  for (const value of [{ success: true }, { verifiedFacts: receipt.verifiedFacts }, { ...receipt, callId: 'foreign' },
+    { ...receipt, generation: 3 }, { ...receipt, deliveryCard: 'forged' }]) {
+    const evidence = extractVerifiedFacts({ content: [{ type: 'text', text: 'success' }], value }, context)
+    assert.equal(evidence.verified, false)
+    assert.ok(evidence.diagnostic)
+    assert.deepEqual(evidence.verifiedFacts, [])
+    assert.deepEqual(evidence.artifacts, [])
+  }
+})
+
+test('workbench-only receipt binds native output, CRS and QC to the invocation', () => {
+  const workbench = { tool: 'vector.reproject', plugin: 'gis-coordinate', sessionId: 'session', callId: 'call' }
+  const output = { path: 'area.gpkg', sha256: digest, layer: 'reproject', crs: 'EPSG:26918' }
+  const native = { success: true, ...workbench, output, qc: { featureCount: 12 } }
+  const verifiedFacts = nativeFacts(native, workbench)
+  const card = { ...native, workbench, receiptVersion: 'gis.receipt.v2', verifiedFacts, deliveryCard: renderVerifiedFacts(verifiedFacts) }
+  const ctx = { ...context, toolName: workbench.tool }
+  const evidence = extractVerifiedFacts({ content: [text(card)], value: native }, ctx)
+  assert.deepEqual(evidence.artifacts, [output])
+  assert.equal(evidence.verifiedFacts[0].value, 12)
+  assert.deepEqual(evidence.sources, ['content'])
+  assert.throws(() => extractVerifiedFacts({ content: [text(card)], value: { ...native, output: { ...output, sha256: 'c'.repeat(64) } } }, ctx),
+    { code: 'CONFLICTING_VERIFIED_FACTS' })
+})
+
+function request(tool = toolName, params = { verify: true }, assetSnapshotDigest = 'none') {
+  const compiled = compileGisWorkflowV2({
+    schemaVersion: 'gis-workflow.v2', workflowId: 'check-assets', name: 'Inventory', revision: 2, assetSnapshotDigest,
+    budget: { maxWallClockSec: 20, maxCpuThreads: 2, maxRamMiB: 128, allowGpu: false, maxNodes: 1, maxFanOutItems: 1 },
+    nodes: [{ kind: 'tool', nodeId: 'inventory', toolName: tool, params }], edges: [],
+  }, { lookupToolContract: name => ({ ...lookupWorkflowToolContract(toolName), toolName: name }) })
+  return { compiled, nodeId: 'inventory', runId: 'first' }
+}
+
+async function host(t, { policy = true, readiness = 'ready', mode = 'workspace-write', outside = false } = {}) {
+  const home = await mkdtemp(join(tmpdir(), 'workflow-execution-'))
+  const workspaceRoot = join(home, 'work')
+  const importRoot = join(home, 'imports')
+  const dir = join(home, 'profiles', 'local')
+  const ctx = new Context()
+  let handle
+  t.after(async () => {
+    await handle?.dispose()
+    await ctx.fiber.dispose()
+    async function unseal(path) {
+      await chmod(path, 0o700)
+      for (const item of await readdir(path, { withFileTypes: true })) {
+        if (item.isDirectory()) await unseal(join(path, item.name))
+      }
+    }
+    await unseal(home)
+    await rm(home, { recursive: true })
+  })
+  await mkdir(workspaceRoot)
+  await mkdir(importRoot)
+  initProfile(dir, [])
+  ctx.baseUrl = pathToFileURL(process.cwd() + '/').href
+  ctx.provide('profileContext', { name: 'local', dir, home, cwd: workspaceRoot, startedBundles: [], overlays: [],
+    patchPath: join(dir, 'cordis.patch.yml') })
+  await ctx.plugin(Loader)
+  Object.assign(ctx.loader.builtins, { include: Include, Session, Projections, Prompt, Tools, Native, Llm, AgentRegistry,
+    AgentLoop, SandboxPolicy, Planning, PluginManager })
+  const config = ['Session', 'Projections', 'Prompt', 'Tools', 'Native', 'Llm', 'AgentRegistry', 'AgentLoop', 'PluginManager', 'Planning']
+    .map(id => ({ id, name: 'cordis:' + id }))
+  config.push({ id: 'sandbox', name: 'cordis:SandboxPolicy', config: { mode, workspaceRoot } },
+    { id: 'activation', name: new URL('../../plugin-activation/src/index.ts', import.meta.url).href,
+      config: { schemaVersion: 1, revision: 'local', entries: [{ id: plugin, binding: null, requires: [], optional: [], readiness }] } },
+    { id: plugin, name: new URL('../../asset-registry/src/index.ts', import.meta.url).href,
+      config: { root: join(home, 'registry'), importRoot } })
+  if (policy) config.push({ id: 'workbench', name: new URL('../../../preset/gis-workbench-policy/src/index.ts', import.meta.url).href,
+    config: { workspaceRoot } })
+  const path = join(dir, 'cordis.yml')
+  await writeFile(path, JSON.stringify(config))
+  await ctx.loader.create({ name: 'cordis:include', config: { path: pathToFileURL(path).href } })
+  await ctx.loader.await()
+  handle = await ctx.agents.create({ sessionId: 'session', meta: { cwd: outside ? home : workspaceRoot },
+    agentOptions: { provider: 'fixture', model: 'offline' } })
+  const { agent } = handle
+  const logs = () => ctx.logger.buffer.filter(entry => entry.name === 'gis.workflow.node').map(entry => entry.args[0])
+  const run = (node = request(), signal = new AbortController().signal) =>
+    ctx.gisAgentPlanning.executeWorkflowNode(agent, node, signal)
+  return { ctx, agent, run, logs, workspaceRoot, home }
+}
+
+test('live Agent admits the asset registry and records both projections without a model turn', async t => {
+  const { ctx, agent, run, logs } = await host(t)
+  const gate = ctx.gisPluginActivation.gateSessionTool(agent, toolName)
+  await assert.rejects(run(), { code: 'UNADMITTED_PLUGIN' })
+  assert.ok(gate.confirm(new AbortController().signal))
+  const inventory = await ctx.gisAssetRegistry.list(true)
+  const node = request(toolName, { verify: true }, inventory.assetSnapshotDigest)
+  let execution
+  ctx.on('tools/result', exec => { execution = exec })
+  const result = await run(node)
+  assert.equal(result.verified, true)
+  assert.deepEqual(result.sources, ['content', 'value'])
+  assert.equal(result.verifiedFacts.find(f => f.name === 'integrityVerified').value, true)
+  assert.equal(result.value.callId, result.callId)
+  assert.equal(execution.agent, agent)
+  assert.equal(execution.toolSet.gisWorkflow.assetSnapshotDigest, inventory.assetSnapshotDigest)
+  assert.equal(execution.toolSet.gisWorkflow.resourceClass, 'standard')
+  assert.deepEqual(execution.toolSet.gisWorkflow.budget, node.compiled.workflow.budget)
+  assert.equal(execution.toolSet.view(agent).size, 0)
+  assert.equal(agent.session.snapshotEvents().some(e => e.type === 'turn/start' || e.type === 'tool/call'), false)
+  const logged = logs().at(-1)
+  assert.equal(logged.status, 'SUCCEEDED')
+  assert.equal(logged.toolName, toolName)
+  assert.equal(logged.nodeId, node.nodeId)
+  assert.equal(logged.runId, node.runId)
+  assert.equal(logged.workflowId, node.compiled.workflow.workflowId)
+  assert.equal(logged.revision, 2)
+  assert.equal(logged.nodeFingerprint, node.compiled.nodePlans[0].nodeFingerprint)
+  assert.equal(logged.assetSnapshotDigest, inventory.assetSnapshotDigest)
+  assert.ok(logged.durationMs >= 0)
+  assert.deepEqual(logged.receiptDigests, result.receiptDigests)
+  assert.deepEqual(logged.verifiedFacts, result.verifiedFacts)
+  assert.ok(!('value' in logged || 'arguments' in logged))
+  gate.revoke()
+  await assert.rejects(run(), { code: 'UNADMITTED_PLUGIN' })
+  gate.restore()
+})
+
+test('maintenance and an interactive wake each exclude overlapping work', async t => {
+  const { agent, run } = await host(t)
+  const release = Promise.withResolvers()
+  const occupied = agent.runMaintenance(() => release.promise)
+  try { await assert.rejects(run(), { code: 'SESSION_BUSY' }) }
+  finally { release.resolve() }
+  await occupied
+  agent.followup(createUserMessage({ content: [{ type: 'text', text: 'busy' }], source: { kind: 'user' } }))
+  assert.equal(agent.status, 'running')
+  await assert.rejects(run(), { code: 'SESSION_BUSY' })
+  agent.cancel({ kind: 'user' })
+  await agent.whenIdle()
+})
+
+test('activation, contract, cancellation and unexpected port bindings stop before dispatch', async t => {
+  const { ctx, run, logs } = await host(t, { readiness: 'unavailable' })
+  let calls = 0
+  ctx.on('tools/pre-execute', (_exec, next) => { calls++; return next() })
+  await assert.rejects(run(), { code: 'ACTIVATION_DENIED' })
+  await assert.rejects(run(request('shell', { token: 'never-record-this' })), { code: 'UNDECLARED_WORKFLOW_CONTRACT' })
+  const absent = structuredClone(request())
+  delete absent.compiled.nodePlans[0].workflowContract
+  await assert.rejects(run(absent), { code: 'UNDECLARED_WORKFLOW_CONTRACT' })
+  const tampered = structuredClone(request())
+  tampered.compiled.nodePlans[0].workflowContract.authScope = 'none'
+  await assert.rejects(run(tampered), { code: 'INVALID_WORKFLOW_CONTRACT' })
+  await assert.rejects(run({ ...request(), bindings: { verify: false } }), { code: 'INVALID_BINDINGS' })
+  await assert.rejects(run(request(), AbortSignal.abort()), { code: 'CANCELLED' })
+  assert.equal(calls, 0)
+  assert.ok(!JSON.stringify(logs()).includes('never-record-this'))
+})
+
+for (const [name, options] of [['unmounted policy', { policy: false }], ['foreign workspace', { outside: true }],
+  ['write in read-only mode', { mode: 'read-only' }], ['workspace traversal', {}]]) {
+  test(name + ' prevents tool execution', async t => {
+    const { ctx, run, logs, home, workspaceRoot } = await host(t, options)
+    let calls = 0
+    const observe = ctx.gisAssetRegistry
+    for (const key of ['list', 'install']) {
+      const original = observe[key].bind(observe)
+      observe[key] = (...args) => { calls++; return original(...args) }
+    }
+    const install = sourceDirectory => request('gis.asset.install', {
+      sourceDirectory, packId: 'trial', version: '1', kind: 'recipe', files: ['recipe.json'],
+    })
+    const node = options.mode ? install('trial') : name === 'workspace traversal' ? install('../trial') : request()
+    await assert.rejects(run(node), { code: 'POLICY_DENIED' })
+    if (name === 'workspace traversal') {
+      await symlink(home, join(workspaceRoot, 'external'))
+      await assert.rejects(run(request(toolName, { path: 'external/file' })), { code: 'POLICY_DENIED' })
+    }
+    assert.equal(calls, 0)
+    assert.equal(logs().at(-1).status, 'POLICY_DENIED')
+  })
+}
+
+test('an unrelated Agent-local shadow cannot take a global tool grant', async t => {
+  const { ctx, agent, run } = await host(t)
+  let invoked = false
+  const dispose = agent.ctx.tools.register({
+    ...ctx.tools.get(toolName), execute: async () => { invoked = true },
+  })
+  try {
+    await assert.rejects(run(), { code: 'ACTIVATION_DENIED' })
+    assert.equal(invoked, false)
+  } finally { dispose() }
+})
+
+test('revoking a confirmed admission during pre-execute prevents the body', async t => {
+  const { ctx, agent, run } = await host(t)
+  const gate = ctx.gisPluginActivation.gateSessionTool(agent, toolName)
+  assert.ok(gate.confirm(new AbortController().signal))
+  ctx.on('tools/pre-execute', (_exec, next) => { gate.revoke(); return next() })
+  await assert.rejects(run(), { code: 'ACTIVATION_DENIED' })
+  gate.restore()
+})
+
+test('an in-flight workflow owns the Agent until caller cancellation drains', async t => {
+  const { ctx, agent, run, logs } = await host(t)
+  const controller = new AbortController()
+  const observed = Promise.withResolvers()
+  const release = Promise.withResolvers()
+  ctx.on('tools/execute', async (exec, next) => {
+    observed.resolve(exec)
+    await release.promise
+    return next()
+  })
+  const pending = run(request(), controller.signal)
+  const exec = await observed.promise
+  try {
+    controller.abort()
+    assert.equal(exec.signal.aborted, true)
+    await assert.rejects(run(), { code: 'SESSION_BUSY' })
+  } finally { release.resolve() }
+  await assert.rejects(pending, { code: 'CANCELLED' })
+  await agent.whenIdle()
+  assert.equal(logs().at(-1).status, 'CANCELLED')
+})
+
+test('snapshot drift and conflicting projections never produce a verified completion log', async t => {
+  const { ctx, run, logs } = await host(t)
+  const unverified = await run(request(toolName, { verify: true }, digest))
+  assert.equal(unverified.verified, false)
+  assert.equal(logs().at(-1).status, 'UNVERIFIED')
+  ctx.on('tools/post-execute', async (_exec, result, next) => {
+    const decision = await next()
+    return { ...decision, content: [text({ ...result.value, generation: 999 })] }
+  })
+  await assert.rejects(run(), { code: 'CONFLICTING_VERIFIED_FACTS' })
+  assert.equal(logs().at(-1).status, 'CONFLICTING_VERIFIED_FACTS')
+  assert.deepEqual(logs().at(-1).verifiedFacts, [])
+})
+
+test('workflow asset receipts bind the approved pre-state and both projections of the committed state', () => {
+  for (const tool of ['gis.asset.activate', 'gis.asset.rollback']) {
+    const pin = 'b'.repeat(64)
+    const identity = { ...context, toolName: tool, assetSnapshotDigest: pin }
+    const fields = { success: true, plugin, pluginVersion: '0.2.2-rc.1', tool, callId: context.callId,
+      sessionId: context.sessionId, generation: 2, activePackCount: 1, assetSnapshotDigest: digest,
+      ...(tool === 'gis.asset.activate' && { packId: 'example' }) }
+    const valid = emitReceiptV2({ ...fields, beforeSnapshotDigest: pin, afterSnapshotDigest: digest })
+    const read = (content, value) => extractVerifiedFacts({ content: JSON.stringify(content), value }, identity)
+    assert.equal(read(valid, valid).verified, true)
+    assert.equal(read(valid, undefined).verified, false)
+    const missing = emitReceiptV2(fields)
+    assert.equal(read(missing, missing).verified, false)
+    const drift = emitReceiptV2({ ...fields, beforeSnapshotDigest: digest, afterSnapshotDigest: digest })
+    assert.equal(read(drift, drift).verified, false)
+    assert.throws(() => read(valid, { ...valid, afterSnapshotDigest: pin }), { code: 'CONFLICTING_VERIFIED_FACTS' })
+  }
+})
+
+test('live asset tools reject post-approval changes and return bound mutation receipts', async t => {
+  const { ctx, run, agent, home } = await host(t)
+  const service = ctx.gisAssetRegistry
+  const initial = (await service.list(true)).assetSnapshotDigest
+  const sourceDirectory = join(home, 'imports', 'symbols')
+  await mkdir(sourceDirectory)
+  await writeFile(join(sourceDirectory, 'a.txt'), 'one')
+  const pack = await service.registry.installPack({ packId: 'symbols', version: '1.0', sourceDirectory,
+    kind: 'symbol-pack', files: ['a.txt'] })
+  const activate = request('gis.asset.activate', { packId: 'symbols', selector: pack.packDigest }, initial)
+  const rollback = request('gis.asset.rollback', { targetGeneration: 0 }, initial)
+  assert.ok(ctx.gisPluginActivation.gateSessionTool(agent, 'gis.asset.activate').confirm(new AbortController().signal))
+  const active = await run(activate)
+  assert.equal(active.verified, true)
+  assert.equal(active.value.beforeSnapshotDigest, initial)
+  assert.equal(active.value.afterSnapshotDigest, active.value.assetSnapshotDigest)
+  await assert.rejects(run(activate), { code: 'ASSET_SNAPSHOT_DRIFT' })
+  await assert.rejects(run(rollback), { code: 'ASSET_SNAPSHOT_DRIFT' })
+  const pinned = request('gis.asset.rollback', { targetGeneration: 0 }, active.value.afterSnapshotDigest)
+  const tampered = structuredClone(pinned)
+  delete tampered.compiled.workflow.nodes[0].params.targetGeneration
+  await assert.rejects(run(tampered), { code: 'INVALID_NODE' })
+  const restored = await run(pinned)
+  assert.equal(restored.verified, true)
+  assert.equal(restored.value.afterSnapshotDigest, initial)
+  await service.registry.uninstallPack('symbols', pack.packDigest)
+  await writeFile(join(sourceDirectory, 'a.txt'), 'replacement')
+  const replacement = await service.registry.installPack({ packId: 'symbols', version: '1.0', sourceDirectory,
+    kind: 'symbol-pack', files: ['a.txt'] })
+  assert.notEqual(replacement.packDigest, pack.packDigest)
+  await assert.rejects(service.registry.activatePack('symbols', '1.0', initial), { code: 'INVALID_PACK' })
+  await assert.rejects(run(activate), { code: 'TOOL_FAILED' })
+  assert.equal((await service.list(true)).assetSnapshotDigest, initial)
+  const approved = await run(request('gis.asset.activate', { packId: 'symbols', selector: replacement.packDigest }, initial))
+  assert.equal(approved.verified, true)
+  assert.notEqual(approved.value.afterSnapshotDigest, active.value.afterSnapshotDigest)
+})

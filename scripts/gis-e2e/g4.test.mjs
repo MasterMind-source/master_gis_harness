@@ -1,5 +1,6 @@
 /** Check thematic registration and receipt integrity with optional full sample replay. */
 import test from 'node:test'
+import '../../packages/gis/sandbox-runner/tests/isolated-broker.mjs'
 import assert from 'node:assert/strict'
 import {readFile,readdir} from 'node:fs/promises'
 import {matchesReceiptV2,nativeFacts,renderVerifiedFacts} from '@deepseek-ai/dsh-gis-plugin-catalog/contracts'

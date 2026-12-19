@@ -10,13 +10,46 @@
       "types": "./lib/types/index.d.ts",
       "default": "./lib/index.js"
     },
+    "./hardware": {
+      "types": "./hardware/index.d.mts",
+      "default": "./hardware/index.mjs"
+    },
+    "./hardware-advisor": {
+      "types": "./lib/types/hardware-advisor.d.ts",
+      "default": "./lib/hardware-advisor.js"
+    },
     "./package.json": "./package.json"
   },
   "scripts": {
     "bundle": "tsc -p tsconfig.json && tsdown --config-loader native",
     "prepack": "pnpm run bundle"
   },
-  "files": ["lib/index.js", "lib/types/**/*.d.ts", "host/*.py", "README.md", "README.zh.md"],
+  "files": ["lib/*.js", "lib/types/**/*.d.ts", "host/*.py", "hardware/*", "README.md", "README.zh.md"],
+  "dependencies": {
+    "@deepseek-ai/schemastery": "workspace:~"
+  },
+  "peerDependencies": {
+    "@deepseek-ai/cordis": "workspace:~",
+    "@deepseek-ai/dsh-tools": "workspace:*"
+  },
+  "devDependencies": {
+    "@deepseek-ai/cordis": "workspace:~",
+    "@deepseek-ai/dsh-tools": "workspace:*"
+  },
   "engines": { "node": ">=24.9" },
+  "dshGisExtensions": {
+    "gis-hardware-advisor": {
+      "id": "gis-hardware-advisor",
+      "kind": "tool",
+      "domain": "agent",
+      "capabilities": [
+        { "tool": "gis_hardware_advise", "profile": "hardware-advice", "version": "0.2.2-rc.1" }
+      ],
+      "receiptVersion": 2,
+      "artifactKinds": [],
+      "runtimeLayer": "host",
+      "permissions": { "readOnly": ["gis_hardware_advise"] }
+    }
+  },
   "license": "MIT"
 }

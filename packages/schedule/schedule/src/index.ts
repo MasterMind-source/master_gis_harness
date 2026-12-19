@@ -25,6 +25,10 @@ import type {
   ScheduleListResult, SchedulePatch, ScheduleRecord, ScheduleRunRequest, ScheduleRunResult, ScheduleSessionCreateSpec,
   ScheduleTarget, ScheduleTargetRequest, ScheduleViewRequest, ScheduleViewResult,
 } from './types.ts'
+export { WorkflowRevMonitor, type WorkflowRevDecision, type WorkflowRevObservation } from './workflow-rev-monitor.ts'
+export { GisWorkflowRunner } from './workflow-runner.ts'
+export { GisWorkflowStore, WorkflowRunError, type WorkflowFence, type WorkflowRunId, type WorkflowSnapshot } from './workflow-store.ts'
+export { importFrozenWorkflowV1ToV2, type FrozenImportOptions } from './workflow-plan.ts'
 export { readWorkflow, freezeWorkflow, bindWorkflow, parseWorkflow, type FrozenWorkflow } from './frozen-workflow.ts'
 export type * from './client.ts'
 export { scheduleDomain } from './storage.ts'

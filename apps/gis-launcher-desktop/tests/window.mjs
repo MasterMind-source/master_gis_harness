@@ -21,8 +21,11 @@ test('instance editing, one-shot grants, launch, stop, delete and responsive sta
     await route.fulfill({ body: await readFile(new URL('../dist/' + file, import.meta.url)), contentType })
   })
   const calls = []
+  const packOptions = JSON.parse(execFileSync(process.execPath, [
+    fileURLToPath(new URL('../../../packages/gis/bundle-manifest/compile.mjs', import.meta.url)), '--pack-options',
+  ], { encoding: 'utf8' }))
   const snapshot = {
-    selected: null, instances: [], running: [], cleanupFailed: [],
+    selected: null, instances: [], running: [], cleanupFailed: [], packOptions,
     usage: process.env.GIS_USAGE_ROOT ? JSON.parse(execFileSync(process.execPath, [
       fileURLToPath(new URL('../../../packages/gis/launcher-core/lib/cli.js', import.meta.url)), process.env.GIS_USAGE_ROOT, 'usage',
     ], { encoding: 'utf8' })) : { requests: 3, pending: 0, committed: 8, overruns: 0, failed: false, budgetCap: null,
@@ -56,7 +59,7 @@ test('instance editing, one-shot grants, launch, stop, delete and responsive sta
   assert.equal(snapshot.instances[0].packs.length, 2)
   assert.match(await page.innerText('#health'), /WSL2.*|Docker Desktop/)
   assert.doesNotMatch(await page.innerText('#usage'), /未上报/)
-  assert.equal(await page.locator('#packs input').count(), 17)
+  assert.equal(await page.locator('#packs input').count(), packOptions.length)
   const all = '[value=gis-pack-workbench-all]'
   const dev = '[value=gis-pack-geoai-dev]'
   await page.check(all)

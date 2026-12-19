@@ -1,5 +1,6 @@
 /** Process-level failure and cleanup checks with a real namespace and a controlled OCI CLI. */
 import { test } from 'node:test'
+import './isolated-broker.mjs'
 import assert from 'node:assert/strict'
 import { execFileSync, spawn } from 'node:child_process'
 import { once } from 'node:events'
@@ -137,8 +138,13 @@ test('SIGKILL of the Node owner closes the control pipe and reaps staging', asyn
 for (const action of ['oom', 'kill', 'cancel']) {
   test('OCI CLI lifecycle removes the named container on ' + action, async t => {
     const spec = setup(t)
-    const saved = { ...process.env }
-    t.after(() => { process.env = saved })
+    const saved = ['GIS_SANDBOX_MODE', 'GIS_OCI_ENGINE', 'PATH'].map(key => [key, process.env[key]])
+    t.after(() => {
+      for (const [key, value] of saved) {
+        if (value === undefined) delete process.env[key]
+        else process.env[key] = value
+      }
+    })
     process.env.GIS_SANDBOX_MODE = 'L1_OCI'
     process.env.GIS_OCI_ENGINE = 'docker'
     process.env.PATH = spec.root + ':' + process.env.PATH

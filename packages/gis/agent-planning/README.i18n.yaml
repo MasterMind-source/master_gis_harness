@@ -3,17 +3,17 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/gis/agent-planning/README.md
 /:
-  en: a7acc229336c9b78
-  zh: 697859630f4269d2
+  en: 0c7066982933b455
+  zh: 71b46b62012d84eb
 /deepseek-ai-dsh-gis-agent-planning:
   en: 8d0134d260197e4f
   zh: eb06406a1b071556
 /deepseek-ai-dsh-gis-agent-planning/summary:
-  en: c6f081386f84f45d
-  zh: 664a97206c162cd6
+  en: b244b0817b007986
+  zh: aa458fad75918a8c
 /deepseek-ai-dsh-gis-agent-planning/table-of-contents:
-  en: 1e77cca89f13685b
-  zh: e997304fd2be6ace
+  en: 59a23048dddd2b76
+  zh: 17f83cff2434d4c6
 /deepseek-ai-dsh-gis-agent-planning/usage:
   en: 8357c50b7b258a45
   zh: 8e3bcf9ae9deddf3
@@ -22,7 +22,10 @@
   zh: c2ab50fd60aaf21b
 /deepseek-ai-dsh-gis-agent-planning/compare-revisions:
   en: e95208c32e903313
-  zh: 035255c0a95a72ba
+  zh: 65b6c1c0a54707a0
+/deepseek-ai-dsh-gis-agent-planning/compile-a-workflow:
+  en: cab875bab48f8600
+  zh: 9b9c0615900a8bce
 /deepseek-ai-dsh-gis-agent-planning/observe-and-correct-execution:
   en: 991948f29f16e9bf
   zh: 1b572f8f5fb55a1a
@@ -42,8 +45,8 @@
   en: 583a01ab3af7100e
   zh: 92db8b7aad67dee6
 /deepseek-ai-dsh-gis-agent-planning/model-experience/host-planning/kv-cache-effect:
-  en: 709ce8efe2f67c9e
-  zh: f1b914421bea4bdd
+  en: cdd12f25c413c5c9
+  zh: b702da6d49c9bbac
 /deepseek-ai-dsh-gis-agent-planning/known-limitations-and-deferred-work:
   en: 7fe95c38bee236f4
   zh: 69ca52048df851e1

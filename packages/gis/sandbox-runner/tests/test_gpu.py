@@ -52,6 +52,11 @@ class Detection(unittest.TestCase):
         self.assertFalse(list(self.root.glob(".gpu-*")))
         self.docker.assert_not_called()
 
+    def test_supervisor_entry_requires_broker_device_and_baseline(self):
+        with patch.dict(gpu.os.environ, {}, clear=True), patch.object(sys, "argv", ["gpu.py"]):
+            with self.assertRaisesRegex(gpu.Stop, "GPU_LEASE_REQUIRED"):
+                gpu.main()
+
     def test_pins(self):
         host = (runner.parent / "geoai-lab/src/trainer.ts").read_text()
         for name, expected in [("approved", gpu.LINEAR_SHA), ("yolo_detect", gpu.YOLO_SHA),
@@ -129,3 +134,46 @@ class Detection(unittest.TestCase):
             self.assertIn("--network=none", args)
             self.assertFalse(any(a.startswith("--device") for a in args))
             self.assertEqual(args[-4:], [gpu.EVAL_IMAGE, gpu.EVAL_SHA, expected, "0.1"])
+
+
+class ImageVerification(unittest.TestCase):
+    def test_device_selection_and_vram_units(self):
+        import os
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+        image = runner.parents[2] / "docker/gis-oci-gpu"
+        with patch.object(sys, "path", [str(image), *sys.path]):
+            import verify
+        identity = "GPU-" + str(uuid.uuid4())
+        baseline = dict(uuid=identity, pids=[], total=8192 * gpu.MIB, used=100 * gpu.MIB)
+        device = SimpleNamespace(uuid=identity, minor=3, sample=Mock(return_value=baseline))
+        abi = dict(gpuUuid=identity[4:], gpu="NVIDIA Test Device", gpuVramBytes=baseline["total"],
+                   cudaAvailable=True, cuda="12.8", offline=True, yolo=dict(task="detect", parameters=1))
+        self.assertFalse(verify.matches_device(abi | dict(gpuUuid="wrong"), baseline))
+        self.assertFalse(verify.matches_device(abi | dict(gpuVramBytes=0), baseline))
+        records, extras = verify.read_lock()
+        for name in ("torch", "torchvision", "safetensors", "onnxruntime"):
+            abi[name] = next(pin.split("-")[1] for pin in records if pin.startswith(name + "-"))
+        for name in ("ultralytics", "ultralytics_thop"):
+            abi[name] = next(pin.split("-")[1] for pin in extras if pin.startswith(name + "-"))
+        abi["trainerSha256"] = sha256((image / "approved.py").read_bytes()).hexdigest()
+        abi["yoloSha256"] = sha256((image / "yolo_detect.py").read_bytes()).hexdigest()
+        evaluator = dict(onnxruntime=abi["onnxruntime"], trainers=[], trainingModules=[],
+                         evaluatorSha256=sha256((image / "evaluate_yolo.py").read_bytes()).hexdigest())
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / "gpu_image_build.json"
+            path.write_text(json.dumps(dict(id="gpu", staging=dict(abi, extraWheels=extras, wheelRecordSha256=records))))
+            path.with_name("gis-oci-eval.json").write_text(json.dumps(dict(id="eval", staging=evaluator)))
+            with (patch.object(sys, "argv", ["verify.py", root]), patch.object(gpu, "STATE", Path(root)),
+                  patch.object(gpu, "device_uuid", return_value=identity),
+                  patch.object(gpu, "reserve", return_value=os.open(root, os.O_RDONLY)),
+                  patch.object(gpu, "Nvidia", return_value=device),
+                  patch.object(gpu, "docker", side_effect=["eval", "gpu", "version"]),
+                  patch.object(verify.subprocess, "check_output", side_effect=[json.dumps(evaluator), json.dumps(abi), "driver"]),
+                  patch.object(gpu, "settled", wraps=gpu.settled) as settle, patch("builtins.print")):
+                verify.main()
+                settle.assert_called_once_with(device, 100)
+            result = json.loads(path.read_text())
+            self.assertEqual(result["status"], "PASS")
+            self.assertIn("--device=/dev/nvidia3", result["probe"])
+            self.assertIn("--env=CUDA_VISIBLE_DEVICES=" + identity, result["probe"])

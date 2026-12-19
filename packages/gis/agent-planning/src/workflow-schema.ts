@@ -1,0 +1,80 @@
+/** JSON schema and compile diagnostics for version 2 GIS workflows. */
+import type { JsonValue } from '@deepseek-ai/dsh-util-values'
+import { z } from 'zod'
+import { portName } from './workflow-contracts.ts'
+
+const id = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/u)
+const positiveInteger = z.int().positive()
+const budget = z.strictObject({
+  maxWallClockSec: z.number().positive(),
+  maxCpuThreads: positiveInteger,
+  maxRamMiB: positiveInteger,
+  allowGpu: z.boolean(),
+  maxNodes: positiveInteger,
+  maxFanOutItems: positiveInteger,
+})
+const json: z.ZodType<JsonValue> = z.json()
+const fields = {
+  nodeId: id,
+  params: z.record(z.string(), json),
+  declaredCrs: z.string().optional(),
+  declaredUnit: z.string().optional(),
+  ui: z.strictObject({ x: z.number(), y: z.number() }).optional(),
+  enabled: z.boolean().optional(),
+}
+const node = z.discriminatedUnion('kind', [
+  z.strictObject({ ...fields, kind: z.literal('tool'), toolName: z.string().min(1) }),
+  z.strictObject({ ...fields, kind: z.enum(['fan_out', 'input', 'output']) }),
+])
+const edge = z.strictObject({ edgeId: id, fromNodeId: id, fromPort: portName, toNodeId: id, toPort: portName })
+
+/** Canonical parser for the contents of `gis-workflow.v2.json`. */
+export const gisWorkflowV2Schema = z.strictObject({
+  schemaVersion: z.literal('gis-workflow.v2'),
+  workflowId: id,
+  name: z.string().trim().min(1),
+  revision: positiveInteger,
+  assetSnapshotDigest: z.union([z.literal('none'), z.string().regex(/^[a-f0-9]{64}$/u)]),
+  budget,
+  nodes: z.array(node).min(1),
+  edges: z.array(edge),
+})
+
+/** Workflow intent with pinned asset identity and explicit resource limits. */
+export type GisWorkflowV2 = z.infer<typeof gisWorkflowV2Schema>
+/** The six approval-bound resource limits. */
+export type WorkflowBudget = GisWorkflowV2['budget']
+/** An authored workflow node. */
+export type WorkflowNodeV2 = GisWorkflowV2['nodes'][number]
+/** A directed binding between named workflow ports. */
+export type WorkflowEdgeV2 = GisWorkflowV2['edges'][number]
+
+/** Stable failure category and affected graph coordinates. */
+export interface WorkflowDiagnostic {
+  code: 'INVALID_WORKFLOW' | 'WORKFLOW_ID_MISMATCH' | 'STALE_REVISION' | 'BUDGET_EXCEEDED'
+    | 'DUPLICATE_NODE_ID' | 'DUPLICATE_EDGE_ID' | 'UNKNOWN_NODE' | 'UNKNOWN_PORT'
+    | 'DUPLICATE_INPUT_BINDING' | 'MISSING_REQUIRED_INPUT' | 'CYCLE_DETECTED'
+    | 'UNDECLARED_WORKFLOW_CONTRACT' | 'INVALID_WORKFLOW_CONTRACT' | 'TYPE_MISMATCH'
+    | 'UNDECLARED_CRS' | 'UNDECLARED_UNIT' | 'CRS_MISMATCH' | 'UNIT_MISMATCH' | 'PACK_DIGEST_REQUIRED'
+  nodeId?: string
+  toolName?: string
+  edgeId?: string
+  port?: string
+  path?: string
+}
+
+/** Compilation stopped before producing a reusable workflow plan. */
+export class WorkflowValidationError extends Error {
+  /**
+   * @param diagnostic - Stable failure and graph coordinates for caller reporting.
+   */
+  constructor(readonly diagnostic: WorkflowDiagnostic) {
+    super([diagnostic.code, diagnostic.nodeId, diagnostic.port, diagnostic.edgeId, diagnostic.path].filter(Boolean).join(' '))
+    this.name = 'WorkflowValidationError'
+  }
+
+  /** Stable failure category for programmatic handling. */
+  get code(): WorkflowDiagnostic['code'] {
+    return this.diagnostic.code
+  }
+}

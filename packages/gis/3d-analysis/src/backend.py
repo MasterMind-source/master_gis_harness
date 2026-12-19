@@ -11,8 +11,12 @@ import sys
 
 
 def limit():
+    _, as_hard = resource.getrlimit(resource.RLIMIT_AS)
+    as_limit = 384 * 1024 * 1024
+    if as_hard != resource.RLIM_INFINITY:
+        as_limit = min(as_limit, as_hard)
     for key, value in (
-        (resource.RLIMIT_AS, 384 * 1024 * 1024),
+        (resource.RLIMIT_AS, as_limit),
         (resource.RLIMIT_FSIZE, 0),
         (resource.RLIMIT_CORE, 0),
         (resource.RLIMIT_CPU, 2),

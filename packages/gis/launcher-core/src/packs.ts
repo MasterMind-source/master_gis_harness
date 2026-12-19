@@ -4,6 +4,7 @@ import { createHash, createPublicKey, verify } from 'node:crypto'
 import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { hostEnv, record, Refusal } from './common.ts'
 
 /** The deployment operator supplies a pinned key separately from releases and a trusted built checkout. */
@@ -18,6 +19,41 @@ from pathlib import Path
 sys.path.insert(0, sys.argv[1])
 from business import verify_balanced
 verify_balanced(Path(sys.argv[2]))`
+
+const compiler = 'packages/gis/bundle-manifest/compile.mjs'
+const opts = { timeout: 30_000, windowsHide: true, stdio: 'pipe', encoding: 'utf8' } as const
+
+/** Selectable pack metadata returned by the launcher list command. */
+export type PackOption = {
+  id: string
+  kind: 'core' | 'extension' | 'flagship' | 'scenario'
+  requiresSeparateAuthorization: boolean
+}
+
+/**
+ * Load selectable packs from the trusted checkout's validated pack definitions.
+ * @param checkout - Configured checkout or the checkout containing this launcher.
+ * @returns Pack options in compiler order.
+ */
+export function packOptions(checkout = fileURLToPath(new URL('../../../../', import.meta.url))): PackOption[] {
+  try {
+    const value: unknown = JSON.parse(execFileSync(process.execPath, [join(checkout, compiler), '--pack-options'],
+      { ...opts, env: hostEnv() }))
+    if (!Array.isArray(value) || value.length === 0) throw new Refusal('PACK_SET_INVALID')
+    const seen = new Set<string>()
+    return value.map((item: unknown) => {
+      const { id, kind, requiresSeparateAuthorization } = record(item)
+      if (typeof id !== 'string' || !/^gis-pack-[a-z0-9-]{1,80}$/u.test(id) || seen.has(id)
+        || (kind !== 'core' && kind !== 'extension' && kind !== 'flagship' && kind !== 'scenario')
+        || typeof requiresSeparateAuthorization !== 'boolean') throw new Refusal('PACK_SET_INVALID')
+      seen.add(id)
+      return { id, kind, requiresSeparateAuthorization }
+    })
+  } catch (error) {
+    if (error instanceof Refusal) throw error
+    throw new Refusal('CHECK_SBOM_AND_COMPILER')
+  }
+}
 
 /** Validate the same bytes at both layers, including inner tarball coordinates and ownership.
  * @param release - Local archive directory and independent trust anchor.
@@ -41,7 +77,7 @@ export function compose(release: Release, choices: string[], authorize: boolean)
     throw new Refusal('PACK_SET_INVALID')
   }
   const snapshot = mkdtempSync(join(tmpdir(), 'gis-verify-'))
-  const opts = { env: hostEnv(), timeout: 30_000, windowsHide: true, stdio: 'pipe', encoding: 'utf8' } as const
+  const childOptions = { ...opts, env: hostEnv() }
   try {
     writeFileSync(join(snapshot, 'sha256.json'), bytes)
     for (const file of files) {
@@ -51,9 +87,9 @@ export function compose(release: Release, choices: string[], authorize: boolean)
       writeFileSync(join(snapshot, file), raw, { flag: 'wx' })
     }
     execFileSync(process.platform === 'win32' ? 'python.exe' : 'python3',
-      ['-I', '-B', '-c', inspect, join(checkout, 'scripts/gis-pack'), snapshot], opts)
-    const patch = execFileSync(process.execPath, [join(checkout, 'packages/gis/bundle-manifest/compile.mjs'),
-      '--patch', ...choices, ...authorize ? ['--authorize-geoai-dev'] : []], opts)
+      ['-I', '-B', '-c', inspect, join(checkout, 'scripts/gis-pack'), snapshot], childOptions)
+    const patch = execFileSync(process.execPath, [join(checkout, compiler),
+      '--patch', ...choices, ...authorize ? ['--authorize-geoai-dev'] : []], childOptions)
     return { patch, digest: createHash('sha256').update(bytes).digest('hex') }
   } catch (error) {
     if (error instanceof Refusal) throw error

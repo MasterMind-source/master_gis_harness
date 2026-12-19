@@ -16,6 +16,8 @@
  * constituent. The indexed access names the same union without the pair.
  */
 
+import type { SidebarRightTabParamsMap } from '../index.ts'
+
 /** The values of a record, as one union. */
 type ValuesOf<T> = T[keyof T]
 
@@ -27,9 +29,6 @@ export type SidebarRightResourceParams = ValuesOf<{
   declared: SidebarRightResourceParamsMap[keyof SidebarRightResourceParamsMap]
   none: undefined
 }>
-
-/** Tab kind → the parameters a page of that kind accepts. Merge-extensible. */
-export interface SidebarRightTabParamsMap {}
 
 /**
  * What `openTab(kind)` accepts as `params` for one kind: its declared parameters,

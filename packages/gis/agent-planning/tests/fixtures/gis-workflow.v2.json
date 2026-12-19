@@ -1,0 +1,26 @@
+{
+  "schemaVersion": "gis-workflow.v2",
+  "workflowId": "parcel-buffer",
+  "name": "Parcel buffer",
+  "revision": 1,
+  "assetSnapshotDigest": "none",
+  "budget": {
+    "maxWallClockSec": 60,
+    "maxCpuThreads": 2,
+    "maxRamMiB": 512,
+    "allowGpu": false,
+    "maxNodes": 10,
+    "maxFanOutItems": 4
+  },
+  "nodes": [
+    {"nodeId": "result", "kind": "output", "params": {"dataType": "vector"}},
+    {"nodeId": "metric-buffer", "kind": "tool", "toolName": "vector.buffer", "params": {"layer": "reproject", "output": "buffer.gpkg", "distance_m": 25}},
+    {"nodeId": "reproject", "kind": "tool", "toolName": "vector.reproject", "params": {"layer": "parcels", "output": "reprojected.gpkg", "targetCrs": "EPSG:26918"}},
+    {"nodeId": "parcels", "kind": "input", "params": {"dataType": "vector", "path": "parcels.gpkg", "selection": {"ids": [1, 2], "layer": "parcels"}}, "declaredCrs": "EPSG:4326", "declaredUnit": "degree", "ui": {"x": 0, "y": 0}}
+  ],
+  "edges": [
+    {"edgeId": "publish", "fromNodeId": "metric-buffer", "fromPort": "output", "toNodeId": "result", "toPort": "input"},
+    {"edgeId": "prepare", "fromNodeId": "parcels", "fromPort": "output", "toNodeId": "reproject", "toPort": "input"},
+    {"edgeId": "buffer", "fromNodeId": "reproject", "fromPort": "output", "toNodeId": "metric-buffer", "toPort": "input"}
+  ]
+}

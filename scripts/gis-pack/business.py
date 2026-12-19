@@ -32,14 +32,16 @@ def directory():
 
 
 def balanced_members(row):
-    return sorted(row.get("plugins", []) + row.get("deferred", []) + row.get("supportPackages", []))
+    extensions = directory()["extensionPackages"]
+    plugins = row.get("plugins", []) + row.get("deferred", []) + row.get("supportPackages", [])
+    return sorted({extensions.get(plugin, PREFIX + plugin) for plugin in plugins})
 
 
 def check_declaration(manifest, names):
     pack = directory()["packs"].get(manifest["id"])
     if (not pack or manifest.get("composition") != pack or manifest["profiles"] or manifest["skills"]
             or manifest["version"] != directory()["version"]
-            or names != {PREFIX + plugin for plugin in balanced_members(pack)}):
+            or names != set(balanced_members(pack))):
         raise ValueError("Invalid GIS composition or plugin ownership")
 
 
@@ -231,7 +233,7 @@ def build_balanced(target, packages):
     """Physical packs own disjoint plugin tarballs. Meta manifests carry references only."""
     target.mkdir()
     for pack_id, pack in directory()["packs"].items():
-        names = [PREFIX + plugin for plugin in balanced_members(pack)]
+        names = balanced_members(pack)
         rows = [{"name": name, **{key: packages[name][key] for key in ("tarball", "sha256", "version")}}
                 for name in names]
         payload = {packages[name]["tarball"]: packages[name]["path"].read_bytes() for name in names}

@@ -12,10 +12,13 @@ flowchart LR
   pkg_gis_context_bridge["gis-context-bridge"]
   pkg_gis_agent_planning["gis-agent-planning"]
   svc_gisAgentPlanning["ctx.gisAgentPlanning<br/>GIS agent planning"]
+  pkg_schedule["schedule"]
   pkg_gis_agent_plugin_creation["gis-agent-plugin-creation"]
   svc_gisAgentPluginCreation["ctx.gisAgentPluginCreation<br/>GIS agent plugin creation"]
   pkg_gis_agent_tool_discovery["gis-agent-tool-discovery"]
   svc_gisAgentToolDiscovery["ctx.gisAgentToolDiscovery<br/>GIS agent tool discovery"]
+  pkg_gis_asset_registry["gis-asset-registry"]
+  svc_gisAssetRegistry["ctx.gisAssetRegistry<br/>GIS asset registry"]
   pkg_gis_bundle_manifest["gis-bundle-manifest"]
   svc_gisBundleManifest["ctx.gisBundleManifest<br/>GIS bundle manifest"]
   pkg_gis_coordinate["gis-coordinate"]
@@ -218,7 +221,9 @@ flowchart LR
   svc_agentLoop["ctx.agentLoop<br/>Concrete loop driver"]
   pkg_base["base"]
   pkg_sdk_minimal["sdk-minimal"]
-  pkg_schedule["schedule"]
+  svc_gisWorkflowDagTools["ctx.gisWorkflowDagTools<br/>GIS workflow tool operations"]
+  svc_gisWorkflowDag["ctx.gisWorkflowDag<br/>GIS workflow runs"]
+  pkg_client_ui_sidebar_right["client-ui-sidebar-right"]
   svc_schedule["ctx.schedule<br/>Host scheduled messages"]
   pkg_goal["goal"]
   svc_goals["ctx.goals<br/>Same-session goal domain"]
@@ -376,8 +381,10 @@ flowchart LR
   pkg_fs_sandbox --> svc_fs
   pkg_gis_agent_context --> svc_gisAgentContext
   pkg_gis_agent_planning --> svc_gisAgentPlanning
+  pkg_gis_agent_planning --> svc_gisWorkflowDagTools
   pkg_gis_agent_plugin_creation --> svc_gisAgentPluginCreation
   pkg_gis_agent_tool_discovery --> svc_gisAgentToolDiscovery
+  pkg_gis_asset_registry --> svc_gisAssetRegistry
   pkg_gis_bundle_manifest --> svc_gisBundleManifest
   pkg_gis_coordinate --> svc_gisCoordinate
   pkg_gis_data_preview --> svc_gisDataPreview
@@ -417,6 +424,8 @@ flowchart LR
   pkg_sandbox_local --> svc_sandbox
   pkg_sandbox_policy --> svc_sandboxPolicy
   pkg_sandbox_windows_acl --> svc_skills
+  pkg_schedule --> svc_gisWorkflowDag
+  pkg_schedule --> svc_gisWorkflowDagTools
   pkg_schedule --> svc_schedule
   pkg_session --> svc_sessions
   pkg_session_log_deepseek --> svc_deepseekLlmApiExtensions
@@ -516,7 +525,10 @@ flowchart LR
   svc_forgeSession --> pkg_experimental_client_ui_forge
   svc_fs --> pkg_tool_fs
   svc_gisAgentContext --> pkg_gis_context_bridge
+  svc_gisAgentPlanning --> pkg_schedule
   svc_gisPluginCatalog --> pkg_gis_agent_tool_discovery
+  svc_gisWorkflowDag --> pkg_client_ui_sidebar_right
+  svc_gisWorkflowDagTools --> pkg_gis_agent_planning
   svc_headlessStartup --> pkg_headless
   svc_hmr --> pkg_app_boot
   svc_jobs --> pkg_api_job_controller
@@ -635,9 +647,10 @@ flowchart LR
 | ctx key | Role | Owner | Implementations | Direct consumers | Companion plugins | Note |
 | --- | --- | --- | --- | --- | --- | --- |
 | `ctx.gisAgentContext` | `service` | [`gis-agent-context`](../packages/gis/agent-context) | - | [`gis-context-bridge`](../packages/preset/gis-context-bridge) | - | Read-only, Session-scoped GIS context selection for trusted Host consumers. |
-| `ctx.gisAgentPlanning` | `service` | [`gis-agent-planning`](../packages/gis/agent-planning) | - | - | - | Read-only GIS plan validation and structural revision impact. |
+| `ctx.gisAgentPlanning` | `service` | [`gis-agent-planning`](../packages/gis/agent-planning) | - | [`schedule`](../packages/schedule/schedule) | - | Validates GIS plans and dispatches admitted nodes through the owning Agent. |
 | `ctx.gisAgentPluginCreation` | `service` | [`gis-agent-plugin-creation`](../packages/gis/agent-plugin-creation) | - | - | - | Scoped reuse assessment and review-only GIS capability specifications. |
 | `ctx.gisAgentToolDiscovery` | `service` | [`gis-agent-tool-discovery`](../packages/gis/agent-tool-discovery) | - | - | - | Trusted GIS tool discovery scoped to native DSH Agent step admission. |
+| `ctx.gisAssetRegistry` | `service` | [`gis-asset-registry`](../packages/gis/asset-registry) | - | - | - | Verifies data packs and publishes immutable snapshots for pinned asset reads. |
 | `ctx.gisBundleManifest` | `service` | [`gis-bundle-manifest`](../packages/gis/bundle-manifest) | - | - | - | Read-only GIS combination manifest preflight. |
 | `ctx.gisCoordinate` | `service` | [`gis-coordinate`](../packages/gis/coordinate) | - | - | - | Bounded native GIS coordinate reprojection and point conversion. |
 | `ctx.gisDataPreview` | `service` | [`gis-data-preview`](../packages/gis/data-preview) | - | - | - | Bounded native Sidebar previews for PNG, JPEG, GeoPackage and GeoTIFF. |
@@ -717,6 +730,8 @@ flowchart LR
 | `ctx.agents` | `core` | [`agent`](../packages/core/agent) | - | [`agent-loop`](../packages/core/agent-loop), [`acp`](../packages/acp/acp), [`subagent`](../packages/subagent/subagent) | - | Owns live Agent handles, the create/resume factory seam, and process-local initiator propagation. |
 | `ctx.agentDefaultModel` | `core` | [`agent-default-model`](../packages/core/agent-default-model) | - | [`api-session-controller`](../packages/api/session-controller), [`headless`](../packages/bundle/headless) | - | Reads the default ModelSelection from volatile Config and saves selections through the profile editor. |
 | `ctx.agentLoop` | `bundle` | [`agent-loop`](../packages/core/agent-loop) | - | [`base`](../packages/bundle/base), [`sdk-minimal`](../packages/bundle/sdk-minimal) | - | The one concrete loop plugin; extension packages depend on dsh-agent events and services, not on this package. |
+| `ctx.gisWorkflowDagTools` | `service` | [`gis-agent-planning`](../packages/gis/agent-planning) | [`schedule`](../packages/schedule/schedule) | [`gis-agent-planning`](../packages/gis/agent-planning) | - | Routes validated tool requests to the scheduler for the calling Agent. |
+| `ctx.gisWorkflowDag` | `service` | [`schedule`](../packages/schedule/schedule) | - | [`client-ui-sidebar-right`](../packages/client/ui-sidebar-right) | - | Scopes workflow review, approval and execution to the owning Session. |
 | `ctx.schedule` | `core` | [`schedule`](../packages/schedule/schedule) | - | - | - | Stores tasks independently of Session activation and queues due messages in each task's target Session. |
 | `ctx.goals` | `core` | [`goal`](../packages/goal/goal) | - | - | - | Folds revisioned objective state from the session log and keeps live continuation activation process-local. |
 | `ctx.subprocess` | `seam` | [`subprocess`](../packages/subprocess/subprocess) | [`subprocess-local`](../packages/subprocess/subprocess-local) | [`bash-local`](../packages/shell/bash-local), [`bash-sandbox`](../packages/shell/bash-sandbox), [`terminal-bash`](../packages/terminal/terminal-bash), [`subagent-acp`](../packages/subagent/subagent-acp), [`subagent-codex`](../packages/subagent/subagent-codex), [`subagent-claude-code`](../packages/subagent/subagent-claude-code) | - | The bash executors, the PTY shell backend, and the out-of-process ACP, Codex, and Claude Code subagent backends spawn through ctx.subprocess; the service owns process coordinates, tree/session lifetime, stdio dispositions, terminal mechanics, and kill escalation. |

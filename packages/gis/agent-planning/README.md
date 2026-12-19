@@ -1,5 +1,5 @@
 ---
-description: "Validate a GIS plan and identify the downstream steps affected by a revision."
+description: "Validate GIS plans, compare revisions and execute a reviewed workflow node in an idle Session."
 kind: package-bundle
 ---
 
@@ -9,13 +9,14 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-Validate a GIS plan and identify the downstream steps affected by a revision.
+Validate GIS plans, compare revisions and execute a reviewed workflow node in an idle Session.
 
 ## Table of Contents
 
 - [Usage](#usage)
 - [Prepare a plan](#prepare-a-plan)
 - [Compare revisions](#compare-revisions)
+- [Compile a workflow](#compile-a-workflow)
 - [Observe and correct execution](#observe-and-correct-execution)
 - [Dev Note](#dev-note)
 - [Model Experience](#model-experience)
@@ -38,6 +39,22 @@ A binding names a declared string parameter and refers to either a versioned art
 Call `compare(agent, previous, next, expectedPreviousRevision, signal)` with both complete drafts and the earlier revision digest. The service rejects a stale digest or different plan ID. It returns added and removed steps, changed roots, transitively invalidated existing steps and structurally preserved steps. An input digest change reaches only its consumers and descendants. A goal change affects every surviving step. Re-run `prepare` against current native step admission before using a revised plan.
 
 The integration layer retains the digest returned by `evidenceRevision` separately from its artifact manifest. Pass both revisions, branch, session and verified step receipts to `compareEvidence`. Bind tool and runtime versions, schema, parameter and QC fingerprints and output hashes to each step. Missing or untrusted evidence invalidates producers and descendants. Verified replacements invalidate prior consumers. Always repeat admission and permission checks before reuse.
+
+## Compile a workflow
+
+Pass decoded `gis-workflow.v2.json` to `compileGisWorkflowV2`. The compiler returns a topological order, resolved ports, node fingerprints and four approval digests. Compilation throws a `WorkflowValidationError` with a diagnostic code and available node, port or edge identifiers. A `gis.asset.activate` node must pin both `assetSnapshotDigest` and the installed pack’s lowercase SHA-256 `packDigest` in `params.selector`. A version selector raises `PACK_DIGEST_REQUIRED`. The Host owns live tool admission and verifies spatial declarations against the actual inputs and outputs.
+
+A structural node specifies `params.dataType`. An input exposes `output`, an output accepts `input`, and a fan-out binds a homogeneous collection on `input` and exposes its element type on `output`. Every spatial input declares a supported EPSG identifier and coordinate unit, including unconnected sources. Reviewed tool contracts define input parameters, outputs and required bindings. The `vector.reproject` workflow contract accepts EPSG:4326 input and derives its projected output CRS from `targetCrs`. Use the [example workflow](tests/fixtures/gis-workflow.v2.json) for the exact fields and port wiring.
+
+Use `computeDirtyNodes` with both revisions of the same workflow. Retain the earlier compiled plan when comparing contract versions. Canvas moves preserve approval digests and node fingerprints. An asset snapshot change invalidates every node that pins it. If the earlier revision fails compilation, comparison requires verified completion fingerprints from the Host. The new revision must compile. When the Host supplies completion fingerprints, a missing or unequal fingerprint also invalidates the node and its descendants.
+
+Call `ctx.gisAgentPlanning.executeWorkflowNode(agent, { compiled, nodeId, runId, bindings }, signal)` for one enabled tool node. Supply exactly the destination port values for incoming edges in `bindings`. Omit it for nodes without incoming edges. Execution rechecks the built-in declaration and fingerprint. Tools compiled only with supplemental declarations cannot run.
+
+An active turn or maintenance task rejects the call with `SESSION_BUSY`. The bridge uses the Session tool set under `runMaintenance` and requires plugin admission and workbench authorization. Native calls receive the snapshot digest, resource class and budget through `exec.toolSet.gisWorkflow`. Cancellation drains started work before releasing the Session. Check for side effects after a failed call.
+
+`extractVerifiedFacts(result, context)` checks both result projections against `toolName`, `sessionId` and `callId`. Identical facts retain both sources. Contradictions raise `CONFLICTING_VERIFIED_FACTS`. Missing or invalid evidence returns `verified: false` with a diagnostic. Artifact digests are producer claims and require file verification before reuse. The Cordis Host log `gis.workflow.node` records node identity, duration, status, receipt digests and facts. It omits raw arguments and results. Host exporters determine retention.
+
+GIS Web profiles mount `@deepseek-ai/dsh-gis-agent-planning/workflow-dag` alongside the [workflow Host](../../schedule/schedule/README.md). The nine `gis.workflow.*` tools return `gis.receipt.v2` status and validation facts. Approval asks the Session operator to confirm the four reviewed digests. Execution starts when the Session is idle.
 
 ## Observe and correct execution
 
@@ -63,7 +80,7 @@ The validation and revision comparison run locally.
 
 #### KV Cache effect
 
-The service makes no prompt or tool declaration changes.
+Mounting the optional workflow plugin adds its tool declarations to model requests. The planning service alone adds no prompt text.
 
 ## Known Limitations and Deferred Work
 

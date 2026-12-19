@@ -13,12 +13,18 @@ const issues: Issue[] = []
 const workers: [string, boolean][] = []
 const audited: string[] = []
 const trusted: string[] = []
-// These launcher commands manage host services. Each reviewed site may occur only once.
+// Reviewed host commands manage fixed services. Each site may occur only once.
 const hostCalls = new Map([
+  ['asset-registry/src/sanitize.ts', ["execFile(hostPython(), ['-IB', xmlHelper, extension],"]],
+  ['asset-registry/src/storage.ts', ["spawn(hostPython(), ['-IBc', 'import fcntl; fcntl.flock(3, fcntl.LOCK_EX)'],"]],
+  ['sandbox-runner/hardware/index.mjs', ['spawnSync(command, args,']],
+  ['sandbox-runner/src/gpu-telemetry.ts', ["execFileSync('nvidia-smi', args,"]],
   ['launcher-core/src/containers.ts', ['execFileSync(engine, args,']],
   ['launcher-core/src/credentials.ts', ['promisify(execFile)']],
   ['launcher-core/src/doctor.ts', ['spawnSync(command, args,']],
-  ['launcher-core/src/packs.ts', ["execFileSync(process.platform === 'win32' ? 'python.exe' : 'python3',", 'execFileSync(process.execPath, [join(checkout,']],
+  ['launcher-core/src/packs.ts', ["execFileSync(process.platform === 'win32' ? 'python.exe' : 'python3',",
+    "execFileSync(process.execPath, [join(checkout, compiler), '--pack-options'],",
+    "execFileSync(process.execPath, [join(checkout, compiler), '--patch',"]],
   ['launcher-core/src/supervisor.ts', ["execFileSync('taskkill.exe',", 'spawn(process.execPath, args,']],
 ])
 const reviewedHostCalls: Issue[] = []
@@ -39,6 +45,7 @@ function scan(file: string, source: string, violations: Issue[]) {
   const imports = new Set<string>()
   const strings = new Map<string, string>()
   let adopted = false
+  let hardware = false
   function literal(node: ts.Node): string {
     if (ts.isStringLiteralLike(node)) return node.text
     if (ts.isIdentifier(node)) return strings.get(node.text) ?? ''
@@ -48,10 +55,17 @@ function scan(file: string, source: string, violations: Issue[]) {
   }
   function visit(node: ts.Node) {
     const deny = (kind: string) => violations.push({ file, line: tree.getLineAndCharacterOfPosition(node.getStart()).line + 1, kind })
-    if (ts.isImportDeclaration(node) && literal(node.moduleSpecifier) === runner) {
-      const names = node.importClause?.namedBindings
-      if (names && ts.isNamedImports(names)) for (const item of names.elements) {
-        if (['runStaged', 'withWorkspace', 'withSandbox'].includes((item.propertyName ?? item.name).text)) imports.add(item.name.text)
+    if (ts.isImportDeclaration(node)) {
+      const source = literal(node.moduleSpecifier)
+      if (source === runner + '/hardware') hardware = true
+      if (source === runner) {
+        const names = node.importClause?.namedBindings
+        if (names && ts.isNamedImports(names)) for (const item of names.elements) {
+          if (node.importClause.phaseModifier !== ts.SyntaxKind.TypeKeyword && !item.isTypeOnly &&
+            ['runStaged', 'withWorkspace', 'withSandbox', 'withWorkflowSandbox'].includes((item.propertyName ?? item.name).text)) {
+            imports.add(item.name.text)
+          }
+        }
       }
     }
     if (ts.isVariableDeclaration(node) && node.initializer && ts.isIdentifier(node.name)) {
@@ -69,18 +83,30 @@ function scan(file: string, source: string, violations: Issue[]) {
       const probe = file === 'launcher-core/src/doctor.ts' && ts.isCallExpression(node.parent)
         && (node.parent.getText() === "available('/usr/bin/bwrap', '--version')"
           || (text === 'bwrap' && node.parent.expression.getText() === 'check' && node === node.parent.arguments[0]))
-      if (!validation && !probe && /(?:^|[\s/])bwrap(?:\s|$)|--unshare-all/.test(text)) deny('bwrap')
+      const hardwareProbe = file === 'sandbox-runner/hardware/index.mjs' && ts.isCallExpression(node.parent)
+        && node.parent.expression.getText() === 'host.run' && node.parent.arguments[0]?.getText() === "'/usr/bin/bwrap'"
+        && ((text === '/usr/bin/bwrap' && node.parent.arguments[0] === node)
+          || (text === '--unshare-all' && node.parent.arguments[1] === node))
+      const description = file === 'sandbox-runner/hardware/index.mjs'
+        && ['Passed the bwrap CPU probe', 'The GIS bwrap worker exposes no GPU devices.'].includes(text)
+      if (!validation && !probe && !hardwareProbe && !description && !ts.isLiteralTypeNode(node.parent)
+        && /(?:^|[\s/])bwrap(?:\s|$)|--unshare-all/.test(text)) deny('bwrap')
     }
     if (ts.isBindingElement(node) && (node.propertyName ?? node.name).getText() === 'subprocess') deny('process')
     if (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) {
       const key = ts.isPropertyAccessExpression(node) ? node.name.text : literal(node.argumentExpression)
       if (['spawn', 'spawnSync', 'subprocess', 'execFile', 'execFileSync', 'execSync', 'fork'].includes(key)) deny('process')
-      const sqlite = file === 'launcher-core/src/ledger.ts' && node.expression.getText() === 'this.#db'
+      const database = node.expression.getText()
+      const sql = ts.isCallExpression(node.parent) && node.parent.expression === node ? node.parent.arguments[0] : undefined
+      const brokerSql = sql && ((database === 'db' && ts.isTemplateExpression(sql) && sql.head.text.trimStart().startsWith('PRAGMA busy_timeout=250;'))
+        || (database === 'this.db' && ['BEGIN IMMEDIATE', 'COMMIT', 'ROLLBACK'].includes(literal(sql))))
+      const sqlite = (file === 'launcher-core/src/ledger.ts' && database === 'this.#db')
+        || (file === 'sandbox-runner/src/resource-broker.ts' && brokerSql)
       if (key === 'exec' && !sqlite && !ts.isRegularExpressionLiteral(node.expression) && !patterns.has(node.expression.getText())) deny('process')
     }
     if (ts.isCallExpression(node) && ts.isIdentifier(node.expression)) {
       if (imports.has(node.expression.text)) adopted = true
-      const site = remaining.size ? [...remaining].find(prefix => node.getText().startsWith(prefix)) : undefined
+      const site = remaining.size ? [...remaining].find(prefix => node.getText().replace(/\s+/g, ' ').startsWith(prefix)) : undefined
       if (site) {
         remaining.delete(site)
         reviewedHostCalls.push({ file, line: tree.getLineAndCharacterOfPosition(node.getStart()).line + 1, kind: site })
@@ -90,7 +116,7 @@ function scan(file: string, source: string, violations: Issue[]) {
   }
   visit(tree)
   for (const site of remaining) violations.push({ file, line: 1, kind: 'missing host site ' + site })
-  return adopted
+  return { adopted, hardware }
 }
 
 for (const example of ["import {spawn as launch} from 'node:child_process'", "ctx['subprocess'].run()", 'ctx.subprocess.spawn()',
@@ -107,6 +133,23 @@ scan('launcher-core/src/doctor.ts', `
   available('/usr/bin/bwrap', '--unshare-all')
 `, unexpected)
 assert.deepEqual(unexpected.map(issue => issue.kind), ['process', 'process', 'bwrap', 'bwrap'])
+const hardwareIssues: Issue[] = []
+for (const [source, adopted] of [
+  [`import { withWorkflowSandbox as run } from '${runner}'; run()`, true],
+  [`import { withWorkflowSandbox } from '${runner}'`, false],
+  [`import type { withWorkflowSandbox } from '${runner}'; withWorkflowSandbox()`, false],
+  ['import { withWorkflowSandbox } from "other"; withWorkflowSandbox()', false],
+] as const) assert.equal(scan('workflow.ts', source, hardwareIssues).adopted, adopted)
+assert.deepEqual(scan('probe.ts', `import { probeHardwareProfile } from '${runner}/hardware'`, hardwareIssues),
+  { adopted: false, hardware: true })
+assert.deepEqual(hardwareIssues, [])
+const newHostIssues: Issue[] = []
+scan('asset-registry/src/sanitize.ts', `
+  import { execFile } from 'node:child_process'
+  execFile(hostPython(), ['-IB', xmlHelper, extension], opts)
+  execFile(hostPython(), ['-IB', otherHelper, extension], opts)
+`, newHostIssues)
+assert.deepEqual(newHostIssues.map(issue => issue.kind), ['process'])
 reviewedHostCalls.length = 0
 function sources(dir: string): string[] {
   return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
@@ -122,7 +165,7 @@ for (const entry of readdirSync(root, { withFileTypes: true }).sort((a, b) => a.
   const files = sources(join(root, name)).sort()
   if (name === 'sandbox-runner') {
     for (const file of files) {
-      if (file === 'sandbox-runner/src/index.ts' || file.startsWith('sandbox-runner/host/')) trusted.push(file)
+      if (file === 'sandbox-runner/src/index.ts') trusted.push(file)
       else {
         audited.push(file)
         if (file.endsWith('.py')) workers.push([file, false])
@@ -136,17 +179,27 @@ for (const entry of readdirSync(root, { withFileTypes: true }).sort((a, b) => a.
     dshGis?: { domain?: string }
   }
   let adopted = false
+  let hardware = false
   audited.push(...files)
-  for (const file of files) if (!file.endsWith('.py')) adopted = scan(file, read(file), issues) || adopted
+  for (const file of files) if (!file.endsWith('.py')) {
+    const observed = scan(file, read(file), issues)
+    adopted ||= observed.adopted
+    hardware ||= observed.hardware
+  }
   for (const file of files) if (file.endsWith('.py')) workers.push([file, adopted])
-  if (adopted || manifest.dependencies?.[runner]) {
+  if (adopted || hardware || manifest.dependencies?.[runner]) {
     const config = name + (existsSync(join(root, name, 'tsconfig.host.json')) ? '/tsconfig.host.json' : '/tsconfig.json')
-    if (!adopted || manifest.dependencies?.[runner] !== 'workspace:*' ||
-        !(JSON.parse(read(config)) as { references?: { path: string }[] }).references?.some(ref => ref.path === '../sandbox-runner')) {
+    const referenced = adopted
+      && (JSON.parse(read(config)) as { references?: { path: string }[] }).references?.some(ref => ref.path === '../sandbox-runner')
+    // The hardware entry ships native ESM and declarations directly and needs no TypeScript project reference.
+    if ((!adopted && !hardware) || manifest.dependencies?.[runner] !== 'workspace:*' || (adopted && !referenced)) {
       issues.push({ file: name + '/package.json', line: 1, kind: 'adoption' })
     }
   }
   packages.push({ name, domain: manifest.dshGis?.domain ?? 'infrastructure', adopted })
+}
+for (const dir of ['asset-registry/host/', 'sandbox-runner/host/']) {
+  assert(workers.some(([file]) => file.startsWith(dir)), `Missing GIS Python sources in ${dir}`)
 }
 const python = JSON.parse(execFileSync('python3', ['-I', '-B', join(import.meta.dirname, 'verify-gis-workers.py')],
   { cwd: root, input: JSON.stringify(workers), encoding: 'utf8' })) as { issues: Issue[]; secondary: object[] }

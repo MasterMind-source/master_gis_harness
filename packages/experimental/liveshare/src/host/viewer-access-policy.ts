@@ -242,6 +242,8 @@ function exposedCapabilities(
     const chosenByOwner = chosen.get(group.plugin)
     if (chosenByOwner === undefined) continue
     for (const action of group[kind]) {
+      // GIS workflows and assets remain private even when a plugin offers access.
+      if (action.startsWith('gisWorkflowDag/') || action.startsWith('gisAssetRegistry/')) continue
       if (chosenByOwner.has(action) && !POLICY_DECIDED_ACTIONS.has(action)) exposed.add(action)
     }
   }

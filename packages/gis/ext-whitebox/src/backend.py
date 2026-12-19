@@ -3,6 +3,7 @@
 from hashlib import sha256
 import json
 from pathlib import Path
+import os
 import shutil
 import subprocess
 import sys
@@ -160,7 +161,7 @@ def execute(job):
 def main():
     gdal.UseExceptions()
     osr.UseExceptions()
-    gdal.SetCacheMax(32 << 20)
+    gdal.SetCacheMax(min(32, int(os.getenv('GDAL_CACHEMAX', '32'))) << 20)
     try:
         result = (inspect_backend() if sys.argv[1:] == ['--probe']
                   else execute(json.loads(Path('/input/request.json').read_bytes())))

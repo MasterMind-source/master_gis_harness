@@ -39,6 +39,10 @@ The result gives advisory profile-level bundle selections and counts live sessio
 
 Call `gateSessionTool(agent, name)` for each Agent that needs confirmation-based access to an existing unconditional global tool. The handle starts revoked. `confirm(signal)` admits future steps, `revoke()` invalidates pending calls, and `restore()` restores inherited access. A second confirmation invalidates the prior registration. Native scope ownership binds the admission to the Agent.
 
+`workflowAdmission(agent, pluginId, name, toolSet, signal)` checks the mapped canonical owner and existing Session admission. A bundle binding also requires a selected, started bundle and an active Loader entry. The returned function rechecks the Session, route revision and registration identity before dispatch. Stop on `undefined` or a failed recheck. The check leaves revoked grants in place. The service recognizes only wrappers it confirmed itself. A standalone caller’s private map cannot grant workflow access.
+
+The Node.js diagnostic channel `dsh.gis.coldstart` reports `activation` for confirmation and `first_call` for the first tool execution after that confirmation.
+
 ## Profile mutation and recovery
 
 Pass a freshly confirmed single-operation intent to `applyProfileSelection`. The receipt records the PluginManager outcome and configuration digests before and after dispatch. Pass the original receipt to `compensateProfileSelection` to request the inverse through PluginManager. It rejects observed drift and requires the original ordered selection to be reproducible. For drift, unknown outcomes or a failed inverse, call `readProfileRecoveryState` and reconcile the profile manifest and patch against the recorded intent before restarting the Profile.

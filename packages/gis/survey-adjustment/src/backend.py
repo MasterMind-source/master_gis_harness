@@ -221,7 +221,11 @@ def read_solution(fixed, unknown, observed, sigma):
 
 
 def worker():
-    for which, limit in ((resource.RLIMIT_AS, LIMITS['maxMemoryBytes']),
+    _, as_hard = resource.getrlimit(resource.RLIMIT_AS)
+    as_limit = LIMITS['maxMemoryBytes']
+    if as_hard != resource.RLIM_INFINITY:
+        as_limit = min(as_limit, as_hard)
+    for which, limit in ((resource.RLIMIT_AS, as_limit),
                          (resource.RLIMIT_CPU, LIMITS['cpuSeconds']),
                          (resource.RLIMIT_FSIZE, LIMITS['maxResultBytes']), (resource.RLIMIT_CORE, 0)):
         resource.setrlimit(which, (limit, limit))

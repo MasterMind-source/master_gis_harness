@@ -460,7 +460,11 @@ def surface_mesh(job):
 def build_surface(job):
     signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
     resource.setrlimit(resource.RLIMIT_FSIZE, (4194304, 4194304))
-    resource.setrlimit(resource.RLIMIT_AS, (1_200_000_000, 1_200_000_000))
+    _, as_hard = resource.getrlimit(resource.RLIMIT_AS)
+    as_limit = 1_200_000_000
+    if as_hard != resource.RLIM_INFINITY:
+        as_limit = min(as_limit, as_hard)
+    resource.setrlimit(resource.RLIMIT_AS, (as_limit, as_limit))
     points, triangles, origin, crs, stride = surface_mesh(job)
     positions = b"".join(struct.pack("<3f", *point) for point in points)
     faces = b"".join(TRIANGLE.pack(*triangle) for triangle in triangles)
@@ -506,7 +510,11 @@ def build(job, backend):
     signal.signal(signal.SIGXFSZ,signal.SIG_IGN)
     resource.setrlimit(resource.RLIMIT_FSIZE,(limits["maxOutputBytes"],limits["maxOutputBytes"]))
     memory = 1_200_000_000
-    resource.setrlimit(resource.RLIMIT_AS,(memory,memory))
+    _, as_hard = resource.getrlimit(resource.RLIMIT_AS)
+    as_limit = memory
+    if as_hard != resource.RLIM_INFINITY:
+        as_limit = min(as_limit, as_hard)
+    resource.setrlimit(resource.RLIMIT_AS, (as_limit, as_limit))
     for name, expected in job["checksums"].items():
         if hash_file(source/name)!=expected:
             raise Refusal("INPUT_CHANGED")

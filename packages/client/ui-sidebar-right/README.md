@@ -21,6 +21,7 @@ The right Sidebar: where the docking kit meets this product. It holds one dockin
 - [`ctx.sidebarRight`](#ctxsidebarright)
 - [The Tab domain](#the-tab-domain)
 - [The guide](#the-guide)
+- [Workflow](#workflow)
 - [Copy](#copy)
 - [Model Experience](#model-experience)
 - [Known Limitations and Deferred Work](#known-limitations-and-deferred-work)
@@ -128,10 +129,15 @@ Default pages depend on the number of registered guide entries, not tab types or
 
 The guide tab is a muted compass over one entry capsule per `guide` entry the registered types contributed, in `order`, centred in the body; the guide has no words of its own. A capsule shows the entry's glyph — or the guide's quieter cube placeholder when the entry registered none — and its title; while at most four entries are listed, an entry that registered a `description` shows it under the title, and a longer list drops every description. Picking a default capsule or a **More tools** row calls `tab.actions.openTab(entry.kind, { replaceTab: true })` and then `tab.actions.close()`, so the guide gives way to the page it opened and closes itself when that page was revealed; the open-page shortcut from a focused guide does the same. A pane holds at most one guide tab. The strip's add control is drawn only while its pane holds none and opens one there with `openTab('guide', { paneId, revealIfOpened: false })`, so a guide in another pane does not capture the click; opening the guide into a pane that already has one focuses it instead; a guide dragged, dropped, or docked into such a pane merges into it — the arriving guide closes and the pane's own is focused; `duplicateTab` on the guide records nothing. A split, an expanded empty root pane, and the pane a sole tab vacates by dropping on its own edge use the same default-page rule, one tab per new pane; the self-edge drop leaves the dragged tab focused. A plain `openTab('guide')` opens or focuses the guide only within the active or named pane. Splitting an empty pane does nothing and returns no new pane. The product allows two horizontal panes, initially equal, with divider ratios limited to 20%–80%. Insufficient width blocks a new split; with two panes already present, a body drop moves the tab between panes instead of creating a third. At the two-pane limit, split controls are disabled with a focusable reason; closing back to one pane enables them.
 
+<a id="workflow"></a>
+## Workflow
+
+GIS Web profiles expose a Session-bound Workflow tab through the authenticated `gisWorkflowDag` Remote. Open a run in the Workflow canvas to pan, zoom, move nodes and connect typed ports. Node positions are local to the open canvas. Validate drafts to see CRS, unit and contract diagnostics and which nodes need recomputing. Saving a graph or parameter change creates a new revision that requires approval of the graph, parameters, asset snapshot and budget digests. The node inspector opens intermediate artifacts through the workspace preview and displays verified facts.
+
 <a id="copy"></a>
 ## Copy
 
-Every string in the column comes from the `sidebarRight` locale namespace, including the kit's accessible names. A tab's title is fixed when the tab is minted; a type's display name follows the current language.
+Sidebar chrome and the kit's accessible names use the `sidebarRight` locale namespace. Workflow uses `sidebarRightWorkflow`. A tab's title is fixed when the tab is minted; a type's display name follows the current language.
 
 Tab context menus capture the Session and clicked pane. Close, close others, and close right use existing close handlers; batch candidates stay inside that pane and a moved or removed anchor invalidates the operation. Existing `sidebar.right.tab.menu.item` contributions remain under the captured Session scope. [ui-context-menu](../ui-context-menu/README.md) owns the shared popup.
 

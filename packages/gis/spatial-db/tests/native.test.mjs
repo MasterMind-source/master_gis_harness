@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { test } from 'node:test'
+import '../../sandbox-runner/tests/isolated-broker.mjs'
 import { mkdtemp, readFile, rm, writeFile, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -65,7 +66,11 @@ test('Linux namespace hides host files and denies network; live GDAL worker canc
   assert.equal((await stat(hostHome)).isDirectory(), true)
   const probe = join(root,'probe.py')
   await writeFile(probe, `import json,os,socket,sys,resource,time
-resource.setrlimit(resource.RLIMIT_AS,(768*1024**2,768*1024**2))
+_, as_hard = resource.getrlimit(resource.RLIMIT_AS)
+as_limit = 768 * 1024**2
+if as_hard != resource.RLIM_INFINITY:
+    as_limit = min(as_limit, as_hard)
+resource.setrlimit(resource.RLIMIT_AS, (as_limit, as_limit))
 resource.setrlimit(resource.RLIMIT_NPROC,(0,0))
 from osgeo import ogr
 assert not os.path.exists(${JSON.stringify(process.cwd())})

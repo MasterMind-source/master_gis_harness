@@ -3,6 +3,7 @@ from hashlib import file_digest, sha256
 import json
 from math import fsum, isfinite
 from pathlib import Path
+import os
 import re
 import resource
 from shutil import copyfileobj
@@ -39,7 +40,10 @@ def load_backend():
     ogr.UseExceptions()
     osr.UseExceptions()
     gdal.PushErrorHandler('CPLQuietErrorHandler')
-    gdal.SetCacheMax(LIMITS['gdalCacheBytes'])
+    cache_bytes = LIMITS['gdalCacheBytes']
+    if 'GDAL_CACHEMAX' in os.environ:
+        cache_bytes = min(cache_bytes, int(os.environ['GDAL_CACHEMAX']) << 20)
+    gdal.SetCacheMax(cache_bytes)
     srs = osr.SpatialReference()
     srs.SetFromUserInput(PROFILE['crs'])
     return gdal, ogr, srs
@@ -132,7 +136,11 @@ def measure_layer(gdal, ogr, srs, database, fire):
 
 def main():
     resource.setrlimit(resource.RLIMIT_CPU, (LIMITS['cpuSeconds'], LIMITS['cpuSeconds'] + 1))
-    resource.setrlimit(resource.RLIMIT_AS, (LIMITS['addressSpaceBytes'], LIMITS['addressSpaceBytes']))
+    _, as_hard = resource.getrlimit(resource.RLIMIT_AS)
+    as_limit = LIMITS['addressSpaceBytes']
+    if as_hard != resource.RLIM_INFINITY:
+        as_limit = min(as_limit, as_hard)
+    resource.setrlimit(resource.RLIMIT_AS, (as_limit, as_limit))
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
     gdal, ogr, srs = load_backend()
     if sys.argv[1:] == ['--probe']:

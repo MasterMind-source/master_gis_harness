@@ -314,7 +314,10 @@ def operate(job):
     # Output is a GeoTIFF file. Its complete receipt is returned by the native tool.
     for key, value in {'GDAL_DRIVER_PATH':'disable','GDAL_PYTHON_DRIVER_PATH':'disable','GDAL_PAM_ENABLED':'NO','GDAL_DISABLE_READDIR_ON_OPEN':'EMPTY_DIR','PROJ_NETWORK':'OFF','GDAL_TIFF_INTERNAL_MASK':'YES'}.items():
         gdal.SetConfigOption(key,value)
-    gdal.SetCacheMax(CACHE_BYTES)
+    cache_bytes = CACHE_BYTES
+    if 'GDAL_CACHEMAX' in os.environ:
+        cache_bytes = min(cache_bytes, int(os.environ['GDAL_CACHEMAX']) << 20)
+    gdal.SetCacheMax(cache_bytes)
     with ExitStack() as stack, tempfile.TemporaryDirectory(prefix='classification-', dir=job['tempRoot']) as private_name:
         private = Path(private_name); job['_private'] = private_name
         image, digest, source_bytes, verify = snapshot(job, private, stack)
@@ -400,7 +403,11 @@ def main():
             cancelled[0]=True
             raise Refusal('CANCELLED','Worker interrupted; inspect output before retrying')
         signal.signal(signal.SIGTERM,interrupted)
-        resource.setrlimit(resource.RLIMIT_AS,(job['limits']['memoryBytes'],job['limits']['memoryBytes']))
+        _, as_hard = resource.getrlimit(resource.RLIMIT_AS)
+        as_limit = job['limits']['memoryBytes']
+        if as_hard != resource.RLIM_INFINITY:
+            as_limit = min(as_limit, as_hard)
+        resource.setrlimit(resource.RLIMIT_AS, (as_limit, as_limit))
         resource.setrlimit(resource.RLIMIT_FSIZE,(job['limits']['maxTempBytes'],job['limits']['maxTempBytes']))
         adjacent('runtime').deny_network()
         result=operate(job)

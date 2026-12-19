@@ -3,6 +3,7 @@ import hashlib
 from importlib import metadata
 import json
 import math
+import os
 import statistics
 import struct
 from pathlib import Path
@@ -221,7 +222,7 @@ def raster_driver():
     gdal.SetConfigOption("GDAL_PAM_ENABLED", "NO")
     gdal.SetConfigOption("PROJ_NETWORK", "OFF")
     gdal.SetConfigOption("GDAL_NUM_THREADS", "1")
-    gdal.SetCacheMax(16 * 1024**2)
+    gdal.SetCacheMax(min(16, int(os.getenv('GDAL_CACHEMAX', '16'))) << 20)
     require(gdal.GetDriverByName("GTiff") is not None, "BACKEND_UNVERIFIED")
     return gdal
 
@@ -385,7 +386,11 @@ def validate(limits):
 def main():
     profile = load("/app/backend-profile.json")
     limits = profile["limits"]
-    for key, val in [(resource.RLIMIT_AS, limits["addressSpaceBytes"]), (resource.RLIMIT_CPU, limits["cpuSeconds"]),
+    _, as_hard = resource.getrlimit(resource.RLIMIT_AS)
+    as_limit = limits["addressSpaceBytes"]
+    if as_hard != resource.RLIM_INFINITY:
+        as_limit = min(as_limit, as_hard)
+    for key, val in [(resource.RLIMIT_AS, as_limit), (resource.RLIMIT_CPU, limits["cpuSeconds"]),
                      (resource.RLIMIT_CORE, 0), (resource.RLIMIT_FSIZE, 0)]:
         resource.setrlimit(key, (val, val))
     sys.path.insert(0, str(RUNTIME))

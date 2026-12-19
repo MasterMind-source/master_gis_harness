@@ -241,8 +241,12 @@ def compute(request):
 def main():
     probe = sys.argv[1:] == ["--probe"]
     try:
+        _, as_hard = resource.getrlimit(resource.RLIMIT_AS)
+        as_limit = LIMITS["addressSpaceBytes"]
+        if as_hard != resource.RLIM_INFINITY:
+            as_limit = min(as_limit, as_hard)
         for kind, value in (
-            (resource.RLIMIT_AS, LIMITS["addressSpaceBytes"]),
+            (resource.RLIMIT_AS, as_limit),
             (resource.RLIMIT_CPU, LIMITS["cpuSeconds"]),
             (resource.RLIMIT_FSIZE, LIMITS["maxTableBytes"]),
             (resource.RLIMIT_CORE, 0),

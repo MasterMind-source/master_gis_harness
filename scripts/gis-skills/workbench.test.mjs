@@ -15,7 +15,7 @@ import { compileProfiles } from '../../packages/gis/bundle-manifest/compile.mjs'
 const prefix = '@deepseek-ai/dsh-'
 const profiles = compileProfiles()
 const cli = resolve(import.meta.dirname, '../../apps/cli')
-const common = ['gis_discover_capabilities', 'skill', 'working_directory']
+const common = ['gis_discover_capabilities', 'gis_hardware_advise', 'skill', 'working_directory']
 const evidence = profiles['gis-core'].preset.plugins.find(row => row.id.endsWith('-evidence'))
 const evidenceQuery = evidence.id.replace(/-evidence$/u, '-query').replaceAll('-', '.')
 const workspace = [...common, 'gis.delivery.export', evidenceQuery, 'gis_metadata_index.query',
