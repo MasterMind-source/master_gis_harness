@@ -26,7 +26,7 @@ kind: package-bundle
 
 在 Cordis Loader 中先挂载工具、原生执行器和本地子进程，再显式配置解释器和工作区根目录。每份文件上限为 128 MiB，每轮候选和匹配对各一百万，输入每侧及输出最多十万行，字段最多 128 个，超时最多 300 秒。调用方只能收紧配额。
 
-部署需要 Linux 描述符、QGIS、osgeo 和 Qt。直接测试时设置 `QT_QPA_PLATFORM=offscreen`，原生引擎自行配置。平台与分发限制见[部署说明](deployment.json)。
+宿主从卷根目录逐级核验路径，在 Windows 上保留盘符并使用带 QGIS、osgeo 和 Qt 的 Linux OCI 工作进程。直接测试时设置 `QT_QPA_PLATFORM=offscreen`，原生引擎自行配置。平台与分发限制见[部署说明](deployment.json)。
 
 提供两份明确的文件与图层引用、模式、有方向的谓词、新输出和[模式参数](CONTRACT.md)。使用会话内相对路径及已关闭的 GeoPackage，拒绝链接、路径穿越和远程地址。明确字段、稳定键、边界、多匹配、空值及左连接策略。不会自动重投影或修复几何。
 

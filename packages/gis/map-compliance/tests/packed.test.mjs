@@ -107,24 +107,26 @@ test('packed compliance checks in Cordis', { timeout: 60000 }, async t => {
     await t.test(name, async () => {
       const { result, output } = await invoke(fixture)
       assert.equal(result.isError, true)
-      assert.match(result.error.message, new RegExp('^' + code + ':'))
+      assert.match(result.error.message, new RegExp('^' + code + '(?: — |:)'))
       if (code === 'OUTPUT_EXISTS') assert.equal(readFileSync(output, 'utf8'), 'existing')
       else assert.equal(existsSync(output), false)
     })
   }
   for (const key of Object.keys(files)) {
-    await refuse('missing ' + key, { args: { [key]: 'missing.' + files[key].split('.')[1] } }, 'NOT_FOUND')
+    await refuse('missing ' + key, { args: { [key]: 'missing.' + files[key].split('.')[1] } }, 'PATH_DENIED')
   }
   for (const path of ['../map.png', '/map.png', 'a//map.png', 'map.jpg', '', 'a'.repeat(256) + '.png']) {
-    await refuse('invalid path ' + path.slice(0, 16), { args: { map: path } }, 'PATH')
+    await refuse('invalid path ' + path.slice(0, 16), { args: { map: path } }, 'PATH_DENIED')
   }
   await refuse('sibling workspace', { outside: true }, 'WORKSPACE')
-  await refuse('symbolic link', { args: { map: 'alias.png' }, setup: cwd => symlinkSync(files.map, join(cwd, 'alias.png')) }, 'SYMLINK')
-  await refuse('sidecar', { setup: cwd => writeFileSync(join(cwd, files.map + '.aux.xml'), '') }, 'SIDECAR')
+  await refuse('symbolic link', { args: { map: 'alias.png' }, setup: cwd => symlinkSync(files.map, join(cwd, 'alias.png')) }, 'PATH_DENIED')
+  await check('only the declared PNG enters the private workspace', {
+    rules: [size], setup: cwd => writeFileSync(join(cwd, files.map + '.aux.xml'), 'untrusted'),
+  }, 'PASS', [['PASS', passSize]])
   await refuse('existing report', { setup: cwd => writeFileSync(join(cwd, report), 'existing') }, 'OUTPUT_EXISTS')
   await refuse('aliased JSON inputs', { args: { metadata: files.rules } }, 'INPUT')
   await refuse('empty map', { map: '' }, 'INPUT_SIZE')
-  await refuse('file above limit', { meta: ' '.repeat(host.config.maxFileBytes + 1) }, 'INPUT_SIZE')
+  await refuse('file above limit', { meta: ' '.repeat(host.config.maxFileBytes + 1) }, 'BUDGET_EXCEEDED')
   await refuse('oversized report', { rules: [{ ...size, id: '圖'.repeat(2650) }] }, 'OUTPUT_LIMIT')
   await refuse('oversized job', { args: { rules: 'x'.repeat(65536) } }, 'INPUT')
 

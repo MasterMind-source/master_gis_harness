@@ -2,7 +2,7 @@
 import { withWorkspace } from '@deepseek-ai/dsh-gis-sandbox-runner'
 import type { Context } from '@deepseek-ai/cordis'
 
-import { isAbsolute, resolve } from 'node:path'
+import { isAbsolute, posix, resolve, sep } from 'node:path'
 import type { Config } from './index.ts'
 import { parseReceipt, providerTool, type CallIdentity, type Receipt, type Request } from './schema.ts'
 
@@ -21,7 +21,7 @@ export class GdalOgrRunner {
 
   constructor(_ctx: Context, config: Config, private readonly backend: string) {
 
-    if (!isAbsolute(config.python) || resolve(config.python) !== config.python
+    if (!posix.isAbsolute(config.python) || posix.resolve(config.python) !== config.python
       || !isAbsolute(config.workspaceRoot) || resolve(config.workspaceRoot) !== config.workspaceRoot
       || !/^\d+\.\d+\.\d+$/.test(config.gdalVersion)) throw failure('CONTRACT', 'Configure canonical Python, workspaceRoot and GDAL version')
     for (const key of Object.keys(ceilings) as (keyof typeof ceilings)[]) {
@@ -43,7 +43,7 @@ export class GdalOgrRunner {
     if (!isAbsolute(root) || resolve(root) !== root) throw failure('WORKSPACE_REQUIRED', 'Session workspace must be an absolute canonical directory')
     const workspace = resolve(root)
     const configured = resolve(this.options.workspaceRoot)
-    if (workspace !== configured && !workspace.startsWith(`${configured}/`)) throw failure('PATH_DENIED', 'Session workspace is outside the configured workspaceRoot')
+    if (workspace !== configured && !workspace.startsWith(configured + sep)) throw failure('PATH_DENIED', 'Session workspace is outside the configured workspaceRoot')
     const signal = AbortSignal.any([caller, this.lifetime.signal, AbortSignal.timeout(this.options.timeoutMs)])
     if (isAborted(signal)) throw failure(caller.aborted ? 'CANCELLED' : 'TIMEOUT', 'GDAL/OGR call was interrupted')
     return await withWorkspace({ worker: this.backend, fields: ['input'],

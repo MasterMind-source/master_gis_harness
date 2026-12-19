@@ -26,7 +26,7 @@ The tool is a precheck. It does not certify legal compliance or statutory map ap
 
 When omitted, the fixed baseline uses value classes ≤ 1.5, (1.5, 2.5], > 2.5 and NoData. A style JSON must be a plain object with schemaVersion 1, 1–3 increasing upperBounds, 2–4 classes, and a noData class; labels and colors are validated before rendering. The GeoPackage must use a projected EPSG coordinate system with metre units and contain valid 2D polygons or multipolygons. Only local, self-contained inputs are supported.
 
-Enable the bundled patch with an absolute system Python, QGIS prefix, measured PyQGIS version, trusted workspace roots and resource limits. The backend needs Linux, GDAL, libseccomp and a workspace filesystem supporting `O_TMPFILE`. A completed receipt provides input and output SHA-256 hashes for preview, project association and delivery.
+Configure `trustedRoots` as host directories. Use absolute Linux worker paths for `python` and `qgisPrefix` even on Windows. Supply the PyQGIS version and resource limits. A completed receipt provides input and output SHA-256 hashes for preview, project association and delivery.
 
 ## Dev Note
 

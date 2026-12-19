@@ -45,7 +45,9 @@ def regular(info):
 
 
 def version(info):
-    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns, info.st_nlink
+    # Windows path and handle queries can report different ctimes for the same pinned file.
+    stamp = info.st_birthtime_ns if WINDOWS else info.st_ctime_ns
+    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, stamp, info.st_nlink
 
 
 def win_handle(stack, path, directory):

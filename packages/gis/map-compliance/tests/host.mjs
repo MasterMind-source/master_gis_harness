@@ -25,7 +25,7 @@ function unpack(root) {
   const [{ insert: [entry] }] = load(readFileSync(join(dir, manifest.dsh.bundle.patch), 'utf8'))
   assert.equal(manifest.name, '@deepseek-ai/dsh-gis-map-compliance')
   assert.deepEqual(entry, { id: 'gis-map-compliance', name: manifest.name, disabled: true })
-  for (const path of ['vendor/cordis', 'vendor/schemastery', 'packages/core/tools',
+  for (const path of ['vendor/cordis', 'vendor/schemastery', 'packages/core/tools', 'packages/gis/sandbox-runner',
     'packages/subprocess/subprocess', 'packages/subprocess/subprocess-local', 'packages/sandbox/sandbox-policy']) {
     const source = join(host, path)
     const { name } = JSON.parse(readFileSync(join(source, 'package.json'), 'utf8'))

@@ -29,7 +29,7 @@ Add `@deepseek-ai/dsh-gis-data-preview` to a Web profile’s bundle list. Its pa
 
 ## Implementation
 
-`gisDataPreview.preview` accepts an authenticated `workspaceFileScope` lookup rather than a client-supplied root. Both deployment and Session roots constrain reads. Every path component must be free of symlinks; the opened descriptor is verified through Linux `/proc/self/fd`. A bounded in-memory read produces a separate mode-0600 snapshot in a private temporary directory. The snapshot is removed after success, refusal, cancellation or renderer failure. GeoPackage transaction sidecars cause refusal.
+`gisDataPreview.preview` accepts an authenticated `workspaceFileScope` lookup rather than a client-supplied root. Both deployment and Session roots constrain reads. The host checks for symlinks from the volume root and compares the full device and file identifiers of the path and open handle. Windows uses the sandbox’s 2 GiB memory limit for preview containers. A bounded in-memory read produces a separate mode-0600 snapshot in a private temporary directory. The snapshot is removed after success, refusal, cancellation or renderer failure. GeoPackage transaction sidecars cause refusal.
 
 Static thumbnail input is limited to 16 MiB, images to 16 million pixels, GeoTIFF to the GTiff driver and 1–32 bands, GeoPackages to 8 layers, 2000 features and 40000 vertices. Multi-layer data requires matching known CRSs. Rendering has a 10-second deadline, a 1-MiB stdout cap, an 8-KiB stderr cap and a 512-KiB output PNG cap; thumbnails fit 960 × 640. One active request per service is allowed. Tab navigation cancels obsolete requests and suppresses stale results.
 

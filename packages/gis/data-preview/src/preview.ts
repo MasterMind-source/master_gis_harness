@@ -3,7 +3,7 @@ import { constants } from 'node:fs'
 import { pinnedPath } from '@deepseek-ai/dsh-gis-sandbox-runner'
 import { lstat, realpath, open, mkdtemp, writeFile, rm, type FileHandle } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { resolve, relative, sep, isAbsolute, join, extname, basename } from 'node:path'
+import { resolve, relative, parse, sep, isAbsolute, join, extname, basename } from 'node:path'
 import { createHash } from 'node:crypto'
 import type { PreviewRunner } from './runner.ts'
 import type { GisPreview, PreviewResult } from './types.ts'
@@ -17,6 +17,15 @@ function within(root: string, full: string): boolean {
   const part = relative(root, full)
   return part !== '' && part !== '..' && !part.startsWith(`..${sep}`) && !isAbsolute(part)
 }
+
+async function rejectLinks(path: string) {
+  let component = parse(path).root
+  for (const name of path.slice(component.length).split(sep).filter(Boolean)) {
+    component = join(component, name)
+    if ((await lstat(component)).isSymbolicLink()) reject('SYMLINK')
+  }
+}
+
 /**
  * Read a pinned regular file within both authorized roots.
  * @param workspace - Root authorized by the deployment.
@@ -35,22 +44,12 @@ export async function withPreviewFile<T>(
   const root = resolve(workspace)
   const session = resolve(sessionRoot)
   for (const original of [root, session]) {
-    let parent: string = sep
-    for (const name of original.split(sep).filter(Boolean)) {
-      parent = join(parent, name)
-      if ((await lstat(parent)).isSymbolicLink()) reject('SYMLINK')
-    }
+    await rejectLinks(original)
     if (await realpath(original) !== original) reject('CHANGED')
   }
   const full = resolve(session, path)
   if (!within(root, full) || !within(session, full)) reject('OUTSIDE_WORKSPACE')
-  // Walk from filesystem root too: a symlink in a parent of the allowed root is not a bypass.
-  let component: string = sep
-  for (const name of full.split(sep).filter(Boolean)) {
-    component = join(component, name)
-    const info = await lstat(component)
-    if (info.isSymbolicLink()) reject('SYMLINK')
-  }
+  await rejectLinks(full)
   const checkSidecars = async () => {
     if (!/\.gpkg$/i.test(full)) return
     for (const suffix of ['-wal', '-shm', '-journal']) {
@@ -60,14 +59,14 @@ export async function withPreviewFile<T>(
     }
   }
   await checkSidecars()
-  const info = await lstat(full)
+  const info = await lstat(full, { bigint: true })
   if (!info.isFile()) reject('NOT_FILE')
-  if ((info.mode & 0o444) === 0) reject('PERMISSION')
+  if ((info.mode & 0o444n) === 0n) reject('PERMISSION')
   if (info.size > maxBytes) reject('TOO_LARGE')
   const fd = await open(full, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
   try {
     const stat = await fd.stat({ bigint: true })
-    if (!stat.isFile() || stat.dev !== BigInt(info.dev) || stat.ino !== BigInt(info.ino)) reject('CHANGED')
+    if (!stat.isFile() || stat.dev !== info.dev || stat.ino !== info.ino) reject('CHANGED')
     const actual = await pinnedPath(fd, full)
     if (actual !== full || !within(root, actual) || !within(session, actual)) reject('CHANGED')
     if (stat.size > maxBytes) reject('TOO_LARGE')

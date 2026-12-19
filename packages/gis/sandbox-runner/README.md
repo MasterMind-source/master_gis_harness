@@ -39,7 +39,7 @@ Read frozen inputs through `job.input`, add generated data with `job.prepare`, t
 
 ## Data integrity
 
-The helper pins directory components, rejects links and special files, checks source identity and timestamps, streams SHA-256 and binds Shapefile sidecars. A GeoPackage always goes through SQLite online backup. `sourceSha256` identifies the original file and `sha256` identifies the consumed snapshot, which includes committed WAL data. Only private copies of at least 16 MiB can share storage by digest within the transaction. The consumer verifies the frozen manifest and hashes before invoking the worker.
+The helper pins directory components, rejects links and special files, checks source identity, modification time and either Windows creation time or POSIX status change time, streams SHA-256 and binds Shapefile sidecars. A GeoPackage always goes through SQLite online backup. `sourceSha256` identifies the original file and `sha256` identifies the consumed snapshot, which includes committed WAL data. Only private copies of at least 16 MiB can share storage by digest within the transaction. The consumer verifies the frozen manifest and hashes before invoking the worker.
 
 For archives and signed file references, `exactBytes` rejects a live journal or WAL and verifies the original bytes again after SQLite validation. An authorized catalog can set `sourceRoot` separately from the publication root.
 

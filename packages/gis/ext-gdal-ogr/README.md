@@ -27,7 +27,7 @@ Bounded GDAL/OGR provider adapter with a fixed algorithm allowlist.
 - `gdal.warp.raster` writes a new GeoTIFF after an explicit EPSG target and resampling choice.
 - `ogr.translate.vector` copies one named local vector layer into a new GeoPackage.
 
-The adapter invokes the host's explicitly configured GDAL Python bindings through a managed subprocess. It does not accept arbitrary argv, SQL, expressions, URLs, VFS paths, driver names, or overwrite an existing destination. Outputs are reopened and hashed before publication. Scientific validation remains `UNVERIFIED`.
+The adapter uses GDAL in the Linux worker. Set `python` to an absolute Linux path and `workspaceRoot` to the canonical host directory, including the drive on Windows. It does not accept arbitrary argv, SQL, expressions, URLs, VFS paths, driver names, or overwrite an existing destination. Outputs are reopened and hashed before publication. Scientific validation remains `UNVERIFIED`.
 
 ## Dev Note
 

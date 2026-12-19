@@ -14,7 +14,7 @@ BUDGETS={'max_input_features':1000,'max_pairs':10000,'max_candidates':100000,'ma
 
 
 def request(root,**overrides):
-    base={'a':{'input':str(root/'a.gpkg'),'layer':'features'},'b':{'input':str(root/'b.gpkg'),'layer':'features'},'mode':'relation_join','predicate':'intersects','join_type':'left','b_fields':['amount'],'b_prefix':'right_','output':str(root/'result.gpkg'),'identityChannel':str(root/'identity.json'),'action':'relate','budgets':dict(BUDGETS),'maxFields':128}
+    base={'a':{'input':str(root/'a.gpkg'),'layer':'features'},'b':{'input':str(root/'b.gpkg'),'layer':'features'},'mode':'relation_join','predicate':'intersects','join_type':'left','b_fields':['amount'],'b_prefix':'right_','output':str(root/'result.gpkg'),'action':'relate','budgets':dict(BUDGETS),'maxFields':128}
     base.update(overrides)
     if base['mode']!='relation_join':
         for k in ('join_type','b_fields','b_prefix'):

@@ -23,7 +23,7 @@ Enable the bundled entry to export a single-band GeoTIFF and a local JSON style 
 
 For a printable offline atlas, pass only `composite` with two single-layer WGS84 GeoPackages or GeoJSON files in `inputs`, a new `.html` in `output` and `columns`, `rows` and two `titles` in `options`. Up to 64 sheets show matching extents, linked zoom, reset and clickable attributes. The file embeds SVG and JavaScript. The card reports sheets, periods and features.
 
-Enable `gis-map-production` in a Linux profile with a local subprocess provider and writable Session under `trustedRoots`. Configure absolute `python` and `qgisPrefix` paths, exact `qgisVersion`, `maxFileBytes`, `maxOutputBytes`, `memoryBytes`, `timeoutMs` and the reserved `maxZones`. The worker requires PyQGIS, GDAL, libseccomp and a filesystem supporting `O_TMPFILE`. For v2 add NumPy, Pillow, fontTools and a font under `/usr/share/fonts` covering every label.
+Enable `gis-map-production` with a writable Session under host `trustedRoots`. Configure absolute Linux worker paths for `python` and `qgisPrefix` even on Windows. Supply the exact `qgisVersion`, `maxFileBytes`, `maxOutputBytes`, `memoryBytes`, `timeoutMs` and the reserved `maxZones`. The worker requires PyQGIS, GDAL and libseccomp. For v2 add NumPy, Pillow, fontTools and a font under `/usr/share/fonts` covering every label.
 
 Pass `raster`, `style`, `title` and an unused `output` path in the workspace. Use a self-contained .tif in a local projected EPSG metre CRS other than 3857. The style file stands alone. No other GIS plugin must be loaded.
 

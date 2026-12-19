@@ -41,7 +41,7 @@ Linux 单卡宿主通过 `superviseGpu` 调用[固定训练监护器](host/gpu.p
 <a id="data-integrity"></a>
 ## 数据完整性
 
-助手逐级固定目录句柄，拒绝链接及特殊文件，校验来源身份与时间戳，流式计算 SHA-256，并绑定 Shapefile 伴生文件。GeoPackage 始终通过 SQLite 在线备份。原件摘要为 `sourceSha256`，含已提交 WAL 数据的消费快照摘要为 `sha256`。仅在同一事务内按摘要复用至少 16 MiB 的私有副本。消费端在运行工作程序前复核清单及哈希。
+助手逐级固定目录句柄，拒绝链接及特殊文件，校验来源身份、修改时间以及 Windows 创建时间或 POSIX 状态变更时间，流式计算 SHA-256，并绑定 Shapefile 伴生文件。GeoPackage 始终通过 SQLite 在线备份。原件摘要为 `sourceSha256`，含已提交 WAL 数据的消费快照摘要为 `sha256`。仅在同一事务内按摘要复用至少 16 MiB 的私有副本。消费端在运行工作程序前复核清单及哈希。
 
 归档或按签名引用文件时，`exactBytes` 会拒绝存在活动日志或 WAL 的数据库，并在 SQLite 校验后再次核对原件字节。已授权的数据目录可以通过 `sourceRoot` 与发布目录分开指定。
 

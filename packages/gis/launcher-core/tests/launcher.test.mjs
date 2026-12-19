@@ -155,21 +155,23 @@ test('Linux native probes Python, GDAL, bwrap, keyring, version and disk indepen
   assert.equal(doctor('oci', '/', 10, probes('linux', { 'osgeo.gdal': null, '/usr/bin/bwrap': null })).ready, true)
 })
 
-test('only containers with matching W2 names and instance /app mounts are removed', () => {
-  const ours = 'gis-task-' + 'a'.repeat(32)
-  const other = 'gis-task-' + 'b'.repeat(32)
-  const names = new Set([ours, other, 'database'])
-  reap('docker', 'D:\\GIS', (...args) => {
-    const name = args.at(-1)
-    if (args[0] === 'ps') return [...names].join('\n')
-    if (args[0] === 'inspect') return JSON.stringify([{ Destination: '/app',
-      Source: '/run/desktop/mnt/host/d/' + (name === ours ? 'GIS' : 'GIS2') + '/.' + name + '/app' }])
-    assert.deepEqual(args, ['rm', '-f', '-v', ours])
-    names.delete(name)
+for (const prefix of ['/run/desktop/mnt/host/d/', '/mnt/d/']) {
+  test('only matching instance /app mounts are removed under ' + prefix, () => {
+    const ours = 'gis-task-' + 'a'.repeat(32)
+    const other = 'gis-task-' + 'b'.repeat(32)
+    const names = new Set([ours, other, 'database'])
+    reap('docker', 'D:\\GIS', (...args) => {
+      const name = args.at(-1)
+      if (args[0] === 'ps') return [...names].join('\r\n')
+      if (args[0] === 'inspect') return JSON.stringify([{ Destination: '/app',
+        Source: prefix + (name === ours ? 'GIS' : 'GIS2') + '/.' + name + '/app' }])
+      assert.deepEqual(args, ['rm', '-f', '-v', ours])
+      names.delete(name)
+    })
+    assert.deepEqual([...names], [other, 'database'])
+    assert.throws(() => reap('podman', '/data', () => { throw new Error('unavailable') }))
   })
-  assert.deepEqual([...names], [other, 'database'])
-  assert.throws(() => reap('podman', '/data', () => { throw new Error('unavailable') }))
-})
+}
 
 test('supervisor filters environment, converts DSH auth, archives safe events and forces an unresponsive host down', async t => {
   const dir = temp(t)

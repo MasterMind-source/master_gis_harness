@@ -5,6 +5,7 @@ import { stat, access } from 'node:fs/promises'
 import { join } from 'node:path'
 import { SnapshotCache } from '../src/snapshots.ts'
 import { readDataset } from '../src/progressive.ts'
+import { previewRunner } from '../src/runner.ts'
 import { readPreview } from '../src/preview.ts'
 import { recordedSource } from '../src/preview-source.ts'
 import { decodeRender } from '../src/decode.ts'
@@ -12,11 +13,13 @@ const [root, python] = process.argv.slice(2)
 assert(root && python)
 const exec = promisify(execFile)
 let snapshot = ''
-const runner = { async run(args: string[], { signal, timeoutMs }: { signal: AbortSignal; timeoutMs: number }) {
-  snapshot = args[3]!
-  assert.equal((await stat(snapshot)).mode & 0o777, args.length === 6 ? 0o400 : 0o600)
-  assert.notEqual((await stat(snapshot)).ino, (await stat(join(root, 'tiny.png'))).ino)
-  return (await exec(python, args, { env: { ...process.env, OPENBLAS_NUM_THREADS: '1', OMP_NUM_THREADS: '1' }, signal, timeout: timeoutMs, maxBuffer: 1048576 })).stdout
+const renderer = previewRunner()
+const runner: typeof renderer = { async run(args, options) {
+  snapshot = args[1]!
+  const info = await stat(snapshot, { bigint: true })
+  assert.equal(info.mode & 0o777n, args[0] === 'dataset' ? 0o400n : 0o600n)
+  assert.notEqual(info.ino, (await stat(join(root, 'tiny.png'), { bigint: true })).ino)
+  return renderer.run(args, options)
 } }
 const read = (path: string, signal = new AbortController().signal) => readPreview(runner, root, root, path, signal)
 for (const [name, format] of [['tiny.png','PNG'],['tiny.jpg','JPEG'],['tiny.tif','GeoTIFF'],['tiny.gpkg','GPKG']]) {
@@ -69,7 +72,7 @@ for (const [name, range, mask, noData, pixels] of [
 assert.throws(() => decodeRender(JSON.stringify({ format: 'GeoTIFF', image: 'data:image/png;base64,', layers: [] })))
 const cancelled = new AbortController(); cancelled.abort()
 assert.deepEqual(await read('tiny.png', cancelled.signal), { ok: false, code: 'CANCELLED' })
-const broken = await readPreview({ async run(args) { snapshot = args[3]!; throw new Error('broken') } }, root, root, 'tiny.png', new AbortController().signal)
+const broken = await readPreview({ async run(args) { snapshot = args[1]!; throw new Error('broken') } }, root, root, 'tiny.png', new AbortController().signal)
 assert(!broken.ok)
 await assert.rejects(access(snapshot))
 const hash = 'a'.repeat(64)

@@ -6,6 +6,10 @@ The Conda specifications and Pixi feature profiles declare local CPU environment
 
 The OCI layers use a local Fedora 43 image and a build context containing an approved RPM dependency closure, a compatible Node executable and the pinned DSH runtime. Supply the local image with `--build-arg CORE_BASE=...` if it carries a different local tag. The core layer expects Python, GDAL Python bindings, PROJ data, Bubblewrap, GNU runtime tools, QGIS and GRASS. RS and 3D CPU layers add their local Python numerical dependencies. Mount an installed Profile home under `/dsh-home` and the authorized workspace at `/workspace`. Use `--network=none` for offline builds and smoke tests.
 
+Windows deployments need Python 3.13+ with SQLite and the target architecture’s native Koffi and `node-addon-require-builtin` binaries. Keep the native dependencies in offline packages.
+
+For a dedicated WSL Docker engine, build the optional [Windows adapter](docker/wsl/main.go) as `docker.exe` with Go 1.21+ and put it first on the launcher's private PATH. Place `docker.json` beside it, for example `{"Distribution":"GIS-Local","Drive":"D:","OutputMount":"/mnt/gis-data"}`. Keep the workspace and temporary files on that drive. The distribution's default user must have Docker access. Mount the same drive at `/mnt/d` for read-only inputs and at the configured DrvFS mount with metadata and write access for UID/GID 1000 for outputs. The adapter preserves read-only verification mounts. Docker Desktop and Podman use their own Windows CLIs.
+
 Read execution coverage from the M4 report for the tested runtime. It records exact installed software and Profile results. OCI image contents require independent verification when the offline RPM closure and image are available.
 
 The R01 SBOM generator records package metadata and checksums under `software`, separate algorithm and engine licenses under `engines`, and terms for samples under `publicSampleDatasets`. A null software license requires inspection of that package's license files. Check the exact dataset item before redistribution. The sample entries are references.

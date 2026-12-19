@@ -24,7 +24,7 @@ kind: package-bundle
 
 离线图册只传 `composite`。在 `inputs` 中按时间顺序提供两个单图层 WGS84 GeoPackage 或 GeoJSON 文件，在 `output` 中指定新 `.html`，在 `options` 中设置 `columns`、`rows` 和两个 `titles`。最多 64 幅，每幅并排显示相同范围，支持联动缩放、复位和点击查看属性。文件内嵌 SVG 和 JavaScript，卡片显示幅数、期数和要素数。
 
-在 Linux 配置中启用 `gis-map-production`，提供本地子进程服务和 `trustedRoots` 下可写的会话工作区。配置 `python` 和 `qgisPrefix` 绝对路径、精确的 `qgisVersion`、`maxFileBytes`、`maxOutputBytes`、`memoryBytes`、`timeoutMs` 和保留字段 `maxZones`。后端需要 PyQGIS、GDAL、libseccomp 和支持 `O_TMPFILE` 的文件系统。v2 还需要 NumPy、Pillow、fontTools 及 `/usr/share/fonts` 下覆盖全部文字的字体。
+启用 `gis-map-production` 时提供宿主 `trustedRoots` 下可写的会话工作区。即使宿主是 Windows，`python` 和 `qgisPrefix` 也须使用 Linux 工作环境的绝对路径。配置精确的 `qgisVersion`、`maxFileBytes`、`maxOutputBytes`、`memoryBytes`、`timeoutMs` 和保留字段 `maxZones`。后端需要 PyQGIS、GDAL 和 libseccomp。v2 还需要 NumPy、Pillow、fontTools 及 `/usr/share/fonts` 下覆盖全部文字的字体。
 
 提供 `raster`、`style`、`title` 和工作区内尚未使用的 `output` 路径。输入应为自包含的 .tif，采用以米为单位的本地 EPSG 投影坐标系，排除 3857。样式文件独立可用，无需加载其他 GIS 插件。
 

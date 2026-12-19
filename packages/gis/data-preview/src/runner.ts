@@ -22,7 +22,8 @@ export function previewRunner(): PreviewRunner {
       const limit = 512 * 2 ** 20
       try {
         return await withSandbox({ root: dirname(path), worker, inputs: [{ path: basename(path), name, maxBytes: limit }],
-          inputBytes: limit, outputBytes: 1048576, stdoutBytes: maxBytes, memoryBytes: 2 ** 30 },
+          inputBytes: limit, outputBytes: 1048576, stdoutBytes: maxBytes,
+          ...(process.platform === 'win32' ? {} : { memoryBytes: 2 ** 30 }) },
         combined, async job => (await job.run({ args: ['/input/' + name, ...params] })).stdout)
       } catch (cause) {
         const code = signal.aborted ? 'CANCELLED' : combined.aborted ? 'TIMEOUT' : 'RENDER_FAILED'

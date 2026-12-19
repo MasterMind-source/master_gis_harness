@@ -3,7 +3,7 @@ import { withSandbox, SandboxError } from '@deepseek-ai/dsh-gis-sandbox-runner'
 
 import { lstat, realpath } from 'node:fs/promises'
 
-import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { dirname, isAbsolute, join, parse, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { validateJsonSchemaValue, valueSchemaSpecToJsonSchema, type InferValue } from '@deepseek-ai/dsh-tools'
@@ -124,8 +124,8 @@ export class SpatialJoinEngine {
   }
   private async directory(path: string): Promise<string> {
     if (!isAbsolute(path) || resolve(path) !== path || await realpath(path) !== path) fail('PATH', 'Root must be a canonical absolute directory without symlinks')
-    let cursor: string = sep
-    for (const part of path.split(sep).filter(Boolean)) {
+    let cursor = parse(path).root
+    for (const part of path.slice(cursor.length).split(sep).filter(Boolean)) {
       cursor = join(cursor, part)
       const info = await lstat(cursor)
       if (!info.isDirectory() || info.isSymbolicLink()) fail('PATH', 'Directory symlinks are forbidden')

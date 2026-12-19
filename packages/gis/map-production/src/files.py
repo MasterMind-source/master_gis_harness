@@ -122,7 +122,7 @@ class Snapshot:
 
 
 def publish(directory, leaf, content, expected_sha, checked_parent):
-    # An unnamed inode leaves no staging file after a timeout or SIGKILL.
+    # The sandbox owns this private staging directory until host publication.
     fd = os.open(leaf, os.O_CREAT | os.O_EXCL | os.O_RDWR | os.O_NOFOLLOW, 0o600, dir_fd=directory)
     with os.fdopen(fd, 'w+b') as stream:
         stream.write(content)
@@ -133,6 +133,12 @@ def publish(directory, leaf, content, expected_sha, checked_parent):
                 'OUTPUT_CHANGED', 'Output failed verification before publication')
 
         published = os.fstat(fd)
+        try:
+            checked_parent()
+        except Refusal:
+            if os.path.samestat(published, os.stat(leaf, dir_fd=directory, follow_symlinks=False)):
+                os.unlink(leaf, dir_fd=directory)
+            raise
         with os.fdopen(os.open(leaf, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK,
                               dir_fd=directory), 'rb') as reader:
             require(identity(os.fstat(reader.fileno())) == identity(published)

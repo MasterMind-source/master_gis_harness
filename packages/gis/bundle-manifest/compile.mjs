@@ -73,9 +73,10 @@ export function compileProfiles() {
  * Create a gis-core overlay using reviewed rows and any operator-provided asset grants.
  * @param selection - Compiled pack composition.
  * @param configs - Trusted deployment configurations keyed by selected plugin ID.
+ * @param platform - Host that will launch the selected tools.
  * @returns Profile patch rows for the native launcher.
  */
-export function launcherPatch(selection, configs = {}) {
+export function launcherPatch(selection, configs = {}, platform = process.platform) {
   const base = compileProfiles()['gis-core']
   const preset = structuredClone(base.preset)
   const selected = new Set([...selection.plugins, ...selection.deferred])
@@ -104,6 +105,11 @@ export function launcherPatch(selection, configs = {}) {
       // Keep deployment data literal even when an object contains an expression field.
       row.config = { expression: 'JSON.parse(' + JSON.stringify(JSON.stringify(configs[id])) + ')' }
       delete row.disabled
+    } else if (platform === 'win32' && row.config) {
+      for (const key of ['memoryBytes', 'maxMemoryBytes']) {
+        if (Object.hasOwn(row.config, key)) row.config[key] = 2 ** 31
+      }
+      if (row.config.timeoutMs === 30_000) row.config.timeoutMs = 60_000
     }
     preset.plugins.push(row)
   }

@@ -6,6 +6,10 @@ Conda 规格和 Pixi 功能配置声明本地 CPU 环境。请在目标平台上
 
 OCI 构建使用本地 Fedora 43 镜像、经批准的完整 RPM 依赖、兼容的 Node 可执行文件和固定版本的 DSH。用 `--build-arg CORE_BASE=...` 指定其他本地标签。核心层需要 Python、GDAL Python 绑定、PROJ 数据、Bubblewrap、GNU 运行工具、QGIS 和 GRASS。遥感与三维 CPU 层另需 Python 数值计算库。将已安装的配置主目录挂载至 `/dsh-home`，授权工作区挂载至 `/workspace`。离线构建和冒烟测试使用 `--network=none`。
 
+Windows 部署需要带 SQLite 的 Python 3.13+，离线包须包含目标架构的 Koffi 和 `node-addon-require-builtin` 原生二进制文件。
+
+如使用专用 WSL Docker 引擎，用 Go 1.21+ 将可选的 [Windows 适配器](docker/wsl/main.go)构建为 `docker.exe`，放在启动器专用 PATH 的首位。同目录放置 `docker.json`，例如 `{"Distribution":"GIS-Local","Drive":"D:","OutputMount":"/mnt/gis-data"}`。工作区和临时文件须在该盘，发行版默认用户须有 Docker 访问权限。将同一盘挂载到 `/mnt/d` 供只读输入使用，并在配置的 DrvFS 输出挂载点启用元数据和 UID/GID 1000 写权限。适配器保留回读验证时的只读标记。Docker Desktop 和 Podman 使用各自的 Windows CLI。
+
 M4 报告记录已测试的运行环境、软件版本和各配置的结果。取得离线 RPM 包和镜像后须独立核验 OCI 内容。
 
 R01 软件物料清单在 `software` 记录包信息和校验和，在 `engines` 区分算法与引擎许可，在 `publicSampleDatasets` 记录样例条款。许可为空时检查包内许可证。样例条目仅供参考，分发前请核对具体数据项。

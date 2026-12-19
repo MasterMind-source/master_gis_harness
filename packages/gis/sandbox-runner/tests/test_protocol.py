@@ -65,6 +65,12 @@ class Protocol(unittest.TestCase):
         with self.assertRaises(Refusal):
             regular(Path('/dev/null').stat())
 
+    def test_raster_histogram_sidecar_is_not_a_standalone_input(self):
+        (self.root / 'flood.tif').write_bytes(b'raster')
+        (self.root / 'flood.tif.aux.xml').write_text('<PAMDataset/>')
+        with self.assertRaisesRegex(Refusal, 'UNSUPPORTED_SIDECAR'):
+            self.freeze('flood.tif')
+
     def test_windows_reparse_bit(self):
         class Reparse:
             st_mode = stat.S_IFREG

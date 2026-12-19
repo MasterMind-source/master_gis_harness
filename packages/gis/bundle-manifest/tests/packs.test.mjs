@@ -69,3 +69,20 @@ test('selections are order independent and remote sensing defers only the 15 the
   assert.ok(patch.find(row => row.id === 'preset-gis-core').config.plugins
     .filter(row => mixed.deferred.includes(row.id)).every(row => row.disabled === true))
 })
+
+test('Windows launcher budgets apply only to built-in settings and leave Linux profiles intact', () => {
+  const selection = compose(packs, ['gis-pack-cartography', 'gis-pack-vector-data'])
+  const rowsFor = (platform, configs) => launcherPatch(selection, configs, platform)
+    .find(row => row.id === 'preset-gis-core').config.plugins
+  const windows = rowsFor('win32')
+  for (const [id, key] of [['gis-map-production', 'memoryBytes'], ['gis-vector-geometry', 'maxMemoryBytes']]) {
+    const config = windows.find(row => row.id === id).config
+    assert.equal(config[key], 2 ** 31)
+    assert.equal(config.timeoutMs, 60_000)
+    const linux = rowsFor('linux').find(row => row.id === id).config
+    assert.deepEqual(linux, source.rows[id].config)
+    const overrides = { [id]: { ...linux, timeoutMs: 20_000 } }
+    assert.deepEqual(rowsFor('win32', overrides).find(row => row.id === id).config,
+      rowsFor('linux', overrides).find(row => row.id === id).config)
+  }
+})

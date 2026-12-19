@@ -2,7 +2,7 @@
 import { SandboxError, withWorkspace } from '@deepseek-ai/dsh-gis-sandbox-runner'
 import type { Context } from '@deepseek-ai/cordis'
 
-import { isAbsolute, resolve, sep } from 'node:path'
+import { isAbsolute, parse, posix, resolve } from 'node:path'
 import type { Config } from './index.ts'
 import { failure, parseReceipt, complianceTool } from './schema.ts'
 import type { CallIdentity, Receipt, Request } from './schema.ts'
@@ -24,11 +24,11 @@ export class ComplianceRunner {
   /** Deployment bounds and packaged worker path. */
   constructor(_ctx: Context, config: Config, private readonly backend: string) {
 
-    if (!isAbsolute(config.python) || resolve(config.python) !== config.python || config.python.includes('\0')
-      || !isAbsolute(config.qgisPrefix) || resolve(config.qgisPrefix) !== config.qgisPrefix || config.qgisPrefix.includes('\0')
+    if (!posix.isAbsolute(config.python) || posix.resolve(config.python) !== config.python || config.python.includes('\0')
+      || !posix.isAbsolute(config.qgisPrefix) || posix.resolve(config.qgisPrefix) !== config.qgisPrefix || config.qgisPrefix.includes('\0')
       || !/^[A-Za-z0-9_.-]{1,80}$/.test(config.qgisVersion)
       || !config.trustedRoots.length
-      || config.trustedRoots.some(root => !isAbsolute(root) || root === sep || resolve(root) !== root || root.includes('\0'))) {
+      || config.trustedRoots.some(root => !isAbsolute(root) || root === parse(root).root || resolve(root) !== root || root.includes('\0'))) {
       throw failure('CONTRACT', 'Configure an absolute interpreter and canonical trusted roots')
     }
     for (const key of Object.keys(ceilings) as (keyof typeof ceilings)[]) {

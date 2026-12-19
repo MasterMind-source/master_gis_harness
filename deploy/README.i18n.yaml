@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write deploy/README.md
 /gis-runtime-deployment:
-  en: a2dcb092afaf4da5
-  zh: 136a1095da150790
+  en: 47b9022c81f0297b
+  zh: 4b515792e7b32490
 /gis-runtime-deployment/gpu-release-gate:
   en: 0dc796c9b66a39d3
   zh: d38755edee2b0b4e
