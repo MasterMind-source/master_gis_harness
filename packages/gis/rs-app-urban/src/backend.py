@@ -1,5 +1,7 @@
 """Decode a bounded window of the approved GHS-BUILT-S UInt32 tile."""
 
+from runpy import run_path
+
 from hashlib import sha256
 import json
 import os
@@ -9,8 +11,6 @@ from struct import iter_unpack
 import sys
 
 
-PROFILE = json.loads(Path('/app/backend-profile.json').read_text())
-LIMITS = PROFILE['limits']
 
 
 class Rejected(Exception):
@@ -113,6 +113,14 @@ def main():
 
 
 if __name__ == '__main__':
+    profile_worker = run_path(str(Path(__file__).with_name("profile_worker.py")))
+    try:
+        PROFILE = profile_worker["select_profile"]()
+    except profile_worker["ProfileRefusal"] as error:
+        print(json.dumps(dict(status="error", code=str(error))))
+        sys.exit(0)
+    LIMITS = PROFILE['limits']
+
     try:
         reply = main()
     except Rejected as error:

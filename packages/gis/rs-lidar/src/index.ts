@@ -13,6 +13,7 @@ import { tmpdir } from 'node:os'
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { z } from 'zod'
+import { canonicalRegistry, ProfileError, profileFields, profileSelection, selectProfile } from './profiles.ts'
 import profile from './backend-profile.json' with { type: 'json' }
 
 export const name = 'gis-rs-lidar'
@@ -31,6 +32,8 @@ const sameInput = (a: BigIntStats, b: BigIntStats) => sameIdentity(a, b)
   && a.nlink === b.nlink && a.size === b.size && a.mtimeNs === b.mtimeNs && a.ctimeNs === b.ctimeNs
 
 const errors = {
+  INVALID_PROFILE: 'Select a dataset profile with valid adapter fields.',
+  ASSET_SNAPSHOT_DRIFT: 'Use a verified dataset profile and its exact digest.',
   BACKEND_UNAVAILABLE: 'Provide the pinned Linux GDAL, HDF5, PROJ, NumPy and CPython runtime.',
   BACKEND_FAILED: 'The isolated GEDI waveform worker failed.',
   PATH_DENIED: 'Use an approved GEDI declaration and a writable Session runs directory.',
@@ -72,6 +75,7 @@ const label = z.string().min(1).max(400).refine(value => value === value.trim() 
 const beams = ['BEAM0000', 'BEAM0001', 'BEAM0010', 'BEAM0011', 'BEAM0101', 'BEAM0110', 'BEAM1000', 'BEAM1011'] as const
 const shotNumber = z.string().regex(/^[1-9][0-9]{0,19}$/u).refine(value => value.length < 20 || value <= '18446744073709551615')
 const requestSpec = z.strictObject({
+  ...profileSelection,
   input: z.string().regex(safeDeclaration), beam: z.enum(beams), shotNumber, output: z.string().regex(safeRun),
 })
 type Request = z.infer<typeof requestSpec>
@@ -81,13 +85,15 @@ const approvedSpec = z.strictObject({
   waveform: hdf5,
 })
 const configSpec = z.strictObject({
+  assetRegistryRoot: z.string().refine(canonicalRegistry).optional(),
   workspaceRoot: z.string().refine(canonical), inputs: z.array(approvedSpec).min(1).max(32),
 }).refine(config => new Set(config.inputs.map(entry => entry.declaration.path)).size === config.inputs.length)
 
 /** Each approval binds a declaration and its exact HDF5 file in one Session workspace. */
 export type Config = z.infer<typeof configSpec>
 const fileConfig = schema.object({ path: schema.string().required(), sha256: schema.string().required() }).required()
-export const Config: schema<Config> = schema.object({
+export const Config = schema.object({
+  assetRegistryRoot: schema.string(),
   workspaceRoot: schema.string().required(),
   inputs: schema.array(schema.object({ declaration: fileConfig, waveform: fileConfig })).required(),
 })
@@ -97,7 +103,8 @@ const declarationSpec = z.strictObject({
   source: label, license: label, subset: z.boolean(), waveform: hdf5,
 }).refine(value => basename(value.waveform.path) === value.granule + (value.subset ? '_sub.h5' : '.h5'))
 
-const workerErrors = ['BACKEND_UNAVAILABLE', 'BACKEND_FAILED', 'INVALID_HDF5', 'PRODUCT_MISMATCH',
+const workerErrors = ['INVALID_PROFILE', 'ASSET_SNAPSHOT_DRIFT',
+  'BACKEND_UNAVAILABLE', 'BACKEND_FAILED', 'INVALID_HDF5', 'PRODUCT_MISMATCH',
   'DATASET_INVALID', 'BEAM_MISSING', 'BUDGET_EXCEEDED', 'SHOT_MISSING', 'SHOT_AMBIGUOUS',
   'SHOT_ALIGNMENT', 'WAVEFORM_RANGE', 'QUALITY_EXCLUDED', 'INVALID_TIME', 'INVALID_ENDPOINT',
   'INVALID_WAVEFORM', 'OUTPUT_QC_FAILED'] as const
@@ -113,7 +120,7 @@ const resultSpec = z.strictObject({
   deltaTimeSeconds: z.number().min(0).max(1000000000), masterTimeEpochGpsSeconds: z.literal(1198800018),
   bin0: endpoint, lastBin: endpoint, minimumAdc: adc, maximumAdc: adc, meanAdc: adc,
   peakBinZeroBased: z.number().int().min(0).max(limits.maxSamples - 1),
-  staleReturnFlag: z.literal(0), degradeFlag: z.literal(0),
+  staleReturnFlag: z.number().int().min(0).max(255), degradeFlag: z.number().int().min(0).max(127),
 })
 const workerReply = z.discriminatedUnion('status', [
   z.strictObject({ status: z.literal('ready'), build: z.literal('GDAL 3.11.5 / HDF5 1.14.6 / NumPy 2.3.5') }),
@@ -250,6 +257,12 @@ class Runner {
     const signal = AbortSignal.any([exec.signal, this.lifetime.signal, timeout])
     const stage = await this.stage()
     try {
+      const selection = await selectProfile(request, this.config.assetRegistryRoot, signal)
+      const settings = selection.settings
+      if (settings.minTerrainHeightM > settings.maxTerrainHeightM || settings.minSamples > limits.maxSamples) {
+        return fail('INVALID_PROFILE')
+      }
+      await selection.stage(join(stage, 'input'))
       const started = new Date().toISOString()
       const inputDir = join(stage, 'input')
       const declarationPath = join(inputDir, 'source.json')
@@ -267,6 +280,11 @@ class Runner {
       const result = await this.worker(stage, signal)
       if (result.status !== 'ok') return fail('OUTPUT_QC_FAILED')
       const { status: _status, ...data } = result
+      const verticalSpanM = data.bin0[2] - data.lastBin[2]
+      if (data.sampleCount < settings.minSamples || data.staleReturnFlag !== settings.goodStaleReturnFlag
+        || data.degradeFlag !== settings.goodDegradeFlag || verticalSpanM < settings.minCanopySpanM
+        || data.lastBin[2] < settings.minTerrainHeightM || data.bin0[2] > settings.maxTerrainHeightM
+        || Math.max(Math.abs(data.minimumAdc), Math.abs(data.maximumAdc)) > settings.maxAbsAdc) return fail('OUTPUT_QC_FAILED')
       if (data.storageStartOneBased - 1 + data.sampleCount > data.storageSampleCount || data.shotRowZeroBased >= data.beamShotCount
         || data.bin0[2] <= data.lastBin[2] || data.peakBinZeroBased >= data.sampleCount
         || data.meanAdc < data.minimumAdc || data.meanAdc > data.maximumAdc) return fail('OUTPUT_QC_FAILED')
@@ -278,6 +296,7 @@ class Runner {
         schema_id: 'gis-harness/gedi-rx-result@1.0', status: 'SUCCEEDED', recipe_id: recipe,
         call_id: String(exec.callId), session_id: String(session.id), product: declaration.product,
         granule: declaration.granule, subset: declaration.subset, beam, shotNumber, ...data,
+        ...(selection.evidence && { verticalSpanM, lowerEndpointHeightM: data.lastBin[2] }),
         sampleEncoding: 'FLOAT32_ADC_COUNTS', binIndexOrigin: 0,
         storageIndexOrigin: 1, timeEncoding: 'SECONDS_SINCE_MASTER_GPS_EPOCH',
         horizontalCrs: 'OGC:CRS84', verticalDatum: 'WGS84_ELLIPSOID',
@@ -289,7 +308,8 @@ class Runner {
       const products = { 'waveform.csv': table, 'summary.json': jsonBytes(summary) }
       const receipt = jsonBytes({
         ...summary, schema_id: 'gis-harness/gedi-rx-receipt@1.0', plugin: name, plugin_version: '0.1.0', tool,
-        parameters: request, declaration,
+        parameters: request, declaration, ...selection.evidence,
+        ...(selection.evidence && { waveformProfile: settings }),
         inputs: sources.map(({ ref, sha256, bytes, role }) => ({ ref, sha256, bytes, role })),
         backend: { ...backend, variant: profile.variant, proj_database_sha256: profile.projDatabaseSha256 },
         execution: { state: 'completed', exitCode: 0, started_at: started, verified_at: new Date().toISOString(),
@@ -313,7 +333,7 @@ class Runner {
         this.uncertain = true
         throw error
       }
-      if (error instanceof LidarError) throw error
+      if (error instanceof LidarError || error instanceof ProfileError) throw error
       if (signal.aborted) return fail(timeout.aborted && !exec.signal.aborted && !this.lifetime.signal.aborted ? 'TIMEOUT' : 'CANCELLED')
       return fail('OUTPUT_QC_FAILED')
     } finally {
@@ -380,6 +400,7 @@ export async function apply(ctx: Context, config: Config) {
     name: tool,
     description: 'Extract one approved GEDI L1B receive waveform by beam and exact shot number. Returns source bin endpoints, ADC counts and a receipt reference.',
     parameters: {
+      ...profileFields,
       input: { type: 'string', required: true, description: 'Approved GEDI L1B declaration JSON under assets' },
       beam: { type: 'string', enum: [...beams], required: true, description: 'GEDI beam group' },
       shotNumber: { type: 'string', required: true, description: 'Exact decimal GEDI shot number as a string' },

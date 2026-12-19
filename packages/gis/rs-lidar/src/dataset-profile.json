@@ -1,0 +1,16 @@
+{
+  "variant": "gis-rs-lidar",
+  "python": "3",
+  "limits": {
+    "profileVersion": 1
+  },
+  "settings": {
+    "goodStaleReturnFlag": 0,
+    "goodDegradeFlag": 0,
+    "minSamples": 2,
+    "maxAbsAdc": 100000000,
+    "minTerrainHeightM": -1000,
+    "maxTerrainHeightM": 15000,
+    "minCanopySpanM": 0
+  }
+}

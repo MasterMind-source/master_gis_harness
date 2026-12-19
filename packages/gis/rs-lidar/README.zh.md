@@ -31,6 +31,10 @@ The run contains `waveform.csv`, `summary.json`, and `receipt.json`. The CSV con
 
 The pinned Linux x86-64 worker uses Bubblewrap namespaces, CPython 3.14, GDAL 3.11.5 with the HDF5 multidimensional driver, HDF5 1.14.6, PROJ 9.6.2, and NumPy 2.3.5. It receives a read-only copy of the approved HDF5 file and has no network. The initial limits are 64 MiB per HDF5 file, 1,000,000 shots per beam, 16,000,000 stored receive bins, and 4,096 bins per output.
 
+将 `assetRegistryRoot` 设为资产注册表目录即可启用已安装的配置。使用[内置配置](src/dataset-profile.json)作为 `dataset-profile` 包的 JSON 模板。选择已安装配置时，提供 `profileId`（包根目录下去掉扩展名的 JSON 文件名）、`profilePack` 和完整的 `assetSnapshotDigest`。省略这些字段时使用摘要固定的默认配置。显式选择时，回执记录快照摘要和配置文件的 SHA-256。
+
+配置提供回波和退化类别代码、波形样本数与幅值限制、端点高度范围和最小垂直跨度。显式选择配置时，报告记录已批准 GEDI 波形的垂直跨度和较低端点高度。
+
 <a id="dev-note"></a>
 ## 开发备注
 

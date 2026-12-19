@@ -19,11 +19,30 @@ const shippingLayers = ['base', 'web-app', 'gis-data-preview'].map(id => prefix 
 const extensionPackages = Object.fromEntries(directory.entries.filter(({ id }) => Object.hasOwn(extensionModules, id))
   .map(({ id, packageName }) => [id, packageName]))
 const extensionHosts = Object.keys(source.hosts).filter(id => Object.hasOwn(extensionPackages, id))
+const packHosts = ['gis-qgis-studio', 'gis-qgis-layout-bridge']
 const activationConfig = selection => ({
   schemaVersion: 1, revision: selection.revision,
   entries: [...selection.plugins, ...selection.deferred]
-    .map(id => ({ id, binding: null, requires: [], optional: [], readiness: 'unknown' })),
+    .map(id => ({ id, binding: null, requires: id === 'gis-qgis-layout-bridge' ? ['gis-qgis-studio'] : [],
+      optional: [], readiness: 'unknown' })),
 })
+
+function cartographyRows() {
+  const { maxZones: _maxZones, ...job } = source.rows['gis-map-production'].config
+  const { trustedRoots, maxFileBytes: _maxFileBytes, ...runtime } = job
+  const workspaceRoot = trustedRoots[0]
+  const registryRoot = source.hosts['gis-asset-registry'].config.root
+  return {
+    'gis-map-assets': { workspaceRoot, registryRoot },
+    'gis-map-statistics': { workspaceRoot },
+    'gis-map-styling': { trustedRoots, cartography: { ...runtime, registryRoot } },
+    'gis-map-layout': { ...job, maxZones: source.rows['gis-map-production'].config.maxZones, cartography: true },
+    'gis-map-labeling': job,
+    'gis-map-atlas': job,
+    'gis-map-production': { ...source.rows['gis-map-production'].config, cartography: true, registryRoot },
+    'gis-map-compliance': { ...source.rows['gis-map-compliance'].config, registryRoot },
+  }
+}
 
 /** @returns Map of profile IDs to generated declarations, preset and distribution metadata. */
 export function compileProfiles() {
@@ -100,32 +119,42 @@ export function launcherPatch(selection, configs = {}, platform = process.platfo
     const directory = Object.keys(directoryAliases).find(key => directoryAliases[key] === id) ?? id.slice(4)
     return pathToFileURL(join(root, 'packages/gis', directory, 'lib/index.js')).href
   }
-  const hosts = ['gis-bundle-manifest', 'gis-job-management', 'gis-agent-plugin-creation']
-    .filter(id => selected.has(id)).map(id => ({ id, name: moduleURL(id) }))
+  const literalConfig = id => ({ expression: 'JSON.parse(' + JSON.stringify(JSON.stringify(configs[id])) + ')' })
+  const hosts = ['gis-bundle-manifest', 'gis-job-management', 'gis-agent-plugin-creation', ...packHosts]
+    .filter(id => selection.plugins.includes(id)).map(id => ({
+      id, name: moduleURL(id),
+      ...(packHosts.includes(id) && Object.hasOwn(configs, id) ? { config: literalConfig(id) } : {}),
+    }))
   const activation = { id: 'gis-plugin-activation', config: activationConfig(selection) }
   const inherited = new Set([...Object.keys(source.hosts), activation.id, 'gis-data-preview', ...hosts.map(row => row.id)])
   const hostOverrides = []
-  const literalConfig = id => ({ expression: 'JSON.parse(' + JSON.stringify(JSON.stringify(configs[id])) + ')' })
   for (const id of Object.keys(configs)) {
-    if (!selected.has(id) || (inherited.has(id) && !extensionHosts.includes(id))) {
+    if (!selected.has(id) || (inherited.has(id) && !extensionHosts.includes(id) && !packHosts.includes(id))) {
       throw new Error('Unselected plugin configuration ' + id)
     }
     if (extensionHosts.includes(id)) hostOverrides.push({ id, config: literalConfig(id), disabled: false })
   }
+  const packConfigs = cartographyRows()
   for (const id of selected) {
     if (inherited.has(id)) continue
     const row = structuredClone(source.rows[id] ?? { id, disabled: true })
     // Source overlays resolve optional modules from this checkout, independent of the legacy bundle's dependencies.
     row.name = moduleURL(id)
+    if (selection.plugins.includes(id) && Object.hasOwn(packConfigs, id)) {
+      row.config = structuredClone(packConfigs[id])
+      delete row.disabled
+    }
     if (Object.hasOwn(configs, id)) {
       // Keep deployment data literal even when an object contains an expression field.
       row.config = literalConfig(id)
       delete row.disabled
     } else if (platform === 'win32' && row.config) {
-      for (const key of ['memoryBytes', 'maxMemoryBytes']) {
-        if (Object.hasOwn(row.config, key)) row.config[key] = 2 ** 31
+      for (const config of [row.config, row.config.cartography].filter(value => typeof value === 'object' && value !== null)) {
+        for (const key of ['memoryBytes', 'maxMemoryBytes']) {
+          if (Object.hasOwn(config, key)) config[key] = 2 ** 31
+        }
+        if (config.timeoutMs === 30_000) config.timeoutMs = 60_000
       }
-      if (row.config.timeoutMs === 30_000) row.config.timeoutMs = 60_000
     }
     preset.plugins.push(row)
   }
@@ -138,7 +167,9 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const profiles = compileProfiles()
   const [action, ...args] = process.argv.slice(2)
   if (action === '--packs') {
-    console.log(JSON.stringify({ version: source.version, packs, deferredRemote: source.deferredRemote, extensionPackages }))
+    console.log(JSON.stringify({
+      version: source.version, packs, deferredRemote: source.deferredRemote, extensionPackages, extensionModules,
+    }))
   } else if (action === '--pack-options') {
     console.log(JSON.stringify(Object.values(packs).filter(pack => pack.kind !== 'foundation')
       .map(({ id, kind, requiresSeparateAuthorization = false }) => ({ id, kind, requiresSeparateAuthorization }))))
@@ -163,7 +194,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       }
       for (const [name, content] of Object.entries(files)) {
         const path = join(directory, name)
-        if (process.argv[2] === '--write') writeFileSync(path, content)
+        if (action === undefined || action === '--write') writeFileSync(path, content)
         else if (readFileSync(path, 'utf8') !== content) throw new Error(`Generated Profile drift: ${path}`)
       }
       const metadata = JSON.parse(readFileSync(join(directory, 'package.json'), 'utf8'))

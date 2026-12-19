@@ -1,4 +1,6 @@
 """Read the published Copernicus EMS feature area and check its original geometry."""
+
+from runpy import run_path
 from decimal import Decimal
 from hashlib import sha256
 import json
@@ -9,8 +11,6 @@ import resource
 import sys
 
 
-PROFILE = json.loads(Path('/app/backend-profile.json').read_text())
-LIMITS = PROFILE['limits']
 CLASSES = {'Flooded area': 'FLOODED_AREA', 'Flood trace': 'FLOOD_TRACE'}
 
 
@@ -157,6 +157,14 @@ def main():
 
 
 if __name__ == '__main__':
+    profile_worker = run_path(str(Path(__file__).with_name("profile_worker.py")))
+    try:
+        PROFILE = profile_worker["select_profile"]()
+    except profile_worker["ProfileRefusal"] as error:
+        print(json.dumps(dict(status="error", code=str(error))))
+        sys.exit(0)
+    LIMITS = PROFILE['limits']
+
     try:
         reply = main()
     except Rejected as error:

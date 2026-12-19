@@ -18,20 +18,27 @@
   },
   "files": [
     "lib/index.js",
+    "lib/dataset-profile.json",
+    "lib/profile_worker.py",
     "lib/types/**/*.d.ts",
     "lib/types/**/*.js",
     "cordis.patch.yml",
     "README.md"
   ],
   "dependencies": {
+    "@deepseek-ai/dsh-gis-sandbox-runner": "workspace:*",
     "@deepseek-ai/schemastery": "workspace:~",
     "zod": "4.4.3"
   },
   "peerDependencies": {
+    "@deepseek-ai/dsh-gis-asset-registry": "workspace:*",
     "@deepseek-ai/cordis": "workspace:~",
     "@deepseek-ai/dsh-session": "workspace:*",
     "@deepseek-ai/dsh-tools": "workspace:*",
     "@deepseek-ai/dsh-sandbox-policy": "workspace:*"
+  },
+  "peerDependenciesMeta": {
+    "@deepseek-ai/dsh-gis-asset-registry": { "optional": true }
   },
   "devDependencies": {
     "@deepseek-ai/cordis": "workspace:~",

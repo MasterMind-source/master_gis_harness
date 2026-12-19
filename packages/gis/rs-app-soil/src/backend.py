@@ -1,5 +1,7 @@
 """Combine the mean SoilGrids SOC concentrations over the standard topsoil depths."""
 
+from runpy import run_path
+
 from hashlib import sha256
 import json
 import math
@@ -8,8 +10,6 @@ import os
 import resource
 import sys
 
-PROFILE = json.loads(Path('/app/backend-profile.json').read_text())
-LIMITS = PROFILE["limits"]
 SOURCE_NODATA = -32768
 OUTPUT_NODATA = -9999.0
 SOILGRIDS_PROJ = "+proj=igh +lon_0=0 +x_0=0 +y_0=0 +ellps=WGS84 +units=m +no_defs"
@@ -219,4 +219,12 @@ def main():
 
 
 if __name__ == "__main__":
+    profile_worker = run_path(str(Path(__file__).with_name("profile_worker.py")))
+    try:
+        PROFILE = profile_worker["select_profile"]()
+    except profile_worker["ProfileRefusal"] as error:
+        print(json.dumps(dict(status="error", code=str(error))))
+        sys.exit(0)
+    LIMITS = PROFILE["limits"]
+
     main()

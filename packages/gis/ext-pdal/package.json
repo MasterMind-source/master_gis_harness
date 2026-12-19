@@ -24,7 +24,9 @@
     "cordis.patch.yml",
     "README.md",
     "README.zh.md",
-    "README.i18n.yaml"
+    "README.i18n.yaml",
+    "lib/recipes.json",
+    "lib/recipe_snapshot.py"
   ],
   "dependencies": {
     "@deepseek-ai/dsh-gis-sandbox-runner": "workspace:*",
@@ -35,7 +37,8 @@
     "@deepseek-ai/cordis": "workspace:~",
     "@deepseek-ai/dsh-session": "workspace:*",
     "@deepseek-ai/dsh-tools": "workspace:*",
-    "@deepseek-ai/dsh-sandbox-policy": "workspace:*"
+    "@deepseek-ai/dsh-sandbox-policy": "workspace:*",
+    "@deepseek-ai/dsh-gis-asset-registry": "workspace:*"
   },
   "devDependencies": {
     "@deepseek-ai/cordis": "workspace:~",
@@ -71,5 +74,10 @@
     "artifactKinds": [],
     "runtimeLayer": "external",
     "permissions": {}
+  },
+  "peerDependenciesMeta": {
+    "@deepseek-ai/dsh-gis-asset-registry": {
+      "optional": true
+    }
   }
 }

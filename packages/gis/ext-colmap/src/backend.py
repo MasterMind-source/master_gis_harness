@@ -1,4 +1,4 @@
-"""Execute the fixed CPU match database recipe inside the isolated worker."""
+"""Run admitted CPU COLMAP operations against approved private image snapshots."""
 from contextlib import closing
 from hashlib import sha256
 import io
@@ -10,8 +10,12 @@ import struct
 import sys
 from zipfile import ZipFile
 
-PROFILE = json.loads(Path('/app/backend-profile.json').read_text())
-LIMITS = PROFILE['limits']
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from recipe_snapshot import RecipeError, resolve_recipe
+
+
+def load_profile():
+    return json.loads((Path(__file__).resolve().parent / 'backend-profile.json').read_text())
 DATABASE = Path('/output/matches.db')
 PAIR_STRIDE = 2147483647
 
@@ -25,21 +29,22 @@ def require(condition, code):
         raise Refusal(code)
 
 
-def load_backend():
+def load_backend(profile):
+    limits = profile['limits']
     _, as_hard = resource.getrlimit(resource.RLIMIT_AS)
-    as_limit = LIMITS['addressSpaceBytes']
+    as_limit = limits['addressSpaceBytes']
     if as_hard != resource.RLIM_INFINITY:
         as_limit = min(as_limit, as_hard)
     for kind, value in (
         (resource.RLIMIT_AS, as_limit),
-        (resource.RLIMIT_CPU, LIMITS['cpuSeconds']),
+        (resource.RLIMIT_CPU, limits['cpuSeconds']),
         (resource.RLIMIT_CORE, 0),
     ):
         resource.setrlimit(kind, (value, value))
     require(sys.version_info[:2] == (3, 14), 'BACKEND_UNAVAILABLE')
     target = Path('/tmp/site')
     target.mkdir()
-    for wheel in PROFILE['wheels']:
+    for wheel in profile['wheels']:
         with (Path('/wheels') / wheel['filename']).open('rb') as file:
             payload = file.read(wheel['bytes'] + 1)
         require(len(payload) == wheel['bytes'] and sha256(payload).hexdigest() == wheel['sha256'],
@@ -47,12 +52,12 @@ def load_backend():
         with ZipFile(io.BytesIO(payload)) as bundle:
             bundle.extractall(target)
         del payload
-    resource.setrlimit(resource.RLIMIT_FSIZE, (LIMITS['maxDatabaseBytes'], LIMITS['maxDatabaseBytes']))
+    resource.setrlimit(resource.RLIMIT_FSIZE, (limits['maxDatabaseBytes'], limits['maxDatabaseBytes']))
     sys.path.insert(0, str(target))
     import pycolmap
     import numpy
-    require(pycolmap.__version__ == PROFILE['version'] and not pycolmap.has_cuda
-            and PROFILE['revision'][:7] in pycolmap.COLMAP_build and numpy.__version__ == '2.4.6',
+    require(pycolmap.__version__ == profile['version'] and not pycolmap.has_cuda
+            and profile['revision'][:7] in pycolmap.COLMAP_build and numpy.__version__ == '2.4.6',
             'BACKEND_UNAVAILABLE')
     return pycolmap
 
@@ -79,7 +84,7 @@ def jpeg_dimensions(path):
     raise Refusal('INVALID_IMAGE')
 
 
-def readback(expected_names, camera):
+def readback(expected_names, camera, matched):
     with closing(sqlite3.connect(DATABASE)) as sql:
         sql.execute('PRAGMA trusted_schema=OFF')
         sql.execute('PRAGMA secure_delete=ON')
@@ -104,8 +109,8 @@ def readback(expected_names, camera):
         require([row[1] for row in rows] == expected_names, 'OUTPUT_QC_FAILED')
         geometry = sql.execute(
             'SELECT pair_id, rows, cols, data, config FROM two_view_geometries ORDER BY pair_id').fetchall()
-        require(any(config in (2, 3, 4, 5, 6) and count >= 15
-                    for _, count, _, _, config in geometry), 'INSUFFICIENT_MATCHES')
+        require(not matched or any(config in (2, 3, 4, 5, 6) and count >= 15
+                                   for _, count, _, _, config in geometry), 'INSUFFICIENT_MATCHES')
         counts = {}
         inventory = []
         for image_id, name, row_camera, count, axes, size, desc, bins, desc_size in rows:
@@ -127,37 +132,88 @@ def readback(expected_names, camera):
         return {'status': 'ok', 'images': inventory, 'verified_pairs': len(verified), 'inliers': sum(verified)}
 
 
-def run(col):
+def steps_for(operation, parameters, limits):
+    """Return the fixed COLMAP operations and values used by the worker."""
+    extract = ('feature_extractor', {'max_features': parameters.get('max_features', limits['maxFeatures'])})
+    exhaustive = ('exhaustive_matcher', {})
+    if operation == 'feature_extractor':
+        return [extract]
+    if operation in ('match_database_cpu_v1', 'exhaustive_matcher'):
+        return [extract, exhaustive]
+    if operation == 'sequential_matcher':
+        return [extract, ('sequential_matcher', {'overlap': int(parameters['overlap'])})]
+    if operation == 'mapper':
+        return [extract, exhaustive, ('mapper', {})]
+    if operation in ('model_analyzer', 'model_converter'):
+        return [extract, exhaustive, ('mapper', {}), (operation, {})]
+    raise RecipeError('CAPABILITY_NOT_APPROVED')
+
+
+def reconstruct(col, images):
+    sparse = Path('/tmp/sparse')
+    sparse.mkdir()
+    options = col.IncrementalPipelineOptions()
+    options.num_threads = 1
+    options.ba_use_gpu = False
+    options.min_model_size = 2
+    options.multiple_models = False
+    models = col.incremental_mapping(DATABASE, images, sparse, options)
+    require(bool(models), 'INSUFFICIENT_MATCHES')
+    model = models[min(models)]
+    require(2 <= model.num_reg_images() <= 6 and model.num_points3D() > 0, 'OUTPUT_QC_FAILED')
+    return model
+
+
+def run(col, limits, operation, values, identity):
     spec = json.loads(Path('/input/request.json').read_text())
     camera = spec['camera']
     images = Path('/input/images')
     names = sorted(path.name for path in images.iterdir())
-    require(LIMITS['minImages'] <= len(names) <= LIMITS['maxImages'], 'INVALID_IMAGE')
-    for name in names:
+    require(limits['minImages'] <= len(names) <= limits['maxImages'], 'INVALID_IMAGE')
+    for index, name in enumerate(names, 1):
+        require(name == f'frame-{index:03}.jpg', 'INVALID_IMAGE')
         require(jpeg_dimensions(images / name) == (camera['width'], camera['height']), 'CAMERA_DIMENSIONS_MISMATCH')
+    steps = steps_for(operation, values, limits)
     options = col.FeatureExtractionOptions({
-        'num_threads': 1, 'max_image_size': LIMITS['workingImageSize'], 'use_gpu': False,
-        'sift': {'max_num_features': LIMITS['maxFeatures']},
+        'num_threads': 1, 'max_image_size': limits['workingImageSize'], 'use_gpu': False,
+        'sift': {'max_num_features': int(steps[0][1]['max_features'])},
     })
     reader = col.ImageReaderOptions(camera_model='PINHOLE',
         camera_params=','.join(str(camera[key]) for key in ('fx', 'fy', 'cx', 'cy')))
     col.extract_features(DATABASE, images, image_names=names, camera_mode=col.CameraMode.SINGLE,
                          reader_options=reader, extraction_options=options, device=col.Device.cpu)
-    col.match_exhaustive(DATABASE, device=col.Device.cpu,
-        matching_options=col.FeatureMatchingOptions(num_threads=1, use_gpu=False, max_num_matches=6000),
-        verification_options=col.TwoViewGeometryOptions({'ransac': {'random_seed': 0, 'num_threads': 1}}))
-    return readback(names, camera)
+    for step, arguments in steps[1:2]:
+        matching = col.FeatureMatchingOptions(num_threads=1, use_gpu=False, max_num_matches=6000)
+        verification = col.TwoViewGeometryOptions({'ransac': {'random_seed': 0, 'num_threads': 1}})
+        if step == 'sequential_matcher':
+            pairing = col.SequentialPairingOptions(overlap=arguments['overlap'], quadratic_overlap=False, loop_detection=False)
+            col.match_sequential(DATABASE, matching_options=matching, pairing_options=pairing,
+                                 verification_options=verification, device=col.Device.cpu)
+        else:
+            col.match_exhaustive(DATABASE, device=col.Device.cpu, matching_options=matching,
+                                 verification_options=verification)
+    model = reconstruct(col, images) if len(steps) > 2 else None
+    result = readback(names, camera, len(steps) > 1)
+    if model is not None:
+        if operation == 'mapper':
+            model.write_binary(DATABASE.parent)
+        elif operation == 'model_converter':
+            model.write_text(DATABASE.parent)
+        result['model'] = {'registeredImages': model.num_reg_images(), 'points3D': model.num_points3D()}
+    return {**result, 'recipe': identity}
 
 
 if __name__ == '__main__':
     try:
-        backend = load_backend()
+        profile = load_profile()
         if sys.argv[1:] == ['--probe']:
+            backend = load_backend(profile)
             result = {'status': 'ready', 'build': backend.COLMAP_build, 'sqlite': sqlite3.sqlite_version}
         else:
-            result = run(backend)
-    except Refusal as error:
+            operation, values, identity = resolve_recipe(json.load(sys.stdin).get('recipe'))
+            result = run(load_backend(profile), profile['limits'], operation, values, identity)
+    except (Refusal, RecipeError) as error:
         result = {'status': 'error', 'code': str(error)}
-    except (ImportError, OSError, ValueError, sqlite3.Error, RuntimeError, struct.error):
+    except (ImportError, OSError, KeyError, ValueError, sqlite3.Error, RuntimeError, struct.error, TypeError):
         result = {'status': 'error', 'code': 'BACKEND_FAILED'}
     print(json.dumps(result, separators=(',', ':')), flush=True)

@@ -22,6 +22,10 @@ Summarize canopy heights and derive a threshold mask from one NEON window.
 
 The following reference includes deployment and verification details.
 
+Set the optional plugin config `assetRegistryRoot` to the registry directory. Install and activate a `dataset-profile` pack using the [bundled profile](src/backend-profile.json) as a template. Pass `profileId` (the root JSON filename without its extension), `profilePack` and the full `assetSnapshotDigest` together. Omit these fields to use the digest-pinned bundled profile.
+
+Use `minThresholdCm` and `maxThresholdCm` to bound the caller’s canopy threshold. The host and isolated worker verify the same snapshot digest and profile bytes before computation. An explicit selection records `datasetProfile` in the native receipt. A missing or changed snapshot, undeclared fields, executable values and unsafe paths stop the call before publication.
+
 Deploy the optional Linux x86-64 bundle with an absolute `workspaceRoot` and one or more `inputs` entries. Each entry binds a declaration and its TIFF by `assets/` path and SHA-256. The `gis-harness/neon-chm-input@1.0` declaration records NEON product `DP3.30015.001`, domain, site, campaign, year, northern WGS84 UTM EPSG code, and the tile's lower-left easting and northing. It also records source, attribution, license, height unit `metre`, height reference `ABOVE_LOCAL_GROUND`, and the matching raster path and hash. Use NEON's `NEON_<domain>_<site>_DP3_<easting>_<northing>_CHM.tif` naming.
 
 Call `forestry.neon.canopy_structure` with the declaration `input`, zero-based source `column` and `row`, native pixel `width` and `height`, inclusive `thresholdCm` from 200 to 10,000, and a new `runs/<name>` output. This variant accepts 1,000 × 1,000 tiles on a north-up 1 metre WGS84 UTM north grid with one unscaled Float64 band, NoData −9999, and finite valid heights between 0 and 150 metres. There is no resampling. Zero is a valid height and an all-NoData window fails before publication.

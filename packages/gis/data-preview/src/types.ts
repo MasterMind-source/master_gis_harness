@@ -207,11 +207,54 @@ export interface RasterSelection {
   noDataMask: 'transparent' | 'highlight'
 }
 
+/** A desktop v1 hit, preserving signed 64-bit identifiers without rounding. */
+export interface QgisSelectionIdentity {
+  revision: number
+  layerId: string
+  dataDigest: string
+  fid: number | string
+  fids?: (number | string)[] | undefined
+}
+
 /** Client intent. The server derives layer names, attributes, extents and rendering ranges. */
 export type SelectionIntent =
+  | ({ kind: 'qgis' } & QgisSelectionIdentity)
   | { kind: 'vector'; path: string; sha256: string; layer: number; fids: string[] }
   | { kind: 'raster'; left: RasterSelection; right?: RasterSelection; mode: 'single' | 'swipe' | 'side-by-side'; position: number }
   | { kind: 'pick'; path: string; sha256: string; objectId: string; pickXyz: number[] }
 
 /** Short-lived, opaque Session attachment. */
 export type SelectionResult = { ok: true; nonce: string; expiresAt: number } | { ok: false }
+
+/** A click on the currently displayed Studio frame, in image pixels. */
+export interface QgisPixel {
+  projectRevision: number
+  requestSeq: number
+  x: number
+  y: number
+}
+
+/** Only visible vector layers can supply a feature on the displayed PNG. */
+export interface QgisFrame {
+  projectRevision: number
+  requestSeq: number
+  png: string
+  sha256: string
+  layers: { layerId: string; dataDigest: string }[]
+  selection: QgisSelectionIdentity | null
+}
+
+/** A stale or unauthorized project supplies no viewer data. */
+export type QgisFrameResult = { ok: true; frame: QgisFrame } | { ok: false }
+
+/** Desktop connection details stay with the authenticated parent, outside the iframe. */
+export interface QgisTicket {
+  backend: 'xpra' | 'vnc'
+  url: string
+  protocols: string[]
+  expiresAt: number
+  viewer: { sandbox: string; referrerPolicy: string; headers: Record<string, string> }
+}
+
+/** The launch result contains no credentials. Only a ticket request can return protocols. */
+export type QgisDesktopResult = { ok: true; backend: 'xpra' | 'vnc'; ticket?: QgisTicket } | { ok: false }

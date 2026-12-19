@@ -1,8 +1,8 @@
-"""Validate the admitted RINEX slice and read the pinned RTKLIB ECEF solution."""
+"""Validate approved RINEX inputs and read the selected RTKLIB solution."""
 from bisect import bisect_left
 from datetime import datetime, timedelta
 from hashlib import sha256
-from math import isfinite, sqrt
+from math import atan2, degrees, hypot, isfinite, sin, sqrt
 from pathlib import Path
 import json
 import re
@@ -10,12 +10,17 @@ import resource
 import subprocess
 import sys
 
-PROFILE = json.loads(Path('/app/backend-profile.json').read_text())
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from recipe_snapshot import RecipeError, resolve_recipe
+
+APP = Path(__file__).resolve().parent
+PROFILE = json.loads((APP / 'backend-profile.json').read_text())
 LIMITS = PROFILE['limits']
-CONFIG = Path('/app/gps-single.conf')
+CONFIG = APP / 'gps-single.conf'
 SOLVER = '/input/rnx2rtkp' if Path('/input/rnx2rtkp').is_file() else '/usr/bin/rnx2rtkp'
 OBS = Path('/input/rover.05o')
 NAV = Path('/input/broadcast.05n')
+BASE = Path('/input/base.05o')
 RESULT = Path('/output/solution.pos')
 NUMBER = re.compile(r'[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[EeDd][+-]?[0-9]+)?', re.ASCII)
 STATION = re.compile(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,31}', re.ASCII)
@@ -78,7 +83,7 @@ def lines(path, maximum, code):
     return data.decode('ascii').splitlines()
 
 
-def rinex(path, kind):
+def rinex(path, kind, base=False):
     raw = lines(path, LIMITS['maxInputBytes'], 'INVALID_RINEX')
     first = raw[0]
     require(len(first) >= 61 and first[60:].strip() == 'RINEX VERSION / TYPE', 'UNSUPPORTED_RINEX')
@@ -90,14 +95,19 @@ def rinex(path, kind):
         label = row[60:].strip()
         if label == 'END OF HEADER':
             return header, raw[index+1:]
-        if label in ('MARKER NAME','# / TYPES OF OBSERV','TIME OF FIRST OBS'):
+        if label in ('MARKER NAME','# / TYPES OF OBSERV','TIME OF FIRST OBS') or (base and label == 'APPROX POSITION XYZ'):
             require(label not in header)
             header[label] = row[:60]
     raise Rejected('INVALID_RINEX')
 
 
-def observation_epochs():
-    header, data = rinex(OBS, 'O')
+def observation_epochs(path=OBS, differential=False):
+    base = path == BASE
+    header, data = rinex(path, 'O', base)
+    if base:
+        coordinates = header.get('APPROX POSITION XYZ', '').split()
+        require(len(coordinates) == 3)
+        require(6e6 <= sqrt(sum(value(item, -7e6, 7e6)**2 for item in coordinates)) <= 7e6)
     station = header.get('MARKER NAME','').strip()
     require(STATION.fullmatch(station))
     codes = header.get('# / TYPES OF OBSERV','').split()
@@ -105,6 +115,9 @@ def observation_epochs():
     signals = codes[1:]
     require(len(set(signals)) == len(signals) and set(signals) <= {'L1','C1','L2','P2'} and 'C1' in signals,
             'UNSUPPORTED_RINEX')
+    phase_index = signals.index('L1') if 'L1' in signals else None
+    if differential:
+        require(phase_index is not None, 'UNSUPPORTED_RINEX')
     start = header.get('TIME OF FIRST OBS','')
     require(start[48:51] == 'GPS', 'UNSUPPORTED_RINEX')
     fields = start[:48].split()
@@ -145,7 +158,8 @@ def observation_epochs():
                 if field[:14].strip():
                     if signal == 'C1':
                         value(field[:14],1e6,1e8)
-                        usable += 1
+                        usable += not differential or (phase_index is not None
+                            and bool(row[phase_index*16:phase_index*16+14].strip()))
                     else:
                         value(field[:14])
                 require(all(char in ' 0123456789' for char in field[14:]))
@@ -186,7 +200,7 @@ def timestamp(epoch):
     return epoch.isoformat(timespec='milliseconds')
 
 
-def read_positions(station, epochs, nav_count):
+def read_positions(station, epochs, nav_count, options, qualities, differential):
     invalid = 'OUTPUT_QC_FAILED'
     require(RESULT.is_file(),'NO_VALID_SOLUTION')
     rows = lines(RESULT,LIMITS['maxResultBytes'],invalid)
@@ -221,19 +235,24 @@ def read_positions(station, epochs, nav_count):
         observed = matches[0]
         solved.add(observed)
         shifts.append(abs((epoch-observed).total_seconds()))
-        quality = integer(fields[5],5,5,invalid)
+        quality = integer(fields[5],1,6,invalid)
+        require(quality in qualities, invalid)
         sats = integer(fields[6],4,epochs[observed],invalid)
         xyz = [value(text,-7e6,7e6,invalid) for text in fields[2:5]]
         require(6e6 <= sqrt(sum(x*x for x in xyz)) <= 7e6,invalid)
         diagonal = [value(text,0,1e5,invalid) for text in fields[7:10]]
         cross = [value(text,-1e5,1e5,invalid) for text in fields[10:13]]
-        require(value(fields[13],0,0,invalid) == value(fields[14],0,0,invalid),invalid)
+        if differential:
+            value(fields[13], -30, 30, invalid)
+            value(fields[14], 0, 9999, invalid)
+        else:
+            require(value(fields[13],0,0,invalid) == value(fields[14],0,0,invalid),invalid)
         covariance = [diagonal[i]**2 for i in range(3)]
         covariance += [x*abs(x) for x in cross]
         positions.append({'epochGpst':timestamp(epoch),'observationEpochGpst':timestamp(observed),'ecefM':xyz,'quality':quality,'usedSatellites':sats,
                           'covarianceM2':covariance})
         previous = epoch
-    require(columns and headers == REQUIRED_OPTIONS,invalid)
+    require(columns and headers == options,invalid)
     require(positions,'NO_VALID_SOLUTION')
     unsolved = sorted(set(epochs) - solved)
     stats = {'station':station,'observedEpochs':len(epochs),'solvedEpochs':len(positions),
@@ -246,7 +265,48 @@ def read_positions(station, epochs, nav_count):
     result = {'statistics':stats,'positions':positions,'unsolvedGpst':[timestamp(item) for item in unsolved],
               'covarianceOrder':['xx','yy','zz','xy','yz','zx']}
     Path('/output/positions.json').write_text(json.dumps(result,allow_nan=False,separators=(',',':'))+'\n')
-    return stats
+    return stats, positions
+
+
+def solver_plan(operation, values):
+    """Build the closed solver argument list and expected output headers."""
+    differential = operation in ('static', 'kinematic')
+    options = dict(REQUIRED_OPTIONS)
+    if differential:
+        elevation = int(values['elevation_deg'])
+        options.update({'% pos mode': operation.capitalize(), '% elev mask': f'{elevation:.1f} deg'})
+        config = Path('/output/recipe.conf')
+        updates = {'pos1-posmode': operation, 'pos1-elmask': str(elevation), 'pos2-armode': 'continuous',
+                   'ant2-postype': 'rinexhead'}
+    elif operation in ('gps_single', 'quality_summary', 'kml_export'):
+        config = CONFIG
+        updates = {}
+    else:
+        raise RecipeError('CAPABILITY_NOT_APPROVED')
+    observations = [str(OBS), str(BASE)] if differential else [str(OBS)]
+    return [SOLVER, '-k', str(config), '-o', str(RESULT), *observations, str(NAV)], updates, options
+
+
+def kml_coordinate(x, y, z):
+    """Convert ECEF metres to WGS84 longitude and latitude."""
+    a, e2 = 6378137.0, 0.0066943799901413165
+    p = hypot(x, y)
+    if p < 1e-6:
+        return 0, 90 if z >= 0 else -90
+    latitude = atan2(z, p * (1 - e2))
+    for _ in range(8):
+        n = a / sqrt(1 - e2 * sin(latitude)**2)
+        latitude = atan2(z + e2 * n * sin(latitude), p)
+    return degrees(atan2(y, x)), degrees(latitude)
+
+
+def export_kml(positions):
+    coordinates = ['{:.8f},{:.8f}'.format(*kml_coordinate(*row['ecefM'])) for row in positions]
+    geometry = 'Point' if len(coordinates) == 1 else 'LineString'
+    content = f'<{geometry}><altitudeMode>clampToGround</altitudeMode><coordinates>{" ".join(coordinates)}</coordinates></{geometry}>'
+    RESULT.with_name('solution.kml').write_text(
+        '<?xml version="1.0" encoding="UTF-8"?>\n<kml xmlns="http://www.opengis.net/kml/2.2">'
+        '<Placemark>' + content + '</Placemark></kml>\n')
 
 
 def worker():
@@ -263,18 +323,37 @@ def worker():
         run = subprocess.run([SOLVER,'-?'],stdout=subprocess.DEVNULL,stderr=subprocess.PIPE,check=False)
         require(run.returncode == 0 and b'usage: rnx2rtkp' in run.stderr,'BACKEND_UNAVAILABLE')
         return {'status':'ready',**identity}
-    station, epochs = observation_epochs()
+    operation, values, recipe = resolve_recipe(json.load(sys.stdin).get('recipe'))
+    argv, updates, options = solver_plan(operation, values)
+    differential = bool(updates)
+    station, epochs = observation_epochs(differential=differential)
     nav = navigation_records()
-    run = subprocess.run([SOLVER,'-k',str(CONFIG),'-o',str(RESULT),str(OBS),str(NAV)],
+    if differential:
+        base_station, base_epochs = observation_epochs(BASE, differential=True)
+        require(base_station != station and any(usable >= 4 and base_epochs.get(epoch, 0) >= 4
+                                                for epoch, usable in epochs.items()), 'INVALID_RINEX')
+        original = dict(line.split('=', 1) for line in CONFIG.read_text().splitlines())
+        original.update(updates)
+        Path(argv[2]).write_text(''.join(f'{key}={value}\n' for key, value in original.items()))
+    run = subprocess.run(argv, stdin=subprocess.DEVNULL,
                          stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,check=False)
     require(run.returncode == 0,'BACKEND_FAILED')
-    return {'status':'ok','statistics':read_positions(station,epochs,nav),**identity}
+    stats, positions = read_positions(station, epochs, nav, options, {1, 2} if differential else {5}, differential)
+    if operation == 'quality_summary':
+        summary = {'statistics': stats,
+                   'solutionFraction': stats['solvedEpochs'] / stats['observedEpochs'],
+                   'qualityCounts': {'5': len(positions)}}
+        RESULT.with_name('quality.json').write_text(json.dumps(summary, allow_nan=False) + '\n')
+    elif operation == 'kml_export':
+        export_kml(positions)
+    return {'status':'ok','statistics':stats,'recipe':recipe,**identity}
 
 
-try:
-    reply = worker()
-except Rejected as error:
-    reply = {'status':'error','code':str(error)}
-except (OSError,MemoryError,OverflowError):
-    reply = {'status':'error','code':'BACKEND_FAILED'}
-print(json.dumps(reply,allow_nan=False))
+if __name__ == '__main__':
+    try:
+        reply = worker()
+    except (Rejected, RecipeError) as error:
+        reply = {'status':'error','code':str(error)}
+    except (OSError,MemoryError,OverflowError,KeyError,TypeError,ValueError):
+        reply = {'status':'error','code':'BACKEND_FAILED'}
+    print(json.dumps(reply,allow_nan=False))

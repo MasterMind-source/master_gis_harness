@@ -7,6 +7,9 @@ const developer = 'gis-pack-geoai-dev'
 const flagship = 'gis-pack-workbench-all'
 const options = [
   { id: 'gis-pack-vector-data', kind: 'core', requiresSeparateAuthorization: false },
+  { id: 'gis-pack-cartography-pro', kind: 'core', requiresSeparateAuthorization: false },
+  { id: 'gis-pack-qgis', kind: 'extension', requiresSeparateAuthorization: false },
+  { id: 'gis-pack-cartography', kind: 'alias', requiresSeparateAuthorization: false },
   { id: 'gis-pack-future', kind: 'scenario', requiresSeparateAuthorization: false },
   { id: developer, kind: 'extension', requiresSeparateAuthorization: true },
   { id: flagship, kind: 'flagship', requiresSeparateAuthorization: false },
@@ -15,6 +18,8 @@ const options = [
 test('renderer admits new manifest choices and forbids flagship development', async () => {
   assert.deepEqual(groups(options).flatMap(group => group.packs.map(pack => pack.id)).sort(), options.map(pack => pack.id).sort())
   assert.equal(invalid(['gis-pack-vector-data', 'gis-pack-future'], options), null)
+  assert.equal(invalid(['gis-pack-qgis', 'gis-pack-cartography'], options), null)
+  assert.deepEqual(groups(options).find(group => group.title === '兼容选项')?.packs.map(pack => pack.label), ['地图制图（兼容）'])
   assert.equal(invalid(['gis-pack-rogue'], options), 'INVALID_SETTINGS')
   assert.equal(invalid([], options), 'INVALID_SETTINGS')
   await assert.rejects(authorize('start', { packs: [flagship, developer] }, options, assert.fail), /DEVELOPER_GRANT_REQUIRED/)

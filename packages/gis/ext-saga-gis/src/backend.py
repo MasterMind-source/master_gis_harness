@@ -1,6 +1,7 @@
 """Run the approved SAGA mean and publish a strict-neighborhood GeoTIFF."""
 
 from hashlib import sha256
+from importlib.util import module_from_spec, spec_from_file_location
 import json
 from pathlib import Path
 import os
@@ -11,6 +12,10 @@ import sys
 
 import numpy as np
 from osgeo import gdal, osr
+
+_recipe_spec = spec_from_file_location('recipe_worker', Path(__file__).with_name('recipe_worker.py'))
+recipes = module_from_spec(_recipe_spec)
+_recipe_spec.loader.exec_module(recipes)
 
 SAGA = '/saga/launch' if Path('/saga/launch').is_file() else '/saga/bin/saga_cmd'
 SOURCE = Path('/input/source.tif')
@@ -100,8 +105,9 @@ def complete_windows(valid, radius):
 
 
 def execute(job):
-    radius = job['radiusCells']
-    check(isinstance(radius, int) and 1 <= radius <= 5, 'PROCESS_FAILED')
+    algorithm, operation, params = recipes.select(job['recipeJob'], 'grid_filter:0:smooth_circle', {'radiusCells': job['radiusCells']})
+    snapshot = job['recipeJob']['assetSnapshotDigest']
+    legacy = algorithm == 'grid_filter:0:smooth_circle'
     with open_raster(SOURCE, 'GTiff', 'FORMAT_UNSUPPORTED') as src:
         check(src.GetFileList() == [str(SOURCE)], 'FORMAT_UNSUPPORTED')
         shape, transform, srs = source_grid(src, job['maxCells'])
@@ -128,23 +134,27 @@ def execute(job):
         assert_native_grid(native, shape, transform)
         check(np.array_equal(native.ReadAsArray(), native_source), 'OUTPUT_QC_FAILED')
 
-    fixed = [SAGA, '-f=q', '-c=1', 'grid_filter', '0', '-INPUT', '/tmp/source.sgrd',
-             '-RESULT', '/tmp/filtered.sgrd', '-METHOD', '0', '-KERNEL_TYPE', '1', '-KERNEL_RADIUS', str(radius)]
-    done = subprocess.run(fixed, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, check=False)
+    command = [SAGA, '-f=q', '-c=1', *recipes.arguments(operation, params)]
+    done = subprocess.run(command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, check=False)
     check(done.returncode == 0, 'PROCESS_FAILED')
     expected_files = {'source.sgrd', 'source.sdat', 'filtered.sgrd', 'filtered.sdat', 'filtered.mgrd'}
     check({path.name for path in SCRATCH.iterdir()} == expected_files
           and all(path.is_file() and not path.is_symlink() for path in SCRATCH.iterdir()), 'OUTPUT_QC_FAILED')
-    eligible = complete_windows(valid, radius)
     with open_raster(GRID_OUT, 'SAGA', 'OUTPUT_QC_FAILED') as native:
         assert_native_grid(native, shape, transform)
         nband = native.GetRasterBand(1)
-        check(nband.DataType == gdal.GDT_Float32, 'OUTPUT_QC_FAILED')
-        raster = nband.ReadAsArray()
-        check((nband.GetMaskBand().ReadAsArray()[eligible] != 0).all(), 'OUTPUT_QC_FAILED')
+        eligible = nband.GetMaskBand().ReadAsArray() != 0
+        raster = nband.ReadAsArray(buf_type=gdal.GDT_Float32)
+        if legacy:
+            complete = complete_windows(valid, params['radiusCells'])
+            check(nband.DataType == gdal.GDT_Float32 and eligible[complete].all(), 'OUTPUT_QC_FAILED')
+            eligible = complete
+            check((raster[eligible] >= values[valid].min()).all()
+                  and (raster[eligible] <= values[valid].max()).all(), 'OUTPUT_QC_FAILED')
+        else:
+            units = ''
         accepted = raster[eligible]
-        check(np.isfinite(accepted).all() and (accepted >= values[valid].min()).all()
-              and (accepted <= values[valid].max()).all(), 'OUTPUT_QC_FAILED')
+        check(np.isfinite(accepted).all() and (accepted != NODATA).all(), 'OUTPUT_QC_FAILED')
         masked = np.where(eligible, raster, NODATA)
 
     export = SCRATCH / 'result.tif'
@@ -171,7 +181,7 @@ def execute(job):
     shutil.copyfile(export, OUTPUT)
     x, dx, _, y, _, dy = transform
     return {
-        'status': 'ok', 'hash': sha256(export.read_bytes()).hexdigest(), 'size': size,
+        'status': 'ok', 'recipeAlgorithm': algorithm, 'assetSnapshotDigest': snapshot, 'hash': sha256(export.read_bytes()).hexdigest(), 'size': size,
         'validCells': int(eligible.sum()), 'sourceValidCells': int(valid.sum()),
         'valueUnit': 'm' if units else 'UNKNOWN', 'sourceNoData': source_nodata, 'gdal': GDAL_VERSION,
         'grid': {'crs': f'EPSG:{EPSG}', 'rows': shape[0], 'cols': shape[1], 'cellSize': dx,
@@ -186,7 +196,7 @@ def main():
     try:
         result = (inspect_backend() if sys.argv[1:] == ['--probe']
                   else execute(json.loads(Path('/input/request.json').read_bytes())))
-    except Refusal as err:
+    except (Refusal, recipes.RecipeRefusal) as err:
         result = {'status': 'error', 'code': str(err)}
     except (RuntimeError, ValueError, OSError, KeyError):
         result = {'status': 'error', 'code': 'PROCESS_FAILED'}

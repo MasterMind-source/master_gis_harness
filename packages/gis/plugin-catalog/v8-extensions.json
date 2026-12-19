@@ -35,38 +35,63 @@
     {
       "id": "gis-qgis-studio",
       "stage": 2,
-      "status": "reserved",
-      "packagePath": "packages/gis/qgis-studio"
+      "status": "active",
+      "packagePath": "packages/gis/qgis-studio",
+      "name": "QGIS Studio",
+      "category": "III-A-05 · 地图学与规范制图",
+      "subtype": "III-A",
+      "designStatus": "DESIGNED"
     },
     {
       "id": "gis-qgis-layout-bridge",
       "stage": 2,
-      "status": "reserved",
-      "packagePath": "packages/gis/qgis-studio"
+      "status": "active",
+      "packagePath": "packages/gis/qgis-studio",
+      "name": "QGIS 布局桥接",
+      "category": "III-A-05 · 地图学与规范制图",
+      "subtype": "III-A",
+      "designStatus": "DESIGNED",
+      "entrypoint": "./layout-bridge"
     },
     {
       "id": "gis-map-styling",
       "stage": 2,
-      "status": "reserved",
-      "packagePath": "packages/gis/map-styling"
+      "status": "active",
+      "packagePath": "packages/gis/map-styling",
+      "name": "地图样式",
+      "category": "III-A-05 · 地图学与规范制图",
+      "subtype": "III-A",
+      "designStatus": "DESIGNED"
     },
     {
       "id": "gis-map-layout",
       "stage": 2,
-      "status": "reserved",
-      "packagePath": "packages/gis/map-layout"
+      "status": "active",
+      "packagePath": "packages/gis/map-layout",
+      "name": "地图布局",
+      "category": "III-A-05 · 地图学与规范制图",
+      "subtype": "III-A",
+      "designStatus": "DESIGNED"
     },
     {
       "id": "gis-map-labeling",
       "stage": 2,
-      "status": "reserved",
-      "packagePath": "packages/gis/map-labeling"
+      "status": "active",
+      "packagePath": "packages/gis/map-labeling",
+      "name": "地图标注",
+      "category": "III-A-05 · 地图学与规范制图",
+      "subtype": "III-A",
+      "designStatus": "DESIGNED"
     },
     {
       "id": "gis-map-atlas",
       "stage": 2,
-      "status": "reserved",
-      "packagePath": "packages/gis/map-atlas"
+      "status": "active",
+      "packagePath": "packages/gis/map-atlas",
+      "name": "地图图集",
+      "category": "III-A-05 · 地图学与规范制图",
+      "subtype": "III-A",
+      "designStatus": "DESIGNED"
     },
     {
       "id": "gis-geoai-vision-guide",

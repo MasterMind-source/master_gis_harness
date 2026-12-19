@@ -1,4 +1,4 @@
-/** Build a thematic map legend from verified Census attributes. */
+/** Publish thematic legends from numeric observations or approved datasets. */
 import { SandboxError, pinnedPath, runStaged, publishArtifacts } from '@deepseek-ai/dsh-gis-sandbox-runner'
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-sandbox-policy'
@@ -16,10 +16,19 @@ import { z } from 'zod'
 import profile from './backend-profile.json' with { type: 'json' }
 
 import { classifyAreas } from './classification.ts'
+import { readNumericColumn } from './geojson.ts'
+import { classifyNumericSeries, classificationLimits, classificationMethods, ClassificationError } from './thematic.ts'
+
+export { readNumericColumn } from './geojson.ts'
+export { classifyNumericSeries, classificationMethods, ClassificationError } from './thematic.ts'
+export type { ClassificationMethod, ThematicClass } from './thematic.ts'
 
 export const name = 'gis-map-statistics'
 export const inject = ['tools', 'sessions', 'sandboxPolicy']
 const tool = 'map.statistics.area_legend'
+const thematicTool = 'map.statistics.classify'
+const vectorPattern = /^assets\/(?:[a-z0-9][a-z0-9_.-]{0,79}\/){0,5}[a-z0-9][a-z0-9_.-]{0,79}\.geojson$/iu
+const vectorBytes = 16 * 2 ** 20
 const app = dirname(fileURLToPath(import.meta.url))
 const { limits, source } = profile
 const sourcePattern = /^assets\/(?:[A-Za-z0-9][A-Za-z0-9_.-]{0,79}\/){0,5}2024_Gaz_state_national\.zip$/u
@@ -45,33 +54,56 @@ const messages = {
   TIMEOUT: 'The operation deadline expired before publication.',
   CANCELLED: 'The operation stopped before publication.',
   OUTCOME_UNKNOWN: 'Worker exit or publication could not be verified. Inspect the workspace before retrying.',
+  INVALID_VECTOR: 'Supply an approved GeoJSON FeatureCollection and a numeric property column.',
   OUTPUT_COMMITTED: 'Publication completed before cancellation settled. Read the receipt.',
 } as const
 type ErrorCode = keyof typeof messages
 class MapStatisticsError extends Error {
-  constructor(readonly code: ErrorCode, detail?: string) {
-    super(code + ': ' + messages[code] + (detail ? ' ' + detail : ''))
+  constructor(readonly code: ErrorCode, detail?: string, options?: ErrorOptions) {
+    super(code + ': ' + messages[code] + (detail ? ' ' + detail : ''), options)
   }
 }
 function fail(code: ErrorCode): never { throw new MapStatisticsError(code) }
 
-const approval = z.strictObject({ path: z.string().regex(sourcePattern), sha256: z.literal(source.sha256) })
+const approval = z.union([
+  z.strictObject({ path: z.string().regex(sourcePattern), sha256: z.literal(source.sha256) }),
+  z.strictObject({ path: z.string().regex(vectorPattern), sha256: z.string().regex(/^[a-f0-9]{64}$/u) }),
+])
 const configSpec = z.strictObject({
   workspaceRoot: z.string().refine(path => isAbsolute(path) && path === resolve(path) && path !== '/'),
-  inputs: z.array(approval).min(1).max(32),
+  inputs: z.array(approval).max(32).default([]),
 }).refine(config => new Set(config.inputs.map(value => value.path)).size === config.inputs.length)
 
-/** Approves local copies of the pinned Census State Gazetteer. */
-export type Config = z.infer<typeof configSpec>
+/** Workspace and optional SHA-256 approvals for Census and GeoJSON files. */
+export interface Config {
+  /** Canonical absolute path of the authorized Session workspace. */
+  workspaceRoot: string
+  /** Approved Census archives and GeoJSON datasets. */
+  inputs?: {
+    /** Workspace-relative source under assets/. */
+    path: string
+    /** Lowercase SHA-256 of the approved file bytes. */
+    sha256: string
+  }[]
+}
 export const Config: schema<Config> = schema.object({
   workspaceRoot: schema.string().required(),
-  inputs: schema.array(schema.object({ path: schema.string().required(), sha256: schema.string().required() })).required(),
+  inputs: schema.array(schema.object({ path: schema.string().required(), sha256: schema.string().required() })),
 })
 const requestSpec = z.strictObject({
   input: z.string().regex(sourcePattern), output: z.string().regex(runPattern),
   field: z.enum(['ALAND', 'AWATER']), classCount: z.number().int().min(2).max(limits.maxClasses),
 })
 type Request = z.infer<typeof requestSpec>
+const thematicOptions = {
+  method: z.enum(classificationMethods), k: z.int().min(1).max(classificationLimits.classes),
+  nodata: z.number().optional(), output: z.string().regex(runPattern),
+}
+const thematicSpec = z.union([
+  z.strictObject({ ...thematicOptions, values: z.array(z.number().nullable()).max(classificationLimits.observations) }),
+  z.strictObject({ ...thematicOptions, input: z.string().regex(vectorPattern), field: z.string().min(1).max(256) }),
+])
+type ThematicRequest = z.infer<typeof thematicSpec>
 const area = z.number().int().min(0).max(limits.maxAreaM2)
 const row = z.strictObject({
   geoid: z.string().regex(/^\d{2}$/u), usps: z.string().regex(/^[A-Z]{2}$/u),
@@ -93,11 +125,11 @@ async function stat(path: string) {
   }
 }
 
-async function snapshot(path: string, expectedHash: string, target: string, signal: AbortSignal) {
+async function snapshot(path: string, expectedHash: string, target: string, signal: AbortSignal, maxBytes: number = limits.maxInputBytes) {
   signal.throwIfAborted()
   const entry = await stat(path)
   if (!entry?.isFile() || entry.nlink !== 1n || await real(path) !== path) return fail('PATH_DENIED')
-  if (entry.size < 1n || entry.size > limits.maxInputBytes) return fail('BUDGET_EXCEEDED')
+  if (entry.size < 1n || entry.size > maxBytes) return fail('BUDGET_EXCEEDED')
   const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
     .catch(() => fail('PATH_DENIED'))
   try {
@@ -122,7 +154,7 @@ class Runner {
   private pending?: Promise<unknown>
   private uncertain = false
 
-  constructor(private readonly ctx: Context, private readonly config: Config) {}
+  constructor(private readonly ctx: Context, private readonly config: z.output<typeof configSpec>) {}
 
   private async worker(stage: string, signal: AbortSignal, probe = false) {
     const stdout = await runStaged({ worker: join(app, 'backend.py'), root: join(stage, 'input'),
@@ -164,6 +196,7 @@ class Runner {
     const root = this.config.workspaceRoot
     if (await real(root) !== root || !(await stat(root))?.isDirectory()) return fail('PATH_DENIED')
 
+    if (!this.config.inputs.some(entry => sourcePattern.test(entry.path))) return undefined
     const stage = await this.stage()
     try {
       const reply = await this.worker(stage, AbortSignal.timeout(limits.timeoutMs), true)
@@ -179,7 +212,7 @@ class Runner {
     await this.pending?.catch(() => undefined)
   }
 
-  async execute(request: Request, exec: ToolRunContext, backend: Backend) {
+  async execute(request: Request | ThematicRequest, exec: ToolRunContext, backend?: Backend) {
     if (this.uncertain) return fail('OUTCOME_UNKNOWN')
     if (this.pending) return fail('BUSY')
     const call = this.summarize(request, exec, backend)
@@ -187,7 +220,7 @@ class Runner {
     try { return await call } finally { delete this.pending }
   }
 
-  private async summarize(request: Request, exec: ToolRunContext, backend: Backend) {
+  private async summarize(request: Request | ThematicRequest, exec: ToolRunContext, backend?: Backend) {
     const root = this.config.workspaceRoot
     const session = exec.agent?.session
     if (!session || exec.agent.id !== session.id || session.header.cwd !== root) return fail('PATH_DENIED')
@@ -196,8 +229,8 @@ class Runner {
       if (this.ctx.sessions.get(session.id) !== session || policy.workspaceRoot !== root || policy.mode === 'read-only') fail('PATH_DENIED')
     }
     authorize()
-    const approved = this.config.inputs.find(entry => entry.path === request.input)
-    if (!approved) return fail('PATH_DENIED')
+    const approved = 'input' in request ? this.config.inputs.find(entry => entry.path === request.input) : undefined
+    if ('input' in request && !approved) return fail('PATH_DENIED')
     const parent = join(root, 'runs')
     const target = basename(request.output)
     const parentIdentity = await stat(parent)
@@ -207,6 +240,69 @@ class Runner {
     const signal = AbortSignal.any([timeout, exec.signal, this.lifetime.signal])
     const stage = await this.stage()
     try {
+      if ('method' in request) {
+        let values: readonly (number | null)[]
+        let inputSha256: string
+        let recheck: (() => Promise<void>) | undefined
+        if ('values' in request) {
+          values = request.values
+          inputSha256 = sha(Buffer.from(JSON.stringify(values)))
+        } else {
+          if (!approved) return fail('PATH_DENIED')
+          const path = join(root, approved.path)
+          const local = join(stage, 'input', 'layer.geojson')
+          const entry = await snapshot(path, approved.sha256, local, signal, vectorBytes)
+          inputSha256 = approved.sha256
+          let geojson: unknown
+          const bytes = await readFile(local, { signal })
+          if (sha(bytes) !== inputSha256) return fail('INPUT_CHANGED')
+          try { geojson = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)) }
+          catch (error) {
+            throw new MapStatisticsError('INVALID_VECTOR', undefined, { cause: error })
+          }
+          values = readNumericColumn(geojson, request.field)
+          recheck = async () => {
+            const current = await stat(path)
+            if (!current || !sameFile(current, entry) || await real(path) !== path) fail('INPUT_CHANGED')
+          }
+        }
+        signal.throwIfAborted()
+        const { method, k, nodata, output: directory } = request
+        const { assignments, ...legend } = classifyNumericSeries(values, { method, k, ...(nodata !== undefined && { nodata }) })
+        const summary = { schema_id: 'gis-harness/thematic-legend@1.0', ...legend, inputSha256,
+          ...(nodata !== undefined && { nodata }),
+          ...('field' in request && { input: request.input, field: request.field }),
+          legendRef: directory + '/legend.json', tableRef: directory + '/assignments.tsv', receiptRef: directory + '/receipt.json',
+        }
+        const legendBytes = jsonBytes(summary)
+        const tableBytes = Buffer.from('ROW_INDEX\tCLASS_INDEX\n' +
+          assignments.map((value, i) => `${i + 1}\t${value ?? ''}\n`).join(''))
+        const output = { path: summary.legendRef, sha256: sha(legendBytes), sizeBytes: legendBytes.length, mediaType: 'application/json' }
+        const facts = [
+          ['validCount', summary.validCount, 'observations', 'Finite observations classified'],
+          ['missingCount', summary.missingCount, 'observations', 'Observations excluded'],
+          ['actualClasses', summary.actualClasses, 'classes', 'Published intervals'],
+          ...(summary.gvf === undefined ? [] : [['gvf', summary.gvf, '1', 'Fraction of variance explained by Fisher–Jenks']] as const),
+        ] as const
+        const verifiedFacts = facts.map(([name, value, unit, definition]) =>
+          ({ name, value, unit, definition, formulaVersion: '1', sourceField: name, readbackHash: output.sha256 }))
+        const result = {
+          ...summary, output, success: true as const, plugin: name, pluginVersion: '0.1.0', tool: thematicTool,
+          callId: String(exec.callId), sessionId: String(session.id), receiptVersion: 'gis.receipt.v2' as const,
+          execution: { state: 'completed', exitCode: 0 }, qc: { status: 'PASSED', readbackPassed: true },
+          verifiedFacts, deliveryCard: verifiedFacts.map(f => `${f.name}=${f.value} ${f.unit} (${f.definition})`).join('\n'),
+        }
+        await this.publish(parent, parentIdentity, target, {
+          'legend.json': legendBytes, 'assignments.tsv': tableBytes,
+          'receipt.json': jsonBytes({ ...result, outputs: {
+            'legend.json': { bytes: legendBytes.length, sha256: output.sha256 },
+            'assignments.tsv': { bytes: tableBytes.length, sha256: sha(tableBytes) },
+          } }),
+        }, signal, async () => { authorize(); await recheck?.() })
+        if (signal.aborted) throw new MapStatisticsError('OUTPUT_COMMITTED', summary.receiptRef)
+        return result
+      }
+      if (!backend || !approved) return fail('PATH_DENIED')
       const startedAt = new Date().toISOString()
       const sourcePath = join(root, approved.path)
       const entry = await snapshot(sourcePath, approved.sha256, join(stage, 'input', 'gazetteer.zip'), signal)
@@ -258,7 +354,7 @@ class Runner {
         this.uncertain = true
         throw error
       }
-      if (error instanceof MapStatisticsError) throw error
+      if (error instanceof MapStatisticsError || error instanceof ClassificationError) throw error
       if (signal.aborted) return fail(timeout.aborted && !exec.signal.aborted && !this.lifetime.signal.aborted ? 'TIMEOUT' : 'CANCELLED')
       return fail('OUTPUT_QC_FAILED')
     } finally {
@@ -273,7 +369,7 @@ class Runner {
 }
 
 /**
- * Probe the pinned Gazetteer reader and register one tool. Disposal awaits the current operation.
+ * Register the numeric and Census legend tools. Disposal awaits the current operation.
  * @param ctx - Native DSH services required by the adapter.
  * @param config Deployment workspace and archive approvals.
  * @returns A promise that resolves after registration or rejects an invalid deployment.
@@ -301,8 +397,29 @@ export async function apply(ctx: Context, config: Config) {
       return runner.execute(request.data, exec, backend)
     },
   })
+  const thematic = defineTool({
+    name: thematicTool,
+    description: 'Classify a numeric series or an approved GeoJSON property column and publish a thematic legend.',
+    parameters: {
+      values: { type: 'array', items: { oneOf: [{ type: 'number' }, { type: 'null' }] }, description: 'Numeric series with null for missing observations' },
+      input: { type: 'string', description: 'Approved GeoJSON FeatureCollection under assets, used with field' },
+      field: { type: 'string', description: 'Exact numeric feature property, used with input' },
+      method: { type: 'string', enum: classificationMethods, required: true, description: 'Classification method' },
+      k: { type: 'integer', required: true, description: 'Requested class count from 1 to 12' },
+      nodata: { type: 'number', description: 'Numeric missing-data sentinel' },
+      output: { type: 'string', required: true, description: 'A new runs/name in the Session workspace' },
+    },
+    output: { schema: { type: 'object', additionalProperties: true },
+      render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }] },
+    execute(args, exec) {
+      const request = thematicSpec.safeParse(args)
+      if (!request.success) throw new ClassificationError('INVALID_REQUEST', 'Choose values or an approved input and field, a method, 1 to 12 classes and a new runs directory.')
+      return runner.execute(request.data, exec)
+    },
+  })
   ctx.effect(() => {
     const unregister = ctx.tools.register(registration)
-    return async () => { unregister(); await runner.dispose() }
+    const unregisterThematic = ctx.tools.register(thematic)
+    return async () => { unregisterThematic(); unregister(); await runner.dispose() }
   })
 }

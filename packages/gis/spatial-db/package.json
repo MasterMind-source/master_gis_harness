@@ -19,15 +19,20 @@
     "cordis.patch.yml",
     "README.md",
     "README.zh.md",
-    "lib/backend.py"
+    "lib/backend.py",
+    "lib/recipe_worker.py",
+    "lib/recipes.json",
+    "README.i18n.yaml"
   ],
   "dependencies": {
     "@deepseek-ai/dsh-gis-sandbox-runner": "workspace:*",
-    "@deepseek-ai/dsh-util-values": "workspace:*"
+    "@deepseek-ai/dsh-util-values": "workspace:*",
+    "@deepseek-ai/schemastery": "workspace:~"
   },
   "peerDependencies": {
     "@deepseek-ai/cordis": "workspace:~",
-    "@deepseek-ai/dsh-tools": "workspace:*"
+    "@deepseek-ai/dsh-tools": "workspace:*",
+    "@deepseek-ai/dsh-gis-asset-registry": "workspace:*"
   },
   "devDependencies": {
     "@deepseek-ai/cordis": "workspace:~",
@@ -58,5 +63,14 @@
     "artifactKinds": [],
     "runtimeLayer": "local",
     "permissions": {}
+  },
+  "peerDependenciesMeta": {
+    "@deepseek-ai/dsh-gis-asset-registry": {
+      "optional": true
+    }
+  },
+  "scripts": {
+    "bundle": "tsc -p tsconfig.json && tsdown --config-loader native",
+    "prepack": "pnpm run bundle"
   }
 }

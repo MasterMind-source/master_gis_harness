@@ -6,9 +6,11 @@
     "tsBuildInfoFile": "lib/tsconfig.client.tsbuildinfo"
   },
   "files": [
+    "src/click-back.ts",
     "src/client/css.d.ts",
     "src/client/index.ts",
     "src/client/Pane.tsx",
+    "src/client/QgisPane.tsx",
     "src/client/AttachSelection.tsx",
     "src/client/DatasetPane.tsx",
     "src/client/MapView.tsx",

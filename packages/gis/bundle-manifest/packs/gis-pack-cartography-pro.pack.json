@@ -1,0 +1,14 @@
+{
+  "id": "gis-pack-cartography-pro",
+  "kind": "core",
+  "plugins": [
+    "gis-map-assets",
+    "gis-map-statistics",
+    "gis-map-styling",
+    "gis-map-layout",
+    "gis-map-labeling",
+    "gis-map-atlas",
+    "gis-map-production",
+    "gis-map-compliance"
+  ]
+}

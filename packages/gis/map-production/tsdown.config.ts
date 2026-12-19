@@ -8,5 +8,5 @@ export default defineConfig({
   fixedExtension: false,
   dts: false,
   clean: false,
-  copy: ['composite.py', 'backend.py', 'files.py', 'thematic.py', 'runtime.py'].map(name => ({ from: `src/${name}`, to: 'lib' })),
+  copy: ['pipeline.py', 'composite.py', 'backend.py', 'files.py', 'thematic.py', 'runtime.py'].map(name => ({ from: `src/${name}`, to: 'lib' })),
 })

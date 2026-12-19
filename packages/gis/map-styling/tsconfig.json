@@ -19,6 +19,18 @@
     },
     {
       "path": "../../sandbox/sandbox-policy"
+    },
+    {
+      "path": "../asset-registry/tsconfig.host.json"
+    },
+    {
+      "path": "../map-assets"
+    },
+    {
+      "path": "../map-statistics"
+    },
+    {
+      "path": "../sandbox-runner"
     }
   ]
 }

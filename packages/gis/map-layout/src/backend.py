@@ -13,7 +13,7 @@ import sqlite3
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from files import Refusal, Snapshot, exists, identity, png_leaf, publish, relative, require, workspace
+from files import Refusal, Snapshot, exists, identity, png_leaf, publish, relative, require, verify_gpkg, workspace
 from runtime import deny_network
 
 
@@ -119,23 +119,6 @@ def read_classes(snapshot, zones, args, max_zones, style):
             classes[key] = bisect.bisect_left(style['upperBounds'], mean)
     require(classes, 'BAND', 'Selected band has no zone results')
     return classes
-
-
-def verify_gpkg(path, layer):
-    # Read only a physical features table. Views and virtual tables are not layout datasets.
-    with path.open('rb') as stream:
-        header = stream.read(100)
-    require(header.startswith(b'SQLite format 3\x00') and header[68:72] == b'GPKG' and header[18:20] == b'\x01\x01',
-            'DRIVER', 'Expected a self-contained non-WAL GeoPackage')
-    with ExitStack() as stack:
-        db = sqlite3.connect(path.as_uri() + '?mode=ro&immutable=1', uri=True)
-        stack.callback(db.close)
-        db.execute('PRAGMA trusted_schema=OFF')
-        objects = {name: kind for schema, name, kind, *_ in db.execute('PRAGMA main.table_list') if schema == 'main'}
-        require(all(objects.get(name) == 'table' for name in (layer, 'gpkg_contents', 'gpkg_geometry_columns', 'gpkg_spatial_ref_sys')),
-                'ZONE_LAYER', 'Expected a physical GeoPackage feature table')
-        row = db.execute('SELECT data_type FROM gpkg_contents WHERE table_name = ?', (layer,)).fetchone()
-        require(row == ('features',), 'ZONE_LAYER', 'Expected a GeoPackage feature table')
 
 
 def load_layer(path, args, classes):

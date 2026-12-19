@@ -1,4 +1,4 @@
-/** Publish one bounded point-radius query through the native DSH tool registry. */
+/** Publish bounded queries on an approved PostGIS point relation. */
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-sandbox-policy'
 import type {} from '@deepseek-ai/dsh-session'
@@ -26,6 +26,8 @@ export interface Config {
   relationOid: number
   /** Execution deadline in milliseconds. */
   timeoutMs: number
+  /** Absolute root of the optional immutable Recipe registry. */
+  assetRegistryRoot?: string
 }
 
 export const name = 'gis-ext-postgis'
@@ -39,6 +41,7 @@ export const Config: z<Config> = z.object({
   datasetSha256: z.string().required(),
   relationOid: z.number().step(1).min(1).max(4_294_967_295).required(),
   timeoutMs: z.number().step(1).min(500).max(12_000).default(9000),
+  assetRegistryRoot: z.string(),
 })
 
 /** @param ctx - native DSH services. @param config - approved socket, relation and dataset identity. */
@@ -48,7 +51,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   ctx.effect(() => {
     const unregister = ctx.tools.register(defineTool({
       name: tool,
-      description: 'Find stable point IDs within a bounded EPSG:26918 radius in the approved PostGIS dataset. Writes a JSON list and receipt.',
+      description: 'Query approved EPSG:26918 PostGIS points by radius, nearest distance, or bounding box. Writes a JSON list and receipt.',
       parameters,
       output: { schema: output, render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }] },
       execute: (args, exec) => runner.execute(args, exec),

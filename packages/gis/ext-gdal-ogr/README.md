@@ -1,5 +1,5 @@
 ---
-description: "Bounded GDAL/OGR provider adapter with a fixed algorithm allowlist."
+description: "Inspect, translate, reproject, derive terrain rasters, clip or contour local datasets with GDAL and OGR."
 kind: package-reference
 ---
 
@@ -9,18 +9,19 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-Bounded GDAL/OGR provider adapter with a fixed algorithm allowlist.
+Inspect, translate, reproject, derive terrain rasters, clip or contour local datasets with GDAL and OGR.
 
 ## Table of Contents
 
 - [Usage](#usage)
+- [Choose a recipe](#choose-a-recipe)
 - [Dev Note](#dev-note)
 - [Model Experience](#model-experience)
 - [Known Limitations and Deferred Work](#known-limitations-and-deferred-work)
 
 ## Usage
 
-`gis_ext_gdal_ogr.run` is a bounded provider adapter for four fixed algorithms.
+`gis_ext_gdal_ogr.run` supports these legacy calls.
 
 - `gdal.info.raster` reads a local raster descriptor.
 - `gdal.translate.raster` writes a new GeoTIFF and optionally selects bands.
@@ -28,6 +29,14 @@ Bounded GDAL/OGR provider adapter with a fixed algorithm allowlist.
 - `ogr.translate.vector` copies one named local vector layer into a new GeoPackage.
 
 The adapter uses GDAL in the Linux worker. Set `python` to an absolute Linux path and `workspaceRoot` to the canonical host directory, including the drive on Windows. It does not accept arbitrary argv, SQL, expressions, URLs, VFS paths, driver names, or overwrite an existing destination. Outputs are reopened and hashed before publication. Scientific validation remains `UNVERIFIED`.
+
+## Choose a recipe
+
+The builtin recipes also expose `gdal.dem.slope`, `gdal.dem.hillshade`, `gdal.clip.raster`, `gdal.cutline.raster`, `gdal.contour.vector`, `ogr.reproject.vector` and `ogr.clip.vector`. Use `algorithm_id` for the operation, `params` for its bounded options, and a fresh output path. Recipe calls use a single GeoTIFF or GeoPackage. Raster cutline calls also require `cutline` and `cutlineLayer` for a local polygon GeoPackage.
+
+See the [recipe definitions](src/recipes.json) for parameter names, bounds and defaults. For a builtin recipe, an omitted `assetSnapshotDigest` selects the packaged family. If you supply the digest, it must match that family.
+
+For an installed [Recipe pack](../asset-registry/README.md), set `assetRegistryRoot` to the canonical registry directory. Supply the pack ID in `recipePack`, the manifest filename stem in `recipe`, and the exact `assetSnapshotDigest`. The pack may narrow the builtin parameter bounds and set defaults for an approved operation. The host and worker verify the same snapshot before execution, and the receipt records the selected algorithm and digest.
 
 ## Dev Note
 

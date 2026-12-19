@@ -1,0 +1,241 @@
+/** The Host keeps the flock's open file description across worker exits and project renames. */
+import { spawn } from 'node:child_process'
+import { createHash, randomUUID } from 'node:crypto'
+import { constants, fstatSync, lstatSync, renameSync, type BigIntStats } from 'node:fs'
+import { mkdir, open, realpath, rm, type FileHandle } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import { z } from 'zod'
+import { StudioError } from './protocol.ts'
+import type { ProjectBinding } from './worker.ts'
+
+const digest = z.string().regex(/^[a-f0-9]{64}$/u)
+const record = z.strictObject({
+  projectId: digest, canonicalPath: z.string(), ownerPid: z.int().positive(), sessionId: z.string(),
+  leaseGeneration: z.int().positive(), acquiredAt: z.string(),
+  state: z.enum(['mode_b', 'handing_over', 'mode_a', 'committing', 'closed']),
+  nonce: z.uuid(), baseSha256: digest.nullable(), newSha256: digest.nullable(),
+})
+type RecordData = z.infer<typeof record>
+const flags = constants.O_NOFOLLOW | constants.O_NONBLOCK
+
+// flock belongs to the open file description shared with fd 3, not to the short-lived interpreter.
+async function acquire(fd: number, binding: ProjectBinding) {
+  const code = 'import fcntl,sys\ntry: fcntl.flock(3, fcntl.LOCK_EX | fcntl.LOCK_NB)\nexcept BlockingIOError: sys.exit(2)'
+  const child = spawn(binding.python, ['-I', '-B', '-S', '-c', code], {
+    stdio: ['ignore', 'ignore', 'ignore', fd], env: { PATH: '/usr/bin:/bin' },
+    timeout: binding.timeoutMs, killSignal: 'SIGKILL',
+  })
+  let failure: Error | undefined
+  child.on('error', (error) => { failure = error })
+  const status = await new Promise<number | null>(resolve => child.once('close', resolve))
+  if (status === 2) throw new StudioError('LOCK_CONFLICT')
+  if (failure || status !== 0) throw new StudioError('LOCK_LOST', { cause: failure })
+}
+
+async function syncParent(path: string) {
+  const dir = await open(dirname(path), constants.O_RDONLY | constants.O_DIRECTORY)
+  try { await dir.sync() } finally { await dir.close() }
+}
+
+function unchanged(path: string, before: BigIntStats, code: 'CAS_CONFLICT' | 'INVALID_PROJECT') {
+  try {
+    const current = lstatSync(path, { bigint: true })
+    if (current.dev !== before.dev || current.ino !== before.ino || current.ctimeNs !== before.ctimeNs) {
+      throw new StudioError(code)
+    }
+  } catch (cause) { throw new StudioError(code, { cause }) }
+}
+
+async function snapshot(path: string, code: 'CAS_CONFLICT' | 'INVALID_PROJECT', destination?: string) {
+  try {
+    const file = await open(path, constants.O_RDONLY | flags)
+    try {
+      const before = await file.stat({ bigint: true })
+      if (!before.isFile() || before.nlink !== 1n || await realpath(path) !== path) throw new StudioError(code)
+      const hash = createHash('sha256')
+      const copy = destination ? await open(destination, 'wx', 0o600) : undefined
+      try {
+        const chunks: AsyncIterable<Buffer> = file.createReadStream({ autoClose: false })
+        for await (const chunk of chunks) {
+          hash.update(chunk)
+          if (copy) await copy.writeFile(chunk)
+        }
+        if (copy) {
+          const after = await copy.stat({ bigint: true })
+          if (after.ino === before.ino || after.nlink !== 1n || after.size !== before.size) throw new StudioError(code)
+          await copy.sync()
+        }
+      } finally { await copy?.close() }
+      unchanged(path, before, code)
+      return { sha256: hash.digest('hex'), before }
+    } finally { await file.close() }
+  } catch (cause) {
+    throw new StudioError(code, { cause })
+  }
+}
+
+function privateDirectory(data: RecordData) {
+  return join(tmpdir(), 'qgis-studio-' + data.projectId + '-' + data.nonce)
+}
+
+function candidate(data: RecordData) {
+  return join(dirname(data.canonicalPath), '.studio-' + data.projectId + '-' + data.nonce + '.qgz')
+}
+
+async function discard(data: RecordData) {
+  if (data.baseSha256 === null) return
+  await rm(candidate(data), { force: true })
+  await rm(privateDirectory(data), { recursive: true, force: true })
+}
+
+/** Persistent generation and write intent for one approved canonical path. Never unlink the lock inode. */
+export class ProjectLock {
+  private stamp?: bigint
+
+  private constructor(private readonly file: FileHandle, private data: RecordData,
+    private readonly projectPath: string) {}
+
+  /** @param sessionId - Authenticated owner.
+   * @param binding - Approved path and interpreter.
+   * @returns An exclusive lease after reconciling any abandoned private copy or interrupted rename.
+   */
+  static async claim(sessionId: string, binding: ProjectBinding) {
+    const canonicalPath = join(binding.workspaceRoot, binding.projectPath)
+    if (await realpath(canonicalPath) !== canonicalPath) throw new StudioError('INVALID_INPUT')
+    const projectId = createHash('sha256').update(canonicalPath).digest('hex')
+    const file = await open(canonicalPath + '.studio.lock', constants.O_RDWR | constants.O_CREAT | flags, 0o600)
+    try {
+      await acquire(file.fd, binding)
+      const info = await file.stat()
+      if (!info.isFile() || info.nlink !== 1 || info.size > 65536) throw new StudioError('LOCK_LOST')
+      const raw = await file.readFile('utf8')
+      const previous = raw ? record.parse(JSON.parse(raw)) : undefined
+      const data = record.parse({
+        projectId, canonicalPath, ownerPid: process.pid, sessionId, nonce: randomUUID(),
+        leaseGeneration: (previous?.leaseGeneration ?? 0) + 1, acquiredAt: new Date().toISOString(),
+        state: 'mode_b', baseSha256: null, newSha256: null,
+      })
+      const lock = new ProjectLock(file, data, binding.projectPath)
+      lock.check()
+      if (previous) {
+        if (previous.canonicalPath !== canonicalPath || previous.projectId !== projectId) throw new StudioError('LOCK_LOST')
+        if (previous.baseSha256 !== null) {
+          const { sha256: current } = await snapshot(canonicalPath, 'CAS_CONFLICT')
+          if (current !== previous.baseSha256 && (previous.state !== 'committing' || current !== previous.newSha256)) {
+            throw new StudioError('WRITE_UNKNOWN')
+          }
+          await discard(previous)
+        }
+      }
+      await lock.save(data)
+      await syncParent(canonicalPath)
+      return lock
+    } catch (cause) {
+      await file.close()
+      throw cause instanceof StudioError ? cause : new StudioError('LOCK_LOST', { cause })
+    }
+  }
+
+  /** Current durable lease identity and digests. */
+  get info(): Readonly<RecordData> { return this.data }
+
+  /** Preserve the approved directory depth for workspace-relative desktop layers. */
+  get privateCopyPath() { return join(privateDirectory(this.data), 'workspace', this.projectPath) }
+
+  /** Check the locked descriptor against its directory entry, including after canonical replacement. */
+  check() {
+    try {
+      const held = fstatSync(this.file.fd, { bigint: true })
+      const actual = lstatSync(this.data.canonicalPath + '.studio.lock', { bigint: true })
+      if (!held.isFile() || held.nlink !== 1n || held.dev !== actual.dev || held.ino !== actual.ino
+        || (this.stamp !== undefined && held.ctimeNs !== this.stamp)) {
+        throw new StudioError('LOCK_LOST')
+      }
+    } catch (cause) { throw new StudioError('LOCK_LOST', { cause }) }
+  }
+
+  private async save(data: RecordData) {
+    this.check()
+    const bytes = Buffer.from(JSON.stringify(record.parse(data)) + '\n')
+    if (bytes.length > 65536) throw new StudioError('INVALID_INPUT')
+    const written = await this.file.write(bytes, 0, bytes.length, 0)
+    if (written.bytesWritten !== bytes.length) throw new StudioError('LOCK_LOST')
+    await this.file.truncate(bytes.length)
+    await this.file.sync()
+    this.stamp = (await this.file.stat({ bigint: true })).ctimeNs
+    this.data = data
+  }
+
+  /** @param baseSha256 - Last clean worker digest.
+   * @returns Completion after a distinct, single-link private copy is ready.
+   */
+  async begin(baseSha256: string) {
+    await this.save({ ...this.data, state: 'handing_over', nonce: randomUUID(), baseSha256,
+      leaseGeneration: this.data.leaseGeneration + 1 })
+    await mkdir(privateDirectory(this.data), { mode: 0o700 })
+    await mkdir(dirname(this.privateCopyPath), { recursive: true, mode: 0o700 })
+    const copy = await snapshot(this.data.canonicalPath, 'CAS_CONFLICT', this.privateCopyPath)
+    if (copy.sha256 !== baseSha256) throw new StudioError('CAS_CONFLICT')
+    await this.save({ ...this.data, state: 'mode_a' })
+  }
+
+  /** @returns A frozen same-directory candidate for validation with canonical relative layer paths. */
+  async stage() {
+    this.check()
+    const path = candidate(this.data)
+    const { sha256 } = await snapshot(this.privateCopyPath, 'INVALID_PROJECT', path)
+    return { path, sha256 }
+  }
+
+  /** @param sha256 - Digest verified by the preflight worker.
+   * @returns Completion after durable replacement. A committing record survives an uncertain outcome.
+   */
+  async publish(sha256: string) {
+    const path = candidate(this.data)
+    const staged = await snapshot(path, 'INVALID_PROJECT')
+    const desktop = await snapshot(this.privateCopyPath, 'INVALID_PROJECT')
+    if (staged.sha256 !== sha256 || desktop.sha256 !== sha256) throw new StudioError('INVALID_PROJECT')
+    await this.save({ ...this.data, state: 'committing', newSha256: sha256 })
+    try {
+      const base = await this.verifyBase()
+      this.check()
+      unchanged(this.privateCopyPath, desktop.before, 'INVALID_PROJECT')
+      unchanged(path, staged.before, 'INVALID_PROJECT')
+      unchanged(this.data.canonicalPath, base, 'CAS_CONFLICT')
+    } catch (error) {
+      await this.save({ ...this.data, state: 'mode_a', newSha256: null })
+      throw error
+    }
+    // No asynchronous work between the final identity checks and replacement.
+    renameSync(path, this.data.canonicalPath)
+    await syncParent(this.data.canonicalPath)
+  }
+
+  /** @returns Completion only if the canonical file still matches the handover digest. */
+  async verifyBase() {
+    this.check()
+    const base = await snapshot(this.data.canonicalPath, 'CAS_CONFLICT')
+    if (base.sha256 !== this.data.baseSha256) throw new StudioError('CAS_CONFLICT')
+    return base.before
+  }
+
+  /** @returns Completion after removing the unpublished validation file. */
+  async unstage() { await rm(candidate(this.data), { force: true }) }
+
+  /** @returns Completion after private files are removed and Mode B ownership is durable. */
+  async finish() {
+    await discard(this.data)
+    await this.save({ ...this.data, state: 'mode_b', baseSha256: null, newSha256: null })
+  }
+
+  /** @returns Descriptor release after cleanup. Preserve unresolved publication intent for the next owner. */
+  async close() {
+    try {
+      await discard(this.data)
+      if (this.data.state !== 'committing') {
+        await this.save({ ...this.data, state: 'closed', baseSha256: null, newSha256: null })
+      }
+    } finally { await this.file.close() }
+  }
+}

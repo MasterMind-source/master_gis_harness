@@ -30,6 +30,10 @@ Call `raster.thermal.decode_surface_temperature` with the approved declaration a
 
 The tool publishes `temperature.tif` and `uncertainty.tif` as Float32 on the approved native-grid window with the same NaN mask. The `gis-harness/landsat-temperature-receipt@1.0` JSON records the original product and algorithm, units, formulas, counts, ranges, pixel window and verified hashes. The controlled Fedora 43 runtime uses GDAL 3.11.5, PROJ 9.6.2, CPython 3.14, NumPy 2.3.5 and Bubblewrap. Each input raster is limited to 128 MiB and the output window to 2,048 pixels per axis. An empty eligible window fails before publication. `CANCELLED` confirms the operation stopped before publication. `OUTPUT_COMMITTED` identifies the receipt when publication wins cancellation. Inspect the workspace after `OUTCOME_UNKNOWN`.
 
+Set `assetRegistryRoot` to the asset registry directory to enable installed profiles. Use the [bundled profile](src/dataset-profile.json) as the JSON template for a `dataset-profile` pack. Select an installed profile with `profileId` (the root JSON filename without its extension), `profilePack` and the full `assetSnapshotDigest`. Omit these fields to use the digest-pinned defaults. An explicit selection records the snapshot digest and the profile file SHA-256 in the receipt.
+
+The thermal profile supplies temperature and uncertainty calibration. Brightness temperature and emissivity correction require the metadata field `PROFILE_INPUT_QUANTITY` with value `SPECTRAL_RADIANCE_W_M2_SR_UM` and matching band 10 K1 and K2 constants. Those modes retain the source QA uncertainty without propagation through the temperature formulas.
+
 ## Dev Note
 
 None.

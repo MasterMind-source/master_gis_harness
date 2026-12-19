@@ -1,3 +1,4 @@
+import { recipeFields, recipeReceiptFields } from './recipes.ts'
 import type { InferArgs, ParameterSchemaSpec, ValueSchemaSpec } from '@deepseek-ai/dsh-tools'
 import { createHash } from 'node:crypto'
 import { z } from 'zod'
@@ -11,7 +12,7 @@ export const noData = -16_777_216
 const text = { type: 'string', required: true } as const
 const num = { type: 'number', required: true } as const
 const integer = { type: 'integer', required: true } as const
-export const parameters = {
+const legacyParameters = {
   toolName: { ...text, const: toolName },
   input: { ...text, description: 'Approved Session-relative Float32 GeoTIFF path.' },
   outputDir: { ...text, description: 'Unused directory name under the Session runs directory.' },
@@ -20,6 +21,9 @@ export const parameters = {
   nodataPolicy: { ...text, const: nodataPolicy },
 } as const satisfies ParameterSchemaSpec
 
+/** Legacy input fields with optional snapshot selection. */
+export const parameters = { ...legacyParameters, ...recipeFields } as const
+
 /** Fixed WhiteboxTools range request and rectangular window. */
 export type Args = InferArgs<typeof parameters>
 
@@ -27,7 +31,7 @@ const grid = { type: 'object', additionalProperties: false, required: true, prop
   crs: { ...text, const: crs }, west: num, south: num, east: num, north: num, rows: integer, cols: integer,
   cellSize: num,
 } } as const
-export const output = { type: 'object', additionalProperties: false, properties: {
+const legacyOutput = { type: 'object', additionalProperties: false, properties: {
   success: { type: 'boolean', const: true, required: true },
   tool: { ...text, const: tool }, toolName: { ...text, const: toolName },
   nodataPolicy: { ...text, const: nodataPolicy }, filterX: { ...integer, enum: windows }, filterY: { ...integer, enum: windows },
@@ -37,7 +41,16 @@ export const output = { type: 'object', additionalProperties: false, properties:
   qc: { ...text, const: 'PASS' }, scientificValidation: { ...text, const: 'UNVERIFIED' },
 } } as const satisfies ValueSchemaSpec
 
+/** Receipt schema with snapshot identity on explicit recipe calls. */
+export const output = { ...legacyOutput, properties: {
+  ...legacyOutput.properties, toolName: text, ...recipeReceiptFields,
+  nodataPolicy: { ...text, enum: [nodataPolicy, 'ENGINE_NATIVE'] },
+} } as const
+
 const messages = {
+  ASSET_SNAPSHOT_DRIFT: 'Select the exact immutable recipe snapshot.',
+  INVALID_PARAMETERS: 'Use only parameters and values declared for this recipe.',
+  CAPABILITY_NOT_APPROVED: 'Select a supported recipe for this engine.',
   INVALID_ARGUMENT: 'Use RangeFilter, window dimensions 3 or 5, the strict NoData policy and a new output directory.',
   PATH_DENIED: 'Use an approved raster and runs directory in the writable Session workspace.',
   INPUT_CHANGED: 'Check the raster against its registered SHA-256.',
@@ -71,11 +84,11 @@ export function digest(value: Uint8Array | string): string {
   return createHash('sha256').update(value).digest('hex')
 }
 
-export const schemaHash = digest(JSON.stringify({ parameters, output }))
+export const schemaHash = digest(JSON.stringify({ parameters: legacyParameters, output: legacyOutput }))
 export const hashSyntax = /^[0-9a-f]{64}$/u
 export const workerReply = z.discriminatedUnion('status', [
   z.strictObject({
-    status: z.literal('ok'), hash: z.string().regex(hashSyntax), size: z.number().int().positive(),
+    status: z.literal('ok'), assetSnapshotDigest: z.string().regex(hashSyntax), recipeAlgorithm: z.string(), hash: z.string().regex(hashSyntax), size: z.number().int().positive(),
     sourceValidCells: z.number().int().positive(), validCells: z.number().int().nonnegative(),
     valueUnit: z.enum(['m', 'UNKNOWN']), sourceNoData: z.number().nullable(), gdal: z.literal('3.11.5'),
     grid: z.strictObject({ crs: z.literal(crs), west: z.number(), south: z.number(), east: z.number(),
@@ -83,5 +96,6 @@ export const workerReply = z.discriminatedUnion('status', [
   }),
   z.strictObject({ status: z.literal('error'), code: z.enum([
     'FORMAT_UNSUPPORTED', 'BUDGET_EXCEEDED', 'PROCESS_FAILED', 'OUTPUT_QC_FAILED', 'BACKEND_UNAVAILABLE',
+    'ASSET_SNAPSHOT_DRIFT', 'INVALID_PARAMETERS', 'INVALID_ARGUMENT', 'CAPABILITY_NOT_APPROVED',
   ]) }),
 ])

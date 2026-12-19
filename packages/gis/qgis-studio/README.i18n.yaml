@@ -1,0 +1,52 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/gis/qgis-studio/README.md
+/:
+  en: 8ef1fdce90f4018e
+  zh: 6f6424574d6fd80b
+/deepseek-ai-dsh-gis-qgis-studio:
+  en: b4b2a76d112496f3
+  zh: 000e7a0515ed3590
+/deepseek-ai-dsh-gis-qgis-studio/summary:
+  en: e915fedd8d186eb8
+  zh: ee5fb6b4a3a4f3b8
+/deepseek-ai-dsh-gis-qgis-studio/table-of-contents:
+  en: afcffaa76e97417d
+  zh: e5d3b4b15dc757ec
+/deepseek-ai-dsh-gis-qgis-studio/configuration:
+  en: 19d37c356a9be762
+  zh: 11ee2f2edf42e483
+/deepseek-ai-dsh-gis-qgis-studio/rendering-and-selection:
+  en: a19daf2b9d8d38f2
+  zh: 346506bd045d12f2
+/deepseek-ai-dsh-gis-qgis-studio/cartography:
+  en: 7ef0056b825cb48f
+  zh: e93ed388f30b6445
+/deepseek-ai-dsh-gis-qgis-studio/desktop-handover:
+  en: f4a3e3ccf5f272c7
+  zh: b8a130278751a275
+/deepseek-ai-dsh-gis-qgis-studio/desktop-streaming:
+  en: 91f1c053c3119a4a
+  zh: b9241f2545f33998
+/deepseek-ai-dsh-gis-qgis-studio/dev-note:
+  en: 8db4174b4d6ff296
+  zh: 7045339c53d11a67
+/deepseek-ai-dsh-gis-qgis-studio/model-experience:
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/deepseek-ai-dsh-gis-qgis-studio/model-experience/project-tools:
+  en: 01baac9a17865388
+  zh: a0deedc228fa9513
+/deepseek-ai-dsh-gis-qgis-studio/model-experience/project-tools/what-the-model-sees:
+  en: 79b130161e15c8e6
+  zh: 0f07b51a9013f73f
+/deepseek-ai-dsh-gis-qgis-studio/model-experience/project-tools/token-effect:
+  en: 52e44d4059e29f46
+  zh: db2207d30602db6d
+/deepseek-ai-dsh-gis-qgis-studio/model-experience/project-tools/kv-cache-effect:
+  en: 5966868c3a149910
+  zh: 3d4c02fdf3b477e7
+/deepseek-ai-dsh-gis-qgis-studio/known-limitations-and-deferred-work:
+  en: 58a924a0ba3a6f33
+  zh: c8692c2bf0ebffab

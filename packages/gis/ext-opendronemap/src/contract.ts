@@ -1,9 +1,12 @@
 import type { InferArgs, ParameterSchemaSpec, ValueSchemaSpec } from '@deepseek-ai/dsh-tools'
 
+import { recipeFields } from './recipes.ts'
+
 export const pluginId = 'gis-ext-opendronemap'
 export const toolName = 'ext.opendronemap.inspect_dataset'
 const text = { type: 'string', required: true } as const
 export const parameters = {
+  ...recipeFields,
   dataset_ref: { ...text, description: 'Operator-approved JPEG dataset ID for this Session workspace.' },
   output_name: { ...text, description: 'Unused name in the authorized Session runs directory.' },
   expected_inputs: {

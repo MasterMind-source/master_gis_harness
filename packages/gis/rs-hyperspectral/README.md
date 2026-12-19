@@ -26,7 +26,11 @@ Enable the optional Linux bundle in a writable DSH Session workspace. For each a
 
 Call `spectral.match_angle` with the approved `input`, a `top` count from 1 to 10, and an unused `output` of the form `runs/name.json`. Marked bands and query nulls are removed from all comparisons. At least three bands and a nonzero query must remain. A reference with a null or zero norm on the retained set is excluded and its reason appears in the receipt. Each comparison uses the same retained bands and unweighted spectral angle in radians. Results sort by ascending angle, with exact ties ordered by ID. FWHM records the supplied passband identity.
 
-The `gis-harness/reflectance-angle-receipt@1.0` JSON includes the full ranking, excluded references, selected indexes, source identifiers, approval hash, and execution identity. The tool result provides the top matches and receipt SHA-256. Input is bounded to 4 MiB, 512 bands and 256 references. The receipt needs a local workspace that supports hard links and Linux procfs. `CANCELLED` confirms an operation stopped before publication. `OUTPUT_COMMITTED` supplies the receipt reference if publication wins cancellation. `OUTCOME_UNKNOWN` requires inspection before retry.
+The `gis-harness/reflectance-angle-receipt@1.0` JSON includes the full ranking, excluded references, selected indexes, source identifiers, approval hash, and execution identity. The tool result provides the top matches and receipt SHA-256. Input is bounded to 4 MiB, 512 bands and 256 references. The receipt needs a local workspace that supports exclusive renames and Linux procfs. `CANCELLED` confirms an operation stopped before publication. `OUTPUT_COMMITTED` supplies the receipt reference if publication wins cancellation. `OUTCOME_UNKNOWN` requires inspection before retry.
+
+Set `assetRegistryRoot` to the asset registry directory to enable installed profiles. Use the [bundled profile](src/dataset-profile.json) as the JSON template for a `dataset-profile` pack. Select an installed profile with `profileId` (the root JSON filename without its extension), `profilePack` and the full `assetSnapshotDigest`. Omit these fields to use the digest-pinned defaults. An explicit selection records the snapshot digest and the profile file SHA-256 in the receipt.
+
+The sensor profile supplies wavelength bounds, optional exact band centres, excluded one-based bands and the minimum shared-band count. A pair of one-based bands requests a normalized-difference index for the query on retained bands.
 
 ## Dev Note
 

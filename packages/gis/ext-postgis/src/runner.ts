@@ -8,8 +8,11 @@ import { lstat, realpath, writeFile } from 'node:fs/promises'
 
 import { basename, isAbsolute, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { digest, fail, hashSyntax, isRecipeError, parameters, queryId, reference, schemaHash, srid, tool, workerReply, type Args } from './contract.ts'
+import {
+  digest, fail, hashSyntax, isRecipeError, parameters, queryId, recipeSchemaHash, reference, schemaHash, srid, tool, workerReply, type Args,
+} from './contract.ts'
 import type { Config } from './index.ts'
+import { recipeResources, resolveRecipe, validRegistryRoot, type ResolvedSelection } from './recipes.ts'
 
 const worker = fileURLToPath(new URL('./backend.py', import.meta.url))
 
@@ -46,7 +49,8 @@ export class PostgisRunner {
     const port = Number(socketName.exec(basename(socketPath))?.[1])
 
     const peer = /^container:[0-9a-f]{64}\/\.s\.PGSQL\.\d+$/u.test(socketPath)
-    if (!isAbsolute(workspaceRoot) || resolve(workspaceRoot) !== workspaceRoot || workspaceRoot === '/' ||
+    if (!validRegistryRoot(config.assetRegistryRoot) || !isAbsolute(workspaceRoot) ||
+      resolve(workspaceRoot) !== workspaceRoot || workspaceRoot === '/' ||
       (!peer && (!isAbsolute(socketPath) || resolve(socketPath) !== socketPath || socketPath.startsWith(workspaceRoot + '/'))) ||
       !Number.isSafeInteger(port) || port < 1 || port > 65_535 ||
       ![connectionRef, datasetRef, datasetRevision].every(value => reference.test(value)) ||
@@ -128,7 +132,9 @@ export class PostgisRunner {
     const signal = AbortSignal.any([AbortSignal.timeout(this.config.timeoutMs), exec.signal, this.lifetime.signal])
     const interrupted = () => exec.signal.aborted || this.lifetime.signal.aborted ? cancelCode : timeoutCode
     if (isAborted(signal)) fail(interrupted())
-    const reply = await this.runJob({ mode: 'query', center: args.center, radiusM: args.radiusM, limit: args.limit }, signal)
+    const recipe = await resolveRecipe(args, this.config.assetRegistryRoot)
+    if (isAborted(signal)) fail(interrupted())
+    const reply = await this.runJob({ mode: 'query', center: args.center, radiusM: args.radiusM, limit: args.limit }, signal, recipe)
     if (reply.status === 'error') {
       if (reply.code === 'REMOTE_STATE_UNKNOWN') this.recoveryRequired = true
       fail(reply.code === 'CANCELLED' ? interrupted() : reply.code)
@@ -136,17 +142,27 @@ export class PostgisRunner {
     if (isAborted(signal)) fail(interrupted())
     if (reply.status !== 'ok' || reply.ids.length > args.limit || reply.ids.length > reply.checkedPoints ||
       (reply.truncated && (reply.ids.length !== args.limit || reply.checkedPoints <= args.limit))) fail('OUTPUT_QC_FAILED')
+    if (recipe ? reply.recipe?.recipeAlgorithm !== recipe.job.recipeAlgorithm
+      || reply.recipe.assetSnapshotDigest !== recipe.job.assetSnapshotDigest || reply.recipe.recipeSha256 !== recipe.job.recipeSha256
+      : reply.recipe !== undefined) fail('OUTPUT_QC_FAILED')
+    const nearest = recipe?.job.recipeAlgorithm === 'points_nearest_v1'
+    if (new Set(reply.ids).size !== reply.ids.length) fail('OUTPUT_QC_FAILED')
     let last = -(1n << 63n) - 1n
     for (const id of reply.ids) {
       const number = BigInt(id)
-      if (number <= last || number >= 1n << 63n) fail('OUTPUT_QC_FAILED')
+      if ((!nearest && number <= last) || number < -(1n << 63n) || number >= 1n << 63n) fail('OUTPUT_QC_FAILED')
       last = number
+    }
+    const recipeIdentity = reply.recipe && {
+      recipeAlgorithm: reply.recipe.recipeAlgorithm, assetSnapshotDigest: reply.recipe.assetSnapshotDigest,
+      recipeSha256: reply.recipe.recipeSha256,
     }
     const summary = {
       success: true, tool, queryId, sessionId: String(session.id), callId: String(exec.callId),
       connectionRef: this.config.connectionRef, datasetRef: args.datasetRef, datasetRevision: this.config.datasetRevision,
       srid, unit: 'm', matchedIds: reply.ids, returnedCount: reply.ids.length, truncated: reply.truncated,
       checkedPoints: reply.checkedPoints, qc: 'PASS', scientificValidation: 'UNVERIFIED',
+      ...recipeIdentity,
     } as const
     const matches = JSON.stringify({
       schemaVersion: 1, matchedIds: summary.matchedIds, returnedCount: summary.returnedCount, truncated: summary.truncated,
@@ -154,9 +170,11 @@ export class PostgisRunner {
     const outputSha256 = digest(matches)
     const receipt = JSON.stringify({
       ...summary, schemaVersion: 1, plugin: 'gis-ext-postgis', pluginVersion: '0.1.0', variant: 'local-unix-peer-fedora43',
-      backend: identity.backend, schemaHash, templateHash: identity.templateHash, relationOid: this.config.relationOid,
+      backend: identity.backend, schemaHash: recipe ? recipeSchemaHash : schemaHash,
+      templateHash: reply.recipe?.templateHash ?? identity.templateHash, relationOid: this.config.relationOid,
       orderedPointsSha256: this.config.datasetSha256,
-      parametersHash: digest(JSON.stringify([queryId, args.datasetRef, srid, args.center, args.radiusM, args.limit])),
+      parametersHash: digest(JSON.stringify([queryId, args.datasetRef, srid, args.center, args.radiusM, args.limit,
+        ...(recipe ? [recipe.job] : [])])),
       snapshot: { isolation: 'REPEATABLE READ READ ONLY', startedAt, completedAt: new Date().toISOString(), rollbackConfirmed: true },
       limits: { wallMs: this.config.timeoutMs, statementMs: 3000, lockMs: 1800, points: 10_000, ids: 1000, concurrency: 1 },
       artifact: { path: 'matches.json', sha256: outputSha256, sizeBytes: Buffer.byteLength(matches), mediaType: 'application/json' },
@@ -177,18 +195,26 @@ export class PostgisRunner {
       receipt: folder + '/receipt.json', receiptSha256: digest(receipt) }
   }
 
-  private async runJob(job: object, signal: AbortSignal) {
+  private async runJob(job: object, signal: AbortSignal, recipe?: ResolvedSelection) {
     await this.verifySocket()
     signal.throwIfAborted()
+    const pack = recipe?.pack
     try {
       return await withSandbox({
-        root: this.config.workspaceRoot, worker, inputs: [], inputBytes: 65536, outputBytes: 1048576,
+        root: this.config.workspaceRoot, worker, inputs: [], outputBytes: 1048576,
+        inputBytes: 65536 + (pack ? pack.index.length + pack.bytes.length : 0),
+        ...(recipe && { resources: [...recipeResources, ...(pack ? [pack.python] : [])] }),
         stdoutBytes: 65536, memoryBytes: 536870912, postgis: { socket: this.config.socketPath, port: this.port },
       }, AbortSignal.timeout(17000), async (task) => {
         await task.prepare('request.json', JSON.stringify({
           ...job, port: this.port, relationOid: this.config.relationOid,
           datasetRevision: this.config.datasetRevision, datasetSha256: this.config.datasetSha256,
+          ...(recipe && { selection: recipe.selection, recipeJob: recipe.job }),
         }))
+        if (pack) {
+          await task.prepare('snapshot.json', pack.index)
+          await task.prepare('recipe.json', pack.bytes)
+        }
         const path = join(task.input, '..', 'app', 'cancel')
         await writeFile(path, '0', { flag: 'wx', mode: 0o600 })
         let pending: Promise<boolean> | undefined

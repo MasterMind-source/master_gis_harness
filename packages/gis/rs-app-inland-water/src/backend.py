@@ -1,4 +1,6 @@
 """Evaluate the published Funil two-band point model for bounded, authorized Rrs rows."""
+
+from runpy import run_path
 from collections import Counter
 import csv
 from decimal import Decimal, ROUND_HALF_EVEN, localcontext
@@ -11,13 +13,6 @@ import resource
 import sys
 
 
-PROFILE = json.loads(Path('/app/backend-profile.json').read_text())
-LIMITS = PROFILE['limits']
-MODEL = PROFILE['model']
-SLOPE, INTERCEPT = Decimal(MODEL['slope']), Decimal(MODEL['intercept'])
-ROUNDING = Decimal(1).scaleb(-MODEL['roundingPlaces'])
-FIELDS = ('sample_id', 'rrs_665_sr_inv', 'rrs_709_sr_inv', 'suspect', 'flagged')
-HEADER = ('sample_id', 'status', 'ratio_709_to_665', 'estimated_chla_ug_l')
 ID = re.compile(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,63}')
 NUMBER = re.compile(r'[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]{1,2})?')
 STATUSES = ('ESTIMATED', 'QC_FLAGGED', 'QC_UNKNOWN', 'MISSING_RRS', 'NON_POSITIVE_RRS', 'NEGATIVE_ESTIMATE')
@@ -128,6 +123,20 @@ def main():
 
 
 if __name__ == '__main__':
+    profile_worker = run_path(str(Path(__file__).with_name("profile_worker.py")))
+    try:
+        PROFILE = profile_worker["select_profile"]()
+    except profile_worker["ProfileRefusal"] as error:
+        print(json.dumps(dict(status="error", code=str(error))))
+        sys.exit(0)
+    LIMITS = PROFILE['limits']
+    MODEL = PROFILE['model']
+    red_nm, nir_nm = MODEL['wavelengthNm']
+    FIELDS = ('sample_id', f'rrs_{red_nm}_sr_inv', f'rrs_{nir_nm}_sr_inv', 'suspect', 'flagged')
+    HEADER = ('sample_id', 'status', f'ratio_{nir_nm}_to_{red_nm}', 'estimated_chla_ug_l')
+    SLOPE, INTERCEPT = Decimal(MODEL['slope']), Decimal(MODEL['intercept'])
+    ROUNDING = Decimal(1).scaleb(-MODEL['roundingPlaces'])
+
     try:
         reply = main()
     except Rejected as error:

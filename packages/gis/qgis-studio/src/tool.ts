@@ -1,0 +1,198 @@
+/** Session-bound Studio actions. PNG bytes and WebSocket protocols stay outside tool results. */
+import { AsyncLocalStorage } from 'node:async_hooks'
+import { randomUUID } from 'node:crypto'
+import { lstat, realpath } from 'node:fs/promises'
+import { isAbsolute, join, relative, sep } from 'node:path'
+import type { Context } from '@deepseek-ai/cordis'
+import { defineTool, ToolArgsError, type ToolRunContext } from '@deepseek-ai/dsh-tools'
+import type { QgisStudio } from './index.ts'
+import type { ModeAPeer, ModeAGateway } from './mode-a-gateway.ts'
+import type { LeaseKey } from './project.ts'
+import { StudioError, wire } from './protocol.ts'
+
+type DesktopAction = 'mode_a_start' | 'mode_a_ticket'
+type Ticket = ReturnType<ModeAGateway['mint']>
+type Agent = NonNullable<ToolRunContext['agent']>
+interface DesktopCall {
+  id: ToolRunContext['callId']
+  agent: Agent
+  action: DesktopAction
+  key: LeaseKey
+  peer: ModeAPeer
+  reply?: Ticket | { backend: Ticket['backend'] }
+}
+
+const toolName = 'gis.qgis.handover'
+
+/** Only the authenticated Host invocation receives the single-use WebSocket protocol. */
+export class DesktopCalls {
+  private readonly active = new AsyncLocalStorage<DesktopCall>()
+
+  constructor(private readonly ctx?: Context) {}
+
+  /** Run an owner request through the Session's ordinary tool policy and executor.
+   * @param sessionId - Authenticated workspace Session.
+   * @param root - Workspace from the same lookup.
+   * @param action - Start the desktop or request a connection.
+   * @param projectId - Approved project identifier.
+   * @param leaseGeneration - Generation returned by begin.
+   * @param peer - Owner from the Remote invocation.
+   * @param signal - Request lifetime.
+   * @returns Backend or private connection descriptor for the parent page.
+   */
+  async run(sessionId: Agent['id'], root: string, action: DesktopAction, projectId: string,
+    leaseGeneration: number, peer: ModeAPeer, signal: AbortSignal): Promise<NonNullable<DesktopCall['reply']>> {
+    const ctx = this.ctx
+    const agent = ctx?.get('agents')?.get(sessionId)
+    if (!ctx || !agent || agent.id !== sessionId || agent.session !== ctx.get('sessions')?.get(sessionId)
+      || agent.session.header.cwd !== root || peer.principal.kind !== 'owner' || peer.signal.aborted
+      || !ctx.get('webServer') || !ctx.get('connection')
+      || !['mode_a_start', 'mode_a_ticket'].includes(action)) throw new StudioError('STALE_LEASE')
+    const id = randomUUID() as ToolRunContext['callId']
+    const call: DesktopCall = { id, agent, peer, action, key: { sessionId, projectId, leaseGeneration } }
+    const lifetime = AbortSignal.any([signal, peer.signal])
+    const batch = await this.active.run(call, () => ctx.tools.execute({
+      agent, signal: lifetime,
+      calls: [{ type: 'tool-call', name: toolName, id, arguments: JSON.stringify({ action, projectId, leaseGeneration }) }],
+    }))
+    lifetime.throwIfAborted()
+    if (batch.results[0]?.result.isError !== false || !call.reply) throw new StudioError('MODE_A_FAILED')
+    return call.reply
+  }
+
+  /** @internal Only the exact delegated call can use the admitted peer. */
+  authorize(exec: ToolRunContext, action: DesktopAction, key: LeaseKey): DesktopCall {
+    const call = this.active.getStore()
+    if (!call || call.id !== exec.callId || call.agent !== exec.agent || call.action !== action
+      || call.peer.signal.aborted || call.key.sessionId !== key.sessionId || call.key.projectId !== key.projectId
+      || call.key.leaseGeneration !== key.leaseGeneration) throw new StudioError('STALE_LEASE')
+    return call
+  }
+}
+
+interface OpenConfig {
+  trustedRoots: string[]
+  python: string
+  timeoutMs: number
+}
+
+async function approved(root: string, projectPath: string, config: OpenConfig) {
+  const trusted = config.trustedRoots.some((base) => {
+    const part = relative(base, root)
+    return part !== '..' && !part.startsWith('..' + sep) && !isAbsolute(part)
+  })
+  if (!trusted || !isAbsolute(root) || projectPath.length > 4096 || !/\.qgz$/iu.test(projectPath)
+    || /[\\:\0]/u.test(projectPath) || projectPath.split('/').some(p => !p || p === '.' || p === '..')) {
+    throw new StudioError('INVALID_INPUT')
+  }
+  const path = join(root, projectPath)
+  try {
+    const info = await lstat(path)
+    if (!info.isFile() || info.nlink !== 1 || await realpath(root) !== root || await realpath(path) !== path) {
+      throw new StudioError('INVALID_INPUT')
+    }
+  } catch (cause) { throw new StudioError('INVALID_INPUT', { cause }) }
+  return { workspaceRoot: root, projectPath, python: config.python, timeoutMs: config.timeoutMs, initialRevision: 1 }
+}
+
+/** @param studio - Session-scoped project registry.
+ * @param config - Operator-approved workspaces and PyQGIS runtime. Omission disables tool opens.
+ * @returns Studio actions bound to the executing Session and its approved workspace.
+ */
+export function handoverTool(studio: QgisStudio, config?: OpenConfig) {
+  return defineTool({
+    name: toolName,
+    description: 'Open a reviewed workspace .qgz by projectPath. Render a view {width,height,extent:[west,south,east,north]} '
+      + 'at projectRevision, then pick a pixel {x,y,layerId?} with that revision and requestSeq. Check status or begin '
+      + 'desktop editing of a clean project. Probe helpers with mode_a_probe. Only an authenticated viewer can start or '
+      + 'request a ticket. Commit to replace the saved project or abort to discard the copy using projectId and '
+      + 'leaseGeneration from begin. Close releases the lock and discards unsaved edits.',
+    parameters: {
+      action: { type: 'string', required: true, enum: ['status', 'begin', 'commit', 'abort', 'open', 'render', 'pick',
+        'mode_a_probe', 'mode_a_start', 'mode_a_ticket', 'close'] },
+      projectId: { type: 'string' },
+      leaseGeneration: { type: 'integer' },
+      projectPath: { type: 'string' },
+      projectRevision: { type: 'integer' },
+      requestSeq: { type: 'integer' },
+      view: { type: 'object', additionalProperties: true },
+      pixel: { type: 'object', additionalProperties: true },
+    },
+    output: {
+      schema: { type: 'object', additionalProperties: true },
+      render: (_args: unknown, value: object) => [{ type: 'text' as const, text: JSON.stringify(value) }],
+    },
+    async execute({ action, projectId, leaseGeneration, projectPath, view, pixel, projectRevision, requestSeq }, exec) {
+      const { agent, signal } = exec
+      signal.throwIfAborted()
+      const session = agent?.session
+      if (!agent || !session?.header.cwd) throw new ToolArgsError(['Open a QGIS Studio project in this Session.'])
+      const sessionId = session.id
+      const root = session.header.cwd
+      try {
+        if (action === 'mode_a_probe') {
+          const status = studio.modeA.probe()
+          return { ...status, missingHelpers: [...status.missingHelpers] }
+        }
+        if (action === 'open') {
+          if (!config || !projectPath || agent.id !== sessionId) throw new StudioError('INVALID_INPUT')
+          const binding = await approved(root, projectPath, config)
+          signal.throwIfAborted()
+          await studio.open(sessionId, binding)
+          if (signal.aborted) {
+            await studio.close(sessionId)
+            signal.throwIfAborted()
+          }
+        }
+        const worker = studio.current(sessionId, root)
+        if (action === 'close') {
+          await studio.close(sessionId)
+          return { mode: 'closed' }
+        }
+        if (action === 'render') {
+          const parsed = wire.view.safeParse(view)
+          if (!parsed.success || projectRevision === undefined) throw new StudioError('INVALID_INPUT')
+          const { width, height, extent, requestSeq } = await worker.render(parsed.data, projectRevision)
+          return { projectRevision, requestSeq, width, height, extent }
+        }
+        if (action === 'pick') {
+          const parsed = wire.pixel.safeParse(pixel)
+          if (!parsed.success || projectRevision === undefined || requestSeq === undefined) throw new StudioError('INVALID_INPUT')
+          const selection = await worker.pick({ projectRevision, requestSeq }, parsed.data)
+          if (!selection) return { selection: null }
+          await studio.verifySelection(sessionId, root, selection)
+          const { fids, ...hit } = selection
+          return { selection: { ...hit, ...(fids ? { fids } : {}) } }
+        }
+        if (action === 'open' || action === 'status' || action === 'begin') {
+          const lease = action === 'begin' ? await studio.beginModeAHandover(sessionId) : studio.lease(sessionId)
+          return { mode: lease.mode, projectId: lease.projectId, leaseGeneration: lease.leaseGeneration,
+            projectRevision: lease.projectRevision, baseSha256: lease.baseSha256 }
+        }
+        if (!projectId || leaseGeneration === undefined) {
+          throw new ToolArgsError([action === 'commit' || action === 'abort'
+            ? 'Commit and abort require the projectId and leaseGeneration returned by begin.'
+            : 'Supply the projectId and leaseGeneration returned by begin.'])
+        }
+        const key = { sessionId, projectId, leaseGeneration }
+        if (action === 'mode_a_start' || action === 'mode_a_ticket') {
+          const call = studio.desktop.authorize(exec, action, key)
+          if (action === 'mode_a_start') {
+            call.reply = await studio.modeA.start(key)
+            return call.reply
+          }
+          if (!studio.modeA.probe().available) throw new StudioError('MODE_A_UNAVAILABLE')
+          const ticket = studio.modeA.gateway.mint(key, call.peer)
+          call.reply = ticket
+          return { backend: ticket.backend, expiresAt: ticket.expiresAt, viewer: ticket.viewer }
+        }
+        const result = action === 'commit' ? await studio.commitModeAHandover(key) : await studio.abortModeAHandover(key)
+        return { mode: result.mode, projectId, leaseGeneration, projectRevision: result.projectRevision,
+          ...('newSha256' in result && typeof result.newSha256 === 'string' ? { newSha256: result.newSha256 } : {}) }
+      } catch (error) {
+        if (error instanceof StudioError) throw new ToolArgsError([error.message])
+        throw error
+      }
+    },
+  })
+}

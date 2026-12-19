@@ -1,5 +1,5 @@
 ---
-description: "通过固定的 WhiteboxTools Open Core 计算栅格局部极差。"
+description: "使用 WhiteboxTools Open Core 测量局部栅格极差、预处理高程，或计算汇流累积、坡度、坡向及山体阴影。"
 kind: package-bundle
 ---
 
@@ -9,11 +9,12 @@ kind: package-bundle
 
 ## 概述
 
-通过固定的 WhiteboxTools Open Core 计算栅格局部极差。
+使用 WhiteboxTools Open Core 测量局部栅格极差、预处理高程，或计算汇流累积、坡度、坡向及山体阴影。
 
 ## 目录
 
 - [用法](#usage)
+- [选择配方](#choose-a-recipe)
 - [配置并运行](#configure-and-run)
 - [读回输出](#read-the-output)
 - [开发备注](#dev-note)
@@ -23,7 +24,16 @@ kind: package-bundle
 <a id="usage"></a>
 ## 用法
 
-此可选 Host 插件注册 `gis_ext_whitebox.run`，通过 `RangeFilter` 计算各矩形窗口内的最大值减最小值。已验环境为 Fedora 43 x86-64，使用 conda-forge WhiteboxTools Open Core 2.4.0 构建 `py314h7e8cd81_4` 和 GDAL 3.11.5。插件使用 DSH 原生 Session、沙箱策略和子进程服务，GIS 插件依赖为零。
+此可选 Host 插件注册 `gis_ext_whitebox.run`，通过 `RangeFilter` 计算各矩形窗口内的最大值减最小值。已验环境为 Fedora 43 x86-64，使用 conda-forge WhiteboxTools Open Core 2.4.0 构建 `py314h7e8cd81_4` 和 GDAL 3.11.5。插件使用 DSH 原生 Session、沙箱策略和子进程服务，
+
+<a id="choose-a-recipe"></a>
+## 选择配方
+
+通过 `recipe` 选择 `BreachDepressionsLeastCost`、`FillDepressions`、`D8FlowAccumulation`、`Slope`、`Aspect` 或 `Hillshade`。保留现有请求字段，并在 `params` 中提交有界配方选项。获准的 Open Core 二进制提供这些工具。
+
+参数名称、范围和默认值见[配方定义](src/recipes.json)。内置配方省略 `assetSnapshotDigest` 时使用随包分发的配方集；显式提供时必须匹配该配方集。
+
+使用已安装的 [Recipe 包](../asset-registry/README.zh.md)时，将 `assetRegistryRoot` 设为规范注册表路径。在 `recipePack` 中填写包 ID，在 `recipe` 中填写配方清单文件名去掉扩展名后的部分，并传入精确的 `assetSnapshotDigest`。配方包可收窄已批准操作的内置参数范围并设置默认值。宿主与工作进程在执行前核验同一快照，收据记录所选算法和摘要。
 
 <a id="configure-and-run"></a>
 ## 配置并运行

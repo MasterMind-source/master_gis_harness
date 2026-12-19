@@ -1,5 +1,5 @@
 ---
-description: "Smooth an approved GeoTIFF with a bounded SAGA circular mean."
+description: "Smooth, sharpen or derive terrain rasters from an approved GeoTIFF with SAGA."
 kind: package-bundle
 ---
 
@@ -9,11 +9,12 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-Smooth an approved GeoTIFF with a bounded SAGA circular mean.
+Smooth, sharpen or derive terrain rasters from an approved GeoTIFF with SAGA.
 
 ## Table of Contents
 
 - [Usage](#usage)
+- [Choose a recipe](#choose-a-recipe)
 - [Configure the runtime](#configure-the-runtime)
 - [Smooth and read a GeoTIFF](#smooth-and-read-a-geotiff)
 - [Dev Note](#dev-note)
@@ -22,7 +23,15 @@ Smooth an approved GeoTIFF with a bounded SAGA circular mean.
 
 ## Usage
 
-This optional Host plugin exposes `gis_ext_saga_gis.run` for SAGA Simple Filter, library `grid_filter`, tool 0. The tested runtime uses Debian SAGA `9.8.0+dfsg-1` amd64 artifacts on Fedora 43 x86-64 with GDAL 3.11.5. The plugin uses native DSH Session, sandbox policy and local subprocess services. It has zero GIS plugin dependencies.
+This optional Host plugin exposes `gis_ext_saga_gis.run` for SAGA Simple Filter, library `grid_filter`, tool 0. The tested runtime uses Debian SAGA `9.8.0+dfsg-1` amd64 artifacts on Fedora 43 x86-64 with GDAL 3.11.5. The plugin uses native DSH Session, sandbox policy and local subprocess services.
+
+## Choose a recipe
+
+Select `grid_filter:0:smooth_square`, `grid_filter:0:sharpen_circle`, `ta_morphometry:0:slope` or `ta_morphometry:0:aspect` through `recipe`. Keep the existing request fields and use `params` for recipe options. Terrain recipes require the approved `tools/libta_morphometry.so` in the deployment and its SHA-256 under `recipeBackendHashes.ta_morphometry`.
+
+See the [recipe definitions](src/recipes.json) for parameter names, bounds and defaults. For a builtin recipe, an omitted `assetSnapshotDigest` selects the packaged family. If you supply the digest, it must match that family.
+
+For an installed [Recipe pack](../asset-registry/README.md), set `assetRegistryRoot` to the canonical registry directory. Supply the pack ID in `recipePack`, the manifest filename stem in `recipe`, and the exact `assetSnapshotDigest`. The pack may narrow the builtin parameter bounds and set defaults for an approved operation. The host and worker verify the same snapshot before execution, and the receipt records the selected algorithm and digest.
 
 ## Configure the runtime
 

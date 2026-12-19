@@ -8,5 +8,9 @@ export default defineConfig({
   fixedExtension: false,
   dts: false,
   clean: false,
-  copy: [{ from: 'src/backend.py', to: 'lib' }],
+  copy: [
+    { from: 'src/backend.py', to: 'lib' },
+    { from: 'src/recipes.json', to: 'lib' },
+    { from: 'src/recipe_snapshot.py', to: 'lib' },
+  ],
 })

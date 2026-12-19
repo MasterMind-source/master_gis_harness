@@ -1,6 +1,17 @@
 /** Separate admissions for PostGIS reads and GeoServer publication. */
 import type { ConnectorConfig, ConnectorPolicy } from './index.ts'
+import { GisPolicyError } from './errors.ts'
 import type { ExclusiveRoutes, RouteKey } from './routes.ts'
+
+const serviceAdmission = Symbol('GIS service admission')
+
+/** Check whether the execution authorizer comes from a fixed service policy.
+ * @param execute - Configured authorizer.
+ * @returns Whether it enforces its own method and resource admission.
+ */
+export function isServiceAuthorizer(execute: ConnectorConfig['execute']): boolean {
+  return Object.hasOwn(execute, serviceAdmission)
+}
 
 /** Accepted tool admissions for PostGIS. */
 export type PostgisTools = Pick<ConnectorPolicy['tools'], 'list_layers' | 'describe_layer' | 'read_features'>
@@ -14,12 +25,13 @@ export function postgisReadonly(tools: PostgisTools): Pick<ConnectorConfig, 'pol
   return {
     policy: { tools: { list_layers: tools.list_layers, describe_layer: tools.describe_layer, read_features: tools.read_features },
       instructions: { allowSystemPrompt: false }, resources: [] },
-    async execute(name, args, _execution, call) {
+    execute: Object.assign(async function <T>(name: string, args: Record<string, unknown>,
+      _execution: Parameters<ConnectorConfig['execute']>[2], call: () => Promise<T>): Promise<T> {
       if (name === 'list_layers' && Object.keys(args).length === 0) return call()
       if ((name === 'describe_layer' || name === 'read_features') && Object.keys(args).length === 1 &&
         typeof args.layer === 'string' && /^[A-Za-z_][A-Za-z0-9_.]{0,120}$/u.test(args.layer)) return call()
-      throw new Error('POSTGIS_READ_ONLY')
-    },
+      throw new GisPolicyError('POSTGIS_READ_ONLY', 'Only declared layer reads are allowed')
+    }, { [serviceAdmission]: true }),
   }
 }
 
@@ -37,10 +49,11 @@ export function geoserverPublish(
   const target = { ...key }
   return {
     policy: { tools: { publish_layer: tool }, instructions: { allowSystemPrompt: false }, resources: [] },
-    async execute(name, args, _execution, call) {
-      if (name !== 'publish_layer' || args.target !== target.target || typeof args.idempotencyKey !== 'string'
-        || !/^[A-Za-z0-9_-]{16,128}$/u.test(args.idempotencyKey)) throw new Error('GEOSERVER_PUBLISH_DENIED')
+    execute: Object.assign(async function <T>(name: string, args: Record<string, unknown>,
+      _execution: Parameters<ConnectorConfig['execute']>[2], call: () => Promise<T>): Promise<T> {
+      if (name !== 'publish_layer' || Object.keys(args).length !== 2 || args.target !== target.target || typeof args.idempotencyKey !== 'string'
+        || !/^[A-Za-z0-9_-]{16,128}$/u.test(args.idempotencyKey)) throw new GisPolicyError('GEOSERVER_PUBLISH_DENIED', 'Publish requires the approved target and write token')
       return routes.execute(target, 'mcp', revision, args.idempotencyKey, call)
-    },
+    }, { [serviceAdmission]: true }),
   }
 }

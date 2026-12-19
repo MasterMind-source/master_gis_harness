@@ -23,6 +23,10 @@ Screen reported landslides in a pinned NASA Global Landslide Catalog export.
 
 The following reference includes deployment and verification details.
 
+Set the optional plugin config `assetRegistryRoot` to the registry directory. Install and activate a `dataset-profile` pack using the [bundled profile](src/backend-profile.json) as a template. Pass `profileId` (the root JSON filename without its extension), `profilePack` and the full `assetSnapshotDigest` together. Omit these fields to use the digest-pinned bundled profile.
+
+The profile pins the catalog version, SHA-256, size and row count for an approved export in the supported CSV format. The host and isolated worker verify the same snapshot digest and profile bytes before computation. An explicit selection records `datasetProfile` in the native receipt. A missing or changed snapshot, undeclared fields, executable values and unsafe paths stop the call before publication.
+
 `gis-rs-app-geohazard@0.1.0` registers `geohazard.landslide.inventory`. It screens a fixed NASA Global Landslide Catalog export by reported point and calendar date. Its 11,033 event records include a variety of reported triggers, with source categories and location accuracy preserved. GIS plugin package, tool and service dependencies are zero.
 
 ## Deploy and invoke

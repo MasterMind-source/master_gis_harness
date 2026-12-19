@@ -26,6 +26,10 @@ kind: package-bundle
 
 `gis-photo-quality@0.1.0` registers `photo.quality.pose_audit`. It checks registration coverage and internal pose consistency for the published Drone Building Scans PINHOLE exports. GIS plugin package, tool and service dependencies are zero.
 
+将 `assetRegistryRoot` 设为资产注册表目录即可启用已安装的配置。使用[内置配置](src/dataset-profile.json)作为 `dataset-profile` 包的 JSON 模板。选择已安装配置时，提供 `profileId`（包根目录下去掉扩展名的 JSON 文件名）、`profilePack` 和完整的 `assetSnapshotDigest`。省略这些字段时使用摘要固定的默认配置。显式选择时，回执记录快照摘要和配置文件的 SHA-256。
+
+质量配置为已批准的 COLMAP PINHOLE 场景设定四元数容差、平移上限、主点偏移和最低配准比例。
+
 <a id="deploy-and-invoke"></a>
 ## 部署与调用
 

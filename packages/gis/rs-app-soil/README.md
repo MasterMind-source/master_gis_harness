@@ -22,6 +22,10 @@ Aggregate SoilGrids mean soil organic-carbon concentrations over the top 30 cm.
 
 The following reference includes deployment and verification details.
 
+Set the optional plugin config `assetRegistryRoot` to the registry directory. Install and activate a `dataset-profile` pack using the [bundled profile](src/backend-profile.json) as a template. Pass `profileId` (the root JSON filename without its extension), `profilePack` and the full `assetSnapshotDigest` together. Omit these fields to use the digest-pinned bundled profile.
+
+The profile specifies three contiguous input depths and their weights across the full 0–30 cm interval. The host and isolated worker verify the same snapshot digest and profile bytes before computation. An explicit selection records `datasetProfile` in the native receipt. A missing or changed snapshot, undeclared fields, executable values and unsafe paths stop the call before publication.
+
 Deploy the optional Linux x86-64 bundle with an absolute `workspaceRoot` and an `inputs` list. Each approval binds a declaration and its three ordered layer files to exact `assets/` paths and SHA-256 hashes. The declaration uses `gis-harness/soilgrids-soc-input@1.0`, with product `SOILGRIDS250M_2_0_0`, property `soc`, statistic `mean`, inputUnit `dg/kg`, license `CC-BY-4.0`, attribution, official tile identifier, grid origin and dimensions, and each layer's depth, source, path and hash. The approved path for each tile ends in its own `soc_<depth>cm_mean/<tile>.tif` directory and filename.
 
 Call `soil.soilgrids.soc_depth_mean` with the declaration `input`, zero-based `column` and `row`, pixel `width` and `height` up to 450, and an unused `runs/<name>` output. The variant reads one signed Int16 mean band from each of the 0–5, 5–15 and 15–30 cm layers. All three must match the declared north-up native SoilGrids grid and CRS, with 250 metre pixels and NoData −32768. The worker preserves the source WKT and performs no resampling. Each approved layer file is limited to 4 MiB.

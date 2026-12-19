@@ -1,0 +1,245 @@
+/** Admit, render and atomically publish one unified cartography job. */
+import type { Context } from '@deepseek-ai/cordis'
+import {
+  cartographyLayerResources, createCartographySession, runCartographyWorker, stageCartographyLayers,
+} from '@deepseek-ai/dsh-gis-map-labeling'
+import { CartographyError, cartographyReceipt, compileStyle } from '@deepseek-ai/dsh-gis-map-styling'
+import { withSandbox } from '@deepseek-ai/dsh-gis-sandbox-runner'
+import { defineTool, validateJsonSchemaValue, valueSchemaSpecToJsonSchema, type InferArgs, type InferValue } from '@deepseek-ai/dsh-tools'
+import { createHash } from 'node:crypto'
+import { readFile } from 'node:fs/promises'
+import { isAbsolute, join, resolve, sep } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import type { Config } from './index.ts'
+import { freezeSymbols } from './assets.ts'
+import { atlasFiles, manifestSchema, pipelineOutput, pipelineParameters, pipelineTool, planSchema, type PlannedPages } from './pipeline-spec.ts'
+import { selectedFeatures } from './selection.ts'
+
+const plugin = 'gis-map-production'
+const worker = fileURLToPath(new URL('./pipeline.py', import.meta.url))
+const manifestName = 'production.json'
+const planCheck = valueSchemaSpecToJsonSchema(planSchema)
+const manifestCheck = valueSchemaSpecToJsonSchema(manifestSchema)
+type Request = InferArgs<typeof pipelineParameters>
+type Manifest = InferValue<typeof manifestSchema>
+
+function qc(): never {
+  throw new CartographyError('OUTPUT_QC_FAILED', 'The frozen map inputs or output files differ from the checked export.')
+}
+
+function tweaks(args: Request) {
+  const rows = args.tweaks ?? []
+  const snapshotIds = args.layers.flatMap(row => row.snapshot ? [row.snapshot.layerId] : [])
+  if (rows.length > args.layers.length || new Set(rows.map(row => row.target)).size !== rows.length
+    || new Set(snapshotIds).size !== snapshotIds.length) {
+    throw new CartographyError('INVALID_SELECTION', 'Use distinct Studio layer bindings and at most one tweak per layer.')
+  }
+  return rows.map(({ target, selection, mode, color, stroke, size }) => {
+    const layer = args.layers.find(row => row.id === target)
+    const fids = selectedFeatures(layer?.snapshot, selection)
+    if (!layer || !fids) {
+      throw new CartographyError('SELECTION_DRIFT', 'Refresh the selection for the exact target layer and revision.')
+    }
+    if (!/^#[a-f0-9]{6}$/iu.test(color) || (stroke !== undefined && !/^#[a-f0-9]{6}$/iu.test(stroke))
+      || (size !== undefined && (!Number.isFinite(size) || size < 0.1 || size > 30))) {
+      throw new CartographyError('INVALID_STYLE', 'Use #RRGGBB colors and a size from 0.1 to 30 mm.')
+    }
+    return { target, selection, fids, mode, symbol: { color, stroke, size } }
+  })
+}
+
+function labelIds(layers: Request['layers']) {
+  return layers.filter(row => row.labels || row.rules || row.labelingQml || row.obstacleWeight !== undefined).map(row => row.id)
+}
+
+function plan(value: unknown): PlannedPages {
+  if (validateJsonSchemaValue(planCheck, value, '').length) return qc()
+  const { pages } = value as InferValue<typeof planSchema>
+  if (pages.length < 1 || pages.length > 24 || pages.some((row, i) => row.pageIndex !== i + 1
+    || !/^-?[0-9]{1,19}$/u.test(row.featureId) || !row.pageName.length || Array.from(row.pageName).length > 120)
+    || new Set(pages.map(row => row.featureId)).size !== pages.length) return qc()
+  return pages
+}
+
+async function checkedManifest(
+  stdout: string, folder: string, outputs: Record<string, { sha256: string; bytes: number }>, signal: AbortSignal,
+) {
+  let value: unknown
+  try {
+    value = JSON.parse(stdout)
+  } catch (error) {
+    throw new CartographyError('OUTPUT_QC_FAILED', 'The cartography worker returned invalid JSON.', { cause: error })
+  }
+  if (value && typeof value === 'object' && 'error' in value && 'message' in value
+    && typeof value.error === 'string' && /^[A-Z_]{1,40}$/u.test(value.error)
+    && typeof value.message === 'string' && value.message.length <= 256) throw new CartographyError(value.error, value.message)
+  const output = outputs[manifestName]
+  if (!output || output.bytes < 1 || output.bytes > 128 * 1024
+    || !value || typeof value !== 'object' || !('manifestSha256' in value) || value.manifestSha256 !== output.sha256) return qc()
+  const data = await readFile(join(folder, manifestName), { signal })
+  if (data.length !== output.bytes || createHash('sha256').update(data).digest('hex') !== output.sha256) return qc()
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(data.toString('utf8'))
+  } catch (error) {
+    throw new CartographyError('OUTPUT_QC_FAILED', 'The production manifest is invalid JSON.', { cause: error })
+  }
+  if (validateJsonSchemaValue(manifestCheck, parsed, '').length) return qc()
+  return { manifest: parsed as Manifest, output }
+}
+
+/**
+ * @param ctx - Tool registry and Session sandbox policy.
+ * @param config - Opted-in PyQGIS runtime, roots and budgets.
+ */
+export function registerCartographyPipeline(ctx: Context, config: Config): void {
+  const session = createCartographySession(ctx, config)
+  const { runtime } = session
+  const { registryRoot } = config
+  if (registryRoot !== undefined && (!isAbsolute(registryRoot) || registryRoot === sep
+    || resolve(registryRoot) !== registryRoot || registryRoot.includes('\0'))) {
+    throw new CartographyError('CONFIG', 'Configure a canonical absolute asset registry root.')
+  }
+  const atlasModule = import.meta.resolve('@deepseek-ai/dsh-gis-map-atlas')
+  const labelingModule = import.meta.resolve('@deepseek-ai/dsh-gis-map-labeling')
+  const assetsModule = import.meta.resolve('@deepseek-ai/dsh-gis-map-assets')
+  const resources = [...cartographyLayerResources,
+    fileURLToPath(new URL('./atlas_worker.py', atlasModule)),
+    fileURLToPath(new URL('./label_worker.py', labelingModule)),
+    fileURLToPath(new URL('./style_worker.py', import.meta.resolve('@deepseek-ai/dsh-gis-map-styling'))),
+    fileURLToPath(new URL('./symbol_worker.py', assetsModule)),
+    fileURLToPath(new URL('./backend-profile.json', assetsModule)),
+  ]
+  ctx.effect(() => {
+    const stop = ctx.tools.register(defineTool({
+      name: pipelineTool,
+      description: 'Compose styled and labeled vector and raster layers into a print layout or coverage atlas. Publish checked files together.',
+      parameters: pipelineParameters,
+      output: { schema: pipelineOutput, render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }] },
+      execute(args, exec) {
+        return session.run(exec, async (signal) => {
+          const { root, ...call } = session.authorize(exec)
+          if (!args.layout && !args.atlas) throw new CartographyError('INVALID_REQUEST', 'Supply a print layout, an atlas, or both.')
+          const changes = tweaks(args)
+          const staged = stageCartographyLayers(args.layers, args.output, runtime.maxFileBytes)
+          const labeled = labelIds(args.layers)
+          const layers = staged.layers.map(row => ({ ...row, labelRequested: labeled.includes(row.id),
+            obstacleWeight: row.obstacleWeight ?? 1 }))
+          const planRequest = { operation: 'plan',
+            layers: layers.map(({ id, title, alias, layerName }) => ({ id, title, alias, layerName })), spec: args.atlas,
+            qgisPrefix: runtime.qgisPrefix, qgisVersion: runtime.qgisVersion }
+          const planBytes = Buffer.byteLength(JSON.stringify(planRequest))
+          const styles = args.styles?.length ? compileStyle(args.styles) : { layers: [], selectors: [] }
+          if (styles.layers.some(style => !layers.some(row => row.id === style.id && !row.styleAlias))) {
+            throw new CartographyError('INVALID_STYLE', 'Bind each renderer to a layer without an existing QML style.')
+          }
+          const workflow = exec.toolSet && 'gisWorkflow' in exec.toolSet ? exec.toolSet.gisWorkflow : undefined
+          const symbols = await freezeSymbols(registryRoot, args.assetSnapshotDigest, workflow, styles.selectors, signal)
+          const request = { layers, styles: styles.layers, tweaks: changes, symbols: styles.selectors,
+            assetSnapshotDigest: symbols.assetSnapshotDigest, layout: args.layout, atlas: args.atlas,
+            qgisPrefix: runtime.qgisPrefix, qgisVersion: runtime.qgisVersion, outputBytes: runtime.maxOutputBytes }
+          const payload = JSON.stringify(request)
+          const requestBytes = Buffer.byteLength(payload)
+          if (requestBytes > 64 * 1024 || planBytes > 64 * 1024) {
+            throw new CartographyError('INVALID_REQUEST', 'The production request exceeds 64 KiB.')
+          }
+          const selectedAliases = new Set(layers.filter(row => changes.some(change => change.target === row.id)).map(row => row.alias))
+          const inputs = staged.inputs.map(input => selectedAliases.has(input.name) ? { ...input, exactBytes: true } : input)
+          const sandbox = { root, worker, resources, inputs, inputBytes: staged.inputBytes + Math.max(requestBytes, planBytes),
+            python: runtime.python, memoryBytes: runtime.memoryBytes, outputBytes: runtime.maxOutputBytes }
+          const planned = args.atlas ? await runCartographyWorker(sandbox, planRequest, signal, (value, outputs, frozen) => {
+            if (Object.keys(outputs).length) return qc()
+            return { pages: plan(value), frozen }
+          }) : undefined
+          session.authorize(exec)
+          const pages = planned?.pages ?? []
+          const atlas = args.atlas
+          const formats = atlas?.formats ?? []
+          const atlasPages = atlas ? pages.map(page => atlasFiles(atlas, page.pageIndex)) : []
+          const files = [
+            ...styles.layers.map(row => row.id + '.qml'),
+            ...(styles.layers.length ? ['style.sld'] : []),
+            ...symbols.rows.map((_row, i) => `symbol-${i}.svg`),
+            ...labeled.map(id => 'labels-' + id + '.qml'),
+            ...changes.map(row => 'tweak-' + row.target + '.qml'),
+            ...(args.layout ? ['layout.png', 'layout.qpt'] : []),
+            ...atlasPages.flat(),
+          ]
+          if (new Set(files.map(file => file.toLowerCase())).size !== files.length) {
+            throw new CartographyError('INVALID_REQUEST', 'Use layer IDs that produce distinct artifact names.')
+          }
+          return await withSandbox({
+            ...sandbox, inputs: inputs.map((input) => {
+              if (!planned) return input
+              const frozen = planned.frozen[input.name]
+              if (!frozen) return qc()
+              return { ...input, sha256: frozen.sourceSha256 }
+            }),
+            inputBytes: sandbox.inputBytes + Buffer.byteLength(symbols.index)
+              + symbols.files.reduce((size, file) => size + file.bytes.length, 0),
+            stdoutBytes: 64 * 1024,
+            destination: { path: args.output, directory: true, files: [manifestName, ...files] },
+          }, signal, async (job) => {
+            if (planned && inputs.some(input => job.inputs[input.name]?.sha256 !== planned.frozen[input.name]?.sha256)) {
+              throw new CartographyError('INPUT_CHANGED', 'Frozen layers changed between atlas planning and export.')
+            }
+            await job.prepare('request.json', payload)
+            await job.prepare('snapshot.json', symbols.index)
+            for (const file of symbols.files) await job.prepare(file.name, file.bytes)
+            const { stdout, outputs } = await job.run({})
+            const { manifest, output } = await checkedManifest(stdout, job.output, outputs, signal)
+            const expected = new Set(files)
+            if (manifest.assetSnapshotDigest !== symbols.assetSnapshotDigest || manifest.layerCount !== layers.length
+              || manifest.styledLayerCount !== styles.layers.length || manifest.labeledLayerCount !== labeled.length
+              || manifest.selectedFeatureCount !== changes.reduce((n, row) => n + row.fids.length, 0)
+              || manifest.frameCount !== (args.layout?.frames.length ?? 0) || manifest.placedLabelCount < 0
+              || manifest.selections.length !== changes.length
+              || manifest.pages.length !== pages.length || manifest.files.length !== files.length
+              || Object.keys(outputs).length !== files.length + 1) return qc()
+            for (const [i, row] of manifest.selections.entries()) {
+              const change = changes[i]
+              if (!change || row.target !== change.target || row.mode !== change.mode
+                || row.revision !== change.selection.revision || row.layerId !== change.selection.layerId
+                || row.dataDigest !== change.selection.dataDigest || row.fid !== String(change.selection.fid)
+                || row.fids.length !== change.fids.length || row.fids.some((fid, j) => fid !== change.fids[j])) return qc()
+            }
+            for (const file of manifest.files) {
+              const observed = outputs[file.file]
+              if (!expected.delete(file.file) || !observed || file.bytes <= 0
+                || observed.bytes !== file.bytes || observed.sha256 !== file.sha256) return qc()
+            }
+            for (const [i, page] of manifest.pages.entries()) {
+              const expectedPage = pages[i]
+              if (!expectedPage || page.pageIndex !== expectedPage.pageIndex || page.featureId !== expectedPage.featureId
+                || page.pageName !== expectedPage.pageName || page.files.length !== formats.length) return qc()
+              for (const [j, entry] of page.files.entries()) {
+                const format = formats[j]
+                if (!format || entry.format !== format || entry.file !== atlasPages[i]?.[j]
+                  || outputs[entry.file]?.sha256 !== entry.sha256 || outputs[entry.file]?.bytes !== entry.bytes) return qc()
+              }
+            }
+            for (const [i, symbol] of symbols.rows.entries()) {
+              if (outputs[`symbol-${i}.svg`]?.sha256 !== symbol.sha256) return qc()
+            }
+            await job.readback()
+            session.authorize(exec)
+            return { manifest, ...cartographyReceipt({ ...call, plugin, tool: pipelineTool }, {
+              path: args.output + '/' + manifestName, sha256: output.sha256, sizeBytes: output.bytes, mediaType: 'application/json',
+            }, [
+              ['layerCount', manifest.layerCount, 'layers', 'Frozen layers in the production manifest'],
+              ['selectedFeatureCount', manifest.selectedFeatureCount, 'features', 'Selection feature IDs verified against their frozen layers'],
+              ['layoutFrameCount', manifest.frameCount, 'frames', 'Read-back QPT map frames'],
+              ['layoutPlacedLabelCount', manifest.placedLabelCount, 'labels', 'Checked label placements on the print layout'],
+              ['atlasPageCount', pages.length, 'pages', 'Coverage pages verified against the plan'],
+              ['fileCount', files.length, 'files', 'Checked cartography files in the production manifest'],
+            ]) }
+          })
+        })
+      },
+    }))
+    return async () => {
+      stop()
+      await session.dispose()
+    }
+  })
+}

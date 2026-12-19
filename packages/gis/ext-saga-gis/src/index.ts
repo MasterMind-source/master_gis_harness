@@ -22,6 +22,10 @@ export interface Dataset {
 export interface Config {
   /** Authorized root for Session files. */
   workspaceRoot: string
+  /** Canonical asset registry root when Recipe packs are enabled. */
+  assetRegistryRoot?: string
+  /** Operator-approved SHA-256 values for additional recipe modules. */
+  recipeBackendHashes?: Record<string, string>
   /** Dataset registrations available to this deployment. */
   datasets: Dataset[]
   /** Root directory of the approved backend files. */
@@ -40,6 +44,8 @@ export const name = 'gis-ext-saga-gis'
 export const inject = ['sessions', 'tools', 'sandboxPolicy']
 export const Config: z<Config> = z.object({
   workspaceRoot: z.string().required(),
+  assetRegistryRoot: z.string(),
+  recipeBackendHashes: z.dict(z.string()),
   datasets: z.array(z.object({ path: z.string().required(), sha256: z.string().required(), source: z.string().required() })).required(),
   backendRoot: z.string().required(),
   backendHashes: z.dict(z.string()).required(),
@@ -56,7 +62,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   ctx.effect(() => {
     const unregister = ctx.tools.register(defineTool({
       name: tool,
-      description: 'Smooth one approved GeoTIFF with a SAGA circular mean of radius 1 to 5 cells. Mask edges and incomplete neighborhoods. Write a GeoTIFF and receipt on the source grid.',
+      description: 'Run a bounded saga-gis recipe on an approved GeoTIFF and publish a checked raster and receipt.',
       parameters,
       output: { schema: output, render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }] },
       execute: (args, exec) => runner.execute(args, exec),

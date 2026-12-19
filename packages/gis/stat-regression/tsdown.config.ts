@@ -8,5 +8,7 @@ export default defineConfig({
   fixedExtension: false,
   dts: false,
   clean: false,
-  copy: [{ from: 'src/composite.py', to: 'lib' }],
+  copy: [
+    'dataset-profile.json', 'profile_worker.py', 'composite.py', 'backend.py', 'backend-profile.json', 'backend-requirements.txt',
+  ].map(name => ({ from: `src/${name}`, to: 'lib' })),
 })

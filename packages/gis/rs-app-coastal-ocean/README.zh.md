@@ -23,6 +23,10 @@ kind: package-bundle
 
 以下保留英文技术说明中的参数、示例和核验条件，便于与原始实现逐项核对。
 
+可将插件配置 `assetRegistryRoot` 指向资产注册表目录。以[内置配置](src/backend-profile.json)为模板安装并激活 `dataset-profile` 资产包。调用时同时传入 `profileId`（不含扩展名的根目录 JSON 文件名）、`profilePack` 和完整的 `assetSnapshotDigest`。省略这三个字段时使用由摘要固定的内置配置。
+
+配置可收紧行数和字节数上限，并为对照数据指定采样间隔。已验证的 NOAA 数据声明使用六分钟观测值。 宿主与隔离工作进程在计算前核验同一快照摘要和配置字节。显式选择配置时，原生回执记录 `datasetProfile`。快照缺失或变化、未声明字段、可执行值及不安全路径都会使调用在发布前停止。
+
 Deploy this Linux x86-64 package with an absolute `workspaceRoot` and one or more `inputs` approvals. Each entry binds `declaration` and `data` JSON files under `assets/`, by exact path and SHA-256. The plugin uses native DSH Session, sandbox policy, tools and local subprocess services. A CPython 3.14.5 standard-library worker runs without network access.
 
 The declaration uses `gis-harness/coops-water-level-input@1.0`. Set `sourceKind` to `NOAA_COOPS_DATA_API`, `product` to `water_level`, `stationId` to the seven-digit CO-OPS ID, `datum` to `MLLW`, `datumEpoch` to the published nineteen-year epoch, `intervalMinutes` to `6`, `timeBasis` to `UTC`, and `levelUnit` to `m`. Bind `data`, `license` (`US_PUBLIC_DOMAIN`), `attribution` and the original NOAA query as `source`. That query must specify the same station, product and datum and request metric JSON in GMT. Local control fixtures use `CONTROL`, `CC0-1.0` and a `urn:gis-harness:coastal-control:` source. The worker checks the original response shape, station, a 1 MiB input limit, and at most 7,440 ascending records on the six-minute grid.

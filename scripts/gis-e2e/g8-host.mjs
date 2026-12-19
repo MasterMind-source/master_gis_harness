@@ -83,9 +83,10 @@ async function switchPacks(root,directory) {
     const aggregate = await catalog.runtimeAggregate({},{})
     assert.equal(aggregate.sources.catalog.value.length,all.length)
     save(join(root,'catalog.json'),aggregate)
-    for (const pack of ['gis-pack-vector-data','gis-pack-cartography']) {
+    for (const pack of ['gis-pack-vector-data', 'gis-pack-cartography-pro', 'gis-pack-cartography', 'gis-pack-qgis']) {
       const action = stages.length?'update':'create'
       await app.dispatch({action,id,mode:'native',packs:[pack]})
+      const overlay = await app.dispatch({action:'verify',id})
       const selected = JSON.parse(execFileSync(process.execPath,['packages/gis/bundle-manifest/compile.mjs','--compose',pack]))
       const entries = []
       for (const key of selected.plugins) {
@@ -96,15 +97,20 @@ async function switchPacks(root,directory) {
       assert.deepEqual(entries.flatMap(e=>e.tools.map(t=>t.name)).sort(),selected.tools.toSorted())
       const manifest = {schema_id:'gis-harness/bundle',schema_version:'1.0',id:pack,version:'1.0.0',name:pack,
         includes_plugins:selected.plugins,optional_plugins:[],includes_skills:[],includes_pipeline_templates:[],
-        optional_mcp_connectors:[],activation:{mode:'explicit',scope:'profile'},status:'REVIEWED_METADATA'}
-      const inventory = {schemaVersion:1,sources:[{type:'plugin',revision:one.snapshotId,coverage:'complete',readAt:new Date().toISOString()}],
-        members:all.filter(e=>e.packageName).map(e=>({type:'plugin',id:e.id,state:'available'}))}
+        optional_mcp_connectors:selected.mcpConnectors,activation:{mode:'explicit',scope:'profile'},status:'REVIEWED_METADATA'}
+      const readAt = new Date().toISOString()
+      const sources = [{ type: 'plugin', revision: one.snapshotId, coverage: 'complete', readAt }]
+      if (selected.mcpConnectors.length) sources.push({ type: 'mcp', revision: overlay.digest, coverage: 'complete', readAt })
+      const inventory = {schemaVersion:1,sources,
+        members:[
+          ...all.filter(e=>e.packageName).map(e=>({type:'plugin',id:e.id,state:'available'})),
+          ...selected.mcpConnectors.map(id => ({ type: 'mcp', id, state: 'available' })),
+        ]}
       const preflight = (doc)=>ctx.gisBundleManifest.validateBundle(doc,inventory,AbortSignal.timeout(5000))
       const check = await preflight(manifest)
       assert.equal(check.status,'ready')
       const denied = await preflight({...manifest,includes_plugins:[...selected.plugins,'gis-no-such-plugin']})
       assert.equal(denied.status,'blocked')
-      const overlay = await app.dispatch({action:'verify',id})
       for (const plugin of selected.plugins.filter(p=>!inherited.has(p))) {
         assert(overlay.patch.includes(plugin),plugin)
       }
@@ -120,9 +126,14 @@ async function switchPacks(root,directory) {
       save(join(root,'stages.json'),stages)
     }
     assert.notEqual(stages[0].patch,stages[1].patch)
-    assert.equal(stages[0].release,stages[1].release)
+    assert.equal(stages[1].patch, stages[2].patch)
+    assert.deepEqual(stages[1].selected, stages[2].selected)
+    assert.ok(stages.every(stage => stage.release === stages[0].release))
     assert(stages[0].selected.plugins.includes('gis-vector-overlay') && !stages[1].selected.plugins.includes('gis-vector-overlay'))
     assert(stages[1].selected.plugins.includes('gis-map-production') && !stages[0].selected.plugins.includes('gis-map-production'))
+    assert.deepEqual(stages[3].selected.mcpConnectors, ['mcp-qgis-desktop'])
+    assert.ok(stages[3].selected.plugins.includes('gis-ext-qgis-processing'))
+    assert.equal(stages[1].selected.plugins.includes('gis-ext-qgis-processing'), false)
   } finally {
     for (const fn of after.reverse()) await fn()
     await app.close()

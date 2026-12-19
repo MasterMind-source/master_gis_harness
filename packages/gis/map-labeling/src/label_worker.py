@@ -1,0 +1,161 @@
+"""Render and check a PAL preview after native labeling QML readback."""
+
+import json
+from pathlib import Path
+import re
+import sys
+from tempfile import TemporaryDirectory
+from xml.etree import ElementTree as ET
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from files import Refusal as LayerRefusal
+from labeling import create_labeling, encode_profile, is_cjk, read_label_xml, read_profile, real
+from print_worker import load_layers
+from safe_xml import Refusal, configure_qgis, require
+
+
+def check_preview(spec):
+    require(re.fullmatch(r"EPSG:[1-9][0-9]{0,7}", spec["crs"]) is not None and len(spec["extent"]) == 4
+            and all(real(value, -1e10, 1e10) for value in spec["extent"]),
+            "INVALID_PREVIEW", "Use a finite extent in an EPSG CRS.")
+    x0, y0, x1, y1 = spec["extent"]
+    require(x0 < x1 and y0 < y1 and all(type(spec[key]) is int for key in ("width", "height", "dpi"))
+            and 16 <= spec["width"] <= 10000 and 16 <= spec["height"] <= 10000
+            and spec["width"] * spec["height"] <= 25_000_000 and 72 <= spec["dpi"] <= 600,
+            "INVALID_PREVIEW", "Use an ordered extent and at most 25 million pixels at 72–600 DPI.")
+
+
+def export_labels(rows, layers, inputs, output):
+    from qgis.PyQt.QtXml import QDomDocument
+    from qgis.core import QgsAbstractVectorLayerLabeling, QgsReadWriteContext
+
+    for row in rows:
+        layer = layers[row["id"]]
+        bindings = set(row) & {"labels", "rules", "labelingAlias"}
+        require(len(bindings) <= 1, "INVALID_LABELING", "Choose a field style, rules or reusable labeling QML.")
+        if "labelingAlias" in bindings:
+            spec, native = read_profile(inputs / row["labelingAlias"], layer)
+            spec["obstacleWeight"] = row["obstacleWeight"]
+            native = create_labeling(layer, spec)
+        else:
+            spec = {key: value for key, value in row.items() if key in {"labels", "rules", "obstacleWeight"}}
+            native = create_labeling(layer, spec)
+        qml = output / ("labels-" + row["id"] + ".qml")
+        qml.write_bytes(encode_profile(layer, spec, native))
+        observed, rebuilt = read_profile(qml, layer)
+        require(observed == spec, "OUTPUT_QC_FAILED", "The portable labeling profile differs after readback.")
+
+        document = QDomDocument()
+        checked = read_label_xml(qml).find("labeling")
+        require(document.setContent(ET.tostring(checked, encoding="utf-8"))[0],
+                "OUTPUT_QC_FAILED", "Qt could not read the emitted labeling XML.")
+        decoded = QgsAbstractVectorLayerLabeling.create(document.documentElement(), QgsReadWriteContext())
+        require(decoded is not None and decoded.type() == rebuilt.type(), "OUTPUT_QC_FAILED",
+                "QGIS did not recover the emitted labeling settings.")
+        layer.setLabeling(decoded)
+        layer.setLabelsEnabled(True)
+
+
+def verify_positions(positions):
+    """Check actual PAL label geometry, including each curved label's rendered footprint."""
+    from qgis.PyQt.QtGui import QFontMetrics
+    from qgis.core import QgsFeature, QgsSpatialIndex
+
+    index = QgsSpatialIndex(QgsSpatialIndex.FlagStoreFeatureGeometries)
+    groups = set()
+    singles = 0
+    for i, position in enumerate(positions):
+        if position.groupedLabelId:
+            groups.add(position.groupedLabelId)
+        else:
+            singles += 1
+        geometry = position.labelGeometry
+        require(not geometry.isEmpty(), "OUTPUT_QC_FAILED", "A placed label has no footprint.")
+        for other in index.intersects(geometry.boundingBox()):
+            if position.groupedLabelId and positions[other].groupedLabelId == position.groupedLabelId:
+                continue
+            intersection = geometry.intersection(index.geometry(other))
+            require(intersection.lastError() == "" and intersection.area() <= geometry.area() * 1e-7,
+                    "LABEL_COLLISION", "Placed label footprints overlap. Increase clearance or adjust the viewport.")
+        feature = QgsFeature(i)
+        feature.setGeometry(geometry)
+        index.addFeature(feature)
+        cjk = {char for char in position.labelText if is_cjk(char)}
+        if cjk:
+            metrics = QFontMetrics(position.labelFont)
+            require(all(metrics.inFontUcs4(ord(char)) for char in cjk), "FONT_UNAVAILABLE",
+                    "Install a CJK font that covers the placed label text.")
+    return singles + len(groups)
+
+
+def render_preview(project, layers, spec, output):
+    from qgis.PyQt.QtCore import QSize
+    from qgis.PyQt.QtGui import QColor, QImageReader
+    from qgis.core import (Qgis, QgsCoordinateReferenceSystem, QgsLabelingEngineSettings, QgsMapRendererSequentialJob,
+                           QgsMapSettings, QgsRectangle)
+
+    settings = QgsMapSettings()
+    settings.setLayers(list(layers.values()))
+    crs = QgsCoordinateReferenceSystem(spec["crs"])
+    require(crs.isValid(), "INVALID_PREVIEW", "Use an EPSG code known to QGIS.")
+    settings.setDestinationCrs(crs)
+    settings.setTransformContext(project.transformContext())
+    settings.setExtent(QgsRectangle(*spec["extent"]))
+    settings.setOutputSize(QSize(spec["width"], spec["height"]))
+    settings.setOutputDpi(spec["dpi"])
+    settings.setBackgroundColor(QColor("white"))
+    engine = QgsLabelingEngineSettings()
+    engine.setFlag(Qgis.LabelingFlag.UseAllLabels, False)
+    engine.setFlag(Qgis.LabelingFlag.UsePartialCandidates, False)
+    engine.setFlag(Qgis.LabelingFlag.CollectUnplacedLabels, True)
+    settings.setLabelingEngineSettings(engine)
+    job = QgsMapRendererSequentialJob(settings)
+    job.start()
+    job.waitForFinished()
+    results = job.takeLabelingResults()
+    require(not job.errors() and results is not None, "RENDER_FAILED", "QGIS failed to render the labeling preview.")
+    positions = results.allLabels()
+    unplaced = sum(position.isUnplaced for position in positions)
+    placed = [position for position in positions if not position.isUnplaced]
+    placed_count = verify_positions(placed)
+    path = output / "labels.png"
+    require(job.renderedImage().save(str(path), "PNG"), "EXPORT_FAILED", "QGIS could not save the PNG preview.")
+    image = QImageReader(str(path), b"png").read()
+    require(not image.isNull() and (image.width(), image.height()) == (spec["width"], spec["height"]),
+            "OUTPUT_QC_FAILED", "The decoded PNG dimensions differ from the preview request.")
+    return {"width": image.width(), "height": image.height(), "placedCount": placed_count,
+            "unplacedCount": unplaced, "overlapCount": 0, "layerCount": len(layers)}
+
+
+def render(request, inputs, output):
+    """Apply labeling jointly across the layers and produce a verified preview and QML set."""
+    check_preview(request["preview"])
+    with TemporaryDirectory(prefix="gis-labeling-", dir="/tmp") as scratch:
+        app = configure_qgis(Path(scratch), request["qgisPrefix"], request["qgisVersion"])
+        try:
+            from qgis.core import QgsProject
+
+            project = QgsProject()
+            try:
+                layers = load_layers(request["layers"], inputs, project)
+                export_labels(request["layers"], layers, inputs, output)
+                return render_preview(project, layers, request["preview"], output)
+            finally:
+                project.clear()
+        finally:
+            app.exitQgis()
+
+
+def main():
+    try:
+        inputs = Path("/input")
+        result = render(json.loads((inputs / "request.json").read_bytes()), inputs, Path("/output"))
+    except (Refusal, LayerRefusal) as error:
+        result = {"error": error.code, "message": str(error)}
+    except (ImportError, OSError, RuntimeError, ValueError, OverflowError):
+        result = {"error": "LABELING_FAILED", "message": "Check the PyQGIS runtime, layer sources and labeling settings."}
+    print(json.dumps(result, ensure_ascii=True, allow_nan=False))
+
+
+if __name__ == "__main__":
+    main()

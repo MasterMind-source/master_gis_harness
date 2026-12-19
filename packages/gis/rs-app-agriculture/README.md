@@ -22,6 +22,10 @@ Bracket observed USDA weekly corn planting and emergence milestones.
 
 The following reference includes deployment and verification details.
 
+Set the optional plugin config `assetRegistryRoot` to the registry directory. Install and activate a `dataset-profile` pack using the [bundled profile](src/backend-profile.json) as a template. Pass `profileId` (the root JSON filename without its extension), `profilePack` and the full `assetSnapshotDigest` together. Omit these fields to use the digest-pinned bundled profile.
+
+The profile supplies the approved state codes and report row labels. The host and isolated worker verify the same snapshot digest and profile bytes before computation. An explicit selection records `datasetProfile` in the native receipt. A missing or changed snapshot, undeclared fields, executable values and unsafe paths stop the call before publication.
+
 Deploy the optional Linux x86-64 bundle with an absolute `workspaceRoot` and one or more `inputs` entries. Each grants a declaration and an ordered list of 2–16 source release text files by `assets/` path and exact SHA-256. The declaration uses `gis-harness/nass-corn-progress-input@1.0`. Record publisher `USDA_NASS`, product `CROP_PROGRESS`, seasonYear, license, attribution and each report's releasedOn, source, path and sha256.
 
 Call `agriculture.nass.corn_calendar` with `input`, the two-letter `state`, inclusive `thresholdPercent` from 1 to 100, and a new `runs/<name>` output. The worker consumes the USDA national Crop Progress plain-text layout with both corn tables and the current and previous week columns. It checks publication dates, Sunday periods, stage ordering and comparable adjacent release revisions. Documented zero and unavailable values are kept distinct. Input files are bounded to 256 KiB each.

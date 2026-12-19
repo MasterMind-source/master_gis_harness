@@ -1,4 +1,6 @@
 """Read one UTC day of quality-assured AERONET V3 500 nm observations."""
+
+from runpy import run_path
 import csv
 from datetime import date, time
 import io
@@ -9,8 +11,6 @@ import resource
 import sys
 
 
-PROFILE = json.loads(Path('/app/backend-profile.json').read_text())
-LIMITS = PROFILE['limits']
 COLUMNS = ('AERONET_Site', 'Date(dd:mm:yyyy)', 'Time(hh:mm:ss)', 'Day_of_Year',
            'AOD_500nm', 'Data_Quality_Level', 'AERONET_Instrument_Number', 'AERONET_Site_Name',
            'Day_of_Year(Fraction)')
@@ -110,6 +110,14 @@ def main():
 
 
 if __name__ == '__main__':
+    profile_worker = run_path(str(Path(__file__).with_name("profile_worker.py")))
+    try:
+        PROFILE = profile_worker["select_profile"]()
+    except profile_worker["ProfileRefusal"] as error:
+        print(json.dumps(dict(status="error", code=str(error))))
+        sys.exit(0)
+    LIMITS = PROFILE['limits']
+
     try:
         reply = main()
     except Rejected as error:

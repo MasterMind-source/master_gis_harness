@@ -1,5 +1,5 @@
 ---
-description: "工作台组件 @deepseek-ai/dsh-gis-map-layout 的部署与使用说明。"
+description: "使用 PyQGIS 将多图框地图渲染为 PNG 和可移植 QPT。"
 kind: package-bundle
 ---
 
@@ -9,11 +9,12 @@ kind: package-bundle
 
 ## 概述
 
-工作台组件 @deepseek-ai/dsh-gis-map-layout 的部署与使用说明。
+使用离屏 PyQGIS 编排主图、插图范围和由样式图层生成的图例，导出核验过的 PNG 和可移植 QPT。插件也提供固定分区统计版式。
 
 ## 目录
 
 - [用法](#usage)
+- [多图框版式](#multi-frame-layouts)
 - [开发备注](#dev-note)
 - [模型体验](#model-experience)
 - [已知限制与后续工作](#known-limitations-and-deferred-work)
@@ -27,6 +28,15 @@ kind: package-bundle
 
 启用插件需要配置系统 Python、QGIS 安装前缀、实测 PyQGIS 版本、允许的工作区根及资源上限。后端需要 Linux、GDAL、libseccomp 和支持 `O_TMPFILE` 的工作区文件系统。制图回执记录输入及输出 SHA-256，供项目关联与成果交付使用。
 
+<a id="multi-frame-layouts"></a>
+## 多图框版式
+
+在同一包内插件条目中设置 `cartography: true` 启用 `map.layout.render`。将互异的逻辑 ID 绑定到本地 GeoJSON、非 WAL GeoPackage 要素表或 GeoTIFF 文件。可选样式为[地图样式插件](../map-styling/README.zh.md)生成的纯渲染器 QML。在现有 `runs` 下指定新的 `runs/name` 目录。
+
+提供页面尺寸、DPI、标题和按顺序排列的图框列表，首个图框为主图。页面坐标采用毫米。各图框可以选择图层，并在自己的 EPSG 坐标系中指定有限范围。插图标出关联的主图范围。可选元素包括按样式图层生成的图例、格网及坐标标注、元数据、图廓、坐标北箭头和米制比例尺。比例尺要求主图使用以米为单位的投影坐标系。为动态图例和比例尺预留空间。
+
+沙箱使用离屏 Qt 和独立的 XDG 及 QGIS 配置目录，读回核验 PNG 和 QPT 后一并发布。复用可移植 QPT 时，将 `spec` 换成 `template` 并重新绑定本地图层。导入工具先检查原生版式项和可移植版式规格，再重建版式。解析拒绝 DTD、外部实体、处理指令和可执行的 XML 内容。
+
 <a id="dev-note"></a>
 ## 开发备注
 
@@ -39,7 +49,7 @@ kind: package-bundle
 
 #### 模型可见内容
 
-`@deepseek-ai/dsh-gis-map-layout` 向宿主提供功能。调用方决定模型可见的内容。
+`map.layout.render` 在 GIS v2 回执中返回 PNG 和 QPT 的哈希、解码后的图像尺寸和核验过的图框数量。
 
 #### 令牌影响
 
@@ -52,4 +62,4 @@ kind: package-bundle
 <a id="known-limitations-and-deferred-work"></a>
 ## 已知限制与后续工作
 
-- 可用性取决于当前配置及其工作区权限。
+- QPT 导入支持本引擎生成的可移植格式。QPT 省略数据集路径，导入时需要重新绑定。

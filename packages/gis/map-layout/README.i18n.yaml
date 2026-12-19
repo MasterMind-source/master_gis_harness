@@ -3,20 +3,23 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/gis/map-layout/README.md
 /:
-  en: 6ba885c9496d91bd
-  zh: 0d5b76ebeb21c666
+  en: d7c3a4d8bfbbaed8
+  zh: b06db6f14630c518
 /gis-map-layout:
   en: 1dbda773a990df11
   zh: 0636d9e25a398d6b
 /gis-map-layout/summary:
-  en: 5e3df36aef54ff71
-  zh: 7ce3f7526a59107d
+  en: 7cd87b656128e8af
+  zh: 9e3b6c5c1931c230
 /gis-map-layout/table-of-contents:
-  en: 77e9635c36fedf25
-  zh: 41f6c2abc7f30bf7
+  en: 5c4460afa03b7f70
+  zh: 5b2f193ce5731722
 /gis-map-layout/usage:
   en: 0cc378fc2c606637
-  zh: 750a977d9b59083e
+  zh: f96f43359f48a093
+/gis-map-layout/multi-frame-layouts:
+  en: f653fb1cb6d8f28b
+  zh: c5df57772e451a3f
 /gis-map-layout/dev-note:
   en: b75c8458928b72b9
   zh: eaac63c14c20b932
@@ -27,8 +30,8 @@
   en: b25f1b45c3311735
   zh: 402a86ccfb308b77
 /gis-map-layout/model-experience/session-context/what-the-model-sees:
-  en: 2cebd4105d26c9d7
-  zh: 6c5e324d69cab23b
+  en: e978a17f1be1182c
+  zh: ae63fc2e39bfe945
 /gis-map-layout/model-experience/session-context/token-effect:
   en: e1d6c7e79112d0bc
   zh: 8f9cfd6a65e5af51
@@ -36,5 +39,5 @@
   en: f163b5c3f42f654e
   zh: 32b56be1b30b54ae
 /gis-map-layout/known-limitations-and-deferred-work:
-  en: 574d661376027e56
-  zh: 87c751907bece897
+  en: 93f57e01c269ff75
+  zh: db8ddbe822f6ab85

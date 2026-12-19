@@ -1,10 +1,7 @@
 {
   "id": "gis-pack-cartography",
-  "kind": "core",
-  "plugins": [
-    "gis-map-production",
-    "gis-map-assets",
-    "gis-map-compliance",
-    "gis-map-statistics"
+  "kind": "alias",
+  "packs": [
+    "gis-pack-cartography-pro"
   ]
 }

@@ -6,6 +6,7 @@ import { basename, isAbsolute, join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 
+const version = '0.2.2-rc.1'
 const ingestName = 'gis.artifact.ingest'
 
 /** Single approved input and destination for one ingestion registration. */
@@ -74,7 +75,10 @@ export function mountIngestion(ctx: Context, config: IngestionConfig): void {
       } finally {
         await rm(staging, { recursive: true, force: true })
       }
-      return { success: true, tool: ingestName, sessionId, callId: exec.callId, output: { path, sha256 } }
+      return {
+        success: true, tool: ingestName, sessionId, callId: exec.callId, output: { path, sha256 },
+        schemaVersion: 1, plugin: 'mcp-qgis-desktop', pluginVersion: version, toolVersion: version,
+      }
     },
   })), 'register GIS ingestion tool')
 }

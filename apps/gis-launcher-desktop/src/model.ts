@@ -1,7 +1,7 @@
 /** Renderer state derived from launcher-core replies. */
 export type PackOption = {
   id: string
-  kind: 'core' | 'extension' | 'flagship' | 'scenario'
+  kind: 'core' | 'extension' | 'flagship' | 'scenario' | 'alias'
   requiresSeparateAuthorization: boolean
 }
 export type Mode = 'native' | 'oci'
@@ -43,11 +43,12 @@ type Command =
   | { action: 'verify' | 'start'; id: string; authorizeGeoaiDev: boolean }
 
 const groupTitles = {
-  core: '核心领域', extension: '扩展', flagship: '旗舰', scenario: '场景微预设',
+  core: '核心领域', extension: '扩展', flagship: '旗舰', scenario: '场景微预设', alias: '兼容选项',
 } satisfies Record<PackOption['kind'], string>
 
 const labels: Readonly<Record<string, string>> = {
-  'gis-pack-vector-data': '矢量数据', 'gis-pack-cartography': '地图制图',
+  'gis-pack-vector-data': '矢量数据', 'gis-pack-cartography': '地图制图（兼容）',
+  'gis-pack-cartography-pro': '专业制图', 'gis-pack-qgis': 'QGIS 工作室与处理',
   'gis-pack-terrain-hydro': '地形与水文', 'gis-pack-spatial-analytics': '空间分析',
   'gis-pack-remote-sensing': '遥感', 'gis-pack-3d-pointcloud': '三维与点云',
   'gis-pack-geodesy-survey': '大地测量', 'gis-pack-ext-engines': '外部引擎',

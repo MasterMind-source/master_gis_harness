@@ -1,6 +1,7 @@
 """Execute the pinned Open Core RangeFilter and read back the source grid."""
 
 from hashlib import sha256
+from importlib.util import module_from_spec, spec_from_file_location
 import json
 from pathlib import Path
 import os
@@ -10,6 +11,10 @@ import sys
 
 import numpy as np
 from osgeo import gdal, osr
+
+_recipe_spec = spec_from_file_location('recipe_worker', Path(__file__).with_name('recipe_worker.py'))
+recipes = module_from_spec(_recipe_spec)
+_recipe_spec.loader.exec_module(recipes)
 
 WHITEBOX = '/wbt/bin/whitebox_tools'
 SOURCE = Path('/input/source.tif')
@@ -97,8 +102,9 @@ def write_tiff(path, data, shape, transform, srs, units, options=None):
 
 
 def execute(job):
-    width, height = job['filterX'], job['filterY']
-    check(width in (3, 5) and height in (3, 5), 'PROCESS_FAILED')
+    algorithm, operation, params = recipes.select(job['recipeJob'], 'RangeFilter', {'filterX': job['filterX'], 'filterY': job['filterY']})
+    snapshot = job['recipeJob']['assetSnapshotDigest']
+    legacy = algorithm == 'RangeFilter'
     with open_tiff(SOURCE, 'FORMAT_UNSUPPORTED') as src:
         shape, transform, srs = source_grid(src, job['maxCells'])
         band = src.GetRasterBand(1)
@@ -118,24 +124,30 @@ def execute(job):
     with open_tiff(NORMALIZED, 'OUTPUT_QC_FAILED') as staged:
         assert_grid(staged, shape, transform, srs)
         check(np.array_equal(staged.ReadAsArray(), normalized), 'OUTPUT_QC_FAILED')
-    command = [WHITEBOX, '-r=RangeFilter', '--wd=/tmp/', f'--input={NORMALIZED}', f'--output={RAW}',
-               f'--filterx={width}', f'--filtery={height}']
+    command = [WHITEBOX, *recipes.arguments(operation, params)]
     done = subprocess.run(command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, check=False)
     check(done.returncode == 0, 'PROCESS_FAILED')
     check({path.name for path in SCRATCH.iterdir()} == {'input.tif', 'range.tif'}
           and all(path.is_file() and not path.is_symlink() for path in SCRATCH.iterdir()), 'OUTPUT_QC_FAILED')
 
-    eligible = np.lib.stride_tricks.sliding_window_view(
-        np.pad(valid, ((height // 2, height // 2), (width // 2, width // 2))), (height, width)
-    ).all(axis=(2, 3))
     with open_tiff(RAW, 'OUTPUT_QC_FAILED') as raw:
         assert_grid(raw, shape, transform, srs)
         band = raw.GetRasterBand(1)
-        check(band.DataType == gdal.GDT_Float32 and band.GetNoDataValue() == NODATA, 'OUTPUT_QC_FAILED')
-        raw_values = band.ReadAsArray()
+        raw_values = band.ReadAsArray(buf_type=gdal.GDT_Float32)
+        if legacy:
+            width, height = params['filterX'], params['filterY']
+            eligible = np.lib.stride_tricks.sliding_window_view(
+                np.pad(valid, ((height // 2, height // 2), (width // 2, width // 2))), (height, width)
+            ).all(axis=(2, 3))
+            check(band.DataType == gdal.GDT_Float32 and band.GetNoDataValue() == NODATA, 'OUTPUT_QC_FAILED')
+            span = np.float32(float(values[valid].max()) - float(values[valid].min()))
+            check((raw_values[eligible] >= 0).all() and (raw_values[eligible] <= span).all(), 'OUTPUT_QC_FAILED')
+        else:
+            eligible = band.GetMaskBand().ReadAsArray() != 0
+            if algorithm not in ('BreachDepressionsLeastCost', 'FillDepressions'):
+                units = ''
         accepted = raw_values[eligible]
-        span = np.float32(float(values[valid].max()) - float(values[valid].min()))
-        check(np.isfinite(accepted).all() and (accepted >= 0).all() and (accepted <= span).all(), 'OUTPUT_QC_FAILED')
+        check(np.isfinite(accepted).all() and (accepted != NODATA).all(), 'OUTPUT_QC_FAILED')
         masked = np.where(eligible, raw_values, NODATA)
 
     export = SCRATCH / 'result.tif'
@@ -150,7 +162,7 @@ def execute(job):
     shutil.copyfile(export, OUTPUT)
     x, dx, _, y, _, dy = transform
     return {
-        'status': 'ok', 'hash': sha256(export.read_bytes()).hexdigest(), 'size': size,
+        'status': 'ok', 'recipeAlgorithm': algorithm, 'assetSnapshotDigest': snapshot, 'hash': sha256(export.read_bytes()).hexdigest(), 'size': size,
         'validCells': int(eligible.sum()), 'sourceValidCells': int(valid.sum()),
         'valueUnit': 'm' if units else 'UNKNOWN', 'sourceNoData': source_nodata, 'gdal': GDAL_VERSION,
         'grid': {'crs': f'EPSG:{EPSG}', 'rows': shape[0], 'cols': shape[1], 'cellSize': dx,
@@ -165,7 +177,7 @@ def main():
     try:
         result = (inspect_backend() if sys.argv[1:] == ['--probe']
                   else execute(json.loads(Path('/input/request.json').read_bytes())))
-    except Refusal as err:
+    except (Refusal, recipes.RecipeRefusal) as err:
         result = {'status': 'error', 'code': str(err)}
     except (RuntimeError, ValueError, OSError, KeyError):
         result = {'status': 'error', 'code': 'PROCESS_FAILED'}

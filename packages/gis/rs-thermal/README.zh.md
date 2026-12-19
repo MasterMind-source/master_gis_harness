@@ -31,6 +31,10 @@ Call `raster.thermal.decode_surface_temperature` with the approved declaration a
 
 The tool publishes `temperature.tif` and `uncertainty.tif` as Float32 on the approved native-grid window with the same NaN mask. The `gis-harness/landsat-temperature-receipt@1.0` JSON records the original product and algorithm, units, formulas, counts, ranges, pixel window and verified hashes. The controlled Fedora 43 runtime uses GDAL 3.11.5, PROJ 9.6.2, CPython 3.14, NumPy 2.3.5 and Bubblewrap. Each input raster is limited to 128 MiB and the output window to 2,048 pixels per axis. An empty eligible window fails before publication. `CANCELLED` confirms the operation stopped before publication. `OUTPUT_COMMITTED` identifies the receipt when publication wins cancellation. Inspect the workspace after `OUTCOME_UNKNOWN`.
 
+将 `assetRegistryRoot` 设为资产注册表目录即可启用已安装的配置。使用[内置配置](src/dataset-profile.json)作为 `dataset-profile` 包的 JSON 模板。选择已安装配置时，提供 `profileId`（包根目录下去掉扩展名的 JSON 文件名）、`profilePack` 和完整的 `assetSnapshotDigest`。省略这些字段时使用摘要固定的默认配置。显式选择时，回执记录快照摘要和配置文件的 SHA-256。
+
+热红外配置提供温度和不确定度定标参数。亮温和发射率校正模式要求元数据字段 `PROFILE_INPUT_QUANTITY` 的值为 `SPECTRAL_RADIANCE_W_M2_SR_UM`，且第 10 波段的 K1 与 K2 常数一致。这些模式保留源质量控制不确定度，不将其通过温度公式传播。
+
 <a id="dev-note"></a>
 ## 开发备注
 

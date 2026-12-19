@@ -23,6 +23,10 @@ Summarize quality-assured AERONET 500 nm aerosol optical depth observations on o
 
 The following reference includes deployment and verification details.
 
+Set the optional plugin config `assetRegistryRoot` to the registry directory. Install and activate a `dataset-profile` pack using the [bundled profile](src/backend-profile.json) as a template. Pass `profileId` (the root JSON filename without its extension), `profilePack` and the full `assetSnapshotDigest` together. Omit these fields to use the digest-pinned bundled profile.
+
+The profile sets the accepted AOD range and the missing-value marker. The host and isolated worker verify the same snapshot digest and profile bytes before computation. An explicit selection records `datasetProfile` in the native receipt. A missing or changed snapshot, undeclared fields, executable values and unsafe paths stop the call before publication.
+
 `gis-rs-app-atmosphere@0.1.0` registers `atmosphere.aeronet.daily_aod500`. The tool summarizes AERONET Version 3 solar direct-sun Level 2.0 observations in one UTC day at one site. GIS plugin package, tool and service dependencies are zero.
 
 ## Deploy and invoke

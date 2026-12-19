@@ -27,7 +27,7 @@ type Settings = { packs: string[]; mode: 'native' | 'oci'; engine: 'docker' | 'p
 
 /** No grant, secret, path or arbitrary command belongs in an instance config.
  * @param value - Full replacement config.
- * @returns Persistable settings.
+ * @returns Persistable settings with original pack IDs, including compatibility aliases.
  */
 export function settings(value: unknown): Settings {
   const { packs, mode, engine = 'docker' } = record(value)

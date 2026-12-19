@@ -1,6 +1,6 @@
 {
   "name": "@deepseek-ai/dsh-gis-map-layout",
-  "description": "Fixed PyQGIS print layout for zonal statistics",
+  "description": "Multi-frame PyQGIS cartography with PNG and portable QPT",
   "version": "1.0.0",
   "type": "module",
   "main": "lib/index.js",
@@ -22,6 +22,7 @@
     "@deepseek-ai/dsh-sandbox-policy": "workspace:*"
   },
   "dependencies": {
+    "@deepseek-ai/dsh-gis-map-styling": "workspace:*",
     "@deepseek-ai/dsh-gis-sandbox-runner": "workspace:*",
     "@deepseek-ai/schemastery": "workspace:~"
   },
@@ -34,7 +35,8 @@
     "lib",
     "cordis.patch.yml",
     "README.md",
-    "README.zh.md"
+    "README.zh.md",
+    "README.i18n.yaml"
   ],
   "dsh": {
     "bundle": {
@@ -46,7 +48,7 @@
   },
   "dshGis": {
     "id": "gis-map-layout",
-    "kind": "library",
+    "kind": "tool",
     "domain": "map",
     "capabilities": [
       {
@@ -54,19 +56,28 @@
         "profile": "layout",
         "version": "1.0.0",
         "artifactKind": "png"
+      },
+      {
+        "tool": "map.layout.render",
+        "profile": "cartography-layout",
+        "version": "1.0.0",
+        "artifactKind": "png"
       }
     ],
-    "receiptVersion": 1,
+    "receiptVersion": 2,
     "artifactKinds": [
-      "png"
+      "png",
+      "qpt"
     ],
     "runtimeLayer": "local",
     "permissions": {
       "delivery": [
-        "map.export_layout"
+        "map.export_layout",
+        "map.layout.render"
       ],
       "preview": [
-        "map.export_layout"
+        "map.export_layout",
+        "map.layout.render"
       ]
     }
   }

@@ -14,7 +14,7 @@
     "./cordis.patch.yml": "./cordis.patch.yml"
   },
   "scripts": {
-    "bundle": "tsc -p tsconfig.json && tsdown --config-loader native && cp src/backend.py src/backend-profile.json lib/",
+    "bundle": "tsc -p tsconfig.json && tsdown --config-loader native && cp src/backend.py src/backend-profile.json src/profile_worker.py lib/",
     "prepack": "pnpm run bundle"
   },
   "files": [
@@ -24,9 +24,11 @@
     "cordis.patch.yml",
     "README.md",
     "lib/backend.py",
+    "lib/profile_worker.py",
     "lib/backend-profile.json"
   ],
   "dependencies": {
+    "@deepseek-ai/dsh-gis-asset-registry": "workspace:*",
     "@deepseek-ai/dsh-gis-sandbox-runner": "workspace:*",
     "@deepseek-ai/schemastery": "workspace:~",
     "zod": "4.4.3"

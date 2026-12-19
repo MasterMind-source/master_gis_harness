@@ -8,14 +8,15 @@ import sys
 # Any new secondary process requires review, even in an existing worker.
 reviewed = {
     '3d-conversion': 1, 'ext-grass-gis': 1, 'ext-opendronemap': 1, 'ext-otb': 2,
-    'ext-pdal': 2, 'ext-qgis-processing': 1, 'ext-rtklib': 2, 'ext-saga-gis': 3,
+    'ext-pdal': 3, 'ext-qgis-processing': 1, 'ext-rtklib': 2, 'ext-saga-gis': 3,
     'ext-whitebox': 3, 'hydro-flood': 2, 'photo-camera': 1, 'pointcloud-io': 1,
     'pointcloud-processing': 2, 'pointcloud-surface': 2, 'survey-adjustment': 2,
 }
 
 
-# The runner and its privileged supervisor own these commands. A new site requires review.
+# The runner and QGIS Studio own these Host commands. A new site requires review.
 host_calls = {
+    'qgis-studio/workers/mode_a.py': {('subprocess.Popen', 'args')},
     'sandbox-runner/host/runner.py': {
         ('subprocess.run', '[engine, *args]'), ('subprocess.Popen', 'argv'),
     },
@@ -116,6 +117,10 @@ if __name__ == '__main__':
                        'import subprocess; subprocess.Popen(argv); subprocess.Popen(argv)')
     for example in runner_examples:
         assert any(issue['kind'] == 'process' for issue in scan('sandbox-runner/host/runner.py', example, False)[0])
+    studio_examples = ('import subprocess; subprocess.Popen(args, **kwargs)',
+                       'import subprocess; subprocess.Popen(args); subprocess.Popen(args)')
+    for example in studio_examples:
+        assert any(issue['kind'] == 'process' for issue in scan('qgis-studio/workers/mode_a.py', example, False)[0])
     result = dict(issues=[], secondary=[])
     for path, adopted in json.load(sys.stdin):
         issues, secondary = scan(path, Path(path).read_bytes(), adopted)

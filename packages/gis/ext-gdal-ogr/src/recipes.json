@@ -1,0 +1,191 @@
+{
+  "engine": "gdal-ogr",
+  "operations": {
+    "gdal.info.raster": {
+      "action": "info",
+      "source": "raster",
+      "output": null,
+      "parameters": {}
+    },
+    "gdal.translate.raster": {
+      "action": "translate",
+      "source": "raster",
+      "output": "GTiff",
+      "parameters": {
+        "band": {
+          "type": "integer",
+          "min": 1,
+          "max": 65535,
+          "required": false
+        }
+      }
+    },
+    "gdal.warp.raster": {
+      "action": "warp",
+      "source": "raster",
+      "output": "GTiff",
+      "parameters": {
+        "targetCrs": {
+          "type": "string",
+          "syntax": "epsg",
+          "minLength": 6,
+          "maxLength": 13,
+          "required": true
+        },
+        "resampling": {
+          "type": "string",
+          "choices": [
+            "near",
+            "bilinear",
+            "cubic"
+          ],
+          "default": "near",
+          "minLength": 4,
+          "maxLength": 8
+        }
+      }
+    },
+    "gdal.dem.slope": {
+      "action": "dem",
+      "source": "raster",
+      "output": "GTiff",
+      "parameters": {
+        "scale": {
+          "type": "number",
+          "min": 0.001,
+          "max": 1000000.0,
+          "default": 1
+        }
+      },
+      "mode": "slope"
+    },
+    "gdal.dem.hillshade": {
+      "action": "dem",
+      "source": "raster",
+      "output": "GTiff",
+      "parameters": {
+        "azimuth": {
+          "type": "number",
+          "min": 0,
+          "max": 360,
+          "default": 315
+        },
+        "altitude": {
+          "type": "number",
+          "min": 1,
+          "max": 90,
+          "default": 45
+        },
+        "scale": {
+          "type": "number",
+          "min": 0.001,
+          "max": 1000000.0,
+          "default": 1
+        }
+      },
+      "mode": "hillshade"
+    },
+    "gdal.clip.raster": {
+      "action": "clip",
+      "source": "raster",
+      "output": "GTiff",
+      "parameters": {
+        "west": {
+          "type": "number",
+          "min": -100000000.0,
+          "max": 100000000.0,
+          "required": true
+        },
+        "south": {
+          "type": "number",
+          "min": -100000000.0,
+          "max": 100000000.0,
+          "required": true
+        },
+        "east": {
+          "type": "number",
+          "min": -100000000.0,
+          "max": 100000000.0,
+          "required": true
+        },
+        "north": {
+          "type": "number",
+          "min": -100000000.0,
+          "max": 100000000.0,
+          "required": true
+        }
+      }
+    },
+    "gdal.cutline.raster": {
+      "action": "cutline",
+      "source": "raster",
+      "output": "GTiff",
+      "parameters": {},
+      "cutline": true
+    },
+    "gdal.contour.vector": {
+      "action": "contour",
+      "source": "raster",
+      "output": "GPKG",
+      "parameters": {
+        "interval": {
+          "type": "number",
+          "min": 0.001,
+          "max": 1000000.0,
+          "default": 10
+        }
+      }
+    },
+    "ogr.translate.vector": {
+      "action": "vector",
+      "source": "vector",
+      "output": "GPKG",
+      "parameters": {}
+    },
+    "ogr.reproject.vector": {
+      "action": "vector",
+      "source": "vector",
+      "output": "GPKG",
+      "parameters": {
+        "targetCrs": {
+          "type": "string",
+          "syntax": "epsg",
+          "minLength": 6,
+          "maxLength": 13,
+          "required": true
+        }
+      }
+    },
+    "ogr.clip.vector": {
+      "action": "vector",
+      "source": "vector",
+      "output": "GPKG",
+      "parameters": {
+        "west": {
+          "type": "number",
+          "min": -100000000.0,
+          "max": 100000000.0,
+          "required": true
+        },
+        "south": {
+          "type": "number",
+          "min": -100000000.0,
+          "max": 100000000.0,
+          "required": true
+        },
+        "east": {
+          "type": "number",
+          "min": -100000000.0,
+          "max": 100000000.0,
+          "required": true
+        },
+        "north": {
+          "type": "number",
+          "min": -100000000.0,
+          "max": 100000000.0,
+          "required": true
+        }
+      }
+    }
+  }
+}

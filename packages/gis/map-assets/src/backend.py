@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 import re
 import resource
+import runpy
 import sys
 import tarfile
 from xml.etree import ElementTree
@@ -110,11 +111,19 @@ def main():
         as_limit = min(as_limit, as_hard)
     resource.setrlimit(resource.RLIMIT_AS, (as_limit, as_limit))
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
-    resource.setrlimit(resource.RLIMIT_FSIZE, (LIMITS['maxResultBytes'], LIMITS['maxResultBytes']))
+    file_limit = LIMITS['maxSymbolResultBytes'] if sys.argv[1:] == ['--resolve-symbols'] else LIMITS['maxResultBytes']
+    resource.setrlimit(resource.RLIMIT_FSIZE, (file_limit, file_limit))
     if sys.implementation.name != 'cpython' or '.'.join(map(str, sys.version_info[:3])) != PROFILE['python']:
         raise Rejected('BACKEND_UNAVAILABLE')
     if sys.argv[1:] == ['--probe']:
         return dict(status='ready', python=PROFILE['python'])
+    if sys.argv[1:] == ['--resolve-symbols']:
+        worker = runpy.run_path('/app/symbol_worker.py')
+        try:
+            return worker['prepare_symbols'](json.loads(Path('/input/symbol-request.json').read_bytes()),
+                                             PROFILE, Path('/input'), Path('/output'))
+        except worker['SymbolError'] as error:
+            raise Rejected(str(error)) from error
     if sys.argv[1:]:
         raise Rejected('BACKEND_FAILED')
     archive = Path('/input/maki.tgz')

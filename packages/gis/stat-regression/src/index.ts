@@ -17,6 +17,8 @@ import { RegressionRunner } from './runner.ts'
 export interface Config {
   /** Canonical directory shared by the Session and its write policy. */
   workspaceRoot: string
+  /** Absolute asset registry root for explicit dataset profile calls. */
+  assetRegistryRoot?: string
   /** Separate Python wheel directory. Provision osgeo here for raster tools. */
   runtimeRoot: string
   /** Worker wall-clock budget in milliseconds, including snapshot preparation on calls. */
@@ -30,6 +32,7 @@ export const inject = ['tools', 'sessions', 'sandboxPolicy']
 /** Validate the deployment before the backend probe. */
 export const Config: schema<Config> = schema.object({
   workspaceRoot: schema.string().required(),
+  assetRegistryRoot: schema.string(),
   runtimeRoot: schema.string().required(),
   timeoutMs: schema.number().step(1).min(500).max(15_000).default(8000),
 })
@@ -66,13 +69,13 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   if (raster) {
     tools.push(defineTool({
       name: prepareName,
-      description: 'Convert training raster-samples/1 to OLS fit inputs for Chl-a versus B4/B3. Scientific assumptions remain unknown.',
+      description: 'Convert training raster-samples/1 to OLS fit inputs for a selected band ratio and response. Scientific assumptions remain unknown.',
       parameters: prepareParameters,
       output: { schema: preparedOutput, render: (_, value) => [{ type: 'text', text: JSON.stringify(value) }] },
       execute: (args, execution) => runner.prepare(args, execution),
     }), defineTool({
       name: validateName,
-      description: 'Score validation raster-samples/1 using the final Chl-a GeoTIFF. Reject disagreement with the B4/B3 fit and save point residuals.',
+      description: 'Score validation raster-samples/1 using the final prediction GeoTIFF. Reject disagreement with the declared band-ratio fit and save point residuals.',
       parameters: validateParameters,
       output: { schema: validationOutput, render: (_, value) => [{ type: 'text', text: JSON.stringify(value) }] },
       execute: (args, execution) => runner.validate(args, execution),

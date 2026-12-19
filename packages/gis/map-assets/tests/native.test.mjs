@@ -59,7 +59,7 @@ test('packed Maki asset tool imports selected and complete collections and clean
   ctx = await boot('gis-map-assets-native', profile, undefined, undefined, pathToFileURL(scope + '/').href)
   const gis = Array.from(ctx.loader.entries()).filter(entry => entry.options.name.startsWith('@deepseek-ai/dsh-gis-'))
   assert.deepEqual(gis.map(entry => entry.options.name), [pkg])
-  assert.deepEqual(ctx.tools.schemas().map(entry => entry.name), [tool])
+  assert.deepEqual(ctx.tools.schemas().map(entry => entry.name), [tool, 'map.assets.resolve_symbols'])
   report.checks.registration = tool
   const agent = (id, cwd) => {
     const session = ctx.sessions.create(id, { meta: { cwd } })

@@ -1,5 +1,6 @@
 /** Bind host-selected task routes to native and MCP execution. */
 import type { Context } from '@deepseek-ai/cordis'
+import { GisPolicyError } from './errors.ts'
 import type { ExclusiveRoutes, RouteKey, RouteProvider } from './routes.ts'
 
 /** Operator-owned mapping between a session tool and its canonical target. */
@@ -60,8 +61,8 @@ export function mountRoutePolicy(ctx: Context, routes: ExclusiveRoutes, mappings
     },
     async execute(sessionId, name, revision, args, token, call) {
       const binding = bindings.get(identity(sessionId, name))
-      if (!binding || policy.revision(sessionId, name) !== revision || !binding.matchesTarget(args)) {
-        throw new Error('GIS execution route denied')
+      if (!binding || !Number.isSafeInteger(revision) || policy.revision(sessionId, name) !== revision || !binding.matchesTarget(args)) {
+        throw new GisPolicyError('ROUTE_DENIED', 'GIS execution route denied')
       }
       return routes.execute(binding.key, binding.provider, revision, binding.write ? token : undefined, call)
     },

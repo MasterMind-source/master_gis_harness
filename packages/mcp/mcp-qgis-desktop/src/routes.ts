@@ -1,4 +1,5 @@
 /** Host-owned task routes and exclusive write leases. */
+import { GisPolicyError } from './errors.ts'
 
 /** Provider selected for one task capability. */
 export type RouteProvider = 'native' | 'mcp'
@@ -70,7 +71,7 @@ export class ExclusiveRoutes {
     const authorize = () => {
       const route = this.routes.get(identity(key))
       if (route?.provider !== provider || route.routeRevision !== revision || (token !== undefined && !route.write)) {
-        throw new Error('GIS route denied')
+        throw new GisPolicyError('ROUTE_DENIED', 'GIS route denied')
       }
     }
     authorize()
@@ -79,8 +80,8 @@ export class ExclusiveRoutes {
       authorize()
       return result
     }
-    if (!token || this.tokens.has(token)) throw new Error('GIS write token rejected')
-    if (this.busy.has(key.target) || this.unknown.has(key.target)) throw new Error('GIS target write blocked')
+    if (!token || this.tokens.has(token)) throw new GisPolicyError('WRITE_TOKEN_REJECTED', 'GIS write token rejected')
+    if (this.busy.has(key.target) || this.unknown.has(key.target)) throw new GisPolicyError('WRITE_BLOCKED', 'GIS target write blocked')
     this.tokens.add(token)
     this.busy.add(key.target)
     try {
@@ -89,7 +90,7 @@ export class ExclusiveRoutes {
       return result
     } catch (cause) {
       this.unknown.set(key.target, token)
-      throw new Error('UNKNOWN_OUTCOME', { cause })
+      throw new GisPolicyError('UNKNOWN_OUTCOME', 'Verify the target before another write', { cause })
     } finally {
       this.busy.delete(key.target)
     }
@@ -101,7 +102,7 @@ export class ExclusiveRoutes {
    * @param token Token whose outcome was verified by the caller.
    */
   reconcile(target: string, token: string): void {
-    if (this.unknown.get(target) !== token) throw new Error('GIS reconciliation token mismatch')
+    if (this.unknown.get(target) !== token) throw new GisPolicyError('RECONCILIATION_DENIED', 'GIS reconciliation token mismatch')
     this.unknown.delete(target)
   }
 }

@@ -3,11 +3,12 @@ import type { Context } from '@deepseek-ai/cordis'
 
 import type { ToolRunContext } from '@deepseek-ai/dsh-tools'
 import { constants, type BigIntStats } from 'node:fs'
-import { lstat, mkdtemp, open, readdir, realpath, rm, writeFile } from 'node:fs/promises'
+import { lstat, mkdtemp, open, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { isAbsolute, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { algorithmId, digest, backendFiles, fail, hashSyntax, isRecipeError, noData, nodataPolicy, parameters, schemaHash, tool, workerReply, type Args } from './contract.ts'
+import { hasRecipe, resolveRecipe, validRegistryRoot } from './recipes.ts'
 import type { Config, Dataset } from './index.ts'
 
 const worker = fileURLToPath(new URL('./backend.py', import.meta.url))
@@ -68,13 +69,16 @@ export class SagaRunner {
   constructor(private readonly ctx: Context, private readonly config: Config) {
     const { workspaceRoot, datasets, backendRoot, backendHashes, maxInputBytes, maxCells, timeoutMs } = config
 
-    if (!isAbsolute(workspaceRoot) || resolve(workspaceRoot) !== workspaceRoot || workspaceRoot === '/' ||
+    if (!validRegistryRoot(config.assetRegistryRoot) || !isAbsolute(workspaceRoot) || resolve(workspaceRoot) !== workspaceRoot || workspaceRoot === '/' ||
       !isAbsolute(backendRoot) || resolve(backendRoot) !== backendRoot || backendRoot === '/' ||
       backendRoot === workspaceRoot || backendRoot.startsWith(workspaceRoot + '/') ||
       !datasets.length || datasets.length > 128 || Object.keys(backendHashes).length !== keys.length ||
       !keys.every(key => Object.hasOwn(backendHashes, key) && hashSyntax.test(backendHashes[key] ?? '')) ||
       ![maxInputBytes, maxCells, timeoutMs].every(n => Number.isSafeInteger(n) && n > 0) ||
       maxInputBytes > 16_777_216 || maxCells > 262_144 || timeoutMs > 30_000) fail('INVALID_ARGUMENT')
+    for (const [name, hash] of Object.entries(config.recipeBackendHashes ?? {})) {
+      if (!['ta_morphometry'].includes(name) || !hashSyntax.test(hash)) fail('BACKEND_UNAVAILABLE')
+    }
     for (const dataset of datasets) {
       if (dataset.path.length > 512 || !rasterPath.test(dataset.path) || this.datasets.has(dataset.path) ||
         !hashSyntax.test(dataset.sha256) || !dataset.source.trim() || dataset.source.length > 512 ||
@@ -159,6 +163,22 @@ export class SagaRunner {
     let scratch: string | undefined
     try {
       signal.throwIfAborted()
+      const explicitRecipe = hasRecipe(args)
+      const selected = await resolveRecipe(args, algorithmId, this.config.assetRegistryRoot, { radiusCells: args.radiusCells })
+      const additionalFiles: Record<string, string> = {}
+      if (selected.operation.dependency) {
+        const module = selected.operation.dependency
+        additionalFiles['/saga/tools/lib' + module + '.so'] = this.config.recipeBackendHashes?.[module] ?? fail('BACKEND_UNAVAILABLE')
+      }
+      const recipeIdentity = explicitRecipe ? {
+        recipeAlgorithm: selected.job.algorithm, assetSnapshotDigest: selected.job.assetSnapshotDigest,
+      } : {}
+      const stagedRecipeFiles = new Map<string, string | Buffer>([['recipes.json', selected.definitions]])
+      if (selected.pack) {
+        stagedRecipeFiles.set('snapshot.json', selected.pack.index)
+        stagedRecipeFiles.set('recipe.json', selected.pack.bytes)
+        stagedRecipeFiles.set('resolver.py', await readFile(selected.pack.python, { signal }))
+      }
       const sourceStat = await maybeStat(original)
       const parentStat = await maybeStat(parent)
       if (!sourceStat?.isFile() || sourceStat.nlink !== 1n || await realpath(original).catch(() => undefined) !== original ||
@@ -169,12 +189,15 @@ export class SagaRunner {
       await this.verifyInstallation(signal)
       scratch = await mkdtemp(join(tmpdir(), prefix))
       const result = join(scratch, 'filtered.tif')
-      const request = JSON.stringify({ radiusCells: args.radiusCells, maxCells: this.config.maxCells })
+      const request = JSON.stringify({ radiusCells: args.radiusCells, maxCells: this.config.maxCells, recipeJob: selected.job })
       await writeFile(join(scratch, 'source.tif'), source, { flag: 'wx', mode: 0o400, signal })
       await writeFile(join(scratch, 'request.json'), request, { flag: 'wx', mode: 0o400, signal })
+      for (const [filename, contents] of stagedRecipeFiles) {
+        await writeFile(join(scratch, filename), contents, { flag: 'wx', mode: 0o400, signal })
+      }
       await writeFile(result, '', { flag: 'wx', mode: 0o600, signal })
       const resultBefore = await lstat(result, { bigint: true })
-      const execution = await this.isolate(scratch, signal, false, result)
+      const execution = await this.isolate(scratch, signal, false, result, additionalFiles)
       signal.throwIfAborted()
       if (execution.code !== 0) fail('PROCESS_FAILED')
       const raw: unknown = JSON.parse(execution.stdout)
@@ -182,9 +205,14 @@ export class SagaRunner {
       if (!parsed.success) fail('OUTPUT_QC_FAILED')
       const reply = parsed.data
       if (reply.status === 'error') fail(reply.code)
+      if (reply.assetSnapshotDigest !== selected.job.assetSnapshotDigest || reply.recipeAlgorithm !== selected.job.algorithm) {
+        fail('ASSET_SNAPSHOT_DRIFT')
+      }
       const resultStat = await lstat(result, { bigint: true })
       if (resultBefore.dev !== resultStat.dev || resultBefore.ino !== resultStat.ino ||
-        (await readdir(scratch)).length !== 3 || reply.validCells > reply.sourceValidCells
+        (await readdir(scratch)).length !== 3 + stagedRecipeFiles.size
+          || (selected.job.algorithm === algorithmId && reply.validCells > reply.sourceValidCells)
+          || reply.validCells > reply.grid.rows * reply.grid.cols
           || reply.sourceValidCells > reply.grid.rows * reply.grid.cols ||
         reply.grid.rows * reply.grid.cols > this.config.maxCells) fail('OUTPUT_QC_FAILED')
       const raster = await readPinned(result, maxOutputBytes, signal, resultStat)
@@ -192,7 +220,10 @@ export class SagaRunner {
       await rm(scratch, { recursive: true })
       scratch = undefined
       const summary = {
-        success: true, tool, algorithmId, nodataPolicy, radiusCells: args.radiusCells, sessionId: String(session.id),
+        success: true, tool, ...recipeIdentity, algorithmId: selected.job.algorithm,
+        nodataPolicy: selected.job.algorithm === algorithmId ? nodataPolicy : 'ENGINE_NATIVE',
+        radiusCells: typeof selected.job.values.radiusCells === 'number' ? selected.job.values.radiusCells : args.radiusCells,
+        sessionId: String(session.id),
         callId: String(exec.callId),
         grid: reply.grid, validCells: reply.validCells, sourceValidCells: reply.sourceValidCells,
         valueUnit: reply.valueUnit, noData, qc: 'PASS', scientificValidation: 'UNVERIFIED',
@@ -202,9 +233,15 @@ export class SagaRunner {
         backend: { saga: sagaVersion, packageRevision: '9.8.0+dfsg-1', gdal: reply.gdal, schemaHash,
           usageSha256: this.usageSha256, binaries: this.config.backendHashes },
         input: { ...dataset, sizeBytes: source.length, bandType: 'Float32', noData: reply.sourceNoData },
-        parametersHash: digest(JSON.stringify([algorithmId, args.input, args.radiusCells, nodataPolicy, args.outputDir])),
-        processing: { region: 'source_grid', method: 'arithmetic_mean', kernel: 'circle',
+        parametersHash: digest(JSON.stringify(explicitRecipe ? [args, selected.job]
+          : [algorithmId, args.input, args.radiusCells, nodataPolicy, args.outputDir])),
+        processing: explicitRecipe && selected.job.algorithm !== algorithmId ? {
+          algorithm: selected.job.algorithm, parameters: selected.job.values, region: 'source_grid', mask: 'engine_native',
+        } : { region: 'source_grid', method: 'arithmetic_mean', kernel: 'circle',
           sourceCrsRestoredAfterGridReadback: true, edge: 'nodata', mask: 'complete_valid_circle' },
+        ...(explicitRecipe && { recipeBinaries: additionalFiles }),
+        ...(explicitRecipe && { recipeParameters: selected.job.values, recipeSha256: selected.job.recipeSha256,
+          recipePack: args.recipePack, selectedRecipe: args.recipe }),
         limits: { inputBytes: this.config.maxInputBytes, cells: this.config.maxCells, wallMs: this.config.timeoutMs,
           memoryBytes: maxMemoryBytes, scratchBytes, cpuSeconds, outputBytes: maxOutputBytes, concurrency: 1 },
         execution: { startedAt, verifiedAt: new Date().toISOString(), exitCode: 0, processExitConfirmed: true },
@@ -239,9 +276,9 @@ export class SagaRunner {
     await publishArtifacts(parent, name, { 'filtered.tif': raster, 'receipt.json': receipt }, signal, verify, expected)
   }
 
-  private async isolate(cwd: string, signal: AbortSignal, probe: boolean, result?: string) {
-    const stdout = await runStaged({ deployment: { kind: 'saga', root: this.config.backendRoot, files: Object.values(backendFiles) },
-      checks: Object.fromEntries(Object.entries(backendFiles).map(([key, path]) => ['/saga/' + path, this.config.backendHashes[key] ?? fail('BACKEND_UNAVAILABLE')])),
+  private async isolate(cwd: string, signal: AbortSignal, probe: boolean, result?: string, additionalFiles: Record<string, string> = {}) {
+    const stdout = await runStaged({ deployment: { kind: 'saga', root: this.config.backendRoot, files: [...Object.values(backendFiles), ...Object.keys(additionalFiles).map(file => file.slice('/saga/'.length))] },
+      checks: { ...Object.fromEntries(Object.entries(backendFiles).map(([key, path]) => ['/saga/' + path, this.config.backendHashes[key] ?? fail('BACKEND_UNAVAILABLE')])), ...additionalFiles },
       root: cwd, worker, stdoutBytes: 8192, output: cwd, outputBytes: maxOutputBytes,
       ...(result && { reserved: result }), probe, image: 'gis-oci-saga' }, signal)
     return { code: 0, stdout }

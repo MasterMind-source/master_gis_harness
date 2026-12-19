@@ -1,0 +1,18 @@
+{
+  "variant": "gis-rs-radiometry",
+  "python": "3",
+  "limits": {
+    "profileVersion": 1
+  },
+  "settings": {
+    "bands": [
+      4,
+      5
+    ],
+    "gain": 2.75e-05,
+    "offset": -0.2,
+    "calibration": "reflectance",
+    "irradiance": 1,
+    "earthSunDistanceAu": 1
+  }
+}

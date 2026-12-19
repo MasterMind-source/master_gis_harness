@@ -89,7 +89,7 @@ test('packaged GIS tool through the real Loader, Session and native tool executo
     await call('overwrite',args,/OUTPUT_EXISTS/)
     assert.deepEqual(readFileSync(join(workspace,args.output)),bytes)
     await call('traversal',{...args,output:'../blocked.gpkg'},/PATH_DENIED/)
-    await call('unknown-algorithm',{...args,algorithmId:'native:buffer',output:'blocked.gpkg'},/native:centroids|CAPABILITY_NOT_APPROVED/)
+    await call('unknown-algorithm',{...args,algorithmId:'native:undeclared',output:'blocked.gpkg'},/native:centroids|CAPABILITY_NOT_APPROVED/)
     assert(!existsSync(join(workspace,'blocked.gpkg')))
   }
   await plugin.fiber.dispose()

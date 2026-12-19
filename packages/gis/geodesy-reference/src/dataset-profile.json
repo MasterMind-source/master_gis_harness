@@ -1,0 +1,26 @@
+{
+  "variant": "gis-geodesy-reference",
+  "python": "3",
+  "limits": {
+    "profileVersion": 1
+  },
+  "settings": {
+    "model": "GEOID18",
+    "grid": "CONUS-4",
+    "revision": "2019-11-25-corrected-le",
+    "frame": "NAD83(2011)",
+    "coordinateEpoch": 2010,
+    "verticalDatum": "NAVD88",
+    "semiMajorAxisM": 6378137,
+    "inverseFlattening": 298.257222101,
+    "gridSha256": "17f11f6b1f3d0078fbf89ed2bf462ceed2916fcab3d8f4e464a7c6a57afff018",
+    "rows": 1081,
+    "columns": 1141,
+    "south": 40,
+    "westEastDegrees": 281,
+    "stepLat": 0.016666666667,
+    "stepLon": 0.01666666666699,
+    "geoidScale": 1,
+    "geoidOffsetM": 0
+  }
+}

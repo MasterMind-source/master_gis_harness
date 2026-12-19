@@ -3,6 +3,6 @@
   "kind": "scenario",
   "packs": [
     "gis-pack-vector-data",
-    "gis-pack-cartography"
+    "gis-pack-cartography-pro"
   ]
 }

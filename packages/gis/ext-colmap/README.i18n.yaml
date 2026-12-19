@@ -3,17 +3,17 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/gis/ext-colmap/README.md
 /:
-  en: 3de7e58ce17a460f
-  zh: 18c6a4787c702e9f
+  en: 75a3af31ef35f304
+  zh: 60e48495e1bf55fc
 /deepseek-ai-dsh-gis-ext-colmap:
   en: 4001704ce2df1133
   zh: 746d37a387b2f3cb
 /deepseek-ai-dsh-gis-ext-colmap/summary:
-  en: 5b3b9c0810b95c4f
-  zh: 2f1be7bce5a50408
+  en: 869cb879ce36e7c9
+  zh: eeec944eda0593f7
 /deepseek-ai-dsh-gis-ext-colmap/table-of-contents:
-  en: c001747f2cb51cd6
-  zh: 9f0aab7d33a4338a
+  en: b2efa7f6deccb456
+  zh: 11705e1f4a3bf3b1
 /deepseek-ai-dsh-gis-ext-colmap/usage:
   en: c3786fc5f85556e6
   zh: f192f7a3eb68359a
@@ -21,8 +21,11 @@
   en: 86cec61906edcb8e
   zh: 783e3d4522477020
 /deepseek-ai-dsh-gis-ext-colmap/interaction-details:
-  en: 130d92171c00218d
-  zh: f3590a843b1d6bed
+  en: 99d4eb8dd5ac5396
+  zh: 1a21f0f46d0faa89
+/deepseek-ai-dsh-gis-ext-colmap/recipe-selection:
+  en: 0bb63e9a20747e8f
+  zh: 23bcb7b196cdff59
 /deepseek-ai-dsh-gis-ext-colmap/dev-note:
   en: b75c8458928b72b9
   zh: eaac63c14c20b932
@@ -42,5 +45,5 @@
   en: 2b0a25982b5494ea
   zh: 09fb09edd2c084e8
 /deepseek-ai-dsh-gis-ext-colmap/known-limitations-and-deferred-work:
-  en: 064a4653ce543057
-  zh: dcfe9b793ecefff7
+  en: ac2b1f8ce7814011
+  zh: 8fcc805241bab46d

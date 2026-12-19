@@ -1,4 +1,8 @@
 /** Opaque viewer communication. Only the trusted srcdoc contains the per-document proof. */
+import type { QgisFrame, QgisPixel } from '../types.ts'
+import { qgisClickBack } from '../click-back.ts'
+
+/** Session and artifact identity bound to one trusted viewer document. */
 export interface ViewerGrant {
   sessionId: string
   artifactRef: string
@@ -30,6 +34,37 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
+function message(event: MessageEvent<unknown>, frame: Window | null, current: ViewerLoad | null, type: string) {
+  if (!frame || !current || event.source !== frame || event.origin !== 'null') return null
+  const data = event.data
+  if (!isRecord(data) || data.type !== type || data.loadGeneration !== current.loadGeneration
+    || data.challenge !== current.challenge || data.proof !== current.proof
+    || data.sessionId !== current.sessionId || data.artifactRef !== current.artifactRef
+    || data.sha256 !== current.sha256 || data.objectId !== current.objectId) return null
+  return data
+}
+
+/** Match a Studio selection to the active viewer and frame.
+ * @param event - Viewer click-back message carrying a Studio selection.
+ * @param frame - Mounted iframe window.
+ * @param current - Authorized document and load challenge.
+ * @param displayed - Revision and sequence of the currently visible PNG.
+ * @returns A mintable intent only for the displayed frame.
+ */
+export function verifiedQgisPick(event: MessageEvent<unknown>, frame: Window | null, current: ViewerLoad | null,
+  displayed: Pick<QgisFrame, 'projectRevision' | 'requestSeq'> & Partial<Pick<QgisFrame, 'layers' | 'selection'>>,
+): ReturnType<typeof qgisClickBack> {
+  const data = message(event, frame, current, 'gis-qgis-pick')
+  if (!data || data.requestSeq !== displayed.requestSeq) return null
+  const intent = qgisClickBack(data.selection)
+  if (!intent || intent.revision !== displayed.projectRevision) return null
+  if (displayed.selection !== undefined && (!displayed.selection || displayed.selection.layerId !== intent.layerId
+    || displayed.selection.dataDigest !== intent.dataDigest || displayed.selection.fid !== intent.fid)) return null
+  if (displayed.layers && !displayed.layers.some(layer =>
+    layer.layerId === intent.layerId && layer.dataDigest === intent.dataDigest)) return null
+  return intent
+}
+
 /** Accept only a finite pick from the authorized document, generation, Session and object.
  * @param event - Untrusted viewer message.
  * @param frame - Currently mounted iframe window.
@@ -37,13 +72,8 @@ function isRecord(value: unknown): value is Record<string, unknown> {
  * @returns Three local coordinates or null on rejection.
  */
 export function verifiedPick(event: MessageEvent<unknown>, frame: Window | null, current: ViewerLoad | null): number[] | null {
-  if (!frame || !current || event.source !== frame || event.origin !== 'null') return null
-  const data = event.data
-  if (!isRecord(data) || data.type !== 'gis-pick' || data.loadGeneration !== current.loadGeneration
-    || data.challenge !== current.challenge || data.proof !== current.proof
-    || data.sessionId !== current.sessionId || data.artifactRef !== current.artifactRef
-    || data.sha256 !== current.sha256 || data.objectId !== current.objectId
-    || !Array.isArray(data.pickXyz) || data.pickXyz.length !== 3) return null
+  const data = message(event, frame, current, 'gis-pick')
+  if (!data || !Array.isArray(data.pickXyz) || data.pickXyz.length !== 3) return null
   const xyz: unknown[] = Array.from(data.pickXyz)
   return xyz.every((value): value is number => typeof value === 'number' && Number.isFinite(value)) ? xyz : null
 }
@@ -82,4 +112,52 @@ export function prepareViewer(
   })()</script>`
   return { grant, html: html.replace("script-src 'sha256-", "script-src 'nonce-" + nonce + "' 'sha256-")
     .replace('</body>', () => script + '</body>') }
+}
+
+/** Resolve only clicks from the document that displayed this frame.
+ * @param event - Untrusted pixel request.
+ * @param frame - Mounted document window.
+ * @param current - Per-load authorization.
+ * @param displayed - Frame obtained from Studio.
+ * @returns A pixel bound to the Host frame or null.
+ */
+export function verifiedQgisPixel(event: MessageEvent<unknown>, frame: Window | null, current: ViewerLoad,
+  displayed: QgisFrame): QgisPixel | null {
+  const data = message(event, frame, current, 'gis-qgis-pixel')
+  if (!data || data.requestSeq !== displayed.requestSeq || typeof data.x !== 'number' || typeof data.y !== 'number'
+    || !Number.isSafeInteger(data.x) || !Number.isSafeInteger(data.y) || data.x < 0 || data.y < 0) return null
+  return { projectRevision: displayed.projectRevision, requestSeq: displayed.requestSeq, x: data.x, y: data.y }
+}
+
+/** Build an offline viewer for a single Studio frame. The proof stays in the opaque document.
+ * @param sessionId - Authorized Session.
+ * @param artifactRef - Relative project path.
+ * @param frame - Host-rendered PNG and optional feature hit.
+ * @returns Document and matching challenge grant.
+ */
+export function prepareQgisViewer(sessionId: string, artifactRef: string, frame: QgisFrame): { grant: ViewerGrant; html: string } {
+  const grant = { sessionId, artifactRef, sha256: frame.sha256,
+    objectId: JSON.stringify([frame.projectRevision, frame.requestSeq]), proof: randomToken() }
+  const nonce = randomToken()
+  const payload = JSON.stringify({ ...grant, requestSeq: frame.requestSeq, selection: frame.selection }).replaceAll('<', '\\u003c')
+  const html = `<!doctype html><meta http-equiv="Content-Security-Policy"
+    content="default-src 'none'; img-src data:; script-src 'nonce-${nonce}'; style-src 'nonce-${nonce}'; base-uri 'none'">
+    <style nonce="${nonce}">body{margin:0;display:grid;height:100vh;place-items:center}img{max-width:100%;max-height:100vh;cursor:crosshair}</style>
+    <img src="data:image/png;base64,${frame.png}">
+    <script nonce="${nonce}">
+      const hit = ${payload}
+      const image = document.querySelector('img')
+      addEventListener('message', event => {
+        if (event.source !== parent || event.data?.type !== 'gis-boot') return
+        const {challenge, loadGeneration} = event.data
+        const send = data => parent.postMessage({...hit, challenge, loadGeneration, ...data}, '*')
+        if (hit.selection) send({type:'gis-qgis-pick'})
+        image.onclick = e => {
+          const rect = image.getBoundingClientRect()
+          send({type:'gis-qgis-pixel', x:Math.floor((e.clientX-rect.left)*image.naturalWidth/rect.width),
+            y:Math.floor((e.clientY-rect.top)*image.naturalHeight/rect.height)})
+        }
+      })
+    </script>`
+  return { grant, html }
 }

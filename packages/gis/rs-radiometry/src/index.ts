@@ -13,6 +13,7 @@ import { tmpdir } from 'node:os'
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { z } from 'zod'
+import { canonicalRegistry, ProfileError, profileFields, profileSelection, selectProfile } from './profiles.ts'
 import profile from './backend-profile.json' with { type: 'json' }
 
 export const name = 'gis-rs-radiometry'
@@ -31,6 +32,8 @@ const sameIdentity = (a: BigIntStats, b: BigIntStats) => a.dev === b.dev && a.in
 const sameInput = (a: BigIntStats, b: BigIntStats) => sameIdentity(a, b)
   && a.nlink === b.nlink && a.size === b.size && a.mtimeNs === b.mtimeNs && a.ctimeNs === b.ctimeNs
 const errors = {
+  INVALID_PROFILE: 'Select a dataset profile with valid adapter fields.',
+  ASSET_SNAPSHOT_DRIFT: 'Use a verified dataset profile and its exact digest.',
   BACKEND_UNAVAILABLE: 'Provide the pinned Fedora 43 GDAL, PROJ and CPython runtime.',
   BACKEND_FAILED: 'The isolated reflectance decoder failed.',
   PATH_DENIED: 'Use an approved Landsat band in the writable Session workspace.',
@@ -78,31 +81,38 @@ const offset = z.number().int().min(0).max(limits.maxSourceDimension - 1)
 const windowSpec = z.strictObject({ column: offset, row: offset, width: dimension, height: dimension })
   .refine(value => value.width * value.height <= limits.maxOutputPixels)
 const dataset = z.strictObject({
-  id: z.string().regex(safeId), band: z.union([z.literal(4), z.literal(5)]),
+  id: z.string().regex(safeId), band: z.number().int().min(1).max(7),
   source: z.string().min(1).max(500).regex(/^[^\p{Cc}]+$/u),
   license: z.string().min(1).max(160).regex(/^[^\p{Cc}]+$/u),
   raster: approvedRaster, metadata: approvedMetadata, window: windowSpec,
 })
 const configSpec = z.strictObject({
+  assetRegistryRoot: z.string().refine(canonicalRegistry).optional(),
   workspaceRoot: z.string().refine(canonical),
   datasets: z.array(dataset).min(1).max(64),
-}).refine(config => new Set(config.datasets.map(item => item.id)).size === config.datasets.length)
+}).refine(config => new Set(config.datasets.map(item => item.id)).size === config.datasets.length
+  && (config.assetRegistryRoot !== undefined || config.datasets.every(dataset => dataset.band === 4 || dataset.band === 5)))
 
 /** Each authorized dataset binds the original band, raw MTL and exact pixel window. */
 export type Config = z.infer<typeof configSpec>
 const fileConfig = schema.object({ path: schema.string().required(), sha256: schema.string().required() }).required()
 
 /** Configure a canonical workspace with band and MTL paths and digests. */
-export const Config: schema<Config> = schema.object({
+export const Config = schema.object({
+  assetRegistryRoot: schema.string(),
   workspaceRoot: schema.string().required(),
   datasets: schema.array(schema.object({
-    id: schema.string().required(), band: schema.union([schema.const(4), schema.const(5)]).required(),
+    id: schema.string().required(), band: schema.number().step(1).min(1).max(7).required(),
     source: schema.string().required(), license: schema.string().required(), raster: fileConfig, metadata: fileConfig,
     window: schema.object({ column: schema.number().required(), row: schema.number().required(),
       width: schema.number().required(), height: schema.number().required() }).required(),
   })).required(),
 })
-const workerErrors = ['BACKEND_UNAVAILABLE', 'BACKEND_FAILED', 'INVALID_METADATA', 'UNSUPPORTED_PRODUCT',
+const requestSpec = z.strictObject({
+  ...profileSelection, dataset_ref: z.string().regex(safeId), output_name: z.string().regex(safeId),
+})
+const workerErrors = ['INVALID_PROFILE', 'ASSET_SNAPSHOT_DRIFT',
+  'BACKEND_UNAVAILABLE', 'BACKEND_FAILED', 'INVALID_METADATA', 'UNSUPPORTED_PRODUCT',
   'INVALID_CALIBRATION', 'BAND_MISMATCH', 'UNSUPPORTED_GRID', 'GRID_MISMATCH', 'INVALID_RASTER',
   'WINDOW_OUTSIDE', 'UNSUPPORTED_VALIDITY', 'BUDGET_EXCEEDED', 'OUTPUT_QC_FAILED'] as const
 const pixelCount = z.number().int().min(0).max(limits.maxOutputPixels)
@@ -112,9 +122,9 @@ const workerReply = z.discriminatedUnion('status', [
   z.strictObject({ status: z.literal('ready'), build: z.literal('GDAL 3.11.5 / PROJ 9.6.2 / NumPy 2.3.5') }),
   z.strictObject({ status: z.literal('error'), code: z.enum(workerErrors) }),
   z.strictObject({ status: z.literal('ok'),
-    product_id: z.string().regex(/^LC08_(?:L2SP|L2SR)_\d{6}_\d{8}_\d{8}_02_T[12]$/u),
-    level: z.enum(['L2SP','L2SR']), epsg: z.number().int().min(32601).max(32660),
-    band: z.union([z.literal(4), z.literal(5)]), acquired_utc: z.iso.datetime(),
+    product_id: z.string().regex(/^LC08_(?:L2SP|L2SR|L1TP|L1GT|L1GS)_\d{6}_\d{8}_\d{8}_02_T[12]$/u),
+    level: z.enum(['L2SP','L2SR','L1TP','L1GT','L1GS']), epsg: z.number().int().min(32601).max(32660),
+    band: z.number().int().min(1).max(7), acquired_utc: z.iso.datetime(),
     source_dimensions: z.tuple([sourceDim,sourceDim]), source_geotransform: transform,
     dimensions: z.tuple([dimension,dimension]), geotransform: transform, pixel_registration: z.enum(['Area','Point']),
     valid_pixels: pixelCount, fill_pixels: pixelCount, negative_pixels: pixelCount, above_one_pixels: pixelCount,
@@ -213,15 +223,16 @@ class Runner {
     await this.pending?.catch(() => undefined)
   }
 
-  async execute(datasetRef: string, outputName: string, exec: ToolRunContext, backend: { build: string }) {
+  async execute(request: z.infer<typeof requestSpec>, exec: ToolRunContext, backend: { build: string }) {
     if (this.uncertain) return fail('OUTCOME_UNKNOWN')
     if (this.pending) return fail('BUSY')
-    const call = this.inspect(datasetRef, outputName, exec, backend)
+    const call = this.inspect(request, exec, backend)
     this.pending = call
     try { return await call } finally { delete this.pending }
   }
 
-  private async inspect(datasetRef: string, outputName: string, exec: ToolRunContext, backend: { build: string }) {
+  private async inspect(request: z.infer<typeof requestSpec>, exec: ToolRunContext, backend: { build: string }) {
+    const { dataset_ref: datasetRef, output_name: outputName } = request
     const root = this.config.workspaceRoot
     const session = exec.agent?.session
     if (!session || exec.agent.id !== session.id || session.header.cwd !== root) return fail('PATH_DENIED')
@@ -241,6 +252,10 @@ class Runner {
     const signal = AbortSignal.any([exec.signal, this.lifetime.signal, timeout])
     const stage = await this.stage()
     try {
+      const selected = await selectProfile(request, this.config.assetRegistryRoot, signal)
+      const calibration = selected.settings
+      if (!calibration.bands.includes(dataset.band)) return fail('BAND_MISMATCH')
+      await selected.stage(join(stage, 'input'))
       const started = new Date().toISOString()
       const snapshots = [
         await snapshot(root, dataset.metadata, limits.maxMetadataBytes, join(stage,'input','source.json'), signal),
@@ -276,15 +291,16 @@ class Runner {
         schema_id: 'gis-harness/landsat-sr-decode-result@1.0', status: 'SUCCEEDED', recipe_id: recipe,
         dataset_ref: dataset.id, session_id: String(session.id), call_id: String(exec.callId),
         window, crs: 'EPSG:' + String(result.epsg), axis_order: 'easting,northing', coordinate_unit: 'metre',
-        value_kind: 'SURFACE_REFLECTANCE', value_unit: '1', output_datatype: 'Float32',
-        scale: 0.0000275, offset: -0.2, source_fill_dn: 0, output_nodata: 'NaN', pixel_qa: 'NONE_APPLIED',
+        value_kind: calibration.calibration === 'radiance' ? 'TOA_REFLECTANCE' : 'SURFACE_REFLECTANCE', value_unit: '1', output_datatype: 'Float32',
+        scale: calibration.gain, offset: calibration.offset, source_fill_dn: 0, output_nodata: 'NaN', pixel_qa: 'NONE_APPLIED',
         ...quality, reflectance_ref: dest + '/reflectance.tif', receipt_ref: dest + '/receipt.json',
         scientific_validation: 'UNVERIFIED',
       } as const
       const report = jsonBytes(summary)
       const receipt = jsonBytes({
         ...summary, schema_id: 'gis-harness/landsat-sr-decode-receipt@1.0', plugin: name, plugin_version: '0.1.0', tool,
-        source: dataset.source, license: dataset.license,
+        source: dataset.source, license: dataset.license, ...selected.evidence,
+        ...(selected.evidence && { sensorCalibration: calibration }),
         inputs: snapshots.map(({ ref, sha256, bytes }, index) => ({ role: index ? 'encoded_band' : 'original_mtl', ref, sha256, bytes })),
         backend: { ...backend, variant: profile.variant, proj_database_sha256: profile.projDatabaseSha256 },
         execution: { state: 'completed', exitCode: 0, started_at: started, verified_at: new Date().toISOString(), limits, threads: 1 },
@@ -307,7 +323,7 @@ class Runner {
         this.uncertain = true
         throw error
       }
-      if (error instanceof RadiometryError) throw error
+      if (error instanceof RadiometryError || error instanceof ProfileError) throw error
       if (signal.aborted) return fail(timeout.aborted && !exec.signal.aborted && !this.lifetime.signal.aborted ? 'TIMEOUT' : 'CANCELLED')
       return fail('OUTPUT_QC_FAILED')
     } finally {
@@ -332,14 +348,16 @@ export async function apply(ctx: Context, config: Config) {
     name: tool,
     description: 'Decode an approved Landsat 8 red or near-infrared window to Float32 surface reflectance. Reports zero fill and values outside the nominal range.',
     parameters: {
+      ...profileFields,
       dataset_ref: { type: 'string', required: true, description: 'Operator-approved Landsat band, MTL and pixel window' },
       output_name: { type: 'string', required: true, description: 'An unused directory name under Session runs' },
     },
     output: { schema: { type: 'object', additionalProperties: true },
       render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }] },
     execute(args, exec) {
-      if (Object.keys(args).length !== 2) return fail('INVALID_REQUEST')
-      return runner.execute(args.dataset_ref, args.output_name, exec, backend)
+      const request = requestSpec.safeParse(args)
+      if (!request.success) return fail('INVALID_REQUEST')
+      return runner.execute(request.data, exec, backend)
     },
   })
   ctx.effect(() => {

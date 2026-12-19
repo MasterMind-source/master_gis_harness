@@ -1,5 +1,5 @@
 ---
-description: "工作台组件 @deepseek-ai/dsh-gis-map-compliance 的部署与使用说明。"
+description: "使用本地 JSON 或固定的资产注册表快照检查地图技术规范。"
 kind: package-bundle
 ---
 
@@ -9,7 +9,7 @@ kind: package-bundle
 
 ## 概述
 
-工作台组件 @deepseek-ai/dsh-gis-map-compliance 的部署与使用说明。
+检查 PNG 地图及其 JSON 元数据。可用工作区规则文件或固定版本的注册表规则包检查图像尺寸和必需元数据。预检查始终将法律状态报告为 `UNKNOWN`。
 
 ## 目录
 
@@ -21,11 +21,13 @@ kind: package-bundle
 <a id="usage"></a>
 ## 用法
 
-首期 `map.compliance_check` 对地图 PNG、元数据和版本化规则集执行技术质量检查，并为法律或法域规则显式返回 `UNKNOWN`，要求人工复核。它不会出具法定审图批准。
+`map.compliance_check` 接收工作区相对路径 `map`（PNG）和 `metadata`（JSON）。可提供原有的工作区 `rules` 文件，或同时提供 `rulePack: { packId, file }` 与 `assetSnapshotDigest`。将 `registryRoot` 设为宿主资产注册表目录。安装并激活纯数据 `rule-pack` 后即可取得其快照摘要。宿主与沙箱分别核验同一不可变快照及 JSON 字节。工作流固定的快照摘要须与请求一致。
 
-当前支持的技术规则包括 PNG 尺寸和元数据字段存在性。规则集必须声明 `schemaVersion`、`ruleSetId` 和规则来源信息。输出报告记录输入哈希、规则集版本、每条检查的 `PASS`、`FAIL` 或 `UNKNOWN` 结果，以及是否需要人工复核。
+规则包文件声明 `schemaVersion: 1`、`ruleSetId`、可选的 `ruleSetVersion`，以及 1–64 条 ID 互异的规则。`technical` 规则可用 `png_dimensions` 配合整数 `expected.width` 和 `expected.height`，或用 `metadata_required` 配合字面字段名 `field`。技术条件不满足时默认返回 `FAIL`，设为 `severity: warn` 时返回 `WARN`。`legal` 规则使用 `type: human_review`。规则文件仅包含数据。
 
-`trustedRoots` 使用宿主目录。即使宿主是 Windows，`python` 和 `qgisPrefix` 也须使用 Linux 工作环境的绝对路径。配置 PyQGIS 版本和资源限额。完成回执提供输入、输出的 SHA-256，供预览、项目关联和交付使用。
+即使所有技术检查通过，报告和工具结果也总是明确设置 `summary.legalStatus` 为 `UNKNOWN`、`summary.reviewRequired` 为 `true`。法定决定及审图批准须由具备权限的人员另行作出。
+
+配置宿主 `trustedRoots`、Linux 工作进程路径及原生资源限额。回读后，工具向可写会话发布新的 `compliance-report.json`。`gis.receipt.v2` 结果标明生产插件及版本，并将技术检查计数绑定到已核验的报告 SHA-256。快照或规则校验失败时，目标保持原样。
 
 <a id="dev-note"></a>
 ## 开发备注

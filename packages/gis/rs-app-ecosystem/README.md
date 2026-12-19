@@ -22,6 +22,10 @@ Summarize quality-screened FLUXNET2015 daily net ecosystem carbon exchange.
 
 The following reference includes deployment and verification details.
 
+Set the optional plugin config `assetRegistryRoot` to the registry directory. Install and activate a `dataset-profile` pack using the [bundled profile](src/backend-profile.json) as a template. Pass `profileId` (the root JSON filename without its extension), `profilePack` and the full `assetSnapshotDigest` together. Omit these fields to use the digest-pinned bundled profile.
+
+Use `minQualityPercentFloor` to require a minimum value for the caller’s quality cutoff. The host and isolated worker verify the same snapshot digest and profile bytes before computation. An explicit selection records `datasetProfile` in the native receipt. A missing or changed snapshot, undeclared fields, executable values and unsafe paths stop the call before publication.
+
 Deploy the optional Linux x86-64 bundle with an absolute `workspaceRoot` and one or more `inputs` entries. Each approval binds `declaration` and `data` files under `assets/` by `path` and `sha256`. The tool uses DSH Session, sandbox policy, tools and local subprocess services. The isolated worker uses CPython 3.14.5 and its standard library.
 
 The declaration uses `gis-harness/fluxnet-daily-nee-input@1.0` with product `FLUXNET2015_FULLSET_DD`, `site`, `startYear`, `endYear`, `fileVersion`, `variable` (`NEE_VUT_REF`), `dailyUnit` (`gC m-2 d-1`), `qualityVariable` (`NEE_VUT_REF_QC`), `timeBasis` (`LOCAL_STANDARD_TIME`), `signConvention` (`POSITIVE_TO_ATMOSPHERE`), `missingValue` (`-9999`), `license`, `attribution`, `source` and `data`. Retain the published `FLX_<site>_FLUXNET2015_FULLSET_DD_<startYear>-<endYear>_<fileVersion>.csv` filename and UTF-8 CSV header. The parser requires `TIMESTAMP` in `YYYYMMDD`, `NEE_VUT_REF` and `NEE_VUT_REF_QC`. It accepts up to 16 MiB and 23,000 rows, with distinct ascending dates within the declared years.

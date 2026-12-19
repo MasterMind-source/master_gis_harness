@@ -3,20 +3,20 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/gis/map-compliance/README.md
 /:
-  en: c0dde52be61ff2b2
-  zh: 01d367f9fa8f363a
+  en: e73b9fb04d3eeb2b
+  zh: 918821400a25826a
 /gis-map-compliance:
   en: ba7688bd906c74f8
   zh: 541d8d57a1308842
 /gis-map-compliance/summary:
-  en: f0a1a55082fc77c1
-  zh: c0d98c2a630c4e09
+  en: 7200156a528b5ec6
+  zh: 1231f72de0df961f
 /gis-map-compliance/table-of-contents:
   en: 77e9635c36fedf25
   zh: 41f6c2abc7f30bf7
 /gis-map-compliance/usage:
-  en: 60c397255b696978
-  zh: 185747615adfeb1a
+  en: 51775667108c0d04
+  zh: 58840b3ae496cf74
 /gis-map-compliance/dev-note:
   en: b75c8458928b72b9
   zh: eaac63c14c20b932

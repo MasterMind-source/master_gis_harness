@@ -3,23 +3,26 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/gis/map-statistics/README.md
 /:
-  en: 9704e438761b59f9
-  zh: 61f492cdaad5e046
+  en: 4438461bcaf1fa95
+  zh: 78c46c317bc9e3bc
 /census-area-legends:
   en: 6ac17a4b1d128fc6
   zh: 810a583edcfd7f80
 /census-area-legends/summary:
-  en: 111e6a522c825f1f
-  zh: ae96769536538398
+  en: d5332eafca1eff9e
+  zh: 1b159f82273f2687
 /census-area-legends/table-of-contents:
   en: 4a5a959906267e65
   zh: e2051821ff9ebfdd
 /census-area-legends/usage:
-  en: e516b017973b1642
-  zh: 4ea6e1f57e0dcafd
+  en: 684041ed22d09ee9
+  zh: 1f32ca3bc16ea561
 /census-area-legends/deploy-and-invoke:
   en: 4765cd6b550ea5f0
-  zh: 1057a31181e38a94
+  zh: 00b85872eb1361e2
+/census-area-legends/deploy-and-invoke/classify-a-numeric-column-or-series:
+  en: a0b85d0cf33e712a
+  zh: 94e228c03301c092
 /census-area-legends/dev-note:
   en: b75c8458928b72b9
   zh: eaac63c14c20b932
@@ -33,11 +36,11 @@
   en: 75571295603f9d32
   zh: aa1e1b593bf55f04
 /census-area-legends/model-experience/area-classification-legend/token-effect:
-  en: 41d513102523ab9e
-  zh: 4e1d311fc072ed03
+  en: b6558468d1a3a343
+  zh: df850d58170bc7f8
 /census-area-legends/model-experience/area-classification-legend/kv-cache-effect:
   en: 4ee64858d64bd19f
   zh: b7c5398ba727aeda
 /census-area-legends/known-limitations-and-deferred-work:
-  en: 794256c1eb773405
-  zh: 848c34734ab0ee05
+  en: fbd56f34e3ab34d3
+  zh: a672f7f2faa548d8

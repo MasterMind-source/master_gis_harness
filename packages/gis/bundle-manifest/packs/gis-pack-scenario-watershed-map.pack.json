@@ -3,6 +3,6 @@
   "kind": "scenario",
   "packs": [
     "gis-pack-terrain-hydro",
-    "gis-pack-cartography"
+    "gis-pack-cartography-pro"
   ]
 }

@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os'
 import { isAbsolute, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { crs, digest, executables, fail, hashSyntax, isRecipeError, moduleId, noData, parameters, recipe, schemaHash, tool, workerReply, type Args } from './contract.ts'
+import { hasRecipe, resolveRecipe, validRegistryRoot } from './recipes.ts'
 import type { Config, Dataset } from './index.ts'
 
 const python = '/usr/bin/python3'
@@ -69,11 +70,14 @@ export class GrassRunner {
   constructor(private readonly ctx: Context, private readonly config: Config) {
     const { workspaceRoot, datasets, backendHashes, maxInputBytes, maxCells, timeoutMs } = config
 
-    if (!isAbsolute(workspaceRoot) || resolve(workspaceRoot) !== workspaceRoot || workspaceRoot === '/' ||
+    if (!validRegistryRoot(config.assetRegistryRoot) || !isAbsolute(workspaceRoot) || resolve(workspaceRoot) !== workspaceRoot || workspaceRoot === '/' ||
       !datasets.length || datasets.length > 128 || Object.keys(backendHashes).length !== keys.length ||
       !keys.every(key => Object.hasOwn(backendHashes, key) && hashSyntax.test(backendHashes[key] ?? '')) ||
       ![maxInputBytes, maxCells, timeoutMs].every(n => Number.isSafeInteger(n) && n > 0) ||
       maxInputBytes > 16_777_216 || maxCells > 262_144 || timeoutMs > 30_000) fail('INVALID_ARGUMENT')
+    for (const [name, hash] of Object.entries(config.recipeBackendHashes ?? {})) {
+      if (!['r.slope.aspect', 'r.watershed', 'r.mapcalc'].includes(name) || !hashSyntax.test(hash)) fail('BACKEND_UNAVAILABLE')
+    }
     for (const dataset of datasets) {
       if (dataset.path.length > 512 || !rasterPath.test(dataset.path) || this.datasets.has(dataset.path) ||
         !hashSyntax.test(dataset.sha256) || !dataset.source.trim() || dataset.source.length > 512 ||
@@ -151,6 +155,22 @@ export class GrassRunner {
     let scratch: string | undefined
     try {
       signal.throwIfAborted()
+      const explicitRecipe = hasRecipe(args)
+      const selected = await resolveRecipe(args, moduleId, this.config.assetRegistryRoot, { })
+      const additionalFiles: Record<string, string> = {}
+      if (selected.operation.dependency) {
+        const module = selected.operation.dependency
+        additionalFiles['/usr/lib64/grass84/bin/' + module] = this.config.recipeBackendHashes?.[module] ?? fail('BACKEND_UNAVAILABLE')
+      }
+      const recipeIdentity = explicitRecipe ? {
+        recipeAlgorithm: selected.job.algorithm, assetSnapshotDigest: selected.job.assetSnapshotDigest,
+      } : {}
+      const stagedRecipeFiles = new Map<string, string | Buffer>([['recipes.json', selected.definitions]])
+      if (selected.pack) {
+        stagedRecipeFiles.set('snapshot.json', selected.pack.index)
+        stagedRecipeFiles.set('recipe.json', selected.pack.bytes)
+        stagedRecipeFiles.set('resolver.py', await readFile(selected.pack.python, { signal }))
+      }
       const sourceStat = await maybeStat(original)
       const parentStat = await maybeStat(parent)
       if (!sourceStat?.isFile() || sourceStat.nlink !== 1n || await realpath(original).catch(() => undefined) !== original ||
@@ -161,12 +181,15 @@ export class GrassRunner {
       await this.verifyInstallation(signal)
       scratch = await mkdtemp(join(tmpdir(), prefix))
       const result = join(scratch, 'filtered.tif')
-      const request = JSON.stringify({ region: args.region, maxCells: this.config.maxCells })
+      const request = JSON.stringify({ region: args.region, maxCells: this.config.maxCells, recipeJob: selected.job })
       await writeFile(join(scratch, 'source.tif'), source, { flag: 'wx', mode: 0o400, signal })
       await writeFile(join(scratch, 'request.json'), request, { flag: 'wx', mode: 0o400, signal })
+      for (const [filename, contents] of stagedRecipeFiles) {
+        await writeFile(join(scratch, filename), contents, { flag: 'wx', mode: 0o400, signal })
+      }
       await writeFile(result, '', { flag: 'wx', mode: 0o600, signal })
       const resultBefore = await lstat(result, { bigint: true })
-      const execution = await this.isolate(scratch, signal, this.projectArgs(false), result)
+      const execution = await this.isolate(scratch, signal, this.projectArgs(false), result, additionalFiles)
       signal.throwIfAborted()
       if (execution.code !== 0) fail('PROCESS_FAILED')
       const raw: unknown = JSON.parse(execution.stdout)
@@ -174,16 +197,21 @@ export class GrassRunner {
       if (!parsed.success) fail('OUTPUT_QC_FAILED')
       const reply = parsed.data
       if (reply.status === 'error') fail(reply.code)
+      if (reply.assetSnapshotDigest !== selected.job.assetSnapshotDigest || reply.recipeAlgorithm !== selected.job.algorithm) {
+        fail('ASSET_SNAPSHOT_DRIFT')
+      }
       const resultStat = await lstat(result, { bigint: true })
       if (resultBefore.dev !== resultStat.dev || resultBefore.ino !== resultStat.ino ||
-        (await readdir(scratch)).length !== 3 || reply.validCells > rows * cols ||
-        reply.sourceValidCells > reply.validCells) fail('OUTPUT_QC_FAILED')
+        (await readdir(scratch)).length !== 3 + stagedRecipeFiles.size || reply.validCells > rows * cols ||
+        (selected.job.algorithm === moduleId && reply.sourceValidCells > reply.validCells) || reply.sourceValidCells > rows * cols) fail('OUTPUT_QC_FAILED')
       const raster = await readPinned(result, maxOutputBytes, signal, resultStat)
       if (reply.size !== raster.length || digest(raster) !== reply.hash) fail('OUTPUT_QC_FAILED')
       await rm(scratch, { recursive: true })
       scratch = undefined
       const summary = {
-        success: true, tool, moduleId, recipe, sessionId: String(session.id), callId: String(exec.callId),
+        success: true, tool, ...recipeIdentity, moduleId: selected.operation.argv?.[0] ?? moduleId,
+        recipe: selected.job.algorithm === moduleId ? recipe : selected.job.algorithm,
+        sessionId: String(session.id), callId: String(exec.callId),
         region: args.region, validCells: reply.validCells, sourceValidCells: reply.sourceValidCells,
         valueUnit: reply.valueUnit, noData, qc: 'PASS', scientificValidation: 'UNVERIFIED',
       } as const
@@ -191,9 +219,15 @@ export class GrassRunner {
         ...summary, schemaVersion: 1, plugin: 'gis-ext-grass-gis', pluginVersion: '0.1.0', variant: 'local-fedora43',
         backend: { grass: grassVersion, gdal: reply.gdal, schemaHash, binaries: this.config.backendHashes },
         input: { ...dataset, sizeBytes: source.length, bandType: 'Float32', noData: reply.sourceNoData },
-        parametersHash: digest(JSON.stringify([moduleId, args.input, args.region, args.outputDir])),
-        processing: { region: 'exact_input_grid', resolutionMetres: reply.resolution, window: [3, 3],
+        parametersHash: digest(JSON.stringify(explicitRecipe ? [args, selected.job]
+          : [moduleId, args.input, args.region, args.outputDir])),
+        processing: explicitRecipe && selected.job.algorithm !== moduleId ? {
+          algorithm: selected.job.algorithm, parameters: selected.job.values, region: 'source_grid', mask: 'engine_native',
+        } : { region: 'exact_input_grid', resolutionMetres: reply.resolution, window: [3, 3],
           method: 'median', edge: 'valid_samples_only', mask: 'finite_nodata_ignored' },
+        ...(explicitRecipe && { recipeBinaries: additionalFiles }),
+        ...(explicitRecipe && { recipeParameters: selected.job.values, recipeSha256: selected.job.recipeSha256,
+          recipePack: args.recipePack, selectedRecipe: args.recipe }),
         limits: { inputBytes: this.config.maxInputBytes, cells: this.config.maxCells, wallMs: this.config.timeoutMs,
           memoryBytes: maxMemoryBytes, scratchBytes, cpuSeconds, outputBytes: maxOutputBytes, concurrency: 1 },
         execution: { startedAt, verifiedAt: new Date().toISOString(), exitCode: 0, processExitConfirmed: true },
@@ -232,10 +266,10 @@ export class GrassRunner {
     return ['--tmp-project', crs, '--exec', python, '-I', '-B', '/app/backend.py', ...(probe ? ['--probe'] : [])]
   }
 
-  private async isolate(cwd: string, signal: AbortSignal, args: string[], result?: string) {
+  private async isolate(cwd: string, signal: AbortSignal, args: string[], result?: string, additionalFiles: Record<string, string> = {}) {
     const stdout = await runStaged({
-      checks: Object.fromEntries(Object.entries(executables).map(([key, path]) =>
-        [path, this.config.backendHashes[key] ?? fail('BACKEND_UNAVAILABLE')])),
+      checks: { ...Object.fromEntries(Object.entries(executables).map(([key, path]) =>
+        [path, this.config.backendHashes[key] ?? fail('BACKEND_UNAVAILABLE')])), ...additionalFiles },
       root: cwd, worker, stdoutBytes: 8192, output: cwd, outputBytes: maxOutputBytes,
       ...(result && { reserved: result }), probe: !result, grassCrs: args[1] ?? fail('BACKEND_UNAVAILABLE') }, signal)
     return { code: 0, stdout }

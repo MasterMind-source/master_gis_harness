@@ -5,5 +5,7 @@ export default defineConfig({
   copy: [
     { from: 'src/backend.py', to: 'lib' },
     { from: 'src/runtime.py', to: 'lib' },
+    { from: 'src/recipes.json', to: 'lib' },
+    { from: 'src/recipe_worker.py', to: 'lib' },
   ],
 })

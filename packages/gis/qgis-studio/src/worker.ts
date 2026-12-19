@@ -1,0 +1,330 @@
+/** Serialized transport for a persistent, isolated Qt main thread. */
+import { spawn } from 'node:child_process'
+import { mkdir, mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { isAbsolute, join } from 'node:path'
+import { z } from 'zod'
+import { StudioError, wire, type FrameKey } from './protocol.ts'
+
+/** Host-approved workspace and documents. Only asset IDs cross the model tool interface. */
+export interface ProjectBinding {
+  workspaceRoot: string
+  projectPath: string
+  python: string
+  timeoutMs: number
+  initialRevision: number
+  assets?: Readonly<Record<string, z.input<typeof wire.document>>>
+}
+
+type DisplayedFrame = FrameKey & z.output<typeof wire.frame> & { selection: z.output<typeof wire.selection> | null }
+
+const approval = z.strictObject({ path: z.string(), sha256: z.string().regex(/^[a-f0-9]{64}$/u) })
+const script = join(import.meta.dirname, '../workers/mode_b.py')
+
+async function launch(binding: ProjectBinding, lost: (cause?: unknown) => void) {
+  const dir = await mkdtemp(join(tmpdir(), 'qgis-studio-'))
+  const cleanup = () => rm(dir, { recursive: true, force: true })
+  try {
+    const env = {
+      PATH: '/usr/bin:/bin', LANG: 'C.UTF-8', HOME: dir, TMPDIR: dir, QT_QPA_PLATFORM: 'offscreen',
+      XDG_CONFIG_HOME: join(dir, 'config'), XDG_CACHE_HOME: join(dir, 'cache'), XDG_DATA_HOME: join(dir, 'data'),
+      XDG_RUNTIME_DIR: join(dir, 'runtime'), QGIS_CUSTOM_CONFIG_PATH: join(dir, 'profile'),
+      OMP_NUM_THREADS: '1', OPENBLAS_NUM_THREADS: '1', GDAL_NUM_THREADS: '1', PROJ_NETWORK: 'OFF',
+    }
+    for (const path of [env.XDG_RUNTIME_DIR, env.QGIS_CUSTOM_CONFIG_PATH]) await mkdir(path, { mode: 0o700 })
+    const child = spawn(binding.python, ['-I', '-B', '-u', script, binding.workspaceRoot, binding.projectPath],
+      { cwd: dir, env, stdio: ['pipe', 'pipe', 'ignore'] })
+    let pending: PromiseWithResolvers<string> | undefined
+    let stopped = false
+    let line = ''
+    function fail(cause?: unknown) {
+      if (stopped) return
+      stopped = true
+      lost(cause)
+      pending?.reject(new StudioError('CRASH', { cause }))
+      child.kill('SIGKILL')
+    }
+    child.on('error', fail)
+    child.stdin.on('error', fail)
+    child.stdout.on('error', fail)
+    child.stdout.setEncoding('utf8')
+    child.stdout.on('data', (chunk: string) => {
+      line += chunk
+      if (!pending || line.length > 96 * 1024 * 1024) {
+        fail()
+        return
+      }
+      if (!line.endsWith('\n')) return
+      pending.resolve(line)
+      pending = undefined
+      line = ''
+    })
+    const closed = new Promise<void>(resolve => child.once('close', () => {
+      fail()
+      resolve()
+    })).then(cleanup)
+    // Disposal observes cleanup failures even when the process exited while idle.
+    void closed.catch(() => undefined)
+    return {
+      pid: child.pid,
+      closed,
+      fail,
+      async stop() {
+        if (!stopped) {
+          stopped = true
+          pending?.reject(new StudioError('CLOSED'))
+          child.stdin.end()
+        }
+        const timer = setTimeout(() => child.kill('SIGKILL'), binding.timeoutMs)
+        try { await closed } finally { clearTimeout(timer) }
+      },
+      async send(message: string) {
+        if (stopped) throw new StudioError('CRASH')
+        pending = Promise.withResolvers<string>()
+        const reply = pending.promise
+        const timer = setTimeout(fail, binding.timeoutMs)
+        try {
+          child.stdin.write(message + '\n')
+          return wire.response.parse(JSON.parse(await reply))
+        } finally { clearTimeout(timer) }
+      },
+    }
+  } catch (error) {
+    await cleanup()
+    throw new StudioError('CRASH', { cause: error })
+  }
+}
+
+/** Internal control of the request queue while public admission is suspended. */
+export const handover = Symbol('handover')
+
+/** One project lifetime. A lost process invalidates all outstanding frames and unsaved edits.
+ * A crash triggers one automatic reload from disk. A failed reload is observable and needs a fresh request.
+ * Writes are never replayed.
+ */
+export class ModeBWorker {
+  private connection?: Awaited<ReturnType<typeof launch>>
+  private tail = Promise.resolve()
+  private stopped = false
+  private disconnected = true
+  private armed = false
+  private reloadError: StudioError | undefined
+  private sequence = 0
+  private latestFrame = 0
+  private displayed?: DisplayedFrame
+  private revision: number
+  private readonly binding: ProjectBinding
+  private readonly assets = new Map<string, z.output<typeof wire.document>>()
+
+  constructor(binding: ProjectBinding, private readonly admit?: () => void) {
+    if (!isAbsolute(binding.workspaceRoot) || !isAbsolute(binding.python) || isAbsolute(binding.projectPath)
+      || !/\.qgz$/iu.test(binding.projectPath) || binding.projectPath.split(/[\\/]/u).some(p => !p || p === '..' || p === '.')
+      || !Number.isSafeInteger(binding.initialRevision) || binding.initialRevision < 0
+      || !Number.isSafeInteger(binding.timeoutMs) || binding.timeoutMs < 1 || binding.timeoutMs > 2147483647) {
+      throw new StudioError('INVALID_INPUT')
+    }
+    this.binding = { ...binding }
+    this.revision = binding.initialRevision
+    for (const [key, asset] of Object.entries(binding.assets ?? {})) this.assets.set(key, wire.document.parse(asset))
+  }
+
+  /** Current generation, including crash invalidations. */
+  get projectRevision(): number { return this.revision }
+
+  /** Child identity for supervision, absent before startup and after a disconnect. */
+  get pid(): number | undefined { return this.disconnected ? undefined : this.connection?.pid }
+
+  /** Last failed automatic reload, cleared by a successful request. */
+  get recoveryError(): StudioError | undefined { return this.reloadError }
+
+  private lost(cause?: unknown) {
+    this.disconnected = true
+    this.latestFrame = 0
+    this.revision++
+    const restart = this.armed && !this.stopped && !(cause instanceof StudioError)
+    this.armed = false
+    if (restart) {
+      void this.recover().catch((error: unknown) => {
+        if (!this.stopped) this.reloadError = error instanceof StudioError ? error : new StudioError('CRASH', { cause: error })
+      })
+    }
+  }
+
+  private async recover() {
+    await this.request('inspect', {}, wire.snapshot, undefined, true)
+  }
+
+  /** @param reload - Restart Qt after publication, or inspect after queued edits drain.
+   * @returns A cleanly ordered snapshot while Studio blocks external requests.
+   */
+  async [handover](reload: boolean): Promise<z.output<typeof wire.snapshot>['project']> {
+    if (reload) {
+      await this.tail
+      await this.connection?.stop()
+      this.disconnected = true
+      this.armed = false
+      this.latestFrame = 0
+      delete this.displayed
+      this.revision++
+    }
+    return (await this.request('inspect', {}, wire.snapshot, undefined, false, true)).value.project
+  }
+
+  private request<T>(method: string, params: object, schema: z.ZodType<T>, expected?: number,
+    recovering = false, internal = false) {
+    if (!internal) this.admit?.()
+    const requestSeq = ++this.sequence
+    if (expected !== undefined && expected !== this.revision) throw new StudioError('STALE')
+    if (method === 'render' || method === 'sync') {
+      this.latestFrame = requestSeq
+      delete this.displayed
+    }
+    const check = () => {
+      if (this.stopped) throw new StudioError('CLOSED')
+      if ((method === 'render' && this.latestFrame !== requestSeq)
+        || (expected !== undefined && expected !== this.revision)) throw new StudioError('STALE')
+    }
+    const result = this.tail.then(async () => {
+      check()
+      if (this.disconnected) {
+        await this.connection?.closed
+        check()
+        this.connection = await launch(this.binding, (cause) => { this.lost(cause) })
+        this.disconnected = false
+        if (this.stopped) await this.connection.stop()
+        check()
+      }
+      const link = this.connection
+      if (!link) throw new StudioError('CRASH')
+      const projectRevision = this.revision
+      try {
+        const reply = await link.send(JSON.stringify({ projectRevision, requestSeq, method, params }))
+        if (reply.requestSeq !== requestSeq
+          || reply.projectRevision !== projectRevision + (method === 'sync' && !reply.error ? 1 : 0)) {
+          throw new StudioError('CRASH')
+        }
+        if (reply.error) throw new StudioError(reply.error)
+        const value = schema.parse(reply.value)
+        check()
+        if (projectRevision !== this.revision) throw new StudioError('CRASH')
+        this.revision = reply.projectRevision
+        this.reloadError = undefined
+        if (!recovering) this.armed = true
+        return { projectRevision: this.revision, requestSeq, value }
+      } catch (error) {
+        if (error instanceof StudioError && ['INVALID_INPUT', 'STALE', 'CLOSED'].includes(error.code)) throw error
+        link.fail(error)
+        throw error instanceof StudioError ? error : new StudioError('CRASH', { cause: error })
+      }
+    })
+    this.tail = result.then(() => undefined, () => undefined)
+    return result
+  }
+
+  /** Read the active project from the Qt worker.
+   * @returns Current layer order, digests, pages and map frames, reloading after a crash. */
+  async inspect(): Promise<z.output<typeof wire.snapshot>> {
+    return (await this.request('inspect', {}, wire.snapshot)).value
+  }
+
+  /** Render the requested view at a single revision.
+   * @param view - Output pixels and extent in project coordinates.
+   * @param revision - Required project generation, defaulting to the current one.
+   * @returns Latest PNG and actual visible extent. Superseded renders reject with STALE.
+   */
+  async render(view: z.input<typeof wire.view>, revision: number = this.revision): Promise<FrameKey & Omit<z.output<typeof wire.frame>, 'png'> & { png: Buffer }> {
+    const result = await this.request('render', wire.view.parse(view), wire.frame, revision)
+    if (result.requestSeq !== this.latestFrame) throw new StudioError('STALE')
+    this.displayed = { ...result.value, projectRevision: result.projectRevision, requestSeq: result.requestSeq, selection: null }
+    return { projectRevision: result.projectRevision, requestSeq: result.requestSeq,
+      ...result.value, png: Buffer.from(result.value.png, 'base64') }
+  }
+
+  /** Resolve a pixel only while its rendered frame remains current.
+   * @param frame - Displayed frame key.
+   * @param pixel - Pixel from the upper left of that frame, optionally restricted to one layer.
+   * @returns Nearest feature on the first matching layer or null.
+   */
+  async pick(frame: FrameKey, pixel: z.input<typeof wire.pixel>): Promise<z.output<typeof wire.selection> | null> {
+    if (frame.requestSeq !== this.latestFrame) throw new StudioError('STALE')
+    const result = await this.request('pick', { frameSeq: frame.requestSeq, ...wire.pixel.parse(pixel) },
+      wire.selection.nullable(), frame.projectRevision)
+    if (frame.requestSeq !== this.latestFrame) throw new StudioError('STALE')
+    if (this.displayed) this.displayed.selection = result.value
+    return result.value
+  }
+
+  /** Read the latest frame and its pick only while the project still matches the sidebar file.
+   * @param path - Session-relative project name from the authorized tab.
+   * @param pixel - Optional click from the currently displayed frame.
+   * @returns The current PNG, frame identity and live layer digests for the sidebar.
+   */
+  async preview(path: string, pixel: (FrameKey & { x: number; y: number }) | null): Promise<DisplayedFrame & {
+    sha256: string
+    layers: { layerId: string; dataDigest: string }[]
+  }> {
+    if (path !== this.binding.projectPath) throw new StudioError('INVALID_INPUT')
+    const frame = this.displayed
+    if (!frame) throw new StudioError('STALE')
+    const selection = pixel ? await this.pick(pixel, { x: pixel.x, y: pixel.y }) : frame.selection
+    const { project, layers } = await this.inspect()
+    this.admit?.()
+    if (frame !== this.displayed || project.revision !== frame.projectRevision) throw new StudioError('STALE')
+    return { ...frame, selection, sha256: project.sha256,
+      layers: layers.filter(layer => layer.visible && layer.kind === 'vector')
+        .map(({ layerId, dataDigest }) => ({ layerId, dataDigest })) }
+  }
+
+  /** Verify a feature against the current project revision.
+   * @param input - Untrusted selection from the preview.
+   * @returns The bound project and saved digest after checking each identifier on the Qt thread.
+   */
+  async verifySelection(input: unknown): Promise<z.output<typeof approval>> {
+    const selection = wire.selection.parse(input)
+    return (await this.request('verify', selection, approval, selection.revision)).value
+  }
+
+  /** Export a layer style or layout from the live project.
+   * @param target - Layer style or print layout.
+   * @returns A cartography document at the indicated project revision.
+   */
+  exportDocument(target: z.input<typeof wire.export>): Promise<FrameKey & { value: z.output<typeof wire.document> }> {
+    return this.request('export', wire.export.parse(target), wire.document, this.revision)
+  }
+
+  /** Apply a trusted document to the in-memory project.
+   * @param revision - Current project revision.
+   * @param target - Layer receiving a style or name for a new layout.
+   * @param document - Trusted cartography output. Only the Host can supply XML directly.
+   * @returns Updated in-memory metadata.
+   */
+  async importDocument(revision: number, target: { layerId: string } | { name: string },
+    document: z.input<typeof wire.document>): Promise<z.output<typeof wire.snapshot>> {
+    const asset = wire.document.parse(document)
+    const edit = wire.target.parse({ ...target, action: asset.format === 'qpt' ? 'template' : 'style' })
+    return (await this.request('sync', { ...edit, asset }, wire.snapshot, revision)).value
+  }
+
+  /** Apply one revision-checked preview edit.
+   * @param revision - Inspected project revision.
+   * @param input - One edit referencing operator-approved assets.
+   * @returns Updated in-memory metadata. The saved project stays untouched.
+   */
+  async sync(revision: number, input: z.input<typeof wire.edit>): Promise<z.output<typeof wire.snapshot>> {
+    const edit = wire.edit.parse(input)
+    const asset = 'assetId' in edit ? this.assets.get(edit.assetId) : undefined
+    if ('assetId' in edit && !asset) throw new StudioError('INVALID_INPUT')
+    return (await this.request('sync', { ...edit, asset }, wire.snapshot, revision)).value
+  }
+
+  /** Stop admission and await child exit and removal of all private files.
+   * @returns Completion of teardown, including any startup already in progress.
+   */
+  async close(): Promise<void> {
+    this.stopped = true
+    delete this.displayed
+    await this.connection?.stop()
+    await this.tail
+    this.disconnected = true
+  }
+}

@@ -1,5 +1,5 @@
 ---
-description: "Fixed QGIS Processing centroids provider."
+description: "Bounded QGIS Processing recipes for vectors and rasters."
 kind: package-bundle
 ---
 
@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-Fixed QGIS Processing centroids provider.
+Bounded QGIS Processing recipes for vectors and rasters.
 
 ## Table of Contents
 
@@ -23,13 +23,17 @@ Fixed QGIS Processing centroids provider.
 
 The following reference includes deployment and verification details.
 
-This optional package owns `gis_ext_qgis_processing.run`. It runs only `native:centroids` with one centroid per valid projected Polygon or MultiPolygon feature. The result is a new GeoPackage. Centroids can fall outside source polygons and output FIDs can change.
+Use `gis_ext_qgis_processing.run` to run a [builtin recipe](src/recipes.json) or a data-only recipe from a pinned GIS asset registry snapshot. The tool publishes a new GeoPackage for vectors or GeoTIFF for rasters. Centroids can fall outside source polygons and output feature IDs can change.
 
-Configure Python with GDAL and `qgis_process` inside the [shared sandbox](../sandbox-runner/README.md). Pin the QGIS version and executable SHA-256. The worker invokes QGIS directly with third-party plugins and Python disabled, then independently reopens the result before exclusive publication.
+Configure Python with GDAL and `qgis_process` inside the [shared sandbox](../sandbox-runner/README.md). Pin the QGIS version and executable SHA-256. Native recipes disable Python and plugin loading. GDAL recipes require the QGIS Processing plugin from the approved runtime. The worker reopens the result before the sandbox publishes it to a new path.
 
 ## Interaction details
 
-The tool accepts one Session-relative GeoPackage and explicit layer, the pinned algorithm, `allParts: false`, and a new output name. It returns a bounded structured receipt containing source and result identities. Refusals return through the native tool error path.
+Supply a Session-relative source, a new output path, an `algorithmId`, and values in `parameters` keyed by QGIS parameter name. GeoPackages require an explicit `layer`. Clip and intersection recipes require `overlay` and `overlayLayer`. Use the digest advertised in the tool schema for builtin recipes. The original five-field centroids invocation with `allParts: false` selects that builtin digest automatically.
+
+To admit recipe packs, mount with `assetRegistryRoot` set to the canonical registry directory and make the asset registry package available. Pass the exact `assetSnapshotDigest` and `recipeId` with the algorithm ID. Recipe manifests declare `engine: qgis-processing`. A pack can specify defaults and bounds for permitted parameters. The adapter applies its own parameter limits and independently rechecks the selected recipe bytes and digest in Python.
+
+The structured receipt includes source and result identities, the snapshot and recipe hashes, and output readback checks. Refusals return through the native tool error path.
 
 ## Dev Note
 
@@ -53,6 +57,6 @@ Changes to the active tool set can invalidate the cached prefix.
 
 ## Known Limitations and Deferred Work
 
-- The first release covers bounded, valid, two-dimensional polygon layers in projected metre coordinates. Other algorithms, other geometry dimensions and formats, whole-platform installation, and scientific data suitability remain open.
+- Each vector layer is limited to 10,000 two-dimensional features. Raster recipes accept north-up, single-band GeoTIFFs with up to 4,194,304 cells. Readback checks cover the published artifact. Scientific validation remains unverified.
 
 When the host maps the tool to a GIS route, execution requires the current native route and an exclusive lease on the mapped target.

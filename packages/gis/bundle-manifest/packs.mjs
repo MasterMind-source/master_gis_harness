@@ -8,13 +8,17 @@ const directory = new URL('./packs/', import.meta.url)
 const developer = 'gis-pack-geoai-dev'
 const foundation = 'gis-pack-foundation'
 const flagship = 'gis-pack-workbench-all'
+const qgis = 'gis-pack-qgis'
 const developmentPlugins = ['gis-agent-plugin-creation', 'gis-geoai-lab']
 const ids = z.array(z.string().regex(/^gis-[a-z0-9-]+$/u)).min(1)
 const declaration = z.union([
   z.strictObject({ id: z.string(), kind: z.enum(['foundation', 'core', 'extension']), plugins: ids,
     supportPackages: z.tuple([z.literal('gis-context-bridge'), z.literal('gis-sandbox-runner'), z.literal('gis-workbench-policy')]).optional(),
+    mcpConnectors: z.tuple([z.literal('mcp-qgis-desktop')]).optional(),
     deferred: ids.optional(), requiresSeparateAuthorization: z.literal(true).optional() }),
   z.strictObject({ id: z.string(), kind: z.enum(['flagship', 'scenario']), packs: ids, freeCodeExecution: z.literal(false).optional() }),
+  z.strictObject({ id: z.literal('gis-pack-cartography'), kind: z.literal('alias'),
+    packs: z.tuple([z.literal('gis-pack-cartography-pro')]) }),
 ])
 const hash = value => createHash('sha256').update(JSON.stringify(value)).digest('hex')
 const entries = new Map(catalog.entries.map(row => [row.id, row]))
@@ -41,6 +45,11 @@ export function compilePacks(remote) {
     packs[id] = pack
     if (!pack.plugins) continue
     if ((id === foundation) !== Boolean(pack.supportPackages)) throw new Error('Invalid shared runtime ownership')
+    const qgisPlugins = ['gis-qgis-studio', 'gis-qgis-layout-bridge', 'gis-ext-qgis-processing']
+    if ((id === qgis) !== Boolean(pack.mcpConnectors)
+      || (id === qgis && (kind !== 'extension' || qgisPlugins.some(plugin => pack.plugins.includes(plugin) === false)))) {
+      throw new Error('Invalid QGIS pack ownership')
+    }
     if (id === developer ? kind !== 'extension' || !pack.requiresSeparateAuthorization
       || developmentPlugins.some(plugin => !pack.plugins.includes(plugin)) : pack.requiresSeparateAuthorization) {
       throw new Error('Invalid developer authorization policy')
@@ -88,6 +97,8 @@ export function compose(packs, choices, authorizeDeveloper = false) {
   const plugins = enabledPacks.flatMap(id => packs[id].plugins).sort()
   const deferred = enabledPacks.flatMap(id => packs[id].deferred ?? []).sort()
   const tools = list => list.flatMap(id => entries.get(id).tools).sort()
-  const selection = { enabledPacks, plugins, deferred, tools: tools(plugins), deferredTools: tools(deferred), freeCodeExecution: false }
+  const mcpConnectors = enabledPacks.flatMap(id => packs[id].mcpConnectors ?? []).sort()
+  const selection = { enabledPacks, plugins, deferred, tools: tools(plugins), deferredTools: tools(deferred),
+    mcpConnectors, freeCodeExecution: false }
   return { ...selection, revision: hash(selection) }
 }

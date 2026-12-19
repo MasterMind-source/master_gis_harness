@@ -1,6 +1,7 @@
-"""Execute and verify one bounded PostGIS query in a read-only snapshot."""
+"""Execute and verify bounded PostGIS templates in a read-only snapshot."""
 import asyncio
 from hashlib import sha256
+from importlib.util import module_from_spec, spec_from_file_location
 import json
 from math import hypot, isfinite
 from pathlib import Path
@@ -24,6 +25,31 @@ QC_SQL = """
 SELECT feature_id, gis_postgis.ST_X(geom), gis_postgis.ST_Y(geom)
 FROM ONLY gis_approved.points_v1 ORDER BY feature_id LIMIT 10001
 """
+NEAREST_SQL = """
+SELECT feature_id
+FROM (
+    SELECT feature_id, gis_postgis.ST_X(geom) - %s::float8 AS dx, gis_postgis.ST_Y(geom) - %s::float8 AS dy
+    FROM ONLY gis_approved.points_v1
+    WHERE gis_postgis.ST_DWithin(geom, gis_postgis.ST_GeomFromWKB(%s::bytea,26918), %s::float8)
+) AS distances
+ORDER BY dx * dx + dy * dy, feature_id LIMIT %s::int
+"""
+BBOX_INTERSECTS_SQL = """
+SELECT feature_id FROM ONLY gis_approved.points_v1
+WHERE gis_postgis.ST_X(geom) >= %s::float8 AND gis_postgis.ST_X(geom) <= %s::float8
+  AND gis_postgis.ST_Y(geom) >= %s::float8 AND gis_postgis.ST_Y(geom) <= %s::float8
+ORDER BY feature_id LIMIT %s::int
+"""
+BBOX_WITHIN_SQL = """
+SELECT feature_id FROM ONLY gis_approved.points_v1
+WHERE gis_postgis.ST_X(geom) > %s::float8 AND gis_postgis.ST_X(geom) < %s::float8
+  AND gis_postgis.ST_Y(geom) > %s::float8 AND gis_postgis.ST_Y(geom) < %s::float8
+ORDER BY feature_id LIMIT %s::int
+"""
+RADIUS = 'points_within_radius_v1'
+NEAREST = 'points_nearest_v1'
+BBOX_INTERSECTS = 'points_bbox_intersects_v1'
+BBOX_WITHIN = 'points_bbox_within_v1'
 TEMPLATE_HASH = sha256((RADIUS_SQL + QC_SQL).encode()).hexdigest()
 ALLOWED_FUNCTIONS = [
     'gis_postgis.geometry_overlaps(gis_postgis.geometry,gis_postgis.geometry)',
@@ -91,6 +117,62 @@ def check(condition, code):
         raise Refusal(code)
 
 
+def select_recipe(job, staged=REQUEST.parent, app=Path(__file__).parent):
+    """Check worker request fields and pin a recipe before connecting to PostgreSQL."""
+    common = {'mode', 'port', 'relationOid', 'datasetRevision', 'datasetSha256'}
+    if job['mode'] == 'probe':
+        check(job.keys() == common, 'INVALID_ARGUMENT')
+        return RADIUS, {}, None
+    fields = common | {'center', 'limit', 'radiusM'}
+    check(job['mode'] == 'query' and job.keys() in (fields, fields | {'selection', 'recipeJob'}), 'INVALID_ARGUMENT')
+    center = job['center']
+    radius, limit = job['radiusM'], job['limit']
+    check(type(center) is list and len(center) == 2
+          and type(center[0]) in (int, float) and 100000 <= center[0] <= 900000
+          and type(center[1]) in (int, float) and 0 <= center[1] <= 10000000
+          and type(radius) in (int, float) and 0 < radius <= 10000 and type(limit) is int and 1 <= limit <= 1000,
+          'INVALID_ARGUMENT')
+    if 'recipeJob' not in job:
+        return RADIUS, {}, None
+    spec = spec_from_file_location('sql_recipe', app / 'recipe_worker.py')
+    worker = module_from_spec(spec)
+    spec.loader.exec_module(worker)
+    recipe = job['recipeJob']
+    try:
+        algorithm, values = worker.select(job['selection'], recipe, staged=staged, app=app)
+    except worker.RecipeRefusal as error:
+        raise Refusal(str(error)) from error
+    return algorithm, values, {key: recipe[key] for key in ('recipeAlgorithm', 'assetSnapshotDigest', 'recipeSha256')}
+
+
+def plan(job, algorithm, values):
+    """Select a constant SQL statement and construct only its bound values."""
+    limit = job['limit'] + 1
+    if algorithm in (BBOX_INTERSECTS, BBOX_WITHIN):
+        sql = BBOX_INTERSECTS_SQL if algorithm == BBOX_INTERSECTS else BBOX_WITHIN_SQL
+        return sql, (values['west'], values['east'], values['south'], values['north'], limit)
+    x, y = job['center']
+    wkb = pack('<BIdd', 1, 1, x, y)
+    if algorithm == NEAREST:
+        return NEAREST_SQL, (x, y, wkb, job['radiusM'], limit)
+    check(algorithm == RADIUS, 'CAPABILITY_NOT_APPROVED')
+    return RADIUS_SQL, (wkb, job['radiusM'], limit)
+
+
+def expected_ids(points, job, algorithm, values):
+    """Compute the expected ID order independently from approved coordinates."""
+    if algorithm in (BBOX_INTERSECTS, BBOX_WITHIN):
+        west, south, east, north = (values[key] for key in ('west', 'south', 'east', 'north'))
+        if algorithm == BBOX_INTERSECTS:
+            return [(fid,) for fid, x, y in points if west <= x <= east and south <= y <= north]
+        return [(fid,) for fid, x, y in points if west < x < east and south < y < north]
+    cx, cy = job['center']
+    matches = [(fid, x - cx, y - cy) for fid, x, y in points if hypot(x - cx, y - cy) <= job['radiusM']]
+    if algorithm == NEAREST:
+        matches.sort(key=lambda point: (point[1] * point[1] + point[2] * point[2], point[0]))
+    return [(fid,) for fid, _, _ in matches]
+
+
 def cancelled():
     return CANCEL.read_bytes() == b'1'
 
@@ -146,6 +228,7 @@ async def approved_rows(connection, job):
 
 
 async def execute(job):
+    algorithm, values, recipe = select_recipe(job)
     check(psycopg.__version__ == BACKEND['driver'] and libpq_version() == BACKEND['libpq'], 'BACKEND_UNAVAILABLE')
     check(not cancelled(), 'CANCELLED')
     try:
@@ -163,15 +246,16 @@ async def execute(job):
             points = await approved_rows(connection, job)
             if job['mode'] == 'probe':
                 return {'status': 'ready', 'backend': BACKEND, 'templateHash': TEMPLATE_HASH}
-            center_x, center_y = job['center']
-            radius, limit = job['radiusM'], job['limit']
-            wkb = pack('<BIdd', 1, 1, center_x, center_y)
-            observed = await query(connection, RADIUS_SQL, (wkb, radius, limit+1))
-            expected = [(feature_id,) for feature_id,x,y in points if hypot(x-center_x,y-center_y) <= radius]
-            check(observed == expected[:limit+1], 'OUTPUT_QC_FAILED')
+            limit = job['limit']
+            sql, params = plan(job, algorithm, values)
+            observed = await query(connection, sql, params)
+            check(observed == expected_ids(points, job, algorithm, values)[:limit+1], 'OUTPUT_QC_FAILED')
             check(not cancelled(), 'CANCELLED')
-            return {'status':'ok', 'ids':[str(row[0]) for row in observed[:limit]],
-                    'truncated':len(observed) > limit, 'checkedPoints':len(points)}
+            result = {'status':'ok', 'ids':[str(row[0]) for row in observed[:limit]],
+                      'truncated':len(observed) > limit, 'checkedPoints':len(points)}
+            if recipe is not None:
+                result['recipe'] = {**recipe, 'templateHash': sha256((sql + QC_SQL).encode()).hexdigest()}
+            return result
         except (psycopg.errors.QueryCanceled, psycopg.errors.LockNotAvailable) as error:
             raise Refusal('CANCELLED' if cancelled() else 'TIMEOUT') from error
         except psycopg.errors.InsufficientPrivilege as error:

@@ -3,26 +3,29 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/gis/ext-postgis/README.md
 /:
-  en: ab55fa8e6279d8f2
-  zh: 557a4f9c206c0141
+  en: bd83ef6f2e6c8b80
+  zh: 2d131c257d6c2a9e
 /deepseek-ai-dsh-gis-ext-postgis:
   en: 2fb3165ad20fc901
   zh: 761757f39a39de6f
 /deepseek-ai-dsh-gis-ext-postgis/summary:
-  en: b648f7e48cac31d2
-  zh: 5152636d4556f95b
+  en: 9cf8b783deebb011
+  zh: df4111ad58b7fcb6
 /deepseek-ai-dsh-gis-ext-postgis/table-of-contents:
-  en: c562288839e4cf37
-  zh: 8e0f46d43182fcd0
+  en: c2f15aff64d96fd6
+  zh: f349cefcd3b1e583
 /deepseek-ai-dsh-gis-ext-postgis/usage:
-  en: 68233d0105274e05
-  zh: 2f1715a2e727268a
+  en: b57b54094783b2ec
+  zh: ac22cf67233ad1ae
 /deepseek-ai-dsh-gis-ext-postgis/deploy-and-call:
   en: e591b014d9cf0a8b
-  zh: fafffd2c1c1c1ce5
+  zh: e0ce25df94f50714
+/deepseek-ai-dsh-gis-ext-postgis/recipe-queries:
+  en: 7b3aa2d48233e923
+  zh: c02d8070c7dfbd1b
 /deepseek-ai-dsh-gis-ext-postgis/read-results:
-  en: 86414614f2368baa
-  zh: cdb741638f3c019d
+  en: 4ddfdff9947c45c5
+  zh: 05ab252a2a431d23
 /deepseek-ai-dsh-gis-ext-postgis/interaction-details:
   en: cdd6ccb090ed7793
   zh: 3a7eea196637c5e9

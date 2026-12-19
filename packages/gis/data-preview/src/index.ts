@@ -3,19 +3,31 @@ import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import type {} from '@deepseek-ai/dsh-session-persistence'
 import type { WorkspaceFileScope } from '@deepseek-ai/dsh-api-workspace-files'
-import { Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
+import { Remote, TypertRemoteService, type PeerScope } from '@deepseek-ai/dsh-typert-protocol'
 import { isAbsolute, resolve } from 'node:path'
 import { selectionReader } from './selection.ts'
-import type { SelectionIntent, SelectionResult } from './types.ts'
-import { readPreview } from './preview.ts'
+import type { QgisDesktopResult, QgisFrame, QgisFrameResult, QgisPixel, QgisSelectionIdentity,
+  QgisTicket, SelectionIntent, SelectionResult } from './types.ts'
+import { readPreview, withPreviewFile } from './preview.ts'
 import { previewRunner } from './runner.ts'
 import { SnapshotCache } from './snapshots.ts'
 import { readDataset } from './progressive.ts'
 import { recordedSource } from './preview-source.ts'
 import type { DatasetPreviewRequest, DatasetPreviewResult, PreviewResult, PreviewSource, ViewerDeliveryResult } from './types.ts'
 export type * from './types.ts'
+export { qgisClickBack } from './click-back.ts'
 
 // Optional Host services. Static previews also run without an Agent preset.
+interface Studio {
+  current(sessionId: string, root: string): {
+    preview(path: string, pixel: QgisPixel | null): Promise<QgisFrame>
+  }
+  desktop: {
+    run(sessionId: WorkspaceFileScope['sessionId'], root: string, action: 'mode_a_start' | 'mode_a_ticket',
+      projectId: string, leaseGeneration: number, peer: PeerScope, signal: AbortSignal): Promise<QgisTicket | { backend: 'xpra' | 'vnc' }>
+  }
+  verifySelection(sessionId: string, root: string, selection: QgisSelectionIdentity): Promise<{ path: string; sha256: string }>
+}
 interface ViewerAgent {
   id: string
   ctx?: Context
@@ -35,7 +47,7 @@ export interface Config {
 declare module '@deepseek-ai/cordis' {
   interface Context { /** Authenticated static preview service. */ gisDataPreview: GisDataPreview }
 }
-/** Read-only preview service; all paths are checked against deployment and Session roots. */
+/** Session previews and owner-only Studio desktop requests. File reads require deployment and Session access. */
 export class GisDataPreview extends TypertRemoteService {
   static inject = ['workspaceFiles', 'typert']
   static Config: z<Config> = z.object({ python: z.string().required(), workspaceRoot: z.string().required() })
@@ -149,6 +161,52 @@ export class GisDataPreview extends TypertRemoteService {
       (full, sha256) => this.source(workspaceFileScope.sessionId, full, sha256, lifetime),
     ), lane)
   }
+  /** Retrieve a rendered Studio frame or resolve a click on that exact frame.
+   * @param workspaceFileScope - Authorized Session and workspace.
+   * @param path - Relative name of the already open project.
+   * @param pixel - Displayed frame and pixel, or null to read the last tool pick.
+   * @param signal - Request lifetime.
+   * @returns Current PNG and pick, or refusal after a navigation or project change.
+   */
+  @Remote
+  async qgisFrame(workspaceFileScope: WorkspaceFileScope, path: string, pixel: QgisPixel | null,
+    signal: AbortSignal): Promise<QgisFrameResult> {
+    const { sessionId, workspaceRoot } = workspaceFileScope
+    const studio = this.ctx.get('gisQgisStudio') as Studio | undefined
+    const session = this.ctx.get('sessions')?.get(sessionId)
+    if (!studio || !session || session.header.cwd !== workspaceRoot || signal.aborted) return { ok: false }
+    try {
+      const worker = studio.current(sessionId, workspaceRoot)
+      const frame = await withPreviewFile(this.options.workspaceRoot, workspaceRoot, path, 256 * 1024 * 1024,
+        () => worker.preview(path, pixel))
+      signal.throwIfAborted()
+      if (this.ctx.get('sessions')?.get(sessionId) !== session
+        || this.ctx.get('gisQgisStudio') !== studio || studio.current(sessionId, workspaceRoot) !== worker) return { ok: false }
+      return { ok: true, frame }
+    } catch { return { ok: false } }
+  }
+
+  /** Dispatch a desktop tool for the owner of the current Gateway invocation.
+   * @param workspaceFileScope - Authenticated Session workspace.
+   * @param action - Start a helper or mint a single-use ticket.
+   * @param projectId - Project from the current handover.
+   * @param leaseGeneration - Generation returned by begin.
+   * @param signal - Request lifetime.
+   * @returns Launch or connection details only for the authorized parent page.
+   */
+  @Remote
+  async qgisDesktop(workspaceFileScope: WorkspaceFileScope, action: 'mode_a_start' | 'mode_a_ticket',
+    projectId: string, leaseGeneration: number, signal: AbortSignal): Promise<QgisDesktopResult> {
+    const { sessionId, workspaceRoot } = workspaceFileScope
+    const peer = this.ctx.invocation?.peer
+    const studio = this.ctx.get('gisQgisStudio') as Studio | undefined
+    if (!peer || !studio || signal.aborted) return { ok: false }
+    try {
+      const result = await studio.desktop.run(sessionId, workspaceRoot, action, projectId, leaseGeneration, peer, signal)
+      return { ok: true, backend: result.backend, ...('protocols' in result ? { ticket: result } : {}) }
+    } catch { return { ok: false } }
+  }
+
   /** Issue an attachment against the authenticated Session and the current disk revision.
    * @param workspaceFileScope - Authenticated Session and authorized root.
    * @param intent - Requested preview selection.
@@ -165,7 +223,12 @@ export class GisDataPreview extends TypertRemoteService {
     const session = sessions?.get(sessionId)
     if (!issuer || !session || session.header.cwd !== workspaceRoot) return { ok: false }
     try {
+      const studio = this.ctx.get('gisQgisStudio') as Studio | undefined
       const read = await selectionReader({
+        qgis: async (selection) => {
+          if (!studio || this.ctx.get('gisQgisStudio') !== studio) throw new Error('Selection unavailable')
+          return studio.verifySelection(sessionId, workspaceRoot, selection)
+        },
         sessionId, workspaceRoot, deployment: this.options.workspaceRoot,
         live: () => sessions?.get(sessionId) === session && session.header.cwd === workspaceRoot,
         inspect: (path, request) => this.inspect(workspaceFileScope, path, request, signal),

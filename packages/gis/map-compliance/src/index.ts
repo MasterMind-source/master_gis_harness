@@ -15,6 +15,8 @@ export const inject = ['tools', 'sandboxPolicy']
 export interface Config {
   /** Python executable for the configured worker. */
   python: string
+  /** Canonical host registry root for pinned rule packs. */
+  registryRoot?: string
   /** Filesystem roots approved for local access. */
   trustedRoots: string[]
   /** Prefix of the approved QGIS installation. */
@@ -35,6 +37,7 @@ export interface Config {
 
 export const Config: z<Config> = z.object({
   python: z.string().required(),
+  registryRoot: z.string(),
   trustedRoots: z.array(z.string()).required(),
   qgisPrefix: z.string().required(),
   qgisVersion: z.string().required(),
@@ -47,7 +50,7 @@ export const Config: z<Config> = z.object({
 
 /** @param ctx - native tool providers. @param config - backend and workspace policy. */
 export function apply(ctx: Context, config: Config): void {
-  const runner = new ComplianceRunner(ctx, config, fileURLToPath(new URL('./backend.py', import.meta.url)))
+  const runner = new ComplianceRunner(config, fileURLToPath(new URL('./backend.py', import.meta.url)))
   ctx.effect(() => {
     const stop = ctx.tools.register(defineTool({
       name: complianceTool,
@@ -65,7 +68,13 @@ export function apply(ctx: Context, config: Config): void {
         if (policy.mode === 'read-only' || policy.workspaceRoot !== cwd) {
           throw failure('PERMISSION', 'The Session needs write access to publish a compliance report')
         }
-        return runner.execute(args, cwd, exec.signal, { sessionId: session.id, callId: exec.callId })
+        const workflow = exec.toolSet && 'gisWorkflow' in exec.toolSet ? exec.toolSet.gisWorkflow : undefined
+        return await runner.execute(args, cwd, exec.signal, { sessionId: session.id, callId: exec.callId }, workflow, () => {
+          const current = ctx.sandboxPolicy.resolve({ session })
+          if (current.workspaceRoot !== cwd || current.mode === 'read-only') {
+            throw failure('PERMISSION', 'The Session needs write access to publish a compliance report')
+          }
+        })
       },
     }))
     return async () => { stop(); await runner.dispose() }

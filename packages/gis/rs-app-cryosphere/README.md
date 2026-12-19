@@ -22,6 +22,10 @@ Bracket snow-cover retreat from approved daily IMS classifications.
 
 The following reference includes deployment and verification details.
 
+Set the optional plugin config `assetRegistryRoot` to the registry directory. Install and activate a `dataset-profile` pack using the [bundled profile](src/backend-profile.json) as a template. Pass `profileId` (the root JSON filename without its extension), `profilePack` and the full `assetSnapshotDigest` together. Omit these fields to use the digest-pinned bundled profile.
+
+The profile specifies the grid ID, dimensions and origin on the supported IMS projection. The host and isolated worker verify the same snapshot digest and profile bytes before computation. An explicit selection records `datasetProfile` in the native receipt. A missing or changed snapshot, undeclared fields, executable values and unsafe paths stop the call before publication.
+
 Deploy the Linux x86-64 bundle with `workspaceRoot` and one or more approved `inputs`. Each approval binds a `declaration` and an ordered `rasters` list to exact `assets/` paths and SHA-256 values. The native DSH plugin runs GDAL 3.11.5, PROJ 9.6.2 and CPython 3.14.5 locally with the pinned PROJ database and the network disabled.
 
 Declare `gis-harness/ims-snow-retreat-input@1.0`, dataset `G02156`, `productVersion` `1.3`, `gridId` `USNIC_IMS_4KM_GIS_V1_3` and `dateBasis` `IMS_PRODUCT_DATE`. Set `windowStart` and `windowEnd` to inclusive ISO dates covering up to 16 days. Set `sourceKind` to `NOAA_NSIDC_IMS`, `license` to `US_PUBLIC_DOMAIN` and provide `attribution`. Each `rasters` entry contains its `date`, `path`, `sha256` and official NOAA@NSIDC GIS GeoTIFF download URL as `source`. Retain the published `imsYYYYDDD_4km_GIS_v1.3.tif.gz` name. Local controls use `CONTROL`, `CC0-1.0` and `urn:gis-harness:ims-control:` sources. The worker verifies the published 6144 × 6144 pixel-area grid, georeference, IMS document date, and unscaled byte classes.

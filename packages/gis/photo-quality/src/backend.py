@@ -9,6 +9,10 @@ import resource
 import sys
 
 
+sys.path.insert(0, str(Path(__file__).parent))
+from profile_worker import ProfileRefusal, select_profile
+
+
 PROFILE = json.loads(Path('/app/backend-profile.json').read_text())
 LIMITS = PROFILE['limits']
 MANIFEST_FIELDS = ['filename', 'group', 'bytes', 'sha256', 'width', 'height', 'datetime', 'lat', 'lon', 'alt_m', 'gps_valid']
@@ -54,7 +58,7 @@ def read_manifest(file):
     return frames
 
 
-def read_cameras(file):
+def read_cameras(file, settings):
     cameras = {}
     for line in file.read_text(encoding='utf-8').splitlines():
         if not line.strip() or line.startswith('#'):
@@ -68,18 +72,20 @@ def read_cameras(file):
         width, height = dimensions(*fields[2:4])
         fx, fy, cx, cy = map(float, fields[4:])
         if (identifier in cameras or not all(isfinite(value) for value in (fx,fy,cx,cy))
-                or min(fx,fy) <= 0 or not 0 <= cx <= width or not 0 <= cy <= height):
+                or min(fx,fy) <= 0 or not 0 <= cx <= width or not 0 <= cy <= height
+                or abs(cx / width - 0.5) > settings['maxPrincipalPointOffsetFraction']
+                or abs(cy / height - 0.5) > settings['maxPrincipalPointOffsetFraction']):
             raise Rejected('CAMERA_MISMATCH')
         cameras[identifier] = width, height
     return cameras
 
 
-def camera_center(quaternion, translation):
+def camera_center(quaternion, translation, settings):
     norm = hypot(*quaternion)
     error = abs(norm-1)
-    if not isfinite(norm) or error > LIMITS['maxQuaternionNormError']:
+    if not isfinite(norm) or error > settings['maxQuaternionNormError']:
         raise Rejected('ROTATION_INVALID')
-    if any(not isfinite(value) or abs(value)>LIMITS['maxTranslation'] for value in translation):
+    if any(not isfinite(value) or abs(value)>settings['maxTranslation'] for value in translation):
         raise Rejected('INPUT_FORMAT')
     w,x,y,z = [component/norm for component in quaternion]
     rotation = (
@@ -91,7 +97,7 @@ def camera_center(quaternion, translation):
     return center, error
 
 
-def read_poses(file, manifest, cameras):
+def read_poses(file, manifest, cameras, settings):
     lines = file.read_text(encoding='utf-8').splitlines()
     while lines and lines[0].startswith('#'):
         lines.pop(0)
@@ -115,7 +121,7 @@ def read_poses(file, manifest, cameras):
             raise Rejected('INPUT_FORMAT')
         if name not in manifest or camera_id not in cameras or manifest[name] != cameras[camera_id]:
             raise Rejected('CAMERA_MISMATCH')
-        center, error = camera_center(list(map(float,fields[1:5])),list(map(float,fields[5:8])))
+        center, error = camera_center(list(map(float,fields[1:5])),list(map(float,fields[5:8])),settings)
         rows.append(dict(imageId=image_id,cameraId=camera_id,name=name,center=center,quaternionNormError=error))
         used_names.add(name)
         used_ids.add(image_id)
@@ -144,6 +150,7 @@ def main():
     request = json.loads((input_dir/'request.json').read_text())
     if request.keys() != {'scene'} or request['scene'] not in PROFILE['scenes']:
         raise Rejected('INPUT_FORMAT')
+    settings = select_profile()
     scene = PROFILE['scenes'][request['scene']]
     for name, identity in scene['files'].items():
         path = input_dir/name
@@ -151,10 +158,12 @@ def main():
             if path.stat().st_size != identity['bytes'] or file_digest(file,'sha256').hexdigest() != identity['sha256']:
                 raise Rejected('INPUT_FORMAT')
     manifest = read_manifest(input_dir/'images.csv')
-    cameras = read_cameras(input_dir/'cameras.txt')
-    rows, missing = read_poses(input_dir/'images.txt',manifest,cameras)
+    cameras = read_cameras(input_dir/'cameras.txt',settings)
+    rows, missing = read_poses(input_dir/'images.txt',manifest,cameras,settings)
     if len(manifest) != scene['inventory'] or len(rows) != scene['registered']:
         raise Rejected('INPUT_FORMAT')
+    if len(rows) / len(manifest) < settings['minRegistrationFraction']:
+        raise Rejected('REGISTRATION_BELOW_PROFILE')
     with Path('/output/records.json').open('x',encoding='utf-8') as out:
         json.dump(dict(rows=rows,cameraCount=len(cameras),inventoryCount=len(manifest),missing=missing),
                   out,separators=(',',':'),allow_nan=False)
@@ -164,7 +173,7 @@ def main():
 if __name__ == '__main__':
     try:
         result = main()
-    except Rejected as error:
+    except (Rejected, ProfileRefusal) as error:
         result = dict(status='error',code=str(error))
     except (csv.Error, UnicodeError, ValueError):
         result = dict(status='error',code='INPUT_FORMAT')

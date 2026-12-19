@@ -1,4 +1,6 @@
 """Read one USGS training severity layer in an isolated local process."""
+
+from runpy import run_path
 from hashlib import file_digest, sha256
 import json
 from math import fsum, isfinite
@@ -12,8 +14,6 @@ import sys
 from zipfile import BadZipFile, ZipFile
 
 
-PROFILE = json.loads(Path('/app/backend-profile.json').read_text())
-LIMITS = PROFILE['limits']
 CLASSES = ('Unburned', 'Low', 'Moderate/Low', 'Moderate/High', 'High')
 SIDECAR = re.compile(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,95}')
 
@@ -46,6 +46,8 @@ def load_backend():
     gdal.SetCacheMax(cache_bytes)
     srs = osr.SpatialReference()
     srs.SetFromUserInput(PROFILE['crs'])
+    if not srs.IsProjected() or srs.GetLinearUnits() != 1:
+        raise Rejected('CRS_MISMATCH')
     return gdal, ogr, srs
 
 
@@ -158,6 +160,14 @@ def main():
 
 
 if __name__ == '__main__':
+    profile_worker = run_path(str(Path(__file__).with_name("profile_worker.py")))
+    try:
+        PROFILE = profile_worker["select_profile"]()
+    except profile_worker["ProfileRefusal"] as error:
+        print(json.dumps(dict(status="error", code=str(error))))
+        sys.exit(0)
+    LIMITS = PROFILE['limits']
+
     try:
         reply = main()
     except Rejected as error:

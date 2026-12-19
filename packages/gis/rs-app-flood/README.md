@@ -23,6 +23,10 @@ Summarize Copernicus EMS published flood and flood-trace feature areas.
 
 The following reference includes deployment and verification details.
 
+Set the optional plugin config `assetRegistryRoot` to the registry directory. Install and activate a `dataset-profile` pack using the [bundled profile](src/backend-profile.json) as a template. Pass `profileId` (the root JSON filename without its extension), `profilePack` and the full `assetSnapshotDigest` together. Omit these fields to use the digest-pinned bundled profile.
+
+The profile specifies the published area scale and maximum encoded area. The host and isolated worker verify the same snapshot digest and profile bytes before computation. An explicit selection records `datasetProfile` in the native receipt. A missing or changed snapshot, undeclared fields, executable values and unsafe paths stop the call before publication.
+
 `gis-rs-app-flood@0.1.0` registers `flood.cems.delineation_area`. It consumes the original Copernicus EMS Rapid Mapping DEL `observedEventA` GeoJSON, sums published feature hectares for `Flooded area` and `Flood trace`, and reports geodesic areas for valid original polygons. GIS plugin package, tool and service dependencies are zero.
 
 ## Deploy and invoke

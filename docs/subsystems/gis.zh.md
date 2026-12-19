@@ -4,6 +4,8 @@
 
 每个配置选择一个 GIS 预设。目录记录静态声明，工具发现服务检查当前步骤的准入状态，执行时仍需会话授权。预览服务读取配置工作区根目录下的文件。部署详情见 [GIS 包](../../packages/gis/README.zh.md)。
 
+[QGIS Studio](../../packages/gis/qgis-studio/README.zh.md) 在会话所属的 `ModeBWorker` 中打开宿主批准的 `ProjectBinding`。布局桥接服务共用该工作进程。`ProjectLease` 标识当前模式和修订版本。桌面操作使用其中的 `LeaseKey` 核对会话、项目及租约代次。
+
 <!-- BEGIN GENERATED cordis-surface (gen-cordis-catalog.ts) — do not edit between markers -->
 
 <a id="cordis-surface"></a>
@@ -313,7 +315,7 @@ Source: [`packages/gis/coordinate/src/index.ts`](../../packages/gis/coordinate/s
 
 ### `ctx.gisDataPreview` — `GisDataPreview`
 
-Read-only preview service; all paths are checked against deployment and Session roots.
+Session previews and owner-only Studio desktop requests. File reads require deployment and Session access.
 
 ```ts cordis-catalog
 /**
@@ -334,6 +336,25 @@ Read-only preview service; all paths are checked against deployment and Session 
  * @returns A read-only dataset view or a refusal.
  */
 @Remote async inspect(workspaceFileScope: WorkspaceFileScope, path: string, request: DatasetPreviewRequest, signal: AbortSignal): Promise<DatasetPreviewResult>
+
+/** Retrieve a rendered Studio frame or resolve a click on that exact frame.
+ * @param workspaceFileScope - Authorized Session and workspace.
+ * @param path - Relative name of the already open project.
+ * @param pixel - Displayed frame and pixel, or null to read the last tool pick.
+ * @param signal - Request lifetime.
+ * @returns Current PNG and pick, or refusal after a navigation or project change.
+ */
+@Remote async qgisFrame(workspaceFileScope: WorkspaceFileScope, path: string, pixel: QgisPixel | null, signal: AbortSignal): Promise<QgisFrameResult>
+
+/** Dispatch a desktop tool for the owner of the current Gateway invocation.
+ * @param workspaceFileScope - Authenticated Session workspace.
+ * @param action - Start a helper or mint a single-use ticket.
+ * @param projectId - Project from the current handover.
+ * @param leaseGeneration - Generation returned by begin.
+ * @param signal - Request lifetime.
+ * @returns Launch or connection details only for the authorized parent page.
+ */
+@Remote async qgisDesktop(workspaceFileScope: WorkspaceFileScope, action: 'mode_a_start' | 'mode_a_ticket', projectId: string, leaseGeneration: number, signal: AbortSignal): Promise<QgisDesktopResult>
 
 /** Issue an attachment against the authenticated Session and the current disk revision.
  * @param workspaceFileScope - Authenticated Session and authorized root.
@@ -494,6 +515,95 @@ async runtimeAggregate(view: CatalogView, inputs: RuntimeSources): Promise<Runti
 ```
 
 Source: [`packages/gis/plugin-catalog/src/index.ts`](../../packages/gis/plugin-catalog/src/index.ts)
+
+<a id="ctxgisqgislayoutbridge--qgislayoutbridge"></a>
+
+### `ctx.gisQgisLayoutBridge` — `QgisLayoutBridge`
+
+Cartography access to a project already opened by the Host.
+
+```ts cordis-catalog
+/** Require a live Studio project in the caller's workspace.
+ * @param sessionId - Authenticated Session.
+ * @param root - Current Session workspace.
+ * @returns The same worker that renders the preview.
+ */
+current(sessionId: string, root: string): ModeBWorker
+```
+
+Source: [`packages/gis/qgis-studio/src/index.ts`](../../packages/gis/qgis-studio/src/index.ts)
+
+<a id="ctxgisqgisstudio--qgisstudio"></a>
+
+### `ctx.gisQgisStudio` — `QgisStudio`
+
+The Host owns approval and file access. Each Session has at most one live project.
+
+```ts cordis-catalog
+/** Reserve the Session and inspect its approved project.
+ * @param sessionId - Authenticated Session.
+ * @param binding - Approved file and trusted style and template documents.
+ * @returns The initialized Qt worker. Failure closes the child and releases the slot.
+ */
+async open(sessionId: string, binding: ProjectBinding): Promise<ModeBWorker>
+
+/** Require the workspace that owns the open project.
+ * @param sessionId - Authenticated Session.
+ * @param root - Current Session workspace.
+ * @returns The bound worker. A workspace change requires another grant.
+ */
+current(sessionId: string, root: string): ModeBWorker
+
+/** Read the current desktop lease without changing its generation.
+ * @param sessionId - Authenticated Session.
+ * @returns Live metadata for checking a ticket before every desktop connection.
+ */
+lease(sessionId: string): ProjectLease
+
+/** Observe lease transitions across all open projects.
+ * @param listener - Synchronous revocation observer. Invalidate tickets whenever mode leaves mode_a.
+ * @returns Listener disposer for the adapter's lifetime.
+ */
+onLeaseChange(listener: (lease: ProjectLease) => void): () => void
+
+/** Suspend preview edits and stage a private desktop copy.
+ * @param sessionId - Authenticated Session with a clean preview.
+ * @returns The Host-only private path and desktop lease.
+ */
+async beginModeAHandover(sessionId: string): Promise<ProjectLease>
+
+/** Publish the desktop copy if the approved base still matches.
+ * @param key - Session, project and generation from the stopped desktop editor.
+ * @returns Reloaded Mode B revision and saved SHA-256 digest.
+ */
+async commitModeAHandover(key: LeaseKey): Promise<ProjectLease & { newSha256: string }>
+
+/** Discard the private copy and resume the preview.
+ * @param key - Session, project and generation to discard.
+ * @returns Mode B metadata after checking the original file.
+ */
+async abortModeAHandover(key: LeaseKey): Promise<ProjectLease>
+
+/** Check feature identity against the live project and workspace.
+ * @param sessionId - Owning Session.
+ * @param root - Authorized workspace.
+ * @param selection - Desktop v1 feature identity.
+ * @returns Project file identity after live verification.
+ */
+async verifySelection(sessionId: string, root: string, selection: unknown): Promise<{ path: string; sha256: string }>
+
+/** Release the project and advance the revision for the next open.
+ * @param sessionId - Session releasing its project.
+ * @returns Completion after the old process and its private directories are gone.
+ */
+async close(sessionId: string): Promise<void>
+
+/** Stop admitting projects and close all active workers.
+ * @returns Completion after all Sessions stop and new opens are disabled. */
+async dispose(): Promise<void>
+```
+
+Source: [`packages/gis/qgis-studio/src/index.ts`](../../packages/gis/qgis-studio/src/index.ts)
 
 <a id="ctxgisschemaclean--schemacleanservice"></a>
 

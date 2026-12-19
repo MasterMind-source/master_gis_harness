@@ -9,7 +9,7 @@ kind: package-bundle
 
 ## 概述
 
-启用包内插件后，可将单波段 GeoTIFF 和本地 JSON 样式导出为 PNG。v1 使用固定版式，v2 可按毫米指定纸张。工具验证图像，并记录所有输入和已发布文件的 SHA-256。
+启用包内插件后，可将单波段 GeoTIFF 和本地 JSON 样式导出为 PNG。统一制图工具还能导出带样式的多图层版式与图集。v1 使用固定版式，v2 可按毫米指定纸张。工具验证图像，并记录所有输入和已发布文件的 SHA-256。
 
 ## 目录
 
@@ -42,6 +42,18 @@ kind: package-bundle
 
 输入栅格须北向上、无旋转且不超过 800 万像元。NoData 透明，图例中以白色表示。同网格的 `qaRaster` 将值为 1 的像元标为灰色（保留 `#888888` 和标签 `质量异常`），包括底图为 NoData 的位置。零值和掩膜外的像元保留底图。分类计数对应叠加前的源栅格。
 
+### 统一制图
+
+设置 `cartography: true` 可启用 `map.produce_cartography`。按绘制顺序绑定本地 GeoPackage、GeoJSON 和 GeoTIFF 图层，提供 `layout`、`atlas` 或两者，并指定新的 `runs/name` 目录。版式输出 PNG 和可移植的多图框 QPT。覆盖图层驱动的图集可输出 PNG、TIFF、GeoTIFF、PDF、SVG 和 GeoPDF，具体取决于所配置的 GDAL 驱动能力。
+
+使用 `styles` 定义矢量和栅格渲染器，也可在单个图层绑定中使用 QML。分级样式对提供的观测值执行等距、分位数、Jenks 或标准差分类。声明式样式输出可复用的 QML 和一份合并 SLD。点符号 SVG 可从 `registryRoot` 下的资产注册表或内置目录解析。提供 `assetSnapshotDigest` 可复现资产选择。工作流中交互选择符号时也使用该工作流固定的摘要。
+
+提供标注字段或规则，可选配字体和光晕，也可复用标注工具输出的可移植 QML。PyQGIS 在各图框中联合放置标注。印刷版式在发布前检查已放置标注的轮廓和中日韩字符覆盖，并为参与标注的矢量图层输出标注 QML。
+
+应用点击回溯样式时，使用 `snapshot` 绑定 Studio 图层快照，在 `tweaks` 中提供完整选择 `{ revision, layerId, dataDigest, fid, fids? }`，并用 `target` 指定制图图层 ID。使用 `mode: feature` 替换选中要素的样式，或用 `mode: layer` 替换整个目标图层的样式。工作进程核验冻结源数据的摘要，并要求所选 FID 全部存在。请使用保持原样且已完成检查点的源数据、Studio 子图层及坐标系。原生微调 QML 记录实际应用的渲染器，声明式 SLD 记录基础样式。
+
+工具在原生回读后原子发布整个目录，并在结果中记录有序文件哈希及 `gis.receipt.v2` 事实。输出总量受 `maxOutputBytes` 限制。回执将选择绑定到提供的 Studio 修订号和冻结数据。
+
 <a id="publication-and-recovery"></a>
 ## 发布与恢复
 
@@ -59,7 +71,7 @@ kind: package-bundle
 
 #### 模型看到什么
 
-`map.produce` 返回文件身份、质检结果和版式元数据。v2 的 `map.thematic` 还列出字体家族、路径、字体索引、覆盖字符数、各级计数、QA 计数及各版块的像素矩形。
+`map.produce` 返回文件身份、质检结果和版式元数据。v2 的 `map.thematic` 还列出字体家族、路径、字体索引、覆盖字符数、各级计数、QA 计数及各版块的像素矩形。`map.produce_cartography` 返回制图清单、适用的点击回溯身份和已核验的发布事实。
 
 #### Token 影响
 
@@ -72,4 +84,4 @@ kind: package-bundle
 <a id="known-limitations-and-deferred-work"></a>
 ## 已知限制与后续工作
 
-- 仅固定版式支持矢量叠加。专题版式拒绝极端宽高比和五磅字号仍无法容纳的文字。调用方提供面积和占比标注。地图不提供法定审图或科学有效性认证。
+- 仅固定版式支持矢量叠加。专题版式拒绝极端宽高比和五磅字号仍无法容纳的文字。调用方提供面积和占比标注。GeoPDF 需要支持创建和回读的 GDAL PDF 驱动。

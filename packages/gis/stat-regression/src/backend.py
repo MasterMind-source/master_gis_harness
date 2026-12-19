@@ -14,6 +14,9 @@ import sys
 import sysconfig
 import warnings
 
+sys.path.insert(0, str(Path(__file__).parent))
+from profile_worker import ProfileRefusal, select_profile
+
 
 RUNTIME = Path(sysconfig.get_path("purelib") if sys.prefix != sys.base_prefix else "/runtime")
 
@@ -136,7 +139,7 @@ def backend_identity(profile):
                 blas_sha256=libraries, libc=list(platform.libc_ver()), recipe=profile["recipe"])
 
 
-def fit(profile, identity, req):
+def fit(profile, identity, req, settings):
     import numpy as np
     from statsmodels.regression.linear_model import OLS
     from statsmodels.stats.multitest import multipletests
@@ -145,6 +148,9 @@ def fit(profile, identity, req):
     limits = profile["limits"]
     data = load("/input/data.json")
     ids, y, rows, features = audit_data(data, load("/input/encoding.json"), limits)
+    require(not settings["responseName"] or settings["responseName"] == data["response_name"], "INVALID_PROFILE")
+    require(not settings["fitFeatureNames"] or settings["fitFeatureNames"] == [feature["name"] for feature in features],
+            "INVALID_PROFILE")
     gates = audit_assumptions(req["assumptions"], load("/input/evidence.json"))
     alpha = req["alpha"]
     require(type(alpha) in (int, float) and 0 < alpha < 1)
@@ -160,7 +166,7 @@ def fit(profile, identity, req):
     rank = int(np.count_nonzero(sv > threshold))
     require(rank == z.shape[1], "RANK_DEFICIENT")
     conditions = [float(s[0] / s[-1]) for s in (sv, sv_diagnostics)]
-    require(max(conditions) <= limits["maxConditionNumber"], "ILL_CONDITIONED")
+    require(max(conditions) <= settings["maxConditionNumber"], "ILL_CONDITIONED")
     with warnings.catch_warnings():
         warnings.simplefilter("error", RuntimeWarning)
         model = OLS(y, z, missing="raise", hasconst=True)
@@ -168,7 +174,7 @@ def fit(profile, identity, req):
         base = model.fit(method="qr", use_t=False)
         leverage = OLSInfluence(base).hat_matrix_diag
         require(np.isfinite(leverage).all() and min(leverage) >= -1e-10
-                and min(1 - leverage) > limits["minOneMinusLeverage"], "HC3_UNSTABLE")
+                and min(1 - leverage) > settings["minOneMinusLeverage"], "HC3_UNSTABLE")
         result = model.fit(method="qr", cov_type="HC3", use_t=False)
         estimates, fitted, residuals = result.params, result.fittedvalues, result.resid
         require(all(np.isfinite(a).all() for a in (estimates, fitted, residuals)), "QC_FAILED")
@@ -211,8 +217,12 @@ def fit(profile, identity, req):
                            observation_window=data["observation_window"], response_name=data["response_name"]))
 
 
-FEATURE = dict(name="B4_over_B3", unit="1", encoding="numeric_identity",
-               source_field="B4/B3", levels=[], reference_level=None)
+def ratio_feature(settings):
+    return dict(name=settings["ratioName"], unit="1", encoding="numeric_identity",
+                source_field=f'B{settings["numeratorBand"]}/B{settings["denominatorBand"]}',
+                levels=[], reference_level=None)
+
+
 UNKNOWN = dict.fromkeys(("sampling", "innovation", "exogeneity", "mean_specification"), "unknown")
 
 
@@ -227,7 +237,7 @@ def raster_driver():
     return gdal
 
 
-def samples(path, role, limits):
+def samples(path, role, limits, settings):
     table = load(path)
     require(table["schema"] == "raster-samples/1" and table["success"] is True)
     params, rows = table["parameters"], table["records"]
@@ -242,6 +252,7 @@ def samples(path, role, limits):
     limited_numbers(table["transform"], 6, limits["absoluteValue"])
     text(table["raster_crs_wkt"], 16384)
     ids, lines, ratios = set(), set(), []
+    numerator_band, denominator_band = (settings[key] for key in ("numeratorBand", "denominatorBand"))
     for row in rows:
         key, line = row["original_id"], row["source_row"]
         require(row["dataset_role"] == role and row["duplicate_id"] is False and names(key)
@@ -255,8 +266,8 @@ def samples(path, role, limits):
             band = sample["band"]
             require(type(band) is int and band not in bands)
             bands[band] = sample
-        require(all(b in bands and bands[b]["status"] == "OK" for b in (3, 4)), "MISSING_OR_INVALID_VALUE")
-        denominator, numerator = bands[3]["value"], bands[4]["value"]
+        require(all(b in bands and bands[b]["status"] == "OK" for b in (denominator_band, numerator_band)), "MISSING_OR_INVALID_VALUE")
+        denominator, numerator = bands[denominator_band]["value"], bands[numerator_band]["value"]
         limited_numbers([denominator, numerator], 2, limits["absoluteValue"])
         require(denominator > 0 and numerator >= 0, "MISSING_OR_INVALID_VALUE")
         ratios.append(numerator / denominator)
@@ -268,7 +279,7 @@ def serialize(value):
     return json.dumps(value, ensure_ascii=False, allow_nan=False, separators=(",", ":")) + "\n"
 
 
-def prepare(req, limits, table, ratios):
+def prepare(req, limits, table, ratios, settings):
     rows, params = table["records"], table["parameters"]
     sources = [dict(id="raster-samples/1", source=req["samples"]["ref"], sha256=req["samples"]["sha256"],
                     license="unknown")]
@@ -277,11 +288,11 @@ def prepare(req, limits, table, ratios):
         sources.append(dict(id=key, source=source["path"], sha256=source["sha256"],
                             license=source.get("license", "unknown")))
     encoding = dict(schema_id="regression-encoding/1", status="completed", sources=sources,
-                    features=[FEATURE], response_field=params["columns"]["measured"])
+                    features=[ratio_feature(settings)], response_field=params["columns"]["measured"])
     encoded = serialize(encoding)
     data = dict(schema_id="regression-data/1", ids=["training:" + r["original_id"] for r in rows],
-                y=[r["measured_value"] for r in rows], X=[[x] for x in ratios], features=[FEATURE],
-                response_name="Chl-a", response_unit=params["measuredUnit"], sampling_unit="point",
+                y=[r["measured_value"] for r in rows], X=[[x] for x in ratios], features=[ratio_feature(settings)],
+                response_name=settings["rasterResponseName"], response_unit=params["measuredUnit"], sampling_unit="point",
                 observation_window="unknown", missing_policy="reject",
                 encoding_receipt=dict(ref=req["encoding_path"], sha256=hashlib.sha256(encoded.encode()).hexdigest()))
     audit_data(data, encoding, limits)
@@ -293,7 +304,7 @@ def prepare(req, limits, table, ratios):
                 declaration=UNKNOWN)
 
 
-def equation(training, ratios, validation, limits):
+def equation(training, ratios, validation, limits, settings):
     manifest, fit_doc, params = (load("/input/" + name + ".json") for name in ("manifest", "fit", "coefficients"))
     require(manifest["schema_id"] == "regression-manifest/1" and manifest["tool"] == "spatial.regression.fit"
             and manifest["plugin"] == "gis-stat-regression" and manifest["model"] == "ols_hc3"
@@ -305,19 +316,19 @@ def equation(training, ratios, validation, limits):
     registration = load("/input/encoding.json")
     source = registration["sources"][0]
     request = dict(samples=dict(ref=source["source"], sha256=source["sha256"]), encoding_path=inputs["encoding"]["ref"])
-    prepared = prepare(request, limits, training, ratios)
+    prepared = prepare(request, limits, training, ratios, settings)
     for key, field in (("data", "data"), ("encoding", "encoding"), ("assumptions", "evidence")):
         payload = prepared[field].encode()
         require(inputs[key]["sha256"] == hashlib.sha256(payload).hexdigest()
                 and inputs[key]["bytes"] == len(payload), "MODEL_MISMATCH")
-    require(fit_doc["schema_id"] == "regression-result/1" and fit_doc["features"] == [FEATURE]
+    require(fit_doc["schema_id"] == "regression-result/1" and fit_doc["features"] == [ratio_feature(settings)]
             and all(fit_doc[k] == manifest[k] for k in ("inputs", "units", "session_id", "call_id", "model", "n", "p", "status"))
-            and fit_doc["units"]["response_name"] == "Chl-a"
+            and fit_doc["units"]["response_name"] == settings["rasterResponseName"]
             and fit_doc["units"]["response"] == training["parameters"]["measuredUnit"] == validation["parameters"]["measuredUnit"],
             "MODEL_MISMATCH")
     require(params["schema_id"] == "regression-coefficients/1" and
             [(c["name"], c["backend_index"]) for c in params["coefficients"]] ==
-            [("intercept", 0), (FEATURE["name"], 1)], "MODEL_MISMATCH")
+            [("intercept", 0), (settings["ratioName"], 1)], "MODEL_MISMATCH")
     values = [c["estimate"] for c in params["coefficients"]]
     require(all(type(v) in (int, float) and math.isfinite(v) for v in values), "MODEL_MISMATCH")
     return values
@@ -361,15 +372,15 @@ def read_predictions(table, ratios, intercept, slope):
     return points
 
 
-def validate(limits):
-    training, training_ratios = samples("/input/training.json", "training", limits)
-    table, ratios = samples("/input/samples.json", "validation", limits)
+def validate(limits, settings):
+    training, training_ratios = samples("/input/training.json", "training", limits, settings)
+    table, ratios = samples("/input/samples.json", "validation", limits, settings)
     locations = {(r["x"], r["y"]) for r in training["records"]}
     require(training["source"]["sha256"] == table["source"]["sha256"]
             and training["table"]["sha256"] != table["table"]["sha256"]
             and training["transform"] == table["transform"] and training["raster_crs_wkt"] == table["raster_crs_wkt"]
             and not any((r["x"], r["y"]) in locations for r in table["records"]), "MODEL_MISMATCH")
-    points = read_predictions(table, ratios, *equation(training, training_ratios, table, limits))
+    points = read_predictions(table, ratios, *equation(training, training_ratios, table, limits, settings))
     n = len(points)
     measured, predicted = ([r[key] for r in points] for key in ("measured", "predicted"))
     require(min(measured) != max(measured) and min(predicted) != max(predicted), "CONSTANT_RESPONSE")
@@ -405,17 +416,19 @@ def main():
             gdal = raster_driver().VersionInfo("RELEASE_NAME") if (RUNTIME / "osgeo").exists() else None
             reply = dict(status="ready", backend=identity, probe_slope=float(result.params[1]), gdal=gdal)
         else:
+            settings = select_profile()
+            require(settings["numeratorBand"] != settings["denominatorBand"], "INVALID_PROFILE")
             req = load("/input/request.json")
             match req["operation"]:
                 case "prepare":
-                    reply = prepare(req, limits, *samples("/input/samples.json", "training", limits))
+                    reply = prepare(req, limits, *samples("/input/samples.json", "training", limits, settings), settings)
                 case "validate":
-                    reply = validate(limits)
+                    reply = validate(limits, settings)
                 case "fit":
-                    reply = fit(profile, identity, req)
+                    reply = fit(profile, identity, req, settings)
                 case _:
                     raise Rejected("INVALID_SCHEMA")
-    except Rejected as error:
+    except (Rejected, ProfileRefusal) as error:
         reply = dict(status="error", code=str(error))
     except (ImportError, metadata.PackageNotFoundError, OSError):
         reply = dict(status="error", code="BACKEND_UNVERIFIED")

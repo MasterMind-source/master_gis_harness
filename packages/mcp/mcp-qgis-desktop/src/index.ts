@@ -1,8 +1,19 @@
 /** Policy and routing for explicitly admitted GIS MCP connectors. */
 import { createHash } from 'node:crypto'
+import { isAbsolute, resolve } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import { mountMcpClient, publicToolName, type Config, type McpPreRegistration, type RawMcpTool } from '@deepseek-ai/dsh-mcp-client'
 
+import { GisPolicyError } from './errors.ts'
+import { isServiceAuthorizer } from './service-policies.ts'
+import { isQgisDesktopMethod, parseQgisDesktopParams } from './protocol.ts'
+
+export { GisPolicyError, type GisPolicyCode } from './errors.ts'
+export { createQgisDesktopProtocol } from './protocol.ts'
+export type {
+  QgisDesktopBackend, QgisDesktopMethod, QgisDesktopPolicy, QgisDesktopRequest, QgisDesktopResult,
+  QgisProjectMetadata, QgisLayerMetadata, QgisLayoutMetadata, QgisStyle, QgisSelection, QgisSelectionRef,
+} from './protocol.ts'
 export { mountIngestion, type IngestionConfig } from './ingestion.ts'
 export { postgisReadonly, geoserverPublish } from './service-policies.ts'
 export { mountRoutePolicy, type RouteBinding } from './route-policy.ts'
@@ -38,7 +49,7 @@ export interface ConnectorConfig {
   server: Config
   /** Admission rules applied before tool registration. */
   policy: ConnectorPolicy
-  /** Optional routed tool revisions issued during task admission and keyed by raw tool name. */
+  /** Route revisions keyed by raw tool name. Required for dispatch outside fixed service policies. */
   routeRevisions?: Readonly<Record<string, number>>
   /** Execution-time authorization for the approved tools. */
   execute: McpPreRegistration['execute']
@@ -105,7 +116,11 @@ export function createConnectorPolicy(source: ConnectorPolicy, execute: Connecto
       return admitted
     },
     allowsResource: uri => resources.has(uri),
-    execute,
+    async execute(name, args, execution, call) {
+      if (!pins.has(name)) throw new GisPolicyError('METHOD_DENIED', 'MCP tool is undeclared')
+      if (isQgisDesktopMethod(name)) parseQgisDesktopParams(name, args)
+      return execute(name, args, execution, call)
+    },
   }
 }
 
@@ -116,23 +131,41 @@ export function createConnectorPolicy(source: ConnectorPolicy, execute: Connecto
  * @returns Readiness of the policy-validated connection.
  */
 export async function apply(ctx: Context, config: ConnectorConfig): Promise<void> {
-  const revisions = config.routeRevisions && new Map(Object.entries(config.routeRevisions))
+  const revisions = new Map(Object.entries(config.routeRevisions ?? {}))
+  const server = structuredClone(config.server)
+  if (server.transport !== 'stdio') {
+    throw new GisPolicyError('ENDPOINT_DENIED', 'Use an explicitly configured stdio MCP endpoint')
+  }
+  if (!isAbsolute(server.command) || !isAbsolute(server.cwd) || resolve(server.cwd) !== server.cwd) {
+    throw new GisPolicyError('ENDPOINT_DENIED', 'Configure an MCP executable and working directory')
+  }
+  const { execute } = config
+  const serviceAuthorized = config.routeRevisions === undefined && isServiceAuthorizer(execute)
   const connector = createConnectorPolicy(config.policy, (name, args, execution, call) => {
-    const dispatch = () => config.execute(name, args, execution, call)
-    if (!revisions) return dispatch()
+    const dispatch = () => execute(name, args, execution, call)
+    if (serviceAuthorized) return dispatch()
     const policy = ctx.get('gisRoutePolicy')
     const sessionId = execution.agent?.session.id
     const revision = revisions.get(name)
-    if (!policy || sessionId === undefined || revision === undefined) throw new Error('GIS execution route denied')
-    return policy.execute(sessionId, execution.name, revision, args, execution.callId, dispatch)
+    const toolName = publicToolName(server.serverName, name)
+    if (!policy || sessionId === undefined || !Number.isSafeInteger(revision) || revision === undefined
+      || execution.name !== toolName) {
+      throw new GisPolicyError('ROUTE_DENIED', 'GIS execution route denied')
+    }
+    return policy.execute(sessionId, toolName, revision, args, execution.callId, dispatch)
   })
-  const declared = new Set(Object.keys(config.policy.tools).map(name => publicToolName(config.server.serverName, name)))
+  const declared = new Map(Object.keys(config.policy.tools).map(name =>
+    [publicToolName(server.serverName, name), serviceAuthorized || Number.isSafeInteger(revisions.get(name))]))
   let active = new Set<string>()
   let generation: number | null = null
   ctx.provide('gisMcpInventory', {
-    revision: (name: string) => declared.has(name) ? active.has(name) ? generation : null : undefined,
+    revision(name: string) {
+      const configured = declared.get(name)
+      if (configured === undefined) return undefined
+      return configured && active.has(name) ? generation : null
+    },
   })
-  await mountMcpClient(ctx, config.server, {
+  await mountMcpClient(ctx, server, {
     ...connector,
     inventoryChanged(names, revision) {
       active = new Set(names)

@@ -22,6 +22,10 @@ Harmonize ESA WorldCover codes and report mapped ellipsoidal area.
 
 The following reference includes deployment and verification details.
 
+Set the optional plugin config `assetRegistryRoot` to the registry directory. Install and activate a `dataset-profile` pack using the [bundled profile](src/backend-profile.json) as a template. Pass `profileId` (the root JSON filename without its extension), `profilePack` and the full `assetSnapshotDigest` together. Omit these fields to use the digest-pinned bundled profile.
+
+The profile maps the supported WorldCover source codes to a thematic legend. The host and isolated worker verify the same snapshot digest and profile bytes before computation. An explicit selection records `datasetProfile` in the native receipt. A missing or changed snapshot, undeclared fields, executable values and unsafe paths stop the call before publication.
+
 Enable the optional Linux x86-64 bundle in a writable DSH Session. Deploy with its absolute `workspaceRoot` and one or more `inputs` entries binding a `declaration` and `raster` to exact `assets/` paths and SHA-256 hashes. The declaration uses `gis-harness/worldcover-input@1.0` with `product` set to `ESA_WORLDCOVER_2021_V200`, the `tile` identifier, `source`, `license` of `CC-BY-4.0`, `attribution`, and a matching `raster` path and SHA-256. Use the published `ESA_WorldCover_10m_2021_v200_<tile>_Map.tif` naming and product metadata.
 
 Call `landcover.worldcover.harmonize` with `input`, zero-based `column` and `row`, pixel `width` and `height` up to 2,048, and an unused `runs/<name>` output. The worker reads the native EPSG:4326 pixel window from a 36,000 × 36,000 tile without resampling. It requires a single unscaled Byte band and NoData 0. Mixed NoData is preserved. An empty classified window, any unknown source class, a shifted grid, or mismatched product identity produces an error.

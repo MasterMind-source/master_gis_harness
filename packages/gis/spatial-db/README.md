@@ -1,5 +1,5 @@
 ---
-description: "Host-approved read-only GeoPackage attribute queries."
+description: "Host-approved read-only GeoPackage queries."
 kind: package-bundle
 ---
 
@@ -9,12 +9,13 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-Query host-approved local GeoPackages through one fixed, read-only attribute-query tool. The tool returns typed rows, source identity and a new JSON artifact; it never accepts a path, SQL, or database connection from the model.
+Query host-approved local GeoPackages by attributes, bounding box, or planar distance. The tool returns typed rows, source identity and a new JSON artifact; it never accepts a path, SQL, or database connection from the model.
 
 ## Table of Contents
 
 - [Deployment](#deployment)
 - [Behavior](#behavior)
+- [Recipe queries](#recipe-queries)
 - [Deployment exception](#deployment-exception)
 - [Interaction details](#interaction-details)
 - [Dev Note](#dev-note)
@@ -45,9 +46,27 @@ The published tool is `gis_spatial_db.query`; `gis-schema-clean` remains the sol
 
 The host pins workspace and source directory descriptors without following symlinks, snapshots a bounded source, and verifies its SHA-256 before execution. `is_null` omits `value`; comparisons take one scalar; `in` takes 1–50 scalars. The backend binds values to a fixed SQLite query, opens the snapshot read-only, and validates result identity, types, rows, QC and artifact hash before publishing. Output filenames are new ASCII `.json` names in the authenticated Session workspace and use exclusive creation; failure removes only a partial file created by that call. Cancellation and disposal terminate and join the managed process before staging cleanup.
 
-Output rows retain NULL and represent signed 64-bit integers as decimal strings. Results sort by the approved integer key, return at most 500 rows, and mark truncation using one extra row. The output schema is closed; dynamic row and column keys are checked against the request and approved catalog before publication.
+Output rows retain NULL and represent signed 64-bit integers as decimal strings. Results return at most 500 rows and mark truncation using one extra row. The output schema is closed; dynamic row and column keys are checked against the request and approved catalog before publication.
 
 The query accepts bounded feature GeoPackages without a spatial index or with the complete stock GDAL 3.11.5 `gpkg_rtree_index` schema. The extension declaration, RTree table, three shadow tables and seven triggers must match the stock definitions for the declared geometry column and integer key. The query does not use the spatial index. Other extensions, virtual tables, views, and undeclared, incomplete or modified RTree objects are rejected before GDAL opens the file.
+
+## Recipe queries
+
+Keep the existing dataset, layer, columns, filters, limit, and output fields. Add `recipe` and the selected recipe's numeric `params`. Omit all recipe fields to run the original attribute query.
+
+| Builtin recipe | Additional `params` | Selection and order |
+| --- | --- | --- |
+| `approved_attributes_v1` | None | Attribute filters and primary-key order |
+| `bbox_intersects_v1` | `west`, `south`, `east`, `north` | Geometry intersects the box, including its boundary |
+| `bbox_within_v1` | `west`, `south`, `east`, `north` | Geometry is within the box under the OGC Within predicate |
+| `within_distance_v1` | `x`, `y`, `maxDistance` | Inclusive planar distance, ordered by primary key |
+| `nearest_v1` | `x`, `y`, `maxDistance` | Inclusive planar distance, ordered by distance then primary key |
+
+Use the layer's native X/Y coordinates and units. Bounds must increase. Coordinates must be within ±1,000,000,000 and `maxDistance` within 0–1,000,000,000. GEOS-enabled GDAL evaluates spatial predicates on admitted 2D geometries. SQLite binds parameters, applies the catalog's attribute filters, and queries an independent private copy inside a read-only transaction. Spatial recipes use the same 500-row limit and one-second query deadline. The driver rejects active journal sidecars.
+
+To use an [installed Recipe pack](../asset-registry/README.md), set `assetRegistryRoot` to the absolute registry root. Pass the root manifest ID as `recipe`, its pack ID as `recipePack`, and its exact `assetSnapshotDigest`. Use `engine: spatial-db` and one builtin ID as `algorithm` in the version 1 manifest. The pack contains only root JSON manifests. The manifest must declare every template parameter as a number and can narrow bounds and set defaults. An optional builtin digest must match the shipped catalog.
+
+The Host and worker independently verify the selected snapshot and recipe bytes. The native receipt keeps the existing `templateId` for fact extraction. The query metadata includes `recipeAlgorithm`, `assetSnapshotDigest`, and `recipeSha256` for explicit recipe calls. The tool rejects raw SQL, executable content, and undeclared templates or parameters. The local backend supports GeoPackage through SQLite and GDAL.
 
 ## Deployment exception
 

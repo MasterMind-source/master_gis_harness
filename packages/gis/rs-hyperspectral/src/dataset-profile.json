@@ -1,0 +1,15 @@
+{
+  "variant": "gis-rs-hyperspectral",
+  "python": "3",
+  "limits": {
+    "profileVersion": 1
+  },
+  "settings": {
+    "minWavelengthNm": 250,
+    "maxWavelengthNm": 3000,
+    "minSharedBands": 3,
+    "bandCentersNm": [],
+    "excludedBands": [],
+    "normalizedDifference": []
+  }
+}

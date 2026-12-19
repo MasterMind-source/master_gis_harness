@@ -1,0 +1,80 @@
+{
+  "name": "@deepseek-ai/dsh-gis-map-atlas",
+  "description": "Data-driven PyQGIS atlas and geospatial export",
+  "version": "1.0.0",
+  "type": "module",
+  "main": "lib/index.js",
+  "types": "lib/types/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./lib/types/index.d.ts",
+      "default": "./lib/index.js"
+    }
+  },
+  "scripts": {
+    "bundle": "tsc -p tsconfig.json && tsdown",
+    "prepack": "pnpm run bundle"
+  },
+  "license": "MIT",
+  "peerDependencies": {
+    "@deepseek-ai/cordis": "workspace:~",
+    "@deepseek-ai/dsh-tools": "workspace:*",
+    "@deepseek-ai/dsh-sandbox-policy": "workspace:*"
+  },
+  "dependencies": {
+    "@deepseek-ai/dsh-gis-map-labeling": "workspace:*",
+    "@deepseek-ai/dsh-gis-map-styling": "workspace:*"
+  },
+  "devDependencies": {
+    "@deepseek-ai/cordis": "workspace:~",
+    "@deepseek-ai/dsh-sandbox-policy": "workspace:*",
+    "@deepseek-ai/dsh-tools": "workspace:*"
+  },
+  "files": [
+    "lib",
+    "cordis.patch.yml",
+    "README.md",
+    "README.zh.md",
+    "README.i18n.yaml"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "cordis.patch.yml"
+    }
+  },
+  "engines": {
+    "dsh": "0.2.2-rc.1"
+  },
+  "dshGis": {
+    "id": "gis-map-atlas",
+    "kind": "tool",
+    "domain": "map",
+    "capabilities": [
+      {
+        "tool": "map.atlas.export",
+        "profile": "cartography-atlas",
+        "version": "1.0.0",
+        "artifactKind": "json"
+      }
+    ],
+    "receiptVersion": 2,
+    "artifactKinds": [
+      "geopdf",
+      "geotiff",
+      "json",
+      "pdf",
+      "png",
+      "svg",
+      "tiff"
+    ],
+    "runtimeLayer": "local",
+    "permissions": {
+      "delivery": [
+        "map.atlas.export"
+      ],
+      "preview": [
+        "map.atlas.export"
+      ]
+    }
+  }
+}

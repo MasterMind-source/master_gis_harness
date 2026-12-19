@@ -1,5 +1,5 @@
 ---
-description: "为固定分区图和多语言专题栅格生成可复用的 JSON 样式。"
+description: "发布原生 QML、多图层 SLD 和可复用的分区 JSON 样式。"
 kind: package-bundle
 ---
 
@@ -9,11 +9,12 @@ kind: package-bundle
 
 ## 概述
 
-启用包内插件后，可在 Linux 会话工作区写入可复用的 JSON 图例。样式记录明确的阈值、有序的分类和独立的 NoData 项。固定分区版式使用 v1，多语言地图和整数分类编码使用 v2。
+为矢量和栅格数据导出 QGIS 原生 QML 和多图层 SLD。SVG 标记可以使用内置符号或不可变资产包。包内插件也可以为固定分区版式和多语言专题栅格写入 JSON 图例。
 
 ## 目录
 
 - [使用本包](#use-this-package)
+- [QML 和 SLD](#qml-and-sld)
 - [发布](#publication)
 - [开发备注](#dev-note)
 - [模型体验](#model-experience)
@@ -27,6 +28,17 @@ kind: package-bundle
 省略 `schemaVersion` 或设为 1 时，使用二至四级分类、非白颜色和最多 24 个可打印 ASCII 字符的标签。等于阈值的值归入较低一级。输出须为工作区根目录中的 ASCII .json 文件名。
 
 设置 `schemaVersion: 2` 时，支持二至八级分类，标签最多 64 个可打印 Unicode 字符，可包含中文、单位、面积和百分比。允许白色和中性色。阈值是下一级的起点，例如 `upperBounds: [-0.25, -0.1, 0, 0.1, 0.25]` 将 0.25 归入第六级。已有分类栅格可按图例顺序指定 1 至 65535 之间的互异 `classCodes`，省略时从 1 起连续编号。Unicode .json 路径可使用工作区内的已有子目录。
+
+<a id="qml-and-sld"></a>
+## QML 和 SLD
+
+在包内插件条目的 `cartography` 下配置绝对路径 `qgisPrefix`、已安装的 `qgisVersion`，以及 `timeoutMs`、`memoryBytes` 和 `maxOutputBytes` 上限。沙箱默认使用系统 Python，也可以显式指定。要解析已安装的 SVG 符号，请将 `cartography.registryRoot` 指向资产注册表使用的私有目录。
+
+调用 `map.styling.export` 时提供按顺序排列的图层 ID 和渲染器规格，并在现有 `runs` 下指定新的 `runs/name` 目录。矢量样式支持单一符号、分类、分级和字段字面值规则。分级样式接收属性观测值及每个请求分级的色样，由统计包计算等距、分位数、Fisher–Jenks 或标准差断点。区间包含下界，只有最后一级包含上界。栅格样式支持伪彩色、山体阴影和 RGB 波段组合。
+
+SVG 点标记可以选择内置符号或 `pack-id:symbol`。导出工具将文件和哈希绑定到同一个 `assetSnapshotDigest`，并使用调用方或工作流指定的摘要。QML 内嵌核验过的 SVG 字节。SLD 引用同目录导出的 SVG 文件。v2 结果包含每个 QML 的路径和摘要，供版式工具使用。
+
+使用 `map.styling.inspect` 检查渲染器结构，并读取本地 SLD 的具名图层或 QML 的渲染器类型。QML 和 SLD 解析拒绝 DTD、实体声明、处理指令、脚本和外部链接。沙箱读回核验后发布样式目录，已有目标目录保持原样。
 
 <a id="publication"></a>
 ## 发布
@@ -45,7 +57,7 @@ kind: package-bundle
 
 #### 模型看到什么
 
-`map.create_style` 返回输出路径、SHA-256 摘要、字节数和读回状态。图例保存在文件中。
+`map.create_style` 返回输出路径、SHA-256 摘要、字节数和读回状态。图例保存在文件中。QML 和 SLD 工具返回核验过的图层数、路径和哈希，并在有记录时返回资产快照摘要。
 
 #### Token 影响
 
@@ -59,3 +71,4 @@ kind: package-bundle
 ## 已知限制与后续工作
 
 - 调用方选择阈值并提供标注。工具无法核验源统计数据或渲染主机的字体覆盖范围。固定版式使用方需要 v1。
+- 各 SLD 客户端对栅格色带模式和山体阴影角度扩展参数的支持不同。QML 保留 PyQGIS 渲染器设置。

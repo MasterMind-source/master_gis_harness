@@ -3,20 +3,23 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/gis/ext-otb/README.md
 /:
-  en: cb8520f57f66a14d
-  zh: abc19c58ba2b02c1
+  en: cc7a2447be5e90dc
+  zh: 1285d4bffb7704c1
 /deepseek-ai-dsh-gis-ext-otb:
   en: 0f17989455a0ca98
   zh: 354c12bfa4ac70e0
 /deepseek-ai-dsh-gis-ext-otb/summary:
-  en: b3a1b03510a2ca0c
-  zh: 597387126ea99e60
+  en: 1dd254cff58e9e3c
+  zh: be622190d6582475
 /deepseek-ai-dsh-gis-ext-otb/table-of-contents:
-  en: 4605bf3b25b8ac7f
-  zh: bd7d8235e020d8bb
+  en: ed5aa4a17fbb5cdf
+  zh: 3a33c236bf14bf99
 /deepseek-ai-dsh-gis-ext-otb/usage:
-  en: aa180530965120e3
-  zh: 671d841a2b61bb57
+  en: 40d3f2de0e25f018
+  zh: 69bf1d8f804f1103
+/deepseek-ai-dsh-gis-ext-otb/choose-a-recipe:
+  en: 1f2898861afac39e
+  zh: b8db1184b0db759b
 /deepseek-ai-dsh-gis-ext-otb/configure-and-call:
   en: 9faba54b860ba774
   zh: 8d2e1b58cffce3fc

@@ -9,12 +9,13 @@ kind: package-bundle
 
 ## 概述
 
-通过一个固定的只读属性查询工具查询主机批准的本地 GeoPackage。工具返回类型化记录、来源身份及新建 JSON 成果，不接受模型提供的路径、SQL 或数据库连接。
+按属性、边界框或平面距离查询主机批准的本地 GeoPackage。工具返回类型化记录、来源身份及新建 JSON 成果，不接受模型提供的路径、SQL 或数据库连接。
 
 ## 目录
 
 - [部署](#deployment)
 - [行为](#behavior)
+- [Recipe 查询](#recipe-queries)
 - [部署例外](#deployment-exception)
 - [交互说明](#interaction-details)
 - [开发备注](#dev-note)
@@ -47,9 +48,28 @@ kind: package-bundle
 
 主机以不跟随符号链接的目录描述符固定工作区和数据源，创建有大小限制的来源快照，并在运行前核对 SHA-256。`is_null` 不带 `value`；比较运算接收一个标量；`in` 接收 1 至 50 个标量。后端将值绑定到固定 SQLite 查询，以只读方式打开快照，并在发布前验证结果身份、类型、记录、QC 和成果哈希。输出必须是已认证 Session 工作区中的新 ASCII `.json` 文件，并以独占创建拒绝覆盖；失败时只删除本次创建的部分文件。取消或卸载会终止并等待受管进程后再清理暂存文件。
 
-结果保留 NULL，并将有符号 64 位整数表示为十进制字符串。结果按获批整数键排序，最多返回 500 行，并用额外一行判断是否截断。输出 schema 为闭合对象；动态记录及列键在发布前依据请求和获批目录验证。
+结果保留 NULL，并将有符号 64 位整数表示为十进制字符串。结果最多返回 500 行，并用额外一行判断是否截断。输出 schema 为闭合对象；动态记录及列键在发布前依据请求和获批目录验证。
 
 查询接受符合资源上限、未建立空间索引或使用 GDAL 3.11.5 默认 `gpkg_rtree_index` 结构的要素 GeoPackage。扩展声明、RTree 表、三个影子表和七个触发器必须与所声明几何列及整数主键对应的默认定义一致。查询不使用空间索引。其他扩展、其他虚拟表、视图，以及未声明、不完整或已修改的 RTree 对象都会在 GDAL 打开文件前被拒绝。
+
+<a id="recipe-queries"></a>
+## Recipe 查询
+
+保留现有数据集、图层、列、属性筛选、行数上限及输出字段。增加 `recipe` 和所选 Recipe 的数值 `params`。省略所有 Recipe 字段即可执行原有属性查询。
+
+| 内置 Recipe | 附加 `params` | 筛选与排序 |
+| --- | --- | --- |
+| `approved_attributes_v1` | 无 | 属性筛选，按主键排序 |
+| `bbox_intersects_v1` | `west`、`south`、`east`、`north` | 几何与边界框相交，包含边界接触 |
+| `bbox_within_v1` | `west`、`south`、`east`、`north` | 几何满足 OGC Within 谓词 |
+| `within_distance_v1` | `x`、`y`、`maxDistance` | 平面距离不超过上限，按主键排序 |
+| `nearest_v1` | `x`、`y`、`maxDistance` | 平面距离不超过上限，依次按距离和主键排序 |
+
+使用图层的原生 X/Y 坐标和单位，边界值必须递增。坐标范围为 ±1,000,000,000，`maxDistance` 范围为 0–1,000,000,000。带 GEOS 的 GDAL 在获准的二维几何上计算空间谓词。SQLite 绑定参数，应用目录指定的属性筛选，并在只读事务中查询独立的私有副本。空间 Recipe 同样受 500 行和 1 秒查询时限约束。驱动拒绝存在活跃日志附属文件的数据。
+
+使用[已安装的 Recipe 包](../asset-registry/README.zh.md)时，将 `assetRegistryRoot` 设为注册表的绝对根路径。调用传入根级清单 ID `recipe`、包 ID `recipePack` 和精确的 `assetSnapshotDigest`。版本 1 清单使用 `engine: spatial-db`，并将 `algorithm` 设为一个内置 ID。包内仅含根级 JSON 清单。清单必须将模板的全部参数声明为数值，可以收窄范围或设置默认值。内置调用若指定摘要，必须匹配随包发布的目录。
+
+Host 和 worker 各自核对选定的快照与 Recipe 字节。原生收据沿用原有 `templateId`，供事实提取使用。显式 Recipe 调用在查询元数据中记录 `recipeAlgorithm`、`assetSnapshotDigest` 和 `recipeSha256`。工具拒绝原始 SQL、可执行内容、未声明的模板或参数。本地后端使用 SQLite 和 GDAL 读取 GeoPackage。
 
 <a id="deployment-exception"></a>
 ## 部署例外

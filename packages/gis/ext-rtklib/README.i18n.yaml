@@ -3,23 +3,26 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/gis/ext-rtklib/README.md
 /:
-  en: b0c2e087e4c97703
-  zh: 596b9011d740f218
+  en: 358d1859588dad06
+  zh: 67dad948ac47f329
 /offline-rtklib-single-point-positioning:
   en: 6c1b6e30458a6a74
   zh: 489cd2c6e72699a6
 /offline-rtklib-single-point-positioning/summary:
-  en: 2ffd0c0874566471
-  zh: 0fd8e1fe77aafe63
+  en: 140f1998959aa2b9
+  zh: 581fa053f0579914
 /offline-rtklib-single-point-positioning/table-of-contents:
-  en: 4a5a959906267e65
-  zh: e2051821ff9ebfdd
+  en: ff290031abd46dbf
+  zh: 79b0c891260c1b62
 /offline-rtklib-single-point-positioning/usage:
-  en: f0cc2181a3cb23c7
-  zh: adbe929f043bb546
+  en: 82ed02026556ca34
+  zh: dd4b5afd0b52cdb4
 /offline-rtklib-single-point-positioning/deploy-and-invoke:
-  en: b7ca75320c5c6b00
-  zh: 4e95a83e81140645
+  en: 9d2ec70638705575
+  zh: fab4961a5baf9e5d
+/offline-rtklib-single-point-positioning/recipe-selection:
+  en: cdf6a2f9515fb0f5
+  zh: bfce24eb5e61b444
 /offline-rtklib-single-point-positioning/dev-note:
   en: b75c8458928b72b9
   zh: eaac63c14c20b932
@@ -28,16 +31,16 @@
   zh: a311da3843709f90
 /offline-rtklib-single-point-positioning/model-experience/gps-single-point-solution:
   en: a33df64e4ab9717a
-  zh: a33df64e4ab9717a
+  zh: acc65775cd46414e
 /offline-rtklib-single-point-positioning/model-experience/gps-single-point-solution/what-the-model-sees:
   en: 5b767881ff6478e7
-  zh: 54a493b1eff951d4
+  zh: 02e7cd3481192848
 /offline-rtklib-single-point-positioning/model-experience/gps-single-point-solution/token-effect:
   en: 22c0d4fd09434196
-  zh: ff228d31e1899a07
+  zh: b5ab260059be30df
 /offline-rtklib-single-point-positioning/model-experience/gps-single-point-solution/kv-cache-effect:
   en: 01daf447ed474082
-  zh: 010ca9175c7178a0
+  zh: abe5eae3692049cf
 /offline-rtklib-single-point-positioning/known-limitations-and-deferred-work:
-  en: ee32a5702bff36de
-  zh: 6967e3edfca3c67b
+  en: c7f9f7292fcd4ea3
+  zh: f2f16a8c678443f8

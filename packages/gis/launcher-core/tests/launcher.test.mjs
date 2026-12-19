@@ -40,6 +40,11 @@ test('portable IDs, independent homes, selected config replacement and deletion'
     assert.ok(state.packOptions.some(row => row.id === config.packs[0] && row.kind === 'core'))
     assert.ok(!state.packOptions.some(row => row.id === 'gis-pack-foundation'))
     assert.ok(state.packOptions.some(row => row.id === 'gis-pack-geoai-dev' && row.requiresSeparateAuthorization))
+    assert.deepEqual(state.packOptions.filter(row => /^gis-pack-(?:cartography|qgis)/u.test(row.id)), [
+      { id: 'gis-pack-cartography-pro', kind: 'core', requiresSeparateAuthorization: false },
+      { id: 'gis-pack-cartography', kind: 'alias', requiresSeparateAuthorization: false },
+      { id: 'gis-pack-qgis', kind: 'extension', requiresSeparateAuthorization: false },
+    ])
     await assert.rejects(app.messages('one', 'r', '{}', AbortSignal.timeout(1000)), /NOT_RUNNING/)
     assert.equal(state.selected, 'two')
     await assert.rejects(app.dispatch({ action: 'delete' }))
@@ -55,6 +60,8 @@ test('portable IDs, independent homes, selected config replacement and deletion'
 test('saved choices can grow beyond the original pack directory', () => {
   const packs = Array.from({ length: 24 }, (_, index) => 'gis-pack-example-' + index)
   assert.deepEqual(settings({ mode: 'oci', packs: [...packs, packs[0]] }).packs, packs)
+  const saved = ['gis-pack-cartography', 'gis-pack-cartography-pro', 'gis-pack-qgis']
+  assert.deepEqual(settings({ mode: 'native', packs: saved }).packs, saved)
 })
 
 test('stdio JSON IPC handles malformed records and persists selection across CLI processes', t => {

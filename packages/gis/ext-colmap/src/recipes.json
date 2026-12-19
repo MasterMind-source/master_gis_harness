@@ -1,0 +1,57 @@
+{
+  "match_database_cpu_v1": {},
+  "feature_extractor": {
+    "max_features": {
+      "type": "integer",
+      "min": 64,
+      "max": 1500,
+      "default": 1500
+    }
+  },
+  "exhaustive_matcher": {
+    "max_features": {
+      "type": "integer",
+      "min": 64,
+      "max": 1500,
+      "default": 1500
+    }
+  },
+  "sequential_matcher": {
+    "max_features": {
+      "type": "integer",
+      "min": 64,
+      "max": 1500,
+      "default": 1500
+    },
+    "overlap": {
+      "type": "integer",
+      "min": 1,
+      "max": 5,
+      "default": 2
+    }
+  },
+  "mapper": {
+    "max_features": {
+      "type": "integer",
+      "min": 64,
+      "max": 1500,
+      "default": 1500
+    }
+  },
+  "model_analyzer": {
+    "max_features": {
+      "type": "integer",
+      "min": 64,
+      "max": 1500,
+      "default": 1500
+    }
+  },
+  "model_converter": {
+    "max_features": {
+      "type": "integer",
+      "min": 64,
+      "max": 1500,
+      "default": 1500
+    }
+  }
+}

@@ -1,0 +1,88 @@
+{
+  "las_xyz_stats_v1": {},
+  "las_metadata": {},
+  "las_outlier": {
+    "mean_k": {
+      "type": "integer",
+      "min": 3,
+      "max": 32,
+      "default": 8
+    },
+    "multiplier": {
+      "type": "number",
+      "min": 0.5,
+      "max": 5,
+      "default": 2
+    }
+  },
+  "las_range": {
+    "min_z": {
+      "type": "number",
+      "min": -12000,
+      "max": 10000,
+      "default": -500
+    },
+    "max_z": {
+      "type": "number",
+      "min": -12000,
+      "max": 10000,
+      "default": 9000
+    }
+  },
+  "las_smrf": {
+    "window": {
+      "type": "number",
+      "min": 3,
+      "max": 30,
+      "default": 18
+    },
+    "slope": {
+      "type": "number",
+      "min": 0.05,
+      "max": 1,
+      "default": 0.15
+    }
+  },
+  "las_dtm": {
+    "resolution": {
+      "type": "number",
+      "min": 0.25,
+      "max": 100,
+      "default": 2
+    }
+  },
+  "las_dsm": {
+    "resolution": {
+      "type": "number",
+      "min": 0.25,
+      "max": 100,
+      "default": 2
+    }
+  },
+  "las_crop_reproject": {
+    "min_x": {
+      "type": "number",
+      "min": 100000,
+      "max": 999999,
+      "required": true
+    },
+    "max_x": {
+      "type": "number",
+      "min": 100001,
+      "max": 1000000,
+      "required": true
+    },
+    "min_y": {
+      "type": "number",
+      "min": 0,
+      "max": 9999999,
+      "required": true
+    },
+    "max_y": {
+      "type": "number",
+      "min": 1,
+      "max": 10000000,
+      "required": true
+    }
+  }
+}

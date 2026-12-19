@@ -1,4 +1,4 @@
-/** Owns the bounded COLMAP CPU match database recipe. */
+/** Run the bounded COLMAP CPU recipe family. */
 import { SandboxError, pinnedPath, runStaged, publishArtifacts } from '@deepseek-ai/dsh-gis-sandbox-runner'
 import type { Context } from '@deepseek-ai/cordis'
 import schema from '@deepseek-ai/schemastery'
@@ -14,6 +14,7 @@ import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { z } from 'zod'
 import profile from './backend-profile.json' with { type: 'json' }
+import { admittedRequest, recipeFields, resolveRecipe, sameRecipe, type RecipeSelection } from './recipes.ts'
 
 export const name = 'gis-ext-colmap'
 export const inject = ['tools', 'sessions', 'sandboxPolicy']
@@ -36,6 +37,9 @@ const sameIdentity = (a: BigIntStats, b: BigIntStats) => a.dev === b.dev && a.in
 const sameInput = (a: BigIntStats, b: BigIntStats) => sameIdentity(a, b)
   && a.nlink === b.nlink && a.size === b.size && a.mtimeNs === b.mtimeNs && a.ctimeNs === b.ctimeNs
 const errorText = {
+  ASSET_SNAPSHOT_DRIFT: 'Choose an available immutable recipe snapshot.',
+  CAPABILITY_NOT_APPROVED: 'Choose a declared COLMAP recipe.',
+  INVALID_PARAMETERS: 'Use bounded parameters declared by the COLMAP recipe.',
   BACKEND_UNAVAILABLE: 'Provision the pinned Linux CPU wheels and CPython 3.14.',
   BACKEND_FAILED: 'The isolated CPU COLMAP worker failed.',
   PATH_DENIED: 'Use an approved image set in the writable Session workspace.',
@@ -54,7 +58,7 @@ const errorText = {
   OUTPUT_COMMITTED: 'Publication completed before cancellation settled. Read the receipt.',
 } as const
 const workerErrors = ['BACKEND_UNAVAILABLE', 'BACKEND_FAILED', 'INVALID_IMAGE', 'CAMERA_DIMENSIONS_MISMATCH',
-  'INSUFFICIENT_MATCHES', 'OUTPUT_QC_FAILED'] as const
+  'INSUFFICIENT_MATCHES', 'OUTPUT_QC_FAILED', 'ASSET_SNAPSHOT_DRIFT', 'CAPABILITY_NOT_APPROVED', 'INVALID_PARAMETERS'] as const
 class ColmapError extends Error {
   constructor(readonly code: keyof typeof errorText, detail?: string) {
     super(code + ': ' + errorText[code] + (detail ? ' ' + detail : ''))
@@ -77,6 +81,7 @@ const dataset = z.strictObject({
 }).refine(item => new Set(item.images.map(row => row.path)).size === item.images.length
   && new Set(item.images.map(row => row.sha256)).size === item.images.length)
 const configSpec = z.strictObject({
+  assetRegistryRoot: z.string().refine(canonical).optional(),
   workspaceRoot: z.string().refine(canonical), runtimeRoot: z.string().refine(canonical),
   datasets: z.array(dataset).min(1).max(64),
 }).refine(config => !within(config.workspaceRoot, config.runtimeRoot) && !within(config.runtimeRoot, config.workspaceRoot)
@@ -84,7 +89,9 @@ const configSpec = z.strictObject({
 
 /** Deployment roots and operator-approved sets with explicit pixel intrinsics. */
 export type Config = z.infer<typeof configSpec>
-export const Config: schema<Config> = schema.object({
+/** Native loader deployment schema. */
+export const Config = schema.object({
+  assetRegistryRoot: schema.string(),
   workspaceRoot: schema.string().required(), runtimeRoot: schema.string().required(),
   datasets: schema.array(schema.object({
     id: schema.string().required(), source: schema.string().required(), license: schema.string().required(),
@@ -101,8 +108,11 @@ const workerReply = z.discriminatedUnion('status', [
   z.strictObject({ status: z.literal('error'), code: z.enum(workerErrors) }),
   z.strictObject({ status: z.literal('ok'), images: z.array(z.strictObject({
     name: z.string().regex(/^frame-\d{3}\.jpg$/u), keypoints: z.number().int().nonnegative().max(6000),
-  })).min(limits.minImages).max(limits.maxImages), verified_pairs: z.number().int().positive().max(15),
-  inliers: z.number().int().min(15).max(90_000) }),
+  })).min(limits.minImages).max(limits.maxImages), verified_pairs: z.number().int().nonnegative().max(15),
+  inliers: z.number().int().nonnegative().max(90_000),
+  recipe: z.unknown(),
+  model: z.strictObject({ registeredImages: z.number().int().min(2).max(limits.maxImages),
+    points3D: z.number().int().positive().max(limits.maxImages * limits.maxFeatures) }).optional() }),
 ])
 
 async function stat(path: string) {
@@ -148,10 +158,11 @@ class Runner {
 
   constructor(private readonly ctx: Context, private readonly config: Config) {}
 
-  private async worker(stage: string, signal: AbortSignal, probe = false) {
+  private async worker(stage: string, signal: AbortSignal, selected?: Awaited<ReturnType<typeof resolveRecipe>>) {
     const stdout = await runStaged({ deployment: { kind: 'wheels', root: this.config.runtimeRoot },
       worker: join(app, 'backend.py'), root: join(stage, 'input'),
-      output: join(stage, 'output'), probe, stdoutBytes: 8192 }, signal)
+      output: join(stage, 'output'), probe: selected === undefined, stdoutBytes: 8192,
+      ...(selected && { request: { recipe: selected.job } }) }, signal)
     const validated = workerReply.safeParse(JSON.parse(stdout))
     if (!validated.success) return fail('OUTPUT_QC_FAILED')
     if (validated.data.status === 'error') return fail(validated.data.code)
@@ -180,7 +191,7 @@ class Runner {
 
     const stage = await this.stage()
     try {
-      const reply = await this.worker(stage, AbortSignal.timeout(limits.timeoutMs), true)
+      const reply = await this.worker(stage, AbortSignal.timeout(limits.timeoutMs))
       if (reply.status !== 'ready') return fail('BACKEND_UNAVAILABLE')
       return reply
     } finally {
@@ -193,15 +204,19 @@ class Runner {
     await this.pending?.catch(() => undefined)
   }
 
-  async execute(datasetRef: string, outputName: string, exec: ToolRunContext, backend: { build: string; sqlite: string }) {
+  async execute(
+    datasetRef: string, outputName: string, selection: RecipeSelection, exec: ToolRunContext, backend: { build: string; sqlite: string },
+  ) {
     if (this.uncertain) return fail('OUTCOME_UNKNOWN')
     if (this.pending) return fail('BUSY')
-    const call = this.inspect(datasetRef, outputName, exec, backend)
+    const call = this.inspect(datasetRef, outputName, selection, exec, backend)
     this.pending = call
     try { return await call } finally { delete this.pending }
   }
 
-  private async inspect(datasetRef: string, outputName: string, exec: ToolRunContext, backend: { build: string; sqlite: string }) {
+  private async inspect(
+    datasetRef: string, outputName: string, selection: RecipeSelection, exec: ToolRunContext, backend: { build: string; sqlite: string },
+  ) {
     const root = this.config.workspaceRoot
     const session = exec.agent?.session
     if (!session || exec.agent.id !== session.id || session.header.cwd !== root) return fail('PATH_DENIED')
@@ -210,7 +225,6 @@ class Runner {
       if (this.ctx.sessions.get(session.id) !== session || policy.workspaceRoot !== root || policy.mode === 'read-only') fail('PATH_DENIED')
     }
     authorize()
-    if (!safeId.test(outputName)) return fail('INVALID_REQUEST')
     const dataset = this.config.datasets.find(item => item.id === datasetRef)
     if (!dataset) return fail('PATH_DENIED')
     const parent = join(root, 'runs')
@@ -219,6 +233,7 @@ class Runner {
     if (await stat(join(parent, outputName))) return fail('OUTPUT_CONFLICT')
     const timeout = AbortSignal.timeout(limits.timeoutMs)
     const signal = AbortSignal.any([exec.signal, this.lifetime.signal, timeout])
+    const selected = await resolveRecipe(selection, this.config.assetRegistryRoot)
     const stage = await this.stage()
     try {
       const snapshots: { path: string; entry: BigIntStats; ref: string; sha256: string; name: string; bytes: number }[] = []
@@ -232,39 +247,66 @@ class Runner {
       }
       await writeFile(join(stage, 'input', 'request.json'), jsonBytes({ camera: dataset.camera }), { flag: 'wx', mode: 0o400, signal })
       const started = new Date().toISOString()
-      const result = await this.worker(stage, signal)
+      for (const [file, data] of Object.entries(selected.files)) {
+        await writeFile(join(stage, 'input', file), data, { flag: 'wx', mode: 0o400, signal })
+      }
+      const result = await this.worker(stage, signal, selected)
       if (result.status !== 'ok' || result.images.length !== snapshots.length
         || result.images.some((row, i) => row.name !== snapshots[i]?.name)
         || result.verified_pairs > snapshots.length * (snapshots.length - 1) / 2) return fail('OUTPUT_QC_FAILED')
+      if (!sameRecipe(selected.identity, result.recipe)) return fail('ASSET_SNAPSHOT_DRIFT')
+      const algorithm = selected.identity.algorithm
+      if (algorithm === 'feature_extractor' ? result.verified_pairs !== 0 || result.inliers !== 0
+        : result.verified_pairs < 1 || result.inliers < 15) return fail('OUTPUT_QC_FAILED')
+      const reconstructed = ['mapper', 'model_analyzer', 'model_converter'].includes(algorithm)
+      if (reconstructed !== (result.model !== undefined) || (result.model?.registeredImages ?? 0) > snapshots.length) {
+        return fail('OUTPUT_QC_FAILED')
+      }
       const directory = join(stage, 'output')
+      const extra = algorithm === 'mapper' || algorithm === 'model_converter'
+        ? ['cameras', 'frames', 'images', 'points3D', 'rigs'].map(file => file + (algorithm === 'mapper' ? '.bin' : '.txt')) : []
+      const expected = new Set(['matches.db', ...extra])
+      const actual = await readdir(directory)
+      if (actual.length !== expected.size || actual.some(file => !expected.has(file))) return fail('OUTPUT_QC_FAILED')
       const database = join(directory, 'matches.db')
       const info = await stat(database)
-      if (!info?.isFile() || info.nlink !== 1n || info.size > limits.maxDatabaseBytes
-        || (await readdir(directory)).join() !== 'matches.db') return fail('OUTPUT_QC_FAILED')
+      if (!info?.isFile() || info.nlink !== 1n || info.size > limits.maxDatabaseBytes) return fail('OUTPUT_QC_FAILED')
       const bytes = await readFile(database, { signal })
       if (bytes.length !== Number(info.size) || bytes.subarray(0, 16).toString() !== 'SQLite format 3\0') return fail('OUTPUT_QC_FAILED')
       const dest = 'runs/' + outputName
       const summary = {
-        schema_id: 'gis-harness/colmap-match-result@1.0', status: 'SUCCEEDED', recipe_id: recipe,
+        schema_id: selected.legacy ? 'gis-harness/colmap-match-result@1.0' : 'gis-harness/colmap-recipe-result@1.0',
+        status: 'SUCCEEDED', recipe_id: selected.legacy ? recipe : selected.identity.recipeId,
         dataset_ref: dataset.id, session_id: String(session.id), call_id: String(exec.callId),
+        ...(!selected.legacy && { ...selected.identity,
+          ...(result.model && { model: result.model }) }),
         colmap_version: profile.version, device: 'CPU', image_count: snapshots.length, camera_count: 1,
         keypoints: result.images.reduce((sum, row) => sum + row.keypoints, 0),
         verified_pairs: result.verified_pairs, inliers: result.inliers, coordinates: 'IMAGE_PIXELS',
         database_ref: dest + '/matches.db', receipt_ref: dest + '/receipt.json', scientific_validation: 'UNVERIFIED',
       } as const
       const inventory = jsonBytes({ ...summary, images: result.images })
+      const products: Record<string, Buffer> = { 'matches.db': bytes, 'summary.json': inventory }
+      for (const file of extra) {
+        const info = await stat(join(directory, file))
+        if (!info?.isFile() || info.nlink !== 1n || info.size < 1n || info.size > limits.maxDatabaseBytes) return fail('OUTPUT_QC_FAILED')
+        products[file] = await readFile(join(directory, file), { signal })
+      }
       const receipt = jsonBytes({
-        ...summary, schema_id: 'gis-harness/colmap-match-receipt@1.0', plugin: name, plugin_version: '0.1.0', tool,
+        ...summary,
+        schema_id: selected.legacy ? 'gis-harness/colmap-match-receipt@1.0' : 'gis-harness/colmap-recipe-receipt@1.0', plugin: name, plugin_version: '0.1.0', tool,
         source: dataset.source, license: dataset.license, camera: { model: 'PINHOLE', ...dataset.camera },
         inputs: snapshots.map(({ ref, sha256, name, bytes }) => ({ ref, sha256, name, bytes })),
         backend: { ...backend, variant: profile.variant, revision: profile.revision,
           wheels: profile.wheels.map(({ filename, sha256 }) => ({ filename, sha256 })) },
         execution: { started_at: started, verified_at: new Date().toISOString(), limits, threads: 1, seed: 0 },
         qc: { structural: 'PASS', scientific: 'UNVERIFIED', pose_priors_removed: true },
-        outputs: { 'matches.db': { sha256: sha(bytes), bytes: bytes.length },
-          'summary.json': { sha256: sha(inventory), bytes: inventory.length } },
+        ...(!selected.legacy && { parameters: selected.job.parameters }),
+        outputs: Object.fromEntries(Object.entries(products).map(([file, data]) => [file, {
+          sha256: sha(data), bytes: data.length, ...(!selected.legacy && { path: dest + '/' + file }),
+        }])),
       })
-      await this.publish(parent, approved, outputName, { 'matches.db': bytes, 'summary.json': inventory, 'receipt.json': receipt },
+      await this.publish(parent, approved, outputName, { ...products, 'receipt.json': receipt },
         signal, async () => {
           authorize()
           for (const input of snapshots) {
@@ -293,7 +335,10 @@ class Runner {
   }
 }
 
-/** Probe the pinned CPU backend before registering the tool, and await worker exit on disposal. */
+/** Probe the pinned CPU backend and register the recipe tool.
+ * @param ctx - Native Session, tool and authorization services.
+ * @param config - Operator-approved workspace, runtime and images.
+ * @returns Completion of the runtime probe and tool registration. */
 export async function apply(ctx: Context, config: Config) {
 
   const verified = configSpec.safeParse(config)
@@ -302,16 +347,17 @@ export async function apply(ctx: Context, config: Config) {
   const backend = await runner.preflight()
   const registration = defineTool({
     name: tool,
-    description: 'Build a verified COLMAP CPU SIFT match database for a registered JPEG set with fixed PINHOLE intrinsics.',
+    description: 'Run a bounded CPU COLMAP feature, matching or sparse reconstruction recipe on an approved JPEG set.',
     parameters: {
+      ...recipeFields,
       dataset_ref: { type: 'string', required: true, description: 'Operator-approved JPEG set and camera configuration' },
       output_name: { type: 'string', required: true, description: 'An unused directory name under Session runs' },
     },
     output: { schema: { type: 'object', additionalProperties: true },
       render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }] },
     execute(args, exec) {
-      if (Object.keys(args).length !== 2) return fail('INVALID_REQUEST')
-      return runner.execute(args.dataset_ref, args.output_name, exec, backend)
+      if (!admittedRequest(args)) return fail('INVALID_REQUEST')
+      return runner.execute(args.dataset_ref, args.output_name, args, exec, backend)
     },
   })
   ctx.effect(() => {

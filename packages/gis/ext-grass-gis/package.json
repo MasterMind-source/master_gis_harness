@@ -13,7 +13,7 @@
     "./package.json": "./package.json"
   },
   "scripts": {
-    "bundle": "tsc -p tsconfig.json && tsdown --config-loader native && cp src/backend.py lib/",
+    "bundle": "tsc -p tsconfig.json && tsdown --config-loader native && cp src/backend.py src/recipes.json src/recipe_worker.py lib/",
     "prepack": "pnpm run bundle"
   },
   "files": [
@@ -24,7 +24,9 @@
     "README.md",
     "README.zh.md",
     "README.i18n.yaml",
-    "lib/backend.py"
+    "lib/backend.py",
+    "lib/recipes.json",
+    "lib/recipe_worker.py"
   ],
   "dependencies": {
     "@deepseek-ai/dsh-gis-sandbox-runner": "workspace:*",
@@ -35,7 +37,8 @@
     "@deepseek-ai/cordis": "workspace:~",
     "@deepseek-ai/dsh-session": "workspace:*",
     "@deepseek-ai/dsh-tools": "workspace:*",
-    "@deepseek-ai/dsh-sandbox-policy": "workspace:*"
+    "@deepseek-ai/dsh-sandbox-policy": "workspace:*",
+    "@deepseek-ai/dsh-gis-asset-registry": "workspace:*"
   },
   "devDependencies": {
     "@deepseek-ai/cordis": "workspace:~",
@@ -72,5 +75,10 @@
     "artifactKinds": [],
     "runtimeLayer": "external",
     "permissions": {}
+  },
+  "peerDependenciesMeta": {
+    "@deepseek-ai/dsh-gis-asset-registry": {
+      "optional": true
+    }
   }
 }

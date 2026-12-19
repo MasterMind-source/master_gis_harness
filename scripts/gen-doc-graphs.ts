@@ -195,6 +195,22 @@ const SERVICE_ROLES: ServiceRole[] = [
     note: 'Read-only GIS plugin catalog and host inventory projection.',
   },
   {
+    key: 'gisQgisLayoutBridge',
+    pkg: 'gis-qgis-studio',
+    title: 'QGIS layout bridge',
+    mode: 'service',
+    consumers: [],
+    note: 'Cartography access to the current Session preview worker.',
+  },
+  {
+    key: 'gisQgisStudio',
+    pkg: 'gis-qgis-studio',
+    title: 'QGIS Studio',
+    mode: 'service',
+    consumers: ['gis-data-preview'],
+    note: 'Owns the Session project, preview worker and desktop handover lease.',
+  },
+  {
     key: 'gisSchemaClean',
     pkg: 'gis-schema-clean',
     title: 'GIS schema clean',

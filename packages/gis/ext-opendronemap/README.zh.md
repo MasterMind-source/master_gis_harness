@@ -1,5 +1,5 @@
 ---
-description: "以隔离的 OpenDroneMap CLI 阶段检查已授权 JPEG 数据集。"
+description: "使用 OpenDroneMap 检查已授权的 JPEG 并生成有资源上限的重建产物。"
 kind: package-bundle
 ---
 
@@ -9,12 +9,13 @@ kind: package-bundle
 
 ## 概述
 
-以隔离的 OpenDroneMap CLI 阶段检查已授权 JPEG 数据集。
+使用 OpenDroneMap 检查已授权的 JPEG 并生成有资源上限的重建产物。
 
 ## 目录
 
 - [用法](#usage)
 - [部署与合同](#deployment-and-contract)
+- [配方选择](#recipe-selection)
 - [开发备注](#dev-note)
 - [模型体验](#model-experience)
 - [已知限制与后续工作](#known-limitations-and-deferred-work)
@@ -36,6 +37,13 @@ kind: package-bundle
 在 `runs/<output_name>/` 一并发布 `dataset.json` 清单和 `receipt.json`。收据包含输入哈希、后端镜像摘要和输出哈希。发布记录排除 EXIF 和坐标。发布已成功时收到取消，工具返回 `OUTPUT_COMMITTED` 及收据引用。
 
 可用 `expected_inputs` 提交筛选得到的完整 JPEG 集合，逐项提供 Session 相对路径和小写 SHA-256。顺序不限。集合不匹配时，工具在读取影像或创建输出前返回 `INPUT_SELECTION_MISMATCH`。工具只读取已批准的文件，并在收据中记录核实后的哈希。
+
+<a id="recipe-selection"></a>
+## 配方选择
+
+选择 `orthophoto`、`dsm`、`dtm`、`dense_pointcloud`、`textured_model` 或 `quality_report` 可请求对应的 GeoTIFF、LAZ、带纹理模型 ZIP 或 PDF。栅格配方的 `resolution_cm` 以厘米计。配方将数据集清单、产物和收据一起发布。产物可能包含地理坐标。可用 `recipeTimeoutMs` 单独设置重建和导出的时限。
+
+调用时传入 `recipeId`、工具定义中显示的内置 `assetSnapshotDigest` 和可选 `parameters`。使用外部配方包时，先在部署配置中设置 `assetRegistryRoot` 并提供资产注册表，再使用包中的配方 ID 和对应快照 SHA-256。Host 与工作进程分别核验该版本。外部配方可为已声明的操作设置默认值和边界，每个值仍须满足适配器上限。收据记录配方 ID、配方哈希和快照摘要。
 
 <a id="dev-note"></a>
 ## 开发备注
@@ -62,4 +70,4 @@ kind: package-bundle
 <a id="known-limitations-and-deferred-work"></a>
 ## 已知限制与后续工作
 
-- 本版流程截止数据集加载。地理配准、控制点、重叠评估、重建、正射、DSM、点云和异步作业持久化留待后续。可读影像集仅确认加载成功，科学适用性仍未验证。OpenDroneMap 从独立的 AGPL-3.0-only 镜像运行。
+- 重建配方受隔离工作进程的存储、内存和时间预算限制。接纳图像仅能确认数据集已读取，科学验证仍为未评估。控制点处理与异步任务持久化留待后续验证。OpenDroneMap 由独立的 AGPL-3.0-only 镜像提供。

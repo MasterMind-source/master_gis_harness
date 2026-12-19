@@ -26,6 +26,10 @@ kind: package-bundle
 
 `gis-geodesy-reference@0.1.0` registers `geodesy.reference.geoid18_height`. It evaluates the corrected GEOID18 CONUS grid 4 and reports the modeled NAVD88 height from an NAD83(2011) ellipsoid height at coordinate epoch 2010.0. GIS plugin package, tool and service dependencies are zero.
 
+将 `assetRegistryRoot` 设为资产注册表目录即可启用已安装的配置。使用[内置配置](src/dataset-profile.json)作为 `dataset-profile` 包的 JSON 模板。选择已安装配置时，提供 `profileId`（包根目录下去掉扩展名的 JSON 文件名）、`profilePack` 和完整的 `assetSnapshotDigest`。省略这些字段时使用摘要固定的默认配置。显式选择时，回执记录快照摘要和配置文件的 SHA-256。
+
+参考配置提供参考框架、历元、垂直基准、椭球、格网哈希与布局，以及高程异常的缩放系数和偏移量。自定义格网沿用小端文件头和内部样条。调用方提供所声明框架中的坐标，操作者另行批准格网字节。
+
 <a id="deploy-and-invoke"></a>
 ## 部署与调用
 

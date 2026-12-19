@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-Enable the bundled entry to export a single-band GeoTIFF and a local JSON style as a PNG. Choose the fixed layout for v1 styles or a metric paper size for v2. The tool verifies the image and records SHA-256 hashes of each input and the published file.
+Enable the bundled entry to export a single-band GeoTIFF and a local JSON style as a PNG. The unified tool also exports styled multi-layer layouts and atlases. Choose the fixed layout for v1 styles or a metric paper size for v2. The tool verifies the image and records SHA-256 hashes of each input and the published file.
 
 ## Table of Contents
 
@@ -41,6 +41,18 @@ Provide a `schemaVersion: 2` style with 1–7 increasing `upperBounds`, one more
 
 Use a north-up, unrotated raster with at most eight million pixels. NoData is transparent with a white legend swatch. An aligned `qaRaster` paints 1 as gray (`#888888`, reserved with the label `质量异常`) even over NoData. Zero and masked cells leave the base unchanged. Class counts describe the source before the overlay.
 
+### Unified cartography
+
+Enable `cartography: true` to add `map.produce_cartography`. Bind ordered local GeoPackage, GeoJSON and GeoTIFF layers. Supply a `layout`, an `atlas`, or both, and a new `runs/name` directory. A layout produces PNG and a portable multi-frame QPT. A coverage atlas supports PNG, TIFF, GeoTIFF, PDF, SVG and GeoPDF according to the configured GDAL driver's capabilities.
+
+Use `styles` for vector and raster renderers and optional QML on individual layer bindings. Graduated styles classify supplied observations using equal intervals, quantiles, Jenks or standard deviation. Declarative styles export reusable QML and a shared SLD. Point SVGs resolve through the asset registry at `registryRoot` or the built-in catalog. Supply `assetSnapshotDigest` to reproduce a registry selection. A workflow's pinned digest also applies to interactive symbol selection within that workflow.
+
+Supply label fields or rules with optional fonts and halos, or use the labeling tool's portable QML. PyQGIS places labels jointly in each map frame. The print export checks placed label footprints and CJK glyph coverage before publishing. It also emits labeling QML for the participating vector layers.
+
+For a click-back tweak, bind the Studio layer snapshot as `snapshot` and pass the exact selection `{ revision, layerId, dataDigest, fid, fids? }` in `tweaks` with the logical layer ID as `target`. Choose `mode: feature` to replace selected feature styles or `mode: layer` for the whole target layer. The worker verifies the frozen source digest and requires each selected FID to exist. Use an unchanged, checkpointed source with the Studio sublayer and CRS. Native tweak QML records the applied renderer, while declarative SLD records the base styles.
+
+The tool publishes the entire directory atomically after native readback and records ordered file hashes and `gis.receipt.v2` facts in the result. The combined output fits `maxOutputBytes`. The receipt binds the selection to the supplied Studio revision and frozen data.
+
 ## Publication and recovery
 
 The worker snapshots inputs, checks the decoded PNG dimensions and rechecks source identities. Both PNG and serialized receipt must separately fit `maxOutputBytes` (up to 16 MiB) before exclusive publication. `OUTPUT_SIZE`, `MISSING_GLYPH` and `LAYOUT` leave the destination untouched. Reduce dpi, install a covering font such as Noto Sans CJK SC, or shorten labels. After cancellation or a worker failure inspect the destination before retrying with a new name.
@@ -55,7 +67,7 @@ None.
 
 #### What the model sees
 
-`map.produce` returns file identities, QC and layout metadata. The v2 `map.thematic` record includes the font family, path, face index, glyph coverage count, class counts, QA count and panel rectangles in pixels.
+`map.produce` returns file identities, QC and layout metadata. The v2 `map.thematic` record includes the font family, path, face index, glyph coverage count, class counts, QA count and panel rectangles in pixels. `map.produce_cartography` returns the production manifest, applied click-back identities and verified publication facts.
 
 #### Token effect
 
@@ -67,4 +79,4 @@ Tool calls and receipts enter normal Session history. The plugin changes no cach
 
 ## Known Limitations and Deferred Work
 
-- The fixed layout alone supports vector overlays. The thematic layout rejects extreme aspect ratios and text that cannot fit at five points. Area and percentage labels are supplied by the caller. The map provides no legal or scientific certification.
+- The fixed layout alone supports vector overlays. The thematic layout rejects extreme aspect ratios and text that cannot fit at five points. Area and percentage labels are supplied by the caller. GeoPDF requires a GDAL PDF driver with creation and readback support.

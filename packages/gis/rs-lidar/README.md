@@ -30,6 +30,10 @@ The run contains `waveform.csv`, `summary.json`, and `receipt.json`. The CSV con
 
 The pinned Linux x86-64 worker uses Bubblewrap namespaces, CPython 3.14, GDAL 3.11.5 with the HDF5 multidimensional driver, HDF5 1.14.6, PROJ 9.6.2, and NumPy 2.3.5. It receives a read-only copy of the approved HDF5 file and has no network. The initial limits are 64 MiB per HDF5 file, 1,000,000 shots per beam, 16,000,000 stored receive bins, and 4,096 bins per output.
 
+Set `assetRegistryRoot` to the asset registry directory to enable installed profiles. Use the [bundled profile](src/dataset-profile.json) as the JSON template for a `dataset-profile` pack. Select an installed profile with `profileId` (the root JSON filename without its extension), `profilePack` and the full `assetSnapshotDigest`. Omit these fields to use the digest-pinned defaults. An explicit selection records the snapshot digest and the profile file SHA-256 in the receipt.
+
+The profile supplies return and degradation class codes, waveform sample and amplitude limits, endpoint height bounds and a minimum vertical span. An explicit selection adds the span and lower endpoint height to the report for the approved GEDI waveform.
+
 ## Dev Note
 
 None.

@@ -19,6 +19,9 @@
     },
     {
       "path": "../sandbox-runner"
+    },
+    {
+      "path": "../asset-registry/tsconfig.host.json"
     }
   ]
 }

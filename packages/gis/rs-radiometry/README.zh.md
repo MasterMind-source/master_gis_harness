@@ -29,6 +29,10 @@ The recipe supports Landsat 8 OLI/TIRS Collection 2 L2SP and L2SR with a 30 metr
 
 The Host publishes `reflectance.tif`, `summary.json` and `receipt.json` together after readback and source revalidation. The GeoTIFF stores physical Float32 values with unit `1`. The receipt includes the two approved inputs, source and output grids, fill and range counts, backend build, validation status and output SHA-256 digests. Install the pinned system backend in the Fedora 43 Linux profile. The worker uses an isolated namespace and local files.
 
+将 `assetRegistryRoot` 设为资产注册表目录即可启用已安装的配置。使用[内置配置](src/dataset-profile.json)作为 `dataset-profile` 包的 JSON 模板。选择已安装配置时，提供 `profileId`（包根目录下去掉扩展名的 JSON 文件名）、`profilePack` 和完整的 `assetSnapshotDigest`。省略这些字段时使用摘要固定的默认配置。显式选择时，回执记录快照摘要和配置文件的 SHA-256。
+
+配置声明可用波段及 MTL 增益和偏移量。反射率模式解码二级地表反射率。辐亮度模式要求一级 MTL 提供辐亮度系数和太阳高度角，使用配置中的辐照度和日地距离，并输出大气层顶反射率。
+
 <a id="dev-note"></a>
 ## 开发备注
 

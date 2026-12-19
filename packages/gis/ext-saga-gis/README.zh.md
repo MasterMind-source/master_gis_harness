@@ -1,5 +1,5 @@
 ---
-description: "通过 SAGA 固定圆形邻域均值平滑已授权的 GeoTIFF。"
+description: "使用 SAGA 对已批准的 GeoTIFF 进行平滑、锐化或地形派生。"
 kind: package-bundle
 ---
 
@@ -9,11 +9,12 @@ kind: package-bundle
 
 ## 概述
 
-通过 SAGA 固定圆形邻域均值平滑已授权的 GeoTIFF。
+使用 SAGA 对已批准的 GeoTIFF 进行平滑、锐化或地形派生。
 
 ## 目录
 
 - [用法](#usage)
+- [选择配方](#choose-a-recipe)
 - [配置运行环境](#configure-the-runtime)
 - [平滑和读回 GeoTIFF](#smooth-and-read-a-geotiff)
 - [开发备注](#dev-note)
@@ -23,7 +24,16 @@ kind: package-bundle
 <a id="usage"></a>
 ## 用法
 
-此可选 Host 插件注册 `gis_ext_saga_gis.run`，运行 SAGA Simple Filter 的 `grid_filter` 工具 0。已验部署为 Fedora 43 x86-64，使用 Debian SAGA `9.8.0+dfsg-1` amd64 产物及 GDAL 3.11.5。插件使用 DSH 原生 Session、沙箱策略和本地子进程服务，GIS 插件依赖为零。
+此可选 Host 插件注册 `gis_ext_saga_gis.run`，运行 SAGA Simple Filter 的 `grid_filter` 工具 0。已验部署为 Fedora 43 x86-64，使用 Debian SAGA `9.8.0+dfsg-1` amd64 产物及 GDAL 3.11.5。插件使用 DSH 原生 Session、沙箱策略和本地子进程服务，
+
+<a id="choose-a-recipe"></a>
+## 选择配方
+
+通过 `recipe` 选择 `grid_filter:0:smooth_square`、`grid_filter:0:sharpen_circle`、`ta_morphometry:0:slope` 或 `ta_morphometry:0:aspect`。保留现有请求字段，配方选项通过 `params` 提供。地形配方要求部署已批准的 `tools/libta_morphometry.so`，并在 `recipeBackendHashes.ta_morphometry` 登记其 SHA-256。
+
+参数名称、范围和默认值见[配方定义](src/recipes.json)。内置配方省略 `assetSnapshotDigest` 时使用随包分发的配方集；显式提供时必须匹配该配方集。
+
+使用已安装的 [Recipe 包](../asset-registry/README.zh.md)时，将 `assetRegistryRoot` 设为规范注册表路径。在 `recipePack` 中填写包 ID，在 `recipe` 中填写配方清单文件名去掉扩展名后的部分，并传入精确的 `assetSnapshotDigest`。配方包可收窄已批准操作的内置参数范围并设置默认值。宿主与工作进程在执行前核验同一快照，收据记录所选算法和摘要。
 
 <a id="configure-the-runtime"></a>
 ## 配置运行环境

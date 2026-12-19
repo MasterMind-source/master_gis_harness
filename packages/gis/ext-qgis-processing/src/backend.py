@@ -1,10 +1,12 @@
-"""Private worker for a fixed, bounded GIS operation."""
+"""Run a digest-bound QGIS recipe and verify the private output before publication."""
 import hashlib
+import importlib.util
 import json
 import os
 from pathlib import Path
 import re
 import resource
+import shutil
 import tempfile
 import subprocess
 import sys
@@ -25,7 +27,8 @@ def parts(value, suffixes):
     require(isinstance(value, str) and 0 < len(value) <= 1024, 'PATH_DENIED', 'Use a bounded Session-relative path')
     names = value.split('/')
     require(all(len(n.encode()) <= 255 and n not in {'.', '..'} and re.fullmatch(r'[\w .-]+', n)
-                and n.strip() == n for n in names), 'PATH_DENIED', 'Unsafe path components')
+                and n.strip() == n and not n.endswith('.')
+                and not re.match(r'(?i)^(con|prn|aux|nul|com[0-9]|lpt[0-9])(?:\.|$)', n) for n in names), 'PATH_DENIED', 'Unsafe path components')
     require(Path(names[-1]).suffix.lower() in suffixes, 'FORMAT_UNSUPPORTED', 'Unsupported file extension')
     return names
 
@@ -49,7 +52,10 @@ def command(argv, data=None):
     env = {'PATH': '/usr/bin:/bin', 'LANG': 'C.UTF-8', 'LC_ALL': 'C.UTF-8', 'HOME': str(Path.cwd()), 'TMPDIR': str(Path.cwd()),
            'XDG_CACHE_HOME': str(Path.cwd()/'cache'), 'XDG_CONFIG_HOME': str(Path.cwd()/'config'),
            'XDG_DATA_HOME': str(Path.cwd()/'data'), 'QT_QPA_PLATFORM': 'offscreen',
-           'GDAL_PAM_ENABLED': 'NO', 'PROJ_NETWORK': 'OFF', 'OPENBLAS_NUM_THREADS': '1'}
+           'GDAL_PAM_ENABLED': 'NO', 'PROJ_NETWORK': 'OFF', 'OPENBLAS_NUM_THREADS': '1',
+           'OMP_NUM_THREADS': os.environ.get('OMP_NUM_THREADS', '1'),
+           'GDAL_NUM_THREADS': os.environ.get('GDAL_NUM_THREADS', '1'),
+           'GDAL_CACHEMAX': os.environ.get('GDAL_CACHEMAX', '64'), 'PYTHONDONTWRITEBYTECODE': '1'}
     limit = 16 * 2**20
     resource.setrlimit(resource.RLIMIT_FSIZE, (limit, limit))
     with tempfile.TemporaryFile() as stdout:
@@ -61,22 +67,34 @@ def command(argv, data=None):
     return payload
 
 
-def check_parameters(executable, version):
-    cli = [executable, '--json', '--skip-loading-plugins', '--no-python']
-    help_json = json.loads(command([*cli, 'help', 'native:centroids']))
-    spec = {key: value['raw_definition']['parameter_type'] for key, value in help_json['parameters'].items()}
-    require(help_json['qgis_version'] == version and help_json['algorithm_details']['id'] == 'native:centroids',
+def check_parameters(executable, version, algorithm_id, spec):
+    cli = [executable, '--json']
+    if algorithm_id.startswith('native:'):
+        cli.extend(['--skip-loading-plugins', '--no-python'])
+    help_json = json.loads(command([*cli, 'help', algorithm_id]))
+    engine_params = {key: value['raw_definition']['parameter_type']
+                     for key, value in help_json['parameters'].items()}
+    require(help_json['qgis_version'] == version and help_json['algorithm_details']['id'] == algorithm_id,
             'BACKEND_UNAVAILABLE', 'The approved QGIS version or algorithm is unavailable')
-    require(spec == {'INPUT': 'source', 'ALL_PARTS': 'boolean', 'OUTPUT': 'sink'}
-            and help_json['parameters']['ALL_PARTS']['default_value'] is False
-            and help_json['outputs']['OUTPUT']['type'] == 'outputVector', 'SCHEMA_DRIFT', 'QGIS centroids parameter contract changed')
-    return cli, digest(json.dumps(spec, sort_keys=True, separators=(',', ':')).encode())
+    raster = spec['output'] == 'tif'
+    expected = {'INPUT': 'raster' if spec['input'] == 'tif' else 'source',
+                'OUTPUT': 'rasterDestination' if raster else 'sink', **spec['parameterTypes']}
+    if 'overlay' in spec:
+        expected[spec['overlay']] = 'source'
+    require(all(engine_params.get(key) == param_type for key, param_type in expected.items())
+            and help_json['outputs']['OUTPUT']['type'] == ('outputRaster' if raster else 'outputVector'),
+            'SCHEMA_DRIFT', 'The installed QGIS parameter definitions differ')
+    if algorithm_id == 'native:centroids':
+        require(engine_params == expected and help_json['parameters']['ALL_PARTS']['default_value'] is False,
+                'SCHEMA_DRIFT', 'QGIS centroids parameter contract changed')
+    return cli, digest(json.dumps(engine_params, sort_keys=True, separators=(',', ':')).encode())
 
 
-def reference(layer):
-    srs = layer.GetSpatialRef()
-    require(srs and srs.IsProjected() and abs(srs.GetLinearUnits() - 1.0) < 1e-10,
-            'CRS_INVALID', 'A projected metre coordinate reference is required')
+def reference(dataset, metres=False):
+    srs = dataset.GetSpatialRef()
+    require(srs is not None and (not metres or
+            (srs.IsProjected() and abs(srs.GetLinearUnits() - 1.0) < 1e-10)),
+            'CRS_INVALID', 'A declared CRS with projected metre units where required is needed')
     return srs
 
 
@@ -96,7 +114,7 @@ def inspect_source(dataset, layer_name):
     from osgeo import ogr
     layer = dataset.GetLayerByName(layer_name)
     require(layer is not None, 'LAYER_NOT_FOUND', 'The specified GeoPackage layer was not found')
-    srs = reference(layer)
+    srs = reference(layer, metres=True)
     attrs = fields(layer)
     coords = []
     for feature in layer:
@@ -117,7 +135,7 @@ def readback(dataset, source_srs, attrs, expected):
     from osgeo import ogr
     require(dataset.GetLayerCount() == 1, 'QC_FAILED', 'Expected a single output point layer')
     layer = dataset.GetLayer(0)
-    require(reference(layer).IsSame(source_srs), 'QC_FAILED', 'Output CRS changed')
+    require(reference(layer, metres=True).IsSame(source_srs), 'QC_FAILED', 'Output CRS changed')
     require(layer.GetFeatureCount() == len(expected), 'QC_FAILED', 'Output count differs from the input')
     required_attrs = set(fields(layer))
     require(set(attrs) <= required_attrs, 'QC_FAILED', 'Output lost source fields')
@@ -135,64 +153,263 @@ def readback(dataset, source_srs, attrs, expected):
     return layer.GetName()
 
 
-def run(job, executable):
+_DIGEST = re.compile(r'[a-f0-9]{64}')
+_ASSET_ID = re.compile(r'[a-z0-9][a-z0-9_-]{0,63}')
+_LAYER = re.compile(r'[A-Za-z][A-Za-z0-9_]{0,62}')
+_LEGACY = {'algorithmId', 'input', 'output', 'layer', 'allParts'}
+_ARGUMENTS = _LEGACY | {'overlay', 'overlayLayer', 'recipeId', 'parameters', 'assetSnapshotDigest'}
+_LIMIT = 16 * 2**20
+
+
+def matches(pattern, value):
+    return isinstance(value, str) and pattern.fullmatch(value) is not None
+
+
+def registry_recipe(staged, snapshot_digest, recipe_id, pack, recipe_digest, resolver_file):
+    require(matches(_ASSET_ID, recipe_id) and matches(_ASSET_ID, pack),
+            'ASSET_SNAPSHOT_DRIFT', 'Invalid snapshot recipe identity')
+    module = importlib.util.spec_from_file_location('asset_snapshot_resolver', resolver_file)
+    require(module is not None and module.loader is not None, 'BACKEND_UNAVAILABLE', 'Asset resolver is unavailable')
+    resolver = importlib.util.module_from_spec(module)
+    module.loader.exec_module(resolver)
+    try:
+        with tempfile.TemporaryDirectory(prefix='qgis-assets-') as folder:
+            root = Path(folder)
+            directory = root / 'snapshots' / snapshot_digest
+            payload = directory / 'assets' / pack
+            payload.mkdir(parents=True)
+            shutil.copyfile(staged / 'snapshot.json', directory / 'snapshot.json')
+            shutil.copyfile(staged / 'recipe.json', payload / (recipe_id + '.json'))
+            opened = resolver.AssetSnapshotResolver(root, snapshot_digest)
+            selected = opened.resolve_recipe(recipe_id)
+            require(selected['assetSnapshotDigest'] == snapshot_digest and selected['source'] == 'snapshot'
+                    and selected['sha256'] == recipe_digest, 'ASSET_SNAPSHOT_DRIFT', 'Recipe digest did not match')
+            return selected['recipe'], resolver.validate_recipe_parameters
+    except (OSError, resolver.AssetRegistryError) as error:
+        code = 'INVALID_PARAMETERS' if getattr(error, 'code', None) == 'INVALID_PARAMETERS' else 'ASSET_SNAPSHOT_DRIFT'
+        raise Refusal(code, 'Cannot verify the staged recipe snapshot') from error
+
+
+def validate_recipe(job, staged=Path('/input'), deployment=Path(__file__).parent):
+    definitions = (deployment / 'recipes.json').read_bytes()
+    builtin = digest(definitions)
+    snapshot = job.get('assetSnapshotDigest')
+    recipe_digest = job.get('recipeSha256')
+    require(builtin == job.get('builtinDigest') and matches(_DIGEST, snapshot) and matches(_DIGEST, recipe_digest),
+            'ASSET_SNAPSHOT_DRIFT', 'Missing or inconsistent QGIS recipe digests')
+    args = job.get('args')
+    require(isinstance(args, dict) and args.keys() <= _ARGUMENTS, 'INVALID_ARGUMENT', 'Undeclared QGIS Processing fields')
+    algorithm = args.get('algorithmId')
+    algorithms = json.loads(definitions)
+    require(isinstance(algorithm, str) and algorithm in algorithms,
+            'CAPABILITY_NOT_APPROVED', 'Undeclared QGIS algorithm')
+    spec = algorithms[algorithm]
+    legacy = algorithm == 'native:centroids' and args.keys() == _LEGACY and args['allParts'] is False
+    require((builtin if legacy else args.get('assetSnapshotDigest')) == snapshot,
+            'ASSET_SNAPSHOT_DRIFT', 'Tool and worker selected different snapshots')
+    require('allParts' not in args or (algorithm == 'native:centroids' and args['allParts'] is False),
+            'INVALID_PARAMETERS', 'allParts is only supported as false for centroids')
+
+    supplied = args.get('parameters', {})
+    require(isinstance(supplied, dict), 'INVALID_PARAMETERS', 'Use a parameter object')
+    if 'recipeId' not in args:
+        require(snapshot == builtin == recipe_digest and 'recipePackId' not in job,
+                'ASSET_SNAPSHOT_DRIFT', 'Builtin recipe digests did not match')
+    else:
+        require(snapshot != builtin, 'ASSET_SNAPSHOT_DRIFT', 'Registered recipe requires a registry snapshot')
+        recipe, validate = registry_recipe(staged, snapshot, args['recipeId'], job.get('recipePackId'),
+                                           recipe_digest, deployment / 'resolver.py')
+        require(recipe['engine'] == 'qgis-processing' and recipe['algorithm'] == algorithm,
+                'CAPABILITY_NOT_APPROVED', 'Recipe does not declare the selected QGIS algorithm')
+        require(recipe['parameters'].keys() <= spec['parameters'].keys(),
+                'INVALID_PARAMETERS', 'The recipe declares a parameter outside the safe QGIS set')
+        supplied = validate(recipe, supplied)
+    require(supplied.keys() <= spec['parameters'].keys(), 'INVALID_PARAMETERS', 'The algorithm does not admit this parameter')
+    parameters = {}
+    for name, rule in spec['parameters'].items():
+        value = supplied.get(name, rule.get('default'))
+        if rule['type'] == 'boolean':
+            valid = type(value) is bool
+        elif rule['type'] == 'string':
+            valid = matches(re.compile(r'EPSG:[1-9][0-9]{0,5}'), value) and rule['minLength'] <= len(value) <= rule['maxLength']
+        else:
+            valid = (type(value) in (int, float) and rule['min'] <= value <= rule['max']
+                     and (rule['type'] != 'integer' or int(value) == value))
+        require(valid and (algorithm != 'native:centroids' or value is False),
+                'INVALID_PARAMETERS', 'Missing or unsafe QGIS parameter ' + name)
+        parameters[name] = value
+    expected = job.get('parameters')
+    require(isinstance(expected, dict) and parameters.keys() == expected.keys()
+            and all(value == expected[name] and (type(value) is bool) == (type(expected[name]) is bool)
+                    for name, value in parameters.items()), 'ASSET_SNAPSHOT_DRIFT', 'Resolved parameters differ')
+    return spec, parameters
+
+
+def dataset(path, kind):
     from osgeo import gdal
+    vector = kind == 'gpkg'
+    opened = gdal.OpenEx(str(path), gdal.OF_READONLY | (gdal.OF_VECTOR if vector else gdal.OF_RASTER),
+                         allowed_drivers=['GPKG' if vector else 'GTiff'])
+    require(opened is not None, 'FORMAT_UNSUPPORTED', 'The dataset could not be opened in its declared format')
+    return opened
+
+
+def layer_ref(dataset, name):
+    layer = dataset.GetLayerByName(name)
+    require(layer is not None, 'LAYER_NOT_FOUND', 'The specified GeoPackage layer was not found')
+    return layer
+
+
+def vector_metadata(layer, *, metres=False, polygon=False, allow_invalid=False, allow_empty=False, check_geometry=True):
+    from osgeo import ogr
+    srs = reference(layer, metres)
+    count = layer.GetFeatureCount()
+    require((0 if allow_empty else 1) <= count <= 10_000,
+            'LIMIT_EXCEEDED', 'The vector layer is empty or exceeds the 10000 feature limit')
+    if check_geometry:
+        for feature in layer:
+            geom = feature.GetGeometryRef()
+            require(geom and not geom.IsEmpty() and not geom.Is3D() and not geom.IsMeasured() and points_finite(geom)
+                    and (not polygon or geom.GetGeometryType() in (ogr.wkbPolygon, ogr.wkbMultiPolygon))
+                    and (allow_invalid or geom.IsValid()), 'GEOMETRY_INVALID', 'Use bounded, valid two-dimensional features')
+    return srs, {'layer': layer.GetName(), 'featureCount': count, 'crs': srs.ExportToWkt()}
+
+
+def raster_metadata(opened, metres=False, readback=False):
+    from math import isfinite
+    srs = reference(opened, metres)
+    width, height = opened.RasterXSize, opened.RasterYSize
+    transform = opened.GetGeoTransform(can_return_null=True)
+    require(opened.RasterCount == 1 and 0 < width * height <= 4 * 2**20
+            and transform is not None and all(isfinite(v) for v in transform)
+            and transform[1] > 0 and transform[5] < 0 and transform[2] == transform[4] == 0,
+            'FORMAT_UNSUPPORTED', 'Use a bounded, north-up, single-band GeoTIFF')
+    if readback:
+        require(opened.GetRasterBand(1).Checksum() >= 0, 'QC_FAILED', 'Could not read output raster cells')
+    return srs, {'layer': None, 'width': width, 'height': height, 'bandCount': 1, 'crs': srs.ExportToWkt()}
+
+
+def data_identity(path, relative, metadata):
+    with path.open('rb') as file:
+        sha256 = hashlib.file_digest(file, 'sha256').hexdigest()
+    require(len(metadata['crs']) <= 4096 and len(metadata['layer'] or '') <= 128,
+            'QC_FAILED', 'Dataset identity exceeds its budget')
+    return {'path': relative, 'sha256': sha256, **metadata}
+
+
+def run(job, executable, spec, parameters):
+    from osgeo import gdal, osr
     gdal.UseExceptions()
     gdal.SetConfigOption('GDAL_PAM_ENABLED', 'NO')
     gdal.SetConfigOption('PROJ_NETWORK', 'OFF')
     gdal.SetConfigOption('OGR_SQLITE_LOAD_EXTENSIONS', '')
     args = job['args']
-    source_names = parts(args['input'], {'.gpkg'})
-    output_names = parts(args['output'], {'.gpkg'})
+    algorithm = args['algorithmId']
+    raster = spec['input'] == 'tif'
+    formats = {'.tif', '.tiff'} if raster else {'.gpkg'}
+    source_names = parts(args.get('input'), formats)
+    output_names = parts(args.get('output'), formats)
     require(source_names != output_names, 'OUTPUT_EXISTS', 'Choose a destination different from the source')
-    layer = args['layer']
-    require(re.fullmatch(r'[A-Za-z][A-Za-z0-9_]{0,62}', layer), 'INVALID_ARGUMENT', 'Use a simple explicit layer name')
-    require(args['algorithmId'] == 'native:centroids' and args['allParts'] is False,
-            'CAPABILITY_NOT_APPROVED', 'Only native:centroids with allParts false is approved')
-    limit = 16 * 2**20
-    src, out = Path('/input/source.gpkg'), Path('/output/result.gpkg')
-    data = src.read_bytes()
-    require(data[:16] == b'SQLite format 3\0', 'FORMAT_UNSUPPORTED', 'Input was not a GeoPackage')
-    dataset = gdal.OpenEx(str(src), gdal.OF_VECTOR | gdal.OF_READONLY, allowed_drivers=['GPKG'])
-    require(dataset is not None, 'FORMAT_UNSUPPORTED', 'The input is not a readable GeoPackage')
-    srs, attrs, expected = inspect_source(dataset, layer)
-    cli, schema_hash = check_parameters(executable, job['version'])
-    parameters = {'algorithmId': 'native:centroids', 'input': args['input'], 'layer': layer,
-                  'allParts': False, 'output': args['output']}
-    request = {'inputs': {'INPUT': f'{src}|layername={layer}', 'ALL_PARTS': False, 'OUTPUT': str(out)}}
-    reply = json.loads(command([*cli, 'run', 'native:centroids', '-'], json.dumps(request).encode()))
+    layer = args.get('layer')
+    require(('layer' not in args if raster else matches(_LAYER, layer)),
+            'INVALID_ARGUMENT', 'Use an explicit GeoPackage layer and omit it for rasters')
+    src = Path('/input/source.' + spec['input'])
+    out = Path('/output/result.' + spec['output'])
+    source = dataset(src, spec['input'])
+    metres = spec.get('projectedMetres', False)
+    centroid_control = None
+    if raster:
+        srs, source_metadata = raster_metadata(source, metres)
+    elif algorithm == 'native:centroids':
+        srs, attrs, expected = inspect_source(source, layer)
+        centroid_control = (attrs, expected)
+        source_metadata = {'layer': layer, 'featureCount': len(expected), 'crs': srs.ExportToWkt()}
+    else:
+        srs, source_metadata = vector_metadata(layer_ref(source, layer), metres=metres,
+                                               allow_invalid=algorithm == 'native:fixgeometries')
+    source_identity = data_identity(src, args['input'], source_metadata)
+    request = {**parameters, 'INPUT': str(src) if raster else f'{src}|layername={layer}', 'OUTPUT': str(out)}
+
+    overlay_identity = None
+    if 'overlay' in spec:
+        overlay_names = parts(args.get('overlay'), {'.gpkg'})
+        require(overlay_names != output_names and matches(_LAYER, args.get('overlayLayer')),
+                'INVALID_ARGUMENT', 'Use an explicit overlay layer and a separate destination')
+        overlay_path = Path('/input/overlay.gpkg')
+        overlay = dataset(overlay_path, 'gpkg')
+        overlay_srs, metadata = vector_metadata(layer_ref(overlay, args['overlayLayer']), polygon=True)
+        require(overlay_srs.IsSame(srs), 'CRS_INVALID', 'Overlay and source must use the same CRS')
+        overlay_identity = data_identity(overlay_path, args['overlay'], metadata)
+        request[spec['overlay']] = f"{overlay_path}|layername={args['overlayLayer']}"
+    else:
+        require('overlay' not in args and 'overlayLayer' not in args, 'INVALID_ARGUMENT', 'Unexpected overlay')
+    expected_crs = srs
+    if algorithm == 'native:reprojectlayer':
+        expected_crs = osr.SpatialReference()
+        require(expected_crs.SetFromUserInput(parameters['TARGET_CRS']) == 0, 'CRS_INVALID', 'Target EPSG CRS is unavailable')
+        expected_crs.SetAxisMappingStrategy(osr.OAMS_TRADITIONAL_GIS_ORDER)
+
+    cli, schema_hash = check_parameters(executable, job['version'], algorithm, spec)
+    reply = json.loads(command([*cli, 'run', algorithm, '-'], json.dumps({'inputs': request}).encode()))
     require(reply.get('results', {}).get('OUTPUT') == str(out) and out.is_file() and not out.is_symlink(),
-            'QC_FAILED', 'QGIS did not produce the expected private GeoPackage')
-    require(0 < out.stat().st_size <= limit and not list(out.parent.glob('result.gpkg-*')),
-            'LIMIT_EXCEEDED', 'Output exceeds its budget or has uncommitted sidecars')
-    target = gdal.OpenEx(str(out), gdal.OF_VECTOR | gdal.OF_READONLY, allowed_drivers=['GPKG'])
-    require(target is not None, 'QC_FAILED', 'Could not reopen the output GeoPackage')
-    output_layer = readback(target, srs, attrs, expected)
+            'QC_FAILED', 'QGIS did not produce the expected private artifact')
+    require(0 < out.stat().st_size <= _LIMIT and sorted(out.parent.iterdir()) == [out],
+            'LIMIT_EXCEEDED', 'Output exceeds its budget or has sidecar files')
+    target = dataset(out, spec['output'])
+    checks = ['output_format', 'crs', 'source_hash']
+    if raster:
+        output_srs, output_metadata = raster_metadata(target, metres, readback=True)
+        if algorithm == 'gdal:slope':
+            require(target.GetGeoTransform() == source.GetGeoTransform()
+                    and all(source_metadata[k] == output_metadata[k] for k in ('width', 'height')),
+                    'QC_FAILED', 'Slope output grid differs from the source')
+            checks.append('source_grid')
+        checks.extend(['grid', 'bands'])
+    else:
+        require(target.GetLayerCount() == 1, 'QC_FAILED', 'Expected a single output layer')
+        if centroid_control:
+            output_layer = readback(target, srs, *centroid_control)
+            output_srs, output_metadata = srs, {**source_metadata, 'layer': output_layer}
+            checks = ['count', 'crs', 'geometry_type', 'coordinates', 'attributes', 'source_hash']
+        else:
+            output_srs, output_metadata = vector_metadata(target.GetLayer(0), metres=metres, allow_empty=True)
+            if algorithm in ('native:fixgeometries', 'native:reprojectlayer'):
+                require(output_metadata['featureCount'] == source_metadata['featureCount'],
+                        'QC_FAILED', 'Output count differs from the source')
+            checks.extend(['count', 'geometry'])
+    require(output_srs.IsSame(expected_crs), 'QC_FAILED', 'Unexpected output CRS')
     target = None
-    result = out.read_bytes()
-    require(digest(src.read_bytes()) == digest(data), 'INPUT_CHANGED', 'Source changed during processing')
-    crs = srs.ExportToWkt()
-    require(0 < len(crs) <= 4096 and 0 < len(output_layer) <= 128, 'QC_FAILED', 'Output identity exceeds its budget')
-    return {'success': True, 'tool': 'gis_ext_qgis_processing.run', 'algorithmId': 'native:centroids', 'pluginVersion': '0.1.0',
+    require(data_identity(src, args['input'], source_metadata)['sha256'] == source_identity['sha256']
+            and (overlay_identity is None or data_identity(overlay_path, args['overlay'], metadata)['sha256'] == overlay_identity['sha256']),
+            'INPUT_CHANGED', 'Source or overlay changed during processing')
+    output_identity = data_identity(out, args['output'], output_metadata)
+    parameter_record = {key: args[key] for key in ('algorithmId', 'input', 'layer', 'allParts', 'output') if key in args}
+    if not centroid_control or 'assetSnapshotDigest' in args:
+        parameter_record.update({'recipeSha256': job['recipeSha256'], 'assetSnapshotDigest': job['assetSnapshotDigest'],
+                                 'parameters': parameters, 'overlay': args.get('overlay'), 'overlayLayer': args.get('overlayLayer')})
+    return {'success': True, 'tool': 'gis_ext_qgis_processing.run', 'algorithmId': algorithm, 'pluginVersion': '0.1.0',
             'callId': job['callId'], 'sessionId': job['sessionId'],
+            'assetSnapshotDigest': job['assetSnapshotDigest'], 'recipeId': args.get('recipeId'), 'recipeSha256': job['recipeSha256'],
             'backend': {'version': job['version'], 'identity': job['executableSha256'], 'providerId': 'qgis-processing', 'schemaHash': schema_hash},
-            'input': {'path': args['input'], 'layer': layer, 'sha256': digest(data), 'featureCount': len(expected), 'crs': crs},
-            'output': {'path': args['output'], 'layer': output_layer, 'sha256': digest(result), 'featureCount': len(expected), 'crs': crs, 'sizeBytes': len(result)},
-            'parametersHash': digest(json.dumps(parameters, sort_keys=True, separators=(',', ':')).encode()),
-            'qc': {'status': 'PASS', 'checks': ['count', 'crs', 'geometry_type', 'coordinates', 'attributes', 'source_hash'],
-                   'warnings': ['Centroids can be outside source polygons. Output FIDs can change.']},
+            'input': source_identity, **({'overlayInput': overlay_identity} if overlay_identity else {}),
+            'output': {**output_identity, 'sizeBytes': out.stat().st_size},
+            'parametersHash': digest(json.dumps(parameter_record, sort_keys=True, separators=(',', ':')).encode()),
+            'qc': {'status': 'PASS', 'checks': checks, 'warnings': ['Centroids can be outside source polygons. Output FIDs can change.']
+                   if centroid_control else ([] if raster else ['Output FIDs can change.'])},
             'scientificValidation': 'UNVERIFIED', 'cleanupWarnings': []}
 
 
 def main():
     try:
         job = json.load(sys.stdin)
-        reply = run(job, approved_executable(job))
+        require(isinstance(job, dict), 'INVALID_ARGUMENT', 'Expected a QGIS worker request')
+        spec, parameters = validate_recipe(job)
+        reply = run(job, approved_executable(job), spec, parameters)
     except Refusal as error:
         reply = {'status': 'error', 'code': error.code, 'message': str(error)}
-    except (FileNotFoundError, PermissionError, NotADirectoryError, OSError):
+    except OSError:
         reply = {'status': 'error', 'code': 'PATH_DENIED', 'message': 'A Session file or directory could not be opened safely'}
-    except (ValueError, RuntimeError):
+    except (KeyError, TypeError, ValueError, RuntimeError):
         reply = {'status': 'error', 'code': 'BACKEND_ERROR', 'message': 'The approved backend could not verify its result'}
     print(json.dumps(reply, ensure_ascii=True, allow_nan=False, separators=(',', ':')))
 

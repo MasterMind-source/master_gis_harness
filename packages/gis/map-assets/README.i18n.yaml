@@ -3,23 +3,26 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/gis/map-assets/README.md
 /:
-  en: 0b375fc826b47905
-  zh: c22d0b8a362384c3
+  en: 557f8166b288a6ab
+  zh: 28233d6b04d16acf
 /mapbox-maki-map-assets:
   en: 80a9c0f75160fd95
   zh: 5f90a7661b1d9a1a
 /mapbox-maki-map-assets/summary:
-  en: bf32b5e837e2b567
-  zh: 3143153fb819ccb5
+  en: f57f7a65495f9a5a
+  zh: 95f7a39ea75727cb
 /mapbox-maki-map-assets/table-of-contents:
   en: 4a5a959906267e65
   zh: e2051821ff9ebfdd
 /mapbox-maki-map-assets/usage:
-  en: 9f68aebe5b69f5a6
-  zh: d0d4a5a1725a5ac7
+  en: b1aa9db06a632348
+  zh: 0ca56b12148d9016
 /mapbox-maki-map-assets/deploy-and-invoke:
   en: d5ce8357ce150903
-  zh: 2d73788f046614c8
+  zh: efa800de1233157f
+/mapbox-maki-map-assets/deploy-and-invoke/resolve-symbols-from-asset-packs:
+  en: 51bf7f58774c37c2
+  zh: 33a6935a93c8c7d5
 /mapbox-maki-map-assets/dev-note:
   en: b75c8458928b72b9
   zh: eaac63c14c20b932
@@ -33,11 +36,11 @@
   en: c1b240baa350693d
   zh: 576219ab8a311822
 /mapbox-maki-map-assets/model-experience/maki-asset-import/token-effect:
-  en: a0ce84094de6b69f
-  zh: 3680d107d012db51
+  en: 4c564d4701fd31ce
+  zh: 47ad2f0f6382aa67
 /mapbox-maki-map-assets/model-experience/maki-asset-import/kv-cache-effect:
   en: 3df1fd6ab8b577cf
   zh: d5353d39c2f12528
 /mapbox-maki-map-assets/known-limitations-and-deferred-work:
-  en: 4b568fc8af80afa1
-  zh: 956399b833181f70
+  en: 6e8cf852f942b4a0
+  zh: 1146014b323937c0

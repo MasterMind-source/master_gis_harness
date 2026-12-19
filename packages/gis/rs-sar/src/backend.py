@@ -8,6 +8,10 @@ import os
 import resource
 import sys
 
+sys.path.insert(0, str(Path(__file__).parent))
+from profile_worker import ProfileRefusal, select_profile
+
+
 PROFILE = json.loads(Path('/app/backend-profile.json').read_text())
 LIMITS = PROFILE['limits']
 
@@ -78,25 +82,47 @@ def open_grid(gdal, osr, path, stack):
     return raster, crs, (width, height), transform, wkt
 
 
-def check_source_metadata(raster, request):
+def check_source_metadata(raster, request, settings):
     expected = {
         'PRODUCT_TYPE': 'RTC-S1', 'PRODUCT_LEVEL': 'L2', 'PRODUCT_VERSION': '1.0',
-        'PLATFORM': 'Sentinel-1A', 'BURST_ID': request['burst'],
+        'PLATFORM': settings['platform'], 'BURST_ID': request['burst'],
         'ZERO_DOPPLER_START_TIME': request['acquired'],
-        'PROCESSING_INFORMATION_OUTPUT_BACKSCATTER_NORMALIZATION_CONVENTION': 'gamma0',
+        'PROCESSING_INFORMATION_OUTPUT_BACKSCATTER_NORMALIZATION_CONVENTION': settings['quantity'],
         'PROCESSING_INFORMATION_OUTPUT_BACKSCATTER_EXPRESSION_CONVENTION': 'linear backscatter intensity',
     }
     require(all(raster.GetMetadataItem(key) == value for key, value in expected.items()), 'PRODUCT_MISMATCH')
+    lo, hi = settings['minIncidenceDegrees'], settings['maxIncidenceDegrees']
+    if (lo, hi) != (0, 90):
+        try:
+            angle = float(raster.GetMetadataItem('INCIDENCE_ANGLE'))
+        except (TypeError, ValueError) as error:
+            raise Refusal('PRODUCT_MISMATCH') from error
+        require(lo <= angle <= hi, 'PRODUCT_MISMATCH')
 
 
 def normalized(band):
     return band.GetScale() in (None, 1) and band.GetOffset() in (None, 0)
 
 
-def convert(gdal, np, power_band, mask_band, window):
+def boxcar(np, power, keep, radius):
+    if radius == 0:
+        return power[keep].astype(np.float64)
+    height, width = power.shape
+    padded = np.pad(np.where(keep, power, 0).astype(np.float64), radius)
+    valid = np.pad(keep, radius)
+    total = np.zeros(power.shape, dtype=np.float64)
+    count = np.zeros(power.shape, dtype=np.uint8)
+    for y in range(2 * radius + 1):
+        for x in range(2 * radius + 1):
+            total += padded[y:y+height, x:x+width]
+            count += valid[y:y+height, x:x+width]
+    return total[keep] / count[keep]
+
+
+def convert(gdal, np, power_band, mask_band, window, settings):
     nodata = power_band.GetNoDataValue()
     require(power_band.DataType == gdal.GDT_Float32 and normalized(power_band)
-            and power_band.GetDescription() == 'RTC-S1 VV Backscatter'
+            and power_band.GetDescription() == f'RTC-S1 {settings["polarization"]} Backscatter'
             and power_band.GetUnitType() in ('', '1')
             and (nodata is None or math.isnan(nodata) or math.isfinite(nodata) and nodata <= 0)
             and power_band.GetMaskFlags() in (gdal.GMF_ALL_VALID, gdal.GMF_PER_DATASET, gdal.GMF_NODATA),
@@ -118,7 +144,7 @@ def convert(gdal, np, power_band, mask_band, window):
         usable &= power != nodata
     positive = power > 0
     keep = clear & usable & positive
-    selected = power[keep].astype(np.float64)
+    selected = boxcar(np, power, keep, settings['speckleRadius'])
     require(selected.size > 0, 'NO_VALID_PIXELS')
     result = np.full(power.shape, np.nan, dtype=np.float32)
     result[keep] = 10 * np.log10(selected)
@@ -129,19 +155,22 @@ def convert(gdal, np, power_band, mask_band, window):
     return result, counts, (float(result[keep].min()), float(result[keep].max()))
 
 
-def compute(gdal, osr, np, request):
+def compute(gdal, osr, np, request, settings):
     x, y, width, height = (request['window'][name] for name in ('column', 'row', 'width', 'height'))
-    path = Path('/output/gamma0-db.tif')
+    require(settings['minIncidenceDegrees'] <= settings['maxIncidenceDegrees'], 'INVALID_PROFILE')
+    require(request['polarization'] == settings['polarization'] and request['platform'] == settings['platform'], 'PRODUCT_MISMATCH')
+    path = Path('/output') / (settings['quantity'] + '-db.tif')
+    description = f'{settings["quantity"].capitalize()} {settings["polarization"]} Backscatter'
     with ExitStack() as stack:
         power, crs, size, transform, wkt = open_grid(gdal, osr, Path('/input/power.tif'), stack)
         mask, mask_crs, mask_size, mask_transform, _ = open_grid(gdal, osr, Path('/input/mask.tif'), stack)
         require(size == mask_size and transform == mask_transform and crs.IsSame(mask_crs), 'GRID_MISMATCH')
         require(x + width <= size[0] and y + height <= size[1], 'WINDOW_OUTSIDE')
         require(power.RasterCount == mask.RasterCount == 1, 'BAND_INVALID')
-        check_source_metadata(power, request)
-        check_source_metadata(mask, request)
+        check_source_metadata(power, request, settings)
+        check_source_metadata(mask, request, settings)
         values, counts, (minimum, maximum) = convert(gdal, np, power.GetRasterBand(1),
-                                                     mask.GetRasterBand(1), (x, y, width, height))
+                                                     mask.GetRasterBand(1), (x, y, width, height), settings)
     output_transform = (transform[0] + 30*x, 30, 0, transform[3] - 30*y, 0, -30)
     with gdal.GetDriverByName('GTiff').Create(str(path), width, height, 1, gdal.GDT_Float32,
                                             options=['COMPRESS=DEFLATE', 'PREDICTOR=3']) as output:
@@ -149,7 +178,7 @@ def compute(gdal, osr, np, request):
         output.SetGeoTransform(output_transform)
         output.SetMetadataItem('AREA_OR_POINT', 'Area')
         band = output.GetRasterBand(1)
-        band.SetDescription('Gamma0 VV Backscatter')
+        band.SetDescription(description)
         band.SetUnitType('dB')
         band.SetNoDataValue(float('nan'))
         band.WriteArray(values)
@@ -159,7 +188,7 @@ def compute(gdal, osr, np, request):
         band = output.GetRasterBand(1)
         require(out_size == (width, height) and out_transform == output_transform and out_crs.IsSame(crs)
                 and output.RasterCount == 1 and band.DataType == gdal.GDT_Float32
-                and band.GetDescription() == 'Gamma0 VV Backscatter' and band.GetUnitType() == 'dB'
+                and band.GetDescription() == description and band.GetUnitType() == 'dB'
                 and math.isnan(band.GetNoDataValue()) and np.array_equal(band.ReadAsArray(), values, equal_nan=True),
                 'OUTPUT_QC_FAILED')
     return dict(status='ok', dimensions=[width, height], sourceDimensions=size, crsWkt=wkt,
@@ -174,8 +203,8 @@ def main():
         if probe:
             result = dict(status='ready', build=f"GDAL {PROFILE['gdal']} / PROJ {PROFILE['proj']} / NumPy {PROFILE['numpy']}")
         else:
-            result = compute(gdal, osr, np, json.loads(Path('/input/request.json').read_text()))
-    except Refusal as exc:
+            result = compute(gdal, osr, np, json.loads(Path('/input/request.json').read_text()), select_profile())
+    except (Refusal, ProfileRefusal) as exc:
         result = dict(status='error', code=str(exc))
     except Exception:
         result = dict(status='error', code='BACKEND_UNAVAILABLE' if probe else 'BACKEND_FAILED')

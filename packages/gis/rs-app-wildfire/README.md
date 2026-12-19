@@ -23,6 +23,10 @@ Summarize USGS MTBS training fire severity strata by published polygon area.
 
 The following reference includes deployment and verification details.
 
+Set the optional plugin config `assetRegistryRoot` to the registry directory. Install and activate a `dataset-profile` pack using the [bundled profile](src/backend-profile.json) as a template. Pass `profileId` (the root JSON filename without its extension), `profilePack` and the full `assetSnapshotDigest` together. Omit these fields to use the digest-pinned bundled profile.
+
+The profile pins the source archive, projected CRS, geodatabase and fire layers and sets the feature area tolerance. The host and isolated worker verify the same snapshot digest and profile bytes before computation. An explicit selection records `datasetProfile` in the native receipt. A missing or changed snapshot, undeclared fields, executable values and unsafe paths stop the call before publication.
+
 `wildfire.mtbs.severity_area` summarizes the five training severity classes in the USGS and USDA Forest Service MTBS Habitat Management 2024 archive. The supported layers are Vista (2001) and Aspen (2009), both one-year post-fire extended assessments. The tool sums the published `SHAPE_Area` attributes and checks each polygon's area in NAD83(HARN) / UTM zone 12N (EPSG:3742).
 
 ## Install and configure

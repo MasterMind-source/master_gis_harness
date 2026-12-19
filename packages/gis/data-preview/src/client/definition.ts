@@ -4,7 +4,7 @@ import { parseFileAddress } from '@deepseek-ai/dsh-util-workspace-path'
 /** Stable owner identifier for the GIS preview Sidebar tab. */
 export const GIS_ID = '@deepseek-ai/dsh-gis-data-preview'
 
-const supportedFormat = /\.(gpkg|geojson|fgb|png|jpe?g|tiff?)$/i
+const supportedFormat = /\.(qgz|gpkg|geojson|fgb|png|jpe?g|tiff?)$/i
 const authorized3dViewer = /^runs\/[A-Za-z0-9][A-Za-z0-9_-]{0,63}\/viewer\.html$/u
 
 function stripQuery(address: string): string {

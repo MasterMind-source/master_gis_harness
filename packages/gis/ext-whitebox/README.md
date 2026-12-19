@@ -1,5 +1,5 @@
 ---
-description: "Measure local raster value ranges with the pinned WhiteboxTools Open Core."
+description: "Measure local raster range, condition elevation, or derive flow accumulation, slope, aspect and hillshade with WhiteboxTools Open Core."
 kind: package-bundle
 ---
 
@@ -9,11 +9,12 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-Measure local raster value ranges with the pinned WhiteboxTools Open Core.
+Measure local raster range, condition elevation, or derive flow accumulation, slope, aspect and hillshade with WhiteboxTools Open Core.
 
 ## Table of Contents
 
 - [Usage](#usage)
+- [Choose a recipe](#choose-a-recipe)
 - [Configure and run](#configure-and-run)
 - [Read the output](#read-the-output)
 - [Dev Note](#dev-note)
@@ -22,7 +23,15 @@ Measure local raster value ranges with the pinned WhiteboxTools Open Core.
 
 ## Usage
 
-This optional Host plugin registers `gis_ext_whitebox.run` for `RangeFilter`. It measures the difference between maximum and minimum raster values in each rectangular window. The tested runtime combines the conda-forge WhiteboxTools Open Core 2.4.0 build `py314h7e8cd81_4` with Fedora 43 x86-64 and GDAL 3.11.5. It uses native DSH Session, sandbox policy and subprocess services. It has zero GIS plugin dependencies.
+This optional Host plugin registers `gis_ext_whitebox.run` for `RangeFilter`. It measures the difference between maximum and minimum raster values in each rectangular window. The tested runtime combines the conda-forge WhiteboxTools Open Core 2.4.0 build `py314h7e8cd81_4` with Fedora 43 x86-64 and GDAL 3.11.5. It uses native DSH Session, sandbox policy and subprocess services.
+
+## Choose a recipe
+
+Select `BreachDepressionsLeastCost`, `FillDepressions`, `D8FlowAccumulation`, `Slope`, `Aspect` or `Hillshade` through `recipe`. Keep the existing request fields and supply bounded recipe options in `params`. The operator-approved Open Core binary provides these tools.
+
+See the [recipe definitions](src/recipes.json) for parameter names, bounds and defaults. For a builtin recipe, an omitted `assetSnapshotDigest` selects the packaged family. If you supply the digest, it must match that family.
+
+For an installed [Recipe pack](../asset-registry/README.md), set `assetRegistryRoot` to the canonical registry directory. Supply the pack ID in `recipePack`, the manifest filename stem in `recipe`, and the exact `assetSnapshotDigest`. The pack may narrow the builtin parameter bounds and set defaults for an approved operation. The host and worker verify the same snapshot before execution, and the receipt records the selected algorithm and digest.
 
 ## Configure and run
 

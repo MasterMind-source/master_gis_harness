@@ -1,4 +1,5 @@
 /** Match one reflectance spectrum to a library on its declared wavelength grid. */
+import { publishArtifacts, SandboxError } from '@deepseek-ai/dsh-gis-sandbox-runner'
 import type { Context } from '@deepseek-ai/cordis'
 import schema from '@deepseek-ai/schemastery'
 import type {} from '@deepseek-ai/dsh-session'
@@ -6,11 +7,13 @@ import type {} from '@deepseek-ai/dsh-sandbox-policy'
 import { defineTool, type ToolRunContext } from '@deepseek-ai/dsh-tools'
 import { createHash } from 'node:crypto'
 import { constants, type BigIntStats } from 'node:fs'
-import { link, lstat, mkdtemp, open, readFile, realpath, rm, writeFile } from 'node:fs/promises'
+import { lstat, open, realpath } from 'node:fs/promises'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
 import { setImmediate as yieldToHost } from 'node:timers/promises'
 import { TextDecoder } from 'node:util'
 import { z } from 'zod'
+import { profileBandMask } from './profile-spec.ts'
+import { builtinSettings, canonicalRegistry, ProfileError, profileFields, profileSelection, selectProfile, verifyProfile } from './profiles.ts'
 
 export const name = 'gis-rs-hyperspectral'
 export const inject = ['tools', 'sessions', 'sandboxPolicy']
@@ -30,7 +33,7 @@ const sameInput = (a: BigIntStats, b: BigIntStats) => sameIdentity(a, b)
   && a.nlink === b.nlink && a.size === b.size && a.mtimeNs === b.mtimeNs && a.ctimeNs === b.ctimeNs
 
 const errors = {
-  BACKEND_UNAVAILABLE: 'Use a Linux DSH host with procfs and a local workspace that supports hard links.',
+  BACKEND_UNAVAILABLE: 'Use a Linux DSH host with procfs and a local workspace that supports exclusive renames.',
   INVALID_CONFIG: 'Configure a canonical workspace and unique approved spectrum paths and hashes.',
   PATH_DENIED: 'Use an approved spectrum file and a writable Session runs directory.',
   INVALID_REQUEST: 'Use an approved spectrum JSON, top from 1 to 10 and a new runs/name.json.',
@@ -57,17 +60,20 @@ const fail = (code: keyof typeof errors): never => { throw new MatchError(code) 
 const errno = (error: unknown) => (error as NodeJS.ErrnoException).code
 
 const configSpec = z.strictObject({
+  assetRegistryRoot: z.string().refine(canonicalRegistry).optional(),
   workspaceRoot: z.string().refine(canonical),
   inputs: z.array(z.strictObject({ path: z.string().regex(safeInput), sha256: z.string().regex(digest) })).min(1).max(32),
 }).refine(config => new Set(config.inputs.map(entry => entry.path)).size === config.inputs.length)
 
 /** Approve exact bytes for each spectrum file in a single DSH workspace. */
 export type Config = z.infer<typeof configSpec>
-export const Config: schema<Config> = schema.object({
+export const Config = schema.object({
+  assetRegistryRoot: schema.string(),
   workspaceRoot: schema.string().required(),
   inputs: schema.array(schema.object({ path: schema.string().required(), sha256: schema.string().required() })).required(),
 })
 const requestSpec = z.strictObject({
+  ...profileSelection,
   input: z.string().regex(safeInput), top: z.number().int().min(1).max(limits.top), output: z.string().regex(safeOutput),
 })
 type Request = z.infer<typeof requestSpec>
@@ -78,7 +84,7 @@ const inputSpec = z.strictObject({
   grid_id: identifier, sensor: label, product: label, license: label,
   wavelength_unit: z.literal('nm'), reflectance_unit: z.literal('1'),
   bands: z.array(z.strictObject({
-    center_nm: z.number().min(250).max(3000), fwhm_nm: z.number().positive().max(200), bad: z.boolean(),
+    center_nm: z.number().min(100).max(25000), fwhm_nm: z.number().positive().max(200), bad: z.boolean(),
   })).min(3).max(limits.bands),
   query: sample, references: z.array(sample).min(1).max(limits.references),
 }).refine((value) => {
@@ -151,16 +157,22 @@ function spectralAngle(left: number[], right: number[]) {
   return 2 * Math.atan2(Math.sqrt(difference), Math.sqrt(sum))
 }
 
-async function rankSpectra(input: Input, signal: AbortSignal) {
+async function rankSpectra(input: Input, settings: typeof builtinSettings, signal: AbortSignal) {
+  const { normalizedDifference } = settings
+  const mask = profileBandMask(input.bands, settings)
+  if (!mask) return fail('INVALID_INPUT')
+  if (normalizedDifference.length !== 0 && (normalizedDifference.length !== 2
+    || normalizedDifference[0] === normalizedDifference[1]
+    || normalizedDifference.some(band => band > input.bands.length))) return fail('INVALID_INPUT')
   const retained: number[] = []
   let badBands = 0
   let queryMissingBands = 0
-  for (const [index, band] of input.bands.entries()) {
-    if (band.bad) badBands++
+  for (const [index, bad] of mask.entries()) {
+    if (bad) badBands++
     else if (input.query.values[index] === null) queryMissingBands++
     else retained.push(index)
   }
-  if (retained.length < 3) return fail('INSUFFICIENT_BANDS')
+  if (retained.length < settings.minSharedBands) return fail('INSUFFICIENT_BANDS')
   const unitQuery = unitVector(retained.map(index => input.query.values[index] ?? fail('INVALID_INPUT')))
   if (!unitQuery) return fail('ZERO_QUERY')
   const ranked: { id: string; angleRad: number }[] = []
@@ -181,7 +193,17 @@ async function rankSpectra(input: Input, signal: AbortSignal) {
   }
   if (!ranked.length) return fail('NO_COMPARABLE_REFERENCE')
   ranked.sort((a, b) => a.angleRad - b.angleRad || (a.id < b.id ? -1 : 1))
-  return { ranked, rejected, retained, badBands, queryMissingBands }
+  const [positiveBand, negativeBand] = normalizedDifference
+  let queryIndex
+  if (positiveBand !== undefined && negativeBand !== undefined) {
+    const a = positiveBand - 1
+    const b = negativeBand - 1
+    const left = input.query.values[a]
+    const right = input.query.values[b]
+    const usable = retained.includes(a) && retained.includes(b) && typeof left === 'number' && typeof right === 'number' && left + right > 0
+    queryIndex = { positiveBand, negativeBand, value: usable ? (left - right) / (left + right) : null }
+  }
+  return { ranked, rejected, retained, badBands, queryMissingBands, queryIndex }
 }
 
 class Runner {
@@ -222,9 +244,12 @@ class Runner {
     const signal = AbortSignal.any([exec.signal, this.lifetime.signal, timeout])
     const started = new Date().toISOString()
     try {
+      const selected = await selectProfile(request, this.config.assetRegistryRoot, signal)
+      if (selected.evidence) await verifyProfile(selected, signal)
       const source = join(root, request.input)
       const { document, entry, bytes } = await readApproved(source, approved.sha256, signal)
-      const { ranked, rejected, retained, badBands, queryMissingBands } = await rankSpectra(document, signal)
+      const { ranked, rejected, retained, badBands, queryMissingBands, queryIndex } =
+        await rankSpectra(document, selected.settings, signal)
       const matches = ranked.slice(0, request.top)
       const summary = {
         schema_id: 'gis-harness/reflectance-angle-result@1.0', status: 'SUCCEEDED', recipe_id: recipe,
@@ -233,12 +258,13 @@ class Runner {
         angleUnit: 'rad', reflectanceUnit: '1', wavelengthUnit: 'nm',
         inputBands: document.bands.length, bandsUsed: retained.length, badBands, queryMissingBands,
         references: document.references.length, referencesRejected: rejected.length,
+        ...(queryIndex && { normalizedDifference: queryIndex }),
         total: ranked.length, returned: matches.length, truncated: ranked.length > matches.length, matches,
         receiptRef: request.output, scienceStatus: 'UNVERIFIED',
       } as const
       const receipt = Buffer.from(JSON.stringify({
         ...summary, schema_id: 'gis-harness/reflectance-angle-receipt@1.0', plugin: name, pluginVersion: '0.1.0', tool,
-        parameters: request, input: { ref: request.input, sha256: approved.sha256, bytes, license: document.license },
+        parameters: request, ...selected.evidence, input: { ref: request.input, sha256: approved.sha256, bytes, license: document.license },
         bands: document.bands, retainedBandIndices: retained, ranked, rejected,
         records: [document.query, ...document.references].map(({ id, label, source }) => ({ id, label, source })),
         backend: { name: 'Node.js', version: process.version, variant: 'linux-local' },
@@ -248,53 +274,18 @@ class Runner {
         qc: { science: 'UNVERIFIED' },
       }, null, 2) + '\n')
       if (receipt.length > limits.receiptBytes) return fail('BUDGET_EXCEEDED')
-      await this.publish(parent, parentEntry, request.output.slice('runs/'.length), receipt, signal, async () => {
+      await publishArtifacts(parent, request.output.slice('runs/'.length), receipt, signal, async () => {
         authorize()
         const current = await stat(source)
         if (!current || !sameInput(current, entry) || await real(source) !== source) fail('INPUT_CHANGED')
-      })
+      }, parentEntry)
       if (signal.aborted) throw new MatchError('OUTPUT_COMMITTED', summary.receiptRef)
       return { ...summary, receiptSha256: hash(receipt) }
     } catch (error) {
-      if (error instanceof MatchError) throw error
+      if (error instanceof MatchError || error instanceof ProfileError || SandboxError.requiresInspection(error)) throw error
+      if (error instanceof SandboxError && error.code === 'OUTPUT_CONFLICT') return fail('OUTPUT_CONFLICT')
       if (signal.aborted) return fail(timeout.aborted && !exec.signal.aborted && !this.lifetime.signal.aborted ? 'TIMEOUT' : 'CANCELLED')
       return fail('OUTPUT_FAILED')
-    }
-  }
-
-  private async publish(parent: string, approved: BigIntStats, output: string, receipt: Buffer,
-    signal: AbortSignal, verify: () => Promise<void>) {
-    const directory = await open(parent, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW)
-      .catch(() => fail('PATH_DENIED'))
-    const held = '/proc/self/fd/' + String(directory.fd)
-    let stage: string | undefined
-    try {
-      if (!sameIdentity(await directory.stat({ bigint: true }), approved) || await real(held) !== parent) return fail('PATH_DENIED')
-      stage = await mkdtemp(join(held, '.gis-rs-hyperspectral-'))
-      const file = join(stage, 'receipt.json')
-      await writeFile(file, receipt, { flag: 'wx', mode: 0o600, signal })
-      if (!(await readFile(file, { signal })).equals(receipt)) return fail('OUTPUT_FAILED')
-      const staged = await stat(file)
-      if (!staged?.isFile()) return fail('OUTPUT_FAILED')
-      await verify()
-      if (await real(held) !== parent) return fail('PATH_DENIED')
-      signal.throwIfAborted()
-      const target = join(held, output)
-      try { await link(file, target) }
-      catch (error) {
-        if (errno(error) === 'EEXIST') return fail('OUTPUT_CONFLICT')
-        return fail('OUTPUT_FAILED')
-      }
-      const published = await stat(target).catch(() => undefined)
-      if (!published?.isFile() || !sameIdentity(staged, published) || await real(held) !== parent) return fail('OUTCOME_UNKNOWN')
-    } finally {
-      try {
-        if (stage) await rm(stage, { recursive: true, force: true })
-      } catch {
-        this.ctx.logger.warn('Could not clear private spectral receipt staging')
-      } finally {
-        await directory.close().catch(() => { this.ctx.logger.warn('Could not close the spectral runs directory handle') })
-      }
     }
   }
 }
@@ -316,6 +307,7 @@ export async function apply(ctx: Context, config: Config) {
     name: tool,
     description: 'Rank approved reference reflectance spectra by their angle to a query on the declared shared wavelength grid. Returns the top matches and a receipt.',
     parameters: {
+      ...profileFields,
       input: { type: 'string', required: true, description: 'Approved reflectance library JSON under assets' },
       top: { type: 'integer', required: true, description: 'Number of leading comparable matches to return (1 to 10)' },
       output: { type: 'string', required: true, description: 'An unused runs/name.json receipt in the Session workspace' },

@@ -5,8 +5,12 @@ import type {} from '@deepseek-ai/dsh-sandbox-policy'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import z from '@deepseek-ai/schemastery'
 import { fileURLToPath } from 'node:url'
+import { registerPrintTool } from './print-tool.ts'
 import { LayoutRunner } from './runner.ts'
 import { failure, layoutOutput, layoutParameters, layoutTool } from './schema.ts'
+
+export { layoutLayerSchema, layoutSpecSchema } from './layout-spec.ts'
+export type { LayoutLayer, LayoutSpec } from './layout-spec.ts'
 
 export const name = 'dsh-gis-map-layout'
 export const inject = ['tools', 'sandboxPolicy']
@@ -31,6 +35,8 @@ export interface Config {
   memoryBytes: number
   /** Execution deadline in milliseconds. */
   timeoutMs: number
+  /** Register the multi-frame PNG and QPT tool. */
+  cartography?: boolean
 }
 
 export const Config: z<Config> = z.object({
@@ -43,11 +49,13 @@ export const Config: z<Config> = z.object({
   maxOutputBytes: z.number().required(),
   memoryBytes: z.number().required(),
   timeoutMs: z.number().required(),
+  cartography: z.boolean(),
 })
 
 /** @param ctx - native tool providers. @param config - backend and workspace policy. */
 export function apply(ctx: Context, config: Config): void {
   const runner = new LayoutRunner(ctx, config, fileURLToPath(new URL('./backend.py', import.meta.url)))
+  if (config.cartography) registerPrintTool(ctx, config)
   ctx.effect(() => {
     const stop = ctx.tools.register(defineTool({
       name: layoutTool,

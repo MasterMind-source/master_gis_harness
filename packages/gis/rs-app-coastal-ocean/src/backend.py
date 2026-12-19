@@ -1,4 +1,6 @@
 """Pair coastal acquisition times with eligible NOAA six-minute gauge records."""
+
+from runpy import run_path
 from bisect import bisect_left
 from datetime import datetime, timedelta
 from decimal import Decimal, ROUND_HALF_EVEN, localcontext
@@ -11,11 +13,6 @@ import resource
 import sys
 
 
-PROFILE = json.loads(Path('/app/backend-profile.json').read_text())
-LIMITS = PROFILE['limits']
-MINUTES = PROFILE['intervalMinutes']
-INTERVAL = timedelta(minutes=MINUTES)
-SPAN_US = MINUTES * 60 * 1_000_000
 QUANTUM = Decimal('0.000001')
 DATE = re.compile(r'[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}')
 NUMERIC = re.compile(r'[+-]?[0-9]{1,4}(?:\.[0-9]{1,6})?')
@@ -163,6 +160,17 @@ def main():
 
 
 if __name__ == '__main__':
+    profile_worker = run_path(str(Path(__file__).with_name("profile_worker.py")))
+    try:
+        PROFILE = profile_worker["select_profile"]()
+    except profile_worker["ProfileRefusal"] as error:
+        print(json.dumps(dict(status="error", code=str(error))))
+        sys.exit(0)
+    LIMITS = PROFILE['limits']
+    MINUTES = PROFILE['intervalMinutes']
+    INTERVAL = timedelta(minutes=MINUTES)
+    SPAN_US = MINUTES * 60 * 1_000_000
+
     try:
         reply = main()
     except Rejected as error:

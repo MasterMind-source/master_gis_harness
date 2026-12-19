@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { createConnectorPolicy, ExclusiveRoutes, geoserverPublish, postgisReadonly, schemaPin } from '../lib/index.js'
+import { createConnectorPolicy, ExclusiveRoutes, geoserverPublish, postgisReadonly, schemaPin } from '../src/index.ts'
 
 const inputSchema = { type: 'object' }
 const tool = { schemaSha256: schemaPin({ inputSchema }), description: 'Approved operation' }
@@ -13,6 +13,7 @@ test('PostGIS allows only pinned read operations and rejects raw SQL before disp
   assert.deepEqual([...bridge.tools(tools).keys()], tools.slice(0, 3).map(value => value.name))
   assert.throws(() => bridge.tools(tools.map((value, i) => i > 0 ? value : { ...value, inputSchema: { ...inputSchema, required: [] } })), /drift/)
   assert.equal(await execute('read_features', { layer: 'assets.roads' }, {}, call), true)
+  await assert.rejects(bridge.execute('execute_sql', {}, {}, call), { code: 'METHOD_DENIED' })
   await assert.rejects(execute('execute_sql', { sql: 'DELETE FROM roads' }, {}, call), /POSTGIS_READ_ONLY/)
   await assert.rejects(execute('read_features', { layer: 'roads', sql: 'SELECT 1' }, {}, call), /POSTGIS_READ_ONLY/)
 })
@@ -26,6 +27,7 @@ test('GeoServer requires explicit publish authorization and blocks replay and un
   await assert.rejects(denied.execute('publish_layer', args, {}, call), /route denied/)
   const enabled = geoserverPublish(tool, routes, key, routes.select(key, { provider: 'mcp', write: true }))
   await assert.rejects(enabled.execute('publish_layer', { ...args, target: 'other' }, {}, call), /PUBLISH_DENIED/)
+  await assert.rejects(enabled.execute('publish_layer', { ...args, path: '/tmp/payload' }, {}, call), { code: 'GEOSERVER_PUBLISH_DENIED' })
   await assert.rejects(enabled.execute('publish_layer', args, {}, async () => { throw new Error('transport lost') }), /UNKNOWN_OUTCOME/)
   await assert.rejects(enabled.execute('publish_layer', { ...args, idempotencyKey: 'publication-0002' }, {}, call), /write blocked/)
   routes.reconcile(key.target, args.idempotencyKey)

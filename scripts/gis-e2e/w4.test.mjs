@@ -2,6 +2,8 @@
 import test from 'node:test'
 import '../../packages/gis/sandbox-runner/tests/isolated-broker.mjs'
 import assert from 'node:assert/strict'
+import { lstatSync } from 'node:fs'
+import { usesOci } from '@deepseek-ai/dsh-gis-sandbox-runner'
 import { join } from 'node:path'
 import { readdir, readFile, writeFile } from 'node:fs/promises'
 import { mockModel, runTable } from './table-runner.mjs'
@@ -9,9 +11,13 @@ import { smokeHost } from './smoke-host.mjs'
 import { matchesReceiptV2 } from '@deepseek-ai/dsh-gis-plugin-catalog/contracts'
 import table from './w4.json' with {type:'json'}
 
-test('W4 executes all required calls with independent readback and matching usage', async()=>{
+// Both cases boot the W4 profile. An explicit runtime must still pass preflight.
+const skip = !usesOci() && process.env.GIS_REGRESSION_RUNTIME === undefined && !lstatSync('/opt/venvs/stat-regression', {throwIfNoEntry:false})
+  && 'W4 requires the regression runtime. Set GIS_REGRESSION_RUNTIME or use L1_OCI.'
+
+test('W4 executes all required calls with independent readback and matching usage', {skip}, async()=>{
   const reports = await runTable(table,mockModel,async (lane,after)=>{
-    const host = await smokeHost(lane,after)
+    const host = await smokeHost(lane,after,undefined,table)
     const {ctx,root} = host
     const schemas = ctx.tools.schemas()
     for (const [pkg,name] of [['io-convert','model-schema.json'],['map-production','model-schema.snapshot.json'],
@@ -62,7 +68,7 @@ test('W4 executes all required calls with independent readback and matching usag
   assert.equal(reports[2].records[2].facts.angularPass,false)
 })
 
-test('early completion, reused upstream IDs, argument drift and log leaks cannot pass', async()=>{
+test('early completion, reused upstream IDs, argument drift and log leaks cannot pass', {skip}, async()=>{
   let workspace
   let index = 0
   const adapter = {...mockModel, async next(payload) {
@@ -78,7 +84,7 @@ test('early completion, reused upstream IDs, argument drift and log leaks cannot
   const rows = ['missing','duplicate','drift','leak'].map(id=>({...table[0],id}))
   const results = await runTable(rows,adapter,async (lane,after)=>{
     workspace = lane
-    return smokeHost(lane,after)
+    return smokeHost(lane,after,undefined,table)
   })
   assert.equal(results.length,4)
   assert(results.every(row=>!row.passed && row.records.length===3 && row.records.every(r=>!r.invoked && !r.passed)))

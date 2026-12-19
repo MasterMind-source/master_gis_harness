@@ -28,6 +28,7 @@
   "license": "MIT",
   "peerDependencies": {
     "@deepseek-ai/cordis": "workspace:~",
+    "@deepseek-ai/dsh-llm": "workspace:*",
     "@deepseek-ai/dsh-tools": "workspace:*"
   },
   "dependencies": {
@@ -41,5 +42,28 @@
     "@deepseek-ai/dsh-tool-testkit": "workspace:*",
     "@deepseek-ai/dsh-tools": "workspace:*",
     "@modelcontextprotocol/server": "2.2.0"
+  },
+  "dshGis": {
+    "id": "mcp-qgis-desktop",
+    "kind": "tool",
+    "domain": "ingestion",
+    "capabilities": [
+      {
+        "tool": "gis.artifact.ingest",
+        "profile": "native",
+        "version": "0.2.2-rc.1",
+        "artifactKind": "gpkg"
+      }
+    ],
+    "receiptVersion": 1,
+    "artifactKinds": [
+      "gpkg"
+    ],
+    "runtimeLayer": "host",
+    "permissions": {
+      "preview": [
+        "gis.artifact.ingest"
+      ]
+    }
   }
 }

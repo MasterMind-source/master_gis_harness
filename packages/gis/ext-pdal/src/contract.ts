@@ -1,4 +1,5 @@
 import type { InferArgs, ParameterSchemaSpec, ValueSchemaSpec } from '@deepseek-ai/dsh-tools'
+import type { RecipeSelection } from './recipes.ts'
 import { createHash } from 'node:crypto'
 
 export const toolName = 'gis_ext_pdal.run'
@@ -20,7 +21,8 @@ export const parameters = {
 } as const satisfies ParameterSchemaSpec
 
 /** Request for a single approved LAS file and a fresh report directory. */
-export type Args = InferArgs<typeof parameters>
+type LegacyArgs = InferArgs<typeof parameters>
+export type Args = Omit<LegacyArgs, 'recipeId'> & { recipeId: string } & RecipeSelection
 
 const stat = {
   type: 'object', additionalProperties: false, required: true,
@@ -47,6 +49,9 @@ export function digest(data: Uint8Array | string): string {
 
 export const schemaHash = digest(JSON.stringify({ parameters, output, pipeline }))
 const messages = {
+  ASSET_SNAPSHOT_DRIFT: 'Choose an available immutable recipe snapshot.',
+  CAPABILITY_NOT_APPROVED: 'Choose a declared PDAL recipe.',
+  INVALID_PARAMETERS: 'Use bounded parameters declared by the PDAL recipe.',
   INVALID_ARGUMENT: 'Use the approved LAS statistics recipe, an approved input and an unused report name.',
   PATH_DENIED: 'Use an approved source path and the runs directory of the current writable Session.',
   OUTPUT_EXISTS: 'Choose an unused report directory name.',

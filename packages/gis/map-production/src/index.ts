@@ -6,6 +6,7 @@ import type {} from '@deepseek-ai/dsh-sandbox-policy'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import z from '@deepseek-ai/schemastery'
 import { fileURLToPath } from 'node:url'
+import { registerCartographyPipeline } from './pipeline.ts'
 import { ProductionRunner } from './runner.ts'
 import { failure, productionOutput, productionParameters, productionTool } from './schema.ts'
 
@@ -16,6 +17,10 @@ export const inject = ['tools', 'sandboxPolicy']
 export interface Config {
   /** Absolute system Python with the PyQGIS bindings. */
   python: string
+  /** Enable the unified native layout and atlas tool. */
+  cartography?: boolean
+  /** Canonical host registry root for hot-plug SVG symbols. */
+  registryRoot?: string
   /** Canonical Linux directories allowed to contain Session workspaces. */
   trustedRoots: string[]
   /** Absolute QGIS installation prefix. */
@@ -26,7 +31,7 @@ export interface Config {
   maxFileBytes: number
   /** Reserved overlay configuration key, from 1 through 1000. */
   maxZones: number
-  /** Separate byte limit for each PNG and serialized receipt, at most 16 MiB. */
+  /** Byte limit for the unified bundle and each legacy PNG or receipt, at most 16 MiB. */
   maxOutputBytes: number
   /** Additional worker address space in bytes, from 1 to 4 GiB. */
   memoryBytes: number
@@ -36,6 +41,8 @@ export interface Config {
 
 export const Config: z<Config> = z.object({
   python: z.string().required(),
+  cartography: z.boolean(),
+  registryRoot: z.string(),
   trustedRoots: z.array(z.string()).required(),
   qgisPrefix: z.string().required(),
   qgisVersion: z.string().required(),
@@ -49,6 +56,7 @@ export const Config: z<Config> = z.object({
 /** @param ctx - native tool providers. @param config - backend and workspace policy. */
 export function apply(ctx: Context, config: Config): void {
   const runner = new ProductionRunner(ctx, config, fileURLToPath(new URL('./backend.py', import.meta.url)))
+  if (config.cartography) registerCartographyPipeline(ctx, config)
   ctx.effect(() => {
     const stop = ctx.tools.register(withComposite(ctx, defineTool({
       name: productionTool,

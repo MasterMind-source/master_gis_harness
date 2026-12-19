@@ -16,6 +16,8 @@ export interface Config {
   python: string
   /** Authorized root for Session files. */
   workspaceRoot: string
+  /** Canonical asset registry root when Recipe packs are enabled. */
+  assetRegistryRoot?: string
   /** GDAL version required by the deployment. */
   gdalVersion: string
   /** Maximum file bytes allowed by the deployment. */
@@ -33,6 +35,7 @@ export interface Config {
 }
 
 export const Config: z<Config> = z.object({
+  assetRegistryRoot: z.string(),
   python: z.string().required(), workspaceRoot: z.string().required(), gdalVersion: z.string().required(),
   maxFileBytes: z.number().required(), maxFeatures: z.number().required(), maxCells: z.number().required(),
   maxOutputBytes: z.number().required(), memoryBytes: z.number().required(), timeoutMs: z.number().required(),
@@ -43,7 +46,7 @@ export function apply(ctx: Context, config: Config): void {
   ctx.effect(() => {
     const stop = ctx.tools.register(defineTool({
       name: providerTool,
-      description: 'Run one fixed, bounded GDAL or OGR provider algorithm. No arbitrary command, SQL, URL, VFS path, or overwrite is allowed.',
+      description: 'Run a bounded GDAL or OGR recipe. No arbitrary command, SQL, URL, VFS path, or overwrite is allowed.',
       parameters,
       output: { schema: outputSpec, render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }] },
       async execute(args, exec) {

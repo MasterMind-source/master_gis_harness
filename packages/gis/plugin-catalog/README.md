@@ -21,11 +21,11 @@ Read-only projection of GIS designs and native Host inventory.
 
 ## Usage
 
-The `nativeFacts` export binds supported native measurements to the rendered result and workbench invocation. `matchesReceiptV2` checks that binding and the formatted card. A card grants no preview or delivery permission. The GeoAI card binds the manifest file count to its readback and invocation. Script metrics remain untrusted.
+The `nativeFacts` export binds supported native measurements to the rendered result and workbench invocation. `matchesReceiptV2` checks that binding and the formatted card. A card grants no preview or delivery permission. The GeoAI card binds the manifest file count to its readback and invocation. Script metrics remain untrusted. Cartography cards recompute measurements from published symbol, classification, style, layout, labeling and atlas metadata. Compliance cards count technical findings and preserve the legal review status.
 
 Native analytical cards report IDW coverage, adjacency counts, global Moran’s I and its permutation p-value, regression metrics, temporal support, track segments and network summaries. Workbench identity binds each card to a single call. The source’s scientific verification status stays unchanged.
 
-Remote sensing cards check the native recipe and call identity. Landsat metadata cards check input and receipt digests and report declared grid dimensions. Label agreement cards report only counts when no pixels pair. Detection counts retained red-band template matches at a fixed scale. These counts convey no class or confidence estimate.
+Remote sensing cards check the native recipe and call identity. The radar and thermal cards require gamma-zero backscatter and surface temperature respectively. Landsat metadata cards check input and receipt digests and report declared grid dimensions. Label agreement cards report only counts when no pixels pair. Detection counts retained red-band template matches at a fixed scale. These counts convey no class or confidence estimate.
 
 Thematic cards check the result schema, native status where present and scientific scope. Recipes with embedded call IDs must match the dispatch. CEMS counts include invalid polygons and report them separately. The NDVI mask measures exploratory vegetation cover only.
 

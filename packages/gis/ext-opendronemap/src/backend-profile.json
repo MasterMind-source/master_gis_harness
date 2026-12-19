@@ -18,6 +18,9 @@
     "tmpBytes": 50331648,
     "addressSpaceBytes": 2147483648,
     "cpuSeconds": 20,
+    "recipeCpuSeconds": 120,
+    "recipeFileBytes": 33554432,
+    "recipeOutputBytes": 34603008,
     "maxFileBytes": 8388608
   },
   "runtime_files": {

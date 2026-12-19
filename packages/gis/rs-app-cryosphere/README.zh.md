@@ -23,6 +23,10 @@ kind: package-bundle
 
 以下保留英文技术说明中的参数、示例和核验条件，便于与原始实现逐项核对。
 
+可将插件配置 `assetRegistryRoot` 指向资产注册表目录。以[内置配置](src/backend-profile.json)为模板安装并激活 `dataset-profile` 资产包。调用时同时传入 `profileId`（不含扩展名的根目录 JSON 文件名）、`profilePack` 和完整的 `assetSnapshotDigest`。省略这三个字段时使用由摘要固定的内置配置。
+
+配置可指定受支持 IMS 投影下的格网 ID、行列数和原点。 宿主与隔离工作进程在计算前核验同一快照摘要和配置字节。显式选择配置时，原生回执记录 `datasetProfile`。快照缺失或变化、未声明字段、可执行值及不安全路径都会使调用在发布前停止。
+
 Deploy the Linux x86-64 bundle with `workspaceRoot` and one or more approved `inputs`. Each approval binds a `declaration` and an ordered `rasters` list to exact `assets/` paths and SHA-256 values. The native DSH plugin runs GDAL 3.11.5, PROJ 9.6.2 and CPython 3.14.5 locally with the pinned PROJ database and the network disabled.
 
 Declare `gis-harness/ims-snow-retreat-input@1.0`, dataset `G02156`, `productVersion` `1.3`, `gridId` `USNIC_IMS_4KM_GIS_V1_3` and `dateBasis` `IMS_PRODUCT_DATE`. Set `windowStart` and `windowEnd` to inclusive ISO dates covering up to 16 days. Set `sourceKind` to `NOAA_NSIDC_IMS`, `license` to `US_PUBLIC_DOMAIN` and provide `attribution`. Each `rasters` entry contains its `date`, `path`, `sha256` and official NOAA@NSIDC GIS GeoTIFF download URL as `source`. Retain the published `imsYYYYDDD_4km_GIS_v1.3.tif.gz` name. Local controls use `CONTROL`, `CC0-1.0` and `urn:gis-harness:ims-control:` sources. The worker verifies the published 6144 × 6144 pixel-area grid, georeference, IMS document date, and unscaled byte classes.

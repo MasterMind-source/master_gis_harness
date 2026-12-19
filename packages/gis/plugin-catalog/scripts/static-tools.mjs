@@ -101,4 +101,5 @@ for (const manifest of globSync('*/package.json', { cwd: root }).sort()) {
   const directory = dirname(manifest)
   result[directory] = tools(join(root, directory))
 }
+result['mcp-qgis-desktop'] = tools(join(root, '../mcp/mcp-qgis-desktop'))
 console.log(JSON.stringify(result))

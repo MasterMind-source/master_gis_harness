@@ -1,5 +1,7 @@
 """Read authorized USDA NASS report text and bracket observed corn milestones."""
 
+from runpy import run_path
+
 import csv
 from datetime import date, timedelta
 import json
@@ -8,8 +10,6 @@ import re
 import resource
 import sys
 
-PROFILE = json.loads(Path('/app/backend-profile.json').read_text())
-LIMITS = PROFILE["limits"]
 WEEK = timedelta(days=7)
 STAGES = ("planted", "emerged")
 MONTHS = {
@@ -265,4 +265,12 @@ def main():
 
 
 if __name__ == "__main__":
+    profile_worker = run_path(str(Path(__file__).with_name("profile_worker.py")))
+    try:
+        PROFILE = profile_worker["select_profile"]()
+    except profile_worker["ProfileRefusal"] as error:
+        print(json.dumps(dict(status="error", code=str(error))))
+        sys.exit(0)
+    LIMITS = PROFILE["limits"]
+
     main()

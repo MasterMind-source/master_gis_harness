@@ -22,6 +22,10 @@ Apply a declared NDVI threshold to produce an exploratory vegetation proxy.
 
 The following reference includes deployment and verification details.
 
+Set the optional plugin config `assetRegistryRoot` to the registry directory. Install and activate a `dataset-profile` pack using the [bundled profile](src/backend-profile.json) as a template. Pass `profileId` (the root JSON filename without its extension), `profilePack` and the full `assetSnapshotDigest` together. Omit these fields to use the digest-pinned bundled profile.
+
+Use `minThreshold` and `maxThreshold` to bound the caller’s NDVI cutoff. The host and isolated worker verify the same snapshot digest and profile bytes before computation. An explicit selection records `datasetProfile` in the native receipt. A missing or changed snapshot, undeclared fields, executable values and unsafe paths stop the call before publication.
+
 Enable the optional Linux x64 bundle and configure a writable Session workspace. Each `inputs` item approves a `declaration`, `ndvi` and `quality` file by `assets/` path and SHA-256. Use a `gis-harness/vegetation-proxy-input@1.0` declaration with physical NDVI (`quantity: NDVI`, `unit: "1"`, `encoding: PHYSICAL_VALUES`), a whole-second UTC `acquired` timestamp, sensor, product, source, license, `ndvi_method`, and `alignmentStatus: UNVERIFIED`. Bind the NDVI file in `ndvi` and the QA file in `quality.raster` with `quality.source` and `quality.encoding: 1_INCLUDE_0_EXCLUDE_255_UNKNOWN`.
 
 Call `raster.forest_mask` with the approved declaration path in `input`, an explicit `threshold` in [-1, 1], its `threshold_basis` and a new `output` under `runs/`. Use self-contained single-band classic GeoTIFFs on the same north-up projected metre grid, with identical dimensions, affine transform and pixel registration. Provide physical Float32 NDVI with band unit `1` and identity scaling, and Byte QA values 0 excluded, 1 include, and 255 unknown. Bounds are 2,048 pixels per axis, 1,048,576 pixels in total and 12 MiB per raster.

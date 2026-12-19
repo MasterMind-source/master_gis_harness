@@ -1,0 +1,15 @@
+{
+  "variant": "gis-rs-sar",
+  "python": "3",
+  "limits": {
+    "profileVersion": 1
+  },
+  "settings": {
+    "platform": "Sentinel-1A",
+    "polarization": "VV",
+    "quantity": "gamma0",
+    "minIncidenceDegrees": 0,
+    "maxIncidenceDegrees": 90,
+    "speckleRadius": 0
+  }
+}

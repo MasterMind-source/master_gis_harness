@@ -25,14 +25,14 @@ kind: package-reference
 在本包目录使用 Node 24.9+，将 `root` 设为本机专用目录的绝对路径。Windows 可使用 `D:\GIS\Launcher` 等私有 NTFS 目录。实例 ID 由小写 ASCII 字母、数字、下划线和短横线组成，以字母或数字开头，避开设备名。 工作区构建完成后，将命令中的 `node src/cli.ts` 换成 `node lib/cli.js`，并保留同目录的 `lib/bridge.js`。
 
 ```sh
-node src/cli.ts "$root" create '{"id":"map","mode":"native","packs":["gis-pack-vector-data","gis-pack-cartography"]}'
+node src/cli.ts "$root" create '{"id":"map","mode":"native","packs":["gis-pack-vector-data","gis-pack-cartography-pro"]}'
 node src/cli.ts "$root" select '{"id":"map"}'
 node src/cli.ts "$root" list
 ```
 
 向 `gis-doctor` 传入 `{"mode":"oci"}` 或 `{"mode":"native"}`。原生模式通过内存栅格检查 GDAL Python 绑定。响应的 `hardwareProfile` 包含主机资源、驱动检测和所选沙箱模式的实测就绪状态。启动前置条件由 `checks` 和 `ready` 表示。Windows 和 macOS 使用 OCI。将 `engine` 设为 `docker` 或 `podman`。`update` 整体替换配置。`delete` 必须指定 ID，会删除已停止实例及其数据和日志。
 
-通过私有标准输入输出管道运行 `serve`，每行发送一个 JSON 对象，如 `{"action":"start","id":"map"}`。响应包含 `result` 或 `error`。仅在内存保留返回的 Web 地址和令牌。用 `verify` 预览覆盖配置，`usage` 查看费用，`stop` 撤销单个会话。输入结束或 `shutdown` 会停止全部宿主。前台 CLI 的 `start` 独占根目录直到收到中断信号。只有管道能收到 Web 令牌。`usage` 与 `list.usage` 均返回账本中的共享汇总 `promptTokens`、`completionTokens` 和 `totalTokens`。待结算请求在提供方上报用量前不计入 Token 总数。 首次调用 `list` 还会从配置仓库的编译器加载可选包 `packOptions`。省略 `checkout` 时，使用启动器所在的仓库。
+通过私有标准输入输出管道运行 `serve`，每行发送一个 JSON 对象，如 `{"action":"start","id":"map"}`。响应包含 `result` 或 `error`。仅在内存保留返回的 Web 地址和令牌。用 `verify` 预览覆盖配置，`usage` 查看费用，`stop` 撤销单个会话。输入结束或 `shutdown` 会停止全部宿主。前台 CLI 的 `start` 独占根目录直到收到中断信号。只有管道能收到 Web 令牌。`usage` 与 `list.usage` 均返回账本中的共享汇总 `promptTokens`、`completionTokens` 和 `totalTokens`。待结算请求在提供方上报用量前不计入 Token 总数。 首次调用 `list` 还会从配置仓库的编译器加载可选包 `packOptions`。省略 `checkout` 时，使用启动器所在的仓库。已有实例可以保留兼容选项 `gis-pack-cartography`，验证时会解析为 `gis-pack-cartography-pro`。
 
 <a id="host-policy"></a>
 ## 宿主策略

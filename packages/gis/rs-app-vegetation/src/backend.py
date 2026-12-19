@@ -1,4 +1,6 @@
 """Create and reread a quality-filtered NDVI threshold mask."""
+
+from runpy import run_path
 from hashlib import sha256
 import json
 import math
@@ -7,8 +9,6 @@ import os
 import resource
 import sys
 
-PROFILE = json.loads(Path('/app/backend-profile.json').read_text())
-LIMITS = PROFILE['limits']
 
 
 class Refusal(Exception):
@@ -186,7 +186,10 @@ def main():
         if sys.argv[1:]==['--probe']:
             result=dict(status='ready',build='GDAL 3.11.5 / PROJ 9.6.2 / NumPy 2.3.5')
         else:
-            result=compute(gdal,osr,np,json.loads(Path('/input/request.json').read_text()))
+            request = json.loads(Path('/input/request.json').read_text())
+            require(PROFILE.get('minThreshold', -1) <= request['threshold'] <= PROFILE.get('maxThreshold', 1),
+                    'INVALID_PROFILE')
+            result=compute(gdal,osr,np,request)
     except Refusal as exc:
         result=dict(status='error',code=str(exc))
     except Exception:
@@ -195,4 +198,12 @@ def main():
 
 
 if __name__=='__main__':
+    profile_worker = run_path(str(Path(__file__).with_name("profile_worker.py")))
+    try:
+        PROFILE = profile_worker["select_profile"]()
+    except profile_worker["ProfileRefusal"] as error:
+        print(json.dumps(dict(status="error", code=str(error))))
+        sys.exit(0)
+    LIMITS = PROFILE['limits']
+
     main()

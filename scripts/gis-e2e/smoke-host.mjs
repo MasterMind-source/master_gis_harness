@@ -118,10 +118,16 @@ export async function smokeHost(lane, after, root = join(lane, 'workspace'), row
     ctx.loader.builtins[id] = plugin.default ?? plugin
     entries.push({id, name: 'cordis:' + id, required: true, config: options})
   }
-  const profile = join(lane, 'cordis.yml')
-  await writeFile(profile, JSON.stringify(entries))
-  await ctx.loader.create({ name:'cordis:include', config:{path:pathToFileURL(profile).href} })
-  await ctx.loader.await()
-  await Promise.all([...ctx.loader.entries()].map(entry => entry.fiber?.await()))
+  // Each solver preflight reserves a worker. Load them sequentially on memory-limited hosts.
+  const solvers = new Set(['rs-change', 'stat-regression', 'survey-adjustment'])
+  const groups = [entries.filter(entry => !solvers.has(entry.id)),
+    ...entries.filter(entry => solvers.has(entry.id)).map(entry => [entry])]
+  for (const [index, group] of groups.entries()) {
+    const profile = join(lane, index === 0 ? 'cordis.yml' : group[0].id + '.yml')
+    await writeFile(profile, JSON.stringify(group))
+    await ctx.loader.create({ name:'cordis:include', config:{path:pathToFileURL(profile).href} })
+    await ctx.loader.await()
+    await Promise.all([...ctx.loader.entries()].map(entry => entry.fiber?.await()))
+  }
   return {ctx, root, variables, sessionIds, state:join(lane,'state/workspace.json')}
 }

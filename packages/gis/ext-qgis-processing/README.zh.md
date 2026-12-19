@@ -1,5 +1,5 @@
 ---
-description: "通过固定的 QGIS Processing 算法计算多边形质心。"
+description: "运行具有限定参数的 QGIS Processing 矢量和栅格配方。"
 kind: package-bundle
 ---
 
@@ -9,7 +9,7 @@ kind: package-bundle
 
 ## 概述
 
-通过固定的 QGIS Processing 算法计算多边形质心。
+运行具有限定参数的 QGIS Processing 矢量和栅格配方。
 
 ## 目录
 
@@ -24,14 +24,18 @@ kind: package-bundle
 
 以下保留英文技术说明中的参数、示例和核验条件，便于与原始实现逐项核对。
 
-This optional package owns `gis_ext_qgis_processing.run`. It runs only `native:centroids` with one centroid per valid projected Polygon or MultiPolygon feature. The result is a new GeoPackage. Centroids can fall outside source polygons and output FIDs can change.
+使用 `gis_ext_qgis_processing.run` 执行[内置配方](src/recipes.json)或 GIS 资产注册表固定快照中的纯数据配方。工具为矢量发布新的 GeoPackage，为栅格发布新的 GeoTIFF。质心可能落在源多边形外，输出要素 ID 也可能变化。
 
-通过[共享执行器](../sandbox-runner/README.zh.md)选择计算环境，配置其中的 Python、GDAL 和 `qgis_process`，固定 QGIS 版本及程序 SHA-256。工作进程直接调用禁用第三方插件和 Python 的 QGIS。发布前独立重开输出并核验。
+通过[共享执行器](../sandbox-runner/README.zh.md)配置 Python、GDAL 和 `qgis_process`，固定 QGIS 版本及可执行程序的 SHA-256。原生算法禁用 Python 和插件加载。GDAL 配方需要经批准的运行环境提供 QGIS Processing 插件。工作进程回读输出，沙盒随后将其发布到新路径。
 
 <a id="interaction-details"></a>
 ## 交互说明
 
-The tool accepts one Session-relative GeoPackage and explicit layer, the pinned algorithm, `allParts: false`, and a new output name. It returns a bounded structured receipt containing source and result identities. Refusals return through the native tool error path.
+提供会话相对输入路径、新输出路径、`algorithmId` 及 `parameters` 中按 QGIS 参数名填写的值。GeoPackage 需要显式指定 `layer`。裁剪和相交配方需要 `overlay` 和 `overlayLayer`。内置配方使用工具结构中公布的摘要。原有包含 `allParts: false` 的五字段质心调用会自动选定该内置摘要。
+
+如需使用配方包，将 `assetRegistryRoot` 配置为注册表规范目录，并提供资产注册表包。调用时同时传入精确的 `assetSnapshotDigest`、`recipeId` 和算法 ID。配方清单声明 `engine: qgis-processing`，可为允许的参数指定默认值与范围。适配器仍会施加自身参数限制，并在 Python 中独立复核选中的配方内容与摘要。
+
+结构化收据包含源文件和结果标识、快照及配方摘要和输出回读检查。拒绝通过原生工具错误路径返回。
 
 <a id="dev-note"></a>
 ## 开发备注
@@ -58,6 +62,6 @@ The tool accepts one Session-relative GeoPackage and explicit layer, the pinned 
 <a id="known-limitations-and-deferred-work"></a>
 ## 已知限制与后续工作
 
-- 仅处理投影单位为米、几何有效且规模受限的二维多边形。 The first release covers bounded, valid, two-dimensional polygon layers in projected metre coordinates. Other algorithms, other geometry dimensions and formats, whole-platform installation, and scientific data suitability remain open.
+- 矢量图层最多包含 10,000 个二维要素。栅格配方接收最多 4,194,304 个像元的北向单波段 GeoTIFF。回读核验针对发布产物。科学有效性仍未经验证。
 
-When the host maps the tool to a GIS route, execution requires the current native route and an exclusive lease on the mapped target.
+宿主启用 GIS 路由策略时，执行要求当前原生路由明确绑定该工具，并取得映射目标的独占租约。

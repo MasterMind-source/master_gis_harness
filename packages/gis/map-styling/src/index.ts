@@ -8,14 +8,32 @@ import { constants } from 'node:fs'
 import { link, mkdtemp, open, realpath, rmdir, unlink } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path'
 
+import { registerStyleTools, type StyleRuntime } from './style-tools.ts'
+
+export { CartographyError, cartographyReceipt, cartographyReceiptFields, cartographyXmlPolicy,
+  runCartographyJob, validateCartographyRuntime } from './cartography.ts'
+export type { CartographyRuntime } from './cartography.ts'
+export { compileStyle, layerStyleSchema } from './style-spec.ts'
+export type { LayerStyle } from './style-spec.ts'
+export type { StyleRuntime } from './style-tools.ts'
+
 export const name = 'dsh-gis-map-styling'
 export const inject = ['tools', 'sandboxPolicy']
 /** Canonical writable workspace roots on Linux. */
 export interface Config {
   /** Session workspaces must be inside these absolute directories. */
   trustedRoots: string[]
+  /** Opt in to the sandboxed QML and SLD tools. */
+  cartography?: StyleRuntime | false
 }
-export const Config: z<Config> = z.object({ trustedRoots: z.array(z.string()).required() })
+export const Config: z<Config> = z.object({
+  trustedRoots: z.array(z.string()).required(),
+  cartography: z.union([false, z.object({
+    python: z.string(), qgisPrefix: z.string().required(), qgisVersion: z.string().required(),
+    timeoutMs: z.number().required(), memoryBytes: z.number().required(),
+    maxOutputBytes: z.number().required(), registryRoot: z.string(),
+  })]),
+})
 
 const text = { type: 'string', required: true } as const
 const swatch = {
@@ -134,6 +152,7 @@ export function apply(ctx: Context, config: Config): void {
     || roots.some(root => !isAbsolute(root) || root === sep || resolve(root) !== root || root.includes('\0'))) {
     fail('CONFIG', 'Configure canonical workspace roots on Linux')
   }
+  if (config.cartography) registerStyleTools(ctx, config.cartography, roots)
   const lifetime = new AbortController()
   const active = new Set<Promise<void>>()
   ctx.effect(() => {

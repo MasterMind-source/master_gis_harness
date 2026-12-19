@@ -1,6 +1,7 @@
 """Validate one raster grid and execute the fixed GRASS focal median recipe."""
 
 from hashlib import sha256
+from importlib.util import module_from_spec, spec_from_file_location
 import json
 from pathlib import Path
 import os
@@ -10,6 +11,10 @@ import sys
 
 import numpy as np
 from osgeo import gdal, osr
+
+_recipe_spec = spec_from_file_location('recipe_worker', Path(__file__).with_name('recipe_worker.py'))
+recipes = module_from_spec(_recipe_spec)
+_recipe_spec.loader.exec_module(recipes)
 
 BIN = Path('/usr/lib64/grass84/bin')
 ROOT = Path('/tmp')
@@ -85,6 +90,8 @@ def assert_grid(dataset, region, code):
 
 
 def filter_raster(job):
+    algorithm, operation, params = recipes.select(job['recipeJob'], 'r.neighbors', {})
+    snapshot = job['recipeJob']['assetSnapshotDigest']
     region = job['region']
     source = open_tiff(SOURCE, 'FORMAT_UNSUPPORTED')
     check(source.RasterXSize * source.RasterYSize <= job['maxCells'], 'BUDGET_EXCEEDED')
@@ -108,8 +115,9 @@ def filter_raster(job):
     match = {'n': 'north', 's': 'south', 'w': 'west', 'e': 'east', 'rows': 'rows', 'cols': 'cols'}
     check(all(abs(float(observed[k]) - region[v]) <= COORDINATE_TOLERANCE for k, v in match.items()),
           'REGION_INVALID')
-    grass('r.neighbors', '-a', '--quiet', 'input=source', 'output=filtered', 'size=3', 'method=median',
-          'nprocs=1', 'memory=32')
+    grass(*recipes.arguments(operation, params))
+    legacy = algorithm == 'r.neighbors'
+    units = units if legacy else ''
     grass('r.out.gdal', '-cm', '--quiet', 'input=filtered', f'output={EXPORT}', 'format=GTiff',
           'type=Float64', f'nodata={NODATA}', 'createopt=COMPRESS=DEFLATE')
 
@@ -122,18 +130,19 @@ def filter_raster(job):
         check(result.DataType == gdal.GDT_Float64 and result.GetNoDataValue() == NODATA
               and result.GetUnitType() == units, 'OUTPUT_QC_FAILED')
         raster = result.ReadAsArray()
-        expected_valid = np.lib.stride_tricks.sliding_window_view(np.pad(valid, 1), (3, 3)).any(axis=(2, 3))
-        actual_valid = raster != NODATA
-        check(np.array_equal(expected_valid, actual_valid) and np.isfinite(raster[actual_valid]).all(),
-              'OUTPUT_QC_FAILED')
-        if valid.any():
-            check((raster[actual_valid] >= values[valid].min()).all()
-                  and (raster[actual_valid] <= values[valid].max()).all(), 'OUTPUT_QC_FAILED')
+        actual_valid = result.GetMaskBand().ReadAsArray() != 0
+        check(np.isfinite(raster[actual_valid]).all(), 'OUTPUT_QC_FAILED')
+        if legacy:
+            expected_valid = np.lib.stride_tricks.sliding_window_view(np.pad(valid, 1), (3, 3)).any(axis=(2, 3))
+            check(np.array_equal(expected_valid, actual_valid), 'OUTPUT_QC_FAILED')
+            if valid.any():
+                check((raster[actual_valid] >= values[valid].min()).all()
+                      and (raster[actual_valid] <= values[valid].max()).all(), 'OUTPUT_QC_FAILED')
     size = EXPORT.stat().st_size
     check(0 < size <= 8388608, 'BUDGET_EXCEEDED')
     shutil.copyfile(EXPORT, RESULT)
     return {
-        'status': 'ok', 'hash': sha256(EXPORT.read_bytes()).hexdigest(), 'size': size,
+        'status': 'ok', 'recipeAlgorithm': algorithm, 'assetSnapshotDigest': snapshot, 'hash': sha256(EXPORT.read_bytes()).hexdigest(), 'size': size,
         'validCells': int(actual_valid.sum()), 'sourceValidCells': int(valid.sum()),
         'valueUnit': 'm' if units else 'UNKNOWN', 'sourceNoData': source_nodata,
         'gdal': GDAL_VERSION, 'resolution': resolution,
@@ -150,7 +159,7 @@ def main():
             result = {'status': 'ready', 'gdal': GDAL_VERSION}
         else:
             result = filter_raster(json.loads(Path('/input/request.json').read_bytes()))
-    except Refusal as err:
+    except (Refusal, recipes.RecipeRefusal) as err:
         result = {'status': 'error', 'code': str(err)}
     except (RuntimeError, ValueError, KeyError, OSError):
         result = {'status': 'error', 'code': 'PROCESS_FAILED'}

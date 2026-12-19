@@ -1,7 +1,7 @@
 {
   "name": "@deepseek-ai/dsh-gis-map-assets",
   "version": "0.1.0",
-  "description": "Import a verified Mapbox Maki SVG collection into a Session workspace",
+  "description": "Publish verified static SVG symbols from asset packs and the pinned Mapbox Maki archive",
   "type": "module",
   "main": "lib/index.js",
   "types": "lib/types/index.d.ts",
@@ -14,7 +14,7 @@
     "./cordis.patch.yml": "./cordis.patch.yml"
   },
   "scripts": {
-    "bundle": "tsc -p tsconfig.json && tsdown --config-loader native && cp src/backend.py src/backend-profile.json lib/",
+    "bundle": "tsc -p tsconfig.json && tsdown --config-loader native && cp src/backend.py src/symbol_worker.py src/backend-profile.json lib/",
     "prepack": "pnpm run bundle"
   },
   "files": [
@@ -24,6 +24,7 @@
     "cordis.patch.yml",
     "README.md",
     "lib/backend.py",
+    "lib/symbol_worker.py",
     "lib/backend-profile.json"
   ],
   "dependencies": {
@@ -38,6 +39,7 @@
     "@deepseek-ai/dsh-sandbox-policy": "workspace:*"
   },
   "devDependencies": {
+    "@deepseek-ai/dsh-gis-asset-registry": "workspace:*",
     "@deepseek-ai/cordis": "workspace:~",
     "@deepseek-ai/dsh-sandbox-policy": "workspace:*",
     "@deepseek-ai/dsh-session": "workspace:*",
@@ -66,10 +68,19 @@
     "capabilities": [
       {
         "tool": "map.assets.import_maki"
+      },
+      {
+        "tool": "map.assets.resolve_symbols",
+        "profile": "map-symbols",
+        "version": "0.1.0",
+        "artifactKind": "json"
       }
     ],
-    "receiptVersion": 0,
-    "artifactKinds": [],
+    "receiptVersion": 2,
+    "artifactKinds": [
+      "json",
+      "svg"
+    ],
     "runtimeLayer": "local",
     "permissions": {}
   }

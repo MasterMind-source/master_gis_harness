@@ -1,0 +1,87 @@
+{
+  "engine": "grass-gis",
+  "operations": {
+    "r.neighbors": {
+      "parameters": {},
+      "argv": [
+        "r.neighbors",
+        "-a",
+        "--quiet",
+        "input=source",
+        "output=filtered",
+        "size=3",
+        "method=median",
+        "nprocs=1",
+        "memory=32"
+      ]
+    },
+    "r.slope.aspect.slope": {
+      "parameters": {
+        "format": {
+          "type": "string",
+          "choices": [
+            "degrees",
+            "percent"
+          ],
+          "default": "degrees",
+          "minLength": 7,
+          "maxLength": 7
+        },
+        "zscale": {
+          "type": "number",
+          "min": 0.01,
+          "max": 100,
+          "default": 1
+        }
+      },
+      "argv": [
+        "r.slope.aspect",
+        "--quiet",
+        "elevation=source",
+        "slope=filtered",
+        "format={format}",
+        "zscale={zscale}"
+      ],
+      "dependency": "r.slope.aspect"
+    },
+    "r.slope.aspect.aspect": {
+      "parameters": {
+        "zscale": {
+          "type": "number",
+          "min": 0.01,
+          "max": 100,
+          "default": 1
+        }
+      },
+      "argv": [
+        "r.slope.aspect",
+        "--quiet",
+        "elevation=source",
+        "aspect=filtered",
+        "zscale={zscale}"
+      ],
+      "dependency": "r.slope.aspect"
+    },
+    "r.watershed.accumulation": {
+      "parameters": {},
+      "argv": [
+        "r.watershed",
+        "-sa",
+        "--quiet",
+        "elevation=source",
+        "accumulation=filtered"
+      ],
+      "dependency": "r.watershed"
+    },
+    "r.mapcalc-safe-preset": {
+      "preset": "clamp-negative",
+      "parameters": {},
+      "argv": [
+        "r.mapcalc",
+        "--quiet",
+        "expression={preset}"
+      ],
+      "dependency": "r.mapcalc"
+    }
+  }
+}

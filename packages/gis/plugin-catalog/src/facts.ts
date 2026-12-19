@@ -6,6 +6,7 @@ import { z } from 'zod'
 import { nativeFacts } from './native-facts.ts'
 import { measurements } from './measurements.ts'
 import { auditedProducer } from './capabilities.ts'
+import { cartographyFacts } from './cartography-facts.ts'
 
 const text = { type: 'string', required: true } as const
 /** Required native Tool result fields in addition to the producer's existing worker schema. */
@@ -291,6 +292,12 @@ export function emitReceiptV2<T extends object>(readback: T): T & {
 export function matchesReceiptV2(value: Record<string, unknown>): boolean {
   if (value.receiptVersion !== 'gis.receipt.v2') return false
   const { workbench, verifiedFacts, deliveryCard, receiptVersion: _version, ...native } = value
+  const producer = auditedProducer(native.tool)
+  if (workbench === undefined && typeof native.tool === 'string' && producer?.receiptVersion === 2
+    && native.plugin === producer.id && native.pluginVersion === producer.version) {
+    const checked = cartographyFacts(native, native.tool)
+    if (checked) return isDeepStrictEqual(checked.verifiedFacts, verifiedFacts) && checked.deliveryCard === deliveryCard
+  }
   const expected = workbench === undefined ? compute(value) : nativeFacts(native, workbench)
   return !!expected && isDeepStrictEqual(expected, verifiedFacts) && deliveryCard === renderVerifiedFacts(expected)
 }

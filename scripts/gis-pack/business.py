@@ -31,10 +31,41 @@ def directory():
     return json.loads(subprocess.check_output(["node", COMPILER, "--packs"]))
 
 
+def dependencies(metadata):
+    return set(metadata.get("dependencies", {})) | set(metadata.get("peerDependencies", {}))
+
+
+@cache
+def mcp_packages():
+    """MCP workspace dependencies ship in the pack that owns the connector."""
+    packages = {}
+    for path in sorted((ROOT / "packages/mcp").glob("*/package.json")):
+        metadata = json.loads(path.read_bytes())
+        packages[metadata["name"]] = metadata
+    pending = [PREFIX + connector for pack in directory()["packs"].values()
+               for connector in pack.get("mcpConnectors", [])]
+    result = {}
+    while pending:
+        name = pending.pop()
+        if name in result:
+            continue
+        requires = {dep for dep in dependencies(packages[name]) if dep.startswith(PREFIX + "mcp-")}
+        result[name] = requires
+        pending.extend(requires)
+    return result
+
+
 def balanced_members(row):
     extensions = directory()["extensionPackages"]
     plugins = row.get("plugins", []) + row.get("deferred", []) + row.get("supportPackages", [])
-    return sorted({extensions.get(plugin, PREFIX + plugin) for plugin in plugins})
+    names = {extensions.get(plugin, PREFIX + plugin) for plugin in plugins}
+    pending = [PREFIX + connector for connector in row.get("mcpConnectors", [])]
+    while pending:
+        name = pending.pop()
+        if name not in names:
+            names.add(name)
+            pending.extend(mcp_packages()[name])
+    return sorted(names)
 
 
 def check_declaration(manifest, names):
@@ -90,17 +121,37 @@ def validate(archive_path):
         raise ValueError("Payload hash mismatch")
     listed = set()
     names = set()
+    pack = directory()["packs"].get(manifest["id"]) if balanced else None
+    if balanced and (pack is None or manifest.get("composition") != pack):
+        raise ValueError("Invalid GIS composition or plugin ownership")
     for row in manifest["packages"]:
         name, version, path, sha = (row[key] for key in ("name", "version", "tarball", "sha256"))
         if (set(row) != {"name", "version", "tarball", "sha256"} or name in names or path in listed
                 or not HEX.fullmatch(sha) or path != tarball_path(name, version) or sha != digest(payload[path])):
             raise ValueError("Invalid package entry")
-        metadata, _ = inspect_package(payload[path])
+        metadata, files = inspect_package(payload[path])
         if (name, version) != (metadata["name"], metadata["version"]):
             raise ValueError("Package coordinate mismatch")
-        if (balanced and name.removeprefix(PREFIX) not in manifest["composition"].get("supportPackages", [])
-                and metadata.get("dshGis", {}).get("id") != name.removeprefix(PREFIX)):
-            raise ValueError("Plugin ownership mismatch")
+        if pack is not None:
+            if name in mcp_packages():
+                if {dep for dep in dependencies(metadata) if dep.startswith(PREFIX + "mcp-")} != mcp_packages()[name]:
+                    raise ValueError("MCP package dependency mismatch")
+            elif (name.removeprefix(PREFIX) not in pack.get("supportPackages", [])
+                  and metadata.get("dshGis", {}).get("id") != name.removeprefix(PREFIX)):
+                raise ValueError("Plugin ownership mismatch")
+            for plugin in pack.get("plugins", []):
+                module = directory()["extensionModules"].get(plugin)
+                if module is None or directory()["extensionPackages"][plugin] != name:
+                    continue
+                secondary = module["specifier"].removeprefix(name)
+                declaration = metadata.get("dshGisExtensions", {}).get(plugin) if secondary else metadata.get("dshGis")
+                entry = "./lib/" + module["file"].split("/lib/", 1)[-1]
+                target = metadata.get("exports", {}).get("." + secondary)
+                if isinstance(target, dict):
+                    target = target.get("default", target.get("import"))
+                if (not isinstance(declaration, dict) or declaration.get("id") != plugin
+                        or target != entry or "package/" + entry[2:] not in files):
+                    raise ValueError("Missing GIS extension export")
         names.add(name)
         listed.add(path)
     profile_names = set()
@@ -158,14 +209,15 @@ def pack_packages(output):
     target.mkdir()
     subprocess.run(["pnpm", "--config.ignore-scripts=true", "--filter", "./packages/gis/**",
                     "--filter", "@deepseek-ai/dsh-gis-*", "--filter", "@deepseek-ai/dsh-skill-gis-bundled",
+                    *(arg for name in sorted(mcp_packages()) for arg in ("--filter", name)),
                     "--recursive", "pack", "--pack-destination", str(target)], cwd=ROOT, check=True,
-                   env={**os.environ, "COREPACK_ENABLE_NETWORK": "0"})
+                   env={**os.environ, "COREPACK_ENABLE_NETWORK": "0", "npm_config_offline": "true"})
     packages = {}
-    for group in ("gis", "bundle", "skill", "preset", "guard"):
+    for group in ("gis", "bundle", "skill", "preset", "guard", "mcp"):
         for path in sorted((ROOT / "packages" / group).glob("*/package.json")):
             metadata = json.loads(path.read_bytes())
             name = metadata["name"]
-            if group != "gis" and not name.startswith((PREFIX + "gis-", PREFIX + "skill-gis-")):
+            if group != "gis" and name not in mcp_packages() and not name.startswith((PREFIX + "gis-", PREFIX + "skill-gis-")):
                 continue
             archive_name = tarball_path(name, metadata["version"])
             file = target / ("deepseek-ai-" + Path(archive_name).name)
@@ -183,7 +235,7 @@ def pack_packages(output):
             packages[name] = {"version": release["version"], "path": file, "tarball": archive_name,
                               "sha256": digest(file.read_bytes()), "license": release.get("license"),
                               "assets": assets,
-                              "requires": sorted(set(release.get("dependencies", {})) | set(release.get("peerDependencies", {})))}
+                              "requires": sorted(dependencies(release))}
     return packages
 
 

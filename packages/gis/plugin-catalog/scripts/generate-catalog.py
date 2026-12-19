@@ -132,10 +132,19 @@ def generate(registry_file, worktree, matrix=None, release_hosts=()):
             if owner in packages:
                 raise ValueError(f'duplicate canonical owner: {owner}')
             packages[owner] = package['name']
+    # The MCP connector owns a native import tool outside the GIS plugin inventory.
+    connector = json.loads((worktree/'packages/mcp/mcp-qgis-desktop/package.json').read_text())
+    imports = static['mcp-qgis-desktop']
+    if connector['name'] != '@deepseek-ai/dsh-mcp-qgis-desktop' or imports != ['gis.artifact.ingest'] or (
+        connector['dshGis']['permissions'] != {'preview': imports}
+    ):
+        raise ValueError('invalid QGIS ingestion owner or grants')
+    audit(connector, imports, capabilities)
     if packages.keys() != all_ids or not set(INTERNAL) <= static.keys():
         raise ValueError(f'manifest/registry mismatch: {all_ids ^ packages.keys()}')
-    if len({module['specifier'] for module in modules.values()}) != len(modules):
-        raise ValueError('duplicate V8 module export')
+    for field in ('specifier', 'file'):
+        if len({module[field] for module in modules.values()}) != len(modules):
+            raise ValueError(f'duplicate V8 module export {field}')
     if matrix:
         for plugin, names in registrations(matrix, release_hosts).items():
             if plugin not in observed or not names.issubset(observed[plugin]):

@@ -24,6 +24,10 @@ kind: package-bundle
 
 以下保留英文技术说明中的参数、示例和核验条件，便于与原始实现逐项核对。
 
+可将插件配置 `assetRegistryRoot` 指向资产注册表目录。以[内置配置](src/backend-profile.json)为模板安装并激活 `dataset-profile` 资产包。调用时同时传入 `profileId`（不含扩展名的根目录 JSON 文件名）、`profilePack` 和完整的 `assetSnapshotDigest`。省略这三个字段时使用由摘要固定的内置配置。
+
+配置固定源压缩包、投影坐标系、地理数据库和火场图层，并设定要素面积容差。 宿主与隔离工作进程在计算前核验同一快照摘要和配置字节。显式选择配置时，原生回执记录 `datasetProfile`。快照缺失或变化、未声明字段、可执行值及不安全路径都会使调用在发布前停止。
+
 `wildfire.mtbs.severity_area` summarizes the five training severity classes in the USGS and USDA Forest Service MTBS Habitat Management 2024 archive. The supported layers are Vista (2001) and Aspen (2009), both one-year post-fire extended assessments. The tool sums the published `SHAPE_Area` attributes and checks each polygon's area in NAD83(HARN) / UTM zone 12N (EPSG:3742).
 
 <a id="install-and-configure"></a>

@@ -22,6 +22,9 @@
     },
     {
       "path": "../sandbox-runner"
+    },
+    {
+      "path": "../map-styling"
     }
   ]
 }

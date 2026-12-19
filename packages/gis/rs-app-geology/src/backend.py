@@ -1,4 +1,6 @@
 """Measure signed continuum depth on the published AVIRIS-Classic 2014 axis."""
+
+from runpy import run_path
 from hashlib import sha256
 import json
 from pathlib import Path
@@ -7,8 +9,6 @@ import resource
 import sys
 
 
-PROFILE = json.loads(Path('/app/backend-profile.json').read_text())
-LIMITS = PROFILE['limits']
 NUMBER = re.compile(r'[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[Ee][+-]?[0-9]{1,3})?')
 HEADER = re.compile(r's07_AV14\s+Record=([1-9][0-9]{0,8}):\s*(.+)\s+([A-Za-z0-9]+)\s+AREF')
 
@@ -83,6 +83,14 @@ def main():
 
 
 if __name__ == '__main__':
+    profile_worker = run_path(str(Path(__file__).with_name("profile_worker.py")))
+    try:
+        PROFILE = profile_worker["select_profile"]()
+    except profile_worker["ProfileRefusal"] as error:
+        print(json.dumps(dict(status="error", code=str(error))))
+        sys.exit(0)
+    LIMITS = PROFILE['limits']
+
     try:
         reply = main()
     except Rejected as error:

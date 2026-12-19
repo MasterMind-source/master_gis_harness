@@ -11,6 +11,9 @@ import { Pane } from './Pane.tsx'
 import { GIS_ID, gisDefinition } from './definition.ts'
 import { en, zh, type GisKey } from './locales.ts'
 
+export { qgisClickBack } from '../click-back.ts'
+export { verifiedQgisPick } from './viewer-channel.ts'
+
 declare module '@deepseek-ai/dsh-client-ui-slots' {
   interface LocaleNamespaceMap {
     /** GIS workbench preview copy. */
@@ -43,6 +46,10 @@ export async function apply(ctx: Context): Promise<void> {
       return !cancelled() && reply.ok && reply.value.ok
         && conversation.attachSelection(sessionId, label, reply.value.nonce)
     }
+    const qgis = async (...args: Parameters<typeof ctx.remote.gisDataPreview.qgisFrame>) => {
+      const reply = await ctx.remote.gisDataPreview.qgisFrame(...args)
+      return reply.ok ? reply.value : { ok: false as const }
+    }
     const viewer3d = async (...args: Parameters<typeof ctx.remote.gisDataPreview.viewer3d>) => {
       const reply = await ctx.remote.gisDataPreview.viewer3d(...args)
       return reply.ok ? reply.value : { ok: false as const, code: 'INPUT_CHANGED' as const }
@@ -51,7 +58,7 @@ export async function apply(ctx: Context): Promise<void> {
     ctx.effect(() => ctx.locale.register('gisPreview', { zh, en }))
     ctx.effect(() => ctx.slots.inject('sidebar.right.pane.tab', () => ctx.slots.register(
       { name: 'sidebar.right.pane.tab', key: GIS_ID, locale: 'gisPreview' },
-      props => createElement(Pane, { ...props, read, inspect, viewer3d, attach }),
+      props => createElement(Pane, { ...props, read, inspect, viewer3d, qgis, attach }),
     )))
   })
 }

@@ -3,23 +3,26 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/gis/ext-opendronemap/README.md
 /:
-  en: 01c101396cbc8f32
-  zh: 5c9729098fd2d448
+  en: e7e1de8b872eacf7
+  zh: a2af2075425d5f6c
 /deepseek-ai-dsh-gis-ext-opendronemap:
   en: 0fb99ce2bd868180
   zh: 52d9c478b2add38c
 /deepseek-ai-dsh-gis-ext-opendronemap/summary:
-  en: 1e06878b39cf46e1
-  zh: 58b472fedae97914
+  en: 223013dc9e42d462
+  zh: 7c158fe644a2a19a
 /deepseek-ai-dsh-gis-ext-opendronemap/table-of-contents:
-  en: 9a05f7d386de118f
-  zh: e7ef0bc28997cd62
+  en: 488e469628877859
+  zh: 1080115d1b8abcee
 /deepseek-ai-dsh-gis-ext-opendronemap/usage:
   en: bbfadb2be0d3214e
   zh: a85d9edebf158c6e
 /deepseek-ai-dsh-gis-ext-opendronemap/deployment-and-contract:
-  en: cef066accb7dbba3
-  zh: a34a9c8ae3ef49cb
+  en: 18ecd6e8e916b86b
+  zh: 194797faa20c4289
+/deepseek-ai-dsh-gis-ext-opendronemap/recipe-selection:
+  en: 5188076621832143
+  zh: 2b459a4b5809a919
 /deepseek-ai-dsh-gis-ext-opendronemap/dev-note:
   en: b75c8458928b72b9
   zh: eaac63c14c20b932
@@ -39,5 +42,5 @@
   en: e54495891e633022
   zh: be3db6d7073580ef
 /deepseek-ai-dsh-gis-ext-opendronemap/known-limitations-and-deferred-work:
-  en: e07c2eadcb7f85c9
-  zh: 0dcf4fe9a3087dfc
+  en: be0734e383d5285f
+  zh: 47ab43fa6afee3e7

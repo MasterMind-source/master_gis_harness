@@ -26,9 +26,15 @@
     "maxInputBytes": 1000000,
     "maxReplyBytes": 65536,
     "maxResultBytes": 32768,
+    "maxSymbolResultBytes": 262144,
     "maxArchiveMembers": 300,
     "maxExpandedBytes": 5200000,
     "maxSvgBytes": 12000,
     "maxLicenseBytes": 16384
+  },
+  "builtinSymbols": {
+    "point": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 16 16\"><circle cx=\"8\" cy=\"8\" r=\"4\"/></svg>",
+    "line": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 16 16\"><path d=\"M2 13L14 3\" stroke=\"black\" fill=\"none\"/></svg>",
+    "polygon": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 16 16\"><rect x=\"3\" y=\"3\" width=\"10\" height=\"10\"/></svg>"
   }
 }

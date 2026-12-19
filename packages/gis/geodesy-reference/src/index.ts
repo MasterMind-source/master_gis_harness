@@ -13,6 +13,7 @@ import { tmpdir } from 'node:os'
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { z } from 'zod'
+import { canonicalRegistry, ProfileError, profileFields, profileSelection, selectProfile } from './profiles.ts'
 import profile from './backend-profile.json' with { type: 'json' }
 
 export const name = 'gis-geodesy-reference'
@@ -20,7 +21,7 @@ export const inject = ['tools', 'sessions', 'sandboxPolicy']
 const tool = 'geodesy.reference.geoid18_height'
 const app = dirname(fileURLToPath(import.meta.url))
 const { limits, source } = profile
-const sourcePattern = /^assets\/(?:[A-Za-z0-9][A-Za-z0-9_.-]{0,79}\/){0,5}g2018u4\.bin$/u
+const sourcePattern = /^assets\/(?:[A-Za-z0-9][A-Za-z0-9_.-]{0,79}\/){0,5}[A-Za-z0-9][A-Za-z0-9_-]{0,79}\.bin$/u
 const runPattern = /^runs\/[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/u
 const sha = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex')
 const jsonBytes = (value: object) => Buffer.from(JSON.stringify(value) + '\n')
@@ -30,11 +31,13 @@ const sameFile = (a: BigIntStats, b: BigIntStats) => sameInode(a, b)
   && a.nlink === b.nlink && a.size === b.size && a.mtimeNs === b.mtimeNs && a.ctimeNs === b.ctimeNs
 
 const messages = {
+  INVALID_PROFILE: 'Select a dataset profile with valid adapter fields.',
+  ASSET_SNAPSHOT_DRIFT: 'Use a verified dataset profile and its exact digest.',
   BACKEND_UNAVAILABLE: 'Provide the pinned local CPython and Bubblewrap runtime.',
   BACKEND_FAILED: 'The isolated GEOID18 evaluator failed.',
   PATH_DENIED: 'Use an authorized GEOID18 grid and a writable Session runs directory.',
   INVALID_REQUEST: 'Supply the approved grid, signed degree coordinates, metre height and a new runs directory.',
-  FRAME_MISMATCH: 'Declare NAD83(2011) at coordinate epoch 2010.0 and NAVD88.',
+  FRAME_MISMATCH: 'Use the frame, epoch and vertical datum declared by the selected profile.',
   INPUT_CHANGED: 'Restore the corrected NOAA grid with its approved SHA-256.',
   GRID_FORMAT: 'Use the corrected native little-endian NOAA GEOID18 CONUS grid 4.',
   GRID_COVERAGE: 'The point must be within the supported interior spline window of the authorized grid.',
@@ -56,19 +59,24 @@ class GeodesyReferenceError extends Error {
 }
 function fail(code: ErrorCode): never { throw new GeodesyReferenceError(code) }
 
-const approval = z.strictObject({ path: z.string().regex(sourcePattern), sha256: z.literal(source.sha256) })
+const approval = z.strictObject({ path: z.string().regex(sourcePattern), sha256: z.string().regex(/^[a-f0-9]{64}$/u) })
 const configSpec = z.strictObject({
+  assetRegistryRoot: z.string().refine(canonicalRegistry).optional(),
   workspaceRoot: z.string().refine(path => isAbsolute(path) && path === resolve(path) && path !== '/'),
   inputs: z.array(approval).min(1).max(32),
-}).refine(config => new Set(config.inputs.map(value => value.path)).size === config.inputs.length)
+}).refine(config => new Set(config.inputs.map(value => value.path)).size === config.inputs.length
+  && (config.assetRegistryRoot !== undefined || config.inputs.every(value => value.sha256 === source.sha256
+    && basename(value.path) === 'g2018u4.bin')))
 
 /** Approves read-only references to the corrected NOAA GEOID18 CONUS grid 4. */
 export type Config = z.infer<typeof configSpec>
-export const Config: schema<Config> = schema.object({
+export const Config = schema.object({
+  assetRegistryRoot: schema.string(),
   workspaceRoot: schema.string().required(),
   inputs: schema.array(schema.object({ path: schema.string().required(), sha256: schema.string().required() })).required(),
 })
 const requestSpec = z.strictObject({
+  ...profileSelection,
   input: z.string().regex(sourcePattern), output: z.string().regex(runPattern),
   latitude: z.number().min(-90).max(90), longitude: z.number().min(-180).max(180),
   ellipsoidHeightM: z.number().min(-12000).max(100000),
@@ -78,7 +86,7 @@ type Request = z.infer<typeof requestSpec>
 const workerReply = z.discriminatedUnion('status', [
   z.strictObject({ status: z.literal('ready'), python: z.literal(profile.python) }),
   z.strictObject({ status: z.literal('error'), code: z.enum([
-    'BACKEND_UNAVAILABLE', 'BACKEND_FAILED', 'GRID_FORMAT', 'GRID_COVERAGE', 'GRID_NODATA',
+    'INVALID_PROFILE', 'ASSET_SNAPSHOT_DRIFT', 'BACKEND_UNAVAILABLE', 'BACKEND_FAILED', 'GRID_FORMAT', 'GRID_COVERAGE', 'GRID_NODATA', 'FRAME_MISMATCH',
   ]) }),
   z.strictObject({ status: z.literal('ok'), matched: z.literal(1) }),
 ])
@@ -202,9 +210,6 @@ class Runner {
     const approved = this.config.inputs.find(entry => entry.path === request.input)
     if (!approved) return fail('PATH_DENIED')
     const { frame, coordinateEpoch, verticalDatum, latitude, longitude, ellipsoidHeightM } = request
-    if (frame !== source.frame || coordinateEpoch !== source.coordinateEpoch || verticalDatum !== source.verticalDatum) {
-      return fail('FRAME_MISMATCH')
-    }
     const parent = join(root, 'runs')
     const target = basename(request.output)
     const parentIdentity = await stat(parent)
@@ -214,19 +219,31 @@ class Runner {
     const signal = AbortSignal.any([timeout, exec.signal, this.lifetime.signal])
     const stage = await this.stage()
     try {
+      const selection = await selectProfile(request, this.config.assetRegistryRoot, signal)
+      await selection.stage(join(stage, 'input'))
+      const reference = selection.settings
+      if (frame !== reference.frame || coordinateEpoch !== reference.coordinateEpoch || verticalDatum !== reference.verticalDatum) {
+        return fail('FRAME_MISMATCH')
+      }
+      if (approved.sha256 !== reference.gridSha256
+        || (!selection.evidence?.profilePack && basename(approved.path) !== 'g2018u4.bin')) return fail('INPUT_CHANGED')
+      const expectedSize = 44 + 4 * reference.rows * reference.columns
+      if (expectedSize > limits.maxInputBytes || reference.geoidScale === 0
+        || reference.south + (reference.rows - 1) * reference.stepLat > 90
+        || (reference.columns - 1) * reference.stepLon > 360) return fail('INVALID_PROFILE')
       const startedAt = new Date().toISOString()
       const sourcePath = join(root, approved.path)
       const entry = await snapshot(sourcePath, approved.sha256, join(stage, 'input', 'g2018u4.bin'), signal)
-      if (Number(entry.size) !== source.bytes) return fail('INPUT_CHANGED')
-      await writeFile(join(stage, 'input', 'request.json'), jsonBytes({ latitude, longitude }), { flag: 'wx', mode: 0o400, signal })
+      if (Number(entry.size) !== expectedSize) return fail('INPUT_CHANGED')
+      await writeFile(join(stage, 'input', 'request.json'), jsonBytes({ latitude, longitude, frame, coordinateEpoch, verticalDatum }), { flag: 'wx', mode: 0o400, signal })
       const reply = await this.worker(stage, signal)
       if (reply.status !== 'ok') return fail('OUTPUT_QC_FAILED')
       const [{ geoidHeightM }] = reply.rows
       const orthometricHeightM = ellipsoidHeightM - geoidHeightM
       const output = request.output
       const summary = {
-        schema_id: 'gis-harness/geoid18-height@1.0', model: source.model, grid: source.grid,
-        revision: source.revision, frame, coordinateEpoch, verticalDatum, latitude, longitude, unit: source.unit,
+        schema_id: 'gis-harness/geoid18-height@1.0', model: reference.model, grid: reference.grid,
+        revision: reference.revision, frame, coordinateEpoch, verticalDatum, latitude, longitude, unit: source.unit,
         ellipsoidHeightM, geoidHeightM, orthometricHeightM, interpolation: 'NATURAL_SPLINE_6X6',
         datumApplicability: 'CALLER_DECLARED', uncertainty: 'NOT_EVALUATED',
         summaryRef: output + '/summary.json', receiptRef: output + '/receipt.json',
@@ -235,9 +252,14 @@ class Runner {
       const receipt = jsonBytes({
         schema_id: 'gis-harness/geoid18-height-receipt@1.0', plugin: name, pluginVersion: '0.1.0', tool,
         callId: String(exec.callId), sessionId: String(session.id), parameters: request,
-        input: { ...source, ref: approved.path },
-        method: { id: 'geoid18-conus4-interior-spline@1.0', sign: 'H = h - N',
-          horizontal: 'Signed decimal degrees in NAD83(2011), east-positive longitude',
+        ...selection.evidence,
+        input: selection.evidence?.profilePack
+          ? { ref: approved.path, bytes: expectedSize, sha256: reference.gridSha256 }
+          : { ...source, ref: approved.path },
+        ...(selection.evidence?.profilePack && { referenceSpec: reference }),
+        method: { id: selection.evidence?.profilePack ? 'declared-grid-interior-spline@1.0' : 'geoid18-conus4-interior-spline@1.0',
+          sign: 'H = h - N',
+          horizontal: 'Signed decimal degrees in ' + reference.frame + ', east-positive longitude',
           interpolation: 'Separable natural cubic spline on a complete interior 6 by 6 stencil',
           edge: 'No fallback, extrapolation or datum area certification' },
         backend: { ...backend, variant: profile.variant, decoder: 'CPython struct and local splines' },
@@ -261,7 +283,7 @@ class Runner {
         this.uncertain = true
         throw error
       }
-      if (error instanceof GeodesyReferenceError) throw error
+      if (error instanceof GeodesyReferenceError || error instanceof ProfileError) throw error
       if (signal.aborted) return fail(timeout.aborted && !exec.signal.aborted && !this.lifetime.signal.aborted ? 'TIMEOUT' : 'CANCELLED')
       return fail('OUTPUT_QC_FAILED')
     } finally {
@@ -291,6 +313,7 @@ export async function apply(ctx: Context, config: Config) {
     name: tool,
     description: 'Evaluate NOAA GEOID18 CONUS grid 4 and derive model NAVD88 height from NAD83(2011) ellipsoid height at epoch 2010.0.',
     parameters: {
+      ...profileFields,
       input: { type: 'string', required: true, description: 'Approved corrected NOAA GEOID18 CONUS grid 4 binary under assets' },
       latitude: { type: 'number', required: true, description: 'North-positive latitude in decimal degrees' },
       longitude: { type: 'number', required: true, description: 'East-positive signed longitude in decimal degrees' },

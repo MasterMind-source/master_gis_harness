@@ -28,6 +28,10 @@ The recipe supports Landsat 8 OLI/TIRS Collection 2 L2SP and L2SR with a 30 metr
 
 The Host publishes `reflectance.tif`, `summary.json` and `receipt.json` together after readback and source revalidation. The GeoTIFF stores physical Float32 values with unit `1`. The receipt includes the two approved inputs, source and output grids, fill and range counts, backend build, validation status and output SHA-256 digests. Install the pinned system backend in the Fedora 43 Linux profile. The worker uses an isolated namespace and local files.
 
+Set `assetRegistryRoot` to the asset registry directory to enable installed profiles. Use the [bundled profile](src/dataset-profile.json) as the JSON template for a `dataset-profile` pack. Select an installed profile with `profileId` (the root JSON filename without its extension), `profilePack` and the full `assetSnapshotDigest`. Omit these fields to use the digest-pinned defaults. An explicit selection records the snapshot digest and the profile file SHA-256 in the receipt.
+
+The profile declares eligible bands and MTL gain and offset. Reflectance mode decodes Level-2 surface reflectance. Radiance mode requires Level-1 MTL radiance coefficients and solar elevation, uses the profile irradiance and Earth–Sun distance, and reports top-of-atmosphere reflectance.
+
 ## Dev Note
 
 None.

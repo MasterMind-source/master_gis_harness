@@ -1,0 +1,21 @@
+{
+  "gps_single": {},
+  "static": {
+    "elevation_deg": {
+      "type": "integer",
+      "min": 10,
+      "max": 35,
+      "default": 15
+    }
+  },
+  "kinematic": {
+    "elevation_deg": {
+      "type": "integer",
+      "min": 10,
+      "max": 35,
+      "default": 15
+    }
+  },
+  "quality_summary": {},
+  "kml_export": {}
+}

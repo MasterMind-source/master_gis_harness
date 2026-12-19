@@ -1,13 +1,14 @@
 /** Closed provider request and receipt schemas. @module */
 import { validateJsonSchemaValue, valueSchemaSpecToJsonSchema } from '@deepseek-ai/dsh-tools'
 import type { InferArgs, InferValue } from '@deepseek-ai/dsh-tools'
+import { recipeAlgorithms, recipeFields, recipeReceiptFields } from './recipes.ts'
 import type { Config } from './index.ts'
 
 const text = { type: 'string', required: true } as const
 const integer = { type: 'integer', required: true } as const
 const yes = { type: 'boolean', const: true, required: true } as const
 const item = { type: 'object', additionalProperties: false, required: true } as const
-const algorithm = { ...text, enum: ['gdal.info.raster', 'gdal.translate.raster', 'gdal.warp.raster', 'ogr.translate.vector'] } as const
+const algorithm = { ...text, enum: recipeAlgorithms } as const
 export const providerTool = 'gis_ext_gdal_ogr.run'
 export const parameters = {
   algorithm_id: { ...algorithm, description: 'One fixed provider algorithm.' },
@@ -17,6 +18,9 @@ export const parameters = {
   target_crs: { type: 'string', description: 'Explicit EPSG target for gdal.warp.raster.' },
   resampling: { type: 'string', enum: ['near', 'bilinear', 'cubic'], description: 'Warp resampling method.' },
   format: { type: 'string', enum: ['GTiff', 'GPKG'], description: 'Fixed output format for the selected algorithm.' },
+  ...recipeFields,
+  cutline: { type: 'string', description: 'Local GeoPackage mask for gdal.cutline.raster.' },
+  cutlineLayer: { type: 'string', description: 'Exact polygon layer in the cutline GeoPackage.' },
   bands: { type: 'array', items: { type: 'integer' }, description: 'Optional 1-based raster band list.' },
 } as const
 const file = { path: text, sha256: text, sizeBytes: integer, detectedFormat: text } as const
@@ -24,6 +28,7 @@ const outputFile = { path: text, sha256: text, sizeBytes: integer, detectedForma
 export const outputSpec = { type: 'object', additionalProperties: false, properties: {
   success: yes, tool: { ...text, const: providerTool }, algorithm_id: algorithm,
   provider: { ...item, properties: { name: text, version: text, mode: { ...text, const: 'python-bindings' } } },
+  ...recipeReceiptFields, recipeSha256: { type: 'string' },
   parametersHash: text, input: { ...item, properties: file }, outputs: { type: 'array', items: { type: 'object', additionalProperties: false, properties: outputFile }, required: true },
   info: { ...item, properties: {
     width: { type: 'integer' }, height: { type: 'integer' }, bandCount: { type: 'integer' }, driver: { type: 'string' }, crs: { type: 'string' }, outputCrs: { type: 'string' },

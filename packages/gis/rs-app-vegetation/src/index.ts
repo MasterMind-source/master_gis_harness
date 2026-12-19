@@ -13,14 +13,13 @@ import { tmpdir } from 'node:os'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { z } from 'zod'
-import profile from './backend-profile.json' with { type: 'json' }
+import { canonicalRegistry, checkProfileReply, ProfileError, profileFields, selectProfile, type SelectedProfile } from './profiles.ts'
 
 export const name = 'gis-rs-app-vegetation'
 export const inject = ['tools', 'sessions', 'sandboxPolicy']
 const tool = 'raster.forest_mask'
 const recipe = 'gdal_ndvi_vegetation_proxy_v1'
 const app = dirname(fileURLToPath(import.meta.url))
-const limits = profile.limits
 const digest = /^[a-f0-9]{64}$/u
 const sha = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex')
 const jsonBytes = (value: object) => Buffer.from(JSON.stringify(value, null, 2) + '\n')
@@ -65,24 +64,24 @@ const safeRaster = /^assets\/(?:[a-zA-Z0-9][a-zA-Z0-9_.-]{0,79}\/){0,5}[a-zA-Z0-
 const safeDeclaration = /^assets\/(?:[a-zA-Z0-9][a-zA-Z0-9_.-]{0,79}\/){0,5}[a-zA-Z0-9][a-zA-Z0-9_.-]{0,96}\.json$/u
 const safeRun = /^runs\/[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/u
 const label = z.string().min(1).max(400).refine(value => value === value.trim() && !/\p{Cc}/u.test(value))
-const threshold = z.number().min(-1).max(1)
-const requestSpec = z.strictObject({
-  input: z.string().regex(safeDeclaration), threshold, threshold_basis: label, output: z.string().regex(safeRun),
-})
-type Request = z.infer<typeof requestSpec>
 const raster = z.strictObject({ path: z.string().regex(safeRaster), sha256: z.string().regex(digest) })
 const approvedSpec = z.strictObject({
   declaration: z.strictObject({ path: z.string().regex(safeDeclaration), sha256: z.string().regex(digest) }),
   ndvi: raster, quality: raster,
 }).refine(value => value.ndvi.path !== value.quality.path)
 const configSpec = z.strictObject({
+  assetRegistryRoot: z.string().refine(canonicalRegistry).optional(),
   workspaceRoot: z.string().refine(canonical), inputs: z.array(approvedSpec).min(1).max(32),
 }).refine(config => new Set(config.inputs.map(entry => entry.declaration.path)).size === config.inputs.length)
 
 /** Each approval binds the source declaration, NDVI and QA to exact hashes in one Session workspace. */
-export type Config = z.infer<typeof configSpec>
+export type Config = Omit<z.infer<typeof configSpec>, 'assetRegistryRoot'> & {
+  /** Registry directory for installed dataset profiles. Omit for the builtin profile. */
+  assetRegistryRoot?: string
+}
 const fileConfig = schema.object({ path: schema.string().required(), sha256: schema.string().required() }).required()
 export const Config: schema<Config> = schema.object({
+  assetRegistryRoot: schema.string(),
   workspaceRoot: schema.string().required(),
   inputs: schema.array(schema.object({ declaration: fileConfig, ndvi: fileConfig, quality: fileConfig })).required(),
 })
@@ -100,20 +99,8 @@ const declarationSpec = z.strictObject({
 const workerErrors = ['BACKEND_UNAVAILABLE', 'BACKEND_FAILED', 'INVALID_RASTER', 'UNSUPPORTED_GRID',
   'GRID_MISMATCH', 'BAND_INVALID', 'MASK_SCHEMA_INVALID', 'MASK_VALUE_INVALID', 'NDVI_VALUE_INVALID',
   'NO_VALID_PIXELS', 'BUDGET_EXCEEDED', 'OUTPUT_QC_FAILED'] as const
-const count = z.number().int().min(0).max(limits.maxPixels)
-const dimension = z.number().int().min(1).max(limits.maxDimension)
 const finite = z.number()
-const workerReply = z.discriminatedUnion('status', [
-  z.strictObject({ status: z.literal('ready'), build: z.literal('GDAL 3.11.5 / PROJ 9.6.2 / NumPy 2.3.5') }),
-  z.strictObject({ status: z.literal('error'), code: z.enum(workerErrors) }),
-  z.strictObject({ status: z.literal('ok'),
-    dimensions: z.tuple([dimension, dimension]), pixelCount: count,
-    geotransform: z.tuple([finite, finite.positive(), z.literal(0), finite, z.literal(0), finite.negative()]),
-    crsWkt: z.string().min(1).max(2048), pixelRegistration: z.enum(['Area', 'Point']),
-    counts: z.strictObject({ matched: count, belowThreshold: count, qualityExcluded: count, qualityUnknown: count, invalidNDVI: count }),
-    ndviRange: z.tuple([threshold, threshold]),
-  }),
-])
+const ndvi = z.number().min(-1).max(1)
 
 async function stat(path: string) {
   try { return await lstat(path, { bigint: true }) }
@@ -163,189 +150,220 @@ async function snapshot(root: string, approved: { path: string; sha256: string }
   } finally { await file.close() }
 }
 
-class Runner {
-  private readonly lifetime = new AbortController()
-  private pending?: Promise<unknown>
-  private uncertain = false
+interface OperationState {
+  lifetime: AbortController
+  pending?: Promise<unknown>
+  uncertain: boolean
+}
 
-  constructor(private readonly ctx: Context, private readonly config: Config) {}
+function createAdapter(profile: SelectedProfile['profile']) {
+  const limits = profile.limits
 
-  private async worker(stage: string, signal: AbortSignal, probe = false) {
-    const stdout = await runStaged({ worker: join(app, 'backend.py'), root: join(stage, 'input'),
-      output: join(stage, 'output'), probe, stdoutBytes: 8192 }, signal)
-    const value: unknown = JSON.parse(stdout)
-    const validated = workerReply.safeParse(value)
-    if (!validated.success) return fail('OUTPUT_QC_FAILED')
-    if (validated.data.status === 'error') return fail(validated.data.code)
-    return validated.data
-  }
+  const threshold = z.number().min(profile.minThreshold ?? -1).max(profile.maxThreshold ?? 1)
+  const requestSpec = z.strictObject({
+    input: z.string().regex(safeDeclaration), threshold, threshold_basis: label, output: z.string().regex(safeRun),
+  })
+  type Request = z.infer<typeof requestSpec>
 
-  private async stage() {
-    const stage = await mkdtemp(join(tmpdir(), 'gis-rs-app-vegetation-'))
-    try {
-      await mkdir(join(stage, 'input'), { mode: 0o700 })
-      await mkdir(join(stage, 'output'), { mode: 0o700 })
-      return stage
-    } catch (error) {
-      await this.remove(stage)
-      throw error
+  const count = z.number().int().min(0).max(limits.maxPixels)
+
+  const dimension = z.number().int().min(1).max(limits.maxDimension)
+
+  const workerReply = z.discriminatedUnion('status', [
+    z.strictObject({ status: z.literal('ready'), build: z.literal('GDAL 3.11.5 / PROJ 9.6.2 / NumPy 2.3.5') }),
+    z.strictObject({ status: z.literal('error'), code: z.enum(workerErrors) }),
+    z.strictObject({ status: z.literal('ok'),
+      dimensions: z.tuple([dimension, dimension]), pixelCount: count,
+      geotransform: z.tuple([finite, finite.positive(), z.literal(0), finite, z.literal(0), finite.negative()]),
+      crsWkt: z.string().min(1).max(2048), pixelRegistration: z.enum(['Area', 'Point']),
+      counts: z.strictObject({ matched: count, belowThreshold: count, qualityExcluded: count, qualityUnknown: count, invalidNDVI: count }),
+      ndviRange: z.tuple([ndvi, ndvi]),
+    }),
+  ])
+
+  class Runner {
+    constructor(private readonly ctx: Context, private readonly config: Omit<Config, 'assetRegistryRoot'>,
+      private readonly selection: SelectedProfile, private readonly state: OperationState) {}
+
+    private async worker(stage: string, signal: AbortSignal, probe = false) {
+      await this.selection.stage(join(stage, 'input'), signal)
+      const stdout = await runStaged({ worker: join(app, 'backend.py'), root: join(stage, 'input'),
+        output: join(stage, 'output'), args: probe ? ['--probe'] : [], request: this.selection.ticket,
+        stdoutBytes: 8192 }, signal)
+      const value: unknown = JSON.parse(stdout)
+      checkProfileReply(value)
+      const validated = workerReply.safeParse(value)
+      if (!validated.success) return fail('OUTPUT_QC_FAILED')
+      if (validated.data.status === 'error') return fail(validated.data.code)
+      return validated.data
     }
-  }
 
-  private async remove(path: string) {
-    await rm(path, { recursive: true, force: true }).catch(() => { this.ctx.logger.warn('Could not clear private vegetation proxy staging') })
-  }
-
-  async preflight() {
-    if (await real(this.config.workspaceRoot) !== this.config.workspaceRoot
-      || !(await stat(this.config.workspaceRoot))?.isDirectory()) return fail('PATH_DENIED')
-
-    const stage = await this.stage()
-    try {
-      const reply = await this.worker(stage, AbortSignal.timeout(limits.timeoutMs), true)
-      if (reply.status !== 'ready') return fail('BACKEND_UNAVAILABLE')
-      return reply
-    } finally {
-      if (!this.uncertain) await this.remove(stage)
-    }
-  }
-
-  async dispose() {
-    this.lifetime.abort()
-    await this.pending?.catch(() => undefined)
-  }
-
-  async execute(request: Request, exec: ToolRunContext, backend: { build: string }) {
-    if (this.uncertain) return fail('OUTCOME_UNKNOWN')
-    if (this.pending) return fail('BUSY')
-    const call = this.threshold(request, exec, backend)
-    this.pending = call
-    try { return await call } finally { delete this.pending }
-  }
-
-  private async threshold(request: Request, exec: ToolRunContext, backend: { build: string }) {
-    const root = this.config.workspaceRoot
-    const session = exec.agent?.session
-    if (!session || exec.agent.id !== session.id || session.header.cwd !== root) return fail('PATH_DENIED')
-    const authorize = () => {
-      const policy = this.ctx.sandboxPolicy.resolve({ session })
-      if (this.ctx.sessions.get(session.id) !== session || policy.workspaceRoot !== root || policy.mode === 'read-only') fail('PATH_DENIED')
-    }
-    authorize()
-    const approvedInput = this.config.inputs.find(entry => entry.declaration.path === request.input)
-    if (!approvedInput) return fail('PATH_DENIED')
-    const output = request.output.slice('runs/'.length)
-    const parent = join(root, 'runs')
-    const approvedOutput = await stat(parent)
-    if (!approvedOutput?.isDirectory() || await real(parent) !== parent) return fail('PATH_DENIED')
-    if (await stat(join(parent, output))) return fail('OUTPUT_CONFLICT')
-    const timeout = AbortSignal.timeout(limits.timeoutMs)
-    const signal = AbortSignal.any([exec.signal, this.lifetime.signal, timeout])
-    const stage = await this.stage()
-    try {
-      const started = new Date().toISOString()
-      const inputDir = join(stage, 'input')
-      const declarationPath = join(inputDir, 'source.json')
-      const declarationInput = await snapshot(root, approvedInput.declaration, limits.maxDeclarationBytes, declarationPath, signal)
-      const declaration = await this.declaration(declarationPath, signal)
-      const references = { ndvi: declaration.ndvi, quality: declaration.quality.raster }
-      const roles = ['ndvi', 'quality'] as const
-      for (const role of roles) {
-        if (references[role].path !== approvedInput[role].path || references[role].sha256 !== approvedInput[role].sha256) {
-          return fail('DECLARATION_INVALID')
-        }
-      }
-      const sources = [{ ...declarationInput, role: 'declaration' }]
-      for (const role of roles) {
-        const input = await snapshot(root, approvedInput[role], limits.maxRasterBytes, join(inputDir, role + '.tif'), signal)
-        sources.push({ ...input, role })
-      }
-      await writeFile(join(inputDir, 'request.json'), jsonBytes({ threshold: request.threshold }),
-        { flag: 'wx', mode: 0o400, signal })
-      const result = await this.worker(stage, signal)
-      if (result.status !== 'ok') return fail('OUTPUT_QC_FAILED')
-      const { counts, ndviRange } = result
-      const evaluatedPixels = counts.matched + counts.belowThreshold
-      const unassessedPixels = counts.qualityExcluded + counts.qualityUnknown + counts.invalidNDVI
-      if (!evaluatedPixels || evaluatedPixels + unassessedPixels !== result.pixelCount
-        || result.dimensions[0] * result.dimensions[1] !== result.pixelCount
-        || ndviRange[0] > ndviRange[1] || (counts.matched > 0) !== (ndviRange[1] >= request.threshold)
-        || (counts.belowThreshold > 0) !== (ndviRange[0] < request.threshold)) return fail('OUTPUT_QC_FAILED')
-      const directory = join(stage, 'output')
-      const mask = 'forest-mask.tif'
-      const actual = await readdir(directory)
-      if (actual.length !== 1 || actual[0] !== mask) return fail('OUTPUT_QC_FAILED')
-      const rasterBytes = await this.tiffBytes(directory, mask, signal)
-      const { status: _status, ...gridAndCounts } = result
-      const summary = {
-        schema_id: 'gis-harness/vegetation-proxy-result@1.0', status: 'SUCCEEDED', recipe_id: recipe,
-        call_id: String(exec.callId), session_id: String(session.id),
-        acquired: declaration.acquired, sensor: declaration.sensor, product: declaration.product,
-        semantic: 'VEGETATION_PROXY', quantity: 'NDVI', unit: '1',
-        threshold: request.threshold, thresholdBasis: request.threshold_basis, comparison: 'NDVI >= threshold',
-        evaluatedPixels, unassessedPixels, fractionOfEvaluated: counts.matched / evaluatedPixels,
-        codes: { belowThreshold: 0, matched: 1, unassessed: 255 }, noData: 255,
-        axisOrder: 'easting,northing', coordinateUnit: 'metre', ...gridAndCounts,
-        maskRaster: request.output + '/' + mask, receiptRef: request.output + '/receipt.json',
-        alignmentStatus: declaration.alignmentStatus, pixelQualityEvidence: 'DECLARED_ONLY',
-        scienceStatus: 'EXPLORATORY_ONLY', forestGroundTruth: 'UNVERIFIED',
-      } as const
-      const report = jsonBytes(summary)
-      const products = { [mask]: rasterBytes, 'summary.json': report }
-      const receipt = jsonBytes({
-        ...summary, schema_id: 'gis-harness/vegetation-proxy-receipt@1.0', plugin: name, plugin_version: '0.1.0', tool,
-        parameters: request, declaration,
-        inputs: sources.map(({ ref, sha256, bytes, role }) => ({ ref, sha256, bytes, role })),
-        backend: { ...backend, variant: profile.variant, proj_database_sha256: profile.projDatabaseSha256 },
-        execution: { state: 'completed', exitCode: 0, started_at: started, verified_at: new Date().toISOString(), limits, threads: 1 },
-        qc: { structural: 'PASS', gdalReadback: 'PASS', counts: 'PASS', science: 'UNVERIFIED' },
-        outputs: Object.fromEntries(Object.entries(products).map(([file, bytes]) => [file, { sha256: sha(bytes), bytes: bytes.length }])),
-      })
-      await this.publish(parent, approvedOutput, output, { ...products, 'receipt.json': receipt }, signal, async () => {
-        authorize()
-        for (const source of sources) {
-          const current = await stat(source.path)
-          if (!current || !sameInput(current, source.entry) || await real(source.path) !== source.path) fail('INPUT_CHANGED')
-        }
-      })
-      if (signal.aborted) throw new VegetationError('OUTPUT_COMMITTED', summary.receiptRef)
-      return summary
-    } catch (error) {
-      if (SandboxError.requiresInspection(error)) {
-        this.uncertain = true
+    private async stage() {
+      const stage = await mkdtemp(join(tmpdir(), 'gis-rs-app-vegetation-'))
+      try {
+        await mkdir(join(stage, 'input'), { mode: 0o700 })
+        await mkdir(join(stage, 'output'), { mode: 0o700 })
+        return stage
+      } catch (error) {
+        await this.remove(stage)
         throw error
       }
-      if (error instanceof VegetationError) throw error
-      if (signal.aborted) return fail(timeout.aborted && !exec.signal.aborted && !this.lifetime.signal.aborted ? 'TIMEOUT' : 'CANCELLED')
-      return fail('OUTPUT_QC_FAILED')
-    } finally {
-      if (!this.uncertain) await this.remove(stage)
+    }
+
+    private async remove(path: string) {
+      await rm(path, { recursive: true, force: true }).catch(() => {
+        this.ctx.logger.warn('Could not clear private vegetation proxy staging')
+      })
+    }
+
+    async preflight() {
+      if (await real(this.config.workspaceRoot) !== this.config.workspaceRoot
+        || !(await stat(this.config.workspaceRoot))?.isDirectory()) return fail('PATH_DENIED')
+
+      const stage = await this.stage()
+      try {
+        const reply = await this.worker(stage, AbortSignal.timeout(limits.timeoutMs), true)
+        if (reply.status !== 'ready') return fail('BACKEND_UNAVAILABLE')
+        return reply
+      } finally {
+        if (!this.state.uncertain) await this.remove(stage)
+      }
+    }
+
+    async execute(request: Request, exec: ToolRunContext, backend: { build: string }) {
+      const root = this.config.workspaceRoot
+      const session = exec.agent?.session
+      if (!session || exec.agent.id !== session.id || session.header.cwd !== root) return fail('PATH_DENIED')
+      const authorize = () => {
+        const policy = this.ctx.sandboxPolicy.resolve({ session })
+        if (this.ctx.sessions.get(session.id) !== session || policy.workspaceRoot !== root || policy.mode === 'read-only') {
+          fail('PATH_DENIED')
+        }
+      }
+      authorize()
+      const approvedInput = this.config.inputs.find(entry => entry.declaration.path === request.input)
+      if (!approvedInput) return fail('PATH_DENIED')
+      const output = request.output.slice('runs/'.length)
+      const parent = join(root, 'runs')
+      const approvedOutput = await stat(parent)
+      if (!approvedOutput?.isDirectory() || await real(parent) !== parent) return fail('PATH_DENIED')
+      if (await stat(join(parent, output))) return fail('OUTPUT_CONFLICT')
+      const timeout = AbortSignal.timeout(limits.timeoutMs)
+      const signal = AbortSignal.any([exec.signal, this.state.lifetime.signal, timeout])
+      const stage = await this.stage()
+      try {
+        const started = new Date().toISOString()
+        const inputDir = join(stage, 'input')
+        const declarationPath = join(inputDir, 'source.json')
+        const declarationInput = await snapshot(root, approvedInput.declaration, limits.maxDeclarationBytes, declarationPath, signal)
+        const declaration = await this.declaration(declarationPath, signal)
+        const references = { ndvi: declaration.ndvi, quality: declaration.quality.raster }
+        const roles = ['ndvi', 'quality'] as const
+        for (const role of roles) {
+          if (references[role].path !== approvedInput[role].path || references[role].sha256 !== approvedInput[role].sha256) {
+            return fail('DECLARATION_INVALID')
+          }
+        }
+        const sources = [{ ...declarationInput, role: 'declaration' }]
+        for (const role of roles) {
+          const input = await snapshot(root, approvedInput[role], limits.maxRasterBytes, join(inputDir, role + '.tif'), signal)
+          sources.push({ ...input, role })
+        }
+        await writeFile(join(inputDir, 'request.json'), jsonBytes({ threshold: request.threshold }),
+          { flag: 'wx', mode: 0o400, signal })
+        const result = await this.worker(stage, signal)
+        if (result.status !== 'ok') return fail('OUTPUT_QC_FAILED')
+        const { counts, ndviRange } = result
+        const evaluatedPixels = counts.matched + counts.belowThreshold
+        const unassessedPixels = counts.qualityExcluded + counts.qualityUnknown + counts.invalidNDVI
+        if (!evaluatedPixels || evaluatedPixels + unassessedPixels !== result.pixelCount
+          || result.dimensions[0] * result.dimensions[1] !== result.pixelCount
+          || ndviRange[0] > ndviRange[1] || (counts.matched > 0) !== (ndviRange[1] >= request.threshold)
+          || (counts.belowThreshold > 0) !== (ndviRange[0] < request.threshold)) return fail('OUTPUT_QC_FAILED')
+        const directory = join(stage, 'output')
+        const mask = 'forest-mask.tif'
+        const actual = await readdir(directory)
+        if (actual.length !== 1 || actual[0] !== mask) return fail('OUTPUT_QC_FAILED')
+        const rasterBytes = await this.tiffBytes(directory, mask, signal)
+        const { status: _status, ...gridAndCounts } = result
+        const summary = {
+          schema_id: 'gis-harness/vegetation-proxy-result@1.0', status: 'SUCCEEDED', recipe_id: recipe,
+          call_id: String(exec.callId), session_id: String(session.id),
+          acquired: declaration.acquired, sensor: declaration.sensor, product: declaration.product,
+          semantic: 'VEGETATION_PROXY', quantity: 'NDVI', unit: '1',
+          threshold: request.threshold, thresholdBasis: request.threshold_basis, comparison: 'NDVI >= threshold',
+          evaluatedPixels, unassessedPixels, fractionOfEvaluated: counts.matched / evaluatedPixels,
+          codes: { belowThreshold: 0, matched: 1, unassessed: 255 }, noData: 255,
+          axisOrder: 'easting,northing', coordinateUnit: 'metre', ...gridAndCounts,
+          maskRaster: request.output + '/' + mask, receiptRef: request.output + '/receipt.json',
+          alignmentStatus: declaration.alignmentStatus, pixelQualityEvidence: 'DECLARED_ONLY',
+          scienceStatus: 'EXPLORATORY_ONLY', forestGroundTruth: 'UNVERIFIED',
+        } as const
+        const report = jsonBytes(summary)
+        const products = { [mask]: rasterBytes, 'summary.json': report }
+        const receipt = jsonBytes({
+          ...summary, schema_id: 'gis-harness/vegetation-proxy-receipt@1.0', plugin: name, plugin_version: '0.1.0', tool,
+          ...(this.selection.evidence && { datasetProfile: this.selection.evidence }),
+          parameters: request, declaration,
+          inputs: sources.map(({ ref, sha256, bytes, role }) => ({ ref, sha256, bytes, role })),
+          backend: { ...backend, variant: profile.variant, proj_database_sha256: profile.projDatabaseSha256 },
+          execution: { state: 'completed', exitCode: 0, started_at: started, verified_at: new Date().toISOString(), limits, threads: 1 },
+          qc: { structural: 'PASS', gdalReadback: 'PASS', counts: 'PASS', science: 'UNVERIFIED' },
+          outputs: Object.fromEntries(Object.entries(products).map(([file, bytes]) => [file, { sha256: sha(bytes), bytes: bytes.length }])),
+        })
+        await this.publish(parent, approvedOutput, output, { ...products, 'receipt.json': receipt }, signal, async () => {
+          authorize()
+          for (const source of sources) {
+            const current = await stat(source.path)
+            if (!current || !sameInput(current, source.entry) || await real(source.path) !== source.path) fail('INPUT_CHANGED')
+          }
+        })
+        if (signal.aborted) throw new VegetationError('OUTPUT_COMMITTED', summary.receiptRef)
+        return summary
+      } catch (error) {
+        if (SandboxError.requiresInspection(error)) {
+          this.state.uncertain = true
+          throw error
+        }
+        if (error instanceof VegetationError || error instanceof ProfileError) throw error
+        if (signal.aborted) {
+          const timedOut = timeout.aborted && !exec.signal.aborted && !this.state.lifetime.signal.aborted
+          return fail(timedOut ? 'TIMEOUT' : 'CANCELLED')
+        }
+        return fail('OUTPUT_QC_FAILED')
+      } finally {
+        if (!this.state.uncertain) await this.remove(stage)
+      }
+    }
+
+    private async tiffBytes(directory: string, name: string, signal: AbortSignal) {
+      const path = join(directory, name)
+      const entry = await stat(path)
+      if (!entry?.isFile() || entry.nlink !== 1n || entry.size < 4n || entry.size > limits.maxRasterOutputBytes) {
+        return fail('OUTPUT_QC_FAILED')
+      }
+      const bytes = await readFile(path, { signal })
+      const magic = bytes.subarray(0, 4).toString('hex')
+      if (bytes.length !== Number(entry.size) || (magic !== '49492a00' && magic !== '4d4d002a')) return fail('OUTPUT_QC_FAILED')
+      return bytes
+    }
+
+    private async declaration(path: string, signal: AbortSignal) {
+      const text = await readFile(path, { encoding: 'utf8', signal })
+      let value: unknown
+      try { value = JSON.parse(text) } catch { return fail('DECLARATION_INVALID') }
+      const parsed = declarationSpec.safeParse(value)
+      if (!parsed.success) return fail('DECLARATION_INVALID')
+      return parsed.data
+    }
+
+    private async publish(parent: string, approved: BigIntStats, output: string,
+      products: Record<string, Buffer>, signal: AbortSignal, verify: () => Promise<void>) {
+      await publishArtifacts(parent, output, products, signal, verify, approved)
     }
   }
 
-  private async tiffBytes(directory: string, name: string, signal: AbortSignal) {
-    const path = join(directory, name)
-    const entry = await stat(path)
-    if (!entry?.isFile() || entry.nlink !== 1n || entry.size < 4n || entry.size > limits.maxRasterOutputBytes) return fail('OUTPUT_QC_FAILED')
-    const bytes = await readFile(path, { signal })
-    const magic = bytes.subarray(0, 4).toString('hex')
-    if (bytes.length !== Number(entry.size) || (magic !== '49492a00' && magic !== '4d4d002a')) return fail('OUTPUT_QC_FAILED')
-    return bytes
-  }
-
-  private async declaration(path: string, signal: AbortSignal) {
-    const text = await readFile(path, { encoding: 'utf8', signal })
-    let value: unknown
-    try { value = JSON.parse(text) } catch { return fail('DECLARATION_INVALID') }
-    const parsed = declarationSpec.safeParse(value)
-    if (!parsed.success) return fail('DECLARATION_INVALID')
-    return parsed.data
-  }
-
-  private async publish(parent: string, approved: BigIntStats, output: string,
-    products: Record<string, Buffer>, signal: AbortSignal, verify: () => Promise<void>) {
-    await publishArtifacts(parent, output, products, signal, verify, approved)
-  }
+  return { requestSpec, Runner }
 }
 
 /**
@@ -355,15 +373,19 @@ class Runner {
  * @returns A promise that resolves after registration or rejects invalid configuration or backend readiness.
  */
 export async function apply(ctx: Context, config: Config) {
-
   const verified = configSpec.safeParse(config)
   if (!verified.success) return fail('INVALID_REQUEST')
-  const runner = new Runner(ctx, verified.data)
-  const backend = await runner.preflight()
+  const state: OperationState = { lifetime: new AbortController(), uncertain: false }
+  const { data: approvedConfig } = verified
+  const defaults = await selectProfile({}, undefined, state.lifetime.signal)
+  const baseline = createAdapter(defaults.profile)
+  const backend = await new baseline.Runner(ctx, approvedConfig, defaults, state).preflight()
   const registration = defineTool({
     name: tool,
-    description: 'Create an exploratory vegetation proxy from approved physical NDVI and quality rasters. Marks eligible pixels at or above the explicit threshold with 1 and uses 255 for unassessed pixels.',
+    description: 'Create an exploratory vegetation proxy from approved physical NDVI and quality rasters. ' +
+      'Marks eligible pixels at or above the explicit threshold with 1 and uses 255 for unassessed pixels.',
     parameters: {
+      ...profileFields,
       input: { type: 'string', required: true, description: 'Approved NDVI and quality declaration JSON under assets' },
       threshold: { type: 'number', required: true, description: 'Inclusive NDVI cutoff within [-1, 1]' },
       threshold_basis: { type: 'string', required: true, description: 'Reason for selecting the cutoff for this input' },
@@ -371,14 +393,29 @@ export async function apply(ctx: Context, config: Config) {
     },
     output: { schema: { type: 'object', additionalProperties: true },
       render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }] },
-    execute(args, exec) {
-      const request = requestSpec.safeParse(args)
-      if (!request.success) return fail('INVALID_REQUEST')
-      return runner.execute(request.data, exec, backend)
+    async execute(args, exec) {
+      if (state.uncertain) return fail('OUTCOME_UNKNOWN')
+      if (state.pending) return fail('BUSY')
+      const { profileId, profilePack, assetSnapshotDigest, ...parameters } = args
+      const run = async () => {
+        const signal = AbortSignal.any([exec.signal, state.lifetime.signal])
+        const selection = await selectProfile({ profileId, profilePack, assetSnapshotDigest }, approvedConfig.assetRegistryRoot, signal)
+        const adapter = createAdapter(selection.profile)
+        const request = adapter.requestSpec.safeParse(parameters)
+        if (!request.success) return fail('INVALID_REQUEST')
+        return new adapter.Runner(ctx, approvedConfig, selection, state).execute(request.data, exec, backend)
+      }
+      const pending = run()
+      state.pending = pending
+      try { return await pending } finally { delete state.pending }
     },
   })
   ctx.effect(() => {
     const unregister = ctx.tools.register(registration)
-    return async () => { unregister(); await runner.dispose() }
+    return async () => {
+      unregister()
+      state.lifetime.abort()
+      await state.pending?.catch(() => undefined)
+    }
   })
 }

@@ -26,7 +26,7 @@ const opts = { timeout: 30_000, windowsHide: true, stdio: 'pipe', encoding: 'utf
 /** Selectable pack metadata returned by the launcher list command. */
 export type PackOption = {
   id: string
-  kind: 'core' | 'extension' | 'flagship' | 'scenario'
+  kind: 'core' | 'extension' | 'flagship' | 'scenario' | 'alias'
   requiresSeparateAuthorization: boolean
 }
 
@@ -44,8 +44,11 @@ export function packOptions(checkout = fileURLToPath(new URL('../../../../', imp
     return value.map((item: unknown) => {
       const { id, kind, requiresSeparateAuthorization } = record(item)
       if (typeof id !== 'string' || !/^gis-pack-[a-z0-9-]{1,80}$/u.test(id) || seen.has(id)
-        || (kind !== 'core' && kind !== 'extension' && kind !== 'flagship' && kind !== 'scenario')
-        || typeof requiresSeparateAuthorization !== 'boolean') throw new Refusal('PACK_SET_INVALID')
+        || (kind !== 'core' && kind !== 'extension' && kind !== 'flagship' && kind !== 'scenario' && kind !== 'alias')
+        || typeof requiresSeparateAuthorization !== 'boolean'
+        || (kind === 'alias' && (id !== 'gis-pack-cartography' || requiresSeparateAuthorization))) {
+        throw new Refusal('PACK_SET_INVALID')
+      }
       seen.add(id)
       return { id, kind, requiresSeparateAuthorization }
     })

@@ -3,20 +3,23 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/gis/ext-grass-gis/README.md
 /:
-  en: a99e0d344079e39b
-  zh: b1d9e69c6721248f
+  en: 2334dd0729de6fcb
+  zh: e1c7b4ac6c457bcc
 /deepseek-ai-dsh-gis-ext-grass-gis:
   en: 95b80b8cc0b6b249
   zh: e41a924e87190ee3
 /deepseek-ai-dsh-gis-ext-grass-gis/summary:
-  en: 5d087f466fe23dca
-  zh: c864ce6ddca3c50e
+  en: 86f0c044497947df
+  zh: 1f1de94d417fd1f4
 /deepseek-ai-dsh-gis-ext-grass-gis/table-of-contents:
-  en: 872ffdc3a33eaee6
-  zh: 516b656be24e8d30
+  en: f5589ebfaba7546f
+  zh: 9c581b28dc5c27c2
 /deepseek-ai-dsh-gis-ext-grass-gis/usage:
-  en: 0c5302f81e9c86a5
-  zh: 996a758b349a14a4
+  en: 954be3863ad63351
+  zh: 9315515709c90515
+/deepseek-ai-dsh-gis-ext-grass-gis/choose-a-recipe:
+  en: e1a833c0cf209248
+  zh: 51e65cc582d81f87
 /deepseek-ai-dsh-gis-ext-grass-gis/set-up-a-deployment:
   en: 02fa87107a1c8f13
   zh: b09af9ae77ff0c03
@@ -42,5 +45,5 @@
   en: 456343f4389df2ff
   zh: b892667a34ea1d97
 /deepseek-ai-dsh-gis-ext-grass-gis/known-limitations-and-deferred-work:
-  en: 55e2c4b41d0662f8
-  zh: f935bdd1b64c86f0
+  en: 748cd3074e67b603
+  zh: bcce50bfcb302fa5

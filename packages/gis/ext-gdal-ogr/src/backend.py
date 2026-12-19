@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+from importlib.util import module_from_spec, spec_from_file_location
 import json
 import os
 from pathlib import Path
@@ -12,6 +13,10 @@ import tempfile
 import time
 
 from osgeo import gdal, ogr, osr
+
+_recipe_spec = spec_from_file_location('recipe_worker', Path(__file__).with_name('recipe_worker.py'))
+recipes = module_from_spec(_recipe_spec)
+_recipe_spec.loader.exec_module(recipes)
 
 gdal.UseExceptions()
 ogr.UseExceptions()
@@ -219,6 +224,178 @@ def run_request(job: dict) -> dict:
         shutil.rmtree(temp_root, ignore_errors=True)
 
 
+def recipe_path(value, suffix):
+    require(isinstance(value, str) and len(value) <= 512 and re.search(suffix, value, re.IGNORECASE)
+            and all(re.fullmatch(r'[A-Za-z0-9_][A-Za-z0-9_.-]{0,254}', part) and not part.endswith('.')
+                    and not re.match(r'(?:con|prn|aux|nul|com[0-9]|lpt[0-9])(?:\.|$)', part, re.IGNORECASE)
+                    for part in value.split('/')), 'PATH_DENIED', 'Use a portable local recipe path')
+    return value
+
+
+def open_vector(path, name, limits):
+    require(not any(Path(str(path) + suffix).exists() for suffix in ('-wal', '-shm')),
+            'PATH_DENIED', 'Close and checkpoint the GeoPackage before running this recipe')
+    require(isinstance(name, str) and NAME.fullmatch(name), 'LAYER_REQUIRED', 'Select a named GeoPackage layer')
+    ds = gdal.OpenEx(str(path), gdal.OF_VECTOR | gdal.OF_READONLY, allowed_drivers=['GPKG'], sibling_files=[])
+    require(ds is not None, 'FORMAT_UNSUPPORTED', 'Cannot open a single-file GeoPackage')
+    layer = ds.GetLayerByName(name)
+    require(layer is not None, 'LAYER_REQUIRED', 'Requested layer is missing')
+    count = layer.GetFeatureCount()
+    require(0 <= count <= limits['maxFeatures'], 'BUDGET_EXCEEDED', 'Vector feature budget exceeded')
+    return ds, layer, count
+
+
+def bounds(params):
+    west, south, east, north = (params[key] for key in ('west', 'south', 'east', 'north'))
+    require(west < east and south < north, 'INVALID_PARAMETERS', 'Use ordered clip bounds')
+    return west, south, east, north
+
+
+def contour(source, target, params):
+    with ogr.GetDriverByName('GPKG').CreateDataSource(str(target)) as result:
+        layer = result.CreateLayer('contours', source.GetSpatialRef(), ogr.wkbLineString)
+        layer.CreateField(ogr.FieldDefn('elevation', ogr.OFTReal))
+        band = source.GetRasterBand(1)
+        nodata = band.GetNoDataValue()
+        code = gdal.ContourGenerate(band, params['interval'], 0.0, [], nodata is not None,
+                                    nodata if nodata is not None else 0, layer, -1, 0)
+        require(code == 0, 'OUTPUT_QC_FAILED', 'GDAL could not generate contours')
+
+
+def raster_recipe(operation, params, source, target, overlay, overlay_layer):
+    action = operation['action']
+    if action == 'contour':
+        contour(source, target, params)
+        return
+    options = {'format': 'GTiff', 'creationOptions': ['COMPRESS=DEFLATE', 'TILED=YES']}
+    result = None
+    if action == 'translate':
+        if 'band' in params:
+            require(params['band'] <= source.RasterCount, 'INVALID_PARAMETERS', 'Selected band is out of range')
+            options['bandList'] = [params['band']]
+        result = gdal.Translate(str(target), source, **options)
+    elif action == 'clip':
+        west, south, east, north = bounds(params)
+        result = gdal.Translate(str(target), source, projWin=[west, north, east, south], **options)
+    elif action == 'dem':
+        result = gdal.DEMProcessing(str(target), source, operation['mode'], computeEdges=True, **options, **params)
+    elif action == 'warp':
+        require(source.GetSpatialRef() is not None, 'CRS_REQUIRED', 'Warp requires a source CRS')
+        result = gdal.Warp(str(target), source, dstSRS=params['targetCrs'], resampleAlg=params['resampling'], **options)
+    elif action == 'cutline':
+        require(source.GetSpatialRef() is not None, 'CRS_REQUIRED', 'Cutline requires a raster CRS')
+        result = gdal.Warp(str(target), source, cutlineDSName=str(overlay), cutlineLayer=overlay_layer,
+                           cropToCutline=True, **options)
+    require(result is not None, 'OUTPUT_QC_FAILED', 'GDAL did not create the recipe output')
+    result.Close()
+
+
+def run_recipe(job, staged=Path('/input')):
+    request = job['request']
+    selection = job['recipeJob']
+    algorithm, operation, params = recipes.select(selection, request['algorithm_id'], {}, staged)
+    require(algorithm == request['algorithm_id'] and request.keys() <= {
+        'algorithm_id', 'input', 'output', 'layer', 'format', 'cutline', 'cutlineLayer',
+        'recipe', 'recipePack', 'assetSnapshotDigest', 'params',
+    }, 'INVALID_ARGUMENT', 'Use the selected algorithm ID and declared recipe fields')
+    requested = {key: request[key] for key in ('recipe', 'recipePack', 'assetSnapshotDigest') if key in request}
+    requested['params'] = request.get('params', {})
+    require(requested == selection['selection'], 'ASSET_SNAPSHOT_DRIFT', 'Recipe request and worker selection differ')
+    is_vector = operation['source'] == 'vector'
+    require(is_vector == ('layer' in request), 'INVALID_ARGUMENT', 'Supply a layer only for vector recipes')
+    output_format = operation['output']
+    require(('output' in request) == (output_format is not None) and
+            ('format' not in request or request['format'] == output_format), 'INVALID_ARGUMENT', 'Use the recipe output format')
+    require(bool(operation.get('cutline')) == ('cutline' in request) == ('cutlineLayer' in request),
+            'INVALID_ARGUMENT', 'Supply a cutline and its layer only for cutline recipes')
+    root = Path(job['root'])
+    limits = job['limits']
+    actual_provider = provider()
+    require(actual_provider['version'] == limits['gdalVersion'], 'VERSION_UNSUPPORTED', 'GDAL version differs from deployment')
+    input_path = safe_path(root, recipe_path(request['input'], r'\.gpkg\Z' if is_vector else r'\.tiff?\Z'), True)
+    before = source_stat(input_path, limits['maxFileBytes'])
+    destination = (safe_path(root, recipe_path(request['output'], r'\.gpkg\Z' if output_format == 'GPKG' else r'\.tiff?\Z'), False)
+                   if output_format else None)
+    started = time.monotonic()
+    overlay = overlay_before = None
+    if operation.get('cutline'):
+        overlay = safe_path(root, recipe_path(request['cutline'], r'\.gpkg\Z'), True)
+        overlay_before = source_stat(overlay, limits['maxFileBytes'])
+        mask, layer, count = open_vector(overlay, request['cutlineLayer'], limits)
+        require(count > 0 and layer.GetSpatialRef() is not None
+                and ogr.GT_Flatten(layer.GetGeomType()) in (ogr.wkbPolygon, ogr.wkbMultiPolygon),
+                'FORMAT_UNSUPPORTED', 'Use a polygon cutline layer with a CRS')
+        layer = None
+        mask.Close()
+
+    if is_vector:
+        source, layer, count = open_vector(input_path, request['layer'], limits)
+        ref = layer.GetSpatialRef()
+        info = {'layer': request['layer'], 'featureCount': count, 'driver': 'GPKG',
+                'crs': ref.ExportToWkt() if ref else ''}
+    else:
+        source = gdal.OpenEx(str(input_path), gdal.OF_RASTER | gdal.OF_READONLY,
+                             allowed_drivers=['GTiff'], sibling_files=[])
+        require(source is not None and source.GetFileList() == [str(input_path)], 'FORMAT_UNSUPPORTED', 'Use a single GeoTIFF')
+        info = raster_info(input_path, limits['maxCells'])
+    outputs = []
+    with tempfile.TemporaryDirectory(prefix='.gis-ext-gdal-ogr-', dir=root) as scratch:
+        if destination:
+            target = Path(scratch) / destination.name
+            if is_vector:
+                options = {'format': 'GPKG', 'layers': [request['layer']]}
+                if 'targetCrs' in params:
+                    require(bool(info['crs']), 'CRS_REQUIRED', 'Vector reprojection requires a source CRS')
+                    options['dstSRS'] = params['targetCrs']
+                if 'west' in params:
+                    options['clipSrc'] = list(bounds(params))
+                product = gdal.VectorTranslate(str(target), source, **options)
+                require(product is not None, 'OUTPUT_QC_FAILED', 'GDAL did not create a GeoPackage')
+                product.Close()
+            else:
+                raster_recipe(operation, params, source, target, overlay, request.get('cutlineLayer'))
+            if output_format == 'GPKG':
+                product, layer, produced_count = open_vector(target, request.get('layer', 'contours'), limits)
+                if is_vector and 'west' not in params:
+                    require(count == produced_count, 'OUTPUT_QC_FAILED', 'Vector feature count changed')
+                if 'targetCrs' in params:
+                    ref = layer.GetSpatialRef()
+                    require(ref is not None and ref.GetAuthorityName(None) == 'EPSG'
+                            and 'EPSG:' + ref.GetAuthorityCode(None) == params['targetCrs'],
+                            'OUTPUT_QC_FAILED', 'Vector output CRS did not match')
+                    info['outputCrs'] = params['targetCrs']
+                layer = None
+                product.Close()
+            else:
+                observed = raster_info(target, limits['maxCells'])
+                require(observed['driver'] == 'GTiff', 'OUTPUT_QC_FAILED', 'Expected GeoTIFF output')
+                info['outputCrs'] = observed['crs']
+                if 'targetCrs' in params:
+                    require(observed['crs'] == params['targetCrs'], 'OUTPUT_QC_FAILED', 'Raster output CRS did not match')
+            require(list(Path(scratch).iterdir()) == [target], 'OUTPUT_QC_FAILED', 'Recipe output has unexpected sidecars')
+            require(0 < target.stat().st_size <= limits['maxOutputBytes'], 'BUDGET_EXCEEDED', 'Recipe output exceeds maxOutputBytes')
+        source.Close()
+        check_unchanged(input_path, before)
+        if overlay:
+            check_unchanged(overlay, overlay_before)
+        if destination:
+            shutil.move(str(target), str(destination))
+            outputs.append(file_record(root, destination, output_format))
+    checks = ['provider backend version detected', 'input identity verified before publication', 'recipe snapshot verified']
+    if outputs:
+        checks.append('output reopened and format checked')
+    return {
+        'success': True, 'tool': TOOL, 'algorithm_id': algorithm, 'provider': actual_provider,
+        'recipeAlgorithm': algorithm, 'assetSnapshotDigest': selection['assetSnapshotDigest'], 'recipeSha256': selection['recipeSha256'],
+        'parametersHash': hashlib.sha256(canonical([request, selection]).encode()).hexdigest(),
+        'input': file_record(root, input_path, info['driver']), 'outputs': outputs, 'info': info,
+        'qc': {'status': 'PASS', 'checks': checks, 'warnings': ['Scientific validation remains UNVERIFIED']},
+        'durationMs': max(0, int((time.monotonic() - started) * 1000)),
+        'provenance': {**job['context'], 'algorithmSchemaVersion': '1', 'engineeringValidation': 'SCOPED_EVIDENCE',
+                       'scientificValidation': 'UNVERIFIED'},
+    }
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--job", required=True)
@@ -226,7 +403,9 @@ def main():
     try:
         with open(args.job, "rb") as stream:
             job = json.loads(stream.read(65537))
-        result = run_request(job)
+        result = run_recipe(job) if 'recipeJob' in job else run_request(job)
+    except recipes.RecipeRefusal as error:
+        result = {'success': False, 'code': str(error), 'message': 'GDAL/OGR recipe verification failed'}
     except Refusal as error:
         result = {"success": False, "code": error.code, "message": str(error)}
     except (MemoryError, OverflowError):

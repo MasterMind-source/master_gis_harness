@@ -45,7 +45,11 @@ kind: package-bundle
 
 调用 `spatial.regression.validate` 时保留训练表和编码文件。传入带拟合收据路径 `runs/<fit>/manifest.json` 和 SHA-256 的 `manifest`，用 `samples` 引用同一景影像上与训练点分离的验证点，用 `prediction` 引用最终单波段 Float32 或 Float64 GeoTIFF（.tif 或 .tiff，最多 128 MiB），另设未占用的 `output_name`。两个验证输入均使用 `assets/` 下哈希绑定的文件。实测单位、坐标参考系和网格须一致。
 
-每个有效像元的存储值须等于截距加斜率乘以 B4/B3 后按栅格精度舍入一次的结果。遇到 NoData、错位或 `PREDICTION_MISMATCH` 时不发布结果。重试前先核对交付文件与系数。指标使用实际像元值。`R2_corr` 为皮尔逊相关系数的平方，`R2_1to1` 为 1 减去误差平方和与实测总离差平方和之比。RMSE 和 MAE 使用实测单位。`runs/<output_name>/` 下的收据和 `residuals.json` 保留角色、原始 ID、源行号、实测减预测的残差及方程预测值。
+每个有效像元的存储值须等于截距加斜率乘以所配置的波段比值 后按栅格精度舍入一次的结果。遇到 NoData、错位或 `PREDICTION_MISMATCH` 时不发布结果。重试前先核对交付文件与系数。指标使用实际像元值。`R2_corr` 为皮尔逊相关系数的平方，`R2_1to1` 为 1 减去误差平方和与实测总离差平方和之比。RMSE 和 MAE 使用实测单位。`runs/<output_name>/` 下的收据和 `residuals.json` 保留角色、原始 ID、源行号、实测减预测的残差及方程预测值。
+
+将 `assetRegistryRoot` 设为资产注册表目录即可启用已安装的配置。使用[内置配置](src/dataset-profile.json)作为 `dataset-profile` 包的 JSON 模板。选择已安装配置时，提供 `profileId`（包根目录下去掉扩展名的 JSON 文件名）、`profilePack` 和完整的 `assetSnapshotDigest`。省略这些字段时使用摘要固定的默认配置。显式选择时，回执记录快照摘要和配置文件的 SHA-256。
+
+配置可约束拟合的目标和有序特征名称、收紧诊断阈值，并为栅格样本准备和验证指定分子波段、分母波段与响应变量名称。默认栅格工作流使用 Chl-a 和 B4/B3。
 
 <a id="dev-note"></a>
 ## 开发备注
@@ -73,4 +77,4 @@ kind: package-bundle
 ## 已知限制与后续工作
 
 - HC3 推断要求误差相互独立。拟合保留 `out_of_sample_validation: NOT_RUN`。只有独立验证工具评估留出点的像元。上述检查无法证明因果关系或科学有效性。
-- 栅格流程仅支持 B4/B3 设计。数值拟合不支持分类特征、权重、SAR、SEM、MGWR 或直接读取几何。
+- 栅格流程为一个波段比值拟合斜率和截距。数值拟合不支持分类特征、权重、SAR、SEM、MGWR 或直接读取几何。

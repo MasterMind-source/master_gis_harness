@@ -22,6 +22,10 @@ export interface Dataset {
 export interface Config {
   /** Authorized root for Session files. */
   workspaceRoot: string
+  /** Canonical asset registry root when Recipe packs are enabled. */
+  assetRegistryRoot?: string
+  /** Operator-approved SHA-256 values for additional recipe modules. */
+  recipeBackendHashes?: Record<string, string>
   /** Dataset registrations available to this deployment. */
   datasets: Dataset[]
   /** Expected digests of backend files. */
@@ -37,6 +41,8 @@ export const name = 'gis-ext-grass-gis'
 export const inject = ['sessions', 'tools', 'sandboxPolicy']
 export const Config: z<Config> = z.object({
   workspaceRoot: z.string().required(),
+  assetRegistryRoot: z.string(),
+  recipeBackendHashes: z.dict(z.string()),
   datasets: z.array(z.object({ path: z.string().required(), sha256: z.string().required(), source: z.string().required() })).required(),
   backendHashes: z.dict(z.string()).required(),
   maxInputBytes: z.number().step(1).min(1024).max(16_777_216).default(8_388_608),
@@ -52,7 +58,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   ctx.effect(() => {
     const unregister = ctx.tools.register(defineTool({
       name: tool,
-      description: 'Apply GRASS r.neighbors with a fixed 3-by-3 square median to one approved GeoTIFF. Match the source grid exactly and write a filtered GeoTIFF and receipt.',
+      description: 'Run a bounded grass-gis recipe on an approved GeoTIFF and publish a checked raster and receipt.',
       parameters,
       output: { schema: output, render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }] },
       execute: (args, exec) => runner.execute(args, exec),

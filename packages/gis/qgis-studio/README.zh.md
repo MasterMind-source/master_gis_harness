@@ -1,0 +1,103 @@
+---
+description: "离屏渲染可信 QGIS 工程、拾取要素并交换制图文档。"
+kind: package-bundle
+---
+
+# @deepseek-ai/dsh-gis-qgis-studio
+
+[English](README.md) | 中文
+
+## 概述
+
+QGIS Studio 将会话已保存的工程渲染为 PNG，并按显示像素拾取要素。布局桥接服务与制图插件交换 QML、SLD 和 QPT 文档。预览编辑保留在内存中。桌面编辑使用私有工程副本，宿主可提交或丢弃副本。
+
+## 目录
+
+- [配置](#configuration)
+- [渲染与选择](#rendering-and-selection)
+- [制图](#cartography)
+- [桌面交接](#desktop-handover)
+- [桌面串流](#desktop-streaming)
+- [开发备注](#dev-note)
+- [模型体验](#model-experience)
+- [已知限制与后续工作](#known-limitations-and-deferred-work)
+
+<a id="configuration"></a>
+## 配置
+
+插件包默认禁用。主入口挂载 `gis-qgis-studio`，`./layout-bridge` 挂载 `gis-qgis-layout-bridge`。两个入口均依赖原生工具注册表。桥接服务还依赖 Studio。
+
+要允许工具打开工程，请在 Studio 配置中将 `trustedRoots` 设为已审阅工作区的规范绝对路径列表。默认列表为空。会话目录必须位于其中一个根目录内或与其相同。默认 `python` 为 `/usr/bin/python3`，`timeoutMs` 为 15000。仅授权可信工作区，工具可打开其中的工程并提交桌面编辑。
+
+宿主调用 `ctx.gisQgisStudio.open(sessionId, binding)`，传入获准的绝对路径 `workspaceRoot`、以 `.qgz` 结尾的相对路径 `projectPath`、PyQGIS 解释器绝对路径 `python`、正整数请求时限 `timeoutMs` 和非负初始版本 `initialRevision`。可选的 `assets` 将已批准的 ID 映射到含 `format` 和 XML 正文 `document` 的可信文档。仅打开已审阅的工程、数据源和文档。进程的私有配置隔离设置和缓存，不提供运行不可信工程的操作系统沙箱。
+
+<a id="rendering-and-selection"></a>
+## 渲染与选择
+
+通过 `gis.qgis.handover` 的 `open` 动作传入会话相对路径 `projectPath`。将返回的 `projectRevision` 和 `view` 传给 `render`。将返回的版本与 `requestSeq` 和 `pixel` 一起传给 `pick`。结果 `selection` 为要素标识或 null。在[数据预览](../data-preview/README.zh.md)中打开同一个 `.qgz` 即可查看当前帧并添加选择。使用 `close` 停止工作进程并释放锁，未提交的更改会丢失。
+
+在返回的工作进程对象上调用 `render({ width, height, extent })`。宽高各支持 1–4096 像素。范围按西、南、东、北顺序使用工程坐标。显示 PNG 时保留返回的实际范围、`projectRevision` 和 `requestSeq`。新渲染或编辑会使旧帧失效。收到 `STALE` 时丢弃该结果并使用最新帧。
+
+将该帧及以左上角为原点的像素 `{ x, y, layerId? }` 传给 `pick`。Studio 在首个匹配的可见矢量图层中返回四像素内最近的要素，未命中则返回 null。通过[数据预览](../data-preview/README.zh.md)的 `qgisClickBack` 传递结果。宿主在添加附件及发送时检查版本、图层 ID、数据摘要和要素 ID。
+
+<a id="cartography"></a>
+## 制图
+
+使用 `ctx.gisQgisLayoutBridge.current(sessionId, workspaceRoot)` 访问同一工程。`inspect()` 返回按顺序排列的图层元数据、以毫米为单位的页面尺寸和地图框。`exportDocument` 读取图层的 QML、SLD 或布局的 QPT。`importDocument` 接收可信文档和目标图层 ID 或新布局名称，并核对先前读取的版本。
+
+`sync` 可更改图层显隐或顺序、应用获准的样式、添加模板，或更新指定地图框的图层及其自身坐标系下的范围。每次成功编辑都会递增版本。请求被拒或进程退出后应重新读取工程。
+
+<a id="desktop-handover"></a>
+## 桌面交接
+
+请使用支持 POSIX `flock` 的可写本地文件系统。宿主从打开到关闭工程始终持有 `<project>.qgz.studio.lock` 的文件描述符，包括重启 Qt 和替换已保存文件期间。第二个写入者会收到 `LOCK_CONFLICT`。关闭后请保留锁文件，其中记录了租约代次。宿主崩溃时，内核也会在最后一个描述符关闭后释放锁。
+
+在 Studio 上调用 `beginModeAHandover(sessionId)`。Studio 会等待已排队的请求完成，若预览有未保存编辑则返回 `DIRTY_PROJECT`。干净的预览经 `handing_over` 进入 `mode_a`。仅宿主收到 `privateCopyPath`。交接和桌面编辑期间暂停所有预览调用，包括通过已有工作进程引用发起的编辑。
+
+将桌面访问权限绑定到返回的 `LeaseKey` 中的 `sessionId`、`projectId` 和 `leaseGeneration`。每次连接均与 `lease(sessionId)` 核对这三项，并要求状态为 `mode_a`。用 `onLeaseChange(listener)` 订阅变化，离开 `mode_a` 或关闭时撤销访问权限，卸载时取消订阅。提交前先保存桌面编辑。Studio 会在读取或删除副本前停止托管的编辑器。外部编辑器须自行停止。
+
+`commitModeAHandover(key)` 在原工程目录将候选文件刷盘，检查 ZIP 和工程 XML，再通过 PyQGIS 试读。它将已保存文件的当前 SHA-256 与 `baseSha256` 比较，通过重命名替换工程并同步父目录。`abortModeAHandover(key)` 丢弃副本并核对原文件摘要。两者成功后均重载模式 B，递增 `projectRevision`。提交还返回 `newSha256`。
+
+副本无效或出现 `CAS_CONFLICT` 时，Studio 不会改写已保存文件。可中止交接以丢弃副本。若原文件已变，中止后预览仍不可用。收到 `WRITE_UNKNOWN` 时应停止编辑，核实已保存文件。写入中断后重新打开工程，文件摘要必须与记录的原文件或候选文件一致。Studio 不会重放写入操作。
+
+<a id="desktop-streaming"></a>
+## 桌面串流
+
+交接前调用 `studio.modeA.probe()`。模式 A 需要 `Xvfb`、`qgis`，以及 `xpra` 或 `x11vnc` 与 `websockify` 的组合。默认从 PATH 查找程序，也可在插件的 `helpers` 对象中按程序名指定绝对路径。缺少程序时返回 `available: false`、`missingHelpers` 和 `reason: "MISSING_HELPERS"`。此时启动会抛出 `MODE_A_UNAVAILABLE`，其 cause 包含探测结果。模式 B 和手动交接仍可用。
+
+将 `beginModeAHandover` 返回的租约传给 `await studio.modeA.start(lease)`。Studio 将按相对路径引用的本地图层复制到私有工作区，在独立显示器上用全新配置启动 QGIS，并在 `timeoutMs` 内等待串流程序的 Unix 套接字就绪。探测仅检查程序是否可执行。若启动失败并收到 `MODE_A_FAILED`，请中止交接，检查程序参数和图层路径后重试。
+
+工具动作 `mode_a_probe` 可在交接前检查辅助程序。执行 `begin` 后，已认证的所有者页面通过 `gisDataPreview.qgisDesktop` 依次调用 `mode_a_start` 和 `mode_a_ticket`，两次均传入会话 ID、动作、工程 ID 和租约代次。服务通过工具注册表执行动作，只有父页面收到包含一次性协议值的 `ticket`。缺少有效所有者身份、桌面租约或所需程序时请求被拒绝。
+
+在 Web 配置中，Studio 向 Web 服务器注册 `/api/gis/qgis-studio/desktop`。宿主在获准访问工程所属会话的操作中调用 `studio.modeA.gateway.mint(lease, invocation.peer)`。每张票据替换上张未使用的票据，有效期为 `ticketTtlMs` 毫秒（默认 15000，最大 60000）。升级请求的来源必须与监听地址同源，且通过认证的所有者 Peer、会话 ID、工程 ID 和当前租约代次均须匹配。离开桌面模式、代次变化或关闭工程会撤销票据并断开串流。
+
+父页面调用 `new WebSocket(ticket.url, ticket.protocols)`。不要将一次性协议信息写入日志或传给框架内的文档。查看器 HTML 响应须使用 `ticket.viewer.headers`，iframe 须按描述设置 `sandbox` 和 `referrerPolicy`。框架使用不透明来源，无法直接联网。请通过专用 MessagePort 传递二进制帧。嵌入方负责提供与返回的 `backend`（`xpra` 或 `vnc`）匹配的查看器。
+
+<a id="dev-note"></a>
+## 开发备注
+
+一个常驻离屏子进程在 Qt 主线程上执行同步绘制和要素查询。每个进程独享主目录、XDG 目录、临时目录和 QGIS 配置。进程成功提供服务后若崩溃，旧帧立即失效，并自动尝试从已保存文件重载一次。未保存的编辑会丢失。重载失败时检查 `recoveryError` 并重新读取工程。更换进程前等待 `ctx.gisQgisStudio.close(sessionId)` 完成，该操作会等待进程退出并清理目录。
+
+<a id="model-experience"></a>
+## 模型体验
+
+### 工程工具
+
+#### 模型可见内容
+
+`gis.qgis.inspect` 和 `gis.qgis.sync` 返回工程、图层及布局元数据。`gis.qgis.handover` 返回预览帧元数据、拾取标识和辅助程序状态。交接操作包括 `status`、`begin`、`commit` 和 `abort`。提交和中止需要开始交接时返回的工程 ID 与租约代次。私有路径、渲染图片和 XML 留在宿主。用户明确添加的选择通过数据预览进入对话。
+
+#### 令牌影响
+
+启用的工具定义、返回的元数据和已发送的选择消耗令牌。平移和缩放不消耗令牌。
+
+#### KV 缓存影响
+
+更改已启用的工具可能改变请求前缀。预览帧不进入提示词。
+
+<a id="known-limitations-and-deferred-work"></a>
+## 已知限制与后续工作
+
+- 模式 B 读取本地 OGR 与 GDAL 图层。SHA-256 摘要涵盖数据文件和图层描述。共享文件内其他内容的变化也可能使选择失效。请使用没有待提交事务的独立数据文件。
+- 这是建议锁，所有写入者都须遵守。最终摘要和文件身份检查无法阻止忽略锁的进程在重命名的瞬间写入。
+- Studio 接受含一个根目录 QGS 文件、解压总量不超过 512 MiB 的归档。仅提交工程归档。串流要求 OGR 或 GDAL 文件通过相对路径指向获准工作区内部。请使用单文件数据源，或配有标准小写扩展名附属文件的 Shapefile。私有工作区的数据编辑会被丢弃。

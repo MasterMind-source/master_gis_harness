@@ -1,0 +1,54 @@
+{
+  "name": "@deepseek-ai/dsh-gis-qgis-studio",
+  "version": "0.1.0",
+  "description": "Session-scoped offscreen PyQGIS rendering and cartography exchange",
+  "type": "module",
+  "main": "lib/index.js",
+  "types": "lib/types/index.d.ts",
+  "exports": {
+    ".": { "types": "./lib/types/index.d.ts", "default": "./lib/index.js" },
+    "./layout-bridge": { "types": "./lib/types/layout-bridge.d.ts", "default": "./lib/layout-bridge.js" },
+    "./package.json": "./package.json",
+    "./cordis.patch.yml": "./cordis.patch.yml"
+  },
+  "scripts": {
+    "bundle": "tsdown --config-loader native",
+    "watch": "tsdown --watch"
+  },
+  "files": ["lib/*.js", "lib/types/**/*.d.ts", "workers/*.py", "cordis.patch.yml"],
+  "dependencies": {
+    "@deepseek-ai/dsh-tools": "workspace:*",
+    "zod": "4.4.3"
+  },
+  "peerDependencies": { "@deepseek-ai/cordis": "workspace:~" },
+  "devDependencies": { "@deepseek-ai/cordis": "workspace:~" },
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/deepseek-ai/deepseek-harness.git",
+    "directory": "packages/gis/qgis-studio"
+  },
+  "dsh": { "bundle": { "patch": "./cordis.patch.yml" } },
+  "dshGis": {
+    "id": "gis-qgis-studio",
+    "kind": "tool",
+    "domain": "cartography",
+    "capabilities": [{ "tool": "gis.qgis.handover" }],
+    "receiptVersion": 0,
+    "artifactKinds": [],
+    "runtimeLayer": "host",
+    "permissions": {}
+  },
+  "dshGisExtensions": {
+    "gis-qgis-layout-bridge": {
+      "id": "gis-qgis-layout-bridge",
+      "kind": "tool",
+      "domain": "cartography",
+      "capabilities": [{ "tool": "gis.qgis.inspect" }, { "tool": "gis.qgis.sync" }],
+      "receiptVersion": 0,
+      "artifactKinds": [],
+      "runtimeLayer": "host",
+      "permissions": { "readOnly": ["gis.qgis.inspect"] }
+    }
+  }
+}

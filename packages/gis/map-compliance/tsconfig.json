@@ -8,6 +8,8 @@
     "src"
   ],
   "references": [
+    { "path": "../asset-registry/tsconfig.host.json" },
+    { "path": "../plugin-catalog" },
     {
       "path": "../../../vendor/cordis"
     },

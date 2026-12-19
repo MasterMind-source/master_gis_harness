@@ -4,21 +4,26 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { ToolRunContext } from '@deepseek-ai/dsh-tools'
 import { createHash } from 'node:crypto'
 import { constants, type BigIntStats } from 'node:fs'
-import { lstat, mkdir, mkdtemp, open, readFile, realpath, rm, writeFile } from 'node:fs/promises'
+import { lstat, mkdir, mkdtemp, open, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { z } from 'zod'
 import profile from './backend-profile.json' with { type: 'json' }
-import { parameters, pluginId, toolName, type InspectRequest } from './contract.ts'
+import { pluginId, toolName, type InspectRequest } from './contract.ts'
 import type { Config, Dataset } from './index.ts'
+import { admittedRequest, resolveRecipe, sameRecipe } from './recipes.ts'
 
 const app = dirname(fileURLToPath(import.meta.url))
 const limits = profile.limits
+const { recipeCpuSeconds: _cpu, recipeFileBytes: _file, recipeOutputBytes: _output, ...legacyLimits } = limits
 
 const sha = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex')
 const json = (value: unknown) => Buffer.from(JSON.stringify(value, null, 2) + '\n')
 const codeText = {
+  ASSET_SNAPSHOT_DRIFT: 'Choose an available immutable recipe snapshot.',
+  CAPABILITY_NOT_APPROVED: 'Choose a declared OpenDroneMap recipe.',
+  INVALID_PARAMETERS: 'Use bounded parameters declared by the OpenDroneMap recipe.',
   INVALID_DATASET: 'Choose an approved dataset with unique bounded JPEG images and valid attribution.',
   PATH_DENIED: 'Use an approved dataset in the writable Session workspace.',
   INPUT_CHANGED: 'Use the approved image revisions and unchanged source files.',
@@ -49,10 +54,15 @@ const digest = /^[0-9a-f]{64}$/u
 const datasetId = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/u
 const photoPath = /^assets\/(?:[a-z0-9][a-z0-9_.-]{0,79}\/){0,5}[a-z0-9][a-z0-9_.-]{0,74}\.jpe?g$/iu
 const safeText = (value: string) => value.trim().length > 0 && value.length <= 512 && !/[\x00-\x1f\x7f]/u.test(value)
+const productsByRecipe = new Map([
+  ['orthophoto', 'orthophoto.tif'], ['dsm', 'dsm.tif'], ['dtm', 'dtm.tif'], ['dense_pointcloud', 'pointcloud.laz'],
+  ['textured_model', 'textured-model.zip'], ['quality_report', 'report.pdf'],
+])
 const results = z.discriminatedUnion('status', [
   z.strictObject({ status: z.literal('ready'), version: z.literal(profile.version) }),
   z.strictObject({ status: z.literal('error'), code: z.enum(Object.keys(codeText) as [Code, ...Code[]]) }),
-  z.strictObject({ status: z.literal('ok'), total_pixels: z.number().int().positive().max(limits.maxTotalPixels),
+  z.strictObject({ status: z.literal('ok'), recipe: z.unknown(), argv: z.array(z.string().max(128)).max(20),
+    total_pixels: z.number().int().positive().max(limits.maxTotalPixels),
     images: z.array(z.strictObject({ name: z.string().regex(/^frame-[0-9]{3}\.jpg$/u),
       width: z.number().int().positive(), height: z.number().int().positive() })).min(limits.minImages).max(limits.maxImages) }),
 ])
@@ -108,11 +118,12 @@ export class DatasetRunner {
   private workerSha256 = ''
 
   constructor(private readonly ctx: Context, private readonly config: Config) {
-    const { workspaceRoot, runtimeRoot, datasets, timeoutMs } = config
+    const { workspaceRoot, runtimeRoot, datasets, timeoutMs, recipeTimeoutMs } = config
 
     if (!canonicalRoot(workspaceRoot) || !canonicalRoot(runtimeRoot)
       || contains(workspaceRoot, runtimeRoot) || contains(runtimeRoot, workspaceRoot)) fail('PATH_DENIED')
     if (!Number.isInteger(timeoutMs) || timeoutMs < 1000 || timeoutMs > 30_000
+      || (recipeTimeoutMs !== undefined && (!Number.isSafeInteger(recipeTimeoutMs) || recipeTimeoutMs < 1000 || recipeTimeoutMs > 180_000))
       || datasets.length < 1 || datasets.length > 64) fail('INVALID_DATASET')
     for (const dataset of datasets) {
       if (!datasetId.test(dataset.id) || this.datasets.has(dataset.id) || !safeText(dataset.source) || !safeText(dataset.license)
@@ -132,7 +143,7 @@ export class DatasetRunner {
     this.workerSha256 = sha(await readFile(join(app, 'backend.py')))
     const stage = await mkdtemp(join(tmpdir(), 'gis-ext-opendronemap-'))
     try {
-      const reply = await this.worker(stage, AbortSignal.timeout(this.config.timeoutMs), true)
+      const reply = await this.worker(stage, AbortSignal.timeout(this.config.timeoutMs))
       if (reply.status !== 'ready') fail('BACKEND_UNAVAILABLE')
     } finally {
       if (!this.unknownExit) await this.remove(stage)
@@ -166,8 +177,7 @@ export class DatasetRunner {
         || policy.mode === 'read-only') fail('PATH_DENIED')
     }
     verifyAccess()
-    if (Object.keys(args).some(key => !Object.hasOwn(parameters, key))
-      || !/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/u.test(args.output_name)) fail('INVALID_DATASET')
+    if (!admittedRequest(args)) fail('INVALID_DATASET')
     const dataset = this.datasets.get(args.dataset_ref)
     if (!dataset) fail('PATH_DENIED')
     if (args.expected_inputs !== undefined) {
@@ -182,7 +192,10 @@ export class DatasetRunner {
     const approved = await statEntry(parent)
     if (!approved?.isDirectory() || await safeRealpath(parent) !== parent) fail('PATH_DENIED')
     if (await statEntry(join(parent, args.output_name))) fail('OUTPUT_CONFLICT')
-    const signal = AbortSignal.any([exec.signal, this.shutdown.signal, AbortSignal.timeout(timeoutMs)])
+    const selected = await resolveRecipe(args, this.config.assetRegistryRoot)
+    const operation = selected.identity.algorithm
+    const wallMs = operation === 'dataset' ? timeoutMs : this.config.recipeTimeoutMs ?? timeoutMs
+    const signal = AbortSignal.any([exec.signal, this.shutdown.signal, AbortSignal.timeout(wallMs)])
     const started = new Date().toISOString()
     const stage = await mkdtemp(join(tmpdir(), 'gis-ext-opendronemap-'))
     try {
@@ -197,34 +210,52 @@ export class DatasetRunner {
         remaining -= input.body.length
         inputs.push({ path: input.path, entry: input.entry, ...input.ref, name })
       }
-      const reply = await this.worker(stage, signal)
+      const output = join(stage, 'output')
+      await mkdir(output, { mode: 0o700 })
+      for (const [file, data] of Object.entries(selected.files)) {
+        await writeFile(join(stage, file), data, { flag: 'wx', mode: 0o400, signal })
+      }
+      const reply = await this.worker(stage, signal, selected)
       if (reply.status !== 'ok' || reply.images.length !== inputs.length
         || reply.images.some((image, i) => image.name !== inputs[i]?.name || image.width * image.height > limits.maxImagePixels)
         || reply.total_pixels !== reply.images.reduce((sum, image) => sum + image.width * image.height, 0)) fail('BACKEND_RESULT_MISMATCH')
+      if (!sameRecipe(selected.identity, reply.recipe)) fail('ASSET_SNAPSHOT_DRIFT')
       const dir = 'runs/' + args.output_name
       const backend = {
         name: 'OpenDroneMap', version: profile.version, revision: profile.revision, image_digest: profile.image_digest,
         variant: profile.variant, worker_sha256: this.workerSha256,
         profile_sha256: sha(await readFile(join(app, 'backend-profile.json'))),
       }
+      const artifact = productsByRecipe.get(operation)
+      const returned = await readdir(output)
+      if (artifact ? returned.length !== 1 || returned[0] !== artifact : returned.length > 0) fail('QC_FAILED')
       const summary = {
-        schema_id: 'gis-harness/odm-dataset-result@1.0', status: 'SUCCEEDED', operation: 'dataset',
+        ...(selected.legacy ? { schema_id: 'gis-harness/odm-dataset-result@1.0' as const, operation: 'dataset' as const }
+          : { schema_id: 'gis-harness/odm-recipe-result@1.0' as const, operation, ...selected.identity,
+            ...(artifact && { artifact_ref: dir + '/' + artifact }) }),
+        status: 'SUCCEEDED',
         call_id: String(exec.callId), session_id: String(session.id), dataset_ref: dataset.id,
         odm_version: profile.version, image_count: inputs.length, total_pixels: reply.total_pixels,
         dataset_artifact_ref: dir + '/dataset.json', receipt_ref: dir + '/receipt.json', scientific_validation: 'UNVERIFIED',
       } as const
-      const products = {
+      const products: Record<string, Buffer> = {
         'dataset.json': json({ ...summary, images: reply.images, qc: { structural: 'PASS', scientific: 'UNVERIFIED' } }),
       }
+      if (artifact) {
+        const stat = await statEntry(join(output, artifact))
+        if (!stat?.isFile() || stat.nlink !== 1n || stat.size < 1n || stat.size > limits.recipeFileBytes) fail('QC_FAILED')
+        products[artifact] = await readFile(join(output, artifact), { signal })
+      }
       const receipt = json({
-        schema_id: 'gis-harness/odm-dataset-receipt@1.0', plugin: pluginId, plugin_version: '0.2.0', tool: toolName,
-        operation: 'dataset', call_id: summary.call_id, session_id: summary.session_id, dataset_ref: dataset.id,
+        schema_id: selected.legacy ? 'gis-harness/odm-dataset-receipt@1.0' : 'gis-harness/odm-recipe-receipt@1.0', plugin: pluginId, plugin_version: '0.2.0', tool: toolName,
+        operation, ...(!selected.legacy && { ...selected.identity, parameters: selected.job.parameters }),
+        call_id: summary.call_id, session_id: summary.session_id, dataset_ref: dataset.id,
         source: dataset.source, license: dataset.license, inputs: inputs.map(({ ref, sha256, bytes, name }) => ({ ref, sha256,
           bytes, name })),
         backend, returned: inputs.length, truncated: false,
         execution: { state: 'completed', exit_code: 0, started_at: started, verified_at: new Date().toISOString(),
-          timeout_ms: timeoutMs, limits, argv: ['--project-path', '/tmp/datasets', 'survey', '--end-with', 'dataset', '--max-concurrency', '1'] },
-        outputs: Object.fromEntries(Object.entries(products).map(([name, bytes]) => [name, { sha256: sha(bytes), bytes: bytes.length }])),
+          timeout_ms: wallMs, limits: selected.legacy ? legacyLimits : limits, argv: reply.argv },
+        outputs: Object.fromEntries(Object.entries(products).map(([name, bytes]) => [name, { sha256: sha(bytes), bytes: bytes.length, ...(!selected.legacy && { path: dir + '/' + name }) }])),
       })
       await this.publish(parent, approved, args.output_name, { ...products, 'receipt.json': receipt }, signal, async () => {
         verifyAccess()
@@ -256,7 +287,8 @@ export class DatasetRunner {
 
   private async publish(parent: string, approved: BigIntStats, output: string,
     products: Record<string, Buffer>, signal: AbortSignal, verify: () => Promise<void>) {
-    if (Object.values(products).reduce((n, file) => n + file.length, 0) > limits.outputBytes) throw new Error('BUDGET_EXCEEDED')
+    const budget = Object.keys(products).length > 2 ? limits.recipeOutputBytes : limits.outputBytes
+    if (Object.values(products).reduce((n, file) => n + file.length, 0) > budget) throw new Error('BUDGET_EXCEEDED')
     await publishArtifacts(parent, output, products, signal, verify, approved)
   }
 
@@ -271,11 +303,14 @@ export class DatasetRunner {
     }
   }
 
-  private async worker(stage: string, signal: AbortSignal, probe = false) {
+  private async worker(stage: string, signal: AbortSignal, selected?: Awaited<ReturnType<typeof resolveRecipe>>) {
     const stdout = await runStaged({ deployment: { kind: 'code', root: this.config.runtimeRoot },
       checks: Object.fromEntries(Object.entries(profile.runtime_files).map(([p, hash]) => ['/' + p, hash])),
       worker: join(app, 'backend.py'), root: stage,
-      probe, stdoutBytes: limits.stdoutBytes, cwd: 'input' }, signal)
+      probe: selected === undefined, stdoutBytes: limits.stdoutBytes, cwd: 'input',
+      ...(selected && { exclude: [join(stage, 'output')], output: join(stage, 'output'),
+        outputBytes: selected.identity.algorithm === 'dataset' ? limits.outputBytes : limits.recipeOutputBytes,
+        request: { recipe: selected.job } }) }, signal)
     signal.throwIfAborted()
     const reply = results.safeParse(JSON.parse(stdout))
     if (!reply.success) fail('QC_FAILED')

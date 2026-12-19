@@ -44,7 +44,11 @@ Pass `samples` and an unused `output_name` to `spatial.regression.prepare_from_s
 
 For `spatial.regression.validate`, keep the training table and encoding available. Pass `manifest` with the fit receipt path `runs/<fit>/manifest.json` and its SHA-256, `samples` for distinct validation points on the same scene, `prediction` for the final single-band Float32 or Float64 GeoTIFF (.tif or .tiff, up to 128 MiB), and a fresh `output_name`. Both validation inputs use hash-pinned files in `assets/`. The measured units, CRS and grid must agree.
 
-Each valid stored pixel must equal the intercept plus slope times B4/B3 rounded once to the raster precision. NoData, misalignment or `PREDICTION_MISMATCH` prevents publication. Check the delivered file and coefficients before retrying. Metrics use stored pixels. `R2_corr` squares Pearson correlation and `R2_1to1` subtracts the ratio of squared error to total measured variation from one. RMSE and MAE use the measured unit. The receipt and `residuals.json` under `runs/<output_name>/` preserve role, original ID, source row, measured minus predicted values and direct predictions.
+Each valid stored pixel must equal the intercept plus slope times the configured band ratio rounded once to the raster precision. NoData, misalignment or `PREDICTION_MISMATCH` prevents publication. Check the delivered file and coefficients before retrying. Metrics use stored pixels. `R2_corr` squares Pearson correlation and `R2_1to1` subtracts the ratio of squared error to total measured variation from one. RMSE and MAE use the measured unit. The receipt and `residuals.json` under `runs/<output_name>/` preserve role, original ID, source row, measured minus predicted values and direct predictions.
+
+Set `assetRegistryRoot` to the asset registry directory to enable installed profiles. Use the [bundled profile](src/dataset-profile.json) as the JSON template for a `dataset-profile` pack. Select an installed profile with `profileId` (the root JSON filename without its extension), `profilePack` and the full `assetSnapshotDigest`. Omit these fields to use the digest-pinned defaults. An explicit selection records the snapshot digest and the profile file SHA-256 in the receipt.
+
+The profile can bind the target and ordered feature names for fitting, tighten diagnostic limits, and select the numerator and denominator bands and response name for raster sample preparation and validation. The default raster workflow uses Chl-a and B4/B3.
 
 ## Dev Note
 
@@ -69,4 +73,4 @@ The tool introduces no cache setting. Its summary and file references appear in 
 ## Known Limitations and Deferred Work
 
 - HC3 inference assumes independent errors. The fit retains `out_of_sample_validation: NOT_RUN`. Only the separate validation tool evaluates holdout pixels. These checks establish neither causality nor scientific validity.
-- The raster workflow supports the B4/B3 design only. The numeric fit excludes categorical features, weights, SAR, SEM, MGWR and direct geometry ingestion.
+- The raster workflow fits one band ratio with an intercept. The numeric fit excludes categorical features, weights, SAR, SEM, MGWR and direct geometry ingestion.

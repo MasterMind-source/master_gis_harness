@@ -13,6 +13,7 @@ import { tmpdir } from 'node:os'
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { z } from 'zod'
+import { canonicalRegistry, ProfileError, profileFields, profileSelection, selectProfile } from './profiles.ts'
 import profile from './backend-profile.json' with { type: 'json' }
 
 export const name = 'gis-photo-quality'
@@ -34,12 +35,15 @@ const sameFile = (a: BigIntStats, b: BigIntStats) => sameInode(a, b)
   && a.nlink === b.nlink && a.size === b.size && a.mtimeNs === b.mtimeNs && a.ctimeNs === b.ctimeNs
 
 const messages = {
+  INVALID_PROFILE: 'Select a dataset profile with valid adapter fields.',
+  ASSET_SNAPSHOT_DRIFT: 'Use a verified dataset profile and its exact digest.',
   BACKEND_UNAVAILABLE: 'Provide the pinned local CPython and Bubblewrap runtime.',
   BACKEND_FAILED: 'The isolated pose reader failed.',
   PATH_DENIED: 'Use an authorized scene and a writable Session runs directory.',
   INVALID_REQUEST: 'Supply an approved source scene directory and a new runs directory.',
   INPUT_CHANGED: 'Restore the released source files with their approved SHA-256 values.',
   INPUT_FORMAT: 'Use the published COLMAP PINHOLE pose tables and original image manifest.',
+  REGISTRATION_BELOW_PROFILE: 'The registered fraction is below the selected camera quality threshold.',
   ROTATION_INVALID: 'A pose does not contain a valid near-unit Hamilton quaternion.',
   CAMERA_MISMATCH: 'A camera or referenced image is inconsistent with the source manifest.',
   OBSERVATIONS_UNSUPPORTED: 'This release reads the publisher pose-only export with blank observations.',
@@ -69,13 +73,15 @@ const approval = z.strictObject({
   return scene.success && files.every(file => value.sha256s[file] === profile.scenes[scene.data].files[file].sha256)
 })
 const configSpec = z.strictObject({
+  assetRegistryRoot: z.string().refine(canonicalRegistry).optional(),
   workspaceRoot: z.string().refine(path => isAbsolute(path) && path === resolve(path) && path !== '/'),
   inputs: z.array(approval).min(1).max(32),
 }).refine(config => new Set(config.inputs.map(value => value.path)).size === config.inputs.length)
 
 /** Approves directories of three original files from the pinned publisher revision. */
 export type Config = z.infer<typeof configSpec>
-export const Config: schema<Config> = schema.object({
+export const Config = schema.object({
+  assetRegistryRoot: schema.string(),
   workspaceRoot: schema.string().required(),
   inputs: schema.array(schema.object({
     path: schema.string().required(),
@@ -84,7 +90,9 @@ export const Config: schema<Config> = schema.object({
     }).required(),
   })).required(),
 })
-const requestSpec = z.strictObject({ input: z.string().regex(sourcePattern), output: z.string().regex(runPattern) })
+const requestSpec = z.strictObject({
+  ...profileSelection,
+  input: z.string().regex(sourcePattern), output: z.string().regex(runPattern) })
 type Request = z.infer<typeof requestSpec>
 const coord = z.number().min(-3 * limits.maxTranslation).max(3 * limits.maxTranslation)
 const row = z.strictObject({
@@ -94,8 +102,8 @@ const row = z.strictObject({
 const workerReply = z.discriminatedUnion('status', [
   z.strictObject({ status: z.literal('ready'), python: z.literal(profile.python) }),
   z.strictObject({ status: z.literal('error'), code: z.enum([
-    'BACKEND_UNAVAILABLE', 'BACKEND_FAILED', 'BUDGET_EXCEEDED', 'INPUT_FORMAT',
-    'ROTATION_INVALID', 'CAMERA_MISMATCH', 'OBSERVATIONS_UNSUPPORTED',
+    'INVALID_PROFILE', 'ASSET_SNAPSHOT_DRIFT', 'BACKEND_UNAVAILABLE', 'BACKEND_FAILED', 'BUDGET_EXCEEDED', 'INPUT_FORMAT',
+    'ROTATION_INVALID', 'REGISTRATION_BELOW_PROFILE', 'CAMERA_MISMATCH', 'OBSERVATIONS_UNSUPPORTED',
   ]) }),
   z.strictObject({ status: z.literal('ok'), matched: z.number().int().min(1).max(limits.maxRecords) }),
 ])
@@ -231,6 +239,8 @@ class Runner {
     const signal = AbortSignal.any([timeout, exec.signal, this.lifetime.signal])
     const stage = await this.stage()
     try {
+      const selection = await selectProfile(request, this.config.assetRegistryRoot, signal)
+      await selection.stage(join(stage, 'input'))
       const startedAt = new Date().toISOString()
       const entries: { path: string; entry: BigIntStats }[] = []
       for (const file of files) {
@@ -242,6 +252,8 @@ class Runner {
       await writeFile(join(stage, 'input', 'request.json'), jsonBytes({ scene }), { flag: 'wx', mode: 0o400, signal })
       const reply = await this.worker(stage, signal)
       if (reply.status !== 'ok' || reply.rows.length !== identity.registered || reply.inventoryCount !== identity.inventory
+        || reply.rows.length / reply.inventoryCount < selection.settings.minRegistrationFraction
+        || reply.rows.some(row => row.quaternionNormError > selection.settings.maxQuaternionNormError)
         || reply.rows.length + reply.missing.length !== reply.inventoryCount
         || new Set([...reply.rows.map(row => row.name), ...reply.missing]).size !== reply.inventoryCount
         || reply.rows.some((row, index) => (reply.rows[index - 1]?.imageId ?? 0) >= row.imageId)) return fail('OUTPUT_QC_FAILED')
@@ -273,6 +285,8 @@ class Runner {
       const receipt = jsonBytes({
         schema_id: 'gis-harness/colmap-pose-quality-receipt@1.0', plugin: name, pluginVersion: '0.1.0', tool,
         callId: String(exec.callId), sessionId: String(session.id), parameters: request,
+        ...selection.evidence,
+        ...(selection.evidence && { thresholds: selection.settings }),
         input: { ...source, scene, scale: identity.scale,
           files: Object.fromEntries(files.map(file => [file, { ...identity.files[file], ref: approval.path + '/' + file }])),
         },
@@ -302,7 +316,7 @@ class Runner {
         this.uncertain = true
         throw error
       }
-      if (error instanceof PhotoQualityError) throw error
+      if (error instanceof PhotoQualityError || error instanceof ProfileError) throw error
       if (signal.aborted) return fail(timeout.aborted && !exec.signal.aborted && !this.lifetime.signal.aborted ? 'TIMEOUT' : 'CANCELLED')
       return fail('OUTPUT_QC_FAILED')
     } finally {
@@ -332,6 +346,7 @@ export async function apply(ctx: Context, config: Config) {
     name: tool,
     description: 'Audit published COLMAP PINHOLE poses against an original image manifest and report registration coverage and internal pose consistency.',
     parameters: {
+      ...profileFields,
       input: { type: 'string', required: true, description: 'Approved flat-roof or shingle-roof scene directory under assets' },
       output: { type: 'string', required: true, description: 'A new runs/name in the Session workspace' },
     },

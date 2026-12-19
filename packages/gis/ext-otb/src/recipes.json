@@ -1,0 +1,143 @@
+{
+  "engine": "otb",
+  "operations": {
+    "EdgeExtraction": {
+      "parameters": {
+        "memoryMb": {
+          "type": "integer",
+          "choices": [
+            32,
+            64
+          ],
+          "default": 32,
+          "min": 32,
+          "max": 64
+        }
+      },
+      "argv": [
+        "EdgeExtraction",
+        "/otb/lib/otb/applications",
+        "-in",
+        "/tmp/input.tif",
+        "-channel",
+        "1",
+        "-filter",
+        "sobel",
+        "-ram",
+        "{memoryMb}",
+        "-out",
+        "/tmp/edge.tif",
+        "float"
+      ]
+    },
+    "BandMath-clamp-negative": {
+      "preset": "clamp-negative",
+      "parameters": {
+        "memoryMb": {
+          "type": "integer",
+          "choices": [
+            32,
+            64
+          ],
+          "default": 32,
+          "min": 32,
+          "max": 64
+        }
+      },
+      "argv": [
+        "BandMath",
+        "/otb/lib/otb/applications",
+        "-il",
+        "/input/source.tif",
+        "-exp",
+        "{preset}",
+        "-ram",
+        "{memoryMb}",
+        "-out",
+        "/tmp/edge.tif",
+        "float"
+      ],
+      "dependency": "BandMath"
+    },
+    "BandMath-scale": {
+      "preset": "scale",
+      "parameters": {
+        "memoryMb": {
+          "type": "integer",
+          "choices": [
+            32,
+            64
+          ],
+          "default": 32,
+          "min": 32,
+          "max": 64
+        },
+        "scale": {
+          "type": "number",
+          "min": 0.01,
+          "max": 100,
+          "default": 1
+        }
+      },
+      "argv": [
+        "BandMath",
+        "/otb/lib/otb/applications",
+        "-il",
+        "/input/source.tif",
+        "-exp",
+        "{preset}",
+        "-ram",
+        "{memoryMb}",
+        "-out",
+        "/tmp/edge.tif",
+        "float"
+      ],
+      "dependency": "BandMath"
+    },
+    "Segmentation-meanshift-raster": {
+      "parameters": {
+        "memoryMb": {
+          "type": "integer",
+          "choices": [
+            32,
+            64
+          ],
+          "default": 32,
+          "min": 32,
+          "max": 64
+        },
+        "spatialRadius": {
+          "type": "integer",
+          "min": 1,
+          "max": 20,
+          "default": 5
+        },
+        "rangeRadius": {
+          "type": "number",
+          "min": 0.01,
+          "max": 200,
+          "default": 15
+        }
+      },
+      "argv": [
+        "Segmentation",
+        "/otb/lib/otb/applications",
+        "-in",
+        "/input/source.tif",
+        "-filter",
+        "meanshift",
+        "-filter.meanshift.spatialr",
+        "{spatialRadius}",
+        "-filter.meanshift.ranger",
+        "{rangeRadius}",
+        "-mode",
+        "raster",
+        "-mode.raster.out",
+        "/tmp/edge.tif",
+        "-ram",
+        "{memoryMb}"
+      ],
+      "dependency": "Segmentation"
+    }
+  }
+}

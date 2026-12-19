@@ -1,0 +1,145 @@
+{
+  "native:centroids": {
+    "input": "gpkg",
+    "output": "gpkg",
+    "projectedMetres": true,
+    "parameters": {
+      "ALL_PARTS": {
+        "type": "boolean",
+        "default": false
+      }
+    },
+    "parameterTypes": {
+      "ALL_PARTS": "boolean"
+    }
+  },
+  "native:buffer": {
+    "input": "gpkg",
+    "output": "gpkg",
+    "projectedMetres": true,
+    "parameters": {
+      "DISTANCE": {
+        "type": "number",
+        "min": 0.001,
+        "max": 100000,
+        "required": true
+      },
+      "SEGMENTS": {
+        "type": "integer",
+        "min": 1,
+        "max": 32,
+        "default": 5
+      },
+      "DISSOLVE": {
+        "type": "boolean",
+        "default": false
+      }
+    },
+    "parameterTypes": {
+      "DISTANCE": "distance",
+      "SEGMENTS": "number",
+      "DISSOLVE": "boolean"
+    }
+  },
+  "native:clip": {
+    "input": "gpkg",
+    "output": "gpkg",
+    "overlay": "OVERLAY",
+    "parameters": {},
+    "parameterTypes": {}
+  },
+  "native:dissolve": {
+    "input": "gpkg",
+    "output": "gpkg",
+    "parameters": {
+      "SEPARATE_DISJOINT": {
+        "type": "boolean",
+        "default": false
+      }
+    },
+    "parameterTypes": {
+      "SEPARATE_DISJOINT": "boolean"
+    }
+  },
+  "native:intersection": {
+    "input": "gpkg",
+    "output": "gpkg",
+    "overlay": "OVERLAY",
+    "parameters": {},
+    "parameterTypes": {}
+  },
+  "native:fixgeometries": {
+    "input": "gpkg",
+    "output": "gpkg",
+    "parameters": {
+      "METHOD": {
+        "type": "integer",
+        "min": 0,
+        "max": 1,
+        "default": 0
+      }
+    },
+    "parameterTypes": {
+      "METHOD": "enum"
+    }
+  },
+  "native:reprojectlayer": {
+    "input": "gpkg",
+    "output": "gpkg",
+    "parameters": {
+      "TARGET_CRS": {
+        "type": "string",
+        "minLength": 6,
+        "maxLength": 11,
+        "required": true
+      }
+    },
+    "parameterTypes": {
+      "TARGET_CRS": "crs"
+    }
+  },
+  "gdal:cliprasterbymasklayer": {
+    "input": "tif",
+    "output": "tif",
+    "overlay": "MASK",
+    "projectedMetres": true,
+    "parameters": {
+      "CROP_TO_CUTLINE": {
+        "type": "boolean",
+        "default": true
+      },
+      "KEEP_RESOLUTION": {
+        "type": "boolean",
+        "default": true
+      }
+    },
+    "parameterTypes": {
+      "CROP_TO_CUTLINE": "boolean",
+      "KEEP_RESOLUTION": "boolean"
+    }
+  },
+  "gdal:slope": {
+    "input": "tif",
+    "output": "tif",
+    "projectedMetres": true,
+    "parameters": {
+      "AS_PERCENT": {
+        "type": "boolean",
+        "default": false
+      },
+      "COMPUTE_EDGES": {
+        "type": "boolean",
+        "default": false
+      },
+      "ZEVENBERGEN": {
+        "type": "boolean",
+        "default": false
+      }
+    },
+    "parameterTypes": {
+      "AS_PERCENT": "boolean",
+      "COMPUTE_EDGES": "boolean",
+      "ZEVENBERGEN": "boolean"
+    }
+  }
+}

@@ -1,5 +1,6 @@
 /** Chinese copy for read-only GIS previews, workbench controls, 3D sandbox, and refusal states. */
 export const zh = {
+  qgisUnavailable: '请在当前会话的 QGIS Studio 中打开工程并重新渲染地图，然后重试。',
   attachSelection: '添加选择到对话', attached: '已添加到输入框', attachFailed: '无法添加，请刷新预览并检查当前对话。',
 
   datasetView: '图层与属性', datasetCap: '数据集超出当前预览大小上限（GeoJSON 32 MiB，其余启用格式 256 MiB）',
@@ -42,6 +43,7 @@ export type GisKey = keyof typeof zh
 
 /** English copy for the GIS workbench interface. */
 export const en: Record<GisKey, string> = {
+  qgisUnavailable: 'Open the project in QGIS Studio in this session, render the map and try again.',
   attachSelection: 'Attach selection', attached: 'Added to draft', attachFailed: 'Refresh the preview and check the active conversation.',
 
   datasetView: 'Layers and attributes', datasetCap: 'Dataset exceeds preview size cap (32 MiB GeoJSON, 256 MiB other formats)',

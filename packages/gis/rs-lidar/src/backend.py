@@ -10,6 +10,10 @@ import os
 import resource
 import sys
 
+sys.path.insert(0, str(Path(__file__).parent))
+from profile_worker import ProfileRefusal, select_profile
+
+
 PROFILE = json.loads(Path('/app/backend-profile.json').read_text())
 LIMITS = PROFILE["limits"]
 HDF5_SIGNATURE = b"\x89HDF\r\n\x1a\n"
@@ -122,7 +126,12 @@ def available(dataset, value):
     return math.isfinite(value) and (nodata is None or value != nodata)
 
 
-def compute(gdal, np, request):
+def check_return_quality(stale_class, degrade_class, settings):
+    require(stale_class == settings["goodStaleReturnFlag"] and degrade_class == settings["goodDegradeFlag"],
+            "QUALITY_EXCLUDED")
+
+
+def compute(gdal, np, request, settings):
     path = Path("/input/gedi.h5")
     with path.open("rb") as stream:
         require(stream.read(8) == HDF5_SIGNATURE, "INVALID_HDF5")
@@ -181,7 +190,7 @@ def compute(gdal, np, request):
             units=("", "counts from the ADC", "ADC counts", "counts"),
         )
         require(
-            1 <= start <= total_samples and count >= 2 and start - 1 + count <= total_samples,
+            1 <= start <= total_samples and count >= settings["minSamples"] and start - 1 + count <= total_samples,
             "WAVEFORM_RANGE",
         )
         require(count <= LIMITS["maxSamples"], "BUDGET_EXCEEDED")
@@ -191,9 +200,9 @@ def compute(gdal, np, request):
         degrade, _ = vector(
             geo, "degrade", (gdal.GDT_Byte, gdal.GDT_Int8), maximum, exact=total_shots, units=("", "flag")
         )
-        require(
-            scalar(np, stale, "=u1", row) == 0 and scalar(np, degrade, "=u1", row) == 0, "QUALITY_EXCLUDED"
-        )
+        stale_class = scalar(np, stale, "=u1", row)
+        degrade_class = scalar(np, degrade, "=u1", row)
+        check_return_quality(stale_class, degrade_class, settings)
         ancillary = group(beam, "ancillary")
         epoch, _ = vector(
             ancillary, "master_time_epoch", (gdal.GDT_Float64,), 1, exact=1, units=("", "seconds")
@@ -210,7 +219,7 @@ def compute(gdal, np, request):
             for coordinate, minval, maxval, units in [
                 ("longitude", -180, 180, ("", "degrees_east", "degrees")),
                 ("latitude", -90, 90, ("", "degrees_north", "degrees")),
-                ("elevation", -1000, 15000, ("", "meters", "metres", "m")),
+                ("elevation", settings["minTerrainHeightM"], settings["maxTerrainHeightM"], ("", "meters", "metres", "m")),
             ]:
                 key = coordinate + "_" + suffix
                 position, _ = vector(geo, key, (gdal.GDT_Float64,), maximum, exact=total_shots, units=units)
@@ -218,10 +227,11 @@ def compute(gdal, np, request):
                 require(available(position, value) and minval <= value <= maxval, "INVALID_ENDPOINT")
                 endpoint.append(value)
             positions[label] = endpoint
-        require(positions["bin0"][2] > positions["lastBin"][2], "INVALID_ENDPOINT")
+        span = positions["bin0"][2] - positions["lastBin"][2]
+        require(span > 0 and span >= settings["minCanopySpanM"], "INVALID_ENDPOINT")
         values = read(np, waveform, "=f4", start - 1, count)
         require(
-            all(available(waveform, value) and abs(value) <= 100000000 for value in values),
+            all(available(waveform, value) and abs(value) <= settings["maxAbsAdc"] for value in values),
             "INVALID_WAVEFORM",
         )
     output = Path("/output/waveform.csv")
@@ -254,8 +264,8 @@ def compute(gdal, np, request):
         maximumAdc=float(values.max()),
         meanAdc=math.fsum(values.tolist()) / count,
         peakBinZeroBased=int(values.argmax()),
-        staleReturnFlag=0,
-        degradeFlag=0,
+        staleReturnFlag=stale_class,
+        degradeFlag=degrade_class,
     )
 
 
@@ -269,8 +279,8 @@ def main():
                 build=f"GDAL {PROFILE['gdal']} / HDF5 {PROFILE['hdf5']} / NumPy {PROFILE['numpy']}",
             )
         else:
-            result = compute(gdal, np, json.loads(Path("/input/request.json").read_text()))
-    except Refusal as exc:
+            result = compute(gdal, np, json.loads(Path("/input/request.json").read_text()), select_profile())
+    except (Refusal, ProfileRefusal) as exc:
         result = dict(status="error", code=str(exc))
     except Exception:
         result = dict(status="error", code="BACKEND_UNAVAILABLE" if probe else "BACKEND_FAILED")

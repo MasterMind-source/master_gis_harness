@@ -27,7 +27,11 @@ Enable the optional Linux bundle in a writable DSH Session workspace. For each a
 
 Call `spectral.match_angle` with the approved `input`, a `top` count from 1 to 10, and an unused `output` of the form `runs/name.json`. Marked bands and query nulls are removed from all comparisons. At least three bands and a nonzero query must remain. A reference with a null or zero norm on the retained set is excluded and its reason appears in the receipt. Each comparison uses the same retained bands and unweighted spectral angle in radians. Results sort by ascending angle, with exact ties ordered by ID. FWHM records the supplied passband identity.
 
-The `gis-harness/reflectance-angle-receipt@1.0` JSON includes the full ranking, excluded references, selected indexes, source identifiers, approval hash, and execution identity. The tool result provides the top matches and receipt SHA-256. Input is bounded to 4 MiB, 512 bands and 256 references. The receipt needs a local workspace that supports hard links and Linux procfs. `CANCELLED` confirms an operation stopped before publication. `OUTPUT_COMMITTED` supplies the receipt reference if publication wins cancellation. `OUTCOME_UNKNOWN` requires inspection before retry.
+The `gis-harness/reflectance-angle-receipt@1.0` JSON includes the full ranking, excluded references, selected indexes, source identifiers, approval hash, and execution identity. The tool result provides the top matches and receipt SHA-256. Input is bounded to 4 MiB, 512 bands and 256 references. The receipt needs a local workspace that supports exclusive renames and Linux procfs. `CANCELLED` confirms an operation stopped before publication. `OUTPUT_COMMITTED` supplies the receipt reference if publication wins cancellation. `OUTCOME_UNKNOWN` requires inspection before retry.
+
+将 `assetRegistryRoot` 设为资产注册表目录即可启用已安装的配置。使用[内置配置](src/dataset-profile.json)作为 `dataset-profile` 包的 JSON 模板。选择已安装配置时，提供 `profileId`（包根目录下去掉扩展名的 JSON 文件名）、`profilePack` 和完整的 `assetSnapshotDigest`。省略这些字段时使用摘要固定的默认配置。显式选择时，回执记录快照摘要和配置文件的 SHA-256。
+
+传感器配置提供波长范围、可选的精确波段中心、从 1 开始编号的排除波段和最少共用波段数。提供一对从 1 开始编号的波段，可使用保留波段计算查询光谱的归一化差异指数。
 
 <a id="dev-note"></a>
 ## 开发备注

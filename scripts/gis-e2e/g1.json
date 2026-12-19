@@ -34,11 +34,13 @@
     ]
   },
   {
-    "id":"resources","group":"G1","prompt":"Prepare stations, licensed transport symbols and a land-area legend for an offline atlas.",
+    "id":"resources","group":"G1","prompt":"Prepare stations, licensed transport symbols and a land-area legend for an offline atlas. Resolve the builtin point and line symbols and classify [1, 2, null, 4, 5] into two equal intervals.",
     "tools":[
       {"name":"gis_io_convert.batch","args":{"composite":{"inputs":["assets/points.csv"],"output":"resource_sites.gpkg","options":{"longitude":"lon","latitude":"lat"}}},"facts":{"featureCount":2,"crsEpsg":4326,"duplicatesRemoved":1},"read":{"features":2,"epsg":4326,"first":"A"},"preview":true},
       {"name":"map.assets.import_maki","args":{"input":"assets/maki-8.2.0.tgz","symbols":["hospital","airport","harbor"],"output":"runs/transport"},"facts":{"importedSymbols":3},"read":{"importedSymbols":3}},
-      {"name":"map.statistics.area_legend","args":{"input":"assets/2024_Gaz_state_national.zip","field":"ALAND","classCount":5,"output":"runs/legend"},"facts":{"recordCount":52},"read":{"recordCount":52}}
+      {"name":"map.statistics.area_legend","args":{"input":"assets/2024_Gaz_state_national.zip","field":"ALAND","classCount":5,"output":"runs/legend"},"facts":{"recordCount":52},"read":{"recordCount":52}},
+      {"name":"map.assets.resolve_symbols","args":{"symbols":["@builtin:point","@builtin:line"],"output":"runs/builtin"},"facts":{"importedSymbols":2,"activePackCount":0},"read":{"schema_id":"gis-harness/svg-symbol-manifest@1.0","importedSymbols":2,"activePackCount":0}},
+      {"name":"map.statistics.classify","args":{"values":[1,2,null,4,5],"method":"equal","k":2,"output":"runs/classes"},"facts":{"validCount":4,"missingCount":1,"actualClasses":2},"read":{"schema_id":"gis-harness/thematic-legend@1.0","validCount":4,"missingCount":1,"breaks":[1,3,5]}}
     ]
   },
   {

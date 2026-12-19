@@ -1,5 +1,5 @@
 ---
-description: "Filter an approved GeoTIFF grid with the GRASS 3-by-3 focal median."
+description: "Filter an approved GeoTIFF or derive slope, aspect and flow accumulation on its grid with GRASS."
 kind: package-bundle
 ---
 
@@ -9,11 +9,12 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-Filter an approved GeoTIFF grid with the GRASS 3-by-3 focal median.
+Filter an approved GeoTIFF or derive slope, aspect and flow accumulation on its grid with GRASS.
 
 ## Table of Contents
 
 - [Usage](#usage)
+- [Choose a recipe](#choose-a-recipe)
 - [Set up a deployment](#set-up-a-deployment)
 - [Run and read back a grid](#run-and-read-back-a-grid)
 - [Dev Note](#dev-note)
@@ -22,7 +23,15 @@ Filter an approved GeoTIFF grid with the GRASS 3-by-3 focal median.
 
 ## Usage
 
-This optional Host plugin exposes `gis_ext_grass_gis.run` for the fixed `r.neighbors` median recipe. The tested deployment uses Fedora 43 x86-64, GRASS 8.4.1 and GDAL 3.11.5. It uses native DSH Session, sandbox policy and subprocess services. It has zero GIS plugin dependencies.
+This optional Host plugin exposes `gis_ext_grass_gis.run` for the fixed `r.neighbors` median recipe. The tested deployment uses Fedora 43 x86-64, GRASS 8.4.1 and GDAL 3.11.5. It uses native DSH Session, sandbox policy and subprocess services.
+
+## Choose a recipe
+
+Select `r.slope.aspect.slope`, `r.slope.aspect.aspect`, `r.watershed.accumulation` or `r.mapcalc-safe-preset` through `recipe`. The map algebra preset clamps negative values to zero. Keep the existing request fields for the input grid and destination. Set `recipeBackendHashes` to the approved hashes for any extra GRASS modules you enable, keyed by executable basename.
+
+See the [recipe definitions](src/recipes.json) for parameter names, bounds and defaults. For a builtin recipe, an omitted `assetSnapshotDigest` selects the packaged family. If you supply the digest, it must match that family.
+
+For an installed [Recipe pack](../asset-registry/README.md), set `assetRegistryRoot` to the canonical registry directory. Supply the pack ID in `recipePack`, the manifest filename stem in `recipe`, and the exact `assetSnapshotDigest`. The pack may narrow the builtin parameter bounds and set defaults for an approved operation. The host and worker verify the same snapshot before execution, and the receipt records the selected algorithm and digest.
 
 ## Set up a deployment
 
@@ -58,4 +67,4 @@ The schema joins the enabled request tool set. Result summaries enter normal too
 
 ## Known Limitations and Deferred Work
 
-- The approved GeoTIFF and CRS profile covers this one window shape and method. Other modules, CRS profiles, remote execution and platforms need separate validation. The package uses system-installed GRASS and GDAL. Scientific and business validation remain `UNVERIFIED`. Set `DSH_GIS_GRASS_BACKEND_READY=1` on the pinned deployment to run the keyless SDK snapshot. [SDK replay](../../../snapshots/sdk/gis-ext-grass-gis/snapshot.yml)
+- The GeoTIFF and CRS profile applies to every recipe. Further GRASS modules, CRS profiles, remote execution and platforms require separate validation. The package uses system-installed GRASS and GDAL. Scientific and business validation remain `UNVERIFIED`. Set `DSH_GIS_GRASS_BACKEND_READY=1` on the pinned deployment to run the keyless SDK snapshot. [SDK replay](../../../snapshots/sdk/gis-ext-grass-gis/snapshot.yml)

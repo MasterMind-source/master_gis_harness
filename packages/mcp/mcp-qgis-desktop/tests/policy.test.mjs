@@ -14,7 +14,7 @@ import ToolRuntime from '@deepseek-ai/dsh-tools'
 import { ToolExecutionPipeline } from '@deepseek-ai/dsh-tools/pipeline'
 import * as Native from '@deepseek-ai/dsh-tool-executor-native'
 import { defineContentToolFixture, executeToolFixture } from '@deepseek-ai/dsh-tool-testkit'
-import { apply, ExclusiveRoutes, mountIngestion, mountRoutePolicy, schemaPin } from '../lib/index.js'
+import { apply, ExclusiveRoutes, mountIngestion, mountRoutePolicy, schemaPin } from '../src/index.ts'
 
 const inspect = 'mcp__qgis__inspect'
 const write = 'mcp__qgis__write'
@@ -31,7 +31,7 @@ async function until(check) {
   }
 }
 
-async function fixture(t, { initial = 'healthy', directory, backend, execute = passthrough, routeRevisions, strict = true, collision = false } = {}) {
+async function fixture(t, { initial = 'healthy', directory, backend, execute = passthrough, routeRevisions, unconfigured = false, strict = true, collision = false } = {}) {
   const ctx = new Context()
   await ctx.plugin(SystemPrompt)
   await ctx.plugin(ToolRuntime)
@@ -46,6 +46,16 @@ async function fixture(t, { initial = 'healthy', directory, backend, execute = p
   }))
   const mode = value => writeFile(join(folder, 'mode'), value)
   await mode(initial)
+  const agent = { id: 'test-agent', ctx, session: { id: 'test-agent' } }
+  if (!unconfigured && !routeRevisions) {
+    const routes = new ExclusiveRoutes()
+    const key = { task: 'fixture', capability: 'desktop', target: folder }
+    const revision = routes.select(key, { provider: 'mcp', write: true })
+    routeRevisions = { inspect: revision, write: revision }
+    mountRoutePolicy(ctx, routes, [inspect, write].map(name => ({
+      key, name, sessionId: agent.session.id, provider: 'mcp', write: name === write && execute === passthrough, matchesTarget: () => true,
+    })))
+  }
   const mount = () => apply(ctx, {
     policy: {
       tools: {
@@ -64,14 +74,23 @@ async function fixture(t, { initial = 'healthy', directory, backend, execute = p
     execute, routeRevisions,
   })
   const invoke = (name, extra = {}) => executeToolFixture(ctx, {
-    callId: ToolCallId(crypto.randomUUID()), name, arguments: {}, signal, ...extra,
+    callId: ToolCallId(crypto.randomUUID()), name, arguments: {}, signal, agent, ...extra,
   })
-  const agent = { id: 'test-agent', ctx }
   const snapshot = () => ctx.tools.resolve({ agent, modelSelection: { provider: 'unused', model: 'unused' }, signal })
   const exists = name => existsSync(join(folder, name))
   const listed = async value => exists('listed') && await readFile(join(folder, 'listed'), 'utf8') === value
   return { ctx, mount, mode, invoke, agent, snapshot, exists, listed, release: name => writeFile(join(folder, name), '') }
 }
+
+test('declared MCP tools with no configured route are denied before reaching the endpoint', async t => {
+  const f = await fixture(t, { unconfigured: true })
+  await f.mount()
+  assert.equal(f.ctx.get('gisMcpInventory').revision(inspect), null)
+  const result = await f.invoke(inspect)
+  assert.equal(result.isError, true)
+  assert.match(JSON.stringify(result), /ROUTE_DENIED/)
+  assert.equal(f.exists('entered-inspect'), false)
+})
 
 test('a initial schema mismatch rejects and registers no tools', async t => {
   const f = await fixture(t, { initial: 'drift' })
@@ -266,6 +285,8 @@ test('E5 inspects and writes a real QGIS project over the MCP transport', {
   assert.equal(readback.value.schemaVersion, 2)
   assert.equal(readback.value.sha256, receipt.sha256)
   assert.equal(readback.value.source.verified, true, JSON.stringify(readback))
+  assert.equal(readback.value.source.callId, call.id)
+  assert.equal(readback.value.source.recordedHash, receipt.sha256)
   assert.equal(readback.value.scienceStatus, 'VERIFIED')
   await writeFile(join(directory, 'mcp-project-readback.json'),
     JSON.stringify({ before, receipt, revision, next, native: native.value, imported: imported.value, readback }, null, 2) + '\n')

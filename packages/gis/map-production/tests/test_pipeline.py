@@ -1,0 +1,138 @@
+"""Render the unified cartography workflow with native PyQGIS from source inputs."""
+
+from hashlib import sha256
+import json
+from pathlib import Path
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+import unittest
+from unittest.mock import patch
+
+GIS = Path(__file__).resolve().parents[2]
+SOURCES = [str(GIS / name / "src") for name in
+               ("map-layout", "map-production", "map-assets", "map-atlas", "map-labeling", "map-styling")]
+sys.path[:0] = SOURCES
+import pipeline
+from print_worker import parse_qpt
+from safe_xml import Refusal
+from symbol_worker import encode
+
+
+class ProductionPipelineTests(unittest.TestCase):
+    def test_joint_print_and_multi_page_atlas(self):
+        from osgeo import gdal, osr
+        from qgis.core import Qgis
+
+        gdal.UseExceptions()
+        with TemporaryDirectory(prefix="gis-cartography-test-") as folder:
+            inputs = Path(folder)
+            output = inputs / "output"
+            output.mkdir()
+            coverage = inputs / "coverage.geojson"
+            shapes = []
+            for fid, (x, name) in enumerate(((0, "第一图"), (3, "第二图"))):
+                ring = [[x, 0], [x + 1, 0], [x + 1, 1], [x, 1], [x, 0]]
+                shapes.append({"type": "Feature", "id": fid, "geometry": {"type": "Polygon", "coordinates": [ring]},
+                               "properties": {"name": name}})
+            coverage.write_bytes(encode({"type": "FeatureCollection", "features": shapes}))
+            point = inputs / "points.geojson"
+            point.write_bytes(encode({"type": "FeatureCollection", "features": [
+                {"type": "Feature", "id": 1, "geometry": {"type": "Point", "coordinates": [0.5, 0.5]}, "properties": {}},
+                {"type": "Feature", "id": 2, "geometry": {"type": "Point", "coordinates": [1.5, 0.5]}, "properties": {}},
+            ]}))
+            raster = gdal.GetDriverByName("GTiff").Create(str(inputs / "base.tif"), 4, 2, 1)
+            crs = osr.SpatialReference()
+            crs.ImportFromEPSG(4326)
+            raster.SetProjection(crs.ExportToWkt())
+            raster.SetGeoTransform((0, 1, 0, 2, 0, -1))
+            raster.GetRasterBand(1).Fill(1)
+            raster.Close()
+            descriptor = [sha256(coverage.read_bytes()).hexdigest(), "ogr", "", "", "EPSG:4326"]
+            snapshot = dict(revision=7, layerId="coverage.2026", dataDigest=sha256(json.dumps(descriptor).encode()).hexdigest())
+            rows = [
+                dict(id="points", title="Points", alias="points.geojson", labelRequested=False),
+                dict(id="coverage", title="Coverage", alias="coverage.geojson", snapshot=snapshot, labelRequested=True,
+                     obstacleWeight=0, labels=dict(field="name", placement="polygon", priority=5, spacingMm=1,
+                                                  sizePt=8, color="#142133", halo=dict(color="#ffffff", widthMm=0.5))),
+                dict(id="base", title="Base", alias="base.tif", labelRequested=False),
+            ]
+            modes = ["png", "tiff", "pdf", "svg"]
+            driver = gdal.GetDriverByName("PDF")
+            if driver and driver.GetMetadataItem("DCAP_CREATE") == "YES" and driver.GetMetadataItem("DMD_OPENOPTIONLIST"):
+                modes.append("geopdf")
+            atlas = {
+                "coverageLayer": "coverage", "pageName": '"name"', "crs": "EPSG:3857",
+                "page": {"width": 110, "height": 85, "dpi": 150},
+                "main": {"x": 3, "y": 12, "width": 103, "height": 69, "layers": ["points", "coverage", "base"]},
+                "index": {"x": 74, "y": 14, "width": 29, "height": 22, "layers": ["coverage"],
+                          "extent": [-300000, -250000, 800000, 350000]},
+                "scale": {"mode": "margin", "percent": 12}, "formats": modes,
+            }
+            layout = {
+                "page": {"width": 165, "height": 110, "dpi": 100},
+                "frames": [
+                    dict(id="main", role="primary", x=4, y=18, width=100, height=75, layers=["points", "coverage", "base"],
+                         crs="EPSG:3857", extent=[-20000, -20000, 480000, 155000]),
+                    dict(id="overview", role="inset", x=108, y=18, width=53, height=35, layers=["coverage"],
+                         crs="EPSG:3857", extent=[-300000, -250000, 800000, 350000]),
+                ],
+                "title": dict(x=4, y=2, width=100, height=14, text="Map", fontSize=14),
+            }
+            data = b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><circle cx="8" cy="8" r="4"/></svg>'
+            file = dict(path="point.svg", sha256=sha256(data).hexdigest(), size=len(data))
+            pack = dict(schemaVersion=1, packId="survey", version="1", kind="symbol-pack", files=[file])
+            packed = dict(schemaVersion=1, packDigest=sha256(encode(pack)).hexdigest(),
+                          **{key: value for key, value in pack.items() if key != "schemaVersion"})
+            digest = sha256(encode(dict(schemaVersion=1, activePacks=[packed]))).hexdigest()
+            (inputs / "snapshot.json").write_bytes(encode(dict(schemaVersion=1, assetSnapshotDigest=digest, activePacks=[packed])))
+            (inputs / "symbol-0.svg").write_bytes(data)
+            request = dict(layers=rows, layout=layout, atlas=atlas, qgisPrefix="/usr", qgisVersion=Qgis.QGIS_VERSION,
+                           assetSnapshotDigest=digest, outputBytes=16 * 2**20, symbols=["survey:point"], styles=[
+                               dict(id="points", kind="single", geometry="point", symbol=dict(color="#345b67", svg="survey:point")),
+                               dict(id="base", kind="pseudocolor", band=1, mode="discrete", stops=[
+                                   dict(value=1, label="Land", color="#d0e1d8"), dict(value=2, label="Water", color="#cde5fa")]),
+                           ], tweaks=[dict(target="coverage", selection=dict(**snapshot, fid=0), fids=["0"], mode="feature",
+                                           symbol=dict(color="#ee2020"))])
+            plan_request = dict(operation="plan", spec=atlas, layers=rows, qgisPrefix="/usr", qgisVersion=Qgis.QGIS_VERSION)
+            planner = """
+import json, sys
+from pathlib import Path
+sys.path[:0] = json.loads(sys.argv[1])
+from pipeline import run
+print(json.dumps(run(json.load(sys.stdin), Path(sys.argv[2]), Path(sys.argv[3]))))
+"""
+            plan = json.loads(subprocess.check_output(
+                [sys.executable, "-B", "-c", planner, json.dumps(SOURCES), str(inputs), str(output)],
+                input=encode(plan_request)))
+            with patch.object(pipeline, "__file__", str(GIS / "map-assets/src/pipeline.py")):
+                reply = pipeline.run(request, inputs, output)
+            manifest_bytes = (output / "production.json").read_bytes()
+            manifest = json.loads(manifest_bytes)
+            self.assertEqual(reply["manifestSha256"], sha256(manifest_bytes).hexdigest())
+            self.assertEqual((manifest["frameCount"], manifest["selectedFeatureCount"], manifest["labeledLayerCount"]), (2, 1, 1))
+            self.assertGreater(manifest["placedLabelCount"], 0)
+            self.assertEqual(plan["pages"], [{key: value for key, value in page.items() if key != "files"} for page in manifest["pages"]])
+            self.assertEqual([entry["format"] for entry in manifest["pages"][1]["files"]], modes)
+            self.assertEqual(parse_qpt(output / "layout.qpt", {"coverage", "points", "base"}), layout)
+            self.assertIn("Labeling", (output / "labels-coverage.qml").read_text())
+            self.assertIn(digest, (output / "style.sld").read_text())
+            self.assertIn("$id IN (0)", (output / "tweak-coverage.qml").read_text())
+            for entry in manifest["files"]:
+                self.assertEqual(entry["sha256"], sha256((output / entry["file"]).read_bytes()).hexdigest())
+
+    def test_target_rejects_stale_layer_and_data_and_unknown_fid(self):
+        snapshot = dict(revision=3, layerId="places", dataDigest="a" * 64)
+        change = dict(selection=dict(**snapshot, fid=6), fids=["6"])
+        self.assertEqual(pipeline.selected_ids(dict(snapshot=snapshot), change, "a" * 64, lambda fid: fid == 6), ["6"])
+        cases = [(dict(snapshot=snapshot), "b" * 64, True, "SELECTION_DRIFT"),
+                 (dict(snapshot={**snapshot, "layerId": "other"}), "a" * 64, True, "SELECTION_DRIFT"),
+                 (dict(snapshot=snapshot), "a" * 64, False, "INVALID_SELECTION")]
+        for binding, digest, exists, code in cases:
+            with self.assertRaises(Refusal) as failure:
+                pipeline.selected_ids(binding, change, digest, lambda _: exists)
+            self.assertEqual(failure.exception.code, code)
+
+
+if __name__ == "__main__":
+    unittest.main()

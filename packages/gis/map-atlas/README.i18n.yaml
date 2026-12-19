@@ -1,0 +1,43 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/gis/map-atlas/README.md
+/:
+  en: 978883cb0e3fd5b5
+  zh: a3e2b2b6b96e7111
+/gis-map-atlas:
+  en: a42a421eb2f17746
+  zh: 5320a69cb61119f6
+/gis-map-atlas/summary:
+  en: b19925612a79f3ca
+  zh: bb062659e367cece
+/gis-map-atlas/table-of-contents:
+  en: ec3f0569b2c518cd
+  zh: 1f542c7680b35be0
+/gis-map-atlas/usage:
+  en: a0bc111867326b67
+  zh: f158043eb933a31d
+/gis-map-atlas/atlas-exports:
+  en: 43f4eab5dc358842
+  zh: 640bb7552b2609a7
+/gis-map-atlas/dev-note:
+  en: da96cb7448fac096
+  zh: 12adbf4672178a5f
+/gis-map-atlas/model-experience:
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/gis-map-atlas/model-experience/session-context:
+  en: b25f1b45c3311735
+  zh: 402a86ccfb308b77
+/gis-map-atlas/model-experience/session-context/what-the-model-sees:
+  en: 397d4aab8afbd180
+  zh: df249d65897a2b07
+/gis-map-atlas/model-experience/session-context/token-effect:
+  en: 9d6134bf65d869d7
+  zh: 49d42ff921b149d0
+/gis-map-atlas/model-experience/session-context/kv-cache-effect:
+  en: f163b5c3f42f654e
+  zh: 32b56be1b30b54ae
+/gis-map-atlas/known-limitations-and-deferred-work:
+  en: 6cce9e00bb9a0767
+  zh: 1aab3264916638d0

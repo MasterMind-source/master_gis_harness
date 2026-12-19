@@ -11,6 +11,9 @@ const rows = Object.values(packs)
 const all = 'gis-pack-workbench-all'
 const dev = 'gis-pack-geoai-dev'
 const rs = 'gis-pack-remote-sensing'
+const pro = 'gis-pack-cartography-pro'
+const alias = 'gis-pack-cartography'
+const qgis = 'gis-pack-qgis'
 
 test('local packs partition the catalog and exclude remote providers', () => {
   const owned = rows.flatMap(row => [...row.plugins ?? [], ...row.deferred ?? []])
@@ -88,8 +91,48 @@ test('selections are order independent and remote sensing defers only the 15 the
     .filter(row => mixed.deferred.includes(row.id)).every(row => row.disabled === true))
 })
 
-test('Windows launcher budgets apply only to built-in settings and leave Linux profiles intact', () => {
-  const selection = compose(packs, ['gis-pack-cartography', 'gis-pack-vector-data'])
+void test('compatibility resolves directly to the same flat cartography suite', () => {
+  assert.ok(rows.every(row => (row.packs ?? []).includes(alias) === false))
+  assert.deepEqual(compose(packs, [alias, pro]), compose(packs, [pro]))
+  assert.deepEqual(packs[pro].plugins.toSorted(), [
+    'gis-map-assets', 'gis-map-atlas', 'gis-map-compliance', 'gis-map-labeling', 'gis-map-layout',
+    'gis-map-production', 'gis-map-statistics', 'gis-map-styling',
+  ])
+  for (const id of ['gis-pack-scenario-parcel-map', 'gis-pack-scenario-watershed-map', all]) {
+    assert.ok(packs[id].packs.includes(pro))
+  }
+})
+
+void test('pack selection enables reviewed cartography configs and keeps QGIS connector and Processing opt-in', () => {
+  const choice = compose(packs, [pro])
+  const map = launcherPatch(choice)
+  const tools = map.find(row => row.id === 'preset-gis-core').config.plugins
+  for (const plugin of packs[pro].plugins) {
+    const row = tools.find(row => row.id === plugin)
+    assert.equal(row.disabled, undefined)
+    assert.ok(row.config)
+  }
+  assert.equal(tools.find(row => row.id === 'gis-map-production').config.cartography, true)
+  assert.equal(compileProfiles()['gis-core'].preset.plugins.find(row => row.id === 'gis-map-production').config.cartography, undefined)
+  assert.doesNotMatch(JSON.stringify(map), /gis-qgis-studio|gis-ext-qgis-processing|mcp-qgis-desktop/u)
+  const selected = compose(packs, [qgis])
+  assert.deepEqual(selected.mcpConnectors, ['mcp-qgis-desktop'])
+  assert.deepEqual(packs[qgis].plugins.toSorted(), ['gis-ext-qgis-processing', 'gis-qgis-layout-bridge', 'gis-qgis-studio'])
+  assert.ok(compose(packs, [all]).enabledPacks.includes(qgis))
+  const patch = launcherPatch(selected)
+  const hosts = patch.flatMap(row => row.insert ?? [])
+  assert.match(hosts.find(row => row.id === 'gis-qgis-studio').name, /qgis-studio\/lib\/index\.js$/u)
+  assert.match(hosts.find(row => row.id === 'gis-qgis-layout-bridge').name, /qgis-studio\/lib\/layout-bridge\.js$/u)
+  const bridge = patch.find(row => row.id === 'gis-plugin-activation').config.entries.find(row => row.id === 'gis-qgis-layout-bridge')
+  assert.deepEqual(bridge.requires, ['gis-qgis-studio'])
+  const processing = rows => rows.find(row => row.id === 'preset-gis-core').config.plugins.find(row => row.id === 'gis-ext-qgis-processing')
+  assert.equal(processing(patch).disabled, true)
+  assert.equal(processing(launcherPatch(selected, { 'gis-ext-qgis-processing': {} })).disabled, undefined)
+  assert.doesNotMatch(JSON.stringify(patch), /gis-map-production|mcp-qgis-desktop/u)
+})
+
+void test('Windows launcher budgets apply only to built-in settings and leave Linux profile limits intact', () => {
+  const selection = compose(packs, [pro, 'gis-pack-vector-data'])
   const rowsFor = (platform, configs) => launcherPatch(selection, configs, platform)
     .find(row => row.id === 'preset-gis-core').config.plugins
   const windows = rowsFor('win32')
@@ -98,7 +141,8 @@ test('Windows launcher budgets apply only to built-in settings and leave Linux p
     assert.equal(config[key], 2 ** 31)
     assert.equal(config.timeoutMs, 60_000)
     const linux = rowsFor('linux').find(row => row.id === id).config
-    assert.deepEqual(linux, source.rows[id].config)
+    assert.equal(linux[key], source.rows[id].config[key])
+    assert.equal(linux.timeoutMs, source.rows[id].config.timeoutMs)
     const overrides = { [id]: { ...linux, timeoutMs: 20_000 } }
     assert.deepEqual(rowsFor('win32', overrides).find(row => row.id === id).config,
       rowsFor('linux', overrides).find(row => row.id === id).config)

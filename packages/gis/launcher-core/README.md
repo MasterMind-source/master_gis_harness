@@ -24,14 +24,14 @@ Run multiple workbenches under one local budget. Each instance keeps a separate 
 Run from this package with Node 24.9+ and a dedicated absolute local directory in `root`. On Windows use a private NTFS directory such as `D:\GIS\Launcher`. Use lowercase ASCII letters, digits, underscores and hyphens for IDs. Start with a letter or digit and avoid device names. After the workspace build, use `node lib/cli.js` in place of `node src/cli.ts`. Keep `lib/bridge.js` alongside the launcher.
 
 ```sh
-node src/cli.ts "$root" create '{"id":"map","mode":"native","packs":["gis-pack-vector-data","gis-pack-cartography"]}'
+node src/cli.ts "$root" create '{"id":"map","mode":"native","packs":["gis-pack-vector-data","gis-pack-cartography-pro"]}'
 node src/cli.ts "$root" select '{"id":"map"}'
 node src/cli.ts "$root" list
 ```
 
 Use `gis-doctor` with `{"mode":"oci"}` or `{"mode":"native"}`. Native mode checks the GDAL Python bindings with an in-memory raster. The response includes `hardwareProfile` with host resources, driver detection and verified readiness for the selected sandbox mode. Launch prerequisites continue to use `checks` and `ready`. Use OCI on Windows and macOS. Set `engine` to `docker` or `podman`. The `update` action replaces settings. The `delete` action requires the explicit ID and removes the stopped instance including its data and logs.
 
-Run `serve` with private stdin/stdout pipes. Send one JSON object per line, such as `{"action":"start","id":"map"}`. Responses contain `result` or `error`. Keep the returned Web URL and token in memory. Use `verify` to preview the overlay, `usage` to check charges and `stop` to revoke one session. EOF or `shutdown` stops all hosts. A foreground CLI `start` owns the root until interrupted. Only a pipe receives the Web token. Both `usage` and `list.usage` return shared `promptTokens`, `completionTokens` and `totalTokens` from the ledger. Pending requests contribute no tokens until the provider reports usage. The first `list` also loads selectable `packOptions` from the pack compiler in the configured checkout. Without a `checkout` setting it uses the checkout containing the launcher.
+Run `serve` with private stdin/stdout pipes. Send one JSON object per line, such as `{"action":"start","id":"map"}`. Responses contain `result` or `error`. Keep the returned Web URL and token in memory. Use `verify` to preview the overlay, `usage` to check charges and `stop` to revoke one session. EOF or `shutdown` stops all hosts. A foreground CLI `start` owns the root until interrupted. Only a pipe receives the Web token. Both `usage` and `list.usage` return shared `promptTokens`, `completionTokens` and `totalTokens` from the ledger. Pending requests contribute no tokens until the provider reports usage. The first `list` also loads selectable `packOptions` from the pack compiler in the configured checkout. Without a `checkout` setting it uses the checkout containing the launcher. Saved instances can keep `gis-pack-cartography` as a compatibility choice. Verification resolves it to `gis-pack-cartography-pro`.
 
 ## Host policy
 

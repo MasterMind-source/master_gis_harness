@@ -2,7 +2,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {readFile} from 'node:fs/promises'
-import {nativeFacts, matchesReceiptV2, renderVerifiedFacts} from '@deepseek-ai/dsh-gis-plugin-catalog/contracts'
+import {gisCapability, nativeFacts, matchesReceiptV2, renderVerifiedFacts} from '@deepseek-ai/dsh-gis-plugin-catalog/contracts'
+import {cartographyFacts} from '../../packages/gis/plugin-catalog/src/cartography-facts.ts'
 import {producerReceipt} from '@deepseek-ai/dsh-gis-workbench-policy'
 import {checkFinalFacts} from './table-runner.mjs'
 import {tableSchema} from './verify.mjs'
@@ -25,6 +26,68 @@ test('each registered core tool and each V6 gap has a v2 scenario',async()=>{
   const gaps = names(v6)
   for (const tool of ['workspace.resolve','workspace.initializeDirectory','vector.geometry.measure','vector.geometry.simplify',
     'vector.geometry.repair','raster.sample_points','project.create','project.session']) assert(gaps.has(tool),tool)
+})
+
+test('G1 expects builtin symbols and equal intervals matching its native v2 inputs',()=>{
+  const tools = tableSchema.parse(g1).flatMap(row=>row.tools)
+  const symbols = tools.find(tool=>tool.name==='map.assets.resolve_symbols')
+  const legend = tools.find(tool=>tool.name==='map.statistics.classify')
+  assert(symbols && legend)
+  assert(symbols.args.symbols.every(id=>id.startsWith('@builtin:')))
+  assert.equal(symbols.read.importedSymbols,new Set(symbols.args.symbols).size)
+  assert.equal(symbols.facts.importedSymbols,symbols.read.importedSymbols)
+  const values = legend.args.values.filter(Number.isFinite)
+  assert.equal(legend.facts.validCount,values.length)
+  assert.equal(legend.facts.missingCount,legend.args.values.length-values.length)
+  assert.equal(legend.args.method,'equal')
+  const min = Math.min(...values)
+  const step = (Math.max(...values)-min)/legend.args.k
+  assert.deepEqual(legend.read.breaks,Array.from({length:legend.args.k+1},(_,i)=>min+i*step))
+})
+
+test('each additional cartography v2 producer binds its measurements to the recorded call',async()=>{
+  const sha256 = 'a'.repeat(64)
+  const file = {file:'page-001.png',format:'png',bytes:128,sha256}
+  const pages = [{files:[file]}]
+  const pixels = {width:640,height:480}
+  const style = {layerCount:1,renderers:['singleSymbol']}
+  const technical = {category:'technical',result:'PASS',reviewRequired:false}
+  const scenarios = [
+    ['map.styling.export','style.sld','application/xml',{...style,format:'sld',assetSnapshotDigest:sha256},'layerCount',1],
+    ['map.styling.inspect','style.qml','application/xml',{...style,format:'qml'},'layerCount',1],
+    ['map.layout.render','layout.png','image/png',{...pixels,frameCount:2,insetCount:1,
+      template:{path:'runs/layout/page.qpt',sizeBytes:128,sha256}},'frameCount',2],
+    ['map.labeling.render','labels.png','image/png',{...pixels,placedCount:3,unplacedCount:1,overlapCount:0},'placedCount',3],
+    ['map.atlas.export','atlas.json','application/json',{manifest:{pages,dpi:96,overview:true}},'exportCount',1],
+    ['map.produce_cartography','production.json','application/json',{manifest:{assetSnapshotDigest:sha256,
+      layerCount:1,selectedFeatureCount:2,frameCount:1,placedLabelCount:3,labeledLayerCount:1,styledLayerCount:1,
+      files:[file],pages}},'selectedFeatureCount',2],
+    ['map.compliance_check','compliance-report.json','application/json',{summary:{legalStatus:'UNKNOWN',
+      reviewRequired:true,checks:[technical]}},'technicalPassCount',1],
+  ]
+  const registered = new Set()
+  for (const id of ['map-styling','map-layout','map-labeling','map-atlas','map-production','map-compliance']) {
+    const path = new URL('../../packages/gis/'+id+'/package.json',import.meta.url)
+    for (const {tool,profile} of JSON.parse(await readFile(path)).dshGis.capabilities) {
+      if (profile?.startsWith('cartography-')) registered.add(tool)
+    }
+  }
+  assert.deepEqual(new Set(scenarios.map(([tool])=>tool)),registered)
+  for (const [tool,name,mediaType,fields,metric,expected] of scenarios) {
+    const capability = gisCapability(tool)
+    assert.equal(capability.receiptVersion,2,tool)
+    const compliance = tool==='map.compliance_check'
+    const raw = {tool,plugin:capability.id,pluginVersion:capability.version,success:true,sessionId:'s',callId:'c',
+      execution:{state:'completed',exitCode:0},qc:{status:'PASSED',readbackPassed:true},...fields,
+      [compliance?'report':'output']:{path:compliance?name:'runs/map/'+name,mediaType,sha256,sizeBytes:128}}
+    const card = {...raw,receiptVersion:'gis.receipt.v2',...cartographyFacts(raw,tool)}
+    const events = [{seq:1,type:'tool/call',data:{name:tool,callId:'c'}},{seq:2,type:'tool/result',
+      data:{message:{toolCallId:'c',isError:false,content:[{type:'text',text:JSON.stringify(card)}]}}}]
+    const receipt = producerReceipt(events,'c','s',code=>{throw new Error(tool+' '+code)})
+    assert.equal(receipt.verifiedFacts.find(f=>f.name===metric)?.value,expected,tool)
+    assert(!matchesReceiptV2({...card,deliveryCard:'altered'}),tool)
+    assert.throws(()=>producerReceipt(events,'c','other',code=>{throw new Error(code)}),/PRODUCER/)
+  }
 })
 
 test('rounded values, missing facts, extra claims and missing replies fail the affected call',()=>{

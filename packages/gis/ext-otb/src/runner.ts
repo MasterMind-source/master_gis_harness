@@ -3,11 +3,12 @@ import type { Context } from '@deepseek-ai/cordis'
 
 import type { ToolRunContext } from '@deepseek-ai/dsh-tools'
 import { constants, type BigIntStats } from 'node:fs'
-import { lstat, mkdtemp, open, readdir, realpath, rm, writeFile } from 'node:fs/promises'
+import { lstat, mkdtemp, open, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { isAbsolute, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { digest, fail, hashSyntax, isRecipeError, noData, nodataPolicy, parameters, schemaHash, tool, applicationId, memoryOptions, workerReply, type Args } from './contract.ts'
+import { hasRecipe, resolveRecipe, validRegistryRoot } from './recipes.ts'
 import type { Config, Dataset } from './index.ts'
 
 const worker = fileURLToPath(new URL('./backend.py', import.meta.url))
@@ -68,12 +69,16 @@ export class OtbRunner {
   constructor(private readonly ctx: Context, private readonly config: Config) {
     const { workspaceRoot, datasets, backendRoot, maxInputBytes, maxCells, timeoutMs } = config
 
-    if (!isAbsolute(workspaceRoot) || resolve(workspaceRoot) !== workspaceRoot || workspaceRoot === '/' ||
+    if (!validRegistryRoot(config.assetRegistryRoot) || !isAbsolute(workspaceRoot) || resolve(workspaceRoot) !== workspaceRoot || workspaceRoot === '/' ||
       !isAbsolute(backendRoot) || resolve(backendRoot) !== backendRoot || backendRoot === '/' ||
       backendRoot === workspaceRoot || backendRoot.startsWith(workspaceRoot + '/') || workspaceRoot.startsWith(backendRoot + '/') ||
       !datasets.length || datasets.length > 128 ||
       ![maxInputBytes, maxCells, timeoutMs].every(n => Number.isSafeInteger(n) && n > 0) ||
       maxInputBytes > 16_777_216 || maxCells > 262_144 || timeoutMs > 30_000) fail('INVALID_ARGUMENT')
+    for (const [file, hash] of Object.entries(config.recipeBackendHashes ?? {})) {
+      if (!/^lib\/(?:otb\/applications\/otbapp_(?:BandMath|Segmentation)\.so|[A-Za-z0-9_+-]+\.so(?:\.[0-9]+)*)$/u.test(file)
+        || !hashSyntax.test(hash)) fail('BACKEND_UNAVAILABLE')
+    }
     for (const dataset of datasets) {
       if (dataset.path.length > 512 || !rasterPath.test(dataset.path) || this.datasets.has(dataset.path) ||
         !hashSyntax.test(dataset.sha256) || !dataset.source.trim() || dataset.source.length > 512 ||
@@ -154,6 +159,21 @@ export class OtbRunner {
     let scratch: string | undefined
     try {
       signal.throwIfAborted()
+      const explicitRecipe = hasRecipe(args)
+      const selected = await resolveRecipe(args, applicationId, this.config.assetRegistryRoot, { memoryMb: args.memoryMb })
+      if (selected.operation.dependency
+        && !this.config.recipeBackendHashes?.['lib/otb/applications/otbapp_' + selected.operation.dependency + '.so']) {
+        fail('BACKEND_UNAVAILABLE')
+      }
+      const recipeIdentity = explicitRecipe ? {
+        recipeAlgorithm: selected.job.algorithm, assetSnapshotDigest: selected.job.assetSnapshotDigest,
+      } : {}
+      const stagedRecipeFiles = new Map<string, string | Buffer>([['recipes.json', selected.definitions]])
+      if (selected.pack) {
+        stagedRecipeFiles.set('snapshot.json', selected.pack.index)
+        stagedRecipeFiles.set('recipe.json', selected.pack.bytes)
+        stagedRecipeFiles.set('resolver.py', await readFile(selected.pack.python, { signal }))
+      }
       const sourceStat = await maybeStat(original)
       const parentStat = await maybeStat(parent)
       if (!sourceStat?.isFile() || sourceStat.nlink !== 1n || await realpath(original).catch(() => undefined) !== original ||
@@ -164,9 +184,15 @@ export class OtbRunner {
       await this.verifyRuntimeRoot()
       scratch = await mkdtemp(join(tmpdir(), prefix))
       const result = join(scratch, 'filtered.tif')
-      const request = JSON.stringify({ memoryMb: args.memoryMb, maxCells: this.config.maxCells })
+      const request = JSON.stringify({
+        memoryMb: args.memoryMb, maxCells: this.config.maxCells, recipeJob: selected.job,
+        recipeBackendHashes: this.config.recipeBackendHashes,
+      })
       await writeFile(join(scratch, 'source.tif'), source, { flag: 'wx', mode: 0o400, signal })
       await writeFile(join(scratch, 'request.json'), request, { flag: 'wx', mode: 0o400, signal })
+      for (const [filename, contents] of stagedRecipeFiles) {
+        await writeFile(join(scratch, filename), contents, { flag: 'wx', mode: 0o400, signal })
+      }
       await writeFile(result, '', { flag: 'wx', mode: 0o600, signal })
       const resultBefore = await lstat(result, { bigint: true })
       const execution = await this.isolate(scratch, signal, false, result)
@@ -177,9 +203,14 @@ export class OtbRunner {
       if (!parsed.success) fail('OUTPUT_QC_FAILED')
       const reply = parsed.data
       if (reply.status === 'error') fail(reply.code)
+      if (reply.assetSnapshotDigest !== selected.job.assetSnapshotDigest || reply.recipeAlgorithm !== selected.job.algorithm) {
+        fail('ASSET_SNAPSHOT_DRIFT')
+      }
       const resultStat = await lstat(result, { bigint: true })
       if (resultBefore.dev !== resultStat.dev || resultBefore.ino !== resultStat.ino ||
-        (await readdir(scratch)).length !== 3 || reply.validCells > reply.sourceValidCells
+        (await readdir(scratch)).length !== 3 + stagedRecipeFiles.size
+          || (selected.job.algorithm === applicationId && reply.validCells > reply.sourceValidCells)
+          || reply.validCells > reply.grid.rows * reply.grid.cols
           || reply.sourceValidCells > reply.grid.rows * reply.grid.cols ||
         reply.grid.rows * reply.grid.cols > this.config.maxCells) fail('OUTPUT_QC_FAILED')
       const raster = await readPinned(result, maxOutputBytes, signal, resultStat)
@@ -187,7 +218,9 @@ export class OtbRunner {
       await rm(scratch, { recursive: true })
       scratch = undefined
       const summary = {
-        success: true, tool, applicationId, nodataPolicy, memoryMb: args.memoryMb, sessionId: String(session.id),
+        success: true, tool, ...recipeIdentity, applicationId: selected.operation.dependency ?? applicationId,
+        nodataPolicy: selected.job.algorithm === applicationId ? nodataPolicy : 'ENGINE_NATIVE',
+        memoryMb: memoryBudget(selected.job.values.memoryMb, args.memoryMb), sessionId: String(session.id),
         callId: String(exec.callId),
         grid: reply.grid, validCells: reply.validCells, sourceValidCells: reply.sourceValidCells,
         valueUnit: reply.valueUnit, noData, qc: 'PASS', scientificValidation: 'UNVERIFIED',
@@ -198,9 +231,15 @@ export class OtbRunner {
           adapterGdal: reply.gdal, schemaHash, ...backendIdentity },
         model: null,
         input: { ...dataset, sizeBytes: source.length, bandType: 'Float32', noData: reply.sourceNoData },
-        parametersHash: digest(JSON.stringify([applicationId, args.input, args.memoryMb, nodataPolicy, args.outputDir])),
-        processing: { region: 'source_grid', method: 'sobel_gradient_magnitude', kernel: '3x3', channel: 1,
+        parametersHash: digest(JSON.stringify(explicitRecipe ? [args, selected.job]
+          : [applicationId, args.input, args.memoryMb, nodataPolicy, args.outputDir])),
+        processing: explicitRecipe && selected.job.algorithm !== applicationId ? {
+          algorithm: selected.job.algorithm, parameters: selected.job.values, region: 'source_grid', mask: 'engine_native',
+        } : { region: 'source_grid', method: 'sobel_gradient_magnitude', kernel: '3x3', channel: 1,
           edge: 'nodata', mask: 'complete_valid_neighbourhood', threads: 1 },
+        ...(explicitRecipe && { recipeBinaries: this.config.recipeBackendHashes }),
+        ...(explicitRecipe && { recipeParameters: selected.job.values, recipeSha256: selected.job.recipeSha256,
+          recipePack: args.recipePack, selectedRecipe: args.recipe }),
         limits: { inputBytes: this.config.maxInputBytes, cells: this.config.maxCells, wallMs: this.config.timeoutMs,
           memoryBytes: maxMemoryBytes, scratchBytes, cpuSeconds, outputBytes: maxOutputBytes, concurrency: 1 },
         execution: { startedAt, verifiedAt: new Date().toISOString(), exitCode: 0, processExitConfirmed: true,
@@ -239,8 +278,13 @@ export class OtbRunner {
   private async isolate(cwd: string, signal: AbortSignal, probe: boolean, result?: string) {
     const stdout = await runStaged({ deployment: { kind: 'otb', root: this.config.backendRoot },
       root: cwd, worker, stdoutBytes: 8192, output: cwd, outputBytes: maxOutputBytes,
-      ...(result && { reserved: result }), probe }, signal)
+      ...(result && { reserved: result }), probe,
+      ...(probe && this.config.recipeBackendHashes && { args: ['--probe', JSON.stringify(this.config.recipeBackendHashes)] }) }, signal)
     return { code: 0, stdout }
   }
 
+}
+
+function memoryBudget(value: unknown, fallback: 32 | 64): 32 | 64 {
+  return value === 32 || value === 64 ? value : fallback
 }

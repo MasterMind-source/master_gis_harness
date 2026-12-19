@@ -1,5 +1,5 @@
 ---
-description: "Extract raster Sobel edge magnitude with a pinned Orfeo ToolBox deployment."
+description: "Extract Sobel edges, apply bounded band math, or segment approved rasters with Orfeo ToolBox."
 kind: package-bundle
 ---
 
@@ -9,11 +9,12 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-Extract raster Sobel edge magnitude with a pinned Orfeo ToolBox deployment.
+Extract Sobel edges, apply bounded band math, or segment approved rasters with Orfeo ToolBox.
 
 ## Table of Contents
 
 - [Usage](#usage)
+- [Choose a recipe](#choose-a-recipe)
 - [Configure and call](#configure-and-call)
 - [Read the output](#read-the-output)
 - [Interaction details](#interaction-details)
@@ -23,7 +24,15 @@ Extract raster Sobel edge magnitude with a pinned Orfeo ToolBox deployment.
 
 ## Usage
 
-This optional Host plugin registers `gis_ext_otb.run` for `EdgeExtraction` with the Sobel filter and channel 1. The verified deployment uses the upstream OTB 10.0.0 Linux RedHat build on Fedora 43 x86-64 with GDAL 3.11.5 for input checks and output readback. The plugin uses native DSH Session, subprocess, and sandbox services. It has zero GIS plugin dependencies.
+This optional Host plugin registers `gis_ext_otb.run` for `EdgeExtraction` with the Sobel filter and channel 1. The verified deployment uses the upstream OTB 10.0.0 Linux RedHat build on Fedora 43 x86-64 with GDAL 3.11.5 for input checks and output readback. The plugin uses native DSH Session, subprocess, and sandbox services.
+
+## Choose a recipe
+
+Select `BandMath-clamp-negative`, `BandMath-scale` or `Segmentation-meanshift-raster` through `recipe`. Keep the existing request fields and use `params` for recipe options. To enable an additional application, register the SHA-256 of its application module and any additional libraries in `recipeBackendHashes`, keyed by paths relative to `backendRoot`.
+
+See the [recipe definitions](src/recipes.json) for parameter names, bounds and defaults. For a builtin recipe, an omitted `assetSnapshotDigest` selects the packaged family. If you supply the digest, it must match that family.
+
+For an installed [Recipe pack](../asset-registry/README.md), set `assetRegistryRoot` to the canonical registry directory. Supply the pack ID in `recipePack`, the manifest filename stem in `recipe`, and the exact `assetSnapshotDigest`. The pack may narrow the builtin parameter bounds and set defaults for an approved operation. The host and worker verify the same snapshot before execution, and the receipt records the selected algorithm and digest.
 
 ## Configure and call
 

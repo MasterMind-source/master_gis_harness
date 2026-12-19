@@ -33,6 +33,9 @@ flowchart LR
   svc_gisPluginActivation["ctx.gisPluginActivation<br/>GIS plugin activation"]
   pkg_gis_plugin_catalog["gis-plugin-catalog"]
   svc_gisPluginCatalog["ctx.gisPluginCatalog<br/>GIS plugin catalog"]
+  pkg_gis_qgis_studio["gis-qgis-studio"]
+  svc_gisQgisLayoutBridge["ctx.gisQgisLayoutBridge<br/>QGIS layout bridge"]
+  svc_gisQgisStudio["ctx.gisQgisStudio<br/>QGIS Studio"]
   pkg_gis_schema_clean["gis-schema-clean"]
   svc_gisSchemaClean["ctx.gisSchemaClean<br/>GIS schema clean"]
   pkg_action_cards["action-cards"]
@@ -393,6 +396,8 @@ flowchart LR
   pkg_gis_metadata_index --> svc_gisMetadataIndex
   pkg_gis_plugin_activation --> svc_gisPluginActivation
   pkg_gis_plugin_catalog --> svc_gisPluginCatalog
+  pkg_gis_qgis_studio --> svc_gisQgisLayoutBridge
+  pkg_gis_qgis_studio --> svc_gisQgisStudio
   pkg_gis_schema_clean --> svc_gisSchemaClean
   pkg_goal --> svc_goals
   pkg_headless --> svc_headlessStartup
@@ -529,6 +534,7 @@ flowchart LR
   svc_gisAgentContext --> pkg_gis_context_bridge
   svc_gisAgentPlanning --> pkg_schedule
   svc_gisPluginCatalog --> pkg_gis_agent_tool_discovery
+  svc_gisQgisStudio --> pkg_gis_data_preview
   svc_gisWorkflowDag --> pkg_client_ui_sidebar_right
   svc_gisWorkflowDagTools --> pkg_gis_agent_planning
   svc_headlessStartup --> pkg_headless
@@ -659,6 +665,8 @@ flowchart LR
 | `ctx.gisMetadataIndex` | `service` | [`gis-metadata-index`](../packages/gis/metadata-index) | - | - | - | 按会话授权读取元数据。 |
 | `ctx.gisPluginActivation` | `service` | [`gis-plugin-activation`](../packages/gis/plugin-activation) | - | - | - | 预览插件组合的选择结果。 |
 | `ctx.gisPluginCatalog` | `service` | [`gis-plugin-catalog`](../packages/gis/plugin-catalog) | - | [`gis-agent-tool-discovery`](../packages/gis/agent-tool-discovery) | - | 提供静态插件目录和独立的运行时状态。 |
+| `ctx.gisQgisLayoutBridge` | `service` | [`gis-qgis-studio`](../packages/gis/qgis-studio) | - | - | - | 供制图工具访问当前会话的预览工作进程。 |
+| `ctx.gisQgisStudio` | `service` | [`gis-qgis-studio`](../packages/gis/qgis-studio) | - | [`gis-data-preview`](../packages/gis/data-preview) | - | 管理会话项目、预览工作进程和桌面交接租约。 |
 | `ctx.gisSchemaClean` | `service` | [`gis-schema-clean`](../packages/gis/schema-clean) | - | - | - | 校验数据结构并清理属性。 |
 | `ctx.actionCards` | `service` | [`action-cards`](../packages/experimental/action-cards) | - | [`creation-recommendations`](../packages/experimental/creation-recommendations), [`client-ui-action-cards`](../packages/experimental/client-ui-action-cards) | - | 负责卡片工具、卡片状态、用户操作和状态通知；各卡片种类注册自己的动作和处理器。 |
 | `ctx.pluginRecommendations` | `service` | [`plugin-recommendations`](../packages/experimental/plugin-recommendations) | - | [`client-ui-plugin-recommendations`](../packages/experimental/client-ui-plugin-recommendations) | - | 读取官方插件卡片的当前目录文本，并在用户点击后通过配置插件管理器启用该插件。 |

@@ -10168,9 +10168,6 @@ importers:
       '@deepseek-ai/dsh-experimental-client-ui-cot-translation':
         specifier: workspace:*
         version: link:../client-ui-cot-translation
-      '@deepseek-ai/dsh-gis-asset-registry':
-        specifier: workspace:*
-        version: link:../../gis/asset-registry
       '@deepseek-ai/dsh-fs':
         specifier: workspace:*
         version: link:../../fs/fs
@@ -10183,6 +10180,9 @@ importers:
       '@deepseek-ai/dsh-fs-sandbox':
         specifier: workspace:*
         version: link:../../fs/fs-sandbox
+      '@deepseek-ai/dsh-gis-asset-registry':
+        specifier: workspace:*
+        version: link:../../gis/asset-registry
       '@deepseek-ai/dsh-host-webserver':
         specifier: workspace:*
         version: link:../../host/webserver
@@ -12484,6 +12484,9 @@ importers:
 
   packages/gis/ext-colmap:
     dependencies:
+      '@deepseek-ai/dsh-gis-asset-registry':
+        specifier: workspace:*
+        version: link:../asset-registry
       '@deepseek-ai/dsh-gis-sandbox-runner':
         specifier: workspace:*
         version: link:../sandbox-runner
@@ -12531,6 +12534,9 @@ importers:
 
   packages/gis/ext-gdal-ogr:
     dependencies:
+      '@deepseek-ai/dsh-gis-asset-registry':
+        specifier: workspace:*
+        version: link:../asset-registry
       '@deepseek-ai/dsh-gis-sandbox-runner':
         specifier: workspace:*
         version: link:../sandbox-runner
@@ -12547,6 +12553,9 @@ importers:
 
   packages/gis/ext-grass-gis:
     dependencies:
+      '@deepseek-ai/dsh-gis-asset-registry':
+        specifier: workspace:*
+        version: link:../asset-registry
       '@deepseek-ai/dsh-gis-sandbox-runner':
         specifier: workspace:*
         version: link:../sandbox-runner
@@ -12603,6 +12612,9 @@ importers:
 
   packages/gis/ext-opendronemap:
     dependencies:
+      '@deepseek-ai/dsh-gis-asset-registry':
+        specifier: workspace:*
+        version: link:../asset-registry
       '@deepseek-ai/dsh-gis-sandbox-runner':
         specifier: workspace:*
         version: link:../sandbox-runner
@@ -12631,6 +12643,9 @@ importers:
 
   packages/gis/ext-otb:
     dependencies:
+      '@deepseek-ai/dsh-gis-asset-registry':
+        specifier: workspace:*
+        version: link:../asset-registry
       '@deepseek-ai/dsh-gis-sandbox-runner':
         specifier: workspace:*
         version: link:../sandbox-runner
@@ -12659,6 +12674,9 @@ importers:
 
   packages/gis/ext-pdal:
     dependencies:
+      '@deepseek-ai/dsh-gis-asset-registry':
+        specifier: workspace:*
+        version: link:../asset-registry
       '@deepseek-ai/dsh-gis-sandbox-runner':
         specifier: workspace:*
         version: link:../sandbox-runner
@@ -12684,6 +12702,9 @@ importers:
 
   packages/gis/ext-postgis:
     dependencies:
+      '@deepseek-ai/dsh-gis-asset-registry':
+        specifier: workspace:*
+        version: link:../asset-registry
       '@deepseek-ai/dsh-gis-sandbox-runner':
         specifier: workspace:*
         version: link:../sandbox-runner
@@ -12712,6 +12733,9 @@ importers:
 
   packages/gis/ext-qgis-processing:
     dependencies:
+      '@deepseek-ai/dsh-gis-asset-registry':
+        specifier: workspace:*
+        version: link:../asset-registry
       '@deepseek-ai/dsh-gis-sandbox-runner':
         specifier: workspace:*
         version: link:../sandbox-runner
@@ -12731,6 +12755,9 @@ importers:
 
   packages/gis/ext-rtklib:
     dependencies:
+      '@deepseek-ai/dsh-gis-asset-registry':
+        specifier: workspace:*
+        version: link:../asset-registry
       '@deepseek-ai/dsh-gis-sandbox-runner':
         specifier: workspace:*
         version: link:../sandbox-runner
@@ -12759,6 +12786,9 @@ importers:
 
   packages/gis/ext-saga-gis:
     dependencies:
+      '@deepseek-ai/dsh-gis-asset-registry':
+        specifier: workspace:*
+        version: link:../asset-registry
       '@deepseek-ai/dsh-gis-sandbox-runner':
         specifier: workspace:*
         version: link:../sandbox-runner
@@ -12787,6 +12817,9 @@ importers:
 
   packages/gis/ext-whitebox:
     dependencies:
+      '@deepseek-ai/dsh-gis-asset-registry':
+        specifier: workspace:*
+        version: link:../asset-registry
       '@deepseek-ai/dsh-gis-sandbox-runner':
         specifier: workspace:*
         version: link:../sandbox-runner
@@ -12858,6 +12891,9 @@ importers:
 
   packages/gis/geodesy-reference:
     dependencies:
+      '@deepseek-ai/dsh-gis-asset-registry':
+        specifier: workspace:*
+        version: link:../asset-registry
       '@deepseek-ai/dsh-gis-sandbox-runner':
         specifier: workspace:*
         version: link:../sandbox-runner
@@ -13052,6 +13088,9 @@ importers:
       '@deepseek-ai/cordis':
         specifier: workspace:~
         version: link:../../../vendor/cordis
+      '@deepseek-ai/dsh-gis-asset-registry':
+        specifier: workspace:*
+        version: link:../asset-registry
       '@deepseek-ai/dsh-sandbox-policy':
         specifier: workspace:*
         version: link:../../sandbox/sandbox-policy
@@ -13065,8 +13104,58 @@ importers:
         specifier: workspace:*
         version: link:../../core/tools
 
+  packages/gis/map-atlas:
+    dependencies:
+      '@deepseek-ai/dsh-gis-map-labeling':
+        specifier: workspace:*
+        version: link:../map-labeling
+      '@deepseek-ai/dsh-gis-map-styling':
+        specifier: workspace:*
+        version: link:../map-styling
+    devDependencies:
+      '@deepseek-ai/cordis':
+        specifier: workspace:~
+        version: link:../../../vendor/cordis
+      '@deepseek-ai/dsh-sandbox-policy':
+        specifier: workspace:*
+        version: link:../../sandbox/sandbox-policy
+      '@deepseek-ai/dsh-tools':
+        specifier: workspace:*
+        version: link:../../core/tools
+
   packages/gis/map-compliance:
     dependencies:
+      '@deepseek-ai/dsh-gis-asset-registry':
+        specifier: workspace:*
+        version: link:../asset-registry
+      '@deepseek-ai/dsh-gis-plugin-catalog':
+        specifier: workspace:*
+        version: link:../plugin-catalog
+      '@deepseek-ai/dsh-gis-sandbox-runner':
+        specifier: workspace:*
+        version: link:../sandbox-runner
+      '@deepseek-ai/schemastery':
+        specifier: link:../../../vendor/schemastery
+        version: link:../../../vendor/schemastery
+    devDependencies:
+      '@deepseek-ai/cordis':
+        specifier: workspace:~
+        version: link:../../../vendor/cordis
+      '@deepseek-ai/dsh-sandbox-policy':
+        specifier: workspace:*
+        version: link:../../sandbox/sandbox-policy
+      '@deepseek-ai/dsh-tools':
+        specifier: workspace:*
+        version: link:../../core/tools
+
+  packages/gis/map-labeling:
+    dependencies:
+      '@deepseek-ai/dsh-gis-map-layout':
+        specifier: workspace:*
+        version: link:../map-layout
+      '@deepseek-ai/dsh-gis-map-styling':
+        specifier: workspace:*
+        version: link:../map-styling
       '@deepseek-ai/dsh-gis-sandbox-runner':
         specifier: workspace:*
         version: link:../sandbox-runner
@@ -13086,6 +13175,9 @@ importers:
 
   packages/gis/map-layout:
     dependencies:
+      '@deepseek-ai/dsh-gis-map-styling':
+        specifier: workspace:*
+        version: link:../map-styling
       '@deepseek-ai/dsh-gis-sandbox-runner':
         specifier: workspace:*
         version: link:../sandbox-runner
@@ -13105,6 +13197,24 @@ importers:
 
   packages/gis/map-production:
     dependencies:
+      '@deepseek-ai/dsh-gis-asset-registry':
+        specifier: workspace:*
+        version: link:../asset-registry
+      '@deepseek-ai/dsh-gis-map-assets':
+        specifier: workspace:*
+        version: link:../map-assets
+      '@deepseek-ai/dsh-gis-map-atlas':
+        specifier: workspace:*
+        version: link:../map-atlas
+      '@deepseek-ai/dsh-gis-map-labeling':
+        specifier: workspace:*
+        version: link:../map-labeling
+      '@deepseek-ai/dsh-gis-map-layout':
+        specifier: workspace:*
+        version: link:../map-layout
+      '@deepseek-ai/dsh-gis-map-styling':
+        specifier: workspace:*
+        version: link:../map-styling
       '@deepseek-ai/dsh-gis-plugin-catalog':
         specifier: workspace:*
         version: link:../plugin-catalog
@@ -13155,6 +13265,18 @@ importers:
 
   packages/gis/map-styling:
     dependencies:
+      '@deepseek-ai/dsh-gis-asset-registry':
+        specifier: workspace:*
+        version: link:../asset-registry
+      '@deepseek-ai/dsh-gis-map-assets':
+        specifier: workspace:*
+        version: link:../map-assets
+      '@deepseek-ai/dsh-gis-map-statistics':
+        specifier: workspace:*
+        version: link:../map-statistics
+      '@deepseek-ai/dsh-gis-sandbox-runner':
+        specifier: workspace:*
+        version: link:../sandbox-runner
       '@deepseek-ai/schemastery':
         specifier: link:../../../vendor/schemastery
         version: link:../../../vendor/schemastery
@@ -13321,6 +13443,9 @@ importers:
 
   packages/gis/photo-quality:
     dependencies:
+      '@deepseek-ai/dsh-gis-asset-registry':
+        specifier: workspace:*
+        version: link:../asset-registry
       '@deepseek-ai/dsh-gis-sandbox-runner':
         specifier: workspace:*
         version: link:../sandbox-runner
@@ -13599,6 +13724,19 @@ importers:
         specifier: workspace:*
         version: link:../../util/values
 
+  packages/gis/qgis-studio:
+    dependencies:
+      '@deepseek-ai/dsh-tools':
+        specifier: workspace:*
+        version: link:../../core/tools
+      zod:
+        specifier: 4.4.3
+        version: 4.4.3
+    devDependencies:
+      '@deepseek-ai/cordis':
+        specifier: workspace:~
+        version: link:../../../vendor/cordis
+
   packages/gis/raster-algebra:
     dependencies:
       '@deepseek-ai/dsh-gis-plugin-catalog':
@@ -13713,6 +13851,9 @@ importers:
 
   packages/gis/rs-app-agriculture:
     dependencies:
+      '@deepseek-ai/dsh-gis-asset-registry':
+        specifier: workspace:*
+        version: link:../asset-registry
       '@deepseek-ai/dsh-gis-sandbox-runner':
         specifier: workspace:*
         version: link:../sandbox-runner
@@ -13741,6 +13882,9 @@ importers:
 
   packages/gis/rs-app-atmosphere:
     dependencies:
+      '@deepseek-ai/dsh-gis-asset-registry':
+        specifier: workspace:*
+        version: link:../asset-registry
       '@deepseek-ai/dsh-gis-sandbox-runner':
         specifier: workspace:*
         version: link:../sandbox-runner
@@ -13769,6 +13913,9 @@ importers:
 
   packages/gis/rs-app-coastal-ocean:
     dependencies:
+      '@deepseek-ai/dsh-gis-asset-registry':
+        specifier: workspace:*
+        version: link:../asset-registry
       '@deepseek-ai/dsh-gis-sandbox-runner':
         specifier: workspace:*
         version: link:../sandbox-runner
@@ -13797,6 +13944,9 @@ importers:
 
   packages/gis/rs-app-cryosphere:
     dependencies:
+      '@deepseek-ai/dsh-gis-asset-registry':
+        specifier: workspace:*
+        version: link:../asset-registry
       '@deepseek-ai/dsh-gis-sandbox-runner':
         specifier: workspace:*
         version: link:../sandbox-runner
@@ -13825,6 +13975,9 @@ importers:
 
   packages/gis/rs-app-ecosystem:
     dependencies:
+      '@deepseek-ai/dsh-gis-asset-registry':
+        specifier: workspace:*
+        version: link:../asset-registry
       '@deepseek-ai/dsh-gis-sandbox-runner':
         specifier: workspace:*
         version: link:../sandbox-runner
@@ -13853,6 +14006,9 @@ importers:
 
   packages/gis/rs-app-flood:
     dependencies:
+      '@deepseek-ai/dsh-gis-asset-registry':
+        specifier: workspace:*
+        version: link:../asset-registry
       '@deepseek-ai/dsh-gis-sandbox-runner':
         specifier: workspace:*
         version: link:../sandbox-runner
@@ -13881,6 +14037,9 @@ importers:
 
   packages/gis/rs-app-forestry:
     dependencies:
+      '@deepseek-ai/dsh-gis-asset-registry':
+        specifier: workspace:*
+        version: link:../asset-registry
       '@deepseek-ai/dsh-gis-sandbox-runner':
         specifier: workspace:*
         version: link:../sandbox-runner
@@ -13909,6 +14068,9 @@ importers:
 
   packages/gis/rs-app-geohazard:
     dependencies:
+      '@deepseek-ai/dsh-gis-asset-registry':
+        specifier: workspace:*
+        version: link:../asset-registry
       '@deepseek-ai/dsh-gis-sandbox-runner':
         specifier: workspace:*
         version: link:../sandbox-runner
@@ -13937,6 +14099,9 @@ importers:
 
   packages/gis/rs-app-geology:
     dependencies:
+      '@deepseek-ai/dsh-gis-asset-registry':
+        specifier: workspace:*
+        version: link:../asset-registry
       '@deepseek-ai/dsh-gis-sandbox-runner':
         specifier: workspace:*
         version: link:../sandbox-runner
@@ -13965,6 +14130,9 @@ importers:
 
   packages/gis/rs-app-inland-water:
     dependencies:
+      '@deepseek-ai/dsh-gis-asset-registry':
+        specifier: workspace:*
+        version: link:../asset-registry
       '@deepseek-ai/dsh-gis-sandbox-runner':
         specifier: workspace:*
         version: link:../sandbox-runner
@@ -13993,6 +14161,9 @@ importers:
 
   packages/gis/rs-app-landcover:
     dependencies:
+      '@deepseek-ai/dsh-gis-asset-registry':
+        specifier: workspace:*
+        version: link:../asset-registry
       '@deepseek-ai/dsh-gis-sandbox-runner':
         specifier: workspace:*
         version: link:../sandbox-runner
@@ -14021,6 +14192,9 @@ importers:
 
   packages/gis/rs-app-soil:
     dependencies:
+      '@deepseek-ai/dsh-gis-asset-registry':
+        specifier: workspace:*
+        version: link:../asset-registry
       '@deepseek-ai/dsh-gis-sandbox-runner':
         specifier: workspace:*
         version: link:../sandbox-runner
@@ -14049,6 +14223,9 @@ importers:
 
   packages/gis/rs-app-urban:
     dependencies:
+      '@deepseek-ai/dsh-gis-asset-registry':
+        specifier: workspace:*
+        version: link:../asset-registry
       '@deepseek-ai/dsh-gis-sandbox-runner':
         specifier: workspace:*
         version: link:../sandbox-runner
@@ -14077,6 +14254,9 @@ importers:
 
   packages/gis/rs-app-vegetation:
     dependencies:
+      '@deepseek-ai/dsh-gis-asset-registry':
+        specifier: workspace:*
+        version: link:../asset-registry
       '@deepseek-ai/dsh-gis-sandbox-runner':
         specifier: workspace:*
         version: link:../sandbox-runner
@@ -14105,6 +14285,9 @@ importers:
 
   packages/gis/rs-app-wildfire:
     dependencies:
+      '@deepseek-ai/dsh-gis-asset-registry':
+        specifier: workspace:*
+        version: link:../asset-registry
       '@deepseek-ai/dsh-gis-sandbox-runner':
         specifier: workspace:*
         version: link:../sandbox-runner
@@ -14248,6 +14431,12 @@ importers:
 
   packages/gis/rs-hyperspectral:
     dependencies:
+      '@deepseek-ai/dsh-gis-asset-registry':
+        specifier: workspace:*
+        version: link:../asset-registry
+      '@deepseek-ai/dsh-gis-sandbox-runner':
+        specifier: workspace:*
+        version: link:../sandbox-runner
       '@deepseek-ai/schemastery':
         specifier: link:../../../vendor/schemastery
         version: link:../../../vendor/schemastery
@@ -14270,6 +14459,9 @@ importers:
 
   packages/gis/rs-lidar:
     dependencies:
+      '@deepseek-ai/dsh-gis-asset-registry':
+        specifier: workspace:*
+        version: link:../asset-registry
       '@deepseek-ai/dsh-gis-sandbox-runner':
         specifier: workspace:*
         version: link:../sandbox-runner
@@ -14298,6 +14490,12 @@ importers:
 
   packages/gis/rs-products:
     dependencies:
+      '@deepseek-ai/dsh-gis-asset-registry':
+        specifier: workspace:*
+        version: link:../asset-registry
+      '@deepseek-ai/dsh-gis-sandbox-runner':
+        specifier: workspace:*
+        version: link:../sandbox-runner
       '@deepseek-ai/schemastery':
         specifier: link:../../../vendor/schemastery
         version: link:../../../vendor/schemastery
@@ -14348,6 +14546,9 @@ importers:
 
   packages/gis/rs-radiometry:
     dependencies:
+      '@deepseek-ai/dsh-gis-asset-registry':
+        specifier: workspace:*
+        version: link:../asset-registry
       '@deepseek-ai/dsh-gis-sandbox-runner':
         specifier: workspace:*
         version: link:../sandbox-runner
@@ -14376,6 +14577,9 @@ importers:
 
   packages/gis/rs-sar:
     dependencies:
+      '@deepseek-ai/dsh-gis-asset-registry':
+        specifier: workspace:*
+        version: link:../asset-registry
       '@deepseek-ai/dsh-gis-sandbox-runner':
         specifier: workspace:*
         version: link:../sandbox-runner
@@ -14485,6 +14689,9 @@ importers:
 
   packages/gis/rs-thermal:
     dependencies:
+      '@deepseek-ai/dsh-gis-asset-registry':
+        specifier: workspace:*
+        version: link:../asset-registry
       '@deepseek-ai/dsh-gis-sandbox-runner':
         specifier: workspace:*
         version: link:../sandbox-runner
@@ -14582,12 +14789,18 @@ importers:
 
   packages/gis/spatial-db:
     dependencies:
+      '@deepseek-ai/dsh-gis-asset-registry':
+        specifier: workspace:*
+        version: link:../asset-registry
       '@deepseek-ai/dsh-gis-sandbox-runner':
         specifier: workspace:*
         version: link:../sandbox-runner
       '@deepseek-ai/dsh-util-values':
         specifier: workspace:*
         version: link:../../util/values
+      '@deepseek-ai/schemastery':
+        specifier: link:../../../vendor/schemastery
+        version: link:../../../vendor/schemastery
     devDependencies:
       '@deepseek-ai/cordis':
         specifier: workspace:~
@@ -14691,6 +14904,9 @@ importers:
 
   packages/gis/stat-regression:
     dependencies:
+      '@deepseek-ai/dsh-gis-asset-registry':
+        specifier: workspace:*
+        version: link:../asset-registry
       '@deepseek-ai/dsh-gis-plugin-catalog':
         specifier: workspace:*
         version: link:../plugin-catalog

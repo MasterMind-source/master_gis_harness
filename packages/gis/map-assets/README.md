@@ -1,5 +1,5 @@
 ---
-description: "Import a verified Mapbox Maki SVG collection into a Session workspace."
+description: "Publish static SVG symbols from GIS asset packs, builtin defaults and a verified Mapbox Maki archive."
 kind: package-bundle
 ---
 
@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-Import a verified Mapbox Maki SVG collection into a Session workspace.
+Publish static SVG symbols from GIS asset packs, builtin defaults and a verified Mapbox Maki archive.
 
 ## Table of Contents
 
@@ -23,7 +23,7 @@ Import a verified Mapbox Maki SVG collection into a Session workspace.
 
 The following reference includes deployment and verification details.
 
-`gis-map-assets@0.1.0` registers `map.assets.import_maki`. It imports authentic, static SVG point-of-interest symbols from a pinned Maki release. GIS plugin package, tool and service dependencies are zero.
+`gis-map-assets@0.1.0` registers `map.assets.import_maki`. It imports authentic, static SVG point-of-interest symbols from a pinned Maki release.
 
 ## Deploy and invoke
 
@@ -39,6 +39,16 @@ Omit `symbols` to import all 215 icons. Use exact symbol identifiers without the
 
 The tested Linux x86-64 variant uses Node 24, CPython 3.14.5 with standard-library tar and XML readers, Bubblewrap and GNU coreutils. The isolated offline worker verifies source identity and accepts 15×15 static SVG paths. Input is limited to 1 MB and 300 archive entries, with a 30-second deadline. The tool publishes to a new directory and waits for worker exit when cancelled.
 
+### Resolve symbols from asset packs
+
+Enable `gis-asset-registry` and set `registryRoot` to the registry's canonical root for pack access. `map.assets.resolve_symbols` captures the active snapshot per invocation. Supply `assetSnapshotDigest` to select a retained snapshot. Workflow pins take precedence and a conflicting argument fails. Without a registry, the tool resolves the builtin `point`, `line` and `polygon` shapes.
+
+```json
+{"symbols":["point","transport:icons/station","@builtin:polygon"],"output":"runs/symbols"}
+```
+
+Use case-sensitive paths relative to a symbol pack, with the SVG extension omitted. A qualifier selects one pack. Unqualified names prefer the first matching active symbol pack in ascending pack ID order, followed by builtins. Only selected indexed SVG files enter the offline worker. It independently verifies the snapshot digest and file hashes and admits a static SVG subset with Expat. Maximum selection is 256 symbols, each up to 12,000 bytes. See `manifest.json` for each published file and its pack digest and `receipt.json` for `gis.receipt.v2` facts and file hashes.
+
 ## Dev Note
 
 None.
@@ -53,7 +63,7 @@ None.
 
 #### Token effect
 
-One tool declaration and the selected symbol names enter the context. SVG geometry stays in the workspace.
+One tool declaration and the selected symbol names enter the context. SVG geometry stays in the workspace. Snapshot resolution adds one declaration and returns selected file references, the snapshot digest and verified counts.
 
 #### KV Cache effect
 
@@ -61,4 +71,4 @@ Each invocation appends a tool result to Session history. Enabling the bundle ch
 
 ## Known Limitations and Deferred Work
 
-- This release imports the verified release and static SVG profile described above. QML, SLD, fonts, custom symbols and final map rendering require separate validation. Use the returned `UNASSESSED` standards status when checking requirements for a particular map or jurisdiction.
+- Snapshot exports accept static SVG geometry, groups, and titles or descriptions. Stylesheets, links, referenced resources, animation and other active content are refused. Publication verifies bytes and format. Cartographic and licensing suitability depend on the selected pack.

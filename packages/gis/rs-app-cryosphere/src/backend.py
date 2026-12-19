@@ -1,4 +1,6 @@
 """Read IMS classes on the published grid and confirm an in-window snow retreat."""
+
+from runpy import run_path
 from collections import Counter
 from datetime import date, timedelta
 import gzip
@@ -12,9 +14,6 @@ import sys
 import zlib
 
 
-PROFILE = json.loads(Path('/app/backend-profile.json').read_text())
-LIMITS = PROFILE['limits']
-GRID = PROFILE['grid']
 CODES = {0: 'OUTSIDE_COVERAGE', 1: 'OPEN_WATER', 2: 'SNOW_FREE_LAND', 3: 'SEA_OR_LAKE_ICE', 4: 'SNOW_COVERED_LAND'}
 MISSING = 'MISSING_DAY'
 DOCUMENT = re.compile(r'(?:.*/)?NIC\.IMS_v3_([0-9]{8})_4km_10\.tif')
@@ -161,6 +160,15 @@ def main():
 
 
 if __name__ == '__main__':
+    profile_worker = run_path(str(Path(__file__).with_name("profile_worker.py")))
+    try:
+        PROFILE = profile_worker["select_profile"]()
+    except profile_worker["ProfileRefusal"] as error:
+        print(json.dumps(dict(status="error", code=str(error))))
+        sys.exit(0)
+    LIMITS = PROFILE['limits']
+    GRID = PROFILE['grid']
+
     try:
         reply = main()
     except Rejected as error:

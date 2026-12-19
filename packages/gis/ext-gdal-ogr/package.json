@@ -19,7 +19,8 @@
   "license": "MIT",
   "peerDependencies": {
     "@deepseek-ai/cordis": "workspace:~",
-    "@deepseek-ai/dsh-tools": "workspace:*"
+    "@deepseek-ai/dsh-tools": "workspace:*",
+    "@deepseek-ai/dsh-gis-asset-registry": "workspace:*"
   },
   "dependencies": {
     "@deepseek-ai/dsh-gis-sandbox-runner": "workspace:*",
@@ -36,7 +37,9 @@
     "lib/types/**/*.d.ts",
     "README.md",
     "README.zh.md",
-    "cordis.patch.yml"
+    "cordis.patch.yml",
+    "lib/recipes.json",
+    "lib/recipe_worker.py"
   ],
   "dshGis": {
     "id": "gis-ext-gdal-ogr",
@@ -51,5 +54,10 @@
     "artifactKinds": [],
     "runtimeLayer": "external",
     "permissions": {}
+  },
+  "peerDependenciesMeta": {
+    "@deepseek-ai/dsh-gis-asset-registry": {
+      "optional": true
+    }
   }
 }

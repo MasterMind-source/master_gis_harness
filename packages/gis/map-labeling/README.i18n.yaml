@@ -1,0 +1,43 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/gis/map-labeling/README.md
+/:
+  en: 415533bc57b9c953
+  zh: 510b384ac6e293a3
+/gis-map-labeling:
+  en: 13c9d28c1044c25c
+  zh: 569e912461a777df
+/gis-map-labeling/summary:
+  en: a4ec9c156cebcc4c
+  zh: f317623fc205a7d8
+/gis-map-labeling/table-of-contents:
+  en: b359f84727d59be1
+  zh: c2bea23fd42db08b
+/gis-map-labeling/usage:
+  en: bc40345f173efbf0
+  zh: 9087c7c90107e50c
+/gis-map-labeling/label-placement:
+  en: 255df1852e0edd76
+  zh: 197b55c1d766ff96
+/gis-map-labeling/dev-note:
+  en: 2891af0e08f19978
+  zh: 62ad153aa18e50e1
+/gis-map-labeling/model-experience:
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/gis-map-labeling/model-experience/session-context:
+  en: b25f1b45c3311735
+  zh: 402a86ccfb308b77
+/gis-map-labeling/model-experience/session-context/what-the-model-sees:
+  en: 8c8e5ef09fbf3650
+  zh: f5d78e2eb3da776c
+/gis-map-labeling/model-experience/session-context/token-effect:
+  en: 344ab7d3943b051d
+  zh: 76fcec8172839dc3
+/gis-map-labeling/model-experience/session-context/kv-cache-effect:
+  en: f163b5c3f42f654e
+  zh: 32b56be1b30b54ae
+/gis-map-labeling/known-limitations-and-deferred-work:
+  en: 681e49cf58ae8356
+  zh: f6249864c5f0a7e0

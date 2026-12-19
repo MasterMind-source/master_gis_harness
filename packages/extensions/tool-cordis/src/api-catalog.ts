@@ -1728,8 +1728,8 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
   },
   {
     key: 'gisDataPreview',
-    summary: 'Read-only preview service; all paths are checked against deployment and Session roots.',
-    description: 'Read-only preview service; all paths are checked against deployment and Session roots.',
+    summary: 'Session previews and owner-only Studio desktop requests.',
+    description: 'Session previews and owner-only Studio desktop requests. File reads require deployment and Session access.',
     methods: [
       {
         signature: '@Remote async preview(workspaceFileScope: WorkspaceFileScope, path: string, signal: AbortSignal): Promise<PreviewResult>',
@@ -1742,6 +1742,18 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         description: 'Read a bounded dataset view and cancel superseded requests in the same lane.',
         parameters: [{ name: 'workspaceFileScope', description: 'authenticated Session workspace.' }, { name: 'path', description: 'supported workspace dataset.' }, { name: 'request', description: 'bounded metadata, vector, or raster view.' }, { name: 'signal', description: 'caller cancellation.' }],
         returns: 'A read-only dataset view or a refusal.',
+      },
+      {
+        signature: '@Remote async qgisFrame(workspaceFileScope: WorkspaceFileScope, path: string, pixel: QgisPixel | null, signal: AbortSignal): Promise<QgisFrameResult>',
+        description: 'Retrieve a rendered Studio frame or resolve a click on that exact frame.',
+        parameters: [{ name: 'workspaceFileScope', description: 'Authorized Session and workspace.' }, { name: 'path', description: 'Relative name of the already open project.' }, { name: 'pixel', description: 'Displayed frame and pixel, or null to read the last tool pick.' }, { name: 'signal', description: 'Request lifetime.' }],
+        returns: 'Current PNG and pick, or refusal after a navigation or project change.',
+      },
+      {
+        signature: '@Remote async qgisDesktop(workspaceFileScope: WorkspaceFileScope, action: \'mode_a_start\' | \'mode_a_ticket\', projectId: string, leaseGeneration: number, signal: AbortSignal): Promise<QgisDesktopResult>',
+        description: 'Dispatch a desktop tool for the owner of the current Gateway invocation.',
+        parameters: [{ name: 'workspaceFileScope', description: 'Authenticated Session workspace.' }, { name: 'action', description: 'Start a helper or mint a single-use ticket.' }, { name: 'projectId', description: 'Project from the current handover.' }, { name: 'leaseGeneration', description: 'Generation returned by begin.' }, { name: 'signal', description: 'Request lifetime.' }],
+        returns: 'Launch or connection details only for the authorized parent page.',
       },
       {
         signature: '@Remote async mintSelection(workspaceFileScope: WorkspaceFileScope, intent: SelectionIntent, signal: AbortSignal): Promise<SelectionResult>',
@@ -1858,6 +1870,96 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         description: 'Read all packaged designs with independent live source observations.',
         parameters: [{ name: 'view', description: 'Agent scope, active preset and tool set.' }, { name: 'inputs', description: 'Runtime observations for the selected scope.' }],
         returns: 'Combined catalog, installation and admission status.',
+      },
+    ],
+  },
+  {
+    key: 'gisQgisLayoutBridge',
+    summary: 'Cartography access to a project already opened by the Host.',
+    description: 'Cartography access to a project already opened by the Host.',
+    methods: [
+      {
+        signature: 'current(sessionId: string, root: string): ModeBWorker',
+        description: 'Require a live Studio project in the caller\'s workspace.',
+        parameters: [{ name: 'sessionId', description: 'Authenticated Session.' }, { name: 'root', description: 'Current Session workspace.' }],
+        returns: 'The same worker that renders the preview.',
+      },
+    ],
+  },
+  {
+    key: 'gisQgisStudio',
+    summary: 'The Host owns approval and file access.',
+    description: 'The Host owns approval and file access. Each Session has at most one live project.',
+    methods: [
+      {
+        signature: 'readonly modeA: ModeAAdapter',
+        description: 'Optional desktop adapter. Handover alone never launches the editor.',
+        parameters: [],
+      },
+      {
+        signature: 'readonly desktop: DesktopCalls',
+        description: 'Authenticated desktop tool dispatch for Web profiles.',
+        parameters: [],
+      },
+      {
+        signature: 'async open(sessionId: string, binding: ProjectBinding): Promise<ModeBWorker>',
+        description: 'Reserve the Session and inspect its approved project.',
+        parameters: [{ name: 'sessionId', description: 'Authenticated Session.' }, { name: 'binding', description: 'Approved file and trusted style and template documents.' }],
+        returns: 'The initialized Qt worker. Failure closes the child and releases the slot.',
+      },
+      {
+        signature: 'current(sessionId: string, root: string): ModeBWorker',
+        description: 'Require the workspace that owns the open project.',
+        parameters: [{ name: 'sessionId', description: 'Authenticated Session.' }, { name: 'root', description: 'Current Session workspace.' }],
+        returns: 'The bound worker. A workspace change requires another grant.',
+      },
+      {
+        signature: 'lease(sessionId: string): ProjectLease',
+        description: 'Read the current desktop lease without changing its generation.',
+        parameters: [{ name: 'sessionId', description: 'Authenticated Session.' }],
+        returns: 'Live metadata for checking a ticket before every desktop connection.',
+      },
+      {
+        signature: 'onLeaseChange(listener: (lease: ProjectLease) => void): () => void',
+        description: 'Observe lease transitions across all open projects.',
+        parameters: [{ name: 'listener', description: 'Synchronous revocation observer. Invalidate tickets whenever mode leaves mode_a.' }],
+        returns: 'Listener disposer for the adapter\'s lifetime.',
+      },
+      {
+        signature: 'async beginModeAHandover(sessionId: string): Promise<ProjectLease>',
+        description: 'Suspend preview edits and stage a private desktop copy.',
+        parameters: [{ name: 'sessionId', description: 'Authenticated Session with a clean preview.' }],
+        returns: 'The Host-only private path and desktop lease.',
+      },
+      {
+        signature: 'async commitModeAHandover(key: LeaseKey): Promise<ProjectLease & { newSha256: string }>',
+        description: 'Publish the desktop copy if the approved base still matches.',
+        parameters: [{ name: 'key', description: 'Session, project and generation from the stopped desktop editor.' }],
+        returns: 'Reloaded Mode B revision and saved SHA-256 digest.',
+      },
+      {
+        signature: 'async abortModeAHandover(key: LeaseKey): Promise<ProjectLease>',
+        description: 'Discard the private copy and resume the preview.',
+        parameters: [{ name: 'key', description: 'Session, project and generation to discard.' }],
+        returns: 'Mode B metadata after checking the original file.',
+      },
+      {
+        signature: 'async verifySelection(sessionId: string, root: string, selection: unknown): Promise<{ path: string; sha256: string }>',
+        description: 'Check feature identity against the live project and workspace.',
+        parameters: [{ name: 'sessionId', description: 'Owning Session.' }, { name: 'root', description: 'Authorized workspace.' }, { name: 'selection', description: 'Desktop v1 feature identity.' }],
+        returns: 'Project file identity after live verification.',
+      },
+      {
+        signature: 'async close(sessionId: string): Promise<void>',
+        description: 'Release the project and advance the revision for the next open.',
+        parameters: [{ name: 'sessionId', description: 'Session releasing its project.' }],
+        returns: 'Completion after the old process and its private directories are gone.',
+      },
+      {
+        signature: 'async dispose(): Promise<void>',
+        description: 'Stop admitting projects and close all active workers.',
+        parameters: [],
+        returns: 'Completion after all Sessions stop and new opens are disabled.',
       },
     ],
   },
@@ -6676,6 +6778,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface DeliveryRetentionBounds {\n    readonly days: number;\n    readonly records: number;\n}',
   },
   {
+    name: 'DesktopCalls',
+    declaration: 'export class DesktopCalls {\n    constructor(private readonly ctx?: Context);\n    async run(sessionId: Agent[\'id\'], root: string, action: DesktopAction, projectId: string, leaseGeneration: number, peer: ModeAPeer, signal: AbortSignal): Promise<NonNullable<DesktopCall[\'reply\']>>;\n    authorize(exec: ToolRunContext, action: DesktopAction, key: LeaseKey): DesktopCall;\n}',
+  },
+  {
     name: 'DeveloperMessage',
     declaration: 'export interface DeveloperMessage extends MessageBase {\n    readonly role: \'developer\';\n}',
   },
@@ -7014,6 +7120,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'ForgeWorktreeWaiting',
     declaration: 'export type ForgeWorktreeWaiting = \'creation\' | \'restoration\';',
+  },
+  {
+    name: 'FrameKey',
+    declaration: 'export interface FrameKey {\n    projectRevision: number;\n    requestSeq: number;\n}',
   },
   {
     name: 'FrozenWorkflow',
@@ -7416,6 +7526,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface KvUnitDescriptor {\n    readonly name: string;\n    readonly version: number;\n    readonly tables: readonly string[];\n    readonly hasGlobal: boolean;\n    readonly layout?: \'single\' | \'per-record\';\n    readonly compatibleVersions?: readonly number[];\n}',
   },
   {
+    name: 'LeaseKey',
+    declaration: 'export interface LeaseKey {\n    readonly projectId: string;\n    readonly sessionId: string;\n    readonly leaseGeneration: number;\n}',
+  },
+  {
     name: 'ListedAssetPack',
     declaration: 'export interface ListedAssetPack extends AssetPack {\n    readonly installed: boolean;\n    readonly active: boolean;\n}',
   },
@@ -7746,6 +7860,30 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'ModDefinition',
     declaration: 'export interface ModDefinition {\n    readonly name: string;\n    readonly version?: string;\n    readonly root?: string;\n    readonly options?: PluginOptions;\n    readonly register: ModRegister;\n}',
+  },
+  {
+    name: 'ModeAAdapter',
+    declaration: 'export class ModeAAdapter {\n    readonly gateway: ModeAGateway;\n    constructor(private readonly studio: Pick<QgisStudio, \'lease\' | \'onLeaseChange\'>, private readonly binding: (sessionId: string) => ProjectBinding, config: ModeAConfig);\n    probe(): ModeAStatus;\n    async start(key: LeaseKey): Promise<{\n        backend: \'xpra\' | \'vnc\';\n    }>;\n    async stop(sessionId: string): Promise<void>;\n}',
+  },
+  {
+    name: 'ModeAConfig',
+    declaration: 'export interface ModeAConfig {\n    helpers?: Partial<Record<Helper, string | undefined>> | undefined;\n    ticketTtlMs?: number | undefined;\n}',
+  },
+  {
+    name: 'ModeAGateway',
+    declaration: 'export class ModeAGateway {\n    constructor(private readonly studio: Pick<QgisStudio, \'lease\' | \'onLeaseChange\'>, private readonly ttlMs: number);\n    attach(lease: ProjectLease, endpoint: string, backend: Stream[\'backend\']): void;\n    revoke(sessionId: string): void;\n    mint(key: LeaseKey, peer: ModeAPeer): {\n        url: string;\n        protocols: string[];\n        expiresAt: number;\n        backend: Stream[\'backend\'];\n        viewer: typeof modeAViewer;\n    };\n    register({ webServer, connection }: ModeAHost): () => Promise<void>;\n}',
+  },
+  {
+    name: 'ModeAHost',
+    declaration: 'export interface ModeAHost {\n    webServer: {\n        getOrigin(): string;\n        registerUpgrade(route: {\n            path: string;\n            handler(req: IncomingMessage, socket: Duplex, head: Buffer): void;\n        }): () => void;\n    };\n    connection: {\n        admitConnection(req: IncomingMessage): {\n            rejection: 401 | 403 | 409;\n        } | {\n            peer: ModeAPeer;\n            release(): Promise<void>;\n        };\n    };\n}',
+  },
+  {
+    name: 'ModeAPeer',
+    declaration: 'export interface ModeAPeer {\n    readonly id: string;\n    readonly principal: {\n        readonly kind: string;\n    };\n    readonly signal: AbortSignal;\n}',
+  },
+  {
+    name: 'ModeBWorker',
+    declaration: 'export class ModeBWorker {\n    constructor(binding: ProjectBinding, private readonly admit?: () => void);\n    get projectRevision(): number;\n    get pid(): number | undefined;\n    get recoveryError(): StudioError | undefined;\n    async [handover](reload: boolean): Promise<z.output<typeof wire.snapshot>[\'project\']>;\n    async inspect(): Promise<z.output<typeof wire.snapshot>>;\n    async render(view: z.input<typeof wire.view>, revision: number = this.revision): Promise<FrameKey & Omit<z.output<typeof wire.frame>, \'png\'> & {\n        png: Buffer;\n    }>;\n    async pick(frame: FrameKey, pixel: z.input<typeof wire.pixel>): Promise<z.output<typeof wire.selection> | null>;\n    async preview(path: string, pixel: (FrameKey & {\n        x: number;\n        y: number;\n    }) | null): Promise<DisplayedFrame & {\n        sha256: string;\n        layers: {\n            layerId: string;\n            dataDigest: string;\n        }[];\n    }>;\n    async verifySelection(input: unknown): Promise<z.output<typeof approval>>;\n    exportDocument(target: z.input<typeof wire.export>): Promise<FrameKey & {\n        value: z.output<typeof wire.document>;\n    }>;\n    async importDocument(revision: number, target: {\n        layerId: string;\n    } | {\n        name: string;\n    }, document: z.input<typeof wire.document>): Promise<z.output<typeof wire.snapshot>>;\n    async sync(revision: number, input: z.input<typeof wire.edit>): Promise<z.output<typeof wire.snapshot>>;\n    async close(): Promise<void>;\n}',
   },
   {
     name: 'ModelCatalog',
@@ -8148,6 +8286,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type ProfileScope = z.infer<typeof scopeSchema>;',
   },
   {
+    name: 'ProjectBinding',
+    declaration: 'export interface ProjectBinding {\n    workspaceRoot: string;\n    projectPath: string;\n    python: string;\n    timeoutMs: number;\n    initialRevision: number;\n    assets?: Readonly<Record<string, z.input<typeof wire.document>>>;\n}',
+  },
+  {
     name: 'Projection',
     declaration: 'export interface Projection {\n    path: string;\n    sourceHash: string;\n    format: string;\n    layers: {\n        name: string;\n        crs: string | null;\n        featureCount: {\n            value: number | null;\n            scope: \'exact\' | \'unknown\';\n        };\n        fields: z.infer<typeof field>[] | null;\n        geometryType: string | null;\n    }[];\n    extent: {\n        value: number[] | null;\n        scope: \'reported\' | \'unknown\';\n    };\n    raster: {\n        dimensions: number[];\n        bandCount: number;\n        crs: string | null;\n        resolution: number[] | null;\n        noData: number | string | null;\n        range: {\n            value: number[] | null;\n            scope: \'sampled\' | \'unknown\';\n            description: string;\n        };\n    } | null;\n    missing: string[];\n    producer: {\n        plugin: string;\n        version: string | null;\n        backendVersion: string | null;\n        method: string;\n        acquisition: \'direct-host-service\';\n        sessionId: string;\n        callId: string | null;\n        qc: string | null;\n    };\n    validation: {\n        validationStatus: \'passed\' | \'failed\';\n        fieldFindings: number;\n        geometryFindings: number;\n        failedRules: number;\n        kinds: string[];\n    } | null;\n    scienceStatus: string;\n}',
   },
@@ -8182,6 +8324,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'ProjectionSnapshot',
     declaration: 'export interface ProjectionSnapshot {\n    asOfSeq: SessionSeqCursor;\n    values: Partial<SessionProjectionMap>;\n}',
+  },
+  {
+    name: 'ProjectLease',
+    declaration: 'export interface ProjectLease extends LeaseKey {\n    readonly mode: \'mode_b\' | \'handing_over\' | \'mode_a\' | \'committing\' | \'aborting\' | \'failed\' | \'closed\';\n    readonly privateCopyPath: string | null;\n    readonly baseSha256: string | null;\n    readonly projectRevision: number;\n}',
   },
   {
     name: 'ProjectReceiptRequest',
@@ -8282,6 +8428,26 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'PtcRunSpec',
     declaration: 'export interface PtcRunSpec extends PtcRunRequest {\n    cwd: string;\n    timeoutMs: number | null;\n}',
+  },
+  {
+    name: 'QgisFrame',
+    declaration: 'export interface QgisFrame {\n    projectRevision: number;\n    requestSeq: number;\n    png: string;\n    sha256: string;\n    layers: {\n        layerId: string;\n        dataDigest: string;\n    }[];\n    selection: QgisSelectionIdentity | null;\n}',
+  },
+  {
+    name: 'QgisFrameResult',
+    declaration: 'export type QgisFrameResult = {\n    ok: true;\n    frame: QgisFrame;\n} | {\n    ok: false;\n};',
+  },
+  {
+    name: 'QgisPixel',
+    declaration: 'export interface QgisPixel {\n    projectRevision: number;\n    requestSeq: number;\n    x: number;\n    y: number;\n}',
+  },
+  {
+    name: 'QgisSelectionIdentity',
+    declaration: 'export interface QgisSelectionIdentity {\n    revision: number;\n    layerId: string;\n    dataDigest: string;\n    fid: number | string;\n    fids?: (number | string)[] | undefined;\n}',
+  },
+  {
+    name: 'QgisStudio',
+    declaration: 'export class QgisStudio {\n    readonly modeA: ModeAAdapter;\n    readonly desktop: DesktopCalls;\n    constructor(config: ModeAConfig = {}, ctx?: Context);\n    async open(sessionId: string, binding: ProjectBinding): Promise<ModeBWorker>;\n    current(sessionId: string, root: string): ModeBWorker;\n    lease(sessionId: string): ProjectLease;\n    onLeaseChange(listener: (lease: ProjectLease) => void): () => void;\n    async beginModeAHandover(sessionId: string): Promise<ProjectLease>;\n    async commitModeAHandover(key: LeaseKey): Promise<ProjectLease & {\n        newSha256: string;\n    }>;\n    async abortModeAHandover(key: LeaseKey): Promise<ProjectLease>;\n    async verifySelection(sessionId: string, root: string, selection: unknown): Promise<{\n        path: string;\n        sha256: string;\n    }>;\n    async close(sessionId: string): Promise<void>;\n    async dispose(): Promise<void>;\n}',
   },
   {
     name: 'QueueAction',
@@ -8741,7 +8907,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'SelectionIntent',
-    declaration: 'export type SelectionIntent = {\n    kind: \'vector\';\n    path: string;\n    sha256: string;\n    layer: number;\n    fids: string[];\n} | {\n    kind: \'raster\';\n    left: RasterSelection;\n    right?: RasterSelection;\n    mode: \'single\' | \'swipe\' | \'side-by-side\';\n    position: number;\n} | {\n    kind: \'pick\';\n    path: string;\n    sha256: string;\n    objectId: string;\n    pickXyz: number[];\n};',
+    declaration: 'export type SelectionIntent = ({\n    kind: \'qgis\';\n} & QgisSelectionIdentity) | {\n    kind: \'vector\';\n    path: string;\n    sha256: string;\n    layer: number;\n    fids: string[];\n} | {\n    kind: \'raster\';\n    left: RasterSelection;\n    right?: RasterSelection;\n    mode: \'single\' | \'swipe\' | \'side-by-side\';\n    position: number;\n} | {\n    kind: \'pick\';\n    path: string;\n    sha256: string;\n    objectId: string;\n    pickXyz: number[];\n};',
   },
   {
     name: 'SelectionResult',
@@ -9726,6 +9892,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'StreamChunk',
     declaration: 'export type StreamChunk = {\n    type: \'block-start\';\n    index: number;\n    blockType: ContentBlockType;\n} | {\n    type: \'text-delta\';\n    index: number;\n    text: string;\n} | {\n    type: \'reasoning-delta\';\n    index: number;\n    text: string;\n} | {\n    type: \'tool-call-delta\';\n    index: number;\n    id: ToolCallId;\n    name?: string;\n    argumentsDelta: string;\n} | {\n    type: \'block-end\';\n    index: number;\n    block: ContentBlock;\n} | {\n    type: \'usage\';\n    usage: TokenUsage;\n} | {\n    type: \'finish\';\n    reason: FinishReason;\n    replayState?: ReplayEnvelope;\n};',
+  },
+  {
+    name: 'StudioError',
+    declaration: 'export class StudioError extends Error {\n    constructor(readonly code: StudioCode, options?: ErrorOptions);\n}',
   },
   {
     name: 'SubagentActivation',

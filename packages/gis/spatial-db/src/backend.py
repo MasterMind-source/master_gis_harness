@@ -1,5 +1,8 @@
 '''Host-approved immutable GeoPackage queries. Model supplies neither paths nor SQL.'''
 import hashlib
+from contextlib import closing
+from functools import lru_cache
+from importlib.util import module_from_spec, spec_from_file_location
 import json
 import math
 import os
@@ -14,6 +17,12 @@ import time
 REF = re.compile(r'[a-z][a-z0-9_-]{0,63}$')
 FIELD = re.compile(r'[a-z][a-z0-9_]{0,62}$')
 MAX_FILE = 16777216
+ATTRIBUTES = 'approved_attributes_v1'
+BBOX_INTERSECTS = 'bbox_intersects_v1'
+BBOX_WITHIN = 'bbox_within_v1'
+NEAREST = 'nearest_v1'
+WITHIN_DISTANCE = 'within_distance_v1'
+RECIPE_FIELDS = {'recipe', 'recipePack', 'assetSnapshotDigest', 'params'}
 
 # Exact stock GDAL 3.11.5 schema text from vector-topology/src/gpkg-schema.json.
 # These templates are compared with sqlite_schema, never executed.
@@ -187,7 +196,7 @@ def rtree_schema(db, tables, ordinary, features):
         indexed.add(table)
     return index_tables, triggers
 
-def admit(path, layer):
+def admit(path, layer, geometries=None):
     '''Reject unsupported SQLite objects before opening with the fixed GPKG driver.'''
     with connect(path) as db:
         require(db.execute('PRAGMA application_id').fetchone()[0] == 0x47504b47, 'QUERY_REJECTED')
@@ -230,6 +239,8 @@ def admit(path, layer):
             identifier(column)
             require(kind in accepted and actual.get(column) in accepted[kind], 'SCHEMA_DRIFT')
     from osgeo import gdal, ogr, osr
+    if geometries is not None:
+        require(ogr.GetGEOSVersionMajor() > 0, 'BACKEND_UNAVAILABLE')
     gdal.UseExceptions(); ogr.UseExceptions(); osr.UseExceptions()
     gdal.SetConfigOption('OGR_SQLITE_LOAD_EXTENSIONS', '')
     gdal.SetConfigOption('GDAL_PAM_ENABLED', 'NO')
@@ -250,6 +261,10 @@ def admit(path, layer):
             require(ogr.GT_Flatten(geometry.GetGeometryType()) in (1, 2, 3, 4, 5, 6), 'QUERY_REJECTED')
             wkb += geometry.WkbSize(); require(wkb <= 4000000, 'BUDGET_EXCEEDED')
             require(geometry.IsValid(), 'QUERY_REJECTED')
+            if geometries is not None and current.GetName() == table:
+                fid = feature.GetFID()
+                require(fid not in geometries, 'SCHEMA_DRIFT')
+                geometries[fid] = geometry.Clone()
         require(count == current.GetFeatureCount() and time.monotonic() - start <= 3, 'BUDGET_EXCEEDED')
         if current.GetName() == table:
             srs = current.GetSpatialRef()
@@ -258,17 +273,95 @@ def admit(path, layer):
     ds = None
     return crs, gdal.VersionInfo('RELEASE_NAME')
 
-def authorizer(table, columns):
-    '''Only SELECT and approved columns; no functions or other operations.'''
+def authorizer(table, columns, function=None):
+    '''Allow reads of approved columns and the recipe's single trusted geometry function.'''
     def check(action, arg1, arg2, database, trigger):
         if trigger is not None or database not in (None, 'main'): return sqlite3.SQLITE_DENY
         if action == sqlite3.SQLITE_SELECT: return sqlite3.SQLITE_OK
         if action == sqlite3.SQLITE_READ and arg1 == table and arg2 in columns: return sqlite3.SQLITE_OK
+        if action == sqlite3.SQLITE_FUNCTION and function is not None and arg2 == function: return sqlite3.SQLITE_OK
         return sqlite3.SQLITE_DENY
     return check
 
-def run(job):
-    '''Resolve host-only authorization, validate real snapshot and execute bound attributes.'''
+def resolve_recipe(q, job, staged, app):
+    '''Check pinning against the original tool fields before admitting the source.'''
+    selection = {key: q[key] for key in RECIPE_FIELDS & q.keys()}
+    if not selection:
+        require('recipeJob' not in job, 'ASSET_SNAPSHOT_DRIFT')
+        return ATTRIBUTES, {}, {}
+    spec = spec_from_file_location('sql_recipe', app / 'recipe_worker.py')
+    worker = module_from_spec(spec)
+    spec.loader.exec_module(worker)
+    recipe = job.get('recipeJob')
+    try:
+        algorithm, values = worker.select(selection, recipe, staged=staged, app=app)
+    except worker.RecipeRefusal as error:
+        raise Refusal(str(error)) from error
+    identity = {key: recipe[key] for key in ('recipeAlgorithm', 'assetSnapshotDigest', 'recipeSha256')}
+    return algorithm, values, identity
+
+def plan(table, key, selected, clauses, params, limit, algorithm, values):
+    '''Build a single SELECT using catalog identifiers and placeholders for every value.'''
+    columns = ','.join(identifier(c) for c in selected)
+    source = ' FROM main.' + identifier(table)
+    order_key = identifier(key)
+    order = order_key + ' ASC'
+    if algorithm in (NEAREST, WITHIN_DISTANCE):
+        origin = (values['x'], values['y'])
+        distance = f'recipe_distance({order_key}, ?, ?)'
+        clauses = [*clauses, distance + ' <= ?']
+        params = [*params, *origin, values['maxDistance']]
+        if algorithm == NEAREST:
+            order = distance + ', ' + order
+            params.extend(origin)
+    elif algorithm in (BBOX_INTERSECTS, BBOX_WITHIN):
+        clauses = [*clauses, f'recipe_bbox({order_key}, ?, ?, ?, ?) = 1']
+        params = [*params, *(values[key] for key in ('west', 'south', 'east', 'north'))]
+    else:
+        require(algorithm == ATTRIBUTES, 'CAPABILITY_NOT_APPROVED')
+    restrict = ' WHERE ' + ' AND '.join(clauses) if clauses else ''
+    return f'SELECT {columns}{source}{restrict} ORDER BY {order} LIMIT ?', [*params, limit + 1]
+
+def register_geometry(db, algorithm, geometries, deadline):
+    '''Expose one geometry predicate for the admitted feature set in this transaction.'''
+    from osgeo import ogr
+
+    if algorithm in (BBOX_INTERSECTS, BBOX_WITHIN):
+        @lru_cache(maxsize=1)
+        def polygon(west, south, east, north):
+            ring = ogr.Geometry(ogr.wkbLinearRing)
+            for x, y in ((west, south), (east, south), (east, north), (west, north), (west, south)):
+                ring.AddPoint_2D(x, y)
+            area = ogr.Geometry(ogr.wkbPolygon)
+            area.AddGeometry(ring)
+            return area
+
+        def bbox(fid, west, south, east, north):
+            require(time.monotonic() <= deadline, 'BUDGET_EXCEEDED')
+            geometry, area = geometries[fid], polygon(west, south, east, north)
+            return geometry.Intersects(area) if algorithm == BBOX_INTERSECTS else geometry.Within(area)
+
+        db.create_function('recipe_bbox', 5, bbox, deterministic=True)
+        return 'recipe_bbox'
+
+    @lru_cache(maxsize=1)
+    def point(x, y):
+        geometry = ogr.Geometry(ogr.wkbPoint)
+        geometry.AddPoint_2D(x, y)
+        return geometry
+
+    @lru_cache(maxsize=10000)
+    def distance(fid, x, y):
+        require(time.monotonic() <= deadline, 'BUDGET_EXCEEDED')
+        value = geometries[fid].Distance(point(x, y))
+        require(math.isfinite(value) and value >= 0, 'QUERY_REJECTED')
+        return value
+
+    db.create_function('recipe_distance', 3, distance, deterministic=True)
+    return 'recipe_distance'
+
+def run(job, staged=Path('/input'), app=Path(__file__).parent):
+    '''Verify authorization, query a private approved copy and confirm source identity.'''
     started = time.monotonic()
     q, catalog = job['request'], job['catalog']
     require(type(q) is dict and type(q.get('datasetRef')) is str, 'INVALID_ARGUMENT')
@@ -280,24 +373,36 @@ def run(job):
     require(type(q.get('layerRef')) is str, 'INVALID_ARGUMENT')
     layer = entry.get('layers', {}).get(q['layerRef'])
     require(type(layer) is dict, 'DATASET_NOT_APPROVED')
-    selected, clauses, params = request(q, layer['columns'])
+    algorithm, values, recipe = resolve_recipe(q, job, staged, app)
+    selected, clauses, params = request({key: value for key, value in q.items() if key not in RECIPE_FIELDS}, layer['columns'])
     data = source_bytes(catalog['root'], entry['path']); source_hash = digest(data)
     require(source_hash == entry.get('sha256'), 'DATASET_CHANGED')
     path = Path(job['private']) / 'snapshot.gpkg'
     with path.open('xb') as f: f.write(data)
     os.chmod(path, 0o400)
-    crs, version = admit(path, layer)
+    geometries = None if algorithm == ATTRIBUTES else {}
+    crs, version = admit(path, layer, geometries)
     require(time.monotonic() - started <= 3, 'BUDGET_EXCEEDED')
     table, key = layer['table'], layer['primaryKey']
     identifier(key)
-    with connect(path) as db:
-        db.set_authorizer(authorizer(table, set(layer['columns']) | {key}))
+    sql, bindings = plan(table, key, selected, clauses, params, q['limit'], algorithm, values)
+    with closing(connect(path)) as db, db:
+        db.execute('BEGIN')
         deadline = time.monotonic() + 1
+        function = None if geometries is None else register_geometry(db, algorithm, geometries, deadline)
+        db.set_authorizer(authorizer(table, set(layer['columns']) | {key}, function))
         db.set_progress_handler(lambda: int(time.monotonic() > deadline), 100)
-        sql = 'SELECT ' + ','.join(identifier(c) for c in selected) + ' FROM ' + identifier(table)
-        if clauses: sql += ' WHERE ' + ' AND '.join(clauses)
-        sql += ' ORDER BY ' + identifier(key) + ' ASC LIMIT ?'
-        result = db.execute(sql, params + [q['limit'] + 1]).fetchall()
+        try:
+            result = db.execute(sql, bindings).fetchall()
+        except sqlite3.DatabaseError as error:
+            if time.monotonic() > deadline:
+                raise Refusal('BUDGET_EXCEEDED') from error
+            raise
+        finally:
+            db.set_progress_handler(None, 0)
+            db.set_authorizer(None)
+            db.rollback()
+        require(time.monotonic() <= deadline, 'BUDGET_EXCEEDED')
     rows = []
     for row in result[:q['limit']]:
         converted = {}
@@ -312,7 +417,7 @@ def run(job):
     return {'success': True, 'tool': 'gis_spatial_db.query', 'semanticCapability': 'spatial_db.approved_dataset_query.v1', 'schemaVersion': '1', 'sessionId': job['sessionId'], 'callId': job['callId'],
         'source': {'datasetRef': q['datasetRef'], 'datasetRevision': entry['revision'], 'layerRef': q['layerRef'], 'sourceHash': source_hash, 'sizeBytes': len(data), 'crs': crs},
         'backend': {'name': 'GDAL/OGR + SQLite', 'gdalVersion': version, 'sqliteVersion': sqlite3.sqlite_version, 'pythonVersion': sys.version.split()[0], 'backendSha256': digest(Path(__file__).read_bytes())},
-        'query': {'templateId': 'approved_attributes_v1', 'templateRevision': '1', 'columns': selected, 'columnTypes': {c: layer['columns'][c] for c in selected}, 'filterDigest': digest(canonical(q['filters']).encode())},
+        'query': {'templateId': ATTRIBUTES, 'templateRevision': '1', 'columns': selected, 'columnTypes': {c: layer['columns'][c] for c in selected}, 'filterDigest': digest(canonical(q['filters']).encode()), **recipe},
         'rows': rows, 'returnedCount': len(rows), 'truncated': len(result) > q['limit'],
         'qc': {'status': 'PASS', 'checks': ['gdal_admission', 'schema', 'types', 'stable_integer_primary_key', 'limit', 'source_identity', 'query_only', 'authorizer']},
         'scientificValidation': 'UNVERIFIED', 'execution': {'state': 'completed', 'taskId': os.environ.get('GIS_TASK_ID'), 'runId': os.environ.get('GIS_TASK_RUN_ID')}, 'cleanupWarnings': []}

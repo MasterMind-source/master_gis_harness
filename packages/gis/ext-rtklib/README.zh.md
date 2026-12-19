@@ -1,5 +1,5 @@
 ---
-description: "在已授权的离线环境运行 RTKLIB GPS L1 单点定位。"
+description: "使用 RTKLIB 执行已授权的离线 GPS 定位并导出解算结果。"
 kind: package-bundle
 ---
 
@@ -9,12 +9,13 @@ kind: package-bundle
 
 ## 概述
 
-在已授权的离线环境运行 RTKLIB GPS L1 单点定位。
+使用 RTKLIB 执行已授权的离线 GPS 定位并导出解算结果。
 
 ## 目录
 
 - [用法](#usage)
 - [部署与调用](#deploy-and-invoke)
+- [配方选择](#recipe-selection)
 - [开发备注](#dev-note)
 - [模型体验](#model-experience)
 - [已知限制与后续工作](#known-limitations-and-deferred-work)
@@ -22,24 +23,31 @@ kind: package-bundle
 <a id="usage"></a>
 ## 用法
 
-以下保留英文技术说明中的参数、示例和核验条件，便于与原始实现逐项核对。
+以下说明部署要求和结果的核验方式。
 
-`gis-ext-rtklib@0.1.0` registers `ext.rtklib.submit`. This call runs synchronously through the native DSH Session and publishes a raw RTKLIB solution, per-epoch JSON and a versioned receipt. GIS plugin package, tool and service dependencies are zero.
+`gis-ext-rtklib@0.1.0` 注册 `ext.rtklib.submit`。调用在原生 DSH 会话中同步运行，发布原始 RTKLIB 解、逐历元 JSON 和带版本的收据。
 
 <a id="deploy-and-invoke"></a>
 ## 部署与调用
 
-Install the package in DSH 0.2.2-rc.1 with native Session, tools, sandbox policy and local subprocess services. Provision the audited Linux x86-64 `rnx2rtkp` build from official RTKLIB `v2.4.3-b34`, commit `180043ee24b6d2b168f98b64be15f69d50046b1a`. The plugin verifies binary SHA-256 `bc22e5f2b8ca860842f6faa461cc3db8bc704097bcb7ac8eb65c6e46af4690ba`. The build uses Fedora 43 GCC 15.3.1, `-std=gnu11 -O2 -DNFREQ=3 -DNEXOBS=0`, system glibc and libm. Runtime uses CPython 3.14, Bubblewrap and GNU coreutils. The MIT plugin distribution excludes the separately provisioned BSD-2-Clause binary. [RTKLIB source and license](https://github.com/tomojitakasu/RTKLIB/tree/v2.4.3-b34)
+在包含原生会话、工具、沙箱策略和本地子进程服务的 DSH 0.2.2-rc.1 中安装此包。准备已审核的 Linux x86-64 `rnx2rtkp`，构建源为 RTKLIB 官方 `v2.4.3-b34` 的提交 `180043ee24b6d2b168f98b64be15f69d50046b1a`。插件核验二进制 SHA-256 `bc22e5f2b8ca860842f6faa461cc3db8bc704097bcb7ac8eb65c6e46af4690ba`。构建使用 Fedora 43 GCC 15.3.1、`-std=gnu11 -O2 -DNFREQ=3 -DNEXOBS=0`、系统 glibc 和 libm。运行时使用 CPython 3.14、Bubblewrap 和 GNU coreutils。MIT 插件包之外单独提供 BSD-2-Clause 二进制。[RTKLIB 源码与许可证](https://github.com/tomojitakasu/RTKLIB/tree/v2.4.3-b34)
 
-Enable with canonical absolute `workspaceRoot`, canonical absolute `backendPath` and a `datasets` array. Each entry has `id`, `station`, `source`, `sourceVersion`, `terms`, and `observation` and `navigation` objects with a relative `path` under `assets/` and lowercase `sha256`. Approve a specific OBS/NAV pair in deployment. Create `runs/` and enable Session workspace writes.
+配置规范的绝对路径 `workspaceRoot` 和 `backendPath`，并提供 `datasets` 数组。每项包括 `id`、`station`、`source`、`sourceVersion`、`terms` 以及 `observation` 和 `navigation` 对象。每个文件对象使用 `assets/` 下的相对 `path` 和小写 `sha256`。在部署中批准具体的 OBS/NAV 文件对，创建 `runs/` 并允许会话写入工作区。
 
 ```json
 {"dataset":"gsi-0759","output":"runs/gsi-single"}
 ```
 
-The verified profile uses plain GPS RINEX 2.10, explicit GPST, L1 C1 pseudorange, broadcast ephemerides and ionosphere correction, Saastamoinen troposphere and a 15-degree elevation mask. The observation header may carry L1, L2 and P2 fields alongside C1. The fixed solution uses C1 only. Satellite lists fit one epoch header line. Each input is limited to 4 MiB, with at most 4,096 observation epochs within 24 hours and 4,096 NAV records. The sandbox has a 15-second pre-publication deadline, CPU and memory limits, and no network.
+默认方案使用普通 GPS RINEX 2.10、显式 GPST、L1 C1 伪距、广播星历和电离层改正、Saastamoinen 对流层模型及 15 度高度角掩膜。观测文件头可在 C1 之外携带 L1、L2 和 P2 字段。默认解算使用 C1。卫星列表须能容纳在一行历元头中。每个输入最多 4 MiB，24 小时内最多 4,096 个观测历元，最多 4,096 条 NAV 记录。沙箱关闭网络，限制 CPU 和内存，发布前时限为 15 秒。
 
-The native `solution.pos`, parsed `positions.json`, `summary.json`, effective `gps-single.conf` and `receipt.json` are published together. Positions use ECEF X, Y, Z in metres and GPST timestamps. `covarianceM2` lists xx, yy, zz, xy, yz, zx from RTKLIB's rounded standard deviations and signed square roots of cross-covariances. Each solution timestamp must match a unique observation timestamp within 50 ms. Both timestamps are recorded when the solver applies receiver clock corrections. The output preserves unsolved observation epochs and RTKLIB's quality code 5. It records frame realization and antenna reference point as unverified. Existing run directories are protected. Cancellation waits for the worker to stop. `OUTPUT_COMMITTED` identifies a published receipt if cancellation races publication, and `OUTCOME_UNKNOWN` blocks further calls in that plugin instance pending inspection.
+默认调用同时发布原始 `solution.pos`、解析后的 `positions.json`、`summary.json`、实际使用的 `gps-single.conf` 和 `receipt.json`。位置使用以米为单位的 ECEF X、Y、Z 和 GPST 时间戳。`covarianceM2` 按 xx、yy、zz、xy、yz、zx 排列，由 RTKLIB 舍入后的标准差和交叉协方差的带符号平方根计算。每个解算时间戳须在 50 毫秒内唯一对应一个观测时间戳。接收机钟差改正时保留两个时间戳。输出保留无解历元和 RTKLIB 质量码 5，参考框架实现与天线参考点均记为未验证。已有运行目录受保护。取消时等待工作进程停止。取消与发布同时发生时，`OUTPUT_COMMITTED` 指向已发布的收据。`OUTCOME_UNKNOWN` 会阻止该插件实例继续调用，直至检查完成。
+
+<a id="recipe-selection"></a>
+## 配方选择
+
+选择 `static` 或 `kinematic` 进行差分定位。使用与流动站观测相同的路径和 SHA-256 字段登记独立的 `baseObservation`。两份输入都需要 GPS L1 相位以及重合的观测时段。基准站文件头提供其近似 ECEF 位置。选择 `quality_summary` 获取单点解质量报告，或选择 `kml_export` 从通过检查的 ECEF 坐标生成 KML 几何。
+
+调用时传入 `recipeId`、工具定义中显示的内置 `assetSnapshotDigest` 和可选 `parameters`。使用外部配方包时，先在部署配置中设置 `assetRegistryRoot` 并提供资产注册表，再使用包中的配方 ID 和对应快照 SHA-256。Host 与工作进程分别核验该版本。外部配方可为已声明的操作设置默认值和边界，每个值仍须满足适配器上限。收据记录配方 ID、配方哈希和快照摘要。
 
 <a id="dev-note"></a>
 ## 开发备注
@@ -49,21 +57,21 @@ The native `solution.pos`, parsed `positions.json`, `summary.json`, effective `g
 <a id="model-experience"></a>
 ## 模型体验
 
-### GPS single-point solution
+### GPS 单点解
 
 #### 模型可见内容
 
-`ext.rtklib.submit` returns the approved pair ID, the backend profile, epoch and satellite counts, the first ECEF vector, and references to per-epoch files and a receipt.
+`ext.rtklib.submit` 返回已授权的文件对 ID、后端配置、历元和卫星数量、首个 ECEF 向量以及逐历元文件和收据的引用。
 
 #### 令牌影响
 
-The response size stays bounded as the observation file grows. Individual coordinate and covariance records stay in the artifacts.
+响应大小有上限。逐条坐标和协方差记录保留在产物中。
 
 #### KV 缓存影响
 
-Enabling the bundle adds one declaration. Each invocation appends one bounded tool result to Session history.
+启用组合包会新增一个工具声明。每次调用向会话历史追加一条大小受限的工具结果。
 
 <a id="known-limitations-and-deferred-work"></a>
 ## 已知限制与后续工作
 
-- 未验证接收机天线标定、参考框架实现和外业精度。
+- 接收机天线标定、精确参考框架实现、外业精度、其他 RINEX 版本和星座、PPP、实时流及持久后台任务需要单独验证。已发布的解算结果用于探索。

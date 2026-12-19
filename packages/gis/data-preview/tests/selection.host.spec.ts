@@ -175,3 +175,53 @@ it('refreshes the first logged GIS manifest when only the enabled packs change',
   expect(changed.revision).not.toBe(first.revision)
   expect(changed.packs).toEqual(['gis-pack-cartography', 'gis-pack-vector-data'])
 })
+
+it('mints real Studio hits through the composer and invalidates drafts after a project edit', async () => {
+  const h = await harness()
+  const { qgisClickBack } = await import('../src/click-back.ts')
+  const studioPlugin = await import('../../qgis-studio/src/index.ts')
+  const bridgePlugin = await import('../../qgis-studio/src/layout-bridge.ts')
+  expect([studioPlugin.name, bridgePlugin.name]).toEqual(['gis-qgis-studio', 'gis-qgis-layout-bridge'])
+  const owner = h.ctx.plugin(studioPlugin)
+  await owner
+  const bridge = h.ctx.plugin(bridgePlugin)
+  await bridge
+  const studio = h.ctx.get('gisQgisStudio')
+  const tools = h.ctx.get('tools')
+  const layoutBridge = h.ctx.get('gisQgisLayoutBridge')
+  if (!studio || !tools || !layoutBridge) throw new Error('Missing Studio, tools or layout bridge service')
+  const invoke = async (name: string, args: object) => {
+    const batch = await tools.execute({ signal, agent: h.agent,
+      calls: [{ type: 'tool-call', id: name as never, name, arguments: JSON.stringify(args) }] })
+    return batch.results[0]?.result
+  }
+  execFileSync(python, ['-I', '-B', join(import.meta.dirname, '../../qgis-studio/tests/project.py')], {
+    cwd: h.root, env: { PATH: '/usr/bin:/bin', HOME: h.root, TMPDIR: h.root, QT_QPA_PLATFORM: 'offscreen',
+      XDG_CONFIG_HOME: h.root, XDG_CACHE_HOME: h.root, XDG_DATA_HOME: h.root, XDG_RUNTIME_DIR: h.root,
+      QGIS_CUSTOM_CONFIG_PATH: join(h.root, 'profile') },
+  })
+  const worker = await studio.open(sessionId, { python, workspaceRoot: h.root, projectPath: 'map.qgz',
+    timeoutMs: 15000, initialRevision: 5 })
+  expect(await invoke('gis.qgis.inspect', {})).toMatchObject({ isError: false, value: { project: { revision: 5 } } })
+  const frame = await worker.render({ width: 160, height: 160, extent: [9, 19, 11, 21] })
+  const hit = await worker.pick(frame, { x: 80, y: 80 })
+  const intent = qgisClickBack(hit)
+  if (!intent) throw new Error('Expected a QGIS hit')
+  expect(layoutBridge.current(sessionId, h.root)).toBe(worker)
+  for (const patch of [{ revision: 1 }, { dataDigest: '0'.repeat(64) }, { fid: 999 }, { fids: [42, 999] }]) {
+    expect(await h.preview.mintSelection(h.scope, { ...intent, ...patch }, signal)).toEqual({ ok: false })
+  }
+  expect(await h.send(intent)).toMatchObject({ kind: 'qgis', path: 'map.qgz', ...hit })
+  const nonce = await h.mint({ ...intent, fids: [42] })
+  const edit = { action: 'visibility', layerId: intent.layerId, visible: false }
+  expect(await invoke('gis.qgis.sync', { revision: 5, edit })).toMatchObject({
+    isError: false, value: { project: { revision: 6 }, layers: [{ visible: false }] },
+  })
+  await expect(h.submit(nonce)).rejects.toMatchObject({ code: 'session/attachment-invalid' })
+  await bridge.dispose()
+  expect(tools.get('gis.qgis.sync')).toBeUndefined()
+  expect(tools.get('gis.qgis.inspect')).toBeUndefined()
+  await owner.dispose()
+  expect(worker.pid).toBeUndefined()
+  expect(await h.preview.mintSelection(h.scope, intent, signal)).toEqual({ ok: false })
+}, 30000)

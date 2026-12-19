@@ -1,5 +1,6 @@
 /** Model-visible OLS, sample preparation and raster validation schemas. @module */
 import type { InferArgs, ParameterSchemaSpec, ValueSchemaSpec } from '@deepseek-ai/dsh-tools'
+import { profileFields } from './profiles.ts'
 
 export const pluginId = 'gis-stat-regression'
 export const toolName = 'spatial.regression.fit'
@@ -9,6 +10,7 @@ const file = {
   properties: { ref: { ...text, description: 'Authorized workspace-relative JSON file.' }, sha256: text },
 } as const
 export const parameters = {
+  ...profileFields,
   model: { ...text, const: 'ols_hc3', description: 'Ordinary least squares with HC3 covariance.' },
   data: file,
   assumptions: {
@@ -55,15 +57,17 @@ export const validateName = 'spatial.regression.validate'
 const samples = { ...file, description: 'SHA-256 pinned raster-samples/1 JSON under assets/ with measured Chl-a and bands 3 and 4.' }
 /** Prepare one numeric B4/B3 predictor in a new assets directory. */
 export const prepareParameters = {
+  ...profileFields,
   samples,
   output_name: { ...text, description: 'Unused directory name under assets/ for the three fit inputs.' },
 } as const satisfies ParameterSchemaSpec
 /** Evaluate the fitted equation and single-band prediction on the same grid. */
 export const validateParameters = {
+  ...profileFields,
   samples,
   manifest: { ...file, description: 'SHA-256 pinned runs/<fit>/manifest.json from the prepared training fit.' },
   prediction: {
-    ...file, description: 'Final single-band Chl-a GeoTIFF under assets/ with SHA-256.',
+    ...file, description: 'Final single-band prediction GeoTIFF under assets/ with SHA-256.',
     properties: { ref: { ...text, description: 'Workspace-relative .tif or .tiff path.' }, sha256: text },
   },
   output_name: parameters.output_name,

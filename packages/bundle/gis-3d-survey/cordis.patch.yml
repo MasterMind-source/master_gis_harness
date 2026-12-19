@@ -157,7 +157,7 @@
       name: '@deepseek-ai/dsh-gis-plugin-activation'
       config:
         schemaVersion: 1
-        revision: 74330c02225ecaab35c8922794229b340b316adc7b6ea3deca42c5484c98393a
+        revision: 175dfe0081e3d0b07f928b2ba3aec467ca35f8c40cb9c4fcb699fab1785a311d
         entries:
           - id: gis-3d-analysis
             binding: null

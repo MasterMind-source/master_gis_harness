@@ -1,4 +1,5 @@
 /** Publish a versioned receipt for one approved Landsat product metadata file. */
+import { publishArtifacts, SandboxError } from '@deepseek-ai/dsh-gis-sandbox-runner'
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-sandbox-policy'
@@ -6,9 +7,10 @@ import { defineTool, type ToolRunContext } from '@deepseek-ai/dsh-tools'
 import schema from '@deepseek-ai/schemastery'
 import { createHash } from 'node:crypto'
 import { constants, type BigIntStats } from 'node:fs'
-import { link, lstat, mkdtemp, open, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises'
+import { lstat, open, realpath, stat } from 'node:fs/promises'
 import { isAbsolute, join, resolve } from 'node:path'
 import { z } from 'zod'
+import { canonicalRegistry, ProfileError, profileFields, profileSelection, selectProfile, verifyProfile } from './profiles.ts'
 import { interpret, MetadataError, profile } from './metadata.ts'
 
 /** Logical owner of the Landsat product metadata tool. */
@@ -58,6 +60,7 @@ const approval = z.strictObject({
   license: z.string().min(1).max(160).regex(/^[^\p{Cc}]+$/u),
 })
 const configSpec = z.strictObject({
+  assetRegistryRoot: z.string().refine(canonicalRegistry).optional(),
   workspaceRoot: z.string().refine(canonical),
   datasets: z.array(approval).min(1).max(64),
 }).refine(config => new Set(config.datasets.map(item => item.id)).size === config.datasets.length)
@@ -66,7 +69,8 @@ const configSpec = z.strictObject({
 export type Config = z.infer<typeof configSpec>
 
 /** Bind registered dataset references to pinned MTL JSON originals. */
-export const Config: schema<Config> = schema.object({
+export const Config = schema.object({
+  assetRegistryRoot: schema.string(),
   workspaceRoot: schema.string().required(),
   datasets: schema.array(schema.object({
     id: schema.string().required(), path: schema.string().required(), sha256: schema.string().required(),
@@ -111,37 +115,12 @@ async function snapshot(root: string, approved: z.infer<typeof approval>, signal
   }
 }
 
-async function publish(ctx: Context, parent: string, filename: string, bytes: Buffer, signal: AbortSignal, verify: () => Promise<void>) {
-  const before = await entry(parent)
-  if (!before?.isDirectory() || await real(parent) !== parent) return fail('PATH_DENIED')
-  const directory = await open(parent, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW)
-    .catch(() => fail('PATH_DENIED'))
-  const held = '/proc/self/fd/' + String(directory.fd)
-  let staging: string | undefined
-  try {
-    if (!sameIdentity(before, await directory.stat({ bigint: true })) || await real(held) !== parent) return fail('PATH_DENIED')
-    if (await entry(join(held, filename))) return fail('OUTPUT_CONFLICT')
-    staging = await mkdtemp(join(held, '.rs-products-'))
-    const file = join(staging, 'receipt.json')
-    await writeFile(file, bytes, { flag: 'wx', mode: 0o600, signal })
-    if (!(await readFile(file, { signal })).equals(bytes)) return fail('OUTPUT_QC_FAILED')
-    await verify()
-    if (await real(held) !== parent) return fail('PATH_DENIED')
-    signal.throwIfAborted()
-    try {
-      await link(file, join(held, filename))
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'EEXIST') return fail('OUTPUT_CONFLICT')
-      throw error
-    }
-    if (await real(held) !== parent) return fail('OUTCOME_UNKNOWN')
-  } finally {
-    if (staging) await rm(staging, { recursive: true, force: true }).catch(() => { ctx.logger.warn('Could not clear private Landsat receipt staging') })
-    await directory.close().catch(() => { ctx.logger.warn('Could not close the Landsat receipt directory descriptor') })
-  }
-}
+const requestSpec = z.strictObject({
+  ...profileSelection, dataset_ref: z.string().regex(safeId), output_name: z.string().regex(safeId),
+})
 
-async function inspect(ctx: Context, config: Config, datasetRef: string, outputName: string, exec: ToolRunContext, lifetime: AbortSignal) {
+async function inspect(ctx: Context, config: Config, request: z.infer<typeof requestSpec>, exec: ToolRunContext, lifetime: AbortSignal) {
+  const { dataset_ref: datasetRef, output_name: outputName } = request
   const root = config.workspaceRoot
   const session = exec.agent?.session
   if (!session || exec.agent.id !== session.id || session.header.cwd !== root) return fail('PATH_DENIED')
@@ -159,12 +138,15 @@ async function inspect(ctx: Context, config: Config, datasetRef: string, outputN
   try {
     signal.throwIfAborted()
     const file = await snapshot(root, approved, signal)
-    const { metadata, unmapped } = interpret(file.body)
+    const selected = await selectProfile(request, config.assetRegistryRoot, signal)
+    if (selected.evidence) await verifyProfile(selected, signal)
+    const { metadata, unmapped } = interpret(file.body, selected.settings)
+    const profileId = selected.evidence?.profilePack ? selected.evidence.profileId : profile
     const filename = outputName + '.json'
     const receipt_ref = 'runs/' + filename
     const receipt = json({
       schema_id: 'gis-harness/landsat-product-metadata-receipt@1.0',
-      plugin: name, plugin_version: version, tool, profile, dataset_ref: approved.id,
+      plugin: name, plugin_version: version, tool, profile: profileId, ...selected.evidence, dataset_ref: approved.id,
       session_id: String(session.id), call_id: String(exec.callId),
       runtime: { name: 'Node.js', version: process.versions.node },
       input: { ref: approved.path, source: approved.source, license: approved.license, sha256: approved.sha256, bytes: file.body.length },
@@ -173,14 +155,18 @@ async function inspect(ctx: Context, config: Config, datasetRef: string, outputN
       execution: { state: 'completed', started_at: started, verified_at: new Date().toISOString(), source_limit: sourceLimit, timeout_ms: timeoutMs },
       qc: { metadata_consistency: 'PASS', raster_verification: 'UNVERIFIED', scientific: 'UNVERIFIED' },
     })
-    await publish(ctx, join(root, 'runs'), filename, receipt, signal, async () => {
+    const parent = join(root, 'runs')
+    const approvedParent = await entry(parent)
+    if (!approvedParent?.isDirectory() || await real(parent) !== parent) return fail('PATH_DENIED')
+    if (await entry(join(parent, filename))) return fail('OUTPUT_CONFLICT')
+    await publishArtifacts(parent, filename, receipt, signal, async () => {
       authorize()
       const current = await entry(file.path)
       if (!current || !sameInput(current, file.identity) || await real(file.path) !== file.path) fail('INPUT_CHANGED')
-    })
+    }, approvedParent)
     if (signal.aborted) throw new ProductError('OUTPUT_COMMITTED', receipt_ref)
     return {
-      status: 'SUCCEEDED', profile, dataset_ref: approved.id, receipt_ref, receipt_sha256: sha(receipt),
+      status: 'SUCCEEDED', profile: profileId, dataset_ref: approved.id, receipt_ref, receipt_sha256: sha(receipt),
       input_sha256: approved.sha256,
       product_id: metadata.product_id, level: metadata.level, platform: metadata.platform, sensor: metadata.sensor,
       acquired_utc: metadata.acquired_utc, processing_software: metadata.processing_software,
@@ -192,7 +178,9 @@ async function inspect(ctx: Context, config: Config, datasetRef: string, outputN
       raster_verification: 'UNVERIFIED', scientific_validation: 'UNVERIFIED',
     }
   } catch (error) {
-    if (error instanceof ProductError || error instanceof MetadataError) throw error
+    if (error instanceof ProductError || error instanceof MetadataError || error instanceof ProfileError) throw error
+    if (SandboxError.requiresInspection(error)) throw error
+    if (error instanceof SandboxError && error.code === 'OUTPUT_CONFLICT') return fail('OUTPUT_CONFLICT')
     if (signal.aborted) return fail(timeout.aborted && !exec.signal.aborted && !lifetime.aborted ? 'TIMEOUT' : 'CANCELLED')
     return fail('OUTPUT_QC_FAILED')
   }
@@ -211,14 +199,16 @@ export async function apply(ctx: Context, config: Config) {
     name: tool,
     description: 'Read a registered Landsat 8 Collection 2 Level-2 MTL JSON and publish a versioned product metadata receipt. Band availability describes the metadata declarations.',
     parameters: {
+      ...profileFields,
       dataset_ref: { type: 'string', required: true, description: 'Operator-approved original Landsat metadata reference' },
       output_name: { type: 'string', required: true, description: 'Unused receipt basename under Session runs' },
     },
     output: { schema: { type: 'object', additionalProperties: true },
       render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }] },
     async execute(args, exec) {
-      if (Object.keys(args).length !== 2) return fail('INVALID_REQUEST')
-      const call = inspect(ctx, verified.data, args.dataset_ref, args.output_name, exec, lifetime.signal)
+      const request = requestSpec.safeParse(args)
+      if (!request.success) return fail('INVALID_REQUEST')
+      const call = inspect(ctx, verified.data, request.data, exec, lifetime.signal)
       pending.add(call)
       try { return await call } finally { pending.delete(call) }
     },

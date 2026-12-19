@@ -8,10 +8,12 @@ import struct
 import sys
 
 
+sys.path.insert(0, str(Path(__file__).parent))
+from profile_worker import ProfileRefusal, select_profile
+
+
 PROFILE = json.loads(Path('/app/backend-profile.json').read_text())
-SOURCE = PROFILE['source']
 LIMITS = PROFILE['limits']
-LAYOUT = SOURCE['layout']
 HEADER = struct.Struct('<ddddiii')
 ROW = struct.Struct('<6f')
 
@@ -36,12 +38,14 @@ def natural_center(values, fraction):
             + ((left**3-left)*right[1]+(upper**3-upper)*right[2])/6)
 
 
-def evaluate(grid, latitude, longitude):
+def evaluate(grid, latitude, longitude, layout):
     (south, west, dy, dx, rows, columns, kind) = HEADER.unpack(grid.read(HEADER.size))
-    expected = (LAYOUT['south'],LAYOUT['westEastDegrees'],LAYOUT['stepLat'],LAYOUT['stepLon'],
-                LAYOUT['rows'],LAYOUT['columns'],LAYOUT['format'])
+    expected = (layout['south'],layout['westEastDegrees'],layout['stepLat'],layout['stepLon'],
+                layout['rows'],layout['columns'],1)
     if (south,west,dy,dx,rows,columns,kind) != expected:
         raise Rejected('GRID_FORMAT')
+    if layout["geoidScale"] == 0 or south + (rows - 1) * dy > 90 or (columns - 1) * dx > 360:
+        raise Rejected("INVALID_PROFILE")
     x = ((longitude % 360)-west)/dx
     y = (latitude-south)/dy
     column,row = floor(x),floor(y)
@@ -74,17 +78,22 @@ def main():
     if sys.argv[1:]:
         raise Rejected('BACKEND_FAILED')
     request = json.loads(Path('/input/request.json').read_text())
-    if request.keys() != {'latitude','longitude'}:
+    settings = select_profile()
+    if request.keys() != {'latitude','longitude','frame','coordinateEpoch','verticalDatum'}:
         raise Rejected('GRID_FORMAT')
+    if any(request[key] != settings[key] for key in ('frame', 'coordinateEpoch', 'verticalDatum')):
+        raise Rejected('FRAME_MISMATCH')
     latitude,longitude = request['latitude'],request['longitude']
     if not (isfinite(latitude) and isfinite(longitude) and -90 <= latitude <= 90 and -180 <= longitude <= 180):
         raise Rejected('GRID_COVERAGE')
     path = Path('/input/g2018u4.bin')
     with path.open('rb') as grid:
-        if path.stat().st_size != SOURCE['bytes'] or file_digest(grid,'sha256').hexdigest() != SOURCE['sha256']:
+        expected_size = HEADER.size + 4 * settings['rows'] * settings['columns']
+        if (path.stat().st_size != expected_size or expected_size > LIMITS['maxInputBytes']
+                or file_digest(grid,'sha256').hexdigest() != settings['gridSha256']):
             raise Rejected('GRID_FORMAT')
         grid.seek(0)
-        separation = evaluate(grid,latitude,longitude)
+        separation = evaluate(grid, latitude, longitude, settings) * settings['geoidScale'] + settings['geoidOffsetM']
     with Path('/output/records.json').open('x',encoding='utf-8') as out:
         json.dump(dict(rows=[dict(geoidHeightM=separation)]),out,separators=(',',':'),allow_nan=False)
     return dict(status='ok',matched=1)
@@ -93,7 +102,7 @@ def main():
 if __name__ == '__main__':
     try:
         reply = main()
-    except Rejected as error:
+    except (Rejected, ProfileRefusal) as error:
         reply = dict(status='error',code=str(error))
     except (ValueError,TypeError,struct.error):
         reply = dict(status='error',code='GRID_FORMAT')

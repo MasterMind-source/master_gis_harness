@@ -1,5 +1,5 @@
 ---
-description: "Query a vetted PostGIS point dataset within a fixed projected radius."
+description: "Query an approved PostGIS point dataset by radius, nearest distance, or bounding box."
 kind: package-bundle
 ---
 
@@ -9,12 +9,13 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-Query a vetted PostGIS point dataset within a fixed projected radius.
+Query an approved PostGIS point dataset by radius, nearest distance, or bounding box.
 
 ## Table of Contents
 
 - [Usage](#usage)
 - [Deploy and call](#deploy-and-call)
+- [Recipe queries](#recipe-queries)
 - [Read results](#read-results)
 - [Interaction details](#interaction-details)
 - [Dev Note](#dev-note)
@@ -23,7 +24,7 @@ Query a vetted PostGIS point dataset within a fixed projected radius.
 
 ## Usage
 
-This optional Host plugin registers `gis_ext_postgis.query` for the fixed `points_within_radius_v1` query. The [sandbox runner](../sandbox-runner/README.md) connects the worker to a Unix socket. The peer role `gis_points_reader` reads one approved relation, `gis_harness` database table `gis_approved.points_v1`. The verified Linux runtime is Fedora 43 x86-64, PostgreSQL 18.6, PostGIS 3.6.4, Psycopg 3.2.13 and libpq 18.0.
+This optional Host plugin registers `gis_ext_postgis.query` with `points_within_radius_v1` as the default. The [sandbox runner](../sandbox-runner/README.md) connects the worker to a Unix socket. The peer role `gis_points_reader` reads one approved relation, `gis_harness` database table `gis_approved.points_v1`. The verified Linux runtime is Fedora 43 x86-64, PostgreSQL 18.6, PostGIS 3.6.4, Psycopg 3.2.13 and libpq 18.0.
 
 ## Deploy and call
 
@@ -33,9 +34,26 @@ Configure the dataset reference, relation OID, revision comment, and ordered poi
 
 Pass the dataset reference, query ID, SRID 26918, a finite center in easting/northing metres, a positive radius of at most 10,000 metres, a limit of 1–1,000 IDs, and a new output name. The Host must authorize writes to the Session workspace and its `runs` directory. Points exactly on the radius qualify. The result uses ascending decimal int64 strings and reports truncation explicitly.
 
+## Recipe queries
+
+Keep the existing query arguments when selecting a recipe. Set `recipe` to a builtin ID and supply its numeric `params`. Omit all recipe fields for the original radius call.
+
+| Builtin recipe | Additional `params` | Selection and order |
+| --- | --- | --- |
+| `points_within_radius_v1` | None | Inclusive radius using `center` and `radiusM`, ordered by ID |
+| `points_nearest_v1` | None | Inclusive radius using `center` and `radiusM`, ordered by distance then ID |
+| `points_bbox_intersects_v1` | `west`, `south`, `east`, `north` | Includes edge points, ordered by ID |
+| `points_bbox_within_v1` | `west`, `south`, `east`, `north` | Strict interior, ordered by ID |
+
+Bounding boxes use EPSG:26918 metres and require increasing bounds. Eastings must be within 100,000–900,000 and northings within 0–10,000,000. For these recipes, the tool validates the required `center` and `radiusM` fields for compatibility and uses only the box for selection.
+
+To use an [installed Recipe pack](../asset-registry/README.md), configure `assetRegistryRoot` as the absolute registry root. Pass the root manifest ID as `recipe`, its pack ID as `recipePack`, and its exact `assetSnapshotDigest`. Use `engine: postgis` and one of the builtin IDs as `algorithm` in the version 1 manifest. The pack contains only root JSON manifests. Each manifest declares the template's exact parameters as numbers and can narrow bounds or set defaults. An optional digest on a builtin call must match the shipped catalog.
+
+The Host and worker verify the same snapshot and recipe bytes before dispatch. The worker selects a shipped template, binds values, and checks its result against the approved points. Raw SQL, executable content, and undeclared templates or parameters are refused. Explicit calls include `recipeAlgorithm`, `assetSnapshotDigest`, and `recipeSha256` in the result and receipt.
+
 ## Read results
 
-The worker uses one `REPEATABLE READ READ ONLY` transaction for the bound query and the independent distance check, then confirms rollback. The plugin atomically publishes `matches.json` and a version 1 receipt with relation, template, snapshot and artifact identity. The receipt contains no socket path or connection credentials.
+The worker uses one `REPEATABLE READ READ ONLY` transaction for the bound query and the independent check against approved coordinates, then confirms rollback. The plugin atomically publishes `matches.json` and a version 1 receipt with relation, template, snapshot and artifact identity. The receipt contains no socket path or connection credentials.
 
 One request runs at a time. The server applies 3 seconds per statement and 1.8 seconds per lock. The Host gives the request 9 seconds by default. Client address space is limited to 512 MiB and the worker has no network interface beyond loopback. Aborting issues a protocol cancel, verifies settlement and rolls back. An unknown outcome blocks further calls until the deployment is reviewed.
 

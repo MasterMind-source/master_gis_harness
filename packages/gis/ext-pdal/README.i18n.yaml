@@ -3,26 +3,29 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/gis/ext-pdal/README.md
 /:
-  en: a52269dbbab733d3
-  zh: 15b2d682d909f3b2
+  en: 39976330e557cef9
+  zh: 749e07c5152f7065
 /deepseek-ai-dsh-gis-ext-pdal:
   en: c490a9786de0a4a2
   zh: 22c1dd4d6b2b48bd
 /deepseek-ai-dsh-gis-ext-pdal/summary:
-  en: 67c7ce61d1a67a27
-  zh: 4025ea09c89e4b46
+  en: f67c11f7c2eec5c6
+  zh: 847f5aca6020b836
 /deepseek-ai-dsh-gis-ext-pdal/table-of-contents:
-  en: 285c6b1e38710dac
-  zh: 27d68b3511be96d3
+  en: d65e6986658de8e3
+  zh: b56d6d0c7dc7cac9
 /deepseek-ai-dsh-gis-ext-pdal/usage:
-  en: c77c047845f03d4a
-  zh: 1798bb860f30d87e
+  en: 08b81c7b906b3401
+  zh: af74ee90fa17b36e
 /deepseek-ai-dsh-gis-ext-pdal/configure-and-run:
-  en: 5e86758d2a2b6825
-  zh: 4d1a2570840115f1
+  en: 6575b92f320392c5
+  zh: 2854d9c5ccd322d9
 /deepseek-ai-dsh-gis-ext-pdal/read-the-statistics-and-receipt:
-  en: afacc1eec0dbc37b
-  zh: 1f6ec348f05473a7
+  en: 903ea4b4448790bf
+  zh: 99ede79f6c1fda32
+/deepseek-ai-dsh-gis-ext-pdal/recipe-selection:
+  en: 487ce7a7e2bda4b0
+  zh: 4e6c89186d2db2f7
 /deepseek-ai-dsh-gis-ext-pdal/dev-note:
   en: b75c8458928b72b9
   zh: eaac63c14c20b932
@@ -42,5 +45,5 @@
   en: d8cec7fe3e112b60
   zh: ff228e868e120b4f
 /deepseek-ai-dsh-gis-ext-pdal/known-limitations-and-deferred-work:
-  en: 37ff6c0b517ce690
-  zh: 9557dd45e295c7d7
+  en: bc1766a8746f870f
+  zh: 8bfc168555a25a4f

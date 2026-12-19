@@ -1,0 +1,8 @@
+- id: gis-qgis-studio
+  name: '@deepseek-ai/dsh-gis-qgis-studio'
+  entry: '@deepseek-ai/dsh-gis-qgis-studio'
+  disabled: true
+- id: gis-qgis-layout-bridge
+  name: '@deepseek-ai/dsh-gis-qgis-studio/layout-bridge'
+  entry: '@deepseek-ai/dsh-gis-qgis-studio/layout-bridge'
+  disabled: true

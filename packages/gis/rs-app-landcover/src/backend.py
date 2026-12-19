@@ -1,5 +1,7 @@
 """Harmonize approved WorldCover labels on their native grid and integrate pixel area."""
 
+from runpy import run_path
+
 from hashlib import sha256
 import json
 import math
@@ -8,10 +10,6 @@ import os
 import resource
 import sys
 
-PROFILE = json.loads(Path('/app/backend-profile.json').read_text())
-LIMITS = PROFILE["limits"]
-LEGEND = PROFILE["legend"]
-SOURCE_CODES = sorted(code for item in LEGEND for code in item["sourceCodes"])
 WGS84_A = 6378137.0
 WGS84_F = 1 / 298.257223563
 ECC_SQUARED = WGS84_F * (2 - WGS84_F)
@@ -251,4 +249,14 @@ def main():
 
 
 if __name__ == "__main__":
+    profile_worker = run_path(str(Path(__file__).with_name("profile_worker.py")))
+    try:
+        PROFILE = profile_worker["select_profile"]()
+    except profile_worker["ProfileRefusal"] as error:
+        print(json.dumps(dict(status="error", code=str(error))))
+        sys.exit(0)
+    LIMITS = PROFILE["limits"]
+    LEGEND = PROFILE["legend"]
+    SOURCE_CODES = sorted(code for item in LEGEND for code in item["sourceCodes"])
+
     main()

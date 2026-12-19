@@ -3,11 +3,12 @@ import type { Context } from '@deepseek-ai/cordis'
 
 import type { ToolRunContext } from '@deepseek-ai/dsh-tools'
 import { constants, type BigIntStats } from 'node:fs'
-import { lstat, mkdtemp, open, readdir, realpath, rm, writeFile } from 'node:fs/promises'
+import { lstat, mkdtemp, open, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { isAbsolute, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { digest, fail, hashSyntax, isRecipeError, noData, nodataPolicy, parameters, schemaHash, tool, toolName, windows, workerReply, type Args } from './contract.ts'
+import { hasRecipe, resolveRecipe, validRegistryRoot } from './recipes.ts'
 import type { Config, Dataset } from './index.ts'
 
 const worker = fileURLToPath(new URL('./backend.py', import.meta.url))
@@ -68,7 +69,7 @@ export class WhiteboxRunner {
   constructor(private readonly ctx: Context, private readonly config: Config) {
     const { workspaceRoot, datasets, backendBinary, backendSha256, maxInputBytes, maxCells, timeoutMs } = config
 
-    if (!isAbsolute(workspaceRoot) || resolve(workspaceRoot) !== workspaceRoot || workspaceRoot === '/' ||
+    if (!validRegistryRoot(config.assetRegistryRoot) || !isAbsolute(workspaceRoot) || resolve(workspaceRoot) !== workspaceRoot || workspaceRoot === '/' ||
       !isAbsolute(backendBinary) || resolve(backendBinary) !== backendBinary || backendBinary === '/' ||
       backendBinary.startsWith(workspaceRoot + '/') || !hashSyntax.test(backendSha256) ||
       !datasets.length || datasets.length > 128 ||
@@ -153,6 +154,17 @@ export class WhiteboxRunner {
     let scratch: string | undefined
     try {
       signal.throwIfAborted()
+      const explicitRecipe = hasRecipe(args)
+      const selected = await resolveRecipe(args, toolName, this.config.assetRegistryRoot, { filterX: args.filterX, filterY: args.filterY })
+      const recipeIdentity = explicitRecipe ? {
+        recipeAlgorithm: selected.job.algorithm, assetSnapshotDigest: selected.job.assetSnapshotDigest,
+      } : {}
+      const stagedRecipeFiles = new Map<string, string | Buffer>([['recipes.json', selected.definitions]])
+      if (selected.pack) {
+        stagedRecipeFiles.set('snapshot.json', selected.pack.index)
+        stagedRecipeFiles.set('recipe.json', selected.pack.bytes)
+        stagedRecipeFiles.set('resolver.py', await readFile(selected.pack.python, { signal }))
+      }
       const sourceStat = await maybeStat(original)
       const parentStat = await maybeStat(parent)
       if (!sourceStat?.isFile() || sourceStat.nlink !== 1n || await realpath(original).catch(() => undefined) !== original ||
@@ -163,9 +175,14 @@ export class WhiteboxRunner {
       await this.verifyInstallation(signal)
       scratch = await mkdtemp(join(tmpdir(), prefix))
       const result = join(scratch, 'filtered.tif')
-      const request = JSON.stringify({ filterX: args.filterX, filterY: args.filterY, maxCells: this.config.maxCells })
+      const request = JSON.stringify({
+        filterX: args.filterX, filterY: args.filterY, maxCells: this.config.maxCells, recipeJob: selected.job,
+      })
       await writeFile(join(scratch, 'source.tif'), source, { flag: 'wx', mode: 0o400, signal })
       await writeFile(join(scratch, 'request.json'), request, { flag: 'wx', mode: 0o400, signal })
+      for (const [filename, contents] of stagedRecipeFiles) {
+        await writeFile(join(scratch, filename), contents, { flag: 'wx', mode: 0o400, signal })
+      }
       await writeFile(result, '', { flag: 'wx', mode: 0o600, signal })
       const resultBefore = await lstat(result, { bigint: true })
       const execution = await this.isolate(scratch, signal, false, result)
@@ -176,9 +193,14 @@ export class WhiteboxRunner {
       if (!parsed.success) fail('OUTPUT_QC_FAILED')
       const reply = parsed.data
       if (reply.status === 'error') fail(reply.code)
+      if (reply.assetSnapshotDigest !== selected.job.assetSnapshotDigest || reply.recipeAlgorithm !== selected.job.algorithm) {
+        fail('ASSET_SNAPSHOT_DRIFT')
+      }
       const resultStat = await lstat(result, { bigint: true })
       if (resultBefore.dev !== resultStat.dev || resultBefore.ino !== resultStat.ino ||
-        (await readdir(scratch)).length !== 3 || reply.validCells > reply.sourceValidCells
+        (await readdir(scratch)).length !== 3 + stagedRecipeFiles.size
+          || (selected.job.algorithm === toolName && reply.validCells > reply.sourceValidCells)
+          || reply.validCells > reply.grid.rows * reply.grid.cols
           || reply.sourceValidCells > reply.grid.rows * reply.grid.cols ||
         reply.grid.rows * reply.grid.cols > this.config.maxCells) fail('OUTPUT_QC_FAILED')
       const raster = await readPinned(result, maxOutputBytes, signal, resultStat)
@@ -186,7 +208,10 @@ export class WhiteboxRunner {
       await rm(scratch, { recursive: true })
       scratch = undefined
       const summary = {
-        success: true, tool, toolName, nodataPolicy, filterX: args.filterX, filterY: args.filterY, sessionId: String(session.id),
+        success: true, tool, ...recipeIdentity, toolName: selected.job.algorithm,
+        nodataPolicy: selected.job.algorithm === toolName ? nodataPolicy : 'ENGINE_NATIVE',
+        filterX: windowSize(selected.job.values.filterX, args.filterX),
+        filterY: windowSize(selected.job.values.filterY, args.filterY), sessionId: String(session.id),
         callId: String(exec.callId),
         grid: reply.grid, validCells: reply.validCells, sourceValidCells: reply.sourceValidCells,
         valueUnit: reply.valueUnit, noData, qc: 'PASS', scientificValidation: 'UNVERIFIED',
@@ -197,9 +222,14 @@ export class WhiteboxRunner {
           packageBuild: 'py314h7e8cd81_4', gdal: reply.gdal, schemaHash,
           usageSha256: this.usageSha256, binarySha256: this.config.backendSha256 },
         input: { ...dataset, sizeBytes: source.length, bandType: 'Float32', noData: reply.sourceNoData },
-        parametersHash: digest(JSON.stringify([toolName, args.input, args.filterX, args.filterY, nodataPolicy, args.outputDir])),
-        processing: { region: 'source_grid', method: 'maximum_minus_minimum', kernel: 'rectangle',
+        parametersHash: digest(JSON.stringify(explicitRecipe ? [args, selected.job]
+          : [toolName, args.input, args.filterX, args.filterY, nodataPolicy, args.outputDir])),
+        processing: explicitRecipe && selected.job.algorithm !== toolName ? {
+          algorithm: selected.job.algorithm, parameters: selected.job.values, region: 'source_grid', mask: 'engine_native',
+        } : { region: 'source_grid', method: 'maximum_minus_minimum', kernel: 'rectangle',
           edge: 'nodata', mask: 'complete_valid_rectangle', threads: 1 },
+        ...(explicitRecipe && { recipeParameters: selected.job.values, recipeSha256: selected.job.recipeSha256,
+          recipePack: args.recipePack, selectedRecipe: args.recipe }),
         limits: { inputBytes: this.config.maxInputBytes, cells: this.config.maxCells, wallMs: this.config.timeoutMs,
           memoryBytes: maxMemoryBytes, scratchBytes, cpuSeconds, outputBytes: maxOutputBytes, concurrency: 1 },
         execution: { startedAt, verifiedAt: new Date().toISOString(), exitCode: 0, processExitConfirmed: true },
@@ -241,4 +271,8 @@ export class WhiteboxRunner {
     return { code: 0, stdout }
   }
 
+}
+
+function windowSize(value: unknown, fallback: 3 | 5): 3 | 5 {
+  return value === 3 || value === 5 ? value : fallback
 }

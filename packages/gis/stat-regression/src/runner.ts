@@ -11,6 +11,7 @@ import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { z } from 'zod'
 import profile from './backend-profile.json' with { type: 'json' }
+import { canonicalRegistry, ProfileError, profileSelection, selectProfile } from './profiles.ts'
 import {
   parameters, pluginId, toolName, prepareParameters, validateParameters, prepareName, validateName,
   type FileRef, type FitRequest, type PrepareRequest, type ValidateRequest,
@@ -25,6 +26,8 @@ const json = (value: unknown) => Buffer.from(JSON.stringify(value, null, 2) + '\
 const codeText = {
   MODEL_MISMATCH: 'Use the prepared B4/B3 fit and distinct holdout observations with matching sources and units.',
   RASTER_INVALID: 'Supply valid single-band floating-point GeoTIFF predictions at every validation point.',
+  INVALID_PROFILE: 'Use a profile that matches the declared regression design.',
+  ASSET_SNAPSHOT_DRIFT: 'Use a verified dataset profile and its exact digest.',
   GRID_MISMATCH: 'Match the sampling CRS and pixel grid of the holdout table.',
   PREDICTION_MISMATCH: 'At least one GeoTIFF value differs from the fitted equation at the stored precision. Check the delivered raster.',
   INVALID_SCHEMA: 'Supply the declared regression request and versioned JSON files.',
@@ -191,6 +194,7 @@ interface Job {
   sessionId: string
   started: string
   take: (name: string, ref: FileRef, limit?: number, schema?: typeof fileRef) => Promise<Input>
+  profile: Awaited<ReturnType<typeof selectProfile>>
   invoke: (request: object) => Promise<z.infer<typeof results>>
   publish: (products: Record<string, Buffer>) => Promise<void>
 }
@@ -205,7 +209,8 @@ export class RegressionRunner {
   constructor(private readonly ctx: Context, private readonly config: Config) {
     const { workspaceRoot, runtimeRoot, timeoutMs } = config
 
-    if (!canonicalRoot(workspaceRoot) || !canonicalRoot(runtimeRoot)
+    if ((config.assetRegistryRoot !== undefined && !canonicalRegistry(config.assetRegistryRoot))
+      || !canonicalRoot(workspaceRoot) || !canonicalRoot(runtimeRoot)
       || contains(workspaceRoot, runtimeRoot) || contains(runtimeRoot, workspaceRoot)) fail('PATH_DENIED')
     if (!Number.isInteger(timeoutMs) || timeoutMs < 500 || timeoutMs > 15_000) fail('INVALID_SCHEMA')
   }
@@ -248,7 +253,9 @@ export class RegressionRunner {
     if (this.pending) fail('BUSY')
     if (Object.keys(args).some(key => !Object.hasOwn(fields, key))
       || !/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/u.test(args.output_name)) fail('INVALID_SCHEMA')
-    const pending = this.run(area, args.output_name, exec, run)
+    const parsed = z.object(profileSelection).safeParse(args)
+    if (!parsed.success) fail('INVALID_PROFILE')
+    const pending = this.run(area, args.output_name, exec, parsed.data, run)
     this.pending = pending
     try {
       const result = await pending
@@ -257,7 +264,8 @@ export class RegressionRunner {
     } finally { delete this.pending }
   }
 
-  private async run<T>(area: 'assets' | 'runs', name: string, exec: ToolRunContext, operation: (job: Job) => Promise<T>) {
+  private async run<T>(area: 'assets' | 'runs', name: string, exec: ToolRunContext,
+    selection: Parameters<typeof selectProfile>[0], operation: (job: Job) => Promise<T>) {
     const { workspaceRoot, timeoutMs } = this.config
     const session = exec.agent?.session
     if (!session || exec.agent.id !== session.id || session.header.cwd !== workspaceRoot) fail('PATH_DENIED')
@@ -275,10 +283,13 @@ export class RegressionRunner {
     const started = new Date().toISOString()
     const stage = await mkdtemp(join(tmpdir(), 'gis-stat-regression-'))
     try {
+      const selected = await selectProfile(selection, this.config.assetRegistryRoot, signal)
+      if (selected.settings.numeratorBand === selected.settings.denominatorBand) fail('INVALID_PROFILE')
+      await selected.stage(stage)
       const inputs: Input[] = []
       const write = (file: string, body: Buffer) => writeFile(join(stage, file), body, { flag: 'wx', mode: 0o400, signal })
       return await operation({
-        started, dir: area + '/' + name, sessionId: String(session.id),
+        profile: selected, started, dir: area + '/' + name, sessionId: String(session.id),
         take: async (file, ref, limit = limits.inputBytes, schema = fileRef) => {
           const input = await snapshot(workspaceRoot, ref, limit, signal, schema)
           inputs.push(input)
@@ -304,7 +315,7 @@ export class RegressionRunner {
       }
       if (this.unknownExit) fail('OUTCOME_UNKNOWN')
       if (signal.aborted) fail(exec.signal.aborted || this.shutdown.signal.aborted ? 'CANCELLED' : 'TIMEOUT')
-      if (error instanceof RegressionError) throw error
+      if (error instanceof RegressionError || error instanceof ProfileError) throw error
       fail('QC_FAILED')
     } finally {
       if (!this.unknownExit) await this.remove(stage)
@@ -322,7 +333,14 @@ export class RegressionRunner {
       if (!(args.alpha > 0 && args.alpha < 1)) fail('INVALID_SCHEMA')
       const { evidence: evidenceRef, ...assumptions } = args.assumptions
       const data = await job.take('data.json', args.data)
-      const { encoding_receipt } = readDocument(data.body, z.object({ encoding_receipt: fileRef }))
+      const { encoding_receipt, response_name, features: design } = readDocument(data.body, z.object({
+        encoding_receipt: fileRef, response_name: z.string(), features: z.array(z.object({ name: z.string() })),
+      }))
+      const { responseName, fitFeatureNames } = job.profile.settings
+      if ((responseName && responseName !== response_name) || (fitFeatureNames.length
+        && (fitFeatureNames.length !== design.length || design.some((item, index) => item.name !== fitFeatureNames[index])))) {
+        fail('INVALID_PROFILE')
+      }
       const encoding = await job.take('encoding.json', encoding_receipt, limits.evidenceBytes)
       const evidence = await job.take('evidence.json', evidenceRef, limits.evidenceBytes)
       const reply = await job.invoke({ operation: 'fit', assumptions, alpha: args.alpha })
@@ -367,7 +385,7 @@ export class RegressionRunner {
       }
       const receipt = json({
         schema_id: 'regression-manifest/1', ...call, tool: toolName, plugin: pluginId, plugin_version: '0.1.0',
-        backend, inputs, request_sha256: sha(json(args)), units: reply.units, n, p, returned: n, truncated: false,
+        ...job.profile.evidence, backend, inputs, request_sha256: sha(json(args)), units: reply.units, n, p, returned: n, truncated: false,
         execution: { state: 'completed', exit_code: 0, started_at: started, verified_at: new Date().toISOString(),
           timeout_ms: this.config.timeoutMs, limits },
         outputs: Object.fromEntries(Object.entries(products).map(([name, bytes]) => [name, { sha256: sha(bytes), bytes: bytes.length }])),
@@ -399,7 +417,8 @@ export class RegressionRunner {
         data: reference('data', data), encoding: reference('encoding', encoding),
         assumptions: { ...reply.declaration, evidence: reference('assumptions', evidence) },
       } as const
-      const receipt = json({ ...summary, tool: prepareName, session_id: job.sessionId, call_id: exec.callId, samples: samples.ref })
+      const receipt = json({ ...summary, ...job.profile.evidence, tool: prepareName,
+        session_id: job.sessionId, call_id: exec.callId, samples: samples.ref })
       await job.publish({ 'data.json': data, 'encoding.json': encoding, 'assumptions.json': evidence, 'manifest.json': receipt })
       return { ...summary, receipt_ref: job.dir + '/manifest.json', receipt_sha256: sha(receipt) }
     })
@@ -441,7 +460,7 @@ export class RegressionRunner {
         scientific_validation: 'UNVERIFIED',
         residuals: { ref: job.dir + '/residuals.json', bytes: table.length, sha256: sha(table) },
       } as const
-      const receipt = json({ ...summary, tool: validateName, session_id: job.sessionId, call_id: exec.callId,
+      const receipt = json({ ...summary, ...job.profile.evidence, tool: validateName, session_id: job.sessionId, call_id: exec.callId,
         cross_check: 'MATCH_AT_STORED_PRECISION', inputs: { ...model, samples: samples.ref, prediction: prediction.ref } })
       await job.publish({ 'residuals.json': table, 'manifest.json': receipt })
       return { ...summary, receipt_ref: job.dir + '/manifest.json', receipt_sha256: sha(receipt) }

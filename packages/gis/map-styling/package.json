@@ -1,6 +1,6 @@
 {
   "name": "@deepseek-ai/dsh-gis-map-styling",
-  "description": "Native deterministic reusable GIS map style artifacts",
+  "description": "Thematic vector and raster styles with native QML and multi-layer SLD",
   "version": "1.0.0",
   "type": "module",
   "main": "lib/index.js",
@@ -30,6 +30,10 @@
     "@deepseek-ai/dsh-sandbox-policy": "workspace:*"
   },
   "dependencies": {
+    "@deepseek-ai/dsh-gis-asset-registry": "workspace:*",
+    "@deepseek-ai/dsh-gis-map-assets": "workspace:*",
+    "@deepseek-ai/dsh-gis-map-statistics": "workspace:*",
+    "@deepseek-ai/dsh-gis-sandbox-runner": "workspace:*",
     "@deepseek-ai/schemastery": "workspace:~"
   },
   "files": [
@@ -38,7 +42,9 @@
     "cordis.patch.yml",
     "README.md",
     "README.zh.md",
-    "README.i18n.yaml"
+    "README.i18n.yaml",
+    "lib/safe_xml.py",
+    "lib/style_worker.py"
   ],
   "dsh": {
     "bundle": {
@@ -47,7 +53,7 @@
   },
   "dshGis": {
     "id": "gis-map-styling",
-    "kind": "library",
+    "kind": "tool",
     "domain": "map",
     "capabilities": [
       {
@@ -55,16 +61,32 @@
         "profile": "style",
         "version": "1.0.0",
         "artifactKind": "json"
+      },
+      {
+        "tool": "map.styling.export",
+        "profile": "cartography-style",
+        "version": "1.0.0",
+        "artifactKind": "sld"
+      },
+      {
+        "tool": "map.styling.inspect",
+        "profile": "cartography-style",
+        "version": "1.0.0"
       }
     ],
-    "receiptVersion": 1,
+    "receiptVersion": 2,
     "artifactKinds": [
-      "json"
+      "json",
+      "qml",
+      "sld"
     ],
-    "runtimeLayer": "host",
+    "runtimeLayer": "local",
     "permissions": {
       "preview": [
         "map.create_style"
+      ],
+      "readOnly": [
+        "map.styling.inspect"
       ]
     }
   }

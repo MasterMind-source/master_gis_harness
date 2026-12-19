@@ -22,6 +22,8 @@ export interface Dataset {
 export interface Config {
   /** Authorized root for Session files. */
   workspaceRoot: string
+  /** Canonical asset registry root when Recipe packs are enabled. */
+  assetRegistryRoot?: string
   /** Dataset registrations available to this deployment. */
   datasets: Dataset[]
   /** Path to the approved backend executable. */
@@ -40,6 +42,7 @@ export const name = 'gis-ext-whitebox'
 export const inject = ['sessions', 'tools', 'sandboxPolicy']
 export const Config: z<Config> = z.object({
   workspaceRoot: z.string().required(),
+  assetRegistryRoot: z.string(),
   datasets: z.array(z.object({ path: z.string().required(), sha256: z.string().required(), source: z.string().required() })).required(),
   backendBinary: z.string().required(),
   backendSha256: z.string().required(),
@@ -56,7 +59,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   ctx.effect(() => {
     const unregister = ctx.tools.register(defineTool({
       name: tool,
-      description: 'Measure the maximum minus minimum in each full 3- or 5-cell rectangular neighborhood of an approved GeoTIFF. Mask incomplete windows and write a same-grid GeoTIFF and receipt.',
+      description: 'Run a bounded whitebox recipe on an approved GeoTIFF and publish a checked raster and receipt.',
       parameters,
       output: { schema: output, render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }] },
       execute: (args, exec) => runner.execute(args, exec),

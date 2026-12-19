@@ -1,5 +1,5 @@
 ---
-description: "Inspect approved JPEG datasets with an isolated OpenDroneMap CLI stage."
+description: "Inspect approved JPEGs and produce bounded reconstruction products with OpenDroneMap."
 kind: package-bundle
 ---
 
@@ -9,12 +9,13 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-Inspect approved JPEG datasets with an isolated OpenDroneMap CLI stage.
+Inspect approved JPEGs and produce bounded reconstruction products with OpenDroneMap.
 
 ## Table of Contents
 
 - [Usage](#usage)
 - [Deployment and contract](#deployment-and-contract)
+- [Recipe selection](#recipe-selection)
 - [Dev Note](#dev-note)
 - [Model Experience](#model-experience)
 - [Known Limitations and Deferred Work](#known-limitations-and-deferred-work)
@@ -34,6 +35,13 @@ Each image is limited to 8 MiB and 24 million pixels. The whole dataset is limit
 The `dataset.json` inventory and `receipt.json` publish together below `runs/<output_name>/`. The receipt includes the input hashes, backend digest and output hash. Published records exclude EXIF and coordinates. When cancellation arrives during successful publication, the tool reports `OUTPUT_COMMITTED` with the receipt reference.
 
 Supply optional `expected_inputs` with the complete set of Session-relative JPEG paths and lowercase SHA-256 digests from screening. The order is immaterial. A mismatch returns `INPUT_SELECTION_MISMATCH` before reading images or creating outputs. The tool still reads only the approved files and records their verified hashes in the receipt.
+
+<a id="recipe-selection"></a>
+## Recipe selection
+
+Select `orthophoto`, `dsm`, `dtm`, `dense_pointcloud`, `textured_model` or `quality_report` to request the corresponding GeoTIFF, LAZ, textured-model ZIP or PDF. For raster recipes, `resolution_cm` is measured in centimetres. These recipes publish the dataset inventory and product with the receipt. Products can contain geographic coordinates. Use `recipeTimeoutMs` to set a separate deadline for reconstruction and export.
+
+Send `recipeId`, the builtin `assetSnapshotDigest` shown in the tool definition and optional `parameters`. For a pack, configure `assetRegistryRoot` and provide the asset registry peer. Use the pack recipe ID and its exact snapshot SHA-256. The Host and worker verify that revision independently. Packs can set defaults and bounds for declared operations, and each value must satisfy the adapter limits. The receipt records the recipe ID, recipe hash and snapshot digest.
 
 ## Dev Note
 
@@ -57,4 +65,4 @@ The inspection uses ordinary Session history and introduces no cache settings.
 
 ## Known Limitations and Deferred Work
 
-- The current recipe stops at dataset ingestion. Georeferencing, GCP handling, overlap assessment, reconstruction, orthophotos, DSMs, point clouds and asynchronous job persistence are deferred. A readable image set establishes dataset ingestion only. Scientific validation remains unverified. OpenDroneMap runs from a separate AGPL-3.0-only image.
+- Reconstruction recipes share the isolated worker’s storage, memory and time budgets. A readable image set establishes dataset ingestion only. Scientific validation remains unverified. Ground control points and asynchronous job persistence require separate support. OpenDroneMap runs from a separate AGPL-3.0-only image.

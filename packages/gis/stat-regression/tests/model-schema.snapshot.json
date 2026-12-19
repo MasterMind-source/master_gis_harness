@@ -5,6 +5,18 @@
     "parameters": {
       "type": "object",
       "properties": {
+        "profileId": {
+          "type": "string",
+          "description": "Root JSON asset ID, or builtin for the packaged profile."
+        },
+        "profilePack": {
+          "type": "string",
+          "description": "Installed dataset-profile pack ID. Requires a profile ID and digest."
+        },
+        "assetSnapshotDigest": {
+          "type": "string",
+          "description": "Exact immutable snapshot SHA-256. Builtin uses fac4b49b39ad522801f7618230154ae1f09a10dee10c30b42b5e0a7856ab4ea6"
+        },
         "model": {
           "type": "string",
           "description": "Ordinary least squares with HC3 covariance.",
@@ -131,10 +143,22 @@
   },
   {
     "name": "spatial.regression.prepare_from_samples",
-    "description": "Convert training raster-samples/1 to OLS fit inputs for Chl-a versus B4/B3. Scientific assumptions remain unknown.",
+    "description": "Convert training raster-samples/1 to OLS fit inputs for a selected band ratio and response. Scientific assumptions remain unknown.",
     "parameters": {
       "type": "object",
       "properties": {
+        "profileId": {
+          "type": "string",
+          "description": "Root JSON asset ID, or builtin for the packaged profile."
+        },
+        "profilePack": {
+          "type": "string",
+          "description": "Installed dataset-profile pack ID. Requires a profile ID and digest."
+        },
+        "assetSnapshotDigest": {
+          "type": "string",
+          "description": "Exact immutable snapshot SHA-256. Builtin uses fac4b49b39ad522801f7618230154ae1f09a10dee10c30b42b5e0a7856ab4ea6"
+        },
         "samples": {
           "type": "object",
           "description": "SHA-256 pinned raster-samples/1 JSON under assets/ with measured Chl-a and bands 3 and 4.",
@@ -166,10 +190,22 @@
   },
   {
     "name": "spatial.regression.validate",
-    "description": "Score validation raster-samples/1 using the final Chl-a GeoTIFF. Reject disagreement with the B4/B3 fit and save point residuals.",
+    "description": "Score validation raster-samples/1 using the final prediction GeoTIFF. Reject disagreement with the declared band-ratio fit and save point residuals.",
     "parameters": {
       "type": "object",
       "properties": {
+        "profileId": {
+          "type": "string",
+          "description": "Root JSON asset ID, or builtin for the packaged profile."
+        },
+        "profilePack": {
+          "type": "string",
+          "description": "Installed dataset-profile pack ID. Requires a profile ID and digest."
+        },
+        "assetSnapshotDigest": {
+          "type": "string",
+          "description": "Exact immutable snapshot SHA-256. Builtin uses fac4b49b39ad522801f7618230154ae1f09a10dee10c30b42b5e0a7856ab4ea6"
+        },
         "samples": {
           "type": "object",
           "description": "SHA-256 pinned raster-samples/1 JSON under assets/ with measured Chl-a and bands 3 and 4.",
@@ -208,7 +244,7 @@
         },
         "prediction": {
           "type": "object",
-          "description": "Final single-band Chl-a GeoTIFF under assets/ with SHA-256.",
+          "description": "Final single-band prediction GeoTIFF under assets/ with SHA-256.",
           "additionalProperties": false,
           "properties": {
             "ref": {

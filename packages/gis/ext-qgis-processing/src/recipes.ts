@@ -1,0 +1,214 @@
+/** Resolve a QGIS recipe and pin its checked data before starting a sandbox. */
+import { createHash } from 'node:crypto'
+import { constants, readFileSync } from 'node:fs'
+import { open, realpath } from 'node:fs/promises'
+import { dirname, extname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import type { AssetSnapshot, RecipeParameter, RecipeValue } from '@deepseek-ai/dsh-gis-asset-registry'
+
+type Format = 'gpkg' | 'tif'
+interface Algorithm {
+  input: Format
+  output: Format
+  overlay?: 'OVERLAY' | 'MASK'
+  parameters: Readonly<Record<string, RecipeParameter>>
+}
+
+const file = fileURLToPath(new URL('./recipes.json', import.meta.url))
+const definition = readFileSync(file)
+const algorithms = new Map(Object.entries(JSON.parse(definition.toString('utf8')) as Record<string, Algorithm>))
+
+/** Fixed algorithm identifiers available to the builtin and registry recipes. */
+export const processingAlgorithms = Object.freeze([...algorithms.keys()])
+
+/** Parameter names available to the model for the builtin recipes. */
+export const processingParameters = [...algorithms].flatMap(([id, spec]) => {
+  const names = Object.keys(spec.parameters).filter(name => name !== 'ALL_PARTS')
+  return names.length ? [id + ' (' + names.join(', ') + ')'] : []
+}).join(', ')
+
+/** Digest of the packaged builtin recipe family, verified independently by the worker. */
+export const builtinAssetSnapshotDigest = sha256(definition)
+
+const digest = /^[a-f0-9]{64}$/u
+const assetId = /^[a-z0-9][a-z0-9_-]{0,63}$/u
+const layerId = /^[A-Za-z][A-Za-z0-9_]{0,62}$/u
+const legacyKeys = ['algorithmId', 'input', 'output', 'layer', 'allParts']
+const keys = new Set([...legacyKeys, 'overlay', 'overlayLayer', 'recipeId', 'parameters', 'assetSnapshotDigest'])
+
+/** Refusal carrying a stable tool diagnostic code. */
+export function failure(code: string, message: string, cause?: unknown): Error {
+  return Object.assign(new Error(`${code}: ${message}`, { cause }), { code })
+}
+
+/** SHA-256 of exact staged bytes. */
+function sha256(bytes: string | Buffer): string {
+  return createHash('sha256').update(bytes).digest('hex')
+}
+
+function record(value: unknown): value is Record<string, unknown> {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return false
+  const prototype: unknown = Object.getPrototypeOf(value)
+  return prototype === null || prototype === Object.prototype
+}
+
+function dataPath(value: unknown, format: Format): string {
+  if (typeof value !== 'string' || !value || Buffer.byteLength(value) > 1024
+    || !value.split('/').every(part => /^[\p{L}\p{N}_ .-]+$/u.test(part) && part.trim() === part
+      && part !== '.' && !part.endsWith('.') && Buffer.byteLength(part) <= 255
+      && !/^(?:con|prn|aux|nul|com[0-9]|lpt[0-9])(?:\.|$)/iu.test(part))) {
+    throw failure('PATH_DENIED', 'Use a bounded Session-relative path')
+  }
+  if (!(format === 'gpkg' ? /\.gpkg$/iu : /\.tiff?$/iu).test(extname(value))) {
+    throw failure('FORMAT_UNSUPPORTED', format === 'gpkg' ? 'Use a GeoPackage path' : 'Use a GeoTIFF path')
+  }
+  return value
+}
+
+function layer(value: unknown): string {
+  if (typeof value !== 'string' || !layerId.test(value)) throw failure('INVALID_ARGUMENT', 'Use an explicit GeoPackage layer')
+  return value
+}
+
+function bounded(spec: RecipeParameter, value: unknown): value is RecipeValue {
+  switch (spec.type) {
+    case 'boolean': return typeof value === 'boolean'
+    case 'string': {
+      if (typeof value !== 'string' || !value.isWellFormed()) return false
+      // The Python worker measures string bounds in Unicode code points.
+      const length = Array.from(value).length
+      return length >= spec.minLength && length <= spec.maxLength
+    }
+    case 'integer':
+    case 'number': return typeof value === 'number' && Number.isFinite(value)
+      && (spec.type !== 'integer' || Number.isSafeInteger(value)) && value >= spec.min && value <= spec.max
+  }
+}
+
+function applySafetyCeilings(algorithmId: string, algorithm: Algorithm, values: Record<string, unknown>) {
+  if (Object.keys(values).some(key => !Object.hasOwn(algorithm.parameters, key))) {
+    throw failure('INVALID_PARAMETERS', 'The algorithm does not admit this parameter')
+  }
+  return Object.fromEntries(Object.entries(algorithm.parameters).map(([name, spec]) => {
+    const value = Object.hasOwn(values, name) ? values[name] : spec.default
+    if (!bounded(spec, value) || (name === 'TARGET_CRS' && (typeof value !== 'string' || !/^EPSG:[1-9][0-9]{0,5}$/u.test(value)))
+      || (algorithmId === 'native:centroids' && value !== false)) {
+      throw failure('INVALID_PARAMETERS', `Missing or unsafe QGIS parameter ${name}`)
+    }
+    return [name, value]
+  }))
+}
+
+async function assetBytes(path: string, limit: number): Promise<Buffer> {
+  if (await realpath(path) !== path) throw failure('ASSET_SNAPSHOT_DRIFT', 'Snapshot file path is not canonical')
+  const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
+  try {
+    const stat = await handle.stat()
+    if (!stat.isFile() || stat.nlink !== 1 || stat.size > limit) {
+      throw failure('ASSET_SNAPSHOT_DRIFT', 'Snapshot file exceeds its budget or is linked')
+    }
+    const bytes = Buffer.alloc(stat.size + 1)
+    let offset = 0
+    while (offset < bytes.length) {
+      const { bytesRead } = await handle.read(bytes, offset, bytes.length - offset, offset)
+      if (bytesRead === 0) break
+      offset += bytesRead
+    }
+    if (offset !== stat.size) throw failure('ASSET_SNAPSHOT_DRIFT', 'Snapshot file changed during staging')
+    return bytes.subarray(0, offset)
+  } finally {
+    await handle.close()
+  }
+}
+
+async function resolveRegistry(root: string, snapshotDigest: string, recipeId: string, algorithmId: string, values: unknown) {
+  // The registry peer is needed only for deployments that enable hot-plug recipes.
+  const registry = await import('@deepseek-ai/dsh-gis-asset-registry').catch((cause: unknown) => {
+    throw failure('BACKEND_UNAVAILABLE', 'Install the GIS asset registry to use recipe packs', cause)
+  })
+  const resolver = await registry.AssetSnapshotResolver.open(root, snapshotDigest)
+  const resolved = await resolver.resolveRecipe(recipeId)
+  if (resolved.assetSnapshotDigest !== snapshotDigest || resolved.source !== 'snapshot'
+    || resolved.recipe.engine !== 'qgis-processing' || resolved.recipe.algorithm !== algorithmId) {
+    throw failure('CAPABILITY_NOT_APPROVED', 'Recipe does not declare the selected QGIS algorithm')
+  }
+  const directory = join(root, 'snapshots', snapshotDigest)
+  const index = await assetBytes(join(directory, 'snapshot.json'), 32 * 2 ** 20)
+  // The resolver verified the index on open. Recheck the copy that will cross into the worker.
+  const snapshot = JSON.parse(index.toString('utf8')) as AssetSnapshot
+  if (snapshot.assetSnapshotDigest !== snapshotDigest
+    || sha256(JSON.stringify({ schemaVersion: snapshot.schemaVersion, activePacks: snapshot.activePacks }) + '\n') !== snapshotDigest
+    || !index.equals(Buffer.from(JSON.stringify(snapshot) + '\n'))) {
+    throw failure('ASSET_SNAPSHOT_DRIFT', 'Snapshot index changed during staging')
+  }
+  const filename = recipeId + '.json'
+  const pack = snapshot.activePacks.find(pack => pack.kind === 'recipe'
+    && pack.files.some(entry => entry.path === filename && entry.sha256 === resolved.sha256))
+  if (!pack) throw failure('ASSET_SNAPSHOT_DRIFT', 'Recipe is absent from the verified index')
+  const recipe = await assetBytes(join(directory, 'assets', pack.packId, filename), 8 * 2 ** 20)
+  if (sha256(recipe) !== resolved.sha256) throw failure('ASSET_SNAPSHOT_DRIFT', 'Recipe changed during staging')
+  const module = fileURLToPath(import.meta.resolve('@deepseek-ai/dsh-gis-asset-registry/package.json'))
+  const python = join(dirname(module), 'host', 'resolver.py')
+  const parameters = registry.validateRecipeParameters(resolved.recipe, values)
+  return { index, recipe, recipeSha256: resolved.sha256, packId: pack.packId, python, parameters, schema: resolved.recipe.parameters }
+}
+
+/** Build one invocation from an exact snapshot, validated paths and bounded parameters.
+ * @param args - Untrusted tool arguments.
+ * @param registryRoot - Deployment-owned registry root when packs are enabled.
+ * @returns Data and hashes to recheck inside the worker.
+ */
+export async function resolveProcessingRecipe(args: unknown, registryRoot?: string) {
+  if (!record(args) || Object.keys(args).some(key => !keys.has(key))) {
+    throw failure('INVALID_ARGUMENT', 'Supply only declared QGIS Processing fields')
+  }
+  const { algorithmId } = args
+  const algorithm = typeof algorithmId === 'string' ? algorithms.get(algorithmId) : undefined
+  if (typeof algorithmId !== 'string' || !algorithm) throw failure('CAPABILITY_NOT_APPROVED', 'Undeclared QGIS algorithm')
+  const legacy = algorithmId === 'native:centroids' && Object.keys(args).length === legacyKeys.length
+    && legacyKeys.every(key => Object.hasOwn(args, key)) && args.allParts === false
+  const snapshot = legacy ? builtinAssetSnapshotDigest : args.assetSnapshotDigest
+  if (typeof snapshot !== 'string' || !digest.test(snapshot)) {
+    throw failure('ASSET_SNAPSHOT_DRIFT', 'Supply the exact recipe snapshot SHA-256')
+  }
+  const recipeId = args.recipeId
+  if (recipeId !== undefined && (typeof recipeId !== 'string' || !assetId.test(recipeId))) {
+    throw failure('INVALID_ARGUMENT', 'Use a valid recipe ID')
+  }
+  if ((recipeId === undefined) !== (snapshot === builtinAssetSnapshotDigest)) {
+    throw failure('ASSET_SNAPSHOT_DRIFT', 'Snapshot digest and recipe origin disagree')
+  }
+  if (Object.hasOwn(args, 'allParts') && (!legacy && (algorithmId !== 'native:centroids' || args.allParts !== false))) {
+    throw failure('INVALID_PARAMETERS', 'allParts is only supported as false for centroids')
+  }
+  const input = dataPath(args.input, algorithm.input)
+  const output = dataPath(args.output, algorithm.output)
+  if (algorithm.input === 'tif' && Object.hasOwn(args, 'layer')) throw failure('INVALID_ARGUMENT', 'A raster has no layer argument')
+  const inputLayer = algorithm.input === 'gpkg' ? layer(args.layer) : undefined
+  if (!algorithm.overlay && (Object.hasOwn(args, 'overlay') || Object.hasOwn(args, 'overlayLayer'))) {
+    throw failure('INVALID_ARGUMENT', 'This algorithm does not accept an overlay')
+  }
+  const overlay = algorithm.overlay ? { path: dataPath(args.overlay, 'gpkg'), layer: layer(args.overlayLayer) } : undefined
+  if (input === output || overlay?.path === output) throw failure('OUTPUT_EXISTS', 'Choose a separate destination')
+  const supplied = Object.hasOwn(args, 'parameters') ? args.parameters : {}
+  if (!record(supplied)) throw failure('INVALID_PARAMETERS', 'Use a parameter object')
+  let pack
+  if (recipeId !== undefined) {
+    if (!registryRoot) throw failure('ASSET_SNAPSHOT_DRIFT', 'No asset registry is configured for this deployment')
+    try {
+      pack = await resolveRegistry(registryRoot, snapshot, recipeId, algorithmId, supplied)
+    } catch (cause) {
+      const code = record(cause) || cause instanceof Error ? (cause as { code?: unknown }).code : undefined
+      if (typeof code === 'string' && ['INVALID_PARAMETERS', 'CAPABILITY_NOT_APPROVED', 'BACKEND_UNAVAILABLE'].includes(code)) throw cause
+      throw failure('ASSET_SNAPSHOT_DRIFT', 'Recipe snapshot could not be verified', cause)
+    }
+    if (Object.keys(pack.schema).some(key => !Object.hasOwn(algorithm.parameters, key))) {
+      throw failure('INVALID_PARAMETERS', 'The recipe declares a parameter outside the safe QGIS set')
+    }
+  }
+  const parameters = applySafetyCeilings(algorithmId, algorithm, pack?.parameters ?? supplied)
+  return { algorithmId, input, inputLayer, output, overlay, parameters, pack, recipeId, assetSnapshotDigest: snapshot,
+    sourceName: 'source.' + algorithm.input, outputName: 'result.' + algorithm.output,
+    recipeSha256: pack?.recipeSha256 ?? builtinAssetSnapshotDigest,
+    resources: [file, ...(pack ? [pack.python] : [])] }
+}

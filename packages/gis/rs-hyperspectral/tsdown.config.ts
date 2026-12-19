@@ -8,4 +8,8 @@ export default defineConfig({
   fixedExtension: false,
   dts: false,
   clean: false,
+  copy: [
+    { from: 'src/dataset-profile.json', to: 'lib' },
+    { from: 'src/profile_worker.py', to: 'lib' },
+  ],
 })

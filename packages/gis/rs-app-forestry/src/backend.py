@@ -1,5 +1,7 @@
 """Summarize one NEON canopy-height window and publish a native-grid threshold mask."""
 
+from runpy import run_path
+
 from hashlib import sha256
 import json
 import math
@@ -8,8 +10,6 @@ import os
 import resource
 import sys
 
-PROFILE = json.loads(Path('/app/backend-profile.json').read_text())
-LIMITS = PROFILE["limits"]
 TILE_SIZE = 1000
 SOURCE_NODATA = -9999.0
 MASK_NODATA = 255
@@ -190,7 +190,10 @@ def main():
                 build=f"GDAL {PROFILE['gdal']} / PROJ {PROFILE['proj']} / NumPy {PROFILE['numpy']}",
             )
         else:
-            result = compute(gdal, np, osr, json.loads(Path("/input/request.json").read_text()))
+            request = json.loads(Path("/input/request.json").read_text())
+            require(PROFILE.get("minThresholdCm", 200) <= request["thresholdCm"] <= PROFILE.get("maxThresholdCm", 10000),
+                    "INVALID_PROFILE")
+            result = compute(gdal, np, osr, request)
     except Refusal as exc:
         result = dict(status="error", code=str(exc))
     except Exception:
@@ -199,4 +202,12 @@ def main():
 
 
 if __name__ == "__main__":
+    profile_worker = run_path(str(Path(__file__).with_name("profile_worker.py")))
+    try:
+        PROFILE = profile_worker["select_profile"]()
+    except profile_worker["ProfileRefusal"] as error:
+        print(json.dumps(dict(status="error", code=str(error))))
+        sys.exit(0)
+    LIMITS = PROFILE["limits"]
+
     main()

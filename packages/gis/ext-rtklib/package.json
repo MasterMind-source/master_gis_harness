@@ -14,7 +14,7 @@
     "./cordis.patch.yml": "./cordis.patch.yml"
   },
   "scripts": {
-    "bundle": "tsc -p tsconfig.json && tsdown --config-loader native && cp src/backend.py src/backend-profile.json src/gps-single.conf lib/",
+    "bundle": "tsc -p tsconfig.json && tsdown --config-loader native && cp src/backend.py src/backend-profile.json src/gps-single.conf src/recipes.json src/recipe_snapshot.py lib/",
     "prepack": "pnpm run bundle"
   },
   "files": [
@@ -25,7 +25,9 @@
     "README.md",
     "lib/backend.py",
     "lib/backend-profile.json",
-    "lib/gps-single.conf"
+    "lib/gps-single.conf",
+    "lib/recipes.json",
+    "lib/recipe_snapshot.py"
   ],
   "dependencies": {
     "@deepseek-ai/dsh-gis-sandbox-runner": "workspace:*",
@@ -36,7 +38,8 @@
     "@deepseek-ai/cordis": "workspace:~",
     "@deepseek-ai/dsh-session": "workspace:*",
     "@deepseek-ai/dsh-tools": "workspace:*",
-    "@deepseek-ai/dsh-sandbox-policy": "workspace:*"
+    "@deepseek-ai/dsh-sandbox-policy": "workspace:*",
+    "@deepseek-ai/dsh-gis-asset-registry": "workspace:*"
   },
   "devDependencies": {
     "@deepseek-ai/cordis": "workspace:~",
@@ -73,5 +76,10 @@
     "artifactKinds": [],
     "runtimeLayer": "external",
     "permissions": {}
+  },
+  "peerDependenciesMeta": {
+    "@deepseek-ai/dsh-gis-asset-registry": {
+      "optional": true
+    }
   }
 }

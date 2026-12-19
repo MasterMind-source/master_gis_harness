@@ -1,5 +1,5 @@
 ---
-description: "通过固定的 Orfeo ToolBox 部署提取栅格 Sobel 边缘幅值。"
+description: "使用 Orfeo ToolBox 提取 Sobel 边缘、执行有界波段运算，或分割已批准的栅格。"
 kind: package-bundle
 ---
 
@@ -9,11 +9,12 @@ kind: package-bundle
 
 ## 概述
 
-通过固定的 Orfeo ToolBox 部署提取栅格 Sobel 边缘幅值。
+使用 Orfeo ToolBox 提取 Sobel 边缘、执行有界波段运算，或分割已批准的栅格。
 
 ## 目录
 
 - [用法](#usage)
+- [选择配方](#choose-a-recipe)
 - [配置与调用](#configure-and-call)
 - [读回输出](#read-the-output)
 - [交互说明](#interaction-details)
@@ -24,7 +25,16 @@ kind: package-bundle
 <a id="usage"></a>
 ## 用法
 
-此可选 Host 插件注册 `gis_ext_otb.run`，通过 `EdgeExtraction` 对第 1 波段计算 Sobel 边缘幅值。已验部署为 Fedora 43 x86-64 上的 OTB 10.0.0 Linux RedHat 上游构建，输入检查和输出读回使用 GDAL 3.11.5。插件使用 DSH 原生 Session、子进程和沙箱服务，GIS 插件依赖为零。
+此可选 Host 插件注册 `gis_ext_otb.run`，通过 `EdgeExtraction` 对第 1 波段计算 Sobel 边缘幅值。已验部署为 Fedora 43 x86-64 上的 OTB 10.0.0 Linux RedHat 上游构建，输入检查和输出读回使用 GDAL 3.11.5。插件使用 DSH 原生 Session、子进程和沙箱服务，
+
+<a id="choose-a-recipe"></a>
+## 选择配方
+
+通过 `recipe` 选择 `BandMath-clamp-negative`、`BandMath-scale` 或 `Segmentation-meanshift-raster`。保留现有请求字段，配方选项通过 `params` 提供。启用额外应用时，在 `recipeBackendHashes` 中登记应用模块和额外共享库的 SHA-256，键使用相对于 `backendRoot` 的路径。
+
+参数名称、范围和默认值见[配方定义](src/recipes.json)。内置配方省略 `assetSnapshotDigest` 时使用随包分发的配方集；显式提供时必须匹配该配方集。
+
+使用已安装的 [Recipe 包](../asset-registry/README.zh.md)时，将 `assetRegistryRoot` 设为规范注册表路径。在 `recipePack` 中填写包 ID，在 `recipe` 中填写配方清单文件名去掉扩展名后的部分，并传入精确的 `assetSnapshotDigest`。配方包可收窄已批准操作的内置参数范围并设置默认值。宿主与工作进程在执行前核验同一快照，收据记录所选算法和摘要。
 
 <a id="configure-and-call"></a>
 ## 配置与调用

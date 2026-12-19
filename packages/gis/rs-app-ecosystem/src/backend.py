@@ -1,4 +1,6 @@
 """Summarize a bounded, authorized FLUXNET2015 FULLSET daily NEE series."""
+
+from runpy import run_path
 from collections import Counter
 import csv
 from datetime import date, timedelta
@@ -12,8 +14,6 @@ import resource
 import sys
 
 
-PROFILE = json.loads(Path('/app/backend-profile.json').read_text())
-LIMITS = PROFILE['limits']
 COLUMNS = ('TIMESTAMP', 'NEE_VUT_REF', 'NEE_VUT_REF_QC')
 HEADER = ('date', 'neeGCarbonPerM2PerDay', 'qualityFraction', 'status')
 DECIMAL = re.compile(r'[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]{1,2})?')
@@ -91,6 +91,8 @@ def parse(start_year, end_year, start, end):
 
 def calculate():
     request = json.loads(Path('/input/request.json').read_text())
+    if not PROFILE.get('minQualityPercentFloor', 0) <= request['minQualityPercent'] <= 100:
+        raise Rejected('WINDOW_INVALID')
     start, end = (date.fromisoformat(request[key]) for key in ('startDate', 'endDate'))
     expected = (end - start).days + 1
     if not 1 <= expected <= LIMITS['maxDays']:
@@ -159,6 +161,14 @@ def main():
 
 
 if __name__ == '__main__':
+    profile_worker = run_path(str(Path(__file__).with_name("profile_worker.py")))
+    try:
+        PROFILE = profile_worker["select_profile"]()
+    except profile_worker["ProfileRefusal"] as error:
+        print(json.dumps(dict(status="error", code=str(error))))
+        sys.exit(0)
+    LIMITS = PROFILE['limits']
+
     try:
         reply = main()
     except Rejected as error:

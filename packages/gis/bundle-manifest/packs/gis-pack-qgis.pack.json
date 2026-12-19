@@ -1,0 +1,12 @@
+{
+  "id": "gis-pack-qgis",
+  "kind": "extension",
+  "plugins": [
+    "gis-qgis-studio",
+    "gis-qgis-layout-bridge",
+    "gis-ext-qgis-processing"
+  ],
+  "mcpConnectors": [
+    "mcp-qgis-desktop"
+  ]
+}

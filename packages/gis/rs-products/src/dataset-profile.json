@@ -1,0 +1,59 @@
+{
+  "variant": "gis-rs-products",
+  "python": "3",
+  "limits": {
+    "profileVersion": 1
+  },
+  "settings": {
+    "platform": "LANDSAT_8",
+    "reflectanceScale": 2.75e-05,
+    "reflectanceOffset": -0.2,
+    "temperatureBand": 10,
+    "temperatureScale": 0.00341802,
+    "temperatureOffset": 149,
+    "reflectance": [
+      {
+        "band": 1,
+        "role": "coastal_aerosol",
+        "minWavelengthUm": 0.43,
+        "maxWavelengthUm": 0.45
+      },
+      {
+        "band": 2,
+        "role": "blue",
+        "minWavelengthUm": 0.45,
+        "maxWavelengthUm": 0.51
+      },
+      {
+        "band": 3,
+        "role": "green",
+        "minWavelengthUm": 0.53,
+        "maxWavelengthUm": 0.59
+      },
+      {
+        "band": 4,
+        "role": "red",
+        "minWavelengthUm": 0.64,
+        "maxWavelengthUm": 0.67
+      },
+      {
+        "band": 5,
+        "role": "near_infrared",
+        "minWavelengthUm": 0.85,
+        "maxWavelengthUm": 0.88
+      },
+      {
+        "band": 6,
+        "role": "shortwave_infrared_1",
+        "minWavelengthUm": 1.57,
+        "maxWavelengthUm": 1.65
+      },
+      {
+        "band": 7,
+        "role": "shortwave_infrared_2",
+        "minWavelengthUm": 2.11,
+        "maxWavelengthUm": 2.29
+      }
+    ]
+  }
+}

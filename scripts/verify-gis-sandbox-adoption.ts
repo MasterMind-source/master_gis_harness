@@ -26,6 +26,9 @@ const hostCalls = new Map([
     "execFileSync(process.execPath, [join(checkout, compiler), '--pack-options'],",
     "execFileSync(process.execPath, [join(checkout, compiler), '--patch',"]],
   ['launcher-core/src/supervisor.ts', ["execFileSync('taskkill.exe',", 'spawn(process.execPath, args,']],
+  ['qgis-studio/src/lock.ts', ["spawn(binding.python, ['-I', '-B', '-S', '-c', code],"]],
+  ['qgis-studio/src/mode-a.ts', ["spawn(binding.python, ['-I', '-B', join(import.meta.dirname, '../workers/mode_a.py'), binding.workspaceRoot, binding.projectPath, String(lease.privateCopyPath), ...args],"]],
+  ['qgis-studio/src/worker.ts', ["spawn(binding.python, ['-I', '-B', '-u', script, binding.workspaceRoot, binding.projectPath],"]],
 ])
 const reviewedHostCalls: Issue[] = []
 
@@ -150,6 +153,14 @@ scan('asset-registry/src/sanitize.ts', `
   execFile(hostPython(), ['-IB', otherHelper, extension], opts)
 `, newHostIssues)
 assert.deepEqual(newHostIssues.map(issue => issue.kind), ['process'])
+const studioIssues: Issue[] = []
+scan('qgis-studio/src/worker.ts', `
+  import { spawn } from 'node:child_process'
+  spawn(binding.python, ['-I', '-B', '-u', script, binding.workspaceRoot, binding.projectPath], options)
+  spawn(binding.python, ['-I', '-B', '-u', script, binding.workspaceRoot, binding.projectPath], options)
+  spawn(binding.python, ['-c', command], options)
+`, studioIssues)
+assert.deepEqual(studioIssues.map(issue => issue.kind), ['process', 'process'])
 reviewedHostCalls.length = 0
 function sources(dir: string): string[] {
   return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {

@@ -22,6 +22,12 @@
     "@deepseek-ai/dsh-sandbox-policy": "workspace:*"
   },
   "dependencies": {
+    "@deepseek-ai/dsh-gis-asset-registry": "workspace:*",
+    "@deepseek-ai/dsh-gis-map-assets": "workspace:*",
+    "@deepseek-ai/dsh-gis-map-atlas": "workspace:*",
+    "@deepseek-ai/dsh-gis-map-labeling": "workspace:*",
+    "@deepseek-ai/dsh-gis-map-layout": "workspace:*",
+    "@deepseek-ai/dsh-gis-map-styling": "workspace:*",
     "@deepseek-ai/dsh-gis-plugin-catalog": "workspace:*",
     "@deepseek-ai/dsh-gis-sandbox-runner": "workspace:*",
     "@deepseek-ai/schemastery": "workspace:~"
@@ -57,12 +63,27 @@
         "version": "1.0.0",
         "artifactKind": "png",
         "composite": "atlas"
+      },
+      {
+        "tool": "map.produce_cartography",
+        "profile": "cartography-production",
+        "version": "1.0.0",
+        "artifactKind": "json"
       }
     ],
     "receiptVersion": 2,
     "artifactKinds": [
+      "geopdf",
+      "geotiff",
       "html",
-      "png"
+      "json",
+      "pdf",
+      "png",
+      "qml",
+      "qpt",
+      "sld",
+      "svg",
+      "tiff"
     ],
     "runtimeLayer": "local",
     "permissions": {

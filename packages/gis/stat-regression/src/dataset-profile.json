@@ -1,0 +1,17 @@
+{
+  "variant": "gis-stat-regression",
+  "python": "3",
+  "limits": {
+    "profileVersion": 1
+  },
+  "settings": {
+    "responseName": "",
+    "fitFeatureNames": [],
+    "rasterResponseName": "Chl-a",
+    "ratioName": "B4_over_B3",
+    "numeratorBand": 4,
+    "denominatorBand": 3,
+    "maxConditionNumber": 10000000000,
+    "minOneMinusLeverage": 1e-06
+  }
+}

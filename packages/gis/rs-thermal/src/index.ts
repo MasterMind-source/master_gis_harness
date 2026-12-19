@@ -13,6 +13,7 @@ import { tmpdir } from 'node:os'
 import { dirname, isAbsolute, join, resolve, basename } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { z } from 'zod'
+import { canonicalRegistry, ProfileError, profileFields, profileSelection, selectProfile } from './profiles.ts'
 import profile from './backend-profile.json' with { type: 'json' }
 
 export const name = 'gis-rs-thermal'
@@ -31,6 +32,8 @@ const sameInput = (a: BigIntStats, b: BigIntStats) => sameIdentity(a, b)
   && a.nlink === b.nlink && a.size === b.size && a.mtimeNs === b.mtimeNs && a.ctimeNs === b.ctimeNs
 
 const errors = {
+  INVALID_PROFILE: 'Select a dataset profile with valid adapter fields.',
+  ASSET_SNAPSHOT_DRIFT: 'Use a verified dataset profile and its exact digest.',
   BACKEND_UNAVAILABLE: 'Provide the pinned Fedora GDAL, PROJ, NumPy and CPython runtime.',
   BACKEND_FAILED: 'The isolated Landsat thermal decoder failed.',
   PATH_DENIED: 'Use approved Landsat inputs and a writable Session runs directory.',
@@ -69,6 +72,7 @@ const safeRun = /^runs\/[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/u
 const label = z.string().min(1).max(400).refine(value => value === value.trim() && !/\p{Cc}/u.test(value))
 const units = z.enum(['K', 'C'])
 const requestSpec = z.strictObject({
+  ...profileSelection,
   input: z.string().regex(safeDeclaration), unit: units, output: z.string().regex(safeRun),
   maxUncertaintyCentiK: z.number().int().min(0).max(32767),
 })
@@ -80,13 +84,15 @@ const distinct = (roles: { path: string }[]) => new Set(roles.map(role => role.p
 const approvedSpec = z.strictObject({ declaration: metadata, ...sources })
   .refine(value => distinct(Object.values(value)))
 const configSpec = z.strictObject({
+  assetRegistryRoot: z.string().refine(canonicalRegistry).optional(),
   workspaceRoot: z.string().refine(canonical), inputs: z.array(approvedSpec).min(1).max(32),
 }).refine(config => new Set(config.inputs.map(entry => entry.declaration.path)).size === config.inputs.length)
 
 /** Approve exact declaration, MTL and encoded raster bytes in a single DSH workspace. */
 export type Config = z.infer<typeof configSpec>
 const fileConfig = schema.object({ path: schema.string().required(), sha256: schema.string().required() }).required()
-export const Config: schema<Config> = schema.object({
+export const Config = schema.object({
+  assetRegistryRoot: schema.string(),
   workspaceRoot: schema.string().required(),
   inputs: schema.array(schema.object({ declaration: fileConfig, temperature: fileConfig, uncertainty: fileConfig,
     quality: fileConfig, metadata: fileConfig })).required(),
@@ -101,7 +107,8 @@ const declarationSpec = z.strictObject({
   ...sources,
 }).refine(value => distinct([value.temperature, value.uncertainty, value.quality, value.metadata]))
 
-const workerErrors = ['BACKEND_UNAVAILABLE', 'BACKEND_FAILED', 'INVALID_METADATA', 'INVALID_RASTER', 'UNSUPPORTED_PRODUCT',
+const workerErrors = ['INVALID_PROFILE', 'ASSET_SNAPSHOT_DRIFT',
+  'BACKEND_UNAVAILABLE', 'BACKEND_FAILED', 'INVALID_METADATA', 'INVALID_RASTER', 'UNSUPPORTED_PRODUCT',
   'INVALID_CALIBRATION', 'UNSUPPORTED_GRID', 'GRID_MISMATCH', 'WINDOW_OUTSIDE', 'BAND_MISMATCH', 'BAND_INVALID',
   'NO_VALID_PIXELS', 'BUDGET_EXCEEDED', 'OUTPUT_QC_FAILED'] as const
 const coordinate = z.number().min(-1e9).max(1e9)
@@ -253,6 +260,8 @@ class Runner {
     const signal = AbortSignal.any([exec.signal, this.lifetime.signal, timeout])
     const stage = await this.stage()
     try {
+      const selection = await selectProfile(request, this.config.assetRegistryRoot, signal)
+      await selection.stage(join(stage, 'input'))
       const started = new Date().toISOString()
       const inputDir = join(stage, 'input')
       const declarationPath = join(inputDir, 'source.json')
@@ -294,7 +303,7 @@ class Runner {
       const summary = {
         schema_id: 'gis-harness/landsat-temperature-result@1.0', status: 'SUCCEEDED', recipe_id: recipe,
         call_id: String(exec.callId), session_id: String(session.id),
-        ...identity, quantity: 'SURFACE_TEMPERATURE', sensor: 'LANDSAT_8_OLI_TIRS', band: 'ST_B10',
+        ...identity, quantity: selection.settings.quantity.replaceAll('-', '_').toUpperCase(), sensor: 'LANDSAT_8_OLI_TIRS', band: 'ST_B10',
         temperatureUnit: unit === 'C' ? 'degC' : 'K', uncertaintyUnit: 'K', maxUncertaintyCentiK,
         window, dimensions, sourceDimensions, coordinateAxisOrder: 'easting,northing', coordinateUnit: 'metre',
         dtype: 'Float32', noData: 'NaN', pixels, counts, temperatureRange, uncertaintyRange,
@@ -305,8 +314,11 @@ class Runner {
       const products = { 'temperature.tif': temperatureRaster, 'uncertainty.tif': uncertaintyRaster, 'summary.json': jsonBytes(summary) }
       const receipt = jsonBytes({
         ...summary, schema_id: 'gis-harness/landsat-temperature-receipt@1.0', plugin: name, plugin_version: '0.1.0', tool,
-        parameters: request, declaration, qualityPolicy: 'QA_PIXEL_FILL_FLAGS_CLEAR_THEN_ST_AND_ST_QA',
-        formulas: { temperatureScale: 0.00341802, kelvinOffset: 149, celsiusSubtraction: 273.15, uncertaintyScale: 0.01 },
+        parameters: request, declaration, ...selection.evidence, qualityPolicy: 'QA_PIXEL_FILL_FLAGS_CLEAR_THEN_ST_AND_ST_QA',
+        formulas: { temperatureScale: selection.settings.temperatureScale, kelvinOffset: selection.settings.kelvinOffset,
+          celsiusSubtraction: 273.15, uncertaintyScale: selection.settings.uncertaintyScale },
+        ...(selection.evidence && { sensorProfile: selection.settings }),
+        ...(selection.settings.quantity !== 'surface-temperature' && { uncertaintyInterpretation: 'SOURCE_QA_NOT_PROPAGATED' }),
         inputs: inputs.map(({ ref, sha256, bytes, role }) => ({ ref, sha256, bytes, role })),
         backend: { ...backend, variant: profile.variant, proj_database_sha256: profile.projDatabaseSha256 },
         execution: { state: 'completed', exitCode: 0, started_at: started, verified_at: new Date().toISOString(),
@@ -330,7 +342,7 @@ class Runner {
         this.uncertain = true
         throw error
       }
-      if (error instanceof ThermalError) throw error
+      if (error instanceof ThermalError || error instanceof ProfileError) throw error
       if (signal.aborted) return fail(timeout.aborted && !exec.signal.aborted && !this.lifetime.signal.aborted ? 'TIMEOUT' : 'CANCELLED')
       return fail('OUTPUT_QC_FAILED')
     } finally {
@@ -381,6 +393,7 @@ export async function apply(ctx: Context, config: Config) {
     name: tool,
     description: 'Decode an approved Landsat 8 surface temperature window and its uncertainty on the native grid. Uses the declared uncertainty limit and clear-pixel flags.',
     parameters: {
+      ...profileFields,
       input: { type: 'string', required: true, description: 'Approved Landsat thermal declaration JSON under assets' },
       unit: { type: 'string', required: true, enum: ['K', 'C'], description: 'Surface temperature unit. Uncertainty stays in kelvins' },
       maxUncertaintyCentiK: { type: 'integer', required: true, description: 'Inclusive ST_QA limit in hundredths of a kelvin (0 to 32767)' },

@@ -1,7 +1,7 @@
 {
   "name": "@deepseek-ai/dsh-gis-map-statistics",
   "version": "0.1.0",
-  "description": "Compute exact equal-interval legends for Census State Gazetteer area attributes",
+  "description": "Classify numeric series and vector attributes for thematic map legends",
   "type": "module",
   "main": "lib/index.js",
   "types": "lib/types/index.d.ts",
@@ -66,10 +66,19 @@
     "capabilities": [
       {
         "tool": "map.statistics.area_legend"
+      },
+      {
+        "tool": "map.statistics.classify",
+        "profile": "map-classification",
+        "version": "0.1.0",
+        "artifactKind": "json"
       }
     ],
-    "receiptVersion": 0,
-    "artifactKinds": [],
+    "receiptVersion": 2,
+    "artifactKinds": [
+      "json",
+      "tsv"
+    ],
     "runtimeLayer": "local",
     "permissions": {}
   }

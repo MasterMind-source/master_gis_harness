@@ -13,6 +13,7 @@ import { tmpdir } from 'node:os'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { z } from 'zod'
+import { canonicalRegistry, ProfileError, profileFields, profileSelection, selectProfile } from './profiles.ts'
 import profile from './backend-profile.json' with { type: 'json' }
 
 export const name = 'gis-rs-sar'
@@ -31,6 +32,8 @@ const sameInput = (a: BigIntStats, b: BigIntStats) => sameIdentity(a, b)
   && a.nlink === b.nlink && a.size === b.size && a.mtimeNs === b.mtimeNs && a.ctimeNs === b.ctimeNs
 
 const errors = {
+  INVALID_PROFILE: 'Select a dataset profile with valid adapter fields.',
+  ASSET_SNAPSHOT_DRIFT: 'Use a verified dataset profile and its exact digest.',
   BACKEND_UNAVAILABLE: 'Provide the pinned Fedora GDAL, PROJ, NumPy and CPython runtime.',
   BACKEND_FAILED: 'The isolated SAR decibel conversion failed.',
   PATH_DENIED: 'Use an approved SAR declaration and a writable Session runs directory.',
@@ -67,6 +70,7 @@ const safeDeclaration = /^assets\/(?:[a-zA-Z0-9][a-zA-Z0-9_.-]{0,79}\/){0,5}[a-z
 const safeRun = /^runs\/[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/u
 const label = z.string().min(1).max(400).refine(value => value === value.trim() && !/\p{Cc}/u.test(value))
 const requestSpec = z.strictObject({
+  ...profileSelection,
   input: z.string().regex(safeDeclaration), output: z.string().regex(safeRun),
 })
 type Request = z.infer<typeof requestSpec>
@@ -76,13 +80,15 @@ const approvedSpec = z.strictObject({
   power: raster, mask: raster,
 }).refine(value => value.power.path !== value.mask.path)
 const configSpec = z.strictObject({
+  assetRegistryRoot: z.string().refine(canonicalRegistry).optional(),
   workspaceRoot: z.string().refine(canonical), inputs: z.array(approvedSpec).min(1).max(32),
 }).refine(config => new Set(config.inputs.map(entry => entry.declaration.path)).size === config.inputs.length)
 
 /** Each approval binds a declaration, power band and quality mask to exact hashes in one Session workspace. */
 export type Config = z.infer<typeof configSpec>
 const fileConfig = schema.object({ path: schema.string().required(), sha256: schema.string().required() }).required()
-export const Config: schema<Config> = schema.object({
+export const Config = schema.object({
+  assetRegistryRoot: schema.string(),
   workspaceRoot: schema.string().required(),
   inputs: schema.array(schema.object({ declaration: fileConfig, power: fileConfig, mask: fileConfig })).required(),
 })
@@ -93,13 +99,14 @@ const pixelWindow = z.strictObject({ column: offset, row: offset, width: dimensi
 const declarationSpec = z.strictObject({
   schema_id: z.literal('gis-harness/opera-rtc-power-input@1.0'),
   product_family: z.literal('OPERA_RTC_S1_V1_0'), product: label, burst: z.string().regex(/^t\d{3}_\d{6}_iw[123]$/u),
-  platform: z.literal('Sentinel-1A'), acquired: z.iso.datetime(),
-  polarization: z.literal('VV'), radiometry: z.literal('GAMMA0_LINEAR_POWER'), unit: z.literal('1'),
+  platform: z.enum(['Sentinel-1A', 'Sentinel-1B', 'Sentinel-1C', 'Sentinel-1D']), acquired: z.iso.datetime(),
+  polarization: z.enum(['VV', 'VH', 'HH', 'HV']), radiometry: z.enum(['GAMMA0_LINEAR_POWER', 'SIGMA0_LINEAR_POWER', 'BETA0_LINEAR_POWER']), unit: z.literal('1'),
   source: label, license: label, mask_encoding: z.literal('OPERA_RTC_MASK_V1'),
   power: raster, mask: raster, window: pixelWindow,
 }).refine(value => value.power.path !== value.mask.path)
 
-const workerErrors = ['BACKEND_UNAVAILABLE', 'BACKEND_FAILED', 'INVALID_RASTER', 'UNSUPPORTED_GRID',
+const workerErrors = ['INVALID_PROFILE', 'ASSET_SNAPSHOT_DRIFT',
+  'BACKEND_UNAVAILABLE', 'BACKEND_FAILED', 'INVALID_RASTER', 'UNSUPPORTED_GRID',
   'GRID_MISMATCH', 'WINDOW_OUTSIDE', 'PRODUCT_MISMATCH', 'BAND_INVALID', 'MASK_INVALID', 'MASK_VALUE_INVALID',
   'NO_VALID_PIXELS', 'BUDGET_EXCEEDED', 'OUTPUT_QC_FAILED'] as const
 const coordinate = z.number().min(-1e9).max(1e9)
@@ -247,11 +254,18 @@ class Runner {
     const signal = AbortSignal.any([exec.signal, this.lifetime.signal, timeout])
     const stage = await this.stage()
     try {
+      const selection = await selectProfile(request, this.config.assetRegistryRoot, signal)
+      await selection.stage(join(stage, 'input'))
       const started = new Date().toISOString()
       const inputDir = join(stage, 'input')
       const declarationPath = join(inputDir, 'source.json')
       const declarationInput = await snapshot(root, approvedInput.declaration, limits.maxDeclarationBytes, declarationPath, signal)
       const declaration = await this.declaration(declarationPath, signal)
+      const settings = selection.settings
+      const quantity = settings.quantity.toUpperCase()
+      if (settings.minIncidenceDegrees > settings.maxIncidenceDegrees) return fail('INVALID_PROFILE')
+      if (declaration.platform !== settings.platform || declaration.polarization !== settings.polarization
+        || declaration.radiometry !== quantity + '_LINEAR_POWER') return fail('DECLARATION_INVALID')
       const sources = [{ ...declarationInput, role: 'declaration' }]
       for (const role of ['power', 'mask'] as const) {
         const approved = approvedInput[role]
@@ -261,8 +275,8 @@ class Runner {
         const input = await snapshot(root, approved, limits.maxRasterBytes, join(inputDir, role + '.tif'), signal)
         sources.push({ ...input, role })
       }
-      const { acquired, burst, window } = declaration
-      await writeFile(join(inputDir, 'request.json'), jsonBytes({ acquired, burst, window }),
+      const { acquired, burst, window, polarization, platform } = declaration
+      await writeFile(join(inputDir, 'request.json'), jsonBytes({ acquired, burst, window, polarization, platform }),
         { flag: 'wx', mode: 0o400, signal })
       const result = await this.worker(stage, signal)
       if (result.status !== 'ok') return fail('OUTPUT_QC_FAILED')
@@ -274,22 +288,25 @@ class Runner {
         || minDb > maxDb || Object.values(counts).reduce((a, b) => a + b, 0) !== pixels) return fail('OUTPUT_QC_FAILED')
       const directory = join(stage, 'output')
       const files = await readdir(directory)
-      if (files.length !== 1 || files[0] !== 'gamma0-db.tif') return fail('OUTPUT_QC_FAILED')
-      const dbRaster = await this.tiffBytes(directory, signal)
+      const filename = settings.quantity + '-db.tif'
+      if (files.length !== 1 || files[0] !== filename) return fail('OUTPUT_QC_FAILED')
+      const dbRaster = await this.tiffBytes(directory, filename, signal)
       const summary = {
         schema_id: 'gis-harness/opera-rtc-db-result@1.0', status: 'SUCCEEDED', recipe_id: recipe,
         call_id: String(exec.callId), session_id: String(session.id),
         product: declaration.product, platform: declaration.platform, burst, acquired, polarization: declaration.polarization,
-        quantity: 'GAMMA0_BACKSCATTER', inputScale: 'LINEAR_POWER', unit: 'dB', formula: '10*log10(power)',
+        quantity: quantity + '_BACKSCATTER', inputScale: 'LINEAR_POWER', unit: 'dB',
+        formula: settings.speckleRadius ? '10*log10(valid_window_mean_power)' : '10*log10(power)',
         window, dimensions, sourceDimensions, ...grid, coordinateAxisOrder: 'easting,northing', coordinateUnit: 'metre',
         dtype: 'Float32', noData: 'NaN', pixels, counts, minDb, maxDb, returned: pixels, truncated: false,
-        backscatterRaster: request.output + '/gamma0-db.tif', receiptRef: request.output + '/receipt.json',
+        backscatterRaster: request.output + '/' + filename, receiptRef: request.output + '/receipt.json',
         scienceStatus: 'UNVERIFIED',
       } as const
-      const products = { 'gamma0-db.tif': dbRaster, 'summary.json': jsonBytes(summary) }
+      const products = { [filename]: dbRaster, 'summary.json': jsonBytes(summary) }
       const receipt = jsonBytes({
         ...summary, schema_id: 'gis-harness/opera-rtc-db-receipt@1.0', plugin: name, plugin_version: '0.1.0', tool,
-        parameters: request, declaration,
+        parameters: request, declaration, ...selection.evidence,
+        ...(selection.evidence && { sensorProfile: settings }),
         inputs: sources.map(({ ref, sha256, bytes, role }) => ({ ref, sha256, bytes, role })),
         backend: { ...backend, variant: profile.variant, proj_database_sha256: profile.projDatabaseSha256 },
         execution: { state: 'completed', exitCode: 0, started_at: started, verified_at: new Date().toISOString(),
@@ -312,7 +329,7 @@ class Runner {
         this.uncertain = true
         throw error
       }
-      if (error instanceof SarError) throw error
+      if (error instanceof SarError || error instanceof ProfileError) throw error
       if (signal.aborted) return fail(timeout.aborted && !exec.signal.aborted && !this.lifetime.signal.aborted ? 'TIMEOUT' : 'CANCELLED')
       return fail('OUTPUT_QC_FAILED')
     } finally {
@@ -320,8 +337,8 @@ class Runner {
     }
   }
 
-  private async tiffBytes(directory: string, signal: AbortSignal) {
-    const path = join(directory, 'gamma0-db.tif')
+  private async tiffBytes(directory: string, filename: string, signal: AbortSignal) {
+    const path = join(directory, filename)
     const entry = await stat(path)
     if (!entry?.isFile() || entry.nlink !== 1n || entry.size < 4n || entry.size > limits.maxRasterOutputBytes) {
       return fail('OUTPUT_QC_FAILED')
@@ -363,6 +380,7 @@ export async function apply(ctx: Context, config: Config) {
     name: tool,
     description: 'Convert an approved OPERA Sentinel-1 VV gamma-zero power window to decibels. Returns the clean-pixel counts and references to the native-grid backscatter raster and receipt.',
     parameters: {
+      ...profileFields,
       input: { type: 'string', required: true, description: 'Approved OPERA RTC power and validity mask declaration JSON under assets' },
       output: { type: 'string', required: true, description: 'A new runs/name in the Session workspace' },
     },

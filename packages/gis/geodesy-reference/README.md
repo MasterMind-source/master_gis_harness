@@ -25,6 +25,10 @@ The following reference includes deployment and verification details.
 
 `gis-geodesy-reference@0.1.0` registers `geodesy.reference.geoid18_height`. It evaluates the corrected GEOID18 CONUS grid 4 and reports the modeled NAVD88 height from an NAD83(2011) ellipsoid height at coordinate epoch 2010.0. GIS plugin package, tool and service dependencies are zero.
 
+Set `assetRegistryRoot` to the asset registry directory to enable installed profiles. Use the [bundled profile](src/dataset-profile.json) as the JSON template for a `dataset-profile` pack. Select an installed profile with `profileId` (the root JSON filename without its extension), `profilePack` and the full `assetSnapshotDigest`. Omit these fields to use the digest-pinned defaults. An explicit selection records the snapshot digest and the profile file SHA-256 in the receipt.
+
+The reference profile supplies the frame, epoch, vertical datum, ellipsoid, grid hash and layout, and the separation scale and offset. Custom grids use the same little-endian header and interior spline. The caller supplies coordinates in the declared frame, and the operator approves the grid bytes separately.
+
 ## Deploy and invoke
 
 Install the bundle in DSH 0.2.2-rc.1 with native Session, sandbox policy, tools and local subprocess services. Enable it with an absolute canonical `workspaceRoot` and `inputs` entries containing a relative `path` and the approved `sha256`. Put the [corrected NOAA grid](https://www.ngs.noaa.gov/PC_PROD/GEOID18/Format_pc/g2018u4.bin) under `assets/`, create `runs/` and enable workspace writes. The accepted digest is `17f11f6b1f3d0078fbf89ed2bf462ceed2916fcab3d8f4e464a7c6a57afff018`.

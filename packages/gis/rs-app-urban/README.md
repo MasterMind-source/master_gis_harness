@@ -24,6 +24,10 @@ Summarize published GHSL built-up surface within one native grid window.
 
 The following reference includes deployment and verification details.
 
+Set the optional plugin config `assetRegistryRoot` to the registry directory. Install and activate a `dataset-profile` pack using the [bundled profile](src/backend-profile.json) as a template. Pass `profileId` (the root JSON filename without its extension), `profilePack` and the full `assetSnapshotDigest` together. Omit these fields to use the digest-pinned bundled profile.
+
+The profile specifies tile resolution, cell area and the UInt32 NoData value on the supported projection. The host and isolated worker verify the same snapshot digest and profile bytes before computation. An explicit selection records `datasetProfile` in the native receipt. A missing or changed snapshot, undeclared fields, executable values and unsafe paths stop the call before publication.
+
 `gis-rs-app-urban@0.1.0` registers `urban.ghsl.built_surface` for 2020 total built-up surface from the European Commission Joint Research Centre's GHS-BUILT-S R2023A V1.0 1 km World Mollweide GeoTIFF tiles. The package uses DSH Session, sandbox policy, tools and local subprocess services. GIS plugin package, tool and service dependencies are zero.
 
 ## Deploy

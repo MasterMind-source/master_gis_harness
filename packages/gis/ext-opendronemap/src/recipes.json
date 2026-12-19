@@ -1,0 +1,30 @@
+{
+  "dataset": {},
+  "orthophoto": {
+    "resolution_cm": {
+      "type": "number",
+      "min": 5,
+      "max": 100,
+      "default": 20
+    }
+  },
+  "dsm": {
+    "resolution_cm": {
+      "type": "number",
+      "min": 5,
+      "max": 100,
+      "default": 20
+    }
+  },
+  "dtm": {
+    "resolution_cm": {
+      "type": "number",
+      "min": 5,
+      "max": 100,
+      "default": 20
+    }
+  },
+  "dense_pointcloud": {},
+  "textured_model": {},
+  "quality_report": {}
+}

@@ -1,4 +1,6 @@
 """Read the pinned NASA land-movement inventory in an isolated local process."""
+
+from runpy import run_path
 import csv
 from datetime import date
 from hashlib import file_digest
@@ -10,9 +12,6 @@ import resource
 import sys
 
 
-PROFILE = json.loads(Path('/app/backend-profile.json').read_text())
-LIMITS = PROFILE['limits']
-SOURCE = PROFILE['source']
 EVENT_DATE = re.compile(r'(\d{2})/(\d{2})/(\d{4}) (?:0[1-9]|1[0-2]):[0-5]\d:[0-5]\d [AP]M', re.ASCII)
 LABEL = re.compile(r'[a-z0-9_]{1,36}')
 HEADER = (
@@ -111,6 +110,15 @@ def main():
 
 
 if __name__ == '__main__':
+    profile_worker = run_path(str(Path(__file__).with_name("profile_worker.py")))
+    try:
+        PROFILE = profile_worker["select_profile"]()
+    except profile_worker["ProfileRefusal"] as error:
+        print(json.dumps(dict(status="error", code=str(error))))
+        sys.exit(0)
+    LIMITS = PROFILE['limits']
+    SOURCE = PROFILE['source']
+
     try:
         reply = main()
     except Rejected as error:

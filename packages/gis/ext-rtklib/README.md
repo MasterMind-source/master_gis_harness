@@ -1,5 +1,5 @@
 ---
-description: "Run a deployment-approved offline RTKLIB GPS L1 single-point solution."
+description: "Run approved offline GPS positioning and solution exports with RTKLIB."
 kind: package-bundle
 ---
 
@@ -9,12 +9,13 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-Run a deployment-approved offline RTKLIB GPS L1 single-point solution.
+Run approved offline GPS positioning and solution exports with RTKLIB.
 
 ## Table of Contents
 
 - [Usage](#usage)
 - [Deploy and invoke](#deploy-and-invoke)
+- [Recipe selection](#recipe-selection)
 - [Dev Note](#dev-note)
 - [Model Experience](#model-experience)
 - [Known Limitations and Deferred Work](#known-limitations-and-deferred-work)
@@ -23,7 +24,7 @@ Run a deployment-approved offline RTKLIB GPS L1 single-point solution.
 
 The following reference includes deployment and verification details.
 
-`gis-ext-rtklib@0.1.0` registers `ext.rtklib.submit`. This call runs synchronously through the native DSH Session and publishes a raw RTKLIB solution, per-epoch JSON and a versioned receipt. GIS plugin package, tool and service dependencies are zero.
+`gis-ext-rtklib@0.1.0` registers `ext.rtklib.submit`. This call runs synchronously through the native DSH Session and publishes a raw RTKLIB solution, per-epoch JSON and a versioned receipt.
 
 ## Deploy and invoke
 
@@ -35,9 +36,16 @@ Enable with canonical absolute `workspaceRoot`, canonical absolute `backendPath`
 {"dataset":"gsi-0759","output":"runs/gsi-single"}
 ```
 
-The verified profile uses plain GPS RINEX 2.10, explicit GPST, L1 C1 pseudorange, broadcast ephemerides and ionosphere correction, Saastamoinen troposphere and a 15-degree elevation mask. The observation header may carry L1, L2 and P2 fields alongside C1. The fixed solution uses C1 only. Satellite lists fit one epoch header line. Each input is limited to 4 MiB, with at most 4,096 observation epochs within 24 hours and 4,096 NAV records. The sandbox has a 15-second pre-publication deadline, CPU and memory limits, and no network.
+The default profile uses plain GPS RINEX 2.10, explicit GPST, L1 C1 pseudorange, broadcast ephemerides and ionosphere correction, Saastamoinen troposphere and a 15-degree elevation mask. The observation header may carry L1, L2 and P2 fields alongside C1. The fixed solution uses C1 only. Satellite lists fit one epoch header line. Each input is limited to 4 MiB, with at most 4,096 observation epochs within 24 hours and 4,096 NAV records. The sandbox has a 15-second pre-publication deadline, CPU and memory limits, and no network.
 
 The native `solution.pos`, parsed `positions.json`, `summary.json`, effective `gps-single.conf` and `receipt.json` are published together. Positions use ECEF X, Y, Z in metres and GPST timestamps. `covarianceM2` lists xx, yy, zz, xy, yz, zx from RTKLIB's rounded standard deviations and signed square roots of cross-covariances. Each solution timestamp must match a unique observation timestamp within 50 ms. Both timestamps are recorded when the solver applies receiver clock corrections. The output preserves unsolved observation epochs and RTKLIB's quality code 5. It records frame realization and antenna reference point as unverified. Existing run directories are protected. Cancellation waits for the worker to stop. `OUTPUT_COMMITTED` identifies a published receipt if cancellation races publication, and `OUTCOME_UNKNOWN` blocks further calls in that plugin instance pending inspection.
+
+<a id="recipe-selection"></a>
+## Recipe selection
+
+Select `static` or `kinematic` for differential positioning. Register a distinct `baseObservation` with the same path and SHA-256 fields as the rover observation. Both inputs require GPS L1 phase and overlapping observations. The base header supplies its approximate ECEF position. Choose `quality_summary` for a single-point solution quality report or `kml_export` for a KML geometry derived from the checked ECEF coordinates.
+
+Send `recipeId`, the builtin `assetSnapshotDigest` shown in the tool definition and optional `parameters`. For a pack, configure `assetRegistryRoot` and provide the asset registry peer. Use the pack recipe ID and its exact snapshot SHA-256. The Host and worker verify that revision independently. Packs can set defaults and bounds for declared operations, and each value must satisfy the adapter limits. The receipt records the recipe ID, recipe hash and snapshot digest.
 
 ## Dev Note
 
@@ -61,4 +69,4 @@ Enabling the bundle adds one declaration. Each invocation appends one bounded to
 
 ## Known Limitations and Deferred Work
 
-- Receiver antenna calibration, precise frame realization, field accuracy, additional RINEX versions and constellations, differential and static solutions, real-time streams and durable background jobs require separate validation. The published artifacts are exploratory broadcast single-point results.
+- Receiver antenna calibration, precise frame realization, field accuracy, additional RINEX versions and constellations, PPP, real-time streams and durable background jobs require separate validation. Treat published solutions as exploratory results.

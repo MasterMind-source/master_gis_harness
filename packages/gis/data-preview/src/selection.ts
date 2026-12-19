@@ -3,9 +3,10 @@ import { createHash } from 'node:crypto'
 import { lstat } from 'node:fs/promises'
 import { isAbsolute } from 'node:path'
 import { z } from 'zod'
+import { qgisIntent } from './click-back.ts'
 import { datasetRevision } from './progressive.ts'
 import { withPreviewFile } from './preview.ts'
-import type { DatasetPreviewRequest, DatasetPreviewResult, ViewerDeliveryResult } from './types.ts'
+import type { DatasetPreviewRequest, DatasetPreviewResult, QgisSelectionIdentity, ViewerDeliveryResult } from './types.ts'
 
 const path = z.string().min(1).max(1024).refine(value => !isAbsolute(value) && !value.split(/[\\/]/u).includes('..'))
 const sha256 = z.string().regex(/^[a-f0-9]{64}$/u)
@@ -17,6 +18,7 @@ const raster = z.strictObject({
   noDataMask: z.enum(['transparent', 'highlight']),
 })
 const schema = z.discriminatedUnion('kind', [
+  qgisIntent,
   z.strictObject({ kind: z.literal('vector'), path, sha256, layer: z.int().min(0).max(63),
     fids: z.array(z.string().regex(/^-?[0-9]{1,19}$/u)).min(1).max(8) }),
   z.strictObject({ kind: z.literal('raster'), left: raster, right: raster.optional(),
@@ -30,6 +32,7 @@ interface Scope {
   workspaceRoot: string
   deployment: string
   live(): boolean
+  qgis?(selection: QgisSelectionIdentity): Promise<{ path: string; sha256: string }>
   inspect(path: string, request: DatasetPreviewRequest): Promise<DatasetPreviewResult>
   viewer(path: string, sha: string): Promise<ViewerDeliveryResult>
 }
@@ -63,6 +66,28 @@ async function revision(scope: Scope, file: { path: string; sha256: string }) {
 export async function selectionReader(scope: Scope, input: unknown): Promise<() => Promise<string>> {
   const intent = schema.parse(input)
   if (!scope.live()) denied()
+  async function workspaceVersion(files: { path: string; sha256: string }[], rendered?: Map<string, string>) {
+    const root = await lstat(scope.workspaceRoot, { bigint: true })
+    const revisions = []
+    for (const file of files) {
+      const live = await revision(scope, file)
+      if (rendered && rendered.get(file.path) !== live.version) denied()
+      revisions.push(live)
+    }
+    if (!scope.live()) denied()
+    return createHash('sha256').update(JSON.stringify([scope.workspaceRoot,
+      String(root.dev), String(root.ino), String(root.ctimeNs), revisions])).digest('hex')
+  }
+  if (intent.kind === 'qgis') {
+    const { kind, ...identity } = intent
+    return async () => {
+      if (!scope.live() || !scope.qgis) denied()
+      const project = await scope.qgis(identity)
+      const version = await workspaceVersion([project])
+      return JSON.stringify({ sessionId: scope.sessionId, kind, ...identity, path: project.path,
+        fileSha256: project.sha256, workspaceVersion: version })
+    }
+  }
   const files = intent.kind === 'raster' ? [intent.left, ...intent.right ? [intent.right] : []] : [intent]
   const rendered = new Map<string, string>()
   const metadata = async (file: { path: string; sha256: string }) => {
@@ -117,17 +142,8 @@ export async function selectionReader(scope: Scope, input: unknown): Promise<() 
   return async () => {
     if (!scope.live()) denied()
     if (intent.kind === 'pick' && !(await scope.viewer(intent.path, intent.sha256)).ok) denied()
-    const root = await lstat(scope.workspaceRoot, { bigint: true })
-    const revisions = []
-    for (const file of files) {
-      const live = await revision(scope, file)
-      if (intent.kind !== 'pick' && rendered.get(file.path) !== live.version) denied()
-      revisions.push(live)
-    }
-    if (!scope.live()) denied()
-    const workspaceVersion = createHash('sha256').update(JSON.stringify([scope.workspaceRoot,
-      String(root.dev), String(root.ino), String(root.ctimeNs), revisions])).digest('hex')
-    return JSON.stringify({ sessionId: scope.sessionId, workspaceVersion, path: files[0]?.path,
+    const version = await workspaceVersion(files, intent.kind === 'pick' ? undefined : rendered)
+    return JSON.stringify({ sessionId: scope.sessionId, workspaceVersion: version, path: files[0]?.path,
       fileSha256: files[0]?.sha256, ...facts })
   }
 }

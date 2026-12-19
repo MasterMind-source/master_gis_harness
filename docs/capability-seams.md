@@ -31,6 +31,9 @@ flowchart LR
   svc_gisPluginActivation["ctx.gisPluginActivation<br/>GIS plugin activation"]
   pkg_gis_plugin_catalog["gis-plugin-catalog"]
   svc_gisPluginCatalog["ctx.gisPluginCatalog<br/>GIS plugin catalog"]
+  pkg_gis_qgis_studio["gis-qgis-studio"]
+  svc_gisQgisLayoutBridge["ctx.gisQgisLayoutBridge<br/>QGIS layout bridge"]
+  svc_gisQgisStudio["ctx.gisQgisStudio<br/>QGIS Studio"]
   pkg_gis_schema_clean["gis-schema-clean"]
   svc_gisSchemaClean["ctx.gisSchemaClean<br/>GIS schema clean"]
   pkg_action_cards["action-cards"]
@@ -391,6 +394,8 @@ flowchart LR
   pkg_gis_metadata_index --> svc_gisMetadataIndex
   pkg_gis_plugin_activation --> svc_gisPluginActivation
   pkg_gis_plugin_catalog --> svc_gisPluginCatalog
+  pkg_gis_qgis_studio --> svc_gisQgisLayoutBridge
+  pkg_gis_qgis_studio --> svc_gisQgisStudio
   pkg_gis_schema_clean --> svc_gisSchemaClean
   pkg_goal --> svc_goals
   pkg_headless --> svc_headlessStartup
@@ -527,6 +532,7 @@ flowchart LR
   svc_gisAgentContext --> pkg_gis_context_bridge
   svc_gisAgentPlanning --> pkg_schedule
   svc_gisPluginCatalog --> pkg_gis_agent_tool_discovery
+  svc_gisQgisStudio --> pkg_gis_data_preview
   svc_gisWorkflowDag --> pkg_client_ui_sidebar_right
   svc_gisWorkflowDagTools --> pkg_gis_agent_planning
   svc_headlessStartup --> pkg_headless
@@ -657,6 +663,8 @@ flowchart LR
 | `ctx.gisMetadataIndex` | `service` | [`gis-metadata-index`](../packages/gis/metadata-index) | - | - | - | Session-authorized bounded GIS metadata projections. |
 | `ctx.gisPluginActivation` | `service` | [`gis-plugin-activation`](../packages/gis/plugin-activation) | - | - | - | Read-only GIS bundle selection previews for the active DSH profile. |
 | `ctx.gisPluginCatalog` | `service` | [`gis-plugin-catalog`](../packages/gis/plugin-catalog) | - | [`gis-agent-tool-discovery`](../packages/gis/agent-tool-discovery) | - | Read-only GIS plugin catalog and host inventory projection. |
+| `ctx.gisQgisLayoutBridge` | `service` | [`gis-qgis-studio`](../packages/gis/qgis-studio) | - | - | - | Cartography access to the current Session preview worker. |
+| `ctx.gisQgisStudio` | `service` | [`gis-qgis-studio`](../packages/gis/qgis-studio) | - | [`gis-data-preview`](../packages/gis/data-preview) | - | Owns the Session project, preview worker and desktop handover lease. |
 | `ctx.gisSchemaClean` | `service` | [`gis-schema-clean`](../packages/gis/schema-clean) | - | - | - | Bounded native GDAL/OGR schema validation and attribute cleaning. |
 | `ctx.actionCards` | `service` | [`action-cards`](../packages/experimental/action-cards) | - | [`creation-recommendations`](../packages/experimental/creation-recommendations), [`client-ui-action-cards`](../packages/experimental/client-ui-action-cards) | - | Owns the card tool, card state, user actions and status notices; card kinds register their actions and handlers. |
 | `ctx.pluginRecommendations` | `service` | [`plugin-recommendations`](../packages/experimental/plugin-recommendations) | - | [`client-ui-plugin-recommendations`](../packages/experimental/client-ui-plugin-recommendations) | - | Reads the current catalog text of an official plugin card and enables the plugin through the profile plugin manager after a click. |

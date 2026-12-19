@@ -186,7 +186,7 @@ function thematicResult(tool: string, native: Fields, identity: unknown) {
   return typeof native.status === 'string' && spec.statuses?.includes(native.status)
 }
 
-const remoteSensing: Record<string, { schema?: string; recipe: string; fields: Measurement[] }> = {
+const remoteSensing: Record<string, { schema?: string; recipe: string; quantity?: string; fields: Measurement[] }> = {
   'raster.registration.evaluate': {
     schema: 'gis-harness/registration-diagnostic-result@1.0', recipe: 'gdal_gradient_translation_v1',
     fields: [
@@ -284,6 +284,7 @@ const remoteSensing: Record<string, { schema?: string; recipe: string; fields: M
   },
   'raster.sar.gamma0_to_db': {
     schema: 'gis-harness/opera-rtc-db-result@1.0', recipe: 'opera_rtc_gamma0_power_to_db_v1',
+    quantity: 'GAMMA0_BACKSCATTER',
     fields: [
       ['valid', 'counts.valid', 'cells', 'Valid gamma zero in decibels'],
       ['outside', 'counts.outside', 'cells', 'Outside coverage'],
@@ -291,6 +292,7 @@ const remoteSensing: Record<string, { schema?: string; recipe: string; fields: M
   },
   'raster.thermal.decode_surface_temperature': {
     schema: 'gis-harness/landsat-temperature-result@1.0', recipe: 'landsat8_c2_l2sp_temperature_with_uncertainty_v1',
+    quantity: 'SURFACE_TEMPERATURE',
     fields: [
       ['valid', 'counts.valid', 'cells', 'Valid surface temperatures'],
       ['aboveLimit', 'counts.uncertaintyAboveLimit', 'cells', 'Uncertainty above limit'],
@@ -303,6 +305,7 @@ const rasterCounts: Measurement[] = [
 ]
 const returned: Measurement = ['returnedCount', 'returnedCount', 'rows', 'Rows returned after the limit']
 const engines: Record<string, Measurement[]> = {
+  'gis_ext_qgis_processing.run': [['fileBytes', 'output.sizeBytes', 'bytes', 'Verified QGIS Processing output length']],
   'gis_ext_grass_gis.run': rasterCounts,
   'gis_ext_saga_gis.run': rasterCounts,
   'gis_ext_whitebox.run': rasterCounts,
@@ -313,6 +316,15 @@ const engines: Record<string, Measurement[]> = {
 
 function engineResult(tool: string, r: Fields) {
   if (r.success !== true || r.tool !== tool || !r.callId || !r.sessionId || r.scientificValidation !== 'UNVERIFIED') return false
+  if (tool === 'gis_ext_qgis_processing.run') {
+    const path = field(r.output, 'path')
+    return r.pluginVersion === '0.1.0' && field(r.qc, 'status') === 'PASS'
+      && field(r.backend, 'providerId') === 'qgis-processing' && digest(field(r.backend, 'schemaHash'))
+      && digest(field(r.backend, 'identity')) && digest(field(r.input, 'sha256')) && digest(field(r.output, 'sha256'))
+      && digest(r.assetSnapshotDigest) && digest(r.recipeSha256) && digest(r.parametersHash)
+      && (r.recipeId === null || (typeof r.recipeId === 'string' && /^[a-z0-9][a-z0-9_-]{0,63}$/u.test(r.recipeId)))
+      && typeof path === 'string' && /\.(?:gpkg|tiff?)$/iu.test(path)
+  }
   if (tool === 'gis_spatial_db.query') {
     return r.semanticCapability === 'spatial_db.approved_dataset_query.v1' && r.schemaVersion === '1'
       && field(r.query, 'templateId') === 'approved_attributes_v1' && field(r.qc, 'status') === 'PASS'
@@ -502,7 +514,8 @@ function analyticalResult(tool: string, r: Fields, identity: unknown) {
 
 /**
  * Bind a native result to its workbench dispatch. Remote sensing cards preserve the source's
- * scientific status and omit the agreement fraction when no labels can be paired.
+ * scientific status, require the reviewed physical quantity where declared, and omit the
+ * agreement fraction when no labels can be paired.
  * @param native - Rendered native fields without the workbench additions.
  * @param identity - Host tool, session and call identifiers.
  * @returns Bound facts for supported operations, absent for other variants or incomplete results.
@@ -529,7 +542,7 @@ export function nativeFacts(native: Fields, identity: unknown): VerifiedFact[] |
   if (Object.hasOwn(thematic, tool)) {
     if (!thematicResult(tool, native, identity)) return
   } else if (remote) {
-    if (native.status !== 'SUCCEEDED') return
+    if (native.status !== 'SUCCEEDED' || (remote.quantity !== undefined && native.quantity !== remote.quantity)) return
     if (tool === 'rs.inspect_landsat_product') {
       if (native.profile !== remote.recipe || !digest(native.input_sha256) || !digest(native.receipt_sha256)
         || !native.receipt_ref) return

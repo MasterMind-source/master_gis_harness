@@ -3,20 +3,23 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/gis/ext-whitebox/README.md
 /:
-  en: 12ac164227bdecec
-  zh: fafd90a2871e5210
+  en: 38e415ff05812620
+  zh: 7ee8f0a398119d9f
 /deepseek-ai-dsh-gis-ext-whitebox:
   en: 0aa41f0d1e0445a4
   zh: 9574f7f1eebe8aff
 /deepseek-ai-dsh-gis-ext-whitebox/summary:
-  en: 50eb4207370539aa
-  zh: fa44d33698907422
+  en: c30e8910518831f4
+  zh: beb601265bf19c82
 /deepseek-ai-dsh-gis-ext-whitebox/table-of-contents:
-  en: e2e00fdf00487045
-  zh: f9851a170beee64f
+  en: 897614c8c86d6451
+  zh: a93e6b773d5adf0b
 /deepseek-ai-dsh-gis-ext-whitebox/usage:
-  en: 6b005dfe05bf6e99
-  zh: e7eb26aa28be70d0
+  en: 32ed6bc2a6dc7993
+  zh: 15007ca1a5c6796c
+/deepseek-ai-dsh-gis-ext-whitebox/choose-a-recipe:
+  en: 7f4fd86881af7ffa
+  zh: 8cf4f5b8433cea15
 /deepseek-ai-dsh-gis-ext-whitebox/configure-and-run:
   en: 40f5fa4f4ca89494
   zh: b16557297074fd70

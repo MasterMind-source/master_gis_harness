@@ -8,5 +8,5 @@ export default defineConfig({
   fixedExtension: false,
   dts: false,
   clean: false,
-  copy: ['backend.py', 'files.py', 'runtime.py'].map(name => ({ from: `src/${name}`, to: 'lib' })),
+  copy: ['backend.py', 'files.py', 'runtime.py', 'print_worker.py'].map(name => ({ from: `src/${name}`, to: 'lib' })),
 })

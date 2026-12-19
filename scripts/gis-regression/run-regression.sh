@@ -109,8 +109,12 @@ fi
 GIS_EVIDENCE_PACKAGE=$(jq -er .name "${evidence_packages[0]}/package.json")
 export GIS_EVIDENCE_PACKAGE
 pack "gis/${evidence_packages[0]##*/}" preset/gis-workbench-policy api/job-controller
+run_isolated node "$host/packages/gis/bundle-manifest/compile.mjs" --packs > "$lane/evidence/pack-directory.json"
+cartography_plugins=$(jq -er '.packs["gis-pack-cartography-pro"].plugins[] | "gis/" + ltrimstr("gis-")' \
+  "$lane/evidence/pack-directory.json")
+mapfile -t cartography <<< "$cartography_plugins"
 pack gis/terrain-derivatives gis/terrain-surface-model gis/terrain-visibility gis/raster-statistics \
-  gis/map-styling gis/map-production gis/map-layout gis/map-compliance gis/hydro-flood gis/hydro-terrainflow \
+  "${cartography[@]}" gis/asset-registry gis/plugin-catalog gis/sandbox-runner gis/hydro-flood gis/hydro-terrainflow \
   gis/hydro-watershed gis/data-preview gis/delivery-export gis/stat-interpolation gis/ext-gdal-ogr
 if [[ -z "$flow_python" ]]; then
   run_isolated "$python" -I -B "$script_dir/prepare-flow-python.py" "$wheel_cache" "$lane/py"

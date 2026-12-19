@@ -1,0 +1,4 @@
+- insert:
+    - id: gis-map-atlas
+      name: '@deepseek-ai/dsh-gis-map-atlas'
+      disabled: true

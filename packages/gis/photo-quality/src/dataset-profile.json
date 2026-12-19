@@ -1,0 +1,13 @@
+{
+  "variant": "gis-photo-quality",
+  "python": "3",
+  "limits": {
+    "profileVersion": 1
+  },
+  "settings": {
+    "maxQuaternionNormError": 1e-06,
+    "maxTranslation": 1000000,
+    "minRegistrationFraction": 0,
+    "maxPrincipalPointOffsetFraction": 0.5
+  }
+}

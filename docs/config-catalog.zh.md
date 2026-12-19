@@ -1828,7 +1828,7 @@ export interface EngineConfig {
 ## `@deepseek-ai/dsh-gis-data-preview`
 
 - `inject`: `workspaceFiles` · `typert`
-- `source`: [`packages/gis/data-preview/src/index.ts:30`](../packages/gis/data-preview/src/index.ts)
+- `source`: [`packages/gis/data-preview/src/index.ts:42`](../packages/gis/data-preview/src/index.ts)
 
 ```ts config-catalog
 /** Explicit deployment choices; no engine selection or analysis ownership. */
@@ -1890,7 +1890,7 @@ export interface Config {
 
 - `inject`: `tools` · `sessions` · `sandboxPolicy`
 - `refs`: `z` (`zod`)
-- `source`: [`packages/gis/ext-colmap/src/index.ts:86`](../packages/gis/ext-colmap/src/index.ts)
+- `source`: [`packages/gis/ext-colmap/src/index.ts:91`](../packages/gis/ext-colmap/src/index.ts)
 
 ```ts config-catalog
 /** Deployment roots and operator-approved sets with explicit pixel intrinsics. */
@@ -1913,6 +1913,8 @@ export interface Config {
   python: string
   /** Authorized root for Session files. */
   workspaceRoot: string
+  /** Canonical asset registry root when Recipe packs are enabled. */
+  assetRegistryRoot?: string
   /** GDAL version required by the deployment. */
   gdalVersion: string
   /** Maximum file bytes allowed by the deployment. */
@@ -1944,6 +1946,10 @@ export interface Config {
 export interface Config {
   /** Authorized root for Session files. */
   workspaceRoot: string
+  /** Canonical asset registry root when Recipe packs are enabled. */
+  assetRegistryRoot?: string
+  /** Operator-approved SHA-256 values for additional recipe modules. */
+  recipeBackendHashes?: Record<string, string>
   /** Dataset registrations available to this deployment. */
   datasets: Dataset[]
   /** Expected digests of backend files. */
@@ -2038,7 +2044,7 @@ export interface Approval {
 - `source`: [`packages/gis/ext-opendronemap/src/index.ts:27`](../packages/gis/ext-opendronemap/src/index.ts)
 
 ```ts config-catalog
-/** Deployment roots, approved datasets and wall-clock limit for the fixed recipe. */
+/** Deployment roots, approved datasets and wall-clock limits for ODM recipes. */
 export interface Config {
   /** Authorized root for Session files. */
   workspaceRoot: string
@@ -2048,6 +2054,10 @@ export interface Config {
   datasets: Dataset[]
   /** Execution deadline in milliseconds. */
   timeoutMs: number
+  /** Optional deadline for reconstruction and export recipes. */
+  recipeTimeoutMs?: number
+  /** Canonical registry directory for optional recipe packs. */
+  assetRegistryRoot?: string
 }
 
 /** Operator-approved source files and attribution for one dataset. */
@@ -2081,6 +2091,10 @@ export interface Dataset {
 export interface Config {
   /** Authorized root for Session files. */
   workspaceRoot: string
+  /** Canonical asset registry root when Recipe packs are enabled. */
+  assetRegistryRoot?: string
+  /** Operator-approved SHA-256 values for additional recipe modules. */
+  recipeBackendHashes?: Record<string, string>
   /** Dataset registrations available to this deployment. */
   datasets: Dataset[]
   /** Root directory of the approved backend files. */
@@ -2111,10 +2125,10 @@ export interface Dataset {
 ## `@deepseek-ai/dsh-gis-ext-pdal`
 
 - `inject`: `sessions` · `tools` · `sandboxPolicy`
-- `source`: [`packages/gis/ext-pdal/src/index.ts:21`](../packages/gis/ext-pdal/src/index.ts)
+- `source`: [`packages/gis/ext-pdal/src/index.ts:22`](../packages/gis/ext-pdal/src/index.ts)
 
 ```ts config-catalog
-/** Local deployment approval and bounds for the only enabled recipe. */
+/** Local deployment approval and limits for the PDAL recipe family. */
 export interface Config {
   /** Authorized root for Session files. */
   workspaceRoot: string
@@ -2130,6 +2144,8 @@ export interface Config {
   maxPoints: number
   /** Execution deadline in milliseconds. */
   timeoutMs: number
+  /** Canonical registry directory for optional recipe packs. */
+  assetRegistryRoot?: string
 }
 
 /** An operator-approved immutable LAS revision and source attribution. */
@@ -2171,6 +2187,8 @@ export interface Config {
   relationOid: number
   /** Execution deadline in milliseconds. */
   timeoutMs: number
+  /** Absolute root of the optional immutable Recipe registry. */
+  assetRegistryRoot?: string
 }
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-gis-ext-postgis -->
@@ -2181,7 +2199,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-gis-ext-qgis-processing`
 
 - `inject`: `tools` · `sandboxPolicy`
-- `source`: [`packages/gis/ext-qgis-processing/src/index.ts:16`](../packages/gis/ext-qgis-processing/src/index.ts)
+- `source`: [`packages/gis/ext-qgis-processing/src/index.ts:19`](../packages/gis/ext-qgis-processing/src/index.ts)
 
 ```ts config-catalog
 /** Host deployment settings for this plugin. */
@@ -2198,6 +2216,8 @@ export interface Config {
   executableSha256: string
   /** Required backend version. */
   backendVersion: string
+  /** Canonical root of a GIS asset registry enabled for recipe packs. */
+  assetRegistryRoot?: string
 }
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-gis-ext-qgis-processing -->
@@ -2209,7 +2229,7 @@ export interface Config {
 
 - `inject`: `tools` · `sessions` · `sandboxPolicy`
 - `refs`: `z` (`zod`)
-- `source`: [`packages/gis/ext-rtklib/src/index.ts:81`](../packages/gis/ext-rtklib/src/index.ts)
+- `source`: [`packages/gis/ext-rtklib/src/index.ts:87`](../packages/gis/ext-rtklib/src/index.ts)
 
 ```ts config-catalog
 /** Deployment-approved local RINEX pairs and path to the fixed RTKLIB build. */
@@ -2230,6 +2250,10 @@ export type Config = z.infer<typeof configSpec>
 export interface Config {
   /** Authorized root for Session files. */
   workspaceRoot: string
+  /** Canonical asset registry root when Recipe packs are enabled. */
+  assetRegistryRoot?: string
+  /** Operator-approved SHA-256 values for additional recipe modules. */
+  recipeBackendHashes?: Record<string, string>
   /** Dataset registrations available to this deployment. */
   datasets: Dataset[]
   /** Root directory of the approved backend files. */
@@ -2269,6 +2293,8 @@ export interface Dataset {
 export interface Config {
   /** Authorized root for Session files. */
   workspaceRoot: string
+  /** Canonical asset registry root when Recipe packs are enabled. */
+  assetRegistryRoot?: string
   /** Dataset registrations available to this deployment. */
   datasets: Dataset[]
   /** Path to the approved backend executable. */
@@ -2331,7 +2357,7 @@ export interface Config {
 
 - `inject`: `tools` · `sessions` · `sandboxPolicy`
 - `refs`: `z` (`zod`)
-- `source`: [`packages/gis/geodesy-reference/src/index.ts:66`](../packages/gis/geodesy-reference/src/index.ts)
+- `source`: [`packages/gis/geodesy-reference/src/index.ts:72`](../packages/gis/geodesy-reference/src/index.ts)
 
 ```ts config-catalog
 /** Approves read-only references to the corrected NOAA GEOID18 CONUS grid 4. */
@@ -2534,14 +2560,40 @@ export interface JobViewMetadata {
 ## `@deepseek-ai/dsh-gis-map-assets`
 
 - `inject`: `tools` · `sessions` · `sandboxPolicy`
-- `refs`: `z` (`zod`)
-- `source`: [`packages/gis/map-assets/src/index.ts:68`](../packages/gis/map-assets/src/index.ts)
+- `source`: [`packages/gis/map-assets/src/index.ts:80`](../packages/gis/map-assets/src/index.ts)
 
 ```ts config-catalog
-/** Approves local copies of the pinned Maki release archive. */
-export type Config = z.infer<typeof configSpec>
+/** Workspace, optional pinned Maki approvals and optional canonical asset-registry root. */
+export interface Config {
+  /** Canonical absolute path of the authorized Session workspace. */
+  workspaceRoot: string
+  /** Approved Maki archives. */
+  inputs?: {
+    /** Workspace-relative source under assets/. */
+    path: string
+    /** Lowercase SHA-256 of the approved file bytes. */
+    sha256: string
+  }[]
+  /** Canonical directory of the optional SVG asset registry. */
+  registryRoot?: string
+}
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-gis-map-assets -->
+
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-gis-map-atlas -->
+<a id="deepseek-aidsh-gis-map-atlas"></a>
+
+## `@deepseek-ai/dsh-gis-map-atlas`
+
+- `inject`: `tools` · `sandboxPolicy`
+- `refs`: [`CartographyJobConfig`](#deepseek-aidsh-gis-map-labeling)
+- `source`: [`packages/gis/map-atlas/src/index.ts:24`](../packages/gis/map-atlas/src/index.ts)
+
+```ts config-catalog
+/** Atlas exports share the labeling worker deployment limits. */
+export type Config = CartographyJobConfig
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-gis-map-atlas -->
 
 <!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-gis-map-compliance -->
 <a id="deepseek-aidsh-gis-map-compliance"></a>
@@ -2556,6 +2608,8 @@ export type Config = z.infer<typeof configSpec>
 export interface Config {
   /** Python executable for the configured worker. */
   python: string
+  /** Canonical host registry root for pinned rule packs. */
+  registryRoot?: string
   /** Filesystem roots approved for local access. */
   trustedRoots: string[]
   /** Prefix of the approved QGIS installation. */
@@ -2576,13 +2630,35 @@ export interface Config {
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-gis-map-compliance -->
 
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-gis-map-labeling -->
+<a id="deepseek-aidsh-gis-map-labeling"></a>
+
+## `@deepseek-ai/dsh-gis-map-labeling`
+
+- `inject`: `tools` · `sandboxPolicy`
+- `refs`: [`CartographyRuntime`](../packages/gis/map-styling/src/index.ts)
+- `source`: [`packages/gis/map-labeling/src/cartography-session.ts:12`](../packages/gis/map-labeling/src/cartography-session.ts)
+
+```ts config-catalog
+/** Required pinned PyQGIS deployment, authorized roots and byte ceilings. */
+export interface CartographyJobConfig extends CartographyRuntime {
+  /** Absolute system Python path for the PyQGIS worker. */
+  python: string
+  /** Canonical directories that may contain writable Session workspaces. */
+  trustedRoots: string[]
+  /** Combined byte limit for input datasets. */
+  maxFileBytes: number
+}
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-gis-map-labeling -->
+
 <!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-gis-map-layout -->
 <a id="deepseek-aidsh-gis-map-layout"></a>
 
 ## `@deepseek-ai/dsh-gis-map-layout`
 
 - `inject`: `tools` · `sandboxPolicy`
-- `source`: [`packages/gis/map-layout/src/index.ts:15`](../packages/gis/map-layout/src/index.ts)
+- `source`: [`packages/gis/map-layout/src/index.ts:19`](../packages/gis/map-layout/src/index.ts)
 
 ```ts config-catalog
 /** Required local runtime, authorized roots, and resource ceilings. */
@@ -2605,6 +2681,8 @@ export interface Config {
   memoryBytes: number
   /** Execution deadline in milliseconds. */
   timeoutMs: number
+  /** Register the multi-frame PNG and QPT tool. */
+  cartography?: boolean
 }
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-gis-map-layout -->
@@ -2615,13 +2693,17 @@ export interface Config {
 ## `@deepseek-ai/dsh-gis-map-production`
 
 - `inject`: `tools` · `sandboxPolicy`
-- `source`: [`packages/gis/map-production/src/index.ts:16`](../packages/gis/map-production/src/index.ts)
+- `source`: [`packages/gis/map-production/src/index.ts:17`](../packages/gis/map-production/src/index.ts)
 
 ```ts config-catalog
 /** Required local runtime, authorized roots, and resource ceilings. */
 export interface Config {
   /** Absolute system Python with the PyQGIS bindings. */
   python: string
+  /** Enable the unified native layout and atlas tool. */
+  cartography?: boolean
+  /** Canonical host registry root for hot-plug SVG symbols. */
+  registryRoot?: string
   /** Canonical Linux directories allowed to contain Session workspaces. */
   trustedRoots: string[]
   /** Absolute QGIS installation prefix. */
@@ -2632,7 +2714,7 @@ export interface Config {
   maxFileBytes: number
   /** Reserved overlay configuration key, from 1 through 1000. */
   maxZones: number
-  /** Separate byte limit for each PNG and serialized receipt, at most 16 MiB. */
+  /** Byte limit for the unified bundle and each legacy PNG or receipt, at most 16 MiB. */
   maxOutputBytes: number
   /** Additional worker address space in bytes, from 1 to 4 GiB. */
   memoryBytes: number
@@ -2648,12 +2730,21 @@ export interface Config {
 ## `@deepseek-ai/dsh-gis-map-statistics`
 
 - `inject`: `tools` · `sessions` · `sandboxPolicy`
-- `refs`: `z` (`zod`)
-- `source`: [`packages/gis/map-statistics/src/index.ts:65`](../packages/gis/map-statistics/src/index.ts)
+- `source`: [`packages/gis/map-statistics/src/index.ts:78`](../packages/gis/map-statistics/src/index.ts)
 
 ```ts config-catalog
-/** Approves local copies of the pinned Census State Gazetteer. */
-export type Config = z.infer<typeof configSpec>
+/** Workspace and optional SHA-256 approvals for Census and GeoJSON files. */
+export interface Config {
+  /** Canonical absolute path of the authorized Session workspace. */
+  workspaceRoot: string
+  /** Approved Census archives and GeoJSON datasets. */
+  inputs?: {
+    /** Workspace-relative source under assets/. */
+    path: string
+    /** Lowercase SHA-256 of the approved file bytes. */
+    sha256: string
+  }[]
+}
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-gis-map-statistics -->
 
@@ -2663,13 +2754,37 @@ export type Config = z.infer<typeof configSpec>
 ## `@deepseek-ai/dsh-gis-map-styling`
 
 - `inject`: `tools` · `sandboxPolicy`
-- `source`: [`packages/gis/map-styling/src/index.ts:14`](../packages/gis/map-styling/src/index.ts)
+- `source`: [`packages/gis/map-styling/src/index.ts:23`](../packages/gis/map-styling/src/index.ts)
 
 ```ts config-catalog
 /** Canonical writable workspace roots on Linux. */
 export interface Config {
   /** Session workspaces must be inside these absolute directories. */
   trustedRoots: string[]
+  /** Opt in to the sandboxed QML and SLD tools. */
+  cartography?: StyleRuntime | false
+}
+
+/** Runtime for QML and SLD tools. A registry root enables immutable symbol packs. */
+export interface StyleRuntime extends CartographyRuntime {
+  /** Canonical directory of the optional SVG asset registry. */
+  registryRoot?: string
+}
+
+/** Pinned backend and per-call resource limits. */
+export interface CartographyRuntime {
+  /** Absolute system Python path for the PyQGIS worker. */
+  python?: string
+  /** Absolute installation prefix for the QGIS runtime. */
+  qgisPrefix: string
+  /** Required version reported by the QGIS runtime. */
+  qgisVersion: string
+  /** Maximum job duration in milliseconds. */
+  timeoutMs: number
+  /** Worker memory limit in bytes. */
+  memoryBytes: number
+  /** Combined byte limit for published artifacts. */
+  maxOutputBytes: number
 }
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-gis-map-styling -->
@@ -2898,7 +3013,7 @@ export type Config = z.input<typeof configSpec>
 
 - `inject`: `tools` · `sessions` · `sandboxPolicy`
 - `refs`: `z` (`zod`)
-- `source`: [`packages/gis/photo-quality/src/index.ts:77`](../packages/gis/photo-quality/src/index.ts)
+- `source`: [`packages/gis/photo-quality/src/index.ts:82`](../packages/gis/photo-quality/src/index.ts)
 
 ```ts config-catalog
 /** Approves directories of three original files from the pinned publisher revision. */
@@ -3118,6 +3233,37 @@ export interface Limits {
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-gis-provenance-evidence -->
 
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-gis-qgis-studio -->
+<a id="deepseek-aidsh-gis-qgis-studio"></a>
+
+## `@deepseek-ai/dsh-gis-qgis-studio`
+
+- `inject`: `tools`
+- `source`: [`packages/gis/qgis-studio/src/index.ts:22`](../packages/gis/qgis-studio/src/index.ts)
+
+```ts config-catalog
+/** Host settings for tool-authorized projects and optional desktop streaming. */
+export interface Config extends ModeAConfig {
+  /** Canonical absolute roots for reviewed Session workspaces. No tool opens by default. */
+  trustedRoots?: string[] | undefined
+  /** Absolute interpreter with PyQGIS, defaulting to /usr/bin/python3. */
+  python?: string | undefined
+  /** Worker request deadline in milliseconds, defaulting to 15000. */
+  timeoutMs?: number | undefined
+}
+
+/** Host overrides for desktop launch and ticket expiry. */
+export interface ModeAConfig {
+  /** Absolute paths overriding executable discovery for individual helpers. */
+  helpers?: Partial<Record<Helper, string | undefined>> | undefined
+  /** Lifetime of a single-use desktop ticket in milliseconds, from 1 to 60000. */
+  ticketTtlMs?: number | undefined
+}
+
+type Helper = typeof names[number]
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-gis-qgis-studio -->
+
 <!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-gis-raster-algebra -->
 <a id="deepseek-aidsh-gis-raster-algebra"></a>
 
@@ -3282,11 +3428,14 @@ export interface Config {
 
 - `inject`: `tools` · `sessions` · `sandboxPolicy`
 - `refs`: `z` (`zod`)
-- `source`: [`packages/gis/rs-app-agriculture/src/index.ts:86`](../packages/gis/rs-app-agriculture/src/index.ts)
+- `source`: [`packages/gis/rs-app-agriculture/src/index.ts:79`](../packages/gis/rs-app-agriculture/src/index.ts)
 
 ```ts config-catalog
 /** Approved declarations and reports are bound to exact paths and digests in one Session workspace. */
-export type Config = z.infer<typeof configSpec>
+export type Config = Omit<z.infer<typeof configSpec>, 'assetRegistryRoot'> & {
+  /** Registry directory for installed dataset profiles. Omit for the builtin profile. */
+  assetRegistryRoot?: string
+}
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-gis-rs-app-agriculture -->
 
@@ -3301,7 +3450,10 @@ export type Config = z.infer<typeof configSpec>
 
 ```ts config-catalog
 /** Approves an original AERONET file, SHA-256, site and UTC period in the Session workspace. */
-export type Config = z.infer<typeof configSpec>
+export type Config = Omit<z.infer<typeof configSpec>, 'assetRegistryRoot'> & {
+  /** Registry directory for installed dataset profiles. Omit for the builtin profile. */
+  assetRegistryRoot?: string
+}
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-gis-rs-app-atmosphere -->
 
@@ -3312,11 +3464,14 @@ export type Config = z.infer<typeof configSpec>
 
 - `inject`: `tools` · `sessions` · `sandboxPolicy`
 - `refs`: `z` (`zod`)
-- `source`: [`packages/gis/rs-app-coastal-ocean/src/index.ts:79`](../packages/gis/rs-app-coastal-ocean/src/index.ts)
+- `source`: [`packages/gis/rs-app-coastal-ocean/src/index.ts:78`](../packages/gis/rs-app-coastal-ocean/src/index.ts)
 
 ```ts config-catalog
 /** Each approval binds a gauge declaration and original water-level response to exact paths and digests. */
-export type Config = z.infer<typeof configSpec>
+export type Config = Omit<z.infer<typeof configSpec>, 'assetRegistryRoot'> & {
+  /** Registry directory for installed dataset profiles. Omit for the builtin profile. */
+  assetRegistryRoot?: string
+}
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-gis-rs-app-coastal-ocean -->
 
@@ -3327,11 +3482,14 @@ export type Config = z.infer<typeof configSpec>
 
 - `inject`: `tools` · `sessions` · `sandboxPolicy`
 - `refs`: `z` (`zod`)
-- `source`: [`packages/gis/rs-app-cryosphere/src/index.ts:87`](../packages/gis/rs-app-cryosphere/src/index.ts)
+- `source`: [`packages/gis/rs-app-cryosphere/src/index.ts:80`](../packages/gis/rs-app-cryosphere/src/index.ts)
 
 ```ts config-catalog
 /** Each approval binds a declaration and ordered original GeoTIFFs to exact paths and digests. */
-export type Config = z.infer<typeof configSpec>
+export type Config = Omit<z.infer<typeof configSpec>, 'assetRegistryRoot'> & {
+  /** Registry directory for installed dataset profiles. Omit for the builtin profile. */
+  assetRegistryRoot?: string
+}
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-gis-rs-app-cryosphere -->
 
@@ -3342,11 +3500,14 @@ export type Config = z.infer<typeof configSpec>
 
 - `inject`: `tools` · `sessions` · `sandboxPolicy`
 - `refs`: `z` (`zod`)
-- `source`: [`packages/gis/rs-app-ecosystem/src/index.ts:83`](../packages/gis/rs-app-ecosystem/src/index.ts)
+- `source`: [`packages/gis/rs-app-ecosystem/src/index.ts:77`](../packages/gis/rs-app-ecosystem/src/index.ts)
 
 ```ts config-catalog
 /** Each deployment approval binds a declaration and its source to exact workspace paths and hashes. */
-export type Config = z.infer<typeof configSpec>
+export type Config = Omit<z.infer<typeof configSpec>, 'assetRegistryRoot'> & {
+  /** Registry directory for installed dataset profiles. Omit for the builtin profile. */
+  assetRegistryRoot?: string
+}
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-gis-rs-app-ecosystem -->
 
@@ -3361,7 +3522,10 @@ export type Config = z.infer<typeof configSpec>
 
 ```ts config-catalog
 /** Approves a CEMS source digest and its documented observation times for the Session workspace. */
-export type Config = z.infer<typeof configSpec>
+export type Config = Omit<z.infer<typeof configSpec>, 'assetRegistryRoot'> & {
+  /** Registry directory for installed dataset profiles. Omit for the builtin profile. */
+  assetRegistryRoot?: string
+}
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-gis-rs-app-flood -->
 
@@ -3372,11 +3536,14 @@ export type Config = z.infer<typeof configSpec>
 
 - `inject`: `tools` · `sessions` · `sandboxPolicy`
 - `refs`: `z` (`zod`)
-- `source`: [`packages/gis/rs-app-forestry/src/index.ts:84`](../packages/gis/rs-app-forestry/src/index.ts)
+- `source`: [`packages/gis/rs-app-forestry/src/index.ts:77`](../packages/gis/rs-app-forestry/src/index.ts)
 
 ```ts config-catalog
 /** Each approval binds an exact declaration and canopy-height raster in one native Session workspace. */
-export type Config = z.infer<typeof configSpec>
+export type Config = Omit<z.infer<typeof configSpec>, 'assetRegistryRoot'> & {
+  /** Registry directory for installed dataset profiles. Omit for the builtin profile. */
+  assetRegistryRoot?: string
+}
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-gis-rs-app-forestry -->
 
@@ -3387,11 +3554,14 @@ export type Config = z.infer<typeof configSpec>
 
 - `inject`: `tools` · `sessions` · `sandboxPolicy`
 - `refs`: `z` (`zod`)
-- `source`: [`packages/gis/rs-app-geohazard/src/index.ts:63`](../packages/gis/rs-app-geohazard/src/index.ts)
+- `source`: [`packages/gis/rs-app-geohazard/src/index.ts:67`](../packages/gis/rs-app-geohazard/src/index.ts)
 
 ```ts config-catalog
 /** Approves local copies of the pinned NASA public catalog export. */
-export type Config = z.infer<typeof configSpec>
+export type Config = Omit<z.infer<typeof configSpec>, 'assetRegistryRoot'> & {
+  /** Registry directory for installed dataset profiles. Omit for the builtin profile. */
+  assetRegistryRoot?: string
+}
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-gis-rs-app-geohazard -->
 
@@ -3406,7 +3576,10 @@ export type Config = z.infer<typeof configSpec>
 
 ```ts config-catalog
 /** Approves exact published text spectra for the specified Session workspace. */
-export type Config = z.infer<typeof configSpec>
+export type Config = Omit<z.infer<typeof configSpec>, 'assetRegistryRoot'> & {
+  /** Registry directory for installed dataset profiles. Omit for the builtin profile. */
+  assetRegistryRoot?: string
+}
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-gis-rs-app-geology -->
 
@@ -3417,11 +3590,14 @@ export type Config = z.infer<typeof configSpec>
 
 - `inject`: `tools` · `sessions` · `sandboxPolicy`
 - `refs`: `z` (`zod`)
-- `source`: [`packages/gis/rs-app-inland-water/src/index.ts:77`](../packages/gis/rs-app-inland-water/src/index.ts)
+- `source`: [`packages/gis/rs-app-inland-water/src/index.ts:76`](../packages/gis/rs-app-inland-water/src/index.ts)
 
 ```ts config-catalog
 /** Each approval binds a point spectral declaration and CSV to an exact workspace path and digest. */
-export type Config = z.infer<typeof configSpec>
+export type Config = Omit<z.infer<typeof configSpec>, 'assetRegistryRoot'> & {
+  /** Registry directory for installed dataset profiles. Omit for the builtin profile. */
+  assetRegistryRoot?: string
+}
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-gis-rs-app-inland-water -->
 
@@ -3432,11 +3608,14 @@ export type Config = z.infer<typeof configSpec>
 
 - `inject`: `tools` · `sessions` · `sandboxPolicy`
 - `refs`: `z` (`zod`)
-- `source`: [`packages/gis/rs-app-landcover/src/index.ts:83`](../packages/gis/rs-app-landcover/src/index.ts)
+- `source`: [`packages/gis/rs-app-landcover/src/index.ts:78`](../packages/gis/rs-app-landcover/src/index.ts)
 
 ```ts config-catalog
 /** Each approval binds an exact declaration and raster in one native Session workspace. */
-export type Config = z.infer<typeof configSpec>
+export type Config = Omit<z.infer<typeof configSpec>, 'assetRegistryRoot'> & {
+  /** Registry directory for installed dataset profiles. Omit for the builtin profile. */
+  assetRegistryRoot?: string
+}
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-gis-rs-app-landcover -->
 
@@ -3447,11 +3626,14 @@ export type Config = z.infer<typeof configSpec>
 
 - `inject`: `tools` · `sessions` · `sandboxPolicy`
 - `refs`: `z` (`zod`)
-- `source`: [`packages/gis/rs-app-soil/src/index.ts:86`](../packages/gis/rs-app-soil/src/index.ts)
+- `source`: [`packages/gis/rs-app-soil/src/index.ts:79`](../packages/gis/rs-app-soil/src/index.ts)
 
 ```ts config-catalog
 /** Layer files and the declaration are bound to exact paths and digests in one Session workspace. */
-export type Config = z.infer<typeof configSpec>
+export type Config = Omit<z.infer<typeof configSpec>, 'assetRegistryRoot'> & {
+  /** Registry directory for installed dataset profiles. Omit for the builtin profile. */
+  assetRegistryRoot?: string
+}
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-gis-rs-app-soil -->
 
@@ -3462,11 +3644,14 @@ export type Config = z.infer<typeof configSpec>
 
 - `inject`: `tools` · `sessions` · `sandboxPolicy`
 - `refs`: `z` (`zod`)
-- `source`: [`packages/gis/rs-app-urban/src/index.ts:79`](../packages/gis/rs-app-urban/src/index.ts)
+- `source`: [`packages/gis/rs-app-urban/src/index.ts:83`](../packages/gis/rs-app-urban/src/index.ts)
 
 ```ts config-catalog
 /** Each approved tile binds a published file name, SHA-256 and original grid to a Session workspace. */
-export type Config = z.infer<typeof configSpec>
+export type Config = Omit<z.infer<typeof configSpec>, 'assetRegistryRoot'> & {
+  /** Registry directory for installed dataset profiles. Omit for the builtin profile. */
+  assetRegistryRoot?: string
+}
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-gis-rs-app-urban -->
 
@@ -3477,11 +3662,14 @@ export type Config = z.infer<typeof configSpec>
 
 - `inject`: `tools` · `sessions` · `sandboxPolicy`
 - `refs`: `z` (`zod`)
-- `source`: [`packages/gis/rs-app-vegetation/src/index.ts:83`](../packages/gis/rs-app-vegetation/src/index.ts)
+- `source`: [`packages/gis/rs-app-vegetation/src/index.ts:78`](../packages/gis/rs-app-vegetation/src/index.ts)
 
 ```ts config-catalog
 /** Each approval binds the source declaration, NDVI and QA to exact hashes in one Session workspace. */
-export type Config = z.infer<typeof configSpec>
+export type Config = Omit<z.infer<typeof configSpec>, 'assetRegistryRoot'> & {
+  /** Registry directory for installed dataset profiles. Omit for the builtin profile. */
+  assetRegistryRoot?: string
+}
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-gis-rs-app-vegetation -->
 
@@ -3492,11 +3680,14 @@ export type Config = z.infer<typeof configSpec>
 
 - `inject`: `tools` · `sessions` · `sandboxPolicy`
 - `refs`: `z` (`zod`)
-- `source`: [`packages/gis/rs-app-wildfire/src/index.ts:66`](../packages/gis/rs-app-wildfire/src/index.ts)
+- `source`: [`packages/gis/rs-app-wildfire/src/index.ts:70`](../packages/gis/rs-app-wildfire/src/index.ts)
 
 ```ts config-catalog
 /** Approves local copies of the pinned public USGS training archive. */
-export type Config = z.infer<typeof configSpec>
+export type Config = Omit<z.infer<typeof configSpec>, 'assetRegistryRoot'> & {
+  /** Registry directory for installed dataset profiles. Omit for the builtin profile. */
+  assetRegistryRoot?: string
+}
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-gis-rs-app-wildfire -->
 
@@ -3574,7 +3765,7 @@ export type Config = z.infer<typeof configSpec>
 
 - `inject`: `tools` · `sessions` · `sandboxPolicy`
 - `refs`: `z` (`zod`)
-- `source`: [`packages/gis/rs-hyperspectral/src/index.ts:65`](../packages/gis/rs-hyperspectral/src/index.ts)
+- `source`: [`packages/gis/rs-hyperspectral/src/index.ts:69`](../packages/gis/rs-hyperspectral/src/index.ts)
 
 ```ts config-catalog
 /** Approve exact bytes for each spectrum file in a single DSH workspace. */
@@ -3589,7 +3780,7 @@ export type Config = z.infer<typeof configSpec>
 
 - `inject`: `tools` · `sessions` · `sandboxPolicy`
 - `refs`: `z` (`zod`)
-- `source`: [`packages/gis/rs-lidar/src/index.ts:88`](../packages/gis/rs-lidar/src/index.ts)
+- `source`: [`packages/gis/rs-lidar/src/index.ts:93`](../packages/gis/rs-lidar/src/index.ts)
 
 ```ts config-catalog
 /** Each approval binds a declaration and its exact HDF5 file in one Session workspace. */
@@ -3604,7 +3795,7 @@ export type Config = z.infer<typeof configSpec>
 
 - `inject`: `tools` · `sessions` · `sandboxPolicy`
 - `refs`: `z` (`zod`)
-- `source`: [`packages/gis/rs-products/src/index.ts:66`](../packages/gis/rs-products/src/index.ts)
+- `source`: [`packages/gis/rs-products/src/index.ts:69`](../packages/gis/rs-products/src/index.ts)
 
 ```ts config-catalog
 /** Deployment workspace and operator-approved original MTL paths and hashes. */
@@ -3648,7 +3839,7 @@ export interface Config {
 
 - `inject`: `tools` · `sessions` · `sandboxPolicy`
 - `refs`: `z` (`zod`)
-- `source`: [`packages/gis/rs-radiometry/src/index.ts:92`](../packages/gis/rs-radiometry/src/index.ts)
+- `source`: [`packages/gis/rs-radiometry/src/index.ts:97`](../packages/gis/rs-radiometry/src/index.ts)
 
 ```ts config-catalog
 /** Each authorized dataset binds the original band, raw MTL and exact pixel window. */
@@ -3663,7 +3854,7 @@ export type Config = z.infer<typeof configSpec>
 
 - `inject`: `tools` · `sessions` · `sandboxPolicy`
 - `refs`: `z` (`zod`)
-- `source`: [`packages/gis/rs-sar/src/index.ts:83`](../packages/gis/rs-sar/src/index.ts)
+- `source`: [`packages/gis/rs-sar/src/index.ts:88`](../packages/gis/rs-sar/src/index.ts)
 
 ```ts config-catalog
 /** Each approval binds a declaration, power band and quality mask to exact hashes in one Session workspace. */
@@ -3723,7 +3914,7 @@ export type Config = z.infer<typeof configSpec>
 
 - `inject`: `tools` · `sessions` · `sandboxPolicy`
 - `refs`: `z` (`zod`)
-- `source`: [`packages/gis/rs-thermal/src/index.ts:87`](../packages/gis/rs-thermal/src/index.ts)
+- `source`: [`packages/gis/rs-thermal/src/index.ts:92`](../packages/gis/rs-thermal/src/index.ts)
 
 ```ts config-catalog
 /** Approve exact declaration, MTL and encoded raster bytes in a single DSH workspace. */
@@ -3784,7 +3975,7 @@ export interface EngineConfig {
 ## `@deepseek-ai/dsh-gis-spatial-db`
 
 - `inject`: `tools`
-- `source`: [`packages/gis/spatial-db/src/index.ts:14`](../packages/gis/spatial-db/src/index.ts)
+- `source`: [`packages/gis/spatial-db/src/index.ts:15`](../packages/gis/spatial-db/src/index.ts)
 
 ```ts config-catalog
 /** Host-controlled paths and execution deadline; never model arguments. */
@@ -3800,7 +3991,10 @@ export interface Config {
   /** Directory containing the approved worker runtime. */
   runtimeRoot: string
   /** Execution deadline in milliseconds. */
-  timeoutMs: number }
+  timeoutMs: number
+  /** Absolute root of the optional immutable Recipe registry. */
+  assetRegistryRoot?: string
+}
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-gis-spatial-db -->
 
@@ -3907,6 +4101,8 @@ export interface Dataset {
 export interface Config {
   /** Canonical directory shared by the Session and its write policy. */
   workspaceRoot: string
+  /** Absolute asset registry root for explicit dataset profile calls. */
+  assetRegistryRoot?: string
   /** Separate Python wheel directory. Provision osgeo here for raster tools. */
   runtimeRoot: string
   /** Worker wall-clock budget in milliseconds, including snapshot preparation on calls. */
@@ -5221,7 +5417,7 @@ export interface ReconnectConfig {
 
 - `inject`: `tools`
 - `refs`: [`Config`](#deepseek-aidsh-mcp-client) · [`McpPreRegistration`](../packages/mcp/mcp-client/src/index.ts)
-- `source`: [`packages/mcp/mcp-qgis-desktop/src/index.ts:36`](../packages/mcp/mcp-qgis-desktop/src/index.ts)
+- `source`: [`packages/mcp/mcp-qgis-desktop/src/index.ts:47`](../packages/mcp/mcp-qgis-desktop/src/index.ts)
 
 ```ts config-catalog
 /** Programmatic connector configuration. */
@@ -5230,7 +5426,7 @@ export interface ConnectorConfig {
   server: Config
   /** Admission rules applied before tool registration. */
   policy: ConnectorPolicy
-  /** Optional routed tool revisions issued during task admission and keyed by raw tool name. */
+  /** Route revisions keyed by raw tool name. Required for dispatch outside fixed service policies. */
   routeRevisions?: Readonly<Record<string, number>>
   /** Execution-time authorization for the approved tools. */
   execute: McpPreRegistration['execute']

@@ -23,6 +23,10 @@ Measure the 2.2 µm Al–OH absorption feature of an approved USGS reference spe
 
 The following reference includes deployment and verification details.
 
+Set the optional plugin config `assetRegistryRoot` to the registry directory. Install and activate a `dataset-profile` pack using the [bundled profile](src/backend-profile.json) as a template. Pass `profileId` (the root JSON filename without its extension), `profilePack` and the full `assetSnapshotDigest` together. Omit these fields to use the digest-pinned bundled profile.
+
+The profile pins the wavelength file and hash and specifies the channel count, shoulder and center bands, and minimum shoulder reflectance. The host and isolated worker verify the same snapshot digest and profile bytes before computation. An explicit selection records `datasetProfile` in the native receipt. A missing or changed snapshot, undeclared fields, executable values and unsafe paths stop the call before publication.
+
 `gis-rs-app-geology@0.1.0` registers `geology.swir.aloh_depth`. It measures a local signed 2.2 µm absorption depth on approved USGS Spectral Library v7 mineral reference spectra convolved to the published AVIRIS-Classic 2014 sampling. GIS plugin package, tool and service dependencies are zero.
 
 ## Deploy and invoke

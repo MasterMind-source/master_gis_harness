@@ -1,0 +1,9 @@
+{
+  "engine": "postgis",
+  "operations": {
+    "points_within_radius_v1": {},
+    "points_nearest_v1": {},
+    "points_bbox_intersects_v1": {"west": [100000, 900000], "south": [0, 10000000], "east": [100000, 900000], "north": [0, 10000000]},
+    "points_bbox_within_v1": {"west": [100000, 900000], "south": [0, 10000000], "east": [100000, 900000], "north": [0, 10000000]}
+  }
+}

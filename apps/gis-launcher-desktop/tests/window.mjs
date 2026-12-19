@@ -53,10 +53,13 @@ test('instance editing, one-shot grants, launch, stop, delete and responsive sta
   await page.goto('https://launcher.test/index.html')
   await page.fill('#id', 'city')
   await page.selectOption('#mode', 'oci')
-  await page.check('[value=gis-pack-cartography]')
+  await page.check('[value=gis-pack-cartography-pro]')
+  await page.check('[value=gis-pack-qgis]')
   await page.click('#save')
   await page.waitForSelector('#start:enabled')
-  assert.equal(snapshot.instances[0].packs.length, 2)
+  assert.deepEqual(snapshot.instances[0].packs.toSorted(), [
+    'gis-pack-cartography-pro', 'gis-pack-qgis', 'gis-pack-vector-data',
+  ])
   assert.match(await page.innerText('#health'), /WSL2.*|Docker Desktop/)
   assert.doesNotMatch(await page.innerText('#usage'), /未上报/)
   assert.equal(await page.locator('#packs input').count(), packOptions.length)

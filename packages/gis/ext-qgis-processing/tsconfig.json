@@ -9,6 +9,7 @@
   ],
   "references": [
     { "path": "../sandbox-runner" },
+    { "path": "../asset-registry/tsconfig.host.json" },
     {
       "path": "../../../vendor/cordis"
     },

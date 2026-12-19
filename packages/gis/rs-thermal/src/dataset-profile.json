@@ -1,0 +1,17 @@
+{
+  "variant": "gis-rs-thermal",
+  "python": "3",
+  "limits": {
+    "profileVersion": 1
+  },
+  "settings": {
+    "temperatureScale": 0.00341802,
+    "kelvinOffset": 149,
+    "uncertaintyScale": 0.01,
+    "quantity": "surface-temperature",
+    "emissivity": 1,
+    "k1": 774.8853,
+    "k2": 1321.0789,
+    "wavelengthUm": 10.9
+  }
+}

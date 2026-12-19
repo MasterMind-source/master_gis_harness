@@ -1,0 +1,140 @@
+{
+  "engine": "whitebox",
+  "operations": {
+    "RangeFilter": {
+      "parameters": {
+        "filterX": {
+          "type": "integer",
+          "choices": [
+            3,
+            5
+          ],
+          "default": 3,
+          "min": 3,
+          "max": 5
+        },
+        "filterY": {
+          "type": "integer",
+          "choices": [
+            3,
+            5
+          ],
+          "default": 3,
+          "min": 3,
+          "max": 5
+        }
+      },
+      "argv": [
+        "-r=RangeFilter",
+        "--wd=/tmp/",
+        "--input=/tmp/input.tif",
+        "--output=/tmp/range.tif",
+        "--filterx={filterX}",
+        "--filtery={filterY}"
+      ]
+    },
+    "BreachDepressionsLeastCost": {
+      "parameters": {
+        "distance": {
+          "type": "integer",
+          "min": 1,
+          "max": 100,
+          "default": 10
+        }
+      },
+      "argv": [
+        "-r=BreachDepressionsLeastCost",
+        "--wd=/tmp/",
+        "--dem=/tmp/input.tif",
+        "--output=/tmp/range.tif",
+        "--dist={distance}"
+      ]
+    },
+    "FillDepressions": {
+      "parameters": {},
+      "argv": [
+        "-r=FillDepressions",
+        "--wd=/tmp/",
+        "--dem=/tmp/input.tif",
+        "--output=/tmp/range.tif"
+      ]
+    },
+    "D8FlowAccumulation": {
+      "parameters": {
+        "outputType": {
+          "type": "string",
+          "choices": [
+            "cells",
+            "catchment area",
+            "specific contributing area"
+          ],
+          "default": "cells",
+          "minLength": 5,
+          "maxLength": 26
+        }
+      },
+      "argv": [
+        "-r=D8FlowAccumulation",
+        "--wd=/tmp/",
+        "--input=/tmp/input.tif",
+        "--output=/tmp/range.tif",
+        "--out_type={outputType}"
+      ]
+    },
+    "Slope": {
+      "parameters": {
+        "units": {
+          "type": "string",
+          "choices": [
+            "degrees",
+            "radians",
+            "percent"
+          ],
+          "default": "degrees",
+          "minLength": 7,
+          "maxLength": 7
+        }
+      },
+      "argv": [
+        "-r=Slope",
+        "--wd=/tmp/",
+        "--dem=/tmp/input.tif",
+        "--output=/tmp/range.tif",
+        "--units={units}"
+      ]
+    },
+    "Aspect": {
+      "parameters": {},
+      "argv": [
+        "-r=Aspect",
+        "--wd=/tmp/",
+        "--dem=/tmp/input.tif",
+        "--output=/tmp/range.tif"
+      ]
+    },
+    "Hillshade": {
+      "parameters": {
+        "azimuth": {
+          "type": "number",
+          "min": 0,
+          "max": 360,
+          "default": 315
+        },
+        "altitude": {
+          "type": "number",
+          "min": 1,
+          "max": 90,
+          "default": 45
+        }
+      },
+      "argv": [
+        "-r=Hillshade",
+        "--wd=/tmp/",
+        "--dem=/tmp/input.tif",
+        "--output=/tmp/range.tif",
+        "--azimuth={azimuth}",
+        "--altitude={altitude}"
+      ]
+    }
+  }
+}

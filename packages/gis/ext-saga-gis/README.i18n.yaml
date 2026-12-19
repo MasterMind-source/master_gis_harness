@@ -3,20 +3,23 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/gis/ext-saga-gis/README.md
 /:
-  en: 06f3c3c94232caa1
-  zh: 80b1a3b1875764bb
+  en: f573b1980730db9b
+  zh: 824a06016886a6d8
 /deepseek-ai-dsh-gis-ext-saga-gis:
   en: 2035101cdb4683e0
   zh: 8c411ce060da0cee
 /deepseek-ai-dsh-gis-ext-saga-gis/summary:
-  en: 9f8e657673664f45
-  zh: fbd2865a6d8781be
+  en: 706f81bc32e5bfdf
+  zh: 057f95cffd4dba98
 /deepseek-ai-dsh-gis-ext-saga-gis/table-of-contents:
-  en: 346125096d4f40f6
-  zh: 1f5183b896f1cd16
+  en: e0163191311fe0cb
+  zh: f1daeaa11e0e6060
 /deepseek-ai-dsh-gis-ext-saga-gis/usage:
-  en: 98e7699540ed9a99
-  zh: b260fff21d02c0ac
+  en: 179109bddb41db3c
+  zh: 8135e4f295bdb893
+/deepseek-ai-dsh-gis-ext-saga-gis/choose-a-recipe:
+  en: 7fe62b7bff1f9714
+  zh: d2752b5128d9c538
 /deepseek-ai-dsh-gis-ext-saga-gis/configure-the-runtime:
   en: 35efd7b1821a3783
   zh: 6bd90abd21ae01d0

@@ -8,6 +8,12 @@
     "src"
   ],
   "references": [
+    { "path": "../asset-registry/tsconfig.host.json" },
+    { "path": "../map-assets" },
+    { "path": "../map-atlas" },
+    { "path": "../map-labeling" },
+    { "path": "../map-layout" },
+    { "path": "../map-styling" },
     { "path": "../plugin-catalog" },
     {
       "path": "../../../vendor/cordis"

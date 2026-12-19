@@ -10,6 +10,10 @@ from pathlib import Path
 import resource
 import sys
 
+sys.path.insert(0, str(Path(__file__).parent))
+from profile_worker import ProfileRefusal, select_profile
+
+
 PROFILE = json.loads(Path('/app/backend-profile.json').read_text())
 LIMITS = PROFILE['limits']
 
@@ -80,9 +84,6 @@ def open_grid(gdal, osr, path, stack):
     return raster, crs, (width, height), transform, wkt
 
 
-SCALE = 0.00341802
-OFFSET = 149.0
-UNCERTAINTY_SCALE = 0.01
 CELSIUS_OFFSET = 273.15
 PRODUCT = re.compile(r'LC08_L2SP_\d{6}_(\d{8})_\d{8}_02_(T1|T2)\Z')
 NUMBER = re.compile(r'[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?\Z')
@@ -110,7 +111,7 @@ def numeric(group, key):
     return number
 
 
-def read_metadata(request):
+def read_metadata(request, settings):
     try:
         doc = json.loads(Path('/input/metadata.json').read_text(encoding='utf-8'), object_pairs_hook=unique_fields)
         require(isinstance(doc, dict) and set(doc) == {'LANDSAT_METADATA_FILE'}, 'INVALID_METADATA')
@@ -134,8 +135,13 @@ def read_metadata(request):
                     and contents[dtype] == encoded_type, 'BAND_MISMATCH')
         require(request['files']['metadata'] == f'{product}_MTL.json', 'BAND_MISMATCH')
         fields = source['LEVEL2_SURFACE_TEMPERATURE_PARAMETERS']
-        require(numeric(fields, 'TEMPERATURE_MULT_BAND_ST_B10') == SCALE
-                and numeric(fields, 'TEMPERATURE_ADD_BAND_ST_B10') == OFFSET
+        if settings['quantity'] != 'surface-temperature':
+            require(fields.get('PROFILE_INPUT_QUANTITY') == 'SPECTRAL_RADIANCE_W_M2_SR_UM'
+                    and numeric(fields, 'K1_CONSTANT_BAND_10') == settings['k1']
+                    and numeric(fields, 'K2_CONSTANT_BAND_10') == settings['k2'], 'INVALID_CALIBRATION')
+        require(settings['quantity'] != 'surface-temperature' or 'PROFILE_INPUT_QUANTITY' not in fields, 'INVALID_CALIBRATION')
+        require(numeric(fields, 'TEMPERATURE_MULT_BAND_ST_B10') == settings['temperatureScale']
+                and numeric(fields, 'TEMPERATURE_ADD_BAND_ST_B10') == settings['kelvinOffset']
                 and numeric(fields, 'QUANTIZE_CAL_MINIMUM_BAND_ST_B10') == 1
                 and numeric(fields, 'QUANTIZE_CAL_MAXIMUM_BAND_ST_B10') == 65535, 'INVALID_CALIBRATION')
         grid = source['PROJECTION_ATTRIBUTES']
@@ -164,13 +170,13 @@ def read_metadata(request):
         raise Refusal('INVALID_METADATA') from exc
 
 
-def read_layers(gdal, osr, metadata, window, stack):
+def read_layers(gdal, osr, metadata, window, stack, settings):
     source_crs = osr.SpatialReference()
     source_crs.ImportFromEPSG(metadata['epsg'])
     source_crs.SetAxisMappingStrategy(osr.OAMS_TRADITIONAL_GIS_ORDER)
     codecs = {
-        'temperature': (gdal.GDT_UInt16, 0, (None,1,SCALE), (None,0,OFFSET)),
-        'uncertainty': (gdal.GDT_Int16, -9999, (None,1,UNCERTAINTY_SCALE), (None,0)),
+        'temperature': (gdal.GDT_UInt16, 0, (None,1,settings['temperatureScale']), (None,0,settings['kelvinOffset'])),
+        'uncertainty': (gdal.GDT_Int16, -9999, (None,1,settings['uncertaintyScale']), (None,0)),
         'quality': (gdal.GDT_UInt16, 1, (None,1), (None,0)),
     }
     arrays = {}
@@ -197,7 +203,15 @@ def read_layers(gdal, osr, metadata, window, stack):
     return arrays, source_crs, actual_transform
 
 
-def decode(np, arrays, centi_kelvin, unit):
+def planck_temperature(log1p, radiance, settings):
+    return settings['k2'] / log1p(settings['k1'] / radiance)
+
+
+def emissivity_denominator(brightness, settings):
+    return 1 + settings['wavelengthUm'] * brightness / 14387.76877 * math.log(settings['emissivity'])
+
+
+def decode(np, arrays, centi_kelvin, unit, settings):
     dn, uncertainty, quality = (arrays[key] for key in ('temperature', 'uncertainty', 'quality'))
     remaining = np.ones(dn.shape, bool)
     counts = {}
@@ -207,18 +221,25 @@ def decode(np, arrays, centi_kelvin, unit):
         ('pixelNotClear', (quality & 64) == 0),
         ('temperatureMissing', dn == 0),
         ('uncertaintyUnavailable', uncertainty < 0),
-        ('uncertaintyAboveLimit', uncertainty > centi_kelvin),
+        ('uncertaintyAboveLimit', uncertainty.astype(np.float64) * settings['uncertaintyScale'] > centi_kelvin / 100 + 1e-12),
     ):
         counts[name] = int(np.count_nonzero(remaining & rejected))
         remaining &= ~rejected
     counts['valid'] = int(np.count_nonzero(remaining))
     require(counts['valid'] > 0, 'NO_VALID_PIXELS')
     temperatures, uncertainties = [np.full(dn.shape, np.nan, np.float32) for _ in range(2)]
-    physical = dn[remaining].astype(np.float64) * SCALE + OFFSET
+    physical = dn[remaining].astype(np.float64) * settings['temperatureScale'] + settings['kelvinOffset']
+    if settings['quantity'] != 'surface-temperature':
+        require((physical > 0).all(), 'INVALID_CALIBRATION')
+        physical = planck_temperature(np.log1p, physical, settings)
+        if settings['quantity'] == 'emissivity-corrected':
+            denominator = emissivity_denominator(physical, settings)
+            require((denominator > 0).all(), 'INVALID_CALIBRATION')
+            physical = physical / denominator
     if unit == 'C':
         physical -= CELSIUS_OFFSET
     temperatures[remaining] = physical
-    uncertainties[remaining] = uncertainty[remaining].astype(np.float64) * UNCERTAINTY_SCALE
+    uncertainties[remaining] = uncertainty[remaining].astype(np.float64) * settings['uncertaintyScale']
     return counts, temperatures, uncertainties
 
 
@@ -247,17 +268,19 @@ def write_raster(gdal, osr, np, filename, data, crs, transform, unit, descriptio
     return [float(np.nanmin(data)), float(np.nanmax(data))]
 
 
-def compute(gdal, osr, np, request):
-    metadata = read_metadata(request)
+def compute(gdal, osr, np, request, settings):
+    metadata = read_metadata(request, settings)
     x,y,width,height = (request['window'][key] for key in ('column', 'row', 'width', 'height'))
     require(x+width <= metadata['size'][0] and y+height <= metadata['size'][1], 'WINDOW_OUTSIDE')
     with ExitStack() as stack:
-        arrays, crs, source_transform = read_layers(gdal, osr, metadata, (x,y,width,height), stack)
+        arrays, crs, source_transform = read_layers(gdal, osr, metadata, (x,y,width,height), stack, settings)
     unit = request['unit']
     transform = (source_transform[0]+30*x,30,0,source_transform[3]-30*y,0,-30)
-    counts, temperature, uncertainty = decode(np, arrays, request['maxUncertaintyCentiK'], unit)
+    counts, temperature, uncertainty = decode(np, arrays, request['maxUncertaintyCentiK'], unit, settings)
     temperature_range = write_raster(gdal, osr, np, 'temperature.tif', temperature, crs, transform,
-                                     'degC' if unit == 'C' else 'K', 'Landsat surface temperature')
+                                     'degC' if unit == 'C' else 'K',
+                                     'Landsat surface temperature' if settings['quantity'] == 'surface-temperature'
+                                     else settings['quantity'])
     uncertainty_range = write_raster(gdal, osr, np, 'uncertainty.tif', uncertainty, crs, transform,
                                      'K', 'Landsat surface temperature uncertainty')
     return dict(status='ok', product=metadata['product'], acquired=metadata['acquired'],
@@ -273,8 +296,8 @@ def main():
         if probe:
             result = dict(status='ready', build=f"GDAL {PROFILE['gdal']} / PROJ {PROFILE['proj']} / NumPy {PROFILE['numpy']}")
         else:
-            result = compute(gdal, osr, np, json.loads(Path('/input/request.json').read_text()))
-    except Refusal as exc:
+            result = compute(gdal, osr, np, json.loads(Path('/input/request.json').read_text()), select_profile())
+    except (Refusal, ProfileRefusal) as exc:
         result = dict(status='error', code=str(exc))
     except Exception:
         result = dict(status='error', code='BACKEND_UNAVAILABLE' if probe else 'BACKEND_FAILED')
