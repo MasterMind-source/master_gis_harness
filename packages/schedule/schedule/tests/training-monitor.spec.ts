@@ -174,8 +174,22 @@ it('runs heartbeat protection on the Host timer with no further producer calls',
   expect(f.advisor).not.toHaveBeenCalled()
 })
 
+const details = { mAP50: 0.6, mAP50_95: 0.5, box_loss: 0.2, cls_loss: 0.1, dfl_loss: 0.3,
+  vram_mib: 1024, timestamp: 1797627702000 }
+
+it.each([{ vram_mib: -1 }, { mAP50: 2 }, { mAP50_95: 0.4 }, { extra: 0 }, { timestamp: 'now' }])(
+  'rejects invalid YOLO telemetry %# before requesting advice', (patch) => {
+    const f = fixture()
+    writeFileSync(f.file, JSON.stringify({ epoch: 1, loss: 1, mAP: 0.5, ...details, ...patch }))
+    open(f.advisor).watch(f.options, f.source)
+    expect(f.stop).toHaveBeenCalledWith('INVALID_METRICS')
+    expect(f.advisor).not.toHaveBeenCalled()
+  })
+
 it('uses the Host socket with a single advice_only response and numeric metrics', async () => {
   const f = fixture()
+  writeFileSync(f.file, [1, 2, 3].map(epoch =>
+    JSON.stringify({ epoch, loss: 1, mAP: 0.5, ...details })).join('\n'))
   const requests: string[] = []
   const socket = join(directory, 'watch.sock')
   const server = createServer((req, res) => {
@@ -196,7 +210,12 @@ it('uses the Host socket with a single advice_only response and numeric metrics'
     expect(requests).toHaveLength(1)
     expect(requests[0]).not.toContain(directory)
     expect(requests[0]).not.toContain('RETRY')
-    expect(JSON.parse(requests[0]!)).toMatchObject({ tools: [{ name: 'advice_only' }] })
+    expect(JSON.parse(requests[0]!)).toMatchObject({
+      tools: [{ name: 'advice_only' }],
+      messages: [{ content: JSON.stringify({
+        trigger: 'plateau', first: { epoch: 1, loss: 1, mAP: 0.5 }, last: { epoch: 3, loss: 1, mAP: 0.5 },
+      }) }],
+    })
   } finally {
     await host.close()
     await new Promise<void>(resolve => server.close(() => { resolve() }))

@@ -27,10 +27,22 @@ export function metrics(text: string): Point[] {
   const points: Point[] = []
   for (const line of text.split('\n')) {
     if (!line) continue
-    if (line.length > 512 || line.includes('\\') || line.split('"').length !== 7) throw new Error('Invalid record')
+    if (line.length > 512 || line.includes('\\')) throw new Error('Invalid record')
     const row: unknown = JSON.parse(line)
     if (!row || typeof row !== 'object' || !('epoch' in row) || !('loss' in row) || !('mAP' in row)) {
       throw new Error('Invalid metric fields')
+    }
+    const keys = Object.keys(row)
+    if (line.split('"').length !== keys.length * 2 + 1) throw new Error('Duplicate metric')
+    if (keys.length !== 3) {
+      const fields = ['mAP50', 'mAP50_95', 'box_loss', 'cls_loss', 'dfl_loss', 'vram_mib', 'timestamp']
+      const extra = new Map(Object.entries(row))
+      if (keys.length !== 3 + fields.length || fields.some((key) => {
+        const n: unknown = extra.get(key)
+        return typeof n !== 'number' || !Number.isFinite(n) || n < 0 ||
+          (key === 'timestamp' && (!Number.isSafeInteger(n) || n === 0)) ||
+          (key === 'mAP50' && n > 1) || (key === 'mAP50_95' && n !== row.mAP)
+      })) throw new Error('Invalid detection metrics')
     }
     const { epoch, loss, mAP } = row
     if (typeof epoch !== 'number' || typeof loss !== 'number' || typeof mAP !== 'number') throw new Error('Invalid metric')

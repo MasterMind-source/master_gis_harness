@@ -1,0 +1,4 @@
+FROM gis-oci-cpu:v7
+COPY opt/ /opt/
+ENV LD_LIBRARY_PATH=/opt/python/lib
+ENTRYPOINT ["/opt/python/bin/python3.12", "-IB", "/opt/evaluate_yolo.py"]

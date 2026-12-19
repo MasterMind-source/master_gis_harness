@@ -1,6 +1,8 @@
 """Single-device supervisor for the reviewed, digest-pinned CUDA worker on Linux."""
+from contextlib import ExitStack
 import ctypes as c
 import fcntl
+from hashlib import sha256
 import json
 import os
 from pathlib import Path
@@ -12,6 +14,14 @@ import tempfile
 import time
 import uuid
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from files import Directory, Refusal, version
+
+GPU_IMAGE = "sha256:e8ab97403b837b832909c288346683ab458e6dbfbc443724ade346129f28f2b8"
+LINEAR_SHA = "423d4c34bfaa59185f962b96d3861d9f72fea1bc7ed53c254bb0d4fdbc532146"
+YOLO_SHA = "8307a6ceb880e0a633f060e230cb3193228f253f28dff7c76ce00955ec0d5508"
+EVAL_IMAGE = "sha256:3ee10cccd4e38f97aa7d2e931e436d7df59a7cb5eafcc1b333cc6b616ac601c3"
+EVAL_SHA = "deb724494212cae1f37b3aae5ae9f1816ff0b107fa0a2817f8205c2e22e037c2"
 MIB = 1 << 20
 STATE = Path("/var/tmp/gis-oci-gpu-0")
 POLICY = "APPROVED_TRAINER_SOFT_BUDGET"
@@ -109,14 +119,159 @@ def unlock():
         os.close(fd)
 
 
+def copy_file(directory, name, target, limit):
+    source, before = directory.open(name)
+    if before.st_size > limit:
+        raise Stop("BUDGET_EXCEEDED")
+    data = source.read(limit + 1)
+    if len(data) != before.st_size or version(before) != version(os.fstat(source.fileno())):
+        raise Stop("INPUT_CHANGED")
+    if target:
+        target.write_bytes(data)
+    return data
+
+
+def snapshot_tiles(source, dest, expected, *, test=False):
+    """Hash the exact flat, bounded tile set copied into a fresh, private mount."""
+    with ExitStack() as stack:
+        directory = Directory(stack, source, source.parent)
+        names = set()
+        for file in directory.held.iterdir():
+            if len(names) >= 512:
+                raise Stop("BUDGET_EXCEEDED")
+            names.add(file.name)
+        images = {n for n in names if re.fullmatch(r"[a-zA-Z0-9_-]{1,96}\.png", n)}
+        other = {"truth.json", "scene.json"} if test else {n[:-4] + ".txt" for n in images}
+        if not images or len(images) > 256 or names != images | other:
+            raise Stop("PATH_DENIED")
+        dest.mkdir()
+        digest = sha256()
+        remaining = 512 * MIB
+        for name in sorted(names):
+            limit = 128 * 1024 if name.endswith(".txt") else 8 * MIB
+            data = copy_file(directory, name, dest / name, min(remaining, limit))
+            remaining -= len(data)
+            digest.update(f"{name}\0{sha256(data).hexdigest()}\n".encode())
+        directory.check()
+        if digest.hexdigest() != expected:
+            raise Stop("INPUT_CHANGED")
+
+
+def backbone(cache, target, digest):
+    """Only the operator allowlist can authorize a cache entry, independently of the experiment."""
+    with ExitStack() as stack:
+        policy = Directory(stack, STATE)
+        if not (STATE / "backbones.json").exists():
+            raise Stop("UNAPPROVED_WEIGHTS")
+        approved = json.loads(copy_file(policy, "backbones.json", None, 65536))
+        directory = Directory(stack, cache, cache.parent)
+        manifests = directory.held.glob("*.json")
+        manifest = next(manifests, None)
+        if manifest is None or next(manifests, None) is not None:
+            raise Stop("UNAPPROVED_WEIGHTS")
+        record = json.loads(copy_file(directory, manifest.name, None, 4096))
+        if (not isinstance(record, dict) or set(record) != {"sha256", "url", "license"} or
+                record["sha256"] != digest or not isinstance(record["url"], str) or
+                not record["url"].startswith("https://") or not isinstance(record["license"], str) or
+                not record["license"].strip() or not isinstance(approved, list) or record not in approved):
+            raise Stop("UNAPPROVED_WEIGHTS")
+        data = copy_file(directory, "yolo11n.safetensors", target, 32 * MIB)
+        if sha256(data).hexdigest() != digest:
+            raise Stop("INPUT_CHANGED")
+
+
+def prepare(job, root, inputs):
+    mounts = []
+    if job["mode"] != "yolo_detect":
+        with ExitStack() as stack:
+            copy_file(Directory(stack, root, root), "train.json", inputs / "rows.json", 8 * MIB)
+        return [f"--volume={inputs}/rows.json:/train:ro,Z"], [job["mode"]]
+    config = job["detection"]
+    if (set(config) != {"size", "epochs", "confidence", "trainSha256", "valSha256", "pretrained"} or
+            config["size"] not in (128, 256, 512, 640, 1024) or type(config["size"]) is not int or
+            type(config["epochs"]) is not int or not 1 <= config["epochs"] <= 500 or
+            type(config["confidence"]) not in (int, float) or not 0.001 <= config["confidence"] <= 1 or
+            config["trainSha256"] == config["valSha256"] or
+            str(uuid.UUID(root.name, version=4)) != root.name):
+        raise Stop("CONFIG")
+    for split in ("train", "val"):
+        snapshot_tiles(root / split, inputs / split, config[split + "Sha256"])
+        mounts.append(f"--volume={inputs}/{split}:/{split}:ro,Z")
+    if config["pretrained"] is not False:
+        if not re.fullmatch("[a-f0-9]{64}", config["pretrained"]):
+            raise Stop("CONFIG")
+        name = "pretrained.safetensors"
+        backbone(root.parent / "pretrained", inputs / name, config["pretrained"])
+        mounts.append(f"--volume={inputs}/{name}:/{name}:ro,Z")
+    return ["--entrypoint=/opt/python/bin/python3.12", *mounts], ["-IB", "/opt/yolo_detect.py"]
+
+
+def verify_output(output, job):
+    detection = job.get("detection")
+    files = {"result.json": MIB, "metrics.jsonl": MIB}
+    if detection:
+        files.update({"best.safetensors": 32 * MIB, "best.onnx": 32 * MIB})
+    else:
+        files["model.safetensors"] = MIB
+    if set(p.name for p in output.iterdir()) != set(files):
+        raise Stop("OUTPUT_QC_FAILED")
+    for name, limit in files.items():
+        checked_file(output / name, limit)
+    if detection:
+        result = json.loads((output / "result.json").read_bytes())
+        hashes = {k: sha256((output / k).read_bytes()).hexdigest() for k in files if k != "result.json"}
+        lines = (output / "metrics.jsonl").read_text().splitlines()
+        if (result["sha256"] != hashes or result["opset"] != 17 or result["testVisible"] is not False or
+                result["size"] != detection["size"] or result["confidence"] != detection["confidence"] or
+                not 1 <= result["bestEpoch"] <= detection["epochs"] or
+                [json.loads(line)["epoch"] for line in lines] != list(range(1, detection["epochs"] + 1))):
+            raise Stop("OUTPUT_QC_FAILED")
+
+
+def evaluate_yolo(model, model_sha256, test, test_sha256, confidence):
+    """Use independently retained publication and test hashes, never a digest supplied by a test scene."""
+    if (model.name != "best.onnx" or type(confidence) not in (int, float) or not 0.001 <= confidence <= 1):
+        raise Stop("CONFIG")
+    with tempfile.TemporaryDirectory(prefix="gis-eval-") as stage, ExitStack() as stack:
+        root = Path(stage)
+        weights = root / "best.onnx"
+        data = copy_file(Directory(stack, model.parent, model.parent), model.name, weights, 32 * MIB)
+        if sha256(data).hexdigest() != model_sha256:
+            raise Stop("INPUT_CHANGED")
+        snapshot_tiles(test, root / "test", test_sha256, test=True)
+        name = "gis-eval-" + uuid.uuid4().hex
+        args = [*limits(2 * 1024 * MIB), f"--volume={root}/test:/test:ro,Z",
+                f"--volume={weights}:/best.onnx:ro,Z", EVAL_IMAGE, EVAL_SHA, model_sha256, str(confidence)]
+        try:
+            data = subprocess.check_output(["docker", "run", "--name", name, *args],
+                                           stderr=subprocess.DEVNULL, timeout=600)
+            if len(data) > 64 * MIB:
+                raise Stop("OUTPUT_QC_FAILED")
+            result = json.loads(data)
+            if result["modelSha256"] != model_sha256 or result["status"] not in ("PASS", "BLOCKED"):
+                raise Stop("OUTPUT_QC_FAILED")
+            return dict(result, testSha256=test_sha256, confidence=confidence)
+        except subprocess.TimeoutExpired as exc:
+            raise Stop("TIMEOUT") from exc
+        except subprocess.CalledProcessError as exc:
+            raise Stop("PROCESS_FAILED") from exc
+        except (ValueError, KeyError, TypeError) as exc:
+            raise Stop("OUTPUT_QC_FAILED") from exc
+        finally:
+            docker("rm", "-fv", name)
+
+
 def supervise(job, notify, control, monitor=Nvidia):
+    yolo = job.get("mode") == "yolo_detect"
     if job.get("status") != POLICY or set(job) != {
         "status", "image", "trainerSha256", "directory", "mode", "allocatorFraction",
         "nvmlLimitBytes", "nvmlPollMs", "cgroupRamBytes", "timeoutMs"
-    } or job["mode"] not in ("train", "oom"):
+    } | ({"detection"} if yolo else set()) or job["mode"] not in ("train", "oom", "yolo_detect"):
         raise Stop("BLOCKED_NO_HW_VRAM_ISOLATION")
-    if (not re.fullmatch(r"sha256:[a-f0-9]{64}", job["image"]) or
-            not re.fullmatch(r"[a-f0-9]{64}", job["trainerSha256"]) or
+    if job["image"] != GPU_IMAGE or job["trainerSha256"] != (YOLO_SHA if yolo else LINEAR_SHA):
+        raise Stop("BLOCKED_NO_HW_VRAM_ISOLATION")
+    if (type(job["allocatorFraction"]) not in (int, float) or
+            any(type(job[key]) is not int for key in ("nvmlPollMs", "cgroupRamBytes", "nvmlLimitBytes", "timeoutMs")) or
             not 0 < job["allocatorFraction"] <= 1 or not 1 <= job["nvmlPollMs"] <= 100 or
             not 0 < job["cgroupRamBytes"] <= 5 * 1024 * MIB or
             not 0 < job["nvmlLimitBytes"] or not 0 < job["timeoutMs"] <= 86400000):
@@ -124,15 +279,27 @@ def supervise(job, notify, control, monitor=Nvidia):
     root = Path(job["directory"])
     if root.resolve() != root or ":" in str(root) or root.stat().st_uid != os.getuid() or root.stat().st_mode & 0o077:
         raise Stop("PATH_DENIED")
-    source = checked_file(root / "train.json", 8 * MIB)
     dest = root / "published"
     if os.path.lexists(dest):
         raise Stop("OUTPUT_EXISTS")
-    fd = reserve()
-    try:
+    with ExitStack() as lease:
+        lease.callback(os.close, reserve())
         marker = STATE / "quarantine"
         if marker.exists():
             raise Stop("QUARANTINED")
+        parent = Directory(lease, root)
+        inputs = lease.enter_context(tempfile.TemporaryDirectory(dir=root, prefix=".gpu-input-"))
+        try:
+            mounts, command = prepare(job, root, Path(inputs))
+        except Refusal as exc:
+            raise Stop(str(exc)) from exc
+        except (OSError, ValueError, TypeError, KeyError) as exc:
+            raise Stop("INVALID_INPUT") from exc
+        if yolo:
+            config = job["detection"]
+            extra = [str(config[k]) for k in ("epochs", "size", "confidence")] + [config["pretrained"] or "none"]
+        else:
+            extra = []
         name = "gis-approved-" + uuid.uuid4().hex
         with marker.open("x") as f:
             json.dump(dict(container=name, baseline=0), f)
@@ -146,16 +313,13 @@ def supervise(job, notify, control, monitor=Nvidia):
             marker.unlink()
             raise Stop("GPU_BUSY")
         fraction = min(job["allocatorFraction"], budget / baseline["total"])
-        with tempfile.TemporaryDirectory(dir=root, prefix=".gpu-") as stage, \
-                tempfile.TemporaryDirectory(dir=root, prefix=".gpu-input-") as inputs:
-            snapshot = Path(inputs) / "rows.json"
-            snapshot.write_bytes(source.read_bytes())
+        with tempfile.TemporaryDirectory(dir=root, prefix=".gpu-") as stage:
             output = Path(stage)
             (output / "metrics.jsonl").touch()
             args = [*limits(job["cgroupRamBytes"]), *devices(), "--label=gis.reviewed.gpu=0",
-                    "--name=" + name, f"--volume={snapshot}:/train:ro,Z",
+                    "--name=" + name, *mounts,
                     f"--volume={output}:/output:rw,Z", job["image"],
-                    job["mode"], job["trainerSha256"], str(fraction)]
+                    *command, job["trainerSha256"], str(fraction), *extra]
             try:
                 notify(dict(event="lease", baseline=baseline, budget=budget, fraction=fraction,
                             directory=stage, container=name))
@@ -232,22 +396,20 @@ def supervise(job, notify, control, monitor=Nvidia):
                 marker.unlink()
             if failure:
                 raise Stop(failure)
-            if set(p.name for p in output.iterdir()) != {"model.safetensors", "metrics.jsonl", "result.json"}:
-                raise Stop("OUTPUT_QC_FAILED")
-            for p in output.iterdir():
-                checked_file(p, MIB)
+            try:
+                verify_output(output, job)
+            except (OSError, ValueError, TypeError, KeyError) as exc:
+                raise Stop("OUTPUT_QC_FAILED") from exc
             if control():
                 raise Stop("CANCELLED")
             if os.path.lexists(dest):
                 raise Stop("OUTPUT_EXISTS")
-            output.rename(dest)
-    finally:
-        os.close(fd)
+            parent.commit(output, dest.name)
 
 
 def evaluate(image, digest, model, test, loader="safetensors"):
     """Feed one bounded tensor blob and held-out numeric rows to the pinned CPU evaluator."""
-    if not re.fullmatch(r"sha256:[a-f0-9]{64}", image) or not re.fullmatch(r"[a-f0-9]{64}", digest):
+    if image != GPU_IMAGE or digest != LINEAR_SHA:
         raise Stop("CONFIG")
     with tempfile.TemporaryDirectory(prefix="gis-eval-") as stage:
         root = Path(stage)
@@ -299,6 +461,6 @@ def main():
 if __name__ == "__main__":
     try:
         main()
-    except Stop as exc:
+    except (Stop, Refusal) as exc:
         print(json.dumps({"error": str(exc)}), flush=True)
         sys.exit(1)

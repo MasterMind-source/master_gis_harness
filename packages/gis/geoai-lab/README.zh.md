@@ -42,7 +42,15 @@ kind: package-bundle
 
 使用固定的本地 Fedora CPU 镜像、uv CPython 3.12.13 和 `docker/gis-oci-gpu/wheels.txt` 中的缓存包。`GIS_GPU_SPATIAL` 指向 CPython 3.12 空间依赖目录。将 PyPI 上的 Ultralytics 和 Ultralytics THOP 两个轮包缓存到 `~/.cache/gis-oci-gpu/v7`，或用 `GIS_GPU_WHEELHOUSE` 指定其目录。`wheels.txt` 中的 SHA-256 对应完整的 `.whl` 文件或 uv 已解包的 `RECORD` 文件。离线探针核对 CUDA 和依赖版本，用包内 YAML 初始化 YOLO11n，不下载权重。运维人员从仓库根目录运行 `docker/gis-oci-gpu/build.sh OUTPUT_DIRECTORY`，审查并固定镜像 ID 和训练器摘要。
 
-使用 `./trainer` 的 `approvedTrainer`，传入调度服务的 `batches`、监控参数和私有目录。每个 UUID v4 任务在独占的 0700 子目录提供 `train.json`，每行样本为四个数值特征与一个二元标签组成的数组，文件为 JSON 数组。固定 FP32 线性分类器训练 20 轮，仅在显存回落、上下文消失后发布 `published/`。显存软上限取配置值、7680 MiB 和空闲量减 512 MiB 的最小值。独立评测调用[监护器](../sandbox-runner/host/gpu.py)的 `evaluate`，只给 CPU 容器传入测试样本和单个 safetensors 张量。
+使用 `./trainer` 的 `approvedTrainer`，传入调度服务的 `batches`、监控参数和私有目录。默认线性任务按 UUID v4在独占的 0700 子目录提供 `train.json`，每行样本为四个数值特征与一个二元标签组成的数组，文件为 JSON 数组。固定 FP32 线性分类器训练 20 轮，仅在显存回落、上下文消失后发布 `published/`。显存软上限取配置值、7680 MiB 和空闲量减 512 MiB 的最小值。独立评测调用[监护器](../sandbox-runner/host/gpu.py)的 `evaluate`，只给 CPU 容器传入测试样本和单个 safetensors 张量。
+
+检测任务在宿主和请求中固定 `reviewedGpu.image` 与 `reviewedGpu.yolo_detect` 对应的镜像和训练器摘要。在 0700 的 UUID v4 目录准备独立的 `train/`、`val/` 平铺目录。每个目录最多 256 张方形 RGB PNG，合计上限 512 MiB。文件主名限 1–96 位 ASCII 字母、数字、下划线或短横线。每图配同名 `.txt`，每行写 `0 cx cy w h`，坐标按填充后尺寸归一化，空窗保留空文件。按文件名字典序拼接文件名、NUL、文件 SHA-256 小写十六进制值和 LF，再计算整体 SHA-256。冻结各分区摘要并在宿主独立保存。
+
+设置 `detection` 的 `size`（128、256、512、640 或 1024）、`epochs`（1–500）、`confidence`（0.001–1）、`trainSha256`、`valSha256` 和 `pretrained`。默认实验显式传 `false`，从内置 YAML 初始化。复用骨干时传受审 YOLO11n 状态字典的 SHA-256。宿主根目录下的 `pretrained/yolo11n.safetensors` 必须匹配同目录唯一 `.json` 文件中的 `sha256`、HTTPS 来源 `url` 和 `license` 记录。运维独立核准的记录数组位于 `/var/tmp/gis-oci-gpu-0/backbones.json`。禁用下载及 pickle。
+
+固定训练器逐图训练，按验证窗 mAP@0.50:0.95 最高值选轮次，同分取最后一轮。`published/result.json` 记录 `best.safetensors`、固定 opset 17 的 `best.onnx` 和 `metrics.jsonl` 的摘要。保留发布摘要，仅在验证集确定置信度阈值。按[冒烟样例](tests/yolo_smoke.py)调用 `gpu.evaluate_yolo(model, model_sha256, test, test_sha256, confidence)`。独立 CPU 镜像仅只读挂载已核验 ONNX 和冻结测试目录。每窗最多取分数最高的 300 个候选进入拼合。
+
+测试目录包含单景 PNG 窗、源像素网格原始多边形 `truth.json`（标签字符串 `0`、得分 1）和 `scene.json`。后者包含 GDAL 顺序的 `affine`、米制投影的整数 `epsg` 及 `tiles` 数组。逐窗记录 `file,col,row,width,height,padding_trbl`，宽高为有效尺寸，填充顺序为上右下左。评测独立报告控制点最大误差、同类 IoU ≥ 0.50 的中心误差和两项 mAP。没有匹配时中心误差为空，精度验收返回 `BLOCKED`。
 
 运行本包的 `bundle` 后执行 `node --test tests/native.test.mjs`。需要时用 `GEOAI_TEST_DEPS` 指定隔离 CPU 依赖目录。在具备 Python 依赖及 GDAL 绑定的环境中执行 `PYTHONPATH=python python3 -B -m unittest discover -s tests -v` 复核独立控制点。
 
@@ -72,4 +80,4 @@ kind: package-bundle
 
 - 发布或清理结果不确定时，先检查工作区和运行环境再重载。已有目的地不会被替换。Linux 进程地址空间上限无法限制整个进程树的总内存或磁盘用量。
 - 独立的 `./trainer` 接口描述 `APPROVED_TRAINER_SOFT_BUDGET`。自由 GPU 代码返回 `BLOCKED_NO_HW_VRAM_ISOLATION`。CPU 工具不进行 GPU 训练或加载模型权重。
-- 每次拼合同一源网格的预测，复核接壤地物的共边合并结果。评测器只接受 JSON 检测记录，对每个真值类别使用 101 个召回水平。逐图计分并注明汇总方法。
+- 每次拼合同一源网格的预测，复核接壤地物的共边合并结果。空间库计分器只接受 JSON 检测记录，对每个真值类别使用 101 个召回水平。逐图计分并注明汇总方法。

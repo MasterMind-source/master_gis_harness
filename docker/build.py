@@ -13,7 +13,7 @@ here = Path(__file__).resolve().parent
 if len(sys.argv) != 3:
     sys.exit("Usage: docker/gis-oci-{cpu,saga,gpu}/build.sh OUTPUT_DIRECTORY")
 image, output = sys.argv[1:]
-if image not in ("gis-oci-cpu", "gis-oci-saga", "gis-oci-gpu"):
+if image not in ("gis-oci-cpu", "gis-oci-saga", "gis-oci-gpu", "gis-oci-eval"):
     sys.exit("Unsupported image")
 out = Path(output).resolve()
 out.mkdir(exist_ok=True, parents=True)
@@ -49,7 +49,8 @@ def sample():
 lock = os.open(here, os.O_RDONLY)
 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
 gpu = image == "gis-oci-gpu"
-if gpu:
+evaluation = image == "gis-oci-eval"
+if gpu or evaluation:
     base = subprocess.check_output(["docker", "image", "inspect", "gis-oci-cpu:v7", "--format", "{{.Id}}"], text=True).strip()
     if base != "sha256:30aa7e485be76a0e6236fd09b258ed5e835276dd44ec8c885aeb98f41ebca717":
         sys.exit("Revalidate the Fedora CPU image before changing the GPU base")
@@ -76,9 +77,9 @@ with tempfile.TemporaryDirectory(dir="/var/tmp", prefix=image + "-") as temp:
         "--force-rm",
         "-t",
         image + ":v7",
-        *([] if gpu else ["-t", image + ":latest"]),
+        *([] if gpu or evaluation else ["-t", image + ":latest"]),
         "-f",
-        str(here / image / "Dockerfile"),
+        str(here / "gis-oci-gpu/Dockerfile.evaluate" if evaluation else here / image / "Dockerfile"),
         str(context),
     ]
     for cmd in [
@@ -94,8 +95,9 @@ with tempfile.TemporaryDirectory(dir="/var/tmp", prefix=image + "-") as temp:
             "MemorySwapMax=0",
             "python3",
             "-IB",
-            *([str(here / image / "stage.py")] if gpu else [str(here / "stage.py"), image]),
+            *([str(here / "gis-oci-gpu/stage.py")] if gpu or evaluation else [str(here / "stage.py"), image]),
             temp,
+            *(["evaluate"] if evaluation else []),
         ],
         build,
     ]:
@@ -125,7 +127,7 @@ with tempfile.TemporaryDirectory(dir="/var/tmp", prefix=image + "-") as temp:
         intervalSeconds=0.2,
         staging=json.loads((Path(temp) / "staging.json").read_text()),
     )
-    if gpu:
+    if gpu or evaluation:
         result.update(base=base, repoDigests=info["RepoDigests"], digest=info["Id"], concurrency=1,
                       cpuQuota=1, memoryGiB=5, swapGiB=0)
     (out / ("gpu_image_build.json" if gpu else image + ".json")).write_text(json.dumps(result, indent=2) + "\n")

@@ -15,6 +15,11 @@ from wheel_lock import read_lock
 
 records, extras = read_lock()
 directory = Path(os.environ.get("GIS_GPU_WHEELHOUSE", Path.home() / ".cache/gis-oci-gpu/v7"))
+evaluation = sys.argv[2:] == ["evaluate"]
+if evaluation:
+    extras = {}
+    packages = {"onnxruntime", "numpy", "pillow", "packaging", "certifi"}
+    records = {pin: digest for pin, digest in records.items() if pin.split("-")[0] in packages}
 archives = {}
 for file, sha in extras.items():
     archives[file] = (directory / file).read_bytes()
@@ -57,6 +62,16 @@ for file, data in archives.items():
                 raise SystemExit("Unsafe or duplicate wheel path in " + file)
         wheel.extractall(site)
 shutil.copytree(repo / "packages/gis/geoai-lab/python/gis_geoai_kit", site / "gis_geoai_kit", ignore=ignore)
+if evaluation:
+    shutil.copyfile(here / "evaluate_yolo.py", opt / "evaluate_yolo.py")
+    (temp / "staging.json").write_text(json.dumps(dict(
+        evaluatorSha256=hashlib.sha256((opt / "evaluate_yolo.py").read_bytes()).hexdigest(),
+        wheelRecordSha256=pins)))
+    sys.exit(0)
+worker = temp / "context/yolo_detect.py"
+shutil.copyfile(here / worker.name, worker)
 shutil.copyfile(here / "approved.py", opt / "approved.py")
 trainer = hashlib.sha256((opt / "approved.py").read_bytes()).hexdigest()
-(temp / "staging.json").write_text(json.dumps(dict(trainerSha256=trainer, wheelRecordSha256=pins, extraWheels=extras)))
+(temp / "staging.json").write_text(json.dumps(dict(
+    trainerSha256=trainer, yoloSha256=hashlib.sha256(worker.read_bytes()).hexdigest(),
+    wheelRecordSha256=pins, extraWheels=extras)))

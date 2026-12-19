@@ -17,7 +17,12 @@ const optionsSchema = z.strictObject({
 const metric = z.strictObject({
   epoch: z.int().nonnegative(), loss: z.number().nonnegative(), mAP: z.number().min(0).max(1),
 })
-const validator = z.fromJSONSchema(z.toJSONSchema(metric))
+const nonnegative = z.number().nonnegative()
+const fileMetric = z.union([metric, metric.extend({
+  mAP50: metric.shape.mAP, mAP50_95: metric.shape.mAP,
+  box_loss: nonnegative, cls_loss: nonnegative, dfl_loss: nonnegative, vram_mib: nonnegative, timestamp: positive,
+})])
+const validator = z.fromJSONSchema(z.toJSONSchema(fileMetric))
 type Point = z.infer<typeof metric>
 const triggerSchema = z.enum(['plateau', 'overfit', 'interval'])
 type Alarm = z.infer<typeof triggerSchema>
@@ -69,13 +74,15 @@ function readPoints(directory: string, count: number, previous?: History): Histo
     const points: Point[] = []
     for (const line of new TextDecoder('utf8', { fatal: true }).decode(bytes).split('\n')) {
       if (line === '') continue
-      // Flat numeric records have exactly three literal keys. Reject duplicate keys before JSON.parse loses them.
-      if (line.length > 512 || line.includes('\\') || line.split('"').length !== 7) throw new Error('Invalid record')
-      const point = metric.parse(validator.parse(JSON.parse(line)))
-      if (!Object.values(point).every(Number.isFinite) || point.epoch <= (points.at(-1)?.epoch ?? -1)) {
+      // Only literal keys can carry quotes in these flat numeric records. Count them to catch duplicates.
+      if (line.length > 512 || line.includes('\\')) throw new Error('Invalid record')
+      const point = fileMetric.parse(validator.parse(JSON.parse(line)))
+      if (line.split('"').length !== 2 * Object.keys(point).length + 1 ||
+        ('mAP50_95' in point && point.mAP !== point.mAP50_95) ||
+        !Object.values(point).every(Number.isFinite) || point.epoch <= (points.at(-1)?.epoch ?? -1)) {
         throw new Error('Invalid metric sequence')
       }
-      points.push(point)
+      points.push({ epoch: point.epoch, loss: point.loss, mAP: point.mAP })
       if (points.length > count) points.shift()
     }
     return { hash, points }

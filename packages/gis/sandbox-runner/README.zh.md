@@ -22,7 +22,7 @@ GIS 适配器通过 `withSandbox` 在私有快照上执行计算。宿主在提�
 <a id="usage"></a>
 ## 用法
 
-Linux 单卡宿主通过 `superviseGpu` 调用[固定训练监护器](host/gpu.py)。部署者固定本地镜像 ID 和训练器 SHA-256。仅开放 GPU 0，使用无网只读容器、相等的内存与内存加交换上限和 64 个进程上限。监护器占用 `/var/tmp/gis-oci-gpu-0`，监控失效时保留隔离标记。人工检查并清理关联容器、确认 NVML 上下文释放后，运维人员才能运行 `python3 -IB host/gpu.py --operator-unlock`。该命令复查设备与容器。
+Linux 单卡宿主通过 `superviseGpu` 调用[固定训练监护器](host/gpu.py)。监护器和 [GeoAI 训练器](../geoai-lab/README.zh.md#dev-note)同时固定本地镜像 ID 和训练器 SHA-256。检测评测器使用独立固定的 CPU 镜像，经标准输出返回 JSON。仅开放 GPU 0，使用无网只读容器、相等的内存与内存加交换上限和 64 个进程上限。监护器占用 `/var/tmp/gis-oci-gpu-0`，监控失效时保留隔离标记。人工检查并清理关联容器、确认 NVML 上下文释放后，运维人员才能运行 `python3 -IB host/gpu.py --operator-unlock`。该命令复查设备与容器。
 
 `withSandbox(spec, signal, inspect)` 为可信 GIS 适配器管理一次事务。适配器授权规范化工作区，指定包内 Python 程序、相对输入路径、字节配额、合并取消与超时的信号及完整产物集。省略目标时只支持探测或内存结果。宿主须提供带 SQLite 的 Python 3.13 以上版本，可通过 `GIS_HOST_PYTHON` 覆盖系统解释器。
 
