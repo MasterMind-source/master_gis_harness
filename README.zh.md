@@ -2,13 +2,13 @@
 
 **智能体编排 GIS 分析，用户离线复核，交付成果可追溯。**
 
-[![MIT License](https://img.shields.io/badge/license-MIT-17695c)](LICENSE) [![Node.js ≥ 24.9](https://img.shields.io/badge/Node.js-%E2%89%A524.9-17695c)](package.json) [![109 GIS plugins](https://img.shields.io/badge/GIS_plugins-109-21618c)](#why-this-architecture) [![5 task profiles](https://img.shields.io/badge/task_profiles-5-21618c)](#choose-a-profile) [![Offline packs](https://img.shields.io/badge/.dspack-v3_offline-21618c)](#packs) [![Real API verified](https://img.shields.io/badge/real_API-verified_runs-17695c)](#validation)
+[![MIT License](https://img.shields.io/badge/license-MIT-17695c)](LICENSE) [![Node.js ≥ 24.9](https://img.shields.io/badge/Node.js-%E2%89%A524.9-17695c)](package.json) [![109 GIS plugins](https://img.shields.io/badge/GIS_plugins-109-21618c)](#why-this-architecture) [![5 task profiles](https://img.shields.io/badge/task_profiles-5-21618c)](#choose-a-profile) [![18 offline packs](https://img.shields.io/badge/offline_packs-18-21618c)](#packs)
 
 [English](README.md) | 中文
 
 [概述](#why) · [架构](#why-this-architecture) · [分业务打包](#packs) · [任务配置](#choose-a-profile) · [快速开始](#run) · [实战展示](#live-showcase) · [实测验证](#validation) · [仓库目录](#repository-layout) · [参与贡献](#contribute) · [许可证](#license)
 
-> **[安全说明](docs/project/SAFETY.zh.md)** · 本项目处于实验阶段，可以执行命令。请使用可丢弃的环境和数据副本。常规启动不会启用基准测试专用的沙箱与请求账本。使用托管模型可能会发送任务数据并产生费用。
+> **[安全说明](docs/project/SAFETY.zh.md)** · 本项目处于实验阶段，可以执行命令。请使用可丢弃的环境和数据副本，启动前检查沙箱配置与费用上限。使用托管模型可能会发送任务数据并产生费用。
 
 <a id="why"></a>
 
@@ -43,11 +43,11 @@ flowchart TD
 | 4 · 隔离、护栏与来源追踪 | 策略限定访问范围与计算规模，收据把工具调用和产物文件关联起来。 |
 | 5 · 离线工作台与分发 | 在本地复核并导出成果，可复用的任务配置单独打包分发。 |
 
-GIS 配置从四层精简 DSH。共享依赖仍可包含开发工具。运行时禁用 PTC 和通用 shell 派发。模型只看到选定的工具。Web 文件树可将 Shapefile 伴生文件分组、按需展开 GeoPackage 图层，也可切回原始文件列表。
+GIS 优先的精简架构保留 DSH 会话运行时，按任务收窄模型可见的工具范围。共享依赖仍可包含开发工具。运行时禁用 PTC 和通用 shell 派发。模型只看到选定的工具。Web 文件树可将 Shapefile 伴生文件分组、按需展开 GeoPackage 图层，也可切回原始文件列表。
 
 ### 2.2 · 分层插件体系
 
-按职责可以把 **109 项规范 GIS 插件**归为以下四层。分层说明 [GIS 模块](packages/gis/)之间如何协作，一套任务配置可以跨层选用插件。
+[GIS 目录](packages/gis/plugin-catalog/)收录 **109 项规范插件和 124 个工具定义**。一套配置可以跨层选用插件，宿主另行检查可用性和权限。
 
 | 层级 | 能力与分工 |
 |---|---|
@@ -69,13 +69,12 @@ GIS 配置从四层精简 DSH。共享依赖仍可包含开发工具。运行时
 
 ### 2.3 · 技能驱动的智能体编排
 
-一次挂载全部 109 项插件，会让大量相似的工具说明挤占模型上下文。模型可能在任务中途选错工具，或混用不同接口的参数，生成不存在的字段。项目内置 22 份 `SKILL.md` 作业指南，每套配置向模型开放 **至多 10 份**。
+每套源码配置从 22 份内置 `SKILL.md` 作业指南中向模型开放至多 10 份。技能说明任务所需的输入、操作和复核方法。
 
-1. **发现能力。** 只读工具 [`gis_discover_capabilities`](packages/gis/agent-tool-discovery/) 区分当前可调用的工具与候选能力，报告后端就绪状态。查询不会增加权限。
-2. **规划步骤。** 技能给出操作与复核顺序。[上下文桥接插件](packages/preset/gis-context-bridge/)在 `agent/pre-step` 阶段按容量限制注入已授权数据的摘要，包括 CRS 和空间范围。
-3. **执行与恢复。** 工具按类型定义校验参数，智能体依据确定的错误码判断能否修正请求。例如，分页超限可以缩小每页条数，CRS 未知时则暂停依赖该信息的计算。
-
-`agent-loop` 对 `MALFORMED_TOOL_ARGS_JSON` 和 `UNKNOWN_OR_INACTIVE_TOOL` 两类错误合计最多重试两次。遇到 `max-tokens` 时本轮结束，用户须显式开启新一轮才能重新生成调用。原截断记录保留，智能体不会续写残缺的 JSON。流式和消息用量按 `requestId` 合并，每个请求只计费一次。
+1. **预先注入工作区信息。** 首次请求前，[上下文桥接插件](packages/preset/gis-context-bridge/)按容量限制注入已授权文件、可用的 CRS 与空间范围、已选业务包、工具和技能清单。
+2. **两级按需激活。** 业务包选择限定可用能力范围。包内通过 `gis_set_active_tools` 指定下一步要开放的全部延迟加载工具，传入空列表即可撤销。[能力发现](packages/gis/agent-tool-discovery/)不会授予权限。
+3. **选择算子。** 复合算子可在一次调用中完成归一化与加权评分。需要中间成果或空间假设不同时，分步执行。
+4. **读取实测值。** 对于输出 `gis.receipt.v2` 的工具，工作台按固定规则将 `verifiedFacts` 中的实测值和单位渲染成交付卡。其他结论需对照成果文件复核。
 
 <a id="packs"></a>
 
@@ -83,13 +82,17 @@ GIS 配置从四层精简 DSH。共享依赖仍可包含开发工具。运行时
 
 [`profiles.json`](packages/gis/bundle-manifest/profiles.json) 统一声明五套配置的工具、可选插件与技能清单。[`compile.mjs`](packages/gis/bundle-manifest/compile.mjs) 在 `packages/bundle/gis-*/` 下生成 `bundle.json` 与 `cordis.patch.yml`，打包程序也从同一份定义读取配置。
 
-| 启用方式 | 操作者需要提供什么 |
+| 配置启用方式（与运行验证分级相互独立） | 操作者需要提供什么 |
 |---|---|
 | `A` · 原厂默认 | 选择内置配置和工作区，备齐本地依赖即可使用默认工具。 |
 | `A*` · 条件授权 | 指定获准的光谱数据，或按 SHA-256 授权查看单个 GLB。文件内容改变后摘要随之改变，需要重新授权。 |
-| `B` · 按需扩展 | 显式增配专业能力及其运行环境，例如第 10 场启用的 `surfaces` 扩展。 |
+| `B` · 按需扩展 | 为具体操作配置专业插件、引擎和数据访问权限。 |
 
-[`business.py`](scripts/gis-pack/business.py) 生成四个独立的 **`.dspack` v3** 业务包和一个 `gis-pack-workbench-all` 合集。五个包均在 `bwrap --unshare-net` 断网、缓存与 `DSH_HOME` 为空的条件下通过复装验证。合集安装四套配置，运行时仍按任务选择其中一套。
+[按业务均衡拆分的发行包](packages/gis/bundle-manifest/packs/)共 **18 个 `.dspack`**（格式 v3、清单 v5、`gis-composition`）。1 个基础包、7 个核心包和 3 个扩展包分管 **107 项本地插件**，各插件只归属一个包。1 个旗舰包和 6 个场景微预设引用这些包。Earth Engine 和 OGC Processes 两项云端能力暂缓接入。
+
+启动器自动加入基础包，使用独立信任的公钥核验 SHA-256 索引的 Ed25519 签名，逐包验证后再组合。旗舰包不含 `gis-pack-geoai-dev`。该扩展须直接选择，每次验证或启动时均需授权，脚本另行审批。
+
+按运行验证范围分级，**A 级**覆盖 80 项插件的主要算法或服务流程，**B 级**覆盖 26 项插件的限定适配、准备或检查步骤。GeoAI Lab [单独评估](#verification-status-and-boundaries)。分级仅说明已运行的操作范围，科学精度取决于数据和任务。
 
 **任务清单，非独立 `.dspack` 安装包。** [洪泛初筛](scripts/gis-pack/tasks/flood-screening.json)复用 `gis-terrain-hydro`，[双期水体监测](scripts/gis-pack/tasks/bi-temporal-water.json)复用 `gis-remote-sensing`。运行 `node scripts/gis-pack/tasks.mjs` 校验并列出步骤、技能和预期成果。
 
@@ -116,17 +119,35 @@ GIS 配置从四层精简 DSH。共享依赖仍可包含开发工具。运行时
 
 代理执行预算硬上限，计入尚未结算的预留额。异常值守只向模型发送错误码、数值和不透明 ID。每件最多调用一次，整批最多五次，重试也计入限额。缺少 CRS 的输入直接隔离。
 
+### 2.8 · 自由 GeoAI 实验室与受限训练监控
+
+[`gis-geoai-lab`](packages/gis/geoai-lab/README.zh.md) 在离线 CPU 环境中运行逐次批准的 Python 脚本。使用 `gis_geoai_kit` 在切片前按空间划分场景，记录填充量，再通过含旋转项的仿射变换将预测结果回投到源影像。
+
+在 RTX 4060 上，只有获准的训练器可使用隔离的 GPU 工作进程。`APPROVED_TRAINER_SOFT_BUDGET` 监测显存，超限时请求取消任务，不提供硬件级显存分区。独立 CPU 工作进程使用留出数据评估模型，目标检测使用固定的 ONNX 计算图，线性模型使用 safetensors 纯张量权重。
+
+[训练监控](packages/schedule/schedule/README.zh.md)优先执行确定性检查。显存超限或心跳丢失会触发取消。得分停滞、过拟合或定时器到期可触发只读 AI 建议。冷却时间、费用预算和每项任务最多 5 次调用的限制在重启后仍生效。模型无权修改训练参数。
+
 <a id="choose-a-profile"></a>
 
 ## 3 · 任务配置与快速开始
 
-| 任务配置 | 典型任务 | 模型可见技能数 | 独立 `.dspack` v3 业务包 |
-|---|---|---:|---|
-| `gis-core` | GeoPackage 清洗、缓冲与空间连接 | 8 | `gis-pack-core` |
-| `gis-terrain-hydro` | 地形剖面、汇流与淹没筛查 | 8 | `gis-pack-terrain-hydro` |
-| `gis-remote-sensing` | 光谱指数与双期对比 | 10 | `gis-pack-remote-sensing` |
-| `gis-3d-survey` | GLB 转换、检查与点位拾取 | 7 | `gis-pack-3d-survey` |
-| `gis-dev-authoring` | 插件、技能与业务包开发 | 6 | 仅源码启动，合集不含此配置 |
+### Route C 桌面与命令行启动器
+
+[Tauri 桌面启动器](apps/gis-launcher-desktop/README.zh.md)与[命令行启动器](packages/gis/launcher-core/README.zh.md)共用同一内核。Linux 可选原生或 OCI 运行模式。Windows 10 使用 WebView2 和启用 Linux 后端的 Docker Desktop。Windows 桌面和凭据存储可用。完整工作流使用了适配后的部署，原版发行包仍需端到端确认。
+
+1. 配置启动器私有目录、宿主策略、可信构建、已签名业务包目录、公钥与系统凭据存储。
+2. 创建实例，选择运行模式和业务包，检查宿主环境并验证组合。补齐依赖后再启动。
+3. 打开工作台，使用数据副本。各实例的工作区和主目录相互独立，用量和宿主预算统一核算。完成后停止实例。
+
+### 源码启动配置
+
+| 任务配置 | 典型任务 | 模型可见技能数 |
+|---|---|---:|
+| `gis-core` | GeoPackage 清洗、缓冲与空间连接 | 8 |
+| `gis-terrain-hydro` | 地形剖面、汇流与淹没筛查 | 8 |
+| `gis-remote-sensing` | 光谱指数与双期对比 | 10 |
+| `gis-3d-survey` | GLB 转换、检查与点位拾取 | 7 |
+| `gis-dev-authoring` | 插件、技能与业务包开发 | 6 |
 
 <a id="run"></a>
 
@@ -189,129 +210,95 @@ GIS 配置从四层精简 DSH。共享依赖仍可包含开发工具。运行时
 
 ## 4 · 离线工作台实战展示
 
-V5.1 入选的 **5/5** 场会话均完整结束，无错误或截断。Playwright 在 `gc25f8c02c4` 上收起侧栏，按对话区 35%、工作台 65% 的比例拍摄了五张 **2240×1260**（16:9） 实景图。预览未绑定科学收据时，科学状态保留为 `UNKNOWN`。
+点击图片可查看原始分辨率。预览标记为 `UNKNOWN` 表示缺少与之绑定的科学核验收据。
 
-### Run 1 · 纽约出入口缓冲区与洪泛区叠加
+### 下曼哈顿矢量关联
 
-智能体确认 EPSG:26918 后，逐个入口生成 50 米缓冲区并统计相交次数。在表格中选中 Canal St，地图同步定位要素 28，可追溯到 `source_fid` 381。
+230 个 MTA 地铁入口中，19 个原始点位落入初步划定的洪泛区。可与下方 Windows 示例的 50 米缓冲区对照。两例均使用纽约市交通局、NYC Open Data 和 FEMA 初步洪泛图数据，仅供初筛。
 
-![洪泛区叠加图与属性表同时高亮 Canal St 要素 28](docs/assets/showcase/01-nyc-flood-core.png)
+![洪泛面上的入口点位与联动属性表](docs/assets/showcase/01-vector-join.png)
 
-*出入口来自 MTA（2024）。洪泛区来自 NYC DOT / NYC Open Data，采用 FEMA 2015 Preliminary FIRM（pFIRM）。仅供初筛，不作担保。归档图层未单列展示许可，不可据此判定房产风险。*
+### 点选高程带改图
 
-### Run 7 · 罗利坡度与坡向
+在罗利样区点选 90–100 米高程带，回传给智能体。新图用玫红色突出 12,195 个像元，原图保留。
 
-GDAL 根据罗利高程网格计算坡度和坡向，校验程序用 3×3 Horn 算子独立复算两幅栅格。按第 2 至第 98 百分位拉伸后，局部坡度变化更清晰，32 箱直方图展示整体分布。
+![改色后的罗利分层设色图](docs/assets/showcase/02-map-selection.png)
 
-![罗利坡度栅格、百分位拉伸控件和 32 箱直方图](docs/assets/showcase/02-raleigh-slope.png)
+### 卷帘对比两档水位
 
-*第 7、11、9 场共用 USGS 3DEP 公有领域高程网格（224×224）。美国本土（CONUS）服务规范注明高程基准为 NAVD88，单位为米。GeoTIFF 缺少垂直 CRS 和波段单位。*
+在这幅 USGS 3DEP 高程栅格上，水位从 90 米升至 95 米，连通淹没面积增加 62.18 公顷。两个情景的湿区均触及栅格边界，垂直基准尚未核实，静水对比仅供初筛。
 
-### Run 5 · Falls Lake 双期 NDWI 卷帘对比
+![两幅水深栅格之间的卷帘分隔线与直方图](docs/assets/showcase/03-flood-swipe.png)
 
-卷帘对比了 2024 年 2 月 19 日和 8 月 27 日的 McFeeters 归一化差异水体指数（NDWI）。直方图将像元值分为 32 箱。
+<details>
+<summary>展开遥感、三维、GeoAI 与跨平台示例</summary>
 
-![Falls Lake 2 月和 8 月的 NDWI 栅格、卷帘分隔线与 32 箱直方图](docs/assets/showcase/03-sentinel2-ndwi-swipe.png)
+### 按需激活植被掩膜工具
 
-两期 NDWI 栅格、加权分区统计、SHA-256 收据和卷帘画面均通过独立复核。模型在计算首期分区统计前就检查了两期输入，因此 Run 5 计入五张完整实拍，未通过严格顺序 Oracle。
+激活植被专题工具后，Landsat 8 影像的 65,534 个有效像元中有 41,956 个满足 NDVI ≥ 0.5。它们属于植被候选区，认定森林还需其他依据。
 
-*使用经处理的 Copernicus Sentinel-2 数据（2024）。单凭 NDWI 无法判定水质或水域面积发生变化。*
+![植被掩膜与原始指数对照](docs/assets/showcase/04-vegetation-mask.png)
 
-### Run 11 · 离线三维网格拾取
+### 在三维地表上拾取点位
 
-第 10 场将高程网格转换为 GLB，另一会话按该文件的哈希单独获得授权。离线 WebGL2 查看器验证收据后返回拾取点的 XYZ 坐标。独立复核显示，该点与 Z 轴朝上的网格表面相距不足 1 毫米。
+旋转离线 WebGL2 视图，在罗利地形网格上拾取点位。由 USGS 3DEP 生成的 GLB 含 50,176 个顶点和 99,458 个三角面。
 
-![沙箱内的罗利三维地形、已验证收据与拾取点](docs/assets/showcase/04-3dep-3d-sandbox.png)
+![地形网格与 WebGL2 拾取信息](docs/assets/showcase/05-terrain-webgl2.png)
 
-### Run 9 · 专题制图与 ZIP 交付核验
+### 在 RTX 4060 上监控训练
 
-PyQGIS 渲染 A4 高程专题图。智能体单独保存规则报告，凭制图调用 ID 导出 PNG。校验程序重新打开 PNG 和 ZIP。技术检查为 **PASS**，法律状态和科学有效性仍为 **UNKNOWN**。
+监控面板记录了 40 轮训练中的 4 次只读巡检。第 21 轮的切片验证得分最高。使用检测结果前还需单独评估整景表现。
 
-![罗利高程图预览，包含图例、指北针、比例尺和导出摘要](docs/assets/showcase/05-raleigh-map-delivery.png)
+![训练损失、验证得分与受限的 AI 建议](docs/assets/showcase/06-training-monitor.png)
+
+### 回到源影像核对检测框
+
+在留出的里戈场景上，对照黄色虚线预测框与青色参考轮廓，在同一比例尺下检查命中与误检。影像和标注来自 [Geoalert Satellite Buildings Benchmark](https://huggingface.co/datasets/Geoalert/Geoalert_satellite_buildings)（2026，Apache-2.0）。
+
+![建筑检测结果回投到卫星影像的四处局部视图](docs/assets/showcase/07-building-footprints.png)
+
+### 在 Linux 启动器中选择业务包
+
+启动实例前，检查原生运行环境，为地形工作区选择业务包，并查看各实例的共享用量。
+
+![Linux 实例配置与业务包选择](docs/assets/showcase/08-launcher.png)
+
+### 在 Windows 10 上复核缓冲区叠加
+
+此例使用适配后的 OCI 部署。230 个入口中有 43 个入口的 50 米缓冲区与洪泛面相交。一个缓冲区可能与多个面相交，因此共有 56 对匹配。
+
+![Windows 工作台中的地铁入口缓冲区与洪泛面](docs/assets/showcase/09-windows-workbench.png)
+
+</details>
 
 <a id="validation"></a>
 
-## 5 · 工程验证与真实 API 实测
+## 5 · 性能与精度
 
 <a id="scorecard"></a>
 
-### V6 验证范围
+### 五项同输入任务对比
 
-| 版本 | 实机任务 | 核验结果 |
-|---|---|---|
-| V6.1 | 矢量、地形水文、遥感和三维 | 第 1、5、7、9、11 场首跑通过 **4/5**，重跑第 1 场后通过 **5/5**。完整 18 场认证单列。本机隔离检查通过 **28/28**。 |
-| V6.2 | 点选、内联地图复核、混合 ZIP 和批跑值守 | 最终修订复验通过 **4/4**。 |
-| V6.3 | 对话式开发、PDAL 2.9.3 点云过滤与米制 DSM、M3 PySheds 0.5 D8 流向与流域、QGIS 3.44.12 `native:centroids` | 使用 `deepseek-flash`，独立读回通过 **4/4**，指定指标通过 **4/4**。M3 挂载重试一次。 |
+使用同一 `deepseek-flash` 模型和相同输入，分别完成入口缓冲、双期水体指数、地形因子计算、专题图交付和三维拾取。每种配置下，每项任务各用新进程运行一个会话。两组都预先注入工作区上下文。逐步指令组指定操作顺序，目标驱动组要求简答，允许调整相互独立的步骤顺序。
 
-模型另有两处说明错误。数字表面模型的范围为 **370 × 530 米**。3,319 个可能受截断影响的像元中，892 个在网格边缘，2,427 个在内部。上游像元接触网格边缘或 NoData 边界也会触发标记。
-
-**GeoAI 训练仍为 BLOCKED。** 已冻结的 `Image → YOLO` 接口涵盖影像输入、先空间分区再切片、数据集组装、训练与优化、地理空间去重与重投影五个阶段，含五份 Schema 和 33 项负测。宿主已识别 RTX 4060，且 `cuInit(0)` 成功。训练仍需取得公开目标检测数据集授权、批准 GPU 工作进程并完成 D14 名录全链同步。CPU 运行结果不能作为 GPU 验证证据。
-
-**V6 延期项** · 自研插件 RPC、安装市场、六套新虚拟环境、`gama-local`、PostGIS Server、STAC 与 OSM 检索、MCP 写操作、未获准的云连接器和 GeoAI 训练。
-
-### 历史基准
-
-V5 于 2026 年 12 月 17 日使用公开数据和 `deepseek-flash` 实测。Wave 2 对同一组九项任务做修复前后对照。V5.1 分开报告画面质量与 Oracle 成绩，后者同时检查结果和规定步骤。
-
-| 验证项 | 范围 | 结果 |
-|---|---|---|
-| Wave 1 · `ga9b2bff635` | 18 项基线任务 | Oracle **12/18** · 端到端 **6/18** |
-| Wave 2 · `ge613e09ae0` | 9 项配对任务 | Oracle **6/9 → 8/9** · 端到端 **2/9 → 6/9** |
-| V5.1 · `gc25f8c02c4` | 5 场工作台会话 | 画面无错误或截断 **5/5** · 严格顺序 Oracle **4/5** · 端到端 **4/5** |
-| Run 3 · `verify_run_v2.py` | 修正输入目录绑定后独立复核 230 个重投影要素 | 相对 PROJ 最大误差 **0 m** · `HASH_MATCH` · 历史分数保持不变 |
-| Run 15 · 护栏 | 正常分页与预期拒绝 | 分别通过 **1/1** 和 **5/5** |
-| Cordis 加载器 | 任务与扩展配置 | 成功加载 **7/7** |
-| 隔离 | Bash、Python、原生文件访问与 GIS 后端 | 通过 **28/28** |
-| 证据扫描 | 归档测试证据 | 凭据匹配 **0** 处 |
-
-<details>
-<summary>计分口径、修复范围与重试记录</summary>
-
-Oracle 核对文件、数值、规定步骤或预期拒绝。端到端通过还要求回答完整正确，并通过适用的收据与界面检查。人工或自动操作查看器不计入模型成绩。五项拒绝覆盖无效分页、超限网格、缺少 CRS、截断 PNG 和沙箱外读取。
-
-**Wave 1 · 17+1-3-5-0** 包括 17 场原厂配置（14 场 `A`、3 场按声明授权的 `A*`）、1 场扩展（第 10 场增加 `surfaces`）、3 组公开数据、5 张实拍和零合成业务输入。18 场计分中 17 场调用了 API，第 11 场注册失败。第 15 场使用两个会话，仅计一场。第 2、17 场重启未计入基线成绩。
-
-**Wave 2** 处理空间连接交付、重投影收据、插值误差报告、网格朝向、查看器激活和静态预览问题。五项通过针对性检查。第 1、2、3、5、7、9、10、11、14 场中，首次付费尝试有七场通过 Oracle，第 1 场恢复后归档通过数增至八场。第 1、5 场回答不完整。两轮第 3 场均因输入查找问题受阻。
-
-**V5.1** 使用中文业务提示词和 32,768 个 token 的输出上限。第 9 场因两次技能查找出错而重拍。第 5 场选用完成双期分析的会话截图。其他尝试曾出现中断和收据路径不符，直接写入重试在检查 8 月影像前因 `MALFORMED_RESPONSE` 结束。
-
-</details>
-
-<details>
-<summary>三次重复测试的波动与请求对账</summary>
-
-第 16–18 场在独立空工作区重复纽约任务。归档样本含第 17 场重启，从代理启动到关闭分别耗时 **209.21、366.61、158.44 秒**（均值 244.75 秒，样本标准差 108.54 秒，极差 208.18 秒）。首次请求的上游 SSE 首事件分别用时 372、410、621 毫秒，事件可能早于正文。仅采样 CLI 进程的常驻内存（RSS），每 5 秒及启停时采样，峰值为 361,300–365,056 KiB。服务端缓存不受控，三次观测仅作描述。
-
-| 阶段 | 账户余额（元） | 有用量记录的请求 | 按峰值费率估算（元） |
+| 五项任务合计 | 逐步指令 | 目标驱动 | 变化 |
 |---|---:|---:|---:|
-| V5 Waves 1–2 | 83.93 → 81.27 | 515/519 | 5.608123 |
-| V5.1 首批采集 | 81.09 → 80.85 | 93/94 | 0.621570 |
-| V5.1 第 5 场收据路径不符 | 80.78 → 80.78 | 32/32 | 0.189316 |
-| V5.1 第 5 场直接写入重试 | 80.69 → 80.69 | 5/5 | 0.020306 |
+| 启动至关闭总耗时 | 590.463 秒 | 299.474 秒 | −49.3% |
+| 输入与输出 token 数，含缓存命中 | 1,304,329 | 342,315 | −73.8% |
+| API 请求数，含会话内重试 | 59 | 25 | −34 |
+| 与成果核对有偏差的摘要字段数 | 2 / 15 | 0 / 15 | −2 |
 
-余额为账户级快照，精确到分，估算仅覆盖已结算请求。V5 四笔预留（6.304296 元）和 V5.1 一笔中断预留（1.100032 元）缺少用量。表中第 5 场两次重试的会话标题请求，代理都比观察器多计了 128 个输入 token。无法据此单独确定实付费用。
+目标驱动组在模型回合结束后按固定规则生成摘要。加入矢量清洗、静水淹没后，七项任务共核对 **21 个摘要字段，偏差为 0**。其中只有 10 项直接来自收据中的核验事实。模型自由叙述仍需单独复核。耗时不含离线评分与摘要生成，缓存状态和回答长度也有差异。
 
-</details>
+单独对比可见各项优化的适用范围。处理城市栅格时，懒激活使首个请求的输入从 10,075 降至 6,873 个 token。适宜性分析的复合算子将计算耗时从 1,071 毫秒降至 459 毫秒，但额外的数据检查使总耗时增加了 2.9%。
 
 <a id="verification-status-and-boundaries"></a>
 
-<details>
-<summary>展开查看十个维度的验证范围与限制</summary>
+### 几何精度与检测精度
 
-| 维度 | 已有证据 | 适用限制 |
-|---|---|---|
-| 1. 安装与构建 | Fedora 43 x86_64 在预装依赖、已有包缓存和空家目录下完成 Web 冒烟测试 | V4 冒烟测试限定了冻结安装范围，跳过 Desktop。该修订的全工作区安装遇到锁文件冲突。 |
-| 2. 插件与工作流 | E1–E5 覆盖洪泛筛查、地形、NDVI、GLB、QGIS 3.44.12 和 Playwright | 实测样本未覆盖全部 109 项插件。V5 抽测了插值和离线三维，未覆盖完整路网或服务流程。 |
-| 3. 技能与整合包 | 静态检查 22/22，技能离线加载通过，5 个包在空缓存、空 `DSH_HOME` 和 `bwrap --unshare-net` 下完成复装 | 成对技能盲评需要模型服务。 |
-| 4. 跨插件数据 | D01–D07 独立检查通过 51/51，D01、D04、D05、D06 通过本地运行验证 | D03 需要调用方执行连接。D02、D07 因缺少离线 wheel 仅部分验证。 |
-| 5. R05 精度 | 配准、Sentinel-2 解码与 NDVI、D8、RINEX 文件头与时间、合成 LAS 滤波为 `PARTIAL_SCOPE_PASS` | 未覆盖大气反演和完整 GNSS 解算。 |
-| 6. 云连接器 | Earth Engine 和 OGC Processes 已做离线打包与检查 | 暂缓真实云账号联调。 |
-| 7. GPU 后端 | RTX 4060 8 GB 显存限制及拒绝与清理测试 9/9 | COLMAP、ODM、遥感 GeoAI 仍需准入的 CUDA 产物和真机数值与显存测试。 |
-| 8. 平台 | Linux 静态清单列出原生 106 项、仅远端 2 项 | macOS 和 Windows 各有原生 12 项、容器或远端 96 项。两者均仅做静态审计。 |
-| 9. 分发 | 分别核验上游 DSH 的 3 个纯宿主包、GIS 分支的 5 个整合包，以及 `.dspack` v3 / manifest v5 的本地往返与迁移 | 外置 HDSL / PackForge 命令行工具集成仍待验证。 |
-| 10. 科学复核 | 缺少证据时状态为 `UNKNOWN` | 测绘与遥感决策仍需外业控制和专业复核。 |
+在旋转和非对称填充条件下，仿射变换最大往返误差为 **1.54 × 10⁻¹⁰ 像素**。在源影像上核对 292 个点，回投结果与 GDAL 逆变换的最大差异为 **1.07 × 10⁻⁹ 像素**。这些误差衡量坐标运算精度。
 
-</details>
+YOLO11n 使用唐山影像训练、开罗影像验证。置信度阈值为 0.35 时，整景 mAP@0.50 从开罗的 0.5622 降至里戈的 **0.0138**。122 栋参考建筑中仅命中 4 栋，误检 16 个，漏检 118 栋。仅按 4 对匹配计算，中心误差的第 95 百分位数为 16.09 像素。跨地区泛化精度不足以支持业务制图。
 
 <a id="repository-layout"></a>
 
@@ -330,8 +317,8 @@ Oracle 核对文件、数值、规定步骤或预期拒绝。端到端通过还�
 | `packages/mcp/` | 连接器策略与 QGIS Desktop 集成 |
 | `packages/core/`、`packages/host/`、`packages/client/`、`apps/` | 智能体运行时、宿主、客户端与启动入口 |
 | `deploy/` | Conda、Pixi 和 OCI 运行时规格 |
-| `scripts/gis-*/` | 环境检查、[业务回归](scripts/gis-regression/README.zh.md)、整合包测试与基准测试 |
-| `docs/assets/showcase/` | 五张 V5.1 宽屏实拍 |
+| `scripts/gis-*/` | 宿主环境诊断、业务包构建与离线核验 |
+| `docs/assets/showcase/` | 工作台、启动器与 GeoAI 视图 |
 
 <a id="contribute"></a>
 
