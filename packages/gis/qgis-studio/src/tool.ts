@@ -151,8 +151,7 @@ export function handoverTool(studio: QgisStudio, config?: OpenConfig) {
       const root = session.header.cwd
       try {
         if (action === 'mode_a_probe') {
-          const status = studio.modeA.probe()
-          return { ...status, missingHelpers: [...status.missingHelpers] }
+          return await studio.modeA.probe()
         }
         const key = projectId && leaseGeneration !== undefined ? { sessionId, projectId, leaseGeneration } : undefined
         if ((projectId !== undefined || leaseGeneration !== undefined) && !key) throw new StudioError('STALE_LEASE')
@@ -241,7 +240,6 @@ export function handoverTool(studio: QgisStudio, config?: OpenConfig) {
             call.reply = await studio.modeA.start(key)
             return call.reply
           }
-          if (!studio.modeA.probe().available) throw new StudioError('MODE_A_UNAVAILABLE')
           const ticket = studio.modeA.gateway.mint(key, call.peer)
           call.reply = ticket
           return { backend: ticket.backend, expiresAt: ticket.expiresAt, viewer: ticket.viewer }

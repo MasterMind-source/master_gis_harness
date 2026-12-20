@@ -87,15 +87,15 @@ QGIS Studio 将会话已保存的工程渲染为 PNG，并按显示像素拾取�
 <a id="desktop-streaming"></a>
 ## 桌面串流
 
-交接前调用 `studio.modeA.probe()`。模式 A 需要 `Xvfb`、`qgis`，以及 `xpra` 或 `x11vnc` 与 `websockify` 的组合。默认从 PATH 查找程序，也可在插件的 `helpers` 对象中按程序名指定绝对路径。缺少程序时返回 `available: false`、`missingHelpers` 和 `reason: "MISSING_HELPERS"`。此时启动会抛出 `MODE_A_UNAVAILABLE`，其 cause 包含探测结果。模式 B 和手动交接仍可用。
+交接前调用 `await studio.modeA.probe()`。模式 A 需要支持 HTML5 的 Xpra、Xvfb 和 QGIS。探测从 PATH 的绝对路径条目查找可执行文件，也可在 `helpers` 中按 `xpra`、`Xvfb` 或 `qgis` 指定绝对路径。探测最多等待一秒获取 Xpra 版本。`display: 'xvfb'` 表示已找到私有显示所需的 Xvfb。成功时返回 `xpraVersion`。不可用时返回 `backend: 'xpra'`、`fallbackMode: 'mode-b'` 以及 `reason.code` 和操作提示。此时启动会抛出 `MODE_A_UNAVAILABLE`，其 cause 包含探测结果。
 
-将 `beginModeAHandover` 返回的租约传给 `await studio.modeA.start(lease)`。Studio 将按相对路径引用的本地图层复制到私有工作区，在独立显示器上用全新配置启动 QGIS，并在 `timeoutMs` 内等待串流程序的 Unix 套接字就绪。探测仅检查程序是否可执行。若启动失败并收到 `MODE_A_FAILED`，请中止交接，检查程序参数和图层路径后重试。
+将 `beginModeAHandover` 返回的租约传给 `await studio.modeA.start(lease)`。Studio 将按相对路径引用的本地图层复制到私有工作区，在独立 Xvfb 显示器上用全新配置启动 QGIS，并在 `timeoutMs` 内等待 Xpra 的私有 Unix 套接字就绪。宿主在该套接字上完成 WebSocket 升级，桌面进程无需监听 TCP。若启动失败并收到 `MODE_A_FAILED`，请中止交接，检查 Xpra 安装和图层路径后重试。
 
-工具动作 `mode_a_probe` 可在交接前检查辅助程序。执行 `begin` 后，已认证的所有者页面通过 `gisDataPreview.qgisDesktop` 依次调用 `mode_a_start` 和 `mode_a_ticket`，两次均传入会话 ID、动作、工程 ID 和租约代次。服务通过工具注册表执行动作，只有父页面收到包含一次性协议值的 `ticket`。缺少有效所有者身份、桌面租约或所需程序时请求被拒绝。
+工具动作 `mode_a_probe` 可在交接前检查辅助程序。执行 `begin` 后，已认证的所有者页面通过 `gisDataPreview.qgisDesktop` 依次调用 `mode_a_start` 和 `mode_a_ticket`，两次均传入会话 ID、动作、工程 ID 和租约代次。服务通过工具注册表执行动作，只有父页面收到包含一次性协议值的 `ticket`。签发票据需要正在运行的 Xpra 桌面。
 
 在 Web 配置中，Studio 向 Web 服务器注册 `/api/gis/qgis-studio/desktop`。宿主在获准访问工程所属会话的操作中调用 `studio.modeA.gateway.mint(lease, invocation.peer)`。每张票据替换上张未使用的票据，有效期为 `ticketTtlMs` 毫秒（默认 15000，最大 60000）。升级请求的来源必须与监听地址同源，且通过认证的所有者 Peer、会话 ID、工程 ID 和当前租约代次均须匹配。离开桌面模式、代次变化或关闭工程会撤销票据并断开串流。
 
-父页面调用 `new WebSocket(ticket.url, ticket.protocols)`。不要将一次性协议信息写入日志或传给框架内的文档。查看器 HTML 响应须使用 `ticket.viewer.headers`，iframe 须按描述设置 `sandbox` 和 `referrerPolicy`。框架使用不透明来源，无法直接联网。请通过专用 MessagePort 传递二进制帧。嵌入方负责提供与返回的 `backend`（`xpra` 或 `vnc`）匹配的查看器。
+父页面调用 `new WebSocket(ticket.url, ticket.protocols)`。不要将一次性协议信息写入日志或传给框架内的文档。查看器 HTML 响应须使用 `ticket.viewer.headers`，iframe 须按描述设置 `sandbox` 和 `referrerPolicy`。嵌入方提供 Xpra HTML5 查看器，并通过专用 MessagePort 传递 WebSocket 二进制帧。调用 `await studio.modeA.stop(sessionId)` 可撤销连接，并在进程退出后删除运行目录。
 
 <a id="dev-note"></a>
 ## 开发备注

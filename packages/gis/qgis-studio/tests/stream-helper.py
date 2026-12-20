@@ -10,6 +10,11 @@ import sys
 import time
 import zipfile
 
+if sys.argv[1:] == ["--version"]:
+    assert "STUDIO_TEST_SECRET" not in os.environ
+    print("xpra v6.3.1")
+    sys.exit(0)
+
 cwd = Path.cwd()
 assert all(Path(os.environ[key]).is_relative_to(cwd) for key in (
     "HOME", "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME", "XDG_RUNTIME_DIR", "QGIS_CUSTOM_CONFIG_PATH"))
@@ -29,16 +34,19 @@ if "--project" in sys.argv:
             archive.writestr(name, data)
     project.with_suffix(".json").write_text(json.dumps([os.getpid(), str(cwd)]))
     time.sleep(60)
-elif "-unixsock" in sys.argv:
-    listener = socket.socket(socket.AF_UNIX)
-    listener.bind(sys.argv[sys.argv.index("-unixsock") + 1])
-    listener.listen()
-    time.sleep(60)
 else:
+    runtime = Path(os.environ["XDG_RUNTIME_DIR"])
+    endpoint = runtime / "desktop.sock"
+    assert runtime.stat().st_mode & 0o777 == 0o700
+    assert sys.argv[1:3] == ["shadow", os.environ["DISPLAY"]]
+    assert {"--daemon=no", "--systemd-run=no", "--html=on", "--ws-upgrade=yes", "--socket-permissions=600",
+            f"--socket-dir={runtime}", f"--socket-dirs={runtime}", f"--bind={endpoint}"} <= set(sys.argv)
+    network = ("tcp", "ssl", "ws", "wss", "ssh", "rfb", "vsock", "quic")
+    assert {arg for arg in sys.argv if arg.startswith("--bind-")} == {f"--bind-{name}=" for name in network}
     listener = socket.socket(socket.AF_UNIX)
-    endpoint = next(arg.split("=", 1)[1] for arg in sys.argv if arg.startswith(("--bind=", "--unix-listen=")))
-    listener.bind(endpoint)
+    listener.bind(str(endpoint))
     listener.listen()
+    (runtime / "xpra.pid").write_text(str(os.getpid()))
     while True:
         client, _ = listener.accept()
         with client:
@@ -51,6 +59,7 @@ else:
             if not raw:
                 continue
             assert b"qgis." not in raw and b"cookie" not in raw.lower() and b"sessionId" not in raw
+            assert b"Sec-WebSocket-Protocol: binary\r\n" in raw
             key = next(line.split(b":", 1)[1].strip() for line in raw.splitlines()
                        if line.lower().startswith(b"sec-websocket-key:"))
             accept = base64.b64encode(hashlib.sha1(key + b"258EAFA5-E914-47DA-95CA-C5AB0DC85B11").digest())

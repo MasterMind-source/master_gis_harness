@@ -1,23 +1,21 @@
 /** Optional desktop helper discovery and process ownership under one live handover. */
 import { spawn } from 'node:child_process'
-import { accessSync, constants, mkdirSync, mkdtempSync, statSync } from 'node:fs'
+import { mkdirSync, mkdtempSync } from 'node:fs'
 import { rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { delimiter, isAbsolute, join, resolve } from 'node:path'
+import { isAbsolute, join, resolve } from 'node:path'
 import { z } from 'zod'
 import type { QgisStudio } from './index.ts'
 import { ModeAGateway } from './mode-a-gateway.ts'
+import { modeAHelpers, resolveModeA, type ModeAHelpers, type ModeAStatus } from './mode-a-probe.ts'
 import type { LeaseKey, ProjectLease } from './project.ts'
 import { isRegistryRoot } from './assets.ts'
 import { StudioError } from './protocol.ts'
 import type { ProjectBinding } from './worker.ts'
 
-const names = ['Xvfb', 'qgis', 'xpra', 'x11vnc', 'websockify'] as const
-type Helper = typeof names[number]
-
 /** The Host grants tool access only beneath explicitly configured roots. */
 export const studioConfig = z.object({
-  helpers: z.partialRecord(z.enum(names), z.string().refine(isAbsolute)).optional(),
+  helpers: z.partialRecord(z.enum(modeAHelpers), z.string().refine(isAbsolute)).optional(),
   ticketTtlMs: z.int().min(1).max(60000).default(15000),
   trustedRoots: z.array(z.string().refine(path => isAbsolute(path) && resolve(path) === path)).default([]),
   registryRoot: z.string().refine(isRegistryRoot).optional(),
@@ -30,57 +28,17 @@ const modeAConfig = studioConfig.unwrap().pick({ helpers: true, ticketTtlMs: tru
 /** Host overrides for desktop launch and ticket expiry. */
 export interface ModeAConfig {
   /** Absolute paths overriding executable discovery for individual helpers. */
-  helpers?: Partial<Record<Helper, string | undefined>> | undefined
+  helpers?: ModeAHelpers | undefined
   /** Lifetime of a single-use desktop ticket in milliseconds, from 1 to 60000. */
   ticketTtlMs?: number | undefined
 }
 
-function executable(name: Helper, override?: string) {
-  const paths = override ? [override] : (process.env.PATH ?? '').split(delimiter)
-    .filter(isAbsolute).map(dir => join(dir, name))
-  return paths.find((path) => {
-    try {
-      accessSync(path, constants.X_OK)
-      return statSync(path).isFile()
-    } catch {
-      // Missing or inaccessible PATH entries are not launch candidates.
-      return false
-    }
-  })
-}
-
-function resolveHelpers(config: ModeAConfig) {
-  const find = (name: Helper) => executable(name, config.helpers?.[name])
-  const paths = { Xvfb: find('Xvfb'), qgis: find('qgis'), xpra: find('xpra'),
-    x11vnc: find('x11vnc'), websockify: find('websockify') }
-  const { Xvfb, qgis, xpra, x11vnc, websockify } = paths
-  if (Xvfb && qgis && xpra) {
-    return { available: true, backend: 'xpra', missingHelpers: [], reason: null,
-      args: [Xvfb, qgis, 'xpra', xpra] } as const
-  }
-  if (Xvfb && qgis && x11vnc && websockify) {
-    return { available: true, backend: 'vnc', missingHelpers: [], reason: null,
-      args: [Xvfb, qgis, 'vnc', x11vnc, websockify] } as const
-  }
-  const missingHelpers = names.filter(name => !paths[name] && (name === 'Xvfb' || name === 'qgis'
-    || (!xpra && !(x11vnc && websockify))))
-  return { available: false, backend: null, missingHelpers, reason: 'MISSING_HELPERS', args: [] } as const
-}
-
-interface ModeAStatus {
-  available: boolean
-  backend: 'xpra' | 'vnc' | null
-  missingHelpers: readonly [] | Helper[]
-  reason: 'MISSING_HELPERS' | null
-}
-
-/** Check for a complete desktop backend on the Host.
- * @param config - Trusted executable overrides. No subprocess is started.
- * @returns Helper readiness and missing alternatives, without local paths.
+/** Check the prerequisites for a managed Xpra desktop without starting a display.
+ * @param config - Trusted executable overrides.
+ * @returns Xpra availability after a bounded version check, with path-free Mode B fallback guidance.
  */
-export function probeModeA(config: ModeAConfig = {}): ModeAStatus {
-  const { available, backend, missingHelpers, reason } = resolveHelpers(modeAConfig.parse(config))
-  return { available, backend, missingHelpers, reason }
+export async function probeModeA(config: ModeAConfig = {}): Promise<ModeAStatus> {
+  return (await resolveModeA(modeAConfig.parse(config).helpers)).status
 }
 
 /** A launch retains ownership through process exit, including cancellation during startup. */
@@ -93,7 +51,6 @@ class Desktop {
 
   constructor(readonly lease: ProjectLease, binding: ProjectBinding, args: readonly string[], directory: string,
     onExit: () => void) {
-    this.endpoint = join(directory, 'desktop.sock')
     const env = {
       PATH: '/usr/bin:/bin', LANG: 'C.UTF-8', HOME: directory, TMPDIR: directory, QT_QPA_PLATFORM: 'xcb',
       XAUTHORITY: join(directory, 'Xauthority'), XDG_CONFIG_HOME: join(directory, 'config'),
@@ -102,6 +59,7 @@ class Desktop {
       QGIS_CUSTOM_CONFIG_PATH: join(directory, 'profile'), PROJ_NETWORK: 'OFF',
       OMP_NUM_THREADS: '1', OPENBLAS_NUM_THREADS: '1', GDAL_NUM_THREADS: '1',
     }
+    this.endpoint = join(env.XDG_RUNTIME_DIR, 'desktop.sock')
     mkdirSync(env.XDG_RUNTIME_DIR, { mode: 0o700 })
     mkdirSync(env.QGIS_CUSTOM_CONFIG_PATH, { mode: 0o700 })
     this.child = spawn(binding.python, ['-I', '-B', join(import.meta.dirname, '../workers/mode_a.py'),
@@ -145,6 +103,8 @@ class Desktop {
 
   private killTimer?: NodeJS.Timeout
 
+  get running() { return !this.stopping }
+
   private killGroup() {
     const pid = this.child.pid
     if (pid === undefined) return
@@ -163,9 +123,16 @@ class Desktop {
   }
 }
 
+interface DesktopLaunch {
+  lease: ProjectLease
+  started: PromiseWithResolvers<void>
+  stopped: boolean
+  desktop?: Desktop
+}
+
 /** Studio-owned desktop processes and their authenticated gateway. */
 export class ModeAAdapter {
-  private readonly desktops = new Map<string, Desktop>()
+  private readonly launches = new Map<string, DesktopLaunch>()
   private readonly config
   readonly gateway: ModeAGateway
 
@@ -174,49 +141,57 @@ export class ModeAAdapter {
     this.config = modeAConfig.parse(config)
     this.gateway = new ModeAGateway(studio, this.config.ticketTtlMs)
     studio.onLeaseChange((lease) => {
-      const desktop = this.desktops.get(lease.sessionId)
-      if (desktop && (lease.mode !== 'mode_a' || desktop.lease.leaseGeneration !== lease.leaseGeneration
-        || desktop.lease.projectId !== lease.projectId)) desktop.stop()
+      const launch = this.launches.get(lease.sessionId)
+      if (launch && (lease.mode !== 'mode_a' || launch.lease.leaseGeneration !== lease.leaseGeneration
+        || launch.lease.projectId !== lease.projectId)) {
+        launch.stopped = true
+        launch.desktop?.stop()
+      }
     })
   }
 
-  /** @returns Current helper availability, independent of Mode B. */
-  probe(): ModeAStatus { return probeModeA(this.config) }
+  /** @returns Current Xpra availability and fallback guidance, independent of Mode B. */
+  async probe(): Promise<ModeAStatus> { return (await resolveModeA(this.config.helpers)).status }
 
   /** @param key - Current desktop generation from beginModeAHandover.
-   * @returns The selected backend once the private helper socket is ready. Failure leaves handover ownership intact.
+   * @returns Xpra once its private socket is ready. A launch failure leaves handover ownership intact.
    */
-  async start(key: LeaseKey): Promise<{ backend: 'xpra' | 'vnc' }> {
-    const tools = resolveHelpers(this.config)
-    if (!tools.available) {
-      const { available, backend, missingHelpers, reason } = tools
-      throw new StudioError('MODE_A_UNAVAILABLE', { cause: { available, backend, missingHelpers, reason } })
-    }
+  async start(key: LeaseKey): Promise<{ backend: 'xpra' }> {
     const { sessionId } = key
     const lease = this.studio.lease(sessionId)
     if (lease.mode !== 'mode_a' || !lease.privateCopyPath || key.projectId !== lease.projectId
       || key.leaseGeneration !== lease.leaseGeneration) throw new StudioError('STALE_LEASE')
-    if (this.desktops.has(sessionId)) throw new StudioError('BUSY')
-    let directory: string | undefined
-    let desktop: Desktop
+    if (this.launches.has(sessionId)) throw new StudioError('BUSY')
+    const launch: DesktopLaunch = { lease, started: Promise.withResolvers<void>(), stopped: false }
+    this.launches.set(sessionId, launch)
     try {
-      directory = mkdtempSync(join(tmpdir(), 'qgis-a-'))
-      desktop = new Desktop(lease, this.binding(sessionId), tools.args, directory, () => { this.gateway.revoke(sessionId) })
-    } catch (cause) {
-      if (directory) await rm(directory, { recursive: true, force: true })
-      throw new StudioError('MODE_A_FAILED', { cause })
-    }
-    this.desktops.set(sessionId, desktop)
-    void desktop.closed.then(() => { this.desktops.delete(sessionId) }, (error: unknown) => {
-      console.error('QGIS Studio desktop cleanup failed. Check the private profile.', error)
-    })
-    try {
+      const tools = await resolveModeA(this.config.helpers)
+      if (launch.stopped) throw new StudioError('MODE_A_FAILED')
+      if (!('args' in tools)) throw new StudioError('MODE_A_UNAVAILABLE', { cause: tools.status })
+      let directory: string | undefined
+      let desktop: Desktop
+      try {
+        directory = mkdtempSync(join(tmpdir(), 'qgis-a-'))
+        desktop = new Desktop(lease, this.binding(sessionId), tools.args, directory, () => { this.gateway.revoke(sessionId) })
+      } catch (cause) {
+        if (directory) await rm(directory, { recursive: true, force: true })
+        throw new StudioError('MODE_A_FAILED', { cause })
+      }
+      launch.desktop = desktop
+      void desktop.closed.then(() => { this.launches.delete(sessionId) }, (error: unknown) => {
+        console.error('QGIS Studio desktop cleanup failed. Check the private profile.', error)
+      })
       await desktop.ready.promise
-      this.gateway.attach(lease, desktop.endpoint, tools.backend)
-      return { backend: tools.backend }
+      if (!desktop.running) throw new StudioError('MODE_A_FAILED')
+      this.gateway.attach(lease, desktop.endpoint)
+      return { backend: 'xpra' }
     } catch (error) {
-      await this.stop(sessionId)
+      launch.desktop?.stop()
+      await launch.desktop?.closed
       throw error
+    } finally {
+      if (!launch.desktop) this.launches.delete(sessionId)
+      launch.started.resolve()
     }
   }
 
@@ -225,8 +200,11 @@ export class ModeAAdapter {
    */
   async stop(sessionId: string): Promise<void> {
     this.gateway.revoke(sessionId)
-    const desktop = this.desktops.get(sessionId)
-    desktop?.stop()
-    await desktop?.closed
+    const launch = this.launches.get(sessionId)
+    if (!launch) return
+    launch.stopped = true
+    launch.desktop?.stop()
+    await launch.started.promise
+    await launch.desktop?.closed
   }
 }

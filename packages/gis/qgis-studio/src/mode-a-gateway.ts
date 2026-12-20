@@ -7,11 +7,15 @@ import type { LeaseKey, ProjectLease } from './project.ts'
 import { StudioError } from './protocol.ts'
 
 const path = '/api/gis/qgis-studio/desktop'
+const protocol = 'binary'
 
 /** Apply sandbox to the iframe and these response headers to the Host's viewer document.
  * The parent owns the authenticated socket and transfers a MessagePort to the opaque-origin frame.
  */
 export const modeAViewer = Object.freeze({
+  client: 'xpra-html5',
+  transport: 'websocket',
+  subprotocol: protocol,
   sandbox: 'allow-scripts',
   referrerPolicy: 'no-referrer',
   headers: Object.freeze({
@@ -51,7 +55,6 @@ export interface ModeAHost {
 interface Stream {
   lease: ProjectLease
   endpoint: string
-  backend: 'xpra' | 'vnc'
   sockets: Set<Duplex>
   ticket?: {
     protocol: string
@@ -81,7 +84,7 @@ function proxy(stream: Stream, client: Duplex, head: Buffer, key: string, deadli
   const upstream = request({
     socketPath: stream.endpoint, agent: false, path: '/', headers: {
       Connection: 'Upgrade', Upgrade: 'websocket', 'Sec-WebSocket-Key': key,
-      'Sec-WebSocket-Version': '13', 'Sec-WebSocket-Protocol': 'binary',
+      'Sec-WebSocket-Version': '13', 'Sec-WebSocket-Protocol': protocol,
     },
   })
   const timer = setTimeout(() => client.destroy(), Math.max(1, deadline - Date.now()))
@@ -99,7 +102,7 @@ function proxy(stream: Stream, client: Duplex, head: Buffer, key: string, deadli
     if (client.destroyed || Date.now() >= deadline || response.statusCode !== 101
       || response.headers.upgrade?.toLowerCase() !== 'websocket' || response.headers['sec-websocket-accept'] !== accept
       || response.headers['sec-websocket-extensions'] !== undefined
-      || (response.headers['sec-websocket-protocol'] ?? 'binary') !== 'binary') {
+      || (response.headers['sec-websocket-protocol'] ?? protocol) !== protocol) {
       backend.destroy()
       client.destroy()
       return
@@ -108,7 +111,7 @@ function proxy(stream: Stream, client: Duplex, head: Buffer, key: string, deadli
     backend.once('close', () => client.destroy())
     client.once('close', () => backend.destroy())
     client.write('HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n'
-      + 'Sec-WebSocket-Protocol: binary\r\nSec-WebSocket-Accept: ' + accept + '\r\n\r\n')
+      + 'Sec-WebSocket-Protocol: ' + protocol + '\r\nSec-WebSocket-Accept: ' + accept + '\r\n\r\n')
     if (initial.length) client.write(initial)
     if (head.length) backend.write(head)
     backend.pipe(client).pipe(backend)
@@ -127,10 +130,10 @@ export class ModeAGateway {
     })
   }
 
-  /** @internal Bind a ready helper to the exact generation that started it. */
-  attach(lease: ProjectLease, endpoint: string, backend: Stream['backend']): void {
+  /** @internal Bind a ready Xpra socket to the exact generation that started it. */
+  attach(lease: ProjectLease, endpoint: string): void {
     if (!matches(lease, this.studio.lease(lease.sessionId))) throw new StudioError('STALE_LEASE')
-    this.streams.set(lease.sessionId, { lease, endpoint, backend, sockets: new Set() })
+    this.streams.set(lease.sessionId, { lease, endpoint, sockets: new Set() })
   }
 
   /** @internal Destroy pending and connected transports synchronously before desktop shutdown. */
@@ -157,15 +160,15 @@ export class ModeAGateway {
     url: string
     protocols: string[]
     expiresAt: number
-    backend: Stream['backend']
+    backend: 'xpra'
     viewer: typeof modeAViewer
   } {
     if (peer.principal.kind !== 'owner' || peer.signal.aborted) throw new StudioError('STALE_LEASE')
     const stream = this.current(key)
-    const protocol = 'qgis.' + randomBytes(32).toString('base64url')
+    const credential = 'qgis.' + randomBytes(32).toString('base64url')
     const expiresAt = Date.now() + this.ttlMs
-    stream.ticket = { protocol, peer, expiresAt }
-    return { url: target(key), protocols: ['binary', protocol], expiresAt, backend: stream.backend, viewer: modeAViewer }
+    stream.ticket = { protocol: credential, peer, expiresAt }
+    return { url: target(key), protocols: [protocol, credential], expiresAt, backend: 'xpra', viewer: modeAViewer }
   }
 
   private verify(req: IncomingMessage, origin: string) {
@@ -180,7 +183,7 @@ export class ModeAGateway {
     const ticket = stream?.ticket
     if (!stream || !ticket || ticket.expiresAt <= Date.now() || ticket.peer.signal.aborted
       || req.url !== target(stream.lease)
-      || headers['sec-websocket-protocol']?.split(',').map(value => value.trim()).join(',') !== 'binary,' + ticket.protocol) return
+      || headers['sec-websocket-protocol']?.split(',').map(value => value.trim()).join(',') !== protocol + ',' + ticket.protocol) return
     this.current(stream.lease)
     return { stream, ticket, key }
   }

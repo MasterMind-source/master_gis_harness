@@ -10,6 +10,7 @@ import { DesktopCalls, handoverTool } from './tool.ts'
 import { approvedProject, workspaceProjects } from './workspace.ts'
 
 export { probeModeA, type ModeAConfig } from './mode-a.ts'
+export type { ModeAStatus } from './mode-a-probe.ts'
 export { modeAViewer, type ModeAHost, type ModeAPeer } from './mode-a-gateway.ts'
 export type { LeaseKey, ProjectLease } from './project.ts'
 

@@ -1,5 +1,5 @@
 /** Authenticated WebSocket upgrades over a real Host and a real single-writer project handover. */
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { once } from 'node:events'
 import { chmod, copyFile, mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises'
@@ -28,7 +28,6 @@ import * as plugin from '../src/index.ts'
 
 const python = process.env.GIS_BACKEND_PYTHON ?? '/usr/bin/python3'
 const missing = '/no-such-studio-helper'
-const absent = { xpra: missing, websockify: missing, x11vnc: missing }
 
 async function fixture(native = false) {
   const workspaceRoot = await mkdtemp(join(tmpdir(), 'studio-stream-'))
@@ -78,10 +77,9 @@ async function browser(ctx: Context) {
   return { peer: auth.peer, headers: { cookie, origin } }
 }
 
-async function web(backend: 'xpra' | 'vnc') {
+async function web() {
   const { ctx, helper, binding } = await fixture()
-  const helpers = backend === 'xpra' ? { xpra: helper, qgis: helper }
-    : { xpra: missing, qgis: helper, x11vnc: helper, websockify: helper }
+  const helpers = { xpra: helper, qgis: helper }
   const { peer, headers } = await browser(ctx)
   const fiber = await ctx.plugin(plugin, { helpers })
   const studio = ctx.gisQgisStudio
@@ -90,12 +88,16 @@ async function web(backend: 'xpra' | 'vnc') {
   const path = lease.privateCopyPath
   if (!path) throw new Error('Missing project copy')
   vi.stubEnv('STUDIO_TEST_SECRET', 'absent-in-desktop')
-  expect(await studio.modeA.start(lease)).toEqual({ backend })
+  expect(await studio.modeA.probe()).toMatchObject({ available: true, backend: 'xpra', display: 'xvfb', xpraVersion: '6.3.1' })
+  expect(await studio.modeA.start(lease)).toEqual({ backend: 'xpra' })
   const marker = path.replace(/\.qgz$/u, '.json')
   await vi.waitFor(async () => { await stat(marker) }, { timeout: 3000 })
   const [pid, profile] = JSON.parse(await readFile(marker, 'utf8')) as [number, string]
+  const xpra = join(profile, 'runtime', 'xpra.pid')
+  await vi.waitFor(async () => { await stat(xpra) }, { timeout: 3000 })
+  const xpraPid = Number(await readFile(xpra, 'utf8'))
   const mint = () => studio.modeA.gateway.mint(lease, peer)
-  return { ctx, fiber, studio, binding, worker, lease, path, pid, profile, mint, peer, headers }
+  return { ctx, fiber, studio, binding, worker, lease, path, pid, xpraPid, profile, mint, peer, headers }
 }
 
 interface Ticket {
@@ -126,25 +128,54 @@ function upgrade(origin: string, ticket: Ticket, headers: Record<string, string>
   })
 }
 
-it('keeps preview operational when no streaming backend is installed', async () => {
+it('reports the real host capability without interrupting the preview', async () => {
   const { ctx, binding } = await fixture()
   await ctx.plugin(plugin)
   const studio = ctx.gisQgisStudio
   const worker = await studio.open('owner', binding)
-  vi.stubEnv('PATH', binding.workspaceRoot)
-  const result = studio.modeA.probe()
-  expect(result).toMatchObject({ available: false, reason: 'MISSING_HELPERS',
-    missingHelpers: ['Xvfb', 'qgis', 'xpra', 'x11vnc', 'websockify'] })
-  await expect(studio.modeA.start(studio.lease('owner'))).rejects.toMatchObject({ code: 'MODE_A_UNAVAILABLE', cause: result })
+  const host = await studio.modeA.probe()
+  expect(host).toMatchObject({ backend: 'xpra', display: 'xvfb' })
+  if (spawnSync('/bin/sh', ['-c', 'command -v xpra'], { stdio: 'ignore' }).status === 1) {
+    expect(host).toMatchObject({ available: false, xpraVersion: null, missingHelpers: ['xpra'],
+      reason: { code: 'MISSING_HELPERS', guidance: expect.any(String) }, fallbackMode: 'mode-b' })
+  }
   expect((await worker.inspect()).layers).toHaveLength(1)
-  vi.unstubAllEnvs()
-  expect(plugin.probeModeA({ helpers: absent })).toMatchObject({ available: false,
-    missingHelpers: ['xpra', 'x11vnc', 'websockify'] })
-  expect(plugin.probeModeA({ helpers: { xpra: python, qgis: missing } }).missingHelpers).toEqual(['qgis'])
+  vi.stubEnv('PATH', binding.workspaceRoot)
+  const result = await studio.modeA.probe()
+  expect(result).toMatchObject({ available: false, backend: 'xpra', display: null, reason: { code: 'MISSING_HELPERS' },
+    missingHelpers: ['Xvfb', 'qgis', 'xpra'], fallbackMode: 'mode-b' })
+  expect(JSON.stringify(result)).not.toContain(binding.workspaceRoot)
+  const lease = await studio.beginModeAHandover('owner')
+  await expect(studio.modeA.start(lease)).rejects.toMatchObject({ code: 'MODE_A_UNAVAILABLE', cause: result })
+  await studio.abortModeAHandover(lease)
+  expect((await worker.inspect()).layers).toHaveLength(1)
 }, 30000)
+
+it('bounds the version check and rejects executables that do not identify as Xpra', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'studio-probe-'))
+  onTestFinished(async () => rm(root, { recursive: true, force: true }))
+  const helper = join(root, 'xpra')
+  const wrong = await plugin.probeModeA({ helpers: { xpra: python } })
+  expect(wrong).toMatchObject({ available: false, reason: { code: 'XPRA_VERSION_CHECK_FAILED' }, fallbackMode: 'mode-b' })
+  await writeFile(helper, '#!/bin/sh\nexec sleep 60\n', { mode: 0o600 })
+  const invalid = await plugin.probeModeA({ helpers: { xpra: helper } })
+  expect(invalid).toMatchObject({ available: false, missingHelpers: ['xpra'], reason: { code: 'MISSING_HELPERS' } })
+  await chmod(helper, 0o700)
+  const start = performance.now()
+  const hung = await plugin.probeModeA({ helpers: { xpra: helper } })
+  expect(performance.now() - start).toBeLessThan(4000)
+  expect(hung).toEqual(wrong)
+})
+
+it('rejects alternate desktop backends at the config boundary', async () => {
+  expect(plugin.Config.safeParse({ backend: 'vnc' }).success).toBe(false)
+  expect(plugin.Config.safeParse({ helpers: { x11vnc: missing, websockify: missing } }).success).toBe(false)
+  await expect(plugin.probeModeA({ helpers: { xpra: 'relative/xpra' } })).rejects.toThrow()
+})
 
 it('keeps the isolated iframe offline and restricts the embedding document to the same origin', () => {
   const { sandbox, headers } = plugin.modeAViewer
+  expect(plugin.modeAViewer).toMatchObject({ client: 'xpra-html5', transport: 'websocket', subprotocol: 'binary' })
   expect(sandbox).toBe('allow-scripts')
   const policy = headers['Content-Security-Policy']
   for (const rule of ["frame-ancestors 'self'", "default-src 'none'", "connect-src 'none'", 'sandbox allow-scripts']) {
@@ -154,7 +185,7 @@ it('keeps the isolated iframe offline and restricts the embedding document to th
 })
 
 it('refuses missing credentials, invalid origins, changed tuples, foreign peers, expired and replayed tickets', async () => {
-  const { studio, lease, headers, mint, peer, fiber, ctx } = await web('xpra')
+  const { studio, lease, headers, mint, peer, fiber, ctx } = await web()
   const { origin } = headers
   const ticket = mint()
   expect(ticket.url).not.toContain('qgis.')
@@ -174,7 +205,11 @@ it('refuses missing credentials, invalid origins, changed tuples, foreign peers,
   const expired = vi.spyOn(Date, 'now').mockReturnValue(ticket.expiresAt)
   expect(await upgrade(origin, ticket, headers)).toBe(403)
   expired.mockRestore()
+  await expect(studio.modeA.start({ ...lease, leaseGeneration: lease.leaseGeneration + 1 }))
+    .rejects.toMatchObject({ code: 'STALE_LEASE' })
+  const replaced = mint()
   const foreign = studio.modeA.gateway.mint(lease, { id: 'other', principal: peer.principal, signal: peer.signal })
+  expect(await upgrade(origin, replaced, headers)).toBe(403)
   expect(await upgrade(origin, foreign, headers)).toBe(403)
   const valid = mint()
   const socket = await upgrade(origin, valid, headers)
@@ -187,8 +222,8 @@ it('refuses missing credentials, invalid origins, changed tuples, foreign peers,
   unregister()
 }, 30000)
 
-it.each(['commit', 'abort', 'close'] as const)('revokes pending tickets and closes an active desktop on %s', async (action) => {
-  const { studio, lease, worker, headers, mint, path, pid, profile, binding } = await web(action === 'abort' ? 'vnc' : 'xpra')
+it.each(['commit', 'abort', 'close', 'stop'] as const)('revokes access and reaps Xpra on %s', async (action) => {
+  const { studio, lease, worker, headers, mint, path, pid, xpraPid, profile, binding } = await web()
   const source = join(binding.workspaceRoot, 'points.geojson')
   const copy = join(dirname(path), '../points.geojson')
   expect((await stat(source)).ino).not.toBe((await stat(copy)).ino)
@@ -200,14 +235,17 @@ it.each(['commit', 'abort', 'close'] as const)('revokes pending tickets and clos
   expect((await data)[0]).toEqual(Buffer.from([130, 2, 8, 8]))
   const pending = mint()
   const closed = once(socket, 'close')
+  const stop = () => studio.modeA.stop(lease.sessionId)
   const done = action === 'commit' ? studio.commitModeAHandover(lease)
-    : action === 'abort' ? studio.abortModeAHandover(lease) : studio.close('owner')
+    : action === 'abort' ? studio.abortModeAHandover(lease) : action === 'close' ? studio.close('owner') : stop()
   expect(mint).toThrow()
   expect(await upgrade(headers.origin, pending, headers)).toBe(403)
   await closed
   await done
   expect(() => process.kill(pid, 0)).toThrow()
+  expect(() => process.kill(xpraPid, 0)).toThrow()
   await expect(stat(profile)).rejects.toMatchObject({ code: 'ENOENT' })
+  if (action === 'stop') await studio.abortModeAHandover(lease)
   await expect(stat(path)).rejects.toMatchObject({ code: 'ENOENT' })
   if (action !== 'close') {
     const after = await worker.inspect()

@@ -1,4 +1,4 @@
-"""Supervise a private X display, QGIS and a WebSocket helper until Host EOF or child exit."""
+"""Supervise a private X display, QGIS and Xpra until Host EOF or child exit."""
 import os
 from pathlib import Path
 import select
@@ -70,7 +70,7 @@ def start_display(launch, xvfb):
 
 def main():
     os.umask(0o077)
-    root, project, private, xvfb, qgis, backend, *helpers = sys.argv[1:]
+    root, project, private, xvfb, qgis, xpra = sys.argv[1:]
     children = []
 
     def launch(*args, pass_fds=()):
@@ -90,17 +90,15 @@ def main():
         start_display(launch, xvfb)
         launch(qgis, "--nologo", "--noplugins", "--profiles-path", os.environ["QGIS_CUSTOM_CONFIG_PATH"],
                "--project", private)
-        endpoint = Path.cwd() / "desktop.sock"
-        if backend == "xpra":
-            launch(helpers[0], "shadow", os.environ["DISPLAY"], "--daemon=no", "--bind=" + str(endpoint),
-                   "--ws-upgrade=yes", "--mdns=no", "--pulseaudio=no", "--clipboard=no",
-                   "--file-transfer=no", "--printing=no")
-        else:
-            rfb = Path.cwd() / "rfb.sock"
-            launch(helpers[0], "-display", os.environ["DISPLAY"], "-localhost", "-unixsock", str(rfb),
-                   "-rfbport", "0", "-no6", "-nopw", "-forever", "-shared", "-noclipboard")
-            wait_socket(rfb)
-            launch(helpers[1], "--unix-listen=" + str(endpoint), "--unix-target=" + str(rfb))
+        runtime = Path(os.environ["XDG_RUNTIME_DIR"])
+        endpoint = runtime / "desktop.sock"
+        # HTTP upgrades stay on the private Unix socket, including on hosts with network binds in xpra.conf.
+        launch(xpra, "shadow", os.environ["DISPLAY"], "--daemon=no", "--systemd-run=no",
+               "--socket-dir=" + str(runtime), "--socket-dirs=" + str(runtime), "--socket-permissions=600",
+               "--bind=" + str(endpoint), "--html=on", "--ws-upgrade=yes",
+               "--bind-tcp=", "--bind-ssl=", "--bind-ws=", "--bind-wss=", "--bind-ssh=",
+               "--bind-rfb=", "--bind-vsock=", "--bind-quic=",
+               "--mdns=no", "--pulseaudio=no", "--clipboard=no", "--file-transfer=no", "--printing=no")
         wait_socket(endpoint)
         require(alive())
         print("ready", flush=True)
