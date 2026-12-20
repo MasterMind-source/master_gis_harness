@@ -10,6 +10,7 @@
     "src/index.ts",
     "src/selection.ts",
     "src/types.ts",
+    "src/qgis-interaction.ts",
     "src/preview.ts",
     "src/progressive.ts",
     "src/preview-source.ts",

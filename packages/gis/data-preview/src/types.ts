@@ -1,3 +1,7 @@
+import type { QgisExtent, QgisLayer } from './qgis-interaction.ts'
+
+export type * from './qgis-interaction.ts'
+
 /** Screen-renderable geometry components in the source CRS. */
 export interface MapFeature {
   id: string
@@ -234,7 +238,7 @@ export interface QgisPixel {
   y: number
 }
 
-/** Only visible vector layers can supply a feature on the displayed PNG. */
+/** Only visible vector layers can supply a click-back hit. Owner frames can also expose layer controls. */
 export interface QgisFrame {
   projectRevision: number
   requestSeq: number
@@ -242,6 +246,12 @@ export interface QgisFrame {
   sha256: string
   layers: { layerId: string; dataDigest: string }[]
   selection: QgisSelectionIdentity | null
+  interaction?: {
+    width: number
+    height: number
+    extent: QgisExtent
+    layers: QgisLayer[]
+  }
 }
 
 /** A stale or unauthorized project supplies no viewer data. */

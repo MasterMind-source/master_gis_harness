@@ -11,6 +11,8 @@
     "src/client/index.ts",
     "src/client/Pane.tsx",
     "src/client/QgisPane.tsx",
+    "src/client/QgisLayerControls.tsx",
+    "src/client/QgisLayerEditor.tsx",
     "src/client/AttachSelection.tsx",
     "src/client/DatasetPane.tsx",
     "src/client/MapView.tsx",
@@ -20,7 +22,8 @@
     "src/client/locales.ts",
     "src/client/read-preview.ts",
     "src/client/view-state.ts",
-    "src/types.ts"
+    "src/types.ts",
+    "src/qgis-interaction.ts"
   ],
   "references": [
     {

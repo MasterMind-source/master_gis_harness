@@ -7,7 +7,7 @@ import type { PreviewResult } from '../types.ts'
 import { zh, type GisKey } from './locales.ts'
 import { DatasetPane, type InspectDataset } from './DatasetPane.tsx'
 import type { AttachSelection } from './AttachSelection.tsx'
-import { QgisPane, type FetchQgis } from './QgisPane.tsx'
+import { QgisPane, type FetchQgis, type InteractQgis } from './QgisPane.tsx'
 import { Viewer3DPane, type FetchViewer3D } from './Viewer3DPane.tsx'
 import { readWithBusyRetry } from './read-preview.ts'
 import css from './GisPreview.module.css'
@@ -31,6 +31,7 @@ type PaneProps = {
   attach: AttachSelection
   viewer3d: FetchViewer3D
   qgis: FetchQgis
+  qgisInteract?: InteractQgis | undefined
 }
 
 function stripAddressQuery(address: string): string {
@@ -38,10 +39,10 @@ function stripAddressQuery(address: string): string {
 }
 
 /** @param props - native tab hooks, localized copy, and authenticated remote callbacks. @returns the selected GIS workbench pane. */
-export function Pane({ useTabInfo, t, read, inspect, viewer3d, qgis, attach }: PaneProps) {
+export function Pane({ useTabInfo, t, read, inspect, viewer3d, qgis, qgisInteract, attach }: PaneProps) {
   const { tab } = useTabInfo()
   return <PreviewPane key={tab.navigation.address} tab={tab} t={t} read={read} inspect={inspect}
-    viewer3d={viewer3d} qgis={qgis} attach={attach} />
+    viewer3d={viewer3d} qgis={qgis} qgisInteract={qgisInteract} attach={attach} />
 }
 
 function PreviewPane({
@@ -51,15 +52,16 @@ function PreviewPane({
   inspect,
   viewer3d,
   qgis,
+  qgisInteract,
   attach,
-}: Pick<PaneProps, 't' | 'read' | 'inspect' | 'viewer3d' | 'qgis' | 'attach'> & { tab: PreviewTab }) {
+}: Pick<PaneProps, 't' | 'read' | 'inspect' | 'viewer3d' | 'qgis' | 'qgisInteract' | 'attach'> & { tab: PreviewTab }) {
   const [result, setResult] = useState<PreviewResult | null>(null)
   const [revision, setRevision] = useState(0)
   const address = tab.navigation.address
   const current = useMemo(() => parseFileAddress(stripAddressQuery(address)), [address])
   const isSession = current?.scope === 'session'
   const isViewer3d = isSession && viewer3dPattern.test(current.path)
-  const isQgis = isSession && /\.qgz$/iu.test(current.path)
+  const isQgis = isSession && /\.qg[zs]$/iu.test(current.path)
   const isDataset = isSession && datasetFormat.test(current.path)
 
   useEffect(() => {
@@ -90,7 +92,7 @@ function PreviewPane({
 
       {isQgis ? (
         <QgisPane key={tab.navigation.revision} sessionId={current.sessionId as SessionId} path={current.path}
-          signal={tab.signal} fetchFrame={qgis} attach={attach} t={t} />
+          signal={tab.signal} fetchFrame={qgis} interact={qgisInteract} attach={attach} t={t} />
       ) : isViewer3d ? (
         <Viewer3DPane
           key={tab.navigation.address}

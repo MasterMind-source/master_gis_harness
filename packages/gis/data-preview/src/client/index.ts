@@ -50,6 +50,10 @@ export async function apply(ctx: Context): Promise<void> {
       const reply = await ctx.remote.gisDataPreview.qgisFrame(...args)
       return reply.ok ? reply.value : { ok: false as const }
     }
+    const qgisInteract = async (...args: Parameters<typeof ctx.remote.gisDataPreview.qgisInteract>) => {
+      const reply = await ctx.remote.gisDataPreview.qgisInteract(...args)
+      return reply.ok ? reply.value : { ok: false as const, code: 'UNAVAILABLE' as const }
+    }
     const viewer3d = async (...args: Parameters<typeof ctx.remote.gisDataPreview.viewer3d>) => {
       const reply = await ctx.remote.gisDataPreview.viewer3d(...args)
       return reply.ok ? reply.value : { ok: false as const, code: 'INPUT_CHANGED' as const }
@@ -58,7 +62,7 @@ export async function apply(ctx: Context): Promise<void> {
     ctx.effect(() => ctx.locale.register('gisPreview', { zh, en }))
     ctx.effect(() => ctx.slots.inject('sidebar.right.pane.tab', () => ctx.slots.register(
       { name: 'sidebar.right.pane.tab', key: GIS_ID, locale: 'gisPreview' },
-      props => createElement(Pane, { ...props, read, inspect, viewer3d, qgis, attach }),
+      props => createElement(Pane, { ...props, read, inspect, viewer3d, qgis, qgisInteract, attach }),
     )))
   })
 }

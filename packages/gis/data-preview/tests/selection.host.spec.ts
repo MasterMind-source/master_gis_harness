@@ -4,28 +4,32 @@ import { mkdtemp, rm, writeFile, readFile, utimes, symlink } from 'node:fs/promi
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
+import TypertGateway from '@deepseek-ai/dsh-api-gateway'
 import { mountAgentLoopTestDependencies, mountAgentLoopTestHarness } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import LocalSubprocessRuntime from '@deepseek-ai/dsh-subprocess-local'
+import TypertRegistry from '@deepseek-ai/dsh-typert-registry'
 import { expect, it, onTestFinished, vi } from 'vitest'
+import { ownerPeer } from '../../../api/gateway/tests/peer.ts'
 import { createSessionTestController } from '../../../api/session-controller/tests/test-remote.ts'
 import { MockAdapter, textResponse } from '../../../core/agent-loop/tests/mock-adapter.ts'
 import { installContext } from '../../../preset/gis-context-bridge/src/context.ts'
 import type { SelectionComposer } from './selection-composer.d.ts'
 import GisDataPreview from '../src/index.ts'
-import type { SelectionIntent } from '../src/types.ts'
+import type { QgisFrame, QgisFrameResult, QgisInteraction, QgisInteractionResult, SelectionIntent } from '../src/types.ts'
 
 const python = process.env.GIS_BACKEND_PYTHON ?? '/usr/bin/python3'
 const signal = new AbortController().signal
 const sessionId = SessionId('preview-owner')
 
-async function harness() {
+async function harness(gateway = false) {
   const root = await mkdtemp(join(tmpdir(), 'selection-'))
   const ctx = new Context()
   onTestFinished(async () => {
     await ctx.fiber.dispose()
     await rm(root, { recursive: true, force: true })
   })
+  if (gateway) await ctx.plugin(TypertRegistry)
   await mountAgentLoopTestDependencies(ctx)
   const loop = await mountAgentLoopTestHarness(ctx)
   await ctx.plugin(LocalSubprocessRuntime)
@@ -41,6 +45,15 @@ async function harness() {
   const agent = await loop.create(sessionId, model, { cwd: root })
   const preview = new GisDataPreview(ctx, { workspaceRoot: root, python })
   const scope = { sessionId, workspaceRoot: root }
+  if (gateway) {
+    ctx.effect(() => ctx.typert.lookups.register('workspaceFileScope', {
+      parameter: 'workspaceFileScope', wire: 'workspaceFileScopeId', resource: 'session',
+      hostTypeSymbol: '@deepseek-ai/dsh-api-workspace-files#WorkspaceFileScope',
+      wireTypeSymbol: '@deepseek-ai/dsh-session/types#SessionId',
+      resolve: id => id === sessionId ? scope : undefined,
+    }))
+    await ctx.plugin(TypertGateway)
+  }
   const file = 'points.geojson'
   const path = join(root, file)
   const bytes = JSON.stringify({ type: 'FeatureCollection', name: 'points', features: [
@@ -224,4 +237,84 @@ it('mints real Studio hits through the composer and invalidates drafts after a p
   await owner.dispose()
   expect(worker.pid).toBeUndefined()
   expect(await h.preview.mintSelection(h.scope, intent, signal)).toEqual({ ok: false })
+}, 30000)
+
+it('bridges revision-bound layer edits, attribute pages and spatial selection to the live Studio worker', async () => {
+  const { ctx, root, preview, scope } = await harness(true)
+  const plugin = await import('../../qgis-studio/src/index.ts')
+  await ctx.plugin(plugin)
+  execFileSync(python, ['-I', '-B', join(import.meta.dirname, '../../qgis-studio/tests/project.py'), '--interactive'], {
+    cwd: root, env: { PATH: '/usr/bin:/bin', HOME: root, TMPDIR: root, QT_QPA_PLATFORM: 'offscreen',
+      XDG_CONFIG_HOME: root, XDG_CACHE_HOME: root, XDG_DATA_HOME: root, XDG_RUNTIME_DIR: root,
+      QGIS_CUSTOM_CONFIG_PATH: join(root, 'profile') },
+  })
+  const path = 'map.qgz'
+  const worker = await ctx.gisQgisStudio.open(sessionId, { python, workspaceRoot: root, projectPath: path,
+    timeoutMs: 15000, initialRevision: 5 })
+  const view = { width: 160, height: 160, extent: [9, 19, 11, 21] as [number, number, number, number] }
+  await worker.render(view)
+  const remote = (method: string, args: object) => ctx.typertGateway.invoke({
+    peer: ownerPeer(ctx), signal, namespace: 'gisDataPreview', method, args: { workspaceFileScopeId: sessionId, path, ...args },
+  })
+  const loaded = await remote('qgisFrame', { pixel: null }) as QgisFrameResult
+  if (!loaded.ok) throw new Error('Missing Studio frame')
+  const initial = loaded.frame
+  const layerId = initial.interaction?.layers.find(layer => layer.kind === 'vector')?.layerId
+  if (!layerId) throw new Error('Missing editable vector layer')
+  expect(initial.interaction).toMatchObject({ ...view, layers: expect.arrayContaining([
+    { name: 'places', kind: 'vector', visible: true, layerId },
+    { name: 'cells', kind: 'raster', visible: true, layerId: expect.any(String) },
+  ]) })
+  const interact = (frame: QgisFrame, command: QgisInteraction, overrides: object = {}) =>
+    remote('qgisInteract', {
+      frameKey: { projectRevision: frame.projectRevision, requestSeq: frame.requestSeq }, command, ...overrides,
+    }) as Promise<QgisInteractionResult>
+  const changedFrame = (reply: QgisInteractionResult) => {
+    if (!reply.ok || !reply.frame) throw new Error('Expected an acknowledged edit and a redrawn frame')
+    expect(reply.frame.projectRevision).toBe(reply.result.projectRevision)
+    return reply.frame
+  }
+  const page = { action: 'query_attributes', layerId, limit: 2, offset: 1, orderBy: { field: 'score', direction: 'desc' },
+    selectedOnly: false } as const
+  expect(await interact(initial, page)).toMatchObject({
+    ok: true, result: { action: 'query_attributes', projectRevision: 5, filteredCount: 4,
+      rows: [{ fid: 11 }, { fid: '9007199254740993' }] },
+  })
+
+  const style = { action: 'set_layer_style', layerId, opacity: 0.45, colorRamp: 'plasma',
+    classification: { kind: 'graduated', field: 'score', method: 'equal_interval', classes: 3 } } as const
+  expect(await preview.qgisInteract(scope, path, initial, style, signal)).toEqual({ ok: false, code: 'UNAVAILABLE' })
+  expect(await interact(initial, style, { command: { action: 'inspect_layout', layoutId: 'sheet' } }))
+    .toEqual({ ok: false, code: 'INVALID_INPUT' })
+  expect(await interact(initial, style, { path: 'points.geojson' })).toEqual({ ok: false, code: 'INVALID_INPUT' })
+  expect(await interact(initial, style, { frameKey: { projectRevision: 5, requestSeq: 0 } })).toEqual({ ok: false, code: 'STALE' })
+  const styled = changedFrame(await interact(initial, style))
+  expect(styled.projectRevision).toBe(6)
+  expect(styled.png).not.toBe(initial.png)
+  expect(await interact(initial, style)).toEqual({ ok: false, code: 'STALE' })
+
+  const filter = { action: 'set_layer_filter', layerId } as const
+  expect(await interact(styled, { ...filter, expression: 'bad_function()' })).toEqual({ ok: false, code: 'INVALID_EXPRESSION' })
+  const applied = await interact(styled, { ...filter, expression: 'score >= 20' })
+  expect(applied).toMatchObject({ ok: true, result: { matchedCount: 3 } })
+  const subset = changedFrame(applied)
+  const cleared = await interact(subset, { ...filter, expression: null })
+  expect(cleared).toMatchObject({ ok: true, result: { matchedCount: 4, expression: null } })
+  const unfiltered = changedFrame(cleared)
+
+  const select = { action: 'select_features', layerId } as const
+  const toggled = await interact(unfiltered, { ...select, mode: 'toggle', fids: ['9007199254740993'] })
+  expect(toggled).toMatchObject({ ok: true, result: { selectedFids: ['9007199254740993'] } })
+  const highlighted = changedFrame(toggled)
+  expect(highlighted.png).not.toBe(unfiltered.png)
+  expect(await interact(highlighted, { ...page, offset: 0, selectedOnly: true })).toMatchObject({
+    ok: true, result: { filteredCount: 1, rows: [{ fid: '9007199254740993' }] },
+  })
+  const point = await interact(highlighted, { ...select, mode: 'replace', point: { x: 10, y: 20, tolerance: 0.05 } })
+  expect(point).toMatchObject({ ok: true, result: { selectedFids: [42] } })
+  const box = await interact(changedFrame(point), { ...select, mode: 'replace', bbox: [9.3, 19.3, 9.7, 20.7] })
+  expect(box).toMatchObject({ ok: true, result: { selectedFids: [9, '9007199254740993'], selectedCount: 2 } })
+  expect(await interact(changedFrame(box), { ...select, mode: 'clear' })).toMatchObject({
+    ok: true, result: { selectedFids: [], selectedCount: 0 }, frame: { png: unfiltered.png },
+  })
 }, 30000)

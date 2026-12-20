@@ -1,5 +1,6 @@
 /** Opaque viewer communication. Only the trusted srcdoc contains the per-document proof. */
 import type { QgisFrame, QgisPixel } from '../types.ts'
+import type { QgisSpatialTarget } from '../qgis-interaction.ts'
 import { qgisClickBack } from '../click-back.ts'
 
 /** Session and artifact identity bound to one trusted viewer document. */
@@ -129,6 +130,32 @@ export function verifiedQgisPixel(event: MessageEvent<unknown>, frame: Window | 
   return { projectRevision: displayed.projectRevision, requestSeq: displayed.requestSeq, x: data.x, y: data.y }
 }
 
+/** Read a point or rectangle from the authorized viewer in project coordinates.
+ * @param event - Viewer gesture with image pixel coordinates.
+ * @param frame - Mounted viewer window.
+ * @param current - Per-load authorization.
+ * @param displayed - Render with its actual extent and pixel dimensions.
+ * @returns A Studio spatial selector for this frame, or null for an invalid gesture.
+ */
+export function verifiedQgisSpatialTarget(event: MessageEvent<unknown>, frame: Window | null, current: ViewerLoad,
+  displayed: QgisFrame): QgisSpatialTarget | null {
+  if (!displayed.interaction) return null
+  const { width, height, extent: [west, south, east, north] } = displayed.interaction
+  const dx = (east - west) / width
+  const dy = (north - south) / height
+  const pixel = verifiedQgisPixel(event, frame, current, displayed)
+  if (pixel && pixel.x < width && pixel.y < height) {
+    return { point: { x: west + pixel.x * dx, y: north - pixel.y * dy, tolerance: 4 * Math.max(dx, dy) } }
+  }
+  const box = message(event, frame, current, 'gis-qgis-box')
+  if (!box || box.requestSeq !== displayed.requestSeq) return null
+  const { x, y, right, bottom } = box
+  if (typeof x !== 'number' || typeof y !== 'number' || typeof right !== 'number' || typeof bottom !== 'number'
+    || ![x, y, right, bottom].every(Number.isSafeInteger) || x < 0 || y < 0
+    || x >= right || y >= bottom || right > width || bottom > height) return null
+  return { bbox: [west + x * dx, north - bottom * dy, west + right * dx, north - y * dy] }
+}
+
 /** Build an offline viewer for a single Studio frame. The proof stays in the opaque document.
  * @param sessionId - Authorized Session.
  * @param artifactRef - Relative project path.
@@ -142,20 +169,70 @@ export function prepareQgisViewer(sessionId: string, artifactRef: string, frame:
   const payload = JSON.stringify({ ...grant, requestSeq: frame.requestSeq, selection: frame.selection }).replaceAll('<', '\\u003c')
   const html = `<!doctype html><meta http-equiv="Content-Security-Policy"
     content="default-src 'none'; img-src data:; script-src 'nonce-${nonce}'; style-src 'nonce-${nonce}'; base-uri 'none'">
-    <style nonce="${nonce}">body{margin:0;display:grid;height:100vh;place-items:center}img{max-width:100%;max-height:100vh;cursor:crosshair}</style>
-    <img src="data:image/png;base64,${frame.png}">
+    <style nonce="${nonce}">
+      body{margin:0;display:grid;height:100vh;place-items:center;overflow:hidden}
+      img{display:block;max-width:100%;max-height:100vh;cursor:crosshair;touch-action:none}
+      #box{position:fixed;pointer-events:none;border:1px dashed white;outline:1px solid black}
+    </style>
+    <img draggable="false" alt="" src="data:image/png;base64,${frame.png}"><div id="box" hidden></div>
     <script nonce="${nonce}">
       const hit = ${payload}
       const image = document.querySelector('img')
+      const box = document.getElementById('box')
+      let drag
+      const locate = (e, rect) => ({
+        x: Math.max(0, Math.min(rect.width, e.clientX - rect.left)),
+        y: Math.max(0, Math.min(rect.height, e.clientY - rect.top)),
+      })
+      const bounds = (start, end) => ({
+        x: Math.min(start.x, end.x), y: Math.min(start.y, end.y),
+        right: Math.max(start.x, end.x), bottom: Math.max(start.y, end.y),
+      })
+      const reset = () => { drag = undefined; box.hidden = true }
       addEventListener('message', event => {
         if (event.source !== parent || event.data?.type !== 'gis-boot') return
         const {challenge, loadGeneration} = event.data
         const send = data => parent.postMessage({...hit, challenge, loadGeneration, ...data}, '*')
         if (hit.selection) send({type:'gis-qgis-pick'})
-        image.onclick = e => {
+        if (!${Boolean(frame.interaction)}) {
+          image.onclick = e => {
+            const rect = image.getBoundingClientRect()
+            send({type:'gis-qgis-pixel', x:Math.floor((e.clientX-rect.left)*image.naturalWidth/rect.width),
+              y:Math.floor((e.clientY-rect.top)*image.naturalHeight/rect.height)})
+          }
+          return
+        }
+        reset()
+        image.onpointerdown = e => {
+          if (!e.isPrimary || e.button !== 0) return
           const rect = image.getBoundingClientRect()
-          send({type:'gis-qgis-pixel', x:Math.floor((e.clientX-rect.left)*image.naturalWidth/rect.width),
-            y:Math.floor((e.clientY-rect.top)*image.naturalHeight/rect.height)})
+          drag = { id: e.pointerId, rect, start: locate(e, rect) }
+          image.setPointerCapture(e.pointerId)
+        }
+        image.onpointermove = e => {
+          if (!drag || drag.id !== e.pointerId) return
+          const { rect, start } = drag
+          const { x, y, right, bottom } = bounds(start, locate(e, rect))
+          box.hidden = right - x < 3 && bottom - y < 3
+          Object.assign(box.style, { left: rect.left + x + 'px', top: rect.top + y + 'px',
+            width: right - x + 'px', height: bottom - y + 'px' })
+        }
+        image.onlostpointercapture = reset
+        image.onpointerup = e => {
+          if (!drag || drag.id !== e.pointerId) return
+          const { rect, start } = drag
+          const { x, y, right, bottom } = bounds(start, locate(e, rect))
+          reset()
+          if (!rect.width || !rect.height || !image.naturalWidth || !image.naturalHeight) return
+          const sx = image.naturalWidth / rect.width, sy = image.naturalHeight / rect.height
+          const left = Math.min(image.naturalWidth - 1, Math.floor(x * sx))
+          const top = Math.min(image.naturalHeight - 1, Math.floor(y * sy))
+          if (right - x < 3 && bottom - y < 3) {
+            send({type:'gis-qgis-pixel', x:left, y:top})
+          } else {
+            send({type:'gis-qgis-box', x:left, y:top, right:Math.max(left + 1, Math.ceil(right * sx)),
+              bottom:Math.max(top + 1, Math.ceil(bottom * sy))})
+          }
         }
       })
     </script>`

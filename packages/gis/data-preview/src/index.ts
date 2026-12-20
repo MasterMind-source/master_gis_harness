@@ -8,6 +8,9 @@ import { isAbsolute, resolve } from 'node:path'
 import { selectionReader } from './selection.ts'
 import type { QgisDesktopResult, QgisFrame, QgisFrameResult, QgisPixel, QgisSelectionIdentity,
   QgisTicket, SelectionIntent, SelectionResult } from './types.ts'
+import type {
+  QgisExtent, QgisFrameKey, QgisInteraction, QgisInteractionError, QgisInteractionResult, QgisInteractionValue, QgisLayer,
+} from './qgis-interaction.ts'
 import { readPreview, withPreviewFile } from './preview.ts'
 import { previewRunner } from './runner.ts'
 import { SnapshotCache } from './snapshots.ts'
@@ -18,16 +21,56 @@ export type * from './types.ts'
 export { qgisClickBack } from './click-back.ts'
 
 // Optional Host services. Static previews also run without an Agent preset.
+interface StudioView {
+  width: number
+  height: number
+  extent: QgisExtent
+}
+interface StudioWorker {
+  readonly projectRevision: number
+  preview(path: string, pixel: QgisPixel | null): Promise<QgisFrame & StudioView>
+  inspect(): Promise<{ project: { revision: number }; layers: QgisLayer[] }>
+  interact(revision: number, command: QgisInteraction): Promise<QgisInteractionValue>
+  render(view: StudioView, revision: number): Promise<QgisFrameKey>
+}
 interface Studio {
-  current(sessionId: string, root: string): {
-    preview(path: string, pixel: QgisPixel | null): Promise<QgisFrame>
-  }
+  current(sessionId: string, root: string): StudioWorker
   desktop: {
     run(sessionId: WorkspaceFileScope['sessionId'], root: string, action: 'mode_a_start' | 'mode_a_ticket',
       projectId: string, leaseGeneration: number, peer: PeerScope, signal: AbortSignal): Promise<QgisTicket | { backend: 'xpra' | 'vnc' }>
   }
   verifySelection(sessionId: string, root: string, selection: QgisSelectionIdentity): Promise<{ path: string; sha256: string }>
 }
+
+const studioProjectMaxBytes = 256 * 1024 * 1024
+const studioLayerActions = new Set(['set_layer_style', 'set_layer_filter', 'query_attributes', 'select_features'])
+
+async function editableFrame(worker: StudioWorker, frame: QgisFrame & StudioView): Promise<QgisFrame> {
+  const { project, layers } = await worker.inspect()
+  if (project.revision !== frame.projectRevision || worker.projectRevision !== frame.projectRevision) {
+    throw new Error('Studio frame changed while reading layers')
+  }
+  const { width, height, extent } = frame
+  const editableLayers = layers.map(({ layerId, name, kind, visible }) => ({ layerId, name, kind, visible }))
+  return { ...frame, interaction: { width, height, extent, layers: editableLayers } }
+}
+
+function interactionError(error: unknown): QgisInteractionError {
+  const code = error instanceof Error && 'code' in error ? error.code : null
+  switch (code) {
+    case 'INVALID_INPUT':
+    case 'INVALID_EXPRESSION':
+    case 'DRAFT_PENDING':
+      return code
+    case 'STALE':
+    case 'STALE_LEASE':
+    case 'DATA_CHANGED':
+      return 'STALE'
+    default:
+      return 'UNAVAILABLE'
+  }
+}
+
 interface ViewerAgent {
   id: string
   ctx?: Context
@@ -175,15 +218,74 @@ export class GisDataPreview extends TypertRemoteService {
     const studio = this.ctx.get('gisQgisStudio') as Studio | undefined
     const session = this.ctx.get('sessions')?.get(sessionId)
     if (!studio || !session || session.header.cwd !== workspaceRoot || signal.aborted) return { ok: false }
+    const owner = this.ctx.invocation?.peer.principal.kind === 'owner'
     try {
       const worker = studio.current(sessionId, workspaceRoot)
-      const frame = await withPreviewFile(this.options.workspaceRoot, workspaceRoot, path, 256 * 1024 * 1024,
-        () => worker.preview(path, pixel))
+      const frame = await withPreviewFile(this.options.workspaceRoot, workspaceRoot, path, studioProjectMaxBytes, async () => {
+        const preview = await worker.preview(path, pixel)
+        return owner && typeof worker.interact === 'function' ? editableFrame(worker, preview) : preview
+      })
       signal.throwIfAborted()
       if (this.ctx.get('sessions')?.get(sessionId) !== session
         || this.ctx.get('gisQgisStudio') !== studio || studio.current(sessionId, workspaceRoot) !== worker) return { ok: false }
       return { ok: true, frame }
     } catch { return { ok: false } }
+  }
+
+  /** Run a layer command against the owner's currently displayed Studio frame.
+   * @param workspaceFileScope - Authenticated Session and workspace.
+   * @param path - Relative name of the already open project.
+   * @param frameKey - Revision and sequence of the displayed PNG.
+   * @param command - Layer edit, attribute query or selection.
+   * @param signal - Request lifetime.
+   * @returns A structured refusal or the worker result, including redraw status for an acknowledged mutation.
+   */
+  @Remote
+  async qgisInteract(workspaceFileScope: WorkspaceFileScope, path: string, frameKey: QgisFrameKey,
+    command: QgisInteraction, signal: AbortSignal): Promise<QgisInteractionResult> {
+    const { sessionId, workspaceRoot } = workspaceFileScope
+    const peer = this.ctx.invocation?.peer
+    const studio = this.ctx.get('gisQgisStudio') as Studio | undefined
+    const session = this.ctx.get('sessions')?.get(sessionId)
+    if (!peer || peer.principal.kind !== 'owner' || !studio || !session || session.header.cwd !== workspaceRoot) {
+      return { ok: false, code: 'UNAVAILABLE' }
+    }
+    if (!isRequestObject(command) || !studioLayerActions.has(command.action) || !isRequestObject(frameKey)
+      || !Number.isSafeInteger(frameKey.projectRevision) || !Number.isSafeInteger(frameKey.requestSeq)) {
+      return { ok: false, code: 'INVALID_INPUT' }
+    }
+    const lifetime = AbortSignal.any([signal, peer.signal])
+    try {
+      lifetime.throwIfAborted()
+      const worker = studio.current(sessionId, workspaceRoot)
+      const live = () => !lifetime.aborted && this.ctx.get('sessions')?.get(sessionId) === session
+        && session.header.cwd === workspaceRoot && this.ctx.get('gisQgisStudio') === studio
+        && studio.current(sessionId, workspaceRoot) === worker
+      const reply = await withPreviewFile(this.options.workspaceRoot, workspaceRoot, path, studioProjectMaxBytes,
+        async (): Promise<QgisInteractionResult> => {
+          if (!live()) return { ok: false, code: 'STALE' }
+          const shown = await worker.preview(path, null)
+          if (!live() || shown.projectRevision !== frameKey.projectRevision || shown.requestSeq !== frameKey.requestSeq) {
+            return { ok: false, code: 'STALE' }
+          }
+          const result = await worker.interact(frameKey.projectRevision, command)
+          if (!live()) return { ok: false, code: 'STALE' }
+          if (result.action === 'query_attributes') return { ok: true, result }
+          try {
+            const { width, height, extent } = shown
+            const drawn = await worker.render({ width, height, extent }, result.projectRevision)
+            const refreshed = await worker.preview(path, null)
+            const frame = refreshed.requestSeq === drawn.requestSeq && refreshed.projectRevision === result.projectRevision
+              ? await editableFrame(worker, refreshed) : null
+            return { ok: true, result, frame }
+          } catch (_redrawError) {
+            return { ok: true, result, frame: null }
+          }
+        })
+      return live() ? reply : { ok: false, code: 'STALE' }
+    } catch (error) {
+      return { ok: false, code: interactionError(error) }
+    }
   }
 
   /** Dispatch a desktop tool for the owner of the current Gateway invocation.
