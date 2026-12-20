@@ -126,8 +126,14 @@ function privateBindingNodes(definition: DagReceiptBundle<DagReceiptStep>['dagDe
   return affected
 }
 
-function portableReceipt(step: DagReceiptStep, privateBindings: boolean) {
-  const metadata = redactWorkflowFields(object(step.metadata))
+function portableReceipt(step: DagReceiptStep, privateBindings: boolean, hasDefinition: boolean) {
+  const original = object(step.metadata)
+  const { inputBindings, ...other } = original
+  const metadata = redactWorkflowFields(hasDefinition ? original : other)
+  if (!hasDefinition && inputBindings !== undefined) {
+    // Only artifact records and execution-time file evidence can locate data for legacy receipts.
+    metadata.inputBindings = '[redacted]'
+  }
   if (privateBindings) {
     // Historical edge bindings can rename a slot again. Keep only the names when their source used credentials.
     if (metadata.inputBindings !== undefined) {
@@ -190,6 +196,7 @@ function summaryDocuments(summary: ResearchBatchSummary | undefined): ArchiveDoc
 }
 
 /** Export a lightweight RO-Crate 1.1 ZIP for a completed workflow.
+ * Legacy receipts without a DAG definition expose file evidence separately from redacted input bindings.
  * @param ctx - Host file and sandbox policy providers.
  * @param settings - Local delivery configuration.
  * @param request - Host run, scheduler verifier, Session, destination and optional batch summary.
@@ -228,7 +235,7 @@ export async function runResearchRoCrate<S extends DagReceiptStep>(
     receipts: bundle.receipts.map((step) => {
       const { batchSource } = object(step.metadata)
       const affected = privateBindings.has(step.stepId) || (typeof batchSource === 'string' && privateBindings.has(batchSource))
-      return { ...step, ...portableReceipt(step, affected) }
+      return { ...step, ...portableReceipt(step, affected, dagDefinition !== undefined) }
     }),
   }
   const items: ResearchItem[] = []

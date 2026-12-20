@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { WorkflowValidationError } from '@deepseek-ai/dsh-gis-agent-planning'
+import { csvTableRecords } from '@deepseek-ai/dsh-gis-plugin-catalog/contracts'
 import {
   GisWorkflowRunner, GisWorkflowStore, verifyStepReceipt, workflowBatchSummaryCsv, workflowBatchSummaryJson,
 } from '@deepseek-ai/dsh-schedule'
@@ -307,32 +308,69 @@ for (const format of ['csv', 'rows']) {
     assert.equal(archived.report.rows[0].itemKey, '{"station":"S1"}')
   })
 
-  test(format + ' batch refuses a renamed credential input and masks its historical receipt and action params', async t => {
+  test(format + ' batch masks renamed historical credential bindings with and without a DAG definition', async t => {
     const marker = 'synthetic-crate-bound-' + format
     const key = '{"station":"S1"}'
-    const sample = step(1, { stepId: 'each', itemKey: key, toolName: null, metadata: { batchSource: 'source' } })
-    const collect = step(2, { stepId: 'collect', itemKey: '', toolName: null, upstreamReceiptDigests: [sample.receiptDigest],
-      metadata: { collectedFrom: sample.stepId, inputBindings: { input: [{ data: marker }] }, inputFiles: [
-        { path: marker + '.nc', sha256: sha(marker), sizeBytes: marker.length, evidence: 'recorded-at-execution' },
-      ] } })
-    const env = await workspace(t, [sample, collect])
-    const runner = batchLedger(t, env)
     const batch = credentialBatch(format, marker)
-    batch.sources.survey.inputs.data = 'api_key'
+    const table = batch.sources.survey
+    table.inputs.data = 'api_key'
+    const [header, row] = format === 'csv' ? [...csvTableRecords(table.csv)].map(record => record.cells) : []
+    const bound = { data: format === 'csv' ? row[header.indexOf(table.inputs.data)] : table.rows[0][table.inputs.data] }
+    assert.equal(bound.data, marker)
+    const input = step(1, { stepId: 'source', itemKey: '', toolName: null })
+    const unverified = { path: marker + '.nc', sha256: sha(marker), sizeBytes: marker.length }
+    const sample = step(2, { stepId: 'each', itemKey: key, toolName: null, upstreamReceiptDigests: [input.receiptDigest],
+      metadata: { batchSource: 'source', inputBindings: { input: bound, unverified } } })
+    const collect = step(3, { stepId: 'collect', itemKey: '', toolName: null, upstreamReceiptDigests: [sample.receiptDigest],
+      metadata: { collectedFrom: sample.stepId, inputBindings: { input: [bound] } } })
+    const raw = { path: 'survey.tif', sha256: sha('recorded input'), sizeBytes: 12, evidence: 'recorded-at-execution' }
+    const output = source('survey.zarr', 'recorded output')
+    const inspect = step(4, { stepId: 'inspect', outputArtifacts: [output],
+      metadata: { inputFiles: [raw], inputBindings: { source: raw.path, band: 2 } } })
+    const receipts = [input, sample, collect, inspect]
+    const verifiedDigests = receipts.map(receipt => receipt.receiptDigest)
+    const env = await workspace(t, receipts)
+    const runner = batchLedger(t, env)
     const workflow = batchWorkflow(batch)
     assert.throws(() => runner.createRun(workflow, env.request.session.id), WorkflowValidationError)
     assert.equal(runner.db.prepare('SELECT count(*) AS count FROM workflow_step_receipts').get().count, 0)
-    env.bundle.dagDefinition = { nodes: workflow.nodes.map(node => ({ ...node, inputPorts: [] })), edges: workflow.edges }
-    assert.ok(env.bundle.receipts.every(verifyStepReceipt))
     env.request.batchSummary = summary([sample], key, { station: 'S1' })
-    await env.export()
 
-    const { bundle, graph } = archivedBatch(env, marker)
-    const archived = bundle.receipts.find(receipt => receipt.stepId === 'collect')
-    assert.equal(archived.receiptDigest, collect.receiptDigest)
-    assert.deepEqual(archived.metadata.inputBindings, { input: '[redacted]' })
-    assert.deepEqual(fields(graph.get('#step-' + collect.receiptDigest)).params, { dataType: 'string[]', input: '[redacted]' })
-    assert.deepEqual(env.bundle.receipts[1].metadata.inputBindings, { input: [{ data: marker }] })
+    env.bundle.dagDefinition = {
+      nodes: [...workflow.nodes.map(node => ({ ...node, inputPorts: [] })),
+        { nodeId: 'inspect', kind: 'tool', toolName: inspect.toolName, params: {}, inputPorts: [] }],
+      edges: workflow.edges,
+    }
+    for (const hasDefinition of [true, false]) {
+      if (!hasDefinition) delete env.bundle.dagDefinition
+      assert.ok(env.bundle.receipts.every(verifyStepReceipt))
+      assert.deepEqual((await env.export()).inputs, [])
+
+      const { bundle, graph } = archivedBatch(env, marker)
+      assert.equal(Object.hasOwn(bundle, 'dagDefinition'), hasDefinition)
+      assert.deepEqual(bundle.receipts.map(receipt => receipt.receiptDigest), verifiedDigests)
+      const archived = bundle.receipts.find(receipt => receipt.stepId === 'collect')
+      const params = fields(graph.get('#step-' + collect.receiptDigest)).params
+      if (hasDefinition) {
+        assert.deepEqual(archived.metadata.inputBindings, { input: '[redacted]' })
+        assert.deepEqual(params, { dataType: 'string[]', input: '[redacted]' })
+      } else {
+        for (const receipt of bundle.receipts.slice(1)) assert.equal(receipt.metadata.inputBindings, '[redacted]')
+        assert.equal(params, undefined)
+      }
+      assert.deepEqual(env.bundle.receipts[2].metadata.inputBindings, { input: [{ data: marker }] })
+      assert.ok(env.bundle.receipts.every(verifyStepReceipt))
+      const action = graph.get('#step-' + inspect.receiptDigest)
+      const [externalInput] = action.object.map(ref => graph.get(ref['@id']))
+      const [externalOutput] = action.result.map(ref => graph.get(ref['@id']))
+      for (const [file, evidence] of [[externalInput, raw], [externalOutput, output]]) {
+        assert.equal(file.name, evidence.path)
+        assert.equal(file.contentSize, String(evidence.sizeBytes))
+        assert.equal(fields(file).sha256, evidence.sha256)
+        assert.equal(fields(file).hashEvidence, 'recorded-at-execution')
+      }
+      await rm(env.destination)
+    }
   })
 
   test(format + ' batch refuses credential keys and output templates and masks historical keys in all archive documents', async t => {
@@ -383,6 +421,7 @@ test('additional scientific decoder suffixes stay outside the ZIP with digest an
     toolName: 'gis_format_decode', outputArtifacts: [recorded], metadata: { inputBindings: { inputs: [...formats.keys()] } },
   })
   const env = await workspace(t, [decode])
+  env.bundle.dagDefinition = { nodes: [], edges: [] }
   for (const path of formats.keys()) await writeFile(join(env.root, path), 'content of ' + path)
   assert.deepEqual((await env.export()).inputs, [])
   const files = unzip(env.destination)
@@ -412,6 +451,7 @@ test('RO-Crate describes delivered charts and tables, offline datasets and the c
   const quality = step(3, { toolName: 'dataset.schema_validate', upstreamReceiptDigests: [chart.receiptDigest],
     outputArtifacts: [source('summary.json', '{"dimensions":"checked"}')] })
   const env = await workspace(t, [decode, chart, quality])
+  env.bundle.dagDefinition = { nodes: [], edges: [] }
   env.request.batchSummary = summary([decode, chart, quality])
   for (const [path, bytes] of [...chartFiles, ['summary.json', '{"dimensions":"checked"}'], ['raw.nc', raw]]) {
     await writeFile(join(env.root, path), bytes)
@@ -438,7 +478,7 @@ test('RO-Crate describes delivered charts and tables, offline datasets and the c
   assert.deepEqual(graph.get('ro-crate-metadata.json').about, { '@id': './' })
   const root = graph.get('./')
   assert.equal(root['@type'], 'Dataset')
-  assert.deepEqual(fields(root), { ...run, receiptCount: 3 })
+  assert.deepEqual(fields(root), { ...run, dagDefinition: env.bundle.dagDefinition, receiptCount: 3 })
   const external = root.hasPart.slice(-2).map(part => graph.get(part['@id']))
   assert.deepEqual(external.map(node => node.name), ['decoded.tif', 'raw.nc'])
   assert.equal(external[0].encodingFormat, 'image/tiff')
@@ -526,6 +566,7 @@ test('research refuses changed, oversized, empty, linked or malformed files and 
   }
   await symlink('target.svg', join(env.root, 'raw.nc'))
   env.bundle.receipts = [step(1, { metadata: { inputBindings: { source: 'raw.nc' } } })]
+  env.bundle.dagDefinition = { nodes: [], edges: [] }
   await refused(env, 'GIS_DELIVERY_RO_CRATE_EXTERNAL')
   await rm(join(env.root, 'raw.nc'))
   await writeFile(join(env.root, 'raw.nc'), 'different bytes')
