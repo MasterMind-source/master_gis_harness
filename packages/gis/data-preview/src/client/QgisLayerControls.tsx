@@ -108,12 +108,12 @@ function VectorLayerControls({ layer, frame, signal, disabled, queryAttributes, 
           {t('qgisSelectedOnly')}
         </label>
         <button type="button" className={css.btn} disabled={!current || !selected.size}
-          onClick={() => select({ mode: 'clear' })}>{t('qgisClearSelection')}</button>
+          onClick={() => { select({ mode: 'clear' }) }}>{t('qgisClearSelection')}</button>
       </header>
       {queryError && <div role="alert" className={css.alert}>
         {t(queryError === 'stale' ? 'qgisStaleFrame' : 'qgisAttributesFailed')}
         <button type="button" className={css.btn} disabled={disabled}
-          onClick={queryError === 'stale' ? reload : () => setRetry(value => value + 1)}>{t('retry')}</button>
+          onClick={queryError === 'stale' ? reload : () => { setRetry(value => value + 1) }}>{t('retry')}</button>
       </div>}
       {selectionFailed && <div role="alert" className={css.alert}>{t('qgisSelectionFailed')}</div>}
       {data && !data.rows.length && <div className={css.muted}>{t('qgisNoAttributes')}</div>}
@@ -138,7 +138,7 @@ function VectorLayerControls({ layer, frame, signal, disabled, queryAttributes, 
             return <tr key={row.fid} className={checked ? css.tableRowSelected : undefined} onClick={toggle}>
               <td><label className={css.fieldLabel}>
                 <input type="checkbox" checked={checked} disabled={!current} onChange={toggle}
-                  onClick={event => event.stopPropagation()} />
+                  onClick={(event) => { event.stopPropagation() }} />
                 {row.fid}
               </label></td>
               {columns.map((column, index) => <td key={column.name}>{row.values[index]?.toString() ?? '—'}</td>)}
@@ -165,9 +165,9 @@ function VectorLayerControls({ layer, frame, signal, disabled, queryAttributes, 
         </label>
         <button type="submit" className={css.btn} disabled={!current}>{t('qgisGoToOffset')}</button>
         <button type="button" className={css.btn} disabled={!current || !offset}
-          onClick={() => setOffset(Math.max(0, offset - limit))}>{t('previous')}</button>
+          onClick={() => { setOffset(Math.max(0, offset - limit)) }}>{t('previous')}</button>
         <button type="button" className={css.btn} disabled={!current || offset >= maxOffset || offset + limit >= count}
-          onClick={() => setOffset(Math.min(offset + limit, maxOffset))}>{t('next')}</button>
+          onClick={() => { setOffset(Math.min(offset + limit, maxOffset)) }}>{t('next')}</button>
       </form>
     </section>
   </>

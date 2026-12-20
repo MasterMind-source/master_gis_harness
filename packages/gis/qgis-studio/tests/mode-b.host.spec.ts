@@ -399,7 +399,7 @@ it('binds live QML and QPT snapshots through the layout bridge and honors histor
   const renderer = qml.match(/<renderer-v2[\s\S]*?<\/renderer-v2>/u)?.[0]
   if (!renderer) throw new Error('Exported QML has no renderer')
   const qpt = (await worker.exportDocument({ format: 'qpt', layoutId })).value.document.replace(/<!DOCTYPE[^>]*>/u, '')
-  async function install(version: string) {
+  const install = async (version: string) => {
     const color = version === '1' ? '210,10,20,255' : '10,20,210,255'
     const styled = renderer.replace(/"(?:[0-9]{1,3},){3}255(?:,[^"]*)?"/gu, `"${color}"`)
     await writeFile(join(source, 'points.qml'), `<qgis><!-- ${version} -->${styled}</qgis>`)
@@ -638,7 +638,8 @@ it('edits layout items through the Session tool and renders the revised first pa
   const legend = inspection.items.find(item => item.kind === 'legend')!
   const scaleBar = inspection.items.find(item => item.kind === 'scalebar')!
   expect(heading).toMatchObject({ name: 'heading', visible: true, text: 'Original heading', widthMm: 80 })
-  expect(map).toMatchObject({ name: 'main', extent: view.extent, scale: expect.any(Number) })
+  const initialScale: unknown = expect.any(Number)
+  expect(map).toMatchObject({ name: 'main', extent: view.extent, scale: initialScale })
   expect(legend).toMatchObject({ title: 'Original legend' })
   expect(scaleBar).toMatchObject({ title: 'km' })
   const before = await worker.renderLayout(layoutId, 7)
@@ -659,14 +660,14 @@ it('edits layout items through the Session tool and renders the revised first pa
   expect(await exec({ ...command, itemId: map.itemId, changes: { extent: [9.5, 19.5, 10.5, 20.5] } }))
     .toMatchObject({ item: { extent: [9.5, 19.5, 10.5, 20.5] } })
   const scaled = await exec({ ...command, itemId: map.itemId, changes: { scale: 1000000 } })
-  expect(scaled).toMatchObject({ item: { scale: expect.closeTo(1000000, -2) } })
+  const targetScale: unknown = expect.closeTo(1000000, -2)
+  expect(scaled).toMatchObject({ item: { scale: targetScale } })
   expect(await exec({ ...command, itemId: legend.itemId, changes: { title: 'Map legend', visible: false } }))
     .toMatchObject({ item: { title: 'Map legend', visible: false } })
   expect(await exec({ ...command, itemId: scaleBar.itemId, changes: { title: 'kilometres' } }))
     .toMatchObject({ item: { title: 'kilometres' } })
-  expect(await exec({ action: 'inspect_layout', layoutId })).toMatchObject({
-    items: expect.arrayContaining([expect.objectContaining({ itemId: heading.itemId, text: 'Reviewed map' })]),
-  })
+  const layoutItems: unknown = expect.arrayContaining([expect.objectContaining({ itemId: heading.itemId, text: 'Reviewed map' })])
+  expect(await exec({ action: 'inspect_layout', layoutId })).toMatchObject({ items: layoutItems })
   expect((await worker.renderLayout(layoutId, 12)).png.equals(labeled.png)).toBe(false)
   expect((await worker.inspect()).project).toMatchObject({ revision: 12, dirty: true })
 }, 30000)
@@ -747,16 +748,16 @@ it('persists successive checkpoints across a killed worker and recovers or disca
   const initialPng = await worker.render(view)
   const key = studio.lease('owner')
   const file = join(binding.workspaceRoot, '.gis-studio-drafts', key.projectId + '.json')
-  const checkpoint = async () => JSON.parse(await readFile(file, 'utf8'))
+  const checkpoint = async (): Promise<unknown> => JSON.parse(await readFile(file, 'utf8'))
   await worker.interact(7, {
     action: 'set_layer_style', layerId, opacity: 0.4, classification: { kind: 'categorized', field: 'group' }, colorRamp: 'reds',
   })
   const first = await checkpoint()
   expect(first).toMatchObject({ projectDigest: original.project.sha256, revision: 8, lease: key.leaseGeneration, operationCount: 1 })
   await worker.interact(8, { action: 'update_layout_item', layoutId, itemId, changes: { text: 'Recovered label', fontSize: 16 } })
-  expect(await checkpoint()).toMatchObject({ projectDigest: first.projectDigest, revision: 9, operationCount: 2 })
+  expect(await checkpoint()).toMatchObject({ projectDigest: original.project.sha256, revision: 9, operationCount: 2 })
   await worker.interact(9, { action: 'set_layer_filter', layerId, expression: '"score" >= 20' })
-  expect(await checkpoint()).toMatchObject({ projectDigest: first.projectDigest, revision: 10, operationCount: 3 })
+  expect(await checkpoint()).toMatchObject({ projectDigest: original.project.sha256, revision: 10, operationCount: 3 })
   const editedPng = await worker.render(view)
   expect(editedPng.png.equals(initialPng.png)).toBe(false)
   await worker.interact(10, { action: 'select_features', layerId, fids: [9] })
@@ -790,8 +791,9 @@ it('persists successive checkpoints across a killed worker and recovers or disca
   expect(await checkpoint()).toMatchObject({ lease: lease.leaseGeneration, revision: recovered.state.project.revision, operationCount: 3 })
   expect(await restoredWorker.interact(restoredWorker.projectRevision, { action: 'query_attributes', layerId }))
     .toMatchObject({ selectedFids: [], totalCount: 3 })
+  const recoveredItems: unknown = expect.arrayContaining([expect.objectContaining({ text: 'Recovered label', fontSize: 16 })])
   expect(await restoredWorker.interact(restoredWorker.projectRevision, { action: 'inspect_layout', layoutId }))
-    .toMatchObject({ items: expect.arrayContaining([expect.objectContaining({ text: 'Recovered label', fontSize: 16 })]) })
+    .toMatchObject({ items: recoveredItems })
 
   expect(await reopened.discardDraft(lease)).toMatchObject({
     draftRecovery: { available: false }, state: { project: { sha256: original.project.sha256, dirty: false } },
@@ -830,7 +832,7 @@ it('refuses a draft for externally changed bytes and clears the next draft only 
   expect((await next.render(view)).png.equals(preview.png)).toBe(true)
   await studio.close('owner')
   const lock = canonical + '.studio.lock'
-  const closed = JSON.parse(await readFile(lock, 'utf8'))
+  const closed = JSON.parse(await readFile(lock, 'utf8')) as Record<string, unknown>
   await writeFile(file, uncommitted, { mode: 0o600 })
   await writeFile(lock, JSON.stringify({
     ...closed, state: 'committing', baseSha256: createHash('sha256').update(updated).digest('hex'),

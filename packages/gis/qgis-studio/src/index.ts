@@ -137,19 +137,22 @@ export class QgisStudio {
     const outgoing = this.keyed(key)
     if (outgoing.binding.workspaceRoot !== binding.workspaceRoot) throw new StudioError('STALE_LEASE')
     const transition = { cancelled: false, settled: Promise.withResolvers<void>() }
+    const checkTransition = () => {
+      if (transition.cancelled || this.disposed) throw new StudioError('CLOSED')
+    }
     this.switching.set(sessionId, transition)
     try {
       await approvedProject(binding.workspaceRoot, binding.projectPath)
-      if (transition.cancelled || this.disposed) throw new StudioError('CLOSED')
+      checkTransition()
       const stopped = outgoing.retire(key)
       try {
         await stopped
       } finally {
         this.forget(sessionId, outgoing)
       }
-      if (transition.cancelled || this.disposed) throw new StudioError('CLOSED')
+      checkTransition()
       await this.openProject(sessionId, binding)
-      if (transition.cancelled || this.disposed) throw new StudioError('CLOSED')
+      checkTransition()
       return await this.project(sessionId).state()
     } finally {
       this.switching.delete(sessionId)

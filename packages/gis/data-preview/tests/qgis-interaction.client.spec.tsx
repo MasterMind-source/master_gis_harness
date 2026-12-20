@@ -73,9 +73,11 @@ function setup() {
     }))
     return send
   }
-  const expectCommand = (command: object, projectRevision = 8) => expect(interact).toHaveBeenCalledWith(
-    sessionId, 'map.qgz', { projectRevision, requestSeq: 100 + projectRevision }, command, expect.any(AbortSignal),
-  )
+  const expectCommand = (command: object, projectRevision = 8) => {
+    expect(interact).toHaveBeenCalledWith(
+      sessionId, 'map.qgz', { projectRevision, requestSeq: 100 + projectRevision }, command, expect.any(AbortSignal),
+    )
+  }
   return { ui, interact, expectCommand, canvas, set, dispatch }
 }
 
@@ -91,7 +93,7 @@ it('sends whitelisted ramp, classification and fractional opacity and replaces t
   set(en.opacity, '35')
   const before = canvas().srcdoc
   fireEvent.click(ui.getByRole('button', { name: en.qgisApplyStyle }))
-  await waitFor(() => expect(canvas().srcdoc).not.toBe(before))
+  await waitFor(() => { expect(canvas().srcdoc).not.toBe(before) })
   expectCommand({ action: 'set_layer_style', layerId: 'roads', colorRamp: 'rdylgn', opacity: 0.35,
     classification: { kind: 'graduated', field: 'score', method: 'jenks', classes: 7 } })
 
@@ -101,16 +103,16 @@ it('sends whitelisted ramp, classification and fractional opacity and replaces t
   expectCommand({
     action: 'set_layer_style', layerId: 'roads', colorRamp: 'rdylgn', classification: { kind: 'categorized', field: 'name' },
   }, 9)
-  await waitFor(() => expect(ui.getByLabelText<HTMLSelectElement>(en.currentLayer).disabled).toBe(false))
+  await waitFor(() => { expect((ui.getByLabelText(en.currentLayer) as HTMLSelectElement).disabled).toBe(false) })
   set(en.currentLayer, 'elevation')
   expect(ui.queryByLabelText(en.qgisSubset)).toBeNull()
   fireEvent.click(ui.getByText(en.qgisLayerStyle))
   set(en.qgisClassification, 'single')
   set(en.band, '2')
   fireEvent.click(ui.getByRole('button', { name: en.qgisApplyStyle }))
-  await waitFor(() => expectCommand({
-    action: 'set_layer_style', layerId: 'elevation', classification: { kind: 'single', band: 2 },
-  }, 10))
+  await waitFor(() => {
+    expectCommand({ action: 'set_layer_style', layerId: 'elevation', classification: { kind: 'single', band: 2 } }, 10)
+  })
 })
 
 it('applies and clears subsets, reports matches and keeps the accepted map on an invalid expression', async () => {
@@ -151,8 +153,8 @@ it('pages and sorts attributes at the displayed revision', async () => {
   const descending = { ...query, limit: 10, orderBy: { field: 'score', direction: 'desc' } }
   expectCommand(descending)
   expect(ui.getByRole('columnheader', { name: 'score' }).getAttribute('aria-sort')).toBe('descending')
-  const go = ui.getByRole<HTMLButtonElement>('button', { name: en.qgisGoToOffset })
-  await waitFor(() => expect(go.disabled).toBe(false))
+  const go = ui.getByRole('button', { name: en.qgisGoToOffset }) as HTMLButtonElement
+  await waitFor(() => { expect(go.disabled).toBe(false) })
   set(en.qgisOffset, '32')
   fireEvent.click(go)
   expectCommand({ ...descending, offset: 32 })
@@ -166,7 +168,10 @@ it('syncs row toggles, authenticated point and box selections, selected-only pag
   expectCommand({ action: 'select_features', layerId: 'roads', mode: 'toggle', fids: [42] })
   await ui.findByText(en.qgisSelected + ' 1')
   expect(canvas().srcdoc).not.toBe(before)
-  const checked = (fid: QgisFid) => ui.getByRole<HTMLInputElement>('checkbox', { name: String(fid) }).checked
+  const checked = (fid: QgisFid) => {
+    const checkbox = ui.getByRole('checkbox', { name: String(fid) }) as HTMLInputElement
+    return checkbox.checked
+  }
   expect(checked(42)).toBe(true)
 
   const point = dispatch({ type: 'gis-qgis-pixel', x: 40, y: 20 })
@@ -176,12 +181,12 @@ it('syncs row toggles, authenticated point and box selections, selected-only pag
   expect(interact).toHaveBeenCalledTimes(calls)
   await act(async () => { point() })
   expectCommand({ action: 'select_features', layerId: 'roads', mode: 'replace', point: { x: 20, y: 35, tolerance: 1 } }, 9)
-  await waitFor(() => expect(checked(largeFid)).toBe(true))
+  await waitFor(() => { expect(checked(largeFid)).toBe(true) })
   expect(checked(42)).toBe(false)
 
   fireEvent.click(ui.getByLabelText(en.qgisSelectedOnly))
   expectCommand({ action: 'query_attributes', layerId: 'roads', offset: 0, limit: 25, selectedOnly: true }, 10)
-  await waitFor(() => expect(ui.queryByText('Elm')).toBeNull())
+  await waitFor(() => { expect(ui.queryByText('Elm')).toBeNull() })
   const box = dispatch({ type: 'gis-qgis-box', x: 40, y: 20, right: 120, bottom: 60 })
   await act(async () => { box() })
   expectCommand({ action: 'select_features', layerId: 'roads', mode: 'replace', bbox: [20, 25, 40, 35] }, 10)

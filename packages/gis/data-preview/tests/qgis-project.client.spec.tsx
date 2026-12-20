@@ -50,7 +50,8 @@ function setup(manage: ManageQgis) {
     expect(calls).toHaveBeenCalledWith(sessionId, request, expect.any(AbortSignal))
   }
   const set = (label: string, value: string) => fireEvent.change(ui.getByLabelText(label), { target: { value } })
-  return { ui, calls, set, expectRequest }
+  const getSelect = (label: string) => ui.getByLabelText(label) as HTMLSelectElement
+  return { ui, calls, set, getSelect, expectRequest }
 }
 
 const list = {
@@ -60,7 +61,7 @@ const list = {
 it('inspects layouts and updates geometry, label, map, legend and scale bar properties', async () => {
   let project: QgisProject = first
   let png = 'iVBORw0KGgo='
-  const { ui, set, expectRequest } = setup(async (_id, request) => {
+  const { ui, set, getSelect, expectRequest } = setup(async (_id, request) => {
     switch (request.action) {
       case 'list_projects': return list
       case 'status': return { ok: true, kind: 'project', project, frame: fromProject(project) }
@@ -90,10 +91,10 @@ it('inspects layouts and updates geometry, label, map, legend and scale bar prop
   apply()
   expectRequest({ action: 'update_layout_item', layoutId: 'sheet', itemId: 'label', guard: defaultGuard,
     changes: { xMm: 25, yMm: -5, widthMm: 150, heightMm: 60, rotation: 90, fontSize: 14, text: 'After', visible: false } })
-  await waitFor(() => expect(ui.getByAltText(en.qgisLayoutPreview).getAttribute('src')).toContain('iVBORw0KGgo=A'))
+  await waitFor(() => { expect(ui.getByAltText(en.qgisLayoutPreview).getAttribute('src')).toContain('iVBORw0KGgo=A') })
   expectRequest({ action: 'inspect_layout', layoutId: 'sheet', guard: { ...defaultGuard, projectRevision: 8 } })
 
-  await waitFor(() => expect(ui.getByLabelText<HTMLSelectElement>(en.qgisLayoutItem).disabled).toBe(false))
+  await waitFor(() => { expect(getSelect(en.qgisLayoutItem).disabled).toBe(false) })
   set(en.qgisLayoutItem, 'map')
   set(en.qgisScale, '1000000001')
   apply()
@@ -102,7 +103,7 @@ it('inspects layouts and updates geometry, label, map, legend and scale bar prop
   apply()
   expectRequest({ action: 'update_layout_item', layoutId: 'sheet', itemId: 'map', guard: { ...defaultGuard, projectRevision: 8 },
     changes: { scale: 2500 } })
-  await waitFor(() => expect(ui.getByLabelText<HTMLSelectElement>(en.qgisLayoutItem).disabled).toBe(false))
+  await waitFor(() => { expect(getSelect(en.qgisLayoutItem).disabled).toBe(false) })
   set(en.qgisMapAdjustment, 'extent')
   set(en.qgisWest, '-30')
   set(en.qgisSouth, '-20')
@@ -113,22 +114,22 @@ it('inspects layouts and updates geometry, label, map, legend and scale bar prop
     changes: { extent: [-30, -20, 30, 20] } })
 
   for (const [index, [itemId, title]] of [['legend', 'New legend'], ['scale', 'metres']].entries()) {
-    await waitFor(() => expect(ui.getByLabelText<HTMLSelectElement>(en.qgisLayoutItem).disabled).toBe(false))
+    await waitFor(() => { expect(getSelect(en.qgisLayoutItem).disabled).toBe(false) })
     set(en.qgisLayoutItem, itemId ?? '')
     set(en.qgisItemTitle, title ?? '')
     apply()
     expectRequest({ action: 'update_layout_item', layoutId: 'sheet', itemId, guard: { ...defaultGuard, projectRevision: 10 + index },
       changes: { title } })
   }
-  await waitFor(() => expect(ui.getByLabelText<HTMLSelectElement>(en.qgisLayout).disabled).toBe(false))
+  await waitFor(() => { expect(getSelect(en.qgisLayout).disabled).toBe(false) })
   set(en.qgisLayout, 'inset')
   expectRequest({ action: 'inspect_layout', layoutId: 'inset', guard: { ...defaultGuard, projectRevision: 12 } })
-  await waitFor(() => expect(ui.queryByRole('option', { name: 'Heading' })).toBeNull())
+  await waitFor(() => { expect(ui.queryByRole('option', { name: 'Heading' })).toBeNull() })
 })
 
 it('switches the project serially, resets layer controls and saves the new dirty revision', async () => {
   const switching = Promise.withResolvers<QgisProjectResult>()
-  const { ui, calls, set, expectRequest } = setup(async (_id, request) => {
+  const { ui, calls, set, getSelect, expectRequest } = setup(async (_id, request) => {
     if (request.action === 'list_projects') return list
     if (request.action === 'status') return { ok: true, kind: 'project', project: first, frame: fromProject(first) }
     if (request.action === 'switch') return switching.promise
@@ -144,12 +145,12 @@ it('switches the project serially, resets layer controls and saves the new dirty
   expectRequest({ action: 'switch', projectPath: second.path, guard: { projectId: 'main', leaseGeneration: 1, projectRevision: 7 } })
   set(en.qgisProject, second.path)
   expect(calls.mock.calls.filter(([, request]) => request.action === 'switch')).toHaveLength(1)
-  expect(ui.getByLabelText<HTMLSelectElement>(en.qgisProject).disabled).toBe(true)
+  expect(getSelect(en.qgisProject).disabled).toBe(true)
   const dirty = { ...second, dirty: true }
   switching.resolve({ ok: true, kind: 'project', project: dirty, frame: fromProject(dirty) })
   await ui.findByText('Next map')
   expect(ui.queryByText(en.qgisPrintLayouts)).toBeNull()
-  expect(ui.getByLabelText<HTMLSelectElement>(en.currentLayer).value).toBe('main-layer')
+  expect(getSelect(en.currentLayer).value).toBe('main-layer')
   expect(ui.getByText(en.qgisUnsaved)).toBeTruthy()
   fireEvent.click(ui.getByRole('button', { name: en.qgisSave }))
   expectRequest({ action: 'save', guard: { projectId: 'next', leaseGeneration: 2, projectRevision: 20 } })
@@ -188,14 +189,14 @@ it.each([false, true])('handles a crashed draft with digest mismatch %s', async 
 })
 
 it('shows project layers before a map frame exists and renders a supplied project extent', async () => {
-  const { ui, set, expectRequest } = setup(async (_id, request) => {
+  const { ui, set, getSelect, expectRequest } = setup(async (_id, request) => {
     if (request.action === 'list_projects') return list
     if (request.action === 'status') return { ok: true, kind: 'project', project: second, frame: null }
     if (request.action === 'render_map') return { ok: true, kind: 'project', project: second, frame: fromProject(second) }
     throw new Error('Unexpected request')
   })
   await ui.findByText('Next map')
-  expect(ui.getByLabelText<HTMLSelectElement>(en.currentLayer).value).toBe('main-layer')
+  expect(getSelect(en.currentLayer).value).toBe('main-layer')
   expect(ui.queryByTitle(en.map)).toBeNull()
   fireEvent.click(ui.getByText(en.qgisMapView))
   set(en.qgisWest, '10')

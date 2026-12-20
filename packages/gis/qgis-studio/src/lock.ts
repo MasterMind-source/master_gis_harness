@@ -131,7 +131,7 @@ export class ProjectLock {
             throw new StudioError('WRITE_UNKNOWN')
           }
           if (previous.modeBSave && previous.state === 'committing' && current === previous.newSha256) {
-            const drafts = new DraftStore(binding.workspaceRoot, binding.projectPath, projectId, () => lock.check())
+            const drafts = new DraftStore(binding.workspaceRoot, binding.projectPath, projectId, () => { lock.check() })
             if ((await drafts.read())?.projectDigest === previous.baseSha256) await drafts.clear()
           }
           await discard(previous)

@@ -24,6 +24,10 @@ export { qgisClickBack } from './click-back.ts'
 
 const studioLayerActions = new Set(['set_layer_style', 'set_layer_filter', 'query_attributes', 'select_features'])
 
+function isStudioOwner(peer: { readonly principal: { readonly kind: string } }): boolean {
+  return peer.principal.kind === 'owner'
+}
+
 interface ViewerAgent {
   id: string
   ctx?: Context
@@ -200,7 +204,7 @@ export class GisDataPreview extends TypertRemoteService {
     const peer = this.ctx.invocation?.peer
     const studio = this.ctx.get('gisQgisStudio') as Studio | undefined
     const session = this.ctx.get('sessions')?.get(sessionId)
-    if (!peer || peer.principal.kind !== 'owner' || !studio || !session || session.header.cwd !== workspaceRoot) {
+    if (!peer || !isStudioOwner(peer) || !studio || !session || session.header.cwd !== workspaceRoot) {
       return { ok: false, code: 'UNAVAILABLE' }
     }
     if (!isRequestObject(command) || !studioLayerActions.has(command.action) || !isRequestObject(frameKey)
@@ -254,7 +258,7 @@ export class GisDataPreview extends TypertRemoteService {
   Promise<QgisProjectResult> {
     const peer = this.ctx.invocation?.peer
     const studio = this.ctx.get('gisQgisStudio') as Studio | undefined
-    if (!peer || peer.principal.kind !== 'owner' || !studio || typeof studio.projectState !== 'function') {
+    if (!peer || !isStudioOwner(peer) || !studio || typeof studio.projectState !== 'function') {
       return { ok: false, code: 'UNAVAILABLE' }
     }
     if (!isRequestObject(request)) return { ok: false, code: 'INVALID_INPUT' }

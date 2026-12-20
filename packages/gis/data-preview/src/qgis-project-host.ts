@@ -148,12 +148,13 @@ function validExtent([west, south, east, north]: QgisExtent) {
 
 async function renderedFrame(worker: StudioWorker, { project, layouts }: StudioSnapshot, requested?: StudioView) {
   if (!requested) {
+    let current: (QgisFrame & StudioView) | undefined
     try {
-      const current = await worker.preview(project.path, null)
-      if (current.projectRevision === project.revision) return editableFrame(worker, current)
+      current = await worker.preview(project.path, null)
     } catch (error) {
       if (projectError(error) !== 'STALE') throw error
     }
+    if (current?.projectRevision === project.revision) return editableFrame(worker, current)
   }
   const layoutFrame = layouts.flatMap(layout => layout.frames).find(frame => frame.crs === project.crs && validExtent(frame.extent))
   const view = requested ?? (layoutFrame && viewFromExtent(layoutFrame.extent))
@@ -187,8 +188,9 @@ export async function runStudioProject(ctx: Context, studio: Studio, scope: Work
   if (!live() || workspace === '..' || workspace.startsWith('..' + sep) || isAbsolute(workspace)) {
     return { ok: false, code: 'UNAVAILABLE' }
   }
-  const admitted = (path: string) => withPreviewFile(deployment, workspaceRoot, path, studioProjectMaxBytes, async () => {
+  const admitted = (path: string) => withPreviewFile(deployment, workspaceRoot, path, studioProjectMaxBytes, () => {
     signal.throwIfAborted()
+    return Promise.resolve()
   })
   const publish = async (snapshot: StudioState, view?: StudioView): Promise<QgisProjectResult> => {
     const { state, lease, draftRecovery } = snapshot

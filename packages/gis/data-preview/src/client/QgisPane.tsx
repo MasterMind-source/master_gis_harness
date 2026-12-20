@@ -138,7 +138,7 @@ export function QgisPane({ sessionId, path: filePath, signal, fetchFrame, intera
     void sendProject({ action: 'list_projects' }, owned).then((reply) => {
       if (!owned.aborted) setProjects(reply.ok && reply.kind === 'projects' ? reply : null)
     })
-    return () => controller.abort()
+    return () => { controller.abort() }
   }, [acceptProject, filePath, manage, sendProject, signal, statusAttempt])
 
   const changeProject: ChangeQgisProject = async (command) => {

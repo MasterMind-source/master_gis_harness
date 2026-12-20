@@ -206,7 +206,7 @@ for (const [file, command, replacement] of [
   ['ext-qgis-processing/src/custom.ts', "'-S', audit,", "'-S', otherHelper,"],
   ['qgis-studio/src/assets.ts', "['-IB', helper,", "['-IB', otherHelper,"],
   ['qgis-studio/src/mode-a-probe.ts', "['--version']", "['--other']"],
-]) {
+] as const) {
   const unexpectedCalls: Issue[] = []
   scan(file, read(file).replace(command, replacement), unexpectedCalls)
   assert.ok(unexpectedCalls.some(issue => issue.kind === 'process'))

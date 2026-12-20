@@ -32,7 +32,7 @@ const priorCatalogEnd = catalog.indexOf(',\n  "hydro:watershed_bundle":')
 const priorBuiltinDigest = '16d6f615a9c3502b2b30676ba6ccaee2260a5a8d287018a23629862dd63e88cf'
 const priorDefinition = catalog.slice(0, priorCatalogEnd) + '\n}\n'
 const priorAlgorithms = priorCatalogEnd > 0 && sha256(priorDefinition) === priorBuiltinDigest
-  ? new Set(Object.keys(JSON.parse(priorDefinition))) : new Set<string>()
+  ? new Set(Object.keys(JSON.parse(priorDefinition) as Record<string, Algorithm>)) : new Set<string>()
 
 /** Fixed algorithm identifiers available to the builtin and registry recipes. */
 export const processingAlgorithms = Object.freeze([...algorithms.keys()])

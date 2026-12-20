@@ -112,7 +112,7 @@ export class Project {
     return this.run(async () => {
       const lock = await ProjectLock.claim(this.sessionId, this.binding, this.minimumGeneration)
       this.lock = lock
-      this.drafts = new DraftStore(this.binding.workspaceRoot, this.binding.projectPath, lock.info.projectId, () => lock.check())
+      this.drafts = new DraftStore(this.binding.workspaceRoot, this.binding.projectPath, lock.info.projectId, () => { lock.check() })
       const draft = await this.draftStore().read()
       if (draft) this.worker[modeBControl]().revisionFloor(draft.revision + 1)
       await this.worker[handover](false)

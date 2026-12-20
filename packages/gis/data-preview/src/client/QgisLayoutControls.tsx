@@ -73,15 +73,16 @@ function LayoutForm({ item, disabled, apply, t }: LayoutFormProps) {
       <input type="number" step="any" name={field} defaultValue={initial} min={min} max={max} className={css.input} />
     </label>
   }
-  return <form noValidate onSubmit={async (event) => {
+  return <form noValidate onSubmit={(event) => {
     event.preventDefault()
     const changes = layoutChanges(item, new FormData(event.currentTarget))
     if (!changes || !Object.keys(changes).length) {
       setError(true)
       return
     }
-    const reply = await apply(changes)
-    setError(reply?.ok === false && reply.code === 'INVALID_INPUT')
+    void apply(changes).then((reply) => {
+      setError(reply?.ok === false && reply.code === 'INVALID_INPUT')
+    })
   }}>
     <fieldset disabled={disabled} className={css.qgisFields}>
       {geometryFields.map(field => numberInput(field, item[field]))}
@@ -148,7 +149,7 @@ export function QgisLayoutControls({ project, disabled, signal, request, change,
       if (reply.ok && reply.kind === 'layout') setLayoutResult({ layoutId, revision: projectRevision, data: reply })
       else setFailed(true)
     }).catch(() => { if (!lifetime.aborted) setFailed(true) })
-    return () => controller.abort()
+    return () => { controller.abort() }
   }, [attempt, disabled, expanded, layoutId, leaseGeneration, projectId, projectRevision, request, signal])
 
   if (!layoutId) return null
@@ -156,7 +157,7 @@ export function QgisLayoutControls({ project, disabled, signal, request, change,
   const items = display?.data.items ?? []
   const item = items.find(value => value.itemId === itemChoice) ?? items[0]
   const current = display?.revision === projectRevision && !failed
-  return <details className={css.card} onToggle={event => setExpanded(event.currentTarget.open)}>
+  return <details className={css.card} onToggle={(event) => { setExpanded(event.currentTarget.open) }}>
     <summary>{t('qgisPrintLayouts')}</summary>
     {expanded && <div className={css.body} aria-busy={!disabled && !current && !failed}>
       <div className={css.controlRow}>
@@ -170,20 +171,20 @@ export function QgisLayoutControls({ project, disabled, signal, request, change,
         </label>
         {item && <label className={css.fieldLabel}>{t('qgisLayoutItem')}
           <select className={css.select} value={item.itemId} disabled={disabled || !current}
-            onChange={event => setItem(event.currentTarget.value)}>
+            onChange={(event) => { setItem(event.currentTarget.value) }}>
             {items.map((value, index) =>
-              <option key={value.itemId} value={value.itemId}>{value.name || t(itemLabel[value.kind]) + ' ' + (index + 1)}</option>)}
+              <option key={value.itemId} value={value.itemId}>{value.name || `${t(itemLabel[value.kind])} ${index + 1}`}</option>)}
           </select>
         </label>}
       </div>
       {display?.data.png && <img className={css.qgisLayoutPreview} alt={t('qgisLayoutPreview')}
         src={'data:image/png;base64,' + display.data.png} />}
-      {(failed || (current && !display?.data.png)) && <div role="alert" className={css.alert}>
+      {(failed || (current && !display.data.png)) && <div role="alert" className={css.alert}>
         {t(failed ? 'qgisLayoutFailed' : 'qgisLayoutPreviewFailed')}
-        <button type="button" className={css.btn} disabled={disabled} onClick={() => setAttempt(value => value + 1)}>{t('retry')}</button>
+        <button type="button" className={css.btn} disabled={disabled} onClick={() => { setAttempt(value => value + 1) }}>{t('retry')}</button>
       </div>}
       {current && !item && <span className={css.muted}>{t('qgisLayoutEmpty')}</span>}
-      {item && <LayoutForm key={item.itemId + ':' + display?.revision} item={item}
+      {item && <LayoutForm key={`${item.itemId}:${display?.revision}`} item={item}
         disabled={disabled || !current || project.draftRecovery.available} t={t}
         apply={changes => change({
           action: 'update_layout_item', layoutId, itemId: item.itemId, changes, guard: projectGuard(project),

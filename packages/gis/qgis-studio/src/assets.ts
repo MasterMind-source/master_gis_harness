@@ -57,7 +57,10 @@ export async function resolveQgisAssets(root: string | undefined,
       const child = execFile(process.env.GIS_HOST_PYTHON ?? '/usr/bin/python3',
         ['-IB', helper, root, join(registry, '../host')],
         { signal: options.signal, timeout: 15000, killSignal: 'SIGKILL', maxBuffer: 24 * 1024 * 1024 },
-        (error, output) => error ? reject(error) : resolve(output))
+        (error, output) => {
+          if (error) reject(new StudioError('ASSET_REFUSED', { cause: error }))
+          else resolve(output)
+        })
       child.stdin?.on('error', (error: NodeJS.ErrnoException) => {
         if (error.code !== 'EPIPE') reject(error)
       })

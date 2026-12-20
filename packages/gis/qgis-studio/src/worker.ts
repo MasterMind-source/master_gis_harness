@@ -195,7 +195,7 @@ export class ModeBWorker {
     return (await this.request('inspect', {}, wire.snapshot, { internal: true })).value
   }
 
-  private request<T>(method: string, params: object | (() => Promise<object>), schema: z.ZodType<T>,
+  private request<T>(method: string, params: Record<string, unknown> | (() => Promise<object>), schema: z.ZodType<T>,
     { expected, recovering = false, internal = false, mutates = method === 'sync', persist = method === 'sync' }: RequestOptions = {}) {
     if (!internal) this.admit?.()
     if (this.draining && !internal) throw new StudioError('CLOSED')

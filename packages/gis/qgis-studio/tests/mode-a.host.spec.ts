@@ -136,8 +136,9 @@ it('reports the real host capability without interrupting the preview', async ()
   const host = await studio.modeA.probe()
   expect(host).toMatchObject({ backend: 'xpra', display: 'xvfb' })
   if (spawnSync('/bin/sh', ['-c', 'command -v xpra'], { stdio: 'ignore' }).status === 1) {
+    const guidance: unknown = expect.any(String)
     expect(host).toMatchObject({ available: false, xpraVersion: null, missingHelpers: ['xpra'],
-      reason: { code: 'MISSING_HELPERS', guidance: expect.any(String) }, fallbackMode: 'mode-b' })
+      reason: { code: 'MISSING_HELPERS', guidance }, fallbackMode: 'mode-b' })
   }
   expect((await worker.inspect()).layers).toHaveLength(1)
   vi.stubEnv('PATH', binding.workspaceRoot)

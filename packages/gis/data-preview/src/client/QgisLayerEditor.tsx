@@ -123,7 +123,7 @@ export function QgisStyleEditor({ layer, columns, disabled, apply, t }: EditorPr
         <div className={css.controlRow}>
           <label className={css.fieldLabel}>
             {t('opacity')}
-            <input type="range" min={0} max={100} value={opacity} aria-valuetext={opacity + '%'}
+            <input type="range" min={0} max={100} value={opacity} aria-valuetext={`${opacity}%`}
               onChange={(event) => { setOpacity(event.currentTarget.valueAsNumber); setOpacityEdited(true) }} />
           </label>
           <output>{opacity}%</output>

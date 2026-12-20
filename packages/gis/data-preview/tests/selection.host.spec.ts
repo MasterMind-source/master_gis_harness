@@ -263,10 +263,12 @@ it('bridges revision-bound layer edits, attribute pages and spatial selection to
   const initial = loaded.frame
   const layerId = initial.interaction?.layers.find(layer => layer.kind === 'vector')?.layerId
   if (!layerId) throw new Error('Missing editable vector layer')
-  expect(initial.interaction).toMatchObject({ ...view, layers: expect.arrayContaining([
+  const rasterId: unknown = expect.any(String)
+  const layers: unknown = expect.arrayContaining([
     { name: 'places', kind: 'vector', visible: true, layerId },
-    { name: 'cells', kind: 'raster', visible: true, layerId: expect.any(String) },
-  ]) })
+    { name: 'cells', kind: 'raster', visible: true, layerId: rasterId },
+  ])
+  expect(initial.interaction).toMatchObject({ ...view, layers })
   const interact = (frame: QgisFrame, command: QgisInteraction, overrides: object = {}) =>
     remote('qgisInteract', {
       frameKey: { projectRevision: frame.projectRevision, requestSeq: frame.requestSeq }, command, ...overrides,
@@ -371,8 +373,9 @@ it('switches approved projects and refines, recovers, saves or discards real pri
     ok: true, kind: 'projects', projects: [alternate, primary], truncated: false, fallbackMode: 'mode-b',
   })
   expect(await tool({ action: 'status' })).toEqual({ ok: true, kind: 'project', project: null, frame: null })
+  const encodedPng: unknown = expect.stringMatching(/^iVBORw0KGgo/u)
   const initialReply = await tool({ action: 'open', projectPath: primary })
-  expect(initialReply).toMatchObject({ ok: true, frame: { png: expect.stringMatching(/^iVBORw0KGgo/u) } })
+  expect(initialReply).toMatchObject({ ok: true, frame: { png: encodedPng } })
   const initial = openState(initialReply)
   const edited = await changeLabel(initial, 'Recovered heading')
   expect(edited.project).toMatchObject({ dirty: true, projectRevision: initial.projectRevision + 1 })
@@ -381,11 +384,11 @@ it('switches approved projects and refines, recovers, saves or discards real pri
   expect(refreshed.items).toEqual(expect.arrayContaining([
     expect.objectContaining({ kind: 'label', xMm: 125, text: 'Recovered heading', fontSize: 14 }),
   ]))
-  const active = await ctx.gisQgisStudio.current(sessionId, root)
+  const active = ctx.gisQgisStudio.current(sessionId, root)
   const pid = active.pid
   if (pid === undefined) throw new Error('Missing Qt worker')
   process.kill(pid, 'SIGKILL')
-  await vi.waitFor(() => expect(active.projectRevision).toBeGreaterThan(edited.project.projectRevision), { timeout: 5000 })
+  await vi.waitFor(() => { expect(active.projectRevision).toBeGreaterThan(edited.project.projectRevision) }, { timeout: 5000 })
   const afterCrash = openState(await tool({ action: 'status' }))
   const draft = afterCrash.draftRecovery
   if (!draft.available) throw new Error('Expected a recoverable draft after Qt loss')
@@ -394,7 +397,7 @@ it('switches approved projects and refines, recovers, saves or discards real pri
   expect(await tool({ action: 'discard_draft', guard: guard(afterCrash), draft: wrong })).toEqual({ ok: false, code: 'STALE' })
   const recoveredReply = await tool({ action: 'recover_draft', guard: guard(afterCrash),
     draft: { projectDigest: draft.projectDigest, revision: draft.revision, lease: draft.lease } })
-  expect(recoveredReply).toMatchObject({ ok: true, frame: { png: expect.stringMatching(/^iVBORw0KGgo/u) } })
+  expect(recoveredReply).toMatchObject({ ok: true, frame: { png: encodedPng } })
   const recovered = openState(recoveredReply)
   expect(recovered).toMatchObject({ dirty: true, draftRecovery: { available: false } })
   expect((await readLayout(recovered)).items).toEqual(expect.arrayContaining([expect.objectContaining({ text: 'Recovered heading' })]))
