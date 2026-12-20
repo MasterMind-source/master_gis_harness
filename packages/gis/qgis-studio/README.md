@@ -38,6 +38,12 @@ Call `render({ width, height, extent })` on the returned worker. Each side accep
 
 Pass that frame and a top-left pixel `{ x, y, layerId? }` to `pick`. Studio returns the nearest feature within four pixels on the first matching visible vector layer, or null. Send the hit through `qgisClickBack` in [data preview](../data-preview/README.md). The Host checks revision, layer ID, data digest and feature IDs at attachment and submission.
 
+Use `worker.interact(revision, command)` or `gis.qgis.handover` with `action: "interact"`, `projectRevision` and `command`. Results carry the revision for the next command. A successful mutation advances the revision and invalidates the canvas frame. Input refusals preserve the previous edit and frame.
+
+`query_attributes` returns column names and types, and rows whose scalar values follow column order. It applies optional `filterExpression` and `selectedOnly` to the active vector subset, then sorts by `orderBy` with feature ID as a tie-breaker. Pass `offset` and `limit` to page through the result. `totalCount` counts the layer subset, while `filteredCount` counts rows after the query filters. IDs past JavaScript’s safe integer range use decimal strings.
+
+`select_features` shares one selection per vector layer between the table and canvas. Pass `fids`, a project-coordinate `bbox`, or a `point` with a tolerance in project units. A point selects the nearest feature and a box selects intersecting features. Use `replace`, `add`, `toggle`, or `clear`. The result includes selected IDs, their project-coordinate extent when available, and the count. Render at the returned revision to see the highlight. Selection alone leaves the project clean.
+
 ## Cartography
 
 Use `ctx.gisQgisLayoutBridge.current(sessionId, workspaceRoot)` to access the same project. `inspect()` returns ordered layer metadata, page dimensions in millimetres and map frames. `exportDocument` reads a layer’s QML or SLD or a layout’s QPT. `importDocument` accepts a trusted document and a target layer ID or new layout name at the inspected revision.
@@ -45,6 +51,12 @@ Use `ctx.gisQgisLayoutBridge.current(sessionId, workspaceRoot)` to access the sa
 `sync` changes layer visibility or order, applies an approved style, adds a template or updates a named map frame’s layers and extent in its own CRS. A successful edit increments the revision. Inspect again after a refusal or process loss.
 
 Set `registryRoot` to the asset registry’s canonical absolute path to resolve QML and QPT during each edit. Use `assetId` or `asset_id` with a filename stem such as `streets` or a qualified ID such as `survey:styles/streets`. An unpinned reference uses the active snapshot. `version` selects the latest committed snapshot containing that asset version. `snapshotDigest` or `snapshot_id` selects an exact committed snapshot. Inspection reports the applied `style_asset` or `template_asset` with its snapshot and file digests. Set `replace: true` to update a named layout. Use `renderLayout(layoutId, revision)` or the bridge’s `render` edit to render the current first page. Registry templates support static map, text, legend, scale and shape items.
+
+`set_layer_style` edits opacity, applies a named palette or an array of hex colors, and changes classification. Choose `single`, `categorized` or `graduated`. Vector classification uses a field and raster classification uses a band. A single raster band uses continuous coloring. Graduated classification uses equal interval, quantile, Jenks or pretty breaks. Existing asset references record the applied source documents.
+
+`set_layer_filter` applies a vector subset and returns its feature count. Use field names, literal values, comparisons and boolean operators. Pass `null` to clear the subset. An accepted filter removes selected features outside the new subset. `INVALID_EXPRESSION` leaves the previous filter active.
+
+`inspect_layout` returns item IDs, geometry in millimetres and properties specific to each item kind. Send the item ID and a `changes` object to `update_layout_item`. Label text is plain text and font size is in points. Supply a map extent in its own CRS or its scale denominator. A scale bar title sets its unit label. Render the layout at the returned revision to see the edits.
 
 ## Desktop handover
 
@@ -93,5 +105,6 @@ Changing the enabled tools can change the request prefix. Preview frames stay ou
 ## Known Limitations and Deferred Work
 
 - Mode B reads local OGR and GDAL layers. The SHA-256 digest covers the dataset file and layer descriptor. A change elsewhere in a shared file can invalidate the selection. Use self-contained datasets with no pending transaction.
+- A page contains up to 200 attribute rows and a layer selection holds up to 1,000 features. Categories are limited to 64. Raster categories use exact values from bands of up to 262,144 cells. Continuous and graduated raster styles sample at most 256 cells per axis.
 - The lock is advisory. All writers must cooperate. The final digest and file identity checks cannot exclude a process that ignores the lock and writes during rename.
 - Studio accepts one root-level QGS file and up to 512 MiB of uncompressed archive data. Only the project archive is committed. Streaming requires relative OGR or GDAL file paths inside the approved workspace. Use self-contained sources or shapefiles with standard lowercase sidecars. Data edits in the private workspace are discarded.

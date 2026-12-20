@@ -17,7 +17,7 @@ const view = { width: 256, height: 256, extent: [9, 19, 11, 21] as [number, numb
 const pixel = { x: 128, y: 128 }
 const python = process.env.GIS_BACKEND_PYTHON ?? '/usr/bin/python3'
 
-async function fixture(withRegistry = false) {
+async function fixture(withRegistry = false, interactive = false) {
   const workspaceRoot = await mkdtemp(join(tmpdir(), 'studio-test-'))
   const studio = new QgisStudio()
   const registryRoot = withRegistry ? join(workspaceRoot, 'registry') : undefined
@@ -33,7 +33,8 @@ async function fixture(withRegistry = false) {
     if (registryRoot) await unseal(registryRoot)
     await rm(workspaceRoot, { recursive: true, force: true })
   })
-  execFileSync(python, ['-I', '-B', join(import.meta.dirname, 'project.py')], {
+  const fixtureArgs = interactive ? ['--interactive'] : []
+  execFileSync(python, ['-I', '-B', join(import.meta.dirname, 'project.py'), ...fixtureArgs], {
     cwd: workspaceRoot, env: { PATH: '/usr/bin:/bin', HOME: workspaceRoot, TMPDIR: workspaceRoot,
       QT_QPA_PLATFORM: 'offscreen', XDG_CONFIG_HOME: workspaceRoot, XDG_CACHE_HOME: workspaceRoot,
       XDG_DATA_HOME: workspaceRoot, XDG_RUNTIME_DIR: workspaceRoot, QGIS_CUSTOM_CONFIG_PATH: join(workspaceRoot, 'profile') },
@@ -429,17 +430,23 @@ it('binds live QML and QPT snapshots through the layout bridge and honors histor
   await registry.rollback(initial.assetSnapshotDigest)
   const rolledBack = await worker.sync(worker.projectRevision, { action: 'template', name: 'Hot', assetId: 'print', replace: true })
   expect(rolledBack.layouts.find(row => row.name === 'Hot')?.template_asset?.snapshot_digest).toBe(initial.assetSnapshotDigest)
-  const later = await worker.sync(worker.projectRevision, { action: 'style', layerId, assetId: 'points', snapshot_id: next.assetSnapshotDigest })
+  const later = await worker.sync(worker.projectRevision, {
+    action: 'style', layerId, assetId: 'points', snapshot_id: next.assetSnapshotDigest,
+  })
   expect(later.layers[0]?.style_asset?.snapshot_digest).toBe(next.assetSnapshotDigest)
   expect(worker.pid).toBe(pid)
 
   const revision = worker.projectRevision
+  const tuned = await worker.interact(revision, { action: 'set_layer_style', layerId, opacity: 0.6 })
+  expect(tuned).toMatchObject({ projectRevision: revision + 1, opacity: 0.6 })
+  expect((await worker.inspect()).layers[0]?.style_asset?.snapshot_digest).toBe(next.assetSnapshotDigest)
+  const tunedRevision = worker.projectRevision
   const payload = join(root, 'snapshots', initial.assetSnapshotDigest, 'assets', 'maps', 'points.qml')
   await chmod(payload, 0o600)
   await writeFile(payload, (await readFile(payload, 'utf8')).replace('<!-- 1 -->', '<!-- X -->'))
-  await expect(worker.sync(revision, { action: 'style', layerId, assetId: 'points' }))
+  await expect(worker.sync(tunedRevision, { action: 'style', layerId, assetId: 'points' }))
     .rejects.toMatchObject({ code: 'ASSET_REFUSED' })
-  expect(worker.projectRevision).toBe(revision)
+  expect(worker.projectRevision).toBe(tunedRevision)
   expect(worker.pid).toBe(pid)
   expect((await studio.current('owner', binding.workspaceRoot).inspect()).layers[0]?.style_asset?.snapshot_digest)
     .toBe(next.assetSnapshotDigest)
@@ -480,4 +487,172 @@ it('rejects linked files, uncommitted snapshots, and unsafe XML even with matchi
     await writeFile(join(root, 'active.json'), pointer)
     await expect(resolveQgisAssets(root, request)).rejects.toMatchObject({ code: 'ASSET_REFUSED' })
   }
+}, 30000)
+
+it('renders vector and raster ramp, classification and opacity edits on the same worker', async () => {
+  const { worker } = await fixture(false, true)
+  const before = await worker.inspect()
+  const vector = before.layers.find(layer => layer.kind === 'vector')!
+  const raster = before.layers.find(layer => layer.kind === 'raster')!
+  const pid = worker.pid
+  let previous = await worker.render(view)
+  type Style = Omit<Extract<Parameters<typeof worker.interact>[1], { action: 'set_layer_style' }>, 'action'>
+  const edits: Style[] = [
+    { layerId: vector.layerId, classification: { kind: 'categorized', field: 'group' }, colorRamp: 'viridis' },
+    { layerId: vector.layerId, classification: { kind: 'graduated', field: 'score', method: 'equal_interval', classes: 3 } },
+    { layerId: vector.layerId, classification: { kind: 'graduated', field: 'score', method: 'jenks', classes: 3 }, colorRamp: 'reds' },
+    { layerId: vector.layerId, classification: { kind: 'graduated', field: 'score', method: 'pretty', classes: 3 }, colorRamp: 'blues' },
+    { layerId: vector.layerId, opacity: 0.25 },
+    { layerId: vector.layerId, classification: { kind: 'single' }, colorRamp: ['#ff0000', '#00ff00'] },
+    { layerId: raster.layerId, classification: { kind: 'single', band: 1 }, colorRamp: 'terrain' },
+    { layerId: raster.layerId, classification: { kind: 'categorized', band: 1 }, colorRamp: 'spectral' },
+    { layerId: raster.layerId, classification: { kind: 'graduated', band: 1, method: 'quantile', classes: 3 } },
+    { layerId: raster.layerId, colorRamp: ['#000088', '#eeaa33', '#66dd00'] },
+    { layerId: raster.layerId, opacity: 0.4 },
+  ]
+  for (const edit of edits) {
+    const revision = worker.projectRevision
+    const edited = await worker.interact(revision, { ...edit, action: 'set_layer_style' })
+    expect(edited).toMatchObject({ projectRevision: revision + 1, layerId: edit.layerId })
+    if ('opacity' in edit) expect(edited).toMatchObject({ opacity: edit.opacity })
+    const rendered = await worker.render(view)
+    expect(rendered.png.equals(previous.png), JSON.stringify(edit)).toBe(false)
+    previous = rendered
+  }
+  const revision = worker.projectRevision
+  await expect(worker.interact(revision, {
+    action: 'set_layer_style', layerId: vector.layerId, opacity: 0,
+    classification: { kind: 'graduated', field: 'group', method: 'jenks', classes: 3 },
+  })).rejects.toMatchObject({ code: 'INVALID_INPUT' })
+  expect((await worker.render(view)).png.equals(previous.png)).toBe(true)
+  expect(worker.projectRevision).toBe(revision)
+  const edit = { action: 'set_layer_style', layerId: vector.layerId, opacity: 0.7 } as const
+  const [first, second] = await Promise.allSettled([worker.interact(revision, edit), worker.interact(revision, edit)])
+  expect(first).toMatchObject({ status: 'fulfilled', value: { projectRevision: revision + 1 } })
+  expect(second).toMatchObject({ status: 'rejected', reason: { code: 'STALE' } })
+  expect(worker.pid).toBe(pid)
+  expect((await worker.inspect()).project).toMatchObject({ dirty: true, sha256: before.project.sha256 })
+}, 30000)
+
+it('filters vector subsets, invalidates their data digests and preserves the last accepted filter on refusal', async () => {
+  const { worker } = await fixture(false, true)
+  const before = await worker.inspect()
+  const vector = before.layers.find(layer => layer.kind === 'vector')!
+  const { layerId } = vector
+  const pid = worker.pid
+  const original = await worker.render(view)
+  const command = { action: 'set_layer_filter', layerId } as const
+  expect(await worker.interact(7, { ...command, expression: '"score" >= 20 AND "group" IN (\'a\', \'b\')' }))
+    .toMatchObject({ matchedCount: 3, projectRevision: 8 })
+  const filtered = await worker.render(view)
+  expect(filtered.png.equals(original.png)).toBe(false)
+  expect(await worker.pick(filtered, pixel)).toBeNull()
+  const filteredState = await worker.inspect()
+  expect(filteredState.project.dirty).toBe(true)
+  expect(filteredState.layers.find(layer => layer.layerId === layerId)?.dataDigest).not.toBe(vector.dataDigest)
+
+  for (const expression of ['"score" >=', '"absent" = 1', 'attribute(\'score\') = 10', '"score" > 0 -- comment']) {
+    await expect(worker.interact(8, { ...command, expression })).rejects.toMatchObject({ code: 'INVALID_EXPRESSION' })
+  }
+  expect(worker.projectRevision).toBe(8)
+  expect(worker.pid).toBe(pid)
+  expect((await worker.render(view)).png.equals(filtered.png)).toBe(true)
+  expect(await worker.interact(8, { ...command, expression: null })).toMatchObject({ matchedCount: 4, projectRevision: 9 })
+  expect((await worker.render(view)).png.equals(original.png)).toBe(true)
+  expect((await worker.inspect()).layers.find(layer => layer.layerId === layerId)?.dataDigest).toBe(vector.dataDigest)
+  expect(await worker.interact(9, { ...command, expression: '"name" = \'O\'\'Brien\'' })).toMatchObject({ matchedCount: 1 })
+}, 30000)
+
+it('keeps the attribute table and highlighted canvas in sync for FIDs and project-coordinate hits', async () => {
+  const { worker } = await fixture(false, true)
+  const { layerId } = (await worker.inspect()).layers.find(layer => layer.kind === 'vector')!
+  const table = { action: 'query_attributes', layerId } as const
+  const select = { action: 'select_features', layerId } as const
+  const largeFid = '9007199254740993'
+  const page = await worker.interact(7, {
+    ...table, filterExpression: '"score" >= 20', orderBy: { field: 'score', direction: 'desc' }, offset: 1, limit: 2,
+  })
+  expect(page).toMatchObject({ rows: [{ fid: 11 }, { fid: largeFid }], totalCount: 4, filteredCount: 3, selectedFids: [] })
+  if (page.action !== 'query_attributes') throw new Error('Missing attribute page')
+  const field = page.columns.findIndex(column => column.name === 'score')
+  expect(page.columns[field]?.type).toBeTruthy()
+  expect(page.rows.map(row => row.values[field])).toEqual([20, 20])
+  const plain = await worker.render(view)
+  expect(await worker.interact(7, { ...select, fids: [42, largeFid] })).toMatchObject({
+    selectedFids: [42, largeFid], selectedCount: 2, selectedExtent: [9.5, 20, 10, 20.5], projectRevision: 8,
+  })
+  await expect(worker.pick(plain, pixel)).rejects.toMatchObject({ code: 'STALE' })
+  expect((await worker.render(view)).png.equals(plain.png)).toBe(false)
+  expect(await worker.interact(8, { ...table, selectedOnly: true, filterExpression: '"score" = 20' })).toMatchObject({
+    rows: [{ fid: largeFid }], totalCount: 4, filteredCount: 1, selectedFids: [42, largeFid],
+  })
+  await expect(worker.interact(8, { ...select, fids: [123] })).rejects.toMatchObject({ code: 'INVALID_INPUT' })
+  expect(await worker.interact(8, { ...select, mode: 'toggle', point: { x: 10, y: 20, tolerance: 0.04 } }))
+    .toMatchObject({ selectedFids: [largeFid], selectedExtent: [9.5, 20.5, 9.5, 20.5] })
+  expect(await worker.interact(9, { ...select, mode: 'add', bbox: [9.4, 19.4, 9.6, 19.6] }))
+    .toMatchObject({ selectedFids: [9, largeFid] })
+  expect(await worker.interact(10, { ...table, selectedOnly: true })).toMatchObject({
+    rows: [{ fid: 9 }, { fid: largeFid }], selectedFids: [9, largeFid], filteredCount: 2,
+  })
+  expect(await worker.interact(10, { ...select, mode: 'clear' }))
+    .toMatchObject({ selectedFids: [], selectedCount: 0, selectedExtent: null })
+  expect((await worker.render(view)).png.equals(plain.png)).toBe(true)
+  expect((await worker.inspect()).project.dirty).toBe(false)
+  await worker.interact(11, { ...select, fids: [9, 42] })
+  await worker.interact(12, { action: 'set_layer_filter', layerId, expression: '"score" > 20' })
+  expect(await worker.interact(13, { ...table, selectedOnly: true })).toMatchObject({
+    rows: [{ fid: 9 }], selectedFids: [9], totalCount: 1, filteredCount: 1,
+  })
+  await expect(worker.interact(13, { ...select, fids: [42] })).rejects.toMatchObject({ code: 'INVALID_INPUT' })
+  const { dataDigest } = (await worker.inspect()).layers.find(layer => layer.layerId === layerId)!
+  await expect(worker.verifySelection({ revision: 13, layerId, dataDigest, fid: 42 }))
+    .rejects.toMatchObject({ code: 'INVALID_INPUT' })
+}, 30000)
+
+it('edits layout items through the Session tool and renders the revised first page', async () => {
+  const { studio, worker, binding } = await fixture(false, true)
+  const { layoutId } = (await worker.inspect()).layouts[0]!
+  const tool = handoverTool(studio)
+  const exec = (command: object, projectRevision = worker.projectRevision) => tool.execute(
+    { action: 'interact', projectRevision, command },
+    { agent: { session: { id: 'owner', header: { cwd: binding.workspaceRoot } } }, signal: new AbortController().signal } as ToolRunContext,
+  )
+  const inspection = await worker.interact(7, { action: 'inspect_layout', layoutId })
+  if (inspection.action !== 'inspect_layout') throw new Error('Missing layout items')
+  const heading = inspection.items.find(item => item.kind === 'label')!
+  const map = inspection.items.find(item => item.kind === 'map')!
+  const legend = inspection.items.find(item => item.kind === 'legend')!
+  const scaleBar = inspection.items.find(item => item.kind === 'scalebar')!
+  expect(heading).toMatchObject({ name: 'heading', visible: true, text: 'Original heading', widthMm: 80 })
+  expect(map).toMatchObject({ name: 'main', extent: view.extent, scale: expect.any(Number) })
+  expect(legend).toMatchObject({ title: 'Original legend' })
+  expect(scaleBar).toMatchObject({ title: 'km' })
+  const before = await worker.renderLayout(layoutId, 7)
+  const command = { action: 'update_layout_item', layoutId }
+  await expect(exec({ ...command, itemId: heading.itemId, changes: { script: 'print(1)' } })).rejects.toThrow('INVALID_INPUT')
+  await expect(exec({ ...command, itemId: heading.itemId, changes: { text: 'New', widthMm: 0 } })).rejects.toThrow('INVALID_INPUT')
+  await expect(exec({ ...command, itemId: heading.itemId, changes: { text: '[% 1 + 2 %]' } })).rejects.toThrow('INVALID_INPUT')
+  await expect(exec({ ...command, itemId: heading.itemId, changes: { title: 'Wrong kind' } })).rejects.toThrow('INVALID_INPUT')
+  expect(await exec({ ...command, itemId: heading.itemId, changes: {
+    text: 'Reviewed map', fontSize: 21, xMm: 125, yMm: 12, widthMm: 70, heightMm: 25, rotation: 12,
+  } })).toMatchObject({ projectRevision: 8, item: {
+    text: 'Reviewed map', fontSize: 21, xMm: 125, yMm: 12, widthMm: 70, heightMm: 25, rotation: 12,
+  } })
+  const labeled = await worker.renderLayout(layoutId, 8)
+  expect(labeled.png.equals(before.png)).toBe(false)
+  await expect(exec({ ...command, itemId: legend.itemId, changes: { title: 'Early' } }, 7)).rejects.toThrow('STALE')
+
+  expect(await exec({ ...command, itemId: map.itemId, changes: { extent: [9.5, 19.5, 10.5, 20.5] } }))
+    .toMatchObject({ item: { extent: [9.5, 19.5, 10.5, 20.5] } })
+  const scaled = await exec({ ...command, itemId: map.itemId, changes: { scale: 1000000 } })
+  expect(scaled).toMatchObject({ item: { scale: expect.closeTo(1000000, -2) } })
+  expect(await exec({ ...command, itemId: legend.itemId, changes: { title: 'Map legend', visible: false } }))
+    .toMatchObject({ item: { title: 'Map legend', visible: false } })
+  expect(await exec({ ...command, itemId: scaleBar.itemId, changes: { title: 'kilometres' } }))
+    .toMatchObject({ item: { title: 'kilometres' } })
+  expect(await exec({ action: 'inspect_layout', layoutId })).toMatchObject({
+    items: expect.arrayContaining([expect.objectContaining({ itemId: heading.itemId, text: 'Reviewed map' })]),
+  })
+  expect((await worker.renderLayout(layoutId, 12)).png.equals(labeled.png)).toBe(false)
+  expect((await worker.inspect()).project).toMatchObject({ revision: 12, dirty: true })
 }, 30000)

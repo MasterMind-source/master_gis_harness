@@ -110,10 +110,11 @@ export function handoverTool(studio: QgisStudio, config?: OpenConfig) {
       + 'at projectRevision, then pick a pixel {x,y,layerId?} with that revision and requestSeq. Check status or begin '
       + 'desktop editing of a clean project. Probe helpers with mode_a_probe. Only an authenticated viewer can start or '
       + 'request a ticket. Commit to replace the saved project or abort to discard the copy using projectId and '
-      + 'leaseGeneration from begin. Close releases the lock and discards unsaved edits.',
+      + 'leaseGeneration from begin. Use interact at projectRevision for layer styling, filters, attribute pages, '
+      + 'map selection and print layout items. Close releases the lock and discards unsaved edits.',
     parameters: {
       action: { type: 'string', required: true, enum: ['status', 'begin', 'commit', 'abort', 'open', 'render', 'pick',
-        'mode_a_probe', 'mode_a_start', 'mode_a_ticket', 'close'] },
+        'mode_a_probe', 'mode_a_start', 'mode_a_ticket', 'close', 'interact'] },
       projectId: { type: 'string' },
       leaseGeneration: { type: 'integer' },
       layoutId: { type: 'string', description: 'Optional print layout ID for render.' },
@@ -122,12 +123,23 @@ export function handoverTool(studio: QgisStudio, config?: OpenConfig) {
       requestSeq: { type: 'integer' },
       view: { type: 'object', additionalProperties: true },
       pixel: { type: 'object', additionalProperties: true },
+      command: { type: 'object', additionalProperties: true, description: 'For interact, pass an action and its fields. '
+        + 'set_layer_style uses layerId and opacity (0..1), colorRamp (named palette or hex stops), or classification. '
+        + 'Classification kind is single, categorized or graduated. Use a vector field or raster band. '
+        + 'Graduated uses classes (2..12) and method equal_interval, quantile, jenks or pretty. '
+        + 'set_layer_filter uses layerId and expression (null clears). query_attributes uses layerId and optional '
+        + 'offset, limit (up to 200), filterExpression, selectedOnly and orderBy {field,direction} (asc or desc). '
+        + 'select_features uses layerId, mode (replace, add, toggle or clear), and fids, bbox, or point {x,y,tolerance} '
+        + 'in project coordinates. Clear takes no target. '
+        + 'inspect_layout uses layoutId. update_layout_item uses layoutId, itemId and changes with xMm, yMm, '
+        + 'widthMm, heightMm, rotation, visible, text, fontSize, extent, scale, or title as applicable.' },
     },
     output: {
       schema: { type: 'object', additionalProperties: true },
       render: (_args: unknown, value: object) => [{ type: 'text' as const, text: JSON.stringify(value) }],
     },
-    async execute({ action, projectId, leaseGeneration, projectPath, layoutId, view, pixel, projectRevision, requestSeq }, exec) {
+    async execute(args, exec) {
+      const { action, projectId, leaseGeneration, projectPath, layoutId, view, pixel, projectRevision, requestSeq, command } = args
       const { agent, signal } = exec
       signal.throwIfAborted()
       const session = agent?.session
@@ -150,6 +162,11 @@ export function handoverTool(studio: QgisStudio, config?: OpenConfig) {
           }
         }
         const worker = studio.current(sessionId, root)
+        if (action === 'interact') {
+          const parsed = wire.interaction.safeParse(command)
+          if (!parsed.success || projectRevision === undefined) throw new StudioError('INVALID_INPUT')
+          return await worker.interact(projectRevision, parsed.data)
+        }
         if (action === 'close') {
           await studio.close(sessionId)
           return { mode: 'closed' }

@@ -31,9 +31,89 @@ const styleFormat = z.enum(['qml', 'sld'])
 const style = z.strictObject({ action: z.literal('style'), layerId: id })
 const template = z.strictObject({ action: z.literal('template'), name: id })
 const assetEdit = assetReference.shape
+const coordinate = z.number().min(-1e12).max(1e12)
+const interactionExtent = z.tuple([coordinate, coordinate, coordinate, coordinate]).refine(
+  ([west, south, east, north]) => west < east && south < north,
+)
+const expression = z.string().trim().min(1).max(2048)
+const field = z.string().min(1).max(256)
+const opacity = z.number().min(0).max(1)
+const band = z.int().min(1).max(1024)
+const classification = z.discriminatedUnion('kind', [
+  z.strictObject({ kind: z.literal('single'), band: band.optional() }),
+  z.strictObject({ kind: z.literal('categorized'), field: field.optional(), band: band.optional() }),
+  z.strictObject({
+    kind: z.literal('graduated'), field: field.optional(), band: band.optional(),
+    method: z.enum(['equal_interval', 'quantile', 'jenks', 'pretty']), classes: z.int().min(2).max(12),
+  }),
+])
+const colorRamp = z.union([
+  z.enum(['viridis', 'magma', 'plasma', 'spectral', 'blues', 'reds', 'greens', 'rdylgn', 'terrain']),
+  z.array(z.string().regex(/^#[0-9a-f]{6}$/iu)).min(2).max(16),
+])
+const selectedFids = z.array(fid).max(1000)
+const layoutText = (max: number) => z.string().max(max)
+  .refine(value => !value.includes('[%') && Array.from(value).every(ch => ch >= ' ' || ch === '\n' || ch === '\t'))
+const itemId = z.uuid()
+const positionMm = z.number().min(-10000).max(10000)
+const layoutChanges = z.strictObject({
+  xMm: positionMm.optional(), yMm: positionMm.optional(), widthMm: mm.optional(), heightMm: mm.optional(),
+  rotation: z.number().min(-360).max(360).optional(), visible: z.boolean().optional(),
+  text: layoutText(2048).optional(), fontSize: z.number().min(1).max(144).optional(),
+  extent: interactionExtent.optional(), scale: z.number().min(1).max(1e9).optional(), title: layoutText(256).optional(),
+}).refine(change => Object.values(change).some(value => value !== undefined)
+  && (change.extent === undefined || change.scale === undefined))
+const layoutItem = {
+  itemId, name: label, type: z.int(), xMm: z.number(), yMm: z.number(),
+  widthMm: z.number().nonnegative(), heightMm: z.number().nonnegative(), rotation: z.number(), visible: z.boolean(),
+}
+const rectangle = z.tuple([z.number(), z.number(), z.number(), z.number()])
+const layoutItemState = z.discriminatedUnion('kind', [
+  z.strictObject({ ...layoutItem, kind: z.literal('label'), text: z.string().max(2048), fontSize: z.number() }),
+  z.strictObject({ ...layoutItem, kind: z.literal('map'), extent: rectangle, scale: z.number().nonnegative() }),
+  z.strictObject({ ...layoutItem, kind: z.enum(['legend', 'scalebar']), title: z.string().max(256) }),
+  z.strictObject({ ...layoutItem, kind: z.literal('other') }),
+])
 
 /** Wire schemas used by the owning Host and its cartography tools. */
 export const wire = {
+  interaction: z.discriminatedUnion('action', [
+    z.strictObject({
+      action: z.literal('set_layer_style'), layerId: id,
+      opacity: opacity.optional(), colorRamp: colorRamp.optional(), classification: classification.optional(),
+    }).refine(edit => edit.opacity !== undefined || edit.colorRamp !== undefined || edit.classification !== undefined),
+    z.strictObject({ action: z.literal('set_layer_filter'), layerId: id, expression: expression.nullable() }),
+    z.strictObject({
+      action: z.literal('query_attributes'), layerId: id, offset: z.int().min(0).max(1000000).default(0),
+      limit: z.int().min(1).max(200).default(50), filterExpression: expression.optional(), selectedOnly: z.boolean().optional(),
+      orderBy: z.strictObject({ field, direction: z.enum(['asc', 'desc']) }).optional(),
+    }),
+    z.strictObject({
+      action: z.literal('select_features'), layerId: id, mode: z.enum(['replace', 'add', 'toggle', 'clear']).default('replace'),
+      fids: selectedFids.min(1).optional(), bbox: interactionExtent.optional(),
+      point: z.strictObject({ x: coordinate, y: coordinate, tolerance: z.number().gt(0).max(1e9) }).optional(),
+    }).refine(edit => [edit.fids, edit.bbox, edit.point].filter(value => value !== undefined).length
+      === (edit.mode === 'clear' ? 0 : 1)),
+    z.strictObject({ action: z.literal('inspect_layout'), layoutId: id }),
+    z.strictObject({ action: z.literal('update_layout_item'), layoutId: id, itemId, changes: layoutChanges }),
+  ]),
+  interactionResult: z.discriminatedUnion('action', [
+    z.strictObject({ action: z.literal('set_layer_style'), layerId: id, opacity }),
+    z.strictObject({ action: z.literal('set_layer_filter'), layerId: id, expression: expression.nullable(), matchedCount: revision }),
+    z.strictObject({
+      action: z.literal('query_attributes'), layerId: id, selectedFids,
+      columns: z.array(z.strictObject({ name: z.string().max(256), type: z.string().max(128) })).max(256),
+      rows: z.array(z.strictObject({
+        fid, values: z.array(z.union([z.string().max(2048), z.number(), z.boolean(), z.null()])).max(256),
+      })).max(200),
+      totalCount: revision, filteredCount: revision,
+    }),
+    z.strictObject({
+      action: z.literal('select_features'), layerId: id, selectedFids, selectedExtent: rectangle.nullable(), selectedCount: revision,
+    }),
+    z.strictObject({ action: z.literal('inspect_layout'), layoutId: id, items: z.array(layoutItemState).max(1000) }),
+    z.strictObject({ action: z.literal('update_layout_item'), layoutId: id, item: layoutItemState }),
+  ]),
   view: z.strictObject({ width: size, height: size, extent }),
   pixel: z.strictObject({ x: z.int().nonnegative(), y: z.int().nonnegative(), layerId: id.optional() }),
   selection: z.strictObject({ revision, layerId: id, dataDigest: digest, fid, fids: z.array(fid).min(1).max(8).optional() }),
@@ -72,7 +152,9 @@ export const wire = {
   }),
   response: z.strictObject({
     projectRevision: revision, requestSeq: revision, value: z.unknown(),
-    error: z.enum(['INVALID_INPUT', 'DATA_CHANGED', 'STALE', 'SYNC_FAILED', 'PROJECT_FAILED', 'INVALID_PROJECT']).optional(),
+    error: z.enum([
+      'INVALID_INPUT', 'INVALID_EXPRESSION', 'DATA_CHANGED', 'STALE', 'SYNC_FAILED', 'PROJECT_FAILED', 'INVALID_PROJECT',
+    ]).optional(),
   }),
 }
 
@@ -88,6 +170,7 @@ type StudioCode = NonNullable<z.infer<typeof wire.response>['error']> | 'CRASH' 
   | 'ASSET_REGISTRY_REQUIRED' | 'ASSET_NOT_FOUND' | 'ASSET_REFUSED'
 
 const guidance: Partial<Record<StudioCode, string>> = {
+  INVALID_EXPRESSION: 'Use layer field names, literal values and comparison or boolean operators.',
   ASSET_REGISTRY_REQUIRED: 'Configure the approved GIS asset registry root.',
   ASSET_NOT_FOUND: 'Activate the asset or choose an asset and pin from committed registry history.',
   ASSET_REFUSED: 'Check the asset reference, approved digest and safe QGIS XML.',

@@ -153,7 +153,13 @@ export class ModeAGateway {
    * @param peer - Authenticated owner from the gateway invocation.
    * @returns Connection arguments for the parent page. Keep protocols out of URLs, logs and frame content.
    */
-  mint(key: LeaseKey, peer: ModeAPeer): { url: string; protocols: string[]; expiresAt: number; backend: Stream['backend']; viewer: typeof modeAViewer } {
+  mint(key: LeaseKey, peer: ModeAPeer): {
+    url: string
+    protocols: string[]
+    expiresAt: number
+    backend: Stream['backend']
+    viewer: typeof modeAViewer
+  } {
     if (peer.principal.kind !== 'owner' || peer.signal.aborted) throw new StudioError('STALE_LEASE')
     const stream = this.current(key)
     const protocol = 'qgis.' + randomBytes(32).toString('base64url')

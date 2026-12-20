@@ -40,6 +40,12 @@ QGIS Studio 将会话已保存的工程渲染为 PNG，并按显示像素拾取�
 
 将该帧及以左上角为原点的像素 `{ x, y, layerId? }` 传给 `pick`。Studio 在首个匹配的可见矢量图层中返回四像素内最近的要素，未命中则返回 null。通过[数据预览](../data-preview/README.zh.md)的 `qgisClickBack` 传递结果。宿主在添加附件及发送时检查版本、图层 ID、数据摘要和要素 ID。
 
+调用 `worker.interact(revision, command)`，或向 `gis.qgis.handover` 传入 `action: "interact"`、`projectRevision` 和 `command`。结果包含下次调用使用的版本。成功修改会递增版本并使旧画布帧失效。输入被拒时保留原有编辑和帧。
+
+`query_attributes` 返回列名和类型，行中的标量值按列顺序排列。查询基于矢量图层当前子集，并应用可选的 `filterExpression` 和 `selectedOnly` 后计数，再按 `orderBy` 排序，以要素 ID 打破并列。用 `offset` 和 `limit` 分页。`totalCount` 为图层子集数量，`filteredCount` 为查询筛选后的数量。超过 JavaScript 安全整数范围的 ID 使用十进制字符串。
+
+`select_features` 在表格和画布之间共享每个矢量图层的选择。传入 `fids`、工程坐标下的 `bbox`，或带工程单位容差的 `point`。点选最近的要素，框选所有相交要素。支持 `replace`、`add`、`toggle` 和 `clear`。结果包含所选 ID、可获取的工程坐标范围和数量。用返回的版本渲染即可看到高亮。单独选择要素不会将工程标记为有未保存编辑。
+
 <a id="cartography"></a>
 ## 制图
 
@@ -48,6 +54,12 @@ QGIS Studio 将会话已保存的工程渲染为 PNG，并按显示像素拾取�
 `sync` 可更改图层显隐或顺序、应用获准的样式、添加模板，或更新指定地图框的图层及其自身坐标系下的范围。每次成功编辑都会递增版本。请求被拒或进程退出后应重新读取工程。
 
 将 `registryRoot` 设为资产注册表的规范绝对路径后，编辑操作会实时解析 QML 和 QPT。用 `assetId` 或 `asset_id` 指定文件名主干（例如 `streets`）或带包名的 ID（例如 `survey:styles/streets`）。未固定的引用使用当前启用的快照，`version` 使用包含该资产版本的最近一次已提交快照，`snapshotDigest` 或 `snapshot_id` 固定到指定的已提交快照。检查结果中的 `style_asset` 和 `template_asset` 返回快照与文件摘要。用 `replace: true` 更新同名布局。用 `renderLayout(layoutId, revision)` 或桥接工具的 `render` 编辑渲染布局首页。注册表模板支持静态地图、文本、图例、比例尺和形状。
+
+`set_layer_style` 可编辑不透明度、应用命名色带或十六进制颜色数组，并更改分类。支持 `single`、`categorized` 和 `graduated`。矢量分类使用字段，栅格分类使用波段。栅格的单一模式采用单波段连续着色。分级支持等距、分位数、自然断点和美观断点。已有的资产引用记录所应用的源文档。
+
+`set_layer_filter` 应用矢量子集筛选并返回要素数量。表达式支持字段名、字面量、比较和布尔运算。传入 `null` 可清除筛选。筛选成功后，超出新子集的要素会从选择中移除。收到 `INVALID_EXPRESSION` 时原筛选仍然有效。
+
+`inspect_layout` 返回布局元素 ID、毫米单位的几何参数和各类元素的专有属性。向 `update_layout_item` 传入元素 ID 和 `changes` 对象。标签采用纯文本，字号以磅为单位。地图框可指定其自身坐标系下的范围，或比例尺分母。比例尺元素的标题会设置其单位标签。用返回的版本渲染布局可查看编辑结果。
 
 <a id="desktop-handover"></a>
 ## 桌面交接
@@ -101,5 +113,6 @@ QGIS Studio 将会话已保存的工程渲染为 PNG，并按显示像素拾取�
 ## 已知限制与后续工作
 
 - 模式 B 读取本地 OGR 与 GDAL 图层。SHA-256 摘要涵盖数据文件和图层描述。共享文件内其他内容的变化也可能使选择失效。请使用没有待提交事务的独立数据文件。
+- 每页最多返回 200 行属性，每个图层最多选择 1,000 个要素。分类最多支持 64 类。栅格分类读取不超过 262,144 个像元的波段精确值。连续着色和栅格分级在每个轴向最多采样 256 个像元。
 - 这是建议锁，所有写入者都须遵守。最终摘要和文件身份检查无法阻止忽略锁的进程在重命名的瞬间写入。
 - Studio 接受含一个根目录 QGS 文件、解压总量不超过 512 MiB 的归档。仅提交工程归档。串流要求 OGR 或 GDAL 文件通过相对路径指向获准工作区内部。请使用单文件数据源，或配有标准小写扩展名附属文件的 Shapefile。私有工作区的数据编辑会被丢弃。

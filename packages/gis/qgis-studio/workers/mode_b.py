@@ -15,7 +15,7 @@ from qgis.PyQt.QtCore import QBuffer, QIODevice, QSize, QThread
 from qgis.PyQt.QtGui import QColor, QImage, QPainter
 from qgis.PyQt.QtXml import QDomDocument
 from qgis.core import (
-    Qgis, QgsApplication, QgsFeatureRequest, QgsGeometry, QgsLayoutExporter, QgsLayoutItemMap,
+    Qgis, QgsApplication, QgsFeatureRequest, QgsLayoutExporter, QgsLayoutItemMap,
     QgsMapRendererCustomPainterJob, QgsMapSettings, QgsPrintLayout, QgsProject,
     QgsReadWriteContext, QgsRectangle, QgsVectorLayer,
 )
@@ -23,15 +23,11 @@ from qgis.core import (
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from asset_bindings import apply_qml, template_layout
-
-
-class Refused(Exception):
-    pass
-
-
-def require(condition, code="INVALID_INPUT"):
-    if not condition:
-        raise Refused(code)
+from layer_interaction import (
+    Refused, bounds, closest_feature, features_with_fids, query_attributes, require,
+    select_features, set_layer_filter, set_layer_style, wire_fid,
+)
+from layout_interaction import inspect_layout, update_layout_item
 
 
 def stamp(path, root):
@@ -89,10 +85,6 @@ def validate_archive(path):
             valid(layers)
     except Exception as error:
         raise Refused("INVALID_PROJECT") from error
-
-
-def bounds(rect):
-    return [rect.xMinimum(), rect.yMinimum(), rect.xMaximum(), rect.yMaximum()]
 
 
 def layout_id(layout):
@@ -214,6 +206,8 @@ class Studio:
         settings.setDestinationCrs(self.project.crs())
         settings.setTransformContext(self.project.transformContext())
         settings.setLayers([layer for layer in self.tree.layerOrder() if self.visible(layer)])
+        settings.setFlag(Qgis.MapSettingsFlag.DrawSelection, True)
+        settings.setSelectionColor(QColor("#ffff00"))
         settings.setOutputSize(QSize(params["width"], params["height"]))
         settings.setExtent(QgsRectangle(*params["extent"]))
         require(settings.hasValidSettings())
@@ -247,18 +241,10 @@ class Studio:
                 continue
             request = QgsFeatureRequest().setDestinationCrs(self.project.crs(), self.project.transformContext())
             request.setFilterRect(box).setNoAttributes()
-            target = QgsGeometry.fromPointXY(point)
-            best = None
-            for feature in layer.getFeatures(request):
-                distance = feature.geometry().distance(target)
-                if 0 <= distance <= radius:
-                    candidate = distance, feature.id()
-                    if best is None or candidate < best:
-                        best = candidate
-            if best:
-                fid = best[1]
+            fid = closest_feature(layer, request, point, radius)
+            if fid is not None:
                 return dict(revision=self.revision, layerId=layer.id(), dataDigest=self.digest(layer),
-                            fid=fid if abs(fid) < 2**53 else str(fid))
+                            fid=wire_fid(fid))
         return None
 
     def verify(self, params):
@@ -266,8 +252,8 @@ class Studio:
         layer = self.layer(params["layerId"])
         require(isinstance(layer, QgsVectorLayer) and self.visible(layer)
                 and params["dataDigest"] == self.digest(layer))
-        for fid in [params["fid"], *params.get("fids", [])]:
-            require(layer.getFeature(int(fid)).isValid())
+        fids = set(map(int, [params["fid"], *params.get("fids", [])]))
+        require(features_with_fids(layer, fids) == fids)
         return dict(path=str(self.path.relative_to(self.root)), sha256=self.sha)
 
     def export(self, params):
@@ -360,6 +346,34 @@ class Studio:
         self.revision += 1
         return self.inspect()
 
+    def interact(self, params):
+        action = params["action"]
+        if action in ("inspect_layout", "update_layout_item"):
+            layout = self.layout(params["layoutId"])
+            result = inspect_layout(layout) if action == "inspect_layout" else update_layout_item(layout, params)
+            identity = {"layoutId": params["layoutId"]}
+        else:
+            layer = self.layer(params["layerId"])
+            require(action == "set_layer_style" or isinstance(layer, QgsVectorLayer))
+            if action == "set_layer_style":
+                result = set_layer_style(layer, params)
+            elif action == "set_layer_filter":
+                result = set_layer_filter(layer, params, self.project)
+                self.digests.pop(layer.id(), None)
+            elif action == "query_attributes":
+                result = query_attributes(layer, params)
+            elif action == "select_features":
+                result = select_features(layer, params, self.project)
+            else:
+                raise Refused("INVALID_INPUT")
+            identity = {"layerId": params["layerId"]}
+        if action in ("set_layer_style", "set_layer_filter", "update_layout_item", "select_features"):
+            if action != "select_features":
+                self.project.setDirty(True)
+            self.frame = None
+            self.revision += 1
+        return dict(action=action, **identity, **result)
+
     def dispatch(self, request):
         require(threading.current_thread() is threading.main_thread()
                 and QThread.currentThread() == self.project.thread(), "PROJECT_FAILED")
@@ -371,7 +385,8 @@ class Studio:
             result = self.inspect()
         else:
             operation = {"render": self.render, "pick": self.pick, "verify": self.verify,
-                         "export": self.export, "sync": self.sync, "renderLayout": self.render_layout}[method]
+                         "export": self.export, "sync": self.sync, "renderLayout": self.render_layout,
+                         "interact": self.interact}[method]
             result = operation(request["params"])
         self.check_data()
         return result

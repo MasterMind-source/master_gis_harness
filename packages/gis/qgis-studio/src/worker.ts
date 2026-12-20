@@ -175,7 +175,7 @@ export class ModeBWorker {
   }
 
   private request<T>(method: string, params: object | (() => Promise<object>), schema: z.ZodType<T>, expected?: number,
-    recovering = false, internal = false) {
+    recovering = false, internal = false, mutates = method === 'sync') {
     if (!internal) this.admit?.()
     const requestSeq = ++this.sequence
     if (expected !== undefined && expected !== this.revision) throw new StudioError('STALE')
@@ -206,7 +206,7 @@ export class ModeBWorker {
       try {
         const reply = await link.send(JSON.stringify({ projectRevision, requestSeq, method, params: prepared }))
         if (reply.requestSeq !== requestSeq
-          || reply.projectRevision !== projectRevision + (method === 'sync' && !reply.error ? 1 : 0)) {
+          || reply.projectRevision !== projectRevision + (mutates && !reply.error ? 1 : 0)) {
           throw new StudioError('CRASH')
         }
         if (reply.error) throw new StudioError(reply.error)
@@ -214,11 +214,15 @@ export class ModeBWorker {
         check()
         if (projectRevision !== this.revision) throw new StudioError('CRASH')
         this.revision = reply.projectRevision
+        if (mutates) {
+          if (this.latestFrame < requestSeq) this.latestFrame = 0
+          delete this.displayed
+        }
         this.reloadError = undefined
         if (!recovering) this.armed = true
         return { projectRevision: this.revision, requestSeq, value }
       } catch (error) {
-        if (error instanceof StudioError && ['INVALID_INPUT', 'STALE', 'CLOSED'].includes(error.code)) throw error
+        if (error instanceof StudioError && ['INVALID_INPUT', 'INVALID_EXPRESSION', 'STALE', 'CLOSED'].includes(error.code)) throw error
         link.fail(error)
         throw error instanceof StudioError ? error : new StudioError('CRASH', { cause: error })
       }
@@ -238,7 +242,9 @@ export class ModeBWorker {
    * @param revision - Required project generation, defaulting to the current one.
    * @returns Latest PNG and actual visible extent. Superseded renders reject with STALE.
    */
-  async render(view: z.input<typeof wire.view>, revision: number = this.revision): Promise<FrameKey & Omit<z.output<typeof wire.frame>, 'png'> & { png: Buffer }> {
+  async render(
+    view: z.input<typeof wire.view>, revision: number = this.revision,
+  ): Promise<FrameKey & Omit<z.output<typeof wire.frame>, 'png'> & { png: Buffer }> {
     const result = await this.request('render', wire.view.parse(view), wire.frame, revision)
     if (result.requestSeq !== this.latestFrame) throw new StudioError('STALE')
     this.displayed = { ...result.value, projectRevision: result.projectRevision, requestSeq: result.requestSeq, selection: null }
@@ -338,6 +344,21 @@ export class ModeBWorker {
       const { document, ...metadata } = resolved
       return { ...target, asset: { format, document }, metadata }
     }, wire.snapshot, revision)).value
+  }
+
+  /** Run a structured Mode B command under the current project lease.
+   * @param revision - Revision from project inspection or the previous command.
+   * @param input - A style, filter, attribute, selection or layout command.
+   * @returns The command result and revision. Accepted edits invalidate the rendered frame.
+   */
+  async interact(revision: number, input: z.input<typeof wire.interaction>) {
+    const parsed = wire.interaction.safeParse(input)
+    if (!parsed.success || !Number.isSafeInteger(revision) || revision < 0) throw new StudioError('INVALID_INPUT')
+    const command = parsed.data
+    const mutates = command.action !== 'query_attributes' && command.action !== 'inspect_layout'
+    const reply = wire.interactionResult.refine(value => value.action === command.action)
+    const result = await this.request('interact', command, reply, revision, false, false, mutates)
+    return { ...result.value, projectRevision: result.projectRevision }
   }
 
   /** Render the current print layout on the owning Qt thread.
