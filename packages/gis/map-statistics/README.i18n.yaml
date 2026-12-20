@@ -24,11 +24,14 @@
   en: a0b85d0cf33e712a
   zh: 732cb7ce4e829250
 /census-area-legends/deploy-and-invoke/render-a-statistical-chart:
-  en: ba8f8cde65d7f0ca
-  zh: f1d64eacd04bb221
+  en: cee8a5e65d7373bc
+  zh: 102f751e16c42c1a
+/census-area-legends/deploy-and-invoke/render-a-statistical-chart/read-observations-from-a-workspace-artifact:
+  en: f9fc30e45416b631
+  zh: b23201ae2a8ab82e
 /census-area-legends/dev-note:
-  en: 78a0f0818eef7ca1
-  zh: 1cda8df46cdde027
+  en: a1268809eb1fefff
+  zh: 9858a074699dcc4d
 /census-area-legends/model-experience:
   en: 215e7ba838619b7b
   zh: a311da3843709f90
@@ -48,14 +51,14 @@
   en: a89055d87bfa4439
   zh: 254a1654640f066e
 /census-area-legends/model-experience/statistical-chart/what-the-model-sees:
-  en: b1f59ef7c4c1b97c
-  zh: 09938652cb83be29
+  en: 1c6974c775b21791
+  zh: 0c4c4b3e9fbf24ed
 /census-area-legends/model-experience/statistical-chart/token-effect:
-  en: ab3e91f5fbb9ca32
-  zh: 017ad2ac40515c77
+  en: f71f9f1258c7daa1
+  zh: 441a42c329b217b1
 /census-area-legends/model-experience/statistical-chart/kv-cache-effect:
   en: 9899af6d9ba10830
   zh: 294c6710fcf65846
 /census-area-legends/known-limitations-and-deferred-work:
-  en: 62730b28efb4a070
-  zh: afc7d5349d50978f
+  en: 6e428e44dd37397a
+  zh: 53796d27da541819

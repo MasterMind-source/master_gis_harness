@@ -3,17 +3,26 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write examples/v9-extensions/README.md
 /v9-hot-plug-gis-extensions:
-  en: 09a8e8758c2727de
-  zh: a197008dfa3e5ca0
+  en: 27bc48cdc503aeb4
+  zh: 790b43996ff48088
 /v9-hot-plug-gis-extensions/run-the-examples:
-  en: b135c45789f1e33f
-  zh: 73badcffe9794fa3
+  en: 079644a20b07102e
+  zh: 3f9a35f8fc3ae9f4
 /v9-hot-plug-gis-extensions/long-term-time-series:
-  en: 494dd58a992a5089
-  zh: 3e116d1068fb9e16
+  en: f1146fdb7e637edb
+  zh: 10e01ce598116fda
 /v9-hot-plug-gis-extensions/spatiotemporal-validation:
-  en: 3215d95203b2370f
-  zh: c9b78386500bc61f
+  en: 84a1df72c4127449
+  zh: 9b7cf2903e961757
+/v9-hot-plug-gis-extensions/conservative-grid-resampling:
+  en: 9c5ea7311b11cc5b
+  zh: b6c440ceb333ca3e
+/v9-hot-plug-gis-extensions/spatial-ml-attribution:
+  en: 2e9c26522526a088
+  zh: 753936f19a12c64e
+/v9-hot-plug-gis-extensions/cf-netcdf4-and-hdf5-sensor-qa-codec:
+  en: b0109fc6c7112f20
+  zh: 1aa909b70ab3282b
 /v9-hot-plug-gis-extensions/add-an-example:
-  en: 7ada81d1c473eba7
-  zh: c464912d1214655b
+  en: f166be880cef4280
+  zh: 23a046b9bb981d96

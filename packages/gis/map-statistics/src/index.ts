@@ -15,8 +15,9 @@ import { fileURLToPath } from 'node:url'
 import { z } from 'zod'
 import profile from './backend-profile.json' with { type: 'json' }
 
-import { chartParameters, chartRequest, runPattern, type ChartRequest } from './chart-contract.ts'
+import { chartParameters, chartRequest, runPattern, type ChartRequest, type ChartSource } from './chart-contract.ts'
 import { renderChart } from './chart-runner.ts'
+import { chartSourceBytes, ChartSourceError, sourceChart } from './chart-source.ts'
 import { classifyAreas } from './classification.ts'
 import { readNumericColumn } from './geojson.ts'
 import { classifyNumericSeries, classificationLimits, classificationMethods, ClassificationError } from './thematic.ts'
@@ -45,11 +46,11 @@ const sameFile = (a: BigIntStats, b: BigIntStats) => sameInode(a, b)
 const messages = {
   BACKEND_UNAVAILABLE: 'Provide the pinned local CPython and Bubblewrap runtime.',
   BACKEND_FAILED: 'The isolated Census Gazetteer reader failed.',
-  PATH_DENIED: 'Use an authorized Gazetteer and a writable Session runs directory.',
+  PATH_DENIED: 'Use an authorized input and a writable Session runs directory.',
   INVALID_REQUEST: 'Supply the approved Gazetteer, ALAND or AWATER, 2 to 12 classes and a new runs directory.',
-  INPUT_CHANGED: 'Restore the published Gazetteer archive with its approved SHA-256.',
+  INPUT_CHANGED: 'Restore the expected input and verify its SHA-256 before retrying.',
   INPUT_FORMAT: 'Use the original Census 2024 State Gazetteer with complete area fields and unique GEOIDs.',
-  BUDGET_EXCEEDED: 'The Gazetteer exceeds the declared resource budget.',
+  BUDGET_EXCEEDED: 'The input falls outside the declared resource budget.',
   OUTPUT_CONFLICT: 'Choose an unused runs directory.',
   OUTPUT_QC_FAILED: 'The staged legend failed readback.',
   BUSY: 'Wait for the active operation to finish.',
@@ -131,13 +132,28 @@ async function stat(path: string) {
   }
 }
 
-async function snapshot(path: string, expectedHash: string, target: string, signal: AbortSignal, maxBytes: number = limits.maxInputBytes) {
+const readFlags = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK
+
+async function openChartSource(path: string) {
+  const directoryFlags = readFlags | constants.O_DIRECTORY
+  let parent = await open('/', directoryFlags)
+  try {
+    for (const part of dirname(path).split('/').filter(Boolean)) {
+      const previous = parent
+      parent = await open(join('/proc/self/fd', String(previous.fd), part), directoryFlags)
+      await previous.close()
+    }
+    return await open(join('/proc/self/fd', String(parent.fd), basename(path)), readFlags)
+  } finally { await parent.close() }
+}
+
+async function readSnapshot(path: string, expectedHash: string | undefined, signal: AbortSignal, maxBytes: number,
+  openFile = (path: string) => open(path, readFlags)) {
   signal.throwIfAborted()
   const entry = await stat(path)
   if (!entry?.isFile() || entry.nlink !== 1n || await real(path) !== path) return fail('PATH_DENIED')
   if (entry.size < 1n || entry.size > maxBytes) return fail('BUDGET_EXCEEDED')
-  const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
-    .catch(() => fail('PATH_DENIED'))
+  const file = await openFile(path).catch(() => fail('PATH_DENIED'))
   try {
     if (await pinnedPath(file, path) !== path || !sameFile(entry, await file.stat({ bigint: true }))) {
       return fail('INPUT_CHANGED')
@@ -149,10 +165,17 @@ async function snapshot(path: string, expectedHash: string, target: string, sign
       if (!bytesRead) return fail('INPUT_CHANGED')
       cursor += bytesRead
     }
-    if (sha(bytes) !== expectedHash || !sameFile(entry, await file.stat({ bigint: true }))) return fail('INPUT_CHANGED')
-    await writeFile(target, bytes, { flag: 'wx', mode: 0o400, signal })
-    return entry
+    const sha256 = sha(bytes)
+    if ((expectedHash !== undefined && sha256 !== expectedHash) ||
+        !sameFile(entry, await file.stat({ bigint: true })) || await pinnedPath(file, path) !== path) return fail('INPUT_CHANGED')
+    return { bytes, entry, sha256 }
   } finally { await file.close() }
+}
+
+async function snapshot(path: string, expectedHash: string, target: string, signal: AbortSignal, maxBytes: number = limits.maxInputBytes) {
+  const { bytes, entry } = await readSnapshot(path, expectedHash, signal, maxBytes)
+  await writeFile(target, bytes, { flag: 'wx', mode: 0o400, signal })
+  return entry
 }
 
 class Runner {
@@ -245,20 +268,28 @@ class Runner {
     const timeout = AbortSignal.timeout(limits.timeoutMs)
     const signal = AbortSignal.any([timeout, exec.signal, this.lifetime.signal])
     const stage = await this.stage()
+    const isChart = 'chart' in request || 'source' in request
     try {
-      if ('chart' in request) {
-        const { metadata, chartMetadata, outputs, products } = await renderChart(request, join(app, 'chart-worker.py'), stage, signal)
-        const { n, metrics, groups } = metadata.summary
+      if (isChart) {
+        const resolved = 'source' in request ? await this.resolveChartSource(root, request.source, signal) : { chart: request.chart }
+        const rendered = await renderChart({ ...request, ...resolved }, join(app, 'chart-worker.py'), stage, signal)
+        const { metadata, chartMetadata, outputs, products } = rendered
+        const { n, metrics, groups, method } = metadata.summary
+        const { sourceArtifact } = metadata
         const result = {
           schema_id: 'gis-harness/statistical-chart-receipt@1.0', plugin: name, tool: chartTool,
           callId: String(exec.callId), sessionId: String(session.id),
           chartType: metadata.chartType, title: metadata.title, chartMetadata, outputs,
-          summary: { n, ...(metrics && { metrics }), ...(groups && { groups }) },
+          summary: { n, ...(metrics && { metrics }), ...(groups && { groups }), ...(method && { method }) },
           inputSha256: metadata.inputSha256,
+          ...(sourceArtifact && { sourceArtifact }),
           renderer: { ...metadata.renderer, image: 'gis-oci-sci:v9', network: 'none' },
           qc: { status: 'PASSED', readbackPassed: true }, receiptRef: request.output + '/receipt.json',
         }
-        await this.publish(parent, parentIdentity, target, { ...products, 'receipt.json': jsonBytes(result) }, signal, authorize)
+        await this.publish(parent, parentIdentity, target, { ...products, 'receipt.json': jsonBytes(result) }, signal, async () => {
+          authorize()
+          if ('recheck' in resolved) await resolved.recheck()
+        })
         if (signal.aborted) throw new MapStatisticsError('OUTPUT_COMMITTED', result.receiptRef)
         return result
       }
@@ -379,15 +410,28 @@ class Runner {
         this.uncertain = true
         throw error
       }
-      if (error instanceof MapStatisticsError || error instanceof ClassificationError) throw error
+      if (error instanceof MapStatisticsError || error instanceof ClassificationError || error instanceof ChartSourceError) throw error
       if (signal.aborted) return fail(timeout.aborted && !exec.signal.aborted && !this.lifetime.signal.aborted ? 'TIMEOUT' : 'CANCELLED')
-      if ('chart' in request && error instanceof SandboxError && error.code !== 'OUTPUT_QC_FAILED') throw error
-      if ('chart' in request) {
+      if (isChart && error instanceof SandboxError && error.code !== 'OUTPUT_QC_FAILED') throw error
+      if (isChart) {
         throw new MapStatisticsError('CHART_QC_FAILED', undefined, { cause: error })
       }
       return fail('OUTPUT_QC_FAILED')
     } finally {
       if (!this.uncertain) await this.remove(stage)
+    }
+  }
+
+  private async resolveChartSource(root: string, source: ChartSource, signal: AbortSignal) {
+    const path = join(root, source.path)
+    const { bytes, entry, sha256 } = await readSnapshot(path, source.sha256, signal, chartSourceBytes, openChartSource)
+    return {
+      chart: sourceChart(bytes, source),
+      sourceArtifact: { path: source.path, sha256, sizeBytes: bytes.length },
+      recheck: async () => {
+        const current = await stat(path)
+        if (!current || !sameFile(current, entry) || await real(path) !== path) fail('INPUT_CHANGED')
+      },
     }
   }
 

@@ -59,5 +59,34 @@
       "type": "error_distribution",
       "residuals": [-2, -1, 0, 1, 2]
     }
+  },
+  {
+    "title": "Predictor importance",
+    "xLabel": "Importance (K)",
+    "yLabel": "Predictor",
+    "chart": {
+      "type": "feature_importance",
+      "method": "Permutation",
+      "top_k": 2,
+      "signed": true,
+      "features": [
+        { "name": "Elevation", "importance": 0.25 },
+        { "name": "Distance to coast", "importance": -0.75, "ci_low": -0.9, "ci_high": -0.6 },
+        { "name": "Latitude", "importance": 0.5, "std": 0.1 }
+      ]
+    }
+  },
+  {
+    "title": "Partial dependence on elevation",
+    "xLabel": "Elevation (m)",
+    "yLabel": "Predicted temperature (°C)",
+    "chart": {
+      "type": "pdp",
+      "grid_values": [0, 200, 400, 600],
+      "average": [19, 18, 16, 15],
+      "std": [0.5, 0.7, 0.8, 0.8],
+      "ice_curves": [[18, 17, 16, 14], [20, 19, 16, 16]],
+      "rug_values": [30, 80, 120, 310, 340, 450, 590]
+    }
   }
 ]

@@ -28,6 +28,7 @@ class ChartTests(unittest.TestCase):
         metadata = json.loads((folder / "chart.json").read_bytes())
         self.assertEqual(metadata["inputSha256"], hashlib.sha256(request.read_bytes()).hexdigest())
         self.assertEqual(metadata["chartType"], case["chart"]["type"])
+        self.assertEqual(metadata.get("sourceArtifact"), case.get("sourceArtifact"))
         for key in ("title", "xLabel", "yLabel"):
             self.assertEqual(metadata[key], case[key])
         self.assertEqual(metadata["renderer"], {"matplotlib": "3.10.8", "backend": "Agg", "dpi": 300})
@@ -98,6 +99,21 @@ class ChartTests(unittest.TestCase):
         self.assertEqual(summary["metrics"]["P95"], 3)
         self.assertIn("Mean", text)
         self.assertNotIn("Gaussian KDE", text)
+
+    def test_explanation_charts(self):
+        cases = json.loads((HERE / "chart-cases.json").read_bytes())
+        summary, text = self.render(cases[4])
+        self.assertEqual(summary, {"n": 3, "method": "Permutation", "metrics": {"displayedFeatures": 2}})
+        self.assertLess(text.index("Distance to coast"), text.index("Latitude"))
+        self.assertNotIn("Elevation", text)
+        for label in ("-0.75", "0.5", "Method: Permutation", "Negative", "Nonnegative"):
+            self.assertIn(label, text)
+        summary, text = self.render(dict(cases[5], sourceArtifact={
+            "path": "runs/attribution/pdp.json", "sha256": "a" * 64, "sizeBytes": 123,
+        }))
+        self.assertEqual(summary, {"n": 4, "metrics": {"iceCurves": 2, "rugSamples": 7}})
+        for label in ("Partial dependence", "ICE curves", "Mean ± 1 SD", "Observed feature values"):
+            self.assertIn(label, text)
 
 
 if __name__ == "__main__":

@@ -2,32 +2,113 @@
 
 English | [中文](README.zh.md)
 
-Analyze trends in timestamped observations and validate satellite measurements against monitoring stations. Each example ships an unsigned `descriptor.json`, a standalone Python `payload/`, and a synthetic `observations.json` sample. Both operators use `gis.extension.invoke.v1` in the local `gis-oci-sci:v9` image with networking disabled.
+Five examples provide observation analysis, conservative resampling, spatial modeling, and sensor QA decoding.
+
+Each example ships an unsigned descriptor, a Python payload, and synthetic inputs. All use `gis.extension.invoke.v1` offline.
 
 ## Run the examples
 
-With the repository dependencies installed and the pinned scientific image available to the local OCI engine, run from the repository root.
+From the repository root, use the installed Node dependencies and the local `gis-oci-sci:v9` image.
 
 ```sh
-cd examples/v9-extensions
-python3 -B -m unittest discover -s tests -p test_numerics.py
-node --import tsx/esm --test --test-concurrency=1 tests/lifecycle.test.mjs
+docker run --rm --network none --user "$(id -u):$(id -g)" \
+  -v "$PWD/examples/v9-extensions:/examples/v9-extensions:rw" \
+  -v "$PWD/packages/gis/io-convert/src:/io-convert:ro" \
+  -e PYTHONPATH=/io-convert -w /examples/v9-extensions gis-oci-sci:v9 \
+  python3 -B -m unittest discover -s tests -p test_numerics.py
+node --import tsx/esm --test --test-concurrency=1 examples/v9-extensions/tests/lifecycle.test.mjs
 ```
 
-The [lifecycle helper](lifecycle.mjs) loads each candidate with `loadExample(id)` and submits sample bytes with `trialExample(example, { params, inputs })`. Review the AST audit and trial results before passing the original receipt and the authenticated reviewer's decision to `confirmExample(example, trial, target, approval)`. The acceptance test supplies a fixture decision. In a regular workbench, discover the signed release by capability tag and call `gis_extension_run_operator` with the tag and its `snapshot_id`. Map the input alias `observations.json` to a workspace-relative file. Set `artifact` to `json` or `csv` and give the tool a new workspace-relative `output_dir` to publish the artifact.
+1. Load the unsigned candidate with `loadExample(id)`. Pass params and named sample bytes to `trialExample`.
+2. Review the AST audit, offline trial, and artifact readback. Pass the original receipt and authenticated approval to `confirmExample`.
+3. Configure the workbench with the signed store and public key. The acceptance test supplies a fixture reviewer decision.
+4. Discover operators by capability and call `gis_extension_run_operator` with the tag, `snapshot_id`, and `expected_manifest_sha256`.
+5. Map input aliases to workspace-relative paths. Set a new workspace-relative `output_dir` for published files.
+
+The [lifecycle helper](lifecycle.mjs) holds the receipt in process through confirmation and verifies the signed snapshot.
 
 ## Long-term time series
 
-`long-term-time-series` provides `rs.time_series`, `time_cube`, and `time_series.trend`. Supply 4–2,000 `observations` with a unique ISO `timestamp` including a UTC offset and a finite numeric `value` per row. Climatology groups by UTC month or, when `period` is supplied, by zero-based position within a fixed observation cycle. The series artifact includes anomalies and population-standardized z-anomalies. A zero-spread group has a null z-anomaly.
+`long-term-time-series` provides `rs.time_series`, `time_cube`, and `time_series.trend`. Stage the sample as `observations.json`.
 
-Slopes use elapsed days from the earliest observation. Theil–Sen uses exact pairwise slopes and the median residual intercept. Mann–Kendall uses tie correction and a continuity-corrected normal approximation at `alpha` (default 0.05). Segmented regression fits independent lines with at least `min_segment_length` observations each (default 3). Set it to 2 for a series with four or five observations. The zero-based breakpoint is the first observation after the split. Positive `delta_bic` favors the segmented fit with a penalty for the breakpoint. A zero-SSE fit yields null `delta_bic`.
+- Supply 4–2,000 `observations` with unique ISO timestamps with UTC offsets and finite numeric `value` fields.
+- Climatology groups by UTC month or zero-based cycle position when `period` is set. Zero spread yields a null z-anomaly.
+- Theil–Sen uses exact pairwise slopes per elapsed day and the median residual intercept.
+- Mann–Kendall uses tie and continuity correction with a normal approximation. The default `alpha` is 0.05.
+- Segmented regression fits independent lines. The default `min_segment_length` is 3. Use 2 for four or five observations.
+- The zero-based breakpoint starts the second segment. Positive `delta_bic` favors the segmented fit. Zero SSE yields null `delta_bic`.
+- Set `artifact` to `json` or `csv` to publish the series with anomalies and population-standardized z-anomalies.
 
 ## Spatiotemporal validation
 
-`spatiotemporal-validation` provides `rs.quality` and `validation.spatiotemporal`. Supply `target` and `reference` arrays with an offset-bearing ISO `timestamp`, `lat` and `lon` in WGS84 degrees, and finite numeric `value`. Each reference row includes a `station_id`. For each target, the operator selects the closest reference time per station within the inclusive `time_tolerance_seconds` and `radius_m`. It chooses the earlier reading on time ties. Set `weighting` to `nearest`, `inverse_distance`, `gaussian` with `gaussian_sigma_m`, or `weights` with a station-to-weight map. The JSON artifact includes contributing stations and normalized weights. Both artifact formats contain timestamp, coordinates, target, reference, and error columns for charting.
+`spatiotemporal-validation` provides `rs.quality` and `validation.spatiotemporal`. Stage the sample as `observations.json`.
 
-Bias is target minus reference, and R2 is squared Pearson R. ubRMSE measures the population spread of the errors. Optional `triple_collocation` input contains three already aligned arrays `x`, `y`, and `z`. Triple collocation assumes mutually uncorrelated errors that are uncorrelated with the shared signal. It reports error SD in each source's units and linear SNR. Undefined metrics are null.
+- Provide `target` and `reference` rows with offset-bearing ISO timestamps, WGS84 `lat` and `lon`, and finite `value`.
+- Reference rows include `station_id`. The closest time per station wins within inclusive `time_tolerance_seconds` and `radius_m`.
+- Time ties select the earlier observation. Choose `nearest`, `inverse_distance`, `gaussian` with `gaussian_sigma_m`, or station `weights`.
+- Bias is target minus reference. R2 is squared Pearson R. ubRMSE is the population standard deviation of errors.
+- Optional `triple_collocation` takes aligned `x`, `y`, and `z` arrays with mutually uncorrelated errors independent of the shared signal.
+- Triple collocation reports error SD in source units and linear SNR. Undefined metrics are null.
+- Both artifact formats contain chartable timestamp, coordinates, target, reference, and error. JSON also includes stations and weights.
+
+## Conservative grid resampling
+
+`conservative-grid-resampling` provides `raster.grid` and `resampling.conservative`.
+
+- Stage [grid.json](conservative-grid-resampling/grid.json) with `epsg`, `bounds`, north-first row-major `values`, and `nodata`.
+- For GeoTIFF, use `source.tif` with one numeric band up to 32 bits, north-up PixelIsArea tags, embedded EPSG, and optional NoData.
+- Set `target_epsg`, `target_bounds` in west/south/east/north order, and one of `target_shape` or `target_resolution`.
+- Shape is [rows, columns]. Resolution is [dx, dy] and must tile the bounds. Each grid is limited to 10,000 cells.
+- The worker densifies cell edges and intersects footprints in a local ellipsoidal equal-area projection. Grids need continuous footprints.
+- Target values are weighted by valid overlap area in m². The JSON includes `valid_area_m2` and coverage per cell. Empty cells are null.
+- `source_integral` is clipped to the target footprint. `full_source_integral` covers all valid source cells.
+- `relative_mass_error` divides the integral difference by the source integral of absolute values over the overlap.
+- Reconstruct `target_integral` from values times valid area. Overall `valid_coverage` divides valid area by total target area.
+
+## Spatial ML attribution
+
+`spatial-ml-attribution` provides `stat.interpolation`, `geoai.tabular_ml`, and `geoai.attribution`.
+
+- Map [kriging.json](spatial-ml-attribution/kriging.json) to `observations.json` and set `mode: "kriging"`.
+- Use planar `coordinates` and `targets` in the same units. Samples must have unique coordinates and aligned `values`.
+- `variogram` is `spherical` by default or `exponential`. The zero-nugget fit returns empirical bins, predictions, and variances.
+- Map [attribution.json](spatial-ml-attribution/attribution.json) to `observations.json` and set `mode: "attribution"`.
+- Supply planar `coordinates`, aligned `values`, and a map of named `covariates` columns. Coordinates become features `x` and `y`.
+- Fixed-seed histogram gradient boosting reports fit and spatially blocked CV R2 and RMSE.
+- Ranked `feature_importances` contains `feature`, mean held-out permutation `importance` in RMSE units, and `std`.
+- Each `pdp` item contains `feature`, `grid_values`, and `average`. The arrays are the x and y data for `map.statistics.chart`.
+
+## CF-NetCDF4 and HDF5 sensor QA codec
+
+`cf-qa-scientific-codec` registers `netcdf` and `hdf5` and dispatches through `gis_format_decode`.
+
+- Stage [sensor.nc](cf-qa-scientific-codec/sensor.nc) or [sensor.h5](cf-qa-scientific-codec/sensor.h5) under the trial alias `source`.
+- For the creation trial, put `format`, `variable`, zero-based `time_slice`, and `crs` in `params.trial_selection`.
+- In the workbench use explicit `codec_extension_id`, a snapshot pin, and top-level decode selectors as shown below.
+- Data and QA use aligned [time, y, x] arrays with regular axes. NetCDF uses dimension coordinate variables and CF CRS metadata.
+- HDF5 requires data attribute `epsg`. It uses root `x` and `y` datasets or names given by `x_coordinates` and `y_coordinates`.
+- QA classes specify a bit offset, width, and accepted codes. Fill samples are masked before applying `scale_factor` and `add_offset`.
+- The tiled Float64 GeoTIFF uses NaN NoData. The result records source digest, selectors, QA, packing, grid, and readback evidence.
+
+```json
+{
+  "input_path": "sensor.nc",
+  "output_dir": "sensor-results",
+  "format": "netcdf",
+  "codec_extension_id": "cf-qa-scientific-codec",
+  "variable": "temperature",
+  "time_slice": 1,
+  "crs": "EPSG:4326",
+  "level": "none",
+  "target_grid": "native",
+  "codec_params": { "qa_variable": "quality", "bit_offset": 2, "bit_width": 2, "keep_codes": [1] }
+}
+```
+
+Add `snapshot_id` and `expected_manifest_sha256` from the approved release to pin the call.
 
 ## Add an example
 
-Add a sibling directory with a descriptor, a self-contained payload, and sample data. Reuse the lifecycle helper and add a numerical scenario to the [workbench test](tests/lifecycle.test.mjs). Keep the test and sample data outside the signed payload.
+Add a sibling directory with a descriptor, self-contained payload, and sample input. Keep tests and samples outside the signed payload.
+
+Reuse the lifecycle helper and add a numerical case to the [workbench test](tests/lifecycle.test.mjs).

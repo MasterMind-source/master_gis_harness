@@ -1,0 +1,77 @@
+{
+  "extension_id": "conservative-grid-resampling",
+  "version": "1",
+  "kind": "operator",
+  "capability_tags": [
+    "raster.grid",
+    "resampling.conservative"
+  ],
+  "entrypoint": {
+    "runtime": "python",
+    "module": "worker",
+    "callable": "run"
+  },
+  "schema": {
+    "type": "object",
+    "properties": {
+      "target_epsg": {
+        "type": "integer"
+      },
+      "target_bounds": {
+        "type": "array",
+        "items": {
+          "type": "number"
+        }
+      },
+      "target_shape": {
+        "type": "array",
+        "items": {
+          "type": "integer"
+        }
+      },
+      "target_resolution": {
+        "type": "array",
+        "items": {
+          "type": "number"
+        }
+      }
+    },
+    "required": [
+      "target_epsg",
+      "target_bounds"
+    ],
+    "additionalProperties": false
+  },
+  "contract": {
+    "output_schema": {
+      "type": "object",
+      "properties": {
+        "source_integral": {
+          "type": "number"
+        },
+        "full_source_integral": {
+          "type": "number"
+        },
+        "target_integral": {
+          "type": "number"
+        },
+        "relative_mass_error": {
+          "type": "number"
+        },
+        "valid_coverage": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "source_integral",
+        "full_source_integral",
+        "target_integral",
+        "relative_mass_error",
+        "valid_coverage"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "image_profile": "sci",
+  "created_at": "2026-12-20T00:00:00Z"
+}

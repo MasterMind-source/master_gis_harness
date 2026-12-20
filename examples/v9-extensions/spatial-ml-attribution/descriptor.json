@@ -1,0 +1,178 @@
+{
+  "extension_id": "spatial-ml-attribution",
+  "version": "1",
+  "kind": "operator",
+  "capability_tags": [
+    "stat.interpolation",
+    "geoai.tabular_ml",
+    "geoai.attribution"
+  ],
+  "entrypoint": {
+    "runtime": "python",
+    "module": "worker",
+    "callable": "run"
+  },
+  "schema": {
+    "type": "object",
+    "properties": {
+      "mode": {
+        "type": "string",
+        "enum": [
+          "kriging",
+          "attribution"
+        ]
+      },
+      "variogram": {
+        "type": "string",
+        "enum": [
+          "spherical",
+          "exponential"
+        ]
+      }
+    },
+    "required": [
+      "mode"
+    ],
+    "additionalProperties": false
+  },
+  "contract": {
+    "output_schema": {
+      "type": "object",
+      "properties": {
+        "mode": {
+          "type": "string",
+          "enum": [
+            "kriging",
+            "attribution"
+          ]
+        },
+        "variogram": {
+          "type": "object"
+        },
+        "predictions": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "coordinates": {
+                "type": "array",
+                "items": {
+                  "type": "number"
+                }
+              },
+              "prediction": {
+                "type": "number"
+              },
+              "variance": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "coordinates",
+              "prediction",
+              "variance"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "n": {
+          "type": "integer"
+        },
+        "cv": {
+          "type": "object",
+          "properties": {
+            "folds": {
+              "type": "integer"
+            },
+            "R2": {
+              "type": "number"
+            },
+            "RMSE": {
+              "type": "number"
+            }
+          },
+          "required": [
+            "folds",
+            "R2",
+            "RMSE"
+          ],
+          "additionalProperties": false
+        },
+        "fit": {
+          "type": "object",
+          "properties": {
+            "R2": {
+              "type": "number"
+            },
+            "RMSE": {
+              "type": "number"
+            }
+          },
+          "required": [
+            "R2",
+            "RMSE"
+          ],
+          "additionalProperties": false
+        },
+        "feature_importances": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "feature": {
+                "type": "string"
+              },
+              "importance": {
+                "type": "number"
+              },
+              "std": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "feature",
+              "importance",
+              "std"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "pdp": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "feature": {
+                "type": "string"
+              },
+              "grid_values": {
+                "type": "array",
+                "items": {
+                  "type": "number"
+                }
+              },
+              "average": {
+                "type": "array",
+                "items": {
+                  "type": "number"
+                }
+              }
+            },
+            "required": [
+              "feature",
+              "grid_values",
+              "average"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "mode"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "image_profile": "sci",
+  "created_at": "2026-12-20T00:00:00Z"
+}

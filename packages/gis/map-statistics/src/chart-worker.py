@@ -47,8 +47,8 @@ THEME = {
 }
 
 
-def figure(panel=False):
-    fig = plt.figure(figsize=(8.6, 5.0), layout="constrained")
+def figure(panel=False, height=5.0):
+    fig = plt.figure(figsize=(8.6, height), layout="constrained")
     if panel:
         grid = fig.add_gridspec(1, 2, width_ratios=(4.4, 1.25))
         note = fig.add_subplot(grid[0, 1])
@@ -215,11 +215,77 @@ def error_distribution(chart):
     return fig, ax, {"n": len(errors), "metrics": metrics}
 
 
+def feature_importance(chart):
+    features = chart["features"]
+    signed = chart.get("signed", False)
+    selected = sorted(features, key=lambda item: abs(item["importance"]) if signed else item["importance"], reverse=True)
+    selected = selected[:chart.get("top_k", 20)]
+    fig, ax, _ = figure(height=max(5.0, 1.8 + 0.36 * len(selected)))
+    scores = [item["importance"] for item in selected]
+    positions = range(len(selected))
+    colors = [COLORS[1] if signed and score < 0 else COLORS[0] for score in scores]
+    ax.barh(positions, scores, color=colors, height=0.58, zorder=2)
+    for position, item in enumerate(selected):
+        value = item["importance"]
+        low = high = value
+        if "std" in item:
+            low, high = value - item["std"], value + item["std"]
+        elif "ci_low" in item:
+            low, high = item["ci_low"], item["ci_high"]
+        if low != high:
+            ax.errorbar(value, position, xerr=[[value - low], [high - value]], fmt="none", ecolor=INK, capsize=3, zorder=3)
+        positive = value >= 0
+        ax.annotate(
+            f"{value:.4g}", (high if positive else low, position), xytext=(5 if positive else -5, 0),
+            textcoords="offset points", ha="left" if positive else "right", va="center", fontsize=9,
+        )
+    ax.set_yticks(positions, [fill(item["name"], 25) for item in selected])
+    ax.invert_yaxis()
+    ax.axvline(0, color=INK, linewidth=0.9, zorder=1)
+    ax.margins(x=0.22)
+    ax.grid(visible=False, axis="y")
+    ax.grid(visible=True, axis="x")
+    summary = {"n": len(features), "metrics": {"displayedFeatures": len(selected)}}
+    if "method" in chart:
+        summary["method"] = chart["method"]
+        ax.text(1, -0.17, fill(f"Method: {chart['method']}", 48), transform=ax.transAxes, ha="right", va="top", fontsize=9)
+    if signed:
+        swatches = [
+            mpl.patches.Patch(color=color, label=label)
+            for color, label in ((COLORS[0], "Nonnegative"), (COLORS[1], "Negative"))
+        ]
+        ax.legend(handles=swatches, loc="upper left", bbox_to_anchor=(0, -0.13), ncols=2)
+    return fig, ax, summary
+
+
+def pdp(chart):
+    fig, ax, _ = figure()
+    grid = np.asarray(chart["grid_values"])
+    average = np.asarray(chart["average"])
+    curves = chart.get("ice_curves", [])
+    rug = chart.get("rug_values", [])
+    if "std" in chart:
+        std = np.asarray(chart["std"])
+        ax.fill_between(grid, average - std, average + std, color=COLORS[0], alpha=0.16, label="Mean ± 1 SD")
+    for index, curve in enumerate(curves):
+        ax.plot(grid, curve, color="#697788", linewidth=0.65, alpha=0.34, label="ICE curves" if index == 0 else None)
+    ax.plot(grid, average, color=COLORS[0], linewidth=2, marker="o", markersize=3, label="Partial dependence")
+    if rug:
+        ax.plot(
+            rug, np.full(len(rug), 0.025), transform=ax.get_xaxis_transform(), linestyle="none",
+            color=INK, alpha=0.42, marker="|", markersize=6, label="Observed feature values",
+        )
+    ax.legend(loc="best")
+    return fig, ax, {"n": len(grid), "metrics": {"iceCurves": len(curves), "rugSamples": len(rug)}}
+
+
 RENDERERS = {
     "density_scatter": density_scatter,
     "time_series": time_series,
     "box_plot": box_plot,
     "error_distribution": error_distribution,
+    "feature_importance": feature_importance,
+    "pdp": pdp,
 }
 
 
@@ -257,6 +323,8 @@ def render(request_path, output):
         "summary": summary,
         "files": files,
     }
+    if "sourceArtifact" in job:
+        metadata["sourceArtifact"] = job["sourceArtifact"]
     (output / "chart.json").write_text(json.dumps(metadata, ensure_ascii=False, allow_nan=False) + "\n", encoding="utf-8")
 
 

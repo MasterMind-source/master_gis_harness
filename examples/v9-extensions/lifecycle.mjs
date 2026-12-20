@@ -12,6 +12,7 @@ import PluginManager from '@deepseek-ai/dsh-plugin-manager'
 import {
   confirmAndMountExtension, inspectExtensionPayload, runExtensionTrial, verifyExtensionSnapshot, verifyTrialReceipt,
 } from '@deepseek-ai/dsh-gis-agent-plugin-creation'
+import * as Convert from '@deepseek-ai/dsh-gis-io-convert'
 import Activation from '@deepseek-ai/dsh-gis-plugin-activation'
 import * as WorkbenchPolicy from '@deepseek-ai/dsh-gis-workbench-policy'
 import { nativeHost } from '../../scripts/gis-data-contracts/native-host.mjs'
@@ -122,9 +123,16 @@ export async function openWorkbench({ root, workspace, target, cleanups }, publi
   ctx.baseUrl = pathToFileURL(root + '/').href
   ctx.provide('profileContext', { name: 'v9-examples', dir: root, home: root, cwd: workspace, startedBundles: [], overlays: [] })
   for (const service of [Loader, PluginManager, Llm, AgentRegistry, AgentLoop]) await ctx.plugin(service)
+  const extensions = { storeRoot: target.storeRoot, publicKeyPath }
   await ctx.plugin(Activation, {
-    schemaVersion: 1, revision: 'v9-examples', extensions: { storeRoot: target.storeRoot, publicKeyPath },
-    entries: [{ id: 'gis-plugin-activation', binding: null, requires: [], optional: [], readiness: 'not-required' }],
+    schemaVersion: 1, revision: 'v9-examples', extensions,
+    entries: ['gis-plugin-activation', 'gis-io-convert'].map(id =>
+      ({ id, binding: null, requires: [], optional: [], readiness: 'not-required' })),
+  })
+  await ctx.plugin(Convert, {
+    workspaceRoot: workspace, extensions, python: '/usr/bin/python3', runtimeManifest: join(root, 'runtime.json'),
+    maxFileBytes: 8 * 2 ** 20, maxBatchBytes: 8 * 2 ** 20, maxOutputBytes: 8 * 2 ** 20, maxFeatures: 1000, maxCells: 1000,
+    timeoutMs: 60_000,
   })
   await ctx.plugin(WorkbenchPolicy, { workspaceRoot: workspace })
   const handle = await ctx.agents.create({
@@ -142,5 +150,5 @@ export async function openWorkbench({ root, workspace, target, cleanups }, publi
     })
     return result
   }
-  return { ctx, call, runOperator: args => call(toolName, args) }
+  return { ctx, call, runOperator: args => call(toolName, args), decode: args => call('gis_format_decode', args) }
 }

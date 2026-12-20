@@ -1,0 +1,171 @@
+{
+  "extension_id": "cf-qa-scientific-codec",
+  "version": "1",
+  "kind": "codec",
+  "capability_tags": [
+    "netcdf",
+    "hdf5"
+  ],
+  "entrypoint": {
+    "runtime": "python",
+    "module": "worker",
+    "callable": "run"
+  },
+  "schema": {
+    "type": "object",
+    "properties": {
+      "qa_variable": {
+        "type": "string"
+      },
+      "bit_offset": {
+        "type": "integer"
+      },
+      "bit_width": {
+        "type": "integer"
+      },
+      "keep_codes": {
+        "type": "array",
+        "items": {
+          "type": "integer"
+        }
+      },
+      "trial_selection": {
+        "type": "object",
+        "properties": {
+          "format": {
+            "type": "string",
+            "enum": [
+              "netcdf",
+              "hdf5"
+            ]
+          },
+          "variable": {
+            "type": "string"
+          },
+          "time_slice": {
+            "type": "integer"
+          },
+          "crs": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "format",
+          "variable",
+          "time_slice",
+          "crs"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "required": [
+      "qa_variable",
+      "bit_offset",
+      "bit_width",
+      "keep_codes"
+    ],
+    "additionalProperties": false
+  },
+  "contract": {
+    "output_schema": {
+      "type": "object",
+      "properties": {
+        "source_sha256": {
+          "type": "string"
+        },
+        "format": {
+          "type": "string"
+        },
+        "variable": {
+          "type": "string"
+        },
+        "time_slice": {
+          "type": "integer"
+        },
+        "qa": {
+          "type": "object",
+          "properties": {
+            "qa_variable": {
+              "type": "string"
+            },
+            "bit_offset": {
+              "type": "integer"
+            },
+            "bit_width": {
+              "type": "integer"
+            },
+            "keep_codes": {
+              "type": "array",
+              "items": {
+                "type": "integer"
+              }
+            }
+          },
+          "required": [
+            "qa_variable",
+            "bit_offset",
+            "bit_width",
+            "keep_codes"
+          ],
+          "additionalProperties": false
+        },
+        "scale_factor": {
+          "type": "number"
+        },
+        "add_offset": {
+          "type": "number"
+        },
+        "valid_pixels": {
+          "type": "integer"
+        },
+        "shape": {
+          "type": "array",
+          "items": {
+            "type": "integer"
+          }
+        },
+        "epsg": {
+          "type": "integer"
+        },
+        "geotransform": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          }
+        },
+        "nodata": {
+          "type": "string"
+        },
+        "tile_shape": {
+          "type": "array",
+          "items": {
+            "type": "integer"
+          }
+        },
+        "readback_verified": {
+          "type": "boolean",
+          "const": true
+        }
+      },
+      "required": [
+        "source_sha256",
+        "format",
+        "variable",
+        "time_slice",
+        "qa",
+        "scale_factor",
+        "add_offset",
+        "valid_pixels",
+        "shape",
+        "epsg",
+        "geotransform",
+        "nodata",
+        "tile_shape",
+        "readback_verified"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "image_profile": "sci",
+  "created_at": "2026-12-20T00:00:00Z"
+}

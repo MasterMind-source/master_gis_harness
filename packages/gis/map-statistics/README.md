@@ -67,14 +67,37 @@ Null, absent, nonfinite and configured nodata observations are excluded. A colum
 | `time_series` | One to eight named series. Each has strictly time-ordered `points` containing `date` and `value` (null leaves a gap), optional `band: {lower, upper}` and optional `climatology`. Dates are ISO calendar dates or timestamps with an offset, displayed in UTC. Set `trend: true` on a series to fit a line over its observed values. Supply up to eight `breakpoints` with `date` and optional `name`. |
 | `box_plot` | One to twelve named `groups` of `values` in display order. Boxes show quartiles and median, whiskers extend to the last observations within 1.5 IQR and labels show sample counts. Enable `jitter` to show individual points or `showMean` to mark group means. |
 | `error_distribution` | Signed `residuals` (estimate minus reference). A probability density histogram includes zero and mean markers. With nonzero dispersion, it adds a Gaussian KDE, fitted normal and mean ± one population standard deviation. The summary includes Bias, RMSE, ubRMSE, MAE and linearly interpolated P5/P50/P95. |
+| `feature_importance` | Unique `features` with `name` and `importance`, plus optional `std` or both `ci_low` and `ci_high`. Standard deviation must be nonnegative and confidence bounds must bracket the value. Bars rank by decreasing importance. Set `signed: true` to rank by magnitude and color by sign. `top_k` limits the display to 1–30 bars, with up to 20 by default. `method` labels the attribution method. |
+| `pdp` | A strictly increasing `grid_values` array of at least two feature values and aligned `average` predictions. Optional nonnegative `std` values shade mean ±1 SD. Up to 50 optional `ice_curves` show individual predictions in grid order. Optional `rug_values` show the observed feature distribution. Use the feature and target labels with their respective units. |
 
-The chart takes up to 10,000 inline observations. Numeric values are finite and have magnitude at most `1e100`. Names must be distinct within a series or group list. Bias is the mean residual. ubRMSE is the root mean square of residuals after subtracting bias.
+The chart takes up to 10,000 observations. A PDP counts the grid and ICE predictions toward that limit and accepts up to 10,000 rug values separately. Numeric values are finite and have magnitude at most `1e100`. Names must be distinct within each series, group or feature list. Bias is the mean residual. ubRMSE is the root mean square of residuals after subtracting bias.
 
 The figures use Okabe–Ito colors and Viridis. PNG is rendered at 300 DPI, SVG keeps editable text and PDF embeds fonts. The tool reads back the staged files and verifies their signatures, byte counts and SHA-256 digests before publishing the requested `chart.<format>` files, `chart.json` and `receipt.json` as one directory. The receipt identifies the chart metadata, output hashes and byte counts. Errors before publication leave the target absent. If publication or cleanup is uncertain, the tool reports that inspection is required.
 
+#### Read observations from a workspace artifact
+
+Supply `source` in place of `chart` to read a UTF-8 JSON or CSV artifact on Linux. Give the chart `type`, a workspace-relative `path`, and the expected lowercase `sha256` when available. The tool accepts regular files up to 8 MiB and rejects traversal, symlinks in any path component and hard links. It hashes the original bytes and records the relative path, digest and byte count under `sourceArtifact` in `chart.json` and the receipt.
+
+For JSON, `selector` lists exact keys and zero-based array indexes that lead to a chart-shaped object or a table of object rows. CSV uses comma-separated headers and supports quoted cells, up to 256 columns. Use `fields` to map canonical chart keys to literal upstream object keys or headers. Unmapped keys retain their canonical names. A table uses the following columns.
+
+| Chart type | Row columns |
+| --- | --- |
+| `density_scatter` | `x`, `y` |
+| `time_series` | `date`, `value`, optionally `series`, `lower` and `upper`, and `climatology`. Without a series column, rows form one series in file order. |
+| `box_plot` | `group`, `value` |
+| `error_distribution` | `residual` |
+| `feature_importance` | `name`, `importance`, optionally `std` or both `ci_low` and `ci_high` |
+| `pdp` | `grid_values`, `average`, optionally `std` and `rug_values`. Use chart-shaped JSON for ICE curves. |
+
+`source.options` accepts the applicable `method`, `top_k`, `signed`, `jitter` and `showMean` chart options. For time-series tables, `trend` applies to each series. Time-series rows stay in their original order within each series. The bridge keeps the source units and sign conventions.
+
+```json
+{"source":{"type":"density_scatter","path":"runs/upstream/residuals.json","selector":["records"],"fields":{"x":"measured","y":"predicted"}},"title":"Upstream observations","xLabel":"X","yLabel":"Y","formats":["svg"],"output":"runs/upstream-validation","memoryTierGiB":1}
+```
+
 ## Dev Note
 
-Statistical chart variants are defined in `src/chart-contract.ts` and dispatched through `RENDERERS` in `src/chart-worker.py`. Each renderer returns a figure, its primary axes and a compact summary. `src/chart-runner.ts` owns staged execution and file and metadata validation.
+Statistical chart variants are defined in `src/chart-contract.ts`. `src/chart-source.ts` maps upstream results into that data model. `src/chart-worker.py` renders the figure and summary. `src/chart-runner.ts` owns staged execution and file and metadata validation.
 
 ## Model Experience
 
@@ -96,11 +119,11 @@ Each invocation appends its result to the Session history. Enabling the bundle c
 
 #### What the model sees
 
-`map.statistics.chart` returns the chart type, sample counts or statistical metrics, verified file references and the receipt path.
+`map.statistics.chart` returns the chart type, sample counts or statistical metrics, verified file references and the receipt path. File-backed calls include the verified source identity.
 
 #### Token effect
 
-One declaration and the compact receipt enter the context. Chart bytes stay in the workspace. Inline observations are part of the tool call.
+One declaration and the compact receipt enter the context. Chart bytes and file-backed observations stay in the workspace. Inline observations are part of the tool call.
 
 #### KV Cache effect
 
@@ -109,4 +132,4 @@ The tool result becomes part of Session history.
 ## Known Limitations and Deferred Work
 
 - The tool groups the published area attributes of the pinned vintage for map presentation. The generic classifier reads GeoJSON feature properties and inline series. Geometry calculation and scientific interpretation require separate validation.
-- Statistical charts accept inline observations. The caller extracts and aligns observations from statistical runs, time-series products or GeoAI results.
+- The chart consumes precomputed values. Estimating feature importance, partial dependence and ICE requires an upstream analysis.

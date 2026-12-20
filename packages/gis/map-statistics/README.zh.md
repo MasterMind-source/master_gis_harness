@@ -69,15 +69,38 @@ The tool writes `legend.json`, `assignments.tsv` and a versioned `receipt.json` 
 | `time_series` | 1 到 8 个命名序列。每个序列的 `points` 按时间严格递增，包含 `date` 和 `value`（null 留空），可附加 `band: {lower, upper}` 和 `climatology`。日期接受 ISO 日历日期或带偏移量的时间戳，图中按 UTC 显示。为序列设置 `trend: true` 可对有效观测拟合趋势线。可提供最多 8 个含 `date` 和可选 `name` 的 `breakpoints`。 |
 | `box_plot` | 按显示顺序提供 1 到 12 个带 `values` 的命名 `groups`。箱体绘制四分位数和中位数，须线延伸到 1.5 倍四分位距内的最远观测值，标签标注样本数。启用 `jitter` 显示抖动观测点，启用 `showMean` 标注组均值。 |
 | `error_distribution` | 提供有符号的 `residuals`（估计值减参考值）。概率密度直方图标记零值和均值。残差存在离散时，绘制高斯核密度、拟合正态曲线和均值 ± 1 个总体标准差。摘要包含 Bias、RMSE、ubRMSE、MAE，以及通过线性插值计算的 P5/P50/P95。 |
+| `feature_importance` | 在 `features` 中提供名称唯一的 `name` 和 `importance`，可选非负的 `std`，或同时提供覆盖重要性数值的 `ci_low` 和 `ci_high`。条形按重要性降序排列。启用 `signed` 则按绝对值排序并按正负着色。`top_k` 可限定显示 1 至 30 个条形，默认最多 20 个。`method` 用于标注归因方法。 |
+| `pdp` | 提供至少两个严格递增的特征网格值 `grid_values`，以及对齐的平均预测 `average`。可用非负的 `std` 绘制均值 ±1 个标准差的阴影带，用最多 50 条对齐的 `ice_curves` 显示个体预测，用 `rug_values` 标注观测特征分布。横纵轴分别标注特征和预测目标的单位。 |
 
-图表最多接受 10,000 条内联观测。数值必须有限且绝对值至多为 `1e100`。同一序列列表或分组列表中的名称必须唯一。Bias 为残差均值，ubRMSE 为去除 Bias 后残差的均方根。
+图表最多接受 10,000 条观测。PDP 的网格和 ICE 预测共同计入该上限，分布短线可另用最多 10,000 个观测值。数值必须有限且绝对值至多为 `1e100`。同一序列、分组或特征列表中的名称必须唯一。Bias 为残差均值，ubRMSE 为去除 Bias 后残差的均方根。
 
 图表采用 Okabe–Ito 和 Viridis 色板。PNG 按 300 DPI 渲染，SVG 保留可编辑文字，PDF 嵌入字体。工具读回暂存文件并核对签名、字节数和 SHA-256，再将所选的 `chart.<format>` 文件、`chart.json` 和 `receipt.json` 一次性发布到同一目录。回执记录图表元数据、输出哈希和字节数。发布前失败时目标目录不会出现。发布或清理状态不明时，工具会提示检查。
+
+#### 读取工作区产物中的观测值
+
+在 Linux 上，可用 `source` 代替 `chart` 来读取 UTF-8 JSON 或 CSV。指定图表 `type`、工作区相对 `path`，以及已知的小写 `sha256`。工具接受至多 8 MiB 的普通文件，拒绝路径穿越、任一路径组件的符号链接和硬链接。工具计算原始字节的 SHA-256，并在 `chart.json` 和回执的 `sourceArtifact` 中记录相对路径、摘要和字节数。
+
+JSON 的 `selector` 按顺序指定确切的键名和从零开始的数组索引，以选中图表数据对象或对象行表。CSV 使用逗号分隔、支持引号字段且最多 256 列。通过 `fields` 将标准图表字段映射到原始对象的键或 CSV 表头。未映射的字段沿用标准名称。行表使用以下列。
+
+| 图表类型 | 行表列名 |
+| --- | --- |
+| `density_scatter` | `x`、`y` |
+| `time_series` | `date`、`value`，可选 `series`、`lower` 和 `upper`、`climatology`。省略序列列时，按文件行序组成一个序列。 |
+| `box_plot` | `group`、`value` |
+| `error_distribution` | `residual` |
+| `feature_importance` | `name`、`importance`，可选 `std` 或同时提供 `ci_low` 和 `ci_high` |
+| `pdp` | `grid_values`、`average`，可选 `std` 和 `rug_values`。使用图表数据结构的 JSON 提供 ICE 曲线。 |
+
+`source.options` 可设置该图表适用的 `method`、`top_k`、`signed`、`jitter` 和 `showMean`。时间序列表的 `trend` 会应用于每个序列。各时间序列保留原始行序。文件桥接沿用原始数据的单位和符号约定。
+
+```json
+{"source":{"type":"density_scatter","path":"runs/upstream/residuals.json","selector":["records"],"fields":{"x":"measured","y":"predicted"}},"title":"Upstream observations","xLabel":"X","yLabel":"Y","formats":["svg"],"output":"runs/upstream-validation","memoryTierGiB":1}
+```
 
 <a id="dev-note"></a>
 ## 开发备注
 
-统计图请求类型定义在 `src/chart-contract.ts`，绘图函数由 `src/chart-worker.py` 中的 `RENDERERS` 分派。每个绘图函数返回图形、主坐标轴和统计摘要。`src/chart-runner.ts` 负责暂存执行，以及文件与元数据核验。
+统计图请求类型定义在 `src/chart-contract.ts`。`src/chart-source.ts` 将上游结果转换成同一数据结构。`src/chart-worker.py` 生成图形和摘要，`src/chart-runner.ts` 负责暂存执行及文件与元数据核验。
 
 <a id="model-experience"></a>
 ## 模型体验
@@ -100,11 +123,11 @@ Each invocation appends its result to the Session history. Enabling the bundle c
 
 #### 模型可见内容
 
-`map.statistics.chart` 返回图表类型、样本数或统计指标、已核验的文件引用和回执路径。
+`map.statistics.chart` 返回图表类型、样本数或统计指标、已核验的文件引用和回执路径。文件输入还会返回已核验的来源信息。
 
 #### 令牌影响
 
-上下文包含一项工具声明和简短回执。图表文件保留在工作区，内联观测值随工具调用传递。
+上下文包含一项工具声明和简短回执。图表文件与文件中的观测值保留在工作区，内联观测值随工具调用传递。
 
 #### KV 缓存影响
 
@@ -114,4 +137,4 @@ Each invocation appends its result to the Session history. Enabling the bundle c
 ## 已知限制与后续工作
 
 - 人口普查工具对指定年份公布的属性分组。通用工具读取 GeoJSON 属性或数字序列。几何计算和科学解释需要单独验证。
-- 统计图接受内联观测。调用方负责从统计运算、时间序列产品或 GeoAI 结果中提取并对齐观测值。
+- 图表使用已计算的数值。特征重要性、部分依赖和 ICE 的估计在上游分析中完成。
