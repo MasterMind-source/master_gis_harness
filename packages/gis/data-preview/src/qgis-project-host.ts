@@ -58,7 +58,7 @@ export interface Studio {
   projectState(sessionId: string, root: string): Promise<StudioState>
   save(key: LeaseKey, revision: number): Promise<StudioState>
   recoverDraft(key: LeaseKey, draft: QgisDraftIdentity, view?: StudioView): Promise<StudioState>
-  discardDraft(key: LeaseKey): Promise<StudioState>
+  discardDraft(key: LeaseKey, draft: QgisDraftIdentity, projectRevision: number): Promise<StudioState>
   modeA?: { probe(): Promise<{ available: boolean; fallbackMode?: 'mode-b' }> }
   desktop: {
     run(sessionId: WorkspaceFileScope['sessionId'], root: string, action: 'mode_a_start' | 'mode_a_ticket',
@@ -281,7 +281,7 @@ export async function runStudioProject(ctx: Context, studio: Studio, scope: Work
     case 'recover_draft':
     case 'discard_draft':
       if (!sameDraft(snapshot.draftRecovery, request.draft)) return { ok: false, code: 'STALE' }
-      if (request.action === 'discard_draft') return publish(await studio.discardDraft(key), view)
+      if (request.action === 'discard_draft') return publish(await studio.discardDraft(key, request.draft, projectRevision), view)
       if (snapshot.draftRecovery.stale || snapshot.draftRecovery.projectDigest !== snapshot.state.project.sha256) {
         return { ok: false, code: 'DRAFT_STALE' }
       }

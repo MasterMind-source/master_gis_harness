@@ -39,7 +39,7 @@ QGIS Studio 将会话已保存的工程渲染为 PNG，并按显示像素拾取�
 
 每次成功的持久编辑都会替换 `.gis-studio-drafts/` 下的工程草稿。切换和关闭会保留草稿。崩溃后 Studio 重新打开已保存的工程，`open`、`switch` 和 `status` 返回 `draftRecovery`。向 `recover_draft` 传入当前租约，即可在内存中恢复草稿并渲染预览。可在 `draft` 中传入提示里的 `projectDigest`、`revision` 和 `lease` 检查目标。对应旧文件内容的草稿仅可丢弃。
 
-向 `save` 传入当前租约可替换已保存文件并清除草稿。Studio 会在替换前核对已保存文件的摘要。用 `discard_draft` 移除草稿及对应的内存编辑。宿主可调用 `listProjects`、`switchProject`、`projectState`、`recoverDraft`、`discardDraft` 和 `save` 使用相同功能。宿主的恢复结果包括 PNG。
+向 `save` 传入当前租约可替换已保存文件并清除草稿。Studio 会在替换前核对已保存文件的摘要。调用 `discard_draft` 时传入当前租约和 `projectRevision`，并在 `draft` 中传入草稿的 `projectDigest`、`revision` 和 `lease`。Studio 会等待已接收的编辑完成再核对两个版本。若返回 `STALE` 或 `STALE_LEASE`，内存编辑和草稿均保留。宿主可调用 `listProjects`、`switchProject`、`projectState`、`recoverDraft`、`discardDraft` 和 `save` 使用相同功能。宿主的恢复结果包括 PNG。
 
 <a id="rendering-and-selection"></a>
 ## 渲染与选择
@@ -74,7 +74,7 @@ QGIS Studio 将会话已保存的工程渲染为 PNG，并按显示像素拾取�
 <a id="desktop-handover"></a>
 ## 桌面交接
 
-请使用支持 POSIX `flock` 的可写本地文件系统。宿主从打开到关闭工程始终持有 `<project>.qgz.studio.lock` 的文件描述符，包括重启 Qt 和替换已保存文件期间。第二个写入者会收到 `LOCK_CONFLICT`。关闭后请保留锁文件，其中记录了租约代次。宿主崩溃时，内核也会在最后一个描述符关闭后释放锁。
+请使用支持 POSIX `flock` 的可写本地文件系统。宿主从打开到关闭工程始终持有 `<project>.qgz.studio.lock` 的文件描述符，包括重启 Qt 和替换已保存文件期间。第二个写入者会收到 `LOCK_CONFLICT`。关闭后请保留锁文件和 `<project>.qgz.studio.state`。Studio 通过原子替换状态文件记录租约代次及发布前后的摘要。若记录无法解析，Studio 会发出警告并保留草稿供核对。宿主崩溃时，内核也会在最后一个描述符关闭后释放锁。
 
 在 Studio 上调用 `beginModeAHandover(sessionId)`。Studio 会等待已排队的请求完成，若预览有未保存编辑则返回 `DIRTY_PROJECT`。干净的预览经 `handing_over` 进入 `mode_a`。仅宿主收到 `privateCopyPath`。交接和桌面编辑期间暂停所有预览调用，包括通过已有工作进程引用发起的编辑。
 

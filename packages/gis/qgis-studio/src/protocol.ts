@@ -86,6 +86,8 @@ export const draftIdentity = z.strictObject({
   revision,
   lease: z.int().positive(),
 })
+/** A discard request identifies both the checkpoint and the live project shown to the caller. */
+export const discardGuard = z.strictObject({ draft: draftIdentity, projectRevision: revision })
 /** Optional revision and identity from a recovery prompt. */
 export const draftGuard = draftIdentity.partial()
 

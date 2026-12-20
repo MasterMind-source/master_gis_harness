@@ -7,7 +7,7 @@ import { defineTool, ToolArgsError, type ToolRunContext } from '@deepseek-ai/dsh
 import type { QgisStudio } from './index.ts'
 import type { ModeAPeer, ModeAGateway } from './mode-a-gateway.ts'
 import type { LeaseKey, ProjectLease } from './project.ts'
-import { draftGuard, StudioError, wire } from './protocol.ts'
+import { discardGuard, draftGuard, StudioError, wire } from './protocol.ts'
 import { approvedProject } from './workspace.ts'
 
 type DesktopAction = 'mode_a_start' | 'mode_a_ticket'
@@ -124,8 +124,8 @@ export function handoverTool(studio: QgisStudio, config?: OpenConfig) {
       requestSeq: { type: 'integer' },
       view: { type: 'object', additionalProperties: true },
       pixel: { type: 'object', additionalProperties: true },
-      draft: { type: 'object', additionalProperties: true, description: 'Optional recovery guard from draftRecovery. '
-        + 'Supply projectDigest, revision and/or lease.' },
+      draft: { type: 'object', additionalProperties: true, description: 'For discard_draft, supply projectDigest, revision and lease '
+        + 'in draft and the current projectRevision separately. These draft fields are optional for recover_draft.' },
       command: { type: 'object', additionalProperties: true, description: 'For interact, pass an action and its fields. '
         + 'set_layer_style uses layerId and opacity (0..1), colorRamp (named palette or hex stops), or classification. '
         + 'Classification kind is single, categorized or graduated. Use a vector field or raster band. '
@@ -181,9 +181,14 @@ export function handoverTool(studio: QgisStudio, config?: OpenConfig) {
         const worker = studio.current(sessionId, root, key)
         if (action === 'recover_draft' || action === 'discard_draft' || action === 'save') {
           if (!key) throw new StudioError('STALE_LEASE')
-          if (action !== 'recover_draft') {
-            const result = action === 'save' ? await studio.save(key, projectRevision) : await studio.discardDraft(key)
-            const { lease, ...state } = result
+          if (action === 'save') {
+            const { lease, ...state } = await studio.save(key, projectRevision)
+            return { ...publicLease(lease), ...state }
+          }
+          if (action === 'discard_draft') {
+            const guard = discardGuard.safeParse({ draft: args.draft, projectRevision })
+            if (!guard.success) throw new StudioError('INVALID_INPUT')
+            const { lease, ...state } = await studio.discardDraft(key, guard.data.draft, guard.data.projectRevision)
             return { ...publicLease(lease), ...state }
           }
           const guard = draftGuard.safeParse(args.draft ?? {})

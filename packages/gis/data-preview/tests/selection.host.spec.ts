@@ -395,8 +395,28 @@ it('switches approved projects and refines, recovers, saves or discards real pri
   expect(draft).toMatchObject({ stale: false, projectDigest: initial.sha256, operationCount: 1 })
   const wrong = { projectDigest: draft.projectDigest, revision: draft.revision + 1, lease: draft.lease }
   expect(await tool({ action: 'discard_draft', guard: guard(afterCrash), draft: wrong })).toEqual({ ok: false, code: 'STALE' })
-  const recoveredReply = await tool({ action: 'recover_draft', guard: guard(afterCrash),
-    draft: { projectDigest: draft.projectDigest, revision: draft.revision, lease: draft.lease } })
+  const identity = { projectDigest: draft.projectDigest, revision: draft.revision, lease: draft.lease }
+  const studio = ctx.gisQgisStudio
+  const discard = studio.discardDraft.bind(studio)
+  const admitted = Promise.withResolvers<undefined>()
+  const resume = Promise.withResolvers<undefined>()
+  const delayed = vi.spyOn(studio, 'discardDraft').mockImplementationOnce(async (...args) => {
+    admitted.resolve(undefined)
+    await resume.promise
+    return discard(...args)
+  })
+  const pending = tool({ action: 'discard_draft', guard: guard(afterCrash), draft: identity })
+  await admitted.promise
+  const file = join(root, '.gis-studio-drafts', afterCrash.projectId + '.json')
+  const recoveredReply = await tool({ action: 'recover_draft', guard: guard(afterCrash), draft: identity })
+  const checkpoint = await readFile(file)
+  resume.resolve(undefined)
+  expect(await pending).toEqual({ ok: false, code: 'STALE' })
+  expect(delayed).toHaveBeenCalledWith({ sessionId, projectId: afterCrash.projectId, leaseGeneration: afterCrash.leaseGeneration },
+    identity, afterCrash.projectRevision)
+  delayed.mockRestore()
+  expect(await readFile(file)).toEqual(checkpoint)
+  expect((await active.inspect()).project.dirty).toBe(true)
   expect(recoveredReply).toMatchObject({ ok: true, frame: { png: encodedPng } })
   const recovered = openState(recoveredReply)
   expect(recovered).toMatchObject({ dirty: true, draftRecovery: { available: false } })

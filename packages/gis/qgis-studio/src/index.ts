@@ -211,13 +211,15 @@ export class QgisStudio {
 
   /** Remove the persisted draft and reload the saved project if live edits are present.
    * @param key - Currently open Mode B project.
-   * @returns The saved project state after discarding the draft.
+   * @param draft - Exact digest, revision and lease of the checkpoint to remove.
+   * @param projectRevision - Live revision seen by the caller.
+   * @returns The saved project state. A stale request rejects before changing the worker or checkpoint.
    */
-  discardDraft(key: LeaseKey): Promise<{
+  discardDraft(key: LeaseKey, draft: { projectDigest: string; revision: number; lease: number }, projectRevision: number): Promise<{
     state: z.output<typeof wire.snapshot>
     lease: ProjectLease
     draftRecovery: { readonly available: false }
-  }> { return this.keyed(key).discardDraft(key) }
+  }> { return this.keyed(key).discardDraft(key, draft, projectRevision) }
 
   /** Publish live Mode B edits atomically and clear their persisted draft after a successful save.
    * @param key - Currently open Mode B project.

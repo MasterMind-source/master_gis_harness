@@ -37,7 +37,7 @@ Use `list_projects` in `gis.qgis.handover` to discover project paths in the appr
 
 Each successful persistent edit replaces the project checkpoint under `.gis-studio-drafts/`. Switching and closing preserve the checkpoint. Studio reopens the saved project after a crash and returns `draftRecovery` from `open`, `switch` and `status`. Use `recover_draft` with the current lease to restore the checkpoint in memory and render a preview. Optionally send the prompt’s `projectDigest`, `revision` and `lease` in `draft` to guard the recovery. A stale draft belongs to different saved bytes and can only be discarded.
 
-Use `save` with the current lease to replace the saved file and clear the draft. Studio compares the saved digest before replacing the file. Use `discard_draft` to remove the checkpoint and any matching live edits. Host callers have the same operations through `listProjects`, `switchProject`, `projectState`, `recoverDraft`, `discardDraft` and `save`. The Host recovery result includes the PNG.
+Use `save` with the current lease to replace the saved file and clear the draft. Studio compares the saved digest before replacing the file. For `discard_draft`, pass the current lease and `projectRevision`, plus the checkpoint’s `projectDigest`, `revision` and `lease` in `draft`. Studio checks both versions after pending edits finish. A `STALE` or `STALE_LEASE` rejection keeps the edits and checkpoint intact. Host callers have the same operations through `listProjects`, `switchProject`, `projectState`, `recoverDraft`, `discardDraft` and `save`. The Host recovery result includes the PNG.
 
 ## Rendering and selection
 
@@ -69,7 +69,7 @@ Set `registryRoot` to the asset registry’s canonical absolute path to resolve 
 
 ## Desktop handover
 
-Use a writable local filesystem with POSIX `flock`. The Host keeps the descriptor for `<project>.qgz.studio.lock` from open through close, including Qt restarts and replacement of the saved file. A second writer receives `LOCK_CONFLICT`. Leave the lock file in place after close. It retains the generation counter. The kernel releases ownership when the last descriptor closes, including after a Host crash.
+Use a writable local filesystem with POSIX `flock`. The Host keeps the descriptor for `<project>.qgz.studio.lock` from open through close, including Qt restarts and replacement of the saved file. A second writer receives `LOCK_CONFLICT`. Keep both the lock and `<project>.qgz.studio.state` after close. Studio atomically replaces the state file to persist the lease generation and publication digests. If the record is unreadable, Studio warns and preserves the draft for review. The kernel releases ownership when the last descriptor closes, including after a Host crash.
 
 Call `beginModeAHandover(sessionId)` on Studio. It drains queued requests and refuses a dirty preview with `DIRTY_PROJECT`. A clean preview moves through `handing_over` to `mode_a`. Only the Host receives `privateCopyPath`. All preview calls, including edits through existing worker references, are suspended during handover and desktop editing.
 

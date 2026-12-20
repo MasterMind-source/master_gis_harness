@@ -208,7 +208,9 @@ it('keeps the same exclusive descriptor through desktop editing, publication and
   expect(privateStat.ino).not.toBe((await stat(canonical)).ino)
   expect(privateStat.nlink).toBe(1)
   expect(privateStat.mode & 0o777).toBe(0o600)
-  expect(JSON.parse(await readFile(lock, 'utf8'))).toMatchObject({ sessionId: 'owner', ownerPid: process.pid,
+  expect(await readFile(lock, 'utf8')).toBe('')
+  const record = JSON.parse(await readFile(canonical + '.studio.state', 'utf8')) as Record<string, unknown>
+  expect(record).toMatchObject({ sessionId: 'owner', ownerPid: process.pid,
     state: 'mode_a', canonicalPath: canonical, leaseGeneration: lease.leaseGeneration })
   await conflict()
   await expect(worker.sync(7, edit)).rejects.toMatchObject({ code: 'MODE_CONFLICT' })
@@ -306,12 +308,14 @@ it('recovers an abandoned flock and reconciles interrupted publication only agai
 import fcntl, hashlib, json, os, sys
 with open(sys.argv[1], "r+") as file:
     fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    data = json.load(file)
+    with open(sys.argv[2] + ".studio.state") as state:
+        data = json.load(state)
+    os.unlink(sys.argv[2] + ".studio.state")
     data.update(ownerPid=os.getpid(), state="committing", newSha256="0"*64,
                 baseSha256=hashlib.sha256(open(sys.argv[2],"rb").read()).hexdigest())
     file.seek(0)
     json.dump(data, file)
-    file.truncate()
+    file.write("\\nlegacy tail")
     file.flush()
     os._exit(0)
 `, lock, canonical])
@@ -737,6 +741,42 @@ it('lists confined projects and drains and reaps the old worker before switching
   expect(reopened.lease.leaseGeneration).toBeGreaterThan(active.leaseGeneration)
 }, 30000)
 
+it('rejects a delayed revision 8 discard after queued edits persist revision 10 under the same lease', async () => {
+  const { studio, worker, binding } = await fixture()
+  const { project, layers } = await worker.inspect()
+  const layer = layers[0]
+  if (!layer) throw new Error('Missing layer')
+  const edit = { action: 'visibility', layerId: layer.layerId, visible: false } as const
+  await worker.sync(7, edit)
+  const key = studio.lease('owner')
+  const { projectId, leaseGeneration } = key
+  const file = join(binding.workspaceRoot, '.gis-studio-drafts', projectId + '.json')
+  const draft = { projectDigest: project.sha256, revision: 8, lease: leaseGeneration }
+  const tool = handoverTool(studio)
+  const discard = (args: object) => tool.execute({ action: 'discard_draft', projectId, leaseGeneration, ...args }, {
+    agent: { session: { id: 'owner', header: { cwd: binding.workspaceRoot } } }, signal: new AbortController().signal,
+  } as ToolRunContext)
+  await expect(discard({ projectRevision: 8 })).rejects.toThrow('INVALID_INPUT')
+  await expect(discard({ draft })).rejects.toThrow('INVALID_INPUT')
+  await worker.sync(8, { ...edit, visible: true })
+  const latest = { ...draft, revision: 10 }
+  await Promise.all([
+    worker.sync(9, edit),
+    expect(studio.discardDraft(key, { ...draft, revision: 9 }, 9)).rejects.toMatchObject({ code: 'STALE' }),
+  ])
+  const bytes = await readFile(file)
+  expect(JSON.parse(bytes.toString('utf8'))).toMatchObject({ ...latest, operationCount: 3 })
+  await expect(discard({ draft, projectRevision: 8 })).rejects.toThrow('STALE')
+  await expect(discard({ draft, projectRevision: 10 })).rejects.toThrow('STALE')
+  await expect(discard({ draft: latest, projectRevision: 8 })).rejects.toThrow('STALE')
+  await expect(discard({ draft: { ...latest, lease: leaseGeneration + 1 }, projectRevision: 10 })).rejects.toThrow('STALE')
+  await expect(discard({ draft: { ...latest, projectDigest: '0'.repeat(64) }, projectRevision: 10 })).rejects.toThrow('STALE')
+  expect(await readFile(file)).toEqual(bytes)
+  expect(await worker.inspect()).toMatchObject({ project: { dirty: true, revision: 10 }, layers: [{ visible: false }] })
+  expect(await discard({ draft: latest, projectRevision: 10 })).toMatchObject({ state: { project: { dirty: false } } })
+  await expect(stat(file)).rejects.toMatchObject({ code: 'ENOENT' })
+}, 30000)
+
 it('persists successive checkpoints across a killed worker and recovers or discards them in one operation', async () => {
   const { studio, worker, binding } = await fixture(false, true)
   const original = await worker.inspect()
@@ -795,7 +835,9 @@ it('persists successive checkpoints across a killed worker and recovers or disca
   expect(await restoredWorker.interact(restoredWorker.projectRevision, { action: 'inspect_layout', layoutId }))
     .toMatchObject({ items: recoveredItems })
 
-  expect(await reopened.discardDraft(lease)).toMatchObject({
+  const live = recovered.state.project
+  const identity = { projectDigest: live.sha256, revision: live.revision, lease: lease.leaseGeneration }
+  expect(await reopened.discardDraft(lease, identity, live.revision)).toMatchObject({
     draftRecovery: { available: false }, state: { project: { sha256: original.project.sha256, dirty: false } },
   })
   await expect(stat(file)).rejects.toMatchObject({ code: 'ENOENT' })
@@ -819,7 +861,8 @@ it('refuses a draft for externally changed bytes and clears the next draft only 
   await expect(studio.save(lease)).rejects.toMatchObject({ code: 'DRAFT_PENDING' })
   expect(await readFile(canonical)).toEqual(updated)
 
-  await studio.discardDraft(lease)
+  if (!draftRecovery.available) throw new Error('Missing stale draft')
+  await studio.discardDraft(lease, draftRecovery, lease.projectRevision)
   await next.sync(next.projectRevision, edit)
   const uncommitted = await readFile(file)
   const preview = await next.render(view)
@@ -831,10 +874,10 @@ it('refuses a draft for externally changed bytes and clears the next draft only 
   await expect(stat(file)).rejects.toMatchObject({ code: 'ENOENT' })
   expect((await next.render(view)).png.equals(preview.png)).toBe(true)
   await studio.close('owner')
-  const lock = canonical + '.studio.lock'
-  const closed = JSON.parse(await readFile(lock, 'utf8')) as Record<string, unknown>
+  const record = canonical + '.studio.state'
+  const closed = JSON.parse(await readFile(record, 'utf8')) as Record<string, unknown>
   await writeFile(file, uncommitted, { mode: 0o600 })
-  await writeFile(lock, JSON.stringify({
+  await writeFile(record, JSON.stringify({
     ...closed, state: 'committing', baseSha256: createHash('sha256').update(updated).digest('hex'),
     newSha256: saved.newSha256, modeBSave: true,
   }))
@@ -862,6 +905,8 @@ it('refuses linked draft storage without changing the project or following the l
   const linked = join(outside, 'linked.json')
   await link(draft, linked)
   const before = await readFile(linked)
-  await expect(studio.discardDraft(studio.lease('owner'))).rejects.toMatchObject({ code: 'DRAFT_FAILED' })
+  const key = studio.lease('owner')
+  const identity = { projectDigest: (await worker.inspect()).project.sha256, revision: key.projectRevision, lease: key.leaseGeneration }
+  await expect(studio.discardDraft(key, identity, key.projectRevision)).rejects.toMatchObject({ code: 'DRAFT_FAILED' })
   expect(await readFile(linked)).toEqual(before)
 }, 30000)

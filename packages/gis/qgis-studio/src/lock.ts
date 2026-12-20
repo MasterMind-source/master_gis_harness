@@ -1,8 +1,8 @@
 /** The Host keeps the flock's open file description across worker exits and project renames. */
 import { spawn } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
-import { constants, fstatSync, lstatSync, renameSync, type BigIntStats } from 'node:fs'
-import { mkdir, open, realpath, rm, type FileHandle } from 'node:fs/promises'
+import { constants, fstatSync, lstatSync, renameSync, unlinkSync, type BigIntStats } from 'node:fs'
+import { mkdir, open, readdir, realpath, rm, type FileHandle } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, extname, join } from 'node:path'
 import { z } from 'zod'
@@ -20,6 +20,7 @@ const record = z.strictObject({
   modeBSave: z.boolean().optional(),
 })
 type RecordData = z.infer<typeof record>
+const maxRecordBytes = 65536
 const flags = constants.O_NOFOLLOW | constants.O_NONBLOCK
 
 // flock belongs to the open file description shared with fd 3, not to the short-lived interpreter.
@@ -41,7 +42,7 @@ async function syncParent(path: string) {
   try { await dir.sync() } finally { await dir.close() }
 }
 
-function unchanged(path: string, before: BigIntStats, code: 'CAS_CONFLICT' | 'INVALID_PROJECT') {
+function unchanged(path: string, before: BigIntStats, code: 'CAS_CONFLICT' | 'INVALID_PROJECT' | 'LOCK_LOST'): void {
   try {
     const current = lstatSync(path, { bigint: true })
     if (current.dev !== before.dev || current.ino !== before.ino || current.ctimeNs !== before.ctimeNs) {
@@ -94,51 +95,101 @@ async function discard(data: RecordData) {
   if (!data.modeBSave) await rm(privateDirectory(data), { recursive: true, force: true })
 }
 
+function statePath(canonicalPath: string): string {
+  return canonicalPath + '.studio.state'
+}
+
+async function previousRecord(anchor: FileHandle, canonicalPath: string, projectId: string): Promise<RecordData | undefined | null> {
+  let file: FileHandle
+  try {
+    file = await open(statePath(canonicalPath), constants.O_RDONLY | flags)
+  } catch (error) {
+    if (!(typeof error === 'object' && error !== null && 'code' in error && error.code === 'ENOENT')) throw error
+    file = anchor
+  }
+  try {
+    const info = await file.stat()
+    if (!info.isFile() || info.nlink !== 1) throw new StudioError('LOCK_LOST')
+    if (file === anchor && info.size === 0) return undefined
+    if (info.size <= maxRecordBytes) {
+      const raw = await file.readFile('utf8')
+      // A legacy overwrite could leave the previous record's tail after the new record's newline.
+      const line = file === anchor ? raw.split('\n', 1)[0] : raw
+      if (line) {
+        try {
+          const parsed = record.safeParse(JSON.parse(line))
+          if (parsed.success && parsed.data.canonicalPath === canonicalPath && parsed.data.projectId === projectId) {
+            return parsed.data
+          }
+        } catch (error) {
+          if (!(error instanceof SyntaxError)) throw error
+        }
+      }
+    }
+    console.warn('QGIS Studio could not read the recovery record. Review the saved project and any retained draft.')
+    return null
+  } finally {
+    if (file !== anchor) await file.close()
+  }
+}
+
+function tempPrefix(projectId: string): string {
+  return '.studio-' + projectId + '-'
+}
+
+// Only the lock holder can have a pending state write. Candidates use a QGIS extension.
+async function cleanTemps(data: RecordData): Promise<void> {
+  const dir = dirname(data.canonicalPath)
+  const prefix = tempPrefix(data.projectId)
+  for (const name of await readdir(dir)) {
+    if (!name.startsWith(prefix) || !name.endsWith('.tmp') || !z.uuid().safeParse(name.slice(prefix.length, -4)).success) continue
+    const path = join(dir, name)
+    const info = lstatSync(path, { throwIfNoEntry: false })
+    if (info?.isFile() && info.nlink === 1 && info.uid === process.getuid?.() && (info.mode & 0o077) === 0) unlinkSync(path)
+  }
+}
+
 /** Persistent generation and write intent for one approved canonical path. Never unlink the lock inode. */
 export class ProjectLock {
-  private stamp?: bigint
-
   private constructor(private readonly file: FileHandle, private data: RecordData,
-    private readonly projectPath: string) {}
+    private readonly projectPath: string, private readonly stamp: bigint) {}
 
   /** @param sessionId - Authenticated owner.
    * @param binding - Approved path and interpreter.
    * @param minimumGeneration - Session generation floor after switching projects.
    * @returns An exclusive lease after reconciling any abandoned private copy or interrupted rename.
    */
-  static async claim(sessionId: string, binding: ProjectBinding, minimumGeneration = 1) {
+  static async claim(sessionId: string, binding: ProjectBinding, minimumGeneration = 1): Promise<ProjectLock> {
     const canonicalPath = await approvedProject(binding.workspaceRoot, binding.projectPath)
     const projectId = createHash('sha256').update(canonicalPath).digest('hex')
     const file = await open(canonicalPath + '.studio.lock', constants.O_RDWR | constants.O_CREAT | flags, 0o600)
     try {
       await acquire(file.fd, binding)
-      const info = await file.stat()
-      if (!info.isFile() || info.nlink !== 1 || info.size > 65536) throw new StudioError('LOCK_LOST')
-      const raw = await file.readFile('utf8')
-      const previous = raw ? record.parse(JSON.parse(raw)) : undefined
+      const info = await file.stat({ bigint: true })
+      if (!info.isFile() || info.nlink !== 1n) throw new StudioError('LOCK_LOST')
+      const previous = await previousRecord(file, canonicalPath, projectId)
+      // A damaged counter must not restart the lease sequence at one.
+      const generation = previous === null ? Date.now() : (previous?.leaseGeneration ?? 0) + 1
       const data = record.parse({
         projectId, canonicalPath, ownerPid: process.pid, sessionId, nonce: randomUUID(),
-        leaseGeneration: Math.max((previous?.leaseGeneration ?? 0) + 1, minimumGeneration), acquiredAt: new Date().toISOString(),
+        leaseGeneration: Math.max(generation, minimumGeneration), acquiredAt: new Date().toISOString(),
         state: 'mode_b', baseSha256: null, newSha256: null,
       })
-      const lock = new ProjectLock(file, data, binding.projectPath)
+      const lock = new ProjectLock(file, data, binding.projectPath, info.ctimeNs)
       lock.check()
-      if (previous) {
-        if (previous.canonicalPath !== canonicalPath || previous.projectId !== projectId) throw new StudioError('LOCK_LOST')
-        if (previous.baseSha256 !== null) {
-          const { sha256: current } = await snapshot(canonicalPath, 'CAS_CONFLICT')
-          if (current !== previous.baseSha256 && (previous.state !== 'committing' || current !== previous.newSha256)) {
-            throw new StudioError('WRITE_UNKNOWN')
-          }
-          if (previous.modeBSave && previous.state === 'committing' && current === previous.newSha256) {
-            const drafts = new DraftStore(binding.workspaceRoot, binding.projectPath, projectId, () => { lock.check() })
-            if ((await drafts.read())?.projectDigest === previous.baseSha256) await drafts.clear()
-          }
-          await discard(previous)
+      if (previous && previous.baseSha256 !== null) {
+        const { sha256: current } = await snapshot(canonicalPath, 'CAS_CONFLICT')
+        if (current !== previous.baseSha256 && (previous.state !== 'committing' || current !== previous.newSha256)) {
+          throw new StudioError('WRITE_UNKNOWN')
         }
+        if (previous.modeBSave && previous.state === 'committing' && current === previous.newSha256) {
+          const drafts = new DraftStore(binding.workspaceRoot, binding.projectPath, projectId, () => { lock.check() })
+          if ((await drafts.read())?.projectDigest === previous.baseSha256) await drafts.clear()
+        }
+        await discard(previous)
       }
+      await cleanTemps(data)
       await lock.save(data)
-      await syncParent(canonicalPath)
       return lock
     } catch (cause) {
       await file.close()
@@ -158,22 +209,36 @@ export class ProjectLock {
       const held = fstatSync(this.file.fd, { bigint: true })
       const actual = lstatSync(this.data.canonicalPath + '.studio.lock', { bigint: true })
       if (!held.isFile() || held.nlink !== 1n || held.dev !== actual.dev || held.ino !== actual.ino
-        || (this.stamp !== undefined && held.ctimeNs !== this.stamp)) {
+        || held.ctimeNs !== this.stamp) {
         throw new StudioError('LOCK_LOST')
       }
     } catch (cause) { throw new StudioError('LOCK_LOST', { cause }) }
   }
 
-  private async save(data: RecordData) {
+  private async save(data: RecordData): Promise<void> {
     this.check()
     const bytes = Buffer.from(JSON.stringify(record.parse(data)) + '\n')
-    if (bytes.length > 65536) throw new StudioError('INVALID_INPUT')
-    const written = await this.file.write(bytes, 0, bytes.length, 0)
-    if (written.bytesWritten !== bytes.length) throw new StudioError('LOCK_LOST')
-    await this.file.truncate(bytes.length)
-    await this.file.sync()
-    this.stamp = (await this.file.stat({ bigint: true })).ctimeNs
-    this.data = data
+    if (bytes.length > maxRecordBytes) throw new StudioError('INVALID_INPUT')
+    const path = statePath(data.canonicalPath)
+    const temp = join(dirname(path), tempPrefix(data.projectId) + randomUUID() + '.tmp')
+    const file = await open(temp, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | flags, 0o600)
+    let renamed = false
+    try {
+      await file.writeFile(bytes)
+      await file.sync()
+      const held = await file.stat({ bigint: true })
+      if (held.nlink !== 1n || held.size !== BigInt(bytes.length)) throw new StudioError('LOCK_LOST')
+      this.check()
+      unchanged(temp, held, 'LOCK_LOST')
+      renameSync(temp, path)
+      renamed = true
+      await syncParent(path)
+      this.data = data
+    } finally {
+      try { await file.close() } finally {
+        if (!renamed) await rm(temp, { force: true })
+      }
+    }
   }
 
   /** @param baseSha256 - Last clean worker digest.

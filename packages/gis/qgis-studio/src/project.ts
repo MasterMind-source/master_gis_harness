@@ -3,7 +3,7 @@ import { basename, relative } from 'node:path'
 import type { z } from 'zod'
 import { DraftStore } from './draft.ts'
 import { ProjectLock } from './lock.ts'
-import { StudioError, type draftGuard, type wire } from './protocol.ts'
+import { StudioError, type draftGuard, type draftIdentity, type wire } from './protocol.ts'
 import { handover, modeBControl, ModeBWorker, type ProjectBinding } from './worker.ts'
 
 /** Ticket identity. Only the owning Session may complete this exact generation. */
@@ -204,16 +204,28 @@ export class Project {
   }
 
   /** @param key - Currently open Mode B project.
-   * @returns Saved state after discarding the draft and any corresponding live changes.
+   * @param expected - Checkpoint selected for removal, including its original lease.
+   * @param projectRevision - Live revision at the time of selection.
+   * @returns Saved state after discarding the matching checkpoint and any corresponding live changes.
    */
-  discardDraft(key: LeaseKey) {
+  discardDraft(key: LeaseKey, expected: z.output<typeof draftIdentity>, projectRevision: number): Promise<{
+    state: z.output<typeof wire.snapshot>
+    lease: ProjectLease
+    draftRecovery: { readonly available: false }
+  }> {
+    const { projectDigest, revision, lease } = expected
     return this.run(async () => {
       this.modeB(key)
-      await this.draftStore().read()
-      const control = this.worker[modeBControl]()
-      let state = await control.inspect()
+      // Inspect drains accepted edits, including their checkpoint writes, while run blocks new edits.
+      let state = await this.worker[modeBControl]().inspect()
+      const store = this.draftStore()
+      const draft = await store.read()
+      if (!draft || draft.projectDigest !== projectDigest || draft.revision !== revision || draft.lease !== lease
+        || state.project.revision !== projectRevision || this.worker.projectRevision !== projectRevision) {
+        throw new StudioError('STALE')
+      }
       if (state.project.dirty) state = await this.worker[handover](true)
-      await this.draftStore().clear()
+      await store.clear()
       return { state, lease: this.snapshot(), draftRecovery: { available: false } as const }
     })
   }
