@@ -26,6 +26,7 @@ import type {
   ScheduleTarget, ScheduleTargetRequest, ScheduleViewRequest, ScheduleViewResult,
 } from './types.ts'
 export { WorkflowRevMonitor, type WorkflowRevDecision, type WorkflowRevObservation } from './workflow-rev-monitor.ts'
+export { verifyStepReceipt, WorkflowReceiptError, type WorkflowReceiptBundle, type WorkflowStepReceipt } from './workflow-receipts.ts'
 export { GisWorkflowRunner } from './workflow-runner.ts'
 export { GisWorkflowStore, WorkflowRunError, type WorkflowFence, type WorkflowRunId, type WorkflowSnapshot } from './workflow-store.ts'
 export { importFrozenWorkflowV1ToV2, type FrozenImportOptions } from './workflow-plan.ts'

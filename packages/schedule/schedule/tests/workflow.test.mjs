@@ -87,7 +87,7 @@ test('SQLite persists workflow and audit tables with WAL, FULL sync and enforced
   const store = new GisWorkflowStore(path)
   const id = store.createRun(base)
   try {
-    for (const [key, expected] of Object.entries({ journal_mode: 'wal', synchronous: 2, foreign_keys: 1, busy_timeout: 250, user_version: 2 })) {
+    for (const [key, expected] of Object.entries({ journal_mode: 'wal', synchronous: 2, foreign_keys: 1, busy_timeout: 250, user_version: 3 })) {
       assert.equal(Object.values(store.db.prepare('PRAGMA ' + key).get())[0], expected)
     }
   } finally {
@@ -96,7 +96,7 @@ test('SQLite persists workflow and audit tables with WAL, FULL sync and enforced
   const db = new DatabaseSync(path)
   try {
     assert.deepEqual(db.prepare("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name").all().map(r => r.name),
-      ['workflow_artifacts', 'workflow_nodes', 'workflow_revisions', 'workflow_runs', 'workflow_samples'])
+      ['workflow_artifacts', 'workflow_nodes', 'workflow_revisions', 'workflow_runs', 'workflow_samples', 'workflow_step_receipts'])
     assert.equal(db.prepare('SELECT state FROM workflow_runs WHERE run_id=?').get(id).state, 'awaiting_approval')
   } finally { db.close() }
 })
@@ -165,6 +165,15 @@ test('fan-out checkpoints one item at a time and a reopened runner skips complet
   const complete = await second.resumeRun(id, second.acquireLease(id, 'second', fence))
   assert.equal(complete.run.state, 'completed')
   assert.equal(complete.samples.length, 6)
+  const { receipts } = second.exportRunReceipts(id)
+  assert.equal(receipts.length, 7)
+  assert.equal(new Set(receipts.map(row => row.receiptDigest)).size, 7)
+  assert.equal(new Set(second.listStepReceipts(id, 'inspect').map(row => row.inputDigest)).size, 3)
+  for (const key of ['0', '1', '2']) {
+    const each = second.getStepReceipt(id, 'each', key)
+    assert.deepEqual(each.upstreamReceiptDigests, [receipts[0].receiptDigest])
+    assert.deepEqual(second.getStepReceipt(id, 'inspect', key).upstreamReceiptDigests, [each.receiptDigest])
+  }
   assert.deepEqual(seen, ['a.tif', 'b.tif', 'c.tif'])
   assert.deepEqual(complete.activeLease, { ownerId: 'second', revision: 1, leaseGeneration: 2 })
   const limited = ready(second, { ...fan, budget: { ...budget, maxFanOutItems: 2 } })
@@ -208,6 +217,13 @@ test('rev+1 keeps clean upstream work, fences old revisions and bounds approval 
   assert.deepEqual(snapshot.nodes.map(node => node.state), ['completed', 'completed', 'dirty', 'dirty'])
   await runner.runToCompletion(id, rev2)
   assert.deepEqual(seen, [['repair', 'in.gpkg'], ['buffer', 'fixed.gpkg'], ['buffer', 'fixed.gpkg']])
+  const history = runner.listStepReceipts(id, 'buffer')
+  assert.deepEqual(history.map(step => step.revision), [1, 2])
+  assert.equal(history[0].inputDigest, history[1].inputDigest)
+  assert.notEqual(history[0].paramsDigest, history[1].paramsDigest)
+  const current = runner.exportRunReceipts(id)
+  assert.deepEqual(current.receipts.map(step => step.revision), [1, 1, 2, 2])
+  assert.deepEqual(current.receipts.at(-1).upstreamReceiptDigests, [history[1].receiptDigest])
   edited.nodes[2].params.segments = 999
   const rev3 = runner.updateWorkflowRevision(id, edited, { ...rev2, preserveApprovalIfSafe: true })
   await assert.rejects(runner.resumeRun(id, rev3), { code: 'APPROVAL_REQUIRED' })
@@ -440,6 +456,11 @@ open('/output/result', 'w').write('bounded')
       assert.fail('Workflow did not reach ' + state)
     }
     assert.equal((await settled(runId, 'completed')).nodes[0].verified, true)
+    assert.throws(() => host.exportRunReceipts('other-session', runId), { code: 'RUN_NOT_FOUND' })
+    const bundle = host.exportRunReceipts(agent.session.id, runId)
+    assert.equal(bundle.state, 'completed')
+    assert.equal(bundle.receipts[0].toolName, 'gis.asset.list')
+    assert.ok(bundle.receipts[0].metadata.producerReceiptDigests.length)
     const successor = await invoke('propose_revision', { ...fenceFor(), rationale: 'Check inventory without verifying files',
       workflow: { ...workflow, nodes: [{ ...workflow.nodes[0], params: { verify: false } }] } })
     assert.equal(successor.state, 'awaiting_approval')
@@ -821,6 +842,12 @@ for (const [toolName, idempotent] of [['gis.asset.list', true], ['gis.asset.inst
       assert.equal(recovered.nodes[0].state, idempotent ? 'completed' : 'failed')
       assert.equal(recovered.run.state, idempotent ? 'completed' : 'failed')
       if (!idempotent) assert.equal(recovered.run.error.code, 'UNVERIFIED_RESULT')
+      assert.equal(owner.listStepReceipts(id).length, idempotent ? 1 : 0)
+      if (idempotent) {
+        const retried = owner.getStepReceipt(id, 'list')
+        assert.equal(retried.attempt, 2)
+        assert.deepEqual(retried.outputArtifacts, [])
+      }
     } finally {
       release.resolve()
       if (previous === undefined) delete process.env.GIS_RESOURCE_BROKER_DB

@@ -7,6 +7,7 @@ import {
   type CompiledGisWorkflowV2, type CompiledWorkflowNode, type WorkflowNodeResult, type WorkflowExtensionConfig,
 } from '@deepseek-ai/dsh-gis-agent-planning'
 import { z } from 'zod'
+import { claimReceipt, persistReceipt, type ReceiptClaim } from './workflow-receipts.ts'
 import { WorkflowRevMonitor } from './workflow-rev-monitor.ts'
 import { GisWorkflowStore, WorkflowRunError, type WorkflowFence, type WorkflowRunId, type WorkflowSnapshot } from './workflow-store.ts'
 
@@ -14,7 +15,7 @@ type Value = WorkflowNodeResult['value']
 type Ports = Record<string, Value>
 type Sample = { index: number; item: Value; last: boolean }
 type Task = { plan: CompiledWorkflowNode; sample?: Sample }
-type Claim = { bindings: Ports; sampleId: string | null }
+type Claim = { bindings: Ports; sampleId: string | null; receipt: ReceiptClaim }
 const portValues = z.record(z.string(), z.json())
 
 // Resolve dependencies before each lexically ordered node so imported step numbers retain call order.
@@ -148,7 +149,7 @@ export class GisWorkflowRunner extends GisWorkflowStore {
       if (run.publicationIntent) throw new WorkflowRunError('PUBLICATION_PENDING')
       if (run.state !== 'running') throw new WorkflowRunError('INVALID_STATE')
       const { nodeId } = plan.node
-      const row = this.db.prepare('SELECT state,node_fingerprint FROM workflow_nodes WHERE run_id=? AND node_id=?')
+      const row = this.db.prepare('SELECT state,node_fingerprint,attempt FROM workflow_nodes WHERE run_id=? AND node_id=?')
         .get(runId, nodeId)
       if (row?.node_fingerprint !== plan.nodeFingerprint) throw new WorkflowRunError('NODE_NOT_READY')
       if (row.state === 'completed' || row.state === 'skipped') return 'skip'
@@ -161,18 +162,28 @@ export class GisWorkflowRunner extends GisWorkflowStore {
       }
       const bindings = plan.node.kind === 'fan_out' ? {} : this.bindings(runId, plan, scopes, sample?.index)
       let sampleId = null
+      let itemKey = ''
       if (sample) {
-        const prior = this.db.prepare(`SELECT sample_id,state FROM workflow_samples
+        const prior = this.db.prepare(`SELECT sample_id,state,item_key FROM workflow_samples
           WHERE run_id=? AND node_id=? AND sample_index=?`).get(runId, nodeId, sample.index)
         if (prior?.state === 'completed') return 'skip'
+        itemKey = String(prior?.item_key ?? sample.index)
         sampleId = prior ? String(prior.sample_id) : randomUUID()
         this.db.prepare(`INSERT INTO workflow_samples(sample_id,run_id,node_id,sample_index,item_key,state,params_json,started_at)
           VALUES(?,?,?,?,?,'running',?,?) ON CONFLICT(sample_id) DO UPDATE SET state='running',started_at=excluded.started_at`)
-          .run(sampleId, runId, nodeId, sample.index, String(sample.index), JSON.stringify({ item: sample.item, bindings }), now)
+          .run(sampleId, runId, nodeId, sample.index, itemKey, JSON.stringify({ item: sample.item, bindings }), now)
       }
       this.db.prepare(`UPDATE workflow_nodes SET state='running',attempt=attempt+1,started_at=coalesce(started_at,?)
         WHERE run_id=? AND node_id=?`).run(now, runId, nodeId)
-      return { bindings, sampleId }
+      const parents = [...new Set(plan.incoming.map(edge => edge.fromNodeId))].flatMap((stepId) => {
+        const parent = this.getStepReceipt(runId, stepId, scopes.get(stepId) ? itemKey : '')
+        // Older databases can resume without reconstructing an unobserved execution.
+        return parent ? [parent] : []
+      })
+      const receipt = claimReceipt(this.db, plan, {
+        ...run, runId, bindings, itemKey, attempt: Number(row.attempt) + 1, ...(sample && { item: sample.item }),
+      }, parents)
+      return { bindings, sampleId, receipt }
     })
   }
 
@@ -186,9 +197,13 @@ export class GisWorkflowRunner extends GisWorkflowStore {
       this.db.prepare('UPDATE workflow_runs SET execution_ms=execution_ms+? WHERE run_id=?').run(elapsedMs, runId)
       const facts = JSON.stringify(result?.verifiedFacts ?? [])
       const values = JSON.stringify(ports)
+      const digest = persistReceipt(this.db, claim.receipt, (result?.artifacts ?? []).map(({ path, sha256, sizeBytes }) =>
+        ({ path, sha256, sizeBytes: sizeBytes ?? null, publicationState: 'reported' })), { ports, result })
       if (claim.sampleId) {
-        this.db.prepare(`UPDATE workflow_samples SET state='completed',finished_at=?,verified_facts_json=?,outputs_json=?
-          WHERE sample_id=? AND state='running'`).run(now, facts, values, claim.sampleId)
+        const sampleWrite = this.db.prepare(`UPDATE workflow_samples SET state='completed',finished_at=?,verified_facts_json=?,
+          outputs_json=?,receipt_digest=?
+          WHERE sample_id=? AND state='running'`).run(now, facts, values, digest, claim.sampleId)
+        if (sampleWrite.changes !== 1) throw new WorkflowRunError('NODE_NOT_READY')
       }
       for (const artifact of result?.artifacts ?? []) {
         const published = this.db.prepare(`UPDATE workflow_artifacts SET mime_type=?,metadata_json=?,updated_at=?
@@ -204,10 +219,11 @@ export class GisWorkflowRunner extends GisWorkflowStore {
           run.revision, run.leaseGeneration, now, now)
       }
       const done = !sample || sample.last
-      this.db.prepare(`UPDATE workflow_nodes SET state=?,finished_at=?,verified=?,outputs_json=?,
+      const nodeWrite = this.db.prepare(`UPDATE workflow_nodes SET state=?,finished_at=?,verified=?,outputs_json=?,receipt_digest=?,
         verified_facts_json=? WHERE run_id=? AND node_id=? AND state='running'`)
         .run(done ? 'completed' : 'pending', done ? now : null, Number(done), sample ? '{}' : values,
-          sample ? '[]' : facts, runId, nodeId)
+          sample ? null : digest, sample ? '[]' : facts, runId, nodeId)
+      if (nodeWrite.changes !== 1) throw new WorkflowRunError('NODE_NOT_READY')
       return run.state === 'paused'
     })
   }
@@ -264,7 +280,7 @@ export class GisWorkflowRunner extends GisWorkflowStore {
                   ...fence, ...first, nodeId: node.nodeId, sandboxSiblings,
                   ...(claim.sampleId && { sampleId: claim.sampleId }),
                 })
-                return () => { this.confirmPublication(runId, fence, id) }
+                return () => { this.confirmPublication(runId, fence, id, claim.receipt) }
               },
             }, signal)
           } catch (error) {

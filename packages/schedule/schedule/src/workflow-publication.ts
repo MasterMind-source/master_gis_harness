@@ -8,9 +8,9 @@ import { dirname, isAbsolute, join } from 'node:path'
 /**
  * Hash an authorized regular file without following the final link.
  * @param path - Authorized absolute local file.
- * @returns SHA-256 of an existing regular file, or undefined when absent.
+ * @returns SHA-256 and size from the same descriptor, or undefined when absent.
  */
-export function fileDigest(path: string): string | undefined {
+export function fileIdentity(path: string): { sha256: string; sizeBytes: number } | undefined {
   if (!isAbsolute(path)) throw new Error('Expected an absolute publication path')
   let fd: number
   try {
@@ -20,14 +20,22 @@ export function fileDigest(path: string): string | undefined {
     throw error
   }
   try {
-    if (!fstatSync(fd).isFile()) throw new Error('Expected a regular artifact')
+    const stat = fstatSync(fd)
+    if (!stat.isFile()) throw new Error('Expected a regular artifact')
     const hash = createHash('sha256')
     const buffer = Buffer.alloc(64 * 1024)
     for (let size = readSync(fd, buffer); size; size = readSync(fd, buffer)) hash.update(buffer.subarray(0, size))
-    return hash.digest('hex')
+    return { sha256: hash.digest('hex'), sizeBytes: stat.size }
   } finally {
     closeSync(fd)
   }
+}
+
+/** @param path - Authorized absolute local file.
+ * @returns SHA-256 of an existing regular file, or undefined when absent.
+ */
+export function fileDigest(path: string): string | undefined {
+  return fileIdentity(path)?.sha256
 }
 
 function sync(path: string) {

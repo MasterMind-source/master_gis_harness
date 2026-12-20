@@ -14,7 +14,11 @@ import {
 } from '@deepseek-ai/dsh-gis-agent-planning'
 import { decodeRow, openWorkflowDb, rows } from './workflow-db.ts'
 import { importFrozenWorkflowV1ToV2, safeRevision, type FrozenImportOptions } from './workflow-plan.ts'
-import { commitFile, fileDigest } from './workflow-publication.ts'
+import {
+  persistReceipt, readReceipt, receiptHash, WorkflowReceiptError,
+  type ReceiptClaim, type WorkflowReceiptBundle, type WorkflowStepReceipt,
+} from './workflow-receipts.ts'
+import { commitFile, fileDigest, fileIdentity } from './workflow-publication.ts'
 
 import type { WorkflowFence } from './workflow-remote-types.ts'
 
@@ -191,6 +195,113 @@ export class GisWorkflowStore {
         activeLease: ownerId ? { ownerId, revision, leaseGeneration } : null,
         fence: { expectedRevision: revision, expectedLeaseGeneration: leaseGeneration },
       }
+    })
+  }
+
+  /** Read completed executions across revisions. Each payload is checked independently.
+   * @param runId - Host-authorized run.
+   * @param stepId - Optional node filter.
+   * @param itemKey - Optional sample key, or the empty string for a scalar step.
+   * @returns Execution history in ascending sequence order.
+   */
+  listStepReceipts(runId: WorkflowRunId, stepId?: string, itemKey?: string): WorkflowStepReceipt[] {
+    const filters = [stepId === undefined ? '' : ' AND step_id=?', itemKey === undefined ? '' : ' AND item_key=?']
+    const args = [runId, stepId, itemKey].filter(value => value !== undefined)
+    return this.db.prepare(`SELECT * FROM workflow_step_receipts WHERE run_id=? AND step_status='completed'
+      ${filters.join('')} ORDER BY execution_seq`).all(...args).map(readReceipt)
+  }
+
+  /** @param runId - Host-authorized run.
+   * @param stepId - Workflow node.
+   * @param itemKey - Stored sample key, defaulting to the scalar step.
+   * @returns Current completed receipt, or undefined for unfinished or pre-ledger checkpoints.
+   */
+  getStepReceipt(runId: WorkflowRunId, stepId: string, itemKey = ''): WorkflowStepReceipt | undefined {
+    const checkpoint = itemKey === ''
+      ? 'workflow_nodes c LEFT JOIN workflow_step_receipts r USING(receipt_digest) WHERE c.verified=1'
+      : 'workflow_samples c LEFT JOIN workflow_step_receipts r USING(receipt_digest) WHERE c.item_key=?'
+    const raw = this.db.prepare(`SELECT r.* FROM ${checkpoint} AND c.run_id=? AND c.node_id=?
+      AND c.state='completed' AND c.receipt_digest IS NOT NULL`).get(...(itemKey ? [itemKey] : []), runId, stepId)
+    if (!raw) return
+    const receipt = readReceipt(raw)
+    if (receipt.runId !== runId || receipt.stepId !== stepId || receipt.itemKey !== itemKey ||
+      receipt.stepStatus !== 'completed') throw new WorkflowReceiptError()
+    return receipt
+  }
+
+  /** Check the current executed graph in one SQLite read transaction.
+   * @param runId - Host-authorized run.
+   * @returns False for missing, altered or unlinked evidence, including runs without completed steps.
+   */
+  verifyRunReceiptChain(runId: WorkflowRunId): boolean {
+    try {
+      this.exportRunReceipts(runId)
+      return true
+    } catch (error) {
+      if (error instanceof WorkflowReceiptError) return false
+      throw error
+    }
+  }
+
+  /** Export completed checkpoints without loading a Session or granting artifact access.
+   * @param runId - Host-authorized run.
+   * @param sessionId - When supplied, require this owner in the same snapshot as the receipts.
+   * @returns Current run state and linked receipts. WorkflowReceiptError rejects incomplete or altered evidence.
+   */
+  exportRunReceipts(runId: WorkflowRunId, sessionId?: SessionId): WorkflowReceiptBundle {
+    return this.transaction('BEGIN', () => {
+      const run = this.readRun(runId)
+      if (sessionId !== undefined && run.sessionId !== sessionId) throw new WorkflowRunError('RUN_NOT_FOUND')
+      const { workflow, workflowId, revision, graphDigest, state } = run
+      const { nodes, edges } = gisWorkflowV2Schema.parse(workflow)
+      const byStep = new Map(nodes.map(node => [node.nodeId, node]))
+      const parents = new Map<string, Set<string>>()
+      for (const edge of edges.sort((a, b) => a.edgeId < b.edgeId ? -1 : a.edgeId > b.edgeId ? 1 : 0)) {
+        const incoming = parents.get(edge.toNodeId) ?? new Set<string>()
+        incoming.add(edge.fromNodeId)
+        parents.set(edge.toNodeId, incoming)
+      }
+      const checkpoints = this.db.prepare(`WITH current AS (
+        SELECT node_id, '' AS item_key, receipt_digest, outputs_json, verified_facts_json FROM workflow_nodes n
+        WHERE run_id=? AND state='completed' AND verified=1 AND NOT EXISTS
+          (SELECT 1 FROM workflow_samples s WHERE s.run_id=n.run_id AND s.node_id=n.node_id)
+        UNION ALL
+        SELECT node_id,item_key,receipt_digest,outputs_json,verified_facts_json FROM workflow_samples
+        WHERE run_id=? AND state='completed'
+      ) SELECT c.node_id AS node, c.item_key AS item, c.outputs_json AS ports, c.verified_facts_json AS facts, r.*
+        FROM current c LEFT JOIN workflow_step_receipts r ON r.receipt_digest=c.receipt_digest
+        ORDER BY r.execution_seq`).iterate(runId, runId)
+      const seen = new Map<string, Map<string, string>>()
+      const receipts: WorkflowStepReceipt[] = []
+      for (const { node, item, ports, facts, ...row } of checkpoints) {
+        const step = readReceipt(row)
+        const authored = byStep.get(step.stepId)
+        if (!authored || step.runId !== runId || step.stepId !== node || step.itemKey !== item ||
+          step.stepStatus !== 'completed' || step.revision > revision || step.paramsDigest !== receiptHash(authored.params) ||
+          step.toolName !== (authored.kind === 'tool' ? authored.toolName : null) ||
+          (step.revision === revision && step.dagDigest !== graphDigest)) throw new WorkflowReceiptError()
+        try {
+          if (step.metadata.outputsDigest !== receiptHash(JSON.parse(String(ports))) ||
+            step.metadata.verifiedFactsDigest !== receiptHash(JSON.parse(String(facts)))) throw new WorkflowReceiptError()
+        } catch (error) {
+          if (error instanceof SyntaxError) throw new WorkflowReceiptError(error)
+          throw error
+        }
+        const expected = [...parents.get(step.stepId) ?? []].map((id) => {
+          const upstream = seen.get(id)
+          return upstream?.get(step.itemKey) ?? upstream?.get('')
+        })
+        if (!isDeepStrictEqual(expected, step.upstreamReceiptDigests)) throw new WorkflowReceiptError()
+        const items = seen.get(step.stepId) ?? new Map<string, string>()
+        if (items.has(step.itemKey)) throw new WorkflowReceiptError()
+        items.set(step.itemKey, step.receiptDigest)
+        seen.set(step.stepId, items)
+        receipts.push(step)
+      }
+      if (!receipts.length || (state === 'completed' && nodes.some(node => node.enabled !== false && !seen.has(node.nodeId)))) {
+        throw new WorkflowReceiptError()
+      }
+      return { runId, workflowId, revision, state, dagDigest: graphDigest, receipts }
     })
   }
 
@@ -527,12 +638,13 @@ export class GisWorkflowStore {
    * @param runId - Leased run.
    * @param fence - Counters captured before tool execution.
    * @param artifactId - First file in the durable intent.
+   * @param claim - Producing step's resolved input identity.
    */
-  protected confirmPublication(runId: WorkflowRunId, fence: WorkflowFence, artifactId: string): void {
-    if (this.settlePublication(runId, fence, artifactId) !== 'published') throw new WorkflowRunError('PUBLICATION_CONFLICT')
+  protected confirmPublication(runId: WorkflowRunId, fence: WorkflowFence, artifactId: string, claim: ReceiptClaim): void {
+    if (this.settlePublication(runId, fence, artifactId, claim) !== 'published') throw new WorkflowRunError('PUBLICATION_CONFLICT')
   }
 
-  private settlePublication(runId: WorkflowRunId, fence: WorkflowFence, expectedId?: string) {
+  private settlePublication(runId: WorkflowRunId, fence: WorkflowFence, expectedId?: string, claim?: ReceiptClaim) {
     return this.approved(runId, fence, (run, compiled) => {
       const intent = run.publicationIntent
       if (expectedId !== undefined && intent?.artifactId !== expectedId) {
@@ -554,10 +666,21 @@ export class GisWorkflowStore {
         throw new WorkflowRunError('PUBLICATION_CONFLICT')
       }
       // The sandbox alone owns its exclusive rename and cleanup. Recovery never copies a partial directory.
-      const state = sandboxSiblings === undefined ? commitFile(intent)
-        : files.every(file => fileDigest(file.targetPath) === file.sha256) ? 'published' : 'rolled_back'
+      const confirmed: WorkflowStepReceipt['outputArtifacts'] = []
+      const state = sandboxSiblings === undefined ? commitFile(intent) : files.every((file) => {
+        const identity = fileIdentity(file.targetPath)
+        if (!identity || identity.sha256 !== file.sha256) return false
+        confirmed.push({ path: file.artifactPath ?? file.targetPath, ...identity, publicationState: 'published' })
+        return true
+      }) ? 'published' : 'rolled_back'
       const update = this.db.prepare('UPDATE workflow_artifacts SET publication_state=?,updated_at=? WHERE artifact_id=?')
       for (const file of files) update.run(state, Date.now(), file.artifactId)
+      // A recovered rename alone cannot establish which invocation produced a verified result.
+      if (state === 'published' && claim) {
+        if (claim.stepId !== nodeId || claim.runId !== runId || claim.revision !== revision ||
+          claim.metadata.leaseGeneration !== leaseGeneration) throw new WorkflowRunError('PUBLICATION_CONFLICT')
+        persistReceipt(this.db, claim, confirmed)
+      }
       if (expectedId === undefined) this.settleInterrupted(runId, compiled)
       this.db.prepare('UPDATE workflow_runs SET publication_intent_json=NULL WHERE run_id=?').run(runId)
       this.db.prepare('UPDATE workflow_nodes SET publication_intent_json=NULL WHERE run_id=? AND node_id=?').run(runId, nodeId)

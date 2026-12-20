@@ -68,6 +68,9 @@ test('stored operator and codec use the approved pins after a hot switch and a H
     const finished = await runner.resumeRun(id, runner.acquireLease(id, 'second Host', fence))
     assert.equal(finished.run.state, 'completed')
     assert.deepEqual(calls.map(([name]) => name), [operator, codec])
+    const { receipts } = runner.exportRunReceipts(id)
+    assert.deepEqual(receipts.map(step => step.metadata.extensionSnapshot), [first.binding, decoder.binding])
+    assert.ok(receipts.every(step => step.metadata.producerReceiptDigests.length === 1))
     assert.deepEqual(calls.map(([, args]) => [args.extension_id ?? args.codec_extension_id,
       args.snapshot_id, args.expected_manifest_sha256]), [first, decoder].map(({ binding }) =>
       [binding.extension_id, binding.snapshot_id, binding.manifest_sha256]))

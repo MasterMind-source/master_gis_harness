@@ -2,7 +2,7 @@
 import { DatabaseSync, type SQLOutputValue } from 'node:sqlite'
 import { z } from 'zod'
 
-const SCHEMA_VERSION = 2
+const SCHEMA_VERSION = 3
 const schema = `
   CREATE TABLE IF NOT EXISTS workflow_runs (
     run_id TEXT PRIMARY KEY, workflow_id TEXT NOT NULL, revision INTEGER NOT NULL,
@@ -46,6 +46,23 @@ const revisionSchema = `
   ) STRICT;
 `
 
+// Checkpoints point to the execution they reused. Replacing dirty nodes retains the run's receipt history.
+const receiptSchema = `
+  ALTER TABLE workflow_nodes ADD COLUMN receipt_digest TEXT;
+  ALTER TABLE workflow_samples ADD COLUMN receipt_digest TEXT;
+  CREATE TABLE workflow_step_receipts (
+    run_id TEXT NOT NULL REFERENCES workflow_runs, execution_seq INTEGER NOT NULL,
+    step_id TEXT NOT NULL, item_key TEXT NOT NULL, revision INTEGER NOT NULL, attempt INTEGER NOT NULL,
+    tool_name TEXT, step_status TEXT NOT NULL CHECK(step_status IN ('published','completed')),
+    input_digest TEXT NOT NULL, params_digest TEXT NOT NULL, dag_digest TEXT NOT NULL,
+    upstream_receipt_digests_json TEXT NOT NULL, output_artifacts_json TEXT NOT NULL,
+    metadata_json TEXT NOT NULL, receipt_digest TEXT NOT NULL UNIQUE,
+    PRIMARY KEY(run_id,execution_seq)
+  ) STRICT;
+  CREATE INDEX IF NOT EXISTS workflow_sample_items ON workflow_samples(run_id,node_id,item_key);
+  CREATE INDEX workflow_receipt_lookup ON workflow_step_receipts(run_id,step_id,item_key,execution_seq);
+`
+
 /**
  * Open or upgrade the workflow database and require WAL with full synchronization.
  * @param path - Private Host SQLite file.
@@ -61,8 +78,9 @@ export function openWorkflowDb(path: string): DatabaseSync {
     db.exec('BEGIN IMMEDIATE')
     const version = db.prepare('PRAGMA user_version').get()?.user_version
     if (version === 0) db.exec(schema)
-    if (version === 0 || version === 1) {
-      db.exec(revisionSchema)
+    if (version === 0 || version === 1) db.exec(revisionSchema)
+    if (version === 0 || version === 1 || version === 2) {
+      db.exec(receiptSchema)
       db.exec(`PRAGMA user_version=${SCHEMA_VERSION}`)
     } else if (version !== SCHEMA_VERSION) {
       throw new Error('Unsupported workflow database version')

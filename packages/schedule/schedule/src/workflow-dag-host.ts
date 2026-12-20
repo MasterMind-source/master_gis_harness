@@ -17,6 +17,7 @@ import type { SessionId } from '@deepseek-ai/dsh-session'
 import { Remote, RemoteError, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import Schema from '@deepseek-ai/schemastery'
 import { z } from 'zod'
+import type { WorkflowReceiptBundle } from './workflow-receipts.ts'
 import { WorkflowRevMonitor, type WorkflowRevDecision, type WorkflowRevObservation } from './workflow-rev-monitor.ts'
 import { GisWorkflowRunner } from './workflow-runner.ts'
 import { MAX_AI_PROPOSALS, GisWorkflowStore, WorkflowRunError, type WorkflowRunId, type WorkflowSnapshot } from './workflow-store.ts'
@@ -194,6 +195,16 @@ export default class GisWorkflowDagHost extends TypertRemoteService {
     }).finally(() => { this.jobs.delete(sessionId) }) }
     this.jobs.set(sessionId, job)
     return { ...summary(snapshot), queued: true as const }
+  }
+
+  /** Read execution evidence for a trusted Host consumer without activating the owning Session.
+   * @param sessionId - Authorized Session identity.
+   * @param runId - Requested workflow run.
+   * @returns Checked checkpoints for this Session. Artifact paths still require workspace authorization.
+   */
+  exportRunReceipts(sessionId: SessionId, runId: string): WorkflowReceiptBundle {
+    if (this.closed) throw new WorkflowRunError('INVALID_STATE')
+    return this.store.exportRunReceipts(brandString<WorkflowRunId>(runId), sessionId)
   }
 
   /**
