@@ -4,6 +4,7 @@ import { startHttpMcpFixture } from '../../packages/mcp/mcp-client/tests/http-fi
 import { chmod, cp, copyFile, mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink, utimes, writeFile } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import { basename, delimiter, dirname, isAbsolute, join, relative, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -77,6 +78,15 @@ function snapshotMode(value: string | undefined): SnapshotMode {
 
 const mode = snapshotMode(process.env.DSH_SNAPSHOT)
 const RUNTIME_WORKSPACE_ENTRIES = ['.agents', '.dsh', '.snapshot-patches'] as const
+const QGIS_PROJECT_FILE = 'map.qgs'
+const QGIS_PROJECT_TOKEN = '{{qgis-project:1}}'
+
+function supportsQgisStudio(): boolean {
+  if (process.platform === 'linux') {
+    return spawnSync('/usr/bin/python3', ['-I', '-B', '-c', 'import qgis.core'], { timeout: 5_000 }).status === 0
+  }
+  return false
+}
 
 interface JsonObject {
   [key: string]: unknown
@@ -1262,8 +1272,10 @@ describe('headless recorded-session snapshots', () => {
       ? [{ scenario, retainedToolInput: 'session.v3.jsonl' }] : [],
   ])
   for (const { scenario, retainedToolInput } of runs) {
+    const qgisDiscard = scenario.name === 'qgis-discard-draft'
     const skipped = scenario.manifest.platform === 'posix' && process.platform === 'win32'
       || scenario.manifest.platform === 'pwsh' && !hasPwsh
+      || qgisDiscard && supportsQgisStudio() === false
       // A read-only directory does not deny root, so the recorded refusal cannot replay.
       || scenario.manifest.workspace?.setup === 'readonly-patch-directory' && process.getuid?.() === 0
       || mode === 'record' && scenario.manifest.recording === 'authored'
@@ -1308,7 +1320,9 @@ describe('headless recorded-session snapshots', () => {
       let finalWorkspace: WorkspaceSnapshotEntry[] | undefined
       const spillRoot = await mkdtemp(join(tmpdir(), 'acp-snap-spill-'))
       const fixturePath = join(scenario.dir, fixtureFiles[0] ?? sessionFixtureName(0, SESSION_FORMAT_VERSION))
+      const replayPath = qgisDiscard ? join(spillRoot, basename(fixturePath)) : fixturePath
       const locatorRoot = snapshotSpillRoot(fixturePath)
+      let qgisProjectId: string | undefined
       const mcpDemo = scenario.name === 'plugin-manager-mcp' ? await startHttpMcpFixture() : undefined
       let result: Awaited<ReturnType<typeof runLoaderSmoke>>
       try {
@@ -1340,7 +1354,7 @@ describe('headless recorded-session snapshots', () => {
             }),
             DSH_SNAPSHOT_SPILL_ROOT: spillRoot,
             DSH_SNAPSHOT_SPILL_LOCATOR_ROOT: locatorRoot,
-            DSH_SNAPSHOT_FILE: fixturePath,
+            DSH_SNAPSHOT_FILE: replayPath,
             ...(replaying && fixtureFiles.length > 1
               ? { DSH_SNAPSHOT_CHILD_FILES: fixtureFiles.slice(1).map(file => join(scenario.dir, file)).join(delimiter) }
               : {}),
@@ -1370,12 +1384,22 @@ describe('headless recorded-session snapshots', () => {
               await copyFile(join(scenario.dir, 'profile.patch.yml'), join(profileDir, 'cordis.patch.yml'))
             }
             await seedWorkspace(scenario, cwd)
+            if (qgisDiscard && primaryFixture) {
+              // Studio derives its project ID from the canonical path of the temporary workspace.
+              const projectPath = await realpath(join(cwd, QGIS_PROJECT_FILE))
+              qgisProjectId = createHash('sha256').update(projectPath).digest('hex')
+              await writeFile(replayPath, primaryFixture.replaceAll(QGIS_PROJECT_TOKEN, qgisProjectId))
+            }
             initialWorkspace = await captureWorkspaceSnapshot(cwd, {
               ignoredRootEntries: ignoredWorkspaceEntries,
             })
           },
           inspect: async (cwd) => {
             actualLogs = await persistedSessions(cwd)
+            if (qgisProjectId) {
+              const projectId = qgisProjectId
+              actualLogs = actualLogs.map(log => ({ ...log, content: log.content.replaceAll(projectId, QGIS_PROJECT_TOKEN) }))
+            }
             if (scenario.name === 'empty-response-retry-current') {
               const events = parseSessionLog(actualLogs[0]!.content)
               expect(events.filter(event => event.type === 'assistant/attempt' || event.type === 'llm/retry'
@@ -1440,8 +1464,10 @@ describe('headless recorded-session snapshots', () => {
             if (scenario.name === 'worktree') {
               await verifyWorktree(actualLogs[0]!.content, await realpath(cwd))
             }
+            // The Studio lock record includes the process identity and acquisition time.
             finalWorkspace = await captureWorkspaceSnapshot(cwd, {
-              ignoredRootEntries: ignoredWorkspaceEntries,
+              ignoredRootEntries: qgisDiscard
+                ? [...ignoredWorkspaceEntries, QGIS_PROJECT_FILE + '.studio.state'] : ignoredWorkspaceEntries,
             })
             if (scenario.name === 'worktree') {
               // The linked checkout's .git pointer contains the temporary source path; Git assertions verify it separately.

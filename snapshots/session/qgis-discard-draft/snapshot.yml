@@ -1,0 +1,12 @@
+version: 1
+scenario: qgis-discard-draft
+profile: headless
+composition: qgis-discard-draft
+recording: authored
+header:
+  class: qgis-discard-draft
+  pin: true
+  systemPromptSource: text-turn
+platform: posix
+workspace:
+  final: true
