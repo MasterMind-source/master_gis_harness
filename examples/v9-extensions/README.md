@@ -6,6 +6,8 @@ Five examples provide observation analysis, conservative resampling, spatial mod
 
 Each example ships an unsigned descriptor, a Python payload, and synthetic inputs. All use `gis.extension.invoke.v1` offline.
 
+For signed PyQGIS algorithms and graphical models, follow the [QGIS Processing examples](qgis-custom-processing/README.md). They run in the offline CPU image through the Processing tool.
+
 ## Run the examples
 
 From the repository root, use the installed Node dependencies and the local `gis-oci-sci:v9` image.

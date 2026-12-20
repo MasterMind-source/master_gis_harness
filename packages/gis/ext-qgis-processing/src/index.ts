@@ -7,7 +7,10 @@ import z from '@deepseek-ai/schemastery'
 import { realpath } from 'node:fs/promises'
 import { isAbsolute, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { builtinAssetSnapshotDigest, failure, processingAlgorithms, processingParameters, resolveProcessingRecipe } from './recipes.ts'
+import { extensionPaths, resolveCustom } from './custom.ts'
+import {
+  builtinAssetSnapshotDigest, customSelection, failure, processingAlgorithms, processingParameters, resolveProcessingRecipe,
+} from './recipes.ts'
 
 export { builtinAssetSnapshotDigest } from './recipes.ts'
 
@@ -31,6 +34,10 @@ export interface Config {
   backendVersion: string
   /** Canonical root of a GIS asset registry enabled for recipe packs. */
   assetRegistryRoot?: string
+  /** Host-owned directory containing active.json and signed snapshots. */
+  extensionStoreRoot?: string
+  /** Independently pinned Ed25519 public PEM outside the store. */
+  extensionPublicKeyPath?: string
 }
 
 export const Config: z<Config> = z.object({
@@ -41,6 +48,8 @@ export const Config: z<Config> = z.object({
   executableSha256: z.string().required(),
   backendVersion: z.string().required(),
   assetRegistryRoot: z.string(),
+  extensionStoreRoot: z.string(),
+  extensionPublicKeyPath: z.string(),
 })
 
 interface RoutePolicy {
@@ -49,7 +58,7 @@ interface RoutePolicy {
 }
 
 type JsonField = string | number | boolean | null | JsonField[] | { [key: string]: JsonField }
-type ProcessingRequest = Awaited<ReturnType<typeof resolveProcessingRecipe>>
+type ProcessingRequest = Awaited<ReturnType<typeof resolveProcessingRecipe | typeof resolveCustom>>
 type Artifact = { sha256: string; bytes: number }
 
 function field(value: JsonField | undefined, key: string): JsonField | undefined {
@@ -92,6 +101,9 @@ function verifyReceipt(receipt: Record<string, JsonField>, request: ProcessingRe
     || field(backend, 'identity') !== executableSha256 || field(qc, 'status') !== 'PASS'
     || field(input, 'sha256') !== source.sha256 || field(input, 'path') !== request.input
     || field(input, 'layer') !== (request.inputLayer ?? null)
+    || ('custom' in request && (Object.entries(request.custom).some(([name, value]) => receipt[name] !== value)
+      || typeof field(output, 'crs') !== 'string' || typeof field(output, 'featureCount') !== 'number'
+      || typeof field(output, 'layer') !== 'string'))
     || !verifyOutput(output, request, artifacts)
     || (request.overlay ? !overlay || field(overlayInput, 'sha256') !== overlay.sha256
       || field(overlayInput, 'path') !== request.overlay.path || field(overlayInput, 'layer') !== request.overlay.layer
@@ -116,6 +128,7 @@ export function apply(ctx: Context, config: Config): void {
     || !/^[A-Za-z0-9.-]{1,80}$/.test(config.backendVersion)) {
     throw failure('BACKEND_UNAVAILABLE', 'Configure a canonical workspace and image paths and an approved backend version and SHA-256')
   }
+  const paths = extensionPaths(config)
   const worker = fileURLToPath(new URL('./backend.py', import.meta.url))
   const lifetime = new AbortController()
   let current: Promise<unknown> | undefined
@@ -124,18 +137,31 @@ export function apply(ctx: Context, config: Config): void {
       name: tool,
       description: 'Run a bounded QGIS Processing recipe and publish a verified file or hydrology directory.',
       parameters: {
-        algorithmId: { type: 'string', enum: processingAlgorithms, required: true },
+        algorithmId: { type: 'string', enum: paths ? [...processingAlgorithms, 'qgis_script', 'qgis_model'] : processingAlgorithms,
+          required: true },
+        ...(paths ? {
+          extension_id: { type: 'string', description: 'Active extension for qgis_script or qgis_model' },
+          snapshot_id: { type: 'string', description: 'Exact signed extension snapshot SHA-256' },
+        } : {}),
         input: { type: 'string', required: true, description: 'Session-relative input GeoPackage or GeoTIFF' },
         layer: { type: 'string', description: 'Explicit GeoPackage layer' },
         allParts: { type: 'boolean', const: false, description: 'Legacy centroids option' },
         output: { type: 'string', required: true,
-          description: 'New Session-relative directory for hydro:watershed_bundle or hydro:flow_routing. Other recipes take a new GeoPackage or GeoTIFF path.' },
-        overlay: { type: 'string', description: 'Session-relative GeoPackage for overlays, joins, masks, zonal statistics and raster sampling' },
+          description: 'New Session-relative directory for hydro:watershed_bundle or hydro:flow_routing. '
+            + 'Other recipes take a new GeoPackage or GeoTIFF path.' },
+        overlay: { type: 'string',
+          description: 'Session-relative GeoPackage for overlays, joins, masks, zonal statistics and raster sampling' },
         overlayLayer: { type: 'string', description: 'Explicit layer in the overlay GeoPackage' },
         recipeId: { type: 'string', description: 'Recipe ID in the pinned asset registry snapshot' },
         assetSnapshotDigest: { type: 'string', description: `Exact snapshot SHA-256. Builtin recipes use ${builtinAssetSnapshotDigest}.` },
         parameters: { type: 'object', additionalProperties: true,
-          description: `QGIS parameter values for ${processingParameters}. Vector DISTANCE is in metres. Fill nodata DISTANCE is in pixels. TARGET_CRS uses EPSG:<code>. PROJWIN is xmin,xmax,ymin,ymax in the raster CRS. EXPRESSION accepts a quoted field compared with a number or a single-quoted literal, or a field followed by IS NULL or IS NOT NULL. Grid extent and CRS come from the input layer. STREAM_THRESHOLD counts contributing cells including the stream cell. INCLUDE_OUTLETS adds outlet points.` },
+          description: `QGIS parameter values for ${processingParameters}. Vector DISTANCE is in metres. `
+            + (paths ? 'Use DISTANCE for qgis_script and no parameters for qgis_model. ' : '')
+            + 'Fill nodata DISTANCE is in pixels. '
+            + 'TARGET_CRS uses EPSG:<code>. PROJWIN is xmin,xmax,ymin,ymax in the raster CRS. '
+            + 'EXPRESSION accepts a quoted field compared with a number or a single-quoted literal, '
+            + 'or a field followed by IS NULL or IS NOT NULL. Grid extent and CRS come from the input layer. '
+            + 'STREAM_THRESHOLD counts contributing cells including the stream cell. INCLUDE_OUTLETS adds outlet points.' },
       },
       output: { schema: { type: 'object', additionalProperties: true },
         render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }] },
@@ -163,6 +189,7 @@ export function apply(ctx: Context, config: Config): void {
             : { path: request.output, directory: false, files: [request.outputName] }
           try {
             return await withSandbox({
+              ...('mount' in request ? { extensionSnapshot: request.mount } : {}),
               root, worker, python: config.python, resources: request.resources,
               inputs: [{ path: request.input, name: request.sourceName, maxBytes },
                 ...request.overlay ? [{ path: request.overlay.path, name: 'overlay.gpkg', maxBytes }] : []],
@@ -174,11 +201,19 @@ export function apply(ctx: Context, config: Config): void {
                 await job.prepare('snapshot.json', request.pack.index)
                 await job.prepare('recipe.json', request.pack.recipe)
               }
-              const reply = await job.run({ args, executable: config.executable, executableSha256: config.executableSha256,
+              const custom = 'custom' in request ? request.custom : undefined
+              const message = { args, custom, executable: config.executable, executableSha256: config.executableSha256,
                 version: config.backendVersion, sessionId: session.id, callId: exec.callId,
                 assetSnapshotDigest: request.assetSnapshotDigest, builtinDigest: builtinAssetSnapshotDigest,
-                recipeSha256: request.recipeSha256, recipePackId: request.pack?.packId, parameters: request.parameters })
-              const result: unknown = JSON.parse(reply.stdout)
+                recipeSha256: request.recipeSha256, recipePackId: request.pack?.packId, parameters: request.parameters }
+              let reply = await job.run(message)
+              let result: unknown = JSON.parse(reply.stdout)
+              if (custom && result && typeof result === 'object' && 'computed' in result && result.computed === true) {
+                reply = await job.run(message, ['verify'])
+                result = JSON.parse(reply.stdout)
+              } else if (custom && !(result && typeof result === 'object' && 'status' in result && result.status === 'error')) {
+                throw failure('BACKEND_ERROR', 'Processing extension did not finish computation')
+              }
               if (result && typeof result === 'object' && 'status' in result && result.status === 'error'
                 && 'code' in result && typeof result.code === 'string' && 'message' in result
                 && /^[A-Z_]{1,40}$/.test(result.code) && typeof result.message === 'string') {
@@ -192,13 +227,17 @@ export function apply(ctx: Context, config: Config): void {
                 config.backendVersion, config.executableSha256, source, reply.outputs, job.inputs['overlay.gpkg'])
             })
           } catch (error) {
-            if (error instanceof SandboxError && ['CLEANUP_FAILED', 'OUTCOME_UNKNOWN', 'PUBLICATION_UNKNOWN'].includes(error.code)) throw error
+            if (error instanceof SandboxError
+              && ['CLEANUP_FAILED', 'OUTCOME_UNKNOWN', 'PUBLICATION_UNKNOWN'].includes(error.code)) throw error
             if (signal.aborted) throw failure(deadline.aborted ? 'TIMEOUT' : 'CANCELLED', 'Processing stopped before publication')
             throw error
           }
         }
         const pending = (async () => {
-          const request = await resolveProcessingRecipe(args, config.assetRegistryRoot)
+          const selection = customSelection(args)
+          const request = selection
+            ? await resolveCustom(selection, paths, signal)
+            : await resolveProcessingRecipe(args, config.assetRegistryRoot)
           const dispatch = () => run(request)
           return route && typeof revision === 'number'
             ? route.execute(session.id, tool, revision, args, exec.callId, dispatch)

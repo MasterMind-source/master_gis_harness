@@ -1,0 +1,16 @@
+{
+  "extension_id": "parcel-script",
+  "version": "1.0.0",
+  "kind": "operator",
+  "capability_tags": ["qgis_script"],
+  "entrypoint": { "runtime": "python", "module": "adapter", "callable": "run" },
+  "contract": { "kind": "qgis_script", "artifact": "zones.py" },
+  "schema": {
+    "type": "object",
+    "properties": { "DISTANCE": { "type": "number" } },
+    "required": ["DISTANCE"],
+    "additionalProperties": false
+  },
+  "image_profile": "cpu",
+  "created_at": "2026-01-01T00:00:00.000Z"
+}

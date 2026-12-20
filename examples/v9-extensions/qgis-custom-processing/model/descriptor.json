@@ -1,0 +1,11 @@
+{
+  "extension_id": "parcel-model",
+  "version": "1.0.0",
+  "kind": "operator",
+  "capability_tags": ["qgis_model"],
+  "entrypoint": { "runtime": "python", "module": "adapter", "callable": "run" },
+  "contract": { "kind": "qgis_model", "artifact": "centroids.model3" },
+  "schema": { "type": "object", "properties": {}, "additionalProperties": false },
+  "image_profile": "cpu",
+  "created_at": "2026-01-01T00:00:00.000Z"
+}

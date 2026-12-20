@@ -115,7 +115,11 @@ function applySafetyCeilings(algorithmId: string, algorithm: Algorithm, values: 
   }))
 }
 
-async function assetBytes(path: string, limit: number): Promise<Buffer> {
+/** @param path - Canonical file in a verified store.
+ * @param limit - Maximum file size in bytes.
+ * @returns Bounded contents from a single regular file.
+ */
+export async function assetBytes(path: string, limit: number): Promise<Buffer> {
   if (await realpath(path) !== path) throw failure('ASSET_SNAPSHOT_DRIFT', 'Snapshot file path is not canonical')
   const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
   try {
@@ -167,6 +171,30 @@ async function resolveRegistry(root: string, snapshotDigest: string, recipeId: s
   const python = join(dirname(module), 'host', 'resolver.py')
   const parameters = registry.validateRecipeParameters(resolved.recipe, values)
   return { index, recipe, recipeSha256: resolved.sha256, packId: pack.packId, python, parameters, schema: resolved.recipe.parameters }
+}
+
+const customKeys = new Set(['algorithmId', 'extension_id', 'snapshot_id', 'input', 'layer', 'output', 'parameters'])
+
+/** @param args - Raw tool arguments.
+ * @returns Confined vector paths and the required immutable selection, or undefined for ordinary recipes.
+ */
+export function customSelection(args: unknown) {
+  if (!record(args) || (args.algorithmId !== 'qgis_script' && args.algorithmId !== 'qgis_model')) return
+  const { algorithmId, extension_id, snapshot_id } = args
+  if (Object.keys(args).some(key => !customKeys.has(key)) || typeof extension_id !== 'string'
+    || !/^[a-z][a-z0-9_-]{0,95}$/u.test(extension_id) || typeof snapshot_id !== 'string' || !digest.test(snapshot_id)) {
+    throw failure('INVALID_ARGUMENT', 'Select an active Processing extension by ID and exact snapshot SHA-256')
+  }
+  const input = dataPath(args.input, 'gpkg')
+  const output = dataPath(args.output, 'gpkg')
+  if (input === output) throw failure('OUTPUT_EXISTS', 'Choose a separate destination')
+  const values = Object.hasOwn(args, 'parameters') ? args.parameters : {}
+  if (!record(values)) throw failure('INVALID_PARAMETERS', 'Use a parameter object')
+  const distance = algorithms.get('native:buffer')?.parameters.DISTANCE
+  const parameters = applySafetyCeilings(algorithmId, {
+    input: 'gpkg', output: 'gpkg', parameters: algorithmId === 'qgis_script' && distance ? { DISTANCE: distance } : {},
+  }, values)
+  return { input, output, inputLayer: layer(args.layer), algorithmId, extension_id, snapshot_id, parameters }
 }
 
 /** Build one invocation from an exact snapshot, validated paths and bounded parameters.

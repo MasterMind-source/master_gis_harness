@@ -6,6 +6,8 @@
 
 每个示例提供未签名的描述文件、Python 载荷和合成输入，均离线使用 `gis.extension.invoke.v1`。
 
+已签名的 PyQGIS 算法和图形模型见 [QGIS Processing 示例](qgis-custom-processing/README.zh.md)。它们通过 Processing 工具在离线 CPU 镜像内运行。
+
 ## 运行示例
 
 从仓库根目录执行。需要已安装的 Node 依赖和本地 `gis-oci-sci:v9` 镜像。

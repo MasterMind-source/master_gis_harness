@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write examples/v9-extensions/README.md
 /v9-hot-plug-gis-extensions:
-  en: 27bc48cdc503aeb4
-  zh: 790b43996ff48088
+  en: 1264c711612c90a4
+  zh: e6ad99ba1667498a
 /v9-hot-plug-gis-extensions/run-the-examples:
   en: 079644a20b07102e
   zh: 3f9a35f8fc3ae9f4

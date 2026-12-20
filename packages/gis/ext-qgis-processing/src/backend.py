@@ -1,4 +1,10 @@
 """Run a digest-bound QGIS recipe and verify the private output before publication."""
+import sys
+
+# Only the explicitly audited file may be loaded from the payload.
+if '/extension' in sys.path:
+    sys.path.remove('/extension')
+
 import hashlib
 import importlib.util
 import json
@@ -11,7 +17,6 @@ import shutil
 import stat
 import tempfile
 import subprocess
-import sys
 
 
 class Refusal(Exception):
@@ -610,6 +615,22 @@ def run(job, executable, spec, parameters, *, staged=Path('/input'), output=Path
         require(expected_crs.SetFromUserInput(parameters['TARGET_CRS']) == 0, 'CRS_INVALID', 'Target EPSG CRS is unavailable')
         expected_crs.SetAxisMappingStrategy(osr.OAMS_TRADITIONAL_GIS_ORDER)
 
+    if spec.get('engine') == 'custom':
+        if sys.argv[1:] != ['verify']:
+            import custom
+            try:
+                custom.execute(job, request, require)
+            except (ImportError, AttributeError, TypeError, RuntimeError, ValueError) as error:
+                raise Refusal('BACKEND_ERROR', 'Check the installed PyQGIS runtime and approved algorithm') from error
+            return {'computed': True}
+        # A fresh worker sees the output read-only and never imports the algorithm.
+        entry, = verify_products(output, {'result.gpkg': {'format': 'gpkg', 'geometry': ('point', 'line', 'polygon')}}, source, srs)
+        identity = dict(path=args['output'], sha256=entry['sha256'], sizeBytes=entry['bytes'], **entry['readback'])
+        schema_hash = digest(json.dumps(spec, sort_keys=True, separators=(',', ':')).encode())
+        receipt = recipe_receipt(job, parameters, schema_hash, source_identity, identity,
+                                 ['output_format', 'crs', 'source_hash', 'geometry', 'file_readback'], [])
+        return {**receipt, **job['custom']}
+
     cli, schema_hash = check_parameters(executable, job['version'], algorithm, spec)
     reply = json.loads(command([*cli, 'run', algorithm, '-'], json.dumps({'inputs': request}).encode()))
     require(reply.get('results', {}).get('OUTPUT') == str(out) and out.is_file() and not out.is_symlink(),
@@ -658,7 +679,15 @@ def main():
     try:
         job = json.load(sys.stdin)
         require(isinstance(job, dict), 'INVALID_ARGUMENT', 'Expected a QGIS worker request')
-        spec, parameters = validate_recipe(job)
+        if 'custom' in job:
+            require(Path(__file__) == Path('/app/backend.py') and sys.flags.isolated and 'PYTHONPATH' not in os.environ
+                    and json.loads(Path('/app/manifest.json').read_bytes())['oci'] and Path('/extension').is_dir(),
+                    'CAPABILITY_NOT_APPROVED', 'Use the offline extension sandbox')
+            sys.path.insert(0, '/app')
+            import custom
+            spec, parameters = custom.validate(job, require)
+        else:
+            spec, parameters = validate_recipe(job)
         reply = run(job, approved_executable(job), spec, parameters)
     except Refusal as error:
         reply = {'status': 'error', 'code': error.code, 'message': str(error)}
