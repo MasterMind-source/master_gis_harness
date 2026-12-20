@@ -105,11 +105,15 @@ Shapefile 导入要求 `layer` 与 ASCII 文件主名完全一致，CRS 必须�
 | `qa_mask` | 对齐的整数 `variable` 和可选的零基 `band`。可直接匹配 `accepted_values`，或应用 `reject_bits`、`bit_mask`、`bit_range: [offset, width]` 和 `keep_values`。`nodata` 和闭区间 `valid_range` 覆盖 QA 有效值元数据。 |
 | `target_grid` | 在输出 CRS 中指定 `bounds: [xmin, ymin, xmax, ymax]`、`width` 和 `height`。默认 `native`。栅格重投影需要指定目标网格并采用最近邻采样。 |
 
-内置 `netcdf`、`hdf5` 和 `zarr` 解码器仅在固定的本地 `gis-oci-sci:v9` OCI 镜像内离线运行。可自动确定唯一的数据变量和单值轴。存在多个变量、时次或层级时须提供相应选择器。`AMBIGUOUS_FORMAT_REQUEST` 返回数量有限的变量名、维度或坐标候选。时间范围包含两端，以日期为终点时包含当天全天。显式调用多维 codec 时，仍需提供 `qa_mask` 以外的五个选择器。
+内置 `netcdf`、`hdf5`、`zarr`、`cog` 和 `geoparquet` 解码器仅在固定的本地 `gis-oci-sci:v9` OCI 镜像内离线运行。多维输入中的唯一变量和单值轴可自动确定。存在多个变量、时次或层级时须提供相应选择器。`AMBIGUOUS_FORMAT_REQUEST` 返回数量有限的变量名、维度或坐标候选。时间范围包含两端，以日期为终点时包含当天全天。显式调用多维 codec 时，仍需提供 `qa_mask` 以外的五个选择器。
 
 `max_decompressed_bytes` 默认 64 MiB，上限 512 MiB。`max_chunks` 默认 4,096，上限 65,536。Zarr 检查统计整个存储的逻辑块数和按块补齐后的解压字节数，包含稀疏块。单块解压上限为 16 MiB，压缩比上限为 256:1。Zarr 目录须使用普通本地文件和合法的块键。内置解码支持未分片的 v2/v3 数值数组，块可为原始数据或使用 gzip、zlib、Blosc、Zstd 压缩。codec 解码时应用请求中的两项限额。
 
-内置解码在 `value` 返回 `ScientificDecodedArtifact`，并在 `files[0]` 返回已验证的数据文件及其 `path`、`size_bytes` 和 `sha256`。规则网格切片的 `artifact_kind` 为 `geotiff`，包含 `shape: [band, height, width]`、`band_count`、CRS、GDAL 顺序的 `geotransform`、边界和 NoData。时间范围按源索引顺序形成波段。点或表切片返回 `geoparquet` 或 `parquet`，形状为 `[rows]`，`band_count` 为 0。点表含 WKB 几何列和 CRS 元数据。溯源记录包括源路径、变量、维度、时间索引与坐标、CF 日历、层级、源 CRS 和 QA 规则。用 `output_path` 指定带扩展名的文件名。`output_dir` 发布名为 `decoded` 的数据文件和包含 `value` 的 `result.json`。
+内置解码在 `value` 返回 `ScientificDecodedArtifact`，并在 `files[0]` 返回已验证的数据文件及其 `path`、`size_bytes` 和 `sha256`。规则网格切片的 `artifact_kind` 为 `geotiff`，包含 `shape: [band, height, width]`、`band_count`、CRS、GDAL 顺序的 `geotransform`、边界和 NoData。时间范围按源索引顺序形成波段。点或表切片返回 `geoparquet` 或 `parquet`，形状为 `[rows]`，`band_count` 为 0。点表含 WKB 几何列和 CRS 元数据。溯源记录包括源路径、变量、维度、时间索引与坐标、CF 日历、层级、源 CRS 和 QA 规则。用 `output_path` 指定带扩展名的文件名。`output_dir` 同时发布数据文件和包含 `value` 的 `result.json`。NetCDF、HDF5 和 Zarr 使用文件名 `decoded`。
+
+COG 解码检查 TIFF 瓦片、图像 IFD 偏移和概览顺序。源文件有多个波段时，用 `variable` 指定波段描述或从 1 开始的编号，也可通过 `bands` 按需排序并选择多个波段。有概览时，用 `overview: "base"` 选择原始分辨率，或提供从 0 开始的概览索引。可选的 QA 波段使用所选概览的网格。最近邻重投影需要 `target_grid`。`output_dir` 下的瓦片化输出名为 `decoded.tif`，`value.provenance` 记录源 COG 布局和选择器。
+
+GeoParquet 解码读取 `.parquet` 和 `.geoparquet` 文件的 `geo` 元数据。存在多个几何列时，用 `variable` 选择其中一列。`columns` 选择属性列，`bbox` 在源 CRS 中按相交关系筛选，`crs` 设置输出 CRS 或声明未知的源 CRS。默认 GeoParquet 输出名为 `decoded.parquet`。`output_format` 也接受 `geopackage` 或 `geojson`，并返回相应的产物类型和文件扩展名。GeoJSON 使用 WGS 84 经纬度。
 
 为 `extensions.storeRoot` 和 `extensions.publicKeyPath` 配置绝对路径。未配置的字段分别使用 `GIS_EXTENSION_STORE_ROOT` 和 `GIS_EXTENSION_PUBLIC_KEY_PATH`。将固定的 Ed25519 公钥存放在扩展存储目录之外。调用读取当前 `active.json`，传入冻结的 `snapshot_id` 时则直接读取对应快照。可使用 `expected_manifest_sha256` 固定已签名清单的 SHA-256。工具在执行前验证签名和载荷哈希。
 

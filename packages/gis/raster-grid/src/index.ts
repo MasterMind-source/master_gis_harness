@@ -1,5 +1,6 @@
 /** Native reference-grid preparation and GDAL warp and polygon clipping. @module */
 import type { Context } from '@deepseek-ai/cordis'
+import type { SandboxSpec } from '@deepseek-ai/dsh-gis-sandbox-runner'
 
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import z from '@deepseek-ai/schemastery'
@@ -24,6 +25,10 @@ export interface Config {
   maxTempBytes: number
   /** Worker address space limit in bytes. */
   memoryBytes: number
+  /** Optional physical memory tier for sandbox admission. */
+  memoryTierGiB?: NonNullable<SandboxSpec['memoryTierGiB']> | null
+  /** Optional aggregate sandbox scratch quota in bytes. */
+  stagingBytes?: number | null
   /** GDAL warp buffer budget in bytes. */
   warpMemoryBytes: number
   /** Worker deadline in milliseconds. */
@@ -32,6 +37,8 @@ export interface Config {
   gridTolerancePixels: number
 }
 export const Config: z<Config> = z.object({
+  memoryTierGiB: z.union([z.const(1), z.const(2), z.const(4)]),
+  stagingBytes: z.number().min(1),
   python: z.string().required(), trustedRoots: z.array(z.string()).required(),
   maxFileBytes: z.number().required(), maxCells: z.number().required(), maxBands: z.number().required(),
   maxTempBytes: z.number().required(), memoryBytes: z.number().required(), warpMemoryBytes: z.number().required(),

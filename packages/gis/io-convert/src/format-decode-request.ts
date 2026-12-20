@@ -41,15 +41,22 @@ const qaMask = z.strictObject({
 }).refine(qa => qa.accepted_values !== undefined
   ? qa.keep_values === undefined && qa.reject_bits === undefined && qa.bit_mask === undefined && qa.bit_range === undefined
   : qa.keep_values !== undefined || qa.reject_bits !== undefined || qa.nodata !== undefined || qa.valid_range !== undefined)
+const bounds = z.tuple([z.number(), z.number(), z.number(), z.number()])
+const orderedBounds = ([west, south, east, north]: z.infer<typeof bounds>) => west < east && south < north
 const targetGrid = z.strictObject({
-  bounds: z.tuple([z.number(), z.number(), z.number(), z.number()]),
+  bounds,
   width: dimensions,
   height: dimensions,
-}).refine(({ bounds: [west, south, east, north], width, height }) =>
-  west < east && south < north && width * height <= formatDecodeLimits.max_decompressed_bytes.max)
+}).refine(grid =>
+  orderedBounds(grid.bounds) && grid.width * grid.height <= formatDecodeLimits.max_decompressed_bytes.max)
 
 const decodeFields = z.strictObject({
   variable: text.optional(),
+  bands: z.array(z.int().positive()).min(1).max(32).refine(values => new Set(values).size === values.length).optional(),
+  overview: z.union([z.literal('base'), timeIndex]).optional(),
+  columns: z.array(text).max(256).refine(values => new Set(values).size === values.length).optional(),
+  bbox: bounds.refine(orderedBounds).optional(),
+  output_format: z.enum(['geoparquet', 'geopackage', 'geojson']).optional(),
   time_slice: z.union([timeIndex, instant, timeRange, z.literal('none')]).optional(),
   level: z.union([z.number(), z.strictObject({ index: timeIndex }), z.literal('none')]).optional(),
   crs: z.string().regex(/^[A-Z][A-Z0-9_-]{0,31}:[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/u).optional(),
@@ -77,8 +84,10 @@ const request = decodeFields.extend({
 export type FormatDecodeRequest = z.infer<typeof request>
 
 /** Native format tags for local, fixed-width scientific datasets. */
-export const nativeScientificFormats = ['netcdf', 'hdf5', 'zarr'] as const
-const multidimensional = new Set<string>(nativeScientificFormats)
+const arrayFormats = ['netcdf', 'hdf5', 'zarr'] as const
+export const nativeScientificFormats = [...arrayFormats, 'cog', 'geoparquet'] as const
+const native = new Set<string>(nativeScientificFormats)
+const multidimensional = new Set<string>(arrayFormats)
 const suffixes: ReadonlyArray<readonly [RegExp, string]> = [
   [/\.(?:nc|nc4|cdf)$/iu, 'netcdf'], [/\.(?:h5|hdf5|he5)$/iu, 'hdf5'],
   [/\.zarr(?:\.zip)?$/iu, 'zarr'], [/\.cog(?:\.tiff?)?$/iu, 'cog'], [/\.geoparquet$/iu, 'geoparquet'],
@@ -105,13 +114,23 @@ export function resolveDecodeRequest(input: unknown) {
     if (first !== undefined && second !== undefined) throw new FormatDecodeError('INVALID_FORMAT_REQUEST', undefined, fields)
   }
   const detected = suffixes.find(([suffix]) => suffix.test(input_path))?.[1]
-  const hintedFormat = format ?? detected
   const id = codec_extension_id ?? extension_id
+  const custom = [codec_extension_id, extension_id, capability_tag, snapshot_id, expected_manifest_sha256, params, codec_params]
+    .some(value => value !== undefined)
+  const hintedFormat = format ?? detected ?? (!custom && /\.parquet$/iu.test(input_path) ? 'geoparquet' : undefined)
   if (!hintedFormat && !capability_tag && !id && !snapshot_id) {
     throw new FormatDecodeError('AMBIGUOUS_FORMAT_REQUEST', undefined, ['format'])
   }
-  const custom = [codec_extension_id, extension_id, capability_tag, snapshot_id, expected_manifest_sha256, params, codec_params]
-    .some(value => value !== undefined)
+  const nativeSelectors = {
+    bands: 'cog', overview: 'cog', columns: 'geoparquet', bbox: 'geoparquet', output_format: 'geoparquet',
+  } as const
+  const invalid = Object.entries(nativeSelectors)
+    .filter(([name, tag]) => Object.hasOwn(selectors, name) && (custom || hintedFormat !== tag))
+    .map(([name]) => name)
+  if (!custom && hintedFormat === 'cog' && selectors.variable !== undefined && selectors.bands !== undefined) {
+    invalid.push('variable', 'bands')
+  }
+  if (invalid.length) throw new FormatDecodeError('INVALID_FORMAT_REQUEST', undefined, invalid)
   if (custom || !isNativeScientificFormat(hintedFormat, input_path)) checkDecodeSelectors(hintedFormat, selectors, detected)
   for (const path of [output_dir, output_path]) {
     if (path !== undefined && (path === input_path || input_path.startsWith(path + '/') || path.startsWith(input_path + '/'))) {
@@ -132,7 +151,7 @@ export function resolveDecodeRequest(input: unknown) {
  * @returns Whether this source can use the package-owned scientific decoder.
  */
 export function isNativeScientificFormat(format: string | undefined, path: string): boolean {
-  return format !== undefined && multidimensional.has(format) && !/\.zarr\.zip$/iu.test(path)
+  return format !== undefined && native.has(format) && !/\.zarr\.zip$/iu.test(path)
 }
 
 /** @param format - Requested or signed format. @param selectors - Validated selectors. @param detected - Recognized source suffix.

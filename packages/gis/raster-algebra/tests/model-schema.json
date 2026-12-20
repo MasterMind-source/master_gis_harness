@@ -12,8 +12,133 @@
             "additionalProperties": false,
             "properties": {
               "path": {
-                "type": "string",
-                "description": "Session workspace-relative path under host-authorized roots; output is a new directory in an existing parent."
+                "oneOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "artifact_kind": {
+                        "type": "string"
+                      },
+                      "format": {
+                        "type": "string"
+                      },
+                      "provenance": {
+                        "type": "object",
+                        "additionalProperties": true
+                      },
+                      "metadata": {
+                        "type": "object",
+                        "additionalProperties": true
+                      },
+                      "path": {
+                        "type": "string"
+                      },
+                      "sha256": {
+                        "type": "string"
+                      },
+                      "size_bytes": {
+                        "type": "integer"
+                      }
+                    },
+                    "required": [
+                      "artifact_kind",
+                      "path",
+                      "sha256"
+                    ]
+                  },
+                  {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "artifact_kind": {
+                        "type": "string"
+                      },
+                      "format": {
+                        "type": "string"
+                      },
+                      "provenance": {
+                        "type": "object",
+                        "additionalProperties": true
+                      },
+                      "metadata": {
+                        "type": "object",
+                        "additionalProperties": true
+                      },
+                      "files": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "additionalProperties": true,
+                          "properties": {
+                            "path": {
+                              "type": "string"
+                            },
+                            "sha256": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "path",
+                            "sha256"
+                          ]
+                        }
+                      }
+                    },
+                    "required": [
+                      "artifact_kind",
+                      "files"
+                    ]
+                  },
+                  {
+                    "type": "object",
+                    "additionalProperties": true,
+                    "properties": {
+                      "value": {
+                        "type": "object",
+                        "additionalProperties": true,
+                        "properties": {
+                          "artifact_kind": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "artifact_kind"
+                        ]
+                      },
+                      "files": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "additionalProperties": true,
+                          "properties": {
+                            "path": {
+                              "type": "string"
+                            },
+                            "sha256": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "path",
+                            "sha256"
+                          ]
+                        }
+                      },
+                      "format": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "value",
+                      "files"
+                    ]
+                  }
+                ],
+                "description": "Workspace-relative raster path or gis_format_decode GeoTIFF reference with SHA-256."
               },
               "band": {
                 "type": "integer"
@@ -99,8 +224,133 @@
               "additionalProperties": false,
               "properties": {
                 "path": {
-                  "type": "string",
-                  "description": "Session workspace-relative path under host-authorized roots; output is a new directory in an existing parent."
+                  "oneOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "properties": {
+                        "artifact_kind": {
+                          "type": "string"
+                        },
+                        "format": {
+                          "type": "string"
+                        },
+                        "provenance": {
+                          "type": "object",
+                          "additionalProperties": true
+                        },
+                        "metadata": {
+                          "type": "object",
+                          "additionalProperties": true
+                        },
+                        "path": {
+                          "type": "string"
+                        },
+                        "sha256": {
+                          "type": "string"
+                        },
+                        "size_bytes": {
+                          "type": "integer"
+                        }
+                      },
+                      "required": [
+                        "artifact_kind",
+                        "path",
+                        "sha256"
+                      ]
+                    },
+                    {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "properties": {
+                        "artifact_kind": {
+                          "type": "string"
+                        },
+                        "format": {
+                          "type": "string"
+                        },
+                        "provenance": {
+                          "type": "object",
+                          "additionalProperties": true
+                        },
+                        "metadata": {
+                          "type": "object",
+                          "additionalProperties": true
+                        },
+                        "files": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "additionalProperties": true,
+                            "properties": {
+                              "path": {
+                                "type": "string"
+                              },
+                              "sha256": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "path",
+                              "sha256"
+                            ]
+                          }
+                        }
+                      },
+                      "required": [
+                        "artifact_kind",
+                        "files"
+                      ]
+                    },
+                    {
+                      "type": "object",
+                      "additionalProperties": true,
+                      "properties": {
+                        "value": {
+                          "type": "object",
+                          "additionalProperties": true,
+                          "properties": {
+                            "artifact_kind": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "artifact_kind"
+                          ]
+                        },
+                        "files": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "additionalProperties": true,
+                            "properties": {
+                              "path": {
+                                "type": "string"
+                              },
+                              "sha256": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "path",
+                              "sha256"
+                            ]
+                          }
+                        },
+                        "format": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "value",
+                        "files"
+                      ]
+                    }
+                  ],
+                  "description": "Workspace-relative raster path or gis_format_decode GeoTIFF reference with SHA-256."
                 },
                 "band": {
                   "type": "integer"
@@ -182,8 +432,133 @@
           "additionalProperties": false,
           "properties": {
             "path": {
-              "type": "string",
-              "description": "Session workspace-relative path under host-authorized roots; output is a new directory in an existing parent."
+              "oneOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "artifact_kind": {
+                      "type": "string"
+                    },
+                    "format": {
+                      "type": "string"
+                    },
+                    "provenance": {
+                      "type": "object",
+                      "additionalProperties": true
+                    },
+                    "metadata": {
+                      "type": "object",
+                      "additionalProperties": true
+                    },
+                    "path": {
+                      "type": "string"
+                    },
+                    "sha256": {
+                      "type": "string"
+                    },
+                    "size_bytes": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "artifact_kind",
+                    "path",
+                    "sha256"
+                  ]
+                },
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "artifact_kind": {
+                      "type": "string"
+                    },
+                    "format": {
+                      "type": "string"
+                    },
+                    "provenance": {
+                      "type": "object",
+                      "additionalProperties": true
+                    },
+                    "metadata": {
+                      "type": "object",
+                      "additionalProperties": true
+                    },
+                    "files": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": true,
+                        "properties": {
+                          "path": {
+                            "type": "string"
+                          },
+                          "sha256": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "path",
+                          "sha256"
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "artifact_kind",
+                    "files"
+                  ]
+                },
+                {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "properties": {
+                    "value": {
+                      "type": "object",
+                      "additionalProperties": true,
+                      "properties": {
+                        "artifact_kind": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "artifact_kind"
+                      ]
+                    },
+                    "files": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": true,
+                        "properties": {
+                          "path": {
+                            "type": "string"
+                          },
+                          "sha256": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "path",
+                          "sha256"
+                        ]
+                      }
+                    },
+                    "format": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "value",
+                    "files"
+                  ]
+                }
+              ],
+              "description": "Workspace-relative raster path or gis_format_decode GeoTIFF reference with SHA-256."
             },
             "band": {
               "type": "integer"
@@ -199,8 +574,133 @@
           "additionalProperties": false,
           "properties": {
             "path": {
-              "type": "string",
-              "description": "Session workspace-relative path under host-authorized roots; output is a new directory in an existing parent."
+              "oneOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "artifact_kind": {
+                      "type": "string"
+                    },
+                    "format": {
+                      "type": "string"
+                    },
+                    "provenance": {
+                      "type": "object",
+                      "additionalProperties": true
+                    },
+                    "metadata": {
+                      "type": "object",
+                      "additionalProperties": true
+                    },
+                    "path": {
+                      "type": "string"
+                    },
+                    "sha256": {
+                      "type": "string"
+                    },
+                    "size_bytes": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "artifact_kind",
+                    "path",
+                    "sha256"
+                  ]
+                },
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "artifact_kind": {
+                      "type": "string"
+                    },
+                    "format": {
+                      "type": "string"
+                    },
+                    "provenance": {
+                      "type": "object",
+                      "additionalProperties": true
+                    },
+                    "metadata": {
+                      "type": "object",
+                      "additionalProperties": true
+                    },
+                    "files": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": true,
+                        "properties": {
+                          "path": {
+                            "type": "string"
+                          },
+                          "sha256": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "path",
+                          "sha256"
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "artifact_kind",
+                    "files"
+                  ]
+                },
+                {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "properties": {
+                    "value": {
+                      "type": "object",
+                      "additionalProperties": true,
+                      "properties": {
+                        "artifact_kind": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "artifact_kind"
+                      ]
+                    },
+                    "files": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": true,
+                        "properties": {
+                          "path": {
+                            "type": "string"
+                          },
+                          "sha256": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "path",
+                          "sha256"
+                        ]
+                      }
+                    },
+                    "format": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "value",
+                    "files"
+                  ]
+                }
+              ],
+              "description": "Workspace-relative raster path or gis_format_decode GeoTIFF reference with SHA-256."
             },
             "band": {
               "type": "integer"

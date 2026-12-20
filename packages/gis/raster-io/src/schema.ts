@@ -1,12 +1,14 @@
 /** Closed descriptor validation at the Python process JSON interface. @module */
+import { rasterSource, decodedSourcesSpec } from './decoded-source.ts'
 import { valueSchemaSpecToJsonSchema, validateJsonSchemaValue } from '@deepseek-ai/dsh-tools'
 const text = { type: 'string', required: true } as const
 const integer = { type: 'integer', required: true } as const
 const nullableText = { oneOf: [{ type: 'string' }, { type: 'null' }], required: true } as const
 const nullableNumber = { oneOf: [{ type: 'number' }, { type: 'null' }], required: true } as const
 const nullableArray = { oneOf: [{ type: 'array', items: { type: 'number' } }, { type: 'null' }], required: true } as const
-export const parameters = { input: { ...text, description: 'Existing Session workspace-relative .dat/.tif/.tiff; ENVI requires same-stem .hdr.' } } as const
+export const parameters = { input: rasterSource } as const
 export const outputSpec = { type: 'object', additionalProperties: false, properties: {
+  decodedSources: decodedSourcesSpec,
   success: { type: 'boolean', const: true, required: true }, tool: { ...text, const: 'raster.inspect' }, path: text,
   driver: { ...text, enum: ['ENVI', 'GTiff'] }, width: integer, height: integer, bandCount: integer,
   bands: { type: 'array', required: true, items: { type: 'object', additionalProperties: false, properties: {

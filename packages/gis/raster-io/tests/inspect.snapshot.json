@@ -3,6 +3,41 @@
     "type": "object",
     "additionalProperties": false,
     "properties": {
+      "decodedSources": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "path": {
+              "type": "string"
+            },
+            "sha256": {
+              "type": "string"
+            },
+            "artifact_kind": {
+              "type": "string",
+              "const": "geotiff"
+            },
+            "format": {
+              "type": "string"
+            },
+            "provenance": {
+              "type": "object",
+              "additionalProperties": true
+            },
+            "metadata": {
+              "type": "object",
+              "additionalProperties": true
+            }
+          },
+          "required": [
+            "path",
+            "sha256",
+            "artifact_kind"
+          ]
+        }
+      },
       "success": {
         "type": "boolean",
         "const": true

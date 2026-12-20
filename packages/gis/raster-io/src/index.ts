@@ -1,5 +1,6 @@
 /** Native bounded read-only raster inspection through managed system GDAL. @module */
 import type { Context } from '@deepseek-ai/cordis'
+import type { SandboxSpec } from '@deepseek-ai/dsh-gis-sandbox-runner'
 
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import z from '@deepseek-ai/schemastery'
@@ -20,10 +21,16 @@ export interface Config {
   maxCells: number
   /** Memory budget in bytes. */
   memoryBytes: number
+  /** Optional physical memory tier for sandbox admission. */
+  memoryTierGiB?: NonNullable<SandboxSpec['memoryTierGiB']> | null
+  /** Optional aggregate sandbox scratch quota in bytes. */
+  stagingBytes?: number | null
   /** Execution deadline in milliseconds. */
   timeoutMs: number
 }
 export const Config: z<Config> = z.object({
+  memoryTierGiB: z.union([z.const(1), z.const(2), z.const(4)]),
+  stagingBytes: z.number().min(1),
   python: z.string().required(), trustedRoots: z.array(z.string()).required(),
   maxFileBytes: z.number().required(), maxCells: z.number().required(),
   memoryBytes: z.number().required(), timeoutMs: z.number().required(),

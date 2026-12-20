@@ -19,6 +19,14 @@ def main(job_path, runtime):
         resource.setrlimit(resource.RLIMIT_AS, (as_limit, as_limit))
         runtime.deny_network()
         result = runtime.inspect(job)
+        sources = job.get('decodedSources', [])
+        if sources:
+            raster = result['files'][0]
+            runtime.require(result['driver'] == 'GTiff' and all(
+                source['artifact_kind'] == 'geotiff' and source['path'] == raster['path']
+                and source['sha256'] == raster['sha256'] for source in sources),
+                'DECODED_SOURCE_CHANGED', 'Decoded GeoTIFF differs from its supplied SHA-256')
+            result['decodedSources'] = sources
     except runtime.Refusal as error:
         result = {'success': False, 'code': error.code, 'message': str(error)}
         if hasattr(error, 'metrics'):

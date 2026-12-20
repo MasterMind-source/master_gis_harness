@@ -12,21 +12,48 @@ const worker = join(import.meta.dirname, 'scientific-decode.py')
 const manifest = 'result.json'
 const boundedAxes = z.array(z.string()).max(8)
 const coordinate = z.strictObject({ index: z.int().nonnegative(), value: z.union([z.string(), z.number(), z.null()]) })
-const artifact = z.strictObject({
-  artifact_kind: z.enum(['geotiff', 'geoparquet', 'parquet']),
-  shape: z.array(z.int().positive()).min(1).max(3),
+const spatial = {
+  shape: z.array(z.int().nonnegative()).min(1).max(3),
   band_count: z.int().nonnegative(),
   dtype: z.string().max(32),
   bounds: z.tuple([z.number(), z.number(), z.number(), z.number()]).nullable(),
   geotransform: z.tuple([z.number(), z.number(), z.number(), z.number(), z.number(), z.number()]).nullable(),
   crs: z.string().nullable(),
   nodata: z.union([z.number(), z.literal('NaN'), z.null()]),
-  provenance: z.strictObject({
-    input_path: z.string(), variable: z.string(), dimensions: boundedAxes,
-    time_slice: z.array(coordinate).max(512).nullable(), level: coordinate.nullable(),
-    calendar: z.string().nullable(), source_crs: z.string().nullable(), qa_mask: z.record(z.string(), z.json()).nullable(),
+}
+const artifact = z.union([
+  z.strictObject({
+    ...spatial,
+    artifact_kind: z.enum(['geotiff', 'geoparquet', 'parquet']),
+    shape: z.array(z.int().positive()).min(1).max(3),
+    provenance: z.strictObject({
+      input_path: z.string(), variable: z.string(), dimensions: boundedAxes,
+      time_slice: z.array(coordinate).max(512).nullable(), level: coordinate.nullable(),
+      calendar: z.string().nullable(), source_crs: z.string().nullable(), qa_mask: z.record(z.string(), z.json()).nullable(),
+    }),
   }),
-})
+  z.strictObject({
+    ...spatial,
+    artifact_kind: z.literal('geotiff'),
+    provenance: z.strictObject({
+      input_path: z.string(), source_crs: z.string(), bands: z.array(z.int().positive()).min(1).max(32),
+      overview: z.union([z.literal('base'), z.int().nonnegative()]),
+      qa_mask: z.record(z.string(), z.json()).nullable(),
+      cog: z.record(z.string(), z.json()),
+    }),
+  }),
+  z.strictObject({
+    ...spatial,
+    artifact_kind: z.enum(['geoparquet', 'geopackage', 'geojson']),
+    row_count: z.int().nonnegative(),
+    geometry_column: z.string(), columns: z.array(z.string()).max(512), geometry_types: z.array(z.string()),
+    provenance: z.strictObject({
+      input_path: z.string(), source_crs: z.string().nullable(), source_row_count: z.int().nonnegative(),
+      geometry_column: z.string(), bbox: spatial.bounds, geo: z.record(z.string(), z.json()),
+      source_columns: z.array(z.string()).max(512),
+    }),
+  }),
+])
 
 /** Native decode metadata returned as `value`. Use the accompanying `files[0]` for the verified artifact path, size and hash. */
 export type ScientificDecodedArtifact = z.infer<typeof artifact>
@@ -40,7 +67,7 @@ const report = z.union([
     details: z.json(),
   }),
 ])
-const product = 'decoded'
+const vectorProducts = { geoparquet: 'decoded.parquet', geopackage: 'decoded.gpkg', geojson: 'decoded.geojson' } as const
 type Input = SandboxSpec['inputs'][number]
 
 async function stageInputs(root: string, path: string, zarr: boolean, maxBytes: number, maxChunks: number,
@@ -109,12 +136,17 @@ export async function decodeScientific(request: ResolvedFormatDecodeRequest & { 
   const { format, input_path, output_path, output_dir, selectors } = request
   const zarr = format === 'zarr'
   const staged = await stageInputs(cwd, input_path, zarr, limits.maxFileBytes, selectors.max_chunks, allowed, signal)
+  const product = format === 'cog' ? 'decoded.tif'
+    : format === 'geoparquet' ? vectorProducts[selectors.output_format ?? 'geoparquet'] : 'decoded'
   const target = output_path ?? output_dir
   const files = output_dir === undefined ? [product] : [product, manifest]
   const resources = [join(import.meta.dirname, 'scientific_source.py'), join(import.meta.dirname, 'scientific_grid.py'),
     // The bundle carries the same mask implementation as the raster-runtime source tree.
     basename(import.meta.dirname) === 'src'
       ? join(import.meta.dirname, '../../raster-runtime/runtime.py') : join(import.meta.dirname, 'raster_mask_runtime.py')]
+  if (format === 'cog' || format === 'geoparquet') {
+    resources.push(join(import.meta.dirname, format === 'cog' ? 'scientific_cog.py' : 'scientific_geoparquet.py'))
+  }
   const started = performance.now()
   const result = await withSandbox({
     ...staged, root: cwd, worker, resources, image: 'sci', stdoutBytes: mib,
@@ -123,7 +155,7 @@ export async function decodeScientific(request: ResolvedFormatDecodeRequest & { 
   }, signal, async (job) => {
     const { stdout, outputs } = await job.run({
       format, path: zarr ? '/input/source.zarr' : '/input/source',
-      input_path, selectors, manifest: output_dir !== undefined,
+      input_path, selectors, product, manifest: output_dir !== undefined,
     })
     const parsed = parseReport(stdout)
     if ('code' in parsed) {

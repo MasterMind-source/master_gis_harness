@@ -1,11 +1,12 @@
 /** Native tool schemas and independent worker-receipt validation. @module */
+import { rasterSource, decodedSourcesSpec } from './decoded-source.ts'
 import { valueSchemaSpecToJsonSchema, validateJsonSchemaValue } from '@deepseek-ai/dsh-tools'
 const text = { type: 'string', required: true } as const
 const integer = { type: 'integer', required: true } as const
 const number = { type: 'number', required: true } as const
 const flag = { type: 'boolean', required: true } as const
 const path = { ...text, description: 'Session workspace-relative path under host-authorized roots; output is a new directory in an existing parent.' } as const
-const source = { type: 'object', additionalProperties: false, required: true, properties: { path, band: { ...integer } } } as const
+const source = { type: 'object', additionalProperties: false, required: true, properties: { path: rasterSource, band: { ...integer } } } as const
 const codes = { type: 'array', required: true, items: { type: 'number' } } as const
 const mask = { type: 'object', additionalProperties: false, properties: { ...source.properties, trueValues: codes, falseValues: codes, unknownValues: codes } } as const
 const outputType = { ...text, enum: ['Byte', 'UInt16', 'Int16', 'UInt32', 'Int32', 'Float32', 'Float64'] } as const
@@ -37,6 +38,7 @@ const grid = { type: 'object', additionalProperties: false, required: true, prop
 } } as const
 const classes = { type: 'object', required: true, additionalProperties: true } as const
 export const outputSpec = { type: 'object', additionalProperties: false, properties: {
+  decodedSources: decodedSourcesSpec,
   success: { ...flag, const: true }, tool: { ...text, enum: ['raster.algebra', 'raster.mask_reclass'] }, plugin: { ...text, const: 'gis-raster-algebra' }, executionId: text,
   parameters: { type: 'object', additionalProperties: true, required: true },
   ast: {
@@ -86,9 +88,18 @@ export type Receipt = import('@deepseek-ai/dsh-tools').InferValue<typeof outputS
 export type AlgebraRequest = import('@deepseek-ai/dsh-tools').InferArgs<typeof algebraParameters> & { tool: 'raster.algebra' }
 export type ReclassRequest = import('@deepseek-ai/dsh-tools').InferArgs<typeof reclassParameters> & { tool: 'raster.mask_reclass' }
 export type Request = AlgebraRequest | ReclassRequest
+type Paths<T> = T extends { path: unknown } ? Omit<T, 'path'> & { path: string } : T
+/** Algebra requests with resolved staging paths, including the optional mask. */
+export type WorkerRequest = (Omit<AlgebraRequest, 'inputs' | 'explicitMask'> & {
+  inputs: Paths<AlgebraRequest['inputs'][number]>[]
+  explicitMask: Paths<AlgebraRequest['explicitMask']>
+}) | (Omit<ReclassRequest, 'input' | 'mask'> & {
+  input: Paths<ReclassRequest['input']>
+  mask: Paths<ReclassRequest['mask']>
+})
 const schema = valueSchemaSpecToJsonSchema(outputSpec)
 /** @param value - worker JSON. @param request - bound tool request. @returns verified receipt or CONTRACT rejection. */
-export function parseReceipt(value: unknown, request: Request): Receipt {
+export function parseReceipt(value: unknown, request: WorkerRequest): Receipt {
   const fail = (): never => { throw Object.assign(new Error('CONTRACT: Invalid algebra receipt'), { code: 'CONTRACT' }) }
   if (validateJsonSchemaValue(schema, value, '').length) fail()
   const result = value as Receipt

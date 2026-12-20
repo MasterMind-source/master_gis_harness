@@ -1,5 +1,6 @@
 /** Explicit grid requests and bounded receipts at the worker JSON interface. @module */
 import { outputSpec as descriptorSpec, parseDescriptor } from './descriptor.ts'
+import { rasterSource, decodedSourcesSpec } from './decoded-source.ts'
 import { valueSchemaSpecToJsonSchema, validateJsonSchemaValue } from '@deepseek-ai/dsh-tools'
 const text = { type: 'string', required: true } as const
 const number = { type: 'number', required: true } as const
@@ -7,7 +8,7 @@ const integer = { type: 'integer', required: true } as const
 const flag = { type: 'boolean', required: true } as const
 const strings = { type: 'array', items: { type: 'string' }, required: true } as const
 const nullableText = { oneOf: [{ type: 'string' }, { type: 'null' }], required: true } as const
-const path = { ...text, description: 'Existing Session-relative .tif/.tiff or ENVI .dat with same-stem .hdr, within host trusted roots.' }
+const path = rasterSource
 const common = {
   reference: { ...path, description: 'Template raster: exact output CRS, width, height and affine. North-up only.' },
   output: { ...text, description: 'New Session-relative output directory; authorized parent must exist. Never overwritten.' },
@@ -32,12 +33,18 @@ export type ClipRequest = { tool: 'raster.clip_by_polygon' } & import('@deepseek
 export type Request = ClipRequest
   | ({ tool: 'raster.prepare_pair' } & PairRequest)
   | ({ tool: 'raster.warp_to_grid' } & WarpRequest)
+type RasterKeys = 'input' | 'reference' | 'target'
+type Paths<T> = { [K in keyof T]: K extends RasterKeys ? string : T[K] }
+/** Grid requests with resolved staging paths. */
+export type WorkerRequest = Paths<Request>
+
 // Raster descriptors retain raster-io field semantics; receipt JSON is finite and bounded by the worker output cap.
 const descriptor = { ...descriptorSpec, required: true } as const
 const openObject = { type: 'object', additionalProperties: true, required: true } as const
 const { tool: _descriptorTool, path: _descriptorPath, files: _descriptorFiles,
   success: _descriptorSuccess, ...preparedProperties } = descriptorSpec.properties
 export const outputSpec = { type: 'object', additionalProperties: false, properties: {
+  decodedSources: decodedSourcesSpec,
   success: { ...flag, const: true }, tool: { ...text, enum: ['raster.prepare_pair', 'raster.warp_to_grid'] }, plugin: { ...text, const: 'gis-raster-grid' }, pluginVersion: { ...text, const: '1.0.0' }, variant: { ...text, const: 'gdal' },
   execution: { ...text, enum: ['ALREADY_GRID_ALIGNED', 'WARPED_TO_REFERENCE'] }, imageCreated: flag,
   reference: descriptor, target: descriptor, prepared: { oneOf: [{ type: 'object', additionalProperties: false, properties: preparedProperties }, { type: 'null' }], required: true },
@@ -54,6 +61,7 @@ export const outputSpec = { type: 'object', additionalProperties: false, propert
 const shared = outputSpec.properties
 /** Polygon receipt keeps geometric coverage separate from per-band validity. */
 export const clipOutput = { type: 'object', additionalProperties: false, properties: {
+  decodedSources: decodedSourcesSpec,
   success: shared.success, tool: { ...text, const: 'raster.clip_by_polygon' }, plugin: shared.plugin,
   pluginVersion: shared.pluginVersion, variant: shared.variant, backend: shared.backend,
   target: descriptor, prepared: { type: 'object', required: true, additionalProperties: false, properties: preparedProperties },
@@ -70,7 +78,7 @@ const clipSchema = valueSchemaSpecToJsonSchema(clipOutput)
 export type Receipt = import('@deepseek-ai/dsh-tools').InferValue<typeof outputSpec>
 const outputSchema = valueSchemaSpecToJsonSchema(outputSpec)
 /** @param value - untrusted worker JSON. @param request - authorized operation. @returns validated receipt. */
-export function parseReceipt(value: unknown, request: Request): Receipt | ClipReceipt {
+export function parseReceipt(value: unknown, request: WorkerRequest): Receipt | ClipReceipt {
   const fail = (): never => { throw Object.assign(new Error('CONTRACT: Invalid grid receipt; publication state unknown, inspect output manifest'), { code: 'CONTRACT' }) }
   if (request.tool === 'raster.clip_by_polygon') {
     if (validateJsonSchemaValue(clipSchema, value, '').length) fail()

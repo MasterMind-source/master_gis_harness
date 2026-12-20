@@ -17,12 +17,22 @@ def validate_grid(desc, dataset, limits, runtime, *, clip=False):
         require(band.GetMaskFlags() in (gdal.GMF_ALL_VALID, gdal.GMF_NODATA) or clip and band.GetMaskFlags() == gdal.GMF_PER_DATASET, 'EXPLICIT_MASK_WARP_UNSUPPORTED', 'Explicit masks and alpha bands are unsupported')
         require(band.GetColorInterpretation() in (gdal.GCI_Undefined, gdal.GCI_GrayIndex) and band.GetColorTable() is None, 'UNSUPPORTED_LAYOUT', 'Only scalar unpaletted bands are supported')
         require(band.DataType in (gdal.GDT_Byte, gdal.GDT_Int16, gdal.GDT_UInt16, gdal.GDT_Int32, gdal.GDT_UInt32, gdal.GDT_Float32, gdal.GDT_Float64), 'UNSUPPORTED_LAYOUT', 'Unsupported scalar datatype')
-        require(dataset.RasterXSize * max(8, gdal.GetDataTypeSize(band.DataType) // 8) <= limits['memoryBytes'] // 8, 'INPUT_SIZE', 'Source decode row exceeds memory budget')
+        columns, rows = band.GetBlockSize()
+        require(columns * rows * max(8, gdal.GetDataTypeSize(band.DataType) // 8) <= limits['memoryBytes'] // 8,
+                'INPUT_SIZE', 'Source decode block exceeds memory budget')
         types.append(band.DataType)
     require(len(set(types)) == 1, 'UNSUPPORTED_LAYOUT', 'Band datatypes must agree')
     nodata_values = [band['noData'] for band in desc['bands']]
     require(all(value == nodata_values[0] for value in nodata_values) and all(value is None or isinstance(value, (int, float)) and math.isfinite(value) or value == 'NaN' for value in nodata_values), 'NODATA_MISMATCH_UNSUPPORTED', 'NoData must be identical across bands and finite or NaN')
     return types[0]
+
+def decoded_evidence(job, runtime, *descriptors):
+    sources = job.get('decodedSources', [])
+    observed = {desc['path']: desc['files'][0]['sha256'] for desc in descriptors if desc['driver'] == 'GTiff'}
+    runtime.require(all(source['artifact_kind'] == 'geotiff' and observed.get(source['path']) == source['sha256']
+                        for source in sources), 'DECODED_SOURCE_CHANGED', 'Decoded GeoTIFF differs from its supplied SHA-256')
+    return {'decodedSources': sources} if sources else {}
+
 
 def operate(job, runtime):
     """Return a verified receipt; failures before publication leave no consumable output."""
@@ -71,6 +81,7 @@ def operate(job, runtime):
             require(source_bytes * 2 + 1048576 <= limits['maxTempBytes'], 'OUTPUT_SIZE', 'Snapshot storage admission exceeds temporary budget')
         ref, ref_path, verify_ref = runtime.snapshot(job, ref_name, private / 'reference', stack)
         src, src_path, verify_src = runtime.snapshot(job, target_name, private / 'target', stack)
+        evidence = decoded_evidence(job, runtime, ref, src)
         rds, sds = runtime.open_raster(ref_path, ref), runtime.open_raster(src_path, src)
         stack.callback(rds.Close); stack.callback(sds.Close)
         validate_grid(ref, rds, limits, runtime); dtype = validate_grid(src, sds, limits, runtime)
@@ -80,7 +91,6 @@ def operate(job, runtime):
         # Source snapshots, geometric masks, output, readback snapshot and metadata reserve.
         estimated = sum(f['size'] for desc in (ref, src) for f in desc['files']) + src['width'] * src['height'] + ref['width'] * ref['height'] + output_bytes * 3 + 1048576
         require(estimated <= limits['maxTempBytes'], 'OUTPUT_SIZE', 'Temporary storage budget exceeded')
-        require(ref['width'] * max(8 * src['bandCount'], 1) <= limits['memoryBytes'] // 8, 'OUTPUT_SIZE', 'Readback row exceeds memory budget')
         aligned = runtime.same_grid(ref, src, tolerance)
         if pair:
             require(runtime.same_crs(ref, src), 'CRS_MISMATCH_UNSUPPORTED', 'prepare_pair requires same CRS; use warp_to_grid for reprojection')
@@ -104,7 +114,7 @@ def operate(job, runtime):
             output_files = []
             if create_image:
                 image = staged_path / 'image.tif'
-                out = gdal.GetDriverByName('GTiff').Create(str(image), ref['width'], ref['height'], src['bandCount'], dtype, options=['COMPRESS=NONE', 'BIGTIFF=IF_SAFER'])
+                out = gdal.GetDriverByName('GTiff').Create(str(image), ref['width'], ref['height'], src['bandCount'], dtype, options=['TILED=YES', 'COMPRESS=NONE', 'BIGTIFF=IF_SAFER'])
                 out.SetGeoTransform(ref['transform']); out.SetProjection(ref['crsWkt'])
                 for i, meta in enumerate(src['bands'], 1):
                     band = out.GetRasterBand(i)
@@ -131,10 +141,10 @@ def operate(job, runtime):
                 readback = runtime.open_raster(image, prepared)
                 try:
                     valid = runtime.count_valid(readback)
-                    # Decode every output row, not just metadata/probes.
-                    for band in range(1, readback.RasterCount + 1):
-                        for row in range(readback.RasterYSize):
-                            require(readback.GetRasterBand(band).ReadRaster(0, row, readback.RasterXSize, 1) is not None, 'OUTPUT_GRID_QC', 'Output pixel readback failed')
+                    for index in range(1, readback.RasterCount + 1):
+                        band = readback.GetRasterBand(index)
+                        for window in runtime.iter_windows(readback.RasterXSize, readback.RasterYSize):
+                            require(band.ReadRaster(*window) is not None, 'OUTPUT_GRID_QC', 'Output pixel readback failed')
                 finally:
                     readback.Close()
                 require(all(v > 0 for v in valid), 'NO_VALID_PIXELS', 'Output contains an empty valid band')
@@ -147,6 +157,7 @@ def operate(job, runtime):
             verify_ref(); verify_src()
             qc = {'GRID_ALIGNED': True, 'CONTENT_REGISTRATION': 'UNVERIFIED', 'RADIOMETRY': 'UNKNOWN', 'VALID_PIXEL_MASK': 'UNVERIFIED', 'coveredPixelCenters': covered, 'referencePixels': total, 'coverageFraction': covered / total, 'validPixelsPerBand': valid}
             receipt = {'success': True, 'tool': tool, 'plugin': 'gis-raster-grid', 'pluginVersion': '1.0.0', 'variant': 'gdal', 'execution': 'WARPED_TO_REFERENCE' if create_image else 'ALREADY_GRID_ALIGNED', 'imageCreated': create_image, 'reference': ref, 'target': src, 'prepared': prepared, 'qc': qc, 'warnings': ['REGISTRATION_UNVERIFIED', 'RADIOMETRY_UNVERIFIED', 'ACQUISITION_DATE_UNVERIFIED', 'CLOUD_SHADOW_MASK_UNAVAILABLE', 'FOREST_MASK_UNAVAILABLE'], 'limitations': ['NORTH_UP_SCALAR_ONLY', 'EXPLICIT_MASKS_UNSUPPORTED', 'COVERAGE_COUNTS_PIXEL_CENTERS', 'SCIENCE_UNVERIFIED'], 'backend': {'name': 'GDAL', 'version': gdal.VersionInfo('RELEASE_NAME'), 'projVersion': '.'.join(str(f()) for f in (osr.GetPROJVersionMajor, osr.GetPROJVersionMinor, osr.GetPROJVersionMicro)), 'axisOrder': 'traditional GIS XY', 'network': 'disabled'}, 'output': {'directory': output, 'image': output + '/image.tif' if create_image else None, 'qc': output + '/qc.json', 'manifest': output + '/manifest.json'}, 'files': output_files, 'parameters': request, 'startedAt': started, 'completedAt': time.time(), 'context': job.get('context', {})}
+            receipt.update(evidence)
             result_receipt.update(receipt)
         return receipt
 
@@ -403,6 +414,7 @@ def clip_polygon(job, runtime, started):
             nd = request['sentinel']
             check_sentinel(source, nd, step, runtime)
         write_mask = request.get('writeMask', False) or nd is None
+        evidence = decoded_evidence(job, runtime, src)
         with publication(job, runtime, private, stack) as (stage, receipt):
             image = stage / 'image.tif'
             mask = (stage if write_mask else private) / 'mask.tif'
@@ -450,5 +462,5 @@ def clip_polygon(job, runtime, started):
                                        qc=output + '/qc.json', manifest=output + '/manifest.json'),
                            backend=dict(name='GDAL', version=gdal.VersionInfo('RELEASE_NAME'), network='disabled', axisOrder='traditional GIS XY',
                                         projVersion='.'.join(str(f()) for f in (osr.GetPROJVersionMajor, osr.GetPROJVersionMinor, osr.GetPROJVersionMicro))),
-                           startedAt=started, completedAt=time.time(), context=job.get('context', {}))
+                           startedAt=started, completedAt=time.time(), context=job.get('context', {}), **evidence)
         return receipt

@@ -16,6 +16,8 @@ export default defineConfig({
     { from: 'src/scientific-decode.py', to: 'lib' },
     { from: 'src/scientific_source.py', to: 'lib' },
     { from: 'src/scientific_grid.py', to: 'lib' },
+    { from: 'src/scientific_cog.py', to: 'lib' },
+    { from: 'src/scientific_geoparquet.py', to: 'lib' },
     { from: '../raster-runtime/runtime.py', to: 'lib', rename: 'raster_mask_runtime.py' },
   ],
 })

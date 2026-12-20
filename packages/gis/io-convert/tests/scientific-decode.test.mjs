@@ -38,6 +38,10 @@ test('native scientific decode publishes verified files through pinned sci v9 OC
       '--user', process.getuid() + ':' + process.getgid(), '-v', cwd + ':/fixtures:Z',
       'gis-oci-sci:v9', '-B', '-', '/fixtures', kind], { input: fixture, stdio: 'pipe' })
   }
+  execFileSync(engine, ['run', '--pull', 'never', '--rm', '--network', 'none', '--security-opt', 'label=disable',
+    '--entrypoint', 'python', '--user', process.getuid() + ':' + process.getgid(), '-v', cwd + ':/fixtures',
+    '-v', join(import.meta.dirname, '..') + ':/package:ro', '-e', 'PYTHONPATH=/package/src',
+    'gis-oci-sci:v9', '-B', '/package/tests/cog_geoparquet_fixtures.py', '/fixtures'], { stdio: 'pipe' })
   const agent = { session: { header: { cwd } } }
   const signal = new AbortController().signal
   const decode = args => formatDecodeTool(decoder).execute(args, { agent, signal })
@@ -68,6 +72,30 @@ test('native scientific decode publishes verified files through pinned sci v9 OC
     assert.match(bytes.subarray(0, 4).toString('latin1'), /^(?:II\x2a\x00|MM\x00\x2a|PAR1)$/u)
     if (args.output_dir) assert.deepEqual(JSON.parse(await readFile(join(cwd, 'nc-out/result.json'), 'utf8')), result.value)
   }
+  await assert.rejects(decode({ input_path: 'scene.cog.tif' }), { code: 'AMBIGUOUS_FORMAT_REQUEST', fields: ['bands'] })
+  await assert.rejects(decode({ input_path: 'scene.cog.tif', bands: [1] }), { code: 'AMBIGUOUS_FORMAT_REQUEST', fields: ['overview'] })
+  await assert.rejects(decode({ input_path: 'places.parquet', output_path: 'ambiguous.parquet' }),
+    { code: 'AMBIGUOUS_FORMAT_REQUEST', fields: ['variable'] })
+  await assert.rejects(readFile(join(cwd, 'ambiguous.parquet')), { code: 'ENOENT' })
+  for (const [args, kind, file, shape] of [
+    [{ input_path: 'scene.cog.tif', bands: [2, 1], overview: 0, output_dir: 'cog' }, 'geotiff', 'cog/decoded.tif', [2, 192, 256]],
+    [{ input_path: 'places.parquet', variable: 'geom', columns: ['label'], output_dir: 'gp' }, 'geoparquet', 'gp/decoded.parquet', [3]],
+    [{ input_path: 'places.parquet', variable: 'alternate', output_format: 'geopackage', output_path: 'places.gpkg' },
+      'geopackage', 'places.gpkg', [3]],
+    [{ input_path: 'places.parquet', variable: 'alternate', output_format: 'geojson', output_path: 'places.geojson' },
+      'geojson', 'places.geojson', [3]],
+  ]) {
+    const result = await decode(args)
+    assert.equal(result.value.artifact_kind, kind)
+    assert.deepEqual(result.value.shape, shape)
+    assert.equal(result.sandbox.network, 'none')
+    assert.equal(result.sandbox.readback_verified, true)
+    const bytes = await readFile(join(cwd, file))
+    assert.deepEqual(result.files, [{ path: file, size_bytes: bytes.length,
+      sha256: createHash('sha256').update(bytes).digest('hex') }])
+    if (args.output_dir) assert.deepEqual(JSON.parse(await readFile(join(cwd, args.output_dir, 'result.json'), 'utf8')), result.value)
+  }
+
   const original = await readFile(join(cwd, 'h5.tif'))
   await assert.rejects(decode({ input_path: 'weather.h5', output_path: 'h5.tif', level: 1000 }),
     { code: 'OUTPUT_EXISTS' })

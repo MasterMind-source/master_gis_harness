@@ -16,6 +16,11 @@ export function formatDecodeTool(decoder: FormatDecoder): ToolDefinition {
         output_path: { type: 'string', description: 'New workspace file for a single verified artifact. Omit output_dir when using this field.' },
         format: { type: 'string', description: 'Format tag such as netcdf, hdf5, zarr, cog or geoparquet. Use an exact tag for custom formats.' },
         variable: { type: 'string', description: 'Exact variable or group-qualified path. Select explicitly when the dataset has multiple data variables.' },
+        bands: { type: 'array', items: { type: 'integer' }, description: 'COG only. Ordered, distinct 1-based raster bands. Supply bands or variable.' },
+        overview: { oneOf: [{ type: 'string', const: 'base' }, { type: 'integer' }], description: 'COG only. Select base resolution or a zero-based overview index.' },
+        columns: { type: 'array', items: { type: 'string' }, description: 'GeoParquet only. Attribute columns to keep alongside the selected geometry. Use variable for the geometry column.' },
+        bbox: { type: 'array', items: { type: 'number' }, description: 'GeoParquet only. Keep geometries intersecting [xmin, ymin, xmax, ymax] in the source CRS.' },
+        output_format: { type: 'string', enum: ['geoparquet', 'geopackage', 'geojson'], description: 'GeoParquet output format. Defaults to geoparquet.' },
         time_slice: {
           oneOf: [
             { type: 'integer', minimum: 0 }, { type: 'string' },

@@ -6,6 +6,7 @@ from pathlib import Path, PurePosixPath
 import json
 import os
 import re
+import struct
 import sys
 import zlib
 
@@ -622,6 +623,15 @@ def table_product(output, planes, selected, times, limits):
 
 def decode(request, output):
     """Resolve selectors before allocating sample planes and verify the written product."""
+    product = request.get('product', 'decoded')
+    if request['format'] == 'cog':
+        from scientific_cog import decode_cog
+
+        return decode_cog(request, output, product, crs_text, build_valid_mask, QARule)
+    if request['format'] == 'geoparquet':
+        from scientific_geoparquet import decode_geoparquet
+
+        return decode_geoparquet(request, output, product, crs_text)
     selections = request['selectors']
     with open_dataset(Path(request['path']), request['format'], selections) as dataset:
         var = choose_variable(dataset, selections.get('variable'))
@@ -673,7 +683,7 @@ def main():
     except DecodeFailure as error:
         report = {'code': error.code, 'fields': error.fields, 'details': error.details}
     except (OSError, ValueError, OverflowError, TypeError, KeyError, AttributeError, RuntimeError,
-            zlib.error, CRSError, RecursionError):
+            zlib.error, CRSError, RecursionError, EOFError, struct.error):
         report = {'code': 'INVALID_SCIENTIFIC_DATASET', 'fields': [], 'details': {
             'reason': 'Scientific metadata, compressed data or output could not be read'}}
     else:
@@ -684,7 +694,7 @@ def main():
         print(json.dumps(report, allow_nan=False, ensure_ascii=False, separators=(',', ':')))
         return
     # A failed worker is allowed to leave only private scratch; the caller never commits it.
-    (output / 'decoded').unlink(missing_ok=True)
+    (output / request.get('product', 'decoded')).unlink(missing_ok=True)
     print(json.dumps(report, allow_nan=False, ensure_ascii=False, separators=(',', ':')))
 
 

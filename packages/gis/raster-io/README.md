@@ -37,6 +37,10 @@ Successful results contain the authoritative descriptor fields, explicit nullabl
 
 Failures carry stable design error prefixes, including `PATH`, `SYMLINK`, `OUTSIDE_WORKSPACE`, `INVALID_HEADER`, `SIZE_MISMATCH`, `INPUT_SIZE`, `INVALID_RASTER`, `INVALID_GEOREFERENCE`, `CHANGED`, `CANCELLED`, `TIMEOUT` and `CONTRACT`. Cell budget refusals carry `INPUT_SIZE` with width, height, band-inclusive cell count and cell limit in `error.info.metrics`. A failure publishes no descriptor or GIS file. Native Tool call/result handling owns Session receipts. Cancellation and disposal await worker exit before private-directory cleanup; if exit cannot be established, the instance stops accepting work and retains private state for host inspection.
 
+The `input` field may receive a relative raster path, the complete `gis_format_decode` result, or a reference with `artifact_kind: "geotiff"` and `path` plus `sha256` (or a single `files[0]`). Publish the decoded raster with a `.tif` or `.tiff` extension. The worker checks the supplied digest against its source snapshot and records verified references and supplied provenance in `decodedSources`. Wrong artifact kinds and digest mismatches fail the operation.
+
+Optional `memoryTierGiB` selects 1, 2 or 4 GiB for sandbox admission within `memoryBytes`. Optional `stagingBytes` sets the sandbox scratch quota independently of application budgets.
+
 ## Understand the implementation
 
 <details>

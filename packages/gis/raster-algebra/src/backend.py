@@ -271,6 +271,10 @@ def _operate(job,budget,algebra,specs,expr,runtime,gdal,np):
             datasets.append(ds)
             verifiers.append(verify)
             budget.storage(private)
+        sources = job.get('decodedSources', [])
+        observed = {desc['path']: desc['files'][0]['sha256'] for desc in descriptors}
+        require(all(source['artifact_kind'] == 'geotiff' and observed.get(source['path']) == source['sha256']
+                    for source in sources), 'DECODED_SOURCE_CHANGED', 'Decoded GeoTIFF differs from its supplied SHA-256')
         data_count = len(q['inputs']) if algebra else 1
         units = [desc['bands'][s['band'] - 1]['unit'] for desc, s in zip(descriptors[:data_count], specs[:data_count])]
         require(all(v == units[0] for v in units), 'SCHEMA_INVALID', 'Input units differ; no automatic unit conversion is performed')
@@ -285,7 +289,8 @@ def _operate(job,budget,algebra,specs,expr,runtime,gdal,np):
         # Each node may retain value+known arrays; reserve overhead for masks, GDAL and libraries.
         memory = size * size * ((expr.summary['nodes'] if expr else 8) * 24 + len(specs) * 24 + 128)
         require(memory <= limits['memoryBytes'] // 4, 'RESOURCE_LIMIT', 'Requested block/AST exceeds working-memory budget')
-        encoded_bound = width * height * dtype.itemsize + ((width + 127) // 128) * ((height + 127) // 128) * 65536 + 1048576
+        tiles = ((width + 127) // 128) * ((height + 127) // 128)
+        encoded_bound = tiles * (128 * 128 * dtype.itemsize + 16) + 1048576
         require(encoded_bound <= limits['maxFileBytes'] and source_bytes + encoded_bound * 2 + 1048576 <= limits['maxTempBytes'], 'RESOURCE_LIMIT', 'Output admission exceeds file or temporary budget')
         staged = Path(tempfile.mkdtemp(prefix='.raster-algebra-', dir=f'/proc/self/fd/{parent}'))
         published = False
@@ -377,6 +382,8 @@ def _operate(job,budget,algebra,specs,expr,runtime,gdal,np):
             receipt = {'success': True, 'tool': q['tool'], 'plugin': 'gis-raster-algebra', 'executionId': str(uuid.uuid4()), 'parameters': q, 'ast': expr.summary if expr else None, 'inputs': inputs,
                        'output': {'path': output + '/image.tif', 'sha256': sha, 'sizeBytes': image.stat().st_size, 'dtype': q['outputType'], 'noData': nd_json, 'maskFlags': gdal.GMF_NODATA, 'grid': {'width': width, 'height': height, 'crs': delivered['crsWkt'], 'transform': delivered['transform']}},
                        'qc': {**qc, 'readbackVerified': True, 'inputHashesVerified': True, 'pixelSha256': actual_pixels.hexdigest()}, 'manifest': output + '/manifest.json', 'limitations': ['SCIENCE_UNVERIFIED', 'CONTENT_REGISTRATION_UNVERIFIED', 'NO_UNIT_CONVERSION', 'NORTH_UP_SCALAR_GEOTIFF_ONLY', 'FALSE_AND_UNKNOWN_MASK_EXCLUDED'], 'backend': {'gdal': gdal.VersionInfo('RELEASE_NAME'), 'numpy': np.__version__, 'network': 'disabled'}, 'context': job.get('context', {})}
+            if sources:
+                receipt['decodedSources'] = sources
             text = json.dumps(receipt, allow_nan=False, separators=(',', ':')) + '\n'
             require(len(text.encode()) <= 524288, 'RESOURCE_LIMIT', 'Manifest exceeds metadata budget')
             with (staged / 'manifest.json').open('x') as stream:

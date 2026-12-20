@@ -41,7 +41,12 @@ kind: package-bundle
 错误使用稳定前缀，如 `GRID_MISMATCH`、`CRS_MISMATCH_UNSUPPORTED`、`PARTIAL_COVERAGE_UNSUPPORTED`、`NODATA_REQUIRED`、`EXPLICIT_MASK_WARP_UNSUPPORTED`、`OUTPUT_EXISTS`、`CHANGED`、`CANCELLED`、`TIMEOUT` 和 `PUBLICATION_UNKNOWN`。错误不视为成功。取消与销毁等待进程真正退出。发布提交点附近被中断可能留下完整目录，同时 Tool 返回中断；重试前应核对清单与哈希，不覆盖或盲目重跑不确定操作。
 
 
+栅格参数 `input`、`target` 和 `reference` 接受相对栅格路径、完整的 `gis_format_decode` 结果，或带 `artifact_kind: "geotiff"` 以及 `path` 和 `sha256`（也可放在唯一的 `files[0]` 中）的引用。发布解码栅格时使用 `.tif` 或 `.tiff` 扩展名。工作进程以源快照核对摘要，并在 `decodedSources` 记录已验证的引用和输入附带的溯源信息。产物类型错误或摘要不匹配时，操作失败。
+
+可选的 `memoryTierGiB` 在 `memoryBytes` 范围内为沙盒选择 1、2 或 4 GiB 内存档位。可选的 `stagingBytes` 独立于应用限额设置沙盒暂存空间配额。
+
 <a id="understand-the-implementation"></a>
+
 ## 了解实现
 
 原生函数插件通过 effect 注册 ToolsService，并复用 local subprocess provider。Python 采用 Linux no-follow 文件描述符及私有快照，限制 GDAL driver，在打开数据集前禁止网络 socket。发布前重验源路径、身份和字节。Linux `renameat2(RENAME_NOREPLACE)` 在目标文件系统原子发布已验证目录，失败时移除未提交暂存。后端从共享 `@deepseek-ai/dsh-raster-runtime` 包解析运行时，因此本插件不依赖 raster-io 或其他 GIS 插件。
