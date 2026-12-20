@@ -1,6 +1,7 @@
 import type { QgisExtent, QgisLayer } from './qgis-interaction.ts'
 
 export type * from './qgis-interaction.ts'
+export type * from './qgis-project.ts'
 
 /** Screen-renderable geometry components in the source CRS. */
 export interface MapFeature {
@@ -251,6 +252,7 @@ export interface QgisFrame {
     height: number
     extent: QgisExtent
     layers: QgisLayer[]
+    dirty?: boolean
   }
 }
 

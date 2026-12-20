@@ -3,8 +3,13 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { QgisFrame, QgisFrameResult, QgisPixel } from '../types.ts'
 import type { QgisFrameKey, QgisInteraction, QgisInteractionResult } from '../qgis-interaction.ts'
+import type { QgisProject, QgisProjectError, QgisProjectRequest, QgisProjectResult } from '../qgis-project.ts'
 import { SelectionButton, type AttachSelection } from './AttachSelection.tsx'
 import { QgisLayerControls, type EditQgisLayer } from './QgisLayerControls.tsx'
+import { QgisLayoutControls } from './QgisLayoutControls.tsx'
+import {
+  projectGuard, QgisExtentFields, QgisProjectControls, readQgisExtent, type ChangeQgisProject, type RequestQgisProject,
+} from './QgisProjectControls.tsx'
 import type { GisKey } from './locales.ts'
 import {
   nextLoad, prepareQgisViewer, verifiedQgisPick, verifiedQgisPixel, verifiedQgisSpatialTarget, type ViewerLoad,
@@ -18,40 +23,66 @@ export type FetchQgis = (sessionId: SessionId, path: string, pixel: QgisPixel | 
 export type InteractQgis = (sessionId: SessionId, path: string, frame: QgisFrameKey,
   command: QgisInteraction, signal: AbortSignal) => Promise<QgisInteractionResult>
 
+/** Read or change the active Mode B project in the authorized Session. */
+export type ManageQgis = (sessionId: SessionId, request: QgisProjectRequest, signal: AbortSignal) => Promise<QgisProjectResult>
+
 type Display = ReturnType<typeof prepareQgisViewer> & { frame: QgisFrame }
+type ProjectReply = Extract<QgisProjectResult, { ok: true; kind: 'project' }>
+type ProjectList = Extract<QgisProjectResult, { ok: true; kind: 'projects' }>
+
+const projectNotice: Record<QgisProjectError, GisKey> = {
+  INVALID_INPUT: 'qgisProjectRefused',
+  INVALID_EXPRESSION: 'qgisProjectRefused',
+  STALE: 'qgisStaleFrame',
+  DRAFT_PENDING: 'qgisDraftPending',
+  UNAVAILABLE: 'qgisEditUnavailable',
+  DRAFT_STALE: 'qgisDraftStale',
+  BUSY: 'qgisProjectBusy',
+  WRITE_UNKNOWN: 'qgisSaveUnknown',
+  REFUSED: 'qgisProjectRefused',
+}
 
 /** @param props - Authorized tab and callbacks for reading, editing and attaching a selection.
  * @returns An isolated map, layer controls and a user-controlled attachment action.
  */
-export function QgisPane({ sessionId, path, signal, fetchFrame, interact, attach, t }: {
+export function QgisPane({ sessionId, path: filePath, signal, fetchFrame, interact, manage, attach, t }: {
   sessionId: SessionId
   path: string
   signal: AbortSignal
   fetchFrame: FetchQgis
   interact?: InteractQgis | undefined
+  manage?: ManageQgis | undefined
   attach: AttachSelection
   t: (key: GisKey) => string
 }) {
   const frame = useRef<HTMLIFrameElement>(null)
   const load = useRef<ViewerLoad | null>(null)
-  const [request, setRequest] = useState<{ pixel: QgisPixel | null }>({ pixel: null })
+  const [request, setRequest] = useState<{ pixel: QgisPixel | null } | null>(manage ? null : { pixel: null })
   const [viewer, setViewer] = useState<Display | null>()
   const [intent, setIntent] = useState<ReturnType<typeof verifiedQgisPick>>(null)
   const [layerId, setLayerId] = useState('')
   const [editing, setEditing] = useState(false)
   const [notice, setNotice] = useState<GisKey | null>(null)
   const [spatialRejected, setSpatialRejected] = useState(false)
+  const [project, setProject] = useState<QgisProject | null>()
+  const projectIdentity = useRef('')
+  const [projects, setProjects] = useState<ProjectList | null>()
+  const [statusAttempt, setStatusAttempt] = useState(0)
+  const [checkingProject, setCheckingProject] = useState(Boolean(manage))
+  const [mapViewInvalid, setMapViewInvalid] = useState(false)
   const pending = useRef<AbortController | null>(null)
-  const layers = interact ? viewer?.frame.interaction?.layers : undefined
+  const path = project?.path ?? filePath
+  const layers = viewer?.frame.interaction?.layers ?? project?.layers
   const layer = layers?.find(item => item.layerId === layerId)
     ?? layers?.find(item => item.kind === 'vector' && item.visible) ?? layers?.[0]
 
   useEffect(() => () => {
     pending.current?.abort()
     pending.current = null
-  }, [sessionId, path, signal])
+  }, [sessionId, filePath, signal])
 
   useEffect(() => {
+    if (!request) return
     const controller = new AbortController()
     const owned = AbortSignal.any([controller.signal, signal])
     load.current = null
@@ -66,6 +97,75 @@ export function QgisPane({ sessionId, path, signal, fetchFrame, interact, attach
     return () => { controller.abort() }
   }, [fetchFrame, path, request, sessionId, signal])
 
+  const sendProject: RequestQgisProject = useCallback(async (command, lifetime) => {
+    if (!manage || lifetime.aborted) return { ok: false, code: 'UNAVAILABLE' }
+    try { return await manage(sessionId, command, lifetime) } catch (_requestError) {
+      return { ok: false, code: 'UNAVAILABLE' }
+    }
+  }, [manage, sessionId])
+
+  const acceptProject = useCallback((reply: ProjectReply) => {
+    const next = reply.project
+    const nextKey = next ? JSON.stringify([next.projectId, next.leaseGeneration, next.path]) : ''
+    if (projectIdentity.current !== nextKey) setLayerId('')
+    projectIdentity.current = nextKey
+    load.current = null
+    setIntent(null)
+    setSpatialRejected(false)
+    setMapViewInvalid(false)
+    setRequest(null)
+    setProject(next)
+    setViewer(reply.frame && next ? { ...prepareQgisViewer(sessionId, next.path, reply.frame), frame: reply.frame } : null)
+  }, [sessionId])
+
+  useEffect(() => {
+    if (!manage) return
+    const controller = new AbortController()
+    const owned = AbortSignal.any([controller.signal, signal])
+    setCheckingProject(true)
+    void sendProject({ action: 'status' }, owned).then((reply) => {
+      if (owned.aborted) return
+      setCheckingProject(false)
+      if (reply.ok && reply.kind === 'project') {
+        setNotice(null)
+        acceptProject(reply)
+      } else if (projectIdentity.current) {
+        if (!reply.ok) setNotice(projectNotice[reply.code])
+      } else {
+        setRequest({ pixel: null })
+      }
+    })
+    void sendProject({ action: 'list_projects' }, owned).then((reply) => {
+      if (!owned.aborted) setProjects(reply.ok && reply.kind === 'projects' ? reply : null)
+    })
+    return () => controller.abort()
+  }, [acceptProject, filePath, manage, sendProject, signal, statusAttempt])
+
+  const changeProject: ChangeQgisProject = async (command) => {
+    if (checkingProject || pending.current || notice || signal.aborted) return undefined
+    const controller = new AbortController()
+    const lifetime = AbortSignal.any([signal, controller.signal])
+    pending.current = controller
+    setEditing(true)
+    try {
+      const reply = await sendProject(command, lifetime)
+      if (lifetime.aborted) return undefined
+      if (reply.ok && reply.kind === 'project') {
+        acceptProject(reply)
+        if (command.action === 'render_map' && !reply.frame) setMapViewInvalid(true)
+      } else if (!reply.ok && (reply.code !== 'INVALID_INPUT' || command.action !== 'update_layout_item')) {
+        setIntent(null)
+        setNotice(projectNotice[reply.code])
+      }
+      return reply
+    } finally {
+      if (pending.current === controller) {
+        pending.current = null
+        setEditing(false)
+      }
+    }
+  }
+
   const send = useCallback(async ({ projectRevision, requestSeq }: QgisFrameKey, command: QgisInteraction,
     lifetime: AbortSignal): Promise<QgisInteractionResult> => {
     if (!interact || lifetime.aborted) return { ok: false, code: 'UNAVAILABLE' }
@@ -73,7 +173,7 @@ export function QgisPane({ sessionId, path, signal, fetchFrame, interact, attach
   }, [interact, path, sessionId])
 
   const apply: EditQgisLayer = useCallback(async (command) => {
-    if (!viewer || notice || pending.current || signal.aborted) return undefined
+    if (!viewer || checkingProject || notice || pending.current || signal.aborted) return undefined
     const controller = new AbortController()
     const lifetime = AbortSignal.any([signal, controller.signal])
     pending.current = controller
@@ -102,6 +202,8 @@ export function QgisPane({ sessionId, path, signal, fetchFrame, interact, attach
         }
       }
       setViewer({ ...prepareQgisViewer(sessionId, path, refreshed), frame: refreshed })
+      setProject(current => current && current.path === path ? { ...current, projectRevision: refreshed.projectRevision,
+        dirty: refreshed.interaction?.dirty ?? current.dirty } : current)
       return reply
     } catch (_requestError) {
       if (!lifetime.aborted) {
@@ -115,15 +217,15 @@ export function QgisPane({ sessionId, path, signal, fetchFrame, interact, attach
         setEditing(false)
       }
     }
-  }, [notice, path, send, sessionId, signal, viewer])
+  }, [checkingProject, notice, path, send, sessionId, signal, viewer])
 
   useEffect(() => {
     if (!viewer) return
-    const spatialLayer = layer?.kind === 'vector' && layer.visible ? layer : undefined
+    const spatialLayer = interact && layer?.kind === 'vector' && layer.visible ? layer : undefined
     const receive = (event: MessageEvent<unknown>) => {
       const current = load.current
       const source = frame.current?.contentWindow ?? null
-      if (signal.aborted || notice || pending.current || !current || current.proof !== viewer.grant.proof) return
+      if (signal.aborted || checkingProject || notice || pending.current || !current || current.proof !== viewer.grant.proof) return
       if (spatialLayer) {
         const spatial = verifiedQgisSpatialTarget(event, source, current, viewer.frame)
         if (spatial) {
@@ -144,7 +246,7 @@ export function QgisPane({ sessionId, path, signal, fetchFrame, interact, attach
     }
     window.addEventListener('message', receive)
     return () => { window.removeEventListener('message', receive) }
-  }, [apply, layer, notice, viewer, signal])
+  }, [apply, checkingProject, interact, layer, notice, viewer, signal])
 
   const boot = () => {
     setIntent(null)
@@ -154,10 +256,16 @@ export function QgisPane({ sessionId, path, signal, fetchFrame, interact, attach
     load.current = current
     target.postMessage({ type: 'gis-boot', challenge: current.challenge, loadGeneration: current.loadGeneration }, '*')
   }
-  const retry = () => { setRequest({ pixel: null }) }
+  const retry = () => {
+    if (manage) setStatusAttempt(value => value + 1)
+    else setRequest({ pixel: null })
+  }
+  const disabled = editing || checkingProject || Boolean(notice)
   return <div className={css.body}>
+    {manage && <QgisProjectControls {...{ project, projects, disabled, t }} preferredPath={filePath}
+      change={changeProject} reload={retry} />}
     {viewer === undefined && <p role="status">{t('loading')}</p>}
-    {viewer === null && <div role="alert" className={css.alert}>
+    {viewer === null && project === undefined && <div role="alert" className={css.alert}>
       {t('qgisUnavailable')}
       <button type="button" className={css.btn} onClick={retry}>{t('retry')}</button>
     </div>}
@@ -165,18 +273,35 @@ export function QgisPane({ sessionId, path, signal, fetchFrame, interact, attach
       {t(notice)} <button type="button" className={css.btn} onClick={retry}>{t('retry')}</button>
     </div>}
     {layers && layer && <label className={css.fieldLabel}>{t('currentLayer')}
-      <select className={css.select} value={layer.layerId} disabled={editing || Boolean(notice)}
+      <select className={css.select} value={layer.layerId} disabled={disabled}
         onChange={(event) => { setLayerId(event.currentTarget.value); setSpatialRejected(false) }}>
         {layers.map(item => <option key={item.layerId} value={item.layerId}>{item.name || item.layerId}</option>)}
       </select>
     </label>}
     {viewer && <iframe sandbox="allow-scripts" referrerPolicy="no-referrer" className={css.sandboxFrame}
       ref={frame} onLoad={boot} title={t('map')} srcDoc={viewer.html} />}
+    {viewer === null && project && <details className={css.card}>
+      <summary>{t('qgisMapView')}</summary>
+      <form onSubmit={(event) => {
+        event.preventDefault()
+        const extent = readQgisExtent(new FormData(event.currentTarget))
+        setMapViewInvalid(!extent)
+        if (extent) void changeProject({ action: 'render_map', guard: projectGuard(project), extent })
+      }}>
+        <fieldset className={css.qgisFields} disabled={disabled}>
+          <QgisExtentFields t={t} />
+          <button type="submit" className={css.btn}>{t('qgisRenderMap')}</button>
+        </fieldset>
+        {mapViewInvalid && <div role="alert" className={css.alert}>{t('qgisInvalidMapView')}</div>}
+      </form>
+    </details>}
     {spatialRejected && <div role="alert" className={css.alert}>{t('qgisSelectionFailed')}</div>}
-    {intent && <div>{intent.layerId} / {intent.fid}
+    {intent && !disabled && <div>{intent.layerId} / {intent.fid}
       <SelectionButton {...{ sessionId, attach, signal, t, intent }} label={intent.layerId + ' / ' + String(intent.fid)} />
     </div>}
-    {viewer && layer && <QgisLayerControls key={layer.layerId} {...{ layer, signal, apply, t }}
-      frame={viewer.frame} disabled={editing || Boolean(notice)} queryAttributes={send} reload={retry} />}
+    {interact && viewer && layer && <QgisLayerControls key={projectIdentity.current + '/' + layer.layerId}
+      {...{ layer, signal, apply, t, disabled }} frame={viewer.frame} queryAttributes={send} reload={retry} />}
+    {manage && project && <QgisLayoutControls key={projectIdentity.current} {...{ project, disabled, signal, t }}
+      request={sendProject} change={changeProject} />}
   </div>
 }

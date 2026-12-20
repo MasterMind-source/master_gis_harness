@@ -7,7 +7,7 @@ import type { PreviewResult } from '../types.ts'
 import { zh, type GisKey } from './locales.ts'
 import { DatasetPane, type InspectDataset } from './DatasetPane.tsx'
 import type { AttachSelection } from './AttachSelection.tsx'
-import { QgisPane, type FetchQgis, type InteractQgis } from './QgisPane.tsx'
+import { QgisPane, type FetchQgis, type InteractQgis, type ManageQgis } from './QgisPane.tsx'
 import { Viewer3DPane, type FetchViewer3D } from './Viewer3DPane.tsx'
 import { readWithBusyRetry } from './read-preview.ts'
 import css from './GisPreview.module.css'
@@ -32,6 +32,7 @@ type PaneProps = {
   viewer3d: FetchViewer3D
   qgis: FetchQgis
   qgisInteract?: InteractQgis | undefined
+  qgisProject?: ManageQgis | undefined
 }
 
 function stripAddressQuery(address: string): string {
@@ -39,10 +40,10 @@ function stripAddressQuery(address: string): string {
 }
 
 /** @param props - native tab hooks, localized copy, and authenticated remote callbacks. @returns the selected GIS workbench pane. */
-export function Pane({ useTabInfo, t, read, inspect, viewer3d, qgis, qgisInteract, attach }: PaneProps) {
+export function Pane({ useTabInfo, t, read, inspect, viewer3d, qgis, qgisInteract, qgisProject, attach }: PaneProps) {
   const { tab } = useTabInfo()
   return <PreviewPane key={tab.navigation.address} tab={tab} t={t} read={read} inspect={inspect}
-    viewer3d={viewer3d} qgis={qgis} qgisInteract={qgisInteract} attach={attach} />
+    viewer3d={viewer3d} qgis={qgis} qgisInteract={qgisInteract} qgisProject={qgisProject} attach={attach} />
 }
 
 function PreviewPane({
@@ -53,8 +54,9 @@ function PreviewPane({
   viewer3d,
   qgis,
   qgisInteract,
+  qgisProject,
   attach,
-}: Pick<PaneProps, 't' | 'read' | 'inspect' | 'viewer3d' | 'qgis' | 'qgisInteract' | 'attach'> & { tab: PreviewTab }) {
+}: Omit<PaneProps, 'useTabInfo'> & { tab: PreviewTab }) {
   const [result, setResult] = useState<PreviewResult | null>(null)
   const [revision, setRevision] = useState(0)
   const address = tab.navigation.address
@@ -92,7 +94,7 @@ function PreviewPane({
 
       {isQgis ? (
         <QgisPane key={tab.navigation.revision} sessionId={current.sessionId as SessionId} path={current.path}
-          signal={tab.signal} fetchFrame={qgis} interact={qgisInteract} attach={attach} t={t} />
+          signal={tab.signal} fetchFrame={qgis} interact={qgisInteract} manage={qgisProject} attach={attach} t={t} />
       ) : isViewer3d ? (
         <Viewer3DPane
           key={tab.navigation.address}

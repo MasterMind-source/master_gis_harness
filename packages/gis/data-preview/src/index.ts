@@ -3,14 +3,16 @@ import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import type {} from '@deepseek-ai/dsh-session-persistence'
 import type { WorkspaceFileScope } from '@deepseek-ai/dsh-api-workspace-files'
-import { Remote, TypertRemoteService, type PeerScope } from '@deepseek-ai/dsh-typert-protocol'
+import { Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import { isAbsolute, resolve } from 'node:path'
 import { selectionReader } from './selection.ts'
-import type { QgisDesktopResult, QgisFrame, QgisFrameResult, QgisPixel, QgisSelectionIdentity,
-  QgisTicket, SelectionIntent, SelectionResult } from './types.ts'
+import type { QgisDesktopResult, QgisFrameResult, QgisPixel,
+  SelectionIntent, SelectionResult } from './types.ts'
 import type {
-  QgisExtent, QgisFrameKey, QgisInteraction, QgisInteractionError, QgisInteractionResult, QgisInteractionValue, QgisLayer,
+  QgisFrameKey, QgisInteraction, QgisInteractionResult,
 } from './qgis-interaction.ts'
+import type { QgisProjectRequest, QgisProjectResult } from './qgis-project.ts'
+import { editableFrame, projectError, runStudioProject, studioProjectMaxBytes, type Studio } from './qgis-project-host.ts'
 import { readPreview, withPreviewFile } from './preview.ts'
 import { previewRunner } from './runner.ts'
 import { SnapshotCache } from './snapshots.ts'
@@ -20,56 +22,7 @@ import type { DatasetPreviewRequest, DatasetPreviewResult, PreviewResult, Previe
 export type * from './types.ts'
 export { qgisClickBack } from './click-back.ts'
 
-// Optional Host services. Static previews also run without an Agent preset.
-interface StudioView {
-  width: number
-  height: number
-  extent: QgisExtent
-}
-interface StudioWorker {
-  readonly projectRevision: number
-  preview(path: string, pixel: QgisPixel | null): Promise<QgisFrame & StudioView>
-  inspect(): Promise<{ project: { revision: number }; layers: QgisLayer[] }>
-  interact(revision: number, command: QgisInteraction): Promise<QgisInteractionValue>
-  render(view: StudioView, revision: number): Promise<QgisFrameKey>
-}
-interface Studio {
-  current(sessionId: string, root: string): StudioWorker
-  desktop: {
-    run(sessionId: WorkspaceFileScope['sessionId'], root: string, action: 'mode_a_start' | 'mode_a_ticket',
-      projectId: string, leaseGeneration: number, peer: PeerScope, signal: AbortSignal): Promise<QgisTicket | { backend: 'xpra' | 'vnc' }>
-  }
-  verifySelection(sessionId: string, root: string, selection: QgisSelectionIdentity): Promise<{ path: string; sha256: string }>
-}
-
-const studioProjectMaxBytes = 256 * 1024 * 1024
 const studioLayerActions = new Set(['set_layer_style', 'set_layer_filter', 'query_attributes', 'select_features'])
-
-async function editableFrame(worker: StudioWorker, frame: QgisFrame & StudioView): Promise<QgisFrame> {
-  const { project, layers } = await worker.inspect()
-  if (project.revision !== frame.projectRevision || worker.projectRevision !== frame.projectRevision) {
-    throw new Error('Studio frame changed while reading layers')
-  }
-  const { width, height, extent } = frame
-  const editableLayers = layers.map(({ layerId, name, kind, visible }) => ({ layerId, name, kind, visible }))
-  return { ...frame, interaction: { width, height, extent, layers: editableLayers } }
-}
-
-function interactionError(error: unknown): QgisInteractionError {
-  const code = error instanceof Error && 'code' in error ? error.code : null
-  switch (code) {
-    case 'INVALID_INPUT':
-    case 'INVALID_EXPRESSION':
-    case 'DRAFT_PENDING':
-      return code
-    case 'STALE':
-    case 'STALE_LEASE':
-    case 'DATA_CHANGED':
-      return 'STALE'
-    default:
-      return 'UNAVAILABLE'
-  }
-}
 
 interface ViewerAgent {
   id: string
@@ -284,7 +237,32 @@ export class GisDataPreview extends TypertRemoteService {
         })
       return live() ? reply : { ok: false, code: 'STALE' }
     } catch (error) {
-      return { ok: false, code: interactionError(error) }
+      const code = projectError(error)
+      return { ok: false, code: code === 'INVALID_INPUT' || code === 'INVALID_EXPRESSION' || code === 'STALE'
+        || code === 'DRAFT_PENDING' ? code : 'UNAVAILABLE' }
+    }
+  }
+
+  /** Manage the owner's Mode B project and its print layouts under the Studio lease.
+   * @param workspaceFileScope - Authenticated Session and workspace.
+   * @param request - Requested Studio project or layout action.
+   * @param signal - Invocation lifetime.
+   * @returns Authorized state or a path-free refusal. The caller must read current state after an uncertain mutation.
+   */
+  @Remote
+  async qgisProject(workspaceFileScope: WorkspaceFileScope, request: QgisProjectRequest, signal: AbortSignal):
+  Promise<QgisProjectResult> {
+    const peer = this.ctx.invocation?.peer
+    const studio = this.ctx.get('gisQgisStudio') as Studio | undefined
+    if (!peer || peer.principal.kind !== 'owner' || !studio || typeof studio.projectState !== 'function') {
+      return { ok: false, code: 'UNAVAILABLE' }
+    }
+    if (!isRequestObject(request)) return { ok: false, code: 'INVALID_INPUT' }
+    try {
+      return await runStudioProject(this.ctx, studio, workspaceFileScope, this.options.workspaceRoot, request,
+        AbortSignal.any([signal, peer.signal]))
+    } catch (error) {
+      return { ok: false, code: projectError(error) }
     }
   }
 

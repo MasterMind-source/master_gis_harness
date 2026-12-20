@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
-import { mkdtemp, rm, writeFile, readFile, utimes, symlink } from 'node:fs/promises'
+import { appendFile, mkdtemp, rm, writeFile, readFile, utimes, symlink } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
@@ -16,7 +16,9 @@ import { MockAdapter, textResponse } from '../../../core/agent-loop/tests/mock-a
 import { installContext } from '../../../preset/gis-context-bridge/src/context.ts'
 import type { SelectionComposer } from './selection-composer.d.ts'
 import GisDataPreview from '../src/index.ts'
-import type { QgisFrame, QgisFrameResult, QgisInteraction, QgisInteractionResult, SelectionIntent } from '../src/types.ts'
+import type {
+  QgisFrame, QgisFrameResult, QgisInteraction, QgisInteractionResult, QgisProject, QgisProjectRequest, QgisProjectResult, SelectionIntent,
+} from '../src/types.ts'
 
 const python = process.env.GIS_BACKEND_PYTHON ?? '/usr/bin/python3'
 const signal = new AbortController().signal
@@ -317,4 +319,105 @@ it('bridges revision-bound layer edits, attribute pages and spatial selection to
   expect(await interact(changedFrame(box), { ...select, mode: 'clear' })).toMatchObject({
     ok: true, result: { selectedFids: [], selectedCount: 0 }, frame: { png: unfiltered.png },
   })
+}, 30000)
+
+it('switches approved projects and refines, recovers, saves or discards real print layout drafts through the Gateway', async () => {
+  const { ctx, root, preview, scope } = await harness(true)
+  const plugin = await import('../../qgis-studio/src/index.ts')
+  await ctx.plugin(plugin, { trustedRoots: [root], python, helpers: { xpra: '/nonexistent-xpra' } })
+  execFileSync(python, ['-I', '-B', join(import.meta.dirname, '../../qgis-studio/tests/project.py'), '--interactive'], {
+    cwd: root, env: { PATH: '/usr/bin:/bin', HOME: root, TMPDIR: root, QT_QPA_PLATFORM: 'offscreen',
+      XDG_CONFIG_HOME: root, XDG_CACHE_HOME: root, XDG_DATA_HOME: root, XDG_RUNTIME_DIR: root,
+      QGIS_CUSTOM_CONFIG_PATH: join(root, 'profile') },
+  })
+  const primary = 'map.qgz'
+  const alternate = 'alternate.qgs'
+  execFileSync(python, ['-I', '-B', '-c', [
+    'from zipfile import ZipFile',
+    'from pathlib import Path',
+    'with ZipFile("map.qgz") as archive:',
+    '    source = next(name for name in archive.namelist() if name.endswith(".qgs"))',
+    '    Path("alternate.qgs").write_bytes(archive.read(source))',
+  ].join('\n')], { cwd: root })
+  await symlink(join(root, primary), join(root, 'linked.qgz'))
+  const tool = (request: QgisProjectRequest) => ctx.typertGateway.invoke({
+    peer: ownerPeer(ctx), signal, namespace: 'gisDataPreview', method: 'qgisProject', args: { workspaceFileScopeId: sessionId, request },
+  }) as Promise<QgisProjectResult>
+  const openState = (reply: QgisProjectResult) => {
+    if (!reply.ok || reply.kind !== 'project' || !reply.project) throw new Error('Project state unavailable ' + JSON.stringify(reply))
+    return reply.project
+  }
+  const guard = ({ projectId, projectRevision, leaseGeneration }: QgisProject) => ({ projectId, projectRevision, leaseGeneration })
+  const readLayout = async (project: QgisProject) => {
+    const layoutId = project.layouts[0]?.layoutId
+    if (!layoutId) throw new Error('Expected a print layout')
+    const response = await tool({ action: 'inspect_layout', layoutId, guard: guard(project) })
+    if (!response.ok || response.kind !== 'layout' || !response.png) throw new Error('Expected rendered layout')
+    expect(response.png).toMatch(/^iVBORw0KGgo/u)
+    return { ...response, layoutId }
+  }
+  const changeLabel = async (project: QgisProject, text: string) => {
+    const layout = await readLayout(project)
+    const item = layout.items.find(value => value.kind === 'label')
+    if (!item) throw new Error('Expected a layout label')
+    const result = await tool({
+      action: 'update_layout_item', layoutId: layout.layoutId, itemId: item.itemId, guard: guard(project),
+      changes: { xMm: 125, text, fontSize: 14 },
+    })
+    return { project: openState(result), png: layout.png }
+  }
+  expect(await preview.qgisProject(scope, { action: 'list_projects' }, signal)).toEqual({ ok: false, code: 'UNAVAILABLE' })
+  expect(await tool({ action: 'list_projects' })).toEqual({
+    ok: true, kind: 'projects', projects: [alternate, primary], truncated: false, fallbackMode: 'mode-b',
+  })
+  expect(await tool({ action: 'status' })).toEqual({ ok: true, kind: 'project', project: null, frame: null })
+  const initialReply = await tool({ action: 'open', projectPath: primary })
+  expect(initialReply).toMatchObject({ ok: true, frame: { png: expect.stringMatching(/^iVBORw0KGgo/u) } })
+  const initial = openState(initialReply)
+  const edited = await changeLabel(initial, 'Recovered heading')
+  expect(edited.project).toMatchObject({ dirty: true, projectRevision: initial.projectRevision + 1 })
+  const refreshed = await readLayout(edited.project)
+  expect(refreshed.png).not.toBe(edited.png)
+  expect(refreshed.items).toEqual(expect.arrayContaining([
+    expect.objectContaining({ kind: 'label', xMm: 125, text: 'Recovered heading', fontSize: 14 }),
+  ]))
+  const active = await ctx.gisQgisStudio.current(sessionId, root)
+  const pid = active.pid
+  if (pid === undefined) throw new Error('Missing Qt worker')
+  process.kill(pid, 'SIGKILL')
+  await vi.waitFor(() => expect(active.projectRevision).toBeGreaterThan(edited.project.projectRevision), { timeout: 5000 })
+  const afterCrash = openState(await tool({ action: 'status' }))
+  const draft = afterCrash.draftRecovery
+  if (!draft.available) throw new Error('Expected a recoverable draft after Qt loss')
+  expect(draft).toMatchObject({ stale: false, projectDigest: initial.sha256, operationCount: 1 })
+  const wrong = { projectDigest: draft.projectDigest, revision: draft.revision + 1, lease: draft.lease }
+  expect(await tool({ action: 'discard_draft', guard: guard(afterCrash), draft: wrong })).toEqual({ ok: false, code: 'STALE' })
+  const recoveredReply = await tool({ action: 'recover_draft', guard: guard(afterCrash),
+    draft: { projectDigest: draft.projectDigest, revision: draft.revision, lease: draft.lease } })
+  expect(recoveredReply).toMatchObject({ ok: true, frame: { png: expect.stringMatching(/^iVBORw0KGgo/u) } })
+  const recovered = openState(recoveredReply)
+  expect(recovered).toMatchObject({ dirty: true, draftRecovery: { available: false } })
+  expect((await readLayout(recovered)).items).toEqual(expect.arrayContaining([expect.objectContaining({ text: 'Recovered heading' })]))
+
+  const saved = openState(await tool({ action: 'save', guard: guard(recovered) }))
+  expect(saved).toMatchObject({ dirty: false, draftRecovery: { available: false } })
+  expect(saved.sha256).not.toBe(initial.sha256)
+  const switched = openState(await tool({ action: 'switch', guard: guard(saved), projectPath: alternate }))
+  expect(switched.path).toBe(alternate)
+  expect(switched.leaseGeneration).toBeGreaterThan(saved.leaseGeneration)
+  expect(await tool({ action: 'save', guard: guard(saved) })).toEqual({ ok: false, code: 'STALE' })
+
+  const changed = await changeLabel(switched, 'Discard this heading')
+  await ctx.gisQgisStudio.close(sessionId)
+  await appendFile(join(root, alternate), '\n<!-- Saved file changed while Studio was closed -->\n')
+  const reopened = openState(await tool({ action: 'open', projectPath: alternate }))
+  const stale = reopened.draftRecovery
+  if (!stale.available) throw new Error('Expected stale draft metadata')
+  expect(stale).toMatchObject({ stale: true, projectDigest: changed.project.sha256 })
+  const staleIdentity = { projectDigest: stale.projectDigest, revision: stale.revision, lease: stale.lease }
+  expect(await tool({ action: 'recover_draft', guard: guard(reopened), draft: staleIdentity }))
+    .toEqual({ ok: false, code: 'DRAFT_STALE' })
+  const discarded = openState(await tool({ action: 'discard_draft', guard: guard(reopened), draft: staleIdentity }))
+  expect(discarded).toMatchObject({ dirty: false, draftRecovery: { available: false }, sha256: reopened.sha256 })
+  expect((await readLayout(discarded)).items).toEqual(expect.arrayContaining([expect.objectContaining({ text: 'Original heading' })]))
 }, 30000)
