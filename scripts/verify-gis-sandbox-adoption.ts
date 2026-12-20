@@ -121,7 +121,11 @@ function scan(file: string, source: string, violations: Issue[]) {
       if (key === 'exec' && !sqlite && !ts.isRegularExpressionLiteral(node.expression) && !patterns.has(node.expression.getText())) deny('process')
     }
     if (ts.isCallExpression(node) && ts.isIdentifier(node.expression)) {
-      if (imports.has(node.expression.text)) adopted = true
+      const callee = node.expression.text
+      const enclosing = ts.findAncestor(node.parent, ts.isFunctionLike)
+      if (imports.has(callee) || enclosing?.parameters.some(({ name, initializer }) =>
+        ts.isIdentifier(name) && name.text === callee && initializer && ts.isIdentifier(initializer) && imports.has(initializer.text),
+      )) adopted = true
       const site = remaining.size ? [...remaining].find(prefix => node.getText().replace(/\s+/g, ' ').startsWith(prefix)) : undefined
       if (site) {
         remaining.delete(site)
@@ -155,6 +159,10 @@ for (const [source, adopted] of [
   [`import { withWorkflowSandbox } from '${runner}'`, false],
   [`import type { withWorkflowSandbox } from '${runner}'; withWorkflowSandbox()`, false],
   ['import { withWorkflowSandbox } from "other"; withWorkflowSandbox()', false],
+  [`import { withSandbox } from '${runner}'; async function deliver(run = withSandbox) { await run() }`, true],
+  [`import { withSandbox } from '${runner}'; function deliver(run = withSandbox) { return run }`, false],
+  [`import type { withSandbox } from '${runner}'; function deliver(run = withSandbox) { run() }`, false],
+  ['import { withSandbox } from \'other\'; function deliver(run = withSandbox) { run() }', false],
 ] as const) assert.equal(scan('workflow.ts', source, hardwareIssues).adopted, adopted)
 assert.deepEqual(scan('probe.ts', `import { probeHardwareProfile } from '${runner}/hardware'`, hardwareIssues),
   { adopted: false, hardware: true })

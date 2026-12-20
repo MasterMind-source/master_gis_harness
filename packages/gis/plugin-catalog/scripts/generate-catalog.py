@@ -200,17 +200,17 @@ def literal(value):
     return json.dumps(value)
 
 
-def catalog_literal(value, prefix, suffix=''):
+def wrapped_literal(value, prefix, suffix=''):
     inline = prefix + literal(value) + suffix
     if len(inline) <= 140 or not isinstance(value, (dict, list)):
         return inline + '\n'
     indent = prefix[:len(prefix) - len(prefix.lstrip())]
     child = indent + '  '
     if isinstance(value, list):
-        return (prefix + '[\n' + ''.join(catalog_literal(item, child, ',') for item in value)
+        return (prefix + '[\n' + ''.join(wrapped_literal(item, child, ',') for item in value)
                 + indent + ']' + suffix + '\n')
     fields = ((key if key.isidentifier() else literal(key), item) for key, item in value.items())
-    return (prefix + '{\n' + ''.join(catalog_literal(item, f'{child}{key}: ', ',') for key, item in fields)
+    return (prefix + '{\n' + ''.join(wrapped_literal(item, f'{child}{key}: ', ',') for key, item in fields)
             + indent + '}' + suffix + '\n')
 
 
@@ -220,11 +220,11 @@ def render(catalog, internal, remote, modules):
             f'export const internalLibraries = {literal(internal)}\n'
             f'export const directoryAliases = {literal(ALIASES)}\n'
             f'export const deferredRemote = {literal(remote)}\n' +
-            catalog_literal(modules, 'export const extensionModules = ') +
+            wrapped_literal(modules, 'export const extensionModules = ') +
             '/** Static declarations by canonical owner. Runtime admission is evaluated separately. */\n'
             'export default {\n' +
             ''.join(f'  {key}: {literal(value)},\n' for key, value in prefix.items()) +
-            catalog_literal(catalog['entries'], '  entries: ', ',') + '}\n')
+            wrapped_literal(catalog['entries'], '  entries: ', ',') + '}\n')
 
 
 def render_workflows(rows):
@@ -232,7 +232,7 @@ def render_workflows(rows):
             "import type { WorkflowToolContract } from './workflow-contracts.ts'\n\n"
             '/** Reviewed port, execution and approval policies keyed by tool name. */\n'
             'export default {\n' +
-            ''.join(f'  {literal(tool)}: {literal(row)},\n' for tool, row in sorted(rows.items())) +
+            ''.join(wrapped_literal(row, f'  {literal(tool)}: ', ',') for tool, row in sorted(rows.items())) +
             '} satisfies Record<string, WorkflowToolContract>\n')
 
 
@@ -241,7 +241,7 @@ def render_governance(resources, services, versions):
     for name, rows in [('resourceBudgets', resources), ('serviceWorkflowContracts', services),
                        ('workflowProducerVersions', versions)]:
         output += f'export const {name} = {{\n'
-        output += ''.join(f'  {literal(key)}: {literal(value)},\n' for key, value in rows.items())
+        output += ''.join(wrapped_literal(value, f'  {literal(key)}: ', ',') for key, value in rows.items())
         output += '} as const\n'
     return output
 
@@ -256,9 +256,10 @@ if __name__ == '__main__':
     args = parser.parse_args()
     catalog, capabilities, internal, remote, modules, workflows, resources, services, versions = generate(
         args.registry, args.worktree, args.registration_matrix, args.release_hosts)
-    table = ("/** Generated from audited GIS capabilities by generate-catalog.py. */\n"
-             "export default {\n" + ''.join(f"  {literal(tool)}: {literal(row)},\n"
-                                              for tool, row in sorted(capabilities.items())) + "} as const\n")
+    table = ('/** Generated from audited GIS capabilities by generate-catalog.py. */\n'
+             'export default {\n'
+             + ''.join(wrapped_literal(row, f'  {literal(tool)}: ', ',') for tool, row in sorted(capabilities.items()))
+             + '} as const\n')
     for target, content in [
         (PACKAGE/'src/catalog.generated.ts', render(catalog, internal, remote, modules)),
         (PACKAGE/'src/capabilities.generated.ts', table),
