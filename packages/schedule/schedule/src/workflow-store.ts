@@ -220,7 +220,8 @@ export class GisWorkflowStore {
       ${filters.join('')} ORDER BY execution_seq`).all(...args).map(readReceipt)
   }
 
-  /** @param runId - Host-authorized run.
+  /** Read the receipt attached to the current completed checkpoint and verify its identity.
+   * @param runId - Host-authorized run.
    * @param stepId - Workflow node.
    * @param itemKey - Stored sample key, defaulting to the scalar step.
    * @returns Current completed receipt, or undefined for unfinished or pre-ledger checkpoints.

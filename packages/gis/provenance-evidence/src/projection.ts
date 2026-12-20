@@ -2,7 +2,7 @@
 import { auditedProducer, producerReceipt } from '@deepseek-ai/dsh-gis-workbench-policy'
 import { createHash } from 'node:crypto'
 import {
-  extractDagStepFacts, type DagReceiptBundle, type DagReceiptStep, type DagStepVerifier,
+  extractDagStepFacts, type DagReceiptBundle, type DagReceiptStep, type DagStepFacts, type DagStepVerifier,
 } from '@deepseek-ai/dsh-gis-plugin-catalog/contracts'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 
@@ -268,7 +268,14 @@ export function projectionRevision(nodes: readonly Node[]): string { return sha2
  */
 export function projectDagReceipts<S extends DagReceiptStep>(
   bundle: DagReceiptBundle<S>, verifyStep: DagStepVerifier<S>, signal?: AbortSignal,
-) {
+): Omit<ReturnType<typeof extractDagStepFacts<S>>, 'steps'> & {
+  nodes: (DagStepFacts<S> & {
+    source: { runId: string; stepId: string; itemKey: string; executionSeq: number }
+    receiptBinding: 'DAG_RECEIPT_MATCH'
+    independentQc: 'NOT_VERIFIED'
+    scientificCertification: 'NOT_VERIFIED'
+  })[]
+} {
   const { steps, ...run } = extractDagStepFacts(bundle, verifyStep, signal)
   return {
     ...run,

@@ -31,7 +31,8 @@ export function fileIdentity(path: string): { sha256: string; sizeBytes: number 
   }
 }
 
-/** @param path - Authorized absolute local file.
+/** Measure the regular file at an authorized path without following a symlink at that path.
+ * @param path - Authorized absolute local file.
  * @returns SHA-256 of an existing regular file, or undefined when absent.
  */
 export function fileDigest(path: string): string | undefined {

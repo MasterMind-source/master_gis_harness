@@ -137,6 +137,10 @@ After a committed management change, Schedule queues a best-effort notice to eac
 
 Historical version-1 `schedule/change` events retain the frozen `LegacyScheduleRecord` types: `after`, `at`, and `every`, including old optional titles. They remain recorded Session data without a Schedule interpreter, warning hook, importer, or timer. Existing Host tasks in `schedule.json` still use the normal decoder and evaluator.
 
+## GIS workflow evidence
+
+For the owning Session, `exportRunReceipts` returns a [`WorkflowReceiptBundle`](../../packages/schedule/schedule/src/workflow-receipts.ts) with checked step receipts in execution order. `exportBatchSummary` returns a [`WorkflowBatchSummary`](../../packages/schedule/schedule/src/workflow-batch-summary.ts) with terminal outcomes and receipt-backed outputs by composite key. Delivery consumers authorize artifact paths separately before reading files.
+
 <!-- BEGIN GENERATED cordis-surface (gen-cordis-catalog.ts) — do not edit between markers -->
 
 <a id="cordis-surface"></a>
@@ -152,6 +156,20 @@ Generated from source by `scripts/gen-cordis-catalog.ts` (verified fresh by `pnp
 Scheduled execution is bound to the Session which owns each run.
 
 ```ts cordis-catalog
+/** Read execution evidence for a trusted Host consumer without activating the owning Session.
+ * @param sessionId - Authorized Session identity.
+ * @param runId - Requested workflow run.
+ * @returns Checked checkpoints for this Session. Artifact paths still require workspace authorization.
+ */
+exportRunReceipts(sessionId: SessionId, runId: string): WorkflowReceiptBundle
+
+/** Read a terminal batch report for a trusted delivery consumer.
+ * @param sessionId - Authorized Session identity.
+ * @param runId - Requested workflow run.
+ * @returns Per-key outcomes and receipt-backed paths. Reading paths requires workspace authorization.
+ */
+exportBatchSummary(sessionId: SessionId, runId: string): WorkflowBatchSummary
+
 /**
  * List runs owned by the authorized Session with their dispatch status.
  * @param sessionId - Session authorized by the Remote gateway.

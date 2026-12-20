@@ -80,7 +80,7 @@ export type ReadDagArtifact<S extends DagReceiptStep> = (
  */
 export async function verifyDagDelivery<S extends DagReceiptStep>(
   bundle: DagReceiptBundle<S>, verifyStep: DagStepVerifier<S>, readArtifact: ReadDagArtifact<S>, signal: AbortSignal,
-) {
+): ReturnType<typeof measureDagDelivery<S>> {
   return measureDagDelivery(verifyDagReceiptBundle(bundle, verifyStep, signal), readArtifact, signal)
 }
 
@@ -122,7 +122,7 @@ async function measureDagDelivery<S extends DagReceiptStep>(
 export async function verifyDagRunDelivery<S extends DagReceiptStep, SessionId extends string>(
   host: { exportRunReceipts(sessionId: SessionId, runId: string): DagReceiptBundle<S> },
   sessionId: SessionId, runId: string, verifyStep: DagStepVerifier<S>, readArtifact: ReadDagArtifact<S>, signal: AbortSignal,
-) {
+): Promise<Awaited<ReturnType<typeof measureDagDelivery<S>>> & { current: () => void }> {
   const prepared = prepareDagRunDelivery(host, sessionId, runId, verifyStep, signal)
   const verified = await prepared.measure(readArtifact, signal)
   prepared.current()

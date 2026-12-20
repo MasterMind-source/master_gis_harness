@@ -137,6 +137,10 @@ Session 收件箱持久化先于任务回执写入，因此两份存储之间崩
 
 历史版本 1 的 `schedule/change` 事件保留冻结的 `LegacyScheduleRecord` 类型：`after`、`at`、`every`，包括原来的可选标题。它们仍是已保存的 Session 数据，Schedule 不为其保留解释器、警告钩子、导入器或定时器。`schedule.json` 中已有的 Host 任务仍使用正常的解码器与求值器。
 
+## GIS 工作流证据
+
+对于拥有该运行的 Session，`exportRunReceipts` 返回 [`WorkflowReceiptBundle`](../../packages/schedule/schedule/src/workflow-receipts.ts)，按执行顺序提供经过检查的步骤回执。`exportBatchSummary` 返回 [`WorkflowBatchSummary`](../../packages/schedule/schedule/src/workflow-batch-summary.ts)，按复合键提供终态结果与回执记录的输出。交付调用方在读取文件前需另行校验产物路径的访问权限。
+
 <!-- BEGIN GENERATED cordis-surface (gen-cordis-catalog.ts) — do not edit between markers -->
 
 <a id="cordis-surface"></a>
@@ -152,6 +156,20 @@ Generated from source by `scripts/gen-cordis-catalog.ts` (verified fresh by `pnp
 Scheduled execution is bound to the Session which owns each run.
 
 ```ts cordis-catalog
+/** Read execution evidence for a trusted Host consumer without activating the owning Session.
+ * @param sessionId - Authorized Session identity.
+ * @param runId - Requested workflow run.
+ * @returns Checked checkpoints for this Session. Artifact paths still require workspace authorization.
+ */
+exportRunReceipts(sessionId: SessionId, runId: string): WorkflowReceiptBundle
+
+/** Read a terminal batch report for a trusted delivery consumer.
+ * @param sessionId - Authorized Session identity.
+ * @param runId - Requested workflow run.
+ * @returns Per-key outcomes and receipt-backed paths. Reading paths requires workspace authorization.
+ */
+exportBatchSummary(sessionId: SessionId, runId: string): WorkflowBatchSummary
+
 /**
  * List runs owned by the authorized Session with their dispatch status.
  * @param sessionId - Session authorized by the Remote gateway.

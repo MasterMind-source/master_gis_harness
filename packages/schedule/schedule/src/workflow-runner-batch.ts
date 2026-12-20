@@ -17,7 +17,8 @@ export type BatchSample = {
   sources: Record<string, CompiledWorkflowSample & Pick<CompiledWorkflowBatch, 'slots'>>
 }
 
-/** @param plan - Collection input node.
+/** Index a preflighted collection and capture its definition independently of its rows.
+ * @param plan - Collection input node.
  * @param batch - Its preflighted plan.
  * @returns Samples indexed by canonical key, rejecting duplicates.
  */
@@ -32,7 +33,8 @@ export function indexBatch(plan: CompiledWorkflowNode, batch: CompiledWorkflowBa
   return { nodeId: plan.node.nodeId, sourceFingerprint, slots: batch.slots, samples }
 }
 
-/** @param batches - Distinct collection inputs of a keyed task group.
+/** Resolve the same key in every participating input table. A missing key aborts the join.
+ * @param batches - Distinct collection inputs of a keyed task group.
  * @param itemKey - Canonical sample key.
  * @returns Sample data with a digest over each participating collection's inputs.
  */
@@ -48,7 +50,8 @@ export function batchSample(batches: readonly IndexedBatch[], itemKey: string): 
   return { inputDigest, sources }
 }
 
-/** @param plan - Tool that may consume a rendered destination.
+/** Check whether batch dispatch may bind a rendered path to a tool parameter.
+ * @param plan - Tool that may consume a rendered destination.
  * @param parameter - Exact native path parameter.
  * @returns Whether the workflow declares a writable destination for the parameter.
  */
@@ -60,7 +63,8 @@ export function acceptsOutputTarget(plan: CompiledWorkflowNode, parameter: strin
       (plan.extensionBinding !== undefined && (parameter === 'output_dir' || parameter === 'output_path')))
 }
 
-/** @param plan - Approved keyed node.
+/** Identify an approved keyed node for reuse across run revisions.
+ * @param plan - Approved keyed node.
  * @param assetSnapshotDigest - Approved asset inventory identity.
  * @param fanSource - Collection metadata for a table-driven fan-out.
  * @returns Node identity scoped to one sample. Its input digest and upstream receipts are compared separately.
@@ -70,7 +74,8 @@ export function batchNodeFingerprint(plan: CompiledWorkflowNode, assetSnapshotDi
   return receiptHash({ node, workflowContract, incoming, outputs, assetSnapshotDigest, source: fanSource?.sourceFingerprint })
 }
 
-/** @param compiled - Approved plan in dependency order.
+/** Resolve the table scope of each enabled keyed node. Incompatible key sets yield an empty map.
+ * @param compiled - Approved plan in dependency order.
  * @returns The compatible input tables of enabled keyed nodes. Invalid joins are refused by the dispatch planner.
  */
 export function keyedBatchScopes(compiled: { nodePlans: readonly CompiledWorkflowNode[] }): Map<string, IndexedBatch[]> {

@@ -133,11 +133,11 @@ function prepareEngineeringDelivery<S extends DagReceiptStep>(
  * @param ctx - Host workspace file and sandbox policy providers.
  * @param settings - Local delivery policy.
  * @param request - Host run, scheduler verifier, authorized Session and destination.
- * @returns Published archive and member fingerprints. Failure before commit leaves the destination absent.
+ * @returns A promise for the published archive and member fingerprints. Failure before commit leaves the destination absent.
  */
 export function exportEngineeringDelivery<S extends DagReceiptStep>(
   ctx: Context, settings: Config, request: EngineeringDeliveryRequest<S>,
-) {
+): ReturnType<typeof runEngineeringDelivery<S>> {
   return runEngineeringDelivery(ctx, settings, request, withSandbox)
 }
 

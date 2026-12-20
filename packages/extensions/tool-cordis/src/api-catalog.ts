@@ -2011,6 +2011,18 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     description: 'Scheduled execution is bound to the Session which owns each run.',
     methods: [
       {
+        signature: 'exportRunReceipts(sessionId: SessionId, runId: string): WorkflowReceiptBundle',
+        description: 'Read execution evidence for a trusted Host consumer without activating the owning Session.',
+        parameters: [{ name: 'sessionId', description: 'Authorized Session identity.' }, { name: 'runId', description: 'Requested workflow run.' }],
+        returns: 'Checked checkpoints for this Session. Artifact paths still require workspace authorization.',
+      },
+      {
+        signature: 'exportBatchSummary(sessionId: SessionId, runId: string): WorkflowBatchSummary',
+        description: 'Read a terminal batch report for a trusted delivery consumer.',
+        parameters: [{ name: 'sessionId', description: 'Authorized Session identity.' }, { name: 'runId', description: 'Requested workflow run.' }],
+        returns: 'Per-key outcomes and receipt-backed paths. Reading paths requires workspace authorization.',
+      },
+      {
         signature: '@Remote({ resources: { session: sessionId => sessionId } }) listRuns(sessionId: SessionId): WorkflowRunSummary[]',
         description: 'List runs owned by the authorized Session with their dispatch status.',
         parameters: [{ name: 'sessionId', description: 'Session authorized by the Remote gateway.' }],
@@ -6465,8 +6477,16 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface CompiledGisWorkflowV2 {\n    readonly workflow: GisWorkflowV2;\n    readonly order: readonly string[];\n    readonly nodePlans: readonly CompiledWorkflowNode[];\n    readonly approvalDigests: WorkflowApprovalDigests;\n}',
   },
   {
+    name: 'CompiledWorkflowBatch',
+    declaration: 'export interface CompiledWorkflowBatch {\n    readonly keyFields: readonly string[];\n    readonly slots: Readonly<Record<string, Slot>>;\n    readonly samples: readonly CompiledWorkflowSample[];\n}',
+  },
+  {
     name: 'CompiledWorkflowNode',
-    declaration: 'export interface CompiledWorkflowNode {\n    readonly node: WorkflowNodeV2;\n    readonly workflowContract?: WorkflowToolContract;\n    readonly extensionBinding?: WorkflowExtensionBinding;\n    readonly incoming: readonly WorkflowEdgeV2[];\n    readonly outputs: Readonly<Record<string, WorkflowPortValue>>;\n    readonly nodeFingerprint: string;\n}',
+    declaration: 'export interface CompiledWorkflowNode {\n    readonly node: WorkflowNodeV2;\n    readonly batch?: CompiledWorkflowBatch;\n    readonly workflowContract?: WorkflowToolContract;\n    readonly extensionBinding?: WorkflowExtensionBinding;\n    readonly incoming: readonly WorkflowEdgeV2[];\n    readonly collect?: true;\n    readonly outputs: Readonly<Record<string, WorkflowPortValue>>;\n    readonly nodeFingerprint: string;\n}',
+  },
+  {
+    name: 'CompiledWorkflowSample',
+    declaration: 'export interface CompiledWorkflowSample {\n    readonly itemKey: string;\n    readonly inputDigest: string;\n    readonly fields: Readonly<Record<string, Readonly<Fields>>>;\n    readonly inputs: Readonly<Record<string, string>>;\n    readonly outputs: Readonly<Record<string, string>>;\n}',
   },
   {
     name: 'CompositionRowEnablement',
@@ -10893,6 +10913,18 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type WorkflowAgentOutcome = \'completed\' | \'failed\' | \'cancelled\';',
   },
   {
+    name: 'WorkflowBatchStatus',
+    declaration: 'export type WorkflowBatchStatus = \'completed\' | \'reused\' | \'skipped_business_error\' | \'failed\' | \'aborted\';',
+  },
+  {
+    name: 'WorkflowBatchSummary',
+    declaration: 'export interface WorkflowBatchSummary {\n    runId: WorkflowSnapshot[\'run\'][\'runId\'];\n    workflowId: string;\n    revision: number;\n    state: \'completed\' | \'failed\' | \'cancelled\';\n    counts: Record<WorkflowBatchStatus | \'total\', number>;\n    rows: WorkflowBatchSummaryRow[];\n}',
+  },
+  {
+    name: 'WorkflowBatchSummaryRow',
+    declaration: 'export interface WorkflowBatchSummaryRow {\n    itemKey: string;\n    dimensions: Record<string, string | number | boolean>;\n    status: WorkflowBatchStatus;\n    inputDigest: string;\n    error: BatchError | null;\n    outputs: Output[];\n    steps: Step[];\n}',
+  },
+  {
     name: 'WorkflowCreateRequest',
     declaration: 'export interface WorkflowCreateRequest {\n    workflow: JsonValue;\n}',
   },
@@ -10930,11 +10962,11 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'WorkflowNodeRequest',
-    declaration: 'export interface WorkflowNodeRequest {\n    readonly compiled: CompiledGisWorkflowV2;\n    readonly nodeId: string;\n    readonly runId: string;\n    readonly beforeCommit?: WorkflowSandboxContext[\'beforeCommit\'];\n    readonly bindings?: Readonly<Record<string, ToolExecutionSuccess[\'value\']>>;\n}',
+    declaration: 'export interface WorkflowNodeRequest {\n    readonly compiled: CompiledGisWorkflowV2;\n    readonly nodeId: string;\n    readonly runId: string;\n    readonly beforeCommit?: WorkflowSandboxContext[\'beforeCommit\'];\n    readonly bindings?: Readonly<Record<string, ToolExecutionSuccess[\'value\']>>;\n    readonly batch?: {\n        readonly itemKey: string;\n        readonly outputTargets: Readonly<Record<string, string>>;\n    };\n    readonly extensionSnapshot?: WorkflowExtensionBinding;\n}',
   },
   {
     name: 'WorkflowNodeResult',
-    declaration: 'export interface WorkflowNodeResult extends WorkflowEvidence {\n    callId: ToolCallId;\n    nodeFingerprint: string;\n    value: ToolExecutionSuccess[\'value\'];\n}',
+    declaration: 'export interface WorkflowNodeResult extends WorkflowEvidence {\n    callId: ToolCallId;\n    nodeFingerprint: string;\n    imageDigest?: string;\n    value: ToolExecutionSuccess[\'value\'];\n    outputPorts?: Record<string, ToolExecutionSuccess[\'value\']>;\n}',
   },
   {
     name: 'WorkflowNodeV2',
@@ -10951,6 +10983,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'WorkflowPortView',
     declaration: 'export interface WorkflowPortView {\n    name: string;\n    dataType: string;\n    crs: string;\n    unit: string;\n}',
+  },
+  {
+    name: 'WorkflowReceiptBundle',
+    declaration: 'export interface WorkflowReceiptBundle {\n    runId: WorkflowRunId;\n    workflowId: string;\n    state: WorkflowState;\n    revision: number;\n    dagDigest: string;\n    receipts: WorkflowStepReceipt[];\n}',
   },
   {
     name: 'WorkflowRemoteArtifact',
@@ -10990,11 +11026,23 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'WorkflowSandboxContext',
-    declaration: 'export interface WorkflowSandboxContext {\n    readonly budget: {\n        maxCpuThreads: number;\n        maxRamMiB: number;\n        maxWallClockSec: number;\n        allowGpu: boolean;\n    };\n    readonly runId: string;\n    readonly signal: AbortSignal;\n    readonly beforeCommit?: (files: readonly SandboxPublication[]) => () => void;\n}',
+    declaration: 'export interface WorkflowSandboxContext {\n    readonly budget: {\n        maxCpuThreads: number;\n        maxRamMiB: number;\n        maxWallClockSec: number;\n        allowGpu: boolean;\n    };\n    readonly runId: string;\n    readonly signal: AbortSignal;\n    readonly beforeCommit?: (files: readonly SandboxPublication[]) => () => void;\n    readonly onImageDigest?: (digest: string) => void;\n}',
+  },
+  {
+    name: 'WorkflowSnapshot',
+    declaration: 'export interface WorkflowSnapshot {\n    run: Omit<Run, \'runId\' | \'workflow\'> & {\n        runId: WorkflowRunId;\n        workflow: GisWorkflowV2;\n    };\n    nodes: (z.output<typeof rows.node> & {\n        toolName: string | null;\n        dirty: boolean;\n    })[];\n    samples: z.output<typeof rows.sample>[];\n    artifacts: z.output<typeof rows.artifact>[];\n    revisionAudit: z.output<typeof rows.revision>[];\n    verifiedFacts: z.output<typeof rows.node>[\'verifiedFacts\'];\n    activeLease: {\n        ownerId: string;\n        revision: number;\n        leaseGeneration: number;\n    } | null;\n    fence: WorkflowFence;\n}',
   },
   {
     name: 'WorkflowStartRequest',
     declaration: 'export interface WorkflowStartRequest {\n    script: string;\n    meta: WorkflowMeta;\n    args?: unknown;\n    subagentProvider?: string;\n    maxTotalAgents?: number;\n    parent: Agent;\n    signal?: AbortSignal;\n}',
+  },
+  {
+    name: 'WorkflowState',
+    declaration: 'export type WorkflowState = \'awaiting_approval\' | \'ready\' | \'running\' | \'paused\' | \'cancelled\' | \'failed\' | \'completed\';',
+  },
+  {
+    name: 'WorkflowStepReceipt',
+    declaration: 'export type WorkflowStepReceipt = z.output<typeof receipt>;',
   },
   {
     name: 'WorkflowStopReason',

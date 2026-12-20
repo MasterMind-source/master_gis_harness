@@ -181,7 +181,7 @@ export async function runResearchRoCrate<S extends DagReceiptStep>(
       const checked = await prepared.measure(({ path }, _step, signal) => {
         const slot = index.get(path)
         if (slot === undefined) throw new ExportError('DAG_ARTIFACT_MISMATCH')
-        return createReadStream(join(task.input, 'member-' + slot), { signal, highWaterMark: 65536 })
+        return createReadStream(join(task.input, `member-${slot}`), { signal, highWaterMark: 65536 })
       }, task.signal, (file, step) => {
         const slot = index.get(file.path)
         return slot !== undefined && items[slot]?.source.receiptDigest === step.receiptDigest

@@ -55,6 +55,7 @@ export interface WorkflowReceiptBundle {
 
 /** Invalid or incomplete execution evidence. Inspect the Host checkpoints before using the run for delivery. */
 export class WorkflowReceiptError extends Error {
+  /** Stable code for invalid or incomplete step receipt data. */
   readonly code = 'INVALID_STEP_RECEIPT'
   /** @param cause - Private storage or validation diagnostic. */
   constructor(cause?: unknown) {
@@ -71,7 +72,8 @@ function canonical(value: unknown): string {
   })
 }
 
-/** @param value - JSON data from the approved plan or execution.
+/** Compute a receipt digest independent of object key order and sensitive to array order.
+ * @param value - JSON data from the approved plan or execution.
  * @returns SHA-256 of the canonical JSON bytes.
  */
 export function receiptHash(value: unknown): string {
@@ -89,7 +91,8 @@ export function verifyStepReceipt(value: unknown): value is WorkflowStepReceipt 
   return receiptHash(payload) === receiptDigest
 }
 
-/** @param row - SQLite receipt row.
+/** Decode a stored step and check its payload against the recorded digest.
+ * @param row - SQLite receipt row.
  * @returns Checked fields, or throws WorkflowReceiptError on malformed or altered data.
  */
 export function readReceipt(row: Record<string, SQLOutputValue>): WorkflowStepReceipt {
@@ -142,7 +145,8 @@ type Dispatch = {
 /** Receipt fields captured with the leased claim, before invoking the tool. */
 export type ReceiptClaim = Omit<WorkflowStepReceipt, 'stepStatus' | 'outputArtifacts' | 'receiptDigest'>
 
-/** @param db - Fenced writer connection.
+/** Capture dispatch identity and the next run sequence number under the caller's writer lock.
+ * @param db - Fenced writer connection.
  * @param plan - Approved step and declared input ports.
  * @param dispatch - Resolved arguments and execution identity.
  * @param parents - Distinct upstream checkpoints in edge order.

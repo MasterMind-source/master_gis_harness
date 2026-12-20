@@ -39,7 +39,8 @@ const dimensions = z.record(z.string(), z.union([z.string(), z.number(), z.boole
 type SummaryItem = { inputs: Map<string, string>; steps: Step[] }
 const order = ['failed', 'aborted', 'skipped_business_error', 'completed', 'reused'] as const
 
-/** @param run - Terminal run metadata read with the sample checkpoints.
+/** Aggregate terminal sample checkpoints by composite key for the selected revision.
+ * @param run - Terminal run metadata read with the sample checkpoints.
  * @param samples - Current revision's planned sample checkpoints.
  * @param receiptFor - Lookup and verify a completed sample receipt in the same read transaction.
  * @returns Per-key report including completed artifacts and samples that never dispatched.
@@ -94,14 +95,16 @@ receiptFor: (nodeId: string, itemKey: string) => WorkflowStepReceipt | undefined
   return { runId, workflowId, revision, state, counts, rows }
 }
 
-/** @param report - Terminal table returned by the Host.
+/** Render the full terminal report as indented JSON for delivery.
+ * @param report - Terminal table returned by the Host.
  * @returns UTF-8 JSON text with a trailing newline.
  */
 export function workflowBatchSummaryJson(report: WorkflowBatchSummary): string {
   return JSON.stringify(report, null, 2) + '\n'
 }
 
-/** @param report - Terminal table returned by the Host.
+/** Render the terminal report with one CSV record per composite key and a totals record.
+ * @param report - Terminal table returned by the Host.
  * @returns CSV text with CRLF records. Object and array cells use JSON and the last row contains totals.
  */
 export function workflowBatchSummaryCsv(report: WorkflowBatchSummary): string {

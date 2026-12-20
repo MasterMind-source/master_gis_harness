@@ -127,7 +127,7 @@ async function digest(fd: FileHandle, size: number, job: { tick(): void }, path 
  */
 export async function checkLegacySources(entries: readonly Entry[], input: string, job: { tick(): void }): Promise<void> {
   for (const [index, entry] of entries.entries()) {
-    const fd = await open(join(input, 'member-' + index), 'r')
+    const fd = await open(join(input, `member-${index}`), 'r')
     try {
       if (await digest(fd, entry.sizeBytes, job, entry.path) !== entry.sha256) fail('SOURCE_CHANGED')
     } finally {

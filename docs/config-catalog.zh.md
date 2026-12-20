@@ -1891,7 +1891,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-gis-delivery-export`
 
 - `inject`: `tools` · `workspaceFiles` · `fs` · `sandboxPolicy` · `sessionPersistence`
-- `source`: [`packages/gis/delivery-export/src/index.ts:21`](../packages/gis/delivery-export/src/index.ts)
+- `source`: [`packages/gis/delivery-export/src/index.ts:22`](../packages/gis/delivery-export/src/index.ts)
 
 ```ts config-catalog
 /** Local Linux delivery policy. */
@@ -3233,7 +3233,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-gis-provenance-evidence`
 
 - `inject`: `tools` · `workspaceFiles` · `sessionPersistence` · `fs`
-- `source`: [`packages/gis/provenance-evidence/src/index.ts:16`](../packages/gis/provenance-evidence/src/index.ts)
+- `source`: [`packages/gis/provenance-evidence/src/index.ts:18`](../packages/gis/provenance-evidence/src/index.ts)
 
 ```ts config-catalog
 /** Explicit deployment budgets. No caller-provided authorization root. */
@@ -5963,7 +5963,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-schedule`
 
 - `inject`: `agents` · `sessions` · `storageDomain` · `sessionPersistence`
-- `source`: [`packages/schedule/schedule/src/index.ts:86`](../packages/schedule/schedule/src/index.ts)
+- `source`: [`packages/schedule/schedule/src/index.ts:91`](../packages/schedule/schedule/src/index.ts)
 
 ```ts config-catalog
 /** Configuration for the Host Schedule domain. */

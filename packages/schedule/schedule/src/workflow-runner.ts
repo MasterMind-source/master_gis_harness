@@ -533,14 +533,14 @@ export class GisWorkflowRunner extends GisWorkflowStore {
           if (remaining <= 0) throw new WorkflowRunError('BUDGET_EXCEEDED')
           const timer = remaining <= 2_147_483_647 ? AbortSignal.timeout(remaining) : undefined
           const signal = timer ? AbortSignal.any([control.signal, timer]) : control.signal
-          let publicationStarted = false
+          const publication = { started: false }
           try {
             result = await this.executeWorkflowNode(this.agent, {
               compiled, runId, nodeId: node.nodeId, bindings: claim.bindings,
               ...(sample?.batch && { batch: { itemKey: sample.itemKey, outputTargets: outputTargets ?? {} } }),
               ...(plan.extensionBinding && { extensionSnapshot: plan.extensionBinding }),
               beforeCommit: ([first, ...sandboxSiblings]) => {
-                publicationStarted = true
+                publication.started = true
                 if (!first) throw new WorkflowRunError('PUBLICATION_CONFLICT')
                 if (outputTargets && ![first, ...sandboxSiblings].some(({ artifactPath }) =>
                   Object.values(outputTargets).some(path => artifactPath === path || artifactPath.startsWith(path + '/')))) {
@@ -558,7 +558,7 @@ export class GisWorkflowRunner extends GisWorkflowStore {
               throw new WorkflowRunError('BUDGET_EXCEEDED')
             }
             const code = classifiedWorkflowBusinessError(error)
-            if (sample?.batch && claim.sampleId && !publicationStarted && !signal.aborted && code && this.businessSkips.has(code)) {
+            if (sample?.batch && claim.sampleId && !publication.started && !signal.aborted && code && this.businessSkips.has(code)) {
               const paused = this.finishBusinessSkip(runId, fence, node.nodeId, sample, claim.sampleId, code, elapsed())
               startedAt = undefined
               if (paused) return this.getRunSnapshot(runId)

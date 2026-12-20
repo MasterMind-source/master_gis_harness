@@ -21,7 +21,8 @@ const toolFailure = z.object({ message: z.string(), info: z.object({
   publicationOutcome: z.literal('unknown').optional(),
 }) })
 
-/** @param error - Tool executor failure.
+/** Identify a tool failure eligible for the Host's business-skip policy.
+ * @param error - Tool executor failure.
  * @returns A business code only for a classified tool failure with known publication and no resource-limit evidence.
  */
 export function classifiedWorkflowBusinessError(error: unknown): WorkflowBusinessErrorCode | undefined {
@@ -30,22 +31,25 @@ export function classifiedWorkflowBusinessError(error: unknown): WorkflowBusines
     info.name !== 'ToolLimitError' && isWorkflowBusinessError(info.code)) return info.code
 }
 
-/** @param error - Failure returned by the workflow executor.
+/** Validate the recorded details of a tool failure before classifying it.
+ * @param error - Failure returned by the workflow executor.
  * @returns Trusted structured failure details, when the tool bridge provided them.
  */
-export function workflowToolFailure(error: unknown) {
+export function workflowToolFailure(error: unknown): z.output<typeof toolFailure>['info'] | undefined {
   if (!(error instanceof WorkflowExecutionError) || error.code !== 'TOOL_FAILED') return
   return toolFailure.safeParse(error.cause).data?.info
 }
 
-/** @param code - Persisted or executor-reported error code.
+/** Match the code against the supported business outcomes.
+ * @param code - Persisted or executor-reported error code.
  * @returns Whether the code is explicitly eligible for a business skip.
  */
 export function isWorkflowBusinessError(code: string): code is WorkflowBusinessErrorCode {
   return businessCode.safeParse(code).success
 }
 
-/** @param error - Failure and any private diagnostics from the executor.
+/** Select the persisted code for a stopped batch, with priority for uncertain publication.
+ * @param error - Failure and any private diagnostics from the executor.
  * @returns A code suitable for persistence, or undefined for an unclassified failure.
  */
 export function workflowBatchFailureCode(error: unknown): string | undefined {
@@ -64,7 +68,8 @@ const businessSummaries: Record<WorkflowBusinessErrorCode, string> = {
   BUSINESS_RULE_REJECTED: 'The input did not meet a business rule.',
 }
 
-/** @param code - Safe persisted error code.
+/** Describe a batch outcome for inclusion in a delivery report.
+ * @param code - Safe persisted error code.
  * @returns A summary without tool arguments or private diagnostics.
  */
 export function workflowBatchErrorSummary(code: string): string {

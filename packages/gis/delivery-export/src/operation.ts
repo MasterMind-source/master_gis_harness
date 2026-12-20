@@ -16,7 +16,8 @@ export type DeliverySession = NonNullable<ToolRunContext['agent']>['session']
  * @returns Detached settings and a factory for a single export lifetime.
  */
 export function deliveryOperation(ctx: Context, settings: Config) {
-  const config = Object.freeze({ ...settings })
+  const { python, workspaceRoot, maxSourceBytes, timeoutMs } = settings
+  const config = Object.freeze({ python, workspaceRoot, maxSourceBytes, timeoutMs })
   const cwd = config.workspaceRoot
   if (
     !isAbsolute(config.python) || !Number.isSafeInteger(config.maxSourceBytes) ||
@@ -29,7 +30,7 @@ export function deliveryOperation(ctx: Context, settings: Config) {
 
   return {
     config,
-    start(session: DeliverySession, caller: AbortSignal) {
+    start(this: void, session: DeliverySession, caller: AbortSignal) {
       const deadline = performance.now() + config.timeoutMs
       const timer = AbortSignal.timeout(config.timeoutMs)
       const signal = AbortSignal.any([caller, timer])

@@ -445,7 +445,8 @@ export function verifyDagReceiptBundle<S extends DagReceiptStep>(
   bundle: DagReceiptBundle<S>, verifyStep: DagStepVerifier<S>, signal?: AbortSignal,
 ): DagReceiptBundle<S> & { state: 'completed' } {
   signal?.throwIfAborted()
-  if (bundle === null || typeof bundle !== 'object') throw new DagReceiptError('DAG_RECEIPT_INVALID')
+  const supplied: unknown = bundle
+  if (supplied === null || typeof supplied !== 'object') throw new DagReceiptError('DAG_RECEIPT_INVALID')
   if (bundle.state !== 'completed') throw new DagReceiptError('DAG_RUN_INCOMPLETE')
   if (typeof bundle.runId !== 'string' || !bundle.runId || typeof bundle.workflowId !== 'string' || !bundle.workflowId
     || !positive.safeParse(bundle.revision).success || !digest.safeParse(bundle.dagDigest).success
@@ -516,7 +517,7 @@ export type DagStepFacts<S extends DagReceiptStep> = { receipt: S; facts: Verifi
  */
 export function extractDagStepFacts<S extends DagReceiptStep>(
   bundle: DagReceiptBundle<S>, verifyStep: DagStepVerifier<S>, signal?: AbortSignal,
-) {
+): { runId: string; workflowId: string; revision: number; state: 'completed'; dagDigest: string; steps: DagStepFacts<S>[] } {
   const { receipts, ...run } = verifyDagReceiptBundle(bundle, verifyStep, signal)
   const steps: DagStepFacts<S>[] = receipts.map((receipt) => {
     signal?.throwIfAborted()
