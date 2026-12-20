@@ -2,7 +2,22 @@
 import { z } from 'zod'
 
 const id = z.string().regex(/^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$/u)
-const digest = z.string().regex(/^[0-9a-f]{64}$/u)
+const digest = z.string().regex(/^[a-f0-9]{64}$/u)
+const selector = z.string().min(1).max(305)
+const version = z.string().regex(/^[a-z0-9][a-z0-9._+-]{0,47}$/u)
+
+/** Accepted aliases for an approved registry document reference. */
+export const assetReference = z.strictObject({
+  assetId: selector.optional(),
+  asset_id: selector.optional(),
+  version: version.optional(),
+  snapshotDigest: digest.optional(),
+  snapshot_id: digest.optional(),
+})
+/** Identity of the verified snapshot and XML file bound to a QGIS object. */
+export const assetMetadata = z.strictObject({
+  asset_id: selector, snapshot_digest: digest, sha256: digest, version,
+})
 const revision = z.int().nonnegative()
 const fid = z.union([z.int(), z.string().refine(value =>
   /^(?:0|-?[1-9][0-9]{0,18})$/u.test(value) && BigInt.asIntN(64, BigInt(value)) === BigInt(value))])
@@ -15,6 +30,7 @@ const label = z.string().max(512)
 const styleFormat = z.enum(['qml', 'sld'])
 const style = z.strictObject({ action: z.literal('style'), layerId: id })
 const template = z.strictObject({ action: z.literal('template'), name: id })
+const assetEdit = assetReference.shape
 
 /** Wire schemas used by the owning Host and its cartography tools. */
 export const wire = {
@@ -26,9 +42,11 @@ export const wire = {
     project: z.strictObject({ path: z.string(), revision, sha256: digest, dirty: z.boolean(), title: label, crs: label }),
     layers: z.array(z.strictObject({
       layerId: id, name: label, kind: z.enum(['vector', 'raster']), crs: label, visible: z.boolean(), dataDigest: digest,
+      style_asset: assetMetadata.exactOptional(),
     })).max(1000),
     layouts: z.array(z.strictObject({
-      layoutId: id, name: label, pages: z.array(z.strictObject({ widthMm: mm, heightMm: mm })).max(100),
+      layoutId: id, name: label, template_asset: assetMetadata.exactOptional(),
+      pages: z.array(z.strictObject({ widthMm: mm, heightMm: mm })).max(100),
       frames: z.array(z.strictObject({ frameId: label, layerIds, extent, crs: label, widthMm: mm, heightMm: mm })).max(1000),
     })).max(1000),
   }),
@@ -44,10 +62,14 @@ export const wire = {
   edit: z.discriminatedUnion('action', [
     z.strictObject({ action: z.literal('visibility'), layerId: id, visible: z.boolean() }),
     z.strictObject({ action: z.literal('order'), layerIds }),
-    style.extend({ assetId: id }),
-    template.extend({ assetId: id }),
+    style.extend(assetEdit),
+    template.extend({ ...assetEdit, replace: z.boolean().optional() }),
     z.strictObject({ action: z.literal('frame'), layoutId: id, frameId: label.min(1), layerIds, extent }),
   ]),
+  layoutFrame: z.strictObject({
+    width: size, height: size, png: z.base64().startsWith('iVBORw0KGgo'),
+    layoutId: id, template_asset: assetMetadata.exactOptional(), style_assets: z.array(assetMetadata).exactOptional(),
+  }),
   response: z.strictObject({
     projectRevision: revision, requestSeq: revision, value: z.unknown(),
     error: z.enum(['INVALID_INPUT', 'DATA_CHANGED', 'STALE', 'SYNC_FAILED', 'PROJECT_FAILED', 'INVALID_PROJECT']).optional(),
@@ -63,8 +85,12 @@ export interface FrameKey {
 type StudioCode = NonNullable<z.infer<typeof wire.response>['error']> | 'CRASH' | 'CLOSED' | 'BUSY'
   | 'LOCK_CONFLICT' | 'LOCK_LOST' | 'MODE_CONFLICT' | 'DIRTY_PROJECT' | 'STALE_LEASE' | 'CAS_CONFLICT'
   | 'WRITE_UNKNOWN' | 'HANDOVER_FAILED' | 'MODE_A_UNAVAILABLE' | 'MODE_A_FAILED'
+  | 'ASSET_REGISTRY_REQUIRED' | 'ASSET_NOT_FOUND' | 'ASSET_REFUSED'
 
 const guidance: Partial<Record<StudioCode, string>> = {
+  ASSET_REGISTRY_REQUIRED: 'Configure the approved GIS asset registry root.',
+  ASSET_NOT_FOUND: 'Activate the asset or choose an asset and pin from committed registry history.',
+  ASSET_REFUSED: 'Check the asset reference, approved digest and safe QGIS XML.',
   MODE_A_UNAVAILABLE: 'Check Mode A helper availability before starting a desktop stream.',
   MODE_A_FAILED: 'Check the desktop helpers and relative data sources. Abort the handover to resume preview.',
   LOCK_CONFLICT: 'Another Session holds this project. Wait until it closes.',

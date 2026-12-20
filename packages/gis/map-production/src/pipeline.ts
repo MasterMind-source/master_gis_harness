@@ -3,6 +3,8 @@ import type { Context } from '@deepseek-ai/cordis'
 import {
   cartographyLayerResources, createCartographySession, runCartographyWorker, stageCartographyLayers,
 } from '@deepseek-ai/dsh-gis-map-labeling'
+import { qgisAssetBindings } from '@deepseek-ai/dsh-gis-qgis-studio'
+import { resolveSymbolPin } from '@deepseek-ai/dsh-gis-map-assets'
 import { CartographyError, cartographyReceipt, compileStyle } from '@deepseek-ai/dsh-gis-map-styling'
 import { withSandbox } from '@deepseek-ai/dsh-gis-sandbox-runner'
 import { defineTool, validateJsonSchemaValue, valueSchemaSpecToJsonSchema, type InferArgs, type InferValue } from '@deepseek-ai/dsh-tools'
@@ -11,7 +13,7 @@ import { readFile } from 'node:fs/promises'
 import { isAbsolute, join, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { Config } from './index.ts'
-import { freezeSymbols } from './assets.ts'
+import { freezeCartographyAssets, freezeSymbols } from './assets.ts'
 import { atlasFiles, manifestSchema, pipelineOutput, pipelineParameters, pipelineTool, planSchema, type PlannedPages } from './pipeline-spec.ts'
 import { selectedFeatures } from './selection.ts'
 
@@ -25,6 +27,15 @@ type Manifest = InferValue<typeof manifestSchema>
 
 function qc(): never {
   throw new CartographyError('OUTPUT_QC_FAILED', 'The frozen map inputs or output files differ from the checked export.')
+}
+
+function sameBindings(observed: Manifest['boundAssets'], expected: Manifest['boundAssets']): boolean {
+  if (!observed || !expected) return observed === expected
+  return observed.length === expected.length && observed.every((row, i) => {
+    const entry = expected[i]
+    return entry && row.target === entry.target && row.format === entry.format && row.asset_id === entry.asset_id
+      && row.snapshot_digest === entry.snapshot_digest && row.version === entry.version && row.sha256 === entry.sha256
+  })
 }
 
 function tweaks(args: Request) {
@@ -109,6 +120,7 @@ export function registerCartographyPipeline(ctx: Context, config: Config): void 
     fileURLToPath(new URL('./style_worker.py', import.meta.resolve('@deepseek-ai/dsh-gis-map-styling'))),
     fileURLToPath(new URL('./symbol_worker.py', assetsModule)),
     fileURLToPath(new URL('./backend-profile.json', assetsModule)),
+    qgisAssetBindings,
   ]
   ctx.effect(() => {
     const stop = ctx.tools.register(defineTool({
@@ -119,12 +131,22 @@ export function registerCartographyPipeline(ctx: Context, config: Config): void 
       execute(args, exec) {
         return session.run(exec, async (signal) => {
           const { root, ...call } = session.authorize(exec)
-          if (!args.layout && !args.atlas) throw new CartographyError('INVALID_REQUEST', 'Supply a print layout, an atlas, or both.')
+          const print = Boolean(args.layout || args.layoutTemplate)
+          if ((!print && !args.atlas) || (args.layout && args.layoutTemplate) || (args.atlasTemplate && !args.atlas)) {
+            throw new CartographyError('INVALID_REQUEST', 'Supply a print layout or template, an atlas with optional template, or both.')
+          }
           const changes = tweaks(args)
           const staged = stageCartographyLayers(args.layers, args.output, runtime.maxFileBytes)
           const labeled = labelIds(args.layers)
-          const layers = staged.layers.map(row => ({ ...row, labelRequested: labeled.includes(row.id),
-            obstacleWeight: row.obstacleWeight ?? 1 }))
+          const styleRefs = staged.layers.flatMap(({ id, styleAlias, styleAsset }, index) => {
+            if (!styleAsset) return []
+            if (styleAlias) throw new CartographyError('INVALID_STYLE', 'Choose either a workspace QML or a registry QML for each layer.')
+            return [{ ref: styleAsset, target: id, name: `registry-style-${index}.qml`, format: 'qml' as const }]
+          })
+          const layers = staged.layers.map(({ styleAsset, ...row }, index) => ({
+            ...row, labelRequested: labeled.includes(row.id), obstacleWeight: row.obstacleWeight ?? 1,
+            ...(styleAsset && { styleAlias: `registry-style-${index}.qml` }),
+          }))
           const planRequest = { operation: 'plan',
             layers: layers.map(({ id, title, alias, layerName }) => ({ id, title, alias, layerName })), spec: args.atlas,
             qgisPrefix: runtime.qgisPrefix, qgisVersion: runtime.qgisVersion }
@@ -134,9 +156,20 @@ export function registerCartographyPipeline(ctx: Context, config: Config): void 
             throw new CartographyError('INVALID_STYLE', 'Bind each renderer to a layer without an existing QML style.')
           }
           const workflow = exec.toolSet && 'gisWorkflow' in exec.toolSet ? exec.toolSet.gisWorkflow : undefined
+          const selected = resolveSymbolPin(args.assetSnapshotDigest, workflow)
+          if (!selected) throw new CartographyError('ASSET_SNAPSHOT_DRIFT', 'Use the asset snapshot pinned by the workflow.')
+          const xml = await freezeCartographyAssets(selected.builtinOnly ? undefined : registryRoot, [
+            ...styleRefs,
+            ...(args.layoutTemplate ? [{ ref: args.layoutTemplate, target: 'layout', name: 'registry-layout.qpt', format: 'qpt' as const }] : []),
+            ...(args.atlasTemplate ? [{ ref: args.atlasTemplate, target: 'atlas', name: 'registry-atlas.qpt', format: 'qpt' as const }] : []),
+          ], selected.pin, signal)
+          const boundAssets = xml.length ? xml.map(({ metadata }) => metadata) : undefined
           const symbols = await freezeSymbols(registryRoot, args.assetSnapshotDigest, workflow, styles.selectors, signal)
           const request = { layers, styles: styles.layers, tweaks: changes, symbols: styles.selectors,
             assetSnapshotDigest: symbols.assetSnapshotDigest, layout: args.layout, atlas: args.atlas,
+            ...(xml.length && { boundAssets, assetFiles: xml.map(({ name, metadata }) => ({ name, sha256: metadata.sha256 })),
+              layoutTemplate: args.layoutTemplate ? 'registry-layout.qpt' : undefined,
+              atlasTemplate: args.atlasTemplate ? 'registry-atlas.qpt' : undefined }),
             qgisPrefix: runtime.qgisPrefix, qgisVersion: runtime.qgisVersion, outputBytes: runtime.maxOutputBytes }
           const payload = JSON.stringify(request)
           const requestBytes = Buffer.byteLength(payload)
@@ -162,7 +195,7 @@ export function registerCartographyPipeline(ctx: Context, config: Config): void 
             ...symbols.rows.map((_row, i) => `symbol-${i}.svg`),
             ...labeled.map(id => 'labels-' + id + '.qml'),
             ...changes.map(row => 'tweak-' + row.target + '.qml'),
-            ...(args.layout ? ['layout.png', 'layout.qpt'] : []),
+            ...(print ? ['layout.png', 'layout.qpt'] : []),
             ...atlasPages.flat(),
           ]
           if (new Set(files.map(file => file.toLowerCase())).size !== files.length) {
@@ -176,7 +209,7 @@ export function registerCartographyPipeline(ctx: Context, config: Config): void 
               return { ...input, sha256: frozen.sourceSha256 }
             }),
             inputBytes: sandbox.inputBytes + Buffer.byteLength(symbols.index)
-              + symbols.files.reduce((size, file) => size + file.bytes.length, 0),
+              + [...symbols.files, ...xml].reduce((size, file) => size + file.bytes.length, 0),
             stdoutBytes: 64 * 1024,
             destination: { path: args.output, directory: true, files: [manifestName, ...files] },
           }, signal, async (job) => {
@@ -185,14 +218,16 @@ export function registerCartographyPipeline(ctx: Context, config: Config): void 
             }
             await job.prepare('request.json', payload)
             await job.prepare('snapshot.json', symbols.index)
-            for (const file of symbols.files) await job.prepare(file.name, file.bytes)
+            for (const file of [...symbols.files, ...xml]) await job.prepare(file.name, file.bytes)
             const { stdout, outputs } = await job.run({})
             const { manifest, output } = await checkedManifest(stdout, job.output, outputs, signal)
             const expected = new Set(files)
             if (manifest.assetSnapshotDigest !== symbols.assetSnapshotDigest || manifest.layerCount !== layers.length
-              || manifest.styledLayerCount !== styles.layers.length || manifest.labeledLayerCount !== labeled.length
+              || manifest.styledLayerCount !== styles.layers.length + styleRefs.length || manifest.labeledLayerCount !== labeled.length
               || manifest.selectedFeatureCount !== changes.reduce((n, row) => n + row.fids.length, 0)
-              || manifest.frameCount !== (args.layout?.frames.length ?? 0) || manifest.placedLabelCount < 0
+              || (args.layoutTemplate ? manifest.frameCount < 1 : manifest.frameCount !== (args.layout?.frames.length ?? 0))
+              || manifest.placedLabelCount < 0
+              || !sameBindings(manifest.boundAssets, boundAssets)
               || manifest.selections.length !== changes.length
               || manifest.pages.length !== pages.length || manifest.files.length !== files.length
               || Object.keys(outputs).length !== files.length + 1) return qc()

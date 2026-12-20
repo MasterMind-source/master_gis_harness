@@ -15,6 +15,7 @@
     { "path": "../map-layout" },
     { "path": "../map-styling" },
     { "path": "../plugin-catalog" },
+    { "path": "../qgis-studio" },
     {
       "path": "../../../vendor/cordis"
     },

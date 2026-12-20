@@ -1,6 +1,7 @@
 /** Resolve static SVGs and freeze their bytes from the selected registry generation. */
 import { AssetRegistry, type AssetSnapshot } from '@deepseek-ai/dsh-gis-asset-registry'
 import { resolveSymbolPin, selectSvgSymbols } from '@deepseek-ai/dsh-gis-map-assets'
+import { resolveQgisAssets, StudioError, type XmlAssetReference } from '@deepseek-ai/dsh-gis-qgis-studio'
 import { CartographyError } from '@deepseek-ai/dsh-gis-map-styling'
 import { createHash } from 'node:crypto'
 import { constants } from 'node:fs'
@@ -63,5 +64,29 @@ export async function freezeSymbols(root: string | undefined, requested: string 
     signal.throwIfAborted()
     if (error instanceof CartographyError) throw error
     throw new CartographyError('ASSET_SNAPSHOT_DRIFT', 'The pinned symbol snapshot could not be verified.', { cause: error })
+  }
+}
+
+/**
+ * @param root - Operator-configured registry location.
+ * @param refs - Renderer and template references, paired with their sandbox input names.
+ * @param pin - Optional request-wide snapshot restriction.
+ * @param signal - Cartography call lifetime.
+ * @returns Frozen document bytes, filenames and manifest metadata.
+ */
+export async function freezeCartographyAssets(root: string | undefined,
+  refs: readonly { ref: XmlAssetReference; target: string; name: string; format: 'qml' | 'qpt' }[],
+  pin: string | undefined, signal: AbortSignal) {
+  try {
+    const documents = await resolveQgisAssets(root, refs, { snapshotDigest: pin, signal })
+    return refs.map(({ name, target, format }, index) => {
+      const resolved = documents[index]
+      if (!resolved) throw new CartographyError('ASSET_SNAPSHOT_DRIFT', 'The selected registry documents could not be verified.')
+      const { document, ...metadata } = resolved
+      return { name, bytes: Buffer.from(document), metadata: { target, format, ...metadata } }
+    })
+  } catch (error) {
+    if (error instanceof StudioError) throw new CartographyError('ASSET_SNAPSHOT_DRIFT', error.message, { cause: error })
+    throw error
   }
 }

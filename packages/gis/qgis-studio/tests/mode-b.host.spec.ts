@@ -1,23 +1,36 @@
 /** Real offscreen QGIS project, including recovery from an OS-level process loss. */
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { link, mkdtemp, readFile, readdir, readlink, rm, stat, writeFile } from 'node:fs/promises'
+import { chmod, link, mkdir, mkdtemp, readFile, readdir, readlink, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, it, onTestFinished, vi } from 'vitest'
-import type { ToolRunContext } from '@deepseek-ai/dsh-tools'
+import { Context } from '@deepseek-ai/cordis'
+import ToolsService, { type ToolRunContext } from '@deepseek-ai/dsh-tools'
+import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
+import { apply as applyLayoutBridge, inject as bridgeInject } from '../src/layout-bridge.ts'
 import { handoverTool } from '../src/tool.ts'
-import { QgisStudio } from '../src/index.ts'
+import { AssetRegistry } from '../../asset-registry/src/registry.ts'
+import { QgisStudio, resolveQgisAssets } from '../src/index.ts'
 
 const view = { width: 256, height: 256, extent: [9, 19, 11, 21] as [number, number, number, number] }
 const pixel = { x: 128, y: 128 }
 const python = process.env.GIS_BACKEND_PYTHON ?? '/usr/bin/python3'
 
-async function fixture() {
+async function fixture(withRegistry = false) {
   const workspaceRoot = await mkdtemp(join(tmpdir(), 'studio-test-'))
   const studio = new QgisStudio()
+  const registryRoot = withRegistry ? join(workspaceRoot, 'registry') : undefined
+  if (registryRoot) await mkdir(registryRoot)
+  async function unseal(path: string) {
+    await chmod(path, 0o700)
+    for (const entry of await readdir(path, { withFileTypes: true })) {
+      if (entry.isDirectory()) await unseal(join(path, entry.name))
+    }
+  }
   onTestFinished(async () => {
     await studio.dispose()
+    if (registryRoot) await unseal(registryRoot)
     await rm(workspaceRoot, { recursive: true, force: true })
   })
   execFileSync(python, ['-I', '-B', join(import.meta.dirname, 'project.py')], {
@@ -25,7 +38,7 @@ async function fixture() {
       QT_QPA_PLATFORM: 'offscreen', XDG_CONFIG_HOME: workspaceRoot, XDG_CACHE_HOME: workspaceRoot,
       XDG_DATA_HOME: workspaceRoot, XDG_RUNTIME_DIR: workspaceRoot, QGIS_CUSTOM_CONFIG_PATH: join(workspaceRoot, 'profile') },
   })
-  const binding = { python, workspaceRoot, projectPath: 'map.qgz', timeoutMs: 15000, initialRevision: 7 }
+  const binding = { python, workspaceRoot, registryRoot, projectPath: 'map.qgz', timeoutMs: 15000, initialRevision: 7 }
   const worker = await studio.open('owner', binding)
   return { studio, worker, binding }
 }
@@ -356,4 +369,115 @@ it('binds model handover actions to the current workspace and keeps private path
   expect(await execute({ action: 'abort', projectId, leaseGeneration })).toEqual({
     mode: 'mode_b', projectId, leaseGeneration, projectRevision: 8,
   })
+}, 30000)
+
+it('binds live QML and QPT snapshots through the layout bridge and honors historical pins', async () => {
+  const { studio, worker, binding } = await fixture(true)
+  const root = binding.registryRoot!
+  const registry = new AssetRegistry(root)
+  const ctx = new Context()
+  ctx.provide('gisQgisStudio', studio)
+  await ctx.plugin(SystemPrompt)
+  await ctx.plugin(ToolsService)
+  const bridge = ctx.plugin({ apply: applyLayoutBridge, inject: bridgeInject })
+  onTestFinished(() => bridge.dispose())
+  await bridge
+  const execute = async (edit: object) => {
+    const tool = ctx.tools.get('gis.qgis.sync')
+    if (!tool) throw new Error('Layout bridge did not register synchronization')
+    return tool.execute({ revision: worker.projectRevision, edit }, {
+      agent: { session: { id: 'owner', header: { cwd: binding.workspaceRoot } } }, signal: new AbortController().signal,
+    } as ToolRunContext)
+  }
+  const source = join(binding.workspaceRoot, 'import')
+  await mkdir(source)
+  const before = await worker.inspect()
+  const layerId = before.layers[0]!.layerId
+  const layoutId = before.layouts[0]!.layoutId
+  const qml = (await worker.exportDocument({ format: 'qml', layerId })).value.document
+  const renderer = qml.match(/<renderer-v2[\s\S]*?<\/renderer-v2>/u)?.[0]
+  if (!renderer) throw new Error('Exported QML has no renderer')
+  const qpt = (await worker.exportDocument({ format: 'qpt', layoutId })).value.document.replace(/<!DOCTYPE[^>]*>/u, '')
+  async function install(version: string) {
+    const color = version === '1' ? '210,10,20,255' : '10,20,210,255'
+    const styled = renderer.replace(/"(?:[0-9]{1,3},){3}255(?:,[^"]*)?"/gu, `"${color}"`)
+    await writeFile(join(source, 'points.qml'), `<qgis><!-- ${version} -->${styled}</qgis>`)
+    await writeFile(join(source, 'print.QPT'), qpt.replace('<Layout ', `<!-- ${version} --><Layout `))
+    await registry.installPack({ packId: 'maps', version, kind: 'template', sourceDirectory: source,
+      files: ['points.qml', 'print.QPT'] })
+    return registry.activatePack('maps', version)
+  }
+  const initial = await install('1')
+  const pid = worker.pid
+  expect(await execute({ action: 'style', layerId, asset_id: 'maps:points' })).toMatchObject({
+    layers: [{ style_asset: { asset_id: 'maps:points', snapshot_digest: initial.assetSnapshotDigest } }],
+  })
+  const firstFrame = await worker.render(view)
+  const next = await install('2')
+  expect(await execute({ action: 'style', layerId, assetId: 'points' })).toMatchObject({
+    layers: [{ style_asset: { snapshot_digest: next.assetSnapshotDigest } }],
+  })
+  expect((await worker.render(view)).png.equals(firstFrame.png)).toBe(false)
+  const template = await worker.sync(worker.projectRevision, { action: 'template', name: 'Hot', assetId: 'print' })
+  const hot = template.layouts.find(row => row.name === 'Hot')!
+  expect(hot.template_asset).toMatchObject({ asset_id: 'print', snapshot_digest: next.assetSnapshotDigest })
+  expect(await execute({ action: 'render', layoutId: hot.layoutId })).toMatchObject({ template_asset: hot.template_asset })
+  expect((await worker.renderLayout(hot.layoutId, worker.projectRevision)).png.subarray(0, 8).toString('hex'))
+    .toBe('89504e470d0a1a0a')
+  const pinned = await worker.sync(worker.projectRevision, { action: 'style', layerId, assetId: 'points', version: '1' })
+  expect(pinned.layers[0]?.style_asset?.snapshot_digest).toBe(initial.assetSnapshotDigest)
+  await registry.rollback(initial.assetSnapshotDigest)
+  const rolledBack = await worker.sync(worker.projectRevision, { action: 'template', name: 'Hot', assetId: 'print', replace: true })
+  expect(rolledBack.layouts.find(row => row.name === 'Hot')?.template_asset?.snapshot_digest).toBe(initial.assetSnapshotDigest)
+  const later = await worker.sync(worker.projectRevision, { action: 'style', layerId, assetId: 'points', snapshot_id: next.assetSnapshotDigest })
+  expect(later.layers[0]?.style_asset?.snapshot_digest).toBe(next.assetSnapshotDigest)
+  expect(worker.pid).toBe(pid)
+
+  const revision = worker.projectRevision
+  const payload = join(root, 'snapshots', initial.assetSnapshotDigest, 'assets', 'maps', 'points.qml')
+  await chmod(payload, 0o600)
+  await writeFile(payload, (await readFile(payload, 'utf8')).replace('<!-- 1 -->', '<!-- X -->'))
+  await expect(worker.sync(revision, { action: 'style', layerId, assetId: 'points' }))
+    .rejects.toMatchObject({ code: 'ASSET_REFUSED' })
+  expect(worker.projectRevision).toBe(revision)
+  expect(worker.pid).toBe(pid)
+  expect((await studio.current('owner', binding.workspaceRoot).inspect()).layers[0]?.style_asset?.snapshot_digest)
+    .toBe(next.assetSnapshotDigest)
+}, 30000)
+
+it('rejects linked files, uncommitted snapshots, and unsafe XML even with matching hashes', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'studio-assets-'))
+  onTestFinished(() => rm(root, { recursive: true, force: true }))
+  const encode = (value: object) => JSON.stringify(value) + '\n'
+  const sha = (value: string) => createHash('sha256').update(value).digest('hex')
+  const history = join(root, 'history')
+  await mkdir(history)
+  const request = [{ ref: { assetId: 'points' }, format: 'qml' as const }]
+  for (const [i, xml] of [
+    '<qgis><script/></qgis>',
+    '<!DOCTYPE qgis><qgis/>',
+    '<qgis><image href="https://example.invalid/image.png"/></qgis>',
+    '<qgis/>',
+  ].entries()) {
+    const body = { schemaVersion: 1, packId: 'maps', version: '1', kind: 'template',
+      files: [{ path: 'points.qml', sha256: sha(xml), size: Buffer.byteLength(xml) }] }
+    const pack = { schemaVersion: 1, packDigest: sha(encode(body)), ...Object.fromEntries(Object.entries(body).slice(1)) }
+    const index = { schemaVersion: 1, activePacks: [pack] }
+    const digest = sha(encode(index))
+    const snapshot = join(root, 'snapshots', digest)
+    const folder = join(snapshot, 'assets', 'maps')
+    await mkdir(folder, { recursive: true })
+    await writeFile(join(snapshot, 'snapshot.json'), encode({ schemaVersion: 1, assetSnapshotDigest: digest, activePacks: [pack] }))
+    const payload = join(folder, 'points.qml')
+    if (i === 3) {
+      await writeFile(join(folder, 'actual.qml'), xml)
+      await symlink('actual.qml', payload)
+      await expect(resolveQgisAssets(root, [{ ...request[0]!, ref: { assetId: 'points', snapshotDigest: digest } }]))
+        .rejects.toMatchObject({ code: 'ASSET_NOT_FOUND' })
+    } else await writeFile(payload, xml)
+    const pointer = encode({ generation: 0, assetSnapshotDigest: digest, previousSnapshotDigest: null, previousRevisionDigest: null })
+    await writeFile(join(history, sha(pointer) + '.json'), pointer)
+    await writeFile(join(root, 'active.json'), pointer)
+    await expect(resolveQgisAssets(root, request)).rejects.toMatchObject({ code: 'ASSET_REFUSED' })
+  }
 }, 30000)

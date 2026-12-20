@@ -17,6 +17,7 @@
   },
   "files": ["lib/*.js", "lib/types/**/*.d.ts", "workers/*.py", "cordis.patch.yml"],
   "dependencies": {
+    "@deepseek-ai/dsh-gis-asset-registry": "workspace:*",
     "@deepseek-ai/dsh-tools": "workspace:*",
     "zod": "4.4.3"
   },

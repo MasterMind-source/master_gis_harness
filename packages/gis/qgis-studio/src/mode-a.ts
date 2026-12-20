@@ -8,6 +8,7 @@ import { z } from 'zod'
 import type { QgisStudio } from './index.ts'
 import { ModeAGateway } from './mode-a-gateway.ts'
 import type { LeaseKey, ProjectLease } from './project.ts'
+import { isRegistryRoot } from './assets.ts'
 import { StudioError } from './protocol.ts'
 import type { ProjectBinding } from './worker.ts'
 
@@ -19,6 +20,7 @@ export const studioConfig = z.object({
   helpers: z.partialRecord(z.enum(names), z.string().refine(isAbsolute)).optional(),
   ticketTtlMs: z.int().min(1).max(60000).default(15000),
   trustedRoots: z.array(z.string().refine(path => isAbsolute(path) && resolve(path) === path)).default([]),
+  registryRoot: z.string().refine(isRegistryRoot).optional(),
   python: z.string().refine(isAbsolute).default('/usr/bin/python3'),
   timeoutMs: z.int().positive().max(2147483647).default(15000),
 }).strict().prefault({})

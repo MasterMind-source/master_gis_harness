@@ -74,6 +74,7 @@ interface OpenConfig {
   trustedRoots: string[]
   python: string
   timeoutMs: number
+  registryRoot?: string | undefined
 }
 
 async function approved(root: string, projectPath: string, config: OpenConfig) {
@@ -92,7 +93,10 @@ async function approved(root: string, projectPath: string, config: OpenConfig) {
       throw new StudioError('INVALID_INPUT')
     }
   } catch (cause) { throw new StudioError('INVALID_INPUT', { cause }) }
-  return { workspaceRoot: root, projectPath, python: config.python, timeoutMs: config.timeoutMs, initialRevision: 1 }
+  return {
+    workspaceRoot: root, projectPath, python: config.python, timeoutMs: config.timeoutMs,
+    registryRoot: config.registryRoot, initialRevision: 1,
+  }
 }
 
 /** @param studio - Session-scoped project registry.
@@ -112,6 +116,7 @@ export function handoverTool(studio: QgisStudio, config?: OpenConfig) {
         'mode_a_probe', 'mode_a_start', 'mode_a_ticket', 'close'] },
       projectId: { type: 'string' },
       leaseGeneration: { type: 'integer' },
+      layoutId: { type: 'string', description: 'Optional print layout ID for render.' },
       projectPath: { type: 'string' },
       projectRevision: { type: 'integer' },
       requestSeq: { type: 'integer' },
@@ -122,7 +127,7 @@ export function handoverTool(studio: QgisStudio, config?: OpenConfig) {
       schema: { type: 'object', additionalProperties: true },
       render: (_args: unknown, value: object) => [{ type: 'text' as const, text: JSON.stringify(value) }],
     },
-    async execute({ action, projectId, leaseGeneration, projectPath, view, pixel, projectRevision, requestSeq }, exec) {
+    async execute({ action, projectId, leaseGeneration, projectPath, layoutId, view, pixel, projectRevision, requestSeq }, exec) {
       const { agent, signal } = exec
       signal.throwIfAborted()
       const session = agent?.session
@@ -150,6 +155,11 @@ export function handoverTool(studio: QgisStudio, config?: OpenConfig) {
           return { mode: 'closed' }
         }
         if (action === 'render') {
+          if (layoutId !== undefined) {
+            if (projectRevision === undefined || view !== undefined) throw new StudioError('INVALID_INPUT')
+            const { png, ...metadata } = await worker.renderLayout(layoutId, projectRevision)
+            return { ...metadata, bytes: png.length }
+          }
           const parsed = wire.view.safeParse(view)
           if (!parsed.success || projectRevision === undefined) throw new StudioError('INVALID_INPUT')
           const { width, height, extent, requestSeq } = await worker.render(parsed.data, projectRevision)

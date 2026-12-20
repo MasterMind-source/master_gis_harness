@@ -44,6 +44,8 @@ Use `ctx.gisQgisLayoutBridge.current(sessionId, workspaceRoot)` to access the sa
 
 `sync` changes layer visibility or order, applies an approved style, adds a template or updates a named map frame’s layers and extent in its own CRS. A successful edit increments the revision. Inspect again after a refusal or process loss.
 
+Set `registryRoot` to the asset registry’s canonical absolute path to resolve QML and QPT during each edit. Use `assetId` or `asset_id` with a filename stem such as `streets` or a qualified ID such as `survey:styles/streets`. An unpinned reference uses the active snapshot. `version` selects the latest committed snapshot containing that asset version. `snapshotDigest` or `snapshot_id` selects an exact committed snapshot. Inspection reports the applied `style_asset` or `template_asset` with its snapshot and file digests. Set `replace: true` to update a named layout. Use `renderLayout(layoutId, revision)` or the bridge’s `render` edit to render the current first page. Registry templates support static map, text, legend, scale and shape items.
+
 ## Desktop handover
 
 Use a writable local filesystem with POSIX `flock`. The Host keeps the descriptor for `<project>.qgz.studio.lock` from open through close, including Qt restarts and replacement of the saved file. A second writer receives `LOCK_CONFLICT`. Leave the lock file in place after close. It retains the generation counter. The kernel releases ownership when the last descriptor closes, including after a Host crash.

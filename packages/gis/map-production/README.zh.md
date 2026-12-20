@@ -48,6 +48,8 @@ kind: package-bundle
 
 使用 `styles` 定义矢量和栅格渲染器，也可在单个图层绑定中使用 QML。分级样式对提供的观测值执行等距、分位数、Jenks 或标准差分类。声明式样式输出可复用的 QML 和一份合并 SLD。点符号 SVG 可从 `registryRoot` 下的资产注册表或内置目录解析。提供 `assetSnapshotDigest` 可复现资产选择。工作流中交互选择符号时也使用该工作流固定的摘要。
 
+可通过图层的 `styleAsset` 引用注册表 QML，通过 `layoutTemplate` 取代 `layout`，也可在提供 `atlas` 时设置 `atlasTemplate`。引用接受 `assetId` 或 `asset_id`，并可用 `version`、`snapshotDigest` 或 `snapshot_id` 固定版本及快照。打印模板将生产图层按指定顺序绑定至每个地图框。图集模板使用单页，包含名为 `main` 和 `index` 的地图框。如需展示页名，需包含名为 `nameFrame` 的标签。图集参数提供覆盖图层、地图框位置、比例尺和页面尺寸。`production.json` 中的 `boundAssets` 记录实际使用的资产及摘要。
+
 提供标注字段或规则，可选配字体和光晕，也可复用标注工具输出的可移植 QML。PyQGIS 在各图框中联合放置标注。印刷版式在发布前检查已放置标注的轮廓和中日韩字符覆盖，并为参与标注的矢量图层输出标注 QML。
 
 应用点击回溯样式时，使用 `snapshot` 绑定 Studio 图层快照，在 `tweaks` 中提供完整选择 `{ revision, layerId, dataDigest, fid, fids? }`，并用 `target` 指定制图图层 ID。使用 `mode: feature` 替换选中要素的样式，或用 `mode: layer` 替换整个目标图层的样式。工作进程核验冻结源数据的摘要，并要求所选 FID 全部存在。请使用保持原样且已完成检查点的源数据、Studio 子图层及坐标系。原生微调 QML 记录实际应用的渲染器，声明式 SLD 记录基础样式。

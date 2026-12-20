@@ -13,7 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import atlas_worker
 from files import Refusal as LayerRefusal
 from label_worker import export_labels, verify_positions
-from print_worker import compose, export_qpt, load_layers, parse_qpt, validate_spec
+from print_worker import SPEC_TAG, compose, export_qpt, load_layers, parse_qpt, validate_spec
 from safe_xml import Refusal, configure_qgis, parse_xml, read_xml, require
 from style_worker import inspect_style, make_symbol, qml, sld
 from symbol_worker import SymbolError, encode, prepare_symbols
@@ -153,17 +153,55 @@ def export_styles(request, rows, inputs, output, scratch):
         (output / "style.sld").write_bytes(data)
 
 
-def print_layout(project, layers, spec, output):
+def checked_template(project, inputs, name):
+    from asset_bindings import template_layout
+
+    try:
+        path = inputs / name
+        read_xml(path, "qpt")
+        return template_layout(project, path.read_bytes())
+    except ValueError as error:
+        raise Refusal("INVALID_QPT", "Use a static QGIS print template with supported items.") from error
+
+
+def native_frames(layout):
+    from qgis.core import QgsLayoutItemMap
+
+    return [item for item in layout.items() if isinstance(item, QgsLayoutItemMap)]
+
+
+def print_layout(project, layers, spec, output, inputs=None, template=None):
     from qgis.PyQt.QtGui import QImageReader
     from qgis.core import QgsLayoutExporter
 
-    validate_spec(spec, set(layers))
-    require(all("[%" not in spec[key]["text"] for key in ("title", "metadata") if key in spec),
-            "INVALID_LAYOUT", "Use literal layout titles and metadata.")
-    layout, fitted = compose(project, spec, layers)
+    if template:
+        layout = checked_template(project, inputs, template)
+        frames = native_frames(layout)
+        require(layout.pageCollection().pageCount() == 1 and 1 <= len(frames) <= 32,
+                "INVALID_QPT", "Use a single page and 1 to 32 template map frames.")
+        for frame in frames:
+            frame.setFollowVisibilityPreset(False)
+            frame.setLayers(list(layers.values()))
+            frame.setKeepLayerSet(True)
+            require(frame.extent().isFinite() and not frame.extent().isEmpty(),
+                    "INVALID_QPT", "Set a valid extent for each QPT map frame.")
+        dimensions = layout.pageCollection().page(0).sizeWithUnits()
+        page = {"width": dimensions.width(), "height": dimensions.height(), "dpi": layout.renderContext().dpi()}
+        require(1 <= page["width"] <= 1000 and 1 <= page["height"] <= 1000 and 1 <= page["dpi"] <= 600
+                and page["width"] * page["height"] * (page["dpi"] / 25.4)**2 <= 16_000_000,
+                "INVALID_QPT", "Use a bounded template page size and resolution.")
+        fitted = []
+        frame_count = len(frames)
+    else:
+        validate_spec(spec, set(layers))
+        require(all("[%" not in spec[key]["text"] for key in ("title", "metadata") if key in spec),
+                "INVALID_LAYOUT", "Use literal layout titles and metadata.")
+        layout, fitted = compose(project, spec, layers)
+        page = spec["page"]
+        frame_count = len(spec["frames"])
     path = output / "layout.png"
     settings = QgsLayoutExporter.ImageExportSettings()
-    settings.dpi = spec["page"]["dpi"]
+    settings.dpi = page["dpi"]
     settings.exportMetadata = False
     settings.generateWorldFile = False
     exporter = QgsLayoutExporter(layout)
@@ -174,18 +212,73 @@ def print_layout(project, layers, spec, output):
         require(size.width() <= box["width"] and size.height() <= box["height"],
                 "INVALID_LAYOUT", "Reserve more room for the legend or scale bar.")
     image = QImageReader(str(path), b"png").read()
-    page = spec["page"]
     require(not image.isNull() and abs(image.width() - page["width"] * page["dpi"] / 25.4) <= 1
             and abs(image.height() - page["height"] * page["dpi"] / 25.4) <= 1,
             "OUTPUT_QC_FAILED", "PNG readback dimensions differ from the print layout.")
     qpt = output / "layout.qpt"
-    qpt.write_bytes(export_qpt(layout, spec))
-    require(parse_qpt(qpt, set(layers)) == spec, "OUTPUT_QC_FAILED", "QPT readback differs from the print layout.")
-    return sum(verify_positions([pos for pos in result.allLabels() if not pos.isUnplaced])
-               for result in exporter.labelingResults().values())
+    data = export_qpt(layout, spec)
+    if template:
+        root = parse_xml(data, "qpt")
+        root.remove(root.find(SPEC_TAG))
+        qpt.write_bytes(ET.tostring(root, encoding="utf-8"))
+        actual = checked_template(project, output, qpt.name)
+        require(actual.pageCollection().pageCount() == 1 and len(native_frames(actual)) == frame_count,
+                "OUTPUT_QC_FAILED", "QPT readback differs from the rendered template.")
+    else:
+        qpt.write_bytes(data)
+        require(parse_qpt(qpt, set(layers)) == spec, "OUTPUT_QC_FAILED", "QPT readback differs from the print layout.")
+    placed = sum(verify_positions([pos for pos in result.allLabels() if not pos.isUnplaced])
+                 for result in exporter.labelingResults().values())
+    return placed, frame_count
 
 
-def export_atlas(project, rows, layers, spec, output, scratch, budget):
+def bind_atlas_template(template, configured, primary, index, title, spec):
+    from qgis.core import QgsLayoutItemLabel, QgsLayoutSize
+
+    frames = native_frames(template)
+    named = {item.id(): item for item in frames}
+    require(template.pageCollection().pageCount() == 1 and len(frames) == 2 and set(named) == {"main", "index"},
+            "INVALID_QPT", "Use a single page with map frames named main and index.")
+    page = spec["page"]
+    template.pageCollection().page(0).setPageSize(QgsLayoutSize(page["width"], page["height"]))
+    template.renderContext().setDpi(page["dpi"])
+    for item, source in ((named["main"], primary), (named["index"], index)):
+        item.attemptMove(source.positionWithUnits())
+        item.attemptResize(source.sizeWithUnits())
+        item.setCrs(source.crs())
+        item.setFollowVisibilityPreset(False)
+        item.setLayers(source.layers())
+        item.setKeepLayerSet(True)
+        item.zoomToExtent(source.extent())
+        item.setAtlasDriven(source.atlasDriven())
+        if source.atlasDriven():
+            item.setAtlasScalingMode(source.atlasScalingMode())
+            item.setAtlasMargin(source.atlasMargin())
+            item.setScale(source.scale())
+    template.setReferenceMap(named["main"])
+    source_atlas = configured.atlas()
+    atlas = template.atlas()
+    atlas.setCoverageLayer(source_atlas.coverageLayer())
+    atlas.setEnabled(True)
+    if source_atlas.filterFeatures():
+        require(atlas.setFilterExpression(source_atlas.filterExpression())[0],
+                "INVALID_ATLAS", "QGIS refused the coverage filter.")
+        atlas.setFilterFeatures(True)
+    atlas.setPageNameExpression(source_atlas.pageNameExpression())
+    atlas.setSortExpression(source_atlas.sortExpression())
+    atlas.setSortAscending(source_atlas.sortAscending())
+    atlas.setSortFeatures(source_atlas.sortFeatures())
+    label = None
+    if title is not None:
+        labels = [item for item in template.items() if isinstance(item, QgsLayoutItemLabel) and item.id() == "nameFrame"]
+        require(len(labels) == 1, "INVALID_QPT", "Add a label named nameFrame to the atlas template.")
+        label = labels[0]
+        label.attemptMove(title.positionWithUnits())
+        label.attemptResize(title.sizeWithUnits())
+    return template, named["main"], named["index"], label
+
+
+def export_atlas(project, rows, layers, spec, output, scratch, budget, inputs=None, template=None):
     from osgeo import gdal
 
     atlas_worker.validate(spec, rows)
@@ -194,6 +287,9 @@ def export_atlas(project, rows, layers, spec, output, scratch, budget):
         require(driver and driver.GetMetadataItem("DCAP_CREATE") == "YES" and driver.GetMetadataItem("DMD_OPENOPTIONLIST"),
                 "GEOPDF_UNAVAILABLE", "The GDAL runtime needs GeoPDF creation and readback support.")
     layout, primary, index, title = atlas_worker.create_layout(project, layers, spec)
+    if template:
+        layout, primary, index, title = bind_atlas_template(
+            checked_template(project, inputs, template), layout, primary, index, title, spec)
     pages, _ = atlas_worker.page_manifest(layout, primary, index, title, spec, output, scratch, budget)
     return pages
 
@@ -210,6 +306,9 @@ def render(request, inputs, output, scratch):
     project.setLabelingEngineSettings(engine)
     layers = {}
     try:
+        for entry in request.get("assetFiles", []):
+            require(sha(inputs / entry["name"]) == entry["sha256"], "ASSET_SNAPSHOT_DRIFT",
+                    "The staged QGIS asset differs from its approved bytes.")
         export_styles(request, rows, inputs, output, scratch)
         layers = load_layers(rows, inputs, project)
         tweaks = apply_tweaks(request["tweaks"], rows, layers, inputs, output, request["qgisVersion"],
@@ -217,18 +316,23 @@ def render(request, inputs, output, scratch):
         labeled = [row for row in rows if row["labelRequested"]]
         export_labels(labeled, layers, inputs, output)
         layout = request.get("layout")
-        placed = print_layout(project, layers, layout, output) if layout else 0
+        template = request.get("layoutTemplate")
+        placed, frame_count = print_layout(project, layers, layout, output, inputs, template) if layout or template else (0, 0)
         budget = request["outputBytes"] - sum(path.stat().st_size for path in output.iterdir())
         require(budget > 0, "BUDGET_EXCEEDED", "The styles and layout exceed the configured export limit.")
         atlas = request.get("atlas")
-        pages = export_atlas(project, rows, layers, atlas, output, scratch, budget) if atlas else []
+        pages = export_atlas(project, rows, layers, atlas, output, scratch, budget,
+                             inputs, request.get("atlasTemplate")) if atlas else []
         files = [{"file": path.name, "bytes": path.stat().st_size, "sha256": sha(path)}
                  for path in sorted(output.iterdir())]
         manifest = {"schemaVersion": 1, "assetSnapshotDigest": request["assetSnapshotDigest"], "layerCount": len(layers),
                     "selectedFeatureCount": sum(len(row["fids"]) for row in tweaks), "selections": tweaks,
-                    "styledLayerCount": len(request["styles"]),
+                    "styledLayerCount": len(request["styles"]) + sum(
+                        entry["format"] == "qml" for entry in request.get("boundAssets", [])),
                     "labeledLayerCount": len(labeled), "placedLabelCount": placed,
-                    "frameCount": len(layout["frames"]) if layout else 0, "pages": pages, "files": files}
+                    "frameCount": frame_count, "pages": pages, "files": files}
+        if request.get("boundAssets"):
+            manifest["boundAssets"] = request["boundAssets"]
         data = (json.dumps(manifest, ensure_ascii=False, allow_nan=False, separators=(",", ":")) + "\n").encode()
         require(len(data) <= 128 * 1024 and len(data) + sum(row["bytes"] for row in files) <= request["outputBytes"],
                 "BUDGET_EXCEEDED", "The complete production bundle exceeds the configured limit.")

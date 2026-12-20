@@ -15,10 +15,14 @@ from qgis.PyQt.QtCore import QBuffer, QIODevice, QSize, QThread
 from qgis.PyQt.QtGui import QColor, QImage, QPainter
 from qgis.PyQt.QtXml import QDomDocument
 from qgis.core import (
-    Qgis, QgsApplication, QgsFeatureRequest, QgsGeometry, QgsLayoutItemMap,
+    Qgis, QgsApplication, QgsFeatureRequest, QgsGeometry, QgsLayoutExporter, QgsLayoutItemMap,
     QgsMapRendererCustomPainterJob, QgsMapSettings, QgsPrintLayout, QgsProject,
     QgsReadWriteContext, QgsRectangle, QgsVectorLayer,
 )
+
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from asset_bindings import apply_qml, template_layout
 
 
 class Refused(Exception):
@@ -124,6 +128,8 @@ class Studio:
         self.frame = None
         self.sources = {}
         self.digests = {}
+        self.styles = {}
+        self.templates = {}
         self.project = QgsProject.instance()
         self.project_stamp = stamp(self.path, self.root)
         with self.path.open("rb") as stream:
@@ -175,9 +181,33 @@ class Studio:
                                  dirty=self.project.isDirty(), crs=self.project.crs().authid()),
                     layers=[dict(layerId=layer.id(), name=layer.name(), visible=self.visible(layer),
                                  kind="vector" if isinstance(layer, QgsVectorLayer) else "raster",
-                                 dataDigest=self.digest(layer), crs=layer.crs().authid())
+                                 dataDigest=self.digest(layer), crs=layer.crs().authid(),
+                                 **({"style_asset": self.styles[layer.id()]} if layer.id() in self.styles else {}))
                             for layer in self.tree.layerOrder()],
-                    layouts=[layout_info(layout) for layout in self.manager.printLayouts()])
+                    layouts=[dict(layout_info(layout), **self.template_metadata(layout))
+                             for layout in self.manager.printLayouts()])
+
+    def template_metadata(self, layout):
+        asset = self.templates.get(layout.name())
+        return {"template_asset": asset} if asset else {}
+
+    def render_layout(self, params):
+        layout = self.layout(params["layoutId"])
+        page = layout.pageCollection().page(0)
+        size = page.sizeWithUnits()
+        require(size.width() > 0 and size.height() > 0)
+        ratio = 2048 / max(size.width(), size.height())
+        image = QgsLayoutExporter(layout).renderPageToImage(
+            0, QSize(max(1, round(size.width() * ratio)), max(1, round(size.height() * ratio))))
+        require(not image.isNull())
+        buffer = QBuffer()
+        buffer.open(QIODevice.OpenModeFlag.WriteOnly)
+        require(image.save(buffer, "PNG"))
+        rendered_layers = {layer.id() for item in frames(layout) for layer in item.layersToRender()}
+        styles = [self.styles[key] for key in sorted(self.styles.keys() & rendered_layers)]
+        return dict(layoutId=layout_id(layout), width=image.width(), height=image.height(),
+                    png=base64.b64encode(bytes(buffer.data())).decode("ascii"),
+                    **self.template_metadata(layout), **({"style_assets": styles} if styles else {}))
 
     def render(self, params):
         settings = QgsMapSettings()
@@ -274,23 +304,54 @@ class Studio:
         else:
             fmt, xml = params["asset"]["format"], params["asset"]["document"]
             require(not re.search(r"<!ENTITY|\bSYSTEM\s+['\"]", xml, re.I))
+            metadata = params.get("metadata")
             if action == "template":
-                require(fmt == "qpt" and self.manager.layoutByName(params["name"]) is None)
-                doc = QDomDocument()
-                require(doc.setContent(xml)[0])
-                layout = QgsPrintLayout(self.project)
-                _, ok = layout.loadFromTemplate(doc, QgsReadWriteContext())
-                require(ok)
-                layout.setName(params["name"])
+                name = params["name"]
+                old = self.manager.layoutByName(name)
+                require(fmt == "qpt" and (old is None or params.get("replace") is True))
+                if metadata:
+                    try:
+                        layout = template_layout(self.project, xml)
+                        for item in frames(layout):
+                            if item.keepLayerSet() and not item.layers():
+                                item.setLayers([layer for layer in self.tree.layerOrder() if self.visible(layer)])
+                    except ValueError as error:
+                        raise Refused("INVALID_INPUT") from error
+                else:
+                    doc = QDomDocument()
+                    require(doc.setContent(xml)[0])
+                    layout = QgsPrintLayout(self.project)
+                    _, ok = layout.loadFromTemplate(doc, QgsReadWriteContext())
+                    require(ok)
+                name_for_insert = self.manager.generateUniqueTitle() if old is not None else name
+                layout.setName(name_for_insert)
                 require(self.manager.addLayout(layout))
+                if old is not None:
+                    if not self.manager.removeLayout(old):
+                        require(self.manager.removeLayout(layout), "SYNC_FAILED")
+                        raise Refused("INVALID_INPUT")
+                    layout.setName(name)
+                if metadata:
+                    self.templates[name] = metadata
+                else:
+                    self.templates.pop(name, None)
             elif action == "style":
                 require(fmt in ("qml", "sld"))
                 layer = self.layer(params["layerId"])
                 path = Path("style." + fmt)
                 path.write_text(xml, encoding="utf-8")
-                load = layer.loadNamedStyle if fmt == "qml" else layer.loadSldStyle
-                _, ok = load(str(path.absolute()))
-                require(ok, "SYNC_FAILED")
+                if metadata:
+                    require(fmt == "qml")
+                    try:
+                        apply_qml(layer, path)
+                    except ValueError as error:
+                        raise Refused("SYNC_FAILED") from error
+                    self.styles[layer.id()] = metadata
+                else:
+                    load = layer.loadNamedStyle if fmt == "qml" else layer.loadSldStyle
+                    _, ok = load(str(path.absolute()))
+                    require(ok, "SYNC_FAILED")
+                    self.styles.pop(layer.id(), None)
                 self.digests.pop(layer.id(), None)
             else:
                 raise Refused("INVALID_INPUT")
@@ -310,7 +371,7 @@ class Studio:
             result = self.inspect()
         else:
             operation = {"render": self.render, "pick": self.pick, "verify": self.verify,
-                         "export": self.export, "sync": self.sync}[method]
+                         "export": self.export, "sync": self.sync, "renderLayout": self.render_layout}[method]
             result = operation(request["params"])
         self.check_data()
         return result

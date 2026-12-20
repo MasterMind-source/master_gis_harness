@@ -19,7 +19,7 @@ export interface Config {
   python: string
   /** Enable the unified native layout and atlas tool. */
   cartography?: boolean
-  /** Canonical host registry root for hot-plug SVG symbols. */
+  /** Canonical host registry root for SVG symbols, QML styles and QPT templates. */
   registryRoot?: string
   /** Canonical Linux directories allowed to contain Session workspaces. */
   trustedRoots: string[]

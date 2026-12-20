@@ -4,6 +4,7 @@ import { mkdir, mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { isAbsolute, join } from 'node:path'
 import { z } from 'zod'
+import { isRegistryRoot, resolveQgisAssets } from './assets.ts'
 import { StudioError, wire, type FrameKey } from './protocol.ts'
 
 /** Host-approved workspace and documents. Only asset IDs cross the model tool interface. */
@@ -13,6 +14,8 @@ export interface ProjectBinding {
   python: string
   timeoutMs: number
   initialRevision: number
+  /** Canonical active registry root for runtime QML and QPT selection. */
+  registryRoot?: string | undefined
   assets?: Readonly<Record<string, z.input<typeof wire.document>>>
 }
 
@@ -119,6 +122,7 @@ export class ModeBWorker {
   constructor(binding: ProjectBinding, private readonly admit?: () => void) {
     if (!isAbsolute(binding.workspaceRoot) || !isAbsolute(binding.python) || isAbsolute(binding.projectPath)
       || !/\.qgz$/iu.test(binding.projectPath) || binding.projectPath.split(/[\\/]/u).some(p => !p || p === '..' || p === '.')
+      || (binding.registryRoot !== undefined && !isRegistryRoot(binding.registryRoot))
       || !Number.isSafeInteger(binding.initialRevision) || binding.initialRevision < 0
       || !Number.isSafeInteger(binding.timeoutMs) || binding.timeoutMs < 1 || binding.timeoutMs > 2147483647) {
       throw new StudioError('INVALID_INPUT')
@@ -170,7 +174,7 @@ export class ModeBWorker {
     return (await this.request('inspect', {}, wire.snapshot, undefined, false, true)).value.project
   }
 
-  private request<T>(method: string, params: object, schema: z.ZodType<T>, expected?: number,
+  private request<T>(method: string, params: object | (() => Promise<object>), schema: z.ZodType<T>, expected?: number,
     recovering = false, internal = false) {
     if (!internal) this.admit?.()
     const requestSeq = ++this.sequence
@@ -186,6 +190,8 @@ export class ModeBWorker {
     }
     const result = this.tail.then(async () => {
       check()
+      const prepared = typeof params === 'function' ? await params() : params
+      check()
       if (this.disconnected) {
         await this.connection?.closed
         check()
@@ -198,7 +204,7 @@ export class ModeBWorker {
       if (!link) throw new StudioError('CRASH')
       const projectRevision = this.revision
       try {
-        const reply = await link.send(JSON.stringify({ projectRevision, requestSeq, method, params }))
+        const reply = await link.send(JSON.stringify({ projectRevision, requestSeq, method, params: prepared }))
         if (reply.requestSeq !== requestSeq
           || reply.projectRevision !== projectRevision + (method === 'sync' && !reply.error ? 1 : 0)) {
           throw new StudioError('CRASH')
@@ -308,13 +314,40 @@ export class ModeBWorker {
   /** Apply one revision-checked preview edit.
    * @param revision - Inspected project revision.
    * @param input - One edit referencing operator-approved assets.
+   * @param options - Trusted workflow snapshot and tool cancellation.
    * @returns Updated in-memory metadata. The saved project stays untouched.
    */
-  async sync(revision: number, input: z.input<typeof wire.edit>): Promise<z.output<typeof wire.snapshot>> {
+  async sync(revision: number, input: z.input<typeof wire.edit>,
+    options: Parameters<typeof resolveQgisAssets>[2] = {}): Promise<z.output<typeof wire.snapshot>> {
     const edit = wire.edit.parse(input)
-    const asset = 'assetId' in edit ? this.assets.get(edit.assetId) : undefined
-    if ('assetId' in edit && !asset) throw new StudioError('INVALID_INPUT')
-    return (await this.request('sync', { ...edit, asset }, wire.snapshot, revision)).value
+    if (edit.action !== 'style' && edit.action !== 'template') {
+      return (await this.request('sync', edit, wire.snapshot, revision)).value
+    }
+    const { assetId, asset_id, version, snapshotDigest, snapshot_id, ...target } = edit
+    const id = assetId ?? asset_id
+    if (!id || (assetId && asset_id && assetId !== asset_id)) throw new StudioError('INVALID_INPUT')
+    const approved = version || snapshotDigest || snapshot_id ? undefined : this.assets.get(id)
+    if (approved) return (await this.request('sync', { ...target, asset: approved }, wire.snapshot, revision)).value
+    if (!this.binding.registryRoot && !version && !snapshotDigest && !snapshot_id) throw new StudioError('INVALID_INPUT')
+    return (await this.request('sync', async () => {
+      const format = edit.action === 'style' ? 'qml' : 'qpt'
+      const [resolved] = await resolveQgisAssets(this.binding.registryRoot, [{
+        ref: { assetId, asset_id, version, snapshotDigest, snapshot_id }, format,
+      }], options)
+      if (!resolved) throw new StudioError('ASSET_REFUSED')
+      const { document, ...metadata } = resolved
+      return { ...target, asset: { format, document }, metadata }
+    }, wire.snapshot, revision)).value
+  }
+
+  /** Render the current print layout on the owning Qt thread.
+   * @param layoutId - Layout ID returned by inspection.
+   * @param revision - Required project revision.
+   * @returns A bounded PNG and the applied template and style identities.
+   */
+  async renderLayout(layoutId: string, revision: number) {
+    const { value, requestSeq } = await this.request('renderLayout', { layoutId }, wire.layoutFrame, revision)
+    return { ...value, projectRevision: revision, requestSeq, png: Buffer.from(value.png, 'base64') }
   }
 
   /** Stop admission and await child exit and removal of all private files.

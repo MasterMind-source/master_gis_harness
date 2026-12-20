@@ -6,15 +6,17 @@ from pathlib import Path
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
+from xml.etree import ElementTree as ET
 import unittest
 from unittest.mock import patch
 
 GIS = Path(__file__).resolve().parents[2]
 SOURCES = [str(GIS / name / "src") for name in
                ("map-layout", "map-production", "map-assets", "map-atlas", "map-labeling", "map-styling")]
+SOURCES.append(str(GIS / "qgis-studio" / "workers"))
 sys.path[:0] = SOURCES
 import pipeline
-from print_worker import parse_qpt
+from print_worker import SPEC_TAG, parse_qpt
 from safe_xml import Refusal
 from symbol_worker import encode
 
@@ -99,11 +101,17 @@ class ProductionPipelineTests(unittest.TestCase):
 import json, sys
 from pathlib import Path
 sys.path[:0] = json.loads(sys.argv[1])
-from pipeline import run
-print(json.dumps(run(json.load(sys.stdin), Path(sys.argv[2]), Path(sys.argv[3]))))
+import pipeline
+from safe_xml import Refusal
+pipeline.__file__ = sys.argv[4]
+try:
+    print(json.dumps(pipeline.run(json.load(sys.stdin), Path(sys.argv[2]), Path(sys.argv[3]))))
+except Refusal as error:
+    print(json.dumps({"error": error.code, "message": str(error)}))
 """
             plan = json.loads(subprocess.check_output(
-                [sys.executable, "-B", "-c", planner, json.dumps(SOURCES), str(inputs), str(output)],
+                [sys.executable, "-B", "-c", planner, json.dumps(SOURCES), str(inputs), str(output),
+                 str(GIS / "map-assets/src/pipeline.py")],
                 input=encode(plan_request)))
             with patch.object(pipeline, "__file__", str(GIS / "map-assets/src/pipeline.py")):
                 reply = pipeline.run(request, inputs, output)
@@ -120,6 +128,46 @@ print(json.dumps(run(json.load(sys.stdin), Path(sys.argv[2]), Path(sys.argv[3]))
             self.assertIn("$id IN (0)", (output / "tweak-coverage.qml").read_text())
             for entry in manifest["files"]:
                 self.assertEqual(entry["sha256"], sha256((output / entry["file"]).read_bytes()).hexdigest())
+
+            hot_output = inputs / "hot"
+            hot_output.mkdir()
+            template = ET.fromstring((output / "layout.qpt").read_bytes())
+            template.remove(template.find(SPEC_TAG))
+            for item in template.findall("LayoutItem"):
+                identifier = item.get("id", "")
+                if identifier.endswith("map-main"):
+                    item.set("id", "main")
+                elif identifier.endswith("map-overview"):
+                    item.set("id", "index")
+            template_bytes = ET.tostring(template, encoding="utf-8")
+            qml = (output / "base.qml").read_bytes()
+            (inputs / "registry-template.qpt").write_bytes(template_bytes)
+            (inputs / "registry-style.qml").write_bytes(qml)
+            asset_files = [dict(name=name, sha256=sha256(content).hexdigest()) for name, content in
+                           (("registry-template.qpt", template_bytes), ("registry-style.qml", qml))]
+            bound = [dict(target=target, format=fmt, asset_id=id_, snapshot_digest=digest, version="1", sha256=checksum)
+                     for target, fmt, id_, checksum in [
+                         ("base", "qml", "raster", asset_files[1]["sha256"]),
+                         ("layout", "qpt", "sheet", asset_files[0]["sha256"]),
+                         ("atlas", "qpt", "sheet", asset_files[0]["sha256"])]]
+            hot = {**request, "layout": None, "layoutTemplate": "registry-template.qpt",
+                   "atlasTemplate": "registry-template.qpt", "atlas": {**atlas, "formats": ["png"]},
+                   "layers": [*rows[:2], dict(rows[2], styleAlias="registry-style.qml")],
+                   "assetFiles": asset_files, "boundAssets": bound, "styles": request["styles"][:1]}
+            hot_cmd = [sys.executable, "-B", "-c", planner, json.dumps(SOURCES), str(inputs), str(hot_output),
+                       str(GIS / "map-assets/src/pipeline.py")]
+            result = json.loads(subprocess.check_output(hot_cmd, input=encode(hot)))
+            self.assertIn("manifestSha256", result, result)
+            hot_manifest = json.loads((hot_output / "production.json").read_bytes())
+            self.assertEqual(hot_manifest["boundAssets"], bound)
+            self.assertEqual(hot_manifest["styledLayerCount"], 2)
+            self.assertEqual(hot_manifest["frameCount"], 2)
+            self.assertEqual([page["featureId"] for page in hot_manifest["pages"]],
+                             [page["featureId"] for page in manifest["pages"]])
+            self.assertTrue((hot_output / "layout.png").read_bytes().startswith(b"\x89PNG"))
+            (inputs / "registry-style.qml").write_bytes(b"<qgis/>")
+            refused = json.loads(subprocess.check_output(hot_cmd, input=encode(hot)))
+            self.assertEqual(refused["error"], "ASSET_SNAPSHOT_DRIFT")
 
     def test_target_rejects_stale_layer_and_data_and_unknown_fid(self):
         snapshot = dict(revision=3, layerId="places", dataDigest="a" * 64)

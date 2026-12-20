@@ -11,6 +11,10 @@ const number = { type: 'number', required: true } as const
 const object = { type: 'object', additionalProperties: false } as const
 const snapshot = { revision: integer, layerId: text, dataDigest: text } as const
 const fid = { oneOf: [{ type: 'integer' }, { type: 'string' }] } as const
+const assetRef = { ...object, properties: {
+  assetId: { type: 'string' }, asset_id: { type: 'string' }, version: { type: 'string' },
+  snapshotDigest: { type: 'string' }, snapshot_id: { type: 'string' },
+} } as const
 const file = { file: text, sha256: text, bytes: integer } as const
 
 const rect = { x: number, y: number, width: number, height: number } as const
@@ -57,6 +61,7 @@ export const pipelineTool = 'map.produce_cartography'
 export const pipelineParameters = {
   layers: { type: 'array', required: true, items: { ...labelingLayerSchema, properties: {
     ...labelingLayerSchema.properties,
+    styleAsset: { ...assetRef, description: 'Approved registry QML reference for this layer.' },
     obstacleWeight: { type: 'number', description: 'Optional feature obstacle weight from 0 to 2.' },
     snapshot: { ...object, properties: snapshot, description: 'Studio revision, layer ID and data digest for a selection target.' },
   } } },
@@ -73,7 +78,9 @@ export const pipelineParameters = {
   } }, description: 'Up to one style tweak per vector layer.' },
   assetSnapshotDigest: { type: 'string', description: 'Pin the SVG registry generation by its full SHA-256.' },
   layout: layoutSpecSchema,
+  layoutTemplate: { ...assetRef, description: 'Approved registry QPT for the print layout. Omit layout when supplying a template.' },
   atlas,
+  atlasTemplate: { ...assetRef, description: 'Approved registry QPT with map items named main and index.' },
   output: { ...text, description: 'New runs/name directory. Supply a layout, an atlas, or both.' },
 } as const
 
@@ -87,6 +94,9 @@ export const manifestSchema = { ...object, properties: {
   schemaVersion: { ...integer, const: 1 },
   assetSnapshotDigest: text,
   layerCount: integer,
+  boundAssets: { type: 'array', items: { ...object, properties: {
+    target: text, format: { ...text, enum: ['qml', 'qpt'] }, asset_id: text, snapshot_digest: text, sha256: text, version: text,
+  } } },
   selectedFeatureCount: integer,
   styledLayerCount: integer,
   labeledLayerCount: integer,

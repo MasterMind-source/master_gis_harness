@@ -12,6 +12,7 @@ export { modeAViewer, type ModeAHost, type ModeAPeer } from './mode-a-gateway.ts
 export type { LeaseKey, ProjectLease } from './project.ts'
 
 export { ModeBWorker, type ProjectBinding } from './worker.ts'
+export { resolveQgisAssets, qgisAssetBindings, type XmlAssetMetadata, type XmlAssetReference } from './assets.ts'
 export { StudioError, type FrameKey } from './protocol.ts'
 
 /** Primary GIS extension slot. */
@@ -26,6 +27,8 @@ export interface Config extends ModeAConfig {
   python?: string | undefined
   /** Worker request deadline in milliseconds, defaulting to 15000. */
   timeoutMs?: number | undefined
+  /** Canonical root of the approved GIS asset registry. */
+  registryRoot?: string | undefined
 }
 
 /** Tool opens require an explicit deployment grant for reviewed workspaces. */
@@ -184,7 +187,7 @@ export class QgisStudio {
  * @param config - Trusted workspaces, PyQGIS runtime and optional desktop settings.
  */
 export function apply(ctx: Context, config: Config = {}): void {
-  const { trustedRoots, python, timeoutMs, ...desktop } = Config.parse(config)
+  const { trustedRoots, python, timeoutMs, registryRoot, ...desktop } = Config.parse(config)
   const studio = new QgisStudio(desktop, ctx)
   ctx.inject(['webServer', 'connection'], (host) => {
     // The optional services are declared by this injection only on Web profiles.
@@ -192,7 +195,7 @@ export function apply(ctx: Context, config: Config = {}): void {
     host.effect(() => studio.modeA.gateway.register({ webServer, connection }), 'QGIS Studio desktop WebSocket')
   })
   ctx.provide('gisQgisStudio', studio)
-  ctx.effect(() => ctx.tools.register(handoverTool(studio, { trustedRoots, python, timeoutMs })))
+  ctx.effect(() => ctx.tools.register(handoverTool(studio, { trustedRoots, python, timeoutMs, registryRoot })))
   ctx.on('session/disposed', (session) => {
     void studio.close(session.id).catch(() => {
       ctx.logger.warn('QGIS Studio could not clean up the closed Session. Check the worker and private directory.')

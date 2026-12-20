@@ -47,6 +47,8 @@ QGIS Studio 将会话已保存的工程渲染为 PNG，并按显示像素拾取�
 
 `sync` 可更改图层显隐或顺序、应用获准的样式、添加模板，或更新指定地图框的图层及其自身坐标系下的范围。每次成功编辑都会递增版本。请求被拒或进程退出后应重新读取工程。
 
+将 `registryRoot` 设为资产注册表的规范绝对路径后，编辑操作会实时解析 QML 和 QPT。用 `assetId` 或 `asset_id` 指定文件名主干（例如 `streets`）或带包名的 ID（例如 `survey:styles/streets`）。未固定的引用使用当前启用的快照，`version` 使用包含该资产版本的最近一次已提交快照，`snapshotDigest` 或 `snapshot_id` 固定到指定的已提交快照。检查结果中的 `style_asset` 和 `template_asset` 返回快照与文件摘要。用 `replace: true` 更新同名布局。用 `renderLayout(layoutId, revision)` 或桥接工具的 `render` 编辑渲染布局首页。注册表模板支持静态地图、文本、图例、比例尺和形状。
+
 <a id="desktop-handover"></a>
 ## 桌面交接
 

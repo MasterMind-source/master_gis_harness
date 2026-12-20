@@ -2,7 +2,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { defineTool, ToolArgsError, type ToolRunContext } from '@deepseek-ai/dsh-tools'
 import type { QgisLayoutBridge } from './index.ts'
-import { wire } from './protocol.ts'
+import { StudioError, wire } from './protocol.ts'
 
 /** Secondary GIS extension slot. */
 export const name = 'gis-qgis-layout-bridge'
@@ -37,17 +37,31 @@ export function apply(ctx: Context): void {
   ctx.effect(() => ctx.tools.register(defineTool({
     name: 'gis.qgis.sync',
     description: 'Edit the in-memory QGIS preview at the inspected revision. Use visibility (layerId, visible), order (layerIds), '
-      + 'style (layerId, approved QML/SLD assetId), template (name, approved QPT assetId) or frame '
-      + '(layoutId, frameId, layerIds, extent [west,south,east,north] in frame CRS). The saved file stays unchanged.',
+      + 'style (layerId, approved QML/SLD assetId), template (name, approved QPT assetId, optional replace), frame '
+      + '(layoutId, frameId, layerIds, extent [west,south,east,north] in frame CRS), or render (layoutId). '
+      + 'Asset edits also accept asset_id, version, and snapshotDigest or snapshot_id.',
     parameters: {
       revision: { type: 'integer', required: true },
       edit: { type: 'object', additionalProperties: true, required: true, description: 'An action and its fields.' },
     },
     output,
     async execute({ revision, edit }, execution) {
-      const parsed = wire.edit.safeParse(edit)
-      if (!parsed.success) throw new ToolArgsError(['Specify one supported QGIS edit action and its fields.'])
-      return project(execution).sync(revision, parsed.data)
+      const worker = project(execution)
+      try {
+        if (edit.action === 'render' && typeof edit.layoutId === 'string') {
+          const { png, ...metadata } = await worker.renderLayout(edit.layoutId, revision)
+          return { ...metadata, bytes: png.length }
+        }
+        const parsed = wire.edit.safeParse(edit)
+        if (!parsed.success) throw new ToolArgsError(['Specify one supported QGIS edit action and its fields.'])
+        const workflow = execution.toolSet && 'gisWorkflow' in execution.toolSet ? execution.toolSet.gisWorkflow : undefined
+        const snapshotDigest = workflow === undefined ? undefined
+          : workflow && typeof workflow === 'object' && 'assetSnapshotDigest' in workflow ? workflow.assetSnapshotDigest : null
+        return await worker.sync(revision, parsed.data, { snapshotDigest, signal: execution.signal })
+      } catch (error) {
+        if (error instanceof StudioError) throw new ToolArgsError([error.message])
+        throw error
+      }
     },
   })))
 }
