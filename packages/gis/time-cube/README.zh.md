@@ -40,6 +40,10 @@ kind: package-bundle
 UInt16 QA GeoTIFF 保留源网格。每个 UTC 时间桶依次提供四个波段（`n_total`、`n_valid`、`n_excluded_qa`、`n_nodata`）。波段说明以从零开始的桶序号结尾。零表示计数。工作进程使用锁定 wheel 自带的投影数据库，在发布前核对坐标系、仿射变换和每个像元的计数。
 
 <a id="dev-note"></a>
+每条观测中的 `asset_ref` 和 `qa_ref`接受工作区相对路径、完整的 `gis_format_decode` 回执或精简的 GeoTIFF 引用。仍可使用登记 ID。文件路径必须唯一匹配一条登记记录。精简引用包含 `artifact_kind: "geotiff"`，并直接提供一组 `path` 和 `sha256`，也可将这组字段放在 `files[0]`。配方在读取前校验文件哈希，并在 `decodedSources` 中记录已核验的引用和解码元数据。现有数据授权和科学输入要求继续适用。部署配置可将沙箱的 `memoryTierGiB` 设为 1、2 或 4，并将 `stagingBytes` 设为正整数。
+
+执行自定义时间立方体算子时，调用 `gis_extension_run_operator` 并设置 `capability_tag: "time_cube"`，以选择唯一匹配的已批准算子。如果已选定该标签下获批的 `extension_id`，则省略 `capability_tag`。通过 `snapshot_id` 固定版本，在 `inputs` 中将别名映射到解码产物路径，在 `params` 中传入算法参数。
+
 ## 开发备注
 
 无。

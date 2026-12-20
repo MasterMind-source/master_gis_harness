@@ -7,9 +7,11 @@ import schema from '@deepseek-ai/schemastery'
 import type { Session } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-sandbox-policy'
 import { emitReceiptV2 } from '@deepseek-ai/dsh-gis-plugin-catalog/contracts'
-import { publishArtifacts, SandboxError, withSandbox } from '@deepseek-ai/dsh-gis-sandbox-runner'
+import { publishArtifacts, resolveSandboxBudget, SandboxError, withSandbox } from '@deepseek-ai/dsh-gis-sandbox-runner'
 import { defineTool, type ToolRunContext } from '@deepseek-ai/dsh-tools'
 import { z } from 'zod'
+import { experimentSourceSpec, normalizeSource, sourceRequest } from './decoded-source.ts'
+import { scienceFields, scienceParameters } from './science.ts'
 
 /** Canonical plugin ID. */
 export const name = 'gis-geoai-lab'
@@ -54,13 +56,15 @@ const digest = (value: string | Buffer) => createHash('sha256').update(value).di
 const reviewSpec = z.strictObject({
   expId: z.string().regex(/^[A-Za-z0-9][\w-]{0,63}$/),
   script: z.string().min(1).refine(s => s.isWellFormed() && !s.includes('\0')),
-  inputs: z.array(z.strictObject({
-    path: z.string().regex(/^assets\/(?:[\w-][\w.-]*\/)*[\w-][\w.-]*\.(?:tiff?|png|jpg|csv|json|geojson|npy|npz)$/i),
-    sha256: z.string().regex(/^[a-f0-9]{64}$/),
-  })).max(64),
+  inputs: z.array(sourceRequest).max(64),
+  ...scienceFields,
 })
 
-type Review = z.infer<typeof reviewSpec>
+type ReviewInput = z.infer<typeof reviewSpec>
+type PinnedReviewInput = Omit<ReviewInput, 'inputs'> & { inputs: Exclude<ReviewInput['inputs'][number], string>[] }
+type Reference = ReturnType<typeof normalizeSource>
+type Review = Omit<ReviewInput, 'inputs'> & { inputs: Reference[] }
+
 type Grant = { nonce: string; approval: string }
 
 declare module '@deepseek-ai/cordis' {
@@ -69,10 +73,10 @@ declare module '@deepseek-ai/cordis' {
       /**
        * Issue only after an independent human approval. Replaces this Session's pending grant.
        * @param session - Live writable Session.
-       * @param request - Reviewed destination, exact script and input digests.
+       * @param request - Reviewed destination, exact script, input digests and sandbox options.
        * @returns A fresh nonce and single-use credential. Never persist this pair in configuration.
        */
-      approveOnce(session: Session, request: Review): Grant
+      approveOnce(session: Session, request: PinnedReviewInput): Grant
     }
   }
 }
@@ -95,10 +99,15 @@ class LabError extends Error {
   }
 }
 
-function parseReview(request: unknown): Review {
+function parseReview(request: unknown, approved: readonly Reference[] = []): Review {
   const parsed = reviewSpec.safeParse(request)
   if (!parsed.success) throw new LabError('INVALID_REQUEST')
-  return parsed.data
+  return { ...parsed.data, inputs: parsed.data.inputs.map((input) => {
+    if (typeof input !== 'string') return normalizeSource(input, ['geotiff', 'parquet', 'geoparquet'])
+    const match = approved.find(reference => reference.path === input)
+    if (!match) throw new LabError('APPROVAL_REQUIRED')
+    return match
+  }) }
 }
 
 /**
@@ -117,7 +126,7 @@ export async function apply(ctx: Context, config: Config) {
   }
   if (depsRoot && ((workspaceRoot + sep).startsWith(depsRoot + sep)
     || (depsRoot + sep).startsWith(workspaceRoot + sep))) throw new LabError('INVALID_CONFIG')
-  const pending = new WeakMap<Session, Grant & { binding: string }>()
+  const pending = new WeakMap<Session, Grant & { binding: string; inputs: Reference[] }>()
   const active = new Set<Promise<unknown>>()
   const lifetime = new AbortController()
   let uncertain = false
@@ -140,12 +149,12 @@ export async function apply(ctx: Context, config: Config) {
       const reviewed = parseReview(request)
       const nonce = randomBytes(16).toString('hex')
       const approval = randomBytes(32).toString('hex')
-      pending.set(session, { nonce, approval, binding: binding(session, nonce, reviewed) })
+      pending.set(session, { nonce, approval, binding: binding(session, nonce, reviewed), inputs: reviewed.inputs })
       return { nonce, approval }
     },
   })
 
-  async function execute(args: Review & Grant & { device: string }, exec: ToolRunContext) {
+  async function execute(args: Grant & { device: string; [key: string]: unknown }, exec: ToolRunContext) {
     if (args.device !== 'cpu') throw new LabError('BLOCKED_NO_HW_VRAM_ISOLATION')
     const session = exec.agent?.session
     if (!session || exec.agent.id !== session.id) throw new LabError('PATH_DENIED')
@@ -154,7 +163,7 @@ export async function apply(ctx: Context, config: Config) {
     const grant = pending.get(session)
     if (!grant || grant.approval !== approval || grant.nonce !== nonce) throw new LabError('APPROVAL_REQUIRED')
     pending.delete(session)
-    const request = parseReview(raw)
+    const request = parseReview(raw, grant.inputs)
     if (grant.binding !== binding(session, nonce, request)) throw new LabError('APPROVAL_REQUIRED')
     const deadline = AbortSignal.timeout(timeoutMs)
     const signal = AbortSignal.any([deadline, lifetime.signal, exec.signal])
@@ -174,13 +183,14 @@ export async function apply(ctx: Context, config: Config) {
   const text = { type: 'string', required: true } as const
   const tool = defineTool({
     name: 'geoai.run_python',
-    description: 'Run one independently reviewed Python script offline on CPU. Write metrics.jsonl and flat eval- or checkpoints- files under /output.',
+    description: 'Run one independently reviewed Python script offline on CPU. Write metrics.jsonl and flat eval- or checkpoints- files under /output. For approved experiment operators, call gis_extension_run_operator with capability_tag geoai.lab.',
     parameters: {
       expId: { ...text, description: 'Unused experiment name under runs.' },
       device: { ...text, description: 'Only cpu is permitted.' },
       script: { ...text, description: 'Exact reviewed Python source.' },
-      inputs: { type: 'array', required: true, items: { type: 'object', additionalProperties: false,
-        properties: { path: { ...text, description: 'Self-contained assets/ file, visible under /input/assets/.' }, sha256: text } } },
+      inputs: { type: 'array', required: true, items: experimentSourceSpec,
+        description: 'Reviewed assets/ files or gis_format_decode references. A path alone reuses the SHA-256 from its review.' },
+      ...scienceParameters,
       nonce: { ...text, description: 'Request nonce from the reviewer.' },
       approval: { ...text, description: 'One-use credential from the independent reviewer.' },
     },
@@ -203,7 +213,8 @@ export async function apply(ctx: Context, config: Config) {
 }
 
 function identity(request: Review) {
-  return { expId: request.expId, scriptSha256: digest(request.script), inputs: request.inputs }
+  const { expId, script, inputs, image, memoryTierGiB, stagingBytes } = request
+  return { expId, scriptSha256: digest(script), inputs, image, memoryTierGiB, stagingBytes }
 }
 
 const metric = z.strictObject({
@@ -227,21 +238,31 @@ async function runExperiment(config: Config, request: Review,
   const { workspaceRoot: root, inputBytes, outputBytes, memoryBytes, stdoutBytes } = config
   const parent = await lstat(root, { bigint: true })
   if (!parent.isDirectory()) throw new SandboxError('PATH_DENIED')
-  const inputs = request.inputs.map(entry => ({
-    ...entry, name: entry.path, maxBytes: inputBytes, sameMount: true, exactBytes: true,
+  const inputs = request.inputs.map(({ path, sha256 }) => ({
+    path, sha256, name: path, maxBytes: inputBytes, sameMount: true, exactBytes: true,
   }))
+  const decodedSources = request.inputs.filter(entry => 'artifact_kind' in entry)
+  const { memoryTierGiB, stagingBytes } = request
+  const parquet = request.inputs.some(entry => /\.(?:geo)?parquet$/iu.test(entry.path))
+  const image = request.image ?? (parquet ? 'sci' : 'gis-oci-cpu')
+  if (parquet && image !== 'sci') throw new LabError('INVALID_REQUEST')
+  const budget = { memoryBytes, ...(memoryTierGiB !== undefined && { memoryTierGiB }),
+    ...(stagingBytes !== undefined && { stagingBytes }) }
+  const limits = resolveSandboxBudget(budget)
   const products: Record<string, Buffer | string> = {
     'scripts/experiment.py': request.script,
-    'config/request.json': json({ ...identity(request), ...invocation, device: 'cpu' }),
+    'config/request.json': json({ ...identity(request), ...invocation, device: 'cpu', ...(image === 'sci' && { image }) }),
   }
   await withSandbox({
-    root, worker: join(python, 'backend.py'), resources, inputs, inputBytes, outputBytes, memoryBytes, stdoutBytes,
-    image: 'gis-oci-cpu',
-    ...(config.depsRoot ? { deployment: { kind: 'deps', root: config.depsRoot } } : {}),
+    root, worker: join(python, 'backend.py'), resources, inputs, inputBytes, outputBytes, ...budget, stdoutBytes, image,
+    ...(image !== 'sci' && config.depsRoot ? { deployment: { kind: 'deps', root: config.depsRoot } } : {}),
   }, signal, async (job) => {
     await job.prepare('experiment.py', request.script)
     authorize()
-    const { outputs } = await job.run({ memoryBytes })
+    const { outputs } = await job.run({
+      memoryBytes: limits.memoryBytes,
+      decodedSources: decodedSources.map(({ path, artifact_kind }) => ({ path, artifact_kind })),
+    })
     await job.readback()
     for (const [name, file] of Object.entries(outputs)) {
       const match = /^(eval|checkpoints)-([\w-][\w.-]*)$/.exec(name)
@@ -271,7 +292,8 @@ async function runExperiment(config: Config, request: Review,
     qc: { status: 'PASSED', readbackPassed: true }, execution: { state: 'completed', exitCode: 0 },
   }
   const readback = { fileCount: files.length, scriptMetricRows: metricRows }
-  const receipt = emitReceiptV2({ ...base, readback })
+  const receipt = { ...emitReceiptV2({ ...base, readback }),
+    ...(image === 'sci' && { image }), ...(decodedSources.length ? { decodedSources } : {}) }
   products['receipt.json'] = json(receipt)
   if (Object.values(products).reduce((sum, bytes) => sum + Buffer.byteLength(bytes), 0) > outputBytes) {
     throw new SandboxError('BUDGET_EXCEEDED')

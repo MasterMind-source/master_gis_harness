@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { createHash } from 'node:crypto'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -141,6 +142,14 @@ test('GeoAI tools compose through the Loader', async t => {
     assert.equal(shared.gpu.uuid, full.devices[0].uuid)
     assert.equal(shared.policy.selectedArbitraryGpuScript, 'DISALLOWED')
   })
+  await t.test('scientific CPU experiment placement carries the reviewed runner settings', async () => {
+    const value = await plan('plan_hardware', { workload: 'cpu', image: 'sci', memoryTierGiB: 2, stagingBytes: 64 * 2 ** 20, profile: live })
+    assert.deepEqual(value.cpuExperiment, {
+      tool: 'geoai.run_python', sandbox: { image: 'sci', memoryTierGiB: 2, stagingBytes: 64 * 2 ** 20 },
+      runnableInSandbox: true, executionAuthorized: false,
+      operator: { tool: 'gis_extension_run_operator', args: { capability_tag: 'geoai.lab' } },
+    })
+  })
   await t.test('invalid planning requests stop before probing', async () => {
     const before = ctx.gisHardwareAdvisor.samples
     const forged = structuredClone(live)
@@ -204,6 +213,8 @@ test('GeoAI tools compose through the Loader', async t => {
         })
         assert.equal(value.profileSource, 'live')
         assert.equal(value.backend, 'cpu')
+        assert.equal(value.sandbox.image, estimator === 'scikit-learn' ? 'sci' : 'gis-oci-cpu')
+        assert.deepEqual(value.operator, { tool: 'gis_extension_run_operator', args: { capability_tag: 'geoai.tabular_ml' } })
         assert.equal(value.runnableInSandbox, true)
         assert.equal(value.threadBudgets.OMP_NUM_THREADS, 4)
         assert.equal(value.folds, 3)
@@ -239,14 +250,37 @@ test('tabular scaffolding can use conservative CPU defaults without a hardware a
   const ctx = await boot('geoai-tabular-test', config, undefined, undefined, new URL('../', import.meta.url).href)
   t.after(() => ctx.fiber.dispose())
   const session = ctx.sessions.create('tabular-fixture', { meta: { cwd: root } })
-  const { results } = await ctx.tools.execute({
-    agent: { id: session.id, ctx, session }, signal: AbortSignal.timeout(5000),
-    calls: [{ id: 'offline-tabular', type: 'tool-call', name: 'geoai.scaffold_tabular',
-      arguments: JSON.stringify({ task: 'classification', target: 'label', features: ['feature'] }) }],
-  })
-  const result = results[0].result
+  let sequence = 0
+  const base = { task: 'classification', target: 'label', features: ['feature'] }
+  async function run(args) {
+    const { results: [entry] } = await ctx.tools.execute({
+      agent: { id: session.id, ctx, session }, signal: AbortSignal.timeout(5000),
+      calls: [{ id: 'offline-tabular-' + ++sequence, type: 'tool-call', name: 'geoai.scaffold_tabular',
+        arguments: JSON.stringify({ ...base, ...args }) }],
+    })
+    return entry.result
+  }
+  const result = await run({})
   assert.equal(result.isError, false, JSON.stringify(result.content))
   assert.equal(result.value.plan.profileSource, 'default')
   assert.equal(result.value.plan.runnableInSandbox, null)
   assert.equal(result.value.plan.threadBudgets.OMP_NUM_THREADS, 1)
+  const path = 'assets/observations.parquet'
+  const bytes = Buffer.from('pinned plan input')
+  const sha256 = createHash('sha256').update(bytes).digest('hex')
+  await mkdir(join(root, 'assets'))
+  await writeFile(join(root, path), bytes)
+  const value = { artifact_kind: 'geoparquet', row_count: 10 }
+  const inputPath = { format: 'geoparquet', value, files: [{ path, sha256 }] }
+  const decoded = await run({ inputPath, memoryTierGiB: 1, stagingBytes: 64 * 2 ** 20 })
+  assert.equal(decoded.isError, false, JSON.stringify(decoded.content))
+  const plan = decoded.value.plan
+  assert.deepEqual(plan.decodedSources, [{ path, sha256, format: 'geoparquet', artifact_kind: 'geoparquet', metadata: value }])
+  assert.deepEqual(plan.sandbox, { image: 'sci', memoryTierGiB: 1, stagingBytes: 64 * 2 ** 20 })
+  assert.match(plan.script, new RegExp(sha256))
+  for (const args of [
+    { inputPath: { ...inputPath, value: { artifact_kind: 'geotiff' } } },
+    { inputPath: { ...inputPath, files: [{ path, sha256: '0'.repeat(64) }] } },
+    { inputPath, memoryTierGiB: 3 },
+  ]) assert.equal((await run(args)).isError, true)
 })

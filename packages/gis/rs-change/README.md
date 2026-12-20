@@ -24,7 +24,7 @@ For spectral transitions pass only `composite`. Supply the approved earlier and 
 
 The following reference includes deployment and verification details.
 
-Enable the optional Linux x64 bundle with a writable Session workspace. Each configured pair approves two single-band NDVI GeoTIFFs, a Byte comparison mask, and a `gis-harness/two-date-ndvi-input@1.0` JSON declaration by relative `assets/` path and SHA-256. The declaration binds both dates, asset hashes, the NDVI definition and source, and mask source history.
+Enable the optional Linux x64 bundle with a writable Session workspace. Each configured pair approves two single-band NDVI GeoTIFFs, a Byte comparison mask, and a `gis-harness/two-date-ndvi-input@1.0` JSON declaration by workspace-relative path and SHA-256. Raster paths can be under `assets/` or `runs/`. Declarations live under `assets/`. The declaration binds both dates, asset hashes, the NDVI definition and source, and mask source history.
 
 Call `raster.change_detect` with `before`, `after`, `mask`, `negative_threshold`, `positive_threshold`, and a new `output` directory under `runs/`. Supply a negative and positive threshold within [-2, 2]. Use physical NDVI Float32 with unit `1` and identity scaling, and mask values 1 for include, 0 for exclude, and 255 for unknown. The three classic GeoTIFFs must share a north-up projected metre grid, dimensions and pixel registration. Limits are 2048 pixels per axis and 24 MiB per input raster.
 
@@ -33,6 +33,10 @@ Call `raster.change_detect` with `before`, `after`, `mask`, `negative_threshold`
 Use the pinned Fedora 43 GDAL 3.11.5, PROJ 9.6.2, CPython 3.14 and NumPy 2.3.5 runtime. A grid mismatch, unknown mask code, or empty comparison domain fails before publication. `CANCELLED` confirms the operation stopped before publication. `OUTCOME_UNKNOWN` requires workspace inspection before retry.
 
 The native result and receipt report the valid-cell count and range measured from the reopened delta raster. The class raster is checked against the same valid-cell domain. The tool result and receipt include `gis.receipt.v2` facts tied to the SHA-256 of the primary artifact.
+
+Use a workspace-relative path, a full `gis_format_decode` receipt, or a compact GeoTIFF reference in `before`, `after` and `mask`. A compact reference carries `artifact_kind: "geotiff"` and one `path`/`sha256` pair, either directly or in `files[0]`. The recipe verifies the file digest before using it and records the verified reference and decoder metadata in `decodedSources`. Existing data approvals and scientific input requirements apply. Deployment config can set `memoryTierGiB` to 1, 2 or 4 and `stagingBytes` to a positive integer for the sandbox runner.
+
+For a custom change detector, call `gis_extension_run_operator` with `capability_tag: "rs.change"` to select a unique approved operator. When choosing an approved `extension_id` for this tag, omit `capability_tag`. Pass `snapshot_id` to pin the version, map the decoded artifact paths to aliases in `inputs`, and supply algorithm settings in `params`.
 
 ## Dev Note
 

@@ -1,4 +1,5 @@
 /** Fixed and bounded JSON parameters and public Tool receipt types. */
+import { decodedInput, decodedSourcesSpec } from './decoded-source.ts'
 import { receiptFields } from './v8.ts'
 import type { ParameterSchemaSpec, InferValue } from '@deepseek-ai/dsh-tools'
 
@@ -25,7 +26,7 @@ export type Request = {
   validation: { scheme: 'spatial_block'; folds: number; blockSize: number; seed: number }
 }
 export const parameters = {
-  input: { ...text, required: true, description: 'Session-relative local GeoPackage with a stored 2-D point layer.' },
+  input: { ...decodedInput, description: 'Session-relative point GeoPackage or GeoParquet path, or a GeoParquet decode reference.' },
   outputDir: { ...text, required: true, description: 'New Session-relative output directory; never overwrites.' },
   layer: { ...text, required: true, description: 'Exact stored point-layer name.' },
   valueField: { ...text, required: true, description: 'Exact finite numeric observation field; Boolean values are rejected.' },
@@ -96,6 +97,7 @@ export const publishedSchema = {
   properties: {
     ...receiptSchema.properties,
     ...receiptFields,
+    decodedSources: decodedSourcesSpec,
     tool: { ...labelField, const: 'spatial.interpolate' },
     plugin: { ...labelField, const: 'gis-stat-interpolation' },
     pluginVersion: labelField, sessionId: labelField, callId: labelField,
@@ -120,7 +122,7 @@ export function validateRequest(value: Record<string, unknown>, maxCells: number
   const bounded = (v: unknown, min: number, max: number, int = false): v is number =>
     safe(v) && v >= min && v <= max && (!int || Number.isSafeInteger(v))
   const label = (v: unknown, limit: number) => typeof v === 'string' && v.length > 0 && v.length <= limit && v.trim() === v && Array.from(v).every(c => c >= ' ' && c !== '\x7f')
-  if (!path(req.input) || typeof req.input !== 'string' || !req.input.endsWith('.gpkg') || !path(req.outputDir) || typeof req.outputDir !== 'string' || !req.outputDir.split('/').every((part: string) => /^[A-Za-z0-9_-][A-Za-z0-9_.-]*$/.test(part))
+  if (!path(req.input) || typeof req.input !== 'string' || !/\.(?:gpkg|(?:geo)?parquet)$/iu.test(req.input) || !path(req.outputDir) || typeof req.outputDir !== 'string' || !req.outputDir.split('/').every((part: string) => /^[A-Za-z0-9_-][A-Za-z0-9_.-]*$/.test(part))
       || !label(req.layer, 128) || !label(req.valueField, 128) || req.method !== 'idw'
       || typeof req.crs !== 'string' || !/^EPSG:[1-9][0-9]{0,5}$/.test(req.crs) || req.crs === 'EPSG:4326' || req.crs === 'EPSG:4269' || req.crs === 'EPSG:3857'
       || typeof req.valueUnit !== 'string' || !label(req.valueUnit, 32) || !/^[\x21-\x7e]+$/.test(req.valueUnit) || /^(unknown|unspecified|n\/a|\?|-)$/i.test(req.valueUnit)

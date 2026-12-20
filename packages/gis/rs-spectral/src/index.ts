@@ -11,6 +11,7 @@ import { open, readFile } from 'node:fs/promises'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { z } from 'zod'
+import { bindDecodedSource, rasterPath, rasterSource, type DecodedSources } from './decoded-source.ts'
 import profile from './backend-profile.json' with { type: 'json' }
 import { artifactReceipt, governance, outputSchema, pluginId, toolName as tool } from './v8.ts'
 
@@ -52,7 +53,7 @@ const fail = (code: keyof typeof errors): never => { throw new SpectralError(cod
 const indexName = 'NDWI_MCFEETERS'
 const formulaVersion = 'mcfeeters-1996-v1'
 const denominatorMinimum = 1e-6
-const safeRaster = /^assets\/(?:[a-zA-Z0-9][a-zA-Z0-9_.-]{0,79}\/){0,5}[a-zA-Z0-9][a-zA-Z0-9_.-]{0,96}\.[tT][iI][fF](?:[fF])?$/u
+const safeRaster = /^(?:assets|runs)\/(?:[a-zA-Z0-9][a-zA-Z0-9_.-]{0,79}\/){0,5}[a-zA-Z0-9][a-zA-Z0-9_.-]{0,96}\.[tT][iI][fF](?:[fF])?$/u
 const safeDeclaration = /^assets\/(?:[a-zA-Z0-9][a-zA-Z0-9_.-]{0,79}\/){0,5}[a-zA-Z0-9][a-zA-Z0-9_.-]{0,96}\.json$/u
 const safeRun = /^runs\/[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/u
 const label = z.string().min(1).max(500).refine(value => value === value.trim() && !/\p{Cc}/u.test(value))
@@ -67,6 +68,8 @@ const requestSpec = z.discriminatedUnion('index', [
 type Request = z.infer<typeof requestSpec>
 const configSpec = z.strictObject({
   workspaceRoot: z.string().refine(canonical),
+  memoryTierGiB: z.union([z.literal(1), z.literal(2), z.literal(4)]).nullish(),
+  stagingBytes: z.int().positive().nullish(),
   assets: z.array(z.strictObject({
     path: z.string().regex(safeRaster), sha256: z.string().regex(digest),
     declaration: z.strictObject({ path: z.string().regex(safeDeclaration), sha256: z.string().regex(digest) }),
@@ -76,8 +79,10 @@ const configSpec = z.strictObject({
 /** Deployment approval binds the bytes of a GeoTIFF and its matching reflectance declaration. */
 export type Config = z.infer<typeof configSpec>
 
-export const Config: schema<Config> = schema.object({
+export const Config = schema.object({
   workspaceRoot: schema.string().required(),
+  memoryTierGiB: schema.union([schema.const(1), schema.const(2), schema.const(4)]),
+  stagingBytes: schema.number().step(1).min(1),
   assets: schema.array(schema.object({
     path: schema.string().required(), sha256: schema.string().required(),
     declaration: schema.object({ path: schema.string().required(), sha256: schema.string().required() }).required(),
@@ -162,15 +167,15 @@ class Runner {
     await this.pending?.catch(() => undefined)
   }
 
-  async execute(request: Request, exec: ToolRunContext, backend: { build: string }) {
+  async execute(request: Request, exec: ToolRunContext, backend: { build: string }, decodedSources: DecodedSources) {
     if (this.uncertain) return fail('OUTCOME_UNKNOWN')
     if (this.pending) return fail('BUSY')
-    const call = this.inspect(request, exec, backend)
+    const call = this.inspect(request, exec, backend, decodedSources)
     this.pending = call
     try { return await call } finally { delete this.pending }
   }
 
-  private async inspect(request: Request, exec: ToolRunContext, backend: { build: string }) {
+  private async inspect(request: Request, exec: ToolRunContext, backend: { build: string }, decodedSources: DecodedSources) {
     const root = this.config.workspaceRoot
     const session = exec.agent?.session
     if (!session || exec.agent.id !== session.id || session.header.cwd !== root) return fail('PATH_DENIED')
@@ -181,12 +186,17 @@ class Runner {
     authorize()
     const asset = this.config.assets.find(item => item.path === request.input)
     if (!asset) return fail('PATH_DENIED')
+    bindDecodedSource(asset, decodedSources)
     const timeout = AbortSignal.timeout(limits.timeoutMs)
     const signal = AbortSignal.any([exec.signal, this.lifetime.signal, timeout])
     const filename = request.index === 'ndvi' ? 'ndvi.tif' : 'ndwi.tif'
     try {
+      const { memoryTierGiB, stagingBytes } = this.config
       const summary = await withSandbox({
-        ...runtime, root, inputs: [
+        ...runtime, root,
+        ...(memoryTierGiB != null && { memoryTierGiB }),
+        ...(stagingBytes != null && { stagingBytes }),
+        inputs: [
           { ...asset.declaration, name: 'reflectance.json', maxBytes: limits.maxDeclarationBytes },
           { path: asset.path, sha256: asset.sha256, name: 'reflectance.tif', maxBytes: limits.maxRasterBytes },
         ], destination: { path: request.output, directory: true, files: [filename, 'summary.json', 'receipt.json'] },
@@ -236,6 +246,7 @@ class Runner {
         const { status: _status, ...gridAndCounts } = result
         const summary = {
           schema_id: 'gis-harness/spectral-index-result@1.0', status: 'SUCCEEDED', recipe_id: ndvi ? 'gdal_ndvi_v1' : 'gdal_mcfeeters_ndwi_v1',
+          ...(decodedSources.length > 0 && { decodedSources }),
           call_id: String(exec.callId), session_id: String(session.id),
           index: request.index, formulaVersion: ndvi ? 'ndvi-v1' : formulaVersion,
           formula: ndvi ? '(nir - red) / (nir + red)' : '(green - nir) / (green + nir)',
@@ -301,9 +312,11 @@ export async function apply(ctx: Context, config: Config) {
   const backend = await runner.preflight()
   const registration = defineTool({
     name: tool,
-    description: 'Compute NDVI or McFeeters NDWI from approved physical reflectance. Returns an index raster and a receipt.',
+    description: 'Compute NDVI or McFeeters NDWI from approved physical reflectance. Returns an index raster and a receipt.'
+      + ' For a custom algorithm, call gis_extension_run_operator with capability_tag "rs.spectral" or choose an approved extension_id for that tag.'
+      + ' Forward snapshot_id when pinned, map artifact paths to inputs by alias, and pass the operator parameters in params.',
     parameters: {
-      input: { type: 'string', required: true, description: 'Operator-approved physical reflectance GeoTIFF under assets' },
+      input: { ...rasterSource, description: 'Approved physical reflectance GeoTIFF path or decode receipt.' },
       index: { type: 'string', required: true, enum: ['ndvi', indexName], description: 'Spectral index to compute' },
       bandMap: { type: 'object', required: true, additionalProperties: false, description: 'Approved one-based band indices by role',
         properties: { green: { type: 'integer' }, red: { type: 'integer' }, nir: { type: 'integer', required: true } } },
@@ -313,9 +326,12 @@ export async function apply(ctx: Context, config: Config) {
     output: { schema: outputSchema,
       render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }] },
     execute(args, exec) {
-      const request = requestSpec.safeParse(args)
+      const decodedSources: DecodedSources = []
+      const request = requestSpec.safeParse({
+        ...args, input: rasterPath(args.input, decodedSources),
+      })
       if (!request.success) return fail('INVALID_REQUEST')
-      return runner.execute(request.data, exec, backend)
+      return runner.execute(request.data, exec, backend, decodedSources)
     },
   })
   ctx.effect(() => {

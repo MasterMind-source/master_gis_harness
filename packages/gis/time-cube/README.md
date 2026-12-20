@@ -36,6 +36,10 @@ Create a real `runs` directory in the writable Session workspace, then give an u
 
 The UInt16 QA GeoTIFF preserves the source grid. Each UTC bin contributes four bands in order (`n_total`, `n_valid`, `n_excluded_qa`, `n_nodata`). Band descriptions append the zero-based bin index. Zero is a count. The worker uses the projection databases bundled with the pinned wheels and checks the CRS, transform and every count before publication.
 
+Use a workspace-relative path, a full `gis_format_decode` receipt, or a compact GeoTIFF reference in `asset_ref` and `qa_ref` in each observation. Registered IDs also work. A path must identify one registration. A compact reference carries `artifact_kind: "geotiff"` and one `path`/`sha256` pair, either directly or in `files[0]`. The recipe verifies the file digest before using it and records the verified reference and decoder metadata in `decodedSources`. Existing data approvals and scientific input requirements apply. Deployment config can set `memoryTierGiB` to 1, 2 or 4 and `stagingBytes` to a positive integer for the sandbox runner.
+
+For a custom cube operator, call `gis_extension_run_operator` with `capability_tag: "time_cube"` to select a unique approved operator. When choosing an approved `extension_id` for this tag, omit `capability_tag`. Pass `snapshot_id` to pin the version, map the decoded artifact paths to aliases in `inputs`, and supply algorithm settings in `params`.
+
 ## Dev Note
 
 None.

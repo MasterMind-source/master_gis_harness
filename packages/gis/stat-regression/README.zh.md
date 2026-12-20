@@ -43,7 +43,9 @@ kind: package-bundle
 
 调用 `spatial.regression.prepare_from_samples` 时传入 `samples` 和未占用的 `output_name`。在 `assets/` 下提供用哈希绑定的 `raster-samples/1` 训练文件，含 3 至 2,000 个不同 ID、实测值与单位、投影坐标、来源收据和有效的 B3 > 0、B4 ≥ 0。适配器保持行序，记录采样文件、栅格和源表哈希。三个拟合输入及其清单一起发布至 `assets/<output_name>/`。拟合时直接传入返回的 `data` 和 `assumptions`。四项假设均为 `unknown`。
 
-调用 `spatial.regression.validate` 时保留训练表和编码文件。传入带拟合收据路径 `runs/<fit>/manifest.json` 和 SHA-256 的 `manifest`，用 `samples` 引用同一景影像上与训练点分离的验证点，用 `prediction` 引用最终单波段 Float32 或 Float64 GeoTIFF（.tif 或 .tiff，最多 128 MiB），另设未占用的 `output_name`。两个验证输入均使用 `assets/` 下哈希绑定的文件。实测单位、坐标参考系和网格须一致。
+调用 `spatial.regression.validate` 时保留训练表和编码文件。传入带拟合收据路径 `runs/<fit>/manifest.json` 和 SHA-256 的 `manifest`，用 `samples` 引用同一景影像上与训练点分离的验证点，用 `prediction` 引用最终单波段 Float32 或 Float64 GeoTIFF（.tif 或 .tiff，最多 128 MiB），另设未占用的 `output_name`。两个验证输入均从 `assets/` 暂存。实测单位、坐标参考系和网格须一致。
+
+预测输入也支持 `assets/` 路径、完整的 `gis_format_decode` 收据或简写 `geotiff` 引用。工具核验解码引用的 SHA-256，并在结果和验证清单记录 `decodedSources`。插件可设置 `memoryTierGiB`（1、2 或 4）及 `stagingBytes` 以限制沙箱资源。使用获准的空间归因或其他回归扩展时，调用 `gis_extension_run_operator` 并传入其公布的标签，例如 `stat.regression`。扩展描述符指定离线镜像。
 
 每个有效像元的存储值须等于截距加斜率乘以所配置的波段比值 后按栅格精度舍入一次的结果。遇到 NoData、错位或 `PREDICTION_MISMATCH` 时不发布结果。重试前先核对交付文件与系数。指标使用实际像元值。`R2_corr` 为皮尔逊相关系数的平方，`R2_1to1` 为 1 减去误差平方和与实测总离差平方和之比。RMSE 和 MAE 使用实测单位。`runs/<output_name>/` 下的收据和 `residuals.json` 保留角色、原始 ID、源行号、实测减预测的残差及方程预测值。
 

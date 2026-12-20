@@ -23,7 +23,7 @@ kind: package-bundle
 
 以下保留英文技术说明中的参数、示例和核验条件，便于与原始实现逐项核对。
 
-The optional Linux x64 bundle registers one tool, `raster.time_series.summarize`. Configure a writable Session workspace and approve each `series` entry with a `declaration` and its exact `rasters` set. Every file reference has an `assets/`-relative path and SHA-256.
+The optional Linux x64 bundle registers one tool, `raster.time_series.summarize`. Configure a writable Session workspace and approve each `series` entry with a `declaration` and its exact `rasters` set. Approvals bind workspace-relative paths and SHA-256 digests. Rasters can be under `assets/` or `runs/`. Declarations live under `assets/`.
 
 Use `gis-harness/ndvi-series-input@1.0` JSON with `quantity: NDVI`, `unit: "1"`, `encoding: PHYSICAL_VALUES`, `mask_encoding: 1_INCLUDE_0_EXCLUDE_255_UNKNOWN`, `ndvi_method`, and `alignmentStatus: UNVERIFIED`. Each of the 3–8 `epochs` gives a unique whole-second UTC `acquired` timestamp, `source`, `license`, `mask_source` and `ndvi` and `mask` file references. The tool sorts the epochs chronologically.
 
@@ -36,6 +36,10 @@ Use the pinned Fedora 43 GDAL 3.11.5, PROJ 9.6.2, CPython 3.14 and NumPy 2.3.5 r
 工作进程在拟合前检查经过秒数是否严格递增，并在发布前核对回读的观测次数直方图与有效斜率及中位数的覆盖范围。工具结果和回执中的 `gis.receipt.v2` 核验值绑定主要产物的 SHA-256。
 
 <a id="dev-note"></a>
+每个观测期声明中的 `ndvi` 和 `mask` 字段接受工作区相对路径、完整的 `gis_format_decode` 回执或精简的 GeoTIFF 引用。精简引用包含 `artifact_kind: "geotiff"`，并直接提供一组 `path` 和 `sha256`，也可将这组字段放在 `files[0]`。配方在读取前校验文件哈希，并在 `decodedSources` 中记录已核验的引用和解码元数据。现有数据授权和科学输入要求继续适用。部署配置可将沙箱的 `memoryTierGiB` 设为 1、2 或 4，并将 `stagingBytes` 设为正整数。
+
+执行Sen 斜率或 Mann–Kendall 趋势检验时，调用 `gis_extension_run_operator` 并设置 `capability_tag: "rs.time_series"`，以选择唯一匹配的已批准算子。如果已选定该标签下获批的 `extension_id`，则省略 `capability_tag`。通过 `snapshot_id` 固定版本，在 `inputs` 中将别名映射到解码产物路径，在 `params` 中传入算法参数。
+
 ## 开发备注
 
 无。

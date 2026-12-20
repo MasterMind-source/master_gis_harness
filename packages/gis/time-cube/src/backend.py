@@ -353,6 +353,7 @@ def execute(job,profile):
     manifest=Path("out/manifest.json")
     write_json(manifest,dict(
         schema_version="1",tool_id="cube.aggregate_rasters",tool_version="0.1.0",**job["execution"],
+        **({"decodedSources": job["decodedSources"]} if "decodedSources" in job else {}),
         inputs=lineage,grid_identity=grid,time_axis=axis,interval="[start,end)",count_precedence=["source_nodata","qa_excluded","valid"],
         operation=req["operation"],min_valid=req["min_valid"],measurement_kind=req["measurement_kind"],variable=variable,
         source_unit=req["unit"],unit=unit,scale=scaling[0],offset=scaling[1],limits=job["limits"],

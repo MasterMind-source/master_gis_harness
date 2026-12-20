@@ -72,8 +72,16 @@ test('the registered tool publishes measured evidence and rejects pending reflec
   })
   await apply(ctx, { workspaceRoot: root, ...config })
   assert.equal(registered.name, toolName)
+  assert.match(registered.description, /call gis_extension_run_operator with capability_tag "rs\.spectral"/u)
+  assert.match(registered.description, /extension_id[^.]+\. Forward snapshot_id[^,]+, map artifact paths to inputs by alias/u)
   for (const port of contract.inputs) assert.ok(Object.hasOwn(registered.parameters.properties, port.name))
   await assert.rejects(registered.execute({ ...args, ...invalid, output: 'runs/refused' }, execution), /UNIT_INVALID/)
+  const decoded = { format: 'hdf5', value: { artifact_kind: 'geotiff', selectors: { variable: 'reflectance' } },
+    files: [asset('reflectance')] }
+  await assert.rejects(registered.execute({ ...args, input: { ...decoded, value: { artifact_kind: 'geoparquet' } }, output: 'runs/refused' }, execution),
+    /INVALID_ARTIFACT_KIND/)
+  await assert.rejects(registered.execute({ ...args, input: { ...decoded, files: [{ ...decoded.files[0], sha256: 'f'.repeat(64) }] },
+    output: 'runs/refused' }, execution), /INPUT_CHANGED/)
   assert.deepEqual(readdirSync(join(root, 'runs')), [])
 
   const readFile = fsPromises.readFile
@@ -111,6 +119,11 @@ test('the registered tool publishes measured evidence and rejects pending reflec
     "assert data[0, 0] == 3 and data[0, 2] == .5 and np.isnan(data[[0, 1], [1, 2]]).all()")
   await assert.rejects(registered.execute({ ...args, output: 'runs/verified' }, execution), /OUTPUT_CONFLICT/)
   assert.equal(sha256(readFileSync(join(root, result.output.path))), hash)
+  const adopted = await registered.execute({ ...args, input: decoded, output: 'runs/decoded' }, execution)
+  assert.deepEqual(validateJsonSchemaValue(registered.output.schema, adopted), [])
+  assert.deepEqual(adopted.decodedSources, [{ ...decoded.files[0], format: decoded.format, artifact_kind: 'geotiff', metadata: decoded.value }])
+  assert.deepEqual(adopted.verifiedFacts, result.verifiedFacts)
+  assert.deepEqual(JSON.parse(readFileSync(join(root, adopted.receiptRef), 'utf8')).decodedSources, adopted.decodedSources)
 })
 
 function makeFixture(root) {

@@ -33,10 +33,10 @@ def relative(path):
 def validate(request, limits):
     fields(request, 'input outputDir layer valueField crs valueUnit observationSupport extent cellSize method '
                     'duplicatePolicy missingPolicy missingSentinels extrapolation idw validation')
-    require(relative(request['input']) and request['input'].lower().endswith('.gpkg')
+    require(relative(request['input']) and request['input'].lower().endswith(('.gpkg', '.parquet', '.geoparquet'))
             and relative(request['outputDir'])
             and all(re.fullmatch(r'[A-Za-z0-9_-][A-Za-z0-9_.-]*', part) for part in request['outputDir'].split('/')),
-            'PATH', 'Use a Session-relative GeoPackage and a new ASCII output directory below an existing parent')
+            'PATH', 'Use a Session-relative GeoPackage or GeoParquet and a new ASCII output directory below an existing parent')
     require(all(label(request[key], 128) for key in ('layer', 'valueField')), 'PARAMETER', 'Specify the exact layer and field names')
     require(isinstance(request['crs'], str) and re.fullmatch(r'EPSG:[1-9][0-9]{0,5}', request['crs']) and request['crs'] not in {'EPSG:4326','EPSG:4269','EPSG:3857'},
             'INPUT_CRS', 'Specify a projected EPSG CRS')

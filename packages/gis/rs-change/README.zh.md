@@ -25,7 +25,7 @@ kind: package-bundle
 
 以下保留英文技术说明中的参数、示例和核验条件，便于与原始实现逐项核对。
 
-Enable the optional Linux x64 bundle with a writable Session workspace. Each configured pair approves two single-band NDVI GeoTIFFs, a Byte comparison mask, and a `gis-harness/two-date-ndvi-input@1.0` JSON declaration by relative `assets/` path and SHA-256. The declaration binds both dates, asset hashes, the NDVI definition and source, and mask source history.
+Enable the optional Linux x64 bundle with a writable Session workspace. Each configured pair approves two single-band NDVI GeoTIFFs, a Byte comparison mask, and a `gis-harness/two-date-ndvi-input@1.0` JSON declaration by workspace-relative path and SHA-256. Raster paths can be under `assets/` or `runs/`. Declarations live under `assets/`. The declaration binds both dates, asset hashes, the NDVI definition and source, and mask source history.
 
 Call `raster.change_detect` with `before`, `after`, `mask`, `negative_threshold`, `positive_threshold`, and a new `output` directory under `runs/`. Supply a negative and positive threshold within [-2, 2]. Use physical NDVI Float32 with unit `1` and identity scaling, and mask values 1 for include, 0 for exclude, and 255 for unknown. The three classic GeoTIFFs must share a north-up projected metre grid, dimensions and pixel registration. Limits are 2048 pixels per axis and 24 MiB per input raster.
 
@@ -36,6 +36,10 @@ Use the pinned Fedora 43 GDAL 3.11.5, PROJ 9.6.2, CPython 3.14 and NumPy 2.3.5 r
 原生结果和回执记录从重新打开的差值栅格读取的有效像元数及数值范围。分类栅格使用同一有效像元域进行核对。工具结果和回执中的 `gis.receipt.v2` 核验值绑定主要产物的 SHA-256。
 
 <a id="dev-note"></a>
+`before`、`after` 和 `mask`接受工作区相对路径、完整的 `gis_format_decode` 回执或精简的 GeoTIFF 引用。精简引用包含 `artifact_kind: "geotiff"`，并直接提供一组 `path` 和 `sha256`，也可将这组字段放在 `files[0]`。配方在读取前校验文件哈希，并在 `decodedSources` 中记录已核验的引用和解码元数据。现有数据授权和科学输入要求继续适用。部署配置可将沙箱的 `memoryTierGiB` 设为 1、2 或 4，并将 `stagingBytes` 设为正整数。
+
+执行自定义变化检测时，调用 `gis_extension_run_operator` 并设置 `capability_tag: "rs.change"`，以选择唯一匹配的已批准算子。如果已选定该标签下获批的 `extension_id`，则省略 `capability_tag`。通过 `snapshot_id` 固定版本，在 `inputs` 中将别名映射到解码产物路径，在 `params` 中传入算法参数。
+
 ## 开发备注
 
 无。

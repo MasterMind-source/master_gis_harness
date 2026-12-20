@@ -26,6 +26,8 @@ kind: package-bundle
 
 人工核对脚本原文、目的地和数据后，可信宿主调用 `ctx.get('gisGeoaiReview').approveOnce(session, { expId, script, inputs })`。每项输入包含相对路径 `path`（位于 `assets/` 下）及小写 SHA-256 摘要 `sha256`。支持独立的 TIFF、PNG、JPG、CSV、JSON、GeoJSON、NPY 或 NPZ 文件。无需数据可传空数组。每次复核都替换当前活动会话待用的随机数和凭证。安装包括 `gis-pack-workbench-all` 在内的任何包均不授予执行权。
 
+审核者可传入完整的 `gis_format_decode` 收据或简写 `geotiff`、`geoparquet` 或 `parquet` 引用。执行时只传路径会沿用审核时绑定的摘要。主机核验 SHA-256，并在 `decodedSources` 中记录解码引用。脚本审核同时绑定所选 `image`、可选的 `memoryTierGiB`（1、2 或 4）和 `stagingBytes`。Parquet 输入使用固定的本地镜像 `gis-oci-sci:v9`（`image: sci`）及其自带 Python 包。使用获准的实验算子时，调用 `gis_extension_run_operator` 并传入其公布的能力标签，例如 `geoai.lab`。
+
 用同一组字段调用 `geoai.run_python`，将 `device` 设为 `cpu`，附上返回的 `nonce` 和 `approval`。匹配的凭证在启动前消费，失败后重试仍需重新复核。脚本可见只读的 `/input/assets/`、私有的 `/tmp` 和可写的 `/output`，网络禁用。仅执行可信脚本，工具参数中避免出现秘密。
 
 平铺写入 `/output/eval-predictions.json` 或 `/output/checkpoints-weights.safetensors` 等文件。宿主去掉前缀并按 `runs/<expId>/{scripts,config,metrics.jsonl,checkpoints,eval}` 发布，附带 `manifest.json` 和 `receipt.json`。可选指标文件每行只含非负整数 `step`、指标标识符 `name` 和有限数值 `value`。未提供时写入完成记录。宿主核验摘要和结构，脚本生成的数值和检查点仍按不可信数据处理。
@@ -33,11 +35,13 @@ kind: package-bundle
 <a id="spatial-workflows"></a>
 ## 空间工作流程
 
-选择 GeoAI 开发包并单独授权后即可使用规划工具。`geoai.plan_hardware` 使用实时沙箱观测，也接受供离线规划使用的显式 `HardwareProfile`。它报告 CUDA、ROCm、MPS 和 CPU 的检测状态、沙箱可运行性和隔离等级，并分别给出 CPU 和 GPU 的精度、批量、梯度累积、瓦片、线程和内存余量建议。未经验证的任意 GPU 脚本只有在确认硬件 MIG 后才能进入审批。GPU 建议要求采用经过审计的驱动。每次经 `geoai.run_python` 运行 CPU 脚本都需要单独复核。
+选择 GeoAI 开发包并单独授权后即可使用规划工具。`geoai.plan_hardware` 使用实时沙箱观测，也接受供离线规划使用的显式 `HardwareProfile`。它报告 CUDA、ROCm、MPS 和 CPU 的检测状态、沙箱可运行性和隔离等级，并分别给出 CPU 和 GPU 的精度、批量、梯度累积、瓦片、线程和内存余量建议。未经验证的任意 GPU 脚本只有在确认硬件 MIG 后才能进入审批。GPU 建议要求采用经过审计的驱动。每次经 `geoai.run_python` 运行 CPU 脚本都需要单独复核。 硬件计划为 CPU 实验提供审核执行设置和获准的 `geoai.lab` 算子路由。
 
 `geoai.scaffold_vision` 生成 CPU 准备脚本，并在 GPU 符合条件时提供待审计驱动的参数。默认输入 `assets/vision.json` 包含米制投影 `crs` 和 `scenes`。每景提供 `id`、GDAL 顺序的 `affine`，以及一个数值 NPY 路径组成的 `rasters`。变化检测使用两个配准后的路径。检测样本提供带 `label` 和源图像像素多边形 `geometry` 的 `objects`。分割和变化检测提供对齐的整数 NPY `mask`，以 `-1` 标记忽略像素。变化标签为 0 和 1。脚本先按整景足迹划分，再输出 JSON 瓦片窗口、标签和质检结果。驱动清单仅含训练和验证瓦片。检测拼接评分用于核对标签往返。驱动导出参数支持 ONNX、具名且值有限的 safetensors，或仅输出 JSON 指标。
 
 `geoai.scaffold_tabular` 生成 CPU 分类或回归脚本。默认输入 `assets/tabular.json` 声明米制投影 `crs` 和 `samples`。每个样本包含 `id`、GeoJSON `geometry` 和存放数值特征与目标列的 `properties`。回归目标须为有限数值，分类目标须统一使用非空字符串或整数。默认使用常数基线，CPU 环境具备 `scikit-learn` 时可以选择线性模型。可选的 `folds` 仅在训练块内执行交叉验证。验证和测试使用各自冻结的空间块。脚本导出 JSON 指标和模型参数，线性模型还包含特征缩放参数和系数。
+
+表格计划也接受带几何和米制投影坐标系元数据的 GeoParquet，或带显式 `coordinates.x`、`coordinates.y` 和 `coordinates.crs` 的 Parquet。输入需包含 `id`、特征及目标列。计划核验解码引用，为 Parquet 或 scikit-learn 选择 `sci`，并返回待审核的沙箱字段。算子路由给出 `gis_extension_run_operator` 和 `geoai.tabular_ml` 能力标签。
 
 两个工具都支持指定 `assets/` 下的其他 JSON 输入路径以及空间块尺寸、缓冲距离和随机种子。复核时提交脚本原文、输入 JSON 和全部引用资产。模板在加载空间库或机器学习库前限制原生线程，结果使用结构化 JSON，无需序列化 Python 对象。
 

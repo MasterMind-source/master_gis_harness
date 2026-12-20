@@ -14,6 +14,7 @@ import { tmpdir } from 'node:os'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { z } from 'zod'
+import { bindDecodedSource, rasterPath, rasterSource, type DecodedSources } from './decoded-source.ts'
 import profile from './backend-profile.json' with { type: 'json' }
 import { artifactReceipt, governance, outputSchema, pluginId, toolName as tool } from './v8.ts'
 
@@ -62,7 +63,7 @@ class ChangeError extends Error {
 }
 const fail = (code: keyof typeof errors): never => { throw new ChangeError(code) }
 
-const safeRaster = /^assets\/(?:[a-zA-Z0-9][a-zA-Z0-9_.-]{0,79}\/){0,5}[a-zA-Z0-9][a-zA-Z0-9_.-]{0,96}\.[tT][iI][fF](?:[fF])?$/u
+const safeRaster = /^(?:assets|runs)\/(?:[a-zA-Z0-9][a-zA-Z0-9_.-]{0,79}\/){0,5}[a-zA-Z0-9][a-zA-Z0-9_.-]{0,96}\.[tT][iI][fF](?:[fF])?$/u
 const safeDeclaration = /^assets\/(?:[a-zA-Z0-9][a-zA-Z0-9_.-]{0,79}\/){0,5}[a-zA-Z0-9][a-zA-Z0-9_.-]{0,96}\.json$/u
 const safeRun = /^runs\/[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/u
 const label = z.string().min(1).max(500).refine(value => value === value.trim() && !/\p{Cc}/u.test(value))
@@ -78,15 +79,20 @@ const pairSpec = z.strictObject({
   declaration: z.strictObject({ path: z.string().regex(safeDeclaration), sha256: z.string().regex(digest) }),
 }).refine(pair => new Set([pair.before.path, pair.after.path, pair.mask.path]).size === 3)
 const configSpec = z.strictObject({
-  workspaceRoot: z.string().refine(canonical), pairs: z.array(pairSpec).min(1).max(32),
+  workspaceRoot: z.string().refine(canonical),
+  memoryTierGiB: z.union([z.literal(1), z.literal(2), z.literal(4)]).nullish(),
+  stagingBytes: z.int().positive().nullish(),
+  pairs: z.array(pairSpec).min(1).max(32),
 }).refine(config => new Set(config.pairs.map(pair => JSON.stringify([pair.before.path, pair.after.path,
   pair.mask.path]))).size === config.pairs.length)
 
 /** Each approved pair binds both epochs, the shared mask and its versioned declaration. */
 export type Config = z.infer<typeof configSpec>
 const fileConfig = schema.object({ path: schema.string().required(), sha256: schema.string().required() }).required()
-export const Config: schema<Config> = schema.object({
+export const Config = schema.object({
   workspaceRoot: schema.string().required(),
+  memoryTierGiB: schema.union([schema.const(1), schema.const(2), schema.const(4)]),
+  stagingBytes: schema.number().step(1).min(1),
   pairs: schema.array(schema.object({ before: fileConfig, after: fileConfig, mask: fileConfig, declaration: fileConfig })).required(),
 })
 const epochSpec = z.strictObject({
@@ -178,7 +184,10 @@ class Runner {
   constructor(private readonly ctx: Context, private readonly config: Config) {}
 
   private async worker(stage: string, signal: AbortSignal, probe = false) {
-    const stdout = await runStaged({ governance, memoryBytes: limits.addressSpaceBytes,
+    const { memoryTierGiB, stagingBytes } = this.config
+    const stdout = await runStaged({
+      ...(memoryTierGiB != null && { memoryTierGiB }),
+      ...(stagingBytes != null && { stagingBytes }), governance, memoryBytes: limits.addressSpaceBytes,
       outputBytes: 2 * limits.maxRasterOutputBytes, worker: join(app, 'backend.py'), root: join(stage, 'input'),
       output: join(stage, 'output'), probe, stdoutBytes: 8192 }, signal)
     const value: unknown = JSON.parse(stdout)
@@ -223,15 +232,15 @@ class Runner {
     await this.pending?.catch(() => undefined)
   }
 
-  async execute(request: Request, exec: ToolRunContext, backend: { build: string }) {
+  async execute(request: Request, exec: ToolRunContext, backend: { build: string }, decodedSources: DecodedSources) {
     if (this.uncertain) return fail('OUTCOME_UNKNOWN')
     if (this.pending) return fail('BUSY')
-    const call = this.inspect(request, exec, backend)
+    const call = this.inspect(request, exec, backend, decodedSources)
     this.pending = call
     try { return await call } finally { delete this.pending }
   }
 
-  private async inspect(request: Request, exec: ToolRunContext, backend: { build: string }) {
+  private async inspect(request: Request, exec: ToolRunContext, backend: { build: string }, decodedSources: DecodedSources) {
     const root = this.config.workspaceRoot
     const session = exec.agent?.session
     if (!session || exec.agent.id !== session.id || session.header.cwd !== root) return fail('PATH_DENIED')
@@ -243,6 +252,7 @@ class Runner {
     const pair = this.config.pairs.find(item => item.before.path === request.before && item.after.path === request.after
       && item.mask.path === request.mask)
     if (!pair) return fail('PATH_DENIED')
+    for (const file of [pair.before, pair.after, pair.mask]) bindDecodedSource(file, decodedSources)
     const output = request.output.slice('runs/'.length)
     const parent = join(root, 'runs')
     const approved = await stat(parent)
@@ -287,6 +297,7 @@ class Runner {
       const { status: _status, ...gridAndCounts } = result
       const summary = {
         schema_id: 'gis-harness/ndvi-change-result@1.0', status: 'SUCCEEDED', recipe_id: recipe,
+        ...(decodedSources.length > 0 && { decodedSources }),
         call_id: String(exec.callId), session_id: String(session.id),
         beforeDate: declaration.before.acquired, afterDate: declaration.after.acquired,
         deltaOperation: 'after-before', unit: '1',
@@ -374,11 +385,13 @@ export async function apply(ctx: Context, config: Config) {
   const backend = await runner.preflight()
   const native = defineTool({
     name: tool,
-    description: 'Subtract before from after for an approved pair of same-grid NDVI rasters. Applies the declared mask and two signed thresholds.',
+    description: 'Subtract before from after for an approved pair of same-grid NDVI rasters. Applies the declared mask and two signed thresholds.'
+      + ' For a custom algorithm, call gis_extension_run_operator with capability_tag "rs.change" or choose an approved extension_id for that tag.'
+      + ' Forward snapshot_id when pinned, map artifact paths to inputs by alias, and pass the operator parameters in params.',
     parameters: {
-      before: { type: 'string', required: true, description: 'Approved earlier NDVI GeoTIFF under assets' },
-      after: { type: 'string', required: true, description: 'Approved later NDVI GeoTIFF under assets' },
-      mask: { type: 'string', required: true, description: 'Approved 0, 1 and 255 comparison mask under assets' },
+      before: { ...rasterSource, description: 'Approved earlier NDVI GeoTIFF path or decode receipt.' },
+      after: { ...rasterSource, description: 'Approved later NDVI GeoTIFF path or decode receipt.' },
+      mask: { ...rasterSource, description: 'Approved 0, 1 and 255 comparison mask path or decode receipt.' },
       negative_threshold: { type: 'number', required: true, description: 'Differences strictly below this negative threshold use class 1' },
       positive_threshold: { type: 'number', required: true, description: 'Differences at or above this positive threshold use class 3' },
       output: { type: 'string', required: true, description: 'A new runs/name in the Session workspace' },
@@ -386,9 +399,15 @@ export async function apply(ctx: Context, config: Config) {
     output: { schema: outputSchema,
       render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }] },
     execute(args, exec) {
-      const request = requestSpec.safeParse(args)
+      const decodedSources: DecodedSources = []
+      const request = requestSpec.safeParse({
+        ...args,
+        before: rasterPath(args.before, decodedSources),
+        after: rasterPath(args.after, decodedSources),
+        mask: rasterPath(args.mask, decodedSources),
+      })
       if (!request.success) return fail('INVALID_REQUEST')
-      return runner.execute(request.data, exec, backend)
+      return runner.execute(request.data, exec, backend, decodedSources)
     },
   })
   const { additionalProperties: _open, ...schema } = native.output.schema

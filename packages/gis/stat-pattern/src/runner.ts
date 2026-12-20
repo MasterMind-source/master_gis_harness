@@ -11,6 +11,7 @@ import { dirname,isAbsolute,join,relative,resolve,sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { z } from 'zod'
 import { analyzeParameters,inspectParameters,workerReply,type AnalyzeArgs,type InspectArgs,type Method } from './contract.ts'
+import { decodedReference } from './decoded-source.ts'
 import type { Config,Dataset } from './index.ts'
 
 const app=dirname(fileURLToPath(import.meta.url))
@@ -49,7 +50,7 @@ function fail(code:Code,phase:Phase='validating'):never {
 }
 
 type Request={
-  input_ref:string
+  input_ref:InspectArgs['input_ref']
   layer:string
   id_field:string
   value_field?:string
@@ -83,7 +84,7 @@ async function checkSource(path:string,before:BigIntStats):Promise<void> {
   for (const suffix of ['-wal','-shm','-journal']) if (await maybeStat(path+suffix)) fail('INPUT_CHANGED')
 }
 
-async function snapshot(path:string,limit:number,signal:AbortSignal) {
+async function snapshot(path:string,limit:number,signal:AbortSignal,parquet:boolean) {
   const before=await maybeStat(path)
   if (!before?.isFile() || await realpath(path)!==path) fail('UNAUTHORIZED_DATASET')
   await checkSource(path,before)
@@ -102,6 +103,10 @@ async function snapshot(path:string,limit:number,signal:AbortSignal) {
     }
     if (!fileVersion(await handle.stat({ bigint:true }),before)) fail('INPUT_CHANGED')
     await checkSource(path,before)
+    if (parquet) {
+      if (bytes.subarray(0,4).toString()!=='PAR1' || bytes.subarray(-4).toString()!=='PAR1') fail('INVALID_INPUT')
+      return { bytes,before }
+    }
     if (bytes.subarray(0,16).toString('latin1')!=='SQLite format 3\0'
       || !['47504b47','47503130','47503131'].includes(bytes.subarray(68,72).toString('hex'))) fail('INVALID_INPUT')
     if (bytes[18]!==1 || bytes[19]!==1) fail('INPUT_CHANGED')
@@ -110,7 +115,7 @@ async function snapshot(path:string,limit:number,signal:AbortSignal) {
 }
 
 function validateDataset(dataset:Dataset):void {
-  if (!/^[a-z][a-z0-9_-]{0,63}$/u.test(dataset.id) || !/^[^:\\\x00-\x1f]+\.gpkg$/u.test(dataset.path)
+  if (!/^[a-z][a-z0-9_-]{0,63}$/u.test(dataset.id) || !/^[^:\\\x00-\x1f]+\.(?:gpkg|(?:geo)?parquet)$/iu.test(dataset.path)
     || dataset.path.split('/').some(part=>!part || part==='.' || part==='..')
     || ![dataset.layer,dataset.idField,...dataset.valueFields].every(field=>identifier.test(field))
     || new Set(dataset.valueFields).size!==dataset.valueFields.length || dataset.valueFields.includes(dataset.idField)
@@ -203,7 +208,12 @@ export class StatRunner {
     const deadline=AbortSignal.timeout(this.config.timeoutMs)
     const signal=AbortSignal.any([exec.signal,this.lifetime.signal,deadline])
     const session=exec.agent?.session
-    const data=this.datasets.get(args.input_ref)
+    const decoded=typeof args.input_ref==='string' ? undefined : decodedReference(args.input_ref)
+    const inputPath=decoded?.path ?? args.input_ref
+    const direct=typeof inputPath==='string' && !decoded ? this.datasets.get(inputPath) : undefined
+    const data=direct ?? [...this.datasets.values()].find(item=>item.path===inputPath &&
+      item.layer===args.layer && item.idField===args.id_field &&
+      (args.value_field===undefined || item.valueFields.includes(args.value_field)))
     const workspace=this.config.workspaceRoot
     if (!data || !session || session.id!==exec.agent.id || this.ctx.sessions.get(session.id)!==session
       || session.header.cwd!==workspace) fail('UNAUTHORIZED_DATASET')
@@ -223,9 +233,17 @@ export class StatRunner {
     try {
       signal.throwIfAborted()
       if (output && await maybeStat(join(workspace,output))) fail('OUTPUT_CONFLICT','writing')
-      const { bytes,before }=await snapshot(sourcePath,this.config.maxSourceBytes,signal)
+      const parquet=/\.(?:geo)?parquet$/iu.test(data.path)
+      const { bytes,before }=await snapshot(sourcePath,this.config.maxSourceBytes,signal,parquet)
       const sha256=digest(bytes)
-      await writeFile(join(stage,'source.gpkg'),bytes,{ flag:'wx',mode:0o400,signal })
+      if (decoded && decoded.sha256!==sha256) fail('INPUT_CHANGED')
+      const source=join(stage,parquet ? 'source.parquet' : 'source.gpkg')
+      await writeFile(source,bytes,{ flag:'wx',mode:0o400,signal })
+      if (parquet) await runStaged({
+        root:stage,output:stage,worker:join(app,'parquet.py'),image:'sci',governance,
+        ...this.budget,stdoutBytes:4096,outputBytes:this.config.maxSourceBytes,
+        request:{ layer:data.layer,id:args.id_field,value:args.value_field,maxFeatures:this.config.maxFeatures },
+      },signal)
       const request={
         layer:args.layer,id_field:args.id_field,value_field:args.value_field,method:args.method,
         row_standardize:args.row_standardize,seed:args.seed,permutations:args.permutations,missing_policy:args.missing_policy,
@@ -255,6 +273,7 @@ export class StatRunner {
         schema_version:'gis-stat-pattern/v1' as const,status:'ok' as const,run_id:randomUUID(),
         tool_id:analysis===null?'spatial.weights.inspect' as const:'spatial.pattern.analyze' as const,
         source:{ id:data.id,sha256,bytes:bytes.length,layer:data.layer,id_field:data.idField,value_field:args.value_field ?? null,crs },
+        ...(decoded ? { decodedSources:[decoded] } : {}),
         weights,analysis,backend,qc:'PASS' as const,scientific_validation:'UNVERIFIED' as const,limitations:[...limitations],
       }
       await checkSource(sourcePath,before)
@@ -263,7 +282,10 @@ export class StatRunner {
       const document = output
         ? Buffer.from(JSON.stringify({ ...common, session_id: session.id, call_id: exec.callId,
           started_at: begin, completed_at: new Date().toISOString() }, null, 2)+'\n')
-        : Buffer.from(JSON.stringify({ source: common.source, weights, analysis, backend }))
+        : Buffer.from(JSON.stringify({
+          source: common.source, weights, analysis, backend,
+          ...(decoded ? { decodedSources:[decoded] } : {}),
+        }))
       if (document.length>this.config.maxOutputBytes) fail('RESOURCE_LIMIT','writing')
       let primary = document
       if (output) {
@@ -314,9 +336,17 @@ export class StatRunner {
     await publishArtifacts(workspace, output, bytes, signal, verifyAccess)
   }
 
+  private get budget() {
+    const { memoryTierGiB,stagingBytes }=this.config
+    return {
+      ...(memoryTierGiB!=null && { memoryTierGiB }),
+      ...(stagingBytes!=null && { stagingBytes }),
+    }
+  }
+
   private async worker(stage:string,signal:AbortSignal,probe:boolean):Promise<unknown> {
     const text = await runStaged({ governance, deployment: { kind: 'deps', venv: 'stat-pattern', root: this.config.backendRoot },
-      root: stage, worker, probe, cwd: 'input', stdoutBytes: this.config.maxOutputBytes }, signal)
+      root: stage, worker, probe, ...this.budget, exclude: [join(stage,'source.parquet')], cwd: 'input', stdoutBytes: this.config.maxOutputBytes }, signal)
     return JSON.parse(text)
   }
 }

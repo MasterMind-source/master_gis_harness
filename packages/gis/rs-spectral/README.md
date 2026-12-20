@@ -22,7 +22,7 @@ Compute McFeeters NDWI from approved physical green and near-infrared reflectanc
 
 The following reference includes deployment and verification details.
 
-Enable the optional bundle with the [shared runner](../sandbox-runner/README.md) in a writable Session workspace with an approved asset list. Each asset binds a GeoTIFF and a separate JSON declaration by `assets/` path and SHA-256. The `gis-harness/surface-reflectance-input@1.0` declaration binds the same raster path and digest, quantity `SURFACE_REFLECTANCE`, unit `1`, encoding `PHYSICAL_VALUES`, pixel QA `UNVERIFIED`, source, license, sensor, and green/NIR band indices and wavelength ranges in nanometres.
+Enable the optional bundle with the [shared runner](../sandbox-runner/README.md) in a writable Session workspace with an approved asset list. Each asset binds a GeoTIFF under `assets/` or `runs/` and a JSON declaration under `assets/` by path and SHA-256. The `gis-harness/surface-reflectance-input@1.0` declaration binds the same raster path and digest, quantity `SURFACE_REFLECTANCE`, unit `1`, encoding `PHYSICAL_VALUES`, pixel QA `UNVERIFIED`, source, license, sensor, and green/NIR band indices and wavelength ranges in nanometres.
 
 Call `raster.spectral_index` with `input`, `index: NDWI_MCFEETERS`, `formulaVersion: mcfeeters-1996-v1`, distinct one-based `bandMap.green` and `bandMap.nir` values, and a new `output` directory under `runs/`. The roles must match the approved declaration and source band descriptions `green` and `nir`.
 
@@ -33,6 +33,10 @@ The worker computes `(green - nir) / (green + nir)` in bounded two-dimensional t
 The bundle uses the pinned Fedora 43 GDAL 3.11.5, PROJ 9.6.2, CPython 3.14, and NumPy 2.3.5 runtime. `DECLARATION_INVALID` identifies incomplete or mismatched source history. `UNIT_INVALID` identifies encoded or undeclared values. `CANCELLED` confirms the operation stopped before publication. `OUTCOME_UNKNOWN` requires workspace inspection before retry.
 
 The worker checks the index and band pairing, then counts finite and out-of-range values from the reopened index raster. The tool result and receipt include `gis.receipt.v2` facts tied to the primary artifact’s SHA-256 from the sandbox output scan.
+
+Use a workspace-relative path, a full `gis_format_decode` receipt, or a compact GeoTIFF reference in `input`. A compact reference carries `artifact_kind: "geotiff"` and one `path`/`sha256` pair, either directly or in `files[0]`. The recipe verifies the file digest before using it and records the verified reference and decoder metadata in `decodedSources`. Existing data approvals and scientific input requirements apply. Deployment config can set `memoryTierGiB` to 1, 2 or 4 and `stagingBytes` to a positive integer for the sandbox runner.
+
+For a custom spectral index, call `gis_extension_run_operator` with `capability_tag: "rs.spectral"` to select a unique approved operator. When choosing an approved `extension_id` for this tag, omit `capability_tag`. Pass `snapshot_id` to pin the version, map the decoded artifact paths to aliases in `inputs`, and supply algorithm settings in `params`.
 
 ## Dev Note
 

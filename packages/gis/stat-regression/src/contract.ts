@@ -1,5 +1,6 @@
 /** Model-visible OLS, sample preparation and raster validation schemas. @module */
 import type { InferArgs, ParameterSchemaSpec, ValueSchemaSpec } from '@deepseek-ai/dsh-tools'
+import { decodedInput, decodedSourcesSpec } from './decoded-source.ts'
 import { profileFields } from './profiles.ts'
 
 export const pluginId = 'gis-stat-regression'
@@ -67,8 +68,11 @@ export const validateParameters = {
   samples,
   manifest: { ...file, description: 'SHA-256 pinned runs/<fit>/manifest.json from the prepared training fit.' },
   prediction: {
-    ...file, description: 'Final single-band prediction GeoTIFF under assets/ with SHA-256.',
-    properties: { ref: { ...text, description: 'Workspace-relative .tif or .tiff path.' }, sha256: text },
+    ...decodedInput, description: 'Final GeoTIFF path under assets/, legacy pinned reference, or GeoTIFF decode reference.',
+    oneOf: [...decodedInput.oneOf, {
+      type: 'object', additionalProperties: false,
+      properties: { ref: { ...text, description: 'Workspace-relative .tif or .tiff path.' }, sha256: text },
+    }],
   },
   output_name: parameters.output_name,
 } as const satisfies ParameterSchemaSpec
@@ -85,6 +89,7 @@ export const preparedOutput = {
 export const validationOutput = {
   type: 'object', additionalProperties: false,
   properties: { ...counts, schema_id: { ...text, const: 'regression-validation/1' },
+    decodedSources: decodedSourcesSpec,
     R2_corr: counts.n, R2_1to1: counts.n, RMSE: counts.n, MAE: counts.n, max_abs_difference: counts.n,
     unit: text, residuals: { ...file, properties: { ...file.properties, bytes: counts.n } } },
 } as const satisfies ValueSchemaSpec

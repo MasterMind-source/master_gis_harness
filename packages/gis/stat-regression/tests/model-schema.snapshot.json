@@ -1,7 +1,7 @@
 [
   {
     "name": "spatial.regression.fit",
-    "description": "Fit a predeclared cross-sectional ordinary least squares model with HC3 covariance. Uses a registered numeric table and hash-pinned evidence. Returns in-sample fit and artifact references. Alternatively supply only composite. One assets JSON {x:number[][],y:number[],coordinates:[east,north][]} to .json residual diagnostics. options {sha256} pins input.",
+    "description": "Fit a predeclared cross-sectional ordinary least squares model with HC3 covariance. Uses a registered numeric table and hash-pinned evidence. Returns in-sample fit and artifact references. For approved scientific regression operators, call gis_extension_run_operator with capability_tag stat.regression. Alternatively supply only composite. One assets JSON {x:number[][],y:number[],coordinates:[east,north][]} to .json residual diagnostics. options {sha256} pins input.",
     "parameters": {
       "type": "object",
       "properties": {
@@ -243,22 +243,150 @@
           ]
         },
         "prediction": {
-          "type": "object",
-          "description": "Final single-band prediction GeoTIFF under assets/ with SHA-256.",
-          "additionalProperties": false,
-          "properties": {
-            "ref": {
-              "type": "string",
-              "description": "Workspace-relative .tif or .tiff path."
-            },
-            "sha256": {
+          "oneOf": [
+            {
               "type": "string"
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "artifact_kind": {
+                  "type": "string"
+                },
+                "format": {
+                  "type": "string"
+                },
+                "provenance": {
+                  "type": "object",
+                  "additionalProperties": true
+                },
+                "metadata": {
+                  "type": "object",
+                  "additionalProperties": true
+                },
+                "path": {
+                  "type": "string"
+                },
+                "sha256": {
+                  "type": "string"
+                },
+                "size_bytes": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "artifact_kind",
+                "path",
+                "sha256"
+              ]
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "artifact_kind": {
+                  "type": "string"
+                },
+                "format": {
+                  "type": "string"
+                },
+                "provenance": {
+                  "type": "object",
+                  "additionalProperties": true
+                },
+                "metadata": {
+                  "type": "object",
+                  "additionalProperties": true
+                },
+                "files": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": true,
+                    "properties": {
+                      "path": {
+                        "type": "string"
+                      },
+                      "sha256": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "path",
+                      "sha256"
+                    ]
+                  }
+                }
+              },
+              "required": [
+                "artifact_kind",
+                "files"
+              ]
+            },
+            {
+              "type": "object",
+              "additionalProperties": true,
+              "properties": {
+                "value": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "properties": {
+                    "artifact_kind": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "artifact_kind"
+                  ]
+                },
+                "files": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": true,
+                    "properties": {
+                      "path": {
+                        "type": "string"
+                      },
+                      "sha256": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "path",
+                      "sha256"
+                    ]
+                  }
+                },
+                "format": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "value",
+                "files"
+              ]
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "ref": {
+                  "type": "string",
+                  "description": "Workspace-relative .tif or .tiff path."
+                },
+                "sha256": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "ref",
+                "sha256"
+              ]
             }
-          },
-          "required": [
-            "ref",
-            "sha256"
-          ]
+          ],
+          "description": "Final GeoTIFF path under assets/, legacy pinned reference, or GeoTIFF decode reference."
         },
         "output_name": {
           "type": "string",

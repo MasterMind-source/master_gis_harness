@@ -77,8 +77,15 @@ test('the registered tool publishes measured evidence and rejects an unknown com
   })
   await apply(ctx, { workspaceRoot: root, ...config })
   assert.equal(registered.name, toolName)
+  assert.match(registered.description, /call gis_extension_run_operator with capability_tag "rs\.change"/u)
+  assert.match(registered.description, /extension_id[^.]+\. Forward snapshot_id[^,]+, map artifact paths to inputs by alias/u)
   for (const port of contract.inputs) assert.ok(Object.hasOwn(registered.parameters.properties, port.name))
   await assert.rejects(registered.execute({ ...args, ...invalid, output: 'runs/refused' }, execution), /MASK_VALUE_INVALID/)
+  const decoded = { artifact_kind: 'geotiff', files: [before], format: 'cog', metadata: { acquired: '2020-01-01' } }
+  await assert.rejects(registered.execute({ ...args, before: { ...decoded, artifact_kind: 'geoparquet' }, output: 'runs/refused' }, execution),
+    /INVALID_ARTIFACT_KIND/)
+  await assert.rejects(registered.execute({ ...args, before: { ...decoded, files: [{ ...before, sha256: 'f'.repeat(64) }] },
+    output: 'runs/refused' }, execution), /INPUT_CHANGED/)
   assert.deepEqual(readdirSync(join(root, 'runs')), [])
 
   const result = await registered.execute({ ...args, output: 'runs/verified' }, execution)
@@ -107,6 +114,11 @@ test('the registered tool publishes measured evidence and rejects an unknown com
   rasterReadback(root, result.classRaster, "assert data.tolist() == [[2, 3, 3], [0, 255, 2]]")
   await assert.rejects(registered.execute({ ...args, output: 'runs/verified' }, execution), /OUTPUT_CONFLICT/)
   assert.equal(sha256(readFileSync(join(root, result.output.path))), hash)
+  const adopted = await registered.execute({ ...args, before: decoded, output: 'runs/decoded' }, execution)
+  assert.deepEqual(validateJsonSchemaValue(registered.output.schema, adopted), [])
+  assert.deepEqual(adopted.decodedSources, [{ ...before, artifact_kind: 'geotiff', format: decoded.format, metadata: decoded.metadata }])
+  assert.deepEqual(adopted.verifiedFacts, result.verifiedFacts)
+  assert.deepEqual(JSON.parse(readFileSync(join(root, adopted.receiptRef), 'utf8')).decodedSources, adopted.decodedSources)
 })
 
 function makeFixture(root) {

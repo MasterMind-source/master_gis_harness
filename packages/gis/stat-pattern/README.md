@@ -28,6 +28,8 @@ This optional Host plugin uses the published CPython 3.14 Linux x86-64 wheel loc
 
 Register each dataset ID, workspace-relative GeoPackage path, layer, unique ID field and allowed numerical fields under `datasets`. The calling Session must have the configured `workspaceRoot`. Use finite 2D polygons with unique text or integer observation IDs. Queen weights use exact shared vertices. Rook weights use exact shared edges. Maintain consistent boundaries and vertex alignment when preparing polygons. Topological contiguity works with native coordinates, and an absent CRS identifier remains null in the receipt.
 
+You can also register a GeoParquet path in `datasets`. Pass its configured ID, path, full `gis_format_decode` receipt, or compact `geoparquet` reference as `input_ref`. The tool verifies the supplied SHA-256 and records the reference in `decodedSources`. The pinned offline `gis-oci-sci:v9` image prepares the selected columns for PySAL. Set optional `memoryTierGiB` (1, 2 or 4) and `stagingBytes` on the plugin. For approved pattern extensions, call `gis_extension_run_operator` with an advertised tag such as `stat.pattern`.
+
 `spatial.weights.inspect` reports counts, degree summaries, components, sampled island IDs, graph symmetry and weight symmetry. Set `row_standardize` to false for binary weights. `spatial.pattern.analyze` calculates global Moran’s I over the eligible observations. Invalid geometry and missing or nonfinite values are counted and excluded before constructing weights. Duplicate IDs, islands, constant fields and fewer than four eligible observations block inference.
 
 ## Read the result

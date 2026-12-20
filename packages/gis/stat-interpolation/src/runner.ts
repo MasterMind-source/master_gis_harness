@@ -2,7 +2,7 @@ import { artifactReceipt, governance } from './v8.ts'
 /** Serialized lifecycle ownership for the native local GDAL worker. */
 import { withWorkspace } from '@deepseek-ai/dsh-gis-sandbox-runner'
 import type { Context } from '@deepseek-ai/cordis'
-import type { ToolRunContext } from '@deepseek-ai/dsh-tools'
+import type { InferArgs, ToolRunContext } from '@deepseek-ai/dsh-tools'
 
 import { createHash, randomUUID } from 'node:crypto'
 import { constants } from 'node:fs'
@@ -12,7 +12,8 @@ import { isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { isDeepStrictEqual } from 'node:util'
 import { validateJsonSchemaValue, valueSchemaSpecToJsonSchema } from '@deepseek-ai/dsh-tools'
-import { receiptSchema, validateRequest, type PublishedReceipt, type Receipt, type Request } from './schema.ts'
+import { decodedReference } from './decoded-source.ts'
+import { parameters, receiptSchema, validateRequest, type PublishedReceipt, type Receipt, type Request } from './schema.ts'
 
 const ceiling = {
   maxFileBytes: 128 * 2 ** 20,
@@ -104,7 +105,7 @@ export class InterpolationRunner {
   }
 
   /** @param args - the single registered spatial.interpolate request. @param exec - native call context and cancellation. */
-  execute(args: Record<string, unknown>, exec: ToolRunContext): Promise<PublishedReceipt> {
+  execute(args: InferArgs<typeof parameters>, exec: ToolRunContext): Promise<PublishedReceipt> {
     if (this.lifetime.signal.aborted || this.unavailable || this.pending)
       return Promise.reject(failure('CONTRACT', 'Runner is disposed or already processing one call'))
     const pending = this.run(args, exec)
@@ -117,7 +118,7 @@ export class InterpolationRunner {
     return pending
   }
 
-  private async run(args: Record<string, unknown>, exec: ToolRunContext): Promise<PublishedReceipt> {
+  private async run(args: InferArgs<typeof parameters>, exec: ToolRunContext): Promise<PublishedReceipt> {
     const session = exec.agent?.session,
       root = session?.header.cwd
     if (!session || session.id !== exec.agent.id || !root || !isAbsolute(root) || resolve(root) !== root)
@@ -125,7 +126,8 @@ export class InterpolationRunner {
     const policy = this.ctx.sandboxPolicy.resolve({ session })
     if (policy.mode === 'read-only' || policy.workspaceRoot !== root)
       throw failure('PATH', 'Session write authorization does not cover its workspace')
-    const request = validateRequest(args, this.options.maxCells)
+    const decoded = typeof args.input === 'string' ? undefined : decodedReference(args.input)
+    const request = validateRequest({ ...args, input: decoded?.path ?? args.input }, this.options.maxCells)
     const output = resolve(root, request.outputDir)
     if (!inside(root, output) || inside(output, resolve(root, request.input)))
       throw failure('PATH', 'Input and output paths must be distinct Session descendants')
@@ -133,7 +135,7 @@ export class InterpolationRunner {
     const source = await this.checkedPath(root, request.input, false)
     const before = await lstat(source)
     if (!before.isFile() || before.size > this.options.maxFileBytes)
-      throw failure('PATH', 'GeoPackage must be a bounded regular file')
+      throw failure('PATH', 'Input must be a bounded regular point dataset')
     await this.checkedParent(root, request.outputDir)
     try {
       await lstat(output)
@@ -147,7 +149,7 @@ export class InterpolationRunner {
       maxSamples: this.options.maxSamples,
       maxCells: this.options.maxCells,
       maxHullChecks: this.options.maxHullChecks,
-      memoryBytes: this.options.memoryBytes,
+      memoryBytes: Math.min(this.options.memoryBytes, (this.options.memoryTierGiB ?? 4) * 2 ** 30),
     }
     const context = {
       sessionId: session.id,
@@ -191,9 +193,14 @@ export class InterpolationRunner {
       inputHash.update(chunk.data)
     }
     check()
+    const snapshotHash = inputHash.digest('hex')
+    if (decoded && decoded.sha256 !== snapshotHash) throw failure('INPUT_CHANGED', 'Decoded input SHA-256 differs')
     return await withWorkspace({ governance, exactBytes: true, worker: this.worker, fields: ['input'], target: 'outputDir', directory: true,
-      stdoutBytes: this.options.maxOutputBytes }, { request, root, trustedRoots: this.options.trustedRoots, limits, runId, context,
-      sourceVersion: sourceStat.version }, signal, async (text, staged) => {
+      stdoutBytes: this.options.maxOutputBytes,
+      ...(this.options.memoryTierGiB != null && { memoryTierGiB: this.options.memoryTierGiB }),
+      ...(this.options.stagingBytes != null && { stagingBytes: this.options.stagingBytes }),
+    }, { request, root, trustedRoots: this.options.trustedRoots, limits, runId, context,
+      sourceVersion: sourceStat.version, ...(decoded && { decodedSources: [decoded] }) }, signal, async (text, staged) => {
       check()
       const value: unknown = JSON.parse(text)
       if (object(value) && value.status === 'error') {
@@ -221,7 +228,7 @@ export class InterpolationRunner {
         throw failure('CONTRACT', 'Worker returned an invalid hash')
       }
       check()
-      const evidence = await this.verifyOutputs(await realpath(staged), request.outputDir, value, inputHash.digest('hex'))
+      const evidence = await this.verifyOutputs(await realpath(staged), request.outputDir, value, snapshotHash)
       const after = await this.ctx.workspaceFiles.stat({ sessionId: session.id, workspaceRoot: root }, source, signal)
       if (after.version !== sourceStat.version || after.bytes !== sourceStat.bytes || after.absolutePath !== source) {
 
@@ -230,7 +237,7 @@ export class InterpolationRunner {
       const currentPolicy = this.ctx.sandboxPolicy.resolve({ session })
       if (currentPolicy.mode === 'read-only' || currentPolicy.workspaceRoot !== root)
         throw failure('PATH', 'Session write authorization changed before publication')
-      return { ...value, ...evidence, ...context, pluginVersion: '0.2.2-rc.1' }
+      return { ...value, ...evidence, ...context, ...(decoded && { decodedSources: [decoded] }), pluginVersion: '0.2.2-rc.1' }
     })
   }
 

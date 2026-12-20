@@ -1,11 +1,13 @@
 """Fit and score CPU baselines or linear estimators on disjoint spatial blocks."""
 from collections import Counter
+from hashlib import file_digest
+import json
 from math import fsum, isfinite, sqrt
 from statistics import fmean
 
 from pyproj import CRS
 from shapely import get_coordinates
-from shapely.geometry import mapping, shape
+from shapely.geometry import Point, mapping, shape
 
 from .scaffold import asset, read_json, roots, sample_id, write_results
 from .split import assert_isolated, spatial_block_split
@@ -120,6 +122,45 @@ def _cross_validate(config, plan, values):
     return results
 
 
+def _load_table(root, config):
+    kind = config.get("artifactKind")
+    if kind is None:
+        return read_json(asset(root, config["inputPath"], "json"))
+
+    path = asset(root, config["inputPath"], r"(?i:(?:geo)?parquet)")
+    if config.get("inputSha256"):
+        with path.open("rb") as stream:
+            if file_digest(stream, "sha256").hexdigest() != config["inputSha256"]:
+                raise ValueError("Decoded input SHA-256 differs")
+    from pyarrow.parquet import ParquetFile
+
+    columns = list(dict.fromkeys(["id", *config["features"], config["target"]]))
+    geo = kind == "geoparquet"
+    with ParquetFile(path) as table:
+        if (b"geo" in (table.schema_arrow.metadata or {})) != geo:
+            raise ValueError("Parquet kind differs from its geometry metadata")
+        if geo:
+            import geopandas as gpd
+
+            geometry = json.loads(table.schema_arrow.metadata[b"geo"])["primary_column"]
+            frame = gpd.read_parquet(path, columns=[*columns, geometry])
+            if frame.crs is None:
+                raise ValueError("Declare the GeoParquet CRS in geometry metadata")
+            crs = frame.crs
+            records = frame[columns].to_dict("records")
+            geometries = frame.geometry
+        else:
+            coords = config["coordinates"]
+            crs = coords["crs"]
+            records = table.read(columns=list(dict.fromkeys([*columns, coords["x"], coords["y"]]))).to_pylist()
+            if not all(_numeric(row[coords["x"]]) and _numeric(row[coords["y"]]) for row in records):
+                raise ValueError("Provide finite numeric X/Y values")
+            geometries = [Point(row[coords["x"]], row[coords["y"]]) for row in records]
+    return dict(crs=crs, samples=[dict(id=str(row["id"]) if type(row["id"]) is int else row["id"],
+                                       geometry=mapping(geometry), properties=row)
+                                  for row, geometry in zip(records, geometries, strict=True)])
+
+
 def run(config):
     """Fit only on training blocks and export inert model parameters and validation metrics."""
     root, output = roots()
@@ -127,7 +168,7 @@ def run(config):
     if (config["task"] not in ("classification", "regression") or config["estimator"] not in ("baseline", "scikit-learn") or
             len(set(features)) != len(features) or config["target"] in features):
         raise ValueError("Use a supported task and estimator with unique features excluding the target")
-    data = read_json(asset(root, config["inputPath"], "json"))
+    data = _load_table(root, config)
     grid = CRS.from_user_input(data["crs"])
     samples, values = _samples(data, config, grid)
     plan = spatial_block_split(samples, crs=grid, block_size=config["blockSize"],

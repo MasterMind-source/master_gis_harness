@@ -5,7 +5,7 @@ import schema from '@deepseek-ai/schemastery'
 import type {} from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-sandbox-policy'
 
-import { defineTool, type ToolRunContext } from '@deepseek-ai/dsh-tools'
+import { defineTool, validateArgs, type ToolRunContext } from '@deepseek-ai/dsh-tools'
 import { createHash } from 'node:crypto'
 import { constants, type BigIntStats } from 'node:fs'
 import { lstat, mkdir, mkdtemp, open, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises'
@@ -13,6 +13,7 @@ import { tmpdir } from 'node:os'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { z } from 'zod'
+import { bindDecodedSource, rasterPath, rasterSource, type DecodedSources, type RasterSource } from './decoded-source.ts'
 import profile from './backend-profile.json' with { type: 'json' }
 import { artifactReceipt, governance, outputSchema, pluginId, toolName as tool } from './v8.ts'
 
@@ -60,7 +61,7 @@ class SeriesError extends Error {
 }
 const fail = (code: keyof typeof errors): never => { throw new SeriesError(code) }
 
-const safeRaster = /^assets\/(?:[a-zA-Z0-9][a-zA-Z0-9_.-]{0,79}\/){0,5}[a-zA-Z0-9][a-zA-Z0-9_.-]{0,96}\.[tT][iI][fF](?:[fF])?$/u
+const safeRaster = /^(?:assets|runs)\/(?:[a-zA-Z0-9][a-zA-Z0-9_.-]{0,79}\/){0,5}[a-zA-Z0-9][a-zA-Z0-9_.-]{0,96}\.[tT][iI][fF](?:[fF])?$/u
 const safeDeclaration = /^assets\/(?:[a-zA-Z0-9][a-zA-Z0-9_.-]{0,79}\/){0,5}[a-zA-Z0-9][a-zA-Z0-9_.-]{0,96}\.json$/u
 const safeRun = /^runs\/[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/u
 const label = z.string().min(1).max(500).refine(value => value === value.trim() && !/\p{Cc}/u.test(value))
@@ -77,16 +78,24 @@ const approvedSpec = z.strictObject({
   rasters: z.array(raster).min(6).max(16),
 }).refine(series => new Set(series.rasters.map(file => file.path)).size === series.rasters.length)
 const configSpec = z.strictObject({
-  workspaceRoot: z.string().refine(canonical), series: z.array(approvedSpec).min(1).max(16),
+  workspaceRoot: z.string().refine(canonical),
+  memoryTierGiB: z.union([z.literal(1), z.literal(2), z.literal(4)]).nullish(),
+  stagingBytes: z.int().positive().nullish(),
+  series: z.array(approvedSpec).min(1).max(16),
 }).refine(config => new Set(config.series.map(series => series.declaration.path)).size === config.series.length)
 
 /** Each authorization binds a manifest and its exact per-epoch rasters in one Session workspace. */
 export type Config = z.infer<typeof configSpec>
 const fileConfig = schema.object({ path: schema.string().required(), sha256: schema.string().required() }).required()
-export const Config: schema<Config> = schema.object({
+export const Config = schema.object({
   workspaceRoot: schema.string().required(),
+  memoryTierGiB: schema.union([schema.const(1), schema.const(2), schema.const(4)]),
+  stagingBytes: schema.number().step(1).min(1),
   series: schema.array(schema.object({ declaration: fileConfig, rasters: schema.array(fileConfig).required() })).required(),
 })
+const epochRaster = z.union([
+  raster, z.custom<RasterSource>(source => validateArgs({ source: rasterSource }, { source }).length === 0),
+])
 const declarationSpec = z.strictObject({
   schema_id: z.literal('gis-harness/ndvi-series-input@1.0'),
   quantity: z.literal('NDVI'), unit: z.literal('1'), encoding: z.literal('PHYSICAL_VALUES'),
@@ -94,10 +103,9 @@ const declarationSpec = z.strictObject({
   ndvi_method: label, alignmentStatus: z.literal('UNVERIFIED'),
   epochs: z.array(z.strictObject({
     acquired: z.iso.datetime({ precision: 0 }),
-    source: label, license: label, mask_source: label, ndvi: raster, mask: raster,
+    source: label, license: label, mask_source: label, ndvi: epochRaster, mask: epochRaster,
   })).min(3).max(8),
-}).refine(value => new Set(value.epochs.map(epoch => epoch.acquired)).size === value.epochs.length
-  && new Set(value.epochs.flatMap(epoch => [epoch.ndvi.path, epoch.mask.path])).size === value.epochs.length * 2)
+}).refine(value => new Set(value.epochs.map(epoch => epoch.acquired)).size === value.epochs.length)
 
 const workerErrors = ['BACKEND_UNAVAILABLE', 'BACKEND_FAILED', 'INVALID_RASTER', 'UNSUPPORTED_GRID',
   'GRID_MISMATCH', 'BAND_INVALID', 'MASK_SCHEMA_INVALID', 'MASK_VALUE_INVALID', 'NDVI_VALUE_INVALID', 'DECLARATION_INVALID',
@@ -177,7 +185,10 @@ class Runner {
   constructor(private readonly ctx: Context, private readonly config: Config) {}
 
   private async worker(stage: string, signal: AbortSignal, probe = false) {
-    const stdout = await runStaged({ governance, memoryBytes: limits.addressSpaceBytes,
+    const { memoryTierGiB, stagingBytes } = this.config
+    const stdout = await runStaged({
+      ...(memoryTierGiB != null && { memoryTierGiB }),
+      ...(stagingBytes != null && { stagingBytes }), governance, memoryBytes: limits.addressSpaceBytes,
       outputBytes: 3 * limits.maxRasterOutputBytes, worker: join(app, 'backend.py'), root: join(stage, 'input'),
       output: join(stage, 'output'), probe, stdoutBytes: 8192 }, signal)
     const value: unknown = JSON.parse(stdout)
@@ -263,12 +274,20 @@ class Runner {
       }
       if (request.min_observations > epochs.length) return fail('INVALID_REQUEST')
       const allowed = new Map(series.rasters.map(file => [file.path, file.sha256]))
-      if (allowed.size !== epochs.length * 2 || epochs.some(epoch => [epoch.ndvi, epoch.mask]
-        .some(file => allowed.get(file.path) !== file.sha256))) return fail('DECLARATION_INVALID')
+      if (allowed.size !== epochs.length * 2) return fail('DECLARATION_INVALID')
+      const decodedSources: DecodedSources = []
+      const used = new Set<string>()
       const inputs = []
       for (const [index, epoch] of epochs.entries()) {
         for (const role of ['ndvi', 'mask'] as const) {
-          const src = await snapshot(root, epoch[role], limits.maxRasterBytes, join(inputDir, String(index) + '-' + role + '.tif'), signal)
+          const source = epoch[role]
+          const legacy = typeof source === 'object' && !('artifact_kind' in source) && !('value' in source)
+          const path = legacy ? source.path : rasterPath(source, decodedSources)
+          const sha256 = allowed.get(path)
+          if (!sha256 || used.has(path) || (legacy && source.sha256 !== sha256)) return fail('DECLARATION_INVALID')
+          used.add(path)
+          bindDecodedSource({ path, sha256 }, decodedSources)
+          const src = await snapshot(root, { path, sha256 }, limits.maxRasterBytes, join(inputDir, String(index) + '-' + role + '.tif'), signal)
           inputs.push({ ...src, role, acquired: epoch.acquired })
         }
       }
@@ -299,6 +318,7 @@ class Runner {
       const { status: _status, dateCounts: _dateCounts, ...gridAndCounts } = result
       const summary = {
         schema_id: 'gis-harness/ndvi-series-result@1.0', status: 'SUCCEEDED', recipe_id: recipe,
+        ...(decodedSources.length > 0 && { decodedSources }),
         call_id: String(exec.callId), session_id: String(session.id),
         timestamps, minObservations: request.min_observations, secondsPerYear,
         ndviUnit: '1', slopeUnit: '1/year', slopeMethod: 'OLS_WITH_INTERCEPT_ON_ELAPSED_UTC',
@@ -340,7 +360,8 @@ class Runner {
         throw error
       }
       if (error instanceof SandboxError && error.denial) throw error
-      if (error instanceof SeriesError) throw error
+      if (error instanceof SeriesError || (error instanceof Error && 'code' in error
+        && ['INVALID_ARTIFACT_KIND', 'INVALID_DECODED_ARTIFACT', 'INPUT_CHANGED'].includes(String(error.code)))) throw error
       if (signal.aborted) return fail(timeout.aborted && !exec.signal.aborted && !this.lifetime.signal.aborted ? 'TIMEOUT' : 'CANCELLED')
       return fail('OUTPUT_QC_FAILED')
     } finally {
@@ -382,7 +403,9 @@ export async function apply(ctx: Context, config: Config) {
   const backend = await runner.preflight()
   const registration = defineTool({
     name: tool,
-    description: 'Compute per-pixel valid count, median NDVI and linear NDVI slope per year for an approved series of 3 to 8 same-grid dates. Uses the declared quality masks and UTC acquisition times.',
+    description: 'Compute per-pixel valid count, median NDVI and linear NDVI slope per year for an approved series of 3 to 8 same-grid dates. Uses the declared quality masks and UTC acquisition times.'
+      + ' For a custom algorithm, call gis_extension_run_operator with capability_tag "rs.time_series" or choose an approved extension_id for that tag.'
+      + ' Forward snapshot_id when pinned, map artifact paths to inputs by alias, and pass the operator parameters in params.',
     parameters: {
       series_ref: { type: 'string', required: true, description: 'Approved NDVI series JSON path under assets' },
       min_observations: { type: 'integer', required: true, description: 'Minimum valid observations for median and slope, from 3 through the number of dates' },

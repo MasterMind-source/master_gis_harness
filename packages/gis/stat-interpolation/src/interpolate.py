@@ -17,31 +17,38 @@ BACKEND = 'gdal_grid:invdistnn'
 
 
 def read_samples(snapshot, request, limits):
-    # Refuse views, virtual tables and non-GeoPackage SQLite databases before OGR reads the layer.
-    with open(snapshot, 'rb') as stream:
-        header = stream.read(72)
-    require(header.startswith(b'SQLite format 3\0') and header[68:72] in (b'GPKG', b'GP10', b'GP11'),
-            'GEOMETRY', 'Input must be a self-contained GeoPackage')
-    with closing(sqlite3.connect(snapshot.as_uri() + '?mode=ro&immutable=1', uri=True)) as connection:
-        connection.execute('PRAGMA trusted_schema=OFF')
-        plain = connection.execute("SELECT type FROM pragma_table_list WHERE schema='main' AND name=?",
-                                   (request['layer'],)).fetchone()
-        require(plain == ('table',), 'GEOMETRY', 'Select a stored point layer, not a view or virtual table')
-        columns = {row[0] for row in connection.execute("SELECT name FROM pragma_table_xinfo(?, 'main') WHERE hidden=0",
-                                                       (request['layer'],))}
-        require(request['valueField'] in columns, 'VALUE_FIELD', 'Value field not found')
-        layer_name = '"' + request['layer'].replace('"', '""') + '"'
-        value_name = '"' + request['valueField'].replace('"', '""') + '"'
-        storage = connection.execute(f"SELECT typeof({value_name}) FROM {layer_name} LIMIT ?",
-                                     (limits['maxSamples'] + 1,)).fetchall()
-        require(len(storage) <= limits['maxSamples'], 'SAMPLE_COUNT', 'Input exceeds the feature budget')
-        require(all(kind in ('null', 'integer', 'real') for (kind,) in storage),
-                'VALUE_FIELD', 'Stored observations must be numeric or null')
-    dataset = gdal.OpenEx(str(snapshot), gdal.OF_VECTOR | gdal.OF_READONLY, allowed_drivers=['GPKG'])
-    require(dataset is not None, 'GEOMETRY', 'Cannot open GeoPackage')
-    layer = dataset.GetLayerByName(request['layer'])
+    parquet = snapshot.suffix == '.parquet'
+    if not parquet:
+        # Refuse views, virtual tables and non-GeoPackage SQLite databases before OGR reads the layer.
+        with open(snapshot, 'rb') as stream:
+            header = stream.read(72)
+        require(header.startswith(b'SQLite format 3\0') and header[68:72] in (b'GPKG', b'GP10', b'GP11'),
+                'GEOMETRY', 'Input must be a self-contained GeoPackage')
+        with closing(sqlite3.connect(snapshot.as_uri() + '?mode=ro&immutable=1', uri=True)) as connection:
+            connection.execute('PRAGMA trusted_schema=OFF')
+            plain = connection.execute("SELECT type FROM pragma_table_list WHERE schema='main' AND name=?",
+                                       (request['layer'],)).fetchone()
+            require(plain == ('table',), 'GEOMETRY', 'Select a stored point layer, not a view or virtual table')
+            columns = {row[0] for row in connection.execute("SELECT name FROM pragma_table_xinfo(?, 'main') WHERE hidden=0",
+                                                           (request['layer'],))}
+            require(request['valueField'] in columns, 'VALUE_FIELD', 'Value field not found')
+            layer_name = '"' + request['layer'].replace('"', '""') + '"'
+            value_name = '"' + request['valueField'].replace('"', '""') + '"'
+            storage = connection.execute(f"SELECT typeof({value_name}) FROM {layer_name} LIMIT ?",
+                                         (limits['maxSamples'] + 1,)).fetchall()
+            require(len(storage) <= limits['maxSamples'], 'SAMPLE_COUNT', 'Input exceeds the feature budget')
+            require(all(kind in ('null', 'integer', 'real') for (kind,) in storage),
+                    'VALUE_FIELD', 'Stored observations must be numeric or null')
+    driver = 'Parquet' if parquet else 'GPKG'
+    require(gdal.GetDriverByName(driver), 'BACKEND_UNAVAILABLE', f'GDAL {driver} driver is required')
+    dataset = gdal.OpenEx(str(snapshot), gdal.OF_VECTOR | gdal.OF_READONLY, allowed_drivers=[driver])
+    require(dataset is not None, 'GEOMETRY', f'Cannot open {driver}')
+    layer = dataset.GetLayer(0) if parquet else dataset.GetLayerByName(request['layer'])
     require(layer is not None and layer.GetName() == request['layer'] and layer.GetGeomType() == ogr.wkbPoint,
-            'GEOMETRY', 'Select a named 2-D Point layer (not MultiPoint or Z/M)')
+            'GEOMETRY', 'Select a named 2-D Point layer')
+    if parquet:
+        require(layer.GetMetadataItem('geo', '_PARQUET_METADATA_'),
+                'GEOMETRY', 'Input requires GeoParquet geometry metadata')
     crs = layer.GetSpatialRef()
     expected = osr.SpatialReference()
     try:

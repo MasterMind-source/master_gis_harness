@@ -184,6 +184,17 @@ test('fit and validate shuffled samples against the written GeoTIFF, including a
   const result = await call(validate, validateArgs)
   assert.equal(result.n, real ? 20 : 4)
   assert.equal(result.unit, 'mg/L')
+  const { ref: pathRef, sha256 } = ref(raster)
+  const decoded = { value: { artifact_kind: 'geotiff', nodata: null }, format: 'cog', files: [{ path: pathRef, sha256 }] }
+  const pinned = await call(validate, { ...validateArgs, prediction: decoded, output_name: 'decoded' })
+  assert.deepEqual(pinned.decodedSources, [{ path: pathRef, sha256, artifact_kind: 'geotiff', format: 'cog', metadata: decoded.value }])
+  assert.deepEqual(json(path(pinned.receipt_ref)).decodedSources, pinned.decodedSources)
+  await call(validate, { ...validateArgs, output_name: 'wrong', prediction: {
+    path: pathRef, sha256, artifact_kind: 'parquet',
+  } }, /INVALID_ARTIFACT_KIND/)
+  await call(validate, { ...validateArgs, output_name: 'drifted', prediction: {
+    path: pathRef, sha256: '0'.repeat(64), artifact_kind: 'geotiff',
+  } }, /FILE_HASH_CHANGED/)
   const table = readFileSync(path(result.residuals.ref))
   assert.equal(result.residuals.sha256, sha(table))
   assert.equal(result.residuals.bytes, table.length)
@@ -252,7 +263,7 @@ with gdal.Open(sys.argv[1], gdal.GA_Update) as dst:
   write(path('runs/model/coefficients.json'), {})
   await call(validate, bad, /FILE_HASH_CHANGED/)
   assert(!existsSync(path('runs/reject')))
-  assert.deepEqual(readdirSync(path('runs')).sort(), ['model', 'score'])
+  assert.deepEqual(readdirSync(path('runs')).sort(), ['decoded', 'model', 'score'])
   await unload()
   assert(!readdirSync(tmpdir()).some(n => n.startsWith('gis-stat-regression-')))
   save('calls.json', calls)

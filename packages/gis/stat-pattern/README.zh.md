@@ -30,6 +30,8 @@ kind: package-bundle
 
 在 `datasets` 中登记数据集 ID、工作区相对的 GeoPackage 路径、图层、唯一 ID 字段和允许参与分析的数值字段。Session 需要位于配置的 `workspaceRoot`。输入使用有限的二维多边形和唯一文本或整数观测 ID。Queen 使用精确共享顶点，Rook 使用精确共享边。数据准备应保持边界和顶点对齐。拓扑邻接使用原始坐标，无法确定 CRS 标识时收据保留 null。
 
+也可以在 `datasets` 中登记 GeoParquet 路径。将已登记的 ID、路径、完整的 `gis_format_decode` 收据或简写 `geoparquet` 引用传给 `input_ref`。工具核验所提供的 SHA-256，并在 `decodedSources` 中记录引用。固定的离线镜像 `gis-oci-sci:v9` 为 PySAL 准备所选字段。插件配置可选填 `memoryTierGiB`（1、2 或 4）及 `stagingBytes`。使用获准的空间模式扩展时，调用 `gis_extension_run_operator` 并传入其公布的标签，例如 `stat.pattern`。
+
 `spatial.weights.inspect` 报告计数、度数、连通分量、孤岛样例、图对称性和权重对称性。将 `row_standardize` 设为 false 可使用二元权重。`spatial.pattern.analyze` 对合格观测计算全局 Moran’s I。构建权重前先记录并排除无效几何和缺失或非有限的数值。重复 ID、孤岛、常数列或合格观测少于四个会阻断推断。
 
 <a id="read-the-result"></a>

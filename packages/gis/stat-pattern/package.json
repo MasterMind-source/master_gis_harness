@@ -13,7 +13,7 @@
     "./package.json": "./package.json"
   },
   "scripts": {
-    "bundle": "tsc -p tsconfig.json && tsdown --config-loader native && cp src/backend.py src/backend-profile.json src/requirements.cp314-linux-x86_64.lock lib/",
+    "bundle": "tsc -p tsconfig.json && tsdown --config-loader native && cp src/backend.py src/parquet.py src/backend-profile.json src/requirements.cp314-linux-x86_64.lock lib/",
     "prepack": "pnpm run bundle"
   },
   "files": [
@@ -25,6 +25,7 @@
     "README.zh.md",
     "README.i18n.yaml",
     "lib/backend.py",
+    "lib/parquet.py",
     "lib/backend-profile.json",
     "lib/requirements.cp314-linux-x86_64.lock"
   ],

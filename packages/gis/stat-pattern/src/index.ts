@@ -1,3 +1,4 @@
+import type { MemoryTierGiB } from '@deepseek-ai/dsh-gis-sandbox-runner'
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-session'
 
@@ -49,6 +50,10 @@ export interface Config {
   maxEdgeTraversals:number
   /** Maximum output bytes allowed by the deployment. */
   maxOutputBytes:number
+  /** Optional sandbox memory tier in GiB. */
+  memoryTierGiB?:MemoryTierGiB | null
+  /** Optional sandbox staging limit in bytes. */
+  stagingBytes?:number | null
   /** Execution deadline in milliseconds. */
   timeoutMs:number
 }
@@ -70,6 +75,8 @@ export const Config:z<Config>=z.object({
   defaultPermutations:z.number().step(1).min(99).max(99_999).default(999),
   maxEdgeTraversals:z.number().step(1).min(100).max(1_000_000_000).default(20_000_000),
   maxOutputBytes:z.number().step(1).min(2048).max(262_144).default(16_384),
+  memoryTierGiB:z.union([z.const(1),z.const(2),z.const(4)]),
+  stagingBytes:z.number().step(1).min(1).max(Number.MAX_SAFE_INTEGER),
   timeoutMs:z.number().step(1).min(1).max(120_000).default(25_000),
 })
 
@@ -79,14 +86,14 @@ export async function apply(ctx:Context,config:Config):Promise<void> {
   await runner.preflight()
   const inspect=defineTool({
     name:'spatial.weights.inspect',
-    description:'Inspect exact Queen or Rook contiguity on a registered polygon layer. Reports degrees, components, isolated observations and row standardization.',
+    description:'Inspect exact Queen or Rook contiguity on a registered polygon layer. Reports degrees, components, isolated observations and row standardization. For approved pattern operators, call gis_extension_run_operator with capability_tag stat.pattern.',
     parameters:inspectParameters,
     output:{ schema:resultSchema,render:(_args,value)=>[{ type:'text',text:JSON.stringify(value) }] },
     execute:(args,exec)=>runner.inspect(args,exec),
   })
   const analyze=defineTool({
     name:'spatial.pattern.analyze',
-    description:'Estimate global Moran’s I on a registered polygon attribute using Queen or Rook contiguity and seeded permutations. Returns one global statistic with a two-sided pseudo-p value. An optional new JSON receipt records QC and sources.',
+    description:'Estimate global Moran’s I on a registered polygon attribute using Queen or Rook contiguity and seeded permutations. Returns one global statistic with a two-sided pseudo-p value. An optional new JSON receipt records QC and sources. For approved pattern operators, call gis_extension_run_operator with capability_tag stat.pattern.',
     parameters:analyzeParameters,
     output:{ schema:resultSchema,render:(_args,value)=>[{ type:'text',text:JSON.stringify(value) }] },
     execute:(args,exec)=>runner.analyze(args,exec),

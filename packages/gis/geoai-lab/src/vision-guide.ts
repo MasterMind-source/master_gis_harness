@@ -4,6 +4,7 @@ import type {} from '@deepseek-ai/dsh-gis-sandbox-runner/hardware-advisor'
 import schema from '@deepseek-ai/schemastery'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { z } from 'zod'
+import { plannedSandbox, scienceFields, scienceParameters } from './science.ts'
 import { driverRegistry } from './driver-registry.ts'
 import { cpuScript, hardwareProfile, parsePlanRequest, planHardware, planOutput,
   scaffoldFields, scaffoldParameters, spatialSettings } from './planning.ts'
@@ -35,6 +36,7 @@ export const workflowContract = {
 const workload = z.enum(['cpu', 'reviewed-gpu'])
 const hardwareRequest = z.strictObject({
   workload, minVramMiB: z.int().nonnegative().optional(), profile: hardwareProfile.optional(),
+  ...scienceFields,
 }).refine(
   request => request.minVramMiB === undefined || request.workload === 'reviewed-gpu',
   { path: ['minVramMiB'], message: 'Set a GPU memory requirement only for reviewed GPU work.' },
@@ -76,14 +78,24 @@ export function apply(ctx: Context): void {
     description: 'Check which backends can run in the GIS sandbox and suggest batch, tile, precision, memory and thread settings. Use a live observation or a supplied offline profile.',
     parameters: {
       profile: scaffoldParameters.profile,
+      ...scienceParameters,
       workload: { type: 'string', enum: workload.options, required: true, description: 'The intended workload.' },
       minVramMiB: { type: 'integer', description: 'Minimum free GPU memory in MiB for a reviewed GPU workload.' },
     },
     output: planOutput,
     async execute(args, { signal }) {
-      const { workload, minVramMiB, profile } = parsePlanRequest(hardwareRequest, args)
+      const request = parsePlanRequest(hardwareRequest, args)
+      const { workload, minVramMiB, profile } = request
       const sample = profile ?? await ctx.gisHardwareAdvisor.probe(signal)
-      return { plan: { ...planHardware(sample, workload, minVramMiB), profileSource: profile ? 'offline' : 'live' } }
+      const hardware = planHardware(sample, workload, minVramMiB)
+      const sandbox = plannedSandbox(request, 'gis-oci-cpu')
+      return { plan: { ...hardware, profileSource: profile ? 'offline' : 'live',
+        cpuExperiment: {
+          tool: 'geoai.run_python', sandbox, executionAuthorized: false,
+          runnableInSandbox: hardware.cpu.runnableInSandbox && (sandbox.image !== 'sci' || sample.sandbox.oci),
+          operator: { tool: 'gis_extension_run_operator', args: { capability_tag: 'geoai.lab' } },
+        },
+      } }
     },
   })))
   ctx.effect(() => ctx.tools.register(defineTool({

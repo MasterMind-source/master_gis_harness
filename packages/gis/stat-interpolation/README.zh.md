@@ -25,6 +25,8 @@ kind: package-bundle
 
 原生插件配置必须指定 `python`、规范化的 `trustedRoots`，以及有限的 `maxFileBytes`、`maxSamples`、`maxCells`、`maxHullChecks`、`maxOutputBytes`、`memoryBytes` 和 `timeoutMs`。该工具要求 GDAL 3.11+、NumPy Python 绑定、GEOS、libseccomp 和 Linux `renameat2(RENAME_NOREPLACE)`。通过现有部署 profile 启用 Cordis bundle 项，并遵循 Session sandbox 策略；本包不增加 Plugin registry 或执行服务。
 
+使用单图层 GeoParquet 时，以文件名主干作为图层名，并部署包含 Parquet 驱动的 GDAL。可传入 Session 相对路径、完整的 `gis_format_decode` 收据，或带单个文件 SHA-256 的简写 `geoparquet` 引用。工具结果和清单在 `decodedSources` 中记录已核验的引用。插件配置可选填 `memoryTierGiB`（1、2 或 4）及 `stagingBytes`。使用获准的克里金扩展时，调用 `gis_extension_run_operator` 并传入其公布的能力标签，例如 `stat.interpolation`。
+
 请求需声明输入路径、准确的存储图层与数值字段、匹配的投影 EPSG CRS、值单位、观测支撑、范围、像元大小、重复与缺测策略、外推规则、IDW 幂次/邻域和空间分块交叉验证折数/块大小/种子。XY CRS 轴单位必须为米或英尺。数值、范围、像元大小和搜索半径不会自动换算或重投影。范围必须可被北向方形像元精确整除。精确重复坐标会被拒绝；缺失值默认拒绝，只有显式设置 `missingPolicy=exclude` 时才会排除，并记录计数。其他算法参数、方法、掩膜和外推选项均会拒绝。
 
 预测仅覆盖位于样本凸包内的像元中心。输出记录输入及输出 SHA-256、CRS/单位、GDAL 后端/版本、算法参数、样本计数、网格仿射变换、掩膜计数，以及确定性的分块折偏差、MAE、RMSE 和覆盖率。交叉验证只在留出点上计算；位于训练凸包或搜索半径之外的点会降低覆盖率，并仍计入分母。低误差或高覆盖率不能证明科学有效。

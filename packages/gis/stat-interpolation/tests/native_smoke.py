@@ -4,6 +4,7 @@ Run with the deployed GDAL Python interpreter, for example
 ``/usr/bin/python3.14 -B tests/native_smoke.py``.
 """
 
+from hashlib import sha256
 import json
 import resource
 import subprocess
@@ -16,6 +17,12 @@ from osgeo import gdal, ogr, osr
 
 class NativeSmokeTest(unittest.TestCase):
     def test_idw_publication_and_receipts(self):
+        self._check_idw_publication(False)
+
+    def test_idw_publication_records_geoparquet_evidence(self):
+        self._check_idw_publication(True)
+
+    def _check_idw_publication(self, parquet):
         package = Path(__file__).resolve().parents[1]
         worker = package / "src" / "backend.py"
         with tempfile.TemporaryDirectory(prefix="gis-stat-interpolation-") as temp:
@@ -25,10 +32,14 @@ class NativeSmokeTest(unittest.TestCase):
             (workspace / "outputs").mkdir()
             source = workspace / "observations.gpkg"
             self._write_points(source)
+            if parquet:
+                target = workspace / "samples.parquet"
+                gdal.VectorTranslate(str(target), str(source), format="Parquet").Close()
+                source = target
             snapshot = root / "source-reference.bin"
             snapshot.write_bytes(source.read_bytes())
             request = {
-                "input": "observations.gpkg",
+                "input": source.name,
                 "outputDir": "outputs/idw-01",
                 "layer": "samples",
                 "valueField": "value",
@@ -66,6 +77,9 @@ class NativeSmokeTest(unittest.TestCase):
                 "sourceSnapshot": snapshot.name,
                 "sourceVersion": "snapshot",
             }
+            if parquet:
+                job["decodedSources"] = [dict(path=source.name, artifact_kind="geoparquet",
+                                              sha256=sha256(source.read_bytes()).hexdigest())]
             job_path = root / "job.json"
             job_path.write_text(json.dumps(job), encoding="utf-8")
             def limit_output():
@@ -105,6 +119,9 @@ class NativeSmokeTest(unittest.TestCase):
             manifest = json.loads((output / "run-manifest.json").read_text(encoding="utf-8"))
             self.assertEqual(manifest["plugin_version"], "0.2.2-rc.1")
             self.assertEqual(manifest["qc"]["raster_readback"], "PASS")
+            if parquet:
+                self.assertEqual(manifest["decodedSources"], job["decodedSources"])
+                self.assertEqual(receipt["sourceSha256"], job["decodedSources"][0]["sha256"])
 
     @staticmethod
     def _write_points(path: Path) -> None:

@@ -1,6 +1,7 @@
 /** CPU-only worker admission and the verified artifact fields exposed to callers. */
 import { createHash } from 'node:crypto'
 import type { ValueSchemaSpec } from '@deepseek-ai/dsh-tools'
+import { decodedSourcesSpec } from './decoded-source.ts'
 import profile from './backend-profile.json' with { type: 'json' }
 
 /** Admit one CPU thread with the cache ceiling from the pinned backend profile. */
@@ -25,6 +26,7 @@ export const outputSchema = {
   type: 'object',
   additionalProperties: true,
   properties: {
+    decodedSources: decodedSourcesSpec,
     status: { ...text, const: 'SUCCEEDED' },
     schema_id: text, recipe_id: text, call_id: text, session_id: text,
     success: { type: 'boolean', required: true, const: true },

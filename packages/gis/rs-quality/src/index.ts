@@ -13,6 +13,7 @@ import { tmpdir } from 'node:os'
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { z } from 'zod'
+import { bindDecodedSource, decodedSourcesSpec, rasterPath, rasterSource, type DecodedSources } from './decoded-source.ts'
 import profile from './backend-profile.json' with { type: 'json' }
 
 export const name = 'gis-rs-quality'
@@ -61,7 +62,7 @@ class QualityError extends Error {
 const fail = (code: keyof typeof errors): never => { throw new QualityError(code) }
 
 const encoding = '1_INCLUDE_0_EXCLUDE_255_UNKNOWN'
-const safeRaster = /^assets\/(?:[a-zA-Z0-9][a-zA-Z0-9_.-]{0,79}\/){0,5}[a-zA-Z0-9][a-zA-Z0-9_.-]{0,96}\.[tT][iI][fF](?:[fF])?$/u
+const safeRaster = /^(?:assets|runs)\/(?:[a-zA-Z0-9][a-zA-Z0-9_.-]{0,79}\/){0,5}[a-zA-Z0-9][a-zA-Z0-9_.-]{0,96}\.[tT][iI][fF](?:[fF])?$/u
 const safeRun = /^runs\/[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/u
 const label = z.string().min(1).max(500).refine(value => value === value.trim() && !/\p{Cc}/u.test(value))
 const bandIndex = z.number().int().min(1).max(32)
@@ -70,19 +71,27 @@ const asset = z.strictObject({
   path: z.string().regex(safeRaster), sha256: z.string().regex(digest),
   source: label, license: label, qaSource: label.nullish(),
 })
+const { required: _requiredSource, ...optionalRasterSource } = rasterSource
 const requestSpec = z.strictObject({
   input: z.string().regex(safeRaster), output: z.string().regex(safeRun), bands,
   qaMask: z.string().regex(safeRaster).optional(), qaEncoding: label.optional(), qaSource: label.optional(),
 })
 type Request = z.infer<typeof requestSpec>
 const configSpec = z.strictObject({
-  workspaceRoot: z.string().refine(canonical), assets: z.array(asset).min(1).max(64),
+  workspaceRoot: z.string().refine(canonical),
+  memoryTierGiB: z.union([z.literal(1), z.literal(2), z.literal(4)]).nullish(),
+  stagingBytes: z.int().positive().nullish(),
+  assets: z.array(asset).min(1).max(64),
 }).refine(config => new Set(config.assets.map(item => item.path)).size === config.assets.length)
 
 /** Deployment inputs identify authorized files and bind the source label of each declared QA asset. */
 export interface Config {
   /** Authorized root for Session files. */
   workspaceRoot: string
+  /** Optional sandbox memory tier in GiB. */
+  memoryTierGiB?: 1 | 2 | 4 | null
+  /** Maximum sandbox staging bytes. */
+  stagingBytes?: number | null
   /** Input assets available to this deployment. */
   assets: Array<{
     /** Path of the registered input. */
@@ -99,6 +108,8 @@ export interface Config {
 
 export const Config: schema<Config> = schema.object({
   workspaceRoot: schema.string().required(),
+  memoryTierGiB: schema.union([schema.const(1), schema.const(2), schema.const(4)]),
+  stagingBytes: schema.number().step(1).min(1),
   assets: schema.array(schema.object({
     path: schema.string().required(), sha256: schema.string().required(),
     source: schema.string().required(), license: schema.string().required(), qaSource: schema.string(),
@@ -184,7 +195,10 @@ class Runner {
   constructor(private readonly ctx: Context, private readonly config: z.infer<typeof configSpec>) {}
 
   private async worker(stage: string, signal: AbortSignal, probe = false) {
+    const { memoryTierGiB, stagingBytes } = this.config
     const stdout = await runStaged({
+      ...(memoryTierGiB != null && { memoryTierGiB }),
+      ...(stagingBytes != null && { stagingBytes }),
       governance: { workload: 'raster_heavy', cpuThreads: 1, gdalCacheMiB: 32 },
       worker: join(app, 'backend.py'), root: join(stage, 'input'),
       output: join(stage, 'output'), probe, stdoutBytes: 8192 }, signal)
@@ -230,15 +244,15 @@ class Runner {
     await this.pending?.catch(() => undefined)
   }
 
-  async execute(request: Request, exec: ToolRunContext, backend: { build: string }) {
+  async execute(request: Request, exec: ToolRunContext, backend: { build: string }, decodedSources: DecodedSources) {
     if (this.uncertain) return fail('OUTCOME_UNKNOWN')
     if (this.pending) return fail('BUSY')
-    const call = this.inspect(request, exec, backend)
+    const call = this.inspect(request, exec, backend, decodedSources)
     this.pending = call
     try { return await call } finally { delete this.pending }
   }
 
-  private async inspect(request: Request, exec: ToolRunContext, backend: { build: string }) {
+  private async inspect(request: Request, exec: ToolRunContext, backend: { build: string }, decodedSources: DecodedSources) {
     const root = this.config.workspaceRoot
     const session = exec.agent?.session
     if (!session || exec.agent.id !== session.id || session.header.cwd !== root) return fail('PATH_DENIED')
@@ -254,6 +268,8 @@ class Runner {
     const qa = this.config.assets.find(item => item.path === request.qaMask)
     if (request.qaMask && !qa?.qaSource) return fail('PATH_DENIED')
     if (qa && qa.qaSource !== request.qaSource) return fail('QA_ENCODING_REQUIRED')
+    bindDecodedSource(numeric, decodedSources)
+    if (qa) bindDecodedSource(qa, decodedSources)
     const output = request.output.slice('runs/'.length)
     const parent = join(root, 'runs')
     const approved = await stat(parent)
@@ -300,6 +316,7 @@ class Runner {
       }))
       const summary = {
         schema_id: 'gis-harness/quality-mask-result@1.0', status: 'SUCCEEDED', recipe_id: recipe,
+        ...(decodedSources.length > 0 && { decodedSources }),
         call_id: String(exec.callId), session_id: String(session.id), ...gridAndCounts,
         axisOrder: 'easting,northing', coordinateUnit: 'metre',
         numericValidMask: request.output + '/numeric-valid.tif', qualityStateMask: request.output + '/quality-state.tif',
@@ -369,21 +386,27 @@ export async function apply(ctx: Context, config: Config) {
   const backend = await runner.preflight()
   const registration = defineTool({
     name: tool,
-    description: 'Write separate numeric-valid and three-state quality masks for approved GeoTIFF bands. Quality is unknown without an approved QA mask.',
+    description: 'Write separate numeric-valid and three-state quality masks for approved GeoTIFF bands. Quality is unknown without an approved QA mask.'
+      + ' For a custom algorithm, call gis_extension_run_operator with capability_tag "rs.quality" or choose an approved extension_id for that tag.'
+      + ' Forward snapshot_id when pinned, map artifact paths to inputs by alias, and pass the operator parameters in params.',
     parameters: {
-      input: { type: 'string', required: true, description: 'Operator-approved numeric GeoTIFF under assets' },
+      input: { ...rasterSource, description: 'Approved numeric GeoTIFF path or decode receipt.' },
       output: { type: 'string', required: true, description: 'A new runs/name in the Session workspace' },
       bands: { type: 'array', items: { type: 'number' }, required: true, description: 'Distinct one-based source bands in output order' },
-      qaMask: { type: 'string', description: 'Optional approved same-grid Byte QA GeoTIFF under assets' },
+      qaMask: { ...optionalRasterSource, description: 'Approved same-grid Byte QA GeoTIFF path or decode receipt.' },
       qaEncoding: { type: 'string', description: 'Use 1_INCLUDE_0_EXCLUDE_255_UNKNOWN when supplying qaMask' },
       qaSource: { type: 'string', description: 'Exact operator-approved source label for qaMask' },
     },
-    output: { schema: { type: 'object', additionalProperties: true },
+    output: { schema: { type: 'object', additionalProperties: true, properties: { decodedSources: decodedSourcesSpec } },
       render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }] },
     execute(args, exec) {
-      const request = requestSpec.safeParse(args)
+      const decodedSources: DecodedSources = []
+      const request = requestSpec.safeParse({
+        ...args, input: rasterPath(args.input, decodedSources),
+        qaMask: args.qaMask === undefined ? undefined : rasterPath(args.qaMask, decodedSources),
+      })
       if (!request.success) return fail('INVALID_REQUEST')
-      return runner.execute(request.data, exec, backend)
+      return runner.execute(request.data, exec, backend, decodedSources)
     },
   })
   ctx.effect(() => {

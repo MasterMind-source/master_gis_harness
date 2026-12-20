@@ -11,6 +11,7 @@ import { tmpdir } from 'node:os'
 import { dirname,isAbsolute,join,relative,resolve,sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { z } from 'zod'
+import { rasterPath, type DecodedSources, type RasterSource } from './decoded-source.ts'
 import { artifacts,parameters,workerReply,type CubeArgs } from './contract.ts'
 import type { Asset,Config,Mask } from './index.ts'
 
@@ -180,15 +181,20 @@ export class CubeRunner {
       || !Number.isSafeInteger(args.window.step_seconds) || args.window.step_seconds<1 || args.window.step_seconds>31_622_400
       || args.observations.length<1 || !Number.isSafeInteger(args.min_valid) || args.min_valid<1 || args.min_valid>args.observations.length) fail('INVALID_SCHEMA')
     if (args.observations.length>this.config.maxObservations) fail('BUDGET_EXCEEDED')
+    const decodedSources:DecodedSources=[]
     const pairs=args.observations.map((request)=>{
-      const asset=this.assets.get(request.asset_ref)
+      const dataSources:DecodedSources=[]
+      const qaSources:DecodedSources=[]
+      const asset=this.registered(request.asset_ref,this.assets,dataSources)
       if (!asset) fail('UNAUTHORIZED_DATASET')
-      const mask=this.masks.get(request.qa_ref)
-      if (!mask || asset.qaId!==request.qa_ref) fail('QA_REQUIRED')
+      const mask=this.registered(request.qa_ref,this.masks,qaSources)
+      if (!mask || asset.qaId!==mask.id) fail('QA_REQUIRED')
       if (asset.band!==request.band) fail('FIELD_NOT_ALLOWED')
       if (!shortLabel(request.acquired_at,40)) fail('INVALID_TIME')
       if (asset.unit!==args.unit || asset.measurementKind!==args.measurement_kind) fail('UNIT_INCOMPATIBLE')
-      return { request,asset,mask }
+      decodedSources.push(...dataSources,...qaSources)
+      return { request:{ ...request,asset_ref:asset.id,qa_ref:mask.id },asset,mask,
+        inputDigest:dataSources[0]?.sha256,qaDigest:qaSources[0]?.sha256 }
     })
     const variable=pairs[0]?.asset.variable
     if (!variable || pairs.some(pair=>pair.asset.variable!==variable)) fail('UNIT_INCOMPATIBLE')
@@ -204,23 +210,25 @@ export class CubeRunner {
       if (await maybeStat(target)) fail('OUTPUT_EXISTS')
       let inputBytes=0
       const liveInputs=new Map<string,BigIntStats>()
-      const take=async(path:string,filename:string)=>{
+      const take=async(path:string,filename:string,expectedDigest:string|undefined)=>{
         const full=join(workspace,path)
         const version=await maybeStat(full)
         if (!version?.isFile() || await realpath(full)!==full) fail('UNAUTHORIZED_DATASET')
         await unchanged(full,liveInputs.get(full) ?? version)
         const data=await readPinned(full,this.config.maxInputBytes-inputBytes,signal,version)
         if (!['49492a00','4d4d002a','49492b00','4d4d002b'].includes(data.subarray(0,4).toString('hex'))) fail('INVALID_SCHEMA')
+        const sha256=digest(data)
+        if (expectedDigest!==undefined && sha256!==expectedDigest) fail('INPUT_CHANGED')
         inputBytes+=data.length
         await unchanged(full,version)
         await writeFile(join(runtime,filename),data,{ flag:'wx',mode:0o400,signal })
         liveInputs.set(full,version)
-        return { sha256:digest(data),bytes:data.length }
+        return { sha256,bytes:data.length }
       }
       const frozen=[]
-      for (const [index,{ request,asset,mask }] of pairs.entries()) {
-        const input=await take(asset.path,`data-${index}.tif`)
-        const qa=await take(mask.path,`qa-${index}.tif`)
+      for (const [index,{ request,asset,mask,inputDigest,qaDigest }] of pairs.entries()) {
+        const input=await take(asset.path,`data-${index}.tif`,inputDigest)
+        const qa=await take(mask.path,`qa-${index}.tif`,qaDigest)
         frozen.push({ ...request,registered_at:asset.acquiredAt,variable:asset.variable,unit:asset.unit,
           measurement_kind:asset.measurementKind,input_sha256:input.sha256,input_bytes:input.bytes,
           qa_sha256:qa.sha256,qa_bytes:qa.bytes,qa_rule:mask.rule })
@@ -228,7 +236,8 @@ export class CubeRunner {
       const runId=randomUUID()
       await mkdir(join(runtime,'out'),{ mode:0o700 })
       await writeFile(join(runtime,'job.json'),JSON.stringify({
-        observations:frozen,request:{ window:args.window,operation:args.operation,measurement_kind:args.measurement_kind,
+        observations:frozen,...(decodedSources.length>0 && { decodedSources }),
+        request:{ window:args.window,operation:args.operation,measurement_kind:args.measurement_kind,
           unit:args.unit,min_valid:args.min_valid },
         limits:{ max_cells:this.config.maxCellsPerGrid,max_cell_observations:this.config.maxCellObservations,
           max_output_cells:this.config.maxOutputCells,max_bins:this.config.maxBins,max_output_bytes:this.config.maxOutputBytes },
@@ -260,11 +269,13 @@ export class CubeRunner {
       }).parse(JSON.parse(qcFile.toString('utf8')))
       const manifestReadback = z.object({
         grid_identity: z.record(z.string(), z.unknown()), time_axis: z.record(z.string(), z.unknown()),
+        decodedSources: z.array(z.json()).optional(),
         summary: z.record(z.string(), z.int().nonnegative()), artifacts: z.array(z.object({
           name: z.string(), sha256: z.string(), bytes: z.int().positive(),
         })),
       }).parse(JSON.parse(manifest.toString('utf8')))
       if (!isDeepStrictEqual(qcReadback.summary, summary) || !isDeepStrictEqual(manifestReadback.summary, summary)
+        || !isDeepStrictEqual(manifestReadback.decodedSources ?? [], decodedSources)
         || !isDeepStrictEqual(manifestReadback.grid_identity, grid) || !isDeepStrictEqual(manifestReadback.time_axis, axis)
         || !isDeepStrictEqual(manifestReadback.artifacts, value.artifacts.filter(item => item.name !== 'manifest.json')))
         fail('QC_FAILED')
@@ -280,7 +291,7 @@ export class CubeRunner {
         verifyAccess()
       })
       return {
-        ...evidence, tool: 'cube.aggregate_rasters' as const, plugin: 'gis-time-cube' as const,
+        ...evidence, ...(decodedSources.length>0 && { decodedSources }), tool: 'cube.aggregate_rasters' as const, plugin: 'gis-time-cube' as const,
         pluginVersion: '0.1.0' as const, sessionId: String(session.id), callId: String(exec.callId),
         cube: outputDir+'/cube.nc', qa: outputDir+'/qa.tif', manifest: outputDir+'/manifest.json',
         schema_version:'1' as const,status:'SUCCEEDED' as const,tool_id:'cube.aggregate_rasters' as const,
@@ -307,6 +318,14 @@ export class CubeRunner {
     }
   }
 
+  private registered<T extends Asset | Mask>(source:RasterSource,entries:ReadonlyMap<string,T>,evidence:DecodedSources):T|undefined {
+    const path=rasterPath(source,evidence)
+    const id=typeof source==='string' ? entries.get(source) : undefined
+    if (id) return id
+    const [match,duplicate]=[...entries.values()].filter(entry=>entry.path===path)
+    return duplicate ? undefined : match
+  }
+
   private async readOutputs(out:string,index:ReadonlyArray<{ name:string;sha256:string;bytes:number }>,signal:AbortSignal) {
     const names=await readdir(out)
     if (names.length!==artifacts.length || new Set(index.map(file=>file.name)).size!==artifacts.length
@@ -328,7 +347,11 @@ export class CubeRunner {
   }
 
   private async worker(stage:string,signal:AbortSignal,probe:boolean):Promise<unknown> {
-    const stdout = await runStaged({ governance, deployment: { kind: 'deps', venv: 'time-cube', root: this.config.backendRoot },
+    const { memoryTierGiB,stagingBytes }=this.config
+    const stdout = await runStaged({ governance,
+      ...(memoryTierGiB != null && { memoryTierGiB }),
+      ...(stagingBytes != null && { stagingBytes }),
+      deployment: { kind: 'deps', venv: 'time-cube', root: this.config.backendRoot },
       worker: join(app, 'backend.py'), root: stage,
       output: join(stage, 'out'), outputBytes: this.config.maxOutputBytes, probe, stdoutBytes: 32_768, cwd: 'scratch' }, signal)
     signal.throwIfAborted()

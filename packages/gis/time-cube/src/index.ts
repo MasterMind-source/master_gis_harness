@@ -50,6 +50,10 @@ export interface Config {
   python:string
   /** Legacy configuration field. The shared runner selects isolation. */
   bubblewrap?:string
+  /** Optional sandbox memory tier in GiB. */
+  memoryTierGiB?: 1 | 2 | 4 | null
+  /** Optional sandbox staging quota in bytes. */
+  stagingBytes?: number | null
   /** Maximum observations allowed by the deployment. */
   maxObservations:number
   /** Maximum input bytes allowed by the deployment. */
@@ -79,6 +83,8 @@ export const Config:z<Config>=z.object({
   })).required(),
   masks:z.array(z.object({ id:z.string().required(),path:z.string().required(),rule:z.string().required() })).required(),
   python:z.string().default('/usr/bin/python3'),bubblewrap:z.string(),
+  memoryTierGiB:z.union([z.const(1),z.const(2),z.const(4)]),
+  stagingBytes:z.number().step(1).min(1).max(Number.MAX_SAFE_INTEGER),
   maxObservations:z.number().step(1).min(1).max(1000).default(32),
   maxInputBytes:z.number().step(1).min(1024).max(268_435_456).default(64_000_000),
   maxCellsPerGrid:z.number().step(1).min(1).max(4_000_000).default(300_000),
@@ -95,7 +101,9 @@ export async function apply(ctx:Context,config:Config):Promise<void> {
   await runner.preflight()
   const tool=defineTool({
     name:'cube.aggregate_rasters',
-    description:'Build a local NetCDF time cube from registered same-grid GeoTIFF observations and their approved binary QA masks. Uses fixed half-open UTC bins, valid count or unweighted mean, and explicit minimum support. Writes a cube, QC and manifest in a new workspace directory.',
+    description:'Build a local NetCDF time cube from registered same-grid GeoTIFF observations and their approved binary QA masks. Uses fixed half-open UTC bins, valid count or unweighted mean, and explicit minimum support. Writes a cube, QC and manifest in a new workspace directory.'
+      + ' For a custom algorithm, call gis_extension_run_operator with capability_tag "time_cube" or choose an approved extension_id for that tag.'
+      + ' Forward snapshot_id when pinned, map artifact paths to inputs by alias, and pass the operator parameters in params.',
     parameters,
     output:{ schema:resultSchema,render:(_args,value)=>[{ type:'text',text:JSON.stringify(value) }] },
     execute:(args,exec)=>runner.execute(args,exec),

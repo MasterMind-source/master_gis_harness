@@ -77,7 +77,8 @@ def run(job, private):
         require(not exists(out, leaf), 'OUTPUT_EXISTS', 'Choose a new output directory')
         snapshot = Path(job['root']) / req['input']
         require(snapshot.is_file(), 'CONTRACT', 'Host source snapshot is missing')
-        private_input = private / 'source.gpkg'
+        suffix = Path(req['input']).suffix.lower()
+        private_input = private / ('source.gpkg' if suffix == '.gpkg' else Path(req['input']).with_suffix('.parquet').name)
         with snapshot.open('rb') as source_file, private_input.open('xb') as stream:
             digest, size = hash_stream(source_file, limits['maxFileBytes'], stream)
             require(size > 0, 'INPUT_SIZE', 'Session snapshot is empty')
@@ -85,7 +86,9 @@ def run(job, private):
             os.fsync(stream.fileno())
         source_receipt = {'path': req['input'], 'sha256': digest, 'sizeBytes': size}
 
-        rows, counts, crs, crs_receipt = read_samples(private / 'source.gpkg', req, limits)
+        decoded = job.get('decodedSources', [])
+        require(not decoded or decoded[0]['sha256'] == digest, 'INPUT_CHANGED', 'Decoded input SHA-256 differs')
+        rows, counts, crs, crs_receipt = read_samples(private_input, req, limits)
         require(len(rows) >= req['idw']['neighbors'], 'SAMPLE_COUNT', 'Too few valid observations for the minimum neighbors')
         ring = hull(rows, 'SAMPLE_COUNT')
         cv = validate_spatial(rows, req, alg)
@@ -112,7 +115,7 @@ def run(job, private):
                         'plugin_version': '0.2.2-rc.1', 'variant': 'local-gdal-idw', 'run_id': job['runId'], **job['context'],
                         'development_mode': 'GDAL_IDW', 'algorithm_strategy': 'GDAL_INVDISTNN',
                         'parameters': req, 'backend': backend, 'source': {**source_receipt, 'sha256After': source_receipt['sha256']},
-                        'limits': limits, 'outputs': artifacts, 'grid': grid, 'crs': crs_receipt, 'value_unit': req['valueUnit'],
+                        'limits': limits, 'outputs': artifacts, **({'decodedSources': decoded} if decoded else {}), 'grid': grid, 'crs': crs_receipt, 'value_unit': req['valueUnit'],
                         'samples': counts, 'validation': summary['validation'], 'limitations': LIMITATIONS,
                         'execution': {'state': 'ready_for_publication', 'started_at': started, 'qc_completed_at': timestamp()},
                         'qc': {'raster_readback': 'PASS', 'scientific': 'UNVERIFIED', 'business': 'UNVERIFIED'}}

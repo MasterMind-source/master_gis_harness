@@ -1,5 +1,6 @@
 /** Register Session-authorized regression tools for the installed worker. @module */
 import { withComposite } from '@deepseek-ai/dsh-gis-plugin-catalog/contracts'
+import type { MemoryTierGiB } from '@deepseek-ai/dsh-gis-sandbox-runner'
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-session'
 
@@ -21,6 +22,10 @@ export interface Config {
   assetRegistryRoot?: string
   /** Separate Python wheel directory. Provision osgeo here for raster tools. */
   runtimeRoot: string
+  /** Optional sandbox memory tier in GiB. */
+  memoryTierGiB?: MemoryTierGiB | null
+  /** Optional sandbox staging limit in bytes. */
+  stagingBytes?: number | null
   /** Worker wall-clock budget in milliseconds, including snapshot preparation on calls. */
   timeoutMs: number
 }
@@ -34,6 +39,8 @@ export const Config: schema<Config> = schema.object({
   workspaceRoot: schema.string().required(),
   assetRegistryRoot: schema.string(),
   runtimeRoot: schema.string().required(),
+  memoryTierGiB: schema.union([schema.const(1), schema.const(2), schema.const(4)]),
+  stagingBytes: schema.number().step(1).min(1).max(Number.MAX_SAFE_INTEGER),
   timeoutMs: schema.number().step(1).min(500).max(15_000).default(8000),
 })
 
@@ -48,7 +55,8 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   const tool = withComposite(ctx, defineTool({
     name: toolName,
     description: 'Fit a predeclared cross-sectional ordinary least squares model with HC3 covariance. '
-      + 'Uses a registered numeric table and hash-pinned evidence. Returns in-sample fit and artifact references.',
+      + 'Uses a registered numeric table and hash-pinned evidence. Returns in-sample fit and artifact references. '
+      + 'For approved scientific regression operators, call gis_extension_run_operator with capability_tag stat.regression.',
     parameters,
     output: {
       schema: output,

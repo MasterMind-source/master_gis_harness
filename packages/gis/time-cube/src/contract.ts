@@ -1,4 +1,5 @@
 import type { InferArgs, ParameterSchemaSpec, ValueSchemaSpec } from '@deepseek-ai/dsh-tools'
+import { decodedSourcesSpec, rasterSource } from './decoded-source.ts'
 import { receiptFields } from './v8.ts'
 import { z } from 'zod'
 
@@ -9,9 +10,9 @@ const numbers={ type:'array',items:{ type:'number' },required:true } as const
 export const parameters={
   schema_version:{ ...text,const:'1' },
   observations:{ type:'array',required:true,items:{ type:'object',additionalProperties:false,properties:{
-    asset_ref:{ ...text,description:'Registered GeoTIFF observation ID.' },band:integer,
+    asset_ref:{ ...rasterSource,description:'Registered observation ID, raster path or decode receipt.' },band:integer,
     acquired_at:{ ...text,description:'Registered RFC3339 acquisition instant with explicit UTC offset.' },
-    qa_ref:{ ...text,description:'Registered same-grid binary QA mask paired with this observation.' },
+    qa_ref:{ ...rasterSource,description:'Paired binary QA mask ID, raster path or decode receipt.' },
   } } },
   window:{ type:'object',additionalProperties:false,required:true,properties:{
     start:text,end:text,step_seconds:{ ...integer,description:'Fixed UTC bucket duration, in whole seconds.' },
@@ -38,7 +39,7 @@ export const artifacts=['cube.nc','qa.tif','qc.json','manifest.json'] as const
 
 export const resultSchema={
   type:'object',additionalProperties:false,properties:{
-    ...receiptFields,
+    ...receiptFields, decodedSources:decodedSourcesSpec,
     tool: { ...text, const: 'cube.aggregate_rasters' }, plugin: { ...text, const: 'gis-time-cube' }, pluginVersion: text,
     sessionId: text, callId: text, cube: text, qa: text, manifest: text,
     schema_version:{ ...text,const:'1' },status:{ ...text,const:'SUCCEEDED' },

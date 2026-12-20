@@ -1,4 +1,5 @@
 import type { InferArgs, ParameterSchemaSpec, ValueSchemaSpec } from '@deepseek-ai/dsh-tools'
+import { decodedInput, decodedSourcesSpec } from './decoded-source.ts'
 import { receiptFields } from './v8.ts'
 import { z } from 'zod'
 
@@ -11,7 +12,7 @@ const maybeNumber={ oneOf:[{ type:'number' },{ type:'null' }],required:true } as
 const method={ type:'string',enum:['queen','rook'],required:true } as const
 
 const dataset={
-  input_ref:{ ...string,description:'Approved polygon dataset ID.' },
+  input_ref:{ ...decodedInput,description:'Approved polygon dataset ID or registered GeoParquet path or decode reference.' },
   layer:{ ...string,description:'Registered GeoPackage layer.' },
   id_field:{ ...string,description:'Registered unique observation identifier.' },
 } as const
@@ -53,6 +54,7 @@ const backendFields={ esda:string,libpysal:string,numpy:string,scipy:string,pyog
 export const resultSchema={
   type:'object',additionalProperties:false,properties:{
     ...receiptFields,
+    decodedSources:decodedSourcesSpec,
     readbackSha256: string,
     tool:{ ...string,enum:['spatial.weights.inspect','spatial.pattern.analyze'] },
     plugin:{ ...string,const:'gis-stat-pattern' },pluginVersion:string,sessionId:string,callId:string,

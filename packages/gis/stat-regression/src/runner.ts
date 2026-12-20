@@ -16,6 +16,7 @@ import {
   parameters, pluginId, toolName, prepareParameters, validateParameters, prepareName, validateName,
   type FileRef, type FitRequest, type PrepareRequest, type ValidateRequest,
 } from './contract.ts'
+import { decodedReference } from './decoded-source.ts'
 import type { Config } from './index.ts'
 
 const app = dirname(fileURLToPath(import.meta.url))
@@ -75,6 +76,7 @@ const modelRef = fileRef.extend({
 const rasterRef = fileRef.extend({
   ref: z.string().max(240).regex(/^assets\/(?:[A-Za-z0-9][A-Za-z0-9_.-]{0,79}\/){0,5}[A-Za-z0-9][A-Za-z0-9_.-]{0,74}\.tiff?$/u),
 })
+const predictionRef = rasterRef.extend({ sha256: digest.optional() })
 const number = z.number()
 const rowCount = z.number().int().min(3).max(limits.rows)
 const artifact = z.strictObject({ sha256: digest, bytes: z.number().int().positive() })
@@ -154,7 +156,10 @@ async function statEntry(path: string) {
   }
 }
 
-async function snapshot(workspace: string, value: unknown, limit: number, signal: AbortSignal, schema = fileRef) {
+async function snapshot(
+  workspace: string, value: unknown, limit: number, signal: AbortSignal,
+  schema: z.ZodType<{ ref: string; sha256?: string | undefined }> = fileRef,
+) {
   signal.throwIfAborted()
   const parsed = schema.safeParse(value)
   if (!parsed.success) fail('PATH_DENIED')
@@ -175,8 +180,9 @@ async function snapshot(workspace: string, value: unknown, limit: number, signal
       size += bytesRead
     }
     const body = bytes.subarray(0, size)
-    if (size !== Number(entry.size) || !sameBytes(entry, await fd.stat({ bigint: true })) || sha(body) !== ref.sha256) fail('FILE_HASH_CHANGED')
-    return { body, entry, path, ref: { ...ref, bytes: size } }
+    const sha256 = sha(body)
+    if (size !== Number(entry.size) || !sameBytes(entry, await fd.stat({ bigint: true })) || (ref.sha256 !== undefined && sha256 !== ref.sha256)) fail('FILE_HASH_CHANGED')
+    return { body, entry, path, ref: { ref: ref.ref, sha256, bytes: size } }
   } finally { await fd.close() }
 }
 
@@ -193,7 +199,7 @@ interface Job {
   dir: string
   sessionId: string
   started: string
-  take: (name: string, ref: FileRef, limit?: number, schema?: typeof fileRef) => Promise<Input>
+  take: (name: string, ref: unknown, limit?: number, schema?: z.ZodType<{ ref: string; sha256?: string | undefined }>) => Promise<Input>
   profile: Awaited<ReturnType<typeof selectProfile>>
   invoke: (request: object) => Promise<z.infer<typeof results>>
   publish: (products: Record<string, Buffer>) => Promise<void>
@@ -290,7 +296,7 @@ export class RegressionRunner {
       const write = (file: string, body: Buffer) => writeFile(join(stage, file), body, { flag: 'wx', mode: 0o400, signal })
       return await operation({
         profile: selected, started, dir: area + '/' + name, sessionId: String(session.id),
-        take: async (file, ref, limit = limits.inputBytes, schema = fileRef) => {
+        take: async (file, ref, limit = limits.inputBytes, schema: z.ZodType<{ ref: string; sha256?: string | undefined }> = fileRef) => {
           const input = await snapshot(workspaceRoot, ref, limit, signal, schema)
           inputs.push(input)
           await write(file, input.body)
@@ -315,7 +321,8 @@ export class RegressionRunner {
       }
       if (this.unknownExit) fail('OUTCOME_UNKNOWN')
       if (signal.aborted) fail(exec.signal.aborted || this.shutdown.signal.aborted ? 'CANCELLED' : 'TIMEOUT')
-      if (error instanceof RegressionError || error instanceof ProfileError) throw error
+      if (error instanceof RegressionError || error instanceof ProfileError
+        || (error instanceof Error && 'code' in error && (error.code === 'INVALID_ARTIFACT_KIND' || error.code === 'INVALID_DECODED_ARTIFACT'))) throw error
       fail('QC_FAILED')
     } finally {
       if (!this.unknownExit) await this.remove(stage)
@@ -451,13 +458,18 @@ export class RegressionRunner {
     return this.execute(args, exec, 'runs', validateParameters, async (job) => {
       const model = await this.loadModel(job, args.manifest)
       const samples = await job.take('samples.json', args.samples)
-      const prediction = await job.take('prediction.tif', args.prediction, limits.rasterBytes, rasterRef)
+      const { prediction: source } = args
+      const decoded = typeof source !== 'string' && !('ref' in source) ? decodedReference(source) : undefined
+      const ref = decoded ? { ref: decoded.path, sha256: decoded.sha256 }
+        : typeof source === 'string' ? { ref: source } : source
+      const prediction = await job.take('prediction.tif', ref, limits.rasterBytes, predictionRef)
       const reply = await job.invoke({ operation: 'validate' })
       if (reply.status !== 'validated' || reply.points.length !== reply.n) fail('QC_FAILED')
       const table = json({ schema_id: 'regression-residuals/1', unit: reply.unit, records: reply.points })
       const summary = {
         schema_id: 'regression-validation/1', n: reply.n, unit: reply.unit, ...reply.metrics,
         scientific_validation: 'UNVERIFIED',
+        ...(decoded && { decodedSources: [decoded] }),
         residuals: { ref: job.dir + '/residuals.json', bytes: table.length, sha256: sha(table) },
       } as const
       const receipt = json({ ...summary, ...job.profile.evidence, tool: validateName, session_id: job.sessionId, call_id: exec.callId,
@@ -482,7 +494,10 @@ export class RegressionRunner {
   private async worker(stage: string, signal: AbortSignal, probe = false) {
     const stdout = await runStaged({ deployment: { kind: 'runtime', venv: 'stat-regression', root: this.config.runtimeRoot },
       worker: join(app, 'backend.py'), root: stage,
-      probe, stdoutBytes: limits.stdoutBytes, cwd: 'input' }, signal)
+      probe, stdoutBytes: limits.stdoutBytes, cwd: 'input',
+      ...(this.config.memoryTierGiB != null && { memoryTierGiB: this.config.memoryTierGiB }),
+      ...(this.config.stagingBytes != null && { stagingBytes: this.config.stagingBytes }),
+    }, signal)
     signal.throwIfAborted()
     const reply = results.safeParse(JSON.parse(stdout))
     if (!reply.success) fail('QC_FAILED')

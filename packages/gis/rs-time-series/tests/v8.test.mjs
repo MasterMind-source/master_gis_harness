@@ -43,16 +43,22 @@ test('the registered tool publishes measured evidence and rejects duplicate acqu
     acquired: `202${index}-01-01T00:00:00Z`, source: 'fixture', license: 'MIT', mask_source: 'fixture',
     ndvi: asset('ndvi' + index), mask: asset('mask' + index),
   }))
-  const approval = (label, epochs) => {
+  const approval = (label, observations) => {
     const declaration = declare(label, {
       schema_id: 'gis-harness/ndvi-series-input@1.0', quantity: 'NDVI', unit: '1', encoding: 'PHYSICAL_VALUES',
-      mask_encoding: '1_INCLUDE_0_EXCLUDE_255_UNKNOWN', ndvi_method: 'fixture', alignmentStatus: 'UNVERIFIED', epochs,
+      mask_encoding: '1_INCLUDE_0_EXCLUDE_255_UNKNOWN', ndvi_method: 'fixture', alignmentStatus: 'UNVERIFIED', epochs: observations,
     })
     return { declaration, rasters: epochs.flatMap(({ ndvi, mask }) => [ndvi, mask]) }
   }
   const good = approval('series', [...epochs].reverse())
   const bad = approval('bad', [{ ...epochs[0], acquired: epochs[1].acquired }, ...epochs.slice(1)])
-  const config = { series: [good, bad] }
+  const decoded = { ...epochs[0].ndvi, artifact_kind: 'geotiff', format: 'zarr',
+    metadata: { acquired: epochs[0].acquired } }
+  const withDecoded = ndvi => [{ ...epochs[0], ndvi }, ...epochs.slice(1)]
+  const adoptedSeries = approval('decoded', withDecoded(decoded))
+  const wrongKind = approval('wrong-kind', withDecoded({ ...decoded, artifact_kind: 'geoparquet' }))
+  const wrongDigest = approval('wrong-digest', withDecoded({ ...decoded, sha256: 'f'.repeat(64) }))
+  const config = { series: [good, bad, adoptedSeries, wrongKind, wrongDigest] }
   const args = { series_ref: good.declaration.path, min_observations: 3 }
   const invalid = { series_ref: bad.declaration.path }
 
@@ -73,8 +79,14 @@ test('the registered tool publishes measured evidence and rejects duplicate acqu
   })
   await apply(ctx, { workspaceRoot: root, ...config })
   assert.equal(registered.name, toolName)
+  assert.match(registered.description, /call gis_extension_run_operator with capability_tag "rs\.time_series"/u)
+  assert.match(registered.description, /extension_id[^.]+\. Forward snapshot_id[^,]+, map artifact paths to inputs by alias/u)
   for (const port of contract.inputs) assert.ok(Object.hasOwn(registered.parameters.properties, port.name))
   await assert.rejects(registered.execute({ ...args, ...invalid, output: 'runs/refused' }, execution), /DECLARATION_INVALID/)
+  await assert.rejects(registered.execute({ ...args, series_ref: wrongKind.declaration.path, output: 'runs/refused' }, execution),
+    /INVALID_ARTIFACT_KIND/)
+  await assert.rejects(registered.execute({ ...args, series_ref: wrongDigest.declaration.path, output: 'runs/refused' }, execution),
+    /INPUT_CHANGED/)
   assert.deepEqual(readdirSync(join(root, 'runs')), [])
 
   const result = await registered.execute({ ...args, output: 'runs/verified' }, execution)
@@ -101,6 +113,11 @@ test('the registered tool publishes measured evidence and rejects duplicate acqu
   rasterReadback(root, result.output.path, "assert np.allclose(data[:, :2], .25, atol=.001) and np.isnan(data[:, 2]).all()")
   await assert.rejects(registered.execute({ ...args, output: 'runs/verified' }, execution), /OUTPUT_CONFLICT/)
   assert.equal(sha256(readFileSync(join(root, result.output.path))), hash)
+  const adopted = await registered.execute({ ...args, series_ref: adoptedSeries.declaration.path, output: 'runs/decoded' }, execution)
+  assert.deepEqual(validateJsonSchemaValue(registered.output.schema, adopted), [])
+  assert.deepEqual(adopted.decodedSources, [decoded])
+  assert.deepEqual(adopted.verifiedFacts, result.verifiedFacts)
+  assert.deepEqual(JSON.parse(readFileSync(join(root, adopted.receiptRef), 'utf8')).decodedSources, adopted.decodedSources)
 })
 
 function makeFixture(root) {
