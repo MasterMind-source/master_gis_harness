@@ -5,6 +5,7 @@ import { lstat, mkdtemp, rm, stat, symlink, truncate, writeFile } from 'node:fs/
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
+import { WorkflowValidationError } from '@deepseek-ai/dsh-gis-agent-planning'
 import {
   GisWorkflowRunner, GisWorkflowStore, verifyStepReceipt, workflowBatchSummaryCsv, workflowBatchSummaryJson,
 } from '@deepseek-ai/dsh-schedule'
@@ -71,14 +72,14 @@ async function workspace(t, receipts) {
   })
 }
 
-function summary(steps) {
+function summary(steps, key = itemKey, dimensions = { year: 2025 }) {
   const rows = steps.map(receipt => ({
     nodeId: receipt.stepId, receiptDigest: receipt.receiptDigest, status: 'completed', error: null,
     outputs: receipt.outputArtifacts.map(output => ({ path: output.path, receiptDigest: receipt.receiptDigest })),
   }))
   const report = {
     ...run, counts: { total: 1, completed: 1, reused: 0, skipped_business_error: 0, failed: 0, aborted: 0 },
-    rows: [{ itemKey, dimensions: { year: 2025 }, status: 'completed', error: null, inputDigest: sha('batch input'),
+    rows: [{ itemKey: key, dimensions, status: 'completed', error: null, inputDigest: sha('batch input'),
       outputs: rows.flatMap(row => row.outputs), steps: rows }],
   }
   return { json: workflowBatchSummaryJson(report), csv: workflowBatchSummaryCsv(report) }
@@ -232,6 +233,144 @@ test('RO-Crate redacts manifest and CSV credentials from older checked receipts 
   assert.deepEqual(fields(graph.get('./')).dagDefinition, archived.dagDefinition)
   assert.deepEqual(fields(graph.get('#step-' + original.receiptDigest)).params, expected)
 })
+
+function credentialBatch(format, marker) {
+  const table = {
+    columns: { station: 'string', resource: 'resource', api_key: 'resource' },
+    inputs: { data: 'resource' },
+    ...(format === 'csv' ? { csv: 'station,resource,api_key\nS1,asset:survey,' + marker }
+      : { rows: [{ station: 'S1', resource: 'asset:survey', api_key: marker }] }),
+  }
+  return { keyFields: ['station'], sources: { survey: table } }
+}
+
+function batchWorkflow(batch) {
+  return {
+    schemaVersion: 'gis-workflow.v2', workflowId: 'survey', name: 'Survey', revision: 1, assetSnapshotDigest: 'none',
+    budget: { maxNodes: 3, maxWallClockSec: 30, maxCpuThreads: 1, maxRamMiB: 128, allowGpu: false, maxFanOutItems: 1 },
+    nodes: [
+      { nodeId: 'source', kind: 'input', params: { dataType: 'string[]', batch } },
+      { nodeId: 'each', kind: 'fan_out', params: { dataType: 'string' } },
+      { nodeId: 'collect', kind: 'output', params: { dataType: 'string[]' } },
+    ],
+    edges: [
+      { edgeId: 'fan', fromNodeId: 'source', fromPort: 'output', toNodeId: 'each', toPort: 'input' },
+      { edgeId: 'out', fromNodeId: 'each', fromPort: 'output', toNodeId: 'collect', toPort: 'input' },
+    ],
+  }
+}
+
+function batchLedger(t, env) {
+  const runner = new GisWorkflowRunner(join(env.root, 'batch.sqlite'), {}, () => assert.fail('batch only uses built-in nodes'))
+  t.after(() => runner.close())
+  return runner
+}
+
+function archivedBatch(env, marker) {
+  const files = unzip(env.destination)
+  assert.deepEqual([...files.keys()].sort(), [
+    'receipts/dag-receipts.json', 'ro-crate-metadata.json', 'tables/batch-summary.csv', 'tables/batch-summary.json',
+  ])
+  for (const [name, bytes] of files) assert.equal(bytes.includes(marker), false, name)
+  return {
+    bundle: JSON.parse(files.get('receipts/dag-receipts.json')),
+    graph: new Map(JSON.parse(files.get('ro-crate-metadata.json'))['@graph'].map(entity => [entity['@id'], entity])),
+    report: JSON.parse(files.get('tables/batch-summary.json')),
+    csv: files.get('tables/batch-summary.csv').toString(),
+  }
+}
+
+for (const format of ['csv', 'rows']) {
+  test(format + ' batch runs through SQLite and exports unused credentials as redacted source values', async t => {
+    const marker = 'synthetic-crate-unused-' + format
+    const env = await workspace(t, [])
+    const runner = batchLedger(t, env)
+    const id = runner.createRun(batchWorkflow(credentialBatch(format, marker)), env.request.session.id)
+    const { run, fence } = runner.getRunSnapshot(id)
+    runner.approveRun(id, { ...run, ...fence, approvedBy: 'reviewer' })
+    assert.equal((await runner.startRun(id, runner.acquireLease(id, 'host', fence))).run.state, 'completed')
+    const records = runner.db.prepare('SELECT metadata_json, item_key FROM workflow_step_receipts WHERE run_id=?').all(id)
+    assert.equal(records.length, 3)
+    assert.equal(JSON.stringify(records).includes(marker), false)
+    env.request.runId = id
+    env.request.host = { exportRunReceipts: (session, runId) => runner.exportRunReceipts(runId, session) }
+    const report = runner.exportBatchSummary(id, env.request.session.id)
+    env.request.batchSummary = { json: workflowBatchSummaryJson(report), csv: workflowBatchSummaryCsv(report) }
+    await env.export()
+
+    const archived = archivedBatch(env, marker)
+    const { survey } = archived.bundle.dagDefinition.nodes[0].params.batch.sources
+    if (format === 'csv') assert.match(survey.csv, /"S1","asset:survey","\[redacted\]"/u)
+    else assert.deepEqual(survey.rows, [{ station: 'S1', resource: 'asset:survey', api_key: '[redacted]' }])
+    const collect = archived.bundle.receipts.find(receipt => receipt.stepId === 'collect')
+    assert.match(JSON.stringify(fields(archived.graph.get('#step-' + collect.receiptDigest)).params), /asset:survey/u)
+    assert.equal(archived.report.rows[0].itemKey, '{"station":"S1"}')
+  })
+
+  test(format + ' batch refuses a renamed credential input and masks its historical receipt and action params', async t => {
+    const marker = 'synthetic-crate-bound-' + format
+    const key = '{"station":"S1"}'
+    const sample = step(1, { stepId: 'each', itemKey: key, toolName: null, metadata: { batchSource: 'source' } })
+    const collect = step(2, { stepId: 'collect', itemKey: '', toolName: null, upstreamReceiptDigests: [sample.receiptDigest],
+      metadata: { collectedFrom: sample.stepId, inputBindings: { input: [{ data: marker }] }, inputFiles: [
+        { path: marker + '.nc', sha256: sha(marker), sizeBytes: marker.length, evidence: 'recorded-at-execution' },
+      ] } })
+    const env = await workspace(t, [sample, collect])
+    const runner = batchLedger(t, env)
+    const batch = credentialBatch(format, marker)
+    batch.sources.survey.inputs.data = 'api_key'
+    const workflow = batchWorkflow(batch)
+    assert.throws(() => runner.createRun(workflow, env.request.session.id), WorkflowValidationError)
+    assert.equal(runner.db.prepare('SELECT count(*) AS count FROM workflow_step_receipts').get().count, 0)
+    env.bundle.dagDefinition = { nodes: workflow.nodes.map(node => ({ ...node, inputPorts: [] })), edges: workflow.edges }
+    assert.ok(env.bundle.receipts.every(verifyStepReceipt))
+    env.request.batchSummary = summary([sample], key, { station: 'S1' })
+    await env.export()
+
+    const { bundle, graph } = archivedBatch(env, marker)
+    const archived = bundle.receipts.find(receipt => receipt.stepId === 'collect')
+    assert.equal(archived.receiptDigest, collect.receiptDigest)
+    assert.deepEqual(archived.metadata.inputBindings, { input: '[redacted]' })
+    assert.deepEqual(fields(graph.get('#step-' + collect.receiptDigest)).params, { dataType: 'string[]', input: '[redacted]' })
+    assert.deepEqual(env.bundle.receipts[1].metadata.inputBindings, { input: [{ data: marker }] })
+  })
+
+  test(format + ' batch refuses credential keys and output templates and masks historical keys in all archive documents', async t => {
+    const marker = 'synthetic-crate-key-' + format
+    const publicKey = '{"api_key":"[redacted]","station":"S1"}'
+    const originalKey = JSON.stringify({ api_key: marker, station: 'S1' })
+    const sample = step(1, { stepId: 'each', itemKey: originalKey, metadata: {
+      inputBindings: { data: { sourceColumn: 'api_key', value: marker }, station: 'S1' },
+    } })
+    const env = await workspace(t, [sample])
+    const runner = batchLedger(t, env)
+    const batch = credentialBatch(format, marker)
+    const workflow = batchWorkflow(batch)
+    assert.throws(() => runner.createRun(batchWorkflow({ ...batch, outputs: { file: '{survey.api_key}.nc' } }), 'owner'),
+      WorkflowValidationError)
+    batch.keyFields.push('api_key')
+    assert.throws(() => runner.createRun(workflow, 'owner'), WorkflowValidationError)
+    env.bundle.dagDefinition = { nodes: workflow.nodes.map(node => ({ ...node, inputPorts: [] })), edges: workflow.edges }
+    // Simulate a summary rendered before the scheduler had credential-aware formatters.
+    const historical = summary([sample], JSON.stringify({ historicKey: marker, station: 'S1' }), { historicKey: marker, station: 'S1' })
+    env.request.batchSummary = { json: historical.json.replaceAll('historicKey', 'api_key'),
+      csv: historical.csv.replaceAll('historicKey', 'api_key') }
+    assert.ok(env.request.batchSummary.json.includes(marker) && env.request.batchSummary.csv.includes(marker))
+    assert.ok(verifyStepReceipt(sample))
+    await env.export()
+
+    const { bundle, graph, report, csv } = archivedBatch(env, marker)
+    assert.equal(bundle.receipts[0].itemKey, publicKey)
+    assert.equal(bundle.receipts[0].receiptDigest, sample.receiptDigest)
+    assert.deepEqual(bundle.receipts[0].metadata.inputBindings, { data: '[redacted]', station: 'S1' })
+    const action = fields(graph.get('#step-' + sample.receiptDigest))
+    assert.equal(action.itemKey, publicKey)
+    assert.equal(action.params.data, '[redacted]')
+    assert.deepEqual(report.rows[0].dimensions, { api_key: '[redacted]', station: 'S1' })
+    assert.equal(report.rows[0].itemKey, publicKey)
+    assert.ok(csv.includes(publicKey.replaceAll('"', '""')))
+  })
+}
 
 test('additional scientific decoder suffixes stay outside the ZIP with digest and byte evidence', async t => {
   const formats = new Map([

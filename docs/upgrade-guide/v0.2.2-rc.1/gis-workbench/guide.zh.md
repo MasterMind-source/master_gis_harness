@@ -15,7 +15,7 @@ GIS 目录查询现在用包清单摘要集合的 SHA-256 标识包版本。旧�
 
 预览来源认证和项目关联现在要求受审生产者的收据。此前部分本地关联仅需匹配路径或工具名。历史 v1 收据仍可读取。
 
-GIS 工作流拒绝空间声明不完整、资产变更未固定快照和监控提案上限超过五次的配置。GIS 工作流 Remote 返回图与证据视图。硬件和共享租约由 `getHardwareStatus` 返回。工作流回执导出会拒绝未完成的运行。新科研包将哈希证据标记从 `receipt` 改为 `recorded-at-execution`。
+GIS 工作流拒绝空间声明不完整、资产变更未固定快照和监控提案上限超过五次的配置。GIS 工作流 Remote 返回图与证据视图。硬件和共享租约由 `getHardwareStatus` 返回。工作流回执导出会拒绝未完成的运行。新科研包将哈希证据标记从 `receipt` 改为 `recorded-at-execution`。批处理工作流禁止在复合键、输入槽映射和输出模板中引用凭据列。
 
 ## 迁移
 
@@ -28,3 +28,4 @@ GIS 工作流拒绝空间声明不完整、资产变更未固定快照和监控�
 7. 检查 `gis-workflow.v2.json`。为空间数据源填写 `declaredCrs` 和 `declaredUnit`，为激活和回滚固定 `assetSnapshotDigest`，回滚时指定 `params.targetGeneration` 或 `params.targetDigest`。对 `gis.asset.activate`，将 `params.selector` 中的版本号替换为 `gis.asset.list` 列出的已安装包的 `packDigest`（64 位小写十六进制 SHA-256 摘要）。将 `cordis.patch.yml` 中的 `maxMonitorProposals` 设为 0 到 5，验证草稿并审批新摘要。
 8. 运行期间使用 `listStepReceipts` 或 `getStepReceipt`。确认 `verifyRunReceiptChain` 返回成功后再调用 `exportRunReceipts`。
 9. 读取 `ro-crate-metadata.json` 时兼容新旧标记。检查 `hashEvidence`，避免把标为 `measured-at-export` 的文件摘要当作执行时证据。
+10. 在 `params.batch` 中，将 `keyFields`、`sources.*.inputs` 和 `outputs` 改为引用可公开的列。重新验证草稿，再审批新修订。

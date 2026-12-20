@@ -1,9 +1,13 @@
 /** Lightweight research archive export from the trusted Host workflow ledger. */
-import { redactWorkflowFields, scientificDataFormat, type DagReceiptStep } from '@deepseek-ai/dsh-gis-plugin-catalog/contracts'
+import {
+  CsvTableError, csvTableRecords, isSensitiveWorkflowKey, redactWorkflowDimensions, redactWorkflowFields, redactWorkflowItemKey,
+  scientificDataFormat, type DagReceiptBundle, type DagReceiptStep,
+} from '@deepseek-ai/dsh-gis-plugin-catalog/contracts'
 import { withSandbox } from '@deepseek-ai/dsh-gis-sandbox-runner'
 import type { Context } from '@deepseek-ai/cordis'
 import { createReadStream } from 'node:fs'
 import { extname, join } from 'node:path'
+import { z } from 'zod'
 import { checkSourcePath, deliverDag, type DeliveryInput } from './delivery.ts'
 import type { EngineeringDeliveryRequest } from './engineering.ts'
 import type { Config } from './index.ts'
@@ -102,12 +106,87 @@ function addReference(references: Map<string, Reference>, candidate: Pick<Refere
   if (references.size > maxReferences) throw new ExportError('MANIFEST_LIMIT', 'reduce the referenced datasets')
 }
 
+function privateBindingNodes(definition: DagReceiptBundle<DagReceiptStep>['dagDefinition']) {
+  const downstream = new Map<string, string[]>()
+  for (const { fromNodeId, toNodeId } of definition?.edges ?? []) {
+    const nodes = downstream.get(fromNodeId) ?? []
+    nodes.push(toNodeId)
+    downstream.set(fromNodeId, nodes)
+  }
+  const pending = (definition?.nodes ?? []).filter(({ kind, params }) =>
+    kind === 'input' && Object.values(object(object(params.batch).sources)).some(source =>
+      Object.values(object(object(source).inputs)).some(field => typeof field === 'string' && isSensitiveWorkflowKey(field))))
+    .map(({ nodeId }) => nodeId)
+  const affected = new Set<string>()
+  for (const id of pending) {
+    if (affected.has(id)) continue
+    affected.add(id)
+    pending.push(...(downstream.get(id) ?? []))
+  }
+  return affected
+}
+
+function portableReceipt(step: DagReceiptStep, privateBindings: boolean) {
+  const metadata = redactWorkflowFields(object(step.metadata))
+  if (privateBindings) {
+    // Historical edge bindings can rename a slot again. Keep only the names when their source used credentials.
+    if (metadata.inputBindings !== undefined) {
+      metadata.inputBindings = Object.fromEntries(Object.keys(object(metadata.inputBindings)).map(port => [port, '[redacted]']))
+    }
+    delete metadata.inputFiles
+  }
+  return { itemKey: redactWorkflowItemKey(step.itemKey), ...(step.metadata !== undefined && { metadata }) }
+}
+
+const batchSummaryReport = z.looseObject({
+  rows: z.array(z.looseObject({ itemKey: z.string(), dimensions: z.record(z.string(), z.union([z.string(), z.number(), z.boolean()])) })),
+})
+
+function portableSummaryCsv(csv: string): string {
+  const records = [...csvTableRecords(csv)]
+  const header = records[0]?.cells
+  const keyIndex = header?.indexOf('itemKey') ?? -1
+  const dimensionsIndex = header?.indexOf('dimensions') ?? -1
+  if (keyIndex < 0 || dimensionsIndex < 0) throw new ExportError('ZIP_INVALID')
+  let changed = false
+  for (const { cells } of records.slice(1)) {
+    for (const index of [keyIndex, dimensionsIndex]) {
+      const value = cells[index] ?? ''
+      const portable = redactWorkflowItemKey(value)
+      changed ||= portable !== value
+      cells[index] = portable
+    }
+  }
+  return changed ? records.map(({ cells }) => cells.map(cell => '"' + cell.replaceAll('"', '""') + '"').join(','))
+    .join('\r\n') + '\r\n' : csv
+}
+
 function summaryDocuments(summary: ResearchBatchSummary | undefined): ArchiveDocument[] {
   if (!summary) return []
-  return [
-    { packagePath: 'tables/batch-summary.json', mediaType: 'application/json', role: 'batch-summary', payload: summary.json },
-    { packagePath: 'tables/batch-summary.csv', mediaType: 'text/csv', role: 'batch-summary', payload: summary.csv },
-  ]
+  if ([summary.json, summary.csv].some(payload => Buffer.byteLength(payload) > archiveLimits.documentBytes)) {
+    throw new ExportError('MANIFEST_LIMIT', 'reduce the batch summary or workflow receipt count')
+  }
+  try {
+    const report = batchSummaryReport.parse(JSON.parse(summary.json))
+    let changed = false
+    const rows: typeof report.rows = []
+    for (const row of report.rows) {
+      const itemKey = redactWorkflowItemKey(row.itemKey)
+      const dimensions = redactWorkflowDimensions(row.dimensions)
+      changed ||= itemKey !== row.itemKey || Object.entries(row.dimensions).some(([key, value]) => dimensions[key] !== value)
+      rows.push({ ...row, itemKey, dimensions })
+    }
+    return [
+      { packagePath: 'tables/batch-summary.json', mediaType: 'application/json', role: 'batch-summary',
+        payload: changed ? JSON.stringify({ ...report, rows }, null, 2) + '\n' : summary.json },
+      { packagePath: 'tables/batch-summary.csv', mediaType: 'text/csv', role: 'batch-summary', payload: portableSummaryCsv(summary.csv) },
+    ]
+  } catch (error) {
+    if (error instanceof SyntaxError || error instanceof CsvTableError || error instanceof z.ZodError) {
+      throw new ExportError('ZIP_INVALID', 'regenerate the Host batch summary')
+    }
+    throw error
+  }
 }
 
 /** Export a lightweight RO-Crate 1.1 ZIP for a completed workflow.
@@ -139,15 +218,18 @@ export async function runResearchRoCrate<S extends DagReceiptStep>(
   const prepared = prepareDagRunDelivery(host, session.id, runId, verifyStep, operation.signal)
   const { bundle } = prepared
   const { dagDefinition } = bundle
+  const privateBindings = privateBindingNodes(dagDefinition)
   // Archived digests still identify the checked Host receipts when their fields are redacted.
   const portable = {
     ...bundle,
     ...(dagDefinition && { dagDefinition: {
       ...dagDefinition, nodes: dagDefinition.nodes.map(node => ({ ...node, params: redactWorkflowFields(node.params) })),
     } }),
-    receipts: bundle.receipts.map(step => step.metadata === undefined
-      ? step
-      : { ...step, metadata: redactWorkflowFields(object(step.metadata)) }),
+    receipts: bundle.receipts.map((step) => {
+      const { batchSource } = object(step.metadata)
+      const affected = privateBindings.has(step.stepId) || (typeof batchSource === 'string' && privateBindings.has(batchSource))
+      return { ...step, ...portableReceipt(step, affected) }
+    }),
   }
   const items: ResearchItem[] = []
   const index = new Map<string, number>()

@@ -6,7 +6,9 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { compileGisWorkflowV2 } from '@deepseek-ai/dsh-gis-agent-planning'
 import { claimReceipt, persistReceipt, receiptHash } from '../src/workflow-receipts.ts'
-import { GisWorkflowRunner, GisWorkflowStore, verifyStepReceipt, WorkflowReceiptError } from '../src/index.ts'
+import {
+  GisWorkflowRunner, GisWorkflowStore, verifyStepReceipt, WorkflowReceiptError, workflowBatchSummaryJson, workflowBatchSummaryCsv,
+} from '../src/index.ts'
 
 const budget = { maxNodes: 8, maxWallClockSec: 30, maxCpuThreads: 1, maxRamMiB: 128, allowGpu: false, maxFanOutItems: 3 }
 const base = {
@@ -162,6 +164,84 @@ test('SQLite receipt metadata redacts credentials in both manifest rows and inli
     assert.equal(stored.includes(marker), false)
     assert.equal(JSON.stringify(dagDefinition).includes(marker), false)
   }
+})
+
+for (const format of ['csv', 'rows']) {
+  test(format + ' batch receipts and summary keep an unused credential out of public data', async t => {
+    const { runner } = setup(t, () => assert.fail('batch only uses built-in nodes'))
+    const marker = 'synthetic-ledger-marker-' + format
+    const survey = {
+      columns: { station: 'string', resource: 'resource', api_key: 'resource' },
+      inputs: { data: 'resource' },
+      ...(format === 'csv' ? { csv: 'station,resource,api_key\nS1,asset:survey,' + marker }
+        : { rows: [{ station: 'S1', resource: 'asset:survey', api_key: marker }] }),
+    }
+    const workflow = {
+      ...base,
+      nodes: [
+        { nodeId: 'source', kind: 'input', params: { dataType: 'string[]', batch: { keyFields: ['station'], sources: { survey } } } },
+        { nodeId: 'each', kind: 'fan_out', params: { dataType: 'string' } },
+        { nodeId: 'collect', kind: 'output', params: { dataType: 'string[]' } },
+      ],
+      edges: [
+        { edgeId: 'fan', fromNodeId: 'source', fromPort: 'output', toNodeId: 'each', toPort: 'input' },
+        { edgeId: 'out', fromNodeId: 'each', fromPort: 'output', toNodeId: 'collect', toPort: 'input' },
+      ],
+    }
+    const { id, fence } = ready(runner, workflow)
+    assert.equal((await runner.startRun(id, fence)).run.state, 'completed')
+    const stored = runner.db.prepare('SELECT item_key, metadata_json FROM workflow_step_receipts WHERE run_id=?').all(id)
+    assert.equal(stored.length, 3)
+    const bundle = runner.exportRunReceipts(id)
+    assert.ok(bundle.receipts.every(verifyStepReceipt))
+    assert.match(JSON.stringify(bundle.dagDefinition.nodes[0].params), /\[redacted\]/u)
+    const report = runner.exportBatchSummary(id)
+    assert.deepEqual(report.rows.map(row => row.dimensions), [{ station: 'S1' }])
+    const documents = [JSON.stringify(stored), JSON.stringify(bundle), workflowBatchSummaryJson(report), workflowBatchSummaryCsv(report)]
+    for (const document of documents) {
+      assert.equal(document.includes(marker), false)
+    }
+  })
+}
+
+test('receipt claims and direct summary renderers mask credential dimensions and annotated bindings', t => {
+  const { runner } = setup(t)
+  const { id } = ready(runner)
+  const { run } = runner.getRunSnapshot(id)
+  const [plan] = compileGisWorkflowV2(base).nodePlans
+  const marker = 'synthetic-claim-marker'
+  const dimensions = { api_key: marker, station: 'S1' }
+  const itemKey = JSON.stringify(dimensions)
+  const publicKey = '{"api_key":"[redacted]","station":"S1"}'
+  const bindings = {
+    data: { sourceColumn: 'api_key', value: marker },
+    sample: { slots: { band: { source: 'survey', field: 'api_key' } }, inputs: { band: marker, station: 'S1' } },
+  }
+  const claim = claimReceipt(runner.db, plan, {
+    ...run, bindings, itemKey, attempt: 1, skippedBatchItems: [{ itemKey, code: 'EMPTY_INPUT' }],
+  }, [])
+  persistReceipt(runner.db, claim, [], { ports: {} })
+  const stored = runner.db.prepare('SELECT item_key, metadata_json FROM workflow_step_receipts').get()
+  assert.equal(stored.item_key, publicKey)
+  assert.equal(stored.metadata_json.includes(marker), false)
+  const [step] = runner.listStepReceipts(id)
+  assert.ok(verifyStepReceipt(step))
+  assert.deepEqual(step.metadata.skippedBatchItems, [{ itemKey: publicKey, code: 'EMPTY_INPUT' }])
+  assert.equal(step.metadata.inputBindings.data, '[redacted]')
+  assert.deepEqual(step.metadata.inputBindings.sample.inputs, { band: '[redacted]', station: 'S1' })
+
+  const report = {
+    runId: id, workflowId: base.workflowId, revision: 1, state: 'completed',
+    counts: { total: 1, completed: 1, reused: 0, skipped_business_error: 0, failed: 0, aborted: 0 },
+    rows: [{ itemKey, dimensions, status: 'completed', inputDigest: step.inputDigest, error: null, outputs: [], steps: [] }],
+  }
+  const json = workflowBatchSummaryJson(report)
+  const csv = workflowBatchSummaryCsv(report)
+  assert.equal(json.includes(marker) || csv.includes(marker), false)
+  const [row] = JSON.parse(json).rows
+  assert.equal(row.itemKey, publicKey)
+  assert.deepEqual(row.dimensions, { api_key: '[redacted]', station: 'S1' })
+  assert.match(csv, /\[redacted\]/u)
 })
 
 test('partial checkpoints remain readable without attesting the run or exporting a partial chain', async t => {

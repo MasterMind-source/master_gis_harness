@@ -1,5 +1,6 @@
 /** Terminal, per-key batch reports for Host delivery consumers. */
 import { compareWorkflowKeys } from '@deepseek-ai/dsh-gis-agent-planning'
+import { redactWorkflowDimensions, redactWorkflowItemKey } from '@deepseek-ai/dsh-gis-plugin-catalog/contracts'
 import { z } from 'zod'
 import { isWorkflowBusinessError, workflowBatchErrorSummary } from './workflow-batch-errors.ts'
 import { receiptHash, WorkflowReceiptError, type WorkflowStepReceipt } from './workflow-receipts.ts'
@@ -39,6 +40,10 @@ const params = z.object({
 const dimensions = z.record(z.string(), z.union([z.string(), z.number(), z.boolean()]))
 type SummaryItem = { inputs: Map<string, string>; steps: Step[] }
 const order = ['failed', 'aborted', 'skipped_business_error', 'completed', 'reused'] as const
+
+function portableRow(row: WorkflowBatchSummaryRow): WorkflowBatchSummaryRow {
+  return { ...row, itemKey: redactWorkflowItemKey(row.itemKey), dimensions: redactWorkflowDimensions(row.dimensions) }
+}
 
 /** Aggregate terminal sample checkpoints by composite key for the selected revision.
  * @param run - Terminal run metadata read with the sample checkpoints.
@@ -90,30 +95,30 @@ receiptFor: (nodeId: string, itemKey: string) => WorkflowStepReceipt | undefined
     counts[representative.status]++
     const inputDigest = inputs.size === 1 ? inputs.values().next().value : receiptHash(Object.fromEntries(inputs))
     if (inputDigest === undefined) throw new WorkflowReceiptError()
-    return { itemKey, dimensions: dimensions.parse(JSON.parse(itemKey)), status: representative.status, inputDigest,
-      error: representative.error, outputs: steps.flatMap(step => step.outputs), steps }
+    return portableRow({ itemKey, dimensions: dimensions.parse(JSON.parse(itemKey)), status: representative.status, inputDigest,
+      error: representative.error, outputs: steps.flatMap(step => step.outputs), steps })
   })
   return { runId, workflowId, revision, state, counts, rows }
 }
 
 /** Render the full terminal report as indented JSON for delivery.
  * @param report - Terminal table returned by the Host.
- * @returns UTF-8 JSON text with a trailing newline.
+ * @returns UTF-8 JSON text with credential dimensions masked and a trailing newline.
  */
 export function workflowBatchSummaryJson(report: WorkflowBatchSummary): string {
-  return JSON.stringify(report, null, 2) + '\n'
+  return JSON.stringify({ ...report, rows: report.rows.map(portableRow) }, null, 2) + '\n'
 }
 
 /** Render the terminal report with one CSV record per composite key and a totals record.
  * @param report - Terminal table returned by the Host.
- * @returns CSV text with CRLF records. Object and array cells use JSON and the last row contains totals.
+ * @returns CSV text with masked credential dimensions and CRLF records. Object and array cells use JSON.
  */
 export function workflowBatchSummaryCsv(report: WorkflowBatchSummary): string {
   const { runId, workflowId, revision, state, counts, rows } = report
   const header = ['rowType', 'runId', 'workflowId', 'revision', 'runState', 'itemKey', 'dimensions',
     'status', 'inputDigest', 'errorCode', 'errorSummary', 'outputs', 'steps', 'counts']
   const run = [runId, workflowId, revision, state]
-  const body = rows.map(row => ['sample', ...run, row.itemKey, JSON.stringify(row.dimensions), row.status, row.inputDigest,
+  const body = rows.map(portableRow).map(row => ['sample', ...run, row.itemKey, JSON.stringify(row.dimensions), row.status, row.inputDigest,
     row.error?.code ?? '', row.error?.summary ?? '', JSON.stringify(row.outputs), JSON.stringify(row.steps), ''])
   const total = ['totals', ...run, '', '', '', '', '', '', '', '', JSON.stringify(counts)]
   return [header, ...body, total].map(row => row.map(value => '"' + String(value).replaceAll('"', '""') + '"').join(',')).join('\r\n') +

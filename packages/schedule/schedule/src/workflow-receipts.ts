@@ -1,7 +1,7 @@
 /** Host execution evidence. Only completed checkpoints can supply downstream inputs. */
 import { createHash } from 'node:crypto'
 import type { DatabaseSync, SQLOutputValue } from 'node:sqlite'
-import { redactWorkflowFields } from '@deepseek-ai/dsh-gis-plugin-catalog/contracts'
+import { redactWorkflowFields, redactWorkflowInputBindings, redactWorkflowItemKey } from '@deepseek-ai/dsh-gis-plugin-catalog/contracts'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 import type {
   CompiledGisWorkflowV2, CompiledWorkflowNode, GisWorkflowV2, WorkflowNodeResult, WorkflowNodeV2,
@@ -182,7 +182,7 @@ export type ReceiptClaim = Omit<WorkflowStepReceipt, 'stepStatus' | 'outputArtif
  * @param plan - Approved step and declared input ports.
  * @param dispatch - Resolved arguments and execution identity.
  * @param parents - Distinct upstream checkpoints in edge order.
- * @returns Immutable input identity for publication and completion.
+ * @returns Immutable input identity and portable evidence for publication and completion.
  */
 export function claimReceipt(db: DatabaseSync, plan: CompiledWorkflowNode, dispatch: Dispatch,
   parents: WorkflowStepReceipt[]): ReceiptClaim {
@@ -197,11 +197,11 @@ export function claimReceipt(db: DatabaseSync, plan: CompiledWorkflowNode, dispa
     if (Object.hasOwn(params, name)) literals[name] = params[name] ?? null
   }
   const inputs = node.kind === 'input' ? params : { ...literals, ...bindings }
-  const recorded = node.kind === 'input' && plan.batch ? {} : redactWorkflowFields(inputs)
+  const recorded = node.kind === 'input' && plan.batch ? {} : redactWorkflowInputBindings(inputs)
   const artifacts = parents.flatMap(parent => parent.outputArtifacts.map(({ path, sha256 }) => ({ path, sha256 })))
   const next = db.prepare('SELECT coalesce(max(execution_seq),0)+1 AS seq FROM workflow_step_receipts WHERE run_id=?').get(runId)
   return {
-    runId, executionSeq: Number(next?.seq), stepId: node.nodeId, itemKey, revision, attempt,
+    runId, executionSeq: Number(next?.seq), stepId: node.nodeId, itemKey: redactWorkflowItemKey(itemKey), revision, attempt,
     toolName: node.kind === 'tool' ? node.toolName : null,
     inputDigest: receiptHash({
       inputs, item, artifacts, batchInputDigest, outputTargets, ...(skippedBatchItems?.length && { skippedBatchItems }),
@@ -215,7 +215,8 @@ export function claimReceipt(db: DatabaseSync, plan: CompiledWorkflowNode, dispa
       ...(batchInputDigest !== undefined && { batchInputDigest }),
       ...(sampleFingerprint !== undefined && { sampleFingerprint }),
       ...(batchSource !== undefined && { batchSource }),
-      ...(skippedBatchItems?.length && { skippedBatchItems }),
+      ...(skippedBatchItems?.length && { skippedBatchItems: skippedBatchItems.map(skipped =>
+        ({ ...skipped, itemKey: redactWorkflowItemKey(skipped.itemKey) })) }),
       ...(Object.keys(recorded).length > 0 && { inputBindings: recorded }),
       ...(outputTargets !== undefined && { outputTargets }),
       ...(collectedFrom !== undefined && { collectedFrom }),

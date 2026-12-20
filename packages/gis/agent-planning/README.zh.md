@@ -54,7 +54,7 @@ The integration layer retains the digest returned by `evidenceRevision` separate
 
 结构节点通过 `params.dataType` 声明数据类型。输入节点开放 `output`，输出节点接收 `input`，扇出节点在 `input` 接收同类型集合，在 `output` 开放元素类型。每个空间输入都需声明受支持的 EPSG 标识及坐标单位，包括未连线的数据源。经审阅的工具契约定义输入参数、输出和必需绑定。`vector.reproject` 的工作流契约接收 EPSG:4326 输入，并从 `targetCrs` 解析投影输出的 CRS。具体字段和端口连线参见[工作流示例](tests/fixtures/gis-workflow.v2.json)。
 
-表格预检使用集合输入节点的 `params.batch`。[清单示例](tests/workflow-batch.test.mjs)声明了 `keyFields`、具名数据源 `sources` 和可选的 `outputs`。每个数据源提供 `csv` 文本或对象行 `rows`，在 `columns` 中将必填列声明为 `string`、`integer`、`year`、`number`、`path` 或 `resource`，再用 `inputs` 将槽位映射到路径列或资源列。各源的键类型须一致，每个键在每个源中恰好出现一次。`{product}/{year}/{region}_ndvi.tif` 等输出模板可用 `{source.field}` 区分同名字段。缺值、未知字段、不安全的路径和工作流内重复的输出目标都会导致编译失败。
+表格预检使用集合输入节点的 `params.batch`。[清单示例](tests/workflow-batch.test.mjs)声明了 `keyFields`、具名数据源 `sources` 和可选的 `outputs`。每个数据源提供 `csv` 文本或对象行 `rows`，在 `columns` 中将必填列声明为 `string`、`integer`、`year`、`number`、`path` 或 `resource`，再用 `inputs` 将槽位映射到路径列或资源列。各源的键类型须一致，每个键在每个源中恰好出现一次。`{product}/{year}/{region}_ndvi.tif` 等输出模板可用 `{source.field}` 区分同名字段。缺值、未知字段、不安全的路径和工作流内重复的输出目标都会导致编译失败。`keyFields`、`inputs` 映射和 `outputs` 模板均禁止引用凭据列。未被引用的凭据列可以留在源表中。
 
 输入节点计划通过 `batch.slots` 和 `batch.samples` 提供编译结果。每个样本包含规范 JSON 键 `itemKey`、按源组织的类型化字段 `fields`、已绑定的 `inputs`、已渲染的 `outputs`，以及根据键、字段、槽位和输入计算的 `inputDigest`。预检不读取工作区文件，也不派发样本。样本按规范 JSON 键的 Unicode 码位顺序排列。
 

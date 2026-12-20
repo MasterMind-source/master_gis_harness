@@ -52,7 +52,7 @@ SQLite v4 按运行、节点和 `itemKey` 唯一保存当前样本，样本序�
 
 表驱动 DAG 按复合键从已验证的检查点续跑。跨修订复用要求样本输入摘要、节点标识和上游收据一致。摘要变更或缺失会重新执行，收据账本保留早期执行记录。复合键扇出通过已审批的表定义和所选行的摘要标识输入，因此其他行的编辑不会使该行失效。 若早期修订已在旧路径发布产物，请为变更行审批新的目标路径。沙箱采用独占发布。
 
-宿主选项 `skipBusinessErrors` 接受由 `workflowBusinessErrorCodes` 声明的分类码列表。直接调用方可以在 `GisWorkflowRunner` 的第五个参数中传入同一选项。默认遇到任何故障即停止。已获准运行的工具可以在发布前报告列表内的业务错误，该复合键的依赖步骤随之跳过。集合输出只包含已完成项，并在收据中记录跳过的键和分类码。系统故障、安全故障、发布结果不确定和未知错误会停止调度。修订会重新打开业务跳过的样本及其依赖项。运行完成前，除明确业务跳过的样本外，每个启用节点及其计划样本都须有已核验的收据。`verifyRunReceiptChain` 和 `exportRunReceipts` 仅接受已完成的运行。进行中的检查点可用 `listStepReceipts` 或 `getStepReceipt` 读取。宿主会在持久化收据输入元数据和导出 DAG 参数时脱敏凭据字段。Manifest 行与内嵌 CSV 表头使用相同的字段名规则。
+宿主选项 `skipBusinessErrors` 接受由 `workflowBusinessErrorCodes` 声明的分类码列表。直接调用方可以在 `GisWorkflowRunner` 的第五个参数中传入同一选项。默认遇到任何故障即停止。已获准运行的工具可以在发布前报告列表内的业务错误，该复合键的依赖步骤随之跳过。集合输出只包含已完成项，并在收据中记录跳过的键和分类码。系统故障、安全故障、发布结果不确定和未知错误会停止调度。修订会重新打开业务跳过的样本及其依赖项。运行完成前，除明确业务跳过的样本外，每个启用节点及其计划样本都须有已核验的收据。`verifyRunReceiptChain` 和 `exportRunReceipts` 仅接受已完成的运行。进行中的检查点可用 `listStepReceipts` 或 `getStepReceipt` 读取。宿主会在持久化收据输入元数据和导出 DAG 参数时脱敏凭据字段。Manifest 行与内嵌 CSV 表头使用相同的字段名规则。生成收据时也会脱敏凭据维度及标注了凭据源列的绑定。批处理汇总按原键查找收据，再脱敏 `itemKey` 和 `dimensions` 中的凭据维度。
 
 受信任的交付代码通过 `gisWorkflowDag.exportBatchSummary(sessionId, runId)` 或 `GisWorkflowStore.exportBatchSummary` 读取终态汇总表。使用 `workflowBatchSummaryJson` 或 `workflowBatchSummaryCsv` 将同一份逐键结果和总计序列化。输出路径附带已完成步骤的收据摘要。读取路径前，消费方先校验工作区访问权限。
 

@@ -8,6 +8,60 @@ const confidential = /(?:password|passwd|secret|credential|token|api[_-]?key|pri
 const privateText = /(?:^|[\s=,"'])(?:\/|[a-z]:[\\/]|\\\\|~\/|\.\.[\\/]|bearer\s|sk-|ghp_)|:\/\/|-----BEGIN .*PRIVATE KEY/iu
 const redacted = '[redacted]'
 
+/** Identify workflow fields and table columns that can hold credentials.
+ * @param key - Field or column name.
+ * @returns Whether the value must be kept out of public workflow metadata.
+ */
+export function isSensitiveWorkflowKey(key: string): boolean {
+  return confidential.test(key)
+}
+
+/** Mask credential values in a table sample's composite key dimensions.
+ * @param fields - Scalar dimensions from a workflow sample key.
+ * @returns Dimensions retaining their field names and public values.
+ */
+export function redactWorkflowDimensions<T>(fields: Record<string, T>): Record<string, T | string> {
+  return Object.fromEntries(Object.entries(fields).map(([key, value]) => [key, isSensitiveWorkflowKey(key) ? redacted : value]))
+}
+
+/** Mask credential dimensions in a serialized composite key for public reports.
+ * @param itemKey - Canonical JSON object key, scalar step key, or positional key.
+ * @returns The public key. Empty and positional keys keep their original encoding.
+ */
+export function redactWorkflowItemKey(itemKey: string): string {
+  if (!itemKey.trimStart().startsWith('{')) return itemKey
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(itemKey)
+  } catch (error) {
+    if (error instanceof SyntaxError) return redacted
+    throw error
+  }
+  const fields = record(parsed)
+  return Object.keys(fields).some(isSensitiveWorkflowKey) ? JSON.stringify(redactWorkflowDimensions(fields)) : itemKey
+}
+
+function record(value: unknown): Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {}
+}
+
+function sensitiveSlot(value: unknown): boolean {
+  const { sourceColumn, field } = record(value)
+  const column = sourceColumn ?? field
+  return typeof column === 'string' && isSensitiveWorkflowKey(column)
+}
+
+/** Mask receipt bindings that use credential columns, including renamed bindings with slot metadata.
+ * @param bindings - Resolved input values. Individual values can declare their source column.
+ * @param slots - Optional source column descriptors keyed by input slot.
+ * @returns Portable input bindings.
+ */
+export function redactWorkflowInputBindings(bindings: Record<string, unknown>, slots?: unknown): Record<string, JsonValue> {
+  const sources = { ...record(slots), ...record(bindings.slots) }
+  return redactWorkflowFields(Object.fromEntries(Object.entries(bindings).map(([key, binding]) =>
+    [key, sensitiveSlot(sources[key]) || sensitiveSlot(binding) ? redacted : binding])))
+}
+
 function portableText(value: string): string {
   return privateText.test(value) ? redacted : value
 }
@@ -23,7 +77,7 @@ function portableCsv(csv: string): string {
         row = cells.filter((cell, index) => {
           const name = cell.trim()
           if (privateText.test(name)) return false
-          retained.push({ index, confidential: confidential.test(name) })
+          retained.push({ index, confidential: isSensitiveWorkflowKey(name) })
           return true
         })
         if (row.length === 0) return redacted
@@ -53,14 +107,22 @@ function portableValue(value: unknown): JsonValue {
   return null
 }
 
-/** Remove private paths and redact credential fields in workflow JSON, including columns in inline CSV tables.
+function portableField(key: string, value: unknown, slots: unknown): JsonValue {
+  if (isSensitiveWorkflowKey(key)) return redacted
+  if (key === 'csv' && typeof value === 'string') return portableCsv(value)
+  if (key === 'itemKey' && typeof value === 'string') return portableText(redactWorkflowItemKey(value))
+  if ((key === 'inputBindings' || (key === 'inputs' && slots !== undefined)) &&
+    value !== null && typeof value === 'object' && !Array.isArray(value)) return redactWorkflowInputBindings(record(value), slots)
+  return portableValue(value)
+}
+
+/** Remove private paths and mask credential fields, inline CSV columns and annotated input bindings in workflow JSON.
  * @param fields - JSON object containing workflow parameters or receipt metadata.
  * @returns Portable JSON. Unparseable inline CSV is replaced in full.
  */
 export function redactWorkflowFields(fields: object): Record<string, JsonValue> {
   const entries: [string, unknown][] = Object.entries(fields)
+  const { slots } = record(fields)
   return Object.fromEntries(entries.filter(([key]) => !privateText.test(key))
-    .map(([key, value]) => [
-      key, confidential.test(key) ? redacted : key === 'csv' && typeof value === 'string' ? portableCsv(value) : portableValue(value),
-    ]))
+    .map(([key, value]) => [key, portableField(key, value, slots)]))
 }

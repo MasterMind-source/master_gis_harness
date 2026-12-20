@@ -50,6 +50,36 @@ function refuses(batch, code, expected = {}) {
   })
 }
 
+for (const format of ['csv', 'rows']) {
+  const marker = 'synthetic-compile-marker-' + format
+  const table = {
+    columns: { station: 'string', file: 'path', api_key: 'resource' },
+    inputs: { data: 'file' },
+    ...(format === 'csv' ? { csv: 'station,file,api_key\nS1,one.tif,' + marker }
+      : { rows: [{ station: 'S1', file: 'one.tif', api_key: marker }] }),
+  }
+  const batch = { keyFields: ['station'], sources: { survey: table }, outputs: { image: '{station}.tif' } }
+  test(format + ' accepts a credential column that stays in the source table', () => {
+    const [sample] = compile(batch)
+    assert.equal(sample.fields.survey.api_key, marker)
+    assert.equal(sample.itemKey, '{"station":"S1"}')
+    assert.deepEqual(sample.inputs, { data: 'one.tif' })
+    assert.deepEqual(sample.outputs, { image: 'S1.tif' })
+  })
+
+  test(format + ' refuses a credential column mapped to an ordinary input slot', () => {
+    const draft = { ...batch, sources: { survey: { ...table, inputs: { data: 'api_key' } } } }
+    refuses(draft, 'INVALID_BATCH_FIELD', { source: 'survey', port: 'data', path: 'api_key' })
+  })
+
+  test(format + ' refuses credential columns in composite keys and output templates', () => {
+    refuses({ ...batch, keyFields: ['station', 'api_key'] }, 'INVALID_BATCH_FIELD', { path: 'params.batch.keyFields.api_key' })
+    for (const field of ['api_key', 'survey.api_key']) {
+      refuses({ ...batch, outputs: { image: '{' + field + '}.tif' } }, 'INVALID_OUTPUT_TEMPLATE', { port: 'image', path: field })
+    }
+  })
+}
+
 test('CSV and manifest tables join by typed product, year and region and render distinct output slots', () => {
   const batch = manifest()
   const [north, south] = compile(batch)

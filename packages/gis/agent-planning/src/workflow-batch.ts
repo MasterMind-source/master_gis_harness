@@ -1,4 +1,5 @@
 /** Typed collection inputs, exact-key joins and workflow-wide output reservations. */
+import { isSensitiveWorkflowKey } from '@deepseek-ai/dsh-gis-plugin-catalog/contracts'
 import { z } from 'zod'
 import { canonicalHash, canonicalJson, compare } from './canonical.ts'
 import { portName } from './workflow-contracts.ts'
@@ -22,6 +23,7 @@ const manifest = z.strictObject({
   sources: z.record(name, table),
   outputs: z.record(name, z.string()).optional(),
 })
+const outputField = /\{([^{}]*)\}/gu
 
 /** Input node params.batch. Each source maps required input slot names to path or resource columns. */
 export type WorkflowBatchManifest = z.infer<typeof manifest>
@@ -93,6 +95,23 @@ function *sourceRows(node: WorkflowNodeV2, source: string, spec: z.infer<typeof 
   else for (const [index, values] of spec.rows.entries()) yield { row: index + 1, values }
 }
 
+function checkBatchReferences(node: WorkflowNodeV2, { keyFields, sources, outputs }: WorkflowBatchManifest) {
+  for (const field of keyFields) {
+    if (isSensitiveWorkflowKey(field)) failWorkflow(node, 'INVALID_BATCH_FIELD', { path: 'params.batch.keyFields.' + field })
+  }
+  for (const [source, { inputs }] of Object.entries(sources)) {
+    for (const [port, field] of Object.entries(inputs)) {
+      if (isSensitiveWorkflowKey(field)) failWorkflow(node, 'INVALID_BATCH_FIELD', { source, port, path: field })
+    }
+  }
+  for (const [port, template] of Object.entries(outputs ?? {})) {
+    for (const [, key = ''] of template.matchAll(outputField)) {
+      const field = key.slice(key.lastIndexOf('.') + 1)
+      if (isSensitiveWorkflowKey(field)) failWorkflow(node, 'INVALID_OUTPUT_TEMPLATE', { port, path: key })
+    }
+  }
+}
+
 function joinSources(node: WorkflowNodeV2, { keyFields, sources }: WorkflowBatchManifest, limit: number) {
   const joined = new Map<string, Joined>()
   const slots: Record<string, Slot> = {}
@@ -161,7 +180,7 @@ function renderOutputs(node: WorkflowNodeV2, batch: WorkflowBatchManifest, sampl
   }
   const outputs: Record<string, string> = {}
   for (const [port, template] of Object.entries(batch.outputs)) {
-    const path = template.replace(/\{([^{}]*)\}/gu, (_, key: string) => {
+    const path = template.replace(outputField, (_, key: string) => {
       const value = variables.get(key)
       if (value === undefined) failWorkflow(node, 'INVALID_OUTPUT_TEMPLATE', { ...location, port, path: key })
       return String(value)
@@ -180,7 +199,8 @@ function renderOutputs(node: WorkflowNodeV2, batch: WorkflowBatchManifest, sampl
  * @param node - Authored collection input or ordinary workflow node.
  * @param limit - Approved maximum samples per fan-out.
  * @param targets - Output owners scoped to this workflow compilation.
- * @returns Joined samples for a manifest input or undefined for ordinary nodes. Any refusal aborts the entire compilation.
+ * @returns Joined samples for a manifest input or undefined for ordinary nodes.
+ * Throws WorkflowValidationError before row processing when a key, input binding or output template uses a credential column.
  */
 export function compileWorkflowBatch(node: WorkflowNodeV2, limit: number, targets: BatchOutputOwners): CompiledWorkflowBatch | undefined {
   if (node.kind === 'tool' || !Object.hasOwn(node.params, 'batch')) return
@@ -194,6 +214,7 @@ export function compileWorkflowBatch(node: WorkflowNodeV2, limit: number, target
     const path = ['params', 'batch', ...(parsed.error.issues[0]?.path ?? [])].join('.')
     failWorkflow(node, 'INVALID_BATCH', { path })
   }
+  checkBatchReferences(node, parsed.data)
   const { joined, slots } = joinSources(node, parsed.data, limit)
   const samples = [...joined].sort(([a], [b]) => compareWorkflowKeys(a, b)).map(([itemKey, sample]) => {
     const { fields, inputs } = sample

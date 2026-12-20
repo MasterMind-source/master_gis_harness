@@ -1,8 +1,10 @@
 /** JSON-LD projection of a completed research run and its archived or referenced data. */
 import { createHash } from 'node:crypto'
+import {
+  redactWorkflowFields, redactWorkflowItemKey, type DagReceiptBundle, type DagReceiptStep,
+} from '@deepseek-ai/dsh-gis-plugin-catalog/contracts'
 import { object } from './receipt.ts'
 import type { Fingerprint } from './packing.ts'
-import type { DagReceiptBundle, DagReceiptStep } from '@deepseek-ai/dsh-gis-plugin-catalog/contracts'
 
 /** Metadata descriptor and its RO-Crate 1.1 context. */
 export const crateMetadata = 'ro-crate-metadata.json'
@@ -77,9 +79,9 @@ export function roCrateMetadata<S extends DagReceiptStep>(
   }
   const nodes = new Map(bundle.dagDefinition?.nodes.map(node => [node.nodeId, node]))
   const actions: Entity[] = bundle.receipts.map((step) => {
-    const metadata = object(step.metadata)
+    const metadata = redactWorkflowFields(object(step.metadata))
     const node = nodes.get(step.stepId)
-    const params = node && { ...node.params, ...object(metadata.inputBindings), ...object(metadata.outputTargets) }
+    const params = node && redactWorkflowFields({ ...node.params, ...object(metadata.inputBindings), ...object(metadata.outputTargets) })
     const env = []
     if (step.toolName !== null) {
       const id = '#tool-' + encodeURIComponent(step.toolName)
@@ -109,7 +111,8 @@ export function roCrateMetadata<S extends DagReceiptStep>(
       object: [...new Set([...(inputs.get(receiptDigest) ?? []), ...upstreamData])].map(ref),
       subjectOf: ref(crateReceipts), isBasedOn: step.upstreamReceiptDigests.map(stepRef),
       additionalProperty: values({
-        runId: step.runId, itemKey: step.itemKey, executionSeq: step.executionSeq, revision: step.revision, attempt: step.attempt,
+        runId: step.runId, itemKey: redactWorkflowItemKey(step.itemKey), executionSeq: step.executionSeq,
+        revision: step.revision, attempt: step.attempt,
         dagDigest: step.dagDigest, inputDigest: 'inputDigest' in step ? step.inputDigest : undefined,
         params, paramsDigest: 'paramsDigest' in step ? step.paramsDigest : undefined,
         receiptDigest, upstreamReceiptDigests: step.upstreamReceiptDigests,
