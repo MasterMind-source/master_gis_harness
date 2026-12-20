@@ -6,15 +6,18 @@ import type { Agent } from '@deepseek-ai/dsh-agent'
 import { batchResultCode, gisCapability, nativeReceiptReadbackFile } from '@deepseek-ai/dsh-gis-plugin-catalog/contracts'
 import { withWorkflowSandbox, type WorkflowSandboxContext } from '@deepseek-ai/dsh-gis-sandbox-runner'
 import { ToolCallId } from '@deepseek-ai/dsh-llm/brand'
-import type { ResolvedToolSet, ToolExecutionSuccess } from '@deepseek-ai/dsh-tools'
+import {
+  assertObjectJsonSchema, validateJsonSchemaValue, type JsonSchemaNode, type ResolvedToolSet, type ToolExecutionSuccess,
+} from '@deepseek-ai/dsh-tools'
 import { z } from 'zod'
-import { compileGisWorkflowV2, WorkflowValidationError, type CompiledGisWorkflowV2, type WorkflowBudget,
+import { compileGisWorkflowV2, WorkflowValidationError, type CompiledGisWorkflowV2, type CompiledWorkflowNode, type WorkflowBudget,
   type WorkflowExtensionBinding, type WorkflowExtensionConfig } from './workflow-v2.ts'
-import { lookupWorkflowToolContract, workflowExtensionTool, type WorkflowToolContract } from './workflow-contracts.ts'
+import { workflowExtensionTool, type WorkflowToolContract } from './workflow-contracts.ts'
 import { extractVerifiedFacts, type WorkflowEvidence, type WorkflowFactContext } from './verified-facts.ts'
 import { isWorkflowHardFault, WorkflowExecutionError } from './workflow-error.ts'
 import { canonicalHash } from './canonical.ts'
 import { extensionJsonObject, portableExtensionPath } from './workflow-extension-store.ts'
+import { freezeWorkflowExtension } from './workflow-extension.ts'
 
 /** One compiled node. The scheduler supplies only values for the declared incoming ports. */
 export interface WorkflowNodeRequest {
@@ -23,6 +26,10 @@ export interface WorkflowNodeRequest {
   readonly runId: string
   readonly beforeCommit?: WorkflowSandboxContext['beforeCommit']
   readonly bindings?: Readonly<Record<string, ToolExecutionSuccess['value']>>
+  /** Canonical sample and approved rendered destinations for a table-driven call. */
+  readonly batch?: { readonly itemKey: string; readonly outputTargets: Readonly<Record<string, string>> }
+  /** Pin captured by the Host when claiming a step. */
+  readonly extensionSnapshot?: WorkflowExtensionBinding
 }
 
 /** Execution-local output. Only the evidence summary enters the Host log. */
@@ -30,6 +37,8 @@ export interface WorkflowNodeResult extends WorkflowEvidence {
   callId: ToolCallId
   nodeFingerprint: string
   value: ToolExecutionSuccess['value']
+  /** Verified extension ports derived from the signed invocation result. */
+  outputPorts?: Record<string, ToolExecutionSuccess['value']>
 }
 
 /** Metadata on exec.toolSet.gisWorkflow, separate from native tool arguments. */
@@ -47,6 +56,7 @@ export interface WorkflowInvocation {
   readonly sideEffects: WorkflowToolContract['sideEffects']
   readonly authScope: WorkflowToolContract['authScope']
   readonly inputPorts: readonly string[]
+  readonly itemKey?: string
   readonly extensionBinding?: WorkflowExtensionBinding
   /** Workbench guard only. @param lifetime - Aborted when the authorizing preset unloads. */
   confirmPolicy(lifetime: AbortSignal): void
@@ -74,14 +84,39 @@ interface ReadbackFilesystem {
   stat(target: object, signal: AbortSignal): Promise<{ type: string; version: string; size?: number } | undefined>
 }
 
-function prepare({ compiled, nodeId, runId, bindings = {} }: WorkflowNodeRequest, extensions?: WorkflowExtensionConfig) {
+function approvedTargets(compiled: CompiledGisWorkflowV2, plan: CompiledWorkflowNode,
+  { itemKey, outputTargets }: NonNullable<WorkflowNodeRequest['batch']>) {
+  const nodes = new Map(compiled.nodePlans.map(node => [node.node.nodeId, node]))
+  const ancestors = new Set(plan.incoming.map(edge => edge.fromNodeId))
+  const outputs = []
+  for (const id of ancestors) {
+    const parent = nodes.get(id)
+    if (!parent) throw new WorkflowExecutionError('INVALID_NODE')
+    for (const edge of parent.incoming) ancestors.add(edge.fromNodeId)
+    const sample = parent.batch?.samples.find(value => value.itemKey === itemKey)
+    if (sample) outputs.push(sample.outputs)
+  }
+  if (!outputs.length) throw new WorkflowExecutionError('INVALID_BINDINGS')
+  for (const [parameter, path] of Object.entries(outputTargets)) {
+    const contract = plan.workflowContract
+    if (contract?.sideEffects !== 'workspace_write' || contract.inputs.some(port => port.name === parameter) ||
+      !(contract.outputs.some(port => port.name === parameter) ||
+        (/^output(?:$|[A-Z_])/u.test(parameter) && typeof plan.node.params[parameter] === 'string') ||
+        (plan.extensionBinding !== undefined && (parameter === 'output_dir' || parameter === 'output_path'))) ||
+      !outputs.some(values => values[parameter] === path || values[`${plan.node.nodeId}-${parameter}`] === path)) {
+      throw new WorkflowExecutionError('INVALID_BINDINGS')
+    }
+  }
+  return outputTargets
+}
+
+function prepare({ compiled, nodeId, runId, bindings = {}, batch, extensionSnapshot }: WorkflowNodeRequest,
+  extensions?: WorkflowExtensionConfig) {
   const plan = compiled.nodePlans.find(item => item.node.nodeId === nodeId)
   if (!plan || plan.node.kind !== 'tool' || plan.node.enabled === false ||
     !/^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/u.test(runId)) throw new WorkflowExecutionError('INVALID_NODE')
   const { toolName } = plan.node
-  const contract = lookupWorkflowToolContract(toolName, plan.node.params)
-  if (!contract || !plan.workflowContract) throw new WorkflowExecutionError('UNDECLARED_WORKFLOW_CONTRACT')
-  if (!isDeepStrictEqual(plan.workflowContract, contract)) throw new WorkflowExecutionError('INVALID_WORKFLOW_CONTRACT')
+  if (!plan.workflowContract) throw new WorkflowExecutionError('UNDECLARED_WORKFLOW_CONTRACT')
   let current: CompiledGisWorkflowV2
   try {
     current = compileGisWorkflowV2(compiled.workflow, { extensions, requireFrozenExtensions: true })
@@ -92,8 +127,15 @@ function prepare({ compiled, nodeId, runId, bindings = {} }: WorkflowNodeRequest
     throw new WorkflowExecutionError('INVALID_NODE', { cause })
   }
   const checked = current.nodePlans.find(item => item.node.nodeId === nodeId)
-  if (!checked || !isDeepStrictEqual(checked, plan) || !isDeepStrictEqual(current.approvalDigests, compiled.approvalDigests)) {
+  if (checked?.workflowContract && !isDeepStrictEqual(checked.workflowContract, plan.workflowContract)) {
+    throw new WorkflowExecutionError('INVALID_WORKFLOW_CONTRACT')
+  }
+  if (!checked || checked.node.kind !== 'tool' || !checked.workflowContract ||
+    !isDeepStrictEqual(checked, plan) || !isDeepStrictEqual(current.approvalDigests, compiled.approvalDigests)) {
     throw new WorkflowExecutionError(workflowExtensionTool(toolName) ? 'APPROVAL_DIGEST_MISMATCH' : 'INVALID_NODE')
+  }
+  if ((extensionSnapshot !== undefined || batch !== undefined) && !isDeepStrictEqual(extensionSnapshot, checked.extensionBinding)) {
+    throw new WorkflowExecutionError('APPROVAL_DIGEST_MISMATCH')
   }
   if (Object.keys(bindings).length !== checked.incoming.length ||
     checked.incoming.some(edge => !Object.hasOwn(bindings, edge.toPort) || bindings[edge.toPort] == null)) {
@@ -102,22 +144,77 @@ function prepare({ compiled, nodeId, runId, bindings = {} }: WorkflowNodeRequest
   const { workflowId, revision, assetSnapshotDigest, budget } = current.workflow
   const invocation = {
     workflowId, runId, nodeId, revision, toolName, assetSnapshotDigest, budget,
-    nodeFingerprint: checked.nodeFingerprint, resourceClass: contract.resourceClass,
+    nodeFingerprint: checked.nodeFingerprint, resourceClass: checked.workflowContract.resourceClass,
+    ...(batch && { itemKey: batch.itemKey }),
     ...(checked.extensionBinding && { extensionBinding: checked.extensionBinding }),
   }
-  const params = checked.node.params
-  const args = { ...params, ...bindings }
-  if (toolName === 'gis.asset.rollback') {
-    return { invocation, contract, args: JSON.stringify({ target: params.targetGeneration ?? params.targetDigest }), params }
+  const params = batch ? { ...checked.node.params, ...approvedTargets(current, checked, batch) } : checked.node.params
+  const node = { ...checked.node, params }
+  return { invocation, contract: checked.workflowContract, params, bindings, node }
+}
+
+function referencePath(value: ToolExecutionSuccess['value'] | undefined): string {
+  const path = typeof value === 'string' ? value :
+    value && typeof value === 'object' && !Array.isArray(value) ? value.path : undefined
+  if (typeof path !== 'string') throw new WorkflowExecutionError('INVALID_BINDINGS')
+  return path
+}
+
+function extensionArguments(node: Extract<CompiledWorkflowNode['node'], { kind: 'tool' }>,
+  bindings: NonNullable<WorkflowNodeRequest['bindings']>, extensions: WorkflowExtensionConfig | undefined) {
+  const { input, inputs, input_path } = bindings
+  if (input_path !== undefined) node.params = { ...node.params, input_path: referencePath(input_path) }
+  if (input !== undefined) node.params = { ...node.params, inputs: { source: referencePath(input) } }
+  if (inputs !== undefined) {
+    if (!inputs || typeof inputs !== 'object' || Array.isArray(inputs)) throw new WorkflowExecutionError('INVALID_BINDINGS')
+    const paths = Object.fromEntries(Object.entries(inputs).map(([alias, value]) => [alias, referencePath(value)]))
+    node.params = { ...node.params, inputs: paths }
   }
+  try {
+    freezeWorkflowExtension(node, extensions, true)
+  } catch (cause) {
+    if (cause instanceof WorkflowValidationError) {
+      throw new WorkflowExecutionError(cause.diagnostic.path === 'extensionBinding' ? 'APPROVAL_DIGEST_MISMATCH' : 'INVALID_BINDINGS',
+        { cause })
+    }
+    throw cause
+  }
+  return node.params
+}
+
+function pathArgument(value: ToolExecutionSuccess['value'], schema: JsonSchemaNode): ToolExecutionSuccess['value'] {
+  if (!value || typeof value !== 'object' || !validateJsonSchemaValue(schema, value).length) return value
+  if (Array.isArray(value)) {
+    if (schema.items) {
+      const item = schema.items
+      const paths = value.map(entry => pathArgument(entry, item))
+      if (!validateJsonSchemaValue(schema, paths).length) return paths
+    }
+  } else if (typeof value.path === 'string' && !validateJsonSchemaValue(schema, value.path).length) {
+    return value.path
+  }
+  return value
+}
+
+function toolArguments(toolName: string, params: Record<string, ToolExecutionSuccess['value']>,
+  bindings: NonNullable<WorkflowNodeRequest['bindings']>, schema: Record<string, unknown>) {
+  if (toolName === 'gis.asset.rollback') {
+    return JSON.stringify({ target: params.targetGeneration ?? params.targetDigest })
+  }
+  const args = { ...params, ...bindings }
   if (toolName === 'map.statistics.chart' && Object.hasOwn(args, 'sourcePath')) {
     const { source, sourcePath, ...rest } = args
-    if (typeof sourcePath !== 'string' || !source || typeof source !== 'object' || Array.isArray(source)) {
-      throw new WorkflowExecutionError('INVALID_BINDINGS')
-    }
-    return { invocation, contract, args: JSON.stringify({ ...rest, source: { ...source, path: sourcePath } }), params }
+    if (!source || typeof source !== 'object' || Array.isArray(source)) throw new WorkflowExecutionError('INVALID_BINDINGS')
+    return JSON.stringify({ ...rest, source: { ...source, path: referencePath(sourcePath) } })
   }
-  return { invocation, contract, args: JSON.stringify(args), params }
+  if (Object.values(bindings).some(value => value !== null && typeof value === 'object')) {
+    assertObjectJsonSchema(schema)
+    for (const [name, value] of Object.entries(bindings)) {
+      const property = schema.properties?.[name]
+      if (property) args[name] = pathArgument(value, property)
+    }
+  }
+  return JSON.stringify(args)
 }
 
 const extensionReceipt = z.object({
@@ -132,7 +229,7 @@ const extensionReceipt = z.object({
 })
 
 function extensionEvidence(value: unknown, binding: WorkflowExtensionBinding,
-  params: Record<string, unknown>): WorkflowEvidence {
+  params: Record<string, unknown>, itemKey: string | undefined): WorkflowEvidence & Pick<WorkflowNodeResult, 'outputPorts'> {
   const parsed = extensionReceipt.safeParse(value)
   if (!parsed.success) throw new WorkflowExecutionError('TOOL_FAILED')
   const { extension_id, snapshot_id, manifest_sha256, image, files } = parsed.data
@@ -144,8 +241,17 @@ function extensionEvidence(value: unknown, binding: WorkflowExtensionBinding,
   const artifacts = files.flatMap(({ path, sha256, size_bytes }) =>
     (typeof output_dir === 'string' && path.startsWith(output_dir + '/') || path === output_path)
       ? [{ path, sha256, sizeBytes: size_bytes }] : [])
+  const receiptDigest = canonicalHash(value)
+  const item = itemKey === undefined ? {} : { itemKey }
+  const artifactRefs = artifacts.map(artifact => ({ ...artifact, kind: 'artifact_ref', receiptDigest, ...item }))
+  const [artifact] = artifactRefs
   return {
-    verified: true, sources: ['value'], verifiedFacts: [], artifacts, receiptDigests: [canonicalHash(value)],
+    verified: true, sources: ['value'], verifiedFacts: [], artifacts, receiptDigests: [receiptDigest],
+    outputPorts: {
+      files: artifactRefs,
+      ...(artifact && artifactRefs.length === 1 && { artifact_ref: artifact }),
+      receipt_ref: { kind: 'receipt_ref', receiptDigest, extension_id, snapshot_id, manifest_sha256, ...item },
+    },
   }
 }
 
@@ -178,7 +284,7 @@ async function readNativeEvidence(ctx: Context, agent: Agent, value: unknown, co
 async function dispatch(ctx: Context, agent: Agent, request: WorkflowNodeRequest, callId: ToolCallId,
   signal: AbortSignal, extensions?: WorkflowExtensionConfig): Promise<WorkflowNodeResult> {
   signal.throwIfAborted()
-  const { invocation, contract, args, params } = prepare(request, extensions)
+  const { invocation, contract, params, bindings, node } = prepare(request, extensions)
   const { toolName, nodeFingerprint, assetSnapshotDigest } = invocation
   const capability = gisCapability(toolName)
   const pluginId = capability?.id ?? workflowExtensionTool(toolName)?.pluginId
@@ -189,7 +295,10 @@ async function dispatch(ctx: Context, agent: Agent, request: WorkflowNodeRequest
   const resolved = await ctx.tools.resolve({ agent, modelSelection, signal })
     .catch((cause: unknown) => { throw new WorkflowExecutionError('ACTIVATION_DENIED', { cause }) })
   try {
-    if (!ctx.tools.executable(toolName, agent, resolved)) throw new WorkflowExecutionError('UNADMITTED_PLUGIN')
+    const tool = ctx.tools.executable(toolName, agent, resolved)
+    if (!tool) throw new WorkflowExecutionError('UNADMITTED_PLUGIN')
+    const effectiveParams = invocation.extensionBinding ? extensionArguments(node, bindings, extensions) : params
+    const args = invocation.extensionBinding ? JSON.stringify(effectiveParams) : toolArguments(toolName, params, bindings, tool.parameters)
     const active = await activation.workflowAdmission(agent, pluginId, toolName, resolved, signal)
       .catch((cause: unknown) => { throw new WorkflowExecutionError('ACTIVATION_DENIED', { cause }) })
     if (!active?.()) throw new WorkflowExecutionError('ACTIVATION_DENIED')
@@ -234,7 +343,7 @@ async function dispatch(ctx: Context, agent: Agent, request: WorkflowNodeRequest
     }
     const { value } = reply.result
     if (invocation.extensionBinding) {
-      const evidence = extensionEvidence(value, invocation.extensionBinding, params)
+      const evidence = extensionEvidence(value, invocation.extensionBinding, effectiveParams, invocation.itemKey)
       return { callId, nodeFingerprint, value, ...evidence }
     }
     const code = value && typeof value === 'object' && !Array.isArray(value) ? batchResultCode(toolName, value) : undefined

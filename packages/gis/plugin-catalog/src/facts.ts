@@ -406,6 +406,7 @@ export interface DagReceiptStep {
   readonly receiptDigest: string
   readonly upstreamReceiptDigests: readonly string[]
   readonly outputArtifacts: readonly DagReceiptArtifact[]
+  readonly metadata?: unknown
 }
 
 /** Host export fields needed by GIS readers, parameterized by the scheduler's complete step type. */
@@ -467,13 +468,31 @@ export function verifyDagReceiptBundle<S extends DagReceiptStep>(
     const graph = revisions.get(value.revision)
     if (graph !== undefined && graph !== value.dagDigest) throw new DagReceiptError('DAG_RECEIPT_INVALID')
     revisions.set(value.revision, value.dagDigest)
+    const metadata = value.metadata
+    const collect = metadata && typeof metadata === 'object' && 'collectedFrom' in metadata ? metadata.collectedFrom : undefined
+    if (collect !== undefined && (typeof collect !== 'string' || value.itemKey !== '' || value.toolName !== null)) {
+      throw new DagReceiptError('DAG_PARENT_CHAIN_INVALID')
+    }
     const parentSteps = new Set<string>()
+    const collected = new Set<string>()
     for (const hash of value.upstreamReceiptDigests) {
       const parent = seen.get(hash)
-      const items = parent && byStep.get(parent.stepId)
-      if (!parent || parent.revision > value.revision || parent.stepId === value.stepId || parentSteps.has(parent.stepId)
-        || parent !== (items?.get(value.itemKey) ?? items?.get(''))) throw new DagReceiptError('DAG_PARENT_CHAIN_INVALID')
+      if (!parent || parent.revision > value.revision || parent.stepId === value.stepId) {
+        throw new DagReceiptError('DAG_PARENT_CHAIN_INVALID')
+      }
+      if (parent.stepId === collect) {
+        if (parent.itemKey === '' || collected.has(hash)) throw new DagReceiptError('DAG_PARENT_CHAIN_INVALID')
+        collected.add(hash)
+        continue
+      }
+      const items = byStep.get(parent.stepId)
+      if (parentSteps.has(parent.stepId) || parent !== (items?.get(value.itemKey) ?? items?.get(''))) {
+        throw new DagReceiptError('DAG_PARENT_CHAIN_INVALID')
+      }
       parentSteps.add(parent.stepId)
+    }
+    if (typeof collect === 'string' && (!collected.size || parentSteps.size || collected.size !== byStep.get(collect)?.size)) {
+      throw new DagReceiptError('DAG_PARENT_CHAIN_INVALID')
     }
     const step = structuredClone(value)
     receipts.push(step)

@@ -33,6 +33,7 @@ export const MAX_AI_PROPOSALS = 5
 type Run = ReturnType<typeof rows.run.parse>
 type Failure = 'RUN_NOT_FOUND' | 'STALE_REVISION_OR_LEASE' | 'APPROVAL_DIGEST_MISMATCH' | 'APPROVAL_REQUIRED'
   | 'INVALID_STATE' | 'INVALID_BINDINGS' | 'BUDGET_EXCEEDED' | 'UNSUPPORTED_FAN_OUT' | 'PUBLICATION_PENDING'
+  | 'DUPLICATE_BATCH_KEY' | 'UNMATCHED_BATCH_KEY' | 'AMBIGUOUS_BATCH_OUTPUT'
   | WorkflowHardFault | 'MONITOR_BUDGET_EXHAUSTED' | 'MONITOR_NO_CHANGES'
   | 'PUBLICATION_CONFLICT' | 'UNVERIFIED_RESULT' | 'NODE_NOT_READY'
 
@@ -271,7 +272,7 @@ export class GisWorkflowStore {
       ) SELECT c.node_id AS node, c.item_key AS item, c.outputs_json AS ports, c.verified_facts_json AS facts, r.*
         FROM current c LEFT JOIN workflow_step_receipts r ON r.receipt_digest=c.receipt_digest
         ORDER BY r.execution_seq`).iterate(runId, runId)
-      const seen = new Map<string, Map<string, string>>()
+      const seen = new Map<string, Map<string, WorkflowStepReceipt>>()
       const receipts: WorkflowStepReceipt[] = []
       for (const { node, item, ports, facts, ...row } of checkpoints) {
         const step = readReceipt(row)
@@ -287,14 +288,25 @@ export class GisWorkflowStore {
           if (error instanceof SyntaxError) throw new WorkflowReceiptError(error)
           throw error
         }
-        const expected = [...parents.get(step.stepId) ?? []].map((id) => {
+        const upstreamIds = parents.get(step.stepId) ?? new Set<string>()
+        const { collectedFrom } = step.metadata
+        if (collectedFrom !== undefined && (step.itemKey !== '' || authored.kind !== 'output' ||
+          typeof authored.params.dataType !== 'string' || !authored.params.dataType.endsWith('[]') ||
+          upstreamIds.size !== 1 || !upstreamIds.has(collectedFrom))) throw new WorkflowReceiptError()
+        const expected = [...upstreamIds].flatMap((id) => {
           const upstream = seen.get(id)
-          return upstream?.get(step.itemKey) ?? upstream?.get('')
+          if (id !== collectedFrom) return [(upstream?.get(step.itemKey) ?? upstream?.get(''))?.receiptDigest]
+          if (!upstream?.size || upstream.has('')) throw new WorkflowReceiptError()
+          const samples = [...upstream.values()]
+          if (samples[0]?.metadata.batchInputDigest !== undefined) {
+            samples.sort((a, b) => a.itemKey < b.itemKey ? -1 : a.itemKey > b.itemKey ? 1 : 0)
+          }
+          return samples.map(sample => sample.receiptDigest)
         })
         if (!isDeepStrictEqual(expected, step.upstreamReceiptDigests)) throw new WorkflowReceiptError()
-        const items = seen.get(step.stepId) ?? new Map<string, string>()
+        const items = seen.get(step.stepId) ?? new Map<string, WorkflowStepReceipt>()
         if (items.has(step.itemKey)) throw new WorkflowReceiptError()
-        items.set(step.itemKey, step.receiptDigest)
+        items.set(step.itemKey, step)
         seen.set(step.stepId, items)
         receipts.push(step)
       }

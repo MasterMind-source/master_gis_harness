@@ -216,7 +216,7 @@ test('rev+1 keeps clean upstream work, fences old revisions and bounds approval 
   assert.equal(snapshot.run.revision, 2)
   assert.deepEqual(snapshot.nodes.map(node => node.state), ['completed', 'completed', 'dirty', 'dirty'])
   await runner.runToCompletion(id, rev2)
-  assert.deepEqual(seen, [['repair', 'in.gpkg'], ['buffer', 'fixed.gpkg'], ['buffer', 'fixed.gpkg']])
+  assert.deepEqual(seen, [['repair', 'in.gpkg'], ['buffer', { path: 'fixed.gpkg' }], ['buffer', { path: 'fixed.gpkg' }]])
   const history = runner.listStepReceipts(id, 'buffer')
   assert.deepEqual(history.map(step => step.revision), [1, 2])
   assert.equal(history[0].inputDigest, history[1].inputDigest)

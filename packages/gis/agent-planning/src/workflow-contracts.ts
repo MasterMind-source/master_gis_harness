@@ -105,11 +105,19 @@ function processingContract(contract: WorkflowToolContract, params: Readonly<Rec
 export function lookupWorkflowToolContract(
   toolName: string, params?: Readonly<Record<string, unknown>>,
 ): WorkflowToolContract | undefined {
-  // Snapshot tools keep the same approval contract when the inventory gains their static registrations.
-  if (workflowExtensionTool(toolName)) return {
-    toolName, contractVersion: '0.1.0', inputs: [],
-    outputs: [{ name: 'result', dataType: 'json', crsPolicy: 'not_spatial', unitPolicy: 'unitless' }],
-    sideEffects: 'workspace_write', authScope: 'workspace', resourceClass: 'standard', idempotent: false,
+  const extension = workflowExtensionTool(toolName)
+  if (extension) {
+    const port = (name: string, dataType: string): WorkflowPortContract =>
+      ({ name, dataType, crsPolicy: 'not_spatial', unitPolicy: 'unitless' })
+    return {
+      toolName, contractVersion: '0.2.0',
+      inputs: extension.kind === 'codec'
+        ? [{ ...port('input_path', 'workspace-file'), required: true }]
+        : [{ ...port('input', 'workspace-file'), unavailableWithParam: 'inputs' }, port('inputs', 'json')],
+      outputs: [port('result', 'json'), port('value', 'json'), port('files', 'workspace-file[]'),
+        port('artifact_ref', 'workspace-file'), port('receipt_ref', 'receipt-ref')],
+      sideEffects: 'workspace_write', authScope: 'workspace', resourceClass: 'standard', idempotent: false,
+    }
   }
   const map = cartographyContracts.get(toolName)
   if (map) {

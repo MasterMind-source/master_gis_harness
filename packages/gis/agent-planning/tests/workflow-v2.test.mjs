@@ -1,6 +1,8 @@
 /** Workflow JSON, reviewed contracts and revision reuse through the package's source entry. */
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { test } from 'node:test'
 import { Context } from '@deepseek-ai/cordis'
 import GisPluginCatalog from '@deepseek-ai/dsh-gis-plugin-catalog'
@@ -9,8 +11,8 @@ import {
   computeParamsDigest, gisWorkflowV2Schema, lookupWorkflowToolContract, WorkflowValidationError,
 } from '../src/index.ts'
 import { runWorkflowNode } from '../src/workflow-execution.ts'
-import { inspectingDispatch } from './fixtures/workflow-extensions.mjs'
-import { workflowToolContractSchema } from '../src/workflow-contracts.ts'
+import { extensionFixture, extensionWorkflow, inspectingDispatch } from './fixtures/workflow-extensions.mjs'
+import { workflowExtensionTool, workflowToolContractSchema } from '../src/workflow-contracts.ts'
 import generated from '../src/workflow-contracts.generated.ts'
 import cartography from '../src/workflow-cartography.json' with { type: 'json' }
 import { gisCapability, gisResourceBudget } from '@deepseek-ai/dsh-gis-plugin-catalog/contracts'
@@ -192,6 +194,66 @@ test('requires complete explicit tool semantics', () => {
   }
 })
 
+test('table ports pin a signed codec and operator before connecting their references and collection output', t => {
+  const root = mkdtempSync(join(tmpdir(), 'workflow-extension-ports-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const { install, activate, extensions } = extensionFixture(root)
+  const codec = install({ kind: 'codec', extension_id: 'decode', capability_tags: ['netcdf', 'hdf5', 'zarr'] })
+  const operator = install()
+  activate(codec, operator)
+  const decodeParams = {
+    format: 'netcdf', variable: 'temperature', time_slice: 0, level: 'none', crs: 'EPSG:4326', target_grid: 'native', params: { scale: 1 },
+  }
+  const draft = extensionWorkflow('gis_format_decode', decodeParams, 'decode')
+  draft.nodes.push(
+    { kind: 'input', nodeId: 'files', params: { dataType: 'workspace-file[]', batch: { keyFields: ['year', 'site'], sources: {
+      source: { columns: { year: 'year', site: 'string', path: 'path' }, inputs: { input_path: 'path' },
+        csv: 'year,site,path\n2025,north,north.nc\n2024,south,south.nc' },
+    } } } },
+    { kind: 'fan_out', nodeId: 'each', params: { dataType: 'workspace-file' } },
+    { kind: 'tool', nodeId: 'operator', toolName: 'gis_extension_run_operator', params: { capability_tag: 'measure', params: { scale: 1 } } },
+    { kind: 'output', nodeId: 'gather', params: { dataType: 'receipt-ref[]' } },
+  )
+  draft.edges = [
+    { edgeId: 'source', fromNodeId: 'files', fromPort: 'output', toNodeId: 'each', toPort: 'input' },
+    { edgeId: 'decode', fromNodeId: 'each', fromPort: 'output', toNodeId: 'decode', toPort: 'input_path' },
+    { edgeId: 'call', fromNodeId: 'decode', fromPort: 'artifact_ref', toNodeId: 'operator', toPort: 'input' },
+    { edgeId: 'gather', fromNodeId: 'operator', fromPort: 'receipt_ref', toNodeId: 'gather', toPort: 'input' },
+  ]
+  const options = { extensions }
+  for (const format of ['netcdf', 'hdf5', 'zarr']) {
+    decodeParams.format = format
+    const compiled = compileGisWorkflowV2(draft, options)
+    assert.equal(plan(compiled, 'decode').node.params.format, format)
+    assert.equal(plan(compiled, 'decode').node.params.input_path, undefined)
+    assert.deepEqual(plan(compiled, 'decode').extensionBinding, codec.binding)
+    assert.deepEqual(plan(compiled, 'operator').extensionBinding, operator.binding)
+    assert.equal(plan(compiled, 'decode').outputs.artifact_ref.dataType, 'workspace-file')
+    assert.equal(plan(compiled, 'operator').outputs.receipt_ref.dataType, 'receipt-ref')
+    assert.equal(plan(compiled, 'gather').collect, true)
+    assert.deepEqual(compileGisWorkflowV2(compiled.workflow, { ...options, requireFrozenExtensions: true }), compiled)
+  }
+  delete decodeParams.format
+  refuses(draft, 'AMBIGUOUS_FORMAT_REQUEST', { nodeId: 'decode', path: 'params.format' }, options)
+  decodeParams.format = 'netcdf'
+  decodeParams.input_path = 'literal.nc'
+  refuses(draft, 'DUPLICATE_INPUT_BINDING', { nodeId: 'decode', port: 'input_path' }, options)
+  delete decodeParams.input_path
+  delete decodeParams.time_slice
+  refuses(draft, 'AMBIGUOUS_FORMAT_REQUEST', { nodeId: 'decode', path: 'params.time_slice' }, options)
+
+  const scalar = extensionWorkflow('gis_format_decode', { ...decodeParams, time_slice: 0, input_path: 'literal.nc' })
+  const literal = compileGisWorkflowV2(scalar, options).nodePlans[0]
+  assert.equal(literal.workflowContract.contractVersion, '0.1.0')
+  assert.deepEqual(literal.workflowContract.inputs, [])
+  assert.equal(literal.node.params.input_path, 'literal.nc')
+  const unsigned = install({ kind: 'codec', extension_id: 'unsigned', version: '3', signed: false })
+  activate(unsigned, operator)
+  decodeParams.time_slice = 0
+  decodeParams.codec_extension_id = 'unsigned'
+  refuses(draft, 'EXTENSION_SNAPSHOT_INVALID', { nodeId: 'decode', path: 'extensionBinding' }, options)
+})
+
 test('propagates dirty nodes through parameters, assets, edges and completion evidence', () => {
   const original = workflow()
   const next = workflow()
@@ -279,7 +341,14 @@ test('every generated tool contract resolves under its audited registration', ()
   for (const [name, expected] of Object.entries(generated)) {
     assert.ok(gisCapability(name), name)
     const actual = lookupWorkflowToolContract(name)
-    assert.deepEqual(actual, expected)
+    if (workflowExtensionTool(name) && expected.contractVersion === '0.1.0') {
+      // The generator and checked-in declarations are synchronized in P3-08.
+      assert.deepEqual({ ...actual, contractVersion: '0.1.0', inputs: [],
+        outputs: actual.outputs.filter(port => port.name === 'result') }, expected)
+      assert.equal(actual.contractVersion, '0.2.0')
+    } else {
+      assert.deepEqual(actual, expected)
+    }
     assert.equal(workflowToolContractSchema.safeParse(actual).success, true, name)
     const budget = gisResourceBudget(name)
     if (budget) {

@@ -27,6 +27,10 @@ const receipt = z.strictObject({
       extension_id: z.string(), kind: z.enum(['operator', 'codec']), snapshot_id: digest,
       manifest_sha256: digest, image_profile: z.enum(['cpu', 'sci']),
     }).nullable(),
+    batchInputDigest: digest.optional(),
+    inputBindings: z.record(z.string(), z.json()).optional(),
+    outputTargets: z.record(z.string(), z.string()).optional(),
+    collectedFrom: z.string().optional(),
     imageDigest: imageHash.nullable(),
     randomSeed: z.union([z.number(), z.string()]).nullable(),
   }),
@@ -124,6 +128,9 @@ type Dispatch = {
   itemKey: string
   item?: WorkflowNodeResult['value']
   bindings: Record<string, WorkflowNodeResult['value']>
+  batchInputDigest?: string
+  outputTargets?: Record<string, string> | undefined
+  collectedFrom?: string | undefined
 }
 
 /** Receipt fields captured with the leased claim, before invoking the tool. */
@@ -137,7 +144,10 @@ export type ReceiptClaim = Omit<WorkflowStepReceipt, 'stepStatus' | 'outputArtif
  */
 export function claimReceipt(db: DatabaseSync, plan: CompiledWorkflowNode, dispatch: Dispatch,
   parents: WorkflowStepReceipt[]): ReceiptClaim {
-  const { runId, revision, attempt, itemKey, leaseGeneration, graphDigest, assetSnapshotDigest, bindings, item } = dispatch
+  const {
+    runId, revision, attempt, itemKey, leaseGeneration, graphDigest, assetSnapshotDigest, bindings, item,
+    batchInputDigest, outputTargets, collectedFrom,
+  } = dispatch
   const { node, nodeFingerprint } = plan
   const { params } = node
   const literals = Object.fromEntries((plan.workflowContract?.inputs ?? [])
@@ -148,12 +158,17 @@ export function claimReceipt(db: DatabaseSync, plan: CompiledWorkflowNode, dispa
   return {
     runId, executionSeq: Number(next?.seq), stepId: node.nodeId, itemKey, revision, attempt,
     toolName: node.kind === 'tool' ? node.toolName : null,
-    inputDigest: receiptHash({ inputs, item, artifacts }), paramsDigest: receiptHash(params), dagDigest: graphDigest,
+    inputDigest: receiptHash({ inputs, item, artifacts, batchInputDigest, outputTargets }),
+    paramsDigest: receiptHash(params), dagDigest: graphDigest,
     upstreamReceiptDigests: parents.map(parent => parent.receiptDigest),
     metadata: {
       nodeFingerprint, leaseGeneration, callId: null, producerReceiptDigests: [], outputsDigest: null, verifiedFactsDigest: null,
       assetSnapshotDigests: assetSnapshotDigest === 'none' ? [] : [assetSnapshotDigest],
       extensionSnapshot: plan.extensionBinding ?? null, imageDigest: imageOf(params),
+      ...(batchInputDigest !== undefined && { batchInputDigest }),
+      ...(Object.keys(bindings).length > 0 && { inputBindings: bindings }),
+      ...(outputTargets !== undefined && { outputTargets }),
+      ...(collectedFrom !== undefined && { collectedFrom }),
       randomSeed: seedOf(params) ?? seedOf(object(params.params)),
     },
   }

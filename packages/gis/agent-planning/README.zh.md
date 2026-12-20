@@ -48,7 +48,9 @@ The integration layer retains the digest returned by `evidenceRevision` separate
 
 将解码后的 `gis-workflow.v2.json` 传入 `compileGisWorkflowV2`。编译结果包含拓扑顺序、已解析端口、节点指纹和四项审批摘要。编译失败时抛出 `WorkflowValidationError`，包含诊断代码及可用的节点、端口或连线标识。`gis.asset.activate` 节点须固定 `assetSnapshotDigest`，并将已安装资产包的 64 位小写十六进制 SHA-256 摘要 `packDigest` 填入 `params.selector`。使用版本号会触发 `PACK_DIGEST_REQUIRED`。宿主负责工具的实时准入，并核验实际输入和输出是否符合空间声明。
 
-规划插件的 `extensions.storeRoot` 和 `extensions.publicKeyPath` 应与原生扩展工具使用相同的存储路径和公钥。编译器也接受 `extensions` 选项。缺省字段从 `GIS_EXTENSION_STORE_ROOT` 和 `GIS_EXTENSION_PUBLIC_KEY_PATH` 读取。编译器解析已启用的签名算子或编解码器，并校验其参数模式和解码选择条件。显式指定 `snapshot_id` 时须同时提供 `expected_manifest_sha256`。请保留编译结果中的 `workflow`，供审阅和执行使用。它包含已验证的 `extensionBinding` 和固定的原生工具参数，两者均计入审批摘要。执行桥接层在派发前重新校验签名和载荷。扩展节点以字面量提供工具入参，`result` 端口输出 JSON。
+规划插件的 `extensions.storeRoot` 和 `extensions.publicKeyPath` 应与原生扩展工具使用相同的存储路径和公钥。编译器也接受 `extensions` 选项。缺省字段从 `GIS_EXTENSION_STORE_ROOT` 和 `GIS_EXTENSION_PUBLIC_KEY_PATH` 读取。编译器解析已启用的签名算子或编解码器，并校验其参数模式和解码选择条件。显式指定 `snapshot_id` 时须同时提供 `expected_manifest_sha256`。请保留编译结果中的 `workflow`，供审阅和执行使用。它包含已验证的 `extensionBinding` 和固定的原生工具参数，两者均计入审批摘要。执行桥接层在派发前重新校验签名和载荷。
+
+`gis_format_decode.input_path` 接收工作区文件路径或文件引用。连接此端口时须显式设置 `params.format`。`gis_extension_run_operator.inputs` 接收按别名组织的工作区文件 JSON 映射，可使用表驱动 JSON 扇出的槽位。将单个工作区文件连到 `input` 时，文件绑定到 `source`。两个工具的标量调用均支持字面量参数。`result` 端口提供完整原生结果，`value` 提供扩展载荷。`files` 提供已发布文件引用，`artifact_ref` 要求恰好有一个已发布文件。`receipt_ref` 携带执行回执摘要和签名快照标识。
 
 结构节点通过 `params.dataType` 声明数据类型。输入节点开放 `output`，输出节点接收 `input`，扇出节点在 `input` 接收同类型集合，在 `output` 开放元素类型。每个空间输入都需声明受支持的 EPSG 标识及坐标单位，包括未连线的数据源。经审阅的工具契约定义输入参数、输出和必需绑定。`vector.reproject` 的工作流契约接收 EPSG:4326 输入，并从 `targetCrs` 解析投影输出的 CRS。具体字段和端口连线参见[工作流示例](tests/fixtures/gis-workflow.v2.json)。
 

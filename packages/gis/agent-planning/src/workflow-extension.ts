@@ -49,7 +49,7 @@ const codecRequest = z.strictObject({
   capability_tag: scalarText.optional(),
   codec_extension_id: extension_id.optional(),
   codec_params: extensionJsonObject.optional(),
-  input_path: workspacePath,
+  input_path: workspacePath.optional(),
   output_dir: workspacePath.optional(),
   output_path: workspacePath.optional(),
   format: z.string().regex(/^[a-z][a-z0-9_.+-]{0,127}$/u).optional(),
@@ -75,7 +75,8 @@ const codecRequest = z.strictObject({
   const source = request.input_path
   for (const field of ['output_dir', 'output_path'] as const) {
     const path = request[field]
-    if (path !== undefined && (path === source || source.startsWith(path + '/') || path.startsWith(source + '/'))) {
+    if (path !== undefined && source !== undefined &&
+      (path === source || source.startsWith(path + '/') || path.startsWith(source + '/'))) {
       ctx.addIssue({ code: 'custom', path: [field], message: 'Output overlaps the input' })
     }
   }
@@ -147,10 +148,16 @@ function bindOperator(node: ToolNode, config: WorkflowExtensionConfig | undefine
   return { selected, args: { ...args, extension_id: selected.extension_id } }
 }
 
-function bindCodec(node: ToolNode, config: WorkflowExtensionConfig | undefined) {
+function bindCodec(node: ToolNode, config: WorkflowExtensionConfig | undefined, boundInput: boolean) {
   const { extension_id, codec_extension_id, snapshot_id, expected_manifest_sha256, codec_params, ...args } =
     parseRequest(node, codecRequest)
-  const detected = suffixes.find(([pattern]) => pattern.test(args.input_path))?.[1]
+  if (boundInput && args.input_path !== undefined) {
+    throw new WorkflowValidationError({ code: 'DUPLICATE_INPUT_BINDING', nodeId: node.nodeId, port: 'input_path' })
+  }
+  if (!boundInput && args.input_path === undefined) refuse(node, 'INVALID_EXTENSION_REQUEST', 'params.input_path')
+  if (boundInput && args.format === undefined) refuse(node, 'AMBIGUOUS_FORMAT_REQUEST', 'params.format')
+  const path = args.input_path
+  const detected = path === undefined ? undefined : suffixes.find(([pattern]) => pattern.test(path))?.[1]
   const format = args.format ?? detected
   const id = codec_extension_id ?? extension_id
   if (!format && !args.capability_tag && !id && !snapshot_id) refuse(node, 'AMBIGUOUS_FORMAT_REQUEST', 'params.format')
@@ -169,8 +176,10 @@ function bindCodec(node: ToolNode, config: WorkflowExtensionConfig | undefined) 
 
 /** @param node - Authored tool node or previously frozen invocation. @param config - Trusted store paths.
  * @param requireFrozen - Require exact saved metadata and arguments before reading a snapshot.
+ * @param boundInput - Codec path supplied by an incoming edge. Its format must be explicit at approval.
  */
-export function freezeWorkflowExtension(node: ToolNode, config: WorkflowExtensionConfig | undefined, requireFrozen: boolean): void {
+export function freezeWorkflowExtension(node: ToolNode, config: WorkflowExtensionConfig | undefined,
+  requireFrozen: boolean, boundInput = false): void {
   const tool = workflowExtensionTool(node.toolName)
   const binding = node.extensionBinding
   if (!tool) {
@@ -182,7 +191,7 @@ export function freezeWorkflowExtension(node: ToolNode, config: WorkflowExtensio
       || node.params[tool.kind === 'operator' ? 'extension_id' : 'codec_extension_id'] !== binding.extension_id))) {
     refuse(node, 'EXTENSION_MANIFEST_MISMATCH', 'extensionBinding')
   }
-  const { selected, args } = tool.kind === 'operator' ? bindOperator(node, config) : bindCodec(node, config)
+  const { selected, args } = tool.kind === 'operator' ? bindOperator(node, config) : bindCodec(node, config, boundInput)
   validateDescriptor(node, selected, args.params)
   const { extension_id, kind, snapshot_id, manifest_sha256, image_profile } = selected
   const verified = { extension_id, kind, snapshot_id, manifest_sha256, image_profile }

@@ -1,7 +1,9 @@
 /** Compile GIS workflow intent and compare canonical node identities across revisions. */
 import { compileWorkflowBatch, type CompiledWorkflowBatch, type BatchOutputOwners } from './workflow-batch.ts'
 import { canonicalHash, compare } from './canonical.ts'
-import { lookupWorkflowToolContract, workflowToolContractSchema, type WorkflowToolContract } from './workflow-contracts.ts'
+import {
+  lookupWorkflowToolContract, workflowExtensionTool, workflowToolContractSchema, type WorkflowToolContract,
+} from './workflow-contracts.ts'
 import { gisResourceBudget } from '@deepseek-ai/dsh-gis-plugin-catalog/contracts'
 import { failWorkflow, resolveWorkflowPorts, type WorkflowPortValue } from './workflow-ports.ts'
 import {
@@ -39,6 +41,8 @@ export interface CompiledWorkflowNode {
   readonly workflowContract?: WorkflowToolContract
   readonly extensionBinding?: WorkflowExtensionBinding
   readonly incoming: readonly WorkflowEdgeV2[]
+  /** A terminal collection input gathers all checkpoints from its sampled parent. */
+  readonly collect?: true
   readonly outputs: Readonly<Record<string, WorkflowPortValue>>
   readonly nodeFingerprint: string
 }
@@ -113,9 +117,13 @@ function orderGraph(workflow: GisWorkflowV2): GraphNode[] {
   return order
 }
 
-function resolveContract(node: WorkflowNodeV2, options: WorkflowCompilerOptions): WorkflowToolContract | undefined {
+function resolveContract({ node, incoming, outgoing }: GraphNode, options: WorkflowCompilerOptions): WorkflowToolContract | undefined {
   if (node.kind !== 'tool') return
   const reviewed = lookupWorkflowToolContract(node.toolName, node.params)
+  // Keep the persisted approval identity for existing literal-only extension calls.
+  if (reviewed && workflowExtensionTool(node.toolName) && !incoming.size && outgoing.every(edge => edge.fromPort === 'result')) {
+    return { ...reviewed, contractVersion: '0.1.0', inputs: [], outputs: reviewed.outputs.filter(port => port.name === 'result') }
+  }
   if (!reviewed && node.toolName === 'gis_ext_qgis_processing.run') {
     failWorkflow(node, 'INVALID_WORKFLOW', { path: 'params.algorithmId' })
   }
@@ -145,9 +153,17 @@ export function compileGisWorkflowV2(input: unknown, options: WorkflowCompilerOp
 
   const plans = new Map<string, CompiledWorkflowNode>()
   const targets: BatchOutputOwners = new Map()
-  for (const { node, incoming, outgoing } of orderGraph(workflow)) {
-    if (node.kind === 'tool') freezeWorkflowExtension(node, options.extensions, options.requireFrozenExtensions === true)
-    const contract = resolveContract(node, options)
+  const sampled = new Set<string>()
+  for (const graph of orderGraph(workflow)) {
+    const { node, incoming, outgoing } = graph
+    if (node.kind === 'tool') {
+      freezeWorkflowExtension(node, options.extensions, options.requireFrozenExtensions === true, incoming.has('input_path'))
+      if (node.extensionBinding?.kind === 'operator' && incoming.has('input') &&
+        (incoming.has('inputs') || Object.hasOwn(node.params, 'inputs'))) {
+        failWorkflow(node, 'DUPLICATE_INPUT_BINDING', { port: 'inputs' })
+      }
+    }
+    const contract = resolveContract(graph, options)
     const resource = node.kind === 'tool' ? gisResourceBudget(node.toolName) : undefined
     if (resource && node.enabled !== false && resource.cpuThreads > workflow.budget.maxCpuThreads) {
       failWorkflow(node, 'BUDGET_EXCEEDED', { path: 'budget.maxCpuThreads' })
@@ -178,8 +194,17 @@ export function compileGisWorkflowV2(input: unknown, options: WorkflowCompilerOp
         failWorkflow(node, 'INVALID_WORKFLOW', { path: 'params.source' })
       }
     }
-    const outputs = resolveWorkflowPorts(node, contract, incoming, outgoing,
-      edge => plans.get(edge.fromNodeId)?.outputs[edge.fromPort])
+    const input = incoming.get('input')
+    const source = input && plans.get(input.fromNodeId)?.outputs[input.fromPort]
+    const collect = node.kind === 'output' && input && source && sampled.has(input.fromNodeId)
+      && !source.dataType.endsWith('[]') && node.params.dataType === source.dataType + '[]'
+    if (!collect && (node.kind === 'fan_out' || [...incoming.values()].some(edge => sampled.has(edge.fromNodeId)))) {
+      sampled.add(node.nodeId)
+    }
+    const outputs = resolveWorkflowPorts(node, contract, incoming, outgoing, (edge) => {
+      const value = plans.get(edge.fromNodeId)?.outputs[edge.fromPort]
+      return value && collect ? { ...value, dataType: value.dataType + '[]' } : value
+    })
     const batch = compileWorkflowBatch(node, workflow.budget.maxFanOutItems, targets)
     const bindings = [...incoming.values()]
     const upstream = bindings.map((edge) => {
@@ -192,6 +217,7 @@ export function compileGisWorkflowV2(input: unknown, options: WorkflowCompilerOp
     })
     plans.set(node.nodeId, {
       node, ...(batch && { batch }), ...(contract ? { workflowContract: contract } : {}), incoming: bindings,
+      ...(collect && { collect: true }),
       ...(node.kind === 'tool' && node.extensionBinding && { extensionBinding: node.extensionBinding }),
       outputs: Object.fromEntries(outputs), nodeFingerprint,
     })

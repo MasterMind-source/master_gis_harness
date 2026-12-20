@@ -27,6 +27,22 @@ SNAPSHOT_TOOLS = {
 }
 
 
+def snapshot_workflow(name):
+    """Declare the wrapper ports shared by all snapshots of one tool."""
+    def port(name, data_type, **options):
+        return dict(name=name, dataType=data_type, crsPolicy='not_spatial', unitPolicy='unitless', **options)
+
+    inputs = [port('input_path', 'workspace-file', required=True)] if name == 'gis_format_decode' else [
+        port('input', 'workspace-file', unavailableWithParam='inputs'), port('inputs', 'json'),
+    ]
+    outputs = [
+        port('result', 'json'), port('value', 'json'), port('files', 'workspace-file[]'),
+        port('artifact_ref', 'workspace-file'), port('receipt_ref', 'receipt-ref'),
+    ]
+    return state('json', 'workspace_write') | dict(
+        toolName=name, contractVersion='0.2.0', authScope='workspace', inputs=inputs, outputs=outputs)
+
+
 def workflow_contracts(capabilities, declared):
     """Fill gaps with reviewed Stage 1 declarations and retain exact tool ownership."""
     rows = {}
@@ -58,8 +74,7 @@ def package_workflows(package, static, tools, owner, tool_groups=None, reviewed=
     if name := SNAPSHOT_TOOLS.get(owner):
         if name in declared:
             raise ValueError(f'duplicate snapshot workflow declaration: {owner}/{name}')
-        declared[name] = state('json', 'workspace_write') | dict(
-            toolName=name, contractVersion='0.1.0', authScope='workspace')
+        declared[name] = snapshot_workflow(name)
     for declaration in static['contracts']:
         entries = {declaration['toolName']: declaration} if 'toolName' in declaration else declaration
         if declared.keys() & entries.keys():
