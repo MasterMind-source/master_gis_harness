@@ -20,18 +20,19 @@ type ManifestMember<T> = T | (Fingerprint & Omit<ArchiveDocument, 'payload'>)
  * @param documents - Generated members in ZIP order before the manifest.
  * @param manifestPath - Version-specific manifest member.
  * @param manifestFields - Build the manifest from ordered member fingerprints.
+ * @param manifestMediaType - Media type of the final archive document.
  * @returns The exact worker documents and ordered fingerprints expected on readback.
  */
 export function archivePlan<T extends Fingerprint>(
   version: string, entries: T[], documents: ArchiveDocument[], manifestPath: string,
-  manifestFields: (artifacts: ManifestMember<T>[]) => object,
+  manifestFields: (artifacts: ManifestMember<T>[]) => object, manifestMediaType = 'application/json',
 ) {
   const artifacts = [...entries, ...documents.map(({ packagePath, payload, ...metadata }) =>
     ({ ...fingerprint(packagePath, payload), ...metadata }))]
   const manifest = JSON.stringify(manifestFields(artifacts)) + '\n'
   const manifestEntry = fingerprint(manifestPath, manifest)
   const expected = [...artifacts, manifestEntry].map(({ packagePath, sizeBytes, sha256 }) => ({ packagePath, sizeBytes, sha256 }))
-  return { version, documents, manifest, artifacts, manifestEntry, expected }
+  return { version, documents, manifest, artifacts, manifestEntry, expected, manifestMediaType }
 }
 
 /** @param checked - Read-only worker response.

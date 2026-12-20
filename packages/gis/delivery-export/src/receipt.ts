@@ -86,11 +86,13 @@ export async function verifyDagDelivery<S extends DagReceiptStep>(
 
 async function measureDagDelivery<S extends DagReceiptStep>(
   checked: DagReceiptBundle<S> & { state: 'completed' }, readArtifact: ReadDagArtifact<S>, signal: AbortSignal,
+  includes?: (artifact: DagReceiptArtifact, step: S) => boolean,
 ) {
   const artifacts: { receiptDigest: string; path: string; sha256: string; sizeBytes: number }[] = []
   for (const step of checked.receipts) {
     for (const artifact of step.outputArtifacts) {
       signal.throwIfAborted()
+      if (includes && !includes(artifact, step)) continue
       const hash = createHash('sha256')
       let sizeBytes = 0
       const mismatch = () => new ExportError('DAG_ARTIFACT_MISMATCH', 'compare the delivery bytes with the workflow receipt')
@@ -158,6 +160,7 @@ export function prepareDagRunDelivery<S extends DagReceiptStep, SessionId extend
   }
   return {
     bundle, current,
-    measure: (readArtifact: ReadDagArtifact<S>, active: AbortSignal) => measureDagDelivery(bundle, readArtifact, active),
+    measure: (readArtifact: ReadDagArtifact<S>, active: AbortSignal, includes?: (artifact: DagReceiptArtifact, step: S) => boolean) =>
+      measureDagDelivery(bundle, readArtifact, active, includes),
   }
 }

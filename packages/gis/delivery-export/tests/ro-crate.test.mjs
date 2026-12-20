@@ -1,0 +1,256 @@
+/** Research crate membership, reproducibility facts and publication refusals. */
+import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
+import { lstat, mkdtemp, rm, stat, symlink, truncate, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { test } from 'node:test'
+import { verifyStepReceipt, workflowBatchSummaryCsv, workflowBatchSummaryJson } from '@deepseek-ai/dsh-schedule'
+import { exportResearchRoCrate } from '../src/index.ts'
+import { runResearchRoCrate } from '../src/ro-crate.ts'
+import { pdf, png, seal, svg, unzip, workerTransaction } from './zip-fixture.mjs'
+
+const sha = data => createHash('sha256').update(data).digest('hex')
+const run = { runId: 'research-run', workflowId: 'netcdf-chart', revision: 2, state: 'completed', dagDigest: sha('DAG') }
+const itemKey = '{"year":2025}'
+const extensionSnapshot = {
+  extension_id: 'research-operator', kind: 'operator', snapshot_id: sha('snapshot'), manifest_sha256: sha('manifest'),
+  image_profile: 'sci',
+}
+const environment = {
+  imageDigest: 'sha256:' + sha('gis-oci-sci:v9'), randomSeed: 0, assetSnapshotDigests: [sha('assets')], extensionSnapshot,
+}
+const source = (path, bytes, sizeBytes = bytes.length) => ({
+  path, sha256: sha(bytes), sizeBytes, publicationState: 'published',
+})
+function step(executionSeq, fields = {}) {
+  const { metadata, ...rest } = fields
+  return seal({
+    runId: run.runId, revision: run.revision, dagDigest: run.dagDigest,
+    stepId: 'step-' + executionSeq, itemKey, executionSeq, attempt: 1, toolName: 'map.statistics.chart',
+    stepStatus: 'completed', inputDigest: sha('input ' + executionSeq), paramsDigest: sha('params ' + executionSeq),
+    upstreamReceiptDigests: [], outputArtifacts: [],
+    metadata: {
+      nodeFingerprint: sha('fingerprint ' + executionSeq), leaseGeneration: 1, callId: null, producerReceiptDigests: [],
+      outputsDigest: null, verifiedFactsDigest: null, extensionSnapshot: null, assetSnapshotDigests: [],
+      imageDigest: null, randomSeed: null, batchInputDigest: sha('batch input'), ...metadata,
+    },
+    ...rest,
+  })
+}
+
+async function workspace(t, receipts) {
+  const root = await mkdtemp(join(tmpdir(), 'gis-research-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const destination = join(root, 'research.zip')
+  const session = { id: 'owner', header: { cwd: root } }
+  const context = {
+    sandboxPolicy: { resolve: () => ({ mode: 'workspace-write', workspaceRoot: root, sessionId: 'owner' }) },
+    workspaceFiles: { async stat(scope, path) {
+      assert.deepEqual(scope, { sessionId: 'owner', workspaceRoot: root })
+      const info = await stat(path, { bigint: true })
+      return { absolutePath: path, bytes: Number(info.size), version: String(info.mtimeNs) }
+    } },
+  }
+  const settings = { python: '/usr/bin/python3', workspaceRoot: root, maxSourceBytes: 512 * 2 ** 20, timeoutMs: 30000 }
+  const env = { bundle: { ...run, receipts }, loads: 0, root, destination, context, settings }
+  const request = {
+    runId: run.runId, session, output: 'research.zip', signal: new AbortController().signal, verifyStep: verifyStepReceipt,
+    host: { exportRunReceipts(sessionId, runId) {
+      assert.equal(sessionId, session.id)
+      assert.equal(runId, run.runId)
+      env.loads++
+      return env.bundle
+    } },
+  }
+  return Object.assign(env, {
+    request,
+    export: runner => runResearchRoCrate(context, settings, request, runner ?? workerTransaction),
+  })
+}
+
+function summary(steps) {
+  const rows = steps.map(receipt => ({
+    nodeId: receipt.stepId, receiptDigest: receipt.receiptDigest, status: 'completed', error: null,
+    outputs: receipt.outputArtifacts.map(output => ({ path: output.path, receiptDigest: receipt.receiptDigest })),
+  }))
+  const report = {
+    ...run, counts: { total: 1, completed: 1, reused: 0, skipped_business_error: 0, failed: 0, aborted: 0 },
+    rows: [{ itemKey, dimensions: { year: 2025 }, status: 'completed', error: null, inputDigest: sha('batch input'),
+      outputs: rows.flatMap(row => row.outputs), steps: rows }],
+  }
+  return { json: workflowBatchSummaryJson(report), csv: workflowBatchSummaryCsv(report) }
+}
+
+function fields(node) {
+  return Object.fromEntries(node.additionalProperty.map(property => [property.name, property.value]))
+}
+
+async function refused(env, code) {
+  await assert.rejects(env.export(), { code })
+  await assert.rejects(lstat(env.destination), { code: 'ENOENT' })
+}
+
+test('RO-Crate describes delivered charts and tables, offline datasets and the complete checked receipt chain', async t => {
+  const raw = Buffer.from('NetCDF bytes observed through an input binding')
+  const raster = { ...source('decoded.tif', 'huge decoded raster'), sizeBytes: 31 * 2 ** 30 }
+  const decode = step(1, { toolName: 'gis_format_decode', metadata: { inputBindings: { input_path: 'raw.nc' } },
+    outputArtifacts: [raster] })
+  const chartFiles = [['view.png', png], ['curve.svg', svg], ['chart.pdf', pdf()]]
+  const chart = step(2, { upstreamReceiptDigests: [decode.receiptDigest], metadata: {
+    ...environment, inputBindings: { source: { kind: 'artifact_ref', path: raster.path, sha256: raster.sha256 } },
+  }, outputArtifacts: chartFiles.map(([path, bytes]) => source(path, bytes)) })
+  const quality = step(3, { toolName: 'dataset.schema_validate', upstreamReceiptDigests: [chart.receiptDigest],
+    outputArtifacts: [source('summary.json', '{"dimensions":"checked"}')] })
+  const env = await workspace(t, [decode, chart, quality])
+  env.request.batchSummary = summary([decode, chart, quality])
+  for (const [path, bytes] of [...chartFiles, ['summary.json', '{"dimensions":"checked"}'], ['raw.nc', raw]]) {
+    await writeFile(join(env.root, path), bytes)
+  }
+  const result = await env.export((spec, signal, inspect) => {
+    assert.deepEqual(spec.inputs.map(input => input.path), ['view.png', 'curve.svg', 'chart.pdf', 'summary.json'])
+    assert(spec.outputBytes < 32 * 2 ** 20)
+    return workerTransaction(spec, signal, inspect)
+  })
+  assert.equal(env.loads, 3)
+  assert.equal(result.version, 'ro-crate-v1')
+  assert.equal(result.manifest.mediaType, 'application/ld+json')
+  const content = unzip(env.destination)
+  assert.deepEqual([...content.keys()], [
+    'charts/artifact-001.png', 'charts/artifact-002.svg', 'charts/artifact-003.pdf', 'reports/artifact-004.json',
+    'tables/batch-summary.json', 'tables/batch-summary.csv', 'receipts/dag-receipts.json', 'ro-crate-metadata.json',
+  ])
+  assert.equal(content.get('tables/batch-summary.json').toString(), env.request.batchSummary.json)
+  assert.equal(content.get('tables/batch-summary.csv').toString(), env.request.batchSummary.csv)
+  assert.deepEqual(JSON.parse(content.get('receipts/dag-receipts.json')), env.bundle)
+  const metadata = JSON.parse(content.get('ro-crate-metadata.json'))
+  assert.equal(metadata['@context'], 'https://w3id.org/ro/crate/1.1/context')
+  const graph = new Map(metadata['@graph'].map(node => [node['@id'], node]))
+  assert.deepEqual(graph.get('ro-crate-metadata.json').about, { '@id': './' })
+  const root = graph.get('./')
+  assert.equal(root['@type'], 'Dataset')
+  assert.deepEqual(fields(root), { ...run, receiptCount: 3 })
+  const external = root.hasPart.slice(-2).map(part => graph.get(part['@id']))
+  assert.deepEqual(external.map(node => node.name), ['decoded.tif', 'raw.nc'])
+  assert.equal(external[0].encodingFormat, 'image/tiff')
+  assert.equal(external[0].contentSize, String(raster.sizeBytes))
+  assert.deepEqual(fields(external[0]), { workspacePath: raster.path, sha256: raster.sha256, hashEvidence: 'receipt',
+    receiptDigest: [decode.receiptDigest, chart.receiptDigest] })
+  assert.equal(external[1].encodingFormat, 'application/x-netcdf')
+  assert.equal(external[1].contentSize, String(raw.length))
+  assert.deepEqual(fields(external[1]), { workspacePath: 'raw.nc', sha256: sha(raw), hashEvidence: 'measured-at-export',
+    receiptDigest: [decode.receiptDigest] })
+  const action = graph.get('#step-' + chart.receiptDigest)
+  assert.equal(action['@type'], 'CreateAction')
+  assert.deepEqual(action.isBasedOn, [{ '@id': '#step-' + decode.receiptDigest }])
+  assert.deepEqual(action.object, [{ '@id': external[0]['@id'] }])
+  for (const key of ['inputDigest', 'paramsDigest', 'receiptDigest', 'upstreamReceiptDigests', 'executionSeq']) {
+    assert.deepEqual(fields(action)[key], chart[key])
+  }
+  for (const key of ['batchInputDigest', 'nodeFingerprint', 'randomSeed', 'imageDigest', 'assetSnapshotDigests']) {
+    assert.deepEqual(fields(action)[key], chart.metadata[key])
+  }
+  const software = action.instrument.map(ref => graph.get(ref['@id']))
+  assert(software.some(entity => entity.identifier === environment.imageDigest))
+  assert.deepEqual(fields(software.find(entity => entity.name === extensionSnapshot.extension_id)), extensionSnapshot)
+  assert.equal(result.manifestSha256, sha(content.get('ro-crate-metadata.json')))
+  assert.deepEqual(root.hasPart.slice(0, -2).map(ref => ref['@id']), result.members.map(member => member.packagePath))
+  for (const member of result.members) {
+    const file = content.get(member.packagePath)
+    assert.equal(sha(file), member.sha256)
+    assert.equal(fields(graph.get(member.packagePath)).sha256, member.sha256)
+    assert.equal(file.length, member.sizeBytes)
+    assert.equal(file.includes(raw), false)
+  }
+})
+
+test('metadata-only crate excludes an external Zarr dataset with recorded evidence', async t => {
+  const env = await workspace(t, [step(1, {
+    outputArtifacts: [{ ...source('data.zarr', 'published directory checksum'), sizeBytes: 1024 }],
+  })])
+  const result = await env.export()
+  assert.equal(result.inputs.length, 0)
+  assert.deepEqual([...unzip(env.destination).keys()], ['receipts/dag-receipts.json', 'ro-crate-metadata.json'])
+})
+
+test('incomplete, tampered and drifting Host receipts cannot publish', async t => {
+  const chart = step(1, { outputArtifacts: [source('chart.svg', svg)] })
+  const env = await workspace(t, [chart])
+  env.bundle.state = 'running'
+  await assert.rejects(exportResearchRoCrate(env.context, env.settings, env.request), { code: 'DAG_RUN_INCOMPLETE' })
+  env.bundle.state = 'completed'
+  env.bundle.receipts = [{ ...chart, paramsDigest: sha('tampered') }]
+  await refused(env, 'DAG_RECEIPT_INVALID')
+  env.bundle.receipts = [chart]
+  await writeFile(join(env.root, 'chart.svg'), svg)
+  const load = env.request.host.exportRunReceipts
+  const started = env.loads
+  env.request.host.exportRunReceipts = (...args) => {
+    if (env.loads === started + 2) env.bundle = { ...env.bundle, revision: env.bundle.revision + 1 }
+    return load(...args)
+  }
+  await refused(env, 'GIS_DELIVERY_DAG_RUN_CHANGED')
+  assert.equal(env.loads, started + 3)
+})
+
+test('research refuses changed, oversized, empty, linked or malformed files and unsafe locators', async t => {
+  const env = await workspace(t, [step(1, { outputArtifacts: [source('chart.svg', svg)] })])
+  await writeFile(join(env.root, 'chart.svg'), Buffer.alloc(svg.length, 32))
+  await refused(env, 'GIS_DELIVERY_DAG_ARTIFACT_MISMATCH')
+  await rm(join(env.root, 'chart.svg'))
+  await writeFile(join(env.root, 'target.svg'), svg)
+  await symlink('target.svg', join(env.root, 'chart.svg'))
+  await refused(env, 'GIS_DELIVERY_PATH')
+  await rm(join(env.root, 'chart.svg'))
+  await writeFile(join(env.root, 'chart.svg'), '')
+  env.bundle.receipts = [step(1, { outputArtifacts: [source('chart.svg', svg, null)] })]
+  await refused(env, 'GIS_DELIVERY_FILE_LIMIT')
+  await truncate(join(env.root, 'chart.svg'), 8 * 2 ** 20 + 1)
+  await refused(env, 'GIS_DELIVERY_FILE_LIMIT')
+  const malformed = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg">')
+  await writeFile(join(env.root, 'chart.svg'), malformed)
+  env.bundle.receipts = [step(1, { outputArtifacts: [source('chart.svg', malformed)] })]
+  await refused(env, 'GIS_DELIVERY_ZIP_INVALID')
+  for (const [path, code] of [['../external.nc', 'PATH'], ['/external.tif', 'PATH'], ['chart.svg.exe', 'DAG_FORMAT']]) {
+    env.bundle.receipts = [step(1, { outputArtifacts: [source(path, svg)] })]
+    await refused(env, 'GIS_DELIVERY_' + code)
+  }
+  await symlink('target.svg', join(env.root, 'raw.nc'))
+  env.bundle.receipts = [step(1, { metadata: { inputBindings: { source: 'raw.nc' } } })]
+  await refused(env, 'GIS_DELIVERY_RO_CRATE_EXTERNAL')
+  await rm(join(env.root, 'raw.nc'))
+  await writeFile(join(env.root, 'raw.nc'), 'different bytes')
+  env.bundle.receipts = [step(1, { metadata: {
+    inputBindings: { source: { path: 'raw.nc', sha256: sha('execution bytes') } },
+  } })]
+  await refused(env, 'GIS_DELIVERY_DAG_ARTIFACT_MISMATCH')
+})
+
+test('refuses excessive archive bytes and mismatched scheduler summary documents', async t => {
+  const chart = step(1, { outputArtifacts: Array.from({ length: 5 }, (_, index) => source('chart-' + index + '.png', png, null)) })
+  const env = await workspace(t, [chart])
+  for (const { path } of chart.outputArtifacts) {
+    await writeFile(join(env.root, path), '')
+    await truncate(join(env.root, path), 8 * 2 ** 20)
+  }
+  await refused(env, 'GIS_DELIVERY_OPERATION_LIMIT')
+  env.bundle.receipts = [step(1, { outputArtifacts: [] })]
+  env.request.batchSummary = { ...summary(env.bundle.receipts), json: ' '.repeat(512 * 2 ** 10 + 1) }
+  await refused(env, 'GIS_DELIVERY_MANIFEST_LIMIT')
+  const report = summary(env.bundle.receipts)
+  env.request.batchSummary = { ...report, csv: report.csv.replace('"sample"', '"totals"') }
+  await refused(env, 'GIS_DELIVERY_ZIP_INVALID')
+})
+
+test('the worker independently refuses heavy data inserted into the research member list', async t => {
+  const env = await workspace(t, [step(1, { outputArtifacts: [source('chart.png', png)] })])
+  await writeFile(join(env.root, 'chart.png'), png)
+  await assert.rejects(env.export((spec, signal, inspect) => workerTransaction(spec, signal, task => inspect({
+    ...task,
+    run(job) {
+      const entries = job.entries.map(row => ({ ...row, packagePath: 'charts/artifact-001.tif' }))
+      return task.run({ ...job, entries })
+    },
+  }))), { code: 'GIS_DELIVERY_ZIP_INVALID' })
+  await assert.rejects(lstat(env.destination), { code: 'ENOENT' })
+})

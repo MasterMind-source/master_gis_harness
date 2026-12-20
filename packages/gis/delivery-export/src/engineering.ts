@@ -1,11 +1,11 @@
 /** Engineering archive assembly from an authorized Host workflow run. */
 import type { DagReceiptArtifact, DagReceiptBundle, DagReceiptStep, DagStepVerifier } from '@deepseek-ai/dsh-gis-plugin-catalog/contracts'
-import { SandboxError, withSandbox } from '@deepseek-ai/dsh-gis-sandbox-runner'
+import { withSandbox } from '@deepseek-ai/dsh-gis-sandbox-runner'
 import type { Context } from '@deepseek-ai/cordis'
 import { createHash } from 'node:crypto'
 import { createReadStream } from 'node:fs'
 import { extname, join } from 'node:path'
-import { checkSourcePath, deliver, type DeliveryInput } from './delivery.ts'
+import { checkSourcePath, deliverDag, type DeliveryInput } from './delivery.ts'
 import type { Config } from './index.ts'
 import { deliveryOperation, type DeliverySession } from './operation.ts'
 import { archivePlan } from './packing.ts'
@@ -152,17 +152,5 @@ export async function runEngineeringDelivery<S extends DagReceiptStep>(
   ctx: Context, settings: Config, request: EngineeringDeliveryRequest<S>, runSandbox: typeof withSandbox,
 ) {
   const { config, job } = prepareEngineeringDelivery(ctx, settings, request)
-  try {
-    return await deliver(ctx, config, job, runSandbox)
-  } catch (error) {
-    if (error instanceof ExportError) throw error
-    if (error instanceof SandboxError && error.code === 'INPUT_CHANGED') {
-      throw new ExportError('DAG_ARTIFACT_MISMATCH', 'compare the delivery bytes with the workflow receipt')
-    }
-    if (error instanceof SandboxError && error.code === 'PROCESS_FAILED') {
-      throw new ExportError('ZIP_INVALID', 'check the structure of each engineering source before retrying')
-    }
-    job.tick()
-    throw error
-  }
+  return deliverDag(ctx, config, job, runSandbox)
 }

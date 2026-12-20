@@ -29,6 +29,10 @@ Host code calls `exportEngineeringDelivery(ctx, settings, { session, host, runId
 
 The engineering ZIP uses `results/` for data and tables, `maps/` for map images, layouts and atlases, `charts/` for images from the chart producer, and `reports/` for recorded quality reports and `receipt-verification.json`. `manifest.json` binds each ordered member to its category, measured length and SHA-256, and the source path and step receipt digest for workflow files. The verification summary records the run ID, DAG digest and digest of the ordered step receipts. See [receipt verification](src/receipt.ts) for other Host consumers.
 
+Host code calls [exportResearchRoCrate](src/ro-crate.ts) with the same Session, workflow service and scheduler verifier as the engineering export. For a batch run, use `host.exportBatchSummary(session.id, runId)` and pass `batchSummary` with `json` and `csv` rendered by `workflowBatchSummaryJson` and `workflowBatchSummaryCsv`. The ZIP contains `ro-crate-metadata.json` and `receipts/dag-receipts.json`. The descriptor links the archived charts, tables and reports, external datasets, execution steps and environment fingerprints.
+
+The research archive accepts PNG, SVG and PDF from `map.statistics.chart`, CSV, TSV and JSON tables, and light JSON, Markdown and text reports. Heavy datasets appear as external references. The exporter takes the SHA-256 and byte size from the verified receipt when available. For a file identified by a recorded input binding, any missing byte evidence is measured from the authorized workspace and marked as measured at export. Directory datasets require a recorded digest and size.
+
 ## Model Experience
 
 ### Archive receipt
@@ -52,3 +56,5 @@ Appending the receipt preserves the existing prefix. Enabling or disabling the t
 - ZIP_STORED members stream in 64 KiB chunks. Typed bundles allow eight sources and legacy modes allow up to four. The manifest is limited to 64 KiB and total overhead to 128 KiB. Publication uses exclusive rename after Session checks. An unknown outcome blocks exports pending reconciliation. Reservations require one process per active Session and do not survive restarts.
 
 - Engineering archives accept PNG, SVG, PDF, GeoPackage, TIFF, GeoJSON, Parquet, CSV, TSV, JSON, Markdown, plain text and XML. Only regular workspace-relative files with distinct paths qualify. The worker checks format structure and verifies the archived bytes. Format checks do not establish cartographic accuracy. The ZIP contains at most 128 workflow files within the same byte and time budgets; the manifest has its own 64 KiB cap. The Host caller supplies the run evidence during export, which has no Session event count or byte limit.
+
+- Research archives allow up to 64 workspace files, 8 MiB per file and 32 MiB for the complete ZIP. The descriptor, receipt list and each optional batch summary are limited to 512 KiB each.

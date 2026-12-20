@@ -1,5 +1,7 @@
 """Build and reopen a ZIP_STORED archive from numbered, sealed inputs."""
 import codecs
+import csv
+import io
 import hashlib
 import json
 import os
@@ -53,6 +55,13 @@ TYPED = 'bundle-typed-v2'
 REPORTS = (TYPED, 'bundle-mixed-v1')
 ENGINEERING = 'engineering-v1'
 ENGINEERING_REPORT = 'reports/receipt-verification.json'
+RO_CRATE = 'ro-crate-v1'
+CRATE_META = 'ro-crate-metadata.json'
+CRATE_RECEIPTS = 'receipts/dag-receipts.json'
+CRATE_CONTEXT = 'https://w3id.org/ro/crate/1.1/context'
+CRATE_BATCH = ['tables/batch-summary.json', 'tables/batch-summary.csv']
+CRATE_FILE, CRATE_ARCHIVE, CRATE_DOC = 8 << 20, 32 << 20, 512 << 10
+CRATE_FORMATS = {'charts': {'png', 'svg', 'pdf'}, 'tables': {'csv', 'tsv', 'json'}, 'reports': {'json', 'md', 'txt'}}
 VISUAL = {'png', 'svg', 'pdf'}
 DATA = {'gpkg', 'tif', 'tiff', 'geojson', 'parquet', 'csv', 'tsv', 'json', 'md', 'txt', 'xml'}
 ENGINEERING_FORMATS = {
@@ -127,10 +136,100 @@ def validate_engineering(meta, entries, extras):
     return recorded[:-1]
 
 
-def engineering_name(name, index):
-    match = re.fullmatch(r'(results|maps|charts|reports)/artifact-([0-9]{3})\.([a-z]+)', name)
+def numbered_name(name, index, formats):
+    match = re.fullmatch(r'([a-z]+)/artifact-([0-9]{3})\.([a-z]+)', name)
     return (match is not None and int(match[2]) == index
-            and match[3] in ENGINEERING_FORMATS[match[1]])
+            and match[3] in formats.get(match[1], ()))
+
+
+def crate_properties(entity):
+    pairs = [(prop['name'], prop['value']) for prop in entity.get('additionalProperty', [])]
+    return unique(pairs)
+
+
+def validate_batch(extras, bundle):
+    report = json.loads(extras[0][1].decode('utf8'), object_pairs_hook=unique)
+    identity = ['runId', 'workflowId', 'revision', 'state']
+    require(all(report[k] == bundle[k] for k in identity), 'batch run')
+    receipts = {step['receiptDigest']: step for step in bundle['receipts']}
+    for row in report['rows']:
+        output_rows = []
+        for item in row['steps']:
+            digest = item['receiptDigest']
+            if digest is None:
+                require(item['status'] not in ('completed', 'reused') and not item['outputs'], 'batch step')
+                continue
+            step = receipts[digest]
+            require(item['status'] in ('completed', 'reused') and step['stepId'] == item['nodeId']
+                    and step['itemKey'] == row['itemKey']
+                    and item['outputs'] == [dict(path=artifact['path'], receiptDigest=digest)
+                                           for artifact in step['outputArtifacts']], 'batch step receipt')
+            output_rows.extend(item['outputs'])
+        require(row['outputs'] == output_rows, 'batch output receipts')
+
+    csv.field_size_limit(CRATE_DOC)
+    table = csv.DictReader(io.StringIO(extras[1][1].decode('utf8'), newline=''), strict=True)
+    require(table.fieldnames == ['rowType', 'runId', 'workflowId', 'revision', 'runState', 'itemKey', 'dimensions',
+                                 'status', 'inputDigest', 'errorCode', 'errorSummary', 'outputs', 'steps', 'counts'],
+            'batch CSV columns')
+    rows = list(table)
+    require(len(rows) == len(report['rows']) + 1 and all(
+        None not in row and None not in row.values() and
+        [row[k] for k in identity[:3] + ['runState']] == [str(report[k]) for k in identity]
+        for row in rows), 'batch CSV run')
+    for row, record in zip(rows[:-1], report['rows'], strict=True):
+        error = record['error'] or {}
+        require(row['rowType'] == 'sample' and all(row[k] == record[k] for k in ('itemKey', 'status', 'inputDigest'))
+                and row['errorCode'] == error.get('code', '') and row['errorSummary'] == error.get('summary', '')
+                and all(json.loads(row[k], object_pairs_hook=unique) == record[k] for k in ('dimensions', 'outputs', 'steps'))
+                and row['counts'] == '', 'batch CSV sample')
+    require(rows[-1]['rowType'] == 'totals' and json.loads(rows[-1]['counts'], object_pairs_hook=unique) == report['counts']
+            and all(not rows[-1][k] for k in ('itemKey', 'dimensions', 'status', 'inputDigest', 'errorCode',
+                                             'errorSummary', 'outputs', 'steps')), 'batch CSV totals')
+
+
+def validate_crate(entries, meta, extras, manifest):
+    require(meta['@context'] == CRATE_CONTEXT, 'RO-Crate context')
+    graph = unique([(row['@id'], row) for row in meta['@graph']])
+    require(graph[CRATE_META] == {'@id': CRATE_META, '@type': 'CreativeWork', 'about': {'@id': './'},
+                                  'conformsTo': {'@id': 'https://w3id.org/ro/crate/1.1'}}, 'RO-Crate descriptor')
+    root = graph['./']
+    parts = [row['@id'] for row in root['hasPart']]
+    require(root['@type'] == 'Dataset' and len(parts) == len(set(parts)), 'RO-Crate root')
+    expected = entries + [dict(packagePath=name, sizeBytes=len(payload), sha256=hashlib.sha256(payload).hexdigest())
+                          for name, payload in extras]
+    physical = [row['packagePath'] for row in expected]
+    require(parts[:len(physical)] == physical, 'RO-Crate members')
+    for row in expected:
+        entity = graph[row['packagePath']]
+        require(entity['@type'] == 'File' and entity['contentSize'] == str(row['sizeBytes'])
+                and crate_properties(entity)['sha256'] == row['sha256'], 'RO-Crate member binding')
+    bundle = json.loads(extras[-1][1].decode('utf8'), object_pairs_hook=unique)
+    fields = crate_properties(root)
+    require(bundle['state'] == 'completed'
+            and all(fields[k] == bundle[k] for k in ('runId', 'workflowId', 'revision', 'dagDigest', 'state')),
+            'RO-Crate run')
+    steps = ['#step-' + row['receiptDigest'] for row in bundle['receipts']]
+    require(steps and len(set(steps)) == len(steps) and [row['@id'] for row in root['mentions']] == steps,
+            'RO-Crate steps')
+    for step, step_id in zip(bundle['receipts'], steps, strict=True):
+        entity = graph[step_id]
+        require(entity['@type'] == 'CreateAction' and entity['subjectOf'] == {'@id': CRATE_RECEIPTS}
+                and all(crate_properties(entity)[k] == step[k] for k in ('receiptDigest', 'executionSeq', 'upstreamReceiptDigests'))
+                and all(ref['@id'] in graph for key in ('instrument', 'object', 'result', 'isBasedOn') for ref in entity[key]),
+                'RO-Crate action')
+    for name in parts[len(physical):]:
+        entity = graph[name]
+        props = crate_properties(entity)
+        require(name.startswith('urn:dsh:workspace-data:') and entity['@type'] == 'File' and entity['encodingFormat']
+                and entity['contentSize'].isdigit() and int(entity['contentSize']) > 0
+                and re.fullmatch('[a-f0-9]{64}', props['sha256']) and props['workspacePath']
+                and all('#step-' + digest in graph for digest in props['receiptDigest']), 'RO-Crate external data')
+    if len(extras) != 1:
+        validate_batch(extras, bundle)
+    zipped = expected + [dict(packagePath=CRATE_META, sizeBytes=len(manifest))]
+    require(22 + sum(row['sizeBytes'] + 76 + 2 * len(row['packagePath']) for row in zipped) <= CRATE_ARCHIVE,
+            'RO-Crate archive quota')
 
 
 def validate(job):
@@ -138,8 +237,12 @@ def validate(job):
     names = [e['packagePath'] for e in entries]
     typed = job['version'] == TYPED
     engineering = job['version'] == ENGINEERING
-    if engineering:
-        require(1 <= len(names) <= 128 and all(engineering_name(name, i) for i, name in enumerate(names, 1)),
+    crate = job['version'] == RO_CRATE
+    if crate:
+        require(len(names) <= 64 and all(numbered_name(name, i, CRATE_FORMATS) for i, name in enumerate(names, 1)),
+                'unexpected research member set')
+    elif engineering:
+        require(1 <= len(names) <= 128 and all(numbered_name(name, i, ENGINEERING_FORMATS) for i, name in enumerate(names, 1)),
                 'unexpected payload member set')
     elif typed:
         require(2 <= len(names) <= 8 and all(name in (f'data/layer-{i}.gpkg', f'map/image-{i}.png')
@@ -147,17 +250,21 @@ def validate(job):
     else:
         require(names in ORDER.get(job['version'], ()), 'unexpected payload member set')
     sizes = [e['sizeBytes'] for e in entries]
-    require(all(type(n) is int and 0 < n <= FILE for n in sizes), 'single')
+    require(all(type(n) is int and 0 < n <= (CRATE_FILE if crate else FILE) for n in sizes), 'single')
     cap, used = job['limit'], job['used']
-    require(type(cap) is int and sum(sizes) <= cap <= OP, 'operation')
+    require(type(cap) is int and sum(sizes) <= cap <= (CRATE_ARCHIVE if crate else OP), 'operation')
     require(type(used) is int and 0 <= used <= SESSION - sum(sizes), 'session')
     manifest = job['manifest'].encode('utf8')
-    require(len(manifest) <= CHUNK, 'manifest')
+    require(len(manifest) <= (CRATE_DOC if crate else CHUNK), 'manifest')
     meta = json.loads(manifest, object_pairs_hook=unique)
+    extras = generated_documents(job)
+    if crate:
+        require(all(re.fullmatch('[a-f0-9]{64}', item['sha256']) for item in entries), 'digest')
+        validate_crate(entries, meta, extras, manifest)
+        return names, sum(sizes), manifest
     require(meta['schemaId'] == 'gis-harness/delivery-manifest' and type(meta['schemaVersion']) is int
             and meta['schemaVersion'] == (3 if engineering else 2 if typed else 1)
             and meta['version'] == job['version'] and meta['qc'] == 'unverified', 'schema')
-    extras = generated_documents(job)
     recorded_entries = meta['entries']
     if engineering:
         recorded_entries = validate_engineering(meta, entries, extras)
@@ -188,15 +295,26 @@ def generated_documents(job):
     rows = job.get('documents')
     if rows is None:
         rows = [dict(packagePath='report.json', payload=job['report'])] if version in REPORTS else []
-    require([row['packagePath'] for row in rows] == allowed, 'generated member set')
+    names = [row['packagePath'] for row in rows]
+    if version == RO_CRATE:
+        require(names in ([CRATE_RECEIPTS], CRATE_BATCH + [CRATE_RECEIPTS]), 'generated research member set')
+    else:
+        require(names == allowed, 'generated member set')
     docs = [(row['packagePath'], row['payload'].encode('utf8')) for row in rows]
-    require(all(0 < len(payload) <= CHUNK for _, payload in docs), 'document size')
+    require(all(0 < len(payload) <= (CRATE_DOC if version == RO_CRATE else CHUNK) for _, payload in docs), 'document size')
     return docs
 
 
 def documents(job, manifest):
-    name = 'MANIFEST_SHA256.json' if job['version'] in REPORTS else 'manifest.json'
+    version = job['version']
+    name = CRATE_META if version == RO_CRATE else 'MANIFEST_SHA256.json' if version in REPORTS else 'manifest.json'
     return generated_documents(job) + [(name, manifest)]
+
+
+def archive_cap(job, total):
+    if job['version'] == RO_CRATE:
+        return min(total + 4 * CRATE_DOC + CHUNK, CRATE_ARCHIVE)
+    return total + 2 * CHUNK
 
 
 def png(source, head, size, tick):
@@ -320,7 +438,7 @@ def build(job, tick, source_dir, output_path):
     _, total, manifest = validate(job)
     extras = documents(job, manifest)
     counters = dict(chunks=0, maxRead=0)
-    cap = total + 2 * CHUNK
+    cap = archive_cap(job, total)
     with output_path.open('x+b', buffering=0) as file:
         dest = os.fstat(file.fileno())
         require(stat.S_ISREG(dest.st_mode) and dest.st_nlink == 1 and dest.st_size == 0, 'stage')
@@ -329,7 +447,7 @@ def build(job, tick, source_dir, output_path):
                 with regular(source_dir / f'member-{index}') as source:
                     info = os.fstat(source.fileno())
                     require(stat.S_ISREG(info.st_mode) and info.st_size == item['sizeBytes'], 'source')
-                    if job['version'] == ENGINEERING:
+                    if job['version'] in (ENGINEERING, RO_CRATE):
                         check_artifact(source, item['packagePath'].rsplit('.', 1)[1], info.st_size, tick)
                     with archive.open(zipfile.ZipInfo(item['packagePath']), 'w') as member:
                         digest = transfer(source, info.st_size, tick, member, counters)
@@ -354,7 +472,7 @@ def readback(job, tick, output_path):
     measured = []
     with regular(output_path) as file:
         info = os.fstat(file.fileno())
-        require(22 <= info.st_size <= total + 2 * CHUNK, 'size')
+        require(22 <= info.st_size <= archive_cap(job, total), 'size')
         digest = transfer(file, info.st_size, tick)
         file.seek(-22, 2)
         end = file.read(22)
@@ -385,9 +503,10 @@ def readback(job, tick, output_path):
 
 
 def main():
-    raw = sys.stdin.buffer.read(4 * CHUNK + 1)
-    require(len(raw) <= 4 * CHUNK, 'request')
+    raw = sys.stdin.buffer.read((8 << 20) + 1)
+    require(len(raw) <= 8 << 20, 'request')
     job = json.loads(raw)
+    require(job['version'] == RO_CRATE or len(raw) <= 4 * CHUNK, 'request')
     require(0 < job['seconds'] <= 120, 'deadline')
     end = time.monotonic() + job['seconds']
 
@@ -395,7 +514,7 @@ def main():
         require(time.monotonic() < end, 'timeout')
 
     tick()
-    cap = sum(item['sizeBytes'] for item in job['entries']) + 2 * CHUNK
+    cap = archive_cap(job, sum(item['sizeBytes'] for item in job['entries']))
     resource.setrlimit(resource.RLIMIT_FSIZE, (cap, cap))
     archive = Path('/output/archive.zip')
     result = readback(job, tick, archive) if job.get('verify') is True else build(job, tick, Path('/input'), archive)

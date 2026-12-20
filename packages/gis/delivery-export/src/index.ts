@@ -16,6 +16,7 @@ import { deliveryOperation } from './operation.ts'
 export { workflowContract, resourceBudget } from './bundle.ts'
 export { verifyDagDelivery, verifyDagRunDelivery, type ReadDagArtifact } from './receipt.ts'
 export { exportEngineeringDelivery, type EngineeringDeliveryRequest } from './engineering.ts'
+export { exportResearchRoCrate, type ResearchRoCrateRequest, type ResearchRoCrateResult, type ResearchBatchSummary } from './ro-crate.ts'
 
 /** Local Linux delivery policy. */
 export interface Config {

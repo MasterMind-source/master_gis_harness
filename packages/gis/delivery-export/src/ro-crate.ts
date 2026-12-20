@@ -1,0 +1,216 @@
+/** Lightweight research archive export from the trusted Host workflow ledger. */
+import type { DagReceiptStep } from '@deepseek-ai/dsh-gis-plugin-catalog/contracts'
+import { withSandbox } from '@deepseek-ai/dsh-gis-sandbox-runner'
+import type { Context } from '@deepseek-ai/cordis'
+import { createReadStream } from 'node:fs'
+import { extname, join } from 'node:path'
+import { checkSourcePath, deliverDag, type DeliveryInput } from './delivery.ts'
+import type { EngineeringDeliveryRequest } from './engineering.ts'
+import type { Config } from './index.ts'
+import { deliveryOperation } from './operation.ts'
+import { archivePlan, type ArchiveDocument } from './packing.ts'
+import { ExportError, object, prepareDagRunDelivery } from './receipt.ts'
+import { measureExternalFile } from './research-source.ts'
+import { crateMetadata, crateReceipts, roCrateMetadata, type ExternalData } from './ro-crate-metadata.ts'
+
+const version = 'ro-crate-v1'
+const mib = 2 ** 20
+const archiveLimits = { memberBytes: 8 * mib, archiveBytes: 32 * mib,
+  documentBytes: mib / 2, overheadBytes: 2 * mib + 65536, requestBytes: 4 * mib }
+const maxFiles = 64
+const maxReferences = 4096
+const shaPattern = /^[a-f0-9]{64}$/
+const light = new Map(Object.entries({
+  png: 'image/png', svg: 'image/svg+xml', pdf: 'application/pdf', csv: 'text/csv', tsv: 'text/tab-separated-values',
+  json: 'application/json', md: 'text/markdown', txt: 'text/plain',
+}))
+const heavy = new Map(Object.entries({
+  tif: 'image/tiff', tiff: 'image/tiff', nc: 'application/x-netcdf', nc4: 'application/x-netcdf',
+  h5: 'application/x-hdf5', hdf5: 'application/x-hdf5', zarr: 'application/vnd.zarr',
+  gpkg: 'application/geopackage+sqlite3', parquet: 'application/vnd.apache.parquet', geojson: 'application/geo+json',
+}))
+const quality = new Set(['map.compliance_check', 'dataset.schema_validate', 'vector.topology.validate', 'three_d.tiles.validate'])
+type ResearchItem = DeliveryInput & { mediaType: string; source: { path: string; receiptDigest: string } }
+type Reference = Omit<ExternalData, 'sha256' | 'sizeBytes' | 'evidence'> & { sha256?: string; sizeBytes?: number }
+
+/** P3-05 batch summary rendered by the scheduler's JSON and CSV formatters. */
+export interface ResearchBatchSummary {
+  /** UTF-8 JSON from workflowBatchSummaryJson. */
+  readonly json: string
+  /** UTF-8 CSV from workflowBatchSummaryCsv for the same Host summary. */
+  readonly csv: string
+}
+
+/** Host run, workspace grant and optional batch report for a research archive. */
+export interface ResearchRoCrateRequest<S extends DagReceiptStep> extends EngineeringDeliveryRequest<S> {
+  /** Trusted Host batch summary for this completed run and revision. */
+  readonly batchSummary?: ResearchBatchSummary
+}
+
+/** Verified archive, metadata descriptor and measured member fingerprints after publication. */
+export type ResearchRoCrateResult = Awaited<ReturnType<typeof runResearchRoCrate>>
+
+const extension = (path: string) => extname(path).slice(1).toLowerCase()
+function category(ext: string, tool: string | null) {
+  if (ext === 'png' || ext === 'svg' || ext === 'pdf') return tool === 'map.statistics.chart' ? 'charts' : undefined
+  if (ext === 'md' || ext === 'txt' || (ext === 'json' && tool !== null && quality.has(tool))) return 'reports'
+  return 'tables'
+}
+
+function *boundFiles(root: unknown): Generator<{ path: string; sha256?: string; sizeBytes?: number }> {
+  const pending = [root]
+  while (pending.length) {
+    const item = pending.pop()
+    if (typeof item === 'string' && heavy.has(extension(item))) {
+      yield { path: item }
+    } else if (Array.isArray(item)) {
+      for (const value of item) pending.push(value)
+    } else if (item && typeof item === 'object') {
+      const { path, sha256, sizeBytes } = object(item)
+      if (typeof path === 'string' && (heavy.has(extension(path)) || typeof sha256 === 'string')) {
+        if ((sha256 !== undefined && (typeof sha256 !== 'string' || !shaPattern.test(sha256))) ||
+          (sizeBytes !== undefined && sizeBytes !== null &&
+            (typeof sizeBytes !== 'number' || !Number.isSafeInteger(sizeBytes) || sizeBytes <= 0))) {
+          throw new ExportError('RO_CRATE_EXTERNAL', 'check external data evidence in the workflow receipts')
+        }
+        yield { path, ...(typeof sha256 === 'string' && { sha256 }), ...(typeof sizeBytes === 'number' && { sizeBytes }) }
+      } else {
+        for (const value of Object.values(item)) pending.push(value)
+      }
+    }
+  }
+}
+
+function addReference(references: Map<string, Reference>, candidate: Pick<Reference, 'path' | 'sha256' | 'sizeBytes'>,
+  digest: string, role: 'producedBy' | 'usedBy') {
+  const { path, sha256, sizeBytes } = candidate
+  checkSourcePath(path)
+  const ext = extension(path)
+  const mediaType = heavy.get(ext) ?? light.get(ext)
+  if (mediaType === undefined) throw new ExportError('DAG_FORMAT', 'use an approved data format')
+  const ref = references.get(path) ?? { path, mediaType, producedBy: new Set<string>(), usedBy: new Set<string>() }
+  if ((ref.sha256 !== undefined && sha256 !== undefined && ref.sha256 !== sha256) ||
+    (ref.sizeBytes !== undefined && sizeBytes !== undefined && ref.sizeBytes !== sizeBytes) || sizeBytes === 0) {
+    throw new ExportError('DAG_ARTIFACT_MISMATCH', 'check the recorded external data identities')
+  }
+  if (sha256 !== undefined) ref.sha256 = sha256
+  if (sizeBytes !== undefined) ref.sizeBytes = sizeBytes
+  ref[role].add(digest)
+  references.set(path, ref)
+  if (references.size > maxReferences) throw new ExportError('MANIFEST_LIMIT', 'reduce the referenced datasets')
+}
+
+function summaryDocuments(summary: ResearchBatchSummary | undefined): ArchiveDocument[] {
+  if (!summary) return []
+  return [
+    { packagePath: 'tables/batch-summary.json', mediaType: 'application/json', role: 'batch-summary', payload: summary.json },
+    { packagePath: 'tables/batch-summary.csv', mediaType: 'text/csv', role: 'batch-summary', payload: summary.csv },
+  ]
+}
+
+/** Export a lightweight RO-Crate 1.1 ZIP for a completed workflow.
+ * @param ctx - Host file and sandbox policy providers.
+ * @param settings - Local delivery configuration.
+ * @param request - Host run, scheduler verifier, Session, destination and optional batch summary.
+ * @returns Archive and member fingerprints after exclusive publication.
+ */
+export function exportResearchRoCrate<S extends DagReceiptStep>(
+  ctx: Context, settings: Config, request: ResearchRoCrateRequest<S>,
+): Promise<ResearchRoCrateResult> {
+  return runResearchRoCrate(ctx, settings, request, withSandbox)
+}
+
+/** Run a research archive transaction with the provided ZIP worker runner.
+ * @param ctx - Host file and policy providers.
+ * @param settings - Local delivery configuration.
+ * @param request - Authorized export request.
+ * @param runSandbox - Worker transaction and exclusive publisher.
+ * @returns Archive, RO-Crate descriptor and member fingerprints.
+ */
+export async function runResearchRoCrate<S extends DagReceiptStep>(
+  ctx: Context, settings: Config, request: ResearchRoCrateRequest<S>, runSandbox: typeof withSandbox,
+) {
+  const { host, session, runId, verifyStep, output, batchSummary } = request
+  const { config, start } = deliveryOperation(ctx, settings)
+  const operation = start(session, request.signal)
+  operation.policy()
+  const prepared = prepareDagRunDelivery(host, session.id, runId, verifyStep, operation.signal)
+  const { bundle } = prepared
+  const items: ResearchItem[] = []
+  const index = new Map<string, number>()
+  const references = new Map<string, Reference>()
+  for (const step of bundle.receipts) {
+    operation.tick()
+    for (const file of step.outputArtifacts) {
+      checkSourcePath(file.path)
+      const ext = extension(file.path)
+      const mediaType = light.get(ext)
+      const folder = mediaType && category(ext, step.toolName)
+      if (!folder || !mediaType) {
+        const { path, sha256, sizeBytes } = file
+        addReference(references, { path, sha256, ...(sizeBytes !== null && { sizeBytes }) }, step.receiptDigest, 'producedBy')
+        continue
+      }
+      if (items.length >= maxFiles) throw new ExportError('DAG_FILE_COUNT', 'reduce the lightweight workflow outputs')
+      if (index.has(file.path)) throw new ExportError('DUPLICATE', 'give each archived output a distinct path')
+      const serial = String(items.length + 1).padStart(3, '0')
+      index.set(file.path, items.length)
+      items.push({ path: file.path, sha256: file.sha256, size: file.sizeBytes ?? undefined, mediaType,
+        source: { path: file.path, receiptDigest: step.receiptDigest }, packagePath: folder + '/artifact-' + serial + '.' + ext })
+    }
+  }
+  for (const step of bundle.receipts) {
+    for (const file of boundFiles(object(step.metadata).inputBindings)) {
+      operation.tick()
+      const slot = index.get(file.path)
+      const included = slot === undefined ? undefined : items[slot]
+      if (included) {
+        if (file.sha256 !== undefined && included.sha256 !== file.sha256) throw new ExportError('DAG_ARTIFACT_MISMATCH')
+      } else addReference(references, file, step.receiptDigest, 'usedBy')
+    }
+  }
+  const documents = [...summaryDocuments(batchSummary), {
+    packagePath: crateReceipts, mediaType: 'application/json', role: 'dag-receipts', payload: JSON.stringify(bundle) + '\n',
+  }]
+  if (documents.some(doc => Buffer.byteLength(doc.payload) > archiveLimits.documentBytes)) {
+    throw new ExportError('MANIFEST_LIMIT', 'reduce the batch summary or workflow receipt count')
+  }
+  return deliverDag(ctx, config, {
+    ...operation, items, output, archiveLimits, current: prepared.current,
+    async plan(entries, task) {
+      const checked = await prepared.measure(({ path }, _step, signal) => {
+        const slot = index.get(path)
+        if (slot === undefined) throw new ExportError('DAG_ARTIFACT_MISMATCH')
+        return createReadStream(join(task.input, 'member-' + slot), { signal, highWaterMark: 65536 })
+      }, task.signal, (file, step) => {
+        const slot = index.get(file.path)
+        return slot !== undefined && items[slot]?.source.receiptDigest === step.receiptDigest
+      })
+      const measured = entries.map(({ packagePath, mediaType, source, sizeBytes }, i) => {
+        const actual = checked.artifacts[i]
+        if (!actual || actual.path !== source.path || actual.receiptDigest !== source.receiptDigest || actual.sizeBytes !== sizeBytes) {
+          throw new ExportError('DAG_ARTIFACT_MISMATCH')
+        }
+        return { packagePath, mediaType, source, sha256: actual.sha256, sizeBytes }
+      })
+      const external: ExternalData[] = []
+      for (const file of references.values()) {
+        if (file.sha256 !== undefined && file.sizeBytes !== undefined) {
+          external.push({ ...file, sha256: file.sha256, sizeBytes: file.sizeBytes, evidence: 'receipt' })
+        } else {
+          const actual = await measureExternalFile(join(operation.scope.workspaceRoot, file.path), () => {
+            operation.tick()
+            task.signal.throwIfAborted()
+          })
+          if ((file.sha256 !== undefined && file.sha256 !== actual.sha256) ||
+            (file.sizeBytes !== undefined && file.sizeBytes !== actual.sizeBytes)) throw new ExportError('DAG_ARTIFACT_MISMATCH')
+          external.push({ ...file, ...actual, evidence: 'measured-at-export' })
+        }
+      }
+      prepared.current()
+      const published = new Date().toISOString()
+      return archivePlan(version, measured, documents, crateMetadata,
+        members => roCrateMetadata(bundle, members, external, published), 'application/ld+json')
+    },
+  }, runSandbox)
+}

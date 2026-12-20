@@ -30,6 +30,10 @@ ZIP 收据的 `gis.receipt.v2` 卡片显示源文件和归档字节数。读回�
 
 工程 ZIP 将成果数据和统计表放在 `results/`，地图图片、布局和图册放在 `maps/`，统计图生产者输出的图片放在 `charts/`，已记录的质检报告及 `receipt-verification.json` 放在 `reports/`。`manifest.json` 按顺序记录各成员的分类、实测长度与 SHA-256，以及工作流文件的源路径和步骤回执摘要。核验摘要记录运行 ID、DAG 摘要和有序步骤回执的摘要。其他宿主调用方可参阅[回执核验](src/receipt.ts)。
 
+宿主调用 [exportResearchRoCrate](src/ro-crate.ts) 时，传入与工程包相同的 Session、工作流服务和调度器校验器。批处理可调用 `host.exportBatchSummary(session.id, runId)`，用 `workflowBatchSummaryJson` 和 `workflowBatchSummaryCsv` 渲染后，将 `json` 与 `csv` 传入 `batchSummary`。ZIP 包含 `ro-crate-metadata.json` 和 `receipts/dag-receipts.json`。描述文件关联入包图表、汇总表和报告，以及外部数据集、执行步骤和环境指纹。
+
+科研包接受 `map.statistics.chart` 输出的 PNG、SVG、PDF，CSV、TSV、JSON 表格，以及轻量 JSON、Markdown 和纯文本报告。重型数据集以外部引用记录。已有 SHA-256 和字节大小时采用已核验回执中的值。对于回执输入绑定指向的文件，导出器从获授权的工作区测量缺失的字节证据，并标明测量发生在导出时。目录数据集须提供回执中记录的摘要和大小。
+
 <a id="model-experience"></a>
 ## 模型体验
 
@@ -55,3 +59,5 @@ ZIP 收据的 `gis.receipt.v2` 卡片显示源文件和归档字节数。读回�
 - ZIP_STORED 成员按 64 KiB 分块。类型化交付最多八项来源，旧模式最多四项。清单限 64 KiB，额外空间限 128 KiB。确认会话后通过独占重命名发布。发布结果不明时暂停导出并先对账。每个活动会话须由单进程管理预留，重启后预留失效。
 
 - 工程包接受 PNG、SVG、PDF、GeoPackage、TIFF、GeoJSON、Parquet、CSV、TSV、JSON、Markdown、纯文本和 XML。来源必须是路径各异的工作区相对路径普通文件。工作进程检查格式结构和归档字节的完整性。格式检查不认证制图精度。工程包最多包含 128 个工作流文件，适用相同的字节及时间配额，清单另限 64 KiB。导出时由宿主提供运行证据，不受会话事件数量和体积限制。
+
+- 科研包最多包含 64 个工作区文件，单件上限 8 MiB，完整 ZIP 上限 32 MiB。描述文件、回执清单及两种可选批处理汇总文件各限 512 KiB。
