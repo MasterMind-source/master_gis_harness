@@ -938,5 +938,136 @@
     "parameterTypes": {
       "INTERVAL": "distance"
     }
+  },
+  "hydro:watershed_bundle": {
+    "category": "hydrology",
+    "engine": "hydrology",
+    "input": "tif",
+    "projectedMetres": true,
+    "family": "watershed",
+    "output_mode": "directory",
+    "outputs": {
+      "filled_dem.tif": {
+        "format": "tif",
+        "required": true
+      },
+      "flow_dir.tif": {
+        "format": "tif",
+        "required": true
+      },
+      "flow_acc.tif": {
+        "format": "tif",
+        "required": true
+      },
+      "basins.tif": {
+        "format": "tif",
+        "required": true
+      },
+      "streams.gpkg": {
+        "format": "gpkg",
+        "required": true,
+        "geometry": [
+          "line"
+        ]
+      },
+      "hydro_summary.json": {
+        "format": "json",
+        "required": true,
+        "fields": {
+          "valid_cell_count": "integer",
+          "stream_cell_count": "integer",
+          "stream_count": "integer",
+          "basin_count": "integer",
+          "max_accumulation_cells": "integer",
+          "stream_threshold_cells": "integer",
+          "cell_area_m2": "number",
+          "drainage_area_m2": "number",
+          "crs": "string",
+          "bounds": "bounds"
+        }
+      },
+      "outlets.gpkg": {
+        "format": "gpkg",
+        "required": false,
+        "when": "INCLUDE_OUTLETS",
+        "geometry": [
+          "point"
+        ]
+      }
+    },
+    "parameters": {
+      "STREAM_THRESHOLD": {
+        "type": "integer",
+        "min": 1,
+        "max": 262144,
+        "default": 100
+      },
+      "INCLUDE_OUTLETS": {
+        "type": "boolean",
+        "default": false
+      }
+    },
+    "parameterTypes": {
+      "STREAM_THRESHOLD": "number",
+      "INCLUDE_OUTLETS": "boolean"
+    }
+  },
+  "hydro:fill_sinks": {
+    "category": "hydrology",
+    "engine": "hydrology",
+    "input": "tif",
+    "projectedMetres": true,
+    "family": "conditioning",
+    "output": "tif",
+    "product": "filled_dem.tif",
+    "parameters": {},
+    "parameterTypes": {}
+  },
+  "hydro:flow_routing": {
+    "category": "hydrology",
+    "engine": "hydrology",
+    "input": "tif",
+    "projectedMetres": true,
+    "family": "routing",
+    "output_mode": "directory",
+    "outputs": {
+      "flow_dir.tif": {
+        "format": "tif",
+        "required": true
+      },
+      "flow_acc.tif": {
+        "format": "tif",
+        "required": true
+      },
+      "basins.tif": {
+        "format": "tif",
+        "required": true
+      }
+    },
+    "parameters": {},
+    "parameterTypes": {}
+  },
+  "hydro:stream_network": {
+    "category": "hydrology",
+    "engine": "hydrology",
+    "input": "tif",
+    "projectedMetres": true,
+    "family": "streams",
+    "output": "gpkg",
+    "product": "streams.gpkg",
+    "outputGeometry": [
+      "line"
+    ],
+    "parameters": {
+      "STREAM_THRESHOLD": {
+        "type": "integer",
+        "min": 1,
+        "max": 262144,
+        "default": 100
+      }
+    },
+    "parameterTypes": {
+      "STREAM_THRESHOLD": "number"
+    }
   }
 }

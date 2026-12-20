@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
+import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { test } from 'node:test'
@@ -91,6 +92,27 @@ test('packaged GIS tool through the real Loader, Session and native tool executo
       output:'hulls.gpkg', assetSnapshotDigest: builtinAssetSnapshotDigest })
     assert.equal(hull.output.featureCount, 2)
     assert.equal(hull.output.sha256, digest(readFileSync(join(workspace, 'hulls.gpkg'))))
+    if (fixture.hydroDem) {
+      const hydro = { algorithmId: 'hydro:watershed_bundle', input: fixture.hydroDem, output: 'drainage',
+        assetSnapshotDigest: builtinAssetSnapshotDigest, parameters: { STREAM_THRESHOLD: 3, INCLUDE_OUTLETS: true } }
+      const bundle = await call('hydro-bundle', hydro)
+      const published = join(workspace, hydro.output)
+      const expected = ['basins.tif', 'filled_dem.tif', 'flow_acc.tif', 'flow_dir.tif', 'hydro_summary.json',
+        'outlets.gpkg', 'streams.gpkg']
+      assert.equal(bundle.output.mode, 'directory')
+      assert.deepEqual(readdirSync(published).sort(), expected)
+      assert.deepEqual(bundle.output.files.map(file => file.relative_path).sort(), expected)
+      for (const file of bundle.output.files) {
+        const data = readFileSync(join(published, file.relative_path))
+        assert.equal(file.bytes, data.length)
+        assert.equal(file.sha256, digest(data))
+        assert.equal(file.format, file.relative_path.split('.').at(-1))
+      }
+      const inspection = spawnSync(python, ['-I', '-B', fixture.hydroInspector, 'inspect', published], { encoding: 'utf8' })
+      assert.equal(inspection.status, 0, inspection.stderr)
+      assert.deepEqual(JSON.parse(inspection.stdout), bundle.output.files.find(file => file.format === 'json').readback)
+      await call('hydro-overwrite', hydro, /OUTPUT_EXISTS/)
+    }
     await call('overwrite',args,/OUTPUT_EXISTS/)
     assert.deepEqual(readFileSync(join(workspace,args.output)),bytes)
     await call('traversal',{...args,output:'../blocked.gpkg'},/PATH_DENIED/)

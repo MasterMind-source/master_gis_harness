@@ -7,16 +7,32 @@ import { fileURLToPath } from 'node:url'
 import type { AssetSnapshot, RecipeParameter, RecipeValue } from '@deepseek-ai/dsh-gis-asset-registry'
 
 type Format = 'gpkg' | 'tif'
-interface Algorithm {
+type DirectoryFile = {
+  format: Format | 'json'
+} & ({ required: true } | { required: false; when: string })
+
+interface AlgorithmParameters {
   input: Format
-  output: Format
-  overlay?: 'OVERLAY' | 'MASK'
+  overlay?: string
+  engine?: 'hydrology'
   parameters: Readonly<Record<string, RecipeParameter>>
 }
 
+type Algorithm = AlgorithmParameters & (
+  { output_mode?: 'single'; output: Format } |
+  { output_mode: 'directory'; outputs: Readonly<Record<string, DirectoryFile>> }
+)
+
 const file = fileURLToPath(new URL('./recipes.json', import.meta.url))
 const definition = readFileSync(file)
-const algorithms = new Map(Object.entries(JSON.parse(definition.toString('utf8')) as Record<string, Algorithm>))
+const catalog = definition.toString('utf8')
+const algorithms = new Map(Object.entries(JSON.parse(catalog) as Record<string, Algorithm>))
+// The previous builtin snapshot is the exact prefix before the appended hydrology recipes.
+const priorCatalogEnd = catalog.indexOf(',\n  "hydro:watershed_bundle":')
+const priorBuiltinDigest = '16d6f615a9c3502b2b30676ba6ccaee2260a5a8d287018a23629862dd63e88cf'
+const priorDefinition = catalog.slice(0, priorCatalogEnd) + '\n}\n'
+const priorAlgorithms = priorCatalogEnd > 0 && sha256(priorDefinition) === priorBuiltinDigest
+  ? new Set(Object.keys(JSON.parse(priorDefinition))) : new Set<string>()
 
 /** Fixed algorithm identifiers available to the builtin and registry recipes. */
 export const processingAlgorithms = Object.freeze([...algorithms.keys()])
@@ -52,14 +68,14 @@ function record(value: unknown): value is Record<string, unknown> {
   return prototype === null || prototype === Object.prototype
 }
 
-function dataPath(value: unknown, format: Format): string {
+function dataPath(value: unknown, format?: Format): string {
   if (typeof value !== 'string' || !value || Buffer.byteLength(value) > 1024
     || !value.split('/').every(part => /^[\p{L}\p{N}_ .-]+$/u.test(part) && part.trim() === part
       && part !== '.' && !part.endsWith('.') && Buffer.byteLength(part) <= 255
       && !/^(?:con|prn|aux|nul|com[0-9]|lpt[0-9])(?:\.|$)/iu.test(part))) {
     throw failure('PATH_DENIED', 'Use a bounded Session-relative path')
   }
-  if (!(format === 'gpkg' ? /\.gpkg$/iu : /\.tiff?$/iu).test(extname(value))) {
+  if (format && !(format === 'gpkg' ? /\.gpkg$/iu : /\.tiff?$/iu).test(extname(value))) {
     throw failure('FORMAT_UNSUPPORTED', format === 'gpkg' ? 'Use a GeoPackage path' : 'Use a GeoTIFF path')
   }
   return value
@@ -175,21 +191,29 @@ export async function resolveProcessingRecipe(args: unknown, registryRoot?: stri
   if (recipeId !== undefined && (typeof recipeId !== 'string' || !assetId.test(recipeId))) {
     throw failure('INVALID_ARGUMENT', 'Use a valid recipe ID')
   }
-  if ((recipeId === undefined) !== (snapshot === builtinAssetSnapshotDigest)) {
+  const builtin = snapshot === builtinAssetSnapshotDigest ||
+    (snapshot === priorBuiltinDigest && priorAlgorithms.has(algorithmId))
+  if ((recipeId === undefined) !== builtin) {
     throw failure('ASSET_SNAPSHOT_DRIFT', 'Snapshot digest and recipe origin disagree')
+  }
+  if (recipeId !== undefined && algorithm.engine === 'hydrology') {
+    throw failure('CAPABILITY_NOT_APPROVED', 'Hydrology recipes use the builtin snapshot')
   }
   if (Object.hasOwn(args, 'allParts') && (!legacy && (algorithmId !== 'native:centroids' || args.allParts !== false))) {
     throw failure('INVALID_PARAMETERS', 'allParts is only supported as false for centroids')
   }
   const input = dataPath(args.input, algorithm.input)
-  const output = dataPath(args.output, algorithm.output)
+  const output = dataPath(args.output, algorithm.output_mode === 'directory' ? undefined : algorithm.output)
   if (algorithm.input === 'tif' && Object.hasOwn(args, 'layer')) throw failure('INVALID_ARGUMENT', 'A raster has no layer argument')
   const inputLayer = algorithm.input === 'gpkg' ? layer(args.layer) : undefined
   if (!algorithm.overlay && (Object.hasOwn(args, 'overlay') || Object.hasOwn(args, 'overlayLayer'))) {
     throw failure('INVALID_ARGUMENT', 'This algorithm does not accept an overlay')
   }
   const overlay = algorithm.overlay ? { path: dataPath(args.overlay, 'gpkg'), layer: layer(args.overlayLayer) } : undefined
-  if (input === output || overlay?.path === output) throw failure('OUTPUT_EXISTS', 'Choose a separate destination')
+  if (input === output || overlay?.path === output || (algorithm.output_mode === 'directory'
+    && (input.startsWith(output + '/') || overlay?.path.startsWith(output + '/')))) {
+    throw failure('OUTPUT_EXISTS', 'Choose a separate destination')
+  }
   const supplied = Object.hasOwn(args, 'parameters') ? args.parameters : {}
   if (!record(supplied)) throw failure('INVALID_PARAMETERS', 'Use a parameter object')
   let pack
@@ -207,8 +231,15 @@ export async function resolveProcessingRecipe(args: unknown, registryRoot?: stri
     }
   }
   const parameters = applySafetyCeilings(algorithmId, algorithm, pack?.parameters ?? supplied)
-  return { algorithmId, input, inputLayer, output, overlay, parameters, pack, recipeId, assetSnapshotDigest: snapshot,
-    sourceName: 'source.' + algorithm.input, outputName: 'result.' + algorithm.output,
-    recipeSha256: pack?.recipeSha256 ?? builtinAssetSnapshotDigest,
-    resources: [file, ...(pack ? [pack.python] : [])] }
+  const base = { algorithmId, input, inputLayer, output, overlay, parameters, pack, recipeId, assetSnapshotDigest: snapshot,
+    sourceName: 'source.' + algorithm.input, recipeSha256: pack?.recipeSha256 ?? snapshot,
+    resources: [file, ...(pack ? [pack.python] : []),
+      ...(algorithm.engine === 'hydrology' ? [fileURLToPath(new URL('./hydrology.py', import.meta.url))] : [])] }
+  if (algorithm.output_mode === 'directory') {
+    const directoryFiles = Object.entries(algorithm.outputs)
+      .filter(([, entry]) => entry.required || parameters[entry.when] === true)
+      .map(([relativePath, entry]) => ({ relativePath, format: entry.format }))
+    return { ...base, outputName: undefined, directoryFiles }
+  }
+  return { ...base, outputName: 'result.' + algorithm.output, directoryFiles: undefined }
 }

@@ -42,7 +42,7 @@ function workerCheck(job, staged = '', deployment = dirname(backend)) {
   return pythonCheck(load + `
 try:
     spec, parameters = worker.validate_recipe(json.load(sys.stdin), Path(sys.argv[2]), Path(sys.argv[3]))
-    print(json.dumps({"parameters": parameters, "output": spec["output"]}))
+    print(json.dumps({"parameters": parameters, "output": spec.get("output", spec.get("output_mode"))}))
 except worker.Refusal as error:
     print(json.dumps({"code": error.code}))
 `, job, staged, deployment)
@@ -77,7 +77,7 @@ test('catalog families retain algorithm lookup and mixed-format recipes retain t
   const definitions = JSON.parse(await readFile(join(dirname(backend), 'recipes.json'), 'utf8'))
   const categories = new Set()
   for (const [id, spec] of Object.entries(definitions)) {
-    assert.match(id, /^(native|gdal|qgis):[a-z0-9]+$/)
+    assert.match(id, /^(native|gdal|qgis|hydro):[a-z0-9_]+$/)
     assert.match(spec.family, /^[a-z]+$/)
     categories.add(spec.category)
     assert.deepEqual(Object.keys(spec.parameters), Object.keys(spec.parameterTypes))
@@ -85,17 +85,34 @@ test('catalog families retain algorithm lookup and mixed-format recipes retain t
     const requiredValues = { DISTANCE: 50, TARGET_CRS: 'EPSG:4326', PROJWIN: '0,10,0,10', EXPRESSION: '"kind" = 1' }
     const parameters = Object.fromEntries(Object.entries(spec.parameters).filter(([, rule]) => rule.required)
       .map(([key]) => [key, requiredValues[key]]))
-    const args = { algorithmId: id, input: 'source.' + spec.input, output: 'result.' + spec.output,
+    const args = { algorithmId: id, input: 'source.' + spec.input, output: spec.output ? 'result.' + spec.output : 'result',
       assetSnapshotDigest: builtinAssetSnapshotDigest, parameters,
       ...(spec.input === 'gpkg' ? { layer: 'features' } : {}),
       ...(spec.overlay ? { overlay: 'other.gpkg', overlayLayer: 'other' } : {}) }
     const request = await resolveProcessingRecipe(args)
     assert.equal(request.sourceName, args.input)
-    assert.equal(request.outputName, args.output)
-    assert.deepEqual(workerCheck(workerJob(args, request)), { parameters: request.parameters, output: spec.output })
+    if (spec.output_mode === 'directory') {
+      assert.deepEqual(request.directoryFiles.map(file => file.relativePath),
+        Object.keys(spec.outputs).filter(name => spec.outputs[name].required))
+    } else {
+      assert.equal(request.outputName, args.output)
+    }
+    assert.deepEqual(workerCheck(workerJob(args, request)), { parameters: request.parameters, output: spec.output ?? 'directory' })
   }
-  assert.deepEqual(categories, new Set(['vector', 'raster', 'terrain', 'cartography']))
+  assert.deepEqual(categories, new Set(['vector', 'raster', 'terrain', 'cartography', 'hydrology']))
   assert.deepEqual(processingAlgorithms, Object.keys(definitions))
+})
+
+test('the previous builtin snapshot still verifies its single-file recipes', async () => {
+  const snapshot = '16d6f615a9c3502b2b30676ba6ccaee2260a5a8d287018a23629862dd63e88cf'
+  const args = { ...buffer, assetSnapshotDigest: snapshot }
+  const request = await resolveProcessingRecipe(args)
+  assert.equal(request.recipeSha256, snapshot)
+  assert.deepEqual(workerCheck(workerJob(args, request)), { parameters: request.parameters, output: 'gpkg' })
+  const hydro = { algorithmId: 'hydro:watershed_bundle', input: 'dem.tif', output: 'basin', assetSnapshotDigest: snapshot }
+  await assert.rejects(resolveProcessingRecipe(hydro), { code: 'ASSET_SNAPSHOT_DRIFT' })
+  assert.deepEqual(workerCheck({ args: hydro, builtinDigest: builtinAssetSnapshotDigest, assetSnapshotDigest: snapshot,
+    recipeSha256: snapshot }), { code: 'ASSET_SNAPSHOT_DRIFT' })
 })
 
 test('the worker refuses unsafe expression and extent syntax before dispatch', async () => {
@@ -200,7 +217,8 @@ test('hot-plug packs keep old snapshots pinned and the worker detects tampered i
 test('the installed QGIS runtime declares the recipe parameter types, defaults and output types', {
   skip: !existsSync(python) || !existsSync(executable),
 }, async () => {
-  const definitions = JSON.parse(await readFile(join(dirname(backend), 'recipes.json'), 'utf8'))
+  const all = JSON.parse(await readFile(join(dirname(backend), 'recipes.json'), 'utf8'))
+  const definitions = Object.fromEntries(Object.entries(all).filter(([, spec]) => !spec.engine))
   const result = pythonCheck(load + `
 definitions = json.load(sys.stdin)
 help_json = json.loads(worker.command([sys.argv[2], '--json', '--skip-loading-plugins', '--no-python', 'help', 'native:centroids']))
@@ -214,7 +232,7 @@ for name, spec in definitions.items():
         results[name] = str(error)
 print(json.dumps(results))
 `, definitions, executable)
-  assert.deepEqual(result, Object.fromEntries(processingAlgorithms.map(id => [id, 'OK'])))
+  assert.deepEqual(result, Object.fromEntries(Object.keys(definitions).map(id => [id, 'OK'])))
 })
 
 test('headless QGIS writes artifacts with verified geometry, CRS and raster grids across all four categories', {

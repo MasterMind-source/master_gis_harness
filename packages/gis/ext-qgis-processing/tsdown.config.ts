@@ -8,5 +8,5 @@ export default defineConfig({
   fixedExtension: false,
   dts: false,
   clean: false,
-  copy: [{ from: 'src/backend.py', to: 'lib' }, { from: 'src/recipes.json', to: 'lib' }],
+  copy: ['backend.py', 'hydrology.py', 'recipes.json'].map(name => ({ from: 'src/' + name, to: 'lib' })),
 })

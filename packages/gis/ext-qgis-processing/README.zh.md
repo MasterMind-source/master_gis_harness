@@ -37,6 +37,12 @@ kind: package-bundle
 
 结构化收据包含源文件和结果标识、快照及配方摘要和输出回读检查。拒绝通过原生工具错误路径返回。
 
+水文配方需要沙盒提供 PyQGIS、GDAL Python 和 NumPy，接收使用米制投影、最多 262,144 个像元的 DEM。调用 `hydro:watershed_bundle` 或 `hydro:flow_routing` 时，传入新目录路径。流域包包含填洼 DEM、D8 流向、上游像元计数、流域标签、河段和 JSON 摘要。将 `INCLUDE_OUTLETS` 设为 `true` 可加入出口点。流向配方返回流向、累积量和流域。使用 `hydro:fill_sinks` 生成 GeoTIFF，或使用 `hydro:stream_network` 生成 GeoPackage。
+
+`STREAM_THRESHOLD` 按包含当前河网像元在内的上游像元计数，默认值为 100。流向从正东开始顺时针使用 2 的幂次编码。出口的流向为 0，无数据像元为 255。DEM 边界和无数据区域的边缘允许水流排出输入网格。
+
+目录收据在 `output.files` 下列出每个文件的相对路径、格式、字节数、SHA-256 和回读元数据。沙盒通过一次独占重命名提交全部已核验文件。任一文件核验失败时，目标目录保持不存在。
+
 <a id="dev-note"></a>
 ## 开发备注
 

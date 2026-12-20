@@ -35,6 +35,12 @@ To admit recipe packs, mount with `assetRegistryRoot` set to the canonical regis
 
 The structured receipt includes source and result identities, the snapshot and recipe hashes, and output readback checks. Refusals return through the native tool error path.
 
+Hydrology recipes require PyQGIS, GDAL Python and NumPy inside the sandbox and accept a projected DEM in metres with up to 262,144 cells. Use a new directory path for `hydro:watershed_bundle` or `hydro:flow_routing`. The watershed bundle includes the filled DEM, D8 direction, upstream cell counts, basin labels, stream reaches and a JSON summary. Set `INCLUDE_OUTLETS` to `true` to include outlet points. The routing recipe returns direction, accumulation and basins. Use `hydro:fill_sinks` for a GeoTIFF or `hydro:stream_network` for a GeoPackage.
+
+`STREAM_THRESHOLD` counts upstream cells including the stream cell and defaults to 100. Flow directions use powers of two clockwise from east. An outlet has direction 0 and a NoData cell has direction 255. The DEM boundary and edges of NoData areas can drain out of the input grid.
+
+The directory receipt lists each file's relative path, format, byte count, SHA-256 and readback metadata under `output.files`. The sandbox commits all verified files in one exclusive rename. A file verification failure leaves the destination absent.
+
 ## Dev Note
 
 None.

@@ -49,14 +49,40 @@ interface RoutePolicy {
 }
 
 type JsonField = string | number | boolean | null | JsonField[] | { [key: string]: JsonField }
+type ProcessingRequest = Awaited<ReturnType<typeof resolveProcessingRecipe>>
+type Artifact = { sha256: string; bytes: number }
 
 function field(value: JsonField | undefined, key: string): JsonField | undefined {
   if (value && typeof value === 'object' && !Array.isArray(value)) return value[key]
 }
 
-function verifyReceipt(receipt: Record<string, JsonField>, request: Awaited<ReturnType<typeof resolveProcessingRecipe>>,
+function verifyOutput(output: JsonField | undefined, request: ProcessingRequest, artifacts: Record<string, Artifact>) {
+  if (field(output, 'path') !== request.output) return false
+  if (!request.directoryFiles) {
+    const artifact = artifacts[request.outputName]
+    return !!artifact && Object.keys(artifacts).length === 1 && field(output, 'sha256') === artifact.sha256
+      && field(output, 'sizeBytes') === artifact.bytes
+  }
+  const files = field(output, 'files')
+  if (field(output, 'mode') !== 'directory' || !Array.isArray(files)
+    || files.length !== request.directoryFiles.length || Object.keys(artifacts).length !== files.length) return false
+  let bytes = 0
+  for (const { relativePath, format } of request.directoryFiles) {
+    const artifact = artifacts[relativePath]
+    const matches = files.filter(file => field(file, 'relative_path') === relativePath)
+    const [entry] = matches
+    const readback = field(entry, 'readback')
+    if (!artifact || matches.length !== 1 || field(entry, 'format') !== format
+      || field(entry, 'sha256') !== artifact.sha256 || field(entry, 'bytes') !== artifact.bytes
+      || !readback || typeof readback !== 'object' || Array.isArray(readback)) return false
+    bytes += artifact.bytes
+  }
+  return field(output, 'sizeBytes') === bytes
+}
+
+function verifyReceipt(receipt: Record<string, JsonField>, request: ProcessingRequest,
   sessionId: string, callId: string, backendVersion: string, executableSha256: string,
-  source: { sha256: string; sourceSha256: string }, artifact: { sha256: string; bytes: number },
+  source: { sha256: string; sourceSha256: string }, artifacts: Record<string, Artifact>,
   overlay?: { sha256: string; sourceSha256: string }) {
   const { input, output, qc, backend, overlayInput } = receipt
   if (receipt.success !== true || receipt.tool !== tool || receipt.sessionId !== sessionId || receipt.callId !== callId
@@ -66,8 +92,7 @@ function verifyReceipt(receipt: Record<string, JsonField>, request: Awaited<Retu
     || field(backend, 'identity') !== executableSha256 || field(qc, 'status') !== 'PASS'
     || field(input, 'sha256') !== source.sha256 || field(input, 'path') !== request.input
     || field(input, 'layer') !== (request.inputLayer ?? null)
-    || field(output, 'sha256') !== artifact.sha256 || field(output, 'sizeBytes') !== artifact.bytes
-    || field(output, 'path') !== request.output
+    || !verifyOutput(output, request, artifacts)
     || (request.overlay ? !overlay || field(overlayInput, 'sha256') !== overlay.sha256
       || field(overlayInput, 'path') !== request.overlay.path || field(overlayInput, 'layer') !== request.overlay.layer
       : overlayInput !== undefined)) {
@@ -97,19 +122,20 @@ export function apply(ctx: Context, config: Config): void {
   ctx.effect(() => {
     const unregister = ctx.tools.register(defineTool({
       name: tool,
-      description: 'Run a bounded QGIS Processing recipe and publish a checked GeoPackage or GeoTIFF.',
+      description: 'Run a bounded QGIS Processing recipe and publish a verified file or hydrology directory.',
       parameters: {
         algorithmId: { type: 'string', enum: processingAlgorithms, required: true },
         input: { type: 'string', required: true, description: 'Session-relative input GeoPackage or GeoTIFF' },
         layer: { type: 'string', description: 'Explicit GeoPackage layer' },
         allParts: { type: 'boolean', const: false, description: 'Legacy centroids option' },
-        output: { type: 'string', required: true, description: 'New Session-relative GeoPackage or GeoTIFF' },
+        output: { type: 'string', required: true,
+          description: 'New Session-relative directory for hydro:watershed_bundle or hydro:flow_routing. Other recipes take a new GeoPackage or GeoTIFF path.' },
         overlay: { type: 'string', description: 'Session-relative GeoPackage for overlays, joins, masks, zonal statistics and raster sampling' },
         overlayLayer: { type: 'string', description: 'Explicit layer in the overlay GeoPackage' },
         recipeId: { type: 'string', description: 'Recipe ID in the pinned asset registry snapshot' },
         assetSnapshotDigest: { type: 'string', description: `Exact snapshot SHA-256. Builtin recipes use ${builtinAssetSnapshotDigest}.` },
         parameters: { type: 'object', additionalProperties: true,
-          description: `QGIS parameter values for ${processingParameters}. Vector DISTANCE is in metres. Fill nodata DISTANCE is in pixels. TARGET_CRS uses EPSG:<code>. PROJWIN is xmin,xmax,ymin,ymax in the raster CRS. EXPRESSION accepts a quoted field compared with a number or a single-quoted literal, or a field followed by IS NULL or IS NOT NULL. Grid extent and CRS come from the input layer.` },
+          description: `QGIS parameter values for ${processingParameters}. Vector DISTANCE is in metres. Fill nodata DISTANCE is in pixels. TARGET_CRS uses EPSG:<code>. PROJWIN is xmin,xmax,ymin,ymax in the raster CRS. EXPRESSION accepts a quoted field compared with a number or a single-quoted literal, or a field followed by IS NULL or IS NOT NULL. Grid extent and CRS come from the input layer. STREAM_THRESHOLD counts contributing cells including the stream cell. INCLUDE_OUTLETS adds outlet points.` },
       },
       output: { schema: { type: 'object', additionalProperties: true },
         render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }] },
@@ -130,8 +156,11 @@ export function apply(ctx: Context, config: Config): void {
         if (current || lifetime.signal.aborted) throw failure('BACKEND_UNAVAILABLE', 'Wait for the worker or inspect an unconfirmed exit')
         const deadline = AbortSignal.timeout(timeoutMs)
         const signal = AbortSignal.any([exec.signal, lifetime.signal, deadline])
-        const run = async (request: Awaited<ReturnType<typeof resolveProcessingRecipe>>) => {
+        const run = async (request: ProcessingRequest) => {
           const maxBytes = 16 * 2 ** 20
+          const destination = request.directoryFiles
+            ? { path: request.output, directory: true, files: request.directoryFiles.map(file => file.relativePath) }
+            : { path: request.output, directory: false, files: [request.outputName] }
           try {
             return await withSandbox({
               root, worker, python: config.python, resources: request.resources,
@@ -139,7 +168,7 @@ export function apply(ctx: Context, config: Config): void {
                 ...request.overlay ? [{ path: request.overlay.path, name: 'overlay.gpkg', maxBytes }] : []],
               inputBytes: 2 * maxBytes + (request.pack ? request.pack.index.length + request.pack.recipe.length : 0),
               outputBytes: maxBytes, stdoutBytes: 65536,
-              destination: { path: request.output, directory: false, files: [request.outputName] },
+              destination,
             }, signal, async (job) => {
               if (request.pack) {
                 await job.prepare('snapshot.json', request.pack.index)
@@ -156,12 +185,11 @@ export function apply(ctx: Context, config: Config): void {
                 throw failure(result.code, result.message.slice(0, 256))
               }
               const source = job.inputs[request.sourceName]
-              const artifact = reply.outputs[request.outputName]
-              if (!result || Array.isArray(result) || typeof result !== 'object' || !source || !artifact) {
+              if (!result || Array.isArray(result) || typeof result !== 'object' || !source) {
                 throw failure('BACKEND_ERROR', 'Worker returned an invalid receipt')
               }
               return verifyReceipt(result as Record<string, JsonField>, request, session.id, exec.callId,
-                config.backendVersion, config.executableSha256, source, artifact, job.inputs['overlay.gpkg'])
+                config.backendVersion, config.executableSha256, source, reply.outputs, job.inputs['overlay.gpkg'])
             })
           } catch (error) {
             if (error instanceof SandboxError && ['CLEANUP_FAILED', 'OUTCOME_UNKNOWN', 'PUBLICATION_UNKNOWN'].includes(error.code)) throw error
