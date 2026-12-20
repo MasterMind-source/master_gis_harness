@@ -1,5 +1,5 @@
 ---
-description: "Compute McFeeters NDWI from approved physical green and near-infrared reflectance."
+description: "Compute NDVI or McFeeters NDWI from approved physical reflectance."
 kind: package-bundle
 ---
 
@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-Compute McFeeters NDWI from approved physical green and near-infrared reflectance.
+Compute NDVI or McFeeters NDWI from approved physical reflectance.
 
 ## Table of Contents
 
@@ -22,11 +22,13 @@ Compute McFeeters NDWI from approved physical green and near-infrared reflectanc
 
 The following reference includes deployment and verification details.
 
-Enable the optional bundle with the [shared runner](../sandbox-runner/README.md) in a writable Session workspace with an approved asset list. Each asset binds a GeoTIFF under `assets/` or `runs/` and a JSON declaration under `assets/` by path and SHA-256. The `gis-harness/surface-reflectance-input@1.0` declaration binds the same raster path and digest, quantity `SURFACE_REFLECTANCE`, unit `1`, encoding `PHYSICAL_VALUES`, pixel QA `UNVERIFIED`, source, license, sensor, and green/NIR band indices and wavelength ranges in nanometres.
+Enable the optional bundle with the [shared runner](../sandbox-runner/README.md) in a writable Session workspace with an approved asset list. Each asset binds a GeoTIFF under `assets/` or `runs/` and a JSON declaration under `assets/` by path and SHA-256. The `gis-harness/surface-reflectance-input@1.0` declaration binds the same raster path and digest, quantity `SURFACE_REFLECTANCE`, unit `1`, encoding `PHYSICAL_VALUES`, pixel QA `UNVERIFIED`, source, license, sensor, and red/NIR or green/NIR band indices and wavelength ranges in nanometres.
 
 Call `raster.spectral_index` with `input`, `index: NDWI_MCFEETERS`, `formulaVersion: mcfeeters-1996-v1`, distinct one-based `bandMap.green` and `bandMap.nir` values, and a new `output` directory under `runs/`. The roles must match the approved declaration and source band descriptions `green` and `nir`.
 
-Use an internally georeferenced classic GeoTIFF on a north-up projected metre grid. Bands must be Float32 physical values with unit `1` and identity scaling. Embed NoData or an internal GDAL validity mask when needed. Input limits are 4096 pixels per axis, 16,777,216 pixels total, 160 MiB per GeoTIFF, and 16 KiB per declaration.
+For NDVI, request `index: "ndvi"` with physical Float32 `red` and `nir` bands and matching declaration roles. The optional formula version is `ndvi-v1`. The output `ndvi.tif` preserves the input grid and masks invalid pairs and denominators with magnitude below 1e-6. Decode and mask the source before approving its reflectance declaration.
+
+Use an internally georeferenced classic GeoTIFF on a north-up projected metre grid. Bands must be Float32 physical values with unit `1` and identity scaling. Embed NoData or an internal GDAL validity mask when needed. Input limits are 4096 pixels per axis, 16,777,216 pixels total, 160 MiB per GeoTIFF, and 16 KiB per declaration. The NDVI or NDWI output GeoTIFF is limited to 80 MiB (83,886,080 bytes).
 
 The worker computes `(green - nir) / (green + nir)` in bounded two-dimensional tiles, then writes Float32 `ndwi.tif` on the source grid. An invalid input in either band or an absolute denominator at most 0.000001 produces NaN. Finite signed reflectance participates in the formula. Values outside the nominal input and output intervals are retained and counted. An all-invalid window has null extrema. The host publishes the raster with `summary.json` and a versioned `receipt.json` after tiled readback.
 
@@ -44,7 +46,7 @@ None.
 
 ## Model Experience
 
-### McFeeters NDWI
+### NDVI and McFeeters NDWI
 
 #### What the model sees
 
@@ -60,6 +62,4 @@ Tool results append to Session history. The isolated worker uses local files.
 
 ## Known Limitations and Deferred Work
 
-- This release covers McFeeters NDWI on declared physical reflectance. Other indices, spectral profiles, RGB composites, encoded DN, reprojection, external QA and independent water classification validation are outside the supported scope.
-
-For NDVI, request `index: "ndvi"` with physical Float32 `red` and `nir` bands and matching declaration roles. The optional formula version is `ndvi-v1`. The output `ndvi.tif` preserves the input grid and masks invalid pairs and denominators with magnitude below 1e-6. Decode and mask the source before approving its reflectance declaration.
+- This release covers NDVI and McFeeters NDWI on declared physical reflectance. Other indices, spectral profiles, RGB composites, encoded DN, reprojection, external QA and independent water classification validation are outside the supported scope.

@@ -28,22 +28,20 @@ test('the workflow declares workspace authority and a serial CPU budget', () => 
   assert.ok(contract.outputs.every(port => port.crsPolicy && port.unitPolicy))
 })
 
-test('the registered tool publishes measured evidence and rejects pending reflectance scale', async t => {
+async function setup(t, makeInputs) {
   const root = mkdtempSync(join(tmpdir(), name + '-v8-'))
   t.after(() => rmSync(root, { recursive: true, force: true }))
   mkdirSync(join(root, 'assets'))
   mkdirSync(join(root, 'runs'))
-  makeFixture(root)
   const stamp = path => ({ path, sha256: sha256(readFileSync(join(root, path))) })
   const asset = basename => stamp('assets/' + basename + '.tif')
-  const declare = (basename, content) => {
-    const path = 'assets/' + basename + '.json'
+  const inputs = makeInputs(root, asset)
+  const declare = (path, content) => {
     writeFileSync(join(root, path), JSON.stringify(content))
     return stamp(path)
   }
-  const approval = label => {
-    const input = asset(label)
-    const declaration = declare(label, {
+  const approval = input => {
+    const declaration = declare(input.path.replace(/\.tif$/u, '.json'), {
       schema_id: 'gis-harness/surface-reflectance-input@1.0', raster_ref: input.path, raster_sha256: input.sha256,
       quantity: 'SURFACE_REFLECTANCE', unit: '1', encoding: 'PHYSICAL_VALUES', pixel_qa: 'UNVERIFIED',
       source: 'fixture', license: 'MIT', sensor: 'fixture',
@@ -51,10 +49,6 @@ test('the registered tool publishes measured evidence and rejects pending reflec
     })
     return { ...input, declaration }
   }
-  const config = { assets: [approval('reflectance'), approval('bad')] }
-  const args = { input: asset('reflectance').path, index: 'ndvi', bandMap: { red: 1, nir: 2 } }
-  const invalid = { input: asset('bad').path }
-
   let registered
   const disposers = []
   const session = { id: 'session', header: { cwd: root } }
@@ -70,7 +64,14 @@ test('the registered tool publishes measured evidence and rejects pending reflec
   t.after(async () => {
     for (const dispose of disposers.reverse()) await dispose()
   })
-  await apply(ctx, { workspaceRoot: root, ...config })
+  await apply(ctx, { workspaceRoot: root, assets: inputs.map(approval) })
+  return { root, registered, execution, asset }
+}
+
+test('the registered tool publishes measured evidence and rejects pending reflectance scale', async t => {
+  const { root, registered, execution, asset } = await setup(t, makeFixture)
+  const args = { input: asset('reflectance').path, index: 'ndvi', bandMap: { red: 1, nir: 2 } }
+  const invalid = { input: asset('bad').path }
   assert.equal(registered.name, toolName)
   assert.match(registered.description, /call gis_extension_run_operator with capability_tag "rs\.spectral"/u)
   assert.match(registered.description, /extension_id[^.]+\. Forward snapshot_id[^,]+, map artifact paths to inputs by alias/u)
@@ -107,7 +108,7 @@ test('the registered tool publishes measured evidence and rejects pending reflec
   assert.equal(result.receiptVersion, 'gis.receipt.v2')
   assert.equal(result.tool, toolName)
   assert.equal(result.plugin, name)
-  assert.equal(result.sessionId, session.id)
+  assert.equal(result.sessionId, execution.agent.session.id)
   assert.equal(result.callId, execution.callId)
   assert.ok(result.verifiedFacts.length)
   assert.ok(result.verifiedFacts.every(fact => fact.readbackHash === hash))
@@ -126,7 +127,7 @@ test('the registered tool publishes measured evidence and rejects pending reflec
   assert.deepEqual(JSON.parse(readFileSync(join(root, adopted.receiptRef), 'utf8')).decodedSources, adopted.decodedSources)
 })
 
-function makeFixture(root) {
+function makeFixture(root, asset) {
   python(`
 from pathlib import Path
 import sys
@@ -169,6 +170,7 @@ data = [[[-.25, 0, .25], [.5, .25, .25]], [[.5, 0, .75], [.5, .75, np.nan]]]
 raster('reflectance', data, roles=['red', 'nir'], marker=float('nan'))
 raster('bad', data, roles=['red', 'nir'], marker=float('nan'), scale=2)
 `, root)
+  return [asset('reflectance'), asset('bad')]
 }
 
 function rasterReadback(root, path, checks) {
@@ -184,4 +186,46 @@ with gdal.Open(sys.argv[1]) as dataset:
     data = dataset.ReadAsArray()
 ${checks}
 `, join(root, path))
+}
+
+test('a textured 4096² Float32 NDVI fits the production output budget', async t => {
+  const { root, registered, execution } = await setup(t, makeTexturedFixture)
+  const result = await registered.execute({
+    input: 'assets/textured.tif', index: 'ndvi', bandMap: { red: 1, nir: 2 }, output: 'runs/textured',
+  }, execution)
+  const receipt = JSON.parse(readFileSync(join(root, result.receiptRef), 'utf8'))
+  assert.equal(receipt.execution.limits.maxRasterOutputBytes, 80 * 2 ** 20)
+  assert.deepEqual(result.dimensions, [4096, 4096])
+  assert.equal(result.counts.valid, 4096 ** 2)
+  assert.equal(receipt.qc.gdalReadback, 'PASS')
+  assert.ok(result.output.sizeBytes > 20 * 2 ** 20 && result.output.sizeBytes <= 80 * 2 ** 20)
+  t.diagnostic(JSON.stringify({ inputBytes: receipt.inputs[0].bytes, outputBytes: result.output.sizeBytes,
+    valid: result.counts.valid, sha256: result.output.sha256, hostPeakRSSKiB: process.resourceUsage().maxRSS }))
+})
+
+function makeTexturedFixture(root) {
+  const path = 'assets/textured.tif'
+  const hash = python(`
+from hashlib import file_digest
+import sys
+import numpy as np
+from osgeo import gdal, osr
+
+gdal.UseExceptions()
+crs = osr.SpatialReference()
+crs.ImportFromEPSG(32650)
+rng = np.random.default_rng(32650)
+with gdal.GetDriverByName('GTiff').Create(sys.argv[1], 4096, 4096, 2, gdal.GDT_Float32, options=['TILED=YES']) as ds:
+    ds.SetSpatialRef(crs)
+    ds.SetGeoTransform((500000, 30, 0, 4100000, 0, -30))
+    for index, role in enumerate(('red', 'nir'), 1):
+        band = ds.GetRasterBand(index)
+        band.SetUnitType('1')
+        band.SetDescription(role)
+        for y in range(0, 4096, 256):
+            band.WriteArray(rng.uniform(.02, .85, (256, 4096)).astype('float32'), 0, y)
+with open(sys.argv[1], 'rb') as stream:
+    print(file_digest(stream, 'sha256').hexdigest())
+`, join(root, path))
+  return [{ path, sha256: hash.trim() }]
 }

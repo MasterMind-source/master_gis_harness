@@ -13,7 +13,7 @@ from scientific_fixtures import DATA, generate
 import h5py
 import numpy as np
 import pyarrow.parquet as pq
-from pyproj import Transformer
+from pyproj import CRS, Transformer
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -29,8 +29,34 @@ def load(name, path):
 load('runtime', ROOT / 'raster-runtime/runtime.py')
 worker = load('scientific_decode', ROOT / 'io-convert/src/scientific-decode.py')
 import scientific_grid as grid
+from scientific_source import Variable
 
 DecodeFailure = worker.DecodeFailure
+
+
+class SpatialUnitTests(unittest.TestCase):
+    def axis(self, units, epsg, samples=(500, 501, 502)):
+        values = np.asarray(samples)
+        coord = Variable('x', values.shape, ('x',), values.dtype, {'units': units}, values.__getitem__)
+        return worker.regular_axis(coord, len(values), 1024, 'X', CRS.from_epsg(epsg))
+
+    def test_projected_centers_in_crs_units(self):
+        x, dx, reverse = self.axis('km', 32650)
+        self.assertEqual((x - dx / 2, dx, reverse), (499500.0, 1000.0, False))
+        for unit, step in [('kilometers', 1000), ('metres', 1), ('cm', .01), ('mm', .001),
+                           ('ft', .3048), ('us_survey_ft', 1200 / 3937)]:
+            with self.subTest(unit=unit):
+                self.assertAlmostEqual(self.axis(unit, 32650)[1], step)
+        self.assertAlmostEqual(self.axis('m', 2263)[1], 3937 / 1200)
+
+    def test_angular_centers_and_incompatible_units(self):
+        self.assertAlmostEqual(self.axis('rad', 4326, np.deg2rad([10, 11, 12]))[1], 1)
+        self.assertEqual(self.axis('degrees_east', 4326)[1], 1)
+        for units, epsg in [('degrees_east', 32650), ('m', 4326), ('unknown', 32650)]:
+            with self.subTest(units=units):
+                with self.assertRaises(DecodeFailure) as failure:
+                    self.axis(units, epsg)
+                self.assertEqual(failure.exception.code, 'UNSUPPORTED_SCIENTIFIC_LAYOUT')
 
 
 class ScientificDecodeTests(unittest.TestCase):
@@ -56,6 +82,18 @@ class ScientificDecodeTests(unittest.TestCase):
         self.assertEqual(list(self.output.iterdir()), [])
         return error.exception.details
 
+    def test_netcdf_projected_kilometers(self):
+        subprocess.run([sys.executable, '-B', str(Path(__file__).with_name('scientific_fixtures.py')),
+                        str(self.root), 'netcdf'], check=True)
+        result = self.decode('projected.nc', 'netcdf')
+        expected = (499500.0, 1000.0, 0, 4101500.0, 0, -1000.0)
+        self.assertEqual(result['geotransform'], expected)
+        with grid.read_grid(self.output / 'decoded') as tif:
+            _, transform, crs, _ = grid.metadata(tif)
+            self.assertEqual(crs.to_epsg(), 32650)
+            self.assertEqual(transform.to_gdal(), expected)
+            np.testing.assert_array_equal(grid.read_band(tif, 1, 0, 0, 3, 2), [[4, 5, 6], [1, 2, 3]])
+
     def test_netcdf_cf_selection_and_bitmask(self):
         subprocess.run([sys.executable, '-B', str(Path(__file__).with_name('scientific_fixtures.py')),
                         str(self.root), 'netcdf'], check=True)
@@ -80,6 +118,18 @@ class ScientificDecodeTests(unittest.TestCase):
                                           [DATA[1, 1, 1], [nodata, nodata, DATA[1, 1, 0, 2], nodata]])
             np.testing.assert_array_equal(grid.read_band(tif, 2, 0, 1, 4, 1)[0],
                                           [nodata, DATA[2, 1, 0, 1], DATA[2, 1, 0, 2], nodata])
+
+    def test_hdf5_incompatible_units_leave_no_output(self):
+        with h5py.File(self.root / 'mixed.h5', 'w') as file:
+            data = file.create_dataset('temperature', data=DATA[0, 0])
+            data.attrs['dimensions'] = ['y', 'x']
+            data.attrs['crs'] = 'EPSG:32650'
+            for axis, units, size in [('x', 'm', 4), ('y', 'degrees_north', 2)]:
+                coord = file.create_dataset(axis, data=np.arange(size))
+                coord.attrs['dimensions'] = [axis]
+                coord.attrs['units'] = units
+        reason = self.rejection('mixed.h5', 'hdf5', 'UNSUPPORTED_SCIENTIFIC_LAYOUT')
+        self.assertIn('Y coordinate units', reason['reason'])
 
     def test_hdf5_alignment_and_ambiguous_level(self):
         self.rejection('weather.h5', 'hdf5', 'AMBIGUOUS_FORMAT_REQUEST', 'level')

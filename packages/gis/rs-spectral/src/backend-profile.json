@@ -10,7 +10,7 @@
     "maxDeclarationBytes": 16384,
     "maxDimension": 4096,
     "maxPixels": 16777216,
-    "maxRasterOutputBytes": 20971520,
+    "maxRasterOutputBytes": 83886080,
     "timeoutMs": 25000,
     "cpuSeconds": 18,
     "addressSpaceBytes": 1073741824,

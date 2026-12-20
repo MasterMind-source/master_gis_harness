@@ -38,6 +38,21 @@ def classic(path):
         ds.createVariable('temperature', 'i2', ('sample',))[:] = [5, 7, 9]
 
 
+def projected(path):
+    import netCDF4
+
+    with netCDF4.Dataset(path, 'w', format='NETCDF3_CLASSIC') as ds:
+        for name, values in [('x', [500, 501, 502]), ('y', [4100, 4101])]:
+            ds.createDimension(name, len(values))
+            coord = ds.createVariable(name, 'i4', (name,))
+            coord.units = 'km'
+            coord[:] = values
+        ds.createVariable('utm', 'i4').epsg_code = 32650
+        data = ds.createVariable('temperature', 'i2', ('y', 'x'))
+        data.grid_mapping = 'utm'
+        data[:] = [[1, 2, 3], [4, 5, 6]]
+
+
 def hdf5(path):
     import h5py
 
@@ -85,6 +100,7 @@ def generate(root, kind):
     if kind == 'netcdf':
         netcdf(root / 'weather.nc4')
         classic(root / 'table.nc')
+        projected(root / 'projected.nc')
         return
     hdf5(root / 'weather.h5')
     points(root / 'points.hdf5')

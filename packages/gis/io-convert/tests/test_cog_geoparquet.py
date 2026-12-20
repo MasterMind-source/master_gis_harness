@@ -11,8 +11,36 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 import pyogrio
 import shapely
+import scientific_cog as cog
 from pyproj import Transformer
 import scientific_grid as grid
+
+
+class CogMaskTests(unittest.TestCase):
+    def test_qa_override_preserves_independent_mask(self):
+        create_mask = grid.bind('GDALCreateMaskBand', grid.I, grid.P, grid.I)
+        with grid.create_grid(b'', b'MEM', 3, 1, 1, np.dtype('uint8'), grid.Affine.identity(),
+                              grid.CRS.from_epsg(32650), 0) as src:
+            qa = grid.get_band(src, 1)
+            self.assertEqual(create_mask(qa, 0), 0)
+            mask = np.array([[255, 0, 255]], dtype='uint8')
+            self.assertEqual(grid.raster_io(cog.get_mask(qa), 1, 0, 0, 3, 1, mask.ctypes.data, 3, 1,
+                                            grid.TYPES['uint8'], 0, 0), 0)
+            valid = cog.valid_pixels(qa, np.array([[0, 1, 255]], dtype='uint8'), (0, 0, 3, 1), 0, override=255)
+            np.testing.assert_array_equal(valid, [[True, False, False]])
+
+    def test_qa_override_replaces_native_marker_and_derived_mask(self):
+        dtype = np.dtype('int16')
+        params = (dtype, grid.Affine.identity(), grid.CRS.from_epsg(32650), 0)
+        with grid.create_grid(b'', b'MEM', 3, 1, 2, *params) as src, grid.create_grid(b'', b'MEM', 3, 1, 1, *params) as dst:
+            grid.write_band(src, 1, np.array([[31, 32, 33]], dtype=dtype))
+            grid.write_band(src, 2, np.array([[0, 1, 255]], dtype=dtype))
+            band, qa = grid.get_band(src, 1), grid.get_band(src, 2)
+            self.assertEqual(cog.mask_flags(qa), cog.GMF_NODATA)
+            for rule, expected in [({}, [0, 32, 33]), ({'nodata': 255}, [31, 32, 0])]:
+                cog.copy_windows(dst, [(band, band, *cog.info(band))], 3, 1, dtype, 0, (qa, *cog.info(qa)),
+                                 rule, base.worker.build_valid_mask, base.worker.QARule())
+                np.testing.assert_array_equal(grid.read_band(dst, 1, 0, 0, 3, 1)[0], expected)
 
 
 class CogAndGeoParquetTests(unittest.TestCase):
@@ -38,6 +66,14 @@ class CogAndGeoParquetTests(unittest.TestCase):
             np.testing.assert_array_equal(grid.read_band(tif, 1, 127, 0, 2, 1), [[32, -9999]])
             np.testing.assert_array_equal(grid.read_band(tif, 2, 127, 0, 2, 1), [[31, -9999]])
             self.assertEqual(grid.metadata(tif)[3][0][1], (256, 256))
+
+    def test_cog_qa_nodata_override(self):
+        with cog.open_cog(self.root / 'qa.cog.tif') as src:
+            self.assertEqual(cog.info(grid.get_band(src, 2))[1], 0)
+        result = self.decode('qa.cog.tif', 'cog', bands=[1], qa_mask={'variable': '2', 'nodata': 255})
+        self.assertEqual(result['nodata'], 0)
+        with grid.read_grid(self.output / 'decoded') as tif:
+            np.testing.assert_array_equal(grid.read_band(tif, 1, 0, 0, 3, 1), [[31, 32, 0]])
 
     def test_single_band_cog_reprojection(self):
         project = Transformer.from_crs(3857, 4326, always_xy=True)

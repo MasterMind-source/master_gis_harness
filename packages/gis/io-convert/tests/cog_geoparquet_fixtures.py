@@ -15,18 +15,21 @@ import scientific_cog as cog
 import scientific_grid as grid
 
 
-def create_cog(root, name, count, overviews):
+def create_cog(root, name, count, overviews, *, nodata=-9999, first_row=None):
     create_copy = grid.bind('GDALCreateCopy', grid.P, grid.P, grid.S, grid.P, grid.I, grid.STRINGS, grid.P, grid.P)
     grid.configure()
     width, height = 512, 384
     with grid.create_grid(b'', b'MEM', width, height, count, np.dtype('int16'),
-                          Affine(20, 0, 1000, 0, -20, 9000), CRS.from_epsg(3857), -9999) as data:
+                          Affine(20, 0, 1000, 0, -20, 9000), CRS.from_epsg(3857), nodata) as data:
         for index in range(1, count + 1):
             cog.set_description(grid.get_band(data, index), ('temperature', 'wind', 'quality')[index - 1].encode())
             values = np.full((height, width), 30 + index, dtype='int16')
             if index == 3:
                 values[:, :256] = 1
                 values[:, 256:] = 8
+            if first_row:
+                samples = first_row[index - 1]
+                values[0, :len(samples)] = samples
             grid.write_band(data, index, values)
         options = (c.c_char_p * 5)(b'BLOCKSIZE=128', b'COMPRESS=DEFLATE', b'RESAMPLING=NEAREST',
                                    b'OVERVIEWS=AUTO' if overviews else b'OVERVIEWS=NONE', None)
@@ -39,6 +42,7 @@ def create_cog(root, name, count, overviews):
 def generate(root):
     create_cog(root, 'scene.cog.tif', 3, True)
     create_cog(root, 'single.cog.tif', 1, False)
+    create_cog(root, 'qa.cog.tif', 2, False, nodata=0, first_row=[[31, 32, 33], [0, 1, 255]])
     source_crs = CRS.from_epsg(4326).to_json_dict()
     fields = {'version': '1.1.0', 'primary_column': 'geom', 'columns': {
         'geom': {'encoding': 'WKB', 'geometry_types': ['Point'], 'crs': source_crs, 'bbox': [20, 10, 22, 12]},

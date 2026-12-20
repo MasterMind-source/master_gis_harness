@@ -13,6 +13,7 @@ import scientific_grid as g
 from scientific_source import DecodeFailure, budget, require, supported
 
 P, S, I, D = g.P, g.S, g.I, g.D
+GMF_ALL_VALID, GMF_NODATA = 1, 8
 item = g.bind('GDALGetMetadataItem', S, P, S, S)
 description = g.bind('GDALGetDescription', S, P)
 overview_count = g.bind('GDALGetOverviewCount', I, P)
@@ -124,11 +125,14 @@ def read(band, window, dtype):
     return buffer
 
 
-def valid_pixels(band, values, window, nodata):
+def valid_pixels(band, values, window, nodata, *, override=None):
     valid = np.isfinite(values)
-    if nodata is not None:
-        valid &= values != nodata
-    if mask_flags(band) != 1:
+    marker = nodata if override is None else override
+    if marker is not None:
+        valid &= values != marker
+    flags = mask_flags(band)
+    # GDAL synthesizes GMF_NODATA from the native marker. Independent masks still apply.
+    if flags != GMF_ALL_VALID and not (override is not None and flags & GMF_NODATA):
         valid &= read(get_mask(band), window, np.dtype('uint8')) != 0
     return valid
 
@@ -155,9 +159,7 @@ def copy_windows(dst, selected, width, height, dtype, fill, qa, rule, build_vali
                 valid = valid_pixels(band, values, window, nodata)
                 if qa:
                     flags = read(qa[0], window, qa[1])
-                    valid &= valid_pixels(qa[0], flags, window, qa[2])
-                    if 'nodata' in rule:
-                        valid &= flags != rule['nodata']
+                    valid &= valid_pixels(qa[0], flags, window, qa[2], override=rule.get('nodata'))
                     if 'valid_range' in rule:
                         lower, upper = rule['valid_range']
                         if lower is not None:
@@ -247,7 +249,8 @@ def decode_cog(request, output, product, crs_text, build_valid_mask, qa_rule_typ
         fill = fills[0]
         same_fill = all(other == fill or other is not None and fill is not None and np.isnan(other) and np.isnan(fill)
                         for other in fills)
-        if not same_fill or (fill is None and (qa or resample or dtype.kind == 'f' or any(mask_flags(band) != 1 for _, band, _, _ in selected))):
+        if not same_fill or (fill is None and (qa or resample or dtype.kind == 'f'
+                                               or any(mask_flags(band) != GMF_ALL_VALID for _, band, _, _ in selected))):
             supported(dtype.kind == 'f' or dtype.itemsize < 8, 'Masked 64-bit integer bands require a common NoData value')
             if dtype.kind != 'f':
                 dtype = np.dtype('float32' if dtype.itemsize <= 2 else 'float64')

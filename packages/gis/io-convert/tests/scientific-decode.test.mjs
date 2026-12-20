@@ -52,6 +52,25 @@ test('native scientific decode publishes verified files through pinned sci v9 OC
   assert.match(ambiguity.message, /weather\/temperature/)
   await assert.rejects(readFile(join(cwd, 'absent.tif')), { code: 'ENOENT' })
 
+  const projected = await decode({ input_path: 'projected.nc', output_path: 'projected.tif' })
+  assert.equal(projected.value.crs, 'EPSG:32650')
+  assert.deepEqual(projected.value.geotransform, [499500, 1000, 0, 4101500, 0, -1000])
+  const masked = await decode({ input_path: 'qa.cog.tif', bands: [1], qa_mask: { variable: '2', nodata: 255 },
+    output_path: 'masked.tif' })
+  for (const result of [projected, masked]) {
+    assert.equal(result.sandbox.image, 'gis-oci-sci:v9')
+    assert.equal(result.sandbox.network, 'none')
+    assert.equal(result.sandbox.readback_verified, true)
+  }
+  execFileSync('/usr/bin/python3', ['-B', '-c', `
+from osgeo import gdal
+gdal.UseExceptions()
+with gdal.Open('projected.tif') as ds:
+    assert ds.GetGeoTransform() == (499500, 1000, 0, 4101500, 0, -1000)
+with gdal.Open('masked.tif') as ds:
+    assert ds.ReadAsArray(0, 0, 3, 1).tolist() == [[31, 32, 0]]
+`], { cwd })
+
   for (const [args, tag, shape, file] of [
     [{ input_path: 'weather.nc4', output_dir: 'nc-out', variable: 'weather/temperature',
       time_slice: { start: 0, end: 1 }, level: 850 }, 'netcdf', [2, 2, 4], 'nc-out/decoded'],

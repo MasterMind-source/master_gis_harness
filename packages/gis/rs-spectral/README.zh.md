@@ -1,5 +1,5 @@
 ---
-description: "由指定物理反射率计算 McFeeters NDWI。"
+description: "由获批的物理反射率计算 NDVI 或 McFeeters NDWI。"
 kind: package-bundle
 ---
 
@@ -9,7 +9,7 @@ kind: package-bundle
 
 ## 概述
 
-由指定物理反射率计算 McFeeters NDWI。
+由获批的物理反射率计算 NDVI 或 McFeeters NDWI。
 
 ## 目录
 
@@ -23,11 +23,13 @@ kind: package-bundle
 
 以下保留英文技术说明中的参数、示例和核验条件，便于与原始实现逐项核对。
 
-Enable the optional bundle with the [shared runner](../sandbox-runner/README.zh.md) in a writable Session workspace with an approved asset list. Each asset binds a GeoTIFF under `assets/` or `runs/` and a JSON declaration under `assets/` by path and SHA-256. The `gis-harness/surface-reflectance-input@1.0` declaration binds the same raster path and digest, quantity `SURFACE_REFLECTANCE`, unit `1`, encoding `PHYSICAL_VALUES`, pixel QA `UNVERIFIED`, source, license, sensor, and green/NIR band indices and wavelength ranges in nanometres.
+Enable the optional bundle with the [shared runner](../sandbox-runner/README.zh.md) in a writable Session workspace with an approved asset list. Each asset binds a GeoTIFF under `assets/` or `runs/` and a JSON declaration under `assets/` by path and SHA-256. The `gis-harness/surface-reflectance-input@1.0` declaration binds the same raster path and digest, quantity `SURFACE_REFLECTANCE`, unit `1`, encoding `PHYSICAL_VALUES`, pixel QA `UNVERIFIED`, source, license, sensor, and red/NIR or green/NIR band indices and wavelength ranges in nanometres.
 
 Call `raster.spectral_index` with `input`, `index: NDWI_MCFEETERS`, `formulaVersion: mcfeeters-1996-v1`, distinct one-based `bandMap.green` and `bandMap.nir` values, and a new `output` directory under `runs/`. The roles must match the approved declaration and source band descriptions `green` and `nir`.
 
-使用内嵌地理参考的经典 GeoTIFF，投影网格须北向上，以米为单位。波段须使用单位为 `1` 的 Float32 物理值，缩放系数为 1，偏移量为 0。按需嵌入 NoData 或 GDAL 有效性掩膜。输入上限为每轴 4096 像素、总计 16,777,216 像素、每个 GeoTIFF 160 MiB、每份声明 16 KiB。
+计算 NDVI 时，设置 `index: "ndvi"`，使用 Float32 物理反射率波段 `red` 和 `nir`，并在声明中指定对应角色。可选公式版本为 `ndvi-v1`。输出 `ndvi.tif` 保留输入网格，屏蔽无效像元对和分母绝对值小于 1e-6 的像元。批准反射率声明前，先对源数据解码并应用掩膜。
+
+使用内嵌地理参考的经典 GeoTIFF，投影网格须北向上，以米为单位。波段须使用单位为 `1` 的 Float32 物理值，缩放系数为 1，偏移量为 0。按需嵌入 NoData 或 GDAL 有效性掩膜。输入上限为每轴 4096 像素、总计 16,777,216 像素、每个 GeoTIFF 160 MiB、每份声明 16 KiB。NDVI 和 NDWI 的输出 GeoTIFF 上限均为 80 MiB（83,886,080 字节）。
 
 The worker computes `(green - nir) / (green + nir)` in bounded two-dimensional tiles, then writes Float32 `ndwi.tif` on the source grid. An invalid input in either band or an absolute denominator at most 0.000001 produces NaN. Finite signed reflectance participates in the formula. Values outside the nominal input and output intervals are retained and counted. An all-invalid window has null extrema. The host publishes the raster with `summary.json` and a versioned `receipt.json` after tiled readback.
 
@@ -47,7 +49,7 @@ The bundle uses the pinned Fedora 43 GDAL 3.11.5, PROJ 9.6.2, CPython 3.14, and 
 <a id="model-experience"></a>
 ## 模型体验
 
-### McFeeters NDWI
+### NDVI 和 McFeeters NDWI
 
 #### 模型可见内容
 
@@ -64,6 +66,4 @@ Tool results append to Session history. The isolated worker uses local files.
 <a id="known-limitations-and-deferred-work"></a>
 ## 已知限制与后续工作
 
-- 只支持该指数和已声明的物理反射率。 This release covers McFeeters NDWI on declared physical reflectance. Other indices, spectral profiles, RGB composites, encoded DN, reprojection, external QA and independent water classification validation are outside the supported scope.
-
-For NDVI, request `index: "ndvi"` with physical Float32 `red` and `nir` bands and matching declaration roles. The optional formula version is `ndvi-v1`. The output `ndvi.tif` preserves the input grid and masks invalid pairs and denominators with magnitude below 1e-6. Decode and mask the source before approving its reflectance declaration.
+- 支持基于已声明物理反射率的 NDVI 和 McFeeters NDWI。其他指数、光谱剖面、RGB 合成、编码 DN、重投影、外部 QA 和独立水体分类验证均不在支持范围内。

@@ -22,6 +22,18 @@ import numpy as np
 
 
 MAX_BANDS = 512
+LONGITUDE_UNITS = ('degrees_east', 'degree_east', 'degrees_e', 'degree_e', 'degreese', 'degreee')
+LATITUDE_UNITS = ('degrees_north', 'degree_north', 'degrees_n', 'degree_n', 'degreesn', 'degreen')
+ANGULAR_UNITS = dict.fromkeys((*LONGITUDE_UNITS, *LATITUDE_UNITS, 'degree', 'degrees', 'deg', '°'), np.pi / 180)
+ANGULAR_UNITS.update(dict.fromkeys(('rad', 'radian', 'radians'), 1.0))
+LINEAR_UNITS = {
+    **dict.fromkeys(('m', 'meter', 'meters', 'metre', 'metres'), 1.0),
+    **dict.fromkeys(('km', 'kilometer', 'kilometers', 'kilometre', 'kilometres'), 1000.0),
+    **dict.fromkeys(('cm', 'centimeter', 'centimeters', 'centimetre', 'centimetres'), 0.01),
+    **dict.fromkeys(('mm', 'millimeter', 'millimeters', 'millimetre', 'millimetres'), 0.001),
+    **dict.fromkeys(('ft', 'foot', 'feet', 'international_foot'), 0.3048),
+    **dict.fromkeys(('us_survey_ft', 'us_survey_foot', 'us_survey_feet', 'us_ft', 'ft_us'), 1200 / 3937),
+}
 ROLE_NAMES = {
     'T': {'time', 't'},
     'Z': {'z', 'lev', 'level', 'levels', 'depth', 'height', 'altitude', 'pressure', 'plev', 'band', 'bands',
@@ -101,9 +113,9 @@ def role(name, meta):
     units = str(meta.get('units', '')).lower()
     if ' since ' in units:
         return 'T'
-    if units in ('degrees_east', 'degree_east', 'degrees_e', 'degree_e', 'degreese', 'degreee'):
+    if units in LONGITUDE_UNITS:
         return 'X'
-    if units in ('degrees_north', 'degree_north', 'degrees_n', 'degree_n', 'degreesn', 'degreen'):
+    if units in LATITUDE_UNITS:
         return 'Y'
     if meta.get('positive') in ('up', 'down'):
         return 'Z'
@@ -334,15 +346,37 @@ def crs_text(crs):
     return ':'.join(authority) if authority else crs.to_wkt()
 
 
-def regular_axis(coord, size, max_bytes, ascending):
+def spatial_values(coord, max_bytes, crs, axis):
+    """Convert unpacked coordinate samples to source CRS units before alignment or reprojection."""
+    values = axis_values(coord, max_bytes).astype('float64')
+    units = str(coord.attrs.get('units', '')).strip().lower().replace(' ', '_').replace('-', '_')
+    if not units:
+        return values
+    supported(crs.is_projected or crs.is_geographic, 'Spatial units require a projected or geographic CRS')
+    factors = LINEAR_UNITS if crs.is_projected else ANGULAR_UNITS
+    supported(units in factors, f'Unsupported or incompatible {axis} coordinate units for the source CRS')
+    axes = crs.axis_info[:2]
+    supported(len(axes) == 2, 'Source CRS needs two horizontal axes')
+    # Geographic CRSs can list latitude first. Polar grids may have two south-facing axes.
+    directions = ('east', 'west') if axis == 'X' else ('north', 'south')
+    target = next((a for a in axes if a.direction in directions), axes[0 if axis == 'X' else 1])
+    factor = target.unit_conversion_factor
+    supported(factor is not None and np.isfinite(factor) and factor > 0, 'Unknown source CRS axis unit')
+    with np.errstate(over='ignore', invalid='ignore'):
+        values *= factors[units] / factor
+    require(np.isfinite(values).all(), 'Coordinate unit conversion produced non-finite values')
+    return values
+
+
+def regular_axis(coord, size, max_bytes, axis, crs):
     if coord is None or size < 2:
         refuse('target_grid', 'Grid needs a geotransform or at least two centers per axis',
                coordinate=coord.name if coord else None, size=size)
-    values = axis_values(coord, max_bytes).astype('float64')
+    values = spatial_values(coord, max_bytes, crs, axis)
     step = (values[-1] - values[0]) / (size - 1)
     if not np.isfinite(step) or step == 0 or not np.allclose(np.diff(values), step, rtol=1e-5, atol=0):
         refuse('target_grid', 'Spatial centers are not evenly spaced', coordinate=coord.name)
-    reverse = bool((step > 0) != ascending)
+    reverse = bool((step > 0) != (axis == 'X'))
     return (values[-1], -step, reverse) if reverse else (values[0], step, reverse)
 
 
@@ -419,8 +453,8 @@ def layout(dataset, var, axes, fixed, selectors):
         if native_crs is None:
             refuse('crs', 'Grid has no unique source CRS. Supply its CRS authority code.')
         if transform is None:
-            x, dx, flip_x = regular_axis(xc, var.shape[xi], selectors['max_decompressed_bytes'], True)
-            y, dy, flip_y = regular_axis(yc, var.shape[yi], selectors['max_decompressed_bytes'], False)
+            x, dx, flip_x = regular_axis(xc, var.shape[xi], selectors['max_decompressed_bytes'], 'X', native_crs)
+            y, dy, flip_y = regular_axis(yc, var.shape[yi], selectors['max_decompressed_bytes'], 'Y', native_crs)
             transform = Affine(dx, 0, x - dx / 2, 0, dy, y - dy / 2)
         if target is None and native_crs != dest_crs:
             refuse('target_grid', 'An explicit target grid is required to reproject this raster')
@@ -581,8 +615,8 @@ def table_product(output, planes, selected, times, limits):
         import shapely
         from pyproj import Transformer
 
-        xs = axis_values(selected.xcoord, limits['max_decompressed_bytes']).astype('float64')
-        ys = axis_values(selected.ycoord, limits['max_decompressed_bytes']).astype('float64')
+        xs = spatial_values(selected.xcoord, limits['max_decompressed_bytes'], selected.source_crs, 'X')
+        ys = spatial_values(selected.ycoord, limits['max_decompressed_bytes'], selected.source_crs, 'Y')
         xs, ys = Transformer.from_crs(selected.source_crs, selected.crs, always_xy=True).transform(xs, ys)
         require(np.isfinite(xs).all() and np.isfinite(ys).all(), 'Point projection produced invalid coordinates')
         bounds = [float(xs.min()), float(ys.min()), float(xs.max()), float(ys.max())]
