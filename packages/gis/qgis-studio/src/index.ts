@@ -1,11 +1,13 @@
 /** Session-owned project lifetimes. Only trusted Host code can supply an approved project binding. */
 import type { Context } from '@deepseek-ai/cordis'
-import { StudioError } from './protocol.ts'
+import type { z } from 'zod'
+import { StudioError, draftGuard, wire } from './protocol.ts'
 import { Project, type LeaseKey, type ProjectLease } from './project.ts'
 import type { ModeBWorker, ProjectBinding } from './worker.ts'
 import { ModeAAdapter, studioConfig, type ModeAConfig } from './mode-a.ts'
 import type { ModeAHost } from './mode-a-gateway.ts'
 import { DesktopCalls, handoverTool } from './tool.ts'
+import { approvedProject, workspaceProjects } from './workspace.ts'
 
 export { probeModeA, type ModeAConfig } from './mode-a.ts'
 export { modeAViewer, type ModeAHost, type ModeAPeer } from './mode-a-gateway.ts'
@@ -13,7 +15,7 @@ export type { LeaseKey, ProjectLease } from './project.ts'
 
 export { ModeBWorker, type ProjectBinding } from './worker.ts'
 export { resolveQgisAssets, qgisAssetBindings, type XmlAssetMetadata, type XmlAssetReference } from './assets.ts'
-export { StudioError, type FrameKey } from './protocol.ts'
+export { StudioError, type DraftRecovery, type FrameKey } from './protocol.ts'
 
 /** Primary GIS extension slot. */
 export const name = 'gis-qgis-studio'
@@ -58,6 +60,8 @@ export class QgisStudio {
   private readonly projects = new Map<string, Project>()
   private readonly listeners = new Set<(lease: ProjectLease) => void>()
   private readonly revisions = new Map<string, number>()
+  private readonly generations = new Map<string, number>()
+  private readonly switching = new Map<string, { cancelled: boolean; settled: PromiseWithResolvers<void> }>()
   private disposed = false
 
   /** Optional desktop adapter. Handover alone never launches the editor. */
@@ -78,18 +82,22 @@ export class QgisStudio {
    */
   async open(sessionId: string, binding: ProjectBinding): Promise<ModeBWorker> {
     if (this.disposed) throw new StudioError('CLOSED')
-    if (this.projects.has(sessionId)) throw new StudioError('BUSY')
+    if (this.projects.has(sessionId) || this.switching.has(sessionId)) throw new StudioError('BUSY')
+    return this.openProject(sessionId, binding)
+  }
+
+  private async openProject(sessionId: string, binding: ProjectBinding) {
     const project = new Project(sessionId, { ...binding,
       initialRevision: Math.max(binding.initialRevision, this.revisions.get(sessionId) ?? 0) }, (lease) => {
       for (const listener of [...this.listeners]) {
         try { listener(lease) } catch (error) { console.warn('QGIS Studio lease listener failed', error) }
       }
-    }, () => this.modeA.stop(sessionId))
+    }, () => this.modeA.stop(sessionId), this.generations.get(sessionId) ?? 1)
     this.projects.set(sessionId, project)
     try {
       return await project.open()
     } catch (error) {
-      if (this.projects.get(sessionId) === project) await this.close(sessionId)
+      await this.release(sessionId, project)
       throw error
     }
   }
@@ -100,13 +108,57 @@ export class QgisStudio {
     return project
   }
 
+  private keyed(key: LeaseKey) {
+    const project = this.projects.get(key.sessionId)
+    if (!project || this.disposed) throw new StudioError('STALE_LEASE')
+    project.checkLease(key)
+    return project
+  }
+
+  /** @param root - Authorized workspace from the caller's Session.
+   * @returns Bounded discovery results for the project picker.
+   */
+  listProjects(root: string) { return workspaceProjects(root) }
+
+  /** @param key - Lease of the outgoing project.
+   * @param binding - Approved target project in the same Session workspace.
+   * @returns The new project's state after the old Qt process has exited.
+   */
+  async switchProject(key: LeaseKey, binding: ProjectBinding) {
+    const { sessionId } = key
+    if (this.switching.has(sessionId)) throw new StudioError('BUSY')
+    const outgoing = this.keyed(key)
+    if (outgoing.binding.workspaceRoot !== binding.workspaceRoot) throw new StudioError('STALE_LEASE')
+    const transition = { cancelled: false, settled: Promise.withResolvers<void>() }
+    this.switching.set(sessionId, transition)
+    try {
+      await approvedProject(binding.workspaceRoot, binding.projectPath)
+      if (transition.cancelled || this.disposed) throw new StudioError('CLOSED')
+      const stopped = outgoing.retire(key)
+      try {
+        await stopped
+      } finally {
+        this.forget(sessionId, outgoing)
+      }
+      if (transition.cancelled || this.disposed) throw new StudioError('CLOSED')
+      await this.openProject(sessionId, binding)
+      if (transition.cancelled || this.disposed) throw new StudioError('CLOSED')
+      return await this.project(sessionId).state()
+    } finally {
+      this.switching.delete(sessionId)
+      transition.settled.resolve()
+    }
+  }
+
   /** Require the workspace that owns the open project.
    * @param sessionId - Authenticated Session.
    * @param root - Current Session workspace.
+   * @param key - Optional lease of an existing project viewer.
    * @returns The bound worker. A workspace change requires another grant.
    */
-  current(sessionId: string, root: string): ModeBWorker {
-    const project = this.project(sessionId)
+  current(sessionId: string, root: string, key?: LeaseKey): ModeBWorker {
+    if (key && key.sessionId !== sessionId) throw new StudioError('STALE_LEASE')
+    const project = key ? this.keyed(key) : this.project(sessionId)
     if (project.binding.workspaceRoot !== root) throw new StudioError('CLOSED')
     return project.worker
   }
@@ -116,6 +168,36 @@ export class QgisStudio {
    * @returns Live metadata for checking a ticket before every desktop connection.
    */
   lease(sessionId: string): ProjectLease { return this.project(sessionId).lease }
+
+  /** @param sessionId - Authenticated Session with an open Mode B project.
+   * @param root - Authorized workspace from the Session.
+   * @returns Project state and metadata for the recovery prompt.
+   */
+  projectState(sessionId: string, root: string) {
+    this.current(sessionId, root)
+    return this.project(sessionId).state()
+  }
+
+  /** @param key - Currently open Mode B project.
+   * @param guard - Optional identity from the last recovery prompt.
+   * @param view - Canvas view or default extent.
+   * @returns The recovered state and its rendered canvas.
+   */
+  recoverDraft(key: LeaseKey, guard: z.input<typeof draftGuard> = {}, view?: z.input<typeof wire.view>) {
+    const project = this.keyed(key)
+    return project.recoverDraft(key, draftGuard.parse(guard), view === undefined ? undefined : wire.view.parse(view))
+  }
+
+  /** @param key - Currently open Mode B project.
+   * @returns The saved project state after discarding the draft.
+   */
+  discardDraft(key: LeaseKey) { return this.keyed(key).discardDraft(key) }
+
+  /** @param key - Currently open Mode B project.
+   * @param revision - Optional project revision being saved.
+   * @returns The clean project state and new digest.
+   */
+  save(key: LeaseKey, revision?: number) { return this.keyed(key).save(key, revision) }
 
   /** Observe lease transitions across all open projects.
    * @param listener - Synchronous revocation observer. Invalidate tickets whenever mode leaves mode_a.
@@ -162,13 +244,25 @@ export class QgisStudio {
    * @returns Completion after the old process and its private directories are gone.
    */
   async close(sessionId: string): Promise<void> {
+    const switching = this.switching.get(sessionId)
+    if (switching) {
+      switching.cancelled = true
+      await switching.settled.promise
+    }
     const project = this.projects.get(sessionId)
     if (!project) return
-    try { await project.close() } finally {
-      if (this.projects.get(sessionId) === project) {
-        this.revisions.set(sessionId, project.worker.projectRevision + 1)
-        this.projects.delete(sessionId)
-      }
+    await this.release(sessionId, project)
+  }
+
+  private async release(sessionId: string, project: Project) {
+    try { await project.close() } finally { this.forget(sessionId, project) }
+  }
+
+  private forget(sessionId: string, project: Project) {
+    if (this.projects.get(sessionId) === project) {
+      this.revisions.set(sessionId, project.worker.projectRevision + 1)
+      this.generations.set(sessionId, Math.max(this.generations.get(sessionId) ?? 1, project.generation + 1))
+      this.projects.delete(sessionId)
     }
   }
 
@@ -176,7 +270,8 @@ export class QgisStudio {
    * @returns Completion after all Sessions stop and new opens are disabled. */
   async dispose(): Promise<void> {
     this.disposed = true
-    const results = await Promise.allSettled([...this.projects.keys()].map(key => this.close(key)))
+    const sessions = new Set([...this.projects.keys(), ...this.switching.keys()])
+    const results = await Promise.allSettled([...sessions].map(key => this.close(key)))
     this.listeners.clear()
     const errors = results.filter(result => result.status === 'rejected').map((result): unknown => result.reason)
     if (errors.length) throw new AggregateError(errors, 'QGIS Studio cleanup failed')

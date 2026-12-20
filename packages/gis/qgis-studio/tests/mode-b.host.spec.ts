@@ -450,6 +450,20 @@ it('binds live QML and QPT snapshots through the layout bridge and honors histor
   expect(worker.pid).toBe(pid)
   expect((await studio.current('owner', binding.workspaceRoot).inspect()).layers[0]?.style_asset?.snapshot_digest)
     .toBe(next.assetSnapshotDigest)
+  const expectedLayout = await worker.renderLayout(hot.layoutId, worker.projectRevision)
+  await studio.close('owner')
+  const reopened = await studio.open('owner', binding)
+  const key = studio.lease('owner')
+  const recover = ctx.tools.get('gis.qgis.handover') ?? handoverTool(studio)
+  expect(await recover.execute({ action: 'recover_draft', projectId: key.projectId, leaseGeneration: key.leaseGeneration }, {
+    agent: { session: { id: 'owner', header: { cwd: binding.workspaceRoot } } }, signal: new AbortController().signal,
+  } as ToolRunContext)).toMatchObject({
+    preview: { width: 768, height: 512 },
+    state: { layers: [{ style_asset: { snapshot_digest: next.assetSnapshotDigest } }] },
+  })
+  const restoredLayout = await reopened.renderLayout(hot.layoutId, reopened.projectRevision)
+  expect(restoredLayout.png.equals(expectedLayout.png)).toBe(true)
+  expect(restoredLayout.template_asset).toMatchObject({ snapshot_digest: initial.assetSnapshotDigest })
 }, 30000)
 
 it('rejects linked files, uncommitted snapshots, and unsafe XML even with matching hashes', async () => {
@@ -655,4 +669,197 @@ it('edits layout items through the Session tool and renders the revised first pa
   })
   expect((await worker.renderLayout(layoutId, 12)).png.equals(labeled.png)).toBe(false)
   expect((await worker.inspect()).project).toMatchObject({ revision: 12, dirty: true })
+}, 30000)
+
+function unpackProject(source: string, destination: string) {
+  execFileSync(python, ['-IB', '-c', `
+import sys, zipfile
+from pathlib import Path
+with zipfile.ZipFile(sys.argv[1]) as archive:
+    name = next(name for name in archive.namelist() if name.endswith(".qgs"))
+    Path(sys.argv[2]).write_bytes(archive.read(name))
+`, source, destination])
+}
+
+it('lists confined projects and drains and reaps the old worker before switching to a plain QGIS project', async () => {
+  const { studio, worker, binding } = await fixture()
+  const { workspaceRoot } = binding
+  const original = join(workspaceRoot, 'map.qgz')
+  await mkdir(join(workspaceRoot, 'maps'))
+  unpackProject(original, join(workspaceRoot, 'second.qgs'))
+  await writeFile(join(workspaceRoot, 'maps', 'nested.qgz'), await readFile(original))
+  await symlink(original, join(workspaceRoot, 'linked.qgz'))
+  await symlink(tmpdir(), join(workspaceRoot, 'linked-dir'))
+  await writeFile(join(workspaceRoot, 'hard.qgz'), await readFile(original))
+  await link(join(workspaceRoot, 'hard.qgz'), join(workspaceRoot, 'hard-copy.qgz'))
+  const execute = (args: object, cwd = workspaceRoot, interpreter = python) =>
+    handoverTool(studio, { ...binding, trustedRoots: [workspaceRoot], python: interpreter }).execute(args, {
+      agent: { id: 'owner', session: { id: 'owner', header: { cwd } } }, signal: new AbortController().signal,
+    } as ToolRunContext)
+  expect(await execute({ action: 'list_projects' })).toEqual({
+    projects: ['map.qgz', 'maps/nested.qgz', 'second.qgs'], truncated: false,
+  })
+  await expect(execute({ action: 'list_projects' }, tmpdir())).rejects.toThrow('INVALID_INPUT')
+
+  const old = studio.lease('owner')
+  const pid = worker.pid!
+  const { layerId } = (await worker.inspect()).layers[0]!
+  const checkedPython = join(workspaceRoot, 'check-previous-pid')
+  const interpreter = "'" + python.replaceAll("'", "'\"'\"'") + "'"
+  await writeFile(checkedPython, [
+    '#!/bin/sh',
+    `if kill -0 ${pid} 2>/dev/null; then exit 73; fi`,
+    `exec ${interpreter} "$@"`,
+  ].join('\n') + '\n', { mode: 0o700 })
+  const editing = worker.sync(worker.projectRevision, { action: 'visibility', layerId, visible: false })
+  const switched = await execute({ action: 'switch', projectPath: 'second.qgs',
+    projectId: old.projectId, leaseGeneration: old.leaseGeneration }, workspaceRoot, checkedPython)
+  await expect(editing).resolves.toMatchObject({ project: { dirty: true } })
+  expect(switched).toMatchObject({ mode: 'mode_b', state: { project: { path: 'second.qgs', dirty: false } } })
+  const active = studio.lease('owner')
+  expect(() => process.kill(pid, 0)).toThrow()
+  expect(studio.current('owner', workspaceRoot).pid).not.toBe(pid)
+  expect(active.projectId).not.toBe(old.projectId)
+  expect(active.leaseGeneration).toBeGreaterThan(old.leaseGeneration)
+  expect(active.projectRevision).toBeGreaterThan(old.projectRevision)
+  await expect(worker.inspect()).rejects.toMatchObject({ code: 'STALE_LEASE' })
+  expect(() => studio.current('owner', workspaceRoot, old)).toThrow('STALE_LEASE')
+  await expect(execute({ action: 'render', projectId: old.projectId, leaseGeneration: old.leaseGeneration, view }))
+    .rejects.toThrow('STALE_LEASE')
+
+  const plain = studio.current('owner', workspaceRoot)
+  await plain.sync(plain.projectRevision, { action: 'visibility', layerId, visible: false })
+  expect(await studio.save(active)).toMatchObject({ state: { project: { path: 'second.qgs', dirty: false } } })
+  const reopened = await studio.switchProject(active, binding)
+  expect(reopened).toMatchObject({ state: { project: { path: 'map.qgz', dirty: false } },
+    draftRecovery: { available: true, stale: false, operationCount: 1 } })
+  expect(reopened.lease.leaseGeneration).toBeGreaterThan(active.leaseGeneration)
+}, 30000)
+
+it('persists successive checkpoints across a killed worker and recovers or discards them in one operation', async () => {
+  const { studio, worker, binding } = await fixture(false, true)
+  const original = await worker.inspect()
+  const { layerId } = original.layers.find(layer => layer.kind === 'vector')!
+  const { layoutId } = original.layouts[0]!
+  const inspected = await worker.interact(7, { action: 'inspect_layout', layoutId })
+  if (inspected.action !== 'inspect_layout') throw new Error('Missing layout')
+  const { itemId } = inspected.items.find(item => item.kind === 'label')!
+  const initialPng = await worker.render(view)
+  const key = studio.lease('owner')
+  const file = join(binding.workspaceRoot, '.gis-studio-drafts', key.projectId + '.json')
+  const checkpoint = async () => JSON.parse(await readFile(file, 'utf8'))
+  await worker.interact(7, {
+    action: 'set_layer_style', layerId, opacity: 0.4, classification: { kind: 'categorized', field: 'group' }, colorRamp: 'reds',
+  })
+  const first = await checkpoint()
+  expect(first).toMatchObject({ projectDigest: original.project.sha256, revision: 8, lease: key.leaseGeneration, operationCount: 1 })
+  await worker.interact(8, { action: 'update_layout_item', layoutId, itemId, changes: { text: 'Recovered label', fontSize: 16 } })
+  expect(await checkpoint()).toMatchObject({ projectDigest: first.projectDigest, revision: 9, operationCount: 2 })
+  await worker.interact(9, { action: 'set_layer_filter', layerId, expression: '"score" >= 20' })
+  expect(await checkpoint()).toMatchObject({ projectDigest: first.projectDigest, revision: 10, operationCount: 3 })
+  const editedPng = await worker.render(view)
+  expect(editedPng.png.equals(initialPng.png)).toBe(false)
+  await worker.interact(10, { action: 'select_features', layerId, fids: [9] })
+  expect(await checkpoint()).toMatchObject({ revision: 10, operationCount: 3 })
+
+  const pid = worker.pid!
+  process.kill(pid, 'SIGKILL')
+  await vi.waitFor(() => {
+    expect(worker.pid).toBeDefined()
+    expect(worker.pid).not.toBe(pid)
+  }, { timeout: 10000 })
+  const pending = await studio.projectState('owner', binding.workspaceRoot)
+  expect(pending).toMatchObject({ draftRecovery: { available: true, stale: false, operationCount: 3, revision: 10 },
+    state: { project: { dirty: false } } })
+  await expect(worker.interact(worker.projectRevision, { action: 'set_layer_style', layerId, opacity: 0.2 }))
+    .rejects.toMatchObject({ code: 'DRAFT_PENDING' })
+  await studio.close('owner')
+  const reopened = new QgisStudio()
+  onTestFinished(() => reopened.dispose())
+  const restoredWorker = await reopened.open('owner', binding)
+  const status = await reopened.projectState('owner', binding.workspaceRoot)
+  const { draftRecovery, lease } = status
+  if (!draftRecovery.available) throw new Error('Missing recovery prompt')
+  await expect(reopened.recoverDraft(lease, { revision: draftRecovery.revision - 1 }, view))
+    .rejects.toMatchObject({ code: 'STALE' })
+  const recovered = await reopened.recoverDraft(lease, { revision: draftRecovery.revision, lease: draftRecovery.lease }, view)
+  expect(recovered.state.project).toMatchObject({ dirty: true, sha256: original.project.sha256 })
+  expect(recovered.state.project.revision).toBeGreaterThan(status.state.project.revision)
+  expect(recovered.state.project.revision).toBeGreaterThan(draftRecovery.revision)
+  expect(recovered.preview.png.equals(editedPng.png)).toBe(true)
+  expect(await checkpoint()).toMatchObject({ lease: lease.leaseGeneration, revision: recovered.state.project.revision, operationCount: 3 })
+  expect(await restoredWorker.interact(restoredWorker.projectRevision, { action: 'query_attributes', layerId }))
+    .toMatchObject({ selectedFids: [], totalCount: 3 })
+  expect(await restoredWorker.interact(restoredWorker.projectRevision, { action: 'inspect_layout', layoutId }))
+    .toMatchObject({ items: expect.arrayContaining([expect.objectContaining({ text: 'Recovered label', fontSize: 16 })]) })
+
+  expect(await reopened.discardDraft(lease)).toMatchObject({
+    draftRecovery: { available: false }, state: { project: { sha256: original.project.sha256, dirty: false } },
+  })
+  await expect(stat(file)).rejects.toMatchObject({ code: 'ENOENT' })
+  expect((await restoredWorker.render(view)).png.equals(initialPng.png)).toBe(true)
+}, 30000)
+
+it('refuses a draft for externally changed bytes and clears the next draft only after explicitly saving', async () => {
+  const { studio, worker, binding } = await fixture()
+  const canonical = join(binding.workspaceRoot, binding.projectPath)
+  const { layerId } = (await worker.inspect()).layers[0]!
+  const edit = { action: 'visibility', layerId, visible: false } as const
+  const file = join(binding.workspaceRoot, '.gis-studio-drafts', studio.lease('owner').projectId + '.json')
+  await worker.sync(7, edit)
+  await studio.close('owner')
+  editArchive(canonical, 'rename')
+  const updated = await readFile(canonical)
+  const next = await studio.open('owner', binding)
+  const { lease, draftRecovery } = await studio.projectState('owner', binding.workspaceRoot)
+  expect(draftRecovery).toMatchObject({ available: true, stale: true, operationCount: 1 })
+  await expect(studio.recoverDraft(lease, {}, view)).rejects.toMatchObject({ code: 'DRAFT_STALE' })
+  await expect(studio.save(lease)).rejects.toMatchObject({ code: 'DRAFT_PENDING' })
+  expect(await readFile(canonical)).toEqual(updated)
+
+  await studio.discardDraft(lease)
+  await next.sync(next.projectRevision, edit)
+  const uncommitted = await readFile(file)
+  const preview = await next.render(view)
+  expect(await readFile(canonical)).toEqual(updated)
+  const saved = await studio.save(lease, next.projectRevision)
+  expect(saved.state.project.dirty).toBe(false)
+  expect(saved.newSha256).not.toBe(createHash('sha256').update(updated).digest('hex'))
+  expect(saved.newSha256).toBe(createHash('sha256').update(await readFile(canonical)).digest('hex'))
+  await expect(stat(file)).rejects.toMatchObject({ code: 'ENOENT' })
+  expect((await next.render(view)).png.equals(preview.png)).toBe(true)
+  await studio.close('owner')
+  const lock = canonical + '.studio.lock'
+  const closed = JSON.parse(await readFile(lock, 'utf8'))
+  await writeFile(file, uncommitted, { mode: 0o600 })
+  await writeFile(lock, JSON.stringify({
+    ...closed, state: 'committing', baseSha256: createHash('sha256').update(updated).digest('hex'),
+    newSha256: saved.newSha256, modeBSave: true,
+  }))
+  await studio.open('owner', binding)
+  expect(await studio.projectState('owner', binding.workspaceRoot)).toMatchObject({
+    state: { layers: [{ visible: false }], layouts: [{ name: 'Updated sheet' }] }, draftRecovery: { available: false },
+  })
+  await expect(stat(file)).rejects.toMatchObject({ code: 'ENOENT' })
+}, 30000)
+
+it('refuses linked draft storage without changing the project or following the link', async () => {
+  const { studio, worker, binding } = await fixture()
+  const { layerId } = (await worker.inspect()).layers[0]!
+  const draftDir = join(binding.workspaceRoot, '.gis-studio-drafts')
+  const outside = join(binding.workspaceRoot, 'elsewhere')
+  await mkdir(outside, { mode: 0o700 })
+  await symlink(outside, draftDir)
+  const edit = { action: 'visibility', layerId, visible: false } as const
+  await expect(worker.sync(7, edit)).rejects.toMatchObject({ code: 'DRAFT_FAILED' })
+  expect(await readdir(outside)).toEqual([])
+  expect((await worker.inspect()).project.dirty).toBe(false)
+  await rm(draftDir)
+  await worker.sync(7, edit)
+  const draft = join(draftDir, studio.lease('owner').projectId + '.json')
+  const linked = join(outside, 'linked.json')
+  await link(draft, linked)
+  const before = await readFile(linked)
+  await expect(studio.discardDraft(studio.lease('owner'))).rejects.toMatchObject({ code: 'DRAFT_FAILED' })
+  expect(await readFile(linked)).toEqual(before)
 }, 30000)

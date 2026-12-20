@@ -14,6 +14,7 @@ QGIS Studio 将会话已保存的工程渲染为 PNG，并按显示像素拾取�
 ## 目录
 
 - [配置](#configuration)
+- [切换工程与恢复编辑](#switch-projects-and-recover-edits)
 - [渲染与选择](#rendering-and-selection)
 - [制图](#cartography)
 - [桌面交接](#desktop-handover)
@@ -29,12 +30,21 @@ QGIS Studio 将会话已保存的工程渲染为 PNG，并按显示像素拾取�
 
 要允许工具打开工程，请在 Studio 配置中将 `trustedRoots` 设为已审阅工作区的规范绝对路径列表。默认列表为空。会话目录必须位于其中一个根目录内或与其相同。默认 `python` 为 `/usr/bin/python3`，`timeoutMs` 为 15000。仅授权可信工作区，工具可打开其中的工程并提交桌面编辑。
 
-宿主调用 `ctx.gisQgisStudio.open(sessionId, binding)`，传入获准的绝对路径 `workspaceRoot`、以 `.qgz` 结尾的相对路径 `projectPath`、PyQGIS 解释器绝对路径 `python`、正整数请求时限 `timeoutMs` 和非负初始版本 `initialRevision`。可选的 `assets` 将已批准的 ID 映射到含 `format` 和 XML 正文 `document` 的可信文档。仅打开已审阅的工程、数据源和文档。进程的私有配置隔离设置和缓存，不提供运行不可信工程的操作系统沙箱。
+宿主调用 `ctx.gisQgisStudio.open(sessionId, binding)`，传入获准的绝对路径 `workspaceRoot`、以 `.qgz` 或 `.qgs` 结尾的相对路径 `projectPath`、PyQGIS 解释器绝对路径 `python`、正整数请求时限 `timeoutMs` 和非负初始版本 `initialRevision`。可选的 `assets` 将已批准的 ID 映射到含 `format` 和 XML 正文 `document` 的可信文档。仅打开已审阅的工程、数据源和文档。进程的私有配置隔离设置和缓存，不提供运行不可信工程的操作系统沙箱。
+
+<a id="switch-projects-and-recover-edits"></a>
+## 切换工程与恢复编辑
+
+使用 `gis.qgis.handover` 的 `list_projects` 列出获准工作区内的工程路径，并用 `open` 打开。工程已打开时，向 `switch` 传入目标 `projectPath` 和当前 `projectId`、`leaseGeneration`。Studio 完成已接收的请求并等待 Qt 退出，再以更高的租约代次打开目标工程。查看器请求传入当前租约可以让旧工程的请求收到 `STALE_LEASE`。
+
+每次成功的持久编辑都会替换 `.gis-studio-drafts/` 下的工程草稿。切换和关闭会保留草稿。崩溃后 Studio 重新打开已保存的工程，`open`、`switch` 和 `status` 返回 `draftRecovery`。向 `recover_draft` 传入当前租约，即可在内存中恢复草稿并渲染预览。可在 `draft` 中传入提示里的 `projectDigest`、`revision` 和 `lease` 检查目标。对应旧文件内容的草稿仅可丢弃。
+
+向 `save` 传入当前租约可替换已保存文件并清除草稿。Studio 会在替换前核对已保存文件的摘要。用 `discard_draft` 移除草稿及对应的内存编辑。宿主可调用 `listProjects`、`switchProject`、`projectState`、`recoverDraft`、`discardDraft` 和 `save` 使用相同功能。宿主的恢复结果包括 PNG。
 
 <a id="rendering-and-selection"></a>
 ## 渲染与选择
 
-通过 `gis.qgis.handover` 的 `open` 动作传入会话相对路径 `projectPath`。将返回的 `projectRevision` 和 `view` 传给 `render`。将返回的版本与 `requestSeq` 和 `pixel` 一起传给 `pick`。结果 `selection` 为要素标识或 null。在[数据预览](../data-preview/README.zh.md)中打开同一个 `.qgz` 即可查看当前帧并添加选择。使用 `close` 停止工作进程并释放锁，未提交的更改会丢失。
+通过 `gis.qgis.handover` 的 `open` 动作传入会话相对路径 `projectPath`。将返回的 `projectRevision` 和 `view` 传给 `render`。将返回的版本与 `requestSeq` 和 `pixel` 一起传给 `pick`。结果 `selection` 为要素标识或 null。在[数据预览](../data-preview/README.zh.md)中打开同一个 `.qgz` 即可查看当前帧并添加选择。使用 `close` 停止工作进程并释放锁。
 
 在返回的工作进程对象上调用 `render({ width, height, extent })`。宽高各支持 1–4096 像素。范围按西、南、东、北顺序使用工程坐标。显示 PNG 时保留返回的实际范围、`projectRevision` 和 `requestSeq`。新渲染或编辑会使旧帧失效。收到 `STALE` 时丢弃该结果并使用最新帧。
 
@@ -90,7 +100,7 @@ QGIS Studio 将会话已保存的工程渲染为 PNG，并按显示像素拾取�
 <a id="dev-note"></a>
 ## 开发备注
 
-一个常驻离屏子进程在 Qt 主线程上执行同步绘制和要素查询。每个进程独享主目录、XDG 目录、临时目录和 QGIS 配置。进程成功提供服务后若崩溃，旧帧立即失效，并自动尝试从已保存文件重载一次。未保存的编辑会丢失。重载失败时检查 `recoveryError` 并重新读取工程。更换进程前等待 `ctx.gisQgisStudio.close(sessionId)` 完成，该操作会等待进程退出并清理目录。
+一个常驻离屏子进程在 Qt 主线程上执行同步绘制和要素查询。每个进程独享主目录、XDG 目录、临时目录和 QGIS 配置。进程成功提供服务后若崩溃，旧帧立即失效，并自动尝试从已保存文件重载一次。重载失败时检查 `recoveryError` 并重新读取工程。
 
 <a id="model-experience"></a>
 ## 模型体验
@@ -113,6 +123,7 @@ QGIS Studio 将会话已保存的工程渲染为 PNG，并按显示像素拾取�
 ## 已知限制与后续工作
 
 - 模式 B 读取本地 OGR 与 GDAL 图层。SHA-256 摘要涵盖数据文件和图层描述。共享文件内其他内容的变化也可能使选择失效。请使用没有待提交事务的独立数据文件。
+- 模式 B 使用 Linux 文件描述符路径查找工程和存储草稿。每份草稿最多包含 8 MiB 的压缩工程数据，要素选择为临时状态。普通 `.qgs` 工程使用模式 B，支持保存内容独立的工程文件。
 - 每页最多返回 200 行属性，每个图层最多选择 1,000 个要素。分类最多支持 64 类。栅格分类读取不超过 262,144 个像元的波段精确值。连续着色和栅格分级在每个轴向最多采样 256 个像元。
 - 这是建议锁，所有写入者都须遵守。最终摘要和文件身份检查无法阻止忽略锁的进程在重命名的瞬间写入。
 - Studio 接受含一个根目录 QGS 文件、解压总量不超过 512 MiB 的归档。仅提交工程归档。串流要求 OGR 或 GDAL 文件通过相对路径指向获准工作区内部。请使用单文件数据源，或配有标准小写扩展名附属文件的 Shapefile。私有工作区的数据编辑会被丢弃。

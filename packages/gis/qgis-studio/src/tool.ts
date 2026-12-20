@@ -1,14 +1,14 @@
 /** Session-bound Studio actions. PNG bytes and WebSocket protocols stay outside tool results. */
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { randomUUID } from 'node:crypto'
-import { lstat, realpath } from 'node:fs/promises'
-import { isAbsolute, join, relative, sep } from 'node:path'
+import { isAbsolute, relative, sep } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import { defineTool, ToolArgsError, type ToolRunContext } from '@deepseek-ai/dsh-tools'
 import type { QgisStudio } from './index.ts'
 import type { ModeAPeer, ModeAGateway } from './mode-a-gateway.ts'
-import type { LeaseKey } from './project.ts'
-import { StudioError, wire } from './protocol.ts'
+import type { LeaseKey, ProjectLease } from './project.ts'
+import { draftGuard, StudioError, wire } from './protocol.ts'
+import { approvedProject } from './workspace.ts'
 
 type DesktopAction = 'mode_a_start' | 'mode_a_ticket'
 type Ticket = ReturnType<ModeAGateway['mint']>
@@ -77,26 +77,23 @@ interface OpenConfig {
   registryRoot?: string | undefined
 }
 
-async function approved(root: string, projectPath: string, config: OpenConfig) {
-  const trusted = config.trustedRoots.some((base) => {
+function trustedWorkspace(root: string, config?: OpenConfig): config is OpenConfig {
+  return isAbsolute(root) && (config?.trustedRoots.some((base) => {
     const part = relative(base, root)
     return part !== '..' && !part.startsWith('..' + sep) && !isAbsolute(part)
-  })
-  if (!trusted || !isAbsolute(root) || projectPath.length > 4096 || !/\.qgz$/iu.test(projectPath)
-    || /[\\:\0]/u.test(projectPath) || projectPath.split('/').some(p => !p || p === '.' || p === '..')) {
-    throw new StudioError('INVALID_INPUT')
-  }
-  const path = join(root, projectPath)
-  try {
-    const info = await lstat(path)
-    if (!info.isFile() || info.nlink !== 1 || await realpath(root) !== root || await realpath(path) !== path) {
-      throw new StudioError('INVALID_INPUT')
-    }
-  } catch (cause) { throw new StudioError('INVALID_INPUT', { cause }) }
+  }) ?? false)
+}
+
+async function approved(root: string, projectPath: string, config: OpenConfig) {
+  await approvedProject(root, projectPath)
   return {
     workspaceRoot: root, projectPath, python: config.python, timeoutMs: config.timeoutMs,
     registryRoot: config.registryRoot, initialRevision: 1,
   }
+}
+
+function publicLease({ mode, projectId, leaseGeneration, projectRevision, baseSha256 }: ProjectLease) {
+  return { mode, projectId, leaseGeneration, projectRevision, baseSha256 }
 }
 
 /** @param studio - Session-scoped project registry.
@@ -106,15 +103,19 @@ async function approved(root: string, projectPath: string, config: OpenConfig) {
 export function handoverTool(studio: QgisStudio, config?: OpenConfig) {
   return defineTool({
     name: toolName,
-    description: 'Open a reviewed workspace .qgz by projectPath. Render a view {width,height,extent:[west,south,east,north]} '
+    description: 'List approved workspace projects with list_projects, then open a .qgz or .qgs by projectPath. '
+      + 'Use switch with the current projectId and leaseGeneration and the next projectPath. '
+      + 'Check draftRecovery on open or status. Use recover_draft, discard_draft or save with the current lease. '
+      + 'Render a view {width,height,extent:[west,south,east,north]} '
       + 'at projectRevision, then pick a pixel {x,y,layerId?} with that revision and requestSeq. Check status or begin '
       + 'desktop editing of a clean project. Probe helpers with mode_a_probe. Only an authenticated viewer can start or '
       + 'request a ticket. Commit to replace the saved project or abort to discard the copy using projectId and '
       + 'leaseGeneration from begin. Use interact at projectRevision for layer styling, filters, attribute pages, '
-      + 'map selection and print layout items. Close releases the lock and discards unsaved edits.',
+      + 'map selection and print layout items. Close releases the lock and keeps the draft.',
     parameters: {
       action: { type: 'string', required: true, enum: ['status', 'begin', 'commit', 'abort', 'open', 'render', 'pick',
-        'mode_a_probe', 'mode_a_start', 'mode_a_ticket', 'close', 'interact'] },
+        'mode_a_probe', 'mode_a_start', 'mode_a_ticket', 'close', 'interact',
+        'list_projects', 'switch', 'recover_draft', 'discard_draft', 'save'] },
       projectId: { type: 'string' },
       leaseGeneration: { type: 'integer' },
       layoutId: { type: 'string', description: 'Optional print layout ID for render.' },
@@ -123,6 +124,8 @@ export function handoverTool(studio: QgisStudio, config?: OpenConfig) {
       requestSeq: { type: 'integer' },
       view: { type: 'object', additionalProperties: true },
       pixel: { type: 'object', additionalProperties: true },
+      draft: { type: 'object', additionalProperties: true, description: 'Optional recovery guard from draftRecovery. '
+        + 'Supply projectDigest, revision and/or lease.' },
       command: { type: 'object', additionalProperties: true, description: 'For interact, pass an action and its fields. '
         + 'set_layer_style uses layerId and opacity (0..1), colorRamp (named palette or hex stops), or classification. '
         + 'Classification kind is single, categorized or graduated. Use a vector field or raster band. '
@@ -151,8 +154,23 @@ export function handoverTool(studio: QgisStudio, config?: OpenConfig) {
           const status = studio.modeA.probe()
           return { ...status, missingHelpers: [...status.missingHelpers] }
         }
+        const key = projectId && leaseGeneration !== undefined ? { sessionId, projectId, leaseGeneration } : undefined
+        if ((projectId !== undefined || leaseGeneration !== undefined) && !key) throw new StudioError('STALE_LEASE')
+        if (action === 'list_projects') {
+          if (!trustedWorkspace(root, config) || agent.id !== sessionId) throw new StudioError('INVALID_INPUT')
+          return await studio.listProjects(root)
+        }
+        if (action === 'switch') {
+          if (!trustedWorkspace(root, config) || !projectPath || agent.id !== sessionId) throw new StudioError('INVALID_INPUT')
+          if (!key) throw new StudioError('STALE_LEASE')
+          const binding = await approved(root, projectPath, config)
+          signal.throwIfAborted()
+          const { state, lease, draftRecovery } = await studio.switchProject(key, binding)
+          return { ...publicLease(lease), state, draftRecovery }
+        }
         if (action === 'open') {
-          if (!config || !projectPath || agent.id !== sessionId) throw new StudioError('INVALID_INPUT')
+          if (key) throw new StudioError('STALE_LEASE')
+          if (!trustedWorkspace(root, config) || !projectPath || agent.id !== sessionId) throw new StudioError('INVALID_INPUT')
           const binding = await approved(root, projectPath, config)
           signal.throwIfAborted()
           await studio.open(sessionId, binding)
@@ -161,7 +179,21 @@ export function handoverTool(studio: QgisStudio, config?: OpenConfig) {
             signal.throwIfAborted()
           }
         }
-        const worker = studio.current(sessionId, root)
+        const worker = studio.current(sessionId, root, key)
+        if (action === 'recover_draft' || action === 'discard_draft' || action === 'save') {
+          if (!key) throw new StudioError('STALE_LEASE')
+          if (action !== 'recover_draft') {
+            const result = action === 'save' ? await studio.save(key, projectRevision) : await studio.discardDraft(key)
+            const { lease, ...state } = result
+            return { ...publicLease(lease), ...state }
+          }
+          const guard = draftGuard.safeParse(args.draft ?? {})
+          const requested = wire.view.optional().safeParse(view)
+          if (!guard.success || !requested.success) throw new StudioError('INVALID_INPUT')
+          const { preview, lease, ...result } = await studio.recoverDraft(key, guard.data, requested.data)
+          const { png, ...frame } = preview
+          return { ...publicLease(lease), ...result, preview: { ...frame, bytes: png.length } }
+        }
         if (action === 'interact') {
           const parsed = wire.interaction.safeParse(command)
           if (!parsed.success || projectRevision === undefined) throw new StudioError('INVALID_INPUT')
@@ -193,15 +225,16 @@ export function handoverTool(studio: QgisStudio, config?: OpenConfig) {
         }
         if (action === 'open' || action === 'status' || action === 'begin') {
           const lease = action === 'begin' ? await studio.beginModeAHandover(sessionId) : studio.lease(sessionId)
-          return { mode: lease.mode, projectId: lease.projectId, leaseGeneration: lease.leaseGeneration,
-            projectRevision: lease.projectRevision, baseSha256: lease.baseSha256 }
+          const summary = publicLease(lease)
+          if (lease.mode !== 'mode_b' || action === 'begin') return summary
+          const { draftRecovery, state } = await studio.projectState(sessionId, root)
+          return { ...summary, projectRevision: state.project.revision, state, draftRecovery }
         }
-        if (!projectId || leaseGeneration === undefined) {
+        if (!key) {
           throw new ToolArgsError([action === 'commit' || action === 'abort'
             ? 'Commit and abort require the projectId and leaseGeneration returned by begin.'
             : 'Supply the projectId and leaseGeneration returned by begin.'])
         }
-        const key = { sessionId, projectId, leaseGeneration }
         if (action === 'mode_a_start' || action === 'mode_a_ticket') {
           const call = studio.desktop.authorize(exec, action, key)
           if (action === 'mode_a_start') {
@@ -214,7 +247,7 @@ export function handoverTool(studio: QgisStudio, config?: OpenConfig) {
           return { backend: ticket.backend, expiresAt: ticket.expiresAt, viewer: ticket.viewer }
         }
         const result = action === 'commit' ? await studio.commitModeAHandover(key) : await studio.abortModeAHandover(key)
-        return { mode: result.mode, projectId, leaseGeneration, projectRevision: result.projectRevision,
+        return { mode: result.mode, projectId: key.projectId, leaseGeneration: key.leaseGeneration, projectRevision: result.projectRevision,
           ...('newSha256' in result && typeof result.newSha256 === 'string' ? { newSha256: result.newSha256 } : {}) }
       } catch (error) {
         if (error instanceof StudioError) throw new ToolArgsError([error.message])

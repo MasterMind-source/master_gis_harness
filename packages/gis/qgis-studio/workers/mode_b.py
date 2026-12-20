@@ -7,7 +7,9 @@ from pathlib import Path
 import re
 import stat
 import sys
+import tempfile
 import threading
+from xml.etree import ElementTree as ET
 from xml.parsers import expat
 import zipfile
 
@@ -17,14 +19,14 @@ from qgis.PyQt.QtXml import QDomDocument
 from qgis.core import (
     Qgis, QgsApplication, QgsFeatureRequest, QgsLayoutExporter, QgsLayoutItemMap,
     QgsMapRendererCustomPainterJob, QgsMapSettings, QgsPrintLayout, QgsProject,
-    QgsReadWriteContext, QgsRectangle, QgsVectorLayer,
+    QgsReadWriteContext, QgsRectangle, QgsStyle, QgsVectorLayer,
 )
 
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from asset_bindings import apply_qml, template_layout
 from layer_interaction import (
-    Refused, bounds, closest_feature, features_with_fids, query_attributes, require,
+    Refused, _predicate, bounds, closest_feature, features_with_fids, query_attributes, require,
     select_features, set_layer_filter, set_layer_style, wire_fid,
 )
 from layout_interaction import inspect_layout, update_layout_item
@@ -39,7 +41,7 @@ def stamp(path, root):
     return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
 
 
-def validate_archive(path):
+def validate_archive(path, checkpoint=False):
     """Accept QGIS's inert public DOCTYPE, never an internal subset or entity declaration."""
     def valid(condition):
         require(condition, "INVALID_PROJECT")
@@ -63,7 +65,26 @@ def validate_archive(path):
         nonlocal depth
         depth -= 1
 
+    parser = expat.ParserCreate()
+    parser.StartDoctypeDeclHandler = doctype
+    parser.EntityDeclHandler = lambda *_: valid(False)
+    parser.ExternalEntityRefHandler = lambda *_: 0
+    parser.StartElementHandler = start
+    parser.EndElementHandler = end
+
+    def parse(stream):
+        parser.ParseFile(stream)
+        valid(layers)
+        if checkpoint:
+            stream.seek(0)
+            return ET.fromstring(stream.read())
+        return None
+
     try:
+        if path.suffix.lower() == ".qgs":
+            valid(path.stat().st_size <= 512 * 1024 * 1024)
+            with path.open("rb") as stream:
+                return parse(stream)
         with zipfile.ZipFile(path) as archive:
             entries = archive.infolist()
             valid(len(entries) == len(set(archive.namelist())))
@@ -74,15 +95,10 @@ def validate_archive(path):
                       and ".." not in name.split("/") and not stat.S_ISLNK(entry.external_attr >> 16))
             projects = [entry for entry in entries if entry.filename.lower().endswith(".qgs")]
             valid(len(projects) == 1 and "/" not in projects[0].filename and archive.testzip() is None)
-            parser = expat.ParserCreate()
-            parser.StartDoctypeDeclHandler = doctype
-            parser.EntityDeclHandler = lambda *_: valid(False)
-            parser.ExternalEntityRefHandler = lambda *_: 0
-            parser.StartElementHandler = start
-            parser.EndElementHandler = end
+            if checkpoint:
+                valid(projects[0].file_size <= 64 * 1024 * 1024)
             with archive.open(projects[0]) as stream:
-                parser.ParseFile(stream)
-            valid(layers)
+                return parse(stream)
     except Exception as error:
         raise Refused("INVALID_PROJECT") from error
 
@@ -111,6 +127,16 @@ def layout_info(layout):
                         for item in frames(layout)])
 
 
+def empty_style_attachment(name):
+    if not re.fullmatch(r"[A-Za-z0-9]{6}_styles\.db", Path(name).name):
+        return False
+    style = QgsStyle()
+    return style.load(name) and not any((
+        style.symbolCount(), style.colorRampCount(), style.textFormatCount(), style.labelSettingsCount(),
+        style.legendPatchShapesCount(), style.symbol3DCount(), style.tags(), style.smartgroupNames(),
+    ))
+
+
 class Studio:
     def __init__(self, root, relative, revision):
         self.root = Path(root)
@@ -129,13 +155,104 @@ class Studio:
         validate_archive(self.path)
         require(self.project.read(str(self.path), Qgis.ProjectReadFlag.ForceReadOnlyLayers),
                 "PROJECT_FAILED")
+        self.bind_sources()
+        self.check_data()
+
+    def bind_sources(self):
         self.tree = self.project.layerTreeRoot()
         self.manager = self.project.layoutManager()
         for layer in self.project.mapLayers().values():
             require(layer.isValid() and layer.providerType() in ("ogr", "gdal"), "PROJECT_FAILED")
             source = Path(layer.source().split("|", 1)[0])
             self.sources[layer.id()] = (source, stamp(source, self.root))
-        self.check_data()
+
+    def write_project(self, path, force_absolute=False):
+        dirty = self.project.isDirty()
+        paths = self.project.filePathStorage()
+        try:
+            if force_absolute:
+                self.project.setFilePathStorage(Qgis.FilePathType.Absolute)
+            require(self.project.write(str(path)), "SAVE_FAILED")
+        finally:
+            self.project.setFileName(str(self.path))
+            self.project.setFilePathStorage(paths)
+            self.project.setDirty(dirty)
+
+    def checkpoint(self):
+        relative_paths = self.project.filePathStorage() == Qgis.FilePathType.Relative
+        try:
+            with tempfile.TemporaryDirectory(dir=Path.cwd()) as directory:
+                path = Path(directory) / "snapshot.qgz"
+                self.write_project(path, force_absolute=True)
+                require(path.stat().st_size <= 8 * 1024 * 1024, "SYNC_FAILED")
+                self.validate_checkpoint(validate_archive(path, checkpoint=True))
+                archive = base64.b64encode(path.read_bytes()).decode("ascii")
+        except Refused as error:
+            raise Refused("SYNC_FAILED") from error
+        return dict(archive=archive, relativePaths=relative_paths,
+                    styles=[dict(layerId=key, asset=asset) for key, asset in self.styles.items()],
+                    templates=[dict(name=key, asset=asset) for key, asset in self.templates.items()])
+
+    def validate_checkpoint(self, document):
+        baseline = self.project.mapLayers()
+        layers = document.findall("./projectlayers/maplayer")
+        require(len(layers) == len(baseline) and {item.findtext("id") for item in layers} == baseline.keys(), "SYNC_FAILED")
+        for item in layers:
+            layer = baseline[item.findtext("id")]
+            current = layer.source().partition("|subset=")
+            saved = (item.findtext("datasource") or "").partition("|subset=")
+            require(item.findtext("provider") == layer.providerType() and saved[0] == current[0], "SYNC_FAILED")
+            if saved[1] and saved[2] != current[2]:
+                require(isinstance(layer, QgsVectorLayer), "SYNC_FAILED")
+                _predicate(layer, saved[2])
+        for element in document.iter():
+            if element.tag.lower() in {"pythoncode", "expressionfunctions", "expressionfunction"}:
+                require(not (element.text or "").strip() and not list(element), "SYNC_FAILED")
+
+    def restore_draft(self, checkpoint):
+        try:
+            with tempfile.TemporaryDirectory(dir=Path.cwd()) as directory:
+                path = Path(directory) / "snapshot.qgz"
+                payload = base64.b64decode(checkpoint["archive"], validate=True)
+                require(len(payload) <= 8 * 1024 * 1024, "SYNC_FAILED")
+                path.write_bytes(payload)
+                self.validate_checkpoint(validate_archive(path, checkpoint=True))
+                require(self.project.read(str(path), Qgis.ProjectReadFlag.ForceReadOnlyLayers), "SYNC_FAILED")
+                self.project.setFileName(str(self.path))
+                paths = Qgis.FilePathType.Relative if checkpoint["relativePaths"] else Qgis.FilePathType.Absolute
+                self.project.setFilePathStorage(paths)
+                self.bind_sources()
+        except Exception as error:
+            raise Refused("SYNC_FAILED") from error
+        self.styles = {row["layerId"]: row["asset"] for row in checkpoint["styles"]}
+        self.templates = {row["name"]: row["asset"] for row in checkpoint["templates"]}
+        self.digests.clear()
+        self.frame = None
+        self.revision += 1
+        self.project.setDirty(True)
+        return self.inspect()
+
+    def stage_save(self, params):
+        path = self.path.parent / params["file"]
+        require(path.parent == self.path.parent and path.parent.resolve() == path.parent
+                and re.fullmatch(r"\.studio-[a-f0-9]{64}-[a-f0-9-]{36}\.qg[sz]", path.name)
+                and path.suffix == self.path.suffix.lower() and not os.path.lexists(path), "SAVE_FAILED")
+        auxiliary = path.with_suffix(".qgd")
+        attachments = path.with_name(path.stem + "_attachments.zip")
+        require(not os.path.lexists(auxiliary) and not os.path.lexists(attachments), "SAVE_FAILED")
+        if path.suffix == ".qgs":
+            # An empty default style database can be recreated on read.
+            require(all(map(empty_style_attachment, self.project.attachedFiles())), "SAVE_FAILED")
+        try:
+            self.write_project(path)
+            require(not os.path.lexists(auxiliary), "SAVE_FAILED")
+            stamp(path, self.root)
+            validate_archive(path)
+            with path.open("rb") as stream:
+                return dict(sha256=hashlib.file_digest(stream, "sha256").hexdigest())
+        finally:
+            auxiliary.unlink(missing_ok=True)
+            attachments.unlink(missing_ok=True)
 
     def check_data(self):
         require(stamp(self.path, self.root) == self.project_stamp, "DATA_CHANGED")
@@ -225,6 +342,18 @@ class Studio:
         self.frame = self.seq, settings
         return dict(width=image.width(), height=image.height(), extent=bounds(settings.visibleExtent()),
                     png=base64.b64encode(buffer.data()).decode("ascii"))
+
+    def default_view(self, _params):
+        settings = QgsMapSettings()
+        settings.setDestinationCrs(self.project.crs())
+        settings.setTransformContext(self.project.transformContext())
+        settings.setLayers(self.tree.layerOrder())
+        rect = settings.fullExtent()
+        if rect.isNull():
+            rect = QgsRectangle(-1, -1, 1, 1)
+        elif rect.isEmpty():
+            rect.grow(1)
+        return dict(width=768, height=512, extent=bounds(rect))
 
     def pick(self, params):
         require(self.frame and self.frame[0] == params["frameSeq"], "STALE")
@@ -386,7 +515,8 @@ class Studio:
         else:
             operation = {"render": self.render, "pick": self.pick, "verify": self.verify,
                          "export": self.export, "sync": self.sync, "renderLayout": self.render_layout,
-                         "interact": self.interact}[method]
+                         "interact": self.interact, "restoreDraft": self.restore_draft,
+                         "stageSave": self.stage_save, "defaultView": self.default_view}[method]
             result = operation(request["params"])
         self.check_data()
         return result
@@ -406,7 +536,11 @@ def main():
                 if studio is None:
                     studio = Studio(sys.argv[1], sys.argv[2], request["projectRevision"])
                 response["value"] = studio.dispatch(request)
+                if request.get("checkpoint"):
+                    response["checkpoint"] = studio.checkpoint()
+                    studio.check_data()
                 response["projectRevision"] = studio.revision
+                response["projectDigest"] = studio.sha
             except Refused as error:
                 response["error"] = str(error)
             except Exception:

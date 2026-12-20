@@ -12,14 +12,17 @@
   en: e915fedd8d186eb8
   zh: ee5fb6b4a3a4f3b8
 /deepseek-ai-dsh-gis-qgis-studio/table-of-contents:
-  en: afcffaa76e97417d
-  zh: e5d3b4b15dc757ec
+  en: 1c4177223395f5ed
+  zh: b871df2052cf0991
 /deepseek-ai-dsh-gis-qgis-studio/configuration:
-  en: 19d37c356a9be762
-  zh: 11ee2f2edf42e483
+  en: 58c4593354d09857
+  zh: 9cedadffa976d4f2
+/deepseek-ai-dsh-gis-qgis-studio/switch-projects-and-recover-edits:
+  en: 5c5ce2cf3c8d7ea4
+  zh: 3703e6ffa243eea2
 /deepseek-ai-dsh-gis-qgis-studio/rendering-and-selection:
-  en: 85fbc1f933121990
-  zh: 15429c2dfa5726fb
+  en: 4c6c60a673df5316
+  zh: e851899827a4edeb
 /deepseek-ai-dsh-gis-qgis-studio/cartography:
   en: 3d92567759fa2081
   zh: 31c0c507e04e32f8
@@ -30,8 +33,8 @@
   en: 91f1c053c3119a4a
   zh: b9241f2545f33998
 /deepseek-ai-dsh-gis-qgis-studio/dev-note:
-  en: 8db4174b4d6ff296
-  zh: 7045339c53d11a67
+  en: 5ff14e46f88dad14
+  zh: 15b9a08e4e750107
 /deepseek-ai-dsh-gis-qgis-studio/model-experience:
   en: 215e7ba838619b7b
   zh: a311da3843709f90
@@ -48,5 +51,5 @@
   en: 5966868c3a149910
   zh: 3d4c02fdf3b477e7
 /deepseek-ai-dsh-gis-qgis-studio/known-limitations-and-deferred-work:
-  en: 51b09b4e0f351c66
-  zh: 584c54ae380f08cb
+  en: 3d38d5b098c4968d
+  zh: e6528dac6882cdb4

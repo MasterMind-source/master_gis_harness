@@ -75,8 +75,40 @@ const layoutItemState = z.discriminatedUnion('kind', [
   z.strictObject({ ...layoutItem, kind: z.literal('other') }),
 ])
 
+/** Relative file names accepted by Mode B, including plain QGIS projects. */
+export const projectPathSchema = z.string().max(4096).refine(value =>
+  /\.qg[zs]$/iu.test(value) && !/[\\:\0]/u.test(value)
+  && !value.split('/').some(part => !part || part === '.' || part === '..' || part === '.gis-studio-drafts'))
+
+/** Metadata for the last acknowledged persistent edit. */
+export const draftIdentity = z.strictObject({
+  projectDigest: digest,
+  revision,
+  lease: z.int().positive(),
+})
+/** Optional revision and identity from a recovery prompt. */
+export const draftGuard = draftIdentity.partial()
+
+/** Draft state suitable for a recovery prompt. The QGIS payload stays on the Host. */
+export type DraftRecovery =
+  | { available: false }
+  | (z.output<typeof draftIdentity> & {
+    available: true
+    stale: boolean
+    updatedAt: string
+    operationCount: number
+    summary: string
+  })
+
 /** Wire schemas used by the owning Host and its cartography tools. */
 export const wire = {
+  checkpoint: z.strictObject({
+    archive: z.base64().min(4).max(11184812),
+    relativePaths: z.boolean(),
+    styles: z.array(z.strictObject({ layerId: id, asset: assetMetadata })).max(1000),
+    templates: z.array(z.strictObject({ name: label, asset: assetMetadata })).max(1000),
+  }),
+  staged: z.strictObject({ sha256: digest }),
   interaction: z.discriminatedUnion('action', [
     z.strictObject({
       action: z.literal('set_layer_style'), layerId: id,
@@ -151,9 +183,10 @@ export const wire = {
     layoutId: id, template_asset: assetMetadata.exactOptional(), style_assets: z.array(assetMetadata).exactOptional(),
   }),
   response: z.strictObject({
-    projectRevision: revision, requestSeq: revision, value: z.unknown(),
+    projectRevision: revision, requestSeq: revision, value: z.unknown(), checkpoint: z.unknown().optional(),
+    projectDigest: digest.optional(),
     error: z.enum([
-      'INVALID_INPUT', 'INVALID_EXPRESSION', 'DATA_CHANGED', 'STALE', 'SYNC_FAILED', 'PROJECT_FAILED', 'INVALID_PROJECT',
+      'INVALID_INPUT', 'INVALID_EXPRESSION', 'DATA_CHANGED', 'STALE', 'SYNC_FAILED', 'PROJECT_FAILED', 'INVALID_PROJECT', 'SAVE_FAILED',
     ]).optional(),
   }),
 }
@@ -168,9 +201,14 @@ type StudioCode = NonNullable<z.infer<typeof wire.response>['error']> | 'CRASH' 
   | 'LOCK_CONFLICT' | 'LOCK_LOST' | 'MODE_CONFLICT' | 'DIRTY_PROJECT' | 'STALE_LEASE' | 'CAS_CONFLICT'
   | 'WRITE_UNKNOWN' | 'HANDOVER_FAILED' | 'MODE_A_UNAVAILABLE' | 'MODE_A_FAILED'
   | 'ASSET_REGISTRY_REQUIRED' | 'ASSET_NOT_FOUND' | 'ASSET_REFUSED'
+  | 'DRAFT_PENDING' | 'DRAFT_STALE' | 'DRAFT_FAILED'
 
 const guidance: Partial<Record<StudioCode, string>> = {
   INVALID_EXPRESSION: 'Use layer field names, literal values and comparison or boolean operators.',
+  DRAFT_PENDING: 'Recover or discard the saved draft before editing this project.',
+  DRAFT_STALE: 'The draft belongs to a different saved version. Review the project or discard the draft.',
+  DRAFT_FAILED: 'Check the project draft before resuming edits.',
+  SAVE_FAILED: 'The project could not be staged. Check the workspace and retry saving.',
   ASSET_REGISTRY_REQUIRED: 'Configure the approved GIS asset registry root.',
   ASSET_NOT_FOUND: 'Activate the asset or choose an asset and pin from committed registry history.',
   ASSET_REFUSED: 'Check the asset reference, approved digest and safe QGIS XML.',
@@ -179,7 +217,7 @@ const guidance: Partial<Record<StudioCode, string>> = {
   LOCK_CONFLICT: 'Another Session holds this project. Wait until it closes.',
   LOCK_LOST: 'Project ownership cannot be verified. Stop editing and check the lock file.',
   MODE_CONFLICT: 'Wait for Mode B to resume before using the preview.',
-  DIRTY_PROJECT: 'The preview has unsaved edits. Closing the project would discard them.',
+  DIRTY_PROJECT: 'Save or discard the unsaved preview edits before starting desktop editing.',
   STALE_LEASE: 'Check the active project and generation before requesting a handover.',
   CAS_CONFLICT: 'The saved file changed or is unreadable. Stop editing and review the saved version.',
   INVALID_PROJECT: 'Check the QGIS archive and its data sources, or abort the handover.',

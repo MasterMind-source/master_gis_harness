@@ -4,10 +4,12 @@ import { createHash, randomUUID } from 'node:crypto'
 import { constants, fstatSync, lstatSync, renameSync, type BigIntStats } from 'node:fs'
 import { mkdir, open, realpath, rm, type FileHandle } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { dirname, extname, join } from 'node:path'
 import { z } from 'zod'
+import { DraftStore } from './draft.ts'
 import { StudioError } from './protocol.ts'
 import type { ProjectBinding } from './worker.ts'
+import { approvedProject } from './workspace.ts'
 
 const digest = z.string().regex(/^[a-f0-9]{64}$/u)
 const record = z.strictObject({
@@ -15,6 +17,7 @@ const record = z.strictObject({
   leaseGeneration: z.int().positive(), acquiredAt: z.string(),
   state: z.enum(['mode_b', 'handing_over', 'mode_a', 'committing', 'closed']),
   nonce: z.uuid(), baseSha256: digest.nullable(), newSha256: digest.nullable(),
+  modeBSave: z.boolean().optional(),
 })
 type RecordData = z.infer<typeof record>
 const flags = constants.O_NOFOLLOW | constants.O_NONBLOCK
@@ -47,7 +50,7 @@ function unchanged(path: string, before: BigIntStats, code: 'CAS_CONFLICT' | 'IN
   } catch (cause) { throw new StudioError(code, { cause }) }
 }
 
-async function snapshot(path: string, code: 'CAS_CONFLICT' | 'INVALID_PROJECT', destination?: string) {
+async function snapshot(path: string, code: 'CAS_CONFLICT' | 'INVALID_PROJECT', destination?: string, flush = false) {
   try {
     const file = await open(path, constants.O_RDONLY | flags)
     try {
@@ -67,6 +70,7 @@ async function snapshot(path: string, code: 'CAS_CONFLICT' | 'INVALID_PROJECT', 
           await copy.sync()
         }
       } finally { await copy?.close() }
+      if (flush) await file.sync()
       unchanged(path, before, code)
       return { sha256: hash.digest('hex'), before }
     } finally { await file.close() }
@@ -80,13 +84,14 @@ function privateDirectory(data: RecordData) {
 }
 
 function candidate(data: RecordData) {
-  return join(dirname(data.canonicalPath), '.studio-' + data.projectId + '-' + data.nonce + '.qgz')
+  const extension = extname(data.canonicalPath).toLowerCase()
+  return join(dirname(data.canonicalPath), '.studio-' + data.projectId + '-' + data.nonce + extension)
 }
 
 async function discard(data: RecordData) {
   if (data.baseSha256 === null) return
   await rm(candidate(data), { force: true })
-  await rm(privateDirectory(data), { recursive: true, force: true })
+  if (!data.modeBSave) await rm(privateDirectory(data), { recursive: true, force: true })
 }
 
 /** Persistent generation and write intent for one approved canonical path. Never unlink the lock inode. */
@@ -98,11 +103,11 @@ export class ProjectLock {
 
   /** @param sessionId - Authenticated owner.
    * @param binding - Approved path and interpreter.
+   * @param minimumGeneration - Session generation floor after switching projects.
    * @returns An exclusive lease after reconciling any abandoned private copy or interrupted rename.
    */
-  static async claim(sessionId: string, binding: ProjectBinding) {
-    const canonicalPath = join(binding.workspaceRoot, binding.projectPath)
-    if (await realpath(canonicalPath) !== canonicalPath) throw new StudioError('INVALID_INPUT')
+  static async claim(sessionId: string, binding: ProjectBinding, minimumGeneration = 1) {
+    const canonicalPath = await approvedProject(binding.workspaceRoot, binding.projectPath)
     const projectId = createHash('sha256').update(canonicalPath).digest('hex')
     const file = await open(canonicalPath + '.studio.lock', constants.O_RDWR | constants.O_CREAT | flags, 0o600)
     try {
@@ -113,7 +118,7 @@ export class ProjectLock {
       const previous = raw ? record.parse(JSON.parse(raw)) : undefined
       const data = record.parse({
         projectId, canonicalPath, ownerPid: process.pid, sessionId, nonce: randomUUID(),
-        leaseGeneration: (previous?.leaseGeneration ?? 0) + 1, acquiredAt: new Date().toISOString(),
+        leaseGeneration: Math.max((previous?.leaseGeneration ?? 0) + 1, minimumGeneration), acquiredAt: new Date().toISOString(),
         state: 'mode_b', baseSha256: null, newSha256: null,
       })
       const lock = new ProjectLock(file, data, binding.projectPath)
@@ -124,6 +129,10 @@ export class ProjectLock {
           const { sha256: current } = await snapshot(canonicalPath, 'CAS_CONFLICT')
           if (current !== previous.baseSha256 && (previous.state !== 'committing' || current !== previous.newSha256)) {
             throw new StudioError('WRITE_UNKNOWN')
+          }
+          if (previous.modeBSave && previous.state === 'committing' && current === previous.newSha256) {
+            const drafts = new DraftStore(binding.workspaceRoot, binding.projectPath, projectId, () => lock.check())
+            if ((await drafts.read())?.projectDigest === previous.baseSha256) await drafts.clear()
           }
           await discard(previous)
         }
@@ -171,7 +180,7 @@ export class ProjectLock {
    * @returns Completion after a distinct, single-link private copy is ready.
    */
   async begin(baseSha256: string) {
-    await this.save({ ...this.data, state: 'handing_over', nonce: randomUUID(), baseSha256,
+    await this.save({ ...this.data, state: 'handing_over', nonce: randomUUID(), baseSha256, modeBSave: false,
       leaseGeneration: this.data.leaseGeneration + 1 })
     await mkdir(privateDirectory(this.data), { mode: 0o700 })
     await mkdir(dirname(this.privateCopyPath), { recursive: true, mode: 0o700 })
@@ -188,23 +197,33 @@ export class ProjectLock {
     return { path, sha256 }
   }
 
+  /** @param baseSha256 - Saved version opened by the current Mode B worker.
+   * @returns The unused candidate beside the canonical project.
+   */
+  async prepareModeBSave(baseSha256: string) {
+    await this.save({ ...this.data, state: 'handing_over', nonce: randomUUID(), baseSha256, modeBSave: true })
+    await this.verifyBase()
+    return candidate(this.data)
+  }
+
   /** @param sha256 - Digest verified by the preflight worker.
+   * @param modeB - The candidate was written directly by the preview worker.
    * @returns Completion after durable replacement. A committing record survives an uncertain outcome.
    */
-  async publish(sha256: string) {
+  async publish(sha256: string, modeB = false) {
     const path = candidate(this.data)
-    const staged = await snapshot(path, 'INVALID_PROJECT')
-    const desktop = await snapshot(this.privateCopyPath, 'INVALID_PROJECT')
-    if (staged.sha256 !== sha256 || desktop.sha256 !== sha256) throw new StudioError('INVALID_PROJECT')
+    const staged = await snapshot(path, 'INVALID_PROJECT', undefined, modeB)
+    const desktop = modeB ? undefined : await snapshot(this.privateCopyPath, 'INVALID_PROJECT')
+    if (staged.sha256 !== sha256 || (desktop && desktop.sha256 !== sha256)) throw new StudioError('INVALID_PROJECT')
     await this.save({ ...this.data, state: 'committing', newSha256: sha256 })
     try {
       const base = await this.verifyBase()
       this.check()
-      unchanged(this.privateCopyPath, desktop.before, 'INVALID_PROJECT')
+      if (desktop) unchanged(this.privateCopyPath, desktop.before, 'INVALID_PROJECT')
       unchanged(path, staged.before, 'INVALID_PROJECT')
       unchanged(this.data.canonicalPath, base, 'CAS_CONFLICT')
     } catch (error) {
-      await this.save({ ...this.data, state: 'mode_a', newSha256: null })
+      await this.save({ ...this.data, state: modeB ? 'handing_over' : 'mode_a', newSha256: null })
       throw error
     }
     // No asynchronous work between the final identity checks and replacement.
@@ -226,7 +245,7 @@ export class ProjectLock {
   /** @returns Completion after private files are removed and Mode B ownership is durable. */
   async finish() {
     await discard(this.data)
-    await this.save({ ...this.data, state: 'mode_b', baseSha256: null, newSha256: null })
+    await this.save({ ...this.data, state: 'mode_b', baseSha256: null, newSha256: null, modeBSave: undefined })
   }
 
   /** @returns Descriptor release after cleanup. Preserve unresolved publication intent for the next owner. */
@@ -234,7 +253,7 @@ export class ProjectLock {
     try {
       await discard(this.data)
       if (this.data.state !== 'committing') {
-        await this.save({ ...this.data, state: 'closed', baseSha256: null, newSha256: null })
+        await this.save({ ...this.data, state: 'closed', baseSha256: null, newSha256: null, modeBSave: undefined })
       }
     } finally { await this.file.close() }
   }

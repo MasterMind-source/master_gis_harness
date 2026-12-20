@@ -14,6 +14,7 @@ QGIS Studio renders a Session’s saved project as PNG and identifies features a
 ## Table of Contents
 
 - [Configuration](#configuration)
+- [Switch projects and recover edits](#switch-projects-and-recover-edits)
 - [Rendering and selection](#rendering-and-selection)
 - [Cartography](#cartography)
 - [Desktop handover](#desktop-handover)
@@ -28,11 +29,19 @@ The bundle starts disabled. Mount the primary entry for `gis-qgis-studio` and `.
 
 To allow tool opens, set Studio’s `trustedRoots` to canonical absolute paths of reviewed workspaces. The list defaults to empty. The Session directory must equal or lie under one of these roots. The defaults for `python` and `timeoutMs` are `/usr/bin/python3` and 15000. Grant only trusted workspaces because tools can open their projects and commit desktop edits.
 
-The Host calls `ctx.gisQgisStudio.open(sessionId, binding)` with an approved absolute `workspaceRoot`, relative `projectPath` ending in `.qgz`, absolute PyQGIS interpreter `python`, positive per-request `timeoutMs` and nonnegative `initialRevision`. Optional `assets` maps approved IDs to trusted documents with a `format` and XML `document`. Only open reviewed projects, data sources and documents. The private process profile isolates settings and caches but provides no OS sandbox for untrusted projects.
+The Host calls `ctx.gisQgisStudio.open(sessionId, binding)` with an approved absolute `workspaceRoot`, relative `projectPath` ending in `.qgz` or `.qgs`, absolute PyQGIS interpreter `python`, positive per-request `timeoutMs` and nonnegative `initialRevision`. Optional `assets` maps approved IDs to trusted documents with a `format` and XML `document`. Only open reviewed projects, data sources and documents. The private process profile isolates settings and caches but provides no OS sandbox for untrusted projects.
+
+## Switch projects and recover edits
+
+Use `list_projects` in `gis.qgis.handover` to discover project paths in the approved workspace. Open a path with `open`. Once a project is active, use `switch` with the target `projectPath` and the current `projectId` and `leaseGeneration`. Studio finishes accepted requests, waits for Qt to exit, and opens the target at a higher generation. Pass the current lease with viewer requests to receive `STALE_LEASE` for a retired project.
+
+Each successful persistent edit replaces the project checkpoint under `.gis-studio-drafts/`. Switching and closing preserve the checkpoint. Studio reopens the saved project after a crash and returns `draftRecovery` from `open`, `switch` and `status`. Use `recover_draft` with the current lease to restore the checkpoint in memory and render a preview. Optionally send the prompt’s `projectDigest`, `revision` and `lease` in `draft` to guard the recovery. A stale draft belongs to different saved bytes and can only be discarded.
+
+Use `save` with the current lease to replace the saved file and clear the draft. Studio compares the saved digest before replacing the file. Use `discard_draft` to remove the checkpoint and any matching live edits. Host callers have the same operations through `listProjects`, `switchProject`, `projectState`, `recoverDraft`, `discardDraft` and `save`. The Host recovery result includes the PNG.
 
 ## Rendering and selection
 
-Use the `open` action of `gis.qgis.handover` with a Session-relative `projectPath`. Pass the returned `projectRevision` and a `view` to `render`. Pass the resulting revision and `requestSeq` with a `pixel` to `pick`. The result contains a feature identity or null in `selection`. Open the same `.qgz` in [data preview](../data-preview/README.md) to see the current frame and attach a selection. Use `close` to stop the workers and release the lock. Uncommitted changes are lost.
+Use the `open` action of `gis.qgis.handover` with a Session-relative `projectPath`. Pass the returned `projectRevision` and a `view` to `render`. Pass the resulting revision and `requestSeq` with a `pixel` to `pick`. The result contains a feature identity or null in `selection`. Open the same `.qgz` in [data preview](../data-preview/README.md) to see the current frame and attach a selection. Use `close` to stop the workers and release the lock.
 
 Call `render({ width, height, extent })` on the returned worker. Each side accepts 1–4096 pixels. Supply west, south, east and north in project coordinates. Display the returned PNG with its actual extent, `projectRevision` and `requestSeq`. A newer render or edit supersedes older frames. Discard a `STALE` result and use the latest frame.
 
@@ -84,7 +93,7 @@ The parent page opens `new WebSocket(ticket.url, ticket.protocols)`. Keep the si
 
 ## Dev Note
 
-One persistent offscreen subprocess runs synchronous painter jobs and feature queries on the Qt main thread. Each worker uses a private home, XDG directories, temporary directory and QGIS profile. A crash invalidates prior frames and triggers one automatic reload of the saved file after successful use. Unsaved edits are lost. Check `recoveryError` and inspect again if reload fails. Await `ctx.gisQgisStudio.close(sessionId)` before replacing the worker. Closing waits for process exit and directory removal.
+One persistent offscreen subprocess runs synchronous painter jobs and feature queries on the Qt main thread. Each worker uses a private home, XDG directories, temporary directory and QGIS profile. A crash invalidates prior frames and triggers one automatic reload of the saved file after successful use. Check `recoveryError` and inspect again if reload fails.
 
 ## Model Experience
 
@@ -105,6 +114,7 @@ Changing the enabled tools can change the request prefix. Preview frames stay ou
 ## Known Limitations and Deferred Work
 
 - Mode B reads local OGR and GDAL layers. The SHA-256 digest covers the dataset file and layer descriptor. A change elsewhere in a shared file can invalidate the selection. Use self-contained datasets with no pending transaction.
+- Mode B uses Linux file descriptor paths for project discovery and draft storage. Each checkpoint contains up to 8 MiB of compressed project data and excludes the active feature selection. Plain `.qgs` projects use Mode B, and saving them supports self-contained project files.
 - A page contains up to 200 attribute rows and a layer selection holds up to 1,000 features. Categories are limited to 64. Raster categories use exact values from bands of up to 262,144 cells. Continuous and graduated raster styles sample at most 256 cells per axis.
 - The lock is advisory. All writers must cooperate. The final digest and file identity checks cannot exclude a process that ignores the lock and writes during rename.
 - Studio accepts one root-level QGS file and up to 512 MiB of uncompressed archive data. Only the project archive is committed. Streaming requires relative OGR or GDAL file paths inside the approved workspace. Use self-contained sources or shapefiles with standard lowercase sidecars. Data edits in the private workspace are discarded.

@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { isAbsolute, join } from 'node:path'
 import { z } from 'zod'
 import { isRegistryRoot, resolveQgisAssets } from './assets.ts'
-import { StudioError, wire, type FrameKey } from './protocol.ts'
+import { projectPathSchema, StudioError, wire, type FrameKey } from './protocol.ts'
 
 /** Host-approved workspace and documents. Only asset IDs cross the model tool interface. */
 export interface ProjectBinding {
@@ -20,6 +20,19 @@ export interface ProjectBinding {
 }
 
 type DisplayedFrame = FrameKey & z.output<typeof wire.frame> & { selection: z.output<typeof wire.selection> | null }
+type Checkpoint = z.output<typeof wire.checkpoint>
+
+interface DraftWriter {
+  prepare(base: string, live: boolean): Promise<(checkpoint: Checkpoint, revision: number) => Promise<void>>
+}
+
+interface RequestOptions {
+  expected?: number
+  recovering?: boolean
+  internal?: boolean
+  mutates?: boolean
+  persist?: boolean
+}
 
 const approval = z.strictObject({ path: z.string(), sha256: z.string().regex(/^[a-f0-9]{64}$/u) })
 const script = join(import.meta.dirname, '../workers/mode_b.py')
@@ -101,16 +114,19 @@ async function launch(binding: ProjectBinding, lost: (cause?: unknown) => void) 
 /** Internal control of the request queue while public admission is suspended. */
 export const handover = Symbol('handover')
 
-/** One project lifetime. A lost process invalidates all outstanding frames and unsaved edits.
- * A crash triggers one automatic reload from disk. A failed reload is observable and needs a fresh request.
- * Writes are never replayed.
- */
+/** Internal operations that require the Project to suspend admission. */
+export const modeBControl = Symbol('mode-b-control')
+
+/** A lost process invalidates live revisions. It reloads the saved file before offering recovery. */
 export class ModeBWorker {
   private connection?: Awaited<ReturnType<typeof launch>>
   private tail = Promise.resolve()
   private stopped = false
   private disconnected = true
   private armed = false
+  private draining = false
+  private draftApplied = false
+  private loadedDigest: string | undefined
   private reloadError: StudioError | undefined
   private sequence = 0
   private latestFrame = 0
@@ -119,9 +135,8 @@ export class ModeBWorker {
   private readonly binding: ProjectBinding
   private readonly assets = new Map<string, z.output<typeof wire.document>>()
 
-  constructor(binding: ProjectBinding, private readonly admit?: () => void) {
-    if (!isAbsolute(binding.workspaceRoot) || !isAbsolute(binding.python) || isAbsolute(binding.projectPath)
-      || !/\.qgz$/iu.test(binding.projectPath) || binding.projectPath.split(/[\\/]/u).some(p => !p || p === '..' || p === '.')
+  constructor(binding: ProjectBinding, private readonly admit?: () => void, private readonly drafts?: DraftWriter) {
+    if (!isAbsolute(binding.workspaceRoot) || !isAbsolute(binding.python) || !projectPathSchema.safeParse(binding.projectPath).success
       || (binding.registryRoot !== undefined && !isRegistryRoot(binding.registryRoot))
       || !Number.isSafeInteger(binding.initialRevision) || binding.initialRevision < 0
       || !Number.isSafeInteger(binding.timeoutMs) || binding.timeoutMs < 1 || binding.timeoutMs > 2147483647) {
@@ -144,8 +159,11 @@ export class ModeBWorker {
   private lost(cause?: unknown) {
     this.disconnected = true
     this.latestFrame = 0
+    this.draftApplied = false
+    this.loadedDigest = undefined
+    delete this.displayed
     this.revision++
-    const restart = this.armed && !this.stopped && !(cause instanceof StudioError)
+    const restart = this.armed && !this.stopped && !this.draining && !(cause instanceof StudioError)
     this.armed = false
     if (restart) {
       void this.recover().catch((error: unknown) => {
@@ -155,28 +173,31 @@ export class ModeBWorker {
   }
 
   private async recover() {
-    await this.request('inspect', {}, wire.snapshot, undefined, true)
+    await this.request('inspect', {}, wire.snapshot, { recovering: true })
   }
 
   /** @param reload - Restart Qt after publication, or inspect after queued edits drain.
    * @returns A cleanly ordered snapshot while Studio blocks external requests.
    */
-  async [handover](reload: boolean): Promise<z.output<typeof wire.snapshot>['project']> {
+  async [handover](reload: boolean): Promise<z.output<typeof wire.snapshot>> {
     if (reload) {
       await this.tail
       await this.connection?.stop()
       this.disconnected = true
       this.armed = false
+      this.draftApplied = false
+      this.loadedDigest = undefined
       this.latestFrame = 0
       delete this.displayed
       this.revision++
     }
-    return (await this.request('inspect', {}, wire.snapshot, undefined, false, true)).value.project
+    return (await this.request('inspect', {}, wire.snapshot, { internal: true })).value
   }
 
-  private request<T>(method: string, params: object | (() => Promise<object>), schema: z.ZodType<T>, expected?: number,
-    recovering = false, internal = false, mutates = method === 'sync') {
+  private request<T>(method: string, params: object | (() => Promise<object>), schema: z.ZodType<T>,
+    { expected, recovering = false, internal = false, mutates = method === 'sync', persist = method === 'sync' }: RequestOptions = {}) {
     if (!internal) this.admit?.()
+    if (this.draining && !internal) throw new StudioError('CLOSED')
     const requestSeq = ++this.sequence
     if (expected !== undefined && expected !== this.revision) throw new StudioError('STALE')
     if (method === 'render' || method === 'sync') {
@@ -203,17 +224,29 @@ export class ModeBWorker {
       const link = this.connection
       if (!link) throw new StudioError('CRASH')
       const projectRevision = this.revision
+      const base = this.loadedDigest
+      if (persist && this.drafts && !base) throw new StudioError('STALE')
+      const saveDraft = persist && base ? await this.drafts?.prepare(base, this.draftApplied) : undefined
+      check()
       try {
-        const reply = await link.send(JSON.stringify({ projectRevision, requestSeq, method, params: prepared }))
+        const reply = await link.send(JSON.stringify({
+          projectRevision, requestSeq, method, params: prepared, ...(saveDraft ? { checkpoint: true } : {}),
+        }))
         if (reply.requestSeq !== requestSeq
           || reply.projectRevision !== projectRevision + (mutates && !reply.error ? 1 : 0)) {
           throw new StudioError('CRASH')
         }
         if (reply.error) throw new StudioError(reply.error)
         const value = schema.parse(reply.value)
+        if (!reply.projectDigest || (base && base !== reply.projectDigest)) throw new StudioError('CRASH')
+        if (saveDraft) {
+          await saveDraft(wire.checkpoint.parse(reply.checkpoint), reply.projectRevision)
+        }
         check()
         if (projectRevision !== this.revision) throw new StudioError('CRASH')
+        this.loadedDigest = reply.projectDigest
         this.revision = reply.projectRevision
+        if (saveDraft || method === 'restoreDraft') this.draftApplied = true
         if (mutates) {
           if (this.latestFrame < requestSeq) this.latestFrame = 0
           delete this.displayed
@@ -222,7 +255,8 @@ export class ModeBWorker {
         if (!recovering) this.armed = true
         return { projectRevision: this.revision, requestSeq, value }
       } catch (error) {
-        if (error instanceof StudioError && ['INVALID_INPUT', 'INVALID_EXPRESSION', 'STALE', 'CLOSED'].includes(error.code)) throw error
+        if (error instanceof StudioError
+          && ['INVALID_INPUT', 'INVALID_EXPRESSION', 'STALE', 'CLOSED', 'SAVE_FAILED'].includes(error.code)) throw error
         link.fail(error)
         throw error instanceof StudioError ? error : new StudioError('CRASH', { cause: error })
       }
@@ -245,7 +279,11 @@ export class ModeBWorker {
   async render(
     view: z.input<typeof wire.view>, revision: number = this.revision,
   ): Promise<FrameKey & Omit<z.output<typeof wire.frame>, 'png'> & { png: Buffer }> {
-    const result = await this.request('render', wire.view.parse(view), wire.frame, revision)
+    return this.draw(view, revision, false)
+  }
+
+  private async draw(view: z.input<typeof wire.view>, expected: number, internal: boolean) {
+    const result = await this.request('render', wire.view.parse(view), wire.frame, { expected, internal })
     if (result.requestSeq !== this.latestFrame) throw new StudioError('STALE')
     this.displayed = { ...result.value, projectRevision: result.projectRevision, requestSeq: result.requestSeq, selection: null }
     return { projectRevision: result.projectRevision, requestSeq: result.requestSeq,
@@ -260,7 +298,7 @@ export class ModeBWorker {
   async pick(frame: FrameKey, pixel: z.input<typeof wire.pixel>): Promise<z.output<typeof wire.selection> | null> {
     if (frame.requestSeq !== this.latestFrame) throw new StudioError('STALE')
     const result = await this.request('pick', { frameSeq: frame.requestSeq, ...wire.pixel.parse(pixel) },
-      wire.selection.nullable(), frame.projectRevision)
+      wire.selection.nullable(), { expected: frame.projectRevision })
     if (frame.requestSeq !== this.latestFrame) throw new StudioError('STALE')
     if (this.displayed) this.displayed.selection = result.value
     return result.value
@@ -293,7 +331,7 @@ export class ModeBWorker {
    */
   async verifySelection(input: unknown): Promise<z.output<typeof approval>> {
     const selection = wire.selection.parse(input)
-    return (await this.request('verify', selection, approval, selection.revision)).value
+    return (await this.request('verify', selection, approval, { expected: selection.revision })).value
   }
 
   /** Export a layer style or layout from the live project.
@@ -301,7 +339,7 @@ export class ModeBWorker {
    * @returns A cartography document at the indicated project revision.
    */
   exportDocument(target: z.input<typeof wire.export>): Promise<FrameKey & { value: z.output<typeof wire.document> }> {
-    return this.request('export', wire.export.parse(target), wire.document, this.revision)
+    return this.request('export', wire.export.parse(target), wire.document, { expected: this.revision })
   }
 
   /** Apply a trusted document to the in-memory project.
@@ -314,7 +352,7 @@ export class ModeBWorker {
     document: z.input<typeof wire.document>): Promise<z.output<typeof wire.snapshot>> {
     const asset = wire.document.parse(document)
     const edit = wire.target.parse({ ...target, action: asset.format === 'qpt' ? 'template' : 'style' })
-    return (await this.request('sync', { ...edit, asset }, wire.snapshot, revision)).value
+    return (await this.request('sync', { ...edit, asset }, wire.snapshot, { expected: revision })).value
   }
 
   /** Apply one revision-checked preview edit.
@@ -327,13 +365,13 @@ export class ModeBWorker {
     options: Parameters<typeof resolveQgisAssets>[2] = {}): Promise<z.output<typeof wire.snapshot>> {
     const edit = wire.edit.parse(input)
     if (edit.action !== 'style' && edit.action !== 'template') {
-      return (await this.request('sync', edit, wire.snapshot, revision)).value
+      return (await this.request('sync', edit, wire.snapshot, { expected: revision })).value
     }
     const { assetId, asset_id, version, snapshotDigest, snapshot_id, ...target } = edit
     const id = assetId ?? asset_id
     if (!id || (assetId && asset_id && assetId !== asset_id)) throw new StudioError('INVALID_INPUT')
     const approved = version || snapshotDigest || snapshot_id ? undefined : this.assets.get(id)
-    if (approved) return (await this.request('sync', { ...target, asset: approved }, wire.snapshot, revision)).value
+    if (approved) return (await this.request('sync', { ...target, asset: approved }, wire.snapshot, { expected: revision })).value
     if (!this.binding.registryRoot && !version && !snapshotDigest && !snapshot_id) throw new StudioError('INVALID_INPUT')
     return (await this.request('sync', async () => {
       const format = edit.action === 'style' ? 'qml' : 'qpt'
@@ -343,7 +381,7 @@ export class ModeBWorker {
       if (!resolved) throw new StudioError('ASSET_REFUSED')
       const { document, ...metadata } = resolved
       return { ...target, asset: { format, document }, metadata }
-    }, wire.snapshot, revision)).value
+    }, wire.snapshot, { expected: revision })).value
   }
 
   /** Run a structured Mode B command under the current project lease.
@@ -357,7 +395,8 @@ export class ModeBWorker {
     const command = parsed.data
     const mutates = command.action !== 'query_attributes' && command.action !== 'inspect_layout'
     const reply = wire.interactionResult.refine(value => value.action === command.action)
-    const result = await this.request('interact', command, reply, revision, false, false, mutates)
+    const result = await this.request('interact', command, reply,
+      { expected: revision, mutates, persist: mutates && command.action !== 'select_features' })
     return { ...result.value, projectRevision: result.projectRevision }
   }
 
@@ -367,14 +406,39 @@ export class ModeBWorker {
    * @returns A bounded PNG and the applied template and style identities.
    */
   async renderLayout(layoutId: string, revision: number) {
-    const { value, requestSeq } = await this.request('renderLayout', { layoutId }, wire.layoutFrame, revision)
+    const { value, requestSeq } = await this.request('renderLayout', { layoutId }, wire.layoutFrame, { expected: revision })
     return { ...value, projectRevision: revision, requestSeq, png: Buffer.from(value.png, 'base64') }
   }
 
+  /** @returns Accessors for the Project that owns the lock and suspended admission. */
+  [modeBControl]() {
+    return {
+      draftApplied: this.draftApplied,
+      revisionFloor: (floor: number) => {
+        if (this.connection || !Number.isSafeInteger(floor)) throw new StudioError('DRAFT_FAILED')
+        this.revision = Math.max(this.revision, floor)
+      },
+      inspect: async () => (await this.request('inspect', {}, wire.snapshot, { internal: true })).value,
+      restore: async (checkpoint: Checkpoint, expected: number) => (await this.request(
+        'restoreDraft', checkpoint, wire.snapshot, { internal: true, expected, mutates: true },
+      )).value,
+      stage: async (file: string, expected: number) => (await this.request(
+        'stageSave', { file }, wire.staged, { internal: true, expected },
+      )).value,
+      preview: async (view: z.input<typeof wire.view> | undefined, expected: number) => {
+        const resolved = view ?? (await this.request('defaultView', {}, wire.view, { internal: true, expected })).value
+        return this.draw(resolved, expected, true)
+      },
+    }
+  }
+
   /** Stop admission and await child exit and removal of all private files.
+   * @param drain - Allow accepted operations to finish before stopping the child.
    * @returns Completion of teardown, including any startup already in progress.
    */
-  async close(): Promise<void> {
+  async close(drain = false): Promise<void> {
+    this.draining = true
+    if (drain) await this.tail
     this.stopped = true
     delete this.displayed
     await this.connection?.stop()
