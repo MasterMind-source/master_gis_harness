@@ -6,7 +6,8 @@ import { publishArtifacts, SandboxError, usesOci, withSandbox, type Sandbox } fr
 import { z } from 'zod'
 import { CodecSnapshotStore, containsPrivateKey, leafName, readRegular, sha256, within } from './codec-snapshot.ts'
 import { FormatDecodeError } from './format-decode-error.ts'
-import { checkDecodeSelectors, resolveDecodeRequest, type ResolvedFormatDecodeRequest } from './format-decode-request.ts'
+import { checkDecodeSelectors, nativeScientificFormats, resolveDecodeRequest, type ResolvedFormatDecodeRequest } from './format-decode-request.ts'
+import { decodeScientific } from './scientific-decode.ts'
 
 /** Trusted signing configuration. Each missing field can be supplied by the Host environment. */
 export interface FormatDecodeExtensionConfig {
@@ -128,12 +129,17 @@ function parseResult(raw: Buffer, schema: ReturnType<typeof objectSchema> | unde
 /** Owns decode calls and the package's built-in decoder table for one plugin lifetime. */
 export class FormatDecoder {
   readonly #store: CodecSnapshotStore | undefined
+  readonly #builtins: ReadonlyMap<string, BuiltinFormatDecoder>
   readonly #lifetime = new AbortController()
   readonly #pending = new Set<Promise<FormatDecodeResult>>()
 
   /** @param options - Trusted workspace, deadline and sandbox sizing. @param builtins - Package-owned decoders by format. */
-  constructor(private readonly options: Options, private readonly builtins: ReadonlyMap<string, BuiltinFormatDecoder> = new Map()) {
+  constructor(private readonly options: Options, builtins?: ReadonlyMap<string, BuiltinFormatDecoder>) {
     this.#store = resolveStore(options.extensions)
+    this.#builtins = builtins ?? new Map(nativeScientificFormats.map(format => [
+      format, (request, cwd, signal) =>
+        decodeScientific(request, cwd, options, signal, path => this.#store?.allowsWorkspacePath(path) !== false),
+    ]))
   }
 
   /** @param input - Tool arguments. @param cwd - Session workspace. @param caller - Caller cancellation.
@@ -169,8 +175,8 @@ export class FormatDecoder {
     }
     const { format, extension_id, capability_tag, snapshot_id, expected_manifest_sha256, params } = request
     const custom = [extension_id, capability_tag, snapshot_id, expected_manifest_sha256, params].some(value => value !== undefined)
-    if (format && !custom) {
-      const builtin = this.builtins.get(format)
+    if (format && !custom && !/\.zarr\.zip$/iu.test(request.input_path)) {
+      const builtin = this.#builtins.get(format)
       if (builtin) return builtin({ ...request, format }, cwd, signal)
     }
     if (!this.#store && custom) throw new FormatDecodeError('EXTENSIONS_NOT_CONFIGURED')

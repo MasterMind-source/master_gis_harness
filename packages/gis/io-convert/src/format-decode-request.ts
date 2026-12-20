@@ -14,6 +14,33 @@ const text = z.string().min(1).max(256).refine(value =>
   value.isWellFormed() && value.trim() === value && !/\p{Cc}/u.test(value))
 const formatTag = z.string().regex(/^[a-z][a-z0-9_.+-]{0,127}$/u)
 const dimensions = z.int().positive().max(1_000_000)
+const timeIndex = z.int().nonnegative()
+// The selected CF calendar validates the day, including dates such as 2001-02-30 in 360_day.
+const instant = z.union([
+  z.iso.datetime(),
+  z.string().regex(/^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:\d{2}))?$/u),
+]).refine(value => value.length <= 64)
+const timeRange = z.union([
+  z.strictObject({ start: timeIndex, end: timeIndex }).refine(({ start, end }) => start <= end),
+  z.strictObject({ start: instant, end: instant }),
+])
+const word = z.int().nonnegative()
+const codes = z.array(word).min(1).max(256).refine(values => new Set(values).size === values.length)
+const validRange = z.tuple([z.number().nullable(), z.number().nullable()])
+  .refine(([lower, upper]) => lower === null || upper === null || lower <= upper)
+const qaMask = z.strictObject({
+  variable: text,
+  band: timeIndex.optional(),
+  accepted_values: z.array(z.int()).min(1).max(256).refine(values => new Set(values).size === values.length).optional(),
+  keep_values: codes.optional(),
+  reject_bits: word.optional(),
+  bit_mask: word.optional(),
+  bit_range: z.tuple([word, z.int().positive()]).refine(([offset, width]) => offset + width <= 64).optional(),
+  nodata: z.number().optional(),
+  valid_range: validRange.optional(),
+}).refine(qa => qa.accepted_values !== undefined
+  ? qa.keep_values === undefined && qa.reject_bits === undefined && qa.bit_mask === undefined && qa.bit_range === undefined
+  : qa.keep_values !== undefined || qa.reject_bits !== undefined || qa.nodata !== undefined || qa.valid_range !== undefined)
 const targetGrid = z.strictObject({
   bounds: z.tuple([z.number(), z.number(), z.number(), z.number()]),
   width: dimensions,
@@ -23,13 +50,10 @@ const targetGrid = z.strictObject({
 
 const decodeFields = z.strictObject({
   variable: text.optional(),
-  time_slice: z.union([z.int().nonnegative(), z.iso.datetime(), z.literal('none')]).optional(),
-  level: z.union([z.number(), z.literal('none')]).optional(),
+  time_slice: z.union([timeIndex, instant, timeRange, z.literal('none')]).optional(),
+  level: z.union([z.number(), z.strictObject({ index: timeIndex }), z.literal('none')]).optional(),
   crs: z.string().regex(/^[A-Z][A-Z0-9_-]{0,31}:[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/u).optional(),
-  qa_mask: z.strictObject({
-    variable: text,
-    accepted_values: z.array(z.int()).min(1).max(256).refine(values => new Set(values).size === values.length),
-  }).optional(),
+  qa_mask: qaMask.optional(),
   target_grid: z.union([targetGrid, z.literal('native')]).optional(),
   max_decompressed_bytes: z.int().positive().max(formatDecodeLimits.max_decompressed_bytes.max).optional(),
   max_chunks: z.int().positive().max(formatDecodeLimits.max_chunks.max).optional(),
@@ -52,7 +76,9 @@ const request = decodeFields.extend({
 /** Explicit source, selectors, resource limits and optional codec selection or publication. */
 export type FormatDecodeRequest = z.infer<typeof request>
 
-const multidimensional = new Set(['netcdf', 'hdf5', 'zarr'])
+/** Native format tags for local, fixed-width scientific datasets. */
+export const nativeScientificFormats = ['netcdf', 'hdf5', 'zarr'] as const
+const multidimensional = new Set<string>(nativeScientificFormats)
 const suffixes: ReadonlyArray<readonly [RegExp, string]> = [
   [/\.(?:nc|nc4|cdf)$/iu, 'netcdf'], [/\.(?:h5|hdf5|he5)$/iu, 'hdf5'],
   [/\.zarr(?:\.zip)?$/iu, 'zarr'], [/\.cog(?:\.tiff?)?$/iu, 'cog'], [/\.geoparquet$/iu, 'geoparquet'],
@@ -84,7 +110,9 @@ export function resolveDecodeRequest(input: unknown) {
   if (!hintedFormat && !capability_tag && !id && !snapshot_id) {
     throw new FormatDecodeError('AMBIGUOUS_FORMAT_REQUEST', undefined, ['format'])
   }
-  checkDecodeSelectors(hintedFormat, selectors, detected)
+  const custom = [codec_extension_id, extension_id, capability_tag, snapshot_id, expected_manifest_sha256, params, codec_params]
+    .some(value => value !== undefined)
+  if (custom || !isNativeScientificFormat(hintedFormat, input_path)) checkDecodeSelectors(hintedFormat, selectors, detected)
   for (const path of [output_dir, output_path]) {
     if (path !== undefined && (path === input_path || input_path.startsWith(path + '/') || path.startsWith(input_path + '/'))) {
       throw new FormatDecodeError('PATH_DENIED')
@@ -100,8 +128,15 @@ export function resolveDecodeRequest(input: unknown) {
   }
 }
 
+/** @param format - Canonical format hint. @param path - Workspace-relative input.
+ * @returns Whether this source can use the package-owned scientific decoder.
+ */
+export function isNativeScientificFormat(format: string | undefined, path: string): boolean {
+  return format !== undefined && multidimensional.has(format) && !/\.zarr\.zip$/iu.test(path)
+}
+
 /** @param format - Requested or signed format. @param selectors - Validated selectors. @param detected - Recognized source suffix.
- * @returns Normally when all required multidimensional selectors are present.
+ * @returns Normally when all selectors required by the multidimensional codec protocol are present.
  */
 export function checkDecodeSelectors(format: string | undefined, selectors: z.infer<typeof decodeFields>, detected?: string): void {
   if ((format && multidimensional.has(format)) || (detected && multidimensional.has(detected))) {

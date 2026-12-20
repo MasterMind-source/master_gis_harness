@@ -104,6 +104,9 @@ def main():
         if not link.exists():
             link.symlink_to(host / path.parent.relative_to(root), target_is_directory=True)
     shutil.copyfile(root / 'tsconfig.base.json', host / 'tsconfig.base.json')
+    shared_runtime = Path('packages/gis/raster-runtime/runtime.py')
+    (host / shared_runtime).parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(root / shared_runtime, host / shared_runtime)
     entries = {}
     for name, (path, data) in selected.items():
         relative = str(path.parent.relative_to(root))
@@ -149,8 +152,12 @@ def production_pack(root, host, output, tooling, run):
     assert manifest['exports']['.']['types'] == './' + manifest['types']
     assert entry.is_file(), 'Production config did not emit the declared entry'
     assert (package / manifest['types']).is_file(), 'Production bundle removed declarations'
-    for module in ['backend.py', 'runtime.py']:
-        assert (package / 'lib' / module).read_bytes() == (root / relative / 'src' / module).read_bytes()
+    modules = {name: root / relative / 'src' / name for name in [
+        'backend.py', 'runtime.py', 'format-decode.py', 'scientific-decode.py', 'scientific_source.py', 'scientific_grid.py',
+    ]}
+    modules['raster_mask_runtime.py'] = root / 'packages/gis/raster-runtime/runtime.py'
+    for module, source in modules.items():
+        assert (package / 'lib' / module).read_bytes() == source.read_bytes()
     digest = hashlib.sha256(entry.read_bytes()).hexdigest()
     packed = output / 'package'
     packed.mkdir(exist_ok=True)
@@ -160,10 +167,10 @@ def production_pack(root, host, output, tooling, run):
     with tarfile.open(archive) as tar:
         tar.extractall(unpacked, filter='data')
     payload = unpacked / 'package'
-    for name in [manifest['main'], manifest['types'], 'lib/backend.py', 'lib/runtime.py']:
+    for name in [manifest['main'], manifest['types']]:
         assert (payload / name).is_file(), 'Missing artifact payload ' + name
-    for module in ['backend.py', 'runtime.py']:
-        assert (payload / 'lib' / module).read_bytes() == (root / relative / 'src' / module).read_bytes()
+    for module, source in modules.items():
+        assert (payload / 'lib' / module).read_bytes() == source.read_bytes()
     assert not (payload / 'lib/schema.js').exists(), 'Private validation helper must not be shipped'
     assert hashlib.sha256((payload / manifest['main']).read_bytes()).hexdigest() == digest
     # The unpacked entry resolves the already-built real peers without copying its runtime files.
@@ -172,7 +179,7 @@ def production_pack(root, host, output, tooling, run):
     (output / 'production-payload.json').write_text(json.dumps({
         'sourceRevision': subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=root, text=True).strip(),
         'entry': str(entry), 'entrySha256': digest, 'payloadEntry': str(payload / manifest['main']),
-        'pythonSha256': {name: hashlib.sha256((payload / 'lib' / name).read_bytes()).hexdigest() for name in ['backend.py', 'runtime.py']},
+        'pythonSha256': {name: hashlib.sha256((payload / 'lib' / name).read_bytes()).hexdigest() for name in modules},
         'sourceFiles': {str(path.relative_to(root)): hashlib.sha256(path.read_bytes()).hexdigest() for path in sorted((root / relative).rglob('*')) if path.is_file() and not any(part in {'lib', '__pycache__', 'node_modules'} for part in path.relative_to(root / relative).parts)},
         'tar': str(archive), 'tarSha256': hashlib.sha256(archive.read_bytes()).hexdigest(),
         'nativeEntry': os.environ['GIS_TEST_PACKAGE_ENTRY'], 'files': records[0]['files'],

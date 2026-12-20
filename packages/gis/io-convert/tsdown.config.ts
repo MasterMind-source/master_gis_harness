@@ -13,5 +13,9 @@ export default defineConfig({
     { from: 'src/backend.py', to: 'lib' },
     { from: 'src/runtime.py', to: 'lib' },
     { from: 'src/format-decode.py', to: 'lib' },
+    { from: 'src/scientific-decode.py', to: 'lib' },
+    { from: 'src/scientific_source.py', to: 'lib' },
+    { from: 'src/scientific_grid.py', to: 'lib' },
+    { from: '../raster-runtime/runtime.py', to: 'lib', rename: 'raster_mask_runtime.py' },
   ],
 })

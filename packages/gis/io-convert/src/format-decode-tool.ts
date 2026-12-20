@@ -15,14 +15,39 @@ export function formatDecodeTool(decoder: FormatDecoder): ToolDefinition {
         output_dir: { type: 'string', description: 'New workspace directory for verified artifacts and result.json.' },
         output_path: { type: 'string', description: 'New workspace file for a single verified artifact. Omit output_dir when using this field.' },
         format: { type: 'string', description: 'Format tag such as netcdf, hdf5, zarr, cog or geoparquet. Use an exact tag for custom formats.' },
-        variable: { type: 'string', description: 'Exact variable name or group-qualified path. Required for multidimensional formats.' },
-        time_slice: { oneOf: [{ type: 'integer' }, { type: 'string' }], description: 'Zero-based time index, UTC ISO timestamp or none for an absent time axis.' },
-        level: { oneOf: [{ type: 'number' }, { type: 'string', const: 'none' }], description: 'Numeric vertical coordinate in source units or none for an absent vertical axis.' },
+        variable: { type: 'string', description: 'Exact variable or group-qualified path. Select explicitly when the dataset has multiple data variables.' },
+        time_slice: {
+          oneOf: [
+            { type: 'integer', minimum: 0 }, { type: 'string' },
+            {
+              type: 'object', additionalProperties: false, required: ['start', 'end'],
+              properties: {
+                start: { oneOf: [{ type: 'integer', minimum: 0 }, { type: 'string' }] },
+                end: { oneOf: [{ type: 'integer', minimum: 0 }, { type: 'string' }] },
+              },
+            },
+          ],
+          description: 'Zero-based index, CF date or zoned ISO timestamp, inclusive range with matching endpoint types, or none for an absent axis.',
+        },
+        level: {
+          oneOf: [{ type: 'number' }, { type: 'string', const: 'none' }, {
+            type: 'object', additionalProperties: false, required: ['index'],
+            properties: { index: { type: 'integer', minimum: 0 } },
+          }],
+          description: 'Vertical or band coordinate in source units, zero-based index object, or none for an absent axis.',
+        },
         crs: { type: 'string', description: 'Explicit CRS authority code such as EPSG:4326.' },
         qa_mask: {
-          type: 'object', additionalProperties: false, required: ['variable', 'accepted_values'],
-          properties: { variable: { type: 'string' }, accepted_values: { type: 'array', items: { type: 'integer' } } },
-          description: 'Exact QA variable and distinct integer values to retain.',
+          type: 'object', additionalProperties: false, required: ['variable'],
+          properties: {
+            variable: { type: 'string' }, band: { type: 'integer', minimum: 0 },
+            accepted_values: { type: 'array', items: { type: 'integer' } },
+            keep_values: { type: 'array', items: { type: 'integer', minimum: 0 } },
+            reject_bits: { type: 'integer', minimum: 0 }, bit_mask: { type: 'integer', minimum: 0 },
+            bit_range: { type: 'array', items: { type: 'integer', minimum: 0 } },
+            nodata: { type: 'number' }, valid_range: { type: 'array', items: { type: ['number', 'null'] } },
+          },
+          description: 'Aligned QA variable and optional zero-based QA band. Compare raw accepted_values or reject bits, mask, extract [LSB offset, width] and keep codes. NoData and valid range also exclude invalid QA.',
         },
         target_grid: {
           oneOf: [

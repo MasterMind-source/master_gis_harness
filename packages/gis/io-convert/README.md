@@ -98,17 +98,21 @@ Call `gis_format_decode` with a Session-relative `input_path`. Supply a `format`
 | Field | Selection |
 |---|---|
 | `variable` | Exact variable name, including its group when needed. |
-| `time_slice` | Zero-based index, UTC timestamp or `none` for an absent time axis. |
-| `level` | Numeric coordinate in source units or `none` for an absent vertical axis. |
-| `crs` | CRS authority code such as `EPSG:4326`. |
-| `qa_mask` | Optional object with a QA `variable` and distinct integer `accepted_values`. |
-| `target_grid` | `bounds: [xmin, ymin, xmax, ymax]`, `width` and `height` in the selected CRS, or `native` for a unique source grid. |
+| `time_slice` | Zero-based index, CF calendar date, zoned ISO timestamp, or inclusive `{ start, end }` with matching endpoint types. Use `none` for an absent axis. |
+| `level` | Exact coordinate in source units, zero-based `{ index }`, or `none` for an absent axis. |
+| `crs` | CRS authority code such as `EPSG:4326`. Uses the source CRS by default. When source CRS metadata is absent, assigns the supplied CRS. |
+| `qa_mask` | An aligned integer `variable` and optional zero-based `band`. Compare raw `accepted_values` or apply `reject_bits`, `bit_mask`, `bit_range: [offset, width]` and `keep_values`. `nodata` and inclusive `valid_range` override QA validity metadata. |
+| `target_grid` | `bounds: [xmin, ymin, xmax, ymax]`, `width` and `height` in the output CRS. Defaults to `native`. Raster reprojection requires an explicit target and uses nearest-neighbor sampling. |
 
-NetCDF, HDF5 and Zarr require all selectors except `qa_mask`. Missing selectors produce `AMBIGUOUS_FORMAT_REQUEST`. The decoder must reject metadata that leaves a selection unresolved. `max_decompressed_bytes` defaults to 64 MiB with a 512 MiB maximum. `max_chunks` defaults to 4,096 with a 65,536 maximum. Codecs must apply both limits while decoding. The sandbox caps total output at the lower of the requested byte limit and `maxOutputBytes`.
+The builtin `netcdf`, `hdf5` and `zarr` decoders run only in the pinned local `gis-oci-sci:v9` OCI image with networking disabled. Unique variables and singleton axes resolve automatically. Multi-variable, multi-time and multi-level inputs require selectors. `AMBIGUOUS_FORMAT_REQUEST` includes bounded variable names, dimensions or coordinate candidates. The bounds of a time range are inclusive, including the entire day for an end date. Explicit multidimensional codec calls still require all five selectors other than `qa_mask`.
+
+`max_decompressed_bytes` defaults to 64 MiB with a 512 MiB maximum. `max_chunks` defaults to 4,096 with a 65,536 maximum. Zarr admission counts the logical chunks and padded decompressed bytes across the store, including sparse chunks. Each chunk is capped at 16 MiB and 256:1 expansion. Zarr directories must contain regular local files and canonical chunk keys. The builtin supports unsharded v2 and v3 numeric arrays with raw, gzip, zlib, Blosc or Zstd chunks. Codecs apply both requested limits while decoding.
+
+Builtin results return a `ScientificDecodedArtifact` as `value` and the verified data artifact in `files[0]` with `path`, `size_bytes` and `sha256`. Regular gridded slices return `artifact_kind: geotiff`, `shape: [band, height, width]`, `band_count`, CRS, GDAL-order `geotransform`, bounds and NoData. Time ranges produce bands in source index order. Point or tabular slices return `geoparquet` or `parquet`, `shape: [rows]` and `band_count: 0`. Point tables carry a WKB geometry column and CRS metadata. Provenance records the source path, variable, dimensions, selected time indices and coordinates, CF calendar, level, source CRS and QA rule. Supply `output_path` for a filename with the desired extension. `output_dir` publishes the data file as `decoded` beside `result.json`, which contains `value`.
 
 Configure `extensions.storeRoot` and `extensions.publicKeyPath` with absolute paths. Omitted fields fall back to `GIS_EXTENSION_STORE_ROOT` and `GIS_EXTENSION_PUBLIC_KEY_PATH`. Keep the pinned Ed25519 public key outside the store. Calls read the current `active.json` unless they supply a frozen `snapshot_id`. An optional `expected_manifest_sha256` pins the exact signed manifest. The tool checks the signature and payload hashes before execution.
 
-Choose a codec by `codec_extension_id` (alias `extension_id`) or an exact signed `capability_tag`. The format tag is the default capability for lookup. Multiple matches return `AMBIGUOUS_CODEC` and ask for an ID or snapshot. Without an explicit format or recognized suffix, the capability tag can supply the format. If a codec ID or snapshot is the only selector, its sole capability tag can supply the format. Pass codec fields in `params` (alias `codec_params`) according to the signed schema.
+Select an approved codec explicitly to override the builtin for a scientific format. Choose a codec by `codec_extension_id` (alias `extension_id`) or an exact signed `capability_tag`. The format tag is the default capability for lookup. Multiple matches return `AMBIGUOUS_CODEC` and ask for an ID or snapshot. Without an explicit format or recognized suffix, the capability tag can supply the format. If a codec ID or snapshot is the only selector, its sole capability tag can supply the format. Pass codec fields in `params` (alias `codec_params`) according to the signed schema.
 
 Supply either `output_dir` to publish artifacts and `result.json`, or `output_path` to publish exactly one artifact. The parent directory must exist. Publication is atomic and preserves existing destinations. If both fields are omitted, the tool returns the decoded value and artifact digests. Codec results also include the format, extension ID, snapshot ID, manifest SHA-256, image profile and sandbox readback evidence.
 
@@ -211,6 +215,6 @@ This development candidate has the following limits.
 - Snapshots are checked during reading and before/after publication; root/output paths are checked against pinned descriptors after commit. Arbitrary concurrent OS writers can still rename paths or modify sources after the last check; deployment must exclude concurrent namespace mutation. Detected post-commit changes return `RECOVERY_REQUIRED` and retain results for inspection at the pinned directory and receipt, without blind retry. The guarantee concerns the verified snapshot and cannot freeze sources.
 - Runtime redistribution/license approval is unresolved; the package has no production-ready runtime bundle.
 - Native C covers real registration/call/disposal with a real Session and execution carrier, not an LLM conversation replay or public profile launch.
-- Format decode currently requires an approved codec. Custom codecs receive one regular input file. Supply an archive for a multi-file dataset when the selected codec supports that archive.
+- The scientific builtins support rectilinear or affine grids, aligned point coordinates and numeric series. Curvilinear grids, HDF5 external storage and Zarr shards require a supported layout or an approved codec. Custom codecs receive one regular file and can accept archives through their own schema.
 
 <a id="dev-note"></a>

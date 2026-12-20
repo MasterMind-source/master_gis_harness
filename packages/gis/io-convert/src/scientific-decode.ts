@@ -1,0 +1,151 @@
+/** Stage local scientific datasets and publish verified artifacts from the pinned offline image. */
+import { lstat, opendir, realpath } from 'node:fs/promises'
+import { basename, join } from 'node:path'
+import { SandboxError, usesOci, withSandbox, type SandboxSpec } from '@deepseek-ai/dsh-gis-sandbox-runner'
+import { z } from 'zod'
+import { containsPrivateKey, portablePath } from './codec-snapshot.ts'
+import { FormatDecodeError } from './format-decode-error.ts'
+import type { ResolvedFormatDecodeRequest } from './format-decode-request.ts'
+
+const mib = 2 ** 20
+const worker = join(import.meta.dirname, 'scientific-decode.py')
+const manifest = 'result.json'
+const boundedAxes = z.array(z.string()).max(8)
+const coordinate = z.strictObject({ index: z.int().nonnegative(), value: z.union([z.string(), z.number(), z.null()]) })
+const artifact = z.strictObject({
+  artifact_kind: z.enum(['geotiff', 'geoparquet', 'parquet']),
+  shape: z.array(z.int().positive()).min(1).max(3),
+  band_count: z.int().nonnegative(),
+  dtype: z.string().max(32),
+  bounds: z.tuple([z.number(), z.number(), z.number(), z.number()]).nullable(),
+  geotransform: z.tuple([z.number(), z.number(), z.number(), z.number(), z.number(), z.number()]).nullable(),
+  crs: z.string().nullable(),
+  nodata: z.union([z.number(), z.literal('NaN'), z.null()]),
+  provenance: z.strictObject({
+    input_path: z.string(), variable: z.string(), dimensions: boundedAxes,
+    time_slice: z.array(coordinate).max(512).nullable(), level: coordinate.nullable(),
+    calendar: z.string().nullable(), source_crs: z.string().nullable(), qa_mask: z.record(z.string(), z.json()).nullable(),
+  }),
+})
+
+/** Native decode metadata returned as `value`. Use the accompanying `files[0]` for the verified artifact path, size and hash. */
+export type ScientificDecodedArtifact = z.infer<typeof artifact>
+
+const report = z.union([
+  z.strictObject({ value: artifact }),
+  z.strictObject({
+    code: z.enum(['AMBIGUOUS_FORMAT_REQUEST', 'INVALID_FORMAT_REQUEST', 'INVALID_SCIENTIFIC_DATASET',
+      'UNSUPPORTED_SCIENTIFIC_LAYOUT', 'SCIENTIFIC_LIMIT_EXCEEDED', 'INVALID_QA', 'OUTPUT_QC_FAILED']),
+    fields: z.array(z.string()).max(8),
+    details: z.json(),
+  }),
+])
+const product = 'decoded'
+type Input = SandboxSpec['inputs'][number]
+
+async function stageInputs(root: string, path: string, zarr: boolean, maxBytes: number, maxChunks: number,
+  allowed: (absolute: string) => boolean, signal: AbortSignal) {
+  const inputs: Input[] = []
+  const paths = new Set<string>()
+  let size = 0
+  let entries = 0
+  let chunks = 0
+  const metadata = new Set(['.zarray', '.zattrs', '.zgroup', '.zmetadata', 'zarr.json'])
+  async function visit(relative: string, alias: string, depth: number): Promise<void> {
+    signal.throwIfAborted()
+    if (++entries > maxChunks * 3 + 8192 || depth > 32) throw new FormatDecodeError('SCIENTIFIC_LIMIT_EXCEEDED')
+    const absolute = join(root, relative)
+    const folded = alias.toLowerCase()
+    if (!portablePath(relative) || !allowed(absolute) || paths.has(folded) || await realpath(absolute) !== absolute) {
+      throw new FormatDecodeError('PATH_DENIED')
+    }
+    paths.add(folded)
+    const stat = await lstat(absolute)
+    if (stat.isDirectory() && zarr) {
+      const dir = await opendir(absolute)
+      for await (const item of dir) await visit(relative + '/' + item.name, alias + '/' + item.name, depth + 1)
+      return
+    }
+    if (!stat.isFile() || stat.nlink !== 1 || (zarr && depth === 0)) throw new FormatDecodeError('PATH_DENIED')
+    size += stat.size
+    const meta = zarr && metadata.has(alias.split('/').at(-1) ?? '')
+    if (zarr && !meta) chunks++
+    if (size > maxBytes || (meta && stat.size > mib) || chunks > maxChunks) {
+      throw new FormatDecodeError('SCIENTIFIC_LIMIT_EXCEEDED')
+    }
+    inputs.push({ path: relative, name: alias, maxBytes: Math.max(1, stat.size), exactBytes: true })
+  }
+  try {
+    await visit(path, zarr ? 'source.zarr' : 'source', 0)
+  } catch (error) {
+    if (error instanceof FormatDecodeError) throw error
+    signal.throwIfAborted()
+    throw new FormatDecodeError('PATH_DENIED', error)
+  }
+  if (!inputs.length) throw new FormatDecodeError('INVALID_SCIENTIFIC_DATASET')
+  inputs.sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0)
+  return { inputs, inputBytes: Math.max(1, size) }
+}
+
+function parseReport(stdout: string) {
+  try {
+    if (containsPrivateKey(stdout)) throw new Error('Private key material in decode report')
+    return report.parse(JSON.parse(stdout))
+  } catch (error) {
+    throw new SandboxError('OUTPUT_QC_FAILED', undefined, error)
+  }
+}
+
+/** @param request - Validated native format, paths and selectors.
+ * @param cwd - Canonical authorized workspace.
+ * @param limits - Deployment input and output limits.
+ * @param signal - Caller, lifetime and deadline cancellation.
+ * @param allowed - Workspace path authorization, including protected codec paths.
+ * @returns Artifact metadata and evidence after sandbox readback and exclusive publication.
+ */
+export async function decodeScientific(request: ResolvedFormatDecodeRequest & { format: string }, cwd: string,
+  limits: { maxFileBytes: number; maxOutputBytes: number }, signal: AbortSignal, allowed: (path: string) => boolean) {
+  if (!usesOci('sci')) throw new FormatDecodeError('SCIENTIFIC_OCI_REQUIRED')
+  const { format, input_path, output_path, output_dir, selectors } = request
+  const zarr = format === 'zarr'
+  const staged = await stageInputs(cwd, input_path, zarr, limits.maxFileBytes, selectors.max_chunks, allowed, signal)
+  const target = output_path ?? output_dir
+  const files = output_dir === undefined ? [product] : [product, manifest]
+  const resources = [join(import.meta.dirname, 'scientific_source.py'), join(import.meta.dirname, 'scientific_grid.py'),
+    // The bundle carries the same mask implementation as the raster-runtime source tree.
+    basename(import.meta.dirname) === 'src'
+      ? join(import.meta.dirname, '../../raster-runtime/runtime.py') : join(import.meta.dirname, 'raster_mask_runtime.py')]
+  const started = performance.now()
+  const result = await withSandbox({
+    ...staged, root: cwd, worker, resources, image: 'sci', stdoutBytes: mib,
+    outputBytes: Math.min(limits.maxOutputBytes, selectors.max_decompressed_bytes + mib),
+    ...(target && { destination: { path: target, directory: output_dir !== undefined, files } }),
+  }, signal, async (job) => {
+    const { stdout, outputs } = await job.run({
+      format, path: zarr ? '/input/source.zarr' : '/input/source',
+      input_path, selectors, manifest: output_dir !== undefined,
+    })
+    const parsed = parseReport(stdout)
+    if ('code' in parsed) {
+      if (Object.keys(outputs).length || parsed.code === 'OUTPUT_QC_FAILED') throw new SandboxError('OUTPUT_QC_FAILED')
+      throw new FormatDecodeError(parsed.code, undefined, parsed.fields, parsed.details)
+    }
+    const output = outputs[product]
+    if (!output?.bytes || Object.keys(outputs).length !== (output_dir === undefined ? 1 : 2)
+      || (output_dir !== undefined && !outputs[manifest]?.bytes)) throw new SandboxError('OUTPUT_QC_FAILED')
+    await job.readback()
+    return {
+      value: parsed.value, files: [{
+        path: output_path ?? (output_dir === undefined ? product : output_dir + '/' + product),
+        size_bytes: output.bytes, sha256: output.sha256,
+      }],
+    }
+  })
+  return {
+    ...result, format, image: 'sci' as const,
+    sandbox: {
+      backend: 'L1_OCI' as const, image: 'gis-oci-sci:v9' as const, network: 'none' as const,
+      exitCode: 0 as const, durationMs: Math.round(performance.now() - started), readback_verified: true as const,
+    },
+  }
+}

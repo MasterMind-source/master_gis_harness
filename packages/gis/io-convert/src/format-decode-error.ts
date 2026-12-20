@@ -1,4 +1,5 @@
 /** Stable refusal codes for format validation, codec trust and dispatch. */
+import type { z } from 'zod'
 
 const messages = {
   INVALID_FORMAT_REQUEST: 'Check the listed request fields against the decode schema.',
@@ -18,6 +19,11 @@ const messages = {
   EXTENSION_SNAPSHOT_INVALID: 'Restore the complete approved snapshot and check its files.',
   INVALID_CODEC_PARAMS: 'Supply codec parameters that match the signed parameter schema.',
   INVALID_CODEC_OUTPUT: 'Use output_path only for a codec that returns exactly one artifact.',
+  INVALID_SCIENTIFIC_DATASET: 'Check the dataset structure, coordinates and declared data types.',
+  UNSUPPORTED_SCIENTIFIC_LAYOUT: 'Use fixed-width numeric arrays and a supported local scientific layout.',
+  SCIENTIFIC_LIMIT_EXCEEDED: 'Use a dataset and selection within the scientific decoding limits.',
+  SCIENTIFIC_OCI_REQUIRED: 'Use the pinned local gis-oci-sci:v9 image in OCI mode.',
+  INVALID_QA: 'Select an aligned integer QA variable and a rule within its word width.',
 } as const
 
 /** Machine-readable refusal from the decode tool before execution or publication. */
@@ -29,9 +35,12 @@ export class FormatDecodeError extends Error {
    * @param code - Stable machine-readable refusal.
    * @param cause - Internal diagnostic.
    * @param fields - Request fields that need correction.
+   * @param details - Bounded dataset candidates or refusal detail safe for the caller.
    */
-  constructor(readonly code: FormatDecodeErrorCode, cause?: unknown, readonly fields: readonly string[] = []) {
-    super(code + ' — ' + messages[code] + (fields.length ? ' Fields: ' + fields.join(', ') : ''), { cause })
+  constructor(readonly code: FormatDecodeErrorCode, cause?: unknown, readonly fields: readonly string[] = [],
+    readonly details?: z.core.util.JSONType) {
+    super(code + ' — ' + messages[code] + (fields.length ? ' Fields: ' + fields.join(', ') + '.' : '')
+      + (details === undefined ? '' : ' ' + JSON.stringify(details)), { cause })
     this.name = 'FormatDecodeError'
   }
 }

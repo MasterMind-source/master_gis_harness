@@ -155,14 +155,15 @@ ${extra}${second}    return {"value": {"samples": samples, "version": "${version
   return { ctx, cwd, storeRoot, snapshot, activate, run, call, signal }
 }
 
-test('format requests require explicit multidimensional selectors and reject malformed arguments', () => {
+test('native selectors can be resolved from the dataset and multidimensional codecs still require explicit selectors', () => {
   const parsed = resolveDecodeRequest({ ...baseRequest, format: 'netcdf' })
   assert.deepEqual(parsed.selectors, { ...Object.fromEntries(Object.entries(baseRequest).slice(1)),
     max_decompressed_bytes: 67_108_864, max_chunks: 4096,
   })
-  for (const [format, input_path] of [['netcdf', 'data.nc'], ['hdf5', 'data.h5'], ['zarr', 'data.zarr.zip']]) {
+  for (const [format, input_path] of [['netcdf', 'data.nc'], ['hdf5', 'data.h5'], ['zarr', 'data.zarr']]) {
+    assert.equal(resolveDecodeRequest({ input_path }).format, format)
     for (const field of ['variable', 'time_slice', 'level', 'crs', 'target_grid']) {
-      assert.throws(() => resolveDecodeRequest({ ...baseRequest, input_path, [field]: undefined }), {
+      assert.throws(() => resolveDecodeRequest({ ...baseRequest, input_path, params: {}, [field]: undefined }), {
         code: 'AMBIGUOUS_FORMAT_REQUEST', fields: [field],
       }, format)
     }

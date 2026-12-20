@@ -13,6 +13,7 @@ import { parameterSchema, outputSpec } from './schema.ts'
 export type { FormatDecodeRequest } from './format-decode-request.ts'
 export type { FormatDecodeErrorCode } from './format-decode-error.ts'
 export type { BuiltinFormatDecoder, CodecDecodeResult, FormatDecodeExtensionConfig, FormatDecodeFile, FormatDecodeResult } from './format-decode.ts'
+export type { ScientificDecodedArtifact } from './scientific-decode.ts'
 
 export const name = 'dsh-gis-io-convert'
 export const inject = ['tools']

@@ -1,0 +1,81 @@
+/** Offline native artifacts through the production format registry and staging runner. */
+import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import { mkdtemp, readFile, rm, symlink } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { test } from 'node:test'
+import { FormatDecoder } from '../src/format-decode.ts'
+import { formatDecodeTool } from '../src/format-decode-tool.ts'
+
+test('native scientific decode publishes verified files through pinned sci v9 OCI', async t => {
+  const cwd = await mkdtemp(join(tmpdir(), 'gis-sci-decode-'))
+  const settings = {
+    GIS_RESOURCE_BROKER_DB: join(cwd, 'broker.sqlite'),
+    GIS_SANDBOX_MODE: 'L1_OCI',
+    GIS_EXTENSION_STORE_ROOT: undefined,
+    GIS_EXTENSION_PUBLIC_KEY_PATH: undefined,
+  }
+  const saved = Object.fromEntries(Object.keys(settings).map(key => [key, process.env[key]]))
+  function environment(values) {
+    for (const [key, value] of Object.entries(values)) {
+      if (value === undefined) delete process.env[key]
+      else process.env[key] = value
+    }
+  }
+  environment(settings)
+  const decoder = new FormatDecoder({ workspaceRoot: cwd, maxFileBytes: 16 * 2 ** 20, maxOutputBytes: 16 * 2 ** 20, timeoutMs: 40_000 })
+  t.after(async () => {
+    await decoder.dispose()
+    environment(saved)
+    await rm(cwd, { recursive: true, force: true })
+  })
+  const engine = process.env.GIS_OCI_ENGINE ?? 'docker'
+  const fixture = await readFile(join(import.meta.dirname, 'scientific_fixtures.py'))
+  for (const kind of ['netcdf', 'other']) {
+    execFileSync(engine, ['run', '-i', '--pull', 'never', '--rm', '--network', 'none', '--entrypoint', 'python',
+      '--user', process.getuid() + ':' + process.getgid(), '-v', cwd + ':/fixtures:Z',
+      'gis-oci-sci:v9', '-B', '-', '/fixtures', kind], { input: fixture, stdio: 'pipe' })
+  }
+  const agent = { session: { header: { cwd } } }
+  const signal = new AbortController().signal
+  const decode = args => formatDecodeTool(decoder).execute(args, { agent, signal })
+  const ambiguity = await decode({ input_path: 'weather.nc4', output_path: 'absent.tif' }).catch(error => error)
+  assert.equal(ambiguity.code, 'AMBIGUOUS_FORMAT_REQUEST')
+  assert.deepEqual(ambiguity.fields, ['variable'])
+  assert.deepEqual(ambiguity.details.variables.map(item => item.name), ['weather/temperature', 'weather/wind'])
+  assert.match(ambiguity.message, /weather\/temperature/)
+  await assert.rejects(readFile(join(cwd, 'absent.tif')), { code: 'ENOENT' })
+
+  for (const [args, tag, shape, file] of [
+    [{ input_path: 'weather.nc4', output_dir: 'nc-out', variable: 'weather/temperature',
+      time_slice: { start: 0, end: 1 }, level: 850 }, 'netcdf', [2, 2, 4], 'nc-out/decoded'],
+    [{ input_path: 'weather.h5', output_path: 'h5.tif', level: { index: 1 } }, 'hdf5', [1, 2, 4], 'h5.tif'],
+    [{ input_path: 'weather.zarr', output_path: 'zarr.tif' }, 'zarr', [1, 2, 4], 'zarr.tif'],
+    [{ input_path: 'points.hdf5', output_path: 'points.parquet' }, 'hdf5', [3], 'points.parquet'],
+    [{ input_path: 'table.nc', output_path: 'table.parquet' }, 'netcdf', [3], 'table.parquet'],
+  ]) {
+    const result = await decode(args)
+    assert.equal(result.format, tag)
+    assert.deepEqual(result.value.shape, shape)
+    assert.equal(result.sandbox.image, 'gis-oci-sci:v9')
+    assert.equal(result.sandbox.network, 'none')
+    assert.equal(result.sandbox.readback_verified, true)
+    const bytes = await readFile(join(cwd, file))
+    assert.deepEqual(result.files, [{ path: file, size_bytes: bytes.length,
+      sha256: createHash('sha256').update(bytes).digest('hex') }])
+    assert.match(bytes.subarray(0, 4).toString('latin1'), /^(?:II\x2a\x00|MM\x00\x2a|PAR1)$/u)
+    if (args.output_dir) assert.deepEqual(JSON.parse(await readFile(join(cwd, 'nc-out/result.json'), 'utf8')), result.value)
+  }
+  const original = await readFile(join(cwd, 'h5.tif'))
+  await assert.rejects(decode({ input_path: 'weather.h5', output_path: 'h5.tif', level: 1000 }),
+    { code: 'OUTPUT_EXISTS' })
+  assert.deepEqual(await readFile(join(cwd, 'h5.tif')), original)
+  await assert.rejects(decode({ input_path: 'weather.zarr', output_dir: 'over', max_chunks: 1 }),
+    { code: 'SCIENTIFIC_LIMIT_EXCEEDED' })
+  await assert.rejects(decode({ input_path: 'ratio.zarr', output_dir: 'over' }), { code: 'SCIENTIFIC_LIMIT_EXCEEDED' })
+  await assert.rejects(readFile(join(cwd, 'over/result.json')), { code: 'ENOENT' })
+  await symlink('../weather.h5', join(cwd, 'weather.zarr', 'outside'))
+  await assert.rejects(decode({ input_path: 'weather.zarr' }), { code: 'PATH_DENIED' })
+})
