@@ -47,9 +47,9 @@ function workflow(rows = [row('west', 'west-zone.gpkg'), row('east', 'east-zone.
       wire('right-fan', 'right'), wire('left', 'merge'), wire('right', 'merge', 'overlay'), wire('merge', 'sink')],
   }
 }
-function setup(t, execute, agent = {}, extensions) {
+function setup(t, execute, agent = {}, extensions, batchPolicy) {
   const root = mkdtempSync(join(tmpdir(), 'workflow-table-'))
-  const runner = new GisWorkflowRunner(join(root, 'workflow.sqlite'), agent, execute, extensions)
+  const runner = new GisWorkflowRunner(join(root, 'workflow.sqlite'), agent, execute, extensions, batchPolicy)
   t.after(() => { runner.close(); rmSync(root, { recursive: true, force: true }) })
   return { root, runner }
 }
@@ -278,7 +278,7 @@ for (const behavior of ['active switch', 'payload drift', 'reply mismatch']) tes
       assert.equal(request.bindings.input.itemKey, request.batch.itemKey)
     }
     return runWorkflowNode(ctx, owner, request, signal, extensions)
-  }, agent, extensions)
+  }, agent, extensions, { skipBusinessErrors: ['BUSINESS_NO_VALID_PIXELS'] })
   activate(operator, codec)
   const { id, fence } = ready(runner, extensionBatch())
   if (behavior !== 'active switch') {

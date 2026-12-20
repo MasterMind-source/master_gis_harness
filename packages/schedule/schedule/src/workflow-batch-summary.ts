@@ -1,0 +1,117 @@
+/** Terminal, per-key batch reports for Host delivery consumers. */
+import { z } from 'zod'
+import { isWorkflowBusinessError, workflowBatchErrorSummary } from './workflow-batch-errors.ts'
+import { receiptHash, WorkflowReceiptError, type WorkflowStepReceipt } from './workflow-receipts.ts'
+import type { WorkflowSnapshot } from './workflow-store.ts'
+
+/** Final outcome of a planned composite key or one of its steps. */
+export type WorkflowBatchStatus = 'completed' | 'reused' | 'skipped_business_error' | 'failed' | 'aborted'
+type BatchError = { code: string; summary: string }
+type Output = { path: string; receiptDigest: string }
+type Step = { nodeId: string; status: WorkflowBatchStatus; error: BatchError | null; outputs: Output[]; receiptDigest: string | null }
+
+/** One row for a composite key, with the receipts and outputs of its completed steps. */
+export interface WorkflowBatchSummaryRow {
+  itemKey: string
+  dimensions: Record<string, string | number | boolean>
+  status: WorkflowBatchStatus
+  inputDigest: string
+  error: BatchError | null
+  outputs: Output[]
+  steps: Step[]
+}
+
+/** JSON representation of the final table and counts for the current revision. */
+export interface WorkflowBatchSummary {
+  runId: WorkflowSnapshot['run']['runId']
+  workflowId: string
+  revision: number
+  state: 'completed' | 'failed' | 'cancelled'
+  counts: Record<WorkflowBatchStatus | 'total', number>
+  rows: WorkflowBatchSummaryRow[]
+}
+
+const params = z.object({
+  batch: z.object({ sources: z.record(z.string(), z.object({ inputDigest: z.string().regex(/^[a-f0-9]{64}$/u) })) }),
+  reused: z.boolean().optional(),
+})
+const dimensions = z.record(z.string(), z.union([z.string(), z.number(), z.boolean()]))
+type SummaryItem = { inputs: Map<string, string>; steps: Step[] }
+const order = ['failed', 'aborted', 'skipped_business_error', 'completed', 'reused'] as const
+
+/** @param run - Terminal run metadata read with the sample checkpoints.
+ * @param samples - Current revision's planned sample checkpoints.
+ * @param receiptFor - Lookup and verify a completed sample receipt in the same read transaction.
+ * @returns Per-key report including completed artifacts and samples that never dispatched.
+ */
+export function buildWorkflowBatchSummary(run: Pick<WorkflowSnapshot['run'], 'runId' | 'workflowId' | 'revision' | 'error'> &
+  { state: WorkflowBatchSummary['state'] }, samples: WorkflowSnapshot['samples'],
+receiptFor: (nodeId: string, itemKey: string) => WorkflowStepReceipt | undefined): WorkflowBatchSummary {
+  const { runId, workflowId, revision, state } = run
+  const byKey = new Map<string, SummaryItem>()
+  for (const sample of samples) {
+    const { batch, reused } = params.parse(sample.params)
+    const { itemKey, nodeId } = sample
+    const row: SummaryItem = byKey.get(itemKey) ?? { inputs: new Map(), steps: [] }
+    for (const [source, { inputDigest }] of Object.entries(batch.sources)) {
+      const existing = row.inputs.get(source)
+      if (existing !== undefined && existing !== inputDigest) throw new WorkflowReceiptError()
+      row.inputs.set(source, inputDigest)
+    }
+    const receipt = sample.state === 'completed' ? receiptFor(nodeId, itemKey) : undefined
+    const sourceDigests = Object.fromEntries(Object.entries(batch.sources).map(([source, entry]) => [source, entry.inputDigest]))
+    const digests = Object.values(sourceDigests)
+    const expected = digests.length === 1 ? digests[0] : receiptHash(sourceDigests)
+    if (sample.state === 'completed' && (!receipt || sample.inputDigest !== expected ||
+      receipt.metadata.batchInputDigest !== sample.inputDigest || receipt.metadata.outputsDigest !== receiptHash(sample.outputs) ||
+      receipt.metadata.verifiedFactsDigest !== receiptHash(sample.verifiedFacts))) throw new WorkflowReceiptError()
+    const status: WorkflowBatchStatus = sample.state === 'completed' ? (reused ? 'reused' : 'completed')
+      : sample.state === 'skipped_business_error' || sample.state === 'failed' ? sample.state : 'aborted'
+    const code = sample.error?.code ?? (status === 'aborted' ? run.error?.code ?? 'NOT_DISPATCHED' : undefined)
+    if (status === 'skipped_business_error' && (code === undefined || !isWorkflowBusinessError(code))) {
+      throw new WorkflowReceiptError()
+    }
+    const error = code ? { code, summary: workflowBatchErrorSummary(code) } : null
+    const outputs = receipt?.outputArtifacts.map(({ path }) => ({ path, receiptDigest: receipt.receiptDigest })) ?? []
+    row.steps.push({ nodeId, status, error, outputs, receiptDigest: receipt?.receiptDigest ?? null })
+    byKey.set(itemKey, row)
+  }
+  const counts: WorkflowBatchSummary['counts'] = {
+    total: byKey.size, completed: 0, reused: 0, skipped_business_error: 0, failed: 0, aborted: 0,
+  }
+  const rows: WorkflowBatchSummaryRow[] = [...byKey.keys()].sort().map((itemKey) => {
+    const row = byKey.get(itemKey)
+    if (!row) throw new WorkflowReceiptError()
+    const { steps, inputs } = row
+    const representative = order.map(status => steps.find(step => step.status === status)).find(step => step !== undefined)
+    if (!representative) throw new WorkflowReceiptError()
+    counts[representative.status]++
+    const inputDigest = inputs.size === 1 ? inputs.values().next().value : receiptHash(Object.fromEntries(inputs))
+    if (inputDigest === undefined) throw new WorkflowReceiptError()
+    return { itemKey, dimensions: dimensions.parse(JSON.parse(itemKey)), status: representative.status, inputDigest,
+      error: representative.error, outputs: steps.flatMap(step => step.outputs), steps }
+  })
+  return { runId, workflowId, revision, state, counts, rows }
+}
+
+/** @param report - Terminal table returned by the Host.
+ * @returns UTF-8 JSON text with a trailing newline.
+ */
+export function workflowBatchSummaryJson(report: WorkflowBatchSummary): string {
+  return JSON.stringify(report, null, 2) + '\n'
+}
+
+/** @param report - Terminal table returned by the Host.
+ * @returns CSV text with CRLF records. Object and array cells use JSON and the last row contains totals.
+ */
+export function workflowBatchSummaryCsv(report: WorkflowBatchSummary): string {
+  const { runId, workflowId, revision, state, counts, rows } = report
+  const header = ['rowType', 'runId', 'workflowId', 'revision', 'runState', 'itemKey', 'dimensions',
+    'status', 'inputDigest', 'errorCode', 'errorSummary', 'outputs', 'steps', 'counts']
+  const run = [runId, workflowId, revision, state]
+  const body = rows.map(row => ['sample', ...run, row.itemKey, JSON.stringify(row.dimensions), row.status, row.inputDigest,
+    row.error?.code ?? '', row.error?.summary ?? '', JSON.stringify(row.outputs), JSON.stringify(row.steps), ''])
+  const total = ['totals', ...run, '', '', '', '', '', '', '', '', JSON.stringify(counts)]
+  return [header, ...body, total].map(row => row.map(value => '"' + String(value).replaceAll('"', '""') + '"').join(',')).join('\r\n') +
+    '\r\n'
+}

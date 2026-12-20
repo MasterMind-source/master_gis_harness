@@ -18,10 +18,15 @@ import {
   persistReceipt, readReceipt, receiptHash, WorkflowReceiptError,
   type ReceiptClaim, type WorkflowReceiptBundle, type WorkflowStepReceipt,
 } from './workflow-receipts.ts'
+import { batchSample, keyedBatchScopes } from './workflow-runner-batch.ts'
+import { WorkflowRunError } from './workflow-run-error.ts'
+import { buildWorkflowBatchSummary, type WorkflowBatchSummary } from './workflow-batch-summary.ts'
+import { isWorkflowBusinessError } from './workflow-batch-errors.ts'
 import { commitFile, fileDigest, fileIdentity } from './workflow-publication.ts'
 
 import type { WorkflowFence } from './workflow-remote-types.ts'
 
+export { WorkflowRunError } from './workflow-run-error.ts'
 export type { WorkflowFence } from './workflow-remote-types.ts'
 
 /** Identifier of a single persisted workflow execution. */
@@ -31,21 +36,6 @@ export type WorkflowRunId = Branded<'GisWorkflowRunId'>
 export const MAX_AI_PROPOSALS = 5
 
 type Run = ReturnType<typeof rows.run.parse>
-type Failure = 'RUN_NOT_FOUND' | 'STALE_REVISION_OR_LEASE' | 'APPROVAL_DIGEST_MISMATCH' | 'APPROVAL_REQUIRED'
-  | 'INVALID_STATE' | 'INVALID_BINDINGS' | 'BUDGET_EXCEEDED' | 'UNSUPPORTED_FAN_OUT' | 'PUBLICATION_PENDING'
-  | 'DUPLICATE_BATCH_KEY' | 'UNMATCHED_BATCH_KEY' | 'AMBIGUOUS_BATCH_OUTPUT'
-  | WorkflowHardFault | 'MONITOR_BUDGET_EXHAUSTED' | 'MONITOR_NO_CHANGES'
-  | 'PUBLICATION_CONFLICT' | 'UNVERIFIED_RESULT' | 'NODE_NOT_READY'
-
-/** A refused workflow action. Reload the snapshot before deciding whether to continue. */
-export class WorkflowRunError extends Error {
-  /** @param code - Stable refusal reason. */
-  constructor(readonly code: Failure) {
-    super(code)
-    this.name = 'WorkflowRunError'
-  }
-}
-
 /** Digest review submitted by a trusted approval authority. */
 export type WorkflowApproval = WorkflowApprovalDigests & {
   expectedRevision: number
@@ -199,6 +189,24 @@ export class GisWorkflowStore {
     })
   }
 
+  /** Read the final per-key batch table in a single SQLite snapshot.
+   * @param runId - Host-authorized run.
+   * @param sessionId - When supplied, require this owner in the same snapshot as the report.
+   * @returns Checked sample outcomes and receipt-backed output paths for a terminal run.
+   */
+  exportBatchSummary(runId: WorkflowRunId, sessionId?: SessionId): WorkflowBatchSummary {
+    return this.transaction('BEGIN', () => {
+      const run = this.readRun(runId)
+      if (sessionId !== undefined && sessionId !== run.sessionId) throw new WorkflowRunError('RUN_NOT_FOUND')
+      const { state } = run
+      if (state !== 'completed' && state !== 'failed' && state !== 'cancelled') throw new WorkflowRunError('INVALID_STATE')
+      const samples = this.db.prepare(`SELECT * FROM workflow_samples WHERE run_id=?
+        AND json_type(params_json,'$.batch')='object' ORDER BY node_id,item_key`)
+        .all(runId).map(row => rows.sample.parse(decodeRow(row)))
+      return buildWorkflowBatchSummary({ ...run, runId, state }, samples, (nodeId, itemKey) => this.getStepReceipt(runId, nodeId, itemKey))
+    })
+  }
+
   /** Read completed executions across revisions. Each payload is checked independently.
    * @param runId - Host-authorized run.
    * @param stepId - Optional node filter.
@@ -272,6 +280,17 @@ export class GisWorkflowStore {
       ) SELECT c.node_id AS node, c.item_key AS item, c.outputs_json AS ports, c.verified_facts_json AS facts, r.*
         FROM current c LEFT JOIN workflow_step_receipts r ON r.receipt_digest=c.receipt_digest
         ORDER BY r.execution_seq`).iterate(runId, runId)
+      const verifiedSkips = this.db.prepare(`SELECT s.node_id,s.item_key,s.error_json FROM workflow_samples s
+        JOIN workflow_nodes n USING(run_id,node_id) WHERE s.run_id=? AND n.state='completed' AND n.verified=1
+        AND s.state='skipped_business_error' ORDER BY s.item_key`).all(runId)
+      const skipped = new Map<string, { itemKey: string; code: string }[]>()
+      for (const row of verifiedSkips) {
+        const { code } = z.object({ code: z.string().refine(isWorkflowBusinessError) }).parse(JSON.parse(String(row.error_json)))
+        const node = String(row.node_id)
+        const items = skipped.get(node) ?? []
+        items.push({ itemKey: String(row.item_key), code })
+        skipped.set(node, items)
+      }
       const seen = new Map<string, Map<string, WorkflowStepReceipt>>()
       const receipts: WorkflowStepReceipt[] = []
       for (const { node, item, ports, facts, ...row } of checkpoints) {
@@ -289,14 +308,21 @@ export class GisWorkflowStore {
           throw error
         }
         const upstreamIds = parents.get(step.stepId) ?? new Set<string>()
-        const { collectedFrom } = step.metadata
-        if (collectedFrom !== undefined && (step.itemKey !== '' || authored.kind !== 'output' ||
+        const { collectedFrom, batchSource, skippedBatchItems } = step.metadata
+        const collection = collectedFrom ?? (skippedBatchItems?.length ? [...upstreamIds][0] : undefined)
+        if (collection !== undefined && (step.itemKey !== '' || authored.kind !== 'output' ||
           typeof authored.params.dataType !== 'string' || !authored.params.dataType.endsWith('[]') ||
-          upstreamIds.size !== 1 || !upstreamIds.has(collectedFrom))) throw new WorkflowReceiptError()
+          upstreamIds.size !== 1 || !upstreamIds.has(collection) ||
+          !isDeepStrictEqual(skippedBatchItems ?? [], skipped.get(collection) ?? []))) throw new WorkflowReceiptError()
+        if (batchSource !== undefined && (authored.kind !== 'fan_out' || step.itemKey === '' ||
+          !step.metadata.batchInputDigest || !step.metadata.sampleFingerprint || !upstreamIds.has(batchSource) ||
+          !Object.hasOwn(byStep.get(batchSource)?.params ?? {}, 'batch'))) throw new WorkflowReceiptError()
         const expected = [...upstreamIds].flatMap((id) => {
+          if (id === batchSource) return []
           const upstream = seen.get(id)
-          if (id !== collectedFrom) return [(upstream?.get(step.itemKey) ?? upstream?.get(''))?.receiptDigest]
-          if (!upstream?.size || upstream.has('')) throw new WorkflowReceiptError()
+          if (id !== collection) return [(upstream?.get(step.itemKey) ?? upstream?.get(''))?.receiptDigest]
+          if (!upstream?.size && skippedBatchItems?.length && collectedFrom === undefined) return []
+          if (!upstream?.size || upstream.has('') || collectedFrom === undefined) throw new WorkflowReceiptError()
           const samples = [...upstream.values()]
           if (samples[0]?.metadata.batchInputDigest !== undefined) {
             samples.sort((a, b) => a.itemKey < b.itemKey ? -1 : a.itemKey > b.itemKey ? 1 : 0)
@@ -310,9 +336,8 @@ export class GisWorkflowStore {
         seen.set(step.stepId, items)
         receipts.push(step)
       }
-      if (!receipts.length || (state === 'completed' && nodes.some(node => node.enabled !== false && !seen.has(node.nodeId)))) {
-        throw new WorkflowReceiptError()
-      }
+      const missing = nodes.some(node => node.enabled !== false && !seen.has(node.nodeId) && !skipped.has(node.nodeId))
+      if (!receipts.length || (state === 'completed' && missing)) throw new WorkflowReceiptError()
       return { runId, workflowId, revision, state, dagDigest: graphDigest, receipts }
     })
   }
@@ -322,6 +347,28 @@ export class GisWorkflowStore {
       VALUES(?,?,?,?,?)`).run(runId, nodeId, revision, fingerprint, state)
   }
 
+  protected prepareBatchSamples(runId: WorkflowRunId, scopes: ReturnType<typeof keyedBatchScopes>) {
+    const list = this.db.prepare('SELECT item_key FROM workflow_samples WHERE run_id=? AND node_id=?')
+    const remove = this.db.prepare('DELETE FROM workflow_samples WHERE run_id=? AND node_id=? AND item_key=?')
+    const seed = this.db.prepare(`INSERT INTO workflow_samples
+      (sample_id,run_id,node_id,sample_index,item_key,input_digest,state,params_json)
+      VALUES(?,?,?,?,?,?,'pending',?) ON CONFLICT(run_id,node_id,item_key) DO UPDATE SET sample_index=excluded.sample_index,
+      params_json=CASE WHEN workflow_samples.state IN ('pending','pending_reuse') THEN excluded.params_json
+        ELSE workflow_samples.params_json END`)
+    for (const [nodeId, batches] of scopes) {
+      const first = batches[0]
+      if (!first) continue
+      for (const row of list.all(runId, nodeId)) {
+        if (typeof row.item_key === 'string' && !first.samples.has(row.item_key)) remove.run(runId, nodeId, row.item_key)
+      }
+      let index = 0
+      for (const itemKey of first.samples.keys()) {
+        const batch = batchSample(batches, itemKey)
+        seed.run(randomUUID(), runId, nodeId, index++, itemKey, batch.inputDigest, JSON.stringify({ batch }))
+      }
+    }
+  }
+
   /**
    * Persist a compiled workflow and its pending nodes in one transaction.
    * @param input - Decoded gis-workflow.v2.json.
@@ -329,7 +376,8 @@ export class GisWorkflowStore {
    * @returns Fresh run ID at the approval gate, with generation zero.
    */
   createRun(input: unknown, sessionId?: SessionId): WorkflowRunId {
-    const { workflow, approvalDigests, nodePlans } = compileGisWorkflowV2(input, { extensions: this.extensions })
+    const compiled = compileGisWorkflowV2(input, { extensions: this.extensions })
+    const { workflow, approvalDigests, nodePlans } = compiled
     const runId = brandString<WorkflowRunId>(randomUUID())
     const now = Date.now()
     this.transaction('BEGIN IMMEDIATE', () => {
@@ -339,6 +387,7 @@ export class GisWorkflowStore {
         .run(runId, workflow.workflowId, workflow.revision, ...digests(approvalDigests),
           JSON.stringify(workflow), now, now, sessionId ?? null)
       for (const plan of nodePlans) this.insertNode(runId, workflow.revision, plan.node.nodeId, plan.nodeFingerprint, 'pending')
+      this.prepareBatchSamples(runId, keyedBatchScopes(compiled))
     })
     return runId
   }
@@ -504,7 +553,8 @@ export class GisWorkflowStore {
       const revision = run.revision + 1
       const next = compileGisWorkflowV2({ ...draft.data, revision }, { extensions: this.extensions })
       const hasBudget = run.executionMs < previous.budget.maxWallClockSec * 1_000
-      const keep = !!(prior && options.preserveApprovalIfSafe && run.error?.kind !== 'hard_fault' && run.approvalId && matches(run, prior.approvalDigests)
+      const keep = Boolean(prior && options.preserveApprovalIfSafe && run.error?.kind !== 'hard_fault' &&
+        run.approvalId && matches(run, prior.approvalDigests)
         && (!options.monitor || hasBudget) && safeRevision(prior, next))
       const gateReason = keep ? null : hasBudget ? 'REVIEW_REQUIRED' : 'BUDGET_EXCEEDED'
       if (options.monitor && prior) {
@@ -536,15 +586,35 @@ export class GisWorkflowStore {
         .run(revision, JSON.stringify(next.workflow), ...digests(next.approvalDigests), keep ? run.approvalId : null,
           keep ? run.approvedBy : null, keep ? run.approvedAt : null, keep ? 'ready' : 'awaiting_approval',
           options.monitor && !keep ? JSON.stringify({ code: gateReason, kind: 'approval_gate' }) : null, runId)
+      const keyed = keyedBatchScopes(next)
+      const retain = this.db.prepare(`UPDATE workflow_nodes SET revision=?,node_fingerprint=?,state='dirty',
+        started_at=NULL,finished_at=NULL,verified=0,outputs_json='{}',verified_facts_json='[]',
+        receipt_digest=NULL,error_json=NULL,diagnostic=NULL WHERE run_id=? AND node_id=?
+        AND EXISTS (SELECT 1 FROM workflow_samples s WHERE s.run_id=workflow_nodes.run_id
+          AND s.node_id=workflow_nodes.node_id AND json_type(s.params_json,'$.batch')='object')`)
+      const retained = new Set<string>()
       for (const change of changes) {
-        if (change.status === 'clean') {
-          this.db.prepare('UPDATE workflow_nodes SET revision=? WHERE run_id=? AND node_id=?').run(revision, runId, change.nodeId)
+        const { nodeId, nodeFingerprint, status } = change
+        if (status === 'clean') {
+          this.db.prepare('UPDATE workflow_nodes SET revision=? WHERE run_id=? AND node_id=?').run(revision, runId, nodeId)
+        } else if (keyed.has(nodeId) && retain.run(revision, nodeFingerprint, runId, nodeId).changes) {
+          retained.add(nodeId)
+          this.db.prepare(`UPDATE workflow_samples SET state='pending_reuse'
+            WHERE run_id=? AND node_id=? AND state='completed'`).run(runId, nodeId)
+          this.db.prepare('DELETE FROM workflow_samples WHERE run_id=? AND node_id=? AND state<>\'pending_reuse\'').run(runId, nodeId)
+        }
+        if (keyed.has(nodeId)) {
+          this.db.prepare("DELETE FROM workflow_samples WHERE run_id=? AND node_id=? AND state='skipped_business_error'")
+            .run(runId, nodeId)
         }
       }
       this.db.prepare('DELETE FROM workflow_nodes WHERE run_id=? AND revision<>?').run(runId, revision)
       for (const change of changes) {
-        if (change.status === 'dirty') this.insertNode(runId, revision, change.nodeId, change.nodeFingerprint, 'dirty')
+        if (change.status === 'dirty' && !retained.has(change.nodeId)) {
+          this.insertNode(runId, revision, change.nodeId, change.nodeFingerprint, 'dirty')
+        }
       }
+      this.prepareBatchSamples(runId, keyed)
       return { fence: { expectedRevision: revision, expectedLeaseGeneration: run.leaseGeneration } }
     })
     if (result.fault) throw new WorkflowRunError(result.fault)

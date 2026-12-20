@@ -27,6 +27,10 @@ import type {
 } from './types.ts'
 export { WorkflowRevMonitor, type WorkflowRevDecision, type WorkflowRevObservation } from './workflow-rev-monitor.ts'
 export { verifyStepReceipt, WorkflowReceiptError, type WorkflowReceiptBundle, type WorkflowStepReceipt } from './workflow-receipts.ts'
+export {
+  workflowBatchSummaryCsv, workflowBatchSummaryJson, type WorkflowBatchSummary, type WorkflowBatchSummaryRow, type WorkflowBatchStatus,
+} from './workflow-batch-summary.ts'
+export { workflowBusinessErrorCodes, type WorkflowBatchPolicy, type WorkflowBusinessErrorCode } from './workflow-batch-errors.ts'
 export { GisWorkflowRunner } from './workflow-runner.ts'
 export { GisWorkflowStore, WorkflowRunError, type WorkflowFence, type WorkflowRunId, type WorkflowSnapshot } from './workflow-store.ts'
 export { importFrozenWorkflowV1ToV2, type FrozenImportOptions } from './workflow-plan.ts'

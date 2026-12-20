@@ -50,6 +50,12 @@ Schedule 在指定时间或按重复计划发送指令。可以请 Agent 创建�
 
 SQLite v4 按运行、节点和 `itemKey` 唯一保存当前样本，样本序号记录位置。打开 v2 或 v3 工作流库时会保留样本 ID、关联产物和已有步骤收据。若没有匹配的完成收据记录输入，迁移后 `getRunSnapshot` 返回的样本 `inputDigest` 为 null。遇到重键时升级中止，原版本保持不变。
 
+表驱动 DAG 按复合键从已验证的检查点续跑。跨修订复用要求样本输入摘要、节点标识和上游收据一致。摘要变更或缺失会重新执行，收据账本保留早期执行记录。复合键扇出通过已审批的表定义和所选行的摘要标识输入，因此其他行的编辑不会使该行失效。 若早期修订已在旧路径发布产物，请为变更行审批新的目标路径。沙箱采用独占发布。
+
+宿主选项 `skipBusinessErrors` 接受由 `workflowBusinessErrorCodes` 声明的分类码列表。直接调用方可以在 `GisWorkflowRunner` 的第五个参数中传入同一选项。默认遇到任何故障即停止。已获准运行的工具可以在发布前报告列表内的业务错误，该复合键的依赖步骤随之跳过。集合输出只包含已完成项，并在收据中记录跳过的键和分类码。系统故障、安全故障、发布结果不确定和未知错误会停止调度。
+
+受信任的交付代码通过 `gisWorkflowDag.exportBatchSummary(sessionId, runId)` 或 `GisWorkflowStore.exportBatchSummary` 读取终态汇总表。使用 `workflowBatchSummaryJson` 或 `workflowBatchSummaryCsv` 将同一份逐键结果和总计序列化。输出路径附带已完成步骤的收据摘要。读取路径前，消费方先校验工作区访问权限。
+
 **面向已认证客户端的工作流宿主。** GIS Web 挂载 `@deepseek-ai/dsh-schedule/workflow-dag-host`，并将绝对路径 `databasePath` 指向私有 Harness 主目录。`maxMonitorProposals` 接受 0 到 5 的整数，默认 5 次，`refreshIntervalMs` 默认 2,000 毫秒。`gisWorkflowDag` Remote 的清单、快照和命令均限制在所属会话。`getHardwareStatus` 读取硬件建议服务的沙箱就绪状态。它还读取工作器共享数据库中的当前租约汇总。`validateDraft` 预览摘要变化及待重算节点。`saveRevision` 核对修订与租约计数，提交后继修订并清除其审批。升级已保存的资产激活节点时，将 `params.selector` 中的版本号替换为资产包的小写 SHA-256 摘要，并重新核对四项摘要。启动、继续和单节点调度需要已激活的 Agent，且等待会话空闲。仅向获准记录人工确认的调用方开放 `approveRun`。
 
 `WorkflowRevMonitor.review(runId, fence, observation)` 优先处理可信硬故障，停止状态落盘后取消正在执行的本地调用。存储层在校验提议的工作流前核对已存审批。摘要不匹配时，运行以 `APPROVAL_DIGEST_MISMATCH` 失败，审批信息清空，本宿主取消排队中的调度。过期观测会报告并发检查失败。每个获准的 AI 提案提交一个后继修订及审计记录，包含理由、改动参数和前后摘要。执行预算仍有余量且图、资产和预算上限一致时，白名单编辑可沿用审批。其他通过校验的改动进入 `awaiting_approval` 并等待人工确认。提案额度用尽时返回 `MONITOR_BUDGET_EXHAUSTED`。宿主重启后需要重新发起仅在进程内排队的调度。

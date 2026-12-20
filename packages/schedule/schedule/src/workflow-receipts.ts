@@ -28,6 +28,9 @@ const receipt = z.strictObject({
       manifest_sha256: digest, image_profile: z.enum(['cpu', 'sci']),
     }).nullable(),
     batchInputDigest: digest.optional(),
+    sampleFingerprint: digest.optional(),
+    batchSource: z.string().optional(),
+    skippedBatchItems: z.array(z.strictObject({ itemKey: z.string(), code: z.string() })).optional(),
     inputBindings: z.record(z.string(), z.json()).optional(),
     outputTargets: z.record(z.string(), z.string()).optional(),
     collectedFrom: z.string().optional(),
@@ -129,6 +132,9 @@ type Dispatch = {
   item?: WorkflowNodeResult['value']
   bindings: Record<string, WorkflowNodeResult['value']>
   batchInputDigest?: string
+  sampleFingerprint?: string
+  batchSource?: string
+  skippedBatchItems?: { itemKey: string; code: string }[]
   outputTargets?: Record<string, string> | undefined
   collectedFrom?: string | undefined
 }
@@ -146,7 +152,7 @@ export function claimReceipt(db: DatabaseSync, plan: CompiledWorkflowNode, dispa
   parents: WorkflowStepReceipt[]): ReceiptClaim {
   const {
     runId, revision, attempt, itemKey, leaseGeneration, graphDigest, assetSnapshotDigest, bindings, item,
-    batchInputDigest, outputTargets, collectedFrom,
+    batchInputDigest, sampleFingerprint, batchSource, skippedBatchItems, outputTargets, collectedFrom,
   } = dispatch
   const { node, nodeFingerprint } = plan
   const { params } = node
@@ -158,7 +164,9 @@ export function claimReceipt(db: DatabaseSync, plan: CompiledWorkflowNode, dispa
   return {
     runId, executionSeq: Number(next?.seq), stepId: node.nodeId, itemKey, revision, attempt,
     toolName: node.kind === 'tool' ? node.toolName : null,
-    inputDigest: receiptHash({ inputs, item, artifacts, batchInputDigest, outputTargets }),
+    inputDigest: receiptHash({
+      inputs, item, artifacts, batchInputDigest, outputTargets, ...(skippedBatchItems?.length && { skippedBatchItems }),
+    }),
     paramsDigest: receiptHash(params), dagDigest: graphDigest,
     upstreamReceiptDigests: parents.map(parent => parent.receiptDigest),
     metadata: {
@@ -166,6 +174,9 @@ export function claimReceipt(db: DatabaseSync, plan: CompiledWorkflowNode, dispa
       assetSnapshotDigests: assetSnapshotDigest === 'none' ? [] : [assetSnapshotDigest],
       extensionSnapshot: plan.extensionBinding ?? null, imageDigest: imageOf(params),
       ...(batchInputDigest !== undefined && { batchInputDigest }),
+      ...(sampleFingerprint !== undefined && { sampleFingerprint }),
+      ...(batchSource !== undefined && { batchSource }),
+      ...(skippedBatchItems?.length && { skippedBatchItems }),
       ...(Object.keys(bindings).length > 0 && { inputBindings: bindings }),
       ...(outputTargets !== undefined && { outputTargets }),
       ...(collectedFrom !== undefined && { collectedFrom }),

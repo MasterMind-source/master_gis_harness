@@ -17,6 +17,8 @@ import type { SessionId } from '@deepseek-ai/dsh-session'
 import { Remote, RemoteError, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import Schema from '@deepseek-ai/schemastery'
 import { z } from 'zod'
+import type { WorkflowBatchSummary } from './workflow-batch-summary.ts'
+import { workflowBusinessErrorCodes, type WorkflowBusinessErrorCode } from './workflow-batch-errors.ts'
 import type { WorkflowReceiptBundle } from './workflow-receipts.ts'
 import { WorkflowRevMonitor, type WorkflowRevDecision, type WorkflowRevObservation } from './workflow-rev-monitor.ts'
 import { GisWorkflowRunner } from './workflow-runner.ts'
@@ -32,6 +34,7 @@ export interface Config {
   readonly databasePath: string
   readonly maxMonitorProposals: number
   readonly refreshIntervalMs: number
+  readonly skipBusinessErrors?: WorkflowBusinessErrorCode[]
 }
 
 type Run = WorkflowRunRequest
@@ -85,6 +88,7 @@ export default class GisWorkflowDagHost extends TypertRemoteService {
   static Config: Schema<Config> = Schema.object({
     databasePath: Schema.string().required(),
     maxMonitorProposals: Schema.number().step(1).min(0).max(MAX_AI_PROPOSALS).default(MAX_AI_PROPOSALS),
+    skipBusinessErrors: Schema.array(Schema.union(workflowBusinessErrorCodes.map(code => Schema.const(code)))).default([]),
     refreshIntervalMs: Schema.number().step(1).min(1).max(2_147_483_647).default(2000),
   })
 
@@ -95,7 +99,7 @@ export default class GisWorkflowDagHost extends TypertRemoteService {
   private closed = false
 
   /** @param ctx - Host plugin scope.
-   * @param config - Private SQLite path and per-run AI proposal cap.
+   * @param config - Private SQLite path, proposal cap and optional batch business skip policy.
    */
   constructor(ctx: Context, private readonly config: Config) {
     super(ctx, 'gisWorkflowDag')
@@ -178,7 +182,7 @@ export default class GisWorkflowDagHost extends TypertRemoteService {
       if (cancel.signal.aborted) return
       if (this.ctx.agents.get(sessionId) !== agent) throw new WorkflowExecutionError('SESSION_UNAVAILABLE')
       const runner = job.runner = new GisWorkflowRunner(this.config.databasePath, agent,
-        (...args) => this.ctx.gisAgentPlanning.executeWorkflowNode(...args), this.ctx.gisAgentPlanning.extensions)
+        (...args) => this.ctx.gisAgentPlanning.executeWorkflowNode(...args), this.ctx.gisAgentPlanning.extensions, this.config)
       using _abort = addAbortListener(cancel.signal, () => { runner.abortDispatch(runId) })
       try {
         const fence = runner.acquireLease(runId, this.owner, input, { requireIdle: !recovering })
@@ -205,6 +209,16 @@ export default class GisWorkflowDagHost extends TypertRemoteService {
   exportRunReceipts(sessionId: SessionId, runId: string): WorkflowReceiptBundle {
     if (this.closed) throw new WorkflowRunError('INVALID_STATE')
     return this.store.exportRunReceipts(brandString<WorkflowRunId>(runId), sessionId)
+  }
+
+  /** Read a terminal batch report for a trusted delivery consumer.
+   * @param sessionId - Authorized Session identity.
+   * @param runId - Requested workflow run.
+   * @returns Per-key outcomes and receipt-backed paths. Reading paths requires workspace authorization.
+   */
+  exportBatchSummary(sessionId: SessionId, runId: string): WorkflowBatchSummary {
+    if (this.closed) throw new WorkflowRunError('INVALID_STATE')
+    return this.store.exportBatchSummary(brandString<WorkflowRunId>(runId), sessionId)
   }
 
   /**

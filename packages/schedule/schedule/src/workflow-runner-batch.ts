@@ -1,11 +1,12 @@
 /** Sample identity and rendered destinations for a table-driven DAG. */
 import type { CompiledWorkflowBatch, CompiledWorkflowNode, CompiledWorkflowSample } from '@deepseek-ai/dsh-gis-agent-planning'
 import { receiptHash } from './workflow-receipts.ts'
-import { WorkflowRunError } from './workflow-store.ts'
+import { WorkflowRunError } from './workflow-run-error.ts'
 
 /** One collection, indexed by its compiled key. */
 export type IndexedBatch = {
   nodeId: string
+  sourceFingerprint: string
   slots: CompiledWorkflowBatch['slots']
   samples: ReadonlyMap<string, CompiledWorkflowSample>
 }
@@ -16,17 +17,19 @@ export type BatchSample = {
   sources: Record<string, CompiledWorkflowSample & Pick<CompiledWorkflowBatch, 'slots'>>
 }
 
-/** @param nodeId - Collection input node.
+/** @param plan - Collection input node.
  * @param batch - Its preflighted plan.
  * @returns Samples indexed by canonical key, rejecting duplicates.
  */
-export function indexBatch(nodeId: string, batch: CompiledWorkflowBatch): IndexedBatch {
+export function indexBatch(plan: CompiledWorkflowNode, batch: CompiledWorkflowBatch): IndexedBatch {
+  const { params: { batch: _table, ...params }, ...node } = plan.node
+  const sourceFingerprint = receiptHash({ node, params, slots: batch.slots })
   const samples = new Map<string, CompiledWorkflowSample>()
   for (const sample of batch.samples) {
     if (samples.has(sample.itemKey)) throw new WorkflowRunError('DUPLICATE_BATCH_KEY')
     samples.set(sample.itemKey, sample)
   }
-  return { nodeId, slots: batch.slots, samples }
+  return { nodeId: plan.node.nodeId, sourceFingerprint, slots: batch.slots, samples }
 }
 
 /** @param batches - Distinct collection inputs of a keyed task group.
@@ -55,4 +58,36 @@ export function acceptsOutputTarget(plan: CompiledWorkflowNode, parameter: strin
     (contract.outputs.some(port => port.name === parameter) ||
       (/^output(?:$|[A-Z_])/u.test(parameter) && typeof plan.node.params[parameter] === 'string') ||
       (plan.extensionBinding !== undefined && (parameter === 'output_dir' || parameter === 'output_path')))
+}
+
+/** @param plan - Approved keyed node.
+ * @param assetSnapshotDigest - Approved asset inventory identity.
+ * @param fanSource - Collection metadata for a table-driven fan-out.
+ * @returns Node identity scoped to one sample. Its input digest and upstream receipts are compared separately.
+ */
+export function batchNodeFingerprint(plan: CompiledWorkflowNode, assetSnapshotDigest: string, fanSource?: IndexedBatch): string {
+  const { node, workflowContract, incoming, outputs } = plan
+  return receiptHash({ node, workflowContract, incoming, outputs, assetSnapshotDigest, source: fanSource?.sourceFingerprint })
+}
+
+/** @param compiled - Approved plan in dependency order.
+ * @returns The compatible input tables of enabled keyed nodes. Invalid joins are refused by the dispatch planner.
+ */
+export function keyedBatchScopes(compiled: { nodePlans: readonly CompiledWorkflowNode[] }): Map<string, IndexedBatch[]> {
+  const sources = new Map(compiled.nodePlans.flatMap(plan => plan.batch ? [[plan.node.nodeId, indexBatch(plan, plan.batch)]] : []))
+  const keyed = new Map<string, IndexedBatch[]>()
+  for (const { node, incoming, collect } of compiled.nodePlans) {
+    if (collect) continue
+    const tables = new Set(incoming.flatMap((edge) => {
+      const source = node.kind === 'fan_out' && edge.toPort === 'input' && sources.get(edge.fromNodeId)
+      return source ? [source] : keyed.get(edge.fromNodeId) ?? []
+    }))
+    if (tables.size) keyed.set(node.nodeId, [...tables])
+  }
+  if ([...keyed.values()].some(([first, ...rest]) => first && rest.some(batch => batch.samples.size !== first.samples.size ||
+    [...first.samples.keys()].some(key => !batch.samples.has(key))))) return new Map()
+  for (const { node } of compiled.nodePlans) {
+    if (node.enabled === false) keyed.delete(node.nodeId)
+  }
+  return keyed
 }
