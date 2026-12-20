@@ -80,7 +80,8 @@ export async function exampleWorkspace(t) {
   const scratch = join(root, 'scratch')
   const target = { storeRoot: join(root, 'store'), keyDirectory: join(root, 'keys') }
   const env = {
-    TMPDIR: scratch, GIS_RESOURCE_BROKER_DB: join(root, 'broker.sqlite'), GIS_SANDBOX_MODE: 'L1_OCI',
+    TMPDIR: scratch, NARB_NATIVE_CACHE_DIR: join(root, 'native-cache'),
+    GIS_RESOURCE_BROKER_DB: join(root, 'broker.sqlite'), GIS_SANDBOX_MODE: 'L1_OCI',
   }
   const saved = Object.fromEntries(Object.keys(env).map(key => [key, process.env[key]]))
   const cleanups = []

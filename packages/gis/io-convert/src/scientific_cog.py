@@ -292,10 +292,10 @@ def decode_cog(request, output, product, crs_text, build_valid_mask, qa_rule_typ
                     dtype=dtype.name, geotransform=out_transform.to_gdal(), crs=crs_text(dest),
                     bounds=[min(xs), min(ys), max(xs), max(ys)],
                     nodata='NaN' if fill is not None and np.isnan(fill) else fill,
-                    provenance=dict(input_path=request['input_path'], source_crs=crs_text(source),
-                                    bands=indices, overview=overview, qa_mask=rule,
-                                    cog=dict(layout=(item(src, b'LAYOUT', b'IMAGE_STRUCTURE') or b'').decode() or None,
-                                             bigtiff=big, band_count=count, base=base, overviews=overviews)))
+                    source_metadata=dict(input_path=request['input_path'], source_crs=crs_text(source),
+                                         bands=indices, overview=overview, qa_mask=rule,
+                                         cog=dict(layout=(item(src, b'LAYOUT', b'IMAGE_STRUCTURE') or b'').decode() or None,
+                                                  bigtiff=big, band_count=count, base=base, overviews=overviews)))
 
 
 def samples(handle, count, width, height):

@@ -93,7 +93,7 @@ export class StagedOutput {
     if (process.platform === 'linux') {
       this.parent = await pinDirectory(directory)
       if (!same(parent, await this.parent.stat({ bigint: true }))) throw new SandboxError('PATH_CHANGED')
-      base = '/proc/self/fd/' + this.parent.fd
+      base = '/proc/self/fd/' + String(this.parent.fd)
     }
     const disk = await statfs(base)
     if (disk.bavail * disk.bsize < Object.values(entries).reduce((n, e) => n + e.bytes, 0)) throw new SandboxError('DISK_FULL')

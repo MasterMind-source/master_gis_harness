@@ -28,15 +28,28 @@ export class AlgebraRunner {
     private readonly runtimePath: string,
   ) {
 
-    if (!isAbsolute(config.python) || !isAbsolute(modulePath) || !isAbsolute(runtimePath) || !config.trustedRoots.length || config.trustedRoots.some(root => !isAbsolute(root) || resolve(root) !== root)) throw failure('CONTRACT', 'Configure absolute interpreter and canonical trusted roots')
-    for (const key of Object.keys(ceilings) as (keyof typeof ceilings)[]) if (!Number.isSafeInteger(config[key]) || config[key] <= 0 || config[key] > ceilings[key]) throw failure('CONTRACT', `Invalid host budget ${key}`)
+    if (!isAbsolute(config.python) || !isAbsolute(modulePath) || !isAbsolute(runtimePath)
+      || !config.trustedRoots.length || config.trustedRoots.some(root => !isAbsolute(root) || resolve(root) !== root)) {
+      throw failure('CONTRACT', 'Configure absolute interpreter and canonical trusted roots')
+    }
+    for (const key of Object.keys(ceilings) as (keyof typeof ceilings)[]) {
+      if (!Number.isSafeInteger(config[key]) || config[key] <= 0 || config[key] > ceilings[key]) {
+        throw failure('CONTRACT', `Invalid host budget ${key}`)
+      }
+    }
     if (config.memoryBytes < 1073741824) throw failure('CONTRACT', 'Cold GDAL worker requires at least 1 GiB memoryBytes')
     if (config.stagingBytes != null && (!Number.isSafeInteger(config.stagingBytes) || config.stagingBytes < 1)) {
       throw failure('CONTRACT', 'stagingBytes must be a positive integer')
     }
     const memoryBytes = config.memoryTierGiB == null
       ? config.memoryBytes : Math.min(config.memoryBytes, config.memoryTierGiB * 2 ** 30)
-    this.options = { ...config, memoryBytes, trustedRoots: [...config.trustedRoots] }
+    this.options = {
+      python: config.python, trustedRoots: [...config.trustedRoots], timeoutMs: config.timeoutMs,
+      maxFileBytes: config.maxFileBytes, maxCells: config.maxCells, memoryBytes,
+      maxTempBytes: config.maxTempBytes,
+      ...(config.memoryTierGiB !== undefined && { memoryTierGiB: config.memoryTierGiB }),
+      ...(config.stagingBytes !== undefined && { stagingBytes: config.stagingBytes }),
+    }
   }
   /**
    * @param request - finite raster operation.
@@ -59,7 +72,10 @@ export class AlgebraRunner {
 
     const timeout = AbortSignal.timeout(this.options.timeoutMs)
     const combined = AbortSignal.any([signal, this.lifetime.signal, timeout])
-    const interrupted = () => failure(signal.aborted || this.lifetime.signal.aborted ? 'CANCELLED' : 'TIMEOUT', 'Operation interrupted; inspect output manifest before retrying')
+    const interrupted = () => failure(
+      signal.aborted || this.lifetime.signal.aborted ? 'CANCELLED' : 'TIMEOUT',
+      'Operation interrupted; inspect output manifest before retrying',
+    )
     if (isAborted(combined)) throw interrupted()
     const decodedSources: InferValue<typeof decodedSourcesSpec> = []
     const resolve = <T extends { path: Parameters<typeof rasterPath>[0] }>(input: T) =>
@@ -73,10 +89,17 @@ export class AlgebraRunner {
       ...(this.options.stagingBytes != null && { stagingBytes: this.options.stagingBytes }),
       governance: { workload: 'raster_heavy', cpuThreads: 1, gdalCacheMiB: 16 },
       worker: this.modulePath, fields: ['inputs','explicitMask','input','mask'],
-      target: 'output', stdoutBytes: 1048576, runtime: this.runtimePath, directory: true }, { request: normalized, decodedSources, root: cwd, trustedRoots: this.options.trustedRoots, limits: this.options, tempRoot: temp, context }, combined, (text) => {
+      target: 'output', stdoutBytes: 1048576, runtime: this.runtimePath, directory: true,
+    }, {
+      request: normalized, decodedSources, root: cwd, trustedRoots: this.options.trustedRoots,
+      limits: this.options, tempRoot: temp, context,
+    }, combined, (text) => {
       const value: unknown = JSON.parse(text)
       if (value !== null && typeof value === 'object' && 'success' in value && value.success === false) {
-        if (!('code' in value) || typeof value.code !== 'string' || !/^[A-Z][A-Z0-9_]{0,63}$/.test(value.code) || !('message' in value) || typeof value.message !== 'string') throw failure('CONTRACT', 'Invalid worker refusal')
+        if (!('code' in value) || typeof value.code !== 'string' || !/^[A-Z][A-Z0-9_]{0,63}$/.test(value.code)
+          || !('message' in value) || typeof value.message !== 'string') {
+          throw failure('CONTRACT', 'Invalid worker refusal')
+        }
         throw failure(value.code, value.message)
       }
       const receipt = parseReceipt(value, normalized)

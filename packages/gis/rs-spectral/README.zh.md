@@ -27,7 +27,7 @@ Enable the optional bundle with the [shared runner](../sandbox-runner/README.zh.
 
 Call `raster.spectral_index` with `input`, `index: NDWI_MCFEETERS`, `formulaVersion: mcfeeters-1996-v1`, distinct one-based `bandMap.green` and `bandMap.nir` values, and a new `output` directory under `runs/`. The roles must match the approved declaration and source band descriptions `green` and `nir`.
 
-Use an internally georeferenced classic GeoTIFF on a north-up projected metre grid. Bands must be Float32 physical values with unit `1` and identity scaling. Embed NoData or an internal GDAL validity mask when needed. Limits are 2048 pixels per axis, 48 MiB per GeoTIFF, and 16 KiB per declaration.
+使用内嵌地理参考的经典 GeoTIFF，投影网格须北向上，以米为单位。波段须使用单位为 `1` 的 Float32 物理值，缩放系数为 1，偏移量为 0。按需嵌入 NoData 或 GDAL 有效性掩膜。输入上限为每轴 4096 像素、总计 16,777,216 像素、每个 GeoTIFF 160 MiB、每份声明 16 KiB。
 
 The worker computes `(green - nir) / (green + nir)` in bounded two-dimensional tiles, then writes Float32 `ndwi.tif` on the source grid. An invalid input in either band or an absolute denominator at most 0.000001 produces NaN. Finite signed reflectance participates in the formula. Values outside the nominal input and output intervals are retained and counted. An all-invalid window has null extrema. The host publishes the raster with `summary.json` and a versioned `receipt.json` after tiled readback.
 
@@ -35,11 +35,11 @@ The bundle uses the pinned Fedora 43 GDAL 3.11.5, PROJ 9.6.2, CPython 3.14, and 
 
 工作进程核对指数和波段的配对关系，并从重新打开的指数栅格统计有限值及超范围值。工具结果和回执中的 `gis.receipt.v2` 核验值绑定沙箱输出扫描计算的主要产物 SHA-256。
 
-<a id="dev-note"></a>
 `input`接受工作区相对路径、完整的 `gis_format_decode` 回执或精简的 GeoTIFF 引用。精简引用包含 `artifact_kind: "geotiff"`，并直接提供一组 `path` 和 `sha256`，也可将这组字段放在 `files[0]`。配方在读取前校验文件哈希，并在 `decodedSources` 中记录已核验的引用和解码元数据。现有数据授权和科学输入要求继续适用。部署配置可将沙箱的 `memoryTierGiB` 设为 1、2 或 4，并将 `stagingBytes` 设为正整数。
 
 执行自定义光谱指数时，调用 `gis_extension_run_operator` 并设置 `capability_tag: "rs.spectral"`，以选择唯一匹配的已批准算子。如果已选定该标签下获批的 `extension_id`，则省略 `capability_tag`。通过 `snapshot_id` 固定版本，在 `inputs` 中将别名映射到解码产物路径，在 `params` 中传入算法参数。
 
+<a id="dev-note"></a>
 ## 开发备注
 
 无。

@@ -1,4 +1,4 @@
-/** Pass decoded artifacts as grid inputs and preserve provenance in the manifest. */
+/** Pass decoded artifacts as grid inputs and preserve source metadata in the manifest. */
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { mkdtemp, readFile, writeFile, rm } from 'node:fs/promises'
@@ -29,9 +29,9 @@ test('grid preparation binds decoded target and reference before publishing', as
   const bytes = await readFile(new URL('./data/public/byte.tif', import.meta.url))
   const sha256 = createHash('sha256').update(bytes).digest('hex')
   await writeFile(join(cwd, 'data.tif'), bytes)
-  const provenance = { input_path: 'weather.nc4', variable: 'temperature' }
-  const reference = { artifact_kind: 'geotiff', path: 'data.tif', sha256, provenance }
-  const input = { format: 'netcdf', value: { artifact_kind: 'geotiff', provenance }, files: [{ path: 'data.tif', sha256 }] }
+  const source_metadata = { input_path: 'weather.nc4', variable: 'temperature' }
+  const reference = { artifact_kind: 'geotiff', path: 'data.tif', sha256, source_metadata }
+  const input = { format: 'netcdf', value: { artifact_kind: 'geotiff', source_metadata }, files: [{ path: 'data.tif', sha256 }] }
   const request = { tool: 'raster.warp_to_grid', input, reference, output: 'warped',
     coverage: 'require-full', resampling: 'nearest', dataKind: 'continuous' }
   assert.deepEqual(validateJsonSchemaValue(parameterSchemaSpecToJsonSchema(warpParameters), Object.fromEntries(Object.entries(request).filter(([key]) => key !== 'tool'))), [])

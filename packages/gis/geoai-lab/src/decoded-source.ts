@@ -16,10 +16,10 @@ const fileFields = { path: text, sha256: text }
 const artifact_kind = z.string()
 const metadata = z.record(z.string(), z.json())
 const compact = {
-  artifact_kind, format: z.string().optional(), provenance: metadata.optional(), metadata: metadata.optional(),
+  artifact_kind, format: z.string().optional(), source_metadata: metadata.optional(), metadata: metadata.optional(),
 }
-const flat = { artifact_kind: text, format: { type: 'string' }, provenance: object, metadata: object } as const
-const files = z.array(file.extend({ size_bytes: z.int().optional() }).passthrough()).length(1)
+const flat = { artifact_kind: text, format: { type: 'string' }, source_metadata: object, metadata: object } as const
+const files = z.array(file.extend({ size_bytes: z.int().optional() }).loose()).length(1)
 const filesSpec = { type: 'array', required: true, items: { ...object, properties: fileFields } } as const
 const references = [
   { type: 'object', additionalProperties: false, properties: { ...flat, ...fileFields, size_bytes: { type: 'integer' } } },
@@ -50,7 +50,7 @@ type Kind = keyof typeof extensions
 type Reference = z.infer<typeof file> & {
   artifact_kind?: Kind
   format?: string
-  provenance?: z.infer<typeof metadata>
+  source_metadata?: z.infer<typeof metadata>
   metadata?: z.infer<typeof metadata>
 }
 
@@ -67,11 +67,11 @@ export function normalizeSource(source: Exclude<Source, string>, kinds: readonly
   if (!item || !extensions[kind].test(item.path)) {
     throw new ToolArgsError(['INVALID_DECODED_ARTIFACT: Use a matching file extension and one asset SHA-256.'])
   }
-  const provenance = 'value' in source ? undefined : source.provenance
+  const sourceMetadata = 'value' in source ? undefined : source.source_metadata
   const meta = 'value' in source ? source.value : source.metadata
   return { path: item.path, sha256: item.sha256, artifact_kind: kind,
     ...(source.format !== undefined && { format: source.format }),
-    ...(provenance && { provenance }), ...(meta && { metadata: meta }) }
+    ...(sourceMetadata && { source_metadata: sourceMetadata }), ...(meta && { metadata: meta }) }
 }
 
 /** @param root - Canonical Session workspace.
@@ -94,6 +94,7 @@ export async function verifyPlanSource(root: string | undefined, reference: z.in
     const hash = createHash('sha256')
     let size = 0
     for await (const chunk of handle.createReadStream({ end: Number(before.size) - 1, autoClose: false, signal })) {
+      if (!Buffer.isBuffer(chunk)) throw new Error('Expected binary asset data')
       hash.update(chunk)
       size += chunk.length
     }

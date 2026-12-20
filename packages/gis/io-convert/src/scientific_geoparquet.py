@@ -187,9 +187,9 @@ def decode_geoparquet(request, output, product, crs_text):
                 bounds=bounds, nodata=None, crs=crs_text(dest), row_count=table.num_rows,
                 geometry_column=geometry if out_kind != 'geojson' else 'geometry',
                 columns=output_columns, geometry_types=types,
-                provenance=dict(input_path=request['input_path'], source_crs=crs_text(source),
-                                source_row_count=row_count, bbox=bbox, geometry_column=geometry,
-                                geo=dict(version=geo['version'], primary_column=geo['primary_column'],
-                                         columns={name: {key: spec[key] for key in ('encoding', 'geometry_types', 'bbox', 'crs')
-                                                         if key in spec} for name, spec in geometry_columns.items()}),
-                                source_columns=source_columns))
+                source_metadata=dict(input_path=request['input_path'], source_crs=crs_text(source),
+                                     source_row_count=row_count, bbox=bbox, geometry_column=geometry,
+                                     geo=dict(version=geo['version'], primary_column=geo['primary_column'],
+                                              columns={name: {key: spec[key] for key in ('encoding', 'geometry_types', 'bbox', 'crs')
+                                                              if key in spec} for name, spec in geometry_columns.items()}),
+                                     source_columns=source_columns))

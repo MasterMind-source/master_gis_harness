@@ -31,8 +31,8 @@ class CogAndGeoParquetTests(unittest.TestCase):
         result = self.decode('scene.cog.tif', 'cog', bands=[2, 1], overview=0,
                              qa_mask={'variable': 'quality', 'reject_bits': 8})
         self.assertEqual(result['shape'], [2, 192, 256])
-        self.assertEqual(result['provenance']['overview'], 0)
-        self.assertEqual(result['provenance']['cog']['layout'], 'COG')
+        self.assertEqual(result['source_metadata']['overview'], 0)
+        self.assertEqual(result['source_metadata']['cog']['layout'], 'COG')
         self.assertEqual(result['geotransform'], (1000, 40, 0, 9000, 0, -40))
         with grid.read_grid(self.output / 'decoded') as tif:
             np.testing.assert_array_equal(grid.read_band(tif, 1, 127, 0, 2, 1), [[32, -9999]])
@@ -55,7 +55,7 @@ class CogAndGeoParquetTests(unittest.TestCase):
         result = self.decode('places.parquet', 'geoparquet', variable='geom', columns=['label'],
                              bbox=[20.5, 10.5, 21.5, 11.5], crs='EPSG:3857')
         self.assertEqual((result['geometry_column'], result['columns'], result['row_count']), ('geom', ['label', 'geom'], 1))
-        self.assertEqual(result['provenance']['source_row_count'], 3)
+        self.assertEqual(result['source_metadata']['source_row_count'], 3)
         table = pq.read_table(self.output / 'decoded')
         self.assertEqual(table['label'].to_pylist(), ['two'])
         point = shapely.from_wkb(table['geom'][0].as_py())

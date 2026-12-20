@@ -26,7 +26,7 @@ Enable the optional bundle with the [shared runner](../sandbox-runner/README.md)
 
 Call `raster.spectral_index` with `input`, `index: NDWI_MCFEETERS`, `formulaVersion: mcfeeters-1996-v1`, distinct one-based `bandMap.green` and `bandMap.nir` values, and a new `output` directory under `runs/`. The roles must match the approved declaration and source band descriptions `green` and `nir`.
 
-Use an internally georeferenced classic GeoTIFF on a north-up projected metre grid. Bands must be Float32 physical values with unit `1` and identity scaling. Embed NoData or an internal GDAL validity mask when needed. Limits are 2048 pixels per axis, 48 MiB per GeoTIFF, and 16 KiB per declaration.
+Use an internally georeferenced classic GeoTIFF on a north-up projected metre grid. Bands must be Float32 physical values with unit `1` and identity scaling. Embed NoData or an internal GDAL validity mask when needed. Input limits are 4096 pixels per axis, 16,777,216 pixels total, 160 MiB per GeoTIFF, and 16 KiB per declaration.
 
 The worker computes `(green - nir) / (green + nir)` in bounded two-dimensional tiles, then writes Float32 `ndwi.tif` on the source grid. An invalid input in either band or an absolute denominator at most 0.000001 produces NaN. Finite signed reflectance participates in the formula. Values outside the nominal input and output intervals are retained and counted. An all-invalid window has null extrema. The host publishes the raster with `summary.json` and a versioned `receipt.json` after tiled readback.
 

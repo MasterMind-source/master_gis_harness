@@ -26,7 +26,7 @@ const artifact = z.union([
     ...spatial,
     artifact_kind: z.enum(['geotiff', 'geoparquet', 'parquet']),
     shape: z.array(z.int().positive()).min(1).max(3),
-    provenance: z.strictObject({
+    source_metadata: z.strictObject({
       input_path: z.string(), variable: z.string(), dimensions: boundedAxes,
       time_slice: z.array(coordinate).max(512).nullable(), level: coordinate.nullable(),
       calendar: z.string().nullable(), source_crs: z.string().nullable(), qa_mask: z.record(z.string(), z.json()).nullable(),
@@ -35,7 +35,7 @@ const artifact = z.union([
   z.strictObject({
     ...spatial,
     artifact_kind: z.literal('geotiff'),
-    provenance: z.strictObject({
+    source_metadata: z.strictObject({
       input_path: z.string(), source_crs: z.string(), bands: z.array(z.int().positive()).min(1).max(32),
       overview: z.union([z.literal('base'), z.int().nonnegative()]),
       qa_mask: z.record(z.string(), z.json()).nullable(),
@@ -47,7 +47,7 @@ const artifact = z.union([
     artifact_kind: z.enum(['geoparquet', 'geopackage', 'geojson']),
     row_count: z.int().nonnegative(),
     geometry_column: z.string(), columns: z.array(z.string()).max(512), geometry_types: z.array(z.string()),
-    provenance: z.strictObject({
+    source_metadata: z.strictObject({
       input_path: z.string(), source_crs: z.string().nullable(), source_row_count: z.int().nonnegative(),
       geometry_column: z.string(), bbox: spatial.bounds, geo: z.record(z.string(), z.json()),
       source_columns: z.array(z.string()).max(512),

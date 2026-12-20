@@ -28,7 +28,7 @@ test('inspect accepts a decoded envelope and refuses vector artifacts and replac
   const bytes = await readFile(new URL('./data/public/byte.tif', import.meta.url))
   const file = { path: 'data.tif', sha256: createHash('sha256').update(bytes).digest('hex'), size_bytes: bytes.length }
   await writeFile(join(cwd, file.path), bytes)
-  const metadata = { artifact_kind: 'geotiff', provenance: { input_path: 'scene.cog.tif', overview: 'base' } }
+  const metadata = { artifact_kind: 'geotiff', source_metadata: { input_path: 'scene.cog.tif', overview: 'base' } }
   const envelope = { format: 'cog', value: metadata, files: [file] }
   assert.deepEqual(validateJsonSchemaValue(parameterSchemaSpecToJsonSchema(parameters), { input: envelope }), [])
   const inspect = input => runner.inspect(input, cwd, AbortSignal.timeout(30_000))

@@ -32,7 +32,11 @@ export interface SandboxBudget {
  * @returns Physical grant for the broker and OCI, native address limit and scratch quota.
  * @throws RangeError for invalid byte counts or unsupported tiers.
  */
-export function resolveSandboxBudget(request: SandboxBudget, capBytes = Number.MAX_SAFE_INTEGER) {
+export function resolveSandboxBudget(request: SandboxBudget, capBytes = Number.MAX_SAFE_INTEGER): {
+  memoryBytes: number
+  nativeAddressSpaceBytes: number
+  stagingBytes: number
+} {
   const tier = request.memoryTierGiB
   if (tier !== undefined && ![1, 2, 4].includes(tier)) throw new RangeError('Unsupported GIS memory tier.')
   const memoryBytes = Math.min(positive(request.memoryBytes ?? (tier ?? 2) * GiB),

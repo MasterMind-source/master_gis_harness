@@ -37,7 +37,7 @@ kind: package-bundle
 使用授权根目录下相对 Session 工作目录的路径。拒绝绝对路径、URI/VSI、点路径分量、反斜杠、链接、非常规文件、有歧义的侧车文件和已存在的目标。发布时在已有父目录下原子创建目录。中断或发布状态不明时，重试前先检查目标和清单。
 
 
-各输入波段或掩膜波段的 `path` 字段接受相对栅格路径、完整的 `gis_format_decode` 结果，或带 `artifact_kind: "geotiff"` 以及 `path` 和 `sha256`（也可放在唯一的 `files[0]` 中）的引用。发布解码栅格时使用 `.tif` 或 `.tiff` 扩展名。工作进程以源快照核对摘要，并在 `decodedSources` 记录已验证的引用和输入附带的溯源信息。产物类型错误或摘要不匹配时，操作失败。
+各输入波段或掩膜波段的 `path` 字段接受相对栅格路径、完整的 `gis_format_decode` 结果，或带 `artifact_kind: "geotiff"` 以及 `path` 和 `sha256`（也可放在唯一的 `files[0]` 中）的引用。发布解码栅格时使用 `.tif` 或 `.tiff` 扩展名。工作进程以源快照核对摘要，并在 `decodedSources` 记录已验证的引用和输入附带的源数据说明（`source_metadata`）。产物类型错误或摘要不匹配时，操作失败。
 
 可选的 `memoryTierGiB` 在 `memoryBytes` 范围内为沙盒选择 1、2 或 4 GiB 内存档位。可选的 `stagingBytes` 独立于应用限额设置沙盒暂存空间配额。
 

@@ -38,7 +38,7 @@ kind: package-bundle
 
 失败使用稳定的设计错误前缀，包括 `PATH`、`SYMLINK`、`OUTSIDE_WORKSPACE`、`INVALID_HEADER`、`SIZE_MISMATCH`、`INPUT_SIZE`、`INVALID_RASTER`、`INVALID_GEOREFERENCE`、`CHANGED`、`CANCELLED`、`TIMEOUT`、`CONTRACT`。像元超限时，`INPUT_SIZE` 通过 `error.info.metrics` 提供宽、高、包含全部波段的像元总数和上限。失败不发布 descriptor 或 GIS 文件。原生 Tool 调用与结果服务负责 Session 收据。取消和销毁会先等待 Worker 退出，再清理私有目录；无法确认退出时停用实例并保留现场，供宿主检查。
 
-`input` 字段接受相对栅格路径、完整的 `gis_format_decode` 结果，或带 `artifact_kind: "geotiff"` 以及 `path` 和 `sha256`（也可放在唯一的 `files[0]` 中）的引用。发布解码栅格时使用 `.tif` 或 `.tiff` 扩展名。工作进程以源快照核对摘要，并在 `decodedSources` 记录已验证的引用和输入附带的溯源信息。产物类型错误或摘要不匹配时，操作失败。
+`input` 字段接受相对栅格路径、完整的 `gis_format_decode` 结果，或带 `artifact_kind: "geotiff"` 以及 `path` 和 `sha256`（也可放在唯一的 `files[0]` 中）的引用。发布解码栅格时使用 `.tif` 或 `.tiff` 扩展名。工作进程以源快照核对摘要，并在 `decodedSources` 记录已验证的引用和输入附带的源数据说明（`source_metadata`）。产物类型错误或摘要不匹配时，操作失败。
 
 可选的 `memoryTierGiB` 在 `memoryBytes` 范围内为沙盒选择 1、2 或 4 GiB 内存档位。可选的 `stagingBytes` 独立于应用限额设置沙盒暂存空间配额。
 

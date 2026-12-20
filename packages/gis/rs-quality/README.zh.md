@@ -33,11 +33,11 @@ The input format is self-contained classic GeoTIFF on a declared north-up projec
 
 Use the pinned Fedora 43 GDAL 3.11.5, PROJ 9.6.2, CPython 3.14 and NumPy 2.3.5 runtime. The namespace worker reads approved file snapshots. It verifies both GeoTIFFs before the host publishes the directory. Errors identify authorization, unsupported grids, invalid QA, or missing assets. On `CANCELLED` the worker stopped before publication. `OUTCOME_UNKNOWN` calls for workspace inspection before retry.
 
-<a id="dev-note"></a>
 `input` 和 `qaMask`接受工作区相对路径、完整的 `gis_format_decode` 回执或精简的 GeoTIFF 引用。精简引用包含 `artifact_kind: "geotiff"`，并直接提供一组 `path` 和 `sha256`，也可将这组字段放在 `files[0]`。配方在读取前校验文件哈希，并在 `decodedSources` 中记录已核验的引用和解码元数据。现有数据授权和科学输入要求继续适用。部署配置可将沙箱的 `memoryTierGiB` 设为 1、2 或 4，并将 `stagingBytes` 设为正整数。
 
 执行自定义 QA 算子时，调用 `gis_extension_run_operator` 并设置 `capability_tag: "rs.quality"`，以选择唯一匹配的已批准算子。如果已选定该标签下获批的 `extension_id`，则省略 `capability_tag`。通过 `snapshot_id` 固定版本，在 `inputs` 中将别名映射到解码产物路径，在 `params` 中传入算法参数。
 
+<a id="dev-note"></a>
 ## 开发备注
 
 无。

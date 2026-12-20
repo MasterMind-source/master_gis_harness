@@ -6,7 +6,7 @@ const json = { type: 'object', additionalProperties: true } as const
 const file = { type: 'object', additionalProperties: true, properties: { path: text, sha256: text } } as const
 const files = { type: 'array', required: true, items: file } as const
 const kind = { artifact_kind: text } as const
-const flat = { ...kind, format: { type: 'string' }, provenance: json, metadata: json } as const
+const flat = { ...kind, format: { type: 'string' }, source_metadata: json, metadata: json } as const
 
 /** Workspace path, compact reference, or complete gis_format_decode result. */
 export const decodedInput = {
@@ -47,9 +47,10 @@ export function decodedReference(source: Exclude<Source, string>): Evidence {
     new Error('INVALID_DECODED_ARTIFACT: Supply one geotiff file and its SHA-256.'), { code: 'INVALID_DECODED_ARTIFACT' },
   )
   const { format } = source
-  const provenance = 'value' in source ? undefined : source.provenance
+  const sourceMetadata = 'value' in source ? undefined : source.source_metadata
   return {
     path: file.path, sha256: file.sha256, artifact_kind: artifactKind,
-    ...(format !== undefined && { format }), ...(metadata && { metadata }), ...(provenance && { provenance }),
+    ...(format !== undefined && { format }), ...(metadata && { metadata }),
+    ...(sourceMetadata && { source_metadata: sourceMetadata }),
   }
 }

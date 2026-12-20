@@ -257,7 +257,7 @@
                 "format": {
                   "type": "string"
                 },
-                "provenance": {
+                "source_metadata": {
                   "type": "object",
                   "additionalProperties": true
                 },
@@ -291,7 +291,7 @@
                 "format": {
                   "type": "string"
                 },
-                "provenance": {
+                "source_metadata": {
                   "type": "object",
                   "additionalProperties": true
                 },

@@ -35,7 +35,7 @@ Both `all_inputs_valid` and `explicit_mask` exclude cells with any invalid input
 
 Use Session-relative paths within authorized roots. Absolute paths, URI/VSI forms, dot components, backslashes, links, nonregular files, ambiguous sidecars and existing destinations are rejected. Publication atomically creates a directory in an existing parent. If interrupted or publication is uncertain, inspect the destination and manifest before retrying.
 
-Each input or mask band’s `path` may receive a relative raster path, the complete `gis_format_decode` result, or a reference with `artifact_kind: "geotiff"` and `path` plus `sha256` (or a single `files[0]`). Publish the decoded raster with a `.tif` or `.tiff` extension. The worker checks the supplied digest against its source snapshot and records verified references and supplied provenance in `decodedSources`. Wrong artifact kinds and digest mismatches fail the operation.
+Each input or mask band’s `path` may receive a relative raster path, the complete `gis_format_decode` result, or a reference with `artifact_kind: "geotiff"` and `path` plus `sha256` (or a single `files[0]`). Publish the decoded raster with a `.tif` or `.tiff` extension. The worker checks the supplied digest against its source snapshot and records verified references and any supplied `source_metadata` in `decodedSources`. Wrong artifact kinds and digest mismatches fail the operation.
 
 Optional `memoryTierGiB` selects 1, 2 or 4 GiB for sandbox admission within `memoryBytes`. Optional `stagingBytes` sets the sandbox scratch quota independently of application budgets.
 

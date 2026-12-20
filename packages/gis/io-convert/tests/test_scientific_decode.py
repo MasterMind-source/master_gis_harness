@@ -69,7 +69,7 @@ class ScientificDecodeTests(unittest.TestCase):
                             time_slice={'start': '2001-02-30', 'end': '2001-03-01T01:00:00+01:00'},
                             qa_mask={'variable': 'quality', 'bit_range': [1, 2], 'keep_values': [1, 2], 'reject_bits': 8})
         self.assertEqual(value['shape'], [2, 2, 4])
-        self.assertEqual(value['provenance']['level'], {'index': 1, 'value': 1000})
+        self.assertEqual(value['source_metadata']['level'], {'index': 1, 'value': 1000})
         self.assertEqual(value['bounds'], (19.5, 9.5, 23.5, 11.5))
         with grid.read_grid(self.output / 'decoded') as tif:
             _, _, crs, bands = grid.metadata(tif)
@@ -85,7 +85,7 @@ class ScientificDecodeTests(unittest.TestCase):
         self.rejection('weather.h5', 'hdf5', 'AMBIGUOUS_FORMAT_REQUEST', 'level')
         result = self.decode('weather.h5', 'hdf5', level={'index': 0}, crs='EPSG:3857',
                              target_grid={'bounds': [1000, 5960, 1080, 6000], 'width': 8, 'height': 4})
-        self.assertEqual(result['provenance']['level']['value'], 850)
+        self.assertEqual(result['source_metadata']['level']['value'], 850)
         self.assertEqual(result['geotransform'], (1000, 10, 0, 6000, 0, -10))
         with grid.read_grid(self.output / 'decoded') as tif:
             np.testing.assert_array_equal(grid.read_band(tif, 1, 0, 0, 8, 4),
@@ -96,7 +96,7 @@ class ScientificDecodeTests(unittest.TestCase):
         projected = self.decode('weather.h5', 'hdf5', level=850, crs='EPSG:4326',
                                 target_grid={'bounds': bounds, 'width': 4, 'height': 2})
         self.assertEqual(projected['crs'], 'EPSG:4326')
-        self.assertEqual(projected['provenance']['source_crs'], 'EPSG:3857')
+        self.assertEqual(projected['source_metadata']['source_crs'], 'EPSG:3857')
         with grid.read_grid(self.output / 'decoded') as tif:
             np.testing.assert_array_equal(grid.read_band(tif, 1, 0, 0, 4, 2), DATA[0, 0])
 

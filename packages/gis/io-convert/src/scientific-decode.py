@@ -659,7 +659,7 @@ def decode(request, output):
             product = raster_product(output, planes, selected, selections, packed)
         else:
             product = table_product(output, planes, selected, time_coordinates, selections)
-        return {**product, 'crs': crs_text(selected.crs), 'provenance': {
+        return {**product, 'crs': crs_text(selected.crs), 'source_metadata': {
             'input_path': request['input_path'], 'variable': var.name,
             'dimensions': [name or f'dim_{i}' for i, name in enumerate(var.dimensions)],
             'time_slice': time_coordinates, 'calendar': calendar,

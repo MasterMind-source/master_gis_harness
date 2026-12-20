@@ -2352,7 +2352,7 @@ export interface Dataset {
 ## `@deepseek-ai/dsh-gis-geoai-lab`
 
 - `inject`: `tools` · `sessions` · `sandboxPolicy`
-- `source`: [`packages/gis/geoai-lab/src/index.ts:20`](../packages/gis/geoai-lab/src/index.ts)
+- `source`: [`packages/gis/geoai-lab/src/index.ts:22`](../packages/gis/geoai-lab/src/index.ts)
 
 ```ts config-catalog
 /** Trusted deployment settings. No configuration grants execution. */
@@ -2514,7 +2514,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-gis-io-convert`
 
 - `inject`: `tools`
-- `source`: [`packages/gis/io-convert/src/index.ts:20`](../packages/gis/io-convert/src/index.ts)
+- `source`: [`packages/gis/io-convert/src/index.ts:21`](../packages/gis/io-convert/src/index.ts)
 
 ```ts config-catalog
 /** Explicit worker paths, workspace authorization and per-call budgets. */
@@ -2765,7 +2765,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-gis-map-statistics`
 
 - `inject`: `tools` · `sessions` · `sandboxPolicy`
-- `source`: [`packages/gis/map-statistics/src/index.ts:78`](../packages/gis/map-statistics/src/index.ts)
+- `source`: [`packages/gis/map-statistics/src/index.ts:83`](../packages/gis/map-statistics/src/index.ts)
 
 ```ts config-catalog
 /** Workspace and optional SHA-256 approvals for Census and GeoJSON files. */
@@ -3305,7 +3305,8 @@ type Helper = typeof names[number]
 ## `@deepseek-ai/dsh-gis-raster-algebra`
 
 - `inject`: `tools`
-- `source`: [`packages/gis/raster-algebra/src/index.ts:15`](../packages/gis/raster-algebra/src/index.ts)
+- `refs`: [`SandboxSpec`](../packages/gis/sandbox-runner/src/index.ts)
+- `source`: [`packages/gis/raster-algebra/src/index.ts:16`](../packages/gis/raster-algebra/src/index.ts)
 
 ```ts config-catalog
 /** Explicit host authorization and finite process, input and staging budgets. */
@@ -3320,6 +3321,10 @@ export interface Config {
   maxCells: number
   /** Virtual address-space budget for the cold GDAL worker. */
   memoryBytes: number
+  /** Optional physical memory tier for sandbox admission. */
+  memoryTierGiB?: NonNullable<SandboxSpec['memoryTierGiB']> | null
+  /** Optional aggregate sandbox scratch quota in bytes. */
+  stagingBytes?: number | null
   /** Maximum private staging bytes used before atomic publication. */
   maxTempBytes: number
   /** Maximum wall-clock time for one worker call in milliseconds. */
@@ -3347,7 +3352,7 @@ export interface Config {
   maxFileBytes: number
   /** Cell limit for connected regions and for intervals without an explicit override. */
   maxCells: number
-  /** Optional interval-only cell limit, at most 8,000,000. */
+  /** Optional interval-only cell limit, subject to output and temporary storage budgets. */
   maxIntervalCells?: number
   /** Maximum regions allowed by the deployment. */
   maxRegions: number
@@ -3367,7 +3372,8 @@ export interface Config {
 ## `@deepseek-ai/dsh-gis-raster-grid`
 
 - `inject`: `tools`
-- `source`: [`packages/gis/raster-grid/src/index.ts:12`](../packages/gis/raster-grid/src/index.ts)
+- `refs`: [`SandboxSpec`](../packages/gis/sandbox-runner/src/index.ts)
+- `source`: [`packages/gis/raster-grid/src/index.ts:13`](../packages/gis/raster-grid/src/index.ts)
 
 ```ts config-catalog
 /** Explicit host runtime, authorization, budgets and comparison tolerance. */
@@ -3386,6 +3392,10 @@ export interface Config {
   maxTempBytes: number
   /** Worker address space limit in bytes. */
   memoryBytes: number
+  /** Optional physical memory tier for sandbox admission. */
+  memoryTierGiB?: NonNullable<SandboxSpec['memoryTierGiB']> | null
+  /** Optional aggregate sandbox scratch quota in bytes. */
+  stagingBytes?: number | null
   /** GDAL warp buffer budget in bytes. */
   warpMemoryBytes: number
   /** Worker deadline in milliseconds. */
@@ -3402,7 +3412,8 @@ export interface Config {
 ## `@deepseek-ai/dsh-gis-raster-io`
 
 - `inject`: `tools`
-- `source`: [`packages/gis/raster-io/src/index.ts:12`](../packages/gis/raster-io/src/index.ts)
+- `refs`: [`SandboxSpec`](../packages/gis/sandbox-runner/src/index.ts)
+- `source`: [`packages/gis/raster-io/src/index.ts:13`](../packages/gis/raster-io/src/index.ts)
 
 ```ts config-catalog
 /** Host-owned interpreter, roots and finite budgets. */
@@ -3417,6 +3428,10 @@ export interface Config {
   maxCells: number
   /** Memory budget in bytes. */
   memoryBytes: number
+  /** Optional physical memory tier for sandbox admission. */
+  memoryTierGiB?: NonNullable<SandboxSpec['memoryTierGiB']> | null
+  /** Optional aggregate sandbox scratch quota in bytes. */
+  stagingBytes?: number | null
   /** Execution deadline in milliseconds. */
   timeoutMs: number
 }
@@ -3733,7 +3748,7 @@ export type Config = Omit<z.infer<typeof configSpec>, 'assetRegistryRoot'> & {
 
 - `inject`: `tools` · `sessions` · `sandboxPolicy`
 - `refs`: `z` (`zod`)
-- `source`: [`packages/gis/rs-change/src/index.ts:86`](../packages/gis/rs-change/src/index.ts)
+- `source`: [`packages/gis/rs-change/src/index.ts:90`](../packages/gis/rs-change/src/index.ts)
 
 ```ts config-catalog
 /** Each approved pair binds both epochs, the shared mask and its versioned declaration. */
@@ -3844,13 +3859,17 @@ export type Config = z.infer<typeof configSpec>
 ## `@deepseek-ai/dsh-gis-rs-quality`
 
 - `inject`: `tools` · `sessions` · `sandboxPolicy`
-- `source`: [`packages/gis/rs-quality/src/index.ts:83`](../packages/gis/rs-quality/src/index.ts)
+- `source`: [`packages/gis/rs-quality/src/index.ts:88`](../packages/gis/rs-quality/src/index.ts)
 
 ```ts config-catalog
 /** Deployment inputs identify authorized files and bind the source label of each declared QA asset. */
 export interface Config {
   /** Authorized root for Session files. */
   workspaceRoot: string
+  /** Optional sandbox memory tier in GiB. */
+  memoryTierGiB?: 1 | 2 | 4 | null
+  /** Maximum sandbox staging bytes. */
+  stagingBytes?: number | null
   /** Input assets available to this deployment. */
   assets: Array<{
     /** Path of the registered input. */
@@ -3934,7 +3953,7 @@ export type Config = z.infer<typeof configSpec>
 
 - `inject`: `tools` · `sessions` · `sandboxPolicy`
 - `refs`: `z` (`zod`)
-- `source`: [`packages/gis/rs-spectral/src/index.ts:76`](../packages/gis/rs-spectral/src/index.ts)
+- `source`: [`packages/gis/rs-spectral/src/index.ts:80`](../packages/gis/rs-spectral/src/index.ts)
 
 ```ts config-catalog
 /** Deployment approval binds the bytes of a GeoTIFF and its matching reflectance declaration. */
@@ -3964,7 +3983,7 @@ export type Config = z.infer<typeof configSpec>
 
 - `inject`: `tools` · `sessions` · `sandboxPolicy`
 - `refs`: `z` (`zod`)
-- `source`: [`packages/gis/rs-time-series/src/index.ts:84`](../packages/gis/rs-time-series/src/index.ts)
+- `source`: [`packages/gis/rs-time-series/src/index.ts:88`](../packages/gis/rs-time-series/src/index.ts)
 
 ```ts config-catalog
 /** Each authorization binds a manifest and its exact per-epoch rasters in one Session workspace. */
@@ -4039,7 +4058,8 @@ export interface Config {
 ## `@deepseek-ai/dsh-gis-stat-interpolation`
 
 - `inject`: `tools` · `workspaceFiles` · `sandboxPolicy`
-- `source`: [`packages/gis/stat-interpolation/src/index.ts:14`](../packages/gis/stat-interpolation/src/index.ts)
+- `refs`: [`MemoryTierGiB`](../packages/gis/sandbox-runner/src/index.ts)
+- `source`: [`packages/gis/stat-interpolation/src/index.ts:15`](../packages/gis/stat-interpolation/src/index.ts)
 
 ```ts config-catalog
 /** Host deployment settings for this plugin. */
@@ -4060,6 +4080,10 @@ export interface Config {
   maxOutputBytes: number
   /** Memory budget in bytes. */
   memoryBytes: number
+  /** Optional sandbox memory tier in GiB. */
+  memoryTierGiB?: MemoryTierGiB | null
+  /** Optional sandbox staging limit in bytes. */
+  stagingBytes?: number | null
   /** Execution deadline in milliseconds. */
   timeoutMs: number
 }
@@ -4072,7 +4096,8 @@ export interface Config {
 ## `@deepseek-ai/dsh-gis-stat-pattern`
 
 - `inject`: `sessions` · `tools` · `sandboxPolicy`
-- `source`: [`packages/gis/stat-pattern/src/index.ts:25`](../packages/gis/stat-pattern/src/index.ts)
+- `refs`: [`MemoryTierGiB`](../packages/gis/sandbox-runner/src/index.ts)
+- `source`: [`packages/gis/stat-pattern/src/index.ts:26`](../packages/gis/stat-pattern/src/index.ts)
 
 ```ts config-catalog
 /** Opt-in backend directory and resource ceilings for both tools. */
@@ -4103,6 +4128,10 @@ export interface Config {
   maxEdgeTraversals:number
   /** Maximum output bytes allowed by the deployment. */
   maxOutputBytes:number
+  /** Optional sandbox memory tier in GiB. */
+  memoryTierGiB?:MemoryTierGiB | null
+  /** Optional sandbox staging limit in bytes. */
+  stagingBytes?:number | null
   /** Execution deadline in milliseconds. */
   timeoutMs:number
 }
@@ -4129,7 +4158,8 @@ export interface Dataset {
 ## `@deepseek-ai/dsh-gis-stat-regression`
 
 - `inject`: `tools` · `sessions` · `sandboxPolicy`
-- `source`: [`packages/gis/stat-regression/src/index.ts:17`](../packages/gis/stat-regression/src/index.ts)
+- `refs`: [`MemoryTierGiB`](../packages/gis/sandbox-runner/src/index.ts)
+- `source`: [`packages/gis/stat-regression/src/index.ts:18`](../packages/gis/stat-regression/src/index.ts)
 
 ```ts config-catalog
 /** Operator-controlled roots and wall-clock limit for the fixed worker. */
@@ -4140,6 +4170,10 @@ export interface Config {
   assetRegistryRoot?: string
   /** Separate Python wheel directory. Provision osgeo here for raster tools. */
   runtimeRoot: string
+  /** Optional sandbox memory tier in GiB. */
+  memoryTierGiB?: MemoryTierGiB | null
+  /** Optional sandbox staging limit in bytes. */
+  stagingBytes?: number | null
   /** Worker wall-clock budget in milliseconds, including snapshot preparation on calls. */
   timeoutMs: number
 }
@@ -4345,6 +4379,10 @@ export interface Config {
   python:string
   /** Legacy configuration field. The shared runner selects isolation. */
   bubblewrap?:string
+  /** Optional sandbox memory tier in GiB. */
+  memoryTierGiB?: 1 | 2 | 4 | null
+  /** Optional sandbox staging quota in bytes. */
+  stagingBytes?: number | null
   /** Maximum observations allowed by the deployment. */
   maxObservations:number
   /** Maximum input bytes allowed by the deployment. */
