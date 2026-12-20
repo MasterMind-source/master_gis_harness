@@ -1,60 +1,34 @@
-/** Bounded delivery transaction over sealed Session files. */
-import { withSandbox, SandboxError } from '@deepseek-ai/dsh-gis-sandbox-runner'
+/** Bounded archive transaction over sealed workspace files. */
+import { withSandbox, SandboxError, type Sandbox } from '@deepseek-ai/dsh-gis-sandbox-runner'
 import type { Context } from '@deepseek-ai/cordis'
 import type { WorkspaceFileScope } from '@deepseek-ai/dsh-api-workspace-files'
 import type { Config } from './index.ts'
 import { ExportError, fail, object } from './receipt.ts'
-import { bundle, matchesReadback, resourceBudget, type Item } from './bundle.ts'
-import { createHash } from 'node:crypto'
-
-import { lstat, open, type FileHandle } from 'node:fs/promises'
+import { resourceBudget } from './bundle.ts'
+import { matchesReadback, type archivePlan, type Fingerprint } from './packing.ts'
+import { lstat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { crc32 } from 'node:zlib'
 
 const worker = fileURLToPath(new URL('./zip-worker.py', import.meta.url))
 const chunk = 65536
 const ledger = new WeakMap<object, { used: number; reserved: number; unknown: boolean }>()
-type Job = {
+/** Workspace source and its approved ZIP member name. */
+export type DeliveryInput = { path: string; size: unknown; sha256: string; packagePath: string }
+
+/** Transaction requirements shared by Session and DAG archives. */
+export type DeliveryJob<I extends DeliveryInput, M extends Fingerprint> = {
   session: object
   scope: WorkspaceFileScope
   signal: AbortSignal
   policy(): void
   tick(): void
   deadline: number
-  current(): Promise<void>
-  mode: 'legacy' | 'typed' | 'mixed'
-  items: Item[]
-  validation: object | undefined
+  current(): void | Promise<void>
+  items: I[]
   output: string
+  plan(entries: readonly (I & { sizeBytes: number })[], task: Sandbox): Promise<ReturnType<typeof archivePlan<M>>>
 }
-const pngSignature = Buffer.from('89504e470d0a1a0a', 'hex')
-const pngBitDepths = new Map([
-  [0, [1, 2, 4, 8, 16]],
-  [2, [8, 16]],
-  [3, [1, 2, 4, 8]],
-  [4, [8, 16]],
-  [6, [8, 16]],
-])
-function validatePngHeader(bytes: Buffer): void {
-  if (
-    bytes.length < 33 ||
-    !bytes.subarray(0, 8).equals(pngSignature) ||
-    bytes.readUInt32BE(8) !== 13 ||
-    bytes.toString('latin1', 12, 16) !== 'IHDR' ||
-    crc32(bytes.subarray(12, 29)) !== bytes.readUInt32BE(29) ||
-    !pngBitDepths.get(bytes.readUInt8(25))?.includes(bytes.readUInt8(24)) ||
-    bytes[26] !== 0 ||
-    bytes[27] !== 0 ||
-    (bytes[28] !== 0 && bytes[28] !== 1)
-  )
-    fail('PNG_FORMAT')
-
-  const width = bytes.readUInt32BE(16),
-    height = bytes.readUInt32BE(20)
-  if (width === 0 || height === 0 || width > 16384 || height > 16384 || width * height > 67108864) fail('PNG_DIMENSIONS')
-}
-
 async function refuseSidecars(path: string): Promise<void> {
   for (const suffix of ['-wal', '-shm', '-journal']) {
     try {
@@ -67,35 +41,25 @@ async function refuseSidecars(path: string): Promise<void> {
   }
 }
 
-async function digest(fd: FileHandle, size: number, job: Job, path = '') {
-  const buffer = Buffer.allocUnsafe(chunk)
-  const hash = createHash('sha256')
-  for (let offset = 0; offset < size; ) {
-    job.tick()
-    const length = Math.min(size - offset, buffer.length)
-    const { bytesRead } = await fd.read(buffer, 0, length, offset)
-    if (bytesRead !== length) fail('SOURCE_CHANGED')
-    const bytes = buffer.subarray(0, length)
-    if (offset === 0 && /\.png$/i.test(path)) validatePngHeader(bytes)
-    if (
-      offset === 0 &&
-      /\.gpkg$/i.test(path) &&
-      (length < 100 ||
-        bytes.toString('latin1', 0, 16) !== 'SQLite format 3\0' ||
-        ![0x47504b47, 0x47503130, 0x47503131].includes(bytes.readUInt32BE(68)))
-    )
-      fail('GPKG_FORMAT')
-    hash.update(bytes)
-    offset += bytesRead
-  }
-  return hash.digest('hex')
+/** Reject non-canonical source paths before resolving them in the workspace.
+ * @param path - Recorded workspace-relative source path.
+ */
+export function checkSourcePath(path: string): void {
+  const parts = path.split('/')
+  if (path.length > 1024 || /[\\:%|\x00-\x1f]/.test(path) || parts.length > 64 ||
+    parts.some(part => !part || part.endsWith('.') || part !== part.trim())) fail('PATH')
 }
 
-/** @param ctx - local providers. @param config - validated policy. @param job - one authorized Session request.
+/** @param ctx - local providers. @param config - validated policy. @param job - one authorized delivery.
+ * @param runSandbox - Isolated worker transaction.
  * @returns Verified archive locator after exclusive publication. An uncertain commit blocks further exports.
  */
-export async function deliver(ctx: Context, config: Config, job: Job) {
+export async function deliver<I extends DeliveryInput, M extends Fingerprint>(
+  ctx: Context, config: Config, job: DeliveryJob<I, M>, runSandbox: typeof withSandbox = withSandbox,
+) {
   const { scope, output, items, signal } = job
+  job.policy()
+  if (!/^[A-Za-z][A-Za-z0-9_-]{0,80}\.zip$/.test(output)) fail('PATH')
   const account = ledger.get(job.session) ?? { used: 0, reserved: 0, unknown: false }
   ledger.set(job.session, account)
   if (Object.is(account.unknown, true)) fail('OUTCOME_UNKNOWN')
@@ -108,7 +72,7 @@ export async function deliver(ctx: Context, config: Config, job: Job) {
     })
   )
     fail('OUTPUT_EXISTS')
-  const entries: (Item & { sizeBytes: number; version: string })[] = []
+  const entries: (I & { sizeBytes: number; version: string })[] = []
   let total = 0,
     reserved = 0
   const publication = { started: false }
@@ -116,9 +80,8 @@ export async function deliver(ctx: Context, config: Config, job: Job) {
   try {
     for (const item of items) {
       job.tick()
+      checkSourcePath(item.path)
       const parts = item.path.split('/')
-      if (item.path.length > 1024 || /[\\:%|\x00-\x1f]/.test(item.path) || parts.length > 64 ||
-        parts.some(part => !part || part.endsWith('.') || part !== part.trim())) fail('PATH')
       const full = join(scope.workspaceRoot, item.path)
       let parent = scope.workspaceRoot
       for (const part of parts) {
@@ -140,25 +103,21 @@ export async function deliver(ctx: Context, config: Config, job: Job) {
     if (used + total > 2 ** 30) fail('SESSION_LIMIT')
     reserved = total
     account.reserved += total
-    const plan = bundle(entries, job.mode, job.validation)
-    const { version, report, manifest } = plan
-    if (Buffer.byteLength(manifest) > chunk) fail('MANIFEST_LIMIT')
     job.policy()
-    const outcome = await withSandbox({
+    const outcome = await runSandbox({
       governance: resourceBudget, root: scope.workspaceRoot, worker, inputs: entries.map((e, i) => ({
         path: e.path, name: `member-${i}`, maxBytes: 256 * 2 ** 20, sha256: e.sha256, exactBytes: true, sameMount: true,
-      })), inputBytes: config.maxSourceBytes, outputBytes: total + 2 * chunk, stdoutBytes: 8192,
+      })), inputBytes: config.maxSourceBytes, outputBytes: total + 2 * chunk, stdoutBytes: 32768,
       destination: { path: output, directory: false, files: ['archive.zip'] },
     }, signal, async (task) => {
       job.policy()
       for (const [i, entry] of entries.entries()) {
         if (task.inputs[`member-${i}`]?.bytes !== entry.sizeBytes) fail('SOURCE_CHANGED')
-        const fd = await open(join(task.input, `member-${i}`), 'r')
-        try {
-          if (await digest(fd, entry.sizeBytes, job, entry.path) !== entry.sha256) fail('SOURCE_CHANGED')
-        } finally { await fd.close() }
       }
-      const request = { version, used, limit: config.maxSourceBytes, manifest, report,
+      const plan = await job.plan(entries, task)
+      const { version, documents, manifest } = plan
+      if (Buffer.byteLength(manifest) > chunk) fail('MANIFEST_LIMIT')
+      const request = { version, used, limit: config.maxSourceBytes, manifest, documents,
         seconds: (job.deadline - performance.now()) / 1000,
         entries: entries.map(e => ({ sizeBytes: e.sizeBytes, sha256: e.sha256, packagePath: e.packagePath })),
       }
@@ -166,7 +125,8 @@ export async function deliver(ctx: Context, config: Config, job: Job) {
       const first = await task.run(request)
       const result = object(JSON.parse(first.stdout))
       const archive = first.outputs['archive.zip']
-      if (!archive || archive.sha256 !== result.sha256 || archive.bytes !== result.size || archive.bytes < 22 || result.chunk !== chunk) fail('ZIP_INVALID')
+      if (!archive || archive.sha256 !== result.sha256 || archive.bytes !== result.size || archive.bytes < 22 || result.chunk !== chunk)
+        fail('ZIP_INVALID')
       const size = archive.bytes
       const chunks = entries.reduce((sum, e) => sum + Math.ceil(e.sizeBytes / chunk), 0)
       const { rssKiB, maxRead } = result
@@ -190,7 +150,7 @@ export async function deliver(ctx: Context, config: Config, job: Job) {
       publication.started = true
       return {
         inputs: entries.map(({ path, sha256, sizeBytes }) => ({ path, sha256, sizeBytes })),
-        output: { path: output, sha256: result.sha256, sizeBytes: size, mediaType: 'application/zip' },
+        output: { path: output, sha256: archive.sha256, sizeBytes: size, mediaType: 'application/zip' },
         version,
         manifestSha256: plan.manifestEntry.sha256,
         manifest: { ...plan.manifestEntry, role: 'manifest', mediaType: 'application/json' },
@@ -204,7 +164,8 @@ export async function deliver(ctx: Context, config: Config, job: Job) {
   } catch (error) {
     if (
       (error instanceof ExportError && error.code === 'GIS_DELIVERY_OUTCOME_UNKNOWN') ||
-      (publication.started && error instanceof SandboxError && ['PUBLICATION_UNKNOWN', 'OUTCOME_UNKNOWN', 'CLEANUP_FAILED'].includes(error.code))
+      (publication.started && error instanceof SandboxError &&
+        ['PUBLICATION_UNKNOWN', 'OUTCOME_UNKNOWN', 'CLEANUP_FAILED'].includes(error.code))
     ) {
       account.unknown = true
       account.used += reserved

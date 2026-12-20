@@ -25,7 +25,9 @@ The audited producer entry must grant `delivery` for the primary artifact kind. 
 
 For `bundle-typed-v2`, supply the primary path and call ID plus one to seven distinct `additionalCallIds` from the same source Session. Each recorded GeoPackage or PNG must declare its CRS. The ordered ZIP contains spatial data or map images, `report.json` and `MANIFEST_SHA256.json`. A separate read-only sandbox run verifies each member, including both JSON documents, before publication. The receipt lists `members` and `manifest`. The archive hash in the verified facts covers the complete manifest and all member bytes.
 
-Host DAG delivery uses `verifyDagRunDelivery` with the workflow service, Session identity, run ID, scheduler verifier and an authorized stream reader. `verifyDagDelivery` accepts a bundle already obtained from that Host. Both hash the bytes supplied through the reader, check recorded sizes when present and return checked receipts plus measured member sizes. The Host caller pins delivery sources and uses `current()` before publishing to detect a changed run.
+Host code calls `exportEngineeringDelivery(ctx, settings, { session, host, runId, verifyStep, output, signal })` with the active Session, the workflow service `ctx.gisWorkflowDag`, and the scheduler's `verifyStepReceipt`. The service exports the completed run's receipts for that Session. The exporter checks the linked steps and hashes sealed workspace files, rechecks the run before ZIP creation and after independent readback, and publishes to a new workspace ZIP leaf. The result includes archive and manifest fingerprints, member metadata and byte counts.
+
+The engineering ZIP uses `results/` for data and tables, `maps/` for map images, layouts and atlases, `charts/` for images from the chart producer, and `reports/` for recorded quality reports and `receipt-verification.json`. `manifest.json` binds each ordered member to its category, measured length and SHA-256, and the source path and step receipt digest for workflow files. The verification summary records the run ID, DAG digest and digest of the ordered step receipts. See [receipt verification](src/receipt.ts) for other Host consumers.
 
 ## Model Experience
 
@@ -45,6 +47,8 @@ Appending the receipt preserves the existing prefix. Enabling or disabling the t
 
 ## Known Limitations and Deferred Work
 
-- Session logs must be local, uncompressed and within 16 MiB and 20000 events. Unknown producer versions fail closed. Layout receipts require PyQGIS 3.44.12-Solothurn. The exporter checks recorded CRS declarations and file headers. It does not certify spatial accuracy.
+- The Session tool uses local uncompressed logs within 16 MiB and 20000 events. Unknown producer versions fail closed. Layout receipts require PyQGIS 3.44.12-Solothurn. The exporter checks recorded CRS declarations and file headers. It does not certify spatial accuracy.
 
 - ZIP_STORED members stream in 64 KiB chunks. Typed bundles allow eight sources and legacy modes allow up to four. The manifest is limited to 64 KiB and total overhead to 128 KiB. Publication uses exclusive rename after Session checks. An unknown outcome blocks exports pending reconciliation. Reservations require one process per active Session and do not survive restarts.
+
+- Engineering archives accept PNG, SVG, PDF, GeoPackage, TIFF, GeoJSON, Parquet, CSV, TSV, JSON, Markdown, plain text and XML. Only regular workspace-relative files with distinct paths qualify. The worker checks format structure and verifies the archived bytes. Format checks do not establish cartographic accuracy. The ZIP contains at most 128 workflow files within the same byte and time budgets; the manifest has its own 64 KiB cap. The Host caller supplies the run evidence during export, which has no Session event count or byte limit.

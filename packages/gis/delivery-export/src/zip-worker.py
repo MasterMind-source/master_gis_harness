@@ -1,13 +1,17 @@
 """Build and reopen a ZIP_STORED archive from numbered, sealed inputs."""
+import codecs
 import hashlib
 import json
 import os
 import re
 import resource
 import stat
+import struct
 import sys
 import time
 import zipfile
+import zlib
+from xml.parsers import expat
 from pathlib import Path
 
 CHUNK, FILE, OP, SESSION = 65536, 256 << 20, 512 << 20, 1 << 30
@@ -47,6 +51,13 @@ def transfer(source, size, tick, target=None, counters=None):
 
 TYPED = 'bundle-typed-v2'
 REPORTS = (TYPED, 'bundle-mixed-v1')
+ENGINEERING = 'engineering-v1'
+ENGINEERING_REPORT = 'reports/receipt-verification.json'
+VISUAL = {'png', 'svg', 'pdf'}
+DATA = {'gpkg', 'tif', 'tiff', 'geojson', 'parquet', 'csv', 'tsv', 'json', 'md', 'txt', 'xml'}
+ENGINEERING_FORMATS = {
+    'results': DATA, 'maps': VISUAL | {'json', 'tif', 'tiff'}, 'charts': VISUAL, 'reports': DATA | VISUAL,
+}
 
 
 def unique(pairs):
@@ -92,11 +103,45 @@ def validate_typed(meta, report):
             'report schema')
 
 
+def validate_engineering(meta, entries, extras):
+    recorded = meta['entries']
+    verification = meta['verification']
+    checks = ('runId', 'workflowId', 'revision', 'state', 'dagDigest', 'receiptCount',
+              'orderedReceiptDigestsSha256', 'artifactCount', 'byteIntegrity', 'independentQc')
+    require(set(verification) == set(checks) and verification['state'] == 'completed'
+            and verification['byteIntegrity'] == 'VERIFIED' and verification['independentQc'] == 'NOT_VERIFIED'
+            and verification['artifactCount'] == len(entries) and verification['receiptCount'] > 0
+            and all(re.fullmatch('[a-f0-9]{64}', verification[key])
+                    for key in ('dagDigest', 'orderedReceiptDigestsSha256')), 'engineering verification')
+    require(len(recorded) == len(entries) + 1, 'engineering entries')
+    for item in recorded[:-1]:
+        folder, _ = item['packagePath'].split('/', 1)
+        source = item['source']
+        require(item['category'] == folder and re.fullmatch('[a-f0-9]{64}', source['receiptDigest'])
+                and source['publicationState'] in ('published', 'reported'), 'engineering lineage')
+    [(name, payload)] = extras
+    report = recorded[-1]
+    require(report == dict(packagePath=name, mediaType='application/json', role='receipt-verification', category='reports',
+                           sizeBytes=len(payload), sha256=hashlib.sha256(payload).hexdigest())
+            and verification == json.loads(payload, object_pairs_hook=unique), 'engineering report')
+    return recorded[:-1]
+
+
+def engineering_name(name, index):
+    match = re.fullmatch(r'(results|maps|charts|reports)/artifact-([0-9]{3})\.([a-z]+)', name)
+    return (match is not None and int(match[2]) == index
+            and match[3] in ENGINEERING_FORMATS[match[1]])
+
+
 def validate(job):
     entries = job['entries']
     names = [e['packagePath'] for e in entries]
     typed = job['version'] == TYPED
-    if typed:
+    engineering = job['version'] == ENGINEERING
+    if engineering:
+        require(1 <= len(names) <= 128 and all(engineering_name(name, i) for i, name in enumerate(names, 1)),
+                'unexpected payload member set')
+    elif typed:
         require(2 <= len(names) <= 8 and all(name in (f'data/layer-{i}.gpkg', f'map/image-{i}.png')
                 for i, name in enumerate(names)), 'unexpected payload member set')
     else:
@@ -110,11 +155,14 @@ def validate(job):
     require(len(manifest) <= CHUNK, 'manifest')
     meta = json.loads(manifest, object_pairs_hook=unique)
     require(meta['schemaId'] == 'gis-harness/delivery-manifest' and type(meta['schemaVersion']) is int
-            and meta['schemaVersion'] == (2 if typed else 1)
+            and meta['schemaVersion'] == (3 if engineering else 2 if typed else 1)
             and meta['version'] == job['version'] and meta['qc'] == 'unverified', 'schema')
+    extras = generated_documents(job)
     recorded_entries = meta['entries']
-    if job['version'] in REPORTS:
-        report = job['report'].encode('utf8')
+    if engineering:
+        recorded_entries = validate_engineering(meta, entries, extras)
+    elif job['version'] in REPORTS:
+        [(_, report)] = extras
         require(0 < len(report) <= CHUNK and len(recorded_entries) == len(entries) + 1, 'report')
         item = recorded_entries[-1]
         require(item['packagePath'] == 'report.json' and item['sizeBytes'] == len(report)
@@ -134,9 +182,128 @@ def validate(job):
     return names, sum(sizes), manifest
 
 
+def generated_documents(job):
+    version = job['version']
+    allowed = [ENGINEERING_REPORT] if version == ENGINEERING else ['report.json'] if version in REPORTS else []
+    rows = job.get('documents')
+    if rows is None:
+        rows = [dict(packagePath='report.json', payload=job['report'])] if version in REPORTS else []
+    require([row['packagePath'] for row in rows] == allowed, 'generated member set')
+    docs = [(row['packagePath'], row['payload'].encode('utf8')) for row in rows]
+    require(all(0 < len(payload) <= CHUNK for _, payload in docs), 'document size')
+    return docs
+
+
 def documents(job, manifest):
-    return ([('report.json', job['report'].encode('utf8')), ('MANIFEST_SHA256.json', manifest)]
-              if job['version'] in REPORTS else [('manifest.json', manifest)])
+    name = 'MANIFEST_SHA256.json' if job['version'] in REPORTS else 'manifest.json'
+    return generated_documents(job) + [(name, manifest)]
+
+
+def png(source, head, size, tick):
+    require(len(head) >= 33 and head[:16] == b'\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR', 'PNG header')
+    width, height, depth, color, compression, filtering, interlace = struct.unpack('>IIBBBBB', head[16:29])
+    depths = {0: (1, 2, 4, 8, 16), 2: (8, 16), 3: (1, 2, 4, 8), 4: (8, 16), 6: (8, 16)}
+    require(width > 0 and height > 0 and depth in depths.get(color, ())
+            and compression == filtering == 0 and interlace in (0, 1), 'PNG dimensions or mode')
+    source.seek(8)
+    image_bytes = 0
+    while source.tell() + 12 <= size:
+        tick()
+        length, kind = struct.unpack('>I4s', source.read(8))
+        require(re.fullmatch(b'[A-Za-z]{4}', kind) and length <= size - source.tell() - 4, 'PNG chunk')
+        checksum = zlib.crc32(kind)
+        if kind == b'IDAT':
+            image_bytes += length
+        for offset in range(0, length, CHUNK):
+            tick()
+            data = source.read(min(length - offset, CHUNK))
+            checksum = zlib.crc32(data, checksum)
+        require(source.read(4) == struct.pack('>I', checksum), 'PNG CRC')
+        if kind == b'IEND':
+            require(length == 0 and image_bytes > 0 and source.tell() == size, 'PNG end')
+            return
+    raise ValueError('PNG end')
+
+
+def xml(source, svg, tick):
+    parser = expat.ParserCreate(namespace_separator=' ')
+    root = False
+
+    def doctype(name, system, public, subset):
+        require(svg and (name, system, public, subset) == (
+            'svg', 'http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd', '-//W3C//DTD SVG 1.1//EN', 0), 'XML doctype')
+
+    def element(name, _attrs):
+        nonlocal root
+        if not root:
+            require(not svg or name == 'http://www.w3.org/2000/svg svg', 'SVG root')
+            root = True
+
+    parser.StartDoctypeDeclHandler = doctype
+    parser.StartElementHandler = element
+    source.seek(0)
+    for block in iter(lambda: source.read(CHUNK), b''):
+        tick()
+        parser.Parse(block, False)
+    parser.Parse(b'', True)
+
+
+def reject_json_constant(value):
+    raise ValueError('invalid JSON constant: ' + value)
+
+
+def text(source, extension, tick):
+    decoder = codecs.getincrementaldecoder('utf-8-sig')()
+    first, last = '', ''
+    source.seek(0)
+    for block in iter(lambda: source.read(CHUNK), b''):
+        tick()
+        part = decoder.decode(block)
+        require(not re.search(r'[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]', part), 'text controls')
+        stripped = part.strip()
+        if stripped:
+            first = first or stripped[0]
+            last = stripped[-1]
+    decoder.decode(b'', final=True)
+    require(first, 'empty text')
+    if extension in ('json', 'geojson'):
+        require((first, last) in (('{', '}'), ('[', ']')), 'structured JSON')
+        source.seek(0)
+        value = json.load(source, object_pairs_hook=unique, parse_constant=reject_json_constant)
+        require(isinstance(value, (dict, list)), 'structured JSON')
+
+
+def check_artifact(source, extension, size, tick):
+    head = source.read(min(size, 100))
+    if extension == 'png':
+        png(source, head, size, tick)
+    elif extension in ('svg', 'xml'):
+        xml(source, extension == 'svg', tick)
+    elif extension == 'pdf':
+        source.seek(max(0, size - CHUNK))
+        tail = source.read(CHUNK)
+        end = re.search(rb'startxref\s+([0-9]{1,10})\s+%%EOF[\x00\t\n\f\r ]*\Z', tail)
+        require(re.match(rb'%PDF-[12]\.[0-9][\r\n]', head) and end and 0 < int(end[1]) < size, 'PDF header or trailer')
+        source.seek(int(end[1]))
+        require(re.match(rb'(xref[\r\n ]|[0-9]+\s+[0-9]+\s+obj\b)', source.read(CHUNK)), 'PDF cross-reference')
+    elif extension == 'gpkg':
+        require(len(head) == 100 and head.startswith(b'SQLite format 3\0')
+                and head[68:72] in (b'GPKG', b'GP10', b'GP11'), 'GeoPackage header')
+    elif extension in ('tif', 'tiff'):
+        signatures = (b'II*\0', b'MM\0*', b'II+\0', b'MM\0+')
+        require(size >= 8 and head[:4] in signatures, 'TIFF header')
+        order = 'little' if head.startswith(b'II') else 'big'
+        big = head[:4] in signatures[2:]
+        require((not big or (size >= 16 and int.from_bytes(head[4:6], order) == 8 and head[6:8] == bytes(2)))
+                and (16 if big else 8) <= int.from_bytes(head[8:16] if big else head[4:8], order) < size, 'TIFF directory')
+    elif extension == 'parquet':
+        require(size >= 12 and head[:4] == b'PAR1', 'Parquet header')
+        source.seek(-8, 2)
+        length, magic = struct.unpack('<I4s', source.read(8))
+        require(magic == b'PAR1' and 0 < length <= size - 12, 'Parquet footer')
+    else:
+        text(source, extension, tick)
+    source.seek(0)
 
 
 def regular(path):
@@ -162,6 +329,8 @@ def build(job, tick, source_dir, output_path):
                 with regular(source_dir / f'member-{index}') as source:
                     info = os.fstat(source.fileno())
                     require(stat.S_ISREG(info.st_mode) and info.st_size == item['sizeBytes'], 'source')
+                    if job['version'] == ENGINEERING:
+                        check_artifact(source, item['packagePath'].rsplit('.', 1)[1], info.st_size, tick)
                     with archive.open(zipfile.ZipInfo(item['packagePath']), 'w') as member:
                         digest = transfer(source, info.st_size, tick, member, counters)
                     require(digest == item['sha256'], 'source SHA-256 mismatch')
@@ -206,8 +375,9 @@ def readback(job, tick, output_path):
                     require(actual == item['sha256'], 'CRC or digest')
                     measured.append(dict(packagePath=meta.filename, sizeBytes=meta.file_size, sha256=actual))
             recovered = dict(job, manifest=archive.read(extras[-1][0]).decode('utf8'))
-            if len(extras) == 2:
-                recovered['report'] = archive.read('report.json').decode('utf8')
+            recovered['documents'] = [
+                dict(packagePath=name, payload=archive.read(name).decode('utf8')) for name, _ in extras[:-1]
+            ]
             validate(recovered)
         require(signature(info) == signature(os.fstat(file.fileno())), 'stage changed')
         tick()

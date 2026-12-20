@@ -1,6 +1,12 @@
 /** Session-bound members and the reproducible ZIP metadata shared with the read-only verifier. */
 import { createHash, randomUUID } from 'node:crypto'
-import { isDeepStrictEqual } from 'node:util'
+import { open, type FileHandle } from 'node:fs/promises'
+import { join } from 'node:path'
+import { crc32 } from 'node:zlib'
+import { fail } from './receipt.ts'
+import { archivePlan } from './packing.ts'
+
+export { matchesReadback } from './packing.ts'
 
 /** The workspace grant covers publication. Each input still requires its own producer receipt. */
 export const workflowContract = {
@@ -56,8 +62,78 @@ export function typedMember(kind: keyof typeof artifacts, index: number, crs: un
   }
 }
 
-function member(packagePath: string, payload: string) {
-  return { packagePath, sizeBytes: Buffer.byteLength(payload), sha256: createHash('sha256').update(payload).digest('hex') }
+const pngSignature = Buffer.from('89504e470d0a1a0a', 'hex')
+const pngBitDepths = new Map([
+  [0, [1, 2, 4, 8, 16]],
+  [2, [8, 16]],
+  [3, [1, 2, 4, 8]],
+  [4, [8, 16]],
+  [6, [8, 16]],
+])
+function validatePngHeader(bytes: Buffer): void {
+  if (
+    bytes.length < 33 ||
+    !bytes.subarray(0, 8).equals(pngSignature) ||
+    bytes.readUInt32BE(8) !== 13 ||
+    bytes.toString('latin1', 12, 16) !== 'IHDR' ||
+    crc32(bytes.subarray(12, 29)) !== bytes.readUInt32BE(29) ||
+    !pngBitDepths.get(bytes.readUInt8(25))?.includes(bytes.readUInt8(24)) ||
+    bytes[26] !== 0 ||
+    bytes[27] !== 0 ||
+    (bytes[28] !== 0 && bytes[28] !== 1)
+  )
+    fail('PNG_FORMAT')
+
+  const width = bytes.readUInt32BE(16),
+    height = bytes.readUInt32BE(20)
+  if (width === 0 || height === 0 || width > 16384 || height > 16384 || width * height > 67108864) fail('PNG_DIMENSIONS')
+}
+
+/** Verify a legacy staged input and its format header.
+ * @param fd - Open numbered sandbox input.
+ * @param size - Expected length.
+ * @param job - Operation deadline check.
+ * @param path - Source path used to select the format.
+ * @returns SHA-256 of the staged bytes.
+ */
+async function digest(fd: FileHandle, size: number, job: { tick(): void }, path = '') {
+  const buffer = Buffer.allocUnsafe(65536)
+  const hash = createHash('sha256')
+  for (let offset = 0; offset < size; ) {
+    job.tick()
+    const length = Math.min(size - offset, buffer.length)
+    const { bytesRead } = await fd.read(buffer, 0, length, offset)
+    if (bytesRead !== length) fail('SOURCE_CHANGED')
+    const bytes = buffer.subarray(0, length)
+    if (offset === 0 && /\.png$/i.test(path)) validatePngHeader(bytes)
+    if (
+      offset === 0 &&
+      /\.gpkg$/i.test(path) &&
+      (length < 100 ||
+        bytes.toString('latin1', 0, 16) !== 'SQLite format 3\0' ||
+        ![0x47504b47, 0x47503130, 0x47503131].includes(bytes.readUInt32BE(68)))
+    )
+      fail('GPKG_FORMAT')
+    hash.update(bytes)
+    offset += bytesRead
+  }
+  return hash.digest('hex')
+}
+
+/** Verify numbered Session sources in the staging directory before writing the ZIP.
+ * @param entries - Sized Session artifacts in ZIP order.
+ * @param input - Sandbox directory of sealed inputs.
+ * @param job - Operation deadline check.
+ */
+export async function checkLegacySources(entries: readonly Entry[], input: string, job: { tick(): void }): Promise<void> {
+  for (const [index, entry] of entries.entries()) {
+    const fd = await open(join(input, 'member-' + index), 'r')
+    try {
+      if (await digest(fd, entry.sizeBytes, job, entry.path) !== entry.sha256) fail('SOURCE_CHANGED')
+    } finally {
+      await fd.close()
+    }
+  }
 }
 
 /** Construct the exact bytes and expected measurements for both sandbox invocations.
@@ -79,25 +155,15 @@ export function bundle(entries: Entry[], mode: 'typed' | 'mixed' | 'legacy', val
     schema: typed ? 'gis-delivery-report-v2' : 'gis-delivery-report-v1', independentQc: 'NOT_VERIFIED',
     artifacts: entries.map(e => ({ member: e.packagePath, sha256: e.sha256, producer: e.source })),
   }) + '\n'
-  const reportEntry = report ? [{ ...member('report.json', report), mediaType: 'application/json', role: 'generated-report' }] : []
-  const artifacts = [...published, ...reportEntry]
-  const manifest = JSON.stringify({
+  const documents = report
+    ? [{ packagePath: 'report.json', mediaType: 'application/json', role: 'generated-report', payload: report }]
+    : []
+  const plan = archivePlan(version, published, documents, report ? 'MANIFEST_SHA256.json' : 'manifest.json', entries => ({
     schemaId: 'gis-harness/delivery-manifest', schemaVersion: typed ? 2 : 1, version, qc: 'unverified',
     ...(mode === 'legacy' ? { createdAt: new Date().toISOString(), deliveryId: randomUUID() } : {}),
-    completeness: 'COMPLETE', entries: artifacts, validation,
+    completeness: 'COMPLETE', entries, validation,
     provenance: { independentQc: 'NOT_VERIFIED', scientificCertification: 'NOT_VERIFIED' },
     limitations: ['PACKAGING_INTEGRITY_ONLY', 'SCIENTIFIC_VALIDITY_NOT_CERTIFIED'],
-  }) + '\n'
-  const manifestEntry = member(report ? 'MANIFEST_SHA256.json' : 'manifest.json', manifest)
-  const expected = [...artifacts, manifestEntry].map(({ packagePath, sizeBytes, sha256 }) => ({ packagePath, sizeBytes, sha256 }))
-  return { version, report, manifest, artifacts, manifestEntry, expected }
-}
-
-/** @param checked - Read-only worker response.
- * @param plan - Expected delivery members.
- * @param archive - Sandbox scan of the staged output.
- * @returns Whether the independent archive and member measurements exactly match.
- */
-export function matchesReadback(checked: unknown, plan: ReturnType<typeof bundle>, archive: { sha256: string; bytes: number }) {
-  return isDeepStrictEqual(checked, { sha256: archive.sha256, size: archive.bytes, members: plan.expected })
+  }))
+  return { ...plan, report }
 }

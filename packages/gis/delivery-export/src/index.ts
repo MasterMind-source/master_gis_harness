@@ -5,18 +5,17 @@ import type { Context } from '@deepseek-ai/cordis'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { ExportError, fail, object, receipts } from './receipt.ts'
 import { deliver } from './delivery.ts'
-import { artifacts, typedMember, type Item } from './bundle.ts'
+import { artifacts, bundle, checkLegacySources, typedMember, type Item } from './bundle.ts'
 
-import type { WorkspaceFileScope } from '@deepseek-ai/dsh-api-workspace-files'
 import type {} from '@deepseek-ai/dsh-fs'
 import type {} from '@deepseek-ai/dsh-sandbox-policy'
 import type {} from '@deepseek-ai/dsh-session-persistence'
 import z from '@deepseek-ai/schemastery'
-import { isAbsolute, sep } from 'node:path'
-import { lstatSync, realpathSync } from 'node:fs'
+import { deliveryOperation } from './operation.ts'
 
 export { workflowContract, resourceBudget } from './bundle.ts'
 export { verifyDagDelivery, verifyDagRunDelivery, type ReadDagArtifact } from './receipt.ts'
+export { exportEngineeringDelivery, type EngineeringDeliveryRequest } from './engineering.ts'
 
 /** Local Linux delivery policy. */
 export interface Config {
@@ -137,14 +136,7 @@ function spatialMember(record: Receipt, index: number): Item {
 
 /** Register only the Native export Tool. @param ctx - Host providers. @param config - bounded local runtime settings. */
 export function apply(ctx: Context, config: Config): void {
-  const cwd = config.workspaceRoot
-  if (
-    !isAbsolute(config.python) || !Number.isSafeInteger(config.maxSourceBytes) || config.maxSourceBytes < 1 || config.maxSourceBytes > 512 * 2 ** 20 || !Number.isSafeInteger(config.timeoutMs) || config.timeoutMs < 1 || config.timeoutMs > 120000 || cwd === '/' || realpathSync(cwd) !== cwd
-  )
-    fail('CONFIG')
-  const deployment = lstatSync(cwd, { bigint: true })
-  if (!deployment.isDirectory()) fail('CONFIG')
-  config = Object.freeze(Object.assign({}, config))
+  const operation = deliveryOperation(ctx, config)
   const lifetime = new AbortController(),
     active = new Set<Promise<unknown>>()
   ctx.effect(() => async () => {
@@ -171,7 +163,8 @@ export function apply(ctx: Context, config: Config): void {
             description: 'New Session-relative ZIP filename; existing files are never overwritten.',
           },
           mode: { type: 'string', enum: ['single-v1', 'png-multi-v1', 'bundle-mixed-v1', 'bundle-typed-v2'],
-            description: 'Use bundle-typed-v2 with additionalCallIds or bundle-mixed-v1 with a GeoPackage and mapCallId. Single and thematic modes are inferred.' },
+            description: 'Use bundle-typed-v2 with additionalCallIds or bundle-mixed-v1 with a GeoPackage and mapCallId. ' +
+              'Single and thematic modes are inferred.' },
           additionalCallIds: { type: 'array', items: { type: 'string' },
             description: 'Typed mode only. One to seven additional producer calls from the primary Session, in order.' },
           mapCallId: { type: 'string', description: 'Mixed mode PNG producer call, defaults to invoking Session.' },
@@ -195,28 +188,8 @@ export function apply(ctx: Context, config: Config): void {
           const session = exec.agent?.session
           if (!session || session.id !== exec.agent.id || !session.header.cwd) fail('SESSION')
 
-          const deadline = performance.now() + config.timeoutMs
-          const timer = AbortSignal.timeout(config.timeoutMs)
-          const signal = AbortSignal.any([exec.signal, lifetime.signal, timer])
-          const tick = () => {
-            if (timer.aborted || performance.now() >= deadline) fail('TIMEOUT')
-            if (signal.aborted) fail('CANCELLED')
-          }
-          const policy = () => {
-            tick()
-            const info = lstatSync(cwd, { bigint: true })
-            if (info.dev !== deployment.dev || info.ino !== deployment.ino || realpathSync(cwd) !== cwd) fail('ROOT_CHANGED')
-            const p = ctx.sandboxPolicy.resolve({ session })
-            if (
-              session.header.cwd !== cwd ||
-              p.workspaceRoot !== cwd ||
-              (p.mode !== 'workspace-write' && p.mode !== 'danger-full-access') ||
-              (p.sessionId !== undefined && p.sessionId !== session.id) ||
-              p.additionalWritableRoots?.some((root: string) => root.startsWith(cwd + sep))
-            )
-              fail('WRITE_PERMISSION')
-          }
-          const scope: WorkspaceFileScope = { sessionId: session.id, workspaceRoot: cwd }
+          const attempt = operation.start(session, AbortSignal.any([exec.signal, lifetime.signal]))
+          const { policy, scope, signal, tick } = attempt
           const pending = (async () => {
             policy()
             if (!/^[A-Za-z][A-Za-z0-9_-]{0,80}\.zip$/.test(args.output)) fail('PATH')
@@ -296,7 +269,7 @@ export function apply(ctx: Context, config: Config): void {
                 if (artifactKind(link(map.output).path) !== 'png') fail('PATH')
                 items.push(...members(map, 'png'))
               }
-              let validation
+              let validation: object | undefined
               if (args.validationCallId !== undefined) {
                 const qc = await read(primary, args.validationCallId)
                 if (qc.tool !== 'dataset.schema_validate') fail('QC_NOT_TRUSTED')
@@ -304,18 +277,15 @@ export function apply(ctx: Context, config: Config): void {
                 if (qc.validationStatus !== 'passed' && qc.validationStatus !== 'failed') fail('QC_NOT_TRUSTED')
                 validation = { ...source(qc), outcome: 'RECORDED', status: qc.validationStatus }
               }
-              const result = await deliver(ctx, config, {
-                session,
-                scope,
-                signal,
-                policy,
-                tick,
-                deadline,
+              const result = await deliver(ctx, operation.config, {
+                ...attempt,
                 current: async () => { for (const check of checks) await check() },
-                mode: typed ? 'typed' : mixed ? 'mixed' : 'legacy',
                 items,
-                validation,
                 output: args.output,
+                async plan(entries, task) {
+                  await checkLegacySources(entries, task.input, attempt)
+                  return bundle([...entries], typed ? 'typed' : mixed ? 'mixed' : 'legacy', validation)
+                },
               })
               return emitReceiptV2({
                 plugin: 'gis-delivery-export', pluginVersion: '0.2.0', composite: 'archive',

@@ -26,7 +26,9 @@ ZIP 收据的 `gis.receipt.v2` 卡片显示源文件和归档字节数。读回�
 
 使用 `bundle-typed-v2` 时，提供主文件路径、调用 ID 和同一来源会话的 1 至 7 个不同的 `additionalCallIds`。每个 GeoPackage 或 PNG 的回执都必须声明 CRS。ZIP 按序包含空间数据或地图图片、`report.json` 和 `MANIFEST_SHA256.json`。发布前，独立的只读沙箱进程逐项核验成员及两份 JSON 文档。回执列出 `members` 和 `manifest`。已核验事实中的归档摘要覆盖清单和所有成员字节。
 
-宿主可向 `verifyDagRunDelivery` 提供工作流服务、Session 标识、运行 ID、调度器校验器和已授权的流式读取器。`verifyDagDelivery` 接收已从该宿主取得的回执束。两者都会计算读取字节的摘要、核对已记录的大小，并返回已校验回执及成员实测大小。宿主调用方固定交付文件，并在发布前调用 `current()` 检查运行是否变更。
+宿主代码调用 `exportEngineeringDelivery(ctx, settings, { session, host, runId, verifyStep, output, signal })`，传入活动会话、工作流服务 `ctx.gisWorkflowDag` 和调度器的 `verifyStepReceipt`。服务按该会话导出已完成运行的回执。导出器校验步骤关联和暂存工作区文件的哈希，在写入 ZIP 前及独立读回后复查运行，再发布到工作区根目录的新 ZIP 文件。返回值包含归档和清单指纹、成员元数据及字节数。
+
+工程 ZIP 将成果数据和统计表放在 `results/`，地图图片、布局和图册放在 `maps/`，统计图生产者输出的图片放在 `charts/`，已记录的质检报告及 `receipt-verification.json` 放在 `reports/`。`manifest.json` 按顺序记录各成员的分类、实测长度与 SHA-256，以及工作流文件的源路径和步骤回执摘要。核验摘要记录运行 ID、DAG 摘要和有序步骤回执的摘要。其他宿主调用方可参阅[回执核验](src/receipt.ts)。
 
 <a id="model-experience"></a>
 ## 模型体验
@@ -48,6 +50,8 @@ ZIP 收据的 `gis.receipt.v2` 卡片显示源文件和归档字节数。读回�
 <a id="known-limitations-and-deferred-work"></a>
 ## 已知限制与后续工作
 
-- 使用本地未压缩会话日志，限 16 MiB、20000 条事件。拒绝未知生产者版本。布局收据要求 PyQGIS 3.44.12-Solothurn。导出工具检查回执中的 CRS 声明和文件头，不认证空间精度。
+- 会话工具使用本地未压缩日志，限 16 MiB、20000 条事件。拒绝未知生产者版本。布局收据要求 PyQGIS 3.44.12-Solothurn。导出工具检查回执中的 CRS 声明和文件头，不认证空间精度。
 
 - ZIP_STORED 成员按 64 KiB 分块。类型化交付最多八项来源，旧模式最多四项。清单限 64 KiB，额外空间限 128 KiB。确认会话后通过独占重命名发布。发布结果不明时暂停导出并先对账。每个活动会话须由单进程管理预留，重启后预留失效。
+
+- 工程包接受 PNG、SVG、PDF、GeoPackage、TIFF、GeoJSON、Parquet、CSV、TSV、JSON、Markdown、纯文本和 XML。来源必须是路径各异的工作区相对路径普通文件。工作进程检查格式结构和归档字节的完整性。格式检查不认证制图精度。工程包最多包含 128 个工作流文件，适用相同的字节及时间配额，清单另限 64 KiB。导出时由宿主提供运行证据，不受会话事件数量和体积限制。

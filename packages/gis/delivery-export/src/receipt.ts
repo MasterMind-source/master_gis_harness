@@ -81,7 +81,12 @@ export type ReadDagArtifact<S extends DagReceiptStep> = (
 export async function verifyDagDelivery<S extends DagReceiptStep>(
   bundle: DagReceiptBundle<S>, verifyStep: DagStepVerifier<S>, readArtifact: ReadDagArtifact<S>, signal: AbortSignal,
 ) {
-  const checked = verifyDagReceiptBundle(bundle, verifyStep, signal)
+  return measureDagDelivery(verifyDagReceiptBundle(bundle, verifyStep, signal), readArtifact, signal)
+}
+
+async function measureDagDelivery<S extends DagReceiptStep>(
+  checked: DagReceiptBundle<S> & { state: 'completed' }, readArtifact: ReadDagArtifact<S>, signal: AbortSignal,
+) {
   const artifacts: { receiptDigest: string; path: string; sha256: string; sizeBytes: number }[] = []
   for (const step of checked.receipts) {
     for (const artifact of step.outputArtifacts) {
@@ -116,23 +121,43 @@ export async function verifyDagRunDelivery<S extends DagReceiptStep, SessionId e
   host: { exportRunReceipts(sessionId: SessionId, runId: string): DagReceiptBundle<S> },
   sessionId: SessionId, runId: string, verifyStep: DagStepVerifier<S>, readArtifact: ReadDagArtifact<S>, signal: AbortSignal,
 ) {
+  const prepared = prepareDagRunDelivery(host, sessionId, runId, verifyStep, signal)
+  const verified = await prepared.measure(readArtifact, signal)
+  prepared.current()
+  return { ...verified, current: prepared.current }
+}
+
+/** Check the Host ledger before staging workspace inputs and retain its publication guard.
+ * @param host - Workflow service authorizing the run for the Session.
+ * @param sessionId - Owning Session identity.
+ * @param runId - Selected workflow run.
+ * @param verifyStep - Scheduler verifier.
+ * @param signal - Caller lifetime.
+ * @returns Completed receipts, a streaming byte check and a freshness guard.
+ */
+export function prepareDagRunDelivery<S extends DagReceiptStep, SessionId extends string>(
+  host: { exportRunReceipts(sessionId: SessionId, runId: string): DagReceiptBundle<S> },
+  sessionId: SessionId, runId: string, verifyStep: DagStepVerifier<S>, signal: AbortSignal,
+) {
   const load = () => {
     signal.throwIfAborted()
     const bundle = host.exportRunReceipts(sessionId, runId)
     if (bundle.runId !== runId) throw new ExportError('DAG_RUN_CHANGED', 'reload the workflow receipts')
-    return bundle
+    return verifyDagReceiptBundle(bundle, verifyStep, signal)
   }
-  const verified = await verifyDagDelivery(load(), verifyStep, readArtifact, signal)
-  const { workflowId, revision, dagDigest, receipts } = verified.bundle
+  const bundle = load()
+  const { workflowId, revision, dagDigest, receipts } = bundle
   const expectedDigests = receipts.map(step => step.receiptDigest)
   const current = () => {
-    const latest = verifyDagReceiptBundle(load(), verifyStep, signal)
+    const latest = load()
     if (latest.workflowId !== workflowId || latest.revision !== revision || latest.dagDigest !== dagDigest
       || latest.receipts.length !== expectedDigests.length
       || latest.receipts.some((step, index) => step.receiptDigest !== expectedDigests[index])) {
       throw new ExportError('DAG_RUN_CHANGED', 'reload the workflow receipts')
     }
   }
-  current()
-  return { ...verified, current }
+  return {
+    bundle, current,
+    measure: (readArtifact: ReadDagArtifact<S>, active: AbortSignal) => measureDagDelivery(bundle, readArtifact, active),
+  }
 }
