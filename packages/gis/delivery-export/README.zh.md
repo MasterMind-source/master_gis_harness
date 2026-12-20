@@ -30,9 +30,9 @@ ZIP 收据的 `gis.receipt.v2` 卡片显示源文件和归档字节数。读回�
 
 工程 ZIP 将成果数据和统计表放在 `results/`，地图图片、布局和图册放在 `maps/`，统计图生产者输出的图片放在 `charts/`，已记录的质检报告及 `receipt-verification.json` 放在 `reports/`。`manifest.json` 按顺序记录各成员的分类、实测长度与 SHA-256，以及工作流文件的源路径和步骤回执摘要。核验摘要记录运行 ID、DAG 摘要和有序步骤回执的摘要。其他宿主调用方可参阅[回执核验](src/receipt.ts)。
 
-宿主调用 [exportResearchRoCrate](src/ro-crate.ts) 时，传入与工程包相同的 Session、工作流服务和调度器校验器。批处理可调用 `host.exportBatchSummary(session.id, runId)`，用 `workflowBatchSummaryJson` 和 `workflowBatchSummaryCsv` 渲染后，将 `json` 与 `csv` 传入 `batchSummary`。ZIP 包含 `ro-crate-metadata.json` 和 `receipts/dag-receipts.json`。描述文件关联入包图表、汇总表和报告，以及外部数据集、执行步骤和环境指纹。宿主导出的 `dagDefinition` 包含已批准的节点、边、工具和参数。每个操作的 `params` 包含解析后的输入与输出目标。凭据字段和本地绝对路径会脱敏。
+宿主调用 [exportResearchRoCrate](src/ro-crate.ts) 时，传入与工程包相同的 Session、工作流服务和调度器校验器。批处理可调用 `host.exportBatchSummary(session.id, runId)`，用 `workflowBatchSummaryJson` 和 `workflowBatchSummaryCsv` 渲染后，将 `json` 与 `csv` 传入 `batchSummary`。ZIP 包含 `ro-crate-metadata.json` 和 `receipts/dag-receipts.json`。描述文件关联入包图表、汇总表和报告，以及外部数据集、执行步骤和环境指纹。宿主导出的 `dagDefinition` 包含已批准的节点、边、工具和参数。每个操作的 `params` 包含解析后的输入与输出目标。两份文档均脱敏 Manifest 行与内嵌 CSV 表格中的凭据字段和本地绝对路径。导出器对既有步骤收据脱敏时，其摘要仍指向宿主保存的原始收据。
 
-科研包接受 `map.statistics.chart` 输出的 PNG、SVG、PDF，CSV、TSV、JSON 表格，以及轻量 JSON、Markdown 和纯文本报告。字面量和连边绑定指向的重型输入均以外部引用记录。描述文件用 `recorded-at-execution` 标明执行时记录的 SHA-256 和字节数。任一字段缺失时，导出器在获授权的工作区测量文件，核对已有字段，并将结果标记为 `measured-at-export`。目录数据集须提供回执中记录的摘要和大小。
+科研包接受 `map.statistics.chart` 输出的 PNG、SVG、PDF，CSV、TSV、JSON 表格，以及轻量 JSON、Markdown 和纯文本报告。重型数据集均以外部引用记录，包括字面量和连边绑定指向的所有科学解码器文件格式。描述文件用 `recorded-at-execution` 标明执行时记录的 SHA-256 和字节数。任一字段缺失时，导出器在获授权的工作区测量文件，核对已有字段，并将结果标记为 `measured-at-export`。目录数据集须提供回执中记录的摘要和大小。
 
 <a id="model-experience"></a>
 ## 模型体验

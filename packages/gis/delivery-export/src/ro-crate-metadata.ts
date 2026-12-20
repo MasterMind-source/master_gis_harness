@@ -37,7 +37,7 @@ function values(fields: Record<string, unknown>) {
 }
 
 /** Describe archived members, referenced data, and the steps and execution inputs that link them.
- * @param bundle - Detached, checked Host receipts.
+ * @param bundle - Portable projection of checked Host receipts, with redacted parameters and metadata.
  * @param members - ZIP members preceding the metadata descriptor.
  * @param external - Data with receipt or export-time byte evidence.
  * @param datePublished - Export timestamp.

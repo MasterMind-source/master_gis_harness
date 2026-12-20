@@ -1,5 +1,5 @@
 /** Lightweight research archive export from the trusted Host workflow ledger. */
-import type { DagReceiptStep } from '@deepseek-ai/dsh-gis-plugin-catalog/contracts'
+import { redactWorkflowFields, scientificDataFormat, type DagReceiptStep } from '@deepseek-ai/dsh-gis-plugin-catalog/contracts'
 import { withSandbox } from '@deepseek-ai/dsh-gis-sandbox-runner'
 import type { Context } from '@deepseek-ai/cordis'
 import { createReadStream } from 'node:fs'
@@ -25,8 +25,7 @@ const light = new Map(Object.entries({
   json: 'application/json', md: 'text/markdown', txt: 'text/plain',
 }))
 const heavy = new Map(Object.entries({
-  tif: 'image/tiff', tiff: 'image/tiff', nc: 'application/x-netcdf', nc4: 'application/x-netcdf',
-  h5: 'application/x-hdf5', hdf5: 'application/x-hdf5', zarr: 'application/vnd.zarr',
+  tif: 'image/tiff', tiff: 'image/tiff',
   gpkg: 'application/geopackage+sqlite3', parquet: 'application/vnd.apache.parquet', geojson: 'application/geo+json',
 }))
 const quality = new Set(['map.compliance_check', 'dataset.schema_validate', 'vector.topology.validate', 'three_d.tiles.validate'])
@@ -51,6 +50,8 @@ export interface ResearchRoCrateRequest<S extends DagReceiptStep> extends Engine
 export type ResearchRoCrateResult = Awaited<ReturnType<typeof runResearchRoCrate>>
 
 const extension = (path: string) => extname(path).slice(1).toLowerCase()
+const heavyMediaType = (path: string) => scientificDataFormat(path)?.mediaType ?? heavy.get(extension(path))
+
 function category(ext: string, tool: string | null) {
   if (ext === 'png' || ext === 'svg' || ext === 'pdf') return tool === 'map.statistics.chart' ? 'charts' : undefined
   if (ext === 'md' || ext === 'txt' || (ext === 'json' && tool !== null && quality.has(tool))) return 'reports'
@@ -61,13 +62,13 @@ function *boundFiles(root: unknown): Generator<{ path: string; sha256?: string; 
   const pending = [root]
   while (pending.length) {
     const item = pending.pop()
-    if (typeof item === 'string' && heavy.has(extension(item))) {
+    if (typeof item === 'string' && heavyMediaType(item)) {
       yield { path: item }
     } else if (Array.isArray(item)) {
       for (const value of item) pending.push(value)
     } else if (item && typeof item === 'object') {
       const { path, sha256, sizeBytes } = object(item)
-      if (typeof path === 'string' && (heavy.has(extension(path)) || typeof sha256 === 'string')) {
+      if (typeof path === 'string' && (heavyMediaType(path) || typeof sha256 === 'string')) {
         if ((sha256 !== undefined && (typeof sha256 !== 'string' || !shaPattern.test(sha256))) ||
           (sizeBytes !== undefined && sizeBytes !== null &&
             (typeof sizeBytes !== 'number' || !Number.isSafeInteger(sizeBytes) || sizeBytes <= 0))) {
@@ -75,7 +76,9 @@ function *boundFiles(root: unknown): Generator<{ path: string; sha256?: string; 
         }
         yield { path, ...(typeof sha256 === 'string' && { sha256 }), ...(typeof sizeBytes === 'number' && { sizeBytes }) }
       } else {
-        for (const value of Object.values(item)) pending.push(value)
+        for (const [key, value] of Object.entries(item)) {
+          if (key !== 'csv' || typeof value !== 'string') pending.push(value)
+        }
       }
     }
   }
@@ -85,8 +88,7 @@ function addReference(references: Map<string, Reference>, candidate: Pick<Refere
   digest: string, role: 'producedBy' | 'usedBy') {
   const { path, sha256, sizeBytes } = candidate
   checkSourcePath(path)
-  const ext = extension(path)
-  const mediaType = heavy.get(ext) ?? light.get(ext)
+  const mediaType = heavyMediaType(path) ?? light.get(extension(path))
   if (mediaType === undefined) throw new ExportError('DAG_FORMAT', 'use an approved data format')
   const ref = references.get(path) ?? { path, mediaType, producedBy: new Set<string>(), usedBy: new Set<string>() }
   if ((ref.sha256 !== undefined && sha256 !== undefined && ref.sha256 !== sha256) ||
@@ -136,6 +138,17 @@ export async function runResearchRoCrate<S extends DagReceiptStep>(
   operation.policy()
   const prepared = prepareDagRunDelivery(host, session.id, runId, verifyStep, operation.signal)
   const { bundle } = prepared
+  const { dagDefinition } = bundle
+  // Archived digests still identify the checked Host receipts when their fields are redacted.
+  const portable = {
+    ...bundle,
+    ...(dagDefinition && { dagDefinition: {
+      ...dagDefinition, nodes: dagDefinition.nodes.map(node => ({ ...node, params: redactWorkflowFields(node.params) })),
+    } }),
+    receipts: bundle.receipts.map(step => step.metadata === undefined
+      ? step
+      : { ...step, metadata: redactWorkflowFields(object(step.metadata)) }),
+  }
   const items: ResearchItem[] = []
   const index = new Map<string, number>()
   const references = new Map<string, Reference>()
@@ -159,11 +172,12 @@ export async function runResearchRoCrate<S extends DagReceiptStep>(
         source: { path: file.path, receiptDigest: step.receiptDigest }, packagePath: folder + '/artifact-' + serial + '.' + ext })
     }
   }
-  const nodes = new Map(bundle.dagDefinition?.nodes.map(node => [node.nodeId, node]))
-  for (const step of bundle.receipts) {
+  const nodes = new Map(portable.dagDefinition?.nodes.map(node => [node.nodeId, node]))
+  for (const step of portable.receipts) {
     const metadata = object(step.metadata)
     const node = nodes.get(step.stepId)
-    const literals = node?.inputPorts.map(port => node.params[port])
+    const literals = node?.inputPorts.filter(port => port !== 'csv' || typeof node.params[port] !== 'string')
+      .map(port => node.params[port])
     for (const file of boundFiles([literals, metadata.inputBindings, metadata.inputFiles])) {
       operation.tick()
       const slot = index.get(file.path)
@@ -177,7 +191,7 @@ export async function runResearchRoCrate<S extends DagReceiptStep>(
     }
   }
   const documents = [...summaryDocuments(batchSummary), {
-    packagePath: crateReceipts, mediaType: 'application/json', role: 'dag-receipts', payload: JSON.stringify(bundle) + '\n',
+    packagePath: crateReceipts, mediaType: 'application/json', role: 'dag-receipts', payload: JSON.stringify(portable) + '\n',
   }]
   if (documents.some(doc => Buffer.byteLength(doc.payload) > archiveLimits.documentBytes)) {
     throw new ExportError('MANIFEST_LIMIT', 'reduce the batch summary or workflow receipt count')
@@ -211,7 +225,7 @@ export async function runResearchRoCrate<S extends DagReceiptStep>(
       prepared.current()
       const published = new Date().toISOString()
       return archivePlan(version, measured, documents, crateMetadata,
-        members => roCrateMetadata(bundle, members, external, published), 'application/ld+json')
+        members => roCrateMetadata(portable, members, external, published), 'application/ld+json')
     },
   }, runSandbox)
 }

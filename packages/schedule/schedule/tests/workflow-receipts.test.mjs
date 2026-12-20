@@ -5,7 +5,7 @@ import { mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { compileGisWorkflowV2 } from '@deepseek-ai/dsh-gis-agent-planning'
-import { claimReceipt, persistReceipt } from '../src/workflow-receipts.ts'
+import { claimReceipt, persistReceipt, receiptHash } from '../src/workflow-receipts.ts'
 import { GisWorkflowRunner, GisWorkflowStore, verifyStepReceipt, WorkflowReceiptError } from '../src/index.ts'
 
 const budget = { maxNodes: 8, maxWallClockSec: 30, maxCpuThreads: 1, maxRamMiB: 128, allowGpu: false, maxFanOutItems: 3 }
@@ -131,6 +131,37 @@ test('input identity includes parent file content and excludes run IDs and call 
   const three = await execute()
   assert.notEqual(one.inputDigest, three.inputDigest)
   assert.equal(one.paramsDigest, three.paramsDigest)
+})
+
+test('SQLite receipt metadata redacts credentials in both manifest rows and inline CSV', async t => {
+  const { runner } = setup(t)
+  const markers = ['synthetic-key', 'synthetic-auth', 'synthetic-token']
+  const note = 'survey, "north"\r\nsecond line'
+  const table = {
+    rows: [{ station: 'north', api_key: markers[0], note, Authorization: markers[1], accessToken: markers[2] }],
+    csv: '\uFEFFstation,"api_key",note," Authorization ",accessToken\r\n' +
+      `north,${markers[0]},"survey, ""north""\r\nsecond line",${markers[1]},${markers[2]}\r\n`,
+  }
+  const params = { dataType: 'string', value: 'survey', options: { sources: [table] } }
+  const workflow = { ...base, nodes: [{ nodeId: 'source', kind: 'input', params }], edges: [] }
+  const { id, fence } = ready(runner, workflow)
+  await runner.startRun(id, fence)
+
+  const stored = runner.db.prepare('SELECT metadata_json FROM workflow_step_receipts WHERE run_id=?').get(id).metadata_json
+  const { dagDefinition, receipts: [step] } = runner.exportRunReceipts(id)
+  assert.ok(verifyStepReceipt(step))
+  assert.equal(step.paramsDigest, receiptHash(params))
+  const expected = {
+    rows: [{ station: 'north', api_key: '[redacted]', note, Authorization: '[redacted]', accessToken: '[redacted]' }],
+    csv: '"station","api_key","note"," Authorization ","accessToken"\r\n' +
+      '"north","[redacted]","survey, ""north""\r\nsecond line","[redacted]","[redacted]"\r\n',
+  }
+  assert.deepEqual(JSON.parse(stored).inputBindings.options.sources, [expected])
+  assert.deepEqual(dagDefinition.nodes[0].params.options.sources, [expected])
+  for (const marker of markers) {
+    assert.equal(stored.includes(marker), false)
+    assert.equal(JSON.stringify(dagDefinition).includes(marker), false)
+  }
 })
 
 test('partial checkpoints remain readable without attesting the run or exporting a partial chain', async t => {

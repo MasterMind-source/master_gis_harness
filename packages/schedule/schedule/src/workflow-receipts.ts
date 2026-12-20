@@ -1,6 +1,7 @@
 /** Host execution evidence. Only completed checkpoints can supply downstream inputs. */
 import { createHash } from 'node:crypto'
 import type { DatabaseSync, SQLOutputValue } from 'node:sqlite'
+import { redactWorkflowFields } from '@deepseek-ai/dsh-gis-plugin-catalog/contracts'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 import type {
   CompiledGisWorkflowV2, CompiledWorkflowNode, GisWorkflowV2, WorkflowNodeResult, WorkflowNodeV2,
@@ -132,20 +133,6 @@ function seedOf(params: Record<string, unknown>) {
   return typeof seed === 'number' || typeof seed === 'string' ? seed : null
 }
 
-const confidential = /(?:password|passwd|secret|credential|token|api[_-]?key|private[_-]?key|authorization|cookie)/iu
-const privateText = /(?:^|[\s=,"'])(?:\/|[a-z]:[\\/]|\\\\|~\/|\.\.[\\/]|bearer\s|sk-|ghp_)|:\/\/|-----BEGIN .*PRIVATE KEY/iu
-
-function portableValue(value: JsonValue): JsonValue {
-  if (typeof value === 'string') return privateText.test(value) ? '[redacted]' : value
-  if (Array.isArray(value)) return value.map(portableValue)
-  return value && typeof value === 'object' ? portableFields(value) : value
-}
-
-function portableFields(params: Record<string, JsonValue>): Record<string, JsonValue> {
-  return Object.fromEntries(Object.entries(params).filter(([key]) => !privateText.test(key))
-    .map(([key, value]) => [key, confidential.test(key) ? '[redacted]' : portableValue(value)]))
-}
-
 function inputPorts(plan: CompiledWorkflowNode) {
   const names = new Set(plan.workflowContract?.inputs.map(port => port.name))
   if (plan.node.kind === 'tool') {
@@ -164,7 +151,7 @@ export function receiptDefinition(compiled: CompiledGisWorkflowV2): WorkflowRece
   const { schemaVersion, budget, assetSnapshotDigest, edges } = compiled.workflow
   const nodes = compiled.nodePlans.map((plan) => {
     const { ui: _ui, params, ...node } = plan.node
-    return { ...node, params: portableFields(params), inputPorts: inputPorts(plan) }
+    return { ...node, params: redactWorkflowFields(params), inputPorts: inputPorts(plan) }
   })
   return { schemaVersion, budget, assetSnapshotDigest, nodes, edges }
 }
@@ -210,7 +197,7 @@ export function claimReceipt(db: DatabaseSync, plan: CompiledWorkflowNode, dispa
     if (Object.hasOwn(params, name)) literals[name] = params[name] ?? null
   }
   const inputs = node.kind === 'input' ? params : { ...literals, ...bindings }
-  const recorded = node.kind === 'input' && plan.batch ? {} : portableFields(inputs)
+  const recorded = node.kind === 'input' && plan.batch ? {} : redactWorkflowFields(inputs)
   const artifacts = parents.flatMap(parent => parent.outputArtifacts.map(({ path, sha256 }) => ({ path, sha256 })))
   const next = db.prepare('SELECT coalesce(max(execution_seq),0)+1 AS seq FROM workflow_step_receipts WHERE run_id=?').get(runId)
   return {

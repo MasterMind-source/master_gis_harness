@@ -1,5 +1,6 @@
 /** Validate and freeze the native arguments for the operator and codec workflow tools. */
 import { isDeepStrictEqual } from 'node:util'
+import { scientificDataFormat } from '@deepseek-ai/dsh-gis-plugin-catalog/contracts'
 import { assertObjectJsonSchema, validateJsonSchemaValue } from '@deepseek-ai/dsh-tools'
 import { z } from 'zod'
 import { workflowExtensionBindingSchema, type WorkflowNodeV2, WorkflowValidationError } from './workflow-schema.ts'
@@ -82,10 +83,6 @@ const codecRequest = z.strictObject({
   }
 })
 
-const suffixes = [
-  [/\.(?:nc|nc4|cdf)$/iu, 'netcdf'], [/\.(?:h5|hdf5|he5)$/iu, 'hdf5'],
-  [/\.zarr(?:\.zip)?$/iu, 'zarr'], [/\.cog(?:\.tiff?)?$/iu, 'cog'], [/\.geoparquet$/iu, 'geoparquet'],
-] as const
 const multidimensional = new Set(['netcdf', 'hdf5', 'zarr'])
 
 type ToolNode = Extract<WorkflowNodeV2, { kind: 'tool' }>
@@ -157,7 +154,7 @@ function bindCodec(node: ToolNode, config: WorkflowExtensionConfig | undefined, 
   if (!boundInput && args.input_path === undefined) refuse(node, 'INVALID_EXTENSION_REQUEST', 'params.input_path')
   if (boundInput && args.format === undefined) refuse(node, 'AMBIGUOUS_FORMAT_REQUEST', 'params.format')
   const path = args.input_path
-  const detected = path === undefined ? undefined : suffixes.find(([pattern]) => pattern.test(path))?.[1]
+  const detected = path === undefined ? undefined : scientificDataFormat(path)?.format
   const format = args.format ?? detected
   const id = codec_extension_id ?? extension_id
   if (!format && !args.capability_tag && !id && !snapshot_id) refuse(node, 'AMBIGUOUS_FORMAT_REQUEST', 'params.format')

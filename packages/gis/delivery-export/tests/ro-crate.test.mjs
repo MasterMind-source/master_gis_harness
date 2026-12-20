@@ -192,6 +192,75 @@ test('conflicting frozen inputs for one workspace path refuse publication', asyn
   await refused(env, 'GIS_DELIVERY_DAG_ARTIFACT_MISMATCH')
 })
 
+test('RO-Crate redacts manifest and CSV credentials from older checked receipts and the DAG definition', async t => {
+  const markers = ['synthetic-password', 'synthetic-secret', 'synthetic-credential', 'synthetic-malformed']
+  const note = 'plot, "east"\r\nsecond line'
+  const raw = {
+    batch: { sources: {
+      manifest: { rows: [{ plot: 'east', password: markers[0], note, client_secret: markers[1], credential: markers[2] }] },
+      csv: { csv: 'plot,password,note,client_secret,credential\r\n' +
+        `east,${markers[0]},"plot, ""east""\r\nsecond line",${markers[1]},${markers[2]}\r\n` },
+    } },
+    nested: [{ csv: `plot,password\r\neast,"${markers[3]}` }],
+  }
+  const expected = {
+    batch: { sources: {
+      manifest: { rows: [{ plot: 'east', password: '[redacted]', note, client_secret: '[redacted]', credential: '[redacted]' }] },
+      csv: { csv: '"plot","password","note","client_secret","credential"\r\n' +
+        '"east","[redacted]","plot, ""east""\r\nsecond line","[redacted]","[redacted]"\r\n' },
+    } },
+    nested: [{ csv: '[redacted]' }],
+  }
+  const original = step(1, { metadata: { inputBindings: raw } })
+  const env = await workspace(t, [original])
+  const node = { nodeId: original.stepId, kind: 'tool', toolName: original.toolName, params: raw, inputPorts: [] }
+  env.bundle.dagDefinition = { nodes: [node], edges: [] }
+  const originalBundle = structuredClone(env.bundle)
+  assert.ok(verifyStepReceipt(original))
+  await env.export()
+  assert.deepEqual(env.bundle, originalBundle)
+
+  const files = unzip(env.destination)
+  for (const contents of files.values()) {
+    for (const marker of markers) assert.equal(contents.includes(marker), false)
+  }
+  const archived = JSON.parse(files.get('receipts/dag-receipts.json'))
+  assert.equal(archived.receipts[0].receiptDigest, original.receiptDigest)
+  assert.deepEqual(archived.receipts[0].metadata.inputBindings, expected)
+  assert.deepEqual(archived.dagDefinition.nodes[0].params, expected)
+  const graph = new Map(JSON.parse(files.get('ro-crate-metadata.json'))['@graph'].map(node => [node['@id'], node]))
+  assert.deepEqual(fields(graph.get('./')).dagDefinition, archived.dagDefinition)
+  assert.deepEqual(fields(graph.get('#step-' + original.receiptDigest)).params, expected)
+})
+
+test('additional scientific decoder suffixes stay outside the ZIP with digest and byte evidence', async t => {
+  const formats = new Map([
+    ['raw.CDF', 'application/x-netcdf'], ['raw.he5', 'application/x-hdf5'], ['raw.ZARR.ZIP', 'application/zip'],
+    ['raw.cog', 'image/tiff'], ['raw.cog.tif', 'image/tiff'], ['raw.cog.tiff', 'image/tiff'],
+    ['raw.geoparquet', 'application/vnd.apache.parquet'],
+  ])
+  const recorded = source('decoded.geoparquet', 'recorded GeoParquet bytes')
+  const decode = step(1, {
+    toolName: 'gis_format_decode', outputArtifacts: [recorded], metadata: { inputBindings: { inputs: [...formats.keys()] } },
+  })
+  const env = await workspace(t, [decode])
+  for (const path of formats.keys()) await writeFile(join(env.root, path), 'content of ' + path)
+  assert.deepEqual((await env.export()).inputs, [])
+  const files = unzip(env.destination)
+  assert.deepEqual([...files.keys()], ['receipts/dag-receipts.json', 'ro-crate-metadata.json'])
+  const graph = JSON.parse(files.get('ro-crate-metadata.json'))['@graph']
+  for (const [path, mediaType] of formats) {
+    const file = graph.find(node => node.name === path)
+    assert.equal(file.encodingFormat, mediaType)
+    assert.equal(file.contentSize, String(Buffer.byteLength('content of ' + path)))
+    assert.equal(fields(file).sha256, sha('content of ' + path))
+    assert.equal(fields(file).hashEvidence, 'measured-at-export')
+  }
+  const output = graph.find(node => node.name === recorded.path)
+  assert.equal(fields(output).sha256, recorded.sha256)
+  assert.equal(fields(output).hashEvidence, 'recorded-at-execution')
+})
+
 test('RO-Crate describes delivered charts and tables, offline datasets and the complete checked receipt chain', async t => {
   const raw = Buffer.from('NetCDF bytes observed through an input binding')
   const raster = { ...source('decoded.tif', 'huge decoded raster'), sizeBytes: 31 * 2 ** 30 }
