@@ -1,5 +1,7 @@
 {
   "native:centroids": {
+    "category": "vector",
+    "family": "geometry",
     "input": "gpkg",
     "output": "gpkg",
     "projectedMetres": true,
@@ -14,6 +16,8 @@
     }
   },
   "native:buffer": {
+    "category": "vector",
+    "family": "geometry",
     "input": "gpkg",
     "output": "gpkg",
     "projectedMetres": true,
@@ -22,7 +26,8 @@
         "type": "number",
         "min": 0.001,
         "max": 100000,
-        "required": true
+        "required": true,
+        "engineDefault": 10
       },
       "SEGMENTS": {
         "type": "integer",
@@ -42,6 +47,35 @@
     }
   },
   "native:clip": {
+    "category": "vector",
+    "family": "overlay",
+    "input": "gpkg",
+    "output": "gpkg",
+    "overlay": "OVERLAY",
+    "parameters": {},
+    "parameterTypes": {}
+  },
+  "native:intersection": {
+    "category": "vector",
+    "family": "overlay",
+    "input": "gpkg",
+    "output": "gpkg",
+    "overlay": "OVERLAY",
+    "parameters": {},
+    "parameterTypes": {}
+  },
+  "native:difference": {
+    "category": "vector",
+    "family": "overlay",
+    "input": "gpkg",
+    "output": "gpkg",
+    "overlay": "OVERLAY",
+    "parameters": {},
+    "parameterTypes": {}
+  },
+  "native:union": {
+    "category": "vector",
+    "family": "overlay",
     "input": "gpkg",
     "output": "gpkg",
     "overlay": "OVERLAY",
@@ -49,6 +83,8 @@
     "parameterTypes": {}
   },
   "native:dissolve": {
+    "category": "vector",
+    "family": "aggregation",
     "input": "gpkg",
     "output": "gpkg",
     "parameters": {
@@ -61,14 +97,9 @@
       "SEPARATE_DISJOINT": "boolean"
     }
   },
-  "native:intersection": {
-    "input": "gpkg",
-    "output": "gpkg",
-    "overlay": "OVERLAY",
-    "parameters": {},
-    "parameterTypes": {}
-  },
   "native:fixgeometries": {
+    "category": "vector",
+    "family": "geometry",
     "input": "gpkg",
     "output": "gpkg",
     "parameters": {
@@ -76,14 +107,46 @@
         "type": "integer",
         "min": 0,
         "max": 1,
-        "default": 0
+        "default": 0,
+        "engineDefault": 1
       }
     },
     "parameterTypes": {
       "METHOD": "enum"
     }
   },
+  "native:simplifygeometries": {
+    "category": "vector",
+    "family": "geometry",
+    "input": "gpkg",
+    "output": "gpkg",
+    "projectedMetres": true,
+    "sourceGeometry": [
+      "line",
+      "polygon"
+    ],
+    "parameters": {
+      "METHOD": {
+        "type": "integer",
+        "min": 0,
+        "max": 2,
+        "default": 0
+      },
+      "TOLERANCE": {
+        "type": "number",
+        "min": 0.001,
+        "max": 1000,
+        "default": 1
+      }
+    },
+    "parameterTypes": {
+      "METHOD": "enum",
+      "TOLERANCE": "distance"
+    }
+  },
   "native:reprojectlayer": {
+    "category": "vector",
+    "family": "crs",
     "input": "gpkg",
     "output": "gpkg",
     "parameters": {
@@ -91,14 +154,139 @@
         "type": "string",
         "minLength": 6,
         "maxLength": 11,
-        "required": true
+        "required": true,
+        "engineDefault": "EPSG:4326"
       }
     },
     "parameterTypes": {
       "TARGET_CRS": "crs"
     }
   },
+  "native:multiparttosingleparts": {
+    "category": "vector",
+    "family": "geometry",
+    "input": "gpkg",
+    "output": "gpkg",
+    "parameters": {},
+    "parameterTypes": {}
+  },
+  "native:convexhull": {
+    "category": "vector",
+    "family": "geometry",
+    "input": "gpkg",
+    "output": "gpkg",
+    "outputGeometry": [
+      "polygon"
+    ],
+    "parameters": {},
+    "parameterTypes": {}
+  },
+  "native:joinattributesbylocation": {
+    "category": "vector",
+    "family": "join",
+    "input": "gpkg",
+    "output": "gpkg",
+    "overlay": "JOIN",
+    "overlayGeometry": [],
+    "parameters": {
+      "PREDICATE": {
+        "type": "integer",
+        "min": 0,
+        "max": 6,
+        "default": 0
+      },
+      "METHOD": {
+        "type": "integer",
+        "min": 0,
+        "max": 2,
+        "default": 0
+      },
+      "DISCARD_NONMATCHING": {
+        "type": "boolean",
+        "default": false
+      }
+    },
+    "parameterTypes": {
+      "PREDICATE": "enum",
+      "METHOD": "enum",
+      "DISCARD_NONMATCHING": "boolean"
+    }
+  },
+  "native:extractbyexpression": {
+    "category": "vector",
+    "family": "selection",
+    "input": "gpkg",
+    "output": "gpkg",
+    "parameters": {
+      "EXPRESSION": {
+        "type": "string",
+        "minLength": 5,
+        "maxLength": 160,
+        "required": true,
+        "engineDefault": null
+      }
+    },
+    "parameterTypes": {
+      "EXPRESSION": "expression"
+    }
+  },
+  "native:voronoipolygons": {
+    "category": "vector",
+    "family": "tessellation",
+    "input": "gpkg",
+    "output": "gpkg",
+    "projectedMetres": true,
+    "sourceGeometry": [
+      "point"
+    ],
+    "outputGeometry": [
+      "polygon"
+    ],
+    "parameters": {
+      "BUFFER": {
+        "type": "number",
+        "min": 0,
+        "max": 100,
+        "default": 0
+      },
+      "TOLERANCE": {
+        "type": "number",
+        "min": 0,
+        "max": 1000,
+        "default": 0
+      },
+      "COPY_ATTRIBUTES": {
+        "type": "boolean",
+        "default": true
+      }
+    },
+    "parameterTypes": {
+      "BUFFER": "number",
+      "TOLERANCE": "number",
+      "COPY_ATTRIBUTES": "boolean"
+    }
+  },
+  "gdal:cliprasterbyextent": {
+    "category": "raster",
+    "family": "clip",
+    "input": "tif",
+    "output": "tif",
+    "parameters": {
+      "PROJWIN": {
+        "type": "string",
+        "minLength": 7,
+        "maxLength": 128,
+        "required": true,
+        "engineDefault": null
+      }
+    },
+    "parameterTypes": {
+      "PROJWIN": "extent"
+    }
+  },
   "gdal:cliprasterbymasklayer": {
+    "category": "raster",
+    "family": "clip",
     "input": "tif",
     "output": "tif",
     "overlay": "MASK",
@@ -110,7 +298,8 @@
       },
       "KEEP_RESOLUTION": {
         "type": "boolean",
-        "default": true
+        "default": true,
+        "engineDefault": false
       }
     },
     "parameterTypes": {
@@ -118,7 +307,216 @@
       "KEEP_RESOLUTION": "boolean"
     }
   },
+  "gdal:warpreproject": {
+    "category": "raster",
+    "family": "crs",
+    "input": "tif",
+    "output": "tif",
+    "parameters": {
+      "TARGET_CRS": {
+        "type": "string",
+        "minLength": 6,
+        "maxLength": 11,
+        "required": true,
+        "engineDefault": null
+      },
+      "RESAMPLING": {
+        "type": "integer",
+        "min": 0,
+        "max": 11,
+        "default": 0
+      }
+    },
+    "parameterTypes": {
+      "TARGET_CRS": "crs",
+      "RESAMPLING": "enum"
+    }
+  },
+  "gdal:translate": {
+    "category": "raster",
+    "family": "conversion",
+    "input": "tif",
+    "output": "tif",
+    "sameGrid": true,
+    "parameters": {
+      "DATA_TYPE": {
+        "type": "integer",
+        "min": 0,
+        "max": 7,
+        "default": 0
+      }
+    },
+    "parameterTypes": {
+      "DATA_TYPE": "enum"
+    }
+  },
+  "gdal:fillnodata": {
+    "category": "raster",
+    "family": "cells",
+    "input": "tif",
+    "output": "tif",
+    "sameGrid": true,
+    "parameters": {
+      "DISTANCE": {
+        "type": "integer",
+        "min": 1,
+        "max": 256,
+        "default": 10
+      },
+      "ITERATIONS": {
+        "type": "integer",
+        "min": 0,
+        "max": 10,
+        "default": 0
+      }
+    },
+    "parameterTypes": {
+      "DISTANCE": "number",
+      "ITERATIONS": "number"
+    }
+  },
+  "gdal:sieve": {
+    "category": "raster",
+    "family": "cells",
+    "input": "tif",
+    "output": "tif",
+    "sameGrid": true,
+    "parameters": {
+      "THRESHOLD": {
+        "type": "integer",
+        "min": 1,
+        "max": 4096,
+        "default": 10
+      },
+      "EIGHT_CONNECTEDNESS": {
+        "type": "boolean",
+        "default": false
+      }
+    },
+    "parameterTypes": {
+      "THRESHOLD": "number",
+      "EIGHT_CONNECTEDNESS": "boolean"
+    }
+  },
+  "gdal:polygonize": {
+    "category": "raster",
+    "family": "conversion",
+    "input": "tif",
+    "output": "gpkg",
+    "outputParameterType": "vectorDestination",
+    "outputGeometry": [
+      "polygon"
+    ],
+    "parameters": {
+      "EIGHT_CONNECTEDNESS": {
+        "type": "boolean",
+        "default": false
+      }
+    },
+    "parameterTypes": {
+      "EIGHT_CONNECTEDNESS": "boolean"
+    }
+  },
+  "gdal:rasterize": {
+    "category": "raster",
+    "family": "conversion",
+    "input": "gpkg",
+    "output": "tif",
+    "sourceGeometry": [
+      "polygon"
+    ],
+    "derivedParameterTypes": {
+      "UNITS": "enum",
+      "EXTENT": "extent"
+    },
+    "parameters": {
+      "BURN": {
+        "type": "number",
+        "min": -1000000.0,
+        "max": 1000000.0,
+        "default": 1,
+        "engineDefault": 0
+      },
+      "WIDTH": {
+        "type": "integer",
+        "min": 1,
+        "max": 2048,
+        "default": 256,
+        "engineDefault": 0
+      },
+      "HEIGHT": {
+        "type": "integer",
+        "min": 1,
+        "max": 2048,
+        "default": 256,
+        "engineDefault": 0
+      }
+    },
+    "parameterTypes": {
+      "BURN": "number",
+      "WIDTH": "number",
+      "HEIGHT": "number"
+    }
+  },
+  "gdal:proximity": {
+    "category": "raster",
+    "family": "distance",
+    "input": "tif",
+    "output": "tif",
+    "sameGrid": true,
+    "parameters": {
+      "UNITS": {
+        "type": "integer",
+        "min": 1,
+        "max": 1,
+        "default": 1
+      },
+      "MAX_DISTANCE": {
+        "type": "integer",
+        "min": 0,
+        "max": 4096,
+        "default": 0
+      }
+    },
+    "parameterTypes": {
+      "UNITS": "enum",
+      "MAX_DISTANCE": "number"
+    }
+  },
+  "native:zonalstatisticsfb": {
+    "category": "raster",
+    "family": "statistics",
+    "input": "tif",
+    "output": "gpkg",
+    "inputParameter": "INPUT_RASTER",
+    "overlay": "INPUT",
+    "featureCount": "overlay",
+    "outputGeometry": [
+      "polygon"
+    ],
+    "parameters": {},
+    "parameterTypes": {}
+  },
+  "native:rastersampling": {
+    "category": "raster",
+    "family": "statistics",
+    "input": "tif",
+    "output": "gpkg",
+    "inputParameter": "RASTERCOPY",
+    "overlay": "INPUT",
+    "overlayGeometry": [
+      "point"
+    ],
+    "featureCount": "overlay",
+    "outputGeometry": [
+      "point"
+    ],
+    "parameters": {},
+    "parameterTypes": {}
+  },
   "gdal:slope": {
+    "category": "terrain",
+    "family": "surface",
     "input": "tif",
     "output": "tif",
     "projectedMetres": true,
@@ -140,6 +538,405 @@
       "AS_PERCENT": "boolean",
       "COMPUTE_EDGES": "boolean",
       "ZEVENBERGEN": "boolean"
+    },
+    "sameGrid": true
+  },
+  "gdal:aspect": {
+    "category": "terrain",
+    "family": "surface",
+    "input": "tif",
+    "output": "tif",
+    "projectedMetres": true,
+    "sameGrid": true,
+    "parameters": {
+      "TRIG_ANGLE": {
+        "type": "boolean",
+        "default": false
+      },
+      "ZERO_FLAT": {
+        "type": "boolean",
+        "default": false
+      },
+      "COMPUTE_EDGES": {
+        "type": "boolean",
+        "default": false
+      },
+      "ZEVENBERGEN": {
+        "type": "boolean",
+        "default": false
+      }
+    },
+    "parameterTypes": {
+      "TRIG_ANGLE": "boolean",
+      "ZERO_FLAT": "boolean",
+      "COMPUTE_EDGES": "boolean",
+      "ZEVENBERGEN": "boolean"
+    }
+  },
+  "gdal:hillshade": {
+    "category": "terrain",
+    "family": "surface",
+    "input": "tif",
+    "output": "tif",
+    "projectedMetres": true,
+    "sameGrid": true,
+    "parameters": {
+      "Z_FACTOR": {
+        "type": "number",
+        "min": 0.01,
+        "max": 100,
+        "default": 1
+      },
+      "AZIMUTH": {
+        "type": "number",
+        "min": 0,
+        "max": 360,
+        "default": 315
+      },
+      "ALTITUDE": {
+        "type": "number",
+        "min": 0,
+        "max": 90,
+        "default": 45
+      },
+      "COMPUTE_EDGES": {
+        "type": "boolean",
+        "default": false
+      }
+    },
+    "parameterTypes": {
+      "Z_FACTOR": "number",
+      "AZIMUTH": "number",
+      "ALTITUDE": "number",
+      "COMPUTE_EDGES": "boolean"
+    }
+  },
+  "gdal:triterrainruggednessindex": {
+    "category": "terrain",
+    "family": "surface",
+    "input": "tif",
+    "output": "tif",
+    "projectedMetres": true,
+    "sameGrid": true,
+    "parameters": {
+      "COMPUTE_EDGES": {
+        "type": "boolean",
+        "default": false
+      }
+    },
+    "parameterTypes": {
+      "COMPUTE_EDGES": "boolean"
+    }
+  },
+  "gdal:tpitopographicpositionindex": {
+    "category": "terrain",
+    "family": "surface",
+    "input": "tif",
+    "output": "tif",
+    "projectedMetres": true,
+    "sameGrid": true,
+    "parameters": {
+      "COMPUTE_EDGES": {
+        "type": "boolean",
+        "default": false
+      }
+    },
+    "parameterTypes": {
+      "COMPUTE_EDGES": "boolean"
+    }
+  },
+  "gdal:roughness": {
+    "category": "terrain",
+    "family": "surface",
+    "input": "tif",
+    "output": "tif",
+    "projectedMetres": true,
+    "sameGrid": true,
+    "parameters": {
+      "COMPUTE_EDGES": {
+        "type": "boolean",
+        "default": false
+      }
+    },
+    "parameterTypes": {
+      "COMPUTE_EDGES": "boolean"
+    }
+  },
+  "gdal:contour": {
+    "category": "terrain",
+    "family": "isolines",
+    "input": "tif",
+    "output": "gpkg",
+    "projectedMetres": true,
+    "outputParameterType": "vectorDestination",
+    "outputGeometry": [
+      "line"
+    ],
+    "parameters": {
+      "INTERVAL": {
+        "type": "number",
+        "min": 0.01,
+        "max": 100000,
+        "default": 10
+      },
+      "OFFSET": {
+        "type": "number",
+        "min": -100000,
+        "max": 100000,
+        "default": 0
+      }
+    },
+    "parameterTypes": {
+      "INTERVAL": "number",
+      "OFFSET": "number"
+    }
+  },
+  "native:smoothgeometry": {
+    "category": "cartography",
+    "family": "generalization",
+    "input": "gpkg",
+    "output": "gpkg",
+    "sourceGeometry": [
+      "line",
+      "polygon"
+    ],
+    "parameters": {
+      "ITERATIONS": {
+        "type": "integer",
+        "min": 1,
+        "max": 5,
+        "default": 1
+      },
+      "OFFSET": {
+        "type": "number",
+        "min": 0,
+        "max": 0.5,
+        "default": 0.25
+      },
+      "MAX_ANGLE": {
+        "type": "number",
+        "min": 0,
+        "max": 180,
+        "default": 180
+      }
+    },
+    "parameterTypes": {
+      "ITERATIONS": "number",
+      "OFFSET": "number",
+      "MAX_ANGLE": "number"
+    }
+  },
+  "native:offsetline": {
+    "category": "cartography",
+    "family": "geometry",
+    "input": "gpkg",
+    "output": "gpkg",
+    "projectedMetres": true,
+    "sourceGeometry": [
+      "line"
+    ],
+    "outputGeometry": [
+      "line"
+    ],
+    "parameters": {
+      "DISTANCE": {
+        "type": "number",
+        "min": -10000,
+        "max": 10000,
+        "default": 10
+      },
+      "SEGMENTS": {
+        "type": "integer",
+        "min": 1,
+        "max": 32,
+        "default": 8
+      },
+      "JOIN_STYLE": {
+        "type": "integer",
+        "min": 0,
+        "max": 2,
+        "default": 0
+      }
+    },
+    "parameterTypes": {
+      "DISTANCE": "distance",
+      "SEGMENTS": "number",
+      "JOIN_STYLE": "enum"
+    }
+  },
+  "native:orientedminimumboundingbox": {
+    "category": "cartography",
+    "family": "geometry",
+    "input": "gpkg",
+    "output": "gpkg",
+    "outputGeometry": [
+      "polygon"
+    ],
+    "parameters": {},
+    "parameterTypes": {}
+  },
+  "native:poleofinaccessibility": {
+    "category": "cartography",
+    "family": "labeling",
+    "input": "gpkg",
+    "output": "gpkg",
+    "projectedMetres": true,
+    "sourceGeometry": [
+      "polygon"
+    ],
+    "outputGeometry": [
+      "point"
+    ],
+    "parameters": {
+      "TOLERANCE": {
+        "type": "number",
+        "min": 0.001,
+        "max": 1000,
+        "default": 1
+      }
+    },
+    "parameterTypes": {
+      "TOLERANCE": "distance"
+    }
+  },
+  "native:creategrid": {
+    "category": "cartography",
+    "family": "tessellation",
+    "input": "gpkg",
+    "output": "gpkg",
+    "projectedMetres": true,
+    "inputParameter": null,
+    "derivedParameterTypes": {
+      "EXTENT": "extent",
+      "CRS": "crs"
+    },
+    "parameters": {
+      "TYPE": {
+        "type": "integer",
+        "min": 0,
+        "max": 2,
+        "default": 2,
+        "engineDefault": 0
+      },
+      "HSPACING": {
+        "type": "number",
+        "min": 0.001,
+        "max": 100000,
+        "default": 100,
+        "engineDefault": 1
+      },
+      "VSPACING": {
+        "type": "number",
+        "min": 0.001,
+        "max": 100000,
+        "default": 100,
+        "engineDefault": 1
+      }
+    },
+    "parameterTypes": {
+      "TYPE": "enum",
+      "HSPACING": "distance",
+      "VSPACING": "distance"
+    }
+  },
+  "qgis:heatmapkerneldensityestimation": {
+    "category": "cartography",
+    "family": "density",
+    "input": "gpkg",
+    "output": "tif",
+    "projectedMetres": true,
+    "sourceGeometry": [
+      "point"
+    ],
+    "parameters": {
+      "RADIUS": {
+        "type": "number",
+        "min": 0.001,
+        "max": 10000,
+        "default": 100
+      },
+      "PIXEL_SIZE": {
+        "type": "number",
+        "min": 0.001,
+        "max": 10000,
+        "default": 10,
+        "engineDefault": 0.1
+      },
+      "KERNEL": {
+        "type": "integer",
+        "min": 0,
+        "max": 4,
+        "default": 0
+      }
+    },
+    "parameterTypes": {
+      "RADIUS": "distance",
+      "PIXEL_SIZE": "number",
+      "KERNEL": "enum"
+    }
+  },
+  "native:randompointsinpolygons": {
+    "category": "cartography",
+    "family": "sampling",
+    "input": "gpkg",
+    "output": "gpkg",
+    "projectedMetres": true,
+    "sourceGeometry": [
+      "polygon"
+    ],
+    "outputGeometry": [
+      "point"
+    ],
+    "derivedParameterTypes": {
+      "INCLUDE_POLYGON_ATTRIBUTES": "boolean"
+    },
+    "parameters": {
+      "POINTS_NUMBER": {
+        "type": "integer",
+        "min": 1,
+        "max": 100,
+        "default": 1
+      },
+      "MIN_DISTANCE": {
+        "type": "number",
+        "min": 0,
+        "max": 10000,
+        "default": 0
+      },
+      "SEED": {
+        "type": "integer",
+        "min": 0,
+        "max": 2147483647,
+        "default": 1,
+        "engineDefault": null
+      }
+    },
+    "parameterTypes": {
+      "POINTS_NUMBER": "number",
+      "MIN_DISTANCE": "distance",
+      "SEED": "number"
+    }
+  },
+  "native:densifygeometriesgivenaninterval": {
+    "category": "cartography",
+    "family": "generalization",
+    "input": "gpkg",
+    "output": "gpkg",
+    "projectedMetres": true,
+    "sourceGeometry": [
+      "line",
+      "polygon"
+    ],
+    "parameters": {
+      "INTERVAL": {
+        "type": "number",
+        "min": 0.01,
+        "max": 100000,
+        "default": 1
+      }
+    },
+    "parameterTypes": {
+      "INTERVAL": "distance"
     }
   }
 }

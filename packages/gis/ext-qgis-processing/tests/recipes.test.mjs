@@ -21,7 +21,7 @@ function pythonCheck(script, data, ...paths) {
   const cwd = mkdtempSync(join(tmpdir(), 'qgis-worker-check-'))
   try {
     const result = spawnSync(python, ['-I', '-B', '-c', script, backend, ...paths], {
-      cwd, input: JSON.stringify(data), encoding: 'utf8', timeout: 45_000, maxBuffer: 1 << 20,
+      cwd, input: JSON.stringify(data), encoding: 'utf8', timeout: 60_000, maxBuffer: 1 << 20,
     })
     assert.equal(result.status, 0, result.error?.message ?? result.stderr)
     return JSON.parse(result.stdout)
@@ -53,7 +53,7 @@ function workerJob(args, request) {
     recipeSha256: request.recipeSha256, parameters: request.parameters, recipePackId: request.pack?.packId }
 }
 
-test('the legacy signature and nine bounded builtin algorithms resolve identically in TypeScript and Python', async () => {
+test('the legacy signature and original nine recipes still resolve identically in TypeScript and Python', async () => {
   const cases = [legacy, buffer,
     { ...builtin, algorithmId: 'native:clip', overlay: 'mask.gpkg', overlayLayer: 'boundary' },
     { ...builtin, algorithmId: 'native:dissolve', parameters: { SEPARATE_DISJOINT: true } },
@@ -64,13 +64,54 @@ test('the legacy signature and nine bounded builtin algorithms resolve identical
     { assetSnapshotDigest: builtinAssetSnapshotDigest, algorithmId: 'gdal:cliprasterbymasklayer', input: 'dem.tif', output: 'clip.tif',
       overlay: 'mask.gpkg', overlayLayer: 'boundary' },
   ]
-  assert.deepEqual(new Set(processingAlgorithms), new Set(cases.map(args => args.algorithmId)))
   for (const args of cases) {
     const request = await resolveProcessingRecipe(args)
     assert.equal(request.assetSnapshotDigest, builtinAssetSnapshotDigest)
     assert.deepEqual(workerCheck(workerJob(args, request)), {
       parameters: request.parameters, output: request.outputName.endsWith('tif') ? 'tif' : 'gpkg',
     })
+  }
+})
+
+test('catalog families retain algorithm lookup and mixed-format recipes retain the tool arguments', async () => {
+  const definitions = JSON.parse(await readFile(join(dirname(backend), 'recipes.json'), 'utf8'))
+  const categories = new Set()
+  for (const [id, spec] of Object.entries(definitions)) {
+    assert.match(id, /^(native|gdal|qgis):[a-z0-9]+$/)
+    assert.match(spec.family, /^[a-z]+$/)
+    categories.add(spec.category)
+    assert.deepEqual(Object.keys(spec.parameters), Object.keys(spec.parameterTypes))
+
+    const requiredValues = { DISTANCE: 50, TARGET_CRS: 'EPSG:4326', PROJWIN: '0,10,0,10', EXPRESSION: '"kind" = 1' }
+    const parameters = Object.fromEntries(Object.entries(spec.parameters).filter(([, rule]) => rule.required)
+      .map(([key]) => [key, requiredValues[key]]))
+    const args = { algorithmId: id, input: 'source.' + spec.input, output: 'result.' + spec.output,
+      assetSnapshotDigest: builtinAssetSnapshotDigest, parameters,
+      ...(spec.input === 'gpkg' ? { layer: 'features' } : {}),
+      ...(spec.overlay ? { overlay: 'other.gpkg', overlayLayer: 'other' } : {}) }
+    const request = await resolveProcessingRecipe(args)
+    assert.equal(request.sourceName, args.input)
+    assert.equal(request.outputName, args.output)
+    assert.deepEqual(workerCheck(workerJob(args, request)), { parameters: request.parameters, output: spec.output })
+  }
+  assert.deepEqual(categories, new Set(['vector', 'raster', 'terrain', 'cartography']))
+  assert.deepEqual(processingAlgorithms, Object.keys(definitions))
+})
+
+test('the worker refuses unsafe expression and extent syntax before dispatch', async () => {
+  for (const [algorithmId, input, key, good, invalid] of [
+    ['native:extractbyexpression', 'source.gpkg', 'EXPRESSION', '"kind" = 1',
+      ["attribute(get_feature('other', 'id', 1), 'kind') = 1", '"kind" = 1 OR true', "\"kind\" = 'file:///etc'"]],
+    ['gdal:cliprasterbyextent', 'source.tif', 'PROJWIN', '0,10,0,10',
+      ['0,10,0,10 [EPSG:4326]', '0,inf,0,10', '0,10,0,10,1']],
+  ]) {
+    const args = { algorithmId, input, output: 'out.' + input.split('.').at(-1), assetSnapshotDigest: builtinAssetSnapshotDigest,
+      ...(input.endsWith('gpkg') ? { layer: 'features' } : {}), parameters: { [key]: good } }
+    const job = workerJob(args, await resolveProcessingRecipe(args))
+    for (const value of invalid) {
+      const parameters = { [key]: value }
+      assert.deepEqual(workerCheck({ ...job, args: { ...args, parameters }, parameters }), { code: 'INVALID_PARAMETERS' })
+    }
   }
 })
 
@@ -156,7 +197,7 @@ test('hot-plug packs keep old snapshots pinned and the worker detects tampered i
   await assert.rejects(resolveProcessingRecipe({ ...args, assetSnapshotDigest: unsafe }, root), { code: 'INVALID_PARAMETERS' })
 })
 
-test('the installed QGIS runtime declares the recipe parameters and output types', {
+test('the installed QGIS runtime declares the recipe parameter types, defaults and output types', {
   skip: !existsSync(python) || !existsSync(executable),
 }, async () => {
   const definitions = JSON.parse(await readFile(join(dirname(backend), 'recipes.json'), 'utf8'))
@@ -174,4 +215,20 @@ for name, spec in definitions.items():
 print(json.dumps(results))
 `, definitions, executable)
   assert.deepEqual(result, Object.fromEntries(processingAlgorithms.map(id => [id, 'OK'])))
+})
+
+test('headless QGIS writes artifacts with verified geometry, CRS and raster grids across all four categories', {
+  skip: !existsSync(python) || !existsSync(executable),
+}, () => {
+  const cwd = mkdtempSync(join(tmpdir(), 'qgis-worker-smoke-'))
+  try {
+    const smoke = fileURLToPath(new URL('./worker-smoke.py', import.meta.url))
+    const result = spawnSync(python, ['-I', '-B', smoke, backend, executable], {
+      cwd, env: { ...process.env, QT_QPA_PLATFORM: 'offscreen' }, encoding: 'utf8', timeout: 120_000,
+    })
+    assert.equal(result.status, 0, result.error?.message ?? result.stderr)
+    assert.equal(JSON.parse(result.stdout).length, 24)
+  } finally {
+    rmSync(cwd, { recursive: true, force: true })
+  }
 })

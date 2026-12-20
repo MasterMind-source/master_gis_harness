@@ -86,6 +86,11 @@ test('packaged GIS tool through the real Loader, Session and native tool executo
     assert.equal(result.output.featureCount, 2)
     const bytes = readFileSync(join(workspace,args.output))
     assert.equal(result.output.sha256, digest(bytes))
+    const { builtinAssetSnapshotDigest } = await import(packageEntry)
+    const hull = await call('hull', { algorithmId:'native:convexhull', input:args.input, layer:args.layer,
+      output:'hulls.gpkg', assetSnapshotDigest: builtinAssetSnapshotDigest })
+    assert.equal(hull.output.featureCount, 2)
+    assert.equal(hull.output.sha256, digest(readFileSync(join(workspace, 'hulls.gpkg'))))
     await call('overwrite',args,/OUTPUT_EXISTS/)
     assert.deepEqual(readFileSync(join(workspace,args.output)),bytes)
     await call('traversal',{...args,output:'../blocked.gpkg'},/PATH_DENIED/)

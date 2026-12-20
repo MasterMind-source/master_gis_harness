@@ -2,6 +2,7 @@
 import hashlib
 import importlib.util
 import json
+from math import ceil, isfinite
 import os
 from pathlib import Path
 import re
@@ -24,7 +25,7 @@ def require(condition, code, message):
 
 
 def parts(value, suffixes):
-    require(isinstance(value, str) and 0 < len(value) <= 1024, 'PATH_DENIED', 'Use a bounded Session-relative path')
+    require(isinstance(value, str) and 0 < len(value.encode()) <= 1024, 'PATH_DENIED', 'Use a bounded Session-relative path')
     names = value.split('/')
     require(all(len(n.encode()) <= 255 and n not in {'.', '..'} and re.fullmatch(r'[\w .-]+', n)
                 and n.strip() == n and not n.endswith('.')
@@ -53,6 +54,7 @@ def command(argv, data=None):
            'XDG_CACHE_HOME': str(Path.cwd()/'cache'), 'XDG_CONFIG_HOME': str(Path.cwd()/'config'),
            'XDG_DATA_HOME': str(Path.cwd()/'data'), 'QT_QPA_PLATFORM': 'offscreen',
            'GDAL_PAM_ENABLED': 'NO', 'PROJ_NETWORK': 'OFF', 'OPENBLAS_NUM_THREADS': '1',
+           'OGR_SQLITE_LOAD_EXTENSIONS': '',
            'OMP_NUM_THREADS': os.environ.get('OMP_NUM_THREADS', '1'),
            'GDAL_NUM_THREADS': os.environ.get('GDAL_NUM_THREADS', '1'),
            'GDAL_CACHEMAX': os.environ.get('GDAL_CACHEMAX', '64'), 'PYTHONDONTWRITEBYTECODE': '1'}
@@ -77,15 +79,20 @@ def check_parameters(executable, version, algorithm_id, spec):
     require(help_json['qgis_version'] == version and help_json['algorithm_details']['id'] == algorithm_id,
             'BACKEND_UNAVAILABLE', 'The approved QGIS version or algorithm is unavailable')
     raster = spec['output'] == 'tif'
-    expected = {'INPUT': 'raster' if spec['input'] == 'tif' else 'source',
-                'OUTPUT': 'rasterDestination' if raster else 'sink', **spec['parameterTypes']}
+    expected = {'OUTPUT': spec.get('outputParameterType', 'rasterDestination' if raster else 'sink'),
+                **spec.get('derivedParameterTypes', {}), **spec['parameterTypes']}
+    input_key = spec.get('inputParameter', 'INPUT')
+    if input_key is not None:
+        expected[input_key] = 'raster' if spec['input'] == 'tif' else 'source'
     if 'overlay' in spec:
         expected[spec['overlay']] = 'source'
     require(all(engine_params.get(key) == param_type for key, param_type in expected.items())
-            and help_json['outputs']['OUTPUT']['type'] == ('outputRaster' if raster else 'outputVector'),
+            and help_json['outputs'].get('OUTPUT', {}).get('type') == ('outputRaster' if raster else 'outputVector')
+            and all(help_json['parameters'][key]['default_value'] == rule.get('engineDefault', rule.get('default'))
+                    for key, rule in spec['parameters'].items()),
             'SCHEMA_DRIFT', 'The installed QGIS parameter definitions differ')
     if algorithm_id == 'native:centroids':
-        require(engine_params == expected and help_json['parameters']['ALL_PARTS']['default_value'] is False,
+        require(engine_params == expected,
                 'SCHEMA_DRIFT', 'QGIS centroids parameter contract changed')
     return cli, digest(json.dumps(engine_params, sort_keys=True, separators=(',', ':')).encode())
 
@@ -99,7 +106,6 @@ def reference(dataset, metres=False):
 
 
 def points_finite(geometry):
-    from math import isfinite
     if geometry.GetGeometryCount():
         return all(points_finite(geometry.GetGeometryRef(i)) for i in range(geometry.GetGeometryCount()))
     return all(isfinite(value) for i in range(geometry.GetPointCount()) for value in geometry.GetPoint(i)[:2])
@@ -118,7 +124,7 @@ def inspect_source(dataset, layer_name):
     attrs = fields(layer)
     coords = []
     for feature in layer:
-        require(len(coords) < 10_000, 'LIMIT_EXCEEDED', 'The layer exceeds the 10000 feature limit')
+        require(len(coords) < _MAX_FEATURES, 'LIMIT_EXCEEDED', 'The layer exceeds the 10000 feature limit')
         geom = feature.GetGeometryRef()
         require(geom and not geom.IsEmpty() and not geom.Is3D() and not geom.IsMeasured()
                 and geom.GetGeometryType() in (ogr.wkbPolygon, ogr.wkbMultiPolygon) and points_finite(geom) and geom.IsValid(),
@@ -159,10 +165,22 @@ _LAYER = re.compile(r'[A-Za-z][A-Za-z0-9_]{0,62}')
 _LEGACY = {'algorithmId', 'input', 'output', 'layer', 'allParts'}
 _ARGUMENTS = _LEGACY | {'overlay', 'overlayLayer', 'recipeId', 'parameters', 'assetSnapshotDigest'}
 _LIMIT = 16 * 2**20
+_MAX_CELLS = 4 * 2**20
+_MAX_FEATURES = 10_000
+_EPSG = re.compile(r'EPSG:[1-9][0-9]{0,5}')
+_NUMBER = r'-?[0-9]{1,12}(?:\.[0-9]{1,12})?'
+_EXTENT = re.compile(r', *'.join([_NUMBER] * 4))
+_PREDICATE = re.compile(rf'"([A-Za-z_][A-Za-z0-9_]{{0,62}})" +'
+                        rf'(?:(?:<=|>=|<>|=|<|>) +(?:{_NUMBER}|\x27[\w .-]{{0,80}}\x27)|IS (?:NOT )?NULL)')
 
 
 def matches(pattern, value):
     return isinstance(value, str) and pattern.fullmatch(value) is not None
+
+
+def safe_string(kind, value, rule):
+    pattern = {'crs': _EPSG, 'extent': _EXTENT, 'expression': _PREDICATE}[kind]
+    return matches(pattern, value) and rule['minLength'] <= len(value) <= rule['maxLength']
 
 
 def registry_recipe(staged, snapshot_digest, recipe_id, pack, recipe_digest, resolver_file):
@@ -231,7 +249,7 @@ def validate_recipe(job, staged=Path('/input'), deployment=Path(__file__).parent
         if rule['type'] == 'boolean':
             valid = type(value) is bool
         elif rule['type'] == 'string':
-            valid = matches(re.compile(r'EPSG:[1-9][0-9]{0,5}'), value) and rule['minLength'] <= len(value) <= rule['maxLength']
+            valid = safe_string(spec['parameterTypes'][name], value, rule)
         else:
             valid = (type(value) in (int, float) and rule['min'] <= value <= rule['max']
                      and (rule['type'] != 'integer' or int(value) == value))
@@ -260,33 +278,92 @@ def layer_ref(dataset, name):
     return layer
 
 
-def vector_metadata(layer, *, metres=False, polygon=False, allow_invalid=False, allow_empty=False, check_geometry=True):
+def vector_metadata(layer, *, metres=False, geometry=(), allow_invalid=False, readback=False):
     from osgeo import ogr
+    families = {'point': (ogr.wkbPoint, ogr.wkbMultiPoint), 'line': (ogr.wkbLineString, ogr.wkbMultiLineString),
+                'polygon': (ogr.wkbPolygon, ogr.wkbMultiPolygon)}
+    types = {kind for family in geometry for kind in families[family]}
     srs = reference(layer, metres)
     count = layer.GetFeatureCount()
-    require((0 if allow_empty else 1) <= count <= 10_000,
+    require((0 if readback else 1) <= count <= _MAX_FEATURES,
             'LIMIT_EXCEEDED', 'The vector layer is empty or exceeds the 10000 feature limit')
-    if check_geometry:
-        for feature in layer:
-            geom = feature.GetGeometryRef()
-            require(geom and not geom.IsEmpty() and not geom.Is3D() and not geom.IsMeasured() and points_finite(geom)
-                    and (not polygon or geom.GetGeometryType() in (ogr.wkbPolygon, ogr.wkbMultiPolygon))
-                    and (allow_invalid or geom.IsValid()), 'GEOMETRY_INVALID', 'Use bounded, valid two-dimensional features')
+    if readback and types:
+        require(ogr.GT_Flatten(layer.GetGeomType()) in types, 'QC_FAILED', 'Unexpected output geometry type')
+    for feature in layer:
+        geom = feature.GetGeometryRef()
+        require(geom and not geom.IsEmpty() and not geom.Is3D() and not geom.IsMeasured() and points_finite(geom)
+                and (not types or geom.GetGeometryType() in types)
+                and (allow_invalid or geom.IsValid()), 'GEOMETRY_INVALID',
+                'Expected valid, non-empty two-dimensional geometries of the recipe type')
     return srs, {'layer': layer.GetName(), 'featureCount': count, 'crs': srs.ExportToWkt()}
 
 
 def raster_metadata(opened, metres=False, readback=False):
-    from math import isfinite
     srs = reference(opened, metres)
     width, height = opened.RasterXSize, opened.RasterYSize
     transform = opened.GetGeoTransform(can_return_null=True)
-    require(opened.RasterCount == 1 and 0 < width * height <= 4 * 2**20
+    require(opened.RasterCount == 1 and 0 < width * height <= _MAX_CELLS
             and transform is not None and all(isfinite(v) for v in transform)
             and transform[1] > 0 and transform[5] < 0 and transform[2] == transform[4] == 0,
             'FORMAT_UNSUPPORTED', 'Use a bounded, north-up, single-band GeoTIFF')
     if readback:
         require(opened.GetRasterBand(1).Checksum() >= 0, 'QC_FAILED', 'Could not read output raster cells')
     return srs, {'layer': None, 'width': width, 'height': height, 'bandCount': 1, 'crs': srs.ExportToWkt()}
+
+
+def bounded_extent(extent):
+    xmin, xmax, ymin, ymax = extent
+    width, height = xmax - xmin, ymax - ymin
+    require(isfinite(width) and isfinite(height) and width > 0 and height > 0,
+            'INVALID_PARAMETERS', 'Expected an extent in xmin,xmax,ymin,ymax order with positive area')
+    return width, height
+
+
+def grid_dimensions(width, height, x_spacing, y_spacing, limit):
+    cols, rows = width / x_spacing, height / y_spacing
+    require(max(cols, rows) <= limit, 'LIMIT_EXCEEDED', 'Grid dimensions exceed the recipe limit')
+    return ceil(cols), ceil(rows)
+
+
+def prepare_operation(algorithm, parameters, source, source_layer, source_metadata, srs):
+    derived = {}
+    if 'EXPRESSION' in parameters:
+        field = _PREDICATE.fullmatch(parameters['EXPRESSION']).group(1)
+        require(field in fields(source_layer), 'INVALID_PARAMETERS', 'Expression field is absent from the source layer')
+    if 'PROJWIN' in parameters:
+        extent = tuple(map(float, parameters['PROJWIN'].split(',')))
+        bounded_extent(extent)
+        xmin, xmax, ymin, ymax = extent
+        x, dx, _, y, _, dy = source.GetGeoTransform()
+        require(x <= xmin < xmax <= x + dx * source.RasterXSize
+                and y + dy * source.RasterYSize <= ymin < ymax <= y,
+                'INVALID_PARAMETERS', 'Clip extent must be inside the raster in its source CRS')
+    if algorithm in ('native:creategrid', 'gdal:rasterize', 'qgis:heatmapkerneldensityestimation'):
+        extent = source_layer.GetExtent()
+        if algorithm == 'qgis:heatmapkerneldensityestimation':
+            radius = parameters['RADIUS']
+            xmin, xmax, ymin, ymax = extent
+            width, height = bounded_extent((xmin - radius, xmax + radius, ymin - radius, ymax + radius))
+            pixel = parameters['PIXEL_SIZE']
+            cols, rows = grid_dimensions(width, height, pixel, pixel, _MAX_CELLS)
+            require((cols + 1) * (rows + 1) <= _MAX_CELLS,
+                    'LIMIT_EXCEEDED', 'Heatmap exceeds the raster cell limit')
+        else:
+            width, height = bounded_extent(extent)
+            derived['EXTENT'] = ','.join(map(str, extent))
+            if algorithm == 'native:creategrid':
+                cols, rows = grid_dimensions(width, height, parameters['HSPACING'], parameters['VSPACING'], _MAX_FEATURES)
+                count = cols + rows + 2 if parameters['TYPE'] == 1 else cols * rows
+                require(count <= _MAX_FEATURES, 'LIMIT_EXCEEDED', 'Grid exceeds the feature limit')
+                derived['CRS'] = srs.ExportToWkt()
+            else:
+                derived['UNITS'] = 0
+    if algorithm == 'native:randompointsinpolygons':
+        require(parameters['POINTS_NUMBER'] * source_metadata['featureCount'] <= _MAX_FEATURES,
+                'LIMIT_EXCEEDED', 'Requested points exceed the feature limit')
+        # Copying a polygon's GeoPackage FID to several points repeats the primary key.
+        derived['INCLUDE_POLYGON_ATTRIBUTES'] = False
+    return derived
 
 
 def data_identity(path, relative, metadata):
@@ -297,7 +374,7 @@ def data_identity(path, relative, metadata):
     return {'path': relative, 'sha256': sha256, **metadata}
 
 
-def run(job, executable, spec, parameters):
+def run(job, executable, spec, parameters, *, staged=Path('/input'), output=Path('/output')):
     from osgeo import gdal, osr
     gdal.UseExceptions()
     gdal.SetConfigOption('GDAL_PAM_ENABLED', 'NO')
@@ -306,18 +383,19 @@ def run(job, executable, spec, parameters):
     args = job['args']
     algorithm = args['algorithmId']
     raster = spec['input'] == 'tif'
-    formats = {'.tif', '.tiff'} if raster else {'.gpkg'}
-    source_names = parts(args.get('input'), formats)
-    output_names = parts(args.get('output'), formats)
+    source_names = parts(args.get('input'), {'.tif', '.tiff'} if raster else {'.gpkg'})
+    output_raster = spec['output'] == 'tif'
+    output_names = parts(args.get('output'), {'.tif', '.tiff'} if output_raster else {'.gpkg'})
     require(source_names != output_names, 'OUTPUT_EXISTS', 'Choose a destination different from the source')
     layer = args.get('layer')
     require(('layer' not in args if raster else matches(_LAYER, layer)),
             'INVALID_ARGUMENT', 'Use an explicit GeoPackage layer and omit it for rasters')
-    src = Path('/input/source.' + spec['input'])
-    out = Path('/output/result.' + spec['output'])
+    src = staged / ('source.' + spec['input'])
+    out = output / ('result.' + spec['output'])
     source = dataset(src, spec['input'])
     metres = spec.get('projectedMetres', False)
     centroid_control = None
+    source_layer = None
     if raster:
         srs, source_metadata = raster_metadata(source, metres)
     elif algorithm == 'native:centroids':
@@ -325,26 +403,32 @@ def run(job, executable, spec, parameters):
         centroid_control = (attrs, expected)
         source_metadata = {'layer': layer, 'featureCount': len(expected), 'crs': srs.ExportToWkt()}
     else:
-        srs, source_metadata = vector_metadata(layer_ref(source, layer), metres=metres,
+        source_layer = layer_ref(source, layer)
+        srs, source_metadata = vector_metadata(source_layer, metres=metres, geometry=spec.get('sourceGeometry', ()),
                                                allow_invalid=algorithm == 'native:fixgeometries')
     source_identity = data_identity(src, args['input'], source_metadata)
-    request = {**parameters, 'INPUT': str(src) if raster else f'{src}|layername={layer}', 'OUTPUT': str(out)}
+    derived = prepare_operation(algorithm, parameters, source, source_layer, source_metadata, srs)
+    request = {**parameters, **derived, 'OUTPUT': str(out)}
+    input_key = spec.get('inputParameter', 'INPUT')
+    if input_key is not None:
+        request[input_key] = str(src) if raster else f'{src}|layername={layer}'
 
     overlay_identity = None
     if 'overlay' in spec:
         overlay_names = parts(args.get('overlay'), {'.gpkg'})
         require(overlay_names != output_names and matches(_LAYER, args.get('overlayLayer')),
                 'INVALID_ARGUMENT', 'Use an explicit overlay layer and a separate destination')
-        overlay_path = Path('/input/overlay.gpkg')
+        overlay_path = staged / 'overlay.gpkg'
         overlay = dataset(overlay_path, 'gpkg')
-        overlay_srs, metadata = vector_metadata(layer_ref(overlay, args['overlayLayer']), polygon=True)
+        overlay_srs, metadata = vector_metadata(layer_ref(overlay, args['overlayLayer']),
+                                                geometry=spec.get('overlayGeometry', ('polygon',)))
         require(overlay_srs.IsSame(srs), 'CRS_INVALID', 'Overlay and source must use the same CRS')
         overlay_identity = data_identity(overlay_path, args['overlay'], metadata)
         request[spec['overlay']] = f"{overlay_path}|layername={args['overlayLayer']}"
     else:
         require('overlay' not in args and 'overlayLayer' not in args, 'INVALID_ARGUMENT', 'Unexpected overlay')
     expected_crs = srs
-    if algorithm == 'native:reprojectlayer':
+    if 'TARGET_CRS' in parameters:
         expected_crs = osr.SpatialReference()
         require(expected_crs.SetFromUserInput(parameters['TARGET_CRS']) == 0, 'CRS_INVALID', 'Target EPSG CRS is unavailable')
         expected_crs.SetAxisMappingStrategy(osr.OAMS_TRADITIONAL_GIS_ORDER)
@@ -357,12 +441,12 @@ def run(job, executable, spec, parameters):
             'LIMIT_EXCEEDED', 'Output exceeds its budget or has sidecar files')
     target = dataset(out, spec['output'])
     checks = ['output_format', 'crs', 'source_hash']
-    if raster:
+    if output_raster:
         output_srs, output_metadata = raster_metadata(target, metres, readback=True)
-        if algorithm == 'gdal:slope':
+        if spec.get('sameGrid'):
             require(target.GetGeoTransform() == source.GetGeoTransform()
                     and all(source_metadata[k] == output_metadata[k] for k in ('width', 'height')),
-                    'QC_FAILED', 'Slope output grid differs from the source')
+                    'QC_FAILED', 'Output grid differs from the source')
             checks.append('source_grid')
         checks.extend(['grid', 'bands'])
     else:
@@ -372,10 +456,14 @@ def run(job, executable, spec, parameters):
             output_srs, output_metadata = srs, {**source_metadata, 'layer': output_layer}
             checks = ['count', 'crs', 'geometry_type', 'coordinates', 'attributes', 'source_hash']
         else:
-            output_srs, output_metadata = vector_metadata(target.GetLayer(0), metres=metres, allow_empty=True)
+            output_srs, output_metadata = vector_metadata(target.GetLayer(0), metres=metres,
+                                                          geometry=spec.get('outputGeometry', ()), readback=True)
             if algorithm in ('native:fixgeometries', 'native:reprojectlayer'):
                 require(output_metadata['featureCount'] == source_metadata['featureCount'],
                         'QC_FAILED', 'Output count differs from the source')
+            if spec.get('featureCount') == 'overlay':
+                require(output_metadata['featureCount'] == overlay_identity['featureCount'],
+                        'QC_FAILED', 'Output count differs from the overlay')
             checks.extend(['count', 'geometry'])
     require(output_srs.IsSame(expected_crs), 'QC_FAILED', 'Unexpected output CRS')
     target = None
@@ -395,7 +483,7 @@ def run(job, executable, spec, parameters):
             'output': {**output_identity, 'sizeBytes': out.stat().st_size},
             'parametersHash': digest(json.dumps(parameter_record, sort_keys=True, separators=(',', ':')).encode()),
             'qc': {'status': 'PASS', 'checks': checks, 'warnings': ['Centroids can be outside source polygons. Output FIDs can change.']
-                   if centroid_control else ([] if raster else ['Output FIDs can change.'])},
+                   if centroid_control else ([] if output_raster else ['Output FIDs can change.'])},
             'scientificValidation': 'UNVERIFIED', 'cleanupWarnings': []}
 
 
