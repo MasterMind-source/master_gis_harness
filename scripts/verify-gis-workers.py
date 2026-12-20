@@ -9,8 +9,24 @@ import sys
 reviewed = {
     '3d-conversion': 1, 'ext-grass-gis': 1, 'ext-opendronemap': 1, 'ext-otb': 2,
     'ext-pdal': 3, 'ext-qgis-processing': 1, 'ext-rtklib': 2, 'ext-saga-gis': 3,
-    'ext-whitebox': 3, 'hydro-flood': 2, 'photo-camera': 1, 'pointcloud-io': 1,
-    'pointcloud-processing': 2, 'pointcloud-surface': 2, 'survey-adjustment': 2,
+    'ext-whitebox': 3, 'photo-camera': 1, 'pointcloud-io': 1,
+    'pointcloud-processing': 2, 'survey-adjustment': 2,
+}
+
+
+# These command sites must stay in workers called through the sandbox runner.
+adopted_calls = {
+    'hydro-flood/src/backend.py': {
+        ('subprocess.run', "[binary, str(location / 'PERMANENT'), '--exec', *args]"),
+        ('subprocess.run', "[binary, '-c', f'EPSG:{epsg}', str(location), '--exec', 'r.in.gdal', f'input={source}', 'output=dem', '--overwrite', '--quiet']"),
+        ('subprocess.run', "[job['grassBinary'], '--config', 'version']"),
+    },
+    'pointcloud-surface/src/backend.py': {
+        ('subprocess.run', "[pdal, 'info', '--summary', str(source)]"),
+        ('subprocess.run', "[pdal, 'info', '--stats', '--dimensions', 'X,Y,Z', str(source)]"),
+        ('subprocess.run', "[pdal, 'pipeline', '--stdin']"),
+        ('subprocess.run', "[job['pdalBinary'], '--version']"),
+    },
 }
 
 
@@ -30,6 +46,7 @@ host_calls = {
         ('subprocess.check_output', "['docker', *args]"),
         ('subprocess.check_output', "['docker', 'run', '--name', name, *args]"),
         ('subprocess.Popen', "['docker', 'wait', name]"),
+        ('subprocess.Popen', "['docker', 'start', '-a', name]"),
         ('subprocess.run', "['docker', 'kill', '--signal=KILL', name]"),
     },
 }
@@ -43,6 +60,8 @@ def scan(file, source, adopted):
         return [dict(file=file, line=error.lineno or 1, kind='syntax')], []
     pkg = file.split('/')[0]
     remaining = set(host_calls.get(file, ()))
+    secondary = adopted_calls.get(file, ()) if adopted else ()
+    remaining.update(secondary)
     aliases = {}
     issues, commands = [], []
     allowed = reviewed.get(pkg, 0) if adopted and file == pkg + '/src/backend.py' else 0
@@ -76,6 +95,8 @@ def scan(file, source, adopted):
         site = (name, ast.unparse(node.args[0])) if remaining and node.args else None
         if site in remaining and not any(kw.arg in (None, 'executable', 'shell') for kw in node.keywords):
             remaining.remove(site)
+            if site in secondary:
+                commands.append(dict(file=file, line=node.lineno, method=name))
             continue
         if name.startswith('subprocess.') and name != 'subprocess.CalledProcessError':
             if (name not in ('subprocess.run', 'subprocess.check_output') or len(commands) >= allowed
@@ -85,7 +106,7 @@ def scan(file, source, adopted):
         elif re.match(r'os\.(?:system|popen|spawn|exec|posix_spawn|fork)', name) or name in (
                 'pty.spawn', 'asyncio.create_subprocess_exec', 'asyncio.create_subprocess_shell', 'exec'):
             deny('process')
-    issues.extend(dict(file=file, line=1, kind='missing host site ' + name + ' ' + arg)
+    issues.extend(dict(file=file, line=1, kind='missing reviewed site ' + name + ' ' + arg)
                   for name, arg in sorted(remaining))
     return issues, commands
 
@@ -121,6 +142,15 @@ if __name__ == '__main__':
                        'import subprocess; subprocess.Popen(args); subprocess.Popen(args)')
     for example in studio_examples:
         assert any(issue['kind'] == 'process' for issue in scan('qgis-studio/workers/mode_a.py', example, False)[0])
+    evaluator_file = 'sandbox-runner/host/gpu.py'
+    evaluator = "subprocess.Popen(['docker', 'start', '-a', name])"
+    assert all(issue['kind'].startswith('missing reviewed site')
+               for issue in scan(evaluator_file, evaluator, False)[0])
+    assert any(issue['kind'] == 'process' for issue in scan(evaluator_file, evaluator + '\n' + evaluator, False)[0])
+    terrain_file = 'hydro-flood/src/backend.py'
+    terrain_probe = "subprocess.run([job['grassBinary'], '--config', 'version'])"
+    assert scan(terrain_file, terrain_probe, True)[1][0]['method'] == 'subprocess.run'
+    assert scan(terrain_file, terrain_probe, False)[0][0]['kind'] == 'process'
     result = dict(issues=[], secondary=[])
     for path, adopted in json.load(sys.stdin):
         issues, secondary = scan(path, Path(path).read_bytes(), adopted)

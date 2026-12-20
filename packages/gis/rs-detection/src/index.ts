@@ -14,10 +14,10 @@ import { dirname, isAbsolute, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { z } from 'zod'
 import profile from './backend-profile.json' with { type: 'json' }
+import { artifactReceipt, governance, outputSchema, pluginId, toolName as tool } from './v8.ts'
 
-export const name = 'gis-rs-detection'
+export const name = pluginId
 export const inject = ['tools', 'sessions', 'sandboxPolicy']
-const tool = 'raster.detect_template'
 const recipe = profile.algorithm
 const app = dirname(fileURLToPath(import.meta.url))
 const limits = profile.limits
@@ -175,7 +175,8 @@ class Runner {
   constructor(private readonly ctx: Context, private readonly config: Config) {}
 
   private async worker(stage: string, signal: AbortSignal, probe = false) {
-    const stdout = await runStaged({ worker: join(app, 'backend.py'), root: join(stage, 'input'),
+    const stdout = await runStaged({ governance, memoryBytes: limits.addressSpaceBytes,
+      outputBytes: limits.maxCsvBytes, worker: join(app, 'backend.py'), root: join(stage, 'input'),
       output: join(stage, 'output'), probe, stdoutBytes: 8192 }, signal)
     const value: unknown = JSON.parse(stdout)
     const validated = workerReply.safeParse(value)
@@ -279,7 +280,7 @@ class Runner {
       const directory = join(stage, 'output')
       const files = await readdir(directory)
       if (files.length !== 1 || files[0] !== 'detections.csv') return fail('OUTPUT_QC_FAILED')
-      const table = await this.csvBytes(directory, result, request, signal)
+      const table = await this.checkedTable(directory, result, request, signal)
       const summary = {
         schema_id: 'gis-harness/landsat-template-result@1.0', status: 'SUCCEEDED', recipe_id: recipe,
         call_id: String(exec.callId), session_id: String(session.id),
@@ -294,9 +295,12 @@ class Runner {
         detectionsTable: request.output + '/detections.csv', receiptRef: request.output + '/receipt.json',
         scienceStatus: 'UNVERIFIED',
       } as const
-      const products = { 'detections.csv': table, 'summary.json': jsonBytes(summary) }
+      const evidence = artifactReceipt(summary, summary.detectionsTable, table.bytes,
+        [['detections', table.count, 'boxes', 'Verified template boxes', 'detectionCount']])
+      const value = { ...summary, ...evidence }
+      const products = { 'detections.csv': table.bytes, 'summary.json': jsonBytes(value) }
       const receipt = jsonBytes({
-        ...summary, schema_id: 'gis-harness/landsat-template-receipt@1.0', plugin: name, plugin_version: '0.1.0', tool,
+        ...value, schema_id: 'gis-harness/landsat-template-receipt@1.0', plugin: name, plugin_version: '0.1.0', tool,
         parameters: request, declaration, templateGrid,
         inputs: sources.map(({ ref, sha256, bytes, role }) => ({ ref, sha256, bytes, role })),
         backend: { ...backend, variant: profile.variant, proj_database_sha256: profile.projDatabaseSha256 },
@@ -314,12 +318,13 @@ class Runner {
         }
       })
       if (signal.aborted) throw new DetectionError('OUTPUT_COMMITTED', summary.receiptRef)
-      return summary
+      return value
     } catch (error) {
       if (SandboxError.requiresInspection(error)) {
         this.uncertain = true
         throw error
       }
+      if (error instanceof SandboxError && error.denial) throw error
       if (error instanceof DetectionError) throw error
       if (signal.aborted) return fail(timeout.aborted && !exec.signal.aborted && !this.lifetime.signal.aborted ? 'TIMEOUT' : 'CANCELLED')
       return fail('OUTPUT_QC_FAILED')
@@ -328,7 +333,7 @@ class Runner {
     }
   }
 
-  private async csvBytes(directory: string, result: z.infer<typeof resultSpec>, request: Request, signal: AbortSignal) {
+  private async checkedTable(directory: string, result: z.infer<typeof resultSpec>, request: Request, signal: AbortSignal) {
     const path = join(directory, 'detections.csv')
     const entry = await stat(path)
     if (!entry?.isFile() || entry.nlink !== 1n || entry.size > limits.maxCsvBytes) return fail('OUTPUT_QC_FAILED')
@@ -342,6 +347,7 @@ class Runner {
     const threshold = request.maxMeanDifferenceDn * templateWidth * templateHeight
     const rankStride = width * height
     let previousRank = -1
+    const boxes: [number, number][] = []
     for (const [index, row] of rows.entries()) {
       if (!/^\d{1,9},\d{1,9},\d{1,9},\d{1,9},\d{1,9},\d{1,9}$/u.test(row)) return fail('OUTPUT_QC_FAILED')
       const [id, x, y, right, bottom, difference] = row.split(',').map(Number)
@@ -350,9 +356,17 @@ class Runner {
       const rank = difference * rankStride + y * width + x
       if (id !== index + 1 || right - x !== templateWidth || bottom - y !== templateHeight
         || right > width || bottom > height || difference > threshold || rank <= previousRank) return fail('OUTPUT_QC_FAILED')
+      for (const [previousX, previousY] of boxes) {
+        const overlap = Math.max(0, templateWidth - Math.abs(x - previousX))
+          * Math.max(0, templateHeight - Math.abs(y - previousY))
+        if (overlap * 100 > (2 * templateWidth * templateHeight - overlap) * request.overlapPercent) {
+          return fail('OUTPUT_QC_FAILED')
+        }
+      }
+      boxes.push([x, y])
       previousRank = rank
     }
-    return bytes
+    return { bytes, count: boxes.length }
   }
 
   private async declaration(path: string, signal: AbortSignal) {
@@ -391,7 +405,7 @@ export async function apply(ctx: Context, config: Config) {
       overlapPercent: { type: 'integer', required: true, description: 'Suppress lower ranked boxes above this intersection-over-union percentage (0 to 100)' },
       output: { type: 'string', required: true, description: 'A new runs/name in the Session workspace' },
     },
-    output: { schema: { type: 'object', additionalProperties: true },
+    output: { schema: outputSchema,
       render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }] },
     execute(args, exec) {
       const request = requestSpec.safeParse(args)

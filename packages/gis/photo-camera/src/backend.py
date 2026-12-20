@@ -8,6 +8,7 @@ import resource
 import tempfile
 import stat
 import subprocess
+import struct
 import sys
 from contextlib import contextmanager
 
@@ -102,6 +103,46 @@ def number(row, key, lower, upper):
     return value if type(value) in (float, int) and lower <= value <= upper else None
 
 
+def jpeg_dimensions(data):
+    """Read stored raster dimensions from the JPEG frame before invoking ExifTool."""
+    require(data.startswith(b'\xff\xd8\xff') and data.endswith(b'\xff\xd9'),
+            'FILE_CORRUPT', 'JPEG start or end marker is invalid')
+    offset = 2
+    dimensions = None
+    while offset + 4 <= len(data) - 2 and data[offset] == 255:
+        offset += 1
+        while offset < len(data) and data[offset] == 255:
+            offset += 1
+        if offset + 3 > len(data):
+            break
+        marker = data[offset]
+        length = int.from_bytes(data[offset + 1:offset + 3], 'big')
+        end = offset + 1 + length
+        if marker == 218 and dimensions and length >= 8 and end < len(data) - 2:
+            return dimensions
+        if marker in (0, 1, *range(208, 219)) or length < 2 or end > len(data) - 2:
+            break
+        if marker in (192, 193, 194, 195, 197, 198, 199, 201, 202, 203, 205, 206, 207):
+            if length < 11 or dimensions is not None:
+                break
+            height, width = struct.unpack_from('>HH', data, offset + 4)
+            if not width or not height or length != 8 + 3 * data[offset + 8]:
+                break
+            dimensions = (width, height)
+        offset = end
+    raise Refusal('FILE_CORRUPT', 'JPEG frame dimensions or the scan header are missing or invalid')
+
+
+def signed_coordinate(row, key, limit, positive, negative):
+    value = number(row, key, -limit, limit)
+    ref = short_text(row, key + 'Ref')
+    if value is None or ref not in (positive, negative):
+        return None
+    if ref == positive:
+        return value if value >= 0 else None
+    return -abs(value)
+
+
 def metadata(exiftool, image):
     selectors = ['FileType', 'ImageWidth', 'ImageHeight', 'Make', 'Model', 'LensModel', 'DateTimeOriginal', 'FocalLength', 'GPSLatitude', 'GPSLatitudeRef', 'GPSLongitude', 'GPSLongitudeRef', 'GPSAltitude', 'GPSAltitudeRef', 'GPSMapDatum', 'GPSDateStamp', 'GPSTimeStamp', 'Error']
     result = json.loads(command([exiftool, '-config', '', '-j', '-n', '-fast2', *('-' + key for key in selectors), '--', str(image)]))
@@ -111,7 +152,7 @@ def metadata(exiftool, image):
     width = number(row, 'ImageWidth', 1, 65535)
     height = number(row, 'ImageHeight', 1, 65535)
     require(type(width) is int and type(height) is int, 'FILE_CORRUPT', 'JPEG dimensions are missing')
-    return {'width_px': width, 'height_px': height, 'make': short_text(row, 'Make'), 'model': short_text(row, 'Model'), 'lens_model': short_text(row, 'LensModel'), 'capture_time_raw': short_text(row, 'DateTimeOriginal'), 'capture_time_basis': 'unknown', 'focal_length_mm': number(row, 'FocalLength', 0.0001, 10000), 'gps_raw': {'latitude': number(row, 'GPSLatitude', -90, 90), 'latitude_ref': short_text(row, 'GPSLatitudeRef'), 'longitude': number(row, 'GPSLongitude', -180, 180), 'longitude_ref': short_text(row, 'GPSLongitudeRef'), 'altitude': number(row, 'GPSAltitude', -100000, 100000), 'altitude_ref': number(row, 'GPSAltitudeRef', 0, 1), 'map_datum': short_text(row, 'GPSMapDatum'), 'date': short_text(row, 'GPSDateStamp'), 'time': short_text(row, 'GPSTimeStamp')}}
+    return {'width_px': width, 'height_px': height, 'make': short_text(row, 'Make'), 'model': short_text(row, 'Model'), 'lens_model': short_text(row, 'LensModel'), 'capture_time_raw': short_text(row, 'DateTimeOriginal'), 'capture_time_basis': 'unknown', 'focal_length_mm': number(row, 'FocalLength', 0.0001, 10000), 'gps_raw': {'latitude': signed_coordinate(row, 'GPSLatitude', 90, 'N', 'S'), 'latitude_ref': short_text(row, 'GPSLatitudeRef'), 'longitude': signed_coordinate(row, 'GPSLongitude', 180, 'E', 'W'), 'longitude_ref': short_text(row, 'GPSLongitudeRef'), 'altitude': number(row, 'GPSAltitude', -100000, 100000), 'altitude_ref': number(row, 'GPSAltitudeRef', 0, 1), 'map_datum': short_text(row, 'GPSMapDatum'), 'date': short_text(row, 'GPSDateStamp'), 'time': short_text(row, 'GPSTimeStamp')}}
 
 
 def run(job, exiftool):
@@ -128,11 +169,13 @@ def run(job, exiftool):
         image_ids.add(image_id)
         path = parts(item['path'], {'.jpg', '.jpeg'})
         data = snapshot(job['root'], path, args['limits']['maxBytes'] - total)
-        require(data.startswith(b'\xff\xd8\xff') and data.endswith(b'\xff\xd9'), 'FILE_CORRUPT', 'JPEG start or end marker is invalid')
+        dimensions = jpeg_dimensions(data)
         total += len(data)
         copy = Path.cwd() / f'image-{i}.jpg'
         copy.write_bytes(data)
         row = metadata(exiftool, copy)
+        require(dimensions == (row['width_px'], row['height_px']), 'METADATA_PARSE_FAILED',
+                'ExifTool dimensions disagree with the stored JPEG frame')
         image_sha = digest(data)
         require(digest(snapshot(job['root'], path, len(data))) == image_sha, 'INPUT_CHANGED', 'JPEG changed while being inspected')
         identity = {'image_id': image_id, 'source': {'path': item['path'], 'sha256': image_sha, 'bytes': len(data)}}

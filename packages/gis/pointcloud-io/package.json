@@ -55,5 +55,54 @@
     "artifactKinds": [],
     "runtimeLayer": "local",
     "permissions": {}
+  },
+  "workflowContract": {
+    "pointcloud.io": {
+      "toolName": "pointcloud.io",
+      "contractVersion": "1",
+      "inputs": [
+        {
+          "name": "input",
+          "dataType": "pointcloud",
+          "crsPolicy": "any_declared",
+          "unitPolicy": "any_declared",
+          "required": true
+        },
+        {
+          "name": "bounds",
+          "dataType": "bounds",
+          "crsPolicy": "same_as_input",
+          "unitPolicy": "same_as_input",
+          "sameAsInput": "input",
+          "crsFromParam": "bounds_crs"
+        },
+        {
+          "name": "origin",
+          "dataType": "point",
+          "crsPolicy": "same_as_input",
+          "unitPolicy": "same_as_input",
+          "sameAsInput": "input"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "result",
+          "dataType": "pointcloud-io-receipt",
+          "crsPolicy": "not_spatial",
+          "unitPolicy": "unitless"
+        }
+      ],
+      "sideEffects": "workspace_write",
+      "authScope": "workspace",
+      "resourceClass": "pointcloud_3d",
+      "idempotent": false
+    }
+  },
+  "resourceBudget": {
+    "workload": "pointcloud_3d",
+    "execution": "sandbox",
+    "cpuThreads": 1,
+    "allowGpu": false,
+    "training": false
   }
 }

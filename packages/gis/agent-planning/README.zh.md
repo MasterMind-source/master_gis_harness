@@ -60,6 +60,8 @@ The integration layer retains the digest returned by `evidenceRevision` separate
 
 GIS Web 配置将 `@deepseek-ai/dsh-gis-agent-planning/workflow-dag` 与[工作流宿主](../../schedule/schedule/README.zh.md)一同挂载。九个 `gis.workflow.*` 工具以 `gis.receipt.v2` 返回状态和验证事实。审批会请会话操作者确认四项已审阅摘要。会话空闲后开始执行。
 
+默认工作流查找使用经过审计的包声明。缺少声明时编译失败，可信调用方可以显式提供补充语义。投影栅格可声明 NDVI 等无量纲像元值。已启用节点的线程需求超过工作流预算时，编译返回 `BUDGET_EXCEEDED`。宿主可核验嵌套的原生事实卡，并在摘要缺少必要证据时读取会话工作区中有大小上限的独立回读文件。
+
 <a id="observe-and-correct-execution"></a>
 ## 观察与修正执行
 
@@ -70,7 +72,7 @@ Call `replan` with a recorded `correct-input` failure and a corrected draft. The
 <a id="dev-note"></a>
 ## 开发备注
 
-无。
+`/workflow-types` 为客户端和 Remote 消费方提供工作流定义、审批摘要和节点复用判定。该入口的导入独立于宿主编译器和沙箱。
 
 <a id="model-experience"></a>
 ## 模型体验

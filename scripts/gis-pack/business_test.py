@@ -160,6 +160,22 @@ class BalancedArchive(unittest.TestCase):
             alias = validate(target / "gis-pack-cartography.dspack")[0]
             self.assertEqual(alias["composition"]["packs"], ["gis-pack-cartography-pro"])
             self.assertEqual(alias["packages"], [])
+            self.assertEqual(alias["skills"], [])
+            dev, dev_payload = validate(target / "gis-pack-geoai-dev.dspack")
+            self.assertEqual(dev["skills"], [
+                "skill-geoai-change-detection", "skill-geoai-hardware-evaluation", "skill-geoai-object-detection",
+                "skill-geoai-semantic-segmentation", "skill-geoai-spatial-machine-learning",
+            ])
+            for skill in dev["skills"]:
+                skill_path = f"skills/{skill}/SKILL.md"
+                self.assertEqual(dev_payload[skill_path], (ROOT / skill_path).read_bytes())
+            missing = f"skills/{dev['skills'].pop()}/SKILL.md"
+            del dev_payload[missing], dev["payload"][missing]
+            dev_payload["manifest.json"] = document(dev)
+            incomplete = root / "incomplete.dspack"
+            write_archive(incomplete, dev_payload)
+            with self.assertRaisesRegex(ValueError, "Missing GIS composition Skill"):
+                validate(incomplete)
             command = [sys.executable, "-B", str(Path(__file__).with_name("business.py")), "verify-balanced", str(output)]
             verified = subprocess.check_output(command, env={**os.environ, "GIS_EXPERIMENTS_DIR": str(root)})
             self.assertEqual(json.loads(verified).keys(), packs.keys())

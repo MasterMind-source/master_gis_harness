@@ -108,6 +108,9 @@ test('published prepare tool operates on a real projected track and preserves ev
     assert.equal(manifest.crs.unit,'metre')
     assert.equal(JSON.parse(readFileSync(join(out,'qc.json'),'utf8')).status,'PASS')
     const modelText=JSON.parse(result.content[0].text)
+    const manifestArtifact = value.artifacts.find(artifact => artifact.path === modelText.manifest)
+    assert.deepEqual(modelText.output, { path: manifestArtifact.path, sha256: manifestArtifact.sha256,
+      sizeBytes: manifestArtifact.bytes, mediaType: 'application/json' })
     assert(!Object.hasOwn(modelText,'artifacts'))
     assert(!Object.hasOwn(modelText,'input_identities'))
     const db=new DatabaseSync(join(out,'prepared.gpkg'),{readOnly:true})

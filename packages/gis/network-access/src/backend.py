@@ -33,9 +33,13 @@ def unique_object(items):
     return obj
 
 
+def reject_constant(_value):
+    raise Rejected("GRAPH_SCHEMA_UNSUPPORTED")
+
+
 def read(name):
     with (INPUT / name).open(encoding="utf-8") as stream:
-        return json.load(stream, object_pairs_hook=unique_object)
+        return json.load(stream, object_pairs_hook=unique_object, parse_constant=reject_constant)
 
 
 def digest(value):
@@ -58,7 +62,9 @@ def bounded(value):
 def manifest_info(req, limits):
     doc = read("manifest.json")
     check(doc["schema_id"] == "gis-harness/network-graph" and doc["schema_version"] == "1.0"
-          and doc["graph_model"] == "DIRECTED_MULTIGRAPH_ARCS" and doc["topology"]["mode"] == "PRENODED")
+          and doc["graph_model"] == "DIRECTED_MULTIGRAPH_ARCS" and doc["topology"]["mode"] == "PRENODED"
+          and type(doc["topology"]["snap_tolerance_m"]) in (int, float)
+          and doc["topology"]["snap_tolerance_m"] == 0)
     files = doc["files"]
     check(files.keys() == FILE_NAMES.keys())
     for role, name in FILE_NAMES.items():
@@ -109,15 +115,21 @@ def load_graph(db, manifest, epsg, unit, limits):
     db.setlimit(sqlite3.SQLITE_LIMIT_LENGTH, limits["jsonBytes"])
     check(db.execute("PRAGMA application_id").fetchone() == (1196444487,))
     main_tables = {row[1] for row in db.execute("PRAGMA main.table_list") if row[2] == "table"}
-    check({"nodes", "arcs", "turns", "source_map", "gpkg_geometry_columns"} <= main_tables)
+    check({"nodes", "arcs", "turns", "source_map", "gpkg_geometry_columns", "gpkg_spatial_ref_sys"} <= main_tables)
     geometry = db.execute("""SELECT table_name, geometry_type_name, srs_id, z, m
         FROM gpkg_geometry_columns WHERE table_name IN ('arcs','nodes') ORDER BY table_name LIMIT 3""").fetchall()
     check(geometry == [("arcs", "LINESTRING", epsg, 0, 0), ("nodes", "POINT", epsg, 0, 0)])
+    srs = db.execute("""SELECT organization, organization_coordsys_id, definition
+        FROM gpkg_spatial_ref_sys WHERE srs_id=? LIMIT 2""", (epsg,)).fetchall()
+    check(len(srs) == 1 and isinstance(srs[0][0], str) and srs[0][0].upper() == "EPSG"
+          and srs[0][1] == epsg and isinstance(srs[0][2], str)
+          and re.match(r"(?:PROJCS|PROJCRS|PROJECTEDCRS)\s*\[", srs[0][2]), "UNIT_MISMATCH")
     check(db.execute("SELECT 1 FROM turns LIMIT 1").fetchone() is None, "TURN_RESTRICTIONS_UNSUPPORTED")
     counts = manifest["counts"]
     nodes = {}
-    for node, level in db.execute("SELECT node_id, level_key FROM nodes LIMIT ?", (counts["nodes"] + 1,)):
+    for node, level, x, y in db.execute("SELECT node_id, level_key, x_m, y_m FROM nodes LIMIT ?", (counts["nodes"] + 1,)):
         check(identifier(node) and bounded(level) and node not in nodes, "GRAPH_QC_FAILED")
+        check(all(type(coord) in (int, float) and math.isfinite(coord) for coord in (x, y)), "GRAPH_QC_FAILED")
         nodes[node] = level
     check(len(nodes) == counts["nodes"], "GRAPH_QC_FAILED")
     source_map = {}
@@ -146,6 +158,46 @@ def load_graph(db, manifest, epsg, unit, limits):
     return nodes, arcs
 
 
+def verify_distances(graph, facility, distances, cutoff):
+    """Check closure under every affordable arc and a cost witness from the facility."""
+    check(distances.get(facility) == 0 and all(0 <= cost <= cutoff for cost in distances.values()),
+          "GRAPH_QC_FAILED")
+    witnessed = {facility}
+    pending = [facility]
+    while pending:
+        node = pending.pop()
+        for other, arcs in graph[node].items():
+            for arc in arcs.values():
+                proposal = distances[node] + arc["cost"]
+                if proposal > cutoff:
+                    continue
+                status = distances.get(other)
+                check(status is not None and status <= proposal, "GRAPH_QC_FAILED")
+                if status == proposal and other not in witnessed:
+                    witnessed.add(other)
+                    pending.append(other)
+    check(len(witnessed) == len(distances), "GRAPH_QC_FAILED")
+
+
+def reachable_fractions(graph, distances, cutoff, inbound, max_rows):
+    """Return one interval per directed arc in original orientation."""
+    rows = []
+    for start, end, key, cost in graph.edges(keys=True, data="cost"):
+        if start not in distances or distances[start] > cutoff:
+            continue
+        remaining = cutoff - distances[start]
+        if cost == 0 or remaining >= cost:
+            fraction = 1.0
+        else:
+            fraction = remaining / cost
+        if fraction > 0 and (not inbound or 1 - fraction < 1):
+            check(len(rows) < max_rows, "LIMIT_EXCEEDED")
+            rows.append(dict(u=end if inbound else start, v=start if inbound else end, parallel_key=key,
+                             start_fraction=1 - fraction if inbound else 0,
+                             end_fraction=1 if inbound else fraction))
+    return sorted(rows, key=lambda row: (row["u"], row["v"], row["parallel_key"]))
+
+
 def access(nx, req, limits):
     check(type(req["max_output_nodes"]) is int and 1 <= req["max_output_nodes"] <= limits["nodes"],
           "LIMIT_EXCEEDED")
@@ -154,7 +206,7 @@ def access(nx, req, limits):
           and all(type(cost) in (int, float) and 0 < cost <= limits["thresholdCost"] for cost in thresholds)
           and len(set(thresholds)) == len(thresholds), "THRESHOLD_INVALID")
     doc, epsg, unit = manifest_info(req, limits)
-    with closing(sqlite3.connect("file:/input/graph.gpkg?mode=ro&immutable=1", uri=True)) as con:
+    with closing(sqlite3.connect((INPUT / "graph.gpkg").as_uri() + "?mode=ro&immutable=1", uri=True)) as con:
         nodes, arcs = load_graph(con, doc, epsg, unit, limits)
     facility = req["facility"]
     check(facility in nodes, "FACILITY_UNKNOWN")
@@ -172,14 +224,26 @@ def access(nx, req, limits):
     cutoff = max(thresholds)
     distances = nx.single_source_dijkstra_path_length(traversal, facility, cutoff=cutoff, weight="cost")
     check(len(distances) <= req["max_output_nodes"], "LIMIT_EXCEEDED")
-    check(distances.get(facility) == 0 and all(0 <= cost <= cutoff for cost in distances.values()),
-          "GRAPH_QC_FAILED")
+    verify_distances(traversal, facility, distances, cutoff)
     reachable = [dict(node_id=node_id, cost=cost) for node_id, cost in
                  sorted(distances.items(), key=lambda item: (item[1], item[0]))]
+    edges = {}
+    mode = req.get("edges", "NONE")
+    check(mode in ("NONE", "FRACTIONS"))
+    if mode == "FRACTIONS":
+        check(doc.get("cost_model", {}).get("interpolation") == "uniform_per_arc", "UNIT_MISMATCH")
+        max_rows = limits["nodes"]
+        # Bound the complete set across all thresholds.
+        bands = []
+        for threshold in thresholds:
+            rows = reachable_fractions(traversal, distances, threshold, direction == "INBOUND", max_rows)
+            max_rows -= len(rows)
+            bands.append(dict(value=threshold, arcs=rows))
+        edges["edge_intervals"] = bands
     return dict(status="ok", graph_id=doc["graph_id"], source_sha256=doc["source"]["sha256"],
                 source_license=doc["source"]["license_ref"], source_url=doc["source"]["source_url"],
                 crs=doc["crs"]["authority"], nodes=reachable, weak_components=components,
-                graph_nodes=len(nodes), graph_arcs=doc["counts"]["arcs"], unit=unit)
+                graph_nodes=len(nodes), graph_arcs=doc["counts"]["arcs"], unit=unit, **edges)
 
 
 def main():

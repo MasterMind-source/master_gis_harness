@@ -32,6 +32,8 @@ Call `raster.detect_template` with the approved declaration path as `input` and 
 
 Use the pinned Fedora 43 GDAL 3.11.5, PROJ 9.6.2, CPython 3.14 and NumPy 2.3.5 runtime with Bubblewrap. Bounds are 12 MiB per raster, 2,048 pixels per scene axis, 1,048,576 scene pixels, 128 million pixel comparisons, 8,192 qualifying windows and 1,024 retained boxes. Over-budget runs fail before publication. `CANCELLED` confirms the operation stopped before publication. `OUTPUT_COMMITTED` identifies the receipt if publication wins cancellation. `OUTCOME_UNKNOWN` requires workspace inspection before retry.
 
+The worker recomputes each retained score from the scene and template after reading the CSV. The host checks box bounds, rank order and overlap before publication. The tool result and receipt include `gis.receipt.v2` facts tied to the SHA-256 of the primary artifact.
+
 ## Dev Note
 
 None.

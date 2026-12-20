@@ -37,6 +37,10 @@ kind: package-bundle
 
 无。
 
+## 工作流执行
+
+通视工作进程申请一个 CPU 线程。工作流将观察点和可选目标点绑定到 DEM 的坐标参考系和米制单位。
+
 <a id="model-experience"></a>
 ## 模型体验
 

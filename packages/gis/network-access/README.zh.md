@@ -31,7 +31,7 @@ kind: package-bundle
 
 用 `graphManifest` 和 `graphManifestSha256` 引用常规文件 `assets/<graph>/manifest.json`。`gis-harness/network-graph@1.0` 图包声明同目录的 `graph.gpkg` 和 `qc.json`。worker 核对哈希、图身份、QC、米制投影元数据、节点与弧引用、弱连通分量和静态代价模型。图须声明 `EXPLICIT_NONE_DECLARED`，转向表为空且 `ALLOW` 掉头。
 
-传入 `facility.nodeId`、`direction`、`thresholds`、`outputMode`、`limits` 和未占用的 `outputName`。`OUTBOUND` 求从设施出发的代价，`INBOUND` 求到达设施的代价。传入 1–32 个不同的正数阈值 `{value, unit}`，最大为 1e12，单位与图一致，可为米或秒。按 worker 浮点代价比较，等于阈值计入可达。设施节点代价为零。每个阈值的计数保留请求顺序。支持的输出模式为 `edges: NONE`、`coverage: NONE` 和 `mergeFacilities: false`。
+传入 `facility.nodeId`、`direction`、`thresholds`、`outputMode`、`limits` 和未占用的 `outputName`。`OUTBOUND` 求从设施出发的代价，`INBOUND` 求到达设施的代价。传入 1–32 个不同的正数阈值 `{value, unit}`，最大为 1e12，单位与图一致，可为米或秒。按 worker 浮点代价比较，等于阈值计入可达。设施节点代价为零。每个阈值的计数保留请求顺序。仅输出节点的模式为 `edges: NONE`、`coverage: NONE` 和 `mergeFacilities: false`。
 
 GeoPackage 上限为 67,108,864 字节，清单和 QC 文件各限 64 KiB。`limits.maxVisitedNodes` 限制整图节点数，`limits.maxOutputNodes` 限制最大阈值的节点数，两者都取 1 至 24,000。输出总量另限 2 MiB，超过即拒绝。图中弧数最多 64,000。`limits.timeoutMs` 受部署墙钟时限约束。worker 禁网，同时执行一个调用，地址空间上限为 512 MiB，CPU 时间上限为 6 秒。
 
@@ -41,6 +41,10 @@ GeoPackage 上限为 67,108,864 字节，清单和 QC 文件各限 64 KiB。`lim
 ## 开发备注
 
 无。
+
+## 核验回读
+
+可使用 assets 中经摘要锁定的清单，也可使用 runs 下已完成的建图清单。worker 根据有向弧核对可达节点代价。将 edges 设为 FRACTIONS 可按原弧方向输出网络等时区间，弧上代价按均匀分布计算。各阈值共用节点和区间预算。返回的核验事实绑定到 access.json。 资源代理按单线程 CPU 工作负载准入。
 
 <a id="model-experience"></a>
 ## 模型体验

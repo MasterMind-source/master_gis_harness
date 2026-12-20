@@ -3,5 +3,5 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/subsystems/gis.md
 /gis-workbench:
-  en: b1fa6fe236c49651
-  zh: 0e0b9a5bec13e2d8
+  en: 7d05caca364fbace
+  zh: a49394760f44abf0

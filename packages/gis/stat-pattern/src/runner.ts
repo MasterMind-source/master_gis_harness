@@ -1,3 +1,4 @@
+import { artifactReceipt, governance } from './v8.ts'
 import { SandboxError, pinnedPath, usesOci, publishArtifacts, runStaged } from '@deepseek-ai/dsh-gis-sandbox-runner'
 import type { Context } from '@deepseek-ai/cordis'
 
@@ -19,6 +20,10 @@ const lockName='requirements.cp314-linux-x86_64.lock'
 const digest=(bytes:Uint8Array)=>createHash('sha256').update(bytes).digest('hex')
 const identifier=/^[A-Za-z_][A-Za-z0-9_]{0,62}$/u
 const namePattern=/^[A-Za-z0-9][A-Za-z0-9_-]{0,74}\.json$/u
+const statReadback = z.object({
+  weights: z.object({ effective_n: z.int().positive(), directed_edges: z.int().nonnegative() }),
+  analysis: z.object({ I: z.number(), p_value: z.number().min(0).max(1) }).nullable(),
+})
 const messages={
   INVALID_INPUT:'Use an approved polygon dataset, registered fields and supported query parameters.',
   INVALID_GEOMETRY:'Provide valid nonempty 2D polygon observations.',
@@ -52,6 +57,7 @@ type Request={
   row_standardize:boolean
   permutations?:number
   seed?:number
+  missing_policy?:'exclude'|'reject'
   output_name?:string
 }
 
@@ -168,11 +174,12 @@ export class StatRunner {
   /** @param args - seeded global Moran request. @param exec - native execution and signal. @returns one global statistic. */
   analyze(args:AnalyzeArgs,exec:ToolRunContext) {
     if (Object.keys(args).some(key=>!Object.hasOwn(analyzeParameters,key))
-      || args.seed<0 || args.seed>0xffff_ffff || (args.output_name!==undefined && !namePattern.test(args.output_name))) fail('INVALID_INPUT')
+      || !Number.isSafeInteger(args.seed) || args.seed<0 || args.seed>0xffff_ffff || (args.output_name!==undefined && !namePattern.test(args.output_name))) fail('INVALID_INPUT')
     const permutations=args.permutations ?? this.config.defaultPermutations
-    if (permutations<99 || permutations>this.config.maxPermutations) fail('RESOURCE_LIMIT')
-    const { input_ref,layer,id_field,value_field,output_name,seed }=args
+    if (!Number.isSafeInteger(permutations) || permutations<99 || permutations>this.config.maxPermutations) fail('RESOURCE_LIMIT')
+    const { input_ref,layer,id_field,value_field,output_name,seed,missing_policy }=args
     return this.execute({ input_ref,layer,id_field,value_field,permutations,seed,...args.weights,
+      ...(missing_policy===undefined?{}:{ missing_policy }),
       ...(output_name===undefined?{}:{ output_name }) },exec)
   }
 
@@ -221,7 +228,7 @@ export class StatRunner {
       await writeFile(join(stage,'source.gpkg'),bytes,{ flag:'wx',mode:0o400,signal })
       const request={
         layer:args.layer,id_field:args.id_field,value_field:args.value_field,method:args.method,
-        row_standardize:args.row_standardize,seed:args.seed,permutations:args.permutations,
+        row_standardize:args.row_standardize,seed:args.seed,permutations:args.permutations,missing_policy:args.missing_policy,
       }
       await writeFile(join(stage,'job.json'),JSON.stringify({ request,limits:{
         max_features:this.config.maxFeatures,max_vertices:this.config.maxVertices,max_edges:this.config.maxDirectedEdges,
@@ -236,8 +243,13 @@ export class StatRunner {
       if (backend.lock_sha256!==this.lockHash || weights.input_n!==weights.effective_n+weights.excluded_geometry+weights.excluded_value
         || weights.method!==request.method || weights.row_standardize!==request.row_standardize || !weights.symmetric_graph
         || weights.effective_n<1 || weights.directed_edges>this.config.maxDirectedEdges
+        || weights.islands>weights.effective_n || weights.components<1 || weights.components>weights.effective_n
+        || weights.degree_min>weights.degree_max || weights.degree_max>=weights.effective_n
+        || weights.degree_mean!==weights.directed_edges/weights.effective_n
+        || Math.abs(weights.s0-(weights.row_standardize ? weights.effective_n-weights.islands : weights.directed_edges))>1e-8
         || (args.value_field===undefined)!==(analysis===null)
-        || (analysis && (analysis.seed!==request.seed || analysis.permutations!==request.permutations || weights.islands!==0
+        || (analysis && (analysis.expected_I!==-1/(weights.effective_n-1) || analysis.seed!==request.seed
+          || analysis.permutations!==request.permutations || weights.islands!==0
           || analysis.extreme>analysis.permutations || analysis.p_value!==(analysis.extreme+1)/(analysis.permutations+1)))) fail('QC_FAILED','qc')
       const common={
         schema_version:'gis-stat-pattern/v1' as const,status:'ok' as const,run_id:randomUUID(),
@@ -248,23 +260,45 @@ export class StatRunner {
       await checkSource(sourcePath,before)
       verifyAccess()
       signal.throwIfAborted()
-      let receiptHash:null|string=null
+      const document = output
+        ? Buffer.from(JSON.stringify({ ...common, session_id: session.id, call_id: exec.callId,
+          started_at: begin, completed_at: new Date().toISOString() }, null, 2)+'\n')
+        : Buffer.from(JSON.stringify({ source: common.source, weights, analysis, backend }))
+      if (document.length>this.config.maxOutputBytes) fail('RESOURCE_LIMIT','writing')
+      let primary = document
       if (output) {
-        const text=JSON.stringify({ ...common,session_id:session.id,call_id:exec.callId,started_at:begin,completed_at:new Date().toISOString() },null,2)+'\n'
-        const receipt=Buffer.from(text)
-        if (receipt.length>this.config.maxOutputBytes) fail('RESOURCE_LIMIT','writing')
-        receiptHash=digest(receipt)
-        await this.publish(workspace,output,receipt,signal,async()=>{
+        const primaryPath = join(stage, 'statistics.json')
+        await writeFile(primaryPath, document, { flag: 'wx', mode: 0o600, signal })
+        primary = await readFile(primaryPath, { signal })
+        if (!primary.equals(document)) fail('QC_FAILED','qc')
+      }
+      const sha256Readback = digest(primary)
+      const readback = statReadback.parse(JSON.parse(primary.toString('utf8')))
+      const metrics = [
+        ['observations', readback.weights.effective_n, 'observations', 'Observations in the weights graph', 'weights.effective_n'],
+        ['edges', readback.weights.directed_edges, 'edges', 'Directed weights entries', 'weights.directed_edges'],
+        ...(readback.analysis ? [
+          ['moranI', readback.analysis.I, '1', 'Global Moran’s I', 'analysis.I'] as const,
+          ['pValue', readback.analysis.p_value, '1', 'Two-sided permutation p-value', 'analysis.p_value'] as const,
+        ] : []),
+      ] as const
+      const evidence = artifactReceipt(sha256Readback, metrics)
+      if (output) {
+        await this.publish(workspace,output,primary,signal,async()=>{
           await checkSource(sourcePath,before)
           verifyAccess()
         })
       }
-      return { ...common,receipt_path:output ?? null,receipt_sha256:receiptHash }
+      return { ...common, ...evidence, tool: common.tool_id, plugin: 'gis-stat-pattern' as const, pluginVersion: '0.1.0',
+        sessionId: String(session.id), callId: String(exec.callId), readbackSha256: sha256Readback,
+        ...(output ? { output: { path: output, sha256: sha256Readback, sizeBytes: primary.length, mediaType: 'application/json' } } : {}),
+        receipt_path:output ?? null,receipt_sha256:output ? sha256Readback : null }
     } catch(error) {
       if (SandboxError.requiresInspection(error)) {
         this.unknownExit = true
         throw error
       }
+      if (error instanceof SandboxError && error.denial) throw error
       if (this.unknownExit) fail('RESULT_STATE_UNKNOWN','qc')
       if (signal.aborted) fail(exec.signal.aborted || this.lifetime.signal.aborted?'CANCELLED':'TIMEOUT','analyzing')
       if (error instanceof Error && 'code' in error && typeof error.code==='string' && Object.hasOwn(messages,error.code)) throw error
@@ -281,7 +315,7 @@ export class StatRunner {
   }
 
   private async worker(stage:string,signal:AbortSignal,probe:boolean):Promise<unknown> {
-    const text = await runStaged({ deployment: { kind: 'deps', venv: 'stat-pattern', root: this.config.backendRoot },
+    const text = await runStaged({ governance, deployment: { kind: 'deps', venv: 'stat-pattern', root: this.config.backendRoot },
       root: stage, worker, probe, cwd: 'input', stdoutBytes: this.config.maxOutputBytes }, signal)
     return JSON.parse(text)
   }

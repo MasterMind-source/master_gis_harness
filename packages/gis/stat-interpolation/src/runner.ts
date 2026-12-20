@@ -1,3 +1,4 @@
+import { artifactReceipt, governance } from './v8.ts'
 /** Serialized lifecycle ownership for the native local GDAL worker. */
 import { withWorkspace } from '@deepseek-ai/dsh-gis-sandbox-runner'
 import type { Context } from '@deepseek-ai/cordis'
@@ -11,7 +12,7 @@ import { isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { isDeepStrictEqual } from 'node:util'
 import { validateJsonSchemaValue, valueSchemaSpecToJsonSchema } from '@deepseek-ai/dsh-tools'
-import { receiptSchema, validateRequest, type Receipt, type Request } from './schema.ts'
+import { receiptSchema, validateRequest, type PublishedReceipt, type Receipt, type Request } from './schema.ts'
 
 const ceiling = {
   maxFileBytes: 128 * 2 ** 20,
@@ -103,7 +104,7 @@ export class InterpolationRunner {
   }
 
   /** @param args - the single registered spatial.interpolate request. @param exec - native call context and cancellation. */
-  execute(args: Record<string, unknown>, exec: ToolRunContext): Promise<Receipt> {
+  execute(args: Record<string, unknown>, exec: ToolRunContext): Promise<PublishedReceipt> {
     if (this.lifetime.signal.aborted || this.unavailable || this.pending)
       return Promise.reject(failure('CONTRACT', 'Runner is disposed or already processing one call'))
     const pending = this.run(args, exec)
@@ -116,7 +117,7 @@ export class InterpolationRunner {
     return pending
   }
 
-  private async run(args: Record<string, unknown>, exec: ToolRunContext): Promise<Receipt> {
+  private async run(args: Record<string, unknown>, exec: ToolRunContext): Promise<PublishedReceipt> {
     const session = exec.agent?.session,
       root = session?.header.cwd
     if (!session || session.id !== exec.agent.id || !root || !isAbsolute(root) || resolve(root) !== root)
@@ -151,8 +152,8 @@ export class InterpolationRunner {
     const context = {
       sessionId: session.id,
       callId: exec.callId,
-      tool: 'spatial.interpolate',
-      plugin: 'gis-stat-interpolation',
+      tool: 'spatial.interpolate' as const,
+      plugin: 'gis-stat-interpolation' as const,
     }
     const timeout = AbortSignal.timeout(this.options.timeoutMs),
       signal = AbortSignal.any([exec.signal, this.lifetime.signal, timeout])
@@ -190,7 +191,7 @@ export class InterpolationRunner {
       inputHash.update(chunk.data)
     }
     check()
-    return await withWorkspace({ exactBytes: true, worker: this.worker, fields: ['input'], target: 'outputDir', directory: true,
+    return await withWorkspace({ governance, exactBytes: true, worker: this.worker, fields: ['input'], target: 'outputDir', directory: true,
       stdoutBytes: this.options.maxOutputBytes }, { request, root, trustedRoots: this.options.trustedRoots, limits, runId, context,
       sourceVersion: sourceStat.version }, signal, async (text, staged) => {
       check()
@@ -220,13 +221,16 @@ export class InterpolationRunner {
         throw failure('CONTRACT', 'Worker returned an invalid hash')
       }
       check()
-      await this.verifyOutputs(await realpath(staged), request.outputDir, value, inputHash.digest('hex'))
-      const after = await this.ctx.workspaceFiles.stat({ sessionId: session.id, workspaceRoot: root }, source, exec.signal)
+      const evidence = await this.verifyOutputs(await realpath(staged), request.outputDir, value, inputHash.digest('hex'))
+      const after = await this.ctx.workspaceFiles.stat({ sessionId: session.id, workspaceRoot: root }, source, signal)
       if (after.version !== sourceStat.version || after.bytes !== sourceStat.bytes || after.absolutePath !== source) {
 
         throw failure('INPUT_CHANGED', 'Source changed during interpolation')
       }
-      return value
+      const currentPolicy = this.ctx.sandboxPolicy.resolve({ session })
+      if (currentPolicy.mode === 'read-only' || currentPolicy.workspaceRoot !== root)
+        throw failure('PATH', 'Session write authorization changed before publication')
+      return { ...value, ...evidence, ...context, pluginVersion: '0.2.2-rc.1' }
     })
   }
 
@@ -264,7 +268,7 @@ export class InterpolationRunner {
     name: string,
     receipt: Receipt,
     snapshotHash: string,
-  ): Promise<void> {
+  ) {
     const directory = root, names = ['prediction.tif', 'summary.json', 'validation.json', 'run-manifest.json']
     if ((await realpath(directory)) !== directory) throw failure('OUTPUT_QC', 'Output directory moved through a symlink')
     const children = await readdir(directory)
@@ -290,12 +294,18 @@ export class InterpolationRunner {
       throw failure('INPUT_CHANGED', 'Worker source hashes do not match')
     const outputs = manifest.outputs
     if (!Array.isArray(outputs) || outputs.length !== 3) throw failure('OUTPUT_QC', 'Manifest output index is invalid')
+    const expected = new Set([receipt.prediction, receipt.summary, receipt.validation])
+    if (!Object.is(expected.size, 3) || receipt.manifest !== `${name}/run-manifest.json`
+      || receipt.prediction !== `${name}/prediction.tif` || receipt.summary !== `${name}/summary.json`
+      || receipt.validation !== `${name}/validation.json`) throw failure('OUTPUT_QC', 'Unexpected worker output path')
+    let primary: { path: string; sha256: string; sizeBytes: number; mediaType: string } | undefined
+    let counts: { valid: number; nodata: number } | undefined
     let validationChecked = false
     for (const entry of outputs) {
       if (
         !object(entry) ||
         typeof entry.path !== 'string' ||
-        !entry.path.startsWith(`${name}/`) ||
+        !expected.delete(entry.path) ||
         typeof entry.sizeBytes !== 'number' ||
         !Number.isSafeInteger(entry.sizeBytes) ||
         entry.sizeBytes < 1
@@ -313,9 +323,12 @@ export class InterpolationRunner {
         const hash = createHash('sha256'),
           buffer = Buffer.alloc(65536)
         const validation = rel === 'validation.json'
+        const summary = rel === 'summary.json'
+        const metadata = validation || summary
         if (validation && (entry.sizeBytes > 2 ** 20 || entry.path !== receipt.validation))
           throw failure('OUTPUT_QC', 'Invalid validation file reference or size')
-        const bytes = validation ? Buffer.alloc(entry.sizeBytes) : undefined
+        if (metadata && entry.sizeBytes > 2 ** 20) throw failure('OUTPUT_QC', 'Invalid metadata size')
+        const bytes = metadata ? Buffer.alloc(entry.sizeBytes) : undefined
         let offset = 0
         while (offset < Number(before.size)) {
           const { bytesRead } = await handle.read(buffer, 0, Math.min(buffer.length, Number(before.size) - offset), offset)
@@ -324,7 +337,9 @@ export class InterpolationRunner {
           hash.update(buffer.subarray(0, bytesRead))
           offset += bytesRead
         }
-        if (hash.digest('hex') !== entry.sha256) throw failure('OUTPUT_QC', 'Output hash differs from its manifest')
+        const sha256 = hash.digest('hex')
+        if (sha256 !== entry.sha256) throw failure('OUTPUT_QC', 'Output hash differs from its manifest')
+        if (rel === 'prediction.tif') primary = { path: entry.path, sha256, sizeBytes: entry.sizeBytes, mediaType: 'image/tiff' }
         const after = await handle.stat({ bigint: true })
         if (
           before.dev !== after.dev ||
@@ -333,17 +348,28 @@ export class InterpolationRunner {
           before.mtimeNs !== after.mtimeNs
         )
           throw failure('OUTPUT_QC', 'Output changed during verification')
-        if (bytes) {
+        if (bytes && validation) {
           if (!matchesValidation(bytes, receipt.cv)) throw failure('OUTPUT_QC', 'CV metrics differ from validation.json')
           validationChecked = true
+        }
+        if (bytes && summary) {
+          const raw: unknown = JSON.parse(bytes.toString('utf8'))
+          if (!object(raw) || !object(raw.mask) || !isDeepStrictEqual(raw.grid, grid)
+            || raw.mask.valid_cells !== receipt.validCells || raw.mask.nodata_cells !== receipt.totalCells - receipt.validCells)
+            throw failure('OUTPUT_QC', 'Raster counts differ from summary.json')
+          counts = { valid: receipt.validCells, nodata: receipt.totalCells - receipt.validCells }
         }
       } finally {
         await handle.close()
       }
     }
-    if (!validationChecked) throw failure('OUTPUT_QC', 'Missing validation receipt')
+    if (expected.size || !validationChecked || !primary || !counts) throw failure('OUTPUT_QC', 'Incomplete output readback')
     if (snapshotHash !== receipt.sourceSha256)
       throw failure('INPUT_CHANGED', 'Session snapshot digest does not match the worker input')
+    return artifactReceipt(primary, [
+      ['validCells', counts.valid, 'cells', 'Predicted cells reopened from GeoTIFF', 'validCells'],
+      ['nodataCells', counts.nodata, 'cells', 'NoData cells reopened from GeoTIFF', 'totalCells-validCells'],
+    ])
   }
 
   /** Abort active execution and wait until its process exits. */

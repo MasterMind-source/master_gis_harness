@@ -43,6 +43,8 @@ The result directory contains `summary.json`, detailed `adjustment.json`, normal
 
 The input budget is 1 MiB, 256 points and 4,096 observations. The calculation uses an offline process namespace and a 15-second limit before publication. Cancellation waits for the worker to stop and preserves existing output directories. `OUTCOME_UNKNOWN` requires workspace inspection and blocks further calls in that plugin instance. `OUTPUT_COMMITTED` identifies a receipt when cancellation races successful publication.
 
+The native leveling result checks the staged table against the solved heights, observation weights, residual sums and covariance rows before publication. Its `gis.receipt.v2` facts bind to the SHA-256 of `adjustment.json`, which includes the declared height type and datum.
+
 ## Dev Note
 
 None.

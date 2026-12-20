@@ -1536,7 +1536,7 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         signature: 'async select( session: Session, input: ContextRequest, authorize: ContextAuthorize, signal: AbortSignal, ): Promise<ContextSnapshot>',
         description: 'Rank and project a bounded, authorized snapshot without opening file contents.',
         parameters: [{ name: 'session', description: 'the actual live Session whose header supplies the workspace.' }, { name: 'input', description: 'candidates and observations supplied by a trusted Host owner.' }, { name: 'authorize', description: 'checks the Session, reference and observations against the current grant. It is called again before publication and must honor cancellation.' }, { name: 'signal', description: 'caller cancellation; an abort rejects without a partial snapshot.' }],
-        returns: 'the snapshot with aggregate gaps, omission counts and hardware guidance when it fits. Rejects if the Session is unavailable, a provider throws, or the JSON envelope exceeds the budget.',
+        returns: 'the snapshot with aggregate gaps, omission counts and hardware guidance when it fits. Reports stale fields when the file changes between inspection and publication. Rejects if the Session is unavailable, a provider throws, or the JSON envelope exceeds the budget.',
       },
     ],
   },
@@ -1600,6 +1600,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         description: 'Build a bounded proposal using trusted, scoped findings supplied by the Host.',
         parameters: [{ name: 'agent', description: 'exact live Agent.' }, { name: 'toolSet', description: 'admission for the current step.' }, { name: 'request', description: 'a structured CreationBrief.' }, { name: 'findings', description: 'versioned CreationReview facts for the same Agent and capability.' }, { name: 'signal', description: 'caller cancellation.' }],
         returns: 'A reuse recommendation, blockers, or a review-only specification, with no side effects.',
+      },
+      {
+        signature: 'scaffold(agent: Agent, toolSet: ResolvedToolSet | undefined, request: unknown, findings: unknown, authorizedRevision: string, signal: AbortSignal): PluginScaffoldResult',
+        description: 'Recheck live admission and evidence before scaffolding the exact Host-approved revision.',
+        parameters: [{ name: 'agent', description: 'Live proposing Agent.' }, { name: 'toolSet', description: 'Current native step.' }, { name: 'request', description: 'Original creation brief.' }, { name: 'findings', description: 'Current scoped evidence.' }, { name: 'authorizedRevision', description: 'Revision approved independently by the Host.' }, { name: 'signal', description: 'Cancellation signal.' }],
+        returns: 'A private in-memory worker template and its digest-bound receipt.',
       },
     ],
   },
@@ -1806,7 +1812,7 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     methods: [
       {
         signature: 'async readActivationStatus(scope: ProfileScope, signal?: AbortSignal): Promise<ActivationSnapshot>',
-        description: 'Read the profile selection and reject concurrent changes.',
+        description: 'Read the profile selection and reject concurrent changes or ambiguous inventory identities.',
         parameters: [{ name: 'scope', description: 'the calling Host\'s current profile.' }, { name: 'signal', description: 'optional cancellation signal.' }],
         returns: 'Observed saved bundle selection, optional Loader state and a fresh snapshot ID.',
       },
@@ -6271,7 +6277,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'BundlePreflight',
-    declaration: 'export type BundlePreflight = PreflightResult & {\n    receipt: {\n        schemaVersion: 1;\n        plugin: \'gis-bundle-manifest\';\n        pluginVersion: \'0.1.0\';\n        manifestSha256: string;\n        inventorySha256: string;\n        resultSha256: string;\n    };\n};',
+    declaration: 'export type BundlePreflight = PreflightResult & {\n    receipt: {\n        schemaVersion: 1;\n        plugin: \'gis-bundle-manifest\';\n        pluginVersion: \'0.1.0\';\n        manifestSha256: string;\n        inventorySha256: string;\n        resultSha256: string;\n        decisionSha256: string;\n    };\n};',
   },
   {
     name: 'BundleRowInfo',
@@ -8158,8 +8164,16 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface PluginRegistries {\n    readonly registry: Registry;\n    readonly fallbackRegistries: readonly string[];\n    readonly resolved: string | null;\n}',
   },
   {
+    name: 'PluginScaffoldResult',
+    declaration: 'export interface PluginScaffoldResult {\n    files: PluginTree;\n    receipt: ReturnType<typeof receipt<{\n        pluginDigest: string;\n    }>>;\n}',
+  },
+  {
     name: 'PluginSpecInspection',
     declaration: 'export type PluginSpecInspection = {\n    readonly status: \'accepted\';\n    readonly kind: InstallSpecKind;\n    readonly name?: string;\n    readonly version?: string;\n    readonly description?: string;\n    readonly bundle: boolean | null;\n    readonly registry: Registry;\n    readonly host?: string;\n} | {\n    readonly status: \'refused\';\n    readonly problem: PluginInspectProblem;\n    readonly reason: string;\n    readonly registries?: Registry[];\n};',
+  },
+  {
+    name: 'PluginTree',
+    declaration: 'export type PluginTree = Readonly<Record<string, string>>;',
   },
   {
     name: 'PluginUpdateProgress',
@@ -10435,11 +10449,11 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'TrainingOptions',
-    declaration: 'export type TrainingOptions = z.infer<typeof optionsSchema>;',
+    declaration: 'export type TrainingOptions = z.input<typeof optionsSchema>;',
   },
   {
     name: 'TrainingSource',
-    declaration: 'export interface TrainingSource {\n    job: {\n        running(): boolean;\n        stop(reason: string): {\n            outcome: \'requested\' | \'already-finished\';\n        };\n    };\n    probe(): {\n        heartbeatAt: number;\n        vramMiB: number;\n        oom: boolean;\n        exitCode?: number;\n    };\n    report(event: Report): void;\n}',
+    declaration: 'export interface TrainingSource {\n    job: {\n        running(): boolean;\n        stop(reason: string): {\n            outcome: \'requested\' | \'already-finished\';\n        };\n    };\n    probe(): {\n        heartbeatAt: number;\n        vramMiB: number;\n        oom: boolean;\n        exitCode?: number;\n        failure?: \'VRAM\' | \'NONFINITE\' | \'QUARANTINED\' | \'CRASH\' | \'TIMEOUT\' | \'MONITOR_LOST\';\n    };\n    report(event: Report): void;\n}',
   },
   {
     name: 'TrainingWatch',

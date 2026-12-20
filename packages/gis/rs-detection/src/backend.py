@@ -159,9 +159,15 @@ def compute(gdal, osr, np, request):
         writer.writerows(records)
     with path.open(newline='') as stream:
         reader = csv.reader(stream)
-        require(tuple(next(reader)) == HEADER and [tuple(map(int, line)) for line in reader] == records, 'OUTPUT_QC_FAILED')
+        require(tuple(next(reader)) == HEADER, 'OUTPUT_QC_FAILED')
+        observed = [tuple(map(int, line)) for line in reader]
+    require(observed == records, 'OUTPUT_QC_FAILED')
+    for _, x, y, right, bottom, score in observed:
+        pixels = scene[y:bottom, x:right]
+        require(enabled[y:bottom, x:right].all() and int(np.abs(pixels - template).sum()) == score,
+                'OUTPUT_QC_FAILED')
     return dict(status='ok', sceneGrid=grid, templateGrid=template_grid, totalWindows=total,
-                eligibleWindows=eligible, candidateCount=len(candidates), detectionCount=len(records))
+                eligibleWindows=eligible, candidateCount=len(candidates), detectionCount=len(observed))
 
 
 def main():

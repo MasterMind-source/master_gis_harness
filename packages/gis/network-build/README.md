@@ -44,6 +44,10 @@ The `graph_id` is the SHA-256 of the fields listed in the [graph descriptor](src
 
 None.
 
+## Verified readback
+
+The worker reopens graph.gpkg and recounts nodes, directed arcs and connected components from its stored topology. The Session receipt binds these facts to the GeoPackage digest. Use the manifest reference and its digest when opening the graph in a route or access tool. The resource broker admits this CPU workload with one worker thread.
+
 ## Model Experience
 
 ### Road graph construction

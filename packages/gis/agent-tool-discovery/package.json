@@ -72,5 +72,50 @@
         "gis_discover_capabilities"
       ]
     }
+  },
+  "workflowContract": {
+    "gis_discover_capabilities": {
+      "toolName": "gis_discover_capabilities",
+      "contractVersion": "1",
+      "inputs": [
+        {
+          "name": "text",
+          "dataType": "string",
+          "crsPolicy": "not_spatial",
+          "unitPolicy": "unitless"
+        },
+        {
+          "name": "expectedCatalogVersion",
+          "dataType": "catalog-version",
+          "crsPolicy": "not_spatial",
+          "unitPolicy": "unitless"
+        },
+        {
+          "name": "limit",
+          "dataType": "integer",
+          "crsPolicy": "not_spatial",
+          "unitPolicy": "unitless"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "result",
+          "dataType": "capability-discovery",
+          "crsPolicy": "not_spatial",
+          "unitPolicy": "unitless"
+        }
+      ],
+      "sideEffects": "read_only",
+      "authScope": "session_tool",
+      "resourceClass": "standard",
+      "idempotent": true
+    }
+  },
+  "resourceBudget": {
+    "workload": "standard",
+    "execution": "host",
+    "cpuThreads": 1,
+    "allowGpu": false,
+    "training": false
   }
 }

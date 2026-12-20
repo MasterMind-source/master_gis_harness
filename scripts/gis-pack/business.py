@@ -68,9 +68,16 @@ def balanced_members(row):
     return sorted(names)
 
 
+def balanced_skills(pack):
+    """Return the declared extensions' Skill payload paths for this owner."""
+    extensions = directory()["extensionSkills"]
+    return {f"skills/{skill}/SKILL.md": skill for plugin in pack.get("plugins", [])
+            for skill in extensions.get(plugin, [])}
+
+
 def check_declaration(manifest, names):
     pack = directory()["packs"].get(manifest["id"])
-    if (not pack or manifest.get("composition") != pack or manifest["profiles"] or manifest["skills"]
+    if (not pack or manifest.get("composition") != pack or manifest["profiles"]
             or manifest["version"] != directory()["version"]
             or names != set(balanced_members(pack))):
         raise ValueError("Invalid GIS composition or plugin ownership")
@@ -156,6 +163,12 @@ def validate(archive_path):
         listed.add(path)
     profile_names = set()
     skill_names = set()
+    if pack is not None:
+        skill_paths = balanced_skills(pack)
+        if not skill_paths.keys() <= payload.keys():
+            raise ValueError("Missing GIS composition Skill")
+        listed.update(skill_paths)
+        skill_names.update(skill_paths.values())
     for profile in manifest["profiles"]:
         if set(profile) != {"id", "bundles", "skills", "modelSkills"}:
             raise ValueError("Invalid profile entry")
@@ -289,8 +302,11 @@ def build_balanced(target, packages):
         rows = [{"name": name, **{key: packages[name][key] for key in ("tarball", "sha256", "version")}}
                 for name in names]
         payload = {packages[name]["tarball"]: packages[name]["path"].read_bytes() for name in names}
+        skill_paths = balanced_skills(pack)
+        payload.update({path: (ROOT / path).read_bytes() for path in skill_paths})
         manifest = {"formatVersion": 3, "manifestVersion": 5, "type": "gis-composition", "id": pack_id,
-                    "version": directory()["version"], "composition": pack, "profiles": [], "skills": [],
+                    "version": directory()["version"], "composition": pack, "profiles": [],
+                    "skills": sorted(skill_paths.values()),
                     "packages": rows, "payload": {name: digest(data) for name, data in payload.items()}}
         payload["manifest.json"] = document(manifest)
         write_archive(target / (pack_id + ".dspack"), payload)

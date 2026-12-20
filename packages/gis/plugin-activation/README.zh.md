@@ -37,6 +37,8 @@ kind: package-bundle
 
 结果给出供审阅的 profile 级组合包选择及该 profile 的活动 Session 数量。列表不会改变原生组合包的装配顺序。宿主未提供 HMR 时，结果标记需重启。宿主存在 HMR 时，预演中的生效方式保持未知。
 
+Bundle 名称或 Loader 条目标识重复会导致清单存在歧义。状态查询和预览会返回 `HOST_UNAVAILABLE`，并停止生成或应用选择。请刷新宿主清单后重试。
+
 <a id="session-tool-admission"></a>
 ## 会话工具准入
 

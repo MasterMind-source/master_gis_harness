@@ -83,10 +83,15 @@ export async function apply(ctx:Context,config:Config):Promise<void> {
     parameters:prepareArgs,
     output:{
       schema:prepareResult,
-      render:(_args,value)=>[{ type:'text',text:JSON.stringify({
-        status:value.status,output_dir:value.output_dir,summary:value.summary,manifest:value.output_dir+'/manifest.json',
-        scientific_status:value.scientific_status,
-      }) }],
+      render(_args, value) {
+        const manifest = value.output_dir + '/manifest.json'
+        const file = value.artifacts.find(artifact => artifact.path === manifest)
+        return [{ type: 'text', text: JSON.stringify({
+          status: value.status, output_dir: value.output_dir, summary: value.summary, manifest,
+          ...(file && { output: { path: file.path, sha256: file.sha256, sizeBytes: file.bytes, mediaType: 'application/json' } }),
+          scientific_status: value.scientific_status,
+        }) }]
+      },
     },
     execute:(args,exec)=>runner.execute(args,exec),
   })

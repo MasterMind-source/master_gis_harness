@@ -30,6 +30,8 @@ Each complete 3×3 window contributes six one-pixel pairs. East advances a colum
 
 Use the pinned Fedora 43 GDAL 3.11.5, PROJ 9.6.2, CPython 3.14 and NumPy 2.3.5 runtime with Bubblewrap. Invalid approval, mismatched grids and absence of a complete eligible window fail before publication. `CANCELLED` confirms the operation stopped before publication. `OUTPUT_COMMITTED` identifies the receipt when cancellation follows publication. `OUTCOME_UNKNOWN` requires workspace inspection before retry.
 
+The worker measures the finite-cell count, nonzero-cell count and contrast range from the reopened texture raster. The tool result and receipt include `gis.receipt.v2` facts tied to the SHA-256 of the primary artifact.
+
 ## Dev Note
 
 None.

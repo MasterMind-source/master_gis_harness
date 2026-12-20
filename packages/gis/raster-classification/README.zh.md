@@ -62,6 +62,10 @@ TypeScript 插件负责唯一 Tool 注册和生命周期。私有 Python Worker 
 
 </details>
 
+## 工作流执行
+
+分级工作进程申请一个 CPU 线程。工作流声明将输出的坐标参考系和坐标单位绑定到源栅格。
+
 <a id="model-experience"></a>
 ## 模型体验
 

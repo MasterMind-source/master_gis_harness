@@ -40,6 +40,10 @@ The deployment admits at most 8,192 observations. The tool still rejects repeate
 
 None.
 
+## Verified readback
+
+The GeoTIFF readback checks pixel values, NoData, CRS and units. A bounded independent IDW calculation checks unambiguous sampled cell centres. The Session receipt reports valid and NoData counts bound to prediction.tif. Spatial block validation remains available in validation.json. The resource broker admits this CPU workload with one worker thread.
+
 ## Model Experience
 
 ### Request context and condition

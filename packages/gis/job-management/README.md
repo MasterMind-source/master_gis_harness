@@ -30,6 +30,8 @@ The Host calls `trainingGuard(session, jobId)` for a running trainer and supplie
 
 Native JobView currently has no budget or result-reference linkage. An optional `jobViewMetadata` resolver may supply explicit values; budgets must identify `enforced` or `advisory`. Without explicit linkage, these fields are omitted. Foreground GIS tool calls without a native JobId are not jobs and cannot be cancelled through this service.
 
+Producer limits must be positive finite numbers and carry a recognized budget source. An invalid budget yields `budgetStatus: invalid` while the view continues to report the actual job status and cancellation outcome.
+
 ## Dev Note
 
 Job views keep native `status` alongside `commonStatus` and a failure or cancellation `errorCode`. When `jobViewMetadata` supplies a linked `workflowStopReason`, the separate `workflow` result uses the same status and error codes. Each owner retains its own settlement.

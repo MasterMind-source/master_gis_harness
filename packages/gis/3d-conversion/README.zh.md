@@ -39,6 +39,10 @@ kind: package-bundle
 
 完整交付包含 `model.json`、`geometry.bin`、`mapping.json`、`losses.json`、`qc.json` 和 `receipt.json`。小端 Float64 XYZ 在前，小端 Uint32 三元零基索引在后。模型记录对象与字节区间、几何及映射哈希和坐标框架。PLY 导出额外生成 `mesh.ply`，同时保留坐标和对象旁车。地理定位使用完整交付。Host 回读全部坐标与三角面，核对文件哈希后原子发布目录。模型包描述可通过 `@deepseek-ai/dsh-gis-3d-conversion/model-contract.json` 导入。
 
+地表转换要求单波段投影 GeoTIFF，东向和北向坐标轴均以米计。高程采用登记的参考。网格保留掩膜缺口，回读核验 float32 三角形并报告以米计的最大坐标偏差。 收据注明米制单位来自数据波段还是地表登记。
+
+工具返回 `evidence`，并将其 `gis.receipt.v2` 字段写入 `receipt.json`。工具消息保留会话和调用标识以及核验卡片所需的产物引用。每条核验事实均关联主产物的 SHA-256。工作进程通过资源 broker 申请一个 CPU 线程。
+
 <a id="dev-note"></a>
 ## 开发备注
 

@@ -20,7 +20,7 @@ Native tool execution boundary for GIS workbench presets.
 
 ## Usage
 
-For [supported native results](../../gis/plugin-catalog/src/native-facts.ts), the workbench appends `workbench`, `receiptVersion`, `verifiedFacts` and `deliveryCard` to the rendered tool message. These fields consume context tokens. The original tool value and catalog grants stay unchanged. Delivery still requires a recognized producer and a matching native receipt.
+The workbench preserves native v2 cards returned directly or under `evidence`. For [supported older results](../../gis/plugin-catalog/src/native-facts.ts), it appends `workbench`, `receiptVersion`, `verifiedFacts` and `deliveryCard` to the rendered tool message. These fields consume context tokens. The original tool value and catalog grants stay unchanged. Delivery requires separate authorization.
 
 The v1 reader continues to accept original map and raster algebra results. Composite calls require a matching v2 card.
 
@@ -30,7 +30,7 @@ For workflow calls the guard also checks catalog ownership, read or write permis
 
 ## Dev Note
 
-`producerReceiptV1` reads historical native formats. `producerReceipt` also accepts `gis.receipt.v2` and recomputes the facts and delivery card from the recorded readback. Each SHA-256 covers the canonical measurement fields, invocation, producer and artifact digests. Unknown producers, ambiguous pairs and inconsistent cards fail verification. Consumers still verify current file bytes. `GisErrorTaxonomy` gives caller guidance and limits watchdog actions.
+`producerReceiptV1` reads historical native formats. `producerReceipt` also accepts `gis.receipt.v2` and recomputes the facts and delivery card from the recorded readback. The reader checks invocation identity and status for each format. Callers supply authorized companion bytes for graph construction, access summaries with arc intervals and mesh summaries without invocation IDs. Unknown producers, ambiguous pairs and inconsistent cards fail verification. Consumers still verify current file bytes. `GisErrorTaxonomy` gives caller guidance and limits watchdog actions.
 
 ## Model Experience
 

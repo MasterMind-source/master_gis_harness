@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import { hardwareFacts } from '@deepseek-ai/dsh-gis-sandbox-runner/hardware'
 import { z } from 'zod'
-import { nativeFacts } from './native-facts.ts'
+import { nativeFacts, pluginLifecycleFacts, producerReceiptFacts } from './native-facts.ts'
 import { measurements } from './measurements.ts'
 import { auditedProducer } from './capabilities.ts'
 import { cartographyFacts } from './cartography-facts.ts'
@@ -81,6 +81,62 @@ const stateIdentity = z.object({
   callId: z.string().min(1), sessionId: z.string().min(1).nullable(),
 })
 const digest = z.string().regex(/^[a-f0-9]{64}$/u)
+const typedMemberSource = z.strictObject({
+  sessionId: z.string().min(1), callId: z.string().min(1), tool: z.string().min(1), version: z.string().min(1),
+  schema: z.union([z.number(), z.string()]),
+  producerQc: z.strictObject({ status: z.string(), readbackPassed: z.boolean().nullable() }),
+  recordedPath: z.string().min(1), state: z.literal('VERIFIED'), sha256: digest,
+})
+const zipEntry = z.strictObject({ packagePath: z.string().min(1), sizeBytes: positive, sha256: digest })
+const reportEntry = zipEntry.extend({ mediaType: z.literal('application/json'), role: z.literal('generated-report') })
+const spatialEntry = z.strictObject({
+  packagePath: z.string(), sha256: digest, role: z.enum(['spatial-data', 'map-image']),
+  mediaType: z.enum(['application/geopackage+sqlite3', 'image/png']), sizeBytes: positive,
+  crs: z.string().max(4096).regex(/^(?:EPSG:[1-9]\d{0,5}|(?:PROJCS|GEOGCS|PROJCRS|GEOGCRS|GEODCRS)\[.+\])$/u)
+    .refine(value => Buffer.byteLength(value) <= 4096 && !/[\x00-\x1f]/u.test(value)),
+  source: typedMemberSource,
+})
+const typedExport = z.object({
+  manifestSha256: digest,
+  manifest: zipEntry.extend({ role: z.literal('manifest'), mediaType: z.literal('application/json') }),
+  members: z.tuple([spatialEntry, spatialEntry], z.union([spatialEntry, reportEntry])).refine(value => value.length <= 9),
+})
+
+function typedArchiveReadback(record: Record<string, unknown>, inputs: z.infer<typeof artifact>[]) {
+  const parsed = typedExport.safeParse(record)
+  if (!parsed.success) return
+  const { manifest, manifestSha256, members } = parsed.data
+  const entries = members.slice(0, -1)
+  const report = members.at(-1)
+  if (manifest.packagePath !== 'MANIFEST_SHA256.json' || !report || report.role !== 'generated-report'
+    || report.packagePath !== 'report.json' || entries.length !== inputs.length) return
+  const artifacts = entries.flatMap((entry, index) => {
+    if (entry.role === 'generated-report') return []
+    const input = inputs[index]
+    const producer = auditedProducer(entry.source.tool)
+    const gpkg = entry.role === 'spatial-data'
+    if (!input || !producer || producer.artifactKind !== (gpkg ? 'gpkg' : 'png')
+      || !producer.permissions.includes('delivery')
+      || entry.mediaType !== (gpkg ? 'application/geopackage+sqlite3' : 'image/png')
+      || entry.packagePath !== (gpkg ? `data/layer-${index}.gpkg` : `map/image-${index}.png`)
+      || entry.sha256 !== input.sha256 || entry.source.sha256 !== input.sha256
+      || entry.source.recordedPath !== input.path || entry.sizeBytes !== input.sizeBytes) return []
+    const { recordedPath: _path, state: _state, sha256: _hash, ...source } = entry.source
+    return [{ member: entry.packagePath, sha256: entry.sha256, producer: source }]
+  })
+  if (artifacts.length !== inputs.length) return
+  const reportBytes = JSON.stringify({ schema: 'gis-delivery-report-v2', independentQc: 'NOT_VERIFIED', artifacts }) + '\n'
+  if (report.sizeBytes !== Buffer.byteLength(reportBytes) || report.sha256 !== createHash('sha256').update(reportBytes).digest('hex')) return
+  const manifestBytes = JSON.stringify({
+    schemaId: 'gis-harness/delivery-manifest', schemaVersion: 2, version: 'bundle-typed-v2', qc: 'unverified',
+    completeness: 'COMPLETE', entries: members,
+    provenance: { independentQc: 'NOT_VERIFIED', scientificCertification: 'NOT_VERIFIED' },
+    limitations: ['PACKAGING_INTEGRITY_ONLY', 'SCIENTIFIC_VALIDITY_NOT_CERTIFIED'],
+  }) + '\n'
+  if (manifest.sizeBytes !== Buffer.byteLength(manifestBytes) || manifest.sha256 !== manifestSha256
+    || manifestSha256 !== createHash('sha256').update(manifestBytes).digest('hex')) return
+  return parsed.data
+}
 const packSummary = z.strictObject({
   packId: z.string().min(1), version: z.string().min(1), packDigest: digest,
   kind: z.enum(['symbol-pack', 'rule-pack', 'dataset-profile', 'recipe', 'template']),
@@ -219,6 +275,11 @@ function compute(raw: unknown) {
       || ('crsEpsg' in checked.data && checked.data.crsEpsg !== 4326)) return
     if ('archiveBytes' in checked.data && (checked.data.archiveBytes !== identity.output.sizeBytes
       || checked.data.sourceBytes !== inputs.data.reduce((sum, item) => sum + item.sizeBytes, 0))) return
+    if (operation === 'archive') {
+      const typedMembers = Array.isArray(record.members) && record.members.some((member: unknown) =>
+        member !== null && typeof member === 'object' && Object.hasOwn(member, 'crs'))
+      if (record.version === 'bundle-typed-v2' ? !typedArchiveReadback(record, inputs.data) : typedMembers) return
+    }
     return facts({ operation, inputs: inputs.data, readback: checked.data }, checked.values)
   }
   if (identity.output.mediaType !== (producer.artifactKind === 'tiff' ? 'image/tiff' : 'application/json')) return
@@ -285,11 +346,32 @@ export function emitReceiptV2<T extends object>(readback: T): T & {
 }
 
 /**
+ * Verify the v2 card carried by a reviewed native producer and extract its checked file claims.
+ * @param value - Native tool result.
+ * @param identity - Optional invocation identity supplied by the Host dispatcher.
+ * @param readback - Bytes of the separate published file when required by the native format.
+ * @returns Verified native facts and artifact claims, or undefined if readback is incomplete or inconsistent.
+ */
+export function verifiedNativeReceipt(value: Record<string, unknown>, identity?: {
+  tool: string
+  plugin: string
+  sessionId: string
+  callId: string
+}, readback?: Uint8Array): Pick<NonNullable<ReturnType<typeof producerReceiptFacts>>, 'verifiedFacts' | 'artifacts'> | undefined {
+  const checked = producerReceiptFacts(value, identity, readback)
+  if (!checked || !isDeepStrictEqual(checked.verifiedFacts, checked.supplied)
+    || checked.deliveryCard !== renderVerifiedFacts(checked.verifiedFacts)) return
+  return { verifiedFacts: checked.verifiedFacts, artifacts: checked.artifacts }
+}
+
+/**
  * Recompute the measurements before trusting a persisted delivery card.
  * @param value - Parsed durable receipt.
+ * @param readback - Bytes of any separate measurement readback required by the native format.
  * @returns Whether all facts, hashes and card text match the bound readback.
  */
-export function matchesReceiptV2(value: Record<string, unknown>): boolean {
+export function matchesReceiptV2(value: Record<string, unknown>, readback?: Uint8Array): boolean {
+  if (verifiedNativeReceipt(value, undefined, readback)) return true
   if (value.receiptVersion !== 'gis.receipt.v2') return false
   const { workbench, verifiedFacts, deliveryCard, receiptVersion: _version, ...native } = value
   const producer = auditedProducer(native.tool)
@@ -298,6 +380,6 @@ export function matchesReceiptV2(value: Record<string, unknown>): boolean {
     const checked = cartographyFacts(native, native.tool)
     if (checked) return isDeepStrictEqual(checked.verifiedFacts, verifiedFacts) && checked.deliveryCard === deliveryCard
   }
-  const expected = workbench === undefined ? compute(value) : nativeFacts(native, workbench)
+  const expected = workbench === undefined ? pluginLifecycleFacts(native) ?? compute(value) : nativeFacts(native, workbench, true)
   return !!expected && isDeepStrictEqual(expected, verifiedFacts) && deliveryCard === renderVerifiedFacts(expected)
 }

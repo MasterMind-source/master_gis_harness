@@ -30,11 +30,14 @@
   en: 2a9b686725c7395d
   zh: 2d8aa0a045948a15
 /deepseek-ai-dsh-gis-coordinate/validation-and-samples:
-  en: 2469e72c8ceba4db
-  zh: bc197affa78a0b1c
+  en: a72dc1e87a79691f
+  zh: 048b4566d67d719a
 /deepseek-ai-dsh-gis-coordinate/dev-note:
   en: 5de1d6304e00c58f
-  zh: 6609d864cd4d9463
+  zh: 061de198d17928d3
+/deepseek-ai-dsh-gis-coordinate/workflow-execution:
+  en: ede8aa5fb6921e11
+  zh: 15fb569cfaa4fec3
 /deepseek-ai-dsh-gis-coordinate/model-experience:
   en: 215e7ba838619b7b
   zh: a311da3843709f90
@@ -51,5 +54,5 @@
   en: 744f3df232bcbb32
   zh: 9c370a3ddbf686b4
 /deepseek-ai-dsh-gis-coordinate/known-limitations-and-deferred-work:
-  en: 70348705917fad4a
+  en: 0aae74026133c3e5
   zh: ebfc4ec5108601be

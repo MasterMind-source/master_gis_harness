@@ -38,6 +38,10 @@ Use the pinned Fedora 43 GDAL 3.11.5, PROJ 9.6.2, CPython 3.14 and NumPy 2.3.5 r
 
 无。
 
+## 工作流执行
+
+掩膜工作进程申请一个 CPU 线程。工具摘要记录每个已检查掩膜的路径、字节数和 SHA-256，供工作台收据使用。
+
 <a id="model-experience"></a>
 ## 模型体验
 

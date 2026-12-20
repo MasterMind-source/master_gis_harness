@@ -32,6 +32,8 @@ The worker computes `(green - nir) / (green + nir)` in bounded row blocks, then 
 
 The bundle uses the pinned Fedora 43 GDAL 3.11.5, PROJ 9.6.2, CPython 3.14, and NumPy 2.3.5 runtime. `DECLARATION_INVALID` identifies incomplete or mismatched source history. `UNIT_INVALID` identifies encoded or undeclared values. `CANCELLED` confirms the operation stopped before publication. `OUTCOME_UNKNOWN` requires workspace inspection before retry.
 
+The worker checks the index and band pairing, then counts finite and out-of-range values from the reopened index raster. The tool result and receipt include `gis.receipt.v2` facts tied to the SHA-256 of the primary artifact.
+
 ## Dev Note
 
 None.

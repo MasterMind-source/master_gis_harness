@@ -111,7 +111,7 @@ The native executor supplies the authenticated Session, call ID and cancellation
 | [tests/native.test.mjs](tests/native.test.mjs) | Real native services, execution, denial, runtime drift and unload. |
 | [test-isolated.py](test-isolated.py) | Private host dependency assembly, build and C test. |
 
-The receipt identifies every source and generated dataset file by path, role, bytes and SHA256; it records runtime/driver identity, bounded metadata and full-content QC hashes. `receipt.json` is an accompanying manifest and does not recursively hash itself. `scientificValidation` remains `UNVERIFIED`. D0 denotes synthetic tests; D1 uses unmodified, hashed upstream fixtures with [source and license records](tests/data/public/sources.json); D2 real operational/scientific validation is unverified. The official GeoJSON point is a CRS-required refusal case; official `byte.tif` exercises both raster profiles.
+The receipt identifies every source and generated dataset file by path, role, bytes and SHA256; it records runtime/driver identity, bounded metadata and full-content QC hashes. `receipt.json` is an accompanying manifest and does not recursively hash itself. `scientificValidation` remains `UNVERIFIED`. Tests use synthetic data and unmodified, hashed upstream fixtures with [source and license records](tests/data/public/sources.json); Operational and scientific validation remain unverified. The official GeoJSON point is a CRS-required refusal case; official `byte.tif` exercises both raster profiles.
 
 </details>
 
@@ -124,7 +124,7 @@ The receipt identifies every source and generated dataset file by path, role, by
 - [Architecture](../../../docs/architecture.md) — native services and composition.
 - [Testing](../../../docs/testing.md) — evidence surfaces and snapshots.
 - [Subprocess provider](../../subprocess/subprocess-local/README.md) — managed local execution.
-- [Public fixture sources](tests/data/public/sources.json) — D1 hashes and license evidence.
+- [Public fixture sources](tests/data/public/sources.json) — hashes and license evidence.
 
 -----
 
@@ -138,6 +138,10 @@ The receipt identifies every source and generated dataset file by path, role, by
 The isolated verifier assembles actual native peers under a supplied private host, runs this package’s production tsdown configuration, preserves the separate `lib/types` declarations, and packs the original package manifest. It checks the declared `lib/index.js` payload and byte-identical Python modules, then invokes the four strict profiles through the unpacked entry with real native services. Set `GIS_TEST_SCENES` to the clean fixture directory and `GIS_TEST_READBACK` to a separate empty directory to exercise both imports and retain outputs for [independent checks](tests/readback.py). Use `--offline-modules` for preinstalled external dependencies. Validation-schema helpers remain outside the package payload. `--production-tooling /absolute/private/tooling` can reuse a private tsdown 0.22.2 installation; otherwise the verifier installs that version in the private host. It records dependency versions, payload hashes and each build/test command. Use the same approved GDAL interpreter for Python tests and the host verifier. Keep generated artifacts, runtime inventories, dependency installs and caches outside the source tree. The source package does not launch an application.
 
 </details>
+
+## Workflow execution
+
+The batch worker requests one CPU thread. Before publication, the adapter checks that the staged receipt.json records the same files, digests and checks as the validated worker result.
 
 ## Model Experience
 
@@ -163,11 +167,10 @@ This development candidate has the following limits.
 
 - Only Linux `/proc` and filesystem support for exclusive atomic directory publication are tested.
 - Only GDAL 3.11.5 and the six fixed profiles are validated; the complete system runtime must be separately deployed and verified.
-- Empty/null geometries, empty layers, rich metadata and unsupported types are rejected; scientific validity and D2 business data remain unverified.
+- Empty/null geometries, empty layers, rich metadata and unsupported types are rejected; scientific validity and operational suitability remain unverified.
 - GDAL configuration is not process confinement; OS-level deployment isolation remains necessary for untrusted files.
 - Snapshots are checked during reading and before/after publication; root/output paths are checked against pinned descriptors after commit. Arbitrary concurrent OS writers can still rename paths or modify sources after the last check; deployment must exclude concurrent namespace mutation. Detected post-commit changes return `RECOVERY_REQUIRED` and retain results for inspection at the pinned directory and receipt, without blind retry. The guarantee concerns the verified snapshot and cannot freeze sources.
 - Runtime redistribution/license approval is unresolved; the package has no production-ready runtime bundle.
 - Native C covers real registration/call/disposal with a real Session and execution carrier, not an LLM conversation replay or public profile launch.
-- Shared root manifest, lockfile, configuration catalog and corpus-wide snapshot/gates are outside this package-only candidate; Main owns integration and acceptance.
 
 <a id="dev-note"></a>

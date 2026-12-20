@@ -35,6 +35,10 @@ The receipt records source/output hashes, grid identity, observer and target gro
 
 None.
 
+## Workflow execution
+
+The visibility worker requests one CPU thread. Workflows bind the observer and any target to the coordinate reference system and metre units of the DEM.
+
 ## Model Experience
 
 ### Session context

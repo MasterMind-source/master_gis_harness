@@ -68,6 +68,8 @@ def open_grid(gdal, osr, path):
     crs = dataset.GetSpatialRef()
     registration = dataset.GetMetadataItem('AREA_OR_POINT')
     require(transform is not None and all(map(math.isfinite, transform))
+            and math.isfinite(transform[0] + width * transform[1])
+            and math.isfinite(transform[3] + height * transform[5])
             and transform[1] > 0 and transform[5] < 0 and transform[2] == transform[4] == 0
             and registration in ('Area', 'Point') and dataset.GetGCPCount() == 0
             and not dataset.GetMetadata('RPC') and not dataset.GetMetadata('GEOLOCATION')
@@ -105,6 +107,7 @@ def inputs(gdal, osr, stack, n):
                 require(dataset.RasterCount == 1, 'BAND_INVALID')
                 ndvi = dataset.GetRasterBand(1)
                 require(ndvi.DataType == gdal.GDT_Float32 and ndvi.GetUnitType() == '1'
+                        and not math.isinf(ndvi.GetNoDataValue() or 0)
                         and ndvi.GetScale() in (None, 1) and ndvi.GetOffset() in (None, 0)
                         and ndvi.GetMaskFlags() in (0, gdal.GMF_ALL_VALID, gdal.GMF_PER_DATASET, gdal.GMF_NODATA),
                         'BAND_INVALID')
@@ -205,9 +208,14 @@ def readback(gdal, osr, stack, crs, grid):
 def compute(gdal, osr, np, request):
     from contextlib import ExitStack
 
-    times = np.asarray(request['elapsedSeconds'], dtype=np.float64)[:, None, None]
+    elapsed = request['elapsedSeconds']
     minimum = request['minObservations']
     seconds_per_year = request['secondsPerYear']
+    require(3 <= len(elapsed) <= 8 and all(type(t) is int for t in elapsed)
+            and elapsed[0] == 0 and all(a < b for a, b in zip(elapsed, elapsed[1:]))
+            and type(minimum) is int and 3 <= minimum <= len(elapsed)
+            and seconds_per_year == 31556952, 'DECLARATION_INVALID')
+    times = np.asarray(elapsed, dtype=np.float64)[:, None, None]
     with ExitStack() as retained:
         pairs, crs, grid = inputs(gdal, osr, retained, len(times))
         width, height = grid['dimensions']
@@ -234,12 +242,21 @@ def compute(gdal, osr, np, request):
                 for band, data in zip(bands, arrays, strict=True):
                     band.WriteArray(data, 0, window[1])
         verified = readback(gdal, osr, retained, crs, grid)
+        observed_histogram = np.zeros_like(histogram)
+        fits = 0
         for window in windows:
             arrays, _ = summarize_rows(gdal, np, pairs, window, times, minimum, seconds_per_year)
-            for data, band in zip(arrays, verified, strict=True):
-                require(np.array_equal(band.ReadAsArray(*window), data, equal_nan=True), 'OUTPUT_QC_FAILED')
-        fits = int(histogram[minimum:].sum())
-        return dict(status='ok', **grid, pixelCount=width * height, observationHistogram=histogram.tolist(),
+            stored = [band.ReadAsArray(*window) for band in verified]
+            require(all(np.array_equal(actual, expected, equal_nan=True)
+                        for actual, expected in zip(stored, arrays, strict=True)), 'OUTPUT_QC_FAILED')
+            count, median, slope = stored
+            fitted = np.isfinite(slope)
+            require(np.array_equal(fitted, count >= minimum) and np.array_equal(fitted, np.isfinite(median)),
+                    'OUTPUT_QC_FAILED')
+            observed_histogram += np.bincount(count.ravel(), minlength=len(histogram))
+            fits += int(fitted.sum())
+        require(np.array_equal(histogram, observed_histogram), 'OUTPUT_QC_FAILED')
+        return dict(status='ok', **grid, pixelCount=width * height, observationHistogram=observed_histogram.tolist(),
                     dateCounts=date_counts, fitPixels=fits, insufficientPixels=width * height - fits,
                     slopeRange=[low, high] if fits else None)
 

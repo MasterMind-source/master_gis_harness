@@ -59,7 +59,9 @@ export class GridRunner {
     const interrupted = () => failure(signal.aborted || this.lifetime.signal.aborted ? 'CANCELLED' : 'TIMEOUT', 'Operation interrupted; inspect output manifest before retrying')
     if (isAborted(combined)) throw interrupted()
     const temp = '/output/.scratch'
-    return await withWorkspace({ worker: this.modulePath, fields: ['input','target','reference','polygon'],
+    return await withWorkspace({
+      governance: { workload: 'raster_heavy', cpuThreads: 1 },
+      worker: this.modulePath, fields: ['input','target','reference','polygon'],
       target: 'output', stdoutBytes: 1048576, runtime: this.runtimePath, directory: true }, { request, root: cwd, trustedRoots: this.options.trustedRoots, limits: this.options, tempRoot: temp, context }, combined, (text) => {
       const value: unknown = JSON.parse(text)
       if (value !== null && typeof value === 'object' && 'success' in value && value.success === false) {

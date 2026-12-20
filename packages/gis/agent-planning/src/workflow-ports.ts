@@ -72,7 +72,7 @@ function validatePort(node: WorkflowNodeV2, port: WorkflowPortContract, value: W
   }
   const expectedUnit = port.unitPolicy === 'same_as_input' ? inherited?.unit : port.unitPolicy
   if (expectedUnit === undefined) failWorkflow(node, 'UNDECLARED_UNIT', at)
-  if ((crs && value.unit !== crs.unit && value.unit !== 'pixel')
+  if ((crs && (value.unit === 'meter' || value.unit === 'degree') && value.unit !== crs.unit)
     || (expectedUnit !== 'any_declared' && expectedUnit !== value.unit)) failWorkflow(node, 'UNIT_MISMATCH', at)
 }
 

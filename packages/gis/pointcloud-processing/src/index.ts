@@ -7,6 +7,8 @@ import { fileURLToPath } from 'node:url'
 import { FilterRunner } from './runner.ts'
 import { FilterError, outputSpec, parameters, tool } from './schema.ts'
 
+export { workflowContract } from './schema.ts'
+
 /** Cordis plugin name. */
 export const name = 'gis-pointcloud-processing'
 /** Native services required at activation. */
@@ -46,7 +48,7 @@ export function apply(ctx: Context, config: Config): void {
       output: { schema: outputSpec, render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }] },
       async execute(args, exec) {
         const session = exec.agent?.session
-        if (!session?.header.cwd) throw new FilterError('WORKSPACE_REQUIRED', 'Use this tool from a Session with an authorized workspace.')
+        if (!session?.header.cwd || exec.agent?.id !== session.id) throw new FilterError('WORKSPACE_REQUIRED', 'Use this tool from a Session with an authorized workspace.')
         return runner.execute(args, session.header.cwd, exec.signal, { sessionId: session.id, callId: exec.callId })
       },
     }))

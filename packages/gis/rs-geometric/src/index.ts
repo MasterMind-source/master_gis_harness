@@ -14,10 +14,10 @@ import { dirname, isAbsolute, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { z } from 'zod'
 import profile from './backend-profile.json' with { type: 'json' }
+import { artifactReceipt, governance, outputSchema, pluginId, toolName as tool } from './v8.ts'
 
-export const name = 'gis-rs-geometric'
+export const name = pluginId
 export const inject = ['tools', 'sessions', 'sandboxPolicy']
-const tool = 'raster.registration.evaluate'
 const recipe = 'gdal_gradient_translation_v1'
 const app = dirname(fileURLToPath(import.meta.url))
 const limits = profile.limits
@@ -126,6 +126,46 @@ const workerReply = z.discriminatedUnion('status', [
       && result.max_window_deviation_px <= method.max_window_deviation_px : result.candidate_offset_px === null)),
 ])
 
+type Diagnostic = Extract<z.infer<typeof workerReply>, { status: 'ok' }>
+
+function verifyWindows(result: Diagnostic) {
+  const [width, height] = result.dimensions
+  const expected = [[width / 4, height / 4], [3 * width / 4, height / 4], [width / 2, height / 2],
+    [width / 4, 3 * height / 4], [3 * width / 4, 3 * height / 4]]
+  const offsets = result.windows.flatMap(window => window.candidate_offset_px ? [window.candidate_offset_px] : [])
+  const centers = result.windows.filter(window => window.state === 'ACCEPTED').map(window => window.center_px)
+  if (!result.windows.every(({ center_px: [x, y] }, index) => {
+    const [expectedX, expectedY] = expected[index] ?? []
+    return expectedX !== undefined && expectedY !== undefined && x === Math.floor(expectedX) && y === Math.floor(expectedY)
+  })) return fail('OUTPUT_QC_FAILED')
+  const [first, second, ...rest] = centers
+  const supported = first && second && rest.some(([x, y]) =>
+    (second[0] - first[0]) * (y - first[1]) !== (second[1] - first[1]) * (x - first[0]))
+  if (!supported) {
+    if (result.diagnostic !== 'INSUFFICIENT_WINDOWS' || result.max_window_deviation_px !== null) {
+      return fail('OUTPUT_QC_FAILED')
+    }
+    return
+  }
+  const median = (axis: 0 | 1) => {
+    const values = offsets.map(offset => offset[axis]).sort((a, b) => a - b)
+    const lower = values[Math.floor((values.length - 1) / 2)] ?? fail('OUTPUT_QC_FAILED')
+    const upper = values[Math.floor(values.length / 2)] ?? fail('OUTPUT_QC_FAILED')
+    return (lower + upper) / 2
+  }
+  const [dx, dy] = [median(0), median(1)]
+  const deviation = Math.max(...offsets.map(([x, y]) => Math.hypot(x - dx, y - dy)))
+  if (result.max_window_deviation_px === null || Math.abs(deviation - result.max_window_deviation_px) > 1e-12) {
+    return fail('OUTPUT_QC_FAILED')
+  }
+  const candidate = result.candidate_offset_px
+  if (result.max_window_deviation_px <= method.max_window_deviation_px) {
+    if (result.diagnostic !== 'CANDIDATE' || !candidate || candidate[0] !== dx || candidate[1] !== dy) {
+      return fail('OUTPUT_QC_FAILED')
+    }
+  } else if (result.diagnostic !== 'INCONSISTENT_WINDOWS') return fail('OUTPUT_QC_FAILED')
+}
+
 async function stat(path: string) {
   try { return await lstat(path, { bigint: true }) }
   catch (error) {
@@ -182,7 +222,8 @@ class Runner {
   constructor(private readonly ctx: Context, private readonly config: Config) {}
 
   private async worker(stage: string, signal: AbortSignal, probe = false) {
-    const stdout = await runStaged({ worker: join(app, 'backend.py'), root: join(stage, 'input'),
+    const stdout = await runStaged({ governance, memoryBytes: limits.addressSpaceBytes,
+      outputBytes: limits.maxRasterOutputBytes, worker: join(app, 'backend.py'), root: join(stage, 'input'),
       probe, stdoutBytes: 8192 }, signal)
     const value: unknown = JSON.parse(stdout)
     const validated = workerReply.safeParse(value)
@@ -263,6 +304,7 @@ class Runner {
         jsonBytes({ referenceBand: request.referenceBand, targetBand: request.targetBand }), { flag: 'wx', mode: 0o400, signal })
       const result = await this.worker(stage, signal)
       if (result.status !== 'ok') return fail('OUTPUT_QC_FAILED')
+      verifyWindows(result)
       const { status: _workerStatus, ...quality } = result
       const summary = {
         schema_id: 'gis-harness/registration-diagnostic-result@1.0', status: 'SUCCEEDED', recipe_id: recipe,
@@ -274,8 +316,11 @@ class Runner {
         content_registration: 'UNVERIFIED', independent_registration_qc: 'UNVERIFIED',
       } as const
       const report = jsonBytes(summary)
+      const evidence = artifactReceipt(summary, summary.diagnostic_ref, report,
+        [['acceptedWindows', quality.accepted_windows, 'windows', 'Accepted correlation windows', 'accepted_windows']])
+      const value = { ...summary, ...evidence }
       const receipt = jsonBytes({
-        ...summary, schema_id: 'gis-harness/registration-diagnostic-receipt@1.0',
+        ...value, schema_id: 'gis-harness/registration-diagnostic-receipt@1.0',
         plugin: name, plugin_version: '0.1.0', tool, parameters: request,
         inputs: snapshots.map(({ ref, sha256, bytes }, index) => {
           const asset = index ? target : reference
@@ -296,12 +341,13 @@ class Runner {
           }
         })
       if (signal.aborted) throw new RegistrationError('OUTPUT_COMMITTED', summary.receipt_ref)
-      return summary
+      return value
     } catch (error) {
       if (SandboxError.requiresInspection(error)) {
         this.uncertain = true
         throw error
       }
+      if (error instanceof SandboxError && error.denial) throw error
       if (error instanceof RegistrationError) throw error
       if (signal.aborted) return fail(timeout.aborted && !exec.signal.aborted && !this.lifetime.signal.aborted ? 'TIMEOUT' : 'CANCELLED')
       return fail('OUTPUT_QC_FAILED')
@@ -329,11 +375,11 @@ export async function apply(ctx: Context, config: Config) {
     parameters: {
       reference: { type: 'string', required: true, description: 'Operator-approved reference GeoTIFF under assets' },
       target: { type: 'string', required: true, description: 'Operator-approved target GeoTIFF under assets' },
-      referenceBand: { type: 'number', required: true, description: 'One-based approved reference band index' },
-      targetBand: { type: 'number', required: true, description: 'One-based approved target band index' },
+      referenceBand: { type: 'integer', required: true, description: 'One-based approved reference band index' },
+      targetBand: { type: 'integer', required: true, description: 'One-based approved target band index' },
       output: { type: 'string', required: true, description: 'A new runs/name in the Session workspace' },
     },
-    output: { schema: { type: 'object', additionalProperties: true },
+    output: { schema: outputSchema,
       render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }] },
     execute(args, exec) {
       const request = requestSpec.safeParse(args)

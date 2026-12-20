@@ -33,6 +33,8 @@
                 - skill-vector-overlay-topology
                 - skill-spatiotemporal-analysis
                 - skill-scientific-claims-review
+                - skill-geoai-hardware-evaluation
+                - skill-geoai-spatial-machine-learning
               userSkillAllowlist: &ref_0
                 - skill-geodata-intake
                 - skill-crs-and-measurements
@@ -42,6 +44,8 @@
                 - skill-vector-overlay-topology
                 - skill-spatiotemporal-analysis
                 - skill-scientific-claims-review
+                - skill-geoai-hardware-evaluation
+                - skill-geoai-spatial-machine-learning
                 - skill-gis-environment-diagnosis
           - id: skill-gis-bundled
             name: '@deepseek-ai/dsh-skill-gis-bundled'

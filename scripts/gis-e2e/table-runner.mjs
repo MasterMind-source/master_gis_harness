@@ -254,7 +254,7 @@ export const mockModel = {
       .flatMap(m=>m.content.map(c=>c.is_error ? null : JSON.parse(c.content[0].text)))
     const bindings = Object.fromEntries(plan.map((_,i)=>['call'+i,'mock-'+i]))
     bindings.ref = results.find(r=>r?.ref)?.ref
-    const summary = results.map(r=>Object.fromEntries((r?.verifiedFacts ?? []).map(f=>[f.name,f.value])))
+    const summary = results.map(r=>Object.fromEntries((r?.verifiedFacts ?? r?.evidence?.verifiedFacts ?? []).map(f=>[f.name,f.value])))
     return {id:randomUUID(),type:'message',usage:{input_tokens:100+n,output_tokens:20},
       stop_reason:call?'tool_use':'end_turn',content:call ?
         [{type:'tool_use',id:'mock-'+n,name:call.name,input:substitute(call.arguments,bindings)}] :

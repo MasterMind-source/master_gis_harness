@@ -41,7 +41,8 @@
           }
         },
         "facts": {
-          "validCells": 100
+          "validCells": 100,
+          "nodataCells": 300
         },
         "read": {
           "cells": 100,
@@ -68,10 +69,10 @@
         },
         "facts": {
           "observations": 9,
-          "directedEdges": 24
+          "edges": 24
         },
         "read": {
-          "directed_edges": 24
+          "weights.directed_edges": 24
         }
       }
     ]
@@ -100,7 +101,10 @@
           "output_name": "moran.json"
         },
         "facts": {
-          "observations": 9
+          "observations": 9,
+          "edges": 24,
+          "moranI": 0.5555555555555556,
+          "pValue": 0.005
         },
         "read": {
           "qc": "PASS"
@@ -313,9 +317,9 @@
           "output_dir": "cube"
         },
         "facts": {
-          "valid": 40,
-          "excludedQA": 4,
-          "noData": 4
+          "bins": 2,
+          "validObservations": 40,
+          "unsupportedCells": 2
         },
         "read": {
           "bins": 2

@@ -69,12 +69,45 @@
     "domain": "network",
     "capabilities": [
       {
-        "tool": "network.build"
+        "tool": "network.build",
+        "profile": "native-v2",
+        "version": "0.1.0",
+        "artifactKind": "gpkg"
       }
     ],
-    "receiptVersion": 0,
-    "artifactKinds": [],
+    "receiptVersion": 2,
+    "artifactKinds": [
+      "gpkg"
+    ],
     "runtimeLayer": "local",
     "permissions": {}
+  },
+  "workflowContract": {
+    "network.build": {
+      "toolName": "network.build",
+      "contractVersion": "1",
+      "inputs": [
+        {
+          "name": "input",
+          "dataType": "vector",
+          "crsPolicy": "projected",
+          "unitPolicy": "meter",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "name": "manifest_path",
+          "dataType": "network-graph-manifest",
+          "crsPolicy": "same_as_input",
+          "unitPolicy": "same_as_input",
+          "sameAsInput": "input"
+        }
+      ],
+      "sideEffects": "workspace_write",
+      "authScope": "workspace",
+      "resourceClass": "vector_heavy",
+      "idempotent": false
+    }
   }
 }

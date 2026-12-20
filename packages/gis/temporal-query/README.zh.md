@@ -38,6 +38,10 @@ kind: package-bundle
 
 无。
 
+## 工作流执行
+
+SQLite 查询工作进程申请一个 CPU 线程。工作流声明从已批准的源快照返回非空间要素属性。
+
 <a id="model-experience"></a>
 ## 模型体验
 

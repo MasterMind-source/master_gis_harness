@@ -355,3 +355,24 @@ test('live asset tools reject post-approval changes and return bound mutation re
   assert.equal(approved.verified, true)
   assert.notEqual(approved.value.afterSnapshotDigest, active.value.afterSnapshotDigest)
 })
+
+test('binds a nested native v2 card to both workflow result projections', async () => {
+  const { receiptEvidence } = await import('../../3d-analysis/src/v8.ts')
+  const context = { toolName: 'three_d.analyze', sessionId: 'session', callId: 'call' }
+  const row = {
+    ok: true, operation: 'distance_3d', session_id: context.sessionId, call_id: context.callId,
+    output_artifact_ref: 'runs/distance', qc: { structural: 'PASS', numerical: 'PASS' },
+    result: { distance_m: 5 }, displacement: { horizontal_m: 3, delta_z_m: -4 },
+    evidence: receiptEvidence('runs/distance/result.json', Buffer.from('distance'), [
+      ['distanceM', 5, 'm', 'Three-dimensional point distance', 'distance_m'],
+      ['horizontalM', 3, 'm', 'Horizontal point distance', 'horizontal_m'],
+      ['verticalDeltaM', -4, 'm', 'Right point height minus left point height', 'delta_z_m'],
+    ]),
+  }
+  const verified = extractVerifiedFacts({ content: [text(row)], value: row }, context)
+  assert.equal(verified.verified, true)
+  assert.deepEqual(verified.sources, ['content', 'value'])
+  assert.equal(verified.artifacts[0].path, 'runs/distance/result.json')
+  assert.equal(extractVerifiedFacts({ value: row }, { ...context, callId: 'other' }).verified, false)
+  assert.equal(extractVerifiedFacts({ value: { ...row, result: { distance_m: 1 } } }, context).verified, false)
+})

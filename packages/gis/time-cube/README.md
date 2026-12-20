@@ -40,6 +40,10 @@ The UInt16 QA GeoTIFF preserves the source grid. Each UTC bin contributes four b
 
 None.
 
+## Verified readback
+
+The worker aggregates in acquisition order and keeps one running mean for each supported cell. The readback checks CF metadata, time bounds, values and support counts from the NetCDF and checks the matching QA GeoTIFF. The Session receipt binds bin, eligible observation and unsupported cell counts to cube.nc. The resource broker admits this CPU workload with one worker thread.
+
 ## Model Experience
 
 ### Aligned raster aggregation

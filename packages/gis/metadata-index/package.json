@@ -33,5 +33,74 @@
         "gis_metadata_index.query"
       ]
     }
+  },
+  "workflowContract": {
+    "gis_metadata_index.query": {
+      "toolName": "gis_metadata_index.query",
+      "contractVersion": "1",
+      "inputs": [
+        {
+          "name": "text",
+          "dataType": "string",
+          "crsPolicy": "not_spatial",
+          "unitPolicy": "unitless"
+        },
+        {
+          "name": "format",
+          "dataType": "string",
+          "crsPolicy": "not_spatial",
+          "unitPolicy": "unitless"
+        },
+        {
+          "name": "crs",
+          "dataType": "string",
+          "crsPolicy": "not_spatial",
+          "unitPolicy": "unitless"
+        },
+        {
+          "name": "fieldName",
+          "dataType": "string",
+          "crsPolicy": "not_spatial",
+          "unitPolicy": "unitless"
+        },
+        {
+          "name": "geometryType",
+          "dataType": "string",
+          "crsPolicy": "not_spatial",
+          "unitPolicy": "unitless"
+        },
+        {
+          "name": "limit",
+          "dataType": "integer",
+          "crsPolicy": "not_spatial",
+          "unitPolicy": "unitless"
+        },
+        {
+          "name": "cursor",
+          "dataType": "metadata-cursor",
+          "crsPolicy": "not_spatial",
+          "unitPolicy": "unitless"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "result",
+          "dataType": "metadata-page",
+          "crsPolicy": "not_spatial",
+          "unitPolicy": "unitless"
+        }
+      ],
+      "sideEffects": "read_only",
+      "authScope": "session_tool",
+      "resourceClass": "standard",
+      "idempotent": true
+    }
+  },
+  "resourceBudget": {
+    "workload": "standard",
+    "execution": "host",
+    "cpuThreads": 1,
+    "allowGpu": false,
+    "training": false
   }
 }

@@ -1,0 +1,16 @@
+# Bilingual-pair consistency record for geoai.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write docs/gis/geoai.md
+/geoai-hardware-training-and-evaluation:
+  en: c91a1e6114bbe9fa
+  zh: f0034469b4bd0261
+/geoai-hardware-training-and-evaluation/plan-for-available-hardware:
+  en: 3f5a055331c745e6
+  zh: f6aa14ee4f7f4187
+/geoai-hardware-training-and-evaluation/prepare-data-and-train:
+  en: 289fd409274cc799
+  zh: 44538b08b2d49d18
+/geoai-hardware-training-and-evaluation/interpret-offline-evaluation:
+  en: b33f2a280001cd98
+  zh: b6d44ac209c082f7

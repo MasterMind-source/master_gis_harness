@@ -70,5 +70,53 @@
     "artifactKinds": [],
     "runtimeLayer": "local",
     "permissions": {}
+  },
+  "workflowContract": {
+    "temporal.query_features": {
+      "toolName": "temporal.query_features",
+      "contractVersion": "1",
+      "inputs": [
+        {
+          "name": "dataset_ref",
+          "dataType": "registered-dataset-id",
+          "crsPolicy": "not_spatial",
+          "unitPolicy": "unitless",
+          "required": true
+        },
+        {
+          "name": "window",
+          "dataType": "utc-time-window",
+          "crsPolicy": "not_spatial",
+          "unitPolicy": "unitless",
+          "required": true
+        },
+        {
+          "name": "temporal_predicate",
+          "dataType": "temporal-predicate",
+          "crsPolicy": "not_spatial",
+          "unitPolicy": "unitless",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "name": "features",
+          "dataType": "temporal-feature[]",
+          "crsPolicy": "not_spatial",
+          "unitPolicy": "unitless"
+        }
+      ],
+      "sideEffects": "read_only",
+      "authScope": "session_tool",
+      "resourceClass": "standard",
+      "idempotent": true
+    }
+  },
+  "resourceBudget": {
+    "workload": "standard",
+    "execution": "sandbox",
+    "cpuThreads": 1,
+    "allowGpu": false,
+    "training": false
   }
 }

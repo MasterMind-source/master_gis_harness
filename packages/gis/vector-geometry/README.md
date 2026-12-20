@@ -74,8 +74,6 @@ See [runtime requirements](runtime-requirements.json), the [source executor](src
 
 ## Interaction details
 
-The executor reads receipt task/run identities from its Node process environment and explicitly forwards only defined `GIS_TASK_ID` and `GIS_TASK_RUN_ID` identity markers to its backend. Missing receipt identities remain `null`.
-
 The three tool definitions expose fixed structured parameters and structured output schemas. Successful rendered results contain bounded JSON receipts with call/Session/task/run identities, versions, parameters, hashes, QC and per-feature rows; up to 1,000 rows. `includePerFeature: false` reduces measurement response size while preserving output fields. Failure uses native error results rather than success-shaped empty values. No system prompt, model provider, token-accounting or KV-cache behavior is modified. Tool schema/result tokens depend on enabled tools and returned rows.
 
 ## Dev Note
@@ -97,6 +95,10 @@ The isolated script performs package-only strict TypeScript/declaration compilat
 `vector.buffer` buffers 2D points, lines and polygons in a projected metre CRS. Supply a positive `distance_m` and optionally 1 to 64 `segments` per quadrant (alias `quad_segs`, default 16). The GeoPackage preserves source attributes and feature IDs unless `dissolve` is true, which emits one union feature. The receipt includes input and output hashes, area and expanded extent after independent OGR readback.
 
 Native tool failures expose the original refusal code on DSH tool results. The GIS workbench retry policy uses that code to guide input correction or stop dependent work for review.
+
+## Workflow execution
+
+The geometry worker requests one CPU thread. The workflow declarations preserve input coordinate reference systems and units and require a projected metre CRS for metric operations.
 
 ## Model Experience
 

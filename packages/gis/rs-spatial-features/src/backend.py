@@ -68,6 +68,8 @@ def open_grid(gdal, osr, path):
     crs = dataset.GetSpatialRef()
     registration = dataset.GetMetadataItem('AREA_OR_POINT')
     require(transform is not None and all(map(math.isfinite, transform))
+            and math.isfinite(transform[0] + width * transform[1])
+            and math.isfinite(transform[3] + height * transform[5])
             and transform[1] > 0 and transform[5] < 0 and transform[2] == transform[4] == 0
             and registration in ('Area', 'Point') and dataset.GetGCPCount() == 0
             and not dataset.GetMetadata('RPC') and not dataset.GetMetadata('GEOLOCATION')
@@ -99,6 +101,7 @@ def source_bands(gdal, osr, retained):
     require(quality.RasterCount == 1, 'MASK_SCHEMA_INVALID')
     index, qa = ndvi.GetRasterBand(1), quality.GetRasterBand(1)
     require(index.DataType == gdal.GDT_Float32 and index.GetUnitType() == '1'
+            and not math.isinf(index.GetNoDataValue() or 0)
             and index.GetScale() in (None, 1) and index.GetOffset() in (None, 0)
             and index.GetMaskFlags() in (0, gdal.GMF_ALL_VALID, gdal.GMF_PER_DATASET, gdal.GMF_NODATA)
             and index.GetColorInterpretation() in (gdal.GCI_Undefined,gdal.GCI_GrayIndex),
@@ -180,8 +183,6 @@ def compute(gdal, osr, np, request):
         require(width >= 3 and height >= 3,'NO_VALID_PIXELS')
         ranges = [(row,min(STRIPE_HEIGHT,height-row)) for row in range(0,height,STRIPE_HEIGHT)]
         source_counts = dict(eligible=0, qualityExcluded=0, qualityUnknown=0, invalidNDVI=0)
-        valid = nonzero = 0
-        minimum = maximum = None
         options = ['TILED=YES','COMPRESS=DEFLATE','NUM_THREADS=1','BIGTIFF=NO']
         with gdal.GetDriverByName('GTiff').Create(str(TEXTURE_FILE),width,height,1,gdal.GDT_Float32,options) as output:
             output.SetGeoTransform(grid['geotransform'])
@@ -197,15 +198,7 @@ def compute(gdal, osr, np, request):
                 result,tally = calculate(gdal,np,ndvi,qa,grid,row,size,direction)
                 for key,value in tally.items():
                     source_counts[key] += value
-                selected = result[np.isfinite(result)]
-                valid += selected.size
-                nonzero += int(np.count_nonzero(selected))
-                if selected.size:
-                    lo,hi = float(selected.min()),float(selected.max())
-                    minimum = lo if minimum is None else min(minimum,lo)
-                    maximum = hi if maximum is None else max(maximum,hi)
                 band.WriteArray(result,0,row)
-        require(valid > 0,'NO_VALID_PIXELS')
         raster,other_crs,other_grid = open_grid(gdal,osr,TEXTURE_FILE)
         retained.enter_context(raster)
         require(raster.RasterCount == 1 and same_grid(crs,grid,other_crs,other_grid)
@@ -214,9 +207,20 @@ def compute(gdal, osr, np, request):
         marker = band.GetNoDataValue()
         require(band.DataType == gdal.GDT_Float32 and band.GetDescription() == 'glcm_contrast'
                 and band.GetUnitType() == '1' and marker is not None and math.isnan(marker),'OUTPUT_QC_FAILED')
+        valid = nonzero = 0
+        minimum = maximum = None
         for row,size in ranges:
             expected,_ = calculate(gdal,np,ndvi,qa,grid,row,size,direction)
-            require(np.array_equal(band.ReadAsArray(0,row,width,size),expected,equal_nan=True),'OUTPUT_QC_FAILED')
+            stored = band.ReadAsArray(0,row,width,size)
+            require(np.array_equal(stored,expected,equal_nan=True),'OUTPUT_QC_FAILED')
+            selected = stored[np.isfinite(stored)]
+            valid += selected.size
+            nonzero += int(np.count_nonzero(selected))
+            if selected.size:
+                lo, hi = float(selected.min()), float(selected.max())
+                minimum = lo if minimum is None else min(minimum, lo)
+                maximum = hi if maximum is None else max(maximum, hi)
+        require(valid > 0,'NO_VALID_PIXELS')
         pixels = width*height
         border = 2*width+2*height-4
         return dict(status='ok',**grid,pixelCount=pixels,sourceCounts=source_counts,

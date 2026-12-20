@@ -62,6 +62,10 @@ The package is disabled by default in `cordis.patch.yml`; activating it requires
 
 </details>
 
+## Workflow execution
+
+The classification worker requests one CPU thread. The workflow declaration binds the output CRS and coordinate units to the source raster.
+
 ## Model Experience
 
 ### Raster classification

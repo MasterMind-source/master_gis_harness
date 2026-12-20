@@ -1,4 +1,5 @@
 import type { InferArgs, ParameterSchemaSpec, ValueSchemaSpec } from '@deepseek-ai/dsh-tools'
+import { receiptFields } from './v8.ts'
 import { z } from 'zod'
 
 const string = { type: 'string', required: true } as const
@@ -49,6 +50,9 @@ export const parameters = {
   turns: {
     type: 'object', additionalProperties: false, required: true,
     properties: {
+      ...receiptFields,
+      tool: { ...string, const: toolName }, plugin: { ...string, const: 'gis-network-build' }, pluginVersion: string,
+      sessionId: string, callId: string, manifest_path: string,
       status: { ...string, enum: ['EXPLICIT_NONE_DECLARED', 'UNKNOWN'] },
       input: { type: 'null', required: true },
       layer: { type: 'null', required: true },

@@ -44,6 +44,10 @@ UInt16 QA GeoTIFF 保留源网格。每个 UTC 时间桶依次提供四个波段
 
 无。
 
+## 核验回读
+
+worker 按采集时间聚合，为各有效像元维护运行均值。回读核验 NetCDF 的 CF 元数据、时间边界、数值和支持计数，并检查对应的 QA GeoTIFF。会话回执将时间箱数、合格观测数及无支持像元数绑定到 cube.nc。 资源代理按单线程 CPU 工作负载准入。
+
 <a id="model-experience"></a>
 ## 模型体验
 

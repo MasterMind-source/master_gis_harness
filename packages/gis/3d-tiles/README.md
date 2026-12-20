@@ -41,6 +41,10 @@ Read `report.json`, `summary.json` and `receipt.json` in the new result director
 
 Both tileset and per-GLB JSON are limited to 256 KiB. Each GLB is limited to 8 MiB. The aggregate caps are 200,000 positions and 200,000 triangles. POSITION min and max must match decoded float32 extrema before transforms. Geometric errors cannot increase down the tree and must be zero at leaves. Validation covers only the approved file set. Unlisted workspace files are never enumerated.
 
+The report includes aggregate content bounds after accumulated translations. Decoded positions outside ±10,000,000 m in the declared local frame fail validation.
+
+The tool returns `evidence` and records its `gis.receipt.v2` fields in `receipt.json`. Each measurement references the SHA-256 of the primary artifact. The worker requests one CPU thread through the resource broker.
+
 ## Dev Note
 
 None.

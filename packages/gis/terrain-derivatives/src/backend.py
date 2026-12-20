@@ -50,6 +50,10 @@ def projected_grid(dataset, max_cells):
     require(transform is not None and all(map(math.isfinite, transform))
             and transform[1] > 0 and transform[5] == -transform[1] and transform[2] == transform[4] == 0,
             'GRID', 'Use a north-up grid with square pixels')
+    east = transform[0] + width * transform[1]
+    south = transform[3] + height * transform[5]
+    require(math.isfinite(east) and math.isfinite(south) and east > transform[0] and south < transform[3],
+            'GRID', 'DEM bounds are outside the finite projected grid')
     srs = dataset.GetSpatialRef()
     require(srs is not None and srs.IsProjected() and not srs.IsCompound() and srs.GetAxesCount() == 2
             and srs.GetLinearUnits() == 1, 'CRS', 'Use a two-dimensional projected metre CRS')
@@ -99,11 +103,10 @@ def normalized_dem(dataset, width, height, transform, srs, path):
         target.SetNoDataValue(float('nan'))
         for window in windows(width, height):
             elevation = band.ReadAsArray(*window, buf_type=gdal.GDT_Float64)
-            valid = np.isfinite(elevation)
-            if declared is not None and math.isfinite(declared):
-                valid &= elevation != declared
-            if mask is not None:
-                valid &= mask.ReadAsArray(*window) != 0
+            valid = np.ones(elevation.shape, dtype=bool) if mask is None else mask.ReadAsArray(*window) != 0
+            if declared is not None:
+                valid &= ~np.isnan(elevation) if math.isnan(declared) else elevation != declared
+            require(np.isfinite(elevation[valid]).all(), 'GRID', 'Valid DEM elevations must be finite')
             elevation[~valid] = np.nan
             target.WriteArray(elevation, *window[:2])
     return local_tiff(path)
@@ -135,36 +138,63 @@ def verify_output(path, width, height, transform, srs, prepared, operation):
                 'QC', 'Unexpected datatype, angular unit or NoData sentinel')
         source = prepared.GetRasterBand(1)
         valid_cells = 0
-        maximum = 90 if operation == 'slope' else 360
+        minimum, maximum = None, None
         for x, y, w, h in windows(width, height):
             values = band.ReadAsArray(x, y, w, h)
             actual = values != NODATA
             require(np.isfinite(values).all() and np.array_equal(actual, band.GetMaskBand().ReadAsArray(x, y, w, h) != 0),
                     'QC', 'Output validity mask or finite values failed readback')
-            # Only the outer grid edge lacks a halo. Interior tile seams use real neighbours.
             left, top = max(0, x - 1), max(0, y - 1)
             right, bottom = min(width, x + w + 1), min(height, y + h + 1)
-            halo = np.zeros((h + 2, w + 2), dtype=bool)
-            halo[top-y+1:bottom-y+1, left-x+1:right-x+1] = np.isfinite(
-                source.ReadAsArray(left, top, right - left, bottom - top))
-            complete = np.lib.stride_tricks.sliding_window_view(halo, (3, 3)).all(axis=(-2, -1))
-            require(not np.any(actual & ~complete), 'QC', 'An incomplete neighborhood has a value')
+            halo = np.full((h + 2, w + 2), np.nan)
+            halo[top-y+1:bottom-y+1, left-x+1:right-x+1] = source.ReadAsArray(left, top, right - left, bottom - top)
+            neighborhoods = np.lib.stride_tricks.sliding_window_view(halo, (3, 3))
+            complete = np.isfinite(neighborhoods).all(axis=(-2, -1))
+            samples = neighborhoods[complete]
+            with np.errstate(over='ignore', invalid='ignore'):
+                dz_east = (samples[:, :, 2] - samples[:, :, 0]) @ np.array([1, 2, 1])
+                dz_south = (samples[:, 2, :] - samples[:, 0, :]) @ np.array([1, 2, 1])
+            require(np.isfinite(dz_east).all() and np.isfinite(dz_south).all(), 'QC', 'Horn gradient overflowed')
             if operation == 'slope':
-                require(np.array_equal(actual, complete), 'QC', 'A complete slope neighborhood is missing')
-            require(np.all((values[actual] >= 0) & (values[actual] <= maximum)), 'QC', 'Invalid angle')
-            valid_cells += int(actual.sum())
+                expected = np.degrees(np.arctan2(np.hypot(dz_east, dz_south) / 8, transform[1]))
+                expected_mask = complete
+                range_end = 90
+            else:
+                nonflat = (dz_east != 0) | (dz_south != 0)
+                expected = np.degrees(np.arctan2(-dz_east[nonflat], dz_south[nonflat])) % 360
+                expected_mask = complete.copy()
+                expected_mask[complete] = nonflat
+                range_end = 360
+            require(np.array_equal(actual, expected_mask), 'QC', 'Horn neighborhood validity differs from readback')
+            measured = values[actual]
+            error = np.abs(measured.astype('float64') - expected)
+            if operation == 'aspect':
+                error = np.minimum(error, 360 - error)
+            require(np.all((measured >= 0) & (measured <= range_end)) and np.all(error <= 3e-5),
+                    'QC', 'Readback angles differ from the Horn control')
+            valid_cells += measured.size
+            if measured.size:
+                low, high = float(measured.min()), float(measured.max())
+                minimum = low if minimum is None else min(minimum, low)
+                maximum = high if maximum is None else max(maximum, high)
     return {'edgePolicy': 'strict_3x3_nodata', 'nodata': NODATA,
-            'validCells': valid_cells, 'nodataCells': width * height - valid_cells}
+            'validCells': valid_cells, 'nodataCells': width * height - valid_cells,
+            'minimumDegrees': minimum, 'maximumDegrees': maximum}
 
 
 def execute(job, temp, version):
     args, limits = job['args'], job['limits']
     require(job['tool'] == TOOL and isinstance(args, dict)
-            and set(args) == {'dem', 'operation', 'output', 'vertical_unit_to_metre'},
+            and {'dem', 'operation', 'output', 'vertical_unit_to_metre'} <= set(args)
+            and set(args) <= {'dem', 'operation', 'output', 'vertical_unit_to_metre', 'horizontal_crs', 'vertical_datum'},
             'INPUT', 'Unexpected terrain parameters')
     operation = args['operation']
     require(operation in ('slope', 'aspect') and type(args['vertical_unit_to_metre']) in (int,float)
             and args['vertical_unit_to_metre'] == 1, 'INPUT', 'Choose slope or aspect and declare metre elevations')
+    datum = args.get('vertical_datum')
+    require('vertical_datum' not in args or (isinstance(datum, str) and 0 < len(datum) <= 240 and datum == datum.strip()
+            and datum.lower() not in ('unknown', 'unspecified', 'none', 'n/a')),
+            'VERTICAL_DATUM_UNRESOLVED', 'Declare a named vertical datum')
     dem_path = tiff_path(args['dem'])
     output = tiff_path(args['output'], output=True)
     with ExitStack() as stack:
@@ -174,6 +204,10 @@ def execute(job, temp, version):
         source = Snapshot(root, dem_path, temp / 'dem.tif', limits['maxFileBytes'])
         with local_tiff(source.destination) as input_dem:
             width, height, transform, srs, epsg = projected_grid(input_dem, limits['maxCells'])
+            require(args.get('horizontal_crs', epsg) == epsg, 'CRS', 'DEM CRS differs from the declared horizontal CRS')
+            embedded_datum = input_dem.GetMetadataItem('VERTICAL_DATUM')
+            require(datum is None or embedded_datum is None or datum == embedded_datum,
+                    'VERTICAL_DATUM_UNRESOLVED', 'DEM vertical datum differs from the declared reference')
             prepared = normalized_dem(input_dem, width, height, transform, srs, temp / 'normalized.tif')
         path = temp / 'terrain.tif'
         with prepared:
@@ -200,7 +234,7 @@ def execute(job, temp, version):
                 'operation': operation, 'backend': {'name': 'GDAL', 'gdalVersion': version, 'algorithm': 'Horn'},
                 'source': source.receipt, 'output': {'path': output, 'sha256': sha, 'sizeBytes': size, 'mediaType': 'image/tiff'},
                 'grid': {'width': width, 'height': height, 'crs': epsg, 'geotransform': list(transform), 'pixelSizeMetre': transform[1]},
-                'units': {'verticalUnitToMetre': 1, 'slope': 'degree' if operation == 'slope' else None,
+                'units': {'verticalUnitToMetre': 1, 'verticalDatum': datum or embedded_datum, 'slope': 'degree' if operation == 'slope' else None,
                           'aspect': 'clockwise_from_grid_north_downslope' if operation == 'aspect' else None},
                 'domain': domain, 'qc': {'status': 'PASSED', 'readbackPassed': True, 'gridUnchanged': True, 'rangeChecked': True},
                 'execution': {'state': 'completed'}}

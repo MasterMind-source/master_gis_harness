@@ -7,6 +7,8 @@ import schema from '@deepseek-ai/schemastery'
 import { output, parameters, pluginId, toolName } from './contract.ts'
 import { DistanceRunner } from './runner.ts'
 
+export { workflowContract } from './v8.ts'
+
 /** Trusted document identity and point registration. */
 export interface Dataset {
   /** Stable identifier used to reference this registration. */
@@ -80,7 +82,13 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     output: {
       schema: output,
       render: (_args, value) => [{ type: 'text', text: JSON.stringify({
-        distance_m: value.result.distance_m, qc: value.qc, artifact_ref: value.output_artifact_ref,
+        operation: value.operation, session_id: value.session_id, call_id: value.call_id, receipt_ref: value.receipt_ref,
+        ok: value.ok, result: value.result, output_artifact_ref: value.output_artifact_ref,
+        distance_m: value.result.distance_m,
+        displacement: value.displacement,
+        evidence: value.evidence,
+        qc: value.qc,
+        artifact_ref: value.output_artifact_ref,
       }) }],
     },
     execute: (args, execution) => runner.execute(args, execution),

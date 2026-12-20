@@ -19,13 +19,34 @@ const shippingLayers = ['base', 'web-app', 'gis-data-preview'].map(id => prefix 
 const extensionPackages = Object.fromEntries(directory.entries.filter(({ id }) => Object.hasOwn(extensionModules, id))
   .map(({ id, packageName }) => [id, packageName]))
 const extensionHosts = Object.keys(source.hosts).filter(id => Object.hasOwn(extensionPackages, id))
+const developerPack = 'gis-pack-geoai-dev'
+const { extensions } = JSON.parse(readFileSync(new URL('../plugin-catalog/v8-extensions.json', import.meta.url), 'utf8'))
+const extensionSkills = new Map(extensions.filter(row => row.status === 'active' && row.skills?.length)
+  .map(row => [row.id, row.skills]))
 const packHosts = ['gis-qgis-studio', 'gis-qgis-layout-bridge']
+const activationRequirements = {
+  'gis-qgis-layout-bridge': ['gis-qgis-studio'],
+  'gis-geoai-vision-guide': ['gis-hardware-advisor'],
+}
 const activationConfig = selection => ({
   schemaVersion: 1, revision: selection.revision,
   entries: [...selection.plugins, ...selection.deferred]
-    .map(id => ({ id, binding: null, requires: id === 'gis-qgis-layout-bridge' ? ['gis-qgis-studio'] : [],
+    .map(id => ({ id, binding: null, requires: activationRequirements[id] ?? [],
       optional: [], readiness: 'unknown' })),
 })
+
+function skillAdmission(id, modelSkills, userOnly) {
+  const skills = [...modelSkills, ...userOnly]
+  if (modelSkills.length > 10 || new Set(skills).size !== skills.length) throw new Error(`Invalid Skill admission in ${id}`)
+  return skills
+}
+
+function configureSkills(rows, modelSkills, skills) {
+  const loader = rows.find(row => row.id === 'tool-skill')
+  const bundled = rows.find(row => row.id === 'skill-gis-bundled')
+  Object.assign(loader.config, { modelSkillAllowlist: modelSkills, userSkillAllowlist: skills })
+  bundled.config.allowlist = skills
+}
 
 function cartographyRows() {
   const { maxZones: _maxZones, ...job } = source.rows['gis-map-production'].config
@@ -46,11 +67,12 @@ function cartographyRows() {
 
 /** @returns Map of profile IDs to generated declarations, preset and distribution metadata. */
 export function compileProfiles() {
+  const admitted = new Set(Object.values(source.profiles).flatMap(profile => profile.modelSkills))
+  if ([...extensionSkills.values()].flat().some(skill => !admitted.has(skill))) {
+    throw new Error('An active GIS extension has a Skill without model admission')
+  }
   return Object.fromEntries(Object.entries(source.profiles).map(([id, profile]) => {
     const { name, modelSkills, userOnly, optional, tools, discovery } = profile
-    if (id === 'gis-dev-authoring' && modelSkills.length !== 6) {
-      throw new Error('GIS developer authoring requires six model Skills')
-    }
     if (profile.pack !== false && tools.filter(key => key === 'gis-project-session').length !== 1) {
       throw new Error(`Business Profile requires one project-session mount: ${id}`)
     }
@@ -60,15 +82,10 @@ export function compileProfiles() {
         throw new Error('Unowned compatibility projection ' + plugin)
       }
     }
-    const skills = [...modelSkills, ...userOnly]
-    if (modelSkills.length > 10 || new Set(skills).size !== skills.length) throw new Error(`Invalid Skill admission in ${id}`)
-    const agentRows = tools.map(key => {
-      const row = structuredClone(source.rows[key])
-      if (key === 'gis-workbench-policy' && id === 'gis-dev-authoring') row.config.authoring = true
-      if (key === 'tool-skill') Object.assign(row.config, { modelSkillAllowlist: modelSkills, userSkillAllowlist: skills })
-      if (key === 'skill-gis-bundled') row.config.allowlist = skills
-      return row
-    })
+    const skills = skillAdmission(id, modelSkills, userOnly)
+    const agentRows = tools.map(key => structuredClone(source.rows[key]))
+    if (id === 'gis-dev-authoring') agentRows.find(row => row.id === 'gis-workbench-policy').config.authoring = true
+    configureSkills(agentRows, modelSkills, skills)
     const preset = { id, name, plugins: agentRows }
     const hosts = structuredClone(source.hosts)
     hosts['gis-plugin-activation'] = {
@@ -94,8 +111,8 @@ export function compileProfiles() {
       activation: { mode: 'explicit', scope: 'profile' }, status: 'REVIEWED_METADATA',
     }
     const packProfile = { id, bundles: [...shippingLayers, prefix + id], skills, modelSkills }
-    const dependencies = Object.fromEntries([prefix + 'agent-preset', ...agentRows.map(row => row.name),
-      ...Object.values(hosts).map(row => extensionPackages[row.id] ?? row.name)].sort().map(name => [name, 'workspace:*']))
+    const dependencies = Object.fromEntries([prefix + 'agent-preset', ...[...agentRows, ...Object.values(hosts)]
+      .map(row => extensionPackages[row.id] ?? row.name)].sort().map(name => [name, 'workspace:*']))
     return [id, { patch, preset, bundle, packProfile, dependencies }]
   }))
 }
@@ -113,7 +130,20 @@ export function launcherPatch(selection, configs = {}, platform = process.platfo
   const selected = new Set([...selection.plugins, ...selection.deferred])
   preset.plugins = preset.plugins.filter(row => !row.id.startsWith('gis-') || row.id === 'gis-workbench-policy')
   const policy = preset.plugins.find(row => row.id === 'gis-workbench-policy')
-  if (selection.enabledPacks.includes('gis-pack-geoai-dev')) policy.config.authoring = true
+  let modelSkills = base.packProfile.modelSkills
+  if (selection.enabledPacks.includes(developerPack)) {
+    policy.config.authoring = true
+    const coreSkills = source.profiles['gis-dev-authoring'].launcherCoreSkills
+    if (coreSkills.some(skill => !base.packProfile.modelSkills.includes(skill))) {
+      throw new Error('Developer launcher requires admitted core Skills')
+    }
+    const geoaiSkills = packs[developerPack].plugins.flatMap(id => extensionSkills.get(id) ?? [])
+    modelSkills = [...coreSkills, ...geoaiSkills]
+    const skills = skillAdmission(developerPack, modelSkills, base.packProfile.skills.filter(skill => !modelSkills.includes(skill)))
+    configureSkills(preset.plugins, modelSkills, skills)
+    const bundled = preset.plugins.find(row => row.id === 'skill-gis-bundled')
+    bundled.config.skillsRoot = { expression: 'process.env.GIS_SKILLS_ROOT ?? ' + JSON.stringify(join(root, 'skills')) }
+  }
   const moduleURL = id => {
     if (Object.hasOwn(extensionModules, id)) return pathToFileURL(join(root, extensionModules[id].file)).href
     const directory = Object.keys(directoryAliases).find(key => directoryAliases[key] === id) ?? id.slice(4)
@@ -159,7 +189,8 @@ export function launcherPatch(selection, configs = {}, platform = process.platfo
     preset.plugins.push(row)
   }
   const bridge = structuredClone(base.patch[1].insert.find(row => row.id === 'gis-context-bridge').config)
-  Object.assign(bridge, { enabledPacks: selection.enabledPacks, packRevision: selection.revision, deferredTools: selection.deferredTools })
+  Object.assign(bridge, { modelSkillAllowlist: modelSkills, enabledPacks: selection.enabledPacks,
+    packRevision: selection.revision, deferredTools: selection.deferredTools })
   return [{ insert: hosts }, activation, ...hostOverrides, { id: 'preset-gis-core', config: preset }, { id: 'gis-context-bridge', config: bridge }]
 }
 
@@ -169,6 +200,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   if (action === '--packs') {
     console.log(JSON.stringify({
       version: source.version, packs, deferredRemote: source.deferredRemote, extensionPackages, extensionModules,
+      extensionSkills: Object.fromEntries(extensionSkills),
     }))
   } else if (action === '--pack-options') {
     console.log(JSON.stringify(Object.values(packs).filter(pack => pack.kind !== 'foundation')

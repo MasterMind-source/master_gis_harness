@@ -252,7 +252,9 @@ export class QueryRunner {
         dataset,request:{ time_field:request.time_field,validity_fields:request.validity_fields,
           temporal_predicate:request.temporal_predicate,window:request.window,limit:request.limit },after,maxRows,maxResultBytes,
       }),{ flag:'wx',mode:0o400,signal })
-      const stdout = { text: await runStaged({ root: stage, worker: backendPath,
+      const stdout = { text: await runStaged({
+        governance: { workload: 'standard', cpuThreads: 1 },
+        root: stage, worker: backendPath,
         cwd: 'input', stdoutBytes: maxResultBytes + 1 }, signal) }
       const parsed = workerResult.safeParse(JSON.parse(stdout.text))
       if (!parsed.success) fail('BACKEND_UNAVAILABLE')

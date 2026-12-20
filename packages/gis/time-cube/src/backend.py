@@ -60,7 +60,10 @@ def timeline(job):
     request=job["request"]
     window=request["window"]
     start,end=micros(window["start"]),micros(window["end"])
-    step=window["step_seconds"]*1_000_000
+    seconds=window["step_seconds"]
+    if type(seconds) is not int or not 1<=seconds<=31_622_400:
+        raise Refusal("INVALID_INTERVAL")
+    step=seconds*1_000_000
     if end<=start or (end-start)%step:
         raise Refusal("INVALID_INTERVAL")
     count=(end-start)//step
@@ -167,7 +170,6 @@ def sample(index,observation,scale,offset):
 
 def reduce_bins(job,bins,grid,scale_offset):
     import numpy as np
-    import xarray as xr
 
     req=job["request"]
     shape=(len(bins),grid["height"],grid["width"])
@@ -176,21 +178,29 @@ def reduce_bins(job,bins,grid,scale_offset):
     for b,group in enumerate(bins):
         if not group:
             continue
-        values,source_valid,eligible=zip(*(sample(i,obs,*scale_offset) for _,i,obs in group),strict=True)
-        counts["n_total"][b].fill(len(group))
-        counts["n_valid"][b]=np.count_nonzero(eligible,axis=0)
-        source_count=np.count_nonzero(source_valid,axis=0)
-        counts["n_nodata"][b]=len(group)-source_count
-        counts["n_excluded_qa"][b]=source_count-counts["n_valid"][b]
-        stack=xr.DataArray(np.stack(values),dims=("observation","y","x"))
-        # Pre-scaling by the group size is unnecessary for normal data but very large finite
-        # values can overflow the reduction. Refuse a supported non-finite aggregation.
-        with np.errstate(invalid="ignore",over="ignore"):
-            stat=stack.count("observation") if req["operation"]=="count" else stack.mean("observation",skipna=True)
-        supported=counts["n_valid"][b]>=req["min_valid"]
-        if not np.isfinite(stat.values[supported]).all():
+        totals,valid,qa,nodata=(counts[name][b] for name in COUNTS)
+        totals.fill(len(group))
+        average=np.zeros(shape[1:],dtype=np.float64) if req["operation"]=="mean" else None
+        for _,index,observation in group:
+            values,source_valid,eligible=sample(index,observation,*scale_offset)
+            valid+=eligible
+            nodata+=~source_valid
+            qa+=source_valid & ~eligible
+            if average is not None:
+                old=average[eligible]
+                current=values[eligible]
+                n=valid[eligible]
+                same_sign=np.signbit(old)==np.signbit(current)
+                merged=np.empty_like(old)
+                merged[same_sign]=old[same_sign]+(current[same_sign]-old[same_sign])/n[same_sign]
+                differing=~same_sign
+                merged[differing]=old[differing]*(1-1/n[differing])+current[differing]/n[differing]
+                average[eligible]=merged
+        stat=valid if average is None else average
+        supported=valid>=req["min_valid"]
+        if not np.isfinite(stat[supported]).all():
             raise Refusal("QC_FAILED")
-        out[b]=np.where(supported,stat.values,np.nan)
+        out[b]=np.where(supported,stat,np.nan)
     if not np.array_equal(counts["n_total"],counts["n_valid"]+counts["n_excluded_qa"]+counts["n_nodata"]):
         raise Refusal("QC_FAILED")
     return out,counts
@@ -240,25 +250,46 @@ def write_cube(path,req,grid,variable,unit,start,step,out,counts):
     dataset.close()
     return time,bounds,x,y
 
-def check_cube(path,grid,coords,values,counts,minimum):
+def check_cube(path,grid,coords,values,counts,minimum,unit,operation):
     import netCDF4
     import numpy as np
 
     time,bounds,x,y=coords
     with netCDF4.Dataset(path,mode="r") as ds:
         ds.set_auto_maskandscale(False)
-        if set(ds.dimensions)!={"time","bounds","y","x"} or len(ds.dimensions["bounds"])!=2:
-            raise Refusal("QC_FAILED")
-        if ds["value"].dimensions!=("time","y","x") or ds["crs"].crs_wkt!=grid["wkt"] or ds["time"].bounds!="time_bounds":
+        dimensions=("time","y","x")
+        if (set(ds.dimensions)!={"time","bounds","y","x"} or len(ds.dimensions["bounds"])!=2
+            or set(ds.variables)!={"time","time_bounds","x","y","value","crs",*COUNTS}
+            or ds.Conventions!="CF-1.9" or ds.interval!="[start,end)" or ds.min_valid!=minimum
+            or ds["value"].dimensions!=dimensions or ds["value"].units!=unit
+            or ds["value"].grid_mapping!="crs" or ds["value"].dtype!=np.dtype("float64")
+            or not np.isnan(ds["value"]._FillValue) or ds["crs"].crs_wkt!=grid["wkt"]
+            or ds["crs"].GeoTransform!=" ".join(map(str,grid["affine"]))
+            or ds["time"].bounds!="time_bounds" or ds["time"].calendar!="proleptic_gregorian"
+            or ds["time"].units!=CF_TIME or ds["time"].dtype!=np.dtype("int64")
+            or ds["time_bounds"].dimensions!=("time","bounds")):
             raise Refusal("QC_FAILED")
         if not all(np.array_equal(ds[name][:],data) for name,data in zip(("time","time_bounds","x","y"),coords,strict=True)):
             raise Refusal("QC_FAILED")
-        if not all(np.array_equal(ds[name][:],data) for name,data in counts.items()):
-            raise Refusal("QC_FAILED")
-        if not np.array_equal(ds["value"][:],values,equal_nan=True) or not np.array_equal(
-            np.isnan(ds["value"][:]),counts["n_valid"]<minimum
-        ):
-            raise Refusal("QC_FAILED")
+        totals={name:0 for name in COUNTS}
+        unsupported=0
+        for name in COUNTS:
+            if ds[name].dimensions!=dimensions or ds[name].dtype!=np.dtype("int32") or ds[name].units!="1":
+                raise Refusal("QC_FAILED")
+        for b in range(len(time)):
+            actual={name:ds[name][b] for name in COUNTS}
+            if not all(np.array_equal(data,counts[name][b]) for name,data in actual.items()):
+                raise Refusal("QC_FAILED")
+            measured=ds["value"][b]
+            nodata=actual["n_valid"]<minimum
+            if (not np.array_equal(measured,values[b],equal_nan=True) or not np.array_equal(np.isnan(measured),nodata)
+                or (operation=="count" and not np.array_equal(measured[~nodata],actual["n_valid"][~nodata]))):
+                raise Refusal("QC_FAILED")
+            for name,data in actual.items():
+                totals[name]+=int(data.sum(dtype=np.int64))
+            unsupported+=int(np.count_nonzero(nodata))
+        return totals,unsupported
+
 
 def write_qa(path,grid,counts):
     """Store each bin's support counts in NetCDF order, including zero support."""
@@ -306,12 +337,11 @@ def execute(job,profile):
     variable=job["observations"][0]["variable"]
     unit="1" if req["operation"]=="count" else req["unit"]
     coords=write_cube(outfile,req,grid,variable,unit,start,step,values,counts)
-    check_cube(outfile,grid,coords,values,counts,req["min_valid"])
-    total={name:int(data.sum(dtype=np.int64)) for name,data in counts.items()}
+    total,unsupported=check_cube(outfile,grid,coords,values,counts,req["min_valid"],unit,req["operation"])
     if total["n_total"]!=grid["width"]*grid["height"]*len(job["observations"]):
         raise Refusal("QC_FAILED")
     summary=dict(observations=len(job["observations"]),bins=len(bins),empty_bins=sum(not group for group in bins),
-                 output_cells=values.size,unsupported_cells=int(np.count_nonzero(np.isnan(values))),**total)
+                 output_cells=values.size,unsupported_cells=unsupported,**total)
     packages=profile["packages"]
     backend={name:packages[name] for name in ("xarray","rasterio","netcdf4","numpy")}
     backend.update(gdal=rasterio.__gdal_version__,proj=pyproj.proj_version_str,lock_sha256=profile["lock_sha256"])
@@ -353,6 +383,6 @@ if __name__=="__main__":
         result=dict(status="error",code="BUDGET_EXCEEDED")
     except OSError as error:
         result=dict(status="error",code="BUDGET_EXCEEDED" if error.errno==errno.EFBIG else "QC_FAILED")
-    except (RuntimeError,ValueError,OverflowError):
+    except (RuntimeError,ValueError,OverflowError,KeyError,AttributeError):
         result=dict(status="error",code="QC_FAILED")
     print(encode(result))

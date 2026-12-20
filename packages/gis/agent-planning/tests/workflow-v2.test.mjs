@@ -9,6 +9,8 @@ import {
   computeParamsDigest, gisWorkflowV2Schema, lookupWorkflowToolContract, WorkflowValidationError,
 } from '../src/index.ts'
 import { workflowToolContractSchema } from '../src/workflow-contracts.ts'
+import generated from '../src/workflow-contracts.generated.ts'
+import { gisCapability, gisResourceBudget } from '@deepseek-ai/dsh-gis-plugin-catalog/contracts'
 
 const fixture = new URL('./fixtures/gis-workflow.v2.json', import.meta.url)
 const workflow = () => JSON.parse(readFileSync(fixture, 'utf8'))
@@ -269,6 +271,32 @@ test('all 26 tools owned by the 11 core catalog entries have explicit reviewed c
   assert.equal(lookupWorkflowToolContract('constructor'), undefined)
   assert.equal(lookupWorkflowToolContract('gis-coordinate'), undefined)
   const draft = workflow()
-  node(draft, 'metric-buffer').toolName = (await catalog.getCatalogEntry('gis-vector-topology')).tools[0].name
+  node(draft, 'metric-buffer').toolName = (await catalog.getCatalogEntry('gis-ext-qgis-processing')).tools[0].name
   refuses(draft, 'UNDECLARED_WORKFLOW_CONTRACT', { nodeId: 'metric-buffer' })
+})
+
+test('every generated tool contract resolves under its audited registration', () => {
+  for (const [name, expected] of Object.entries(generated)) {
+    assert.ok(gisCapability(name), name)
+    const actual = lookupWorkflowToolContract(name)
+    assert.deepEqual(actual, expected)
+    assert.equal(workflowToolContractSchema.safeParse(actual).success, true, name)
+    const budget = gisResourceBudget(name)
+    if (budget) {
+      assert.equal(budget.workload, actual.resourceClass, name)
+      assert.equal(budget.training, false, name)
+    }
+  }
+})
+
+test('accepts a projected NDVI raster with a declared unitless data value', () => {
+  const tool = 'raster.spectral_index'
+  assert.equal(lookupWorkflowToolContract(tool)?.resourceClass, 'raster_heavy')
+  const draft = { ...workflow(), nodes: [
+    { kind: 'tool', nodeId: 'spectral', toolName: tool, params: { input: 'bands.tiff' },
+      declaredCrs: 'EPSG:32654', declaredUnit: 'unitless' },
+  ], edges: [] }
+  assert.equal(plan(compileGisWorkflowV2(draft), 'spectral').outputs.indexRaster.unit, 'unitless')
+  draft.nodes[0].declaredUnit = 'degree'
+  refuses(draft, 'UNIT_MISMATCH')
 })

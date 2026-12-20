@@ -1,127 +1,88 @@
-"""Reviewed workflow ports for the Stage 1 tools, keyed by canonical registration."""
+"""Reviewed fallback workflow ports for tools with no package declaration."""
 
 
-def port(name, data_type, crs='any_declared', unit='any_declared', **fields):
-    return dict(name=name, dataType=data_type, crsPolicy=crs, unitPolicy=unit, **fields)
+def state(data_type, effects):
+    output = dict(name='result', dataType=data_type, crsPolicy='not_spatial', unitPolicy='unitless')
+    return dict(contractVersion='1', inputs=[], outputs=[output], sideEffects=effects,
+                authScope='session_tool', resourceClass='standard', idempotent=effects == 'read_only')
 
-
-def value(name, data_type, **fields):
-    return port(name, data_type, 'not_spatial', 'unitless', **fields)
-
-
-def same(name, data_type, source, **fields):
-    return port(name, data_type, 'same_as_input', 'same_as_input', sameAsInput=source, **fields)
-
-
-def metric(name, data_type, **fields):
-    return port(name, data_type, 'projected', 'meter', **fields)
-
-
-def contract(inputs, outputs, workload, *, effects='workspace_write', scope='workspace', whitelist=None):
-    row = dict(contractVersion='1', inputs=inputs, outputs=outputs, sideEffects=effects,
-               authScope=scope, resourceClass=workload, idempotent=effects == 'read_only')
-    if whitelist is not None:
-        row['safeAiParamWhitelist'] = whitelist
-    return row
-
-
-def raster(inputs, outputs):
-    return contract(inputs, outputs, 'raster_heavy')
-
-
-def vector(inputs, outputs, **fields):
-    return contract(inputs, outputs, 'vector_heavy', **fields)
-
-
-def state(data_type, effects, scope, inputs=()):
-    return contract(list(inputs), [value('result', data_type)], 'standard', effects=effects, scope=scope)
-
-
-overlay_crs = ['EPSG:4326', 'EPSG:32654']
-overlay = vector([
-    port('input', 'vector', required=True, crsChoices=overlay_crs),
-    same('overlay', 'vector', 'input', required=True),
-], [same('output', 'vector', 'input')])
 
 WORKFLOWS = {
-    'gis-raster-io': {
-        'raster.inspect': contract([port('input', 'raster', required=True)], [value('result', 'raster-descriptor')],
-                                   'standard', effects='read_only'),
-    },
-    'gis-raster-statistics': {
-        'raster.band_statistics': raster(
-            [metric('input', 'raster', required=True), same('mask', 'raster', 'input')],
-            [value('output', 'raster-statistics')]),
-        'raster.sample_points': raster(
-            [port('raster', 'raster', required=True), port('table', 'point-table', 'geographic', 'degree',
-                                                        required=True, crsFromParam='tableEpsg')],
-            [value('output', 'point-samples')]),
-        'raster.zonal_statistics': raster(
-            [metric('raster', 'raster', required=True), same('zones', 'vector', 'raster', required=True)],
-            [value('output', 'zonal-statistics')]),
-    },
-    'gis-raster-algebra': {
-        'raster.algebra': raster(
-            [port('inputs', 'raster-band[]', required=True), same('explicitMask', 'raster-mask', 'inputs')],
-            [same('output', 'raster', 'inputs')]),
-        'raster.mask_reclass': raster(
-            [port('input', 'raster-band', required=True), same('mask', 'raster-mask', 'input', required=True)],
-            [same('output', 'raster', 'input')]),
-    },
-    'gis-raster-grid': {
-        'raster.clip_by_polygon': raster(
-            [port('input', 'raster', required=True), same('polygon', 'vector', 'input', required=True)],
-            [same('output', 'raster', 'input')]),
-        'raster.prepare_pair': raster(
-            [port('reference', 'raster', required=True), same('target', 'raster', 'reference', required=True)],
-            [value('result', 'raster-pair-receipt')]),
-        'raster.warp_to_grid': raster(
-            [port('reference', 'raster', required=True), port('input', 'raster', required=True)],
-            [same('output', 'raster', 'reference')]),
-    },
-    'gis-vector-geometry': {
-        'vector.buffer': vector([metric('input', 'vector', required=True)], [same('output', 'vector', 'input')],
-                                whitelist={'segments': {'enum': [8, 16, 24, 32, 48, 64]}}),
-        'vector.geometry.measure': vector([metric('input', 'vector', required=True)], [same('output', 'vector', 'input')]),
-        'vector.geometry.repair': vector([port('input', 'vector', required=True)], [same('output', 'vector', 'input')]),
-        'vector.geometry.simplify': vector([metric('input', 'vector', required=True)], [same('output', 'vector', 'input')]),
-    },
-    'gis-vector-overlay': {f'vector.overlay.{operation}': overlay
-                           for operation in ('difference', 'erase', 'intersection', 'union')},
-    'gis-vector-spatial-join': {
-        'spatial.relate': vector(
-            [port('a', 'vector', required=True), same('b', 'vector', 'a', required=True)],
-            [same('output', 'vector', 'a', unavailableWithParam='group_by'), value('result', 'relation-receipt')]),
-    },
-    'gis-coordinate': {
-        'vector.reproject': vector(
-            [port('input', 'vector', required=True, crsChoices=['EPSG:4326'])],
-            [metric('output', 'vector', crsFromParam='targetCrs', crsChoices=['EPSG:32654', 'EPSG:26918'])]),
-    },
-    'gis-io-convert': {
-        'gis_io_convert.batch': contract([value('items', 'conversion-item[]', required=True)],
-                                         [value('result', 'conversion-receipt')], 'standard'),
-    },
     'gis-asset-registry': {
-        'gis.asset.activate': state('asset-activation', 'workspace_write', 'session_tool'),
-        'gis.asset.install': state('asset-installation', 'workspace_write', 'session_tool'),
-        'gis.asset.list': state('asset-inventory', 'read_only', 'session_tool'),
-        'gis.asset.rollback': state('asset-activation', 'workspace_write', 'session_tool'),
-        'gis.asset.uninstall': state('asset-removal', 'workspace_write', 'session_tool'),
+        'gis.asset.activate': state('asset-activation', 'workspace_write'),
+        'gis.asset.install': state('asset-installation', 'workspace_write'),
+        'gis.asset.list': state('asset-inventory', 'read_only'),
+        'gis.asset.rollback': state('asset-activation', 'workspace_write'),
+        'gis.asset.uninstall': state('asset-removal', 'workspace_write'),
     },
     'gis-hardware-advisor': {
-        'gis_hardware_advise': state('hardware-advice', 'read_only', 'session_tool'),
+        'gis_hardware_advise': state('hardware-advice', 'read_only'),
     },
 }
 
 
-def workflow_contracts(capabilities):
-    """Check each reviewed owner's full tool inventory against audited static registrations."""
+def workflow_contracts(capabilities, declared):
+    """Fill gaps with reviewed Stage 1 declarations and retain exact tool ownership."""
     rows = {}
     for owner, tools in WORKFLOWS.items():
-        actual = {name for name, row in capabilities.items() if row['id'] == owner}
-        if actual != tools.keys():
-            raise ValueError(f'workflow contracts disagree with static tools: {owner}: {actual ^ tools.keys()}')
         for tool, row in tools.items():
+            if capabilities.get(tool, {}).get('id') != owner:
+                raise ValueError(f'workflow contract owner mismatch: {owner}/{tool}')
+            if tool in declared:
+                continue
             rows[tool] = dict(toolName=tool, **row)
-    return rows
+    return {**rows, **declared}
+
+
+NON_TRAINING = {'raster_heavy', 'vector_heavy', 'pointcloud_3d', 'photogrammetry', 'qgis_render', 'standard'}
+
+
+def package_workflows(package, static, tools, owner, tool_groups=None):
+    """Bind declarations to complete canonical owners, keeping Host service metadata separate."""
+    declared = package.get('workflowContract', {})
+    if not isinstance(declared, dict):
+        raise ValueError(f'invalid workflow declaration: {owner}')
+    declared = dict(declared)
+    for declaration in static['contracts']:
+        entries = {declaration['toolName']: declaration} if 'toolName' in declaration else declaration
+        if declared.keys() & entries.keys():
+            raise ValueError(f'duplicate workflow declarations: {owner}')
+        declared.update(entries)
+    if any(not isinstance(row, dict) or row.get('toolName') != name for name, row in declared.items()):
+        raise ValueError(f'workflow declaration name mismatch: {owner}')
+    service = declared.pop(owner, None) if not tools and package.get('dshGis', {}).get('kind') == 'service' else None
+    groups = tool_groups if tool_groups is not None else {owner: tools}
+    expected = {name for names in groups.values() if declared.keys() & set(names) for name in names}
+    if declared.keys() != expected:
+        raise ValueError(f'workflow declarations disagree with static tools: {owner}: {declared.keys() ^ expected}')
+    budgets = [package['resourceBudget']] if 'resourceBudget' in package else static['budgets']
+    if 'resourceBudget' in package and static['budgets']:
+        raise ValueError(f'duplicate resource budget: {owner}')
+    by_class = {}
+    for raw in budgets:
+        if not isinstance(raw, dict) or raw.keys() - {
+            'workload', 'cpuThreads', 'gdalCacheMiB', 'allowGpu', 'training', 'execution'
+        }:
+            raise ValueError(f'invalid resource budget: {owner}')
+        budget = dict(execution='sandbox', allowGpu=False, training=False) | raw
+        workload = budget.get('workload')
+        if workload not in NON_TRAINING or budget['execution'] not in ('host', 'sandbox') or (
+            budget['allowGpu'] is not False or budget['training'] is not False
+        ) or any(type(budget[key]) is not int or budget[key] < 1
+                 for key in ('cpuThreads', 'gdalCacheMiB') if key in budget) or 'cpuThreads' not in budget:
+            raise ValueError(f'invalid non-training resource budget: {owner}')
+        if workload in by_class and by_class[workload] != budget:
+            raise ValueError(f'conflicting resource budgets: {owner}/{workload}')
+        by_class[workload] = budget
+    resources = {}
+    for name, row in {**declared, **({owner: service} if service else {})}.items():
+        workload = row['resourceClass']
+        if by_class:
+            if workload not in by_class:
+                raise ValueError(f'missing resource budget: {owner}/{name}')
+            resources[name] = by_class[workload]
+    if not declared and not service and by_class:
+        if tools or len(by_class) != 1:
+            raise ValueError(f'resource budget without an explicit owner: {owner}')
+        resources[owner] = next(iter(by_class.values()))
+    return declared, resources, service

@@ -78,11 +78,11 @@ A 字段保留名称；B 字段使用 `overlay_` 前缀。前缀、大小写不�
 
 ### Verification
 
-将 `GIS_PYTEST_PYTHON` 设为已安装 pytest 的解释器，然后在任务环境运行 `"$GIS_PYTEST_PYTHON" -B -m pytest -p no:cacheprovider -q packages/gis/vector-overlay/tests`。pytest 解释器调用 `/usr/bin/python3` 运行 QGIS/OGR。`tests/test-isolated.py --host <built-DSH-root> --output <task-output>` 执行严格包编译、真实包内 tsdown 构建、构建后类型检查、npm 打包、解包及基于只读 Host peer 的原生/Loader 执行。构建与测试实例留在任务内，不改共享产物和锁文件。
+将 `GIS_PYTEST_PYTHON` 设为已安装 pytest 的解释器，然后在任务环境运行 `"$GIS_PYTEST_PYTHON" -B -m pytest -p no:cacheprovider -q packages/gis/vector-overlay/tests`。pytest 解释器调用 `/usr/bin/python3` 运行 QGIS/OGR。`tests/test-isolated.py --host <built-DSH-root> --output <output-directory>` 执行严格包编译、真实包内 tsdown 构建、构建后类型检查、npm 打包、解包及基于只读 Host peer 的原生/Loader 执行。构建与测试实例留在任务内，不改共享产物和锁文件。
 
 手工编写的 [SDK 场景](../../../snapshots/sdk/gis-vector-overlay/snapshot.yml) 通过场景专用 patch 启动真实 `dsh --profile sdk-minimal` 进程，无 API 凭据重放持久 Session。它检查四个 Tool 注册、依次执行 intersection 与 union、比较完整工作区，并用独立 OGR 检查精确几何、schema、int64/null 属性与来源关联。比较前验证原始输出哈希与 SQLite 完整性；仅在比较副本中稳定 GeoPackage 时间戳与配对 SQLite 事务计数器。真实 Session/输出文件不变。
 
-运行 `"$GIS_PYTEST_PYTHON" -B packages/gis/vector-overlay/tests/test-session-replay.py --host <built-DSH-root> --output <new-task-output-directory>`，利用任务私有依赖链接构建/打包适配层、重放 Session 并检查语料所有权与规范化固定点。此测试仅适用于 Linux，要求上述精确受管运行时与既有 Host 构建依赖；不下载依赖。runner 删除临时依赖投影，保留日志、哈希、tarball 与包内生成的 `lib/` 供检查。
+运行 `"$GIS_PYTEST_PYTHON" -B packages/gis/vector-overlay/tests/test-session-replay.py --host <built-DSH-root> --output <output-directory>`，利用任务私有依赖链接构建/打包适配层、重放 Session 并检查语料所有权与规范化固定点。此测试仅适用于 Linux，要求上述精确受管运行时与既有 Host 构建依赖；不下载依赖。runner 删除临时依赖投影，保留日志、哈希、tarball 与包内生成的 `lib/` 供检查。
 
 -----
 
@@ -101,9 +101,13 @@ A 字段保留名称；B 字段使用 `overlay_` 前缀。前缀、大小写不�
 <details>
 <summary>维护者验证范围</summary>
 
-D0 夹具是专门编写的精确多边形与属性，以 CC0 供测试使用。隔离报告记录命令、运行时/peer 版本、源码哈希、tarball 身份与实例清理。它验证打包产物的原生执行和真实 cordis.yml 加载，不代表正式集成或宿主 Acceptance。Main 负责这些独立决定。
+用于包验证的合成多边形和属性采用 CC0 许可。
 
 </details>
+
+## 工作流执行
+
+叠加工作进程申请一个 CPU 线程。工作流输入采用相同的坐标参考系和坐标单位，声明将其传递到输出。
 
 <a id="model-experience"></a>
 ## 模型体验
@@ -127,6 +131,6 @@ Tool schema 在调用间保持稳定。参数、路径、哈希与执行身份�
 
 
 - 要求 Linux 文件描述符与硬链接语义；Windows 和 macOS 为 UNVERIFIED。获准 QGIS 系统运行时是明确部署前提。
-- D0 精确夹具验证有界工程行为。真实 D2/D3 数据、科学/业务有效性、完整依赖/许可证闭包、PluginManager 安装/移除及 HMR 仍为 UNVERIFIED。
+- 验证覆盖精确的合成几何。科学与业务适用性需用代表性数据独立核查。
 - 不提供修复、重投影、任意 Processing、其他 CRS、Z/M/曲线、点/线、日期/二进制/列表字段、测量或拓扑规则验证。跨日期变更线和球面拓扑不在此平面 API 范围。
 - 成对 QC 与内存 Processing 限制实际数据规模。资源配置不构成内核内存/CPU/磁盘配额。全仓集成检查与包测试分开执行。

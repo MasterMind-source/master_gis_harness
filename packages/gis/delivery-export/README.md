@@ -23,6 +23,8 @@ The ZIP receipt includes a `gis.receipt.v2` card for source and archive byte cou
 
 The audited producer entry must grant `delivery` for the primary artifact kind. A valid preview receipt alone cannot authorize a ZIP member.
 
+For `bundle-typed-v2`, supply the primary path and call ID plus one to seven distinct `additionalCallIds` from the same source Session. Each recorded GeoPackage or PNG must declare its CRS. The ordered ZIP contains spatial data or map images, `report.json` and `MANIFEST_SHA256.json`. A separate read-only sandbox run verifies each member, including both JSON documents, before publication. The receipt lists `members` and `manifest`. The archive hash in the verified facts covers the complete manifest and all member bytes.
+
 ## Model Experience
 
 ### Archive receipt
@@ -41,6 +43,6 @@ Appending the receipt preserves the existing prefix. Enabling or disabling the t
 
 ## Known Limitations and Deferred Work
 
-- Version 0.2 reads native event pairs directly. No other GIS tool is required. Deploy Session persistence and bind the exact root before enabling. Unknown producer versions fail closed. Layout receipts require the PyQGIS 3.44.12-Solothurn schema. TIFF export is unavailable. Validation covers headers and bytes, not GIS semantics. Logical logs are limited to 16 MiB and 20000 events. Use uncompressed local logs.
+- Session logs must be local, uncompressed and within 16 MiB and 20000 events. Unknown producer versions fail closed. Layout receipts require PyQGIS 3.44.12-Solothurn. The exporter checks recorded CRS declarations and file headers. It does not certify spatial accuracy.
 
-- ZIP_STORED members stream in 64 KiB chunks. At most four sources, one 64 KiB manifest and 128 KiB total overhead are allowed. The runner reopens the archive read-only and commits by exclusive rename after Session version checks. An unknown outcome blocks further exports pending reconciliation. Reservations belong to the active Session in one process. Use a single owner. Cross-process coordination, restart accounting and forced interruption of blocked kernel I/O remain unsupported.
+- ZIP_STORED members stream in 64 KiB chunks. Typed bundles allow eight sources and legacy modes allow up to four. The manifest is limited to 64 KiB and total overhead to 128 KiB. Publication uses exclusive rename after Session checks. An unknown outcome blocks exports pending reconciliation. Reservations require one process per active Session and do not survive restarts.

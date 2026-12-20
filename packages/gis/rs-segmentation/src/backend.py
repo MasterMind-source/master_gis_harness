@@ -71,6 +71,8 @@ def open_grid(gdal, osr, path):
     crs = dataset.GetSpatialRef()
     registration = dataset.GetMetadataItem('AREA_OR_POINT')
     require(transform is not None and all(map(math.isfinite, transform))
+            and math.isfinite(transform[0] + width * transform[1])
+            and math.isfinite(transform[3] + height * transform[5])
             and transform[1] > 0 and transform[5] < 0 and transform[2] == transform[4] == 0
             and registration in ('Area', 'Point') and dataset.GetGCPCount() == 0
             and not dataset.GetMetadata('RPC') and not dataset.GetMetadata('GEOLOCATION')
@@ -102,6 +104,7 @@ def read_source(gdal, osr, np, retained):
     require(quality.RasterCount == 1, 'MASK_SCHEMA_INVALID')
     index, qa = ndvi.GetRasterBand(1), quality.GetRasterBand(1)
     require(index.DataType == gdal.GDT_Float32 and index.GetUnitType() == '1'
+            and not math.isinf(index.GetNoDataValue() or 0)
             and index.GetScale() in (None, 1) and index.GetOffset() in (None, 0)
             and index.GetMaskFlags() in (0, gdal.GMF_ALL_VALID, gdal.GMF_PER_DATASET, gdal.GMF_NODATA)
             and index.GetColorInterpretation() in (gdal.GCI_Undefined, gdal.GCI_GrayIndex),
@@ -183,7 +186,9 @@ def table(path, header, rows):
     output = Path('/output') / path
     require(len(payload) <= LIMITS['maxCsvBytes'], 'BUDGET_EXCEEDED')
     output.write_text(payload,encoding='ascii')
-    require(output.read_text(encoding='ascii') == payload, 'OUTPUT_QC_FAILED')
+    with output.open(encoding='ascii', newline='') as stream:
+        require(stream.readline() == header + '\n', 'OUTPUT_QC_FAILED')
+        return [tuple(map(int, line.rstrip('\n').split(','))) for line in stream]
 
 
 def compute(gdal, osr, np, request):
@@ -207,8 +212,8 @@ def compute(gdal, osr, np, request):
         rows = ((number,int(bins.flat[cell]),int(size),int(cell)//width,int(cell)%width)
                 for number,(cell,size) in enumerate(zip(starts,sizes,strict=True),1))
         graph = list(shared_edges(np,labels))
-        table('objects.csv',OBJECT_HEADER,rows)
-        table('adjacency.csv',ADJACENCY_HEADER,graph)
+        object_records = table('objects.csv',OBJECT_HEADER,rows)
+        adjacency_records = table('adjacency.csv',ADJACENCY_HEADER,graph)
         path = Path('/output/segments.tif')
         options = ['TILED=YES','COMPRESS=DEFLATE','NUM_THREADS=1','BIGTIFF=NO']
         with gdal.GetDriverByName('GTiff').Create(str(path),width,height,1,gdal.GDT_UInt32,options) as raster:
@@ -226,11 +231,18 @@ def compute(gdal, osr, np, request):
         require(out.RasterCount == 1 and same_grid(crs,grid,out_crs,out_grid)
                 and all(out.GetMetadataItem(key) == value for key,value in metadata.items()), 'OUTPUT_QC_FAILED')
         band = out.GetRasterBand(1)
+        stored = band.ReadAsArray()
         require(band.DataType == gdal.GDT_UInt32 and band.GetDescription() == 'region_id'
-                and band.GetNoDataValue() == 0 and np.array_equal(band.ReadAsArray(),labels), 'OUTPUT_QC_FAILED')
+                and band.GetNoDataValue() == 0 and np.array_equal(stored,labels), 'OUTPUT_QC_FAILED')
+        observed_sizes = np.bincount(stored.ravel(), minlength=count+1)[1:]
+        expected_records = [(number, int(bins.flat[cell]), int(size), int(cell) // width, int(cell) % width)
+                            for number, (cell, size) in enumerate(zip(starts, observed_sizes, strict=True), 1)]
+        require(object_records == expected_records and adjacency_records == list(shared_edges(np, stored)),
+                'OUTPUT_QC_FAILED')
+        source_counts['eligible'] = int(observed_sizes.sum())
         return dict(status='ok', **grid, pixelCount=width*height, sourceCounts=source_counts,
-                    objectCount=count, largestObjectPixels=int(sizes.max()), adjacencyCount=len(graph),
-                    sharedEdgeCount=sum(row[2] for row in graph))
+                    objectCount=len(observed_sizes), largestObjectPixels=int(observed_sizes.max()),
+                    adjacencyCount=len(adjacency_records), sharedEdgeCount=sum(row[2] for row in adjacency_records))
 
 
 def main():

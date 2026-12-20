@@ -39,6 +39,10 @@ filled.tif 为填洼结果，conditioned.tif 为疏导平地后的流向依据�
 
 `gis.receipt.v2` 卡片将 `potentiallyTruncatedCells` 分为网格最外圈的 `edgeCells` 和其余位置的 `interiorCells`。两项均按读回标志的掩码值 2 统计，排除 NoData。上游接触边界也会使内部像元被标记。
 
+## 工作流执行
+
+地形工作进程申请一个 CPU 线程。适配器在提交流向数据包之前，依据暂存成果的回读验证绑定摘要的 `gis.receipt.v2` 事实。
+
 <a id="model-experience"></a>
 ## 模型体验
 

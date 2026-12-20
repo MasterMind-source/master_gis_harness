@@ -8,6 +8,7 @@ import { lstat,mkdir,mkdtemp,open,readdir,realpath,rm,stat,writeFile } from 'nod
 import { tmpdir } from 'node:os'
 import { isAbsolute,join,resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { isDeepStrictEqual } from 'node:util'
 import { artifactNames,prepareArgs,workerReply,type PrepareArgs } from './contract.ts'
 import type { Config,Dataset } from './index.ts'
 
@@ -188,6 +189,19 @@ export class TrajectoryRunner {
         || summary.objects>summary.segments || summary.singletons>summary.segments
         || summary.input_rows>this.config.maxRows || response.gdal!==this.config.gdalVersion) fail('QC_FAILED')
       const data=await this.readOutputs(join(runtime,'out'),response.artifacts,signal)
+      const manifest = data.get('manifest.json')
+      const qc = data.get('qc.json')
+      if (!manifest || !qc) fail('QC_FAILED')
+      const readback: unknown = JSON.parse(manifest.toString('utf8'))
+      const checks: unknown = JSON.parse(qc.toString('utf8'))
+      const artifactEntries = response.artifacts.filter(item => item.name !== 'manifest.json')
+      if (!readback || typeof readback !== 'object'
+        || !('summary' in readback) || !isDeepStrictEqual(readback.summary, summary)
+        || !('source' in readback) || !isDeepStrictEqual(readback.source, source)
+        || !('artifacts' in readback) || !isDeepStrictEqual(readback.artifacts, artifactEntries)
+        || !isDeepStrictEqual(checks, {
+          status: 'PASS', readback: true, source_conservation: true, utc_microseconds_preserved: true, summary,
+        })) fail('QC_FAILED')
       await this.publish(workspace,args.output_dir,data,signal,async()=>{
         await unchanged(sourcePath,before)
         if (this.ctx.sessions.get(session.id)!==session) fail('UNAUTHORIZED_DATASET')
@@ -227,7 +241,9 @@ export class TrajectoryRunner {
   }
 
   private async runGdal(runtime:string,signal:AbortSignal) {
-    const stdout = await runStaged({ worker: backend, root: runtime,
+    const stdout = await runStaged({
+      governance: { workload: 'vector_heavy', cpuThreads: 1 },
+      worker: backend, root: runtime,
       output: join(runtime, 'out'), probe: false, stdoutBytes: 16_384, cwd: 'scratch' }, signal)
     signal.throwIfAborted()
     const parsed=workerReply.safeParse(JSON.parse(stdout))

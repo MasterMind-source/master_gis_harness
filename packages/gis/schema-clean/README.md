@@ -84,9 +84,13 @@ The model can request the two registered tools with explicit field and validatio
 <details>
 <summary>Maintainer verification evidence</summary>
 
-The isolated build produces and tests the packed package using read-only built Host peers and temporary task-local files. It does not install this plugin into a shipped profile. The test suite creates small local GeoPackages through OGR. Research evidence (A) is the supplied GDAL/OGR selection and bounded algorithm design; candidate build evidence (B) is strict package-only TypeScript compilation, bundling and tarball inspection; Host execution evidence (C) exercises the packed artifact with actual built Cordis peers, ToolsService, native executor and local managed subprocess. The test uses a minimal Host-issued Session context, not a durable Session log or full profile launch. The isolated report records exact commands, peer revisions and versions, runtime identity, source hashes, packed artifact hash, native test output and temporary-instance removal. Package-only compilation does not establish repository-wide build or hygiene acceptance.
+Package checks use local GeoPackages from OGR and exercise the declared tool through built Cordis peers, the native executor and the managed subprocess.
 
 </details>
+
+## Workflow execution
+
+The schema worker requests one CPU thread. Its workflow declarations require workspace authorization and distinguish read-only validation from attribute cleaning that publishes a new vector file.
 
 ## Model Experience
 

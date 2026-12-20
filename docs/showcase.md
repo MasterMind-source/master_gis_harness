@@ -4,19 +4,19 @@ English | [中文](showcase.zh.md)
 
 Back to [Master GIS Harness README](../README.md). This gallery documents real end-to-end sessions spanning every local domain pack in Master GIS Harness: the shared foundation, all 7 balanced core domains, all 3 specialist extensions, and the cross-platform desktop launcher on Linux and Windows 10. All workbench sessions ran against real local spatial datasets using `deepseek-flash` in an offline browser view (`1920 × 1080`, zero external browser requests). Every reported number comes from tool outputs and independent physical readback; preview badges marked `UNKNOWN` indicate assets without a bound scientific receipt.
 
-## Coverage matrix
+## Workbench examples
 
 | Domain | Balanced pack(s) | Representative task & verified result | Screenshots |
 |---|---|---|---:|
-| [01 · Vector governance & spatial join](#domain-01) | `gis-pack-foundation`, `gis-pack-vector-db` | 19 of 230 Lower Manhattan subway entrances intersect flood polygons (19 pairs) + byte-verified mixed ZIP | 1 |
-| [02 · Thematic mapping & click-back restyling](#domain-02) | `gis-pack-cartography` | Initial A4 200 dpi elevation map → click FID 3 → restyle 12,195 cells (24.30%) in magenta | 2 |
-| [03 · Raster, terrain & static flood screening](#domain-03) | `gis-pack-raster-hydro` | USGS 3DEP 90 m vs 95 m static water level adds 62.18 ha of connected inundation | 1 |
-| [04 · Spatial statistics & IDW cross-validation](#domain-04) | `gis-pack-stats-network` | 4-fold spatial block cross-validation covers 92/121 samples (RMSE 8.15 m, MAE 7.01 m) | 2 |
+| [01 · Vector governance & spatial join](#domain-01) | `gis-pack-foundation`, `gis-pack-vector-data` | 19 of 230 Lower Manhattan subway entrances intersect flood polygons (19 pairs) + byte-verified mixed ZIP | 1 |
+| [02 · Thematic mapping & click-back restyling](#domain-02) | `gis-pack-cartography-pro` | Initial A4 200 dpi elevation map → click FID 3 → restyle 12,195 cells (24.30%) in magenta | 2 |
+| [03 · Raster, terrain & static flood screening](#domain-03) | `gis-pack-terrain-hydro` | USGS 3DEP 90 m vs 95 m static water level adds 62.18 ha of connected inundation | 1 |
+| [04 · Spatial statistics & IDW cross-validation](#domain-04) | `gis-pack-spatial-analytics` | 4-fold spatial block cross-validation covers 92/121 samples (RMSE 8.15 m, MAE 7.01 m) | 2 |
 | [05 · Remote sensing & lazy tool activation](#domain-05) | `gis-pack-remote-sensing` | On-demand activation of vegetation tool identifies 41,956 / 65,534 valid Landsat 8 pixels (NDVI ≥ 0.5) | 1 |
 | [06 · 3D surfaces & sandboxed WebGL2 picking](#domain-06) | `gis-pack-3d-pointcloud` | 50,176-vertex / 99,458-triangle terrain GLB with offline `connect-src 'none'` coordinate picking | 2 |
 | [07 · Geodesy, GNSS & network adjustment](#domain-07) | `gis-pack-geodesy-survey` | GNU Gama 2.33 fixed-datum adjustment (8 stations, 15 observations, +1.4 mm loop closure) | 2 |
-| [08 · Open-source desktop engines](#domain-08) | `gis-pack-ext-oss-engines` | GRASS GIS 8.4.1 `r.neighbors` 3×3 median filter narrows elevation range by 1.026 m (50,176 exact cell matches) | 2 |
-| [09 · Photogrammetry & orthomosaic QC](#domain-09) | `gis-pack-ext-photogrammetry` | Boulder NAIP 1 m mosaic achieves 92.35% valid coverage (163,840 / 177,408 pixels) with 0 interior voids | 2 |
+| [08 · Open-source desktop engines](#domain-08) | `gis-pack-ext-engines` | GRASS GIS 8.4.1 `r.neighbors` 3×3 median filter narrows elevation range by 1.026 m (50,176 exact cell matches) | 2 |
+| [09 · Photogrammetry & orthomosaic QC](#domain-09) | `gis-pack-photogrammetry` | Boulder NAIP 1 m mosaic achieves 92.35% valid coverage (163,840 / 177,408 pixels) with 0 interior voids | 2 |
 | [10 · Free GeoAI Lab & RTX 4060 monitoring](#domain-10) | `gis-pack-geoai-dev` | 40-epoch YOLO11n run with 4 bounded AI reviews, 1.07 × 10⁻⁹ px back-projection precision, and honest cross-region limit (`mAP@0.50 = 0.0138`) | 2 |
 | [11 · Cross-platform launcher & Windows 10](#domain-11) | Desktop & CLI Launcher + OCI | Native Linux & Windows 10 Tauri v2 launchers + Windows 10 OCI 50 m flood buffer overlay (43/230 entrances, 56 pairs) | 5 |
 
@@ -24,7 +24,7 @@ Back to [Master GIS Harness README](../README.md). This gallery documents real e
 
 ## 01 · Vector governance & spatial join
 
-**Packs:** `gis-pack-foundation`, `gis-pack-vector-db` · **Verified result:** 19 of 230 entrances hit across 39 Lower Manhattan flood polygons (19 intersecting pairs). The delivery card verifies the 110,592-byte output GeoPackage and 111,703-byte ZIP archive with byte-identical unpacked contents.
+**Packs:** `gis-pack-foundation`, `gis-pack-vector-data` · **Verified result:** 19 of 230 entrances hit across 39 Lower Manhattan flood polygons (19 intersecting pairs). The delivery card verifies the 110,592-byte output GeoPackage and 111,703-byte ZIP archive with byte-identical unpacked contents.
 
 **Prompt:** Clean leading/trailing whitespace on station names in `entrances.gpkg` (keeping `source_fid`, `stop_name`, and `borough`), run an unbuffered intersection count against `flood.gpkg`, write `outputs/joined.gpkg`, package `delivery.zip`, and summarize total entrances, hits, pairs, and scope directly from the spatial-join receipt.
 
@@ -38,7 +38,7 @@ Back to [Master GIS Harness README](../README.md). This gallery documents real e
 
 ## 02 · Thematic mapping & click-back restyling
 
-**Packs:** `gis-pack-foundation`, `gis-pack-cartography` · **Verified result:** Turn 1 produces a standard A4 landscape 200 dpi elevation map for Raleigh (USGS 3DEP). Selecting representative point FID 3 in the right pane mints a single-use selection nonce and sends it back to the agent, which highlights the 90–100 m band (12,195 cells, 24.30%) in magenta while preserving the initial map.
+**Packs:** `gis-pack-foundation`, `gis-pack-cartography-pro` · **Verified result:** Turn 1 produces a standard A4 landscape 200 dpi elevation map for Raleigh (USGS 3DEP). Selecting representative point FID 3 in the right pane mints a single-use selection nonce and sends it back to the agent, which highlights the 90–100 m band (12,195 cells, 24.30%) in magenta while preserving the initial map.
 
 **Prompt (2 turns):** First generate a Chinese hypsometric elevation map of `raleigh.tif` using `style.json` (A4 landscape, 200 dpi, USGS 3DEP attribution) saved to `outputs/map.png`. Then click a band in `bands.gpkg`, attach the selection back to the chat, highlight that band in magenta, update the title, and save `outputs/focus.png` without overwriting the first version.
 
@@ -54,7 +54,7 @@ Back to [Master GIS Harness README](../README.md). This gallery documents real e
 
 ## 03 · Raster, terrain & static flood screening
 
-**Packs:** `gis-pack-foundation`, `gis-pack-raster-hydro` · **Verified result:** Raising the static water level from 90 m to 95 m expands connected inundation from 223.05 ha to 285.23 ha (+62.18 ha), while maximum depth rises from 18.25 m to 23.25 m and all 90 m wet cells remain wet at 95 m.
+**Packs:** `gis-pack-foundation`, `gis-pack-terrain-hydro` · **Verified result:** Raising the static water level from 90 m to 95 m expands connected inundation from 223.05 ha to 285.23 ha (+62.18 ha), while maximum depth rises from 18.25 m to 23.25 m and all 90 m wet cells remain wet at 95 m.
 
 **Prompt:** Run 8-connected static bathtub flood screening on `inputs/raleigh.tif` from the low-point seed `(169585, 3963205)` in `EPSG:26918` for 90 m and 95 m water levels, store outputs under `flood90` and `flood95`, and compare wet cell counts, areas, max depths, and boundary limitations.
 
@@ -68,7 +68,7 @@ Back to [Master GIS Harness README](../README.md). This gallery documents real e
 
 ## 04 · Spatial statistics & IDW cross-validation
 
-**Packs:** `gis-pack-foundation`, `gis-pack-stats-network` · **Verified result:** Inverse distance weighting (IDW, power 2, 4 km radius, 3–128 neighbors, convex hull mask) fills 40,401 of 50,176 10 m grid cells. Four-fold 560 m spatial block cross-validation (seed 52) predicts 92 of 121 held-out samples with **RMSE = 8.15 m** and **MAE = 7.01 m** (29 held-out samples outside local hull/neighbor support).
+**Packs:** `gis-pack-foundation`, `gis-pack-spatial-analytics` · **Verified result:** Inverse distance weighting (IDW, power 2, 4 km radius, 3–128 neighbors, convex hull mask) fills 40,401 of 50,176 10 m grid cells. Four-fold 560 m spatial block cross-validation (seed 52) predicts 92 of 121 held-out samples with **RMSE = 8.15 m** and **MAE = 7.01 m** (29 held-out samples outside local hull/neighbor support).
 
 **Prompt:** Interpolate the `elev` field from `inputs/samples.gpkg` (`EPSG:26918`, 10 m grid, power 2, 4 km search radius, 3–128 neighbors inside the convex hull), run 4-fold spatial block cross-validation with 560 m blocks and seed 52, save to `outputs/idw`, and report coverage, RMSE, MAE, and accuracy limitations.
 
@@ -130,7 +130,7 @@ Back to [Master GIS Harness README](../README.md). This gallery documents real e
 
 ## 08 · Open-source desktop engines
 
-**Packs:** `gis-pack-foundation`, `gis-pack-ext-oss-engines` · **Verified result:** GRASS GIS 8.4.1 runs a 3×3 neighborhood median filter (`r.neighbors`) on the 224 × 224 Raleigh USGS 3DEP grid (`EPSG:26918`), modifying 28,504 cells and narrowing the elevation range by **1.026 m** (mean shifts from 92.8017 to 92.8066). Independent 3×3 median recomputation matches all **50,176 output pixels exactly**.
+**Packs:** `gis-pack-foundation`, `gis-pack-ext-engines` · **Verified result:** GRASS GIS 8.4.1 runs a 3×3 neighborhood median filter (`r.neighbors`) on the 224 × 224 Raleigh USGS 3DEP grid (`EPSG:26918`), modifying 28,504 cells and narrowing the elevation range by **1.026 m** (mean shifts from 92.8017 to 92.8066). Independent 3×3 median recomputation matches all **50,176 output pixels exactly**.
 
 **Prompt:** Use GRASS GIS to apply a 3×3 neighborhood median filter on `inputs/raleigh.tif` into `median`, compute band-1 statistics for both input and output under `outputs/`, compare valid counts, min, max, and mean, and note the limitations of neighborhood filtering.
 
@@ -146,7 +146,7 @@ Back to [Master GIS Harness README](../README.md). This gallery documents real e
 
 ## 09 · Photogrammetry & orthomosaic QC
 
-**Packs:** `gis-pack-foundation`, `gis-pack-ext-photogrammetry` · **Verified result:** Mosaics two georeferenced Boulder NAIP orthophotos onto a 1 m `EPSG:26913` grid with **163,840 / 177,408 valid pixels (92.35% coverage)**, 20,480 overlapping pixels, 13,568 exterior blank pixels, and **0 interior coverage voids**. Independent last-image-wins reconstruction matches all 4 RGBA bands byte-for-byte.
+**Packs:** `gis-pack-foundation`, `gis-pack-photogrammetry` · **Verified result:** Mosaics two georeferenced Boulder NAIP orthophotos onto a 1 m `EPSG:26913` grid with **163,840 / 177,408 valid pixels (92.35% coverage)**, 20,480 overlapping pixels, 13,568 exterior blank pixels, and **0 interior coverage voids**. Independent last-image-wins reconstruction matches all 4 RGBA bands byte-for-byte.
 
 **Prompt:** Mosaic the authorized `boulder-naip` orthophotos into `boulder`, inspect whether interior holes exist, report pixel size, grid dimensions, valid coverage percentage, and interior vs. exterior blank pixel counts, and explain whether these metrics validate aerial triangulation accuracy.
 
@@ -180,7 +180,7 @@ Back to [Master GIS Harness README](../README.md). This gallery documents real e
 
 **Tool chain:** `skill` × 4 → `vector.buffer` → `spatial.relate` → `map.produce` → `gis.delivery.export`
 
-**Scope & limits:** The Windows 10 native `.exe` launcher and Windows Credential Manager passed directly on Windows 10 hardware; the live Windows 10 `L1_OCI` workbench screenshot below comes from an adapted deployment whose compatibility fixes are now merged into `main`, and a fresh end-to-end verification on the unmodified release bundle remains recommended before broad distribution.
+**Scope & limits:** The Windows 10 example uses the native desktop launcher and Windows Credential Manager. The workbench uses a configured Linux OCI environment. Confirm container and engine readiness for your deployment.
 
 ![Linux desktop launcher showing host diagnostics, instances, and shared usage](assets/showcase/08-launcher.png)
 

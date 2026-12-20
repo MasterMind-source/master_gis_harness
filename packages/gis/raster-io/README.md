@@ -56,6 +56,10 @@ The Tool returns bounded metadata and warns that only one pixel per band was pro
 
 None.
 
+## Workflow execution
+
+Raster inspection uses a single-thread worker budget. Its workflow declaration treats the descriptor as a read-only report and requires explicit coordinates and units for the input raster.
+
 ## Model Experience
 
 ### Session context

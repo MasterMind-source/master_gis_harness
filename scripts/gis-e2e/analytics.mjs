@@ -72,7 +72,7 @@ export async function bindArtifacts(host,record) {
 /** Reopen each declared member, including outputs referenced by a separate manifest. */
 export async function readAnalytical(root, record, receipt, text, reopen, group) {
   const {name,args,callId} = record
-  const session = receipt.workbench.sessionId
+  const session = record.sessionId
   const members = []
   async function file(path,sha256,sizeBytes) {
     assert.match(path,/^[\w.-]+(?:\/[\w.-]+)*$/)
@@ -115,7 +115,7 @@ export async function readAnalytical(root, record, receipt, text, reopen, group)
     case 'spatial.pattern.analyze': {
       primary = args.output_name
       assert.equal(receipt.receipt_path,primary)
-      const doc = await file(primary)
+      const doc = await file(primary,receipt.output.sha256,receipt.output.sizeBytes)
       identity(doc)
       assert.deepEqual(doc.analysis,receipt.analysis)
       break
@@ -144,6 +144,9 @@ export async function readAnalytical(root, record, receipt, text, reopen, group)
         const nc = members.find(m=>m.output.path===primary).readback
         assert.equal(nc.bins,doc.time_axis.bins)
         assert.deepEqual(nc.support,qa.stats.map(b=>b.values))
+        for (const [i,key] of ['n_total','n_valid','n_excluded_qa','n_nodata'].entries()) {
+          assert.equal(doc.summary[key],qa.sums.filter((_,j)=>j%4===i).reduce((a,b)=>a+b,0))
+        }
       }
       break
     }
@@ -181,6 +184,11 @@ export async function readAnalytical(root, record, receipt, text, reopen, group)
       break
     }
     default: throw new Error('Unknown analytical result')
+  }
+  if (receipt.output?.sha256) {
+    const published = members.find(m=>m.output.path===receipt.output.path)
+    assert.equal(published?.output.sha256,receipt.output.sha256)
+    assert.equal(published.output.sizeBytes,receipt.output.sizeBytes)
   }
   const result = members.find(m=>m.output.path===primary)
   assert(result)

@@ -67,5 +67,105 @@
         "gis.provenance.query"
       ]
     }
+  },
+  "workflowContract": {
+    "gis.provenance.query": {
+      "toolName": "gis.provenance.query",
+      "contractVersion": "1",
+      "inputs": [
+        {
+          "name": "kind",
+          "dataType": "provenance-query-kind",
+          "crsPolicy": "not_spatial",
+          "unitPolicy": "unitless",
+          "required": true
+        },
+        {
+          "name": "sessionId",
+          "dataType": "session-id",
+          "crsPolicy": "not_spatial",
+          "unitPolicy": "unitless"
+        },
+        {
+          "name": "project",
+          "dataType": "workspace-id",
+          "crsPolicy": "not_spatial",
+          "unitPolicy": "unitless"
+        },
+        {
+          "name": "projectRevision",
+          "dataType": "integer",
+          "crsPolicy": "not_spatial",
+          "unitPolicy": "unitless"
+        },
+        {
+          "name": "sourceRevision",
+          "dataType": "sha256",
+          "crsPolicy": "not_spatial",
+          "unitPolicy": "unitless"
+        },
+        {
+          "name": "revision",
+          "dataType": "provenance-revision",
+          "crsPolicy": "not_spatial",
+          "unitPolicy": "unitless"
+        },
+        {
+          "name": "callId",
+          "dataType": "tool-call-id",
+          "crsPolicy": "not_spatial",
+          "unitPolicy": "unitless"
+        },
+        {
+          "name": "path",
+          "dataType": "workspace-file",
+          "crsPolicy": "not_spatial",
+          "unitPolicy": "unitless"
+        },
+        {
+          "name": "sha256",
+          "dataType": "sha256",
+          "crsPolicy": "not_spatial",
+          "unitPolicy": "unitless"
+        },
+        {
+          "name": "field",
+          "dataType": "json-pointer",
+          "crsPolicy": "not_spatial",
+          "unitPolicy": "unitless"
+        },
+        {
+          "name": "offset",
+          "dataType": "integer",
+          "crsPolicy": "not_spatial",
+          "unitPolicy": "unitless"
+        },
+        {
+          "name": "limit",
+          "dataType": "integer",
+          "crsPolicy": "not_spatial",
+          "unitPolicy": "unitless"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "result",
+          "dataType": "provenance-page",
+          "crsPolicy": "not_spatial",
+          "unitPolicy": "unitless"
+        }
+      ],
+      "sideEffects": "read_only",
+      "authScope": "session_tool",
+      "resourceClass": "standard",
+      "idempotent": true
+    }
+  },
+  "resourceBudget": {
+    "workload": "standard",
+    "execution": "host",
+    "cpuThreads": 1,
+    "allowGpu": false,
+    "training": false
   }
 }

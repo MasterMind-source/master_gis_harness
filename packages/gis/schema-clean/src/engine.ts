@@ -134,6 +134,7 @@ export class SchemaCleanEngine {
       const cleanupWarnings: string[] = []
       const { maxFileBytes, maxOutputBytes } = this.config
       return withSandbox({
+        governance: { workload: 'vector_heavy', cpuThreads: 1 },
         root, worker: helper, inputs: paths.map((path, i) => ({ path, name: i ? 'other.gpkg' : 'source.gpkg', maxBytes: maxFileBytes })),
         inputBytes: maxFileBytes * 3, outputBytes: maxOutputBytes, stdoutBytes: 1048576,
         ...(outputValue && { destination: { path: outputValue, directory: false, files: ['result.gpkg'] } }),

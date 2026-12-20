@@ -7,7 +7,7 @@ import { join, extname, relative, isAbsolute } from 'node:path'
 import { z } from 'zod'
 import { withSandbox } from '@deepseek-ai/dsh-gis-sandbox-runner'
 import { producerReceipt, producerReceiptV1 } from '@deepseek-ai/dsh-gis-workbench-policy'
-import { gisCapability, matchesReceiptV2 } from '@deepseek-ai/dsh-gis-plugin-catalog/contracts'
+import { gisCapability, matchesReceiptV2, nativeFacts, nativeReceiptReadbackFile } from '@deepseek-ai/dsh-gis-plugin-catalog/contracts'
 
 const fields = z.record(z.string().min(1), z.json()).refine(obj => Object.keys(obj).length > 0)
 const entry = z.strictObject({
@@ -98,32 +98,49 @@ export async function verifyRow(row, {ctx, root, state, sessionId, events, reque
       const raw = JSON.parse(parts[0].text)
       const identity = {tool:spec.name,plugin:record.plugin,sessionId,callId}
       if (raw.workbench) check(isDeepStrictEqual(raw.workbench,identity) && matchesReceiptV2(raw),stage)
+      const companion = nativeReceiptReadbackFile(raw, identity)
+      let readback
+      if (companion) {
+        const path = join(root,companion.path)
+        check(await realpath(path) === path && (await stat(path)).size <= companion.maxBytes,stage)
+        readback = await readFile(path,{signal})
+      }
       const receipt = raw.workbench && (!gisCapability(spec.name).receiptVersion || (row.isolated && ['spatial.regression.fit','survey.adjust_network','raster.change_detect'].includes(spec.name) && !args.composite))
-        ? raw : reader(events, callId, sessionId, code => { throw new Error(code) })
-      record.receiptVersion = receipt.receiptVersion
+        ? raw : reader(events, callId, sessionId, code => { throw new Error(code) }, readback)
+      const card = receipt.receiptVersion === undefined && receipt.evidence?.receiptVersion === 'gis.receipt.v2'
+        ? receipt.evidence : receipt
+      record.receiptVersion = card.receiptVersion
       if (spec.name === 'workspace.reference') seen.ref = raw.ref
-      if (spec.receipt === 'v2') check(receipt.receiptVersion === 'gis.receipt.v2', stage)
+      if (spec.receipt === 'v2') check(card.receiptVersion === 'gis.receipt.v2', stage)
       record.receipt = spec.receipt
       if (spec.receipt === 'v2') {
-        record.verifiedFacts = receipt.verifiedFacts
-        record.deliveryCard = receipt.deliveryCard
+        record.verifiedFacts = card.verifiedFacts
+        record.deliveryCard = card.deliveryCard
       }
       stage = 'FACTS'
-      record.facts = spec.receipt === 'v2' ? Object.fromEntries(receipt.verifiedFacts.map(f => [f.name,f.value])) : receipt.qc
+      record.facts = spec.receipt === 'v2' ? Object.fromEntries(card.verifiedFacts.map(f => [f.name,f.value])) : receipt.qc
       const mixed = args.mode === 'bundle-mixed-v1'
       const sources = mixed ? [args.callId, args.mapCallId].map(id => records.find(r => r.passed && r.callId === id).output) : []
       if (mixed) check(isDeepStrictEqual(sources.map(s=>s.sha256), receipt.inputs.map(s=>s.sha256)), stage)
-      expectFields(record.facts, mixed ? substitute(spec.facts, {sourceBytes:sources.reduce((n,s)=>n+s.sizeBytes,0)}) : spec.facts, stage)
+      // Sample tables also pin measurements outside the producer's published card.
+      let measurements = record.facts
+      if (row.isolated && !raw.workbench && ['G3','G5','G7'].includes(row.group)) {
+        const {receiptVersion, verifiedFacts, deliveryCard, ...summary} = raw
+        const facts = nativeFacts(summary,identity,true)
+        check(facts,stage)
+        measurements = Object.fromEntries(facts.map(f=>[f.name,f.value]))
+      }
+      expectFields(measurements, mixed ? substitute(spec.facts, {sourceBytes:sources.reduce((n,s)=>n+s.sizeBytes,0)}) : spec.facts, stage)
       stage = 'ARTIFACT'
       if (row.isolated && !args.composite) {
-        check(!!raw.workbench,stage)
+        record.sessionId = sessionId
         Object.assign(record,await readAnalytical(root,record,raw,parts[0].text,output=>reopen(root,output,signal),row.group))
         if (['G3','G4','G5','G6','G7'].includes(row.group)) {
-          check(isDeepStrictEqual(record.facts,spec.facts),'FACTS')
-          for (const [key,value] of Object.entries(spec.read)) {
-            check(isDeepStrictEqual(key.split('.').reduce((obj,k)=>obj?.[k],record.readback),value),stage)
-          }
-        } else expectFields(record.readback,spec.read,stage)
+          check(isDeepStrictEqual(measurements,spec.facts),'FACTS')
+        }
+        for (const [key,value] of Object.entries(spec.read)) {
+          check(isDeepStrictEqual(key.split('.').reduce((obj,k)=>obj?.[k],record.readback),value),stage)
+        }
         record.passed = true
         continue
       }

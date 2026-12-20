@@ -9,6 +9,8 @@
     "maxBundleBytes": 33554432,
     "maxResultBytes": 262144,
     "maxReplyBytes": 8192,
+    "maxDecodedPositions": 2000000,
+    "maxDecodedElements": 4000000,
     "maxLayers": 128,
     "maxResources": 64,
     "maxAbsCoordinateM": 10000000,

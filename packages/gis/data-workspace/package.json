@@ -93,5 +93,144 @@
         "workspace.resolve"
       ]
     }
+  },
+  "workflowContract": {
+    "workspace.discover": {
+      "toolName": "workspace.discover",
+      "contractVersion": "1",
+      "inputs": [
+        {
+          "name": "path",
+          "dataType": "workspace-directory",
+          "crsPolicy": "not_spatial",
+          "unitPolicy": "unitless",
+          "required": true
+        },
+        {
+          "name": "version",
+          "dataType": "directory-version",
+          "crsPolicy": "not_spatial",
+          "unitPolicy": "unitless"
+        },
+        {
+          "name": "offset",
+          "dataType": "integer",
+          "crsPolicy": "not_spatial",
+          "unitPolicy": "unitless"
+        },
+        {
+          "name": "limit",
+          "dataType": "integer",
+          "crsPolicy": "not_spatial",
+          "unitPolicy": "unitless"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "result",
+          "dataType": "workspace-directory-page",
+          "crsPolicy": "not_spatial",
+          "unitPolicy": "unitless"
+        }
+      ],
+      "sideEffects": "read_only",
+      "authScope": "workspace",
+      "resourceClass": "standard",
+      "idempotent": true
+    },
+    "workspace.initializeDirectory": {
+      "toolName": "workspace.initializeDirectory",
+      "contractVersion": "1",
+      "inputs": [
+        {
+          "name": "path",
+          "dataType": "workspace-directory",
+          "crsPolicy": "not_spatial",
+          "unitPolicy": "unitless",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "name": "result",
+          "dataType": "workspace-initialization",
+          "crsPolicy": "not_spatial",
+          "unitPolicy": "unitless"
+        }
+      ],
+      "sideEffects": "workspace_write",
+      "authScope": "workspace",
+      "resourceClass": "standard",
+      "idempotent": false
+    },
+    "workspace.reference": {
+      "toolName": "workspace.reference",
+      "contractVersion": "1",
+      "inputs": [
+        {
+          "name": "path",
+          "dataType": "workspace-file",
+          "crsPolicy": "not_spatial",
+          "unitPolicy": "unitless",
+          "required": true
+        },
+        {
+          "name": "layer",
+          "dataType": "string",
+          "crsPolicy": "not_spatial",
+          "unitPolicy": "unitless"
+        },
+        {
+          "name": "metadata",
+          "dataType": "dataset-annotations",
+          "crsPolicy": "not_spatial",
+          "unitPolicy": "unitless"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "ref",
+          "dataType": "dataset-reference",
+          "crsPolicy": "not_spatial",
+          "unitPolicy": "unitless"
+        }
+      ],
+      "sideEffects": "read_only",
+      "authScope": "workspace",
+      "resourceClass": "standard",
+      "idempotent": true
+    },
+    "workspace.resolve": {
+      "toolName": "workspace.resolve",
+      "contractVersion": "1",
+      "inputs": [
+        {
+          "name": "ref",
+          "dataType": "dataset-reference",
+          "crsPolicy": "not_spatial",
+          "unitPolicy": "unitless",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "name": "result",
+          "dataType": "workspace-file-reference",
+          "crsPolicy": "not_spatial",
+          "unitPolicy": "unitless"
+        }
+      ],
+      "sideEffects": "read_only",
+      "authScope": "workspace",
+      "resourceClass": "standard",
+      "idempotent": true
+    }
+  },
+  "resourceBudget": {
+    "workload": "standard",
+    "execution": "host",
+    "cpuThreads": 1,
+    "allowGpu": false,
+    "training": false
   }
 }

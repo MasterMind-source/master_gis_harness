@@ -75,5 +75,55 @@
         "spatial.relate"
       ]
     }
+  },
+  "workflowContract": {
+    "spatial.relate": {
+      "toolName": "spatial.relate",
+      "contractVersion": "1",
+      "inputs": [
+        {
+          "name": "a",
+          "dataType": "vector",
+          "crsPolicy": "any_declared",
+          "unitPolicy": "any_declared",
+          "required": true
+        },
+        {
+          "name": "b",
+          "dataType": "vector",
+          "crsPolicy": "same_as_input",
+          "unitPolicy": "same_as_input",
+          "sameAsInput": "a",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "name": "output",
+          "dataType": "vector",
+          "crsPolicy": "same_as_input",
+          "unitPolicy": "same_as_input",
+          "sameAsInput": "a",
+          "unavailableWithParam": "group_by"
+        },
+        {
+          "name": "result",
+          "dataType": "relation-receipt",
+          "crsPolicy": "not_spatial",
+          "unitPolicy": "unitless"
+        }
+      ],
+      "sideEffects": "workspace_write",
+      "authScope": "workspace",
+      "resourceClass": "vector_heavy",
+      "idempotent": false
+    }
+  },
+  "resourceBudget": {
+    "workload": "vector_heavy",
+    "execution": "sandbox",
+    "cpuThreads": 1,
+    "allowGpu": false,
+    "training": false
   }
 }

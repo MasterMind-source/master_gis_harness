@@ -75,5 +75,39 @@
         "raster.inspect"
       ]
     }
+  },
+  "workflowContract": {
+    "raster.inspect": {
+      "toolName": "raster.inspect",
+      "contractVersion": "1",
+      "inputs": [
+        {
+          "name": "input",
+          "dataType": "raster",
+          "crsPolicy": "any_declared",
+          "unitPolicy": "any_declared",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "name": "result",
+          "dataType": "raster-descriptor",
+          "crsPolicy": "not_spatial",
+          "unitPolicy": "unitless"
+        }
+      ],
+      "sideEffects": "read_only",
+      "authScope": "workspace",
+      "resourceClass": "standard",
+      "idempotent": true
+    }
+  },
+  "resourceBudget": {
+    "workload": "standard",
+    "execution": "sandbox",
+    "cpuThreads": 1,
+    "allowGpu": false,
+    "training": false
   }
 }

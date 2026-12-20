@@ -3,32 +3,29 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write README.md
 /master-gis-harness:
-  en: 323ef568a3a1f7df
-  zh: d6042dca8d236b8f
+  en: 134973d988794e33
+  zh: f96b0c34004f3b96
 /master-gis-harness/1-product-overview:
-  en: 7942f67a62cf00bc
-  zh: 1949b2065f54bdb5
+  en: 19158a2186614514
+  zh: 15decda8033a1553
 /master-gis-harness/2-architecture-and-core-capabilities:
-  en: b0584e96176ca064
-  zh: 71cb252c229a3e83
-/master-gis-harness/2-architecture-and-core-capabilities/2-1-five-layer-gis-first-architecture:
-  en: 9de4e6a98218284c
-  zh: 944b97135f085702
-/master-gis-harness/2-architecture-and-core-capabilities/2-2-plugin-catalog-and-domain-coverage:
-  en: 866f5cf36d84b2ef
-  zh: 4ea0a8c4de76e8b8
-/master-gis-harness/2-architecture-and-core-capabilities/2-3-orchestration-deterministic-facts-and-interactive-workflows:
-  en: 18ace7c7ceb8c056
-  zh: 1ad93683dbe2d602
-/master-gis-harness/2-architecture-and-core-capabilities/2-4-offline-packs-and-signed-distribution:
-  en: 123d462d2d97dc73
-  zh: ff279b74378fd52b
+  en: 64e3e9cc08a08795
+  zh: e61d205dc96d60c6
+/master-gis-harness/2-architecture-and-core-capabilities/plugin-catalog:
+  en: a7adfbefa5d5f8a2
+  zh: 4da44cb8c6b2f0d2
+/master-gis-harness/2-architecture-and-core-capabilities/offline-packs:
+  en: fb1f083d5d4ebe2d
+  zh: f18e807d33c0d1e7
+/master-gis-harness/2-architecture-and-core-capabilities/product-guides:
+  en: 7349a8b630be8ec3
+  zh: 0268612fd90b408e
 /master-gis-harness/3-quick-start:
   en: efcbd8a7dcc6d2a6
   zh: b64e8e8e0fade859
 /master-gis-harness/3-quick-start/3-1-cross-platform-desktop-and-cli-launcher-gis-launcher:
-  en: 2c6e66c3dcccec71
-  zh: acc79bc39ed2869f
+  en: 9a25b531d3b84ef9
+  zh: c21464d0b51164a9
 /master-gis-harness/3-quick-start/3-2-run-from-source-linux-x86-64:
   en: 72411c64fa78d1ab
   zh: db461e9f1b68591c
@@ -50,24 +47,18 @@
 /master-gis-harness/4-representative-live-showcase/cross-platform-desktop-launcher-and-windows-10-oci-workbench:
   en: 4790b4d468d2114e
   zh: d69f16f38e6da665
-/master-gis-harness/5-measured-performance-accuracy-and-boundaries:
-  en: c01d459ba9b750e7
-  zh: 8d545478d785ea7c
-/master-gis-harness/5-measured-performance-accuracy-and-boundaries/workflow-efficiency-comparison-5-matched-tasks:
-  en: 3162a0b19c152dc2
-  zh: a57746ef543aabab
-/master-gis-harness/5-measured-performance-accuracy-and-boundaries/geometric-precision-vs-cross-region-geoai-detection-limits:
-  en: 30b33201a425fb68
-  zh: cd910370fd51afa8
+/master-gis-harness/5-runtime-and-output-limits:
+  en: 0b30a0a6eccd7285
+  zh: deb1bafa2c19d2de
 /master-gis-harness/6-repository-development-and-license:
   en: 0c5747aa8d162440
   zh: 183fe8079a802746
 /master-gis-harness/6-repository-development-and-license/repository-layout:
   en: 329b0fda338ef9fc
   zh: 368133bb0228f8ac
-/master-gis-harness/6-repository-development-and-license/development-and-contributing:
-  en: 593e90ff96a6c6b2
-  zh: ec2db953f75c83fc
+/master-gis-harness/6-repository-development-and-license/integrate-the-workbench:
+  en: 2c1f4a3ee75c39e3
+  zh: 4d247f5777784755
 /master-gis-harness/6-repository-development-and-license/acknowledgements:
   en: a68c385e863bfac4
   zh: fe6fef35b3cd1af5

@@ -1,0 +1,13 @@
+# Bilingual-pair consistency record for workflows.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write docs/gis/workflows.md
+/gis-node-workflows:
+  en: d7e86be58853738c
+  zh: 8e9935c3372265dd
+/gis-node-workflows/run-a-reviewed-graph:
+  en: 174254ec24e7b4d9
+  zh: ac1cf304bec8fdc5
+/gis-node-workflows/approval-revisions-and-recovery:
+  en: 0d5ae7db83512635
+  zh: 1a944063741f5f0a

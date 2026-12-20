@@ -68,6 +68,8 @@ def open_grid(gdal, osr, path):
     crs = dataset.GetSpatialRef()
     registration = dataset.GetMetadataItem('AREA_OR_POINT')
     require(transform is not None and all(map(math.isfinite, transform))
+            and math.isfinite(transform[0] + width * transform[1])
+            and math.isfinite(transform[3] + height * transform[5])
             and transform[1] > 0 and transform[5] < 0 and transform[2] == transform[4] == 0
             and registration in ('Area', 'Point') and dataset.GetGCPCount() == 0
             and not dataset.GetMetadata('RPC') and not dataset.GetMetadata('GEOLOCATION')
@@ -88,6 +90,7 @@ def source_band(gdal, source, index, role):
     band = source.GetRasterBand(index)
     mask_flags = band.GetMaskFlags()
     require(band.DataType == gdal.GDT_Float32 and band.GetUnitType() == '1'
+            and not math.isinf(band.GetNoDataValue() or 0)
             and band.GetScale() in (None,1.0) and band.GetOffset() in (None,0.0), 'UNIT_INVALID')
     require(mask_flags in (0,gdal.GMF_ALL_VALID,gdal.GMF_NODATA,gdal.GMF_PER_DATASET)
             and band.GetColorInterpretation() not in (gdal.GCI_AlphaBand,gdal.GCI_PaletteIndex)
@@ -144,9 +147,14 @@ def add_counts(total,counts):
 def compute(gdal, osr, np, request):
     source,crs,grid = open_grid(gdal,osr,Path('/input/reflectance.tif'))
     width,height = grid['dimensions']
-    ndvi = request.get('index') == 'ndvi'
-    index_name = 'ndvi' if ndvi else 'NDWI_MCFEETERS'
+    require(request.get('index') in ('ndvi', 'NDWI_MCFEETERS'), 'BAND_INVALID')
+    ndvi = request['index'] == 'ndvi'
+    band_map = request['bandMap']
     visible_role = 'red' if ndvi else 'green'
+    require(set(band_map) == {visible_role, 'nir'}
+            and all(type(index) is int for index in band_map.values())
+            and band_map[visible_role] != band_map['nir'], 'BAND_INVALID')
+    index_name = 'ndvi' if ndvi else 'NDWI_MCFEETERS'
     output = '/output/ndvi.tif' if ndvi else '/output/ndwi.tif'
     visible,nir = [source_band(gdal,source,request['bandMap'][role],role) for role in (visible_role,'nir')]
     output_counts,visible_counts,nir_counts = {},{},{}
@@ -176,10 +184,18 @@ def compute(gdal, osr, np, request):
     marker = band.GetNoDataValue()
     require(band.DataType==gdal.GDT_Float32 and marker is not None and math.isnan(marker)
             and band.GetDescription()==index_name and band.GetUnitType()=='1', 'OUTPUT_QC_FAILED')
+    readback_valid = readback_outside = 0
     for row in range(0,height,ROW_BLOCK):
         size = min(ROW_BLOCK,height-row)
         expect,*_ = index_rows(gdal,np,visible,nir,ndvi,width,row,size)
-        require(np.array_equal(band.ReadAsArray(0,row,width,size),expect,equal_nan=True), 'OUTPUT_QC_FAILED')
+        stored = band.ReadAsArray(0,row,width,size)
+        require(np.array_equal(stored,expect,equal_nan=True), 'OUTPUT_QC_FAILED')
+        finite = stored[np.isfinite(stored)]
+        readback_valid += finite.size
+        readback_outside += int(np.count_nonzero(np.abs(finite) > 1))
+    require((readback_valid, readback_outside) == (output_counts['valid'], output_counts['outsideNominal']),
+            'OUTPUT_QC_FAILED')
+    output_counts.update(valid=readback_valid, outsideNominal=readback_outside)
     return dict(status='ok', **grid, pixelCount=width*height, counts=output_counts,
                 inputCounts={visible_role: visible_counts, 'nir': nir_counts}, minimum=minimum, maximum=maximum)
 

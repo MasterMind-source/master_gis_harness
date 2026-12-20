@@ -273,3 +273,74 @@ it('rejects extra prompt fields at the proxy even if a caller bypasses file pars
   expect(() => advisor({ trigger: 'interval', first: sample, last: sample },
     { batchId: randomUUID(), taskId: randomUUID(), requestId: randomUUID() }, new AbortController().signal)).toThrow()
 })
+
+it.each([
+  ['object_detection', 'loss_divergence', [{ mAP: .3, box_loss: .2 }, { mAP: .4, box_loss: .25 }, { mAP: .5, box_loss: .4 }]],
+  ['object_detection', 'plateau', [{ mAP: .3, recall: .2 }, { mAP: .4, recall: .2 }, { mAP: .5, recall: .2 }]],
+  ['object_detection', 'vram_pressure', [{ mAP: .4, vram_mib: 5900, batch_size: 2 }]],
+  ['semantic_segmentation', 'foreground_collapse', [{ miou: .5, dice: .6, foreground_fraction: .3 },
+    { miou: .3, dice: .2, foreground_fraction: .1 }, { miou: .2, dice: .01, foreground_fraction: .01 }]],
+  ['semantic_segmentation', 'metric_collapse', [{ miou: .5, dice: .6, foreground_fraction: .3 },
+    { miou: .3, dice: .4, foreground_fraction: .2 }, { miou: .2, dice: .3, foreground_fraction: .2 }]],
+  ['semantic_segmentation', 'tile_pressure', [{ miou: .3, dice: .4, foreground_fraction: .2, vram_mib: 5900, tile_size: 512 }]],
+  ['change_detection', 'metric_collapse', [{ f1: .6, iou: .43, false_alarm_rate: .1, no_change_fraction: .7 },
+    { f1: .4, iou: .25, false_alarm_rate: .1, no_change_fraction: .8 },
+    { f1: .2, iou: .11, false_alarm_rate: .1, no_change_fraction: .9 }]],
+  ['change_detection', 'change_imbalance', [{ f1: .01, iou: .005, false_alarm_rate: .001, no_change_fraction: .99 }]],
+  ['change_detection', 'change_imbalance', [{ f1: .4, iou: .25, false_alarm_rate: .01, no_change_fraction: .7 },
+    { f1: .4, iou: .25, false_alarm_rate: .2, no_change_fraction: .7 }]],
+  ['tabular_spatial_ml', 'spatial_cv_gap', [{ spatial_cv: .6, random_cv: .95, residual_rmse: .5 }]],
+  ['tabular_spatial_ml', 'class_collapse', [{ majority_class_fraction: 1 }]],
+] as const)('sends bounded %s %s telemetry without changing the job', async (task, trigger, rows) => {
+  const f = fixture()
+  const points = rows.map((row, i) => ({ epoch: i + 1, loss: 1, ...row }))
+  writeFileSync(f.file, points.map(row => JSON.stringify(row)).join('\n'))
+  open(f.advisor).watch({ ...f.options, task }, f.source)
+  await Promise.resolve()
+  expect(f.advisor.mock.calls[0]?.[0]).toEqual({ task, trigger, first: points[0], last: points.at(-1) })
+  expect(f.source.report).toHaveBeenCalledExactlyOnceWith({ status: 'advice', value: valid })
+  expect(f.stop).not.toHaveBeenCalled()
+})
+
+it.each([
+  ['semantic_segmentation', '{"epoch":1,"loss":0,"miou":0,"dice":NaN,"foreground_fraction":0}'],
+  ['change_detection', '{"epoch":1,"loss":0,"f1":0,"iou":0,"false_alarm_rate":1e999,"no_change_fraction":1}'],
+  ['tabular_spatial_ml', '{"epoch":1,"loss":0,"residual_rmse":1e999,"majority_class_fraction":1}'],
+  ['object_detection', '{"epoch":1,"loss":0,"mAP":0,"box_loss":"Inf"}'],
+] as const)('stops %s on nonfinite task metrics before dispatch', (task, line) => {
+  const f = fixture()
+  writeFileSync(f.file, line)
+  open(f.advisor).watch({ ...f.options, task }, f.source)
+  expect(f.stop).toHaveBeenCalledExactlyOnceWith('INVALID_METRICS')
+  expect(f.advisor).not.toHaveBeenCalled()
+})
+
+it.each([
+  ['OOM', { oom: true, failure: 'TIMEOUT' }], ['NONFINITE', { failure: 'NONFINITE' }],
+  ['QUARANTINED', { failure: 'QUARANTINED' }], ['CRASH', { exitCode: 1 }], ['TIMEOUT', { exitCode: 137, failure: 'TIMEOUT' }],
+] as const)('suppresses pending task advice when %s arrives before the next poll', async (reason, patch) => {
+  const f = fixture()
+  writeFileSync(f.file, '{"epoch":1,"loss":1,"spatial_cv":0.3,"random_cv":0.9}')
+  const late = Promise.withResolvers<unknown>()
+  f.advisor.mockReturnValue(late.promise)
+  open(f.advisor).watch({ ...f.options, task: 'tabular_spatial_ml' }, f.source)
+  Object.assign(f.probe, patch)
+  late.resolve(valid)
+  await Promise.resolve()
+  expect(f.advisor).toHaveBeenCalledTimes(1)
+  expect(f.stop).toHaveBeenCalledExactlyOnceWith(reason)
+  expect(f.source.report).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ status: 'protective_stop', reason }))
+})
+
+it.each([['review_spatial_split', true], ['reduce_tile_size', false]] as const)(
+  'admits a task suggestion only for its family (%s)', async (suggestion, allowed) => {
+    const f = fixture()
+    writeFileSync(f.file, '{"epoch":1,"loss":1,"spatial_cv":0.3,"random_cv":0.9}')
+    const value = { ...valid, suggestion }
+    f.advisor.mockResolvedValue(value)
+    open(f.advisor).watch({ ...f.options, task: 'tabular_spatial_ml' }, f.source)
+    await Promise.resolve()
+    expect(f.source.report).toHaveBeenCalledExactlyOnceWith(allowed ?
+      { status: 'advice', value } : { status: 'advice_unavailable' })
+    expect(f.stop).not.toHaveBeenCalled()
+  })

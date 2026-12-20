@@ -46,7 +46,7 @@ export const Config: schema<Config> = schema.object({
 })
 
 const python = join(import.meta.dirname, '../python')
-const resources = ['__init__', 'split', 'tiling', 'projection', 'stitch', 'evaluate']
+const resources = ['__init__', 'split', 'tiling', 'projection', 'stitch', 'evaluate', 'scaffold', 'vision', 'tabular']
   .map(module => join(python, 'gis_geoai_kit', module + '.py'))
 const json = (value: object) => JSON.stringify(value) + '\n'
 const digest = (value: string | Buffer) => createHash('sha256').update(value).digest('hex')
@@ -83,7 +83,7 @@ const failures = {
   INVALID_REQUEST: 'Review the Python source, asset digests and experiment ID.',
   PATH_DENIED: 'Use the live Session in the approved writable workspace.',
   APPROVAL_REQUIRED: 'Obtain a new independent review for this Session and exact request.',
-  BLOCKED_NO_HW_VRAM_ISOLATION: 'Free GPU scripts are disabled. Use a reviewed fixed trainer.',
+  BLOCKED_NO_HW_VRAM_ISOLATION: 'GPU scripts are disabled. Select an audited training driver.',
   CANCELLED: 'The CPU run stopped. Review the request again before retrying.',
   TIMEOUT: 'The CPU deadline expired. Reduce the workload and request another review.',
   INSPECTION_REQUIRED: 'Inspect the workspace and sandbox cleanup before reloading this plugin.',

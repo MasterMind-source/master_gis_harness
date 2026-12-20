@@ -2827,6 +2827,9 @@ importers:
       '@deepseek-ai/dsh-gis-context-bridge':
         specifier: workspace:*
         version: link:../../preset/gis-context-bridge
+      '@deepseek-ai/dsh-gis-geoai-lab':
+        specifier: workspace:*
+        version: link:../../gis/geoai-lab
       '@deepseek-ai/dsh-gis-plugin-activation':
         specifier: workspace:*
         version: link:../../gis/plugin-activation

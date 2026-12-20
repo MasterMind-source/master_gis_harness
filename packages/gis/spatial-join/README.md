@@ -46,6 +46,10 @@ The isolated runner uses its own `sys.executable`, task-local copied sources, re
 
 None.
 
+## Workflow execution
+
+The relation worker requests one CPU thread. The workflow declaration requires matching coordinate reference systems and units for the inputs.
+
 ## Model Experience
 
 ### Spatial relation results

@@ -54,6 +54,10 @@ The address-space budget applies above the cold native library footprint.
 
 </details>
 
+## Workflow execution
+
+The statistics worker requests one CPU thread and a GDAL cache of at most 16 MiB. Its workflow outputs describe the statistics and sample reports.
+
 ## Model Experience
 
 ### Raster statistics and sampling

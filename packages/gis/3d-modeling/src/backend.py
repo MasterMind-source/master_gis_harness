@@ -139,8 +139,13 @@ def clean(source, destination):
             stream.write(f'v {decimal(x)} {decimal(y)} {decimal(z)}\n')
         for a, b, c in kept_remapped:
             stream.write(f'f {a+1} {b+1} {c+1}\n')
+    read_name, read_vertices, read_faces = parse_mesh(destination)
+    if (read_name, read_vertices, read_faces) != (object_name, unique, kept_remapped):
+        raise Rejection('OUTPUT_QC_FAILED')
+    axes = list(zip(*read_vertices, strict=True))
+    bounds = {'min': [min(axis) / SCALE for axis in axes], 'max': [max(axis) / SCALE for axis in axes]}
     mesh_hash = sha256(destination.read_bytes()).hexdigest()
-    return statistics, mesh_hash
+    return statistics, bounds, mesh_hash
 
 
 def main():
@@ -157,8 +162,8 @@ def main():
         as_limit = min(as_limit, as_hard)
     resource.setrlimit(resource.RLIMIT_AS, (as_limit, as_limit))
     resource.setrlimit(resource.RLIMIT_CPU, (LIMITS['cpuSeconds'], LIMITS['cpuSeconds']))
-    statistics, mesh_hash = clean(Path('/input/source.obj'), Path('/output/mesh.obj'))
-    return {'status': 'ok', **identity, 'statistics': statistics, 'meshSha256': mesh_hash}
+    statistics, bounds, mesh_hash = clean(Path('/input/source.obj'), Path('/output/mesh.obj'))
+    return {'status': 'ok', **identity, 'statistics': statistics, 'bounds': bounds, 'meshSha256': mesh_hash}
 
 
 if __name__ == '__main__':

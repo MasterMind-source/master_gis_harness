@@ -35,14 +35,37 @@ const receiptOwners = new Set([
 ])
 const receiptField = new RegExp(
   String.raw`\b${blockedTerm}(?=:|\.(?:json|callId|sessionId|backend|version|binarySha256|parameters_hash|session_id|call_id)\b|['"])`, 'gu')
+const evidenceQueryType = new RegExp(String.raw`(?:"dataType"|\bdataType): ['"]${blockedTerm}-(?:query-kind|revision|page)['"]`, 'gu')
 
 function containsBlockedTerm(file: string, value: string): boolean {
   value = value.replace(gisIdentity, '')
   if (/^docs\/module-graph(?:\.zh)?\.md$/u.test(file)) value = value.replaceAll('pkg_gis_' + blockedTerm + '_evidence', '')
   if (/^docs\/event-producer-consumer(?:\.zh)?\.md$/u.test(file)) value = value.replaceAll('`' + blockedTerm + '-evidence`', '')
   if (file === 'packages/gis/hydro-watershed/src/schema.ts') value = value.replaceAll('entries.' + blockedTerm, '')
-  // The basin validator and its recorded v6.3 receipt consume the published hydro-watershed field.
-  if (file === 'packages/gis/plugin-catalog/src/facts.ts') value = value.replace(`, ${blockedTerm}: artifact }`, '')
+  // Receipt verification reads the original wire fields and reproduces the delivery manifest bytes.
+  if (file === 'packages/gis/plugin-catalog/src/facts.ts') {
+    value = value.replace(`, ${blockedTerm}: artifact }`, '').replace(`${blockedTerm}: { independentQc:`, '')
+  }
+  if (file === 'packages/gis/plugin-catalog/src/native-facts.ts') value = value.replace(`raw.${blockedTerm}]`, '')
+  // Workflow links use the same published query types in the manifest and the generated table.
+  if (file === `packages/gis/${blockedTerm}-evidence/package.json`
+    || file === 'packages/gis/agent-planning/src/workflow-contracts.generated.ts') value = value.replace(evidenceQueryType, '')
+  // Candidate manifests retain the receipt field in the signed file tree and audit fixtures.
+  if (file === 'packages/gis/agent-plugin-creation/src/lifecycle.ts') {
+    value = value.replace(`${blockedTerm}: { receipt: 'gis.receipt.v2'`, '')
+  }
+  if (file === 'packages/gis/agent-plugin-creation/tests/lifecycle.test.mjs') {
+    value = value.replace(`manifest.${blockedTerm}.receipt`, '')
+      .replace(`'sandbox', '${blockedTerm}', 'resourceBudget'`, '')
+  }
+  // The discovery test opens the checked-in package directory by its on-disk name.
+  if (file === 'packages/gis/agent-tool-discovery/tests/v8-mature-contracts.test.mjs') {
+    value = value.replace(`'${blockedTerm}-evidence'`, '')
+  }
+  // The producer fixtures use the basin artifact key and point-cloud receipt fields.
+  if (file === `packages/gis/${blockedTerm}-evidence/tests/v8-producer-facts.test.mjs`) {
+    value = value.replace(`'qc', '${blockedTerm}']`, '').replace(`${blockedTerm}: { session_id:`, '')
+  }
   if (file === 'packages/preset/gis-workbench-policy/tests/v63-receipts.json') {
     value = value.replace(`"${blockedTerm}": {`, '').replace(`"path": "basin/${blockedTerm}.json"`, '')
   }

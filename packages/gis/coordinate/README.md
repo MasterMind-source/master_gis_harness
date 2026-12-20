@@ -82,18 +82,18 @@ Point QC is **finite/range validation only**. Its compatibility fields `maxError
 
 ## Validation and samples
 
-Use the task-provided absolute Python launcher for both checks; the installed GIS backend remains the explicitly configured system Python. From the Host worktree the acceptance operations are:
+Use a Python interpreter with pytest for both checks. The GIS backend uses the configured system Python. Run the checks from the root of a built Host checkout.
 
 ```text
-<acceptance-python> -B -m pytest -p no:cacheprovider -q packages/gis/coordinate/tests
-<acceptance-python> packages/gis/coordinate/test-isolated.py --host <host-worktree> --output <task-output>/native-finish
+<python> -B -m pytest -p no:cacheprovider -q packages/gis/coordinate/tests
+<python> packages/gis/coordinate/test-isolated.py --host <built-host> --output <output-directory>
 ```
 
 The script copies only this package, projects existing built Host peers read-only through task-local symlinks, compiles TypeScript, bundles ESM, packs an npm archive and runs native tests against the extracted archive. It removes its temporary instance and writes `coordinate-results.json` with command exits, runtime/peer versions, artifact/source hashes and cleanup evidence. This proves a locally packed executable artifact, not an installed dependency closure or a complete profile boot. Host aggregate build/check, repository documentation gates and registry installation remain integration checks outside this package-only validation.
 
 [Python tests](tests/test_coordinate.py) exercise A operation selection and independent test-only Snyder USGS PP1395 arithmetic controls (0.002 m tolerance near zone 54's central meridian), and B full geometry/attribute QC with deliberate mutations. [Native tests](tests/native.test.mjs) exercise C real Cordis/ToolsService/native executor/subprocess execution, all six geometry families in both directions, Session authorization, disposal, live cancellation/deadline, source mutation and concurrent output conflict. A test-only launcher holds a real backend result at a readiness barrier to make races observable; it does not replace GIS computation or native services.
 
-[Sample identities and sources](tests/data/sources.json) record URLs, retrieval information, subset descriptions and SHA-256 values. D1 is the PROJ 9.6.2 UTM regression sample adapted by a central-meridian longitude shift from zone 32 to zone 54, under the included MIT-style [notice](tests/data/PROJ-COPYING); it is not independent truth. D2 is Natural Earth's public-domain generalized Tokyo populated-place point with original properties; it is real geographic data, not survey control. D0 is generated CC0 synthetic geometry and attribute data, including holes, multipart and invalid cases. The independent Snyder arithmetic lives only in tests, never in the production algorithm. These small samples do not represent arbitrary engineering workloads.
+[Sample sources](tests/data/sources.json) record origins and SHA-256 digests. Samples include a zone-shifted PROJ UTM fixture with a [license notice](tests/data/PROJ-COPYING), a generalized Natural Earth point in Tokyo and synthetic geometry. Independent tests check Snyder arithmetic on the covered cases. Engineering accuracy depends on the input and deployment.
 
 ## Dev Note
 
@@ -103,6 +103,10 @@ The script copies only this package, projects existing built Host peers read-onl
 None.
 
 </details>
+
+## Workflow execution
+
+The workflow declaration in package.json requires an explicit CRS and units for both vector ports. The reprojection worker requests one CPU thread from the resource broker.
 
 ## Model Experience
 
@@ -124,5 +128,5 @@ The fixed schema can share a request prefix; call parameters, hashes, paths and 
 
 - Scientific certification and Windows execution are UNVERIFIED.
 - Only the stated EPSG transformations, 2D coordinates and GPKG are supported. No grid downloads, epochs, vertical transforms, rasters, generalized GIS backend or scientific error propagation are supplied.
-- Same-engine QC cannot detect a common PROJ mathematical defect. Independent arithmetic tests cover a small domain, and generalized D2 data does not establish field accuracy.
+- Same-engine QC cannot detect a common PROJ mathematical defect. Independent arithmetic tests cover a small domain, and generalized geographic data does not establish field accuracy.
 - Full dependency/license closure, package-manager/profile installation, shipped-profile recorded Session snapshots, Fedora distribution matrix and repository-wide build/documentation gates require integration review. The included native test supplies a minimal Host-issued Session context, not a complete interactive Agent lifecycle.

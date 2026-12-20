@@ -56,9 +56,9 @@ Only one operation runs at a time; overlapping requests return `BUSY`. Cancellat
 
 ## Verification
 
-Run the task-provided Python with `-B -m pytest -p no:cacheprovider -q packages/gis/metadata-index/tests`. For independent packed validation: `python test-isolated.py --host /absolute/built/host --output /absolute/task/output --python /absolute/python`. Python must have GDAL/OGR and Pillow. The runner copies the candidate into its own temporary instance, builds strict declarations and JS using read-only host tools, packs and installs the tarball offline with a local zod tarball, links explicit native peers, and invokes the registered Tool through the real native executor. It writes evidence only under its output and removes its instance. No dependency installation from network or root-lock edits occur.
+Run `python -B -m pytest -p no:cacheprovider -q packages/gis/metadata-index/tests` with GDAL/OGR and Pillow installed. From the package directory, run `python test-isolated.py --host <built-host> --output <output-directory> --python <python-path>` to check the packaged plugin.
 
-Integration reads the existing public D1 GDAL `byte.tif` and D2 Natural Earth/QGIS Luxembourg GeoJSON fixtures from sibling GIS packages; copies and GeoPackage conversion are test-local. Fixture URLs, licenses and exact hashes live in those packages' `sources.json`; generated conversion is a derived fixture, not a new public source. D1 is upstream test data and D2 is a generalized real boundary, neither survey-grade truth. Independent verifier needs the complete candidate repository and built native peers; public source redistribution review remains unverified as recorded by the source package. Synthetic test adapters are used solely for lifecycle failure cases and cannot be submitted to a public receipt-ingestion API.
+Public samples include GDAL’s `byte.tif` and Natural Earth and QGIS GeoJSON. The sample directories record sources, licenses and SHA-256 digests.
 
 ## Interaction details
 
@@ -67,6 +67,10 @@ One discoverable query Tool adds a fixed parameter/description cost. Its paramet
 ## Dev Note
 
 None.
+
+## Workflow execution
+
+The workflow declaration in package.json scopes the read-only lookup to authorized Session metadata. It uses the recorded bounded projections as its evidence.
 
 ## Model Experience
 

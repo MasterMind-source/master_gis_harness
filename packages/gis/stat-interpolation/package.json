@@ -57,12 +57,46 @@
     "domain": "stat",
     "capabilities": [
       {
-        "tool": "spatial.interpolate"
+        "tool": "spatial.interpolate",
+        "profile": "native-v2",
+        "version": "0.2.2-rc.1",
+        "artifactKind": "tiff"
       }
     ],
-    "receiptVersion": 0,
-    "artifactKinds": [],
+    "receiptVersion": 2,
+    "artifactKinds": [
+      "tiff"
+    ],
     "runtimeLayer": "local",
     "permissions": {}
+  },
+  "workflowContract": {
+    "spatial.interpolate": {
+      "toolName": "spatial.interpolate",
+      "contractVersion": "1",
+      "inputs": [
+        {
+          "name": "input",
+          "dataType": "vector",
+          "crsPolicy": "projected",
+          "unitPolicy": "any_declared",
+          "required": true,
+          "crsFromParam": "crs"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "prediction",
+          "dataType": "raster",
+          "crsPolicy": "same_as_input",
+          "unitPolicy": "same_as_input",
+          "sameAsInput": "input"
+        }
+      ],
+      "sideEffects": "workspace_write",
+      "authScope": "workspace",
+      "resourceClass": "raster_heavy",
+      "idempotent": false
+    }
   }
 }

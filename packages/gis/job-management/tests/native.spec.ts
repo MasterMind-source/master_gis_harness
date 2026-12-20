@@ -131,3 +131,12 @@ it('binds protective stop to a live native trainer and exposes no restart operat
   expect(guard.running()).toBe(false)
   expect(() => f.service.trainingGuard(f.id, trainer.id)).toThrow()
 })
+
+it('flags invalid resource limits while preserving the native cancellation outcome', () => {
+  const f = fixture({ jobViewMetadata: () => ({ budget: { memoryBytes: Number.POSITIVE_INFINITY, source: 'enforced' } }) })
+  const job = f.add('budget-invalid')
+  const item = f.service.list(f.id).items[0]
+  expect(item).toMatchObject({ status: 'running', budgetStatus: 'invalid' })
+  expect(item?.budget).toBeUndefined()
+  expect(f.service.cancel(f.id, job.id)).toMatchObject({ outcome: 'requested', job: { budgetStatus: 'invalid' } })
+})

@@ -15,11 +15,15 @@ import { fileURLToPath } from 'node:url'
 import { z } from 'zod'
 import profile from './backend-profile.json' with { type: 'json' }
 
+import { governance, publicationEvidence, publicationFields, workflowContract } from './v8.ts'
+
+export { workflowContract } from './v8.ts'
+
 /** Canonical plugin identity and native loader name. */
 export const name = 'gis-survey-engineering'
 /** Native services required for authorized setout and managed execution. */
 export const inject = ['tools', 'sessions', 'sandboxPolicy']
-const tool = 'survey.setout_points'
+const tool = workflowContract.toolName
 const app = dirname(fileURLToPath(import.meta.url))
 const { limits } = profile
 const sourcePattern = /^assets\/(?:[A-Za-z0-9][A-Za-z0-9_.-]{0,79}\/){0,5}[A-Za-z0-9][A-Za-z0-9_.-]{0,79}\.setout\.json$/u
@@ -110,6 +114,88 @@ const statistics = z.strictObject({
   && value.backsightMismatchRad <= value.backsightToleranceRad
   && value.minDistanceM <= value.firstTarget.distanceM
   && value.firstTarget.distanceM <= value.maxDistanceM)
+const coordinate = { id: pointId, easting_m: position, northing_m: position }
+const station = z.strictObject(coordinate)
+const backsight = z.strictObject({ ...coordinate, azimuth_rad: angle })
+const referenceSpec = {
+  crs: localGrid, axisOrder: z.literal('E_N'), linearUnit: z.literal('m'), angleUnit: z.literal('rad'),
+  angleConvention: z.literal('clockwise_from_grid_north'), distanceType: z.literal('grid_horizontal'),
+}
+const detailSpec = z.strictObject({
+  ...referenceSpec, station, backsight, statistics, results: z.array(targetRecord).min(1).max(limits.maxTargets),
+})
+const designSpec = z.strictObject({
+  schema_version: z.literal('1'), station, backsight, targets: z.array(station).min(1).max(limits.maxTargets),
+  crs: localGrid, axis_order: z.literal('E_N'), linear_unit: z.literal('m'),
+  angle_convention: z.literal('clockwise_from_grid_north'), distance_type: z.literal('grid_horizontal'),
+  orientation_ref: metadata, backsight_tolerance_rad: z.number().min(1e-10).max(0.01),
+})
+const tau = 2 * Math.PI
+const normalizeAngle = (radians: number) => {
+  const value = radians < 0 ? radians + tau : radians
+  return value === tau ? 0 : value
+}
+const angularDistance = (a: number, b: number) => Math.min(Math.abs(a - b), tau - Math.abs(a - b))
+
+/**
+ * Recompute setout geometry from the approved design and check every persisted row.
+ * @param value - Parsed setout artifact.
+ * @param source - Parsed approved design snapshot.
+ * @param approved - Deployment-approved local grid and orientation reference.
+ * @returns Checked setout rows and statistics, or undefined if they disagree.
+ */
+export function checkSetout(value: unknown, source: unknown, approved: { crs: string; orientationRef: string }):
+  z.output<typeof detailSpec> | undefined {
+  const parsed = detailSpec.safeParse(value)
+  const design = designSpec.safeParse(source)
+  if (!parsed.success || !design.success) return
+  const detail = parsed.data
+  const input = design.data
+  const stats = detail.statistics
+  const [firstTarget] = detail.results
+  if (detail.crs !== approved.crs || input.crs !== approved.crs || input.orientation_ref !== approved.orientationRef
+    || !jsonBytes(detail.station).equals(jsonBytes(input.station)) || !jsonBytes(detail.backsight).equals(jsonBytes(input.backsight))
+    || stats.stationId !== input.station.id || stats.backsightId !== input.backsight.id
+    || stats.backsightToleranceRad !== input.backsight_tolerance_rad
+    || stats.declaredBacksightAzimuthRad !== input.backsight.azimuth_rad
+    || detail.results.length !== input.targets.length || detail.results.length !== stats.targetCount
+    || firstTarget === undefined || !jsonBytes(firstTarget).equals(jsonBytes(stats.firstTarget))) return
+  const vector = (point: z.infer<typeof station>) => {
+    const e = point.easting_m - input.station.easting_m
+    const n = point.northing_m - input.station.northing_m
+    return { distance: Math.hypot(e, n), azimuth: normalizeAngle(Math.atan2(e, n)) }
+  }
+  const baseline = vector(input.backsight)
+  const angleTolerance = 1e-12
+  const distanceTolerance = 1e-9
+  if (Math.abs(baseline.distance - stats.backsightDistanceM) > distanceTolerance
+    || angularDistance(baseline.azimuth, stats.derivedBacksightAzimuthRad) > angleTolerance
+    || Math.abs(angularDistance(baseline.azimuth, input.backsight.azimuth_rad) - stats.backsightMismatchRad) > angleTolerance) return
+  const ids = new Set([stats.stationId, stats.backsightId])
+  let min = Infinity
+  let max = 0
+  let maxError = 0
+  for (const [i, row] of detail.results.entries()) {
+    const target = input.targets[i]
+    if (target === undefined) return
+    const expected = vector(target)
+    if (row.targetId !== target.id || ids.has(row.targetId)
+      || row.eastingM !== target.easting_m || row.northingM !== target.northing_m
+      || Math.abs(row.distanceM - expected.distance) > distanceTolerance
+      || angularDistance(row.azimuthRad, expected.azimuth) > angleTolerance
+      || angularDistance(row.relativeAngleRad, normalizeAngle(expected.azimuth - input.backsight.azimuth_rad)) > angleTolerance) return
+    ids.add(row.targetId)
+    min = Math.min(min, row.distanceM)
+    max = Math.max(max, row.distanceM)
+    const reconstructedE = input.station.easting_m + row.distanceM * Math.sin(row.azimuthRad)
+    const reconstructedN = input.station.northing_m + row.distanceM * Math.cos(row.azimuthRad)
+    maxError = Math.max(maxError, Math.hypot(reconstructedE - row.eastingM, reconstructedN - row.northingM))
+  }
+  if (min !== stats.minDistanceM || max !== stats.maxDistanceM || maxError > limits.maxReconstructionDifferenceM
+    || Math.abs(maxError - stats.maxReconstructionDifferenceM) > 5e-9) return
+  return detail
+}
+
 const identity = { python: z.string().regex(/^3\.14\.\d+$/u), version: z.literal(profile.version) }
 const workerReply = z.discriminatedUnion('status', [
   z.strictObject({ status: z.literal('ready'), ...identity }),
@@ -159,7 +245,7 @@ class Runner {
 
   private async worker(stage: string, signal: AbortSignal, probe = false) {
     const stdout = await runStaged({ worker: join(app, 'backend.py'), root: join(stage, 'input'),
-      output: join(stage, 'result'), probe, stdoutBytes: limits.maxReplyBytes }, signal)
+      output: join(stage, 'result'), probe, governance, memoryBytes: limits.maxMemoryBytes, stdoutBytes: limits.maxReplyBytes }, signal)
     const checked = workerReply.safeParse(JSON.parse(stdout))
     if (!checked.success) return fail('OUTPUT_QC_FAILED')
     if (checked.data.status === 'error') return fail(checked.data.code)
@@ -234,30 +320,39 @@ class Runner {
     try {
       const startedAt = new Date().toISOString()
       const source = join(root, approved.path)
-      const original = await snapshot(source, approved.sha256, join(stage, 'input/points.json'), signal)
+      const stagedInput = join(stage, 'input/points.json')
+      const original = await snapshot(source, approved.sha256, stagedInput, signal)
       await writeFile(join(stage, 'input/approval.json'), jsonBytes({ crs: approved.crs, orientationRef: approved.orientationRef }),
         { flag: 'wx', mode: 0o400, signal })
       const reply = await this.worker(stage, signal)
       if (reply.status !== 'ok') return fail('OUTPUT_QC_FAILED')
       const reference = { crs: approved.crs, axisOrder: 'E_N', linearUnit: 'm', angleUnit: 'rad',
         angleConvention: 'clockwise_from_grid_north', distanceType: 'grid_horizontal' }
-      const summary = {
-        schema_id: 'gis-harness/survey-local-setout@1.0', profile: profile.id, reference,
-        statistics: reply.statistics, scientificValidation: 'NOT_EVALUATED',
-        setoutRef: request.output + '/setout.json', receiptRef: request.output + '/receipt.json',
-      }
       const resultPath = join(stage, 'result/setout.json')
       const info = await stat(resultPath)
       if (!info?.isFile() || info.nlink !== 1n || info.size < 1n || info.size > limits.maxResultBytes) return fail('OUTPUT_QC_FAILED')
       const bytes = await readFile(resultPath, { signal })
-      const decoded = z.object({ crs: localGrid, statistics, results: z.array(targetRecord).min(1).max(limits.maxTargets) })
-        .safeParse(JSON.parse(bytes.toString()))
-      if (!decoded.success || decoded.data.crs !== approved.crs || decoded.data.results.length !== reply.statistics.targetCount
-        || !jsonBytes(decoded.data.statistics).equals(jsonBytes(reply.statistics))) return fail('OUTPUT_QC_FAILED')
+      const design: unknown = JSON.parse(await readFile(stagedInput, { encoding: 'utf8', signal }))
+      const decoded = checkSetout(JSON.parse(bytes.toString()), design, approved)
+      if (!decoded || !jsonBytes(decoded.statistics).equals(jsonBytes(reply.statistics))) return fail('OUTPUT_QC_FAILED')
+      const identity = { plugin: name, pluginVersion: '0.1.0' as const, tool: tool,
+        callId: String(exec.callId), sessionId: String(session.id) } as const
+      const setoutRef = request.output + '/setout.json'
+      const evidence = publicationEvidence(setoutRef, bytes, [
+        ['targets', decoded.statistics.targetCount, 'points', 'Checked setout target rows', 'statistics.targetCount'],
+        ['shortestDistanceM', decoded.statistics.minDistanceM, 'm', 'Shortest horizontal grid distance', 'statistics.minDistanceM'],
+        ['longestDistanceM', decoded.statistics.maxDistanceM, 'm', 'Longest horizontal grid distance', 'statistics.maxDistanceM'],
+      ])
+      const summary = {
+        ...identity, ...evidence, success: true as const, execution: { state: 'completed' as const },
+        qc: { status: 'PASSED' as const, readbackPassed: true as const },
+        schema_id: 'gis-harness/survey-local-setout@1.0' as const, profile: profile.id, reference,
+        statistics: decoded.statistics, scientificValidation: 'NOT_EVALUATED' as const,
+        setoutRef, receiptRef: request.output + '/receipt.json',
+      }
       const products: Record<string, Buffer> = { 'summary.json': jsonBytes(summary), 'setout.json': bytes }
       products['receipt.json'] = jsonBytes({
-        schema_id: 'gis-harness/survey-local-setout-receipt@1.0', plugin: name, pluginVersion: '0.1.0', tool,
-        callId: String(exec.callId), sessionId: String(session.id), parameters: request,
+        schema_id: 'gis-harness/survey-local-setout-receipt@1.0', ...identity, ...evidence, parameters: request,
         input: { ...approved, bytes: Number(original.size), format: 'SET_OUT_JSON_V1' },
         reference,
         backend: { name: profile.name, version: reply.version, variant: profile.variant,
@@ -298,6 +393,28 @@ class Runner {
   }
 }
 
+const string = { type: 'string', required: true } as const
+const number = { type: 'number', required: true } as const
+const obj = { type: 'object', required: true, additionalProperties: false } as const
+/** Native output schema for the checked publication. */
+export const outputSchema = { type: 'object', additionalProperties: false, properties: {
+  ...publicationFields,
+  schema_id: { ...string, const: 'gis-harness/survey-local-setout@1.0' }, profile: string,
+  scientificValidation: { ...string, const: 'NOT_EVALUATED' }, setoutRef: string, receiptRef: string,
+  reference: { ...obj, properties: {
+    crs: string, axisOrder: string, linearUnit: string, angleUnit: string, angleConvention: string, distanceType: string,
+  } },
+  statistics: { ...obj, properties: {
+    stationId: string, backsightId: string, targetCount: { type: 'integer', required: true },
+    backsightDistanceM: number, declaredBacksightAzimuthRad: number, derivedBacksightAzimuthRad: number,
+    backsightMismatchRad: number, backsightToleranceRad: number, minDistanceM: number,
+    maxDistanceM: number, maxReconstructionDifferenceM: number,
+    firstTarget: { ...obj, properties: {
+      targetId: string, eastingM: number, northingM: number, distanceM: number, azimuthRad: number, relativeAngleRad: number,
+    } },
+  } },
+} } as const
+
 /**
  * Verify the QGIS geometry backend and register the known-station setout tool.
  * @param ctx - Native DSH services required by the adapter.
@@ -317,7 +434,7 @@ export async function apply(ctx: Context, config: Config) {
       input: { type: 'string', required: true, description: 'Deployment-approved local grid setout JSON file under assets' },
       output: { type: 'string', required: true, description: 'A new runs/name in the Session workspace' },
     },
-    output: { schema: { type: 'object', additionalProperties: true },
+    output: { schema: outputSchema,
       render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }] },
     execute(args, exec) {
       const request = requestSpec.safeParse(args)

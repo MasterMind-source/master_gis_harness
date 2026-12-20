@@ -34,11 +34,13 @@ Mount `cordis.patch.yml` with the host's Cordis profile mechanism. The entry is 
 
 ## Input and output
 
-Input and output paths must be relative, normalized, and inside existing workspace directories. Symbolic links, traversal, external links, hard-linked input, existing destinations, compressed files, COPC names, other LAS versions and point formats, VLRs, extra dimensions, malformed record counts, unsupported dimensions, unknown fields and non-finite or reversed bounds are rejected. Input bytes and metadata are checked before publication. Output is exclusively linked from an unnamed file in its destination directory; an existing path is never replaced.
+Input and output paths must be relative, normalized, and inside existing workspace directories. Symbolic links, traversal, external links, hard-linked input, existing destinations, compressed files, COPC names, other LAS versions and point formats, VLRs, extra dimensions, malformed record counts, unsupported dimensions, unknown fields and non-finite or reversed bounds are rejected. Input bytes and metadata are checked before publication. The sandbox runner commits the checked output with an exclusive rename.
 
-The managed Linux subprocess uses a bounded filesystem view, a network-disabled seccomp filter, memory/address-space and output-file limits, a fixed environment and a PDAL 2.9.3 range recipe. The destination directory must support Linux unnamed files and `/proc/self/fd` linking. A process that does not have a confirmed exit blocks further calls. Cancellation or timeout before publication leaves no named output; an uncertain publication returns `RECOVERY_REQUIRED` and must not be retried without checking the destination.
+The managed Linux subprocess uses a bounded filesystem view, a network-disabled seccomp filter, memory/address-space and output-file limits, a fixed environment and a PDAL 2.9.3 range recipe. An unconfirmed exit or publication blocks further calls until the workspace can be inspected. Cancellation or timeout before the commit leaves the destination absent.
 
 The backend reopens its output with PDAL, scans each LAS record, verifies exact retained records, count, coordinate encoding and XYZ bounds, and records input/output SHA-256, size, paths, range parameters, Session/call identity and PDAL binary hash. Engineering QC does not assert that removed points are noise; scientific validation is `UNVERIFIED`.
+
+The result records LAS scale and offset. The coordinate reference system and coordinate unit are null because this LAS profile carries no spatial reference records. The `gis.receipt.v2` facts report retained and removed point counts from the checked records.
 
 ## Interaction details
 

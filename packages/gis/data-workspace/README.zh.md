@@ -65,6 +65,10 @@ Discovery reads direct children in native directory order, skipping offset posit
 
 无。
 
+## 工作流执行
+
+package.json 中的工作流声明要求工作区授权，并将目录初始化标记为写入操作。文件引用的版本是用于判断新鲜度的不透明标记。
+
 <a id="model-experience"></a>
 ## 模型体验
 

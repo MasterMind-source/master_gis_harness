@@ -2,7 +2,7 @@
 import { watchdogCode, watchdogCodes, watchdogMetrics, watchdogPolicies } from '@deepseek-ai/dsh-gis-plugin-catalog/contracts'
 import { request } from 'node:http'
 import { z } from 'zod'
-import { advice, trainingPayload, type Advisor } from './training-monitor.ts'
+import { adviceFor, trainingPayload, type Advisor } from './training-monitor.ts'
 
 const metric = z.int().nonnegative()
 const payload = z.strictObject({
@@ -92,14 +92,17 @@ export function proxyWatchdog(socketPath: string, token: string): Watchdog {
  * @returns A structured response transport.
  */
 export function proxyAdvice(socketPath: string, token: string): Advisor {
-  return (input, ids, signal) =>
-    send(socketPath, token, ids, signal, 'advice_only', advice, {
+  return (input, ids, signal) => {
+    const payload = trainingPayload.parse(input)
+    const advice = adviceFor('task' in payload ? payload.task : undefined)
+    return send(socketPath, token, ids, signal, 'advice_only', advice, {
       model: 'deepseek-flash', max_tokens: 2048,
-      messages: [{ role: 'user', content: JSON.stringify(trainingPayload.parse(input)) }],
+      messages: [{ role: 'user', content: JSON.stringify(payload) }],
       tools: [{ name: 'advice_only', description: 'Diagnose training and suggest one adjustment. Read only.',
         input_schema: z.toJSONSchema(advice, { target: 'draft-7' }) }],
       tool_choice: { type: 'tool', name: 'advice_only' },
     })
+  }
 }
 
 function send(socketPath: string, token: string, ids: Parameters<Watchdog>[1], signal: AbortSignal,

@@ -1,10 +1,11 @@
-/** Export one authorized recorded GIS artifact with bounded lineage and QC. */
+/** Export authorized recorded GIS artifacts with bounded lineage and QC. */
 import { emitReceiptV2 } from '@deepseek-ai/dsh-gis-plugin-catalog/contracts'
 import { auditedProducer } from '@deepseek-ai/dsh-gis-workbench-policy'
 import type { Context } from '@deepseek-ai/cordis'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { ExportError, fail, object, receipts } from './receipt.ts'
 import { deliver } from './delivery.ts'
+import { artifacts, typedMember, type Item } from './bundle.ts'
 
 import type { WorkspaceFileScope } from '@deepseek-ai/dsh-api-workspace-files'
 import type {} from '@deepseek-ai/dsh-fs'
@@ -13,6 +14,8 @@ import type {} from '@deepseek-ai/dsh-session-persistence'
 import z from '@deepseek-ai/schemastery'
 import { isAbsolute, sep } from 'node:path'
 import { lstatSync, realpathSync } from 'node:fs'
+
+export { workflowContract, resourceBudget } from './bundle.ts'
 
 /** Local Linux delivery policy. */
 export interface Config {
@@ -36,10 +39,6 @@ export const Config = z.object({
 export const name = 'gis-delivery-export'
 /** Native providers only. */
 export const inject = ['tools', 'workspaceFiles', 'fs', 'sandboxPolicy', 'sessionPersistence']
-const artifacts = {
-  gpkg: { packagePath: 'data/source.gpkg', mediaType: 'application/geopackage+sqlite3' },
-  png: { packagePath: 'map/map.png', mediaType: 'image/png' },
-} as const
 type ArtifactKind = keyof typeof artifacts
 function artifactKind(path: string): ArtifactKind {
   if (/\.gpkg$/i.test(path)) return 'gpkg'
@@ -73,10 +72,11 @@ function source(record: Receipt) {
     },
   }
 }
-function members(record: Receipt, kind: ArtifactKind, stats?: Receipt, style?: Receipt) {
-  const primary = { ...link(record.output), ...artifacts[kind], source: source(record), role: 'recorded-artifact' }
+function members(record: Receipt, kind: ArtifactKind, stats?: Receipt, style?: Receipt): Item[] {
+  const primary: Item = { ...link(record.output), ...artifacts[kind], source: source(record), role: 'recorded-artifact' }
   const producer = auditedProducer(record.tool)
   if (producer?.artifactKind !== kind || !producer.permissions.includes('delivery')) fail('PRODUCER')
+  if (kind === 'png' && (!Array.isArray(record.inputs) || ![2, 3].includes(record.inputs.length))) fail('MAP_INPUTS')
   if (!stats || !style) return [primary]
   if (
     record.tool !== 'map.export_layout' ||
@@ -119,6 +119,21 @@ function members(record: Receipt, kind: ArtifactKind, stats?: Receipt, style?: R
   ]
 }
 
+function spatialMember(record: Receipt, index: number): Item {
+  const output = object(record.output)
+  const kind = artifactKind(link(output).path)
+  const [entry] = members(record, kind)
+  const epsg = object(record.readback).crsEpsg as number | undefined
+  const declarations = kind === 'png'
+    ? [output.crs, object(record.map).crs, object(record.layout).crs]
+    : [output.crs, epsg === undefined ? undefined : `EPSG:${String(epsg)}`]
+  const declared = new Set(declarations.filter(value => value !== undefined))
+  if (declared.size !== 1) fail('ARTIFACT_METADATA')
+  const metadata = typedMember(kind, index, declared.values().next().value, output.mediaType)
+  if (!entry || !metadata) fail('ARTIFACT_METADATA')
+  return { ...entry, ...metadata }
+}
+
 /** Register only the Native export Tool. @param ctx - Host providers. @param config - bounded local runtime settings. */
 export function apply(ctx: Context, config: Config): void {
   const cwd = config.workspaceRoot
@@ -140,7 +155,7 @@ export function apply(ctx: Context, config: Config): void {
       defineTool({
         name: 'gis.delivery.export',
         description:
-          'Export a versioned Session GeoPackage or map PNG. Supply both companion IDs for a thematic ZIP. ' +
+          'Export recorded GeoPackages and map PNGs. Use bundle-typed-v2 for multiple CRS-declared artifacts. ' +
           'Byte integrity only, independent QC unverified.',
         parameters: {
           path: {
@@ -154,8 +169,10 @@ export function apply(ctx: Context, config: Config): void {
             required: true,
             description: 'New Session-relative ZIP filename; existing files are never overwritten.',
           },
-          mode: { type: 'string', enum: ['single-v1', 'png-multi-v1', 'bundle-mixed-v1'],
-            description: 'Mixed mode requires a primary GeoPackage and mapCallId. Otherwise inferred from companions.' },
+          mode: { type: 'string', enum: ['single-v1', 'png-multi-v1', 'bundle-mixed-v1', 'bundle-typed-v2'],
+            description: 'Use bundle-typed-v2 with additionalCallIds or bundle-mixed-v1 with a GeoPackage and mapCallId. Single and thematic modes are inferred.' },
+          additionalCallIds: { type: 'array', items: { type: 'string' },
+            description: 'Typed mode only. One to seven additional producer calls from the primary Session, in order.' },
           mapCallId: { type: 'string', description: 'Mixed mode PNG producer call, defaults to invoking Session.' },
           mapSessionId: { type: 'string', description: 'Optional explicit PNG source Session for mixed mode.' },
           sourceSessionId: { type: 'string', description: 'Primary source Session, defaults to invoking Session.' },
@@ -210,11 +227,17 @@ export function apply(ctx: Context, config: Config): void {
             )
               fail('COMPANION')
             {
+              const typed = args.mode === 'bundle-typed-v2'
+              const additional = args.additionalCallIds
+              if (typed ? (!additional || additional.length < 1 || additional.length > 7 ||
+                new Set([args.callId, ...additional]).size !== 1 + additional.length ||
+                args.validationCallId !== undefined || args.statisticsCallId !== undefined) : additional !== undefined)
+                fail('COMPANION')
               const mixed = args.mode === 'bundle-mixed-v1'
               const inferred = args.statisticsCallId === undefined ? 'single-v1' : 'png-multi-v1'
               if ((mixed && (kind !== 'gpkg' || !args.mapCallId || args.validationCallId !== undefined)) ||
                 (!mixed && (args.mapCallId !== undefined || args.mapSessionId !== undefined ||
-                  (!Object.is(args.mode, undefined) && !Object.is(args.mode, inferred))))) fail('COMPANION')
+                  (!typed && !Object.is(args.mode, undefined) && !Object.is(args.mode, inferred))))) fail('COMPANION')
 
               const primary = args.sourceSessionId ?? session.id
               const mapSession = args.mapSessionId ?? session.id
@@ -258,17 +281,15 @@ export function apply(ctx: Context, config: Config): void {
               }
               const record = await read(primary, args.callId)
               if (link(record.output).path !== args.path) fail('SOURCE_NOT_RECORDED')
-              if (
-                auditedProducer(record.tool)?.artifactKind === 'png' &&
-                (!Array.isArray(record.inputs) || ![2, 3].includes(record.inputs.length))
-              )
-                fail('MAP_INPUTS')
-              const items = members(
+              const items = typed ? [spatialMember(record, 0)] : members(
                 record,
                 kind,
                 args.statisticsCallId === undefined ? undefined : await read(primary, args.statisticsCallId),
                 args.styleCallId === undefined ? undefined : await read(primary, args.styleCallId),
               )
+              if (typed && additional) {
+                for (const id of additional) items.push(spatialMember(await read(primary, id), items.length))
+              }
               if (mixed && args.mapCallId) {
                 const map = await read(mapSession, args.mapCallId)
                 if (artifactKind(link(map.output).path) !== 'png') fail('PATH')
@@ -290,7 +311,7 @@ export function apply(ctx: Context, config: Config): void {
                 tick,
                 deadline,
                 current: async () => { for (const check of checks) await check() },
-                mixed,
+                mode: typed ? 'typed' : mixed ? 'mixed' : 'legacy',
                 items,
                 validation,
                 output: args.output,

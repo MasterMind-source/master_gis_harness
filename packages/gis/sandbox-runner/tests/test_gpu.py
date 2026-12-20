@@ -177,3 +177,190 @@ class ImageVerification(unittest.TestCase):
             self.assertEqual(result["status"], "PASS")
             self.assertIn("--device=/dev/nvidia3", result["probe"])
             self.assertIn("--env=CUDA_VISIBLE_DEVICES=" + identity, result["probe"])
+
+
+class VisionAdmission(unittest.TestCase):
+    def setUp(self):
+        base = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.root = base / str(uuid.uuid4())
+        self.root.mkdir(mode=0o700)
+        self.identity = "GPU-" + str(uuid.uuid4())
+        self.enterContext(patch.dict(gpu.os.environ, CUDA_VISIBLE_DEVICES=self.identity, GIS_GPU_BASELINE_MIB="10"))
+        self.enterContext(patch.object(gpu, "STATE", base / "state"))
+        self.inputs = base / "inputs"
+        self.inputs.mkdir()
+        (self.root / "eval").mkdir()
+        (self.root / "assets").mkdir()
+        self.scenes = []
+        assets = {}
+        for split in ("train", "val"):
+            name = f"assets/{split}.npy"
+            data = split.encode()
+            (self.root / name).write_bytes(data)
+            assets[name] = sha256(data).hexdigest()
+            self.scenes.append(dict(split=split, rasters=[name], mask=None))
+        self.cfg = dict(id="yolo11", task="object_detection", framework="ultralytics", backbone="yolo11n",
+                        uuid=self.identity, precision="fp16", backend="cuda", tileManifest="eval/vision-fit.json",
+                        tileSize=128, batchSize=1, gradientAccumulation=1, seed=1, epochs=1, maxSteps=1,
+                        vramBudgetMiB=100, exportFormat="safetensors", assetSha256=assets)
+        self.freeze()
+        self.job = dict(status=gpu.POLICY, image=gpu.GPU_IMAGE, trainerSha256=gpu.VISION_SHA,
+                        directory=str(self.root), mode="vision", driver=self.cfg, allocatorFraction=.5,
+                        nvmlLimitBytes=100 * gpu.MIB, nvmlPollMs=25, cgroupRamBytes=512 * gpu.MIB, timeoutMs=10000)
+
+    def freeze(self):
+        data = json.dumps(dict(task="object_detection", tileSize=128, scenes=self.scenes)).encode()
+        (self.root / "eval/vision-fit.json").write_bytes(data)
+        self.cfg["manifestSha256"] = sha256(data).hexdigest()
+
+    def test_only_pinned_driver_and_frozen_fit_inputs(self):
+        (self.root / "custom.py").touch()
+        (self.root / "test").mkdir()
+        mounts, cmd = gpu.prepare(self.job, self.root, self.inputs)
+        self.assertEqual(mounts, ["--entrypoint=/opt/python/bin/python3.12", f"--volume={self.inputs}:/fit:ro,Z"])
+        self.assertEqual(cmd, ["-IB", "/fit/driver.py"])
+        self.assertIn(gpu.VISION_SHA, (runner.parent / "geoai-lab/src/trainer.ts").read_text())
+        self.assertEqual(sha256((self.inputs / "driver.py").read_bytes()).hexdigest(), gpu.VISION_SHA)
+        self.assertEqual({p.name for p in self.inputs.iterdir()}, {"assets", "fit.json", "driver.py", "params.json"})
+
+    def test_unknown_scripts_unsafe_options_and_uuid_substitution_never_start(self):
+        for override in [dict(script="pass"), dict(isolationTier="hw_mig"), dict(mode="python"),
+                         dict(trainerSha256=gpu.YOLO_SHA)]:
+            with self.assertRaisesRegex(gpu.Stop, "BLOCKED_NO_HW_VRAM_ISOLATION"):
+                gpu.supervise(self.job | override, self.fail, self.fail, self.fail)
+        for override in [dict(id="python"), dict(precision="auto"), dict(uuid="GPU-" + str(uuid.uuid4())),
+                         dict(batchSize=True), dict(gradientAccumulation=-1), dict(maxSteps=0), dict(seed=1.2),
+                         dict(script="pass"), dict(tileManifest="../fit.json"), dict(vramBudgetMiB=101),
+                         dict(backbone="x.py"), dict(exportFormat="pt"), dict(tileSize=42), dict(epochs=501)]:
+            with self.assertRaisesRegex(gpu.Stop, "CONFIG"):
+                gpu.supervise(self.job | dict(driver=self.cfg | override), self.fail, self.fail, self.fail)
+        self.assertFalse(gpu.STATE.exists())
+
+    def test_modified_input_test_scene_and_traversal_are_rejected(self):
+        (self.root / "assets/train.npy").write_text("different")
+        with self.assertRaisesRegex(gpu.Stop, "INPUT_CHANGED"):
+            gpu.prepare(self.job, self.root, self.inputs)
+        self.scenes[0]["split"] = "test"
+        self.freeze()
+        with self.assertRaisesRegex(gpu.Stop, "INVALID_INPUT"):
+            gpu.prepare(self.job, self.root, self.inputs)
+        self.scenes[0].update(split="train", rasters=["assets/../train.npy"])
+        self.cfg["assetSha256"]["assets/../train.npy"] = self.cfg["assetSha256"].pop("assets/train.npy")
+        self.freeze()
+        with self.assertRaisesRegex(gpu.Stop, "PATH_DENIED"):
+            gpu.prepare(self.job, self.root, self.inputs)
+
+    def test_missing_wheel_returns_runtime_evidence_before_training(self):
+        import runpy
+        import importlib.metadata as metadata
+        driver = runner / "host/vision_driver.py"
+        config = json.dumps(self.cfg)
+        with (patch.object(sys, "argv", [str(driver), gpu.VISION_SHA, ".1"]),
+              patch.object(Path, "read_bytes", autospec=True, side_effect=[driver.read_bytes(), config.encode()]),
+              patch.object(metadata, "version", side_effect=metadata.PackageNotFoundError),
+              patch.object(Path, "write_text") as write, patch.object(Path, "replace"),
+              self.assertRaises(SystemExit)):
+            runpy.run_path(str(driver), run_name="__main__")
+        evidence = json.loads(write.call_args.args[0])
+        self.assertEqual(evidence["code"], "BACKEND_UNAVAILABLE")
+        self.assertIn("torch", evidence["missing"])
+        self.assertIn("ultralytics", evidence["missing"])
+        self.assertIsNone(evidence["runtime"]["safetensors"])
+
+    def simulate(self, failure, residual=None):
+        from unittest.mock import Mock
+        from types import SimpleNamespace
+        baseline = dict(uuid=self.identity, used=10 * gpu.MIB, free=400 * gpu.MIB, total=512 * gpu.MIB, pids=[])
+        active = baseline | dict(used=(110 if failure == "VRAM" else 50) * gpu.MIB, pids=[9])
+        if failure == "MONITOR_LOST":
+            active = gpu.Stop("MONITOR_LOST")
+        after = baseline | (residual or {})
+        probe = Mock(side_effect=[baseline, active, after])
+        device = SimpleNamespace(uuid=self.identity, minor=2, sample=probe)
+        wait = Mock(returncode=0)
+        wait.poll.return_value = None if failure in ("VRAM", "CANCELLED", "MONITOR_LOST") else 0
+        wait.stdout.read.return_value = "1"
+        events = []
+
+        def docker(op, *args):
+            if op == "inspect":
+                return json.dumps(dict(Memory=512*gpu.MIB, MemorySwap=512*gpu.MIB, PidsLimit=64,
+                                       Running=False, Pid=0, ExitCode=1, OOMKilled=failure == "OOM"))
+            if op == "rm":
+                self.assertEqual(probe.call_count, 2)
+        with (patch.object(gpu, "docker", side_effect=docker), patch.object(gpu.subprocess, "Popen", return_value=wait),
+              patch.object(gpu.subprocess, "run") as kill,
+              self.assertRaisesRegex(gpu.Stop, "CONTEXT_REMAINS" if residual else failure)):
+            gpu.supervise(self.job, events.append, lambda: failure == "CANCELLED", lambda _: device)
+        self.assertEqual(probe.call_count, 3)
+        self.assertEqual(kill.called, failure in ("VRAM", "CANCELLED", "MONITOR_LOST"))
+        self.assertFalse((self.root / "published").exists())
+        retained = bool(residual) or failure == "MONITOR_LOST"
+        self.assertEqual((gpu.STATE / self.identity / "quarantine").exists(), retained)
+        if retained:
+            self.assertNotIn("settled", [event["event"] for event in events])
+        else:
+            self.assertEqual(events[-1]["after"], baseline)
+            self.assertEqual(events[-1]["failure"], failure)
+
+    def test_oom_abort_budget_and_process_failure_reconcile_after_removal(self):
+        for reason in ("OOM", "CANCELLED", "VRAM", "PROCESS_FAILED"):
+            with self.subTest(reason=reason):
+                self.simulate(reason)
+
+    def test_lingering_pid_blocks_release_after_abort(self):
+        self.simulate("CANCELLED", dict(pids=[9]))
+
+    def test_dirty_memory_blocks_release_after_oom(self):
+        self.simulate("OOM", dict(used=26 * gpu.MIB + 1))
+
+    def test_monitor_loss_retains_marker_even_when_exit_is_clean(self):
+        self.simulate("MONITOR_LOST")
+
+    def test_vision_publication_requires_task_specific_finite_telemetry(self):
+        self.cfg["exportFormat"] = "json"
+        reports = {
+            "object_detection": dict(mAP50=.2, mAP50_95=.1, recall=.2, batch_size=1, box_loss=.4, cls_loss=.3, dfl_loss=.2),
+            "semantic_segmentation": dict(miou=.5, dice=.4, foreground_fraction=.1, batch_size=1, tile_size=128),
+            "change_detection": dict(f1=.5, iou=.3, false_alarm_rate=.1, no_change_fraction=.8),
+        }
+        for task, metrics in reports.items():
+            with self.subTest(task=task), tempfile.TemporaryDirectory() as dest:
+                out = Path(dest)
+                self.cfg["task"] = task
+                entry = dict(epoch=1, loss=.3, mAP=.1, **metrics)
+                record = dict(driver=self.cfg["id"], uuid=self.identity, steps=1, testVisible=False)
+
+                def write():
+                    data = json.dumps(entry).encode()
+                    (out / "metrics.jsonl").write_bytes(data)
+                    record["sha256"] = {"metrics.jsonl": sha256(data).hexdigest()}
+                    (out / "result.json").write_text(json.dumps(record))
+
+                write()
+                gpu.verify_output(out, self.job)
+                (out / "receipt.json").unlink()
+                (out / "manifest.json").unlink()
+                entry[next(iter(metrics))] = float("inf")
+                write()
+                with self.assertRaisesRegex(gpu.Stop, "OUTPUT_QC_FAILED"):
+                    gpu.verify_output(out, self.job)
+                self.assertFalse((out / "receipt.json").exists())
+
+    def test_unexpected_file_or_changed_metrics_prevent_publication(self):
+        out = self.inputs
+        metrics = out / "metrics.jsonl"
+        metrics.write_text('{"epoch":1,"loss":0.2,"mAP":0.1}\n')
+        self.cfg["exportFormat"] = "json"
+        result = dict(driver=self.cfg["id"], uuid=self.identity, steps=1, testVisible=False,
+                      sha256={"metrics.jsonl": sha256(metrics.read_bytes()).hexdigest()})
+        (out / "result.json").write_text(json.dumps(result))
+        unsafe = out / "model.pkl"
+        unsafe.touch()
+        with self.assertRaisesRegex(gpu.Stop, "OUTPUT_QC_FAILED"):
+            gpu.verify_output(out, self.job)
+        unsafe.unlink()
+        metrics.write_text('{"epoch":1,"loss":0.1,"mAP":0.1}\n')
+        with self.assertRaisesRegex(gpu.Stop, "OUTPUT_QC_FAILED"):
+            gpu.verify_output(out, self.job)
+        self.assertFalse((out / "receipt.json").exists())

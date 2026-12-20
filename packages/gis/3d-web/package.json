@@ -71,11 +71,16 @@
     "domain": "3d",
     "capabilities": [
       {
-        "tool": "three_d.web.prepare_viewer"
+        "tool": "three_d.web.prepare_viewer",
+        "profile": "native-v2",
+        "version": "0.1.0",
+        "artifactKind": "html"
       }
     ],
-    "receiptVersion": 0,
-    "artifactKinds": [],
+    "receiptVersion": 2,
+    "artifactKinds": [
+      "html"
+    ],
     "runtimeLayer": "local",
     "permissions": {}
   }

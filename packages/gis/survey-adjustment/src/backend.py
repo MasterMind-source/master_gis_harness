@@ -10,7 +10,7 @@ import subprocess
 import sys
 import xml.etree.ElementTree as ET
 
-PROFILE = json.loads(Path('/app/backend-profile.json').read_text())
+PROFILE = json.loads(Path(__file__).with_name('backend-profile.json').read_text())
 SOLVER = '/input/gama-local' if Path('/input/gama-local').is_file() else '/usr/bin/gama-local'
 LIMITS = PROFILE['limits']
 INPUT_NS = 'http://www.gnu.org/software/gama/gama-local'
@@ -59,8 +59,8 @@ def only(element, *attrs):
     require(all(not (child.tail or '').strip() for child in element))
 
 
-def normalize():
-    root = parse(Path('/input/network.gkf'), INPUT_NS, LIMITS['maxInputBytes'], 'INVALID_NETWORK')
+def normalize(source, normalized):
+    root = parse(source, INPUT_NS, LIMITS['maxInputBytes'], 'INVALID_NETWORK')
     only(root)
     require(root.tag == 'gama-local' and [child.tag for child in root] == ['network'])
     network = root[0]
@@ -138,13 +138,13 @@ def normalize():
         queue.extend(neighbors)
     require(reached == nodes and len(observed) > len(unknown), 'INSUFFICIENT_NETWORK')
     ET.indent(out)
-    ET.ElementTree(out).write('/output/normalized.gkf', encoding='utf-8', xml_declaration=True)
+    ET.ElementTree(out).write(normalized, encoding='utf-8', xml_declaration=True)
     return fixed, unknown, observed, sigma
 
 
-def read_solution(fixed, unknown, observed, sigma):
+def read_solution(path, fixed, unknown, observed, sigma):
     code = 'OUTPUT_QC_FAILED'
-    root = parse(Path('/output/gama.xml'), RESULT_NS, LIMITS['maxResultBytes'], code)
+    root = parse(path, RESULT_NS, LIMITS['maxResultBytes'], code)
 
     def value(element, key, low=-1e15, high=1e15):
         return number(element.findtext(key), low, high, code)
@@ -235,19 +235,20 @@ def worker():
     require(probe.returncode == 0 and probe.stdout.strip() == PROFILE['version'].encode(), 'BACKEND_UNAVAILABLE')
     if sys.argv[1:] == ['--probe']:
         return {'status': 'ready', 'python': python, 'version': PROFILE['version']}
-    inputs = normalize()
+    inputs = normalize(Path('/input/network.gkf'), Path('/output/normalized.gkf'))
     execution = subprocess.run([SOLVER, '/output/normalized.gkf', '--algorithm', PROFILE['algorithm'],
                                 '--xml', '/output/gama.xml'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
     require(execution.returncode == 0, 'BACKEND_FAILED')
-    result = read_solution(*inputs)
+    result = read_solution(Path('/output/gama.xml'), *inputs)
     Path('/output/adjustment.json').write_text(json.dumps(result, allow_nan=False, separators=(',', ':')) + '\n')
     return {'status': 'ok', 'python': python, 'version': PROFILE['version'], 'statistics': result['statistics']}
 
 
-try:
-    reply = worker()
-except Rejected as error:
-    reply = {'status': 'error', 'code': str(error)}
-except (OSError, MemoryError, OverflowError):
-    reply = {'status': 'error', 'code': 'BACKEND_FAILED'}
-print(json.dumps(reply, allow_nan=False))
+if __name__ == '__main__':
+    try:
+        reply = worker()
+    except Rejected as error:
+        reply = {'status': 'error', 'code': str(error)}
+    except (OSError, MemoryError, OverflowError):
+        reply = {'status': 'error', 'code': 'BACKEND_FAILED'}
+    print(json.dumps(reply, allow_nan=False))

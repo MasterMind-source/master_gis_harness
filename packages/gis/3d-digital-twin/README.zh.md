@@ -45,6 +45,10 @@ For each state, the tool uses the latest VERIFIED reading at or before `as_of`. 
 
 Read `projection.json`, `summary.json` and `receipt.json` in the new result directory. Cancellation waits for worker exit. `OUTPUT_COMMITTED` identifies the receipt if the atomic publication completed before cancellation settled.
 
+回读按微秒精度核对归一化截止时间及每项入选观测的时龄。映射必须明确声明单位和基准。
+
+工具返回 `evidence`，并将其 `gis.receipt.v2` 字段写入 `receipt.json`。每条核验事实均关联主产物的 SHA-256。工作进程通过资源 broker 申请一个 CPU 线程。
+
 <a id="dev-note"></a>
 ## 开发备注
 

@@ -11,10 +11,10 @@ import { dirname, isAbsolute, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { z } from 'zod'
 import profile from './backend-profile.json' with { type: 'json' }
+import { artifactReceipt, governance, outputSchema, pluginId, toolName as tool } from './v8.ts'
 
-export const name = 'gis-rs-spectral'
+export const name = pluginId
 export const inject = ['tools', 'sessions', 'sandboxPolicy']
-const tool = 'raster.spectral_index'
 const app = dirname(fileURLToPath(import.meta.url))
 const limits = profile.limits
 const digest = /^[a-f0-9]{64}$/u
@@ -124,6 +124,7 @@ const workerReply = z.discriminatedUnion('status', [
 ])
 
 const runtime = {
+  governance,
   worker: join(app, 'backend.py'), stdoutBytes: 8192, memoryBytes: limits.addressSpaceBytes,
   inputBytes: limits.maxRasterBytes + limits.maxDeclarationBytes + 8192,
   outputBytes: limits.maxRasterOutputBytes + 65536,
@@ -207,12 +208,14 @@ class Runner {
         if (result.status !== 'ok') return fail('OUTPUT_QC_FAILED')
         const pixels = result.dimensions[0] * result.dimensions[1]
         const { valid, invalidInput, nearZeroDenominator, outsideNominal } = result.counts
-        if (pixels !== result.pixelCount || valid + invalidInput + nearZeroDenominator !== pixels
+        if ((ndvi ? !('red' in result.inputCounts) : !('green' in result.inputCounts))
+          || pixels !== result.pixelCount || valid + invalidInput + nearZeroDenominator !== pixels
           || outsideNominal > valid || Object.values(result.inputCounts).some(band =>
           band.valid + band.noData + band.nonfinite + band.masked !== pixels
             || band.outsideNominal > band.valid || valid + nearZeroDenominator > band.valid)
           || (valid ? result.minimum === null || result.maximum === null || result.minimum > result.maximum
             : result.minimum !== null || result.maximum !== null)) return fail('OUTPUT_QC_FAILED')
+        await job.readback()
         const directory = job.output
         const raster = join(directory, filename)
         const entry = await lstat(raster, { bigint: true })
@@ -234,9 +237,13 @@ class Runner {
           indexRaster: request.output + '/' + filename, receiptRef: request.output + '/receipt.json',
           pixelQA: 'UNVERIFIED', scientificValidation: 'UNVERIFIED',
         } as const
-        const report = jsonBytes(summary)
+        const evidence = artifactReceipt(summary, summary.indexRaster, bytes,
+          [['validPixels', valid, 'pixels', 'Finite index values', 'counts.valid'],
+            ['outsideNominal', outsideNominal, 'pixels', 'Stored index values outside [-1, 1]', 'counts.outsideNominal']])
+        const value = { ...summary, ...evidence }
+        const report = jsonBytes(value)
         const receipt = jsonBytes({
-          ...summary, schema_id: 'gis-harness/spectral-index-receipt@1.0', plugin: name, plugin_version: '0.1.0', tool,
+          ...value, schema_id: 'gis-harness/spectral-index-receipt@1.0', plugin: name, plugin_version: '0.1.0', tool,
           parameters: request, declaration, inputs: [numeric, declared].map(({ ref, sha256, bytes }, index) =>
             ({ ref, sha256, bytes, role: index ? 'reflectance_declaration' : 'physical_reflectance' })),
           backend: { ...backend, variant: profile.variant, proj_database_sha256: profile.projDatabaseSha256 },
@@ -248,11 +255,12 @@ class Runner {
         await job.artifact('summary.json', report)
         await job.artifact('receipt.json', receipt)
         authorize()
-        return summary
+        return value
       })
       if (signal.aborted) throw new SpectralError('OUTPUT_COMMITTED', summary.receiptRef)
       return summary
     } catch (error) {
+      if (error instanceof SandboxError && error.denial) throw error
       if (error instanceof SpectralError) throw error
       if (error instanceof SandboxError && ['CLEANUP_FAILED', 'PUBLICATION_UNKNOWN', 'OUTCOME_UNKNOWN'].includes(error.code)) {
         this.uncertain = true
@@ -288,13 +296,13 @@ export async function apply(ctx: Context, config: Config) {
     description: 'Compute NDVI or McFeeters NDWI from approved physical reflectance. Returns an index raster and a receipt.',
     parameters: {
       input: { type: 'string', required: true, description: 'Operator-approved physical reflectance GeoTIFF under assets' },
-      index: { type: 'string', required: true, description: 'Use ndvi or NDWI_MCFEETERS' },
+      index: { type: 'string', required: true, enum: ['ndvi', indexName], description: 'Spectral index to compute' },
       bandMap: { type: 'object', required: true, additionalProperties: false, description: 'Approved one-based band indices by role',
-        properties: { green: { type: 'number' }, red: { type: 'number' }, nir: { type: 'number', required: true } } },
+        properties: { green: { type: 'integer' }, red: { type: 'integer' }, nir: { type: 'integer', required: true } } },
       formulaVersion: { type: 'string', description: 'Required mcfeeters-1996-v1 for NDWI. Optional ndvi-v1 for NDVI.' },
       output: { type: 'string', required: true, description: 'A new runs/name in the Session workspace' },
     },
-    output: { schema: { type: 'object', additionalProperties: true },
+    output: { schema: outputSchema,
       render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }] },
     execute(args, exec) {
       const request = requestSpec.safeParse(args)

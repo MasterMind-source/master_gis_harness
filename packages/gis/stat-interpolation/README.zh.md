@@ -40,6 +40,10 @@ Worker 通过 `workspaceFiles` 快照输入，使用固定参数的受管子进�
 
 无。
 
+## 核验回读
+
+GeoTIFF 回读检查像元、NoData、坐标参考系和单位。独立的 IDW 计算抽查邻居选择明确的像元中心。会话回执把有效及 NoData 像元计数绑定到 prediction.tif。validation.json 保存空间分块验证。 资源代理按单线程 CPU 工作负载准入。
+
 <a id="model-experience"></a>
 ## 模型体验
 

@@ -35,6 +35,10 @@ Success publishes `prepared.gpkg`, `segments.csv`, `audit.csv`, `qc.json` and `m
 
 None.
 
+## Workflow execution
+
+The trajectory worker requests one CPU thread. Before publication, the adapter checks that the manifest and QC file agree with the returned counts. The model summary includes the manifest digest and byte length.
+
 ## Model Experience
 
 ### Trajectory preparation

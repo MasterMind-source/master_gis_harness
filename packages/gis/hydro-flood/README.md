@@ -26,6 +26,8 @@ The scenario describes terrain connectivity below a declared static water level.
 
 Native tool failures expose the original refusal code on DSH tool results. The GIS workbench retry policy uses that code to guide input correction or stop dependent work for review.
 
+Use unscaled metre elevations and a named vertical datum that agrees with embedded datum metadata when present. The worker checks every published raster cell against an independent eight-neighbour traversal and the level-minus-elevation depth. The `gis.receipt.v2` facts bind to the SHA-256 of the relative-depth GeoTIFF.
+
 ## Dev Note
 
 None.

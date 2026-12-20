@@ -5,7 +5,7 @@ import schema from '@deepseek-ai/schemastery'
 import type {} from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-sandbox-policy'
 
-import { defineTool, type ToolRunContext } from '@deepseek-ai/dsh-tools'
+import { defineTool, type ParameterPropertySpec, type ToolRunContext, type ValueSchemaSpec } from '@deepseek-ai/dsh-tools'
 import { createHash } from 'node:crypto'
 import { constants, type BigIntStats } from 'node:fs'
 import { lstat, mkdir, mkdtemp, open, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises'
@@ -18,6 +18,15 @@ import profile from './backend-profile.json' with { type: 'json' }
 export const name = 'gis-photo-ortho'
 export const inject = ['tools', 'sessions', 'sandboxPolicy']
 const tool = 'photo.ortho_process'
+
+/** Ports for the operator-approved dataset and checked workspace publication. */
+export const workflowContract = {
+  toolName: tool, contractVersion: '1',
+  inputs: [{ name: 'dataset_ref', dataType: 'approved-ortho-dataset', crsPolicy: 'projected', unitPolicy: 'meter', required: true }],
+  outputs: [{ name: 'mosaic_ref', dataType: 'raster', crsPolicy: 'same_as_input', unitPolicy: 'same_as_input', sameAsInput: 'dataset_ref' }],
+  sideEffects: 'workspace_write', authScope: 'workspace', resourceClass: 'photogrammetry', idempotent: false,
+} as const
+
 const recipe = 'gdal_rgb_mosaic_v1'
 const app = dirname(fileURLToPath(import.meta.url))
 const limits = profile.limits
@@ -100,6 +109,7 @@ const workerReply = z.discriminatedUnion('status', [
   z.strictObject({ status: z.literal('ready'), build: z.literal('GDAL 3.11.5 / PROJ 9.6.2 / NumPy 2.3.5') }),
   z.strictObject({ status: z.literal('error'), code: z.enum(workerErrors) }),
   z.strictObject({ status: z.literal('ok'), dimensions, bounds: z.array(z.number()).length(4),
+    raster_sha256: z.string().regex(digest),
     geotransform: transform, valid_pixels: pixelCount.positive(), uncovered_pixels: pixelCount, overlap_pixels: pixelCount,
     coverage_window: z.strictObject({
       column_offset: z.number().int().min(0).max(limits.maxDimension),
@@ -112,6 +122,38 @@ const workerReply = z.discriminatedUnion('status', [
     })).min(2).max(limits.maxRasters),
   }),
 ])
+
+
+const text = { type: 'string', required: true } as const
+const integer = { type: 'integer', required: true } as const
+const number = { type: 'number', required: true } as const
+const array = <const I extends ValueSchemaSpec>(items: I) => ({ type: 'array', required: true, items }) as const
+const object = <const P extends Record<string, ParameterPropertySpec>>(properties: P) =>
+  ({ type: 'object', additionalProperties: false, properties }) as const
+
+const required = <const S extends ValueSchemaSpec>(spec: S) => ({ ...spec, required: true }) as const
+
+const outputSchema = object({
+  schema_id: text, status: { ...text, const: 'SUCCEEDED' }, recipe_id: { ...text, const: recipe },
+  dataset_ref: text, session_id: text, call_id: text, receipt_ref: text,
+  scientific_validation: { ...text, const: 'UNVERIFIED' },
+  mode: { ...text, const: 'MOSAIC_GEOREFERENCED' }, gdal_version: text, crs: text, axis_order: text,
+  unit: { ...text, const: 'metre' }, pixel_size: number, resampling: text, validity: text, overlap: text,
+  dimensions: array({ type: 'integer' }), bounds: array({ type: 'number' }), geotransform: array({ type: 'number' }),
+  valid_pixels: integer, uncovered_pixels: integer, overlap_pixels: integer,
+  coverage_window: required(object({ column_offset: integer, row_offset: integer, width: integer, height: integer })),
+  uncovered_inside_window_pixels: integer, uncovered_outside_window_pixels: integer,
+  tiles: array(object({ dimensions: array({ type: 'integer' }), geotransform: array({ type: 'number' }), alpha: { type: 'boolean', required: true },
+    source_order: integer, valid_pixels: integer, winner_pixels: integer })),
+  mosaic_ref: text,
+  evidence: required(object({
+    receiptVersion: { ...text, const: 'gis.receipt.v2' },
+    artifacts: array(object({ path: text, sha256: text, sizeBytes: integer })),
+    verifiedFacts: array(object({ name: text, value: number, unit: text, definition: text,
+      sourceField: text, formulaVersion: text, readbackHash: text })),
+    deliveryCard: text,
+  })),
+})
 
 async function stat(path: string) {
   try { return await lstat(path, { bigint: true }) }
@@ -157,7 +199,8 @@ class Runner {
   constructor(private readonly ctx: Context, private readonly config: Config) {}
 
   private async worker(stage: string, signal: AbortSignal, probe = false) {
-    const stdout = await runStaged({ worker: join(app, 'backend.py'), root: join(stage, 'input'),
+    const stdout = await runStaged({
+      governance: { workload: workflowContract.resourceClass, cpuThreads: 1 }, worker: join(app, 'backend.py'), root: join(stage, 'input'),
       output: join(stage, 'output'), probe, stdoutBytes: 8192 }, signal)
     const validated = workerReply.safeParse(JSON.parse(stdout))
     if (!validated.success) return fail('OUTPUT_QC_FAILED')
@@ -262,8 +305,9 @@ class Runner {
         || (await readdir(directory)).join() !== 'mosaic.tif') return fail('OUTPUT_QC_FAILED')
       const bytes = await readFile(product, { signal })
       const header = bytes.subarray(0, 4).toString('hex')
-      if (bytes.length !== Number(info.size) || (header !== '49492a00' && header !== '4d4d002a')) return fail('OUTPUT_QC_FAILED')
-      const { status: _workerStatus, ...quality } = result
+      if (bytes.length !== Number(info.size) || sha(bytes) !== result.raster_sha256
+        || (header !== '49492a00' && header !== '4d4d002a')) return fail('OUTPUT_QC_FAILED')
+      const { status: _workerStatus, raster_sha256: rasterHash, ...quality } = result
       const dest = 'runs/' + outputName
       const summary = {
         schema_id: 'gis-harness/ortho-mosaic-result@1.0', status: 'SUCCEEDED', recipe_id: recipe,
@@ -272,9 +316,18 @@ class Runner {
         pixel_size: pixelSize, resampling: 'nearest', validity: 'binary_alpha', overlap: 'last_valid_input',
         ...quality, mosaic_ref: dest + '/mosaic.tif', receipt_ref: dest + '/receipt.json', scientific_validation: 'UNVERIFIED',
       } as const
-      const report = jsonBytes(summary)
+      const artifacts = [{ path: summary.mosaic_ref, sha256: rasterHash, sizeBytes: bytes.length }]
+      const readbackHash = sha(jsonBytes([summary, artifacts]))
+      const verifiedFacts = [
+        { name: 'valid_pixels', value: quality.valid_pixels, sourceField: 'valid_pixels', definition: 'Covered cells read from the GeoTIFF alpha band' },
+        { name: 'uncovered_pixels', value: quality.uncovered_pixels, sourceField: 'uncovered_pixels', definition: 'Uncovered cells read from the GeoTIFF alpha band' },
+        { name: 'overlap_pixels', value: quality.overlap_pixels, sourceField: 'overlap_pixels', definition: 'Cells covered by at least two input tiles' },
+      ].map(fact => ({ ...fact, unit: 'pixels', formulaVersion: '1', readbackHash }))
+      const evidence = { receiptVersion: 'gis.receipt.v2', artifacts, verifiedFacts,
+        deliveryCard: verifiedFacts.map(f => `${f.name}=${f.value} ${f.unit} (${f.definition})`).join('\n') } as const
+      const report = jsonBytes({ ...summary, evidence })
       const receipt = jsonBytes({
-        ...summary, schema_id: 'gis-harness/ortho-mosaic-receipt@1.0', plugin: name, plugin_version: '0.1.1', tool,
+        ...summary, evidence, schema_id: 'gis-harness/ortho-mosaic-receipt@1.0', plugin: name, plugin_version: '0.1.1', tool,
         source: dataset.source, license: dataset.license,
         inputs: snapshots.map(({ ref, sha256, name, bytes }) => ({ ref, sha256, name, bytes })),
         backend: { ...backend, variant: profile.variant, proj_database_sha256: profile.projDatabaseSha256 },
@@ -292,12 +345,13 @@ class Runner {
           }
         })
       if (exec.signal.aborted) throw new OrthoError('OUTPUT_COMMITTED', summary.receipt_ref)
-      return summary
+      return { ...summary, evidence }
     } catch (error) {
       if (SandboxError.requiresInspection(error)) {
         this.uncertain = true
         throw error
       }
+      if (error instanceof SandboxError) throw error
       if (error instanceof OrthoError) throw error
       if (signal.aborted) return fail(timeout.aborted && !exec.signal.aborted && !this.lifetime.signal.aborted ? 'TIMEOUT' : 'CANCELLED')
       return fail('OUTPUT_QC_FAILED')
@@ -327,7 +381,7 @@ export async function apply(ctx: Context, config: Config) {
       output_name: { type: 'string', required: true, description: 'An unused directory name under Session runs' },
       mode: { type: 'string', required: true, enum: ['MOSAIC_GEOREFERENCED'], description: 'Use MOSAIC_GEOREFERENCED for existing orthoreferenced rasters.' },
     },
-    output: { schema: { type: 'object', additionalProperties: true },
+    output: { schema: outputSchema,
       render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }] },
     execute(args, exec) {
       if (Object.keys(args).length !== 3) return fail('INVALID_REQUEST')

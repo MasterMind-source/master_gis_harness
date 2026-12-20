@@ -43,6 +43,8 @@ Observation opportunities comprise each declared code for each tracked satellite
 
 The host publishes `inspection.json`, `summary.json` and `receipt.json` together in a run directory derived from the Session and call identity. The receipt records source and output hashes, the verified runtime, scan scope and check statuses. The deadline is 25 seconds before publication. Cancellation waits for worker exit. `OUTPUT_COMMITTED` identifies a published receipt if cancellation races publication. `OUTCOME_UNKNOWN` blocks further calls in that instance pending inspection.
 
+读取器逐历元、卫星和观测码核对 GeoRinex 的观测值存在性，并检查回读报告中的分码计数、GPS 采样间隔和载波相位失锁指示。调用结果和落盘收据均包含绑定到 `inspection.json` SHA-256 的 `gis.receipt.v2` 核验事实。
+
 <a id="dev-note"></a>
 ## 开发备注
 

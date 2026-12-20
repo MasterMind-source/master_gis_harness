@@ -29,6 +29,20 @@ describe('concrete terminology policy', () => {
       .toEqual([{ file: fixture, line: 3 }, { file: fixture, line: 4 }])
   })
 
+  it.each([
+    ['agent-plugin-creation/src/lifecycle.ts', `  ${blockedTerm}: { receipt: 'gis.receipt.v2' }`],
+    ['agent-plugin-creation/tests/lifecycle.test.mjs', `manifest.${blockedTerm}.receipt`],
+    ['agent-plugin-creation/tests/lifecycle.test.mjs', `['sandbox', '${blockedTerm}', 'resourceBudget']`],
+    ['agent-tool-discovery/tests/v8-mature-contracts.test.mjs', `['${blockedTerm}-evidence']`],
+    [`${blockedTerm}-evidence/tests/v8-producer-facts.test.mjs`, `['qc', '${blockedTerm}']`],
+    [`${blockedTerm}-evidence/tests/v8-producer-facts.test.mjs`, `${blockedTerm}: { session_id: 'session' }`],
+  ])('checks prose beside GIS identifiers in %s', (path, identifier) => {
+    const file = `packages/gis/${path}`
+    expect(findConcreteTermViolations(file, identifier)).toEqual([])
+    expect(findConcreteTermViolations(file, `${identifier} // ${blockedTerm}`)).toEqual([{ file, line: 1 }])
+    expect(findConcreteTermViolations('packages/gis/example/tests/fixture.test.mjs', identifier)).toHaveLength(1)
+  })
+
   it('rejects case variants in paths, prose, and identifiers', () => {
     expect(findConcreteTermViolations(`docs/${blockedTerm}-notes.md`, [
       'origin metadata',

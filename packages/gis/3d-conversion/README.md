@@ -36,6 +36,10 @@ Use an explicitly right-handed XYZ frame with Y or Z up and units of metres or m
 
 The complete delivery includes `model.json`, `geometry.bin`, `mapping.json`, `losses.json`, `qc.json` and `receipt.json`. Little-endian Float64 XYZ values precede Uint32 zero-based triangle triples. The model identifies object and byte spans, geometry and mapping hashes, and frame. PLY export adds `mesh.ply` and keeps the coordinate and object sidecars. Use the complete delivery for geographic placement. The Host reads all coordinates and triangles back, verifies file hashes and publishes the directory atomically. The release exports the descriptor as `@deepseek-ai/dsh-gis-3d-conversion/model-contract.json`.
 
+The surface adapter requires a single-band projected GeoTIFF with metre-based easting and northing axes. Elevation uses the registered height reference. The mesher preserves mask gaps, checks float32 triangles on readback and reports the maximum coordinate discrepancy in metres. The receipt identifies whether the metre unit came from the band or the surface registration.
+
+The tool returns `evidence` and records its `gis.receipt.v2` fields in `receipt.json`. The rendered message includes the Session and call IDs and the artifact references needed to verify the card. Each measurement references the SHA-256 of the primary artifact. The worker requests one CPU thread through the resource broker.
+
 ## Dev Note
 
 None.

@@ -1,6 +1,6 @@
 """Execute the fixed COLMAP MVS preparation recipe inside the isolated worker."""
 from collections import Counter
-from math import isfinite
+from math import hypot, isfinite, sqrt
 import shutil
 from hashlib import sha256
 import io
@@ -11,7 +11,7 @@ import struct
 import sys
 from zipfile import ZipFile
 
-PROFILE = json.loads(Path('/app/backend-profile.json').read_text())
+PROFILE = json.loads(Path(__file__).with_name('backend-profile.json').read_text())
 LIMITS = PROFILE['limits']
 
 
@@ -103,6 +103,13 @@ def positive_id(field):
     return result
 
 
+def validate_radial_domain(width, height, focal, cx, cy, radial):
+    """All stored pixels must have a ray on the monotonic branch of SIMPLE_RADIAL."""
+    if radial < 0:
+        corner = hypot(max(cx, width - cx), max(cy, height - cy)) / focal
+        require(corner < 2 / (3 * sqrt(-3 * radial)), 'INVALID_MODEL')
+
+
 def validate_input():
     names = {item.name for item in SOURCE.iterdir()}
     require(LIMITS['minImages'] <= len(names) <= LIMITS['maxImages'], 'INVALID_IMAGE')
@@ -123,6 +130,8 @@ def validate_input():
             fy = fx
             require(abs(radial) <= 1, 'INVALID_MODEL')
         require(0 < fx <= 100_000 and 0 < fy <= 100_000 and 0 <= cx < width and 0 <= cy < height, 'INVALID_MODEL')
+        if model == 'SIMPLE_RADIAL':
+            validate_radial_domain(width, height, fx, cx, cy, radial)
         cameras[camera_id] = (width, height)
         require(len(cameras) <= len(names), 'INVALID_MODEL')
     seen = set()
@@ -172,17 +181,32 @@ def validate_input():
         for offset in range(7, len(fields), 2):
             image_id, index = map(int, fields[offset:offset + 2])
             require(linked.pop((image_id, index), None) == point, 'INVALID_MODEL')
+            require(image_id not in track_images, 'INVALID_MODEL')
             track_images.add(image_id)
         require(len(track_images) >= 2, 'INVALID_MODEL')
     require(points and not linked, 'INVALID_MODEL')
 
 
+def remap_error(np, input_camera, prepared_camera, original_xy, prepared_xy):
+    fx, fy, cx, cy = prepared_camera.params
+    rays = (prepared_xy - [cx, cy]) / [fx, fy]
+    if input_camera.model.name == 'SIMPLE_RADIAL':
+        focal, ox, oy, radial = input_camera.params
+        projected = focal * rays * (1 + radial * np.sum(rays * rays, axis=1, keepdims=True)) + [ox, oy]
+    else:
+        fx, fy, ox, oy = input_camera.params
+        projected = rays * [fx, fy] + [ox, oy]
+    return np.linalg.norm(projected - original_xy, axis=1)
+
+
 def inspect_models(original, prepared):
     import numpy as np
 
+    original_points = set(original.points3D.keys())
     require(prepared.is_valid() and set(original.images.keys()) == set(prepared.images.keys())
-            and set(original.points3D.keys()) == set(prepared.points3D.keys()), 'OUTPUT_QC_FAILED')
+            and original_points == set(prepared.points3D.keys()), 'OUTPUT_QC_FAILED')
     records = []
+    remap_max = 0.0
     for image_id, before in original.images.items():
         after = prepared.image(image_id)
         camera = after.camera
@@ -195,8 +219,17 @@ def inspect_models(original, prepared):
                 'OUTPUT_QC_FAILED')
         require(all(isfinite(value) for value in camera.params) and camera.params[0] > 0 and camera.params[1] > 0,
                 'OUTPUT_QC_FAILED')
+        linked_before, linked_after = [], []
         for first, second in zip(before.points2D, after.points2D, strict=True):
             require(first.point3D_id == second.point3D_id and np.isfinite(second.xy).all(), 'OUTPUT_QC_FAILED')
+            if first.point3D_id in original_points:
+                linked_before.append(first.xy)
+                linked_after.append(second.xy)
+        require(linked_before, 'OUTPUT_QC_FAILED')
+        error = remap_error(np, before.camera, camera, np.asarray(linked_before), np.asarray(linked_after))
+        # COLMAP's text serialization and iterative undistortion must agree within a hundredth of a stored pixel.
+        require(np.isfinite(error).all() and error.max() <= 0.01, 'OUTPUT_QC_FAILED')
+        remap_max = max(remap_max, float(error.max()))
         records.append(dict(name=after.name, input_camera_model=before.camera.model.name,
                             input_width=before.camera.width, input_height=before.camera.height,
                             width=camera.width, height=camera.height))
@@ -209,7 +242,8 @@ def inspect_models(original, prepared):
                 'OUTPUT_QC_FAILED')
         observations += after.track.length()
     return dict(status='ok', images=sorted(records, key=lambda row: row['name']),
-                sparse_points=prepared.num_points3D(), observations=observations)
+                sparse_points=prepared.num_points3D(), observations=observations,
+                remap_max_px=remap_max)
 
 
 def run(col):

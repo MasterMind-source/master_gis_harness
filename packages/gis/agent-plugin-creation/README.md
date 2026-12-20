@@ -35,7 +35,11 @@ A reviewable candidate supplies a proposed ID, an unused Tool name, bounded obje
 
 ## Dev Note
 
-None.
+After independent authorization, call `ctx.gisAgentPluginCreation.scaffold(agent, toolSet, brief, review, authorizedRevision, signal)` to recheck admission and the approved revision. The Host can also supply its approved `canonicalId` and `reviewDigest` directly to `scaffoldPlugin`. The private `gis-candidate-*` package contains a manifest and a fixed fingerprint worker. `trialPlugin(files)` checks the declared sandbox I/O without loading the worker. `auditPlugin(files)` binds the trial and policy findings to the exact UTF-8 file tree. Each step returns a Host-only `gis.receipt.v2`.
+
+Provision a single-writer log with `RevocationStore.initialize(path, authorityPublicKey)` in a private directory. Pin the returned checkpoint separately. Open `new RevocationStore(path, authorityPublicKey, checkpoint)` and use caller-owned Ed25519 key objects. `signPlugin(files, audit, releaseId, privateKey, store)` rechecks the passing audit. Call `verifyPlugin(release, pinnedPublicKey, store)` immediately before each use and pass only the returned immutable files to the sandbox.
+
+Call `store.revoke({ by, value }, authorityPrivateKey)` for a `pluginDigest`, `keyFingerprint` or `releaseId`. Persist the new checkpoint separately. Stale readers, missing records, invalid signatures and revoked releases block verification. Stop after an I/O failure and reconcile the log with the trusted checkpoint before reopening.
 
 ## Model Experience
 
@@ -55,4 +59,4 @@ The service makes no changes to prompts or Tool declarations.
 
 ## Known Limitations and Deferred Work
 
-- Review coverage is scoped to the supplied Host evidence. The service checks native step admission and Schema identity. It has no basis to verify global installation, scientific suitability or legal sufficiency. Identifier reservation, task claims, code generation, build, installation and activation remain with their existing owners.
+- The Host owns scoped evidence, authorization, key custody, the latest checkpoint and installation. The 1 MiB log requires a private path and one writer. The template supports only a sandboxed source fingerprint. A passing dry run certifies no scientific or legal result.

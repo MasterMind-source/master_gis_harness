@@ -29,6 +29,8 @@ kind: package-bundle
 
 确认水平和高程单位均为米。掩膜分块归一，读回时带一圈相邻像元。为中间双精度栅格预留磁盘空间，部署分别设置字节和像元预算。
 
+可选的 `horizontal_crs` 和 `vertical_datum` 用于核对栅格坐标系及内嵌垂直基准。Worker 独立复算 Horn 邻域的角度和有效掩膜，并回读 GeoTIFF 核对。`gis.receipt.v2` 核验事实绑定到文件的 SHA-256。
+
 <a id="dev-note"></a>
 ## 开发备注
 

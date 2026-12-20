@@ -65,12 +65,44 @@
     "domain": "remote-sensing",
     "capabilities": [
       {
-        "tool": "raster.detect_template"
+        "tool": "raster.detect_template",
+        "profile": "native-v2",
+        "version": "0.1.0",
+        "artifactKind": "csv"
       }
     ],
-    "receiptVersion": 0,
-    "artifactKinds": [],
+    "receiptVersion": 2,
+    "artifactKinds": [
+      "csv"
+    ],
     "runtimeLayer": "local",
     "permissions": {}
+  },
+  "workflowContract": {
+    "raster.detect_template": {
+      "toolName": "raster.detect_template",
+      "contractVersion": "1",
+      "inputs": [
+        {
+          "name": "input",
+          "dataType": "landsat-template-declaration",
+          "crsPolicy": "projected",
+          "unitPolicy": "any_declared",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "name": "detectionsTable",
+          "dataType": "pixel-box-table",
+          "crsPolicy": "not_spatial",
+          "unitPolicy": "pixel"
+        }
+      ],
+      "sideEffects": "workspace_write",
+      "authScope": "workspace",
+      "resourceClass": "raster_heavy",
+      "idempotent": false
+    }
   }
 }

@@ -24,6 +24,8 @@ The first delivery slice owns `pointcloud.surface` with one fixed operation: `ds
 
 DTM and CHM are intentionally not enabled in version 0.1.0. Scientific validity, canopy interpretation, ground classification quality and Windows support remain `UNVERIFIED`/`NOT_RUN`.
 
+The bounds must span whole cells at the requested resolution. The worker checks the embedded projected metre CRS against the request. For LAS or LAZ without an embedded CRS, `crsEvidence` is `CALLER_DECLARED`. The worker checks the reopened grid, NoData and cell elevations against the source Z range. The elevation values retain the input vertical reference.
+
 ## Dev Note
 
 The `gis.receipt.v2` result includes `verifiedFacts` and a deterministic `deliveryCard`. Read `extentWidthM` and `extentHeightM` for the published grid dimensions in metres. GDAL readback supplies the column count, row count and resolution.

@@ -60,9 +60,9 @@ Only one operation runs at a time; overlapping requests return `BUSY`. Cancellat
 <a id="verification"></a>
 ## 验证
 
-Run the task-provided Python with `-B -m pytest -p no:cacheprovider -q packages/gis/metadata-index/tests`. For independent packed validation: `python test-isolated.py --host /absolute/built/host --output /absolute/task/output --python /absolute/python`. Python must have GDAL/OGR and Pillow. The runner copies the candidate into its own temporary instance, builds strict declarations and JS using read-only host tools, packs and installs the tarball offline with a local zod tarball, links explicit native peers, and invokes the registered Tool through the real native executor. It writes evidence only under its output and removes its instance. No dependency installation from network or root-lock edits occur.
+在安装 GDAL/OGR 和 Pillow 的环境中运行 `python -B -m pytest -p no:cacheprovider -q packages/gis/metadata-index/tests`。从包目录运行 `python test-isolated.py --host <built-host> --output <output-directory> --python <python-path>` 可检查打包插件。
 
-Integration reads the existing public D1 GDAL `byte.tif` and D2 Natural Earth/QGIS Luxembourg GeoJSON fixtures from sibling GIS packages; copies and GeoPackage conversion are test-local. Fixture URLs, licenses and exact hashes live in those packages' `sources.json`; generated conversion is a derived fixture, not a new public source. D1 is upstream test data and D2 is a generalized real boundary, neither survey-grade truth. Independent verifier needs the complete candidate repository and built native peers; public source redistribution review remains unverified as recorded by the source package. Synthetic test adapters are used solely for lifecycle failure cases and cannot be submitted to a public receipt-ingestion API.
+公开样本包括 GDAL 的 `byte.tif` 和 Natural Earth 与 QGIS 的 GeoJSON。样本来源、许可和 SHA-256 摘要随样本记录。
 
 <a id="interaction-details"></a>
 ## 交互说明
@@ -73,6 +73,10 @@ One discoverable query Tool adds a fixed parameter/description cost. Its paramet
 ## 开发备注
 
 无。
+
+## 工作流执行
+
+package.json 中的工作流声明将只读查询限定在已授权的 Session 元数据范围内。查询使用已记录且受限制的投影作为证据。
 
 <a id="model-experience"></a>
 ## 模型体验

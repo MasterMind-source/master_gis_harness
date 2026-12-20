@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Fixed PDAL LAS/LAZ recipes with conservative path, resource and publication checks."""
-import argparse, hashlib, json, math, os, shutil, subprocess, tempfile
+import argparse, hashlib, json, math, os, re, shutil, subprocess, tempfile
 from pathlib import Path
 
 OPS = {"inspect", "convert", "clip", "tile"}
@@ -65,11 +65,34 @@ def qc_file(binary, path, expected_format=None, max_points=5000000):
     if out["point_count"] > max_points: refuse("RESOURCE_LIMIT", "point count exceeds host budget")
     if expected_format and out["format"] != expected_format: refuse("OUTPUT_QC_FAILED", "output format mismatch")
     return out
+
+def verify_clip_crs(declared, embedded):
+    """Check the horizontal crop coordinates against the staged LAS metadata."""
+    from osgeo import osr
+
+    if not isinstance(embedded, str) or not embedded or len(embedded) > 8192 or len(declared) > 8192:
+        refuse("CRS_UNVERIFIED", "Clipping requires a readable embedded CRS and explicit bounds CRS")
+    epsg = re.fullmatch(r"EPSG:([1-9][0-9]{0,5})", declared, re.IGNORECASE)
+    with osr.ExceptionMgr(useExceptions=False):
+        source, bounds = osr.SpatialReference(), osr.SpatialReference()
+        osr.SetPROJEnableNetwork(False)
+        if source.ImportFromWkt(embedded) != 0:
+            refuse("CRS_UNVERIFIED", "Embedded point-cloud CRS could not be read")
+        status = bounds.ImportFromEPSG(int(epsg[1])) if epsg else bounds.ImportFromWkt(declared)
+        if status != 0 or source.DemoteTo2D() != 0 or bounds.DemoteTo2D() != 0:
+            refuse("CRS_UNVERIFIED", "Use a valid EPSG code or WKT for the horizontal bounds CRS")
+        source.SetAxisMappingStrategy(osr.OAMS_TRADITIONAL_GIS_ORDER)
+        bounds.SetAxisMappingStrategy(osr.OAMS_TRADITIONAL_GIS_ORDER)
+        if not source.IsSame(bounds):
+            refuse("CRS_MISMATCH", "Clip bounds must use the point cloud's embedded horizontal CRS")
+
 def main(job):
     req, root, binary, limits = job["request"], Path(job["root"]).resolve(), job["pdalBinary"], job["limits"]; validate(req, limits)
     source = safe_path(root, req["input"])
     if not source.is_file() or source.stat().st_size > limits["maxFileBytes"]: refuse("BUDGET_EXCEEDED", "input missing or exceeds file budget")
     before = info(binary, source); before["path"] = req["input"]
+    if req["operation"] == "clip":
+        verify_clip_crs(req["bounds_crs"], before["crs"])
     if req["operation"] == "inspect": outputs = []
     else:
         output_root = safe_path(root, req["output_dir"], output=True); stage = Path(tempfile.mkdtemp(prefix=".gis-pointcloud-io-", dir=str(root)))

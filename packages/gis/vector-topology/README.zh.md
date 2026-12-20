@@ -54,20 +54,7 @@ RTree 虚表必须匹配声明的几何列、标准扩展及三个影子表。�
 <a id="reproduce-verification"></a>
 ## 复现验证
 
-在协调器分配的工作树和任务环境中运行，使用宿主只读依赖。将 `GIS_BUILT_HOST` 设为已构建宿主的绝对路径。如果系统 Python 无法导入 pytest，请将 `PYTHONPATH` 指向与之兼容的 pytest 安装目录。pytest 和 npm 缓存保存在任务输出目录。
-
-```sh
-PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 -B -m pytest -q -o cache_dir="$GIS_TASK_OUTPUT/dev06-pytest-cache" packages/gis/vector-topology/tests
-PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 -B packages/gis/vector-topology/test-isolated.py --host "$GIS_BUILT_HOST" --output "$GIS_TASK_OUTPUT"
-PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 -B packages/gis/vector-topology/tests/test-session-replay.py --host "$GIS_BUILT_HOST" --output "$GIS_TASK_OUTPUT/dev06-gate-session"
-```
-
-隔离脚本复制本包，检查类型并将工作进程和模式文件随包构建。在离线环境中安装压缩包并验证原生工具。
-
-会话脚本只使用已打包的插件与只读依赖，按插件名筛选 SDK 回放。
-
-[会话样本](../../../snapshots/sdk/gis-vector-topology/session.v4.jsonl)由 SDK 和无密钥的本地模型片段生成，覆盖成功、缺少覆盖域的拒绝、面积为 3 的重叠和面积为 29 的缺口，以及截断报告。回放核验会话、工具、哈希、规则版本、计数与质检限制。
-
+[无密钥 Session 样本](../../../snapshots/sdk/gis-vector-topology/session.v4.jsonl)展示成功结果、缺少覆盖域时的拒绝、重叠与缺口测量和有上限的自交多边形报告。
 
 <a id="understand-the-implementation"></a>
 ## 实现说明
@@ -86,6 +73,10 @@ PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 -B packages/gis/vector-topology/tests
 ## 开发备注
 
 无。
+
+## 工作流执行
+
+拓扑工作进程申请一个 CPU 线程。工作流声明只读执行，覆盖检查要求检查域使用与源数据相同的坐标参考系和单位。
 
 <a id="model-experience"></a>
 ## 模型体验

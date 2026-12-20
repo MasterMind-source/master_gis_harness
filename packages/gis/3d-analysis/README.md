@@ -35,6 +35,10 @@ The default `runtimeProfile` is `fedora43`. Explicit `cgal60` selects the amd64 
 
 Unknown vertical references are refused. QC records signed `delta_z_m` (B minus A), absolute residual and the smaller of the requested tolerance and a four-epsilon relative check with a 1e-15 m floor. Coincident points require zero. No height transformation, profile extraction or mesh generation is performed.
 
+The result record includes signed XYZ displacement, horizontal distance in metres and the approved local coordinate frame.
+
+The tool returns `evidence` and records its `gis.receipt.v2` fields in `receipt.json`. The rendered message includes the Session and call IDs and the artifact references needed to verify the card. Each measurement references the SHA-256 of the primary artifact. The worker requests one CPU thread through the resource broker.
+
 ## Dev Note
 
 None.

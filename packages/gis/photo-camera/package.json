@@ -60,10 +60,12 @@
     "domain": "photo",
     "capabilities": [
       {
-        "tool": "photo.camera.inspect"
+        "tool": "photo.camera.inspect",
+        "profile": "native-v2",
+        "version": "0.2.0"
       }
     ],
-    "receiptVersion": 0,
+    "receiptVersion": 2,
     "artifactKinds": [],
     "runtimeLayer": "local",
     "permissions": {}

@@ -96,14 +96,31 @@
     {
       "id": "gis-geoai-vision-guide",
       "stage": 3,
-      "status": "reserved",
-      "packagePath": "packages/gis/geoai-lab"
+      "status": "active",
+      "packagePath": "packages/gis/geoai-lab",
+      "name": "GeoAI 视觉任务指南",
+      "category": "I · 适配与增强",
+      "subtype": "I",
+      "designStatus": "DESIGNED",
+      "entrypoint": "./vision-guide",
+      "skills": [
+        "skill-geoai-hardware-evaluation",
+        "skill-geoai-object-detection",
+        "skill-geoai-semantic-segmentation",
+        "skill-geoai-change-detection"
+      ]
     },
     {
       "id": "gis-geoai-tabular-ml",
       "stage": 3,
-      "status": "reserved",
-      "packagePath": "packages/gis/geoai-lab"
+      "status": "active",
+      "packagePath": "packages/gis/geoai-lab",
+      "name": "GeoAI 空间表格学习",
+      "category": "I · 适配与增强",
+      "subtype": "I",
+      "designStatus": "DESIGNED",
+      "entrypoint": "./tabular-ml",
+      "skills": ["skill-geoai-spatial-machine-learning"]
     }
   ]
 }

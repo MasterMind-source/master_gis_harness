@@ -76,5 +76,53 @@
         "vector.topology.validate"
       ]
     }
+  },
+  "workflowContract": {
+    "vector.topology.validate": {
+      "toolName": "vector.topology.validate",
+      "contractVersion": "1",
+      "inputs": [
+        {
+          "name": "input",
+          "dataType": "vector",
+          "crsPolicy": "any_declared",
+          "unitPolicy": "any_declared",
+          "required": true
+        },
+        {
+          "name": "domain",
+          "dataType": "vector-layer-reference",
+          "crsPolicy": "same_as_input",
+          "unitPolicy": "same_as_input",
+          "sameAsInput": "input"
+        },
+        {
+          "name": "rules",
+          "dataType": "topology-rule[]",
+          "crsPolicy": "not_spatial",
+          "unitPolicy": "unitless",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "name": "result",
+          "dataType": "topology-validation-report",
+          "crsPolicy": "not_spatial",
+          "unitPolicy": "unitless"
+        }
+      ],
+      "sideEffects": "read_only",
+      "authScope": "workspace",
+      "resourceClass": "vector_heavy",
+      "idempotent": true
+    }
+  },
+  "resourceBudget": {
+    "workload": "vector_heavy",
+    "execution": "sandbox",
+    "cpuThreads": 1,
+    "allowGpu": false,
+    "training": false
   }
 }

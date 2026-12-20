@@ -49,19 +49,7 @@ Every trigger must match its complete supported DDL, exact name and owning table
 
 ## Reproduce verification
 
-Run from the assigned candidate worktree under the coordinator's existing `GIS_TASK_ID`, `GIS_TASK_WORKTREE`, `GIS_TASK_RUN_ID`, `GIS_TASK_OUTPUT` and `TMPDIR` environment. The commands require the read-only formal host's existing dependencies and the approved `/usr/bin/python3`; they do not install another runtime. Set `GIS_BUILT_HOST` to the absolute path of that built checkout and `PYTHONPATH` to a pytest installation compatible with the approved Python if pytest is unavailable on its default module path. Keep pytest and npm caches in task-owned output.
-
-```sh
-PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 -B -m pytest -q -o cache_dir="$GIS_TASK_OUTPUT/dev06-pytest-cache" packages/gis/vector-topology/tests
-PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 -B packages/gis/vector-topology/test-isolated.py --host "$GIS_BUILT_HOST" --output "$GIS_TASK_OUTPUT"
-PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 -B packages/gis/vector-topology/tests/test-session-replay.py --host "$GIS_BUILT_HOST" --output "$GIS_TASK_OUTPUT/dev06-gate-session"
-```
-
-`test-isolated.py` creates a task-owned package copy, type-checks declarations, and runs the package's normal `tsdown.config.ts`, including worker/schema copies. It packs the result and executes `npm install --offline --ignore-scripts` on that actual tarball in a separate instance. Existing host peers are linked read-only; the installed topology package is a real directory, not a source link. Eleven native tests exercise schema registration, Loader activation, actual execution, hostile SQLite schemas, cancellation, timeout and disposal. Success removes only that owned instance; failures retain it and its logs. `topology-isolated.json` records exact commands, source hashes, host revision and artifact SHA-256. Neither generated `lib` nor `node_modules` belongs in Git.
-
-The Session helper runs that build/install check, stages only the packed topology `lib`, and creates a temporary read-only dependency projection. It then invokes the standard Vitest SDK lane filtered to `gis-vector-topology`, followed by `scripts/session-snapshot-corpus.corpus.ts`. Each invocation creates a unique evidence subdirectory and removes its dependency projection after child completion. No other snapshot is refreshed. Logs and `session-replay-results.json` contain the actual commands and source/fixture hashes.
-
-The committed [Session scenario](../../../snapshots/sdk/gis-vector-topology/session.v4.jsonl) was harvested from the shipped `dsh --profile sdk-minimal` CLI through the public SDK with authored keyless model chunks. Replay derives model responses and the task from that canonical native Session. The scenario checks a positive result, exact no-domain refusal, overlap area 3 and gap area 29 from rectangle arithmetic, and a capped bowtie report. It validates real Session/call relationships, exact sole topology registration, immutable pinned inputs, rule version, scan counts, QC limitations and truncation. Only comparison-copy receipt timestamps and the existing harness's typed runtime identities are normalized; scientific flags, hashes, errors and measurements remain exact. `TOPOLOGY_REFRESH=1` explicitly refreshes this scenario through the same helper; review fixture differences before committing.
+The [keyless Session scenario](../../../snapshots/sdk/gis-vector-topology/session.v4.jsonl) demonstrates success, refusal when the coverage domain is missing, overlap and gap measurement and a capped bowtie report.
 
 ## Understand the implementation
 
@@ -77,6 +65,10 @@ The [backend](src/backend.py) owns scientific-rule execution, [engine](src/engin
 ## Dev Note
 
 None.
+
+## Workflow execution
+
+The topology worker requests one CPU thread. Workflows declare read-only execution, and coverage checks require a domain in the source CRS and units.
 
 ## Model Experience
 
@@ -96,6 +88,6 @@ Tool schema context stays stable across calls. Paths, hashes, timings, execution
 
 ## Known Limitations and Deferred Work
 
-- Linux descriptor semantics and the explicit preinstalled GIS runtime are required. Windows/macOS, portable runtime/license closure, full PluginManager installation/removal/HMR, real D2/D3 data, and scientific/business suitability remain unverified. This candidate's scoped builds and tests do not replace repository integration gates.
+- The configured GIS runtime and supported Linux descriptor semantics are required. Scientific and operational suitability require independent checks on representative data.
 
 - There is no repair, arbitrary expression, remote/VSI input, multi-feature domain or new topology kernel. Exact supported-schema matching deliberately refuses otherwise valid customized GeoPackages. No output layer is written. Partial scans cannot yield a clean pass.

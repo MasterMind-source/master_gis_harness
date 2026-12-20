@@ -378,8 +378,26 @@ def read_model(directory, frame, object_id, limits):
 
 def check_input_package(directory, mesh, frame, files, revision):
     receipt = load_json(directory/"receipt.json")
-    check_fields(receipt, ("schema_version","tool_id","plugin_version","call_id","session_id","created_at",
-                           "source","target_format","limits","backend","model_revision","artifacts"))
+    base_fields = ("schema_version", "tool_id", "plugin_version", "call_id", "session_id", "created_at",
+                   "source", "target_format", "limits", "backend", "model_revision", "artifacts")
+    if isinstance(receipt, dict) and receipt.get("receiptVersion") == "gis.receipt.v2":
+        check_fields(receipt, (*base_fields, "receiptVersion", "output", "verifiedFacts", "deliveryCard"))
+        published = receipt["output"]
+        check_fields(published, ("path", "sha256", "sizeBytes"))
+        if (published["sha256"] != revision or published["sizeBytes"] != (directory/"model.json").stat().st_size
+            or not isinstance(published["path"], str)
+            or not re.fullmatch(r"runs/[A-Za-z][A-Za-z0-9_-]{0,79}/model\.json", published["path"])):
+            raise Refusal("QC_FAILED")
+        facts = []
+        for name, count in (("vertices", len(mesh.vertices)), ("triangles", len(mesh.triangles))):
+            facts.append(dict(name=name, value=count, unit=name, definition="Round-trip model " + name,
+                              formulaVersion="1", sourceField="counts." + name, readbackHash=revision))
+        if receipt["verifiedFacts"] != facts or receipt["deliveryCard"] != "\n".join(
+            f"{fact['name']}={fact['value']} {fact['unit']} ({fact['definition']})" for fact in facts
+        ):
+            raise Refusal("QC_FAILED")
+    else:
+        check_fields(receipt, base_fields)
     expected = [identity(directory/name) for name in ARTIFACTS if name!="receipt.json"]
     if (receipt["schema_version"]!="1" or receipt["tool_id"]!="three_d.convert"
         or receipt["target_format"]!="three_d_model_1" or receipt["model_revision"]!=revision
@@ -395,7 +413,7 @@ def check_input_package(directory, mesh, frame, files, revision):
 
 
 def surface_mesh(job):
-    from osgeo import gdal
+    from osgeo import gdal, osr
     import numpy as np
 
     gdal.UseExceptions()
@@ -410,10 +428,19 @@ def surface_mesh(job):
             raise Refusal("BUDGET_EXCEEDED")
         crs, gt = raster.GetSpatialRef(), raster.GetGeoTransform(can_return_null=True)
         if (crs is None or not crs.IsProjected() or crs.IsCompound() or crs.GetLinearUnits() != 1
+            or crs.GetAxesCount() != 2
+            or [crs.GetAxisOrientation(None, i) for i in range(2)] != [osr.OAO_East, osr.OAO_North]
             or gt is None or not all(map(math.isfinite, gt)) or not (gt[1] > 0 > gt[5]) or gt[2] != 0 or gt[4] != 0
             or crs.GetAuthorityName(None) != "EPSG" or not crs.GetAuthorityCode(None)):
             raise Refusal("CRS_MISMATCH")
+        authority = crs.GetAuthorityCode(None)
+        reference = osr.SpatialReference()
+        if not authority.isascii() or not authority.isdecimal() or reference.ImportFromEPSG(int(authority)) != 0:
+            raise Refusal("CRS_MISMATCH")
+        if not crs.IsSame(reference, ["IGNORE_DATA_AXIS_TO_SRS_AXIS_MAPPING=YES"]):
+            raise Refusal("CRS_MISMATCH")
         band = raster.GetRasterBand(1)
+        height_unit_source = "band" if band.GetUnitType() else "registered_metre_surface"
         if band.GetUnitType() not in ("", "m", "metre", "meter") or band.GetScale() not in (None, 1) or band.GetOffset() not in (None, 0):
             raise Refusal("UNSUPPORTED_SCHEMA")
         elevation = band.ReadAsArray().astype(np.float64)
@@ -436,25 +463,47 @@ def surface_mesh(job):
     else:
         raise Refusal("BUDGET_EXCEEDED")
     points, triangles, indices = [], [], {}
+    coordinate_error = 0
 
     def vertex(row, col):
+        nonlocal coordinate_error
         key = (row, col)
         if key not in indices:
             local = (col * gt[1], row * gt[5], float(elevation[key]) - origin[2])
             if any(abs(v) > 1_000_000 for v in local):
                 raise Refusal("BUDGET_EXCEEDED")
             indices[key] = len(points)
-            points.append(struct.unpack("<3f", struct.pack("<3f", *local)))
+            encoded = struct.unpack("<3f", struct.pack("<3f", *local))
+            coordinate_error = max(coordinate_error, math.dist(local, encoded))
+            points.append(encoded)
         return indices[key]
 
     for top, bottom in zip(rows, rows[1:]):
         for left, right in zip(cols, cols[1:]):
             if valid[top:bottom+1, left:right+1].all():
                 a, b, c, d = [vertex(r, c) for r, c in ((top, left), (bottom, left), (bottom, right), (top, right))]
+                if points[a][0] == points[d][0] or points[a][1] == points[b][1]:
+                    raise Refusal("PRECISION_UNSUPPORTED")
                 triangles.extend(((a, b, c), (a, c, d)))
     if not triangles:
         raise Refusal("UNSUPPORTED_GEOMETRY")
-    return points, triangles, origin, 'EPSG:' + crs.GetAuthorityCode(None), stride
+    return points, triangles, origin, 'EPSG:' + authority, stride, coordinate_error, height_unit_source
+
+
+def check_surface_glb(data, document, points, triangles):
+    try:
+        magic, version, size, json_size, json_kind = struct.unpack_from("<4sIII4s", data)
+        bin_start = 20 + json_size
+        bin_size, bin_kind = struct.unpack_from("<I4s", data, bin_start)
+        start = bin_start + 8
+        index_start = start + 12 * len(points)
+        if ((magic, version, size, json_kind, bin_kind) != (b"glTF", 2, len(data), b"JSON", b"BIN\0")
+            or json_size % 4 or start + bin_size != len(data) or json.loads(data[20:bin_start]) != document
+            or list(struct.iter_unpack("<3f", data[start:index_start])) != points
+            or list(TRIANGLE.iter_unpack(data[index_start:])) != triangles):
+            raise Refusal("QC_FAILED")
+    except (ValueError, struct.error):
+        raise Refusal("QC_FAILED") from None
 
 
 def build_surface(job):
@@ -465,7 +514,7 @@ def build_surface(job):
     if as_hard != resource.RLIM_INFINITY:
         as_limit = min(as_limit, as_hard)
     resource.setrlimit(resource.RLIMIT_AS, (as_limit, as_limit))
-    points, triangles, origin, crs, stride = surface_mesh(job)
+    points, triangles, origin, crs, stride, coordinate_error, height_unit_source = surface_mesh(job)
     positions = b"".join(struct.pack("<3f", *point) for point in points)
     faces = b"".join(TRIANGLE.pack(*triangle) for triangle in triangles)
     axes = list(zip(*points))
@@ -491,11 +540,11 @@ def build_surface(job):
     glb = out / "surface.glb"
     data = struct.pack("<4sII", b"glTF", 2, len(chunk) + 12) + chunk
     glb.write_bytes(data)
-    if glb.read_bytes() != data:
-        raise Refusal("QC_FAILED")
+    check_surface_glb(glb.read_bytes(), document, points, triangles)
     surface = job["surface"]
     geo = dict(frameId="LOCAL:" + surface["id"], sourceCrs=crs, originM=origin, scale=1,
-               sha256=hash_file(glb), bytes=len(data), vertexCount=len(points), triangleCount=len(triangles), stride=stride)
+               sha256=hash_file(glb), bytes=len(data), vertexCount=len(points), triangleCount=len(triangles), stride=stride, coordinateErrorM=coordinate_error,
+               heightUnitSource=height_unit_source)
     receipt = out / "receipt.json"
     write_json(receipt, dict(**geo, **job["receipt"], objectId=surface["id"], heightReference=surface["heightReference"],
                              sourceSha256=surface["revision"], upAxis="Z", tool="three_d.convert_surface"))

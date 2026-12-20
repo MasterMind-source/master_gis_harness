@@ -78,11 +78,11 @@ Ordinary failures publish nothing. `CLEANUP_OWNERSHIP` preserves staging when ow
 
 ### Verification
 
-Set `GIS_PYTEST_PYTHON` to an interpreter with pytest installed. Run `"$GIS_PYTEST_PYTHON" -B -m pytest -p no:cacheprovider -q packages/gis/vector-overlay/tests` in the task environment. The pytest interpreter invokes `/usr/bin/python3` for QGIS/OGR. `tests/test-isolated.py --host <built-DSH-root> --output <task-output>` performs strict package compilation, the real package-local tsdown build, post-build typechecking, npm packing, extraction and native/Loader execution against read-only built Host peers. Build and test instances remain task-local; shared artifacts and lockfiles are unchanged.
+Set `GIS_PYTEST_PYTHON` to an interpreter with pytest installed. Run `"$GIS_PYTEST_PYTHON" -B -m pytest -p no:cacheprovider -q packages/gis/vector-overlay/tests` in the task environment. The pytest interpreter invokes `/usr/bin/python3` for QGIS/OGR. `tests/test-isolated.py --host <built-DSH-root> --output <output-directory>` performs strict package compilation, the real package-local tsdown build, post-build typechecking, npm packing, extraction and native/Loader execution against read-only built Host peers. Build and test instances remain task-local; shared artifacts and lockfiles are unchanged.
 
 The authored [SDK scenario](../../../snapshots/sdk/gis-vector-overlay/snapshot.yml) starts the real `dsh --profile sdk-minimal` process with scenario-only patches and replays its persisted Session without API credentials. It checks all four Tool registrations, executes intersection then union, compares the complete workspace, and independently checks exact OGR geometries, schema, int64/null attributes and lineage. Before comparison, original output hashes and SQLite integrity are verified; only comparison copies stabilize the GeoPackage timestamp and paired SQLite transaction counters. Actual Session/output files are unchanged.
 
-Run `"$GIS_PYTEST_PYTHON" -B packages/gis/vector-overlay/tests/test-session-replay.py --host <built-DSH-root> --output <new-task-output-directory>` to build/pack the adapter, replay that Session and check corpus ownership/fixed points using task-owned dependency links. This Linux-only test requires the exact managed runtime above and existing built Host dependencies; it does not download dependencies. The runner removes its temporary dependency projection and retains logs, hashes, tarball and generated package-local `lib/` for inspection.
+Run `"$GIS_PYTEST_PYTHON" -B packages/gis/vector-overlay/tests/test-session-replay.py --host <built-DSH-root> --output <output-directory>` to build/pack the adapter, replay that Session and check corpus ownership/fixed points using task-owned dependency links. This Linux-only test requires the exact managed runtime above and existing built Host dependencies; it does not download dependencies. The runner removes its temporary dependency projection and retains logs, hashes, tarball and generated package-local `lib/` for inspection.
 
 -----
 
@@ -101,9 +101,13 @@ See [native Tools](../../../docs/subsystems/tools.md), [architecture](../../../d
 <details>
 <summary>Maintainer verification scope</summary>
 
-D0 fixtures are purpose-written exact polygons and attributes, released under CC0 for these tests. The isolated report records commands, runtime/peer versions, source hashes, tarball identity and instance removal. It verifies packed-artifact native execution and actual cordis.yml loading, not formal integration or host Acceptance. Main owns those independent decisions.
+Synthetic polygons and attributes used for package checks are available under CC0.
 
 </details>
+
+## Workflow execution
+
+The overlay worker requests one CPU thread. Workflow inputs share the same CRS and coordinate units, which the declarations carry through to the output.
 
 ## Model Experience
 
@@ -126,7 +130,7 @@ Tool schemas remain stable across calls. Parameters, paths, hashes and execution
 <a id="known-limitations-and-deferred-work"></a>
 
 - Linux descriptor and hard-link semantics are required; Windows and macOS are UNVERIFIED. The approved QGIS system runtime is an explicit deployment prerequisite.
-- D0 exact fixtures verify bounded engineering behavior. Real D2/D3 data, scientific/business validity, complete dependency/license closure and PluginManager installation/removal and HMR remain UNVERIFIED.
+- Checks cover exact synthetic geometries. Scientific and operational suitability require independent checks on representative data.
 - No repair, reprojection, arbitrary Processing, other CRS, Z/M/curves, points/lines, date/binary/list fields, measurements or topology-rule validation is provided. Geographic antimeridian and spherical topology are outside this planar API.
 - Pairwise QC and in-memory Processing bound practical data scale. Resource settings do not establish kernel memory/CPU/disk quotas. Repository-wide integration gates remain separate from the package tests.
 

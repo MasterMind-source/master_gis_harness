@@ -33,9 +33,13 @@ def unique_object(items):
     return obj
 
 
+def reject_constant(_value):
+    raise Rejected("GRAPH_SCHEMA_UNSUPPORTED")
+
+
 def read(name):
     with (INPUT / name).open(encoding="utf-8") as stream:
-        return json.load(stream, object_pairs_hook=unique_object)
+        return json.load(stream, object_pairs_hook=unique_object, parse_constant=reject_constant)
 
 
 def digest(value):
@@ -58,7 +62,9 @@ def bounded(value):
 def manifest_info(req, limits):
     doc = read("manifest.json")
     check(doc["schema_id"] == "gis-harness/network-graph" and doc["schema_version"] == "1.0"
-          and doc["graph_model"] == "DIRECTED_MULTIGRAPH_ARCS" and doc["topology"]["mode"] == "PRENODED")
+          and doc["graph_model"] == "DIRECTED_MULTIGRAPH_ARCS" and doc["topology"]["mode"] == "PRENODED"
+          and type(doc["topology"]["snap_tolerance_m"]) in (int, float)
+          and doc["topology"]["snap_tolerance_m"] == 0)
     files = doc["files"]
     check(files.keys() == FILE_NAMES.keys())
     for role, name in FILE_NAMES.items():
@@ -92,6 +98,7 @@ def manifest_info(req, limits):
           and doc["rules"]["turns"]["status"] == "EXPLICIT_NONE_DECLARED", "TURN_BACKEND_UNAVAILABLE")
     objective = req["objective"]
     unit, weight, profile_id = OBJECTIVES[objective["metric"]]
+    check(objective["turnPolicy"] == "REJECT_IF_PRESENT", "TURN_BACKEND_UNAVAILABLE")
     cost_model = doc["cost_model"]
     check(cost_model["metric"] == objective["metric"] and cost_model["unit"] == objective["unit"] == unit
           and cost_model["id"] == profile_id and objective["weightField"] == weight, "UNIT_MISMATCH")
@@ -108,15 +115,21 @@ def load_graph(db, manifest, epsg, unit, limits):
     db.setlimit(sqlite3.SQLITE_LIMIT_LENGTH, limits["jsonBytes"])
     check(db.execute("PRAGMA application_id").fetchone() == (1196444487,))
     main_tables = {row[1] for row in db.execute("PRAGMA main.table_list") if row[2] == "table"}
-    check({"nodes", "arcs", "turns", "source_map", "gpkg_geometry_columns"} <= main_tables)
+    check({"nodes", "arcs", "turns", "source_map", "gpkg_geometry_columns", "gpkg_spatial_ref_sys"} <= main_tables)
     geometry = db.execute("""SELECT table_name, geometry_type_name, srs_id, z, m
         FROM gpkg_geometry_columns WHERE table_name IN ('arcs','nodes') ORDER BY table_name LIMIT 3""").fetchall()
     check(geometry == [("arcs", "LINESTRING", epsg, 0, 0), ("nodes", "POINT", epsg, 0, 0)])
+    srs = db.execute("""SELECT organization, organization_coordsys_id, definition
+        FROM gpkg_spatial_ref_sys WHERE srs_id=? LIMIT 2""", (epsg,)).fetchall()
+    check(len(srs) == 1 and isinstance(srs[0][0], str) and srs[0][0].upper() == "EPSG"
+          and srs[0][1] == epsg and isinstance(srs[0][2], str)
+          and re.match(r"(?:PROJCS|PROJCRS|PROJECTEDCRS)\s*\[", srs[0][2]), "UNIT_MISMATCH")
     check(db.execute("SELECT 1 FROM turns LIMIT 1").fetchone() is None, "TURN_BACKEND_UNAVAILABLE")
     counts = manifest["counts"]
     nodes = {}
-    for node, level in db.execute("SELECT node_id, level_key FROM nodes LIMIT ?", (counts["nodes"] + 1,)):
+    for node, level, x, y in db.execute("SELECT node_id, level_key, x_m, y_m FROM nodes LIMIT ?", (counts["nodes"] + 1,)):
         check(identifier(node) and bounded(level) and node not in nodes, "GRAPH_QC_FAILED")
+        check(all(type(coord) in (int, float) and math.isfinite(coord) for coord in (x, y)), "GRAPH_QC_FAILED")
         nodes[node] = level
     check(len(nodes) == counts["nodes"], "GRAPH_QC_FAILED")
     source_map = {}
@@ -148,7 +161,7 @@ def load_graph(db, manifest, epsg, unit, limits):
 
 def route(nx, req, limits):
     doc, epsg, unit = manifest_info(req, limits)
-    with closing(sqlite3.connect("file:/input/graph.gpkg?mode=ro&immutable=1", uri=True)) as con:
+    with closing(sqlite3.connect((INPUT / "graph.gpkg").as_uri() + "?mode=ro&immutable=1", uri=True)) as con:
         nodes, arcs = load_graph(con, doc, epsg, unit, limits)
     check(req["origin"] in nodes and req["destination"] in nodes, "ENDPOINT_UNKNOWN")
     graph = nx.DiGraph()
@@ -162,6 +175,9 @@ def route(nx, req, limits):
         distance, path = nx.single_source_dijkstra(graph, req["origin"], req["destination"], weight="cost")
     except nx.NetworkXNoPath as error:
         raise Rejected("NO_PATH") from error
+    # Verify the optimum using the reverse search as well as the returned arc sum.
+    reverse_cost, _ = nx.bidirectional_dijkstra(graph, req["origin"], req["destination"], weight="cost")
+    check(math.isclose(distance, reverse_cost, rel_tol=1e-12, abs_tol=1e-10), "GRAPH_QC_FAILED")
     check(len(path) <= limits["routeArcs"] + 1, "LIMIT_EXCEEDED")
     selected = [choices[pair] for pair in zip(path, path[1:])]
     total = math.fsum(arc["cost"] for arc in selected)

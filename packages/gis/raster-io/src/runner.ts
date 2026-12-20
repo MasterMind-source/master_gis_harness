@@ -67,7 +67,9 @@ export class Inspector {
     const interrupted = () => failure(signal.aborted || this.lifetime.signal.aborted ? 'CANCELLED' : 'TIMEOUT', 'Inspection stopped; no descriptor published')
     if (isAborted(combined)) throw interrupted()
     const temp = '/output/.scratch'
-    return await withWorkspace({ worker: this.modulePath, fields: ['input'],
+    return await withWorkspace({
+      governance: { workload: 'standard', cpuThreads: 1 },
+      worker: this.modulePath, fields: ['input'],
       target: '', stdoutBytes: 1048576, runtime: this.runtimePath }, { request: { input }, root: cwd, trustedRoots: this.options.trustedRoots, limits: { maxFileBytes: this.options.maxFileBytes, maxCells: this.options.maxCells, memoryBytes: this.options.memoryBytes }, tempRoot: temp }, combined, (text) => {
       const value: unknown = JSON.parse(text)
       if (value !== null && typeof value === 'object' && 'success' in value && value.success === false) {

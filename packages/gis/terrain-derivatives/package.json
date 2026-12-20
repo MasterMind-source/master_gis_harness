@@ -61,11 +61,16 @@
     "domain": "terrain",
     "capabilities": [
       {
-        "tool": "terrain.derive"
+        "tool": "terrain.derive",
+        "profile": "native-v2",
+        "version": "1.1.0",
+        "artifactKind": "tiff"
       }
     ],
-    "receiptVersion": 0,
-    "artifactKinds": [],
+    "receiptVersion": 2,
+    "artifactKinds": [
+      "tiff"
+    ],
     "runtimeLayer": "local",
     "permissions": {}
   }

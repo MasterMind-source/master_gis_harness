@@ -65,12 +65,45 @@
     "domain": "remote-sensing",
     "capabilities": [
       {
-        "tool": "raster.texture.glcm_contrast"
+        "tool": "raster.texture.glcm_contrast",
+        "profile": "native-v2",
+        "version": "0.1.0",
+        "artifactKind": "tiff"
       }
     ],
-    "receiptVersion": 0,
-    "artifactKinds": [],
+    "receiptVersion": 2,
+    "artifactKinds": [
+      "tiff"
+    ],
     "runtimeLayer": "local",
     "permissions": {}
+  },
+  "workflowContract": {
+    "raster.texture.glcm_contrast": {
+      "toolName": "raster.texture.glcm_contrast",
+      "contractVersion": "1",
+      "inputs": [
+        {
+          "name": "input",
+          "dataType": "ndvi-quality-declaration",
+          "crsPolicy": "projected",
+          "unitPolicy": "unitless",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "name": "textureRaster",
+          "dataType": "glcm-contrast-raster",
+          "crsPolicy": "same_as_input",
+          "unitPolicy": "unitless",
+          "sameAsInput": "input"
+        }
+      ],
+      "sideEffects": "workspace_write",
+      "authScope": "workspace",
+      "resourceClass": "raster_heavy",
+      "idempotent": false
+    }
   }
 }

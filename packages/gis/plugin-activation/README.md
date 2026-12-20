@@ -35,6 +35,8 @@ Pass the returned ID to `previewActivation({ scope, expectedSnapshot, enable, di
 
 The result gives advisory profile-level bundle selections and counts live sessions in that profile. These lists do not alter the order of native bundle layers. The result reports restart required when the Host provides no HMR service. When HMR is present, its effect on the preview remains unknown.
 
+A duplicate bundle name or Loader entry identity makes the inventory ambiguous. Status and preview requests return `HOST_UNAVAILABLE` before proposing or applying any selection. Refresh the Host inventory before retrying.
+
 ## Session tool admission
 
 Call `gateSessionTool(agent, name)` for each Agent that needs confirmation-based access to an existing unconditional global tool. The handle starts revoked. `confirm(signal)` admits future steps, `revoke()` invalidates pending calls, and `restore()` restores inherited access. A second confirmation invalidates the prior registration. Native scope ownership binds the admission to the Agent.

@@ -65,12 +65,59 @@
     "domain": "remote-sensing",
     "capabilities": [
       {
-        "tool": "raster.time_series.summarize"
+        "tool": "raster.time_series.summarize",
+        "profile": "native-v2",
+        "version": "0.1.0",
+        "artifactKind": "tiff"
       }
     ],
-    "receiptVersion": 0,
-    "artifactKinds": [],
+    "receiptVersion": 2,
+    "artifactKinds": [
+      "tiff"
+    ],
     "runtimeLayer": "local",
     "permissions": {}
+  },
+  "workflowContract": {
+    "raster.time_series.summarize": {
+      "toolName": "raster.time_series.summarize",
+      "contractVersion": "1",
+      "inputs": [
+        {
+          "name": "series_ref",
+          "dataType": "ndvi-series-declaration",
+          "crsPolicy": "projected",
+          "unitPolicy": "unitless",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "name": "slopeRaster",
+          "dataType": "ndvi-slope-per-year-raster",
+          "crsPolicy": "same_as_input",
+          "unitPolicy": "any_declared",
+          "sameAsInput": "series_ref"
+        },
+        {
+          "name": "medianRaster",
+          "dataType": "ndvi-raster",
+          "crsPolicy": "same_as_input",
+          "unitPolicy": "unitless",
+          "sameAsInput": "series_ref"
+        },
+        {
+          "name": "countRaster",
+          "dataType": "observation-count-raster",
+          "crsPolicy": "same_as_input",
+          "unitPolicy": "unitless",
+          "sameAsInput": "series_ref"
+        }
+      ],
+      "sideEffects": "workspace_write",
+      "authScope": "workspace",
+      "resourceClass": "raster_heavy",
+      "idempotent": false
+    }
   }
 }

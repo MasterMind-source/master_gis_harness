@@ -7,7 +7,7 @@ import re
 import resource
 import sys
 
-PROFILE = json.loads(Path('/app/backend-profile.json').read_text())
+PROFILE = json.loads(Path(__file__).with_name('backend-profile.json').read_text())
 LIMITS = PROFILE['limits']
 WORD = re.compile(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,47}',re.ASCII)
 GRID = re.compile(r'LOCAL:[A-Za-z0-9][A-Za-z0-9_.-]{0,47}',re.ASCII)
@@ -79,9 +79,7 @@ def positive_angle(angle):
     return result if 0 < result < tau else 0.0
 
 
-def calculate(point_type):
-    input_data = read_object(Path('/input/points.json'))
-    approval = read_object(Path('/input/approval.json'))
+def calculate(point_type, input_data, approval):
     keys(input_data,'schema_version','station','backsight','targets','crs','axis_order','linear_unit',
          'angle_convention','distance_type','orientation_ref','backsight_tolerance_rad')
     require(input_data['schema_version']=='1')
@@ -134,8 +132,7 @@ def calculate(point_type):
               'angleConvention':'clockwise_from_grid_north','distanceType':'grid_horizontal',
               'station':input_data['station'],'backsight':input_data['backsight'],
               'statistics':statistics,'results':output}
-    Path('/output/setout.json').write_text(json.dumps(detail,allow_nan=False,separators=(',',':'))+'\n')
-    return statistics
+    return detail
 
 
 def worker():
@@ -153,15 +150,18 @@ def worker():
         require(origin.azimuth(east)==90 and origin.distance(east)==1
                 and origin.project(1,90).distance(east)<1e-12,'BACKEND_UNAVAILABLE')
         return {'status':'ready',**identity}
-    return {'status':'ok','statistics':calculate(point_type),**identity}
+    detail = calculate(point_type, read_object(Path('/input/points.json')), read_object(Path('/input/approval.json')))
+    Path('/output/setout.json').write_text(json.dumps(detail, allow_nan=False, separators=(',', ':')) + '\n')
+    return {'status': 'ok', 'statistics': detail['statistics'], **identity}
 
 
-try:
-    reply = worker()
-except Rejected as error:
-    reply = {'status':'error','code':str(error)}
-except (ModuleNotFoundError,ImportError,FileNotFoundError):
-    reply = {'status':'error','code':'BACKEND_UNAVAILABLE'}
-except (OSError,MemoryError,OverflowError,ValueError,TypeError):
-    reply = {'status':'error','code':'BACKEND_FAILED'}
-print(json.dumps(reply,allow_nan=False))
+if __name__ == '__main__':
+    try:
+        reply = worker()
+    except Rejected as error:
+        reply = {'status':'error','code':str(error)}
+    except (ModuleNotFoundError,ImportError,FileNotFoundError):
+        reply = {'status':'error','code':'BACKEND_UNAVAILABLE'}
+    except (OSError,MemoryError,OverflowError,ValueError,TypeError):
+        reply = {'status':'error','code':'BACKEND_FAILED'}
+    print(json.dumps(reply,allow_nan=False))

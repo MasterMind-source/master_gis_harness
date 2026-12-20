@@ -14,10 +14,10 @@ import { dirname, isAbsolute, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { z } from 'zod'
 import profile from './backend-profile.json' with { type: 'json' }
+import { artifactReceipt, governance, outputSchema, pluginId, toolName as tool } from './v8.ts'
 
-export const name = 'gis-rs-time-series'
+export const name = pluginId
 export const inject = ['tools', 'sessions', 'sandboxPolicy']
-const tool = 'raster.time_series.summarize'
 const recipe = 'gdal_ndvi_series_ols_v1'
 const app = dirname(fileURLToPath(import.meta.url))
 const limits = profile.limits
@@ -100,7 +100,7 @@ const declarationSpec = z.strictObject({
   && new Set(value.epochs.flatMap(epoch => [epoch.ndvi.path, epoch.mask.path])).size === value.epochs.length * 2)
 
 const workerErrors = ['BACKEND_UNAVAILABLE', 'BACKEND_FAILED', 'INVALID_RASTER', 'UNSUPPORTED_GRID',
-  'GRID_MISMATCH', 'BAND_INVALID', 'MASK_SCHEMA_INVALID', 'MASK_VALUE_INVALID', 'NDVI_VALUE_INVALID',
+  'GRID_MISMATCH', 'BAND_INVALID', 'MASK_SCHEMA_INVALID', 'MASK_VALUE_INVALID', 'NDVI_VALUE_INVALID', 'DECLARATION_INVALID',
   'BUDGET_EXCEEDED', 'OUTPUT_QC_FAILED'] as const
 const count = z.number().int().min(0).max(limits.maxPixels)
 const dimension = z.number().int().min(1).max(limits.maxDimension)
@@ -177,7 +177,8 @@ class Runner {
   constructor(private readonly ctx: Context, private readonly config: Config) {}
 
   private async worker(stage: string, signal: AbortSignal, probe = false) {
-    const stdout = await runStaged({ worker: join(app, 'backend.py'), root: join(stage, 'input'),
+    const stdout = await runStaged({ governance, memoryBytes: limits.addressSpaceBytes,
+      outputBytes: 3 * limits.maxRasterOutputBytes, worker: join(app, 'backend.py'), root: join(stage, 'input'),
       output: join(stage, 'output'), probe, stdoutBytes: 8192 }, signal)
     const value: unknown = JSON.parse(stdout)
     const validated = workerReply.safeParse(value)
@@ -290,8 +291,11 @@ class Runner {
       const names = ['count.tif', 'median.tif', 'slope.tif'] as const
       const actual = (await readdir(directory)).sort()
       if (actual.length !== names.length || names.some((name, index) => actual[index] !== name)) return fail('OUTPUT_QC_FAILED')
-      const outputs = Object.fromEntries(await Promise.all(names.map(async name => [name, await this.tiffBytes(directory, name,
-        signal)] as const)))
+      const outputs = {
+        'count.tif': await this.tiffBytes(directory, 'count.tif', signal),
+        'median.tif': await this.tiffBytes(directory, 'median.tif', signal),
+        'slope.tif': await this.tiffBytes(directory, 'slope.tif', signal),
+      }
       const { status: _status, dateCounts: _dateCounts, ...gridAndCounts } = result
       const summary = {
         schema_id: 'gis-harness/ndvi-series-result@1.0', status: 'SUCCEEDED', recipe_id: recipe,
@@ -304,10 +308,14 @@ class Runner {
         slopeRaster: request.output + '/slope.tif', receiptRef: request.output + '/receipt.json', fittedNoData: 'NaN',
         alignmentStatus: 'UNVERIFIED', pixelQualityEvidence: 'DECLARED_ONLY', scienceStatus: 'EXPLORATORY_ONLY',
       } as const
-      const report = jsonBytes(summary)
+      const evidence = artifactReceipt(summary, summary.slopeRaster, outputs['slope.tif'],
+        [['fitPixels', fitPixels, 'pixels', 'Finite annual NDVI slopes', 'fitPixels'],
+          ['insufficientPixels', insufficientPixels, 'pixels', 'Missing annual NDVI slopes', 'insufficientPixels']])
+      const value = { ...summary, ...evidence }
+      const report = jsonBytes(value)
       const sources = [...inputs, { ...declared, role: 'declaration', acquired: null }]
       const receipt = jsonBytes({
-        ...summary, schema_id: 'gis-harness/ndvi-series-receipt@1.0', plugin: name, plugin_version: '0.1.0', tool,
+        ...value, schema_id: 'gis-harness/ndvi-series-receipt@1.0', plugin: name, plugin_version: '0.1.0', tool,
         parameters: request, declaration,
         inputs: sources.map(({ ref, sha256, bytes, role, acquired }) => ({ ref, sha256, bytes, role, acquired })),
         backend: { ...backend, variant: profile.variant, proj_database_sha256: profile.projDatabaseSha256 },
@@ -325,12 +333,13 @@ class Runner {
           }
         })
       if (signal.aborted) throw new SeriesError('OUTPUT_COMMITTED', summary.receiptRef)
-      return summary
+      return value
     } catch (error) {
       if (SandboxError.requiresInspection(error)) {
         this.uncertain = true
         throw error
       }
+      if (error instanceof SandboxError && error.denial) throw error
       if (error instanceof SeriesError) throw error
       if (signal.aborted) return fail(timeout.aborted && !exec.signal.aborted && !this.lifetime.signal.aborted ? 'TIMEOUT' : 'CANCELLED')
       return fail('OUTPUT_QC_FAILED')
@@ -379,7 +388,7 @@ export async function apply(ctx: Context, config: Config) {
       min_observations: { type: 'integer', required: true, description: 'Minimum valid observations for median and slope, from 3 through the number of dates' },
       output: { type: 'string', required: true, description: 'A new runs/name in the Session workspace' },
     },
-    output: { schema: { type: 'object', additionalProperties: true },
+    output: { schema: outputSchema,
       render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }] },
     execute(args, exec) {
       const request = requestSpec.safeParse(args)

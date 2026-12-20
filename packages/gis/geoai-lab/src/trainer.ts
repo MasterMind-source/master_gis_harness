@@ -1,13 +1,20 @@
 /** Configuration for the separate reviewed trainer host. Free scripts cannot select this entry. */
 import type ScheduleService from '@deepseek-ai/dsh-schedule'
-import { SandboxError, superviseGpu } from '@deepseek-ai/dsh-gis-sandbox-runner'
+import { SandboxError, superviseGpu, withSandbox } from '@deepseek-ai/dsh-gis-sandbox-runner'
+import { createHash } from 'node:crypto'
+import { lstat, realpath } from 'node:fs/promises'
 import { join } from 'node:path'
 import { z } from 'zod'
+import { driverRegistry } from './driver-registry.ts'
+
+export { driverRegistry }
+export { evaluatePublishedArtifact } from './evaluation.ts'
 
 /** Local build identities independently checked by the Linux supervisor. */
 export const reviewedGpu = {
   image: 'sha256:e8ab97403b837b832909c288346683ab458e6dbfbc443724ade346129f28f2b8',
   linear_binary: '423d4c34bfaa59185f962b96d3861d9f72fea1bc7ed53c254bb0d4fdbc532146',
+  vision: '8a88229977cd1776707653166a206b1ef8bb02811a6439253cb32b7499d92b80',
   yolo_detect: '8307a6ceb880e0a633f060e230cb3193228f253f28dff7c76ce00955ec0d5508',
   evaluationImage: 'sha256:3ee10cccd4e38f97aa7d2e931e436d7df59a7cb5eafcc1b333cc6b616ac601c3',
   evaluate_yolo: 'deb724494212cae1f37b3aae5ae9f1816ff0b107fa0a2817f8205c2e22e037c2',
@@ -20,29 +27,92 @@ const detection = z.strictObject({
   pretrained: z.union([z.literal(false), digest]),
 })
 
-/** Only an immutable trainer may request a monitored device lease. No hardware isolation is implied. */
-export const trainerConfig = z.strictObject({
+const uuid = z.string().regex(/^GPU-[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/)
+const asset = z.string().max(240).regex(/^assets\/(?:[\w-][\w.-]*\/)*[\w-][\w.-]*\.npy$/)
+const epochs = z.int().min(1).max(500)
+const ram = z.int().positive().max(5 * 2 ** 30)
+const cpu = z.strictObject({
+  status: z.literal('APPROVED_CPU_TRAINER'), trainerSha256: z.literal(driverRegistry.linear_binary.trainerSha256),
+  cgroupRamBytes: ram,
+  driver: z.strictObject({ id: z.literal('linear_binary'), trainSha256: digest, epochs }),
+})
+
+function visionDriver<const Id extends Exclude<keyof typeof driverRegistry, 'linear_binary'>>(id: Id) {
+  const { task, framework, backbone } = driverRegistry[id]
+  return z.strictObject({
+    id: z.literal(id), task: z.literal(task), framework: z.literal(framework), backbone: z.literal(backbone),
+    backend: z.literal('cuda'), uuid, precision: z.enum(['fp16', 'bf16', 'fp32']),
+    batchSize: z.int().min(1).max(16), gradientAccumulation: z.int().min(1).max(64),
+    tileSize: z.literal([64, 128, 256, 512, 640, 768, 1024]), epochs, maxSteps: z.int().min(1).max(100000),
+    seed: z.int().min(0).max(0xffff_ffff), vramBudgetMiB: z.int().min(1).max(2 ** 32),
+    exportFormat: z.enum(['onnx', 'safetensors', 'json']), tileManifest: z.literal('eval/vision-fit.json'),
+    manifestSha256: digest, assetSha256: z.record(asset, digest).refine((map) => {
+      const count = Object.keys(map).length
+      return count >= 2 && count <= 64
+    }),
+  })
+}
+
+const vision = z.discriminatedUnion('id', [
+  visionDriver('yolo11'), visionDriver('pytorch_segmentation'), visionDriver('pytorch_change_detection'),
+])
+
+const gpu = z.strictObject({
   status: z.literal('APPROVED_TRAINER_SOFT_BUDGET'),
   trainerSha256: digest,
   detection: detection.optional(),
+  gpuDeviceUuid: uuid.optional(),
+  driver: vision.optional(),
   allocatorFraction: z.number().positive().max(1),
   nvmlLimitBytes: z.int().positive(),
   nvmlPollMs: z.int().positive().max(100),
-  cgroupRamBytes: z.int().positive().max(5 * 2 ** 30),
+  cgroupRamBytes: ram,
   swapBytes: z.literal(0),
   mountTestVolume: z.literal(false),
   onOvershootOrOom: z.literal('KILL_TREE_IMMEDIATELY'),
   onMonitorLoss: z.literal('QUARANTINE_DEVICE'),
   releaseAfter: z.literal('NVML_CONTEXT_ZERO'),
-})
+}).refine(({ driver, detection, gpuDeviceUuid, nvmlLimitBytes, trainerSha256 }) => !driver ||
+  (!detection && !gpuDeviceUuid && trainerSha256 === reviewedGpu.vision && driver.vramBudgetMiB * 2 ** 20 <= nvmlLimitBytes))
+
+/** Explicit drivers take frozen inputs. Omitting the driver preserves the pinned image entry points. */
+export const trainerConfig = z.union([cpu, gpu])
+
+async function runCpu(config: z.infer<typeof cpu>, root: string, signal: AbortSignal) {
+  const { driver, trainerSha256, cgroupRamBytes } = config
+  const files = ['metrics.jsonl', 'model.json', 'manifest.json', 'receipt.json']
+  await withSandbox({
+    root, image: 'gis-oci-cpu', worker: join(import.meta.dirname, '../python/linear_binary.py'),
+    checks: { '/app/backend.py': trainerSha256 }, governance: { workload: 'geoai_train', cpuThreads: 1 },
+    inputs: [{ name: 'train.json', path: 'train.json', sha256: driver.trainSha256, maxBytes: 8 * 2 ** 20,
+      sameMount: true, exactBytes: true }],
+    memoryBytes: cgroupRamBytes, inputBytes: 8 * 2 ** 20, outputBytes: 2 ** 20, stdoutBytes: 4096,
+    destination: { path: 'published', directory: true, files },
+  }, signal, async (job) => {
+    const { outputs } = await job.run({ epochs: driver.epochs })
+    await job.readback()
+    const artifacts = Object.entries(outputs).map(([path, { sha256, bytes }]) => ({ path, sha256, sizeBytes: bytes }))
+    const manifest = JSON.stringify({ driver, trainerSha256, files: artifacts }) + '\n'
+    const sha256 = createHash('sha256').update(manifest).digest('hex')
+    await job.artifact('manifest.json', manifest)
+    await job.artifact('receipt.json', JSON.stringify({
+      receiptVersion: 'gis.receipt.v2', driver: driver.id, success: true,
+      output: { path: 'manifest.json', sha256, sizeBytes: Buffer.byteLength(manifest) },
+      verifiedFacts: [{ name: 'experimentFiles', value: artifacts.length, unit: 'files', definition: 'Hashed experiment files',
+        sourceField: 'files.length', formulaVersion: '1', readbackHash: sha256 }],
+      deliveryCard: `experimentFiles=${artifacts.length} files (Hashed experiment files)`,
+    }) + '\n')
+  })
+}
 
 /** The host checks the trainer digest against its own allowlist before admitting a job. */
 export interface ApprovedTrainer {
   /**
-   * @param config - Verified fixed trainer and monitoring policy.
+   * @param config - Pinned training driver and its resource limits.
    * @param experimentId - Reviewed experiment with no test mount or user code.
    * @param signal - Job cancellation.
-   * @returns Resolves after termination and device settlement, or rejects on unsafe state.
+   * @returns Resolves after publication and settlement. Missing vision dependencies reject with
+   * BACKEND_UNAVAILABLE and runtime evidence in the cause. Inspect retained leases before retrying.
    */
   run(config: z.infer<typeof trainerConfig>, experimentId: string, signal: AbortSignal): Promise<void>
 }
@@ -72,33 +142,43 @@ export function approvedTrainer(host: {
   return {
     async run(input, experimentId, signal) {
       const parsed = trainerConfig.safeParse(input)
-      const mode = parsed.data?.detection ? 'yolo_detect' : 'linear_binary'
-      if (!parsed.success || image !== reviewedGpu.image || trainerSha256 !== reviewedGpu[mode] ||
-        parsed.data.trainerSha256 !== trainerSha256) {
+      if (!parsed.success || parsed.data.trainerSha256 !== trainerSha256) {
         throw new SandboxError('BLOCKED_NO_HW_VRAM_ISOLATION')
       }
       const taskId = z.uuidv4().parse(experimentId)
-      const { status, allocatorFraction, nvmlLimitBytes, nvmlPollMs, cgroupRamBytes } = parsed.data
+      const directory = join(root, taskId)
+      if (!Number.isSafeInteger(timeoutMs) || timeoutMs <= 0 || timeoutMs > 86400000) throw new SandboxError('CONFIG')
+      if (parsed.data.status === 'APPROVED_CPU_TRAINER') {
+        if (await realpath(directory) !== directory || ((await lstat(directory)).mode & 0o077)) {
+          throw new SandboxError('PATH_DENIED')
+        }
+        return runCpu(parsed.data, directory, AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]))
+      }
+      const { status, allocatorFraction, nvmlLimitBytes, nvmlPollMs, cgroupRamBytes, driver, detection, gpuDeviceUuid } = parsed.data
+      const mode = driver ? 'vision' : detection ? 'yolo_detect' : 'linear_binary'
+      if (image !== reviewedGpu.image || trainerSha256 !== reviewedGpu[mode]) {
+        throw new SandboxError('BLOCKED_NO_HW_VRAM_ISOLATION')
+      }
       const abort = new AbortController()
       const probe: ReturnType<Source['probe']> = { heartbeatAt: Date.now(), vramMiB: 0, oom: false }
       let watch: ReturnType<Watch> | undefined
       try {
         await superviseGpu({
-          directory: join(root, taskId), ...(parsed.data.detection
-            ? { mode: 'yolo_detect', detection: parsed.data.detection } : { mode: 'train' }),
-          image, trainerSha256, timeoutMs,
-          status, allocatorFraction, nvmlLimitBytes, nvmlPollMs, cgroupRamBytes,
+          directory, image, trainerSha256, timeoutMs, status, allocatorFraction, nvmlPollMs, cgroupRamBytes,
+          ...(driver ? { mode: 'vision', driver, gpuDeviceUuid: driver.uuid, nvmlLimitBytes: driver.vramBudgetMiB * 2 ** 20 }
+            : { ...(detection ? { mode: 'yolo_detect', detection } : { mode: 'train' }), gpuDeviceUuid, nvmlLimitBytes }),
         }, AbortSignal.any([signal, abort.signal]), (raw) => {
           const event = eventSchema.parse(raw)
           if (watch && !watch.active && !abort.signal.aborted) throw new SandboxError('WATCHDOG_LOST')
           probe.heartbeatAt = Date.now()
           if (event.event === 'lease') {
             watch = host.batches.watchTraining({ ...host.monitoring, taskId, directory: event.directory,
-              vramStopMiB: Math.ceil(event.budget / 2 ** 20) }, {
+              ...(driver ? { task: driver.task } : {}), vramStopMiB: Math.ceil(event.budget / 2 ** 20) }, {
               report: host.report, probe: () => probe,
               job: {
                 running: () => probe.exitCode === undefined,
                 stop: (reason) => {
+                  if (probe.exitCode !== undefined) return { outcome: 'already-finished' }
                   abort.abort(reason)
                   return { outcome: 'requested' }
                 },
@@ -108,12 +188,23 @@ export function approvedTrainer(host: {
             probe.vramMiB = event.used / 2 ** 20
           } else {
             probe.oom = event.failure === 'OOM'
-            if (event.failure === 'VRAM') probe.vramMiB = Number.POSITIVE_INFINITY
-            watch?.check()
             probe.exitCode = event.exitCode
-            watch?.close()
+            if (event.failure === 'NONFINITE' || event.failure === 'TIMEOUT' || event.failure === 'VRAM') probe.failure = event.failure
+            else if (event.failure && !['OOM', 'CANCELLED'].includes(event.failure)) probe.failure = 'CRASH'
+            if (event.failure === 'CANCELLED') watch?.close()
+            else if (watch) {
+              // The native process has already exited and reconciled.
+              watch.check()
+              watch.close()
+            }
           }
         })
+      } catch (error) {
+        if (watch?.active && error instanceof SandboxError && error.quarantine) {
+          probe.failure = 'QUARANTINED'
+          watch.check()
+        }
+        throw error
       } finally {
         watch?.close()
       }

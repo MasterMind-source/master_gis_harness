@@ -1,5 +1,5 @@
 /** Native point-cloud surface product plugin. @module */
-import { emitReceiptV2, receiptV2Fields } from '@deepseek-ai/dsh-gis-plugin-catalog/contracts'
+import { receiptV2Fields } from '@deepseek-ai/dsh-gis-plugin-catalog/contracts'
 import type { Context } from '@deepseek-ai/cordis'
 
 import { defineTool } from '@deepseek-ai/dsh-tools'
@@ -7,6 +7,8 @@ import Schema from '@deepseek-ai/schemastery'
 import { fileURLToPath } from 'node:url'
 import { SurfaceRunner } from './runner.ts'
 import { failure, outputSchema, parameters, surfaceTool } from './schema.ts'
+
+export { workflowContract } from './schema.ts'
 
 export const name = 'dsh-gis-pointcloud-surface'
 export const inject = ['tools']
@@ -52,9 +54,9 @@ export function apply(ctx: Context, config: Config): void {
       async execute(args, exec) {
         const session = exec.agent?.session; const cwd = session?.header.cwd
         if (!session || !cwd || session.id !== exec.agent.id) throw failure('WORKSPACE', 'An authenticated Session workspace is required')
-        return emitReceiptV2(await runner.execute({ tool: surfaceTool, args }, cwd, exec.signal, {
+        return runner.execute({ tool: surfaceTool, args }, cwd, exec.signal, {
           sessionId: session.id, callId: exec.callId,
-        }))
+        })
       },
     }))
     return async () => { stop(); await runner.dispose() }

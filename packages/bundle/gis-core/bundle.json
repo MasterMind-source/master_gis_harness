@@ -38,6 +38,8 @@
     "skill-vector-overlay-topology",
     "skill-spatiotemporal-analysis",
     "skill-scientific-claims-review",
+    "skill-geoai-hardware-evaluation",
+    "skill-geoai-spatial-machine-learning",
     "skill-gis-environment-diagnosis"
   ],
   "includes_pipeline_templates": [],

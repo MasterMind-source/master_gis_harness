@@ -21,7 +21,7 @@ kind: package-reference
 <a id="usage"></a>
 ## 用法
 
-对于[支持的原生结果](../../gis/plugin-catalog/src/native-facts.ts)，工作台在工具消息中追加 `workbench`、`receiptVersion`、`verifiedFacts` 和 `deliveryCard`。这些字段占用上下文令牌。原始工具返回值和目录权限保持不变。交付仍需符合已有生产者授权和原生回执检查。
+工作台保留工具直接返回或嵌入 `evidence` 的原生 v2 卡片。对于[支持的旧格式](../../gis/plugin-catalog/src/native-facts.ts)，工作台在工具消息中追加 `workbench`、`receiptVersion`、`verifiedFacts` 和 `deliveryCard`。这些字段占用上下文令牌，原始工具返回值和目录权限保持不变。交付仍需单独授权。
 
 v1 读取器继续接受原制图和栅格代数结果。复合调用必须具备匹配的 v2 卡片。
 
@@ -32,7 +32,7 @@ v1 读取器继续接受原制图和栅格代数结果。复合调用必须具�
 <a id="dev-note"></a>
 ## 开发备注
 
-`producerReceiptV1` 读取历史原生格式。`producerReceipt` 还支持 `gis.receipt.v2`，根据记录的读回数据重算事实和交付卡片。每个读回 SHA-256 覆盖固定顺序的测量字段、调用、生产者和产物摘要。未知生产者、配对不唯一或卡片不一致时拒绝认证。消费者仍需核验当前文件字节。`GisErrorTaxonomy` 提供重试指引并限制监控动作。
+`producerReceiptV1` 读取历史原生格式。`producerReceipt` 还支持 `gis.receipt.v2`，根据记录的读回数据重算事实和交付卡片。读取器按生产者格式核验调用身份和状态。网络构建、包含弧段区间的可达性分析及缺少调用标识的网格清理摘要需要调用方提供已授权读取的配套文件内容。未知生产者、配对不唯一或卡片不一致时拒绝认证。消费者仍需核验当前文件字节。`GisErrorTaxonomy` 提供重试指引并限制监控动作。
 
 <a id="model-experience"></a>
 ## 模型体验

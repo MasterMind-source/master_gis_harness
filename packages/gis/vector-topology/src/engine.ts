@@ -156,6 +156,7 @@ export class TopologyEngine {
 
       const { maxFileBytes, maxOutputBytes } = this.config
       return withSandbox({
+        governance: { workload: 'vector_heavy', cpuThreads: 1 },
         root, worker: helper, inputs: paths.map((path, i) => ({ path, name: i ? 'other.gpkg' : 'source.gpkg', maxBytes: maxFileBytes })),
         inputBytes: maxFileBytes, outputBytes: maxOutputBytes, stdoutBytes: maxOutputBytes,
       }, signal, async (job) => {

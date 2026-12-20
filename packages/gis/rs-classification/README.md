@@ -45,6 +45,10 @@ The matrices use reference rows and candidate columns. A pair containing NoData 
 
 None.
 
+## Workflow execution
+
+The reference-mask and agreement workers request one CPU thread. Each published summary includes the path, byte length and SHA-256 of its checked primary output.
+
 ## Model Experience
 
 ### Declared reference labels

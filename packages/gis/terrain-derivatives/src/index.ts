@@ -11,6 +11,8 @@ import { reconcileTerrainJobs, runTerrainJob, terrainRecovery } from './jobs.ts'
 import { TerrainRunner } from './runner.ts'
 import { failure, outputSchema, parameters, terrainTool, type Request } from './schema.ts'
 
+export { workflowContract } from './v8.ts'
+
 export const name = 'dsh-gis-terrain-derivatives'
 export const inject = ['tools', 'sandboxPolicy']
 

@@ -87,18 +87,18 @@ kind: package-bundle
 <a id="validation-and-samples"></a>
 ## 验证与样本
 
-在宿主工作树中使用验收解释器，GIS 后端仍采用单独配置的系统 Python。
+两个检查均使用安装了 pytest 的 Python 解释器。GIS 后端使用已配置的系统 Python。从已构建的宿主检出目录根运行。
 
 ```text
-<acceptance-python> -B -m pytest -p no:cacheprovider -q packages/gis/coordinate/tests
-<acceptance-python> packages/gis/coordinate/test-isolated.py --host <host-worktree> --output <task-output>/native-finish
+<python> -B -m pytest -p no:cacheprovider -q packages/gis/coordinate/tests
+<python> packages/gis/coordinate/test-isolated.py --host <built-host> --output <output-directory>
 ```
 
 隔离脚本只复制当前包，以只读方式解析宿主依赖，编译、打包后从解压产物执行测试并记录版本、摘要、退出码和清理情况。
 
 [Python 测试](tests/test_coordinate.py)包含操作选择、Snyder 独立算例及属性和几何变异检查。[原生测试](tests/native.test.mjs)覆盖六种几何类型、双向变换、授权、取消、超时、来源变化和输出冲突。
 
-[样本清单](tests/data/sources.json)记录来源与 SHA-256。D1 将 PROJ 的 UTM 样本平移到 54 带，附带[许可声明](tests/data/PROJ-COPYING)。D2 是 Natural Earth 的东京概化点，D0 为合成数据。这些样本不能代表任意工程工作负载。
+[样本清单](tests/data/sources.json)记录来源与 SHA-256 摘要。样本包含带[许可声明](tests/data/PROJ-COPYING)的 PROJ UTM 换带样本、Natural Earth 东京概化点与合成几何。独立测试对样本核对 Snyder 公式。工程精度取决于输入和部署。
 
 
 <a id="dev-note"></a>
@@ -110,6 +110,10 @@ kind: package-bundle
 暂无。
 
 </details>
+
+## 工作流执行
+
+package.json 中的工作流声明要求输入和输出矢量端口显式提供坐标参考系和单位。重投影工作进程向资源调度器申请一个 CPU 线程。
 
 <a id="model-experience"></a>
 ## 模型体验

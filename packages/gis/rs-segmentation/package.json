@@ -65,12 +65,57 @@
     "domain": "remote-sensing",
     "capabilities": [
       {
-        "tool": "raster.segment_regions"
+        "tool": "raster.segment_regions",
+        "profile": "native-v2",
+        "version": "0.1.0",
+        "artifactKind": "tiff"
       }
     ],
-    "receiptVersion": 0,
-    "artifactKinds": [],
+    "receiptVersion": 2,
+    "artifactKinds": [
+      "tiff"
+    ],
     "runtimeLayer": "local",
     "permissions": {}
+  },
+  "workflowContract": {
+    "raster.segment_regions": {
+      "toolName": "raster.segment_regions",
+      "contractVersion": "1",
+      "inputs": [
+        {
+          "name": "input",
+          "dataType": "ndvi-quality-declaration",
+          "crsPolicy": "projected",
+          "unitPolicy": "unitless",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "name": "segmentRaster",
+          "dataType": "segment-label-raster",
+          "crsPolicy": "same_as_input",
+          "unitPolicy": "unitless",
+          "sameAsInput": "input"
+        },
+        {
+          "name": "objectsTable",
+          "dataType": "segment-object-table",
+          "crsPolicy": "not_spatial",
+          "unitPolicy": "unitless"
+        },
+        {
+          "name": "adjacencyTable",
+          "dataType": "segment-adjacency-table",
+          "crsPolicy": "not_spatial",
+          "unitPolicy": "unitless"
+        }
+      ],
+      "sideEffects": "workspace_write",
+      "authScope": "workspace",
+      "resourceClass": "raster_heavy",
+      "idempotent": false
+    }
   }
 }

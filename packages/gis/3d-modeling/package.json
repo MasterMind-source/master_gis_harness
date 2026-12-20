@@ -65,11 +65,16 @@
     "domain": "3d",
     "capabilities": [
       {
-        "tool": "mesh.clean_triangles"
+        "tool": "mesh.clean_triangles",
+        "profile": "native-v2",
+        "version": "0.1.0",
+        "artifactKind": "obj"
       }
     ],
-    "receiptVersion": 0,
-    "artifactKinds": [],
+    "receiptVersion": 2,
+    "artifactKinds": [
+      "obj"
+    ],
     "runtimeLayer": "local",
     "permissions": {}
   }

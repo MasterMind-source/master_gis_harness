@@ -43,6 +43,10 @@ For each state, the tool uses the latest VERIFIED reading at or before `as_of`. 
 
 Read `projection.json`, `summary.json` and `receipt.json` in the new result directory. Cancellation waits for worker exit. `OUTPUT_COMMITTED` identifies the receipt if the atomic publication completed before cancellation settled.
 
+Readback checks the normalized cutoff and each selected observation age at microsecond precision. Mapping declarations must name the unit and datum explicitly.
+
+The tool returns `evidence` and records its `gis.receipt.v2` fields in `receipt.json`. Each measurement references the SHA-256 of the primary artifact. The worker requests one CPU thread through the resource broker.
+
 ## Dev Note
 
 None.

@@ -38,6 +38,10 @@ kind: package-bundle
 
 `gis.receipt.v2` 卡片根据所选流域的 `qc.boundaryTruncated` 读回值显示 `selectedBasinTruncated`。即使源流向网格的其他位置存在标记，所选流域的 false 值仍会明确显示。
 
+## 工作流执行
+
+原生流域工作进程申请一个 CPU 线程。适配器在提交流域数据包之前，依据暂存成果的回读验证绑定摘要的 `gis.receipt.v2` 事实。
+
 <a id="model-experience"></a>
 ## 模型体验
 

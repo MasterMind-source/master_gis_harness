@@ -67,15 +67,75 @@
     "domain": "stat",
     "capabilities": [
       {
-        "tool": "spatial.pattern.analyze"
+        "tool": "spatial.pattern.analyze",
+        "profile": "native-v2",
+        "version": "0.1.0",
+        "artifactKind": "json"
       },
       {
-        "tool": "spatial.weights.inspect"
+        "tool": "spatial.weights.inspect",
+        "profile": "native-v2",
+        "version": "0.1.0",
+        "artifactKind": "json"
       }
     ],
-    "receiptVersion": 0,
-    "artifactKinds": [],
+    "receiptVersion": 2,
+    "artifactKinds": [
+      "json"
+    ],
     "runtimeLayer": "local",
     "permissions": {}
+  },
+  "workflowContract": {
+    "spatial.pattern.analyze": {
+      "toolName": "spatial.pattern.analyze",
+      "contractVersion": "1",
+      "inputs": [
+        {
+          "name": "input_ref",
+          "dataType": "polygon-dataset-id",
+          "crsPolicy": "not_spatial",
+          "unitPolicy": "unitless",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "name": "receipt_path",
+          "dataType": "spatial-pattern-json",
+          "crsPolicy": "not_spatial",
+          "unitPolicy": "unitless"
+        }
+      ],
+      "sideEffects": "workspace_write",
+      "authScope": "workspace",
+      "resourceClass": "vector_heavy",
+      "idempotent": false
+    },
+    "spatial.weights.inspect": {
+      "toolName": "spatial.weights.inspect",
+      "contractVersion": "1",
+      "inputs": [
+        {
+          "name": "input_ref",
+          "dataType": "polygon-dataset-id",
+          "crsPolicy": "not_spatial",
+          "unitPolicy": "unitless",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "name": "result",
+          "dataType": "spatial-weights-summary",
+          "crsPolicy": "not_spatial",
+          "unitPolicy": "unitless"
+        }
+      ],
+      "sideEffects": "read_only",
+      "authScope": "workspace",
+      "resourceClass": "vector_heavy",
+      "idempotent": true
+    }
   }
 }

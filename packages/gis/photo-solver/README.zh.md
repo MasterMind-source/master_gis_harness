@@ -35,6 +35,8 @@ The fixed recipe uses SIFT, mutual BF/L2 ratio filtering at 0.75, and homography
 
 The model selects only an operator-approved pair and an unused output name. It receives a bounded summary with counts, residuals, coverage and product references. Source image bytes stay outside the prompt.
 
+工作进程重新读取 CSV 坐标并复算正向和逆向投影。`evidence` 将核验的记录数和双向传递误差的第 95 百分位数绑定到 CSV 摘要。
+
 <a id="dev-note"></a>
 ## 开发备注
 

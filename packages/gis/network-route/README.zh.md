@@ -42,6 +42,10 @@ GeoPackage 上限为 67,108,864 字节，清单和 QC 文件各限 64 KiB。整�
 
 无。
 
+## 核验回读
+
+可使用 assets 中经摘要锁定的清单，也可使用 runs 下已完成的建图清单。反向搜索独立于弧代价求和核对最优路径。结果与 receipt.json 将核验后的路径代价和弧数绑定到 route.json。 资源代理按单线程 CPU 工作负载准入。
+
 <a id="model-experience"></a>
 ## 模型体验
 

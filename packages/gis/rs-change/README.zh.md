@@ -33,6 +33,8 @@ Call `raster.change_detect` with `before`, `after`, `mask`, `negative_threshold`
 
 Use the pinned Fedora 43 GDAL 3.11.5, PROJ 9.6.2, CPython 3.14 and NumPy 2.3.5 runtime. A grid mismatch, unknown mask code, or empty comparison domain fails before publication. `CANCELLED` confirms the operation stopped before publication. `OUTCOME_UNKNOWN` requires workspace inspection before retry.
 
+原生结果和回执记录从重新打开的差值栅格读取的有效像元数及数值范围。分类栅格使用同一有效像元域进行核对。工具结果和回执中的 `gis.receipt.v2` 核验值绑定主要产物的 SHA-256。
+
 <a id="dev-note"></a>
 ## 开发备注
 

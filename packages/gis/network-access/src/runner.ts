@@ -1,3 +1,4 @@
+import { artifactReceipt, governance } from './v8.ts'
 import { SandboxError, pinnedPath, usesOci, runStaged, publishArtifacts } from '@deepseek-ai/dsh-gis-sandbox-runner'
 import type { Context } from '@deepseek-ai/cordis'
 
@@ -55,7 +56,7 @@ function fail(code: Code): never { throw new AccessError(code) }
 
 const digest = z.string().regex(/^[0-9a-f]{64}$/u)
 const nodeId = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/u)
-const manifestPath = /^assets\/(?:[A-Za-z0-9][A-Za-z0-9_.-]{0,63}\/){1,5}manifest\.json$/u
+const manifestPath = /^(?:assets\/(?:[A-Za-z0-9][A-Za-z0-9_.-]{0,63}\/){1,5}|runs\/[A-Za-z][A-Za-z0-9_-]{0,79}\/)manifest\.json$/u
 const cost = z.number().min(0)
 const graphFile = {
   sha256: digest,
@@ -65,6 +66,13 @@ const manifestFiles = z.object({ files: z.strictObject({
   graph: z.strictObject({ ...graphFile, path: z.literal('graph.gpkg') }),
   qc: z.strictObject({ ...graphFile, path: z.literal('qc.json') }),
 }) })
+const interval = z.strictObject({
+  u: nodeId, v: nodeId, parallel_key: nodeId,
+  start_fraction: z.number().min(0).lt(1), end_fraction: z.number().gt(0).max(1),
+}).refine(row => row.start_fraction < row.end_fraction)
+const edgeIntervals = z.array(z.strictObject({
+  value: z.number().positive(), arcs: z.array(interval).max(limits.nodes),
+})).max(limits.thresholds)
 const reachableNode = z.strictObject({ node_id: nodeId, cost })
 const results = z.discriminatedUnion('status', [
   z.strictObject({ status: z.literal('ready'), networkx: z.literal(profile.networkx),
@@ -74,7 +82,7 @@ const results = z.discriminatedUnion('status', [
     status: z.literal('ok'), graph_id: z.string().regex(/^sha256:[a-f0-9]{64}$/u),
     source_sha256: digest, source_license: z.string().min(1).max(512), source_url: z.string().min(1).max(512),
     crs: z.string().regex(/^EPSG:[1-9][0-9]{1,7}$/u),
-    nodes: z.array(reachableNode).min(1).max(limits.nodes),
+    nodes: z.array(reachableNode).min(1).max(limits.nodes), edge_intervals: edgeIntervals.optional(),
     weak_components: z.number().int().min(1).max(limits.nodes), unit: z.enum(['m', 's']),
     graph_nodes: z.number().int().min(1).max(limits.nodes), graph_arcs: z.number().int().min(0).max(limits.arcs),
   }),
@@ -207,6 +215,10 @@ export class AccessRunner {
       || args.limits.maxVisitedNodes > limits.nodes
       || !Number.isInteger(args.limits.maxOutputNodes) || args.limits.maxOutputNodes < 1
       || args.limits.maxOutputNodes > limits.nodes) fail('INVALID_SCHEMA')
+    const outputMode: Record<string, unknown> = args.outputMode
+    const { edges, coverage, mergeFacilities } = outputMode
+    if ((edges !== 'NONE' && edges !== 'FRACTIONS') || coverage !== 'NONE' || mergeFacilities !== false)
+      fail('INVALID_SCHEMA')
     const thresholdValues = args.thresholds.map(item => item.value)
     if (thresholdValues.length < 1 || thresholdValues.length > limits.thresholds
       || thresholdValues.some(value => !(value > 0 && value <= limits.thresholdCost))
@@ -229,7 +241,7 @@ export class AccessRunner {
         limits.graphBytes, signal, join(stage, 'graph.gpkg'))
       const qc = await snapshot(workspaceRoot, { ref: join(inputDir, files.qc.path), sha256: files.qc.sha256 }, limits.jsonBytes, signal)
       if (graph.ref.bytes !== files.graph.bytes || qc.body.length !== files.qc.bytes) fail('GRAPH_HASH_MISMATCH')
-      const request = json({ facility: args.facility.nodeId, direction: args.direction, thresholds: args.thresholds,
+      const request = json({ facility: args.facility.nodeId, direction: args.direction, thresholds: args.thresholds, edges,
         max_visited_nodes: args.limits.maxVisitedNodes, max_output_nodes: args.limits.maxOutputNodes, files })
       for (const [name, bytes] of Object.entries({
         'manifest.json': manifest.body, 'qc.json': qc.body, 'request.json': request,
@@ -249,6 +261,17 @@ export class AccessRunner {
         })) fail('QC_FAILED')
       const thresholds = args.thresholds.map(item => ({ ...item,
         reachable_node_count: nodes.filter(node => node.cost <= item.value).length }))
+      const bands = reply.edge_intervals
+      if (edges === 'FRACTIONS') {
+        const distances = new Map(nodes.map(node => [node.node_id, node.cost]))
+        if (!bands || bands.length !== thresholds.length
+          || bands.reduce((n, band) => n + band.arcs.length, 0) > limits.nodes
+          || bands.some((band, i) => band.value !== thresholds[i]?.value
+            || new Set(band.arcs.map(arc => JSON.stringify([arc.u, arc.v, arc.parallel_key]))).size !== band.arcs.length
+            || band.arcs.some(arc => args.direction === 'OUTBOUND'
+              ? arc.start_fraction !== 0 || (distances.get(arc.u) ?? Infinity) > band.value
+              : arc.end_fraction !== 1 || (distances.get(arc.v) ?? Infinity) > band.value))) fail('QC_FAILED')
+      } else if (bands) fail('QC_FAILED')
       const dir = 'runs/' + args.outputName
       const summary = {
         schema_id: 'gis-harness/network-access-result@1.0', status: 'SUCCEEDED',
@@ -261,17 +284,38 @@ export class AccessRunner {
         'Reachability uses static costs on the supplied directed graph. Road access and travel accuracy are unverified.',
         'The graph declares no turn restrictions. Output describes node reachability.',
       ]
-      const semantics = { network: 'NETWORK_NODE_REACHABILITY', edges: 'NONE', coverage: 'NONE',
+      const semantics = { network: 'NETWORK_NODE_REACHABILITY', edges, coverage: 'NONE',
         threshold_boundary: 'INCLUSIVE', cost_unit: reply.unit } as const
       const products = {
         'access.json': compact({ ...summary, graph_schema: 'gis-harness/network-graph@1.0', crs: reply.crs,
-          semantics, nodes, limitations }),
+          semantics, nodes, ...(bands && { edge_intervals: bands }), limitations }),
         'qc.json': json({ schema_id: 'gis-harness/network-access-qc@1.0', structural: 'PASS', scientific: 'UNVERIFIED',
           graph_nodes: reply.graph_nodes, graph_arcs: reply.graph_arcs, weak_components: reply.weak_components,
           node_costs: 'PASS', turn_policy: 'EXPLICIT_NONE_DECLARED' }),
       }
-      const receipt = json({ schema_id: 'gis-harness/network-access-receipt@1.0', plugin: pluginId, plugin_version: '0.1.0',
+      const primaryPath = join(stage, 'access.json')
+      await writeFile(primaryPath, products['access.json'], { flag: 'wx', mode: 0o600, signal })
+      const primary = await readFile(primaryPath, { signal })
+      if (!primary.equals(products['access.json'])) fail('QC_FAILED')
+      products['access.json'] = primary
+      const readback = z.object({ nodes: z.array(reachableNode), edge_intervals: edgeIntervals.optional() })
+        .parse(JSON.parse(primary.toString('utf8')))
+      if (readback.nodes.length !== summary.node_count
+        || thresholds.some(item => item.reachable_node_count !== readback.nodes.filter(node => node.cost <= item.value).length))
+        fail('QC_FAILED')
+      const evidence = artifactReceipt({
+        path: summary.access_ref, sha256: sha(primary),
+        sizeBytes: primary.length, mediaType: 'application/json',
+      }, [
+        ['nodes', readback.nodes.length, 'nodes', 'Returned reachable nodes', 'nodes.length'],
+        ...(readback.edge_intervals ? [[
+          'arcIntervals', readback.edge_intervals.reduce((count, band) => count + band.arcs.length, 0),
+          'intervals', 'Reachable directed arc intervals across thresholds', 'edge_intervals',
+        ] as const] : []),
+      ])
+      const receipt = json({ ...evidence, schema_id: 'gis-harness/network-access-receipt@1.0', plugin: pluginId, plugin_version: '0.1.0',
         tool: toolName, call_id: summary.call_id, session_id: summary.session_id, graph_id: reply.graph_id,
+        pluginVersion: '0.1.0', callId: summary.call_id, sessionId: summary.session_id,
         graph_schema: 'gis-harness/network-graph@1.0', crs: reply.crs, facility_node_id: args.facility.nodeId,
         direction: args.direction, thresholds, semantics,
         inputs: { manifest: manifest.ref, graph: graph.ref, qc: qc.ref, source_sha256: reply.source_sha256,
@@ -291,12 +335,14 @@ export class AccessRunner {
           if (!current || !sameBytes(current, input.entry) || await safeRealpath(input.path) !== input.path) fail('GRAPH_HASH_MISMATCH')
         }
       })
-      return summary
+      return { ...summary, ...evidence, tool: toolName as typeof toolName, plugin: pluginId as typeof pluginId, pluginVersion: '0.1.0',
+        sessionId: summary.session_id, callId: summary.call_id }
     } catch (error) {
       if (SandboxError.requiresInspection(error)) {
         this.unknownExit = true
         throw error
       }
+      if (error instanceof SandboxError && error.denial) throw error
       if (this.unknownExit) fail('OUTCOME_UNKNOWN')
       if (signal.aborted) fail(exec.signal.aborted || this.shutdown.signal.aborted ? 'CANCELLED' : 'TIMEOUT')
       if (error instanceof AccessError) throw error
@@ -314,12 +360,12 @@ export class AccessRunner {
 
   private async publish(parent: string, approved: BigIntStats, output: string,
     products: Record<string, Buffer>, signal: AbortSignal, verify: () => Promise<void>) {
-    if (Object.values(products).reduce((n, file) => n + file.length, 0) > limits.outputBytes) throw new Error('BUDGET_EXCEEDED')
+    if (Object.values(products).reduce((n, file) => n + file.length, 0) > limits.outputBytes) fail('LIMIT_EXCEEDED')
     await publishArtifacts(parent, output, products, signal, verify, approved)
   }
 
   private async worker(stage: string, signal: AbortSignal, probe = false) {
-    const stdout = await runStaged({ deployment: { kind: 'runtime', root: this.config.runtimeRoot },
+    const stdout = await runStaged({ governance, deployment: { kind: 'runtime', root: this.config.runtimeRoot },
       worker: join(app, 'backend.py'), root: stage,
       probe, stdoutBytes: limits.stdoutBytes, cwd: 'input' }, signal)
     signal.throwIfAborted()

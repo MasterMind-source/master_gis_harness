@@ -10,7 +10,7 @@ import { createHash } from 'node:crypto'
 import { constants, type BigIntStats } from 'node:fs'
 import { lstat, mkdir, mkdtemp, open, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { dirname, isAbsolute, join, resolve } from 'node:path'
+import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { z } from 'zod'
 import profile from './backend-profile.json' with { type: 'json' }
@@ -184,7 +184,9 @@ class Runner {
   constructor(private readonly ctx: Context, private readonly config: z.infer<typeof configSpec>) {}
 
   private async worker(stage: string, signal: AbortSignal, probe = false) {
-    const stdout = await runStaged({ worker: join(app, 'backend.py'), root: join(stage, 'input'),
+    const stdout = await runStaged({
+      governance: { workload: 'raster_heavy', cpuThreads: 1, gdalCacheMiB: 32 },
+      worker: join(app, 'backend.py'), root: join(stage, 'input'),
       output: join(stage, 'output'), probe, stdoutBytes: 8192 }, signal)
     const value: unknown = JSON.parse(stdout)
     const validated = workerReply.safeParse(value)
@@ -292,18 +294,22 @@ class Runner {
       const qualityMask = await this.maskBytes(directory, products[1], signal)
       const { status: _status, ...gridAndCounts } = result
       const numericValidityPrecedence = ['NODATA', 'NONFINITE', 'MASKED', 'VALID']
+      const maskFiles = { 'numeric-valid.tif': numericMask, 'quality-state.tif': qualityMask }
+      const artifacts = Object.entries(maskFiles).map(([name, bytes]) => ({
+        path: request.output + '/' + name, sha256: sha(bytes), sizeBytes: bytes.length, mediaType: 'image/tiff',
+      }))
       const summary = {
         schema_id: 'gis-harness/quality-mask-result@1.0', status: 'SUCCEEDED', recipe_id: recipe,
         call_id: String(exec.callId), session_id: String(session.id), ...gridAndCounts,
         axisOrder: 'easting,northing', coordinateUnit: 'metre',
         numericValidMask: request.output + '/numeric-valid.tif', qualityStateMask: request.output + '/quality-state.tif',
-        receiptRef: request.output + '/receipt.json',
+        receiptRef: request.output + '/receipt.json', artifacts,
         qualityEvidence: qa ? 'DECLARED_ONLY' : 'NO_QA_UNKNOWN',
         qaEncoding: qa ? encoding : null, qaSource: qa?.qaSource ?? null, scientificValidation: 'UNVERIFIED',
         numericValidityPrecedence,
       } as const
       const report = jsonBytes(summary)
-      const outputFiles = { 'numeric-valid.tif': numericMask, 'quality-state.tif': qualityMask, 'summary.json': report }
+      const outputFiles = { ...maskFiles, 'summary.json': report }
       const receipt = jsonBytes({
         ...summary, schema_id: 'gis-harness/quality-mask-receipt@1.0', plugin: name, plugin_version: '0.1.0', tool,
         parameters: request, inputs: snapshots.map(({ ref, sha256, bytes, role, source, license }) =>
@@ -311,8 +317,10 @@ class Runner {
         backend: { ...backend, variant: profile.variant, proj_database_sha256: profile.projDatabaseSha256 },
         execution: { state: 'completed', exitCode: 0, started_at: started, verified_at: new Date().toISOString(), limits, threads: 1 },
         qc: { structural: 'PASS', gdalReadback: 'PASS', counts: 'PASS', science: 'UNVERIFIED' },
-        outputs: Object.fromEntries(Object.entries(outputFiles).map(([name, bytes]) => [name, { sha256: sha(bytes),
-          bytes: bytes.length }])),
+        outputs: Object.fromEntries([
+          ...artifacts.map(({ path, sha256, sizeBytes }) => [basename(path), { sha256, bytes: sizeBytes }] as const),
+          ['summary.json', { sha256: sha(report), bytes: report.length }] as const,
+        ]),
       })
       await this.publish(parent, approved, output, { ...outputFiles, 'receipt.json': receipt }, signal, async () => {
         authorize()

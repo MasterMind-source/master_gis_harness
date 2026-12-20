@@ -58,7 +58,7 @@ async function revision(scope: Scope, file: { path: string; sha256: string }) {
     })
 }
 
-/** Derive the preview facts once and return a reader that revalidates the live grant and pinned files on enqueue.
+/** Derive the preview facts and revalidate the grant, files and QGIS identity when reading the selection.
  * @param scope - Session accessors and authorized workspace roots.
  * @param input - Untrusted preview selection.
  * @returns A reader for the verified selection and its current workspace version.
@@ -84,6 +84,8 @@ export async function selectionReader(scope: Scope, input: unknown): Promise<() 
       if (!scope.live() || !scope.qgis) denied()
       const project = await scope.qgis(identity)
       const version = await workspaceVersion([project])
+      const current = await scope.qgis(identity)
+      if (!scope.live() || current.path !== project.path || current.sha256 !== project.sha256) denied()
       return JSON.stringify({ sessionId: scope.sessionId, kind, ...identity, path: project.path,
         fileSha256: project.sha256, workspaceVersion: version })
     }

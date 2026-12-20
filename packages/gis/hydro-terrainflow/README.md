@@ -39,6 +39,10 @@ Use filled.tif to audit filling and conditioned.tif to reproduce routing after f
 
 The `gis.receipt.v2` card partitions `potentiallyTruncatedCells` into `edgeCells` on the grid perimeter and `interiorCells` elsewhere. Both counts use bit 2 of the read-back boundary flags and exclude NoData. An interior cell can inherit upstream boundary contact.
 
+## Workflow execution
+
+The terrain worker requests one CPU thread. The adapter validates the digest-bound `gis.receipt.v2` facts against the staged readback before committing the flow bundle.
+
 ## Model Experience
 
 ### `hydro.terrainflow` receipt

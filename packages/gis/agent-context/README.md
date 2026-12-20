@@ -35,6 +35,8 @@ Required-field gaps count unresolved values across authorized references, includ
 
 When `gis-hardware-advisor` is mounted, the snapshot can include `hardwareGuidance` after the selected references fit. Guidance shows detection, verified sandbox execution and isolation for each backend. It gives a reviewed-workload placement preview, CPU thread budgets and a memory estimate.
 
+The service rechecks the file revision after the publication grant. If the file changed during selection, the reference is stale and the snapshot suppresses the previous field values.
+
 ## Dev Note
 
 None.

@@ -1,3 +1,4 @@
+import { evidenceSchema } from './v8.ts'
 import type { InferArgs, ParameterSchemaSpec, ValueSchemaSpec } from '@deepseek-ai/dsh-tools'
 
 export const toolName = 'three_d.analyze'
@@ -32,11 +33,15 @@ export type AnalyzeArgs = InferArgs<typeof parameters>
 export const output = {
   type: 'object', additionalProperties: false,
   properties: {
-    schema_version: { ...text, const: '1' }, ok: { type: 'boolean', required: true, const: true },
+    evidence: evidenceSchema, schema_version: { ...text, const: '1' }, ok: { type: 'boolean', required: true, const: true },
     operation: { ...text, const: 'distance_3d' }, session_id: text, call_id: text,
     output_artifact_ref: text, receipt_ref: text,
     result: { type: 'object', required: true, additionalProperties: false,
       properties: { distance_m: { type: 'number', required: true } } },
+    displacement: { type: 'object', required: true, additionalProperties: false, properties: {
+      delta_x_m: { type: 'number', required: true }, delta_y_m: { type: 'number', required: true },
+      delta_z_m: { type: 'number', required: true }, horizontal_m: { type: 'number', required: true },
+    } },
     qc: { type: 'object', required: true, additionalProperties: false,
       properties: { structural: { ...text, const: 'PASS' }, numerical: { ...text, const: 'PASS' },
         scientific: { ...text, const: 'UNVERIFIED' } } },

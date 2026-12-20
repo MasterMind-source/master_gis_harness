@@ -71,5 +71,113 @@
     ],
     "runtimeLayer": "local",
     "permissions": {}
+  },
+  "workflowContract": {
+    "raster.band_statistics": {
+      "toolName": "raster.band_statistics",
+      "contractVersion": "1",
+      "inputs": [
+        {
+          "name": "input",
+          "dataType": "raster",
+          "crsPolicy": "projected",
+          "unitPolicy": "meter",
+          "required": true
+        },
+        {
+          "name": "mask",
+          "dataType": "raster",
+          "crsPolicy": "same_as_input",
+          "unitPolicy": "same_as_input",
+          "sameAsInput": "input"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "output",
+          "dataType": "raster-statistics",
+          "crsPolicy": "not_spatial",
+          "unitPolicy": "unitless"
+        }
+      ],
+      "sideEffects": "workspace_write",
+      "authScope": "workspace",
+      "resourceClass": "raster_heavy",
+      "idempotent": false
+    },
+    "raster.sample_points": {
+      "toolName": "raster.sample_points",
+      "contractVersion": "1",
+      "inputs": [
+        {
+          "name": "raster",
+          "dataType": "raster",
+          "crsPolicy": "any_declared",
+          "unitPolicy": "any_declared",
+          "required": true
+        },
+        {
+          "name": "table",
+          "dataType": "point-table",
+          "crsPolicy": "geographic",
+          "unitPolicy": "degree",
+          "required": true,
+          "crsFromParam": "tableEpsg"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "output",
+          "dataType": "point-samples",
+          "crsPolicy": "not_spatial",
+          "unitPolicy": "unitless"
+        }
+      ],
+      "sideEffects": "workspace_write",
+      "authScope": "workspace",
+      "resourceClass": "raster_heavy",
+      "idempotent": false
+    },
+    "raster.zonal_statistics": {
+      "toolName": "raster.zonal_statistics",
+      "contractVersion": "1",
+      "inputs": [
+        {
+          "name": "raster",
+          "dataType": "raster",
+          "crsPolicy": "projected",
+          "unitPolicy": "meter",
+          "required": true
+        },
+        {
+          "name": "zones",
+          "dataType": "vector",
+          "crsPolicy": "same_as_input",
+          "unitPolicy": "same_as_input",
+          "sameAsInput": "raster",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "name": "output",
+          "dataType": "zonal-statistics",
+          "crsPolicy": "not_spatial",
+          "unitPolicy": "unitless"
+        }
+      ],
+      "sideEffects": "workspace_write",
+      "authScope": "workspace",
+      "resourceClass": "raster_heavy",
+      "idempotent": false
+    }
+  },
+  "resourceBudget": {
+    "workload": "raster_heavy",
+    "execution": "sandbox",
+    "cpuThreads": 1,
+    "allowGpu": false,
+    "training": false,
+    "gdalCacheMiB": 16
   }
 }

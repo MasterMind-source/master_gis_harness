@@ -46,17 +46,16 @@ def write_json(path, value):
     path.write_bytes(canonical(value) + b"\n")
 
 
-installed = {item.metadata["Name"].lower(): item.version for item in distributions(path=["/deps"])}
-if (platform.system() != "Linux" or platform.machine() != "x86_64"
-    or f"{sys.version_info.major}.{sys.version_info.minor}" != PROFILE["python"]
-    or installed != {"networkx": PROFILE["networkx"]}):
+sys.path.extend(["/deps", "/usr/lib64/python3.14/site-packages", "/usr/lib/python3.14/site-packages"])
+try:
+    import networkx as nx
+    from osgeo import gdal, ogr, osr
+    from qgis.core import Qgis, QgsApplication, QgsFeature, QgsGeometry, QgsPointXY, QgsSpatialIndex
+except ImportError:
+    if __name__ != "__main__":
+        raise
     print(json.dumps(dict(status="error", code="BACKEND_UNAVAILABLE", feature_ids=[])), flush=True)
     sys.exit(0)
-
-sys.path.extend(["/deps", "/usr/lib64/python3.14/site-packages", "/usr/lib/python3.14/site-packages"])
-import networkx as nx
-from osgeo import gdal, ogr, osr
-from qgis.core import Qgis, QgsApplication, QgsFeature, QgsGeometry, QgsPointXY, QgsSpatialIndex
 
 gdal.UseExceptions()
 ogr.UseExceptions()
@@ -64,6 +63,11 @@ osr.UseExceptions()
 
 
 def version():
+    installed = {item.metadata["Name"].lower(): item.version for item in distributions(path=["/deps"])}
+    if (platform.system() != "Linux" or platform.machine() != "x86_64"
+        or f"{sys.version_info.major}.{sys.version_info.minor}" != PROFILE["python"]
+        or installed != {"networkx": PROFILE["networkx"]}):
+        raise Refusal("BACKEND_UNAVAILABLE")
     geos = ".".join(str(component()) for component in (ogr.GetGEOSVersionMajor, ogr.GetGEOSVersionMinor, ogr.GetGEOSVersionMicro))
     proj = ".".join(str(component()) for component in (osr.GetPROJVersionMajor, osr.GetPROJVersionMinor, osr.GetPROJVersionMicro))
     tested = dict(python=PROFILE["python"], qgis=Qgis.QGIS_VERSION, gdal=gdal.VersionInfo("RELEASE_NAME"),
@@ -93,7 +97,8 @@ class Part:
 
 def normalized_crs(layer):
     reference = layer.GetSpatialRef()
-    if reference is None or not reference.IsProjected() or reference.GetLinearUnits() != 1.0:
+    if (reference is None or not reference.IsProjected() or reference.IsCompound()
+            or reference.GetAxesCount() != 2 or reference.GetLinearUnits() != 1.0):
         raise Refusal("CRS_UNIT")
     if reference.GetAuthorityName(None) != "EPSG" or not reference.GetAuthorityCode(None):
         raise Refusal("CRS_UNIT")
@@ -336,6 +341,8 @@ def read_graph(path, tables, crs):
         raise Refusal("QC_FAILED")
     field_types = {"integer": ogr.OFTInteger, "real": ogr.OFTReal, "text": ogr.OFTString}
     geometry_types = {"Point": ogr.wkbPoint, "LineString": ogr.wkbLineString, None: ogr.wkbNone}
+    topology = nx.MultiDiGraph()
+    node_rows = {}
     for name, expected in tables.items():
         layer = storage.GetLayerByName(name)
         spec = CONTRACT["tables"][name]
@@ -353,13 +360,30 @@ def read_graph(path, tables, crs):
         expected_rows = {row[spec["key"]]: (row, points) for row, points in expected}
         for feature in layer:
             key = feature.GetField(spec["key"])
-            row, points = expected_rows.pop(key)
+            saved = expected_rows.pop(key, None)
+            if saved is None:
+                raise Refusal("QC_FAILED")
+            row, points = saved
             if any(feature.GetField(field) != value for field, value in row.items()):
                 raise Refusal("QC_FAILED")
             geometry = feature.GetGeometryRef()
             if points is None and geometry is not None or points is not None and (geometry is None or geometry.GetPoints() != points):
                 raise Refusal("QC_FAILED")
+            if name == "nodes":
+                topology.add_node(key)
+                node_rows[key] = feature.GetField("degree_in"), feature.GetField("degree_out")
+            elif name == "arcs":
+                topology.add_edge(feature.GetField("u"), feature.GetField("v"), key=key)
+        if expected_rows:
+            raise Refusal("QC_FAILED")
     storage = None
+    if (set(topology) != set(node_rows)
+        or any((topology.in_degree(node), topology.out_degree(node)) != degrees
+               for node, degrees in node_rows.items())):
+        raise Refusal("QC_FAILED")
+    return dict(nodes=len(topology), arcs=topology.number_of_edges(),
+                weak_components=nx.number_weakly_connected_components(topology),
+                strong_components=nx.number_strongly_connected_components(topology), turns=0)
 
 
 def build(job, backend):
@@ -372,7 +396,8 @@ def build(job, backend):
     tables, counts, graph_qc = graph_rows(parts, rules)
     graph, qc, manifest = (Path("out") / CONTRACT["files"][key] for key in ("graph", "qc", "manifest"))
     store_graph(graph, ref, tables)
-    read_graph(graph, tables, crs)
+    if read_graph(graph, tables, crs) != counts:
+        raise Refusal("QC_FAILED")
     if graph_qc["open_parts"] + graph_qc["closed_parts"] != len(parts) or len(tables["source_map"]) != counts["arcs"]:
         raise Refusal("QC_FAILED")
     if len(tables["arcs"]) != sum(2 if p.direction == "BOTH" else int(p.direction != "CLOSED") for p in parts):

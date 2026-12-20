@@ -44,6 +44,10 @@ kind: package-bundle
 
 无。
 
+## 核验回读
+
+worker 核对稀疏矩阵及权重行，并独立计算 Moran 统计量的分子。将 missing_policy 设为 reject 可要求观测值和几何完整。请求文件时，会话回执将事实绑定到 JSON 产物。只读结果使用规范化的内存统计文档摘要。 资源代理按单线程 CPU 工作负载准入。
+
 <a id="model-experience"></a>
 ## 模型体验
 

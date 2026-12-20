@@ -80,5 +80,56 @@
     ],
     "runtimeLayer": "local",
     "permissions": {}
+  },
+  "workflowContract": {
+    "raster.change_detect": {
+      "toolName": "raster.change_detect",
+      "contractVersion": "1",
+      "inputs": [
+        {
+          "name": "before",
+          "dataType": "ndvi-raster",
+          "crsPolicy": "projected",
+          "unitPolicy": "unitless",
+          "required": true
+        },
+        {
+          "name": "after",
+          "dataType": "ndvi-raster",
+          "crsPolicy": "same_as_input",
+          "unitPolicy": "unitless",
+          "sameAsInput": "before",
+          "required": true
+        },
+        {
+          "name": "mask",
+          "dataType": "quality-mask",
+          "crsPolicy": "same_as_input",
+          "unitPolicy": "unitless",
+          "sameAsInput": "before",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "name": "deltaRaster",
+          "dataType": "ndvi-delta-raster",
+          "crsPolicy": "same_as_input",
+          "unitPolicy": "unitless",
+          "sameAsInput": "before"
+        },
+        {
+          "name": "classRaster",
+          "dataType": "change-class-raster",
+          "crsPolicy": "same_as_input",
+          "unitPolicy": "unitless",
+          "sameAsInput": "before"
+        }
+      ],
+      "sideEffects": "workspace_write",
+      "authScope": "workspace",
+      "resourceClass": "raster_heavy",
+      "idempotent": false
+    }
   }
 }

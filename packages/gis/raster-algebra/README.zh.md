@@ -50,6 +50,10 @@ kind: package-bundle
 
 无。
 
+## 工作流执行
+
+原生栅格代数和掩膜重分类工作进程申请一个 CPU 线程，GDAL 缓存最多 16 MiB。工作流为各栅格绑定声明坐标参考系和单位。
+
 <a id="model-experience"></a>
 ## 模型体验
 

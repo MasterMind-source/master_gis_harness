@@ -290,6 +290,8 @@ def run(job):
             'tool': 'pointcloud.filter', 'qc': 'VERIFIED_READBACK', 'scientificValidation': 'UNVERIFIED',
             'input': {'path': request['input'], **input_info}, 'output': {'path': request['output'], **output_info},
             'removed': count - out_count,
+            'pointSchema': {'format': 'LAS_1_2_FORMAT_0', 'crs': None, 'coordinateUnit': None,
+                            'scale': scale_offset[:3], 'offset': scale_offset[3:]},
             'provenance': {**job['identity'], 'backend': 'PDAL', 'version': VERSION,
                            'binarySha256': backend_hash, 'recipe': 'las-range/v1', 'parameters': params},
         }

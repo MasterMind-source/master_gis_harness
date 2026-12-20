@@ -7,7 +7,7 @@ import re
 import subprocess
 
 from capabilities import audit, audit_extensions
-from workflow_contracts import workflow_contracts
+from workflow_contracts import package_workflows, workflow_contracts
 
 
 def digest(path):
@@ -96,9 +96,10 @@ def generate(registry_file, worktree, matrix=None, release_hosts=()):
     by_path = {}
     for slot in active.values():
         by_path.setdefault(slot['packagePath'], {})[slot['id']] = slot
-    static = json.loads(subprocess.check_output(['node', PACKAGE/'scripts/static-tools.mjs', worktree]))
+    metadata = json.loads(subprocess.check_output(['node', PACKAGE/'scripts/static-tools.mjs', worktree]))
+    static = {directory: row['tools'] for directory, row in metadata.items()}
     packages, observed, modules = {}, {}, {}
-    manifests, capabilities = {}, {}
+    manifests, capabilities, workflows, resources, services, workflow_versions = {}, {}, {}, {}, {}, {}
     internal = set(INTERNAL)
     for manifest in sorted((worktree/'packages/gis').glob('*/package.json')):
         directory = manifest.parent.name
@@ -114,13 +115,21 @@ def generate(registry_file, worktree, matrix=None, release_hosts=()):
         manifests[directory] = digest(manifest)
         if (primary is not None or slots) and package['name'] != '@deepseek-ai/dsh-' + plugin:
             raise ValueError(f'mismatched GIS package name: {manifest}')
+        tool_groups = None
         if slots or 'dshGisExtensions' in package:
-            observed.update(audit_extensions(package, static[directory], capabilities, slots.keys(), primary))
+            tool_groups = audit_extensions(package, static[directory], capabilities, slots.keys(), primary)
+            observed.update(tool_groups)
             for owner, slot in slots.items():
                 modules[owner] = extension_module(slot, package, primary)
         else:
             audit(package, static[directory], capabilities)
             observed[plugin] = static[directory]
+        declarations, budgets, service = package_workflows(package, metadata[directory], static[directory], plugin, tool_groups)
+        workflows.update(declarations)
+        workflow_versions.update(dict.fromkeys(declarations, package['version']))
+        resources.update(budgets)
+        if service:
+            services[plugin] = service
         if directory in INTERNAL:
             if primary is None:
                 observed.pop(plugin, None)
@@ -167,7 +176,9 @@ def generate(registry_file, worktree, matrix=None, release_hosts=()):
     catalog = dict(schema=1, registryGeneration=registry['generation'], registrySha256=digest(registry_file),
                    packageBaseline=hashlib.sha256(json.dumps(manifests, sort_keys=True).encode()).hexdigest(),
                    toolSource='static', registrationSha256=[static_digest], entries=entries)
-    return catalog, capabilities, sorted(internal), remote, dict(sorted(modules.items()))
+    return (catalog, capabilities, sorted(internal), remote, dict(sorted(modules.items())),
+            workflow_contracts(capabilities, workflows), dict(sorted(resources.items())), dict(sorted(services.items())),
+            dict(sorted(workflow_versions.items())))
 
 
 def literal(value):
@@ -195,14 +206,23 @@ def render(catalog, internal, remote, modules):
             '  entries: [\n    ' + ',\n    '.join(lines) + ',\n  ],\n}\n')
 
 
-def render_workflows(capabilities):
-    rows = workflow_contracts(capabilities)
+def render_workflows(rows):
     return ('/** Generated from reviewed workflow contracts and audited static GIS tool names. */\n'
             "import type { WorkflowToolContract } from './workflow-contracts.ts'\n\n"
             '/** Reviewed port, execution and approval policies keyed by tool name. */\n'
             'export default {\n' +
             ''.join(f'  {literal(tool)}: {literal(row)},\n' for tool, row in sorted(rows.items())) +
             '} satisfies Record<string, WorkflowToolContract>\n')
+
+
+def render_governance(resources, services, versions):
+    output = '/** Generated non-training resource budgets and Host service contracts. */\n'
+    for name, rows in [('resourceBudgets', resources), ('serviceWorkflowContracts', services),
+                       ('workflowProducerVersions', versions)]:
+        output += f'export const {name} = {{\n'
+        output += ''.join(f'  {literal(key)}: {literal(value)},\n' for key, value in rows.items())
+        output += '} as const\n'
+    return output
 
 
 if __name__ == '__main__':
@@ -213,7 +233,7 @@ if __name__ == '__main__':
     parser.add_argument('release_hosts', nargs='*', type=Path)
     parser.add_argument('--check', action='store_true')
     args = parser.parse_args()
-    catalog, capabilities, internal, remote, modules = generate(
+    catalog, capabilities, internal, remote, modules, workflows, resources, services, versions = generate(
         args.registry, args.worktree, args.registration_matrix, args.release_hosts)
     table = ("/** Generated from audited dshGis declarations by generate-catalog.py. */\n"
              "export default {\n" + ''.join(f"  {literal(tool)}: {literal(row)},\n"
@@ -221,7 +241,8 @@ if __name__ == '__main__':
     for target, content in [
         (PACKAGE/'src/catalog.generated.ts', render(catalog, internal, remote, modules)),
         (PACKAGE/'src/capabilities.generated.ts', table),
-        (PACKAGE.parent/'agent-planning/src/workflow-contracts.generated.ts', render_workflows(capabilities)),
+        (PACKAGE/'src/governance.generated.ts', render_governance(resources, services, versions)),
+        (PACKAGE.parent/'agent-planning/src/workflow-contracts.generated.ts', render_workflows(workflows)),
     ]:
         if args.check:
             if not target.exists() or target.read_text() != content:

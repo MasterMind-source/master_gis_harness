@@ -79,6 +79,8 @@ export interface GisJobViewItem {
   }
   settlement: 'known' | 'reconcile_required'
   budget?: JobViewMetadata['budget']
+  /** A producer supplied limits outside the supported numeric range or an invalid source. */
+  budgetStatus?: 'invalid'
   resultRefs?: readonly string[]
 }
 /** A page of visible native jobs. */
@@ -122,13 +124,13 @@ export class GisJobView extends Service implements GisJobViewService {
   constructor(ctx: Context, config: Config) {
     super(ctx, 'gis.job_view')
     this.metadata = config.jobViewMetadata
-    ctx.jobs.events.subscribe({ owners: 'all' }, (event) => {
+    ctx.effect(() => ctx.jobs.events.subscribe({ owners: 'all' }, (event) => {
       this.revision += 1
       if (event.type === 'stopping' && !this.stoppingObservedAt.has(event.job.id)) {
         this.stoppingObservedAt.set(event.job.id, Date.now())
       }
       if (event.type === 'removed') this.stoppingObservedAt.delete(event.job.id)
-    })
+    }))
   }
 
   list(session: SessionId, filter: JobViewFilter = 'all', pageSize = 50, cursor?: string): GisJobViewPage {
@@ -184,8 +186,10 @@ export class GisJobView extends Service implements GisJobViewService {
 
   private project(session: SessionId, job: JobView): GisJobViewItem {
     const meta = this.metadata?.(session, job.id)
-    const budgetSource = meta?.budget?.source as string | undefined
-    if (budgetSource !== undefined && !['enforced', 'advisory'].includes(budgetSource)) throw new Error('invalid budget source')
+    const budget = meta?.budget
+    const validBudget = budget !== undefined && ['enforced', 'advisory'].includes(budget.source)
+      && [budget.cpuSeconds, budget.memoryBytes, budget.diskBytes, budget.wallTimeMs]
+        .every(limit => limit === undefined || (Number.isFinite(limit) && limit > 0))
     const live = job.status === 'running' || job.status === 'stopping'
     const requestedAt = this.stoppingObservedAt.get(job.id)
     const confirmedAt = job.status === 'killed' ? job.finishedAt : undefined
@@ -202,7 +206,7 @@ export class GisJobView extends Service implements GisJobViewService {
       cancel: { allowed: live, ...(requestedAt !== undefined ? { requestedAt } : {}), ...(confirmedAt !== undefined
         ? { confirmedAt } : {}) },
       settlement: 'known',
-      ...(meta?.budget !== undefined ? { budget: { ...meta.budget } } : {}),
+      ...(validBudget ? { budget: { ...budget } } : budget ? { budgetStatus: 'invalid' as const } : {}),
       ...(meta?.resultRefs !== undefined ? { resultRefs: meta.resultRefs.slice(0, 32).map(ref => ref.slice(0, 1024)) } : {}),
     }
   }

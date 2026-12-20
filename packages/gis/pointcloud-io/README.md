@@ -30,6 +30,10 @@ The receipt records source/output hashes, point counts, bounds, CRS, backend ide
 
 None.
 
+## Workflow execution
+
+The PDAL worker requests one CPU thread. Clipping checks that the bounds use the embedded horizontal CRS through the sandbox's GDAL bindings. Before publishing files, the adapter checks that the staged manifest matches PDAL readback.
+
 ## Model Experience
 
 ### Session context

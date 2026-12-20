@@ -49,6 +49,10 @@ Run `/usr/bin/python3.14 -B -m unittest discover -s packages/gis/raster-algebra/
 
 None.
 
+## Workflow execution
+
+The native algebra and mask-reclassification workers request one CPU thread and a GDAL cache of at most 16 MiB. Workflows declare the coordinate reference system and units for each raster binding.
+
 ## Model Experience
 
 ### Raster calculations and classification

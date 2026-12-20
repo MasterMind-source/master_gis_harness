@@ -48,6 +48,10 @@ kind: package-bundle
 
 无。
 
+## 核验回读
+
+worker 重新打开 graph.gpkg，从已写入的拓扑核算节点、有向弧和连通分量。会话回执将这些事实绑定到 GeoPackage 摘要。路径及可达性工具通过清单引用及其摘要读取路网。 资源代理按单线程 CPU 工作负载准入。
+
 <a id="model-experience"></a>
 ## 模型体验
 

@@ -124,6 +124,8 @@ def read_mapping(raw, expected_version):
         target = identifier(row['objectId']), identifier(row['stateKey'])
         identifier(row['unit'], UNIT)
         identifier(row['datum'])
+        require(row['unit'].lower() not in {'unknown', 'undefined', 'unspecified', 'none', 'null', 'n/a', 'na'}
+                and row['datum'].lower() not in {'unknown', 'undefined', 'unspecified', 'null', 'na'}, 'INVALID_MAPPING')
         freshness = row['maxAgeSeconds']
         require(type(freshness) is int and 1 <= freshness <= LIMITS['maxFreshnessSeconds'], 'INVALID_MAPPING')
         require(stream not in streams and target not in targets, 'MAPPING_CONFLICT')

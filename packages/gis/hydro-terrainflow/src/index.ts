@@ -1,5 +1,5 @@
 /** Native PySheds D8 terrainflow tool. @module */
-import { emitReceiptV2, receiptV2Fields } from '@deepseek-ai/dsh-gis-plugin-catalog/contracts'
+import { receiptV2Fields } from '@deepseek-ai/dsh-gis-plugin-catalog/contracts'
 import type { Context } from '@deepseek-ai/cordis'
 
 import type {} from '@deepseek-ai/dsh-sandbox-policy'
@@ -69,9 +69,9 @@ export function apply(ctx: Context, config: Config): void {
         if (policy.mode === 'read-only' || policy.workspaceRoot !== cwd) {
           throw failure('PERMISSION', 'The Session needs write access to publish the D8 bundle')
         }
-        return emitReceiptV2(await runner.execute({ tool: hydroTool, args }, cwd, exec.signal, {
+        return runner.execute({ tool: hydroTool, args }, cwd, exec.signal, {
           sessionId: session.id, callId: exec.callId,
-        }))
+        })
       },
     }))
     return async () => { stop(); await runner.dispose() }

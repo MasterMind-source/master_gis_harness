@@ -42,9 +42,13 @@ Every linked file is checked through native fs containment and symlink probes, w
 
 ## Dev Note
 
-Run the task-owned native gate from the checkout root with `python3 -B -m pytest -p no:cacheprovider -q packages/gis/provenance-evidence/tests/test_gate.py`. Set `GIS_PROVENANCE_EVIDENCE` to a task-owned output directory. The host defaults to this checkout and can be overridden by `GIS_PROVENANCE_HOST`. Set `GIS_BACKEND_PYTHON` if the pytest interpreter lacks GDAL/OGR. The gate uses installed native TypeScript/tsdown tools, packs the plugin, boots an isolated native profile and records fresh schema-clean producer results.
+Run `python3 -B -m pytest -p no:cacheprovider -q packages/gis/provenance-evidence/tests/test_gate.py` from the repository root. Set `GIS_PROVENANCE_EVIDENCE` to a private output directory and use `GIS_PROVENANCE_HOST` to point to a different built Host. Set `GIS_BACKEND_PYTHON` if the pytest interpreter lacks GDAL/OGR.
 
 Recorded `map.produce` calls contribute their hash-bound visual style and raster inputs and their PNG output. Legacy layout and style receipts remain supported.
+
+## Workflow execution
+
+The workflow declaration in package.json marks artifact lineage queries as read-only and requires Session tool authorization. A cross-session artifact still requires the exact project grant.
 
 ## Model Experience
 
@@ -56,7 +60,7 @@ One `gis.provenance.query` Tool returns bounded structured pages with native cal
 
 #### Token effect
 
-Output scales with the requested page and configured byte caps. No prompt section or context injection is registered. The packed native acceptance records the exact exported Tool schema as evidence.
+Output scales with the requested page and configured byte caps. No prompt section or context injection is registered.
 
 #### KV Cache effect
 

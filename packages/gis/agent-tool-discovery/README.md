@@ -35,6 +35,10 @@ Deferred tools remain candidates until activation. Revocation removes them from 
 
 None.
 
+## Workflow execution
+
+The workflow declaration in package.json scopes discovery to the current Session tool set and marks the lookup as read-only.
+
 ## Model Experience
 
 ### Session context

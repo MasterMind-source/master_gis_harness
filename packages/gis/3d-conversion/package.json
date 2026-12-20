@@ -68,14 +68,23 @@
     "domain": "3d",
     "capabilities": [
       {
-        "tool": "three_d.convert"
+        "tool": "three_d.convert",
+        "profile": "native-v2",
+        "version": "0.1.0",
+        "artifactKind": "json"
       },
       {
-        "tool": "three_d.convert_surface"
+        "tool": "three_d.convert_surface",
+        "profile": "native-v2",
+        "version": "0.1.0",
+        "artifactKind": "glb"
       }
     ],
-    "receiptVersion": 0,
-    "artifactKinds": [],
+    "receiptVersion": 2,
+    "artifactKinds": [
+      "glb",
+      "json"
+    ],
     "runtimeLayer": "local",
     "permissions": {}
   }

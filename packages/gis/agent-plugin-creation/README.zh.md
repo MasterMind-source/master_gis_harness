@@ -38,7 +38,11 @@ A reviewable candidate supplies a proposed ID, an unused Tool name, bounded obje
 <a id="dev-note"></a>
 ## 开发备注
 
-无。
+宿主独立授权后，调用 `ctx.gisAgentPluginCreation.scaffold(agent, toolSet, brief, review, authorizedRevision, signal)` 复核当前准入和获批版本。宿主也可直接向 `scaffoldPlugin` 提供已批准的 `canonicalId` 和 `reviewDigest`。私有 `gis-candidate-*` 包含清单和固定的指纹计算程序。`trialPlugin(files)` 只核对沙箱输入输出声明，不加载候选程序。`auditPlugin(files)` 将试运行和策略检查结果绑定到完整 UTF-8 文件树。各步骤返回宿主专用的 `gis.receipt.v2`。
+
+在私有目录用 `RevocationStore.initialize(path, authorityPublicKey)` 创建单写者日志，独立保存返回的检查点。用 `new RevocationStore(path, authorityPublicKey, checkpoint)` 打开日志，使用调用方持有的 Ed25519 密钥对象。`signPlugin(files, audit, releaseId, privateKey, store)` 复核审计通过的文件。每次使用前调用 `verifyPlugin(release, pinnedPublicKey, store)`，仅将返回的不可变文件交给沙箱。
+
+用 `store.revoke({ by, value }, authorityPrivateKey)` 按 `pluginDigest`、`keyFingerprint` 或 `releaseId` 撤销并另存新检查点。读取旧检查点、丢失记录、签名无效或命中撤销记录时均拒绝验证。遇到读写失败须停止使用，核对日志和可信检查点后再打开。
 
 <a id="model-experience"></a>
 ## 模型体验
@@ -60,4 +64,4 @@ The service makes no changes to prompts or Tool declarations.
 <a id="known-limitations-and-deferred-work"></a>
 ## 已知限制与后续工作
 
-- 结论仅适用于所提供的证据，提案不会自动安装插件。
+- 宿主管理证据范围、授权、密钥、最新检查点和安装。日志上限为 1 MiB，要求私有路径和单写者。模板仅在沙箱内计算源文件指纹，试运行不证明科学适用性或法律合规性。

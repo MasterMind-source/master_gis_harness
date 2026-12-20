@@ -1,12 +1,18 @@
-/** Review-only GIS capability and development proposals for trusted Host consumers. */
+/** GIS capability review and candidate release operations for trusted Host consumers. */
 import { Service, type Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import {
   assertObjectJsonSchema, JsonSchemaError, projectToolSchema, type ObjectJsonSchema,
   type ResolvedToolSet,
 } from '@deepseek-ai/dsh-tools'
-import { createHash } from 'node:crypto'
 import { z } from 'zod'
+import { digest } from './integrity.ts'
+import { scaffoldPlugin, type PluginScaffoldResult } from './lifecycle.ts'
+
+export { ReleaseError } from './integrity.ts'
+export { RevocationStore, type Revocation } from './revocation.ts'
+export { scaffoldPlugin, trialPlugin, auditPlugin, signPlugin, verifyPlugin,
+  workflowContract, resourceBudget, type PluginTree } from './lifecycle.ts'
 
 const id = z.string().regex(/^[a-z][a-z0-9-]{0,63}$/u)
 const pluginId = z.string().max(96).regex(/^gis-[a-z0-9]+(?:-[a-z0-9]+)*$/u)
@@ -66,7 +72,7 @@ export type CreationBrief = z.input<typeof brief>
 /** The operator's scoped findings and versioned evidence, supplied by a trusted Host. */
 export type CreationReview = z.input<typeof review>
 
-type Failure = 'INVALID_BRIEF' | 'INVALID_REVIEW' | 'SCOPE_REQUIRED' | 'REVIEW_SCOPE_MISMATCH' | 'CREATION_UNAVAILABLE'
+type Failure = 'INVALID_BRIEF' | 'INVALID_REVIEW' | 'SCOPE_REQUIRED' | 'REVIEW_SCOPE_MISMATCH' | 'CREATION_UNAVAILABLE' | 'APPROVAL_MISMATCH'
 
 /** The Host request failed before it could produce a proposal. */
 export class CreationError extends Error {
@@ -117,13 +123,6 @@ export type CreationProposal = ReviewBasis & (
 )
 
 const compare = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0
-function digest(value: unknown): string {
-  return createHash('sha256').update(JSON.stringify(value, (_key, item: unknown): unknown => {
-    if (item === null || typeof item !== 'object' || Array.isArray(item)) return item
-    return Object.fromEntries(Object.entries(item).sort(([a], [b]) => compare(a, b)))
-  })).digest('hex')
-}
-
 /**
  * Match a finding to the native model-facing declaration without evaluating the tool.
  * @param declaration - Tool declaration whose schema is hashed.
@@ -206,6 +205,23 @@ export default class GisAgentPluginCreation extends Service {
     }
     signal.throwIfAborted()
     return { ...base, revision: digest(base) }
+  }
+
+  /** Recheck live admission and evidence before scaffolding the exact Host-approved revision.
+   * @param agent - Live proposing Agent.
+   * @param toolSet - Current native step.
+   * @param request - Original creation brief.
+   * @param findings - Current scoped evidence.
+   * @param authorizedRevision - Revision approved independently by the Host.
+   * @param signal - Cancellation signal.
+   * @returns A private in-memory worker template and its digest-bound receipt.
+   */
+  scaffold(agent: Agent, toolSet: ResolvedToolSet | undefined, request: unknown, findings: unknown,
+    authorizedRevision: string, signal: AbortSignal): PluginScaffoldResult {
+    const proposal = this.propose(agent, toolSet, request, findings, signal)
+    if (proposal.status !== 'REVIEW_REQUIRED' || proposal.revision !== authorizedRevision)
+      throw new CreationError('APPROVAL_MISMATCH')
+    return scaffoldPlugin({ canonicalId: proposal.specification.canonicalId, reviewDigest: proposal.revision })
   }
 
   private evaluate(agent: Agent, toolSet: ResolvedToolSet | undefined, input: z.output<typeof brief>,

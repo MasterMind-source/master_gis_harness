@@ -1,10 +1,13 @@
 """Run against the built package or the local source tree."""
+import hashlib
+import os
 from pathlib import Path
+import tempfile
 import sys
 import unittest
 
 root = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(root / ('lib' if (root / 'lib/backend.py').exists() else 'src')))
+sys.path.insert(0, str(root / 'src'))
 import backend as worker
 from files import Refusal
 
@@ -21,9 +24,85 @@ class TerrainTests(unittest.TestCase):
 
     def test_grid_budget(self):
         from osgeo import gdal
+        gdal.UseExceptions()
         data = gdal.GetDriverByName('MEM').Create('', 513, 512, 1)
         with self.assertRaisesRegex(Refusal, 'maxCells'):
             worker.projected_grid(data, 262144)
+
+    def test_real_horn_angles_and_mask_round_trip(self):
+        import numpy as np
+        from osgeo import gdal, osr
+        gdal.UseExceptions()
+        srs = osr.SpatialReference()
+        srs.ImportFromEPSG(32632)
+        with tempfile.TemporaryDirectory() as directory:
+            root_dir = Path(directory)
+            workspace = root_dir / 'workspace'
+            workspace.mkdir()
+            source = workspace / 'dem.tif'
+            with gdal.GetDriverByName('GTiff').Create(str(source), 258, 5, 1, gdal.GDT_Float64) as dataset:
+                dataset.SetGeoTransform((500000, 1, 0, 4500000, 0, -1))
+                dataset.SetSpatialRef(srs)
+                dataset.SetMetadataItem('VERTICAL_DATUM', 'test grid')
+                band = dataset.GetRasterBand(1)
+                band.SetUnitType('m')
+                band.SetNoDataValue(-9999)
+                grid = np.tile(np.arange(258, dtype=float), (5, 1))
+                grid[1, 1] = -9999
+                band.WriteArray(grid)
+
+            for operation, degrees in [('slope', 45), ('aspect', 270)]:
+                with self.subTest(operation=operation):
+                    scratch = root_dir / operation
+                    scratch.mkdir()
+                    # Publication checks that the sandbox job marker is present.
+                    marker = scratch / 'job.json'
+                    marker.touch()
+                    cwd = Path.cwd()
+                    try:
+                        os.chdir(scratch)
+                        receipt = worker.execute({
+                            'tool': worker.TOOL, 'root': str(workspace), 'trustedRoots': [str(workspace)],
+                            'context': {'sessionId': 'session', 'callId': operation},
+                            'args': {'dem': source.name, 'output': f'{operation}.tif', 'operation': operation,
+                                     'vertical_unit_to_metre': 1, 'horizontal_crs': 'EPSG:32632',
+                                     'vertical_datum': 'test grid'},
+                            'limits': {'maxCells': 258 * 5, 'maxFileBytes': 1 << 20, 'maxOutputBytes': 1 << 20},
+                        }, scratch, gdal.VersionInfo('RELEASE_NAME'))
+                    finally:
+                        os.chdir(cwd)
+                    output = workspace / receipt['output']['path']
+                    self.assertEqual(hashlib.sha256(output.read_bytes()).hexdigest(), receipt['output']['sha256'])
+                    self.assertEqual(receipt['domain']['minimumDegrees'], degrees)
+                    self.assertEqual(receipt['domain']['maximumDegrees'], degrees)
+                    self.assertEqual(receipt['domain']['validCells'], 256 * 3 - 4)
+                    with gdal.Open(str(output)) as dataset:
+                        values = dataset.GetRasterBand(1).ReadAsArray()
+                        self.assertEqual(values[1, 1], worker.NODATA)
+                        self.assertEqual(values[2, 255], degrees)
+                        self.assertEqual(values[2, 256], degrees)
+
+    def test_refuses_in_range_but_wrong_angles(self):
+        import numpy as np
+        from osgeo import gdal, osr
+        srs = osr.SpatialReference()
+        srs.ImportFromEPSG(32632)
+        transform = (500000, 1, 0, 4500000, 0, -1)
+        prepared = gdal.GetDriverByName('MEM').Create('', 3, 3, 1, gdal.GDT_Float64)
+        prepared.GetRasterBand(1).WriteArray(np.tile(np.arange(3, dtype=float), (3, 1)))
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'wrong.tif'
+            with gdal.GetDriverByName('GTiff').Create(str(path), 3, 3, 1, gdal.GDT_Float32) as dataset:
+                dataset.SetGeoTransform(transform)
+                dataset.SetSpatialRef(srs)
+                band = dataset.GetRasterBand(1)
+                band.SetNoDataValue(worker.NODATA)
+                band.SetUnitType('degree')
+                band.Fill(worker.NODATA)
+                band.WriteArray(np.array([[25]], dtype=np.float32), 1, 1)
+            with self.assertRaisesRegex(Refusal, 'Horn control'):
+                worker.verify_output(path, 3, 3, transform, srs, prepared, 'slope')
+
 
 
 if __name__ == '__main__':

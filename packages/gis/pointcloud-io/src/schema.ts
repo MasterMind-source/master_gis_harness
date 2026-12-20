@@ -43,6 +43,11 @@ export function canonicalJson(value: unknown): string {
   return JSON.stringify(value)
 }
 
+/**
+ * @param value - Untrusted PDAL worker output.
+ * @param expected - Authorized request and invocation identity.
+ * @returns A receipt whose file identities belong to this operation.
+ */
 export function parseReceipt(value: unknown, expected: {
   operation: string
   sessionId: string
@@ -56,5 +61,16 @@ export function parseReceipt(value: unknown, expected: {
   const validBounds = (bounds: number[]): boolean => bounds.length === 4 && bounds.every(Number.isFinite)
   if (!validBounds(r.input.bounds) || r.outputs.some(x => !validBounds(x.bounds))) throw new Error('RECOVERY_REQUIRED: Invalid pointcloud receipt bounds')
   if (r.input.path.includes('..') || r.input.path.startsWith('/') || r.outputs.some(x => x.path.includes('..') || x.path.startsWith('/') || !hash(x.sha256))) throw new Error('RECOVERY_REQUIRED: Pointcloud receipt path/hash mismatch')
+  const request = expected.request
+  if (!request || typeof request !== 'object' || !('input' in request) || r.input.path !== request.input
+    || !('output_dir' in request) || typeof request.output_dir !== 'string') {
+    throw new Error('RECOVERY_REQUIRED: Pointcloud receipt request mismatch')
+  }
+  const prefix = request.output_dir + '/'
+  const uniquePaths = new Set(r.outputs.map(file => file.path))
+  if ((r.operation === 'inspect') !== (r.outputs.length === 0)
+    || uniquePaths.size !== r.outputs.length || r.outputs.some(file => !file.path.startsWith(prefix))) {
+    throw new Error('RECOVERY_REQUIRED: Pointcloud receipt output set mismatch')
+  }
   return r
 }

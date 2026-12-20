@@ -4,7 +4,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-sandbox-policy'
 import type {} from '@deepseek-ai/dsh-session'
 
-import { defineTool, type ToolRunContext } from '@deepseek-ai/dsh-tools'
+import { defineTool, type InferValue, type ToolRunContext } from '@deepseek-ai/dsh-tools'
 import schema from '@deepseek-ai/schemastery'
 import { createHash } from 'node:crypto'
 import { constants, type BigIntStats } from 'node:fs'
@@ -14,6 +14,9 @@ import { dirname, isAbsolute, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { z } from 'zod'
 import profile from './backend-profile.json' with { type: 'json' }
+import { output, receiptEvidence, workflowContract } from './v8.ts'
+
+export { workflowContract } from './v8.ts'
 
 /** Canonical plugin identity and native loader name. */
 export const name = 'gis-3d-modeling'
@@ -99,13 +102,17 @@ const statistics = z.strictObject({
   && value.inputFaces === value.outputFaces + value.removedRepeatedIndexFaces + value.removedCollinearFaces
   && value.afterEdges.edges <= value.beforeNondegenerateEdges.edges
   && value.beforeNondegenerateEdges.edges <= 3 * value.outputFaces)
+const coordinate = z.number().min(-limits.maxAbsCoordinate).max(limits.maxAbsCoordinate)
+const xyz = z.tuple([coordinate, coordinate, coordinate])
+const bounds = z.strictObject({ min: xyz, max: xyz })
+  .refine(value => value.min.every((min, axis) => min <= (value.max[axis] ?? -Infinity)))
 const identity = { python: z.string().regex(/^3\.14\.\d+$/u), version: z.literal(profile.version) }
 const workerReply = z.discriminatedUnion('status', [
   z.strictObject({ status: z.literal('ready'), ...identity }),
   z.strictObject({ status: z.literal('error'), code: z.enum([
-    'BACKEND_UNAVAILABLE', 'BACKEND_FAILED', 'INVALID_OBJ', 'INVALID_COORDINATE', 'EMPTY_SURFACE', 'BUDGET_EXCEEDED',
+    'BACKEND_UNAVAILABLE', 'BACKEND_FAILED', 'INVALID_OBJ', 'INVALID_COORDINATE', 'EMPTY_SURFACE', 'BUDGET_EXCEEDED', 'OUTPUT_QC_FAILED',
   ]) }),
-  z.strictObject({ status: z.literal('ok'), ...identity, statistics, meshSha256: z.string().regex(hashPattern) }),
+  z.strictObject({ status: z.literal('ok'), ...identity, statistics, bounds, meshSha256: z.string().regex(hashPattern) }),
 ])
 
 function hasExpectedRecords(bytes: Buffer, counts: z.infer<typeof statistics>) {
@@ -154,7 +161,8 @@ class Runner {
   constructor(private readonly ctx: Context, private readonly config: Config) {}
 
   private async worker(stage: string, signal: AbortSignal, probe = false) {
-    const stdout = await runStaged({ worker: join(app, 'backend.py'), root: join(stage, 'input'),
+    const stdout = await runStaged({ governance: { workload: workflowContract[tool].resourceClass, cpuThreads: 1 },
+      memoryBytes: limits.maxMemoryBytes, worker: join(app, 'backend.py'), root: join(stage, 'input'),
       output: join(stage, 'result'), probe, stdoutBytes: limits.maxReplyBytes }, signal)
     const checked = workerReply.safeParse(JSON.parse(stdout))
     if (!checked.success) return fail('OUTPUT_QC_FAILED')
@@ -234,22 +242,27 @@ class Runner {
       const reply = await this.worker(stage, signal)
       if (reply.status !== 'ok') return fail('OUTPUT_QC_FAILED')
       const reference = { coordinateFrame: approved.coordinateFrame, coordinateUnit: approved.coordinateUnit,
-        transformation: 'none' }
-      const summary = {
-        schema_id: 'gis-harness/obj-triangle-cleanup@1.0', profile: profile.id, reference,
-        statistics: reply.statistics, measurementAccuracy: 'NOT_EVALUATED',
-        meshRef: request.output + '/mesh.obj', summaryRef: request.output + '/summary.json',
-        receiptRef: request.output + '/receipt.json',
-      }
+        transformation: 'none' as const }
       const resultPath = join(stage, 'result/mesh.obj')
       const info = await stat(resultPath)
       if (!info?.isFile() || info.nlink !== 1n || info.size < 1n || info.size > limits.maxResultBytes) return fail('OUTPUT_QC_FAILED')
       const bytes = await readFile(resultPath, { signal })
       if (sha(bytes) !== reply.meshSha256 || !hasExpectedRecords(bytes, reply.statistics)) return fail('OUTPUT_QC_FAILED')
+      const evidence = receiptEvidence(request.output + '/mesh.obj', bytes, [
+        ['vertices', reply.statistics.outputVertices, 'vertices', 'Retained vertices', 'statistics.outputVertices'],
+        ['triangles', reply.statistics.outputFaces, 'triangles', 'Retained triangles', 'statistics.outputFaces'],
+        ['boundaryEdges', reply.statistics.afterEdges.boundaryEdges, 'edges', 'Open edges after cleanup', 'statistics.afterEdges.boundaryEdges'],
+      ])
+      const summary: InferValue<typeof output> = {
+        schema_id: 'gis-harness/obj-triangle-cleanup@1.0', profile: profile.id, reference,
+        statistics: reply.statistics, bounds: reply.bounds, evidence, measurementAccuracy: 'NOT_EVALUATED',
+        meshRef: request.output + '/mesh.obj', summaryRef: request.output + '/summary.json',
+        receiptRef: request.output + '/receipt.json',
+      }
       const products: Record<string, Buffer> = { 'summary.json': jsonBytes(summary), 'mesh.obj': bytes }
       products['receipt.json'] = jsonBytes({
         schema_id: 'gis-harness/obj-triangle-cleanup-receipt@1.0', plugin: name, pluginVersion: '0.1.0', tool,
-        callId: String(exec.callId), sessionId: String(session.id), parameters: request,
+        ...evidence, bounds: reply.bounds, callId: String(exec.callId), sessionId: String(session.id), parameters: request,
         input: { ...approved, bytes: Number(original.size), format: 'OBJ_TRIANGLES_GEOMETRY_V1' },
         reference,
         backend: { name: profile.name, version: reply.version, variant: profile.variant, python: reply.python },
@@ -279,6 +292,7 @@ class Runner {
       }
       if (error instanceof MeshError) throw error
       if (signal.aborted) return fail(timeout.aborted && !exec.signal.aborted && !this.lifetime.signal.aborted ? 'TIMEOUT' : 'CANCELLED')
+      if (error instanceof SandboxError && error.denial) throw error
       return fail('OUTPUT_QC_FAILED')
     } finally {
       if (!this.uncertain) await this.remove(stage)
@@ -310,7 +324,7 @@ export async function apply(ctx: Context, config: Config) {
       input: { type: 'string', required: true, description: 'Deployment-approved geometry-only triangle .obj file under assets' },
       output: { type: 'string', required: true, description: 'A new runs/name in the Session workspace' },
     },
-    output: { schema: { type: 'object', additionalProperties: true },
+    output: { schema: output,
       render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }] },
     execute(args, exec) {
       const request = requestSpec.safeParse(args)

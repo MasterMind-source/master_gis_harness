@@ -1,9 +1,8 @@
 """Fixed DSM max-grid recipe using PDAL writers.gdal and GDAL read-back QC."""
-import argparse, hashlib, json, math, os, re, shutil, subprocess, sys, tempfile
+import hashlib, json, math, os, re, shutil, stat, subprocess, sys, tempfile
 from pathlib import Path
 
 NO_DATA = -9999.0
-PDAL_RELEASE = '2.9.3'
 PLUGIN = 'gis-pointcloud-surface'
 VERSION = '0.1.0'
 NAME = re.compile(r'[A-Za-z0-9_. -]+$')
@@ -47,7 +46,9 @@ def existing_path(root, parts):
     try:
         fd = os.open(parts[-1], os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent)
         info = os.fstat(fd)
-        if not os.path.isfile(f'/proc/self/fd/{fd}') or info.st_nlink != 1: refuse('PATH_DENIED', 'Input must be a regular file without links')
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+            os.close(fd)
+            refuse('PATH_DENIED', 'Input must be a regular file without links')
         return fd, info
     except FileNotFoundError as error: raise Refusal('NOT_FOUND', 'Input point cloud does not exist') from error
     finally: os.close(parent)
@@ -75,8 +76,13 @@ def validate(req, limits):
     if not bounds[0] < bounds[2] or not bounds[1] < bounds[3]: refuse('INVALID_ARGUMENT', 'bounds must be strictly increasing')
     resolution, radius = finite_number(req['resolution'], 'resolution'), finite_number(req['radius'], 'radius')
     if resolution <= 0 or radius <= 0: refuse('INVALID_ARGUMENT', 'resolution and radius must be positive')
-    width, height = math.ceil((bounds[2] - bounds[0]) / resolution), math.ceil((bounds[3] - bounds[1]) / resolution)
-    if width < 1 or height < 1 or width * height > limits['maxCells']: refuse('RESOURCE_LIMIT', 'Output grid exceeds maxCells')
+    cells = [(bounds[2] - bounds[0]) / resolution, (bounds[3] - bounds[1]) / resolution]
+    if not all(math.isfinite(v) and 0.5 <= v <= limits['maxCells'] for v in cells):
+        refuse('RESOURCE_LIMIT', 'Output grid exceeds maxCells or has subcell bounds')
+    width, height = map(round, cells)
+    if width * height > limits['maxCells']: refuse('RESOURCE_LIMIT', 'Output grid exceeds maxCells')
+    if abs(bounds[2] - (bounds[0] + width * resolution)) > 1e-9 or abs(bounds[3] - (bounds[1] + height * resolution)) > 1e-9:
+        refuse('INVALID_ARGUMENT', 'DSM extent must span whole cells at the requested resolution')
     return input_parts, output_parts, crs, bounds, resolution, radius, width, height
 
 
@@ -95,22 +101,64 @@ def subprocess_env(private=None):
     return env
 
 
-def point_info(pdal, source, max_bytes):
-    if source.stat().st_size > max_bytes: refuse('RESOURCE_LIMIT', 'Input exceeds maxFileBytes')
+def point_summary(pdal, source, target):
+    result = subprocess.run([pdal, 'info', '--summary', str(source)], capture_output=True, text=True,
+                            timeout=60, check=False, env=subprocess_env())
+    if result.returncode != 0: refuse('FORMAT_UNSUPPORTED', 'PDAL could not read the LAS or LAZ header')
+    try:
+        summary = json.loads(result.stdout)['summary']
+        count = summary['num_points']
+        dimensions = set(part.strip() for part in summary['dimensions'].split(','))
+        srs = summary.get('srs', {})
+        embedded = srs.get('wkt', None if srs else '')
+    except (KeyError, TypeError, AttributeError, ValueError) as error:
+        raise Refusal('FORMAT_UNSUPPORTED', 'PDAL returned incomplete point schema') from error
+    if type(count) is not int or not 0 < count <= 10_000_000:
+        refuse('RESOURCE_LIMIT', 'Point count is outside the configured surface budget')
+    if not {'X', 'Y', 'Z'} <= dimensions:
+        refuse('FORMAT_UNSUPPORTED', 'The point cloud must contain X, Y and Z')
+    return count, check_source_crs(embedded, target)
+
+
+def check_source_crs(embedded, target):
+    if embedded == '':
+        return 'CALLER_DECLARED'
+    from osgeo import osr
+    source = osr.SpatialReference()
+    if not isinstance(embedded, str) or source.ImportFromWkt(embedded) != 0:
+        refuse('CRS_UNVERIFIED', 'Embedded LAS CRS is invalid')
+    source.SetAxisMappingStrategy(osr.OAMS_TRADITIONAL_GIS_ORDER)
+    if not source.IsSame(target):
+        refuse('CRS_MISMATCH', 'Embedded LAS CRS differs from the declared projected metre CRS')
+    return 'EMBEDDED_MATCH'
+
+
+def point_info(pdal, source, count):
     result = subprocess.run([pdal, 'info', '--stats', '--dimensions', 'X,Y,Z', str(source)], capture_output=True, text=True, timeout=60, check=False, env=subprocess_env())
     if result.returncode != 0: refuse('FORMAT_UNSUPPORTED', 'PDAL could not inspect the point cloud')
-    try: data = json.loads(result.stdout); stats = data['stats']; entries = {item['name']: item for item in stats['statistic']}; bbox = stats['bbox']['native']['bbox']; count = int(entries['X']['count'])
+    try:
+        stats = json.loads(result.stdout)['stats']
+        axes = {entry['name']: entry for entry in stats['statistic']}
+        if any(axes[axis]['count'] != count for axis in 'XYZ'):
+            refuse('FORMAT_UNSUPPORTED', 'XYZ record counts differ from the LAS header')
+        low = [float(axes[axis]['minimum']) for axis in 'XYZ']
+        high = [float(axes[axis]['maximum']) for axis in 'XYZ']
     except (KeyError, TypeError, ValueError, json.JSONDecodeError) as error: raise Refusal('FORMAT_UNSUPPORTED', 'PDAL returned incomplete point-cloud metadata') from error
-    if count <= 0 or count > 10_000_000: refuse('RESOURCE_LIMIT', 'Point count is outside the configured surface budget')
-    bounds = [float(bbox['minx']), float(bbox['miny']), float(bbox['maxx']), float(bbox['maxy'])]
-    if not all(math.isfinite(v) for v in bounds): refuse('FORMAT_UNSUPPORTED', 'Point-cloud bounds are not finite')
-    return {'path': source.name, 'sha256': digest(source), 'sizeBytes': source.stat().st_size, 'pointCount': count, 'bounds': bounds}
+    if not all(map(math.isfinite, low + high)) or any(a > b for a, b in zip(low, high)):
+        refuse('FORMAT_UNSUPPORTED', 'Point-cloud bounds must be finite and ordered')
+    # Reserve the full Float32 rounding interval of the fixed NoData value.
+    if low[2] <= NO_DATA + 2**-11 and high[2] >= NO_DATA - 2**-11:
+        refuse('NODATA_COLLISION', 'The source Z range overlaps the fixed Float32 NoData value')
+    return {'path': source.name, 'sha256': digest(source), 'sizeBytes': source.stat().st_size,
+            'pointCount': count, 'bounds': [*low[:2], *high[:2]]}, (low[2], high[2])
 
 
 def projected_crs(crs):
     from osgeo import osr
     match = re.fullmatch(r'EPSG:([1-9][0-9]{0,7})', crs); srs = osr.SpatialReference();
-    if not match or srs.ImportFromEPSG(int(match.group(1))) != 0 or not srs.IsProjected() or abs(srs.GetLinearUnits() - 1.0) > 1e-9: refuse('CRS_UNVERIFIED', 'CRS must be a projected metre CRS')
+    if (not match or srs.ImportFromEPSG(int(match.group(1))) != 0 or not srs.IsProjected()
+            or srs.IsCompound() or srs.GetAxesCount() != 2 or srs.GetLinearUnits() != 1):
+        refuse('CRS_UNVERIFIED', 'CRS must be a projected 2D metre CRS')
     srs.SetAxisMappingStrategy(osr.OAMS_TRADITIONAL_GIS_ORDER)
     return srs
 
@@ -126,23 +174,39 @@ def run_pdal(pdal, source, output, crs, bounds, resolution, radius, width, heigh
     if not output.is_file(): refuse('OUTPUT_QC_FAILED', 'PDAL did not publish the DSM GeoTIFF')
 
 
-def qc_output(path, crs, bounds, resolution, width, height, max_bytes):
+def qc_output(path, crs, bounds, resolution, width, height, max_bytes, z_range):
     from osgeo import gdal
+    import numpy as np
+    if not 0 < path.stat().st_size <= max_bytes: refuse('RESOURCE_LIMIT', 'DSM output exceeds maxOutputBytes')
     ds = gdal.OpenEx(str(path), gdal.OF_RASTER | gdal.OF_READONLY, allowed_drivers=['GTiff'], sibling_files=[])
     if ds is None or ds.RasterCount != 1 or ds.RasterXSize != width or ds.RasterYSize != height or ds.GetFileList() != [str(path)]: refuse('OUTPUT_QC_FAILED', 'DSM is not a single self-contained GeoTIFF with the requested grid')
     gt = ds.GetGeoTransform(can_return_null=True); expected = (bounds[0], resolution, 0.0, bounds[1] + height * resolution, 0.0, -resolution)
-    if gt is None or any(abs(float(a) - float(b)) > 1e-9 for a, b in zip(gt, expected)): refuse('OUTPUT_QC_FAILED', 'DSM geotransform does not match the requested grid')
+    if gt is None or any(not math.isclose(a, b, rel_tol=0, abs_tol=1e-9) for a, b in zip(gt, expected)): refuse('OUTPUT_QC_FAILED', 'DSM geotransform does not match the requested grid')
     srs = ds.GetSpatialRef(); expected_srs = projected_crs(crs)
+    if srs is not None: srs.SetAxisMappingStrategy(expected_srs.GetAxisMappingStrategy())
     if srs is None or not srs.IsSame(expected_srs): refuse('OUTPUT_QC_FAILED', 'DSM CRS does not match the declared projected CRS')
     band = ds.GetRasterBand(1); nodata = band.GetNoDataValue();
-    if nodata is None or abs(float(nodata) - NO_DATA) > 1e-9: refuse('OUTPUT_QC_FAILED', 'DSM NoData value is not the fixed contract value')
-    values = band.ReadAsArray(buf_type=gdal.GDT_Float64); valid = values != NO_DATA
-    if values is None or not valid.any() or not all(math.isfinite(float(v)) for v in values[valid]): refuse('OUTPUT_QC_FAILED', 'DSM contains no valid finite cells')
+    if band.DataType != gdal.GDT_Float32 or nodata != NO_DATA:
+        refuse('OUTPUT_QC_FAILED', 'DSM must use Float32 and the fixed NoData value')
+    valid_cells = 0
+    with np.errstate(over='ignore'):
+        low, high = map(np.float32, z_range)
+    if not np.isfinite([low, high]).all():
+        refuse('OUTPUT_QC_FAILED', 'Source elevations exceed Float32')
+    for row in range(0, height, 128):
+        rows = min(128, height - row)
+        values = band.ReadAsArray(0, row, width, rows)
+        if values is None or values.shape != (rows, width):
+            refuse('OUTPUT_QC_FAILED', 'DSM window could not be read back')
+        valid = values[values != NO_DATA]
+        if valid.size and (not np.isfinite(valid).all() or valid.min() < low or valid.max() > high):
+            refuse('OUTPUT_QC_FAILED', 'DSM cell values fall outside the observed source Z range')
+        valid_cells += valid.size
+    if not valid_cells: refuse('OUTPUT_QC_FAILED', 'DSM contains no valid cells')
     width, height, resolution = ds.RasterXSize, ds.RasterYSize, float(gt[1])
     extent = [gt[0], gt[3] + height * gt[5], gt[0] + width * gt[1], gt[3]]
     ds = None
-    if path.stat().st_size > max_bytes: refuse('RESOURCE_LIMIT', 'DSM output exceeds maxOutputBytes')
-    return {'width': width, 'height': height, 'crs': crs, 'resolution': resolution, 'bounds': extent, 'nodata': NO_DATA}, int(valid.sum()), int((~valid).sum())
+    return {'width': width, 'height': height, 'crs': crs, 'resolution': resolution, 'bounds': extent, 'nodata': NO_DATA}, valid_cells, width * height - valid_cells
 
 
 def publish(root, parts, staged):
@@ -156,19 +220,38 @@ def publish(root, parts, staged):
 
 
 def main(job):
-    req = job['request']; limits = job['limits']; root = Path(job['root']).resolve(); private = Path(job.get('private', tempfile.mkdtemp(prefix='pointcloud-surface-backend-'))).resolve()
+    req = job['request']; limits = job['limits']; root = Path(job['root'])
     input_parts, output_parts, crs, bounds, resolution, radius, width, height = validate(req, limits)
-    private.mkdir(parents=True, exist_ok=True)
+    target = projected_crs(crs)
+    with tempfile.TemporaryDirectory(prefix='pointcloud-surface-') as private:
+        return execute(job, root, Path(private), input_parts, output_parts, target, bounds, resolution, radius, width, height)
+
+
+def execute(job, root, private, input_parts, output_parts, target, bounds, resolution, radius, width, height):
+    req, limits, crs = job['request'], job['limits'], job['request']['crs']
     in_fd, before = existing_path(root, input_parts)
-    try:
-        source = root.joinpath(*input_parts); source_copy = private / ('input' + source.suffix.lower()); shutil.copyfile(source, source_copy)
-        after = os.stat(source)
-        if (before.st_ino, before.st_size, before.st_mtime_ns) != (after.st_ino, after.st_size, after.st_mtime_ns): refuse('INPUT_CHANGED', 'Input changed while being staged')
-    finally: os.close(in_fd)
-    info = point_info(job['pdalBinary'], source_copy, limits['maxFileBytes']); info['path'] = req['input']; info['crs'] = crs
-    projected_crs(crs)
+    source = root.joinpath(*input_parts)
+    source_copy = private / ('input' + source.suffix.lower())
+    with os.fdopen(in_fd, 'rb') as original:
+        if not 0 < before.st_size <= limits['maxFileBytes']: refuse('RESOURCE_LIMIT', 'Input exceeds maxFileBytes or is empty')
+        with source_copy.open('xb') as copy:
+            remaining = before.st_size
+            while remaining:
+                block = original.read(min(remaining, 1024 * 1024))
+                if not block: refuse('INPUT_CHANGED', 'Input ended before its declared size')
+                copy.write(block)
+                remaining -= len(block)
+        after = os.fstat(original.fileno())
+        if (before.st_size, before.st_mtime_ns, before.st_ctime_ns) != (after.st_size, after.st_mtime_ns, after.st_ctime_ns):
+            refuse('INPUT_CHANGED', 'Input changed while being staged')
+    version = subprocess.run([job['pdalBinary'], '--version'], capture_output=True, text=True, timeout=10, env=subprocess_env())
+    if version.returncode or not re.search(r'(?m)^pdal ' + re.escape(job['pdalVersion']) + r' \(git-version: Release\)\s*$', version.stdout):
+        refuse('BACKEND_UNAVAILABLE', 'PDAL does not match the configured release')
+    count, crs_evidence = point_summary(job['pdalBinary'], source_copy, target)
+    info, z_range = point_info(job['pdalBinary'], source_copy, count)
+    info.update(path=req['input'], crs=crs, crsEvidence=crs_evidence)
     staged = private / 'dsm.tif'; run_pdal(job['pdalBinary'], source_copy, staged, crs, bounds, resolution, radius, width, height, private, limits['timeoutMs'])
-    grid, valid_cells, nodata_cells = qc_output(staged, crs, bounds, resolution, width, height, limits['maxOutputBytes'])
+    grid, valid_cells, nodata_cells = qc_output(staged, crs, bounds, resolution, width, height, limits['maxOutputBytes'], z_range)
     if digest(source) != info['sha256'] or source.stat().st_size != info['sizeBytes']: refuse('INPUT_CHANGED', 'Input changed during DSM generation')
     output_path = root.joinpath(*output_parts); publish(root, output_parts, staged); output_hash = digest(output_path)
     return {'success': True, 'tool': 'pointcloud.surface', 'sessionId': job['identity']['sessionId'], 'callId': job['identity']['callId'], 'plugin': PLUGIN, 'pluginVersion': VERSION, 'scientificValidation': 'UNVERIFIED', 'operation': 'dsm', 'input': info, 'output': {'path': req['output'], 'sha256': output_hash, 'sizeBytes': output_path.stat().st_size, 'mediaType': 'image/tiff'}, 'grid': grid, 'qc': {'status': 'PASSED', 'readbackPassed': True, 'validCells': valid_cells, 'nodataCells': nodata_cells}, 'backend': {'name': 'PDAL', 'version': job['pdalVersion'], 'algorithm': 'writers.gdal:max'}, 'warnings': ['DSM is the maximum Z observed within the fixed radius; it is not a scientific canopy or terrain certification.', 'DTM and CHM recipes are not enabled in this first slice.'], 'execution': {'state': 'completed', 'exitCode': 0}}

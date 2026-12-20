@@ -97,5 +97,166 @@
         "vector.overlay.union"
       ]
     }
+  },
+  "workflowContract": {
+    "vector.overlay.difference": {
+      "toolName": "vector.overlay.difference",
+      "contractVersion": "1",
+      "inputs": [
+        {
+          "name": "input",
+          "dataType": "vector",
+          "crsPolicy": "any_declared",
+          "unitPolicy": "any_declared",
+          "required": true,
+          "crsChoices": [
+            "EPSG:4326",
+            "EPSG:32654"
+          ]
+        },
+        {
+          "name": "overlay",
+          "dataType": "vector",
+          "crsPolicy": "same_as_input",
+          "unitPolicy": "same_as_input",
+          "sameAsInput": "input",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "name": "output",
+          "dataType": "vector",
+          "crsPolicy": "same_as_input",
+          "unitPolicy": "same_as_input",
+          "sameAsInput": "input"
+        }
+      ],
+      "sideEffects": "workspace_write",
+      "authScope": "workspace",
+      "resourceClass": "vector_heavy",
+      "idempotent": false
+    },
+    "vector.overlay.erase": {
+      "toolName": "vector.overlay.erase",
+      "contractVersion": "1",
+      "inputs": [
+        {
+          "name": "input",
+          "dataType": "vector",
+          "crsPolicy": "any_declared",
+          "unitPolicy": "any_declared",
+          "required": true,
+          "crsChoices": [
+            "EPSG:4326",
+            "EPSG:32654"
+          ]
+        },
+        {
+          "name": "overlay",
+          "dataType": "vector",
+          "crsPolicy": "same_as_input",
+          "unitPolicy": "same_as_input",
+          "sameAsInput": "input",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "name": "output",
+          "dataType": "vector",
+          "crsPolicy": "same_as_input",
+          "unitPolicy": "same_as_input",
+          "sameAsInput": "input"
+        }
+      ],
+      "sideEffects": "workspace_write",
+      "authScope": "workspace",
+      "resourceClass": "vector_heavy",
+      "idempotent": false
+    },
+    "vector.overlay.intersection": {
+      "toolName": "vector.overlay.intersection",
+      "contractVersion": "1",
+      "inputs": [
+        {
+          "name": "input",
+          "dataType": "vector",
+          "crsPolicy": "any_declared",
+          "unitPolicy": "any_declared",
+          "required": true,
+          "crsChoices": [
+            "EPSG:4326",
+            "EPSG:32654"
+          ]
+        },
+        {
+          "name": "overlay",
+          "dataType": "vector",
+          "crsPolicy": "same_as_input",
+          "unitPolicy": "same_as_input",
+          "sameAsInput": "input",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "name": "output",
+          "dataType": "vector",
+          "crsPolicy": "same_as_input",
+          "unitPolicy": "same_as_input",
+          "sameAsInput": "input"
+        }
+      ],
+      "sideEffects": "workspace_write",
+      "authScope": "workspace",
+      "resourceClass": "vector_heavy",
+      "idempotent": false
+    },
+    "vector.overlay.union": {
+      "toolName": "vector.overlay.union",
+      "contractVersion": "1",
+      "inputs": [
+        {
+          "name": "input",
+          "dataType": "vector",
+          "crsPolicy": "any_declared",
+          "unitPolicy": "any_declared",
+          "required": true,
+          "crsChoices": [
+            "EPSG:4326",
+            "EPSG:32654"
+          ]
+        },
+        {
+          "name": "overlay",
+          "dataType": "vector",
+          "crsPolicy": "same_as_input",
+          "unitPolicy": "same_as_input",
+          "sameAsInput": "input",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "name": "output",
+          "dataType": "vector",
+          "crsPolicy": "same_as_input",
+          "unitPolicy": "same_as_input",
+          "sameAsInput": "input"
+        }
+      ],
+      "sideEffects": "workspace_write",
+      "authScope": "workspace",
+      "resourceClass": "vector_heavy",
+      "idempotent": false
+    }
+  },
+  "resourceBudget": {
+    "workload": "vector_heavy",
+    "execution": "sandbox",
+    "cpuThreads": 1,
+    "allowGpu": false,
+    "training": false
   }
 }

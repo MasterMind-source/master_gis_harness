@@ -55,6 +55,10 @@ kind: package-bundle
 
 </details>
 
+## 工作流执行
+
+统计工作进程申请一个 CPU 线程，GDAL 缓存最多 16 MiB。工作流输出端口描述统计报告和采样报告。
+
 <a id="model-experience"></a>
 ## 模型体验
 

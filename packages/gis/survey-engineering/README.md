@@ -39,6 +39,8 @@ Input version `1` uses a station and backsight with `id`, `easting_m` and `north
 
 The profile allows up to 4,096 targets, 1 MiB of input, coordinate magnitude up to 10,000,000 m, and each sight from 0.001 to 100,000 m. Each target has a unique ID and direction and azimuth in `[0, 2π)`. Output `setout.json`, `summary.json` and `receipt.json` publish as one directory. The tool verifies forward reconstruction and identities before publication. Cancellation waits for the worker to exit. `OUTPUT_COMMITTED` identifies a published receipt if cancellation races publication. `OUTCOME_UNKNOWN` blocks further work in the instance pending review.
 
+The host recomputes each persisted distance and azimuth from the approved local-grid design and checks the relative angle and coordinate reconstruction. The result and on-disk receipt include `gis.receipt.v2` facts tied to the SHA-256 of `setout.json`.
+
 ## Dev Note
 
 None.

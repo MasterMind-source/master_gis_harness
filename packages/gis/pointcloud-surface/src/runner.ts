@@ -4,8 +4,10 @@ import type { Context } from '@deepseek-ai/cordis'
 
 import { isAbsolute, resolve } from 'node:path'
 import type { Config } from './index.ts'
-import { failure, parseReceipt } from './schema.ts'
-import type { CallIdentity, Receipt, Request } from './schema.ts'
+import { failure, parseReceipt, workflowContract } from './schema.ts'
+import type { CallIdentity, Request } from './schema.ts'
+
+type Receipt = ReturnType<typeof parseReceipt>
 
 const ceilings = { maxFileBytes: 2_147_483_648, maxCells: 25_000_000, maxOutputBytes: 2_147_483_648, timeoutMs: 180_000 }
 
@@ -39,6 +41,7 @@ export class SurfaceRunner {
     check(); if (!isAbsolute(root) || resolve(root) !== workspaceRoot) throw failure('WORKSPACE', 'Session workspace does not match the configured authorized root')
     const job = JSON.stringify({ request: request.args, root, pdalBinary, pdalVersion, limits, identity }); if (Buffer.byteLength(job) > 65536) throw failure('INPUT', 'Surface request exceeds the job byte limit')
     return await withWorkspace({ worker: this.backend, fields: ['input'],
+      governance: { workload: workflowContract.resourceClass, cpuThreads: 1 },
       target: 'output', stdoutBytes: 65536 }, JSON.parse(job) as object, signal, (text) => {
       let value: unknown
       try { value = JSON.parse(text) } catch { throw failure('CONTRACT', 'Surface worker returned invalid JSON') }

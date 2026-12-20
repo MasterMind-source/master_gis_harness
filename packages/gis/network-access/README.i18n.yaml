@@ -18,11 +18,14 @@
   en: 7162bf40ad9fab2d
   zh: a88e25bc84c95879
 /deepseek-ai-dsh-gis-network-access/deployment-and-contract:
-  en: 6c0baf44ef78e341
-  zh: 430ac05b100a3ba3
+  en: 60efd8e1106190f5
+  zh: 6f163d5fe5f24f90
 /deepseek-ai-dsh-gis-network-access/dev-note:
   en: b75c8458928b72b9
-  zh: eaac63c14c20b932
+  zh: 003ba4e17b4b5269
+/deepseek-ai-dsh-gis-network-access/verified-readback:
+  en: 03873b06552f111e
+  zh: c45579972d9a8e24
 /deepseek-ai-dsh-gis-network-access/model-experience:
   en: 215e7ba838619b7b
   zh: a311da3843709f90

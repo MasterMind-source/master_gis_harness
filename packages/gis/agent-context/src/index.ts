@@ -158,6 +158,7 @@ export default class GisAgentContext extends Service {
    * It is called again before publication and must honor cancellation.
    * @param signal - caller cancellation; an abort rejects without a partial snapshot.
    * @returns the snapshot with aggregate gaps, omission counts and hardware guidance when it fits.
+   * Reports stale fields when the file changes between inspection and publication.
    * Rejects if the Session is unavailable, a provider throws, or the JSON envelope exceeds the budget.
    */
   async select(
@@ -215,8 +216,22 @@ export default class GisAgentContext extends Service {
     for (const { candidate, item } of inspected) {
       control.throwIfAborted()
       this.assertLive(session)
-      if (await authorize(session, candidate, control)) ranked.push(item)
-      else unauthorized++
+      if (!await authorize(session, candidate, control)) {
+        unauthorized++
+        continue
+      }
+      control.throwIfAborted()
+      const live = await this.revision(root, candidate, control)
+      if (!live) {
+        unauthorized++
+        continue
+      }
+      if (live.version !== item.file.version || live.freshness !== item.file.freshness || live.bytes !== item.file.bytes) {
+        const file = { ...live, freshness: 'STALE' as const }
+        ranked.push({ ...item, file, fields: fieldResults(candidate, file, request) })
+      } else {
+        ranked.push(item)
+      }
     }
     control.throwIfAborted()
     this.assertLive(session)

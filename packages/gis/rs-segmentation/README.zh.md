@@ -31,6 +31,8 @@ Bins span [-1, 1] with equal widths. An interior edge enters the upper bin, and 
 
 Use the pinned Fedora 43 GDAL 3.11.5, PROJ 9.6.2, CPython 3.14 and NumPy 2.3.5 runtime with Bubblewrap. Invalid approvals, incompatible grids, empty eligible domains and over-budget results fail before publication. `CANCELLED` confirms the operation stopped before publication. `OUTPUT_COMMITTED` identifies the receipt when cancellation follows publication. `OUTCOME_UNKNOWN` requires workspace inspection before retry.
 
+工作进程在发布前用重新打开的标签栅格核对各对象的像元数和共边表。工具结果和回执中的 `gis.receipt.v2` 核验值绑定主要产物的 SHA-256。
+
 <a id="dev-note"></a>
 ## 开发备注
 

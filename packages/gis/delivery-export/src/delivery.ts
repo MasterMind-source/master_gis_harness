@@ -1,9 +1,11 @@
+/** Bounded delivery transaction over sealed Session files. */
 import { withSandbox, SandboxError } from '@deepseek-ai/dsh-gis-sandbox-runner'
 import type { Context } from '@deepseek-ai/cordis'
 import type { WorkspaceFileScope } from '@deepseek-ai/dsh-api-workspace-files'
 import type { Config } from './index.ts'
 import { ExportError, fail, object } from './receipt.ts'
-import { createHash, randomUUID } from 'node:crypto'
+import { bundle, matchesReadback, resourceBudget, type Item } from './bundle.ts'
+import { createHash } from 'node:crypto'
 
 import { lstat, open, type FileHandle } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -13,15 +15,6 @@ import { crc32 } from 'node:zlib'
 const worker = fileURLToPath(new URL('./zip-worker.py', import.meta.url))
 const chunk = 65536
 const ledger = new WeakMap<object, { used: number; reserved: number; unknown: boolean }>()
-type Item = {
-  path: string
-  size: unknown
-  sha256: string
-  packagePath: string
-  mediaType: string
-  role: string
-  source: object
-}
 type Job = {
   session: object
   scope: WorkspaceFileScope
@@ -30,7 +23,7 @@ type Job = {
   tick(): void
   deadline: number
   current(): Promise<void>
-  mixed: boolean
+  mode: 'legacy' | 'typed' | 'mixed'
   items: Item[]
   validation: object | undefined
   output: string
@@ -125,8 +118,14 @@ export async function deliver(ctx: Context, config: Config, job: Job) {
       job.tick()
       const parts = item.path.split('/')
       if (item.path.length > 1024 || /[\\:%|\x00-\x1f]/.test(item.path) || parts.length > 64 ||
-        parts.some(part => !part || part.endsWith('.'))) fail('PATH')
+        parts.some(part => !part || part.endsWith('.') || part !== part.trim())) fail('PATH')
       const full = join(scope.workspaceRoot, item.path)
+      let parent = scope.workspaceRoot
+      for (const part of parts) {
+        parent = join(parent, part)
+        const info = await lstat(parent)
+        if (parent === full ? !info.isFile() || info.nlink !== 1 : !info.isDirectory()) fail('PATH')
+      }
       const stat = await ctx.workspaceFiles.stat(scope, full, signal)
       const size = stat.bytes
       if (size === undefined || stat.absolutePath !== full || (item.size !== undefined && item.size !== size))
@@ -141,37 +140,14 @@ export async function deliver(ctx: Context, config: Config, job: Job) {
     if (used + total > 2 ** 30) fail('SESSION_LIMIT')
     reserved = total
     account.reserved += total
-    const version = job.mixed ? 'bundle-mixed-v1' : entries.length === 1 ? 'single-v1' : 'png-multi-v1'
-    const report = job.mixed ? JSON.stringify({
-      schema: 'gis-delivery-report-v1', independentQc: 'NOT_VERIFIED',
-      artifacts: entries.map(e => ({ member: e.packagePath, sha256: e.sha256, producer: e.source })),
-    }) + '\n' : undefined
-    const publishedEntries = entries.map(e => ({
-      packagePath: e.packagePath, sha256: e.sha256, role: e.role, mediaType: e.mediaType, sizeBytes: e.sizeBytes,
-      source: { ...e.source, recordedPath: e.path, state: 'VERIFIED' },
-    }))
-    const manifest =
-      JSON.stringify({
-        schemaId: 'gis-harness/delivery-manifest',
-        schemaVersion: 1,
-        version,
-        qc: 'unverified',
-        ...(job.mixed ? {} : { createdAt: new Date().toISOString(), deliveryId: randomUUID() }),
-        completeness: 'COMPLETE',
-        entries: report ? [...publishedEntries, {
-          packagePath: 'report.json', mediaType: 'application/json', role: 'generated-report',
-          sizeBytes: Buffer.byteLength(report), sha256: createHash('sha256').update(report).digest('hex'),
-        }] : publishedEntries,
-        validation: job.validation,
-        provenance: { independentQc: 'NOT_VERIFIED', scientificCertification: 'NOT_VERIFIED' },
-        limitations: ['PACKAGING_INTEGRITY_ONLY', 'SCIENTIFIC_VALIDITY_NOT_CERTIFIED'],
-      }) + '\n'
+    const plan = bundle(entries, job.mode, job.validation)
+    const { version, report, manifest } = plan
     if (Buffer.byteLength(manifest) > chunk) fail('MANIFEST_LIMIT')
     job.policy()
     const outcome = await withSandbox({
-      root: scope.workspaceRoot, worker, inputs: entries.map((e, i) => ({
+      governance: resourceBudget, root: scope.workspaceRoot, worker, inputs: entries.map((e, i) => ({
         path: e.path, name: `member-${i}`, maxBytes: 256 * 2 ** 20, sha256: e.sha256, exactBytes: true, sameMount: true,
-      })), inputBytes: config.maxSourceBytes, outputBytes: total + 2 * chunk, stdoutBytes: 4096,
+      })), inputBytes: config.maxSourceBytes, outputBytes: total + 2 * chunk, stdoutBytes: 8192,
       destination: { path: output, directory: false, files: ['archive.zip'] },
     }, signal, async (task) => {
       job.policy()
@@ -196,8 +172,10 @@ export async function deliver(ctx: Context, config: Config, job: Job) {
       const { rssKiB, maxRead } = result
       if (typeof rssKiB !== 'number' || !Number.isSafeInteger(rssKiB) || rssKiB < 0 ||
         result.chunks !== chunks || maxRead !== Math.min(chunk, Math.max(...entries.map(e => e.sizeBytes)))) fail('ZIP_INVALID')
-      await task.readback()
-      await task.sourceHashes()
+      const second = await task.run({ ...request, verify: true, seconds: (job.deadline - performance.now()) / 1000 })
+      if (!matchesReadback(JSON.parse(second.stdout), plan, archive)) fail('READBACK')
+      const hashes = await task.sourceHashes()
+      if (entries.some((entry, i) => hashes[`member-${i}`] !== entry.sha256)) fail('SOURCE_CHANGED')
       for (const e of entries) {
         const full = join(scope.workspaceRoot, e.path)
         const stat = await ctx.workspaceFiles.stat(scope, full, signal)
@@ -214,7 +192,9 @@ export async function deliver(ctx: Context, config: Config, job: Job) {
         inputs: entries.map(({ path, sha256, sizeBytes }) => ({ path, sha256, sizeBytes })),
         output: { path: output, sha256: result.sha256, sizeBytes: size, mediaType: 'application/zip' },
         version,
-        manifestSha256: createHash('sha256').update(manifest).digest('hex'),
+        manifestSha256: plan.manifestEntry.sha256,
+        manifest: { ...plan.manifestEntry, role: 'manifest', mediaType: 'application/json' },
+        members: plan.artifacts,
         usage: { sourceBytes: total, sessionBytes: account.used + total, chunkBytes: chunk,
           workerRssKiB: rssKiB, chunks, maxRead },
       }

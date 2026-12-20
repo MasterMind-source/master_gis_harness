@@ -38,6 +38,10 @@ GIS 工作台组合包挂载 `gis_discover_capabilities`，逻辑 ID 为 `gis.di
 
 无。
 
+## 工作流执行
+
+package.json 中的工作流声明将发现范围限定在当前 Session 的工具集，并将查询标记为只读。
+
 <a id="model-experience"></a>
 ## 模型体验
 

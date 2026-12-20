@@ -33,6 +33,8 @@ Enable the bundled Cordis patch with canonical deployment paths for Python, Bubb
 
 The tool takes Session-relative JPEG paths and distinct image IDs. A successful result returns bounded structured metadata and a source receipt. Unsafe paths and unavailable or mismatched runtimes return native errors. Omit `detail` or set it to `full` for the full metadata result. Select `intake` for a smaller model-visible result with camera, dimensions, signed EXIF latitude and longitude in decimal degrees, datum, source path, byte count and SHA-256. Missing observations remain `null`. Treat the coordinates as observations and use the source digest to verify the selected image revision. Both modes include the ExifTool identity and call receipt.
 
+两种模式都要求 ExifTool 给出的尺寸与 JPEG 帧一致。带符号的坐标需要有效的半球标记。毫米焦距仍为 EXIF 观测值。`evidence` 将核验的影像数绑定到读回的元数据和源文件摘要。
+
 <a id="dev-note"></a>
 ## 开发备注
 

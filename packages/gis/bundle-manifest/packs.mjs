@@ -9,7 +9,7 @@ const developer = 'gis-pack-geoai-dev'
 const foundation = 'gis-pack-foundation'
 const flagship = 'gis-pack-workbench-all'
 const qgis = 'gis-pack-qgis'
-const developmentPlugins = ['gis-agent-plugin-creation', 'gis-geoai-lab']
+const developmentPlugins = ['gis-agent-plugin-creation', 'gis-geoai-lab', 'gis-geoai-tabular-ml', 'gis-geoai-vision-guide']
 const ids = z.array(z.string().regex(/^gis-[a-z0-9-]+$/u)).min(1)
 const declaration = z.union([
   z.strictObject({ id: z.string(), kind: z.enum(['foundation', 'core', 'extension']), plugins: ids,

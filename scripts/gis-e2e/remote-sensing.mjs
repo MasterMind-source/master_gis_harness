@@ -53,7 +53,7 @@ export async function readRemoteSensing(record,receipt,file) {
   const dir=args.output ?? args.outputDir ?? 'runs/'+args.output_name
   assert.equal(ref,product ? dir+'.json' : spectrum ? dir : dir+'/receipt.json')
   const doc=await file(ref,native.receiptSha256 ?? native.receipt_sha256)
-  assert.equal(doc.session_id ?? doc.sessionId,workbench.sessionId)
+  assert.equal(doc.session_id ?? doc.sessionId,record.sessionId)
   assert.equal(doc.call_id ?? doc.callId,record.callId)
   assert.equal(doc.tool,name)
   assert.equal(doc.plugin,record.plugin)
@@ -114,7 +114,12 @@ export async function readRemoteSensing(record,receipt,file) {
     assert.match(item.sha256,/^[a-f0-9]{64}$/)
     assert(Number.isSafeInteger(item.bytes) && item.bytes>0)
     const data=await file(dir+'/'+key,item.sha256,item.bytes)
-    if (key===summary) assert.deepEqual(data,native)
+    if (key!==summary) continue
+    if (!workbench && key==='diagnostic.json') {
+      // Registration hashes the diagnostic before adding the receipt fields.
+      const {success,tool,plugin,pluginVersion,sessionId,callId,output,...diagnostic}=native
+      assert.deepEqual(data,diagnostic)
+    } else assert.deepEqual(data,workbench ? native : receipt)
   }
   return dir+'/'+primary
 }

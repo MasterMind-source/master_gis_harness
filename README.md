@@ -2,11 +2,11 @@
 
 **An open-source AI agent geospatial engineering workbench: multi-engine spatial orchestration, cross-platform sandboxed execution, offline review, and verifiable delivery.**
 
-[![MIT License](https://img.shields.io/badge/license-MIT-17695c)](LICENSE) [![Node.js ≥ 24.9](https://img.shields.io/badge/Node.js-%E2%89%A524.9-17695c)](package.json) [![109 GIS plugins](https://img.shields.io/badge/GIS_plugins-109-21618c)](#plugin-architecture) [![107 local verified](https://img.shields.io/badge/local_plugins-107-21618c)](#packs) [![18 offline packs](https://img.shields.io/badge/offline_packs-18-21618c)](#packs)
+[![MIT License](https://img.shields.io/badge/license-MIT-17695c)](LICENSE) [![Node.js ≥ 24.9](https://img.shields.io/badge/Node.js-%E2%89%A524.9-17695c)](package.json) [![120 GIS plugins](https://img.shields.io/badge/GIS_plugins-120-21618c)](#plugin-architecture) [![118 local plugins](https://img.shields.io/badge/local_plugins-118-21618c)](#packs) [![20 offline packs](https://img.shields.io/badge/offline_packs-20-21618c)](#packs)
 
 English | [中文](README.zh.md)
 
-[Overview](#overview) · [Architecture](#architecture) · [Domain packs](#packs) · [Quick start](#run) · [Showcase](#live-showcase) · [Benchmarks & limits](#validation) · [Repository](#repository-layout) · [License](#license)
+[Overview](#overview) · [Architecture](#architecture) · [Domain packs](#packs) · [Quick start](#run) · [Examples](#live-showcase) · [Runtime limits](#validation) · [Repository](#repository-layout) · [License](#license)
 
 > **[Safety](docs/project/SAFETY.md)** · This software executes spatial tools and local commands. Always work on disposable copies of your data, verify sandbox settings and spending limits before launch, and keep API credentials out of Git and compute containers. Hosted models receive task prompts and incur provider charges.
 
@@ -14,79 +14,36 @@ English | [中文](README.zh.md)
 
 ## 1 · Product overview
 
-Master GIS Harness is a GIS-first geospatial engineering workbench built on [DeepSeek Harness (DSH)](https://github.com/deepseek-ai/deepseek-harness) and [Cordis](https://github.com/cordiverse/cordis). Non-GIS browser, office, LSP, SSH, and generic preset modules are removed so the host focuses entirely on spatial workflows.
+Master GIS Harness is a GIS engineering workbench built on [DeepSeek Harness (DSH)](https://github.com/deepseek-ai/deepseek-harness) and [Cordis](https://github.com/cordiverse/cordis). Use the desktop launcher or Web interface to manage workspaces, orchestrate spatial analysis, inspect results and deliver artifacts.
 
-1. **Multi-engine spatial execution.** Native adapters unify GDAL/OGR, PROJ, QGIS/PyQGIS, GRASS GIS, SAGA GIS, WhiteboxTools, Orfeo ToolBox, PDAL, PySheds, GNU Gama, RTKLIB, COLMAP, OpenDroneMap, and local PostGIS behind typed tool contracts.
-2. **Agent orchestration with lower token overhead.** Workspace context pre-injection, two-level lazy tool activation, composite spatial operators, and deterministic `gis.receipt.v2` fact cards let the agent plan multi-step analyses with fewer round trips and zero arithmetic drift on verified fields.
-3. **Cross-platform isolation and verifiable delivery.** A shared sandbox runner isolates computation via native Linux `bwrap` or network-disabled OCI containers (`--network=none`) using immutable input snapshots and atomic output publication. Every output is tied to its producing call and SHA-256 digest for offline inspection and mixed-bundle ZIP export.
-4. **Desktop & CLI launcher.** A lightweight Tauri v2 desktop shell and headless CLI core manage isolated instances, verify Ed25519-signed domain packs, run host diagnostics (`gis-doctor`), and enforce host-only credential isolation and shared usage accounting.
+- **Spatial analysis.** Call engines such as GDAL/OGR, PROJ, PyQGIS, GRASS GIS, SAGA GIS, PDAL and local PostGIS through typed tools for vector, raster, remote sensing, hydrology, point cloud, surveying and photogrammetry data.
+- **Workflows and cartography.** Build approvable GIS workflows on a node canvas, preview projects in QGIS Studio, attach selected features to the conversation and produce thematic maps, layouts, labels and multi-page atlases.
+- **GeoAI.** Plan experiments using hardware that can run inside the sandbox. Prepare spatial samples and fit tabular models on CPU, or use reviewed GPU drivers to train vision models and inspect their artifacts offline.
 
 <a id="architecture"></a>
 
 ## 2 · Architecture and core capabilities
 
-### 2.1 · Five-layer GIS-first architecture
-
-```mermaid
-flowchart TD
-  A["1 · Desktop / CLI Launcher & Host Proxy"] -->|Isolated instance| B["2 · Agent Loop, Context Bridge & Lazy Activation"]
-  B -->|Admitted tools| C["3 · 109 Canonical GIS Plugins & Engine Adapters"]
-  C -->|Typed call| D["4 · Unified Sandbox Runner (bwrap / OCI) & Receipts v2"]
-  D -->|Verified artifacts & hashes| E["5 · Offline 2D / 3D / Training Workbench & ZIP Delivery"]
-  E -.->|Click-back selection| B
-```
-
-| Layer | Responsibility |
-|---|---|
-| 1 · Launcher & host proxy | Manages isolated instances, verifies signed `.dspack` compositions, runs `gis-doctor`, keeps provider keys on the host, and tracks shared usage in a host-exclusive SQLite WAL ledger. |
-| 2 · Orchestration & skills | Pre-injects bounded workspace metadata (authorized files, CRS, extents, active packs) and activates deferred domain tools on demand via `gis_set_active_tools` guided by bundled GIS `SKILL.md` playbooks. |
-| 3 · Plugins & engine adapters | [Catalog](packages/gis/plugin-catalog/) defines **109 canonical plugins and 124 tool definitions** (107 local plugins + 2 deferred cloud connectors). Adapters map typed parameters to native engines and structured error codes. |
-| 4 · Isolation & verifiable receipts | [Sandbox runner](packages/gis/sandbox-runner/) enforces Linux `bwrap` or network-disabled OCI isolation, immutable input snapshots, fail-closed CRS/unit checks, and deterministic `gis.receipt.v2` (`verifiedFacts` + SHA-256). |
-| 5 · Offline workbench & delivery | [Data preview](packages/gis/data-preview/) renders 2D vector/raster layers, raster Swipe comparisons, sandboxed WebGL2 3D meshes, attribute tables, and training curves, with click-back selection and hash-verified mixed ZIP export. |
-
-In the Web file tree, Shapefile companions group together automatically, GeoPackage layers expand on demand, and general shell/PTC dispatch stays disabled in business packs.
+The launcher verifies packs, isolates instances and keeps model credentials on the host. The workbench supplies authorized workspace context and activates tools on demand. Compute tools use one-shot `L1_BWRAP` or `L1_OCI` sandboxes, read immutable input snapshots and publish atomically after readback checks. The workbench shows artifact lineage and `verifiedFacts` in `gis.receipt.v2` and supports typed multi-artifact ZIP delivery.
 
 <a id="plugin-architecture"></a>
 
-### 2.2 · Plugin catalog and domain coverage
+### Plugin catalog
 
-All **107 local plugins** are organized into a shared foundation, **7 balanced core domains**, and **3 specialist extensions** (Earth Engine and OGC Processes remain deferred cloud entries):
-
-| Group | Covered capabilities and engines | Local plugins |
-|---|---|---:|
-| **Shared foundation** | Workspace discovery/paging, metadata index, preview, artifact lineage and SHA-256 digests, mixed ZIP delivery, session continuity, job management, catalog/activation, context/planning/discovery, CRS/IO conversion, schema cleaning, GDAL/OGR | 17 |
-| **Core 1 · Vector & local DB** | Geometry operations, overlay, spatial join, topology validation, table-to-map ingest, local GeoPackage/SQLite and local PostGIS (isolated Unix socket) | 6 |
-| **Core 2 · Cartography & layout** | Thematic map production, symbol/asset lookup, layout compliance checks, statistical mapping, multi-sheet atlas and offline single-file HTML map export | 4 |
-| **Core 3 · Raster, terrain & hydrology** | Raster I/O, algebra, classification, grids, band/zonal statistics, terrain derivatives/profiles/visibility, multi-criteria suitability (MCDA), static flood screening, flow direction and watersheds (GDAL, GRASS, PySheds) | 11 |
-| **Core 4 · Spatial stats, spacetime & network** | Interpolation (IDW), spatial autocorrelation/hotspots (`esda`/`libpysal`), OLS regression (`statsmodels`), temporal queries, NetCDF time cubes (`xarray`), trajectories, and network routing/accessibility (NetworkX, PyQGIS) | 9 |
-| **Core 5 · Remote sensing** | Radiometry, geometry, quality masks, spectral/spatial features, classification, detection, segmentation, bi-temporal change, time series, hyperspectral, LiDAR, SAR, thermal, plus **15 thematic application modules** activated lazily on demand | 30 |
-| **Core 6 · 3D & point clouds** | LAS/LAZ I/O, filtering, surface/DSM generation (PDAL), 3D geometry analysis (SFCGAL), GLB conversion (Assimp), mesh cleanup, scenes, 3D Tiles, digital twin state projection, and sandboxed WebGL2 viewer | 11 |
-| **Core 7 · Geodesy & surveying** | Geodetic reference grids (GEOID18), GNSS observation parsing (GeoRinex), control network adjustment (GNU Gama), engineering survey calculations, and RTKLIB positioning | 5 |
-| **Ext 1 · Open-source desktop engines** | Direct adapters for QGIS Processing, GRASS GIS, SAGA GIS (dedicated Debian OCI layer), WhiteboxTools, and Orfeo ToolBox | 5 |
-| **Ext 2 · Photogrammetry** | Camera EXIF inspection, photo quality checks, tie-point solving, MVS preparation, orthophoto mosaicking, COLMAP and OpenDroneMap adapters | 7 |
-| **Ext 3 · GeoAI Lab & plugin authoring** | Free-code [GeoAI Lab](packages/gis/geoai-lab/README.md) (`gis_geoai_kit` spatial block splitting, rotated affine tiling/back-projection, bounded training monitor) and sandboxed plugin creation (`gis_author_trial`) | 2 |
-
-### 2.3 · Orchestration, deterministic facts, and interactive workflows
-
-- **Pre-injected context & two-level activation.** Before the first turn, the [context bridge](packages/preset/gis-context-bridge/) supplies authorized workspace summaries (files, CRS, extents, active packs). Within large domains such as the 15 remote sensing themes, `gis_set_active_tools` dynamically loads only the requested tools and revokes them when cleared.
-- **Deterministic delivery cards (`gis.receipt.v2`).** Tools compute key metrics (areas, counts, extents, residuals, closure errors) deterministically after reading back written files and emit them in `verifiedFacts`. The workbench renders verified cards directly so model summaries do not drift on arithmetic.
-- **Click-back editing & 3D security.** Selecting a feature in the right pane mints a single-use nonce bound to caller, session, workspace revision, file SHA-256, selection, and CRS, attaching it to the next prompt for incremental restyling. WebGL2 3D viewers run in `sandbox="allow-scripts"` iframes with `connect-src 'none'` and challenge-verified picking.
-- **Batch processing & session continuity.** Verified sessions freeze into `workflow.v1.json` and execute in a single-lease SQLite WAL queue that continues after closing the browser. A bounded exception supervisor sends only error codes, numbers, and opaque IDs (at most 1 call per item, 5 per batch) and quarantines inputs missing a CRS.
-- **Free GeoAI Lab & bounded training monitor.** [`gis-geoai-lab`](packages/gis/geoai-lab/README.md) runs per-invocation approved Python scripts offline on CPU with `gis_geoai_kit` (geographic block splitting before tiling, rotated affine back-projection, polygon IoU NMS). On an RTX 4060, only audited trainers access the isolated GPU worker under `APPROVED_TRAINER_SOFT_BUDGET` (allocator limits + external NVML monitoring + cgroup RAM/swap limits; no hardware MIG partition). Independent CPU workers evaluate held-out test sets using only static ONNX graphs or pure-tensor `safetensors` weights—refusing `pickle` or arbitrary code. The [training monitor](packages/schedule/schedule/README.md) handles hard faults deterministically first and caps read-only AI advice at 5 calls per task.
+The [plugin catalog](packages/gis/plugin-catalog/README.md) defines **120 canonical GIS plugins and 155 tools**. It includes **118 locally deployable plugins** and two deferred cloud connectors, `gis-ext-earth-engine` and `gis-ext-ogc-processes`. Tool availability depends on the selected profile, engine readiness and Session authorization.
 
 <a id="packs"></a>
 
-### 2.4 · Offline packs and signed distribution
+### Offline packs
 
-The [balanced pack catalog](packages/gis/bundle-manifest/packs/) compiles **18 offline `.dspack` archives** (format v3, manifest v5, `gis-composition`):
+The distribution includes **20 balanced offline `.dspack` packs** plus **5 legacy packs**. Each local plugin has exactly one owner in the balanced foundation, domain or extension packs. Scenario and full-workbench packs compose those owners. The launcher verifies Ed25519 signatures against a trusted public key and checks SHA-256 digests.
 
-- **11 disjoint plugin packs**: 1 shared foundation + 7 core domain packs + 3 specialist extensions, covering all **107 local plugins** with zero overlap.
-- **1 flagship meta-pack** (`gis-pack-workbench-all`): composes all core domains while explicitly excluding `gis-pack-geoai-dev` (free-code execution always requires explicit selection and fresh authorization).
-- **6 scenario micro-presets**: focused combinations for parcel mapping, watershed/flood screening, change detection, accessibility analysis, surveying/modeling, and photogrammetry.
+### Product guides
 
-The launcher verifies Ed25519 signatures on the SHA-256 pack index against an independently trusted public key before composing an instance. Standalone [task manifests](scripts/gis-pack/tasks/) (`node scripts/gis-pack/tasks.mjs`) describe repeatable multi-step workflows on top of installed profiles.
-
-Runtime validation spans 80 plugins exercised along their primary algorithm/service paths, 26 plugins exercised along their bounded adapter/preparation/check contracts, and GeoAI Lab evaluated separately below. Validation grades describe exercised operational scope; scientific accuracy always depends on the input data and task.
+- [Packs, secure execution and delivery](docs/gis/operations.md)
+- [Node workflows and approvals](docs/gis/workflows.md)
+- [QGIS Studio and professional cartography](docs/gis/qgis-studio.md)
+- [GeoAI hardware planning, training and offline evaluation](docs/gis/geoai.md)
 
 <a id="run"></a>
 
@@ -97,8 +54,8 @@ Runtime validation spans 80 plugins exercised along their primary algorithm/serv
 The [Tauri v2 desktop launcher](apps/gis-launcher-desktop/README.md) and [CLI core](packages/gis/launcher-core/README.md) share one host engine:
 
 - **Linux (x86_64)**: supports both native `bwrap` (`L1_BWRAP`) and Docker/Podman OCI (`L1_OCI`) execution modes.
-- **Windows 10/11 (x64)**: runs with Edge WebView2, Windows Credential Manager/DPAPI storage, and Docker/Podman OCI Linux containers. (The desktop shell and credential store are verified on Windows 10; the end-to-end OCI workflow ran on an adapted deployment, and a fresh run on the unmodified release bundle remains recommended before broad distribution.)
-- **macOS (arm64/x64)**: cross-compilation checks and unit tests pass; native macOS desktop and Keychain execution have not yet been verified on hardware.
+- **Windows 10/11 (x64)** uses Edge WebView2, Windows Credential Manager/DPAPI and Docker/Podman Linux OCI containers. Desktop and credential storage are verified on Windows 10. OCI workflow readiness depends on the assigned container runtime and deployment configuration.
+- **macOS (arm64/x64)** desktop and Keychain use require verification on the target hardware.
 
 1. Prepare a private launcher directory, `policy.json`, built checkout, signed balanced packs, trusted Ed25519 public key, and OS credential store (see [launcher-core setup](packages/gis/launcher-core/README.md#host-policy)).
 2. Create an instance, pick a runtime mode (`native` or `oci`) and domain packs, run `gis-doctor` host checks, and verify signatures.
@@ -179,29 +136,13 @@ Inspect host health, compose signed balanced packs, and track shared usage in th
 
 <a id="validation"></a>
 
-## 5 · Measured performance, accuracy, and boundaries
+## 5 · Runtime and output limits
 
 <a id="scorecard"></a>
 
-### Workflow efficiency comparison (5 matched tasks)
-
-Using identical inputs and `deepseek-flash` across entrance buffering, two-date water indices, terrain derivatives, map delivery, and 3D picking (one fresh process per task and mode, both receiving pre-injected workspace context):
-
-| Total across five tasks | Step-by-step guided | Goal-based optimized | Change |
-|---|---:|---:|---:|
-| Elapsed time (startup through shutdown) | 590.463 s | 299.474 s | **−49.3%** |
-| Total tokens (input + output, incl. cache) | 1,304,329 | 342,315 | **−73.8%** |
-| API requests (incl. in-session retries) | 59 | 25 | **−57.6%** |
-| Summary fields deviating from verified outputs | 2 of 15 | 0 of 15 | **0 errors** |
-
-Across seven goal-based tasks (adding vector cleanup and static flood screening), **0 of 21** checked summary fields deviated from physical readback (10 sourced directly from native `verifiedFacts`; free-form model prose still requires independent checking). In isolated controls, two-level lazy activation reduced first-turn prompt input on an urban raster from 10,075 to 6,873 tokens (−31.8%), while a composite suitability operator cut compute time from 1,071 to 459 ms (though extra inspections raised total turn elapsed time by 2.9%).
-
 <a id="verification-status-and-boundaries"></a>
 
-### Geometric precision vs. cross-region GeoAI detection limits
-
-- **Coordinate back-projection precision**: Under rotation and asymmetric padding, maximum affine round-trip error is **1.54 × 10⁻¹⁰ px**; across 292 points on source imagery, back-projection matches the GDAL inverse within **1.07 × 10⁻⁹ px**.
-- **Cross-region detection boundary**: A single-scene YOLO11n model trained on Tangshan urban imagery and validated on Cairo (`mAP@0.50 = 0.5622` at confidence 0.35) dropped to **`mAP@0.50 = 0.0138`** on the held-out wooded suburban Rigaud scene (4 of 122 buildings matched, 16 false positives, 118 misses; P95 center error 16.09 px across the 4 matches). Geometric arithmetic precision does not substitute for multi-region training coverage; do not use single-scene weights for operational mapping.
+Tool readback verifies artifact bytes, structure and declared checks. Review CRS, units, vertical datum and input coverage before using outputs for decisions. Map compliance reports rule matches and always returns legal status `UNKNOWN`. Static offline GeoAI checks verify model formats, numeric values and available inference paths. Prediction quality requires independently labeled geographic holdouts.
 
 <a id="repository-layout"></a>
 
@@ -224,9 +165,9 @@ Across seven goal-based tasks (adding vector cleanup and static flood screening)
 | `scripts/gis-*/` | Host diagnostics (`gis-doctor`), pack assembly/signing, table-driven E2E and regressions |
 | `docs/showcase.md`, `docs/assets/showcase/` | Complete 11-domain live showcase gallery and curated screenshots |
 
-### Development and contributing
+### Integrate the workbench
 
-Start with the [development guide](docs/development.md), [architecture](docs/architecture.md), and [contributing guide](CONTRIBUTING.md). Keep English and Chinese documentation in sync (`pnpm run verify-translation-pairing`), follow [repository instructions](AGENTS.md), and run the [workflow regressions](scripts/gis-regression/README.md) before submitting changes. When reporting GIS issues, include the profile/packs, engine versions, CRS, units, a small shareable sample, and expected results with secrets and private paths removed.
+Use the [architecture guide](docs/architecture.md) and [GIS service reference](docs/subsystems/gis.md) to integrate the workbench into a Cordis profile. See the [development guide](docs/development.md) for the source environment.
 
 ### Acknowledgements
 

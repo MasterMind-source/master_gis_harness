@@ -48,11 +48,16 @@
     "domain": "pointcloud",
     "capabilities": [
       {
-        "tool": "pointcloud.filter"
+        "tool": "pointcloud.filter",
+        "profile": "native-v2",
+        "version": "0.2.2-rc.1",
+        "artifactKind": "las"
       }
     ],
-    "receiptVersion": 0,
-    "artifactKinds": [],
+    "receiptVersion": 2,
+    "artifactKinds": [
+      "las"
+    ],
     "runtimeLayer": "local",
     "permissions": {}
   }

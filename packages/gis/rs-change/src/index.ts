@@ -15,10 +15,10 @@ import { dirname, isAbsolute, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { z } from 'zod'
 import profile from './backend-profile.json' with { type: 'json' }
+import { artifactReceipt, governance, outputSchema, pluginId, toolName as tool } from './v8.ts'
 
-export const name = 'gis-rs-change'
+export const name = pluginId
 export const inject = ['tools', 'sessions', 'sandboxPolicy']
-const tool = 'raster.change_detect'
 const recipe = 'gdal_ndvi_delta_v1'
 const app = dirname(fileURLToPath(import.meta.url))
 const limits = profile.limits
@@ -178,7 +178,8 @@ class Runner {
   constructor(private readonly ctx: Context, private readonly config: Config) {}
 
   private async worker(stage: string, signal: AbortSignal, probe = false) {
-    const stdout = await runStaged({ worker: join(app, 'backend.py'), root: join(stage, 'input'),
+    const stdout = await runStaged({ governance, memoryBytes: limits.addressSpaceBytes,
+      outputBytes: 2 * limits.maxRasterOutputBytes, worker: join(app, 'backend.py'), root: join(stage, 'input'),
       output: join(stage, 'output'), probe, stdoutBytes: 8192 }, signal)
     const value: unknown = JSON.parse(stdout)
     const validated = workerReply.safeParse(value)
@@ -298,10 +299,15 @@ class Runner {
         classCodes: { excludedOrInvalid: 0, negative: 1, between: 2, positive: 3, unknown: 255 },
         alignmentStatus: 'UNVERIFIED', pixelQualityEvidence: 'DECLARED_ONLY', scienceStatus: 'EXPLORATORY_ONLY',
       } as const
-      const report = jsonBytes(summary)
+      const evidence = artifactReceipt(summary, summary.deltaRaster, outputs['delta.tif'],
+        [['validPixels', valid, 'pixels', 'Finite NDVI differences', 'counts.valid'],
+          ['minimumDelta', result.minimum, '1', 'Smallest stored NDVI difference', 'minimum'],
+          ['maximumDelta', result.maximum, '1', 'Largest stored NDVI difference', 'maximum']])
+      const value = { ...summary, ...evidence }
+      const report = jsonBytes(value)
       const sources = [...inputs, { ...declared, role: 'declaration' }]
       const receipt = jsonBytes({
-        ...summary, schema_id: 'gis-harness/ndvi-change-receipt@1.0', plugin: name, plugin_version: '0.1.0', tool,
+        ...value, schema_id: 'gis-harness/ndvi-change-receipt@1.0', plugin: name, plugin_version: '0.1.0', tool,
         parameters: request, declaration,
         inputs: sources.map(({ ref, sha256, bytes, role }) => ({ ref, sha256, bytes, role })),
         backend: { ...backend, variant: profile.variant, proj_database_sha256: profile.projDatabaseSha256 },
@@ -319,12 +325,13 @@ class Runner {
           }
         })
       if (signal.aborted) throw new ChangeError('OUTPUT_COMMITTED', summary.receiptRef)
-      return summary
+      return value
     } catch (error) {
       if (SandboxError.requiresInspection(error)) {
         this.uncertain = true
         throw error
       }
+      if (error instanceof SandboxError && error.denial) throw error
       if (error instanceof ChangeError) throw error
       if (signal.aborted) return fail(timeout.aborted && !exec.signal.aborted && !this.lifetime.signal.aborted ? 'TIMEOUT' : 'CANCELLED')
       return fail('OUTPUT_QC_FAILED')
@@ -365,7 +372,7 @@ export async function apply(ctx: Context, config: Config) {
   if (!verified.success) return fail('INVALID_REQUEST')
   const runner = new Runner(ctx, verified.data)
   const backend = await runner.preflight()
-  const registration = withComposite(ctx, defineTool({
+  const native = defineTool({
     name: tool,
     description: 'Subtract before from after for an approved pair of same-grid NDVI rasters. Applies the declared mask and two signed thresholds.',
     parameters: {
@@ -376,26 +383,28 @@ export async function apply(ctx: Context, config: Config) {
       positive_threshold: { type: 'number', required: true, description: 'Differences at or above this positive threshold use class 3' },
       output: { type: 'string', required: true, description: 'A new runs/name in the Session workspace' },
     },
-    output: { schema: { type: 'object', additionalProperties: true },
+    output: { schema: outputSchema,
       render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }] },
     execute(args, exec) {
       const request = requestSpec.safeParse(args)
       if (!request.success) return fail('INVALID_REQUEST')
       return runner.execute(request.data, exec, backend)
     },
-  }), import.meta.url,
-  'Approved red/NIR two-band GeoTIFF pair, before-grid inclusion mask and pinned band declaration to .tif. options {threshold} for low/high NDVI transitions.', {
-    workspaceRoot: config.workspaceRoot, maxFileBytes: limits.maxRasterBytes, maxCells: limits.maxPixels,
-    maxOutputBytes: limits.maxRasterOutputBytes, timeoutMs: limits.timeoutMs,
-    outputRoot: 'runs',
-    authorize: (exec, inputs) => {
-      const pair = verified.data.pairs.find(p => p.before.path === inputs[0] && p.after.path === inputs[1]
-        && p.mask.path === inputs[2] && p.declaration.path === inputs[3])
-      if (pair && exec.agent && ctx.sessions.get(exec.agent.id) === exec.agent.session) {
-        return [pair.before.sha256, pair.after.sha256, pair.mask.sha256, pair.declaration.sha256]
-      }
-    },
   })
+  const { additionalProperties: _open, ...schema } = native.output.schema
+  const registration = withComposite(ctx, { ...native, output: { ...native.output, schema } }, import.meta.url,
+    'Approved red/NIR two-band GeoTIFF pair, before-grid inclusion mask and pinned band declaration to .tif. options {threshold} for low/high NDVI transitions.', {
+      workspaceRoot: config.workspaceRoot, maxFileBytes: limits.maxRasterBytes, maxCells: limits.maxPixels,
+      maxOutputBytes: limits.maxRasterOutputBytes, timeoutMs: limits.timeoutMs,
+      outputRoot: 'runs',
+      authorize: (exec, inputs) => {
+        const pair = verified.data.pairs.find(p => p.before.path === inputs[0] && p.after.path === inputs[1]
+        && p.mask.path === inputs[2] && p.declaration.path === inputs[3])
+        if (pair && exec.agent && ctx.sessions.get(exec.agent.id) === exec.agent.session) {
+          return [pair.before.sha256, pair.after.sha256, pair.mask.sha256, pair.declaration.sha256]
+        }
+      },
+    })
   ctx.effect(() => {
     const unregister = ctx.tools.register(registration)
     return async () => { unregister(); await runner.dispose() }

@@ -3,13 +3,13 @@ import { randomUUID } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
-import { batchResultCode, gisCapability } from '@deepseek-ai/dsh-gis-plugin-catalog/contracts'
+import { batchResultCode, gisCapability, nativeReceiptReadbackFile } from '@deepseek-ai/dsh-gis-plugin-catalog/contracts'
 import { withWorkflowSandbox, type WorkflowSandboxContext } from '@deepseek-ai/dsh-gis-sandbox-runner'
 import { ToolCallId } from '@deepseek-ai/dsh-llm/brand'
 import type { ResolvedToolSet, ToolExecutionSuccess } from '@deepseek-ai/dsh-tools'
 import { compileGisWorkflowV2, type CompiledGisWorkflowV2, type WorkflowBudget } from './workflow-v2.ts'
 import { lookupWorkflowToolContract, type WorkflowToolContract } from './workflow-contracts.ts'
-import { extractVerifiedFacts, type WorkflowEvidence } from './verified-facts.ts'
+import { extractVerifiedFacts, type WorkflowEvidence, type WorkflowFactContext } from './verified-facts.ts'
 import { isWorkflowHardFault, WorkflowExecutionError } from './workflow-error.ts'
 
 /** One compiled node. The scheduler supplies only values for the declared incoming ports. */
@@ -59,6 +59,16 @@ interface Activation {
     signal: AbortSignal): Promise<(() => boolean) | undefined>
 }
 
+interface ReadbackFilesystem {
+  resolve(path: string, options: { cwd?: string; signal: AbortSignal }): Promise<object>
+  processPath(target: object): string
+  fileUrl(target: object): string
+  contains(parent: object, child: object): boolean
+  lstat(path: string, options: { cwd: string }, signal: AbortSignal): Promise<{ type: string; version: string } | undefined>
+  readBytes(target: object, signal: AbortSignal, maxBytes: number): Promise<Uint8Array>
+  stat(target: object, signal: AbortSignal): Promise<{ type: string; version: string; size?: number } | undefined>
+}
+
 function prepare({ compiled, nodeId, runId, bindings = {} }: WorkflowNodeRequest) {
   const plan = compiled.nodePlans.find(item => item.node.nodeId === nodeId)
   if (!plan || plan.node.kind !== 'tool' || plan.node.enabled === false ||
@@ -90,6 +100,32 @@ function prepare({ compiled, nodeId, runId, bindings = {} }: WorkflowNodeRequest
   const args = toolName === 'gis.asset.rollback'
     ? { target: params.targetGeneration ?? params.targetDigest } : { ...params, ...bindings }
   return { invocation, contract, args: JSON.stringify(args) }
+}
+
+async function readNativeEvidence(ctx: Context, agent: Agent, value: unknown, context: WorkflowFactContext,
+  plugin: string, ramMiB: number, signal: AbortSignal) {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return
+  const file = nativeReceiptReadbackFile(value as Record<string, unknown>, {
+    tool: context.toolName, plugin, callId: context.callId, sessionId: context.sessionId,
+  })
+  const fs = ctx.get('fs') as ReadbackFilesystem | undefined
+  const cwd = agent.session.header.cwd
+  if (!file || !fs || cwd === undefined || file.maxBytes > ramMiB * 1024 * 1024) return
+  try {
+    const root = await fs.resolve(cwd, { signal })
+    const rootPath = fs.processPath(root)
+    const target = await fs.resolve(file.path, { cwd: rootPath, signal })
+    const uri = fs.fileUrl(root).replace(/\/$/u, '') + '/' + file.path.split('/').map(encodeURIComponent).join('/')
+    if (!fs.contains(root, target) || new URL(fs.fileUrl(target)).pathname !== new URL(uri).pathname) return
+    const before = await fs.lstat(file.path, { cwd: rootPath }, signal)
+    if (before?.type !== 'file') return
+    const data = await fs.readBytes(target, signal, file.maxBytes)
+    const after = await fs.stat(target, signal)
+    if (after?.type === 'file' && after.version === before.version && after.size === data.byteLength) return data
+  } catch (_unavailable) {
+    // Missing or unreadable supplemental evidence yields an explicit unverified result.
+    signal.throwIfAborted()
+  }
 }
 
 async function dispatch(ctx: Context, agent: Agent, request: WorkflowNodeRequest, callId: ToolCallId,
@@ -151,7 +187,10 @@ async function dispatch(ctx: Context, agent: Agent, request: WorkflowNodeRequest
     const { value } = reply.result
     const code = value && typeof value === 'object' && !Array.isArray(value) ? batchResultCode(toolName, value) : undefined
     if (code !== undefined && isWorkflowHardFault(code)) throw new WorkflowExecutionError(code)
-    const evidence = extractVerifiedFacts(reply.result, { toolName, sessionId: agent.session.id, callId, assetSnapshotDigest })
+    const factContext = { toolName, sessionId: agent.session.id, callId, assetSnapshotDigest }
+    const nativeReadback = await readNativeEvidence(ctx, agent, value, factContext, capability.id, invocation.budget.maxRamMiB, signal)
+    signal.throwIfAborted()
+    const evidence = extractVerifiedFacts(reply.result, { ...factContext, ...(nativeReadback && { nativeReadback }) })
     if (code) throw new WorkflowExecutionError('TOOL_FAILED')
     return { callId, nodeFingerprint, value, ...evidence }
   } finally {

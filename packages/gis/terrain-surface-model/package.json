@@ -59,5 +59,65 @@
     "artifactKinds": [],
     "runtimeLayer": "local",
     "permissions": {}
+  },
+  "workflowContract": {
+    "terrain.surface_model": {
+      "toolName": "terrain.surface_model",
+      "contractVersion": "1",
+      "inputs": [
+        {
+          "name": "observations",
+          "dataType": "vector",
+          "crsPolicy": "projected",
+          "unitPolicy": "meter"
+        },
+        {
+          "name": "dem",
+          "dataType": "raster",
+          "crsPolicy": "projected",
+          "unitPolicy": "meter"
+        },
+        {
+          "name": "surface_a",
+          "dataType": "raster",
+          "crsPolicy": "projected",
+          "unitPolicy": "meter"
+        },
+        {
+          "name": "surface_b",
+          "dataType": "raster",
+          "crsPolicy": "same_as_input",
+          "unitPolicy": "same_as_input",
+          "sameAsInput": "surface_a"
+        },
+        {
+          "name": "profile_line",
+          "dataType": "vector",
+          "crsPolicy": "same_as_input",
+          "unitPolicy": "same_as_input",
+          "sameAsInput": "dem"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "result",
+          "dataType": "terrain-surface-receipt",
+          "crsPolicy": "not_spatial",
+          "unitPolicy": "unitless"
+        }
+      ],
+      "sideEffects": "workspace_write",
+      "authScope": "workspace",
+      "resourceClass": "raster_heavy",
+      "idempotent": false
+    }
+  },
+  "resourceBudget": {
+    "workload": "raster_heavy",
+    "execution": "sandbox",
+    "cpuThreads": 1,
+    "allowGpu": false,
+    "training": false,
+    "gdalCacheMiB": 16
   }
 }

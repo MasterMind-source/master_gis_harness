@@ -129,6 +129,7 @@ export class GeometryEngine {
       const { python, maxFileBytes, maxOutputBytes, maxFeatures, maxFields, maxVertices,
         maxTotalVertices, maxMemoryBytes, timeoutMs } = this.config
       return withSandbox({
+        governance: { workload: 'vector_heavy', cpuThreads: 1 },
         root, worker: helper, python, memoryBytes: maxMemoryBytes,
         inputs: [{ path: args.input, name: 'source.gpkg', maxBytes: maxFileBytes }],
         inputBytes: maxFileBytes * 2, outputBytes: maxOutputBytes, stdoutBytes: 786432,

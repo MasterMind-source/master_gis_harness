@@ -16,11 +16,15 @@ import { fileURLToPath } from 'node:url'
 import { z } from 'zod'
 import profile from './backend-profile.json' with { type: 'json' }
 
+import { governance, publicationEvidence, publicationFields, workflowContract } from './v8.ts'
+
+export { workflowContract } from './v8.ts'
+
 /** Canonical plugin identity and native loader name. */
 export const name = 'gis-survey-adjustment'
 /** Native host services required by the leveling adapter. */
 export const inject = ['tools', 'sessions', 'sandboxPolicy']
-const tool = 'survey.adjust_network'
+const tool = workflowContract.toolName
 const app = dirname(fileURLToPath(import.meta.url))
 const { limits } = profile
 const sourcePattern = /^assets\/(?:[A-Za-z0-9][A-Za-z0-9_.-]{0,79}\/){0,5}[A-Za-z0-9][A-Za-z0-9_.-]{0,79}\.gkf$/u
@@ -120,6 +124,92 @@ const statistics = z.strictObject({
   }),
 }).refine(value => value.pointCount === value.unknownCount + 1
   && value.observationCount === value.unknownCount + value.degreesOfFreedom)
+const pointId = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.-]{0,47}$/u)
+const adjustmentSpec = z.strictObject({
+  statistics,
+  points: z.array(z.strictObject({
+    id: pointId, heightM: z.number().min(-50000).max(50000), fixed: z.boolean(),
+    priorStddevM: z.number().positive().nullable(),
+  })).min(2).max(limits.maxPoints),
+  observations: z.array(z.strictObject({
+    index: z.int().positive(), from: pointId, to: pointId,
+    observedM: z.number().min(-22000).max(22000), priorStddevM: z.number().min(1e-5).max(10),
+    sourceDistanceKm: z.number().min(0.0001).max(1000).nullable(),
+    weightModel: z.enum(['EXPLICIT_STDDEV', 'SIGMA0_SQRT_DISTANCE_KM']),
+    adjustedM: z.number(), residualM: z.number(), adjustedStddevM: z.number().nonnegative(),
+    absoluteStandardizedResidual: z.number().nonnegative().nullable(),
+  })).min(2).max(limits.maxObservations),
+  heightCovariance: z.strictObject({
+    pointIds: z.array(pointId).min(1).max(limits.maxPoints - 1), scale: z.literal('APRIORI'),
+    upperRowsM2: z.array(z.array(z.number()).min(1).max(limits.maxPoints - 1)).min(1).max(limits.maxPoints - 1),
+  }),
+})
+const close = (a: number, b: number, absolute = 1e-8, relative = 2e-7) =>
+  Number.isFinite(a) && Number.isFinite(b) && Math.abs(a - b) <= Math.max(absolute, relative * Math.abs(b))
+
+/**
+ * Recompute observation residuals and validate the adjustment and covariance tables.
+ * @param value - Parsed staged Gama adjustment artifact.
+ * @returns Checked adjustment, or undefined on invalid or contradictory readback.
+ */
+export function checkAdjustment(value: unknown): z.output<typeof adjustmentSpec> | undefined {
+  const parsed = adjustmentSpec.safeParse(value)
+  if (!parsed.success) return
+  const detail = parsed.data
+  const { statistics: stats, points, observations, heightCovariance: cov } = detail
+  const heights = new Map(points.map(point => [point.id, point]))
+  const fixed = points.filter(point => point.fixed)
+  const unknowns = points.filter(point => !point.fixed)
+  if (heights.size !== points.length || points.length !== stats.pointCount
+    || observations.length !== stats.observationCount || fixed.length !== 1
+    || fixed[0]?.id !== stats.fixedPointId || fixed[0].heightM !== stats.fixedHeightM || fixed[0].priorStddevM !== null
+    || cov.pointIds.length !== unknowns.length || cov.upperRowsM2.length !== unknowns.length
+    || unknowns.some((point, i) => point.id !== cov.pointIds[i])) return
+  for (const [i, row] of cov.upperRowsM2.entries()) {
+    const diagonal = row[0]
+    const prior = unknowns[i]?.priorStddevM
+    if (row.length !== unknowns.length - i || diagonal === undefined || diagonal <= 0
+      || prior === undefined || prior === null || !close(prior, Math.sqrt(diagonal))) return
+    for (let j = 1; j < row.length; j++) {
+      const bound = Math.sqrt(diagonal) * Math.sqrt(cov.upperRowsM2[i + j]?.[0] ?? NaN)
+      if (!Number.isFinite(bound) || Math.abs(row[j] ?? NaN) > bound * (1 + 2e-7)) return
+    }
+  }
+  const adjacent = new Map(points.map(point => [point.id, new Set<string>()]))
+  let squares = 0
+  let maxResidual = 0
+  for (const [i, observation] of observations.entries()) {
+    const from = heights.get(observation.from)
+    const to = heights.get(observation.to)
+    if (observation.index !== i + 1 || !from || !to || from === to) return
+    const distance = observation.sourceDistanceKm
+    if (distance === null ? observation.weightModel !== 'EXPLICIT_STDDEV'
+      : observation.weightModel !== 'SIGMA0_SQRT_DISTANCE_KM'
+        || !close(observation.priorStddevM, stats.sigma0PriorMm * Math.sqrt(distance) / 1000, 1e-12)) return
+    const residual = observation.adjustedM - observation.observedM
+    if (!close(observation.adjustedM, to.heightM - from.heightM, 1e-8, 0) || !close(observation.residualM, residual, 1e-12, 0)) return
+    squares += (residual / observation.priorStddevM) ** 2
+    maxResidual = Math.max(maxResidual, Math.abs(residual))
+    // Both lookup maps are keyed by the same validated point IDs.
+    const fromNeighbors = adjacent.get(from.id) as Set<string>
+    const toNeighbors = adjacent.get(to.id) as Set<string>
+    fromNeighbors.add(to.id)
+    toNeighbors.add(from.id)
+  }
+  const reached = new Set([stats.fixedPointId])
+  for (const id of reached) for (const neighbor of adjacent.get(id) as Set<string>) reached.add(neighbor)
+  const ratio = stats.sigma0PosteriorMm / stats.sigma0PriorMm
+  const global = stats.globalTest
+  if (reached.size !== points.length || !close(squares, stats.weightedSumSquares)
+    || !close(maxResidual, stats.maxAbsResidualM, 1e-12, 0)
+    || !close(stats.aposterioriVarianceFactor, stats.weightedSumSquares / stats.degreesOfFreedom)
+    || !close(ratio ** 2, stats.aposterioriVarianceFactor)
+    || global.lower > global.upper || !close(global.sigmaRatio, ratio, 1e-6, 1e-6)
+    || (global.status === 'PASS' && (ratio < global.lower - 1e-6 || ratio > global.upper + 1e-6))
+    || (global.status === 'FAIL' && ratio > global.lower + 1e-6 && ratio < global.upper - 1e-6)) return
+  return detail
+}
+
 const runtimeIdentity = { python: z.string().regex(/^3\.\d+\.\d+$/u), version: z.literal(profile.version) }
 const workerReply = z.discriminatedUnion('status', [
   z.strictObject({ status: z.literal('ready'), ...runtimeIdentity }),
@@ -174,7 +264,7 @@ class Runner {
     if (!usesOci()) await snapshot(this.config.backendPath, this.config.backendSha256, join(stage, 'input/gama-local'), signal, true)
     const stdout = await runStaged({ solver: 'gama-local', checks: { [usesOci() ? '/usr/bin/gama-local' : '/input/gama-local']: this.config.backendSha256 },
       worker: join(app, 'backend.py'), root: join(stage, 'input'),
-      output: join(stage, 'result'), probe, stdoutBytes: limits.maxReplyBytes }, signal)
+      output: join(stage, 'result'), probe, governance, memoryBytes: limits.maxMemoryBytes, stdoutBytes: limits.maxReplyBytes }, signal)
     const parsed = workerReply.safeParse(JSON.parse(stdout))
     if (!parsed.success) return fail('OUTPUT_QC_FAILED')
     if (parsed.data.status === 'error') return fail(parsed.data.code)
@@ -253,12 +343,7 @@ class Runner {
       const reply = await this.worker(stage, signal)
       if (reply.status !== 'ok') return fail('OUTPUT_QC_FAILED')
       const reference = { verticalDatum: approved.verticalDatum, heightType: approved.heightType, axis: 'H', unit: 'm' }
-      const summary = {
-        schema_id: 'gis-harness/leveling-adjustment@1.0', model: 'LEVELING', datumMode: 'SINGLE_FIXED_HEIGHT',
-        reference, statistics: reply.statistics, scientificValidation: 'NOT_EVALUATED',
-        adjustmentRef: request.output + '/adjustment.json', receiptRef: request.output + '/receipt.json',
-      }
-      const products: Record<string, Buffer> = { 'summary.json': jsonBytes(summary) }
+      const products: Record<string, Buffer> = {}
       for (const artifact of ['normalized.gkf', 'gama.xml', 'adjustment.json']) {
         const path = join(stage, 'result', artifact)
         const info = await stat(path)
@@ -267,11 +352,28 @@ class Runner {
       }
       const adjustment = products['adjustment.json']
       if (!adjustment) return fail('OUTPUT_QC_FAILED')
-      const decoded = z.object({ statistics }).safeParse(JSON.parse(adjustment.toString()))
-      if (!decoded.success || !jsonBytes(decoded.data.statistics).equals(jsonBytes(reply.statistics))) return fail('OUTPUT_QC_FAILED')
+      const decoded = checkAdjustment(JSON.parse(adjustment.toString()))
+      if (!decoded || !jsonBytes(decoded.statistics).equals(jsonBytes(reply.statistics))) return fail('OUTPUT_QC_FAILED')
+      const identity = { plugin: name, pluginVersion: '0.1.0' as const, tool: tool,
+        callId: String(exec.callId), sessionId: String(session.id) } as const
+      const adjustmentRef = request.output + '/adjustment.json'
+      products['adjustment.json'] = jsonBytes({ ...decoded, reference })
+      const evidence = publicationEvidence(adjustmentRef, products['adjustment.json'], [
+        ['points', decoded.statistics.pointCount, 'points', 'Checked leveling network points', 'statistics.pointCount'],
+        ['degreesOfFreedom', decoded.statistics.degreesOfFreedom, '1', 'Observation count minus unknown height count', 'statistics.degreesOfFreedom'],
+        ['maxAbsResidualM', decoded.statistics.maxAbsResidualM, 'm',
+          'Largest absolute adjusted-minus-observed height difference', 'statistics.maxAbsResidualM'],
+      ])
+      const summary = {
+        ...identity, ...evidence, success: true as const, execution: { state: 'completed' as const },
+        qc: { status: 'PASSED' as const, readbackPassed: true as const },
+        schema_id: 'gis-harness/leveling-adjustment@1.0' as const, model: 'LEVELING' as const, datumMode: 'SINGLE_FIXED_HEIGHT' as const,
+        reference, statistics: decoded.statistics, scientificValidation: 'NOT_EVALUATED' as const,
+        adjustmentRef, receiptRef: request.output + '/receipt.json',
+      }
+      products['summary.json'] = jsonBytes(summary)
       products['receipt.json'] = jsonBytes({
-        schema_id: 'gis-harness/leveling-adjustment-receipt@1.0', plugin: name, pluginVersion: '0.1.0', tool,
-        callId: String(exec.callId), sessionId: String(session.id), parameters: request,
+        schema_id: 'gis-harness/leveling-adjustment-receipt@1.0', ...identity, ...evidence, parameters: request,
         input: { ...approved, bytes: Number(entry.size), format: 'GKF' },
         backend: { name: profile.name, version: reply.version, variant: profile.variant, algorithm: profile.algorithm,
           executableSha256: this.config.backendSha256, python: reply.python },
@@ -310,6 +412,30 @@ class Runner {
   }
 }
 
+const string = { type: 'string', required: true } as const
+const integer = { type: 'integer', required: true } as const
+const number = { type: 'number', required: true } as const
+const obj = { type: 'object', required: true, additionalProperties: false } as const
+/** Native output schema for the checked publication. */
+export const outputSchema = { type: 'object', additionalProperties: false, properties: {
+  ...publicationFields,
+  schema_id: { ...string, const: 'gis-harness/leveling-adjustment@1.0' },
+  model: { ...string, const: 'LEVELING' }, datumMode: { ...string, const: 'SINGLE_FIXED_HEIGHT' },
+  scientificValidation: { ...string, const: 'NOT_EVALUATED' }, adjustmentRef: string, receiptRef: string,
+  reference: { ...obj, properties: {
+    verticalDatum: string, heightType: { ...string, enum: ['LOCAL', 'ORTHOMETRIC'] }, axis: string, unit: string,
+  } },
+  statistics: { ...obj, properties: {
+    pointCount: integer, fixedPointId: string, fixedHeightM: number, observationCount: integer,
+    unknownCount: integer, degreesOfFreedom: integer, datumDefect: integer, weightedSumSquares: number,
+    aprioriVarianceFactor: number, aposterioriVarianceFactor: number, sigma0PriorMm: number,
+    sigma0PosteriorMm: number, maxAbsResidualM: number,
+    globalTest: { ...obj, properties: {
+      confidence: number, status: { ...string, enum: ['PASS', 'FAIL'] }, sigmaRatio: number, lower: number, upper: number,
+    } },
+  } },
+} } as const
+
 /**
  * Verify the pinned backend and register the leveling tool. Unload waits for active work to settle.
  * @param ctx - Native DSH services required by the adapter.
@@ -329,7 +455,7 @@ export async function apply(ctx: Context, config: Config) {
       input: { type: 'string', required: true, description: 'Deployment-approved UTF-8 GKF leveling input under assets' },
       output: { type: 'string', required: true, description: 'A new runs/name in the Session workspace' },
     },
-    output: { schema: { type: 'object', additionalProperties: true },
+    output: { schema: outputSchema,
       render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }] },
     execute(args, exec) {
       const request = requestSpec.safeParse(args)

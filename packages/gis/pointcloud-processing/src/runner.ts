@@ -1,10 +1,10 @@
 /** Sandboxed worker execution and bounded receipt validation. @module */
-import { withWorkspace } from '@deepseek-ai/dsh-gis-sandbox-runner'
+import { SandboxError, withWorkspace } from '@deepseek-ai/dsh-gis-sandbox-runner'
 import type { Context } from '@deepseek-ai/cordis'
 
 import { isAbsolute, relative, resolve, sep } from 'node:path'
 import type { Config } from './index.ts'
-import { FilterError, type Identity, parseReceipt, type Receipt, type Request } from './schema.ts'
+import { FilterError, type Identity, parseReceipt, type Receipt, type Request, validateRange, workflowContract } from './schema.ts'
 
 const ceilings = { maxFileBytes: 64 * 1024 * 1024, maxPoints: 1_000_000, timeoutMs: 120_000 }
 
@@ -40,8 +40,16 @@ export class FilterRunner {
     if (!isAbsolute(root) || resolve(root) !== root || subpath === '..' || subpath.startsWith(`..${sep}`) || isAbsolute(subpath)) {
       throw new FilterError('PATH_DENIED', 'Session workspace is outside the configured root.')
     }
+    validateRange(request)
     this.pending = this.run(request, root, caller, identity)
-    try { return await this.pending } finally { this.pending = undefined }
+    try {
+      return await this.pending
+    } catch (error) {
+      if (SandboxError.requiresInspection(error)) this.unknownExit = true
+      throw error
+    } finally {
+      this.pending = undefined
+    }
   }
 
   private async run(request: Request, root: string, caller: AbortSignal, identity: Identity): Promise<Receipt> {
@@ -50,18 +58,25 @@ export class FilterRunner {
     const interruption = () => new FilterError(signal.reason === deadline.reason && deadline.aborted ? 'TIMEOUT' : 'CANCELLED', 'Stopped before output publication.')
     if (isAborted(signal)) throw interruption()
     const { maxFileBytes, maxPoints } = this.config
-    return await withWorkspace({ worker: this.backend, fields: ['input'],
-      target: 'output', stdoutBytes: 8192, positional: true }, { request, root, identity, maxFileBytes, maxPoints, timeoutMs: this.config.timeoutMs }, signal, (text) => {
-      let value: unknown
-      try { value = JSON.parse(text) } catch {
-        throw new FilterError('RECOVERY_REQUIRED', 'Unreadable result. Check the destination before retrying.')
-      }
-      if (value && typeof value === 'object' && 'error' in value && 'message' in value
-          && typeof value.error === 'string' && /^[A-Z_]{1,32}$/.test(value.error) && typeof value.message === 'string') {
-        throw new FilterError(value.error, value.message)
-      }
-      return parseReceipt(value, request, identity)
-    })
+    try {
+      return await withWorkspace({ worker: this.backend, fields: ['input'],
+        governance: { workload: workflowContract.resourceClass, cpuThreads: 1 },
+        target: 'output', stdoutBytes: 8192, positional: true },
+      { request, root, identity, maxFileBytes, maxPoints, timeoutMs: this.config.timeoutMs }, signal, (text) => {
+        let value: unknown
+        try { value = JSON.parse(text) } catch {
+          throw new FilterError('RECOVERY_REQUIRED', 'Unreadable result. Check the destination before retrying.')
+        }
+        if (value && typeof value === 'object' && 'error' in value && 'message' in value
+            && typeof value.error === 'string' && /^[A-Z_]{1,32}$/.test(value.error) && typeof value.message === 'string') {
+          throw new FilterError(value.error, value.message)
+        }
+        return parseReceipt(value, request, identity)
+      })
+    } catch (error) {
+      if (isAborted(signal) && !SandboxError.requiresInspection(error)) throw interruption()
+      throw error
+    }
   }
 
   /** Cancel and await the active subprocess before unloading. @returns Quiescence of the active call. */

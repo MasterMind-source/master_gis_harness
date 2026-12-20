@@ -49,6 +49,8 @@ The result reports five 32×32 gradient windows, a ±8 pixel search, normalized 
 
 Linux x64, Fedora 43, CPython 3.14, GDAL 3.11.5, PROJ 9.6.2 (pinned proj.db), NumPy 2.3.5, Bubblewrap, and GNU coreutils. The package ships its worker and profile, and uses the operator-provisioned runtime. Native DSH tools, sessions, sandbox policy, and local subprocess are the host services. Inputs are standard files. GIS plugin dependencies are zero.
 
+诊断应用波段定标并要求定标后的有效值为有限数，同时核对非共线窗口的偏移一致性。结果中的通过窗口数与诊断 JSON 绑定。工具结果和回执中的 `gis.receipt.v2` 核验值绑定主要产物的 SHA-256。
+
 <a id="dev-note"></a>
 ## 开发备注
 

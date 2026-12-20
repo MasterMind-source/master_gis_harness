@@ -144,7 +144,7 @@ export default class GisPluginActivation extends Service {
   }
 
   /**
-   * Read the profile selection and reject concurrent changes.
+   * Read the profile selection and reject concurrent changes or ambiguous inventory identities.
    * @param scope - the calling Host's current profile.
    * @param signal - optional cancellation signal.
    * @returns Observed saved bundle selection, optional Loader state and a fresh snapshot ID.
@@ -164,6 +164,9 @@ export default class GisPluginActivation extends Service {
       if (bundles.length > 2048 || inventory.entries.length > 8192) throw new ActivationError('HOST_UNAVAILABLE')
       const byBundle = new Map(bundles.map(bundle => [bundle.name, bundle]))
       const byEntry = new Map(inventory.entries.map(entry => [entry.entryId as string, entry]))
+      if (byBundle.size !== bundles.length || byEntry.size !== inventory.entries.length) {
+        throw new ActivationError('HOST_UNAVAILABLE')
+      }
       const started = new Set(this.ctx.profileContext.startedBundles)
       const overlays = new Set(overlayIds)
       const competing = new Map<string, Set<string>>()

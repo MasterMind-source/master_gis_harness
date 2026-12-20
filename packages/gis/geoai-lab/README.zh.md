@@ -33,6 +33,14 @@ kind: package-bundle
 <a id="spatial-workflows"></a>
 ## 空间工作流程
 
+选择 GeoAI 开发包并单独授权后即可使用规划工具。`geoai.plan_hardware` 使用实时沙箱观测，也接受供离线规划使用的显式 `HardwareProfile`。它报告 CUDA、ROCm、MPS 和 CPU 的检测状态、沙箱可运行性和隔离等级，并分别给出 CPU 和 GPU 的精度、批量、梯度累积、瓦片、线程和内存余量建议。未经验证的任意 GPU 脚本只有在确认硬件 MIG 后才能进入审批。GPU 建议要求采用经过审计的驱动。每次经 `geoai.run_python` 运行 CPU 脚本都需要单独复核。
+
+`geoai.scaffold_vision` 生成 CPU 准备脚本，并在 GPU 符合条件时提供待审计驱动的参数。默认输入 `assets/vision.json` 包含米制投影 `crs` 和 `scenes`。每景提供 `id`、GDAL 顺序的 `affine`，以及一个数值 NPY 路径组成的 `rasters`。变化检测使用两个配准后的路径。检测样本提供带 `label` 和源图像像素多边形 `geometry` 的 `objects`。分割和变化检测提供对齐的整数 NPY `mask`，以 `-1` 标记忽略像素。变化标签为 0 和 1。脚本先按整景足迹划分，再输出 JSON 瓦片窗口、标签和质检结果。驱动清单仅含训练和验证瓦片。检测拼接评分用于核对标签往返。驱动导出参数支持 ONNX、具名且值有限的 safetensors，或仅输出 JSON 指标。
+
+`geoai.scaffold_tabular` 生成 CPU 分类或回归脚本。默认输入 `assets/tabular.json` 声明米制投影 `crs` 和 `samples`。每个样本包含 `id`、GeoJSON `geometry` 和存放数值特征与目标列的 `properties`。回归目标须为有限数值，分类目标须统一使用非空字符串或整数。默认使用常数基线，CPU 环境具备 `scikit-learn` 时可以选择线性模型。可选的 `folds` 仅在训练块内执行交叉验证。验证和测试使用各自冻结的空间块。脚本导出 JSON 指标和模型参数，线性模型还包含特征缩放参数和系数。
+
+两个工具都支持指定 `assets/` 下的其他 JSON 输入路径以及空间块尺寸、缓冲距离和随机种子。复核时提交脚本原文、输入 JSON 和全部引用资产。模板在加载空间库或机器学习库前限制原生线程，结果使用结构化 JSON，无需序列化 Python 对象。
+
 从包内 `python/` 目录或直接在沙箱里导入 `gis_geoai_kit`。将所有样本的完整足迹统一到米制投影坐标系后传给 `spatial_block_split`。拟合前冻结包含隔离区的清单。保留 GDAL 仿射参数、源窗口和左上右下四向填充。默认按像素角点投影，使用像素中心时正反变换均设 `center=True`。
 
 可按项目修改[目标检测](skills/yolo-object-detection.md)、[语义分割](skills/semantic-segmentation.md)、[变化检测](skills/change-detection.md)和[空间机器学习](skills/spatial-machine-learning.md)指南。
@@ -42,11 +50,23 @@ kind: package-bundle
 
 使用固定的本地 Fedora CPU 镜像、uv CPython 3.12.13 和 `docker/gis-oci-gpu/wheels.txt` 中的缓存包。`GIS_GPU_SPATIAL` 指向 CPython 3.12 空间依赖目录。将 PyPI 上的 Ultralytics 和 Ultralytics THOP 两个轮包缓存到 `~/.cache/gis-oci-gpu/v7`，或用 `GIS_GPU_WHEELHOUSE` 指定其目录。`wheels.txt` 中的 SHA-256 对应完整的 `.whl` 文件或 uv 已解包的 `RECORD` 文件。离线探针核对 CUDA 和依赖版本，用包内 YAML 初始化 YOLO11n，不下载权重。运维人员从仓库根目录运行 `docker/gis-oci-gpu/build.sh OUTPUT_DIRECTORY`，审查并固定镜像 ID 和训练器摘要。
 
-使用 `./trainer` 的 `approvedTrainer`，传入调度服务的 `batches`、监控参数和私有目录。默认线性任务按 UUID v4在独占的 0700 子目录提供 `train.json`，每行样本为四个数值特征与一个二元标签组成的数组，文件为 JSON 数组。固定 FP32 线性分类器训练 20 轮，仅在显存回落、上下文消失后发布 `published/`。显存软上限取配置值、7680 MiB 和空闲量减 512 MiB 的最小值。独立评测调用[监护器](../sandbox-runner/host/gpu.py)的 `evaluate`，只给 CPU 容器传入测试样本和单个 safetensors 张量。
+使用 `./trainer` 的 `approvedTrainer`，传入私有根目录、权限为 0700 的 UUID v4 实验子目录、调度服务的 `batches` 和监控参数。宿主与请求的 `trainerSha256` 必须一致。[驱动目录](src/driver-registry.ts)列出可用模型。规划结果不授予执行权限。
+
+确定性 CPU 训练使用 `APPROVED_CPU_TRAINER`、目录中 `linear_binary` 的摘要和正整数 `cgroupRamBytes`。`driver` 包含 `id`（`linear_binary`）、`epochs`（1–500）和 `trainSha256`。`train.json` 是样本数组，每行依次为四个有界数值特征和一个二元标签。CPU 工作进程输出 JSON 权重和损失记录。
+
+CUDA 视觉训练固定 `reviewedGpu.image` 和 `reviewedGpu.vision`，按[监控策略和示例](tests/vision-smoke.mjs)配置。将脚手架的 `id`、`task`、`framework`、`backbone`、`backend`、物理 GPU 的 `uuid`、`precision`、`batchSize`、`gradientAccumulation`、`tileSize`、`seed`、`vramBudgetMiB`、`tileManifest` 和 `exportFormat` 放入 `driver`。补充 `epochs`、优化器更新次数上限 `maxSteps`、记录 `eval/vision-fit.json` SHA-256 的 `manifestSha256`，以及训练和验证所用 NPY 路径到 SHA-256 的精确映射 `assetSha256`。文件按相对路径放入实验目录。监护器拒绝额外路径，只挂载私有副本。显存软预算不能超过 `nvmlLimitBytes`，实际额度以实时空闲显存为上限。
+
+每期影像使用一个或三个通道，工作进程将无符号 8 位样本缩放到 [0, 1]。`yolo11` 使用类别为 `0` 的多边形。`pytorch_segmentation` 和 `pytorch_change_detection` 使用二值掩膜，忽略 -1。变化检测要求两期影像对齐。这两类任务的验证平均精度按前景分数分 256 档计算，检测任务计算 IoU 阈值 0.50 至 0.95 的框 mAP。模型从随机权重开始训练。缺依赖时返回 `BACKEND_UNAVAILABLE`，错误原因中包含运行时证据。
+
+显式驱动在 `published/manifest.json` 记录文件大小和 SHA-256。本地 `gis.receipt.v2` 回执把核验后的文件数绑定到清单摘要。训练证据与 Session 工具回执分开保存。视觉任务可以导出具名有限值 safetensors、经 ONNX Runtime 核对的自包含 opset 17 ONNX，或仅导出 JSON 指标。
+
+省略 `driver` 时沿用镜像内的固定 GPU 入口。默认 FP32 线性分类器读取 `train.json`，训练 20 轮。独立评测调用[监护器](../sandbox-runner/host/gpu.py)的 `evaluate`，只给 CPU 容器传入测试样本和单个 safetensors 张量。
+
+从 `/trainer` 入口调用 `evaluatePublishedArtifact`，传入任务、可信发布根目录，以及独立保留的模型和可选表格指标 SHA-256 引用。离线评估器检查内联 ONNX，安装 ONNX Runtime 时用全零输入做 CPU 推理读回。它核验 safetensors 的张量名称、数据类型、维度和有限性，并检查视觉验证 JSON。对表格模型则校验参数结构、对全一特征向量预测，并检查所提供的空间交叉验证折及留出集指标。任务精度须通过独立的标注数据评估。
 
 检测任务在宿主和请求中固定 `reviewedGpu.image` 与 `reviewedGpu.yolo_detect` 对应的镜像和训练器摘要。在 0700 的 UUID v4 目录准备独立的 `train/`、`val/` 平铺目录。每个目录最多 256 张方形 RGB PNG，合计上限 512 MiB。文件主名限 1–96 位 ASCII 字母、数字、下划线或短横线。每图配同名 `.txt`，每行写 `0 cx cy w h`，坐标按填充后尺寸归一化，空窗保留空文件。按文件名字典序拼接文件名、NUL、文件 SHA-256 小写十六进制值和 LF，再计算整体 SHA-256。冻结各分区摘要并在宿主独立保存。
 
-设置 `detection` 的 `size`（128、256、512、640 或 1024）、`epochs`（1–500）、`confidence`（0.001–1）、`trainSha256`、`valSha256` 和 `pretrained`。默认实验显式传 `false`，从内置 YAML 初始化。复用骨干时传受审 YOLO11n 状态字典的 SHA-256。宿主根目录下的 `pretrained/yolo11n.safetensors` 必须匹配同目录唯一 `.json` 文件中的 `sha256`、HTTPS 来源 `url` 和 `license` 记录。运维独立核准的记录数组位于 `/var/tmp/gis-oci-gpu-0/backbones.json`。禁用下载及 pickle。
+设置 `detection` 的 `size`（128、256、512、640 或 1024）、`epochs`（1–500）、`confidence`（0.001–1）、`trainSha256`、`valSha256` 和 `pretrained`。默认实验显式传 `false`，从内置 YAML 初始化。复用骨干时传受审 YOLO11n 状态字典的 SHA-256。宿主根目录下的 `pretrained/yolo11n.safetensors` 必须匹配同目录唯一 `.json` 文件中的 `sha256`、HTTPS 来源 `url` 和 `license` 记录。运维独立核准的记录数组位于 GPU 运行时根目录的 `backbones.json`。禁用下载及 pickle。
 
 固定训练器逐图训练，按验证窗 mAP@0.50:0.95 最高值选轮次，同分取最后一轮。`published/result.json` 记录 `best.safetensors`、固定 opset 17 的 `best.onnx` 和 `metrics.jsonl` 的摘要。保留发布摘要，仅在验证集确定置信度阈值。按[冒烟样例](tests/yolo_smoke.py)调用 `gpu.evaluate_yolo(model, model_sha256, test, test_sha256, confidence)`。独立 CPU 镜像仅只读挂载已核验 ONNX 和冻结测试目录。每窗最多取分数最高的 300 个候选进入拼合。
 
@@ -63,7 +83,7 @@ kind: package-bundle
 <a id="what-the-model-sees"></a>
 #### 模型可见内容
 
-工具返回 `gis.receipt.v2` 清单引用、核验文件数及交付卡片。结果不含脚本标准输出。
+工具返回 `gis.receipt.v2` 清单引用、核验文件数及交付卡片。结果不含脚本标准输出。指南返回结构化的硬件推荐或实验方案。实验方案包含可供复核的 CPU Python 脚本、空间划分设置、任务指标和对应的按需技能名称。
 
 <a id="token-effect"></a>
 #### 令牌影响

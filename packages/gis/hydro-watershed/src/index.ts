@@ -1,6 +1,6 @@
 /** Native D8 watershed extraction tool. @module */
 import { withComposite } from '@deepseek-ai/dsh-gis-plugin-catalog/contracts'
-import { emitReceiptV2, receiptV2Fields } from '@deepseek-ai/dsh-gis-plugin-catalog/contracts'
+import { receiptV2Fields } from '@deepseek-ai/dsh-gis-plugin-catalog/contracts'
 import type { Context } from '@deepseek-ai/cordis'
 
 import type {} from '@deepseek-ai/dsh-sandbox-policy'
@@ -62,9 +62,9 @@ export function apply(ctx: Context, config: Config): void {
         if (policy.mode === 'read-only' || policy.workspaceRoot !== cwd) {
           throw failure('PERMISSION', 'The Session needs write access to publish the watershed bundle')
         }
-        return emitReceiptV2(await runner.execute({ tool: watershedTool, args }, cwd, exec.signal, {
+        return runner.execute({ tool: watershedTool, args }, cwd, exec.signal, {
           sessionId: session.id, callId: exec.callId,
-        }))
+        })
       },
     }), import.meta.url,
     'One metre DEM to .tif D8 direction, accumulation, basin and connected static depth. options {row,column,waterLevelM}, zero-based outlet.', config))

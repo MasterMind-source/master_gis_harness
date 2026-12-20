@@ -85,6 +85,59 @@ def camera(request):
     return {**pose, 'forward':forward, 'right':right, 'up':up}
 
 
+def gltf_index(items, ref):
+    require(isinstance(items, list) and type(ref) is int and 0 <= ref < len(items)
+            and isinstance(items[ref], dict), 'INVALID_GLB')
+    return items[ref]
+
+
+def read_accessor(model, data, ref, kind, formats):
+    accessor = gltf_index(model.get('accessors'), ref)
+    component = accessor.get('componentType')
+    require(type(component) is int and component in formats and accessor.get('type') == kind
+            and accessor.get('normalized', False) is False, 'UNSUPPORTED_GLB')
+    fmt, alignment = formats[component]
+    element = struct.Struct('<' + fmt)
+    view = gltf_index(model.get('bufferViews'), accessor.get('bufferView'))
+    require(type(view.get('buffer')) is int and view['buffer'] == 0, 'INVALID_GLB')
+    start, offset = view.get('byteOffset', 0), accessor.get('byteOffset', 0)
+    size, count = view.get('byteLength'), accessor.get('count')
+    stride = view.get('byteStride', element.size)
+    require(all(type(n) is int and n >= 0 for n in (start, offset, size, count, stride))
+            and count > 0 and element.size <= stride <= 252 and stride % alignment == 0
+            and (start + offset) % alignment == 0 and start + size <= len(data)
+            and offset + (count - 1) * stride + element.size <= size, 'INVALID_GLB')
+    if 'byteStride' in view:
+        require(kind == 'VEC3' and stride % 4 == 0, 'INVALID_GLB')
+    return count, (element.unpack_from(data, start + offset + i * stride) for i in range(count))
+
+
+def check_geometry(meshes, model, data):
+    positions = elements = 0
+    for mesh in meshes:
+        require(isinstance(mesh, dict) and isinstance(mesh.get('primitives'), list) and mesh['primitives'],
+                'INVALID_GLB')
+        for primitive in mesh['primitives']:
+            require(isinstance(primitive, dict) and isinstance(primitive.get('attributes'), dict)
+                    and 'POSITION' in primitive['attributes'], 'INVALID_GLB')
+            count, points = read_accessor(model, data, primitive['attributes']['POSITION'], 'VEC3', {5126: ('3f', 4)})
+            positions += count
+            require(positions <= LIMITS['maxDecodedPositions'], 'BUDGET_EXCEEDED')
+            require(all(all(abs(v) <= LIMITS['maxAbsCoordinateM'] for v in point) for point in points), 'INVALID_GLB')
+            length = count
+            if 'indices' in primitive:
+                length, indices = read_accessor(model, data, primitive['indices'], 'SCALAR',
+                                                {5121: ('B', 1), 5123: ('H', 2), 5125: ('I', 4)})
+                require(length <= LIMITS['maxDecodedElements'] - elements, 'BUDGET_EXCEEDED')
+                require(all(i < count for (i,) in indices), 'INVALID_GLB')
+            elements += length
+            require(elements <= LIMITS['maxDecodedElements'], 'BUDGET_EXCEEDED')
+            mode = primitive.get('mode', 4)
+            require(type(mode) is int and 0 <= mode <= 6, 'UNSUPPORTED_GLB')
+            minimum = (1, 2, 2, 2, 3, 3, 3)[mode]
+            require(length >= minimum and (mode not in (1, 4) or length % minimum == 0), 'INVALID_GLB')
+
+
 def inspect_glb(path, expected):
     data = path.read_bytes()
     require(sha256(data).hexdigest() == expected, 'INPUT_CHANGED')
@@ -109,7 +162,7 @@ def inspect_glb(path, expected):
         item = pending.pop()
         if isinstance(item,dict):
             require('uri' not in item, 'EXTERNAL_RESOURCE')
-            require(not {'extensions','extensionsUsed','extensionsRequired'} & item.keys()
+            require(not {'extensions','extensionsUsed','extensionsRequired','sparse','targets'} & item.keys()
                     and not any(key.endswith('Texture') for key in item), 'UNSUPPORTED_GLB')
             pending.extend(item.values())
         elif isinstance(item,list):
@@ -137,6 +190,7 @@ def inspect_glb(path, expected):
             require(type(mesh) is int and 0 <= mesh < len(meshes), 'INVALID_GLB')
             used_meshes.add(mesh)
     require(len(seen) == len(nodes) and len(used_meshes) == len(meshes), 'INVALID_GLB')
+    check_geometry(meshes, model, memoryview(data)[cursor+8:cursor+8+used])
     return len(data)
 
 

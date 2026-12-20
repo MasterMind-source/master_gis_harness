@@ -5,7 +5,7 @@ import schema from '@deepseek-ai/schemastery'
 import type {} from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-sandbox-policy'
 
-import { defineTool, type ToolRunContext } from '@deepseek-ai/dsh-tools'
+import { defineTool, type ParameterPropertySpec, type ToolRunContext, type ValueSchemaSpec } from '@deepseek-ai/dsh-tools'
 import { createHash } from 'node:crypto'
 import { constants, type BigIntStats } from 'node:fs'
 import { lstat, mkdir, mkdtemp, open, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises'
@@ -18,6 +18,15 @@ import profile from './backend-profile.json' with { type: 'json' }
 export const name = 'gis-photo-solver'
 export const inject = ['tools', 'sessions', 'sandboxPolicy']
 const tool = 'photo.match_features'
+
+/** Ports for the operator-approved dataset and checked workspace publication. */
+export const workflowContract = {
+  toolName: tool, contractVersion: '1',
+  inputs: [{ name: 'dataset_ref', dataType: 'approved-jpeg-pair', crsPolicy: 'not_spatial', unitPolicy: 'pixel', required: true }],
+  outputs: [{ name: 'points_ref', dataType: 'image-tie-points', crsPolicy: 'not_spatial', unitPolicy: 'pixel' }],
+  sideEffects: 'workspace_write', authScope: 'workspace', resourceClass: 'photogrammetry', idempotent: false,
+} as const
+
 const recipe = 'sift_homography_cpu_v1'
 const app = dirname(fileURLToPath(import.meta.url))
 const limits = profile.limits
@@ -97,6 +106,7 @@ const workerReply = z.discriminatedUnion('status', [
     ratio_candidates: z.tuple([featureCount, featureCount]), mutual: featureCount, inliers: featureCount,
     coverage_cells: z.tuple([cells, cells]), homography: z.array(z.array(z.number()).length(3)).length(3),
     residual_px: z.strictObject({ p50: residual, p95: residual, max: residual }),
+    points_sha256: z.string().regex(digest),
   }),
 ])
 type WorkerMatch = Extract<z.infer<typeof workerReply>, { status: 'ok' }>
@@ -121,6 +131,35 @@ function checkTiePoints(bytes: Buffer, quality: WorkerMatch): boolean {
   }
   return true
 }
+
+
+const text = { type: 'string', required: true } as const
+const integer = { type: 'integer', required: true } as const
+const number = { type: 'number', required: true } as const
+const array = <const I extends ValueSchemaSpec>(items: I) => ({ type: 'array', required: true, items }) as const
+const object = <const P extends Record<string, ParameterPropertySpec>>(properties: P) =>
+  ({ type: 'object', additionalProperties: false, properties }) as const
+
+const required = <const S extends ValueSchemaSpec>(spec: S) => ({ ...spec, required: true }) as const
+
+const outputSchema = object({
+  schema_id: text, status: { ...text, const: 'SUCCEEDED' }, recipe_id: { ...text, const: recipe },
+  dataset_ref: text, session_id: text, call_id: text, receipt_ref: text,
+  scientific_validation: { ...text, const: 'UNVERIFIED' },
+  geometry_model: { ...text, const: 'HOMOGRAPHY' }, opencv_version: text, device: { ...text, const: 'CPU' },
+  dimensions: array({ type: 'array', items: { type: 'integer' } }), working_dimensions: array({ type: 'array', items: { type: 'integer' } }),
+  detected: array({ type: 'integer' }), ratio_candidates: array({ type: 'integer' }), mutual: integer, inliers: integer, coverage_cells: array({ type: 'integer' }),
+  homography: array({ type: 'array', items: { type: 'number' } }), residual_px: required(object({ p50: number, p95: number, max: number })),
+  coordinates: { ...text, const: 'IMAGE_PIXELS' }, unit: { ...text, const: 'pixel' }, axes: text,
+  transform_direction: { ...text, const: 'reference_to_target' }, points_ref: text,
+  evidence: required(object({
+    receiptVersion: { ...text, const: 'gis.receipt.v2' },
+    artifacts: array(object({ path: text, sha256: text, sizeBytes: integer })),
+    verifiedFacts: array(object({ name: text, value: number, unit: text, definition: text,
+      sourceField: text, formulaVersion: text, readbackHash: text })),
+    deliveryCard: text,
+  })),
+})
 
 async function stat(path: string) {
   try { return await lstat(path, { bigint: true }) }
@@ -166,7 +205,8 @@ class Runner {
   constructor(private readonly ctx: Context, private readonly config: Config) {}
 
   private async worker(stage: string, signal: AbortSignal, probe = false) {
-    const stdout = await runStaged({ deployment: { kind: 'wheels', root: this.config.runtimeRoot },
+    const stdout = await runStaged({
+      governance: { workload: workflowContract.resourceClass, cpuThreads: 1 }, deployment: { kind: 'wheels', root: this.config.runtimeRoot },
       worker: join(app, 'backend.py'), root: join(stage, 'input'),
       output: join(stage, 'output'), probe, stdoutBytes: 8192 }, signal)
     const validated = workerReply.safeParse(JSON.parse(stdout))
@@ -256,8 +296,11 @@ class Runner {
       if (!info?.isFile() || info.nlink !== 1n || info.size > limits.maxCsvBytes
         || (await readdir(directory)).join() !== 'tie-points.csv') return fail('OUTPUT_QC_FAILED')
       const bytes = await readFile(points, { signal })
-      if (bytes.length !== Number(info.size) || !checkTiePoints(bytes, result)) return fail('OUTPUT_QC_FAILED')
-      const { status: _workerStatus, ...quality } = result
+      if (bytes.length !== Number(info.size) || sha(bytes) !== result.points_sha256 || !checkTiePoints(bytes, result)
+        || result.mutual > Math.min(...result.ratio_candidates)
+        || ([0, 1] as const).some(i => result.ratio_candidates[i] > result.detected[i])
+        || result.residual_px.p50 > result.residual_px.p95 || result.residual_px.p95 > result.residual_px.max) return fail('OUTPUT_QC_FAILED')
+      const { status: _workerStatus, points_sha256: pointsHash, ...quality } = result
       const dest = 'runs/' + outputName
       const summary = {
         schema_id: 'gis-harness/photo-match-result@1.0', status: 'SUCCEEDED', recipe_id: recipe,
@@ -267,9 +310,18 @@ class Runner {
         transform_direction: 'reference_to_target',
         points_ref: dest + '/tie-points.csv', receipt_ref: dest + '/receipt.json', scientific_validation: 'UNVERIFIED',
       } as const
-      const report = jsonBytes(summary)
+      const artifacts = [{ path: summary.points_ref, sha256: pointsHash, sizeBytes: bytes.length }]
+      const readbackHash = sha(jsonBytes([summary, artifacts]))
+      const verifiedFacts = [
+        { name: 'inliers', value: quality.inliers, unit: 'matches', sourceField: 'inliers', definition: 'Tie-point rows checked against the homography' },
+        { name: 'symmetricResidualP95', value: quality.residual_px.p95, unit: 'pixel', sourceField: 'residual_px.p95',
+          definition: '95th percentile of the larger forward or backward transfer error per checked row' },
+      ].map(fact => ({ ...fact, formulaVersion: '1', readbackHash }))
+      const evidence = { receiptVersion: 'gis.receipt.v2', artifacts, verifiedFacts,
+        deliveryCard: verifiedFacts.map(f => `${f.name}=${f.value} ${f.unit} (${f.definition})`).join('\n') } as const
+      const report = jsonBytes({ ...summary, evidence })
       const receipt = jsonBytes({
-        ...summary, schema_id: 'gis-harness/photo-match-receipt@1.0', plugin: name, plugin_version: '0.1.0', tool,
+        ...summary, evidence, schema_id: 'gis-harness/photo-match-receipt@1.0', plugin: name, plugin_version: '0.1.0', tool,
         source: dataset.source, license: dataset.license,
         inputs: snapshots.map(({ ref, sha256, name, bytes }) => ({ ref, sha256, name, bytes })),
         backend: { ...backend, variant: profile.variant, revision: profile.revision,
@@ -290,12 +342,13 @@ class Runner {
           }
         })
       if (exec.signal.aborted) throw new PhotoMatchError('OUTPUT_COMMITTED', summary.receipt_ref)
-      return summary
+      return { ...summary, evidence }
     } catch (error) {
       if (SandboxError.requiresInspection(error)) {
         this.uncertain = true
         throw error
       }
+      if (error instanceof SandboxError) throw error
       if (error instanceof PhotoMatchError) throw error
       if (signal.aborted) return fail(timeout.aborted && !exec.signal.aborted && !this.lifetime.signal.aborted ? 'TIMEOUT' : 'CANCELLED')
       return fail('OUTPUT_QC_FAILED')
@@ -325,7 +378,7 @@ export async function apply(ctx: Context, config: Config) {
       output_name: { type: 'string', required: true, description: 'An unused directory name under Session runs' },
       geometry_model: { type: 'string', enum: ['HOMOGRAPHY'], required: true, description: 'Explicit two-image planar projective model' },
     },
-    output: { schema: { type: 'object', additionalProperties: true },
+    output: { schema: outputSchema,
       render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }] },
     execute(args, exec) {
       if (Object.keys(args).length !== 3 || !Object.is(args.geometry_model, 'HOMOGRAPHY')) return fail('INVALID_REQUEST')

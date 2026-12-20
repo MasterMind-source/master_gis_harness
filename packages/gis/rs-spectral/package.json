@@ -64,12 +64,45 @@
     "domain": "remote-sensing",
     "capabilities": [
       {
-        "tool": "raster.spectral_index"
+        "tool": "raster.spectral_index",
+        "profile": "native-v2",
+        "version": "0.1.0",
+        "artifactKind": "tiff"
       }
     ],
-    "receiptVersion": 0,
-    "artifactKinds": [],
+    "receiptVersion": 2,
+    "artifactKinds": [
+      "tiff"
+    ],
     "runtimeLayer": "local",
     "permissions": {}
+  },
+  "workflowContract": {
+    "raster.spectral_index": {
+      "toolName": "raster.spectral_index",
+      "contractVersion": "1",
+      "inputs": [
+        {
+          "name": "input",
+          "dataType": "reflectance-raster",
+          "crsPolicy": "projected",
+          "unitPolicy": "unitless",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "name": "indexRaster",
+          "dataType": "spectral-index-raster",
+          "crsPolicy": "same_as_input",
+          "unitPolicy": "unitless",
+          "sameAsInput": "input"
+        }
+      ],
+      "sideEffects": "workspace_write",
+      "authScope": "workspace",
+      "resourceClass": "raster_heavy",
+      "idempotent": false
+    }
   }
 }

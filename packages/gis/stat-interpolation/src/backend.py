@@ -110,8 +110,7 @@ def run(job, private):
                 artifacts.append({'path': f"{req['outputDir']}/{name}", 'sha256': sha, 'sizeBytes': size})
             manifest = {'schema_version': 1, 'plugin': 'gis-stat-interpolation', 'tool': 'spatial.interpolate',
                         'plugin_version': '0.2.2-rc.1', 'variant': 'local-gdal-idw', 'run_id': job['runId'], **job['context'],
-                        'development_mode': 'THIN_ADAPTER', 'algorithm_strategy': 'GDAL_IDW_FIRST_PYKRIGE_OPTIONAL',
-                        'self_development_scope': 'HARNESS_SCHEMA_QC_CV_EXECUTION_GUARD',
+                        'development_mode': 'GDAL_IDW', 'algorithm_strategy': 'GDAL_INVDISTNN',
                         'parameters': req, 'backend': backend, 'source': {**source_receipt, 'sha256After': source_receipt['sha256']},
                         'limits': limits, 'outputs': artifacts, 'grid': grid, 'crs': crs_receipt, 'value_unit': req['valueUnit'],
                         'samples': counts, 'validation': summary['validation'], 'limitations': LIMITATIONS,
@@ -162,7 +161,7 @@ def main():
                            'GDAL_PAM_ENABLED': 'NO', 'PROJ_NETWORK': 'OFF', 'OPENBLAS_NUM_THREADS': '1', 'OMP_NUM_THREADS': '1'})
         # Prevent inherited database, PROJ and GDAL settings from changing local driver behavior.
         for key in set(os.environ) - {'GDAL_CONFIG_FILE', 'GDAL_DRIVER_PATH', 'GDAL_PYTHON_DRIVER_PATH', 'GDAL_PAM_ENABLED',
-                                      'PROJ_NETWORK', 'OPENBLAS_NUM_THREADS', 'OMP_NUM_THREADS', 'HOME', 'TMPDIR', 'LANG', 'LC_ALL'}:
+                                      'PROJ_NETWORK', 'OPENBLAS_NUM_THREADS', 'OMP_NUM_THREADS', 'GDAL_CACHEMAX', 'HOME', 'TMPDIR', 'LANG', 'LC_ALL'}:
             del os.environ[key]
         memory = job['limits']['memoryBytes']
         _, as_hard = resource.getrlimit(resource.RLIMIT_AS)

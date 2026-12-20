@@ -306,7 +306,9 @@ class Runner {
   constructor(private readonly ctx: Context, private readonly config: z.infer<typeof configSpec>) {}
 
   private async worker(stage: string, signal: AbortSignal, mode: 'probe' | 'agreement' | 'prepare' = 'prepare') {
-    const stdout = await runStaged({ worker: join(app, 'backend.py'), root: join(stage, 'input'),
+    const stdout = await runStaged({
+      governance: { workload: 'raster_heavy', cpuThreads: 1, gdalCacheMiB: 32 },
+      worker: join(app, 'backend.py'), root: join(stage, 'input'),
       output: join(stage, 'output'), args: mode === 'prepare' ? [] : ['--' + mode], stdoutBytes: 8192 }, signal)
     const value: unknown = JSON.parse(stdout)
     const validated = workerReply.safeParse(value)
@@ -379,17 +381,19 @@ class Runner {
         const magic = bytes.subarray(0, 4).toString('hex')
         if (bytes.length !== Number(entry.size) || (magic !== '49492a00' && magic !== '4d4d002a')) return fail('OUTPUT_QC_FAILED')
         const { status: _status, ...gridAndCounts } = result
+        const referenceMask = request.outputDir + '/reference-mask.tif'
+        const rasterHash = sha(bytes)
         const summary = {
           schema_id: 'gis-harness/reference-mask-result@1.0', status: 'SUCCEEDED', recipe_id: recipe,
           call_id: String(exec.callId), session_id: sessionId,
           sourceType, classSchema: declaration.classSchema,
           axisOrder: result.coordinateUnit === 'degree' ? 'longitude,latitude' : 'easting,northing',
           outputDatatype: 'Byte', outputNoData: 0, outputUnknown: 255, ...gridAndCounts,
-          referenceMask: request.outputDir + '/reference-mask.tif', classLabelsRef: request.outputDir + '/classes.json',
+          referenceMask, classLabelsRef: request.outputDir + '/classes.json',
+          output: { path: referenceMask, sha256: rasterHash, sizeBytes: bytes.length, mediaType: 'image/tiff' },
           receiptRef: request.outputDir + '/receipt.json',
           labelsEvidence: 'DECLARED_REFERENCE', scientificValidation: 'UNVERIFIED',
         } as const
-        const rasterHash = sha(bytes)
         const labels = jsonBytes({
           schema_id: 'gis-harness/reference-label-raster@1.0', raster_ref: summary.referenceMask, raster_sha256: rasterHash,
           classSchema: declaration.classSchema, classes: declaration.classes, noData: 0, unknown: 255,
@@ -527,7 +531,7 @@ class Runner {
       const [width, height] = result.data.grid.dimensions
       if (regions.some(region => region.column + region.width > width || region.row + region.height > height)) return fail('OUTPUT_QC_FAILED')
       const scores = summarizeMatrices(result.data, regions, labels)
-      const summary = {
+      const readback = {
         schema_id: 'gis-harness/label-agreement-result@1.0', status: 'SUCCEEDED',
         recipe_id: 'gdal_label_agreement_v1', session_id: sessionId, call_id: String(exec.callId),
         caseRef: request.caseRef, referenceTime: reference.sourceTime, candidateTime: candidate.sourceTime,
@@ -537,12 +541,16 @@ class Runner {
         agreementRef: request.outputDir + '/agreement.json', receiptRef: request.outputDir + '/receipt.json',
         evidence: 'DECLARED_LABEL_AGREEMENT', trainingIndependence: 'UNVERIFIED', scientificValidation: 'UNVERIFIED',
       } as const
-      const report = jsonBytes(summary)
       const detail = jsonBytes({
-        ...summary, schema_id: 'gis-harness/label-agreement-matrices@1.0',
+        ...readback, schema_id: 'gis-harness/label-agreement-matrices@1.0',
         matrixAxes: { rows: 'reference', columns: 'candidate' },
         matrixLabels: labels, matrix: scores.overallMatrix, regions: scores.regions, byClass: scores.byClass,
       })
+      const detailHash = sha(detail)
+      const summary = {
+        ...readback, output: { path: readback.agreementRef, sha256: detailHash, sizeBytes: detail.length, mediaType: 'application/json' },
+      }
+      const report = jsonBytes(summary)
       const receipt = jsonBytes({
         ...summary, schema_id: 'gis-harness/label-agreement-receipt@1.0', plugin: name, plugin_version: version, tool: agreementTool,
         parameters: request, reference, candidate, regionDeclaration: windows.data,
@@ -550,7 +558,7 @@ class Runner {
         backend: { ...backend, variant: profile.variant, proj_database_sha256: profile.projDatabaseSha256 },
         execution: { state: 'completed', exitCode: 0, started_at: started, verified_at: new Date().toISOString(), limits, threads: 1 },
         qc: { structural: 'PASS', gridAndCounts: 'PASS', science: 'UNVERIFIED' },
-        outputs: { 'agreement.json': { sha256: sha(detail), bytes: detail.length },
+        outputs: { 'agreement.json': { sha256: detailHash, bytes: detail.length },
           'summary.json': { sha256: sha(report), bytes: report.length } },
       })
       await commit({ 'agreement.json': detail, 'summary.json': report, 'receipt.json': receipt }, inputs, summary.receiptRef)

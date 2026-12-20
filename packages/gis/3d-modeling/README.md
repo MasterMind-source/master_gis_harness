@@ -39,6 +39,10 @@ The OBJ subset accepts UTF-8 comments, one optional object name before vertices,
 
 Read `mesh.obj`, `summary.json` and `receipt.json` in the new run directory. Boundary, nonmanifold and same-direction shared edges are counted over surviving faces before and after welding. Coordinate frame and unit are copied from the deployment approval. Cancellation waits for worker exit. `OUTPUT_COMMITTED` points to the receipt when cancellation races publication. `OUTCOME_UNKNOWN` blocks the instance pending review.
 
+The worker reopens the OBJ and checks its exact decimal vertices and remapped face indices. The summary includes vertex bounds in the approved source units.
+
+The tool returns `evidence` and records its `gis.receipt.v2` fields in `receipt.json`. Each measurement references the SHA-256 of the primary artifact. The worker requests one CPU thread through the resource broker.
+
 ## Dev Note
 
 None.

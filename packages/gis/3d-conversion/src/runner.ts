@@ -9,7 +9,8 @@ import { tmpdir } from 'node:os'
 import { dirname,isAbsolute,join,relative,resolve,sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { z } from 'zod'
-import { artifacts, parameters, workerReply, sourceParts, surfaceFiles, surfaceReply, type ConvertArgs, type SurfaceArgs } from './contract.ts'
+import { artifacts, formats, workerReply, sourceParts, surfaceFiles, surfaceReply, type ConvertArgs, type SurfaceArgs } from './contract.ts'
+import { receiptEvidence, workflowContract } from './v8.ts'
 import type { Config, Dataset, Frame } from './index.ts'
 
 const app = dirname(fileURLToPath(import.meta.url))
@@ -17,6 +18,17 @@ const digest = (data: Uint8Array) => createHash('sha256').update(data).digest('h
 const id = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/u
 const hash = /^[a-f0-9]{64}$/u
 const outputName = /^[A-Za-z][A-Za-z0-9_-]{0,79}$/u
+const surfaceSpec = z.strictObject({
+  dataset_ref: z.string().regex(id), revision: z.string().regex(hash), output_dir: z.string().regex(outputName),
+})
+const requestSpec = z.strictObject({
+  schema_version: z.literal('1'), operation: z.literal('format'), target_format: z.enum(formats),
+  input: z.strictObject({ dataset_ref: z.string().regex(id), revision: z.string().regex(hash),
+    source_format: z.enum(formats), frame_ref: z.string().regex(id) }),
+  loss_policy: z.literal('reject_loss'), max_coordinate_error_m: z.number().min(1e-14).max(0.01),
+  output_dir: z.string().regex(outputName),
+})
+const unknownHeight = /^(?:unknown|undefined|unspecified|none|null|n\/?a|未知|未指定)$/iu
 const messages = {
   INVALID_ARGUMENT: 'Use registered PLY or model package inputs and a bounded format-only request.',
   UNSUPPORTED_FORMAT: 'Use the approved ASCII PLY triangle mesh and three_d_model/1 format pair.',
@@ -44,7 +56,7 @@ function fail(code: Code): never {
 }
 
 function clean(value: string, cap: number): boolean {
-  return value.length > 0 && value.length <= cap && !/[\x00-\x1f\x7f]/u.test(value)
+  return value.trim().length > 0 && value.length <= cap && !/[\x00-\x1f\x7f]/u.test(value)
 }
 
 function relativePath(path: string): boolean {
@@ -110,7 +122,7 @@ export class ModelRunner {
     for (const surface of config.surfaces ?? []) {
       if (!id.test(surface.id) || this.surfaces.has(surface.id) || !hash.test(surface.revision)
         || !relativePath(surface.path) || !/\.tiff?$/iu.test(surface.path)
-        || !clean(surface.heightReference, 240)) fail('INVALID_ARGUMENT')
+        || !clean(surface.heightReference, 240) || unknownHeight.test(surface.heightReference.trim())) fail('INVALID_ARGUMENT')
       this.surfaces.set(surface.id, { ...surface })
     }
     for (const frame of frames) {
@@ -119,9 +131,9 @@ export class ModelRunner {
       if (frame.kind === 'LOCAL_UNREFERENCED') {
         if (horizontalEpsg !== undefined || originM != null || heightReference !== undefined) fail('CRS_MISMATCH')
       } else {
-        if (!horizontalEpsg || !originM || originM.length !== 3
+        if (!Number.isSafeInteger(horizontalEpsg) || !originM || originM.length !== 3
           || originM.some(value => !Number.isFinite(value) || Math.abs(value) > 100_000_000)) fail('CRS_MISMATCH')
-        if (!heightReference || !clean(heightReference, 240)) fail('VERTICAL_REFERENCE_UNKNOWN')
+        if (!heightReference || !clean(heightReference, 240) || unknownHeight.test(heightReference.trim())) fail('VERTICAL_REFERENCE_UNKNOWN')
       }
       this.frames.set(frame.id, { ...frame, ...(originM ? { originM: [...originM] } : {}) })
     }
@@ -183,8 +195,7 @@ export class ModelRunner {
       if (this.ctx.sessions.get(session.id) !== session || policy.workspaceRoot !== workspace || policy.mode === 'read-only') fail('PATH_DENIED')
     }
     verifyAccess()
-    if (Object.keys(args).some(key => !Object.hasOwn(parameters, key)) || !outputName.test(args.output_dir)
-      || args.max_coordinate_error_m < 1e-14 || args.max_coordinate_error_m > 0.01) fail('INVALID_ARGUMENT')
+    if (!requestSpec.safeParse(args).success) fail('INVALID_ARGUMENT')
     const dataset = this.datasets.get(args.input.dataset_ref)
     if (!dataset) fail('PATH_DENIED')
     if (dataset.format !== args.input.source_format || dataset.format === args.target_format) fail('UNSUPPORTED_FORMAT')
@@ -239,15 +250,20 @@ export class ModelRunner {
       const files = await this.readOutputs(join(stage, 'out'), result.artifacts, signal, agreed)
       const model = files.get('model.json')
       if (!model || digest(model) !== result.model_revision) fail('QC_FAILED')
+      const dir = 'runs/' + args.output_dir
+      const evidence = receiptEvidence(dir + '/model.json', model, [
+        ['vertices', result.counts.vertices, 'vertices', 'Round-trip model vertices', 'counts.vertices'],
+        ['triangles', result.counts.triangles, 'triangles', 'Round-trip model triangles', 'counts.triangles'],
+      ])
+      this.addEvidence(files, evidence)
       await this.publish(parent, approved, args.output_dir, files, signal, async () => {
         for (const [path, version] of versions) await unchanged(path, version)
         verifyAccess()
       })
-      const dir = 'runs/' + args.output_dir
       return {
         schema_version: '1' as const, ok: true as const, operation: 'format' as const, ...receipt,
         artifact_ref: dir, target_format: args.target_format, model_revision: result.model_revision,
-        counts: result.counts, coordinate_context_ref: dir + '/model.json',
+        counts: result.counts, evidence, coordinate_context_ref: dir + '/model.json',
         loss_summary: result.loss_summary, qc: result.qc, limitations: result.limitations, receipt_ref: dir + '/receipt.json',
       }
     } catch (error) {
@@ -257,6 +273,7 @@ export class ModelRunner {
       }
       if (this.unknownExit) fail('RECOVERY_REQUIRED')
       if (signal.aborted) fail(exec.signal.aborted || this.lifecycle.signal.aborted ? 'CANCELLED' : 'TIMEOUT')
+      if (error instanceof SandboxError && error.denial) throw error
       if (error instanceof Error && 'code' in error && typeof error.code === 'string' && Object.hasOwn(messages, error.code)) throw error
       fail('QC_FAILED')
     } finally {
@@ -275,7 +292,7 @@ export class ModelRunner {
       if (this.ctx.sessions.get(session.id) !== session || policy.workspaceRoot !== workspace || policy.mode === 'read-only') fail('PATH_DENIED')
     }
     verifyAccess()
-    if (!outputName.test(args.output_dir)) fail('INVALID_ARGUMENT')
+    if (!surfaceSpec.safeParse(args).success) fail('INVALID_ARGUMENT')
     const surface = this.surfaces.get(args.dataset_ref)
     if (!surface) fail('PATH_DENIED')
     if (surface.revision !== args.revision) fail('INPUT_CHANGED')
@@ -310,12 +327,18 @@ export class ModelRunner {
       if (!glb || glb.length !== geo.bytes || digest(glb) !== geo.sha256
         || glb.toString('ascii', 0, 4) !== 'glTF' || glb.readUInt32LE(4) !== 2
         || glb.readUInt32LE(8) !== glb.length) fail('QC_FAILED')
+      const dir = 'assets/' + args.output_dir
+      const evidence = receiptEvidence(dir + '/surface.glb', glb, [
+        ['vertices', geo.vertexCount, 'vertices', 'Grid mesh vertices', 'vertexCount'],
+        ['triangles', geo.triangleCount, 'triangles', 'Grid mesh triangles', 'triangleCount'],
+        ['coordinateErrorM', geo.coordinateErrorM, 'm', 'Maximum float32 coordinate discrepancy', 'coordinateErrorM'],
+      ])
+      this.addEvidence(files, evidence)
       await this.publish(parent, approved, args.output_dir, files, signal, async () => {
         await unchanged(source, version)
         verifyAccess()
       })
-      const dir = 'assets/' + args.output_dir
-      return { ok: true, ...receipt, ...geo, objectId: surface.id, heightReference: surface.heightReference,
+      return { ok: true as const, ...receipt, ...geo, evidence, objectId: surface.id, heightReference: surface.heightReference,
         artifact_ref: dir + '/surface.glb', receipt_ref: dir + '/receipt.json', sourceSha256: surface.revision }
     } catch (error) {
       if (SandboxError.requiresInspection(error)) {
@@ -324,6 +347,7 @@ export class ModelRunner {
       }
       if (this.unknownExit) fail('RECOVERY_REQUIRED')
       if (signal.aborted) fail(exec.signal.aborted || this.lifecycle.signal.aborted ? 'CANCELLED' : 'TIMEOUT')
+      if (error instanceof SandboxError && error.denial) throw error
       if (error instanceof Error && 'code' in error && typeof error.code === 'string' && Object.hasOwn(messages, error.code)) throw error
       fail('QC_FAILED')
     } finally {
@@ -341,6 +365,7 @@ export class ModelRunner {
     const files=new Map<string,Buffer>()
     let total=0
     for (const item of index) {
+      if (!expected.includes(item.name)) fail('QC_FAILED')
       const bytes=await readPinned(join(out,item.name),this.config.maxOutputBytes-total,signal)
       if (digest(bytes)!==item.sha256 || bytes.length!==item.bytes) fail('QC_FAILED')
       total+=bytes.length
@@ -349,13 +374,22 @@ export class ModelRunner {
     return files
   }
 
+  private addEvidence(files: Map<string, Buffer>, evidence: ReturnType<typeof receiptEvidence>) {
+    const bytes = files.get('receipt.json') ?? fail('QC_FAILED')
+    const receipt = z.record(z.string(), z.json()).parse(JSON.parse(bytes.toString('utf8')))
+    files.set('receipt.json', Buffer.from(JSON.stringify({ ...receipt, ...evidence }) + '\n'))
+    if ([...files.values()].reduce((sum, file) => sum + file.length, 0) > this.config.maxOutputBytes) fail('BUDGET_EXCEEDED')
+  }
+
   private async publish(parent: string, approved: BigIntStats, output: string, data: ReadonlyMap<string, Buffer>,
     signal: AbortSignal, verify: () => Promise<void>) {
     await publishArtifacts(parent, output, Object.fromEntries(data), signal, verify, approved)
   }
 
   private async worker(stage: string, signal: AbortSignal, probe: boolean): Promise<unknown> {
-    const stdout = await runStaged({ worker: join(app, 'backend.py'), root: stage,
+    const stdout = await runStaged({
+      governance: { workload: workflowContract['three_d.convert'].resourceClass, cpuThreads: 1 },
+      memoryBytes: 1_200_000_000, outputBytes: this.config.maxOutputBytes, worker: join(app, 'backend.py'), root: stage,
       output: join(stage, 'out'), probe, stdoutBytes: 32_768, cwd: 'scratch' }, signal)
     signal.throwIfAborted()
     return JSON.parse(stdout)

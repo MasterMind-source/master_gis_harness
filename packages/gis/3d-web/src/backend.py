@@ -83,15 +83,16 @@ def check_nodes(doc):
             'UNSUPPORTED_GLB')
     roots=index(scenes,0).get('nodes')
     require(isinstance(roots,list) and len(roots)==1,'UNSUPPORTED_GLB')
-    pending=roots.copy()
-    seen=set()
-    meshes_seen=0
+    pending = [(roots[0], (0, 1, 2), (1, 1, 1), (0, 0, 0))]
+    seen = set()
+    selected = None
     while pending:
-        ref=pending.pop()
+        ref, parent_axes, parent_signs, parent_offset = pending.pop()
         node=index(nodes,ref)
         require(ref not in seen)
         seen.add(ref)
         require(not {'weights','skin','camera','rotation','scale'} & node.keys(),'UNSUPPORTED_GLB')
+        axes, signs, offset = (0, 1, 2), (1, 1, 1), (0, 0, 0)
         if 'matrix' in node:
             matrix=node['matrix']
             vector(matrix,16,LIMITS['maxLocalPositionM'])
@@ -99,16 +100,24 @@ def check_nodes(doc):
             rows=[matrix[i:12:4] for i in range(3)]
             require(all(set(row)<={-1,0,1} and sum(map(abs,row))==1 for row in rows)
                     and all(sum(abs(row[i]) for row in rows)==1 for i in range(3)),'UNSUPPORTED_GLB')
+            axes = tuple(next(i for i, v in enumerate(row) if v) for row in rows)
+            signs = tuple(row[axis] for row, axis in zip(rows, axes, strict=True))
+            offset = matrix[12:15]
         if 'translation' in node:
-            vector(node['translation'],3,LIMITS['maxLocalPositionM'])
+            offset = node['translation']
+            vector(offset, 3, LIMITS['maxLocalPositionM'])
+        placed_axes = tuple(axes[axis] for axis in parent_axes)
+        placed_signs = tuple(parent_signs[i] * signs[axis] for i, axis in enumerate(parent_axes))
+        placed_offset = tuple(parent_offset[i] + parent_signs[i] * offset[axis] for i, axis in enumerate(parent_axes))
+        vector(list(placed_offset), 3, LIMITS['maxLocalPositionM'])
         children=node.get('children',[])
         require(isinstance(children,list) and len(children)<=len(nodes))
-        pending.extend(children)
+        pending.extend((child, placed_axes, placed_signs, placed_offset) for child in children)
         if 'mesh' in node:
-            index(meshes,node['mesh'])
-            meshes_seen+=1
-    require(len(seen)==len(nodes) and meshes_seen==1,'UNSUPPORTED_GLB')
-    return meshes[0]
+            require(selected is None, 'UNSUPPORTED_GLB')
+            selected = index(meshes, node['mesh']), placed_axes, placed_signs, placed_offset
+    require(len(seen) == len(nodes) and selected is not None, 'UNSUPPORTED_GLB')
+    return selected
 
 
 def accessor(doc, data, number):
@@ -140,12 +149,13 @@ def accessor(doc, data, number):
 
 def inspect(path):
     doc,data=decode(path.read_bytes())
-    mesh=check_nodes(doc)
+    mesh, axes, signs, offset = check_nodes(doc)
     primitives=mesh.get('primitives')
     require(isinstance(primitives,list) and 1<=len(primitives)<=8,'UNSUPPORTED_GLB')
     require(isinstance(doc.get('accessors'),list) and len(doc['accessors'])<=LIMITS['maxAccessors'] and
             isinstance(doc.get('bufferViews'),list),'UNSUPPORTED_GLB')
     vertices=triangles=0
+    mins, maxs = [math.inf] * 3, [-math.inf] * 3
     for primitive in primitives:
         require(isinstance(primitive,dict) and type(primitive.get('mode',4)) is int and primitive.get('mode',4)==4,
                 'UNSUPPORTED_GLB')
@@ -154,7 +164,12 @@ def inspect(path):
         positions,count,points=accessor(doc,data,attributes['POSITION'])
         require(positions['type']=='VEC3' and positions['componentType']==5126 and not positions.get('normalized',False),
                 'UNSUPPORTED_GLB')
-        require(all(all(abs(v)<=LIMITS['maxLocalPositionM'] for v in point) for point in points),'BUDGET_EXCEEDED')
+        for point in points:
+            require(all(abs(v) <= LIMITS['maxLocalPositionM'] for v in point), 'BUDGET_EXCEEDED')
+            for i, axis in enumerate(axes):
+                value = signs[i] * point[axis] + offset[i]
+                require(abs(value) <= LIMITS['maxLocalPositionM'], 'BUDGET_EXCEEDED')
+                mins[i], maxs[i] = min(mins[i], value), max(maxs[i], value)
         vertices+=count
         require(vertices<=LIMITS['maxVertices'],'BUDGET_EXCEEDED')
         for semantic,ref in attributes.items():
@@ -167,11 +182,12 @@ def inspect(path):
             require(indices['type']=='SCALAR' and indices['componentType'] in {5121,5123,5125}
                     and not indices.get('normalized',False))
             require(all(i<count for (i,) in items))
-        require(index_count%3==0)
+        require(index_count >= 3 and index_count % 3 == 0)
         triangles+=index_count//3
         require(triangles<=LIMITS['maxTriangles'],'BUDGET_EXCEEDED')
     require(triangles>0)
-    return dict(primitives=len(primitives),vertices=vertices,triangles=triangles)
+    return (dict(primitives=len(primitives), vertices=vertices, triangles=triangles),
+            dict(minM=mins, maxM=maxs))
 
 
 def main():
@@ -185,7 +201,8 @@ def main():
         as_limit = min(as_limit, as_hard)
     for kind,limit in ((resource.RLIMIT_AS,as_limit),(resource.RLIMIT_CPU,LIMITS['cpuSeconds'])):
         resource.setrlimit(kind,(limit,limit))
-    return dict(status='ok',counts=inspect(Path('/input/model.glb')),**identity)
+    counts, bounds = inspect(Path('/input/model.glb'))
+    return dict(status='ok', counts=counts, bounds=bounds, **identity)
 
 
 if __name__=='__main__':

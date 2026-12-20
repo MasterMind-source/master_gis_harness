@@ -230,7 +230,7 @@ def content_bounds(path, vertex_room, triangle_room):
         if 'indices' in primitive:
             triangle_indices, indices = records(doc, data, primitive['indices'], 'SCALAR', GLB_TYPES, 3*(triangle_room-triangles))
             require(all(i < count for (i,) in indices), 'INVALID_GLB')
-        require(triangle_indices % 3 == 0, 'INVALID_GLB')
+        require(triangle_indices >= 3 and triangle_indices % 3 == 0, 'INVALID_GLB')
         triangles += triangle_indices // 3
         require(triangles <= triangle_room, 'BUDGET_EXCEEDED')
         for point in points:
@@ -294,12 +294,16 @@ def validate(root, declared):
         counts['contents'] += 1
         mins,maxs,vertices,triangles = content_bounds(root.joinpath(*PurePosixPath(uri).parts),
             LIMITS['maxVertices']-counts['vertices'], LIMITS['maxTriangles']-counts['triangles'])
+        absolute_min, absolute_max = sum_xyz(mins, world_offset), sum_xyz(maxs, world_offset)
+        for corner in (absolute_min, absolute_max):
+            for coordinate in corner:
+                metric(coordinate, 'BOUNDS_MISMATCH')
         overrun = check_inside(mins, maxs, bounds)
         counts['maxBoundsOverrunM'] = max(overrun, counts['maxBoundsOverrunM'])
         counts['vertices'] += vertices
         counts['triangles'] += triangles
         items.append(dict(uri=uri, depth=depth, vertices=vertices, triangles=triangles,
-                          minM=sum_xyz(mins,world_offset), maxM=sum_xyz(maxs,world_offset)))
+                          minM=absolute_min, maxM=absolute_max))
 
     walk(tileset['root'], 0, total_error, None, (0,0,0))
     require(seen == declared and seen, 'CLOSURE_MISMATCH')

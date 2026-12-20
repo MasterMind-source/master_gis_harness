@@ -44,6 +44,14 @@
         }
       }
     },
+    "gis-geoai-vision-guide": {
+      "id": "gis-geoai-vision-guide",
+      "name": "@deepseek-ai/dsh-gis-geoai-lab/vision-guide"
+    },
+    "gis-geoai-tabular-ml": {
+      "id": "gis-geoai-tabular-ml",
+      "name": "@deepseek-ai/dsh-gis-geoai-lab/tabular-ml"
+    },
     "gis-data-workspace": {
       "id": "gis-data-workspace",
       "name": "@deepseek-ai/dsh-gis-data-workspace"
@@ -637,7 +645,9 @@
         "skill-gis-job-recovery",
         "skill-vector-overlay-topology",
         "skill-spatiotemporal-analysis",
-        "skill-scientific-claims-review"
+        "skill-scientific-claims-review",
+        "skill-geoai-hardware-evaluation",
+        "skill-geoai-spatial-machine-learning"
       ],
       "userOnly": [
         "skill-gis-environment-diagnosis"
@@ -781,7 +791,9 @@
         "gis-workbench-policy",
         "skill-filesystem",
         "tool-skill",
-        "skill-gis-bundled"
+        "skill-gis-bundled",
+        "gis-geoai-vision-guide",
+        "gis-geoai-tabular-ml"
       ],
       "discovery": null,
       "optional": [],
@@ -791,7 +803,18 @@
         "skill-plugin-manifest-audit",
         "skill-gis-resource-pack-build",
         "skill-mcp-client-integration",
-        "skill-native-mcp-routing"
+        "skill-native-mcp-routing",
+        "skill-geoai-hardware-evaluation",
+        "skill-geoai-object-detection",
+        "skill-geoai-semantic-segmentation",
+        "skill-geoai-change-detection"
+      ],
+      "launcherCoreSkills": [
+        "skill-geodata-intake",
+        "skill-crs-and-measurements",
+        "skill-map-delivery-qc",
+        "skill-gis-task-planning",
+        "skill-gis-job-recovery"
       ],
       "userOnly": [
         "skill-gis-environment-diagnosis"

@@ -60,6 +60,10 @@ Discovery reads direct children in native directory order, skipping offset posit
 
 None.
 
+## Workflow execution
+
+The workflow declarations in package.json require workspace authorization and identify directory initialization as a write operation. File reference versions are opaque freshness tokens.
+
 ## Model Experience
 
 ### Session context

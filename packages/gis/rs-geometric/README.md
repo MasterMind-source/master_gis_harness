@@ -45,6 +45,8 @@ The result reports five 32×32 gradient windows, a ±8 pixel search, normalized 
 
 Linux x64, Fedora 43, CPython 3.14, GDAL 3.11.5, PROJ 9.6.2 (pinned proj.db), NumPy 2.3.5, Bubblewrap, and GNU coreutils. The package ships its worker and profile, and uses the operator-provisioned runtime. Native DSH tools, sessions, sandbox policy, and local subprocess are the host services. Inputs are standard files. GIS plugin dependencies are zero.
 
+The diagnostic applies finite band calibration and checks that reported offsets agree across noncollinear windows. The result reports the accepted-window count bound to the diagnostic JSON. The tool result and receipt include `gis.receipt.v2` facts tied to the SHA-256 of the primary artifact.
+
 ## Dev Note
 
 None.

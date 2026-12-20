@@ -1,11 +1,14 @@
 /** Sandboxed worker execution and bounded receipt validation. @module */
 import { SandboxError, withWorkspace } from '@deepseek-ai/dsh-gis-sandbox-runner'
+import { emitReceiptV2 } from '@deepseek-ai/dsh-gis-plugin-catalog/contracts'
 import type { Context } from '@deepseek-ai/cordis'
 
 import { isAbsolute, resolve, sep } from 'node:path'
 import type { Config } from './index.ts'
 import { failure, parseReceipt } from './schema.ts'
 import type { CallIdentity, Receipt, Request } from './schema.ts'
+
+type ReceiptV2 = ReturnType<typeof emitReceiptV2<Receipt>>
 
 const ceilings = {
   maxFileBytes: 536870912, maxCells: 262_144,
@@ -17,7 +20,7 @@ const ceilings = {
 /** One local worker at a time; retain private files if process exit cannot be confirmed. */
 export class HydroRunner {
   private readonly lifetime = new AbortController()
-  private pending: Promise<Receipt> | undefined
+  private pending: Promise<ReceiptV2> | undefined
   private exitUnknown = false
   private readonly options: Config
 
@@ -46,9 +49,9 @@ export class HydroRunner {
    * @param root - authenticated Session workspace.
    * @param caller - native cancellation signal.
    * @param identity - authenticated Session and call IDs.
-   * @returns Validated receipt after the worker exits and its temporary files are removed.
+   * @returns Published receipt with digest-bound facts validated before commit.
    */
-  async execute(request: Request, root: string, caller: AbortSignal, identity: CallIdentity): Promise<Receipt> {
+  async execute(request: Request, root: string, caller: AbortSignal, identity: CallIdentity): Promise<ReceiptV2> {
     if (this.lifetime.signal.aborted || this.exitUnknown) throw failure('BACKEND_UNAVAILABLE', 'Worker is not available')
     if (this.pending) throw failure('BUSY', 'Wait for the active terrain call to finish')
     const pending = this.run(request, root, caller, identity)
@@ -59,7 +62,7 @@ export class HydroRunner {
     } finally { this.pending = undefined }
   }
 
-  private async run(request: Request, root: string, caller: AbortSignal, identity: CallIdentity): Promise<Receipt> {
+  private async run(request: Request, root: string, caller: AbortSignal, identity: CallIdentity): Promise<ReceiptV2> {
     const { python: _python, trustedRoots, gdalVersion, pyshedsVersion, flatEpsilonMetres, ...limits } = this.options
     const signal = AbortSignal.any([caller, this.lifetime.signal, AbortSignal.timeout(limits.timeoutMs)])
     const check = () => {
@@ -72,11 +75,10 @@ export class HydroRunner {
       ...request, root, trustedRoots, gdalVersion, pyshedsVersion, flatEpsilonMetres, limits, context: identity,
     })
     if (Buffer.byteLength(job) > 65536) throw failure('INPUT', 'Terrain request exceeds the job byte limit')
-    return await withWorkspace({ worker: this.backend, fields: ['dem'],
-      target: 'output_dir', stdoutBytes: 16_384, directory: true }, JSON.parse(job) as object, signal, (text) => {
-      const receipt = parseReceipt(text, request, identity, this.options)
-      return receipt
-    })
+    return await withWorkspace({
+      governance: { workload: 'raster_heavy', cpuThreads: 1, gdalCacheMiB: 16 },
+      worker: this.backend, fields: ['dem'], target: 'output_dir', stdoutBytes: 16_384, directory: true,
+    }, JSON.parse(job) as object, signal, text => emitReceiptV2(parseReceipt(text, request, identity, this.options)))
   }
 
   /** Cancel the active call and await worker settlement before teardown. */

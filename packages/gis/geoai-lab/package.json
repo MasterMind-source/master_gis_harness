@@ -14,6 +14,14 @@
     "./trainer": {
       "types": "./lib/types/trainer.d.ts",
       "default": "./lib/trainer.js"
+    },
+    "./vision-guide": {
+      "types": "./lib/types/vision-guide.d.ts",
+      "default": "./lib/vision-guide.js"
+    },
+    "./tabular-ml": {
+      "types": "./lib/types/tabular-ml.d.ts",
+      "default": "./lib/tabular-ml.js"
     }
   },
   "scripts": {
@@ -89,6 +97,31 @@
     ],
     "runtimeLayer": "local",
     "permissions": {}
+  },
+  "dshGisExtensions": {
+    "gis-geoai-vision-guide": {
+      "id": "gis-geoai-vision-guide",
+      "kind": "tool",
+      "domain": "geoai",
+      "capabilities": [
+        { "tool": "geoai.plan_hardware" },
+        { "tool": "geoai.scaffold_vision" }
+      ],
+      "receiptVersion": 0,
+      "artifactKinds": [],
+      "runtimeLayer": "host",
+      "permissions": { "readOnly": ["geoai.plan_hardware", "geoai.scaffold_vision"] }
+    },
+    "gis-geoai-tabular-ml": {
+      "id": "gis-geoai-tabular-ml",
+      "kind": "tool",
+      "domain": "geoai",
+      "capabilities": [{ "tool": "geoai.scaffold_tabular" }],
+      "receiptVersion": 0,
+      "artifactKinds": [],
+      "runtimeLayer": "host",
+      "permissions": { "readOnly": ["geoai.scaffold_tabular"] }
+    }
   },
   "requiresExplicitFreeCodeApproval": true
 }

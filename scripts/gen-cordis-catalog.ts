@@ -365,6 +365,7 @@ export const LINK_MAP: Readonly<Record<string, string>> = {
   PlanExecutionObservation: 'gis.md',
   PlanImpact: 'gis.md',
   PlanProposal: 'gis.md',
+  PluginScaffoldResult: 'gis.md',
   PointRequest: 'gis.md',
   PreviewResult: 'gis.md',
   ProfileCompensation: 'gis.md',

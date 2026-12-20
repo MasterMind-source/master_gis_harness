@@ -51,7 +51,7 @@ def inspect_storage(request, cap):
             refuse("validating","INVALID_INPUT")
     numeric_types={"TINYINT","SMALLINT","MEDIUMINT","INT","INTEGER","FLOAT","DOUBLE","REAL","NUMERIC","DECIMAL"}
     try:
-        with closing(sqlite3.connect("file:source.gpkg?mode=ro&immutable=1",uri=True)) as db:
+        with closing(sqlite3.connect(Path(SOURCE).resolve().as_uri()+"?mode=ro&immutable=1",uri=True)) as db:
             db.execute("PRAGMA query_only=ON")
             db.execute("PRAGMA trusted_schema=OFF")
             if db.execute("SELECT type FROM pragma_table_list WHERE schema='main' AND name=?",(layer,)).fetchall()!=[("table",)]:
@@ -91,6 +91,9 @@ def read_frame(job):
     import shapely
 
     request=job["request"]
+    missing_policy=request.get("missing_policy","exclude")
+    if missing_policy not in ("exclude","reject"):
+        refuse("validating","INVALID_INPUT")
     storage_n,crs=inspect_storage(request,job["limits"]["max_features"])
     selected=[request["id_field"]]
     field=request.get("value_field")
@@ -137,11 +140,14 @@ def read_frame(job):
     positions=sorted(np.flatnonzero(valid_geometry.to_numpy() & valid_value),key=lambda pos:ids[pos])
     if not positions:
         refuse("validating","INVALID_GEOMETRY" if source_geometry==n else "INSUFFICIENT_SAMPLE")
+    if missing_policy=="reject" and (source_geometry or excluded_value):
+        refuse("validating","INVALID_GEOMETRY" if source_geometry else "INVALID_INPUT")
     polygons=geometry.iloc[positions].to_list()
     values=None if values is None else values[positions]
     return polygons,[ids[pos] for pos in positions],values,crs,n,source_geometry,excluded_value
 
 def weight_graph(request,limits,polygons,ids,n,bad_geo,bad_value):
+    import numpy as np
     import shapely
     from libpysal.weights import Queen,Rook
 
@@ -165,6 +171,19 @@ def weight_graph(request,limits,polygons,ids,n,bad_geo,bad_value):
                  for key,neighbors in adjacency)
     if not symmetry:
         refuse("weights","WEIGHTS_INVALID")
+    sparse=matrix.sparse
+    degree_counts=sparse.getnnz(axis=1).tolist()
+    expected_s0=len(ids)-degree_counts.count(0) if request["row_standardize"] else edges
+    expected_sums=[1 if degree else 0 for degree in degrees] if request["row_standardize"] else degrees
+    if (degree_counts!=degrees or sparse.nnz!=edges or not math.isclose(matrix.s0,expected_s0,rel_tol=1e-12)
+        or any(not math.isclose(float(value),expected,rel_tol=1e-12)
+               for value,expected in zip(np.asarray(sparse.sum(axis=1)).reshape(-1),expected_sums,strict=True))):
+        refuse("qc","QC_FAILED")
+    for i,(_,neighbors) in enumerate(adjacency):
+        row=sparse.data[sparse.indptr[i]:sparse.indptr[i+1]]
+        expected=1/len(neighbors) if request["row_standardize"] and neighbors else 1
+        if not all(math.isclose(float(weight),expected,rel_tol=1e-12) for weight in row):
+            refuse("qc","QC_FAILED")
     islands=sorted(key for key,neighbors in adjacency if not neighbors)
     if islands!=sorted(matrix.islands) or not math.isfinite(matrix.s0):
         refuse("qc","QC_FAILED")
@@ -200,6 +219,13 @@ def moran(request,limits,matrix,stats,values):
                      permutations=permutations,two_tailed=True)
     if not (math.isfinite(metric.I) and math.isfinite(metric.EI) and len(metric.sim)==permutations
             and np.isfinite(metric.sim).all()):
+        refuse("qc","QC_FAILED")
+    centered=scaled-np.mean(scaled)
+    energy=float(centered@centered)
+    if not math.isfinite(energy) or energy<=0:
+        refuse("analyzing","CONSTANT_FIELD")
+    reference=stats["effective_n"]*float(centered@(matrix.sparse@centered))/(stats["s0"]*energy)
+    if not math.isclose(reference,float(metric.I),rel_tol=1e-12,abs_tol=1e-14):
         refuse("qc","QC_FAILED")
     observed=float(metric.I)
     expected=float(metric.EI)

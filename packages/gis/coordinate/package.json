@@ -72,5 +72,47 @@
         "vector.reproject"
       ]
     }
+  },
+  "workflowContract": {
+    "vector.reproject": {
+      "toolName": "vector.reproject",
+      "contractVersion": "1",
+      "inputs": [
+        {
+          "name": "input",
+          "dataType": "vector",
+          "crsPolicy": "any_declared",
+          "unitPolicy": "any_declared",
+          "required": true,
+          "crsChoices": [
+            "EPSG:4326"
+          ]
+        }
+      ],
+      "outputs": [
+        {
+          "name": "output",
+          "dataType": "vector",
+          "crsPolicy": "projected",
+          "unitPolicy": "meter",
+          "crsFromParam": "targetCrs",
+          "crsChoices": [
+            "EPSG:32654",
+            "EPSG:26918"
+          ]
+        }
+      ],
+      "sideEffects": "workspace_write",
+      "authScope": "workspace",
+      "resourceClass": "vector_heavy",
+      "idempotent": false
+    }
+  },
+  "resourceBudget": {
+    "workload": "vector_heavy",
+    "execution": "sandbox",
+    "cpuThreads": 1,
+    "allowGpu": false,
+    "training": false
   }
 }

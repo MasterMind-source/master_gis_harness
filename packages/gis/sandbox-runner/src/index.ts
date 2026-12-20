@@ -147,6 +147,9 @@ export interface Sandbox {
 
 /** Host refusal. Unknown publication or failed cleanup requires operator inspection. */
 export class SandboxError extends Error {
+  /** A retained GPU requires operator inspection and explicit broker reconciliation. */
+  quarantine?: { deviceUuid: string; reason: string }
+
   /**
    * @param code - Host refusal or settlement status.
    * @param denial - Requested and remaining resources on admission failure.
@@ -226,7 +229,10 @@ export async function withSandbox<T>(spec: SandboxSpec, signal: AbortSignal, ins
   }
 }
 
-type WorkerGrant = Pick<ResourceEstimate, 'cpuThreads' | 'gdalCacheMiB' | 'gpu'> & { heartbeat: () => void; memoryBytes: number }
+type WorkerGrant = Pick<ResourceEstimate, 'cpuThreads' | 'gdalCacheMiB' | 'gpu'> & {
+  heartbeat: (observed?: Record<string, number>) => void
+  memoryBytes: number
+}
 type Trainer = { uuids: string[]; limitMiB: number; pending: boolean }
 
 async function governed<T>(policy: SandboxGovernance | undefined, memoryBytes: number, signal: AbortSignal,
@@ -263,9 +269,9 @@ async function governed<T>(policy: SandboxGovernance | undefined, memoryBytes: n
     const { leaseId, leaseGeneration } = reservation
     broker.start(leaseId, leaseGeneration, workflow?.runId ?? policy?.runId ?? randomUUID())
     const lost = new AbortController()
-    const heartbeat = () => {
+    const heartbeat = (observed?: Record<string, number>) => {
       try {
-        broker.heartbeat(leaseId, leaseGeneration)
+        broker.heartbeat(leaseId, leaseGeneration, observed)
       } catch (error) {
         clearInterval(timer)
         lost.abort(new SandboxError('OUTCOME_UNKNOWN', undefined, error))
@@ -275,6 +281,7 @@ async function governed<T>(policy: SandboxGovernance | undefined, memoryBytes: n
     let outcome = 'failed'
     let quarantine: string | undefined
     let details: object | undefined
+    let failure: unknown
     try {
       const value = await execute(AbortSignal.any([signal, lost.signal]), { ...grant, heartbeat, memoryBytes })
       lost.signal.throwIfAborted()
@@ -282,6 +289,7 @@ async function governed<T>(policy: SandboxGovernance | undefined, memoryBytes: n
       outcome = 'completed'
       return value
     } catch (error) {
+      failure = error
       if (trainer && error instanceof SandboxError
         && ['MONITOR_LOST', 'WATCHDOG_LOST', 'CONTEXT_REMAINS', 'QUARANTINED'].includes(error.code)) {
         quarantine = error.code
@@ -303,7 +311,14 @@ async function governed<T>(policy: SandboxGovernance | undefined, memoryBytes: n
       } catch (error) {
         throw new SandboxError('OUTCOME_UNKNOWN', undefined, error)
       }
-      if (quarantine === 'GPU_QUARANTINED') throw new SandboxError(quarantine)
+      if (grant.gpu && (quarantine || lost.signal.aborted)) {
+        const reason = quarantine ?? 'HEARTBEAT_FAILED'
+        const error = failure instanceof SandboxError && reason !== 'GPU_QUARANTINED'
+          ? failure : new SandboxError('GPU_QUARANTINED', undefined, failure)
+        error.quarantine = { deviceUuid: grant.gpu.deviceUuid, reason }
+        error.message = error.code + ' — GPU ' + grant.gpu.deviceUuid + ' quarantined. Inspect the lease and reconcile before reuse.'
+        throw error
+      }
     }
   } finally {
     if (!policy?.broker) broker.close()
@@ -503,6 +518,63 @@ export async function publishArtifacts(root: string, path: string, products: Rec
 
 export { runStaged, withWorkspace } from './adapters.ts'
 
+/** A path relative to a trusted publication root and its independently retained digest. */
+export interface StaticArtifactRef {
+  path: string
+  sha256: string
+}
+
+/**
+ * Stage digest-bound copies for read-only verification in the local pinned CPU image.
+ * @param request - Trusted absolute root and model, plus optional spatial metrics JSON.
+ * @param signal - Cancellation. Waits for the helper to settle and clean up the container.
+ * @returns Untrusted worker JSON for the calling adapter to validate.
+ */
+export function evaluateStatic(request: { root: string; model: StaticArtifactRef; metrics?: StaticArtifactRef },
+  signal: AbortSignal): Promise<unknown> {
+  return governed({ workload: 'geoai_eval', cpuThreads: 1 }, 2 ** 31, signal, async (active, grant) => {
+    active.throwIfAborted()
+    const child = spawn('/usr/bin/python3', ['-IBu', join(import.meta.dirname, '../host/gpu.py'), '--static-eval'], {
+      env: { PATH: '/usr/bin:/bin', HOME: process.env.HOME, DOCKER_HOST: 'unix:///var/run/docker.sock' },
+      stdio: ['pipe', 'pipe', 'ignore'],
+    })
+    const exit = new Promise<number | null>(resolve => child.once('close', resolve))
+    let failure: unknown
+    child.on('error', (error) => { failure = error })
+    child.stdin.on('error', (error) => { failure = error })
+    const cancel = () => { child.kill('SIGTERM') }
+    active.addEventListener('abort', cancel, { once: true })
+    child.stdin.end(JSON.stringify({ ...request, ram: grant.memoryBytes }) + '\n')
+    try {
+      const parts: Buffer[] = []
+      let size = 0
+      for await (const part of child.stdout as AsyncIterable<Buffer>) {
+        const bytes = Buffer.from(part)
+        size += bytes.length
+        if (size <= 16384) parts.push(bytes)
+      }
+      const code = await exit
+      let result: unknown
+      try { result = JSON.parse(Buffer.concat(parts).toString('utf8')) } catch (_error) { /* Invalid helper output. */ }
+      if (size <= 16384 && result && typeof result === 'object' && 'error' in result &&
+          typeof result.error === 'string' && /^[A-Z_]{1,48}$/.test(result.error)) {
+        if (result.error === 'CLEANUP_FAILED') throw new SandboxError(result.error)
+        active.throwIfAborted()
+        throw new SandboxError(result.error)
+      }
+      if (failure || size > 16384 || code !== 0 || !result) {
+        if (active.aborted && size === 0 && code === null) active.throwIfAborted()
+        throw new SandboxError('OUTCOME_UNKNOWN', undefined, failure)
+      }
+      active.throwIfAborted()
+      return result
+    } finally {
+      active.removeEventListener('abort', cancel)
+      await exit
+    }
+  })
+}
+
 /**
  * Run the local fixed-image supervisor. Closing the control pipe without cancellation quarantines the GPU.
  * @param request - Operator-selected image, limits, private experiment directory and optional exact gpuDeviceUuid.
@@ -514,8 +586,19 @@ export async function superviseGpu(request: object, signal: AbortSignal, observe
   signal.throwIfAborted()
   const workflow = execution.getStore()
   if (workflow?.budget.allowGpu === false) throw new SandboxError('BUDGET_GPU_DISALLOWED')
+  const mode = 'mode' in request ? request.mode : undefined
+  const allowed = new Set(['status', 'image', 'trainerSha256', 'directory', 'mode', 'allocatorFraction',
+    'nvmlLimitBytes', 'nvmlPollMs', 'cgroupRamBytes', 'timeoutMs', 'gpuDeviceUuid'])
+  if (mode === 'vision') allowed.add('driver')
+  if (mode === 'yolo_detect') allowed.add('detection')
+  if (Object.keys(request).some(key => !allowed.has(key)) ||
+    (mode !== undefined && mode !== 'train' && mode !== 'oom' && mode !== 'vision' && mode !== 'yolo_detect')) {
+    throw new SandboxError('BLOCKED_NO_HW_VRAM_ISOLATION')
+  }
   const uuid = 'gpuDeviceUuid' in request ? request.gpuDeviceUuid : undefined
   if (uuid !== undefined && (typeof uuid !== 'string' || !uuid)) throw new SandboxError('CONFIG')
+  if (mode === 'vision' && (!uuid || !('driver' in request) || !request.driver || typeof request.driver !== 'object'
+    || !('uuid' in request.driver) || request.driver.uuid !== uuid)) throw new SandboxError('CONFIG')
   const job = { ...request }
   if ('gpuDeviceUuid' in job) delete job.gpuDeviceUuid
   const ram = 'cgroupRamBytes' in request ? request.cgroupRamBytes : undefined
@@ -541,9 +624,17 @@ export async function superviseGpu(request: object, signal: AbortSignal, observe
         ? { timeoutMs: Math.min(timeout, Math.floor(workflow.budget.maxWallClockSec * 1000)) } : {}
       return runSupervisor({ ...job, ...limits, cgroupRamBytes: grant.memoryBytes }, active, (event) => {
         const kind = event && typeof event === 'object' && 'event' in event ? event.event : undefined
-        if (kind === 'lease') trainer.pending = true
+        if (kind === 'lease') {
+          trainer.pending = true
+          grant.heartbeat()
+        }
         observe(event)
-        if (kind === 'settled') trainer.pending = false
+        if (kind === 'settled') {
+          trainer.pending = false
+          if (event && typeof event === 'object' && 'peak' in event && typeof event.peak === 'number') {
+            grant.heartbeat({ peakVramBytes: event.peak })
+          }
+        }
       }, grant.gpu.deviceUuid, grant.gpu.baselineVramMiB)
     }, trainer)
 }

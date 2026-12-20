@@ -75,8 +75,6 @@ kind: package-bundle
 <a id="interaction-details"></a>
 ## 交互说明
 
-执行器从其 Node 进程环境读取收据的 task/run 身份，并仅将已定义的 `GIS_TASK_ID` 和 `GIS_TASK_RUN_ID` 身份标记显式转发给后端。缺失的收据身份仍为 `null`。
-
 三个 Tool 使用固定结构化参数及输出 schema。成功渲染为有界 JSON 收据，包含 call/Session/task/run 身份、版本、参数、哈希、QC 和最多 1,000 条逐要素行。`includePerFeature: false` 减少测量响应体积，同时保留输出字段。失败走原生错误结果，不返回成功形状的空值。不修改 system prompt、模型 provider、token 计量或 KV-cache 行为。Tool schema/结果 token 取决于启用 Tool 和返回行数。
 
 <a id="dev-note"></a>
@@ -99,6 +97,10 @@ kind: package-bundle
 `vector.buffer` 在投影单位为米的坐标参考系中对二维点、线和面建立缓冲区。指定正数 `distance_m`，可选每象限 1 至 64 个 `segments`（别名 `quad_segs`，默认 16）。GeoPackage 保留源属性和要素 ID，设置 `dissolve` 为真时输出一个合并要素。收据提供输入和输出哈希，以及经独立 OGR 读回核验的面积与扩展范围。
 
 原生工具失败时，DSH 工具结果保留原始拒绝码。GIS 工作台据此引导修正输入，或暂停后续工作并等待复核。
+
+## 工作流执行
+
+几何工作进程申请一个 CPU 线程。工作流声明保留输入的坐标参考系和单位，并要求度量操作使用米制投影坐标参考系。
 
 <a id="model-experience"></a>
 ## 模型体验

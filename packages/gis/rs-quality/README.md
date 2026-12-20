@@ -36,6 +36,10 @@ Use the pinned Fedora 43 GDAL 3.11.5, PROJ 9.6.2, CPython 3.14 and NumPy 2.3.5 r
 
 None.
 
+## Workflow execution
+
+The mask worker requests one CPU thread. Its summary records the path, byte length and SHA-256 of each checked mask for the workbench receipt.
+
 ## Model Experience
 
 ### Numeric validity and declared quality

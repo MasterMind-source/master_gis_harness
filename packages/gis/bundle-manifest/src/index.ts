@@ -111,6 +111,8 @@ export type BundlePreflight = PreflightResult & {
     manifestSha256: string
     inventorySha256: string
     resultSha256: string
+    /** Digest of the decision and source observations, independent of preflight time. */
+    decisionSha256: string
   }
 }
 
@@ -295,11 +297,13 @@ export default class GisBundleManifest extends Service {
         return row ? [{ ...row, revision: row.coverage === 'denied' ? null : row.revision }] : []
       }),
     }
+    const { checkedAt: _checkedAt, ...decision } = result
     return {
       ...result,
       receipt: {
         schemaVersion: 1, plugin: 'gis-bundle-manifest', pluginVersion: '0.1.0',
         manifestSha256: fingerprint(parsed.data), inventorySha256: fingerprint(scope.data), resultSha256: fingerprint(result),
+        decisionSha256: fingerprint(decision),
       },
     }
   }

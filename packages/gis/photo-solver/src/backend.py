@@ -9,7 +9,7 @@ import struct
 import sys
 from zipfile import ZipFile
 
-PROFILE = json.loads(Path('/app/backend-profile.json').read_text())
+PROFILE = json.loads(Path(__file__).with_name('backend-profile.json').read_text())
 LIMITS = PROFILE['limits']
 THRESHOLD = 3.0
 FIELDS = ('reference_index', 'target_index', 'reference_x', 'reference_y', 'target_x', 'target_y',
@@ -116,6 +116,36 @@ def occupied(points, shape):
     return len({(int(x * 4 / width), int(y * 4 / height)) for x, y in points})
 
 
+def reprojection_errors(np, transform, source, target):
+    mapped = np.c_[source, np.ones(len(source))] @ transform.T
+    with np.errstate(divide='ignore', invalid='ignore'):
+        return np.linalg.norm(mapped[:, :2] / mapped[:, 2:] - target, axis=1)
+
+
+def inspect_tie_points(np, path, model, dimensions, count):
+    """Recompute geometric residuals and coverage from the persisted CSV rows."""
+    with path.open(newline='') as file:
+        reader = csv.reader(file)
+        require(tuple(next(reader, [])) == FIELDS, 'OUTPUT_QC_FAILED')
+        rows = list(reader)
+    require(len(rows) == count and all(len(row) == len(FIELDS) for row in rows), 'OUTPUT_QC_FAILED')
+    values = np.asarray(rows, dtype=float)
+    source, target = values[:, 2:4], values[:, 4:6]
+    require(np.isfinite(values).all() and (values >= 0).all()
+            and (source < dimensions[0]).all() and (target < dimensions[1]).all(), 'OUTPUT_QC_FAILED')
+    forward = reprojection_errors(np, model, source, target)
+    backward = reprojection_errors(np, np.linalg.inv(model), target, source)
+    residuals = values[:, 7:9]
+    require((residuals <= THRESHOLD).all()
+            and np.allclose(residuals, np.column_stack((forward, backward)), atol=1e-7, rtol=0),
+            'OUTPUT_QC_FAILED')
+    grid = [occupied(source, dimensions[0]), occupied(target, dimensions[1])]
+    require(min(grid) >= 4, 'INSUFFICIENT_MATCHES')
+    residual = residuals.max(axis=1)
+    return grid, dict(p50=float(np.percentile(residual, 50)),
+                      p95=float(np.percentile(residual, 95)), max=float(residual.max()))
+
+
 def run(cv, np):
     size_a, work_a, keys_a, desc_a = features(cv, 'reference.jpg')
     size_b, work_b, keys_b, desc_b = features(cv, 'target.jpg')
@@ -132,14 +162,10 @@ def run(cv, np):
     require(model is not None and mask is not None and np.isfinite(model).all()
             and np.linalg.matrix_rank(model) == 3, 'GEOMETRY_UNDERDETERMINED')
     model = model / np.linalg.norm(model)
-    inverse = np.linalg.inv(model)
-    def error(transform, source, target):
-        mapped = np.c_[source, np.ones(len(source))] @ transform.T
-        with np.errstate(divide='ignore', invalid='ignore'):
-            return np.linalg.norm(mapped[:, :2] / mapped[:, 2:] - target, axis=1)
-
-    forward_error = error(model, points_a, points_b)
-    backward_error = error(inverse, points_b, points_a)
+    if model.flat[np.argmax(np.abs(model))] < 0:
+        model = -model
+    forward_error = reprojection_errors(np, model, points_a, points_b)
+    backward_error = reprojection_errors(np, np.linalg.inv(model), points_b, points_a)
     keep = mask.ravel().astype(bool) & (forward_error <= THRESHOLD) & (backward_error <= THRESHOLD)
     count = int(keep.sum())
     used_a, used_b = points_a[keep], points_b[keep]
@@ -153,13 +179,12 @@ def run(cv, np):
             i, j, distance = mutual[k]
             values = (*points_a[k], *points_b[k], distance, forward_error[k], backward_error[k])
             writer.writerow((i, j, *(f'{float(value):.10f}' for value in values)))
-    residual = np.maximum(forward_error[keep], backward_error[keep])
+    grids, residual = inspect_tie_points(np, destination, model, [size_a, size_b], count)
     return dict(status='ok', dimensions=[size_a, size_b], working_dimensions=[work_a, work_b],
                 detected=[len(keys_a), len(keys_b)],
                 ratio_candidates=[len(forward), len(reverse)], mutual=len(mutual), inliers=count,
                 coverage_cells=grids, homography=model.tolist(),
-                residual_px=dict(p50=float(np.percentile(residual, 50)),
-                                 p95=float(np.percentile(residual, 95)), max=float(residual.max())))
+                residual_px=residual, points_sha256=sha256(destination.read_bytes()).hexdigest())
 
 
 if __name__ == '__main__':

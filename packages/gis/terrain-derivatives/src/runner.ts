@@ -3,6 +3,7 @@ import { SandboxError, withWorkspace } from '@deepseek-ai/dsh-gis-sandbox-runner
 import type { Context } from '@deepseek-ai/cordis'
 
 import { isAbsolute, resolve, sep } from 'node:path'
+import { governance } from './v8.ts'
 import type { Config } from './index.ts'
 import { failure, parseReceipt } from './schema.ts'
 import type { CallIdentity, Receipt, Request } from './schema.ts'
@@ -71,6 +72,7 @@ export class TerrainRunner {
     if (Buffer.byteLength(job) > 65536) throw failure('INPUT', 'Terrain request exceeds the job byte limit')
     progress?.('Running GDAL terrain derivatives')
     return await withWorkspace({ worker: this.backend, fields: ['dem'],
+      governance,
       target: 'output', stdoutBytes: 16_384 }, JSON.parse(job) as object, signal, (text) => {
       let value: unknown
       try { value = JSON.parse(text) } catch (error) {

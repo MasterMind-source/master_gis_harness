@@ -66,7 +66,9 @@ export class StatisticsRunner {
     if (!isAbsolute(root)) throw failure('WORKSPACE', 'Session cwd must be absolute')
     const job = JSON.stringify({ ...request, root, trustedRoots, limits, context: identity })
     if (Buffer.byteLength(job) > 65536) throw failure('INPUT', 'Statistics request exceeds the job byte limit')
-    return await withWorkspace({ worker: this.backend, fields: ['input','mask','table','raster','zones'],
+    return await withWorkspace({
+      governance: { workload: 'raster_heavy', cpuThreads: 1, gdalCacheMiB: 16 },
+      worker: this.backend, fields: ['input','mask','table','raster','zones'],
       target: 'output', stdoutBytes: Math.max(limits.maxOutputBytes, 4096) }, JSON.parse(job) as object, signal, (text) => {
       let value: unknown
       try { value = JSON.parse(text) } catch (error) {

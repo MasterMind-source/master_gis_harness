@@ -1,5 +1,5 @@
 """Produce a fixed-grid RGB mosaic with an explicit binary coverage band."""
-from hashlib import sha256
+from hashlib import file_digest, sha256
 import json
 import math
 from pathlib import Path
@@ -7,8 +7,9 @@ import os
 import resource
 import sys
 
-PROFILE = json.loads(Path('/app/backend-profile.json').read_text())
+PROFILE = json.loads(Path(__file__).with_name('backend-profile.json').read_text())
 LIMITS = PROFILE['limits']
+INPUT = Path('/input')
 OUTPUT = Path('/output/mosaic.tif')
 
 
@@ -68,6 +69,8 @@ def destination_grid(osr, config):
     require(target.IsProjected() and not target.IsCompound() and target.GetAxesCount() == 2
             and target.GetLinearUnits() == 1, 'CRS_UNSUPPORTED')
     south, east = north - spacing * height, west + spacing * width
+    require(math.isfinite(spacing) and spacing > 0 and all(map(math.isfinite, (west, south, east, north)))
+            and east > west and north > south, 'INVALID_RASTER')
     return target, (west, south, east, north), (west, spacing, 0, north, 0, -spacing)
 
 
@@ -124,14 +127,40 @@ def write_mosaic(gdal, np, target, transform, array):
         del band
     with gdal.OpenEx(str(OUTPUT), gdal.OF_RASTER, allowed_drivers=['GTiff']) as check:
         crs = check.GetSpatialRef()
+        require(crs is not None, 'OUTPUT_QC_FAILED')
         crs.SetAxisMappingStrategy(target.GetAxisMappingStrategy())
         require(check.GetFileList() == [str(OUTPUT)] and crs.IsSame(target)
                 and tuple(check.GetGeoTransform()) == transform and check.RasterCount == 4
-                and np.array_equal(check.ReadAsArray(), array), 'OUTPUT_QC_FAILED')
+                and (check.RasterXSize, check.RasterYSize) == (width, height), 'OUTPUT_QC_FAILED')
+        for index, mode in enumerate(color_modes, 1):
+            band = check.GetRasterBand(index)
+            require(band.DataType == gdal.GDT_Byte and band.GetColorInterpretation() == mode
+                    and band.GetNoDataValue() is None, 'OUTPUT_QC_FAILED')
+        del band
+        reopened = check.ReadAsArray()
+        require(np.array_equal(reopened, array), 'OUTPUT_QC_FAILED')
+        return reopened[3] == 255
+
+
+def coverage_metrics(np, valid):
+    """Measure the valid footprint from the reopened TIFF's alpha band."""
+    valid_pixels = int(np.count_nonzero(valid))
+    require(valid_pixels > 0, 'NO_COVERAGE')
+    covered_rows = np.flatnonzero(valid.any(axis=1))
+    covered_columns = np.flatnonzero(valid.any(axis=0))
+    first_row, last_row = int(covered_rows[0]), int(covered_rows[-1])
+    first_column, last_column = int(covered_columns[0]), int(covered_columns[-1])
+    window_width, window_height = last_column - first_column + 1, last_row - first_row + 1
+    window_pixels = window_width * window_height
+    return dict(valid_pixels=valid_pixels, uncovered_pixels=valid.size - valid_pixels,
+                coverage_window=dict(column_offset=first_column, row_offset=first_row,
+                                     width=window_width, height=window_height),
+                uncovered_inside_window_pixels=window_pixels - valid_pixels,
+                uncovered_outside_window_pixels=valid.size - window_pixels)
 
 
 def mosaic(gdal, osr, np):
-    request = json.loads(Path('/input/request.json').read_text())
+    request = json.loads((INPUT / 'request.json').read_text())
     grid, count = request['grid'], request['count']
     require(2 <= count <= LIMITS['maxRasters'], 'INVALID_RASTER')
     target, bounds, transform = destination_grid(osr, grid)
@@ -142,7 +171,7 @@ def mosaic(gdal, osr, np):
     source_pixels = 0
     tiles = []
     for index in range(1, count + 1):
-        path = Path('/input/images') / f'tile-{index}.tif'
+        path = INPUT / 'images' / f'tile-{index}.tif'
         tile, metadata = open_tile(gdal, osr, np, target, path)
         source_pixels += tile.RasterXSize * tile.RasterYSize
         require(source_pixels <= LIMITS['maxTotalSourcePixels'], 'BUDGET_EXCEEDED')
@@ -162,24 +191,15 @@ def mosaic(gdal, osr, np):
         owner[valid] = index
         pixels[:, valid] = warped[:, valid]
         tiles.append(dict(**metadata, source_order=index, valid_pixels=contributed))
-    write_mosaic(gdal, np, target, transform, pixels)
+    valid = write_mosaic(gdal, np, target, transform, pixels)
+    require(np.array_equal(valid, visits > 0), 'OUTPUT_QC_FAILED')
     winners = np.bincount(owner.ravel(), minlength=count + 1)
     for index, metadata in enumerate(tiles, 1):
         metadata['winner_pixels'] = int(winners[index])
-    valid = visits > 0
-    covered_rows = np.flatnonzero(valid.any(axis=1))
-    covered_columns = np.flatnonzero(valid.any(axis=0))
-    first_row, last_row = int(covered_rows[0]), int(covered_rows[-1])
-    first_column, last_column = int(covered_columns[0]), int(covered_columns[-1])
-    window_width, window_height = last_column - first_column + 1, last_row - first_row + 1
-    window_pixels = window_width * window_height
-    valid_pixels = int(visits.size - winners[0])
+    with OUTPUT.open('rb') as file:
+        raster_hash = file_digest(file, 'sha256').hexdigest()
     return dict(status='ok', dimensions=[width, height], bounds=bounds, geotransform=transform,
-                valid_pixels=valid_pixels, uncovered_pixels=int(winners[0]),
-                coverage_window=dict(column_offset=first_column, row_offset=first_row,
-                                     width=window_width, height=window_height),
-                uncovered_inside_window_pixels=window_pixels - valid_pixels,
-                uncovered_outside_window_pixels=visits.size - window_pixels,
+                **coverage_metrics(np, valid), raster_sha256=raster_hash,
                 overlap_pixels=int(np.count_nonzero(visits >= 2)), tiles=tiles)
 
 

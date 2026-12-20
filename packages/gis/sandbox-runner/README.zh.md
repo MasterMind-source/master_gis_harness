@@ -24,6 +24,10 @@ GIS 适配器通过 `withSandbox` 在私有快照上执行计算。宿主在提�
 
 Linux 宿主通过 `superviseGpu` 调用[固定训练监护器](host/gpu.py)。监护器和 [GeoAI 训练器](../geoai-lab/README.zh.md#dev-note)同时固定本地镜像 ID 和训练器 SHA-256。检测评测器使用独立固定的 CPU 镜像，经标准输出返回 JSON。可用 `gpuDeviceUuid` 指定物理 GPU。省略时，资源管理器按驱动枚举顺序尝试各 UUID。NVML 解析设备节点，无网只读容器通过 `CUDA_VISIBLE_DEVICES` 接收同一 UUID，内存与内存加交换上限相等，进程上限为 64。
 
+静态评估器启动本地固定镜像 `gis-oci-eval:v7`，禁用网络和 GPU。评估程序与经摘要核验的私有输入副本均以只读方式挂载。运行器在启动容器前拒绝不安全的扩展名、符号链接和路径越界。产物格式及读回结果见 [GeoAI 包](../geoai-lab/README.zh.md#dev-note)。
+
+普通 CPU 工作进程的 `CUDA_VISIBLE_DEVICES` 为空，且不挂载 GPU 设备。视觉训练监护器核验已安装的[工作进程](host/vision_driver.py)摘要、请求的 UUID 和训练验证清单后才挂载私有副本。最后一次心跳将相对 NVML 基线的显存峰值增量记录为 `peakVramBytes`。发生隔离时，`SandboxError.quarantine` 给出设备和待检查原因。
+
 `withSandbox(spec, signal, inspect)` 为可信 GIS 适配器管理一次事务。适配器授权规范化工作区，指定包内 Python 程序、相对输入路径、字节配额、合并取消与超时的信号及完整产物集。省略目标时只支持探测或内存结果。宿主须提供带 SQLite 的 Python 3.13 以上版本，可通过 `GIS_HOST_PYTHON` 覆盖系统解释器。
 
 `GIS_SANDBOX_MODE` 在 Linux 默认使用 `L1_BWRAP`，其他系统默认使用 `L1_OCI`。容器引擎通过 `GIS_OCI_ENGINE=docker` 或 `podman` 指定。默认使用本地预置的 `gis-oci-cpu:v7` 镜像，SAGA 使用 `gis-oci-saga:v7`。核准的运行库目录须与工作区分开。Linux 按适配器指定的路径只读挂载，OCI 要求镜像内预置相应资源。宿主助手确认退出并移除无网容器后才返回工作结果。OCI 仅允许 `time-cube`、`stat-pattern` 和 `stat-regression` 选择各自的 `/opt/venvs/<包名>/bin/python3`。缺少相应环境时任务失败。

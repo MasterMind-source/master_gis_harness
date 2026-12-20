@@ -4,6 +4,41 @@ import {
   matchesReceiptV2, nativeFacts, watchdogCode,
 } from '../src/contracts.ts'
 import catalog from '../src/catalog.generated.ts'
+import { producerReceipt, producerReceiptV1 } from '../../../preset/gis-workbench-policy/src/receipt.ts'
+
+function readReceipt(identity: { tool: string; sessionId: string; callId: string }, value: object,
+  readback?: Uint8Array, legacy = false) {
+  const { tool, sessionId, callId } = identity
+  const events = [
+    { seq: 1, type: 'tool/call', data: { name: tool, callId } },
+    { seq: 2, type: 'tool/result', data: { message: {
+      toolCallId: callId, isError: false, content: [{ type: 'text', text: JSON.stringify(value) }],
+    } } },
+  ]
+  const read = legacy ? producerReceiptV1 : producerReceipt
+  return read(events, callId, sessionId, (code) => { throw new Error(code) }, readback)
+}
+
+it('reads an exploratory IDW card only for its matching completed invocation', async () => {
+  const { artifactReceipt } = await import('../../stat-interpolation/src/v8.ts')
+  const identity = { tool: 'spatial.interpolate', plugin: 'gis-stat-interpolation', callId: 'idw', sessionId: 's' }
+  const output = { path: 'runs/idw/prediction.tif', sha256: 'a'.repeat(64), sizeBytes: 120, mediaType: 'image/tiff' }
+  const receipt = {
+    ...identity, status: 'exploratory', prediction: output.path, manifestSha256: 'b'.repeat(64),
+    pluginVersion: '0.2.2-rc.1', validCells: 3, totalCells: 5,
+    ...artifactReceipt(output, [
+      ['validCells', 3, 'cells', 'Predicted cells reopened from GeoTIFF', 'validCells'],
+      ['nodataCells', 2, 'cells', 'NoData cells reopened from GeoTIFF', 'totalCells-validCells'],
+    ]),
+  }
+  expect(readReceipt(identity, receipt)).toEqual(receipt)
+  expect(() => readReceipt(identity, receipt, undefined, true)).toThrow('PRODUCER')
+  for (const change of [{ status: 'failed' }, { success: false }, { validCells: 2 }, { deliveryCard: '' },
+    { plugin: 'other' }, { pluginVersion: 'other' }, { callId: 'other' }, { sessionId: 'other' },
+    { execution: { state: 'completed', status: 'ok' } }, { output: { ...output, callId: 'other' } }]) {
+    expect(() => readReceipt(identity, { ...receipt, ...change })).toThrow()
+  }
+})
 
 it('binds static tools to one owner without granting discovery-only tools producer permissions', () => {
   for (const entry of catalog.entries) {
@@ -89,4 +124,141 @@ it('keeps unknown and resource failures out of automatic retry', () => {
   expect(watchdogCode('TIMEOUT')).toBe('IO_TIMEOUT')
   expect(watchdogCode('CRS_MISSING')).toBe('MISSING_CRS')
   expect(watchdogCode('RECOVERY_REQUIRED')).toBe('UNKNOWN_PUBLICATION')
+})
+
+it('recomputes a native v2 raster card from readback and published digest', async () => {
+  const { artifactReceipt } = await import('../../rs-change/src/v8.ts')
+  const summary = {
+    status: 'SUCCEEDED', call_id: 'call', session_id: 'session', counts: { valid: 3 },
+    schema_id: 'gis-harness/ndvi-change-result@1.0', recipe_id: 'gdal_ndvi_delta_v1',
+    minimum: -0.5, maximum: 0.2, deltaRaster: 'runs/change/delta.tif',
+  }
+  const receipt = { ...summary, ...artifactReceipt(summary, summary.deltaRaster, Buffer.from('raster'), [
+    ['validPixels', 3, 'pixels', 'Finite NDVI differences', 'counts.valid'],
+    ['minimumDelta', -0.5, '1', 'Smallest stored NDVI difference', 'minimum'],
+    ['maximumDelta', 0.2, '1', 'Largest stored NDVI difference', 'maximum'],
+  ]) }
+  expect(matchesReceiptV2(receipt)).toBe(true)
+  for (const change of [{ counts: { valid: 4 } }, { minimum: -0.6 }, { call_id: 'previous-call' },
+    { pluginVersion: 'old' }, { output: { ...receipt.output, sha256: 'c'.repeat(64) } }]) {
+    expect(matchesReceiptV2({ ...receipt, ...change })).toBe(false)
+  }
+})
+
+it('binds typed ZIP members and CRS to the independently read manifest', async () => {
+  const { bundle, typedMember } = await import('../../delivery-export/src/bundle.ts')
+  const { emitReceiptV2 } = await import('../src/contracts.ts')
+  const inputs = [
+    { path: 'runs/roads.gpkg', sha256: 'a'.repeat(64), sizeBytes: 100 },
+    { path: 'runs/parks.gpkg', sha256: 'b'.repeat(64), sizeBytes: 200 },
+  ]
+  const plan = bundle(inputs.map((file, index) => {
+    const mediaType = 'application/geopackage+sqlite3'
+    const member = typedMember('gpkg', index, 'EPSG:4326', mediaType)!
+    return { ...file, ...member, size: file.sizeBytes, mediaType, source: {
+      sessionId: 'session', callId: String(index), tool: 'vector.buffer', version: '0.1.0', schema: 1,
+      producerQc: { status: 'PASSED', readbackPassed: true },
+    } }
+  }), 'typed')
+  const receipt = emitReceiptV2({
+    success: true, plugin: 'gis-delivery-export', pluginVersion: '0.2.0', tool: 'gis.delivery.export',
+    sessionId: 'session', callId: 'archive', execution: { state: 'completed' }, composite: 'archive',
+    qc: { status: 'PASSED', readbackPassed: true }, inputs,
+    readback: { sourceBytes: 300, archiveBytes: 1000 },
+    output: { path: 'bundle.zip', mediaType: 'application/zip', sizeBytes: 1000, sha256: 'c'.repeat(64) },
+    version: plan.version, manifestSha256: plan.manifestEntry.sha256, members: plan.artifacts,
+    manifest: { ...plan.manifestEntry, role: 'manifest', mediaType: 'application/json' },
+  })
+  expect(matchesReceiptV2(receipt)).toBe(true)
+  expect(matchesReceiptV2({ ...receipt, members: receipt.members.map((member, index) =>
+    index === 0 ? { ...member, crs: 'EPSG:32654' } : member) })).toBe(false)
+})
+
+it('recomputes Host lifecycle facts without granting a tool route', async () => {
+  const { receipt } = await import('../../agent-plugin-creation/src/integrity.ts')
+  const { gisResourceBudget, gisServiceWorkflowContract } = await import('../src/contracts.ts')
+  const value = receipt('trial', { pluginDigest: 'a'.repeat(64), trialDigest: 'b'.repeat(64) }, false)
+  expect(matchesReceiptV2(value)).toBe(true)
+  expect(matchesReceiptV2({ ...value, success: true })).toBe(false)
+  expect(gisCapability('gis-agent-plugin-creation')).toBeUndefined()
+  expect(gisServiceWorkflowContract('gis-agent-plugin-creation')?.toolName).toBe('gis-agent-plugin-creation')
+  expect(gisResourceBudget('three_d.analyze')).toMatchObject({ cpuThreads: 1, allowGpu: false, training: false })
+  expect(gisResourceBudget('raster.spectral_index')).toMatchObject({ workload: 'raster_heavy', cpuThreads: 1 })
+  expect(gisResourceBudget('__proto__')).toBeUndefined()
+})
+
+it('uses the bound network manifest to verify counts absent from the summary', async () => {
+  const { createHash } = await import('node:crypto')
+  const { artifactReceipt } = await import('../../network-build/src/v8.ts')
+  const { nativeReceiptReadbackFile, verifiedNativeReceipt } = await import('../src/contracts.ts')
+  const output = { path: 'runs/network/graph.gpkg', sha256: 'a'.repeat(64), sizeBytes: 123, mediaType: 'application/geopackage+sqlite3' }
+  const counts = { nodes: 3, arcs: 2, weak_components: 1, strong_components: 3 }
+  const manifest = Buffer.from(JSON.stringify({ graph_id: 'graph', counts,
+    files: { graph: { path: 'graph.gpkg', sha256: output.sha256, bytes: output.sizeBytes } },
+  }))
+  const manifest_path = 'runs/network/manifest.json'
+  const sha256 = createHash('sha256').update(manifest).digest('hex')
+  const identity = { tool: 'network.build', plugin: 'gis-network-build', sessionId: 'session', callId: 'call' }
+  const receipt = {
+    ...identity, pluginVersion: '0.1.0', status: 'SUCCEEDED', manifest_path,
+    artifacts: [{ path: manifest_path, sha256, bytes: manifest.byteLength }],
+    graph: { graph_id: 'graph', manifest_sha256: sha256 }, qc: { structural: 'PASS', ...counts },
+    ...artifactReceipt(output, [
+      ['nodes', 3, 'nodes', 'Graph nodes reopened from GeoPackage', 'counts.nodes'],
+      ['arcs', 2, 'arcs', 'Directed arcs reopened from GeoPackage', 'counts.arcs'],
+      ['weakComponents', 1, 'components', 'Weakly connected components', 'qc.weak_components'],
+      ['strongComponents', 3, 'components', 'Strongly connected components', 'qc.strong_components'],
+    ]),
+  }
+  expect(nativeReceiptReadbackFile(receipt, identity)).toEqual({ path: manifest_path, maxBytes: manifest.byteLength })
+  expect(matchesReceiptV2(receipt)).toBe(false)
+  expect(matchesReceiptV2(receipt, manifest)).toBe(true)
+  expect(() => readReceipt(identity, receipt)).toThrow('PRODUCER')
+  expect(readReceipt(identity, receipt, manifest)).toEqual(receipt)
+  expect(verifiedNativeReceipt(receipt, identity, manifest)?.artifacts.map(file => file.path)).toEqual([output.path, manifest_path])
+  expect(matchesReceiptV2(receipt, Buffer.from(manifest.toString().replace('"nodes":3', '"nodes":4')))).toBe(false)
+})
+
+it('binds a mesh summary to the Host call recorded in its companion receipt', async () => {
+  const { receiptEvidence } = await import('../../3d-modeling/src/v8.ts')
+  const { nativeReceiptReadbackFile, verifiedNativeReceipt } = await import('../src/contracts.ts')
+  const identity = { tool: 'mesh.clean_triangles', plugin: 'gis-3d-modeling', sessionId: 'session', callId: 'mesh' }
+  const meshRef = 'runs/cleaned/mesh.obj'
+  const evidence = receiptEvidence(meshRef, Buffer.from('mesh'), [
+    ['vertices', 3, 'vertices', 'Retained vertices', 'statistics.outputVertices'],
+    ['triangles', 1, 'triangles', 'Retained triangles', 'statistics.outputFaces'],
+    ['boundaryEdges', 3, 'edges', 'Open edges after cleanup', 'statistics.afterEdges.boundaryEdges'],
+  ])
+  const summary = {
+    schema_id: 'gis-harness/obj-triangle-cleanup@1.0',
+    meshRef, receiptRef: 'runs/cleaned/receipt.json', evidence,
+    statistics: { outputVertices: 3, outputFaces: 1, afterEdges: { boundaryEdges: 3 } },
+  }
+  const receipt = Buffer.from(JSON.stringify({
+    ...identity, ...evidence, pluginVersion: '0.1.0', schema_id: 'gis-harness/obj-triangle-cleanup-receipt@1.0',
+    execution: { state: 'completed', exitCode: 0 },
+  }))
+  expect(matchesReceiptV2(summary)).toBe(true)
+  expect(() => readReceipt(identity, summary)).toThrow('PRODUCER')
+  expect(readReceipt(identity, summary, receipt)).toMatchObject({ tool: identity.tool, evidence })
+  expect(() => readReceipt({ ...identity, callId: 'other' }, summary, receipt)).toThrow('PRODUCER')
+  expect(nativeReceiptReadbackFile(summary, identity)?.path).toBe(summary.receiptRef)
+  expect(verifiedNativeReceipt(summary, identity)).toBeUndefined()
+  expect(verifiedNativeReceipt(summary, identity, receipt)?.verifiedFacts).toEqual(evidence.verifiedFacts)
+  expect(verifiedNativeReceipt(summary, { ...identity, sessionId: 'wrong' }, receipt)).toBeUndefined()
+})
+
+it('continues to validate an existing workbench card over a nested producer card', async () => {
+  const { renderVerifiedFacts } = await import('../src/contracts.ts')
+  const workbench = { tool: 'three_d.convert', plugin: 'gis-3d-conversion', sessionId: 'session', callId: 'call' }
+  const output = {
+    ok: true, call_id: 'call', session_id: 'session', model_revision: 'a'.repeat(64),
+    qc: { geometry_readback: 'PASS', schema: 'PASS' }, counts: { vertices: 3, triangles: 1 },
+    evidence: { receiptVersion: 'gis.receipt.v2' },
+  }
+  const facts = nativeFacts(output, workbench, true)!
+  expect(facts).toHaveLength(2)
+  expect(nativeFacts(output, workbench)).toBeUndefined()
+  expect(matchesReceiptV2({ ...output, workbench, verifiedFacts: facts, deliveryCard: renderVerifiedFacts(facts),
+    receiptVersion: 'gis.receipt.v2' })).toBe(true)
 })

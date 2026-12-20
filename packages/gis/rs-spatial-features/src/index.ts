@@ -14,10 +14,10 @@ import { dirname, isAbsolute, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { z } from 'zod'
 import profile from './backend-profile.json' with { type: 'json' }
+import { artifactReceipt, governance, outputSchema, pluginId, toolName as tool } from './v8.ts'
 
-export const name = 'gis-rs-spatial-features'
+export const name = pluginId
 export const inject = ['tools', 'sessions', 'sandboxPolicy']
-const tool = 'raster.texture.glcm_contrast'
 const recipe = 'gdal_ndvi_glcm_contrast_v1'
 const app = dirname(fileURLToPath(import.meta.url))
 const limits = profile.limits
@@ -172,7 +172,8 @@ class Runner {
   constructor(private readonly ctx: Context, private readonly config: Config) {}
 
   private async worker(stage: string, signal: AbortSignal, probe = false) {
-    const stdout = await runStaged({ worker: join(app, 'backend.py'), root: join(stage, 'input'),
+    const stdout = await runStaged({ governance, memoryBytes: limits.addressSpaceBytes,
+      outputBytes: limits.maxRasterOutputBytes, worker: join(app, 'backend.py'), root: join(stage, 'input'),
       output: join(stage, 'output'), probe, stdoutBytes: 8192 }, signal)
     const value: unknown = JSON.parse(stdout)
     const validated = workerReply.safeParse(value)
@@ -294,10 +295,15 @@ class Runner {
         alignmentStatus: declaration.alignmentStatus, pixelQualityEvidence: 'DECLARED_ONLY',
         scienceStatus: 'EXPLORATORY_ONLY',
       } as const
-      const report = jsonBytes(summary)
+      const evidence = artifactReceipt(summary, summary.textureRaster, rasterBytes,
+        [['validPixels', counts.valid, 'pixels', 'Finite GLCM contrast values', 'counts.valid'],
+          ['nonzeroPixels', nonzeroPixels, 'pixels', 'Pixels with positive contrast', 'nonzeroPixels'],
+          ['maximumContrast', range[1], '1', 'Largest stored GLCM contrast', 'contrastRange.1']])
+      const value = { ...summary, ...evidence }
+      const report = jsonBytes(value)
       const products = { [raster]: rasterBytes, 'summary.json': report }
       const receipt = jsonBytes({
-        ...summary, schema_id: 'gis-harness/ndvi-texture-receipt@1.0', plugin: name, plugin_version: '0.1.0', tool,
+        ...value, schema_id: 'gis-harness/ndvi-texture-receipt@1.0', plugin: name, plugin_version: '0.1.0', tool,
         parameters: request, declaration,
         inputs: sources.map(({ ref, sha256, bytes, role }) => ({ ref, sha256, bytes, role })),
         backend: { ...backend, variant: profile.variant, proj_database_sha256: profile.projDatabaseSha256 },
@@ -313,12 +319,13 @@ class Runner {
         }
       })
       if (signal.aborted) throw new TextureError('OUTPUT_COMMITTED', summary.receiptRef)
-      return summary
+      return value
     } catch (error) {
       if (SandboxError.requiresInspection(error)) {
         this.uncertain = true
         throw error
       }
+      if (error instanceof SandboxError && error.denial) throw error
       if (error instanceof TextureError) throw error
       if (signal.aborted) return fail(timeout.aborted && !exec.signal.aborted && !this.lifetime.signal.aborted ? 'TIMEOUT' : 'CANCELLED')
       return fail('OUTPUT_QC_FAILED')
@@ -372,7 +379,7 @@ export async function apply(ctx: Context, config: Config) {
       direction: { type: 'string', required: true, enum: ['east', 'south'], description: 'One-pixel pairs along columns eastward or rows southward' },
       output: { type: 'string', required: true, description: 'A new runs/name in the Session workspace' },
     },
-    output: { schema: { type: 'object', additionalProperties: true },
+    output: { schema: outputSchema,
       render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }] },
     execute(args, exec) {
       const request = requestSpec.safeParse(args)

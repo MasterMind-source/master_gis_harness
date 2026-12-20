@@ -49,7 +49,7 @@ export async function readGeospatial(record, receipt, file) {
   assert.equal(native.receiptRef ?? native.receipt_ref ?? native.receipt ?? native.artifact_ref+'/receipt.json',ref)
   const doc = await file(ref,native.receiptSha256)
   assert.equal(doc.callId ?? doc.call_id,record.callId)
-  assert.equal(doc.sessionId ?? doc.session_id,workbench.sessionId)
+  assert.equal(doc.sessionId ?? doc.session_id,record.sessionId)
   assert.equal(doc.tool ?? doc.tool_id,name)
   if (doc.plugin) assert.equal(doc.plugin,record.plugin)
   const files = surface ? {'surface.glb':doc} : doc.artifact ? {[doc.artifact.path]:doc.artifact}
@@ -60,7 +60,7 @@ export async function readGeospatial(record, receipt, file) {
     assert.match(sha,/^[0-9a-f]{64}$/)
     disk.set(path,await file(dir+'/'+path,sha,entry.bytes ?? entry.sizeBytes))
   }
-  if (disk.has('summary.json')) assert.deepEqual(disk.get('summary.json'),native)
+  if (disk.has('summary.json')) assert.deepEqual(disk.get('summary.json'),workbench ? native : receipt)
   let primary
   switch (name) {
     case 'three_d.analyze':

@@ -48,6 +48,10 @@ The matrices use reference rows and candidate columns. A pair containing NoData 
 
 无。
 
+## 工作流执行
+
+参考掩膜和一致性工作进程申请一个 CPU 线程。每份发布的摘要都包含已检查的主要成果的路径、字节数和 SHA-256。
+
 <a id="model-experience"></a>
 ## 模型体验
 

@@ -71,12 +71,16 @@ Only bounded descriptions and compound reference keys persist in native storage-
 <a id="verification"></a>
 ## 验证
 
-Run `/usr/bin/python3 packages/gis/project-session/scripts/verify.py --host /absolute/built/native/host --output /task/output/verification` with task-owned `TMPDIR`. It builds TypeScript and runtime artifacts, checks types again, packs the candidate, then runs native tests against the extracted archive using read-only Host peers. No installs or upgrades occur. `tests/test_contract.py` exposes the same check to `/usr/bin/python3 -m pytest` with `GIS_PROJECT_HOST` and `GIS_PROJECT_OUTPUT` set. See [DEVELOPMENT.md](DEVELOPMENT.md) for actual evidence and scope.
+运行 `python3 packages/gis/project-session/scripts/verify.py --host <built-host> --output <output-directory>`，使用已构建的宿主依赖检查此包。参见[实现说明](DEVELOPMENT.md)。
 
 <a id="dev-note"></a>
 ## 开发备注
 
 本会话与跨会话关联均要求唯一且通过认证的生产者收据，整条结果的关联也适用。跨会话输出授权还会复核工作区成员、修订号和文件字节。
+
+## 工作流执行
+
+package.json 中的工作流声明要求 Session 工具授权，并将项目查询标记为只读。创建项目、更新项目和变更关联均属于写入。
 
 <a id="model-experience"></a>
 ## 模型体验

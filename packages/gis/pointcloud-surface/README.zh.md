@@ -25,6 +25,8 @@ kind: package-bundle
 
 0.1.0 不启用 DTM/CHM。科学有效性、树冠解释、地面分类质量和 Windows 运行仍分别标为 `UNVERIFIED`/`NOT_RUN`。
 
+边界在指定分辨率下必须覆盖整数个像元。工作进程核对文件嵌入的米制投影坐标参考系统。若 LAS 或 LAZ 没有嵌入坐标参考系统，`crsEvidence` 为 `CALLER_DECLARED`。工作进程重新读取网格，核对 NoData 和像元高程的取值范围。高程保留输入的垂直参考。
+
 <a id="dev-note"></a>
 ## 开发备注
 

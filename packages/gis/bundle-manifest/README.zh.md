@@ -56,6 +56,8 @@ Each optional `version_constraints` entry pins one declared member to an exact S
 
 The service reports `ready`, `partial`, `blocked` or `unknown`, with member JSON Pointers, source attribution and a versioned SHA-256 receipt for normalized inputs and the result. A known blocker on a required branch takes precedence over unknown required references. Optional branch issues are warnings. Recheck the scoped inventory before using a preflight to make an activation decision.
 
+回执通过 `decisionSha256` 支持跨次预检比较决策。计算范围包括结果和观测来源，排除本次检查时间。`resultSha256` 覆盖完整的带时间戳结果。
+
 ## Business Profile compiler
 
 [包声明](packs/)按归属划分本地目录。每次选择都带上共享底层，核心包与扩展包拥有其余插件。旗舰涵盖所有常规领域包，场景预设直接引用这些包。专业制图请选择 `gis-pack-cartography-pro`，兼容选项 `gis-pack-cartography` 解析为相同组合。`gis-pack-qgis` 拥有 QGIS Studio、布局桥接、Processing 和 QGIS Desktop MCP 分发文件。开发扩展必须直接选中并另传 `--authorize-geoai-dev`。旗舰拒绝此组合。实验室插件默认停用，须显式配置，CPU 脚本还须逐次独立审查。
@@ -63,6 +65,8 @@ The service reports `ready`, `partial`, `blocked` or `unknown`, with member JSON
 运行 `node packages/gis/bundle-manifest/compile.mjs --compose gis-pack-vector-data gis-pack-remote-sensing` 查看排序后的分层清单和修订号。将 `--compose` 改为 `--patch`，生成供 `dsh --profile gis-core --patch <file>` 使用的本机补丁。补丁引用本工作树的构建文件，应私有保存。将 `GIS_PACK_CONFIG` 指向受信任的 JSON 文件，以已选插件 ID 为键提供完整部署配置。制图启动器补丁为已选套件提供经审查的 PyQGIS 设置。Processing 需要批准的可执行文件、版本和摘要。MCP 连接器需要另行配置端点和执行策略。选包本身不授予文件访问权。Windows 启动器将已声明的工作进程内存上限设为 2 GiB，将内置的 30 秒工具时限延长至 60 秒。显式部署配置优先。
 
 基础包包含 `gis-workflow-dag`。每个 GIS Web 配置按所选包提供激活清单。启动器 overlay 以组合后的选择替换该清单。
+
+两个 GeoAI 指南插件均归属 `gis-pack-geoai-dev`。开发包启动器补丁获得授权后，模型可按需加载五份 GeoAI 技能及五份核心技能。标准配置按任务选用部分技能。编译器限制每个配置和启动器补丁最多启用十份模型技能。
 
 [profiles.json](profiles.json) 保留五套历史配置投影。用 `--check` 检查文件和依赖。无参数运行编译器会重新生成描述文件和补丁，`--pack-profiles` 输出四套历史分发目标。参见[离线验证](../../../scripts/gis-pack/README.zh.md)。
 

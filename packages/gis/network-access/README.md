@@ -29,7 +29,7 @@ Enable the bundle in a trusted DSH profile. Set the writable Session `workspaceR
 
 Pass `graphManifest` and `graphManifestSha256` for a regular `assets/<graph>/manifest.json`. The `gis-harness/network-graph@1.0` bundle declares `graph.gpkg` and `qc.json` in the same directory. The worker validates hashes, graph identity, QC, projected metre metadata, node and arc references, weak components, and the static cost model. The graph must declare `EXPLICIT_NONE_DECLARED` with an empty turns table and `ALLOW` U-turns.
 
-Pass `facility.nodeId`, `direction`, `thresholds`, `outputMode`, `limits` and an unused `outputName`. `OUTBOUND` measures cost from the facility. `INBOUND` measures cost to it. Supply 1–32 distinct positive `{value, unit}` thresholds no greater than 1e12 and in the graph's unit, either metres or seconds. Membership includes equality with the threshold in the worker's floating-point costs. The facility has cost zero. Threshold counts preserve request order. The supported output mode uses `edges: NONE`, `coverage: NONE` and `mergeFacilities: false`.
+Pass `facility.nodeId`, `direction`, `thresholds`, `outputMode`, `limits` and an unused `outputName`. `OUTBOUND` measures cost from the facility. `INBOUND` measures cost to it. Supply 1–32 distinct positive `{value, unit}` thresholds no greater than 1e12 and in the graph's unit, either metres or seconds. Membership includes equality with the threshold in the worker's floating-point costs. The facility has cost zero. Threshold counts preserve request order. The node-only output mode uses `edges: NONE`, `coverage: NONE` and `mergeFacilities: false`.
 
 The worker caps the GeoPackage at 67,108,864 bytes, and the manifest and QC file at 64 KiB each. `limits.maxVisitedNodes` caps the admitted graph and `limits.maxOutputNodes` caps the widest node result. Both range from 1 to 24,000. The combined output must fit in 2 MiB even when the node limit permits more. A graph may contain up to 64,000 arcs. The requested wall clock limit `limits.timeoutMs` is bounded by the deployment timeout. The network-isolated worker processes one call at a time with a 512 MiB address-space limit and 6 CPU seconds.
 
@@ -38,6 +38,10 @@ The tool publishes `access.json`, `qc.json` and `receipt.json` together under `r
 ## Dev Note
 
 None.
+
+## Verified readback
+
+Supply a digest-pinned manifest from assets or from a completed graph build under runs. The worker checks the cost of every reachable node against the directed arcs. Set edges to FRACTIONS for network isochrones as intervals of each original arc, in its stored direction. Fractions use uniform cost along each arc. All thresholds share the node and interval budgets. The returned facts bind to access.json. The resource broker admits this CPU workload with one worker thread.
 
 ## Model Experience
 

@@ -1,0 +1,145 @@
+"""Fit and score CPU baselines or linear estimators on disjoint spatial blocks."""
+from collections import Counter
+from math import fsum, isfinite, sqrt
+from statistics import fmean
+
+from pyproj import CRS
+from shapely import get_coordinates
+from shapely.geometry import mapping, shape
+
+from .scaffold import asset, read_json, roots, sample_id, write_results
+from .split import assert_isolated, spatial_block_split
+
+
+def _numeric(value):
+    return type(value) in (int, float) and isfinite(value)
+
+
+def _samples(data, config, grid):
+    samples, values, target_type = [], {}, None
+    for row in data["samples"]:
+        key = sample_id(row["id"])
+        geom = shape(row["geometry"])
+        if (key in values or geom.is_empty or not geom.is_valid or geom.has_z or geom.has_m or
+                geom.geom_type == "GeometryCollection" or
+                not all(isfinite(value) for point in get_coordinates(geom) for value in point) or
+                CRS.from_user_input(row.get("crs", grid)) != grid):
+            raise ValueError("Use unique IDs and valid finite 2D geometries in the common projected metre CRS")
+        props = row["properties"]
+        features = [props.get(name) for name in config["features"]]
+        target = props.get(config["target"])
+        if not features or not all(map(_numeric, features)):
+            raise ValueError(f"Sample {key} needs a finite number for every feature column")
+        if config["task"] == "regression":
+            if not _numeric(target):
+                raise ValueError(f"Sample {key} needs a finite numeric target")
+        elif not (type(target) is int or isinstance(target, str) and target.strip()) or (
+                target_type is not None and type(target) is not target_type):
+            raise ValueError(f"Sample {key} needs a nonempty string or integer target of a consistent type")
+        target_type = type(target)
+        samples.append(dict(id=key, image_id="table", geometry=mapping(geom)))
+        values[key] = features, target
+    return sorted(samples, key=lambda row: row["id"]), values
+
+
+def _fit(config, rows, values):
+    x, y = zip(*(values[row["id"]] for row in rows))
+    classification = config["task"] == "classification"
+    if classification and len(set(y)) < 2:
+        raise ValueError("Each classification training partition needs at least two classes")
+    constant = min(Counter(y).items(), key=lambda pair: (-pair[1], pair[0]))[0] if classification else fmean(y)
+
+    def baseline(rows):
+        return [constant] * len(rows)
+
+    if config["estimator"] == "baseline":
+        return dict(kind="constant", value=constant), baseline, baseline
+
+    from sklearn.linear_model import LogisticRegression, Ridge
+    from sklearn.preprocessing import StandardScaler
+
+    scaler = StandardScaler()
+    scaled = scaler.fit_transform(x)
+    estimator = LogisticRegression(random_state=config["seed"], max_iter=1000) if classification else Ridge(solver="svd")
+    estimator.fit(scaled, y)
+    model = dict(kind="logistic-regression" if classification else "ridge-regression",
+                 mean=scaler.mean_.tolist(), scale=scaler.scale_.tolist(),
+                 coefficients=estimator.coef_.tolist(), intercept=estimator.intercept_.tolist())
+    if classification:
+        model["classes"] = estimator.classes_.tolist()
+
+    def predict(rows):
+        return estimator.predict(scaler.transform(rows)).tolist()
+
+    return model, predict, baseline
+
+
+def _score(config, rows, values, predict, labels):
+    x, actual = zip(*(values[row["id"]] for row in rows))
+    predicted = predict(x)
+    if config["task"] == "regression":
+        residuals = [p - y for p, y in zip(predicted, actual)]
+        return dict(count=len(rows), mae=fmean(map(abs, residuals)),
+                    rmse=sqrt(fmean(r * r for r in residuals)), meanBias=fmean(residuals))
+    if set(actual).difference(labels):
+        raise ValueError("Evaluation contains a class missing from the training partition")
+    counts = Counter(zip(actual, predicted))
+    confusion = [[counts[a, p] for p in labels] for a in labels]
+    support = [sum(row) for row in confusion]
+    positives = [sum(col) for col in zip(*confusion)]
+    hits = [row[i] for i, row in enumerate(confusion)]
+    f1 = [2 * hit / (total + pred) for hit, total, pred in zip(hits, support, positives) if total + pred]
+    return dict(count=len(rows), labels=labels, confusion=confusion, macroF1=fsum(f1) / len(f1),
+                recall=[hit / total if total else None for hit, total in zip(hits, support)])
+
+
+def _evaluate(config, train, partitions, values):
+    model, predict, baseline = _fit(config, train, values)
+    labels = sorted({values[row["id"]][1] for row in train}) if config["task"] == "classification" else []
+    scores = {name: dict(model=_score(config, rows, values, predict, labels),
+                         baseline=_score(config, rows, values, baseline, labels))
+              for name, rows in partitions.items()}
+    return model, scores
+
+
+def _cross_validate(config, plan, values):
+    groups = {}
+    for row in plan["train"]:
+        groups.setdefault(tuple(row["block"]), []).append(row)
+    count = config["folds"]
+    if count > len(groups):
+        raise ValueError("Cross-validation needs at least one occupied training block per fold")
+    block_folds = [list(groups)[i::count] for i in range(count)]
+    results = []
+    for held_out in block_folds:
+        val = [row for key in held_out for row in groups[key]]
+        train = [row for key in groups if key not in held_out for row in groups[key]]
+        assert_isolated(dict(train=train, val=val, test=[], buffer=plan["buffer"]))
+        _, metrics = _evaluate(config, train, {"validation": val}, values)
+        results.append(dict(validationBlocks=held_out, validationIds=[row["id"] for row in val], **metrics))
+    return results
+
+
+def run(config):
+    """Fit only on training blocks and export inert model parameters and validation metrics."""
+    root, output = roots()
+    features = config["features"]
+    if (config["task"] not in ("classification", "regression") or config["estimator"] not in ("baseline", "scikit-learn") or
+            len(set(features)) != len(features) or config["target"] in features):
+        raise ValueError("Use a supported task and estimator with unique features excluding the target")
+    data = read_json(asset(root, config["inputPath"], "json"))
+    grid = CRS.from_user_input(data["crs"])
+    samples, values = _samples(data, config, grid)
+    plan = spatial_block_split(samples, crs=grid, block_size=config["blockSize"],
+                               buffer=config["buffer"], seed=config["seed"])
+    cv = _cross_validate(config, plan, values) if config["folds"] else []
+    model, holdout = _evaluate(config, plan["train"], {"validation": plan["val"], "test": plan["test"]}, values)
+    write_results(output, documents={
+        "eval-tabular-splits.json": plan,
+        "eval-tabular-metrics.json": dict(seed=config["seed"], crossValidation=cv, **holdout),
+        "checkpoints-tabular-model.json": dict(task=config["task"], target=config["target"], features=features,
+                                             trainingRows=len(plan["train"]), seed=config["seed"], **model),
+    }, metrics={
+        "training_rows": len(plan["train"]), "validation_rows": len(plan["val"]),
+        "test_rows": len(plan["test"]), "quarantined_rows": len(plan["quarantine"]), "cv_folds": len(cv),
+    })

@@ -125,6 +125,13 @@ test('packed creation service prioritizes native reuse and gates reviewed GIS sp
   assert.deepEqual(proposal.handoff,{owner:'MAIN',authorization:'REQUIRED',
     validation:['A_TECHNICAL_FEASIBILITY','B_ISOLATED_BUILD','C_PACKAGED_HOST']})
   assert.deepEqual(proposal,invoke(edited(findings(a.agent),x=>x.evidence.reverse())))
+  const scaffold = (revision, basis = findings(a.agent)) =>
+    service.scaffold(a.agent, aStep, request, basis, revision, signal)
+  const candidate = scaffold(proposal.revision)
+  assert.equal(JSON.parse(candidate.files['manifest.json']).reviewDigest, proposal.revision)
+  assert.equal(candidate.receipt.receiptVersion, 'gis.receipt.v2')
+  assert.throws(() => scaffold('0'.repeat(64)), /APPROVAL_MISMATCH/)
+  assert.throws(() => scaffold(proposal.revision, findings(a.agent, [observation(match)])), /APPROVAL_MISMATCH/)
   report.proposal=proposal
   blocked(edited(findings(a.agent),x=>{x.coverage='incomplete'}),request,'SEARCH_INCOMPLETE')
   blocked(edited(findings(a.agent),x=>{x.searchEvidenceId='missing-ref'}),request,'REVIEW_EVIDENCE_REQUIRED')

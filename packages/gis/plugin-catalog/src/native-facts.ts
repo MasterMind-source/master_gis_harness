@@ -1,7 +1,9 @@
 /** Measurements from successful native tool results, independent of delivery permissions. */
 import { createHash } from 'node:crypto'
-import { gisCapability } from './capabilities.ts'
+import { isDeepStrictEqual } from 'node:util'
+import { auditedProducer, gisCapability } from './capabilities.ts'
 import type { VerifiedFact } from './facts.ts'
+import type capabilities from './capabilities.generated.ts'
 
 type Fields = Record<string, unknown>
 type Measurement = [string, string, string, string]
@@ -9,7 +11,7 @@ const feature: Measurement = ['featureCount', 'output.count', 'features', 'Publi
 const covered: Measurement = ['coveredPixelCenters', 'qc.coveredPixelCenters', 'cells', 'Covered pixel centers']
 const reference: Measurement = ['fileBytes', 'ref.bytes', 'bytes', 'Referenced file length']
 const samples: Measurement = ['samples', 'n', 'rows', 'Sample count']
-const analytical: Record<string, Measurement[]> = {
+const analytical = {
   'spatial.interpolate': [['validCells', 'validCells', 'cells', 'Predicted cells'], ['coverage', 'coverage', '1', 'Holdout coverage']],
   'spatial.weights.inspect': [['observations', 'observations', 'features', 'Eligible polygons'],
     ['directedEdges', 'directed_edges', 'edges', 'Directed adjacency count']],
@@ -28,16 +30,16 @@ const analytical: Record<string, Measurement[]> = {
     ['strongComponents', 'qc.strong_components', 'components', 'Strongly connected components']],
   'network.route': [['totalCost', 'total_cost', 'unit', 'Route cost'], ['arcs', 'arc_count', 'arcs', 'Traversed arcs']],
   'network.access': [['nodes', 'node_count', 'nodes', 'Returned reachable nodes']],
-}
+} satisfies Record<string, Measurement[]>
 const triangles: Measurement = ['triangles', 'counts.triangles', 'triangles', 'Triangle count']
 const vertices: Measurement = ['vertices', 'counts.vertices', 'vertices', 'Vertex count']
-const geospatial: Record<string, Measurement[]> = {
+const geospatial = {
   'three_d.analyze': [['distanceM', 'distance_m', 'm', 'Three-dimensional point distance']],
   'three_d.convert': [vertices, triangles],
   'three_d.convert_surface': [['vertices', 'vertexCount', 'vertices', 'Grid mesh vertices'],
     ['triangles', 'triangleCount', 'triangles', 'Grid mesh triangles']],
   'three_d.twin.project_state': [['current', 'counts.current', 'states', 'Current states'],
-    ['missing', 'counts.missing', 'states', 'States without a matching observation']],
+    ['missing', 'counts.missing', 'states', 'States without a matching observation']] satisfies [Measurement, Measurement],
   'mesh.clean_triangles': [['vertices', 'statistics.outputVertices', 'vertices', 'Retained vertices'],
     ['triangles', 'statistics.outputFaces', 'triangles', 'Retained triangles'],
     ['boundaryEdges', 'statistics.afterEdges.boundaryEdges', 'edges', 'Open edges after cleanup']],
@@ -59,7 +61,7 @@ const geospatial: Record<string, Measurement[]> = {
     ['maxDistanceM', 'statistics.maxDistanceM', 'm', 'Maximum horizontal distance']],
   'ext.rtklib.submit': [['solved', 'statistics.solvedEpochs', 'epochs', 'Solved GPS epochs'],
     ['unsolved', 'statistics.unsolvedEpochs', 'epochs', 'Unsolved GPS epochs']],
-}
+} satisfies Record<string, Measurement[]>
 const thematic: Record<string, { schema: string; recipe?: string; statuses?: string[]; fields: Measurement[] }> = {
   'agriculture.nass.corn_calendar': {
     schema: 'gis-harness/nass-corn-calendar-result@1.0', recipe: 'nass_corn_weekly_calendar_v1',
@@ -518,14 +520,16 @@ function analyticalResult(tool: string, r: Fields, identity: unknown) {
  * agreement fraction when no labels can be paired.
  * @param native - Rendered native fields without the workbench additions.
  * @param identity - Host tool, session and call identifiers.
+ * @param historical - Permit validation of an existing workbench card over a nested producer card.
  * @returns Bound facts for supported operations, absent for other variants or incomplete results.
  */
-export function nativeFacts(native: Fields, identity: unknown): VerifiedFact[] | undefined {
+export function nativeFacts(native: Fields, identity: unknown, historical = false): VerifiedFact[] | undefined {
   const tool = field(identity, 'tool')
   if (typeof tool !== 'string' || (!Object.hasOwn(sources, tool) && !Object.hasOwn(remoteSensing, tool)
     && !Object.hasOwn(thematic, tool))
     || native.composite !== undefined || native.error !== undefined
-    || native.success === false || native.receiptVersion !== undefined) return
+    || native.success === false || native.receiptVersion !== undefined
+    || (!historical && field(native.evidence, 'receiptVersion') === 'gis.receipt.v2')) return
   const remote = remoteSensing[tool]
   const fields = thematic[tool]?.fields ?? remote?.fields ?? sources[tool]
   if (!fields?.length) return
@@ -605,4 +609,474 @@ export function nativeFacts(native: Fields, identity: unknown): VerifiedFact[] |
     facts.push({ name, value, unit, definition, formulaVersion: '1', sourceField, readbackHash })
   }
   return facts
+}
+
+type ProducerReceipt = {
+  fields: readonly Measurement[]
+  path?: string
+  suffix?: string
+  nested?: boolean
+}
+
+type NativeTool = {
+  [K in keyof typeof capabilities]: typeof capabilities[K] extends {
+    receiptVersion: 2
+    profile: 'native-v2' | 'transition' | 'closure'
+  } ? K : never
+}[keyof typeof capabilities]
+
+const producerReceipts = {
+  'three_d.analyze': { nested: true, path: 'output_artifact_ref', suffix: '/result.json', fields: [
+    ['distanceM', 'distance_m', 'm', 'Three-dimensional point distance'],
+    ['horizontalM', 'horizontal_m', 'm', 'Horizontal point distance'],
+    ['verticalDeltaM', 'delta_z_m', 'm', 'Right point height minus left point height'],
+  ] },
+  'three_d.convert': { nested: true, path: 'coordinate_context_ref', fields: [
+    ['vertices', 'counts.vertices', 'vertices', 'Round-trip model vertices'],
+    ['triangles', 'counts.triangles', 'triangles', 'Round-trip model triangles'],
+  ] },
+  'three_d.convert_surface': { nested: true, path: 'artifact_ref', fields: [
+    ['vertices', 'vertexCount', 'vertices', 'Grid mesh vertices'],
+    ['triangles', 'triangleCount', 'triangles', 'Grid mesh triangles'],
+    ['coordinateErrorM', 'coordinateErrorM', 'm', 'Maximum float32 coordinate discrepancy'],
+  ] },
+  'mesh.clean_triangles': { nested: true, path: 'meshRef', fields: geospatial['mesh.clean_triangles'] },
+  'three_d.twin.project_state': { nested: true, path: 'projection_ref', fields: [
+    ...geospatial['three_d.twin.project_state'].slice(0, 1),
+    ['stale', 'counts.stale', 'states', 'States older than their freshness limit'],
+    geospatial['three_d.twin.project_state'][1],
+    ['conflicts', 'counts.conflicts', 'states', 'States with conflicting values at the latest instant'],
+  ] },
+  'three_d.scene.compose': { nested: true, path: 'scene_ref', fields: [
+    ['layers', 'layers.length', 'layers', 'Scene layers'],
+    ['visibleLayers', 'layers', 'layers', 'Initially visible layers'],
+    ['resources', 'resources.length', 'files', 'Distinct packaged GLBs'],
+  ] },
+  'three_d.tiles.validate': { nested: true, path: 'artifact_ref', fields: [
+    ['tiles', 'counts.tiles', 'tiles', 'Visited tiles'],
+    ['vertices', 'counts.vertices', 'vertices', 'Decoded positions'],
+    ['triangles', 'counts.triangles', 'triangles', 'Decoded triangles'],
+    ['maxBoundsOverrunM', 'counts.maxBoundsOverrunM', 'm', 'Maximum bounding volume overrun'],
+  ] },
+  'three_d.web.prepare_viewer': { nested: true, path: 'viewer_ref', fields: [
+    ['vertices', 'counts.vertices', 'vertices', 'Decoded model positions'],
+    ['triangles', 'counts.triangles', 'triangles', 'Decoded model triangles'],
+  ] },
+  'gnss.inspect_observation': { path: 'inspectionRef', fields: [
+    ['epochs', 'statistics.epochsScanned', 'epochs', 'Inspected GPS observation epochs'],
+    ['missingObservations', 'statistics.observationsMissing', 'observations', 'Missing declared observations'],
+    ['lossOfLockObservations', 'statistics.phaseLossOfLockBit0', 'observations', 'Nonmissing carrier phases with loss-of-lock bit zero set'],
+    ['complete', 'statistics.complete', '1', 'Inspection reached end of input'],
+  ] },
+  'survey.adjust_network': { path: 'adjustmentRef', fields: [
+    ['points', 'statistics.pointCount', 'points', 'Checked leveling network points'],
+    ['degreesOfFreedom', 'statistics.degreesOfFreedom', '1', 'Observation count minus unknown height count'],
+    ['maxAbsResidualM', 'statistics.maxAbsResidualM', 'm', 'Largest absolute adjusted-minus-observed height difference'],
+  ] },
+  'survey.setout_points': { path: 'setoutRef', fields: [
+    ['targets', 'statistics.targetCount', 'points', 'Checked setout target rows'],
+    ['shortestDistanceM', 'statistics.minDistanceM', 'm', 'Shortest horizontal grid distance'],
+    ['longestDistanceM', 'statistics.maxDistanceM', 'm', 'Longest horizontal grid distance'],
+  ] },
+  'hydro.flood_scenario': { path: 'outputs.relativeDepth.path', fields: [
+    ['floodedCells', 'summary.wettedCellCount', 'cells', 'Eight-connected wet cells below the water level'],
+    ['wettedAreaM2', 'summary.wettedAreaM2', 'm2', 'Wet cells multiplied by projected pixel area'],
+    ['maxDepth', 'summary.maxDepth', 'm', 'Maximum stored relative depth'],
+    ['boundaryTruncated', 'qc.boundaryTruncated', '1', 'Wet cells touch a grid edge or NoData'],
+  ] },
+  'terrain.derive': { fields: [
+    ['validCells', 'domain.validCells', 'cells', 'Cells with checked Horn derivatives'],
+    ['nodataCells', 'domain.nodataCells', 'cells', 'Cells without an output angle'],
+    ['minimumDegrees', 'domain.minimumDegrees', 'degree', 'Minimum stored angle'],
+    ['maximumDegrees', 'domain.maximumDegrees', 'degree', 'Maximum stored angle'],
+  ] },
+  'pointcloud.filter': { fields: [
+    ['retainedPoints', 'output.pointCount', 'points', 'Points read from the checked LAS'],
+    ['removedPoints', 'removed', 'points', 'Input point count minus retained point count'],
+  ] },
+  'photo.camera.inspect': { nested: true, fields: [
+    ['images', 'images.length', 'images', 'JPEG frames checked against ExifTool dimensions'],
+  ] },
+  'photo.ortho_process': { nested: true, path: 'mosaic_ref', fields: [
+    ['valid_pixels', 'valid_pixels', 'pixels', 'Covered cells read from the GeoTIFF alpha band'],
+    ['uncovered_pixels', 'uncovered_pixels', 'pixels', 'Uncovered cells read from the GeoTIFF alpha band'],
+    ['overlap_pixels', 'overlap_pixels', 'pixels', 'Cells covered by at least two input tiles'],
+  ] },
+  'photo.prepare_mvs': { nested: true, path: 'workspace_ref', fields: [
+    ['sparse_points', 'sparse_points', 'points', 'Sparse points preserved in the reopened COLMAP model'],
+    ['observations', 'observations', 'observations', 'Reciprocal track observations preserved in the reopened model'],
+    ['maxRemapError', 'remap_max_px', 'pixel', 'Largest linked-observation round-trip error in the original image coordinates'],
+  ] },
+  'photo.match_features': { nested: true, path: 'points_ref', fields: [
+    ['inliers', 'inliers', 'matches', 'Tie-point rows checked against the homography'],
+    ['symmetricResidualP95', 'residual_px.p95', 'pixel', '95th percentile of the larger forward or backward transfer error per checked row'],
+  ] },
+  'network.build': { suffix: '/graph.gpkg', path: 'manifest_path', fields: [
+    ['nodes', 'counts.nodes', 'nodes', 'Graph nodes reopened from GeoPackage'],
+    ['arcs', 'counts.arcs', 'arcs', 'Directed arcs reopened from GeoPackage'],
+    ...analytical['network.build'],
+  ] },
+  'network.route': { path: 'route_ref', fields: [
+    ['totalCost', 'total_cost', 'unit', 'Cost of traversed directed arcs'],
+    ['arcs', 'arcs.length', 'arcs', 'Traversed directed arcs'],
+  ] },
+  'network.access': { path: 'access_ref', fields: [
+    ['nodes', 'nodes.length', 'nodes', 'Returned reachable nodes'],
+    ['arcIntervals', 'edge_intervals', 'intervals', 'Reachable directed arc intervals across thresholds'],
+  ] },
+  'spatial.interpolate': { path: 'prediction', fields: [
+    ['validCells', 'validCells', 'cells', 'Predicted cells reopened from GeoTIFF'],
+    ['nodataCells', 'totalCells-validCells', 'cells', 'NoData cells reopened from GeoTIFF'],
+  ] },
+  'spatial.weights.inspect': { fields: [
+    ['observations', 'weights.effective_n', 'observations', 'Observations in the weights graph'],
+    ['edges', 'weights.directed_edges', 'edges', 'Directed weights entries'],
+  ] },
+  'spatial.pattern.analyze': { fields: [
+    ['observations', 'weights.effective_n', 'observations', 'Observations in the weights graph'],
+    ['edges', 'weights.directed_edges', 'edges', 'Directed weights entries'],
+    ...analytical['spatial.pattern.analyze'].slice(1),
+  ] },
+  'cube.aggregate_rasters': { path: 'cube', fields: [
+    ['bins', 'summary.bins', 'bins', 'Reopened time bins'],
+    ['validObservations', 'summary.n_valid', 'samples', 'Eligible cell observations'],
+    ['unsupportedCells', 'summary.unsupported_cells', 'cells', 'Values below minimum support'],
+  ] },
+  'raster.change_detect': { path: 'deltaRaster', fields: [
+    ['validPixels', 'counts.valid', 'pixels', 'Finite NDVI differences'],
+    ['minimumDelta', 'minimum', '1', 'Smallest stored NDVI difference'],
+    ['maximumDelta', 'maximum', '1', 'Largest stored NDVI difference'],
+  ] },
+  'raster.detect_template': { path: 'detectionsTable', fields: [
+    ['detections', 'detectionCount', 'boxes', 'Verified template boxes'],
+  ] },
+  'raster.registration.evaluate': { path: 'diagnostic_ref', fields: [
+    ['acceptedWindows', 'accepted_windows', 'windows', 'Accepted correlation windows'],
+  ] },
+  'raster.segment_regions': { path: 'segmentRaster', fields: [
+    ['objects', 'objectCount', 'objects', 'Distinct labels in the segment raster'],
+    ['assignedPixels', 'assignedPixels', 'pixels', 'Pixels with positive labels'],
+    ['largestObject', 'largestObjectPixels', 'pixels', 'Largest segment by pixel count'],
+  ] },
+  'raster.texture.glcm_contrast': { path: 'textureRaster', fields: [
+    ['validPixels', 'counts.valid', 'pixels', 'Finite GLCM contrast values'],
+    ['nonzeroPixels', 'nonzeroPixels', 'pixels', 'Pixels with positive contrast'],
+    ['maximumContrast', 'contrastRange.1', '1', 'Largest stored GLCM contrast'],
+  ] },
+  'raster.spectral_index': { path: 'indexRaster', fields: [
+    ['validPixels', 'counts.valid', 'pixels', 'Finite index values'],
+    ['outsideNominal', 'counts.outsideNominal', 'pixels', 'Stored index values outside [-1, 1]'],
+  ] },
+  'raster.time_series.summarize': { path: 'slopeRaster', fields: [
+    ['fitPixels', 'fitPixels', 'pixels', 'Finite annual NDVI slopes'],
+    ['insufficientPixels', 'insufficientPixels', 'pixels', 'Missing annual NDVI slopes'],
+  ] },
+} satisfies Readonly<Record<NativeTool, ProducerReceipt>>
+
+function pathValue(raw: unknown, path: string): unknown {
+  return path.split('.').reduce<unknown>(field, raw)
+}
+
+function readbackDigest(value: unknown, indented = false) {
+  return createHash('sha256').update(indented ? JSON.stringify(value, null, 2) + '\n' : JSON.stringify(value)).digest('hex')
+}
+
+function relativeFile(path: unknown): path is string {
+  return typeof path === 'string' && !!path && !/[\\:\x00-\x1f\x7f]/u.test(path)
+    && path.split('/').every(part => part && part !== '.' && part !== '..')
+}
+
+function publishedFile(value: unknown) {
+  const path = field(value, 'path'), sha256 = field(value, 'sha256'), sizeBytes = field(value, 'sizeBytes')
+  if (!relativeFile(path) || typeof sizeBytes !== 'number' || !Number.isSafeInteger(sizeBytes) || sizeBytes <= 0
+    || typeof sha256 !== 'string' || !digest(sha256)) return
+  return { path, sha256, sizeBytes }
+}
+
+function producerTool(raw: Fields): unknown {
+  if (typeof raw.tool === 'string') return raw.tool
+  if (raw.operation === 'distance_3d' && typeof raw.output_artifact_ref === 'string') return 'three_d.analyze'
+  if (raw.operation === 'format' && typeof raw.coordinate_context_ref === 'string') return 'three_d.convert'
+  if (raw.ok === true && typeof raw.artifact_ref === 'string' && digest(raw.sourceSha256)
+    && typeof raw.coordinateErrorM === 'number') return 'three_d.convert_surface'
+  if (raw.schema_id === 'gis-harness/obj-triangle-cleanup@1.0') return 'mesh.clean_triangles'
+  return field(raw.receipt, 'tool')
+}
+
+function invocation(raw: Fields, tool: string, expected: unknown) {
+  const owner = gisCapability(tool)?.id
+  if (!owner || (expected && (field(expected, 'tool') !== tool || field(expected, 'plugin') !== owner))) return false
+  const session = raw.sessionId ?? raw.session_id ?? field(raw.receipt, 'session_id')
+  const call = raw.callId ?? raw.call_id ?? field(raw.receipt, 'call_id')
+  if (typeof session !== 'string' || !session || typeof call !== 'string' || !call) return false
+  if (expected && (field(expected, 'sessionId') !== session || field(expected, 'callId') !== call)) return false
+  for (const row of [raw, raw.receipt, raw.provenance]) {
+    for (const [key, value] of [['tool', tool], ['plugin', owner], ['callId', call], ['call_id', call],
+      ['sessionId', session], ['session_id', session]] as const) {
+      const actual = field(row, key)
+      if (actual !== undefined && actual !== value) return false
+    }
+  }
+  return true
+}
+
+/**
+ * Find the workspace file that carries measurements omitted from a native summary.
+ * @param raw - Native result after a successful tool call.
+ * @param expected - Invocation identity supplied by the Host.
+ * @returns A session-relative file and byte bound, if the result needs a separate readback.
+ */
+export function nativeReceiptReadbackFile(raw: Fields, expected: unknown): { path: string; maxBytes: number } | undefined {
+  const tool = producerTool(raw)
+  if (tool === 'mesh.clean_triangles' && field(expected, 'tool') === tool) {
+    const path = raw.receiptRef
+    const mesh = publishedFile(pathValue(raw, 'evidence.output'))
+    // The receipt is bounded metadata beside the published mesh.
+    if (mesh && relativeFile(path) && raw.meshRef === mesh.path
+      && path === mesh.path.replace(/\/mesh\.obj$/u, '/receipt.json') && path !== mesh.path) {
+      return { path, maxBytes: 1024 * 1024 }
+    }
+  }
+  if (typeof tool !== 'string' || !invocation(raw, tool, expected)) return
+  if (tool === 'network.build' && Array.isArray(raw.artifacts)) {
+    const artifacts: readonly unknown[] = raw.artifacts
+    const entry = artifacts.find(item => field(item, 'path') === raw.manifest_path)
+    const file = publishedFile({ path: raw.manifest_path, sha256: field(entry, 'sha256'), sizeBytes: field(entry, 'bytes') })
+    if (file && file.sha256 === pathValue(raw, 'graph.manifest_sha256')) return { path: file.path, maxBytes: file.sizeBytes }
+  }
+  if (tool === 'network.access' && Array.isArray(raw.verifiedFacts) &&
+    raw.verifiedFacts.some(item => field(item, 'name') === 'arcIntervals')) {
+    const file = publishedFile(raw.output)
+    if (file && file.path === raw.access_ref) return { path: file.path, maxBytes: file.sizeBytes }
+  }
+}
+
+function supplementalReadback(raw: Fields, tool: string, expected: unknown, readback: Uint8Array | undefined) {
+  if (readback === undefined || (tool !== 'network.build' && tool !== 'network.access' && tool !== 'mesh.clean_triangles')) return
+  const file = nativeReceiptReadbackFile(raw, expected)
+  if (!file || readback.byteLength > file.maxBytes) return
+  if (tool !== 'mesh.clean_triangles') {
+    const sha256 = tool === 'network.build' ? pathValue(raw, 'graph.manifest_sha256') : pathValue(raw, 'output.sha256')
+    if (readback.byteLength !== file.maxBytes || createHash('sha256').update(readback).digest('hex') !== sha256) return
+  }
+  let value: unknown
+  try { value = JSON.parse(Buffer.from(readback).toString('utf8')) }
+  catch (_invalidJson) { return }
+  if (tool === 'mesh.clean_triangles') {
+    if (field(value, 'schema_id') !== 'gis-harness/obj-triangle-cleanup-receipt@1.0'
+      || field(value, 'receiptVersion') !== 'gis.receipt.v2'
+      || field(value, 'pluginVersion') !== auditedProducer(tool)?.version
+      || pathValue(value, 'execution.state') !== 'completed' || pathValue(value, 'execution.exitCode') !== 0
+      || !isDeepStrictEqual(field(value, 'output'), pathValue(raw, 'evidence.output'))
+      || !isDeepStrictEqual(field(value, 'verifiedFacts'), pathValue(raw, 'evidence.verifiedFacts'))) return
+    const callId = field(value, 'callId'), sessionId = field(value, 'sessionId')
+    const identity = { ...raw, callId, sessionId, tool: field(value, 'tool'), plugin: field(value, 'plugin') }
+    if (producerTool(identity) === tool && invocation(identity, tool, expected)) return identity
+    return
+  }
+  if (tool === 'network.build') {
+    if (field(value, 'graph_id') !== pathValue(raw, 'graph.graph_id')
+      || pathValue(value, 'files.graph.path') !== 'graph.gpkg'
+      || pathValue(value, 'files.graph.sha256') !== pathValue(raw, 'output.sha256')
+      || pathValue(value, 'files.graph.bytes') !== pathValue(raw, 'output.sizeBytes')
+      || pathValue(value, 'counts.weak_components') !== pathValue(raw, 'qc.weak_components')
+      || pathValue(value, 'counts.strong_components') !== pathValue(raw, 'qc.strong_components')) return
+    return { ...raw, counts: field(value, 'counts') }
+  }
+  if (field(value, 'session_id') !== raw.session_id || field(value, 'call_id') !== raw.call_id
+    || field(value, 'schema_id') !== raw.schema_id || field(value, 'node_count') !== raw.node_count
+    || !Array.isArray(field(value, 'edge_intervals'))) return
+  return { ...raw, edge_intervals: field(value, 'edge_intervals') }
+}
+
+function metrics(tool: string, raw: Fields, source: string, name: string): unknown {
+  if (tool === 'three_d.analyze') return field(source === 'distance_m' ? raw.result : raw.displacement, source)
+  if (tool === 'three_d.scene.compose') return field(raw.counts, name)
+  if (tool === 'network.route' && source === 'arcs.length') return raw.arc_count
+  if (tool === 'network.access' && source === 'nodes.length') return raw.node_count
+  if (tool === 'network.access' && source === 'edge_intervals' && Array.isArray(raw.edge_intervals)) {
+    const arcs = raw.edge_intervals.map(value => field(value, 'arcs'))
+    if (arcs.every(Array.isArray)) return arcs.reduce((sum, rows) => sum + rows.length, 0)
+  }
+  if (source === 'totalCells-validCells') {
+    return typeof raw.totalCells === 'number' && typeof raw.validCells === 'number' ? raw.totalCells - raw.validCells : undefined
+  }
+  return pathValue(raw, source)
+}
+
+function checkedPublication(tool: string, raw: Fields, card: unknown, spec: ProducerReceipt) {
+  const output = publishedFile(field(card, 'output'))
+  const path = spec.path === undefined ? undefined : pathValue(raw, spec.path)
+  if (tool === 'photo.camera.inspect') {
+    const { evidence: _evidence, ...readback } = raw
+    return { hash: readbackDigest(readback), artifacts: [] }
+  }
+  if (tool.startsWith('photo.')) {
+    const files = field(card, 'artifacts')
+    if (!Array.isArray(files) || !files.length || typeof path !== 'string') return
+    const artifacts = files.flatMap((item) => {
+      const file = publishedFile(item)
+      return file ? [file] : []
+    })
+    if (artifacts.length !== files.length || new Set(artifacts.map(file => file.path)).size !== artifacts.length
+      || !artifacts.every(file => tool === 'photo.prepare_mvs' ? file.path.startsWith(path + '/') : file.path === path)) return
+    const { evidence: _evidence, ...readback } = raw
+    return { hash: readbackDigest([readback, files], true), artifacts }
+  }
+  if (tool === 'spatial.weights.inspect' || tool === 'spatial.pattern.analyze') {
+    if (typeof raw.readbackSha256 !== 'string' || !digest(raw.readbackSha256)
+      || (raw.output !== undefined && (output?.path !== raw.receipt_path || output?.sha256 !== raw.readbackSha256
+        || raw.receipt_sha256 !== raw.readbackSha256))) return
+    if (raw.output === undefined) {
+      const { source, weights, analysis, backend } = raw
+      if (tool !== 'spatial.weights.inspect' || raw.receipt_path !== null || raw.receipt_sha256 !== null
+        || raw.readbackSha256 !== readbackDigest({ source, weights, analysis, backend })) return
+    }
+    return { hash: raw.readbackSha256, artifacts: output ? [output] : [] }
+  }
+  if (!output || (spec.path !== undefined && typeof path !== 'string')) return
+  const expectedPath = typeof path === 'string'
+    ? tool === 'network.build' ? path.replace(/\/manifest\.json$/u, '/graph.gpkg') : path + (spec.suffix ?? '')
+    : output.path
+  if (output.path !== expectedPath) return
+  const declaredHash = tool === 'three_d.convert' ? raw.model_revision : tool === 'three_d.convert_surface' ? raw.sha256
+    : tool === 'three_d.web.prepare_viewer' ? raw.viewer_sha256 : tool === 'hydro.flood_scenario' ? pathValue(raw, 'outputs.relativeDepth.sha256') : undefined
+  if (declaredHash !== undefined && declaredHash !== output.sha256) return
+  if (tool === 'pointcloud.filter') {
+    const { receiptVersion: _version, verifiedFacts: _facts, deliveryCard: _card, ...readback } = raw
+    return { hash: readbackDigest(readback), artifacts: [output] }
+  }
+  return { hash: output.sha256, artifacts: [output] }
+}
+
+function acceptableResult(tool: string, raw: Fields) {
+  if (raw.error !== undefined || raw.success === false || raw.ok === false
+    || (raw.execution !== undefined && (field(raw.execution, 'state') !== 'completed'
+      || field(raw.execution, 'error') !== undefined
+      || [field(raw.execution, 'exitCode'), field(raw.execution, 'exit_code')].some(code => code !== undefined && code !== 0)))) return false
+  if (tool === 'spatial.interpolate') return raw.status === 'exploratory' && digest(raw.manifestSha256)
+  if (tool === 'spatial.weights.inspect' || tool === 'spatial.pattern.analyze') {
+    return raw.status === 'ok' && raw.qc === 'PASS' && raw.tool_id === tool
+  }
+  if (raw.status !== undefined && raw.status !== 'SUCCEEDED') return false
+  if (tool === 'photo.camera.inspect') {
+    return raw.status === 'SUCCEEDED' && field(raw.backend, 'name') === 'ExifTool'
+      && field(raw.receipt, 'pluginVersion') === '0.2.0' && digest(field(raw.backend, 'sha256'))
+      && Array.isArray(raw.images) && raw.images.length > 0
+      && raw.images.every(item => digest(pathValue(item, 'source.sha256')))
+  }
+  if (tool.startsWith('photo.')) {
+    return photoResult(tool, raw, { callId: raw.call_id, sessionId: raw.session_id })
+  }
+  if (tool === 'three_d.analyze') return raw.ok === true && pathValue(raw, 'qc.structural') === 'PASS' && pathValue(raw, 'qc.numerical') === 'PASS'
+  if (tool === 'three_d.web.prepare_viewer') return raw.ok === true && digest(raw.viewer_sha256)
+  if (Object.hasOwn(geospatial, tool) && (tool.startsWith('three_d.') || tool === 'mesh.clean_triangles')) {
+    return geospatialResult(tool, raw, { callId: raw.call_id, sessionId: raw.session_id })
+  }
+  if (tool === 'pointcloud.filter') {
+    const input = pathValue(raw, 'input.pointCount'), retained = pathValue(raw, 'output.pointCount')
+    return raw.qc === 'VERIFIED_READBACK' && digest(pathValue(raw, 'input.sha256')) &&
+      typeof input === 'number' && typeof retained === 'number' && input - retained === raw.removed
+  }
+  const remote = remoteSensing[tool]
+  if (remote) return raw.status === 'SUCCEEDED' && raw.schema_id === remote.schema && raw.recipe_id === remote.recipe
+  if (tool === 'raster.spectral_index') return raw.status === 'SUCCEEDED'
+    && raw.schema_id === 'gis-harness/spectral-index-result@1.0'
+    && (raw.recipe_id === 'gdal_ndvi_v1' || raw.recipe_id === 'gdal_mcfeeters_ndwi_v1')
+  if (tool === 'network.build') return raw.status === 'SUCCEEDED' && pathValue(raw, 'qc.structural') === 'PASS'
+    && digest(pathValue(raw, 'graph.manifest_sha256'))
+  if (tool === 'network.route' || tool === 'network.access') {
+    return raw.status === 'SUCCEEDED' && raw.schema_id === `gis-harness/${tool.replace('.', '-')}-result@1.0`
+  }
+  if (tool === 'cube.aggregate_rasters') return raw.status === 'SUCCEEDED' && pathValue(raw, 'qc.readback') === true
+  return pathValue(raw, 'qc.status') === 'PASSED' && pathValue(raw, 'qc.readbackPassed') === true
+}
+
+/**
+ * Reconstruct a producer's v2 fact card from the fields carried in its published summary.
+ * @param raw - Native result including its direct or nested card.
+ * @param expected - Optional session, call, tool and plugin identity from the dispatcher.
+ * @param readback - Bytes from the separately published file when the summary omits measurements.
+ * @returns Checked inputs for card comparison, or undefined for incomplete or contradictory readback.
+ */
+export function producerReceiptFacts(raw: Fields, expected?: unknown, readback?: Uint8Array):
+  (NonNullable<ReturnType<typeof checkedPublication>> & {
+    verifiedFacts: VerifiedFact[]
+    supplied: unknown
+    deliveryCard: unknown
+  }) | undefined {
+  const tool = producerTool(raw)
+  if (typeof tool !== 'string' || !Object.hasOwn(producerReceipts, tool)) return
+  const spec: ProducerReceipt = producerReceipts[tool as keyof typeof producerReceipts]
+  const producer = auditedProducer(tool)
+  if (producer?.receiptVersion !== 2 || !producer.version || raw.composite !== undefined
+    || raw.workbench !== undefined || !acceptableResult(tool, raw)) return
+  const versions = [raw.pluginVersion, raw.plugin_version, field(raw.receipt, 'pluginVersion')]
+  if ((!spec.nested && (raw.pluginVersion !== producer.version || raw.plugin !== producer.id
+    || (tool !== 'pointcloud.filter' && raw.success !== true)))
+    || versions.some(version => version !== undefined && version !== producer.version)) return
+  // Early mesh summaries had no invocation IDs. They can describe a file but cannot bind a workflow call.
+  const supplement = supplementalReadback(raw, tool, expected, readback)
+  if (readback !== undefined && ['mesh.clean_triangles', 'network.build', 'network.access'].includes(tool) && !supplement) return
+  if (!(tool === 'mesh.clean_triangles' && expected === undefined && raw.callId === undefined && raw.call_id === undefined)
+    && !invocation(supplement ?? raw, tool, expected)) return
+  if (!supplement && (tool === 'network.build' || (tool === 'network.access' && Array.isArray(raw.verifiedFacts)
+    && raw.verifiedFacts.some(item => field(item, 'name') === 'arcIntervals')))) return
+  const card = spec.nested ? raw.evidence : raw
+  if (field(card, 'receiptVersion') !== 'gis.receipt.v2'
+    || (spec.nested && raw.receiptVersion !== undefined) || (!spec.nested && raw.evidence !== undefined)) return
+  const publication = checkedPublication(tool, raw, card, spec)
+  if (!publication) return
+  if (tool === 'network.build' && readback !== undefined && typeof raw.manifest_path === 'string'
+    && typeof pathValue(raw, 'graph.manifest_sha256') === 'string') {
+    const artifact = publishedFile({
+      path: raw.manifest_path, sha256: pathValue(raw, 'graph.manifest_sha256'), sizeBytes: readback.byteLength,
+    })
+    if (!artifact) return
+    publication.artifacts.push(artifact)
+  }
+  const verifiedFacts: VerifiedFact[] = []
+  for (const [name, sourceField, measure, definition] of spec.fields) {
+    const value = metrics(tool, supplement ?? raw, sourceField, name)
+    if (tool === 'terrain.derive' && value === null && sourceField.startsWith('domain.') && name.endsWith('Degrees')) {
+      if (pathValue(raw, 'domain.validCells') !== 0) return
+      continue
+    }
+    if (tool === 'network.access' && name === 'arcIntervals' && value === undefined
+      && Array.isArray(raw.verifiedFacts) && raw.verifiedFacts.length === 1 && raw.edge_intervals === undefined) continue
+    const unit = measure === 'unit' ? raw.unit : measure
+    if (typeof unit !== 'string' || !unit || (measure === 'unit' && unit !== 'm' && unit !== 's')) return
+    if (name === 'complete' || name === 'boundaryTruncated') {
+      if (typeof value !== 'boolean') return
+    } else if (typeof value !== 'number' || !Number.isFinite(value)
+      || (!['verticalDeltaM', 'moranI', 'minimumDelta', 'maximumDelta'].includes(name) && value < 0)
+      || (!['m', 'm2', 's', '1', 'degree', 'pixel'].includes(unit) && !Number.isSafeInteger(value))) return
+    verifiedFacts.push({ name, value, unit, definition, sourceField, formulaVersion: '1', readbackHash: publication.hash })
+  }
+  return { ...publication, verifiedFacts, supplied: field(card, 'verifiedFacts'), deliveryCard: field(card, 'deliveryCard') }
+}
+
+/**
+ * Recompute a Host plugin lifecycle receipt. Release signature and revocation checks remain with its service.
+ * @param raw - Plugin lifecycle evidence returned by the Host service.
+ * @returns Facts for a supported lifecycle step after its recorded fields agree.
+ */
+export function pluginLifecycleFacts(raw: Fields): VerifiedFact[] | undefined {
+  const { plugin, pluginVersion, operation, success, readback } = raw
+  if (plugin !== 'gis-agent-plugin-creation' || pluginVersion !== '0.1.0' || typeof success !== 'boolean'
+    || typeof operation !== 'string' || field(readback, 'accepted') !== success || raw.tool !== undefined) return
+  switch (operation) {
+    case 'scaffold': if (!success || !digest(field(readback, 'pluginDigest'))) return; break
+    case 'trial': if (!digest(field(readback, 'pluginDigest')) || !digest(field(readback, 'trialDigest'))) return; break
+    case 'audit': if (!digest(field(readback, 'pluginDigest')) || !digest(field(readback, 'auditDigest'))) return; break
+    case 'sign':
+    case 'verify': if (!success || typeof field(readback, 'signature') !== 'string' || !field(readback, 'checkpoint')) return; break
+    case 'revoke': if (!success || !field(readback, 'target') || !field(readback, 'checkpoint')) return; break
+    default: return
+  }
+  const body = JSON.stringify([{ plugin, pluginVersion, operation, success }, readback], (_key, item: unknown) =>
+    item !== null && typeof item === 'object' && !Array.isArray(item)
+      ? Object.fromEntries(Object.entries(item).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)) : item)
+  return [{ name: 'operationAccepted', value: success, unit: '1', definition: 'Host accepted the plugin ' + operation,
+    sourceField: 'readback.accepted', formulaVersion: '1', readbackHash: createHash('sha256').update(body).digest('hex') }]
 }

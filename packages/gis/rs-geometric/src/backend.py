@@ -76,6 +76,8 @@ def read_band(gdal, osr, np, path, index):
     transform = raster.GetGeoTransform(can_return_null=True)
     crs = raster.GetSpatialRef()
     require(transform is not None and all(map(math.isfinite, transform))
+            and math.isfinite(transform[0] + shape[0] * transform[1])
+            and math.isfinite(transform[3] + shape[1] * transform[5])
             and transform[1] > 0 and transform[5] < 0 and transform[2] == transform[4] == 0
             and raster.GetGCPCount() == 0 and not raster.GetMetadata('RPC') and not raster.GetMetadata('GEOLOCATION')
             and crs is not None and crs.IsProjected() and not crs.IsCompound()
@@ -92,6 +94,8 @@ def read_band(gdal, osr, np, path, index):
     require((scale is None or math.isfinite(scale) and scale > 0)
             and (offset is None or math.isfinite(offset)), 'BAND_INVALID')
     nodata = band.GetNoDataValue()
+    require(nodata is None or math.isfinite(nodata) or (math.isnan(nodata) and band.DataType == gdal.GDT_Float32),
+            'UNSUPPORTED_VALIDITY')
     try:
         values = band.ReadAsArray().astype(np.float64)
     except RuntimeError as exc:
@@ -99,6 +103,11 @@ def read_band(gdal, osr, np, path, index):
     valid = np.isfinite(values)
     if nodata is not None:
         valid &= values != nodata
+    # Calibrate only eligible samples so an out-of-domain NoData marker stays masked.
+    with np.errstate(over='ignore', invalid='ignore'):
+        physical = values[valid] * (scale if scale is not None else 1) + (offset if offset is not None else 0)
+    require(np.isfinite(physical).all(), 'BAND_INVALID')
+    values[valid] = physical
     return dict(shape=shape, transform=transform, crs=crs, registration=registration,
                 values=values, valid=valid, datatype=gdal.GetDataTypeName(band.DataType),
                 nodata=str(nodata) if nodata is not None else None,

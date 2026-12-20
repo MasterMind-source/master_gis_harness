@@ -68,12 +68,45 @@
     "domain": "network",
     "capabilities": [
       {
-        "tool": "network.route"
+        "tool": "network.route",
+        "profile": "native-v2",
+        "version": "0.1.0",
+        "artifactKind": "json"
       }
     ],
-    "receiptVersion": 0,
-    "artifactKinds": [],
+    "receiptVersion": 2,
+    "artifactKinds": [
+      "json"
+    ],
     "runtimeLayer": "local",
     "permissions": {}
+  },
+  "workflowContract": {
+    "network.route": {
+      "toolName": "network.route",
+      "contractVersion": "1",
+      "inputs": [
+        {
+          "name": "graphManifest",
+          "dataType": "network-graph-manifest",
+          "crsPolicy": "projected",
+          "unitPolicy": "meter",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "name": "route_ref",
+          "dataType": "network-route",
+          "crsPolicy": "same_as_input",
+          "unitPolicy": "same_as_input",
+          "sameAsInput": "graphManifest"
+        }
+      ],
+      "sideEffects": "workspace_write",
+      "authScope": "workspace",
+      "resourceClass": "vector_heavy",
+      "idempotent": false
+    }
   }
 }

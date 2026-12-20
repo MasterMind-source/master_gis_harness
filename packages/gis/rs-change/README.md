@@ -32,6 +32,8 @@ Call `raster.change_detect` with `before`, `after`, `mask`, `negative_threshold`
 
 Use the pinned Fedora 43 GDAL 3.11.5, PROJ 9.6.2, CPython 3.14 and NumPy 2.3.5 runtime. A grid mismatch, unknown mask code, or empty comparison domain fails before publication. `CANCELLED` confirms the operation stopped before publication. `OUTCOME_UNKNOWN` requires workspace inspection before retry.
 
+The native result and receipt report the valid-cell count and range measured from the reopened delta raster. The class raster is checked against the same valid-cell domain. The tool result and receipt include `gis.receipt.v2` facts tied to the SHA-256 of the primary artifact.
+
 ## Dev Note
 
 None.

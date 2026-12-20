@@ -65,11 +65,16 @@
     "domain": "gnss",
     "capabilities": [
       {
-        "tool": "gnss.inspect_observation"
+        "tool": "gnss.inspect_observation",
+        "profile": "native-v2",
+        "version": "0.1.0",
+        "artifactKind": "json"
       }
     ],
-    "receiptVersion": 0,
-    "artifactKinds": [],
+    "receiptVersion": 2,
+    "artifactKinds": [
+      "json"
+    ],
     "runtimeLayer": "local",
     "permissions": {}
   }

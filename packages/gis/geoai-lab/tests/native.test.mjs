@@ -81,7 +81,9 @@ from gis_geoai_kit.projection import Affine
 assert window(Affine(0,1,0,0,0,-1),1,1,2,2).offset == (1,1)
 assert Path('/input/assets/test.csv').read_text() == "x,y\\n1,2\\n"
 assert not Path(${JSON.stringify(join(workspace, 'private'))}).exists()
-assert not Path('/dev/nvidia0').exists()
+import os
+assert os.environ["CUDA_VISIBLE_DEVICES"] == ""
+assert not list(Path("/dev").glob("nvidia*"))
 assert not Path('/dev/dri').exists()
 try:
     Path('/input/assets/test.csv').write_text('changed')

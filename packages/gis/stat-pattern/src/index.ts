@@ -81,24 +81,14 @@ export async function apply(ctx:Context,config:Config):Promise<void> {
     name:'spatial.weights.inspect',
     description:'Inspect exact Queen or Rook contiguity on a registered polygon layer. Reports degrees, components, isolated observations and row standardization.',
     parameters:inspectParameters,
-    output:{ schema:resultSchema,render:(_args,value)=>[{ type:'text',text:JSON.stringify({
-      source:value.source.id,method:value.weights.method,observations:value.weights.effective_n,
-      excluded_geometry:value.weights.excluded_geometry,islands:value.weights.islands,
-      components:value.weights.components,directed_edges:value.weights.directed_edges,
-      row_standardize:value.weights.row_standardize,
-    }) }] },
+    output:{ schema:resultSchema,render:(_args,value)=>[{ type:'text',text:JSON.stringify(value) }] },
     execute:(args,exec)=>runner.inspect(args,exec),
   })
   const analyze=defineTool({
     name:'spatial.pattern.analyze',
     description:'Estimate global Moran’s I on a registered polygon attribute using Queen or Rook contiguity and seeded permutations. Returns one global statistic with a two-sided pseudo-p value. An optional new JSON receipt records QC and sources.',
     parameters:analyzeParameters,
-    output:{ schema:resultSchema,render:(_args,value)=>[{ type:'text',text:JSON.stringify({
-      source:value.source.id,weights:{ method:value.weights.method,observations:value.weights.effective_n,
-        excluded_geometry:value.weights.excluded_geometry,excluded_value:value.weights.excluded_value,
-        components:value.weights.components,row_standardize:value.weights.row_standardize },
-      analysis:value.analysis,receipt_path:value.receipt_path,scientific_validation:value.scientific_validation,
-    }) }] },
+    output:{ schema:resultSchema,render:(_args,value)=>[{ type:'text',text:JSON.stringify(value) }] },
     execute:(args,exec)=>runner.analyze(args,exec),
   })
   ctx.effect(function* () {

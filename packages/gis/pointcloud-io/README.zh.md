@@ -30,6 +30,10 @@ kind: package-bundle
 
 无。
 
+## 工作流执行
+
+PDAL 工作进程申请一个 CPU 线程。裁剪通过沙箱中的 GDAL 绑定检查边界是否使用数据内嵌的水平坐标参考系。发布文件前，适配器检查暂存清单是否与 PDAL 回读结果一致。
+
 <a id="model-experience"></a>
 ## 模型体验
 

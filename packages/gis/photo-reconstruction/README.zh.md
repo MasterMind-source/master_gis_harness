@@ -33,6 +33,8 @@ Run with an approved `dataset_ref` and unused `output_name`. The CPU worker undi
 
 Provision the exact CPU PyCOLMAP 4.2.1 and NumPy 2.4.6 wheels listed in `backend-profile.json`, separately from this package. The Host uses Linux x86-64, CPython 3.14, bubblewrap and GNU mv with exclusive rename support. Keep the workspace and wheel directories separate. The backend runs with single-thread intent, a private writable staging area and no network.
 
+径向模型在存储影像的范围内必须单调。工作进程重新读取 COLMAP 模型，核验轨迹关联的观测逆映射回原位置的误差不超过 0.01 像素。`evidence` 记录实测最大重映射误差和准备好的文件摘要。
+
 <a id="dev-note"></a>
 ## 开发备注
 

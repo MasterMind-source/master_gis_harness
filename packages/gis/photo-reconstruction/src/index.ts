@@ -5,7 +5,7 @@ import schema from '@deepseek-ai/schemastery'
 import type {} from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-sandbox-policy'
 
-import { defineTool, type ToolRunContext } from '@deepseek-ai/dsh-tools'
+import { defineTool, type ParameterPropertySpec, type ToolRunContext, type ValueSchemaSpec } from '@deepseek-ai/dsh-tools'
 import { createHash } from 'node:crypto'
 import { constants, type BigIntStats } from 'node:fs'
 import { lstat, mkdir, mkdtemp, open, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises'
@@ -18,6 +18,15 @@ import profile from './backend-profile.json' with { type: 'json' }
 export const name = 'gis-photo-reconstruction'
 export const inject = ['tools', 'sessions', 'sandboxPolicy']
 const tool = 'photo.prepare_mvs'
+
+/** Ports for the operator-approved dataset and checked workspace publication. */
+export const workflowContract = {
+  toolName: tool, contractVersion: '1',
+  inputs: [{ name: 'dataset_ref', dataType: 'approved-colmap-dataset', crsPolicy: 'not_spatial', unitPolicy: 'unitless', required: true }],
+  outputs: [{ name: 'workspace_ref', dataType: 'colmap-mvs-workspace', crsPolicy: 'not_spatial', unitPolicy: 'unitless' }],
+  sideEffects: 'workspace_write', authScope: 'workspace', resourceClass: 'photogrammetry', idempotent: false,
+} as const
+
 const recipe = 'colmap_mvs_preparation_v1'
 const app = dirname(fileURLToPath(import.meta.url))
 const limits = profile.limits
@@ -115,8 +124,38 @@ const workerReply = z.discriminatedUnion('status', [
     })).min(limits.minImages).max(limits.maxImages),
     sparse_points: positiveInteger.max(limits.maxPoints),
     observations: positiveInteger.max(limits.maxObservations),
+    remap_max_px: z.number().min(0).max(0.01),
   }),
 ])
+
+const text = { type: 'string', required: true } as const
+const integer = { type: 'integer', required: true } as const
+const number = { type: 'number', required: true } as const
+const array = <const I extends ValueSchemaSpec>(items: I) => ({ type: 'array', required: true, items }) as const
+const object = <const P extends Record<string, ParameterPropertySpec>>(properties: P) =>
+  ({ type: 'object', additionalProperties: false, properties }) as const
+
+const required = <const S extends ValueSchemaSpec>(spec: S) => ({ ...spec, required: true }) as const
+
+const outputSchema = object({
+  schema_id: text, status: { ...text, const: 'SUCCEEDED' }, recipe_id: { ...text, const: recipe },
+  dataset_ref: text, session_id: text, call_id: text, receipt_ref: text,
+  scientific_validation: { ...text, const: 'UNVERIFIED' },
+  colmap_version: text, device: { ...text, const: 'CPU' }, frame: { ...text, const: 'LOCAL_COLMAP_ARBITRARY_SCALE' },
+  image_coordinates: { ...text, const: 'COLMAP_PIXELS' }, output_camera_model: { ...text, const: 'PINHOLE' },
+  images: array(object({ name: text, input_camera_model: { ...text, enum: ['SIMPLE_RADIAL', 'PINHOLE'] },
+    input_width: integer, input_height: integer, width: integer, height: integer })),
+  image_count: integer, sparse_points: integer, observations: integer, remap_max_px: number,
+  workspace_ref: text, downstream_dense_validation: { ...text, const: 'UNVERIFIED' },
+  evidence: required(object({
+    receiptVersion: { ...text, const: 'gis.receipt.v2' },
+    artifacts: array(object({ path: text, sha256: text, sizeBytes: integer })),
+    verifiedFacts: array(object({ name: text, value: number, unit: text, definition: text,
+      sourceField: text, formulaVersion: text, readbackHash: text })),
+    deliveryCard: text,
+  })),
+})
+
 async function stat(path: string) {
   try { return await lstat(path, { bigint: true }) }
   catch (error) {
@@ -161,7 +200,8 @@ class Runner {
   constructor(private readonly ctx: Context, private readonly config: Config) {}
 
   private async worker(stage: string, signal: AbortSignal, probe = false) {
-    const stdout = await runStaged({ deployment: { kind: 'wheels', root: this.config.runtimeRoot },
+    const stdout = await runStaged({
+      governance: { workload: workflowContract.resourceClass, cpuThreads: 1 }, deployment: { kind: 'wheels', root: this.config.runtimeRoot },
       worker: join(app, 'backend.py'), root: join(stage, 'input'),
       output: join(stage, 'output'), probe, stdoutBytes: 8192 }, signal)
     const validated = workerReply.safeParse(JSON.parse(stdout))
@@ -250,7 +290,8 @@ class Runner {
         snapshots.push({ path, entry, ref: input.path, sha256: input.sha256, name: destination, bytes: body.length })
       }
       const result = await this.worker(stage, signal)
-      if (result.status !== 'ok' || result.images.map(row => row.name).join() !== names.join()) return fail('OUTPUT_QC_FAILED')
+      if (result.status !== 'ok' || result.images.map(row => row.name).join() !== names.join()
+        || result.observations < 2 * result.sparse_points) return fail('OUTPUT_QC_FAILED')
       const directory = join(stage, 'output')
       const contents = { images: names, sparse: sparseFiles }
       const products: Record<string, Buffer> = {}
@@ -277,12 +318,28 @@ class Runner {
         colmap_version: profile.version, device: 'CPU', frame: 'LOCAL_COLMAP_ARBITRARY_SCALE',
         image_coordinates: 'COLMAP_PIXELS', output_camera_model: 'PINHOLE',
         images: result.images, image_count: result.images.length, sparse_points: result.sparse_points,
-        observations: result.observations, workspace_ref: dest, receipt_ref: dest + '/receipt.json',
+        observations: result.observations, remap_max_px: result.remap_max_px,
+        workspace_ref: dest, receipt_ref: dest + '/receipt.json',
         scientific_validation: 'UNVERIFIED', downstream_dense_validation: 'UNVERIFIED',
       } as const
-      products['summary.json'] = jsonBytes(summary)
+      const artifacts = Object.keys(products).sort().map((ref) => {
+        const bytes = products[ref] as Buffer
+        return { path: dest + '/' + ref, sha256: sha(bytes), sizeBytes: bytes.length }
+      })
+      const readbackHash = sha(jsonBytes([summary, artifacts]))
+      const verifiedFacts = [
+        { name: 'sparse_points', value: summary.sparse_points, unit: 'points', sourceField: 'sparse_points',
+          definition: 'Sparse points preserved in the reopened COLMAP model' },
+        { name: 'observations', value: summary.observations, unit: 'observations', sourceField: 'observations',
+          definition: 'Reciprocal track observations preserved in the reopened model' },
+        { name: 'maxRemapError', value: summary.remap_max_px, unit: 'pixel', sourceField: 'remap_max_px',
+          definition: 'Largest linked-observation round-trip error in the original image coordinates' },
+      ].map(fact => ({ ...fact, formulaVersion: '1', readbackHash }))
+      const evidence = { receiptVersion: 'gis.receipt.v2', artifacts, verifiedFacts,
+        deliveryCard: verifiedFacts.map(f => `${f.name}=${f.value} ${f.unit} (${f.definition})`).join('\n') } as const
+      products['summary.json'] = jsonBytes({ ...summary, evidence })
       products['receipt.json'] = jsonBytes({
-        ...summary, schema_id: 'gis-harness/mvs-preparation-receipt@1.0', plugin: name, plugin_version: '0.1.0', tool,
+        ...summary, evidence, schema_id: 'gis-harness/mvs-preparation-receipt@1.0', plugin: name, plugin_version: '0.1.0', tool,
         source: dataset.source, license: dataset.license, model_source: dataset.modelSource, pose_convention: 'WORLD_TO_CAMERA',
         inputs: snapshots.map(({ ref, sha256, name, bytes }) => ({ ref, sha256, name, bytes })),
         backend: { ...backend, variant: profile.variant, revision: profile.revision,
@@ -301,12 +358,13 @@ class Runner {
         }
       })
       if (exec.signal.aborted) throw new ReconstructionError('OUTPUT_COMMITTED', summary.receipt_ref)
-      return summary
+      return { ...summary, evidence }
     } catch (error) {
       if (SandboxError.requiresInspection(error)) {
         this.uncertain = true
         throw error
       }
+      if (error instanceof SandboxError) throw error
       if (error instanceof ReconstructionError) throw error
       if (signal.aborted) return fail(timeout.aborted && !exec.signal.aborted && !this.lifetime.signal.aborted ? 'TIMEOUT' : 'CANCELLED')
       return fail('OUTPUT_QC_FAILED')
@@ -334,7 +392,7 @@ export async function apply(ctx: Context, config: Config) {
       dataset_ref: { type: 'string', required: true, description: 'Operator-approved posed photographs and sparse model reference' },
       output_name: { type: 'string', required: true, description: 'An unused directory name under Session runs' },
     },
-    output: { schema: { type: 'object', additionalProperties: true },
+    output: { schema: outputSchema,
       render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }] },
     execute(args, exec) {
       if (Object.keys(args).length !== 2) return fail('INVALID_REQUEST')

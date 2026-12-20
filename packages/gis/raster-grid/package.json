@@ -65,5 +65,114 @@
     "artifactKinds": [],
     "runtimeLayer": "local",
     "permissions": {}
+  },
+  "workflowContract": {
+    "raster.clip_by_polygon": {
+      "toolName": "raster.clip_by_polygon",
+      "contractVersion": "1",
+      "inputs": [
+        {
+          "name": "input",
+          "dataType": "raster",
+          "crsPolicy": "any_declared",
+          "unitPolicy": "any_declared",
+          "required": true
+        },
+        {
+          "name": "polygon",
+          "dataType": "vector",
+          "crsPolicy": "same_as_input",
+          "unitPolicy": "same_as_input",
+          "sameAsInput": "input",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "name": "output",
+          "dataType": "raster",
+          "crsPolicy": "same_as_input",
+          "unitPolicy": "same_as_input",
+          "sameAsInput": "input"
+        }
+      ],
+      "sideEffects": "workspace_write",
+      "authScope": "workspace",
+      "resourceClass": "raster_heavy",
+      "idempotent": false
+    },
+    "raster.prepare_pair": {
+      "toolName": "raster.prepare_pair",
+      "contractVersion": "1",
+      "inputs": [
+        {
+          "name": "reference",
+          "dataType": "raster",
+          "crsPolicy": "any_declared",
+          "unitPolicy": "any_declared",
+          "required": true
+        },
+        {
+          "name": "target",
+          "dataType": "raster",
+          "crsPolicy": "same_as_input",
+          "unitPolicy": "same_as_input",
+          "sameAsInput": "reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "name": "result",
+          "dataType": "raster-pair-receipt",
+          "crsPolicy": "not_spatial",
+          "unitPolicy": "unitless"
+        }
+      ],
+      "sideEffects": "workspace_write",
+      "authScope": "workspace",
+      "resourceClass": "raster_heavy",
+      "idempotent": false
+    },
+    "raster.warp_to_grid": {
+      "toolName": "raster.warp_to_grid",
+      "contractVersion": "1",
+      "inputs": [
+        {
+          "name": "reference",
+          "dataType": "raster",
+          "crsPolicy": "any_declared",
+          "unitPolicy": "any_declared",
+          "required": true
+        },
+        {
+          "name": "input",
+          "dataType": "raster",
+          "crsPolicy": "any_declared",
+          "unitPolicy": "any_declared",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "name": "output",
+          "dataType": "raster",
+          "crsPolicy": "same_as_input",
+          "unitPolicy": "same_as_input",
+          "sameAsInput": "reference"
+        }
+      ],
+      "sideEffects": "workspace_write",
+      "authScope": "workspace",
+      "resourceClass": "raster_heavy",
+      "idempotent": false
+    }
+  },
+  "resourceBudget": {
+    "workload": "raster_heavy",
+    "execution": "sandbox",
+    "cpuThreads": 1,
+    "allowGpu": false,
+    "training": false
   }
 }

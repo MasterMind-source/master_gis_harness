@@ -41,6 +41,8 @@ GeoTIFF metadata includes source bounds computed from all four transformed corne
 
 Static thumbnails show the actual byte hash and Session identity. A call identity and recorded QC are displayed only when persisted successful Tool call/result pairs match the Session, call, tool, absolute path and current hash. Missing, oversized, failed or mismatched records remain unverified. QC is displayed as recorded data, never recomputed or endorsed by preview.
 
+The Host checks the QGIS revision, layer digest and feature identity again after hashing the project. If either read reports drift, click-back issues no attachment. Render the current project and pick the feature again.
+
 ## Dev Note
 
 Generate descriptors with `node_modules/.bin/tsx scripts/generate-typert.ts`, compile both package face projects using `tsc -b`, and run the package `tsdown` configuration. Focused Python tests invoke real Pillow/GDAL fixtures and TypeScript checks; use the deployment Python executable with `-m pytest packages/gis/data-preview/tests/test_preview.py`. Native-provider checks exercise process completion, cancellation, deadline and output loss. Browser verification uses the shipped `apps/web/tests/scaffold.ts` against built Host and Web artifacts.

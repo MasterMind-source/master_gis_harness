@@ -59,5 +59,55 @@
     "artifactKinds": [],
     "runtimeLayer": "local",
     "permissions": {}
+  },
+  "workflowContract": {
+    "terrain.visibility": {
+      "toolName": "terrain.visibility",
+      "contractVersion": "1",
+      "inputs": [
+        {
+          "name": "dem",
+          "dataType": "raster",
+          "crsPolicy": "projected",
+          "unitPolicy": "meter",
+          "required": true
+        },
+        {
+          "name": "observer",
+          "dataType": "point",
+          "crsPolicy": "same_as_input",
+          "unitPolicy": "same_as_input",
+          "sameAsInput": "dem",
+          "required": true
+        },
+        {
+          "name": "target",
+          "dataType": "point",
+          "crsPolicy": "same_as_input",
+          "unitPolicy": "same_as_input",
+          "sameAsInput": "dem"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "result",
+          "dataType": "terrain-visibility-receipt",
+          "crsPolicy": "not_spatial",
+          "unitPolicy": "unitless"
+        }
+      ],
+      "sideEffects": "workspace_write",
+      "authScope": "workspace",
+      "resourceClass": "raster_heavy",
+      "idempotent": false
+    }
+  },
+  "resourceBudget": {
+    "workload": "raster_heavy",
+    "execution": "sandbox",
+    "cpuThreads": 1,
+    "allowGpu": false,
+    "training": false,
+    "gdalCacheMiB": 16
   }
 }

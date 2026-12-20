@@ -67,12 +67,45 @@
     "domain": "time",
     "capabilities": [
       {
-        "tool": "cube.aggregate_rasters"
+        "tool": "cube.aggregate_rasters",
+        "profile": "native-v2",
+        "version": "0.1.0",
+        "artifactKind": "netcdf"
       }
     ],
-    "receiptVersion": 0,
-    "artifactKinds": [],
+    "receiptVersion": 2,
+    "artifactKinds": [
+      "netcdf"
+    ],
     "runtimeLayer": "local",
     "permissions": {}
+  },
+  "workflowContract": {
+    "cube.aggregate_rasters": {
+      "toolName": "cube.aggregate_rasters",
+      "contractVersion": "1",
+      "inputs": [
+        {
+          "name": "observations",
+          "dataType": "raster-qa-observation[]",
+          "crsPolicy": "any_declared",
+          "unitPolicy": "any_declared",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "name": "cube",
+          "dataType": "netcdf-cube",
+          "crsPolicy": "same_as_input",
+          "unitPolicy": "same_as_input",
+          "sameAsInput": "observations"
+        }
+      ],
+      "sideEffects": "workspace_write",
+      "authScope": "workspace",
+      "resourceClass": "raster_heavy",
+      "idempotent": false
+    }
   }
 }

@@ -1,3 +1,4 @@
+import { evidenceSchema } from './v8.ts'
 import type { InferArgs, ParameterSchemaSpec, ValueSchemaSpec } from '@deepseek-ai/dsh-tools'
 import { z } from 'zod'
 
@@ -41,7 +42,7 @@ const qc = {
 export const output = {
   type: 'object', additionalProperties: false,
   properties: {
-    schema_version: { ...text, const: '1' }, ok: { type: 'boolean', const: true, required: true },
+    evidence: evidenceSchema, schema_version: { ...text, const: '1' }, ok: { type: 'boolean', const: true, required: true },
     call_id: text, session_id: text, operation: { ...text, const: 'format' },
     artifact_ref: text, target_format: { ...text, enum: formats }, model_revision: text,
     counts: {
@@ -102,6 +103,19 @@ export const surfaceReply = z.strictObject({
   scale: z.literal(1),
   vertexCount: count.min(3).max(100000),
   triangleCount: count.min(1).max(100000),
-  stride: count.positive(), bytes: count.min(28).max(4194304), sha256: checksum,
+  stride: count.positive(), heightUnitSource: z.enum(['band', 'registered_metre_surface']), coordinateErrorM: z.number().nonnegative(), bytes: count.min(28).max(4194304), sha256: checksum,
   artifacts: z.array(z.strictObject({ name: z.enum(surfaceFiles), sha256: checksum, bytes: count.positive() })).length(2),
 })
+
+/** Checked surface geometry and the deployment-declared height reference. */
+export const surfaceOutput = {
+  type: 'object', additionalProperties: false,
+  properties: {
+    ok: { type: 'boolean', required: true, const: true }, call_id: text, session_id: text,
+    frameId: text, sourceCrs: text, originM: { type: 'array', items: { type: 'number' }, required: true },
+    scale: { ...number, const: 1 }, vertexCount: integer, triangleCount: integer, stride: integer,
+    bytes: integer, sha256: text, coordinateErrorM: number, objectId: text, heightReference: text,
+    heightUnitSource: { ...text, enum: ['band', 'registered_metre_surface'] },
+    artifact_ref: text, receipt_ref: text, sourceSha256: text, evidence: evidenceSchema,
+  },
+} as const satisfies ValueSchemaSpec

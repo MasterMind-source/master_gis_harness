@@ -112,7 +112,7 @@ Shapefile 导入要求 `layer` 与 ASCII 文件主名完全一致，CRS 必须�
 | [tests/native.test.mjs](tests/native.test.mjs) | 真实原生服务、执行、拒绝、运行时漂移及卸载。 |
 | [test-isolated.py](test-isolated.py) | 私有宿主依赖装配、构建及 C 测试。 |
 
-收据以路径、角色、字节数与 SHA256 标识每个源文件及生成数据文件，记录运行时/驱动身份、有界元数据和完整内容 QC 哈希。`receipt.json` 是随附清单，不递归哈希自身。`scientificValidation` 保持 `UNVERIFIED`。D0 表示合成测试；D1 使用未修改且带哈希的上游 fixture，附[来源和许可记录](tests/data/public/sources.json)；D2 真实业务/科学验证未完成。官方 GeoJSON point 是缺少 CRS 的拒绝案例；官方 `byte.tif` 覆盖两个栅格 profile。
+收据以路径、角色、字节数与 SHA256 标识每个源文件及生成数据文件，记录运行时/驱动身份、有界元数据和完整内容 QC 哈希。`receipt.json` 是随附清单，不递归哈希自身。`scientificValidation` 保持 `UNVERIFIED`。测试使用合成数据和未修改且带哈希的上游 fixture，附[来源和许可记录](tests/data/public/sources.json)；真实业务与科学验证仍未完成。官方 GeoJSON point 是缺少 CRS 的拒绝案例；官方 `byte.tif` 覆盖两个栅格 profile。
 
 </details>
 
@@ -125,7 +125,7 @@ Shapefile 导入要求 `layer` 与 ASCII 文件主名完全一致，CRS 必须�
 - [架构](../../../docs/architecture.zh.md) — 原生服务与组合。
 - [测试](../../../docs/testing.zh.md) — 证据层面与快照。
 - [子进程提供方](../../subprocess/subprocess-local/README.zh.md) — 受管本地执行。
-- [公开 fixture 来源](tests/data/public/sources.json) — D1 哈希和许可证据。
+- [公开 fixture 来源](tests/data/public/sources.json) — 哈希和许可证据。
 
 -----
 
@@ -139,6 +139,10 @@ Shapefile 导入要求 `layer` 与 ASCII 文件主名完全一致，CRS 必须�
 隔离验证器将真实原生 peer 装配到指定私有宿主，执行本包的生产 tsdown 配置，保留独立的 `lib/types` 声明，再使用原始包清单打包。验证器检查声明的 `lib/index.js` 载荷和字节相同的 Python 模块，然后通过解包入口与真实原生服务调用四个严格转换配置。将 `GIS_TEST_SCENES` 指向干净样本目录，`GIS_TEST_READBACK` 指向单独的空目录，可执行两种导入并保留输出供[独立核验](tests/readback.py)。用 `--offline-modules` 复用预装外部依赖。验证 schema 助手不进入包载荷。`--production-tooling /absolute/private/tooling` 可复用私有 tsdown 0.22.2 安装；否则验证器在私有宿主安装该版本。验证器记录依赖版本、载荷哈希和每条构建/测试命令。Python 测试与宿主验证器使用同一批准的 GDAL 解释器。生成产物、运行时清单、依赖安装与缓存留在源树外。此源码包不启动应用。
 
 </details>
+
+## 工作流执行
+
+批量转换工作进程申请一个 CPU 线程。发布前，适配器核对暂存 receipt.json 中的文件、摘要和检查结果是否与已验证的工作进程结果一致。
 
 <a id="model-experience"></a>
 ## 模型体验
@@ -165,9 +169,8 @@ Schema 增加固定工具定义 token。收据大小随项数、字段和波段�
 
 - 仅测试 Linux `/proc` 及支持排他原子目录发布的文件系统。
 - 仅验证 GDAL 3.11.5 和六个固定 profile；完整系统运行时须另行部署并核验。
-- 拒绝空/null 几何、空层、丰富元数据和不支持类型；科学有效性和 D2 业务数据仍未验证。
+- 拒绝空/null 几何、空层、丰富元数据和不支持类型；科学有效性和 业务适用性仍未验证。
 - GDAL 配置不是进程隔离；不可信文件仍需 OS 级部署隔离。
 - 快照在读取时及发布前后核验源文件，发布后再次核验根目录和输出路径对应的描述符。任意并发 OS 写者仍可在最后检查后更名或改源；部署须排除并发命名空间修改。检测到提交后的变化返回 `RECOVERY_REQUIRED` 并保留成果，调用者须检查原 pin 目录及收据，不可盲目重试。保证针对已验证快照，不能冻结源文件。
 - 运行时分发/许可批准未闭合；本包没有生产就绪的运行时 bundle。
 - 原生 C 覆盖真实注册/调用/卸载，使用真实 Session 和执行载体，不是 LLM 对话回放或公共 profile 启动。
-- 共享根 manifest、锁文件、配置目录和全库快照/gate 不属本包候选修改域；Main 负责集成与验收。

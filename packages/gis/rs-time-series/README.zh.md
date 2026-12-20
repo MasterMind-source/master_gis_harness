@@ -33,6 +33,8 @@ The result includes Byte `count.tif` with valid zero, Float32 `median.tif` and F
 
 Use the pinned Fedora 43 GDAL 3.11.5, PROJ 9.6.2, CPython 3.14 and NumPy 2.3.5 runtime with Bubblewrap. Invalid approvals, grids or masks fail before publication. `CANCELLED` confirms the operation stopped before publication. `OUTCOME_UNKNOWN` requires workspace inspection before retry. `OUTPUT_COMMITTED` identifies the receipt when cancellation follows publication.
 
+工作进程在拟合前检查经过秒数是否严格递增，并在发布前核对回读的观测次数直方图与有效斜率及中位数的覆盖范围。工具结果和回执中的 `gis.receipt.v2` 核验值绑定主要产物的 SHA-256。
+
 <a id="dev-note"></a>
 ## 开发备注
 

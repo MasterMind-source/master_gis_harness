@@ -87,5 +87,232 @@
     "artifactKinds": [],
     "runtimeLayer": "host",
     "permissions": {}
+  },
+  "workflowContract": {
+    "project.associate": {
+      "toolName": "project.associate",
+      "contractVersion": "1",
+      "inputs": [
+        {
+          "name": "project",
+          "dataType": "workspace-id",
+          "crsPolicy": "not_spatial",
+          "unitPolicy": "unitless",
+          "required": true
+        },
+        {
+          "name": "session",
+          "dataType": "session-id",
+          "crsPolicy": "not_spatial",
+          "unitPolicy": "unitless",
+          "required": true
+        },
+        {
+          "name": "call",
+          "dataType": "tool-call-id",
+          "crsPolicy": "not_spatial",
+          "unitPolicy": "unitless",
+          "required": true
+        },
+        {
+          "name": "kind",
+          "dataType": "association-kind",
+          "crsPolicy": "not_spatial",
+          "unitPolicy": "unitless",
+          "required": true
+        },
+        {
+          "name": "pointer",
+          "dataType": "json-pointer",
+          "crsPolicy": "not_spatial",
+          "unitPolicy": "unitless",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "name": "result",
+          "dataType": "project-association",
+          "crsPolicy": "not_spatial",
+          "unitPolicy": "unitless"
+        },
+        {
+          "name": "projectRevision",
+          "dataType": "integer",
+          "crsPolicy": "not_spatial",
+          "unitPolicy": "unitless"
+        },
+        {
+          "name": "sourceRevision",
+          "dataType": "sha256",
+          "crsPolicy": "not_spatial",
+          "unitPolicy": "unitless"
+        }
+      ],
+      "sideEffects": "workspace_write",
+      "authScope": "session_tool",
+      "resourceClass": "standard",
+      "idempotent": false
+    },
+    "project.create": {
+      "toolName": "project.create",
+      "contractVersion": "1",
+      "inputs": [
+        {
+          "name": "root",
+          "dataType": "project-root-key",
+          "crsPolicy": "not_spatial",
+          "unitPolicy": "unitless",
+          "required": true
+        },
+        {
+          "name": "title",
+          "dataType": "string",
+          "crsPolicy": "not_spatial",
+          "unitPolicy": "unitless",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "name": "result",
+          "dataType": "project-identity",
+          "crsPolicy": "not_spatial",
+          "unitPolicy": "unitless"
+        },
+        {
+          "name": "workspaceId",
+          "dataType": "workspace-id",
+          "crsPolicy": "not_spatial",
+          "unitPolicy": "unitless"
+        }
+      ],
+      "sideEffects": "workspace_write",
+      "authScope": "session_tool",
+      "resourceClass": "standard",
+      "idempotent": false
+    },
+    "project.query": {
+      "toolName": "project.query",
+      "contractVersion": "1",
+      "inputs": [
+        {
+          "name": "project",
+          "dataType": "workspace-id",
+          "crsPolicy": "not_spatial",
+          "unitPolicy": "unitless",
+          "required": true
+        },
+        {
+          "name": "offset",
+          "dataType": "integer",
+          "crsPolicy": "not_spatial",
+          "unitPolicy": "unitless"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "result",
+          "dataType": "project-state",
+          "crsPolicy": "not_spatial",
+          "unitPolicy": "unitless"
+        },
+        {
+          "name": "revision",
+          "dataType": "integer",
+          "crsPolicy": "not_spatial",
+          "unitPolicy": "unitless"
+        }
+      ],
+      "sideEffects": "read_only",
+      "authScope": "session_tool",
+      "resourceClass": "standard",
+      "idempotent": true
+    },
+    "project.session": {
+      "toolName": "project.session",
+      "contractVersion": "1",
+      "inputs": [
+        {
+          "name": "project",
+          "dataType": "workspace-id",
+          "crsPolicy": "not_spatial",
+          "unitPolicy": "unitless",
+          "required": true
+        },
+        {
+          "name": "session",
+          "dataType": "session-id",
+          "crsPolicy": "not_spatial",
+          "unitPolicy": "unitless",
+          "required": true
+        },
+        {
+          "name": "action",
+          "dataType": "project-membership-action",
+          "crsPolicy": "not_spatial",
+          "unitPolicy": "unitless",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "name": "result",
+          "dataType": "project-membership",
+          "crsPolicy": "not_spatial",
+          "unitPolicy": "unitless"
+        }
+      ],
+      "sideEffects": "workspace_write",
+      "authScope": "session_tool",
+      "resourceClass": "standard",
+      "idempotent": false
+    },
+    "project.update": {
+      "toolName": "project.update",
+      "contractVersion": "1",
+      "inputs": [
+        {
+          "name": "project",
+          "dataType": "workspace-id",
+          "crsPolicy": "not_spatial",
+          "unitPolicy": "unitless",
+          "required": true
+        },
+        {
+          "name": "description",
+          "dataType": "string",
+          "crsPolicy": "not_spatial",
+          "unitPolicy": "unitless",
+          "required": true
+        },
+        {
+          "name": "revision",
+          "dataType": "integer",
+          "crsPolicy": "not_spatial",
+          "unitPolicy": "unitless",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "name": "result",
+          "dataType": "project-revision",
+          "crsPolicy": "not_spatial",
+          "unitPolicy": "unitless"
+        }
+      ],
+      "sideEffects": "workspace_write",
+      "authScope": "session_tool",
+      "resourceClass": "standard",
+      "idempotent": false
+    }
+  },
+  "resourceBudget": {
+    "workload": "standard",
+    "execution": "host",
+    "cpuThreads": 1,
+    "allowGpu": false,
+    "training": false
   }
 }

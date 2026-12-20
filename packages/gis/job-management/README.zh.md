@@ -31,6 +31,8 @@ kind: package-bundle
 
 原生 JobView 尚无预算或成果引用关联。可选 `jobViewMetadata` resolver 仅用于提供明确关联；预算必须标注 `enforced` 或 `advisory`。缺少明确关联时省略字段。没有原生 JobId 的前台 GIS Tool 调用不是后台作业，不能通过本服务取消。
 
+生产者提供的限额须为大于零的有限数，并带有受支持的预算来源。预算无效时返回 `budgetStatus: invalid`，同时保留原生作业状态和取消结果。
+
 <a id="dev-note"></a>
 ## 开发备注
 

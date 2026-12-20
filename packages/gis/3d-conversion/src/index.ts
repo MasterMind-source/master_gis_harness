@@ -4,8 +4,10 @@ import type {} from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-sandbox-policy'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import z from '@deepseek-ai/schemastery'
-import { formats, output, parameters, surfaceParameters, toolName } from './contract.ts'
+import { formats, output, parameters, surfaceOutput, surfaceParameters, toolName } from './contract.ts'
 import { ModelRunner } from './runner.ts'
+
+export { workflowContract } from './v8.ts'
 
 /** Trusted input, its revision and source frame. Package paths identify model.json. */
 export interface Dataset {
@@ -110,8 +112,10 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     output: {
       schema: output,
       render: (_args, value) => [{ type: 'text', text: JSON.stringify({
+        operation: value.operation, session_id: value.session_id, call_id: value.call_id, receipt_ref: value.receipt_ref,
+        coordinate_context_ref: value.coordinate_context_ref,
         ok: value.ok, target_format: value.target_format, artifact_ref: value.artifact_ref,
-        model_revision: value.model_revision, counts: value.counts, qc: value.qc, limitations: value.limitations,
+        model_revision: value.model_revision, counts: value.counts, qc: value.qc, evidence: value.evidence, limitations: value.limitations,
       }) }],
     },
     execute: (args, execution) => runner.execute(args, execution),
@@ -121,7 +125,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       name: 'three_d.convert_surface',
       description: 'Convert an approved metre DEM or DSM GeoTIFF into a static local metre GLB with a geolocation receipt.',
       parameters: surfaceParameters,
-      output: { schema: { type: 'object', additionalProperties: true },
+      output: { schema: surfaceOutput,
         render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }] },
       execute: (args, execution) => runner.executeSurface(args, execution),
     })))

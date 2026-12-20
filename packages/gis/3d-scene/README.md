@@ -41,6 +41,10 @@ Use `schema_id` of `gis-harness/local-scene-plan@1.0` and a `frame` with `id` ma
 
 The closed profile accepts up to 128 layers and 64 GLB references in a 32 MiB input snapshot. The tool writes the versioned `scene.json`, a bounded `summary.json`, `receipt.json` and approved GLBs under `resources/`. Equal bytes use one SHA-256 filename, with all source attributions recorded in the scene manifest. The portable folder retains relative references after moving. Cancellation waits for worker exit. `OUTPUT_COMMITTED` identifies a receipt if publication completed before cancellation settled. `OUTCOME_UNKNOWN` blocks the instance pending review.
 
+Resource checks decode finite position records and validate index references before packaging. The host checks the camera basis against the look-at direction. Full glTF conformance and renderer compatibility remain unevaluated.
+
+The tool returns `evidence` and records its `gis.receipt.v2` fields in `receipt.json`. Each measurement references the SHA-256 of the primary artifact. The worker requests one CPU thread through the resource broker.
+
 ## Dev Note
 
 None.

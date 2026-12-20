@@ -45,9 +45,13 @@ kind: package-bundle
 <a id="dev-note"></a>
 ## 开发备注
 
-在仓库根目录运行 `python3 -B -m pytest -p no:cacheprovider -q packages/gis/provenance-evidence/tests/test_gate.py`。将 `GIS_PROVENANCE_EVIDENCE` 设为任务输出目录。宿主默认为当前检出目录，可用 `GIS_PROVENANCE_HOST` 覆盖。如果 pytest 解释器缺少 GDAL/OGR，请设置 `GIS_BACKEND_PYTHON`。Gate 使用已安装原生 TypeScript/tsdown，打包插件、启动隔离原生 profile，并记录新的 schema-clean 真实结果。
+在仓库根目录运行 `python3 -B -m pytest -p no:cacheprovider -q packages/gis/provenance-evidence/tests/test_gate.py`。将 `GIS_PROVENANCE_EVIDENCE` 设为独立输出目录，可用 `GIS_PROVENANCE_HOST` 指定其他已构建的宿主。若 pytest 解释器缺少 GDAL/OGR，请设置 `GIS_BACKEND_PYTHON`。
 
 已记录的 `map.produce` 调用提供以哈希绑定的制图样式和栅格输入，以及 PNG 输出。查询继续支持现有布局与样式收据。
+
+## 工作流执行
+
+package.json 中的工作流声明将来源查询标记为只读，并要求 Session 工具授权。跨 Session 查询成果仍需匹配对应项目的精确授权。
 
 <a id="model-experience"></a>
 ## 模型体验

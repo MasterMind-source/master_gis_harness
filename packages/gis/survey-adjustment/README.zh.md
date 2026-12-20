@@ -45,6 +45,8 @@ The result directory contains `summary.json`, detailed `adjustment.json`, normal
 
 The input budget is 1 MiB, 256 points and 4,096 observations. The calculation uses an offline process namespace and a 15-second limit before publication. Cancellation waits for the worker to stop and preserves existing output directories. `OUTCOME_UNKNOWN` requires workspace inspection and blocks further calls in that plugin instance. `OUTPUT_COMMITTED` identifies a receipt when cancellation races successful publication.
 
+原生水准平差在发布前回读结果表，核对解算高程、观测权重、残差平方和与协方差行。`gis.receipt.v2` 核验事实绑定到 `adjustment.json` 的 SHA-256，该文件包含声明的高程类型和垂直基准。
+
 <a id="dev-note"></a>
 ## 开发备注
 

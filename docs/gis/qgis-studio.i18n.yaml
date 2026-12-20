@@ -1,0 +1,16 @@
+# Bilingual-pair consistency record for qgis-studio.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write docs/gis/qgis-studio.md
+/qgis-studio-and-professional-cartography:
+  en: 1854cc7cb3cd1808
+  zh: 228cb40de31dc116
+/qgis-studio-and-professional-cartography/preview-and-select-in-mode-b:
+  en: 2bf2aa17cc7ab62a
+  zh: 7d3cc8c016c6d0f9
+/qgis-studio-and-professional-cartography/edit-interactively-in-mode-a:
+  en: 4770eefaa95f9b0a
+  zh: 8f8f73959cbdc947
+/qgis-studio-and-professional-cartography/produce-and-check-maps:
+  en: 179be958f6ccd184
+  zh: a8f884bfee77e4c2

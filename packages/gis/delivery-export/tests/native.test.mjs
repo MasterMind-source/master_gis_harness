@@ -386,6 +386,19 @@ test('packed tool, native Session, streaming, hard limits, lifecycle and rollbac
   await producer.record('data', item)
   const picture = { ...fixture('small.png', png), mediaType: 'image/png' }
   await consumer.record('picture', picture, layout)
+  await consumer.record('vector', { ...item, crs: 'EPSG:4326' })
+  await consumer.record('image', picture, { ...layout, layout: { ...layout.layout, crs: 'EPSG:4326' } })
+  const typed = { ...base, mode: 'bundle-typed-v2', callId: 'vector', additionalCallIds: ['image'] }
+  await consumer.refuse('missing CRS', { ...typed, additionalCallIds: ['picture'] }, /ARTIFACT_METADATA/)
+  await consumer.refuse('duplicate producer', { ...typed, additionalCallIds: ['vector'] }, /COMPANION/)
+  await consumer.refuse('missing producer', { ...typed, additionalCallIds: ['absent'] }, /PRODUCER/)
+  const typedResult = await consumer.success({ ...typed, output: 'typed.zip' })
+  assert.equal(typedResult.receiptVersion, 'gis.receipt.v2')
+  assert.equal(typedResult.manifest.sha256, typedResult.manifestSha256)
+  assert.deepEqual(typedResult.members.map(m => m.role), ['spatial-data', 'map-image', 'generated-report'])
+  assert.equal(typedResult.members[1].source.sha256, picture.sha256)
+  assert.equal(typedResult.members[1].crs, 'EPSG:4326')
+  assert(typedResult.verifiedFacts.every(f => /^[a-f0-9]{64}$/.test(f.readbackHash)))
   const sourceSessionId = producer.session.id
   const sourceRevision = hash((await ctx.sessionPersistence.stat(sourceSessionId)).revision)
   const mixed = { ...base, mode: 'bundle-mixed-v1', callId: 'data', mapCallId: 'picture',

@@ -30,6 +30,8 @@ Bins span [-1, 1] with equal widths. An interior edge enters the upper bin, and 
 
 Use the pinned Fedora 43 GDAL 3.11.5, PROJ 9.6.2, CPython 3.14 and NumPy 2.3.5 runtime with Bubblewrap. Invalid approvals, incompatible grids, empty eligible domains and over-budget results fail before publication. `CANCELLED` confirms the operation stopped before publication. `OUTPUT_COMMITTED` identifies the receipt when cancellation follows publication. `OUTCOME_UNKNOWN` requires workspace inspection before retry.
 
+The worker reconciles the object areas and shared-edge table with the reopened label raster before publishing the set. The tool result and receipt include `gis.receipt.v2` facts tied to the SHA-256 of the primary artifact.
+
 ## Dev Note
 
 None.

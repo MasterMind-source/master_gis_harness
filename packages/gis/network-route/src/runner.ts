@@ -1,3 +1,4 @@
+import { artifactReceipt, governance } from './v8.ts'
 import { SandboxError, pinnedPath, usesOci, runStaged, publishArtifacts } from '@deepseek-ai/dsh-gis-sandbox-runner'
 import type { Context } from '@deepseek-ai/cordis'
 
@@ -53,7 +54,7 @@ function fail(code: Code): never { throw new RouteError(code) }
 
 const digest = z.string().regex(/^[0-9a-f]{64}$/u)
 const nodeId = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/u)
-const manifestPath = /^assets\/(?:[A-Za-z0-9][A-Za-z0-9_.-]{0,63}\/){1,5}manifest\.json$/u
+const manifestPath = /^(?:assets\/(?:[A-Za-z0-9][A-Za-z0-9_.-]{0,63}\/){1,5}|runs\/[A-Za-z][A-Za-z0-9_-]{0,79}\/)manifest\.json$/u
 const cost = z.number().min(0)
 const graphFile = {
   sha256: digest,
@@ -255,8 +256,26 @@ export class RouteRunner {
           graph_nodes: reply.graph_nodes, graph_arcs: reply.graph_arcs, continuity: 'PASS', cost_sum: 'PASS',
           turn_policy: 'EXPLICIT_NONE_DECLARED' }),
       }
-      const receipt = json({ schema_id: 'gis-harness/network-route-receipt@1.0', plugin: pluginId, plugin_version: '0.1.0',
+      const primaryPath = join(stage, 'route.json')
+      await writeFile(primaryPath, products['route.json'], { flag: 'wx', mode: 0o600, signal })
+      const primary = await readFile(primaryPath, { signal })
+      if (!primary.equals(products['route.json'])) fail('QC_FAILED')
+      products['route.json'] = primary
+      const readback = z.object({ node_ids: z.array(nodeId), arcs: z.array(arc), total_cost: cost })
+        .parse(JSON.parse(primary.toString('utf8')))
+      if (readback.arcs.length !== summary.arc_count || readback.node_ids.length !== summary.node_count
+        || readback.arcs.some((step, i) => step.u !== readback.node_ids[i] || step.v !== readback.node_ids[i + 1])
+        || Math.abs(readback.total_cost - total) > Math.max(1e-10, 1e-12 * total)) fail('QC_FAILED')
+      const evidence = artifactReceipt({
+        path: summary.route_ref, sha256: sha(primary),
+        sizeBytes: primary.length, mediaType: 'application/json',
+      }, [
+        ['totalCost', readback.total_cost, reply.unit, 'Cost of traversed directed arcs', 'total_cost'],
+        ['arcs', readback.arcs.length, 'arcs', 'Traversed directed arcs', 'arcs.length'],
+      ])
+      const receipt = json({ ...evidence, schema_id: 'gis-harness/network-route-receipt@1.0', plugin: pluginId, plugin_version: '0.1.0',
         tool: toolName, call_id: summary.call_id, session_id: summary.session_id, graph_id: reply.graph_id,
+        pluginVersion: '0.1.0', callId: summary.call_id, sessionId: summary.session_id,
         graph_schema: 'gis-harness/network-graph@1.0', crs: reply.crs, objective: args.objective,
         origin: args.origin.nodeId, destination: args.destination.nodeId,
         inputs: { manifest: manifest.ref, graph: graph.ref, qc: qc.ref, source_sha256: reply.source_sha256,
@@ -276,12 +295,14 @@ export class RouteRunner {
           if (!current || !sameBytes(current, input.entry) || await safeRealpath(input.path) !== input.path) fail('GRAPH_HASH_MISMATCH')
         }
       })
-      return summary
+      return { ...summary, ...evidence, tool: toolName as typeof toolName, plugin: pluginId as typeof pluginId, pluginVersion: '0.1.0',
+        sessionId: summary.session_id, callId: summary.call_id }
     } catch (error) {
       if (SandboxError.requiresInspection(error)) {
         this.unknownExit = true
         throw error
       }
+      if (error instanceof SandboxError && error.denial) throw error
       if (this.unknownExit) fail('OUTCOME_UNKNOWN')
       if (signal.aborted) fail(exec.signal.aborted || this.shutdown.signal.aborted ? 'CANCELLED' : 'TIMEOUT')
       if (error instanceof RouteError) throw error
@@ -299,12 +320,12 @@ export class RouteRunner {
 
   private async publish(parent: string, approved: BigIntStats, output: string,
     products: Record<string, Buffer>, signal: AbortSignal, verify: () => Promise<void>) {
-    if (Object.values(products).reduce((n, file) => n + file.length, 0) > limits.outputBytes) throw new Error('BUDGET_EXCEEDED')
+    if (Object.values(products).reduce((n, file) => n + file.length, 0) > limits.outputBytes) fail('LIMIT_EXCEEDED')
     await publishArtifacts(parent, output, products, signal, verify, approved)
   }
 
   private async worker(stage: string, signal: AbortSignal, probe = false) {
-    const stdout = await runStaged({ deployment: { kind: 'runtime', root: this.config.runtimeRoot },
+    const stdout = await runStaged({ governance, deployment: { kind: 'runtime', root: this.config.runtimeRoot },
       worker: join(app, 'backend.py'), root: stage,
       probe, stdoutBytes: limits.stdoutBytes, cwd: 'input' }, signal)
     signal.throwIfAborted()

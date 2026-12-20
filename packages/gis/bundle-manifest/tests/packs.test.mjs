@@ -5,6 +5,8 @@ import { compileProfiles, launcherPatch } from '../compile.mjs'
 import { compilePacks, compose } from '../packs.mjs'
 import source from '../profiles.json' with { type: 'json' }
 import catalog from '../../plugin-catalog/src/catalog.generated.ts'
+import extensions from '../../plugin-catalog/v8-extensions.json' with { type: 'json' }
+import { extensionModules } from '../../plugin-catalog/src/catalog.generated.ts'
 
 const packs = compilePacks(source.deferredRemote)
 const rows = Object.values(packs)
@@ -17,8 +19,42 @@ const qgis = 'gis-pack-qgis'
 
 test('local packs partition the catalog and exclude remote providers', () => {
   const owned = rows.flatMap(row => [...row.plugins ?? [], ...row.deferred ?? []])
+  assert.equal(owned.length, 118)
+  assert.equal(catalog.entries.length, 120)
+  assert.equal(catalog.entries.reduce((count, row) => count + row.tools.length, 0), 155)
+  assert.equal(Object.keys(extensionModules).length, 11)
+  assert.equal(extensions.extensions.filter(row => row.status === 'reserved').length, 0)
   assert.deepEqual([...owned, ...source.deferredRemote].sort(), catalog.entries.map(row => row.id).sort())
   assert.throws(() => compilePacks([]), /remote/u)
+})
+
+test('GeoAI planning tools and on-demand guides have bounded profile and pack admission', () => {
+  const geoai = extensions.extensions.filter(row => row.stage === 3)
+  const developer = compose(packs, [dev], true)
+  const patch = launcherPatch(developer)
+  const preset = patch.find(row => row.id === 'preset-gis-core').config
+  const modelSkills = preset.plugins.find(row => row.id === 'tool-skill').config.modelSkillAllowlist
+  const bundledSkills = preset.plugins.find(row => row.id === 'skill-gis-bundled').config.allowlist
+  const expected = geoai.flatMap(row => row.skills).sort()
+  assert.equal(expected.length, 5)
+  const planned = name => name.startsWith('skill-geoai-')
+  assert.deepEqual(modelSkills.filter(planned).sort(), expected)
+  assert.deepEqual(bundledSkills.filter(planned).sort(), expected)
+  assert.deepEqual(patch.find(row => row.id === 'gis-context-bridge').config.modelSkillAllowlist, modelSkills)
+  assert.equal(modelSkills.length, 10)
+  const profiles = Object.values(compileProfiles())
+  assert.ok(profiles.every(row => row.packProfile.modelSkills.length <= 10))
+  assert.deepEqual([...new Set(profiles.flatMap(row => row.packProfile.modelSkills).filter(planned))].sort(), expected)
+  for (const { id } of geoai) {
+    assert.ok(packs[dev].plugins.includes(id))
+    assert.ok(developer.plugins.includes(id))
+    assert.equal(compose(packs, [all]).plugins.includes(id), false)
+    const row = preset.plugins.find(row => row.id === id)
+    assert.equal(row.disabled, undefined)
+    assert.ok(row.name.endsWith(extensionModules[id].file))
+  }
+  assert.deepEqual(developer.tools.filter(name => name.startsWith('geoai.')).sort(),
+    ['geoai.plan_hardware', 'geoai.run_python', 'geoai.scaffold_tabular', 'geoai.scaffold_vision'])
 })
 
 test('Stage 1 asset, hardware and Workflow plugins mount at Host scope with foundation ownership', () => {

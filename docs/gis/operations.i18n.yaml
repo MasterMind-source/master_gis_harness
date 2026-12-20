@@ -1,0 +1,19 @@
+# Bilingual-pair consistency record for operations.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write docs/gis/operations.md
+/gis-packs-secure-execution-and-delivery:
+  en: 70a5f36a79d1b10e
+  zh: 90513139b49ca8f8
+/gis-packs-secure-execution-and-delivery/choose-and-verify-packs:
+  en: dab0f67252c3d9f2
+  zh: cf0adcdecbdca73e
+/gis-packs-secure-execution-and-delivery/execute-and-deliver:
+  en: 4eda138fd1e085bc
+  zh: ca08d20aa309191f
+/gis-packs-secure-execution-and-delivery/pin-hot-plug-assets:
+  en: c8cf5fa28ce782bd
+  zh: 88f7c266e572da7a
+/gis-packs-secure-execution-and-delivery/author-a-plugin-under-host-review:
+  en: 8650ec67522ae423
+  zh: b73a36f8a00ff4d3

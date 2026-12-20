@@ -15,11 +15,15 @@ import { fileURLToPath } from 'node:url'
 import { z } from 'zod'
 import profile from './backend-profile.json' with { type: 'json' }
 
+import { governance, publicationEvidence, publicationFields, workflowContract } from './v8.ts'
+
+export { workflowContract } from './v8.ts'
+
 /** Canonical plugin identity and native loader name. */
 export const name = 'gis-gnss-processing'
 /** Native tools, Session permission and bounded local process services. */
 export const inject = ['tools', 'sessions', 'sandboxPolicy']
-const tool = 'gnss.inspect_observation'
+const tool = workflowContract.toolName
 const app = dirname(fileURLToPath(import.meta.url))
 const { limits } = profile
 const sourcePattern = /^assets\/(?:[A-Za-z0-9][A-Za-z0-9_.-]{0,79}\/){0,5}[A-Za-z0-9][A-Za-z0-9_.-]{0,79}\.(?:\d{2}o|obs)$/u
@@ -114,6 +118,12 @@ const statistics = z.strictObject({
 }).refine(value => value.firstEpochGps <= value.lastEpochGps
   && value.phaseLossOfLockBit0 <= value.phaseLliFields
   && value.epochsScanned <= value.satelliteEpochs
+  && value.satelliteEpochs <= value.epochsScanned * value.satellitesSeen
+  && value.satellitesSeen <= value.satelliteEpochs
+  && value.powerFailureEpochs <= value.epochsScanned
+  && (value.irregularIntervals === null
+    ? value.epochsScanned === 1 || value.declaredIntervalSeconds === null
+    : value.epochsScanned > 1 && value.declaredIntervalSeconds !== null && value.irregularIntervals < value.epochsScanned)
   && (value.complete
     ? value.totalEpochs === value.epochsScanned && value.stopReason === 'EOF'
     : value.totalEpochs === null && value.stopReason === 'EPOCH_LIMIT'))
@@ -122,6 +132,50 @@ const checks = z.strictObject({
   headerConsistency: status, epochSequence: status, missingObservations: status,
   intervalConsistency: status, lossOfLockIndicators: status,
 })
+const detailSpec = z.strictObject({
+  statistics, checks,
+  observations: z.array(z.strictObject({
+    code: z.string().regex(/^[CLDSP][1-9]$/u), present: natural, missing: natural,
+  })).min(1).max(18),
+  minimumIntervalSeconds: z.number().positive().nullable(),
+  maximumIntervalSeconds: z.number().positive().nullable(),
+  satellites: z.array(z.string().regex(/^G(?:0[1-9]|[12][0-9]|3[012])$/u)).min(1).max(32),
+})
+
+/**
+ * Validate persisted per-code counts, sampling bounds, and indicators before publication.
+ * @param value - Parsed primary artifact.
+ * @returns Verified detail, or undefined on an inconsistent inspection.
+ */
+export function checkInspection(value: unknown): z.output<typeof detailSpec> | undefined {
+  const parsed = detailSpec.safeParse(value)
+  if (!parsed.success) return
+  const detail = parsed.data
+  const { statistics: stats, observations, satellites, minimumIntervalSeconds: min, maximumIntervalSeconds: max } = detail
+  const present = observations.reduce((total, row) => total + row.present, 0)
+  const missing = observations.reduce((total, row) => total + row.missing, 0)
+  const phase = observations.filter(row => row.code.startsWith('L')).reduce((total, row) => total + row.present, 0)
+  if (new Set(observations.map(row => row.code)).size !== observations.length
+    || observations.some(row => row.missing + row.present !== stats.satelliteEpochs)
+    || stats.satellitesSeen !== satellites.length || satellites.some((sat, i) => {
+    const previous = satellites[i - 1]
+    return i > 0 && previous !== undefined && sat <= previous
+  })
+    || present !== stats.observationsPresent || missing !== stats.observationsMissing || stats.phaseLliFields > phase) return
+  if (stats.epochsScanned === 1 ? min !== null || max !== null || stats.firstEpochGps !== stats.lastEpochGps
+    : min === null || max === null || min > max || stats.firstEpochGps >= stats.lastEpochGps) return
+  if (stats.irregularIntervals === 0 && (min !== stats.declaredIntervalSeconds || max !== stats.declaredIntervalSeconds)) return
+  const expected = {
+    headerConsistency: 'PASS',
+    epochSequence: stats.powerFailureEpochs ? 'WARN' : 'PASS',
+    missingObservations: missing ? 'WARN' : 'PASS',
+    intervalConsistency: stats.irregularIntervals === null ? 'UNKNOWN' : stats.irregularIntervals ? 'WARN' : 'PASS',
+    lossOfLockIndicators: stats.phaseLossOfLockBit0 ? 'WARN' : stats.phaseLliFields ? 'PASS' : 'UNKNOWN',
+  }
+  if (!jsonBytes(detail.checks).equals(jsonBytes(expected))) return
+  return detail
+}
+
 const identity = { python: z.string().regex(/^3\.14\.\d+$/u), version: z.literal(profile.version) }
 const workerReply = z.discriminatedUnion('status', [
   z.strictObject({ status: z.literal('ready'), ...identity }),
@@ -171,7 +225,7 @@ class Runner {
   private async worker(stage: string, signal: AbortSignal, maximum?: number) {
     const stdout = await runStaged({ deployment: { kind: 'runtime', root: this.config.runtimeRoot },
       worker: join(app, 'backend.py'), root: join(stage, 'input'),
-      output: join(stage, 'result'), args: [maximum === undefined ? '--probe' : String(maximum)], stdoutBytes: limits.maxReplyBytes }, signal)
+      output: join(stage, 'result'), args: [maximum === undefined ? '--probe' : String(maximum)], governance, memoryBytes: limits.maxMemoryBytes, stdoutBytes: limits.maxReplyBytes }, signal)
     const checked = workerReply.safeParse(JSON.parse(stdout))
     if (!checked.success) return fail('OUTPUT_QC_FAILED')
     if (checked.data.status === 'error') return fail(checked.data.code)
@@ -252,22 +306,33 @@ class Runner {
       const reply = await this.worker(stage, signal, maximum)
       if (reply.status !== 'ok' || reply.statistics.epochsScanned > maximum
         || (!reply.statistics.complete && reply.statistics.epochsScanned !== maximum)) return fail('OUTPUT_QC_FAILED')
-      const summary = {
-        schema_id: 'gis-harness/gnss-observation-inspection@1.0', profile: profile.id,
-        statistics: reply.statistics, checks: reply.checks, scientificValidation: 'NOT_EVALUATED',
-        inspectionRef: output + '/inspection.json', receiptRef: output + '/receipt.json',
-      }
       const resultPath = join(stage, 'result/inspection.json')
       const info = await stat(resultPath)
       if (!info?.isFile() || info.nlink !== 1n || info.size < 1n || info.size > limits.maxResultBytes) return fail('OUTPUT_QC_FAILED')
       const detail = await readFile(resultPath, { signal })
-      const decoded = z.object({ statistics, checks }).safeParse(JSON.parse(detail.toString()))
-      if (!decoded.success || !jsonBytes(decoded.data.statistics).equals(jsonBytes(reply.statistics))
-        || !jsonBytes(decoded.data.checks).equals(jsonBytes(reply.checks))) return fail('OUTPUT_QC_FAILED')
+      const decoded = checkInspection(JSON.parse(detail.toString()))
+      if (!decoded || !jsonBytes(decoded.statistics).equals(jsonBytes(reply.statistics))
+        || !jsonBytes(decoded.checks).equals(jsonBytes(reply.checks))) return fail('OUTPUT_QC_FAILED')
+      const identity = { plugin: name, pluginVersion: '0.1.0' as const, tool: tool,
+        callId: String(exec.callId), sessionId: String(session.id) } as const
+      const inspectionRef = output + '/inspection.json'
+      const evidence = publicationEvidence(inspectionRef, detail, [
+        ['epochs', decoded.statistics.epochsScanned, 'epochs', 'Inspected GPS observation epochs', 'statistics.epochsScanned'],
+        ['missingObservations', decoded.statistics.observationsMissing, 'observations', 'Missing declared observations', 'statistics.observationsMissing'],
+        ['lossOfLockObservations', decoded.statistics.phaseLossOfLockBit0, 'observations',
+          'Nonmissing carrier phases with loss-of-lock bit zero set', 'statistics.phaseLossOfLockBit0'],
+        ['complete', decoded.statistics.complete, '1', 'Inspection reached end of input', 'statistics.complete'],
+      ])
+      const summary = {
+        ...identity, ...evidence, success: true as const, execution: { state: 'completed' as const },
+        qc: { status: 'PASSED' as const, readbackPassed: true as const },
+        schema_id: 'gis-harness/gnss-observation-inspection@1.0' as const, profile: profile.id,
+        statistics: decoded.statistics, checks: decoded.checks, scientificValidation: 'NOT_EVALUATED' as const,
+        inspectionRef, receiptRef: output + '/receipt.json',
+      }
       const products: Record<string, Buffer> = { 'summary.json': jsonBytes(summary), 'inspection.json': detail }
       products['receipt.json'] = jsonBytes({
-        schema_id: 'gis-harness/gnss-observation-inspection-receipt@1.0', plugin: name, pluginVersion: '0.1.0', tool,
-        callId: String(exec.callId), sessionId: String(session.id), parameters: { input_path: request.input_path, max_epochs: maximum },
+        schema_id: 'gis-harness/gnss-observation-inspection-receipt@1.0', ...identity, ...evidence, parameters: { input_path: request.input_path, max_epochs: maximum },
         input: { ...approved, bytes: Number(original.size), format: 'RINEX 2.11 OBS', timeScale: 'GPS' },
         backend: { name: profile.name, version: reply.version, variant: profile.variant,
           python: reply.python, runtimeManifestSha256: profile.runtimeManifestSha256 },
@@ -307,6 +372,32 @@ class Runner {
   }
 }
 
+const string = { type: 'string', required: true } as const
+const integer = { type: 'integer', required: true } as const
+const nullableInteger = { oneOf: [{ type: 'integer' }, { type: 'null' }], required: true } as const
+const flag = { type: 'boolean', required: true } as const
+const check = { ...string, enum: ['PASS', 'WARN', 'UNKNOWN'] } as const
+/** Native output schema for the checked publication. */
+export const outputSchema = { type: 'object', additionalProperties: false, properties: {
+  ...publicationFields,
+  schema_id: { ...string, const: 'gis-harness/gnss-observation-inspection@1.0' }, profile: string,
+  scientificValidation: { ...string, const: 'NOT_EVALUATED' }, inspectionRef: string, receiptRef: string,
+  statistics: { type: 'object', additionalProperties: false, required: true, properties: {
+    station: string, rinexVersion: { ...string, const: '2.11' }, timeScale: { ...string, const: 'GPS' },
+    firstEpochGps: string, lastEpochGps: string,
+    declaredIntervalSeconds: { oneOf: [{ type: 'number' }, { type: 'null' }], required: true },
+    epochsScanned: integer, complete: flag, totalEpochs: nullableInteger,
+    stopReason: { ...string, enum: ['EOF', 'EPOCH_LIMIT'] },
+    satellitesSeen: integer, satelliteEpochs: integer, observationsPresent: integer, observationsMissing: integer,
+    irregularIntervals: nullableInteger, phaseLliFields: integer, phaseLossOfLockBit0: integer,
+    powerFailureEpochs: integer, commentEvents: integer,
+  } },
+  checks: { type: 'object', additionalProperties: false, required: true, properties: {
+    headerConsistency: check, epochSequence: check, missingObservations: check,
+    intervalConsistency: check, lossOfLockIndicators: check,
+  } },
+} } as const
+
 /**
  * Verify the isolated observation reader and register one bounded inspection tool.
  * @param ctx - Native DSH services required by the adapter.
@@ -326,7 +417,7 @@ export async function apply(ctx: Context, config: Config) {
       input_path: { type: 'string', required: true, description: 'Deployment-approved RINEX observation file under assets' },
       max_epochs: { type: 'integer', description: 'Optional prefix limit from 1 through 4096 observation epochs' },
     },
-    output: { schema: { type: 'object', additionalProperties: true },
+    output: { schema: outputSchema,
       render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }] },
     execute(args, exec) {
       const request = requestSpec.safeParse(args)

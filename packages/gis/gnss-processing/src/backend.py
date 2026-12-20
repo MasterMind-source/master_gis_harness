@@ -10,7 +10,7 @@ import resource
 import sys
 import warnings
 
-PROFILE = json.loads(Path('/app/backend-profile.json').read_text())
+PROFILE = json.loads(Path(__file__).with_name('backend-profile.json').read_text())
 LIMITS = PROFILE['limits']
 RUNTIME = Path('/runtime')
 INPUT = Path('/input/source.21o')
@@ -173,10 +173,11 @@ def read_observations(rows, index, codes):
             satellites.append(f'G{int(label[1:]):02d}')
     require(len(set(satellites))==count)
     cursor = index+sat_rows
-    present = [0]*len(codes)
+    present = {}
     lli_present = 0
     bit0 = 0
-    for _ in satellites:
+    for satellite in satellites:
+        present[satellite] = set()
         for first_code in range(0,len(codes),5):
             require(cursor<len(rows))
             line = rows[cursor]
@@ -186,7 +187,8 @@ def read_observations(rows, index, codes):
             for k in range(used):
                 field = line[k*16:k*16+16].ljust(16)
                 observed = bool(field[:14].strip()) and numeric(field[:14]) != 0
-                present[first_code+k] += int(observed)
+                if observed:
+                    present[satellite].add(codes[first_code+k])
                 lli,ssi = field[14:]
                 require(lli in ' 01234567' and ssi in ' 0123456789')
                 if observed and lli!=' ' and codes[first_code+k].startswith('L'):
@@ -228,6 +230,8 @@ def scan(maximum):
 
 
 def project(backend,codes,station,interval,samples,flags4,complete):
+    import numpy as np
+
     with warnings.catch_warnings():
         warnings.filterwarnings('ignore',category=FutureWarning,module=r'georinex\..*')
         decoded = backend.load(FILTERED,fast=False)
@@ -237,11 +241,18 @@ def project(backend,codes,station,interval,samples,flags4,complete):
     require(set(decoded.sv.values.tolist()) == sat_union,qc)
     ticks = decoded.time.values.astype('datetime64[us]').astype('int64').tolist()
     require(all(abs(parsed*10-raw[0])<=10 for parsed,raw in zip(ticks,samples,strict=True)),qc)
-    accumulated = [sum(raw[3][i] for raw in samples) for i in range(len(codes))]
-    for i,code in enumerate(codes):
-        counts = ((decoded[code].notnull() & (decoded[code]!=0)).sum(dim='sv').values.tolist()
-                  if code in decoded else [0]*len(samples))
-        require(counts == [raw[3][i] for raw in samples],qc)
+    satellites = decoded.sv.values.tolist()
+    accumulated = []
+    for code in codes:
+        expected_presence = [[code in raw[3].get(sat, ()) for sat in satellites] for raw in samples]
+        if code in decoded:
+            values = decoded[code].transpose('time', 'sv').values
+            require(not np.isinf(values).any(), qc)
+            present = (np.isfinite(values) & (values != 0)).tolist()
+        else:
+            present = [[False] * len(satellites) for _ in samples]
+        require(present == expected_presence, qc)
+        accumulated.append(sum(sum(row) for row in expected_presence))
     satellite_epochs = sum(len(raw[2]) for raw in samples)
     available = sum(accumulated)
     expected = satellite_epochs*len(codes)
@@ -274,8 +285,7 @@ def project(backend,codes,station,interval,samples,flags4,complete):
         'maximumIntervalSeconds':max(deltas)/TICKS if deltas else None,
         'satellites':sorted(sat_union),
     }
-    Path('/output/inspection.json').write_text(json.dumps(details,allow_nan=False,separators=(',',':'))+'\n')
-    return stats,checks
+    return details
 
 
 def worker():
@@ -293,14 +303,16 @@ def worker():
         return {'status':'ready',**identity}
     require(len(sys.argv)==2,'INVALID_REQUEST')
     requested = integer(sys.argv[1],1,LIMITS['maxEpochs'])
-    statistics,checks = project(backend,*scan(requested))
-    return {'status':'ok','statistics':statistics,'checks':checks,**identity}
+    detail = project(backend, *scan(requested))
+    Path('/output/inspection.json').write_text(json.dumps(detail, allow_nan=False, separators=(',', ':')) + '\n')
+    return {'status': 'ok', 'statistics': detail['statistics'], 'checks': detail['checks'], **identity}
 
 
-try:
-    reply = worker()
-except Rejected as error:
-    reply = {'status':'error','code':str(error)}
-except (OSError,MemoryError,ImportError,ValueError,TypeError):
-    reply = {'status':'error','code':'BACKEND_FAILED'}
-print(json.dumps(reply,allow_nan=False))
+if __name__ == '__main__':
+    try:
+        reply = worker()
+    except Rejected as error:
+        reply = {'status':'error','code':str(error)}
+    except (OSError,MemoryError,ImportError,ValueError,TypeError):
+        reply = {'status':'error','code':'BACKEND_FAILED'}
+    print(json.dumps(reply,allow_nan=False))

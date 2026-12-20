@@ -39,6 +39,10 @@ Open `viewer.html` in a WebGL2 browser. Drag to orbit, scroll to zoom, or use th
 
 The profile supports up to 4 MiB input, 100,000 vertex records, 100,000 triangles and one static mesh. The source must use an embedded binary buffer with no remote references. Read `summary.json` and `receipt.json` to verify the generated package. Preparation cancellation waits for the worker to exit. `OUTPUT_COMMITTED` points to the receipt when publication completed before cancellation settled.
 
+The summary reports decoded bounds after GLB node transforms, up-axis conversion and the approved local origin. Preparation checks the exact JSON payload embedded in the generated HTML. WebGL2 execution requires a browser.
+
+The tool returns `evidence` and records its `gis.receipt.v2` fields in `receipt.json`. Each measurement references the SHA-256 of the primary artifact. The worker requests one CPU thread through the resource broker.
+
 ## Dev Note
 
 None.

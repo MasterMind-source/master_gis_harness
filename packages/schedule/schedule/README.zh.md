@@ -54,9 +54,11 @@ Schedule 在指定时间或按重复计划发送指令。可以请 Agent 创建�
 
 该私有目录下的可选文件 `watchdog.json` 提供代理套接字绝对路径 `socket` 和会话令牌 `token`。费用仅由代理预留和结算。未配置时不调用模型。值守模型只接收不透明 ID、数值计数和已知错误码。栅格像元超限时附带宽、高、像元总数与上限。每次输出限 2048 个 token，含思考内容。只接受一个最终 JSON 动作或一次 `decide` 调用。失败调用也计入每件一次、整批五次的额度。缺少坐标参考系的样本一律隔离。
 
-训练执行方调用 `ctx.schedule.batches.watchTraining(options, source)`，重连时沿用任务 UUID `taskId`。在可信绝对目录 `directory` 预建 `metrics.jsonl`，按轮次递增原子发布完整记录。每行包含非负整数 `epoch`、非负有限 `loss` 和 0 至 1 的 `mAP`。检测记录还须完整提供数值字段 `mAP50,mAP50_95,box_loss,cls_loss,dfl_loss,vram_mib,timestamp`。时间戳使用 Unix 毫秒，`mAP` 等于 `mAP50_95`。代理只接收触发原因以及首末轮的三个基础字段。每行最多 512 个字符，文件最多 1 MiB。传入 `gis.job_view.trainingGuard` 返回的 `job`、宿主 `probe` 和本地 `report`。探针提供毫秒时间戳 `heartbeatAt`、`vramMiB`、`oom` 和可选 `exitCode`。收到 OOM 事件立即调用返回句柄的 `check()`，结束监控用 `close()`。
+训练执行方调用 `ctx.schedule.batches.watchTraining(options, source)`，重连时沿用任务 UUID。在可信绝对目录预建 `metrics.jsonl`，按轮次递增原子发布完整记录。每行包含非负整数 `epoch` 和非负有限 `loss`，最多 512 个字符，文件最多 1 MiB。省略 `task` 时读取原有 `mAP` 记录及完整 YOLO 遥测格式，仅向代理发送触发原因和首末轮的基础字段。
 
-设置 `pollMs < heartbeatMs`、`vramStopMiB` 和 `minFreeBytes`。触及保护阈值、OOM、退出码 137、无效记录或监控失效会直接请求停机，禁止重试。若 `persisted` 为假，先核对作业与存储。仅在 `trendEpochs` 轮内增益低于 `minGain`、出现过拟合或达到至少 60,000 毫秒的采样间隔 `intervalMs` 时请求只读 `advice_only` 建议。通过 `cooldownMs` 和 `timeoutMs` 限制调用。代理与宿主须约定相同货币单位的单次费用上界 `perCallMicros` 和总额 `budgetMicros`。队列先预扣单次上界，失败也计费，跨重启最多五次。实际结算由代理负责。 冷却期与第六次请求分别上报 `advice_blocked` 的 `COOLDOWN` 与 `TASK_LIMIT`，均不调用代理。
+`object_detection` 监测 mAP、召回率和分项损失，`semantic_segmentation` 监测 mIoU、Dice、前景占比和切片压力，`change_detection` 监测 F1、IoU、误报和未变化占比，`tabular_spatial_ml` 监测空间与随机验证分差、残差 RMSE 和多数类占比。用于比较的验证分数须在 0 至 1 之间，分数越高越好。代理仅接收所选任务、触发原因和该任务允许的数值字段。`trendEpochs` 和 `minGain` 控制趋势判断。`vramAdviceFraction` 默认取 `vramStopMiB` 的 0.9。
+
+设置 `pollMs < heartbeatMs`、`vramStopMiB` 和 `minFreeBytes`，传入可信作业控制、探针和本地报告接收器。收到原生硬故障立即调用 `check()`，结束监控时调用 `close()`。硬故障会请求取消并抑制尚未发出的建议。若 `persisted` 为假，先核对作业和存储。任务告警或达到 `intervalMs` 可触发只读建议。设置 `cooldownMs`、`timeoutMs` 及宿主和代理一致的费用限额。队列在派发前预留单次费用上界，失败也计入跨重启的五次上限。代理负责实际结算。
 
 -----
 

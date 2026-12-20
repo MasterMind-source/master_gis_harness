@@ -65,12 +65,52 @@
     "domain": "remote-sensing",
     "capabilities": [
       {
-        "tool": "raster.registration.evaluate"
+        "tool": "raster.registration.evaluate",
+        "profile": "native-v2",
+        "version": "0.1.0",
+        "artifactKind": "json"
       }
     ],
-    "receiptVersion": 0,
-    "artifactKinds": [],
+    "receiptVersion": 2,
+    "artifactKinds": [
+      "json"
+    ],
     "runtimeLayer": "local",
     "permissions": {}
+  },
+  "workflowContract": {
+    "raster.registration.evaluate": {
+      "toolName": "raster.registration.evaluate",
+      "contractVersion": "1",
+      "inputs": [
+        {
+          "name": "reference",
+          "dataType": "raster",
+          "crsPolicy": "projected",
+          "unitPolicy": "any_declared",
+          "required": true
+        },
+        {
+          "name": "target",
+          "dataType": "raster",
+          "crsPolicy": "same_as_input",
+          "unitPolicy": "same_as_input",
+          "sameAsInput": "reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "name": "diagnostic_ref",
+          "dataType": "registration-diagnostic",
+          "crsPolicy": "not_spatial",
+          "unitPolicy": "pixel"
+        }
+      ],
+      "sideEffects": "workspace_write",
+      "authScope": "workspace",
+      "resourceClass": "raster_heavy",
+      "idempotent": false
+    }
   }
 }

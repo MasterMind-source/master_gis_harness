@@ -67,5 +67,40 @@
         "gis_io_convert.batch"
       ]
     }
+  },
+  "workflowContract": {
+    "gis_io_convert.batch": {
+      "toolName": "gis_io_convert.batch",
+      "contractVersion": "1",
+      "inputs": [
+        {
+          "name": "items",
+          "dataType": "conversion-item[]",
+          "crsPolicy": "not_spatial",
+          "unitPolicy": "unitless",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "name": "result",
+          "dataType": "conversion-receipt",
+          "crsPolicy": "not_spatial",
+          "unitPolicy": "unitless"
+        }
+      ],
+      "sideEffects": "workspace_write",
+      "authScope": "workspace",
+      "resourceClass": "standard",
+      "idempotent": false
+    }
+  },
+  "resourceBudget": {
+    "workload": "standard",
+    "execution": "sandbox",
+    "cpuThreads": 1,
+    "allowGpu": false,
+    "training": false,
+    "gdalCacheMiB": 32
   }
 }

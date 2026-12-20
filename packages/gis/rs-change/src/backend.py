@@ -68,6 +68,8 @@ def open_grid(gdal, osr, path):
     crs = dataset.GetSpatialRef()
     registration = dataset.GetMetadataItem('AREA_OR_POINT')
     require(transform is not None and all(map(math.isfinite, transform))
+            and math.isfinite(transform[0] + width * transform[1])
+            and math.isfinite(transform[3] + height * transform[5])
             and transform[1] > 0 and transform[5] < 0 and transform[2] == transform[4] == 0
             and registration in ('Area', 'Point') and dataset.GetGCPCount() == 0
             and not dataset.GetMetadata('RPC') and not dataset.GetMetadata('GEOLOCATION')
@@ -94,6 +96,7 @@ def pair_inputs(gdal,osr):
     for dataset in (reference,after):
         band=dataset.GetRasterBand(1)
         require(band.DataType==gdal.GDT_Float32 and band.GetUnitType()=='1'
+                and not math.isinf(band.GetNoDataValue() or 0)
                 and band.GetScale() in (None,1) and band.GetOffset() in (None,0)
                 and band.GetMaskFlags() in (0,gdal.GMF_ALL_VALID,gdal.GMF_PER_DATASET,gdal.GMF_NODATA),'BAND_INVALID')
     qa=mask.GetRasterBand(1)
@@ -185,11 +188,24 @@ def compute(gdal,osr,np,request):
                 and (math.isnan(actual_marker) and band.GetUnitType()=='1' if math.isnan(marker) else actual_marker==marker),
                 'OUTPUT_QC_FAILED')
         verified.append((ds,band))
+    observed_valid = 0
+    observed_min = observed_max = None
     for row,size in ranges:
         values,categories,*_=difference_rows(gdal,np,bands,(0,row,width,size),negative,positive)
-        require(np.array_equal(verified[0][1].ReadAsArray(0,row,width,size),values,equal_nan=True)
-                and np.array_equal(verified[1][1].ReadAsArray(0,row,width,size),categories),'OUTPUT_QC_FAILED')
-    return dict(status='ok',**grid,pixelCount=width*height,counts=counts,minimum=minimum,maximum=maximum)
+        stored = verified[0][1].ReadAsArray(0,row,width,size)
+        stored_classes = verified[1][1].ReadAsArray(0,row,width,size)
+        require(np.array_equal(stored,values,equal_nan=True)
+                and np.array_equal(stored_classes,categories),'OUTPUT_QC_FAILED')
+        finite = np.isfinite(stored)
+        observed_valid += int(finite.sum())
+        require(np.array_equal(finite, (stored_classes >= 1) & (stored_classes <= 3)), 'OUTPUT_QC_FAILED')
+        if finite.any():
+            lo, hi = float(stored[finite].min()), float(stored[finite].max())
+            observed_min = lo if observed_min is None else min(observed_min, lo)
+            observed_max = hi if observed_max is None else max(observed_max, hi)
+    require((observed_valid, observed_min, observed_max) == (counts['valid'], minimum, maximum), 'OUTPUT_QC_FAILED')
+    counts['valid'] = observed_valid
+    return dict(status='ok',**grid,pixelCount=width*height,counts=counts,minimum=observed_min,maximum=observed_max)
 
 
 def main():

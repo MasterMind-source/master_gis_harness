@@ -6,7 +6,7 @@
 
 先构建 DSH，再打包发布文件。打包命令使用外部输出目录（`PACK_OUT`）。
 
-构建器将旧版 v3 归档写入 `packs/`，将 v3 的 `gis-composition` 归档写入 `balanced/`。新版包含受审组合与归属互斥的插件包，共享底层另带共用运行包。场景、旗舰和兼容别名归档携带包引用。QGIS 归档另含 QGIS Desktop 连接器及其工作区 MCP 依赖。运行 `python3 -B scripts/gis-pack/business.py verify-balanced "$PACK_OUT"` 检查身份、归属、载荷和完整 SHA-256 索引。
+构建器将旧版 v3 归档写入 `packs/`，将 v3 的 `gis-composition` 归档写入 `balanced/`。新版包含受审组合与归属互斥的插件包，共享底层另带共用运行包。场景、旗舰和兼容别名归档携带包引用。QGIS 归档另含 QGIS Desktop 连接器及其工作区 MCP 依赖。GeoAI 开发归档的 `skills/` 包含已激活扩展声明的技能。运行 `python3 -B scripts/gis-pack/business.py verify-balanced "$PACK_OUT"` 检查身份、归属、载荷和完整 SHA-256 索引。
 
 使用 `node scripts/gis-pack/sign.mjs sign "$PACK_OUT/balanced" "$PRIVATE_KEY_FILE"` 签署索引。使用独立可信的 Ed25519 公钥运行 `node scripts/gis-pack/sign.mjs verify "$PACK_OUT/balanced" "$TRUSTED_PUBLIC_KEY_FILE"` 验签。离线 `test-sign` 模式生成一次性密钥对，仅输出测试公钥，用于验证完整性，无法证明发布者身份。
 

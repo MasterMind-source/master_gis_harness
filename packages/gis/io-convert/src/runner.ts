@@ -1,13 +1,27 @@
 /** Sandboxed worker execution and bounded receipt validation. @module */
-import { withWorkspace } from '@deepseek-ai/dsh-gis-sandbox-runner'
+import { SandboxError, withWorkspace } from '@deepseek-ai/dsh-gis-sandbox-runner'
 import { createHash } from 'node:crypto'
+import { isDeepStrictEqual } from 'node:util'
 import type { Context } from '@deepseek-ai/cordis'
 
 import { stat, readFile } from 'node:fs/promises'
-import { isAbsolute, resolve } from 'node:path'
+import { isAbsolute, join, resolve } from 'node:path'
 import type { Config } from './index.ts'
 import { canonicalJson, ceilings, parseReceipt } from './schema.ts'
 import type { Receipt } from './schema.ts'
+
+const receiptLimit = 4_194_304
+
+/**
+ * Match the staged receipt against the worker readback. The worker can append a
+ * parent-directory durability warning to stdout after writing the staged receipt.
+ * @param receipt - Validated worker result.
+ * @param staged - Parsed receipt.json from the private output.
+ * @returns Whether the staged file carries the same conversion evidence.
+ */
+export function matchesStagedReceipt(receipt: Receipt, staged: unknown): boolean {
+  return isDeepStrictEqual(staged, { ...receipt, cleanupWarnings: [] })
+}
 
 /** Fixed-profile GDAL conversion service owned by the plugin lifecycle. */
 export class Converter {
@@ -65,15 +79,26 @@ export class Converter {
       identity.signal.throwIfAborted()
       this.lifetime.signal.throwIfAborted()
       const combined = AbortSignal.any([identity.signal, this.lifetime.signal, AbortSignal.timeout(this.options.timeoutMs)])
-      return await withWorkspace({ worker: this.pythonModule, fields: ['items'],
-        target: 'outputDir', stdoutBytes: 4194304, directory: true, extras: ['receipt.json'] }, job, combined, (text) => {
+      return await withWorkspace({
+        governance: { workload: 'standard', cpuThreads: 1, gdalCacheMiB: 32 },
+        worker: this.pythonModule, fields: ['items'], target: 'outputDir', stdoutBytes: receiptLimit,
+        directory: true, extras: ['receipt.json'],
+      }, job, combined, async (text, output) => {
         const result: unknown = JSON.parse(text)
         if (!result || typeof result !== 'object' || !('success' in result)) throw new Error('Invalid conversion receipt')
         if (!result.success && 'code' in result && typeof result.code === 'string'
           && 'message' in result && typeof result.message === 'string') {
           throw Object.assign(new Error(`${result.code}: ${result.message}`), { code: result.code })
         }
-        return parseReceipt(result, { request: input, limits: job.limits, sessionId: identity.sessionId, callId: identity.callId, runtimeHash: createHash('sha256').update(canonicalJson(runtimeManifest)).digest('hex') })
+        const receipt = parseReceipt(result, { request: input, limits: job.limits, sessionId: identity.sessionId, callId: identity.callId, runtimeHash: createHash('sha256').update(canonicalJson(runtimeManifest)).digest('hex') })
+        const path = join(output, 'receipt.json')
+        if ((await stat(path)).size > receiptLimit) throw new SandboxError('OUTPUT_QC_FAILED')
+        const staged = await readFile(path, { encoding: 'utf8', signal: combined })
+        let readback: unknown
+        try { readback = JSON.parse(staged) }
+        catch (_invalidReceiptJson) { throw new SandboxError('OUTPUT_QC_FAILED') }
+        if (!matchesStagedReceipt(receipt, readback)) throw new SandboxError('OUTPUT_QC_FAILED')
+        return receipt
       })
     } finally {
       this.active = false

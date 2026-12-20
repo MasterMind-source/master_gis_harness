@@ -35,9 +35,11 @@ Photo cards report metadata intake, pose registration counts, pair matches and g
 
 The workbench uses native measurements for 3D distance, mesh counts, scene layers, tile bounds, time-specific states, LAS elevations, GEOID18 heights, observation counts, leveling residuals, setout distances and GPS solutions. Heights retain their sign. A native leveling card remains distinct from the composite closure receipt.
 
-A tool’s receipt version is the highest audited version for that tool. The package declares the maximum across its tools. A `composite` entry selects an additional single-file worker. It requires a writable Session and sandbox policy, verifies a second read-only run and publishes exclusively. Its `gis.receipt.v2` card binds source and output digests, call identity and reopened measurements.
+A tool’s receipt version is the highest audited version for that tool. The generator checks each `native-v2` declaration against the reviewed tool, owner, version and artifact kind. This profile grants no preview or delivery access. The package declares the maximum across its tools. A `composite` entry selects an additional single-file worker. It requires a writable Session and sandbox policy, verifies a second read-only run and publishes exclusively. Its `gis.receipt.v2` card binds source and output digests, call identity and reopened measurements.
 
 The GIS plugin catalog is an optional Host-side service. It lists the canonical designs bundled with the package and separately reports package resolution, Loader state and tool visibility. Enable the disabled `gis-plugin-catalog` entry through the DSH profile when a trusted Host consumer needs it.
+
+Catalog generation audits package workflow declarations against exact static tool ownership and emits declared non-training budgets. The `./contracts` entry checks native v2 cards against their readback fields and invocation identity. Some native formats require separate readback bytes for full verification. Typed ZIP receipts also validate member source identity, CRS and manifest digests. The catalog validates receipt consistency. Callers reauthorize file access and check the actual bytes before reuse.
 
 ## Query
 
@@ -52,6 +54,8 @@ Run `python3 -B packages/gis/plugin-catalog/scripts/generate-catalog.py`, then r
 The active `gis-workflow-dag` slot owns nine `gis.workflow.*` operations. Its state receipts bind the accepted or refused operation and any reported revision to the audited scheduler readback. Workflow asset mutation receipts bind `beforeSnapshotDigest` and `afterSnapshotDigest` to the readback hash.
 
 The generator also checks the [reviewed workflow contracts](scripts/workflow_contracts.py) against the full static tool inventory of their owners and emits the lookup table consumed by [GIS agent planning](../agent-planning/README.md#compile-a-workflow). Review changes to tool names, ports, side effects and scope together with the affected contract version.
+
+GeoAI planning tools have explicit read-only grants and produce no artifact receipts. The CPU script tool alone uses the GeoAI manifest receipt and requires independent authorization for each invocation. Workflow declarations in a shared package cover every tool of each canonical owner that declares them.
 
 ## Model Experience
 

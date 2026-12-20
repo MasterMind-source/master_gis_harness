@@ -1,4 +1,5 @@
 import type { InferArgs, ParameterSchemaSpec, ValueSchemaSpec } from '@deepseek-ai/dsh-tools'
+import { receiptFields } from './v8.ts'
 import { z } from 'zod'
 
 const string={ type:'string',required:true } as const
@@ -26,6 +27,7 @@ export const analyzeParameters={
   seed:{ ...integer,description:'Explicit unsigned 32-bit seed for permutation replay.' },
   permutations:{ type:'integer',description:'Number of permutations. Minimum 99, compiled default 999, deployment ceiling applies.' },
   multiple_testing:{ type:'string',const:'none',description:'A single global statistic uses no multiple-testing adjustment.' },
+  missing_policy:{ type:'string',enum:['exclude','reject'],description:'Exclude and count invalid rows by default, or reject incomplete input.' },
   output_name:{ type:'string',description:'Optional new .json receipt filename directly in the workspace.' },
 } as const satisfies ParameterSchemaSpec
 
@@ -50,6 +52,10 @@ const backendFields={ esda:string,libpysal:string,numpy:string,scipy:string,pyog
 
 export const resultSchema={
   type:'object',additionalProperties:false,properties:{
+    ...receiptFields,
+    readbackSha256: string,
+    tool:{ ...string,enum:['spatial.weights.inspect','spatial.pattern.analyze'] },
+    plugin:{ ...string,const:'gis-stat-pattern' },pluginVersion:string,sessionId:string,callId:string,
     schema_version:{ ...string,const:'gis-stat-pattern/v1' },status:{ ...string,const:'ok' },run_id:string,
     tool_id:{ ...string,enum:['spatial.weights.inspect','spatial.pattern.analyze'] },
     source:{ type:'object',required:true,additionalProperties:false,properties:{

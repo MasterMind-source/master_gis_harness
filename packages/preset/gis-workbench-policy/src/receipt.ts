@@ -1,5 +1,5 @@
 /** Shared host contract. Each consumer checks native events independently. */
-import { auditedProducer, matchesReceiptV2 } from '@deepseek-ai/dsh-gis-plugin-catalog/contracts'
+import { auditedProducer, matchesReceiptV2, verifiedNativeReceipt } from '@deepseek-ai/dsh-gis-plugin-catalog/contracts'
 import type { ToolRunContext } from '@deepseek-ai/dsh-tools'
 import type {} from '@deepseek-ai/cordis'
 
@@ -107,10 +107,12 @@ function approved(r: Record<string, unknown>): boolean {
  * @param id - expected call
  * @param session - source Session
  * @param fail - consumer refusal
- * @returns normalized identity with original receipt fields
+ * @param readback - Authorized companion file bytes for native cards that omit measurements or invocation IDs.
+ * @returns Normalized identity with original receipt fields. Nested cards remain under evidence.
  */
 export function producerReceipt(
   events: readonly unknown[], id: string, session: string, fail: (code: string) => never,
+  readback?: Uint8Array,
 ): Record<string, unknown> {
   if (!id || id.length > 128 || /[\x00-\x1f]/.test(id)) fail('RECEIPT_ID')
   let call: string | undefined
@@ -145,14 +147,14 @@ export function producerReceipt(
       fail('RECEIPT')
     }
   }
-  if (
-    !result ||
-    result.tool !== call ||
-    !matchesIdentity(result, session, id) ||
-    result.success !== true ||
-    !approved(result)
-  )
-    fail('PRODUCER')
+  const producer = auditedProducer(call)
+  if (!result || !call || !producer) fail('PRODUCER')
+  const native = producer.profile === 'native-v2'
+  if (native) {
+    const identity = { tool: call, plugin: producer.id, sessionId: session, callId: id }
+    if (!verifiedNativeReceipt(result, identity, readback)) fail('PRODUCER')
+  } else if (result.tool !== call || result.success !== true || !approved(result)) fail('PRODUCER')
+  if (!matchesIdentity(result, session, id, native)) fail('PRODUCER')
   for (const state of [result, object(result.execution)]) {
     if (
       state.error !== undefined ||
@@ -160,7 +162,8 @@ export function producerReceipt(
       (state.exitCode !== undefined && state.exitCode !== 0)
     )
       fail('EXECUTION')
-    for (const v of [state.state, state.status]) {
+    // Native result status is checked by the producer's own format.
+    for (const v of native && state === result ? [state.state] : [state.state, state.status]) {
       if (v !== undefined && (typeof v !== 'string' || !/^(completed|succeeded|success)$/i.test(v))) fail('EXECUTION')
     }
   }
@@ -169,13 +172,13 @@ export function producerReceipt(
     (result.execution === null || typeof result.execution !== 'object' || Array.isArray(result.execution))
   )
     fail('EXECUTION')
-  return { ...result, sessionId: session, callId: id }
+  return { ...result, tool: call, sessionId: session, callId: id }
 }
 
-function matchesIdentity(value: Record<string, unknown>, session: string, id: string) {
+function matchesIdentity(value: Record<string, unknown>, session: string, id: string, native: boolean) {
   const nested = object(value.context)
   const identities = [value, nested].filter(row => row.sessionId !== undefined || row.callId !== undefined)
-  if (!identities.length || identities.some(row => row.sessionId !== session || row.callId !== id)) return false
+  if ((!native && !identities.length) || identities.some(row => row.sessionId !== session || row.callId !== id)) return false
   const output = object(value.output)
   return (output.sessionId === undefined || output.sessionId === session) && (output.callId === undefined || output.callId === id)
 }
@@ -191,6 +194,6 @@ export function producerReceiptV1(
   events: readonly unknown[], id: string, session: string, fail: (code: string) => never,
 ): Record<string, unknown> {
   const value = producerReceipt(events, id, session, fail)
-  if (value.receiptVersion === 'gis.receipt.v2') fail('PRODUCER')
+  if (value.receiptVersion === 'gis.receipt.v2' || object(value.evidence).receiptVersion === 'gis.receipt.v2') fail('PRODUCER')
   return value
 }

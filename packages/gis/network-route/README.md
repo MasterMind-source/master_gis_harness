@@ -39,6 +39,10 @@ The tool publishes `route.json`, `qc.json` and `receipt.json` together under `ru
 
 None.
 
+## Verified readback
+
+Supply a digest-pinned manifest from assets or from a completed graph build under runs. A reverse search checks the selected optimum independently of the arc sum. The result and receipt.json bind the verified route cost and arc count to route.json. The resource broker admits this CPU workload with one worker thread.
+
 ## Model Experience
 
 ### Route summary

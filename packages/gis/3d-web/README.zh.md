@@ -41,6 +41,10 @@ kind: package-bundle
 
 该 Profile 支持一个静态网格，输入上限为 4 MiB、100,000 个顶点和 100,000 个三角形。源文件使用内嵌二进制缓冲区，且无远程引用。读取 `summary.json` 和 `receipt.json` 可核验生成的包。取消准备会等待工作进程退出。若取消生效前已完成发布，`OUTPUT_COMMITTED` 会指向回执。
 
+摘要报告应用 GLB 节点变换、上轴转换和经批准的局部原点后的解码范围。准备阶段核对生成的 HTML 中嵌入的完整 JSON。WebGL2 执行需在浏览器中验证。
+
+工具返回 `evidence`，并将其 `gis.receipt.v2` 字段写入 `receipt.json`。每条核验事实均关联主产物的 SHA-256。工作进程通过资源 broker 申请一个 CPU 线程。
+
 <a id="dev-note"></a>
 ## 开发备注
 

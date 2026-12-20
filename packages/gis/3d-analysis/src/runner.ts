@@ -11,7 +11,8 @@ import { fileURLToPath } from 'node:url'
 import { z } from 'zod'
 import cgal60 from './backend-cgal60.json' with { type: 'json' }
 import backend from './backend-profile.json' with { type: 'json' }
-import { capability, limitations, parameters, pluginId, toolName, type AnalyzeArgs } from './contract.ts'
+import { capability, limitations, pluginId, toolName, type AnalyzeArgs } from './contract.ts'
+import { checkDistance, receiptEvidence, workflowContract } from './v8.ts'
 import type { Config, Dataset, Frame } from './index.ts'
 
 const app = dirname(fileURLToPath(import.meta.url))
@@ -20,6 +21,7 @@ const id = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/u
 const sha256 = /^[a-f0-9]{64}$/u
 const maxInputBytes = 512
 const maxOutputBytes = 16_384
+const memoryBytes = 384 * 1024 * 1024
 const metricLimit = 1_000_000
 const decimal = String.raw`(-?(?:0|[1-9]\d{0,6})(?:\.\d{1,9})?)`
 const pointWkt = new RegExp(String.raw`^[ \t]*POINT[ \t]+Z[ \t]*\([ \t]*${decimal}[ \t]+${decimal}[ \t]+${decimal}[ \t]*\)[ \t]*(?:\r?\n)?$`, 'u')
@@ -64,17 +66,19 @@ async function statEntry(path: string) {
   }
 }
 
-function readPoint(bytes: Buffer): bigint[] {
+function readPoint(bytes: Buffer): [bigint, bigint, bigint] {
   if (bytes.some(value => value > 127)) fail('UNSUPPORTED_GEOMETRY')
   const match = pointWkt.exec(bytes.toString('ascii'))
   if (!match || match[0].length !== bytes.length) fail('UNSUPPORTED_GEOMETRY')
-  return match.slice(1).map((value) => {
+  const coordinate = (value: string | undefined) => {
+    if (value === undefined) fail('UNSUPPORTED_GEOMETRY')
     const [whole, fraction = ''] = value.replace(/^-/, '').split('.')
     const scale = 1_000_000_000n
     const magnitude = BigInt(whole ?? fail('UNSUPPORTED_GEOMETRY')) * scale + BigInt(fraction.padEnd(9, '0'))
     if (magnitude > BigInt(metricLimit) * scale) fail('BUDGET_EXCEEDED')
     return value.startsWith('-') ? -magnitude : magnitude
-  })
+  }
+  return [coordinate(match[1]), coordinate(match[2]), coordinate(match[3])]
 }
 
 async function snapshot(path: string, revision: string, signal: AbortSignal) {
@@ -98,6 +102,15 @@ async function snapshot(path: string, revision: string, signal: AbortSignal) {
     return { bytes: read, entry, coords: readPoint(read) }
   } finally { await fd.close() }
 }
+
+const pointRef = z.strictObject({
+  dataset_ref: z.string().regex(id), revision: z.string().regex(sha256),
+  object_ids: z.tuple([z.string().regex(id)]),
+})
+const requestSpec = z.strictObject({
+  schema_version: z.literal('1'), operation: z.literal('distance_3d'), model_a: pointRef, model_b: pointRef,
+  tolerance_m: z.number().min(1e-9).max(1e-3), output_dir: z.string().regex(/^[A-Za-z][A-Za-z0-9_-]{0,79}$/u),
+})
 
 const replySchema = z.discriminatedUnion('status', [
   z.strictObject({ status: z.literal('ready') }),
@@ -188,8 +201,7 @@ export class DistanceRunner {
         || policy.mode === 'read-only') fail('PATH_DENIED')
     }
     verifyAccess()
-    if (Object.keys(args).some(key => !Object.hasOwn(parameters, key)) || !/^[A-Za-z][A-Za-z0-9_-]{0,79}$/u.test(args.output_dir)
-      || !Number.isFinite(args.tolerance_m) || args.tolerance_m < 1e-9 || args.tolerance_m > 1e-3) fail('INVALID_ARGUMENT')
+    if (!requestSpec.safeParse(args).success) fail('INVALID_ARGUMENT')
     const left = this.lookup(args.model_a)
     const right = this.lookup(args.model_b)
     const frame = this.frames.get(left.frameRef) ?? fail('CRS_MISMATCH')
@@ -213,26 +225,30 @@ export class DistanceRunner {
       const reply = await this.worker(stage, signal, false)
       if (reply.status !== 'ok') fail('QC_FAILED')
       const result = { distance_m: reply.distance_m }
-      // Check the C API result using integer nanometre differences. Publish only the backend's measured value.
-      const delta = b.coords.map((coordinate, i) => Number(coordinate - (a.coords[i] ?? fail('QC_FAILED'))))
-      const control = Math.hypot(...delta) / 1e9
-      const error = Math.abs(result.distance_m - control)
-      const allowed = Math.min(args.tolerance_m, Math.max(1e-15, control * Number.EPSILON * 4))
-      if (error > allowed || (control === 0 && result.distance_m !== 0)) fail('QC_FAILED')
+      const check = checkDistance(a.coords, b.coords, result.distance_m, args.tolerance_m)
+      if (!check) fail('QC_FAILED')
+      const { displacement, error, allowed } = check
       const coordinates = { frame_ref: frame.id, kind: 'local', axis_order: 'XYZ', units: 'm',
         vertical_reference: frame.verticalReference, source: frame.source }
       const qc = { structural: 'PASS', numerical: 'PASS', scientific: 'UNVERIFIED' } as const
       const identity = { schema_version: '1', operation: 'distance_3d', call_id: String(exec.callId), session_id: String(session.id) } as const
-      const resultFile = json({ ...identity, ...result, units: 'm' })
-      const qcFile = json({ ...qc, delta_z_m: (delta[2] ?? fail('QC_FAILED')) / 1e9, error_m: error, allowed_error_m: allowed, tolerance_m: args.tolerance_m })
+      const resultFile = json({ ...identity, ...result, ...displacement, units: 'm', coordinates })
+      const qcFile = json({
+        ...qc, delta_z_m: displacement.delta_z_m, error_m: error, allowed_error_m: allowed, tolerance_m: args.tolerance_m,
+      })
       const dir = 'runs/' + args.output_dir
       const inputs = [left, right].map(({ id, revision, objectId, source }, index) => ({
         id, sha256: revision, object_id: objectId, source, bytes: (index === 0 ? a : b).bytes.length, format: 'OGC-WKT-PointZ',
       }))
+      const evidence = receiptEvidence(dir + '/result.json', resultFile, [
+        ['distanceM', result.distance_m, 'm', 'Three-dimensional point distance', 'distance_m'],
+        ['horizontalM', displacement.horizontal_m, 'm', 'Horizontal point distance', 'horizontal_m'],
+        ['verticalDeltaM', displacement.delta_z_m, 'm', 'Right point height minus left point height', 'delta_z_m'],
+      ])
       const receipt = json({
-        ...identity, plugin: pluginId, plugin_version: '0.1.0', tool: toolName, capability, backend: this.profile, coordinates, inputs,
+        ...evidence, ...identity, plugin: pluginId, plugin_version: '0.1.0', tool: toolName, capability, backend: this.profile, coordinates, inputs,
         execution: { state: 'completed', exit_code: 0, started_at: started, verified_at: new Date().toISOString(),
-          timeout_ms: timeoutMs, memory_bytes: 384 * 1024 * 1024, cpu_seconds: 2,
+          timeout_ms: timeoutMs, memory_bytes: memoryBytes, cpu_seconds: 2,
           max_input_bytes_per_point: maxInputBytes, max_output_bytes: maxOutputBytes, workers: 1 },
         outputs: { 'result.json': hash(resultFile), 'qc.json': hash(qcFile) }, qc, limitations,
       })
@@ -244,7 +260,7 @@ export class DistanceRunner {
           if (!current || !sameBytes(current, value.entry) || await safeRealpath(path) !== path) fail('INPUT_CHANGED')
         }
       })
-      return { ...identity, ok: true as const, output_artifact_ref: dir, result, qc, limitations: [...limitations], receipt_ref: dir + '/receipt.json' }
+      return { ...identity, ok: true as const, output_artifact_ref: dir, result, displacement, evidence, qc, limitations: [...limitations], receipt_ref: dir + '/receipt.json' }
     } catch (error) {
       if (SandboxError.requiresInspection(error)) {
         this.unknownExit = true
@@ -252,7 +268,7 @@ export class DistanceRunner {
       }
       if (this.unknownExit) fail('RECOVERY_REQUIRED')
       if (signal.aborted) fail(exec.signal.aborted || this.shutdown.signal.aborted ? 'CANCELLED' : 'TIMEOUT')
-      if (error instanceof AnalysisError) throw error
+      if (error instanceof AnalysisError || (error instanceof SandboxError && (error.denial || error.code === 'OUTPUT_EXISTS'))) throw error
       fail('QC_FAILED')
     } finally {
       if (!this.unknownExit) await this.remove(stage)
@@ -267,14 +283,18 @@ export class DistanceRunner {
 
   private async publish(parent: string, approved: BigIntStats, output: string,
     data: Record<string, Buffer>, signal: AbortSignal, verify: () => Promise<void>) {
-    if (Object.values(data).reduce((n, file) => n + file.length, 0) > maxOutputBytes) throw new Error('BUDGET_EXCEEDED')
+    if (Object.values(data).reduce((n, file) => n + file.length, 0) > maxOutputBytes) fail('BUDGET_EXCEEDED')
     await publishArtifacts(parent, output, data, signal, verify, approved)
   }
 
   private async worker(stage: string, signal: AbortSignal, probe: boolean) {
-    const stdout = await runStaged({ deployment: { kind: 'approved', root: this.config.runtimeRoot, files: ['libSFCGAL.so.2.0.0', 'libgmpxx.so.4'] }, cgal60: this.profile === cgal60,
-      worker: join(app, 'backend.py'), root: stage,
-      probe, stdoutBytes: 2048, cwd: 'input' }, signal)
+    const stdout = await runStaged({
+      governance: { workload: workflowContract[toolName].resourceClass, cpuThreads: 1 },
+      memoryBytes,
+      deployment: { kind: 'approved', root: this.config.runtimeRoot, files: ['libSFCGAL.so.2.0.0', 'libgmpxx.so.4'] },
+      cgal60: this.profile === cgal60, worker: join(app, 'backend.py'), root: stage,
+      probe, stdoutBytes: 2048, cwd: 'input',
+    }, signal)
     signal.throwIfAborted()
     const parsed = replySchema.safeParse(JSON.parse(stdout))
     if (!parsed.success) fail('QC_FAILED')

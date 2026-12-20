@@ -5,21 +5,21 @@
 /live-workbench-showcase-across-all-11-domains:
   en: d6eb4a056beec05b
   zh: de561707c55def9b
-/live-workbench-showcase-across-all-11-domains/coverage-matrix:
-  en: c0f64639c2f2bf7a
-  zh: 3b5f2e38f36ccad3
+/live-workbench-showcase-across-all-11-domains/workbench-examples:
+  en: 72e38ca2d75c6ea4
+  zh: 8e6297074a2c8ef8
 /live-workbench-showcase-across-all-11-domains/01-vector-governance-spatial-join:
-  en: 2e72d4aff1fc5bed
-  zh: 710bbc7e154741e4
+  en: 701268b9194bd937
+  zh: 87a559331f6efeb8
 /live-workbench-showcase-across-all-11-domains/02-thematic-mapping-click-back-restyling:
-  en: 5b66280baf564a6c
-  zh: f91a222b79b6758f
+  en: 87e615f74338b964
+  zh: 11b5d546ecdc57d4
 /live-workbench-showcase-across-all-11-domains/03-raster-terrain-static-flood-screening:
-  en: 244cba09fce30311
-  zh: b0949b7798ec5f3f
+  en: 3a8c47a39f140625
+  zh: 4436ca7eaf81f051
 /live-workbench-showcase-across-all-11-domains/04-spatial-statistics-idw-cross-validation:
-  en: aa14c0bd37cc05f7
-  zh: 702d85b6fd5ac020
+  en: d3fc1bb230a4b686
+  zh: 3210783ff7c112bb
 /live-workbench-showcase-across-all-11-domains/05-remote-sensing-lazy-tool-activation:
   en: 25921f94189ca9c8
   zh: bf66a74df6220a5a
@@ -30,14 +30,14 @@
   en: 662177bef1a91688
   zh: dd3fba78485ff510
 /live-workbench-showcase-across-all-11-domains/08-open-source-desktop-engines:
-  en: 9d7f652858b9d48e
-  zh: 6e980b2b8bfa2835
+  en: c1f96e4fec83995b
+  zh: 79cae3268e7d5831
 /live-workbench-showcase-across-all-11-domains/09-photogrammetry-orthomosaic-qc:
-  en: a19f2d0a6328cea1
-  zh: 82e3ffeb7f4b7fe0
+  en: 445d71e9174b240d
+  zh: e139977d32df2274
 /live-workbench-showcase-across-all-11-domains/10-free-geoai-lab-rtx-4060-monitoring:
   en: 33efca8e52f113f8
   zh: fa5f1fb0c08045c8
 /live-workbench-showcase-across-all-11-domains/11-cross-platform-launcher-windows-10:
-  en: 7c10347262982db0
-  zh: d44338f8e82bfcdc
+  en: 2094cf947d122b05
+  zh: 09ada34e9deae493

@@ -104,5 +104,130 @@
         "vector.geometry.simplify"
       ]
     }
+  },
+  "workflowContract": {
+    "vector.buffer": {
+      "toolName": "vector.buffer",
+      "contractVersion": "1",
+      "inputs": [
+        {
+          "name": "input",
+          "dataType": "vector",
+          "crsPolicy": "projected",
+          "unitPolicy": "meter",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "name": "output",
+          "dataType": "vector",
+          "crsPolicy": "same_as_input",
+          "unitPolicy": "same_as_input",
+          "sameAsInput": "input"
+        }
+      ],
+      "sideEffects": "workspace_write",
+      "authScope": "workspace",
+      "resourceClass": "vector_heavy",
+      "idempotent": false,
+      "safeAiParamWhitelist": {
+        "segments": {
+          "enum": [
+            8,
+            16,
+            24,
+            32,
+            48,
+            64
+          ]
+        }
+      }
+    },
+    "vector.geometry.measure": {
+      "toolName": "vector.geometry.measure",
+      "contractVersion": "1",
+      "inputs": [
+        {
+          "name": "input",
+          "dataType": "vector",
+          "crsPolicy": "projected",
+          "unitPolicy": "meter",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "name": "output",
+          "dataType": "vector",
+          "crsPolicy": "same_as_input",
+          "unitPolicy": "same_as_input",
+          "sameAsInput": "input"
+        }
+      ],
+      "sideEffects": "workspace_write",
+      "authScope": "workspace",
+      "resourceClass": "vector_heavy",
+      "idempotent": false
+    },
+    "vector.geometry.repair": {
+      "toolName": "vector.geometry.repair",
+      "contractVersion": "1",
+      "inputs": [
+        {
+          "name": "input",
+          "dataType": "vector",
+          "crsPolicy": "any_declared",
+          "unitPolicy": "any_declared",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "name": "output",
+          "dataType": "vector",
+          "crsPolicy": "same_as_input",
+          "unitPolicy": "same_as_input",
+          "sameAsInput": "input"
+        }
+      ],
+      "sideEffects": "workspace_write",
+      "authScope": "workspace",
+      "resourceClass": "vector_heavy",
+      "idempotent": false
+    },
+    "vector.geometry.simplify": {
+      "toolName": "vector.geometry.simplify",
+      "contractVersion": "1",
+      "inputs": [
+        {
+          "name": "input",
+          "dataType": "vector",
+          "crsPolicy": "projected",
+          "unitPolicy": "meter",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "name": "output",
+          "dataType": "vector",
+          "crsPolicy": "same_as_input",
+          "unitPolicy": "same_as_input",
+          "sameAsInput": "input"
+        }
+      ],
+      "sideEffects": "workspace_write",
+      "authScope": "workspace",
+      "resourceClass": "vector_heavy",
+      "idempotent": false
+    }
+  },
+  "resourceBudget": {
+    "workload": "vector_heavy",
+    "execution": "sandbox",
+    "cpuThreads": 1,
+    "allowGpu": false,
+    "training": false
   }
 }

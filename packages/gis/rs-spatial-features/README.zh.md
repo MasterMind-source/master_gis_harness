@@ -31,6 +31,8 @@ Each complete 3×3 window contributes six one-pixel pairs. East advances a colum
 
 Use the pinned Fedora 43 GDAL 3.11.5, PROJ 9.6.2, CPython 3.14 and NumPy 2.3.5 runtime with Bubblewrap. Invalid approval, mismatched grids and absence of a complete eligible window fail before publication. `CANCELLED` confirms the operation stopped before publication. `OUTPUT_COMMITTED` identifies the receipt when cancellation follows publication. `OUTCOME_UNKNOWN` requires workspace inspection before retry.
 
+工作进程从重新打开的纹理栅格读取有效像元数、非零像元数和对比度范围。工具结果和回执中的 `gis.receipt.v2` 核验值绑定主要产物的 SHA-256。
+
 <a id="dev-note"></a>
 ## 开发备注
 

@@ -35,6 +35,10 @@ The bundle is disabled by default and requires a host configuration with the abs
 
 None.
 
+## Workflow execution
+
+The surface worker requests one CPU thread. Workflows declare projected metre inputs and receive a surface receipt for the selected operation.
+
 ## Model Experience
 
 ### Session context

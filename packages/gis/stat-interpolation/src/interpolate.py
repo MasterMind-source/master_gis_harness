@@ -1,8 +1,9 @@
 """Adapt GDAL Grid's invdistnn algorithm to rasters and exact held-out locations."""
 
 from collections import defaultdict
+from contextlib import closing
 from hashlib import sha256
-from math import floor, fsum, sqrt
+from math import floor, fsum, isclose, sqrt
 import sqlite3
 
 import numpy as np
@@ -21,11 +22,21 @@ def read_samples(snapshot, request, limits):
         header = stream.read(72)
     require(header.startswith(b'SQLite format 3\0') and header[68:72] in (b'GPKG', b'GP10', b'GP11'),
             'GEOMETRY', 'Input must be a self-contained GeoPackage')
-    with sqlite3.connect(snapshot.as_uri() + '?mode=ro&immutable=1', uri=True) as connection:
+    with closing(sqlite3.connect(snapshot.as_uri() + '?mode=ro&immutable=1', uri=True)) as connection:
         connection.execute('PRAGMA trusted_schema=OFF')
         plain = connection.execute("SELECT type FROM pragma_table_list WHERE schema='main' AND name=?",
                                    (request['layer'],)).fetchone()
-    require(plain == ('table',), 'GEOMETRY', 'Select a stored point layer, not a view or virtual table')
+        require(plain == ('table',), 'GEOMETRY', 'Select a stored point layer, not a view or virtual table')
+        columns = {row[0] for row in connection.execute("SELECT name FROM pragma_table_xinfo(?, 'main') WHERE hidden=0",
+                                                       (request['layer'],))}
+        require(request['valueField'] in columns, 'VALUE_FIELD', 'Value field not found')
+        layer_name = '"' + request['layer'].replace('"', '""') + '"'
+        value_name = '"' + request['valueField'].replace('"', '""') + '"'
+        storage = connection.execute(f"SELECT typeof({value_name}) FROM {layer_name} LIMIT ?",
+                                     (limits['maxSamples'] + 1,)).fetchall()
+        require(len(storage) <= limits['maxSamples'], 'SAMPLE_COUNT', 'Input exceeds the feature budget')
+        require(all(kind in ('null', 'integer', 'real') for (kind,) in storage),
+                'VALUE_FIELD', 'Stored observations must be numeric or null')
     dataset = gdal.OpenEx(str(snapshot), gdal.OF_VECTOR | gdal.OF_READONLY, allowed_drivers=['GPKG'])
     require(dataset is not None, 'GEOMETRY', 'Cannot open GeoPackage')
     layer = dataset.GetLayerByName(request['layer'])
@@ -73,7 +84,7 @@ def read_samples(snapshot, request, limits):
             require(request['missingPolicy'] == 'exclude', 'VALUE_FIELD', 'Missing, nonfinite or sentinel observation')
             counts['excluded'] += 1
             continue
-        require(bounded(value, -VALUE_LIMIT, VALUE_LIMIT) and (type(value) != int or abs(value) <= 2**53),
+        require(bounded(value, -VALUE_LIMIT, VALUE_LIMIT) and (type(value) != int or abs(value) <= 2**53 - 1),
                 'VALUE_FIELD', 'Observation is outside the safe Float64 range')
         rows.append((x, y, float(value)))
     counts['valid'] = counts['distinct'] = len(rows)
@@ -179,6 +190,33 @@ def validation_receipt(cv):
                          for fold in cv['per_fold']]}
 
 
+def verify_idw(x, y, rows, options, actual):
+    """Check unambiguous invdistnn cells against independently calculated weights."""
+    distances = sorted(((ax-x)**2 + (ay-y)**2, value) for ax, ay, value in rows)
+    radius_squared = options['radius']**2
+    if any(isclose(distance, radius_squared, rel_tol=1e-13) for distance, _ in distances):
+        return
+    candidates = [pair for pair in distances if pair[0] < radius_squared]
+    cap = options['maxPoints']
+    if len(candidates) > cap and isclose(candidates[cap-1][0], candidates[cap][0], rel_tol=1e-13):
+        return
+    if len(candidates) < options['neighbors']:
+        require(actual == NODATA, 'OUTPUT_QC', 'GDAL reported a value below minimum neighbor support')
+        return
+    nearest = candidates[:cap]
+    shortest = nearest[0][0]
+    if shortest == 0:
+        expected = nearest[0][1]
+    elif shortest <= 1e-12:
+        return
+    else:
+        weights = [(shortest/distance)**(options['power']/2) for distance, _ in nearest]
+        expected = fsum(weight * value for weight, (_, value) in zip(weights, nearest, strict=True)) / fsum(weights)
+    tolerance = 1e-12 * max(abs(value) for _, value in nearest)
+    require(actual != NODATA and isclose(actual, expected, rel_tol=1e-12, abs_tol=tolerance),
+            'OUTPUT_QC', 'GDAL prediction differs from independently weighted observations')
+
+
 def write_prediction(path, rows, ring, crs, request, alg, dimensions, limits):
     width, height = dimensions
     xmin, ymin, xmax, ymax = request['extent']
@@ -217,6 +255,11 @@ def write_prediction(path, rows, ring, crs, request, alg, dimensions, limits):
     rb = readback.GetRasterBand(1)
     require(rb.DataType == gdal.GDT_Float64 and rb.GetNoDataValue() == NODATA and rb.GetUnitType() == request['valueUnit']
             and rb.GetMaskFlags() == gdal.GMF_NODATA, 'OUTPUT_QC', 'GeoTIFF band type, unit or NoData mask failed readback')
+    cells = width * height
+    probes = {divmod(i * (cells - 1) // 31, width) for i in range(32)}
+    by_row = defaultdict(list)
+    for row, col in sorted(probes):
+        by_row[row].append(col)
     verified = 0
     mask = rb.GetMaskBand()
     for row in range(height):
@@ -227,6 +270,9 @@ def write_prediction(path, rows, ring, crs, request, alg, dimensions, limits):
         expected[:, ~inside] = NODATA
         require(np.array_equal(pixels, expected) and np.array_equal(valid, mask.ReadAsArray(0, row, width, 1) != 0),
                 'OUTPUT_QC', 'GeoTIFF pixel or mask readback mismatch')
+        for col in by_row[row]:
+            if inside[col]:
+                verify_idw(float(xs[col]), ymax - (row + .5) * step, rows, request['idw'], float(pixels[0, col]))
         verified += int(valid.sum())
     require(verified == valid_count, 'OUTPUT_QC', 'Valid-cell count changed after write')
     return {'extent': request['extent'], 'cell_size': step, 'width': width, 'height': height,

@@ -97,11 +97,7 @@ export async function apply(ctx:Context,config:Config):Promise<void> {
     name:'cube.aggregate_rasters',
     description:'Build a local NetCDF time cube from registered same-grid GeoTIFF observations and their approved binary QA masks. Uses fixed half-open UTC bins, valid count or unweighted mean, and explicit minimum support. Writes a cube, QC and manifest in a new workspace directory.',
     parameters,
-    output:{ schema:resultSchema,render:(_args,value)=>[{ type:'text',text:JSON.stringify({
-      status:value.status,variable:value.variable,operation:value.operation,unit:value.unit,time_axis:value.time_axis,
-      summary:value.summary,cube:value.output_dir+'/cube.nc',qa:value.output_dir+'/qa.tif',manifest:value.output_dir+'/manifest.json',
-      scientific_status:value.scientific_status,
-    }) }] },
+    output:{ schema:resultSchema,render:(_args,value)=>[{ type:'text',text:JSON.stringify(value) }] },
     execute:(args,exec)=>runner.execute(args,exec),
   })
   ctx.effect(()=>{

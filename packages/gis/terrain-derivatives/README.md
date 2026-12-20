@@ -28,6 +28,8 @@ Enable the disabled-by-default bundle with system GDAL/NumPy Python, a measured 
 
 Confirm metre units before deriving angles. Mask normalization and readback use tiles with a one-cell QC halo. Allow temporary disk for the Float64 grid. The deployment sets byte and cell limits independently.
 
+Optional `horizontal_crs` and `vertical_datum` assertions check the grid CRS and any embedded datum. The worker recomputes angles and the valid mask from Horn neighbourhoods and checks the reopened GeoTIFF. The `gis.receipt.v2` facts bind to its SHA-256.
+
 ## Dev Note
 
 None.

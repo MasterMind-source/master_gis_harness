@@ -74,12 +74,103 @@ class ZipTest(unittest.TestCase):
                             worker.build(job, lambda: None, sources, dest)
                         continue
                     result = worker.build(job, lambda: None, sources, dest)
+                    reopened = worker.readback(job, lambda: None, dest)
+                    self.assertEqual(reopened['sha256'], result['sha256'])
                     self.assertEqual(result['sha256'], hashlib.sha256(dest.read_bytes()).hexdigest())
                     with zipfile.ZipFile(dest) as z:
                         self.assertEqual(z.namelist(), [name, 'manifest.json'])
                         self.assertEqual(z.read(name), data)
                         self.assertEqual(z.read('manifest.json'), job['manifest'].encode())
                         self.assertIsNone(z.testzip())
+
+
+class ReadbackTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.dest = self.root / 'archive.zip'
+        self.source = self.root / 'member-0'
+        self.source.write_bytes(b'fixture')
+        self.job = request([('data/source.gpkg', 7)])
+        self.job['entries'][0]['sha256'] = hashlib.sha256(b'fixture').hexdigest()
+        meta = json.loads(self.job['manifest'])
+        meta['entries'] = self.job['entries']
+        self.job['manifest'] = json.dumps(meta)
+
+    def test_missing_and_linked_sources(self):
+        plain = self.root / 'plain'
+        self.source.rename(plain)
+        with self.assertRaises(FileNotFoundError):
+            worker.build(self.job, lambda: None, self.root, self.dest)
+        self.dest.unlink()
+        self.source.symlink_to(plain)
+        with self.assertRaisesRegex(ValueError, 'regular'):
+            worker.build(self.job, lambda: None, self.root, self.dest)
+        self.dest.unlink()
+        self.source.unlink()
+        self.source.hardlink_to(plain)
+        with self.assertRaisesRegex(ValueError, 'regular'):
+            worker.build(self.job, lambda: None, self.root, self.dest)
+
+    def test_readback_rejects_repacked_content_even_with_fresh_crc(self):
+        payload = b'fixture'
+        manifest = self.job['manifest'].encode()
+        for name, body, doc in [
+                ('data/source.gpkg', b'changed', manifest),
+                ('data/source.gpkg', payload, manifest.replace(b'unverified', b'UNVERIFIED')),
+                ('../source.gpkg', payload, manifest),
+                ('data/source.gpkg', payload, None)]:
+            with self.subTest(name=name, body=body, doc=doc):
+                with zipfile.ZipFile(self.dest, 'w') as z:
+                    z.writestr(name, body)
+                    if doc:
+                        z.writestr('manifest.json', doc)
+                with self.assertRaises(ValueError):
+                    worker.readback(self.job, lambda: None, self.dest)
+
+    def test_symlink_inside_zip(self):
+        with zipfile.ZipFile(self.dest, 'w') as z:
+            link = zipfile.ZipInfo('data/source.gpkg')
+            link.external_attr = 0o120777 << 16
+            z.writestr(link, b'fixture')
+            z.writestr('manifest.json', self.job['manifest'])
+        with self.assertRaisesRegex(ValueError, 'metadata'):
+            worker.readback(self.job, lambda: None, self.dest)
+
+    def test_typed_closed_schema(self):
+        job = request([('data/layer-0.gpkg', 7), ('map/image-1.png', 7)], worker.TYPED)
+        meta = json.loads(job['manifest'])
+        meta.update({
+            'schemaVersion': 2,
+            'completeness': 'COMPLETE',
+            'provenance': {'independentQc': 'NOT_VERIFIED', 'scientificCertification': 'NOT_VERIFIED'},
+            'limitations': ['PACKAGING_INTEGRITY_ONLY', 'SCIENTIFIC_VALIDITY_NOT_CERTIFIED'],
+        })
+        rows = []
+        for i, entry in enumerate(meta['entries']):
+            producer = dict(sessionId='s', callId=str(i), tool='producer', version='1', schema=1,
+                            producerQc=dict(status='PASSED', readbackPassed=True))
+            rows.append(dict(member=entry['packagePath'], sha256=entry['sha256'], producer=producer))
+            entry.update(role='map-image' if i else 'spatial-data', crs='EPSG:4326',
+                         mediaType='image/png' if i else 'application/geopackage+sqlite3',
+                         source=dict(**producer, recordedPath=entry['packagePath'], state='VERIFIED', sha256=entry['sha256']))
+        report = json.dumps(dict(schema='gis-delivery-report-v2', independentQc='NOT_VERIFIED', artifacts=rows))
+        meta['entries'].append(dict(packagePath='report.json', role='generated-report', mediaType='application/json',
+                                    sizeBytes=len(report), sha256=hashlib.sha256(report.encode()).hexdigest()))
+        job.update(report=report, manifest=json.dumps(meta))
+        worker.validate(job)
+        for field, value in [('role', 'other'), ('mediaType', 'image/png'), ('crs', 'unknown'),
+                             ('sha256', 'f'*64), ('packagePath', '../data.gpkg'), ('extra', True),
+                             ('source.sha256', 'a'*64), ('source.recordedPath', '../data.gpkg'),
+                             ('source.callId', '1'), ('source.sessionId', 'other'), ('source.tool', 'altered')]:
+            bad = json.loads(job['manifest'])
+            target = bad['entries'][0]
+            if '.' in field:
+                target = target['source']
+            target[field.split('.')[-1]] = value
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                worker.validate({**job, 'manifest': json.dumps(bad)})
 
 
 if __name__ == '__main__':

@@ -99,7 +99,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     parameters,
     output: {
       schema: output,
-      render: (_args, value) => [{ type: 'text', text: JSON.stringify({ status: value.status, graph: value.graph, qc: value.qc }) }],
+      render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }],
     },
     execute: (args, execution) => runner.execute(args, execution),
   })

@@ -76,5 +76,82 @@
         "raster.mask_reclass"
       ]
     }
+  },
+  "workflowContract": {
+    "raster.algebra": {
+      "toolName": "raster.algebra",
+      "contractVersion": "1",
+      "inputs": [
+        {
+          "name": "inputs",
+          "dataType": "raster-band[]",
+          "crsPolicy": "any_declared",
+          "unitPolicy": "any_declared",
+          "required": true
+        },
+        {
+          "name": "explicitMask",
+          "dataType": "raster-mask",
+          "crsPolicy": "same_as_input",
+          "unitPolicy": "same_as_input",
+          "sameAsInput": "inputs"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "output",
+          "dataType": "raster",
+          "crsPolicy": "same_as_input",
+          "unitPolicy": "same_as_input",
+          "sameAsInput": "inputs"
+        }
+      ],
+      "sideEffects": "workspace_write",
+      "authScope": "workspace",
+      "resourceClass": "raster_heavy",
+      "idempotent": false
+    },
+    "raster.mask_reclass": {
+      "toolName": "raster.mask_reclass",
+      "contractVersion": "1",
+      "inputs": [
+        {
+          "name": "input",
+          "dataType": "raster-band",
+          "crsPolicy": "any_declared",
+          "unitPolicy": "any_declared",
+          "required": true
+        },
+        {
+          "name": "mask",
+          "dataType": "raster-mask",
+          "crsPolicy": "same_as_input",
+          "unitPolicy": "same_as_input",
+          "sameAsInput": "input",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "name": "output",
+          "dataType": "raster",
+          "crsPolicy": "same_as_input",
+          "unitPolicy": "same_as_input",
+          "sameAsInput": "input"
+        }
+      ],
+      "sideEffects": "workspace_write",
+      "authScope": "workspace",
+      "resourceClass": "raster_heavy",
+      "idempotent": false
+    }
+  },
+  "resourceBudget": {
+    "workload": "raster_heavy",
+    "execution": "sandbox",
+    "cpuThreads": 1,
+    "allowGpu": false,
+    "training": false,
+    "gdalCacheMiB": 16
   }
 }

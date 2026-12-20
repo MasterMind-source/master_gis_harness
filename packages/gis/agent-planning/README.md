@@ -56,6 +56,8 @@ An active turn or maintenance task rejects the call with `SESSION_BUSY`. The bri
 
 GIS Web profiles mount `@deepseek-ai/dsh-gis-agent-planning/workflow-dag` alongside the [workflow Host](../../schedule/schedule/README.md). The nine `gis.workflow.*` tools return `gis.receipt.v2` status and validation facts. Approval asks the Session operator to confirm the four reviewed digests. Execution starts when the Session is idle.
 
+The default workflow lookup uses audited package declarations. A tool without a declaration fails compilation unless a trusted caller explicitly supplies supplemental semantics. Projected rasters can declare unitless data values such as NDVI. An enabled node whose declared thread requirement exceeds the workflow budget fails with `BUDGET_EXCEEDED`. The Host can verify nested native fact cards and consult a separate, bounded readback file in the Session workspace when the summary lacks required evidence.
+
 ## Observe and correct execution
 
 Call `observe` with the dispatched tool identity, settled native result, step ID and plan revision. The Host associates calls with steps and keeps the resulting execution-local observations. A completed observation carries the canonical receipt. A failed or cancelled observation carries the native error identity and a retry policy resolved from its code. Unknown codes stop automatic retry.
@@ -64,7 +66,7 @@ Call `replan` with a recorded `correct-input` failure and a corrected draft. The
 
 ## Dev Note
 
-None.
+The `/workflow-types` entry supplies workflow intent, approval digests and node reuse decisions to Client and Remote consumers. Its imports stay independent of the Host compiler and sandbox.
 
 ## Model Experience
 

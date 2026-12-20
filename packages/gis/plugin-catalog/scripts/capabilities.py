@@ -8,6 +8,36 @@ PROFILES = {
     'asset-registry': {None}, 'hardware-advice': {None}, 'workflow-dag': {None},
 }
 ARTIFACT_RECEIPTS = {
+    'three_d.analyze': ('gis-3d-analysis', 'native-v2', 'json', set()),
+    'three_d.convert': ('gis-3d-conversion', 'native-v2', 'json', set()),
+    'three_d.convert_surface': ('gis-3d-conversion', 'native-v2', 'glb', set()),
+    'three_d.twin.project_state': ('gis-3d-digital-twin', 'native-v2', 'json', set()),
+    'mesh.clean_triangles': ('gis-3d-modeling', 'native-v2', 'obj', set()),
+    'three_d.scene.compose': ('gis-3d-scene', 'native-v2', 'json', set()),
+    'three_d.tiles.validate': ('gis-3d-tiles', 'native-v2', 'json', set()),
+    'three_d.web.prepare_viewer': ('gis-3d-web', 'native-v2', 'html', set()),
+    'gnss.inspect_observation': ('gis-gnss-processing', 'native-v2', 'json', set()),
+    'hydro.flood_scenario': ('gis-hydro-flood', 'native-v2', 'tiff', set()),
+    'network.access': ('gis-network-access', 'native-v2', 'json', set()),
+    'network.build': ('gis-network-build', 'native-v2', 'gpkg', set()),
+    'network.route': ('gis-network-route', 'native-v2', 'json', set()),
+    'photo.camera.inspect': ('gis-photo-camera', 'native-v2', None, set()),
+    'photo.ortho_process': ('gis-photo-ortho', 'native-v2', 'tiff', set()),
+    'photo.prepare_mvs': ('gis-photo-reconstruction', 'native-v2', 'directory', set()),
+    'photo.match_features': ('gis-photo-solver', 'native-v2', 'csv', set()),
+    'pointcloud.filter': ('gis-pointcloud-processing', 'native-v2', 'las', set()),
+    'raster.detect_template': ('gis-rs-detection', 'native-v2', 'csv', set()),
+    'raster.registration.evaluate': ('gis-rs-geometric', 'native-v2', 'json', set()),
+    'raster.segment_regions': ('gis-rs-segmentation', 'native-v2', 'tiff', set()),
+    'raster.texture.glcm_contrast': ('gis-rs-spatial-features', 'native-v2', 'tiff', set()),
+    'raster.spectral_index': ('gis-rs-spectral', 'native-v2', 'tiff', set()),
+    'raster.time_series.summarize': ('gis-rs-time-series', 'native-v2', 'tiff', set()),
+    'spatial.interpolate': ('gis-stat-interpolation', 'native-v2', 'tiff', set()),
+    'spatial.pattern.analyze': ('gis-stat-pattern', 'native-v2', 'json', set()),
+    'spatial.weights.inspect': ('gis-stat-pattern', 'native-v2', 'json', set()),
+    'survey.setout_points': ('gis-survey-engineering', 'native-v2', 'json', set()),
+    'terrain.derive': ('gis-terrain-derivatives', 'native-v2', 'tiff', set()),
+    'cube.aggregate_rasters': ('gis-time-cube', 'native-v2', 'netcdf', set()),
     'map.assets.resolve_symbols': ('gis-map-assets', 'map-symbols', 'json', {'svg'}),
     'map.statistics.classify': ('gis-map-statistics', 'map-classification', 'json', {'tsv'}),
     'map.styling.export': ('gis-map-styling', 'cartography-style', 'sld', {'qml'}),
@@ -32,6 +62,10 @@ STATE_RECEIPTS = {
     }),
 }
 V2 = {'geoai', 'extent', 'flow', 'basin', 'ingest', 'transition', 'residual', 'closure', 'archive', *STATE_RECEIPTS}
+GEOAI_PLANNERS = {
+    'gis-geoai-vision-guide': ['geoai.plan_hardware', 'geoai.scaffold_vision'],
+    'gis-geoai-tabular-ml': ['geoai.scaffold_tabular'],
+}
 COMPOSITES = {
     'gis_io_convert.batch': ('ingest', {'gpkg', 'geojson'}),
     'map.produce': ('atlas', {'html'}),
@@ -56,6 +90,13 @@ def audit(package, tools, rows, *, extension=None):
     caps, permissions = data['capabilities'], data['permissions']
     if not isinstance(caps, list) or [c['tool'] for c in caps] != tools or not isinstance(permissions, dict):
         raise ValueError(f'static tools disagree with manifest: {owner}')
+    planner_tools = GEOAI_PLANNERS.get(owner)
+    if planner_tools is not None and (
+        package['name'] != '@deepseek-ai/dsh-gis-geoai-lab'
+        or (data['kind'], data['domain'], data['runtimeLayer']) != ('tool', 'geoai', 'host')
+        or caps != [{'tool': tool} for tool in planner_tools] or permissions != {'readOnly': planner_tools}
+    ):
+        raise ValueError(f'invalid GeoAI planning declarations: {owner}')
     for grant, names in permissions.items():
         if grant not in ('readOnly', 'batchRead', 'preview', 'delivery') or not isinstance(names, list) or (
             sorted(set(names)) != names or not set(names) <= set(tools)
@@ -66,6 +107,10 @@ def audit(package, tools, rows, *, extension=None):
         tool = cap['tool']
         if tool in rows or set(cap) - {'tool', 'profile', 'version', 'artifactKind', 'batch', 'composite'}:
             raise ValueError(f'duplicate or invalid tool: {tool}')
+        if tool.startswith('geoai.') and tool != 'geoai.run_python' and (
+            planner_tools is None or tool not in planner_tools
+        ):
+            raise ValueError(f'unreviewed GeoAI planning tool: {owner}/{tool}')
         profile, kind = cap.get('profile'), cap.get('artifactKind')
         if (profile == 'geoai' or owner == 'gis-geoai-lab' or tool == 'geoai.run_python') and not (
             profile == 'geoai' and owner == 'gis-geoai-lab' and tool == 'geoai.run_python'
@@ -93,6 +138,8 @@ def audit(package, tools, rows, *, extension=None):
             if reviewed is not None or profile in ARTIFACT_PROFILES:
                 if reviewed is None or reviewed[:3] != (owner, profile, kind):
                     raise ValueError(f'unreviewed artifact receipt producer: {tool}')
+                if profile == 'native-v2' and grants:
+                    raise ValueError(f'unreviewed native receipt grant: {tool}')
                 kinds.update(reviewed[3])
             elif kind not in PROFILES.get(profile, set()):
                 raise ValueError(f'unreviewed receipt format: {tool}')

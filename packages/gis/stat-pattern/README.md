@@ -40,6 +40,10 @@ An optional new `output_name` ending in `.json` writes the receipt into the appr
 
 None.
 
+## Verified readback
+
+The worker cross-checks weights against sparse matrix rows and computes a separate Moran numerator before accepting the result. Set missing_policy to reject to require complete observations. The Session receipt binds facts to the exact JSON artifact when a file is requested and to the canonical in-memory statistics document for read-only results. The resource broker admits this CPU workload with one worker thread.
+
 ## Model Experience
 
 ### Polygon spatial association

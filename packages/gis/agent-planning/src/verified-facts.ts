@@ -1,6 +1,6 @@
 /** Verify GIS measurements against producer readback before combining execution projections. */
 import {
-  emitReceiptV2, gisCapability, matchesReceiptV2, nativeFacts, renderVerifiedFacts, type VerifiedFact,
+  emitReceiptV2, gisCapability, matchesReceiptV2, nativeFacts, renderVerifiedFacts, verifiedNativeReceipt, type VerifiedFact,
 } from '@deepseek-ai/dsh-gis-plugin-catalog/contracts'
 import { isDeepStrictEqual } from 'node:util'
 import { z } from 'zod'
@@ -16,6 +16,8 @@ export interface WorkflowFactContext {
   sessionId: string
   callId: string
   assetSnapshotDigest?: string
+  /** Bytes obtained through the Session filesystem for a native result's separate readback. */
+  nativeReadback?: Uint8Array
 }
 
 const artifact = z.object({
@@ -44,6 +46,11 @@ function conflict(): never {
   throw new WorkflowExecutionError('CONFLICTING_VERIFIED_FACTS')
 }
 
+function cardOf(row: Fields): Fields | undefined {
+  if ('verifiedFacts' in row || row.receiptVersion === 'gis.receipt.v2') return row
+  if (record(row.evidence) && row.evidence.receiptVersion === 'gis.receipt.v2') return row.evidence
+}
+
 function* payloads(value: unknown): Generator<Fields> {
   if (typeof value === 'string') {
     const raw = value.trim()
@@ -67,7 +74,7 @@ function* payloads(value: unknown): Generator<Fields> {
   } else if (Array.isArray(value)) {
     for (const item of value) yield* payloads(item)
   } else if (record(value)) {
-    if ('verifiedFacts' in value || value.receiptVersion === 'gis.receipt.v2') {
+    if (cardOf(value)) {
       yield value
       return
     }
@@ -157,11 +164,11 @@ export function extractVerifiedFacts(toolResult: { content?: unknown; value?: un
   let invalid = false
   const rows = (['content', 'value'] as const).flatMap(source =>
     Array.from(payloads(toolResult[source]), row => ({ source, row })))
-  if (!rows.some(({ row }) => 'verifiedFacts' in row || row.receiptVersion === 'gis.receipt.v2')) {
+  if (!rows.some(({ row }) => cardOf(row))) {
     return unverified('MISSING_VERIFIED_FACTS')
   }
   for (const { source, row } of rows) {
-    const card = 'verifiedFacts' in row || row.receiptVersion === 'gis.receipt.v2'
+    const card = cardOf(row)
     if (card || row.tool === context.toolName) {
       for (const [key, value] of Object.entries(row)) {
         if (key !== 'verifiedFacts' && key !== 'deliveryCard' && key !== 'receiptVersion') claim('readback:' + key, value)
@@ -176,23 +183,31 @@ export function extractVerifiedFacts(toolResult: { content?: unknown; value?: un
     if (failed || row.success === true || card) claim('succeeded', !failed)
     if (failed) invalid = true
     if (!card) continue
-    if (Array.isArray(row.verifiedFacts)) {
-      for (const fact of row.verifiedFacts) {
+    if (Array.isArray(card.verifiedFacts)) {
+      for (const fact of card.verifiedFacts) {
         if (record(fact) && typeof fact.name === 'string') claim('metric:' + fact.name, fact)
       }
     }
-    if (!validReceipt(row, context)) {
+    const owner = gisCapability(context.toolName)
+    const identity = owner ? { tool: context.toolName, plugin: owner.id, sessionId: context.sessionId, callId: context.callId } : undefined
+    const native = identity && row.workbench === undefined &&
+      (!context.assetSnapshotDigest || context.assetSnapshotDigest === 'none' || row.assetSnapshotDigest === undefined
+        || row.assetSnapshotDigest === context.assetSnapshotDigest)
+      ? verifiedNativeReceipt(row, identity, context.nativeReadback) : undefined
+    const checked = native ?? (card === row && validReceipt(row, context)
+      ? { verifiedFacts: row.verifiedFacts, artifacts: outputs(row) } : undefined)
+    if (!checked) {
       invalid = true
       continue
     }
     sources.add(source)
     digests.add(canonicalHash(row))
-    for (const fact of row.verifiedFacts) {
+    for (const fact of checked.verifiedFacts) {
       const prior = facts.get(fact.name)
       if (!prior) facts.set(fact.name, { ...fact, sources: [source] })
       else if (!prior.sources.includes(source)) prior.sources.push(source)
     }
-    for (const item of outputs(row)) {
+    for (const item of checked.artifacts) {
       const result = artifact.safeParse(item)
       if (!result.success) {
         invalid = true

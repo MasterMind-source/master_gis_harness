@@ -1,4 +1,5 @@
 import type { InferArgs, ParameterSchemaSpec, ValueSchemaSpec } from '@deepseek-ai/dsh-tools'
+import { receiptFields } from './v8.ts'
 import { z } from 'zod'
 
 const text={ type:'string',required:true } as const
@@ -37,6 +38,9 @@ export const artifacts=['cube.nc','qa.tif','qc.json','manifest.json'] as const
 
 export const resultSchema={
   type:'object',additionalProperties:false,properties:{
+    ...receiptFields,
+    tool: { ...text, const: 'cube.aggregate_rasters' }, plugin: { ...text, const: 'gis-time-cube' }, pluginVersion: text,
+    sessionId: text, callId: text, cube: text, qa: text, manifest: text,
     schema_version:{ ...text,const:'1' },status:{ ...text,const:'SUCCEEDED' },
     tool_id:{ ...text,const:'cube.aggregate_rasters' },run_id:text,session_id:text,call_id:text,output_dir:text,
     operation:{ ...text,enum:['count','mean'] },unit:text,variable:text,

@@ -32,6 +32,10 @@
                 - skill-gis-resource-pack-build
                 - skill-mcp-client-integration
                 - skill-native-mcp-routing
+                - skill-geoai-hardware-evaluation
+                - skill-geoai-object-detection
+                - skill-geoai-semantic-segmentation
+                - skill-geoai-change-detection
               userSkillAllowlist: &ref_0
                 - skill-dsh-native-gis-tool
                 - skill-agent-skill-authoring
@@ -39,6 +43,10 @@
                 - skill-gis-resource-pack-build
                 - skill-mcp-client-integration
                 - skill-native-mcp-routing
+                - skill-geoai-hardware-evaluation
+                - skill-geoai-object-detection
+                - skill-geoai-semantic-segmentation
+                - skill-geoai-change-detection
                 - skill-gis-environment-diagnosis
           - id: skill-gis-bundled
             name: '@deepseek-ai/dsh-skill-gis-bundled'
@@ -46,6 +54,10 @@
               skillsRoot: !!js process.env.GIS_SKILLS_ROOT
               profileDirectory: !!js ctx.get('profileContext')?.dir
               allowlist: *ref_0
+          - id: gis-geoai-vision-guide
+            name: '@deepseek-ai/dsh-gis-geoai-lab/vision-guide'
+          - id: gis-geoai-tabular-ml
+            name: '@deepseek-ai/dsh-gis-geoai-lab/tabular-ml'
     - id: gis-asset-registry
       name: '@deepseek-ai/dsh-gis-asset-registry'
       disabled: !!js '!process.env.GIS_ASSET_ROOT && !process.env.GIS_ASSET_IMPORT_ROOT'
@@ -73,7 +85,7 @@
       name: '@deepseek-ai/dsh-gis-plugin-activation'
       config:
         schemaVersion: 1
-        revision: b284c7476f2821ff57aea47ea11a3ca3fde0ec40946801141430fab45cb89955
+        revision: 9dc03163920a287dfbea42843b1cc12d3d2af96ff65e5e8e513375bf9f4a2925
         entries:
           - id: gis-agent-context
             binding: null
@@ -133,6 +145,17 @@
           - id: gis-geoai-lab
             binding: null
             requires: []
+            optional: []
+            readiness: unknown
+          - id: gis-geoai-tabular-ml
+            binding: null
+            requires: []
+            optional: []
+            readiness: unknown
+          - id: gis-geoai-vision-guide
+            binding: null
+            requires:
+              - gis-hardware-advisor
             optional: []
             readiness: unknown
           - id: gis-hardware-advisor

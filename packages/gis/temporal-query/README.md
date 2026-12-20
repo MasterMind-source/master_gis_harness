@@ -35,6 +35,10 @@ The deployment sets `maxSourceBytes`, `maxRows`, `maxResultBytes`, and `timeoutM
 
 None.
 
+## Workflow execution
+
+The SQLite query worker requests one CPU thread. The workflow declaration returns non-spatial feature attributes from the approved source snapshot.
+
 ## Model Experience
 
 ### Temporal query

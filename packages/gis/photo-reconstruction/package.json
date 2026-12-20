@@ -65,11 +65,16 @@
     "domain": "photo",
     "capabilities": [
       {
-        "tool": "photo.prepare_mvs"
+        "tool": "photo.prepare_mvs",
+        "profile": "native-v2",
+        "version": "0.1.0",
+        "artifactKind": "directory"
       }
     ],
-    "receiptVersion": 0,
-    "artifactKinds": [],
+    "receiptVersion": 2,
+    "artifactKinds": [
+      "directory"
+    ],
     "runtimeLayer": "local",
     "permissions": {}
   }

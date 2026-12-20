@@ -32,6 +32,8 @@ The worker prefixes each staged filename with `images-` or `sparse-`. The Host r
 
 Provision the exact CPU PyCOLMAP 4.2.1 and NumPy 2.4.6 wheels listed in `backend-profile.json`, separately from this package. The Host uses Linux x86-64, CPython 3.14, bubblewrap and GNU mv with exclusive rename support. Keep the workspace and wheel directories separate. The backend runs with single-thread intent, a private writable staging area and no network.
 
+The worker requires a monotonic radial model across the stored image. It checks that linked observations in the reopened COLMAP model map back within 0.01 pixel of their original positions. The `evidence` object includes the maximum observed remapping error and the prepared file digests.
+
 ## Dev Note
 
 None.

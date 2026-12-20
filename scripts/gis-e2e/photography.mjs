@@ -64,7 +64,7 @@ export async function readPhoto(root,record,receipt,text,file) {
   const doc = await file(path)
   assert.equal(doc.tool,name)
   assert.equal(doc.plugin,plugin)
-  assert.equal(doc.session_id ?? doc.sessionId,receipt.workbench.sessionId)
+  assert.equal(doc.session_id ?? doc.sessionId,receipt.workbench?.sessionId ?? record.sessionId)
   assert.equal(doc.call_id ?? doc.callId,callId)
   const sources = doc.inputs ?? Object.values(doc.input.files)
   assert.deepEqual(sources.map(({ref,sha256})=>({path:ref,sha256})),expected)

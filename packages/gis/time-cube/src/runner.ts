@@ -1,3 +1,4 @@
+import { artifactReceipt, governance } from './v8.ts'
 import { SandboxError, pinnedPath, usesOci, runStaged, publishArtifacts } from '@deepseek-ai/dsh-gis-sandbox-runner'
 import type { Context } from '@deepseek-ai/cordis'
 
@@ -5,6 +6,7 @@ import type { ToolRunContext } from '@deepseek-ai/dsh-tools'
 import { createHash,randomUUID } from 'node:crypto'
 import { constants,type BigIntStats } from 'node:fs'
 import { lstat,mkdir,mkdtemp,open,readdir,readFile,realpath,rm,stat,writeFile } from 'node:fs/promises'
+import { isDeepStrictEqual } from 'node:util'
 import { tmpdir } from 'node:os'
 import { dirname,isAbsolute,join,relative,resolve,sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -175,8 +177,8 @@ export class CubeRunner {
     verifyAccess()
     if (Object.keys(args).some(key=>!Object.hasOwn(parameters,key)) || !directoryName.test(args.output_dir)
       || !shortLabel(args.unit,64) || !shortLabel(args.window.start,40) || !shortLabel(args.window.end,40)
-      || args.window.step_seconds<1 || args.window.step_seconds>31_622_400
-      || args.observations.length<1 || args.min_valid<1 || args.min_valid>args.observations.length) fail('INVALID_SCHEMA')
+      || !Number.isSafeInteger(args.window.step_seconds) || args.window.step_seconds<1 || args.window.step_seconds>31_622_400
+      || args.observations.length<1 || !Number.isSafeInteger(args.min_valid) || args.min_valid<1 || args.min_valid>args.observations.length) fail('INVALID_SCHEMA')
     if (args.observations.length>this.config.maxObservations) fail('BUDGET_EXCEEDED')
     const pairs=args.observations.map((request)=>{
       const asset=this.assets.get(request.asset_ref)
@@ -247,11 +249,40 @@ export class CubeRunner {
         || summary.output_cells!==grid.height*grid.width*axis.bins
         || summary.unsupported_cells>summary.output_cells || summary.empty_bins>summary.bins) fail('QC_FAILED')
       const data=await this.readOutputs(join(runtime,'out'),value.artifacts,signal)
+      const cube = value.artifacts.find(item => item.name === 'cube.nc')
+      const qcFile = data.get('qc.json')
+      const manifest = data.get('manifest.json')
+      if (!cube || !qcFile || !manifest) fail('QC_FAILED')
+      const qcReadback = z.object({
+        status: z.literal('PASS'), readback: z.literal(true), shape_axes_verified: z.literal(true),
+        sample_counts_conserved: z.literal(true), insufficient_as_nodata: z.literal(true),
+        summary: z.record(z.string(), z.int().nonnegative()),
+      }).parse(JSON.parse(qcFile.toString('utf8')))
+      const manifestReadback = z.object({
+        grid_identity: z.record(z.string(), z.unknown()), time_axis: z.record(z.string(), z.unknown()),
+        summary: z.record(z.string(), z.int().nonnegative()), artifacts: z.array(z.object({
+          name: z.string(), sha256: z.string(), bytes: z.int().positive(),
+        })),
+      }).parse(JSON.parse(manifest.toString('utf8')))
+      if (!isDeepStrictEqual(qcReadback.summary, summary) || !isDeepStrictEqual(manifestReadback.summary, summary)
+        || !isDeepStrictEqual(manifestReadback.grid_identity, grid) || !isDeepStrictEqual(manifestReadback.time_axis, axis)
+        || !isDeepStrictEqual(manifestReadback.artifacts, value.artifacts.filter(item => item.name !== 'manifest.json')))
+        fail('QC_FAILED')
+      const evidence = artifactReceipt({
+        path: outputDir + '/cube.nc', sha256: cube.sha256, sizeBytes: cube.bytes, mediaType: 'application/x-netcdf',
+      }, [
+        ['bins', summary.bins, 'bins', 'Reopened time bins', 'summary.bins'],
+        ['validObservations', summary.n_valid, 'samples', 'Eligible cell observations', 'summary.n_valid'],
+        ['unsupportedCells', summary.unsupported_cells, 'cells', 'Values below minimum support', 'summary.unsupported_cells'],
+      ])
       await this.publish(outputRoot,rootStat,args.output_dir,data,signal,async()=>{
         for (const [path,version] of liveInputs) await unchanged(path,version)
         verifyAccess()
       })
       return {
+        ...evidence, tool: 'cube.aggregate_rasters' as const, plugin: 'gis-time-cube' as const,
+        pluginVersion: '0.1.0' as const, sessionId: String(session.id), callId: String(exec.callId),
+        cube: outputDir+'/cube.nc', qa: outputDir+'/qa.tif', manifest: outputDir+'/manifest.json',
         schema_version:'1' as const,status:'SUCCEEDED' as const,tool_id:'cube.aggregate_rasters' as const,
         run_id:runId,session_id:String(session.id),call_id:String(exec.callId),output_dir:outputDir,
         operation:args.operation,unit:value.unit,variable,grid_identity:grid,time_axis:axis,summary,backend,
@@ -264,6 +295,7 @@ export class CubeRunner {
         this.unknownExit = true
         throw error
       }
+      if (error instanceof SandboxError && error.denial) throw error
       if (this.unknownExit) fail('RESULT_STATE_UNKNOWN')
       if (signal.aborted) fail(exec.signal.aborted || this.lifetime.signal.aborted?'CANCELLED':'TIMEOUT')
       if (error instanceof Error && 'code' in error && typeof error.code==='string' && Object.hasOwn(messages,error.code)) throw error
@@ -296,9 +328,9 @@ export class CubeRunner {
   }
 
   private async worker(stage:string,signal:AbortSignal,probe:boolean):Promise<unknown> {
-    const stdout = await runStaged({ deployment: { kind: 'deps', venv: 'time-cube', root: this.config.backendRoot },
+    const stdout = await runStaged({ governance, deployment: { kind: 'deps', venv: 'time-cube', root: this.config.backendRoot },
       worker: join(app, 'backend.py'), root: stage,
-      output: join(stage, 'out'), probe, stdoutBytes: 32_768, cwd: 'scratch' }, signal)
+      output: join(stage, 'out'), outputBytes: this.config.maxOutputBytes, probe, stdoutBytes: 32_768, cwd: 'scratch' }, signal)
     signal.throwIfAborted()
     return JSON.parse(stdout)
   }

@@ -1,4 +1,5 @@
 /** Fixed and bounded JSON parameters and public Tool receipt types. */
+import { receiptFields } from './v8.ts'
 import type { ParameterSchemaSpec, InferValue } from '@deepseek-ai/dsh-tools'
 
 const fields = (properties: ParameterSchemaSpec) => ({ type: 'object' as const, additionalProperties: false, properties })
@@ -23,7 +24,7 @@ export type Request = {
   idw: { power: number; neighbors: number; maxPoints: number; radius: number }
   validation: { scheme: 'spatial_block'; folds: number; blockSize: number; seed: number }
 }
-export const parameters: ParameterSchemaSpec = {
+export const parameters = {
   input: { ...text, required: true, description: 'Session-relative local GeoPackage with a stored 2-D point layer.' },
   outputDir: { ...text, required: true, description: 'New Session-relative output directory; never overwrites.' },
   layer: { ...text, required: true, description: 'Exact stored point-layer name.' },
@@ -50,7 +51,7 @@ export const parameters: ParameterSchemaSpec = {
     blockSize: { ...number, required: true, description: 'Positive block size in CRS units.' },
     seed: { ...integer, required: true, description: 'Unsigned 32-bit block assignment seed.' },
   }), required: true, description: 'Fixed grid-origin block assignment. Insufficient or zero-coverage designs fail.' },
-}
+} as const satisfies ParameterSchemaSpec
 const count = { ...integer, required: true } as const
 const scalar = { ...number, required: true } as const
 const labelField = { ...text, required: true } as const
@@ -87,12 +88,25 @@ export const receiptSchema = {
     },
   },
 } as const
-/** Validated worker result, also serialized into the Session. */
+/** Validated worker reply before host publication. */
 export type Receipt = InferValue<typeof receiptSchema>
-/** Shared native output definition and lossless Session rendering. */
+/** Published receipt schema with the verified primary prediction artifact. */
+export const publishedSchema = {
+  ...receiptSchema,
+  properties: {
+    ...receiptSchema.properties,
+    ...receiptFields,
+    tool: { ...labelField, const: 'spatial.interpolate' },
+    plugin: { ...labelField, const: 'gis-stat-interpolation' },
+    pluginVersion: labelField, sessionId: labelField, callId: labelField,
+  },
+} as const
+/** Published interpolation result serialized into the Session. */
+export type PublishedReceipt = InferValue<typeof publishedSchema>
+/** Native output definition and lossless Session rendering. */
 export const outputSpec = {
-  schema: receiptSchema,
-  render: (_args: unknown, value: Receipt) => [{ type: 'text' as const, text: JSON.stringify(value) }],
+  schema: publishedSchema,
+  render: (_args: unknown, value: PublishedReceipt) => [{ type: 'text' as const, text: JSON.stringify(value) }],
 }
 export function validateRequest(value: Record<string, unknown>, maxCells: number): Request {
   function fail(): never { throw Object.assign(new Error('INTERPOLATION_PARAMETER: Unsupported or out-of-range request'), { code: 'PARAMETER' }) }
@@ -119,7 +133,8 @@ export function validateRequest(value: Record<string, unknown>, maxCells: number
   if (xmin >= xmax || ymin >= ymax) fail()
   const cell = req.cellSize
   const width = (xmax - xmin) / cell, height = (ymax - ymin) / cell
-  if (Math.abs(width - Math.round(width)) > 1e-8 || Math.abs(height - Math.round(height)) > 1e-8
+  if (Math.round(width) < 1 || Math.round(height) < 1
+      || Math.abs(width - Math.round(width)) > 1e-8 || Math.abs(height - Math.round(height)) > 1e-8
       || Math.round(width) > 8192 || Math.round(height) > 8192 || Math.round(width) * Math.round(height) > maxCells) fail()
   if (!exact(req.idw, ['power','neighbors','maxPoints','radius'])) fail()
   const idw = req.idw

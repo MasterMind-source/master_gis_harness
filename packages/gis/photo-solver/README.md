@@ -33,6 +33,8 @@ The fixed recipe uses SIFT, mutual BF/L2 ratio filtering at 0.75, and homography
 
 The model selects only an operator-approved pair and an unused output name. It receives a bounded summary with counts, residuals, coverage and product references. Source image bytes stay outside the prompt.
 
+The worker recomputes forward and inverse transfers from the reopened CSV coordinates. The `evidence` object binds the checked row count and the 95th-percentile symmetric transfer error to the CSV digest.
+
 ## Dev Note
 
 None.

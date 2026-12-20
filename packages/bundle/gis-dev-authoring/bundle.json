@@ -6,6 +6,8 @@
   "version": "1.0.0",
   "includes_plugins": [
     "gis-workbench-policy",
+    "gis-geoai-vision-guide",
+    "gis-geoai-tabular-ml",
     "gis-data-preview",
     "gis-plugin-catalog",
     "gis-agent-context",
@@ -23,6 +25,10 @@
     "skill-gis-resource-pack-build",
     "skill-mcp-client-integration",
     "skill-native-mcp-routing",
+    "skill-geoai-hardware-evaluation",
+    "skill-geoai-object-detection",
+    "skill-geoai-semantic-segmentation",
+    "skill-geoai-change-detection",
     "skill-gis-environment-diagnosis"
   ],
   "includes_pipeline_templates": [],

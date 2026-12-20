@@ -49,6 +49,10 @@ QT_QPA_PLATFORM=offscreen "$PYTHON" packages/gis/spatial-join/test-isolated.py -
 
 无。
 
+## 工作流执行
+
+空间关系工作进程申请一个 CPU 线程。工作流声明要求输入的坐标参考系和单位匹配。
+
 <a id="model-experience"></a>
 ## 模型体验
 

@@ -1,30 +1,25 @@
 /** Compile GIS workflow intent and compare canonical node identities across revisions. */
 import { canonicalHash, compare } from './canonical.ts'
 import { lookupWorkflowToolContract, workflowToolContractSchema, type WorkflowToolContract } from './workflow-contracts.ts'
+import { gisResourceBudget } from '@deepseek-ai/dsh-gis-plugin-catalog/contracts'
 import { failWorkflow, resolveWorkflowPorts, type WorkflowPortValue } from './workflow-ports.ts'
 import {
   gisWorkflowV2Schema, WorkflowValidationError, type GisWorkflowV2,
   type WorkflowEdgeV2, type WorkflowNodeV2,
 } from './workflow-schema.ts'
+import type { WorkflowApprovalDigests, WorkflowInvalidationReason, WorkflowNodeInvalidation } from './workflow-types.ts'
 
 export {
   gisWorkflowV2Schema, WorkflowValidationError, type GisWorkflowV2, type WorkflowBudget,
   type WorkflowDiagnostic, type WorkflowEdgeV2, type WorkflowNodeV2,
 } from './workflow-schema.ts'
 export type { WorkflowPortValue } from './workflow-ports.ts'
+export type { WorkflowApprovalDigests, WorkflowInvalidationReason, WorkflowNodeInvalidation } from './workflow-types.ts'
 
 /** Optional trusted declarations for tools beyond the reviewed catalog. */
 export interface WorkflowCompilerOptions {
   /** Resolve a declaration by exact name. Built-in contracts take precedence. */
   lookupToolContract?: (toolName: string) => unknown
-}
-
-/** The four identities required for approval of a compiled workflow. */
-export interface WorkflowApprovalDigests {
-  readonly graphDigest: string
-  readonly paramsDigest: string
-  readonly assetSnapshotDigest: string
-  readonly budgetDigest: string
 }
 
 /** A topologically ordered node with its validated bindings and reuse identity. */
@@ -134,6 +129,10 @@ export function compileGisWorkflowV2(input: unknown, options: WorkflowCompilerOp
   const plans = new Map<string, CompiledWorkflowNode>()
   for (const { node, incoming, outgoing } of orderGraph(workflow)) {
     const contract = resolveContract(node, options)
+    const resource = node.kind === 'tool' ? gisResourceBudget(node.toolName) : undefined
+    if (resource && node.enabled !== false && resource.cpuThreads > workflow.budget.maxCpuThreads) {
+      failWorkflow(node, 'BUDGET_EXCEEDED', { path: 'budget.maxCpuThreads' })
+    }
     if (node.kind === 'tool' && (node.toolName === 'gis.asset.rollback' || node.toolName === 'gis.asset.activate')) {
       if (workflow.assetSnapshotDigest === 'none') failWorkflow(node, 'INVALID_WORKFLOW', { path: 'assetSnapshotDigest' })
       if (node.toolName === 'gis.asset.rollback') {
@@ -214,18 +213,6 @@ export function computeBudgetDigest(workflow: GisWorkflowV2): string {
  */
 export function computeApprovalDigests(workflow: GisWorkflowV2, options?: WorkflowCompilerOptions): WorkflowApprovalDigests {
   return compileGisWorkflowV2(workflow, options).approvalDigests
-}
-
-/** Changes or missing completion evidence that require recomputing a node. */
-export type WorkflowInvalidationReason = 'params_changed' | 'upstream_dirty' | 'asset_snapshot_changed'
-  | 'edge_changed' | 'contract_changed' | 'node_added' | 'node_changed' | 'completion_missing' | 'completion_mismatch'
-
-/** Reuse decision for one node in the next workflow revision. */
-export interface WorkflowNodeInvalidation {
-  nodeId: string
-  status: 'clean' | 'dirty'
-  nodeFingerprint: string
-  invalidationReasons: WorkflowInvalidationReason[]
 }
 
 /**

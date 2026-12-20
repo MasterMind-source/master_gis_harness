@@ -256,7 +256,7 @@ sys.exit(1)
   const budget = { maxCpuThreads: 1, maxRamMiB: 512, maxWallClockSec: 10, allowGpu: true }
   await assert.rejects(withWorkflowSandbox({ signal, budget, runId: 'train' }, () => superviseGpu(request, signal, () => {
     assert.equal(broker.reserve(grant(second)).code, 'GPU_BUSY')
-  })), { code: 'CONTEXT_REMAINS' })
+  })), { code: 'CONTEXT_REMAINS', quarantine: { deviceUuid: second, reason: 'CONTEXT_REMAINS' } })
   const [held] = broker.getBrokerSnapshot().leases
   assert.equal(held.gpuDeviceUuid, second)
   assert.equal(held.state, 'quarantined')
@@ -265,4 +265,14 @@ sys.exit(1)
   assert.equal(broker.reserve(grant(second)).code, 'GPU_QUARANTINED')
   broker.reconcile(held.leaseId, held.leaseGeneration)
   assert.deepEqual(broker.getBrokerSnapshot().leases, [])
+})
+
+test('the lease bridge rejects arbitrary commands and mismatched driver UUIDs before reservation', async () => {
+  const signal = AbortSignal.timeout(1000)
+  const request = { gpuDeviceUuid: first, nvmlLimitBytes: 100, cgroupRamBytes: 4096 }
+  for (const patch of [{ script: 'pass' }, { mode: 'script' }, { isolationTier: 'hw_mig' }, { mode: 'train', driver: {} }]) {
+    await assert.rejects(superviseGpu({ ...request, ...patch }, signal, assert.fail), { code: 'BLOCKED_NO_HW_VRAM_ISOLATION' })
+  }
+  await assert.rejects(superviseGpu({ ...request, mode: 'vision', driver: { uuid: second } }, signal, assert.fail),
+    { code: 'CONFIG' })
 })

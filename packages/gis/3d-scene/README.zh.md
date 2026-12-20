@@ -43,6 +43,10 @@ Use `schema_id` of `gis-harness/local-scene-plan@1.0` and a `frame` with `id` ma
 
 The closed profile accepts up to 128 layers and 64 GLB references in a 32 MiB input snapshot. The tool writes the versioned `scene.json`, a bounded `summary.json`, `receipt.json` and approved GLBs under `resources/`. Equal bytes use one SHA-256 filename, with all source attributions recorded in the scene manifest. The portable folder retains relative references after moving. Cancellation waits for worker exit. `OUTPUT_COMMITTED` identifies a receipt if publication completed before cancellation settled. `OUTCOME_UNKNOWN` blocks the instance pending review.
 
+打包前解码有限坐标点并检查索引引用。宿主依据视线方向核验相机基。完整 glTF 符合性与渲染器兼容性仍待评估。
+
+工具返回 `evidence`，并将其 `gis.receipt.v2` 字段写入 `receipt.json`。每条核验事实均关联主产物的 SHA-256。工作进程通过资源 broker 申请一个 CPU 线程。
+
 <a id="dev-note"></a>
 ## 开发备注
 

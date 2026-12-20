@@ -6,6 +6,8 @@ A profile selects one GIS preset. The catalog records static declarations. Tool 
 
 [QGIS Studio](../../packages/gis/qgis-studio/README.md) opens a Host-approved `ProjectBinding` in a Session-owned `ModeBWorker`. The layout bridge shares that worker. A `ProjectLease` identifies the current mode and revision. Desktop operations use its `LeaseKey` to check the Session, project and lease generation.
 
+See the [GIS product guides](../../README.md#packs) for pack selection, sandboxed execution, delivery and GeoAI. The [workflow guide](../gis/workflows.md) covers node validation, approval and readback.
+
 <!-- BEGIN GENERATED cordis-surface (gen-cordis-catalog.ts) — do not edit between markers -->
 
 <a id="cordis-surface"></a>
@@ -29,6 +31,7 @@ Read-only contextual projection over native Session and filesystem services.
  * It is called again before publication and must honor cancellation.
  * @param signal - caller cancellation; an abort rejects without a partial snapshot.
  * @returns the snapshot with aggregate gaps, omission counts and hardware guidance when it fits.
+ * Reports stale fields when the file changes between inspection and publication.
  * Rejects if the Session is unavailable, a provider throws, or the JSON envelope exceeds the budget.
  */
 async select( session: Session, input: ContextRequest, authorize: ContextAuthorize, signal: AbortSignal, ): Promise<ContextSnapshot>
@@ -143,6 +146,17 @@ Assess reuse and produce a review-only handoff using current native admission.
  * @returns A reuse recommendation, blockers, or a review-only specification, with no side effects.
  */
 propose(agent: Agent, toolSet: ResolvedToolSet | undefined, request: unknown, findings: unknown, signal: AbortSignal): CreationProposal
+
+/** Recheck live admission and evidence before scaffolding the exact Host-approved revision.
+ * @param agent - Live proposing Agent.
+ * @param toolSet - Current native step.
+ * @param request - Original creation brief.
+ * @param findings - Current scoped evidence.
+ * @param authorizedRevision - Revision approved independently by the Host.
+ * @param signal - Cancellation signal.
+ * @returns A private in-memory worker template and its digest-bound receipt.
+ */
+scaffold(agent: Agent, toolSet: ResolvedToolSet | undefined, request: unknown, findings: unknown, authorizedRevision: string, signal: AbortSignal): PluginScaffoldResult
 ```
 
 Types: [Agent](core.md) · [ResolvedToolSet](tools.md)
@@ -423,7 +437,7 @@ Projects native bundle and Loader facts and plans approved single-row bundle sel
 
 ```ts cordis-catalog
 /**
- * Read the profile selection and reject concurrent changes.
+ * Read the profile selection and reject concurrent changes or ambiguous inventory identities.
  * @param scope - the calling Host's current profile.
  * @param signal - optional cancellation signal.
  * @returns Observed saved bundle selection, optional Loader state and a fresh snapshot ID.

@@ -86,9 +86,13 @@ Host 部署使用显式 patch 项，而不是包安装命令：
 <details>
 <summary>维护者验证证据</summary>
 
-独立构建通过只读 Host 构建产物和任务临时文件打包并测试本包；不会把插件安装到已发布 profile。测试使用 OGR 创建小型本地 GeoPackage。研究证据（A）来自已提供的 GDAL/OGR 选型和有界算法设计；候选构建证据（B）包括本包严格 TypeScript 编译、打包及 tarball 检查；Host 执行证据（C）通过实际已构建的 Cordis peers、ToolsService、native executor 和本地受管子进程执行打包产物。测试使用最小 Host 签发的 Session 上下文，不代表持久 Session 日志或完整 profile 启动。独立报告记录精确命令、peer 修订及版本、运行时身份、源文件哈希、打包产物哈希、原生测试输出和临时实例移除状态。本包编译不能证明仓库整体构建或 hygiene 验收。
+包验证使用 OGR 创建的本地 GeoPackage，经过已构建的 Cordis 依赖、原生执行器和受管理子进程调用已声明的工具。
 
 </details>
+
+## 工作流执行
+
+模式工作进程申请一个 CPU 线程。工作流声明要求工作区授权，并区分只读验证和发布新矢量文件的属性清洗。
 
 <a id="model-experience"></a>
 ## 模型体验

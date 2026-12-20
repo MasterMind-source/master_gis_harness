@@ -1,3 +1,4 @@
+import { artifactReceipt, governance } from './v8.ts'
 import { SandboxError, pinnedPath, usesOci, runStaged, publishArtifacts } from '@deepseek-ai/dsh-gis-sandbox-runner'
 import type { Context } from '@deepseek-ai/cordis'
 
@@ -5,11 +6,12 @@ import type { ToolRunContext } from '@deepseek-ai/dsh-tools'
 import { createHash } from 'node:crypto'
 import { constants,type BigIntStats } from 'node:fs'
 import { lstat,mkdir,mkdtemp,open,readdir,realpath,rm,stat,writeFile } from 'node:fs/promises'
+import { isDeepStrictEqual } from 'node:util'
 import { tmpdir } from 'node:os'
 import { dirname,isAbsolute,join,relative,resolve,sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { z } from 'zod'
-import { artifacts, parameters, schemaId, schemaVersion, workerReply, type BuildArgs } from './contract.ts'
+import { artifacts, parameters, schemaId, schemaVersion, toolName, workerReply, type BuildArgs } from './contract.ts'
 import type { Config, Dataset } from './index.ts'
 
 const app = dirname(fileURLToPath(import.meta.url))
@@ -125,6 +127,7 @@ export class NetworkRunner {
         || !cleanText(entry.licenseRef, 256) || !cleanText(entry.sourceUrl, 512)
         || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/u.test(entry.acquiredAt)
         || !Number.isFinite(Date.parse(entry.acquiredAt))
+        || new Date(entry.acquiredAt).toISOString().replace('.000Z', 'Z') !== entry.acquiredAt
         || entry.sourceSha256 !== undefined && !/^[a-f0-9]{64}$/u.test(entry.sourceSha256)) fail('SCHEMA_UNSUPPORTED')
       this.datasets.set(key, { ...entry })
     }
@@ -170,7 +173,7 @@ export class NetworkRunner {
       || dataset.directionField !== args.direction.field) fail('PATH_DENIED')
     if (args.turns.status !== dataset.turnsStatus) fail('TURN_MAPPING')
     const { coordinatePrecisionM } = args.topology
-    if (coordinatePrecisionM < 0.000001 || coordinatePrecisionM > 1) fail('SCHEMA_UNSUPPORTED')
+    if (!Number.isFinite(coordinatePrecisionM) || coordinatePrecisionM < 0.000001 || coordinatePrecisionM > 1) fail('SCHEMA_UNSUPPORTED')
     if (!values(args.levels.valueMap, level => typeof level === 'string' && /^(?:0|-?[1-9]\d?)$/u.test(level))) fail('LEVEL_UNKNOWN')
     if (!values(args.direction.valueMap, direction => direction === 'FWD' || direction === 'REV' || direction === 'BOTH' || direction === 'CLOSED')) fail('DIRECTION_UNKNOWN')
     const { cost } = args
@@ -239,12 +242,46 @@ export class NetworkRunner {
         path: outputDir + '/' + item.name, sha256: item.sha256, bytes: item.bytes, media_type: media[item.name],
       }))
       const manifest = files.get('manifest.json')
-      if (!manifest || (JSON.parse(manifest.toString('utf8')) as { graph_id?: unknown } | null)?.graph_id !== result.graph_id) fail('QC_FAILED')
+      const graphFile = result.artifacts.find(item => item.name === 'graph.gpkg')
+      const qcFile = files.get('qc.json')
+      if (!manifest || !graphFile || !qcFile) fail('QC_FAILED')
+      const manifestReadback = z.object({
+        graph_id: z.string(), source: z.object({ sha256: z.string() }),
+        files: z.object({ graph: z.object({ path: z.literal('graph.gpkg'), sha256: z.string(), bytes: z.number() }),
+          qc: z.object({ path: z.literal('qc.json'), sha256: z.string(), bytes: z.number() }) }),
+        counts: z.object({ nodes: z.int().positive(), arcs: z.int().positive(), weak_components: z.int().positive(),
+          strong_components: z.int().positive(), turns: z.literal(0) }),
+      }).parse(JSON.parse(manifest.toString('utf8')))
+      const { counts } = manifestReadback
+      const qcReadback = z.object({ structural: z.literal('PASS'), readback: z.literal(true),
+        weak_components: z.int().positive(), strong_components: z.int().positive(), dangling_nodes: z.int().nonnegative(),
+        disconnected: z.boolean(), counts: z.record(z.string(), z.int().nonnegative()),
+      }).parse(JSON.parse(qcFile.toString('utf8')))
+      if (manifestReadback.graph_id !== result.graph_id || manifestReadback.source.sha256 !== sourceHash
+        || manifestReadback.files.graph.sha256 !== graphFile.sha256 || manifestReadback.files.graph.bytes !== graphFile.bytes
+        || manifestReadback.files.qc.sha256 !== digest(qcFile) || manifestReadback.files.qc.bytes !== qcFile.length
+        || !isDeepStrictEqual(counts, qcReadback.counts)
+        || qcReadback.weak_components !== result.qc.weak_components || qcReadback.strong_components !== result.qc.strong_components
+        || qcReadback.dangling_nodes !== result.qc.dangling_nodes || qcReadback.disconnected !== result.qc.disconnected
+        || counts.strong_components > counts.nodes || counts.weak_components > counts.strong_components
+        || counts.weak_components !== qcReadback.weak_components || counts.strong_components !== qcReadback.strong_components
+        || qcReadback.disconnected !== (counts.weak_components > 1)) fail('QC_FAILED')
+      const evidence = artifactReceipt({
+        path: outputDir + '/graph.gpkg', sha256: graphFile.sha256, sizeBytes: graphFile.bytes,
+        mediaType: media['graph.gpkg'],
+      }, [
+        ['nodes', counts.nodes, 'nodes', 'Graph nodes reopened from GeoPackage', 'counts.nodes'],
+        ['arcs', counts.arcs, 'arcs', 'Directed arcs reopened from GeoPackage', 'counts.arcs'],
+        ['weakComponents', counts.weak_components, 'components', 'Weakly connected components', 'qc.weak_components'],
+        ['strongComponents', counts.strong_components, 'components', 'Strongly connected components', 'qc.strong_components'],
+      ])
       await this.publish(parent, approved, args.outputDir, files, signal, async () => {
         await unchanged(sourcePath, before)
         verifyAccess()
       })
       return {
+        ...evidence, tool: toolName, plugin: 'gis-network-build' as const, pluginVersion: '0.1.0' as const,
+        callId: receipt.call_id, sessionId: receipt.session_id, manifest_path: outputDir + '/manifest.json',
         status: 'SUCCEEDED' as const,
         graph: {
           schema_id: schemaId, schema_version: schemaVersion, graph_id: result.graph_id,
@@ -257,6 +294,7 @@ export class NetworkRunner {
         this.unknownExit = true
         throw error
       }
+      if (error instanceof SandboxError && error.denial) throw error
       if (this.unknownExit) fail('PUBLISH_UNKNOWN')
       if (signal.aborted) fail(exec.signal.aborted || this.lifetime.signal.aborted ? 'CANCELLED' : 'TIMEOUT')
       if (error instanceof Error && 'code' in error && typeof error.code === 'string' && Object.hasOwn(messages, error.code)) throw error
@@ -289,9 +327,9 @@ export class NetworkRunner {
   }
 
   private async worker(stage: string, signal: AbortSignal, probe: boolean): Promise<unknown> {
-    const stdout = await runStaged({ deployment: { kind: 'deps', root: this.config.backendRoot },
+    const stdout = await runStaged({ governance, deployment: { kind: 'deps', root: this.config.backendRoot },
       worker: join(app, 'backend.py'), root: stage,
-      output: join(stage, 'out'), probe, stdoutBytes: 32_768, cwd: 'scratch' }, signal)
+      output: join(stage, 'out'), outputBytes: this.config.maxOutputBytes, probe, stdoutBytes: 32_768, cwd: 'scratch' }, signal)
     signal.throwIfAborted()
     return JSON.parse(stdout)
   }

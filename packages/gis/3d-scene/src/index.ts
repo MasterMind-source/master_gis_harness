@@ -4,7 +4,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-sandbox-policy'
 import type {} from '@deepseek-ai/dsh-session'
 
-import { defineTool, type ToolRunContext } from '@deepseek-ai/dsh-tools'
+import { defineTool, type InferValue, type ToolRunContext } from '@deepseek-ai/dsh-tools'
 import schema from '@deepseek-ai/schemastery'
 import { createHash } from 'node:crypto'
 import { constants, type BigIntStats } from 'node:fs'
@@ -14,6 +14,9 @@ import { dirname, isAbsolute, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { z } from 'zod'
 import profile from './backend-profile.json' with { type: 'json' }
+import { output, receiptEvidence, workflowContract } from './v8.ts'
+
+export { workflowContract } from './v8.ts'
 
 /** Canonical plugin identity and native loader name. */
 export const name = 'gis-3d-scene'
@@ -120,6 +123,20 @@ const camera = z.strictObject({
   positionM: point, targetM: point, upHint: direction, verticalFovDeg: z.number().min(1).max(120),
   forward: direction, right: direction, up: direction,
 })
+function checkCamera(pose: z.infer<typeof camera>) {
+  const { forward, right, up, positionM, targetM } = pose
+  const dot = (a: readonly number[], b: readonly number[]) =>
+    a.reduce((sum, value, axis) => sum + value * (b[axis] ?? NaN), 0)
+  const normal = (v: readonly number[]) => Math.abs(Math.hypot(...v) - 1) <= 1e-12
+  const delta = targetM.map((value, axis) => value - (positionM[axis] ?? NaN))
+  const length = Math.hypot(...delta)
+  const [x, y, z] = forward
+  const [u, v, w] = up
+  const expectedRight = [y * w - z * v, z * u - x * w, x * v - y * u]
+  return length >= limits.minCameraDistanceM && [forward, right, up].every(normal)
+    && Math.abs(dot(forward, up)) <= 1e-12 && dot(right, expectedRight) >= 1 - 1e-12
+    && forward.every((component, axis) => Math.abs(component - (delta[axis] ?? NaN) / length) <= 1e-12)
+}
 const layer = z.strictObject({
   id: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/u), sourceUri: z.string().regex(uriPattern),
   translationM: point, visible: z.boolean(),
@@ -184,7 +201,8 @@ class Runner {
   constructor(private readonly ctx: Context, private readonly config: Config) {}
 
   private async worker(stage: string, signal: AbortSignal, probe = false) {
-    const stdout = await runStaged({ worker: join(app, 'backend.py'), root: join(stage, 'input'),
+    const stdout = await runStaged({ governance: { workload: workflowContract[tool].resourceClass, cpuThreads: 1 },
+      memoryBytes: limits.maxMemoryBytes, worker: join(app, 'backend.py'), root: join(stage, 'input'),
       output: join(stage, 'result'), probe, stdoutBytes: limits.maxReplyBytes }, signal)
     const checked = workerReply.safeParse(JSON.parse(stdout))
     if (!checked.success) return fail('OUTPUT_QC_FAILED')
@@ -289,7 +307,8 @@ class Runner {
       const report = decoded.data
       const used = new Set(report.layers.map(item => item.sourceUri))
       const unique = new Set(resources.map(file => file.sha256))
-      if (used.size !== resources.length || report.frame.id !== approved.frameId ||
+      if (used.size !== resources.length || report.frame.id !== approved.frameId || !checkCamera(report.camera)
+        || new Set(report.layers.map(item => item.id.toLowerCase())).size !== report.layers.length ||
         report.layers.length !== reply.counts.layers ||
         report.layers.filter(item => item.visible).length !== reply.counts.visibleLayers ||
         resources.length !== reply.counts.inputResources || unique.size !== reply.counts.resources ||
@@ -321,20 +340,26 @@ class Runner {
       }
       const qc = { resourceClosure: 'PASS', camera: 'PASS', geometryConformance: 'NOT_EVALUATED',
         georeferencingAccuracy: 'NOT_EVALUATED', renderCompatibility: 'NOT_EVALUATED' }
-      const summary = {
+      const sceneBytes = jsonBytes(manifest)
+      const evidence = receiptEvidence(request.output_dir + '/scene.json', sceneBytes, [
+        ['layers', manifest.layers.length, 'layers', 'Scene layers', 'layers.length'],
+        ['visibleLayers', manifest.layers.filter(item => item.visible).length, 'layers', 'Initially visible layers', 'layers'],
+        ['resources', manifest.resources.length, 'files', 'Distinct packaged GLBs', 'resources.length'],
+      ])
+      const summary: InferValue<typeof output> = {
         schema_version: '1', ok: true, tool, call_id: String(exec.callId), session_id: String(session.id),
-        profile: profile.id, scene_revision: request.scene_revision, frame: report.frame, counts: reply.counts, qc,
+        profile: profile.id, scene_revision: request.scene_revision, frame: report.frame, counts: reply.counts, qc, evidence, positionAndIndexReadback: 'PASS',
         scene_ref: request.output_dir + '/scene.json', receipt_ref: request.output_dir + '/receipt.json',
       }
-      products['scene.json'] = jsonBytes(manifest)
+      products['scene.json'] = sceneBytes
       products['summary.json'] = jsonBytes(summary)
       products['receipt.json'] = jsonBytes({
         schema_id: 'gis-harness/local-scene-receipt@1.0', plugin: name, pluginVersion: '0.1.0', tool,
-        callId: String(exec.callId), sessionId: String(session.id), parameters: request,
+        ...evidence, callId: String(exec.callId), sessionId: String(session.id), parameters: request,
         input: { ...approved, resources, totalBytes, planBytes: Number(original.size), revision: request.scene_revision },
         frame: report.frame, backend: { name: profile.name, version: reply.version, variant: profile.variant, python: reply.python },
         method: { camera: 'orthonormal look-at basis in the approved local frame', resources: 'byte-preserving SHA-256 filenames' },
-        qc, execution: { state: 'completed', exitCode: 0, startedAt, verifiedAt: new Date().toISOString(), limits,
+        qc, positionAndIndexReadback: 'PASS', execution: { state: 'completed', exitCode: 0, startedAt, verifiedAt: new Date().toISOString(), limits,
           taskId: process.env.GIS_TASK_ID ?? null, runId: process.env.GIS_TASK_RUN_ID ?? null,
           attemptId: process.env.GIS_TASK_ATTEMPT_ID ?? null },
         outputs: Object.fromEntries(Object.entries(products).map(([file, data]) => [file, { bytes: data.length, sha256: sha(data) }])),
@@ -355,6 +380,7 @@ class Runner {
       }
       if (error instanceof SceneError) throw error
       if (signal.aborted) return fail(timeout.aborted && !exec.signal.aborted && !this.lifetime.signal.aborted ? 'TIMEOUT' : 'CANCELLED')
+      if (error instanceof SandboxError && error.denial) throw error
       return fail('OUTPUT_QC_FAILED')
     } finally {
       if (!this.uncertain) await this.remove(stage)
@@ -388,7 +414,7 @@ export async function apply(ctx: Context, config: Config) {
       scene_revision: { type: 'string', required: true, description: 'Exact approved lowercase scene bundle SHA-256 revision' },
       output_dir: { type: 'string', required: true, description: 'A new runs/name in the Session workspace' },
     },
-    output: { schema: { type: 'object', additionalProperties: true },
+    output: { schema: output,
       render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }] },
     execute(args, exec) {
       const request = requestSpec.safeParse(args)

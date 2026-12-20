@@ -41,6 +41,8 @@ Input version `1` uses a station and backsight with `id`, `easting_m` and `north
 
 The profile allows up to 4,096 targets, 1 MiB of input, coordinate magnitude up to 10,000,000 m, and each sight from 0.001 to 100,000 m. Each target has a unique ID and direction and azimuth in `[0, 2π)`. Output `setout.json`, `summary.json` and `receipt.json` publish as one directory. The tool verifies forward reconstruction and identities before publication. Cancellation waits for the worker to exit. `OUTPUT_COMMITTED` identifies a published receipt if cancellation races publication. `OUTCOME_UNKNOWN` blocks further work in the instance pending review.
 
+宿主根据已批准的局部网格设计独立复算每行距离和方位角，并核验相对角和坐标重建。调用结果和落盘收据均包含绑定到 `setout.json` SHA-256 的 `gis.receipt.v2` 核验事实。
+
 <a id="dev-note"></a>
 ## 开发备注
 

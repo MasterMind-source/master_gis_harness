@@ -65,5 +65,41 @@
     ],
     "runtimeLayer": "local",
     "permissions": {}
+  },
+  "workflowContract": {
+    "hydro.terrainflow": {
+      "toolName": "hydro.terrainflow",
+      "contractVersion": "1",
+      "inputs": [
+        {
+          "name": "dem",
+          "dataType": "raster",
+          "crsPolicy": "projected",
+          "unitPolicy": "meter",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "name": "output",
+          "dataType": "hydro-flow-bundle",
+          "crsPolicy": "same_as_input",
+          "unitPolicy": "same_as_input",
+          "sameAsInput": "dem"
+        }
+      ],
+      "sideEffects": "workspace_write",
+      "authScope": "workspace",
+      "resourceClass": "raster_heavy",
+      "idempotent": false
+    }
+  },
+  "resourceBudget": {
+    "workload": "raster_heavy",
+    "execution": "sandbox",
+    "cpuThreads": 1,
+    "allowGpu": false,
+    "training": false,
+    "gdalCacheMiB": 16
   }
 }

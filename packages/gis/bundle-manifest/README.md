@@ -54,6 +54,8 @@ Each optional `version_constraints` entry pins one declared member to an exact S
 
 The service reports `ready`, `partial`, `blocked` or `unknown`, with member JSON Pointers, source attribution and a versioned SHA-256 receipt for normalized inputs and the result. A known blocker on a required branch takes precedence over unknown required references. Optional branch issues are warnings. Recheck the scoped inventory before using a preflight to make an activation decision.
 
+The receipt carries `decisionSha256` for comparing decisions across preflight runs. It covers the result and observed sources with the check time omitted. `resultSha256` covers the full timestamped result.
+
 ## Business Profile compiler
 
 [Pack declarations](packs/) partition the local catalog. The foundation accompanies every selection. Core and extension packs own the remaining plugins. The flagship covers every ordinary domain pack, and scenarios reference those packs directly. Select `gis-pack-cartography-pro` for professional cartography. The compatibility choice `gis-pack-cartography` resolves to the same selection. `gis-pack-qgis` owns QGIS Studio, its layout bridge, Processing and the QGIS Desktop MCP distribution files. The developer extension requires both direct selection and `--authorize-geoai-dev`. The flagship rejects that combination. The lab stays disabled until configured. Each CPU script needs independent review.
@@ -61,6 +63,8 @@ The service reports `ready`, `partial`, `blocked` or `unknown`, with member JSON
 Run `node packages/gis/bundle-manifest/compile.mjs --compose gis-pack-vector-data gis-pack-remote-sensing` to inspect the sorted tiers and revision. Replace `--compose` with `--patch` to generate a local `gis-core` overlay for `dsh --profile gis-core --patch <file>`. Keep the overlay private. It references built files in this checkout. Set `GIS_PACK_CONFIG` to a trusted JSON file mapping selected plugin IDs to their complete deployment settings. The cartography launcher overlay supplies the reviewed PyQGIS settings for the selected suite. Processing requires an approved executable, version and digest. The MCP connector requires a separately configured endpoint and execution policy. Selection alone grants no file access. Windows launcher overlays use 2 GiB for declared worker memory limits and extend the built-in 30-second tool deadline to 60 seconds. Explicit deployment settings take precedence.
 
 The foundation includes `gis-workflow-dag`. Each GIS Web profile supplies an activation inventory scoped to its selected packs. Launcher overlays replace that inventory with their composed selection.
+
+`gis-pack-geoai-dev` owns both GeoAI guide plugins. Its authorized launcher overlay admits all five GeoAI Skills on demand alongside five core Skills. The standard profiles select task-specific subsets. The compiler enforces a maximum of ten model Skills per profile and launcher overlay.
 
 [profiles.json](profiles.json) projects the five legacy profiles. Use `--check` to check file and dependency drift. Running the compiler without arguments regenerates descriptors and patches. `--pack-profiles` emits the four legacy distribution targets. See [offline verification](../../../scripts/gis-pack/README.md).
 

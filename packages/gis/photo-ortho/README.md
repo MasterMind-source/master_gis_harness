@@ -28,6 +28,8 @@ Inputs are two to four north-up, orthoreferenced byte GeoTIFFs in the target's p
 
 GDAL 3.11.5, PROJ 9.6.2 and Python 3.14 run with a fixed PROJ database in an isolated CPU worker. The Host verifies the raster, counts and hashes before publishing `mosaic.tif`, `summary.json` and `receipt.json` together. The GeoTIFF has four byte bands, with the approved grid and a binary coverage band.
 
+Coverage counts and the coverage window come from the reopened GeoTIFF alpha band. The `evidence` object binds those counts and the overlap count to the mosaic digest.
+
 ## Dev Note
 
 None.

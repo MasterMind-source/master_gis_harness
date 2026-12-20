@@ -36,6 +36,10 @@ Use a projected outlet in the same grid. The NumPy/GDAL reader validates produce
 
 The `gis.receipt.v2` card reports `selectedBasinTruncated` from the selected basin’s `qc.boundaryTruncated` readback. A false value remains explicit even when the source flow grid contains flagged cells elsewhere.
 
+## Workflow execution
+
+The native watershed worker requests one CPU thread. The adapter validates the digest-bound `gis.receipt.v2` facts against the staged readback before committing the basin bundle.
+
 ## Model Experience
 
 ### `hydro.watershed` receipt

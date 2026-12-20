@@ -46,3 +46,31 @@ test('agent context packs hardware guidance within JSON limits and projects it i
   assert.deepEqual(JSON.parse(model.contexts[0].text), { hardwareGuidance: guidance })
   assert.deepEqual(await assemble({ session: { ...session } }), presentation)
 })
+
+test('drops metadata when a file revision changes during publication authorization', async t => {
+  const ctx = new Context()
+  t.after(() => ctx.fiber.dispose())
+  const session = { id: 'context-revision', header: { cwd: '/workspace' } }
+  let current = 'observed'
+  ctx.provide('sessions', { get: id => id === session.id ? session : undefined })
+  ctx.provide('fs', {
+    resolve: async (path, options) => options.cwd ? options.cwd + '/' + path : path,
+    fileUrl: path => new URL('file://' + path).href,
+    processPath: path => path,
+    contains: (root, target) => target.startsWith(root + '/'),
+    lstat: async () => ({ type: 'file', version: current, size: 1 }),
+    stat: async () => ({ type: 'file', version: current, size: 1 }),
+  })
+  await ctx.plugin(GisAgentContext)
+  let grants = 0
+  const snapshot = await ctx.get('gisAgentContext').select(session, {
+    candidates: [{ id: 'dataset', relativePath: 'a.gpkg', kind: 'vector', selection: 'selected', expectedVersion: 'observed',
+      observations: [{ field: 'crs', value: 'EPSG:4326', source: { kind: 'inspection', ref: 'receipt', observedAt: 0 } }] }],
+    taskFacets: [], requiredFields: ['crs'], maxItems: 1, maxBytes: 2048,
+  }, () => {
+    if (++grants === 2) current = 'updated'
+    return true
+  }, new AbortController().signal)
+  assert.equal(snapshot.status, 'STALE')
+  assert.deepEqual(snapshot.items[0].fields, [{ field: 'crs', state: 'STALE', observations: [] }])
+})

@@ -36,7 +36,9 @@ export class SurfaceModelRunner {
     const check = () => { if (signal.aborted) throw failure(caller.aborted || this.lifetime.signal.aborted ? 'CANCELLED' : 'TIMEOUT', 'Terrain processing interrupted; inspect any durable output before retrying') }
     check(); if (!isAbsolute(root)) throw failure('WORKSPACE', 'Session cwd must be absolute')
     const job = JSON.stringify({ ...request, root, trustedRoots, gdalVersion, limits, context: identity }); if (Buffer.byteLength(job) > 65536) throw failure('INPUT', 'Terrain request exceeds the job byte limit')
-    return await withWorkspace({ worker: this.backend, fields: ['observations','dem','surface_a','surface_b','profile_line'],
+    return await withWorkspace({
+      governance: { workload: 'raster_heavy', cpuThreads: 1, gdalCacheMiB: 16 },
+      worker: this.backend, fields: ['observations','dem','surface_a','surface_b','profile_line'],
       target: 'output', stdoutBytes: 32768 }, JSON.parse(job) as object, signal, (text) => {
       let value: unknown
       try { value = JSON.parse(text) } catch (error) { throw new Error('CONTRACT: Worker returned invalid JSON', { cause: error }) }

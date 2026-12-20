@@ -135,7 +135,9 @@ test('packed diagnostic runs with native registration, authorization and cancell
     assert.equal(receipt.schema_id,'gis-harness/registration-diagnostic-receipt@1.0')
     assert.deepEqual(receipt.parameters,args)
     assert.deepEqual(receipt.inputs.map(i=>i.sha256),[before[args.reference],before[args.target]])
-    assert.deepEqual(read(join(runs,name,'diagnostic.json')),value)
+    const { success, tool: _tool, plugin, pluginVersion, sessionId, callId, output,
+      receiptVersion, verifiedFacts, deliveryCard, ...diagnosticReport } = value
+    assert.deepEqual(read(join(runs,name,'diagnostic.json')),diagnosticReport)
     for (const [ref,identity] of Object.entries(receipt.outputs)) {
       const bytes=readFileSync(join(runs,name,ref))
       assert.equal(bytes.length,identity.bytes)

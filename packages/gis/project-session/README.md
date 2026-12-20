@@ -66,11 +66,15 @@ Only bounded descriptions and compound reference keys persist in native storage-
 
 ## Verification
 
-Run `/usr/bin/python3 packages/gis/project-session/scripts/verify.py --host /absolute/built/native/host --output /task/output/verification` with task-owned `TMPDIR`. It builds TypeScript and runtime artifacts, checks types again, packs the candidate, then runs native tests against the extracted archive using read-only Host peers. No installs or upgrades occur. `tests/test_contract.py` exposes the same check to `/usr/bin/python3 -m pytest` with `GIS_PROJECT_HOST` and `GIS_PROJECT_OUTPUT` set. See [DEVELOPMENT.md](DEVELOPMENT.md) for actual evidence and scope.
+Run `python3 packages/gis/project-session/scripts/verify.py --host <built-host> --output <output-directory>` to check the package against built Host peers. See [implementation details](DEVELOPMENT.md).
 
 ## Dev Note
 
 Local and cross-session associations require a unique, audited producer receipt, including links to a whole result. Cross-session output grants also recheck workspace membership, revision and file bytes.
+
+## Workflow execution
+
+The workflow declarations in package.json require Session tool authorization and classify project queries as read-only. Project creation, updates and association changes are writes.
 
 ## Model Experience
 
@@ -90,4 +94,4 @@ Tool schemas remain stable until registration changes. Results append to the cal
 
 ## Known Limitations and Deferred Work
 
-- Local trusted single-Host deployment only; no native user ACL, hostile concurrent directory mutation isolation, cross-process metadata writers, UI, Windows validation, production profile enablement, QGIS parsing, job control, deep cross-plugin adapters or scientific validation. The native SessionPersistence reader supports plain JSONL and the default Zstandard JSONL. The Host checks both physical and decoded byte budgets before reading compressed history, then checks the logical events and recorded Session revision. Workspace file hashes use bounded byte ranges through Workspace Files. Producers with non-JSON or multiple-text-block results require a future explicit adapter; arbitrary text is not interpreted as a file reference. File deletion during an operation may fail the query and is retried explicitly. Formal native Acceptance and integration remain Main-owned.
+- Local trusted single-Host deployment only; no native user ACL, hostile concurrent directory mutation isolation, cross-process metadata writers, UI, Windows validation, production profile enablement, QGIS parsing, job control, deep cross-plugin adapters or scientific validation. The native SessionPersistence reader supports plain JSONL and the default Zstandard JSONL. The Host checks both physical and decoded byte budgets before reading compressed history, then checks the logical events and recorded Session revision. Workspace file hashes use bounded byte ranges through Workspace Files. Producers with non-JSON or multiple-text-block results require a future explicit adapter; arbitrary text is not interpreted as a file reference. File deletion during an operation may fail the query and is retried explicitly.

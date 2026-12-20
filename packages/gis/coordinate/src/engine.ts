@@ -121,6 +121,7 @@ export class CoordinateEngine {
       const cleanupWarnings: string[] = []
       const maxBytes = this.limits.maxFileBytes
       return withSandbox({
+        governance: { workload: 'vector_heavy', cpuThreads: 1 },
         root, worker: helper, python: this.config.python,
         inputs: [{ path: args.input, name: 'source.gpkg', maxBytes }],
         inputBytes: maxBytes * 2, outputBytes: maxBytes, stdoutBytes: 1048576,

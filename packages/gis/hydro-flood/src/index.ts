@@ -8,6 +8,8 @@ import { fileURLToPath } from 'node:url'
 import { FloodRunner } from './runner.ts'
 import { failure, outputSchema, parameters, floodTool } from './schema.ts'
 
+export { workflowContract } from './v8.ts'
+
 export const name = 'dsh-gis-hydro-flood'
 export const inject = ['tools', 'sandboxPolicy']
 

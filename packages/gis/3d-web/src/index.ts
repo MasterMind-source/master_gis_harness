@@ -4,7 +4,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-sandbox-policy'
 import type {} from '@deepseek-ai/dsh-session'
 
-import { defineTool, type ToolRunContext } from '@deepseek-ai/dsh-tools'
+import { defineTool, type InferValue, type ToolRunContext } from '@deepseek-ai/dsh-tools'
 import schema from '@deepseek-ai/schemastery'
 import { createHash } from 'node:crypto'
 import { constants, type BigIntStats } from 'node:fs'
@@ -16,6 +16,9 @@ import { z } from 'zod'
 import { ViewerDelivery } from './delivery.ts'
 export type { ViewerDeliveryResult } from './delivery.ts'
 import profile from './backend-profile.json' with { type: 'json' }
+import { output, receiptEvidence, workflowContract } from './v8.ts'
+
+export { workflowContract } from './v8.ts'
 
 /** Canonical plugin identity and native loader name. */
 export const name = 'gis-3d-web'
@@ -111,13 +114,17 @@ const counts = z.strictObject({
   primitives: z.int().min(1).max(8), vertices: z.int().min(3).max(limits.maxVertices),
   triangles: z.int().min(1).max(limits.maxTriangles),
 })
+const coordinate = z.number().min(-limits.maxLocalPositionM).max(limits.maxLocalPositionM)
+const xyz = z.tuple([coordinate, coordinate, coordinate])
+const modelBounds = z.strictObject({ minM: xyz, maxM: xyz })
+  .refine(value => value.minM.every((min, axis) => min <= (value.maxM[axis] ?? -Infinity)))
 const identity = { python: z.string().regex(/^3\.14\.\d+$/u), version: z.literal(profile.version) }
 const workerReply = z.discriminatedUnion('status', [
   z.strictObject({ status: z.literal('ready'), ...identity }),
   z.strictObject({ status: z.literal('error'), code: z.enum([
     'BACKEND_UNAVAILABLE', 'BACKEND_FAILED', 'INVALID_GLB', 'UNSUPPORTED_GLB', 'EXTERNAL_RESOURCE', 'BUDGET_EXCEEDED',
   ]) }),
-  z.strictObject({ status: z.literal('ok'), ...identity, counts }),
+  z.strictObject({ status: z.literal('ok'), ...identity, counts, bounds: modelBounds }),
 ])
 
 function textAsHtml(value: string) {
@@ -137,8 +144,13 @@ async function makeViewer(data: object, signal: AbortSignal) {
     "script-src 'sha256-" + tagHash(script) + "'", "style-src 'sha256-" + tagHash(css) + "'",
   ].join('; ')
   const fields = { POLICY: policy, SCRIPT: script, STYLE: css, LICENSE: textAsHtml(license), DATA: embedded }
+  if (Object.keys(fields).some(key => template.split('__' + key + '__').length !== 2)) return fail('OUTPUT_QC_FAILED')
   const html = Buffer.from(template.replace(/__(POLICY|SCRIPT|STYLE|LICENSE|DATA)__/gu, (_, key: keyof typeof fields) => fields[key]))
-  if (html.length > limits.maxViewerBytes || !html.includes(embedded)) return fail('OUTPUT_QC_FAILED')
+  const dataTag = '<script id="viewer-data" type="application/json">'
+  const rendered = html.toString('utf8')
+  const start = rendered.indexOf(dataTag)
+  const end = rendered.indexOf('</script>', start + dataTag.length)
+  if (html.length > limits.maxViewerBytes || start < 0 || end < 0 || rendered.slice(start + dataTag.length, end) !== embedded) return fail('OUTPUT_QC_FAILED')
   return { html, scriptSha256: sha(Buffer.from(script)), styleSha256: sha(Buffer.from(css)),
     licenseSha256: sha(Buffer.from(license)), embeddedDataSha256: sha(Buffer.from(embedded)) }
 }
@@ -181,7 +193,8 @@ class Runner {
   constructor(private readonly ctx: Context, private readonly delivery: ViewerDelivery, private readonly config: Pick<Config, 'workspaceRoot' | 'inputs'>) {}
 
   private async worker(stage: string, signal: AbortSignal, probe = false) {
-    const stdout = await runStaged({ worker: join(app, 'backend.py'), root: join(stage, 'input'),
+    const stdout = await runStaged({ governance: { workload: workflowContract[tool].resourceClass, cpuThreads: 1 },
+      memoryBytes: limits.maxMemoryBytes, worker: join(app, 'backend.py'), root: join(stage, 'input'),
       output: join(stage, 'result'), probe, stdoutBytes: limits.maxReplyBytes }, signal)
     const checked = workerReply.safeParse(JSON.parse(stdout))
     if (!checked.success) return fail('OUTPUT_QC_FAILED')
@@ -266,23 +279,34 @@ class Runner {
       if (sha(model) !== approved.sha256 || model.length !== Number(original.size)) return fail('OUTPUT_QC_FAILED')
       const frame = { id: approved.frameId, kind: 'LOCAL_UNREFERENCED', unit: 'm', upAxis: 'Z', modelUpAxis: approved.upAxis ?? 'Y',
         originM: approved.originM }
+      const { minM, maxM } = reply.bounds
+      const low = frame.modelUpAxis === 'Y' ? [minM[0], -maxM[2], minM[1]] : minM
+      const high = frame.modelUpAxis === 'Y' ? [maxM[0], -minM[2], maxM[1]] : maxM
+      const bounds = {
+        minM: low.map((value, axis) => value + (frame.originM[axis] ?? fail('OUTPUT_QC_FAILED'))),
+        maxM: high.map((value, axis) => value + (frame.originM[axis] ?? fail('OUTPUT_QC_FAILED'))),
+      }
       const qc = { inputIntegrity: 'PASS', staticGlbProfile: 'PASS', endpoint: 'OFFLINE_FILE',
         modelAccuracy: 'NOT_EVALUATED', browserExecution: 'REQUIRES_BROWSER' }
       const callId = String(exec.callId)
       const sessionId = String(session.id)
       const data = { schema_id: 'gis-harness/3d-web-viewer-data@1.0', callId, sessionId, frame,
         objectId: approved.objectId, sha256: approved.sha256, attribution: approved.attribution, terms: approved.terms,
-        counts: reply.counts, modelBase64: model.toString('base64') }
+        counts: reply.counts, bounds, modelBase64: model.toString('base64') }
       const { html, ...viewerDigests } = await makeViewer(data, signal)
-      const summary = {
+      const evidence = receiptEvidence(request.output_dir + '/viewer.html', html, [
+        ['vertices', reply.counts.vertices, 'vertices', 'Decoded model positions', 'counts.vertices'],
+        ['triangles', reply.counts.triangles, 'triangles', 'Decoded model triangles', 'counts.triangles'],
+      ])
+      const summary: InferValue<typeof output> = {
         schema_version: '1', ok: true, tool, call_id: callId, session_id: sessionId, profile: profile.id,
-        model_sha256: approved.sha256, objectId: approved.objectId, frame, counts: reply.counts, qc,
+        model_sha256: approved.sha256, objectId: approved.objectId, frame, counts: reply.counts, bounds, qc, evidence,
         viewer_ref: request.output_dir + '/viewer.html', viewer_sha256: sha(html), receipt_ref: request.output_dir + '/receipt.json',
       }
       const products: Record<string, Buffer> = { 'viewer.html': html, 'summary.json': jsonBytes(summary) }
       products['receipt.json'] = jsonBytes({
         schema_id: 'gis-harness/3d-web-viewer-receipt@1.0', plugin: name, pluginVersion: '0.1.0', tool, callId, sessionId,
-        parameters: request, input: { ...approved, bytes: model.length }, frame,
+        ...evidence, bounds, parameters: request, input: { ...approved, bytes: model.length }, frame,
         backend: { name: profile.name, version: reply.version, variant: profile.variant, python: reply.python },
         viewer: { renderer: profile.renderer, webApi: 'WebGL2', interactionSchema: 'gis-harness/3d-web-pick@1.0',
           ...viewerDigests }, qc,
@@ -308,6 +332,7 @@ class Runner {
       }
       if (error instanceof ViewerError) throw error
       if (signal.aborted) return fail(timeout.aborted && !exec.signal.aborted && !this.lifetime.signal.aborted ? 'TIMEOUT' : 'CANCELLED')
+      if (error instanceof SandboxError && error.denial) throw error
       return fail('OUTPUT_QC_FAILED')
     } finally {
       if (!this.uncertain) await this.remove(stage)
@@ -345,7 +370,7 @@ export async function apply(ctx: Context, config: Config) {
       model_sha256: { type: 'string', required: true, description: 'Exact lowercase SHA-256 of the approved GLB' },
       output_dir: { type: 'string', required: true, description: 'A new runs/name in the Session workspace' },
     },
-    output: { schema: { type: 'object', additionalProperties: true },
+    output: { schema: output,
       render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }] },
     execute(args, exec) {
       const request = requestSpec.safeParse(args)

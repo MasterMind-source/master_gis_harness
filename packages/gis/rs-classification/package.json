@@ -75,5 +75,66 @@
     "artifactKinds": [],
     "runtimeLayer": "local",
     "permissions": {}
+  },
+  "workflowContract": {
+    "raster.classification.agreement": {
+      "toolName": "raster.classification.agreement",
+      "contractVersion": "1",
+      "inputs": [
+        {
+          "name": "caseRef",
+          "dataType": "approved-classification-case",
+          "crsPolicy": "not_spatial",
+          "unitPolicy": "unitless",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "name": "result",
+          "dataType": "classification-agreement-receipt",
+          "crsPolicy": "not_spatial",
+          "unitPolicy": "unitless"
+        }
+      ],
+      "sideEffects": "workspace_write",
+      "authScope": "session_tool",
+      "resourceClass": "raster_heavy",
+      "idempotent": false
+    },
+    "raster.reference_mask.prepare": {
+      "toolName": "raster.reference_mask.prepare",
+      "contractVersion": "1",
+      "inputs": [
+        {
+          "name": "inputRaster",
+          "dataType": "raster",
+          "crsPolicy": "any_declared",
+          "unitPolicy": "any_declared",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "name": "output",
+          "dataType": "raster",
+          "crsPolicy": "same_as_input",
+          "unitPolicy": "same_as_input",
+          "sameAsInput": "inputRaster"
+        }
+      ],
+      "sideEffects": "workspace_write",
+      "authScope": "session_tool",
+      "resourceClass": "raster_heavy",
+      "idempotent": false
+    }
+  },
+  "resourceBudget": {
+    "workload": "raster_heavy",
+    "execution": "sandbox",
+    "cpuThreads": 1,
+    "allowGpu": false,
+    "training": false,
+    "gdalCacheMiB": 32
   }
 }

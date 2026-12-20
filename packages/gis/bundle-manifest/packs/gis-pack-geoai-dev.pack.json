@@ -3,7 +3,9 @@
   "kind": "extension",
   "plugins": [
     "gis-agent-plugin-creation",
-    "gis-geoai-lab"
+    "gis-geoai-lab",
+    "gis-geoai-tabular-ml",
+    "gis-geoai-vision-guide"
   ],
   "requiresSeparateAuthorization": true
 }
