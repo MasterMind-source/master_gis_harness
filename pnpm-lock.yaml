@@ -12739,6 +12739,9 @@ importers:
 
   packages/gis/ext-qgis-processing:
     dependencies:
+      '@deepseek-ai/dsh-gis-agent-plugin-creation':
+        specifier: workspace:*
+        version: link:../agent-plugin-creation
       '@deepseek-ai/dsh-gis-asset-registry':
         specifier: workspace:*
         version: link:../asset-registry
@@ -13227,6 +13230,9 @@ importers:
       '@deepseek-ai/dsh-gis-plugin-catalog':
         specifier: workspace:*
         version: link:../plugin-catalog
+      '@deepseek-ai/dsh-gis-qgis-studio':
+        specifier: workspace:*
+        version: link:../qgis-studio
       '@deepseek-ai/dsh-gis-sandbox-runner':
         specifier: workspace:*
         version: link:../sandbox-runner
@@ -13744,6 +13750,9 @@ importers:
 
   packages/gis/qgis-studio:
     dependencies:
+      '@deepseek-ai/dsh-gis-asset-registry':
+        specifier: workspace:*
+        version: link:../asset-registry
       '@deepseek-ai/dsh-tools':
         specifier: workspace:*
         version: link:../../core/tools

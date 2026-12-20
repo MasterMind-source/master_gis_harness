@@ -1,7 +1,7 @@
 /** Session-owned project lifetimes. Only trusted Host code can supply an approved project binding. */
 import type { Context } from '@deepseek-ai/cordis'
 import type { z } from 'zod'
-import { StudioError, draftGuard, wire } from './protocol.ts'
+import { StudioError, draftGuard, wire, type DraftRecovery, type FrameKey } from './protocol.ts'
 import { Project, type LeaseKey, type ProjectLease } from './project.ts'
 import type { ModeBWorker, ProjectBinding } from './worker.ts'
 import { ModeAAdapter, studioConfig, type ModeAConfig } from './mode-a.ts'
@@ -116,16 +116,22 @@ export class QgisStudio {
     return project
   }
 
-  /** @param root - Authorized workspace from the caller's Session.
-   * @returns Bounded discovery results for the project picker.
+  /** Discover eligible QGIS files in the workspace without opening them.
+   * @param root - Authorized workspace from the caller's Session.
+   * @returns Sorted workspace-relative paths and whether the scan reached its entry or result limit.
    */
-  listProjects(root: string) { return workspaceProjects(root) }
+  listProjects(root: string): Promise<{ projects: string[]; truncated: boolean }> { return workspaceProjects(root) }
 
-  /** @param key - Lease of the outgoing project.
+  /** Replace the active Mode B project within the same Session workspace.
+   * @param key - Lease of the outgoing project.
    * @param binding - Approved target project in the same Session workspace.
    * @returns The new project's state after the old Qt process has exited.
    */
-  async switchProject(key: LeaseKey, binding: ProjectBinding) {
+  async switchProject(key: LeaseKey, binding: ProjectBinding): Promise<{
+    state: z.output<typeof wire.snapshot>
+    draftRecovery: DraftRecovery
+    lease: ProjectLease
+  }> {
     const { sessionId } = key
     if (this.switching.has(sessionId)) throw new StudioError('BUSY')
     const outgoing = this.keyed(key)
@@ -170,35 +176,57 @@ export class QgisStudio {
    */
   lease(sessionId: string): ProjectLease { return this.project(sessionId).lease }
 
-  /** @param sessionId - Authenticated Session with an open Mode B project.
+  /** Read the live Mode B state for a Session that still owns the workspace.
+   * @param sessionId - Authenticated Session with an open Mode B project.
    * @param root - Authorized workspace from the Session.
-   * @returns Project state and metadata for the recovery prompt.
+   * @returns Project state, the current lease and metadata for the recovery prompt.
    */
-  projectState(sessionId: string, root: string) {
+  projectState(sessionId: string, root: string): Promise<{
+    state: z.output<typeof wire.snapshot>
+    draftRecovery: DraftRecovery
+    lease: ProjectLease
+  }> {
     this.current(sessionId, root)
     return this.project(sessionId).state()
   }
 
-  /** @param key - Currently open Mode B project.
+  /** Restore a persisted draft into a clean Mode B project whose saved digest still matches.
+   * @param key - Currently open Mode B project.
    * @param guard - Optional identity from the last recovery prompt.
    * @param view - Canvas view or default extent.
    * @returns The recovered state and its rendered canvas.
    */
-  recoverDraft(key: LeaseKey, guard: z.input<typeof draftGuard> = {}, view?: z.input<typeof wire.view>) {
+  recoverDraft(key: LeaseKey, guard: z.input<typeof draftGuard> = {}, view?: z.input<typeof wire.view>): Promise<{
+    state: z.output<typeof wire.snapshot>
+    lease: ProjectLease
+    preview: FrameKey & Omit<z.output<typeof wire.frame>, 'png'> & { png: Buffer }
+    draftRecovery: { readonly available: false }
+  }> {
     const project = this.keyed(key)
     return project.recoverDraft(key, draftGuard.parse(guard), view === undefined ? undefined : wire.view.parse(view))
   }
 
-  /** @param key - Currently open Mode B project.
+  /** Remove the persisted draft and reload the saved project if live edits are present.
+   * @param key - Currently open Mode B project.
    * @returns The saved project state after discarding the draft.
    */
-  discardDraft(key: LeaseKey) { return this.keyed(key).discardDraft(key) }
+  discardDraft(key: LeaseKey): Promise<{
+    state: z.output<typeof wire.snapshot>
+    lease: ProjectLease
+    draftRecovery: { readonly available: false }
+  }> { return this.keyed(key).discardDraft(key) }
 
-  /** @param key - Currently open Mode B project.
+  /** Publish live Mode B edits atomically and clear their persisted draft after a successful save.
+   * @param key - Currently open Mode B project.
    * @param revision - Optional project revision being saved.
-   * @returns The clean project state and new digest.
+   * @returns The clean project state and saved file digest.
    */
-  save(key: LeaseKey, revision?: number) { return this.keyed(key).save(key, revision) }
+  save(key: LeaseKey, revision?: number): Promise<{
+    state: z.output<typeof wire.snapshot>
+    lease: ProjectLease
+    draftRecovery: { readonly available: false }
+    newSha256: string
+  }> { return this.keyed(key).save(key, revision) }
 
   /** Observe lease transitions across all open projects.
    * @param listener - Synchronous revocation observer. Invalidate tickets whenever mode leaves mode_a.

@@ -13,6 +13,12 @@
 
 参见[工作流编译器](../../packages/gis/agent-planning/README.zh.md#compile-a-workflow)和[图示例](../../packages/gis/agent-planning/tests/fixtures/gis-workflow.v2.json)。
 
+## 运行表驱动批处理
+
+以 CSV 表格或类型化清单作为批处理输入。按区域和年份等组合键配对数据源，将列绑定到输入端口，为每个条目指定不同的输出路径。审批前先查看预检结果。键缺失或重复、表结构不匹配、使用凭据列绑定输入或输出路径冲突，都会阻止编译。参见[批处理输入格式](../../packages/gis/agent-planning/README.zh.md#compile-a-workflow)。
+
+恢复运行时，如果键对应的已审批输入摘要和已验证步骤证据仍匹配，可复用已完成的结果。如果原运行已经发布到原路径，变更的条目须指定新的输出路径。对于发布前发生且已明确配置为可跳过的条目错误，宿主可跳过该条目。系统或安全故障、发布结果不明确时，宿主会停止调度。准备[交付](operations.zh.md)前，可在 JSON 或 CSV 摘要中查看逐项结果和输出路径。
+
 ## 审批、修订与恢复
 
 审批绑定 `graphDigest`、`paramsDigest`、`assetSnapshotDigest` 和 `budgetDigest`。移动画布上的节点保留执行指纹。执行输入变化会使受影响的节点和后继节点失效。宿主按工作流修订和租约世代限制写入，以 SQLite WAL 保存运行及节点、样本和成果状态，并在提交输出前记录发布意图。扇出按样本串行处理。

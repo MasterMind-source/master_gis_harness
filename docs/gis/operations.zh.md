@@ -16,7 +16,15 @@
 
 每次沙箱计算启动一个临时工作进程，在受支持的 Linux 宿主上使用 `L1_BWRAP`，或使用预置本地镜像运行禁网的 `L1_OCI`。运行器验证冻结的输入副本，提供独立的暂存和输出空间，并在回读检查后以排他方式原子发布成果。GeoPackage 输入使用包含已提交 WAL 数据的 SQLite 快照。源文件和已有目的文件均保留。参见[沙箱运行器](../../packages/gis/sandbox-runner/README.zh.md#data-integrity)。
 
+科学数据解码使用固定的本地 OCI 镜像，运行时禁网且禁止拉取镜像。解码 NetCDF、HDF5 或 Zarr 时，可按变量、时间和层级选取数据，并用质量标记屏蔽不合格的像元。同一工具也支持读取本地云优化 GeoTIFF（COG）和 GeoParquet。输出格式取决于输入及所选条件。参见[科学数据格式参考](../../packages/gis/io-convert/README.zh.md#use-this-package)。
+
+支持流式处理的栅格运算按大小受限的窗口读写。运行器以流式方式传输暂存文件，并在发布前核对摘要。科学计算可申请 1、2 或 4 GiB 内存，以及独立的磁盘暂存空间。参见[栅格运行时](../../packages/gis/raster-runtime/README.zh.md#usage)。
+
 `gis.receipt.v2` 来源记录将输出及已验证事实关联到生成它们的调用。使用 `gis.delivery.export` 的 `bundle-typed-v2` 模式，凭已记录的生产调用 ID 打包同一来源 Session 内最多八件获准成果。导出器加入报告和 SHA-256 清单，发布前回读 ZIP。发布结果不明确时，先检查现场再重试。凭据和归档核对提供字节完整性及已声明质检项的证据。专业结论仍需结合源数据评估。参见[交付约定](../../packages/gis/delivery-export/README.zh.md)。
+
+工作流完成后，宿主集成可导出包含已验证成果和校验清单的工程 ZIP，也可导出研究用 RO-Crate 1.1 ZIP。研究归档打包轻量图表、表格与报告，并附上 JSON-LD 元数据和步骤凭据。大型影像和其他源数据集以已记录或已核验的标识引用。批量交付可附带逐项 JSON 和 CSV 摘要。研究元数据会遮盖凭据字段和本地绝对路径。参见[交付参考](../../packages/gis/delivery-export/README.zh.md#dev-note)。
+
+<a id="pin-hot-plug-assets"></a>
 
 ## 固定热插拔资产快照
 
@@ -24,6 +32,8 @@
 
 为调用或工作流固定 `assetSnapshotDigest`。TypeScript 校验器和 Python 工作进程解析同一快照，在使用前验证所选内容的字节。固定的快照缺失或损坏时停止操作。激活集变更适用于新请求，进行中的请求继续持有原快照。参见[资产注册表](../../packages/gis/asset-registry/README.zh.md#read-a-pinned-snapshot)。
 
-## 在宿主审查下编写插件
+## 审批并激活扩展
 
-`agent-plugin-creation` 先检查是否有已获准且可复用的工具。经单独授权后，宿主可以生成候选脚手架，在不加载候选代码的情况下试运行其声明的沙箱 I/O，并审查确切的文件树。签名需要通过审查并使用宿主保管的 Ed25519 密钥。每次使用前重新验证签名发行物和当前撤销检查点。撤销状态缺失或过期、签名无效，或插件摘要、密钥或发行 ID 已撤销时，一律拒绝使用。脚手架提供源文件指纹工作进程。试运行通过仅确认经审查的 I/O 行为。参见[插件编写服务](../../packages/gis/agent-plugin-creation/README.zh.md)。
+具备开发授权的宿主先检查是否有可复用的工具，再为扩展生成脚手架。宿主也可导入算子包或编解码器包供审查。候选扩展的文件会经过检查，候选扩展使用样例输入在离线沙箱中试运行。试运行通过并获得明确的人工批准后，才可签名并激活快照。参见[扩展编写指南](../../packages/gis/agent-plugin-creation/README.zh.md)。
+
+获批的算子和编解码器在下次解析时即可使用，无需重启工作台。可选择签名快照或回滚到先前版本，并为已审查的工作流固定快照标识。运行器复核签名和文件内容，仅以只读方式挂载通过验证的载荷。纯数据资产包由独立的注册表管理。参见[热插拔资产](#pin-hot-plug-assets)和 [QGIS Processing 扩展](qgis-studio.zh.md#run-qgis-processing-recipes)。

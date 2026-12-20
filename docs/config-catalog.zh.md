@@ -1853,7 +1853,7 @@ export interface EngineConfig {
 ## `@deepseek-ai/dsh-gis-data-preview`
 
 - `inject`: `workspaceFiles` · `typert`
-- `source`: [`packages/gis/data-preview/src/index.ts:42`](../packages/gis/data-preview/src/index.ts)
+- `source`: [`packages/gis/data-preview/src/index.ts:38`](../packages/gis/data-preview/src/index.ts)
 
 ```ts config-catalog
 /** Explicit deployment choices; no engine selection or analysis ownership. */
@@ -2224,7 +2224,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-gis-ext-qgis-processing`
 
 - `inject`: `tools` · `sandboxPolicy`
-- `source`: [`packages/gis/ext-qgis-processing/src/index.ts:19`](../packages/gis/ext-qgis-processing/src/index.ts)
+- `source`: [`packages/gis/ext-qgis-processing/src/index.ts:22`](../packages/gis/ext-qgis-processing/src/index.ts)
 
 ```ts config-catalog
 /** Host deployment settings for this plugin. */
@@ -2243,6 +2243,10 @@ export interface Config {
   backendVersion: string
   /** Canonical root of a GIS asset registry enabled for recipe packs. */
   assetRegistryRoot?: string
+  /** Host-owned directory containing active.json and signed snapshots. */
+  extensionStoreRoot?: string
+  /** Independently pinned Ed25519 public PEM outside the store. */
+  extensionPublicKeyPath?: string
 }
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-gis-ext-qgis-processing -->
@@ -2737,7 +2741,7 @@ export interface Config {
   python: string
   /** Enable the unified native layout and atlas tool. */
   cartography?: boolean
-  /** Canonical host registry root for hot-plug SVG symbols. */
+  /** Canonical host registry root for SVG symbols, QML styles and QPT templates. */
   registryRoot?: string
   /** Canonical Linux directories allowed to contain Session workspaces. */
   trustedRoots: string[]
@@ -3274,7 +3278,7 @@ export interface Limits {
 ## `@deepseek-ai/dsh-gis-qgis-studio`
 
 - `inject`: `tools`
-- `source`: [`packages/gis/qgis-studio/src/index.ts:22`](../packages/gis/qgis-studio/src/index.ts)
+- `source`: [`packages/gis/qgis-studio/src/index.ts:26`](../packages/gis/qgis-studio/src/index.ts)
 
 ```ts config-catalog
 /** Host settings for tool-authorized projects and optional desktop streaming. */
@@ -3285,17 +3289,22 @@ export interface Config extends ModeAConfig {
   python?: string | undefined
   /** Worker request deadline in milliseconds, defaulting to 15000. */
   timeoutMs?: number | undefined
+  /** Canonical root of the approved GIS asset registry. */
+  registryRoot?: string | undefined
 }
 
 /** Host overrides for desktop launch and ticket expiry. */
 export interface ModeAConfig {
   /** Absolute paths overriding executable discovery for individual helpers. */
-  helpers?: Partial<Record<Helper, string | undefined>> | undefined
+  helpers?: ModeAHelpers | undefined
   /** Lifetime of a single-use desktop ticket in milliseconds, from 1 to 60000. */
   ticketTtlMs?: number | undefined
 }
 
-type Helper = typeof names[number]
+/** Operator-provided executable overrides for the Xpra desktop. */
+export type ModeAHelpers = Partial<Record<Helper, string | undefined>>
+
+type Helper = typeof modeAHelpers[number]
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-gis-qgis-studio -->
 

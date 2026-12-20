@@ -17,20 +17,20 @@ English | [中文](README.zh.md)
 Master GIS Harness is a GIS engineering workbench built on [DeepSeek Harness (DSH)](https://github.com/deepseek-ai/deepseek-harness) and [Cordis](https://github.com/cordiverse/cordis). Use the desktop launcher or Web interface to manage workspaces, orchestrate spatial analysis, inspect results and deliver artifacts.
 
 - **Spatial analysis.** Call engines such as GDAL/OGR, PROJ, PyQGIS, GRASS GIS, SAGA GIS, PDAL and local PostGIS through typed tools for vector, raster, remote sensing, hydrology, point cloud, surveying and photogrammetry data.
-- **Workflows and cartography.** Build approvable GIS workflows on a node canvas, preview projects in QGIS Studio, attach selected features to the conversation and produce thematic maps, layouts, labels and multi-page atlases.
+- **Workflows and cartography.** Review GIS workflows on a node canvas and run them in batches. In QGIS Studio, edit styles, filters and layouts, attach selected features to the conversation and recover unsaved changes from a draft.
 - **GeoAI.** Plan experiments using hardware that can run inside the sandbox. Prepare spatial samples and fit tabular models on CPU, or use reviewed GPU drivers to train vision models and inspect their artifacts offline.
 
 <a id="architecture"></a>
 
 ## 2 · Architecture and core capabilities
 
-The launcher verifies packs, isolates instances and keeps model credentials on the host. The workbench supplies authorized workspace context and activates tools on demand. Compute tools use one-shot `L1_BWRAP` or `L1_OCI` sandboxes, read immutable input snapshots and publish atomically after readback checks. The workbench shows artifact lineage and `verifiedFacts` in `gis.receipt.v2` and supports typed multi-artifact ZIP delivery.
+The launcher verifies packs, isolates instances and keeps model credentials on the host. The workbench supplies authorized workspace context and activates tools on demand. Compute tools read frozen inputs in disposable sandboxes and publish after readback. The local scientific container supports multidimensional data and windowed raster processing. Completed workflows can be packaged as engineering ZIPs or research RO-Crates through the Host.
 
 <a id="plugin-architecture"></a>
 
 ### Plugin catalog
 
-The [plugin catalog](packages/gis/plugin-catalog/README.md) defines **120 canonical GIS plugins and 155 tools**. It includes **118 locally deployable plugins** and two deferred cloud connectors, `gis-ext-earth-engine` and `gis-ext-ogc-processes`. Tool availability depends on the selected profile, engine readiness and Session authorization.
+The [plugin catalog](packages/gis/plugin-catalog/README.md) defines **120 canonical GIS plugins, 158 tools and 110 workflow contracts**. It includes **118 locally deployable plugins** and two deferred cloud connectors, `gis-ext-earth-engine` and `gis-ext-ogc-processes`. Tool availability depends on the selected profile, engine readiness and Session authorization.
 
 <a id="packs"></a>
 
@@ -40,7 +40,7 @@ The distribution includes **20 balanced offline `.dspack` packs** plus **5 legac
 
 ### Product guides
 
-- [Packs, secure execution and delivery](docs/gis/operations.md)
+- [Offline packs, scientific data, delivery and extensions](docs/gis/operations.md)
 - [Node workflows and approvals](docs/gis/workflows.md)
 - [QGIS Studio and professional cartography](docs/gis/qgis-studio.md)
 - [GeoAI hardware planning, training and offline evaluation](docs/gis/geoai.md)

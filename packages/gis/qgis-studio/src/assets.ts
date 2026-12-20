@@ -13,7 +13,9 @@ export type XmlAssetReference = z.input<typeof assetReference>
 /** Identity of the exact checked document applied by QGIS. */
 export type XmlAssetMetadata = z.output<typeof assetMetadata>
 
-/** @internal Packaged Qt binding helpers, also staged with the production worker. */
+/** Path to the packaged Qt binding helpers staged with the production worker.
+ * @internal
+ */
 export const qgisAssetBindings = fileURLToPath(new URL('../workers/asset_bindings.py', import.meta.url))
 
 /** @param root - Operator-configured registry path. @returns Whether it is a canonical absolute path. */

@@ -360,6 +360,24 @@ Session previews and owner-only Studio desktop requests. File reads require depl
  */
 @Remote async qgisFrame(workspaceFileScope: WorkspaceFileScope, path: string, pixel: QgisPixel | null, signal: AbortSignal): Promise<QgisFrameResult>
 
+/** Run a layer command against the owner's currently displayed Studio frame.
+ * @param workspaceFileScope - Authenticated Session and workspace.
+ * @param path - Relative name of the already open project.
+ * @param frameKey - Revision and sequence of the displayed PNG.
+ * @param command - Layer edit, attribute query or selection.
+ * @param signal - Request lifetime.
+ * @returns A structured refusal or the worker result, including redraw status for an acknowledged mutation.
+ */
+@Remote async qgisInteract(workspaceFileScope: WorkspaceFileScope, path: string, frameKey: QgisFrameKey, command: QgisInteraction, signal: AbortSignal): Promise<QgisInteractionResult>
+
+/** Manage the owner's Mode B project and its print layouts under the Studio lease.
+ * @param workspaceFileScope - Authenticated Session and workspace.
+ * @param request - Requested Studio project or layout action.
+ * @param signal - Invocation lifetime.
+ * @returns Authorized state or a path-free refusal. The caller must read current state after an uncertain mutation.
+ */
+@Remote async qgisProject(workspaceFileScope: WorkspaceFileScope, request: QgisProjectRequest, signal: AbortSignal): Promise<QgisProjectResult>
+
 /** Dispatch a desktop tool for the owner of the current Gateway invocation.
  * @param workspaceFileScope - Authenticated Session workspace.
  * @param action - Start a helper or mint a single-use ticket.
@@ -578,18 +596,60 @@ The Host owns approval and file access. Each Session has at most one live projec
  */
 async open(sessionId: string, binding: ProjectBinding): Promise<ModeBWorker>
 
+/** Discover eligible QGIS files in the workspace without opening them.
+ * @param root - Authorized workspace from the caller's Session.
+ * @returns Sorted workspace-relative paths and whether the scan reached its entry or result limit.
+ */
+listProjects(root: string): Promise<{ projects: string[]; truncated: boolean }>
+
+/** Replace the active Mode B project within the same Session workspace.
+ * @param key - Lease of the outgoing project.
+ * @param binding - Approved target project in the same Session workspace.
+ * @returns The new project's state after the old Qt process has exited.
+ */
+async switchProject(key: LeaseKey, binding: ProjectBinding): Promise<{ state: z.output<typeof wire.snapshot> draftRecovery: DraftRecovery lease: ProjectLease }>
+
 /** Require the workspace that owns the open project.
  * @param sessionId - Authenticated Session.
  * @param root - Current Session workspace.
+ * @param key - Optional lease of an existing project viewer.
  * @returns The bound worker. A workspace change requires another grant.
  */
-current(sessionId: string, root: string): ModeBWorker
+current(sessionId: string, root: string, key?: LeaseKey): ModeBWorker
 
 /** Read the current desktop lease without changing its generation.
  * @param sessionId - Authenticated Session.
  * @returns Live metadata for checking a ticket before every desktop connection.
  */
 lease(sessionId: string): ProjectLease
+
+/** Read the live Mode B state for a Session that still owns the workspace.
+ * @param sessionId - Authenticated Session with an open Mode B project.
+ * @param root - Authorized workspace from the Session.
+ * @returns Project state, the current lease and metadata for the recovery prompt.
+ */
+projectState(sessionId: string, root: string): Promise<{ state: z.output<typeof wire.snapshot> draftRecovery: DraftRecovery lease: ProjectLease }>
+
+/** Restore a persisted draft into a clean Mode B project whose saved digest still matches.
+ * @param key - Currently open Mode B project.
+ * @param guard - Optional identity from the last recovery prompt.
+ * @param view - Canvas view or default extent.
+ * @returns The recovered state and its rendered canvas.
+ */
+recoverDraft(key: LeaseKey, guard: z.input<typeof draftGuard> = {}, view?: z.input<typeof wire.view>): Promise<{ state: z.output<typeof wire.snapshot> lease: ProjectLease preview: FrameKey & Omit<z.output<typeof wire.frame>, 'png'> & { png: Buffer } draftRecovery: { readonly available: false } }>
+
+/** Remove the persisted draft and reload the saved project if live edits are present.
+ * @param key - Currently open Mode B project.
+ * @returns The saved project state after discarding the draft.
+ */
+discardDraft(key: LeaseKey): Promise<{ state: z.output<typeof wire.snapshot> lease: ProjectLease draftRecovery: { readonly available: false } }>
+
+/** Publish live Mode B edits atomically and clear their persisted draft after a successful save.
+ * @param key - Currently open Mode B project.
+ * @param revision - Optional project revision being saved.
+ * @returns The clean project state and saved file digest.
+ */
+save(key: LeaseKey, revision?: number): Promise<{ state: z.output<typeof wire.snapshot> lease: ProjectLease draftRecovery: { readonly available: false } newSha256: string }>
 
 /** Observe lease transitions across all open projects.
  * @param listener - Synchronous revocation observer. Invalidate tickets whenever mode leaves mode_a.

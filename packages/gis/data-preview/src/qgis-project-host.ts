@@ -74,9 +74,10 @@ function layerMetadata(layers: QgisLayer[]): QgisLayer[] {
   return layers.map(({ layerId, name, kind, visible }) => ({ layerId, name, kind, visible }))
 }
 
-/** @param worker - Active Studio worker.
+/** Attach layer metadata from the same project revision as the rendered frame.
+ * @param worker - Active Studio worker.
  * @param frame - Frame already verified by Studio.
- * @returns Frame plus editable layer metadata when the revision still matches.
+ * @returns The frame with edit metadata. Rejects if the project revision has changed.
  */
 export async function editableFrame(worker: StudioWorker, frame: QgisFrame & StudioView): Promise<QgisFrame> {
   const { project, layers } = await worker.inspect()
@@ -113,7 +114,8 @@ async function enterWorkspace(ctx: Context, scope: WorkspaceFileScope, args: Ent
   return result?.isError === false ? result : undefined
 }
 
-/** @param error - A worker or Studio failure.
+/** Map a Studio failure to a sidebar code without exposing Host paths or error messages.
+ * @param error - A worker or Studio failure.
  * @returns A path-free failure category for the sidebar.
  */
 export function projectError(error: unknown): QgisProjectError {
@@ -166,13 +168,14 @@ function sameDraft(draft: QgisDraftRecovery, expected: QgisDraftIdentity): draft
     && draft.projectDigest === expected.projectDigest
 }
 
-/** @param ctx - Owner invocation's Host context.
+/** Run an owner operation against the live Session workspace and Studio service.
+ * @param ctx - Owner invocation's Host context.
  * @param studio - Studio registry admitted for this invocation.
  * @param scope - Resolved Session workspace.
  * @param deployment - Canonical deployment root for previews.
  * @param request - Approved project or layout operation.
  * @param signal - Combined invocation and peer lifetime.
- * @returns Current project, list or layout data at an admitted revision.
+ * @returns Authorized project, list or layout data, or a path-free failure code.
  */
 export async function runStudioProject(ctx: Context, studio: Studio, scope: WorkspaceFileScope, deployment: string,
   request: QgisProjectRequest, signal: AbortSignal): Promise<QgisProjectResult> {

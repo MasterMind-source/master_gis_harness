@@ -13,6 +13,12 @@ A `gis-workflow.v2.json` file describes a directed acyclic graph (DAG) of typed 
 
 See the [graph compiler](../../packages/gis/agent-planning/README.md#compile-a-workflow) and its [example graph](../../packages/gis/agent-planning/tests/fixtures/gis-workflow.v2.json).
 
+## Run a table-driven batch
+
+Use a CSV table or typed manifest as the source for a batch. Pair sources by a composite key such as region and year, bind columns to input slots, and give each item a distinct output path. Review the preflight before approval. Missing or duplicate keys, mismatched schemas, credential columns used for bindings, and colliding destinations block compilation. See the [batch input format](../../packages/gis/agent-planning/README.md#compile-a-workflow).
+
+Resume reuses completed work for a key when the approved input digest and verified step evidence still match. A changed item needs a new destination if the earlier run published to the original path. The Host can skip explicitly configured item errors before publication. System and security failures or an uncertain publication stop dispatch. Review per-item outcomes and output paths in the JSON or CSV summary before preparing [delivery](operations.md).
+
 ## Approval, revisions and recovery
 
 The approval pins `graphDigest`, `paramsDigest`, `assetSnapshotDigest` and `budgetDigest`. Canvas position changes preserve execution fingerprints. Changes to execution inputs invalidate affected nodes and their descendants. The Host fences writes by workflow revision and lease generation, stores runs and node, sample and artifact state in SQLite WAL, and records publication intent before committing outputs. Fan-out processes samples serially.

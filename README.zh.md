@@ -17,20 +17,20 @@
 Master GIS Harness 是基于 [DeepSeek Harness（DSH）](https://github.com/deepseek-ai/deepseek-harness) 和 [Cordis](https://github.com/cordiverse/cordis) 的 GIS 工程工作台。通过桌面启动器或 Web 界面管理工作区，编排空间分析，检查成果并交付。
 
 - **空间分析。** 通过类型化工具调用 GDAL/OGR、PROJ、PyQGIS、GRASS GIS、SAGA GIS、PDAL 和本地 PostGIS 等引擎，处理矢量、栅格、遥感、水文、点云、测绘和摄影测量数据。
-- **工作流与制图。** 在节点画布编排可审批的 GIS 工作流，在 QGIS Studio 预览项目并把要素选回对话，制作专题图、布局、标签和多页图集。
+- **工作流与制图。** 在节点画布审查 GIS 工作流并批量运行。在 QGIS Studio 中编辑样式、筛选条件和布局，将选中的要素附加到对话，并从草稿恢复未保存的修改。
 - **GeoAI。** 根据沙箱中实际可运行的硬件规划实验，使用 CPU 准备空间样本、运行表格模型，或用经审查的 GPU 驱动训练视觉模型并离线检查产物。
 
 <a id="architecture"></a>
 
 ## 2 · 架构与核心能力
 
-启动器验证业务包、隔离实例，并将模型凭据保留在宿主侧。工作台向 agent 提供获准的工作区上下文，按需激活工具。计算工具使用一次性 `L1_BWRAP` 或 `L1_OCI` 沙箱，读取不可变输入快照，回读检查后原子发布成果。工作台用 `gis.receipt.v2` 展示来源和 `verifiedFacts`，并支持类型化的多成果 ZIP 交付。
+启动器验证业务包、隔离实例，并将模型凭据保留在宿主侧。工作台提供获准的工作区上下文，按需激活工具。计算工具在一次性沙箱中读取冻结的输入，回读检查后发布成果。本地科学计算容器支持多维数据和分窗口栅格处理。宿主可将已完成的工作流打包为工程 ZIP 或研究 RO-Crate。
 
 <a id="plugin-architecture"></a>
 
 ### 插件目录
 
-[插件目录](packages/gis/plugin-catalog/README.zh.md)收录 **120 个规范 GIS 插件、155 个工具**。其中 **118 个插件可在本地部署**，另有两个延后开放的云连接器 `gis-ext-earth-engine` 和 `gis-ext-ogc-processes`。具体工具由所选配置、引擎可用性和 Session 授权决定。
+[插件目录](packages/gis/plugin-catalog/README.zh.md)收录 **120 个规范 GIS 插件、158 个工具和 110 项工作流约定**。其中 **118 个插件可在本地部署**，另有两个延后开放的云连接器 `gis-ext-earth-engine` 和 `gis-ext-ogc-processes`。具体工具由所选配置、引擎可用性和 Session 授权决定。
 
 <a id="packs"></a>
 
@@ -40,7 +40,7 @@ Master GIS Harness 是基于 [DeepSeek Harness（DSH）](https://github.com/deep
 
 ### 产品指南
 
-- [业务包、安全执行与成果交付](docs/gis/operations.zh.md)
+- [离线业务包、科学数据、成果交付与扩展](docs/gis/operations.zh.md)
 - [节点工作流与审批](docs/gis/workflows.zh.md)
 - [QGIS Studio 与专业制图](docs/gis/qgis-studio.zh.md)
 - [GeoAI 硬件规划、训练与离线评估](docs/gis/geoai.zh.md)

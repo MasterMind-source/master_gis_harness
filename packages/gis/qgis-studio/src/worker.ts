@@ -20,6 +20,7 @@ export interface ProjectBinding {
 }
 
 type DisplayedFrame = FrameKey & z.output<typeof wire.frame> & { selection: z.output<typeof wire.selection> | null }
+type RenderedFrame = FrameKey & Omit<z.output<typeof wire.frame>, 'png'> & { png: Buffer }
 type Checkpoint = z.output<typeof wire.checkpoint>
 
 interface DraftWriter {
@@ -278,7 +279,7 @@ export class ModeBWorker {
    */
   async render(
     view: z.input<typeof wire.view>, revision: number = this.revision,
-  ): Promise<FrameKey & Omit<z.output<typeof wire.frame>, 'png'> & { png: Buffer }> {
+  ): Promise<RenderedFrame> {
     return this.draw(view, revision, false)
   }
 
@@ -389,7 +390,9 @@ export class ModeBWorker {
    * @param input - A style, filter, attribute, selection or layout command.
    * @returns The command result and revision. Accepted edits invalidate the rendered frame.
    */
-  async interact(revision: number, input: z.input<typeof wire.interaction>) {
+  async interact(
+    revision: number, input: z.input<typeof wire.interaction>,
+  ): Promise<z.output<typeof wire.interactionResult> & { projectRevision: number }> {
     const parsed = wire.interaction.safeParse(input)
     if (!parsed.success || !Number.isSafeInteger(revision) || revision < 0) throw new StudioError('INVALID_INPUT')
     const command = parsed.data
@@ -405,13 +408,22 @@ export class ModeBWorker {
    * @param revision - Required project revision.
    * @returns A bounded PNG and the applied template and style identities.
    */
-  async renderLayout(layoutId: string, revision: number) {
+  async renderLayout(
+    layoutId: string, revision: number,
+  ): Promise<FrameKey & Omit<z.output<typeof wire.layoutFrame>, 'png'> & { png: Buffer }> {
     const { value, requestSeq } = await this.request('renderLayout', { layoutId }, wire.layoutFrame, { expected: revision })
     return { ...value, projectRevision: revision, requestSeq, png: Buffer.from(value.png, 'base64') }
   }
 
   /** @returns Accessors for the Project that owns the lock and suspended admission. */
-  [modeBControl]() {
+  [modeBControl](): {
+    draftApplied: boolean
+    revisionFloor(floor: number): void
+    inspect(): Promise<z.output<typeof wire.snapshot>>
+    restore(checkpoint: Checkpoint, expected: number): Promise<z.output<typeof wire.snapshot>>
+    stage(file: string, expected: number): Promise<z.output<typeof wire.staged>>
+    preview(view: z.input<typeof wire.view> | undefined, expected: number): Promise<RenderedFrame>
+  } {
     return {
       draftApplied: this.draftApplied,
       revisionFloor: (floor: number) => {
@@ -436,7 +448,7 @@ export class ModeBWorker {
    * @param drain - Allow accepted operations to finish before stopping the child.
    * @returns Completion of teardown, including any startup already in progress.
    */
-  async close(drain = false): Promise<void> {
+  async close(drain: boolean = false): Promise<void> {
     this.draining = true
     if (drain) await this.tail
     this.stopped = true

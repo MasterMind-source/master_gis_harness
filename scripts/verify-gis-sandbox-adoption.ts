@@ -22,6 +22,9 @@ const hostCalls = new Map([
   [extensionAuditFile, [extensionAuditCall]],
   ['asset-registry/src/sanitize.ts', ["execFile(hostPython(), ['-IB', xmlHelper, extension],"]],
   ['asset-registry/src/storage.ts', ["spawn(hostPython(), ['-IBc', 'import fcntl; fcntl.flock(3, fcntl.LOCK_EX)'],"]],
+  // Processing parses signed bytes from stdin. Only a sandbox worker loads the artifact.
+  ['ext-qgis-processing/src/custom.ts', ["execFile('/usr/bin/python3', ['-I', '-B', '-S', audit, kind], "
+    + '{ env: {}, signal, timeout: 5000, maxBuffer: 1024 }, (cause, stdout) =>']],
   ['sandbox-runner/hardware/index.mjs', ['spawnSync(command, args,']],
   ['sandbox-runner/src/gpu-telemetry.ts', ["execFileSync('nvidia-smi', args,"]],
   ['launcher-core/src/containers.ts', ['execFileSync(engine, args,']],
@@ -31,7 +34,13 @@ const hostCalls = new Map([
     "execFileSync(process.execPath, [join(checkout, compiler), '--pack-options'],",
     "execFileSync(process.execPath, [join(checkout, compiler), '--patch',"]],
   ['launcher-core/src/supervisor.ts', ["execFileSync('taskkill.exe',", 'spawn(process.execPath, args,']],
+  ['qgis-studio/src/assets.ts', ["execFile(process.env.GIS_HOST_PYTHON ?? '/usr/bin/python3', "
+    + "['-IB', helper, root, join(registry, '../host')], "
+    + "{ signal: options.signal, timeout: 15000, killSignal: 'SIGKILL', maxBuffer: 24 * 1024 * 1024 },"]],
   ['qgis-studio/src/lock.ts', ["spawn(binding.python, ['-I', '-B', '-S', '-c', code],"]],
+  ['qgis-studio/src/mode-a-probe.ts', ["execFile(path, ['--version'], { "
+    + "cwd: '/', env: { PATH: '/usr/bin:/bin', LANG: 'C.UTF-8' }, encoding: 'utf8', "
+    + "timeout: 1000, maxBuffer: 4096, killSignal: 'SIGKILL', },"]],
   ['qgis-studio/src/mode-a.ts', ["spawn(binding.python, ['-I', '-B', join(import.meta.dirname, '../workers/mode_a.py'), binding.workspaceRoot, binding.projectPath, String(lease.privateCopyPath), ...args],"]],
   ['qgis-studio/src/worker.ts', ["spawn(binding.python, ['-I', '-B', '-u', script, binding.workspaceRoot, binding.projectPath],"]],
 ])
@@ -193,7 +202,39 @@ for (const source of [extensionAuditCall.replace('env: {}', 'env: process.env'),
   scan(extensionAuditFile, auditImport + source, findings)
   assert.ok(findings.some(issue => issue.kind === 'process'))
 }
+for (const [file, command, replacement] of [
+  ['ext-qgis-processing/src/custom.ts', "'-S', audit,", "'-S', otherHelper,"],
+  ['qgis-studio/src/assets.ts', "['-IB', helper,", "['-IB', otherHelper,"],
+  ['qgis-studio/src/mode-a-probe.ts', "['--version']", "['--other']"],
+]) {
+  const unexpectedCalls: Issue[] = []
+  scan(file, read(file).replace(command, replacement), unexpectedCalls)
+  assert.ok(unexpectedCalls.some(issue => issue.kind === 'process'))
+}
+
+// The installed registry checker validates XML from stdin. Match its complete call at the Python scanner's AST location.
+const xmlResolver = 'qgis-studio/workers/resolve_assets.py'
+const xmlCheck = [
+  'subprocess.run([sys.executable, "-IB", str(HOST / "sanitize_xml.py"), "." + fmt],',
+  'input=data, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True, timeout=10)',
+]
+
+function reviewXmlCheck(source: string, findings: Issue[]) {
+  const lines = source.split(/\r?\n/u)
+  const sites = findings.filter(({ file, line, kind }) => file === xmlResolver && kind === 'process'
+    && xmlCheck.every((text, offset) => lines[line - 1 + offset]?.trim() === text))
+  const [site] = sites
+  if (!site || sites.length !== 1) return [...findings, { file: xmlResolver, line: 1, kind: 'expected one registry XML check' }]
+  reviewedHostCalls.push({ ...site, kind: xmlCheck.join(' ') })
+  return findings.filter(issue => issue !== site)
+}
+
+const xmlFinding = { file: xmlResolver, line: 1, kind: 'process' }
+assert.equal(reviewXmlCheck(xmlCheck.join('\n'), [xmlFinding]).length, 0)
+assert.ok(reviewXmlCheck(xmlCheck.join('\n').replace('check=True', 'shell=True'), [xmlFinding]).includes(xmlFinding))
+assert.ok(reviewXmlCheck([...xmlCheck, ...xmlCheck].join('\n'), [xmlFinding, { ...xmlFinding, line: 3 }]).includes(xmlFinding))
 reviewedHostCalls.length = 0
+
 function sources(dir: string): string[] {
   return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
     const path = join(dir, entry.name)
@@ -246,7 +287,7 @@ for (const dir of ['asset-registry/host/', 'sandbox-runner/host/']) {
 }
 const python = JSON.parse(execFileSync('python3', ['-I', '-B', join(import.meta.dirname, 'verify-gis-workers.py')],
   { cwd: root, input: JSON.stringify(workers), encoding: 'utf8' })) as { issues: Issue[]; secondary: object[] }
-issues.push(...python.issues)
+issues.push(...reviewXmlCheck(read(xmlResolver), python.issues))
 console.log(JSON.stringify({
   ok: !issues.length, root: 'packages/gis', packageCount: packages.length,
   runnerConsumers: packages.filter(pkg => pkg.adopted).length,
