@@ -15,6 +15,7 @@ import uuid
 from contextlib import ExitStack
 
 sys.path.insert(0, str(Path(__file__).parent))
+from scratch import Scratch, check_limits, remove_private
 from thread_env import thread_env
 from extension import check_payload, stage_extension
 from files import (Directory, Refusal, Snapshot, WINDOWS, leaf, parts, public_bytes, public_path,
@@ -45,6 +46,7 @@ def image_reference(engine, image):
 
 
 def check_options(config):
+    limits = check_limits(config)
     require(not {'env', 'environment', 'mounts', 'volumes', 'binds'}.intersection(config), 'CONFIG')
     require(not any(re.search(r'(?:^|_)(?:KEY|SECRET|PASSWORD|TOKEN)$', name, re.I) for name in config),
             'SECRET_DENIED')
@@ -55,6 +57,7 @@ def check_options(config):
     if 'extensionSnapshot' in config:
         require(image in ('gis-oci-cpu', 'sci') and not any(config.get(key) for key in
                 ('deployment', 'grassCrs', 'postgis', 'artifactsOnly')), 'CONFIG')
+    return limits
 
 
 def check_runtime_file(path):
@@ -137,11 +140,13 @@ def pin_bytecode_cache(config, stack):
     return directory.fd
 
 
-def command(config, folder, name, qc, args, digest, profile=False, cache_fd=None):
+def command(config, folder, name, qc, args, digest, profile=False, cache_fd=None, scratch_path=None):
     check_options(config)
     env = ENV | thread_env(config.get('memoryBytes', 2 ** 31), config.get('cpuThreads', 1), config.get('gdalCacheMiB'))
     mounts = [(folder / 'app', '/app', True), (folder / 'input', '/input', True),
               (folder / 'output', '/output', qc)]
+    if config['mode'] != 'L1_BWRAP' or config.get('deployment', {}).get('kind') not in ('wheels', 'code'):
+        mounts.append((scratch_path or folder / 'tmp', '/tmp', False))
     if 'extensionSnapshot' in config:
         mounts.append((folder / 'extension', '/extension', True))
     python = '/usr/local/bin/python3' if config.get('image') == 'sci' else '/usr/bin/python3'
@@ -157,7 +162,6 @@ def command(config, folder, name, qc, args, digest, profile=False, cache_fd=None
         deployment = config.get('deployment')
         kind = deployment['kind'] if deployment else None
         system = Path('/usr')
-        temporary = 67108864
         if deployment:
             root = Path(deployment['root'])
             require(root.is_absolute() and root.resolve(strict=True) == root and root != Path('/'), 'CONFIG')
@@ -180,7 +184,9 @@ def command(config, folder, name, qc, args, digest, profile=False, cache_fd=None
         argv = ['/usr/bin/bwrap', '--unshare-all', '--unshare-user', '--disable-userns',
                 '--die-with-parent', '--new-session', '--cap-drop', 'ALL', '--ro-bind', str(system), '/usr',
                 '--symlink', 'usr/bin', '/bin', '--symlink', 'usr/sbin', '/sbin', '--symlink', 'usr/lib', '/lib', '--symlink', 'usr/lib64', '/lib64',
-                '--dev', '/dev', '--proc', '/proc', '--size', str(temporary), '--tmpfs', '/tmp', '--clearenv']
+                '--dev', '/dev', '--proc', '/proc', '--clearenv']
+        if kind in ('wheels', 'code'):
+            argv.extend(['--size', str(temporary), '--tmpfs', '/tmp'])
         if kind == 'code':
             argv.extend(['--size', str(scratch), '--tmpfs', '/tmp/datasets'])
         else:
@@ -209,7 +215,7 @@ def command(config, folder, name, qc, args, digest, profile=False, cache_fd=None
         if kind == 'code':
             check_runtime(system)
         for path, target, readonly in mounts:
-            if target not in ('/input', '/output', '/app', '/extension') and not target.startswith('/pg/'):
+            if target not in ('/input', '/output', '/app', '/extension', '/tmp') and not target.startswith('/pg/'):
                 check_runtime(path)
             argv.extend(['--ro-bind' if readonly else '--bind', str(path), target])
         for key, value in env.items():
@@ -223,7 +229,7 @@ def command(config, folder, name, qc, args, digest, profile=False, cache_fd=None
     argv = [config['engine'], 'create', '--pull=never', '--name', name, '-i', '--network=none',
             '--read-only', '--cap-drop=ALL', '--security-opt=no-new-privileges', '--pids-limit=128',
             f'--memory={memory}', f'--memory-swap={memory}', '--user', f'{uid}:{gid}', '--workdir=/tmp',
-            '--tmpfs=/tmp:rw,nosuid,nodev,noexec,size=67108864', '--entrypoint=' + python]
+            '--entrypoint=' + python]
     if config['engine'] == 'podman':
         argv.append('--userns=keep-id')
     if peer:
@@ -370,7 +376,7 @@ def hashes(entries):
 
 class Transaction:
     def __init__(self, config, stack, check):
-        check_options(config)
+        self.address, self.quota = check_options(config)
         self.config, self.check = config, check
         self.cache_fd = pin_bytecode_cache(config, stack)
         root = Path(config['root'])
@@ -401,9 +407,14 @@ class Transaction:
         self.pinned.mkdir(mode=0o700)
         self.identity = self.pinned.lstat()
         stack.callback(self.cleanup)
-        reply(claim=dict(folder=str(self.folder), device=str(self.identity.st_dev), inode=str(self.identity.st_ino)))
         self.stage = Directory(stack, self.folder)
         require(os.path.samestat(self.identity, self.stage.identity), 'PATH_CHANGED')
+        claim = dict(folder=str(self.folder), device=str(self.identity.st_dev), inode=str(self.identity.st_ino))
+        if not config.get('artifactsOnly'):
+            self.scratch = Scratch(stack, self.stage, self.quota)
+            if self.scratch.parent is not self.stage:
+                claim['scratch'] = self.scratch.claim
+        reply(claim=claim)
         self.input, self.output, self.app = (self.stage.held / sub for sub in ('input', 'output', 'app'))
         for path in (self.input, self.output, self.app):
             path.mkdir(mode=0o700)
@@ -487,30 +498,32 @@ class Transaction:
         frozen = json.dumps(dict(files=manifest, reserve=self.reserve, oci=oci, sci=cfg['image'] == 'sci', assets=self.assets,
             workspace=cfg.get('workspace'), cwd=cfg.get('cwd'), grassCrs=cfg.get('grassCrs'), readback=message.get('readback'),
             checks=cfg.get('checks', {}), deployment=cfg.get('deployment', {}).get('kind'),
-            outputBytes=cfg['outputBytes'], memoryBytes=cfg['memoryBytes'], python=worker_python(cfg))).encode()
+            outputBytes=cfg['outputBytes'], stagingBytes=self.quota, nativeAddressSpaceBytes=self.address,
+            python=worker_python(cfg))).encode()
         (self.app / 'manifest.json').write_bytes(frozen)
         name = self.folder.name[1:]
-        argv = command(cfg, self.folder, name, qc, message['args'], hashlib.sha256(frozen).hexdigest(),
-                       profile, self.cache_fd)
-        engine = cfg['engine']
-        require(shutil.disk_usage(self.pinned).free >= self.reserve, 'DISK_FULL')
-        try:
-            if oci:
-                control(*argv)
-                argv = [engine, 'start', '-a', '-i', name]
-            self.check()
-            stdout = execute(argv, message['request'], cfg['stdoutBytes'], self.check, timings, start, self.cache_fd)
-            settle = time.monotonic_ns() if profile else None
-            if oci:
-                state = json.loads(control(engine, 'inspect', '--format={{json .State}}', name))
-                require(state.get('ExitCode') == 0 and state.get('OOMKilled') is False
-                        and state.get('Running') is False, 'PROCESS_FAILED')
-        finally:
-            if oci:
-                try:
-                    remove_container(engine, name)
-                except (OSError, subprocess.SubprocessError) as error:
-                    raise Refusal('CLEANUP_FAILED') from error
+        with self.scratch.invocation(self.output, cfg['outputBytes'], self.check, cfg.get('workspace')) as (scratch_path, monitor):
+            argv = command(cfg, self.folder, name, qc, message['args'], hashlib.sha256(frozen).hexdigest(),
+                           profile, self.cache_fd, scratch_path)
+            engine = cfg['engine']
+            require(shutil.disk_usage(self.pinned).free >= self.reserve, 'DISK_FULL')
+            try:
+                if oci:
+                    control(*argv)
+                    argv = [engine, 'start', '-a', '-i', name]
+                self.check()
+                stdout = execute(argv, message['request'], cfg['stdoutBytes'], monitor, timings, start, self.cache_fd)
+                settle = time.monotonic_ns() if profile else None
+                if oci:
+                    state = json.loads(control(engine, 'inspect', '--format={{json .State}}', name))
+                    require(state.get('ExitCode') == 0 and state.get('OOMKilled') is False
+                            and state.get('Running') is False, 'PROCESS_FAILED')
+            finally:
+                if oci:
+                    try:
+                        remove_container(engine, name)
+                    except (OSError, subprocess.SubprocessError) as error:
+                        raise Refusal('CLEANUP_FAILED') from error
         self.verify()
         records = scan(self.output, cfg['outputBytes'], self.check)
         if qc:
@@ -568,6 +581,12 @@ def recover():
         require(claim['engine'] in ('docker', 'podman'))
         remove_container(claim['engine'], folder.name[1:])
     with ExitStack() as stack:
+        if 'scratch' in claim:
+            scratch = Directory(stack, Path('/var/tmp')).held / (folder.name + '-scratch')
+            if os.path.lexists(scratch):
+                info = scratch.lstat()
+                require(dict(device=str(info.st_dev), inode=str(info.st_ino)) == claim['scratch'])
+                remove_private(scratch, info)
         parent = Directory(stack, folder.parent)
         path = parent.held / folder.name
         if os.path.lexists(path):

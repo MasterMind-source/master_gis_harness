@@ -46,7 +46,7 @@ Linux 宿主通过 `superviseGpu` 调用[固定训练监护器](host/gpu.py)。�
 
 在 Linux 上，wheel 解压空间受包内配置的 `privateTmpBytes` 限制。ODM 只读挂载获准镜像的 `usr`、`code`、`etc/alternatives` 和 `etc/fonts` 目录，分别限制 `/tmp` 和 `/tmp/datasets`。限额无效或运行时目录为符号链接时拒绝启动。
 
-适配器用 `runStaged` 处理私有数据目录，用 `publishArtifacts` 发布核验后的整组结果。需要 JSON 任务文件的工作程序使用 `withWorkspace`，由适配器声明输入字段和目标。消费端在临时目录重建相对路径，只导出指定结果。发布前另起一次只读运行，核验暂存文件。
+适配器用 `runStaged` 处理私有数据目录，用 `publishArtifacts` 发布核验后的整组结果。只读复核后，`runStaged` 复用 1 MiB 缓冲区复制到 `output`，逐个核对 SHA-256。新文件独占创建。`reserved` 必须始终指向同一个只有一个硬链接的预留空文件。失败时移除本次新文件，并将部分写入的预留文件恢复为空。调用方获得标准输出并负责已核验的暂存文件。需要 JSON 任务文件的工作程序使用 `withWorkspace`，由适配器声明输入字段和目标。消费端在临时目录重建相对路径，只导出指定结果。发布前另起一次只读运行，核验暂存文件。
 
 构建路网时，`runStaged` 将包内的 `graph-contract.json` 纳入工作进程文件哈希核验。启动探测和计算均需要该文件。
 
@@ -57,6 +57,10 @@ Linux 宿主通过 `superviseGpu` 调用[固定训练监护器](host/gpu.py)。�
 硬件探测返回主机设备、经验证的沙箱就绪状态和隔离层级。bwrap 检查在生产命名空间限制下启动 CPU worker。OCI 检查使用本地镜像，在禁用拉取且无网络的容器中运行。CUDA 检查以 GPU 或 MIG UUID 运行固定计算。开启 MIG 的父设备本身不能确认硬件隔离。整卡透传在获得独占租约前按共享处理。Linux GIS 沙箱目前没有 ROCm 或 MPS worker。设备清单仅收录可从驱动取得稳定 UUID 的设备。
 
 将 `@deepseek-ai/dsh-gis-sandbox-runner/hardware-advisor` 挂载为 `gis-hardware-advisor`，即可使用 `ctx.gisHardwareAdvisor` 和 `gis_hardware_advise`。工具实时采样硬件，返回带已核验事实和工作负载放置建议的 `gis.receipt.v2`。上下文可复用 `guidanceTtlMs` 内的样本，默认 60 秒。建议包含线程预算和预计内存上限。任意 GPU 工作负载需要通过验证的 MIG 实例。放置建议本身不提供资源预留或执行授权。
+
+`withSandbox`、`runStaged` 和 `withWorkspace` 接受 1、2 或 4 档的 `memoryTierGiB`。资源管理器将总预留量限制在可用内存和物理内存 75% 中的较小值。工作流和显式 `memoryBytes` 均可调低档位授权。OCI 将 `--memory` 和 `--memory-swap` 同时设为授权值。原生进程选档后额外获得 1 GiB 虚拟地址空间用于库映射。未选档时，原生地址空间上限等于字节授权，默认 2 GiB。用 `resolveSandboxBudget` 查看这些限制。
+
+磁盘暂存配额默认为内存授权的两倍，最高 8 GiB，可用 `stagingBytes` 指定。每次运行和只读复核都在 `/tmp` 挂载新的私有目录。Linux 上任务根目录位于 tmpfs 时改用磁盘上的 `/var/tmp`。宿主启动前检查可用空间，运行期间和退出时核算文件总大小。超限时以 `STAGING_LIMIT` 停止任务。遇到 `DISK_FULL` 时请释放空间或调低配额。最终文件仍受 `outputBytes` 限制。
 
 每项任务都在 `~/.local/state/dsh-gis/resource-broker.sqlite` 中预留 CPU 和内存。训练器还按 UUID 独占一块 GPU。可用 `GIS_RESOURCE_BROKER_DB` 指定共享的私有路径，也可注入调用方管理的 `governance.broker`。适配器请求的 `cpuThreads`、`gdalCacheMiB` 和内存受工作流预算限制。工作进程取后端上限与 `GDAL_CACHEMAX` 授权值（MiB）中的较小值作为 GDAL 块缓存上限。BWRAP 限制各工作进程的地址空间，包括原生库映射。工作进程设置的 `RLIMIT_AS` 软、硬上限均不超过继承的硬上限。OCI 限制容器内存。调度器在独占重命名前记录文件摘要，成功后确认发布。
 
@@ -106,4 +110,5 @@ GPU 预留在写锁内测量实时显存基线。`ResourceBroker` 构造函数�
 <a id="known-limitations-and-deferred-work"></a>
 ## 已知限制与待办工作
 
+- 磁盘用量按目录中的文件采样。两次检查之间的短暂写入及已删除但仍打开的文件可能漏计。需要严格的物理磁盘上限时，应配置文件系统配额。
 - 使用可信宿主、本地容器引擎及支持可靠 inode 元数据和原子独占重命名的私有工作区。须防止同用户篡改助手或暂存目录。任一宿主进程存活时可以清理对端意外退出后的资源。整机掉电后须在重启任务前检查遗留目录与容器。Windows 与 macOS 须单独验证。

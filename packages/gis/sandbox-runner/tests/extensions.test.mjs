@@ -68,6 +68,7 @@ test('offline sci v9 worker imports the scientific stack and blocks untrusted lo
 
 test('concurrent CPU tasks keep independent copies across a shared source change', async t => {
   const spec = setup(t, 'cpu')
+  spec.memoryTierGiB = 1
   const original = join(spec.extensionSnapshot.snapshotDirectory, 'payload/sample/operator.py')
   const signal = AbortSignal.timeout(15000)
   await assert.rejects(withSandbox(spec, signal, async first => {

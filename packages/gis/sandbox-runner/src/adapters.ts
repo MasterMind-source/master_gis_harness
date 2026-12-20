@@ -1,10 +1,10 @@
 /** Job-file adapters retain their relative workspace names inside a disposable Linux filesystem. */
-import { createHash } from 'node:crypto'
-import { lstat, open, readFile, readdir, writeFile } from 'node:fs/promises'
+import { lstat, readdir } from 'node:fs/promises'
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path'
-import { SandboxError, withSandbox, type SandboxSpec } from './index.ts'
+import { SandboxError, withSandbox, type SandboxBudget, type SandboxSpec } from './index.ts'
+import { StagedOutput } from './staged-output.ts'
 
-interface Stage {
+interface Stage extends SandboxBudget {
   governance?: SandboxSpec['governance']
   worker: string
   root: string
@@ -12,7 +12,6 @@ interface Stage {
   args?: string[]
   stdoutBytes: number
   outputBytes?: number
-  memoryBytes?: number
   cwd?: SandboxSpec['cwd']
   image?: SandboxSpec['image']
   extensionSnapshot?: SandboxSpec['extensionSnapshot']
@@ -36,7 +35,8 @@ async function assets(worker: string) {
 
 /**
  * Consume a private, adapter-prepared dataset. Return only verified scratch files
- * for application-specific readback. The adapter publishes the complete set separately.
+ * for application-specific readback. Transfer streams into exclusive files or the
+ * adapter's reserved inode. Failure removes new files and empties the reservation.
  * @param stage - Packaged backend, private directories and resource bounds.
  * @param signal - Cancellation and deadline.
  * @returns Bounded stdout after clean exit.
@@ -46,6 +46,7 @@ export async function runStaged(stage: Stage, signal: AbortSignal): Promise<stri
   let size = 1
   async function visit(dir: string) {
     for (const name of await readdir(dir)) {
+      signal.throwIfAborted()
       const path = join(dir, name)
       if (path === stage.output || path === stage.reserved || stage.exclude?.includes(path)) continue
       const stat = await lstat(path)
@@ -66,42 +67,38 @@ export async function runStaged(stage: Stage, signal: AbortSignal): Promise<stri
     resources[profile] = join(dirname(stage.worker), 'backend-cgal60.json')
   }
   if (stage.deployment?.kind === 'whitebox') resources.push(join(dirname(stage.worker), 'settings.json'))
-  return withSandbox({
-    ...(stage.governance && { governance: stage.governance }),
-    root: stage.root, worker: stage.worker, inputs, inputBytes: size, resources,
-    ...(stage.extensionSnapshot !== undefined && { extensionSnapshot: stage.extensionSnapshot }),
-    ...(stage.deployment && { deployment: stage.deployment }), ...(stage.checks && { checks: stage.checks }),
-    stdoutBytes: stage.stdoutBytes, outputBytes: stage.outputBytes ?? 512 * 2 ** 20,
-    memoryBytes: stage.memoryBytes ?? 2 ** 31, image: stage.image ?? 'gis-oci-cpu',
-    ...(stage.cwd && { cwd: stage.cwd }), ...(stage.grassCrs && { grassCrs: stage.grassCrs }),
-  }, signal, async (job) => {
-    const { stdout, outputs } = await job.run(stage.request ?? {}, stage.args ?? (stage.probe ? ['--probe'] : []))
-    if (Object.keys(outputs).length) {
-      if (!stage.output) throw new SandboxError('OUTPUT_QC_FAILED')
-      await job.readback()
-      for (const [file, record] of Object.entries(outputs)) {
-        const bytes = await readFile(join(job.output, file), { signal })
-        if (createHash('sha256').update(bytes).digest('hex') !== record.sha256) throw new SandboxError('OUTPUT_CHANGED')
-        const path = join(stage.output, file)
-        if (stage.reserved) {
-          if (path !== stage.reserved) throw new SandboxError('OUTPUT_CHANGED')
-          const before = await lstat(path)
-          const handle = await open(path, 'r+')
-          try {
-            const held = await handle.stat()
-            if (!before.isFile() || before.nlink !== 1 || before.size || before.dev !== held.dev || before.ino !== held.ino) {
-              throw new SandboxError('OUTPUT_CHANGED')
-            }
-            await handle.writeFile(bytes, { signal })
-          } finally { await handle.close() }
-        } else await writeFile(path, bytes, { signal, flag: 'wx', mode: 0o600 })
+  const output = stage.output ? new StagedOutput(stage.output, stage.reserved) : undefined
+  await output?.prepare()
+  let success = false
+  try {
+    const text = await withSandbox({
+      ...(stage.governance && { governance: stage.governance }),
+      root: stage.root, worker: stage.worker, inputs, inputBytes: size, resources,
+      ...(stage.extensionSnapshot !== undefined && { extensionSnapshot: stage.extensionSnapshot }),
+      ...(stage.deployment && { deployment: stage.deployment }), ...(stage.checks && { checks: stage.checks }),
+      stdoutBytes: stage.stdoutBytes, outputBytes: stage.outputBytes ?? 512 * 2 ** 20,
+      ...(stage.memoryBytes !== undefined && { memoryBytes: stage.memoryBytes }),
+      ...(stage.memoryTierGiB !== undefined && { memoryTierGiB: stage.memoryTierGiB }),
+      ...(stage.stagingBytes !== undefined && { stagingBytes: stage.stagingBytes }),
+      image: stage.image ?? 'gis-oci-cpu',
+      ...(stage.cwd && { cwd: stage.cwd }), ...(stage.grassCrs && { grassCrs: stage.grassCrs }),
+    }, signal, async (job) => {
+      const { stdout, outputs } = await job.run(stage.request ?? {}, stage.args ?? (stage.probe ? ['--probe'] : []))
+      if (Object.keys(outputs).length) {
+        if (!output) throw new SandboxError('OUTPUT_QC_FAILED')
+        await job.readback()
+        await output.copy(job.output, outputs, job.signal)
       }
-    }
-    return stdout
-  })
+      return stdout
+    })
+    success = true
+    return text
+  } finally {
+    await output?.settle(success)
+  }
 }
 
-interface Workspace {
+interface Workspace extends SandboxBudget {
   governance?: SandboxSpec['governance']
   worker: string
   runtime?: string
@@ -199,7 +196,10 @@ export async function withWorkspace<T>(spec: Workspace, payload: object, signal:
     root, worker: spec.runtime ?? spec.worker, resources, inputs, workspace,
     inputBytes: budget(limits.maxBatchBytes, (names.size + 3) * maxBytes) + Buffer.byteLength(jobBytes),
     outputBytes: Math.max(2 ** 20, maxBytes, budget(limits.maxOutputBytes, maxBytes), budget(limits.maxTempBytes, maxBytes)),
-    stdoutBytes: spec.stdoutBytes, memoryBytes: budget(limits.memoryBytes, 2 ** 31),
+    stdoutBytes: spec.stdoutBytes,
+    ...(spec.memoryTierGiB !== undefined && { memoryTierGiB: spec.memoryTierGiB }),
+    ...(spec.stagingBytes !== undefined && { stagingBytes: spec.stagingBytes }),
+    memoryBytes: spec.memoryBytes ?? budget(limits.memoryBytes, (spec.memoryTierGiB ?? 2) * 2 ** 30),
     ...(target && { destination: { path: target, directory: !!spec.directory, files } }),
   }, signal, async (job) => {
     await job.prepare('job.json', jobBytes)

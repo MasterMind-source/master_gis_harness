@@ -16,8 +16,10 @@ const root = await realpath(tmpdir())
 
 test('map workers keep POSIX runtime paths separate from host authorization roots', () => {
   const config = { ...limits, qgisPrefix: '/usr', qgisVersion: '3.44.12-Solothurn', maxZones: 16, trustedRoots: [root] }
-  for (const Runner of [ProductionRunner, ComplianceRunner]) {
-    const create = overrides => new Runner({}, { ...config, ...overrides }, 'backend.py')
+  for (const create of [
+    overrides => new ProductionRunner({}, { ...config, ...overrides }, 'backend.py'),
+    overrides => new ComplianceRunner({ ...config, ...overrides }, 'backend.py'),
+  ]) {
     assert.doesNotThrow(() => create({}))
     for (const invalid of [{ python: 'D:\\python.exe' }, { qgisPrefix: '/usr/../opt' }, { trustedRoots: [parse(root).root] }]) {
       assert.throws(() => create(invalid), { code: 'CONTRACT' })

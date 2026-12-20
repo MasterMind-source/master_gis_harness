@@ -39,7 +39,7 @@ import resource
 resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
 if not manifest['oci']:
     _, as_hard = resource.getrlimit(resource.RLIMIT_AS)
-    as_limit = manifest['memoryBytes']
+    as_limit = manifest['nativeAddressSpaceBytes']
     if as_hard != resource.RLIM_INFINITY:
         as_limit = min(as_limit, as_hard)
     resource.setrlimit(resource.RLIMIT_AS, (as_limit, as_limit))
@@ -56,7 +56,8 @@ elif manifest['deployment'] == 'code':
                       LD_LIBRARY_PATH='/code/SuperBuild/install/lib', PDAL_DRIVER_PATH='/code/SuperBuild/install/bin',
                       PYTHONPATH='/code/SuperBuild/install/local/lib/python3.12/dist-packages:/code/SuperBuild/install/lib/python3.12/dist-packages:/code/SuperBuild/install/bin/opensfm')
     Path('/tmp/datasets').mkdir(exist_ok=True)
-limit = manifest['outputBytes']
+# RLIMIT_FSIZE is per file. The host checks aggregate scratch and final output separately.
+limit = max(manifest['outputBytes'], manifest['stagingBytes'])
 resource.setrlimit(resource.RLIMIT_FSIZE, (limit, limit))
 argv = [manifest['python'], '-I', '-B']
 if sys.pycache_prefix is not None:

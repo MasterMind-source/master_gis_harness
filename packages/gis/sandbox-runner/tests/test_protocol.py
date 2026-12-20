@@ -14,7 +14,8 @@ import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'host'))
-from files import Refusal, Snapshot, regular
+from files import Directory, Refusal, Snapshot, regular
+from scratch import Scratch, check_limits
 from runner import command, peer_volume, pin_bytecode_cache, worker_python
 
 
@@ -205,7 +206,9 @@ with sqlite3.connect(sys.argv[1]) as db:
         argv = command(config, workspace, 'job', False, [], 'digest', cache_fd=pinned)
         self.assertEqual(argv[0], '/usr/bin/bwrap')
         self.assertTrue({'--unshare-all', '--disable-userns', '--die-with-parent', '--cap-drop',
-                         '--new-session', '--clearenv', '--remount-ro', '--tmpfs'} <= set(argv))
+                         '--new-session', '--clearenv', '--remount-ro'} <= set(argv))
+        self.assertNotIn('--tmpfs', argv)
+        self.assertEqual(argv[argv.index('/tmp') - 2:argv.index('/tmp')], ['--bind', str(workspace / 'tmp')])
         self.assertEqual(argv[argv.index('/pycache') - 2:argv.index('/pycache')], ['--ro-bind-fd', str(pinned)])
         self.assertEqual(argv[argv.index('/input') - 2], '--ro-bind')
         self.assertEqual(argv[argv.index('/app') - 2], '--ro-bind')
@@ -351,6 +354,43 @@ with sqlite3.connect(sys.argv[1]) as db:
             with self.assertRaises(Refusal):
                 worker_python(spec | dict(deployment=dict(kind='deps', venv=name)))
 
+    def test_quota_preflight_and_cancellation_remove_private_scratch(self):
+        with ExitStack() as stack:
+            scratch = Scratch(stack, Directory(stack, self.target), 2 << 20)
+            with patch('scratch.shutil.disk_usage') as usage:
+                usage.return_value.free = 2 << 20
+                with self.assertRaisesRegex(Refusal, 'DISK_FULL'):
+                    with scratch.invocation(self.target, 1024, lambda: None):
+                        self.fail('insufficient disk allowed a worker to start')
+            self.assertEqual(list(scratch.path.iterdir()), [])
+
+            def cancel():
+                raise Refusal('CANCELLED')
+
+            with self.assertRaisesRegex(Refusal, 'CANCELLED'):
+                with scratch.invocation(self.target, 1024, cancel) as (path, monitor):
+                    self.assertEqual(path.stat().st_mode & 0o777, 0o700)
+                    (path / 'partial').write_bytes(b'partial')
+                    (path / 'link').symlink_to(self.source)
+                    monitor()
+            self.assertFalse(path.exists())
+        self.assertFalse(scratch.path.exists())
+
+    def test_tiers_keep_virtual_headroom_out_of_oci_memory_and_swap(self):
+        spec = dict(mode='L1_OCI', engine='docker', python='/usr/bin/python3', image='gis-oci-cpu')
+        for tier in (1, 2, 4):
+            memory = tier << 30
+            cfg = spec | dict(memoryBytes=memory, memoryTierGiB=tier)
+            self.assertEqual(check_limits(cfg), (memory + (1 << 30), memory * 2))
+            args = command(cfg, self.target, 'job', False, [], 'digest')
+            self.assertIn(f'--memory={memory}', args)
+            self.assertIn(f'--memory-swap={memory}', args)
+            self.assertFalse(any('as=' in arg for arg in args))
+        for invalid in [dict(stagingBytes=0), dict(stagingBytes=True), dict(stagingBytes=2**53),
+                        dict(memoryTierGiB=3), dict(memoryTierGiB=True), dict(nativeAddressSpaceBytes=1)]:
+            with self.assertRaisesRegex(Refusal, 'CONFIG'):
+                command(cfg | invalid, self.target, 'job', False, [], 'digest')
+
     def test_both_oci_argv_profiles_are_closed(self):
         for engine in ('docker', 'podman'):
             spec = dict(mode='L1_OCI', engine=engine, python='/usr/bin/python3', memoryBytes=2**30, image='gis-oci-cpu')
@@ -362,7 +402,9 @@ with sqlite3.connect(sys.argv[1]) as db:
             self.assertIn('gis-oci-cpu:v7', args)
             self.assertIn('gis-oci-saga:v7', command(spec | dict(image='gis-oci-saga'), self.target, 'job', False, [], 'digest'))
             binds = [arg for arg in args if arg.startswith(('--mount=', '--volume='))]
-            self.assertEqual(len(binds), 3)
+            self.assertEqual(len(binds), 4)
+            self.assertTrue(any(':/tmp:rw,Z' in b or 'dst=/tmp' in b for b in binds))
+            self.assertFalse(any('tmpfs' in arg for arg in args))
             self.assertEqual(len([b for b in binds if b.endswith((',readonly', ':ro,Z'))]), 2)
             self.assertFalse(any(flag in ' '.join(args) for flag in ('--privileged', 'docker.sock', 'bwrap')))
             for invalid in [dict(image='--privileged'), dict(python='/usr/bin/bwrap'), dict(engine='bwrap'), dict(memoryBytes='1 --privileged')]:

@@ -10,6 +10,38 @@ import { probeGpuDeviceTelemetry, type GpuDeviceTelemetryProbe } from './gpu-tel
 export { probeGpuDeviceTelemetry, type GpuDeviceTelemetry, type GpuDeviceTelemetryProbe } from './gpu-telemetry.ts'
 
 const vramToleranceMiB = 16
+const GiB = 2 ** 30
+
+/** Physical memory requested by a GIS adapter in GiB. */
+export type MemoryTierGiB = 1 | 2 | 4
+
+/** Adapter limits before workflow admission. */
+export interface SandboxBudget {
+  /** Selects a physical RAM grant with extra virtual mapping space on native workers. */
+  memoryTierGiB?: MemoryTierGiB
+  /** Legacy byte ceiling. With a tier, this can only reduce the requested RAM. */
+  memoryBytes?: number
+  /** Aggregate private scratch quota in bytes, separate from final output bytes. */
+  stagingBytes?: number
+}
+
+/**
+ * Resolve RAM, native virtual address space and private disk space before admission.
+ * @param request - Adapter limits. Untiered requests retain the exact native byte ceiling.
+ * @param capBytes - Optional workflow RAM ceiling in bytes.
+ * @returns Physical grant for the broker and OCI, native address limit and scratch quota.
+ * @throws RangeError for invalid byte counts or unsupported tiers.
+ */
+export function resolveSandboxBudget(request: SandboxBudget, capBytes = Number.MAX_SAFE_INTEGER) {
+  const tier = request.memoryTierGiB
+  if (tier !== undefined && ![1, 2, 4].includes(tier)) throw new RangeError('Unsupported GIS memory tier.')
+  const memoryBytes = Math.min(positive(request.memoryBytes ?? (tier ?? 2) * GiB),
+    positive(capBytes), tier === undefined ? Number.MAX_SAFE_INTEGER : tier * GiB)
+  // GDAL, OpenBLAS and Python map libraries and thread arenas outside the working set.
+  const nativeAddressSpaceBytes = tier === undefined ? memoryBytes : memoryBytes + GiB
+  const stagingBytes = positive(request.stagingBytes ?? Math.min(memoryBytes * 2, 8 * GiB))
+  return { memoryBytes, nativeAddressSpaceBytes, stagingBytes }
+}
 
 /** Default shares of the measured host. Standard jobs keep a single thread. */
 const shares = {
@@ -99,7 +131,8 @@ export class LeaseError extends Error {
 function capacity({ cpu, ram }: Host): Capacity {
   return {
     cpuThreads: Math.min(cpu.availableCores, cpu.logicalCores, cpu.physicalCores ?? cpu.logicalCores),
-    ramMiB: Math.min(ram.availableMiB, ram.totalMiB),
+    // Leave a quarter of physical RAM for the OS, host processes and native mappings.
+    ramMiB: Math.min(ram.availableMiB, Math.floor(ram.totalMiB * 0.75)),
   }
 }
 

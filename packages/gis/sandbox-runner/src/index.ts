@@ -7,7 +7,7 @@ import { lstat, realpath, statfs, writeFile, type FileHandle } from 'node:fs/pro
 import { join, resolve } from 'node:path'
 import { createInterface } from 'node:readline'
 import {
-  ResourceBroker, type ResourceDenial, type ResourceEstimate, type WorkloadClass,
+  ResourceBroker, resolveSandboxBudget, type SandboxBudget, type ResourceDenial, type ResourceEstimate, type WorkloadClass,
 } from './resource-broker.ts'
 import { resourceBrokerPath } from '@deepseek-ai/dsh-gis-sandbox-runner/hardware'
 import { nvidiaDeviceUuids } from './gpu-telemetry.ts'
@@ -78,7 +78,7 @@ export interface ExtensionSnapshotMount {
 }
 
 /** All paths and program choices originate in the trusted adapter. */
-export interface SandboxSpec {
+export interface SandboxSpec extends SandboxBudget {
   governance?: SandboxGovernance
   root: string
   sourceRoot?: string
@@ -108,8 +108,6 @@ export interface SandboxSpec {
   inputBytes: number
   outputBytes: number
   stdoutBytes: number
-  /** Worker ceiling in bytes, capped by the workflow and any inherited BWRAP address-space limit. */
-  memoryBytes?: number
   /** The sci profile requires the pinned local v9 image and selects OCI by default. */
   image?: 'gis-oci-cpu' | 'gis-oci-saga' | 'gis-oci-gpu' | 'sci'
   /** Stages the signed snapshot privately and mounts the verified payload read-only at /extension. */
@@ -131,6 +129,8 @@ interface Reply {
 
 /** A subsequent run reopens the first run's outputs read-only for independent QC. */
 export interface Sandbox {
+  /** Includes the workflow deadline and lease cancellation during adapter I/O. */
+  readonly signal: AbortSignal
   input: string
   output: string
   inputs: Record<string, Frozen>
@@ -240,7 +240,7 @@ export async function withSandbox<T>(spec: SandboxSpec, signal: AbortSignal, ins
   const timing: Timing | undefined = phaseTiming.hasSubscribers ? { id: randomUUID(), outputScanMs: 0 } : undefined
   const started = timing && performance.now()
   try {
-    return await governed(governance, worker.memoryBytes ?? 2 ** 31, signal,
+    return await governed(governance, worker, signal,
       (active, grant) => transaction(worker, active, inspect, false, grant, timing, started))
   } finally {
     if (timing?.settleSince !== undefined) {
@@ -249,25 +249,28 @@ export async function withSandbox<T>(spec: SandboxSpec, signal: AbortSignal, ins
   }
 }
 
-type WorkerGrant = Pick<ResourceEstimate, 'cpuThreads' | 'gdalCacheMiB' | 'gpu'> & {
+type WorkerGrant = Pick<ResourceEstimate, 'cpuThreads' | 'gdalCacheMiB' | 'gpu'> & ReturnType<typeof resolveSandboxBudget> & {
   heartbeat: (observed?: Record<string, number>) => void
-  memoryBytes: number
 }
 type Trainer = { uuids: string[]; limitMiB: number; pending: boolean }
 
-async function governed<T>(policy: SandboxGovernance | undefined, memoryBytes: number, signal: AbortSignal,
+async function governed<T>(policy: SandboxGovernance | undefined, request: SandboxBudget, signal: AbortSignal,
   execute: (active: AbortSignal, grant: WorkerGrant) => Promise<T>, trainer?: Trainer): Promise<T> {
   signal.throwIfAborted()
   const workflow = execution.getStore()
   if (workflow) {
     signal = AbortSignal.any([signal, workflow.signal])
     signal.throwIfAborted()
-    memoryBytes = Math.min(memoryBytes, workflow.budget.maxRamMiB * 2 ** 20)
+  }
+  let limits
+  try {
+    limits = resolveSandboxBudget(request, workflow && workflow.budget.maxRamMiB * 2 ** 20)
+  } catch (error) {
+    throw new SandboxError('CONFIG', undefined, error)
   }
   const broker = policy?.broker ?? new ResourceBroker(resourceBrokerPath())
   try {
-    if (!Number.isSafeInteger(memoryBytes) || memoryBytes <= 0) throw new SandboxError('CONFIG')
-    const ramMiB = Math.ceil(memoryBytes / 2 ** 20)
+    const ramMiB = Math.ceil(limits.memoryBytes / 2 ** 20)
     const { workload = 'standard', cpuThreads, gdalCacheMiB } = policy ?? {}
     const hints = { ramMiB, ...(cpuThreads !== undefined && { cpuThreads }), ...(gdalCacheMiB !== undefined && { gdalCacheMiB }) }
     // The configured memory ceiling must fit in full, even if the estimate was clipped.
@@ -303,7 +306,7 @@ async function governed<T>(policy: SandboxGovernance | undefined, memoryBytes: n
     let details: object | undefined
     let failure: unknown
     try {
-      const value = await execute(AbortSignal.any([signal, lost.signal]), { ...grant, heartbeat, memoryBytes })
+      const value = await execute(AbortSignal.any([signal, lost.signal]), { ...grant, heartbeat, ...limits })
       lost.signal.throwIfAborted()
       if (trainer?.pending) throw new SandboxError('OUTCOME_UNKNOWN')
       outcome = 'completed'
@@ -399,7 +402,9 @@ async function transaction<T>(
   }
   try {
     const admitted = await send<{ claim: NonNullable<typeof claim> }>({
-      ...spec, image: spec.image ?? 'gis-oci-cpu', memoryBytes: grant.memoryBytes, mode, engine, python, artifactsOnly,
+      ...spec, memoryBytes: grant.memoryBytes, stagingBytes: grant.stagingBytes,
+      nativeAddressSpaceBytes: grant.nativeAddressSpaceBytes,
+      image: spec.image ?? 'gis-oci-cpu', mode, engine, python, artifactsOnly,
       cpuThreads: grant.cpuThreads, gdalCacheMiB: grant.gdalCacheMiB,
       profile: !!timing, pycache: process.env.GIS_SANDBOX_PYCACHE,
     })
@@ -433,7 +438,7 @@ async function transaction<T>(
       hashes[name] = createHash('sha256').update(content).digest('hex')
     }
     const value = await inspect({
-      input, output, inputs,
+      input, output, inputs, signal,
       prepare: (name, data) => add(input, name, data, generated),
       artifact: (name, data) => add(output, name, data, expected),
       async readback() {
@@ -524,7 +529,7 @@ async function transaction<T>(
 export async function publishArtifacts(root: string, path: string, products: Record<string, Buffer | string> | Buffer,
   signal: AbortSignal, verify: () => void | Promise<void>, parent?: { dev: bigint; ino: bigint }): Promise<void> {
   const files = Buffer.isBuffer(products) ? { result: products } : products
-  await governed(undefined, 2 ** 31, signal, (active, grant) => transaction({
+  await governed(undefined, {}, signal, (active, grant) => transaction({
     root, worker: helper, inputs: [], inputBytes: 1, stdoutBytes: 1,
     outputBytes: Object.values(files).reduce((sum, value) => sum + Buffer.byteLength(value), 0),
     destination: { path, directory: !Buffer.isBuffer(products), files: Object.keys(files) },
@@ -554,7 +559,7 @@ export interface StaticArtifactRef {
  */
 export function evaluateStatic(request: { root: string; model: StaticArtifactRef; metrics?: StaticArtifactRef },
   signal: AbortSignal): Promise<unknown> {
-  return governed({ workload: 'geoai_eval', cpuThreads: 1 }, 2 ** 31, signal, async (active, grant) => {
+  return governed({ workload: 'geoai_eval', cpuThreads: 1 }, {}, signal, async (active, grant) => {
     active.throwIfAborted()
     const child = spawn('/usr/bin/python3', ['-IBu', join(import.meta.dirname, '../host/gpu.py'), '--static-eval'], {
       env: { PATH: '/usr/bin:/bin', HOME: process.env.HOME, DOCKER_HOST: 'unix:///var/run/docker.sock' },
@@ -629,7 +634,7 @@ export async function superviseGpu(request: object, signal: AbortSignal, observe
   const policy = { workload: 'geoai_train', cpuThreads: 1 } as const
   if (typeof limit !== 'number' || !Number.isSafeInteger(limit) || limit <= 0) {
     // Retain the host admission record for malformed trainer jobs without granting a device.
-    return governed(policy, ram, signal, () => { throw new SandboxError('BLOCKED_NO_HW_VRAM_ISOLATION') })
+    return governed(policy, { memoryBytes: ram }, signal, () => { throw new SandboxError('BLOCKED_NO_HW_VRAM_ISOLATION') })
   }
   let uuids: string[]
   try {
@@ -638,7 +643,7 @@ export async function superviseGpu(request: object, signal: AbortSignal, observe
     throw new SandboxError('GPU_TELEMETRY_FAILED', undefined, error)
   }
   const trainer = { uuids, limitMiB: Math.ceil(limit / 2 ** 20), pending: false }
-  return governed(policy, ram, signal,
+  return governed(policy, { memoryBytes: ram }, signal,
     (active, grant) => {
       if (grant.gpu?.baselineVramMiB === undefined) throw new SandboxError('GPU_TELEMETRY_FAILED')
       const timeout = 'timeoutMs' in job ? job.timeoutMs : undefined
