@@ -1851,7 +1851,7 @@ export interface EngineConfig {
 ## `@deepseek-ai/dsh-gis-data-preview`
 
 - `inject`: `workspaceFiles` · `typert`
-- `source`: [`packages/gis/data-preview/src/index.ts:38`](../packages/gis/data-preview/src/index.ts)
+- `source`: [`packages/gis/data-preview/src/index.ts:42`](../packages/gis/data-preview/src/index.ts)
 
 ```ts config-catalog
 /** Explicit deployment choices; no engine selection or analysis ownership. */
