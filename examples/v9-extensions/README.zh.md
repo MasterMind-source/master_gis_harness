@@ -29,7 +29,7 @@ node --import tsx/esm --test --test-concurrency=1 examples/v9-extensions/tests/l
 
 ## 长时序分析
 
-`long-term-time-series` 提供 `rs.time_series`、`time_cube` 和 `time_series.trend`。样本输入别名为 `observations.json`。
+`long-term-time-series` 提供 `rs.time_series`、`time_cube` 和 `time_series.trend`。样本输入别名为 `observations.json`。连接单个 DAG 产物时使用 `source` 别名。
 
 - 提供 4 至 2,000 条 `observations`，每条包含带 UTC 偏移量的唯一 ISO 时间戳和有限数值 `value`。
 - 气候态按 UTC 月份分组，指定 `period` 后按周期中从零开始的位置分组。零标准差组的标准化距平为 null。
@@ -41,7 +41,7 @@ node --import tsx/esm --test --test-concurrency=1 examples/v9-extensions/tests/l
 
 ## 时空验证
 
-`spatiotemporal-validation` 提供 `rs.quality` 和 `validation.spatiotemporal`。样本输入别名为 `observations.json`。
+`spatiotemporal-validation` 提供 `rs.quality` 和 `validation.spatiotemporal`。样本输入别名为 `observations.json`。连接单个 DAG 产物时使用 `source` 别名。
 
 - 提供 `target` 和 `reference`，每条记录含带偏移量的 ISO 时间戳、WGS84 的 `lat` 和 `lon` 及有限 `value`。
 - 参考记录含 `station_id`。在包含边界的 `time_tolerance_seconds` 和 `radius_m` 内，每站选最接近的时刻。

@@ -57,7 +57,7 @@ The tool writes `legend.json`, `assignments.tsv` and a versioned `receipt.json` 
 
 ### 绘制统计图
 
-`map.statistics.chart` 使用固定版本的本地 `gis-oci-sci:v9` 镜像，其中包含 Matplotlib 3.10.8。绘图使用无界面的 Agg 后端，容器禁用网络。会话须可写，`workspaceRoot` 须为规范化的绝对路径。工作区须已有 `runs/` 目录，且目标名称未被占用。提供图标题和带单位的轴标签，并从 `png`、`svg`、`pdf` 中选择一种或多种不同格式。可选的 `memoryTierGiB`（1、2 或 4）和 `stagingBytes`（正整数字节数）用于设置沙箱资源配额。
+`map.statistics.chart` 使用固定版本的本地 `gis-oci-sci:v9` 镜像，其中包含 Matplotlib 3.10.8。绘图使用无界面的 Agg 后端，容器禁用网络。会话须可写，`workspaceRoot` 须为规范化的绝对路径。工作区须已有 `runs/` 目录，且目标名称未被占用。工作流发布记录 `runs/` 下的工作区相对输出路径。提供图标题和带单位的轴标签，并从 `png`、`svg`、`pdf` 中选择一种或多种不同格式。可选的 `memoryTierGiB`（1、2 或 4）和 `stagingBytes`（正整数字节数）用于设置沙箱资源配额。
 
 ```json
 {"chart":{"type":"density_scatter","x":[1,2,3],"y":[1.2,1.9,3.1]},"title":"Temperature agreement","xLabel":"Reference (K)","yLabel":"Estimate (K)","formats":["png","svg","pdf"],"output":"runs/temperature-agreement"}

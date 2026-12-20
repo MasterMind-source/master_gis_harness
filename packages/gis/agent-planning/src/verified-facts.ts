@@ -103,6 +103,7 @@ function outputs(row: Fields): unknown[] {
     }
     else if (record(group)) items.push(...Object.values(group))
   }
+  if (row.tool === 'map.statistics.chart' && row.workbench) items.push(row.chartMetadata)
   const image = record(row.output) ? row.output.image : undefined
   const prepared = record(row.prepared) ? row.prepared : undefined
   return items.map((file) => {

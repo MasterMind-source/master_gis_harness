@@ -60,7 +60,9 @@ function inheritedPort(port: WorkflowPortContract, inputs: ReadonlyMap<string, W
 function validatePort(node: WorkflowNodeV2, port: WorkflowPortContract, value: WorkflowPortValue,
   inputs: ReadonlyMap<string, WorkflowPortValue>, edgeId?: string) {
   const at = { port: port.name, ...(edgeId === undefined ? {} : { edgeId }) }
-  if (port.dataType !== value.dataType) failWorkflow(node, 'TYPE_MISMATCH', at)
+  const fileBackedChart = node.kind === 'tool' && node.toolName === 'map.statistics.chart'
+    && port.name === 'sourcePath' && value.dataType === 'workspace-file'
+  if (port.dataType !== value.dataType && !fileBackedChart) failWorkflow(node, 'TYPE_MISMATCH', at)
   const inherited = inheritedPort(port, inputs)
   const { crs } = value
   if (port.crsPolicy === 'not_spatial') {

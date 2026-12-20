@@ -36,6 +36,8 @@ export interface WorkflowNodeRequest {
 export interface WorkflowNodeResult extends WorkflowEvidence {
   callId: ToolCallId
   nodeFingerprint: string
+  /** Pinned scientific image ID reported by the Host sandbox. */
+  imageDigest?: string
   value: ToolExecutionSuccess['value']
   /** Verified extension ports derived from the signed invocation result. */
   outputPorts?: Record<string, ToolExecutionSuccess['value']>
@@ -121,8 +123,13 @@ function prepare({ compiled, nodeId, runId, bindings = {}, batch, extensionSnaps
   try {
     current = compileGisWorkflowV2(compiled.workflow, { extensions, requireFrozenExtensions: true })
   } catch (cause) {
-    if (cause instanceof WorkflowValidationError && cause.diagnostic.toolName && workflowExtensionTool(cause.diagnostic.toolName)) {
-      throw new WorkflowExecutionError('APPROVAL_DIGEST_MISMATCH', { cause })
+    if (cause instanceof WorkflowValidationError) {
+      if (cause.diagnostic.code === 'UNDECLARED_WORKFLOW_CONTRACT') {
+        throw new WorkflowExecutionError('UNDECLARED_WORKFLOW_CONTRACT', { cause })
+      }
+      if (cause.diagnostic.toolName && workflowExtensionTool(cause.diagnostic.toolName)) {
+        throw new WorkflowExecutionError('APPROVAL_DIGEST_MISMATCH', { cause })
+      }
     }
     throw new WorkflowExecutionError('INVALID_NODE', { cause })
   }
@@ -205,7 +212,14 @@ function toolArguments(toolName: string, params: Record<string, ToolExecutionSuc
   if (toolName === 'map.statistics.chart' && Object.hasOwn(args, 'sourcePath')) {
     const { source, sourcePath, ...rest } = args
     if (!source || typeof source !== 'object' || Array.isArray(source)) throw new WorkflowExecutionError('INVALID_BINDINGS')
-    return JSON.stringify({ ...rest, source: { ...source, path: referencePath(sourcePath) } })
+    const artifact = bindings.sourcePath
+    const sha256 = artifact && typeof artifact === 'object' && !Array.isArray(artifact) ? artifact.sha256 : undefined
+    if (source.sha256 !== undefined && sha256 !== undefined && source.sha256 !== sha256) {
+      throw new WorkflowExecutionError('INVALID_BINDINGS')
+    }
+    return JSON.stringify({ ...rest, source: {
+      ...source, path: referencePath(sourcePath), ...(typeof sha256 === 'string' && { sha256 }),
+    } })
   }
   if (Object.values(bindings).some(value => value !== null && typeof value === 'object')) {
     assertObjectJsonSchema(schema)
@@ -320,8 +334,10 @@ async function dispatch(ctx: Context, agent: Agent, request: WorkflowNodeRequest
         return admission.checked
       },
     })
+    let imageDigest: string | undefined
     const { results } = await withWorkflowSandbox({
       budget: invocation.budget, runId: invocation.runId, signal, ...(request.beforeCommit && { beforeCommit: request.beforeCommit }),
+      onImageDigest: (digest) => { imageDigest = digest },
     }, () => ctx.tools.execute({
       agent, signal, toolSet, maxParallelToolCalls: 1,
       calls: [{ type: 'tool-call', id: callId, name: toolName, arguments: args }],
@@ -342,9 +358,10 @@ async function dispatch(ctx: Context, agent: Agent, request: WorkflowNodeRequest
       throw new WorkflowExecutionError('TOOL_FAILED', { cause: error })
     }
     const { value } = reply.result
+    const image = imageDigest === undefined ? {} : { imageDigest }
     if (invocation.extensionBinding) {
       const evidence = extensionEvidence(value, invocation.extensionBinding, effectiveParams, invocation.itemKey)
-      return { callId, nodeFingerprint, value, ...evidence }
+      return { callId, nodeFingerprint, value, ...image, ...evidence }
     }
     const code = value && typeof value === 'object' && !Array.isArray(value) ? batchResultCode(toolName, value) : undefined
     if (code !== undefined && isWorkflowHardFault(code)) throw new WorkflowExecutionError(code)
@@ -353,7 +370,7 @@ async function dispatch(ctx: Context, agent: Agent, request: WorkflowNodeRequest
     signal.throwIfAborted()
     const evidence = extractVerifiedFacts(reply.result, { ...factContext, ...(nativeReadback && { nativeReadback }) })
     if (code) throw new WorkflowExecutionError('TOOL_FAILED')
-    return { callId, nodeFingerprint, value, ...evidence }
+    return { callId, nodeFingerprint, value, ...image, ...evidence }
   } finally {
     resolved.dispose()
   }

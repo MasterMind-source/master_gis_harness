@@ -111,7 +111,8 @@ def run(request):
     if request["protocol"] != "gis.extension.invoke.v1" or request["kind"] != "operator":
         raise ValueError("Expected a v1 operator invocation")
     params = request["params"]
-    rows = observations(json.loads(Path(request["inputs"]["observations.json"]).read_text(encoding="utf-8")))
+    source = request["inputs"].get("observations.json") or request["inputs"]["source"]
+    rows = observations(json.loads(Path(source).read_text(encoding="utf-8")))
     period = params.get("period")
     minimum = params.get("min_segment_length", 3)
     alpha = params.get("alpha", 0.05)

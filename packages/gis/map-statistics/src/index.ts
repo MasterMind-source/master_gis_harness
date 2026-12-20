@@ -286,7 +286,7 @@ class Runner {
           renderer: { ...metadata.renderer, image: 'gis-oci-sci:v9', network: 'none' },
           qc: { status: 'PASSED', readbackPassed: true }, receiptRef: request.output + '/receipt.json',
         }
-        await this.publish(parent, parentIdentity, target, { ...products, 'receipt.json': jsonBytes(result) }, signal, async () => {
+        await this.publish(root, parentIdentity, request.output, { ...products, 'receipt.json': jsonBytes(result) }, signal, async () => {
           authorize()
           if ('recheck' in resolved) await resolved.recheck()
         })
@@ -345,7 +345,7 @@ class Runner {
           execution: { state: 'completed', exitCode: 0 }, qc: { status: 'PASSED', readbackPassed: true },
           verifiedFacts, deliveryCard: verifiedFacts.map(f => `${f.name}=${f.value} ${f.unit} (${f.definition})`).join('\n'),
         }
-        await this.publish(parent, parentIdentity, target, {
+        await this.publish(root, parentIdentity, request.output, {
           'legend.json': legendBytes, 'assignments.tsv': tableBytes,
           'receipt.json': jsonBytes({ ...result, outputs: {
             'legend.json': { bytes: legendBytes.length, sha256: output.sha256 },
@@ -397,7 +397,7 @@ class Runner {
         ],
         outputs: Object.fromEntries(Object.entries(products).map(([file, bytes]) => [file, { bytes: bytes.length, sha256: sha(bytes) }])),
       })
-      await this.publish(parent, parentIdentity, target, { ...products, 'receipt.json': receipt }, signal, async () => {
+      await this.publish(root, parentIdentity, request.output, { ...products, 'receipt.json': receipt }, signal, async () => {
         authorize()
         const current = await stat(sourcePath)
         if (!current || !sameFile(current, entry) || await real(sourcePath) !== sourcePath) fail('INPUT_CHANGED')
@@ -435,9 +435,13 @@ class Runner {
     }
   }
 
-  private async publish(parent: string, approved: BigIntStats, output: string, products: Record<string, Buffer>,
+  private async publish(root: string, approved: BigIntStats, output: string, products: Record<string, Buffer>,
     signal: AbortSignal, verify: () => void | Promise<void>) {
-    await publishArtifacts(parent, output, products, signal, verify, approved)
+    await publishArtifacts(root, output, products, signal, async () => {
+      const parent = await stat(dirname(join(root, output)))
+      if (parent?.dev !== approved.dev || parent.ino !== approved.ino) throw new SandboxError('PATH_CHANGED')
+      await verify()
+    })
   }
 }
 

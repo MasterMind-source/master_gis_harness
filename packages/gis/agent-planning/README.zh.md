@@ -58,7 +58,7 @@ The integration layer retains the digest returned by `evidenceRevision` separate
 
 输入节点计划通过 `batch.slots` 和 `batch.samples` 提供编译结果。每个样本包含规范 JSON 键 `itemKey`、按源组织的类型化字段 `fields`、已绑定的 `inputs`、已渲染的 `outputs`，以及根据键、字段、槽位和输入计算的 `inputDigest`。预检不读取工作区文件，也不派发样本。
 
-[制图声明](src/workflow-cartography.json) 定义地图、Studio、布局桥和 QGIS Processing 端口。Processing 按 `algorithmId` 选择输入及输出类型，重投影配方从 `parameters.TARGET_CRS` 读取输出 CRS。统计图表可将分区统计报告绑定到 `sourcePath`，并在 `params.source` 中填写选择器和字段映射。派发时将绑定的报告路径填入 `source.path`。输出节点可指定制图文件供宿主交付。
+[制图声明](src/workflow-cartography.json) 定义地图、Studio、布局桥和 QGIS Processing 端口。Processing 按 `algorithmId` 选择输入及输出类型，重投影配方从 `parameters.TARGET_CRS` 读取输出 CRS。统计图表可将分区统计报告或工作区产物引用绑定到 `sourcePath`。在 `params.source` 中填写选择器和字段映射。派发时将绑定路径及已有的 SHA-256 摘要传给渲染器。输出节点可指定制图文件供宿主交付。
 
 将同一工作流的两个修订传给 `computeDirtyNodes`。比较工具契约版本时，保留较早修订的编译结果。移动画布节点会保留审批摘要和节点指纹。资产快照变更会使绑定该快照的所有节点失效。较早修订无法编译时，比较两个修订需要宿主提供已验证的完成指纹。新修订必须通过编译。宿主提供完成指纹时，缺失或不匹配的指纹也会使节点及其所有后继节点失效。
 

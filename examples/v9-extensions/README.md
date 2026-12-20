@@ -29,7 +29,7 @@ The [lifecycle helper](lifecycle.mjs) holds the receipt in process through confi
 
 ## Long-term time series
 
-`long-term-time-series` provides `rs.time_series`, `time_cube`, and `time_series.trend`. Stage the sample as `observations.json`.
+`long-term-time-series` provides `rs.time_series`, `time_cube`, and `time_series.trend`. Use the input alias `observations.json`. A single connected DAG artifact uses the `source` alias.
 
 - Supply 4–2,000 `observations` with unique ISO timestamps with UTC offsets and finite numeric `value` fields.
 - Climatology groups by UTC month or zero-based cycle position when `period` is set. Zero spread yields a null z-anomaly.
@@ -41,7 +41,7 @@ The [lifecycle helper](lifecycle.mjs) holds the receipt in process through confi
 
 ## Spatiotemporal validation
 
-`spatiotemporal-validation` provides `rs.quality` and `validation.spatiotemporal`. Stage the sample as `observations.json`.
+`spatiotemporal-validation` provides `rs.quality` and `validation.spatiotemporal`. Use the input alias `observations.json`. A single connected DAG artifact uses the `source` alias.
 
 - Provide `target` and `reference` rows with offset-bearing ISO timestamps, WGS84 `lat` and `lon`, and finite `value`.
 - Reference rows include `station_id`. The closest time per station wins within inclusive `time_tolerance_seconds` and `radius_m`.

@@ -428,12 +428,14 @@ const sources: Record<string, Measurement[]> = {
   'raster.clip_by_polygon': [covered],
   'raster.mask_reclass': [['validCells', 'qc.valid', 'cells', 'Classified cells']],
   'raster.classify_regions': [['validCells', 'qc.validPixels', 'cells', 'Valid output pixels']],
+  'raster.zonal_statistics': [['zoneBandRows', 'results.length', 'rows', 'Zone and band results']],
   'raster.sample_points': [['rows', 'summary.rows', 'rows', 'Sample table rows']],
   'terrain.surface_model': [['validCells', 'result.validCells', 'cells', 'Valid comparison cells']],
   'terrain.visibility': [['visibleCells', 'domain.visibleCells', 'cells', 'Cells visible from the observer']],
   'hydro.flood_scenario': [['floodedCells', 'summary.wettedCellCount', 'cells', 'Connected flooded cells'],
     ['floodedAreaM2', 'summary.wettedAreaM2', 'm²', 'Connected flooded area']],
   'map.assets.import_maki': [['importedSymbols', 'importedSymbols', 'symbols', 'Published SVG symbols']],
+  'map.statistics.chart': [['observations', 'summary.n', 'observations', 'Chart observations']],
   'map.statistics.area_legend': [['recordCount', 'recordCount', 'rows', 'Classified records'],
     ['actualClasses', 'actualClasses', 'classes', 'Legend intervals']],
   'map.produce': [['width', 'map.width', 'px', 'Map width'], ['height', 'map.height', 'px', 'Map height']],
@@ -570,6 +572,11 @@ export function nativeFacts(native: Fields, identity: unknown, historical = fals
     if (!geospatialResult(tool, native, identity)) return
   } else if (Object.hasOwn(analytical, tool)) {
     if (!analyticalResult(tool, native, identity)) return
+  } else if (tool === 'map.statistics.chart') {
+    if (native.schema_id !== 'gis-harness/statistical-chart-receipt@1.0' || !invocation(native, tool, identity) ||
+      field(native.qc, 'status') !== 'PASSED' || field(native.qc, 'readbackPassed') !== true ||
+      !publishedFile(native.chartMetadata) || !Array.isArray(native.outputs) || !native.outputs.length ||
+      native.outputs.some(file => !publishedFile(file))) return
   } else if (tool.startsWith('project.')) {
     if (typeof native.workspaceId !== 'string' || !native.workspaceId) return
   } else if (tool.startsWith('workspace.')) {

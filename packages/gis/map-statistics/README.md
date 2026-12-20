@@ -55,7 +55,7 @@ Null, absent, nonfinite and configured nodata observations are excluded. A colum
 
 ### Render a statistical chart
 
-`map.statistics.chart` uses the pinned local `gis-oci-sci:v9` image with Matplotlib 3.10.8, the headless Agg backend and networking disabled. Use a writable Session with a canonical `workspaceRoot`, an existing `runs/` directory and an unused run name. Provide a title and axis labels with units and select one or more distinct formats from `png`, `svg` and `pdf`. Optional `memoryTierGiB` (1, 2 or 4) and `stagingBytes` (positive bytes) set sandbox resource allowances.
+`map.statistics.chart` uses the pinned local `gis-oci-sci:v9` image with Matplotlib 3.10.8, the headless Agg backend and networking disabled. Use a writable Session with a canonical `workspaceRoot`, an existing `runs/` directory and an unused run name. Workflow publication records the workspace-relative output paths under `runs/`. Provide a title and axis labels with units and select one or more distinct formats from `png`, `svg` and `pdf`. Optional `memoryTierGiB` (1, 2 or 4) and `stagingBytes` (positive bytes) set sandbox resource allowances.
 
 ```json
 {"chart":{"type":"density_scatter","x":[1,2,3],"y":[1.2,1.9,3.1]},"title":"Temperature agreement","xLabel":"Reference (K)","yLabel":"Estimate (K)","formats":["png","svg","pdf"],"output":"runs/temperature-agreement"}

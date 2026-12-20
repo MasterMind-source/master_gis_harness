@@ -36,6 +36,8 @@ export interface WorkflowSandboxContext {
   readonly signal: AbortSignal
   /** Persist the entire rename before returning the synchronous confirmation callback. */
   readonly beforeCommit?: (files: readonly SandboxPublication[]) => () => void
+  /** Receive the pinned scientific image ID after a successful worker run. */
+  readonly onImageDigest?: (digest: string) => void
 }
 
 const execution = new AsyncLocalStorage<WorkflowSandboxContext>()
@@ -123,6 +125,7 @@ interface Frozen {
 }
 
 interface Reply {
+  imageDigest?: string
   stdout: string
   outputs: Record<string, { bytes: number; sha256: string; device: number; inode: number }>
 }
@@ -461,6 +464,10 @@ async function transaction<T>(
             if (typeof ms === 'number' && Number.isFinite(ms) && ms >= 0) phase(timing, name, ms)
           }
           timing.outputScanMs = timings?.output_scan ?? 0
+        }
+        if (spec.image === 'sci') {
+          if (!result.imageDigest || !/^sha256:[a-f0-9]{64}$/u.test(result.imageDigest)) throw new SandboxError('OUTCOME_UNKNOWN')
+          execution.getStore()?.onImageDigest?.(result.imageDigest)
         }
         outputBytes = Object.values(result.outputs).reduce((sum, file) => sum + file.bytes, 0)
         for (const [name, entry] of Object.entries(result.outputs)) expected[name] = entry.sha256

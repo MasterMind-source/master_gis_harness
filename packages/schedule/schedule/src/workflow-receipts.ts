@@ -215,7 +215,8 @@ export function persistReceipt(db: DatabaseSync, claim: ReceiptClaim, files: Wor
   if (completion) {
     const { result, ports } = completion
     const value = object(result?.value)
-    metadata.imageDigest = imageOf(value, object(value.sandbox), object(value.execution)) ?? metadata.imageDigest
+    metadata.imageDigest = result?.imageDigest ??
+      imageOf(value, object(value.sandbox), object(value.execution)) ?? metadata.imageDigest
     metadata.randomSeed ??= seedOf(value) ?? seedOf(object(value.execution))
     const assets = new Set(metadata.assetSnapshotDigests)
     for (const candidate of [value.beforeSnapshotDigest, value.assetSnapshotDigest, value.afterSnapshotDigest]) {

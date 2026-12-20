@@ -529,10 +529,13 @@ class Transaction:
         if qc:
             require(records == self.outputs, 'OUTPUT_CHANGED')
         self.outputs = records
+        reply = dict(stdout=stdout, outputs=records)
+        if cfg['image'] == 'sci':
+            reply['imageDigest'] = SCI_ID
         if profile:
             timings['output_scan'] = (time.monotonic_ns() - settle) / 1e6
-            return dict(stdout=stdout, outputs=records, timings=timings)
-        return dict(stdout=stdout, outputs=records)
+            reply['timings'] = timings
+        return reply
 
     def validate(self, expected):
         require(self.dest and self.outputs is not None and set(self.dest['files']) == expected.keys(), 'OUTPUT_QC_FAILED')

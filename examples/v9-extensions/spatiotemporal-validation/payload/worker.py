@@ -171,7 +171,8 @@ def run(request):
     if request["protocol"] != "gis.extension.invoke.v1" or request["kind"] != "operator":
         raise ValueError("Expected a v1 operator invocation")
     params = request["params"]
-    data = json.loads(Path(request["inputs"]["observations.json"]).read_text(encoding="utf-8"))
+    source = request["inputs"].get("observations.json") or request["inputs"]["source"]
+    data = json.loads(Path(source).read_text(encoding="utf-8"))
     pairs = matched_pairs(data, params)
     value = validation(pairs)
     value["TC"] = triple_collocation(data["triple_collocation"]) if "triple_collocation" in data else None
