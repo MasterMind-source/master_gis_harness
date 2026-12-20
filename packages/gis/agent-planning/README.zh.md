@@ -48,6 +48,8 @@ The integration layer retains the digest returned by `evidenceRevision` separate
 
 将解码后的 `gis-workflow.v2.json` 传入 `compileGisWorkflowV2`。编译结果包含拓扑顺序、已解析端口、节点指纹和四项审批摘要。编译失败时抛出 `WorkflowValidationError`，包含诊断代码及可用的节点、端口或连线标识。`gis.asset.activate` 节点须固定 `assetSnapshotDigest`，并将已安装资产包的 64 位小写十六进制 SHA-256 摘要 `packDigest` 填入 `params.selector`。使用版本号会触发 `PACK_DIGEST_REQUIRED`。宿主负责工具的实时准入，并核验实际输入和输出是否符合空间声明。
 
+规划插件的 `extensions.storeRoot` 和 `extensions.publicKeyPath` 应与原生扩展工具使用相同的存储路径和公钥。编译器也接受 `extensions` 选项。缺省字段从 `GIS_EXTENSION_STORE_ROOT` 和 `GIS_EXTENSION_PUBLIC_KEY_PATH` 读取。编译器解析已启用的签名算子或编解码器，并校验其参数模式和解码选择条件。显式指定 `snapshot_id` 时须同时提供 `expected_manifest_sha256`。请保留编译结果中的 `workflow`，供审阅和执行使用。它包含已验证的 `extensionBinding` 和固定的原生工具参数，两者均计入审批摘要。执行桥接层在派发前重新校验签名和载荷。扩展节点以字面量提供工具入参，`result` 端口输出 JSON。
+
 结构节点通过 `params.dataType` 声明数据类型。输入节点开放 `output`，输出节点接收 `input`，扇出节点在 `input` 接收同类型集合，在 `output` 开放元素类型。每个空间输入都需声明受支持的 EPSG 标识及坐标单位，包括未连线的数据源。经审阅的工具契约定义输入参数、输出和必需绑定。`vector.reproject` 的工作流契约接收 EPSG:4326 输入，并从 `targetCrs` 解析投影输出的 CRS。具体字段和端口连线参见[工作流示例](tests/fixtures/gis-workflow.v2.json)。
 
 将同一工作流的两个修订传给 `computeDirtyNodes`。比较工具契约版本时，保留较早修订的编译结果。移动画布节点会保留审批摘要和节点指纹。资产快照变更会使绑定该快照的所有节点失效。较早修订无法编译时，比较两个修订需要宿主提供已验证的完成指纹。新修订必须通过编译。宿主提供完成指纹时，缺失或不匹配的指纹也会使节点及其所有后继节点失效。

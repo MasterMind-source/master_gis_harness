@@ -1,8 +1,26 @@
-/** Host-only approval, dry run and release checks for a closed sandbox worker template. */
+/** Host-only extension trials, template preflight and release checks. */
+import { runExtensionTrial, type ExtensionTrialRequest, type TrialReceipt } from './extension-trial.ts'
 import type { KeyObject } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import { authentic, canonical, digest, fingerprint, receipt, ReleaseError, seal, sha } from './integrity.ts'
 import { releaseId, type RevocationStore } from './revocation.ts'
+
+export { auditExtension, validateExtensionCandidate, type StaticAuditResult } from './extension-audit.ts'
+export { type ExtensionCandidate } from './extension-manifest.ts'
+export { runExtensionTrial, verifyTrialReceipt, type ExtensionTrialRequest, type TrialReceipt } from './extension-trial.ts'
+export { confirmAndMountExtension, type ConfirmExtensionRequest, type ExtensionConfirmation,
+  type ExtensionInstallTarget, type InstalledExtension } from './extension-install.ts'
+export { exportExtensionBundle, importExternalExtensionBundle, type ExportExtensionBundleRequest,
+  type ExtensionImportReview, type ImportExtensionBundleRequest } from './extension-bundle.ts'
+export { type ExtensionBundleIdentity } from './extension-manifest.ts'
+export { extensionInvocation, extensionWorker, readExtensionResult, type ExtensionInvocation,
+  type ExtensionReadback, type ExtensionResult } from './extension-worker.ts'
+export { initializeExtensionSigningKey } from './extension-key.ts'
+export { inspectExtensionPayload, verifyExtensionSnapshot, type ExtensionDescriptor, type ExtensionManifest,
+  type ExtensionPublicKey, type ExtensionSignature, type ExtensionSnapshotInput } from './extension-manifest.ts'
+export { type ExtensionPayloadFile } from './snapshot-fs.ts'
+export { ExtensionSnapshotStore, type ExtensionActiveState, type ExtensionSelection,
+  type VerifiedExtensionSnapshot } from './snapshot-store.ts'
 
 /** The Host service can publish a revocation. It has no model-callable tool registration. */
 export const workflowContract = {
@@ -137,11 +155,7 @@ type TrialPlan = {
   resourceBudget?: typeof resourceBudget
 }
 
-/** Check the exact worker and declared I/O in memory. Candidate source is never loaded or executed.
- * @param tree - Bounded UTF-8 package files.
- * @returns A deterministic dry-run plan, policy findings and receipt.
- */
-export function trialPlugin(tree: PluginTree): TrialPlan & {
+function templatePreflight(tree: PluginTree): TrialPlan & {
   receipt: ReturnType<typeof receipt<{ pluginDigest: string; trialDigest: string }>>
 } {
   const { files, pluginDigest } = snapshot(tree)
@@ -152,6 +166,25 @@ export function trialPlugin(tree: PluginTree): TrialPlan & {
     ...(accepted ? { input: 'source', output: 'result.json', resourceBudget } : {}),
   }
   return { ...plan, receipt: receipt('trial', { pluginDigest, trialDigest: digest(plan) }, accepted) }
+}
+
+/** Run one sample for an extension candidate in the offline sandbox.
+ * @param request - Operator or codec candidate with sample parameters.
+ * @returns Offline trial and verified readback, or a structured refusal.
+ */
+export function trialPlugin(request: ExtensionTrialRequest): Promise<TrialReceipt>
+/** Inspect a legacy template without executing it.
+ * @param tree - Legacy closed fingerprint template without an extension descriptor.
+ * @returns Only the synchronous template preflight required by auditPlugin.
+ */
+export function trialPlugin(tree: PluginTree): ReturnType<typeof templatePreflight>
+/** @param input - Extension request or legacy template.
+ * @returns Extension execution evidence or legacy template preflight.
+ */
+export function trialPlugin(input: unknown) {
+  if (input && typeof input === 'object' && Object.hasOwn(input, 'descriptor'))
+    return runExtensionTrial(input as ExtensionTrialRequest)
+  return templatePreflight(input as PluginTree)
 }
 
 /** Exact template equality is mandatory even when no diagnostic pattern matches.
@@ -167,7 +200,7 @@ export function auditPlugin(tree: PluginTree): {
   auditDigest: string
   receipt: ReturnType<typeof receipt<{ pluginDigest: string; auditDigest: string }>>
 } {
-  const trial = trialPlugin(tree)
+  const trial = templatePreflight(tree)
   const report = {
     policy: 'gis.plugin.audit.v1', pluginDigest: trial.pluginDigest,
     trialDigest: digest(trial), findings: trial.findings, passed: trial.accepted,

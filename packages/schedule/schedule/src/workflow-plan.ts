@@ -3,7 +3,7 @@ import { isDeepStrictEqual } from 'node:util'
 import { z } from 'zod'
 import {
   compileGisWorkflowV2, lookupWorkflowToolContract, WorkflowValidationError,
-  type CompiledGisWorkflowV2, type GisWorkflowV2, type WorkflowBudget,
+  type CompiledGisWorkflowV2, type GisWorkflowV2, type WorkflowBudget, type WorkflowExtensionConfig,
 } from '@deepseek-ai/dsh-gis-agent-planning'
 import { parseWorkflow } from './frozen-workflow.ts'
 
@@ -20,9 +20,11 @@ export interface FrozenImportOptions {
  * Bind the original reviewed workspace file. The resulting revision still requires approval.
  * @param input - Decoded workflow.v1.json from the reviewed prefix.
  * @param options - Identity, pinned assets, limits and spatial input declarations.
+ * @param extensions - Trusted store and signing key settings.
  * @returns A validated revision with explicit edges for consumed output paths.
  */
-export function importFrozenWorkflowV1ToV2(input: unknown, options: FrozenImportOptions): CompiledGisWorkflowV2 {
+export function importFrozenWorkflowV1ToV2(input: unknown, options: FrozenImportOptions,
+  extensions?: WorkflowExtensionConfig): CompiledGisWorkflowV2 {
   const { binding, steps } = parseWorkflow(input)
   const { workflowId, name, budget, assetSnapshotDigest, declarations } = options
   const nodes: GisWorkflowV2['nodes'] = []
@@ -58,7 +60,7 @@ export function importFrozenWorkflowV1ToV2(input: unknown, options: FrozenImport
     }
   }
   return compileGisWorkflowV2({ schemaVersion: 'gis-workflow.v2', workflowId, name, budget,
-    assetSnapshotDigest, revision: 1, nodes, edges })
+    assetSnapshotDigest, revision: 1, nodes, edges }, { extensions })
 }
 
 /**

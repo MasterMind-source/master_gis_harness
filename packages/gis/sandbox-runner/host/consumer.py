@@ -63,6 +63,11 @@ if sys.pycache_prefix is not None:
     argv.extend(['-X', 'pycache_prefix=' + sys.pycache_prefix])
 if profile:
     argv.extend(['-X', 'gis_phase_timing'])
+if manifest['sci']:
+    argv.extend(['-X', 'gis_sci'])
+argv.append('/app/sandbox_guard.py')
+if '/extension' in manifest['files']:
+    argv.append('/extension')
 argv.extend(['/app/backend.py', *sys.argv[2:]])
 if manifest['workspace']:
     import shutil

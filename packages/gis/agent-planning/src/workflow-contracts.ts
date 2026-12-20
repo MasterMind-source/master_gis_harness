@@ -60,12 +60,24 @@ export type WorkflowPortContract = z.infer<typeof port>
 /** Reviewed semantics for one exact tool name. Declared authority still requires runtime authorization. */
 export type WorkflowToolContract = z.infer<typeof workflowToolContractSchema>
 
+/** @param toolName - Exact registered name. @returns Stable dispatch owner and signed descriptor kind. */
+export function workflowExtensionTool(toolName: string) {
+  if (toolName === 'gis_extension_run_operator') return { pluginId: 'gis-plugin-activation', kind: 'operator' } as const
+  if (toolName === 'gis_format_decode') return { pluginId: 'gis-io-convert', kind: 'codec' } as const
+}
+
 /**
  * Look up the reviewed workflow declaration for a canonical GIS tool.
  * @param toolName - Exact registered tool name.
  * @returns A detached declaration, or undefined for a tool without a workflow contract.
  */
 export function lookupWorkflowToolContract(toolName: string): WorkflowToolContract | undefined {
+  // Snapshot tools keep the same approval contract when the inventory gains their static registrations.
+  if (workflowExtensionTool(toolName)) return {
+    toolName, contractVersion: '0.1.0', inputs: [],
+    outputs: [{ name: 'result', dataType: 'json', crsPolicy: 'not_spatial', unitPolicy: 'unitless' }],
+    sideEffects: 'workspace_write', authScope: 'workspace', resourceClass: 'standard', idempotent: false,
+  }
   if (!Object.hasOwn(generated, toolName)) return
   return structuredClone(generated[toolName as keyof typeof generated])
 }

@@ -1,5 +1,5 @@
 /** Workflow intent and approval data shared by the Host and authenticated clients. */
-export type { GisWorkflowV2, WorkflowEdgeV2, WorkflowNodeV2 } from './workflow-schema.ts'
+export type { GisWorkflowV2, WorkflowEdgeV2, WorkflowExtensionBinding, WorkflowNodeV2 } from './workflow-schema.ts'
 
 /** The four identities required for approval of a compiled workflow. */
 export interface WorkflowApprovalDigests {

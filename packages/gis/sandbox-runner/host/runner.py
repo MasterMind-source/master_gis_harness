@@ -16,7 +16,9 @@ from contextlib import ExitStack
 
 sys.path.insert(0, str(Path(__file__).parent))
 from thread_env import thread_env
-from files import Directory, Refusal, Snapshot, WINDOWS, leaf, parts, regular, require, stream, version
+from extension import check_payload, stage_extension
+from files import (Directory, Refusal, Snapshot, WINDOWS, leaf, parts, public_bytes, public_path,
+                   regular, require, stream, version)
 
 ENV = dict(CUDA_VISIBLE_DEVICES='', NVIDIA_VISIBLE_DEVICES='void', PATH='/usr/bin:/bin', LANG='C.UTF-8', LC_ALL='C.UTF-8', HOME='/tmp', TMPDIR='/tmp',
            PROJ_NETWORK='OFF', PROJ_DATA='/usr/share/proj', QT_QPA_PLATFORM='offscreen',
@@ -24,11 +26,72 @@ ENV = dict(CUDA_VISIBLE_DEVICES='', NVIDIA_VISIBLE_DEVICES='void', PATH='/usr/bi
            GDAL_CONFIG_FILE='/dev/null', GDAL_DRIVER_PATH='disable', PDAL_DRIVER_PATH='/nonexistent')
 
 
-OCI_IMAGES = {'gis-oci-cpu': 'gis-oci-cpu:v7', 'gis-oci-saga': 'gis-oci-saga:v7', 'gis-oci-gpu': 'gis-oci-gpu'}
+OCI_IMAGES = {'gis-oci-cpu': 'gis-oci-cpu:v7', 'gis-oci-saga': 'gis-oci-saga:v7',
+              'gis-oci-gpu': 'gis-oci-gpu', 'sci': 'gis-oci-sci:v9'}
+SCI_ID = 'sha256:00c655ee33eeac46d7e244388c80e5fee235b00d99c585e4e11d214f8c325f1e'
+
+
+def image_reference(engine, image):
+    tag = OCI_IMAGES[image]
+    if image != 'sci':
+        return tag
+    try:
+        record, = json.loads(control(engine, 'image', 'inspect', tag))
+    except (ValueError, TypeError, OSError, subprocess.SubprocessError) as error:
+        raise Refusal('IMAGE_UNAVAILABLE') from error
+    require(isinstance(record, dict) and record.get('Id') == SCI_ID, 'IMAGE_MISMATCH')
+    # Local builds may have no RepoDigests. Create by immutable ID even if the tag moves.
+    return SCI_ID
+
+
+def check_options(config):
+    require(not {'env', 'environment', 'mounts', 'volumes', 'binds'}.intersection(config), 'CONFIG')
+    require(not any(re.search(r'(?:^|_)(?:KEY|SECRET|PASSWORD|TOKEN)$', name, re.I) for name in config),
+            'SECRET_DENIED')
+    image = config.get('image', 'gis-oci-cpu')
+    require(isinstance(image, str) and image in OCI_IMAGES, 'CONFIG')
+    if image == 'sci':
+        require(config['mode'] == 'L1_OCI' and not config.get('deployment') and not config.get('grassCrs'), 'CONFIG')
+    if 'extensionSnapshot' in config:
+        require(image in ('gis-oci-cpu', 'sci') and not any(config.get(key) for key in
+                ('deployment', 'grassCrs', 'postgis', 'artifactsOnly')), 'CONFIG')
+
+
+def check_runtime_file(path):
+    # Python environments often ship a public CA bundle.
+    bundle = path.name == 'cacert.pem'
+    if not bundle:
+        public_path(path.name)
+    if not stat.S_ISREG(path.lstat().st_mode):
+        return
+    with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), 'rb') as file:
+        data = file.read() if bundle else file.read(4096)
+        public_bytes(data)
+        if bundle:
+            require(b'-----BEGIN CERTIFICATE-----' in data, 'SECRET_DENIED')
+
+
+def check_runtime(path):
+    public_path(path)
+    if path.is_file():
+        check_runtime_file(path)
+        return
+    for base, dirs, files in os.walk(path, onerror=deny_runtime):
+        require(not {'manifest.json', 'signature.json', 'payload'} <= set(dirs + files), 'PATH_DENIED')
+        for name in dirs:
+            public_path(name)
+        for name in files:
+            check_runtime_file(Path(base) / name)
+
+
+def deny_runtime(error):
+    raise Refusal('PATH_DENIED') from error
 
 
 def worker_python(config):
     """Only a trusted CPU deployment can select an image-owned interpreter."""
+    if config.get('image') == 'sci':
+        return '/usr/local/bin/python3'
     deployment = config.get('deployment', {})
     venv = deployment.get('venv')
     if config['mode'] != 'L1_OCI' or venv is None:
@@ -60,7 +123,8 @@ def peer_volume(engine, socket, port, uid):
 
 def pin_bytecode_cache(config, stack):
     value = config.get('pycache')
-    if not value or config['mode'] != 'L1_BWRAP' or config.get('deployment', {}).get('kind') == 'code':
+    if ('extensionSnapshot' in config or not value or config['mode'] != 'L1_BWRAP'
+            or config.get('deployment', {}).get('kind') == 'code'):
         return None
     require(sys.platform == 'linux', 'BACKEND_UNAVAILABLE')
     cache = Path(value)
@@ -69,14 +133,18 @@ def pin_bytecode_cache(config, stack):
         require(not cache.is_relative_to(path) and not path.is_relative_to(cache), 'CONFIG')
     directory = Directory(stack, cache)
     require(directory.identity.st_uid == os.getuid() and directory.identity.st_mode & 0o077 == 0, 'CONFIG')
+    check_runtime(cache)
     return directory.fd
 
 
 def command(config, folder, name, qc, args, digest, profile=False, cache_fd=None):
+    check_options(config)
     env = ENV | thread_env(config.get('memoryBytes', 2 ** 31), config.get('cpuThreads', 1), config.get('gdalCacheMiB'))
     mounts = [(folder / 'app', '/app', True), (folder / 'input', '/input', True),
               (folder / 'output', '/output', qc)]
-    python = '/usr/bin/python3'
+    if 'extensionSnapshot' in config:
+        mounts.append((folder / 'extension', '/extension', True))
+    python = '/usr/local/bin/python3' if config.get('image') == 'sci' else '/usr/bin/python3'
     require(re.fullmatch(r'/usr/bin/python3(?:\.\d+)?', config['python']), 'CONFIG')
     require(all(re.fullmatch(r'--[a-z][a-z0-9-]*|[0-9]{1,10}|plan|verify', arg) and arg != '--privileged' for arg in args), 'CONFIG')
     peer = config.get('postgis')
@@ -138,25 +206,29 @@ def command(config, folder, name, qc, args, digest, profile=False, cache_fd=None
         if cache_fd is not None:
             argv.extend(['--ro-bind-fd', str(cache_fd), '/pycache'])
             options.extend(['-X', 'pycache_prefix=/pycache'])
+        if kind == 'code':
+            check_runtime(system)
         for path, target, readonly in mounts:
+            if target not in ('/input', '/output', '/app', '/extension') and not target.startswith('/pg/'):
+                check_runtime(path)
             argv.extend(['--ro-bind' if readonly else '--bind', str(path), target])
         for key, value in env.items():
             argv.extend(['--setenv', key, value])
         return [*argv, '--remount-ro', '/', '--chdir', '/tmp', '--', python, *options, *worker]
     require(config['mode'] == 'L1_OCI' and config['engine'] in ('docker', 'podman'), 'CONFIG')
-    require(config['image'] in OCI_IMAGES, 'CONFIG')
     memory = config['memoryBytes']
     require(type(memory) is int and memory > 0, 'CONFIG')
-    uid = f'{os.getuid()}:{os.getgid()}' if hasattr(os, 'getuid') else '1000:1000'
+    uid, gid = (os.getuid(), os.getgid()) if hasattr(os, 'getuid') else (1000, 1000)
+    require(uid > 0 and gid > 0, 'OCI_NON_ROOT_REQUIRED')
     argv = [config['engine'], 'create', '--pull=never', '--name', name, '-i', '--network=none',
             '--read-only', '--cap-drop=ALL', '--security-opt=no-new-privileges', '--pids-limit=128',
-            f'--memory={memory}', f'--memory-swap={memory}', '--user', uid, '--workdir=/tmp',
+            f'--memory={memory}', f'--memory-swap={memory}', '--user', f'{uid}:{gid}', '--workdir=/tmp',
             '--tmpfs=/tmp:rw,nosuid,nodev,noexec,size=67108864', '--entrypoint=' + python]
     if config['engine'] == 'podman':
         argv.append('--userns=keep-id')
     if peer:
         require(config['image'] == 'gis-oci-cpu', 'CONFIG')
-        volume = peer_volume(config['engine'], peer['socket'], peer['port'], uid.split(':')[0])
+        volume = peer_volume(config['engine'], peer['socket'], peer['port'], str(uid))
         argv.append(f'--mount=type=volume,src={volume},dst=/pg,readonly,volume-nocopy')
     for path, target, readonly in mounts:
         require(not any(c in str(path) for c in ',"\r\n') and 'docker.sock' not in str(path))
@@ -167,11 +239,16 @@ def command(config, folder, name, qc, args, digest, profile=False, cache_fd=None
         else:
             argv.append(f'--mount=type=bind,src={path},dst={target}' + (',readonly' if readonly else ''))
     argv.extend(f'--env={key}={value}' for key, value in env.items())
-    return [*argv, OCI_IMAGES[config['image']], *options, *worker]
+    return [*argv, image_reference(config['engine'], config['image']), *options, *worker]
+
+
+def launcher_env():
+    return {key: os.environ[key] for key in ('PATH', 'HOME', 'USERPROFILE', 'SystemRoot', 'TEMP', 'TMP',
+            'XDG_RUNTIME_DIR', 'LOCALAPPDATA', 'APPDATA') if key in os.environ}
 
 
 def control(engine, *args):
-    result = subprocess.run([engine, *args], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+    result = subprocess.run([engine, *args], env=launcher_env(), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                             stderr=subprocess.DEVNULL, timeout=15, check=True)
     return result.stdout.strip()
 
@@ -187,7 +264,7 @@ def remove_container(engine, name):
 def execute(argv, payload, maximum, check, timings=None, start=None, cache_fd=None):
     stderr = subprocess.PIPE if timings is not None else subprocess.DEVNULL
     fds = () if cache_fd is None else (cache_fd,)
-    with subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=stderr, pass_fds=fds) as child:
+    with subprocess.Popen(argv, env=launcher_env(), stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=stderr, pass_fds=fds) as child:
         chunks = []
         marks = {}
 
@@ -293,6 +370,7 @@ def hashes(entries):
 
 class Transaction:
     def __init__(self, config, stack, check):
+        check_options(config)
         self.config, self.check = config, check
         self.cache_fd = pin_bytecode_cache(config, stack)
         root = Path(config['root'])
@@ -336,7 +414,12 @@ class Transaction:
             self.groups[folder] = Directory(self.group_handles, self.folder / 'output' / folder)
         self.snapshot = Snapshot(stack, Path(config.get('sourceRoot', root)), self.input, config['inputs'],
                                  config['inputBytes'], self.reserve, check)
-        assets = [('backend.py', Path(config['worker'])), ('consumer.py', Path(__file__).with_name('consumer.py'))]
+        if 'extensionSnapshot' in config:
+            target = self.stage.held / 'extension'
+            self.extension_tree, self.extension_hashes = stage_extension(config, target, self.reserve, check)
+            self.mounts[target] = target.lstat()
+        assets = [('backend.py', Path(config['worker'])), ('consumer.py', Path(__file__).with_name('consumer.py')),
+                  ('sandbox_guard.py', Path(__file__).with_name('guard.py'))]
         for resource in config.get('resources', []):
             path = Path(resource)
             require(path.suffix in ('.py', '.json', '.conf', '.lock') and path.is_absolute(), 'CONFIG')
@@ -345,9 +428,12 @@ class Transaction:
         self.assets = {}
         for name, source in assets:
             require(name not in self.assets and name != 'manifest.json', 'CONFIG')
+            public_path(source.resolve())
             require(source.is_file() and not source.is_symlink())
-            self.assets[name] = hashlib.sha256(source.read_bytes()).hexdigest()
-            shutil.copyfile(source, self.app / name)
+            data = source.read_bytes()
+            public_bytes(data)
+            self.assets[name] = hashlib.sha256(data).hexdigest()
+            (self.app / name).write_bytes(data)
         self.sealed = None
         self.outputs = {} if config.get('artifactsOnly') else None
 
@@ -377,21 +463,28 @@ class Transaction:
             self.sealed = hashes(self.snapshot.entries)
             for name, digest in message['generated'].items():
                 require(name not in self.sealed)
-                self.sealed[leaf(name)] = digest
+                public_path(leaf(name))
+                self.sealed[name] = digest
             paths = [p for p in self.input.rglob('*') if not p.is_dir() or p.is_symlink()]
             require({p.relative_to(self.input).as_posix() for p in paths} == self.sealed.keys(), 'INPUT_CHANGED')
             total = 0
             for path in paths:
                 info = path.lstat()
                 require(path.is_file() and not path.is_symlink() and info.st_size > 0)
+                if path.name in message['generated'] and path.parent == self.input:
+                    with path.open('rb') as file:
+                        stream(file, cfg['inputBytes'], self.check, public=True)
                 total += info.st_size
             require(total <= cfg['inputBytes'], 'BUDGET_EXCEEDED')
         manifest = {'/input': self.sealed}
+        if 'extensionSnapshot' in cfg:
+            check_payload(self.folder / 'extension', self.extension_tree, self.check)
+            manifest['/extension'] = self.extension_hashes
         if qc:
             manifest['/output'] = hashes(self.outputs)
         oci = cfg['mode'] == 'L1_OCI'
         require(not message.get('readback') or qc, 'INVALID_PHASE')
-        frozen = json.dumps(dict(files=manifest, reserve=self.reserve, oci=oci, assets=self.assets,
+        frozen = json.dumps(dict(files=manifest, reserve=self.reserve, oci=oci, sci=cfg['image'] == 'sci', assets=self.assets,
             workspace=cfg.get('workspace'), cwd=cfg.get('cwd'), grassCrs=cfg.get('grassCrs'), readback=message.get('readback'),
             checks=cfg.get('checks', {}), deployment=cfg.get('deployment', {}).get('kind'),
             outputBytes=cfg['outputBytes'], memoryBytes=cfg['memoryBytes'], python=worker_python(cfg))).encode()

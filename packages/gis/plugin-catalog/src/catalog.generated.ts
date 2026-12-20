@@ -1,4 +1,4 @@
-/** Generated from pinned GIS designs, manifests and static defineTool declarations. */
+/** Generated from pinned GIS designs, manifests and static Cordis tool declarations. */
 export const internalLibraries = ['raster-runtime']
 export const directoryAliases = { 'spatial-join': 'gis-vector-spatial-join' }
 export const deferredRemote = ['gis-ext-earth-engine', 'gis-ext-ogc-processes']
@@ -8,9 +8,9 @@ export default {
   schema: 1,
   registryGeneration: 3,
   registrySha256: '023c65b47a2d465efe58b6d5bbd47961b961927821e9df8c5a9625610b6d9363',
-  packageBaseline: 'c62805c6cfbdfe3ff0b6bb70126579c7d1cf1ea6193e7b1b00cff6ce8106c222',
+  packageBaseline: '84a98ec199b0fe29135b7f7833495c22d2ff58ed591e90a5e3af707a7dd5b4d5',
   toolSource: 'static',
-  registrationSha256: ['26c3a36098561849d3464d85dc688c8a90fb0110396ac47cec4f32eae85b273b'],
+  registrationSha256: ['10eb2db7481b396e52d85e89663716ef38004dd172d08374926b04944f9fecdd'],
   entries: [
     { id: 'gis-3d-analysis', name: '三维测量与空间分析', category: 'III-A-08 · 三维地理信息与点云 / D2_三维建模与空间分析', primaryClass: 'III', professionalSubclass: 'III-A', designStatus: 'REVIEWED', packageName: '@deepseek-ai/dsh-gis-3d-analysis', tools: ['three_d.analyze'] },
     { id: 'gis-3d-conversion', name: '三维格式与地理定位', category: 'III-A-08 · 三维地理信息与点云 / D2_三维建模与空间分析', primaryClass: 'III', professionalSubclass: 'III-A', designStatus: 'REVIEWED', packageName: '@deepseek-ai/dsh-gis-3d-conversion', tools: ['three_d.convert', 'three_d.convert_surface'] },
@@ -51,7 +51,7 @@ export default {
     { id: 'gis-hydro-flood', name: '地形淹没情景', category: 'III-A-09 · 空间分析与专业专题 / E5_水文与流域专题', primaryClass: 'III', professionalSubclass: 'III-A', designStatus: 'REVIEWED', packageName: '@deepseek-ai/dsh-gis-hydro-flood', tools: ['hydro.flood_scenario'] },
     { id: 'gis-hydro-terrainflow', name: '水文地形流向', category: 'III-A-09 · 空间分析与专业专题 / E5_水文与流域专题', primaryClass: 'III', professionalSubclass: 'III-A', designStatus: 'REVIEWED', packageName: '@deepseek-ai/dsh-gis-hydro-terrainflow', tools: ['hydro.terrainflow'] },
     { id: 'gis-hydro-watershed', name: '流域与河网', category: 'III-A-09 · 空间分析与专业专题 / E5_水文与流域专题', primaryClass: 'III', professionalSubclass: 'III-A', designStatus: 'REVIEWED', packageName: '@deepseek-ai/dsh-gis-hydro-watershed', tools: ['hydro.watershed'] },
-    { id: 'gis-io-convert', name: 'GIS格式交换与批量转换', category: 'III-A-01 · 地理数据与空间参考', primaryClass: 'III', professionalSubclass: 'III-A', designStatus: 'REVIEWED', packageName: '@deepseek-ai/dsh-gis-io-convert', tools: ['gis_io_convert.batch'] },
+    { id: 'gis-io-convert', name: 'GIS格式交换与批量转换', category: 'III-A-01 · 地理数据与空间参考', primaryClass: 'III', professionalSubclass: 'III-A', designStatus: 'REVIEWED', packageName: '@deepseek-ai/dsh-gis-io-convert', tools: ['gis_format_decode', 'gis_io_convert.batch'] },
     { id: 'gis-job-management', name: 'GIS作业状态与取消交互', category: 'II · 公共基础能力', primaryClass: 'II', professionalSubclass: null, designStatus: 'REVIEWED', packageName: '@deepseek-ai/dsh-gis-job-management', tools: [] },
     { id: 'gis-map-assets', name: '制图素材与标准符号', category: 'III-A-05 · 地图学与规范制图', primaryClass: 'III', professionalSubclass: 'III-A', designStatus: 'RESERVED', packageName: '@deepseek-ai/dsh-gis-map-assets', tools: ['map.assets.import_maki', 'map.assets.resolve_symbols'] },
     { id: 'gis-map-atlas', name: '地图图集', category: 'III-A-05 · 地图学与规范制图', primaryClass: 'III', professionalSubclass: 'III-A', designStatus: 'DESIGNED', packageName: '@deepseek-ai/dsh-gis-map-atlas', tools: ['map.atlas.export'] },
@@ -70,7 +70,7 @@ export default {
     { id: 'gis-photo-quality', name: '摄影测量独立质量检查', category: 'III-A-06 · 摄影测量与影像重建', primaryClass: 'III', professionalSubclass: 'III-A', designStatus: 'RESERVED', packageName: '@deepseek-ai/dsh-gis-photo-quality', tools: ['photo.quality.pose_audit'] },
     { id: 'gis-photo-reconstruction', name: '影像三维重建', category: 'III-A-06 · 摄影测量与影像重建', primaryClass: 'III', professionalSubclass: 'III-A', designStatus: 'DESIGNED', packageName: '@deepseek-ai/dsh-gis-photo-reconstruction', tools: ['photo.prepare_mvs'] },
     { id: 'gis-photo-solver', name: '摄影测量解算', category: 'III-A-06 · 摄影测量与影像重建', primaryClass: 'III', professionalSubclass: 'III-A', designStatus: 'DESIGNED', packageName: '@deepseek-ai/dsh-gis-photo-solver', tools: ['photo.match_features'] },
-    { id: 'gis-plugin-activation', name: '按需启用与依赖解析', category: 'II · 公共基础能力', primaryClass: 'II', professionalSubclass: null, designStatus: 'REVIEWED', packageName: '@deepseek-ai/dsh-gis-plugin-activation', tools: [] },
+    { id: 'gis-plugin-activation', name: '按需启用与依赖解析', category: 'II · 公共基础能力', primaryClass: 'II', professionalSubclass: null, designStatus: 'REVIEWED', packageName: '@deepseek-ai/dsh-gis-plugin-activation', tools: ['gis_extension_run_operator'] },
     { id: 'gis-plugin-catalog', name: '插件目录与标签索引', category: 'II · 公共基础能力', primaryClass: 'II', professionalSubclass: null, designStatus: 'DESIGNED', packageName: '@deepseek-ai/dsh-gis-plugin-catalog', tools: [] },
     { id: 'gis-pointcloud-io', name: '点云格式与空间组织', category: 'III-A-08 · 三维地理信息与点云 / D1_点云处理', primaryClass: 'III', professionalSubclass: 'III-A', designStatus: 'REVIEWED', packageName: '@deepseek-ai/dsh-gis-pointcloud-io', tools: ['pointcloud.io'] },
     { id: 'gis-pointcloud-processing', name: '通用点云处理', category: 'III-A-08 · 三维地理信息与点云 / D1_点云处理', primaryClass: 'III', professionalSubclass: 'III-A', designStatus: 'DESIGNED', packageName: '@deepseek-ai/dsh-gis-pointcloud-processing', tools: ['pointcloud.filter'] },

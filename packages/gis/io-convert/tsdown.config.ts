@@ -12,5 +12,6 @@ export default defineConfig({
     { from: 'src/composite.py', to: 'lib' },
     { from: 'src/backend.py', to: 'lib' },
     { from: 'src/runtime.py', to: 'lib' },
+    { from: 'src/format-decode.py', to: 'lib' },
   ],
 })

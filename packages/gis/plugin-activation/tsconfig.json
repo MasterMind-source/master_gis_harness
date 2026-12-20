@@ -28,6 +28,12 @@
     },
     {
       "path": "../../../vendor/schemastery"
+    },
+    {
+      "path": "../../core/tools"
+    },
+    {
+      "path": "../sandbox-runner"
     }
   ]
 }

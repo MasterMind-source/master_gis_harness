@@ -40,6 +40,8 @@ Schedule 在指定时间或按重复计划发送指令。可以请 Agent 创建�
 
 **本地 GIS 工作流。** 使用私有 SQLite 文件和已绑定的规划服务方法构建 `GisWorkflowRunner(path, agent, executeWorkflowNode)`。用 `createRun` 加载 v2 JSON，或用 `importV1Run` 导入已审核的冻结事件前缀，并按调用 ID 提供空间声明。调用 `approveRun` 前核对图、参数、资产快照和预算四项摘要。把 `getRunSnapshot` 返回的版本号和租约代次传给 `acquireLease`，再用获取租约后返回的值执行和编辑。仅在旧宿主停止后接管。宿主崩溃后，用最新计数调用 `controlRun` 的 `resume` 操作。接管执行中的工作前，宿主必须通过操作系统确认租约中的 PID 已不存在。仅含 UUID 的租约无法自动接管。宿主拒绝本地并发调度，递增租约代次并核对发布意图后重试幂等操作。非幂等调用中断后以 `UNVERIFIED_RESULT` 停止，须人工核查。
 
+工作流存储将已签名的扩展绑定与调用参数一同持久化。审批和恢复时核对已存摘要、签名和载荷。切换或移除启用映射中的条目后，只要原快照仍可用且可验证，已审批的运行仍使用原快照。工作流宿主使用规划插件的扩展配置。直接调用时可将相同设置作为 `GisWorkflowRunner` 的第四个参数。
+
 `runToCompletion` 串行处理每个 `fan_out` 样本及其下游节点。在输入节点的 `params.items` 中提供集合。不支持嵌套分发或跨集合汇合。暂停时会等待当前调用结束，恢复时跳过已完成的样本。修订保留已验证且未受影响的节点。只有调用方明确允许、预算不变且编辑符合安全范围时才可沿用审批。
 
 **面向已认证客户端的工作流宿主。** GIS Web 挂载 `@deepseek-ai/dsh-schedule/workflow-dag-host`，并将绝对路径 `databasePath` 指向私有 Harness 主目录。`maxMonitorProposals` 接受 0 到 5 的整数，默认 5 次，`refreshIntervalMs` 默认 2,000 毫秒。`gisWorkflowDag` Remote 的清单、快照和命令均限制在所属会话。`getHardwareStatus` 读取硬件建议服务的沙箱就绪状态。它还读取工作器共享数据库中的当前租约汇总。`validateDraft` 预览摘要变化及待重算节点。`saveRevision` 核对修订与租约计数，提交后继修订并清除其审批。升级已保存的资产激活节点时，将 `params.selector` 中的版本号替换为资产包的小写 SHA-256 摘要，并重新核对四项摘要。启动、继续和单节点调度需要已激活的 Agent，且等待会话空闲。仅向获准记录人工确认的调用方开放 `approveRun`。

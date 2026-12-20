@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { operatorConfigSchema } from './operator.ts'
 
 const id = z.string().max(96).regex(/^gis-[a-z0-9]+(?:-[a-z0-9]+)*$/u)
 const rowId = z.string().min(1).max(96).regex(/^[a-zA-Z0-9_-]+$/u)
@@ -12,6 +13,7 @@ export const configSchema = z.object({
   schemaVersion: z.literal(1),
   revision: z.string().min(1).max(96).regex(/^[a-zA-Z0-9_.-]+$/u),
   entries: z.array(row).min(1).max(128),
+  extensions: operatorConfigSchema.optional(),
 }).strict()
 export const scopeSchema = scope
 export const intentSchema = z.object({

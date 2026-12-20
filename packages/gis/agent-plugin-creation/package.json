@@ -18,12 +18,14 @@
   },
   "files": [
     "lib/index.js",
+    "host/*.py",
     "lib/types/**/*.d.ts",
     "lib/types/**/*.js",
     "cordis.patch.yml",
     "README.md"
   ],
   "dependencies": {
+    "@deepseek-ai/dsh-gis-sandbox-runner": "workspace:*",
     "zod": "4.4.3"
   },
   "peerDependencies": {

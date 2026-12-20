@@ -85,7 +85,7 @@
       name: '@deepseek-ai/dsh-gis-plugin-activation'
       config:
         schemaVersion: 1
-        revision: 9dc03163920a287dfbea42843b1cc12d3d2af96ff65e5e8e513375bf9f4a2925
+        revision: 5ad68a3b386898fb27252eb7e81bf52cd3057369d3b7f20d4c26b844c65959a9
         entries:
           - id: gis-agent-context
             binding: null

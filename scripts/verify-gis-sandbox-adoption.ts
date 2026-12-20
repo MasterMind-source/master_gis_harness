@@ -13,8 +13,13 @@ const issues: Issue[] = []
 const workers: [string, boolean][] = []
 const audited: string[] = []
 const trusted: string[] = []
+const extensionAuditFile = 'agent-plugin-creation/src/extension-audit.ts'
+const extensionAuditCall = "promisify(execFile)('/usr/bin/python3', [ '-I', '-S', '-B', "
+  + "join(import.meta.dirname, '../host/audit.py'), snapshotDirectory, entry, name, ], "
+  + "{ env: {}, timeout: 10_000, killSignal: 'SIGKILL', maxBuffer: 2 ** 20 })"
 // Reviewed host commands manage fixed services. Each site may occur only once.
 const hostCalls = new Map([
+  [extensionAuditFile, [extensionAuditCall]],
   ['asset-registry/src/sanitize.ts', ["execFile(hostPython(), ['-IB', xmlHelper, extension],"]],
   ['asset-registry/src/storage.ts', ["spawn(hostPython(), ['-IBc', 'import fcntl; fcntl.flock(3, fcntl.LOCK_EX)'],"]],
   ['sandbox-runner/hardware/index.mjs', ['spawnSync(command, args,']],
@@ -37,7 +42,8 @@ function reviewedImport(file: string, node: ts.Node): boolean {
   const names = node.importClause?.namedBindings
   if (!names || !ts.isNamedImports(names)) return false
   return names.elements.every(item => !item.propertyName && (item.isTypeOnly
-    || hostCalls.get(file)?.some(site => site.startsWith(item.name.text + '(') || site === `promisify(${item.name.text})`)))
+    || hostCalls.get(file)?.some(site => site.startsWith(item.name.text + '(') || site === `promisify(${item.name.text})`
+      || (file === extensionAuditFile && item.name.text === 'execFile'))))
 }
 const packages: { name: string; domain: string; adopted: boolean }[] = []
 
@@ -96,6 +102,13 @@ function scan(file: string, source: string, violations: Issue[]) {
         && /(?:^|[\s/])bwrap(?:\s|$)|--unshare-all/.test(text)) deny('bwrap')
     }
     if (ts.isBindingElement(node) && (node.propertyName ?? node.name).getText() === 'subprocess') deny('process')
+    if (file === extensionAuditFile && ts.isIdentifier(node) && node.text === 'execFile' && !ts.isImportSpecifier(node.parent)) {
+      // The fixed Host helper parses measured Python sources as ASTs. Payload execution uses the sandbox runner.
+      const call = node.parent.parent
+      if (!ts.isCallExpression(call) || call.getText().replace(/\s+/g, ' ') !== extensionAuditCall
+        || !remaining.delete(extensionAuditCall)) deny('process')
+      else reviewedHostCalls.push({ file, line: tree.getLineAndCharacterOfPosition(call.getStart()).line + 1, kind: extensionAuditCall })
+    }
     if (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) {
       const key = ts.isPropertyAccessExpression(node) ? node.name.text : literal(node.argumentExpression)
       if (['spawn', 'spawnSync', 'subprocess', 'execFile', 'execFileSync', 'execSync', 'fork'].includes(key)) deny('process')
@@ -161,6 +174,17 @@ scan('qgis-studio/src/worker.ts', `
   spawn(binding.python, ['-c', command], options)
 `, studioIssues)
 assert.deepEqual(studioIssues.map(issue => issue.kind), ['process', 'process'])
+const auditImport = "import { execFile } from 'node:child_process'\n"
+const auditIssues: Issue[] = []
+scan(extensionAuditFile, auditImport + extensionAuditCall, auditIssues)
+assert.deepEqual(auditIssues, [])
+for (const source of [extensionAuditCall.replace('env: {}', 'env: process.env'),
+  extensionAuditCall.replace('../host/audit.py', '../host/worker.py'),
+  `${extensionAuditCall}\n${extensionAuditCall}`, `${extensionAuditCall}\nconst alternate = promisify(execFile)`]) {
+  const findings: Issue[] = []
+  scan(extensionAuditFile, auditImport + source, findings)
+  assert.ok(findings.some(issue => issue.kind === 'process'))
+}
 reviewedHostCalls.length = 0
 function sources(dir: string): string[] {
   return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {

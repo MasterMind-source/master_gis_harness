@@ -1,5 +1,5 @@
 ---
-description: "Convert bounded vector and raster datasets or import Shapefiles and multispectral ENVI scenes through GDAL with atomic publication."
+description: "Convert bounded vector and raster datasets through GDAL or decode GIS formats with approved offline codecs and atomic publication."
 kind: package-reference
 ---
 
@@ -10,6 +10,8 @@ English | [中文](README.zh.md)
 ## Summary
 
 Convert supported vector and raster datasets with six fixed GDAL profiles. Complete read-back checks precede exclusive publication of a new directory and its receipt. Unsupported or unrepresentable content is refused. Runtime inventory and public-data tests support development review; production distribution and scientific validation remain unverified.
+
+Decode GIS datasets with explicit scientific selectors and approved offline codecs. Pin a codec snapshot to reuse the same version.
 
 ## Table of Contents
 
@@ -89,6 +91,27 @@ Call `gis_io_convert.batch` with 1–32 items containing unique `id`, `profile`,
 
 The four strict profiles use the following common subset. Vector conversion requires one nonempty layer, explicit WGS84 longitude/latitude CRS, valid 2D geometry and safe scalar attributes with preserved FIDs. GeoJSON foreign members, duplicate keys, coercions, missing properties and unsupported field/container declarations are refused. Raster conversion requires finite north-up transforms, one to 32 bands and Byte/UInt16/Int16/Float32 common samples/NoData. NaN samples are checked byte-for-byte; nonfinite NoData is refused. Unrepresented metadata, custom ENVI dataset descriptions, custom masks, overviews, palettes, unsupported sidecars and active database journals are refused. Only SQLite-verified RTree virtual tables and their three shadow tables are accepted; disguised ancillary business tables are refused. Grayscale drivers can normalize Undefined/Gray interpretation; receipts record source/output `colorInterpretation` for every band, include the `color_interpretation` check and declare `grayscale_interpretation_normalization` only when it occurs. Samples, masks and NoData are unchanged by this display interpretation normalization.
 
+### Decode a format
+
+Call `gis_format_decode` with a Session-relative `input_path`. Supply a `format` such as `netcdf`, `hdf5`, `zarr`, `cog` or `geoparquet` when it cannot be inferred from a recognized suffix or codec selection.
+
+| Field | Selection |
+|---|---|
+| `variable` | Exact variable name, including its group when needed. |
+| `time_slice` | Zero-based index, UTC timestamp or `none` for an absent time axis. |
+| `level` | Numeric coordinate in source units or `none` for an absent vertical axis. |
+| `crs` | CRS authority code such as `EPSG:4326`. |
+| `qa_mask` | Optional object with a QA `variable` and distinct integer `accepted_values`. |
+| `target_grid` | `bounds: [xmin, ymin, xmax, ymax]`, `width` and `height` in the selected CRS, or `native` for a unique source grid. |
+
+NetCDF, HDF5 and Zarr require all selectors except `qa_mask`. Missing selectors produce `AMBIGUOUS_FORMAT_REQUEST`. The decoder must reject metadata that leaves a selection unresolved. `max_decompressed_bytes` defaults to 64 MiB with a 512 MiB maximum. `max_chunks` defaults to 4,096 with a 65,536 maximum. Codecs must apply both limits while decoding. The sandbox caps total output at the lower of the requested byte limit and `maxOutputBytes`.
+
+Configure `extensions.storeRoot` and `extensions.publicKeyPath` with absolute paths. Omitted fields fall back to `GIS_EXTENSION_STORE_ROOT` and `GIS_EXTENSION_PUBLIC_KEY_PATH`. Keep the pinned Ed25519 public key outside the store. Calls read the current `active.json` unless they supply a frozen `snapshot_id`. An optional `expected_manifest_sha256` pins the exact signed manifest. The tool checks the signature and payload hashes before execution.
+
+Choose a codec by `codec_extension_id` (alias `extension_id`) or an exact signed `capability_tag`. The format tag is the default capability for lookup. Multiple matches return `AMBIGUOUS_CODEC` and ask for an ID or snapshot. Without an explicit format or recognized suffix, the capability tag can supply the format. If a codec ID or snapshot is the only selector, its sole capability tag can supply the format. Pass codec fields in `params` (alias `codec_params`) according to the signed schema.
+
+Supply either `output_dir` to publish artifacts and `result.json`, or `output_path` to publish exactly one artifact. The parent directory must exist. Publication is atomic and preserves existing destinations. If both fields are omitted, the tool returns the decoded value and artifact digests. Codec results also include the format, extension ID, snapshot ID, manifest SHA-256, image profile and sandbox readback evidence.
+
 -----
 
 <a id="understand-the-implementation"></a>
@@ -112,6 +135,8 @@ The native executor supplies the authenticated Session, call ID and cancellation
 | [test-isolated.py](test-isolated.py) | Private host dependency assembly, build and C test. |
 
 The receipt identifies every source and generated dataset file by path, role, bytes and SHA256; it records runtime/driver identity, bounded metadata and full-content QC hashes. `receipt.json` is an accompanying manifest and does not recursively hash itself. `scientificValidation` remains `UNVERIFIED`. Tests use synthetic data and unmodified, hashed upstream fixtures with [source and license records](tests/data/public/sources.json); Operational and scientific validation remain unverified. The official GeoJSON point is a CRS-required refusal case; official `byte.tif` exercises both raster profiles.
+
+The built-in decoder table accepts one package-owned handler per format. An approved codec receives `gis.extension.invoke.v1` with `kind: "codec"`, schema-validated `params`, `inputs.source`, `output_dir: "/output"`, and a `decode` object with the format, selectors, limits and staged `input_path`. A codec used in an approval trial also accepts the shared base invocation fields. The runner mounts the verified payload at `/extension` read-only and uses the signed CPU or science profile with networking disabled. The codec returns `{ value, files }` with flat filenames in `/output`. The runner verifies the complete output set before publication.
 
 </details>
 
@@ -159,6 +184,20 @@ The schema adds fixed tool-definition tokens. Receipt size grows with items, fie
 
 The tool definition is stable for a mounted composition. Each distinct receipt changes subsequent transcript tokens. No KV-cache optimization is implemented.
 
+### Explicit format decode
+
+#### What the model sees
+
+The `gis_format_decode` schema and a bounded result with decoded values, artifact evidence and codec snapshot identity.
+
+#### Token effect
+
+The tool schema adds fixed tokens. Decoded values are bounded by the 1 MiB result limit and deployment output limit.
+
+#### KV Cache effect
+
+Switching the active snapshot leaves the tool definition stable. Returned values and evidence can change transcript tokens.
+
 ## Known Limitations and Deferred Work
 
 <a id="known-limitations-and-deferred-work"></a>
@@ -172,5 +211,6 @@ This development candidate has the following limits.
 - Snapshots are checked during reading and before/after publication; root/output paths are checked against pinned descriptors after commit. Arbitrary concurrent OS writers can still rename paths or modify sources after the last check; deployment must exclude concurrent namespace mutation. Detected post-commit changes return `RECOVERY_REQUIRED` and retain results for inspection at the pinned directory and receipt, without blind retry. The guarantee concerns the verified snapshot and cannot freeze sources.
 - Runtime redistribution/license approval is unresolved; the package has no production-ready runtime bundle.
 - Native C covers real registration/call/disposal with a real Session and execution carrier, not an LLM conversation replay or public profile launch.
+- Format decode currently requires an approved codec. Custom codecs receive one regular input file. Supply an archive for a multi-file dataset when the selected codec supports that archive.
 
 <a id="dev-note"></a>

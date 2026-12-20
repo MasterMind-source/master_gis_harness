@@ -14,6 +14,16 @@ const budget = z.strictObject({
   maxFanOutItems: positiveInteger,
 })
 const json: z.ZodType<JsonValue> = z.json()
+/** Identity of the signed extension snapshot approved for a tool node. */
+export const workflowExtensionBindingSchema = z.strictObject({
+  extension_id: z.string().regex(/^[a-z][a-z0-9_-]{0,95}$/u),
+  kind: z.enum(['operator', 'codec']),
+  snapshot_id: z.string().regex(/^[a-f0-9]{64}$/u),
+  manifest_sha256: z.string().regex(/^[a-f0-9]{64}$/u),
+  image_profile: z.enum(['cpu', 'sci']),
+})
+/** Frozen identity persisted alongside the exact native invocation arguments. */
+export type WorkflowExtensionBinding = z.infer<typeof workflowExtensionBindingSchema>
 const fields = {
   nodeId: id,
   params: z.record(z.string(), json),
@@ -23,7 +33,9 @@ const fields = {
   enabled: z.boolean().optional(),
 }
 const node = z.discriminatedUnion('kind', [
-  z.strictObject({ ...fields, kind: z.literal('tool'), toolName: z.string().min(1) }),
+  z.strictObject({
+    ...fields, kind: z.literal('tool'), toolName: z.string().min(1), extensionBinding: workflowExtensionBindingSchema.optional(),
+  }),
   z.strictObject({ ...fields, kind: z.enum(['fan_out', 'input', 'output']) }),
 ])
 const edge = z.strictObject({ edgeId: id, fromNodeId: id, fromPort: portName, toNodeId: id, toPort: portName })
@@ -56,6 +68,9 @@ export interface WorkflowDiagnostic {
     | 'DUPLICATE_INPUT_BINDING' | 'MISSING_REQUIRED_INPUT' | 'CYCLE_DETECTED'
     | 'UNDECLARED_WORKFLOW_CONTRACT' | 'INVALID_WORKFLOW_CONTRACT' | 'TYPE_MISMATCH'
     | 'UNDECLARED_CRS' | 'UNDECLARED_UNIT' | 'CRS_MISMATCH' | 'UNIT_MISMATCH' | 'PACK_DIGEST_REQUIRED'
+    | 'INVALID_EXTENSION_REQUEST' | 'INVALID_EXTENSION_CONFIG' | 'EXTENSION_NOT_ACTIVE'
+    | 'AMBIGUOUS_EXTENSION_CAPABILITY' | 'AMBIGUOUS_FORMAT_REQUEST' | 'EXTENSION_WRONG_KIND'
+    | 'EXTENSION_SIGNATURE_INVALID' | 'EXTENSION_SNAPSHOT_INVALID' | 'EXTENSION_MANIFEST_MISMATCH'
   nodeId?: string
   toolName?: string
   edgeId?: string
@@ -67,9 +82,10 @@ export interface WorkflowDiagnostic {
 export class WorkflowValidationError extends Error {
   /**
    * @param diagnostic - Stable failure and graph coordinates for caller reporting.
+   * @param options - Cause for private Host diagnostics.
    */
-  constructor(readonly diagnostic: WorkflowDiagnostic) {
-    super([diagnostic.code, diagnostic.nodeId, diagnostic.port, diagnostic.edgeId, diagnostic.path].filter(Boolean).join(' '))
+  constructor(readonly diagnostic: WorkflowDiagnostic, options?: ErrorOptions) {
+    super([diagnostic.code, diagnostic.nodeId, diagnostic.port, diagnostic.edgeId, diagnostic.path].filter(Boolean).join(' '), options)
     this.name = 'WorkflowValidationError'
   }
 

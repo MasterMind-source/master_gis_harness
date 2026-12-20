@@ -8,8 +8,9 @@ import type { DatabaseSync } from 'node:sqlite'
 import { z } from 'zod'
 import { brandString, type Branded } from '@deepseek-ai/dsh-brand'
 import {
-  compileGisWorkflowV2, computeApprovalDigests, computeDirtyNodes, gisWorkflowV2Schema, WorkflowValidationError,
+  compileGisWorkflowV2, computeDirtyNodes, gisWorkflowV2Schema, WorkflowValidationError,
   type WorkflowHardFault, type CompiledGisWorkflowV2, type GisWorkflowV2, type WorkflowApprovalDigests,
+  type WorkflowExtensionConfig,
 } from '@deepseek-ai/dsh-gis-agent-planning'
 import { decodeRow, openWorkflowDb, rows } from './workflow-db.ts'
 import { importFrozenWorkflowV1ToV2, safeRevision, type FrozenImportOptions } from './workflow-plan.ts'
@@ -78,8 +79,10 @@ const runListRow = rows.run.pick({
 export class GisWorkflowStore {
   protected readonly db: DatabaseSync
 
-  /** @param path - Private database file in an existing Host-owned directory. */
-  constructor(path: string) {
+  /** @param path - Private database file in an existing Host-owned directory.
+   * @param extensions - Trusted store and signing key settings shared with the executor.
+   */
+  constructor(path: string, private readonly extensions?: WorkflowExtensionConfig) {
     this.db = openWorkflowDb(path)
   }
 
@@ -116,6 +119,13 @@ export class GisWorkflowStore {
     })
   }
 
+  private checkedPlan(run: Run): CompiledGisWorkflowV2 {
+    const compiled = compileGisWorkflowV2(run.workflow, { extensions: this.extensions, requireFrozenExtensions: true })
+    if (!matches(run, compiled.approvalDigests) || compiled.workflow.revision !== run.revision ||
+      compiled.workflow.workflowId !== run.workflowId) throw new WorkflowRunError('APPROVAL_DIGEST_MISMATCH')
+    return compiled
+  }
+
   protected approved<T>(runId: WorkflowRunId, fence: WorkflowFence, change: (run: Run, compiled: CompiledGisWorkflowV2) => T): T {
     const result = this.write(runId, fence, (run) => {
       if (run.state === 'cancelled') throw new WorkflowRunError('INVALID_STATE')
@@ -123,17 +133,14 @@ export class GisWorkflowStore {
       if (!run.approvalId) return { refusal: 'APPROVAL_REQUIRED' as const }
       let compiled: CompiledGisWorkflowV2
       try {
-        compiled = compileGisWorkflowV2(run.workflow)
+        compiled = this.checkedPlan(run)
       } catch (error) {
-        if (!(error instanceof WorkflowValidationError)) throw error
+        if (!(error instanceof WorkflowValidationError) && !(error instanceof WorkflowRunError)) throw error
         const refusal = error.code === 'UNDECLARED_WORKFLOW_CONTRACT' ? error.code : 'APPROVAL_DIGEST_MISMATCH'
-        this.recordFailure(runId, refusal, true)
+        // Keep the pending journal recoverable once the reviewed snapshot is restored.
+        if (!run.publicationIntent || !(error instanceof WorkflowValidationError) ||
+          error.diagnostic.path !== 'extensionBinding') this.recordFailure(runId, refusal, true)
         return { refusal } as const
-      }
-      if (!matches(run, compiled.approvalDigests) ||
-        compiled.workflow.revision !== run.revision || compiled.workflow.workflowId !== run.workflowId) {
-        this.recordFailure(runId, 'APPROVAL_DIGEST_MISMATCH', true)
-        return { refusal: 'APPROVAL_DIGEST_MISMATCH' as const }
       }
       if (!run.ownerId) throw new WorkflowRunError('INVALID_STATE')
       return { value: change(run, compiled) }
@@ -199,7 +206,7 @@ export class GisWorkflowStore {
    * @returns Fresh run ID at the approval gate, with generation zero.
    */
   createRun(input: unknown, sessionId?: SessionId): WorkflowRunId {
-    const { workflow, approvalDigests, nodePlans } = compileGisWorkflowV2(input)
+    const { workflow, approvalDigests, nodePlans } = compileGisWorkflowV2(input, { extensions: this.extensions })
     const runId = brandString<WorkflowRunId>(randomUUID())
     const now = Date.now()
     this.transaction('BEGIN IMMEDIATE', () => {
@@ -221,11 +228,11 @@ export class GisWorkflowStore {
    * @returns New unapproved run ID.
    */
   importV1Run(input: unknown, options: FrozenImportOptions, sessionId?: SessionId): WorkflowRunId {
-    return this.createRun(importFrozenWorkflowV1ToV2(input, options).workflow, sessionId)
+    return this.createRun(importFrozenWorkflowV1ToV2(input, options, this.extensions).workflow, sessionId)
   }
 
   /**
-   * Record approval only for the matching revision and digests.
+   * Verify frozen snapshots and record approval only for the matching revision and digests.
    * @param runId - Run awaiting review.
    * @param approval - Four reviewed identities and actor. Omitted generation is sampled before locking.
    * @returns Durable approval ID for the exact revision.
@@ -233,10 +240,8 @@ export class GisWorkflowStore {
   approveRun(runId: WorkflowRunId, approval: WorkflowApproval): string {
     const expectedLeaseGeneration = approval.expectedLeaseGeneration ?? this.readRun(runId).leaseGeneration
     return this.write(runId, { ...approval, expectedLeaseGeneration }, (run) => {
-      const workflow = gisWorkflowV2Schema.parse(run.workflow)
-      const current = computeApprovalDigests(workflow)
-      if (!matches(approval, current) || !matches(run, current) || workflow.revision !== run.revision ||
-        workflow.workflowId !== run.workflowId) throw new WorkflowRunError('APPROVAL_DIGEST_MISMATCH')
+      const { approvalDigests } = this.checkedPlan(run)
+      if (!matches(approval, approvalDigests)) throw new WorkflowRunError('APPROVAL_DIGEST_MISMATCH')
       if (run.state !== 'awaiting_approval' || !approval.approvedBy.trim()) throw new WorkflowRunError('INVALID_STATE')
       const id = randomUUID()
       this.db.prepare("UPDATE workflow_runs SET approval_id=?,approved_by=?,approved_at=?,state='ready',error_json=NULL WHERE run_id=?")
@@ -275,7 +280,7 @@ export class GisWorkflowStore {
         throw new WorkflowRunError('INVALID_STATE')
       }
       if (active && !run.publicationIntent) {
-        this.settleInterrupted(runId, compileGisWorkflowV2(run.workflow))
+        this.settleInterrupted(runId, this.checkedPlan(run))
       }
       this.db.prepare(`UPDATE workflow_runs SET owner_id=?,lease_generation=lease_generation+1,
         state=CASE WHEN state='running' THEN 'paused' ELSE state END WHERE run_id=?`).run(ownerId, runId)
@@ -345,7 +350,7 @@ export class GisWorkflowStore {
       let prior: CompiledGisWorkflowV2 | undefined
       if (options.monitor || options.preserveApprovalIfSafe) {
         try {
-          prior = compileGisWorkflowV2(previous)
+          prior = compileGisWorkflowV2(previous, { extensions: this.extensions, requireFrozenExtensions: true })
         } catch (error) {
           if (!(error instanceof WorkflowValidationError)) throw error
           if (options.monitor) {
@@ -374,7 +379,7 @@ export class GisWorkflowStore {
         throw new WorkflowValidationError({ code: 'INVALID_WORKFLOW', path })
       }
       const revision = run.revision + 1
-      const next = compileGisWorkflowV2({ ...draft.data, revision })
+      const next = compileGisWorkflowV2({ ...draft.data, revision }, { extensions: this.extensions })
       const hasBudget = run.executionMs < previous.budget.maxWallClockSec * 1_000
       const keep = !!(prior && options.preserveApprovalIfSafe && run.error?.kind !== 'hard_fault' && run.approvalId && matches(run, prior.approvalDigests)
         && (!options.monitor || hasBudget) && safeRevision(prior, next))
@@ -401,7 +406,8 @@ export class GisWorkflowStore {
       const completed = this.db.prepare(`SELECT node_id,node_fingerprint FROM workflow_nodes
         WHERE run_id=? AND state='completed' AND verified=1`).all(runId)
       const fingerprints = Object.fromEntries(completed.map(row => [String(row.node_id), String(row.node_fingerprint)]))
-      const changes = computeDirtyNodes(prior ?? previous, next, fingerprints)
+      const changes = computeDirtyNodes(prior ?? previous, next, fingerprints,
+        { extensions: this.extensions, requireFrozenExtensions: true })
       this.db.prepare(`UPDATE workflow_runs SET revision=?,workflow_json=?,graph_digest=?,params_digest=?,asset_snapshot_digest=?,
         budget_digest=?,approval_id=?,approved_by=?,approved_at=?,state=?,error_json=? WHERE run_id=?`)
         .run(revision, JSON.stringify(next.workflow), ...digests(next.approvalDigests), keep ? run.approvalId : null,

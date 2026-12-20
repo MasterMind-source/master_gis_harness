@@ -10,6 +10,7 @@ import {
 import { z } from 'zod'
 import { canonicalHash, compare } from './canonical.ts'
 import { runWorkflowNode, type WorkflowNodeRequest, type WorkflowNodeResult } from './workflow-execution.ts'
+import { resolveWorkflowExtensionConfig, workflowExtensionConfigSchema, type WorkflowExtensionConfig } from './workflow-extension-store.ts'
 
 export type { WorkflowInvocation, WorkflowNodeRequest, WorkflowNodeResult } from './workflow-execution.ts'
 export * from './workflow-error.ts'
@@ -266,15 +267,27 @@ declare module '@deepseek-ai/cordis' {
   }
 }
 
+/** Trusted configuration for planning and workflow dispatch. */
+interface Config {
+  /** Store and signing trust for approved extension snapshots. */
+  extensions?: WorkflowExtensionConfig | undefined
+}
+
 /** Validate plans, compare revisions and dispatch reviewed workflow nodes. */
 export default class GisAgentPlanning extends Service {
   static inject = ['agents', 'tools']
+  static Config = z.object({ extensions: workflowExtensionConfigSchema.optional() }).strict().default({})
+  /** Store and signing trust shared with the workflow Host. */
+  readonly extensions: ReturnType<typeof resolveWorkflowExtensionConfig>
   private readonly lifetime = new AbortController()
   private readonly running = new Set<Promise<WorkflowNodeResult>>()
   private readonly observations = new WeakMap<PlanExecutionObservation, Agent>()
 
-  constructor(ctx: Context) {
+  /** @param ctx - Planning scope. @param config - Trusted extension store overrides. */
+  constructor(ctx: Context, config: Config = {}) {
     super(ctx, 'gisAgentPlanning')
+    const extensions = resolveWorkflowExtensionConfig(config.extensions)
+    this.extensions = extensions && Object.freeze(extensions)
     ctx.effect(() => async () => {
       this.lifetime.abort()
       await Promise.allSettled(this.running)
@@ -290,7 +303,7 @@ export default class GisAgentPlanning extends Service {
    * @throws WorkflowExecutionError on refusal or failure. Effects may remain after dispatch.
    */
   async executeWorkflowNode(agent: Agent, request: WorkflowNodeRequest, signal: AbortSignal): Promise<WorkflowNodeResult> {
-    const execution = runWorkflowNode(this.ctx, agent, request, AbortSignal.any([signal, this.lifetime.signal]))
+    const execution = runWorkflowNode(this.ctx, agent, request, AbortSignal.any([signal, this.lifetime.signal]), this.extensions)
     this.running.add(execution)
     try {
       return await execution

@@ -4,7 +4,7 @@ import type { Agent } from '@deepseek-ai/dsh-agent'
 import type GisAgentPlanning from '@deepseek-ai/dsh-gis-agent-planning'
 import {
   isWorkflowHardFault, WorkflowExecutionError, type WorkflowHardFault,
-  type CompiledGisWorkflowV2, type CompiledWorkflowNode, type WorkflowNodeResult,
+  type CompiledGisWorkflowV2, type CompiledWorkflowNode, type WorkflowNodeResult, type WorkflowExtensionConfig,
 } from '@deepseek-ai/dsh-gis-agent-planning'
 import { z } from 'zod'
 import { WorkflowRevMonitor } from './workflow-rev-monitor.ts'
@@ -80,10 +80,11 @@ export class GisWorkflowRunner extends GisWorkflowStore {
   /** @param path - Host SQLite file.
    * @param agent - Live Session owner.
    * @param executeWorkflowNode - Bound planning service method.
+   * @param extensions - Trusted store and signing key settings shared with the executor.
    */
   constructor(path: string, private readonly agent: Agent,
-    private readonly executeWorkflowNode: GisAgentPlanning['executeWorkflowNode']) {
-    super(path)
+    private readonly executeWorkflowNode: GisAgentPlanning['executeWorkflowNode'], extensions?: WorkflowExtensionConfig) {
+    super(path, extensions)
   }
 
   /**

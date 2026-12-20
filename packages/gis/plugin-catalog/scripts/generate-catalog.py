@@ -7,7 +7,7 @@ import re
 import subprocess
 
 from capabilities import audit, audit_extensions
-from workflow_contracts import package_workflows, workflow_contracts
+from workflow_contracts import SNAPSHOT_TOOLS, package_workflows, workflow_contracts
 
 
 def digest(path):
@@ -115,6 +115,10 @@ def generate(registry_file, worktree, matrix=None, release_hosts=()):
         manifests[directory] = digest(manifest)
         if (primary is not None or slots) and package['name'] != '@deepseek-ai/dsh-' + plugin:
             raise ValueError(f'mismatched GIS package name: {manifest}')
+        if tool := SNAPSHOT_TOOLS.get(plugin):
+            data = package['dshGis']
+            caps = [*data['capabilities'], {'tool': tool}]
+            package['dshGis'] = data | {'capabilities': sorted(caps, key=lambda cap: cap['tool'])}
         tool_groups = None
         if slots or 'dshGisExtensions' in package:
             tool_groups = audit_extensions(package, static[directory], capabilities, slots.keys(), primary)
@@ -195,7 +199,7 @@ def literal(value):
 def render(catalog, internal, remote, modules):
     prefix = {key: value for key, value in catalog.items() if key != 'entries'}
     lines = [literal(row) for row in catalog['entries']]
-    return ('/** Generated from pinned GIS designs, manifests and static defineTool declarations. */\n'
+    return ('/** Generated from pinned GIS designs, manifests and static Cordis tool declarations. */\n'
             f'export const internalLibraries = {literal(internal)}\n'
             f'export const directoryAliases = {literal(ALIASES)}\n'
             f'export const deferredRemote = {literal(remote)}\n'
@@ -235,7 +239,7 @@ if __name__ == '__main__':
     args = parser.parse_args()
     catalog, capabilities, internal, remote, modules, workflows, resources, services, versions = generate(
         args.registry, args.worktree, args.registration_matrix, args.release_hosts)
-    table = ("/** Generated from audited dshGis declarations by generate-catalog.py. */\n"
+    table = ("/** Generated from audited GIS capabilities by generate-catalog.py. */\n"
              "export default {\n" + ''.join(f"  {literal(tool)}: {literal(row)},\n"
                                               for tool, row in sorted(capabilities.items())) + "} as const\n")
     for target, content in [
@@ -252,4 +256,5 @@ if __name__ == '__main__':
     print(json.dumps(dict(status='PASS', generation=catalog['registryGeneration'],
                           canonical=len(catalog['entries']), local=len(catalog['entries']) - len(remote),
                           tools=sum(len(row['tools']) for row in catalog['entries']),
+                          workflowContracts=len(workflows),
                           registrySha256=catalog['registrySha256'])))

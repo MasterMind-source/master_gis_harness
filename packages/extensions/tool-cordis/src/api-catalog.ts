@@ -1546,6 +1546,11 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     description: 'Validate plans, compare revisions and dispatch reviewed workflow nodes.',
     methods: [
       {
+        signature: 'readonly extensions: ReturnType<typeof resolveWorkflowExtensionConfig>',
+        description: 'Store and signing trust shared with the workflow Host.',
+        parameters: [],
+      },
+      {
         signature: 'async executeWorkflowNode(agent: Agent, request: WorkflowNodeRequest, signal: AbortSignal): Promise<WorkflowNodeResult>',
         description: 'Execute one reviewed workflow node with the live Agent\'s scoped tools and workbench policy.',
         parameters: [{ name: 'agent', description: 'Session owner, idle at acquisition.' }, { name: 'request', description: 'Compiled graph, run and node identity, and incoming port values.' }, { name: 'signal', description: 'Caller cancellation. Started work drains before lease release.' }],
@@ -1807,9 +1812,21 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
   },
   {
     key: 'gisPluginActivation',
-    summary: 'Projects native bundle and Loader facts and plans approved single-row bundle selections.',
-    description: 'Projects native bundle and Loader facts and plans approved single-row bundle selections.',
+    summary: 'Plans native bundle selections and runs approved extension snapshots.',
+    description: 'Plans native bundle selections and runs approved extension snapshots.',
     methods: [
+      {
+        signature: 'async listApprovedExtensions(filter: ApprovedExtensionFilter = {}, signal?: AbortSignal): Promise<ApprovedExtension[]>',
+        description: 'Read one active selection map and authenticate every enabled snapshot before returning matches.',
+        parameters: [{ name: 'filter', description: 'Optional kind and exact capability tag.' }, { name: 'signal', description: 'Cancellation of the discovery read.' }],
+        returns: 'Verified extension descriptors in ID order, or an empty list before store configuration.',
+      },
+      {
+        signature: 'runOperator(request: OperatorRequest, cwd: string, signal: AbortSignal): Promise<OperatorResult>',
+        description: 'Resolve an enabled operator or authenticate a pinned snapshot independently of the active map.',
+        parameters: [{ name: 'request', description: 'Selector, optional pins, parameters and workspace file paths.' }, { name: 'cwd', description: 'Authorized absolute Session workspace.' }, { name: 'signal', description: 'Caller cancellation.' }],
+        returns: 'Verified execution result after sandbox cleanup and optional exclusive publication.',
+      },
       {
         signature: 'async readActivationStatus(scope: ProfileScope, signal?: AbortSignal): Promise<ActivationSnapshot>',
         description: 'Read the profile selection and reject concurrent changes or ambiguous inventory identities.',
@@ -6016,6 +6033,18 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface ApprovalRequestEvent {\n    readonly agent: Agent;\n    readonly toolName: string;\n    readonly callId?: ToolCallId;\n    readonly reason?: string;\n    readonly displayReason?: {\n        readonly en: string;\n        readonly [locale: string]: string;\n    };\n    readonly signal?: AbortSignal;\n}',
   },
   {
+    name: 'ApprovedExtension',
+    declaration: 'export interface ApprovedExtension extends ApprovedExtensionDescriptor {\n    manifest_sha256: string;\n}',
+  },
+  {
+    name: 'ApprovedExtensionDescriptor',
+    declaration: 'export type ApprovedExtensionDescriptor = z.infer<typeof descriptor>;',
+  },
+  {
+    name: 'ApprovedExtensionFilter',
+    declaration: 'export interface ApprovedExtensionFilter {\n    kind?: ApprovedExtensionDescriptor[\'kind\'];\n    capability?: string;\n}',
+  },
+  {
     name: 'ArchiveSessionOptions',
     declaration: 'export interface ArchiveSessionOptions {\n    readonly stopActivity?: boolean;\n}',
   },
@@ -6437,7 +6466,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'CompiledWorkflowNode',
-    declaration: 'export interface CompiledWorkflowNode {\n    readonly node: WorkflowNodeV2;\n    readonly workflowContract?: WorkflowToolContract;\n    readonly incoming: readonly WorkflowEdgeV2[];\n    readonly outputs: Readonly<Record<string, WorkflowPortValue>>;\n    readonly nodeFingerprint: string;\n}',
+    declaration: 'export interface CompiledWorkflowNode {\n    readonly node: WorkflowNodeV2;\n    readonly workflowContract?: WorkflowToolContract;\n    readonly extensionBinding?: WorkflowExtensionBinding;\n    readonly incoming: readonly WorkflowEdgeV2[];\n    readonly outputs: Readonly<Record<string, WorkflowPortValue>>;\n    readonly nodeFingerprint: string;\n}',
   },
   {
     name: 'CompositionRowEnablement',
@@ -7974,6 +8003,18 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'OneShotScheduleRecord',
     declaration: 'export type OneShotScheduleRecord = AfterScheduleRecord | AtScheduleRecord;',
+  },
+  {
+    name: 'OperatorFile',
+    declaration: 'export interface OperatorFile {\n    path: string;\n    size_bytes: number;\n    sha256: string;\n}',
+  },
+  {
+    name: 'OperatorRequest',
+    declaration: 'export type OperatorRequest = z.infer<typeof requestSchema>;',
+  },
+  {
+    name: 'OperatorResult',
+    declaration: 'export interface OperatorResult {\n    value: Record<string, z.core.util.JSONType>;\n    files: OperatorFile[];\n    extension_id: string;\n    snapshot_id: string;\n    manifest_sha256: string;\n    image: \'cpu\' | \'sci\';\n    sandbox: {\n        backend: \'L1_BWRAP\' | \'L1_OCI\';\n        image: \'cpu\' | \'gis-oci-cpu:v7\' | \'gis-oci-sci:v9\';\n        network: \'none\';\n        exitCode: 0;\n        durationMs: number;\n        readback_verified: true;\n    };\n}',
   },
   {
     name: 'OptionalSessionSeq',
@@ -10866,6 +10907,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'WorkflowEvidence',
     declaration: 'export interface WorkflowEvidence {\n    verified: boolean;\n    diagnostic?: \'MISSING_VERIFIED_FACTS\' | \'INVALID_VERIFIED_FACTS\';\n    sources: Source[];\n    verifiedFacts: (VerifiedFact & {\n        sources: Source[];\n    })[];\n    artifacts: z.infer<typeof artifact>[];\n    receiptDigests: string[];\n}',
+  },
+  {
+    name: 'WorkflowExtensionBinding',
+    declaration: 'export type WorkflowExtensionBinding = z.infer<typeof workflowExtensionBindingSchema>;',
   },
   {
     name: 'WorkflowFence',

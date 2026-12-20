@@ -56,7 +56,7 @@ GIS 插件目录是可选的宿主服务。它读取与包一同发布的 canoni
 
 已启用的 `gis-workflow-dag` 插槽拥有九个 `gis.workflow.*` 操作。状态收据将操作受理或拒绝结果及报告的修订绑定到经审计的调度器回读。工作流资产变更回执将 `beforeSnapshotDigest` 和 `afterSnapshotDigest` 纳入读回哈希。
 
-生成器还会将[经审阅的工作流契约](scripts/workflow_contracts.py)与所属插件的完整静态工具清单比对，生成 [GIS 智能体规划](../agent-planning/README.zh.md#compile-a-workflow)使用的查询表。审查工具名称、端口、副作用和授权范围的变更时，一并核对受影响的契约版本。
+生成器还会将[经审阅的工作流契约](scripts/workflow_contracts.py)与所属插件的完整静态工具清单比对，生成 [GIS 智能体规划](../agent-planning/README.zh.md#compile-a-workflow)使用的查询表。对于快照调度工具，生成器从 Cordis 工具定义读取名称，并核对经审阅的所属插件和基础工作流端口。各扩展的具体语义由签名扩展描述符提供。审查工具名称、端口、副作用和授权范围的变更时，一并核对受影响的契约版本。
 
 GeoAI 规划工具显式获得只读调用权限，结果仅包含规划数据。GeoAI 清单收据由 CPU 脚本工具生成，每次调用均须独立授权。共享包中的工作流声明覆盖相应规范归属项的所有工具。
 

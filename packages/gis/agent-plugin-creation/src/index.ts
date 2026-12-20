@@ -2,17 +2,30 @@
 import { Service, type Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import {
-  assertObjectJsonSchema, JsonSchemaError, projectToolSchema, type ObjectJsonSchema,
+  projectToolSchema, type ObjectJsonSchema,
   type ResolvedToolSet,
 } from '@deepseek-ai/dsh-tools'
 import { z } from 'zod'
+import { parseContract } from './contract.ts'
 import { digest } from './integrity.ts'
 import { scaffoldPlugin, type PluginScaffoldResult } from './lifecycle.ts'
 
+export { auditExtension, validateExtensionCandidate, type StaticAuditResult, type ExtensionCandidate,
+  runExtensionTrial, verifyTrialReceipt, type ExtensionTrialRequest, type TrialReceipt,
+  extensionInvocation, extensionWorker, readExtensionResult, type ExtensionInvocation,
+  type ExtensionReadback, type ExtensionResult } from './lifecycle.ts'
 export { ReleaseError } from './integrity.ts'
 export { RevocationStore, type Revocation } from './revocation.ts'
 export { scaffoldPlugin, trialPlugin, auditPlugin, signPlugin, verifyPlugin,
   workflowContract, resourceBudget, type PluginTree } from './lifecycle.ts'
+export { confirmAndMountExtension, exportExtensionBundle, importExternalExtensionBundle,
+  type ConfirmExtensionRequest, type ExportExtensionBundleRequest, type ExtensionBundleIdentity,
+  type ExtensionConfirmation, type ExtensionImportReview, type ExtensionInstallTarget,
+  type ImportExtensionBundleRequest, type InstalledExtension } from './lifecycle.ts'
+export { ExtensionSnapshotStore, initializeExtensionSigningKey, inspectExtensionPayload, verifyExtensionSnapshot,
+  type ExtensionActiveState, type ExtensionDescriptor, type ExtensionManifest, type ExtensionPayloadFile,
+  type ExtensionPublicKey, type ExtensionSelection, type ExtensionSignature, type ExtensionSnapshotInput,
+  type VerifiedExtensionSnapshot } from './lifecycle.ts'
 
 const id = z.string().regex(/^[a-z][a-z0-9-]{0,63}$/u)
 const pluginId = z.string().max(96).regex(/^gis-[a-z0-9]+(?:-[a-z0-9]+)*$/u)
@@ -134,25 +147,6 @@ export function creationToolSchemaSha256(declaration: ReturnType<typeof projectT
 
 function knownLicense(value: string | undefined): boolean {
   return value !== undefined && !/^(?:unknown|unverified|noassertion|none)$/iu.test(value)
-}
-
-function parseContract(input: string): ObjectJsonSchema | undefined {
-  if (Buffer.byteLength(input) > 8192) return undefined
-  try {
-    const value: unknown = JSON.parse(input)
-    const pending: { value: unknown; depth: number }[] = [{ value,depth:0 }]
-    for (let entry = pending.pop(); entry !== undefined; entry = pending.pop()) {
-      if (entry.depth > 24) return undefined
-      if (entry.value !== null && typeof entry.value === 'object') {
-        for (const child of Object.values(entry.value)) pending.push({ value:child,depth:entry.depth+1 })
-      }
-    }
-    assertObjectJsonSchema(value)
-    return value
-  } catch (error) {
-    if (error instanceof SyntaxError || error instanceof JsonSchemaError) return undefined
-    throw error
-  }
 }
 
 declare module '@deepseek-ai/cordis' {

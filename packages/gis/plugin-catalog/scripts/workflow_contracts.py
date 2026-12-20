@@ -1,4 +1,4 @@
-"""Reviewed fallback workflow ports for tools with no package declaration."""
+"""Bind reviewed workflow declarations to their static GIS tool owners."""
 
 
 def state(data_type, effects):
@@ -18,6 +18,12 @@ WORKFLOWS = {
     'gis-hardware-advisor': {
         'gis_hardware_advise': state('hardware-advice', 'read_only'),
     },
+}
+
+# Stable dispatch tools use these base ports. Signed snapshots supply per-extension semantics.
+SNAPSHOT_TOOLS = {
+    'gis-io-convert': 'gis_format_decode',
+    'gis-plugin-activation': 'gis_extension_run_operator',
 }
 
 
@@ -43,6 +49,11 @@ def package_workflows(package, static, tools, owner, tool_groups=None):
     if not isinstance(declared, dict):
         raise ValueError(f'invalid workflow declaration: {owner}')
     declared = dict(declared)
+    if name := SNAPSHOT_TOOLS.get(owner):
+        if name in declared:
+            raise ValueError(f'duplicate snapshot workflow declaration: {owner}/{name}')
+        declared[name] = state('json', 'workspace_write') | dict(
+            toolName=name, contractVersion='0.1.0', authScope='workspace')
     for declaration in static['contracts']:
         entries = {declaration['toolName']: declaration} if 'toolName' in declaration else declaration
         if declared.keys() & entries.keys():

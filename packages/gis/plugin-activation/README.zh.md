@@ -1,5 +1,5 @@
 ---
-description: "当前 DSH profile 的 GIS 组合包选择只读预演。"
+description: "当前 DSH profile 的 GIS 组合包选择、会话工具准入和已批准算子执行。"
 kind: package-bundle
 ---
 
@@ -9,7 +9,7 @@ kind: package-bundle
 
 ## 概述
 
-当前 DSH profile 的 GIS 组合包选择只读预演。
+在当前 DSH profile 中预演 GIS 组合包选择、管理会话工具准入并运行已批准的算子。
 
 ## 目录
 
@@ -17,6 +17,7 @@ kind: package-bundle
 - [Profile 预演](#profile-preview)
 - [会话工具准入](#session-tool-admission)
 - [配置变更与恢复](#profile-mutation-and-recovery)
+- [已批准算子](#approved-operators)
 - [开发备注](#dev-note)
 - [模型体验](#model-experience)
 - [已知限制与后续工作](#known-limitations-and-deferred-work)
@@ -24,7 +25,7 @@ kind: package-bundle
 <a id="usage"></a>
 ## 用法
 
-在受信任的 DSH 宿主 profile 启用默认关闭的 `gis-plugin-activation` 条目后，可调用 `ctx.gisPluginActivation`。服务读取原生 PluginManager 的组合包库存、Loader 状态及当前 profile。服务没有 GIS 插件依赖。
+在受信任的 DSH 宿主 profile 启用默认关闭的 `gis-plugin-activation` 条目后，可调用 `ctx.gisPluginActivation`。服务读取原生 PluginManager 的组合包库存、Loader 状态及当前 profile。
 
 <a id="profile-preview"></a>
 ## Profile 预演
@@ -53,6 +54,17 @@ Bundle 名称或 Loader 条目标识重复会导致清单存在歧义。状态�
 
 将刚确认的单项意图传给 `applyProfileSelection`。收据记录 PluginManager 的执行结果及调用前后的配置摘要。将原始收据传给 `compensateProfileSelection`，通过 PluginManager 请求逆向变更。补偿会拒绝已检测到的配置漂移，并要求原有组合顺序可恢复。遇到漂移、结果未知或逆向变更失败时，调用 `readProfileRecoveryState`，依据已记录的意图核对配置清单与补丁，再重启配置。
 
+<a id="approved-operators"></a>
+## 已批准算子
+
+在宿主配置中设置 `extensions.storeRoot` 和 `extensions.publicKeyPath`，或设置 `GIS_EXTENSION_STORE_ROOT` 和 `GIS_EXTENSION_PUBLIC_KEY_PATH`。使用绝对路径，并将受信任的 Ed25519 公钥 PEM 放在扩展存储目录之外。完成配置后，服务注册 `gis_extension_run_operator`。可选配置 `extensions.maxInputBytes`、`extensions.maxOutputBytes` 和 `extensions.timeoutMs` 默认分别为 512 MiB、16 MiB 和 120 秒。
+
+传入 `extension_id` 或唯一的算子 `capability_tag`。动态调用每次从磁盘读取当前已启用的选择。审批任务时，调用 `ctx.gisPluginActivation.listApprovedExtensions({ kind: 'operator', capability })` 获取签名描述符，其中包含参数模式、镜像配置、快照 ID 和清单摘要。发现已启用但无效的快照时，查询会失败。传入返回的 `extension_id`、`snapshot_id` 和可选的 `expected_manifest_sha256`，即可固定执行版本，后续切换选择或从启用列表移除该扩展时仍可调用。
+
+`params` 是按描述符模式校验的 JSON 对象。`inputs` 将沙箱文件名映射到会话相对文件路径。选中的快照按其签名指定的 CPU 或科学计算镜像离线运行。传入 `output_dir` 可将已验证的产物与 `result.json` 原子发布到新的会话相对目录，其父目录必须已存在。省略发布目录时，返回值和已验证的文件元数据，沙箱清理会删除临时文件。
+
+收据记录准确的快照和清单标识、镜像与沙箱后端，以及已验证的产物大小和摘要。验证或模式检查拒绝时，停止后续执行或发布。如果沙箱报告发布结果未知，重试前先检查目标目录。
+
 <a id="dev-note"></a>
 ## 开发备注
 
@@ -74,6 +86,20 @@ Bundle 名称或 Loader 条目标识重复会导致清单存在歧义。状态�
 #### KV Cache 影响
 
 无。
+
+### 已批准算子工具
+
+#### 模型能看到什么
+
+完成配置的 profile 公布 `gis_extension_run_operator`。调用以文本返回规范的 JSON 收据。
+
+#### Token 影响
+
+工具模式占用提示词 token。每次调用将算子返回值和收据元数据加入对话。
+
+#### KV Cache 影响
+
+切换活动快照后，已注册的工具模式保持固定。
 
 <a id="known-limitations-and-deferred-work"></a>
 ## 已知限制与后续工作

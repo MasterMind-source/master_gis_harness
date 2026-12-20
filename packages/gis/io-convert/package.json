@@ -23,7 +23,8 @@
   "dependencies": {
     "@deepseek-ai/dsh-gis-plugin-catalog": "workspace:*",
     "@deepseek-ai/dsh-gis-sandbox-runner": "workspace:*",
-    "@deepseek-ai/schemastery": "workspace:~"
+    "@deepseek-ai/schemastery": "workspace:~",
+    "zod": "4.4.3"
   },
   "devDependencies": {
     "@deepseek-ai/cordis": "workspace:~",
@@ -35,6 +36,7 @@
     "lib/composite.py",
     "lib/backend.py",
     "lib/runtime.py",
+    "lib/format-decode.py",
     "lib/types/**/*.d.ts",
     "README.md",
     "README.zh.md",

@@ -433,9 +433,26 @@ Source: [`packages/gis/metadata-index/src/index.ts`](../../packages/gis/metadata
 
 ### `ctx.gisPluginActivation` — `GisPluginActivation`
 
-Projects native bundle and Loader facts and plans approved single-row bundle selections.
+Plans native bundle selections and runs approved extension snapshots.
 
 ```ts cordis-catalog
+/**
+ * Read one active selection map and authenticate every enabled snapshot before returning matches.
+ * @param filter - Optional kind and exact capability tag.
+ * @param signal - Cancellation of the discovery read.
+ * @returns Verified extension descriptors in ID order, or an empty list before store configuration.
+ */
+async listApprovedExtensions(filter: ApprovedExtensionFilter = {}, signal?: AbortSignal): Promise<ApprovedExtension[]>
+
+/**
+ * Resolve an enabled operator or authenticate a pinned snapshot independently of the active map.
+ * @param request - Selector, optional pins, parameters and workspace file paths.
+ * @param cwd - Authorized absolute Session workspace.
+ * @param signal - Caller cancellation.
+ * @returns Verified execution result after sandbox cleanup and optional exclusive publication.
+ */
+runOperator(request: OperatorRequest, cwd: string, signal: AbortSignal): Promise<OperatorResult>
+
 /**
  * Read the profile selection and reject concurrent changes or ambiguous inventory identities.
  * @param scope - the calling Host's current profile.

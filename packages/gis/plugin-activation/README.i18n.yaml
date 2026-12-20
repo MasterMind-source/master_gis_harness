@@ -3,20 +3,20 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/gis/plugin-activation/README.md
 /:
-  en: 9d9d855a021bc38e
-  zh: a5077bb1482815a3
+  en: 1f171fc9ceb2e09e
+  zh: 0bc5bc0976f0824d
 /deepseek-ai-dsh-gis-plugin-activation:
   en: 1fdb906a2ac68f0a
   zh: a02167f4c21d6485
 /deepseek-ai-dsh-gis-plugin-activation/summary:
-  en: 6c4dfe3d913d0131
-  zh: b995236a0ebf1800
+  en: 9800930d51cd643a
+  zh: c89ab0e0148429e2
 /deepseek-ai-dsh-gis-plugin-activation/table-of-contents:
-  en: 1b200dc46d943fc7
-  zh: 582f4eab787fe58f
+  en: 441abfbc98890f15
+  zh: 49d1cd4f24b69445
 /deepseek-ai-dsh-gis-plugin-activation/usage:
-  en: 76b1cf531372322b
-  zh: 076bb4e7b32dff7d
+  en: f9171afe8a24df61
+  zh: 7e57fc6780b0edbd
 /deepseek-ai-dsh-gis-plugin-activation/profile-preview:
   en: 02a6c40f65fb6b81
   zh: 5c28d523cc151b79
@@ -25,7 +25,10 @@
   zh: bc4b9381c0da4fc7
 /deepseek-ai-dsh-gis-plugin-activation/profile-mutation-and-recovery:
   en: af1fded02824e6f5
-  zh: 1e983df87d06fc65
+  zh: ec3ef5f57be79642
+/deepseek-ai-dsh-gis-plugin-activation/approved-operators:
+  en: 38e1274657316f6c
+  zh: f9a4ecd24a04f3b4
 /deepseek-ai-dsh-gis-plugin-activation/dev-note:
   en: b75c8458928b72b9
   zh: eaac63c14c20b932
@@ -43,7 +46,19 @@
   zh: fe2931812c2adc76
 /deepseek-ai-dsh-gis-plugin-activation/model-experience/host-preview/kv-cache-effect:
   en: c667b8ac7bc1a5d0
-  zh: 549ab4bd42766195
+  zh: 4f8a6ec170ebbfb6
+/deepseek-ai-dsh-gis-plugin-activation/model-experience/approved-operator-tool:
+  en: 3f8f13f9b2692bfd
+  zh: b24f845c22762484
+/deepseek-ai-dsh-gis-plugin-activation/model-experience/approved-operator-tool/what-the-model-sees:
+  en: b820529d8b591da0
+  zh: d2eefdfe74902379
+/deepseek-ai-dsh-gis-plugin-activation/model-experience/approved-operator-tool/token-effect:
+  en: b4d595cd966b40cc
+  zh: 4795b5726d5e7ac6
+/deepseek-ai-dsh-gis-plugin-activation/model-experience/approved-operator-tool/kv-cache-effect:
+  en: adcedf124d473e23
+  zh: 57322d4b899b779c
 /deepseek-ai-dsh-gis-plugin-activation/known-limitations-and-deferred-work:
   en: ee7e989d1b4267aa
   zh: 3161a2215acdac1e

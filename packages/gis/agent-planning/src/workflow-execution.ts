@@ -7,10 +7,14 @@ import { batchResultCode, gisCapability, nativeReceiptReadbackFile } from '@deep
 import { withWorkflowSandbox, type WorkflowSandboxContext } from '@deepseek-ai/dsh-gis-sandbox-runner'
 import { ToolCallId } from '@deepseek-ai/dsh-llm/brand'
 import type { ResolvedToolSet, ToolExecutionSuccess } from '@deepseek-ai/dsh-tools'
-import { compileGisWorkflowV2, type CompiledGisWorkflowV2, type WorkflowBudget } from './workflow-v2.ts'
-import { lookupWorkflowToolContract, type WorkflowToolContract } from './workflow-contracts.ts'
+import { z } from 'zod'
+import { compileGisWorkflowV2, WorkflowValidationError, type CompiledGisWorkflowV2, type WorkflowBudget,
+  type WorkflowExtensionBinding, type WorkflowExtensionConfig } from './workflow-v2.ts'
+import { lookupWorkflowToolContract, workflowExtensionTool, type WorkflowToolContract } from './workflow-contracts.ts'
 import { extractVerifiedFacts, type WorkflowEvidence, type WorkflowFactContext } from './verified-facts.ts'
 import { isWorkflowHardFault, WorkflowExecutionError } from './workflow-error.ts'
+import { canonicalHash } from './canonical.ts'
+import { extensionJsonObject, portableExtensionPath } from './workflow-extension-store.ts'
 
 /** One compiled node. The scheduler supplies only values for the declared incoming ports. */
 export interface WorkflowNodeRequest {
@@ -43,6 +47,7 @@ export interface WorkflowInvocation {
   readonly sideEffects: WorkflowToolContract['sideEffects']
   readonly authScope: WorkflowToolContract['authScope']
   readonly inputPorts: readonly string[]
+  readonly extensionBinding?: WorkflowExtensionBinding
   /** Workbench guard only. @param lifetime - Aborted when the authorizing preset unloads. */
   confirmPolicy(lifetime: AbortSignal): void
 }
@@ -69,7 +74,7 @@ interface ReadbackFilesystem {
   stat(target: object, signal: AbortSignal): Promise<{ type: string; version: string; size?: number } | undefined>
 }
 
-function prepare({ compiled, nodeId, runId, bindings = {} }: WorkflowNodeRequest) {
+function prepare({ compiled, nodeId, runId, bindings = {} }: WorkflowNodeRequest, extensions?: WorkflowExtensionConfig) {
   const plan = compiled.nodePlans.find(item => item.node.nodeId === nodeId)
   if (!plan || plan.node.kind !== 'tool' || plan.node.enabled === false ||
     !/^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/u.test(runId)) throw new WorkflowExecutionError('INVALID_NODE')
@@ -79,13 +84,16 @@ function prepare({ compiled, nodeId, runId, bindings = {} }: WorkflowNodeRequest
   if (!isDeepStrictEqual(plan.workflowContract, contract)) throw new WorkflowExecutionError('INVALID_WORKFLOW_CONTRACT')
   let current: CompiledGisWorkflowV2
   try {
-    current = compileGisWorkflowV2(compiled.workflow)
+    current = compileGisWorkflowV2(compiled.workflow, { extensions, requireFrozenExtensions: true })
   } catch (cause) {
+    if (cause instanceof WorkflowValidationError && cause.diagnostic.toolName && workflowExtensionTool(cause.diagnostic.toolName)) {
+      throw new WorkflowExecutionError('APPROVAL_DIGEST_MISMATCH', { cause })
+    }
     throw new WorkflowExecutionError('INVALID_NODE', { cause })
   }
   const checked = current.nodePlans.find(item => item.node.nodeId === nodeId)
   if (!checked || !isDeepStrictEqual(checked, plan) || !isDeepStrictEqual(current.approvalDigests, compiled.approvalDigests)) {
-    throw new WorkflowExecutionError('INVALID_NODE')
+    throw new WorkflowExecutionError(workflowExtensionTool(toolName) ? 'APPROVAL_DIGEST_MISMATCH' : 'INVALID_NODE')
   }
   if (Object.keys(bindings).length !== checked.incoming.length ||
     checked.incoming.some(edge => !Object.hasOwn(bindings, edge.toPort) || bindings[edge.toPort] == null)) {
@@ -95,11 +103,41 @@ function prepare({ compiled, nodeId, runId, bindings = {} }: WorkflowNodeRequest
   const invocation = {
     workflowId, runId, nodeId, revision, toolName, assetSnapshotDigest, budget,
     nodeFingerprint: checked.nodeFingerprint, resourceClass: contract.resourceClass,
+    ...(checked.extensionBinding && { extensionBinding: checked.extensionBinding }),
   }
   const params = checked.node.params
   const args = toolName === 'gis.asset.rollback'
     ? { target: params.targetGeneration ?? params.targetDigest } : { ...params, ...bindings }
-  return { invocation, contract, args: JSON.stringify(args) }
+  return { invocation, contract, args: JSON.stringify(args), params }
+}
+
+const extensionReceipt = z.object({
+  extension_id: z.string(), snapshot_id: z.string(), manifest_sha256: z.string(), image: z.enum(['cpu', 'sci']),
+  value: extensionJsonObject,
+  files: z.array(z.strictObject({
+    path: z.string().refine(portableExtensionPath), size_bytes: z.int().positive(), sha256: z.string().regex(/^[a-f0-9]{64}$/u),
+  })).max(128),
+  sandbox: z.object({
+    backend: z.enum(['L1_BWRAP', 'L1_OCI']), exitCode: z.literal(0), network: z.literal('none'), readback_verified: z.literal(true),
+  }),
+})
+
+function extensionEvidence(value: unknown, binding: WorkflowExtensionBinding,
+  params: Record<string, unknown>): WorkflowEvidence {
+  const parsed = extensionReceipt.safeParse(value)
+  if (!parsed.success) throw new WorkflowExecutionError('TOOL_FAILED')
+  const { extension_id, snapshot_id, manifest_sha256, image, files } = parsed.data
+  if (extension_id !== binding.extension_id || snapshot_id !== binding.snapshot_id ||
+    manifest_sha256 !== binding.manifest_sha256 || image !== binding.image_profile) {
+    throw new WorkflowExecutionError('APPROVAL_DIGEST_MISMATCH')
+  }
+  const { output_dir, output_path } = params
+  const artifacts = files.flatMap(({ path, sha256, size_bytes }) =>
+    (typeof output_dir === 'string' && path.startsWith(output_dir + '/') || path === output_path)
+      ? [{ path, sha256, sizeBytes: size_bytes }] : [])
+  return {
+    verified: true, sources: ['value'], verifiedFacts: [], artifacts, receiptDigests: [canonicalHash(value)],
+  }
 }
 
 async function readNativeEvidence(ctx: Context, agent: Agent, value: unknown, context: WorkflowFactContext,
@@ -129,20 +167,21 @@ async function readNativeEvidence(ctx: Context, agent: Agent, value: unknown, co
 }
 
 async function dispatch(ctx: Context, agent: Agent, request: WorkflowNodeRequest, callId: ToolCallId,
-  signal: AbortSignal): Promise<WorkflowNodeResult> {
+  signal: AbortSignal, extensions?: WorkflowExtensionConfig): Promise<WorkflowNodeResult> {
   signal.throwIfAborted()
-  const { invocation, contract, args } = prepare(request)
+  const { invocation, contract, args, params } = prepare(request, extensions)
   const { toolName, nodeFingerprint, assetSnapshotDigest } = invocation
   const capability = gisCapability(toolName)
+  const pluginId = capability?.id ?? workflowExtensionTool(toolName)?.pluginId
   const activation = ctx.get('gisPluginActivation') as Activation | undefined
-  if (!capability || !activation?.workflowAdmission) throw new WorkflowExecutionError('UNADMITTED_PLUGIN')
+  if (!pluginId || !activation?.workflowAdmission) throw new WorkflowExecutionError('UNADMITTED_PLUGIN')
   const modelSelection = agent.model.current()
   if (!modelSelection) throw new WorkflowExecutionError('SESSION_UNAVAILABLE')
   const resolved = await ctx.tools.resolve({ agent, modelSelection, signal })
     .catch((cause: unknown) => { throw new WorkflowExecutionError('ACTIVATION_DENIED', { cause }) })
   try {
     if (!ctx.tools.executable(toolName, agent, resolved)) throw new WorkflowExecutionError('UNADMITTED_PLUGIN')
-    const active = await activation.workflowAdmission(agent, capability.id, toolName, resolved, signal)
+    const active = await activation.workflowAdmission(agent, pluginId, toolName, resolved, signal)
       .catch((cause: unknown) => { throw new WorkflowExecutionError('ACTIVATION_DENIED', { cause }) })
     if (!active?.()) throw new WorkflowExecutionError('ACTIVATION_DENIED')
     let grant: AbortSignal | undefined
@@ -152,7 +191,7 @@ async function dispatch(ctx: Context, agent: Agent, request: WorkflowNodeRequest
     const toolSet: ResolvedToolSet = Object.freeze({
       ...resolved,
       gisWorkflow: Object.freeze({
-        ...invocation, pluginId: capability.id, sideEffects: contract.sideEffects, authScope: contract.authScope,
+        ...invocation, pluginId, sideEffects: contract.sideEffects, authScope: contract.authScope,
         inputPorts: Object.freeze(contract.inputs.map(port => port.name)),
         confirmPolicy(lifetime: AbortSignal) { grant = lifetime },
       }),
@@ -185,10 +224,14 @@ async function dispatch(ctx: Context, agent: Agent, request: WorkflowNodeRequest
       throw new WorkflowExecutionError('TOOL_FAILED', { cause: error })
     }
     const { value } = reply.result
+    if (invocation.extensionBinding) {
+      const evidence = extensionEvidence(value, invocation.extensionBinding, params)
+      return { callId, nodeFingerprint, value, ...evidence }
+    }
     const code = value && typeof value === 'object' && !Array.isArray(value) ? batchResultCode(toolName, value) : undefined
     if (code !== undefined && isWorkflowHardFault(code)) throw new WorkflowExecutionError(code)
     const factContext = { toolName, sessionId: agent.session.id, callId, assetSnapshotDigest }
-    const nativeReadback = await readNativeEvidence(ctx, agent, value, factContext, capability.id, invocation.budget.maxRamMiB, signal)
+    const nativeReadback = await readNativeEvidence(ctx, agent, value, factContext, pluginId, invocation.budget.maxRamMiB, signal)
     signal.throwIfAborted()
     const evidence = extractVerifiedFacts(reply.result, { ...factContext, ...(nativeReadback && { nativeReadback }) })
     if (code) throw new WorkflowExecutionError('TOOL_FAILED')
@@ -208,10 +251,11 @@ function logId(value: string | undefined) {
  * @param agent - Live owner of the Session.
  * @param request - Node and exact incoming bindings.
  * @param signal - Caller and service lifetime cancellation.
+ * @param extensions - Trusted store and signing key settings.
  * @returns Native value and recomputed evidence after all tool work settles.
  */
 export async function runWorkflowNode(ctx: Context, agent: Agent, request: WorkflowNodeRequest,
-  signal: AbortSignal): Promise<WorkflowNodeResult> {
+  signal: AbortSignal, extensions?: WorkflowExtensionConfig): Promise<WorkflowNodeResult> {
   const start = performance.now()
   const callId = ToolCallId(randomUUID())
   const { compiled, nodeId, runId } = request
@@ -227,7 +271,7 @@ export async function runWorkflowNode(ctx: Context, agent: Agent, request: Workf
       activity = agent.runMaintenance(async (lease) => {
         const control = AbortSignal.any([signal, lease])
         try {
-          return await ctx.agents.withInitiator(agent, () => dispatch(ctx, agent, request, callId, control))
+          return await ctx.agents.withInitiator(agent, () => dispatch(ctx, agent, request, callId, control, extensions))
         } catch (cause) {
           if (control.aborted) throw new WorkflowExecutionError('CANCELLED', { cause })
           throw cause

@@ -5,14 +5,17 @@ import { gisResourceBudget } from '@deepseek-ai/dsh-gis-plugin-catalog/contracts
 import { failWorkflow, resolveWorkflowPorts, type WorkflowPortValue } from './workflow-ports.ts'
 import {
   gisWorkflowV2Schema, WorkflowValidationError, type GisWorkflowV2,
-  type WorkflowEdgeV2, type WorkflowNodeV2,
+  type WorkflowEdgeV2, type WorkflowNodeV2, type WorkflowExtensionBinding,
 } from './workflow-schema.ts'
 import type { WorkflowApprovalDigests, WorkflowInvalidationReason, WorkflowNodeInvalidation } from './workflow-types.ts'
+import { freezeWorkflowExtension } from './workflow-extension.ts'
+import type { WorkflowExtensionConfig } from './workflow-extension-store.ts'
 
 export {
   gisWorkflowV2Schema, WorkflowValidationError, type GisWorkflowV2, type WorkflowBudget,
-  type WorkflowDiagnostic, type WorkflowEdgeV2, type WorkflowNodeV2,
+  type WorkflowDiagnostic, type WorkflowEdgeV2, type WorkflowNodeV2, type WorkflowExtensionBinding,
 } from './workflow-schema.ts'
+export type { WorkflowExtensionConfig } from './workflow-extension-store.ts'
 export type { WorkflowPortValue } from './workflow-ports.ts'
 export type { WorkflowApprovalDigests, WorkflowInvalidationReason, WorkflowNodeInvalidation } from './workflow-types.ts'
 
@@ -20,12 +23,17 @@ export type { WorkflowApprovalDigests, WorkflowInvalidationReason, WorkflowNodeI
 export interface WorkflowCompilerOptions {
   /** Resolve a declaration by exact name. Built-in contracts take precedence. */
   lookupToolContract?: (toolName: string) => unknown
+  /** Trusted store and public key overrides. Missing settings use the Host environment. */
+  extensions?: WorkflowExtensionConfig | undefined
+  /** Require persisted snapshots and exact native arguments for every extension node. */
+  requireFrozenExtensions?: boolean
 }
 
 /** A topologically ordered node with its validated bindings and reuse identity. */
 export interface CompiledWorkflowNode {
   readonly node: WorkflowNodeV2
   readonly workflowContract?: WorkflowToolContract
+  readonly extensionBinding?: WorkflowExtensionBinding
   readonly incoming: readonly WorkflowEdgeV2[]
   readonly outputs: Readonly<Record<string, WorkflowPortValue>>
   readonly nodeFingerprint: string
@@ -53,6 +61,7 @@ function executionFields(node: WorkflowNodeV2) {
   return {
     kind: node.kind, enabled: node.enabled ?? true,
     declaredCrs: node.declaredCrs, declaredUnit: node.declaredUnit,
+    ...(node.kind === 'tool' && node.extensionBinding && { extensionBinding: node.extensionBinding }),
   }
 }
 
@@ -111,9 +120,9 @@ function resolveContract(node: WorkflowNodeV2, options: WorkflowCompilerOptions)
 }
 
 /**
- * Compile a deterministic DAG with declared ports. Asset activation requires a lowercase SHA-256 pack digest.
+ * Compile a deterministic DAG with declared ports and authenticate any extension snapshots.
  * @param input - Decoded version 2 workflow JSON.
- * @param options - Trusted supplemental tool contract lookup.
+ * @param options - Trusted contract lookup and extension store settings.
  * @returns A validated plan and approval digests. Throws WorkflowValidationError on refusal.
  */
 export function compileGisWorkflowV2(input: unknown, options: WorkflowCompilerOptions = {}): CompiledGisWorkflowV2 {
@@ -128,6 +137,7 @@ export function compileGisWorkflowV2(input: unknown, options: WorkflowCompilerOp
 
   const plans = new Map<string, CompiledWorkflowNode>()
   for (const { node, incoming, outgoing } of orderGraph(workflow)) {
+    if (node.kind === 'tool') freezeWorkflowExtension(node, options.extensions, options.requireFrozenExtensions === true)
     const contract = resolveContract(node, options)
     const resource = node.kind === 'tool' ? gisResourceBudget(node.toolName) : undefined
     if (resource && node.enabled !== false && resource.cpuThreads > workflow.budget.maxCpuThreads) {
@@ -159,6 +169,7 @@ export function compileGisWorkflowV2(input: unknown, options: WorkflowCompilerOp
     })
     plans.set(node.nodeId, {
       node, ...(contract ? { workflowContract: contract } : {}), incoming: bindings,
+      ...(node.kind === 'tool' && node.extensionBinding && { extensionBinding: node.extensionBinding }),
       outputs: Object.fromEntries(outputs), nodeFingerprint,
     })
   }
@@ -180,7 +191,7 @@ export function compileGisWorkflowV2(input: unknown, options: WorkflowCompilerOp
 /**
  * Hash graph wiring, execution declarations and reviewed tool contract versions.
  * @param workflow - Workflow to compile.
- * @param options - Trusted supplemental tool contract lookup.
+ * @param options - Trusted contract lookup and extension store settings.
  * @returns Graph SHA-256. Canvas coordinates and display names are excluded.
  */
 export function computeGraphDigest(workflow: GisWorkflowV2, options?: WorkflowCompilerOptions): string {
@@ -208,7 +219,7 @@ export function computeBudgetDigest(workflow: GisWorkflowV2): string {
 /**
  * Compile the workflow and derive its approval identity.
  * @param workflow - Workflow to compile.
- * @param options - Trusted supplemental tool contract lookup.
+ * @param options - Trusted contract lookup and extension store settings.
  * @returns Canonical graph, parameters, pinned asset snapshot and budget identities.
  */
 export function computeApprovalDigests(workflow: GisWorkflowV2, options?: WorkflowCompilerOptions): WorkflowApprovalDigests {
@@ -221,12 +232,13 @@ export function computeApprovalDigests(workflow: GisWorkflowV2, options?: Workfl
  * @param nextWorkflow - Current intent or its compiled plan.
  * @param completedFingerprints - Verified completions by node ID. Missing entries are dirty. Only with this evidence
  * can a previous revision that fails current compilation be compared by fingerprint alone.
+ * @param options - Trusted compilation settings for any revision supplied as workflow JSON.
  * @returns Reuse decisions in deterministic topological order.
  */
 export function computeDirtyNodes(previousWorkflow: GisWorkflowV2 | CompiledGisWorkflowV2,
   nextWorkflow: GisWorkflowV2 | CompiledGisWorkflowV2,
-  completedFingerprints?: Readonly<Record<string, string>>): WorkflowNodeInvalidation[] {
-  const next = 'nodePlans' in nextWorkflow ? nextWorkflow : compileGisWorkflowV2(nextWorkflow)
+  completedFingerprints?: Readonly<Record<string, string>>, options?: WorkflowCompilerOptions): WorkflowNodeInvalidation[] {
+  const next = 'nodePlans' in nextWorkflow ? nextWorkflow : compileGisWorkflowV2(nextWorkflow, options)
   const previous = 'nodePlans' in previousWorkflow ? previousWorkflow.workflow : previousWorkflow
   if (previous.workflowId !== next.workflow.workflowId) {
     throw new WorkflowValidationError({ code: 'WORKFLOW_ID_MISMATCH' })
@@ -234,7 +246,7 @@ export function computeDirtyNodes(previousWorkflow: GisWorkflowV2 | CompiledGisW
   if (next.workflow.revision < previous.revision) throw new WorkflowValidationError({ code: 'STALE_REVISION' })
   let previousPlans: readonly CompiledWorkflowNode[] | undefined
   try {
-    previousPlans = 'nodePlans' in previousWorkflow ? previousWorkflow.nodePlans : compileGisWorkflowV2(previous).nodePlans
+    previousPlans = 'nodePlans' in previousWorkflow ? previousWorkflow.nodePlans : compileGisWorkflowV2(previous, options).nodePlans
   } catch (error) {
     if (!(error instanceof WorkflowValidationError) || completedFingerprints === undefined) throw error
   }

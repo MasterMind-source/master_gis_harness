@@ -1,0 +1,62 @@
+/** Local Ed25519 custody in a dedicated Host-only directory. */
+import { createPrivateKey, createPublicKey, generateKeyPairSync, type KeyObject } from 'node:crypto'
+import { lstat, readdir } from 'node:fs/promises'
+import { dirname, join, resolve } from 'node:path'
+import type { ExtensionPublicKey } from './extension-manifest.ts'
+import { fingerprint, ReleaseError } from './integrity.ts'
+import { checkedDirectory, errno, overlaps, publishEntry, readMetadata, snapshotIO, syncDirectory, withStage, writeNew } from './snapshot-fs.ts'
+
+const privateFile = 'ed25519-private.pem'
+
+/** @param directory - Existing dedicated key directory with a trusted parent.
+ * @returns The permission-checked local signing key for Host use.
+ */
+export async function readExtensionSigningKey(directory: string): Promise<KeyObject> {
+  try {
+    const root = await checkedDirectory(directory)
+    if (((await lstat(root)).mode & 0o777) !== 0o700) throw new ReleaseError('KEY_INVALID')
+    const entries = await readdir(root)
+    if (entries.length !== 1 || entries[0] !== privateFile) throw new ReleaseError('KEY_INVALID')
+    const key = createPrivateKey(await readMetadata(join(root, privateFile), { mode: 0o600 }))
+    fingerprint(key, 'private')
+    return key
+  } catch (error) {
+    if (error instanceof ReleaseError && error.code === 'KEY_INVALID') throw error
+    throw new ReleaseError('KEY_INVALID', error)
+  }
+}
+
+function publicIdentity(privateKey: KeyObject): ExtensionPublicKey {
+  const key = createPublicKey(privateKey)
+  return { pem: key.export({ format: 'pem', type: 'spki' }).toString(), fingerprint: fingerprint(key, 'public') }
+}
+
+/** Provision or reopen one keypair. Keep the directory outside the store, sources, and sandbox mounts.
+ * @param directory - Dedicated key directory. Its parent must already exist and be Host-controlled.
+ * @param storeRoot - Extension store reserved for public data.
+ * @returns Public SPKI PEM and its SHA-256 fingerprint. An invalid existing key is refused.
+ */
+export async function initializeExtensionSigningKey(directory: string, storeRoot: string): Promise<ExtensionPublicKey> {
+  const root = resolve(directory)
+  if (overlaps(root, resolve(storeRoot))) throw new ReleaseError('KEY_INVALID')
+  const parent = dirname(root)
+  return snapshotIO(async () => {
+    await checkedDirectory(parent)
+    try {
+      await lstat(root)
+    } catch (error) {
+      if (errno(error) !== 'ENOENT') throw error
+      await withStage(parent, async (stage) => {
+        const { privateKey } = generateKeyPairSync('ed25519')
+        await writeNew(join(stage, privateFile), privateKey.export({ type: 'pkcs8', format: 'pem' }), 0o600)
+        await syncDirectory(stage)
+        try {
+          await publishEntry(stage, root)
+        } catch (error) {
+          if (!['EEXIST', 'ENOTEMPTY'].includes(errno(error) ?? '')) throw error
+        }
+      })
+    }
+    return publicIdentity(await readExtensionSigningKey(root))
+  })
+}

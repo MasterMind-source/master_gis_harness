@@ -1713,6 +1713,31 @@ export interface Config {
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-gis-agent-context -->
 
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-gis-agent-planning -->
+<a id="deepseek-aidsh-gis-agent-planning"></a>
+
+## `@deepseek-ai/dsh-gis-agent-planning`
+
+- `inject`: `agents` · `tools`
+- `source`: [`packages/gis/agent-planning/src/index.ts:271`](../packages/gis/agent-planning/src/index.ts)
+
+```ts config-catalog
+/** Trusted configuration for planning and workflow dispatch. */
+interface Config {
+  /** Store and signing trust for approved extension snapshots. */
+  extensions?: WorkflowExtensionConfig | undefined
+}
+
+/** The trusted extension store and independently pinned public key. */
+export interface WorkflowExtensionConfig {
+  /** Extension store root. Falls back to GIS_EXTENSION_STORE_ROOT. */
+  storeRoot?: string | undefined
+  /** Path to the trusted public key. Falls back to GIS_EXTENSION_PUBLIC_KEY_PATH. */
+  publicKeyPath?: string | undefined
+}
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-gis-agent-planning -->
+
 <!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-gis-agent-tool-discovery -->
 <a id="deepseek-aidsh-gis-agent-tool-discovery"></a>
 
@@ -2487,7 +2512,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-gis-io-convert`
 
 - `inject`: `tools`
-- `source`: [`packages/gis/io-convert/src/index.ts:14`](../packages/gis/io-convert/src/index.ts)
+- `source`: [`packages/gis/io-convert/src/index.ts:20`](../packages/gis/io-convert/src/index.ts)
 
 ```ts config-catalog
 /** Explicit worker paths, workspace authorization and per-call budgets. */
@@ -2510,6 +2535,16 @@ export interface Config {
   maxOutputBytes: number
   /** Execution deadline in milliseconds. */
   timeoutMs: number
+  /** Approved codec store and public trust settings. */
+  extensions?: FormatDecodeExtensionConfig
+}
+
+/** Trusted signing configuration. Each missing field can be supplied by the Host environment. */
+export interface FormatDecodeExtensionConfig {
+  /** Extension store root. Falls back to GIS_EXTENSION_STORE_ROOT. */
+  storeRoot?: string
+  /** Path to the trusted public key. Falls back to GIS_EXTENSION_PUBLIC_KEY_PATH. */
+  publicKeyPath?: string
 }
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-gis-io-convert -->
@@ -3056,7 +3091,7 @@ export type Config = z.input<typeof configSpec>
 
 - `inject`: `profileContext` · `loader` · `pluginManager` · `sessions` · `tools`
 - `refs`: `z` (`zod`)
-- `source`: [`packages/gis/plugin-activation/src/contract.ts:24`](../packages/gis/plugin-activation/src/contract.ts)
+- `source`: [`packages/gis/plugin-activation/src/contract.ts:26`](../packages/gis/plugin-activation/src/contract.ts)
 
 ```ts config-catalog
 /** Operator-owned version 1 mapping and logical dependency facts. */
@@ -7801,7 +7836,6 @@ These load from a `cordis.yml` entry with no `config:` block; they declare no co
 | `@deepseek-ai/dsh-experimental-session-inspector` | — | [`packages/experimental/session-inspector/src/index.ts`](../packages/experimental/session-inspector/src/index.ts) |
 | `@deepseek-ai/dsh-experimental-tool-worktree` | `tools` · `worktrees` | [`packages/experimental/tool-worktree/src/index.ts`](../packages/experimental/tool-worktree/src/index.ts) |
 | `@deepseek-ai/dsh-fs-observation-policy` | — | [`packages/fs/fs-observation-policy/src/index.ts`](../packages/fs/fs-observation-policy/src/index.ts) |
-| `@deepseek-ai/dsh-gis-agent-planning` | `agents` · `tools` | [`packages/gis/agent-planning/src/index.ts`](../packages/gis/agent-planning/src/index.ts) |
 | `@deepseek-ai/dsh-gis-agent-plugin-creation` | `agents` · `tools` | [`packages/gis/agent-plugin-creation/src/index.ts`](../packages/gis/agent-plugin-creation/src/index.ts) |
 | `@deepseek-ai/dsh-gis-bundle-manifest` | — | [`packages/gis/bundle-manifest/src/index.ts`](../packages/gis/bundle-manifest/src/index.ts) |
 | `@deepseek-ai/dsh-gis-plugin-catalog` | `loader` | [`packages/gis/plugin-catalog/src/index.ts`](../packages/gis/plugin-catalog/src/index.ts) |

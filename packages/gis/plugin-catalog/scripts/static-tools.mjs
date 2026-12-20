@@ -1,4 +1,4 @@
-/** Read GIS defineTool names without importing any plugin or running its backend. */
+/** Read GIS tool names from static Cordis definitions without importing plugins. */
 import { globSync, readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import ts from 'typescript'
@@ -23,8 +23,23 @@ function inspect(directory) {
     if (file.endsWith('.generated.ts')) continue
     const path = join(directory, file)
     const text = readFileSync(path, 'utf8')
-    if (!/defineTool|workflowContract|resourceBudget|governance|cpuThreads/u.test(text)) continue
+    if (!/defineTool|ToolDefinition|workflowContract|resourceBudget|governance|cpuThreads/u.test(text)) continue
     const source = parse(path)
+    const toolTypes = new Set(source.statements.filter(ts.isImportDeclaration)
+      .filter(statement => statement.moduleSpecifier.text === '@deepseek-ai/dsh-tools')
+      .flatMap(statement => {
+        const bindings = statement.importClause?.namedBindings
+        return bindings && ts.isNamedImports(bindings) ? [...bindings.elements] : []
+      }).filter(binding => (binding.propertyName ?? binding.name).text === 'ToolDefinition')
+      .map(binding => binding.name.text))
+    for (const factory of source.statements.filter(ts.isFunctionDeclaration)) {
+      if (!factory.modifiers?.some(modifier => modifier.kind === ts.SyntaxKind.ExportKeyword)
+        || !factory.type || !ts.isTypeReferenceNode(factory.type) || !toolTypes.has(factory.type.typeName.getText())) continue
+      for (const result of factory.body?.statements.filter(ts.isReturnStatement) ?? []) {
+        const name = nameProperty(result.expression)
+        if (name?.initializer) names.push(...evaluate(name.initializer))
+      }
+    }
     for (const statement of source.statements.filter(ts.isVariableStatement)) {
       if (!statement.modifiers?.some(modifier => modifier.kind === ts.SyntaxKind.ExportKeyword)) continue
       for (const declaration of statement.declarationList.declarations) {
@@ -39,8 +54,7 @@ function inspect(directory) {
       if (ts.isObjectLiteralExpression(prop.initializer)) inlineBudgets.push(prop.initializer)
     }
     for (const call of calls(source, 'defineTool')) {
-      const object = call.arguments[0]
-      const name = ts.isObjectLiteralExpression(object) && object.properties.find(p => p.name?.getText() === 'name')
+      const name = nameProperty(call.arguments[0])
       if (!name?.initializer) throw new Error(`Missing static tool name in ${path}`)
       names.push(...evaluate(name.initializer))
     }
@@ -59,6 +73,11 @@ function inspect(directory) {
 
   function calls(scope, name) {
     return nodes(scope, n => ts.isCallExpression(n) && ts.isIdentifier(n.expression) && n.expression.text === name)
+  }
+
+  function nameProperty(object) {
+    if (!object || !ts.isObjectLiteralExpression(object)) return
+    return object.properties.find(prop => prop.name?.getText() === 'name')
   }
 
   // Only literal data and references to local constant declarations are evaluated.

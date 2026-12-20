@@ -24,6 +24,24 @@ def require(condition, code='PATH_DENIED'):
         raise Refusal(code)
 
 
+_SECRET_NAME = re.compile(
+    r'\.env(?:[._-].*)?|\.envrc|id_(?:rsa|dsa|ecdsa|ed25519)(?:_sk)?|identity|\.ssh|\.gnupg|'
+    r'(?:private|signing)[_-]?keys?|.*\.(?:env|key|pem|der|p12|pfx|ppk|pkcs8|pkcs12|jks|keystore)', re.I)
+_PRIVATE_KEY = re.compile(rb'-----BEGIN (?:[A-Z0-9]+ ){0,4}PRIVATE KEY-----|PuTTY-User-Key-File-|'
+                          rb'openssh-key-v1\x00|\x30\x05\x06\x03\x2b\x65\x70\x04\x22\x04\x20')
+
+
+def public_path(path):
+    for name in Path(path).parts:
+        require(not _SECRET_NAME.fullmatch(name), 'SECRET_DENIED')
+
+
+def public_bytes(chunk, tail=b''):
+    sample = tail + chunk
+    require(not _PRIVATE_KEY.search(sample), 'SECRET_DENIED')
+    return sample[-128:]
+
+
 def parts(relative):
     names = relative.split('/')
     for name in names:
@@ -156,17 +174,20 @@ class Directory:
             raise Refusal('PUBLICATION_UNKNOWN') from error
 
 
-def stream(source, limit, check, output=None):
+def stream(source, limit, check, output=None, *, public=False, empty=False):
     digest = hashlib.sha256()
     total = 0
+    tail = b''
     while chunk := source.read(min(BLOCK, limit - total + 1)):
         check()
         total += len(chunk)
         require(total <= limit, 'BUDGET_EXCEEDED')
+        if public:
+            tail = public_bytes(chunk, tail)
         digest.update(chunk)
         if output is not None:
             output.write(chunk)
-    require(total, 'INPUT_SIZE')
+    require(total or empty, 'INPUT_SIZE')
     return dict(bytes=total, sha256=digest.hexdigest())
 
 
@@ -219,7 +240,7 @@ def backup(file, original, dest, limit, reserve, check):
         raise Refusal('INPUT_BUSY' if getattr(error, 'sqlite_errorcode', 0) in
                       (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED) else 'INVALID_DATABASE') from error
     with dest.open('rb') as result:
-        return stream(result, limit, check)
+        return stream(result, limit, check, public=True)
 
 
 class Snapshot:
@@ -268,7 +289,7 @@ class Snapshot:
             require(shutil.disk_usage(target).free >= info.st_size + reserve, 'DISK_FULL')
             database = name.lower().endswith('.gpkg')
             if database:
-                raw = stream(file, limit, check)
+                raw = stream(file, limit, check, public=True)
                 directory.check()
                 result = backup(file, directory.path / name, dest, limit, reserve, check)
                 if spec.get('exactBytes'):
@@ -280,7 +301,7 @@ class Snapshot:
                     require(result == raw, 'INPUT_CHANGED')
             else:
                 with dest.open('xb') as output:
-                    result = raw = stream(file, limit, check, output)
+                    result = raw = stream(file, limit, check, output, public=True)
             require(raw['bytes'] == info.st_size and spec.get('sha256', raw['sha256']) == raw['sha256'], 'INPUT_CHANGED')
             remaining -= result['bytes']
             staged = dest.lstat()
@@ -313,6 +334,9 @@ class Snapshot:
 
     def admit(self, directory, name, alias, spec):
         self.check()
+        public_path(directory.path / name)
+        if alias:
+            public_path(alias)
         file, info = directory.open(name)
         require(info.st_size <= spec['maxBytes'], 'BUDGET_EXCEEDED')
         self.sources.append((directory, name, file, info, alias, spec))

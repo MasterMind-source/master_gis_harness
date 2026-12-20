@@ -5,8 +5,14 @@ import type { Context } from '@deepseek-ai/cordis'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import z from '@deepseek-ai/schemastery'
 import { fileURLToPath } from 'node:url'
+import { FormatDecoder, type FormatDecodeExtensionConfig } from './format-decode.ts'
+import { formatDecodeTool } from './format-decode-tool.ts'
 import { Converter } from './runner.ts'
 import { parameterSchema, outputSpec } from './schema.ts'
+
+export type { FormatDecodeRequest } from './format-decode-request.ts'
+export type { FormatDecodeErrorCode } from './format-decode-error.ts'
+export type { BuiltinFormatDecoder, CodecDecodeResult, FormatDecodeExtensionConfig, FormatDecodeFile, FormatDecodeResult } from './format-decode.ts'
 
 export const name = 'dsh-gis-io-convert'
 export const inject = ['tools']
@@ -30,6 +36,8 @@ export interface Config {
   maxOutputBytes: number
   /** Execution deadline in milliseconds. */
   timeoutMs: number
+  /** Approved codec store and public trust settings. */
+  extensions?: FormatDecodeExtensionConfig
 }
 
 export const Config: z<Config> = z.object({
@@ -37,11 +45,13 @@ export const Config: z<Config> = z.object({
   maxFileBytes: z.number().required(), maxBatchBytes: z.number().required(),
   maxFeatures: z.number().required(), maxCells: z.number().required(),
   maxOutputBytes: z.number().required(), timeoutMs: z.number().required(),
+  extensions: z.object({ storeRoot: z.string(), publicKeyPath: z.string() }),
 })
 
 /** @param ctx - Native DSH services required by the adapter. @param config - explicit runtime, workspace and budgets. */
 export function apply(ctx: Context, config: Config): void {
   const converter = new Converter(ctx, config, fileURLToPath(new URL('./backend.py', import.meta.url)))
+  const decoder = new FormatDecoder(config)
   const tool = withComposite(ctx, defineTool({
     name: 'gis_io_convert.batch',
     description: 'Convert GeoJSON ↔ GeoPackage or ENVI ↔ GeoTIFF in strict mode. Use raster_envi_remote_to_gtiff for multispectral .dat + .hdr to keep raw DN with default scale/offset and a hashed .envi.json companion (reflectance scale factor, wavelength, fwhm, bbl, description and band names). Use vector_shp_to_gpkg for .shp + .shx + .dbf + .prj and optional .cpg, including projected CRS. Rejects extra sidecars. Publishes a new workspace directory after full readback QC. Scientific validity remains unverified.',
@@ -58,5 +68,9 @@ export function apply(ctx: Context, config: Config): void {
   ctx.effect(() => {
     const unregister = ctx.tools.register(tool)
     return async () => { unregister(); await converter.dispose() }
+  })
+  ctx.effect(() => {
+    const unregister = ctx.tools.register(formatDecodeTool(decoder))
+    return async () => { unregister(); await decoder.dispose() }
   })
 }

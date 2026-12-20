@@ -3,26 +3,35 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/gis/agent-plugin-creation/README.md
 /:
-  en: fb405d55437e19b4
-  zh: 115db9c69ae1839c
+  en: cca0a64dcc8e345b
+  zh: 99251b2974110038
 /deepseek-ai-dsh-gis-agent-plugin-creation:
   en: 3fe46574eac4cd6e
   zh: 9e15b2a5a2c399b5
 /deepseek-ai-dsh-gis-agent-plugin-creation/summary:
-  en: 060424995c034b24
-  zh: bc86d99fb8dfe307
+  en: 8383e1c7215b215d
+  zh: 34a389d5c78350e3
 /deepseek-ai-dsh-gis-agent-plugin-creation/table-of-contents:
-  en: f56cd968596b5d79
-  zh: 38d579479838df7a
+  en: b0b2bb6daf22a976
+  zh: 8885b268fdad1113
 /deepseek-ai-dsh-gis-agent-plugin-creation/usage:
-  en: caa35cc4a7d1b1e1
-  zh: 0388d91d812ad0c8
+  en: aa2db03b685e8dcd
+  zh: 5ed53220bc156a9d
 /deepseek-ai-dsh-gis-agent-plugin-creation/review-a-capability:
-  en: 57dba51a4f9a7dee
-  zh: dad74c785cb8fa39
+  en: 9e1488edef1065e8
+  zh: 9d59d260baa7dcf1
+/deepseek-ai-dsh-gis-agent-plugin-creation/manage-extension-releases:
+  en: ac6e10b3f03362c2
+  zh: 5f5b8ba8421f701e
 /deepseek-ai-dsh-gis-agent-plugin-creation/dev-note:
   en: 2dca60f93445a279
-  zh: 129c3c234ad13238
+  zh: d7ebc578b993573d
+/deepseek-ai-dsh-gis-agent-plugin-creation/dev-note/offline-extension-trials:
+  en: b511fc16b88f20b0
+  zh: 9985633c75c3dae7
+/deepseek-ai-dsh-gis-agent-plugin-creation/dev-note/local-extension-snapshots:
+  en: 02e888fb7661d5d4
+  zh: 739a8e669bcfceed
 /deepseek-ai-dsh-gis-agent-plugin-creation/model-experience:
   en: 215e7ba838619b7b
   zh: a311da3843709f90
@@ -39,5 +48,5 @@
   en: d7d97912ee8a5e7d
   zh: 3b514776ffc53312
 /deepseek-ai-dsh-gis-agent-plugin-creation/known-limitations-and-deferred-work:
-  en: 90b1c049c70e8e15
-  zh: fb7653b9e8479780
+  en: 4916fa12cdc19b31
+  zh: 827bfc03576b1064

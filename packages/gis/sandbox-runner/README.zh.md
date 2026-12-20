@@ -32,6 +32,16 @@ Linux 宿主通过 `superviseGpu` 调用[固定训练监护器](host/gpu.py)。�
 
 `GIS_SANDBOX_MODE` 在 Linux 默认使用 `L1_BWRAP`，其他系统默认使用 `L1_OCI`。容器引擎通过 `GIS_OCI_ENGINE=docker` 或 `podman` 指定。默认使用本地预置的 `gis-oci-cpu:v7` 镜像，SAGA 使用 `gis-oci-saga:v7`。核准的运行库目录须与工作区分开。Linux 按适配器指定的路径只读挂载，OCI 要求镜像内预置相应资源。宿主助手确认退出并移除无网容器后才返回工作结果。OCI 仅允许 `time-cube`、`stat-pattern` 和 `stat-regression` 选择各自的 `/opt/venvs/<包名>/bin/python3`。缺少相应环境时任务失败。
 
+将 `image` 设为 `sci` 可使用离线镜像 `gis-oci-sci:v9` 的解释器。该配置默认选用 OCI，拒绝显式指定的 BWRAP 模式。宿主在每次启动前按固定镜像 ID 校验本地标签，随后按 ID 创建容器，禁用拉取和网络。若返回 `IMAGE_UNAVAILABLE` 或 `IMAGE_MISMATCH`，请对照 `host/runner.py` 的 `SCI_ID` 检查本地构建。
+
+在 POSIX 宿主上，OCI 执行器使用 GIS 宿主用户的 UID 和主 GID，使工作进程能够访问私有任务目录。任一 ID 为 0 时，执行器在创建容器前返回 `OCI_NON_ROOT_REQUIRED`。
+
+向 `withSandbox`、`runStaged` 或 `withWorkspace` 传入 `extensionSnapshot`。提供以已批准的 `snapshot_id` 结尾的绝对路径 `snapshotDirectory`、同一小写 ID 和从独立可信配置取得的 Ed25519 SPKI 公钥 `publicKeyPem`。可选的 `manifest_sha256` 固定签名覆盖的原始字节。根据签名中的运行配置选用 `gis-oci-cpu` 或 `sci`。请将快照库和签名密钥置于任务输入和部署目录之外。扩展任务停用共享字节码缓存，拒绝自定义部署、GRASS 和 PostGIS。
+
+扩展任务需要宿主 Python 提供 `cryptography`。宿主先把 `manifest.json`、`signature.json` 和 `payload/` 复制到任务的私有暂存区，再对清单原始字节验签，核对快照 ID、文件路径、大小和 SHA-256。核验仅从暂存副本读取数据。每个元数据文件上限为 16 MiB。仅将验证通过的负载副本只读挂载到 `/extension`，并将其追加到隔离解释器的导入路径末尾。验签组件缺失或校验失败时，任务在工作程序启动前终止。清理阶段移除副本。
+
+工作程序忽略调用方的 Python 环境设置，禁止通过 pickle、shelve 和直接调用 marshal 加载数据。科学计算启动程序用模块名和限定名标识 Dask 表达式类，以生成确定的任务标识。Python 防护仅覆盖当前工作解释器。请保留进程隔离，并审查扩展及其子进程代码。
+
 设置 `GIS_SANDBOX_PYCACHE` 可让 Linux 的 `L1_BWRAP` 工作者通过固定目录句柄的只读挂载共享受信任的 CPython 字节码。此选项需要支持 `--ro-bind-fd` 的 bubblewrap。用部署所用的 Python 运行 `host/prewarm.py`，为标准库、指定的 `--module` 系统包和 `--app` 模块生成缓存。缓存必须是工作区和数据源之外、当前宿主用户拥有的私有目录。Python 校验源文件哈希，并在内存中编译缺失或过期的模块。OCI 和使用独立 Python 运行时的 ODM 继续使用各自的字节码。
 
 在 Linux 上，wheel 解压空间受包内配置的 `privateTmpBytes` 限制。ODM 只读挂载获准镜像的 `usr`、`code`、`etc/alternatives` 和 `etc/fonts` 目录，分别限制 `/tmp` 和 `/tmp/datasets`。限额无效或运行时目录为符号链接时拒绝启动。

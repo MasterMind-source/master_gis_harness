@@ -65,6 +65,18 @@ export interface SandboxGovernance {
   gdalCacheMiB?: number
 }
 
+/** One approved snapshot frozen for every worker and readback in this transaction. */
+export interface ExtensionSnapshotMount {
+  /** Absolute Host path returned by the snapshot store for this ID. */
+  readonly snapshotDirectory: string
+  /** Lowercase SHA-256 from the approved descriptor. */
+  readonly snapshot_id: string
+  /** Ed25519 SPKI PEM pinned independently by the Host. */
+  readonly publicKeyPem: string
+  /** Optional additional pin on the exact signed manifest bytes. */
+  readonly manifest_sha256?: string
+}
+
 /** All paths and program choices originate in the trusted adapter. */
 export interface SandboxSpec {
   governance?: SandboxGovernance
@@ -98,7 +110,10 @@ export interface SandboxSpec {
   stdoutBytes: number
   /** Worker ceiling in bytes, capped by the workflow and any inherited BWRAP address-space limit. */
   memoryBytes?: number
-  image?: 'gis-oci-cpu' | 'gis-oci-saga' | 'gis-oci-gpu'
+  /** The sci profile requires the pinned local v9 image and selects OCI by default. */
+  image?: 'gis-oci-cpu' | 'gis-oci-saga' | 'gis-oci-gpu' | 'sci'
+  /** Stages the signed snapshot privately and mounts the verified payload read-only at /extension. */
+  extensionSnapshot?: ExtensionSnapshotMount
   destination?: { path: string; directory: boolean; files: string[] }
 }
 
@@ -155,9 +170,10 @@ export class SandboxError extends Error {
    * @param cause - Underlying host failure, if available.
    */
   constructor(readonly code: string, readonly denial?: ResourceDenial, cause?: unknown) {
-    super(denial?.code === 'RESOURCE_BUSY' ? 'RESOURCE_BUSY — Wait for capacity or reduce the GIS thread and memory request.'
-      : denial ? code + ' — Check the device lease and host telemetry before retrying.'
-        : code + ' — GIS sandbox transaction failed. Check the dataset, destination and runtime before retrying.', { cause })
+    super(code === 'OCI_NON_ROOT_REQUIRED' ? code + ' — Run the GIS host with a non-root user and primary group.'
+      : denial?.code === 'RESOURCE_BUSY' ? 'RESOURCE_BUSY — Wait for capacity or reduce the GIS thread and memory request.'
+        : denial ? code + ' — Check the device lease and host telemetry before retrying.'
+          : code + ' — GIS sandbox transaction failed. Check the dataset, destination and runtime before retrying.', { cause })
   }
 
   /**
@@ -194,12 +210,17 @@ export async function pinnedPath(handle: FileHandle, path: string): Promise<stri
   return realpath(path)
 }
 
+function sandboxMode(image: SandboxSpec['image']) {
+  return process.env.GIS_SANDBOX_MODE ?? (image === 'sci' || process.platform !== 'linux' ? 'L1_OCI' : 'L1_BWRAP')
+}
+
 /**
- * Resolve the platform default when no mode is configured.
- * @returns Whether the selected worker will use the image's runtime files.
+ * Report whether the resolved sandbox mode runs inside an OCI image.
+ * @param image - Requested profile. Omitting it uses the standard platform default.
+ * @returns Whether the selected mode uses the image's runtime files.
  */
-export function usesOci(): boolean {
-  return (process.env.GIS_SANDBOX_MODE ?? (process.platform === 'linux' ? 'L1_BWRAP' : 'L1_OCI')) === 'L1_OCI'
+export function usesOci(image?: SandboxSpec['image']): boolean {
+  return sandboxMode(image) === 'L1_OCI'
 }
 
 /**
@@ -329,7 +350,7 @@ async function transaction<T>(
   timing?: Timing, leaseStart?: number,
 ): Promise<T> {
   signal.throwIfAborted()
-  const mode = process.env.GIS_SANDBOX_MODE ?? (process.platform === 'linux' ? 'L1_BWRAP' : 'L1_OCI')
+  const mode = sandboxMode(spec.image)
   const snapshotStart = timing && performance.now()
   if (timing && snapshotStart !== undefined && leaseStart !== undefined) {
     timing.mode = mode
@@ -338,6 +359,8 @@ async function transaction<T>(
   const engine = process.env.GIS_OCI_ENGINE ?? 'docker'
   const python = spec.python ?? '/usr/bin/python3'
   if (!['L1_BWRAP', 'L1_OCI'].includes(mode) || !['docker', 'podman'].includes(engine)
+    || (spec.image !== undefined && !['gis-oci-cpu', 'gis-oci-saga', 'sci'].includes(spec.image))
+    || (spec.image === 'sci' && mode !== 'L1_OCI')
     || !/^\/usr\/bin\/python3(?:\.\d+)?$/.test(python)
     || ![spec.inputBytes, spec.outputBytes, spec.stdoutBytes, spec.memoryBytes ?? 1].every(n => Number.isSafeInteger(n) && n > 0)) {
     throw new SandboxError('CONFIG')
@@ -376,7 +399,7 @@ async function transaction<T>(
   }
   try {
     const admitted = await send<{ claim: NonNullable<typeof claim> }>({
-      image: 'gis-oci-cpu', ...spec, memoryBytes: grant.memoryBytes, mode, engine, python, artifactsOnly,
+      ...spec, image: spec.image ?? 'gis-oci-cpu', memoryBytes: grant.memoryBytes, mode, engine, python, artifactsOnly,
       cpuThreads: grant.cpuThreads, gdalCacheMiB: grant.gdalCacheMiB,
       profile: !!timing, pycache: process.env.GIS_SANDBOX_PYCACHE,
     })

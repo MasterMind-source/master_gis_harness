@@ -101,7 +101,7 @@ export default class GisWorkflowDagHost extends TypertRemoteService {
     if (!isAbsolute(config.databasePath)) throw new Error('Workflow databasePath must be absolute')
     this.broker = new ResourceBroker(resourceBrokerPath())
     try {
-      this.store = new GisWorkflowStore(config.databasePath)
+      this.store = new GisWorkflowStore(config.databasePath, ctx.gisAgentPlanning.extensions)
     } catch (error) {
       this.broker.close()
       throw error
@@ -177,7 +177,7 @@ export default class GisWorkflowDagHost extends TypertRemoteService {
       if (cancel.signal.aborted) return
       if (this.ctx.agents.get(sessionId) !== agent) throw new WorkflowExecutionError('SESSION_UNAVAILABLE')
       const runner = job.runner = new GisWorkflowRunner(this.config.databasePath, agent,
-        (...args) => this.ctx.gisAgentPlanning.executeWorkflowNode(...args))
+        (...args) => this.ctx.gisAgentPlanning.executeWorkflowNode(...args), this.ctx.gisAgentPlanning.extensions)
       using _abort = addAbortListener(cancel.signal, () => { runner.abortDispatch(runId) })
       try {
         const fence = runner.acquireLease(runId, this.owner, input, { requireIdle: !recovering })
@@ -250,7 +250,7 @@ export default class GisWorkflowDagHost extends TypertRemoteService {
       const { workflow, ...fence } = workflowDraftRequest.parse(input)
       const prior = this.reviewedRun(sessionId, fence)
       if (this.jobs.get(sessionId)?.runId === fence.runId) throw new WorkflowRunError('INVALID_STATE')
-      const compiled = compileGisWorkflowV2(workflow)
+      const compiled = compileGisWorkflowV2(workflow, { extensions: this.ctx.gisAgentPlanning.extensions })
       const current = summary(prior)
       if (compiled.approvalDigests.graphDigest === current.graphDigest &&
         compiled.approvalDigests.paramsDigest === current.paramsDigest &&
@@ -270,12 +270,13 @@ export default class GisWorkflowDagHost extends TypertRemoteService {
   }
 
   private preview(workflow: unknown, prior: WorkflowSnapshot | undefined): WorkflowDraftPreview {
-    const next = compileGisWorkflowV2(workflow)
+    const next = compileGisWorkflowV2(workflow, { extensions: this.ctx.gisAgentPlanning.extensions })
     const completed = Object.fromEntries((prior?.nodes ?? []).filter(node => node.state === 'completed' && node.verified)
       .map(node => [node.nodeId, node.nodeFingerprint]))
     return { ...next.approvalDigests, revision: next.workflow.revision,
       removedNodeIds: (prior?.nodes ?? []).filter(node => !next.order.includes(node.nodeId)).map(node => node.nodeId),
-      dirtyNodes: computeDirtyNodes(prior?.run.workflow ?? next, next, completed).map(change => ({ ...change })),
+      dirtyNodes: computeDirtyNodes(prior?.run.workflow ?? next, next, completed,
+        { extensions: this.ctx.gisAgentPlanning.extensions, requireFrozenExtensions: true }).map(change => ({ ...change })),
       ports: portViews(next.workflow) }
   }
 

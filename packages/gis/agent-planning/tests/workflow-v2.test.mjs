@@ -251,7 +251,7 @@ test('fan-out ports validate a homogeneous collection without expanding it', () 
   refuses(draft, 'TYPE_MISMATCH', { nodeId: 'each', edgeId: 'each' })
 })
 
-test('all 26 tools owned by the 11 core catalog entries have explicit reviewed contracts', async (t) => {
+test('all 27 tools owned by the 11 core catalog entries have explicit reviewed contracts', async (t) => {
   const ctx = new Context()
   const catalog = new GisPluginCatalog(ctx)
   t.after(() => ctx.fiber.dispose())
@@ -267,7 +267,7 @@ test('all 26 tools owned by the 11 core catalog entries have explicit reviewed c
       count++
     }
   }
-  assert.equal(count, 26)
+  assert.equal(count, 27)
   assert.equal(lookupWorkflowToolContract('constructor'), undefined)
   assert.equal(lookupWorkflowToolContract('gis-coordinate'), undefined)
   const draft = workflow()

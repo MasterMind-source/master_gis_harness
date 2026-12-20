@@ -1,8 +1,11 @@
 /** Canonical Host evidence and detached Ed25519 signatures. */
 import { createHash, createPublicKey, KeyObject, sign, verify } from 'node:crypto'
 
-type Refusal = 'INVALID_SCAFFOLD' | 'INVALID_TREE' | 'AUDIT_REQUIRED' | 'KEY_INVALID'
+type Refusal = 'AUDIT_UNAVAILABLE' | 'INVALID_SCAFFOLD' | 'INVALID_TREE' | 'AUDIT_REQUIRED' | 'KEY_INVALID'
   | 'SIGNATURE_INVALID' | 'RELEASE_INVALID' | 'REVOCATION_INVALID' | 'REVOCATION_IO' | 'REVOKED'
+  | 'INVALID_PAYLOAD' | 'INVALID_MANIFEST' | 'INVALID_ACTIVE' | 'SNAPSHOT_NOT_FOUND'
+  | 'ACTIVE_BUSY' | 'ACTIVE_NOT_FOUND' | 'ROLLBACK_UNAVAILABLE' | 'SNAPSHOT_IO' | 'PUBLICATION_UNKNOWN'
+  | 'APPROVAL_REQUIRED' | 'TRIAL_REJECTED' | 'INVALID_BUNDLE' | 'BUNDLE_EXISTS'
 
 /** No release may be activated following a refusal. Inspect the store after a write failure. */
 export class ReleaseError extends Error {
@@ -54,8 +57,16 @@ export function fingerprint(key: KeyObject, kind: 'private' | 'public') {
  * @returns Detached lowercase hex signature.
  */
 export function seal(payload: object, key: KeyObject) {
+  return sealBytes(Buffer.from(canonical(payload)), key)
+}
+
+/** @param bytes - Exact bytes of a versioned message.
+ * @param key - Local private key.
+ * @returns Detached lowercase hex signature.
+ */
+export function sealBytes(bytes: Buffer, key: KeyObject): string {
   fingerprint(key, 'private')
-  return sign(null, Buffer.from(canonical(payload)), key).toString('hex')
+  return sign(null, bytes, key).toString('hex')
 }
 
 /** @param payload - Reconstructed message.
@@ -64,9 +75,18 @@ export function seal(payload: object, key: KeyObject) {
  * @returns True only for exact, canonical Ed25519 signatures.
  */
 export function authentic(payload: object, signature: unknown, key: KeyObject) {
+  return authenticBytes(Buffer.from(canonical(payload)), signature, key)
+}
+
+/** @param bytes - Exact bytes of a versioned message.
+ * @param signature - Detached lowercase hex signature.
+ * @param key - Pinned local public key.
+ * @returns Whether the signature authenticates the bytes.
+ */
+export function authenticBytes(bytes: Buffer, signature: unknown, key: KeyObject): boolean {
   fingerprint(key, 'public')
   return typeof signature === 'string' && /^[0-9a-f]{128}$/u.test(signature)
-    && verify(null, Buffer.from(canonical(payload)), key, Buffer.from(signature, 'hex'))
+    && verify(null, bytes, key, Buffer.from(signature, 'hex'))
 }
 
 /** @param operation - Host-only lifecycle step.

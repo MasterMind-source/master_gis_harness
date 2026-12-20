@@ -1,5 +1,5 @@
 ---
-description: "通过 GDAL 转换有界矢量和栅格数据，导入 Shapefile 和多光谱 ENVI 影像，原子发布成果。"
+description: "通过 GDAL 转换有界矢量和栅格数据，或使用已批准的离线 codec 解码 GIS 格式并原子发布成果。"
 kind: package-reference
 ---
 
@@ -10,6 +10,8 @@ kind: package-reference
 ## 概述
 
 使用六个固定 GDAL profile 转换受支持的矢量和栅格数据集。完整读回检查通过后才排他发布新目录与收据。不支持或无法保真的内容将被拒绝。运行时清单与公开数据测试支撑开发审查；生产分发与科学有效性仍未验证。
+
+使用明确的科学数据选择器和已批准的离线 codec 解码 GIS 数据集。固定 codec 快照可以复用同一版本。
 
 ## 目录
 
@@ -90,6 +92,27 @@ Shapefile 导入要求 `layer` 与 ASCII 文件主名完全一致，CRS 必须�
 
 四个严格转换配置使用以下共同子集。矢量转换要求单个非空层、显式 WGS84 经度/纬度 CRS、有效二维几何和保留 FID 的安全标量属性。拒绝 GeoJSON 外来成员、重复键、强制转换、缺失属性及不支持的字段/容器声明。栅格要求有限北向上变换、1–32 波段及 Byte/UInt16/Int16/Float32 共同样本/NoData。NaN 样本逐字节检查；拒绝非有限 NoData。拒绝无法表示的元数据、自定义 ENVI 数据集描述、自定义掩码、概览、调色板、不支持的伴随文件和活动数据库日志。仅接受经 SQLite 验证的 RTree 虚表及其三个 shadow 表；拒绝伪装为索引的附属业务表。单波段/多波段灰度驱动可能在 Undefined 与 Gray 间归一化；收据逐波段记录源/输出 `colorInterpretation`，通过 `color_interpretation` 检查并仅在实际变化时声明 `grayscale_interpretation_normalization`。样本、掩码及 NoData 不受此显示解释归一化影响。
 
+### 解码格式
+
+调用 `gis_format_decode` 时提供相对于 Session 工作区的 `input_path`。如果无法从已识别的后缀或 codec 选择确定格式，请提供 `netcdf`、`hdf5`、`zarr`、`cog` 或 `geoparquet` 等 `format` 标签。
+
+| 字段 | 选择方式 |
+|---|---|
+| `variable` | 精确的变量名，必要时包含所在组。 |
+| `time_slice` | 从零开始的索引、UTC 时间戳，或在没有时间轴时使用 `none`。 |
+| `level` | 采用源单位的数值坐标，或在没有垂直轴时使用 `none`。 |
+| `crs` | CRS 权威编码，例如 `EPSG:4326`。 |
+| `qa_mask` | 可选对象，包含 QA `variable` 和互不重复的整数 `accepted_values`。 |
+| `target_grid` | 在所选 CRS 下指定 `bounds: [xmin, ymin, xmax, ymax]`、`width` 和 `height`，或用 `native` 选择唯一的源网格。 |
+
+NetCDF、HDF5 和 Zarr 需要 `qa_mask` 以外的全部选择器。缺少选择器时返回 `AMBIGUOUS_FORMAT_REQUEST`。若源元数据无法确定请求的选择，解码器必须拒绝。`max_decompressed_bytes` 默认 64 MiB，上限 512 MiB。`max_chunks` 默认 4,096，上限 65,536。codec 必须在解码时应用两项限额。沙箱使用请求的字节上限和 `maxOutputBytes` 中较小的值限制总输出。
+
+为 `extensions.storeRoot` 和 `extensions.publicKeyPath` 配置绝对路径。未配置的字段分别使用 `GIS_EXTENSION_STORE_ROOT` 和 `GIS_EXTENSION_PUBLIC_KEY_PATH`。将固定的 Ed25519 公钥存放在扩展存储目录之外。调用读取当前 `active.json`，传入冻结的 `snapshot_id` 时则直接读取对应快照。可使用 `expected_manifest_sha256` 固定已签名清单的 SHA-256。工具在执行前验证签名和载荷哈希。
+
+使用 `codec_extension_id`（别名 `extension_id`）或已签名的精确 `capability_tag` 选择 codec。按标签查找时默认使用格式标签。多个匹配会返回 `AMBIGUOUS_CODEC`，并要求提供 ID 或快照。如果没有显式格式或已识别的后缀，可使用能力标签作为格式。如果只提供 codec ID 或快照，且 codec 只有一个能力标签，则可用该标签作为格式。依照已签名的 schema，在 `params`（别名 `codec_params`）中传入 codec 参数。
+
+使用 `output_dir` 发布产物和 `result.json`，或使用 `output_path` 发布单个产物。父目录必须已存在。发布为原子操作，且保留已有目标。省略两个字段时，工具返回解码值和产物摘要。codec 结果还包含格式、扩展 ID、快照 ID、清单 SHA-256、镜像配置和沙箱回读证据。
+
 -----
 
 
@@ -113,6 +136,8 @@ Shapefile 导入要求 `layer` 与 ASCII 文件主名完全一致，CRS 必须�
 | [test-isolated.py](test-isolated.py) | 私有宿主依赖装配、构建及 C 测试。 |
 
 收据以路径、角色、字节数与 SHA256 标识每个源文件及生成数据文件，记录运行时/驱动身份、有界元数据和完整内容 QC 哈希。`receipt.json` 是随附清单，不递归哈希自身。`scientificValidation` 保持 `UNVERIFIED`。测试使用合成数据和未修改且带哈希的上游 fixture，附[来源和许可记录](tests/data/public/sources.json)；真实业务与科学验证仍未完成。官方 GeoJSON point 是缺少 CRS 的拒绝案例；官方 `byte.tif` 覆盖两个栅格 profile。
+
+内置解码器表按格式接入包内处理器。已批准的 codec 接收 `gis.extension.invoke.v1`，其中有 `kind: "codec"`、通过 schema 验证的 `params`、`inputs.source`、`output_dir: "/output"` 和 `decode` 对象。该对象包含格式、选择器、限额和暂存的 `input_path`。用于审批试运行的 codec 也接受共用的基础调用字段。运行器在 `/extension` 只读挂载已验证的载荷，并按已签名的 CPU 或科学计算配置离线执行。codec 返回 `{ value, files }`，其中 `files` 列出 `/output` 下的单层文件名。运行器在发布前验证完整产物集合。
 
 </details>
 
@@ -161,6 +186,20 @@ Schema 增加固定工具定义 token。收据大小随项数、字段和波段�
 
 挂载组合的工具定义保持稳定。每份不同收据改变后续转录 token。未实现 KV-cache 优化。
 
+### 显式格式解码
+
+#### What the model sees
+
+`gis_format_decode` schema，以及包含解码值、产物证据和 codec 快照标识的有界结果。
+
+#### Token effect
+
+工具 schema 增加固定 token。解码值受 1 MiB 结果上限和部署输出限额约束。
+
+#### KV Cache effect
+
+切换活动快照时工具定义保持稳定。返回的值和证据可能改变转录 token。
+
 <a id="known-limitations-and-deferred-work"></a>
 ## 已知限制与后续工作
 
@@ -174,3 +213,4 @@ Schema 增加固定工具定义 token。收据大小随项数、字段和波段�
 - 快照在读取时及发布前后核验源文件，发布后再次核验根目录和输出路径对应的描述符。任意并发 OS 写者仍可在最后检查后更名或改源；部署须排除并发命名空间修改。检测到提交后的变化返回 `RECOVERY_REQUIRED` 并保留成果，调用者须检查原 pin 目录及收据，不可盲目重试。保证针对已验证快照，不能冻结源文件。
 - 运行时分发/许可批准未闭合；本包没有生产就绪的运行时 bundle。
 - 原生 C 覆盖真实注册/调用/卸载，使用真实 Session 和执行载体，不是 LLM 对话回放或公共 profile 启动。
+- 格式解码目前需要已批准的 codec。自定义 codec 接收一个普通文件。若数据集包含多个文件，请在所选 codec 支持归档的情况下提供打包后的数据集。

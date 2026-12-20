@@ -1,0 +1,223 @@
+import assert from 'node:assert/strict'
+import { createHash, generateKeyPairSync, sign } from 'node:crypto'
+import { mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { test } from 'node:test'
+import { fileURLToPath } from 'node:url'
+import { boot } from '@deepseek-ai/dsh-app-boot'
+
+const name = 'gis_extension_run_operator'
+const sha = bytes => createHash('sha256').update(bytes).digest('hex')
+const canonical = value => JSON.stringify(value, (_key, item) =>
+  item && typeof item === 'object' && !Array.isArray(item)
+    ? Object.fromEntries(Object.entries(item).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)) : item)
+const created_at = '2026-01-01T00:00:00Z'
+const tags = ['fixture.analysis']
+const schema = {
+  type: 'object', required: ['label'], additionalProperties: false, properties: { label: { type: 'string' } },
+}
+
+async function fixture(t, useEnvironment = false) {
+  const root = await mkdtemp(join(tmpdir(), 'gis-operator-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const cwd = join(root, 'workspace')
+  const storeRoot = join(root, 'extensions')
+  const publicKeyPath = join(root, 'extension-public.pem')
+  const environment = {
+    GIS_RESOURCE_BROKER_DB: join(root, 'broker.sqlite'), GIS_SANDBOX_MODE: undefined,
+    GIS_EXTENSION_STORE_ROOT: useEnvironment ? storeRoot : undefined,
+    GIS_EXTENSION_PUBLIC_KEY_PATH: useEnvironment ? publicKeyPath : undefined,
+  }
+  for (const [key, value] of Object.entries(environment)) {
+    const previous = process.env[key]
+    if (value === undefined) delete process.env[key]
+    else process.env[key] = value
+    t.after(() => {
+      if (previous === undefined) delete process.env[key]
+      else process.env[key] = previous
+    })
+  }
+  const { publicKey, privateKey } = generateKeyPairSync('ed25519')
+  await writeFile(publicKeyPath, publicKey.export({ type: 'spki', format: 'pem' }))
+  await mkdir(cwd)
+  await mkdir(join(storeRoot, 'snapshots'), { recursive: true })
+  const configPath = join(root, 'cordis.yml')
+  const entry = fileURLToPath(new URL('../src/index.ts', import.meta.url))
+  const modules = ['plugin-manager', 'session', 'system-prompt', 'tools']
+    .map(id => ({ id, name: '@deepseek-ai/dsh-' + id }))
+  await writeFile(configPath, JSON.stringify([...modules, {
+    id: 'gis-plugin-activation', name: entry, entry,
+    config: {
+      schemaVersion: 1, revision: 'operators-fixture',
+      ...(useEnvironment ? {} : { extensions: { storeRoot, publicKeyPath, timeoutMs: 30_000 } }),
+      entries: [{ id: 'gis-plugin-activation', binding: null, requires: [], optional: [], readiness: 'not-required' }],
+    },
+  }]))
+  const ctx = await boot('operator-fixture', configPath, [], context => {
+    context.provide('profileContext', { name: 'operator-fixture', dir: root, cwd, home: root, startedBundles: [], overlays: [] })
+  }, import.meta.url)
+  t.after(() => ctx.fiber.dispose())
+
+  async function snapshot({
+    extension_id = 'fixture', version = '1', kind = 'operator', image_profile = 'cpu', capability_tags = tags,
+    signingKey = privateKey, signatureKey = publicKey,
+  } = {}) {
+    const science = image_profile === 'sci' ? '    import numpy\n    result["total"] = int(numpy.array([1, 2, 3]).sum())\n' : ''
+    const source = `from pathlib import Path
+import socket
+
+def run(request):
+    assert request["protocol"] == "gis.extension.invoke.v1"
+    assert request["kind"] == "operator"
+    assert request["output_dir"] == "/output"
+    result = {"version": "${version}", "label": request["params"]["label"], "interfaces": sorted(name for _, name in socket.if_nameindex())}
+    files = []
+    if "sample.txt" in request["inputs"]:
+        assert request["inputs"]["sample.txt"] == "/input/sample.txt"
+        data = Path(request["inputs"]["sample.txt"]).read_text()
+        Path("/output/artifact.txt").write_text(data)
+        files.append("artifact.txt")
+${science}    return {"value": result, "files": files}
+`
+    const path = 'fixture_operator.py'
+    const files = [{ path, size_bytes: Buffer.byteLength(source), sha256: sha(source) }]
+    const payload_sha256 = sha(canonical(files))
+    const descriptor = {
+      extension_id, version, kind, image_profile, capability_tags, created_at, schema,
+      entrypoint: { runtime: 'python', module: 'fixture_operator', callable: 'run' },
+      contract: { output_schema: { type: 'object', required: ['version'], properties: { version: { type: 'string' } } } },
+      approval: { approved_by: 'fixture', approved_at: created_at, review_digest: sha('review'), payload_sha256 },
+    }
+    const snapshot_id = sha(canonical({ descriptor, payload_sha256 }))
+    const directory = join(storeRoot, 'snapshots', snapshot_id)
+    await mkdir(join(directory, 'payload'), { recursive: true })
+    const payload = join(directory, 'payload', path)
+    await writeFile(payload, source)
+    const raw = canonical({
+      format: 'gis.extension.snapshot.v1', descriptor: { ...descriptor, snapshot_id }, files, payload_sha256,
+    })
+    const manifest_sha256 = sha(raw)
+    await writeFile(join(directory, 'manifest.json'), raw)
+    const signature = join(directory, 'signature.json')
+    await writeFile(signature, canonical({
+      algorithm: 'Ed25519', key_fingerprint: sha(signatureKey.export({ type: 'spki', format: 'der' })),
+      manifest_sha256, signature: sign(null, Buffer.from(raw), signingKey).toString('hex'),
+    }))
+    return { extension_id, snapshot_id, manifest_sha256, payload, signature }
+  }
+
+  async function activate(rows) {
+    const extensions = Object.fromEntries(rows.map(([item, enabled, previous = []]) => [
+      item.extension_id, { snapshot_id: item.snapshot_id, enabled, previous_snapshot_ids: previous },
+    ]))
+    const replacement = join(storeRoot, '.next-active.json')
+    await writeFile(replacement, canonical({ format: 'gis.extension.active.v1', extensions }))
+    await rename(replacement, join(storeRoot, 'active.json'))
+  }
+
+  const signal = AbortSignal.timeout(90_000)
+  const set = ctx.tools
+  const tool = set.get(name)
+  assert.ok(tool, 'The Loader registers the configured business tool')
+  assert.equal(set.schemas().find(schema => schema.name === name).parameters.properties.snapshot_id.type, 'string')
+  const agent = { session: ctx.sessions.create('operator-fixture', { meta: { cwd } }) }
+  const run = (args, exec = { agent, signal }) => tool.execute({ params: { label: 'test' }, ...args }, exec)
+  return { root, cwd, ctx, run, snapshot, activate, signal, set }
+}
+
+test('the composed CPU operator follows active.json and runs frozen snapshots with verified file publication', async t => {
+  const f = await fixture(t)
+  const service = f.ctx.gisPluginActivation
+  assert.deepEqual(await service.listApprovedExtensions(), [])
+  const v1 = await f.snapshot()
+  const v2 = await f.snapshot({ version: '2' })
+  const codec = await f.snapshot({ extension_id: 'codec', kind: 'codec' })
+  await f.activate([[v1, true], [codec, true]])
+  await writeFile(join(f.cwd, 'source.txt'), 'staged data')
+  const first = await f.run({
+    capability_tag: tags[0], inputs: { 'sample.txt': 'source.txt' }, output_dir: 'published',
+  })
+  assert.deepEqual(first.value, { version: '1', label: 'test', interfaces: ['lo'] })
+  assert.equal(first.snapshot_id, v1.snapshot_id)
+  assert.equal(first.manifest_sha256, v1.manifest_sha256)
+  assert.equal(first.image, 'cpu')
+  assert.equal(first.sandbox.backend, 'L1_BWRAP')
+  assert.equal(first.sandbox.network, 'none')
+  assert.equal(first.sandbox.readback_verified, true)
+  assert.deepEqual(first.files, [{ path: 'published/artifact.txt', size_bytes: 11, sha256: sha('staged data') }])
+  assert.equal(await readFile(join(f.cwd, first.files[0].path), 'utf8'), 'staged data')
+  assert.deepEqual(JSON.parse(await readFile(join(f.cwd, 'published/result.json'), 'utf8')).value, first.value)
+  const [approved] = await service.listApprovedExtensions({ kind: 'operator', capability: tags[0] })
+  assert.equal(approved.extension_id, 'fixture')
+  assert.equal(approved.snapshot_id, first.snapshot_id)
+  assert.equal(approved.manifest_sha256, first.manifest_sha256)
+  assert.equal(approved.image_profile, 'cpu')
+  assert.deepEqual(approved.schema, schema)
+  assert.equal(Object.hasOwn(approved, 'snapshotDirectory'), false)
+  assert.equal((await service.listApprovedExtensions({ kind: 'codec' }))[0].extension_id, 'codec')
+  assert.deepEqual(await service.listApprovedExtensions({ capability: 'other' }), [])
+
+  await f.activate([[v2, true, [v1.snapshot_id]], [codec, true]])
+  assert.equal((await f.run({ extension_id: 'fixture' })).value.version, '2')
+  const pin = { extension_id: approved.extension_id, snapshot_id: approved.snapshot_id, expected_manifest_sha256: approved.manifest_sha256 }
+  assert.equal((await service.runOperator({ ...pin, params: { label: 'test' } }, f.cwd, f.signal)).value.version, '1')
+  await f.activate([[v2, false], [codec, true]])
+  await assert.rejects(f.run({ extension_id: 'fixture' }), { code: 'EXTENSION_NOT_ACTIVE' })
+  assert.deepEqual(await service.listApprovedExtensions({ kind: 'operator' }), [])
+  await f.activate([[v1, true, [v2.snapshot_id]]])
+  assert.equal((await f.run({ extension_id: 'fixture' })).value.version, '1')
+  await f.activate([])
+  await assert.rejects(f.run({ extension_id: 'fixture' }), { code: 'EXTENSION_NOT_ACTIVE' })
+  assert.equal((await f.run(pin)).value.version, '1')
+  assert.deepEqual((await readdir(f.cwd)).sort(), ['published', 'source.txt'])
+  await f.ctx.fiber.dispose()
+  assert.equal(f.set.get(name), undefined)
+})
+
+test('the scientific operator runs against the pinned sci v9 image with no network', async t => {
+  const f = await fixture(t, true)
+  const sci = await f.snapshot({ image_profile: 'sci' })
+  await f.activate([[sci, true]])
+  const result = await f.run({ extension_id: sci.extension_id })
+  assert.deepEqual(result.value, { version: '1', label: 'test', interfaces: ['lo'], total: 6 })
+  assert.equal(result.image, 'sci')
+  assert.equal(result.sandbox.backend, 'L1_OCI')
+  assert.equal(result.sandbox.image, 'gis-oci-sci:v9')
+  assert.equal(result.sandbox.network, 'none')
+  assert.deepEqual(await readdir(f.cwd), [])
+})
+
+test('discovery and execution refuse ambiguous, unsigned, tampered, disabled and mismatched snapshots', async t => {
+  const f = await fixture(t)
+  const v1 = await f.snapshot()
+  const other = await f.snapshot({ extension_id: 'other' })
+  const codec = await f.snapshot({ extension_id: 'codec', kind: 'codec' })
+  const pin = { extension_id: v1.extension_id, snapshot_id: v1.snapshot_id }
+  await f.activate([[v1, true], [other, true], [codec, true]])
+  await assert.rejects(f.run({ capability_tag: tags[0] }), { code: 'AMBIGUOUS_EXTENSION_CAPABILITY' })
+  await assert.rejects(f.run({ extension_id: 'codec' }), { code: 'EXTENSION_WRONG_KIND' })
+  await assert.rejects(f.run({ extension_id: 'codec', snapshot_id: codec.snapshot_id }), { code: 'EXTENSION_WRONG_KIND' })
+  await assert.rejects(f.run({ ...pin, expected_manifest_sha256: '0'.repeat(64) }), { code: 'EXTENSION_MANIFEST_MISMATCH' })
+  await assert.rejects(f.run({ ...pin, extension_id: 'other' }), { code: 'EXTENSION_MANIFEST_MISMATCH' })
+  await assert.rejects(f.run({ ...pin, params: { label: 123 } }), { code: 'INVALID_EXTENSION_REQUEST' })
+  await assert.rejects(f.run({ ...pin, output_dir: '../wrong' }), { code: 'INVALID_EXTENSION_REQUEST' })
+  await assert.rejects(f.run(pin, { signal: f.signal }), { code: 'EXTENSION_WORKSPACE_REQUIRED' })
+
+  await f.activate([[v1, false]])
+  await assert.rejects(f.run({ extension_id: v1.extension_id }), { code: 'EXTENSION_NOT_ACTIVE' })
+  await rm(v1.signature)
+  await assert.rejects(f.run(pin), { code: 'EXTENSION_SNAPSHOT_INVALID' })
+  await f.activate([[v1, true]])
+  await assert.rejects(f.ctx.gisPluginActivation.listApprovedExtensions(), { code: 'EXTENSION_SNAPSHOT_INVALID' })
+
+  const keys = generateKeyPairSync('ed25519')
+  const wrong = await f.snapshot({ version: '3', signingKey: keys.privateKey, signatureKey: keys.publicKey })
+  await assert.rejects(f.run({ ...pin, snapshot_id: wrong.snapshot_id }), { code: 'EXTENSION_SIGNATURE_INVALID' })
+  const wrongSignature = await f.snapshot({ version: '4', signingKey: keys.privateKey })
+  await assert.rejects(f.run({ ...pin, snapshot_id: wrongSignature.snapshot_id }), { code: 'EXTENSION_SIGNATURE_INVALID' })
+  const tampered = await f.snapshot({ version: '5' })
+  await writeFile(tampered.payload, (await readFile(tampered.payload, 'utf8')).replace('version": "5', 'version": "6'))
+  await assert.rejects(f.run({ ...pin, snapshot_id: tampered.snapshot_id }), { code: 'EXTENSION_SNAPSHOT_INVALID' })
+  assert.deepEqual(await readdir(f.cwd), [])
+})

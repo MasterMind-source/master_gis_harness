@@ -3,14 +3,14 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/gis/io-convert/README.md
 /:
-  en: 422b9c1519899685
-  zh: f53ab8fb976df038
+  en: 281f690b52064a51
+  zh: 375ea6b79ef4811f
 /deepseek-ai-dsh-gis-io-convert:
   en: 55c9e2a98767148f
   zh: 17e6513c94b97e41
 /deepseek-ai-dsh-gis-io-convert/summary:
-  en: 23279bb1bf5d13c3
-  zh: a8f524c14fa387fe
+  en: 19461f2e35bbd095
+  zh: 25925ede59cc3342
 /deepseek-ai-dsh-gis-io-convert/table-of-contents:
   en: 054c6d2af439db12
   zh: 55bdd81491caa5bb
@@ -27,11 +27,14 @@
   en: 78df2a9109a5c798
   zh: 4cfbe25ab303a55f
 /deepseek-ai-dsh-gis-io-convert/use-this-package/supported-conversions:
-  en: b475f7266469ea41
-  zh: 109261c2cae854cd
+  en: 77a4d3ac79342c1c
+  zh: 63dfa1ca9d809a6f
+/deepseek-ai-dsh-gis-io-convert/use-this-package/decode-a-format:
+  en: 1b642e934db07c5e
+  zh: e6ebb586da798e64
 /deepseek-ai-dsh-gis-io-convert/understand-the-implementation:
-  en: fd8e6a23d721bd29
-  zh: cd53f409f089e11a
+  en: 8550d1ea66a76829
+  zh: c15b43fdb4976c4d
 /deepseek-ai-dsh-gis-io-convert/further-exploration:
   en: 956b3eb617a23a37
   zh: 0b74b23ac8ee15b5
@@ -55,7 +58,19 @@
   zh: 3abca58f352f3cb0
 /deepseek-ai-dsh-gis-io-convert/model-experience/fixed-profile-batch-conversion/kv-cache-effect:
   en: 052b0b14c40a6fd8
-  zh: 163d3abc38a9d660
+  zh: b1034cdd84525a44
+/deepseek-ai-dsh-gis-io-convert/model-experience/explicit-format-decode:
+  en: 019bf97045d4255e
+  zh: 3f82df8a8630223f
+/deepseek-ai-dsh-gis-io-convert/model-experience/explicit-format-decode/what-the-model-sees:
+  en: a18c96d06baf231a
+  zh: 0b184f1c635b07f0
+/deepseek-ai-dsh-gis-io-convert/model-experience/explicit-format-decode/token-effect:
+  en: 71db49efa77229a3
+  zh: 33e50b9ec926e2ad
+/deepseek-ai-dsh-gis-io-convert/model-experience/explicit-format-decode/kv-cache-effect:
+  en: 312a766779ac0acb
+  zh: 8359dd8130fbd34f
 /deepseek-ai-dsh-gis-io-convert/known-limitations-and-deferred-work:
-  en: d5fb2f1ff352b41a
-  zh: e5b8854e581aa26a
+  en: 3c35a49cfbd5be43
+  zh: 592948abce886aac

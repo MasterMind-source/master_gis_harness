@@ -13,6 +13,8 @@ import {
   type ActivationState, type Config, type ProfileScope, type Row,
 } from './contract.ts'
 import { admittedTool, gateTool, type AdmissionAgent, type SessionToolAdmission } from './admission.ts'
+import { ApprovedExtensionError, type ApprovedExtension, type ApprovedExtensionFilter } from './approved-extensions.ts'
+import { executeOperator, operatorTool, resolveOperatorConfig, type OperatorRequest, type OperatorResult } from './operator.ts'
 import { mutateProfile, profileState, type ProfileCompensation, type ProfileMutationReceipt } from './profile-mutation.ts'
 import { previewSelection } from './planner.ts'
 
@@ -23,10 +25,13 @@ export type {
 export type { AdmissionAgent, SessionToolAdmission } from './admission.ts'
 export type { ProfileCompensation, ProfileMutationReceipt } from './profile-mutation.ts'
 export { ActivationError } from './contract.ts'
+export { ApprovedExtensionError } from './approved-extensions.ts'
+export type { ApprovedExtension, ApprovedExtensionDescriptor, ApprovedExtensionFilter } from './approved-extensions.ts'
+export type { ApprovedExtensionConfig, OperatorFile, OperatorRequest, OperatorResult } from './operator.ts'
 
 declare module '@deepseek-ai/cordis' {
   interface Context {
-    /** Trusted Host-only activation observations and previews for the current profile. */
+    /** Trusted Host activation observations and approved extension execution for the current profile. */
     gisPluginActivation: GisPluginActivation
   }
 }
@@ -86,13 +91,13 @@ function normalizedMapping(value: unknown) {
     }
     rows.set(id, { ...entry, requires: [...entry.requires].sort(), optional: [...entry.optional].sort() })
   }
-  return { rows, revision: parsed.data.revision }
+  return { rows, revision: parsed.data.revision, extensions: parsed.data.extensions }
 }
 
-/** Projects native bundle and Loader facts and plans approved single-row bundle selections. */
+/** Plans native bundle selections and runs approved extension snapshots. */
 export default class GisPluginActivation extends Service {
   static inject = ['profileContext', 'loader', 'pluginManager', 'sessions', 'tools']
-  static Config: schema<Config> = schema.object({
+  static Config = schema.object({
     schemaVersion: schema.const(1).required(), revision: schema.string().required(),
     entries: schema.array(schema.object({
       id: schema.string().required(),
@@ -102,6 +107,10 @@ export default class GisPluginActivation extends Service {
       requires: schema.array(schema.string()).required(), optional: schema.array(schema.string()).required(),
       readiness: schema.union(['not-required', 'ready', 'unavailable', 'unknown']).required(),
     })).required(),
+    extensions: schema.object({
+      storeRoot: schema.string(), publicKeyPath: schema.string(),
+      maxInputBytes: schema.number(), maxOutputBytes: schema.number(), timeoutMs: schema.number(),
+    }),
   })
   private readonly mapping: ReturnType<typeof normalizedMapping>
   private readonly key = randomBytes(32)
@@ -110,19 +119,65 @@ export default class GisPluginActivation extends Service {
   private readonly shadows = new WeakMap<object, object>()
   private mutating = false
   private readonly lifetime = new AbortController()
+  private readonly extensions: ReturnType<typeof resolveOperatorConfig>
+  private readonly operatorCalls = new Set<Promise<OperatorResult>>()
 
   /** @param ctx - trusted DSH profile context. @param config - operator-managed logical mapping. */
   constructor(ctx: Context, config: Config) {
     super(ctx, 'gisPluginActivation')
     this.mapping = normalizedMapping(config)
+    this.extensions = resolveOperatorConfig(this.mapping.extensions)
     this.mappingSha256 = createHash('sha256').update(JSON.stringify({
       schemaVersion: 1, revision: this.mapping.revision, entries: [...this.mapping.rows.values()],
     })).digest('hex')
-    ctx.effect(() => () => { this.lifetime.abort() }, 'cancel GIS activation preview reads on disposal')
+    ctx.effect(() => async () => {
+      this.lifetime.abort()
+      await Promise.allSettled(this.operatorCalls)
+    }, 'settle GIS activation operations on disposal')
+    if (this.extensions) {
+      const tool = operatorTool((args, cwd, signal) => this.invokeOperator(args, cwd, signal))
+      ctx.effect(() => ctx.tools.register(tool))
+    }
   }
 
   private check(signal?: AbortSignal) {
     if (this.lifetime.signal.aborted || signal?.aborted) throw new ActivationError('CANCELLED')
+  }
+
+  /**
+   * Read one active selection map and authenticate every enabled snapshot before returning matches.
+   * @param filter - Optional kind and exact capability tag.
+   * @param signal - Cancellation of the discovery read.
+   * @returns Verified extension descriptors in ID order, or an empty list before store configuration.
+   */
+  async listApprovedExtensions(filter: ApprovedExtensionFilter = {}, signal?: AbortSignal): Promise<ApprovedExtension[]> {
+    this.check(signal)
+    if (!this.extensions) return []
+    const active = signal ? AbortSignal.any([signal, this.lifetime.signal]) : this.lifetime.signal
+    return this.extensions.store.list(filter, active)
+  }
+
+  /**
+   * Resolve an enabled operator or authenticate a pinned snapshot independently of the active map.
+   * @param request - Selector, optional pins, parameters and workspace file paths.
+   * @param cwd - Authorized absolute Session workspace.
+   * @param signal - Caller cancellation.
+   * @returns Verified execution result after sandbox cleanup and optional exclusive publication.
+   */
+  runOperator(request: OperatorRequest, cwd: string, signal: AbortSignal): Promise<OperatorResult> {
+    return this.invokeOperator(request, cwd, signal)
+  }
+
+  private async invokeOperator(request: unknown, cwd: string | undefined, signal: AbortSignal): Promise<OperatorResult> {
+    this.check(signal)
+    if (!this.extensions) throw new ApprovedExtensionError('EXTENSIONS_NOT_CONFIGURED')
+    const call = executeOperator(this.extensions, request, cwd, AbortSignal.any([signal, this.lifetime.signal]))
+    this.operatorCalls.add(call)
+    try {
+      return await call
+    } finally {
+      this.operatorCalls.delete(call)
+    }
   }
 
   private selection(): readonly string[] {

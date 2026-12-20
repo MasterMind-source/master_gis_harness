@@ -19,9 +19,10 @@ const qgis = 'gis-pack-qgis'
 
 test('local packs partition the catalog and exclude remote providers', () => {
   const owned = rows.flatMap(row => [...row.plugins ?? [], ...row.deferred ?? []])
+  assert.equal(rows.length, 20)
   assert.equal(owned.length, 118)
   assert.equal(catalog.entries.length, 120)
-  assert.equal(catalog.entries.reduce((count, row) => count + row.tools.length, 0), 155)
+  assert.equal(catalog.entries.reduce((count, row) => count + row.tools.length, 0), 157)
   assert.equal(Object.keys(extensionModules).length, 11)
   assert.equal(extensions.extensions.filter(row => row.status === 'reserved').length, 0)
   assert.deepEqual([...owned, ...source.deferredRemote].sort(), catalog.entries.map(row => row.id).sort())
@@ -101,12 +102,19 @@ test('flagship and every micro-preset exclude free execution and development gra
   const freeCodeExecutionFlagship = selection.freeCodeExecution
   assert.equal(freeCodeExecutionFlagship, false)
   assert.equal(selection.tools.includes('geoai.run_python'), false)
+  for (const [owner, name] of [['gis-plugin-activation', 'gis_extension_run_operator'], ['gis-io-convert', 'gis_format_decode']]) {
+    assert.ok(packs['gis-pack-foundation'].plugins.includes(owner))
+    assert.ok(catalog.entries.find(row => row.id === owner).tools.includes(name))
+    assert.ok(selection.tools.includes(name))
+  }
   assert.throws(() => launcherPatch(selection, { 'gis-geoai-lab': {} }), /Unselected/u)
   const explicit = compose(packs, [dev], true)
   assert.ok(explicit.tools.includes('geoai.run_python'))
   const preset = launcherPatch(explicit).find(row => row.id === 'preset-gis-core')
   assert.equal(preset.config.plugins.find(row => row.id === 'gis-geoai-lab').disabled, true)
-  assert.match(JSON.stringify(launcherPatch(compose(packs, [dev], true))), /agent-plugin-creation/u)
+  const developerHosts = launcherPatch(explicit).flatMap(row => row.insert ?? [])
+  assert.ok(developerHosts.some(row => row.id === 'gis-agent-plugin-creation'))
+  assert.ok(!preset.config.plugins.some(row => row.id === 'gis-agent-plugin-creation'))
 })
 
 test('selections are order independent and remote sensing defers only the 15 thematic plugins', () => {

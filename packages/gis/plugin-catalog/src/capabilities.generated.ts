@@ -1,4 +1,4 @@
-/** Generated from audited dshGis declarations by generate-catalog.py. */
+/** Generated from audited GIS capabilities by generate-catalog.py. */
 export default {
   'agriculture.nass.corn_calendar': { id: 'gis-rs-app-agriculture', receiptVersion: 0, permissions: [] },
   'atmosphere.aeronet.daily_aod500': { id: 'gis-rs-app-atmosphere', receiptVersion: 0, permissions: [] },
@@ -50,6 +50,8 @@ export default {
   'gis_ext_qgis_processing.run': { id: 'gis-ext-qgis-processing', receiptVersion: 0, permissions: [] },
   'gis_ext_saga_gis.run': { id: 'gis-ext-saga-gis', receiptVersion: 0, permissions: [] },
   'gis_ext_whitebox.run': { id: 'gis-ext-whitebox', receiptVersion: 0, permissions: [] },
+  'gis_extension_run_operator': { id: 'gis-plugin-activation', receiptVersion: 0, permissions: [] },
+  'gis_format_decode': { id: 'gis-io-convert', receiptVersion: 0, permissions: [] },
   'gis_hardware_advise': { id: 'gis-hardware-advisor', receiptVersion: 2, permissions: ['readOnly'], profile: 'hardware-advice', version: '0.2.2-rc.1' },
   'gis_io_convert.batch': { id: 'gis-io-convert', receiptVersion: 2, permissions: ['delivery', 'preview'], profile: 'ingest', version: '0.2.2-rc.1', artifactKind: 'gpkg', composite: 'ingest' },
   'gis_metadata_index.query': { id: 'gis-metadata-index', receiptVersion: 0, permissions: ['batchRead', 'readOnly'] },

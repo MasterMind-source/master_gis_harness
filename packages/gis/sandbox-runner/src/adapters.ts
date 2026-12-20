@@ -15,6 +15,7 @@ interface Stage {
   memoryBytes?: number
   cwd?: SandboxSpec['cwd']
   image?: SandboxSpec['image']
+  extensionSnapshot?: SandboxSpec['extensionSnapshot']
   probe?: boolean
   grassCrs?: string
   deployment?: SandboxSpec['deployment']
@@ -68,6 +69,7 @@ export async function runStaged(stage: Stage, signal: AbortSignal): Promise<stri
   return withSandbox({
     ...(stage.governance && { governance: stage.governance }),
     root: stage.root, worker: stage.worker, inputs, inputBytes: size, resources,
+    ...(stage.extensionSnapshot !== undefined && { extensionSnapshot: stage.extensionSnapshot }),
     ...(stage.deployment && { deployment: stage.deployment }), ...(stage.checks && { checks: stage.checks }),
     stdoutBytes: stage.stdoutBytes, outputBytes: stage.outputBytes ?? 512 * 2 ** 20,
     memoryBytes: stage.memoryBytes ?? 2 ** 31, image: stage.image ?? 'gis-oci-cpu',
@@ -103,6 +105,8 @@ interface Workspace {
   governance?: SandboxSpec['governance']
   worker: string
   runtime?: string
+  image?: SandboxSpec['image']
+  extensionSnapshot?: SandboxSpec['extensionSnapshot']
   positional?: boolean
   fields: string[]
   target: string
@@ -190,6 +194,8 @@ export async function withWorkspace<T>(spec: Workspace, payload: object, signal:
   const jobBytes = JSON.stringify(adjusted)
   return withSandbox({
     ...(spec.governance && { governance: spec.governance }),
+    ...(spec.image !== undefined && { image: spec.image }),
+    ...(spec.extensionSnapshot !== undefined && { extensionSnapshot: spec.extensionSnapshot }),
     root, worker: spec.runtime ?? spec.worker, resources, inputs, workspace,
     inputBytes: budget(limits.maxBatchBytes, (names.size + 3) * maxBytes) + Buffer.byteLength(jobBytes),
     outputBytes: Math.max(2 ** 20, maxBytes, budget(limits.maxOutputBytes, maxBytes), budget(limits.maxTempBytes, maxBytes)),
