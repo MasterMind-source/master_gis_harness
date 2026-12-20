@@ -3,6 +3,7 @@ import {
   verifyDagReceiptBundle, type DagReceiptArtifact, type DagReceiptBundle, type DagReceiptStep, type DagStepVerifier,
 } from '@deepseek-ai/dsh-gis-plugin-catalog/contracts'
 import { createHash } from 'node:crypto'
+import { isDeepStrictEqual } from 'node:util'
 import { GisHarnessError, producerReceipt } from '@deepseek-ai/dsh-gis-workbench-policy'
 import type { Context } from '@deepseek-ai/cordis'
 import type { WorkspaceFileScope } from '@deepseek-ai/dsh-api-workspace-files'
@@ -153,7 +154,7 @@ export function prepareDagRunDelivery<S extends DagReceiptStep, SessionId extend
   const current = () => {
     const latest = load()
     if (latest.workflowId !== workflowId || latest.revision !== revision || latest.dagDigest !== dagDigest
-      || latest.receipts.length !== expectedDigests.length
+      || !isDeepStrictEqual(latest.dagDefinition, bundle.dagDefinition) || latest.receipts.length !== expectedDigests.length
       || latest.receipts.some((step, index) => step.receiptDigest !== expectedDigests[index])) {
       throw new ExportError('DAG_RUN_CHANGED', 'reload the workflow receipts')
     }

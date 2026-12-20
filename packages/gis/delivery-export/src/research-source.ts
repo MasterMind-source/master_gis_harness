@@ -43,12 +43,28 @@ function stable(a: BigIntStats, b: BigIntStats) {
     a.ctimeNs === b.ctimeNs && a.mtimeNs === b.mtimeNs
 }
 
+/** Resolve a checked workspace reference without staging its bytes in the archive.
+ * @param root - Authorized workspace directory.
+ * @param file - Validated relative locator and any execution measurements.
+ * @param tick - Deadline and cancellation check.
+ * @returns Execution identity when complete, otherwise a fresh measurement matching all recorded fields.
+ */
+export async function externalIdentity(root: string, file: { path: string; sha256?: string; sizeBytes?: number }, tick: () => void) {
+  const { path, sha256, sizeBytes } = file
+  if (sha256 !== undefined && sizeBytes !== undefined) return { sha256, sizeBytes, evidence: 'recorded-at-execution' as const }
+  const measured = await measureExternalFile(join(root, path), tick)
+  if ((sha256 !== undefined && sha256 !== measured.sha256) || (sizeBytes !== undefined && sizeBytes !== measured.sizeBytes)) {
+    throw new ExportError('DAG_ARTIFACT_MISMATCH')
+  }
+  return { ...measured, evidence: 'measured-at-export' as const }
+}
+
 /** Measure an external file without staging or copying it into the archive.
  * @param path - Absolute workspace path assembled from a validated receipt locator.
  * @param tick - Deadline and cancellation check.
  * @returns Byte count and SHA-256 of the pinned regular file.
  */
-export async function measureExternalFile(path: string, tick: () => void) {
+async function measureExternalFile(path: string, tick: () => void) {
   if (process.platform !== 'linux') {
     throw new ExportError('RO_CRATE_EXTERNAL', 'supply a Host receipt with the external data digest and size')
   }

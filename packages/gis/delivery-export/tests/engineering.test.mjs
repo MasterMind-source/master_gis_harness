@@ -99,7 +99,7 @@ test('packages results, atlas images, publication charts and QA with independent
     'charts/artifact-005.svg', 'charts/artifact-006.pdf', 'charts/artifact-007.png', 'reports/artifact-008.md',
     'reports/artifact-009.json', 'reports/receipt-verification.json', 'manifest.json',
   ])
-  assert.equal(env.loads, 3)
+  assert.equal(env.loads, 4)
   assert.equal(published.output.sha256, sha(await readFile(env.destination)))
   assert.equal(published.manifestSha256, sha(unpacked.get('manifest.json')))
   const manifest = JSON.parse(unpacked.get('manifest.json'))

@@ -288,6 +288,65 @@ test('business skips remain durable and a collection excludes skipped values wit
   assert.ok(!csv.includes('private diagnostic'))
 })
 
+test('a revision reopens business skips before an unrelated single node can finish the run', async t => {
+  const calls = []
+  const current = setup(t).open((_, request) => {
+    calls.push(request.batch.itemKey)
+    if (request.batch.itemKey === key('north') && calls.length === 2) throw error('BUSINESS_NO_VALID_PIXELS')
+    return result(request)
+  })
+  const input = workflow({ regions: ['east', 'north'] })
+  const { id, fence } = ready(current, input)
+  await current.startRun(id, fence)
+  assert.equal(current.exportBatchSummary(id).counts.skipped_business_error, 1)
+  input.nodes.push({ nodeId: 'extra', kind: 'input', params: { dataType: 'string', value: 'extra' } })
+  const revision = current.updateWorkflowRevision(id, input, fence)
+  const revised = current.getRunSnapshot(id)
+  assert.notEqual(revised.nodes.find(node => node.nodeId === 'work').state, 'completed')
+  assert.equal(revised.samples.find(sample => sample.nodeId === 'work' && sample.itemKey === key('north')).state, 'pending')
+  approve(current, id)
+  const partial = await current.runSingleNode(id, 'extra', revision)
+  assert.equal(partial.run.state, 'ready')
+  assert.equal(current.verifyRunReceiptChain(id), false)
+  assert.throws(() => current.exportRunReceipts(id), { code: 'INVALID_STEP_RECEIPT' })
+  assert.throws(() => current.exportBatchSummary(id), { code: 'INVALID_STATE' })
+  assert.equal((await current.resumeRun(id, revision)).run.state, 'completed')
+  assert.deepEqual(calls, [key('east'), key('north'), key('north')])
+  assert.equal(current.exportBatchSummary(id).counts.aborted, 0)
+  assert.ok(current.verifyRunReceiptChain(id))
+  const bundle = current.exportRunReceipts(id)
+  assert.deepEqual(verifyDagReceiptBundle(bundle, verifyStepReceipt), bundle)
+})
+
+test('a completed node cannot hide a missing, substituted, unfinished or unverified sample', async t => {
+  for (const mutation of [
+    ...['pending', 'pending_reuse', 'running', 'failed', 'aborted'].map(state => `UPDATE workflow_samples SET state='${state}'`),
+    "UPDATE workflow_samples SET state='skipped_business_error',receipt_digest=NULL,error_json='{}'",
+    'UPDATE workflow_samples SET receipt_digest=NULL',
+    "UPDATE workflow_samples SET item_key='unexpected'",
+    'DELETE FROM workflow_samples',
+  ]) {
+    const current = setup(t).open((_, request) => result(request))
+    const { id, fence } = ready(current)
+    await current.startRun(id, fence)
+    current.db.prepare(mutation + " WHERE node_id='work' AND item_key=?").run(key('north'))
+    assert.equal(current.verifyRunReceiptChain(id), false, mutation)
+    assert.throws(() => current.exportRunReceipts(id), { code: 'INVALID_STEP_RECEIPT' })
+  }
+})
+
+test('all skipped composite keys follow Unicode code point order across receipts and summaries', async t => {
+  const current = setup(t).open(() => { throw error('BUSINESS_NO_VALID_PIXELS') })
+  const regions = ['𐀀', '中', '\uE000']
+  const { id, fence } = ready(current, workflow({ regions }))
+  await current.startRun(id, fence)
+  const expected = ['中', '\uE000', '𐀀'].map(key)
+  const bundle = current.exportRunReceipts(id)
+  assert.deepEqual(bundle.receipts.at(-1).metadata.skippedBatchItems.map(skip => skip.itemKey), expected)
+  assert.deepEqual(current.exportBatchSummary(id).rows.map(row => row.itemKey), expected)
+  assert.deepEqual(verifyDagReceiptBundle(bundle, verifyStepReceipt), bundle)
+})
+
 test('a business error after publication cannot settle as a skip', async t => {
   const { open, root } = setup(t)
   const current = open((_, request) => {

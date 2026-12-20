@@ -18,6 +18,7 @@ export {
   gisWorkflowV2Schema, WorkflowValidationError, type GisWorkflowV2, type WorkflowBudget,
   type WorkflowDiagnostic, type WorkflowEdgeV2, type WorkflowNodeV2, type WorkflowExtensionBinding,
 } from './workflow-schema.ts'
+export { compareWorkflowKeys } from './workflow-batch.ts'
 export type { WorkflowBatchManifest, CompiledWorkflowBatch, CompiledWorkflowSample } from './workflow-batch.ts'
 export type { WorkflowExtensionConfig } from './workflow-extension-store.ts'
 export type { WorkflowPortValue } from './workflow-ports.ts'

@@ -38,6 +38,15 @@ export interface CompiledWorkflowSample {
   readonly outputs: Readonly<Record<string, string>>
 }
 
+/** Compare well-formed sample keys in Unicode code point order, matching SQLite UTF-8 binary ordering.
+ * @param left - First canonical JSON key.
+ * @param right - Second canonical JSON key.
+ * @returns Negative, zero or positive according to key order.
+ */
+export function compareWorkflowKeys(left: string, right: string): number {
+  return Buffer.compare(Buffer.from(left), Buffer.from(right))
+}
+
 /** Samples ordered by canonical JSON key, independent of source and record order. */
 export interface CompiledWorkflowBatch {
   readonly keyFields: readonly string[]
@@ -186,7 +195,7 @@ export function compileWorkflowBatch(node: WorkflowNodeV2, limit: number, target
     failWorkflow(node, 'INVALID_BATCH', { path })
   }
   const { joined, slots } = joinSources(node, parsed.data, limit)
-  const samples = [...joined].sort(([a], [b]) => compare(a, b)).map(([itemKey, sample]) => {
+  const samples = [...joined].sort(([a], [b]) => compareWorkflowKeys(a, b)).map(([itemKey, sample]) => {
     const { fields, inputs } = sample
     const inputDigest = canonicalHash({ itemKey, fields, slots, inputs })
     return { itemKey, fields, inputs, inputDigest, outputs: renderOutputs(node, parsed.data, sample, targets) }

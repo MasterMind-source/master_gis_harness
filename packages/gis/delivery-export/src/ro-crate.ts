@@ -10,7 +10,7 @@ import type { Config } from './index.ts'
 import { deliveryOperation } from './operation.ts'
 import { archivePlan, type ArchiveDocument } from './packing.ts'
 import { ExportError, object, prepareDagRunDelivery } from './receipt.ts'
-import { measureExternalFile } from './research-source.ts'
+import { externalIdentity } from './research-source.ts'
 import { crateMetadata, crateReceipts, roCrateMetadata, type ExternalData } from './ro-crate-metadata.ts'
 
 const version = 'ro-crate-v1'
@@ -33,7 +33,7 @@ const quality = new Set(['map.compliance_check', 'dataset.schema_validate', 'vec
 type ResearchItem = DeliveryInput & { mediaType: string; source: { path: string; receiptDigest: string } }
 type Reference = Omit<ExternalData, 'sha256' | 'sizeBytes' | 'evidence'> & { sha256?: string; sizeBytes?: number }
 
-/** P3-05 batch summary rendered by the scheduler's JSON and CSV formatters. */
+/** Workflow batch summary rendered by the scheduler's JSON and CSV formatters. */
 export interface ResearchBatchSummary {
   /** UTF-8 JSON from workflowBatchSummaryJson. */
   readonly json: string
@@ -159,13 +159,20 @@ export async function runResearchRoCrate<S extends DagReceiptStep>(
         source: { path: file.path, receiptDigest: step.receiptDigest }, packagePath: folder + '/artifact-' + serial + '.' + ext })
     }
   }
+  const nodes = new Map(bundle.dagDefinition?.nodes.map(node => [node.nodeId, node]))
   for (const step of bundle.receipts) {
-    for (const file of boundFiles(object(step.metadata).inputBindings)) {
+    const metadata = object(step.metadata)
+    const node = nodes.get(step.stepId)
+    const literals = node?.inputPorts.map(port => node.params[port])
+    for (const file of boundFiles([literals, metadata.inputBindings, metadata.inputFiles])) {
       operation.tick()
       const slot = index.get(file.path)
       const included = slot === undefined ? undefined : items[slot]
       if (included) {
-        if (file.sha256 !== undefined && included.sha256 !== file.sha256) throw new ExportError('DAG_ARTIFACT_MISMATCH')
+        if ((file.sha256 !== undefined && included.sha256 !== file.sha256) ||
+          (file.sizeBytes !== undefined && included.size !== undefined && file.sizeBytes !== included.size)) {
+          throw new ExportError('DAG_ARTIFACT_MISMATCH')
+        }
       } else addReference(references, file, step.receiptDigest, 'usedBy')
     }
   }
@@ -195,17 +202,11 @@ export async function runResearchRoCrate<S extends DagReceiptStep>(
       })
       const external: ExternalData[] = []
       for (const file of references.values()) {
-        if (file.sha256 !== undefined && file.sizeBytes !== undefined) {
-          external.push({ ...file, sha256: file.sha256, sizeBytes: file.sizeBytes, evidence: 'receipt' })
-        } else {
-          const actual = await measureExternalFile(join(operation.scope.workspaceRoot, file.path), () => {
-            operation.tick()
-            task.signal.throwIfAborted()
-          })
-          if ((file.sha256 !== undefined && file.sha256 !== actual.sha256) ||
-            (file.sizeBytes !== undefined && file.sizeBytes !== actual.sizeBytes)) throw new ExportError('DAG_ARTIFACT_MISMATCH')
-          external.push({ ...file, ...actual, evidence: 'measured-at-export' })
-        }
+        const identity = await externalIdentity(operation.scope.workspaceRoot, file, () => {
+          operation.tick()
+          task.signal.throwIfAborted()
+        })
+        external.push({ ...file, ...identity })
       }
       prepared.current()
       const published = new Date().toISOString()

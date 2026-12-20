@@ -2014,7 +2014,7 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         signature: 'exportRunReceipts(sessionId: SessionId, runId: string): WorkflowReceiptBundle',
         description: 'Read execution evidence for a trusted Host consumer without activating the owning Session.',
         parameters: [{ name: 'sessionId', description: 'Authorized Session identity.' }, { name: 'runId', description: 'Requested workflow run.' }],
-        returns: 'Checked checkpoints for this Session. Artifact paths still require workspace authorization.',
+        returns: 'Verified receipts for this Session’s completed run. Artifact paths still require workspace authorization.',
       },
       {
         signature: 'exportBatchSummary(sessionId: SessionId, runId: string): WorkflowBatchSummary',
@@ -10962,7 +10962,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'WorkflowNodeRequest',
-    declaration: 'export interface WorkflowNodeRequest {\n    readonly compiled: CompiledGisWorkflowV2;\n    readonly nodeId: string;\n    readonly runId: string;\n    readonly beforeCommit?: WorkflowSandboxContext[\'beforeCommit\'];\n    readonly bindings?: Readonly<Record<string, ToolExecutionSuccess[\'value\']>>;\n    readonly batch?: {\n        readonly itemKey: string;\n        readonly outputTargets: Readonly<Record<string, string>>;\n    };\n    readonly extensionSnapshot?: WorkflowExtensionBinding;\n}',
+    declaration: 'export interface WorkflowNodeRequest {\n    readonly compiled: CompiledGisWorkflowV2;\n    readonly nodeId: string;\n    readonly runId: string;\n    readonly beforeCommit?: WorkflowSandboxContext[\'beforeCommit\'];\n    readonly onInputSnapshot?: (path: string, sha256: string, sizeBytes: number) => void;\n    readonly bindings?: Readonly<Record<string, ToolExecutionSuccess[\'value\']>>;\n    readonly batch?: {\n        readonly itemKey: string;\n        readonly outputTargets: Readonly<Record<string, string>>;\n    };\n    readonly extensionSnapshot?: WorkflowExtensionBinding;\n}',
   },
   {
     name: 'WorkflowNodeResult',
@@ -10986,7 +10986,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'WorkflowReceiptBundle',
-    declaration: 'export interface WorkflowReceiptBundle {\n    runId: WorkflowRunId;\n    workflowId: string;\n    state: WorkflowState;\n    revision: number;\n    dagDigest: string;\n    receipts: WorkflowStepReceipt[];\n}',
+    declaration: 'export interface WorkflowReceiptBundle {\n    runId: WorkflowRunId;\n    workflowId: string;\n    state: \'completed\';\n    revision: number;\n    dagDigest: string;\n    dagDefinition: Pick<GisWorkflowV2, \'schemaVersion\' | \'budget\' | \'assetSnapshotDigest\' | \'edges\'> & {\n        nodes: (WorkflowNodeV2 & {\n            inputPorts: string[];\n        })[];\n    };\n    receipts: WorkflowStepReceipt[];\n}',
   },
   {
     name: 'WorkflowRemoteArtifact',
@@ -11026,7 +11026,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'WorkflowSandboxContext',
-    declaration: 'export interface WorkflowSandboxContext {\n    readonly budget: {\n        maxCpuThreads: number;\n        maxRamMiB: number;\n        maxWallClockSec: number;\n        allowGpu: boolean;\n    };\n    readonly runId: string;\n    readonly signal: AbortSignal;\n    readonly beforeCommit?: (files: readonly SandboxPublication[]) => () => void;\n    readonly onImageDigest?: (digest: string) => void;\n}',
+    declaration: 'export interface WorkflowSandboxContext {\n    readonly budget: {\n        maxCpuThreads: number;\n        maxRamMiB: number;\n        maxWallClockSec: number;\n        allowGpu: boolean;\n    };\n    readonly runId: string;\n    readonly signal: AbortSignal;\n    readonly beforeCommit?: (files: readonly SandboxPublication[]) => () => void;\n    readonly onInputSnapshot?: (root: string, path: string, sha256: string, sizeBytes: number) => void;\n    readonly onImageDigest?: (digest: string) => void;\n}',
   },
   {
     name: 'WorkflowSnapshot',
@@ -11035,10 +11035,6 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'WorkflowStartRequest',
     declaration: 'export interface WorkflowStartRequest {\n    script: string;\n    meta: WorkflowMeta;\n    args?: unknown;\n    subagentProvider?: string;\n    maxTotalAgents?: number;\n    parent: Agent;\n    signal?: AbortSignal;\n}',
-  },
-  {
-    name: 'WorkflowState',
-    declaration: 'export type WorkflowState = \'awaiting_approval\' | \'ready\' | \'running\' | \'paused\' | \'cancelled\' | \'failed\' | \'completed\';',
   },
   {
     name: 'WorkflowStepReceipt',

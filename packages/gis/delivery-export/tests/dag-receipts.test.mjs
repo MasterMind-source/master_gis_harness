@@ -112,12 +112,17 @@ test('compares SHA-256 and size with authorized bytes and rechecks the Host run 
     yield bytes.subarray(0, 5)
     yield bytes.subarray(5)
   }
+  bundle.dagDefinition = { nodes: [{ nodeId: 'step-1', kind: 'input', params: { path: 'initial.tif' }, inputPorts: [] }], edges: [] }
   const checked = await verifyDagRunDelivery(host, 'owner', 'run', verifyStepReceipt, readArtifact, signal)
   assert.deepEqual(checked.artifacts, [{ receiptDigest: bundle.receipts[1].receiptDigest, path: file.path,
     sha256: file.sha256, sizeBytes: 12 }])
   assert.deepEqual(checked.bundle.receipts[1].metadata, metadata)
   assert.equal(checked.bundle.receipts[1].outputArtifacts[0].sizeBytes, null)
   checked.current()
+  bundle.dagDefinition.nodes[0].params.path = 'changed.tif'
+  assert.equal(checked.bundle.dagDefinition.nodes[0].params.path, 'initial.tif')
+  assert.throws(() => checked.current(), { code: 'GIS_DELIVERY_DAG_RUN_CHANGED' })
+  bundle.dagDefinition.nodes[0].params.path = 'initial.tif'
   const [parent, child] = bundle.receipts
   bundle = { ...bundle, receipts: [parent, seal({ ...child, outputArtifacts: [{ ...file, sizeBytes: 13 }] })] }
   assert.throws(() => checked.current(), { code: 'GIS_DELIVERY_DAG_RUN_CHANGED' })

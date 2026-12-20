@@ -36,6 +36,8 @@ export interface WorkflowSandboxContext {
   readonly signal: AbortSignal
   /** Persist the entire rename before returning the synchronous confirmation callback. */
   readonly beforeCommit?: (files: readonly SandboxPublication[]) => () => void
+  /** Report the original workspace bytes before any worker consumes the frozen copy. */
+  readonly onInputSnapshot?: (root: string, path: string, sha256: string, sizeBytes: number) => void
   /** Receive the pinned scientific image ID after a successful worker run. */
   readonly onImageDigest?: (digest: string) => void
 }
@@ -84,6 +86,8 @@ export interface SandboxSpec extends SandboxBudget {
   governance?: SandboxGovernance
   root: string
   sourceRoot?: string
+  /** Synchronous Host guard after output validation and immediately before the commit decision. */
+  beforePublish?: () => void
   worker: string
   resources?: string[]
   deployment?: {
@@ -404,8 +408,9 @@ async function transaction<T>(
     return receive<R>()
   }
   try {
+    const { beforePublish, ...request } = spec
     const admitted = await send<{ claim: NonNullable<typeof claim> }>({
-      ...spec, memoryBytes: grant.memoryBytes, stagingBytes: grant.stagingBytes,
+      ...request, memoryBytes: grant.memoryBytes, stagingBytes: grant.stagingBytes,
       nativeAddressSpaceBytes: grant.nativeAddressSpaceBytes,
       image: spec.image ?? 'gis-oci-cpu', mode, engine, python, artifactsOnly,
       cpuThreads: grant.cpuThreads, gdalCacheMiB: grant.gdalCacheMiB,
@@ -413,6 +418,14 @@ async function transaction<T>(
     })
     claim = admitted.claim
     const { folder, inputs, groups } = await receive<{ folder: string; groups: Record<string, string>; inputs: Sandbox['inputs'] }>()
+    const recordInput = execution.getStore()?.onInputSnapshot
+    if (recordInput) {
+      for (const { path, name } of spec.inputs) {
+        const frozen = inputs[name]
+        if (!frozen) throw new SandboxError('INPUT_CHANGED')
+        recordInput(spec.sourceRoot ?? spec.root, path, frozen.sourceSha256, frozen.identity.byteSize)
+      }
+    }
     const input = join(folder, 'input')
     const output = join(folder, 'output')
     const generated = Object.create(null) as Record<string, string>
@@ -478,6 +491,7 @@ async function transaction<T>(
     grant.heartbeat()
     signal.throwIfAborted()
     let confirm: (() => void) | undefined
+    if (spec.destination) beforePublish?.()
     const beforeCommit = execution.getStore()?.beforeCommit
     if (spec.destination && beforeCommit) {
       const { path, directory } = spec.destination

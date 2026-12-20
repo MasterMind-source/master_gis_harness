@@ -18,7 +18,7 @@ export type ExternalData = {
   sha256: string
   sizeBytes: number
   mediaType: string
-  evidence: 'receipt' | 'measured-at-export'
+  evidence: 'recorded-at-execution' | 'measured-at-export'
   producedBy: Set<string>
   usedBy: Set<string>
 }
@@ -75,8 +75,11 @@ export function roCrateMetadata<S extends DagReceiptStep>(
     for (const digest of file.producedBy) put(outputs, digest, id)
     for (const digest of file.usedBy) put(inputs, digest, id)
   }
+  const nodes = new Map(bundle.dagDefinition?.nodes.map(node => [node.nodeId, node]))
   const actions: Entity[] = bundle.receipts.map((step) => {
     const metadata = object(step.metadata)
+    const node = nodes.get(step.stepId)
+    const params = node && { ...node.params, ...object(metadata.inputBindings), ...object(metadata.outputTargets) }
     const env = []
     if (step.toolName !== null) {
       const id = '#tool-' + encodeURIComponent(step.toolName)
@@ -108,7 +111,7 @@ export function roCrateMetadata<S extends DagReceiptStep>(
       additionalProperty: values({
         runId: step.runId, itemKey: step.itemKey, executionSeq: step.executionSeq, revision: step.revision, attempt: step.attempt,
         dagDigest: step.dagDigest, inputDigest: 'inputDigest' in step ? step.inputDigest : undefined,
-        paramsDigest: 'paramsDigest' in step ? step.paramsDigest : undefined,
+        params, paramsDigest: 'paramsDigest' in step ? step.paramsDigest : undefined,
         receiptDigest, upstreamReceiptDigests: step.upstreamReceiptDigests,
         batchInputDigest: metadata.batchInputDigest, nodeFingerprint: metadata.nodeFingerprint,
         sampleFingerprint: metadata.sampleFingerprint, assetSnapshotDigests: metadata.assetSnapshotDigests,
@@ -126,7 +129,7 @@ export function roCrateMetadata<S extends DagReceiptStep>(
         mentions: actions.map(action => ref(action['@id'])),
         additionalProperty: values({
           runId: bundle.runId, workflowId: bundle.workflowId, revision: bundle.revision, dagDigest: bundle.dagDigest,
-          state: bundle.state, receiptCount: bundle.receipts.length,
+          dagDefinition: bundle.dagDefinition, state: bundle.state, receiptCount: bundle.receipts.length,
         }),
       },
       { '@id': '#license', '@type': 'CreativeWork', name: 'License information unavailable' },

@@ -139,7 +139,7 @@ Historical version-1 `schedule/change` events retain the frozen `LegacyScheduleR
 
 ## GIS workflow evidence
 
-For the owning Session, `exportRunReceipts` returns a [`WorkflowReceiptBundle`](../../packages/schedule/schedule/src/workflow-receipts.ts) with checked step receipts in execution order. `exportBatchSummary` returns a [`WorkflowBatchSummary`](../../packages/schedule/schedule/src/workflow-batch-summary.ts) with terminal outcomes and receipt-backed outputs by composite key. Delivery consumers authorize artifact paths separately before reading files.
+For the owning Session, `exportRunReceipts` returns a [`WorkflowReceiptBundle`](../../packages/schedule/schedule/src/workflow-receipts.ts) with the portable DAG definition and checked step receipts in execution order. Incomplete runs and missing sample evidence prevent export. `exportBatchSummary` returns a [`WorkflowBatchSummary`](../../packages/schedule/schedule/src/workflow-batch-summary.ts) with terminal outcomes and receipt-backed outputs by composite key. Delivery consumers authorize artifact paths separately before reading files.
 
 <!-- BEGIN GENERATED cordis-surface (gen-cordis-catalog.ts) — do not edit between markers -->
 
@@ -159,7 +159,7 @@ Scheduled execution is bound to the Session which owns each run.
 /** Read execution evidence for a trusted Host consumer without activating the owning Session.
  * @param sessionId - Authorized Session identity.
  * @param runId - Requested workflow run.
- * @returns Checked checkpoints for this Session. Artifact paths still require workspace authorization.
+ * @returns Verified receipts for this Session’s completed run. Artifact paths still require workspace authorization.
  */
 exportRunReceipts(sessionId: SessionId, runId: string): WorkflowReceiptBundle
 

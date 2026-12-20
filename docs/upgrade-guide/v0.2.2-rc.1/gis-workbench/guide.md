@@ -15,7 +15,7 @@ GIS catalog queries now identify the package set by the SHA-256 digest of the ma
 
 Preview attribution and project links now require audited producer receipts. Previously a matching path or tool name could suffice for some local links. Historical v1 receipts remain readable.
 
-GIS workflows reject incomplete spatial declarations, unpinned asset mutations and monitor limits above five. GIS Workflow Remote reports graph and evidence views. Hardware and shared reservations move to `getHardwareStatus`.
+GIS workflows reject incomplete spatial declarations, unpinned asset mutations and monitor limits above five. GIS Workflow Remote reports graph and evidence views. Hardware and shared reservations move to `getHardwareStatus`. Workflow receipt exports now reject partial runs. New RO-Crates replace the `receipt` hash evidence label with `recorded-at-execution`.
 
 ## Migration
 
@@ -26,3 +26,5 @@ GIS workflows reject incomplete spatial declarations, unpinned asset mutations a
 5. Check the producer’s `package.json` for its `dshGis` receipt profile and applicable grants. For missing evidence, run an approved tool with a new output path and verify its call ID and hash before repeating `project.associate`. Keep the original Session unchanged.
 6. Read runtime counters and evidence through `gisWorkflowDag.getRunSnapshot` and poll `getHardwareStatus` for sandbox readiness and shared reservations. Remove any `gisWorkflowResources` provider from the profile. Use the shared per-user ledger or override `GIS_RESOURCE_BROKER_DB` consistently. A reservation made from another connection to that database should appear after the next refresh.
 7. Review `gis-workflow.v2.json`. Set `declaredCrs` and `declaredUnit` on spatial sources, pin `assetSnapshotDigest` for activation and rollback, and specify either `params.targetGeneration` or `params.targetDigest` for rollback. For `gis.asset.activate`, replace version strings in `params.selector` with the installed pack’s 64-character lowercase SHA-256 `packDigest` from `gis.asset.list`. Set `maxMonitorProposals` to 0–5 in `cordis.patch.yml`. Validate the draft and approve the new digests.
+8. Use `listStepReceipts` or `getStepReceipt` during execution. Confirm `verifyRunReceiptChain` succeeds before calling `exportRunReceipts`.
+9. Accept both labels in `ro-crate-metadata.json` readers. Check `hashEvidence` for `measured-at-export` before relying on a file hash as execution evidence.

@@ -87,6 +87,7 @@ export async function workerTransaction(spec, signal, inspect) {
       },
     })
     signal.throwIfAborted()
+    spec.beforePublish?.()
     await link(archive, join(spec.root, spec.destination.path))
     return value
   } finally {

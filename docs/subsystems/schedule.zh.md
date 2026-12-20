@@ -139,7 +139,7 @@ Session 收件箱持久化先于任务回执写入，因此两份存储之间崩
 
 ## GIS 工作流证据
 
-对于拥有该运行的 Session，`exportRunReceipts` 返回 [`WorkflowReceiptBundle`](../../packages/schedule/schedule/src/workflow-receipts.ts)，按执行顺序提供经过检查的步骤回执。`exportBatchSummary` 返回 [`WorkflowBatchSummary`](../../packages/schedule/schedule/src/workflow-batch-summary.ts)，按复合键提供终态结果与回执记录的输出。交付调用方在读取文件前需另行校验产物路径的访问权限。
+对于拥有该运行的 Session，`exportRunReceipts` 返回 [`WorkflowReceiptBundle`](../../packages/schedule/schedule/src/workflow-receipts.ts)，提供可移植的 DAG 定义和按执行顺序核验的步骤回执。运行未完成或缺少样本证据时，宿主拒绝导出。`exportBatchSummary` 返回 [`WorkflowBatchSummary`](../../packages/schedule/schedule/src/workflow-batch-summary.ts)，按复合键提供终态结果与回执记录的输出。交付调用方在读取文件前需另行校验产物路径的访问权限。
 
 <!-- BEGIN GENERATED cordis-surface (gen-cordis-catalog.ts) — do not edit between markers -->
 
@@ -159,7 +159,7 @@ Scheduled execution is bound to the Session which owns each run.
 /** Read execution evidence for a trusted Host consumer without activating the owning Session.
  * @param sessionId - Authorized Session identity.
  * @param runId - Requested workflow run.
- * @returns Checked checkpoints for this Session. Artifact paths still require workspace authorization.
+ * @returns Verified receipts for this Session’s completed run. Artifact paths still require workspace authorization.
  */
 exportRunReceipts(sessionId: SessionId, runId: string): WorkflowReceiptBundle
 

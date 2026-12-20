@@ -25,6 +25,8 @@ export interface WorkflowNodeRequest {
   readonly nodeId: string
   readonly runId: string
   readonly beforeCommit?: WorkflowSandboxContext['beforeCommit']
+  /** Receive workspace-relative input identities measured by the sandbox at dispatch. */
+  readonly onInputSnapshot?: (path: string, sha256: string, sizeBytes: number) => void
   readonly bindings?: Readonly<Record<string, ToolExecutionSuccess['value']>>
   /** Canonical sample and approved rendered destinations for a table-driven call. */
   readonly batch?: { readonly itemKey: string; readonly outputTargets: Readonly<Record<string, string>> }
@@ -337,6 +339,9 @@ async function dispatch(ctx: Context, agent: Agent, request: WorkflowNodeRequest
     let imageDigest: string | undefined
     const { results } = await withWorkflowSandbox({
       budget: invocation.budget, runId: invocation.runId, signal, ...(request.beforeCommit && { beforeCommit: request.beforeCommit }),
+      onInputSnapshot(root, path, sha256, sizeBytes) {
+        if (request.onInputSnapshot && root === agent.session.header.cwd) request.onInputSnapshot(path, sha256, sizeBytes)
+      },
       onImageDigest: (digest) => { imageDigest = digest },
     }, () => ctx.tools.execute({
       agent, signal, toolSet, maxParallelToolCalls: 1,

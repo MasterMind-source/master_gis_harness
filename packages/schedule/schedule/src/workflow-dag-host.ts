@@ -204,7 +204,7 @@ export default class GisWorkflowDagHost extends TypertRemoteService {
   /** Read execution evidence for a trusted Host consumer without activating the owning Session.
    * @param sessionId - Authorized Session identity.
    * @param runId - Requested workflow run.
-   * @returns Checked checkpoints for this Session. Artifact paths still require workspace authorization.
+   * @returns Verified receipts for this Session’s completed run. Artifact paths still require workspace authorization.
    */
   exportRunReceipts(sessionId: SessionId, runId: string): WorkflowReceiptBundle {
     if (this.closed) throw new WorkflowRunError('INVALID_STATE')

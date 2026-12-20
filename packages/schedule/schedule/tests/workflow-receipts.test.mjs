@@ -133,6 +133,23 @@ test('input identity includes parent file content and excludes run IDs and call 
   assert.equal(one.paramsDigest, three.paramsDigest)
 })
 
+test('partial checkpoints remain readable without attesting the run or exporting a partial chain', async t => {
+  const { runner } = setup(t)
+  const { id, fence } = ready(runner, vector)
+  const { run } = await runner.runSingleNode(id, 'source', fence)
+  assert.equal(run.state, 'ready')
+  assert.deepEqual(runner.listStepReceipts(id), [runner.getStepReceipt(id, 'source')])
+  assert.equal(runner.verifyRunReceiptChain(id), false)
+  assert.throws(() => runner.exportRunReceipts(id), WorkflowReceiptError)
+  await runner.resumeRun(id, fence)
+  assert.ok(runner.verifyRunReceiptChain(id))
+  for (const state of ['ready', 'running', 'paused', 'failed', 'cancelled', 'awaiting_approval']) {
+    runner.db.prepare('UPDATE workflow_runs SET state=? WHERE run_id=?').run(state, id)
+    assert.equal(runner.verifyRunReceiptChain(id), false, state)
+    assert.throws(() => runner.exportRunReceipts(id), WorkflowReceiptError)
+  }
+})
+
 test('tampered payloads, absent parents and missing terminal receipts refuse the entire export', async t => {
   for (const sql of [
     "UPDATE workflow_step_receipts SET params_digest=lower(hex(zeroblob(32))) WHERE step_id='source'",
@@ -169,7 +186,8 @@ test('v2 migration preserves old checkpoints without attesting them and supports
     assert.equal(upgraded.db.prepare('PRAGMA user_version').get().user_version, 4)
     assert.equal(upgraded.getRunSnapshot(id).nodes[0].state, 'completed')
     assert.equal(upgraded.getStepReceipt(id, 'source'), undefined)
-    assert.equal((await upgraded.resumeRun(id, fence)).run.state, 'completed')
+    assert.equal((await upgraded.resumeRun(id, fence)).run.state, 'ready')
+    assert.throws(() => upgraded.exportRunReceipts(id), WorkflowReceiptError)
     assert.equal(upgraded.verifyRunReceiptChain(id), false)
     const fresh = ready(upgraded)
     await upgraded.startRun(fresh.id, fresh.fence)

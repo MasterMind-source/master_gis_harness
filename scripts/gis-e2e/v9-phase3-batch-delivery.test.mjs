@@ -505,6 +505,12 @@ test('research batch resumes keyed offline extensions and exports a lightweight 
     const root = graph.get('./')
     assert.equal(root['@type'], 'Dataset')
     assert.equal(properties(root).dagDigest, compiled.approvalDigests.graphDigest)
+    assert.deepEqual(properties(root).dagDefinition.edges, compiled.workflow.edges)
+    for (const node of compiled.workflow.nodes) {
+      const saved = properties(root).dagDefinition.nodes.find(entry => entry.nodeId === node.nodeId)
+      assert.equal(saved.toolName, node.toolName)
+      assert.deepEqual(saved.params, node.params)
+    }
     assert.equal(id(graph.get('ro-crate-metadata.json').about), './')
     assert.equal(id(graph.get('ro-crate-metadata.json').conformsTo), 'https://w3id.org/ro/crate/1.1')
     assert.deepEqual(root.mentions.map(id), bundle.receipts.map(step => '#step-' + step.receiptDigest))
@@ -560,12 +566,19 @@ test('research batch resumes keyed offline extensions and exports a lightweight 
       if (workspacePath.endsWith('.nc')) {
         assert.deepEqual(fingerprint(bytes), originalInputs.get(workspacePath))
         assert.equal(entity.encodingFormat, 'application/x-netcdf')
-        assert.equal(hashEvidence, 'measured-at-export')
+        assert.equal(hashEvidence, 'recorded-at-execution')
         assert.equal(linkedSteps.length, 2)
+        for (const digest of receiptDigest) {
+          const step = bundle.receipts.find(row => row.receiptDigest === digest)
+          assert.deepEqual(step.metadata.inputFiles.find(file => file.path === workspacePath), {
+            path: workspacePath, ...fingerprint(bytes), evidence: 'recorded-at-execution',
+          })
+          assert.equal(properties(graph.get('#step-' + digest)).params.input_path, workspacePath)
+        }
         assert(linkedSteps.every(step => step.object.some(ref => id(ref) === part)))
       } else {
         assert.equal(entity.encodingFormat, 'image/tiff')
-        assert.equal(hashEvidence, 'receipt')
+        assert.equal(hashEvidence, 'recorded-at-execution')
         assert.equal(linkedSteps.length, 1)
         assert(linkedSteps[0].result.some(ref => id(ref) === part))
         const producer = bundle.receipts.find(step => step.receiptDigest === receiptDigest[0])

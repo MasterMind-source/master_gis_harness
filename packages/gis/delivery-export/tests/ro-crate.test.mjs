@@ -5,7 +5,9 @@ import { lstat, mkdtemp, rm, stat, symlink, truncate, writeFile } from 'node:fs/
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { verifyStepReceipt, workflowBatchSummaryCsv, workflowBatchSummaryJson } from '@deepseek-ai/dsh-schedule'
+import {
+  GisWorkflowRunner, GisWorkflowStore, verifyStepReceipt, workflowBatchSummaryCsv, workflowBatchSummaryJson,
+} from '@deepseek-ai/dsh-schedule'
 import { exportResearchRoCrate } from '../src/index.ts'
 import { runResearchRoCrate } from '../src/ro-crate.ts'
 import { pdf, png, seal, svg, unzip, workerTransaction } from './zip-fixture.mjs'
@@ -91,6 +93,105 @@ async function refused(env, code) {
   await assert.rejects(lstat(env.destination), { code: 'ENOENT' })
 }
 
+async function literalRun(t, env, record) {
+  const database = join(env.root, 'ledger.sqlite')
+  const params = { input: 'file.tif', band: 2, options: { scale: 0.25, apiKey: 'private-value', cache: join(env.root, 'cache') } }
+  const workflow = {
+    schemaVersion: 'gis-workflow.v2', workflowId: 'inspect', name: 'Raster inspection', revision: 1, assetSnapshotDigest: 'none',
+    budget: { maxNodes: 2, maxWallClockSec: 30, maxCpuThreads: 2, maxRamMiB: 256, allowGpu: false, maxFanOutItems: 1 },
+    nodes: [
+      { nodeId: 'inspect', kind: 'tool', toolName: 'raster.inspect', declaredCrs: 'EPSG:32654', declaredUnit: 'meter', params },
+      { nodeId: 'report', kind: 'output', params: { dataType: 'raster-descriptor' } },
+    ],
+    edges: [{ edgeId: 'out', fromNodeId: 'inspect', fromPort: 'result', toNodeId: 'report', toPort: 'input' }],
+  }
+  const original = Buffer.from('original raster bytes')
+  await writeFile(join(env.root, params.input), original)
+  const runner = new GisWorkflowRunner(database, {}, (_, request) => {
+    if (record) request.onInputSnapshot(params.input, sha(original), original.length)
+    return { nodeFingerprint: request.compiled.nodePlans[0].nodeFingerprint, callId: 'inspect', verified: true,
+      value: { result: { bands: 2 } }, verifiedFacts: [], artifacts: [] }
+  })
+  t.after(() => runner.close())
+  const id = runner.createRun(workflow, env.request.session.id)
+  const snapshot = runner.getRunSnapshot(id)
+  runner.approveRun(id, { ...snapshot.run, ...snapshot.fence, approvedBy: 'reviewer' })
+  const fence = runner.acquireLease(id, 'host', snapshot.fence)
+  await runner.startRun(id, fence)
+  env.request.runId = id
+  env.request.host = { exportRunReceipts: (session, runId) => runner.exportRunReceipts(runId, session) }
+  return { original, workflow, database, fence, id, runner }
+}
+
+for (const record of [true, false]) {
+  const evidence = record ? 'recorded-at-execution' : 'measured-at-export'
+  test('literal TIFF input has portable reproducibility metadata and ' + evidence + ' evidence', async t => {
+    const env = await workspace(t, [])
+    const { original, workflow } = await literalRun(t, env, record)
+    const replacement = Buffer.from('changed after execution')
+    await writeFile(join(env.root, 'file.tif'), replacement)
+    const result = await env.export()
+    assert.deepEqual(result.inputs, [])
+    const files = unzip(env.destination)
+    assert.deepEqual([...files.keys()], ['receipts/dag-receipts.json', 'ro-crate-metadata.json'])
+    for (const contents of files.values()) {
+      for (const privateValue of [env.root, 'private-value', original, replacement]) assert.equal(contents.includes(privateValue), false)
+    }
+    const bundle = JSON.parse(files.get('receipts/dag-receipts.json'))
+    const [step] = bundle.receipts
+    assert.ok(verifyStepReceipt(step))
+    assert.deepEqual(step.metadata.inputBindings, { input: 'file.tif' })
+    const graph = new Map(JSON.parse(files.get('ro-crate-metadata.json'))['@graph'].map(entity => [entity['@id'], entity]))
+    const definition = fields(graph.get('./')).dagDefinition
+    assert.deepEqual(definition, bundle.dagDefinition)
+    assert.deepEqual(definition.edges, workflow.edges)
+    assert.equal(definition.nodes[0].toolName, 'raster.inspect')
+    const action = graph.get('#step-' + step.receiptDigest)
+    const params = { input: 'file.tif', band: 2, options: { scale: 0.25, apiKey: '[redacted]', cache: '[redacted]' } }
+    assert.deepEqual(definition.nodes[0].params, params)
+    assert.deepEqual(fields(action).params, params)
+    assert.equal(action.object.length, 1)
+    const file = graph.get(action.object[0]['@id'])
+    const expected = record ? original : replacement
+    assert.equal(file.name, 'file.tif')
+    assert.equal(file.contentSize, String(expected.length))
+    assert.equal(fields(file).sha256, sha(expected))
+    assert.equal(fields(file).hashEvidence, evidence)
+  })
+}
+
+test('a peer revision after ZIP readback and sandbox validation prevents the final publish decision', async t => {
+  const env = await workspace(t, [])
+  const { database, workflow, id, fence, runner } = await literalRun(t, env, true)
+  const peer = new GisWorkflowStore(database)
+  t.after(() => peer.close())
+  const validated = Promise.withResolvers()
+  const revised = Promise.withResolvers()
+  const delivery = env.export((spec, signal, inspect) => workerTransaction(spec, signal, async task => {
+    const result = await inspect(task)
+    validated.resolve()
+    await revised.promise
+    return result
+  }))
+  await Promise.race([validated.promise, delivery])
+  try {
+    peer.updateWorkflowRevision(id, workflow, fence)
+  } finally {
+    revised.resolve()
+  }
+  await assert.rejects(delivery, { code: 'INVALID_STEP_RECEIPT' })
+  assert.equal(runner.getRunSnapshot(id).run.revision, 2)
+  await assert.rejects(lstat(env.destination), { code: 'ENOENT' })
+})
+
+test('conflicting frozen inputs for one workspace path refuse publication', async t => {
+  const inputFiles = [{ path: 'input.tif', sha256: sha('first'), sizeBytes: 5, evidence: 'recorded-at-execution' }]
+  const env = await workspace(t, [step(1, { metadata: { inputFiles } }), step(2, { metadata: {
+    inputFiles: [{ ...inputFiles[0], sha256: sha('other') }],
+  } })])
+  await refused(env, 'GIS_DELIVERY_DAG_ARTIFACT_MISMATCH')
+})
+
 test('RO-Crate describes delivered charts and tables, offline datasets and the complete checked receipt chain', async t => {
   const raw = Buffer.from('NetCDF bytes observed through an input binding')
   const raster = { ...source('decoded.tif', 'huge decoded raster'), sizeBytes: 31 * 2 ** 30 }
@@ -112,7 +213,7 @@ test('RO-Crate describes delivered charts and tables, offline datasets and the c
     assert(spec.outputBytes < 32 * 2 ** 20)
     return workerTransaction(spec, signal, inspect)
   })
-  assert.equal(env.loads, 3)
+  assert.equal(env.loads, 4)
   assert.equal(result.version, 'ro-crate-v1')
   assert.equal(result.manifest.mediaType, 'application/ld+json')
   const content = unzip(env.destination)
@@ -134,7 +235,7 @@ test('RO-Crate describes delivered charts and tables, offline datasets and the c
   assert.deepEqual(external.map(node => node.name), ['decoded.tif', 'raw.nc'])
   assert.equal(external[0].encodingFormat, 'image/tiff')
   assert.equal(external[0].contentSize, String(raster.sizeBytes))
-  assert.deepEqual(fields(external[0]), { workspacePath: raster.path, sha256: raster.sha256, hashEvidence: 'receipt',
+  assert.deepEqual(fields(external[0]), { workspacePath: raster.path, sha256: raster.sha256, hashEvidence: 'recorded-at-execution',
     receiptDigest: [decode.receiptDigest, chart.receiptDigest] })
   assert.equal(external[1].encodingFormat, 'application/x-netcdf')
   assert.equal(external[1].contentSize, String(raw.length))

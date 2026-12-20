@@ -25,6 +25,7 @@ export type DeliveryJob<I extends DeliveryInput, M extends Fingerprint> = {
   tick(): void
   deadline: number
   current(): void | Promise<void>
+  beforePublish?: () => void
   items: I[]
   output: string
   archiveLimits?: {
@@ -120,6 +121,7 @@ export async function deliver<I extends DeliveryInput, M extends Fingerprint>(
       governance: resourceBudget, root: scope.workspaceRoot, worker, inputs: entries.map((e, i) => ({
         path: e.path, name: `member-${i}`, maxBytes: memberBytes, sha256: e.sha256, exactBytes: true, sameMount: true,
       })), inputBytes, outputBytes: Math.min(total + overheadBytes, archiveLimits?.archiveBytes ?? Infinity), stdoutBytes: 32768,
+      ...(job.beforePublish && { beforePublish: job.beforePublish }),
       destination: { path: output, directory: false, files: ['archive.zip'] },
     }, signal, async (task) => {
       job.policy()
@@ -202,10 +204,10 @@ export async function deliver<I extends DeliveryInput, M extends Fingerprint>(
  * @returns Archive fingerprints after publication.
  */
 export async function deliverDag<I extends DeliveryInput, M extends Fingerprint>(
-  ctx: Context, config: Config, job: DeliveryJob<I, M>, runSandbox: typeof withSandbox,
+  ctx: Context, config: Config, job: Omit<DeliveryJob<I, M>, 'current'> & { current(): void }, runSandbox: typeof withSandbox,
 ) {
   try {
-    return await deliver(ctx, config, job, runSandbox)
+    return await deliver(ctx, config, { ...job, beforePublish: () => { job.current() } }, runSandbox)
   } catch (error) {
     if (error instanceof ExportError) throw error
     if (error instanceof SandboxError && error.code === 'INPUT_CHANGED') {

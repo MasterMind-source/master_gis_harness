@@ -69,7 +69,7 @@ function prepareEngineeringDelivery<S extends DagReceiptStep>(
   const operation = start(session, request.signal)
   operation.policy()
   const prepared = prepareDagRunDelivery(host, session.id, runId, verifyStep, operation.signal)
-  const { receipts, ...run } = prepared.bundle
+  const { receipts, dagDefinition: _definition, ...run } = prepared.bundle
   const receiptHash = createHash('sha256')
   const items: EngineeringItem[] = []
   const memberIndex = new Map<string, number>()

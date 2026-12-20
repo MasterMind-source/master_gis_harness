@@ -8,14 +8,14 @@ import type { DatabaseSync } from 'node:sqlite'
 import { z } from 'zod'
 import { brandString, type Branded } from '@deepseek-ai/dsh-brand'
 import {
-  compileGisWorkflowV2, computeDirtyNodes, gisWorkflowV2Schema, WorkflowValidationError,
+  compareWorkflowKeys, compileGisWorkflowV2, computeDirtyNodes, gisWorkflowV2Schema, WorkflowValidationError,
   type WorkflowHardFault, type CompiledGisWorkflowV2, type GisWorkflowV2, type WorkflowApprovalDigests,
   type WorkflowExtensionConfig,
 } from '@deepseek-ai/dsh-gis-agent-planning'
 import { decodeRow, openWorkflowDb, rows } from './workflow-db.ts'
 import { importFrozenWorkflowV1ToV2, safeRevision, type FrozenImportOptions } from './workflow-plan.ts'
 import {
-  persistReceipt, readReceipt, receiptHash, WorkflowReceiptError,
+  persistReceipt, readReceipt, receiptDefinition, receiptHash, WorkflowReceiptError,
   type ReceiptClaim, type WorkflowReceiptBundle, type WorkflowStepReceipt,
 } from './workflow-receipts.ts'
 import { batchSample, keyedBatchScopes } from './workflow-runner-batch.ts'
@@ -241,7 +241,7 @@ export class GisWorkflowStore {
 
   /** Check the current executed graph in one SQLite read transaction.
    * @param runId - Host-authorized run.
-   * @returns False for missing, altered or unlinked evidence, including runs without completed steps.
+   * @returns False unless the completed run covers every planned checkpoint and all receipt links verify.
    */
   verifyRunReceiptChain(runId: WorkflowRunId): boolean {
     try {
@@ -253,7 +253,7 @@ export class GisWorkflowStore {
     }
   }
 
-  /** Export completed checkpoints without loading a Session or granting artifact access.
+  /** Export a completed run. Use listStepReceipts or getStepReceipt for in-progress checkpoints.
    * @param runId - Host-authorized run.
    * @param sessionId - When supplied, require this owner in the same snapshot as the receipts.
    * @returns Current run state and linked receipts. WorkflowReceiptError rejects incomplete or altered evidence.
@@ -262,85 +262,142 @@ export class GisWorkflowStore {
     return this.transaction('BEGIN', () => {
       const run = this.readRun(runId)
       if (sessionId !== undefined && run.sessionId !== sessionId) throw new WorkflowRunError('RUN_NOT_FOUND')
-      const { workflow, workflowId, revision, graphDigest, state } = run
-      const { nodes, edges } = gisWorkflowV2Schema.parse(workflow)
-      const byStep = new Map(nodes.map(node => [node.nodeId, node]))
-      const parents = new Map<string, Set<string>>()
-      for (const edge of edges.sort((a, b) => a.edgeId < b.edgeId ? -1 : a.edgeId > b.edgeId ? 1 : 0)) {
-        const incoming = parents.get(edge.toNodeId) ?? new Set<string>()
-        incoming.add(edge.fromNodeId)
-        parents.set(edge.toNodeId, incoming)
+      if (run.state !== 'completed') throw new WorkflowReceiptError()
+      try {
+        const compiled = this.checkedPlan(run)
+        const receipts = this.completedReceipts(runId, compiled)
+        if (!receipts?.length) throw new WorkflowReceiptError()
+        const { workflowId, revision, graphDigest, state } = run
+        return { runId, workflowId, revision, state, dagDigest: graphDigest, dagDefinition: receiptDefinition(compiled), receipts }
+      } catch (error) {
+        if (error instanceof WorkflowValidationError || error instanceof WorkflowRunError ||
+          error instanceof z.ZodError || error instanceof SyntaxError) throw new WorkflowReceiptError(error)
+        throw error
       }
-      const checkpoints = this.db.prepare(`WITH current AS (
-        SELECT node_id, '' AS item_key, receipt_digest, outputs_json, verified_facts_json FROM workflow_nodes n
-        WHERE run_id=? AND state='completed' AND verified=1 AND NOT EXISTS
-          (SELECT 1 FROM workflow_samples s WHERE s.run_id=n.run_id AND s.node_id=n.node_id)
-        UNION ALL
-        SELECT node_id,item_key,receipt_digest,outputs_json,verified_facts_json FROM workflow_samples
-        WHERE run_id=? AND state='completed'
-      ) SELECT c.node_id AS node, c.item_key AS item, c.outputs_json AS ports, c.verified_facts_json AS facts, r.*
-        FROM current c LEFT JOIN workflow_step_receipts r ON r.receipt_digest=c.receipt_digest
-        ORDER BY r.execution_seq`).iterate(runId, runId)
-      const verifiedSkips = this.db.prepare(`SELECT s.node_id,s.item_key,s.error_json FROM workflow_samples s
-        JOIN workflow_nodes n USING(run_id,node_id) WHERE s.run_id=? AND n.state='completed' AND n.verified=1
-        AND s.state='skipped_business_error' ORDER BY s.item_key`).all(runId)
-      const skipped = new Map<string, { itemKey: string; code: string }[]>()
-      for (const row of verifiedSkips) {
-        const { code } = z.object({ code: z.string().refine(isWorkflowBusinessError) }).parse(JSON.parse(String(row.error_json)))
-        const node = String(row.node_id)
-        const items = skipped.get(node) ?? []
-        items.push({ itemKey: String(row.item_key), code })
-        skipped.set(node, items)
-      }
-      const seen = new Map<string, Map<string, WorkflowStepReceipt>>()
-      const receipts: WorkflowStepReceipt[] = []
-      for (const { node, item, ports, facts, ...row } of checkpoints) {
-        const step = readReceipt(row)
-        const authored = byStep.get(step.stepId)
-        if (!authored || step.runId !== runId || step.stepId !== node || step.itemKey !== item ||
-          step.stepStatus !== 'completed' || step.revision > revision || step.paramsDigest !== receiptHash(authored.params) ||
-          step.toolName !== (authored.kind === 'tool' ? authored.toolName : null) ||
-          (step.revision === revision && step.dagDigest !== graphDigest)) throw new WorkflowReceiptError()
-        try {
-          if (step.metadata.outputsDigest !== receiptHash(JSON.parse(String(ports))) ||
-            step.metadata.verifiedFactsDigest !== receiptHash(JSON.parse(String(facts)))) throw new WorkflowReceiptError()
-        } catch (error) {
-          if (error instanceof SyntaxError) throw new WorkflowReceiptError(error)
-          throw error
-        }
-        const upstreamIds = parents.get(step.stepId) ?? new Set<string>()
-        const { collectedFrom, batchSource, skippedBatchItems } = step.metadata
-        const collection = collectedFrom ?? (skippedBatchItems?.length ? [...upstreamIds][0] : undefined)
-        if (collection !== undefined && (step.itemKey !== '' || authored.kind !== 'output' ||
-          typeof authored.params.dataType !== 'string' || !authored.params.dataType.endsWith('[]') ||
-          upstreamIds.size !== 1 || !upstreamIds.has(collection) ||
-          !isDeepStrictEqual(skippedBatchItems ?? [], skipped.get(collection) ?? []))) throw new WorkflowReceiptError()
-        if (batchSource !== undefined && (authored.kind !== 'fan_out' || step.itemKey === '' ||
-          !step.metadata.batchInputDigest || !step.metadata.sampleFingerprint || !upstreamIds.has(batchSource) ||
-          !Object.hasOwn(byStep.get(batchSource)?.params ?? {}, 'batch'))) throw new WorkflowReceiptError()
-        const expected = [...upstreamIds].flatMap((id) => {
-          if (id === batchSource) return []
-          const upstream = seen.get(id)
-          if (id !== collection) return [(upstream?.get(step.itemKey) ?? upstream?.get(''))?.receiptDigest]
-          if (!upstream?.size && skippedBatchItems?.length && collectedFrom === undefined) return []
-          if (!upstream?.size || upstream.has('') || collectedFrom === undefined) throw new WorkflowReceiptError()
-          const samples = [...upstream.values()]
-          if (samples[0]?.metadata.batchInputDigest !== undefined) {
-            samples.sort((a, b) => a.itemKey < b.itemKey ? -1 : a.itemKey > b.itemKey ? 1 : 0)
-          }
-          return samples.map(sample => sample.receiptDigest)
-        })
-        if (!isDeepStrictEqual(expected, step.upstreamReceiptDigests)) throw new WorkflowReceiptError()
-        const items = seen.get(step.stepId) ?? new Map<string, WorkflowStepReceipt>()
-        if (items.has(step.itemKey)) throw new WorkflowReceiptError()
-        items.set(step.itemKey, step)
-        seen.set(step.stepId, items)
-        receipts.push(step)
-      }
-      const missing = nodes.some(node => node.enabled !== false && !seen.has(node.nodeId) && !skipped.has(node.nodeId))
-      if (!receipts.length || (state === 'completed' && missing)) throw new WorkflowReceiptError()
-      return { runId, workflowId, revision, state, dagDigest: graphDigest, receipts }
     })
+  }
+
+  // Sample keys are unique per node. Equal cardinality and plan membership establish exact coverage.
+  private coveredSamples(runId: WorkflowRunId, compiled: CompiledGisWorkflowV2) {
+    const { workflow: { revision, budget }, nodePlans } = compiled
+    const nodes = this.db.prepare(`SELECT node_id,state,verified,outputs_json,receipt_digest FROM workflow_nodes
+      WHERE run_id=? AND revision=?`).all(runId, revision)
+    const stored = new Map(nodes.map(row => [String(row.node_id), row]))
+    if (stored.size !== nodePlans.length) return
+    const scopes = keyedBatchScopes(compiled)
+    const positions = new Map<string, number>()
+    const samples = this.db.prepare(`SELECT item_key,state,error_json,receipt_digest,input_digest FROM workflow_samples
+      WHERE run_id=? AND node_id=?`)
+    const skipped = new Map<string, { itemKey: string; code: string }[]>()
+    for (const { node, incoming, collect } of nodePlans) {
+      const { nodeId } = node
+      const row = stored.get(nodeId)
+      if (!row) return
+      const rows = samples.all(runId, nodeId)
+      if (node.enabled === false) {
+        if (row.state !== 'skipped' || rows.length) return
+        continue
+      }
+      if (row.state !== 'completed' || row.verified !== 1) return
+      const batches = scopes.get(nodeId)
+      const keys = batches?.[0]?.samples
+      let count = 0
+      if (!keys && !collect) {
+        if (node.kind === 'fan_out') {
+          const source = incoming.find(edge => edge.toPort === 'input')
+          if (!source) return
+          const outputs = z.record(z.string(), z.json()).parse(JSON.parse(String(stored.get(source.fromNodeId)?.outputs_json)))
+          const items = outputs[source.fromPort]
+          if (!Array.isArray(items) || !items.length || items.length > budget.maxFanOutItems) return
+          count = items.length
+        } else {
+          count = Math.max(0, ...incoming.map(edge => positions.get(edge.fromNodeId) ?? 0))
+        }
+        if (count) positions.set(nodeId, count)
+      }
+      if (rows.length !== (keys?.size ?? count) || (!rows.length && !row.receipt_digest)) return
+      const skips = []
+      for (const sample of rows) {
+        const itemKey = String(sample.item_key)
+        if (keys) {
+          if (!keys.has(itemKey) || sample.input_digest !== batchSample(batches, itemKey).inputDigest) return
+        } else {
+          const index = Number(itemKey)
+          if (!Number.isInteger(index) || String(index) !== itemKey || index < 0 || index >= count) return
+        }
+        if (sample.state === 'skipped_business_error' && keys && sample.receipt_digest === null) {
+          const { code } = z.object({ code: z.string().refine(isWorkflowBusinessError) }).parse(JSON.parse(String(sample.error_json)))
+          skips.push({ itemKey, code })
+        } else if (sample.state !== 'completed' || !sample.receipt_digest) return
+      }
+      if (skips.length) skipped.set(nodeId, skips.sort((a, b) => compareWorkflowKeys(a.itemKey, b.itemKey)))
+    }
+    return skipped
+  }
+
+  // Both finalization and export check the plan under the caller's transaction.
+  protected completedReceipts(runId: WorkflowRunId, compiled: CompiledGisWorkflowV2): WorkflowStepReceipt[] | undefined {
+    const skipped = this.coveredSamples(runId, compiled)
+    if (!skipped) return
+    const { workflow: { revision }, approvalDigests: { graphDigest }, nodePlans } = compiled
+    const byStep = new Map(nodePlans.map(plan => [plan.node.nodeId, plan]))
+    const checkpoints = this.db.prepare(`WITH current AS (
+      SELECT node_id, '' AS item_key, receipt_digest, outputs_json, verified_facts_json FROM workflow_nodes n
+      WHERE run_id=? AND state='completed' AND verified=1 AND NOT EXISTS
+        (SELECT 1 FROM workflow_samples s WHERE s.run_id=n.run_id AND s.node_id=n.node_id)
+      UNION ALL
+      SELECT node_id,item_key,receipt_digest,outputs_json,verified_facts_json FROM workflow_samples
+      WHERE run_id=? AND state='completed'
+    ) SELECT c.node_id AS node, c.item_key AS item, c.outputs_json AS ports, c.verified_facts_json AS facts, r.*
+      FROM current c LEFT JOIN workflow_step_receipts r ON r.receipt_digest=c.receipt_digest
+      ORDER BY r.execution_seq`).iterate(runId, runId)
+    const seen = new Map<string, Map<string, WorkflowStepReceipt>>()
+    const receipts: WorkflowStepReceipt[] = []
+    for (const { node, item, ports, facts, ...row } of checkpoints) {
+      const step = readReceipt(row)
+      const plan = byStep.get(step.stepId)
+      const authored = plan?.node
+      if (!authored || step.runId !== runId || step.stepId !== node || step.itemKey !== item ||
+        step.stepStatus !== 'completed' || step.revision > revision || step.paramsDigest !== receiptHash(authored.params) ||
+        step.toolName !== (authored.kind === 'tool' ? authored.toolName : null) ||
+        (step.revision === revision && step.dagDigest !== graphDigest)) throw new WorkflowReceiptError()
+      try {
+        if (step.metadata.outputsDigest !== receiptHash(JSON.parse(String(ports))) ||
+          step.metadata.verifiedFactsDigest !== receiptHash(JSON.parse(String(facts)))) throw new WorkflowReceiptError()
+      } catch (error) {
+        if (error instanceof SyntaxError) throw new WorkflowReceiptError(error)
+        throw error
+      }
+      const upstreamIds = new Set(plan.incoming.map(edge => edge.fromNodeId))
+      const { collectedFrom, batchSource, skippedBatchItems } = step.metadata
+      const collection = collectedFrom ?? (skippedBatchItems?.length ? [...upstreamIds][0] : undefined)
+      if (collection !== undefined && (step.itemKey !== '' || authored.kind !== 'output' ||
+        typeof authored.params.dataType !== 'string' || !authored.params.dataType.endsWith('[]') ||
+        upstreamIds.size !== 1 || !upstreamIds.has(collection) ||
+        !isDeepStrictEqual(skippedBatchItems ?? [], skipped.get(collection) ?? []))) throw new WorkflowReceiptError()
+      if (batchSource !== undefined && (authored.kind !== 'fan_out' || step.itemKey === '' ||
+        !step.metadata.batchInputDigest || !step.metadata.sampleFingerprint || !upstreamIds.has(batchSource) ||
+        !Object.hasOwn(byStep.get(batchSource)?.node.params ?? {}, 'batch'))) throw new WorkflowReceiptError()
+      const expected = [...upstreamIds].flatMap((id) => {
+        if (id === batchSource) return []
+        const upstream = seen.get(id)
+        if (id !== collection) return [(upstream?.get(step.itemKey) ?? upstream?.get(''))?.receiptDigest]
+        if (!upstream?.size && skippedBatchItems?.length && collectedFrom === undefined) return []
+        if (!upstream?.size || upstream.has('') || collectedFrom === undefined) throw new WorkflowReceiptError()
+        const samples = [...upstream.values()]
+        if (samples[0]?.metadata.batchInputDigest !== undefined) {
+          samples.sort((a, b) => compareWorkflowKeys(a.itemKey, b.itemKey))
+        }
+        return samples.map(sample => sample.receiptDigest)
+      })
+      if (!isDeepStrictEqual(expected, step.upstreamReceiptDigests)) throw new WorkflowReceiptError()
+      const items = seen.get(step.stepId) ?? new Map<string, WorkflowStepReceipt>()
+      if (items.has(step.itemKey)) throw new WorkflowReceiptError()
+      items.set(step.itemKey, step)
+      seen.set(step.stepId, items)
+      receipts.push(step)
+    }
+    return receipts
   }
 
   private insertNode(runId: WorkflowRunId, revision: number, nodeId: string, fingerprint: string, state: string) {
@@ -349,7 +406,7 @@ export class GisWorkflowStore {
   }
 
   protected prepareBatchSamples(runId: WorkflowRunId, scopes: ReturnType<typeof keyedBatchScopes>) {
-    const list = this.db.prepare('SELECT item_key FROM workflow_samples WHERE run_id=? AND node_id=?')
+    const list = this.db.prepare('SELECT item_key,state FROM workflow_samples WHERE run_id=? AND node_id=?')
     const remove = this.db.prepare('DELETE FROM workflow_samples WHERE run_id=? AND node_id=? AND item_key=?')
     const seed = this.db.prepare(`INSERT INTO workflow_samples
       (sample_id,run_id,node_id,sample_index,item_key,input_digest,state,params_json)
@@ -359,8 +416,18 @@ export class GisWorkflowStore {
     for (const [nodeId, batches] of scopes) {
       const first = batches[0]
       if (!first) continue
-      for (const row of list.all(runId, nodeId)) {
-        if (typeof row.item_key === 'string' && !first.samples.has(row.item_key)) remove.run(runId, nodeId, row.item_key)
+      const existing = list.all(runId, nodeId)
+      let changed = existing.length !== first.samples.size ||
+        existing.some(row => row.state !== 'completed' && row.state !== 'skipped_business_error')
+      for (const row of existing) {
+        if (typeof row.item_key === 'string' && !first.samples.has(row.item_key)) {
+          remove.run(runId, nodeId, row.item_key)
+          changed = true
+        }
+      }
+      if (changed) {
+        this.db.prepare(`UPDATE workflow_nodes SET state='pending',verified=0,finished_at=NULL
+          WHERE run_id=? AND node_id=? AND state='completed'`).run(runId, nodeId)
       }
       let index = 0
       for (const itemKey of first.samples.keys()) {
@@ -577,8 +644,11 @@ export class GisWorkflowStore {
         this.db.prepare('INSERT INTO workflow_revisions(run_id,revision,audit_json) VALUES(?,?,?)')
           .run(runId, revision, JSON.stringify(audit))
       }
-      const completed = this.db.prepare(`SELECT node_id,node_fingerprint FROM workflow_nodes
-        WHERE run_id=? AND state='completed' AND verified=1`).all(runId)
+      // Business skips expire with the revision. Their collectors must also resolve the new set of receipts.
+      const completed = this.db.prepare(`SELECT node_id,node_fingerprint FROM workflow_nodes n
+        WHERE run_id=? AND state='completed' AND verified=1 AND NOT EXISTS (
+          SELECT 1 FROM workflow_samples s WHERE s.run_id=n.run_id AND s.node_id=n.node_id AND s.state<>'completed'
+        )`).all(runId)
       const fingerprints = Object.fromEntries(completed.map(row => [String(row.node_id), String(row.node_fingerprint)]))
       const changes = computeDirtyNodes(prior ?? previous, next, fingerprints,
         { extensions: this.extensions, requireFrozenExtensions: true })
@@ -603,10 +673,6 @@ export class GisWorkflowStore {
           this.db.prepare(`UPDATE workflow_samples SET state='pending_reuse'
             WHERE run_id=? AND node_id=? AND state='completed'`).run(runId, nodeId)
           this.db.prepare('DELETE FROM workflow_samples WHERE run_id=? AND node_id=? AND state<>\'pending_reuse\'').run(runId, nodeId)
-        }
-        if (keyed.has(nodeId)) {
-          this.db.prepare("DELETE FROM workflow_samples WHERE run_id=? AND node_id=? AND state='skipped_business_error'")
-            .run(runId, nodeId)
         }
       }
       this.db.prepare('DELETE FROM workflow_nodes WHERE run_id=? AND revision<>?').run(runId, revision)

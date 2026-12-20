@@ -539,6 +539,12 @@ export class GisWorkflowRunner extends GisWorkflowStore {
               compiled, runId, nodeId: node.nodeId, bindings: claim.bindings,
               ...(sample?.batch && { batch: { itemKey: sample.itemKey, outputTargets: outputTargets ?? {} } }),
               ...(plan.extensionBinding && { extensionSnapshot: plan.extensionBinding }),
+              onInputSnapshot(path, sha256, sizeBytes) {
+                const files = claim.receipt.metadata.inputFiles ??= []
+                const prior = files.find(file => file.path === path)
+                if (prior && (prior.sha256 !== sha256 || prior.sizeBytes !== sizeBytes)) throw new WorkflowReceiptError()
+                if (!prior) files.push({ path, sha256, sizeBytes, evidence: 'recorded-at-execution' })
+              },
               beforeCommit: ([first, ...sandboxSiblings]) => {
                 publication.started = true
                 if (!first) throw new WorkflowRunError('PUBLICATION_CONFLICT')
@@ -584,11 +590,10 @@ export class GisWorkflowRunner extends GisWorkflowStore {
         startedAt = undefined
         if (paused) return this.getRunSnapshot(runId)
       }
-      this.approved(runId, fence, (run) => {
+      this.approved(runId, fence, (run, current) => {
         if (run.state !== 'running') return
-        const pending = this.db.prepare(`SELECT 1 FROM workflow_nodes WHERE run_id=?
-          AND state NOT IN ('completed','skipped')`).get(runId)
-        this.db.prepare('UPDATE workflow_runs SET state=? WHERE run_id=?').run(pending ? 'ready' : 'completed', runId)
+        const state = this.completedReceipts(runId, current) ? 'completed' : 'ready'
+        this.db.prepare('UPDATE workflow_runs SET state=? WHERE run_id=?').run(state, runId)
       })
       return this.getRunSnapshot(runId)
     } catch (error) {

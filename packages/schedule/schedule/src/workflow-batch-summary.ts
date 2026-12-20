@@ -1,4 +1,5 @@
 /** Terminal, per-key batch reports for Host delivery consumers. */
+import { compareWorkflowKeys } from '@deepseek-ai/dsh-gis-agent-planning'
 import { z } from 'zod'
 import { isWorkflowBusinessError, workflowBatchErrorSummary } from './workflow-batch-errors.ts'
 import { receiptHash, WorkflowReceiptError, type WorkflowStepReceipt } from './workflow-receipts.ts'
@@ -80,7 +81,7 @@ receiptFor: (nodeId: string, itemKey: string) => WorkflowStepReceipt | undefined
   const counts: WorkflowBatchSummary['counts'] = {
     total: byKey.size, completed: 0, reused: 0, skipped_business_error: 0, failed: 0, aborted: 0,
   }
-  const rows: WorkflowBatchSummaryRow[] = [...byKey.keys()].sort().map((itemKey) => {
+  const rows: WorkflowBatchSummaryRow[] = [...byKey.keys()].sort(compareWorkflowKeys).map((itemKey) => {
     const row = byKey.get(itemKey)
     if (!row) throw new WorkflowReceiptError()
     const { steps, inputs } = row

@@ -44,7 +44,7 @@ Schedule 在指定时间或按重复计划发送指令。可以请 Agent 创建�
 
 `runToCompletion` 串行处理 `fan_out` 样本。用 `params.items` 提供按位置绑定的集合，或用 `params.batch` 按规范复合键 `itemKey` 配对 CSV 与 Manifest 行。表驱动分支的键集合一致时可合流。遇到重复键或键集合失配时停止执行。直接分发的绑定按目标端口名选取输入槽位，并可回退到唯一槽位。JSON 端口可以接收槽位映射。`output` 节点声明集合类型并接入对应的逐样本标量端口后，会收集所有样本并链接每个完成收据。暂不支持嵌套分发。
 
-渲染后的输出路径绑定到同名工具输出参数。用 `<nodeId>-<parameter>` 指定写入节点。目标有歧义时停止执行。表驱动样本的 `inputDigest` 标识编译输入。步骤收据在元数据的 `batchInputDigest` 中记录该摘要，在 `outputTargets` 中记录渲染后的工具路径，在 `inputBindings` 中记录端口绑定值。结构化产物引用和收据引用保留生产者字段。规划桥接层按旧工具的参数声明提取 `path`。
+渲染后的输出路径绑定到同名工具输出参数。用 `<nodeId>-<parameter>` 指定写入节点。目标有歧义时停止执行。表驱动样本的 `inputDigest` 标识编译输入。步骤收据在元数据的 `batchInputDigest` 中记录该摘要，在 `outputTargets` 中记录渲染后的工具路径，在 `inputBindings` 中记录端口绑定值。结构化产物引用和收据引用保留生产者字段。规划桥接层按旧工具的参数声明提取 `path`。输入绑定涵盖字面量和入边值。沙箱在 `inputFiles` 中记录原始工作区文件的身份。
 
 暂停时会等待当前调用结束，恢复时跳过已完成的样本。修订保留已验证且未受影响的节点。只有调用方明确允许、预算不变且编辑符合安全范围时才可沿用审批。
 
@@ -52,7 +52,7 @@ SQLite v4 按运行、节点和 `itemKey` 唯一保存当前样本，样本序�
 
 表驱动 DAG 按复合键从已验证的检查点续跑。跨修订复用要求样本输入摘要、节点标识和上游收据一致。摘要变更或缺失会重新执行，收据账本保留早期执行记录。复合键扇出通过已审批的表定义和所选行的摘要标识输入，因此其他行的编辑不会使该行失效。 若早期修订已在旧路径发布产物，请为变更行审批新的目标路径。沙箱采用独占发布。
 
-宿主选项 `skipBusinessErrors` 接受由 `workflowBusinessErrorCodes` 声明的分类码列表。直接调用方可以在 `GisWorkflowRunner` 的第五个参数中传入同一选项。默认遇到任何故障即停止。已获准运行的工具可以在发布前报告列表内的业务错误，该复合键的依赖步骤随之跳过。集合输出只包含已完成项，并在收据中记录跳过的键和分类码。系统故障、安全故障、发布结果不确定和未知错误会停止调度。
+宿主选项 `skipBusinessErrors` 接受由 `workflowBusinessErrorCodes` 声明的分类码列表。直接调用方可以在 `GisWorkflowRunner` 的第五个参数中传入同一选项。默认遇到任何故障即停止。已获准运行的工具可以在发布前报告列表内的业务错误，该复合键的依赖步骤随之跳过。集合输出只包含已完成项，并在收据中记录跳过的键和分类码。系统故障、安全故障、发布结果不确定和未知错误会停止调度。修订会重新打开业务跳过的样本及其依赖项。运行完成前，除明确业务跳过的样本外，每个启用节点及其计划样本都须有已核验的收据。`verifyRunReceiptChain` 和 `exportRunReceipts` 仅接受已完成的运行。进行中的检查点可用 `listStepReceipts` 或 `getStepReceipt` 读取。
 
 受信任的交付代码通过 `gisWorkflowDag.exportBatchSummary(sessionId, runId)` 或 `GisWorkflowStore.exportBatchSummary` 读取终态汇总表。使用 `workflowBatchSummaryJson` 或 `workflowBatchSummaryCsv` 将同一份逐键结果和总计序列化。输出路径附带已完成步骤的收据摘要。读取路径前，消费方先校验工作区访问权限。
 

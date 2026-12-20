@@ -56,13 +56,13 @@ The integration layer retains the digest returned by `evidenceRevision` separate
 
 表格预检使用集合输入节点的 `params.batch`。[清单示例](tests/workflow-batch.test.mjs)声明了 `keyFields`、具名数据源 `sources` 和可选的 `outputs`。每个数据源提供 `csv` 文本或对象行 `rows`，在 `columns` 中将必填列声明为 `string`、`integer`、`year`、`number`、`path` 或 `resource`，再用 `inputs` 将槽位映射到路径列或资源列。各源的键类型须一致，每个键在每个源中恰好出现一次。`{product}/{year}/{region}_ndvi.tif` 等输出模板可用 `{source.field}` 区分同名字段。缺值、未知字段、不安全的路径和工作流内重复的输出目标都会导致编译失败。
 
-输入节点计划通过 `batch.slots` 和 `batch.samples` 提供编译结果。每个样本包含规范 JSON 键 `itemKey`、按源组织的类型化字段 `fields`、已绑定的 `inputs`、已渲染的 `outputs`，以及根据键、字段、槽位和输入计算的 `inputDigest`。预检不读取工作区文件，也不派发样本。
+输入节点计划通过 `batch.slots` 和 `batch.samples` 提供编译结果。每个样本包含规范 JSON 键 `itemKey`、按源组织的类型化字段 `fields`、已绑定的 `inputs`、已渲染的 `outputs`，以及根据键、字段、槽位和输入计算的 `inputDigest`。预检不读取工作区文件，也不派发样本。样本按规范 JSON 键的 Unicode 码位顺序排列。
 
 [制图声明](src/workflow-cartography.json) 定义地图、Studio、布局桥和 QGIS Processing 端口。Processing 按 `algorithmId` 选择输入及输出类型，重投影配方从 `parameters.TARGET_CRS` 读取输出 CRS。统计图表可将分区统计报告或工作区产物引用绑定到 `sourcePath`。在 `params.source` 中填写选择器和字段映射。派发时将绑定路径及已有的 SHA-256 摘要传给渲染器。输出节点可指定制图文件供宿主交付。
 
 将同一工作流的两个修订传给 `computeDirtyNodes`。比较工具契约版本时，保留较早修订的编译结果。移动画布节点会保留审批摘要和节点指纹。资产快照变更会使绑定该快照的所有节点失效。较早修订无法编译时，比较两个修订需要宿主提供已验证的完成指纹。新修订必须通过编译。宿主提供完成指纹时，缺失或不匹配的指纹也会使节点及其所有后继节点失效。
 
-宿主调用 `ctx.gisAgentPlanning.executeWorkflowNode(agent, { compiled, nodeId, runId, bindings }, signal)` 执行一个已启用的工具节点。`bindings` 仅提供每条入边对应的目标端口值，无入边时可省略。执行前会重新核对内置声明和指纹。仅由补充声明编译的工具不能执行。
+宿主调用 `ctx.gisAgentPlanning.executeWorkflowNode(agent, { compiled, nodeId, runId, bindings }, signal)` 执行一个已启用的工具节点。`bindings` 仅提供每条入边对应的目标端口值，无入边时可省略。执行前会重新核对内置声明和指纹。仅由补充声明编译的工具不能执行。可选回调 `onInputSnapshot` 接收从 Session 工作区冻结的每个输入文件的相对路径、SHA-256 和字节数。
 
 交互轮次或维护任务占用会话时，调用以 `SESSION_BUSY` 拒绝。桥接层在 `runMaintenance` 中使用当前会话的工具集，要求插件准入和工作台授权。原生调用通过 `exec.toolSet.gisWorkflow` 接收快照摘要、资源类别和预算。取消后，已启动的调用结束才会释放会话。失败后需要核查可能已产生的副作用。
 

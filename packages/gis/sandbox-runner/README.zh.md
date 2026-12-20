@@ -52,7 +52,7 @@ Linux 宿主通过 `superviseGpu` 调用[固定训练监护器](host/gpu.py)。�
 
 三维转换探测与计算需要包内经过哈希核验的 `model-contract.json`。宿主通过 `publishArtifacts` 整组发布时，场景资源等文件可位于一级子目录内。辅助进程固定各级目录，在独占发布前核对完整文件清单、字节和身份。工作进程输出仍限单层文件名。
 
-通过 `job.input` 读取冻结输入，用 `job.prepare` 添加派生数据，再调用 `job.run(request)`。工作进程从标准输入接收 JSON，只读访问 `/app` 和 `/input`，拥有私有 `/tmp` 和初始为空的 `/output`。后续调用只读打开首轮结果以独立检查。核验响应后，用 `job.artifact` 添加宿主生成的报告。回调返回后执行最终检查和同卷独占重命名，抛出异常可阻止发布。
+通过 `job.input` 读取冻结输入，用 `job.prepare` 添加派生数据，再调用 `job.run(request)`。工作进程从标准输入接收 JSON，只读访问 `/app` 和 `/input`，拥有私有 `/tmp` 和初始为空的 `/output`。后续调用只读打开首轮结果以独立检查。核验响应后，用 `job.artifact` 添加宿主生成的报告。回调返回后执行最终检查和同卷独占重命名，抛出异常可阻止发布。工作流的 `onInputSnapshot` 在工作进程执行前接收原文件的 SHA-256 和字节数。输出验证完毕后、宿主发出提交请求前，同步回调 `beforePublish` 可拒绝发布。
 
 硬件探测返回主机设备、经验证的沙箱就绪状态和隔离层级。bwrap 检查在生产命名空间限制下启动 CPU worker。OCI 检查使用本地镜像，在禁用拉取且无网络的容器中运行。CUDA 检查以 GPU 或 MIG UUID 运行固定计算。开启 MIG 的父设备本身不能确认硬件隔离。整卡透传在获得独占租约前按共享处理。Linux GIS 沙箱目前没有 ROCm 或 MPS worker。设备清单仅收录可从驱动取得稳定 UUID 的设备。
 

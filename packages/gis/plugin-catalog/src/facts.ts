@@ -416,6 +416,17 @@ export interface DagReceiptBundle<S extends DagReceiptStep> {
   readonly revision: number
   readonly state: string
   readonly dagDigest: string
+  /** Portable approved workflow when provided by the Host. Older bundles carry only its digest. */
+  readonly dagDefinition?: {
+    readonly nodes: readonly {
+      nodeId: string
+      kind: string
+      toolName?: string
+      params: Record<string, unknown>
+      inputPorts: readonly string[]
+    }[]
+    readonly edges: readonly { edgeId: string; fromNodeId: string; fromPort: string; toNodeId: string; toPort: string }[]
+  }
   readonly receipts: readonly S[]
 }
 
@@ -503,7 +514,8 @@ export function verifyDagReceiptBundle<S extends DagReceiptStep>(
     byStep.set(step.stepId, items)
     lastSequence = step.executionSeq
   }
-  return { runId, workflowId, revision, dagDigest, state: 'completed', receipts }
+  return { runId, workflowId, revision, dagDigest, state: 'completed', receipts,
+    ...(bundle.dagDefinition && { dagDefinition: structuredClone(bundle.dagDefinition) }) }
 }
 
 /** Step measurements available directly from the completed DAG ledger. */

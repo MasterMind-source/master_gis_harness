@@ -1,9 +1,11 @@
 /** Host execution evidence. Only completed checkpoints can supply downstream inputs. */
 import { createHash } from 'node:crypto'
 import type { DatabaseSync, SQLOutputValue } from 'node:sqlite'
-import type { CompiledWorkflowNode, WorkflowNodeResult } from '@deepseek-ai/dsh-gis-agent-planning'
+import type { JsonValue } from '@deepseek-ai/dsh-util-values'
+import type {
+  CompiledGisWorkflowV2, CompiledWorkflowNode, GisWorkflowV2, WorkflowNodeResult, WorkflowNodeV2,
+} from '@deepseek-ai/dsh-gis-agent-planning'
 import { z } from 'zod'
-import type { WorkflowState } from './workflow-remote-types.ts'
 import { decodeRow } from './workflow-db.ts'
 import type { WorkflowRunId } from './workflow-store.ts'
 
@@ -31,6 +33,9 @@ const receipt = z.strictObject({
     sampleFingerprint: digest.optional(),
     batchSource: z.string().optional(),
     skippedBatchItems: z.array(z.strictObject({ itemKey: z.string(), code: z.string() })).optional(),
+    inputFiles: z.array(z.strictObject({
+      path: z.string().min(1), sha256: digest, sizeBytes: z.int().nonnegative(), evidence: z.literal('recorded-at-execution'),
+    })).optional(),
     inputBindings: z.record(z.string(), z.json()).optional(),
     outputTargets: z.record(z.string(), z.string()).optional(),
     collectedFrom: z.string().optional(),
@@ -47,9 +52,12 @@ export type WorkflowStepReceipt = z.output<typeof receipt>
 export interface WorkflowReceiptBundle {
   runId: WorkflowRunId
   workflowId: string
-  state: WorkflowState
+  state: 'completed'
   revision: number
   dagDigest: string
+  dagDefinition: Pick<GisWorkflowV2, 'schemaVersion' | 'budget' | 'assetSnapshotDigest' | 'edges'> & {
+    nodes: (WorkflowNodeV2 & { inputPorts: string[] })[]
+  }
   receipts: WorkflowStepReceipt[]
 }
 
@@ -124,6 +132,43 @@ function seedOf(params: Record<string, unknown>) {
   return typeof seed === 'number' || typeof seed === 'string' ? seed : null
 }
 
+const confidential = /(?:password|passwd|secret|credential|token|api[_-]?key|private[_-]?key|authorization|cookie)/iu
+const privateText = /(?:^|[\s=,"'])(?:\/|[a-z]:[\\/]|\\\\|~\/|\.\.[\\/]|bearer\s|sk-|ghp_)|:\/\/|-----BEGIN .*PRIVATE KEY/iu
+
+function portableValue(value: JsonValue): JsonValue {
+  if (typeof value === 'string') return privateText.test(value) ? '[redacted]' : value
+  if (Array.isArray(value)) return value.map(portableValue)
+  return value && typeof value === 'object' ? portableFields(value) : value
+}
+
+function portableFields(params: Record<string, JsonValue>): Record<string, JsonValue> {
+  return Object.fromEntries(Object.entries(params).filter(([key]) => !privateText.test(key))
+    .map(([key, value]) => [key, confidential.test(key) ? '[redacted]' : portableValue(value)]))
+}
+
+function inputPorts(plan: CompiledWorkflowNode) {
+  const names = new Set(plan.workflowContract?.inputs.map(port => port.name))
+  if (plan.node.kind === 'tool') {
+    for (const key of ['input', 'inputs', 'input_path', 'inputPath', 'sourcePath']) {
+      if (Object.hasOwn(plan.node.params, key)) names.add(key)
+    }
+  }
+  return [...names]
+}
+
+/** Project approved execution fields without canvas coordinates, credentials or local absolute paths.
+ * @param compiled - Verified plan of the exported revision.
+ * @returns Portable nodes and edges with the original resource limits and asset identity.
+ */
+export function receiptDefinition(compiled: CompiledGisWorkflowV2): WorkflowReceiptBundle['dagDefinition'] {
+  const { schemaVersion, budget, assetSnapshotDigest, edges } = compiled.workflow
+  const nodes = compiled.nodePlans.map((plan) => {
+    const { ui: _ui, params, ...node } = plan.node
+    return { ...node, params: portableFields(params), inputPorts: inputPorts(plan) }
+  })
+  return { schemaVersion, budget, assetSnapshotDigest, nodes, edges }
+}
+
 type Dispatch = {
   runId: WorkflowRunId
   revision: number
@@ -160,9 +205,12 @@ export function claimReceipt(db: DatabaseSync, plan: CompiledWorkflowNode, dispa
   } = dispatch
   const { node, nodeFingerprint } = plan
   const { params } = node
-  const literals = Object.fromEntries((plan.workflowContract?.inputs ?? [])
-    .filter(port => Object.hasOwn(params, port.name)).map(port => [port.name, params[port.name]]))
+  const literals: Record<string, JsonValue> = {}
+  for (const name of inputPorts(plan)) {
+    if (Object.hasOwn(params, name)) literals[name] = params[name] ?? null
+  }
   const inputs = node.kind === 'input' ? params : { ...literals, ...bindings }
+  const recorded = node.kind === 'input' && plan.batch ? {} : portableFields(inputs)
   const artifacts = parents.flatMap(parent => parent.outputArtifacts.map(({ path, sha256 }) => ({ path, sha256 })))
   const next = db.prepare('SELECT coalesce(max(execution_seq),0)+1 AS seq FROM workflow_step_receipts WHERE run_id=?').get(runId)
   return {
@@ -181,7 +229,7 @@ export function claimReceipt(db: DatabaseSync, plan: CompiledWorkflowNode, dispa
       ...(sampleFingerprint !== undefined && { sampleFingerprint }),
       ...(batchSource !== undefined && { batchSource }),
       ...(skippedBatchItems?.length && { skippedBatchItems }),
-      ...(Object.keys(bindings).length > 0 && { inputBindings: bindings }),
+      ...(Object.keys(recorded).length > 0 && { inputBindings: recorded }),
       ...(outputTargets !== undefined && { outputTargets }),
       ...(collectedFrom !== undefined && { collectedFrom }),
       randomSeed: seedOf(params) ?? seedOf(object(params.params)),
