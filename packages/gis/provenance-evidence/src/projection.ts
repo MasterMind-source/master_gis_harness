@@ -1,6 +1,9 @@
+/** Views of stored invocation evidence and completed workflow receipts. */
 import { auditedProducer, producerReceipt } from '@deepseek-ai/dsh-gis-workbench-policy'
-/** Bounded views of native call/result pairs; durable messages remain authoritative. */
 import { createHash } from 'node:crypto'
+import {
+  extractDagStepFacts, type DagReceiptBundle, type DagReceiptStep, type DagStepVerifier,
+} from '@deepseek-ai/dsh-gis-plugin-catalog/contracts'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 
 /** Deployment-selected projection and read budgets. */
@@ -255,3 +258,27 @@ function sha256(bytes: Uint8Array | string): string { return createHash('sha256'
  * @returns SHA-256 of current producer facts, never a new durable identity.
  */
 export function projectionRevision(nodes: readonly Node[]): string { return sha256(JSON.stringify(nodes)) }
+
+/** Project the completed DAG independently of the Session history.
+ * @param bundle - Authorized Host export for the requested run.
+ * @param verifyStep - Scheduler verifyStepReceipt implementation.
+ * @param signal - Caller lifetime.
+ * @returns Ordered nodes preserving the full receipts, their parent links and recorded artifact claims.
+ * DagReceiptError rejects an invalid run before returning any nodes. Callers authorize and check files separately.
+ */
+export function projectDagReceipts<S extends DagReceiptStep>(
+  bundle: DagReceiptBundle<S>, verifyStep: DagStepVerifier<S>, signal?: AbortSignal,
+) {
+  const { steps, ...run } = extractDagStepFacts(bundle, verifyStep, signal)
+  return {
+    ...run,
+    nodes: steps.map(({ receipt, facts }) => ({
+      receipt,
+      facts,
+      source: { runId: run.runId, stepId: receipt.stepId, itemKey: receipt.itemKey, executionSeq: receipt.executionSeq },
+      receiptBinding: 'DAG_RECEIPT_MATCH' as const,
+      independentQc: 'NOT_VERIFIED' as const,
+      scientificCertification: 'NOT_VERIFIED' as const,
+    })),
+  }
+}

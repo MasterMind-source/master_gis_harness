@@ -79,7 +79,7 @@ function prepare({ compiled, nodeId, runId, bindings = {} }: WorkflowNodeRequest
   if (!plan || plan.node.kind !== 'tool' || plan.node.enabled === false ||
     !/^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/u.test(runId)) throw new WorkflowExecutionError('INVALID_NODE')
   const { toolName } = plan.node
-  const contract = lookupWorkflowToolContract(toolName)
+  const contract = lookupWorkflowToolContract(toolName, plan.node.params)
   if (!contract || !plan.workflowContract) throw new WorkflowExecutionError('UNDECLARED_WORKFLOW_CONTRACT')
   if (!isDeepStrictEqual(plan.workflowContract, contract)) throw new WorkflowExecutionError('INVALID_WORKFLOW_CONTRACT')
   let current: CompiledGisWorkflowV2
@@ -106,8 +106,17 @@ function prepare({ compiled, nodeId, runId, bindings = {} }: WorkflowNodeRequest
     ...(checked.extensionBinding && { extensionBinding: checked.extensionBinding }),
   }
   const params = checked.node.params
-  const args = toolName === 'gis.asset.rollback'
-    ? { target: params.targetGeneration ?? params.targetDigest } : { ...params, ...bindings }
+  const args = { ...params, ...bindings }
+  if (toolName === 'gis.asset.rollback') {
+    return { invocation, contract, args: JSON.stringify({ target: params.targetGeneration ?? params.targetDigest }), params }
+  }
+  if (toolName === 'map.statistics.chart' && Object.hasOwn(args, 'sourcePath')) {
+    const { source, sourcePath, ...rest } = args
+    if (typeof sourcePath !== 'string' || !source || typeof source !== 'object' || Array.isArray(source)) {
+      throw new WorkflowExecutionError('INVALID_BINDINGS')
+    }
+    return { invocation, contract, args: JSON.stringify({ ...rest, source: { ...source, path: sourcePath } }), params }
+  }
   return { invocation, contract, args: JSON.stringify(args), params }
 }
 

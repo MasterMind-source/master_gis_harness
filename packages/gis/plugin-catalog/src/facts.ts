@@ -383,3 +383,131 @@ export function matchesReceiptV2(value: Record<string, unknown>, readback?: Uint
   const expected = workbench === undefined ? pluginLifecycleFacts(native) ?? compute(value) : nativeFacts(native, workbench, true)
   return !!expected && isDeepStrictEqual(expected, verifiedFacts) && deliveryCard === renderVerifiedFacts(expected)
 }
+
+/** Artifact fields checked by the DAG receipt verifier. Unknown sizes remain null until measured. */
+export interface DagReceiptArtifact {
+  readonly path: string
+  readonly sha256: string
+  readonly sizeBytes: number | null
+  readonly publicationState: 'reported' | 'published'
+}
+
+/** Step fields used for linking and projection. The verifier owns validation of the full scheduler payload. */
+export interface DagReceiptStep {
+  readonly runId: string
+  readonly stepId: string
+  readonly itemKey: string
+  readonly executionSeq: number
+  readonly revision: number
+  readonly attempt: number
+  readonly toolName: string | null
+  readonly stepStatus: 'published' | 'completed'
+  readonly dagDigest: string
+  readonly receiptDigest: string
+  readonly upstreamReceiptDigests: readonly string[]
+  readonly outputArtifacts: readonly DagReceiptArtifact[]
+}
+
+/** Host export fields needed by GIS readers, parameterized by the scheduler's complete step type. */
+export interface DagReceiptBundle<S extends DagReceiptStep> {
+  readonly runId: string
+  readonly workflowId: string
+  readonly revision: number
+  readonly state: string
+  readonly dagDigest: string
+  readonly receipts: readonly S[]
+}
+
+/** The scheduler's step validator, supplied by the Host caller. */
+export type DagStepVerifier<S extends DagReceiptStep> = (value: unknown) => value is S
+
+/** Refusal to use the supplied DAG evidence. */
+export class DagReceiptError extends Error {
+  /** @param code - Failure to complete the run, validate a receipt or resolve its parents. */
+  constructor(readonly code: 'DAG_RUN_INCOMPLETE' | 'DAG_RECEIPT_INVALID' | 'DAG_PARENT_CHAIN_INVALID') {
+    super({
+      DAG_RUN_INCOMPLETE: 'Complete the workflow before using the run receipts.',
+      DAG_RECEIPT_INVALID: 'Inspect the Host run and its step receipts.',
+      DAG_PARENT_CHAIN_INVALID: 'Export the complete parent chain from the Host run.',
+    }[code])
+    this.name = 'DagReceiptError'
+  }
+}
+
+/** Check the full payload of every step and its links in Host execution order.
+ * @param bundle - Authorized Host export. The Host establishes graph membership and completeness against the approved plan.
+ * @param verifyStep - Scheduler verifyStepReceipt implementation.
+ * @param signal - Caller lifetime.
+ * @returns Detached completed bundle preserving the scheduler metadata. Throws DagReceiptError for invalid evidence.
+ */
+export function verifyDagReceiptBundle<S extends DagReceiptStep>(
+  bundle: DagReceiptBundle<S>, verifyStep: DagStepVerifier<S>, signal?: AbortSignal,
+): DagReceiptBundle<S> & { state: 'completed' } {
+  signal?.throwIfAborted()
+  if (bundle === null || typeof bundle !== 'object') throw new DagReceiptError('DAG_RECEIPT_INVALID')
+  if (bundle.state !== 'completed') throw new DagReceiptError('DAG_RUN_INCOMPLETE')
+  if (typeof bundle.runId !== 'string' || !bundle.runId || typeof bundle.workflowId !== 'string' || !bundle.workflowId
+    || !positive.safeParse(bundle.revision).success || !digest.safeParse(bundle.dagDigest).success
+    || !Array.isArray(bundle.receipts) || !bundle.receipts.length) throw new DagReceiptError('DAG_RECEIPT_INVALID')
+
+  const { runId, workflowId, revision, dagDigest } = bundle
+  const receipts: S[] = []
+  const seen = new Map<string, S>()
+  const byStep = new Map<string, Map<string, S>>()
+  const revisions = new Map([[revision, dagDigest]])
+  let lastSequence = 0
+  for (const value of bundle.receipts) {
+    signal?.throwIfAborted()
+    if (!verifyStep(value) || value.stepStatus !== 'completed' || value.runId !== runId || value.revision > revision
+      || value.executionSeq <= lastSequence || seen.has(value.receiptDigest)
+      || byStep.get(value.stepId)?.has(value.itemKey)
+      || new Set(value.outputArtifacts.map(file => file.path)).size !== value.outputArtifacts.length) {
+      throw new DagReceiptError('DAG_RECEIPT_INVALID')
+    }
+    const graph = revisions.get(value.revision)
+    if (graph !== undefined && graph !== value.dagDigest) throw new DagReceiptError('DAG_RECEIPT_INVALID')
+    revisions.set(value.revision, value.dagDigest)
+    const parentSteps = new Set<string>()
+    for (const hash of value.upstreamReceiptDigests) {
+      const parent = seen.get(hash)
+      const items = parent && byStep.get(parent.stepId)
+      if (!parent || parent.revision > value.revision || parent.stepId === value.stepId || parentSteps.has(parent.stepId)
+        || parent !== (items?.get(value.itemKey) ?? items?.get(''))) throw new DagReceiptError('DAG_PARENT_CHAIN_INVALID')
+      parentSteps.add(parent.stepId)
+    }
+    const step = structuredClone(value)
+    receipts.push(step)
+    seen.set(step.receiptDigest, step)
+    const items = byStep.get(step.stepId) ?? new Map<string, S>()
+    items.set(step.itemKey, step)
+    byStep.set(step.stepId, items)
+    lastSequence = step.executionSeq
+  }
+  return { runId, workflowId, revision, dagDigest, state: 'completed', receipts }
+}
+
+/** Step measurements available directly from the completed DAG ledger. */
+export type DagStepFacts<S extends DagReceiptStep> = { receipt: S; facts: VerifiedFact[] }
+
+/** Derive step facts from completed Host receipts without reading Session events.
+ * @param bundle - Authorized Host export.
+ * @param verifyStep - Scheduler verifyStepReceipt implementation.
+ * @param signal - Caller lifetime.
+ * @returns Run identity and ordered step facts bound to their receipt digests. Invalid evidence throws DagReceiptError.
+ */
+export function extractDagStepFacts<S extends DagReceiptStep>(
+  bundle: DagReceiptBundle<S>, verifyStep: DagStepVerifier<S>, signal?: AbortSignal,
+) {
+  const { receipts, ...run } = verifyDagReceiptBundle(bundle, verifyStep, signal)
+  const steps: DagStepFacts<S>[] = receipts.map((receipt) => {
+    signal?.throwIfAborted()
+    const facts: VerifiedFact[] = [
+      { name: 'stepCompleted', value: true, unit: '1', definition: 'Host completed this workflow step',
+        sourceField: 'stepStatus', formulaVersion: '1', readbackHash: receipt.receiptDigest },
+      { name: 'outputArtifactCount', value: receipt.outputArtifacts.length, unit: 'files', definition: 'Files recorded by this step',
+        sourceField: 'outputArtifacts.length', formulaVersion: '1', readbackHash: receipt.receiptDigest },
+    ]
+    return { receipt, facts }
+  })
+  return { ...run, steps }
+}

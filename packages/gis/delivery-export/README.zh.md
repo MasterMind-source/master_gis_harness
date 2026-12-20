@@ -26,6 +26,8 @@ ZIP 收据的 `gis.receipt.v2` 卡片显示源文件和归档字节数。读回�
 
 使用 `bundle-typed-v2` 时，提供主文件路径、调用 ID 和同一来源会话的 1 至 7 个不同的 `additionalCallIds`。每个 GeoPackage 或 PNG 的回执都必须声明 CRS。ZIP 按序包含空间数据或地图图片、`report.json` 和 `MANIFEST_SHA256.json`。发布前，独立的只读沙箱进程逐项核验成员及两份 JSON 文档。回执列出 `members` 和 `manifest`。已核验事实中的归档摘要覆盖清单和所有成员字节。
 
+宿主可向 `verifyDagRunDelivery` 提供工作流服务、Session 标识、运行 ID、调度器校验器和已授权的流式读取器。`verifyDagDelivery` 接收已从该宿主取得的回执束。两者都会计算读取字节的摘要、核对已记录的大小，并返回已校验回执及成员实测大小。宿主调用方固定交付文件，并在发布前调用 `current()` 检查运行是否变更。
+
 <a id="model-experience"></a>
 ## 模型体验
 

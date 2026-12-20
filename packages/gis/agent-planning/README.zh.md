@@ -52,6 +52,8 @@ The integration layer retains the digest returned by `evidenceRevision` separate
 
 结构节点通过 `params.dataType` 声明数据类型。输入节点开放 `output`，输出节点接收 `input`，扇出节点在 `input` 接收同类型集合，在 `output` 开放元素类型。每个空间输入都需声明受支持的 EPSG 标识及坐标单位，包括未连线的数据源。经审阅的工具契约定义输入参数、输出和必需绑定。`vector.reproject` 的工作流契约接收 EPSG:4326 输入，并从 `targetCrs` 解析投影输出的 CRS。具体字段和端口连线参见[工作流示例](tests/fixtures/gis-workflow.v2.json)。
 
+[制图声明](src/workflow-cartography.json) 定义地图、Studio、布局桥和 QGIS Processing 端口。Processing 按 `algorithmId` 选择输入及输出类型，重投影配方从 `parameters.TARGET_CRS` 读取输出 CRS。统计图表可将分区统计报告绑定到 `sourcePath`，并在 `params.source` 中填写选择器和字段映射。派发时将绑定的报告路径填入 `source.path`。输出节点可指定制图文件供宿主交付。
+
 将同一工作流的两个修订传给 `computeDirtyNodes`。比较工具契约版本时，保留较早修订的编译结果。移动画布节点会保留审批摘要和节点指纹。资产快照变更会使绑定该快照的所有节点失效。较早修订无法编译时，比较两个修订需要宿主提供已验证的完成指纹。新修订必须通过编译。宿主提供完成指纹时，缺失或不匹配的指纹也会使节点及其所有后继节点失效。
 
 宿主调用 `ctx.gisAgentPlanning.executeWorkflowNode(agent, { compiled, nodeId, runId, bindings }, signal)` 执行一个已启用的工具节点。`bindings` 仅提供每条入边对应的目标端口值，无入边时可省略。执行前会重新核对内置声明和指纹。仅由补充声明编译的工具不能执行。

@@ -12,6 +12,8 @@ import { createHash } from 'node:crypto'
 import { EvidenceError, object, projectEvents, projectionRevision } from './projection.ts'
 import type { Limits, Link, Node, Query } from './projection.ts'
 
+export { projectDagReceipts } from './projection.ts'
+
 /** Explicit deployment budgets. No caller-provided authorization root. */
 export interface Config extends Limits {
   /** Per-query deadline in milliseconds. Defaults to the ceiling of 120000. */

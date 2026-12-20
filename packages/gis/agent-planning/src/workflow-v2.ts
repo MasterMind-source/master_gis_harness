@@ -111,7 +111,11 @@ function orderGraph(workflow: GisWorkflowV2): GraphNode[] {
 
 function resolveContract(node: WorkflowNodeV2, options: WorkflowCompilerOptions): WorkflowToolContract | undefined {
   if (node.kind !== 'tool') return
-  const declared = lookupWorkflowToolContract(node.toolName) ?? options.lookupToolContract?.(node.toolName)
+  const reviewed = lookupWorkflowToolContract(node.toolName, node.params)
+  if (!reviewed && node.toolName === 'gis_ext_qgis_processing.run') {
+    failWorkflow(node, 'INVALID_WORKFLOW', { path: 'params.algorithmId' })
+  }
+  const declared = reviewed ?? options.lookupToolContract?.(node.toolName)
   if (declared === undefined) failWorkflow(node, 'UNDECLARED_WORKFLOW_CONTRACT')
   const parsed = workflowToolContractSchema.safeParse(declared)
   if (!parsed.success) failWorkflow(node, 'INVALID_WORKFLOW_CONTRACT', { path: parsed.error.issues[0]?.path.join('.') ?? '' })
@@ -154,6 +158,19 @@ export function compileGisWorkflowV2(input: unknown, options: WorkflowCompilerOp
         }
       } else if (typeof node.params.selector !== 'string' || !/^[a-f0-9]{64}$/u.test(node.params.selector)) {
         failWorkflow(node, 'PACK_DIGEST_REQUIRED', { path: 'params.selector' })
+      }
+    }
+    if (node.kind === 'tool' && node.toolName === 'map.statistics.chart') {
+      const has = (key: string) => incoming.has(key) || Object.hasOwn(node.params, key)
+      const source = node.params.source
+      if (Object.hasOwn(node.params, 'sourcePath') &&
+        (typeof node.params.sourcePath !== 'string' || !node.params.sourcePath)) {
+        failWorkflow(node, 'INVALID_WORKFLOW', { path: 'params.sourcePath' })
+      }
+      if (has('chart') === has('source') || (has('sourcePath') &&
+        (incoming.has('source') || source === null || typeof source !== 'object' || Array.isArray(source)
+          || typeof source.type !== 'string' || Object.hasOwn(source, 'path')))) {
+        failWorkflow(node, 'INVALID_WORKFLOW', { path: 'params.source' })
       }
     }
     const outputs = resolveWorkflowPorts(node, contract, incoming, outgoing,

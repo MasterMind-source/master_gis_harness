@@ -41,6 +41,8 @@ The GIS plugin catalog is an optional Host-side service. It lists the canonical 
 
 Catalog generation audits package workflow declarations against exact static tool ownership and emits declared non-training budgets. The `./contracts` entry checks native v2 cards against their readback fields and invocation identity. Some native formats require separate readback bytes for full verification. Typed ZIP receipts also validate member source identity, CRS and manifest digests. The catalog validates receipt consistency. Callers reauthorize file access and check the actual bytes before reuse.
 
+Host consumers pass the authorized workflow receipt bundle and the scheduler’s `verifyStepReceipt` to `extractDagStepFacts` from `./contracts`. The reader requires a completed run and validates every receipt and parent link in execution order. It retains the original step payload and binds derived measurements to its receipt digest. The Host establishes membership against the approved graph. File consumers verify current bytes separately.
+
 ## Query
 
 `ctx.gisPluginCatalog.listCatalog(query, view)` supports text, primary class, exact category, design status and Loader state. Results sort by canonical ID and return up to 100 items per page. Pass the returned cursor with the same query to continue. A changed filtered snapshot, query or provider instance invalidates the cursor. `getCatalogEntry(id, view)` reads an exact canonical ID. A native caller can pass its actual scope, step tool admission and cancellation signal in `view`.

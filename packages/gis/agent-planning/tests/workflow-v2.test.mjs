@@ -8,8 +8,11 @@ import {
   compileGisWorkflowV2, computeApprovalDigests, computeBudgetDigest, computeDirtyNodes, computeGraphDigest,
   computeParamsDigest, gisWorkflowV2Schema, lookupWorkflowToolContract, WorkflowValidationError,
 } from '../src/index.ts'
+import { runWorkflowNode } from '../src/workflow-execution.ts'
+import { inspectingDispatch } from './fixtures/workflow-extensions.mjs'
 import { workflowToolContractSchema } from '../src/workflow-contracts.ts'
 import generated from '../src/workflow-contracts.generated.ts'
+import cartography from '../src/workflow-cartography.json' with { type: 'json' }
 import { gisCapability, gisResourceBudget } from '@deepseek-ai/dsh-gis-plugin-catalog/contracts'
 
 const fixture = new URL('./fixtures/gis-workflow.v2.json', import.meta.url)
@@ -270,9 +273,6 @@ test('all 27 tools owned by the 11 core catalog entries have explicit reviewed c
   assert.equal(count, 27)
   assert.equal(lookupWorkflowToolContract('constructor'), undefined)
   assert.equal(lookupWorkflowToolContract('gis-coordinate'), undefined)
-  const draft = workflow()
-  node(draft, 'metric-buffer').toolName = (await catalog.getCatalogEntry('gis-ext-qgis-processing')).tools[0].name
-  refuses(draft, 'UNDECLARED_WORKFLOW_CONTRACT', { nodeId: 'metric-buffer' })
 })
 
 test('every generated tool contract resolves under its audited registration', () => {
@@ -299,4 +299,101 @@ test('accepts a projected NDVI raster with a declared unitless data value', () =
   assert.equal(plan(compileGisWorkflowV2(draft), 'spectral').outputs.indexRaster.unit, 'unitless')
   draft.nodes[0].declaredUnit = 'degree'
   refuses(draft, 'UNIT_MISMATCH')
+})
+
+
+test('all map and QGIS catalog tools resolve to reviewed contracts under their exact owners', async t => {
+  const ctx = new Context()
+  const catalog = new GisPluginCatalog(ctx)
+  t.after(() => ctx.fiber.dispose())
+  for (const [owner, rows] of Object.entries(cartography)) {
+    const entry = await catalog.getCatalogEntry(owner)
+    assert.deepEqual(entry.tools.map(({ name }) => name).sort(), Object.keys(rows).sort(), owner)
+    for (const tool of Object.keys(rows)) {
+      assert.equal(gisCapability(tool)?.id, owner)
+      const contract = lookupWorkflowToolContract(tool)
+      assert.equal(workflowToolContractSchema.safeParse(contract).success, true, tool)
+      assert.equal(contract.toolName, tool)
+    }
+  }
+})
+
+const spatial = { declaredCrs: 'EPSG:26918', declaredUnit: 'meter' }
+const input = (nodeId, dataType, fields, declaration = spatial) =>
+  ({ kind: 'input', nodeId, params: { dataType, ...fields }, ...declaration })
+const tool = (nodeId, toolName, params) => ({ kind: 'tool', nodeId, toolName, params })
+const output = (nodeId, dataType) => ({ kind: 'output', nodeId, params: { dataType } })
+const wire = (fromNodeId, toNodeId, toPort, fromPort = 'output') =>
+  ({ edgeId: `${fromNodeId}-${toNodeId}-${toPort}`, fromNodeId, fromPort, toNodeId, toPort })
+const zonal = { zoneLayer: 'parcels', zoneIdField: 'id', output: 'zones.json', bands: [1], statistics: ['mean'],
+  weighting: 'COVERAGE_FRACTION', boundaryRule: 'EXACT_COVERAGE', nodataPolicy: 'EXCLUDE_DECLARED_NODATA_AND_MASK' }
+
+test('compiles cleanup, QGIS Processing, zonal analysis and cartography into typed delivery outputs', () => {
+  const draft = { ...workflow(), nodes: [
+    input('parcels', 'vector', { path: 'parcels.gpkg' }),
+    input('raster', 'raster', { path: 'elevation.tif' }),
+    tool('clean', 'dataset.attributes.clean', { fieldMap: [], valueRules: [], output: 'clean.gpkg' }),
+    tool('repair', 'gis_ext_qgis_processing.run', { algorithmId: 'native:fixgeometries', layer: 'parcels', output: 'repaired.gpkg' }),
+    tool('zonal', 'raster.zonal_statistics', zonal),
+    tool('layout', 'map.export_layout', { zoneLayer: 'parcels', zoneIdField: 'id', band: 1, output: 'layout.png' }),
+    tool('produce', 'map.produce', { style: 'style.json', title: 'Parcels', output: 'map.png' }),
+    output('layout-package', 'map-png'), output('map-package', 'map-png'),
+  ], edges: [
+    wire('parcels', 'clean', 'input'), wire('clean', 'repair', 'input'), wire('repair', 'zonal', 'zones'),
+    wire('raster', 'zonal', 'raster'), wire('repair', 'layout', 'zones'), wire('zonal', 'layout', 'statistics'),
+    wire('raster', 'produce', 'raster'), wire('repair', 'produce', 'overlay'),
+    wire('layout', 'layout-package', 'input'), wire('produce', 'map-package', 'input'),
+  ] }
+  const compiled = compileGisWorkflowV2(draft)
+  assert.deepEqual(plan(compiled, 'layout').outputs.output, { dataType: 'map-png', unit: 'unitless' })
+  assert.equal(plan(compiled, 'repair').outputs.output.crs.id, spatial.declaredCrs)
+  assert.equal(plan(compiled, 'produce').workflowContract.resourceClass, 'qgis_render')
+  node(draft, 'repair').params.algorithmId = 'gdal:slope'
+  refuses(draft, 'TYPE_MISMATCH', { nodeId: 'repair', port: 'input' })
+  node(draft, 'repair').params.algorithmId = 'native:unregistered'
+  refuses(draft, 'INVALID_WORKFLOW', { nodeId: 'repair', path: 'params.algorithmId' })
+})
+
+test('uses the QGIS recipe target CRS and requires overlay bindings for mask recipes', () => {
+  const draft = { ...workflow(), nodes: [
+    input('source', 'vector', { path: 'in.gpkg' }),
+    { ...tool('project', 'gis_ext_qgis_processing.run', { algorithmId: 'native:reprojectlayer',
+      parameters: { TARGET_CRS: 'EPSG:4326' }, output: 'reprojected.gpkg' }), declaredUnit: 'degree' },
+    { ...output('result', 'vector'), declaredCrs: 'EPSG:4326', declaredUnit: 'degree' },
+  ], edges: [wire('source', 'project', 'input'), wire('project', 'result', 'input')] }
+  assert.equal(plan(compileGisWorkflowV2(draft), 'project').outputs.output.crs.id, 'EPSG:4326')
+  delete node(draft, 'project').params.parameters.TARGET_CRS
+  refuses(draft, 'UNDECLARED_CRS', { nodeId: 'project', path: 'parameters.TARGET_CRS' })
+  node(draft, 'project').params.algorithmId = 'native:clip'
+  refuses(draft, 'MISSING_REQUIRED_INPUT', { nodeId: 'project', port: 'overlay' })
+})
+
+test('compiles a batch from a raster collection through a zonal operator and publication figures', async () => {
+  const draft = { ...workflow(), nodes: [
+    input('batch', 'raster[]', { items: ['first.tif', 'second.tif'] }),
+    { kind: 'fan_out', nodeId: 'sample', params: { dataType: 'raster' } },
+    input('zones', 'vector', { path: 'parcels.gpkg' }),
+    tool('compute', 'raster.zonal_statistics', zonal),
+    tool('figure', 'map.statistics.chart', { source: { type: 'density_scatter', selector: ['results'],
+      fields: { x: 'count', y: 'mean' } }, title: 'Zonal means', xLabel: 'Pixels', yLabel: 'Mean',
+    formats: ['png', 'svg', 'pdf'], output: 'runs/zonal-figure' }),
+    output('publication', 'chart-artifact[]'),
+  ], edges: [
+    wire('batch', 'sample', 'input'), wire('sample', 'compute', 'raster'), wire('zones', 'compute', 'zones'),
+    wire('compute', 'figure', 'sourcePath'), wire('figure', 'publication', 'input', 'outputs'),
+  ] }
+  const compiled = compileGisWorkflowV2(draft)
+  assert.deepEqual(compiled.order, ['batch', 'zones', 'sample', 'compute', 'figure', 'publication'])
+  assert.deepEqual(plan(compiled, 'figure').outputs.outputs, { dataType: 'chart-artifact[]', unit: 'unitless' })
+  let dispatched
+  const { ctx, agent } = inspectingDispatch(call => {
+    dispatched = JSON.parse(call.arguments)
+    return {}
+  })
+  agent.session.header = {}
+  await runWorkflowNode(ctx, agent, { compiled, nodeId: 'figure', runId: 'batch-run', bindings: { sourcePath: 'zones.json' } },
+    new AbortController().signal)
+  assert.deepEqual(dispatched, { ...node(draft, 'figure').params, source: { ...node(draft, 'figure').params.source, path: 'zones.json' } })
+  node(draft, 'figure').params.source.path = 'external.json'
+  refuses(draft, 'INVALID_WORKFLOW', { nodeId: 'figure', path: 'params.source' })
 })

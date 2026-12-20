@@ -50,6 +50,8 @@ Recorded `map.produce` calls contribute their hash-bound visual style and raster
 
 The workflow declaration in package.json marks artifact lineage queries as read-only and requires Session tool authorization. A cross-session artifact still requires the exact project grant.
 
+A Host reader can pass `ctx.gisWorkflowDag.exportRunReceipts(sessionId, runId)` and `verifyStepReceipt` to `projectDagReceipts`. It projects completed steps with execution identities, linked parent digests, facts and full receipts without opening Session history. Readers authorize any file access separately.
+
 ## Model Experience
 
 ### Evidence query

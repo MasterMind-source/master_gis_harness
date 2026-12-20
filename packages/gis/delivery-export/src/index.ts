@@ -16,6 +16,7 @@ import { isAbsolute, sep } from 'node:path'
 import { lstatSync, realpathSync } from 'node:fs'
 
 export { workflowContract, resourceBudget } from './bundle.ts'
+export { verifyDagDelivery, verifyDagRunDelivery, type ReadDagArtifact } from './receipt.ts'
 
 /** Local Linux delivery policy. */
 export interface Config {

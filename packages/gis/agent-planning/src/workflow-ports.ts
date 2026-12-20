@@ -32,7 +32,10 @@ function findCrs(id: string): Crs | undefined {
 
 function declaredCrs(node: WorkflowNodeV2, port: WorkflowPortContract, isLiteral: boolean): Crs | undefined {
   const parameter = port.crsFromParam
-  const raw = parameter === undefined ? (isLiteral ? node.declaredCrs : undefined) : node.params[parameter]
+  const raw = parameter === undefined ? (isLiteral ? node.declaredCrs : undefined)
+    : parameter.split('.').reduce<unknown>((value, key) =>
+      value && typeof value === 'object' && Object.hasOwn(value, key) ? (value as Record<string, unknown>)[key] : undefined,
+    node.params)
   if (raw === undefined && !isLiteral && parameter === undefined) return
   const id = typeof raw === 'number' && Number.isSafeInteger(raw) ? `EPSG:${raw}` : raw
   const crs = typeof id === 'string' ? findCrs(id) : undefined

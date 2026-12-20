@@ -93,6 +93,9 @@ def generate(registry_file, worktree, matrix=None, release_hosts=()):
     active = active_extensions(registry_file.with_name('v8-extensions.json'), worktree, baseline_ids)
     design = [*baseline, *active.values()]
     all_ids = baseline_ids | active.keys()
+    cartography = json.loads((worktree/'packages/gis/agent-planning/src/workflow-cartography.json').read_text())
+    if not cartography.keys() <= all_ids:
+        raise ValueError('unknown cartography workflow owner')
     by_path = {}
     for slot in active.values():
         by_path.setdefault(slot['packagePath'], {})[slot['id']] = slot
@@ -128,7 +131,8 @@ def generate(registry_file, worktree, matrix=None, release_hosts=()):
         else:
             audit(package, static[directory], capabilities)
             observed[plugin] = static[directory]
-        declarations, budgets, service = package_workflows(package, metadata[directory], static[directory], plugin, tool_groups)
+        declarations, budgets, service = package_workflows(
+            package, metadata[directory], static[directory], plugin, tool_groups, reviewed=cartography)
         workflows.update(declarations)
         workflow_versions.update(dict.fromkeys(declarations, package['version']))
         resources.update(budgets)

@@ -53,6 +53,8 @@ kind: package-bundle
 
 package.json 中的工作流声明将来源查询标记为只读，并要求 Session 工具授权。跨 Session 查询成果仍需匹配对应项目的精确授权。
 
+宿主读取方可将 `ctx.gisWorkflowDag.exportRunReceipts(sessionId, runId)` 的结果和 `verifyStepReceipt` 传给 `projectDagReceipts`。它直接投影已完成步骤的执行身份、父链摘要、事实和完整回执，无需打开 Session 历史。读取方须另外取得文件访问授权。
+
 <a id="model-experience"></a>
 ## 模型体验
 

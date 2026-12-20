@@ -43,12 +43,18 @@ def workflow_contracts(capabilities, declared):
 NON_TRAINING = {'raster_heavy', 'vector_heavy', 'pointcloud_3d', 'photogrammetry', 'qgis_render', 'standard'}
 
 
-def package_workflows(package, static, tools, owner, tool_groups=None):
+def package_workflows(package, static, tools, owner, tool_groups=None, reviewed=None):
     """Bind declarations to complete canonical owners, keeping Host service metadata separate."""
     declared = package.get('workflowContract', {})
     if not isinstance(declared, dict):
         raise ValueError(f'invalid workflow declaration: {owner}')
     declared = dict(declared)
+    groups = tool_groups if tool_groups is not None else {owner: tools}
+    for tool_owner, names in groups.items():
+        entries = (reviewed or {}).get(tool_owner, {})
+        if not entries.keys() <= set(names) or declared.keys() & entries.keys():
+            raise ValueError(f'reviewed workflow declarations disagree with static tools: {tool_owner}')
+        declared.update(entries)
     if name := SNAPSHOT_TOOLS.get(owner):
         if name in declared:
             raise ValueError(f'duplicate snapshot workflow declaration: {owner}/{name}')
@@ -62,7 +68,6 @@ def package_workflows(package, static, tools, owner, tool_groups=None):
     if any(not isinstance(row, dict) or row.get('toolName') != name for name, row in declared.items()):
         raise ValueError(f'workflow declaration name mismatch: {owner}')
     service = declared.pop(owner, None) if not tools and package.get('dshGis', {}).get('kind') == 'service' else None
-    groups = tool_groups if tool_groups is not None else {owner: tools}
     expected = {name for names in groups.values() if declared.keys() & set(names) for name in names}
     if declared.keys() != expected:
         raise ValueError(f'workflow declarations disagree with static tools: {owner}: {declared.keys() ^ expected}')

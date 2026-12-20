@@ -1,5 +1,6 @@
 /** Versioned GIS workflow port, authority and resource declarations. */
 import { z } from 'zod'
+import cartography from './workflow-cartography.json' with { type: 'json' }
 import generated from './workflow-contracts.generated.ts'
 
 /** Exact port and parameter names in a workflow declaration. */
@@ -18,7 +19,7 @@ const port = z.strictObject({
   unitPolicy: z.enum([...workflowUnit.options, 'same_as_input', 'any_declared']),
   required: z.boolean().optional(),
   sameAsInput: portName.optional(),
-  crsFromParam: portName.optional(),
+  crsFromParam: z.string().regex(/^[a-zA-Z_][a-zA-Z0-9_-]*(?:\.[a-zA-Z_][a-zA-Z0-9_-]*)?$/u).optional(),
   crsChoices: z.array(z.string().min(1)).min(1).optional(),
   unavailableWithParam: portName.optional(),
 }).refine(value => value.crsPolicy !== 'not_spatial' || (
@@ -66,17 +67,54 @@ export function workflowExtensionTool(toolName: string) {
   if (toolName === 'gis_format_decode') return { pluginId: 'gis-io-convert', kind: 'codec' } as const
 }
 
+const cartographyContracts = new Map(Object.values(cartography).flatMap(group =>
+  Object.entries(group).map(([tool, declaration]) => [tool, workflowToolContractSchema.parse(declaration)] as const)))
+
+const projectedRecipes = new Set(['native:buffer', 'native:centroids', 'gdal:slope', 'gdal:cliprasterbymasklayer'])
+const overlayRecipes = new Set(['native:clip', 'native:intersection', 'gdal:cliprasterbymasklayer'])
+const vectorRecipes = new Set([
+  'native:buffer', 'native:centroids', 'native:clip', 'native:dissolve', 'native:fixgeometries', 'native:intersection',
+  'native:reprojectlayer',
+])
+const rasterRecipes = new Set(['gdal:slope', 'gdal:cliprasterbymasklayer'])
+
+function processingContract(contract: WorkflowToolContract, params: Readonly<Record<string, unknown>>): WorkflowToolContract | undefined {
+  const recipe = params.algorithmId
+  if (typeof recipe !== 'string' || !vectorRecipes.has(recipe) && !rasterRecipes.has(recipe)) return
+  const raster = rasterRecipes.has(recipe)
+  const dataType = raster ? 'raster' : 'vector'
+  const inputs: WorkflowPortContract[] = [{
+    name: 'input', dataType, required: true, crsPolicy: projectedRecipes.has(recipe) ? 'projected' : 'any_declared',
+    unitPolicy: projectedRecipes.has(recipe) ? 'meter' : 'any_declared',
+  }]
+  if (overlayRecipes.has(recipe)) inputs.push({
+    name: 'overlay', dataType: 'vector', required: true, crsPolicy: 'same_as_input', unitPolicy: 'same_as_input', sameAsInput: 'input',
+  })
+  const output: WorkflowPortContract = recipe === 'native:reprojectlayer' ? {
+    name: 'output', dataType, crsPolicy: 'any_declared', unitPolicy: 'any_declared', crsFromParam: 'parameters.TARGET_CRS',
+  } : { name: 'output', dataType, crsPolicy: 'same_as_input', unitPolicy: 'same_as_input', sameAsInput: 'input' }
+  return { ...contract, inputs, outputs: [output] }
+}
+
 /**
  * Look up the reviewed workflow declaration for a canonical GIS tool.
  * @param toolName - Exact registered tool name.
+ * @param params - Authored parameters when selecting the QGIS Processing recipe ports.
  * @returns A detached declaration, or undefined for a tool without a workflow contract.
  */
-export function lookupWorkflowToolContract(toolName: string): WorkflowToolContract | undefined {
+export function lookupWorkflowToolContract(
+  toolName: string, params?: Readonly<Record<string, unknown>>,
+): WorkflowToolContract | undefined {
   // Snapshot tools keep the same approval contract when the inventory gains their static registrations.
   if (workflowExtensionTool(toolName)) return {
     toolName, contractVersion: '0.1.0', inputs: [],
     outputs: [{ name: 'result', dataType: 'json', crsPolicy: 'not_spatial', unitPolicy: 'unitless' }],
     sideEffects: 'workspace_write', authScope: 'workspace', resourceClass: 'standard', idempotent: false,
+  }
+  const map = cartographyContracts.get(toolName)
+  if (map) {
+    const contract = structuredClone(map)
+    return toolName === 'gis_ext_qgis_processing.run' && params !== undefined ? processingContract(contract, params) : contract
   }
   if (!Object.hasOwn(generated, toolName)) return
   return structuredClone(generated[toolName as keyof typeof generated])

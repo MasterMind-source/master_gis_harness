@@ -25,6 +25,8 @@ The audited producer entry must grant `delivery` for the primary artifact kind. 
 
 For `bundle-typed-v2`, supply the primary path and call ID plus one to seven distinct `additionalCallIds` from the same source Session. Each recorded GeoPackage or PNG must declare its CRS. The ordered ZIP contains spatial data or map images, `report.json` and `MANIFEST_SHA256.json`. A separate read-only sandbox run verifies each member, including both JSON documents, before publication. The receipt lists `members` and `manifest`. The archive hash in the verified facts covers the complete manifest and all member bytes.
 
+Host DAG delivery uses `verifyDagRunDelivery` with the workflow service, Session identity, run ID, scheduler verifier and an authorized stream reader. `verifyDagDelivery` accepts a bundle already obtained from that Host. Both hash the bytes supplied through the reader, check recorded sizes when present and return checked receipts plus measured member sizes. The Host caller pins delivery sources and uses `current()` before publishing to detect a changed run.
+
 ## Model Experience
 
 ### Archive receipt

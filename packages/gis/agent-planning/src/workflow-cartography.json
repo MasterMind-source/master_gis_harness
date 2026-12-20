@@ -1,0 +1,313 @@
+{
+  "gis-ext-qgis-processing": {
+    "gis_ext_qgis_processing.run": {
+      "toolName": "gis_ext_qgis_processing.run",
+      "contractVersion": "1",
+      "inputs": [
+        {"name":"input","dataType":"vector","crsPolicy":"any_declared","unitPolicy":"any_declared","required":true},
+        {"name":"overlay","dataType":"vector","crsPolicy":"same_as_input","unitPolicy":"same_as_input","sameAsInput":"input"}
+      ],
+      "outputs": [
+        {"name":"output","dataType":"vector","crsPolicy":"same_as_input","unitPolicy":"same_as_input","sameAsInput":"input"}
+      ],
+      "sideEffects": "workspace_write",
+      "authScope": "workspace",
+      "resourceClass": "vector_heavy",
+      "idempotent": false
+    }
+  },
+  "gis-map-assets": {
+    "map.assets.import_maki": {
+      "toolName": "map.assets.import_maki",
+      "contractVersion": "1",
+      "inputs": [
+        {"name":"input","dataType":"zip","crsPolicy":"not_spatial","unitPolicy":"unitless","required":true},
+        {"name":"symbols","dataType":"symbol-id[]","crsPolicy":"not_spatial","unitPolicy":"unitless"}
+      ],
+      "outputs": [
+        {"name":"result","dataType":"symbol-import","crsPolicy":"not_spatial","unitPolicy":"unitless"}
+      ],
+      "sideEffects": "workspace_write",
+      "authScope": "workspace",
+      "resourceClass": "standard",
+      "idempotent": false
+    },
+    "map.assets.resolve_symbols": {
+      "toolName": "map.assets.resolve_symbols",
+      "contractVersion": "1",
+      "inputs": [
+        {"name":"symbols","dataType":"symbol-id[]","crsPolicy":"not_spatial","unitPolicy":"unitless","required":true}
+      ],
+      "outputs": [
+        {"name":"output","dataType":"symbol-manifest","crsPolicy":"not_spatial","unitPolicy":"unitless"}
+      ],
+      "sideEffects": "workspace_write",
+      "authScope": "workspace",
+      "resourceClass": "standard",
+      "idempotent": false
+    }
+  },
+  "gis-map-atlas": {
+    "map.atlas.export": {
+      "toolName": "map.atlas.export",
+      "contractVersion": "1",
+      "inputs": [
+        {"name":"layers","dataType":"cartography-layer[]","crsPolicy":"not_spatial","unitPolicy":"unitless","required":true},
+        {"name":"spec","dataType":"atlas-spec","crsPolicy":"not_spatial","unitPolicy":"unitless","required":true}
+      ],
+      "outputs": [
+        {"name":"output","dataType":"atlas-manifest","crsPolicy":"not_spatial","unitPolicy":"unitless"}
+      ],
+      "sideEffects": "workspace_write",
+      "authScope": "workspace",
+      "resourceClass": "qgis_render",
+      "idempotent": false
+    }
+  },
+  "gis-map-compliance": {
+    "map.compliance_check": {
+      "toolName": "map.compliance_check",
+      "contractVersion": "1",
+      "inputs": [
+        {"name":"map","dataType":"map-png","crsPolicy":"not_spatial","unitPolicy":"unitless","required":true},
+        {"name":"metadata","dataType":"json","crsPolicy":"not_spatial","unitPolicy":"unitless","required":true},
+        {"name":"rules","dataType":"json","crsPolicy":"not_spatial","unitPolicy":"unitless"}
+      ],
+      "outputs": [
+        {"name":"report","dataType":"map-compliance-report","crsPolicy":"not_spatial","unitPolicy":"unitless"}
+      ],
+      "sideEffects": "workspace_write",
+      "authScope": "workspace",
+      "resourceClass": "qgis_render",
+      "idempotent": false
+    }
+  },
+  "gis-map-labeling": {
+    "map.labeling.render": {
+      "toolName": "map.labeling.render",
+      "contractVersion": "1",
+      "inputs": [
+        {"name":"layers","dataType":"cartography-layer[]","crsPolicy":"not_spatial","unitPolicy":"unitless","required":true},
+        {"name":"preview","dataType":"label-preview","crsPolicy":"not_spatial","unitPolicy":"unitless","required":true}
+      ],
+      "outputs": [
+        {"name":"output","dataType":"map-png","crsPolicy":"not_spatial","unitPolicy":"unitless"},
+        {"name":"qmlFiles","dataType":"qml-artifact[]","crsPolicy":"not_spatial","unitPolicy":"unitless"}
+      ],
+      "sideEffects": "workspace_write",
+      "authScope": "workspace",
+      "resourceClass": "qgis_render",
+      "idempotent": false
+    }
+  },
+  "gis-map-layout": {
+    "map.export_layout": {
+      "toolName": "map.export_layout",
+      "contractVersion": "1",
+      "inputs": [
+        {"name":"zones","dataType":"vector","crsPolicy":"any_declared","unitPolicy":"any_declared","required":true},
+        {"name":"statistics","dataType":"zonal-statistics","crsPolicy":"not_spatial","unitPolicy":"unitless","required":true},
+        {"name":"style","dataType":"map-style","crsPolicy":"not_spatial","unitPolicy":"unitless"}
+      ],
+      "outputs": [
+        {"name":"output","dataType":"map-png","crsPolicy":"not_spatial","unitPolicy":"unitless"}
+      ],
+      "sideEffects": "workspace_write",
+      "authScope": "workspace",
+      "resourceClass": "qgis_render",
+      "idempotent": false
+    },
+    "map.layout.render": {
+      "toolName": "map.layout.render",
+      "contractVersion": "1",
+      "inputs": [
+        {"name":"layers","dataType":"cartography-layer[]","crsPolicy":"not_spatial","unitPolicy":"unitless","required":true},
+        {"name":"spec","dataType":"layout-spec","crsPolicy":"not_spatial","unitPolicy":"unitless"},
+        {"name":"template","dataType":"qpt","crsPolicy":"not_spatial","unitPolicy":"unitless"}
+      ],
+      "outputs": [
+        {"name":"output","dataType":"map-png","crsPolicy":"not_spatial","unitPolicy":"unitless"},
+        {"name":"template","dataType":"qpt","crsPolicy":"not_spatial","unitPolicy":"unitless"}
+      ],
+      "sideEffects": "workspace_write",
+      "authScope": "workspace",
+      "resourceClass": "qgis_render",
+      "idempotent": false
+    }
+  },
+  "gis-map-production": {
+    "map.produce": {
+      "toolName": "map.produce",
+      "contractVersion": "1",
+      "inputs": [
+        {"name":"raster","dataType":"raster","crsPolicy":"any_declared","unitPolicy":"any_declared","required":true},
+        {"name":"overlay","dataType":"vector","crsPolicy":"same_as_input","unitPolicy":"same_as_input","sameAsInput":"raster"},
+        {"name":"qaRaster","dataType":"raster","crsPolicy":"same_as_input","unitPolicy":"same_as_input","sameAsInput":"raster"},
+        {"name":"style","dataType":"map-style","crsPolicy":"not_spatial","unitPolicy":"unitless","required":true}
+      ],
+      "outputs": [
+        {"name":"output","dataType":"map-png","crsPolicy":"not_spatial","unitPolicy":"unitless"}
+      ],
+      "sideEffects": "workspace_write",
+      "authScope": "workspace",
+      "resourceClass": "qgis_render",
+      "idempotent": false
+    },
+    "map.produce_cartography": {
+      "toolName": "map.produce_cartography",
+      "contractVersion": "1",
+      "inputs": [
+        {"name":"layers","dataType":"cartography-layer[]","crsPolicy":"not_spatial","unitPolicy":"unitless","required":true},
+        {"name":"layout","dataType":"layout-spec","crsPolicy":"not_spatial","unitPolicy":"unitless"},
+        {"name":"atlas","dataType":"atlas-spec","crsPolicy":"not_spatial","unitPolicy":"unitless"}
+      ],
+      "outputs": [
+        {"name":"output","dataType":"cartography-manifest","crsPolicy":"not_spatial","unitPolicy":"unitless"}
+      ],
+      "sideEffects": "workspace_write",
+      "authScope": "workspace",
+      "resourceClass": "qgis_render",
+      "idempotent": false
+    }
+  },
+  "gis-map-statistics": {
+    "map.statistics.area_legend": {
+      "toolName": "map.statistics.area_legend",
+      "contractVersion": "1",
+      "inputs": [
+        {"name":"input","dataType":"zip","crsPolicy":"not_spatial","unitPolicy":"unitless","required":true}
+      ],
+      "outputs": [
+        {"name":"output","dataType":"thematic-legend","crsPolicy":"not_spatial","unitPolicy":"unitless"}
+      ],
+      "sideEffects": "workspace_write",
+      "authScope": "workspace",
+      "resourceClass": "standard",
+      "idempotent": false
+    },
+    "map.statistics.chart": {
+      "toolName": "map.statistics.chart",
+      "contractVersion": "1",
+      "inputs": [
+        {"name":"chart","dataType":"chart-data","crsPolicy":"not_spatial","unitPolicy":"unitless"},
+        {"name":"source","dataType":"chart-source","crsPolicy":"not_spatial","unitPolicy":"unitless"},
+        {"name":"sourcePath","dataType":"zonal-statistics","crsPolicy":"not_spatial","unitPolicy":"unitless"}
+      ],
+      "outputs": [
+        {"name":"outputs","dataType":"chart-artifact[]","crsPolicy":"not_spatial","unitPolicy":"unitless"},
+        {"name":"chartMetadata","dataType":"chart-metadata","crsPolicy":"not_spatial","unitPolicy":"unitless"}
+      ],
+      "sideEffects": "workspace_write",
+      "authScope": "workspace",
+      "resourceClass": "standard",
+      "idempotent": false
+    },
+    "map.statistics.classify": {
+      "toolName": "map.statistics.classify",
+      "contractVersion": "1",
+      "inputs": [
+        {"name":"values","dataType":"numeric-series","crsPolicy":"not_spatial","unitPolicy":"unitless"},
+        {"name":"input","dataType":"vector","crsPolicy":"any_declared","unitPolicy":"any_declared"}
+      ],
+      "outputs": [
+        {"name":"output","dataType":"thematic-legend","crsPolicy":"not_spatial","unitPolicy":"unitless"}
+      ],
+      "sideEffects": "workspace_write",
+      "authScope": "workspace",
+      "resourceClass": "standard",
+      "idempotent": false
+    }
+  },
+  "gis-map-styling": {
+    "map.create_style": {
+      "toolName": "map.create_style",
+      "contractVersion": "1",
+      "inputs": [
+        {"name":"upperBounds","dataType":"number[]","crsPolicy":"not_spatial","unitPolicy":"unitless","required":true},
+        {"name":"classes","dataType":"map-class[]","crsPolicy":"not_spatial","unitPolicy":"unitless","required":true}
+      ],
+      "outputs": [
+        {"name":"output","dataType":"map-style","crsPolicy":"not_spatial","unitPolicy":"unitless"}
+      ],
+      "sideEffects": "workspace_write",
+      "authScope": "workspace",
+      "resourceClass": "standard",
+      "idempotent": false
+    },
+    "map.styling.export": {
+      "toolName": "map.styling.export",
+      "contractVersion": "1",
+      "inputs": [
+        {"name":"layers","dataType":"layer-style[]","crsPolicy":"not_spatial","unitPolicy":"unitless","required":true}
+      ],
+      "outputs": [
+        {"name":"output","dataType":"qgis-style","crsPolicy":"not_spatial","unitPolicy":"unitless"},
+        {"name":"qmlFiles","dataType":"qml-artifact[]","crsPolicy":"not_spatial","unitPolicy":"unitless"}
+      ],
+      "sideEffects": "workspace_write",
+      "authScope": "workspace",
+      "resourceClass": "qgis_render",
+      "idempotent": false
+    },
+    "map.styling.inspect": {
+      "toolName": "map.styling.inspect",
+      "contractVersion": "1",
+      "inputs": [
+        {"name":"input","dataType":"qgis-style","crsPolicy":"not_spatial","unitPolicy":"unitless","required":true}
+      ],
+      "outputs": [
+        {"name":"result","dataType":"style-inspection","crsPolicy":"not_spatial","unitPolicy":"unitless"}
+      ],
+      "sideEffects": "read_only",
+      "authScope": "session_tool",
+      "resourceClass": "qgis_render",
+      "idempotent": true
+    }
+  },
+  "gis-qgis-layout-bridge": {
+    "gis.qgis.inspect": {
+      "toolName": "gis.qgis.inspect",
+      "contractVersion": "1",
+      "inputs": [],
+      "outputs": [
+        {"name":"project","dataType":"qgis-project-info","crsPolicy":"not_spatial","unitPolicy":"unitless"},
+        {"name":"result","dataType":"qgis-project-state","crsPolicy":"not_spatial","unitPolicy":"unitless"}
+      ],
+      "sideEffects": "read_only",
+      "authScope": "session_tool",
+      "resourceClass": "qgis_render",
+      "idempotent": true
+    },
+    "gis.qgis.sync": {
+      "toolName": "gis.qgis.sync",
+      "contractVersion": "1",
+      "inputs": [
+        {"name":"revision","dataType":"qgis-revision","crsPolicy":"not_spatial","unitPolicy":"unitless","required":true},
+        {"name":"edit","dataType":"qgis-edit","crsPolicy":"not_spatial","unitPolicy":"unitless","required":true}
+      ],
+      "outputs": [
+        {"name":"result","dataType":"qgis-project-state","crsPolicy":"not_spatial","unitPolicy":"unitless"}
+      ],
+      "sideEffects": "workspace_write",
+      "authScope": "session_tool",
+      "resourceClass": "qgis_render",
+      "idempotent": false
+    }
+  },
+  "gis-qgis-studio": {
+    "gis.qgis.handover": {
+      "toolName": "gis.qgis.handover",
+      "contractVersion": "1",
+      "inputs": [
+        {"name":"projectPath","dataType":"qgz","crsPolicy":"not_spatial","unitPolicy":"unitless"}
+      ],
+      "outputs": [
+        {"name":"result","dataType":"qgis-project-state","crsPolicy":"not_spatial","unitPolicy":"unitless"}
+      ],
+      "sideEffects": "workspace_write",
+      "authScope": "session_tool",
+      "resourceClass": "qgis_render",
+      "idempotent": false
+    }
+  }
+}
