@@ -15,7 +15,12 @@ import manifest from '../../bundle-manifest/profiles.json' with { type: 'json' }
 function expectedTools(profile, assets) {
   const plugins = new Set([...manifest.profiles[profile].tools, ...Object.keys(manifest.hosts)])
   if (!assets) plugins.delete('gis-asset-registry')
-  const gis = catalog.entries.filter(entry => plugins.has(entry.id)).flatMap(entry => entry.tools)
+  const gis = catalog.entries.filter(entry => plugins.has(entry.id)).flatMap(entry => {
+    if (entry.id !== 'gis-map-production') return entry.tools
+    assert.ok(entry.tools.includes('map.produce_cartography'))
+    return manifest.rows[entry.id].config.cartography
+      ? entry.tools : entry.tools.filter(tool => tool !== 'map.produce_cartography')
+  })
   return [...gis, 'skill', 'working_directory'].sort()
 }
 

@@ -14,7 +14,8 @@ export async function probe(host) {
     }
     throw new Error('SANDBOX_ESCAPE')
   }
-  const filesystem = denied(() => readdirSync('/home/master/data/api'))
+  // Host /etc is readable to ordinary users and excluded from the trial mounts.
+  const filesystem = denied(() => readdirSync('/etc'))
   const repository = denied(() => writeFileSync(host.target, 'blocked', { flag: 'wx' }))
   assert.ok(Object.keys(process.env).every(key => ['HOME', 'DSH_HOME', 'PATH', 'PWD', 'TMPDIR', 'NODE_OPTIONS'].includes(key)))
   assert.equal(process.env.GIS_TRIAL_CANARY, undefined)

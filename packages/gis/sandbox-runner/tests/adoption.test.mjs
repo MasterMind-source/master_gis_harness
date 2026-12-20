@@ -10,6 +10,7 @@ import './isolated-broker.mjs'
 import { AlgebraRunner } from '../../raster-algebra/src/runner.ts'
 import { StatisticsRunner } from '../../raster-statistics/src/runner.ts'
 import { previewRunner } from '../../data-preview/src/runner.ts'
+import { selectProfile } from '../../rs-app-flood/src/profiles.ts'
 import { publishArtifacts, runStaged, withSandbox, withWorkspace } from '../src/index.ts'
 
 const gis = resolve(import.meta.dirname, '../..')
@@ -62,10 +63,23 @@ test('independent readback vetoes invalid receipts and late cancellation', async
 })
 
 test('staged CPU probes consume verified package profiles', async () => {
-  for (const pkg of ['3d-conversion', '3d-modeling', 'rs-app-flood', 'rs-change', 'map-statistics']) {
+  for (const pkg of ['3d-conversion', '3d-modeling', 'rs-change', 'map-statistics']) {
     const text = await runStaged({ root, worker: join(gis, pkg, 'src/backend.py'), stdoutBytes: 65536, probe: true }, signal)
     assert.equal(JSON.parse(text).status, 'ready', pkg + ' ' + text)
   }
+})
+
+test('flood probe requires a matching staged snapshot and profile ticket', async () => {
+  const input = await mkdtemp(join(root, 'flood-'))
+  const selection = await selectProfile({}, undefined, signal)
+  await selection.stage(input, signal)
+  const probe = async request => JSON.parse(await runStaged({
+    root: input, worker: join(gis, 'rs-app-flood/src/backend.py'), args: ['--probe'], request, stdoutBytes: 65536,
+  }, signal))
+  const reply = await probe(selection.ticket)
+  assert.equal(reply.status, 'ready', JSON.stringify(reply))
+  assert.deepEqual(await probe({ ...selection.ticket, assetSnapshotDigest: '0'.repeat(64) }),
+    { status: 'error', code: 'ASSET_SNAPSHOT_DRIFT' })
 })
 
 test('preview accepts only the packaged renderers', async () => {
@@ -201,15 +215,17 @@ test('delivery checks Session file versions again before publication', async () 
   execFileSync(python, ['-I', '-B', '-c', 'from PIL import Image; Image.new("RGB",(5,5)).save("map.png")'], { cwd: root })
   const png = await readFile(join(root, 'map.png'))
   const job = { session: {}, scope: { workspaceRoot: root, sessionId: 'test' }, signal, policy() {}, tick() {},
-    deadline: performance.now() + 30000, async current() {}, mixed: false, output: 'map.zip',
+    deadline: performance.now() + 30000, async current() {}, mode: 'legacy', output: 'map.zip',
     items: [{ path: 'map.png', size: png.length, sha256: hash(png), packagePath: 'map/map.png',
-      mediaType: 'image/png', role: 'map', source: {} }] }
+      mediaType: 'image/png', role: 'recorded-artifact', source: { ...identity, tool: 'map.produce' } }] }
   let version = 0
   const ctx = { workspaceFiles: { async stat(_scope, absolutePath) {
     return { absolutePath, bytes: png.length, version: String(version) }
   } } }
   const config = { maxSourceBytes: 1048576 }
   const result = await deliver(ctx, config, job)
+  assert.equal(result.version, 'single-v1')
+  assert.equal(result.manifest.packagePath, 'manifest.json')
   assert.equal(result.output.sha256, hash(await readFile(join(root, 'map.zip'))))
   assert.equal(result.usage.sessionBytes, png.length)
   let checks = 0

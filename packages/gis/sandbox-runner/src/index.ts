@@ -6,7 +6,6 @@ import { channel } from 'node:diagnostics_channel'
 import { lstat, realpath, statfs, writeFile, type FileHandle } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { createInterface } from 'node:readline'
-import { fileURLToPath } from 'node:url'
 import {
   ResourceBroker, type ResourceDenial, type ResourceEstimate, type WorkloadClass,
 } from './resource-broker.ts'
@@ -180,7 +179,7 @@ function phase(timing: Timing, name: WorkerPhase | 'prepare_lease' | 'input_snap
   phaseTiming.publish({ phase: name, durationMs, transactionId: timing.id, mode: timing.mode })
 }
 
-const helper = fileURLToPath(new URL('../host/runner.py', import.meta.url))
+const helper = join(import.meta.dirname, '../host/runner.py')
 
 /**
  * Reject paths replaced since authorization.

@@ -184,6 +184,29 @@ test('macOS credential lookup uses the GIS service and account with a space-cont
     assert.equal(child.stdout.length, 0)
   })
 
+test('Linux memory credentials load the configured env file', { skip: process.platform !== 'linux' }, t => {
+  const envFile = join(temp(t), 'credentials.env')
+  writeFileSync(envFile, 'DEEPSEEK_API_KEY=fixture\n', { mode: 0o600 })
+  const child = spawnSync(process.execPath, ['--input-type=module', '-e', `
+    import assert from 'node:assert/strict'
+    import { credentials } from '${new URL('../src/credentials.ts', import.meta.url).href}'
+    assert.equal(await credentials(true)('flash'), 'fixture')
+  `], { env: { GIS_LAUNCHER_ENV_FILE: envFile }, timeout: 5000, encoding: 'utf8' })
+  assert.equal(child.status, 0, child.stderr)
+})
+
+test('Linux memory opt-in rejects unset and blank env-file paths before initializing the launcher',
+  { skip: process.platform !== 'linux' }, t => {
+    const root = temp(t)
+    for (const env of [{}, { GIS_LAUNCHER_ENV_FILE: '' }, { GIS_LAUNCHER_ENV_FILE: '  ' }]) {
+      const child = spawnSync(process.execPath, [join(import.meta.dirname, '../src/cli.ts'), root, 'list', '--authorize-memory'],
+        { env, timeout: 5000, encoding: 'utf8' })
+      assert.equal(child.status, 1, child.stderr)
+      assert.deepEqual(JSON.parse(child.stderr), { error: 'SET_GIS_LAUNCHER_ENV_FILE' })
+    }
+    assert.deepEqual(readdirSync(root), [])
+  })
+
 test('Linux native probes Python, GDAL, bwrap, keyring, version and disk independently of OCI', () => {
   assert.ok(doctor('native', '/', 10, probes('linux', { docker: null, podman: null })).ready)
   const bindings = probes('linux', { 'osgeo.gdal': null })

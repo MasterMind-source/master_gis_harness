@@ -3,7 +3,8 @@ import { boot } from '@deepseek-ai/dsh-app-boot'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { channel } from 'node:diagnostics_channel'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -79,21 +80,26 @@ with gdal.GetDriverByName('GTiff').Create('data.tif', 12, 10, 1) as ds:
   assert.deepEqual([fixed.map.width, fixed.map.height], [1260, 840])
   await send(produce, args, /OUTPUT_EXISTS/)
   const controller = new AbortController()
-  const original = ctx.subprocess.spawn.bind(ctx.subprocess)
-  let exit
-  ctx.subprocess.spawn = spec => {
-    const worker = original(spec)
-    exit = worker.waitForExit()
-    controller.abort()
-    return worker
+  const phases = channel('dsh.gis.coldstart')
+  let cancelled
+  let settled
+  const cancelAfterRender = ({ phase, transactionId }) => {
+    if (phase === 'worker_execute') {
+      cancelled = transactionId
+      controller.abort()
+    }
+    if (phase === 'output_readback_settle') settled = transactionId
   }
+  phases.subscribe(cancelAfterRender)
   try {
     await send(produce, { ...args, output: 'cancel.png' }, /CANCELLED|abort/i, controller.signal)
-    assert.ok(exit && await exit)
+    assert.ok(cancelled)
+    assert.equal(settled, cancelled)
     assert.ok(!existsSync(join(workspace, 'cancel.png')))
+    assert.deepEqual(readdirSync(workspace).filter(name => name.startsWith('.gis-task-')), [])
     report.cancelledWorkerExited = true
   } finally {
-    ctx.subprocess.spawn = original
+    phases.unsubscribe(cancelAfterRender)
   }
   const disable = async entry => {
     await entry.update({ disabled: true })
@@ -123,8 +129,8 @@ with gdal.GetDriverByName('GTiff').Create('data.tif', 12, 10, 1) as ds:
   await send(produce, { ...args, output: 'over.png' }, /OUTPUT_SIZE/)
   assert.ok(!existsSync(join(workspace, 'over.png')))
   await disable(production)
-  await enable(production, { config: { ...groupC, maxOutputBytes: 16777216 } })
-  assert.deepEqual(names(), both)
+  await enable(production, { config: { ...groupC, maxOutputBytes: 16777216, cartography: true } })
+  assert.deepEqual(names(), [...both, 'map.produce_cartography'])
   await disable(production)
   await enable(production, { config: groupC })
   assert.deepEqual(names(), both)

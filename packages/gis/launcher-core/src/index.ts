@@ -37,7 +37,7 @@ function policy(root: string) {
 
 /** Serve serialized local IPC. Call close on signals, EOF and application exit.
  * @param root - Trusted private data root, outside every workspace.
- * @param memory - Process-level headless Linux credential opt-in.
+ * @param memory - Headless Linux opt-in to the file named by `GIS_LAUNCHER_ENV_FILE`.
  * @returns Command handler, host-only Messages transport for running instances and shutdown method.
  */
 export async function launcher(root: string, memory = false): Promise<{
@@ -47,10 +47,11 @@ export async function launcher(root: string, memory = false): Promise<{
   close: () => Promise<void>
 }> {
   if (memory && process.platform !== 'linux') throw new Refusal('MEMORY_REQUIRES_LINUX')
+  const credential = credentials(memory)
   const store = instances(root)
   const config = policy(root)
   const ledger = new Ledger(join(root, 'host'), config.cap)
-  const proxy = await listen(ledger, { ...config, credential: credentials(memory) }).catch((error: unknown) => {
+  const proxy = await listen(ledger, { ...config, credential }).catch((error: unknown) => {
     ledger.close()
     throw error
   })

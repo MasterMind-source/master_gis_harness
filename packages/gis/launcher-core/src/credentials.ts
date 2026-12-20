@@ -73,16 +73,19 @@ export function memoryKey(text: string, model: string): string | undefined {
 }
 
 /** Keychain lookup under the current OS user or explicitly authorized headless Linux input.
- * @param memory - Opt in to the designated in-memory source for this process only.
+ * @param memory - On Linux, opt in to reading the file named by `GIS_LAUNCHER_ENV_FILE` for each request.
  * @returns A fresh secret for one request. Errors carry no keychain output.
+ * @throws `SET_GIS_LAUNCHER_ENV_FILE` when the opt-in has no configured path.
  */
 export function credentials(memory: boolean): (model: string) => Promise<string | undefined> {
+  const envFile = memory ? process.env.GIS_LAUNCHER_ENV_FILE : undefined
+  if (memory) {
+    if (process.platform !== 'linux') throw new Refusal('CREDENTIAL_UNAVAILABLE', 503)
+    if (!envFile?.trim()) throw new Refusal('SET_GIS_LAUNCHER_ENV_FILE', 503)
+  }
   return async (model) => {
     try {
-      if (memory) {
-        if (process.platform !== 'linux') throw new Refusal('LINUX_ONLY')
-        return memoryKey(await readFile('/home/master/data/api/ds.env', 'utf8'), model)
-      }
+      if (envFile) return memoryKey(await readFile(envFile, 'utf8'), model)
       if (process.platform === 'win32' && !await hasCredentialFile()) return await windowsCredential(windowsTarget)
       const [command, args] = process.platform === 'win32'
         ? ['powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', windowsScript]] as const
