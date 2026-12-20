@@ -22,11 +22,32 @@ test('local packs partition the catalog and exclude remote providers', () => {
   assert.equal(rows.length, 20)
   assert.equal(owned.length, 118)
   assert.equal(catalog.entries.length, 120)
-  assert.equal(catalog.entries.reduce((count, row) => count + row.tools.length, 0), 157)
+  assert.equal(catalog.entries.reduce((count, row) => count + row.tools.length, 0), 158)
   assert.equal(Object.keys(extensionModules).length, 11)
   assert.equal(extensions.extensions.filter(row => row.status === 'reserved').length, 0)
   assert.deepEqual([...owned, ...source.deferredRemote].sort(), catalog.entries.map(row => row.id).sort())
   assert.throws(() => compilePacks([]), /remote/u)
+})
+
+test('raster budgets reach the terrain profile and both launcher platforms', () => {
+  const selection = compose(packs, ['gis-pack-terrain-hydro'])
+  const profile = compileProfiles()['gis-terrain-hydro'].preset.plugins
+  const launcherProfiles = ['linux', 'win32'].map(platform => launcherPatch(selection, {}, platform)
+    .find(row => row.id === 'preset-gis-core').config.plugins)
+  for (const plugins of [profile, ...launcherProfiles]) {
+    const configs = new Map(plugins.map(({ id, config }) => [id, config]))
+    const inspection = configs.get('gis-raster-io')
+    const statistics = configs.get('gis-raster-statistics')
+    const surface = configs.get('gis-terrain-surface-model')
+    assert.equal(inspection.memoryTierGiB, 1)
+    assert.equal(inspection.memoryBytes, 2 ** 30)
+    assert.equal(inspection.maxFileBytes, 512 * 2 ** 20)
+    assert.equal(inspection.maxCells, 100_000_000)
+    assert.equal(statistics.memoryBytes, 2 ** 31)
+    assert.equal(statistics.maxFileBytes, 512 * 2 ** 20)
+    assert.equal(statistics.maxCells, Number.MAX_SAFE_INTEGER)
+    assert.equal(surface.memoryBytes, 2 ** 32)
+  }
 })
 
 test('GeoAI planning tools and on-demand guides have bounded profile and pack admission', () => {

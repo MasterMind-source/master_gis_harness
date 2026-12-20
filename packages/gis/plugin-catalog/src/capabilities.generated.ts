@@ -74,6 +74,7 @@ export default {
   'map.produce': { id: 'gis-map-production', receiptVersion: 2, permissions: ['delivery', 'preview'], profile: 'map', version: '1.0.0', artifactKind: 'png', composite: 'atlas' },
   'map.produce_cartography': { id: 'gis-map-production', receiptVersion: 2, permissions: [], profile: 'cartography-production', version: '1.0.0', artifactKind: 'json' },
   'map.statistics.area_legend': { id: 'gis-map-statistics', receiptVersion: 0, permissions: [] },
+  'map.statistics.chart': { id: 'gis-map-statistics', receiptVersion: 0, permissions: [] },
   'map.statistics.classify': { id: 'gis-map-statistics', receiptVersion: 2, permissions: [], profile: 'map-classification', version: '0.1.0', artifactKind: 'json' },
   'map.styling.export': { id: 'gis-map-styling', receiptVersion: 2, permissions: [], profile: 'cartography-style', version: '1.0.0', artifactKind: 'sld' },
   'map.styling.inspect': { id: 'gis-map-styling', receiptVersion: 2, permissions: ['readOnly'], profile: 'cartography-style', version: '1.0.0' },

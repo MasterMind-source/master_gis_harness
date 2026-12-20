@@ -95,34 +95,35 @@
               python: !!js process.env.GIS_BACKEND_PYTHON ?? '/usr/bin/python3'
               trustedRoots:
                 - !!js process.env.GIS_WORKSPACE_ROOT ?? process.cwd()
-              maxFileBytes: 16777216
-              maxCells: 1000000
+              maxFileBytes: 536870912
+              maxCells: 100000000
               memoryBytes: 1073741824
-              timeoutMs: 30000
+              memoryTierGiB: 1
+              timeoutMs: 120000
           - id: gis-raster-statistics
             name: '@deepseek-ai/dsh-gis-raster-statistics'
             config:
               python: !!js process.env.GIS_BACKEND_PYTHON ?? '/usr/bin/python3'
               trustedRoots:
                 - !!js process.env.GIS_WORKSPACE_ROOT ?? process.cwd()
-              maxFileBytes: 16777216
-              maxCells: 1000000
+              maxFileBytes: 536870912
+              maxCells: 9007199254740991
               maxOutputBytes: 8388608
-              memoryBytes: 1073741824
-              timeoutMs: 30000
+              memoryBytes: 2147483648
+              timeoutMs: 120000
               maxZones: 16
-              maxComparisons: 1000000
+              maxComparisons: 100000000
           - id: gis-ext-gdal-ogr
             name: '@deepseek-ai/dsh-gis-ext-gdal-ogr'
             config:
               python: !!js process.env.GIS_BACKEND_PYTHON ?? '/usr/bin/python3'
               workspaceRoot: !!js process.env.GIS_WORKSPACE_ROOT ?? process.cwd()
               gdalVersion: !!js process.env.GIS_GDAL_VERSION ?? '3.11.5'
-              maxFileBytes: 16777216
-              maxCells: 1000000
-              maxOutputBytes: 16777216
-              memoryBytes: 1073741824
-              timeoutMs: 30000
+              maxFileBytes: 536870912
+              maxCells: 100000000
+              maxOutputBytes: 536870912
+              memoryBytes: 2147483648
+              timeoutMs: 120000
               maxFeatures: 1000
           - id: gis-delivery-export
             name: '@deepseek-ai/dsh-gis-delivery-export'
@@ -161,6 +162,7 @@
             disabled: !!js '!process.env.GIS_RS_APPROVED_ASSETS'
             config:
               workspaceRoot: !!js process.env.GIS_WORKSPACE_ROOT ?? process.cwd()
+              memoryTierGiB: 1
               assets: !!js >-
                 process.env.GIS_RS_APPROVED_ASSETS ? JSON.parse(process.env.GIS_RS_APPROVED_ASSETS)
                 : []

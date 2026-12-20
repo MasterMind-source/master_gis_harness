@@ -181,7 +181,7 @@ export function launcherPatch(selection, configs = {}, platform = process.platfo
     } else if (platform === 'win32' && row.config) {
       for (const config of [row.config, row.config.cartography].filter(value => typeof value === 'object' && value !== null)) {
         for (const key of ['memoryBytes', 'maxMemoryBytes']) {
-          if (Object.hasOwn(config, key)) config[key] = 2 ** 31
+          if (config.memoryTierGiB == null && Object.hasOwn(config, key)) config[key] = Math.max(config[key], 2 ** 31)
         }
         if (config.timeoutMs === 30_000) config.timeoutMs = 60_000
       }

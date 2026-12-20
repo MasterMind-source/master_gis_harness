@@ -327,11 +327,11 @@
         "gdalVersion": {
           "expression": "process.env.GIS_GDAL_VERSION ?? '3.11.5'"
         },
-        "maxFileBytes": 16777216,
-        "maxCells": 1000000,
-        "maxOutputBytes": 16777216,
-        "memoryBytes": 1073741824,
-        "timeoutMs": 30000
+        "maxFileBytes": 536870912,
+        "maxCells": 100000000,
+        "maxOutputBytes": 536870912,
+        "memoryBytes": 2147483648,
+        "timeoutMs": 120000
       }
     },
     "gis-terrain-surface-model": {
@@ -349,11 +349,11 @@
         "gdalVersion": {
           "expression": "process.env.GIS_GDAL_VERSION ?? '3.11.5'"
         },
-        "maxFileBytes": 16777216,
-        "maxCells": 1000000,
-        "maxOutputBytes": 16777216,
-        "memoryBytes": 1073741824,
-        "timeoutMs": 30000
+        "maxFileBytes": 536870912,
+        "maxCells": 33554432,
+        "maxOutputBytes": 536870912,
+        "memoryBytes": 4294967296,
+        "timeoutMs": 120000
       }
     },
     "gis-terrain-visibility": {
@@ -371,11 +371,11 @@
         "gdalVersion": {
           "expression": "process.env.GIS_GDAL_VERSION ?? '3.11.5'"
         },
-        "maxFileBytes": 16777216,
-        "maxCells": 1000000,
-        "maxOutputBytes": 16777216,
-        "memoryBytes": 1073741824,
-        "timeoutMs": 30000
+        "maxFileBytes": 536870912,
+        "maxCells": 16777216,
+        "maxOutputBytes": 536870912,
+        "memoryBytes": 2147483648,
+        "timeoutMs": 120000
       }
     },
     "gis-raster-io": {
@@ -390,10 +390,11 @@
             "expression": "process.env.GIS_WORKSPACE_ROOT ?? process.cwd()"
           }
         ],
-        "maxFileBytes": 16777216,
-        "maxCells": 1000000,
+        "maxFileBytes": 536870912,
+        "maxCells": 100000000,
         "memoryBytes": 1073741824,
-        "timeoutMs": 30000
+        "memoryTierGiB": 1,
+        "timeoutMs": 120000
       }
     },
     "gis-raster-statistics": {
@@ -408,13 +409,13 @@
             "expression": "process.env.GIS_WORKSPACE_ROOT ?? process.cwd()"
           }
         ],
-        "maxFileBytes": 16777216,
-        "maxCells": 1000000,
+        "maxFileBytes": 536870912,
+        "maxCells": 9007199254740991,
         "maxOutputBytes": 8388608,
-        "memoryBytes": 1073741824,
-        "timeoutMs": 30000,
+        "memoryBytes": 2147483648,
+        "timeoutMs": 120000,
         "maxZones": 16,
-        "maxComparisons": 1000000
+        "maxComparisons": 100000000
       }
     },
     "gis-stat-interpolation": {
@@ -429,11 +430,12 @@
             "expression": "process.env.GIS_WORKSPACE_ROOT ?? process.cwd()"
           }
         ],
-        "maxFileBytes": 16777216,
-        "maxCells": 1000000,
+        "maxFileBytes": 134217728,
+        "maxCells": 2000000,
         "maxOutputBytes": 8388608,
-        "memoryBytes": 1073741824,
-        "timeoutMs": 30000,
+        "memoryBytes": 2147483648,
+        "memoryTierGiB": 2,
+        "timeoutMs": 120000,
         "maxSamples": 1000,
         "maxHullChecks": 1000000
       }
@@ -453,11 +455,11 @@
         "gdalVersion": {
           "expression": "process.env.GIS_GDAL_VERSION ?? '3.11.5'"
         },
-        "maxFileBytes": 16777216,
+        "maxFileBytes": 33554432,
         "maxCells": 65536,
-        "maxOutputBytes": 16777216,
+        "maxOutputBytes": 33554432,
         "memoryBytes": 1073741824,
-        "timeoutMs": 30000,
+        "timeoutMs": 120000,
         "grassBinary": {
           "expression": "process.env.GIS_GRASS_BIN ?? '/usr/bin/grass'"
         },
@@ -477,11 +479,11 @@
         "gdalVersion": {
           "expression": "process.env.GIS_GDAL_VERSION ?? '3.11.5'"
         },
-        "maxFileBytes": 16777216,
-        "maxCells": 1000000,
-        "maxOutputBytes": 16777216,
-        "memoryBytes": 1073741824,
-        "timeoutMs": 30000,
+        "maxFileBytes": 536870912,
+        "maxCells": 100000000,
+        "maxOutputBytes": 536870912,
+        "memoryBytes": 2147483648,
+        "timeoutMs": 120000,
         "maxFeatures": 1000
       }
     },
@@ -513,6 +515,7 @@
         "workspaceRoot": {
           "expression": "process.env.GIS_WORKSPACE_ROOT ?? process.cwd()"
         },
+        "memoryTierGiB": 1,
         "assets": {
           "expression": "process.env.GIS_RS_APPROVED_ASSETS ? JSON.parse(process.env.GIS_RS_APPROVED_ASSETS) : []"
         }

@@ -196,18 +196,31 @@ def literal(value):
     return json.dumps(value)
 
 
+def catalog_literal(value, prefix, suffix=''):
+    inline = prefix + literal(value) + suffix
+    if len(inline) <= 140 or not isinstance(value, (dict, list)):
+        return inline + '\n'
+    indent = prefix[:len(prefix) - len(prefix.lstrip())]
+    child = indent + '  '
+    if isinstance(value, list):
+        return (prefix + '[\n' + ''.join(catalog_literal(item, child, ',') for item in value)
+                + indent + ']' + suffix + '\n')
+    fields = ((key if key.isidentifier() else literal(key), item) for key, item in value.items())
+    return (prefix + '{\n' + ''.join(catalog_literal(item, f'{child}{key}: ', ',') for key, item in fields)
+            + indent + '}' + suffix + '\n')
+
+
 def render(catalog, internal, remote, modules):
     prefix = {key: value for key, value in catalog.items() if key != 'entries'}
-    lines = [literal(row) for row in catalog['entries']]
     return ('/** Generated from pinned GIS designs, manifests and static Cordis tool declarations. */\n'
             f'export const internalLibraries = {literal(internal)}\n'
             f'export const directoryAliases = {literal(ALIASES)}\n'
-            f'export const deferredRemote = {literal(remote)}\n'
-            f'export const extensionModules = {literal(modules)}\n'
+            f'export const deferredRemote = {literal(remote)}\n' +
+            catalog_literal(modules, 'export const extensionModules = ') +
             '/** Static declarations by canonical owner. Runtime admission is evaluated separately. */\n'
             'export default {\n' +
             ''.join(f'  {key}: {literal(value)},\n' for key, value in prefix.items()) +
-            '  entries: [\n    ' + ',\n    '.join(lines) + ',\n  ],\n}\n')
+            catalog_literal(catalog['entries'], '  entries: ', ',') + '}\n')
 
 
 def render_workflows(rows):

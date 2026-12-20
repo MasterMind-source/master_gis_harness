@@ -92,11 +92,11 @@
               trustedRoots:
                 - !!js process.env.GIS_WORKSPACE_ROOT ?? process.cwd()
               gdalVersion: !!js process.env.GIS_GDAL_VERSION ?? '3.11.5'
-              maxFileBytes: 16777216
-              maxCells: 1000000
-              maxOutputBytes: 16777216
-              memoryBytes: 1073741824
-              timeoutMs: 30000
+              maxFileBytes: 536870912
+              maxCells: 100000000
+              maxOutputBytes: 536870912
+              memoryBytes: 2147483648
+              timeoutMs: 120000
           - id: gis-terrain-surface-model
             name: '@deepseek-ai/dsh-gis-terrain-surface-model'
             config:
@@ -104,11 +104,11 @@
               trustedRoots:
                 - !!js process.env.GIS_WORKSPACE_ROOT ?? process.cwd()
               gdalVersion: !!js process.env.GIS_GDAL_VERSION ?? '3.11.5'
-              maxFileBytes: 16777216
-              maxCells: 1000000
-              maxOutputBytes: 16777216
-              memoryBytes: 1073741824
-              timeoutMs: 30000
+              maxFileBytes: 536870912
+              maxCells: 33554432
+              maxOutputBytes: 536870912
+              memoryBytes: 4294967296
+              timeoutMs: 120000
           - id: gis-terrain-visibility
             name: '@deepseek-ai/dsh-gis-terrain-visibility'
             config:
@@ -116,45 +116,47 @@
               trustedRoots:
                 - !!js process.env.GIS_WORKSPACE_ROOT ?? process.cwd()
               gdalVersion: !!js process.env.GIS_GDAL_VERSION ?? '3.11.5'
-              maxFileBytes: 16777216
-              maxCells: 1000000
-              maxOutputBytes: 16777216
-              memoryBytes: 1073741824
-              timeoutMs: 30000
+              maxFileBytes: 536870912
+              maxCells: 16777216
+              maxOutputBytes: 536870912
+              memoryBytes: 2147483648
+              timeoutMs: 120000
           - id: gis-raster-io
             name: '@deepseek-ai/dsh-gis-raster-io'
             config:
               python: !!js process.env.GIS_BACKEND_PYTHON ?? '/usr/bin/python3'
               trustedRoots:
                 - !!js process.env.GIS_WORKSPACE_ROOT ?? process.cwd()
-              maxFileBytes: 16777216
-              maxCells: 1000000
+              maxFileBytes: 536870912
+              maxCells: 100000000
               memoryBytes: 1073741824
-              timeoutMs: 30000
+              memoryTierGiB: 1
+              timeoutMs: 120000
           - id: gis-raster-statistics
             name: '@deepseek-ai/dsh-gis-raster-statistics'
             config:
               python: !!js process.env.GIS_BACKEND_PYTHON ?? '/usr/bin/python3'
               trustedRoots:
                 - !!js process.env.GIS_WORKSPACE_ROOT ?? process.cwd()
-              maxFileBytes: 16777216
-              maxCells: 1000000
+              maxFileBytes: 536870912
+              maxCells: 9007199254740991
               maxOutputBytes: 8388608
-              memoryBytes: 1073741824
-              timeoutMs: 30000
+              memoryBytes: 2147483648
+              timeoutMs: 120000
               maxZones: 16
-              maxComparisons: 1000000
+              maxComparisons: 100000000
           - id: gis-stat-interpolation
             name: '@deepseek-ai/dsh-gis-stat-interpolation'
             config:
               python: !!js process.env.GIS_BACKEND_PYTHON ?? '/usr/bin/python3'
               trustedRoots:
                 - !!js process.env.GIS_WORKSPACE_ROOT ?? process.cwd()
-              maxFileBytes: 16777216
-              maxCells: 1000000
+              maxFileBytes: 134217728
+              maxCells: 2000000
               maxOutputBytes: 8388608
-              memoryBytes: 1073741824
-              timeoutMs: 30000
+              memoryBytes: 2147483648
+              memoryTierGiB: 2
+              timeoutMs: 120000
               maxSamples: 1000
               maxHullChecks: 1000000
           - id: gis-hydro-flood
@@ -164,11 +166,11 @@
               trustedRoots:
                 - !!js process.env.GIS_WORKSPACE_ROOT ?? process.cwd()
               gdalVersion: !!js process.env.GIS_GDAL_VERSION ?? '3.11.5'
-              maxFileBytes: 16777216
+              maxFileBytes: 33554432
               maxCells: 65536
-              maxOutputBytes: 16777216
+              maxOutputBytes: 33554432
               memoryBytes: 1073741824
-              timeoutMs: 30000
+              timeoutMs: 120000
               grassBinary: !!js process.env.GIS_GRASS_BIN ?? '/usr/bin/grass'
               grassVersion: 8.4.1
           - id: gis-ext-gdal-ogr
@@ -177,11 +179,11 @@
               python: !!js process.env.GIS_BACKEND_PYTHON ?? '/usr/bin/python3'
               workspaceRoot: !!js process.env.GIS_WORKSPACE_ROOT ?? process.cwd()
               gdalVersion: !!js process.env.GIS_GDAL_VERSION ?? '3.11.5'
-              maxFileBytes: 16777216
-              maxCells: 1000000
-              maxOutputBytes: 16777216
-              memoryBytes: 1073741824
-              timeoutMs: 30000
+              maxFileBytes: 536870912
+              maxCells: 100000000
+              maxOutputBytes: 536870912
+              memoryBytes: 2147483648
+              timeoutMs: 120000
               maxFeatures: 1000
           - id: gis-map-production
             name: '@deepseek-ai/dsh-gis-map-production'
@@ -268,7 +270,7 @@
       name: '@deepseek-ai/dsh-gis-plugin-activation'
       config:
         schemaVersion: 1
-        revision: 09dc11bed46590488a408b3de98691c36c2c8694a92d1fb93a65204bdea33d40
+        revision: 87cd6a54d268ef45b99020adf8ee5e22f20981becf4a0799ab0d0214901f3a2c
         entries:
           - id: gis-agent-context
             binding: null
