@@ -18,7 +18,7 @@ export interface Config {
   maxFileBytes: number
   /** Cell limit for connected regions and for intervals without an explicit override. */
   maxCells: number
-  /** Optional interval-only cell limit, at most 8,000,000. */
+  /** Optional interval-only cell limit, subject to output and temporary storage budgets. */
   maxIntervalCells?: number
   /** Maximum regions allowed by the deployment. */
   maxRegions: number

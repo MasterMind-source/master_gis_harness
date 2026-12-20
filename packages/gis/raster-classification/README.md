@@ -24,7 +24,7 @@ This package adds `raster.classify_regions` for one authorized GeoTIFF band. Int
 
 Mount the function plugin through a Cordis row with an absolute Python interpreter and explicitly authorized canonical roots. The supplied interpreter must import GDAL 3.11-compatible `osgeo` bindings and NumPy. The package does not install or redistribute those components.
 
-`maxCells` limits connected regions to at most 262,144 cells. Interval classification inherits that value unless you set `maxIntervalCells` separately, up to 8,000,000. `maxRegions` allows up to 10,000 regions. Receipts are limited to 512 KiB. Set `maxFileBytes` up to 256 MiB per input or output and `maxTempBytes` up to 512 MiB. The snapshot, intermediate files and staged output must fit the [runtime budgets](RUNTIME.md#budgets-and-semantics). Reduce the input extent or region count on `RESOURCE_LIMIT`.
+`maxCells` limits connected regions to at most 262,144 cells. Interval classification inherits that value unless you set `maxIntervalCells` separately. The output and temporary storage budgets also apply to larger inputs. `maxRegions` allows up to 10,000 regions. Receipts are limited to 512 KiB. Set `maxFileBytes` up to 256 MiB per input or output and `maxTempBytes` up to 512 MiB. The snapshot, intermediate files and staged output must fit the [runtime budgets](RUNTIME.md#budgets-and-semantics). Reduce the input extent or region count on `RESOURCE_LIMIT`.
 
 Interval mode uses `[breaks[i], breaks[i+1])`, with the final interval closed on its upper endpoint. Values outside the range, source NoData, invalid mask cells, and nonfinite values become output NoData `0`. `breaks` must be finite and strictly increasing; `classes` must contain one unique positive Byte or UInt16 code per interval. Region mode requires empty interval arrays and `connectivity` `4` or `8`; it labels equal-valued valid cells and does not merge small regions.
 
@@ -37,7 +37,7 @@ The output path must be a new workspace-relative `.tif` or `.tiff` file whose pa
 <details>
 <summary>Implementation internals — click to expand</summary>
 
-The TypeScript plugin owns the sole tool registration and lifecycle. A private Python worker snapshots the input through no-follow directory descriptors, uses GDAL Raster Reclassify for interval mapping and GDAL Polygonize/Rasterize for region labels, then reopens the staged output for grid, mask, value, count, hash, and input-stability QC. On `CANCELLED`, `TIMEOUT` or `TERMINATION_UNKNOWN`, inspect the destination before retrying.
+The TypeScript plugin owns the sole tool registration and lifecycle. A private Python worker snapshots the input through no-follow directory descriptors, uses GDAL Raster Reclassify on bounded tiles for interval mapping and GDAL Polygonize/Rasterize for region labels, then reopens the tiled output for grid, mask, value, count, hash, and input-stability QC. On `CANCELLED`, `TIMEOUT` or `TERMINATION_UNKNOWN`, inspect the destination before retrying.
 
 </details>
 

@@ -1,5 +1,4 @@
 /** CPU-only worker admission and the verified artifact fields exposed to callers. */
-import { createHash } from 'node:crypto'
 import type { ValueSchemaSpec } from '@deepseek-ai/dsh-tools'
 import profile from './backend-profile.json' with { type: 'json' }
 
@@ -49,20 +48,20 @@ type Metric = readonly [name: string, value: number, unit: string, definition: s
  * Encode measurements verified against the exact bytes selected for publication.
  * @param identity - The original tool result's Session and call IDs.
  * @param path - Workspace-relative primary artifact reference.
- * @param bytes - Verified primary artifact bytes.
+ * @param artifact - Primary artifact digest and size from the sandbox output scan.
  * @param metrics - Ordered numeric readings from the primary artifact.
  * @returns Artifact identity and stable GIS receipt fields.
  */
 export function artifactReceipt(identity: { readonly session_id: string; readonly call_id: string },
-  path: string, bytes: Uint8Array, metrics: readonly Metric[]) {
-  const sha256 = createHash('sha256').update(bytes).digest('hex')
+  path: string, artifact: { readonly sha256: string; readonly bytes: number }, metrics: readonly Metric[]) {
+  const { sha256, bytes } = artifact
   const verifiedFacts = metrics.map(([name, value, unit, definition, sourceField]) => ({
     name, value, unit, definition, sourceField, formulaVersion: '1', readbackHash: sha256,
   }))
   return {
     success: true as const, tool: toolName as typeof toolName, plugin: pluginId as typeof pluginId, pluginVersion: '0.1.0',
     sessionId: identity.session_id, callId: identity.call_id,
-    output: { path, sha256, sizeBytes: bytes.byteLength, mediaType: 'image/tiff' },
+    output: { path, sha256, sizeBytes: bytes, mediaType: 'image/tiff' },
     receiptVersion: 'gis.receipt.v2' as const, verifiedFacts,
     deliveryCard: verifiedFacts.map(fact => `${fact.name}=${fact.value} ${fact.unit} (${fact.definition})`).join('\n'),
   }

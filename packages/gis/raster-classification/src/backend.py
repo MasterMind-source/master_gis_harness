@@ -28,10 +28,11 @@ def adjacent(name):
 
 p = adjacent('paths')
 Refusal, require = p.Refusal, p.require
-CEILINGS = {'maxFileBytes': 268435456, 'maxCells': 262144, 'maxIntervalCells': 8000000, 'maxRegions': 10000,
+CEILINGS = {'maxFileBytes': 268435456, 'maxCells': 262144, 'maxIntervalCells': (1 << 53) - 1, 'maxRegions': 10000,
             'maxTempBytes': 536870912, 'memoryBytes': 2147483648, 'timeoutMs': 180000}
 MIB = 1 << 20
 CACHE_BYTES = 16 * MIB
+TILE_SIDE = 256
 FIELDS = {'input', 'output', 'band', 'mode', 'breaks', 'classes', 'connectivity',
           'minimumRegionPixels', 'intervalRule', 'outOfRange', 'nodataPolicy'}
 
@@ -123,108 +124,106 @@ def encode_nodata(value):
 
 def create(path, width, height, dtype, transform, crs):
     from osgeo import gdal
-    ds = gdal.GetDriverByName('GTiff').Create(str(path), width, height, 1, dtype, options=['COMPRESS=NONE', 'BIGTIFF=NO'])
+    options = ['COMPRESS=DEFLATE', 'BIGTIFF=NO', 'TILED=YES',
+               f'BLOCKXSIZE={TILE_SIDE}', f'BLOCKYSIZE={TILE_SIDE}']
+    ds = gdal.GetDriverByName('GTiff').Create(str(path), width, height, 1, dtype, options=options)
     os.chmod(path, 0o600)
-    ds.SetGeoTransform(transform); ds.SetProjection(crs)
-    ds.GetRasterBand(1).SetNoDataValue(0); ds.GetRasterBand(1).Fill(0)
+    ds.SetGeoTransform(transform)
+    ds.SetProjection(crs)
+    ds.GetRasterBand(1).SetNoDataValue(0)
     return ds
 
 
-def window_rows(width):
-    return max(1, min(64, MIB // (width * 32)))
+def windows(width, height):
+    for y in range(0, height, TILE_SIDE):
+        for x in range(0, width, TILE_SIDE):
+            yield x, y, min(TILE_SIDE, width - x), min(TILE_SIDE, height - y)
 
 
-def admit_interval(limits, private, parent, source_bytes, width, height, sample_bytes, block_bytes):
-    """Reserve a full row even when it exceeds the usual window, plus the largest decode block."""
-    cells = width * height
-    # Float64 source and conversion, masks, codes, audit and unique/sort work arrays.
-    buffers = width * window_rows(width) * 64
+def admit_interval(limits, parent, source_bytes, width, height, sample_bytes, block_bytes):
+    """Budget the decode block, tile work arrays and the padded staged GeoTIFF."""
+    buffers = TILE_SIDE ** 2 * 64
     require(128 * MIB + CACHE_BYTES + block_bytes + buffers <= limits['memoryBytes'] // 2,
             'RESOURCE_LIMIT', 'Interval window or decode block exceeds memory budget')
-    # Uncompressed Float64 finite.tif, mapped and classified codes, and staged output.
-    # Reserve a MiB for GeoTIFF headers and strip tables, then check actual sizes before publication.
-    output = cells * sample_bytes
-    intermediates = cells * 8 + 2 * output + MIB
-    require(output <= limits['maxFileBytes'] and source_bytes + intermediates + output <= limits['maxTempBytes'],
+    tiles_x, tiles_y = (width + TILE_SIDE - 1) // TILE_SIDE, (height + TILE_SIDE - 1) // TILE_SIDE
+    output = tiles_x * tiles_y * (TILE_SIDE ** 2 * sample_bytes + 8) + MIB
+    require(width * height * sample_bytes <= limits['maxFileBytes'] and
+            source_bytes + output <= limits['maxTempBytes'],
             'RESOURCE_LIMIT', 'Interval files exceed encoded output or temporary storage budget')
-    same_disk = private.stat().st_dev == os.fstat(parent).st_dev
-    require(shutil.disk_usage(private).free >= intermediates + (output if same_disk else 0)
-            and (same_disk or shutil.disk_usage(parent).free >= output + MIB),
-            'RESOURCE_LIMIT', 'Insufficient space for interval files')
+    require(shutil.disk_usage(parent).free >= output, 'RESOURCE_LIMIT', 'Insufficient space for interval output')
 
 
-def classify_rows(job, src, prepared):
-    """GDAL Reclassify owns threshold mapping; windows normalize invalid cells and audit counts."""
+def source_window(band, window):
+    import numpy as np
+
+    samples = band.ReadAsArray(*window)
+    mask = band.GetMaskBand().ReadAsArray(*window) != 0
+    nodata = band.GetNoDataValue()
+    if nodata is not None:
+        mask &= ~np.isnan(samples) if math.isnan(nodata) else samples != nodata
+    return samples.astype(np.float64, copy=False), mask, np.isfinite(samples)
+
+
+def add_counts(counts, result):
+    import numpy as np
+
+    codes, numbers = np.unique(result[result != 0], return_counts=True)
+    counts.update({str(int(code)): int(number) for code, number in zip(codes, numbers)})
+
+
+def classify_windows(job, source, output):
+    """Map stored samples with GDAL on a bounded MEM tile and write directly to GeoTIFF."""
     import numpy as np
     from osgeo import gdal
-    request = job['request']; band = src.GetRasterBand(request['band'])
-    width, height = src.RasterXSize, src.RasterYSize
-    counts = Counter(); invalid = nonfinite = outside = 0
-    rows = window_rows(width)
-    nodata = band.GetNoDataValue()
-    cleaned = gdal.GetDriverByName('GTiff').Create(str(Path(job['_private'])/'finite.tif'), width, height, 1, gdal.GDT_Float64)
-    cleaned.SetGeoTransform(src.GetGeoTransform()); cleaned.SetProjection(src.GetProjectionRef())
-    def window(y,n):
-        values = band.ReadAsArray(0,y,width,n)
-        mask = band.GetMaskBand().ReadAsArray(0,y,width,n) != 0
-        if nodata is not None:
-            mask &= ~np.isnan(values) if math.isnan(nodata) else values != nodata
-        # Compare the same Float64 values as GDAL at decimal breaks adjacent to Float32 values.
-        return values.astype(np.float64, copy=False), mask, np.isfinite(values)
-    try:
-        for y in range(0,height,rows):
-            check_cancel(job)
-            n = min(rows,height-y)
-            values, mask, finite = window(y,n)
-            invalid += int(np.count_nonzero(~mask)); nonfinite += int(np.count_nonzero(mask & ~finite))
-            cleaned.GetRasterBand(1).WriteArray(np.where(mask & finite, values, 0),0,y)
-        cleaned.FlushCache()
-        mapped = None
-        if request['mode'] == 'INTERVAL_CLASSIFY':
-            # No model-supplied mapping text reaches GDAL. Invalid cells are normalized
-            # independently because GDAL 3.11 NaN interval parsing is ambiguous.
-            mapping = ';'.join('['+repr(float(a))+','+repr(float(b))+(']' if i==len(request['classes'])-1 else ')')+'='+str(code) for i,(a,b,code) in enumerate(zip(request['breaks'],request['breaks'][1:],request['classes'])))+';DEFAULT=0'
-            def progress(complete,message,data):
-                check_cancel(job)
-                return 1
-            with gdal.Run('raster','reclassify',input=cleaned,output=str(Path(job['_private'])/'mapped.tif'),output_format='GTiff',creation_option=['COMPRESS=NONE','TILED=NO'],mapping=mapping,output_data_type=gdal.GetDataTypeName(prepared.GetRasterBand(1).DataType),progress=progress) as algorithm:
-                mapped = algorithm.Output()
-                for y in range(0,height,rows):
-                    check_cancel(job); n=min(rows,height-y)
-                    values,mask,finite=window(y,n); good=mask & finite
-                    result=mapped.GetRasterBand(1).ReadAsArray(0,y,width,n)
-                    result[~good]=0
-                    in_domain=(values>=request['breaks'][0]) & (values<=request['breaks'][-1])
-                    outside+=int(np.count_nonzero(good & ~in_domain))
-                    # Independently check the generated native mappings, including all endpoints.
-                    expected=np.zeros((n,width),dtype=np.uint16)
-                    for i,code in enumerate(request['classes']):
-                        expected[good & (values>=request['breaks'][i]) & ((values<=request['breaks'][i+1]) if i==len(request['classes'])-1 else (values<request['breaks'][i+1]))]=code
-                    require(bool(np.array_equal(result,expected)),'OUTPUT_QC_FAILED','GDAL interval mapping disagrees with the frozen endpoint rules')
-                    codes,numbers=np.unique(result[result!=0],return_counts=True)
-                    counts.update({str(int(k)):int(v) for k,v in zip(codes,numbers)})
-                    prepared.GetRasterBand(1).WriteArray(result,0,y)
+
+    request = job['request']
+    band = source.GetRasterBand(request['band'])
+    target = output.GetRasterBand(1)
+    interval = request['mode'] == 'INTERVAL_CLASSIFY'
+    if interval:
+        breaks, classes = request['breaks'], request['classes']
+        mapping = ';'.join(
+            '[' + repr(float(a)) + ',' + repr(float(b)) + (']' if i == len(classes) - 1 else ')') + '=' + str(code)
+            for i, (a, b, code) in enumerate(zip(breaks, breaks[1:], classes))
+        ) + ';DEFAULT=0'
+        dtype = gdal.GetDataTypeName(target.DataType)
+        driver = gdal.GetDriverByName('MEM')
+    counts = Counter()
+    invalid = nonfinite = outside = 0
+    for window in windows(source.RasterXSize, source.RasterYSize):
+        check_cancel(job)
+        x, y, width, height = window
+        values, mask, finite = source_window(band, window)
+        good = mask & finite
+        invalid += int(np.count_nonzero(~mask))
+        nonfinite += int(np.count_nonzero(mask & ~finite))
+        if interval:
+            in_domain = (values >= breaks[0]) & (values <= breaks[-1])
+            outside += int(np.count_nonzero(good & ~in_domain))
+            with driver.Create('', width, height, 1, gdal.GDT_Float64) as tile:
+                tile.GetRasterBand(1).WriteArray(np.where(good, values, 0))
+                with gdal.Run('raster', 'reclassify', input=tile, output='', output_format='MEM',
+                              mapping=mapping, output_data_type=dtype) as algorithm:
+                    mapped = algorithm.Output()
+                    result = mapped.GetRasterBand(1).ReadAsArray(0, 0, width, height)
+            result[~good] = 0
         else:
-            for y in range(0,height,rows):
-                check_cancel(job); n=min(rows,height-y)
-                values,mask,finite=window(y,n); good=mask & finite
-                require(bool(np.all((values[good]>=1) & (values[good]<=65535) & (values[good]==np.floor(values[good])))),'CLASS_CODE_INVALID','Region input valid cells must be positive integral UInt16 codes')
-                result=np.where(good,values,0).astype(np.uint16)
-                codes,numbers=np.unique(result[result!=0],return_counts=True)
-                counts.update({str(int(k)):int(v) for k,v in zip(codes,numbers)})
-                prepared.GetRasterBand(1).WriteArray(result,0,y)
-        prepared.FlushCache()
-        return dict(sorted(counts.items(),key=lambda x:int(x[0]))),invalid,nonfinite,outside
-    finally:
-        cleaned.Close()
+            selected = values[good]
+            require(bool(np.all((selected >= 1) & (selected <= 65535) & (selected == np.floor(selected)))),
+                    'CLASS_CODE_INVALID', 'Region input valid cells must be positive integral UInt16 codes')
+            result = np.where(good, values, 0).astype(np.uint16)
+        add_counts(counts, result)
+        target.WriteArray(result, x, y)
+    output.FlushCache()
+    return dict(sorted(counts.items(), key=lambda entry: int(entry[0]))), invalid, nonfinite, outside
 
 
 def regions(job, prepared, output):
     """GDAL owns connected-component discovery and pixel-center rasterization."""
     from osgeo import gdal, ogr, osr
     reference = osr.SpatialReference(); reference.ImportFromWkt(prepared.GetProjectionRef())
-    vector = ogr.GetDriverByName('Memory').CreateDataSource('regions')
-    layer = vector.CreateLayer('regions', srs=reference, geom_type=ogr.wkbPolygon)
+    vector = ogr.GetDriverByName('GPKG').CreateDataSource(str(Path(job['_private']) / 'regions.gpkg'))
+    layer = vector.CreateLayer('regions', srs=reference, geom_type=ogr.wkbPolygon, options=['SPATIAL_INDEX=NO'])
     layer.CreateField(ogr.FieldDefn('class', ogr.OFTInteger))
     layer.CreateField(ogr.FieldDefn('label', ogr.OFTInteger))
     options = ['8CONNECTED=8'] if job['request']['connectivity'] == 8 else []
@@ -233,6 +232,7 @@ def regions(job, prepared, output):
         require(layer.GetFeatureCount() <= job['limits']['maxRegions'], 'RESOURCE_LIMIT', 'Region count exceeds host budget')
         return 1
     try:
+        layer.StartTransaction()
         require(gdal.Polygonize(prepared.GetRasterBand(1), prepared.GetRasterBand(1).GetMaskBand(), layer, 0, options, callback=progress) == 0, 'BACKEND_ERROR', 'GDAL Polygonize failed')
         count = layer.GetFeatureCount()
         require(count <= job['limits']['maxRegions'], 'RESOURCE_LIMIT', 'Region count exceeds host budget')
@@ -242,16 +242,18 @@ def regions(job, prepared, output):
             check_cancel(job)
             feature.SetField('label', index); layer.SetFeature(feature)
             groups.append({'id': index, 'classCode': feature.GetField('class')})
+        layer.CommitTransaction()
         layer.ResetReading()
         if count:
-            require(gdal.RasterizeLayer(output, [1], layer, options=['ATTRIBUTE=label'], callback=progress) == 0, 'BACKEND_ERROR', 'GDAL Rasterize failed')
+            require(gdal.RasterizeLayer(output, [1], layer, options=['ATTRIBUTE=label', f'CHUNKYSIZE={TILE_SIDE}'],
+                                        callback=progress) == 0, 'BACKEND_ERROR', 'GDAL Rasterize failed')
         output.FlushCache()
         return groups
     finally:
-        vector = None
+        vector.Close()
 
 
-def readback(job, source, prepared, path, expected_counts, groups):
+def readback(job, source, prepared, dtype, path, expected_counts, groups):
     import numpy as np
     from osgeo import gdal, osr
     result = gdal.OpenEx(str(path), gdal.OF_RASTER | gdal.OF_READONLY, allowed_drivers=['GTiff'], sibling_files=[path.name], open_options=['GEOREF_SOURCES=INTERNAL'])
@@ -261,26 +263,35 @@ def readback(job, source, prepared, path, expected_counts, groups):
         a.ImportFromWkt(source.GetProjectionRef()); b.ImportFromWkt(result.GetProjectionRef())
         require(result.RasterXSize == source.RasterXSize and result.RasterYSize == source.RasterYSize and result.GetGeoTransform() == source.GetGeoTransform() and a.IsSame(b), 'OUTPUT_QC_FAILED', 'Output grid or CRS changed')
         band = result.GetRasterBand(1)
-        require(result.RasterCount == 1 and band.GetNoDataValue() == 0 and band.DataType == prepared.GetRasterBand(1).DataType, 'OUTPUT_QC_FAILED', 'Output encoding differs from admitted encoding')
+        require(result.RasterCount == 1 and band.GetNoDataValue() == 0 and band.DataType == dtype, 'OUTPUT_QC_FAILED', 'Output encoding differs from admitted encoding')
         counts = Counter(); region_counts = Counter()
         mapping = np.zeros(len(groups)+1, dtype=np.uint16)
         for group in groups:
             mapping[group['id']] = group['classCode']
-        for y in range(result.RasterYSize):
+        request = job['request']
+        if prepared is None:
+            source_band = source.GetRasterBand(request['band'])
+            breaks = np.asarray(request['breaks'], dtype=np.float64)
+            classes = np.asarray(request['classes'], dtype=np.uint16)
+        for window in windows(result.RasterXSize, result.RasterYSize):
             check_cancel(job)
-            expected = prepared.GetRasterBand(1).ReadAsArray(0, y, result.RasterXSize, 1)
-            actual = band.ReadAsArray(0, y, result.RasterXSize, 1)
-            require(bool(np.all((band.GetMaskBand().ReadAsArray(0,y,result.RasterXSize,1)!=0) == (expected!=0))), 'OUTPUT_QC_FAILED', 'Output validity mask changed')
-            if job['request']['mode'] == 'CONNECTED_REGIONS':
+            actual = band.ReadAsArray(*window)
+            if prepared is not None:
+                expected = prepared.GetRasterBand(1).ReadAsArray(*window)
                 require(int(actual.max()) <= len(groups), 'OUTPUT_QC_FAILED', 'Unknown region ID in output')
-                require(bool(np.array_equal(mapping[actual], expected)), 'OUTPUT_QC_FAILED', 'Region output does not preserve class membership')
-                ids, numbers = np.unique(actual[actual!=0], return_counts=True)
-                region_counts.update({str(int(i)):int(n) for i,n in zip(ids,numbers)})
+                ids, numbers = np.unique(actual[actual != 0], return_counts=True)
+                region_counts.update({str(int(i)): int(n) for i, n in zip(ids, numbers)})
                 actual = mapping[actual]
             else:
-                require(bool(np.array_equal(actual, expected)), 'OUTPUT_QC_FAILED', 'Output pixels differ from classified windows')
-            codes, numbers = np.unique(actual[actual!=0], return_counts=True)
-            counts.update({str(int(i)):int(n) for i,n in zip(codes,numbers)})
+                values, mask, finite = source_window(source_band, window)
+                good = mask & finite & (values >= breaks[0]) & (values <= breaks[-1])
+                bins = np.searchsorted(breaks[1:-1], values[good], side='right')
+                expected = np.zeros(actual.shape, dtype=np.uint16)
+                expected[good] = classes[bins]
+            require(bool(np.array_equal(actual, expected)), 'OUTPUT_QC_FAILED', 'Output pixels differ from classified windows')
+            require(bool(np.array_equal(band.GetMaskBand().ReadAsArray(*window) != 0, expected != 0)),
+                    'OUTPUT_QC_FAILED', 'Output validity mask changed')
+            add_counts(counts, actual)
         require(dict(counts) == expected_counts and len(region_counts) == len(groups), 'OUTPUT_QC_FAILED', 'Readback count conservation failed')
         for group in groups:
             group['pixels'] = region_counts[str(group['id'])]
@@ -318,7 +329,8 @@ def operate(job):
     if 'GDAL_CACHEMAX' in os.environ:
         cache_bytes = min(cache_bytes, int(os.environ['GDAL_CACHEMAX']) << 20)
     gdal.SetCacheMax(cache_bytes)
-    with ExitStack() as stack, tempfile.TemporaryDirectory(prefix='classification-', dir=job['tempRoot']) as private_name:
+    scratch = job.get('diskScratchRoot', job['tempRoot'])
+    with tempfile.TemporaryDirectory(prefix='classification-', dir=scratch) as private_name, ExitStack() as stack:
         private = Path(private_name); job['_private'] = private_name
         image, digest, source_bytes, verify = snapshot(job, private, stack)
         source = gdal.OpenEx(str(image), gdal.OF_RASTER | gdal.OF_READONLY, allowed_drivers=['GTiff'], sibling_files=['input.tif'], open_options=['GEOREF_SOURCES=INTERNAL'])
@@ -339,7 +351,8 @@ def operate(job):
         band = source.GetRasterBand(request['band'])
         require(band.DataType in (gdal.GDT_Byte,gdal.GDT_UInt16,gdal.GDT_Int16,gdal.GDT_UInt32,gdal.GDT_Int32,gdal.GDT_Float32,gdal.GDT_Float64) and band.GetColorTable() is None and band.GetColorInterpretation() in (gdal.GCI_Undefined,gdal.GCI_GrayIndex), 'CLASS_CODE_INVALID', 'Only unpaletted real scalar bands are supported')
         block = band.GetBlockSize()
-        block_bytes = block[0] * block[1] * 8
+        interleaved_bands = source.RasterCount if source.GetMetadataItem('INTERLEAVE', 'IMAGE_STRUCTURE') == 'PIXEL' else 1
+        block_bytes = block[0] * block[1] * 8 * interleaved_bands
         require(block_bytes <= limits['memoryBytes']//8, 'RESOURCE_LIMIT', 'Raster decode block exceeds memory budget')
         require(band.GetScale() in (None,1) and band.GetOffset() in (None,0), 'SCHEMA_INVALID', 'Scaled or offset rasters require explicit ingestion; thresholds apply to stored values')
         dtype = gdal.GDT_UInt16 if request['mode']=='CONNECTED_REGIONS' or max(request['classes'])>255 else gdal.GDT_Byte
@@ -353,27 +366,22 @@ def operate(job):
         else:
             raise Refusal('OUTPUT_EXISTS','Output already exists')
         if interval:
-            admit_interval(limits, private, parent, source_bytes, width, height, gdal.GetDataTypeSize(dtype) // 8, block_bytes)
-        prepared = create(private/'classified.tif',width,height,dtype,gt,crs); stack.callback(prepared.Close)
-        counts, invalid, nonfinite, outside = classify_rows(job,source,prepared)
+            admit_interval(limits, parent, source_bytes, width, height, gdal.GetDataTypeSize(dtype) // 8, block_bytes)
         stage_path = Path(tempfile.mkdtemp(prefix='.classification-', dir=f'/proc/self/fd/{parent}'))
         stage_fd = os.open(str(stage_path), os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
         stack.callback(os.close, stage_fd)
         stack.callback(shutil.rmtree, stage_path, ignore_errors=True)
         output_path = stage_path/'result.tif'
         groups = []
-        if request['mode']=='CONNECTED_REGIONS':
-            output = create(output_path,width,height,dtype,gt,crs)
-            try:
-                groups = regions(job,prepared,output)
-            finally:
-                output.Close()
-        else:
-            prepared.FlushCache()
-            # GDAL CreateCopy retains the admitted grid and explicit output NoData.
-            output = gdal.GetDriverByName('GTiff').CreateCopy(str(output_path), prepared, options=['COMPRESS=NONE','BIGTIFF=NO'])
-            output.Close(); os.chmod(output_path,0o600)
-        groups = readback(job,source,prepared,output_path,counts,groups)
+        prepared = None
+        with create(output_path, width, height, dtype, gt, crs) as output:
+            if interval:
+                counts, invalid, nonfinite, outside = classify_windows(job, source, output)
+            else:
+                prepared = stack.enter_context(create(private / 'classified.tif', width, height, dtype, gt, crs))
+                counts, invalid, nonfinite, outside = classify_windows(job, source, prepared)
+                groups = regions(job, prepared, output)
+        groups = readback(job, source, prepared, dtype, output_path, counts, groups)
         valid = sum(counts.values())
         require(valid+invalid+nonfinite+outside == width*height, 'OUTPUT_QC_FAILED','Pixel conservation failed')
         output_bytes = output_path.stat().st_size

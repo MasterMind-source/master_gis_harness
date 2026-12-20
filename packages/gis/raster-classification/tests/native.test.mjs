@@ -129,7 +129,7 @@ test('Loader rolls back partial registration and reloads both budget profiles fr
   const root = await mkdtemp(join(tmpdir(), 'classification-loader-'))
   const ctx = new Context()
   const legacy = { ...configFor(root), maxCells: 262144, maxTempBytes: 134217728, memoryBytes: 2147483648 }
-  const expanded = { ...legacy, maxFileBytes: 268435456, maxTempBytes: 536870912, maxIntervalCells: 8000000 }
+  const expanded = { ...legacy, maxFileBytes: 268435456, maxTempBytes: 536870912, maxIntervalCells: 9000000 }
   const entry = process.env.GIS_TEST_PACKAGE_ENTRY
   const id = 'gis-raster-classification'
   const schemas = () => ctx.tools.schemas().map(tool => tool.name)
@@ -161,7 +161,8 @@ test('Loader rolls back partial registration and reloads both budget profiles fr
     assert.deepEqual(schemas(), [])
     await unload()
     for (const field of ['maxCells', 'maxIntervalCells', 'maxFileBytes', 'maxTempBytes', 'maxRegions']) {
-      await assert.rejects(load({ ...expanded, [field]: expanded[field] + 1 }), new RegExp(field))
+      const invalid = field === 'maxIntervalCells' ? Number.MAX_SAFE_INTEGER + 1 : expanded[field] + 1
+      await assert.rejects(load({ ...expanded, [field]: invalid }), new RegExp(field))
       await unload()
     }
     await fixture(ctx, root)

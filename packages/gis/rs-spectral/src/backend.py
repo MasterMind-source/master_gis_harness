@@ -1,15 +1,11 @@
-"""Compute McFeeters NDWI on a verified physical reflectance grid."""
-from hashlib import sha256
+"""Compute and verify spectral indices by tile on a physical reflectance grid."""
+from hashlib import file_digest
 import json
 import math
 from pathlib import Path
 import os
 import resource
 import sys
-
-PROFILE = json.loads(Path('/input/backend-profile.json').read_text())
-LIMITS = PROFILE['limits']
-
 
 class Refusal(Exception):
     pass
@@ -20,15 +16,16 @@ def require(condition, code):
         raise Refusal(code)
 
 
-def backend():
+def backend(profile):
+    limits = profile['limits']
     _, as_hard = resource.getrlimit(resource.RLIMIT_AS)
-    as_limit = LIMITS['addressSpaceBytes']
+    as_limit = limits['addressSpaceBytes']
     if as_hard != resource.RLIM_INFINITY:
         as_limit = min(as_limit, as_hard)
     for kind, value in (
         (resource.RLIMIT_AS, as_limit),
-        (resource.RLIMIT_CPU, LIMITS['cpuSeconds']),
-        (resource.RLIMIT_FSIZE, LIMITS['maxRasterOutputBytes']),
+        (resource.RLIMIT_CPU, limits['cpuSeconds']),
+        (resource.RLIMIT_FSIZE, limits['maxRasterOutputBytes']),
         (resource.RLIMIT_CORE, 0),
     ):
         resource.setrlimit(kind, (value, value))
@@ -38,22 +35,23 @@ def backend():
     import numpy as np
     gdal.UseExceptions()
     osr.UseExceptions()
-    cache_bytes = LIMITS['gdalCacheBytes']
+    cache_bytes = limits['gdalCacheBytes']
     if 'GDAL_CACHEMAX' in os.environ:
         cache_bytes = min(cache_bytes, int(os.environ['GDAL_CACHEMAX']) << 20)
     gdal.SetCacheMax(cache_bytes)
     version = gdal.VersionInfo('RELEASE_NAME')
     proj = '.'.join(map(str, (osr.GetPROJVersionMajor(), osr.GetPROJVersionMinor(), osr.GetPROJVersionMicro())))
-    db = Path('/usr/share/proj/proj.db')
-    require(version == PROFILE['gdal'] and proj == PROFILE['proj'] and np.__version__ == PROFILE['numpy']
-            and sha256(db.read_bytes()).hexdigest() == PROFILE['projDatabaseSha256'], 'BACKEND_UNAVAILABLE')
+    with Path('/usr/share/proj/proj.db').open('rb') as db:
+        db_sha = file_digest(db, 'sha256').hexdigest()
+    require(version == profile['gdal'] and proj == profile['proj'] and np.__version__ == profile['numpy']
+            and db_sha == profile['projDatabaseSha256'], 'BACKEND_UNAVAILABLE')
     require(gdal.GetDriverByName('GTiff') is not None,
             'BACKEND_UNAVAILABLE')
     return gdal, osr, np
 
 
 
-def open_grid(gdal, osr, path):
+def open_grid(gdal, osr, path, limits):
     with path.open('rb') as file:
         require(file.read(4) in (b'II*\x00', b'MM\x00*'), 'INVALID_RASTER')
     try:
@@ -62,8 +60,8 @@ def open_grid(gdal, osr, path):
         raise Refusal('INVALID_RASTER') from exc
     require(dataset.GetFileList() == [str(path)] and not dataset.GetSubDatasets(), 'INVALID_RASTER')
     width, height = dataset.RasterXSize, dataset.RasterYSize
-    require(0 < width <= LIMITS['maxDimension'] and 0 < height <= LIMITS['maxDimension']
-            and width * height <= LIMITS['maxPixels'], 'BUDGET_EXCEEDED')
+    require(0 < width <= limits['maxDimension'] and 0 < height <= limits['maxDimension']
+            and width * height <= limits['maxPixels'], 'BUDGET_EXCEEDED')
     transform = dataset.GetGeoTransform(can_return_null=True)
     crs = dataset.GetSpatialRef()
     registration = dataset.GetMetadataItem('AREA_OR_POINT')
@@ -82,7 +80,13 @@ def open_grid(gdal, osr, path):
 
 
 DENOMINATOR_MINIMUM = 1e-6
-ROW_BLOCK = 128
+TILE_SIDE = 256
+
+
+def windows(width, height):
+    for y in range(0, height, TILE_SIDE):
+        for x in range(0, width, TILE_SIDE):
+            yield x, y, min(TILE_SIDE, width - x), min(TILE_SIDE, height - y)
 
 
 def source_band(gdal, source, index, role):
@@ -98,8 +102,8 @@ def source_band(gdal, source, index, role):
     return band
 
 
-def stripe(gdal, np, band, width, row, height):
-    values = band.ReadAsArray(0,row,width,height).astype(np.float64)
+def read_window(gdal, np, band, window):
+    values = band.ReadAsArray(*window).astype(np.float64)
     marker = band.GetNoDataValue()
     nodata = np.zeros(values.shape,dtype=bool)
     if marker is not None:
@@ -108,7 +112,7 @@ def stripe(gdal, np, band, width, row, height):
     eligible = ~(nodata | nonfinite)
     masked = np.zeros(values.shape,dtype=bool)
     if band.GetMaskFlags() in (0,gdal.GMF_PER_DATASET):
-        masked = (band.GetMaskBand().ReadAsArray(0,row,width,height) == 0) & eligible
+        masked = (band.GetMaskBand().ReadAsArray(*window) == 0) & eligible
     valid = eligible & ~masked
     out_of_nominal = valid & ((values < 0) | (values > 1))
     counts = dict(noData=np.count_nonzero(nodata), nonfinite=np.count_nonzero(nonfinite),
@@ -117,9 +121,9 @@ def stripe(gdal, np, band, width, row, height):
     return values,valid,counts
 
 
-def index_rows(gdal, np, visible, nir, ndvi, width, row, height):
-    v,visible_valid,visible_counts = stripe(gdal,np,visible,width,row,height)
-    n,nir_valid,nir_counts = stripe(gdal,np,nir,width,row,height)
+def index_window(gdal, np, visible, nir, ndvi, window):
+    v,visible_valid,visible_counts = read_window(gdal, np, visible, window)
+    n,nir_valid,nir_counts = read_window(gdal, np, nir, window)
     paired = visible_valid & nir_valid
     # Only evaluate finite, unmasked pairs, including any valid signed reflectance.
     denominators = v[paired] + n[paired]
@@ -144,8 +148,13 @@ def add_counts(total,counts):
         total[key] = total.get(key,0) + int(value)
 
 
-def compute(gdal, osr, np, request):
-    source,crs,grid = open_grid(gdal,osr,Path('/input/reflectance.tif'))
+def compute(gdal, osr, np, request, input_path, output_dir, limits):
+    source,crs,grid = open_grid(gdal, osr, input_path, limits)
+    with source:
+        return compute_grid(gdal, osr, np, request, source, crs, grid, output_dir, limits)
+
+
+def compute_grid(gdal, osr, np, request, source, crs, grid, output_dir, limits):
     width,height = grid['dimensions']
     require(request.get('index') in ('ndvi', 'NDWI_MCFEETERS'), 'BAND_INVALID')
     ndvi = request['index'] == 'ndvi'
@@ -155,12 +164,13 @@ def compute(gdal, osr, np, request):
             and all(type(index) is int for index in band_map.values())
             and band_map[visible_role] != band_map['nir'], 'BAND_INVALID')
     index_name = 'ndvi' if ndvi else 'NDWI_MCFEETERS'
-    output = '/output/ndvi.tif' if ndvi else '/output/ndwi.tif'
+    output = output_dir / ('ndvi.tif' if ndvi else 'ndwi.tif')
     visible,nir = [source_band(gdal,source,request['bandMap'][role],role) for role in (visible_role,'nir')]
     output_counts,visible_counts,nir_counts = {},{},{}
     minimum = maximum = None
-    options = ['TILED=YES','COMPRESS=DEFLATE','PREDICTOR=3','NUM_THREADS=1','BIGTIFF=NO']
-    with gdal.GetDriverByName('GTiff').Create(output,width,height,1,gdal.GDT_Float32,options=options) as out:
+    options = ['TILED=YES', f'BLOCKXSIZE={TILE_SIDE}', f'BLOCKYSIZE={TILE_SIDE}',
+               'COMPRESS=DEFLATE', 'PREDICTOR=3', 'NUM_THREADS=1', 'BIGTIFF=NO']
+    with gdal.GetDriverByName('GTiff').Create(str(output),width,height,1,gdal.GDT_Float32,options=options) as out:
         out.SetGeoTransform(grid['geotransform'])
         out.SetSpatialRef(crs)
         out.SetMetadataItem('AREA_OR_POINT',grid['pixelRegistration'])
@@ -168,31 +178,32 @@ def compute(gdal, osr, np, request):
         band.SetDescription(index_name)
         band.SetUnitType('1')
         band.SetNoDataValue(float('nan'))
-        for row in range(0,height,ROW_BLOCK):
-            values,counts,input_counts,(low,high) = index_rows(gdal,np,visible,nir,ndvi,width,row,min(ROW_BLOCK,height-row))
+        for window in windows(width, height):
+            x, y, _, _ = window
+            values,counts,input_counts,(low,high) = index_window(gdal, np, visible, nir, ndvi, window)
             add_counts(output_counts,counts)
             for total,new_counts in zip((visible_counts,nir_counts),input_counts,strict=True):
                 add_counts(total,new_counts)
             if low is not None:
                 minimum = low if minimum is None else min(minimum,low)
                 maximum = high if maximum is None else max(maximum,high)
-            band.WriteArray(values,0,row)
-    verified,vcrs,vgrid = open_grid(gdal,osr,Path(output))
-    require(vcrs.IsSame(crs) and verified.RasterCount == 1 and
-            all(vgrid[key]==grid[key] for key in ('dimensions','geotransform','pixelRegistration')), 'OUTPUT_QC_FAILED')
-    band = verified.GetRasterBand(1)
-    marker = band.GetNoDataValue()
-    require(band.DataType==gdal.GDT_Float32 and marker is not None and math.isnan(marker)
-            and band.GetDescription()==index_name and band.GetUnitType()=='1', 'OUTPUT_QC_FAILED')
-    readback_valid = readback_outside = 0
-    for row in range(0,height,ROW_BLOCK):
-        size = min(ROW_BLOCK,height-row)
-        expect,*_ = index_rows(gdal,np,visible,nir,ndvi,width,row,size)
-        stored = band.ReadAsArray(0,row,width,size)
-        require(np.array_equal(stored,expect,equal_nan=True), 'OUTPUT_QC_FAILED')
-        finite = stored[np.isfinite(stored)]
-        readback_valid += finite.size
-        readback_outside += int(np.count_nonzero(np.abs(finite) > 1))
+            band.WriteArray(values, x, y)
+    verified,vcrs,vgrid = open_grid(gdal, osr, output, limits)
+    with verified:
+        require(vcrs.IsSame(crs) and verified.RasterCount == 1 and
+                all(vgrid[key] == grid[key] for key in ('dimensions', 'geotransform', 'pixelRegistration')), 'OUTPUT_QC_FAILED')
+        band = verified.GetRasterBand(1)
+        marker = band.GetNoDataValue()
+        require(band.DataType == gdal.GDT_Float32 and marker is not None and math.isnan(marker)
+                and band.GetDescription() == index_name and band.GetUnitType() == '1', 'OUTPUT_QC_FAILED')
+        readback_valid = readback_outside = 0
+        for window in windows(width, height):
+            expect, *_ = index_window(gdal, np, visible, nir, ndvi, window)
+            stored = band.ReadAsArray(*window)
+            require(np.array_equal(stored, expect, equal_nan=True), 'OUTPUT_QC_FAILED')
+            finite = stored[np.isfinite(stored)]
+            readback_valid += finite.size
+            readback_outside += int(np.count_nonzero(np.abs(finite) > 1))
     require((readback_valid, readback_outside) == (output_counts['valid'], output_counts['outsideNominal']),
             'OUTPUT_QC_FAILED')
     output_counts.update(valid=readback_valid, outsideNominal=readback_outside)
@@ -202,11 +213,14 @@ def compute(gdal, osr, np, request):
 
 def main():
     try:
-        gdal, osr, np = backend()
+        input_dir = Path('/input')
+        profile = json.loads((input_dir / 'backend-profile.json').read_text())
+        gdal, osr, np = backend(profile)
         if sys.argv[1:] == ['--probe']:
             result = dict(status='ready', build='GDAL 3.11.5 / PROJ 9.6.2 / NumPy 2.3.5')
         else:
-            result = compute(gdal,osr,np,json.loads(Path('/input/request.json').read_text()))
+            request = json.loads((input_dir / 'request.json').read_text())
+            result = compute(gdal, osr, np, request, input_dir / 'reflectance.tif', Path('/output'), profile['limits'])
     except Refusal as exc:
         result = dict(status='error',code=str(exc))
     except Exception:

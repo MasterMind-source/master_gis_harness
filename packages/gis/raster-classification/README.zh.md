@@ -24,7 +24,7 @@ kind: package-bundle
 
 通过 Cordis row 挂载函数插件，并提供绝对 Python 解释器和明确授权的规范根目录。解释器必须能导入兼容 GDAL 3.11 的 `osgeo` 绑定和 NumPy。本包不安装或再分发这些组件。
 
-`maxCells` 限制连通区域模式的像元数，上限为 262,144。区间模式默认沿用该值，也可单独设置 `maxIntervalCells`，上限为 8,000,000。`maxRegions` 最多允许 10,000 个区域。回执上限为 512 KiB。单个输入或输出文件的 `maxFileBytes` 上限为 256 MiB，`maxTempBytes` 上限为 512 MiB。快照、中间文件和待发布结果必须同时满足[运行时预算](RUNTIME.md#budgets-and-semantics)。出现 `RESOURCE_LIMIT` 时请缩小输入范围或减少区域数量。
+`maxCells` 限制连通区域模式的像元数，上限为 262,144。区间模式默认沿用该值，也可单独设置 `maxIntervalCells`。更大的输入也须满足输出和临时磁盘预算。`maxRegions` 最多允许 10,000 个区域。回执上限为 512 KiB。单个输入或输出文件的 `maxFileBytes` 上限为 256 MiB，`maxTempBytes` 上限为 512 MiB。快照、中间文件和待发布结果必须同时满足[运行时预算](RUNTIME.md#budgets-and-semantics)。出现 `RESOURCE_LIMIT` 时请缩小输入范围或减少区域数量。
 
 区间模式使用 `[breaks[i], breaks[i+1])`，最后一个区间包含上边界。范围外值、源 NoData、无效 mask 像元和非有限值会成为输出 NoData `0`。`breaks` 必须有限且严格递增；`classes` 必须为每个区间提供唯一正 Byte 或 UInt16 编码。区域模式要求区间数组为空，并要求 `connectivity` 为 `4` 或 `8`；它标记相同有效值像元，不合并小区域。
 
@@ -37,7 +37,7 @@ kind: package-bundle
 <details>
 <summary>Implementation internals — click to expand</summary>
 
-TypeScript 插件负责唯一 Tool 注册和生命周期。私有 Python Worker 通过禁止跟随链接的目录描述符快照输入，使用 GDAL Raster Reclassify 进行区间映射，使用 GDAL Polygonize/Rasterize 生成区域标记，然后在发布前重新打开暂存结果进行格网、mask、值域、计数、哈希和输入稳定性 QC。收到 `CANCELLED`、`TIMEOUT` 或 `TERMINATION_UNKNOWN` 后，请先检查目标文件再重试。
+TypeScript 插件负责唯一 Tool 注册和生命周期。私有 Python Worker 通过禁止跟随链接的目录描述符快照输入，在有界瓦片内使用 GDAL Raster Reclassify 进行区间映射，使用 GDAL Polygonize/Rasterize 生成区域标记，然后在发布前重新打开瓦片化输出进行格网、mask、值域、计数、哈希和输入稳定性 QC。收到 `CANCELLED`、`TIMEOUT` 或 `TERMINATION_UNKNOWN` 后，请先检查目标文件再重试。
 
 </details>
 

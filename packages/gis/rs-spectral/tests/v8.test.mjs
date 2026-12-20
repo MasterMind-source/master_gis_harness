@@ -3,6 +3,8 @@ import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import fsPromises from 'node:fs/promises'
+import { syncBuiltinESMExports } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -74,7 +76,19 @@ test('the registered tool publishes measured evidence and rejects pending reflec
   await assert.rejects(registered.execute({ ...args, ...invalid, output: 'runs/refused' }, execution), /UNIT_INVALID/)
   assert.deepEqual(readdirSync(join(root, 'runs')), [])
 
-  const result = await registered.execute({ ...args, output: 'runs/verified' }, execution)
+  const readFile = fsPromises.readFile
+  const guard = t.mock.method(fsPromises, 'readFile', (path, ...options) => {
+    assert.doesNotMatch(String(path), /[/\\]ndvi\.tif$/u, 'The host must hand off the raster by path')
+    return readFile(path, ...options)
+  })
+  syncBuiltinESMExports()
+  let result
+  try {
+    result = await registered.execute({ ...args, output: 'runs/verified' }, execution)
+  } finally {
+    guard.mock.restore()
+    syncBuiltinESMExports()
+  }
   assert.deepEqual(validateJsonSchemaValue(registered.output.schema, result), [])
   assert.ok(validateJsonSchemaValue(registered.output.schema, { ...result, verifiedFacts: 3 }).length)
   for (const port of contract.outputs) assert.equal(typeof result[port.name], 'string')

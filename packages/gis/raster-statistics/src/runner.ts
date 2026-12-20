@@ -1,5 +1,5 @@
 /** Sandboxed worker execution and bounded receipt validation. @module */
-import { SandboxError, withWorkspace } from '@deepseek-ai/dsh-gis-sandbox-runner'
+import { resolveSandboxBudget, SandboxError, withWorkspace } from '@deepseek-ai/dsh-gis-sandbox-runner'
 import type { Context } from '@deepseek-ai/cordis'
 
 import { isAbsolute, resolve, sep } from 'node:path'
@@ -8,7 +8,7 @@ import { failure, parseReceipt } from './schema.ts'
 import type { CallIdentity, Receipt, Request } from './schema.ts'
 
 const ceilings = {
-  maxFileBytes: 536870912, maxCells: 100000000, maxZones: 100000, maxComparisons: 100000000,
+  maxFileBytes: 536870912, maxCells: Number.MAX_SAFE_INTEGER, maxZones: 100000, maxComparisons: Number.MAX_SAFE_INTEGER,
   maxOutputBytes: 8388608, memoryBytes: 4294967296, timeoutMs: 180000,
 }
 
@@ -64,12 +64,16 @@ export class StatisticsRunner {
     }
     check()
     if (!isAbsolute(root)) throw failure('WORKSPACE', 'Session cwd must be absolute')
-    const job = JSON.stringify({ ...request, root, trustedRoots, limits, context: identity })
+    const { stagingBytes } = resolveSandboxBudget({ memoryBytes: limits.memoryBytes })
+    // The sandbox mounts disk-backed scratch at /tmp. Workspace adapters set TMPDIR to their workspace scratch.
+    const job = JSON.stringify({
+      ...request, root, trustedRoots, diskScratchRoot: '/tmp', limits: { ...limits, stagingBytes }, context: identity,
+    })
     if (Buffer.byteLength(job) > 65536) throw failure('INPUT', 'Statistics request exceeds the job byte limit')
     return await withWorkspace({
       governance: { workload: 'raster_heavy', cpuThreads: 1, gdalCacheMiB: 16 },
       worker: this.backend, fields: ['input','mask','table','raster','zones'],
-      target: 'output', stdoutBytes: Math.max(limits.maxOutputBytes, 4096) }, JSON.parse(job) as object, signal, (text) => {
+      target: 'output', stagingBytes, stdoutBytes: Math.max(limits.maxOutputBytes, 4096) }, JSON.parse(job) as object, signal, (text) => {
       let value: unknown
       try { value = JSON.parse(text) } catch (error) {
         throw new Error('CONTRACT: Worker returned invalid JSON; inspect the destination before retrying', { cause: error })

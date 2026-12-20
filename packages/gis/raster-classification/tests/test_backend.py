@@ -18,10 +18,10 @@ spec=importlib.util.spec_from_file_location('classification_backend',Path(__file
 b=importlib.util.module_from_spec(spec);spec.loader.exec_module(b)
 
 
-def raster(root,values,width=None,nodata=-9999,mask=None,epsg=4326,transform=(0,1,0,10,0,-1),dtype=gdal.GDT_Float64):
+def raster(root,values,width=None,nodata=-9999,mask=None,epsg=4326,transform=(0,1,0,10,0,-1),dtype=gdal.GDT_Float64, options=()):
     width=width or len(values);height=len(values)//width
     gdal.SetConfigOption('GDAL_TIFF_INTERNAL_MASK','YES');gdal.SetConfigOption('GDAL_PAM_ENABLED','NO')
-    ds=gdal.GetDriverByName('GTiff').Create(str(root/'input.tif'),width,height,1,dtype)
+    ds=gdal.GetDriverByName('GTiff').Create(str(root/'input.tif'),width,height,1,dtype,options=list(options))
     if transform:ds.SetGeoTransform(transform)
     if epsg:
         ref=osr.SpatialReference();ref.ImportFromEPSG(epsg);ds.SetProjection(ref.ExportToWkt())
@@ -223,7 +223,7 @@ def test_float32_six_classes_and_final_threshold(tmp_path):
 
 
 @pytest.mark.parametrize('key,value', [
-    ('maxIntervalCells', 8000001), ('maxIntervalCells', 0), ('maxIntervalCells', None),
+    ('maxIntervalCells', 1 << 53), ('maxIntervalCells', 0), ('maxIntervalCells', None),
     ('maxIntervalCells', True), ('maxIntervalCells', 1.5), ('maxCells', 262145),
     ('maxRegions', 10001), ('maxFileBytes', 268435457), ('maxTempBytes', 536870913),
 ])
@@ -250,10 +250,10 @@ def test_mode_limits_and_legacy_default(tmp_path):
 @pytest.mark.parametrize('code,bytes_per_code', [(7, 1), (256, 2)])
 def test_interval_disk_reservation(tmp_path, code, bytes_per_code):
     cells = 256 * 256
-    raster(tmp_path, [1] * cells, width=256, dtype=gdal.GDT_Float32)
+    raster(tmp_path, [1] * cells, width=256, dtype=gdal.GDT_Float32, options=['COMPRESS=DEFLATE'])
     job = job_for(tmp_path)
     job['request']['classes'] = [1, code, 3]
-    budget = (tmp_path/'input.tif').stat().st_size + cells * (8 + 3 * bytes_per_code) + b.MIB
+    budget = (tmp_path/'input.tif').stat().st_size + cells * bytes_per_code + 8 + b.MIB
     job['limits']['maxTempBytes'] = budget - 1
     refuses(job, 'RESOURCE_LIMIT')
     job['limits']['maxTempBytes'] = budget
@@ -270,10 +270,10 @@ def test_insufficient_free_space(job, monkeypatch, space):
     refuses(job, 'RESOURCE_LIMIT')
 
 
-def test_wide_interval_needs_room_for_one_row(job, tmp_path):
+def test_interval_rejects_oversized_native_decode_block(job):
     job['limits']['memoryBytes'] = 512 * b.MIB
     with pytest.raises(b.Refusal, match='Interval window'):
-        b.admit_interval(job['limits'], tmp_path, None, 1000, 4000000, 1, 1, 32000000)
+        b.admit_interval(job['limits'], None, 1000, 4_000_000, 1, 1, 120 * b.MIB)
 
 
 def test_receipt_limit_prevents_publication(tmp_path):
@@ -282,3 +282,44 @@ def test_receipt_limit_prevents_publication(tmp_path):
     with pytest.raises(b.Refusal, match='Receipt exceeds'):
         b.operate(job)
     assert sorted(p.name for p in tmp_path.iterdir()) == ['input.tif']
+
+
+def test_interval_streams_large_tiled_raster(tmp_path, monkeypatch):
+    import numpy as np
+
+    width, height = 4097, 2049
+    source = tmp_path / 'input.tif'
+    ref = osr.SpatialReference()
+    ref.ImportFromEPSG(4326)
+    with gdal.GetDriverByName('GTiff').Create(str(source), width, height, 1, gdal.GDT_Float32,
+                                           options=['TILED=YES', 'COMPRESS=DEFLATE']) as ds:
+        ds.SetGeoTransform((0, 1, 0, height, 0, -1))
+        ds.SetSpatialRef(ref)
+        band = ds.GetRasterBand(1)
+        row = (np.arange(width, dtype=np.float32) % 9) - 3
+        for y in range(0, height, 64):
+            band.WriteArray(np.broadcast_to(row, (min(64, height - y), width)), 0, y)
+
+    original_read = gdal.Band.ReadAsArray
+    max_area = 0
+
+    def read_window(band, x, y, cols, rows):
+        nonlocal max_area
+        max_area = max(max_area, cols * rows)
+        assert cols <= 256 and rows <= 256
+        return original_read(band, x, y, cols, rows)
+
+    monkeypatch.setattr(gdal.Band, 'ReadAsArray', read_window)
+    job = job_for(tmp_path)
+    job['limits'].update(maxIntervalCells=width * height, maxFileBytes=32 << 20)
+    receipt = b.operate(job)
+    expected = np.select([(row >= -2) & (row < 0), (row >= 0) & (row < 2), (row >= 2) & (row <= 4)],
+                         [1, 7, 65535], default=0)
+    assert receipt['qc']['validPixels'] == int(np.count_nonzero(expected)) * height
+    assert max_area == 256 ** 2
+    with gdal.Open(str(tmp_path / 'out.tif')) as ds:
+        band = ds.GetRasterBand(1)
+        assert band.GetBlockSize() == [256, 256]
+        for x, y in ((254, 255), (4093, 2048)):
+            np.testing.assert_array_equal(band.ReadAsArray(x, y, 4, 1)[0], expected[x:x + 4])
+    assert sorted(p.name for p in tmp_path.iterdir()) == ['input.tif', 'out.tif']

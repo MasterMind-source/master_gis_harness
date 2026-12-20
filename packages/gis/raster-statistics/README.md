@@ -37,7 +37,7 @@ Use `raster.zonal_statistics` for exact intersection with valid 2D GeoPackage po
 <details>
 <summary>Implementation internals — click to expand</summary>
 
-The worker transforms coordinates offline with OSR and reads private snapshots. Band statistics use bounded windows and reuse one Float64 band buffer for exact quantiles. Only zonal statistics intersect polygons. The worker checks input identity before exclusive publication. The host rechecks the output digest. After interruption inspect the destination before choosing a fresh name.
+The worker transforms coordinates offline with OSR and reads private snapshots. Band statistics read bounded windows. Exact quantiles spill eight bytes per valid cell of one band to sandbox scratch and select ranks using fixed-size buffers. The scratch file is removed before the next band or publication. The worker returns `RESOURCE_LIMIT` if the spill exceeds available scratch space. Only zonal statistics intersect polygons. The worker checks input identity before exclusive publication. The host rechecks the output digest. After interruption inspect the destination before choosing a fresh name.
 
 </details>
 

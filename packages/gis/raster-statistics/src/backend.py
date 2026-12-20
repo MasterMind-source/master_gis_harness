@@ -1,6 +1,7 @@
 """Sample points and compute band or exact polygon statistics on private local snapshots."""
 
 from contextlib import ExitStack
+import errno
 import hashlib
 import json
 import locale
@@ -8,7 +9,9 @@ import math
 import os
 from pathlib import Path
 import resource
+import shutil
 import sys
+import tempfile
 
 # Isolated Python excludes the script directory from its module search path.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -26,6 +29,7 @@ COMMON = {'bands', 'output'}
 ZONAL_KEYS = {'raster', 'zones', 'zoneLayer', 'zoneIdField', 'statistics', *POLICIES}
 SCALAR_TYPES = {'Byte', 'Int8', 'Int16', 'UInt16', 'Int32', 'UInt32', 'Float32', 'Float64'}
 WINDOW_CELLS = 16384
+QUANTILE_BUFFER_CELLS = 131072
 
 
 def unique(values, permitted, maximum):
@@ -112,11 +116,15 @@ def bands_of(ds, requested, limits):
     width, height = ds.RasterXSize, ds.RasterYSize
     require(width > 0 and height > 0 and width * height * len(requested) <= limits['maxCells'],
             'RESOURCE_LIMIT', 'Raster dimensions and selected bands exceed maxCells')
+    interleaved_bands = ds.RasterCount if ds.GetMetadataItem('INTERLEAVE', 'IMAGE_STRUCTURE') == 'PIXEL' else 1
     result = []
     for index in requested:
         require(index <= ds.RasterCount, 'BAND', 'Selected band does not exist')
         band = ds.GetRasterBand(index)
         require(gdal.GetDataTypeName(band.DataType) in SCALAR_TYPES, 'BAND', 'Use real scalar bands up to Float64, excluding 64-bit integers')
+        block_width, block_height = band.GetBlockSize()
+        require(block_width * block_height * 8 * interleaved_bands <= limits['memoryBytes'] // 8,
+                'RESOURCE_LIMIT', 'GeoTIFF decode block exceeds the memory budget; retile the raster')
         result.append(band)
     return result
 
@@ -271,20 +279,91 @@ def sample_points(ds, bands, table, args, limits):
     return summary, {'raster_crs_wkt': target.ExportToWkt(), 'transform': geo, 'records': records}
 
 
-def distribution_fields(samples, spec, area, histogram, mean):
+class QuantileSpill:
+    """Select exact Float64 ranks from a named scratch file using byte-prefix histograms."""
+
+    def __init__(self, file, max_bytes, buffer_cells=QUANTILE_BUFFER_CELLS):
+        self.file = file
+        self.max_bytes = max_bytes
+        self.buffer_cells = buffer_cells
+        self.count = 0
+
+    def add(self, samples):
+        import numpy as np
+
+        require((self.count + samples.size) * 8 <= self.max_bytes,
+                'RESOURCE_LIMIT', 'Exact quantiles exceed sandbox scratch space')
+        for start in range(0, samples.size, self.buffer_cells):
+            keys = samples[start:start + self.buffer_cells].astype(np.float64, copy=True).view(np.uint64)
+            # Complement negative values and flip the sign bit of nonnegative values.
+            # Unsigned key order then matches numeric order.
+            keys ^= np.where(keys >> 63, np.uint64(0xffffffffffffffff), np.uint64(1 << 63))
+            keys.tofile(self.file)
+        self.count += samples.size
+
+    def chunks(self):
+        import numpy as np
+
+        self.file.seek(0)
+        for offset in range(0, self.count, self.buffer_cells):
+            size = min(self.buffer_cells, self.count - offset)
+            keys = np.fromfile(self.file, dtype=np.uint64, count=size)
+            require(keys.size == size, 'STATISTICS_FAILED', 'Exact quantile scratch file is incomplete')
+            yield keys
+
+    @staticmethod
+    def decode(keys):
+        import numpy as np
+
+        return (keys ^ np.where(keys >> 63, np.uint64(1 << 63), np.uint64(0xffffffffffffffff))).view(np.float64)
+
+    def quantiles(self, probabilities):
+        import numpy as np
+
+        if not self.count:
+            return [None] * len(probabilities)
+        positions = np.asarray(probabilities) * (self.count - 1)
+        lower, upper = np.floor(positions).astype(np.int64), np.ceil(positions).astype(np.int64)
+        ranks, indices = np.unique(np.concatenate((lower, upper)), return_inverse=True)
+        prefixes = np.zeros(ranks.size, dtype=np.uint64)
+        for shift in range(56, -1, -8):
+            active, groups = np.unique(prefixes, return_inverse=True)
+            histograms = np.zeros((active.size, 256), dtype=np.int64)
+            for keys in self.chunks():
+                digits = ((keys >> shift) & 255).astype(np.intp)
+                if shift == 56:
+                    histograms[0] += np.bincount(digits, minlength=256)
+                    continue
+                parents = keys >> (shift + 8)
+                matching = np.searchsorted(active, parents).clip(max=active.size - 1)
+                selected = active[matching] == parents
+                bins = 256 * matching[selected] + digits[selected]
+                histograms += np.bincount(bins, minlength=histograms.size).reshape(histograms.shape)
+            cumulative = histograms.cumsum(axis=1)
+            for i, group in enumerate(groups):
+                counts = cumulative[group]
+                digit = int(np.searchsorted(counts, ranks[i], side='right'))
+                ranks[i] -= counts[digit - 1] if digit else 0
+                prefixes[i] = (int(prefixes[i]) << 8) | digit
+        lo, hi = np.split(self.decode(prefixes)[indices], 2)
+        fraction = positions - lower
+        delta = hi - lo
+        # Match NumPy's linear interpolation from the nearer endpoint.
+        return np.where(fraction < 0.5, lo + delta * fraction, hi - delta * (1 - fraction)).tolist()
+
+
+def distribution_fields(spill, spec, area, histogram, mean):
     import numpy as np
 
-    n = samples.size
+    n = spill.count
     ddof = spec['ddof']
-    # A second pass over bounded slices avoids a full-band array of squared deviations.
     squares = Total()
     with np.errstate(over='raise', invalid='raise'):
-        for start in range(0, n, WINDOW_CELLS):
-            centered = samples[start:start + WINDOW_CELLS] - mean
-            squares.add(float(np.dot(centered, centered)))
-        probabilities = [0.5, *spec['quantiles']]
-        quantiles = (np.quantile(samples, probabilities, method='linear', overwrite_input=True).tolist()
-                     if n else [None] * len(probabilities))
+        if n > ddof:
+            for keys in spill.chunks():
+                centered = spill.decode(keys) - mean
+                squares.add(float(np.dot(centered, centered)))
+        quantiles = spill.quantiles([0.5, *spec['quantiles']])
         require(math.isfinite(area * n), 'NUMERIC_RANGE', 'Valid area exceeds finite Float64 range')
         return {'ddof': ddof, 'method': spec['method'], 'breaks': spec['breaks'],
                 'stddev': math.sqrt(squares.result() / (n - ddof)) if n > ddof else None,
@@ -293,43 +372,46 @@ def distribution_fields(samples, spec, area, histogram, mean):
                 'pixelArea': area, 'validArea': area * n}
 
 
-def band_rows(ds, bands, spec, mask):
+def band_rows(ds, bands, spec, mask, scratch, spill_bytes):
     import numpy as np
 
     width, height = ds.RasterXSize, ds.RasterYSize
     stride = min(width, WINDOW_CELLS)
-    rows = max(1, WINDOW_CELLS // stride)
+    rows = WINDOW_CELLS // stride
     if spec or mask is not None:
         geo, srs, area = grid(ds)
+    mask_band = None
     if mask is not None:
         mask_geo, mask_srs, _ = grid(mask)
         require(mask.RasterCount == 1 and mask.RasterXSize == width and mask.RasterYSize == height
                 and mask_geo == geo and srs.IsSame(mask_srs), 'GRID_MISMATCH', 'Use a single-band mask on the same grid and CRS')
         mask_band = mask.GetRasterBand(1)
-    if spec:
-        # Exact order statistics need a single reusable Float64 buffer, bounded by maxCells.
-        samples = np.empty(width * height, dtype='float64')
     for band in bands:
         acc = Moments()
-        if spec:
-            histogram = np.zeros(len(spec['breaks']) + 1, dtype='int64')
-        for y in range(0, height, rows):
-            for x in range(0, width, stride):
-                window_size = min(stride, width - x), min(rows, height - y)
-                data, valid = values(band, x, y, *window_size)
-                if mask is not None:
-                    cells, included = values(mask_band, x, y, *window_size)
-                    valid &= included & (cells != 0)
-                selected = data[valid]
-                if spec:
-                    samples[acc.count:acc.count + selected.size] = selected
-                    bins = np.searchsorted(spec['breaks'], selected, side='right')
-                    histogram += np.bincount(bins, minlength=histogram.size)
-                acc.add(selected)
-        result = {'band': band.GetBand(), 'totalCount': width * height, 'validCount': acc.count,
-                  'invalidCount': width * height - acc.count, **acc.fields(acc.count)}
-        if spec:
-            result['distribution'] = distribution_fields(samples[:acc.count], spec, area, histogram, result['mean'])
+        with ExitStack() as stack:
+            if spec:
+                budget = min(spill_bytes, shutil.disk_usage(scratch).free)
+                file = stack.enter_context(tempfile.NamedTemporaryFile(prefix='quantile-', dir=scratch))
+                spill = QuantileSpill(file, budget)
+                breaks = np.asarray(spec['breaks'])
+                histogram = np.zeros(len(breaks) + 1, dtype='int64')
+            for y in range(0, height, rows):
+                for x in range(0, width, stride):
+                    window_size = min(stride, width - x), min(rows, height - y)
+                    data, valid = values(band, x, y, *window_size)
+                    if mask_band is not None:
+                        cells, included = values(mask_band, x, y, *window_size)
+                        valid &= included & (cells != 0)
+                    selected = data[valid]
+                    if spec:
+                        spill.add(selected)
+                        bins = np.searchsorted(breaks, selected, side='right')
+                        histogram += np.bincount(bins, minlength=histogram.size)
+                    acc.add(selected)
+            result = {'band': band.GetBand(), 'totalCount': width * height, 'validCount': acc.count,
+                      'invalidCount': width * height - acc.count, **acc.fields(acc.count)}
+            if spec:
+                result['distribution'] = distribution_fields(spill, spec, area, histogram, result['mean'])
         yield result
 
 
@@ -474,8 +556,9 @@ def execute(job):
 
     tool, args, limits = job['tool'], job['args'], job['limits']
     raster_path, extra_path, output = request_paths(tool, args)
-    temp = Path.cwd()
-    with ExitStack() as stack:
+    scratch = job.get('diskScratchRoot') or os.environ.get('TMPDIR') or Path.cwd()
+    with tempfile.TemporaryDirectory(prefix='statistics-', dir=scratch) as directory_name, ExitStack() as stack:
+        temp = Path(directory_name)
         root = workspace(job['root'], job['trustedRoots'], stack)
         directory, leaf = parent(root, output, stack)
         require(not exists(directory, leaf), 'OUTPUT_EXISTS', 'Choose a new output file name')
@@ -500,7 +583,9 @@ def execute(job):
                 mask = stack.enter_context(open_local(extra.destination, 'GTiff', gdal.OF_RASTER))
                 bands_of(mask, [1], limits)
                 report['mask'] = extra.receipt
-            report.update(zones=None, results=list(band_rows(ds, bands, args.get('distribution'), mask)))
+            snapshots = raster.receipt['sizeBytes'] + (extra.receipt['sizeBytes'] if extra else 0)
+            spill_bytes = max(0, limits['stagingBytes'] - snapshots)
+            report.update(zones=None, results=list(band_rows(ds, bands, args.get('distribution'), mask, temp, spill_bytes)))
         else:
             from osgeo import ogr
 
@@ -548,8 +633,13 @@ def main():
             job = json.loads(raw)
         limits = job['limits']
         locale.setlocale(locale.LC_ALL, 'C')
-        file_limit = max(limits['maxFileBytes'], limits['maxOutputBytes'])
+        limits.setdefault('stagingBytes', min(limits['memoryBytes'] * 2, 8 << 30))
+        file_limit = max(limits['maxFileBytes'], limits['maxOutputBytes'], limits['stagingBytes'])
+        _, file_hard = resource.getrlimit(resource.RLIMIT_FSIZE)
+        if file_hard != resource.RLIM_INFINITY:
+            file_limit = min(file_limit, file_hard)
         resource.setrlimit(resource.RLIMIT_FSIZE, (file_limit,) * 2)
+        limits['stagingBytes'] = min(limits['stagingBytes'], file_limit)
         try:
             deny_network()
             from osgeo import gdal, osr
@@ -588,7 +678,12 @@ def main():
         result = encode({'success': False, 'code': 'NOT_FOUND', 'message': 'An input or output parent does not exist'})
     except PermissionError:
         result = encode({'success': False, 'code': 'PERMISSION', 'message': 'Access or atomic publication was denied'})
-    except (OSError, RuntimeError, ValueError):
+    except OSError as error:
+        if error.errno in (errno.ENOSPC, errno.EDQUOT, errno.EFBIG):
+            result = encode({'success': False, 'code': 'RESOURCE_LIMIT', 'message': 'Statistics exceeded available scratch or file space'})
+        else:
+            result = encode({'success': False, 'code': 'STATISTICS_FAILED', 'message': 'File operation failed; inspect destination before retrying'})
+    except (RuntimeError, ValueError):
         result = encode({'success': False, 'code': 'STATISTICS_FAILED', 'message': 'GDAL or file operation failed; inspect destination before retrying'})
     sys.stdout.buffer.write(result + b'\n')
 

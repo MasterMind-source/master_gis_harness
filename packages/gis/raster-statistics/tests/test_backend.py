@@ -1,4 +1,6 @@
 import json
+import os
+import sys
 import subprocess
 import tempfile
 import unittest
@@ -14,6 +16,8 @@ osr.UseExceptions()
 
 BACKEND = Path(__file__).resolve().parents[1] / "src" / "backend.py"
 PYTHON = "/usr/bin/python3.14"
+sys.path.insert(0, str(BACKEND.parent))
+from backend import QuantileSpill
 
 
 def projected_srs(epsg=3857):
@@ -66,7 +70,7 @@ class BackendTests(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
-    def run_job(self, tool, args, call_id="call-1", expect_success=True, limits=None):
+    def run_job(self, tool, args, call_id="call-1", expect_success=True, limits=None, measure_rss=False):
         job = {
             "tool": tool,
             "args": args,
@@ -88,19 +92,88 @@ class BackendTests(unittest.TestCase):
         call_dir.mkdir()
         job_path = call_dir / "job.json"
         job_path.write_text(json.dumps(job), encoding="utf-8")
+        scratch = call_dir / "spill"
+        scratch.mkdir()
+        argv = [PYTHON, "-I", "-B"]
+        if measure_rss:
+            argv += ["-c", """
+from pathlib import Path
+import runpy
+import sys
+import numpy
+from osgeo import gdal, osr
+
+def rss(field):
+    rows = Path('/proc/self/status').read_text().splitlines()
+    return int(next(row for row in rows if row.startswith(field + ':')).split()[1])
+
+Path('/proc/self/clear_refs').write_text('5')
+baseline = rss('VmRSS')
+sys.argv = sys.argv[1:]
+runpy.run_path(sys.argv[0], run_name="__main__")
+print(rss('VmHWM'), baseline, file=sys.stderr)
+"""]
         result = subprocess.run(
-            [PYTHON, "-I", "-B", str(BACKEND), "--job", str(job_path)],
+            [*argv, str(BACKEND), "--job", str(job_path)],
             cwd=call_dir,
             text=True,
             capture_output=True,
             timeout=45,
             check=False,
+            env={**os.environ, "TMPDIR": str(scratch), "OPENBLAS_NUM_THREADS": "1", "GDAL_CACHEMAX": "16"},
         )
-        self.assertEqual(result.stderr, "", result.stderr)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(list(scratch.iterdir()), [])
+        if measure_rss:
+            peak_kib, baseline_kib = map(int, result.stderr.split())
+            self.assertLess(peak_kib - baseline_kib, 64 * 1024, result.stderr)
+            print(f"statistics worker peak RSS: {peak_kib / 1024:.1f} MiB (baseline {baseline_kib / 1024:.1f} MiB)")
+        else:
+            self.assertEqual(result.stderr, "", result.stderr)
         self.assertTrue(result.stdout, result)
         receipt = json.loads(result.stdout)
         self.assertEqual(receipt.get("success"), expect_success, receipt)
         return receipt
+
+    def test_exact_quantiles_spill_with_a_three_value_buffer(self):
+        rng = np.random.default_rng(42)
+        samples = np.concatenate((rng.normal(size=1507), np.repeat([-4., 0., 12.], 31),
+                                  [-1e100, -1e-100, -0., 1e-100, 1e100]))
+        probabilities = np.r_[0., 1., 0.5, rng.random(97)]
+        with tempfile.NamedTemporaryFile(dir=self.run_dir) as file:
+            spill = QuantileSpill(file, samples.nbytes, buffer_cells=3)
+            spill.add(samples)
+            self.assertEqual(Path(file.name).stat().st_size, samples.nbytes)
+            np.testing.assert_allclose(spill.quantiles(probabilities), np.quantile(samples, probabilities),
+                                       rtol=4 * np.finfo(np.float64).eps, atol=0)
+        self.assertEqual(list(self.run_dir.iterdir()), [])
+
+    def test_large_exact_distribution_bounds_rss_and_cleans_up_spill(self):
+        width, height = 8192, 2048
+        path = self.root / "large.tif"
+        with gdal.GetDriverByName("GTiff").Create(
+            str(path), width, height, 1, gdal.GDT_Float64, options=["TILED=YES", "COMPRESS=DEFLATE"]
+        ) as ds:
+            ds.SetGeoTransform((0, 1, 0, height, 0, -1))
+            ds.SetSpatialRef(projected_srs())
+            band = ds.GetRasterBand(1)
+            left = np.full((256, width // 2), 1.)
+            right = np.full_like(left, 4.)
+            for y in range(0, height, 256):
+                band.WriteArray(left, 0, y)
+                band.WriteArray(right, width // 2, y)
+        spec = dict(ddof=0, method="linear", breaks=[2], quantiles=[0, 0.5, 1])
+        args = dict(input=path.name, bands=[1], distribution=spec, output="large.json")
+        limits = {"maxCells": width * height, "stagingBytes": 160 << 20}
+        row = self.run_job("raster.band_statistics", args, limits=limits, measure_rss=True)["results"][0]
+        self.assertEqual(row["validCount"], width * height)
+        self.assertEqual(row["mean"], 2.5)
+        self.assertEqual(row["distribution"]["stddev"], 1.5)
+        self.assertEqual(row["distribution"]["quantiles"], [1., 2.5, 4.])
+        refusal = self.run_job("raster.band_statistics", dict(args, output="over-quota.json"), expect_success=False,
+                               limits={**limits, "stagingBytes": path.stat().st_size + (1 << 20)})
+        self.assertEqual(refusal["code"], "RESOURCE_LIMIT")
+        self.assertFalse((self.root / "over-quota.json").exists())
 
     def sample_args(self):
         return dict(raster="input.tif", output="samples.json", table="验证点.txt", datasetRole="validation",

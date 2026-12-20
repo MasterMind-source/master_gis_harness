@@ -6,7 +6,8 @@ import type {} from '@deepseek-ai/dsh-sandbox-policy'
 import { withSandbox, SandboxError, type Sandbox } from '@deepseek-ai/dsh-gis-sandbox-runner'
 import { defineTool, type ToolRunContext } from '@deepseek-ai/dsh-tools'
 import { createHash } from 'node:crypto'
-import { lstat, readdir, readFile } from 'node:fs/promises'
+import { constants } from 'node:fs'
+import { open, readFile } from 'node:fs/promises'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { z } from 'zod'
@@ -144,13 +145,13 @@ class Runner {
     const validated = workerReply.safeParse(value)
     if (!validated.success) return fail('OUTPUT_QC_FAILED')
     if (validated.data.status === 'error') return fail(validated.data.code)
-    return validated.data
+    return { result: validated.data, outputs: reply.outputs }
   }
 
   async preflight() {
     return withSandbox({ ...runtime, root: this.config.workspaceRoot, inputs: [] },
       AbortSignal.timeout(limits.timeoutMs), async (job) => {
-        const reply = await this.worker(job, true)
+        const { result: reply } = await this.worker(job, true)
         if (reply.status !== 'ready') return fail('BACKEND_UNAVAILABLE')
         return reply
       })
@@ -204,7 +205,7 @@ class Runner {
         if (!visibleBand || declaration.roles.nir.band !== request.bandMap.nir) return fail('BAND_INVALID')
         const numeric = { ...rasterInput, ref: asset.path }
         await job.prepare('request.json', jsonBytes({ index: request.index, bandMap: request.bandMap }))
-        const result = await this.worker(job)
+        const { result, outputs } = await this.worker(job)
         if (result.status !== 'ok') return fail('OUTPUT_QC_FAILED')
         const pixels = result.dimensions[0] * result.dimensions[1]
         const { valid, invalidInput, nearZeroDenominator, outsideNominal } = result.counts
@@ -215,16 +216,23 @@ class Runner {
             || band.outsideNominal > band.valid || valid + nearZeroDenominator > band.valid)
           || (valid ? result.minimum === null || result.maximum === null || result.minimum > result.maximum
             : result.minimum !== null || result.maximum !== null)) return fail('OUTPUT_QC_FAILED')
+        const raster = outputs[filename]
+        if (!raster || Object.keys(outputs).length !== 1
+          || raster.bytes < 4 || raster.bytes > limits.maxRasterOutputBytes) return fail('OUTPUT_QC_FAILED')
         await job.readback()
-        const directory = job.output
-        const raster = join(directory, filename)
-        const entry = await lstat(raster, { bigint: true })
-        const products = await readdir(directory)
-        if (products.length !== 1 || products[0] !== filename
-          || !entry.isFile() || entry.nlink !== 1n || entry.size < 4n || entry.size > limits.maxRasterOutputBytes) return fail('OUTPUT_QC_FAILED')
-        const bytes = await readFile(raster, { signal })
-        const magic = bytes.subarray(0, 4).toString('hex')
-        if (bytes.length !== Number(entry.size) || (magic !== '49492a00' && magic !== '4d4d002a')) return fail('OUTPUT_QC_FAILED')
+        job.signal.throwIfAborted()
+        const file = await open(join(job.output, filename), constants.O_NOFOLLOW | constants.O_NONBLOCK)
+        try {
+          const entry = await file.stat()
+          if (!entry.isFile() || entry.nlink !== 1 || entry.size !== raster.bytes
+            || entry.dev !== raster.device || entry.ino !== raster.inode) return fail('OUTPUT_QC_FAILED')
+          const header = Buffer.alloc(4)
+          const { bytesRead } = await file.read(header, 0, header.length, 0)
+          const magic = header.toString('hex')
+          if (bytesRead !== header.length || (magic !== '49492a00' && magic !== '4d4d002a')) return fail('OUTPUT_QC_FAILED')
+        } finally {
+          await file.close()
+        }
         const { status: _status, ...gridAndCounts } = result
         const summary = {
           schema_id: 'gis-harness/spectral-index-result@1.0', status: 'SUCCEEDED', recipe_id: ndvi ? 'gdal_ndvi_v1' : 'gdal_mcfeeters_ndwi_v1',
@@ -237,7 +245,7 @@ class Runner {
           indexRaster: request.output + '/' + filename, receiptRef: request.output + '/receipt.json',
           pixelQA: 'UNVERIFIED', scientificValidation: 'UNVERIFIED',
         } as const
-        const evidence = artifactReceipt(summary, summary.indexRaster, bytes,
+        const evidence = artifactReceipt(summary, summary.indexRaster, raster,
           [['validPixels', valid, 'pixels', 'Finite index values', 'counts.valid'],
             ['outsideNominal', outsideNominal, 'pixels', 'Stored index values outside [-1, 1]', 'counts.outsideNominal']])
         const value = { ...summary, ...evidence }
@@ -249,7 +257,7 @@ class Runner {
           backend: { ...backend, variant: profile.variant, proj_database_sha256: profile.projDatabaseSha256 },
           execution: { state: 'completed', exitCode: 0, started_at: started, verified_at: new Date().toISOString(), limits, threads: 1 },
           qc: { structural: 'PASS', gdalReadback: 'PASS', counts: 'PASS', science: 'UNVERIFIED' },
-          outputs: { [filename]: { sha256: sha(bytes), bytes: bytes.length },
+          outputs: { [filename]: { sha256: raster.sha256, bytes: raster.bytes },
             'summary.json': { sha256: sha(report), bytes: report.length } },
         })
         await job.artifact('summary.json', report)

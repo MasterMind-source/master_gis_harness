@@ -28,11 +28,11 @@ Call `raster.spectral_index` with `input`, `index: NDWI_MCFEETERS`, `formulaVers
 
 Use an internally georeferenced classic GeoTIFF on a north-up projected metre grid. Bands must be Float32 physical values with unit `1` and identity scaling. Embed NoData or an internal GDAL validity mask when needed. Limits are 2048 pixels per axis, 48 MiB per GeoTIFF, and 16 KiB per declaration.
 
-The worker computes `(green - nir) / (green + nir)` in bounded row blocks, then writes Float32 `ndwi.tif` on the source grid. An invalid input in either band or an absolute denominator at most 0.000001 produces NaN. Finite signed reflectance participates in the formula. Values outside the nominal input and output intervals are retained and counted. An all-invalid window has null extrema. The host publishes the raster with `summary.json` and a versioned `receipt.json` after readback.
+The worker computes `(green - nir) / (green + nir)` in bounded two-dimensional tiles, then writes Float32 `ndwi.tif` on the source grid. An invalid input in either band or an absolute denominator at most 0.000001 produces NaN. Finite signed reflectance participates in the formula. Values outside the nominal input and output intervals are retained and counted. An all-invalid window has null extrema. The host publishes the raster with `summary.json` and a versioned `receipt.json` after tiled readback.
 
 The bundle uses the pinned Fedora 43 GDAL 3.11.5, PROJ 9.6.2, CPython 3.14, and NumPy 2.3.5 runtime. `DECLARATION_INVALID` identifies incomplete or mismatched source history. `UNIT_INVALID` identifies encoded or undeclared values. `CANCELLED` confirms the operation stopped before publication. `OUTCOME_UNKNOWN` requires workspace inspection before retry.
 
-The worker checks the index and band pairing, then counts finite and out-of-range values from the reopened index raster. The tool result and receipt include `gis.receipt.v2` facts tied to the SHA-256 of the primary artifact.
+The worker checks the index and band pairing, then counts finite and out-of-range values from the reopened index raster. The tool result and receipt include `gis.receipt.v2` facts tied to the primary artifact’s SHA-256 from the sandbox output scan.
 
 ## Dev Note
 

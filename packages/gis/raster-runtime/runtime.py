@@ -1,9 +1,12 @@
-"""GDAL runtime resources for raster descriptors, snapshots and safe publication."""
+"""Shared GDAL descriptors, snapshots, streaming windows and raster publication."""
 from __future__ import annotations
 import argparse, ctypes, ctypes.util, errno, hashlib, importlib.util, json, math, os, platform, re, resource, shutil, signal, stat, sys, tempfile, time, uuid
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import ExitStack
 from datetime import datetime, timezone
+from itertools import chain
 from pathlib import Path
+from typing import NamedTuple, TYPE_CHECKING
 """Bounded Linux read-only GDAL inspector; private snapshots never expose source sidecars."""
 from contextlib import ExitStack
 from datetime import datetime, timezone
@@ -255,8 +258,7 @@ def describe(path, limits, layout, shape, fields):
             band = dataset.GetRasterBand(index)
             if shape:
                 require(gdal.GetDataTypeSize(band.DataType) // 8 == TYPES[shape[3]], 'INVALID_RASTER', 'GDAL datatype disagrees with ENVI layout')
-            block = band.GetBlockSize()
-            require(block[0] * block[1] * max(1, gdal.GetDataTypeSize(band.DataType) // 8) <= limits['memoryBytes'] // 8, 'INPUT_SIZE', 'Raster block exceeds decode budget')
+            require(_native_block_bytes(band) <= limits['memoryBytes'] // 8, 'INPUT_SIZE', 'Raster block exceeds decode budget')
             try:
                 probe = band.ReadRaster(0, 0, 1, 1, buf_xsize=1, buf_ysize=1)
                 require(probe is not None and len(probe) == gdal.GetDataTypeSize(band.DataType) // 8, 'RASTER_READ_FAILED', 'One-pixel band probe failed')
@@ -343,7 +345,7 @@ def snapshot(job, value, private, stack):
 
 def open_raster(path, descriptor):
     from osgeo import gdal
-    return gdal.OpenEx(str(path), gdal.OF_RASTER | gdal.OF_READONLY, allowed_drivers=[descriptor['driver']], sibling_files=['input.dat', 'input.hdr'] if descriptor['driver'] == 'ENVI' else ['input.tif'], open_options=['GEOREF_SOURCES=INTERNAL'] if descriptor['driver'] == 'GTiff' else [])
+    return gdal.OpenEx(str(path), gdal.OF_RASTER | gdal.OF_READONLY, allowed_drivers=[descriptor['driver']], sibling_files=['input.dat', 'input.hdr'] if descriptor['driver'] == 'ENVI' else [Path(path).name], open_options=['GEOREF_SOURCES=INTERNAL'] if descriptor['driver'] == 'GTiff' else [])
 
 
 def validate_grid(desc, dataset, limits):
@@ -385,12 +387,458 @@ def count_valid(dataset):
     result = []
     for i in range(1, dataset.RasterCount + 1):
         band, valid = dataset.GetRasterBand(i), 0
-        for row in range(dataset.RasterYSize):
-            mask = band.GetMaskBand().ReadRaster(0, row, dataset.RasterXSize, 1)
+        for window in iter_windows(dataset.RasterXSize, dataset.RasterYSize, (dataset.RasterXSize, 1)):
+            mask = band.GetMaskBand().ReadRaster(*window)
             require(mask is not None, 'OUTPUT_GRID_QC', 'Mask readback failed')
             valid += sum(v != 0 for v in mask)
         result.append(valid)
     return result
+
+
+Window = tuple[int, int, int, int]
+Sample = int | float | complex
+DEFAULT_WINDOW_BYTES = 64 * 1024 * 1024
+
+if TYPE_CHECKING:
+    from numpy.typing import NDArray
+    from osgeo import gdal
+
+
+class BandMetadata(NamedTuple):
+    """GDAL data type code, raw NoData value and description of one band."""
+
+    data_type: int
+    nodata: int | float | None = None
+    description: str = ''
+
+
+class RasterMetadata(NamedTuple):
+    """Raster grid and ordered band metadata, with optional GDAL transform and CRS WKT."""
+
+    width: int
+    height: int
+    bands: tuple[BandMetadata, ...]
+    transform: tuple[float, float, float, float, float, float] | None = None
+    crs_wkt: str | None = None
+
+
+class QARule(NamedTuple):
+    """Reject raw set bits, apply an optional mask, then extract (LSB offset, width) and test keep values."""
+
+    bit_mask: int | None = None
+    keep_values: tuple[int, ...] | None = None
+    reject_bits: int = 0
+    bit_range: tuple[int, int] | None = None
+
+
+class GeoTIFFReadback(NamedTuple):
+    """Verified grid, storage properties, per-coordinate band samples and optional GDAL checksums."""
+
+    metadata: RasterMetadata
+    block_size: tuple[int, int]
+    compression: str
+    samples: dict[tuple[int, int], tuple[Sample, ...]]
+    checksums: tuple[int, ...] | None
+
+
+def iter_windows(width: int, height: int, window_size: tuple[int, int] = (256, 256), *,
+                 memory_bytes: int | None = None, bytes_per_pixel: int = 1) -> Iterator[Window]:
+    """Yield clipped GDAL windows (x, y, width, height) in row-major order.
+
+    Window size specifies maximum columns and rows. A byte cap shrinks windows
+    using the caller's combined bytes per pixel, including any scratch arrays.
+    """
+    columns, rows = window_size
+    require(all(type(n) is int and n > 0 for n in (width, height, columns, rows, bytes_per_pixel)),
+            'INVALID_WINDOW', 'Raster dimensions, window dimensions and bytes per pixel must be positive integers')
+    columns, rows = min(columns, width), min(rows, height)
+    if memory_bytes is not None:
+        require(type(memory_bytes) is int and memory_bytes >= bytes_per_pixel,
+                'INPUT_SIZE', 'Window memory budget cannot hold one pixel')
+        pixels = memory_bytes // bytes_per_pixel
+        columns = min(columns, pixels)
+        rows = min(rows, pixels // columns)
+    for y in range(0, height, rows):
+        for x in range(0, width, columns):
+            yield x, y, min(columns, width - x), min(rows, height - y)
+
+
+def _selected_bands(dataset, bands):
+    indexes = tuple(range(1, dataset.RasterCount + 1) if bands is None else bands)
+    require(indexes and all(type(i) is int and 1 <= i <= dataset.RasterCount for i in indexes),
+            'INVALID_BAND', 'Select at least one valid 1-based band index')
+    return tuple(dataset.GetRasterBand(i) for i in indexes)
+
+
+def raster_metadata(dataset: gdal.Dataset, *, bands: Sequence[int] | None = None) -> RasterMetadata:
+    """Return grid metadata and raw NoData for the selected 1-based bands in caller order."""
+    metadata = tuple(BandMetadata(b.DataType, b.GetNoDataValue(), b.GetDescription())
+                     for b in _selected_bands(dataset, bands))
+    return RasterMetadata(dataset.RasterXSize, dataset.RasterYSize, metadata,
+                          dataset.GetGeoTransform(can_return_null=True), dataset.GetProjectionRef() or None)
+
+
+def _array_dtype(data_type):
+    import numpy as np
+    from osgeo import gdal, gdal_array
+
+    if data_type == gdal.GDT_CInt32:
+        return np.dtype('complex128')
+    numeric_type = gdal_array.GDALTypeCodeToNumericTypeCode(data_type)
+    require(numeric_type is not None, 'INVALID_BAND', 'GDAL band type has no NumPy representation')
+    return np.dtype(numeric_type)
+
+
+def _native_block_bytes(band):
+    from osgeo import gdal
+
+    return math.prod(band.GetBlockSize()) * max(1, gdal.GetDataTypeSize(band.DataType) // 8)
+
+
+def _read_budget(dataset, selected, memory_bytes):
+    if dataset.GetMetadataItem('INTERLEAVE', 'IMAGE_STRUCTURE') == 'PIXEL':
+        decode_bytes = sum(_native_block_bytes(b) for b in _selected_bands(dataset, None))
+    else:
+        decode_bytes = max(_native_block_bytes(b) for b in selected)
+    require(type(memory_bytes) is int and decode_bytes <= memory_bytes,
+            'INPUT_SIZE', 'Source raster block exceeds the decode budget')
+    return sum(_array_dtype(b.DataType).itemsize for b in selected)
+
+
+def _check_window(width, height, window):
+    x, y, columns, rows = window
+    require(all(type(n) is int for n in window) and x >= 0 and y >= 0 and columns > 0 and rows > 0
+            and x + columns <= width and y + rows <= height,
+            'INVALID_WINDOW', 'Window must be nonempty and inside the raster')
+
+
+def _read_window(bands, window):
+    from osgeo import gdal
+
+    try:
+        # NumPy complex64 cannot represent every component of GDAL CInt32.
+        arrays = tuple(b.ReadAsArray(*window, buf_type=gdal.GDT_CFloat64) if b.DataType == gdal.GDT_CInt32
+                       else b.ReadAsArray(*window) for b in bands)
+    except RuntimeError as error:
+        raise Refusal('RASTER_READ_FAILED', 'Cannot decode raster window') from error
+    require(all(a is not None and a.shape == (window[3], window[2]) for a in arrays),
+            'RASTER_READ_FAILED', 'Raster window did not return the requested pixels')
+    return arrays
+
+
+def read_raster_window(dataset: gdal.Dataset, window: Window, *, bands: Sequence[int] | None = None,
+                       memory_bytes: int = DEFAULT_WINDOW_BYTES) -> tuple[NDArray, ...]:
+    """Read one GDAL window as an ordered tuple of native 2D NumPy arrays.
+
+    The cap limits array payloads and admits the native decode block. GDAL
+    cache, driver scratch memory and caller-retained arrays are separate.
+    """
+    _check_window(dataset.RasterXSize, dataset.RasterYSize, window)
+    selected = _selected_bands(dataset, bands)
+    bytes_per_pixel = _read_budget(dataset, selected, memory_bytes)
+    require(window[2] * window[3] * bytes_per_pixel <= memory_bytes,
+            'INPUT_SIZE', 'Requested raster window exceeds the memory budget')
+    return _read_window(selected, window)
+
+
+def iter_raster_windows(dataset: gdal.Dataset, *, bands: Sequence[int] | None = None,
+                        window_size: tuple[int, int] | None = None,
+                        memory_bytes: int = DEFAULT_WINDOW_BYTES) -> Iterator[tuple[Window, tuple[NDArray, ...]]]:
+    """Yield (window, arrays) while the caller keeps the GDAL dataset open.
+
+    Bands use 1-based indexes in caller order. The first selected band's native
+    block size is the default. The cap has the same scope as read_raster_window.
+    """
+    selected = _selected_bands(dataset, bands)
+    bytes_per_pixel = _read_budget(dataset, selected, memory_bytes)
+    size = selected[0].GetBlockSize() if window_size is None else window_size
+    for window in iter_windows(dataset.RasterXSize, dataset.RasterYSize, size,
+                               memory_bytes=memory_bytes, bytes_per_pixel=bytes_per_pixel):
+        yield window, _read_window(selected, window)
+
+
+def _qa_valid(qa, rule):
+    import numpy as np
+
+    words = np.ma.getdata(qa)
+    require(qa.dtype.kind in 'iu', 'INVALID_QA', 'Use an integer QA array')
+    bits = qa.dtype.itemsize * 8
+    limit = (1 << bits) - 1
+    bit_masks = (rule.reject_bits,) if rule.bit_mask is None else (rule.reject_bits, rule.bit_mask)
+    require(all(type(n) is int and 0 <= n <= limit for n in bit_masks),
+            'INVALID_QA', 'QA masks must fit the QA word width')
+    raw = words.view(np.dtype(f'u{qa.dtype.itemsize}').newbyteorder(qa.dtype.byteorder))
+    valid = (raw & rule.reject_bits) == 0
+    if np.ma.isMaskedArray(qa):
+        valid &= ~np.ma.getmaskarray(qa)
+    codes = raw if rule.bit_mask is None else raw & rule.bit_mask
+    if rule.bit_range is not None:
+        offset, width = rule.bit_range
+        require(type(offset) is int and type(width) is int and offset >= 0 and width > 0 and offset + width <= bits,
+                'INVALID_QA', 'QA bit range must fit the QA word width')
+        codes = (codes >> offset) & ((1 << width) - 1)
+        limit = (1 << width) - 1
+    if rule.keep_values is not None:
+        require(all(type(n) is int and 0 <= n <= limit for n in rule.keep_values),
+                'INVALID_QA', 'QA keep values must fit the selected code width')
+        valid &= np.isin(codes, np.asarray(rule.keep_values, dtype=raw.dtype), kind='sort')
+    return valid
+
+
+def build_valid_mask(values: NDArray, *, nodata: int | float | None = None,
+                     valid_range: tuple[int | float | None, int | float | None] = (None, None),
+                     qa: NDArray | None = None, qa_rule: QARule | None = None) -> NDArray:
+    """Return boolean validity for one band window, with True for retained pixels.
+
+    Exclude masked values, NaN/Inf and any declared NoData sentinel. Range bounds
+    are inclusive and may be omitted individually. QA words must have the same
+    shape as values, and masked QA words are invalid.
+    """
+    import numpy as np
+
+    data = np.ma.getdata(values)
+    valid = np.isfinite(data)
+    if np.ma.isMaskedArray(values):
+        valid &= ~np.ma.getmaskarray(values)
+    if isinstance(nodata, np.generic):
+        nodata = nodata.item()
+    if data.dtype.kind in 'iu' and isinstance(nodata, float):
+        nodata = int(nodata) if nodata.is_integer() else None
+    if nodata is not None:
+        valid &= data != nodata
+    lower, upper = valid_range
+    require(lower is None or upper is None or lower <= upper,
+            'INVALID_RANGE', 'Valid range minimum must be at most its maximum')
+    if data.dtype.kind in 'iu':
+        # Float promotion can compare adjacent 64-bit integers as equal.
+        if isinstance(lower, (float, np.floating)) and math.isfinite(lower):
+            lower = math.ceil(lower)
+        if isinstance(upper, (float, np.floating)) and math.isfinite(upper):
+            upper = math.floor(upper)
+    if lower is not None:
+        valid &= data >= lower
+    if upper is not None:
+        valid &= data <= upper
+    if qa_rule is not None or qa is not None:
+        require(qa_rule is not None and qa is not None and qa.shape == values.shape,
+                'INVALID_QA', 'Supply a QA rule and a QA array matching the data window')
+        valid &= _qa_valid(qa, qa_rule)
+    return valid
+
+
+def _nodata_for_dtype(value, dtype):
+    import numpy as np
+
+    if isinstance(value, np.generic):
+        value = value.item()
+    if dtype.kind in 'iu':
+        bounds = np.iinfo(dtype)
+        require(bounds.min <= value <= bounds.max and int(value) == value,
+                'INVALID_NODATA', 'NoData must be an integer within the band data type')
+        return int(value)
+    with np.errstate(over='ignore'):
+        stored = dtype.type(value).item()
+    require(not np.isfinite(value) or np.isfinite(stored),
+            'INVALID_NODATA', 'NoData exceeds the band data type')
+    return stored
+
+
+def apply_valid_mask(values: NDArray, valid: NDArray, *, fill: int | float | None = None) -> NDArray:
+    """Return a masked view or a NoData-filled copy of the same dtype when fill is supplied."""
+    import numpy as np
+
+    require(valid.dtype == np.bool_ and valid.shape == values.shape,
+            'INVALID_MASK', 'Use a boolean valid mask matching the data window')
+    invalid = ~valid
+    data = np.ma.getdata(values)
+    if fill is None:
+        return np.ma.array(data, mask=invalid, copy=False)
+    result = data.copy()
+    result[invalid] = _nodata_for_dtype(fill, values.dtype)
+    return result
+
+
+def _same_value(left, right):
+    if left == right:
+        return True
+    if left is None or right is None:
+        return False
+    if isinstance(left, complex) or isinstance(right, complex):
+        return (_same_value(left.real, right.real) and _same_value(left.imag, right.imag))
+    return left != left and right != right
+
+
+def _same_metadata(expected, actual):
+    if (expected.width, expected.height, expected.transform) != (actual.width, actual.height, actual.transform):
+        return False
+    if expected.crs_wkt != actual.crs_wkt:
+        if not (expected.crs_wkt and actual.crs_wkt and
+                same_crs({'crsWkt': expected.crs_wkt}, {'crsWkt': actual.crs_wkt})):
+            return False
+    return len(expected.bands) == len(actual.bands) and all(
+        left.data_type == right.data_type and left.description == right.description and _same_value(left.nodata, right.nodata)
+        for left, right in zip(expected.bands, actual.bands))
+
+
+def _sample_points(width, height):
+    return tuple(dict.fromkeys(((0, 0), (width - 1, 0), (width // 2, height // 2),
+                               (0, height - 1), (width - 1, height - 1))))
+
+
+def verify_geotiff(path: str | Path, *, expected_metadata: RasterMetadata | None = None,
+                   expected_samples: Mapping[tuple[int, int], Sequence[Sample]] | None = None,
+                   checksum_window: Window | None = None, expected_checksums: Sequence[int] | None = None,
+                   memory_bytes: int = DEFAULT_WINDOW_BYTES) -> GeoTIFFReadback:
+    """Read internal GeoTIFF metadata and band samples from a trusted local file.
+
+    Samples default to the corners and center. A mapping of (x, y) to expected
+    band values selects the points to compare. Optional GDAL checksums cover
+    only the specified window. Mismatches raise Refusal with code OUTPUT_QC_FAILED.
+    """
+    from osgeo import gdal
+
+    require(expected_checksums is None or checksum_window is not None,
+            'INVALID_WINDOW', 'Provide a window when comparing checksums')
+    try:
+        with gdal.ExceptionMgr(useExceptions=True):
+            dataset = open_raster(path, {'driver': 'GTiff'})
+            require(dataset is not None, 'OUTPUT_QC_FAILED', 'Cannot reopen GeoTIFF')
+            with dataset:
+                metadata = raster_metadata(dataset)
+                require(expected_metadata is None or _same_metadata(expected_metadata, metadata),
+                        'OUTPUT_QC_FAILED', 'GeoTIFF grid or band metadata differ from expected values')
+                bands = _selected_bands(dataset, None)
+                bytes_per_pixel = _read_budget(dataset, bands, memory_bytes)
+                require(bytes_per_pixel <= memory_bytes, 'INPUT_SIZE', 'Readback budget cannot hold one pixel')
+                points = _sample_points(metadata.width, metadata.height) if expected_samples is None else expected_samples
+                samples = {}
+                for x, y in points:
+                    window = (x, y, 1, 1)
+                    _check_window(metadata.width, metadata.height, window)
+                    sample = tuple(a.item() for a in _read_window(bands, window))
+                    if expected_samples is not None:
+                        expected = expected_samples[x, y]
+                        require(len(expected) == len(sample) and all(_same_value(a, b) for a, b in zip(expected, sample)),
+                                'OUTPUT_QC_FAILED', 'GeoTIFF samples differ from expected values')
+                    samples[x, y] = sample
+                checksums = None
+                if checksum_window is not None:
+                    _check_window(metadata.width, metadata.height, checksum_window)
+                    require(checksum_window[2] * checksum_window[3] * bytes_per_pixel <= memory_bytes,
+                            'INPUT_SIZE', 'Checksum window exceeds the readback memory budget')
+                    checksums = tuple(b.Checksum(*checksum_window) for b in bands)
+                    require(all(n >= 0 for n in checksums) and
+                            (expected_checksums is None or tuple(expected_checksums) == checksums),
+                            'OUTPUT_QC_FAILED', 'GeoTIFF checksum failed or differs from expected values')
+                return GeoTIFFReadback(metadata, tuple(bands[0].GetBlockSize()),
+                                       dataset.GetMetadataItem('COMPRESSION', 'IMAGE_STRUCTURE') or 'NONE', samples, checksums)
+    except RuntimeError as error:
+        raise Refusal('OUTPUT_QC_FAILED', 'Cannot verify GeoTIFF readback') from error
+
+
+def _check_geotiff_layout(metadata, dtype, block_size, compression, memory_bytes):
+    require(all(b.data_type == metadata.bands[0].data_type for b in metadata.bands),
+            'INVALID_BAND', 'GeoTIFF bands must use one data type')
+    nd = metadata.bands[0].nodata
+    require(all(_same_value(b.nodata, nd) for b in metadata.bands),
+            'INVALID_NODATA', 'GeoTIFF requires the same NoData value for every band')
+    require(len(block_size) == 2 and all(type(n) is int and n > 0 and n % 16 == 0 for n in block_size),
+            'INVALID_WINDOW', 'GeoTIFF tile dimensions must be positive multiples of 16')
+    require(compression in ('NONE', 'LZW', 'DEFLATE', 'ZSTD', 'PACKBITS', 'LZMA'),
+            'INVALID_COMPRESSION', 'Choose a supported lossless GeoTIFF compression')
+    require(type(memory_bytes) is int and math.prod(block_size) * dtype.itemsize <= memory_bytes,
+            'INPUT_SIZE', 'GeoTIFF tile exceeds the write memory budget')
+    if nd is None or dtype.kind == 'c':
+        return metadata
+    stored = _nodata_for_dtype(nd, dtype)
+    return metadata._replace(bands=tuple(b._replace(nodata=stored) for b in metadata.bands))
+
+
+def _write_geotiff_windows(dataset, metadata, dtype, windows, read_window):
+    import numpy as np
+    from osgeo import gdal
+
+    if metadata.transform is not None:
+        require(dataset.SetGeoTransform(metadata.transform) == gdal.CE_None,
+                'RASTER_WRITE_FAILED', 'Cannot write GeoTIFF transform')
+    if metadata.crs_wkt:
+        require(dataset.SetProjection(metadata.crs_wkt) == gdal.CE_None,
+                'RASTER_WRITE_FAILED', 'Cannot write GeoTIFF CRS')
+    bands = _selected_bands(dataset, None)
+    for band, spec in zip(bands, metadata.bands):
+        if spec.nodata is not None:
+            require(band.SetNoDataValue(spec.nodata) == gdal.CE_None,
+                    'RASTER_WRITE_FAILED', 'Cannot write GeoTIFF NoData')
+        band.SetDescription(spec.description)
+    points = _sample_points(metadata.width, metadata.height)
+    samples = {}
+    for window in windows:
+        x, y, columns, rows = window
+        arrays = read_window(window)
+        require(len(arrays) == len(bands) and all(
+            isinstance(a, np.ndarray) and not np.ma.isMaskedArray(a) and a.dtype == dtype and a.shape == (rows, columns)
+            for a in arrays), 'INVALID_WINDOW', 'Supply one array of the declared type and window size per band')
+        for band, array in zip(bands, arrays):
+            require(band.WriteArray(array, x, y) == gdal.CE_None,
+                    'RASTER_WRITE_FAILED', 'Cannot write GeoTIFF window')
+        for sx, sy in points:
+            if x <= sx < x + columns and y <= sy < y + rows:
+                samples[sx, sy] = tuple(a[sy - y, sx - x].item() for a in arrays)
+        del arrays, array
+    return samples
+
+
+def write_geotiff(path: str | Path, metadata: RasterMetadata, read_window: Callable[[Window], Sequence[NDArray]], *,
+                  block_size: tuple[int, int] = (256, 256), compression: str = 'DEFLATE',
+                  memory_bytes: int = DEFAULT_WINDOW_BYTES) -> GeoTIFFReadback:
+    """Write a tiled GeoTIFF from a callback returning one 2D array per band.
+
+    The callback receives each bounded window in row-major order. The runtime
+    checks staged metadata and samples before publishing with atomic no-replace
+    rename into the caller's trusted output directory. Pre-publication failure
+    removes the private stage and leaves the target untouched.
+    """
+    from osgeo import gdal
+
+    require(metadata.bands, 'INVALID_BAND', 'Declare at least one GeoTIFF band')
+    dtype = _array_dtype(metadata.bands[0].data_type)
+    compression = compression.upper()
+    block_size = tuple(block_size)
+    metadata = _check_geotiff_layout(metadata, dtype, block_size, compression, memory_bytes)
+    windows = iter_windows(metadata.width, metadata.height, block_size, memory_bytes=memory_bytes,
+                           bytes_per_pixel=dtype.itemsize * len(metadata.bands))
+    first = next(windows)
+    target = Path(path)
+    require(target.name and target.name != '..', 'PATH', 'Supply a GeoTIFF file path')
+    bx, by = block_size
+    options = ['TILED=YES', f'BLOCKXSIZE={bx}', f'BLOCKYSIZE={by}', f'COMPRESS={compression}',
+               'BIGTIFF=IF_SAFER', 'INTERLEAVE=BAND', 'NUM_THREADS=1']
+    published = False
+    try:
+        with ExitStack() as stack, gdal.ExceptionMgr(useExceptions=True):
+            parent = os.open(target.parent, os.O_RDONLY | os.O_DIRECTORY)
+            stack.callback(os.close, parent)
+            stage = Path(stack.enter_context(tempfile.TemporaryDirectory(dir=f'/proc/self/fd/{parent}', prefix='.raster-')))
+            image = stage / 'image.tif'
+            driver = gdal.GetDriverByName('GTiff')
+            dataset = driver.Create(str(image), metadata.width, metadata.height, len(metadata.bands),
+                                    metadata.bands[0].data_type, options=options)
+            require(dataset is not None, 'RASTER_WRITE_FAILED', 'Cannot create tiled GeoTIFF')
+            try:
+                samples = _write_geotiff_windows(dataset, metadata, dtype, chain((first,), windows), read_window)
+            finally:
+                require(dataset.Close() == gdal.CE_None, 'RASTER_WRITE_FAILED', 'Cannot finish GeoTIFF')
+            readback = verify_geotiff(image, expected_metadata=metadata, expected_samples=samples, memory_bytes=memory_bytes)
+            require(readback.block_size == block_size and readback.compression == compression,
+                    'OUTPUT_QC_FAILED', 'GeoTIFF tile size or compression differs from the request')
+            require(tuple(stage.iterdir()) == (image,), 'OUTPUT_QC_FAILED', 'GeoTIFF requires an external sidecar')
+            no_replace(parent, f'{stage.name}/{image.name}', target.name)
+            published = True
+            return readback
+    except (OSError, RuntimeError) as error:
+        if published:
+            raise Refusal('OUTPUT_CLEANUP_FAILED', 'GeoTIFF was published, but staging cleanup failed') from error
+        raise Refusal('RASTER_WRITE_FAILED', 'Cannot write and publish tiled GeoTIFF') from error
 
 
 def no_replace(parent, staged, leaf):

@@ -29,11 +29,11 @@ Call `raster.spectral_index` with `input`, `index: NDWI_MCFEETERS`, `formulaVers
 
 Use an internally georeferenced classic GeoTIFF on a north-up projected metre grid. Bands must be Float32 physical values with unit `1` and identity scaling. Embed NoData or an internal GDAL validity mask when needed. Limits are 2048 pixels per axis, 48 MiB per GeoTIFF, and 16 KiB per declaration.
 
-The worker computes `(green - nir) / (green + nir)` in bounded row blocks, then writes Float32 `ndwi.tif` on the source grid. An invalid input in either band or an absolute denominator at most 0.000001 produces NaN. Finite signed reflectance participates in the formula. Values outside the nominal input and output intervals are retained and counted. An all-invalid window has null extrema. The host publishes the raster with `summary.json` and a versioned `receipt.json` after readback.
+The worker computes `(green - nir) / (green + nir)` in bounded two-dimensional tiles, then writes Float32 `ndwi.tif` on the source grid. An invalid input in either band or an absolute denominator at most 0.000001 produces NaN. Finite signed reflectance participates in the formula. Values outside the nominal input and output intervals are retained and counted. An all-invalid window has null extrema. The host publishes the raster with `summary.json` and a versioned `receipt.json` after tiled readback.
 
 The bundle uses the pinned Fedora 43 GDAL 3.11.5, PROJ 9.6.2, CPython 3.14, and NumPy 2.3.5 runtime. `DECLARATION_INVALID` identifies incomplete or mismatched source history. `UNIT_INVALID` identifies encoded or undeclared values. `CANCELLED` confirms the operation stopped before publication. `OUTCOME_UNKNOWN` requires workspace inspection before retry.
 
-工作进程核对指数和波段的配对关系，并从重新打开的指数栅格统计有限值及超范围值。工具结果和回执中的 `gis.receipt.v2` 核验值绑定主要产物的 SHA-256。
+工作进程核对指数和波段的配对关系，并从重新打开的指数栅格统计有限值及超范围值。工具结果和回执中的 `gis.receipt.v2` 核验值绑定沙箱输出扫描计算的主要产物 SHA-256。
 
 <a id="dev-note"></a>
 ## 开发备注
