@@ -1,4 +1,5 @@
 /** Compile GIS workflow intent and compare canonical node identities across revisions. */
+import { compileWorkflowBatch, type CompiledWorkflowBatch, type BatchOutputOwners } from './workflow-batch.ts'
 import { canonicalHash, compare } from './canonical.ts'
 import { lookupWorkflowToolContract, workflowToolContractSchema, type WorkflowToolContract } from './workflow-contracts.ts'
 import { gisResourceBudget } from '@deepseek-ai/dsh-gis-plugin-catalog/contracts'
@@ -15,6 +16,7 @@ export {
   gisWorkflowV2Schema, WorkflowValidationError, type GisWorkflowV2, type WorkflowBudget,
   type WorkflowDiagnostic, type WorkflowEdgeV2, type WorkflowNodeV2, type WorkflowExtensionBinding,
 } from './workflow-schema.ts'
+export type { WorkflowBatchManifest, CompiledWorkflowBatch, CompiledWorkflowSample } from './workflow-batch.ts'
 export type { WorkflowExtensionConfig } from './workflow-extension-store.ts'
 export type { WorkflowPortValue } from './workflow-ports.ts'
 export type { WorkflowApprovalDigests, WorkflowInvalidationReason, WorkflowNodeInvalidation } from './workflow-types.ts'
@@ -32,6 +34,8 @@ export interface WorkflowCompilerOptions {
 /** A topologically ordered node with its validated bindings and reuse identity. */
 export interface CompiledWorkflowNode {
   readonly node: WorkflowNodeV2
+  /** Preflighted collection on an input node. Downstream fan-out locates it through its incoming edge. */
+  readonly batch?: CompiledWorkflowBatch
   readonly workflowContract?: WorkflowToolContract
   readonly extensionBinding?: WorkflowExtensionBinding
   readonly incoming: readonly WorkflowEdgeV2[]
@@ -140,6 +144,7 @@ export function compileGisWorkflowV2(input: unknown, options: WorkflowCompilerOp
   }
 
   const plans = new Map<string, CompiledWorkflowNode>()
+  const targets: BatchOutputOwners = new Map()
   for (const { node, incoming, outgoing } of orderGraph(workflow)) {
     if (node.kind === 'tool') freezeWorkflowExtension(node, options.extensions, options.requireFrozenExtensions === true)
     const contract = resolveContract(node, options)
@@ -175,6 +180,7 @@ export function compileGisWorkflowV2(input: unknown, options: WorkflowCompilerOp
     }
     const outputs = resolveWorkflowPorts(node, contract, incoming, outgoing,
       edge => plans.get(edge.fromNodeId)?.outputs[edge.fromPort])
+    const batch = compileWorkflowBatch(node, workflow.budget.maxFanOutItems, targets)
     const bindings = [...incoming.values()]
     const upstream = bindings.map((edge) => {
       const plan = plans.get(edge.fromNodeId)
@@ -185,7 +191,7 @@ export function compileGisWorkflowV2(input: unknown, options: WorkflowCompilerOp
       ...executionFields(node), contract, params: node.params, assetSnapshotDigest: workflow.assetSnapshotDigest, upstream,
     })
     plans.set(node.nodeId, {
-      node, ...(contract ? { workflowContract: contract } : {}), incoming: bindings,
+      node, ...(batch && { batch }), ...(contract ? { workflowContract: contract } : {}), incoming: bindings,
       ...(node.kind === 'tool' && node.extensionBinding && { extensionBinding: node.extensionBinding }),
       outputs: Object.fromEntries(outputs), nodeFingerprint,
     })

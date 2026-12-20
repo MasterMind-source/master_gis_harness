@@ -87,7 +87,7 @@ test('SQLite persists workflow and audit tables with WAL, FULL sync and enforced
   const store = new GisWorkflowStore(path)
   const id = store.createRun(base)
   try {
-    for (const [key, expected] of Object.entries({ journal_mode: 'wal', synchronous: 2, foreign_keys: 1, busy_timeout: 250, user_version: 3 })) {
+    for (const [key, expected] of Object.entries({ journal_mode: 'wal', synchronous: 2, foreign_keys: 1, busy_timeout: 250, user_version: 4 })) {
       assert.equal(Object.values(store.db.prepare('PRAGMA ' + key).get())[0], expected)
     }
   } finally {
@@ -868,4 +868,100 @@ test('resume reconciles a pending file before dispatch', async t => {
   const resumed = await store.resumeRun(id, fence)
   assert.equal(resumed.artifacts[0].publicationState, 'published')
   assert.equal(readFileSync(targetPath, 'utf8'), 'bytes')
+})
+
+// Reproduce the released sample table, including the positional autoindex that ALTER TABLE cannot drop.
+function legacySamples(db, version) {
+  db.exec(`
+    PRAGMA foreign_keys=OFF;
+    CREATE TABLE old_samples (
+      sample_id TEXT PRIMARY KEY, run_id TEXT NOT NULL, node_id TEXT NOT NULL, sample_index INTEGER NOT NULL,
+      item_key TEXT NOT NULL, state TEXT NOT NULL, params_json TEXT NOT NULL,
+      verified_facts_json TEXT NOT NULL DEFAULT '[]', error_json TEXT, started_at INTEGER, finished_at INTEGER,
+      outputs_json TEXT NOT NULL DEFAULT '{}', UNIQUE(run_id,node_id,sample_index),
+      FOREIGN KEY(run_id,node_id) REFERENCES workflow_nodes ON DELETE CASCADE
+    ) STRICT;
+    ALTER TABLE old_samples ADD COLUMN receipt_digest TEXT;
+    INSERT INTO old_samples SELECT sample_id,run_id,node_id,sample_index,item_key,state,params_json,verified_facts_json,
+      error_json,started_at,finished_at,outputs_json,receipt_digest FROM workflow_samples ORDER BY rowid;
+    DROP TABLE workflow_samples;
+    ALTER TABLE old_samples RENAME TO workflow_samples;
+    PRAGMA user_version=${version};
+    PRAGMA foreign_keys=ON;
+  `)
+  if (version === 2) {
+    db.exec(`DROP TABLE workflow_step_receipts;
+      ALTER TABLE workflow_samples DROP COLUMN receipt_digest;
+      ALTER TABLE workflow_nodes DROP COLUMN receipt_digest;`)
+  } else {
+    db.exec('CREATE INDEX workflow_sample_items ON workflow_samples(run_id,node_id,item_key)')
+  }
+}
+
+for (const version of [2, 3]) {
+  test(`v${version} fan-out upgrade preserves sample artifacts, order and available receipts across reopen`, async t => {
+    const { path } = workspace(t)
+    const runner = new GisWorkflowRunner(path, {}, async (_, request) => ({
+      ...result(request), artifacts: [{ path: request.bindings.input, sha256: 'b'.repeat(64) }],
+    }))
+    const { id, fence } = ready(runner, fan)
+    const before = await runner.startRun(id, fence)
+    const bundle = runner.exportRunReceipts(id)
+    assert.equal(before.artifacts.length, 3)
+    for (const sample of before.samples) {
+      assert.equal(sample.inputDigest, runner.getStepReceipt(id, sample.nodeId, sample.itemKey).inputDigest)
+    }
+    legacySamples(runner.db, version)
+    runner.close()
+    const upgraded = open(t, path)
+    assert.equal(upgraded.db.prepare('PRAGMA user_version').get().user_version, 4)
+    assert.deepEqual(upgraded.db.prepare('PRAGMA foreign_key_check').all(), [])
+    const after = upgraded.getRunSnapshot(id)
+    assert.deepEqual(after.samples, before.samples.map(row => ({ ...row, inputDigest: version === 2 ? null : row.inputDigest })))
+    assert.deepEqual(after.artifacts, before.artifacts)
+    const peer = open(t, path)
+    if (version === 3) assert.deepEqual(peer.exportRunReceipts(id), bundle)
+    else assert.equal(peer.verifyRunReceiptChain(id), false)
+    upgraded.db.prepare('DELETE FROM workflow_samples WHERE sample_id=?').run(after.artifacts[0].sampleId)
+    assert.equal(peer.getRunSnapshot(id).artifacts.length, 2)
+  })
+}
+
+test('sample keys are unique within a run and node while positions may repeat', t => {
+  const store = open(t, workspace(t).path)
+  const id = store.createRun(fan)
+  const add = store.db.prepare(`INSERT INTO workflow_samples
+    (sample_id,run_id,node_id,sample_index,item_key,input_digest,state,params_json) VALUES(?,?,?,?,?,?,'pending','{}')`)
+  const key = '{"region":"A","year":2025}'
+  const digest = 'a'.repeat(64)
+  add.run('first', id, 'each', 0, key, digest)
+  add.run('second', id, 'each', 0, '{"region":"B","year":2025}', digest)
+  add.run('third', id, 'inspect', 0, key, digest)
+  add.run('fourth', store.createRun(fan), 'each', 0, key, digest)
+  for (const input of [digest, 'b'.repeat(64), null]) {
+    assert.throws(() => add.run('duplicate', id, 'each', 1, key, input), /UNIQUE constraint failed/u)
+  }
+  const lookup = store.db.prepare('SELECT sample_id FROM workflow_samples WHERE run_id=? AND node_id=? AND item_key=? AND input_digest=?')
+  assert.equal(lookup.get(id, 'each', key, digest).sample_id, 'first')
+  assert.equal(lookup.get(id, 'each', key, 'b'.repeat(64)), undefined)
+  assert.deepEqual(store.db.prepare("PRAGMA index_info('workflow_sample_inputs')").all().map(c => c.name),
+    ['run_id', 'node_id', 'item_key', 'input_digest'])
+})
+
+test('conflicting legacy keys abort the migration without deleting rows or advancing the version', t => {
+  const { path } = workspace(t)
+  const store = new GisWorkflowStore(path)
+  const id = store.createRun(fan)
+  legacySamples(store.db, 3)
+  const add = store.db.prepare(`INSERT INTO workflow_samples
+    (sample_id,run_id,node_id,sample_index,item_key,state,params_json) VALUES(?,?,'each',?,'same','pending','{}')`)
+  add.run('first', id, 0)
+  add.run('second', id, 1)
+  store.close()
+  assert.throws(() => new GisWorkflowStore(path), /UNIQUE constraint failed/u)
+  const original = new DatabaseSync(path)
+  try {
+    assert.equal(original.prepare('PRAGMA user_version').get().user_version, 3)
+    assert.equal(original.prepare('SELECT count(*) AS n FROM workflow_samples').get().n, 2)
+  } finally { original.close() }
 })

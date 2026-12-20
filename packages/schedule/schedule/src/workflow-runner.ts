@@ -169,9 +169,6 @@ export class GisWorkflowRunner extends GisWorkflowStore {
         if (prior?.state === 'completed') return 'skip'
         itemKey = String(prior?.item_key ?? sample.index)
         sampleId = prior ? String(prior.sample_id) : randomUUID()
-        this.db.prepare(`INSERT INTO workflow_samples(sample_id,run_id,node_id,sample_index,item_key,state,params_json,started_at)
-          VALUES(?,?,?,?,?,'running',?,?) ON CONFLICT(sample_id) DO UPDATE SET state='running',started_at=excluded.started_at`)
-          .run(sampleId, runId, nodeId, sample.index, itemKey, JSON.stringify({ item: sample.item, bindings }), now)
       }
       this.db.prepare(`UPDATE workflow_nodes SET state='running',attempt=attempt+1,started_at=coalesce(started_at,?)
         WHERE run_id=? AND node_id=?`).run(now, runId, nodeId)
@@ -183,6 +180,13 @@ export class GisWorkflowRunner extends GisWorkflowStore {
       const receipt = claimReceipt(this.db, plan, {
         ...run, runId, bindings, itemKey, attempt: Number(row.attempt) + 1, ...(sample && { item: sample.item }),
       }, parents)
+      if (sample && sampleId !== null) {
+        this.db.prepare(`INSERT INTO workflow_samples
+          (sample_id,run_id,node_id,sample_index,item_key,input_digest,state,params_json,started_at)
+          VALUES(?,?,?,?,?,?,'running',?,?) ON CONFLICT(sample_id) DO UPDATE SET state='running',started_at=excluded.started_at,
+          input_digest=excluded.input_digest,params_json=excluded.params_json`)
+          .run(sampleId, runId, nodeId, sample.index, itemKey, receipt.inputDigest, JSON.stringify({ item: sample.item, bindings }), now)
+      }
       return { bindings, sampleId, receipt }
     })
   }

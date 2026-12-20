@@ -2,7 +2,7 @@
 import { DatabaseSync, type SQLOutputValue } from 'node:sqlite'
 import { z } from 'zod'
 
-const SCHEMA_VERSION = 3
+const SCHEMA_VERSION = 4
 const schema = `
   CREATE TABLE IF NOT EXISTS workflow_runs (
     run_id TEXT PRIMARY KEY, workflow_id TEXT NOT NULL, revision INTEGER NOT NULL,
@@ -59,8 +59,30 @@ const receiptSchema = `
     metadata_json TEXT NOT NULL, receipt_digest TEXT NOT NULL UNIQUE,
     PRIMARY KEY(run_id,execution_seq)
   ) STRICT;
-  CREATE INDEX IF NOT EXISTS workflow_sample_items ON workflow_samples(run_id,node_id,item_key);
   CREATE INDEX workflow_receipt_lookup ON workflow_step_receipts(run_id,step_id,item_key,execution_seq);
+`
+
+// One current checkpoint per item. History belongs to workflow_step_receipts.
+// Preserve rowid for snapshot ordering and leave unobserved legacy inputs unknown.
+const sampleSchema = `
+  CREATE TABLE workflow_samples_v4 (
+    sample_id TEXT PRIMARY KEY, run_id TEXT NOT NULL, node_id TEXT NOT NULL, sample_index INTEGER NOT NULL,
+    item_key TEXT NOT NULL, state TEXT NOT NULL, params_json TEXT NOT NULL,
+    verified_facts_json TEXT NOT NULL DEFAULT '[]', error_json TEXT, started_at INTEGER, finished_at INTEGER,
+    outputs_json TEXT NOT NULL DEFAULT '{}', receipt_digest TEXT, input_digest TEXT,
+    UNIQUE(run_id,node_id,item_key),
+    FOREIGN KEY(run_id,node_id) REFERENCES workflow_nodes ON DELETE CASCADE
+  ) STRICT;
+  INSERT INTO workflow_samples_v4(rowid,sample_id,run_id,node_id,sample_index,item_key,state,params_json,
+    verified_facts_json,error_json,started_at,finished_at,outputs_json,receipt_digest,input_digest)
+    SELECT s.rowid,s.sample_id,s.run_id,s.node_id,s.sample_index,s.item_key,s.state,s.params_json,
+      s.verified_facts_json,s.error_json,s.started_at,s.finished_at,s.outputs_json,s.receipt_digest,r.input_digest
+    FROM workflow_samples s LEFT JOIN workflow_step_receipts r ON r.receipt_digest=s.receipt_digest
+      AND r.run_id=s.run_id AND r.step_id=s.node_id AND r.item_key=s.item_key AND r.step_status='completed';
+  DROP TABLE workflow_samples;
+  ALTER TABLE workflow_samples_v4 RENAME TO workflow_samples;
+  CREATE UNIQUE INDEX workflow_sample_inputs ON workflow_samples(run_id,node_id,item_key,input_digest);
+  CREATE INDEX workflow_sample_positions ON workflow_samples(run_id,node_id,sample_index);
 `
 
 /**
@@ -71,21 +93,25 @@ const receiptSchema = `
 export function openWorkflowDb(path: string): DatabaseSync {
   const db = new DatabaseSync(path)
   try {
-    db.exec('PRAGMA busy_timeout=250; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON')
+    db.exec('PRAGMA busy_timeout=250; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL')
     if (db.prepare('PRAGMA journal_mode').get()?.journal_mode !== 'wal' || db.prepare('PRAGMA synchronous').get()?.synchronous !== 2) {
       throw new Error('Workflow WAL with FULL synchronization unavailable')
     }
-    db.exec('BEGIN IMMEDIATE')
+    // DROP TABLE would cascade into workflow_artifacts. SQLite requires this setting outside the transaction.
+    db.exec('PRAGMA foreign_keys=OFF; BEGIN IMMEDIATE')
     const version = db.prepare('PRAGMA user_version').get()?.user_version
     if (version === 0) db.exec(schema)
     if (version === 0 || version === 1) db.exec(revisionSchema)
-    if (version === 0 || version === 1 || version === 2) {
-      db.exec(receiptSchema)
+    if (version === 0 || version === 1 || version === 2) db.exec(receiptSchema)
+    if (version === 0 || version === 1 || version === 2 || version === 3) {
+      db.exec(sampleSchema)
+      if (db.prepare('PRAGMA foreign_key_check').get()) throw new Error('Workflow migration found an invalid reference')
       db.exec(`PRAGMA user_version=${SCHEMA_VERSION}`)
     } else if (version !== SCHEMA_VERSION) {
       throw new Error('Unsupported workflow database version')
     }
-    db.exec('COMMIT')
+    db.exec('COMMIT; PRAGMA foreign_keys=ON')
+    if (db.prepare('PRAGMA foreign_keys').get()?.foreign_keys !== 1) throw new Error('Workflow foreign keys unavailable')
     return db
   } catch (error) {
     db.close()
@@ -131,7 +157,9 @@ export const rows = {
     publicationIntent: intent.nullable(), verified: z.union([z.literal(0), z.literal(1)]).transform(value => value === 1),
     state: z.enum(['pending', 'dirty', 'running', 'completed', 'failed', 'cancelled', 'skipped']),
   }),
-  sample: z.object({ ...execution, sampleId: id, sampleIndex: integer, itemKey: id, params: z.json() }),
+  sample: z.object({
+    ...execution, sampleId: id, sampleIndex: integer, itemKey: id, inputDigest: id.regex(/^[a-f0-9]{64}$/u).nullable(), params: z.json(),
+  }),
   artifact: z.object({
     ...timestamps, artifactId: id, runId: id, nodeId: id, sampleId: id.nullable(), artifactPath: id, sha256: id,
     revision: integer, leaseGeneration: integer, mimeType: id.nullable(), metadata: z.json(),

@@ -166,7 +166,7 @@ test('v2 migration preserves old checkpoints without attesting them and supports
   runner.close()
   const upgraded = new GisWorkflowRunner(path, {}, (_, request) => result(request))
   try {
-    assert.equal(upgraded.db.prepare('PRAGMA user_version').get().user_version, 3)
+    assert.equal(upgraded.db.prepare('PRAGMA user_version').get().user_version, 4)
     assert.equal(upgraded.getRunSnapshot(id).nodes[0].state, 'completed')
     assert.equal(upgraded.getStepReceipt(id, 'source'), undefined)
     assert.equal((await upgraded.resumeRun(id, fence)).run.state, 'completed')

@@ -68,6 +68,8 @@ export interface WorkflowDiagnostic {
     | 'DUPLICATE_INPUT_BINDING' | 'MISSING_REQUIRED_INPUT' | 'CYCLE_DETECTED'
     | 'UNDECLARED_WORKFLOW_CONTRACT' | 'INVALID_WORKFLOW_CONTRACT' | 'TYPE_MISMATCH'
     | 'UNDECLARED_CRS' | 'UNDECLARED_UNIT' | 'CRS_MISMATCH' | 'UNIT_MISMATCH' | 'PACK_DIGEST_REQUIRED'
+    | 'INVALID_BATCH' | 'INVALID_BATCH_CSV' | 'INVALID_BATCH_FIELD' | 'MISSING_BATCH_FIELD'
+    | 'DUPLICATE_BATCH_KEY' | 'UNMATCHED_BATCH_KEY' | 'INVALID_OUTPUT_TEMPLATE' | 'INVALID_OUTPUT_PATH' | 'OUTPUT_PATH_CONFLICT'
     | 'INVALID_EXTENSION_REQUEST' | 'INVALID_EXTENSION_CONFIG' | 'EXTENSION_NOT_ACTIVE'
     | 'AMBIGUOUS_EXTENSION_CAPABILITY' | 'AMBIGUOUS_FORMAT_REQUEST' | 'EXTENSION_WRONG_KIND'
     | 'EXTENSION_SIGNATURE_INVALID' | 'EXTENSION_SNAPSHOT_INVALID' | 'EXTENSION_MANIFEST_MISMATCH'
@@ -76,6 +78,10 @@ export interface WorkflowDiagnostic {
   edgeId?: string
   port?: string
   path?: string
+  source?: string
+  row?: number
+  itemKey?: string
+  conflict?: { nodeId: string; source: string; row: number; itemKey: string }
 }
 
 /** Compilation stopped before producing a reusable workflow plan. */
@@ -85,7 +91,10 @@ export class WorkflowValidationError extends Error {
    * @param options - Cause for private Host diagnostics.
    */
   constructor(readonly diagnostic: WorkflowDiagnostic, options?: ErrorOptions) {
-    super([diagnostic.code, diagnostic.nodeId, diagnostic.port, diagnostic.edgeId, diagnostic.path].filter(Boolean).join(' '), options)
+    const { code, nodeId, port, edgeId, path, source, row, itemKey, conflict } = diagnostic
+    super([code, nodeId, port, edgeId, path, source, row && `row ${row}`, itemKey,
+      conflict && `conflicts with ${conflict.nodeId} ${conflict.source} row ${conflict.row} ${conflict.itemKey}`,
+    ].filter(Boolean).join(' '), options)
     this.name = 'WorkflowValidationError'
   }
 
