@@ -3,14 +3,14 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/gis/map-statistics/README.md
 /:
-  en: 4438461bcaf1fa95
-  zh: 78c46c317bc9e3bc
+  en: f21b38374aefb6c0
+  zh: 3f92ef437c47c8b2
 /census-area-legends:
   en: 6ac17a4b1d128fc6
   zh: 810a583edcfd7f80
 /census-area-legends/summary:
-  en: d5332eafca1eff9e
-  zh: 1b159f82273f2687
+  en: e99bb34586dc8ae8
+  zh: 6900362e4cfb4e7e
 /census-area-legends/table-of-contents:
   en: 4a5a959906267e65
   zh: e2051821ff9ebfdd
@@ -22,10 +22,13 @@
   zh: 00b85872eb1361e2
 /census-area-legends/deploy-and-invoke/classify-a-numeric-column-or-series:
   en: a0b85d0cf33e712a
-  zh: 94e228c03301c092
+  zh: 732cb7ce4e829250
+/census-area-legends/deploy-and-invoke/render-a-statistical-chart:
+  en: ba8f8cde65d7f0ca
+  zh: f1d64eacd04bb221
 /census-area-legends/dev-note:
-  en: b75c8458928b72b9
-  zh: eaac63c14c20b932
+  en: 78a0f0818eef7ca1
+  zh: 1cda8df46cdde027
 /census-area-legends/model-experience:
   en: 215e7ba838619b7b
   zh: a311da3843709f90
@@ -40,7 +43,19 @@
   zh: df850d58170bc7f8
 /census-area-legends/model-experience/area-classification-legend/kv-cache-effect:
   en: 4ee64858d64bd19f
-  zh: b7c5398ba727aeda
+  zh: e3cd3dd3af07722d
+/census-area-legends/model-experience/statistical-chart:
+  en: a89055d87bfa4439
+  zh: 254a1654640f066e
+/census-area-legends/model-experience/statistical-chart/what-the-model-sees:
+  en: b1f59ef7c4c1b97c
+  zh: 09938652cb83be29
+/census-area-legends/model-experience/statistical-chart/token-effect:
+  en: ab3e91f5fbb9ca32
+  zh: 017ad2ac40515c77
+/census-area-legends/model-experience/statistical-chart/kv-cache-effect:
+  en: 9899af6d9ba10830
+  zh: 294c6710fcf65846
 /census-area-legends/known-limitations-and-deferred-work:
-  en: fbd56f34e3ab34d3
-  zh: a672f7f2faa548d8
+  en: 62730b28efb4a070
+  zh: afc7d5349d50978f

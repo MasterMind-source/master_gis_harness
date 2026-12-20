@@ -1,0 +1,63 @@
+[
+  {
+    "title": "Validation density",
+    "xLabel": "Reference (K)",
+    "yLabel": "Estimate (K)",
+    "chart": {
+      "type": "density_scatter",
+      "x": [1, 2, 3, 4, 5],
+      "y": [2, 3, 4, 5, 6]
+    }
+  },
+  {
+    "title": "Monthly temperature",
+    "xLabel": "Date (UTC)",
+    "yLabel": "Temperature (°C)",
+    "chart": {
+      "type": "time_series",
+      "series": [
+        {
+          "name": "Observed",
+          "trend": true,
+          "points": [
+            { "date": "2025-01-01", "value": 6, "band": { "lower": 5, "upper": 7 }, "climatology": 5 },
+            { "date": "2025-02-01T00:00:00Z", "value": 8, "band": { "lower": 7, "upper": 9 }, "climatology": 7 },
+            { "date": "2025-03-01", "value": null, "climatology": 8 },
+            { "date": "2025-04-01", "value": 12, "climatology": 10 }
+          ]
+        },
+        {
+          "name": "Modeled",
+          "points": [
+            { "date": "2025-01-15", "value": 7 },
+            { "date": "2025-04-15", "value": 11 }
+          ]
+        }
+      ],
+      "breakpoints": [{ "date": "2025-03-02", "name": "Instrument change" }]
+    }
+  },
+  {
+    "title": "Temperature by site",
+    "xLabel": "Site",
+    "yLabel": "Temperature (°C)",
+    "chart": {
+      "type": "box_plot",
+      "groups": [
+        { "name": "North", "values": [2, 3, 4] },
+        { "name": "South", "values": [5, 6, 7, 8] }
+      ],
+      "jitter": true,
+      "showMean": true
+    }
+  },
+  {
+    "title": "Validation residuals",
+    "xLabel": "Estimate minus reference (K)",
+    "yLabel": "Probability density (K⁻¹)",
+    "chart": {
+      "type": "error_distribution",
+      "residuals": [-2, -1, 0, 1, 2]
+    }
+  }
+]

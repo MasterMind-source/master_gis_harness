@@ -1,4 +1,4 @@
-/** Publish thematic legends from numeric observations or approved datasets. */
+/** Publish statistical charts and thematic legends for the Session workspace. */
 import { SandboxError, pinnedPath, runStaged, publishArtifacts } from '@deepseek-ai/dsh-gis-sandbox-runner'
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-sandbox-policy'
@@ -15,6 +15,8 @@ import { fileURLToPath } from 'node:url'
 import { z } from 'zod'
 import profile from './backend-profile.json' with { type: 'json' }
 
+import { chartParameters, chartRequest, runPattern, type ChartRequest } from './chart-contract.ts'
+import { renderChart } from './chart-runner.ts'
 import { classifyAreas } from './classification.ts'
 import { readNumericColumn } from './geojson.ts'
 import { classifyNumericSeries, classificationLimits, classificationMethods, ClassificationError } from './thematic.ts'
@@ -27,12 +29,12 @@ export const name = 'gis-map-statistics'
 export const inject = ['tools', 'sessions', 'sandboxPolicy']
 const tool = 'map.statistics.area_legend'
 const thematicTool = 'map.statistics.classify'
+const chartTool = 'map.statistics.chart'
 const vectorPattern = /^assets\/(?:[a-z0-9][a-z0-9_.-]{0,79}\/){0,5}[a-z0-9][a-z0-9_.-]{0,79}\.geojson$/iu
 const vectorBytes = 16 * 2 ** 20
 const app = dirname(fileURLToPath(import.meta.url))
 const { limits, source } = profile
 const sourcePattern = /^assets\/(?:[A-Za-z0-9][A-Za-z0-9_.-]{0,79}\/){0,5}2024_Gaz_state_national\.zip$/u
-const runPattern = /^runs\/[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/u
 const sha = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex')
 const jsonBytes = (value: object) => Buffer.from(JSON.stringify(value) + '\n')
 const real = (path: string) => realpath(path).catch(() => undefined)
@@ -55,6 +57,8 @@ const messages = {
   CANCELLED: 'The operation stopped before publication.',
   OUTCOME_UNKNOWN: 'Worker exit or publication could not be verified. Inspect the workspace before retrying.',
   INVALID_VECTOR: 'Supply an approved GeoJSON FeatureCollection and a numeric property column.',
+  INVALID_CHART: 'Check the chart observations, labels, requested formats and destination.',
+  CHART_QC_FAILED: 'The staged chart failed readback. Check the metadata and requested formats.',
   OUTPUT_COMMITTED: 'Publication completed before cancellation settled. Read the receipt.',
 } as const
 type ErrorCode = keyof typeof messages
@@ -111,7 +115,9 @@ const row = z.strictObject({
 })
 const workerReply = z.discriminatedUnion('status', [
   z.strictObject({ status: z.literal('ready'), python: z.literal(profile.python) }),
-  z.strictObject({ status: z.literal('error'), code: z.enum(['BACKEND_UNAVAILABLE', 'BACKEND_FAILED', 'BUDGET_EXCEEDED', 'INPUT_FORMAT']) }),
+  z.strictObject({
+    status: z.literal('error'), code: z.enum(['BACKEND_UNAVAILABLE', 'BACKEND_FAILED', 'BUDGET_EXCEEDED', 'INPUT_FORMAT']),
+  }),
   z.strictObject({ status: z.literal('ok'), matched: z.literal(source.count) }),
 ])
 const resultSpec = z.strictObject({ rows: z.array(row).length(source.count) })
@@ -189,7 +195,7 @@ class Runner {
   }
 
   private async remove(path: string) {
-    await rm(path, { recursive: true, force: true }).catch(() => { this.ctx.logger.warn('Could not clear Census legend staging') })
+    await rm(path, { recursive: true, force: true }).catch(() => { this.ctx.logger.warn('Could not clear map-statistics staging') })
   }
 
   async preflight() {
@@ -212,7 +218,7 @@ class Runner {
     await this.pending?.catch(() => undefined)
   }
 
-  async execute(request: Request | ThematicRequest, exec: ToolRunContext, backend?: Backend) {
+  async execute(request: Request | ThematicRequest | ChartRequest, exec: ToolRunContext, backend?: Backend) {
     if (this.uncertain) return fail('OUTCOME_UNKNOWN')
     if (this.pending) return fail('BUSY')
     const call = this.summarize(request, exec, backend)
@@ -220,7 +226,7 @@ class Runner {
     try { return await call } finally { delete this.pending }
   }
 
-  private async summarize(request: Request | ThematicRequest, exec: ToolRunContext, backend?: Backend) {
+  private async summarize(request: Request | ThematicRequest | ChartRequest, exec: ToolRunContext, backend?: Backend) {
     const root = this.config.workspaceRoot
     const session = exec.agent?.session
     if (!session || exec.agent.id !== session.id || session.header.cwd !== root) return fail('PATH_DENIED')
@@ -240,6 +246,22 @@ class Runner {
     const signal = AbortSignal.any([timeout, exec.signal, this.lifetime.signal])
     const stage = await this.stage()
     try {
+      if ('chart' in request) {
+        const { metadata, chartMetadata, outputs, products } = await renderChart(request, join(app, 'chart-worker.py'), stage, signal)
+        const { n, metrics, groups } = metadata.summary
+        const result = {
+          schema_id: 'gis-harness/statistical-chart-receipt@1.0', plugin: name, tool: chartTool,
+          callId: String(exec.callId), sessionId: String(session.id),
+          chartType: metadata.chartType, title: metadata.title, chartMetadata, outputs,
+          summary: { n, ...(metrics && { metrics }), ...(groups && { groups }) },
+          inputSha256: metadata.inputSha256,
+          renderer: { ...metadata.renderer, image: 'gis-oci-sci:v9', network: 'none' },
+          qc: { status: 'PASSED', readbackPassed: true }, receiptRef: request.output + '/receipt.json',
+        }
+        await this.publish(parent, parentIdentity, target, { ...products, 'receipt.json': jsonBytes(result) }, signal, authorize)
+        if (signal.aborted) throw new MapStatisticsError('OUTPUT_COMMITTED', result.receiptRef)
+        return result
+      }
       if ('method' in request) {
         let values: readonly (number | null)[]
         let inputSha256: string
@@ -338,7 +360,10 @@ class Runner {
           taskId: process.env.GIS_TASK_ID ?? null, runId: process.env.GIS_TASK_RUN_ID ?? null,
           attemptId: process.env.GIS_TASK_ATTEMPT_ID ?? null },
         qc: { engineering: 'PASS', countsAndArea: 'CONSERVE', scientific: 'NOT_ASSESSED' },
-        limitations: ['Tabulates published area attributes for thematic map legends', 'Geometry, significance and measurement accuracy are outside the operation'],
+        limitations: [
+          'Tabulates published area attributes for thematic map legends',
+          'Geometry, significance and measurement accuracy are outside the operation',
+        ],
         outputs: Object.fromEntries(Object.entries(products).map(([file, bytes]) => [file, { bytes: bytes.length, sha256: sha(bytes) }])),
       })
       await this.publish(parent, parentIdentity, target, { ...products, 'receipt.json': receipt }, signal, async () => {
@@ -356,6 +381,10 @@ class Runner {
       }
       if (error instanceof MapStatisticsError || error instanceof ClassificationError) throw error
       if (signal.aborted) return fail(timeout.aborted && !exec.signal.aborted && !this.lifetime.signal.aborted ? 'TIMEOUT' : 'CANCELLED')
+      if ('chart' in request && error instanceof SandboxError && error.code !== 'OUTPUT_QC_FAILED') throw error
+      if ('chart' in request) {
+        throw new MapStatisticsError('CHART_QC_FAILED', undefined, { cause: error })
+      }
       return fail('OUTPUT_QC_FAILED')
     } finally {
       if (!this.uncertain) await this.remove(stage)
@@ -363,13 +392,13 @@ class Runner {
   }
 
   private async publish(parent: string, approved: BigIntStats, output: string, products: Record<string, Buffer>,
-    signal: AbortSignal, verify: () => Promise<void>) {
+    signal: AbortSignal, verify: () => void | Promise<void>) {
     await publishArtifacts(parent, output, products, signal, verify, approved)
   }
 }
 
 /**
- * Register the numeric and Census legend tools. Disposal awaits the current operation.
+ * Register the statistical chart and legend tools. Disposal awaits the current operation.
  * @param ctx - Native DSH services required by the adapter.
  * @param config Deployment workspace and archive approvals.
  * @returns A promise that resolves after registration or rejects an invalid deployment.
@@ -385,7 +414,9 @@ export async function apply(ctx: Context, config: Config) {
     description: 'Build an exact equal-interval map legend and a FIPS-keyed area table from the 2024 Census State Gazetteer.',
     parameters: {
       input: { type: 'string', required: true, description: 'Approved original 2024 Census State Gazetteer ZIP under assets' },
-      field: { type: 'string', enum: ['ALAND', 'AWATER'], required: true, description: 'Published land or water area attribute in square metres' },
+      field: {
+        type: 'string', enum: ['ALAND', 'AWATER'], required: true, description: 'Published land or water area attribute in square metres',
+      },
       classCount: { type: 'number', required: true, description: 'Requested number of equal-width classes, integer from 2 to 12' },
       output: { type: 'string', required: true, description: 'A new runs/name in the Session workspace' },
     },
@@ -401,7 +432,10 @@ export async function apply(ctx: Context, config: Config) {
     name: thematicTool,
     description: 'Classify a numeric series or an approved GeoJSON property column and publish a thematic legend.',
     parameters: {
-      values: { type: 'array', items: { oneOf: [{ type: 'number' }, { type: 'null' }] }, description: 'Numeric series with null for missing observations' },
+      values: {
+        type: 'array', items: { oneOf: [{ type: 'number' }, { type: 'null' }] },
+        description: 'Numeric series with null for missing observations',
+      },
       input: { type: 'string', description: 'Approved GeoJSON FeatureCollection under assets, used with field' },
       field: { type: 'string', description: 'Exact numeric feature property, used with input' },
       method: { type: 'string', enum: classificationMethods, required: true, description: 'Classification method' },
@@ -413,13 +447,33 @@ export async function apply(ctx: Context, config: Config) {
       render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }] },
     execute(args, exec) {
       const request = thematicSpec.safeParse(args)
-      if (!request.success) throw new ClassificationError('INVALID_REQUEST', 'Choose values or an approved input and field, a method, 1 to 12 classes and a new runs directory.')
+      if (!request.success) throw new ClassificationError('INVALID_REQUEST',
+        'Choose values or an approved input and field, a method, 1 to 12 classes and a new runs directory.')
       return runner.execute(request.data, exec)
+    },
+  })
+  const charts = defineTool({
+    name: chartTool,
+    description: 'Render a statistical chart offline and save verified PNG, SVG or PDF files.',
+    parameters: chartParameters,
+    output: { schema: { type: 'object', additionalProperties: true },
+      render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }] },
+    async execute(args, exec) {
+      const request = chartRequest.safeParse(args)
+      if (!request.success) {
+        const issue = request.error.issues[0]
+        throw new MapStatisticsError('INVALID_CHART', issue?.path.join('.'))
+      }
+      return runner.execute(request.data, exec)
+    },
+    presentCall(args) {
+      return { card: 'generic', title: args.title, rawInput: args.output }
     },
   })
   ctx.effect(() => {
     const unregister = ctx.tools.register(registration)
     const unregisterThematic = ctx.tools.register(thematic)
-    return async () => { unregisterThematic(); unregister(); await runner.dispose() }
+    const unregisterCharts = ctx.tools.register(charts)
+    return async () => { unregisterCharts(); unregisterThematic(); unregister(); await runner.dispose() }
   })
 }

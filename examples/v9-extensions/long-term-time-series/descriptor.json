@@ -1,0 +1,193 @@
+{
+  "extension_id": "long-term-time-series",
+  "version": "1",
+  "kind": "operator",
+  "capability_tags": [
+    "rs.time_series",
+    "time_cube",
+    "time_series.trend"
+  ],
+  "entrypoint": {
+    "runtime": "python",
+    "module": "worker",
+    "callable": "run"
+  },
+  "schema": {
+    "type": "object",
+    "properties": {
+      "period": {
+        "type": "integer"
+      },
+      "min_segment_length": {
+        "type": "integer"
+      },
+      "alpha": {
+        "type": "number"
+      },
+      "artifact": {
+        "type": "string",
+        "enum": [
+          "json",
+          "csv"
+        ]
+      }
+    },
+    "required": [],
+    "additionalProperties": false
+  },
+  "contract": {
+    "output_schema": {
+      "type": "object",
+      "properties": {
+        "n": {
+          "type": "integer"
+        },
+        "origin_timestamp": {
+          "type": "string"
+        },
+        "slope_unit": {
+          "type": "string",
+          "const": "value_per_day"
+        },
+        "climatology_basis": {
+          "type": "string",
+          "enum": [
+            "utc_month",
+            "observation_cycle"
+          ]
+        },
+        "climatology": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "period": {
+                "type": "integer"
+              },
+              "n": {
+                "type": "integer"
+              },
+              "mean": {
+                "type": "number"
+              },
+              "std": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "period",
+              "n",
+              "mean",
+              "std"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "theil_sen_mann_kendall": {
+          "type": "object",
+          "properties": {
+            "slope": {
+              "type": "number"
+            },
+            "intercept": {
+              "type": "number"
+            },
+            "S": {
+              "type": "integer"
+            },
+            "variance": {
+              "type": "number"
+            },
+            "Z": {
+              "type": "number"
+            },
+            "p_value": {
+              "type": "number"
+            },
+            "trend": {
+              "type": "string",
+              "enum": [
+                "increasing",
+                "decreasing",
+                "no_trend"
+              ]
+            }
+          },
+          "required": [
+            "slope",
+            "intercept",
+            "S",
+            "variance",
+            "Z",
+            "p_value",
+            "trend"
+          ],
+          "additionalProperties": false
+        },
+        "segmented": {
+          "type": "object",
+          "properties": {
+            "breakpoint_index": {
+              "type": "integer"
+            },
+            "breakpoint_timestamp": {
+              "type": "string"
+            },
+            "pre_slope": {
+              "type": "number"
+            },
+            "post_slope": {
+              "type": "number"
+            },
+            "slope_delta": {
+              "type": "number"
+            },
+            "single_sse": {
+              "type": "number"
+            },
+            "segmented_sse": {
+              "type": "number"
+            },
+            "sse_improvement": {
+              "type": "number"
+            },
+            "delta_bic": {
+              "oneOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "breakpoint_index",
+            "breakpoint_timestamp",
+            "pre_slope",
+            "post_slope",
+            "slope_delta",
+            "single_sse",
+            "segmented_sse",
+            "sse_improvement",
+            "delta_bic"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "n",
+        "origin_timestamp",
+        "slope_unit",
+        "climatology_basis",
+        "climatology",
+        "theil_sen_mann_kendall",
+        "segmented"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "image_profile": "sci",
+  "created_at": "2026-12-20T00:00:00Z"
+}

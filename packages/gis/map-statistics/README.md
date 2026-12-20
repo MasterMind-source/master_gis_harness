@@ -1,5 +1,5 @@
 ---
-description: "Classify numeric observations for thematic map legends, including the pinned Census State Gazetteer."
+description: "Render statistical charts offline and classify numeric observations for thematic map legends."
 kind: package-bundle
 ---
 
@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-Classify numeric observations for thematic map legends, including the pinned Census State Gazetteer.
+Render statistical charts offline and classify numeric observations for thematic map legends, including the pinned Census State Gazetteer.
 
 ## Table of Contents
 
@@ -53,9 +53,28 @@ Null, absent, nonfinite and configured nodata observations are excluded. A colum
 
 `legend.json` records breaks, classes and per-class counts and frequencies. `assignments.tsv` preserves one-based input order and leaves the class index blank for excluded observations. `receipt.json` binds `gis.receipt.v2` facts to the legend hash and records both output file hashes. The limits are 16 MiB per GeoJSON file, 100,000 observations, and 2,048 unique values when a Jenks partition requires a search.
 
+### Render a statistical chart
+
+`map.statistics.chart` uses the pinned local `gis-oci-sci:v9` image with Matplotlib 3.10.8, the headless Agg backend and networking disabled. Use a writable Session with a canonical `workspaceRoot`, an existing `runs/` directory and an unused run name. Provide a title and axis labels with units and select one or more distinct formats from `png`, `svg` and `pdf`. Optional `memoryTierGiB` (1, 2 or 4) and `stagingBytes` (positive bytes) set sandbox resource allowances.
+
+```json
+{"chart":{"type":"density_scatter","x":[1,2,3],"y":[1.2,1.9,3.1]},"title":"Temperature agreement","xLabel":"Reference (K)","yLabel":"Estimate (K)","formats":["png","svg","pdf"],"output":"runs/temperature-agreement"}
+```
+
+| Chart type | Input and interpretation |
+| --- | --- |
+| `density_scatter` | At least two aligned `x` reference and `y` estimate values in the same units. A log-scaled Viridis hexbin shows sample counts, with a 1:1 reference and a least-squares fit where x varies. Pearson R and R² are null when either series is constant. Bias, RMSE and ubRMSE use residuals `y − x`. |
+| `time_series` | One to eight named series. Each has strictly time-ordered `points` containing `date` and `value` (null leaves a gap), optional `band: {lower, upper}` and optional `climatology`. Dates are ISO calendar dates or timestamps with an offset, displayed in UTC. Set `trend: true` on a series to fit a line over its observed values. Supply up to eight `breakpoints` with `date` and optional `name`. |
+| `box_plot` | One to twelve named `groups` of `values` in display order. Boxes show quartiles and median, whiskers extend to the last observations within 1.5 IQR and labels show sample counts. Enable `jitter` to show individual points or `showMean` to mark group means. |
+| `error_distribution` | Signed `residuals` (estimate minus reference). A probability density histogram includes zero and mean markers. With nonzero dispersion, it adds a Gaussian KDE, fitted normal and mean ± one population standard deviation. The summary includes Bias, RMSE, ubRMSE, MAE and linearly interpolated P5/P50/P95. |
+
+The chart takes up to 10,000 inline observations. Numeric values are finite and have magnitude at most `1e100`. Names must be distinct within a series or group list. Bias is the mean residual. ubRMSE is the root mean square of residuals after subtracting bias.
+
+The figures use Okabe–Ito colors and Viridis. PNG is rendered at 300 DPI, SVG keeps editable text and PDF embeds fonts. The tool reads back the staged files and verifies their signatures, byte counts and SHA-256 digests before publishing the requested `chart.<format>` files, `chart.json` and `receipt.json` as one directory. The receipt identifies the chart metadata, output hashes and byte counts. Errors before publication leave the target absent. If publication or cleanup is uncertain, the tool reports that inspection is required.
+
 ## Dev Note
 
-None.
+Statistical chart variants are defined in `src/chart-contract.ts` and dispatched through `RENDERERS` in `src/chart-worker.py`. Each renderer returns a figure, its primary axes and a compact summary. `src/chart-runner.ts` owns staged execution and file and metadata validation.
 
 ## Model Experience
 
@@ -73,6 +92,21 @@ One declaration and the selected legend bins enter the context. Per-geography ro
 
 Each invocation appends its result to the Session history. Enabling the bundle changes the tool declarations.
 
+### Statistical chart
+
+#### What the model sees
+
+`map.statistics.chart` returns the chart type, sample counts or statistical metrics, verified file references and the receipt path.
+
+#### Token effect
+
+One declaration and the compact receipt enter the context. Chart bytes stay in the workspace. Inline observations are part of the tool call.
+
+#### KV Cache effect
+
+The tool result becomes part of Session history.
+
 ## Known Limitations and Deferred Work
 
 - The tool groups the published area attributes of the pinned vintage for map presentation. The generic classifier reads GeoJSON feature properties and inline series. Geometry calculation and scientific interpretation require separate validation.
+- Statistical charts accept inline observations. The caller extracts and aligns observations from statistical runs, time-series products or GeoAI results.

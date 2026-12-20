@@ -59,7 +59,7 @@ test('packed Census legend tool classifies both published area fields and cleans
   ctx = await boot('gis-map-statistics-native', profile, undefined, undefined, pathToFileURL(scope + '/').href)
   const gis = Array.from(ctx.loader.entries()).filter(entry => entry.options.name.startsWith('@deepseek-ai/dsh-gis-'))
   assert.deepEqual(gis.map(entry => entry.options.name), [pkg])
-  assert.deepEqual(ctx.tools.schemas().map(entry => entry.name), [tool, 'map.statistics.classify'])
+  assert.deepEqual(ctx.tools.schemas().map(entry => entry.name), [tool, 'map.statistics.classify', 'map.statistics.chart'])
   report.checks.registration = tool
   const agent = (id, cwd) => {
     const session = ctx.sessions.create(id, { meta: { cwd } })

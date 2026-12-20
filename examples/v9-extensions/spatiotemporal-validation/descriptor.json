@@ -1,0 +1,221 @@
+{
+  "extension_id": "spatiotemporal-validation",
+  "version": "1",
+  "kind": "operator",
+  "capability_tags": [
+    "rs.quality",
+    "validation.spatiotemporal"
+  ],
+  "entrypoint": {
+    "runtime": "python",
+    "module": "worker",
+    "callable": "run"
+  },
+  "schema": {
+    "type": "object",
+    "properties": {
+      "time_tolerance_seconds": {
+        "type": "number"
+      },
+      "radius_m": {
+        "type": "number"
+      },
+      "weighting": {
+        "type": "string",
+        "enum": [
+          "nearest",
+          "inverse_distance",
+          "gaussian",
+          "weights"
+        ]
+      },
+      "gaussian_sigma_m": {
+        "type": "number"
+      },
+      "weights": {
+        "type": "object"
+      },
+      "artifact": {
+        "type": "string",
+        "enum": [
+          "json",
+          "csv"
+        ]
+      }
+    },
+    "required": [
+      "time_tolerance_seconds",
+      "radius_m",
+      "weighting"
+    ],
+    "additionalProperties": false
+  },
+  "contract": {
+    "output_schema": {
+      "type": "object",
+      "properties": {
+        "n": {
+          "type": "integer"
+        },
+        "R": {
+          "oneOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "R2": {
+          "oneOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "Bias": {
+          "oneOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "RMSE": {
+          "oneOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "ubRMSE": {
+          "oneOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "MAE": {
+          "oneOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "TC": {
+          "oneOf": [
+            {
+              "type": "object",
+              "properties": {
+                "n": {
+                  "type": "integer"
+                },
+                "sigma_x": {
+                  "oneOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "sigma_y": {
+                  "oneOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "sigma_z": {
+                  "oneOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "snr_x": {
+                  "oneOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "snr_y": {
+                  "oneOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "snr_z": {
+                  "oneOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "n",
+                "sigma_x",
+                "sigma_y",
+                "sigma_z",
+                "snr_x",
+                "snr_y",
+                "snr_z"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "n",
+        "R",
+        "R2",
+        "Bias",
+        "RMSE",
+        "ubRMSE",
+        "MAE",
+        "TC"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "image_profile": "sci",
+  "created_at": "2026-12-20T00:00:00Z"
+}

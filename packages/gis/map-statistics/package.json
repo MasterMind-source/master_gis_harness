@@ -1,7 +1,7 @@
 {
   "name": "@deepseek-ai/dsh-gis-map-statistics",
   "version": "0.1.0",
-  "description": "Classify numeric series and vector attributes for thematic map legends",
+  "description": "Render statistical charts and classify numeric observations for thematic map legends",
   "type": "module",
   "main": "lib/index.js",
   "types": "lib/types/index.d.ts",
@@ -14,7 +14,7 @@
     "./cordis.patch.yml": "./cordis.patch.yml"
   },
   "scripts": {
-    "bundle": "tsc -p tsconfig.json && tsdown --config-loader native && cp src/backend.py src/backend-profile.json lib/",
+    "bundle": "tsc -p tsconfig.json && tsdown --config-loader native && cp src/backend.py src/chart-worker.py src/backend-profile.json lib/",
     "prepack": "pnpm run bundle"
   },
   "files": [
@@ -24,6 +24,7 @@
     "cordis.patch.yml",
     "README.md",
     "lib/backend.py",
+    "lib/chart-worker.py",
     "lib/backend-profile.json"
   ],
   "dependencies": {
@@ -66,6 +67,9 @@
     "capabilities": [
       {
         "tool": "map.statistics.area_legend"
+      },
+      {
+        "tool": "map.statistics.chart"
       },
       {
         "tool": "map.statistics.classify",
