@@ -1,12 +1,22 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdir, mkdtemp, rm, symlink, truncate, writeFile } from 'node:fs/promises'
+import { link, mkdir, mkdtemp, rm, symlink, truncate, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { test } from 'node:test'
 import { deflateSync } from 'node:zlib'
 import { Context } from '@deepseek-ai/cordis'
+import Loader from '@deepseek-ai/cordis-plugin-loader'
+import AgentRegistry from '@deepseek-ai/dsh-agent'
+import WorkspaceFiles from '@deepseek-ai/dsh-api-workspace-files'
+import LocalFileSystem from '@deepseek-ai/dsh-fs-local'
+import AgentLoop from '@deepseek-ai/dsh-agent-loop'
+import Llm from '@deepseek-ai/dsh-llm'
+import SessionStore, { SessionId } from '@deepseek-ai/dsh-session'
+import Projections from '@deepseek-ai/dsh-session-projection'
+import AgentPresets from '../../../preset/agent-preset-registry/src/index.ts'
+import profiles from '../../bundle-manifest/profiles.json' with { type: 'json' }
 import { WorkspaceDirectoryReader } from '@deepseek-ai/dsh-gis-data-workspace'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import Tools from '@deepseek-ai/dsh-tools'
@@ -21,10 +31,16 @@ const label = execFileSync('stat', ['-c', '%C', codecDirectory], { encoding: 'ut
 const selinuxLevel = /^.*:.*:container_file_t:(s[^\s]+)$/u.exec(label)?.[1]
 const rasterRuntime = fileURLToPath(new URL('../../raster-runtime/runtime.py', import.meta.url))
 
-async function setup(t, overrides = {}, authorize = async () => true) {
+async function workspace(t) {
   const root = await mkdtemp(join(tmpdir(), 'scientific-index-'))
   if (selinuxLevel) execFileSync(engine, [`--host=unix://${socket}`, 'run', '--rm', '--pull=never', '--network=none', '--read-only',
     '-v', `${root}:/fixtures:rw,z`, image, 'python3', '-IB', '-c', 'pass'], { timeout: 10000, stdio: 'pipe' })
+  t.after(() => rm(root, { recursive: true, force: true }))
+  return root
+}
+
+async function setup(t, overrides = {}, authorize = async () => true) {
+  const root = await workspace(t)
   const reader = new WorkspaceDirectoryReader()
   const ctx = new Context()
   await ctx.plugin(SystemPrompt)
@@ -38,7 +54,7 @@ async function setup(t, overrides = {}, authorize = async () => true) {
       maxCoordinateBytes: 512, maxDecompressedBytes: 2 ** 20, memoryBytes: 256 * 2 ** 20, ...overrides },
   })
   const index = ctx.gisMetadataIndex
-  t.after(async () => { await ctx.fiber.dispose(); await rm(root, { recursive: true, force: true }) })
+  t.after(() => ctx.fiber.dispose())
   return { root, index, ctx, scope: { workspaceRoot: root, sessionId: 'local', signal: new AbortController().signal } }
 }
 
@@ -132,6 +148,45 @@ test('scientific headers support large stat sizes, CF time, irregular coordinate
   assert.equal(await index.refreshScientific('large.h5', scope).then(v => v.discovery.bytes), 2 ** 34 + 1)
 })
 
+test('GeoParquet uses bounded footer facts for both suffixes and rejects unsafe or non-GeoParquet sources', async t => {
+  const { root, index, scope } = await setup(t)
+  execFileSync(engine, [`--host=unix://${socket}`, 'run', '--rm', '--pull=never', '--network=none', '--read-only',
+    '--cap-drop=ALL', '--user', `${process.getuid()}:${process.getgid()}`, '-v', `${root}:/fixtures:rw`, image, 'python3', '-IB', '-c', `
+import json, struct
+import pyarrow as pa
+import pyarrow.parquet as pq
+data = pa.table({'building': [1, 2], 'geometry': [struct.pack('<BIdd', 1, 1, x, y) for x, y in [(10, 50), (17, 52)]]})
+geo = {'version': '1.1.0', 'primary_column': 'geometry', 'columns': {'geometry': {
+    'encoding': 'WKB', 'geometry_types': ['Point'], 'bbox': [10, 50, 17, 52]}}}
+for name in ('buildings.geoparquet', 'buildings.parquet'):
+    pq.write_table(data.replace_schema_metadata({'geo': json.dumps(geo)}), '/fixtures/' + name)
+pq.write_table(data, '/fixtures/plain.parquet')
+`], { timeout: 15000, stdio: 'pipe' })
+  for (const name of ['buildings.geoparquet', 'buildings.parquet']) {
+    const { discovery } = await index.refreshScientific(name, scope)
+    assert.equal(discovery.format, 'geoparquet')
+    assert.equal(discovery.kind, 'file')
+  }
+  const { items } = await index.query({ format: 'geoparquet', crs: 'CRS84' }, scope)
+  assert.equal(items.length, 2)
+  for (const item of items) {
+    assert.equal(item.sourceHash, null)
+    assert.deepEqual(item.extent, { scope: 'reported', value: [10, 50, 17, 52] })
+    assert.deepEqual(item.layers, [{
+      name: 'geometry', crs: 'OGC:CRS84', featureCount: { value: 2, scope: 'exact' },
+      fields: [{ name: 'building', type: 'int64', nullable: true }], geometryType: 'Point',
+    }])
+  }
+  assert.equal((await index.query({ format: 'geoparquet' }, { ...scope, sessionId: 'another' })).items.length, 0)
+  await assert.rejects(index.refreshScientific('plain.parquet', scope), { code: 'PRODUCER_UNAVAILABLE' })
+  await assert.rejects(index.refreshScientific('.hidden.parquet', scope), { code: 'PATH' })
+  await link(join(root, 'buildings.geoparquet'), join(root, 'alias.parquet'))
+  await assert.rejects(index.refreshScientific('alias.parquet', scope), { code: 'PATH' })
+  await truncate(join(root, 'buildings.parquet'), 17 * 2 ** 20)
+  await assert.rejects(index.refreshScientific('buildings.parquet', scope), { code: 'LIMIT_EXCEEDED' })
+  assert.deepEqual((await index.query({ format: 'geoparquet' }, scope)).items, [])
+})
+
 test('Zarr discovery walks multiple authenticated pages and returns a canonical member list', async t => {
   const { root, index, scope } = await setup(t)
   const path = await zarr(root)
@@ -182,4 +237,89 @@ test('Zarr rejects edited cursors, hard limits, unauthorized members and decompr
     await assert.rejects(index.refreshScientific('science.zarr', scope), { code })
     assert.equal((await index.query({}, scope)).returned, 0)
   })
+})
+
+test('one isolated preset binds scientific acquisition and queries to each live Agent', async t => {
+  const root = await workspace(t)
+  makeArrayFixtures(root)
+  const ctx = new Context()
+  t.after(() => ctx.fiber.dispose())
+  ctx.baseUrl = import.meta.url
+  for (const plugin of [Loader, Llm, SessionStore, Projections, SystemPrompt, Tools, Native, AgentRegistry]) {
+    await ctx.plugin(plugin)
+  }
+  await ctx.plugin(AgentLoop, { agents: [] })
+  await ctx.plugin(AgentPresets, { default: 'science' })
+  await ctx.plugin(LocalFileSystem, { cwd: root })
+  const files = new WorkspaceFiles(ctx, WorkspaceFiles.Config({}))
+  const stats = t.mock.method(files, 'stat')
+  const { config, isolate, inject } = profiles.rows['gis-metadata-index']
+  ctx.loader.builtins.index = Plugin
+  await ctx.plugin({ inject: ['agentPresets'], async *apply(child) {
+    yield await child.agentPresets.register({ id: 'science', plugins: [{
+      name: 'cordis:index', isolate, inject: inject.filter(key => key !== 'gisDataPreview'),
+      config: {
+        ...config, workspaceRoot: root, preview: undefined,
+        authorize: { __jsExpr: config.authorize.expression },
+        bundledScientific: { ...config.bundledScientific, engine, socket, selinuxLevel },
+      },
+    }] })
+  } })
+  const add = async (id, cwd = root) => {
+    const handle = await ctx.agents.create({ sessionId: SessionId(id), meta: { cwd },
+      setup: async scope => { await ctx.agentPresets.mount(scope) } })
+    const index = ctx.agentPresets.serviceFor(handle.agent, 'gisMetadataIndex')
+    assert.ok(index)
+    return { handle, index, scope: { sessionId: id, workspaceRoot: cwd, signal: AbortSignal.timeout(30000) } }
+  }
+  const a = await add('science-a')
+  const b = await add('science-b')
+  assert.equal(ctx.get('gisMetadataIndex'), undefined)
+  assert.equal(ctx.agentPresets.serviceFor({ ctx: a.handle.agent.ctx }, 'gisMetadataIndex'), undefined)
+  const file = 'classic.nc'
+  const acquired = await a.index.refreshScientific(file, a.scope)
+  assert.equal(acquired.discovery.path, file)
+  const store = await zarr(root)
+  const zarrPath = 'science.zarr'
+  const dataset = await a.index.refreshScientific(zarrPath, a.scope)
+  assert.equal(dataset.discovery.kind, 'zarr')
+  assert.equal((await a.index.query({ text: zarrPath }, a.scope)).items[0].scientific.storage, 'zarr-v2')
+  const paths = stats.mock.calls.map(call => call.arguments[1])
+  assert.ok(paths.includes(file))
+  assert.ok(paths.includes('science.zarr/lon/0'))
+  assert.ok(!paths.includes(zarrPath) && !paths.includes('science.zarr/lon'))
+  const denied = { code: 'PERMISSION_DENIED' }
+  await assert.rejects(a.index.refreshScientific('.hidden/' + file, a.scope), { code: 'PATH' })
+  await assert.rejects(a.index.discoverScientific('.hidden/' + zarrPath, a.scope), { code: 'PATH' })
+  await assert.rejects(b.index.refreshScientific(zarrPath, a.scope), denied)
+  await assert.rejects(b.index.refreshScientific(file, a.scope), denied)
+  await assert.rejects(a.index.discoverScientific(file, b.scope), denied)
+  await assert.rejects(b.index.query({}, a.scope), denied)
+  await assert.rejects(a.index.query({}, { ...a.scope, workspaceRoot: join(root, 'other') }), denied)
+  await ctx.agents.withInitiator(b.handle.agent, async () => {
+    assert.equal(ctx.agentPresets.serviceFor(a.handle.agent, 'gisMetadataIndex'), undefined)
+    await assert.rejects(a.index.refreshScientific(file, a.scope), denied)
+    await assert.rejects(a.index.discoverScientific(zarrPath, a.scope), denied)
+  })
+  assert.equal((await b.index.query({}, b.scope)).total, 0)
+  const hidden = join(root, '.hidden')
+  await zarr(hidden)
+  const restricted = await add('science-hidden', hidden)
+  await assert.rejects(restricted.index.discoverScientific(zarrPath, restricted.scope), denied)
+  await restricted.handle.dispose()
+  const outside = await workspace(t)
+  await zarr(outside)
+  await symlink(outside, join(root, 'escape'))
+  await assert.rejects(a.index.discoverScientific('escape/' + zarrPath, a.scope), denied)
+  await symlink(join(outside, zarrPath), join(root, 'escape.zarr'))
+  await assert.rejects(a.index.discoverScientific('escape.zarr', a.scope), denied)
+  await writeFile(join(store, '.hidden'), 'private')
+  await assert.rejects(a.index.discoverScientific(zarrPath, a.scope), { code: 'PATH' })
+  const [item] = (await a.index.query({}, a.scope)).items
+  assert.equal(item.recordId, acquired.recordId)
+  assert.equal(item.scientific.storage, 'cdf-2')
+  assert.equal(item.projections[0].producer.sessionId, a.scope.sessionId)
+  await a.handle.dispose()
+  await assert.rejects(a.index.query({}, a.scope), denied)
+  await b.handle.dispose()
 })

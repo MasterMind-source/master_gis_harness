@@ -201,6 +201,44 @@
               "type": "null"
             }
           ]
+        },
+        "metricFacts": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "scope": {
+                "type": "string",
+                "enum": [
+                  "batch"
+                ]
+              },
+              "name": {
+                "type": "string"
+              },
+              "definition": {
+                "type": "string"
+              },
+              "unit": {
+                "type": "string"
+              },
+              "formulaVersion": {
+                "type": "string"
+              },
+              "sourceField": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "scope",
+              "name",
+              "definition",
+              "unit",
+              "formulaVersion",
+              "sourceField"
+            ],
+            "additionalProperties": false
+          }
         }
       },
       "required": [
@@ -211,7 +249,8 @@
         "RMSE",
         "ubRMSE",
         "MAE",
-        "TC"
+        "TC",
+        "metricFacts"
       ],
       "additionalProperties": false
     }

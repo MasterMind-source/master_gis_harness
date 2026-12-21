@@ -54,9 +54,9 @@ Set `GIS_PUBLIC_CACHE` to a local directory. Select `s1` through `s6` or `all`. 
 | --- | --- |
 | S1 | NYC Open Data footprints clipped to Manhattan, with Chinese labels, WGS 84 and UTM GeoPackages, plus controlled duplicate and self-intersection cases. |
 | S2 | Copernicus GLO-30 clipped to the Bear Mountain area on a north-up, square 30 m UTM grid. The GeoTIFF declares metre elevations referenced to EGM2008. |
-| S3 | NOAA daily OISST subset in NetCDF and clipped NYC footprints in GeoParquet. |
-| S4 | Earth Search Sentinel-2 L2A red and near-infrared COGs and Copernicus elevation on the same square 10 m UTM grid. |
-| S5 | USGS 3DEP points clipped to the terrain area in LAZ and a controlled GNU Gama one-dimensional leveling network. |
+| S3 | NOAA PSL monthly GPCP precipitation for 2024 in NetCDF and NYC Open Data building footprints clipped and converted to GeoParquet. Use a fresh S3 cache directory if it contains daily OISST. |
+| S4 | Two Earth Search Sentinel-2 L2A scenes with 10 m green, red and near-infrared COGs and 20 m scene classification COGs in UTM. The Copernicus GLO-30 clip preserves its native one-arcsecond WGS 84 grid and EGM2008 elevations for spatial partitioning before reprojection. |
+| S5 | USGS 3DEP points clipped to the terrain area in LAZ and a controlled GNU Gama one-dimensional leveling network with a 10 mm absolute observation tolerance. |
 | S6 | NOAA GHCN station CSV filtered to the clipped NYC borough polygons. |
 
 ## Add a domain workflow

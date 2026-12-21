@@ -145,6 +145,44 @@
         "readback_verified": {
           "type": "boolean",
           "const": true
+        },
+        "metricFacts": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "scope": {
+                "type": "string",
+                "enum": [
+                  "batch"
+                ]
+              },
+              "name": {
+                "type": "string"
+              },
+              "definition": {
+                "type": "string"
+              },
+              "unit": {
+                "type": "string"
+              },
+              "formulaVersion": {
+                "type": "string"
+              },
+              "sourceField": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "scope",
+              "name",
+              "definition",
+              "unit",
+              "formulaVersion",
+              "sourceField"
+            ],
+            "additionalProperties": false
+          }
         }
       },
       "required": [
@@ -161,7 +199,8 @@
         "geotransform",
         "nodata",
         "tile_shape",
-        "readback_verified"
+        "readback_verified",
+        "metricFacts"
       ],
       "additionalProperties": false
     }

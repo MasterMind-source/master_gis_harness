@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
+import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import { valueSchemaSpecToJsonSchema } from '@deepseek-ai/dsh-tools'
 import { outputSchema, checkAdjustment, workflowContract } from '../src/index.ts'
@@ -48,4 +49,20 @@ test('adjustment receipt binds the checked table and datum', () => {
   assert.equal(evidence.verifiedFacts[0].readbackHash, evidence.output.sha256)
   assert.equal(workflowContract.inputs[0].unitPolicy, 'meter')
   assert.deepEqual(governance, { workload: 'standard', cpuThreads: 1 })
+})
+
+test('the three-point leveling adjustment accepts Gama’s rounded ratio and rejects inconsistent evidence', () => {
+  const leveled = JSON.parse(readFileSync(new URL('./fixtures/three-point-leveling.json', import.meta.url)))
+  const { statistics } = leveled
+  assert.equal(statistics.globalTest.sigmaRatio, 0.577)
+  assert.equal(statistics.sigma0PosteriorMm / statistics.sigma0PriorMm, 0.57735027)
+  assert.deepEqual(checkAdjustment(leveled), leveled)
+  for (const change of [{ sigmaRatio: 0.578 }, { status: 'FAIL' }, { upper: 0.576 }]) {
+    assert.equal(checkAdjustment({ ...leveled, statistics: {
+      ...statistics, globalTest: { ...statistics.globalTest, ...change },
+    } }), undefined)
+  }
+  const corruptedResidual = structuredClone(leveled)
+  corruptedResidual.observations[0].residualM = 0
+  assert.equal(checkAdjustment(corruptedResidual), undefined)
 })

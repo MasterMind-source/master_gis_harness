@@ -60,8 +60,7 @@ function validReceipt(value: unknown, request: Request, maxSamples: number): val
     && folds.reduce((sum, f) => sum + f.predicted_count, 0) === metrics.predicted_count
 }
 
-function matchesValidation(bytes: Buffer, cv: Receipt['cv']): boolean {
-  const raw: unknown = JSON.parse(bytes.toString('utf8'))
+function matchesValidation(raw: unknown, cv: Receipt['cv']): boolean {
   if (!object(raw) || !Array.isArray(raw.per_fold) || raw.per_fold.length !== cv.folds) return false
   return raw.scheme === cv.scheme && raw.unit === cv.unit && raw.folds === cv.folds
     && isDeepStrictEqual(raw.metrics, cv.metrics)
@@ -307,7 +306,7 @@ export class InterpolationRunner {
       || receipt.validation !== `${name}/validation.json`) throw failure('OUTPUT_QC', 'Unexpected worker output path')
     let primary: { path: string; sha256: string; sizeBytes: number; mediaType: string } | undefined
     let counts: { valid: number; nodata: number } | undefined
-    let validationChecked = false
+    let validationEvidence: Pick<PublishedReceipt, 'metricFacts' | 'validationSha256'> | undefined
     for (const entry of outputs) {
       if (
         !object(entry) ||
@@ -356,8 +355,21 @@ export class InterpolationRunner {
         )
           throw failure('OUTPUT_QC', 'Output changed during verification')
         if (bytes && validation) {
-          if (!matchesValidation(bytes, receipt.cv)) throw failure('OUTPUT_QC', 'CV metrics differ from validation.json')
-          validationChecked = true
+          const raw: unknown = JSON.parse(bytes.toString('utf8'))
+          if (!object(raw) || !matchesValidation(raw, receipt.cv) || typeof raw.dataset !== 'string'
+            || typeof raw.split !== 'string' || !/^[a-f0-9]{64}$/u.test(raw.dataset) || !/^[a-f0-9]{64}$/u.test(raw.split))
+            throw failure('OUTPUT_QC', 'CV metrics or sample identities differ from the validation record')
+          const { dataset, split } = raw
+          validationEvidence = {
+            validationSha256: sha256,
+            metricFacts: ([
+              ['rmse', 'Root mean squared error on predicted spatial holdouts'],
+              ['mae', 'Mean absolute error on predicted spatial holdouts'],
+              ['bias', 'Mean prediction minus observation on predicted spatial holdouts'],
+            ] as const).map(([name, definition]) => ({
+              dataset, split, name, definition, unit: receipt.cv.unit, formulaVersion: '1', sourceField: 'cv.metrics.' + name,
+            })),
+          }
         }
         if (bytes && summary) {
           const raw: unknown = JSON.parse(bytes.toString('utf8'))
@@ -370,13 +382,13 @@ export class InterpolationRunner {
         await handle.close()
       }
     }
-    if (expected.size || !validationChecked || !primary || !counts) throw failure('OUTPUT_QC', 'Incomplete output readback')
+    if (expected.size || !validationEvidence || !primary || !counts) throw failure('OUTPUT_QC', 'Incomplete output readback')
     if (snapshotHash !== receipt.sourceSha256)
       throw failure('INPUT_CHANGED', 'Session snapshot digest does not match the worker input')
-    return artifactReceipt(primary, [
+    return { ...validationEvidence, ...artifactReceipt(primary, [
       ['validCells', counts.valid, 'cells', 'Predicted cells reopened from GeoTIFF', 'validCells'],
       ['nodataCells', counts.nodata, 'cells', 'NoData cells reopened from GeoTIFF', 'totalCells-validCells'],
-    ])
+    ]) }
   }
 
   /** Abort active execution and wait until its process exits. */

@@ -175,6 +175,11 @@ def run(request):
     data = json.loads(Path(source).read_text(encoding="utf-8"))
     pairs = matched_pairs(data, params)
     value = validation(pairs)
+    value["metricFacts"] = [{"scope": "batch", "name": "matched_pairs", "sourceField": "n", "unit": "pairs",
+                             "definition": "Target observations with a matched reference", "formulaVersion": "1"}]
+    if value["R2"] is not None:
+        value["metricFacts"].append({"scope": "batch", "name": "R2", "sourceField": "R2", "unit": "1",
+                                     "definition": "Squared Pearson correlation of matched pairs", "formulaVersion": "1"})
     value["TC"] = triple_collocation(data["triple_collocation"]) if "triple_collocation" in data else None
     files = []
     artifact = params.get("artifact")

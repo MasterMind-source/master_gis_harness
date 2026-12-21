@@ -1,5 +1,7 @@
 /** Parse model arguments before selecting a decoder or opening a dataset. */
 import { z } from 'zod'
+import { hasScientificCodecFields, isNativeScientificFormat, nativeScientificFormats, scientificDataFormat,
+  scientificDecodeHint } from '@deepseek-ai/dsh-gis-plugin-catalog/contracts'
 import { digestText, extensionId, portablePath } from './codec-snapshot.ts'
 import { FormatDecodeError } from './format-decode-error.ts'
 
@@ -85,13 +87,8 @@ export type FormatDecodeRequest = z.infer<typeof request>
 
 /** Native format tags for local, fixed-width scientific datasets. */
 const arrayFormats = ['netcdf', 'hdf5', 'zarr'] as const
-export const nativeScientificFormats = [...arrayFormats, 'cog', 'geoparquet'] as const
-const native = new Set<string>(nativeScientificFormats)
+export { nativeScientificFormats }
 const multidimensional = new Set<string>(arrayFormats)
-const suffixes: ReadonlyArray<readonly [RegExp, string]> = [
-  [/\.(?:nc|nc4|cdf)$/iu, 'netcdf'], [/\.(?:h5|hdf5|he5)$/iu, 'hdf5'],
-  [/\.zarr(?:\.zip)?$/iu, 'zarr'], [/\.cog(?:\.tiff?)?$/iu, 'cog'], [/\.geoparquet$/iu, 'geoparquet'],
-]
 const axes = ['variable', 'time_slice', 'level', 'crs', 'target_grid'] as const
 
 /** @param input - Untrusted decode arguments. @returns Validated arguments and resolved safety limits. */
@@ -113,11 +110,10 @@ export function resolveDecodeRequest(input: unknown) {
   ] as const) {
     if (first !== undefined && second !== undefined) throw new FormatDecodeError('INVALID_FORMAT_REQUEST', undefined, fields)
   }
-  const detected = suffixes.find(([suffix]) => suffix.test(input_path))?.[1]
+  const detected = scientificDataFormat(input_path)?.format
   const id = codec_extension_id ?? extension_id
-  const custom = [codec_extension_id, extension_id, capability_tag, snapshot_id, expected_manifest_sha256, params, codec_params]
-    .some(value => value !== undefined)
-  const hintedFormat = format ?? detected ?? (!custom && /\.parquet$/iu.test(input_path) ? 'geoparquet' : undefined)
+  const custom = hasScientificCodecFields(parsed.data)
+  const hintedFormat = format ?? (custom ? detected : scientificDecodeHint(input_path))
   if (!hintedFormat && !capability_tag && !id && !snapshot_id) {
     throw new FormatDecodeError('AMBIGUOUS_FORMAT_REQUEST', undefined, ['format'])
   }
@@ -147,12 +143,6 @@ export function resolveDecodeRequest(input: unknown) {
   }
 }
 
-/** @param format - Canonical format hint. @param path - Workspace-relative input.
- * @returns Whether this source can use the package-owned scientific decoder.
- */
-export function isNativeScientificFormat(format: string | undefined, path: string): boolean {
-  return format !== undefined && native.has(format) && !/\.zarr\.zip$/iu.test(path)
-}
 
 /** @param format - Requested or signed format. @param selectors - Validated selectors. @param detected - Recognized source suffix.
  * @returns Normally when all selectors required by the multidimensional codec protocol are present.

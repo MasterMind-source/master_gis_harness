@@ -2,8 +2,10 @@ import assert from 'node:assert/strict'
 import childProcess from 'node:child_process'
 import { registerHooks, syncBuiltinESMExports } from 'node:module'
 import { createHash } from 'node:crypto'
-import { existsSync, mkdtempSync, readFileSync, readlinkSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { test } from 'node:test'
 import { scaffold, json, validate } from './scaffold.mjs'
 import { audit, sandbox } from './trial.mjs'
@@ -11,6 +13,43 @@ import { audit, sandbox } from './trial.mjs'
 const sample = { kind: 'js', id: 'user-stations', requirement: '统计监测点数量' }
 const task = { kind: 'workbench', id: 'user-survey', requirement: '清点目录并创建文件引用' }
 const output = process.env.GIS_TRIAL_EVIDENCE
+
+test('the signed developer runtime runs the TypeScript starter with plain Node and no build tooling', { timeout: 60_000 }, t => {
+  const directory = mkdtempSync(join(tmpdir(), 'gis-authoring-release-'))
+  t.after(() => rmSync(directory, { recursive: true, force: true }))
+  const checkout = fileURLToPath(new URL('../../', import.meta.url))
+  const signer = join(checkout, 'scripts/gis-pack/sign.mjs')
+  const staged = join(directory, 'staged')
+  const archives = join(directory, 'archives')
+  const workspace = join(directory, 'workspace')
+  mkdirSync(archives)
+  mkdirSync(workspace)
+  const pack = 'gis-pack-geoai-dev'
+  // The archive integrity fixture keeps this test focused on the signed runtime closure.
+  const bytes = Buffer.from('developer runtime test')
+  writeFileSync(join(archives, pack + '.dspack'), bytes)
+  writeFileSync(join(archives, 'sha256.json'), json({ [pack]: createHash('sha256').update(bytes).digest('hex') }))
+  const run = (...args) => childProcess.execFileSync(process.execPath, [signer, ...args], { timeout: 30_000, stdio: 'pipe' })
+  childProcess.execFileSync(process.execPath, ['--permission', '--allow-fs-read=*', '--allow-fs-write=*',
+    signer, 'stage', checkout, archives, staged, '--include-dev'], { timeout: 30_000, stdio: 'pipe' })
+  run('test-sign', staged)
+  run('test-verify', staged)
+  const runtime = join(staged, 'runtime')
+  assert.equal(existsSync(join(runtime, 'node_modules/.bin/esbuild')), false)
+  assert.equal(existsSync(join(runtime, 'scripts/gis-authoring/build-runner.mjs')), false)
+  assert.deepEqual(readFileSync(join(runtime, 'scripts/gis-authoring/runner.bundle.mjs')),
+    readFileSync(join(checkout, 'scripts/gis-authoring/runner.bundle.mjs')))
+  assert.ok(existsSync(join(runtime, 'packages/bundle/gis-dev-authoring/cordis.patch.yml')))
+  const reply = childProcess.execFileSync(process.execPath,
+    ['--no-global-search-paths', join(runtime, 'scripts/gis-authoring/trial.mjs')], {
+      cwd: workspace, env: {}, input: json({ ...sample, kind: 'ts', requirement: 'Compute WGS84 bounding box' }),
+      encoding: 'utf8', timeout: 20_000,
+    })
+  const result = JSON.parse(reply)
+  assert.equal(result.status, 'PASS', reply)
+  assert.deepEqual(result.readback.results[0].value, { count: 3, bbox: [-2, 1, 4, 7] })
+  assert.deepEqual(result.uninstall, { runnerStopped: true, references: 0, removed: true })
+})
 
 test('N1 and N5: reserve official identities and admit only verified task steps', () => {
   for (const id of ['gis-vector-analysis', 'gis-data-workspace', '@dsh/tools', '@deepseek-ai/dsh-tools', 'plugin-manager', '../user-x']) {
@@ -80,8 +119,7 @@ for (const brief of [sample, { ...sample, kind: 'ts', id: 'user-bounds', require
     })
     const execute = childProcess.execFileSync
     childProcess.execFileSync = (file, args, options) => {
-      assert.ok(file === '/usr/bin/bwrap' || file.endsWith('/node_modules/.bin/esbuild'))
-      if (file.endsWith('esbuild')) assert.ok(args[0].endsWith('/gis-authoring/runner.mjs'))
+      assert.equal(file, '/usr/bin/bwrap')
       commands.push(file.split('/').at(-1))
       return execute(file, args, options)
     }

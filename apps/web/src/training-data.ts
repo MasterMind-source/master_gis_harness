@@ -1,5 +1,12 @@
 /** Local experiment snapshots. Only numeric metrics, normalized boxes and bounded PNGs reach the panel. */
-interface Point { epoch: number; loss: number; mAP: number }
+/** Continuous error and loss fields supported by the training monitor. */
+export const regressionFields = ['val_loss', 'val_rmse', 'val_ubrmse', 'rmse', 'mae', 'l1', 'mse', 'huber'] as const
+/** Numeric fields eligible for plotting. */
+export type Metric = 'loss' | 'mAP' | typeof regressionFields[number]
+interface Point extends Partial<Record<Metric, number>> { epoch: number; loss: number }
+const detectionFields = ['mAP50', 'mAP50_95', 'box_loss', 'cls_loss', 'dfl_loss', 'vram_mib', 'timestamp']
+const positiveInteger = (n: unknown) => typeof n === 'number' && Number.isSafeInteger(n) && n > 0
+const nonnegative = (n: unknown): n is number => typeof n === 'number' && Number.isFinite(n) && n >= 0
 type Box = [number, number, number, number]
 /** One chart history and an optional validation preview. */
 export interface Snapshot {
@@ -20,7 +27,7 @@ function boxes(value: unknown): Box[] {
 
 /** Validate one newline-delimited numeric history.
  * @param text - Contents of metrics.jsonl.
- * @returns Strictly increasing epochs in file order.
+ * @returns Strictly increasing detection or continuous regression epochs in file order.
  */
 export function metrics(text: string): Point[] {
   if (text.length > 1024 * 1024) throw new Error('Metrics too large')
@@ -29,26 +36,45 @@ export function metrics(text: string): Point[] {
     if (!line) continue
     if (line.length > 512 || line.includes('\\')) throw new Error('Invalid record')
     const row: unknown = JSON.parse(line)
-    if (!row || typeof row !== 'object' || !('epoch' in row) || !('loss' in row) || !('mAP' in row)) {
+    if (!row || typeof row !== 'object' || !('epoch' in row) || !('loss' in row)) {
       throw new Error('Invalid metric fields')
     }
     const keys = Object.keys(row)
     if (line.split('"').length !== keys.length * 2 + 1) throw new Error('Duplicate metric')
-    if (keys.length !== 3) {
-      const fields = ['mAP50', 'mAP50_95', 'box_loss', 'cls_loss', 'dfl_loss', 'vram_mib', 'timestamp']
-      const extra = new Map(Object.entries(row))
-      if (keys.length !== 3 + fields.length || fields.some((key) => {
-        const n: unknown = extra.get(key)
-        return typeof n !== 'number' || !Number.isFinite(n) || n < 0 ||
-          (key === 'timestamp' && (!Number.isSafeInteger(n) || n === 0)) ||
-          (key === 'mAP50' && n > 1) || (key === 'mAP50_95' && n !== row.mAP)
-      })) throw new Error('Invalid detection metrics')
+    const { epoch, loss } = row
+    const previous = points.at(-1)
+    if (typeof epoch !== 'number' || !Number.isSafeInteger(epoch) || epoch <= (previous?.epoch ?? -1) ||
+        !nonnegative(loss)) throw new Error('Invalid metric')
+    const values = new Map<string, unknown>(Object.entries(row))
+    const point: Point = { epoch, loss }
+    if ('mAP' in row) {
+      const { mAP } = row
+      if (!nonnegative(mAP) || mAP > 1 || (keys.length !== 3 &&
+        (keys.length !== 3 + detectionFields.length || detectionFields.some((key) => {
+          const n = values.get(key)
+          return !nonnegative(n) || (key === 'timestamp' && !positiveInteger(n)) ||
+            (key === 'mAP50' && n > 1) || (key === 'mAP50_95' && n !== mAP)
+        })))) throw new Error('Invalid detection metrics')
+      point.mAP = mAP
+    } else {
+      values.delete('epoch')
+      values.delete('loss')
+      for (const key of ['batch_size', 'tile_size']) {
+        if (values.has(key) && !positiveInteger(values.get(key))) throw new Error('Invalid regression training size')
+        values.delete(key)
+      }
+      for (const key of regressionFields) {
+        if (!values.has(key)) continue
+        const n = values.get(key)
+        if (!nonnegative(n)) throw new Error('Invalid regression metric')
+        point[key] = n
+        values.delete(key)
+      }
+      if (values.size || Object.keys(point).length === 2) throw new Error('Invalid regression metrics')
     }
-    const { epoch, loss, mAP } = row
-    if (typeof epoch !== 'number' || typeof loss !== 'number' || typeof mAP !== 'number') throw new Error('Invalid metric')
-    if (!Number.isSafeInteger(epoch) || epoch <= (points.at(-1)?.epoch ?? -1) ||
-        !Number.isFinite(loss) || loss < 0 || !Number.isFinite(mAP) || mAP < 0 || mAP > 1) throw new Error('Invalid metric')
-    points.push({ epoch, loss, mAP })
+    if (previous && (Object.keys(previous).length !== Object.keys(point).length ||
+      Object.keys(point).some(key => !Object.hasOwn(previous, key)))) throw new Error('Metric fields changed within history')
+    points.push(point)
   }
   return points
 }

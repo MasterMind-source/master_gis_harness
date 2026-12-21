@@ -6,11 +6,13 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import DEFAULT, patch
 import zipfile
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 import readback
 
 
@@ -52,6 +54,16 @@ class ReadbackTests(unittest.TestCase):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.path = Path(temp.name)
+
+    def test_reads_top_level_window_arrays_with_the_existing_budget(self):
+        path = self.path / 'windows.json'
+        records = [{'id': 'holdout', 'row': 4, 'col': 8}]
+        path.write_text(json.dumps(records))
+        observed = json.loads(readback.encode_reply(readback.inspect(path)))
+        self.assertEqual(observed, {'count': 1, 'records': records})
+        path.write_text(json.dumps(['a' * readback.OUTPUT_BYTES]))
+        with self.assertRaisesRegex(ValueError, '1 MiB'):
+            readback.inspect(path)
 
     def test_raster_reads_multiple_windows_with_nodata(self):
         gdal = local_gdal(self, 'GTiff')

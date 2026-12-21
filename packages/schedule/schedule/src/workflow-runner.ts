@@ -4,7 +4,8 @@ import { isDeepStrictEqual } from 'node:util'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type GisAgentPlanning from '@deepseek-ai/dsh-gis-agent-planning'
 import {
-  isWorkflowHardFault, reduceWorkflowItems, WorkflowExecutionError, WorkflowValidationError, resolveWorkflowContent, workflowBatchSlot,
+  acceptsWorkflowOutputTarget, isWorkflowHardFault, reduceWorkflowItems, WorkflowExecutionError, WorkflowValidationError,
+  resolveWorkflowContent, workflowBatchSlot,
   type WorkflowHardFault, type WorkflowContent, type WorkflowExpectedInput,
   type CompiledGisWorkflowV2, type CompiledWorkflowNode, type WorkflowNodeResult, type WorkflowExtensionConfig,
 } from '@deepseek-ai/dsh-gis-agent-planning'
@@ -13,7 +14,7 @@ import {
   checkpointPorts, claimReceipt, persistReceipt, readReceipt, reductionFacts, WorkflowReceiptError, type ReceiptClaim,
 } from './workflow-receipts.ts'
 import {
-  acceptsOutputTarget, batchNodeFingerprint, batchPaths, batchSample, collectBatch, indexBatch, keyedBatchScopes,
+  batchNodeFingerprint, batchPaths, batchSample, collectBatch, indexBatch, keyedBatchScopes,
   type BatchSample, type IndexedBatch, type Collection,
 } from './workflow-runner-batch.ts'
 import {
@@ -98,8 +99,8 @@ function groups(compiled: CompiledGisWorkflowV2) {
     const consumers = compiled.nodePlans.filter(({ node }) => node.enabled !== false && scopes.get(node.nodeId)?.batches.includes(batch))
     for (const slot of Object.keys(first.outputs)) {
       const qualified = consumers.filter(plan => slot.startsWith(plan.node.nodeId + '-') &&
-        acceptsOutputTarget(plan, slot.slice(plan.node.nodeId.length + 1)))
-      const candidates = qualified.length ? qualified : consumers.filter(plan => acceptsOutputTarget(plan, slot))
+        acceptsWorkflowOutputTarget(plan, slot.slice(plan.node.nodeId.length + 1)))
+      const candidates = qualified.length ? qualified : consumers.filter(plan => acceptsWorkflowOutputTarget(plan, slot))
       if (candidates.length > 1) throw new WorkflowRunError('AMBIGUOUS_BATCH_OUTPUT')
       const [plan] = candidates
       if (!plan) continue

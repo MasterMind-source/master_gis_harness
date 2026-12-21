@@ -3,5 +3,5 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docker/gis-oci-sci/README.md
 /scientific-computing-image:
-  en: 2e2feab382b1defd
-  zh: 3d19263a149c4b15
+  en: 753f60966b346fa6
+  zh: a961d0f396b94209

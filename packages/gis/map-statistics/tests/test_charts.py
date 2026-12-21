@@ -5,6 +5,7 @@ import importlib.util
 import json
 import tempfile
 import unittest
+import warnings
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
@@ -59,6 +60,14 @@ class ChartTests(unittest.TestCase):
                 self.assertTrue(data.startswith(b"%PDF-"))
                 self.assertIn(b"/FontFile2", data)
         return metadata["summary"], text
+
+    def test_chinese_title_and_axes_render_without_missing_glyphs(self):
+        case = json.loads((HERE / "chart-cases.json").read_bytes())[0]
+        case.update(title="月降水量分布", xLabel="观测值", yLabel="模拟值")
+        with warnings.catch_warnings():
+            warnings.filterwarnings("error", message=r"Glyph .*missing from.*font")
+            summary, _ = self.render(case, ("png", "pdf"))
+        self.assertEqual(summary["n"], 5)
 
     def test_base_charts(self):
         self.assertEqual({path.name for path in Path("/sys/class/net").iterdir()}, {"lo"})

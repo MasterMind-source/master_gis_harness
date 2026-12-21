@@ -6,6 +6,8 @@
 
 配置通过 `GisAgentMountOptions` 提供延迟加载的工具名称、插件加载器和实时权限检查。每个 agent（智能体）最多有一个 `GisAgentMount` 控制器。控制器为后续步骤准备完整的工具选择，准备失败时保留原有选择。
 
+存活的 Agent 可通过 `AgentIndex` 发现科学数据源、刷新元数据并查询[元数据索引](../../packages/gis/metadata-index/README.zh.md)。每次操作都会核对 Agent、会话和工作区。只有宿主可以管理共享索引的生命周期。
+
 [QGIS Studio](../../packages/gis/qgis-studio/README.zh.md) 在会话所属的 `ModeBWorker` 中打开宿主批准的 `ProjectBinding`。布局桥接服务共用该工作进程。`ProjectLease` 标识当前模式和修订版本。桌面操作使用其中的 `LeaseKey` 核对会话、项目及租约代次。
 
 业务包选择、沙箱执行、交付和 GeoAI 参见 [GIS 产品指南](../../README.zh.md#packs)。[工作流指南](../gis/workflows.zh.md)介绍节点验证、审批和回读。
@@ -418,6 +420,13 @@ Source: [`packages/gis/data-preview/src/index.ts`](../../packages/gis/data-previ
 In-memory index owned by one Cordis fiber. Disposal cancels and joins its sole operation.
 
 ```ts cordis-catalog
+/** Bind Host operations to a live preset member, including when several Agents share the mount.
+ * @param session - Session owned by the requesting Agent.
+ * @param current - Recheck the Agent, initiator and preset lifetime.
+ * @returns An operation handle without access to the shared service lifetime.
+ */
+forPresetAgent(session: { id: string; header: { cwd?: string } }, current: () => boolean): AgentIndex
+
 /** Observe source stats for a later approved content read.
  * @param path - Workspace-relative scientific source.
  * @param exec - Authorized native Session.
@@ -425,7 +434,7 @@ In-memory index owned by one Cordis fiber. Disposal cancels and joins its sole o
 discoverScientific(path: string, exec: Execution): Promise<ScientificDiscovery>
 
 /** Acquire bounded scientific header facts and invalidate older observations on failure.
- * @param path - Workspace-relative NetCDF, HDF5 or Zarr source.
+ * @param path - Workspace-relative NetCDF, HDF5, Zarr or GeoParquet source.
  * @param exec - Authorized native Session.
  * @returns Indexed record and stat evidence for a later approved content read. */
 refreshScientific(path: string, exec: Execution): Promise<IndexedIdentity & { discovery: ScientificDiscovery }>

@@ -2,6 +2,7 @@
 
 import argparse
 import csv
+from datetime import date, timedelta
 from http.client import HTTPException
 import json
 import math
@@ -19,23 +20,27 @@ from readback import IO_BYTES, OUTPUT_BYTES, gdal_driver, inspect, pdal_env, sha
 
 URBAN = (-74.012, 40.708, -74.001, 40.719)
 TERRAIN = (-74.018, 41.303, -74.004, 41.315)
+S4_BOUNDS = (-74.09, 41.275, -74.005, 41.34)
 METRO = (-74.26, 40.49, -73.69, 40.92)
 METRIC = 32618
 DATUM = 'EGM2008'
 GAMA_NS = 'http://www.gnu.org/software/gama/gama-local'
 COPERNICUS_TILE = 'Copernicus_DSM_COG_10_N41_00_W075_00_DEM'
 DEM_URL = f'https://copernicus-dem-30m.s3.amazonaws.com/{COPERNICUS_TILE}/{COPERNICUS_TILE}.tif'
-OISST_URL = ('https://www.ncei.noaa.gov/data/sea-surface-temperature-optimum-interpolation/v2.1/'
-             'access/avhrr/202407/oisst-avhrr-v02r01.20240701.nc')
-STAC_URL = 'https://earth-search.aws.element84.com/v1/search'
+GPCP_URL = 'https://psl.noaa.gov/thredds/ncss/grid/Datasets/gpcp/precip.mon.mean.nc'
+GPCP_BOUNDS = (-80, 35, -65, 47)
+GPCP_MONTHS = tuple(date(2024, month, 1) for month in range(1, 13))
+SENTINEL_ITEMS = 'https://earth-search.aws.element84.com/v1/collections/sentinel-2-l2a/items'
+SENTINEL_SCENES = {'before': 'S2A_18TWL_20240628_0_L2A', 'after': 'S2A_18TWL_20240827_0_L2A'}
+SENTINEL_BANDS = {'red': 10, 'green': 10, 'nir': 10, 'scl': 20}
 TNM_URL = 'https://tnmaccess.nationalmap.gov/api/v1/products'
 GHCN_URL = 'https://www.ncei.noaa.gov/pub/data/ghcn/daily/ghcnd-stations.txt'
 DOWNLOAD_BYTES = 512 << 20
 OUTPUTS = {
     's1': ('buildings.gpkg', 'buildings-wgs84.gpkg', 'geometry-cases.gpkg'),
     's2': ('dem.tif',),
-    's3': ('sst.nc', 'buildings.parquet'),
-    's4': ('red.tif', 'nir.tif', 'dem.tif'),
+    's3': ('gpcp-2024.nc', 'buildings.parquet'),
+    's4': (*(f'{epoch}-{band}.tif' for epoch in SENTINEL_SCENES for band in SENTINEL_BANDS), 'dem.tif'),
     's5': ('points.laz', 'leveling.xml'),
     's6': ('stations.csv', 'districts.gpkg'),
 }
@@ -78,8 +83,8 @@ class Sources:
                     stream.write(chunk)
             require(size > 0 and expected in (None, size), 'Empty or incomplete public download')
 
-    def catalog(self, url, scratch):
-        target = scratch / 'catalog.json'
+    def catalog(self, url, scratch, name='catalog'):
+        target = scratch / (name + '.json')
         self.fetch(url, target, cap=8 << 20)
         return json.loads(target.read_bytes())
 
@@ -127,9 +132,9 @@ def clipped_polygons(sources, scratch, bounds, districts=False):
     gdal = gdal_driver('GeoJSON')
     ogr.UseExceptions()
     limit = 20 if districts else 400
-    dataset = '7t3b-ywvw' if districts else '5zhs-2jue'
-    name = 'boro_name' if districts else 'bin'
-    code = 'boro_code' if districts else 'base_bbl'
+    dataset = 'gthc-hcne' if districts else '5zhs-2jue'
+    name = 'boroname' if districts else 'bin'
+    code = 'borocode' if districts else 'base_bbl'
     aoi = rectangle(bounds)
     raw = scratch / 'nyc.geojson'
     sources.fetch(query(f'https://data.cityofnewyork.us/resource/{dataset}.geojson',
@@ -211,7 +216,7 @@ def metric_grid(bounds, resolution):
             math.ceil(max(xs) / resolution) * resolution, math.ceil(max(ys) / resolution) * resolution)
 
 
-def warp_cog(sources, url, target, resolution, datum=None, cog=False):
+def warp_cog(sources, url, target, resolution, datum=None, cog=False, *, bounds=TERRAIN, resample='bilinear'):
     gdal = gdal_driver('GTiff')
     if cog:
         gdal_driver('COG')
@@ -220,8 +225,8 @@ def warp_cog(sources, url, target, resolution, datum=None, cog=False):
     require(src.RasterCount == 1 and source_crs is not None, 'Source COG must have one band and a CRS')
     if source_crs.IsCompound():
         source_crs.StripVertical()
-    options = dict(format='GTiff', dstSRS=f'EPSG:{METRIC}', outputBounds=metric_grid(TERRAIN, resolution),
-                   xRes=resolution, yRes=resolution, errorThreshold=0, resampleAlg='bilinear',
+    options = dict(format='GTiff', dstSRS=f'EPSG:{METRIC}', outputBounds=metric_grid(bounds, resolution),
+                   xRes=resolution, yRes=resolution, errorThreshold=0, resampleAlg=resample,
                    creationOptions=['TILED=YES', 'COMPRESS=DEFLATE'])
     raw = target.with_suffix('.work.tif') if cog else target
     if datum:
@@ -238,39 +243,25 @@ def warp_cog(sources, url, target, resolution, datum=None, cog=False):
         raw.unlink()
 
 
-def sentinel_assets(sources, scratch):
-    endpoint = query(STAC_URL, collections='sentinel-2-l2a', bbox=','.join(map(str, TERRAIN)),
-                     datetime='2024-07-01T00:00:00Z/2024-07-31T23:59:59Z', limit=100)
-    items = sources.catalog(endpoint, scratch)
-    require(not any(link['rel'] == 'next' for link in items.get('links', [])), 'Sentinel search exceeded one page')
-    candidates = []
-    for item in items['features']:
-        west, south, east, north = item['bbox']
-        if (west <= TERRAIN[0] and south <= TERRAIN[1] and east >= TERRAIN[2] and north >= TERRAIN[3]
-                and {'red', 'nir'} <= item['assets'].keys()):
-            candidates.append(item)
-    require(candidates, 'Sentinel search found no item covering the fixed AOI')
-    def rank(item):
-        clouds = item['properties'].get('eo:cloud_cover')
-        return (clouds if clouds is not None else math.inf, item['id'])
-    selected = min(candidates, key=rank)
-    urls = {}
-    for band in ('red', 'nir'):
-        url = selected['assets'][band]['href']
-        prefix = 's3://sentinel-cogs/'
-        if url.startswith(prefix):
-            url = 'https://sentinel-cogs.s3.us-west-2.amazonaws.com/' + url[len(prefix):]
-        urls[band] = https(url)
-    return urls
+def sentinel_assets(sources, scratch, epoch):
+    scene = SENTINEL_SCENES[epoch]
+    item = sources.catalog(f'{SENTINEL_ITEMS}/{scene}', scratch, epoch)
+    west, south, east, north = item['bbox']
+    require(item['id'] == scene and item['collection'] == 'sentinel-2-l2a'
+            and west <= S4_BOUNDS[0] and south <= S4_BOUNDS[1]
+            and east >= S4_BOUNDS[2] and north >= S4_BOUNDS[3], 'Sentinel item does not cover the fixed AOI')
+    return {band: https(item['assets'][band]['href']) for band in SENTINEL_BANDS}
 
 
-def clip_sst(source, target):
-    gdal = gdal_driver('netCDF')
-    # OISST longitudes use the 0–360 degree convention.
-    options = gdal.MultiDimTranslateOptions(format='netCDF', arraySpecs=['sst'],
-                                            subsetSpecs=['lat(39,42)', 'lon(284,288)'])
-    clipped = gdal.MultiDimTranslate(str(target), str(source), options=options)
-    require(clipped is not None, 'NetCDF clip failed')
+def clip_s4_dem(sources, target):
+    gdal = gdal_driver('GTiff')
+    src = gdal.OpenEx(sources.cog_path(DEM_URL), gdal.OF_RASTER, allowed_drivers=['GTiff'])
+    west, south, east, north = S4_BOUNDS
+    # Keep the native one-arcsecond grid for spatial partitioning before reprojection.
+    clipped = gdal.Translate(str(target), src, options=['-epo'], projWin=(west, north, east, south),
+                             creationOptions=['TILED=YES', 'COMPRESS=DEFLATE'])
+    clipped.SetMetadataItem('VERTICAL_DATUM', DATUM)
+    clipped.GetRasterBand(1).SetUnitType('m')
     clipped.FlushCache()
 
 
@@ -316,7 +307,7 @@ def write_leveling(target):
     root = ET.Element('gama-local', xmlns=GAMA_NS)
     network = ET.SubElement(root, 'network')
     ET.SubElement(network, 'description').text = 'Controlled leveling observations for the point-cloud scenario'
-    ET.SubElement(network, 'parameters', {'sigma-apr': '1', 'sigma-act': 'apriori', 'conf-pr': '0.95'})
+    ET.SubElement(network, 'parameters', {'sigma-apr': '1', 'sigma-act': 'apriori', 'conf-pr': '0.95', 'tol-abs': '10'})
     observations = ET.SubElement(network, 'points-observations')
     ET.SubElement(observations, 'point', id='A', z='100', fix='z')
     for ident in ('B', 'C'):
@@ -354,14 +345,17 @@ def build(scenario, target, scratch):
     elif scenario == 's2':
         warp_cog(sources, DEM_URL, target / 'dem.tif', 30, datum=DATUM)
     elif scenario == 's3':
-        raw = scratch / 'oisst.nc'
-        sources.fetch(OISST_URL, raw, cap=32 << 20)
-        clip_sst(raw, target / 'sst.nc')
+        west, south, east, north = GPCP_BOUNDS
+        endpoint = query(GPCP_URL, var='precip', north=north, west=west, east=east, south=south,
+                         time_start=f'{GPCP_MONTHS[0]}T00:00:00Z', time_end=f'{GPCP_MONTHS[-1]}T00:00:00Z', accept='netcdf4')
+        sources.fetch(endpoint, target / 'gpcp-2024.nc', cap=1 << 20)
         write_polygons(target / 'buildings.parquet', clipped_polygons(sources, scratch, URBAN), 4326, 'Parquet')
     elif scenario == 's4':
-        for band, url in sentinel_assets(sources, scratch).items():
-            warp_cog(sources, url, target / (band + '.tif'), 10, cog=True)
-        warp_cog(sources, DEM_URL, target / 'dem.tif', 10, datum=DATUM)
+        for epoch in SENTINEL_SCENES:
+            for band, url in sentinel_assets(sources, scratch, epoch).items():
+                warp_cog(sources, url, target / f'{epoch}-{band}.tif', SENTINEL_BANDS[band],
+                         cog=True, bounds=S4_BOUNDS, resample='near')
+        clip_s4_dem(sources, target / 'dem.tif')
     elif scenario == 's5':
         tnm_points(sources, scratch, target / 'points.laz')
         write_leveling(target / 'leveling.xml')
@@ -377,7 +371,7 @@ def build(scenario, target, scratch):
     return sorted(sources.urls)
 
 
-def validate_raster(path, resolution, datum=None, cog=False):
+def validate_raster(path, resolution, datum=None, cog=False, *, bounds=TERRAIN):
     """Check for the metric grid, valid cells, COG layout and elevation reference."""
     gdal = gdal_driver('GTiff')
     ds = gdal.OpenEx(str(path), gdal.OF_RASTER, allowed_drivers=['GTiff'])
@@ -389,7 +383,7 @@ def validate_raster(path, resolution, datum=None, cog=False):
             and affine[2] == affine[4] == 0, 'Expected north-up raster without rotation')
     require(math.isclose(affine[1], -affine[5]), 'Expected square pixels')
     require(math.isclose(affine[1], resolution), f'Expected {resolution} m resolution')
-    west, south, east, north = metric_grid(TERRAIN, resolution)
+    west, south, east, north = metric_grid(bounds, resolution)
     require((affine[0], affine[3]) == (west, north)
             and (ds.RasterXSize, ds.RasterYSize) == ((east - west) / resolution, (north - south) / resolution),
             'Raster is outside the prescribed grid')
@@ -400,6 +394,21 @@ def validate_raster(path, resolution, datum=None, cog=False):
     if cog:
         require(ds.GetMetadataItem('LAYOUT', 'IMAGE_STRUCTURE') == 'COG', 'Expected COG layout')
     require(inspect(path)['stats'][0]['valid'] > 0, 'Raster has no valid cells')
+
+
+def validate_s4_dem(path):
+    ds = gdal_driver('GTiff').OpenEx(str(path), allowed_drivers=['GTiff'])
+    crs = ds.GetSpatialRef()
+    west, dx, skew_x, north, skew_y, dy = ds.GetGeoTransform()
+    step = 1 / 3600
+    east, south = west + dx * ds.RasterXSize, north + dy * ds.RasterYSize
+    require(crs and crs.IsSame(srs(4326), ['IGNORE_DATA_AXIS_TO_SRS_AXIS_MAPPING=YES'])
+            and math.isclose(dx, step) and math.isclose(dy, -step) and skew_x == skew_y == 0
+            and all(abs(a - b) <= step for a, b in zip((west, south, east, north), S4_BOUNDS, strict=True)),
+            'Expected native one-arcsecond WGS 84 DEM clip')
+    require(ds.RasterCount == 1 and ds.GetMetadataItem('VERTICAL_DATUM') == DATUM
+            and ds.GetRasterBand(1).GetUnitType() == 'm' and inspect(path)['stats'][0]['valid'] > 0,
+            'Expected valid EGM2008 DEM elevations in metres')
 
 
 def verify_polygons(path, epsg, bounds, cases=False):
@@ -440,23 +449,34 @@ def verify_polygons(path, epsg, bounds, cases=False):
     return polygons
 
 
-def validate_sst(path):
+def validate_gpcp(path):
     gdal = gdal_driver('netCDF')
     ds = gdal.OpenEx(str(path), gdal.OF_MULTIDIM_RASTER, allowed_drivers=['netCDF'])
     root = ds.GetRootGroup()
-    array = root.OpenMDArray('sst')
-    require(array is not None, 'Missing OISST sst variable')
-    dimensions = {dim.GetName(): dim for dim in array.GetDimensions()}
-    require(set(dimensions) == {'time', 'zlev', 'lat', 'lon'}
-            and all(dimensions[name].GetSize() == 1 for name in ('time', 'zlev')),
-            'Expected one OISST day and level')
-    for name, low, high in (('lat', 39, 42), ('lon', 284, 288)):
-        require(name in dimensions and 2 <= dimensions[name].GetSize() <= 32, f'Invalid OISST {name} dimensions')
-        coordinate = dimensions[name].GetIndexingVariable()
-        require(coordinate is not None, f'Missing OISST {name} coordinates')
+    array = root.OpenMDArray('precip')
+    require(array is not None and array.GetUnit() == 'mm/day', 'Expected GPCP precipitation in mm/day')
+    time, *spatial = array.GetDimensions()
+    require(time.GetName() == 'time' and time.GetSize() == len(GPCP_MONTHS)
+            and [dim.GetName() for dim in spatial] == ['lat', 'lon'],
+            'Expected twelve monthly GPCP time slices on a latitude/longitude grid')
+    dates = time.GetIndexingVariable()
+    require(dates is not None and dates.GetUnit().startswith('days since 1800-1-1 '), 'Unexpected GPCP time origin')
+    require(tuple(date(1800, 1, 1) + timedelta(days=float(day)) for day in dates.ReadAsArray()) == GPCP_MONTHS,
+            'Unexpected GPCP months')
+    west, south, east, north = GPCP_BOUNDS
+    # THREDDS may expand a box to the nearest 2.5 degree cell centers.
+    half_cell = 1.25
+    for dimension, low, high in zip(spatial, (south, west), (north, east)):
+        name = dimension.GetName()
+        require(2 <= dimension.GetSize() <= 8, f'Invalid GPCP {name} dimension')
+        coordinate = dimension.GetIndexingVariable()
+        require(coordinate is not None, f'Missing GPCP {name} coordinates')
         values = coordinate.ReadAsArray()
-        require(low <= float(values.min()) <= float(values.max()) <= high, f'OISST {name} is outside the clip')
-    require(array.ReadAsMaskedArray().count() > 0, 'OISST clip has no valid values')
+        if name == 'lon':
+            values = (values + 180) % 360 - 180
+        require(low - half_cell <= float(values.min()) <= float(values.max()) <= high + half_cell,
+                f'GPCP {name} is outside the clip')
+    require(array.ReadAsMaskedArray().count() > 0, 'GPCP clip has no valid values')
 
 
 def validate_leveling(path):
@@ -464,6 +484,9 @@ def validate_leveling(path):
     root = ET.parse(path).getroot()
     ns = {'g': GAMA_NS}
     require(root.tag == f'{{{GAMA_NS}}}gama-local', 'Expected GNU Gama local XML')
+    parameters = root.find('g:network/g:parameters', ns)
+    require(parameters is not None and 0.01 <= float(parameters.get('tol-abs', 'nan')) <= 1_000_000,
+            'Leveling network requires a valid absolute tolerance in millimetres')
     places = root.findall('g:network/g:points-observations/g:point', ns)
     differences = root.findall('g:network/g:points-observations/g:height-differences/g:dh', ns)
     fixed = {p.attrib['id'] for p in places if p.get('fix') == 'z' and math.isfinite(float(p.attrib['z']))}
@@ -493,12 +516,13 @@ def validate_scenario(scenario, path):
     elif scenario == 's2':
         validate_raster(path / 'dem.tif', 30, DATUM)
     elif scenario == 's3':
-        validate_sst(path / 'sst.nc')
+        validate_gpcp(path / 'gpcp-2024.nc')
         verify_polygons(path / 'buildings.parquet', 4326, URBAN)
     elif scenario == 's4':
-        for band in ('red', 'nir'):
-            validate_raster(path / (band + '.tif'), 10, cog=True)
-        validate_raster(path / 'dem.tif', 10, DATUM)
+        for epoch in SENTINEL_SCENES:
+            for band, resolution in SENTINEL_BANDS.items():
+                validate_raster(path / f'{epoch}-{band}.tif', resolution, cog=True, bounds=S4_BOUNDS)
+        validate_s4_dem(path / 'dem.tif')
     elif scenario == 's5':
         from osgeo import osr
         cloud = inspect(path / 'points.laz')

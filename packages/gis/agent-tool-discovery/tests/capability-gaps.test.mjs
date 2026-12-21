@@ -137,6 +137,19 @@ test('catalog and physical library lookups never grant execution or development 
   assert.equal(independent.capabilityGaps[1].reason, 'separate-authorization')
 })
 
+test('the signed launcher overlay discovers an admitted starter trial only with the separate developer pack', async t => {
+  const f = await fixture(t)
+  f.state.authoringService = true
+  f.ctx.provide('gisAgentPluginCreation', {})
+  f.register('gis_author_trial')
+  const discover = async () => (await f.discover(['gis_author_trial'])).capabilityGaps[0]
+  assert.equal((await discover()).reason, 'separate-authorization')
+  f.state.packs.add('gis-pack-geoai-dev')
+  assert.equal((await discover()).mode, 'active')
+  f.state.denied.add('gis_author_trial')
+  assert.equal((await discover()).reason, 'separate-authorization')
+})
+
 test('incomplete or unavailable discovery does not confirm absence', async t => {
   const f = await fixture(t)
   for (const [key, value] of [['catalog', gisCatalogEntries.slice(0, -1)], ['inventory', false], ['mcp', false],

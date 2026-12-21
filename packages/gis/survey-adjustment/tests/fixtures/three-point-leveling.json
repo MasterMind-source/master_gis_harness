@@ -1,0 +1,101 @@
+{
+  "statistics": {
+    "pointCount": 3,
+    "fixedPointId": "A",
+    "fixedHeightM": 100,
+    "observationCount": 3,
+    "unknownCount": 2,
+    "degreesOfFreedom": 1,
+    "datumDefect": 0,
+    "weightedSumSquares": 0.33333333,
+    "aprioriVarianceFactor": 1,
+    "aposterioriVarianceFactor": 0.33333333,
+    "sigma0PriorMm": 1,
+    "sigma0PosteriorMm": 0.57735027,
+    "maxAbsResidualM": 0.0003333333333332966,
+    "globalTest": {
+      "confidence": 0.95,
+      "status": "PASS",
+      "sigmaRatio": 0.577,
+      "lower": 0.031,
+      "upper": 2.241
+    }
+  },
+  "points": [
+    {
+      "id": "A",
+      "heightM": 100,
+      "fixed": true,
+      "priorStddevM": null
+    },
+    {
+      "id": "B",
+      "heightM": 101.20333333333333,
+      "fixed": false,
+      "priorStddevM": 0.0008164965829689675
+    },
+    {
+      "id": "C",
+      "heightM": 100.75266666666667,
+      "fixed": false,
+      "priorStddevM": 0.0008164965829689675
+    }
+  ],
+  "observations": [
+    {
+      "index": 1,
+      "from": "A",
+      "to": "B",
+      "observedM": 1.203,
+      "priorStddevM": 0.001,
+      "sourceDistanceKm": null,
+      "weightModel": "EXPLICIT_STDDEV",
+      "adjustedM": 1.2033333333333334,
+      "residualM": 0.0003333333333332966,
+      "adjustedStddevM": 0.0008164965809277261,
+      "absoluteStandardizedResidual": 0.577
+    },
+    {
+      "index": 2,
+      "from": "B",
+      "to": "C",
+      "observedM": -0.451,
+      "priorStddevM": 0.001,
+      "sourceDistanceKm": null,
+      "weightModel": "EXPLICIT_STDDEV",
+      "adjustedM": -0.4506666666666667,
+      "residualM": 0.0003333333333332966,
+      "adjustedStddevM": 0.0008164965809277261,
+      "absoluteStandardizedResidual": 0.577
+    },
+    {
+      "index": 3,
+      "from": "A",
+      "to": "C",
+      "observedM": 0.753,
+      "priorStddevM": 0.001,
+      "sourceDistanceKm": null,
+      "weightModel": "EXPLICIT_STDDEV",
+      "adjustedM": 0.7526666666666667,
+      "residualM": -0.0003333333333332966,
+      "adjustedStddevM": 0.0008164965809277261,
+      "absoluteStandardizedResidual": 0.577
+    }
+  ],
+  "heightCovariance": {
+    "pointIds": [
+      "B",
+      "C"
+    ],
+    "upperRowsM2": [
+      [
+        6.6666667e-07,
+        3.3333333e-07
+      ],
+      [
+        6.6666667e-07
+      ]
+    ],
+    "scale": "APRIORI"
+  }
+}

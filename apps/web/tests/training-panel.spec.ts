@@ -18,6 +18,24 @@ it('projects validated YOLO rows onto the training curves', () => {
   }
 })
 
+const regression = [
+  { epoch: 1, loss: 273.189, batch_size: 1, tile_size: 256, val_loss: 232.486, val_rmse: 238.474, val_ubrmse: 50.867 },
+  { epoch: 2, loss: 273.172, batch_size: 1, tile_size: 256, val_loss: 232.472, val_rmse: 238.461, val_ubrmse: 50.867 },
+]
+const lines = (rows: object[]) => rows.map(row => JSON.stringify(row)).join('\n')
+
+it('accepts continuous errors with or without trainer size metadata', () => {
+  expect(metrics(lines(regression))).toEqual(regression.map(({ batch_size: _batch, tile_size: _tile, ...point }) => point))
+  for (const loss of ['l1', 'mse', 'huber']) {
+    const row = { epoch: 1, loss: 10, [loss]: 10, rmse: 27, mae: 12 }
+    expect(metrics(JSON.stringify(row))).toEqual([row])
+  }
+  for (const row of [{ ...regression[0], val_rmse: -1 }, { ...regression[0], batch_size: 0 }, { ...regression[0], mAP: 0.3 }]) {
+    expect(() => metrics(JSON.stringify(row))).toThrow()
+  }
+  expect(() => metrics(lines([regression[0]!, { epoch: 2, loss: 1, mAP: 0.3 }]))).toThrow()
+})
+
 it('renders both curves only in an open GIS preview and releases the pane on hide', async () => {
   const shell = document.createElement('main')
   shell.innerHTML = '<aside data-sidebar-right-open><section data-testid="gis-preview"><header></header></section></aside>'
@@ -37,6 +55,12 @@ it('renders both curves only in an open GIS preview and releases the pane on hid
     fireEvent.change(input, { target: { files: [{ ...file, text: async () => 'bad' }] } })
     expect(await view.findByRole('alert')).toBeTruthy()
     expect(view.getByText('0.400')).toBeTruthy()
+    fireEvent.change(input, { target: { files: [{ ...file, text: async () => lines(regression) }] } })
+    expect(await view.findByText('Epoch 2')).toBeTruthy()
+    expect(view.getAllByRole('img').map(chart => chart.getAttribute('aria-label')))
+      .toEqual(['Loss', 'Validation loss', 'Validation RMSE', 'Validation ubRMSE'])
+    expect(view.getByText('238.461')).toBeTruthy()
+    expect(view.queryByRole('alert')).toBeNull()
     await act(async () => { shell.hidden = true })
     expect(shell.querySelector('.gis-training')).toBeNull()
   } finally {

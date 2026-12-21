@@ -1,10 +1,10 @@
 /** Host-only workflow calls under the Agent's exclusive between-turn lease. */
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import {
-  batchResultCode, gisCapability, nativeReceiptReadbackFile, redactWorkflowText,
+  batchResultCode, builtinScientificDecodeFormat, gisCapability, nativeReceiptReadbackFile, redactWorkflowText,
 } from '@deepseek-ai/dsh-gis-plugin-catalog/contracts'
 import { withWorkflowSandbox, type WorkflowSandboxContext } from '@deepseek-ai/dsh-gis-sandbox-runner'
 import { ToolCallId } from '@deepseek-ai/dsh-llm/brand'
@@ -12,8 +12,10 @@ import {
   assertObjectJsonSchema, validateJsonSchemaValue, type JsonSchemaNode, type ResolvedToolSet, type ToolExecutionSuccess,
 } from '@deepseek-ai/dsh-tools'
 import { z } from 'zod'
-import { compileGisWorkflowV2, WorkflowValidationError, type CompiledGisWorkflowV2, type CompiledWorkflowNode, type WorkflowBudget,
-  type WorkflowExtensionBinding, type WorkflowExtensionConfig } from './workflow-v2.ts'
+import {
+  acceptsWorkflowOutputTarget, compileGisWorkflowV2, WorkflowValidationError, type CompiledGisWorkflowV2,
+  type CompiledWorkflowNode, type WorkflowBudget, type WorkflowExtensionBinding, type WorkflowExtensionConfig,
+} from './workflow-v2.ts'
 import { qgisProcessingKind, qgisProcessingTool, workflowExtensionTool, type WorkflowToolContract } from './workflow-contracts.ts'
 import { extractVerifiedFacts, type WorkflowEvidence, type WorkflowFactContext } from './verified-facts.ts'
 import { isWorkflowHardFault, WorkflowExecutionError } from './workflow-error.ts'
@@ -118,11 +120,7 @@ function approvedTargets(compiled: CompiledGisWorkflowV2, plan: CompiledWorkflow
   }
   if (!outputs.length) throw new WorkflowExecutionError('INVALID_BINDINGS')
   for (const [parameter, path] of Object.entries(outputTargets)) {
-    const contract = plan.workflowContract
-    if (contract?.sideEffects !== 'workspace_write' || contract.inputs.some(port => port.name === parameter) ||
-      !(contract.outputs.some(port => port.name === parameter) ||
-        (/^output(?:$|[A-Z_])/u.test(parameter) && typeof plan.node.params[parameter] === 'string') ||
-        (plan.extensionBinding !== undefined && (parameter === 'output_dir' || parameter === 'output_path'))) ||
+    if (!acceptsWorkflowOutputTarget(plan, parameter) ||
       !outputs.some(values => values[parameter] === path || values[`${plan.node.nodeId}-${parameter}`] === path)) {
       throw new WorkflowExecutionError('INVALID_BINDINGS')
     }
@@ -145,7 +143,8 @@ function prepare({ compiled, nodeId, runId, bindings = {}, batch, extensionSnaps
       if (cause.diagnostic.code === 'UNDECLARED_WORKFLOW_CONTRACT') {
         throw new WorkflowExecutionError('UNDECLARED_WORKFLOW_CONTRACT', { cause })
       }
-      if (cause.diagnostic.toolName && (workflowExtensionTool(cause.diagnostic.toolName) ||
+      if (cause.diagnostic.toolName && (workflowExtensionTool(cause.diagnostic.toolName,
+        cause.diagnostic.nodeId === nodeId ? plan.node.params : undefined) ||
         (cause.diagnostic.toolName === qgisProcessingTool && cause.diagnostic.nodeId === nodeId && plan.extensionBinding))) {
         throw new WorkflowExecutionError('APPROVAL_DIGEST_MISMATCH', { cause })
       }
@@ -258,40 +257,79 @@ function toolArguments(toolName: string, params: Record<string, ToolExecutionSuc
   return JSON.stringify(args)
 }
 
+const decodedFiles = z.array(z.strictObject({
+  path: z.string().refine(portableExtensionPath), size_bytes: z.int().positive(), sha256: z.string().regex(/^[a-f0-9]{64}$/u),
+})).max(128)
 const extensionReceipt = z.object({
   extension_id: z.string(), snapshot_id: z.string(), manifest_sha256: z.string(), image: z.enum(['cpu', 'sci']),
   value: extensionJsonObject,
-  files: z.array(z.strictObject({
-    path: z.string().refine(portableExtensionPath), size_bytes: z.int().positive(), sha256: z.string().regex(/^[a-f0-9]{64}$/u),
-  })).max(128),
+  files: decodedFiles,
   sandbox: z.object({
     backend: z.enum(['L1_BWRAP', 'L1_OCI']), exitCode: z.literal(0), network: z.literal('none'), readback_verified: z.literal(true),
   }),
 })
+
+const builtinDecodeReceipt = z.strictObject({
+  format: z.string(), value: extensionJsonObject, files: decodedFiles.length(1), image: z.literal('sci'),
+  sandbox: z.strictObject({ backend: z.literal('L1_OCI'), image: z.literal('gis-oci-sci:v9'), exitCode: z.literal(0),
+    network: z.literal('none'), readback_verified: z.literal(true), durationMs: z.int().nonnegative() }),
+})
+
+function builtinDecodeEvidence(value: unknown, format: string, params: Record<string, unknown>, itemKey: string | undefined):
+  WorkflowEvidence & Pick<WorkflowNodeResult, 'outputPorts' | 'verifiedFacts'> {
+  const parsed = builtinDecodeReceipt.safeParse(value)
+  const file = parsed.data?.files[0]
+  if (!parsed.success || !file || parsed.data.format !== format) throw new WorkflowExecutionError('TOOL_FAILED')
+  const { output_dir, output_path } = params
+  const receiptDigest = canonicalHash(value)
+  const item = itemKey === undefined ? {} : { itemKey }
+  let artifact: { path: string; sha256: string; sizeBytes: number } | undefined
+  if (output_dir !== undefined || output_path !== undefined) {
+    if (!(typeof output_dir === 'string' ? file.path.startsWith(output_dir + '/') : file.path === output_path)) {
+      throw new WorkflowExecutionError('TOOL_FAILED')
+    }
+    artifact = { path: file.path, sha256: file.sha256, sizeBytes: file.size_bytes }
+  }
+  const ref = artifact && { ...artifact, kind: 'artifact_ref', receiptDigest, ...item }
+  return {
+    verified: true, sources: ['value'], verifiedFacts: [], artifacts: artifact ? [artifact] : [], receiptDigests: [receiptDigest],
+    outputPorts: { files: ref ? [ref] : [], ...(ref && { artifact_ref: ref }), receipt_ref: { kind: 'receipt_ref', receiptDigest, ...item } },
+  }
+}
 
 const metricText = z.string().refine(value => value.trim().length > 0 && value.isWellFormed())
 const extensionMetric = z.strictObject({
   dataset: metricText, split: metricText, name: metricText, definition: metricText,
   unit: metricText, formulaVersion: metricText, sourceField: metricText,
 })
-const extensionMetrics = z.array(extensionMetric)
+const batchDimensions = z.object({ dataset: metricText, split: metricText })
+const batchMetric = extensionMetric.omit({ dataset: true, split: true }).extend({ scope: z.literal('batch') })
+const extensionMetrics = z.array(z.union([extensionMetric, batchMetric]))
 const measurement = z.union([z.number(), z.boolean()])
 
-// The approved extension can declare value.metricFacts. Dotted source fields refer to its read-back value object.
-function extensionMetricFacts(payload: z.output<typeof extensionJsonObject>): WorkflowNodeResult['verifiedFacts'] {
+// Dotted fields resolve only against the verified payload. A batch declaration takes both labels from its approved key.
+function readMetricFacts(payload: z.output<typeof extensionJsonObject>, itemKey?: string,
+  fileHash?: string): WorkflowNodeResult['verifiedFacts'] {
   const { metricFacts, ...readback } = payload
   if (metricFacts === undefined) return []
+  const readbackHash = fileHash ?? canonicalHash(payload)
   const parsed = extensionMetrics.safeParse(metricFacts)
   if (!parsed.success) throw new WorkflowExecutionError('TOOL_FAILED', { cause: parsed.error })
-  const readbackHash = canonicalHash(payload)
-  return parsed.data.map((metric) => {
+  const dimensions = itemKey?.startsWith('{') ? batchDimensions.safeParse(JSON.parse(itemKey)) : undefined
+  const facts: WorkflowNodeResult['verifiedFacts'] = []
+  for (const metric of parsed.data) {
     const raw = metric.sourceField.split('.').reduce<unknown>((value, key) =>
       key && value && typeof value === 'object' && !Array.isArray(value) && Object.hasOwn(value, key)
         ? (value as Record<string, unknown>)[key] : undefined, readback)
     const value = measurement.safeParse(raw)
     if (!value.success) throw new WorkflowExecutionError('TOOL_FAILED', { cause: value.error })
-    return { ...metric, value: value.data, readbackHash, sources: ['value'] }
-  })
+    const reading = { value: value.data, readbackHash, sources: ['value' as const] }
+    if ('scope' in metric) {
+      const { scope: _batch, ...fields } = metric
+      if (dimensions?.success) facts.push({ ...fields, ...dimensions.data, ...reading })
+    } else facts.push({ ...metric, ...reading })
+  }
+  return facts
 }
 
 function extensionEvidence(value: unknown, binding: WorkflowExtensionBinding,
@@ -313,7 +351,7 @@ function extensionEvidence(value: unknown, binding: WorkflowExtensionBinding,
   const artifactRefs = artifacts.map(artifact => ({ ...artifact, kind: 'artifact_ref', receiptDigest, ...item }))
   const [artifact] = artifactRefs
   return {
-    verified: true, sources: ['value'], verifiedFacts: extensionMetricFacts(parsed.data.value), artifacts, receiptDigests: [receiptDigest],
+    verified: true, sources: ['value'], verifiedFacts: readMetricFacts(parsed.data.value, itemKey), artifacts, receiptDigests: [receiptDigest],
     outputPorts: {
       files: artifactRefs,
       ...(artifact && artifactRefs.length === 1 && { artifact_ref: artifact }),
@@ -388,6 +426,11 @@ async function readNativeEvidence(ctx: Context, agent: Agent, value: unknown, co
   const file = nativeReceiptReadbackFile(value as Record<string, unknown>, {
     tool: context.toolName, plugin, callId: context.callId, sessionId: context.sessionId,
   })
+  return readEvidenceFile(ctx, agent, file, ramMiB, signal)
+}
+
+async function readEvidenceFile(ctx: Context, agent: Agent, file: { path: string; maxBytes: number } | undefined,
+  ramMiB: number, signal: AbortSignal) {
   const fs = ctx.get('fs') as ReadbackFilesystem | undefined
   const cwd = agent.session.header.cwd
   if (!file || !fs || cwd === undefined || file.maxBytes > ramMiB * 1024 * 1024) return
@@ -408,6 +451,29 @@ async function readNativeEvidence(ctx: Context, agent: Agent, value: unknown, co
   }
 }
 
+const validationRecord = z.object({
+  dataset: processingDigest, split: processingDigest, unit: metricText, scheme: z.literal('spatial_block'),
+  metrics: z.looseObject({ rmse: z.number().nonnegative(), mae: z.number().nonnegative(), bias: z.number() }),
+})
+
+async function interpolationFacts(ctx: Context, agent: Agent, payload: z.output<typeof extensionJsonObject>,
+  directory: unknown, ramMiB: number, signal: AbortSignal) {
+  if (typeof directory !== 'string' || !portableExtensionPath(directory) || payload.validation !== directory + '/validation.json')
+    throw new WorkflowExecutionError('TOOL_FAILED')
+  const bytes = await readEvidenceFile(ctx, agent, { path: payload.validation, maxBytes: 2 ** 20 }, ramMiB, signal)
+  signal.throwIfAborted()
+  if (!bytes || createHash('sha256').update(bytes).digest('hex') !== payload.validationSha256)
+    throw new WorkflowExecutionError('TOOL_FAILED')
+  const record = validationRecord.parse(JSON.parse(Buffer.from(bytes).toString('utf8')))
+  const cv = z.object({ unit: metricText, metrics: validationRecord.shape.metrics }).parse(payload.cv)
+  const metrics = z.array(extensionMetric).length(3).parse(payload.metricFacts)
+  const names = new Set(['bias', 'mae', 'rmse'])
+  if (record.unit !== cv.unit || !isDeepStrictEqual(record.metrics, cv.metrics) ||
+    metrics.some(m => !names.delete(m.name) || m.sourceField !== 'cv.metrics.' + m.name || m.unit !== record.unit
+      || m.dataset !== record.dataset || m.split !== record.split)) throw new WorkflowExecutionError('TOOL_FAILED')
+  return readMetricFacts(payload, undefined, payload.validationSha256)
+}
+
 async function dispatch(ctx: Context, agent: Agent, request: WorkflowNodeRequest, callId: ToolCallId,
   signal: AbortSignal, extensions?: WorkflowExtensionConfig): Promise<WorkflowNodeResult> {
   signal.throwIfAborted()
@@ -425,8 +491,14 @@ async function dispatch(ctx: Context, agent: Agent, request: WorkflowNodeRequest
   try {
     const tool = ctx.tools.executable(toolName, agent, resolved)
     if (!tool) throw new WorkflowExecutionError('UNADMITTED_PLUGIN')
-    const effectiveParams = invocation.extensionBinding ? extensionArguments(node, bindings, extensions) : params
+    let effectiveParams = invocation.extensionBinding ? extensionArguments(node, bindings, extensions) : params
     const args = invocation.extensionBinding ? JSON.stringify(effectiveParams) : toolArguments(toolName, params, bindings, tool.parameters)
+    let builtinFormat: string | undefined
+    if (toolName === 'gis_format_decode' && !invocation.extensionBinding) {
+      effectiveParams = extensionJsonObject.parse(JSON.parse(args))
+      builtinFormat = builtinScientificDecodeFormat(effectiveParams)
+      if (!builtinFormat) throw new WorkflowExecutionError('APPROVAL_DIGEST_MISMATCH')
+    }
     const active = await activation.workflowAdmission(agent, pluginId, toolName, resolved, signal)
       .catch((cause: unknown) => { throw new WorkflowExecutionError('ACTIVATION_DENIED', { cause }) })
     if (!active?.()) throw new WorkflowExecutionError('ACTIVATION_DENIED')
@@ -484,6 +556,10 @@ async function dispatch(ctx: Context, agent: Agent, request: WorkflowNodeRequest
         : extensionEvidence(value, invocation.extensionBinding, effectiveParams, invocation.itemKey)
       return { callId, nodeFingerprint, value, ...image, ...evidence }
     }
+    if (builtinFormat) {
+      const evidence = builtinDecodeEvidence(value, builtinFormat, effectiveParams, invocation.itemKey)
+      return { callId, nodeFingerprint, value, ...image, ...evidence }
+    }
     const code = value && typeof value === 'object' && !Array.isArray(value) ? batchResultCode(toolName, value) : undefined
     if (code !== undefined && isWorkflowHardFault(code)) throw new WorkflowExecutionError(code)
     const factContext = { toolName, sessionId: agent.session.id, callId, assetSnapshotDigest }
@@ -491,6 +567,11 @@ async function dispatch(ctx: Context, agent: Agent, request: WorkflowNodeRequest
     signal.throwIfAborted()
     const evidence = extractVerifiedFacts(reply.result, { ...factContext, ...(nativeReadback && { nativeReadback }) })
     if (code) throw new WorkflowExecutionError('TOOL_FAILED')
+    if (toolName === 'spatial.interpolate' && evidence.verified && value && typeof value === 'object'
+      && !Array.isArray(value) && value.metricFacts !== undefined) {
+      const metrics = await interpolationFacts(ctx, agent, value, params.outputDir, invocation.budget.maxRamMiB, signal)
+      return { callId, nodeFingerprint, value, ...image, ...evidence, verifiedFacts: [...evidence.verifiedFacts, ...metrics] }
+    }
     return { callId, nodeFingerprint, value, ...image, ...evidence }
   } finally {
     resolved.dispose()

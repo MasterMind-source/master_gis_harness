@@ -50,6 +50,8 @@ interface AgentHandle {
 
 `CreateAgentOptions` 携带共享标识以及新 agent 发布前所需的一切：可选的存活 `parentAgent`、会话元数据（`meta`——已校验的 `cwd`、fork 谱系、`isSeeded` 标记、来源分类、委派深度与 `agentPreset`）、同级字段 `inheritedEventCount` 所表示的精确 fork cut、可选的 `seed` 回放前缀、按 agent 的 `AgentOptions`、仅创建期有效的取消 `signal`，以及 `setup`。`ResumeAgentOptions` 是持久标识的对应项：`resumeSessionId`、`parentAgent`、`agentOptions`、`signal` 与 `setup`。`setup` 回调（`AgentSetup`）在 Session 入库且 `session/created` 完成后、Agent 注册前接收 `(agentCtx, agent)`：上下文拥有作用域注册，显式 Agent 提供确切的子 Session，Context 无需反向属性。凡经 `agentCtx` 注册的内容都先于 `agent/created` 与第一次提示词组装存在。Setup 可以返回在发布前一刻调用的同步 commit；setup 拒绝、commit 抛出或所有者 dispose（资源释放）都会撤销事务并移除 Session，同时保留恢复出的待处理输入及已存储事件。
 
+服务 `T` 实现了 `forPresetAgent` 工厂时，`PresetService<T>` 表示该工厂返回的句柄类型，否则为 `T`。[预设注册表](../../packages/preset/agent-preset-registry/README.zh.md)在发放句柄前核对 Agent 的归属。
+
 `AgentFactory` 是注册表背后的创建接口：循环经 `ctx.agents.setFactory()` 注册其工厂，因此消费方使用 `ctx.agents` 时无需依赖具体循环包。运行时子 Agent 的创建方设置 `options.parentAgent`；注册表把 options 与调用方 Context 传给工厂，不从其中一项推导另一项。确切的 `create`/`resume` 签名及回滚约定见下方[生成区块](#ctxagents--agentregistry)。
 
 <a id="the-agent-handle"></a>
@@ -654,11 +656,12 @@ composeFrom(ctx: Context, parent: Context): string | undefined
 composedPreset(ctx: Context): string | undefined
 
 /** Read a service supplied inside an Agent's isolated preset group.
+ * Services with a forPresetAgent factory require the live Agent and receive a continuing ownership check.
  * @param agent Agent whose composition is queried.
  * @param name Cordis service name.
- * @returns The service, or undefined.
+ * @returns The service or its Agent-bound handle, or undefined if unavailable or the Agent fails the ownership check.
  */
-serviceFor<K extends string & keyof Context>(agent: { ctx: Context }, name: K): Context[K] | undefined
+serviceFor<K extends string & keyof Context>(agent: { ctx: Context }, name: K): PresetService<Context[K]> | undefined
 
 /** Rebind a blank Agent; the caller owns the blank-session check.
  * @param ctx Agent context.

@@ -15,6 +15,7 @@ from runtime import deny_network
 
 TOOL = 'terrain.derive'
 NODATA = -9999.0
+DEM_READ_HINT = 'Check the input DEM GeoTIFF for truncation or corruption and replace it with a complete copy.'
 
 
 def tiff_path(value, output=False):
@@ -37,6 +38,23 @@ def local_tiff(path):
     require(dataset is not None and dataset.GetDriver().ShortName == 'GTiff' and dataset.GetFileList() == [str(path)],
             'DRIVER', 'Expected one self-contained local GeoTIFF')
     return dataset
+
+
+def input_tiff(path):
+    try:
+        return local_tiff(path)
+    except RuntimeError as error:
+        raise Refusal('INVALID_DEM', DEM_READ_HINT) from error
+
+
+def read_dem_window(band, mask, window, data_type):
+    try:
+        elevation = band.ReadAsArray(*window, buf_type=data_type)
+        valid = None if mask is None else mask.ReadAsArray(*window)
+    except RuntimeError as error:
+        raise Refusal('INVALID_DEM', DEM_READ_HINT) from error
+    require(elevation is not None and (mask is None or valid is not None), 'INVALID_DEM', DEM_READ_HINT)
+    return elevation, valid
 
 
 def projected_grid(dataset, max_cells):
@@ -102,8 +120,8 @@ def normalized_dem(dataset, width, height, transform, srs, path):
         target.SetUnitType('metre')
         target.SetNoDataValue(float('nan'))
         for window in windows(width, height):
-            elevation = band.ReadAsArray(*window, buf_type=gdal.GDT_Float64)
-            valid = np.ones(elevation.shape, dtype=bool) if mask is None else mask.ReadAsArray(*window) != 0
+            elevation, mask_values = read_dem_window(band, mask, window, gdal.GDT_Float64)
+            valid = np.ones(elevation.shape, dtype=bool) if mask_values is None else mask_values != 0
             if declared is not None:
                 valid &= ~np.isnan(elevation) if math.isnan(declared) else elevation != declared
             require(np.isfinite(elevation[valid]).all(), 'GRID', 'Valid DEM elevations must be finite')
@@ -206,7 +224,7 @@ def execute(job, temp, version):
         directory, leaf = parent(root, output, stack)
         require(not exists(directory, leaf), 'OUTPUT_EXISTS', 'Choose a new GeoTIFF name')
         source = Snapshot(root, dem_path, temp / 'dem.tif', limits['maxFileBytes'])
-        with local_tiff(source.destination) as input_dem:
+        with input_tiff(source.destination) as input_dem:
             width, height, transform, srs, epsg = projected_grid(input_dem, limits['maxCells'])
             require(args.get('horizontal_crs', epsg) == epsg, 'CRS', 'DEM CRS differs from the declared horizontal CRS')
             embedded_datum = input_dem.GetMetadataItem('VERTICAL_DATUM')

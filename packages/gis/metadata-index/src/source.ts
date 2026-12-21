@@ -75,8 +75,8 @@ export async function identity(
   } finally { await fd.close() }
 }
 
-/** Supported scientific array containers. */
-export type ScientificFormat = 'netcdf' | 'hdf5' | 'zarr'
+/** Supported scientific array and vector containers. */
+export type ScientificFormat = 'netcdf' | 'hdf5' | 'zarr' | 'geoparquet'
 
 /** A stat observation for one authorized regular file in a Zarr store. */
 export interface ScientificMember {
@@ -91,7 +91,7 @@ export type ScientificDiscovery = {
   path: string
   version: string
   bytes: number
-} & ({ kind: 'file'; format: 'netcdf' | 'hdf5' } | { kind: 'zarr'; format: 'zarr'; members: ScientificMember[] })
+} & ({ kind: 'file'; format: Exclude<ScientificFormat, 'zarr'> } | { kind: 'zarr'; format: 'zarr'; members: ScientificMember[] })
 
 /** Deployment binding to WorkspaceDirectoryReader.read. */
 export type ScientificDirectoryRead = (request: {
@@ -195,6 +195,7 @@ export function validScientificConfig(config: ScientificConfig): boolean {
 }
 
 /** Observe an authorized source and, for Zarr, collect every authorized member in canonical path order.
+ * Only Zarr metadata files may have hidden names.
  * @param root - Canonical Session root. @param scope - Session scope for the scanner.
  * @param path - Workspace-relative source. @param config - Deployment scan and producer limits.
  * @param timeoutMs - Scan time allowance. @param signal - Operation cancellation.
@@ -207,7 +208,8 @@ export async function discoverScientificSource(root: string, scope: string, path
   safePath(path)
   const extension = path.slice(path.lastIndexOf('.') + 1).toLowerCase()
   const format = ['nc', 'nc4', 'cdf', 'netcdf'].includes(extension) ? 'netcdf'
-    : ['h5', 'hdf5', 'hdf', 'he5'].includes(extension) ? 'hdf5' : extension === 'zarr' ? 'zarr' : null
+    : ['h5', 'hdf5', 'hdf', 'he5'].includes(extension) ? 'hdf5'
+      : ['geoparquet', 'parquet'].includes(extension) ? 'geoparquet' : extension === 'zarr' ? 'zarr' : null
   if (!format) throw new IndexError('UNSUPPORTED_SCIENTIFIC_FORMAT')
   if (!await authorize(path, signal)) throw new IndexError('PERMISSION_DENIED')
   const full = resolve(root, path)
@@ -218,15 +220,25 @@ export async function discoverScientificSource(root: string, scope: string, path
   if (!Number.isSafeInteger(base.bytes)) throw new IndexError('LIMIT_EXCEEDED')
   if (format !== 'zarr') {
     if (!before.isFile()) throw new IndexError('SOURCE_UNAVAILABLE')
+    if (format === 'geoparquet') {
+      if (before.nlink !== 1n) throw new IndexError('PATH')
+      if (base.bytes > config.maxStoredBytes) throw new IndexError('LIMIT_EXCEEDED')
+    }
     return { ...base, kind: 'file', format }
   }
   if (!before.isDirectory()) throw new IndexError('SOURCE_UNAVAILABLE')
+  const authorizeMember = (member: string, memberSignal: AbortSignal) => {
+    const parts = member.split('/')
+    if (parts.some((part, index) => part.startsWith('.') && (index !== parts.length - 1
+      || !['.zgroup', '.zarray', '.zattrs', '.zmetadata'].includes(part)))) throw new IndexError('PATH')
+    return authorize(member, memberSignal)
+  }
   const members: ScientificMember[] = []
   const observations: [string, string][] = []
   let bytes = 0, cursor: string | undefined
   do {
     signal.throwIfAborted()
-    const page = await config.readDirectory({ root, scope, path, recursive: true, signal, authorize,
+    const page = await config.readDirectory({ root, scope, path, recursive: true, signal, authorize: authorizeMember,
       maxDepth: config.maxDepth, maxEntries: config.maxMembers, maxBytes: config.maxStoredBytes,
       maxPathLength: 4096, timeoutMs: Math.min(timeoutMs, 60000), limit: 200, ...(cursor ? { cursor } : {}) })
       .catch((error: unknown) => {
@@ -243,7 +255,10 @@ export async function discoverScientificSource(root: string, scope: string, path
       if (!entry.path.startsWith(path + '/') || !name || name.split('/').length > config.maxDepth
         || observations.length >= config.maxMembers) throw new IndexError('LIMIT_EXCEEDED')
       observations.push([name, entry.version])
-      if (entry.type === 'directory') continue
+      if (entry.type === 'directory') {
+        if (name.split('/').at(-1)?.startsWith('.')) throw new IndexError('PATH')
+        continue
+      }
       bytes += entry.bytes
       if (bytes > config.maxStoredBytes) throw new IndexError('LIMIT_EXCEEDED')
       if (entry.links !== 1) throw new IndexError('PATH')

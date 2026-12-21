@@ -13,6 +13,38 @@ from files import Refusal
 
 
 class TerrainTests(unittest.TestCase):
+    def test_truncated_dem_header_and_pixel_data_report_input_recovery(self):
+        from osgeo import gdal, osr
+
+        with tempfile.TemporaryDirectory() as directory:
+            root_dir = Path(directory)
+            source = root_dir / 'dem.tif'
+            srs = osr.SpatialReference()
+            srs.ImportFromEPSG(32618)
+            gdal.UseExceptions()
+            with gdal.GetDriverByName('GTiff').Create(str(source), 64, 64, 1, gdal.GDT_Int16) as data:
+                data.SetGeoTransform((300000, 10, 0, 4500000, 0, -10))
+                data.SetSpatialRef(srs)
+                data.GetRasterBand(1).Fill(42)
+            original = source.read_bytes()
+            self.assertTrue(original)
+            scratch = root_dir / 'stage'
+            scratch.mkdir()
+            request = {
+                'tool': worker.TOOL, 'root': str(root_dir), 'trustedRoots': [str(root_dir)],
+                'context': {'sessionId': 'session', 'callId': 'bad-dem'},
+                'args': {'dem': 'dem.tif', 'output': 'slope.tif', 'operation': 'slope', 'vertical_unit_to_metre': 1},
+                'limits': {'maxCells': 4096, 'maxFileBytes': 1 << 20, 'maxOutputBytes': 1 << 20},
+            }
+            for length in [4, len(original) // 2]:
+                with self.subTest(length=length):
+                    (scratch / 'dem.tif').unlink(missing_ok=True)
+                    (scratch / 'normalized.tif').unlink(missing_ok=True)
+                    source.write_bytes(original[:length])
+                    with self.assertRaisesRegex(Refusal, 'truncation or corruption') as error:
+                        worker.execute(request, scratch, gdal.VersionInfo('RELEASE_NAME'))
+                    self.assertEqual(error.exception.code, 'INVALID_DEM')
+                    self.assertFalse((root_dir / 'slope.tif').exists())
     def test_partial_tiles(self):
         tiles = list(worker.windows(513, 257))
         self.assertEqual(sum(w*h for x, y, w, h in tiles), 513*257)

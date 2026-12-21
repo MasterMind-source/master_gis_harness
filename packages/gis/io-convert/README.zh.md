@@ -67,7 +67,7 @@ kind: package-reference
 
 本包包含原生插件和两个 Python 源模块，不包含 Python、NumPy、GDAL、PROJ、GEOS 或其动态依赖。已测装配使用 Fedora 43 x86_64 系统 RPM 库和任务私有 Python 环境。其系统前提是不可拆分的部署依赖，并非已随包内容。仅有 Python 路径或版本不能证明运行时就绪。
 
-使用配置的解释器以 `-I -B` 模式执行 `lib/runtime.py --output /absolute/deployment/runtime-manifest.json`，环境设置为 `GDAL_DRIVER_PATH=disable`、`GDAL_SKIP=VRT`、`GDAL_PYTHON_DRIVER_PATH=disable`、`GDAL_CONFIG_FILE=/dev/null` 和 `PROJ_NETWORK=OFF`。Linux 清单依赖 `/proc/self/maps`、`/usr/bin/rpm` 和 `/usr/share/proj`。记录解释器/ELF/osgeo 哈希、已加载 NumPy 扩展身份、实际驱动能力、OS/ABI 版本、PROJ 资源哈希、RPM NEVRA/源 RPM/许可证声明和许可文本哈希。实测许可文本复制至同级 `<manifest-stem>-licenses` 目录。使用相同环境执行 `lib/runtime.py --verify /absolute/deployment/runtime-manifest.json` 验证；每次原生调用都会在转换前重验身份。
+使用配置的解释器以 `-I -B` 模式执行 `lib/runtime.py --output /absolute/deployment/runtime-manifest.json`。清单测量和转换进程使用同一组 GDAL 驱动。系统 FlexiBLAS 提供 Netlib 时，两者均使用该后端。Linux 清单依赖 `/proc/self/maps`、`/usr/bin/rpm` 和 `/usr/share/proj`。记录解释器/ELF/osgeo 哈希、已加载 NumPy 扩展身份、实际驱动能力、OS/ABI 版本、PROJ 资源哈希、RPM NEVRA/源 RPM/许可证声明和许可文本哈希。实测许可文本复制至同级 `<manifest-stem>-licenses` 目录。执行 `lib/runtime.py --verify /absolute/deployment/runtime-manifest.json` 验证；每次原生调用都会在转换前重验身份。
 
 将清单、复制的许可文本、确切系统包清单和私有依赖锁保留在部署旁。重新装配相同兼容包及路径，并在更新后重新验证。清单声明 `licenseReview: UNVERIFIED` 与 `distributionReady: false`：安装包声明不能证明分发已获批准。分发前须补齐源码/NOTICE 义务或组织审查。当前本地开发候选**不具备生产分发就绪状态**。
 

@@ -56,19 +56,6 @@ export function batchSample(batches: readonly IndexedBatch[], itemKey: string): 
   return { inputDigest, sources }
 }
 
-/** Check whether batch dispatch may bind a rendered path to a tool parameter.
- * @param plan - Tool that may consume a rendered destination.
- * @param parameter - Exact native path parameter.
- * @returns Whether the workflow declares a writable destination for the parameter.
- */
-export function acceptsOutputTarget(plan: CompiledWorkflowNode, parameter: string): boolean {
-  const contract = plan.workflowContract
-  return contract?.sideEffects === 'workspace_write' && !contract.inputs.some(port => port.name === parameter) &&
-    (contract.outputs.some(port => port.name === parameter) ||
-      (/^output(?:$|[A-Z_])/u.test(parameter) && typeof plan.node.params[parameter] === 'string') ||
-      (plan.extensionBinding !== undefined && (parameter === 'output_dir' || parameter === 'output_path')))
-}
-
 /** Identify an approved keyed node for reuse across run revisions.
  * @param plan - Approved keyed node.
  * @param assetSnapshotDigest - Approved asset inventory identity.

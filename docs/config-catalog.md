@@ -2871,7 +2871,7 @@ export interface CartographyRuntime {
 ## `@deepseek-ai/dsh-gis-metadata-index`
 
 - `inject`: `tools`
-- `source`: [`packages/gis/metadata-index/src/index.ts:23`](../packages/gis/metadata-index/src/index.ts)
+- `source`: [`packages/gis/metadata-index/src/index.ts:25`](../packages/gis/metadata-index/src/index.ts)
 
 ```ts config-catalog
 /** Trusted deployment adapters; these are not Tool parameters or receipt constructors. */
@@ -2900,6 +2900,8 @@ export interface Config {
   }
   /** Bounded read-only scientific provider and workspace reader binding. */
   scientific?: ScientificConfig
+  /** Use the installed scientific decoder and directory reader with these Host budgets. */
+  bundledScientific?: Omit<ScientificConfig, 'codecDirectory' | 'rasterRuntime' | 'readDirectory'>
   /** Maximum records allowed by the deployment. */
   maxRecords: number
   /** Maximum index bytes allowed by the deployment. */
@@ -4720,7 +4722,7 @@ export interface Config extends EngineConfig {}
 
 /** Explicit deployment paths, all owned by the Host rather than tool JSON. */
 export interface EngineConfig {
-  /** Python executable for the configured worker. */
+  /** Sandbox-approved Python executable inside the worker environment. */
   python: string
   /** Authorized root for Session files. */
   workspaceRoot: string

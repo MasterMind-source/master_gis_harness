@@ -39,6 +39,12 @@ const scientific = z.strictObject({
     dimensions: z.array(dimension).max(8),
     axes: z.strictObject({ X: coordinate.nullable(), Y: coordinate.nullable(), T: coordinate.nullable() }) })).max(512),
 })
+const geoparquet = z.strictObject({
+  name: z.string().min(1).max(256), crs: text.nullable(), featureCount: count, geometryType: z.string().max(128).nullable(),
+  extent: z.tuple([z.number(), z.number(), z.number(), z.number()])
+    .refine(([west, south, east, north]) => west <= east && south <= north).nullable(),
+  fields: z.array(field).max(512),
+}).refine(value => value.extent === null || value.crs !== null)
 
 /** Bounded scientific container facts and per-variable coordinate ranges in CRS or declared CF units. */
 export type ScientificMetadata = z.infer<typeof scientific>
@@ -106,6 +112,21 @@ export function projectValidation(raw: unknown, path: string, layer: string, ses
 /** @param raw - Scientific worker response. @param source - Rechecked discovery evidence.
  * @param sessionId - Authorized native Session. @returns Bounded header facts with explicit unknown coordinates. */
 export function projectScientific(raw: unknown, source: ScientificDiscovery, sessionId: string): Projection {
+  const base = {
+    path: source.path, sourceHash: null, discoveryVersion: source.version, format: source.format,
+    raster: null, validation: null, scienceStatus: 'UNVERIFIED',
+    producer: { plugin: 'gis-metadata-index', version: null, backendVersion: null, method: 'refreshScientific',
+      acquisition: 'direct-host-service' as const, sessionId, callId: null, qc: null },
+  }
+  if (source.format === 'geoparquet') {
+    const report = z.union([z.strictObject({ value: geoparquet }), z.strictObject({ code: z.string().max(64) })]).safeParse(raw)
+    if (!report.success) throw new IndexError('INVALID_PRODUCER_RESULT')
+    if ('code' in report.data) throw new IndexError(report.data.code === 'SCIENTIFIC_LIMIT_EXCEEDED' ? 'LIMIT_EXCEEDED' : 'PRODUCER_UNAVAILABLE')
+    const { name, crs, extent, featureCount, geometryType, fields } = report.data.value
+    return { ...base, layers: [{ name, crs, fields, geometryType, featureCount: { value: featureCount, scope: 'exact' } }],
+      extent: { value: extent, scope: extent ? 'reported' : 'unknown' },
+      missing: [...(!extent ? ['extent'] : []), ...(!crs ? ['crs'] : []), ...(!geometryType ? ['geometryType'] : [])] }
+  }
   const report = z.union([z.strictObject({ value: scientific }), z.strictObject({ code: z.string().max(64) })]).safeParse(raw)
   if (!report.success) throw new IndexError('INVALID_PRODUCER_RESULT')
   if ('code' in report.data) throw new IndexError(report.data.code === 'SCIENTIFIC_LIMIT_EXCEEDED' ? 'LIMIT_EXCEEDED' : 'PRODUCER_UNAVAILABLE')
@@ -123,19 +144,15 @@ export function projectScientific(raw: unknown, source: ScientificDiscovery, ses
   const extent = first && bounds.every(item => item.crs === first.crs && item.box.every((n, i) => n === first.box[i]))
     ? first.box : null
   return {
-    path: source.path, sourceHash: null, discoveryVersion: source.version, scientific: value, format: source.format,
-    layers: [], extent: { value: extent, scope: extent ? 'reported' : 'unknown' }, raster: null,
+    ...base, scientific: value, layers: [], extent: { value: extent, scope: extent ? 'reported' : 'unknown' },
     missing: [...(!extent ? ['extent'] : []), ...(!value.variables.some(v => v.crs) ? ['crs'] : [])],
-    producer: { plugin: 'gis-metadata-index', version: null, backendVersion: null, method: 'refreshScientific',
-      acquisition: 'direct-host-service', sessionId, callId: null, qc: null },
-    validation: null, scienceStatus: 'UNVERIFIED',
   }
 }
 
 /** @param previous - Hidden prior observations, usable only for identical bytes.
  * @param next - Newly checked producer observation. @returns At most nine deduplicated observations and eight layers. */
 export function combine(previous: Metadata | undefined, next: Projection): Metadata {
-  if (next.scientific) {
+  if (next.discoveryVersion !== undefined) {
     const { producer: _producer, validation: _validation, ...facts } = next
     return { ...facts, projections: [next] }
   }

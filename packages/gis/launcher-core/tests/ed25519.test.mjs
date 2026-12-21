@@ -9,11 +9,33 @@ import { test } from 'node:test'
 import { launcher, testLauncher } from '../src/index.ts'
 import { compose, packOptions } from '../src/packs.ts'
 import { installRelease, verifyRelease } from '../src/release.ts'
-import { fixture, run, signer } from './release-fixture.mjs'
+import { addAuthoringFixture, fixture, run, signer } from './release-fixture.mjs'
 
 const manifest = 'gis-release-manifest.v2.json'
 const id = 'gis-pack-vector-data'
 const sha = data => createHash('sha256').update(data).digest('hex')
+
+test('a signed installed GIS package loads split runtime chunks with plain Node', t => {
+  const { root, checkout, store } = fixture(t)
+  const source = join(root, 'split-release')
+  const pkg = join(checkout, 'packages/gis/plugin-catalog')
+  const pack = join(checkout, 'packages/gis/bundle-manifest/packs/split.pack.json')
+  writeFileSync(pack, JSON.stringify({ id, plugins: ['gis-plugin-catalog'] }))
+  mkdirSync(join(pkg, 'lib'), { recursive: true })
+  writeFileSync(join(pkg, 'package.json'), JSON.stringify({
+    name: '@deepseek-ai/dsh-gis-plugin-catalog', type: 'module', files: ['lib/contracts.js', '!lib/private.js'],
+  }))
+  writeFileSync(join(pkg, 'lib/contracts.js'), 'export { catalog } from "./catalog.generated-fixture1.js"\n')
+  writeFileSync(join(pkg, 'lib/catalog.generated-fixture1.js'), 'export const catalog = "split runtime"\n')
+  writeFileSync(join(pkg, 'lib/private.js'), 'throw new Error("excluded")\n')
+  run(signer, 'stage', checkout, join(root, 'archives'), source)
+  run(signer, 'test-sign', source)
+  const installed = run(signer, 'test-install', source, store)
+  const lib = join(installed, 'runtime', 'packages/gis/plugin-catalog/lib')
+  assert.equal(run('--no-global-search-paths', '--input-type=module', '-e',
+    'console.log((await import(process.argv[1])).catalog)', join(lib, 'contracts.js')), 'split runtime')
+  assert.equal(existsSync(join(lib, 'private.js')), false)
+})
 
 function policy(root, directory, extra = {}) {
   const home = join(root, 'home')
@@ -122,6 +144,7 @@ test('default staging excludes the developer archive and optional authoring peer
     JSON.stringify({ id: dev, plugins: [plugin] }))
   writeFileSync(join(archives, dev + '.dspack'), 'developer')
   writeFileSync(join(archives, 'sha256.json'), JSON.stringify({ [id]: sha('archive'), [dev]: sha('developer') }))
+  addAuthoringFixture(checkout)
   for (const selected of [false, true]) {
     rmSync(source, { recursive: true })
     run(signer, 'stage', checkout, archives, source, ...selected ? ['--include-dev'] : [])
@@ -129,6 +152,8 @@ test('default staging excludes the developer archive and optional authoring peer
     const { files } = JSON.parse(readFileSync(join(source, manifest)))
     assert.equal(Object.keys(files).some(path => path.includes('agent-plugin-creation')), selected)
     assert.equal(Object.hasOwn(files, 'balanced/' + dev + '.dspack'), selected)
+    assert.equal(Object.hasOwn(files, 'runtime/scripts/gis-authoring/runner.bundle.mjs'), selected)
+    assert.equal(Object.hasOwn(files, 'runtime/packages/bundle/gis-dev-authoring/cordis.patch.yml'), selected)
   }
 })
 

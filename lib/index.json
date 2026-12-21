@@ -39,13 +39,13 @@
         },
         {
           "path": "codecs/cf-qa-scientific-codec/descriptor.json",
-          "sha256": "4769816c97bae7e0781033ddeaaffe5155859fc286a62e4d120b21314e3abfa5",
-          "size": 3503
+          "sha256": "d98238504be7a1b11c42dc274056380fcdee3167bdd36d6452ee972f78bb891b",
+          "size": 4471
         },
         {
           "path": "codecs/cf-qa-scientific-codec/payload/worker.py",
-          "sha256": "10158700fc8edcc4e05d1ba14b3d270b3f1bd914a5f59c8565c66bf56e0acf0a",
-          "size": 11381
+          "sha256": "131796600892ce96a3ec83fc4cdff7b757e6ed0bb2a3ce48ed5b727d01d19568",
+          "size": 11653
         },
         {
           "path": "codecs/cf-qa-scientific-codec/sensor.h5",
@@ -250,8 +250,8 @@
         },
         {
           "path": "operators/spatial-ml-attribution/descriptor.json",
-          "sha256": "c0ee739c70b038de54ed873f96befc6743b7cf814ed49e6e4b6e730ebd111b60",
-          "size": 3884
+          "sha256": "fb2661c6338c80e6f9252530d78da24fd23404a56055f780ceffe3b226889f40",
+          "size": 5574
         },
         {
           "path": "operators/spatial-ml-attribution/kriging.json",
@@ -260,8 +260,8 @@
         },
         {
           "path": "operators/spatial-ml-attribution/payload/worker.py",
-          "sha256": "a6b81805adc10a0b243b9dd2eb8480706445c4d6bf11220544436a95224afba2",
-          "size": 7808
+          "sha256": "76f11230319f4d97fc82ca91797a6bc232e47bf9bfcf4c3eede594ee6cd93c0f",
+          "size": 11960
         }
       ]
     },
@@ -277,8 +277,8 @@
         },
         {
           "path": "operators/spatiotemporal-validation/descriptor.json",
-          "sha256": "494ee3f1a658ae4ae34f600b3de0b012cbc08ccb3540f4e3b435f098d2691558",
-          "size": 4597
+          "sha256": "260bbbd985a9b67e3d45cf031eae909a6fe1c27cbfad5ff9e865fdc3bff1081c",
+          "size": 5565
         },
         {
           "path": "operators/spatiotemporal-validation/observations.json",
@@ -287,8 +287,8 @@
         },
         {
           "path": "operators/spatiotemporal-validation/payload/worker.py",
-          "sha256": "f3e791793a4e47b16b7964969899769ed86810f05dfaa72a4d32986e470dcc21",
-          "size": 8667
+          "sha256": "99e4a887860cb049f9cc7b4429d4abf6e6162a22f3a0b4819e7fe52e3b32decb",
+          "size": 9149
         }
       ]
     },

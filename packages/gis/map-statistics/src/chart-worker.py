@@ -14,14 +14,17 @@ os.environ["MPLCONFIGDIR"] = "/tmp/matplotlib"
 import matplotlib as mpl
 import matplotlib.dates as mdates
 import matplotlib.pyplot as plt
+from matplotlib import font_manager
 import numpy as np
 from scipy.stats import gaussian_kde, norm
 
 DPI = 300
 COLORS = ("#0072B2", "#D55E00", "#009E73", "#CC79A7", "#E69F00", "#56B4E9", "#000000", "#F0E442")
 INK = "#202A35"
+AVAILABLE_FONTS = {font.name for font in font_manager.fontManager.ttflist}
+FALLBACKS = ("Droid Sans Fallback", "Noto Sans CJK SC", "Noto Sans CJK JP")
 THEME = {
-    "font.family": "DejaVu Sans",
+    "font.family": ["DejaVu Sans", *(name for name in FALLBACKS if name in AVAILABLE_FONTS)],
     "font.size": 10,
     "text.color": INK,
     "text.parse_math": False,

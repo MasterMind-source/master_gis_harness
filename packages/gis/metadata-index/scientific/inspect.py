@@ -1,4 +1,4 @@
-"""Read array metadata and bounded coordinate extents in the offline scientific image."""
+"""Read array headers or GeoParquet footers in the offline scientific image."""
 from contextlib import contextmanager
 from math import prod
 from pathlib import Path
@@ -237,7 +237,41 @@ def axis_extent(coord, role, crs, limits, coordinate_budget):
     return [float(values.min()), float(values.max())]
 
 
+def inspect_geoparquet(request):
+    import pyarrow.parquet as pq
+    from pyproj import CRS
+    from scientific_geoparquet import geometry_fields
+
+    limits = request['limits']
+    maximum = min(limits['maxReadBytes'], limits['maxDecompressedBytes'])
+    with BoundedFile('/dataset', ReadBudget(limits), request['version']) as source:
+        size = os.fstat(source.fileno()).st_size
+        require(size >= 12 and source.read(4) == b'PAR1', 'Invalid Parquet header')
+        source.seek(-8, io.SEEK_END)
+        footer = source.read(8)
+        length = int.from_bytes(footer[:4], 'little')
+        require(footer[4:] == b'PAR1' and 0 < length <= size - 12, 'Invalid Parquet footer')
+        budget(length <= maximum, 'Parquet footer exceeds the metadata budget')
+        with pq.ParquetFile(source, thrift_string_size_limit=maximum, thrift_container_size_limit=maximum,
+                            pre_buffer=False, arrow_extensions_enabled=False) as file:
+            budget(file.num_row_groups <= limits['maxMembers'], 'Parquet row group limit exceeded')
+            metadata, columns = geometry_fields(file)
+            primary = metadata['primary_column']
+            geometry = columns[primary]
+            encoded_crs = geometry.get('crs', 'OGC:CRS84')
+            crs = codec.crs_text(CRS.from_user_input(encoded_crs)) if encoded_crs is not None else None
+            bounds = geometry.get('bbox')
+            extent = [bounds[0], bounds[1], bounds[len(bounds)//2], bounds[len(bounds)//2+1]] if bounds and crs else None
+            types = geometry['geometry_types']
+            return {'name': primary, 'crs': crs, 'extent': extent, 'featureCount': file.metadata.num_rows,
+                    'geometryType': types[0] if len(types) == 1 else None,
+                    'fields': [{'name': f.name, 'type': str(f.type) if len(str(f.type)) <= 64 else 'complex',
+                                'nullable': f.nullable} for f in file.schema_arrow if f.name not in columns]}
+
+
 def inspect(request):
+    if request['format'] == 'geoparquet':
+        return inspect_geoparquet(request)
     with open_header(request) as (dataset, storage):
         limits = request['limits']
         coordinate_budget = [limits['maxCoordinateBytes'], limits['maxDecompressedBytes']]
@@ -283,7 +317,7 @@ def main():
         budget(len(encoded.encode()) <= request['maxOutputBytes'], 'Scientific result exceeds record budget')
     except DecodeFailure as error:
         encoded = json.dumps({'code': error.code})
-    except (OSError, ValueError, TypeError, OverflowError, KeyError, RuntimeError, EOFError, struct.error):
+    except (OSError, ValueError, TypeError, OverflowError, KeyError, RuntimeError, EOFError, struct.error, CRSError):
         encoded = '{"code":"INVALID_SCIENTIFIC_DATASET"}'
     print(encoded)
 

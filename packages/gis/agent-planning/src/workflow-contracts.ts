@@ -1,10 +1,13 @@
 /** Versioned GIS workflow port, authority and resource declarations. */
 import { z } from 'zod'
+import { builtinScientificDecodeFormat } from '@deepseek-ai/dsh-gis-plugin-catalog/contracts'
 import cartography from './workflow-cartography.json' with { type: 'json' }
 import generated from './workflow-contracts.generated.ts'
+import { portName, qgisProcessingKind } from './workflow-schema.ts'
 
-/** Exact port and parameter names in a workflow declaration. */
-export const portName = z.string().regex(/^[a-zA-Z_][a-zA-Z0-9_-]*$/u)
+export {
+  portName, qgisProcessingKind, workflowReduceBusinessCode, workflowReduceParamsSchema, type WorkflowReduceParams,
+} from './workflow-schema.ts'
 
 /** Scalar artifact type or a homogeneous collection of that type. */
 export const portDataType = z.string().regex(/^[a-zA-Z][a-zA-Z0-9_.-]*(?:\[\])?$/u)
@@ -61,38 +64,17 @@ export type WorkflowPortContract = z.infer<typeof port>
 /** Reviewed semantics for one exact tool name. Declared authority still requires runtime authorization. */
 export type WorkflowToolContract = z.infer<typeof workflowToolContractSchema>
 
-/** Classified business outcomes eligible for explicit skip approval. */
-export const workflowReduceBusinessCode = z.enum([
-  'BUSINESS_DATA_EMPTY', 'BUSINESS_VALIDATION_FAILED', 'BUSINESS_NO_VALID_PIXELS', 'BUSINESS_RULE_REJECTED',
-])
-
-/** Approved strategy parameters. The skip list is a canonical set and all-skipped results require opt-in. */
-export const workflowReduceParamsSchema = z.strictObject({
-  strategy: z.literal('numeric-summary'),
-  strategyVersion: z.literal([1, 2]),
-  valueField: portName.refine(name => !Object.hasOwn(Object.prototype, name)).optional(),
-  skipPolicy: z.strictObject({
-    skipBusinessErrors: z.array(workflowReduceBusinessCode).refine(codes => new Set(codes).size === codes.length)
-      .transform(codes => codes.sort()).default([]),
-    allowAllSkipped: z.boolean().default(false),
-  }).default(() => ({ skipBusinessErrors: [], allowAllSkipped: false })),
-}).transform(({ valueField, ...params }) => ({ ...params, ...(valueField !== undefined && { valueField }) }))
-
-/** Normalized reduce configuration with an exact strategy version and explicit skip policy. */
-export type WorkflowReduceParams = z.output<typeof workflowReduceParamsSchema>
-
 /** The native tool for both built-in and signed custom Processing. */
 export const qgisProcessingTool = 'gis_ext_qgis_processing.run'
-
-/** Signed Processing artifact kinds supported by the native QGIS provider. */
-export const qgisProcessingKind = z.enum(['qgis_script', 'qgis_model'])
 
 /** @param toolName - Exact registered name. @param params - Authored or frozen tool arguments.
  * @returns Dispatch owner and workflow binding kind when the invocation uses a signed extension.
  */
 export function workflowExtensionTool(toolName: string, params?: Readonly<Record<string, unknown>>) {
   if (toolName === 'gis_extension_run_operator') return { pluginId: 'gis-plugin-activation', kind: 'operator' } as const
-  if (toolName === 'gis_format_decode') return { pluginId: 'gis-io-convert', kind: 'codec' } as const
+  if (toolName === 'gis_format_decode' && (!params || !builtinScientificDecodeFormat(params))) {
+    return { pluginId: 'gis-io-convert', kind: 'codec' } as const
+  }
   if (toolName === qgisProcessingTool) {
     const kind = qgisProcessingKind.safeParse(params?.algorithmId)
     if (kind.success) return { pluginId: 'gis-ext-qgis-processing', kind: kind.data } as const
@@ -170,20 +152,6 @@ function processingContract(contract: WorkflowToolContract, params: Readonly<Rec
 export function lookupWorkflowToolContract(
   toolName: string, params?: Readonly<Record<string, unknown>>,
 ): WorkflowToolContract | undefined {
-  const extension = workflowExtensionTool(toolName)
-  if (extension) {
-    const port = (name: string, dataType: string): WorkflowPortContract =>
-      ({ name, dataType, crsPolicy: 'not_spatial', unitPolicy: 'unitless' })
-    return {
-      toolName, contractVersion: '0.2.0',
-      inputs: extension.kind === 'codec'
-        ? [{ ...port('input_path', 'workspace-file'), required: true }]
-        : [{ ...port('input', 'workspace-file'), unavailableWithParam: 'inputs' }, port('inputs', 'json')],
-      outputs: [port('result', 'json'), port('value', 'json'), port('files', 'workspace-file[]'),
-        port('artifact_ref', 'workspace-file'), port('receipt_ref', 'receipt-ref')],
-      sideEffects: 'workspace_write', authScope: 'workspace', resourceClass: 'standard', idempotent: false,
-    }
-  }
   const map = cartographyContracts.get(toolName)
   if (map) {
     const contract = structuredClone(map)

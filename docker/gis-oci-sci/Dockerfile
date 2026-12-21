@@ -2,7 +2,7 @@ FROM python:3.12-slim-bookworm@sha256:632b142d1919e68b62ff253ce73cec78dc0ea7ae78
 
 RUN sed -i 's|http://deb.debian.org|https://deb.debian.org|g' /etc/apt/sources.list.d/debian.sources \
     && apt-get update \
-    && apt-get install -y --no-install-recommends libgomp1=12.2.0-14+deb12u1 libstdc++6=12.2.0-14+deb12u1 \
+    && apt-get install -y --no-install-recommends libgomp1=12.2.0-14+deb12u1 libstdc++6=12.2.0-14+deb12u1 fonts-droid-fallback=1:6.0.1r16-1.1 \
     && rm -rf /var/lib/apt/lists/*
 
 COPY requirements.lock /opt/gis/requirements.lock

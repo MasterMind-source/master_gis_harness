@@ -42,6 +42,16 @@ declare module '@deepseek-ai/cordis' {
   }
 }
 
+interface PresetServiceFactory<Handle> {
+  forPresetAgent(session: Session, current: () => boolean): Handle
+}
+
+type PresetService<T> = T extends PresetServiceFactory<infer Handle> ? Handle : T
+
+function isPresetServiceFactory(service: unknown): service is PresetServiceFactory<unknown> {
+  return typeof service === 'object' && service !== null && 'forPresetAgent' in service && typeof service.forPresetAgent === 'function'
+}
+
 interface Generation {
   scope: Scope
   key: ScopeKey
@@ -347,13 +357,26 @@ export class AgentPresetRegistry extends TypertRemoteService {
   composedPreset(ctx: Context): string | undefined { return this.generationFor(ctx)?.mount.presetId }
 
   /** Read a service supplied inside an Agent's isolated preset group.
+   * Services with a forPresetAgent factory require the live Agent and receive a continuing ownership check.
    * @param agent Agent whose composition is queried.
    * @param name Cordis service name.
-   * @returns The service, or undefined.
+   * @returns The service or its Agent-bound handle, or undefined if unavailable or the Agent fails the ownership check.
    */
-  serviceFor<K extends string & keyof Context>(agent: { ctx: Context }, name: K): Context[K] | undefined {
+  serviceFor<K extends string & keyof Context>(agent: { ctx: Context }, name: K): PresetService<Context[K]> | undefined
+  serviceFor(agent: { ctx: Context }, name: string & keyof Context): unknown {
     const mount = this.generationFor(agent.ctx)?.mount
-    return mount === undefined ? undefined : serviceForMount(this.owner, mount, name)
+    if (!mount) return
+    const service = serviceForMount(this.owner, mount, name)
+    if (!isPresetServiceFactory(service)) return service
+    const agents = this.owner.agents
+    const live = agents.list().find(candidate => candidate === agent)
+    if (!live) return
+    const current = () => {
+      const initiator = agents.currentInitiator()
+      return (!initiator || initiator === live) && agents.get(live.id) === live && this.generationFor(live.ctx)?.mount === mount
+    }
+    if (!current()) return
+    return service.forPresetAgent(live.session, current)
   }
 
   /** Rebind a blank Agent; the caller owns the blank-session check.

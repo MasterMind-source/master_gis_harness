@@ -4,10 +4,12 @@ import { mkdtempSync, readFileSync, rmSync, symlinkSync, unlinkSync, writeFileSy
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
+import { Context } from '@deepseek-ai/cordis'
 import { revocationFormat, RevocationReader } from '@deepseek-ai/dsh-gis-sandbox-runner'
 import { auditPlugin, scaffoldPlugin, signPlugin, trialPlugin, verifyPlugin, workflowContract } from '../src/lifecycle.ts'
 import { RevocationStore, checkSnapshotAccess } from '../src/revocation.ts'
 import { extensionVerificationKey } from '../src/extension-manifest.ts'
+import GisAgentPluginCreation from '../src/index.ts'
 
 const request = { canonicalId: 'gis-candidate-layer-qc', reviewDigest: '1'.repeat(64) }
 const { files } = scaffoldPlugin(request)
@@ -31,6 +33,26 @@ function setup(t) {
   const signed = sign()
   return { dir, path, pin, store, admin, key, audit, sign, ...signed }
 }
+
+test('proposals enforce the same candidate namespace as the scaffold', async t => {
+  const ctx = new Context()
+  t.after(() => ctx.fiber.dispose())
+  const agent = { id: 'proposal' }
+  ctx.provide('agents', { get: () => agent })
+  ctx.provide('tools', {})
+  await ctx.plugin(GisAgentPluginCreation)
+  const candidate = {
+    tool: { name: 'example.measure', inputSchemaJson: '{}', outputSchemaJson: '{}' },
+    data: { coordinates: 'not-applicable', unit: 'unitless', noData: 'not-applicable' },
+    resources: { maxInputBytes: 1024, maxOutputBytes: 1024, timeoutMs: 1000 }, qc: ['source-integrity'],
+  }
+  const propose = canonicalId => ctx.gisAgentPluginCreation.propose(agent, undefined, {
+    schemaVersion: 1, requestId: 'request', capability: 'example', goal: 'Measure the data', candidate: { ...candidate, canonicalId },
+  }, { schemaVersion: 1, sessionId: agent.id, capability: 'example', coverage: 'reviewed', evidence: [], observations: [] },
+  AbortSignal.timeout(1000))
+  assert.throws(() => propose('gis-ordinary-name'), { code: 'INVALID_BRIEF' })
+  assert.deepEqual(propose(request.canonicalId).blockers, ['NATIVE_STEP_REQUIRED'])
+})
 
 test('scaffolding reserves a private namespace, fixed file set and explicit sandbox policy', () => {
   for (const canonicalId of ['gis-agent-planning', 'gis-candidate-../core', 'gis-candidate-X', 'gis-candidate-a--b',

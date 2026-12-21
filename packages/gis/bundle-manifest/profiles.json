@@ -70,6 +70,7 @@
       "inject": [
         "sessions",
         "workspaceFiles",
+        "fs",
         "gisDataPreview"
       ],
       "config": {
@@ -77,10 +78,24 @@
           "expression": "process.env.GIS_WORKSPACE_ROOT ?? process.cwd()"
         },
         "authorize": {
-          "expression": "async (scope, path) => {\n  if (ctx.sessions.get(scope.sessionId)?.header.cwd !== scope.workspaceRoot) return false;\n  if (path !== null) await ctx.workspaceFiles.stat(scope, path, scope.signal);\n  return true;\n}"
+          "expression": "async (scope, path) => {\n  const { sessionId, workspaceRoot, signal } = scope;\n  if (ctx.sessions.get(sessionId)?.header.cwd !== workspaceRoot) return false;\n  if (path === null) return true;\n  if (/\\.zarr(?:\\/|$)/i.test(path)) {\n    const entry = await ctx.fs.lstat(path, { cwd: workspaceRoot }, signal);\n    if (entry?.type === 'directory') {\n      const root = await ctx.fs.resolve(workspaceRoot, { signal });\n      const target = await ctx.fs.resolve(path, { cwd: workspaceRoot, signal });\n      return ctx.fs.contains(root, target) && (await ctx.fs.stat(target, signal))?.type === 'directory';\n    }\n  }\n  await ctx.workspaceFiles.stat(scope, path, signal);\n  return true;\n}"
         },
         "preview": {
           "expression": "ctx.gisDataPreview"
+        },
+        "bundledScientific": {
+          "engine": { "expression": "process.env.GIS_SCI_ENGINE ?? '/usr/bin/docker'" },
+          "socket": { "expression": "process.env.GIS_SCI_SOCKET ?? '/var/run/docker.sock'" },
+          "image": "gis-oci-sci:v9",
+          "selinuxLevel": { "expression": "process.env.GIS_SCI_SELINUX_LEVEL" },
+          "maxMembers": 4096,
+          "maxDepth": 16,
+          "maxStoredBytes": 1073741824,
+          "maxReadBytes": 16777216,
+          "maxReadCalls": 10000,
+          "maxCoordinateBytes": 1048576,
+          "maxDecompressedBytes": 67108864,
+          "memoryBytes": 536870912
         },
         "maxRecords": 32,
         "maxIndexBytes": 1048576,

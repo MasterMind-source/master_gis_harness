@@ -54,9 +54,9 @@ python3 -B scripts/gis-e2e/prepare-public-data.py --cache-dir "$GIS_PUBLIC_CACHE
 | --- | --- |
 | S1 | 将纽约市开放数据的建筑轮廓裁剪至曼哈顿，附中文标签，生成 WGS 84 与 UTM GeoPackage 以及受控的重复和自相交用例。 |
 | S2 | 将 Copernicus GLO-30 裁剪至熊山附近的北向上 30 米方形 UTM 网格，GeoTIFF 标明以米为单位的 EGM2008 高程。 |
-| S3 | NOAA 日度 OISST 的 NetCDF 子集，以及裁剪后的纽约市建筑轮廓 GeoParquet。 |
-| S4 | Earth Search 的 Sentinel-2 L2A 红光、近红外 COG 和 Copernicus 高程，共用 10 米方形 UTM 网格。 |
-| S5 | 将 USGS 3DEP 点裁剪至地形样区并输出 LAZ，同时提供受控的 GNU Gama 一维水准网。 |
+| S3 | NOAA PSL 2024 年 GPCP 月度降水 NetCDF，以及从纽约市开放数据裁剪并转换的建筑轮廓 GeoParquet。若已有 S3 缓存包含日度 OISST，请使用新的 S3 缓存目录。 |
+| S4 | 两期 Earth Search Sentinel-2 L2A 影像，在 UTM 网格上提供 10 米绿光、红光、近红外 COG 和 20 米场景分类 COG。Copernicus GLO-30 裁剪件保留原生 1 角秒 WGS 84 网格和 EGM2008 高程，供重投影前进行空间划分。 |
+| S5 | 将 USGS 3DEP 点裁剪至地形样区并输出 LAZ，同时提供受控的 GNU Gama 一维水准网，观测绝对容差为 10 毫米。 |
 | S6 | 将 NOAA GHCN 站点 CSV 筛选至裁剪后的纽约市行政区面内。 |
 
 ## 添加领域工作流

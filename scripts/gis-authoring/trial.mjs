@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync,
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync,
   realpathSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join, sep } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -12,7 +12,7 @@ const root = fileURLToPath(new URL('../../', import.meta.url))
 const here = import.meta.dirname
 const sha = files => createHash('sha256').update(JSON.stringify(
   Object.keys(files).sort().map(file => [file, files[file]]))).digest('hex')
-const env = { PATH: dirname(process.execPath) + ':/usr/bin', NODE_OPTIONS: '--max-old-space-size=4096' }
+const nodeOptions = '--max-old-space-size=4096'
 
 function materialize(directory, files, sealed = false) {
   mkdirSync(directory, { mode: 0o700 })
@@ -55,7 +55,7 @@ export function sandbox(temp, command) {
     '--ro-bind', join(here, 'inspect.mjs'), '/inspect.mjs',
     '--size', '33554432', '--tmpfs', '/tmp', '--size', '8388608', '--tmpfs', '/work',
     '--chdir', '/work', '--setenv', 'HOME', '/home/trial', '--setenv', 'DSH_HOME', '/home/trial',
-    '--setenv', 'PATH', '/bin', '--setenv', 'TMPDIR', '/tmp', '--setenv', 'NODE_OPTIONS', env.NODE_OPTIONS]
+    '--setenv', 'PATH', '/bin', '--setenv', 'TMPDIR', '/tmp', '--setenv', 'NODE_OPTIONS', nodeOptions]
   if (command[0] === '/inspect.mjs') args.push('--ro-bind', realpathSync(join(root, 'node_modules/typescript')), '/compiler')
   return execFileSync('/usr/bin/bwrap', [...args, '--remount-ro', '/', '/bin/node', ...command],
     { cwd: temp, env: {}, timeout: 20000, killSignal: 'SIGKILL', encoding: 'utf8',
@@ -91,10 +91,7 @@ function trial(brief, files, report) {
       sandbox(temp, ['--test', '--test-concurrency=1', stage + '/tests/sample.test.mjs'])
       report.unitTests = 'PASS'
     }
-    // Bundle trusted runtime services only. Neither source nor test input enters the build graph.
-    execFileSync(join(root, 'node_modules/.bin/esbuild'), [join(here, 'runner.mjs'), '--bundle', '--platform=node', '--tsconfig-raw={}',
-      '--format=esm', '--banner:js=import {createRequire as buildRequire} from "node:module";const require=buildRequire(import.meta.url);',
-      '--outfile=' + join(temp, 'runner.mjs')], { cwd: root, env, timeout: 15000, stdio: 'pipe' })
+    copyFileSync(join(here, 'runner.bundle.mjs'), join(temp, 'runner.mjs'))
     report.readback = JSON.parse(sandbox(temp, ['/home/trial/runner.mjs']))
     assert.ok(report.readback.results.length)
     assert.equal(report.readback.registrationsAfterDispose, 0)

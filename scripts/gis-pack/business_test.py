@@ -94,6 +94,31 @@ class BusinessArchive(unittest.TestCase):
             inspect_package(stream.getvalue())
 
 class BalancedArchive(unittest.TestCase):
+    def test_developer_stage_refuses_missing_empty_or_linked_runner_before_writing(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            archives = root / "archives"
+            archives.mkdir()
+            (archives / "sha256.json").write_bytes(document({"gis-pack-geoai-dev": digest(b"developer")}))
+            (archives / "gis-pack-geoai-dev.dspack").write_bytes(b"developer")
+            checkout = root / "checkout"
+            runner = checkout / "scripts/gis-authoring/runner.bundle.mjs"
+            runner.parent.mkdir(parents=True)
+            output = root / "stage"
+            command = ["node", "--permission", "--allow-fs-read=*", "--allow-fs-write=*",
+                       Path(__file__).with_name("sign.mjs"), "stage", checkout, archives, output, "--include-dev"]
+            for kind in ("missing", "empty", "link"):
+                with self.subTest(kind=kind):
+                    if kind == "empty":
+                        runner.touch()
+                    elif kind == "link":
+                        runner.symlink_to(archives / "sha256.json")
+                    result = subprocess.run(command, capture_output=True)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn(b"Missing or unsafe runner.bundle.mjs", result.stderr)
+                    self.assertFalse(output.exists())
+                    runner.unlink(missing_ok=True)
+
     def test_every_selection_includes_its_gis_and_connector_dependencies(self):
         packs = directory()["packs"]
         members = {id: set(balanced_members(pack)) for id, pack in packs.items()}

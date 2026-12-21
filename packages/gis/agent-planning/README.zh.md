@@ -50,7 +50,9 @@ The integration layer retains the digest returned by `evidenceRevision` separate
 
 规划插件的 `extensions.storeRoot` 和 `extensions.publicKeyPath` 应与原生扩展工具使用相同的存储路径和公钥。编译器也接受 `extensions` 选项。缺省字段从 `GIS_EXTENSION_STORE_ROOT` 和 `GIS_EXTENSION_PUBLIC_KEY_PATH` 读取。编译器解析已启用的签名算子或编解码器，并校验其参数模式和解码选择条件。显式指定 `snapshot_id` 时须同时提供 `expected_manifest_sha256`。请保留编译结果中的 `workflow`，供审阅和执行使用。它包含已验证的 `extensionBinding` 和固定的原生工具参数，两者均计入审批摘要。绑定类型与工具要求不符时，编译器在核对清单摘要前报告 `EXTENSION_WRONG_KIND`。执行桥接层在派发前重新校验签名和载荷。
 
-`gis_format_decode.input_path` 接收工作区文件路径或文件引用。连接此端口时须显式设置 `params.format`。`gis_extension_run_operator.inputs` 接收按别名组织的工作区文件 JSON 映射，可使用表驱动 JSON 扇出的槽位。将单个工作区文件连到 `input` 时，文件绑定到 `source`。两个工具的标量调用均支持字面量参数。`result` 端口提供完整原生结果，`value` 提供扩展载荷。`files` 提供已发布文件引用，`artifact_ref` 要求恰好有一个已发布文件。`receipt_ref` 携带执行回执摘要和签名快照标识。
+`gis_format_decode.input_path` 接收工作区文件路径或文件引用。连接此端口时须显式设置 `params.format`。`geoparquet` 等内置格式由原生离线解码器处理。选择签名解码扩展时仍须绑定快照。`gis_extension_run_operator.inputs` 接收按别名组织的工作区文件 JSON 映射，可使用表驱动 JSON 扇出的槽位。将单个工作区文件连到 `input` 时，文件绑定到 `source`。两个工具的标量调用均支持字面量参数。`result` 端口提供完整原生结果，`value` 提供解码或算子结果。`files` 提供已发布文件引用，`artifact_ref` 要求恰好有一个已发布文件。`receipt_ref` 携带执行回执摘要。扩展调用还会附上签名快照标识。
+
+跨批次比较时，将非空字符串列 `dataset` 和 `split` 与样本标识一起纳入审批键。工作流从该键取得 `scope` 为 `batch` 的 `metricFacts` 条目的分组信息，按 `sourceField` 读取已签名扩展的结果。数值汇总的 `valueField` 可用 `valid_pixels` 表示 CF 质量掩膜保留的像元数，或用 `n` 表示匹配观测数。缺少标签或父指标混杂时，汇总结果不可比较。
 
 结构节点通过 `params.dataType` 声明数据类型。输入节点开放 `output`，输出节点接收 `input`，扇出节点在 `input` 接收同类型集合，在 `output` 开放元素类型。每个空间输入都需声明受支持的 EPSG 标识及坐标单位，包括未连线的数据源。经审阅的工具契约定义输入参数、输出和必需绑定。`vector.reproject` 的工作流契约接收 EPSG:4326 输入，并从 `targetCrs` 解析投影输出的 CRS。具体字段和端口连线参见[工作流示例](tests/fixtures/gis-workflow.v2.json)。
 

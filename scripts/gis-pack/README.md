@@ -20,7 +20,7 @@ node "$tool" verify "$STAGE"
 node "$tool" install "$STAGE" "$STORE"
 ```
 
-`stage` excludes the GeoAI developer pack and authoring plugin by default. Append `--include-dev` to the staging command to include them. Launch still requires a separate grant. On the installation host, run `verify` and `install` with the separately obtained launcher. Save the absolute path printed by the installer in [policy.directory](../../packages/gis/launcher-core/README.md#host-policy). For offline tests use a separate `test-build` directory with `stage`, `test-sign`, `test-verify` and `test-install`. The public fixture key is for testing only.
+`stage` excludes the GeoAI developer pack and authoring plugin by default. Append `--include-dev` to the staging command to include them. The developer payload includes the authoring profile and an offline trial runner built by `pnpm run build`. Staging reads the prebuilt runner without executing checkout tools and refuses a missing, empty or linked bundle. For GIS packages with declared library files, staging follows the entry modules’ static sibling imports to exclude stale chunks. Launch requires a separate grant. On the installation host, run `verify` and `install` with the separately obtained launcher. Save the absolute path printed by the installer in [policy.directory](../../packages/gis/launcher-core/README.md#host-policy). For offline tests use a separate `test-build` directory with `stage`, `test-sign`, `test-verify` and `test-install`. The public fixture key is for testing only.
 
 Use the following commands to check business pack relocation and offline reinstallation.
 

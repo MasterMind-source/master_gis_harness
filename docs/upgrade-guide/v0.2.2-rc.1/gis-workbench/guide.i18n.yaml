@@ -3,14 +3,14 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/upgrade-guide/v0.2.2-rc.1/gis-workbench/guide.md
 /:
-  en: c3e8c1f6752ee3e5
-  zh: 63445a62c19a875d
+  en: aad172414df2b6d2
+  zh: 499ebb0f91139e0c
 /move-work-to-a-gis-profile:
   en: ea0c1aa8f17facb5
   zh: 21d493fccb3ee4a4
 /move-work-to-a-gis-profile/change:
-  en: 81759ea08628cb2b
-  zh: ca34ff8d3d180dcd
+  en: 58b5bedddf58fb23
+  zh: bd9f758e93575e40
 /move-work-to-a-gis-profile/migration:
-  en: c8aa52bd34808271
-  zh: e972b9cc81bcfde3
+  en: 896ab1b2734378a7
+  zh: d6835a64e58146b0

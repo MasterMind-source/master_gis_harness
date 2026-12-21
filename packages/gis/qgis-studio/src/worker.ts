@@ -283,8 +283,10 @@ export class ModeBWorker {
     return this.draw(view, revision, false)
   }
 
-  /** @param revision - Required project revision.
-   * @returns A first frame using the saved canvas extent or the full layer extent. */
+  /** Render the saved canvas extent or fall back to the full layer extent.
+   * @param revision - Required project revision.
+   * @returns The initial frame. Superseded renders reject with STALE.
+   */
   async renderDefault(revision: number): Promise<RenderedFrame> {
     return this.drawDefault(revision, false)
   }

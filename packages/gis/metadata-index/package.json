@@ -7,7 +7,7 @@
   "types": "lib/types/index.d.ts",
   "exports": {".": {"types": "./lib/types/index.d.ts", "default": "./lib/index.js"}, "./package.json": "./package.json"},
   "files": ["lib/index.js", "lib/types/**", "scientific/inspect.py", "cordis.patch.yml", "README.md"],
-  "dependencies": {"@deepseek-ai/dsh-gis-sandbox-runner": "workspace:*", "zod": "4.4.3"},
+  "dependencies": {"@deepseek-ai/dsh-gis-data-workspace": "workspace:*", "@deepseek-ai/dsh-gis-io-convert": "workspace:*", "@deepseek-ai/dsh-gis-sandbox-runner": "workspace:*", "zod": "4.4.3"},
   "peerDependencies": {"@deepseek-ai/cordis": "workspace:~", "@deepseek-ai/dsh-tools": "workspace:*"},
   "devDependencies": {"@deepseek-ai/cordis": "workspace:~", "@deepseek-ai/dsh-tools": "workspace:*", "@deepseek-ai/dsh-system-prompt": "workspace:*", "@deepseek-ai/dsh-tool-executor-native": "workspace:*"},
   "engines": {"node": ">=24.9"},

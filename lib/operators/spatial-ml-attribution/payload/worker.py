@@ -1,10 +1,14 @@
 """Ordinary kriging and deterministic spatially blocked tabular attribution."""
+from collections import defaultdict
+from hashlib import sha256
 import json
+from math import floor, fsum, sqrt
 from pathlib import Path
 
 import numpy as np
 from scipy.linalg import solve
 from scipy.optimize import least_squares
+from scipy.spatial import ConvexHull
 from scipy.spatial.distance import cdist, pdist, squareform
 
 
@@ -81,6 +85,80 @@ def kriging(data, model):
     }
 
 
+def digest(fields):
+    return sha256(json.dumps(fields, separators=(",", ":"), allow_nan=False).encode()).hexdigest()
+
+
+def evaluated_kriging(data, model):
+    """Use the same sorted observations, block assignment and scored sites as spatial.interpolate."""
+    result = kriging(data, model)
+    xy, y = samples(data, 3, 400)
+    rows = sorted((x, y, z) for (x, y), z in zip(xy.tolist(), y.tolist()))
+    dataset = digest([data.get("crs"), data.get("valueField"), data.get("observationSupport"), rows])
+    unit = data.get("valueUnit", "input unit")
+    if not isinstance(unit, str) or not unit.strip():
+        raise ValueError("Expected a measurement unit")
+    if "validation" not in data:
+        predictions = result["predictions"]
+        result["meanPrediction"] = fsum(item["prediction"] for item in predictions) / len(predictions)
+        result["metricFacts"] = [{
+            "dataset": dataset, "split": digest(["targets", sorted(item["coordinates"] for item in predictions)]),
+            "name": "meanPrediction", "definition": "Mean prediction at requested targets", "unit": unit,
+            "formulaVersion": "1", "sourceField": "meanPrediction",
+        }]
+        return result
+
+    cv = data["validation"]
+    folds, size, seed = cv["folds"], cv["blockSize"], cv["seed"]
+    xmin, ymin = cv["origin"]
+    if (cv["scheme"] != "spatial_block" or type(folds) is not int or not 3 <= folds <= 20
+            or type(seed) is not int or not 0 <= seed < 2**32 or not 1e-4 <= size <= 1e9
+            or not all(isinstance(data.get(key), str) and data[key].strip()
+                       for key in ("crs", "valueField", "observationSupport", "valueUnit"))):
+        raise ValueError("Expected spatial block settings and explicit observation metadata")
+    blocks = defaultdict(list)
+    for row in rows:
+        blocks[floor((row[0] - xmin) / size), floor((row[1] - ymin) / size)].append(row)
+    if len(blocks) < folds:
+        raise ValueError("Not enough occupied validation blocks")
+    ordered = sorted(blocks, key=lambda b: (sha256(f"{seed}:{b[0]}:{b[1]}".encode()).digest(), b))
+    errors, evaluated = [], []
+    for fold in range(folds):
+        held = set(ordered[fold::folds])
+        train = sorted(row for b in ordered if b not in held for row in blocks[b])
+        test = sorted(row for b in held for row in blocks[b])
+        if len(train) < 3:
+            raise ValueError("Too few training sites")
+        points = np.array([row[:2] for row in train])
+        ring = points[ConvexHull(points).vertices]
+        edges = list(zip(ring, np.roll(ring, -1, axis=0)))
+        inside = [(x, y, z) for x, y, z in test
+                  if all((bx-ax)*(y-ay) >= (by-ay)*(x-ax) for (ax, ay), (bx, by) in edges)]
+        if not inside:
+            continue
+        fitted = kriging({"coordinates": points, "values": [row[2] for row in train],
+                          "targets": [row[:2] for row in inside]}, model)
+        for (x, y, z), point in zip(inside, fitted["predictions"]):
+            evaluated.append((fold, x, y))
+            errors.append(point["prediction"] - z)
+    if not errors:
+        raise ValueError("No held-out predictions inside training hulls")
+    split = digest([folds, float(size), seed, float(xmin), float(ymin), evaluated])
+    n = len(errors)
+    result["metrics"] = {"rmse": sqrt(fsum(e * e for e in errors) / n), "mae": fsum(map(abs, errors)) / n,
+                         "bias": fsum(errors) / n, "predicted_count": n, "test_count": len(rows)}
+    result["metricFacts"] = [
+        {"dataset": dataset, "split": split, "name": name, "definition": definition, "unit": unit,
+         "formulaVersion": "1", "sourceField": "metrics." + name}
+        for name, definition in [
+            ("rmse", "Root mean squared error on predicted spatial holdouts"),
+            ("mae", "Mean absolute error on predicted spatial holdouts"),
+            ("bias", "Mean prediction minus observation on predicted spatial holdouts"),
+        ]
+    ]
+    return result
+
+
 def attribution(data):
     """Use contiguous coordinate blocks for out-of-fold scores and permutation importance."""
     from sklearn.ensemble import HistGradientBoostingRegressor
@@ -140,7 +218,7 @@ def run(request):
     data = json.loads(Path(request["inputs"]["observations.json"]).read_text(encoding="utf-8"))
     params = request["params"]
     if params["mode"] == "kriging":
-        value = kriging(data, params.get("variogram", "spherical"))
+        value = evaluated_kriging(data, params.get("variogram", "spherical"))
     elif params["mode"] == "attribution":
         value = attribution(data)
     else:

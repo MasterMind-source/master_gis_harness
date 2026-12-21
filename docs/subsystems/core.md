@@ -48,6 +48,8 @@ interface AgentHandle {
 
 `CreateAgentOptions` carries the shared identity and everything a fresh agent needs before publication: an optional live `parentAgent`, session metadata (`meta` — validated `cwd`, fork lineage, the `isSeeded` marker, origin classification, delegation depth, and `agentPreset`), the exact fork cut in sibling field `inheritedEventCount`, an optional `seed` replay prefix, per-agent `AgentOptions`, a creation-only cancellation `signal`, and `setup`. `ResumeAgentOptions` is the persisted-identity counterpart: `resumeSessionId`, `parentAgent`, `agentOptions`, `signal`, and `setup`. The `setup` callback (`AgentSetup`) receives `(agentCtx, agent)` after Session store entry and completed `session/created`, before Agent registration: the context owns scoped registrations, while the explicit Agent supplies the exact child Session without a reverse property on the Context. Everything registered through `agentCtx` exists before `agent/created` and the first prompt assembly. Setup may return a synchronous commit invoked immediately before publication; a setup rejection, commit throw, or owner disposal unwinds the transaction, removes the Session, and preserves restored pending input and already stored events.
 
+`PresetService<T>` is the handle returned by `T.forPresetAgent` when the service implements that factory. Otherwise it is `T`. The [preset registry](../../packages/preset/agent-preset-registry/README.md) checks Agent ownership before issuing a handle.
+
 `AgentFactory` is the creation interface behind the registry: the loop registers its factory via `ctx.agents.setFactory()`, so consumers use `ctx.agents` without depending on the concrete loop package. A runtime child creator sets `options.parentAgent`; the registry passes the options and caller Context to the factory without deriving one from the other. The exact `create`/`resume` signatures and rollback contracts are in the [generated section](#ctxagents--agentregistry) below.
 
 ## The agent handle
@@ -642,11 +644,12 @@ composeFrom(ctx: Context, parent: Context): string | undefined
 composedPreset(ctx: Context): string | undefined
 
 /** Read a service supplied inside an Agent's isolated preset group.
+ * Services with a forPresetAgent factory require the live Agent and receive a continuing ownership check.
  * @param agent Agent whose composition is queried.
  * @param name Cordis service name.
- * @returns The service, or undefined.
+ * @returns The service or its Agent-bound handle, or undefined if unavailable or the Agent fails the ownership check.
  */
-serviceFor<K extends string & keyof Context>(agent: { ctx: Context }, name: K): Context[K] | undefined
+serviceFor<K extends string & keyof Context>(agent: { ctx: Context }, name: K): PresetService<Context[K]> | undefined
 
 /** Rebind a blank Agent; the caller owns the blank-session check.
  * @param ctx Agent context.

@@ -12,6 +12,23 @@ export function run(...args) {
   return execFileSync(process.execPath, args, { encoding: 'utf8', stdio: 'pipe' }).trim()
 }
 
+/** Provide the authoring files and prebuilt runner needed by the synthetic developer release. */
+export function addAuthoringFixture(checkout) {
+  const put = (file, text) => {
+    const path = join(checkout, file)
+    mkdirSync(dirname(path), { recursive: true })
+    writeFileSync(path, text)
+  }
+  put('packages/bundle/gis-dev-authoring/package.json', '{"files":["cordis.patch.yml"]}')
+  put('packages/bundle/gis-dev-authoring/cordis.patch.yml', '[]')
+  for (const file of [
+    'gis-authoring/trial.mjs', 'gis-authoring/scaffold.mjs', 'gis-authoring/inspect.mjs',
+    'gis-authoring/probe.mjs', 'gis-skills/check-skills.mjs', 'gis-skills/profiles.mjs', 'gis-pack/tasks.mjs',
+  ]) put('scripts/' + file, 'export {}\n')
+  put('scripts/gis-authoring/runner.bundle.mjs', 'console.log("bundled trial fixture")\n')
+  for (const name of ['zod', 'typescript']) put('node_modules/' + name + '/package.json', '{}')
+}
+
 export function fixture(t, bin = '') {
   const root = mkdtempSync(join(tmpdir(), 'gis-signed-'))
   const checkout = join(root, 'checkout')

@@ -134,10 +134,12 @@ export function createLiveWorkflowController(remote: Remote, sessionId: SessionI
 export function registerLiveWorkflowProvider(ctx: Context): void {
   const interval: unknown = Object.getOwnPropertyDescriptor(globalThis, '__DSH_GIS_WORKFLOW_REFRESH_MS__')?.value
   if (typeof interval !== 'number') return
-  ctx.inject(['remote.gisWorkflowDag'], (ctx) => {
+  const namespace = 'remote.gisWorkflowDag'
+  ctx.inject([namespace], (ctx) => {
     const provider: WorkflowPanelProvider = {
       refreshIntervalMs: interval,
-      forSession: sessionId => createLiveWorkflowController(ctx.remote.gisWorkflowDag, sessionId, {
+      // Cordis resolves dotted keys dynamically. The injection supplies this generated namespace.
+      forSession: sessionId => createLiveWorkflowController(ctx.get(namespace) as Remote, sessionId, {
         onOpenCanvas: (runId) => { ctx.sidebarRight.openTabIn(sessionId, 'workflow-canvas', { params: { workflowRunId: runId } }) },
         onOpenArtifact: (artifact) => {
           if (artifact.publicationState !== 'reported' && artifact.publicationState !== 'published') return

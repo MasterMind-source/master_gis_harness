@@ -32,21 +32,32 @@ function seal(root, key, domain) {
 function stage(checkout, balanced, destination, includeDeveloper) {
   const root = realpathSync(checkout)
   const runtime = join(destination, 'runtime')
+  const runner = join(root, 'scripts/gis-authoring/runner.bundle.mjs')
+  const sourceIndex = join(balanced, 'sha256.json')
+  if (!lstatSync(sourceIndex).isFile()) throw new Error('UNSAFE_RELEASE')
+  const indexBytes = readFileSync(sourceIndex)
+  const packs = JSON.parse(indexBytes)
+  const developerSelected = includeDeveloper && Object.hasOwn(packs, developer)
+  if (developerSelected) {
+    const artifact = lstatSync(runner, { throwIfNoEntry: false })
+    if (!artifact?.isFile() || !artifact.size || realpathSync(runner) !== runner) {
+      throw new Error('Missing or unsafe runner.bundle.mjs. Run pnpm run build before staging the developer pack.')
+    }
+  }
   mkdirSync(destination, { mode: 0o700 })
   mkdirSync(join(destination, 'balanced'))
   for (const name of readdirSync(balanced)) {
-    if (name !== 'sha256.json' && !/^gis-pack-[a-z0-9-]+\.dspack$/u.test(name)) throw new Error('UNSAFE_RELEASE')
+    if (name === 'sha256.json') continue
+    if (!/^gis-pack-[a-z0-9-]+\.dspack$/u.test(name)) throw new Error('UNSAFE_RELEASE')
     if (!lstatSync(join(balanced, name)).isFile()) throw new Error('UNSAFE_RELEASE')
     if (!includeDeveloper && name === developer + '.dspack') continue
     copyFileSync(join(balanced, name), join(destination, 'balanced', name))
   }
   const index = join(destination, 'balanced/sha256.json')
-  const packs = JSON.parse(readFileSync(index))
   if (!includeDeveloper && Object.hasOwn(packs, developer)) {
     delete packs[developer]
     writeFileSync(index, JSON.stringify(packs, Object.keys(packs).sort()) + '\n')
-  }
-  const developerSelected = includeDeveloper && Object.hasOwn(packs, developer)
+  } else writeFileSync(index, indexBytes)
   const selected = new Set()
   for (const file of globSync('packages/gis/bundle-manifest/packs/*.pack.json', { cwd: root })) {
     const pack = JSON.parse(readFileSync(join(root, file)))
@@ -76,6 +87,17 @@ function stage(checkout, balanced, destination, includeDeveloper) {
       mkdirSync(dirname(file), { recursive: true })
       copyFileSync(path, file)
     }
+  }
+  // tsdown emits static sibling imports and re-exports on individual lines.
+  // Read only validated staged bytes and follow only plain sibling module names.
+  const modules = new Set()
+  function includeModule(path) {
+    if (modules.has(path)) return
+    modules.add(path)
+    include(path)
+    const source = readFileSync(local(path), 'utf8')
+    const sibling = /^(?:import|export)\s+(?:[^'"\n]*?\sfrom\s+)?['"]\.\/([\w.-]+\.[cm]?js)['"]/gmu
+    for (const [, name] of source.matchAll(sibling)) includeModule(join(dirname(path), name))
   }
   const seen = new Set()
   const virtualStore = join(root, 'node_modules/.pnpm')
@@ -108,15 +130,22 @@ function stage(checkout, balanced, destination, includeDeveloper) {
     else {
       include(join(pkg, 'package.json'))
       const declared = pkg.startsWith(join(root, 'packages/gis') + sep) && metadata.files?.some(p => p.startsWith('lib/'))
+      const files = metadata.files ?? []
+      const excludes = files.filter(pattern => pattern.startsWith('!')).map(pattern => pattern.slice(1))
+      const patterns = files.filter(pattern => !pattern.startsWith('!') && (declared || !/^\.?\/?lib(?:\/|$)/u.test(pattern)))
       if (!declared && existsSync(join(pkg, 'lib'))) include(join(pkg, 'lib'))
-      for (const pattern of metadata.files ?? []) {
-        if (pattern.startsWith('!') || (!declared && /^\.?\/?lib(?:\/|$)/u.test(pattern))) continue
-        for (const path of globSync(pattern, { cwd: pkg })) include(join(pkg, path))
+      const entries = new Set(Object.values(metadata.exports ?? {}).map(value =>
+        typeof value === 'string' ? value : value?.default))
+      for (const path of globSync(patterns, { cwd: pkg, exclude: excludes })) {
+        const file = path.split(sep).join('/')
+        if (declared && /^lib\/[^/]+\.[cm]?js$/u.test(file)) {
+          if (files.includes(file) || metadata.main === file || entries.has('./' + file)) includeModule(join(pkg, path))
+        } else include(join(pkg, path))
       }
     }
     const deps = { ...metadata.peerDependencies, ...metadata.dependencies, ...metadata.optionalDependencies }
     // The general CLI lists every profile. This installed launcher only runs gis-core.
-    if (pkg === join(root, 'apps/cli')) delete deps['@deepseek-ai/dsh-gis-dev-authoring']
+    if (!developerSelected && pkg === join(root, 'apps/cli')) delete deps['@deepseek-ai/dsh-gis-dev-authoring']
     if (pkg === join(root, 'packages/gis/bundle-manifest')) deps['js-yaml'] = '*'
     for (const name of Object.keys(deps)) {
       const optional = metadata.optionalDependencies?.[name] || metadata.peerDependenciesMeta?.[name]?.optional
@@ -139,6 +168,16 @@ function stage(checkout, balanced, destination, includeDeveloper) {
     const ids = [metadata.name?.replace(/^@deepseek-ai\/dsh-/u, ''), metadata.dshGis?.id,
       ...Object.keys(metadata.dshGisExtensions ?? {})]
     if (allowed(metadata.name) && ids.some(id => selected.has(id))) collect(join(root, dirname(file)))
+  }
+  if (developerSelected) {
+    collect(join(root, 'packages/bundle/gis-dev-authoring'))
+    for (const path of [
+      'scripts/gis-authoring/trial.mjs', 'scripts/gis-authoring/scaffold.mjs',
+      'scripts/gis-authoring/inspect.mjs', 'scripts/gis-authoring/probe.mjs', 'scripts/gis-skills/check-skills.mjs',
+      'scripts/gis-skills/profiles.mjs', 'scripts/gis-pack/tasks.mjs',
+    ]) include(join(root, path))
+    for (const name of ['zod', 'js-yaml', 'typescript']) dependency(root, name, false)
+    include(runner)
   }
   mkdirSync(dirname(join(runtime, anchor)), { recursive: true })
   writeFileSync(join(runtime, anchor), publisher + '\n')

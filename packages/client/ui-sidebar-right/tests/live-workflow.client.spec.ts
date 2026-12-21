@@ -45,7 +45,6 @@ it('provides authenticated Session-local controller callbacks from the GIS Host 
   const openTabIn = vi.fn()
   const openResourceIn = vi.fn()
   ctx.provide('remote.gisWorkflowDag', remote)
-  ctx.provide('remote', { gisWorkflowDag: remote })
   ctx.provide('sidebarRight', { openTabIn, openResourceIn })
   ctx.provide('sessions', { list: { getSnapshot: () => ({ byId: { [sessionId]: { cwd: '/workspace' } } }) } })
   registerLiveWorkflowProvider(ctx)

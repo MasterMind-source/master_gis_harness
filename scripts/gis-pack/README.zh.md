@@ -20,7 +20,7 @@ node "$tool" verify "$STAGE"
 node "$tool" install "$STAGE" "$STORE"
 ```
 
-`stage` 默认排除 GeoAI 开发包及创作插件。需要时在命令末尾加 `--include-dev`，启动时仍须单独授权。安装主机使用独立取得的启动器执行 `verify` 和 `install`，将安装命令输出的绝对路径写入 [policy.directory](../../packages/gis/launcher-core/README.zh.md#host-policy)。离线测试使用单独的 `test-build` 目录，依次执行 `stage`、`test-sign`、`test-verify`、`test-install`。公开测试密钥仅供测试。
+`stage` 默认排除 GeoAI 开发包及创作插件。需要时在命令末尾加 `--include-dev`，开发发行包含创作配置和由 `pnpm run build` 生成的离线试跑程序。暂存时只读取预构建的试跑程序，不执行待打包目录中的工具。程序缺失、为空或为符号链接时，暂存失败。对声明了库文件的 GIS 包，暂存工具沿入口模块的静态导入收集同级模块，排除旧分块。启动时须单独授权。安装主机使用独立取得的启动器执行 `verify` 和 `install`，将安装命令输出的绝对路径写入 [policy.directory](../../packages/gis/launcher-core/README.zh.md#host-policy)。离线测试使用单独的 `test-build` 目录，依次执行 `stage`、`test-sign`、`test-verify`、`test-install`。公开测试密钥仅供测试。
 
 以下命令检查业务包迁移和离线重装。
 

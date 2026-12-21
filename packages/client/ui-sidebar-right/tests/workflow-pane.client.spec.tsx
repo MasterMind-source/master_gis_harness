@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { Blob as NodeBlob } from 'node:buffer'
-import { afterEach, expect, it, vi } from 'vitest'
+import { Context } from '@deepseek-ai/cordis'
+import { afterEach, expect, it, onTestFinished, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, waitFor, within } from '@testing-library/react'
 import { allowAllAccess, bindSnapshotSelector, contextMenuHook, makeTranslate } from '@deepseek-ai/dsh-client-test-runtime'
 import * as primitives from '@deepseek-ai/dsh-client-ui-primitives'
@@ -9,6 +10,7 @@ import type { WorkflowComparison } from '@deepseek-ai/dsh-schedule/workflow-type
 import type { PaneId, TabId } from '@deepseek-ai/dsh-client-ui-dockkit'
 import { WorkflowPane, type WorkflowPaneProps } from '../src/client/tabs/workflow/WorkflowPane.tsx'
 import { createWorkflowPanel } from '../src/client/tabs/workflow/panel.ts'
+import { registerLiveWorkflowProvider } from '../src/client/tabs/workflow/live.ts'
 import { en, zh } from '../src/client/tabs/workflow/locales.ts'
 import type {
   WorkflowActionErrorCode, WorkflowArtifactId, WorkflowArtifactView, WorkflowHardwareStatusView, WorkflowId,
@@ -64,8 +66,8 @@ function snapshot(state: WorkflowRunState): WorkflowRunSnapshotView {
 }
 
 function mount(initialState: WorkflowRunState, secondRun = false, initial = snapshot(initialState), dictionary = en, {
-  thirdRun = false, useAccess = allowAllAccess.useAccess,
-}: { thirdRun?: boolean; useAccess?: WorkflowPaneProps['useAccess'] } = {}) {
+  thirdRun = false, useAccess = allowAllAccess.useAccess, controller,
+}: { thirdRun?: boolean; useAccess?: WorkflowPaneProps['useAccess']; controller?: WorkflowPanelController } = {}) {
   let current = initial
   const other = { ...snapshot('completed'), runId: otherRunId, name: 'Earlier survey', nodes: [], artifacts: [] }
   const third = { ...other, runId: thirdRunId, name: 'Latest survey' }
@@ -99,7 +101,7 @@ function mount(initialState: WorkflowRunState, secondRun = false, initial = snap
     onOpenArtifact: vi.fn<NonNullable<WorkflowPanelController['onOpenArtifact']>>(),
     onOpenCanvas: vi.fn<NonNullable<WorkflowPanelController['onOpenCanvas']>>(),
   } satisfies WorkflowPanelController
-  const { hooks: { workflow }, ...callbacks } = createWorkflowPanel(remote, 60_000)
+  const { hooks: { workflow }, ...callbacks } = createWorkflowPanel(controller ?? remote, 60_000)
   const unused = (): never => { throw new Error('Unexpected framework hook') }
   const bindCommands = vi.fn(() => () => {})
   const props: WorkflowPaneProps = {
@@ -154,6 +156,42 @@ async function selectComparison(view: ReturnType<typeof mount>['view'], dictiona
   fireEvent.click(view.getByRole('checkbox', { name: 'Earlier survey' }))
   if (third) fireEvent.click(view.getByRole('checkbox', { name: 'Latest survey' }))
 }
+
+it('mounts the stock pane from its injected Remote and compares and exports in the current Session', async () => {
+  const ctx = new Context()
+  onTestFinished(() => ctx.fiber.dispose())
+  vi.stubGlobal('__DSH_GIS_WORKFLOW_REFRESH_MS__', 60_000)
+  const runs = [snapshot('completed'), { ...snapshot('completed'), runId: otherRunId, name: 'Earlier survey' }]
+    .map(run => ({ ...run, approvedAt: null, approvedBy: null, error: null }))
+  const sessionId = 'session-1' as SessionId
+  const compareRuns = vi.fn(async (_session: SessionId, ids: string[]) => ({ ok: true, value: comparison(ids) }))
+  const exportRunComparison = vi.fn(async () => ({ ok: true, value: 'metric,value\nElevation,14\n' }))
+  ctx.provide('remote.gisWorkflowDag', {
+    listRuns: async () => ({ ok: true, value: runs }),
+    getRunSnapshot: async (_session: SessionId, id: string) => ({ ok: true, value: {
+      run: { ...runs.find(run => run.runId === id), workflow: { nodes: [] } }, nodes: [], samples: [], artifacts: [], ports: [],
+    } }),
+    getHardwareStatus: async () => ({ ok: true, value: hardware }),
+    compareRuns, exportRunComparison,
+  })
+  registerLiveWorkflowProvider(ctx)
+  await vi.waitFor(() => { expect(ctx.get('sidebarRightWorkflow')).toBeDefined() })
+  const { view, button } = mount('completed', true, snapshot('completed'), en, {
+    controller: ctx.sidebarRightWorkflow.forSession(sessionId),
+  })
+  vi.stubGlobal('URL', class extends URL {
+    static override createObjectURL = () => 'blob:workflow'
+    static override revokeObjectURL = () => {}
+  })
+  const download = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+  await selectComparison(view)
+  fireEvent.click(button(en.comparisonSubmit))
+  expect(await view.findByText('Delta +4')).toBeDefined()
+  fireEvent.click(button(en.comparisonDownload))
+  await waitFor(() => { expect(download).toHaveBeenCalledOnce() })
+  expect(compareRuns).toHaveBeenCalledExactlyOnceWith(sessionId, [runId, otherRunId])
+  expect(exportRunComparison).toHaveBeenCalledExactlyOnceWith(sessionId, [runId, otherRunId], 'csv')
+})
 
 it('compares three selected runs and sends the switched baseline first on the next comparison', async () => {
   const { view, button, remote, callbacks } = mount('completed', true, snapshot('completed'), en, { thirdRun: true })

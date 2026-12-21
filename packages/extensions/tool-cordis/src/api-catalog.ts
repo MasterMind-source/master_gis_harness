@@ -228,10 +228,10 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'Its preset id, if bound.',
       },
       {
-        signature: 'serviceFor<K extends string & keyof Context>(agent: { ctx: Context }, name: K): Context[K] | undefined',
-        description: 'Read a service supplied inside an Agent\'s isolated preset group.',
+        signature: 'serviceFor<K extends string & keyof Context>(agent: { ctx: Context }, name: K): PresetService<Context[K]> | undefined',
+        description: 'Read a service supplied inside an Agent\'s isolated preset group. Services with a forPresetAgent factory require the live Agent and receive a continuing ownership check.',
         parameters: [{ name: 'agent', description: 'Agent whose composition is queried.' }, { name: 'name', description: 'Cordis service name.' }],
-        returns: 'The service, or undefined.',
+        returns: 'The service or its Agent-bound handle, or undefined if unavailable or the Agent fails the ownership check.',
       },
       {
         signature: 'async recompose(ctx: Context, id: string): Promise<AgentPreset>',
@@ -1798,6 +1798,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     description: 'In-memory index owned by one Cordis fiber. Disposal cancels and joins its sole operation.',
     methods: [
       {
+        signature: 'forPresetAgent(session: { id: string; header: { cwd?: string } }, current: () => boolean): AgentIndex',
+        description: 'Bind Host operations to a live preset member, including when several Agents share the mount.',
+        parameters: [{ name: 'session', description: 'Session owned by the requesting Agent.' }, { name: 'current', description: 'Recheck the Agent, initiator and preset lifetime.' }],
+        returns: 'An operation handle without access to the shared service lifetime.',
+      },
+      {
         signature: 'discoverScientific(path: string, exec: Execution): Promise<ScientificDiscovery>',
         description: 'Observe source stats for a later approved content read.',
         parameters: [{ name: 'path', description: 'Workspace-relative scientific source.' }, { name: 'exec', description: 'Authorized native Session.' }],
@@ -1806,7 +1812,7 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
       {
         signature: 'refreshScientific(path: string, exec: Execution): Promise<IndexedIdentity & { discovery: ScientificDiscovery }>',
         description: 'Acquire bounded scientific header facts and invalidate older observations on failure.',
-        parameters: [{ name: 'path', description: 'Workspace-relative NetCDF, HDF5 or Zarr source.' }, { name: 'exec', description: 'Authorized native Session.' }],
+        parameters: [{ name: 'path', description: 'Workspace-relative NetCDF, HDF5, Zarr or GeoParquet source.' }, { name: 'exec', description: 'Authorized native Session.' }],
         returns: 'Indexed record and stat evidence for a later approved content read.',
       },
       {
@@ -7410,7 +7416,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'GisPreview',
-    declaration: 'export interface GisPreview {\n    name: string;\n    path: string;\n    sha256: string;\n    format: string;\n    image: string;\n    layers: {\n        name: string;\n        crs: string;\n        featureCount: number | null;\n    }[];\n    bbox?: number[];\n    dimensions?: number[];\n    renderedFeatures?: number;\n    vertices?: number;\n    map?: {\n        crs: string;\n        layers: {\n            name: string;\n            features: MapFeature[];\n        }[];\n    };\n    bandCount?: number;\n    crs?: string | null;\n    resolution?: number[] | null;\n    noData?: number | string | null;\n    range?: number[] | null;\n    scienceStatus?: string;\n    display?: string;\n    maskType?: string;\n    source: PreviewSource;\n}',
+    declaration: 'export interface GisPreview {\n    name: string;\n    path: string;\n    sha256: string;\n    format: string;\n    image: string;\n    layers: {\n        name: string;\n        crs: string;\n        featureCount: number | null;\n    }[];\n    bbox?: number[];\n    dimensions?: number[];\n    renderedFeatures?: number;\n    vertices?: number;\n    map?: {\n        crs: string;\n        layers: {\n            name: string;\n            features: MapFeature[];\n        }[];\n    };\n    bandCount?: number;\n    crs?: string | null;\n    resolution?: number[] | null;\n    noData?: number | string | null;\n    verticalDatum?: string;\n    range?: number[] | null;\n    scienceStatus?: string;\n    display?: string;\n    maskType?: string;\n    source: PreviewSource;\n}',
   },
   {
     name: 'GisRetryPolicy',
@@ -8094,7 +8100,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'ModeBWorker',
-    declaration: 'export class ModeBWorker {\n    constructor(binding: ProjectBinding, private readonly admit?: () => void, private readonly drafts?: DraftWriter);\n    get projectRevision(): number;\n    get pid(): number | undefined;\n    get recoveryError(): StudioError | undefined;\n    async [handover](reload: boolean): Promise<z.output<typeof wire.snapshot>>;\n    async inspect(): Promise<z.output<typeof wire.snapshot>>;\n    async render(view: z.input<typeof wire.view>, revision: number = this.revision): Promise<RenderedFrame>;\n    async pick(frame: FrameKey, pixel: z.input<typeof wire.pixel>): Promise<z.output<typeof wire.selection> | null>;\n    async preview(path: string, pixel: (FrameKey & {\n        x: number;\n        y: number;\n    }) | null): Promise<DisplayedFrame & {\n        sha256: string;\n        layers: {\n            layerId: string;\n            dataDigest: string;\n        }[];\n    }>;\n    async verifySelection(input: unknown): Promise<z.output<typeof approval>>;\n    exportDocument(target: z.input<typeof wire.export>): Promise<FrameKey & {\n        value: z.output<typeof wire.document>;\n    }>;\n    async importDocument(revision: number, target: {\n        layerId: string;\n    } | {\n        name: string;\n    }, document: z.input<typeof wire.document>): Promise<z.output<typeof wire.snapshot>>;\n    async sync(revision: number, input: z.input<typeof wire.edit>, options: Parameters<typeof resolveQgisAssets>[2] = {}): Promise<z.output<typeof wire.snapshot>>;\n    async interact(revision: numb /* …truncated — full shape in source */',
+    declaration: 'export class ModeBWorker {\n    constructor(binding: ProjectBinding, private readonly admit?: () => void, private readonly drafts?: DraftWriter);\n    get projectRevision(): number;\n    get pid(): number | undefined;\n    get recoveryError(): StudioError | undefined;\n    async [handover](reload: boolean): Promise<z.output<typeof wire.snapshot>>;\n    async inspect(): Promise<z.output<typeof wire.snapshot>>;\n    async render(view: z.input<typeof wire.view>, revision: number = this.revision): Promise<RenderedFrame>;\n    async renderDefault(revision: number): Promise<RenderedFrame>;\n    async pick(frame: FrameKey, pixel: z.input<typeof wire.pixel>): Promise<z.output<typeof wire.selection> | null>;\n    async preview(path: string, pixel: (FrameKey & {\n        x: number;\n        y: number;\n    }) | null): Promise<DisplayedFrame & {\n        sha256: string;\n        layers: {\n            layerId: string;\n            dataDigest: string;\n        }[];\n    }>;\n    async verifySelection(input: unknown): Promise<z.output<typeof approval>>;\n    exportDocument(target: z.input<typeof wire.export>): Promise<FrameKey & {\n        value: z.output<typeof wire.document>;\n    }>;\n    async importDocument(revision: number, target: {\n        layerId: string;\n    } | {\n        name: string;\n    }, document: z.input<typeof wire.document>): Promise<z.output<typeof wire.snapshot>>;\n    async sync(revision: number, input: z.input<typeof wire.edit>, options: Parameters<typeof resolveQgisAssets>[2] = {}): Promise /* …truncated — full shape in source */',
   },
   {
     name: 'ModelCatalog',
@@ -8522,7 +8528,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'Projection',
-    declaration: 'export interface Projection {\n    path: string;\n    sourceHash: string | null;\n    discoveryVersion?: string;\n    scientific?: ScientificMetadata;\n    format: string;\n    layers: {\n        name: string;\n        crs: string | null;\n        featureCount: {\n            value: number | null;\n            scope: \'exact\' | \'unknown\';\n        };\n        fields: z.infer<typeof field>[] | null;\n        geometryType: string | null;\n    }[];\n    extent: {\n        value: number[] | null;\n        scope: \'reported\' | \'unknown\';\n    };\n    raster: {\n        dimensions: number[];\n        bandCount: number;\n        crs: string | null;\n        resolution: number[] | null;\n        noData: number | string | null;\n        range: {\n            value: number[] | null;\n            scope: \'sampled\' | \'unknown\';\n            description: string;\n        };\n    } | null;\n    missing: string[];\n    producer: {\n        plugin: string;\n        version: string | null;\n        backendVersion: string | null;\n        method: string;\n        acquisition: \'direct-host-service\';\n        sessionId: string;\n        callId: string | null;\n        qc: string | null;\n    };\n    validation: {\n        validationStatus: \'passed\' | \'failed\';\n        fieldFindings: number;\n        geometryFindings: number;\n        failedRules: number;\n        kinds: string[];\n    } | null;\n    scienceStatus: string;\n}',
+    declaration: 'export interface Projection {\n    path: string;\n    sourceHash: string | null;\n    discoveryVersion?: string;\n    scientific?: ScientificMetadata;\n    format: string;\n    layers: {\n        name: string;\n        crs: string | null;\n        featureCount: {\n            value: number | null;\n            scope: \'exact\' | \'unknown\';\n        };\n        fields: z.infer<typeof field>[] | null;\n        geometryType: string | null;\n    }[];\n    extent: {\n        value: number[] | null;\n        scope: \'reported\' | \'unknown\';\n    };\n    raster: {\n        dimensions: number[];\n        bandCount: number;\n        crs: string | null;\n        resolution: number[] | null;\n        noData: number | string | null;\n        verticalDatum?: string;\n        range: {\n            value: number[] | null;\n            scope: \'sampled\' | \'unknown\';\n            description: string;\n        };\n    } | null;\n    missing: string[];\n    producer: {\n        plugin: string;\n        version: string | null;\n        backendVersion: string | null;\n        method: string;\n        acquisition: \'direct-host-service\';\n        sessionId: string;\n        callId: string | null;\n        qc: string | null;\n    };\n    validation: {\n        validationStatus: \'passed\' | \'failed\';\n        fieldFindings: number;\n        geometryFindings: number;\n        failedRules: number;\n        kinds: string[];\n    } | null;\n    scienceStatus: string;\n}',
   },
   {
     name: 'ProjectionChangeListener',
@@ -9206,7 +9212,11 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'ScientificDiscovery',
-    declaration: 'export type ScientificDiscovery = {\n    path: string;\n    version: string;\n    bytes: number;\n} & ({\n    kind: \'file\';\n    format: \'netcdf\' | \'hdf5\';\n} | {\n    kind: \'zarr\';\n    format: \'zarr\';\n    members: ScientificMember[];\n});',
+    declaration: 'export type ScientificDiscovery = {\n    path: string;\n    version: string;\n    bytes: number;\n} & ({\n    kind: \'file\';\n    format: Exclude<ScientificFormat, \'zarr\'>;\n} | {\n    kind: \'zarr\';\n    format: \'zarr\';\n    members: ScientificMember[];\n});',
+  },
+  {
+    name: 'ScientificFormat',
+    declaration: 'export type ScientificFormat = \'netcdf\' | \'hdf5\' | \'zarr\' | \'geoparquet\';',
   },
   {
     name: 'ScientificMember',

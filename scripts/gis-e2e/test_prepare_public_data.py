@@ -1,6 +1,7 @@
 """Validate public-data tooling with temporary, offline GIS inputs."""
 
 from contextlib import redirect_stderr, redirect_stdout
+from datetime import date
 from http.client import BadStatusLine, IncompleteRead
 import importlib.util
 from io import StringIO
@@ -15,6 +16,7 @@ import unittest
 from unittest.mock import patch
 from urllib.error import URLError
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_readback import local_gdal, make_laz, pdal_launch_check
 
 
@@ -190,44 +192,52 @@ class PreparationTests(unittest.TestCase):
             with gdal.OpenEx(str(path / file), gdal.OF_VECTOR, allowed_drivers=['GPKG']) as data:
                 self.assertEqual(data.GetLayer(0).GetName(), layer)
 
-    def test_science_clip_preserves_oisst_grid_and_geoparquet(self):
+    def test_science_cache_checks_gpcp_grid_and_geoparquet(self):
         gdal = local_gdal(self, 'netCDF')
         local_gdal(self, 'Parquet')
         import numpy as np
         path = self.cache / 's3'
         path.mkdir()
-        raw = self.cache / 'global.nc'
-        ds = gdal.GetDriverByName('netCDF').CreateMultiDimensional(str(raw))
+        ds = gdal.GetDriverByName('netCDF').CreateMultiDimensional(str(path / 'gpcp-2024.nc'))
         root = ds.GetRootGroup()
         ext = gdal.ExtendedDataType.Create(gdal.GDT_Float32)
         axes = []
-        for name, values in [('time', [1]), ('zlev', [0]), ('lat', list(range(37, 45))),
-                             ('lon', list(range(282, 291)))]:
+        days = [(day - date(1800, 1, 1)).days for day in prep.GPCP_MONTHS]
+        for name, values in [('time', days), ('lat', [36.25, 38.75, 41.25]),
+                             ('lon', [281.25, 283.75, 286.25, 288.75])]:
             dim = root.CreateDimension(name, '', '', len(values))
             coord = root.CreateMDArray(name, [dim], ext)
             coord.WriteArray(np.array(values, dtype=np.float32))
+            if name == 'time':
+                coord.SetUnit('days since 1800-1-1 00:00:0.0')
             axes.append(dim)
-        data = root.CreateMDArray('sst', axes, ext)
-        data.WriteArray(np.ones((1, 1, 8, 9), dtype=np.float32))
+        data = root.CreateMDArray('precip', axes, ext)
+        data.SetUnit('mm/day')
+        data.WriteArray(np.ones((12, 3, 4), dtype=np.float32))
         data = coord = root = ds = None
-        prep.clip_sst(raw, path / 'sst.nc')
         from osgeo import ogr
         polygon = ogr.Geometry(ogr.wkbMultiPolygon)
         polygon.AddGeometry(prep.rectangle((-74.011, 40.711, -74.010, 40.712)))
         prep.write_polygons(path / 'buildings.parquet', [(polygon, '1', 'fixture', '建筑')], 4326, 'Parquet')
-        self.manifest('s3', prep.OISST_URL)
+        self.manifest('s3', prep.GPCP_URL)
         prep.verify_cache(path, 's3')
 
     def test_local_warp_produces_valid_dem_and_aligned_cogs(self):
-        local_gdal(self, 'COG')
+        gdal = local_gdal(self, 'COG')
         path = self.cache / 's4'
         path.mkdir()
         source = self.cache / 'source.tif'
-        self.raster(source)
+        angular = 1 / 3600
+        with gdal.GetDriverByName('GTiff').Create(str(source), 400, 400, 1, gdal.GDT_Float32) as ds:
+            ds.SetSpatialRef(prep.srs(4326))
+            ds.SetGeoTransform((-74.10, angular, 0, 41.36, 0, -angular))
+            ds.GetRasterBand(1).Fill(95)
         with patch.object(prep.Sources, 'cog_path', return_value=str(source)):
-            prep.warp_cog(prep.Sources(), prep.DEM_URL, path / 'dem.tif', 10, prep.DATUM)
-            for band in ('red', 'nir'):
-                prep.warp_cog(prep.Sources(), prep.DEM_URL, path / (band + '.tif'), 10, cog=True)
+            prep.clip_s4_dem(prep.Sources(), path / 'dem.tif')
+            for epoch in prep.SENTINEL_SCENES:
+                for band, resolution in prep.SENTINEL_BANDS.items():
+                    prep.warp_cog(prep.Sources(), prep.DEM_URL, path / f'{epoch}-{band}.tif', resolution,
+                                  cog=True, bounds=prep.S4_BOUNDS, resample='near')
         self.manifest('s4')
         prep.verify_cache(path, 's4')
 
@@ -256,7 +266,11 @@ class PreparationTests(unittest.TestCase):
         prep.write_leveling(network)
         self.manifest('s5')
         prep.verify_cache(path, 's5')
-        network.write_text(network.read_text(encoding='utf-8').replace('stdev="1"', 'stdev="0"'))
+        valid = network.read_text(encoding='utf-8')
+        network.write_text(valid.replace(' tol-abs="10"', ''), encoding='utf-8')
+        with self.assertRaisesRegex(ValueError, 'absolute tolerance in millimetres'):
+            prep.validate_leveling(network)
+        network.write_text(valid.replace('stdev="1"', 'stdev="0"'), encoding='utf-8')
         with self.assertRaisesRegex(ValueError, 'Invalid leveling observation'):
             prep.validate_leveling(network)
 
@@ -265,7 +279,7 @@ class PreparationTests(unittest.TestCase):
         path = self.cache / 's6'
         path.mkdir()
         borough = {'type': 'FeatureCollection', 'features': [{'type': 'Feature',
-                   'properties': {'boro_name': 'Sample', 'boro_code': '1'},
+                   'properties': {'boroname': 'Sample', 'borocode': '1'},
                    'geometry': {'type': 'Polygon', 'coordinates': [[
                        [-74.2, 40.7], [-74.0, 40.7], [-74.0, 40.8], [-74.2, 40.8], [-74.2, 40.7],
                    ]]}}]}
@@ -275,7 +289,10 @@ class PreparationTests(unittest.TestCase):
                                ('US000000002', 40.75, -73.95, 30, 'Outside'),
                            ])
 
-        def fixture(_, target, **kwargs):
+        def fixture(url, target, **kwargs):
+            if target.suffix == '.geojson':
+                self.assertIn('/resource/gthc-hcne.geojson?', url)
+                self.assertIn('the_geom%2Cboroname%2Cborocode', url)
             target.write_text(stations if target.suffix == '.txt' else json.dumps(borough), encoding='utf-8')
 
         with patch.object(prep.Sources, 'fetch', side_effect=fixture):

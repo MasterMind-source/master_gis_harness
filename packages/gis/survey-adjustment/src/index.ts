@@ -200,13 +200,15 @@ export function checkAdjustment(value: unknown): z.output<typeof adjustmentSpec>
   for (const id of reached) for (const neighbor of adjacent.get(id) as Set<string>) reached.add(neighbor)
   const ratio = stats.sigma0PosteriorMm / stats.sigma0PriorMm
   const global = stats.globalTest
+  // Gama prints the global test ratio and both critical values to three decimal places.
+  const printedTolerance = 5e-4 + Number.EPSILON * Math.max(1, Math.abs(ratio))
   if (reached.size !== points.length || !close(squares, stats.weightedSumSquares)
     || !close(maxResidual, stats.maxAbsResidualM, 1e-12, 0)
     || !close(stats.aposterioriVarianceFactor, stats.weightedSumSquares / stats.degreesOfFreedom)
     || !close(ratio ** 2, stats.aposterioriVarianceFactor)
-    || global.lower > global.upper || !close(global.sigmaRatio, ratio, 1e-6, 1e-6)
-    || (global.status === 'PASS' && (ratio < global.lower - 1e-6 || ratio > global.upper + 1e-6))
-    || (global.status === 'FAIL' && ratio > global.lower + 1e-6 && ratio < global.upper - 1e-6)) return
+    || global.lower > global.upper || !close(global.sigmaRatio, ratio, printedTolerance, 0)
+    || (global.status === 'PASS' && (ratio < global.lower - printedTolerance || ratio > global.upper + printedTolerance))
+    || (global.status === 'FAIL' && ratio > global.lower + printedTolerance && ratio < global.upper - printedTolerance)) return
   return detail
 }
 

@@ -50,6 +50,14 @@ SOLUTION = f'''
 
 
 class AdjustmentTests(unittest.TestCase):
+    def test_three_point_fixture_normalizes_observations(self):
+        source = Path(__file__).with_name('fixtures') / 'three-point-leveling.gkf'
+        with tempfile.TemporaryDirectory() as directory:
+            normalized = Path(directory) / 'normalized.gkf'
+            fixed, unknown, observations, _ = worker.normalize(source, normalized)
+            self.assertEqual(set(fixed) | unknown, {'A', 'B', 'C'})
+            self.assertEqual(len(observations), 3)
+
     def test_weighted_readback_and_mutation(self):
         with tempfile.TemporaryDirectory() as directory:
             source, normalized, result = (Path(directory) / filename for filename in ('input.gkf', 'norm.gkf', 'gama.xml'))

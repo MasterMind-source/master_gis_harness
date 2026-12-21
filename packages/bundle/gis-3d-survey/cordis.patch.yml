@@ -56,16 +56,40 @@
             inject:
               - sessions
               - workspaceFiles
+              - fs
               - gisDataPreview
             config:
               workspaceRoot: !!js process.env.GIS_WORKSPACE_ROOT ?? process.cwd()
               authorize: !!js |-
                 async (scope, path) => {
-                  if (ctx.sessions.get(scope.sessionId)?.header.cwd !== scope.workspaceRoot) return false;
-                  if (path !== null) await ctx.workspaceFiles.stat(scope, path, scope.signal);
+                  const { sessionId, workspaceRoot, signal } = scope;
+                  if (ctx.sessions.get(sessionId)?.header.cwd !== workspaceRoot) return false;
+                  if (path === null) return true;
+                  if (/\.zarr(?:\/|$)/i.test(path)) {
+                    const entry = await ctx.fs.lstat(path, { cwd: workspaceRoot }, signal);
+                    if (entry?.type === 'directory') {
+                      const root = await ctx.fs.resolve(workspaceRoot, { signal });
+                      const target = await ctx.fs.resolve(path, { cwd: workspaceRoot, signal });
+                      return ctx.fs.contains(root, target) && (await ctx.fs.stat(target, signal))?.type === 'directory';
+                    }
+                  }
+                  await ctx.workspaceFiles.stat(scope, path, signal);
                   return true;
                 }
               preview: !!js ctx.gisDataPreview
+              bundledScientific:
+                engine: !!js process.env.GIS_SCI_ENGINE ?? '/usr/bin/docker'
+                socket: !!js process.env.GIS_SCI_SOCKET ?? '/var/run/docker.sock'
+                image: gis-oci-sci:v9
+                selinuxLevel: !!js process.env.GIS_SCI_SELINUX_LEVEL
+                maxMembers: 4096
+                maxDepth: 16
+                maxStoredBytes: 1073741824
+                maxReadBytes: 16777216
+                maxReadCalls: 10000
+                maxCoordinateBytes: 1048576
+                maxDecompressedBytes: 67108864
+                memoryBytes: 536870912
               maxRecords: 32
               maxIndexBytes: 1048576
               maxRecordBytes: 65536

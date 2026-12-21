@@ -1,7 +1,7 @@
 /** Read-only training view inside the GIS workbench pane. */
 import { useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
-import { readExperiment, snapshot, type Snapshot } from './training-data.ts'
+import { readExperiment, regressionFields, snapshot, type Metric, type Snapshot } from './training-data.ts'
 import './training-panel.css'
 
 const en = {
@@ -9,6 +9,7 @@ const en = {
   empty: 'Select an experiment folder or open metrics.jsonl with optional sample.png and sample.json.',
   error: 'Cannot refresh. Check the files and read permission.', sample: 'Validation sample',
   truth: 'Labels', predicted: 'Predictions', live: 'Live', file: 'Snapshot', waiting: 'Waiting for the first epoch',
+  valLoss: 'Validation loss', valRmse: 'Validation RMSE', valUbrmse: 'Validation ubRMSE',
 }
 type Copy = typeof en
 const zh: Copy = {
@@ -16,21 +17,26 @@ const zh: Copy = {
   empty: '选择实验目录，或打开 metrics.jsonl。可同时选择 sample.png 和 sample.json。',
   error: '刷新失败，请检查文件和读取权限。', sample: '验证集抽样',
   truth: '标注', predicted: '预测', live: '实时', file: '快照', waiting: '等待首轮数据',
+  valLoss: '验证损失', valRmse: '验证 RMSE', valUbrmse: '验证 ubRMSE',
 }
 
-function Chart({ points, field, label }: { points: Snapshot['points']; field: 'loss' | 'mAP'; label: string }) {
+function Chart({ points, field, label }: { points: Snapshot['points']; field: Metric; label: string }) {
   const first = points[0]
   const last = points.at(-1)
-  if (!first || !last) return null
+  const latest = last?.[field]
+  if (!first || !last || latest === undefined) return null
   const start = first.epoch
-  const max = field === 'loss' ? points.reduce((a, p) => Math.max(a, p.loss), 0) || 1 : 1
+  const max = field === 'mAP' ? 1 : points.reduce((a, p) => Math.max(a, p[field] ?? 0), 0) || 1
   const step = Math.ceil(points.length / 500)
   const visible = points.filter((_, i) => i % step === 0 || i === points.length - 1)
-  const xy = visible.map(p => [4 + (p.epoch - start) / (last.epoch - start || 1) * 312, 74 - p[field] / max * 68])
+  const xy = visible.flatMap((p) => {
+    const value = p[field]
+    return value === undefined ? [] : [[4 + (p.epoch - start) / (last.epoch - start || 1) * 312, 74 - value / max * 68]]
+  })
   const end = xy.at(-1)
   if (!end) return null
   return <div className={'gis-chart gis-' + field}>
-    <div className="gis-training-row"><span>{label}</span><strong>{last[field].toFixed(3)}</strong></div>
+    <div className="gis-training-row"><span>{label}</span><strong>{latest.toFixed(3)}</strong></div>
     <svg role="img" aria-label={label} viewBox="0 0 320 80" preserveAspectRatio="none">
       <path d="M4 6H316 M4 40H316 M4 74H316" stroke="currentColor" opacity=".2" strokeDasharray="3 3" />
       <polyline points={xy.map(pair => pair.join(',')).join(' ')} stroke="currentColor" strokeWidth="2.2"
@@ -115,6 +121,8 @@ function Experiment({ t }: { t: Copy }) {
     }
   }
   const last = data?.points.at(-1)
+  const labels: Record<Metric, string> = { loss: t.loss, mAP: 'mAP', val_loss: t.valLoss, val_rmse: t.valRmse,
+    val_ubrmse: t.valUbrmse, rmse: 'RMSE', mae: 'MAE', l1: 'L1', mse: 'MSE', huber: 'Huber' }
   return <>
     <div className="gis-training-row">
       {picker && <button type="button" onClick={() => void open()}>{t.open}</button>}
@@ -132,8 +140,8 @@ function Experiment({ t }: { t: Copy }) {
         <strong>{t.epoch} {last.epoch}</strong>
         {!failed && <span className="gis-read-mode">{directory ? t.live : t.file}</span>}
       </div>
-      <Chart points={data.points} field="loss" label={t.loss}/>
-      <Chart points={data.points} field="mAP" label="mAP"/>
+      {(['loss', 'mAP', ...regressionFields] as const).filter(field => last[field] !== undefined)
+        .map(field => <Chart key={field} points={data.points} field={field} label={labels[field]}/>)}
     </> : t.waiting)}
     {data?.sample && <Overlay sample={data.sample} t={t}/>}
   </>

@@ -98,6 +98,13 @@ export const publishedSchema = {
     ...receiptSchema.properties,
     ...receiptFields,
     decodedSources: decodedSourcesSpec,
+    metricFacts: { type: 'array', items: {
+      type: 'object', additionalProperties: false, properties: {
+        dataset: labelField, split: labelField, name: labelField, definition: labelField, unit: labelField,
+        formulaVersion: labelField, sourceField: labelField,
+      },
+    } },
+    validationSha256: text,
     tool: { ...labelField, const: 'spatial.interpolate' },
     plugin: { ...labelField, const: 'gis-stat-interpolation' },
     pluginVersion: labelField, sessionId: labelField, callId: labelField,

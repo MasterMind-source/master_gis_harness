@@ -165,6 +165,76 @@
             ],
             "additionalProperties": false
           }
+        },
+        "meanPrediction": {
+          "type": "number"
+        },
+        "metrics": {
+          "type": "object",
+          "properties": {
+            "rmse": {
+              "type": "number"
+            },
+            "mae": {
+              "type": "number"
+            },
+            "bias": {
+              "type": "number"
+            },
+            "predicted_count": {
+              "type": "integer"
+            },
+            "test_count": {
+              "type": "integer"
+            }
+          },
+          "required": [
+            "rmse",
+            "mae",
+            "bias",
+            "predicted_count",
+            "test_count"
+          ],
+          "additionalProperties": false
+        },
+        "metricFacts": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "dataset": {
+                "type": "string"
+              },
+              "split": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "definition": {
+                "type": "string"
+              },
+              "unit": {
+                "type": "string"
+              },
+              "formulaVersion": {
+                "type": "string"
+              },
+              "sourceField": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "dataset",
+              "split",
+              "name",
+              "definition",
+              "unit",
+              "formulaVersion",
+              "sourceField"
+            ],
+            "additionalProperties": false
+          }
         }
       },
       "required": [

@@ -127,7 +127,8 @@ export async function classifyCapabilityGaps(view: GapView, requests: readonly s
 
   function hasSeparateGrant(entry: GisCatalogEntry) {
     if (entry.id === authoringId) {
-      return presetId === 'gis-dev-authoring' && admitted(authoringTool) && !!ctx.get('gisAgentPluginCreation')
+      const authorizedProfile = presetId === 'gis-dev-authoring' || bridge?.enabledPacks?.includes('gis-pack-geoai-dev')
+      return authorizedProfile && admitted(authoringTool) && !!ctx.get('gisAgentPluginCreation')
     }
     return bridge?.thematicActivation?.hasSeparateAuthorization?.(agent, entry) === true
   }

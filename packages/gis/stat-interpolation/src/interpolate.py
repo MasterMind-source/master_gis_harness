@@ -4,6 +4,7 @@ from collections import defaultdict
 from contextlib import closing
 from hashlib import sha256
 from math import floor, fsum, isclose, sqrt
+import json
 import sqlite3
 
 import numpy as np
@@ -159,7 +160,7 @@ def validate_spatial(rows, request, alg):
     require(len(blocks) >= cv['folds'], 'VALIDATION_SPLIT', 'Not enough occupied blocks for the requested folds')
     ordered = sorted(blocks, key=lambda b: (sha256(f"{cv['seed']}:{b[0]}:{b[1]}".encode()).digest(), b))
     groups = [ordered[i::cv['folds']] for i in range(cv['folds'])]
-    results, pooled = [], []
+    results, pooled, evaluated = [], [], []
     for fold, group in enumerate(groups):
         held = set(group)
         train = sorted(row for b in ordered if b not in held for row in blocks[b])
@@ -182,10 +183,16 @@ def validate_spatial(rows, request, alg):
                 require(bounded(prediction, -2 * VALUE_LIMIT, 2 * VALUE_LIMIT),
                         'BACKEND_CONTRACT', 'GDAL returned an invalid validation prediction')
                 errors.append(prediction - value)
+                evaluated.append((fold, x, y))
         pooled.extend(errors)
         results.append({'fold_id': fold, 'train_count': len(train), 'blocks': group, **metrics(errors, len(test))})
     require(pooled, 'VALIDATION_SPLIT', 'Zero held-out predictions under the training hull and radius; change the explicit CV setup or collect more observations')
-    return {'schema_version': 1, **cv, 'origin': [xmin, ymin],
+    def digest(fields):
+        return sha256(json.dumps(fields, separators=(',', ':'), allow_nan=False).encode()).hexdigest()
+
+    dataset = digest([request['crs'], request['valueField'], request['observationSupport'], rows])
+    split = digest([cv['folds'], float(cv['blockSize']), cv['seed'], float(xmin), float(ymin), evaluated])
+    return {'schema_version': 1, **cv, 'origin': [xmin, ymin], 'dataset': dataset, 'split': split,
             'assignment': 'SHA-256 of ASCII seed:column:row, sorted by digest then block XY; round-robin to folds',
             'unit': request['valueUnit'], 'per_fold': results, 'metrics': metrics(pooled, len(rows))}
 

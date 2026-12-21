@@ -21,10 +21,7 @@ WORKFLOWS = {
 }
 
 # Stable dispatch tools use these base ports. Signed snapshots supply per-extension semantics.
-SNAPSHOT_TOOLS = {
-    'gis-io-convert': 'gis_format_decode',
-    'gis-plugin-activation': 'gis_extension_run_operator',
-}
+SNAPSHOT_TOOLS = {'gis-plugin-activation': 'gis_extension_run_operator'}
 
 
 def snapshot_workflow(name):
@@ -32,7 +29,7 @@ def snapshot_workflow(name):
     def port(name, data_type, **options):
         return dict(name=name, dataType=data_type, crsPolicy='not_spatial', unitPolicy='unitless', **options)
 
-    inputs = [port('input_path', 'workspace-file', required=True)] if name == 'gis_format_decode' else [
+    inputs = [
         port('input', 'workspace-file', unavailableWithParam='inputs'), port('inputs', 'json'),
     ]
     outputs = [

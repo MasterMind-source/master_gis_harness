@@ -47,6 +47,9 @@ export interface PluginScaffoldResult {
   receipt: ReturnType<typeof receipt<{ pluginDigest: string }>>
 }
 
+/** Canonical ID namespace reserved for new candidate templates. */
+export const candidatePluginId = /^gis-candidate-[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/u
+
 const worker = `"""Compute a fingerprint inside the one-shot GIS sandbox."""
 import hashlib
 import json
@@ -60,7 +63,7 @@ with Path('/output/result.json').open('x', encoding='utf8') as output:
 
 function template(canonicalId: string, reviewDigest: string) {
   if (typeof canonicalId !== 'string' || canonicalId.length > 96
-    || !/^gis-candidate-[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/u.test(canonicalId)
+    || !candidatePluginId.test(canonicalId)
     || typeof reviewDigest !== 'string' || !/^[a-f0-9]{64}$/u.test(reviewDigest))
     throw new ReleaseError('INVALID_SCAFFOLD')
   const name = '@local/' + canonicalId

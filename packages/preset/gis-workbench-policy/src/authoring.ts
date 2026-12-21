@@ -1,4 +1,4 @@
-/** Trusted, source-checkout-only tool for the developer preset. */
+/** Trusted offline starter trial for the authorized developer preset. */
 import { execFile } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import type { ToolDefinition } from '@deepseek-ai/dsh-tools'

@@ -23,6 +23,11 @@ import sqlite3
 import sys
 import tempfile
 
+if __name__ == "__main__":
+    runtime_spec = importlib.util.spec_from_file_location("converter_runtime", Path(__file__).with_name("runtime.py"))
+    runtime_module = importlib.util.module_from_spec(runtime_spec)
+    runtime_spec.loader.exec_module(runtime_module)
+
 from osgeo import gdal, ogr, osr
 
 gdal.UseExceptions()
@@ -151,7 +156,9 @@ def snapshot(root_fd, item, destination, limits, total):
         if item["profile"] == SHP:
             for ext, role in [(".shx", "index"), (".dbf", "attributes"), (".prj", "projection"), (".cpg", "encoding")]:
                 sidecar = str(Path(name).with_suffix(ext))
-                if sidecar in names or ext != ".cpg":
+                if sidecar not in names and ext != ".cpg":
+                    refuse("INPUT_GROUP_INCOMPLETE", f"Shapefile requires the same-stem {ext} sidecar")
+                if sidecar in names:
                     group.append((sidecar, role))
         # Additional driver state cannot be omitted from a supposedly lossless snapshot.
         allowed = {entry[0] for entry in group}
@@ -960,9 +967,6 @@ def main():
     options = parser.parse_args()
     try:
         envelope = json.loads(Path(options.job).read_text(encoding="utf-8"))
-        runtime_spec = importlib.util.spec_from_file_location("converter_runtime", Path(__file__).with_name("runtime.py"))
-        runtime_module = importlib.util.module_from_spec(runtime_spec)
-        runtime_spec.loader.exec_module(runtime_module)
         try:
             manifest_hash = runtime_module.verify(envelope["runtimeManifest"])
         except (ValueError, OSError, KeyError) as error:

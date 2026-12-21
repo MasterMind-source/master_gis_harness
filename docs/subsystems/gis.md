@@ -6,6 +6,8 @@ A profile selects one GIS preset. The catalog records static declarations. Tool 
 
 The profile supplies `GisAgentMountOptions` with deferred tool names, a plugin loader and live permission checks. An Agent can have at most one `GisAgentMount` controller. It stages a complete selection for subsequent steps and retains the previous selection if preparation fails.
 
+`AgentIndex` lets a live Agent discover scientific sources, refresh metadata and query the [metadata index](../../packages/gis/metadata-index/README.md). Each operation checks the Agent, Session and workspace. Only the Host controls the shared index lifetime.
+
 [QGIS Studio](../../packages/gis/qgis-studio/README.md) opens a Host-approved `ProjectBinding` in a Session-owned `ModeBWorker`. The layout bridge shares that worker. A `ProjectLease` identifies the current mode and revision. Desktop operations use its `LeaseKey` to check the Session, project and lease generation.
 
 See the [GIS product guides](../../README.md#packs) for pack selection, sandboxed execution, delivery and GeoAI. The [workflow guide](../gis/workflows.md) covers node validation, approval and readback.
@@ -418,6 +420,13 @@ Source: [`packages/gis/data-preview/src/index.ts`](../../packages/gis/data-previ
 In-memory index owned by one Cordis fiber. Disposal cancels and joins its sole operation.
 
 ```ts cordis-catalog
+/** Bind Host operations to a live preset member, including when several Agents share the mount.
+ * @param session - Session owned by the requesting Agent.
+ * @param current - Recheck the Agent, initiator and preset lifetime.
+ * @returns An operation handle without access to the shared service lifetime.
+ */
+forPresetAgent(session: { id: string; header: { cwd?: string } }, current: () => boolean): AgentIndex
+
 /** Observe source stats for a later approved content read.
  * @param path - Workspace-relative scientific source.
  * @param exec - Authorized native Session.
@@ -425,7 +434,7 @@ In-memory index owned by one Cordis fiber. Disposal cancels and joins its sole o
 discoverScientific(path: string, exec: Execution): Promise<ScientificDiscovery>
 
 /** Acquire bounded scientific header facts and invalidate older observations on failure.
- * @param path - Workspace-relative NetCDF, HDF5 or Zarr source.
+ * @param path - Workspace-relative NetCDF, HDF5, Zarr or GeoParquet source.
  * @param exec - Authorized native Session.
  * @returns Indexed record and stat evidence for a later approved content read. */
 refreshScientific(path: string, exec: Execution): Promise<IndexedIdentity & { discovery: ScientificDiscovery }>

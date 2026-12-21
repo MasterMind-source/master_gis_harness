@@ -198,6 +198,46 @@ function extensionBatch() {
   ] }
 }
 
+test('CSV fan-out runs built-in GeoParquet decode without extension pins and records its readback', async t => {
+  const spec = extensionBatch()
+  spec.nodes = spec.nodes.filter(node => ['datasets', 'each', 'decode', 'ledger'].includes(node.nodeId))
+  spec.nodes[0].params.batch.sources.files = { columns, inputs: { input_path: 'path' },
+    csv: 'product,year,region,path\nland,2025,east,east.parquet\nland,2025,west,west.geoparquet' }
+  spec.nodes[0].params.batch.outputs = { 'decode-output_path': 'decoded/{region}.geoparquet' }
+  spec.nodes[2].params = { format: 'geoparquet' }
+  spec.edges = [wire('datasets', 'each'), wire('each', 'decode', 'input_path'),
+    { ...wire('decode', 'ledger'), fromPort: 'receipt_ref' }]
+  const paths = ['east.parquet', 'west.geoparquet']
+  const calls = []
+  const { ctx, agent } = inspectingDispatch((call, invocation) => {
+    const { input_path, output_path, ...args } = JSON.parse(call.arguments)
+    assert.deepEqual(args, { format: 'geoparquet' })
+    assert.equal(invocation.extensionBinding, undefined)
+    assert.equal(invocation.expectedInputs[input_path].sha256, sha256(input_path))
+    calls.push(input_path)
+    return { format: 'geoparquet', value: { artifact_kind: 'geoparquet', feature_count: 2 }, image: 'sci',
+      files: [{ path: output_path, size_bytes: 1, sha256: sha256(output_path) }],
+      sandbox: { backend: 'L1_OCI', image: 'gis-oci-sci:v9', exitCode: 0, network: 'none', durationMs: 1, readback_verified: true } }
+  })
+  const { root, runner } = setup(t, (owner, request, signal) => runWorkflowNode(ctx, owner, request, signal), agent)
+  for (const input of paths) writeFileSync(join(root, input), input)
+  const { id, fence } = await ready(runner, spec)
+  const snapshot = await runner.startRun(id, fence)
+  assert.equal(snapshot.run.state, 'completed', JSON.stringify(snapshot.run.error))
+  assert.deepEqual(calls, paths)
+  assert.equal(runner.getStepReceipt(id, 'ledger').metadata.inputBindings.input.length, paths.length)
+
+  const custom = structuredClone(spec)
+  custom.nodes[2].params.capability_tag = 'custom-geoparquet'
+  assert.throws(() => compileGisWorkflowV2(custom), /EXTENSION/u)
+  const archive = structuredClone(spec)
+  archive.nodes[0].params.batch.sources.files.csv = 'product,year,region,path\nland,2025,east,east.zarr.zip'
+  writeFileSync(join(root, 'east.zarr.zip'), 'archive')
+  const blocked = await ready(runner, archive)
+  await assert.rejects(runner.startRun(blocked.id, blocked.fence), { code: 'APPROVAL_DIGEST_MISMATCH' })
+  assert.deepEqual(calls, paths)
+})
+
 test('a JSON fan-out binds a CSV and manifest file map directly to a frozen operator', async t => {
   const extensionRoot = mkdtempSync(join(tmpdir(), 'workflow-file-map-'))
   t.after(() => rmSync(extensionRoot, { recursive: true, force: true }))

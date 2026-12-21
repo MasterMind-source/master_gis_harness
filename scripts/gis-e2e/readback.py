@@ -446,6 +446,8 @@ def other(path, suffix):
         result = dict(version=gltf['asset']['version'], meshes=len(gltf['meshes']), nodes=len(gltf['nodes']))
     elif suffix == '.json':
         data = json.loads(read_small(path))
+        if not isinstance(data, dict):
+            return dict(count=len(data), records=data) if isinstance(data, list) else dict(value=data)
         result = data.get('diagnostics', data)
         if 'records' in data and data.get('schema') == 'raster-samples/1':
             result['samples'] = [r['bands'][0]['value'] for r in data['records']]

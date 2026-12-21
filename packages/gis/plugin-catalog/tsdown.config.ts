@@ -7,6 +7,6 @@ export default defineConfig({
   outDir: 'lib',
   fixedExtension: false,
   dts: false,
-  clean: false,
+  clean: ['lib/catalog.generated-*.js'],
   copy: [{ from: 'src/grid.py', to: 'lib' }],
 })

@@ -44,7 +44,9 @@ Required positive integer budgets: `maxRecords` (at most 10000), `maxIndexBytes`
 
 主机可通过 `Config.scientific` 注册离线科学头扫描，将 `readDirectory` 绑定到同一个 `WorkspaceDirectoryReader.read` 实例，并配置兼容 Docker 的本地客户端、Unix socket、离线科学镜像、编解码器、栅格运行时和读取次数、字节数、坐标、成员、深度、解压及内存预算。SELinux 主机可用 `selinuxLevel` 绑定已授权的只读挂载标签。
 
-`refreshScientific(path, execution)` 读取 NetCDF、HDF5 和 Zarr 的变量、维度、CRS 和坐标范围。时间范围保留 CF 数值、单位和日历。已知 CRS 的空间范围使用 CRS 单位。超过坐标预算时范围为 `unknown`。沙箱执行器以只读方式挂载已授权的数据源，即使是大型稀疏文件也只在预算内读取文件头。Zarr 清单的成员数量、路径深度、存储字节数和解压字节数都有上限。
+Linux 上的 GIS 预设通过 `Config.bundledScientific` 绑定随包安装的解码器和工作区目录读取器。挂载文件要求特定标签时设置 `GIS_SCI_SELINUX_LEVEL`。用 `agentPresets.serviceFor(agent, 'gisMetadataIndex')` 获取句柄。每次操作核验当前 Agent、会话和工作区，其他 Agent 发起的调用或挂载已释放后的调用会被拒绝。
+
+`refreshScientific(path, execution)` 读取 NetCDF、HDF5 和 Zarr 的变量、维度、CRS 和坐标范围。时间范围保留 CF 数值、单位和日历。已知 CRS 的空间范围使用 CRS 单位。超过坐标预算时范围为 `unknown`。沙箱执行器以只读方式挂载已授权的数据源，即使是大型稀疏文件也只在预算内读取文件头。内置配置通过 `workspaceFiles.stat` 核验普通文件，并逐一确认 Zarr 目录解析后仍在当前会话工作区内。仅允许 `.zgroup`、`.zarray`、`.zattrs` 和 `.zmetadata` 这四种 Zarr 元数据文件使用隐藏名称，其他隐藏路径均被拒绝。Zarr 清单的成员数量、路径深度、存储字节数和解压字节数都有上限。对于 GeoParquet（`.geoparquet` 或 `.parquet`），有界页脚检查报告主几何列、声明的坐标参考系和范围、要素数及属性字段定义。
 
 `discoverScientific` 和 `refreshScientific().discovery` 返回工作区相对路径、字节数和状态版本。Zarr 成员列表按存储内相对路径排序。查询使用状态观察复查科学记录，科学记录的 `sourceHash` 为 null。审批方须在 SQLite 写事务外计算并验证完整文件摘要或 Zarr 规范清单根摘要。
 

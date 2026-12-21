@@ -77,8 +77,9 @@ def main():
             archive = out/f"deepseek-ai-dsh-gis-metadata-index-{manifest['version']}.tgz"
             installed = root/'installed'
             installed.mkdir(); (installed/'package.json').write_text('{"private":true,"type":"module"}\n')
+            local_dependencies = [packages[name] for name in manifest['dependencies'] if name in packages]
             run(['npm', 'install', '--offline', '--ignore-scripts', '--legacy-peer-deps', '--omit=dev', '--no-audit', '--no-fund',
-                 '--install-links=false', archive, root/zod_pack, packages['@deepseek-ai/dsh-gis-sandbox-runner']], installed)
+                 '--install-links=false', archive, root/zod_pack, *local_dependencies], installed)
             for name, location in packages.items():
                 link = installed/'node_modules'/name
                 link.parent.mkdir(parents=True, exist_ok=True)
@@ -105,7 +106,7 @@ def main():
             report['producerSourceHashes'] = {str(p.relative_to(candidate)): hashlib.sha256(p.read_bytes()).hexdigest() for p in [candidate/'packages/gis/data-preview/src/index.ts', candidate/'packages/gis/data-preview/src/preview.ts', candidate/'packages/gis/schema-clean/src/index.ts', candidate/'packages/gis/schema-clean/src/backend.py']}
             run(['node', '--test', '--test-concurrency=1', 'tests/native.test.mjs'], executable)
             report['artifact'] = {'path': str(archive), 'sha256': hashlib.sha256(archive.read_bytes()).hexdigest()}
-            report['installation'] = 'npm offline tarball install with local zod tarball; local sandbox runner and native peer links'
+            report['installation'] = 'npm offline tarball install with local zod tarball; local workspace dependencies and native peer links'
         report['instanceRemoved'] = True
         report['ABC'] = {'A': 'verified real public raster/vector native producer ingestion and query', 'B': 'verified standalone metadata index implementation and deterministic negative cases; not independent scientific certification', 'C': 'verified offline tarball installation and native Cordis ToolRuntime invocation/disposal'}
         report['unverified'] = ['Windows/macOS', 'PluginManager/Registry integration', 'persistent index recovery', 'global raster statistics/scientific truth', 'feature pagination and large-layer inspection', 'public fixture redistribution license review']

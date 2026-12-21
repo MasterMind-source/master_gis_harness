@@ -51,6 +51,9 @@
     "domain": "io",
     "capabilities": [
       {
+        "tool": "gis_format_decode"
+      },
+      {
         "tool": "gis_io_convert.batch",
         "profile": "ingest",
         "version": "0.2.2-rc.1",
@@ -98,6 +101,55 @@
       "authScope": "workspace",
       "resourceClass": "standard",
       "idempotent": false
+    },
+    "gis_format_decode": {
+      "contractVersion": "0.2.0",
+      "inputs": [
+        {
+          "name": "input_path",
+          "dataType": "workspace-file",
+          "crsPolicy": "not_spatial",
+          "unitPolicy": "unitless",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "name": "result",
+          "dataType": "json",
+          "crsPolicy": "not_spatial",
+          "unitPolicy": "unitless"
+        },
+        {
+          "name": "value",
+          "dataType": "json",
+          "crsPolicy": "not_spatial",
+          "unitPolicy": "unitless"
+        },
+        {
+          "name": "files",
+          "dataType": "workspace-file[]",
+          "crsPolicy": "not_spatial",
+          "unitPolicy": "unitless"
+        },
+        {
+          "name": "artifact_ref",
+          "dataType": "workspace-file",
+          "crsPolicy": "not_spatial",
+          "unitPolicy": "unitless"
+        },
+        {
+          "name": "receipt_ref",
+          "dataType": "receipt-ref",
+          "crsPolicy": "not_spatial",
+          "unitPolicy": "unitless"
+        }
+      ],
+      "sideEffects": "workspace_write",
+      "authScope": "workspace",
+      "resourceClass": "standard",
+      "idempotent": false,
+      "toolName": "gis_format_decode"
     }
   },
   "resourceBudget": {

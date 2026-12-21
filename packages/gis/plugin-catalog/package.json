@@ -21,8 +21,7 @@
     "prepack": "pnpm run bundle"
   },
   "files": [
-    "lib/index.js",
-    "lib/contracts.js",
+    "lib/*.js",
     "lib/grid.py",
     "lib/types/**/*.d.ts",
     "lib/types/**/*.js",

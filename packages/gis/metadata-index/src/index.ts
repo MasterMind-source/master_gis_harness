@@ -1,8 +1,10 @@
 /** Native metadata consumer. Host deployment owns authorization and producer selection. */
+import { WorkspaceDirectoryReader } from '@deepseek-ai/dsh-gis-data-workspace'
+import { fileURLToPath } from 'node:url'
 import { Service, type Context } from '@deepseek-ai/cordis'
 import { defineTool, type ValueSchemaSpec } from '@deepseek-ai/dsh-tools'
 import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual, type UUID } from 'node:crypto'
-import { isAbsolute, resolve, join } from 'node:path'
+import { isAbsolute, resolve, join, relative, sep } from 'node:path'
 import { z } from 'zod'
 import { discoverScientificSource, identity, IndexError, safePath, validScientificConfig, within,
   type ScientificConfig, type ScientificDiscovery } from './source.ts'
@@ -45,6 +47,8 @@ export interface Config {
   }
   /** Bounded read-only scientific provider and workspace reader binding. */
   scientific?: ScientificConfig
+  /** Use the installed scientific decoder and directory reader with these Host budgets. */
+  bundledScientific?: Omit<ScientificConfig, 'codecDirectory' | 'rasterRuntime' | 'readDirectory'>
   /** Maximum records allowed by the deployment. */
   maxRecords: number
   /** Maximum index bytes allowed by the deployment. */
@@ -64,6 +68,10 @@ export interface Config {
   /** Execution deadline in milliseconds. */
   timeoutMs: number
 }
+const presetAccess = Symbol('presetAccess')
+type BoundExecution = Execution & { [presetAccess]?: () => boolean }
+type AgentIndex = Pick<MetadataIndex, 'discoverScientific' | 'refreshScientific' | 'refreshPreview' | 'refreshValidation' | 'query'>
+
 const filterText = z.string().max(128)
 const querySchema = z.object({
   text: filterText.optional(), format: filterText.optional(), crs: filterText.optional(),
@@ -104,28 +112,63 @@ export class MetadataIndex extends Service {
     for (const key of ['maxRecords', 'maxIndexBytes', 'maxRecordBytes', 'maxSessions', 'maxSessionOperations', 'maxSessionHashBytes', 'maxSourceBytes', 'maxQueryHashBytes', 'timeoutMs'] as const) {
       if (!Number.isSafeInteger(options[key]) || options[key] < 1) fail('CONFIG')
     }
-    if (options.scientific) {
-      if (options.timeoutMs > 60000 || !validScientificConfig(options.scientific)) fail('CONFIG')
-      this.scientificConfig = Object.freeze({ ...options.scientific })
+    let scientific = options.scientific
+    if (scientific && options.bundledScientific) fail('CONFIG')
+    if (options.bundledScientific && process.platform === 'linux') {
+      const decoder = fileURLToPath(import.meta.resolve('@deepseek-ai/dsh-gis-io-convert'))
+      const source = decoder.endsWith('/src/index.ts')
+      const reader = new WorkspaceDirectoryReader()
+      scientific = {
+        ...options.bundledScientific,
+        codecDirectory: resolve(decoder, source ? '../../../../../lib/codecs/scientific' : '../codecs/scientific'),
+        rasterRuntime: resolve(decoder, source ? '../../../raster-runtime/runtime.py' : '../raster_mask_runtime.py'),
+        readDirectory: request => reader.read(request),
+      }
+    }
+    if (scientific) {
+      if (options.timeoutMs > 60000 || !validScientificConfig(scientific)) fail('CONFIG')
+      this.scientificConfig = Object.freeze({ ...scientific })
     }
     if (options.maxRecords > 10000 || options.maxSessions > 1000 || options.maxSourceBytes > 16777216
       || options.maxRecordBytes > options.maxIndexBytes || options.maxQueryHashBytes > options.maxSessionHashBytes) fail('CONFIG')
   }
+  /** Bind Host operations to a live preset member, including when several Agents share the mount.
+   * @param session - Session owned by the requesting Agent.
+   * @param current - Recheck the Agent, initiator and preset lifetime.
+   * @returns An operation handle without access to the shared service lifetime.
+   */
+  forPresetAgent(session: { id: string; header: { cwd?: string } }, current: () => boolean): AgentIndex {
+    const bind = (exec: Execution): BoundExecution => {
+      const { sessionId, workspaceRoot, signal } = exec
+      return { sessionId, workspaceRoot, signal,
+        [presetAccess]: () => current() && sessionId === session.id && workspaceRoot === session.header.cwd }
+    }
+    return {
+      discoverScientific: (path, exec) => this.discoverScientific(path, bind(exec)),
+      refreshScientific: (path, exec) => this.refreshScientific(path, bind(exec)),
+      refreshPreview: (path, exec) => this.refreshPreview(path, bind(exec)),
+      refreshValidation: (path, layer, exec) => this.refreshValidation(path, layer, bind(exec)),
+      query: (input, exec) => this.query(input, bind(exec)),
+    }
+  }
   private key(exec: Execution): string {
     if (typeof exec.sessionId !== 'string' || exec.sessionId.length < 1 || exec.sessionId.length > 256
       || !isAbsolute(exec.workspaceRoot) || resolve(exec.workspaceRoot) !== exec.workspaceRoot
-      || (exec.workspaceRoot !== this.options.workspaceRoot && !within(this.options.workspaceRoot, exec.workspaceRoot))) fail('PERMISSION_DENIED')
+      || (exec.workspaceRoot !== this.options.workspaceRoot && !within(this.options.workspaceRoot, exec.workspaceRoot))
+      || relative(this.options.workspaceRoot, exec.workspaceRoot).split(sep).some(part => part.startsWith('.'))) fail('PERMISSION_DENIED')
     return digest(JSON.stringify([exec.sessionId, exec.workspaceRoot]))
   }
-  private async allowed(exec: Execution, path: string | null): Promise<void> {
+  private async allowed(exec: BoundExecution, path: string | null): Promise<void> {
     exec.signal.throwIfAborted()
+    if (exec[presetAccess]?.() === false) fail('PERMISSION_DENIED')
     let authorized = false
     try { authorized = await this.options.authorize(exec, path) } catch (_authorizationFailure) { fail('PERMISSION_DENIED') }
     exec.signal.throwIfAborted()
-    if (!authorized) fail('PERMISSION_DENIED')
+    if (!authorized || exec[presetAccess]?.() === false) fail('PERMISSION_DENIED')
   }
-  private run<T>(exec: Execution, operation: (scope: string, current: Execution, budget: Budget) => Promise<T>): Promise<T> {
+  private run<T>(exec: BoundExecution, operation: (scope: string, current: Execution, budget: Budget) => Promise<T>): Promise<T> {
     if (this.stopped.signal.aborted) return Promise.reject(new IndexError('INDEX_UNAVAILABLE'))
+    if (exec[presetAccess]?.() === false) return Promise.reject(new IndexError('PERMISSION_DENIED'))
     if (this.pending) return Promise.reject(new IndexError('BUSY'))
     const current = { ...exec, signal: AbortSignal.any([exec.signal, this.stopped.signal, AbortSignal.timeout(this.options.timeoutMs)]) }
     const work = (async () => {
@@ -200,7 +243,7 @@ export class MetadataIndex extends Service {
     return this.run(exec, (scope, current) => this.scientificSource(scope, current, path))
   }
   /** Acquire bounded scientific header facts and invalidate older observations on failure.
-   * @param path - Workspace-relative NetCDF, HDF5 or Zarr source.
+   * @param path - Workspace-relative NetCDF, HDF5, Zarr or GeoParquet source.
    * @param exec - Authorized native Session.
    * @returns Indexed record and stat evidence for a later approved content read. */
   refreshScientific(path: string, exec: Execution): Promise<IndexedIdentity & { discovery: ScientificDiscovery }> {

@@ -82,7 +82,7 @@ export function inspectingDispatch(invoke) {
       async execute({ calls: [call], toolSet, signal }) {
         toolSet.gisWorkflow.confirmPolicy(grant.signal)
         if (!await toolSet.recheck(call.name, signal)) return { results: [] }
-        const value = invoke(call, toolSet.gisWorkflow)
+        const value = await invoke(call, toolSet.gisWorkflow)
         return { results: [{ callId: call.id, result: { isError: false, value } }] }
       },
     },

@@ -61,6 +61,20 @@ export interface CompiledWorkflowNode {
   readonly nodeFingerprint: string
 }
 
+/** Check whether a batch can bind an output path without overwriting an input.
+ * @param plan - Compiled node with its reviewed tool declaration.
+ * @param parameter - Native destination parameter.
+ * @returns Whether the reviewed tool can receive the batch's rendered path.
+ */
+export function acceptsWorkflowOutputTarget(plan: CompiledWorkflowNode, parameter: string): boolean {
+  const { node, workflowContract: contract } = plan
+  return node.kind === 'tool' && contract?.sideEffects === 'workspace_write' && !contract.inputs.some(port => port.name === parameter) &&
+    (contract.outputs.some(port => port.name === parameter) ||
+      (/^output(?:$|[A-Z_])/u.test(parameter) && typeof node.params[parameter] === 'string') ||
+      ((plan.extensionBinding !== undefined || node.toolName === 'gis_format_decode') &&
+        (parameter === 'output_dir' || parameter === 'output_path')))
+}
+
 /** Detached, immutable compilation result for a validated workflow. */
 export interface CompiledGisWorkflowV2 {
   readonly workflow: GisWorkflowV2

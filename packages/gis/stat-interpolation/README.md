@@ -30,6 +30,8 @@ A request declares the input path, exact stored layer and numeric field, matchin
 
 Predictions are restricted to pixel centres inside the point convex hull. The output records input and output SHA-256 hashes, CRS/units, GDAL backend/version, algorithm settings, sample counts, grid transform, mask counts, and deterministic block-fold bias, MAE, RMSE, and coverage. CV is computed on held-out points; points outside a fold's training convex hull or search radius reduce coverage and remain in the denominator. A small error or high coverage does not establish scientific validity.
 
+After checking `validation.json`, the receipt binds `metricFacts` for pooled RMSE, MAE and bias to its SHA-256. To compare with kriging, use the same observations, `crs`, `valueField`, `observationSupport`, `valueUnit` and `validation` in `observations.json`. Add `origin` to `validation` using the first two extent coordinates. Dataset and split hashes cover the sorted observations, block settings and sites actually scored in each fold. Without validation, kriging reports only the mean prediction for its target set as a comparison metric.
+
 The worker snapshots inputs through `workspaceFiles`, uses a fixed-argument managed subprocess with network denial and time/resource limits, validates GDAL output by readback, and publishes the complete output directory atomically without replacement. Cancellation and timeout wait for child exit. A failed or unknown process outcome is not permission to overwrite an output; inspect the Session directory and manifest before retrying.
 
 The worker limits each output file to the smaller of 128 MiB and the inherited hard file size limit. A sandbox may impose a lower limit.

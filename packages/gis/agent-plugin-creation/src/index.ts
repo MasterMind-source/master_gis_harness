@@ -8,7 +8,7 @@ import {
 import { z } from 'zod'
 import { parseExtensionContract as parseContract } from '@deepseek-ai/dsh-gis-sandbox-runner'
 import { digest } from './integrity.ts'
-import { scaffoldPlugin, type PluginScaffoldResult } from './lifecycle.ts'
+import { candidatePluginId, scaffoldPlugin, type PluginScaffoldResult } from './lifecycle.ts'
 
 export { auditExtension, validateExtensionCandidate, type StaticAuditResult, type ExtensionCandidate,
   runExtensionTrial, verifyTrialReceipt, type ExtensionTrialRequest, type TrialReceipt,
@@ -49,7 +49,7 @@ const dependency = z.strictObject({
 })
 const qcChecks = ['source-integrity','negative-case','result-readback','independent-oracle','resource-bounds','cancellation'] as const
 const proposed = z.strictObject({
-  canonicalId: pluginId,
+  canonicalId: z.string().max(96).regex(candidatePluginId),
   tool: z.strictObject({
     name: toolName, inputSchemaJson: z.string().max(8192), outputSchemaJson: z.string().max(8192),
   }),

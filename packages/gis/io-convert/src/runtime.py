@@ -10,6 +10,14 @@ import os
 from pathlib import Path
 import platform
 import sys
+
+# Measure and load the same driver and BLAS configuration inside and outside Bubblewrap.
+os.environ.update(GDAL_CONFIG_FILE="/dev/null", GDAL_DRIVER_PATH="disable", GDAL_PYTHON_DRIVER_PATH="disable",
+                  GDAL_SKIP="VRT", PROJ_NETWORK="OFF")
+netlib = Path("/usr/lib64/flexiblas/libflexiblas_netlib.so")
+if netlib.is_file():
+    os.environ["FLEXIBLAS"] = str(netlib)
+
 from osgeo import gdal, ogr, osr, gdal_array
 import numpy
 
