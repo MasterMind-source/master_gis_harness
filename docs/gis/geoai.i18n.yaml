@@ -2,15 +2,39 @@
 # section, a hash of its English and Chinese blocks outside code blocks and generated regions.
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/gis/geoai.md
-/geoai-hardware-training-and-evaluation:
-  en: c91a1e6114bbe9fa
-  zh: f0034469b4bd0261
-/geoai-hardware-training-and-evaluation/plan-for-available-hardware:
-  en: 3f5a055331c745e6
-  zh: f6aa14ee4f7f4187
-/geoai-hardware-training-and-evaluation/prepare-data-and-train:
-  en: d1ce9773983285bb
-  zh: 9419d3902c960577
-/geoai-hardware-training-and-evaluation/interpret-offline-evaluation:
-  en: 7d3f91816b974392
-  zh: 4191db19c3788e78
+/:
+  en: fd7a2daa0cb6a8cd
+  zh: c20c58f7dbd85bad
+/multi-source-remote-sensing-and-geoai-modeling-and-evaluation:
+  en: 8a83d8848b0229a5
+  zh: 05e095e6f5067e87
+/multi-source-remote-sensing-and-geoai-modeling-and-evaluation/what-problems-it-solves:
+  en: 1dc60cb99f6f7258
+  zh: d8b345c163163ee7
+/multi-source-remote-sensing-and-geoai-modeling-and-evaluation/prepare-data-and-activate-capabilities:
+  en: 54e73af1b929fb9e
+  zh: 18860fefe20d8ec8
+/multi-source-remote-sensing-and-geoai-modeling-and-evaluation/ask-the-ai-directly:
+  en: fdfb5f0e8942a81b
+  zh: da5149b198e3138c
+/multi-source-remote-sensing-and-geoai-modeling-and-evaluation/ask-the-ai-directly/sentinel-2-indices-and-change:
+  en: 9f5640909a1fc362
+  zh: 6061813b28860503
+/multi-source-remote-sensing-and-geoai-modeling-and-evaluation/ask-the-ai-directly/spatially-separated-training-data:
+  en: 4443ddebbb7ec656
+  zh: 9fb92832acaa7e14
+/multi-source-remote-sensing-and-geoai-modeling-and-evaluation/ask-the-ai-directly/continuous-pixel-regression-on-an-8-gb-rtx-gpu:
+  en: 55a39bead3456e10
+  zh: 80e67ebedc03c939
+/multi-source-remote-sensing-and-geoai-modeling-and-evaluation/ask-the-ai-directly/offline-cpu-holdout-evaluation:
+  en: bc55e41f14eb6217
+  zh: e82329894e8db1fd
+/multi-source-remote-sensing-and-geoai-modeling-and-evaluation/use-the-workbench-and-confirm-the-run:
+  en: e0e16046d3957106
+  zh: 4d873c412a15be23
+/multi-source-remote-sensing-and-geoai-modeling-and-evaluation/verify-deliverables-and-scientific-limits:
+  en: 967960a38a17b484
+  zh: 3e0d7ebe480a8ad9
+/multi-source-remote-sensing-and-geoai-modeling-and-evaluation/recover-from-common-errors:
+  en: e749fca75fbf5074
+  zh: 29937ba131e75ef2

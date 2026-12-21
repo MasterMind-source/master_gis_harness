@@ -4,6 +4,15 @@
 
 返回 [Master GIS Harness 首页](../README.zh.md)。本图集完整呈现 Master GIS Harness 全部本地业务包的真实端到端运行结果，覆盖共享底层、全部 7 大均衡核心领域、全部 3 大专业扩展领域以及 Linux / Windows 10 跨平台桌面启动器。所有工作台会话均使用 `deepseek-flash` 与真实本地空间数据，在禁止外部网络请求的离线浏览器中（`1920 × 1080`）采集。文中每一项指标均来自工具输出与独立物理读回核验；界面中的 `UNKNOWN` 徽标表示该文件尚未绑定科学核验收据。
 
+## GIS 手册
+
+- [GIS 快速入门、开箱配置与创造模式](gis/operations.zh.md)
+- [城市矢量分析、空间统计与跨运行对比](gis/vector-analytics.zh.md) · [要素点选演示](gis/vector-analytics.zh.md#use-the-workbench-and-check-results)
+- [地形水文、专题制图与 QGIS Studio](gis/qgis-studio.zh.md) · [QGIS 预览与视觉质检演示](gis/qgis-studio.zh.md#use-the-workbench-and-check-results)
+- [科学数据、批处理汇总与科研复现](gis/workflows.zh.md) · [批处理运行对比演示](gis/workflows.zh.md#use-the-workbench-and-confirm-the-run)
+- [多源遥感与 GeoAI 建模评测](gis/geoai.zh.md)
+- [三维点云与大地测量](gis/3d-survey.zh.md) · [三维地形拾取示例](gis/3d-survey.zh.md#use-the-workbench-and-confirm-the-selection)
+
 ## 工作台示例
 
 | 业务领域 | 对应均衡业务包 | 代表任务与实测读回结果 | 图数 |

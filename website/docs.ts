@@ -468,6 +468,22 @@ const reference = [
   }))),
 ]
 
+const gisManuals = pairedPages(([
+  [1, 'docs/gis/operations.md', 'GIS 快速入门、开箱配置与创造模式', 'GIS quick start, onboarding and creation mode'],
+  [2, 'docs/gis/vector-analytics.md', '城市矢量分析、空间统计与跨运行对比', 'Urban vector analysis, spatial statistics and cross-run comparison'],
+  [3, 'docs/gis/qgis-studio.md', '地形水文、专题制图与 QGIS Studio', 'Terrain, hydrology, thematic cartography and QGIS Studio'],
+  [4, 'docs/gis/workflows.md', '科学数据、批处理汇总与科研复现', 'Scientific data, batch aggregation and research reproducibility'],
+  [5, 'docs/gis/geoai.md', '多源遥感与 GeoAI 建模评测', 'Multi-source remote sensing and GeoAI modeling and evaluation'],
+  [6, 'docs/gis/3d-survey.md', '三维点云与大地测量', '3D point clouds and geodetic surveying'],
+] as const).map(([order, source, rootLabel, enLabel]) => ({
+  source,
+  route: source.replace(/^docs\//, 'guide/'),
+  label: { root: rootLabel, en: enLabel },
+  sidebar: { root: 'zh-guide', en: 'en-guide' },
+  section: { root: 'GIS 手册', en: 'GIS manuals' },
+  order,
+})))
+
 /**
  * Sidebar collections of each locale, in the order the site's navigation
  * presents them. The navigation bar and the llms.txt index both read this
@@ -494,7 +510,7 @@ export interface DocsSection {
  */
 const sections: Record<DocsLocale, readonly DocsSection[]> = {
   root: [
-    { label: '入门' }, { label: 'SDK' }, { label: '自动化' }, { label: '集成' },
+    { label: '入门' }, { label: 'GIS 手册' }, { label: 'SDK' }, { label: '自动化' }, { label: '集成' },
     { label: '基础' }, { label: '框架能力' }, { label: '实战' }, { label: 'Cordis 框架教程' },
     { label: '概念' }, { label: '生成参考' }, { label: 'Cordis API' }, { label: '开发手册' },
     { label: '总览' },
@@ -506,7 +522,7 @@ const sections: Record<DocsLocale, readonly DocsSection[]> = {
     { label: '平台与接入', collapsed: true },
   ],
   en: [
-    { label: 'Guide' }, { label: 'SDK' }, { label: 'Automation' }, { label: 'Integrations' },
+    { label: 'Guide' }, { label: 'GIS manuals' }, { label: 'SDK' }, { label: 'Automation' }, { label: 'Integrations' },
     { label: 'Basics' }, { label: 'Framework' }, { label: 'Practice' }, { label: 'Cordis framework tutorial' },
     { label: 'Concepts' }, { label: 'Generated reference' }, { label: 'Cordis Core API' }, { label: 'Cookbook' },
     { label: 'Overview' },
@@ -539,6 +555,7 @@ export function sectionSpec(locale: DocsLocale, label: string): DocsSection & { 
 /** Every canonical page published by the documentation website. */
 export const docsPages: DocsPage[] = [
   ...homeAndGuide,
+  ...gisManuals,
   ...develop,
   ...cordisTutorial,
   ...cordisPrimerReference,

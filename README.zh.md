@@ -66,10 +66,12 @@ Master GIS Harness 是基于 [DeepSeek Harness（DSH）](https://github.com/deep
 
 ### 产品指南
 
-- [离线业务包、科学数据、成果交付与扩展](docs/gis/operations.zh.md)
-- [节点工作流与审批](docs/gis/workflows.zh.md)
-- [QGIS Studio 与专业制图](docs/gis/qgis-studio.zh.md)
-- [GeoAI 硬件规划、训练与离线评估](docs/gis/geoai.zh.md)
+- [GIS 快速入门、开箱配置与创造模式](docs/gis/operations.zh.md)
+- [城市矢量分析、空间统计与跨运行对比](docs/gis/vector-analytics.zh.md)
+- [地形水文、专题制图与 QGIS Studio](docs/gis/qgis-studio.zh.md)
+- [科学数据、批处理汇总与科研复现](docs/gis/workflows.zh.md)
+- [多源遥感与 GeoAI 建模评测](docs/gis/geoai.zh.md)
+- [三维点云与大地测量](docs/gis/3d-survey.zh.md)
 
 <a id="run"></a>
 

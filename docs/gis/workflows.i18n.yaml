@@ -2,15 +2,39 @@
 # section, a hash of its English and Chinese blocks outside code blocks and generated regions.
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/gis/workflows.md
-/gis-node-workflows:
-  en: d7e86be58853738c
-  zh: 8e9935c3372265dd
-/gis-node-workflows/run-a-reviewed-graph:
-  en: 174254ec24e7b4d9
-  zh: ac1cf304bec8fdc5
-/gis-node-workflows/run-a-table-driven-batch:
-  en: 53c2ccea2e0572b6
-  zh: 8d8151ed01dee0c3
-/gis-node-workflows/approval-revisions-and-recovery:
-  en: 0d5ae7db83512635
-  zh: 1a944063741f5f0a
+/:
+  en: e2997ddbc8e5427e
+  zh: 495cf9cb6435f666
+/scientific-data-batch-aggregation-and-research-reproducibility:
+  en: c9c4f62b9cc33f13
+  zh: 326838bbf56334ba
+/scientific-data-batch-aggregation-and-research-reproducibility/what-problems-it-solves:
+  en: 8da9584c6394f5e2
+  zh: c9c7e317d91c410d
+/scientific-data-batch-aggregation-and-research-reproducibility/prepare-data-and-activate-capabilities:
+  en: ecced9e88582a881
+  zh: d403e88faff72350
+/scientific-data-batch-aggregation-and-research-reproducibility/ask-the-ai-directly:
+  en: d2b54a1a7197a562
+  zh: 189b1e61d8322ae3
+/scientific-data-batch-aggregation-and-research-reproducibility/ask-the-ai-directly/index-a-scientific-directory:
+  en: 75496975b722439e
+  zh: d7c65df3240c15ac
+/scientific-data-batch-aggregation-and-research-reproducibility/ask-the-ai-directly/draft-a-batch-and-chart:
+  en: fd05ba9e6ce3996e
+  zh: 2149f0eb0ca5533e
+/scientific-data-batch-aggregation-and-research-reproducibility/ask-the-ai-directly/compare-two-runs-and-export-csv:
+  en: fe6679acda381426
+  zh: fd3a01c39ad70a9f
+/scientific-data-batch-aggregation-and-research-reproducibility/ask-the-ai-directly/archive-a-completed-run:
+  en: f59a53a56e10682e
+  zh: b78ffb91f6ca789e
+/scientific-data-batch-aggregation-and-research-reproducibility/use-the-workbench-and-confirm-the-run:
+  en: f66cea207b43cfd5
+  zh: e163d66019307843
+/scientific-data-batch-aggregation-and-research-reproducibility/verify-deliverables-and-scientific-limits:
+  en: 2ef360e8a0a3f52c
+  zh: 7a578033d074af22
+/scientific-data-batch-aggregation-and-research-reproducibility/recover-from-common-errors:
+  en: 70d9fb8f8657e9a0
+  zh: b5a4df1f412b955b

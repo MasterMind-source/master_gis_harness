@@ -66,10 +66,12 @@ The distribution defines **20 balanced offline `.dspack` packs** plus **5 legacy
 
 ### Product guides
 
-- [Offline packs, scientific data, delivery and extensions](docs/gis/operations.md)
-- [Node workflows and approvals](docs/gis/workflows.md)
-- [QGIS Studio and professional cartography](docs/gis/qgis-studio.md)
-- [GeoAI hardware planning, training and offline evaluation](docs/gis/geoai.md)
+- [GIS quick start, onboarding and creation mode](docs/gis/operations.md)
+- [Urban vector analysis, spatial statistics and cross-run comparison](docs/gis/vector-analytics.md)
+- [Terrain, hydrology, thematic cartography and QGIS Studio](docs/gis/qgis-studio.md)
+- [Scientific data, batch aggregation and research reproducibility](docs/gis/workflows.md)
+- [Multi-source remote sensing and GeoAI modeling and evaluation](docs/gis/geoai.md)
+- [3D point clouds and geodetic surveying](docs/gis/3d-survey.md)
 
 <a id="run"></a>
 

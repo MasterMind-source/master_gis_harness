@@ -1,0 +1,40 @@
+# Bilingual-pair consistency record for 3d-survey.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write docs/gis/3d-survey.md
+/:
+  en: c7877ccc61868c24
+  zh: 46d2b165f359bd14
+/3d-point-clouds-and-geodetic-surveying:
+  en: 6f0a641ff97fe8f0
+  zh: 52f491963f2e2b19
+/3d-point-clouds-and-geodetic-surveying/what-problems-it-solves:
+  en: 38a32bd37e173794
+  zh: e0e026ceb21ad11e
+/3d-point-clouds-and-geodetic-surveying/prepare-data-and-activate-capabilities:
+  en: 900708383669198a
+  zh: e1c54ee2d69018a8
+/3d-point-clouds-and-geodetic-surveying/ask-the-ai-directly:
+  en: 5c519d2d84717fb9
+  zh: 7c8ea3021b7e0ad0
+/3d-point-clouds-and-geodetic-surveying/ask-the-ai-directly/inspect-a-point-cloud:
+  en: 36b94c3e076db387
+  zh: 86f01761def8d3e7
+/3d-point-clouds-and-geodetic-surveying/ask-the-ai-directly/build-a-metric-dsm:
+  en: c10c82c44a5a64d3
+  zh: c8b73dc776427b4c
+/3d-point-clouds-and-geodetic-surveying/ask-the-ai-directly/open-the-3d-viewer-and-ask-about-a-point:
+  en: 5864a9010c8d5fd6
+  zh: 6a87cbdd74067c70
+/3d-point-clouds-and-geodetic-surveying/ask-the-ai-directly/adjust-a-1d-leveling-network:
+  en: a966ea49b1a9fa30
+  zh: efe733f63e789f8e
+/3d-point-clouds-and-geodetic-surveying/use-the-workbench-and-confirm-the-selection:
+  en: 278c73b5828ad6c2
+  zh: aefd0e3c33529072
+/3d-point-clouds-and-geodetic-surveying/verify-deliverables-and-scientific-limits:
+  en: 79e918c1c9ff8288
+  zh: df035b71852fb94a
+/3d-point-clouds-and-geodetic-surveying/recover-from-common-errors:
+  en: 651dbfa9fc20ee15
+  zh: 7f1103d2191a0ad5

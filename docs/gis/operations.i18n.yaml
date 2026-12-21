@@ -2,21 +2,39 @@
 # section, a hash of its English and Chinese blocks outside code blocks and generated regions.
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/gis/operations.md
-/gis-packs-secure-execution-and-delivery:
-  en: 70a5f36a79d1b10e
-  zh: 90513139b49ca8f8
-/gis-packs-secure-execution-and-delivery/choose-and-verify-packs:
-  en: d1a5628cb156ac83
-  zh: 0394fcee47a9ae26
-/gis-packs-secure-execution-and-delivery/activate-domain-tools:
-  en: c2642344b88ca348
-  zh: 3dda18f88c656669
-/gis-packs-secure-execution-and-delivery/execute-and-deliver:
-  en: 59a2db17fdc8f5cb
-  zh: c7a0339892aac118
-/gis-packs-secure-execution-and-delivery/pin-hot-plug-assets:
-  en: c8cf5fa28ce782bd
-  zh: 88f7c266e572da7a
-/gis-packs-secure-execution-and-delivery/approve-and-activate-extensions:
-  en: 4e2864fdd33acc9e
-  zh: 9490b6eebb0b5e73
+/:
+  en: 82cf53975ee18fb4
+  zh: 2d162ace57129b3a
+/gis-quick-start-onboarding-and-creation-mode:
+  en: 66cf2cc194a97b48
+  zh: 2562b3251784e4d4
+/gis-quick-start-onboarding-and-creation-mode/what-problems-it-solves:
+  en: a06c0cc53c705947
+  zh: 154b68aebe2b4180
+/gis-quick-start-onboarding-and-creation-mode/prepare-data-and-activate-capabilities:
+  en: 734779582bf84245
+  zh: 52c2609d4fbfc935
+/gis-quick-start-onboarding-and-creation-mode/prepare-data-and-activate-capabilities/complete-the-four-step-wizard:
+  en: c508736b55d4509c
+  zh: bc4872215896d7f2
+/gis-quick-start-onboarding-and-creation-mode/prepare-data-and-activate-capabilities/check-the-host:
+  en: ce7539e637b6c8df
+  zh: 5530dcc7086dc270
+/gis-quick-start-onboarding-and-creation-mode/prepare-data-and-activate-capabilities/choose-a-scenario-and-opt-into-domain-tools:
+  en: 2bd04dc1f0e9f877
+  zh: 953da70d181e480d
+/gis-quick-start-onboarding-and-creation-mode/prepare-data-and-activate-capabilities/copy-the-parcel-map-starter-data:
+  en: 242aedd976bab0f2
+  zh: 1b2acba31b3f4137
+/gis-quick-start-onboarding-and-creation-mode/ask-the-ai-directly:
+  en: 68cfd2364d01f7e1
+  zh: 0c3ebc97c14a6642
+/gis-quick-start-onboarding-and-creation-mode/use-the-workbench-and-review-approvals:
+  en: 15e44ae16be54f48
+  zh: 7208205c4037e305
+/gis-quick-start-onboarding-and-creation-mode/verify-deliverables-and-scientific-limits:
+  en: 19420a2015187ee6
+  zh: 64b111470da8178b
+/gis-quick-start-onboarding-and-creation-mode/recover-from-common-errors:
+  en: 33f98a2e5981c799
+  zh: ffe0f7d7e81666b9

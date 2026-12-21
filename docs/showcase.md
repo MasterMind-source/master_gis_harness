@@ -4,6 +4,15 @@ English | [中文](showcase.zh.md)
 
 Back to [Master GIS Harness README](../README.md). This gallery documents real end-to-end sessions spanning every local domain pack in Master GIS Harness: the shared foundation, all 7 balanced core domains, all 3 specialist extensions, and the cross-platform desktop launcher on Linux and Windows 10. All workbench sessions ran against real local spatial datasets using `deepseek-flash` in an offline browser view (`1920 × 1080`, zero external browser requests). Every reported number comes from tool outputs and independent physical readback; preview badges marked `UNKNOWN` indicate assets without a bound scientific receipt.
 
+## GIS manuals
+
+- [GIS quick start, onboarding and creation mode](gis/operations.md)
+- [Urban vector analysis, spatial statistics and cross-run comparison](gis/vector-analytics.md) · [Feature selection demo](gis/vector-analytics.md#use-the-workbench-and-check-results)
+- [Terrain, hydrology, thematic cartography and QGIS Studio](gis/qgis-studio.md) · [QGIS preview and visual QA demo](gis/qgis-studio.md#use-the-workbench-and-check-results)
+- [Scientific data, batch aggregation and research reproducibility](gis/workflows.md) · [Batch run comparison demo](gis/workflows.md#use-the-workbench-and-confirm-the-run)
+- [Multi-source remote sensing and GeoAI modeling and evaluation](gis/geoai.md)
+- [3D point clouds and geodetic surveying](gis/3d-survey.md) · [3D terrain picking example](gis/3d-survey.md#use-the-workbench-and-confirm-the-selection)
+
 ## Workbench examples
 
 | Domain | Balanced pack(s) | Representative task & verified result | Screenshots |
